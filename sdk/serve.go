@@ -47,6 +47,9 @@ func Serve(ctx context.Context, p plugin.Plugin) error {
 	}
 
 	srv := &server{plugin: p, token: token, store: newFileSettings(socketPath)}
+	// 外部插件若实现了 SettingsReceiver，注入基于 settings.json 的设置存储，
+	// 让插件在 classifier/processor/action 内也能读到自身设置（内置轨是宿主直接注入）。
+	injectSettings(p, srv.store)
 	mux := srv.routes()
 
 	// 直接 listen 宿主给的 socket 文件路径；权限 0600（krss 单用户进程拥有）。
@@ -388,4 +391,52 @@ func (s *server) decorate(w http.ResponseWriter, r *http.Request) {
 		items = []plugin.Decoration{}
 	}
 	writeJSON(w, map[string]any{"decorations": items})
+}
+
+// injectSettings 若插件实现了 plugin.SettingsReceiver，注入基于 settings.json 的设置存储。
+// 独立成函数便于单测（Serve 本身要建 socket，不好整条测）。
+func injectSettings(p plugin.Plugin, fs *fileSettings) {
+	if recv, ok := p.(plugin.SettingsReceiver); ok {
+		recv.ConfigureSettings(newPrefixStore(fs))
+	}
+}
+
+// prefixStore 把 plugin.Settings 的完整键（plugin.<id>.<key>）映射到 settings.json 的裸键。
+// 宿主的 /settings 对外部插件用裸键，而插件代码（与内置轨共享）用 plugin.Settings 拼完整键，
+// 这层把前缀剥掉，两种轨读到同一份设置。
+type prefixStore struct{ fs *fileSettings }
+
+func newPrefixStore(fs *fileSettings) prefixStore { return prefixStore{fs: fs} }
+
+// bareKey 去掉 plugin.<id>. 前缀，得到 settings.json 里的裸键；不带前缀的原样返回。
+func bareKey(key string) string {
+	const p = "plugin."
+	if !strings.HasPrefix(key, p) {
+		return key
+	}
+	rest := key[len(p):]
+	if i := strings.Index(rest, "."); i >= 0 {
+		return rest[i+1:]
+	}
+	return key
+}
+
+func (s prefixStore) Get(_ context.Context, key string) (*model.Setting, error) {
+	v, ok := s.fs.All()[bareKey(key)]
+	if !ok {
+		return nil, nil
+	}
+	return &model.Setting{Key: key, Value: v}, nil
+}
+
+func (s prefixStore) Set(_ context.Context, key, value string) error {
+	all := s.fs.All()
+	all[bareKey(key)] = value
+	return s.fs.Replace(all)
+}
+
+func (s prefixStore) Delete(_ context.Context, key string) error {
+	all := s.fs.All()
+	delete(all, bareKey(key))
+	return s.fs.Replace(all)
 }

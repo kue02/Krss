@@ -178,6 +178,19 @@ type SettingsStore interface {
 	Delete(ctx context.Context, key string) error
 }
 
+// SettingsReceiver 由希望通过 plugin.Settings 读取自身设置的**外部**插件可选实现。
+//
+// 内置轨插件由宿主在装配期直接注入设置存储（repository.SettingsRepository），无需实现它；
+// 外部轨插件进程内没有宿主 DB，实现该接口后 sdk.Serve 会把一个基于插件目录 settings.json
+// 的 SettingsStore 注入进来，插件即可继续用 plugin.Settings{PluginID:…, Store:…}.Get(key)。
+//
+// 键的差异由 SDK 抹平：宿主的 /settings 对外部插件使用**裸键**（base_url），而 plugin.Settings
+// 会拼成 plugin.<id>.base_url；SDK 注入的存储会在读/写/删时把 plugin.<id>. 前缀剥掉，
+// 让同一段插件代码在内置轨与外部轨读到同一份设置。
+type SettingsReceiver interface {
+	ConfigureSettings(SettingsStore)
+}
+
 // Settings 插件侧设置助手：键统一加 plugin.<插件 id>. 前缀，插件不许碰别人的键。
 type Settings struct {
 	PluginID string
