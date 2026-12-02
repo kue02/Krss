@@ -5,18 +5,25 @@ import { AlertDialog, Button, Chip } from "@heroui/react";
 import {
   AtSign,
   Bell,
+  Download,
   MessagesSquare,
   Puzzle,
   Rss,
+  Search,
+  Store,
   Upload,
 } from "lucide-react";
 import {
+  fetchPluginMarket,
   fetchPlugins,
+  installFromMarket,
   rescanPlugins,
+  searchPluginMarket,
   setPluginEnabled,
   uninstallPlugin,
   uploadPlugin,
 } from "@/plugins/api";
+import type { MarketPlugin } from "@/plugins/api";
 import type { PluginMeta } from "@/plugins/types";
 import { PLUGIN_SETTINGS_SECTIONS } from "@/plugins/registry";
 import { PLUGIN_CONTRIBUTIONS_QUERY_KEY } from "@/plugins/useContributions";
@@ -60,6 +67,10 @@ export function PluginsSettings() {
   const [pendingUninstall, setPendingUninstall] = useState<PluginMeta | null>(
     null,
   );
+  // 官方插件市场：清单、搜索词、正在安装的插件 id
+  const [market, setMarket] = useState<MarketPlugin[] | null>(null);
+  const [marketQuery, setMarketQuery] = useState("");
+  const [installingId, setInstallingId] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -69,6 +80,24 @@ export function PluginsSettings() {
       })
       .catch((e: unknown) => {
         if (alive) setError(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // 市场清单与本地清单并行加载；市场失败不阻塞本页（只提示市场那一段）。
+  useEffect(() => {
+    let alive = true;
+    fetchPluginMarket()
+      .then((list) => {
+        if (alive) setMarket(list);
+      })
+      .catch((e: unknown) => {
+        if (alive) {
+          setMarket([]);
+          setError(e instanceof Error ? e.message : String(e));
+        }
       });
     return () => {
       alive = false;
@@ -114,6 +143,49 @@ export function PluginsSettings() {
       setUploading(false);
     }
   }, [t]);
+
+  // 安装 / 更新一个市场插件：后端下载→校验→安装；完成后刷新本地清单与市场状态。
+  const installFromMarketItem = useCallback(
+    async (item: MarketPlugin) => {
+      setInstallingId(item.id);
+      setError(null);
+      try {
+        setPlugins(await installFromMarket(item.id, item.version));
+        void queryClient.invalidateQueries({
+          queryKey: PLUGIN_CONTRIBUTIONS_QUERY_KEY,
+        });
+        void queryClient.invalidateQueries({
+          queryKey: PLUGIN_VIEWS_QUERY_KEY,
+        });
+        // 重新拉市场，更新「已安装 / 可更新」标记
+        const q = marketQuery.trim();
+        setMarket(q ? await searchPluginMarket(q) : await fetchPluginMarket());
+      } catch (e: unknown) {
+        setError(
+          t("plugins.install_failed", {
+            reason: e instanceof Error ? e.message : String(e),
+          }),
+        );
+      } finally {
+        setInstallingId(null);
+      }
+    },
+    [marketQuery, t],
+  );
+
+  const runMarketSearch = useCallback(async () => {
+    setError(null);
+    try {
+      const q = marketQuery.trim();
+      setMarket(q ? await searchPluginMarket(q) : await fetchPluginMarket());
+    } catch (e: unknown) {
+      setError(
+        t("plugins.market_load_failed", {
+          reason: e instanceof Error ? e.message : String(e),
+        }),
+      );
+    }
+  }, [marketQuery, t]);
 
   const toggle = useCallback(async (plugin: PluginMeta, next: boolean) => {
     setBusyId(plugin.id);
@@ -316,6 +388,123 @@ export function PluginsSettings() {
                 </div>
               );
             })}
+          </div>
+        )}
+      </SectionCard>
+
+      {/* 官方插件市场：列出官方 registry 里的插件，未装的给「安装」，有新版本的给「更新」 */}
+      <SectionCard
+        icon={<Store className="size-4" />}
+        title={t("plugins.market_title")}
+        description={t("plugins.market_desc")}
+        action={
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="search"
+                value={marketQuery}
+                placeholder={t("plugins.market_search_placeholder")}
+                aria-label={t("plugins.market_search")}
+                onChange={(event) => setMarketQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void runMarketSearch();
+                }}
+                className="h-8 w-44 rounded-md border border-border bg-background pl-7 pr-2 text-xs text-foreground outline-none focus:border-primary"
+              />
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              className="shrink-0"
+              onPress={() => void runMarketSearch()}
+            >
+              {t("plugins.market_search")}
+            </Button>
+          </div>
+        }
+      >
+        {market === null ? (
+          <p className="px-1 py-2 text-xs text-muted-foreground">
+            {t("common.loading")}
+          </p>
+        ) : market.length === 0 ? (
+          <p className="px-1 py-2 text-xs text-muted-foreground">
+            {t("plugins.market_empty")}
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {market.map((item) => (
+              <div
+                key={item.id}
+                data-testid={`plugin-market-item-${item.id}`}
+                className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border/60 p-3.5"
+              >
+                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                  <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <Store className="size-4" aria-hidden />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <h3 className="text-sm font-medium text-foreground">
+                        {item.name}
+                      </h3>
+                      {item.tier && (
+                        <Chip
+                          size="sm"
+                          variant="tertiary"
+                          className="border border-border text-muted-foreground"
+                        >
+                          {t(
+                            item.tier === "community"
+                              ? "plugins.tier_community"
+                              : item.tier === "thirdparty"
+                                ? "plugins.tier_thirdparty"
+                                : "plugins.tier_official",
+                          )}
+                        </Chip>
+                      )}
+                      {item.version && (
+                        <span className="text-[11px] text-muted-foreground/70">
+                          v{item.version}
+                        </span>
+                      )}
+                      {item.installed && !item.updateAvailable && (
+                        <span className="text-[11px] text-muted-foreground/70">
+                          {t("plugins.market_installed")}
+                        </span>
+                      )}
+                    </div>
+                    {item.description && (
+                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                        {item.description}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center">
+                  {item.installed && !item.updateAvailable ? (
+                    <Button size="sm" variant="ghost" isDisabled>
+                      {t("plugins.market_installed")}
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant={item.updateAvailable ? "secondary" : "primary"}
+                      isDisabled={installingId === item.id}
+                      onPress={() => void installFromMarketItem(item)}
+                    >
+                      <Download className="size-4" />
+                      {installingId === item.id
+                        ? t("plugins.market_updating")
+                        : item.updateAvailable
+                          ? t("plugins.market_update")
+                          : t("plugins.market_install")}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </SectionCard>

@@ -362,3 +362,51 @@ export function pollZhihuLoginStatus(
     `/api/video/zhihu/login/qrcode?key=${encodeURIComponent(key)}`,
   );
 }
+
+/** 市场里的一个官方插件（对应后端 GET /api/plugins/market 的 items）。 */
+export type MarketPlugin = {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  author?: string;
+  /** 层级：official（官方）/ community（社区）/ thirdparty（第三方） */
+  tier?: string;
+  /** 平台键（linux-amd64 / darwin-arm64 …）→ 下载信息 */
+  platforms: Record<string, { url: string; sha256: string; size: number }>;
+  installed: boolean;
+  installedVersion?: string;
+  updateAvailable: boolean;
+};
+
+function normalizeMarket(data: { plugins?: MarketPlugin[] | null }): MarketPlugin[] {
+  return (data.plugins ?? []).map((it) => ({
+    ...it,
+    tier: it.tier ?? "official",
+    installed: it.installed ?? false,
+    updateAvailable: it.updateAvailable ?? false,
+    platforms: it.platforms ?? {},
+  }));
+}
+
+/** 官方插件市场清单（带本机安装/更新状态）。 */
+export function fetchPluginMarket(): Promise<MarketPlugin[]> {
+  return request<{ plugins: MarketPlugin[] }>("/api/plugins/market").then(normalizeMarket);
+}
+
+/** 在官方市场里按关键字搜索。 */
+export function searchPluginMarket(query: string): Promise<MarketPlugin[]> {
+  const q = encodeURIComponent(query.trim());
+  return request<{ plugins: MarketPlugin[] }>(`/api/plugins/market/search?q=${q}`).then(normalizeMarket);
+}
+
+/**
+ * 从官方市场安装（或更新）一个插件：后端下载当前平台包 → 校验 sha256 → 安装。
+ * 与上传一样回整份插件清单，页面直接 setState。
+ */
+export function installFromMarket(id: string, version?: string): Promise<PluginMeta[]> {
+  return request<{ plugins: PluginMeta[] }>("/api/plugins/market/install", {
+    method: "POST",
+    body: JSON.stringify({ id, version: version ?? "" }),
+  }).then(normalizeList);
+}

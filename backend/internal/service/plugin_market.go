@@ -51,6 +51,7 @@ type MarketItem struct {
 	Description      string                    `json:"description"`
 	Version          string                    `json:"version"` // 源里的最新版本
 	Author           string                    `json:"author,omitempty"`
+	Tier             string                    `json:"tier"`
 	Platforms        map[string]MarketPlatform `json:"platforms"`
 	Installed        bool                      `json:"installed"`
 	InstalledVersion string                    `json:"installedVersion,omitempty"`
@@ -71,6 +72,7 @@ type marketItem struct {
 	Description string                    `json:"description"`
 	Version     string                    `json:"version"`
 	Author      string                    `json:"author,omitempty"`
+	Tier        string                    `json:"tier,omitempty"`
 	Platforms   map[string]MarketPlatform `json:"platforms"`
 }
 
@@ -106,12 +108,17 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 		if strings.TrimSpace(it.ID) == "" {
 			continue
 		}
+		tier := it.Tier
+		if tier == "" {
+			tier = "official" // 官方 registry 默认全标 official；社区/第三方由 P5 topic 发现填。
+		}
 		out = append(out, MarketItem{
 			ID:          it.ID,
 			Name:        it.Name,
 			Description: it.Description,
 			Version:     it.Version,
 			Author:      it.Author,
+			Tier:        tier,
 			Platforms:   it.Platforms,
 		})
 	}

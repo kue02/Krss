@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => ({
   rescanPlugins: vi.fn(),
   uninstallPlugin: vi.fn(),
   uploadPlugin: vi.fn(),
+  fetchPluginMarket: vi.fn(),
+  searchPluginMarket: vi.fn(),
+  installFromMarket: vi.fn(),
 }));
 
 /** 只回 key，不拉 i18n 资源（与同目录既有测试一致）；带 params 的键把插值拼进结果 */
@@ -36,6 +39,9 @@ vi.mock("@/plugins/api", () => ({
   rescanPlugins: mocks.rescanPlugins,
   uninstallPlugin: mocks.uninstallPlugin,
   uploadPlugin: mocks.uploadPlugin,
+  fetchPluginMarket: mocks.fetchPluginMarket,
+  searchPluginMarket: mocks.searchPluginMarket,
+  installFromMarket: mocks.installFromMarket,
 }));
 
 /**
@@ -73,6 +79,9 @@ beforeEach(() => {
   );
   mocks.uninstallPlugin.mockResolvedValue([]);
   mocks.uploadPlugin.mockResolvedValue([]);
+  mocks.fetchPluginMarket.mockResolvedValue([]);
+  mocks.searchPluginMarket.mockResolvedValue([]);
+  mocks.installFromMarket.mockResolvedValue([]);
 });
 
 describe("设置 → 插件（55-8）", () => {
@@ -255,5 +264,31 @@ describe("设置 → 插件（55-8）", () => {
     expect(mocks.uninstallPlugin).not.toHaveBeenCalled();
     // 卡片还在
     expect(screen.getByText("Demo Ext")).toBeTruthy();
+  });
+  it("市场：列出官方插件，点安装调用 installFromMarket 并刷新列表", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    mocks.fetchPluginMarket.mockResolvedValue([
+      {
+        id: "bark",
+        name: "Bark 推送",
+        description: "推送到手机",
+        version: "0.0.1",
+        tier: "official",
+        platforms: {},
+        installed: false,
+        updateAvailable: false,
+      },
+    ]);
+    mocks.installFromMarket.mockResolvedValue([
+      plugin({ id: "bark", name: "Bark 推送", builtin: false, transport: "http" }),
+    ]);
+
+    render(<PluginsSettings />);
+    await screen.findByText("Bark 推送");
+    fireEvent.click(screen.getByText("plugins.market_install"));
+
+    await waitFor(() =>
+      expect(mocks.installFromMarket).toHaveBeenCalledWith("bark", "0.0.1"),
+    );
   });
 });
