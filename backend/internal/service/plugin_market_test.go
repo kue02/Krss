@@ -1,0 +1,86 @@
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/kue02/krss/sdk/plugin"
+)
+
+const sampleRegistry = `{
+  "version": 1,
+  "generatedAt": "2026-12-02",
+  "plugins": [
+    {"id":"bark","name":"Bark 推送","description":"推送到手机","version":"1.1.0",
+     "platforms":{"darwin-arm64":{"url":"https://example.com/bark.zip","sha256":"abc","size":12}}},
+    {"id":"rsshub","name":"RSSHub","description":"实例适配","version":"1.0.0","platforms":{}}
+  ]
+}`
+
+func TestFetchPluginMarket(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(sampleRegistry))
+	}))
+	defer ts.Close()
+	items, err := FetchPluginMarket(context.Background(), ts.Client(), ts.URL)
+	require.NoError(t, err)
+	require.Len(t, items, 2)
+	require.Equal(t, "bark", items[0].ID)
+	require.Equal(t, "1.1.0", items[0].Version)
+	require.Equal(t, "https://example.com/bark.zip", items[0].Platforms["darwin-arm64"].URL)
+}
+
+func TestFetchPluginMarket_Non200(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer ts.Close()
+	_, err := FetchPluginMarket(context.Background(), ts.Client(), ts.URL)
+	require.ErrorIs(t, err, ErrPluginMarketUnavailable)
+}
+
+func TestDownloadAndVerify_OK(t *testing.T) {
+	payload := []byte("PK\x03\x04fake-zip")
+	sum := sha256.Sum256(payload)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(payload)
+	}))
+	defer ts.Close()
+	got, err := downloadAndVerify(context.Background(), ts.Client(), MarketPlatform{URL: ts.URL, SHA256: hex.EncodeToString(sum[:])})
+	require.NoError(t, err)
+	require.Equal(t, payload, got)
+}
+
+func TestDownloadAndVerify_ChecksumMismatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("data"))
+	}))
+	defer ts.Close()
+	_, err := downloadAndVerify(context.Background(), ts.Client(), MarketPlatform{URL: ts.URL, SHA256: "deadbeef"})
+	require.ErrorIs(t, err, ErrPluginMarketChecksum)
+}
+
+func TestDownloadAndVerify_NoURL(t *testing.T) {
+	_, err := downloadAndVerify(context.Background(), http.DefaultClient, MarketPlatform{})
+	require.ErrorIs(t, err, ErrPluginMarketNoPlatform)
+}
+
+func TestMarketState(t *testing.T) {
+	items := []MarketItem{{ID: "bark", Version: "1.1.0"}, {ID: "rsshub", Version: "1.0.0"}}
+	installed := []plugin.CatalogItem{
+		{Meta: plugin.Meta{ID: "bark", Version: "1.0.0"}},   // 旧版本 → 可更新
+		{Meta: plugin.Meta{ID: "rsshub", Version: "1.0.0"}}, // 同版本 → 无更新
+	}
+	out := marketState(items, installed)
+	require.True(t, out[0].Installed)
+	require.Equal(t, "1.0.0", out[0].InstalledVersion)
+	require.True(t, out[0].UpdateAvailable)
+	require.True(t, out[1].Installed)
+	require.False(t, out[1].UpdateAvailable)
+}

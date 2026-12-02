@@ -51,6 +51,11 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	// 清单里的固定段：必须在 /plugins/:id 之前注册
 	g.GET("/plugins/contributions", h.ListContributions)
 	g.GET("/plugins/views", h.ListViews)
+	// 插件市场（P3）：官方 registry.json 浏览 / 搜索 / 一键安装。走独立小接口 + 类型断言，
+	// 不往 PluginService 接口加方法（同 UploadPlugin / DataTokenResolver 的取舍）。
+	g.GET("/plugins/market", h.Market)
+	g.GET("/plugins/market/search", h.SearchMarket)
+	g.POST("/plugins/market/install", h.InstallFromMarket)
 	g.PATCH("/plugins/:id", h.SetEnabled)
 	g.DELETE("/plugins/:id", h.Uninstall)
 	g.GET("/plugins/:id/settings", h.GetSettings)
@@ -778,4 +783,70 @@ func validUIAssetPath(subpath string) bool {
 		return false
 	}
 	return !strings.ContainsAny(decoded, "\\\x00")
+}
+
+// pluginMarket 只由真实现（pluginService）提供：浏览 / 搜索 / 安装官方市场插件。
+type pluginMarket interface {
+	Market(ctx context.Context) ([]service.MarketItem, error)
+	SearchMarket(ctx context.Context, query string) ([]service.MarketItem, error)
+	InstallFromMarket(ctx context.Context, id, version string) ([]plugin.CatalogItem, error)
+}
+
+type pluginMarketResponse struct {
+	Plugins []service.MarketItem `json:"plugins"`
+}
+
+// Market 官方插件市场清单（带本机安装/更新状态）。
+// @Router /api/plugins/market [get]
+func (h *PluginHandler) Market(c echo.Context) error {
+	m, ok := h.service.(pluginMarket)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持插件市场"})
+	}
+	items, err := m.Market(c.Request().Context())
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, pluginMarketResponse{Plugins: items})
+}
+
+// SearchMarket 按关键字过滤官方市场（?q=）。
+// @Router /api/plugins/market/search [get]
+func (h *PluginHandler) SearchMarket(c echo.Context) error {
+	m, ok := h.service.(pluginMarket)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持插件市场"})
+	}
+	items, err := m.SearchMarket(c.Request().Context(), c.QueryParam("q"))
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, pluginMarketResponse{Plugins: items})
+}
+
+type pluginMarketInstallRequest struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+}
+
+// InstallFromMarket 从官方市场安装（或更新）一个插件：{id, version?}。
+// @Router /api/plugins/market/install [post]
+func (h *PluginHandler) InstallFromMarket(c echo.Context) error {
+	m, ok := h.service.(pluginMarket)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持插件市场"})
+	}
+	var req pluginMarketInstallRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "请求体不合法"})
+	}
+	if strings.TrimSpace(req.ID) == "" {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "缺少插件 id"})
+	}
+	items, err := m.InstallFromMarket(c.Request().Context(), req.ID, req.Version)
+	if err != nil {
+		logger.Error("plugin market install failed", "module", "handler", "action", "install", "resource", "plugin", "result", "failed", "id", req.ID, "error", err)
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusCreated, pluginCatalogResponse{Plugins: toCatalogItems(items)})
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 
 	"github.com/kue02/krss/sdk/model"
@@ -85,6 +86,10 @@ type pluginService struct {
 	net *PluginNetService
 	// netClientFactory 代抓的出网客户端工厂（与 RSS 抓取同一套代理配置，含智能档）。
 	netClientFactory *network.ClientFactory
+	// 插件市场（P3）：registry.json 地址与 HTTP 客户端，nil 用默认/环境变量。
+	marketURL    string
+	marketClient *http.Client
+	market       marketCache
 }
 
 // InvokeEntryReader / InvokeFeedReader / InvokeFilterReader 是界面直调需要的只读能力。
@@ -127,6 +132,16 @@ func WithPluginDataRepo(data repository.PluginDataRepository) PluginServiceOptio
 // WithPluginNetOutboundClient 让评论插件的代抓走统一出网客户端（复用 Feed/全局代理与智能档）。
 func WithPluginNetOutboundClient(f *network.ClientFactory) PluginServiceOption {
 	return func(s *pluginService) { s.netClientFactory = f }
+}
+
+// WithPluginMarket 覆盖插件市场 registry.json 地址与 HTTP 客户端（测试 / 私有源）。
+func WithPluginMarket(url string, client *http.Client) PluginServiceOption {
+	return func(s *pluginService) {
+		s.marketURL = url
+		if client != nil {
+			s.marketClient = client
+		}
+	}
 }
 
 func NewPluginService(registry *plugin.Registry, plugins repository.PluginRepository, settings repository.SettingsRepository, opts ...PluginServiceOption) PluginService {
