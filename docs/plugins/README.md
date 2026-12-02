@@ -11,6 +11,18 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 
 外部插件是**即装即用**的：上传后默认停用，确认来源可信再打开开关。宿主不把插件当成安全边界——插件的 `permissions` 是能力声明，不是沙箱；安装外部插件等于在本机运行它的代码。
 
+## 官方插件仓与插件市场
+
+原本内置的 7 个插件（bark、rsshub、B 站 / YouTube / 知乎评论、GitHub 头像、微信公众号正文）已迁到官方仓 <https://github.com/kue02/krss-plugins>，不再编译进主程序。插件页的「官方插件市场」直接读该仓的 `registry.json`，一键安装 / 更新；升级老实例时，原来启用的内置插件会在后台自动从市场补装。
+
+后端三个接口（都需要登录态）：
+
+- `GET /api/plugins/market` — 官方市场清单，带本机安装 / 更新状态；
+- `GET /api/plugins/market/search?q=` — 官方清单 + GitHub topic `krss-plugin` 社区发现（社区项只做展示，`tier=community`，无平台包时不提供安装）；
+- `POST /api/plugins/market/install` `{id, version?}` — 下载当前平台包 → 校验 sha256 → 安装（已装则先归档旧目录，实现更新）。
+
+`registry.json` 可用环境变量 `KRSS_PLUGIN_MARKET_URL` 指向私有镜像；GitHub topic 发现可用 `KRSS_PLUGIN_TOPIC_URL` 覆盖，设为 `off` 关闭。
+
 ## 5 分钟跑通一个外部插件
 
 1. 新建目录 `my-plugin/`，写 `plugin.json`（字段见 [manifest.md](manifest.md)）：
