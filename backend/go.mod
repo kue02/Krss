@@ -11,6 +11,7 @@ require (
 	github.com/gabriel-vasile/mimetype v1.4.13
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/uuid v1.6.0
+	github.com/kue02/krss/sdk v0.0.0
 	github.com/labstack/echo/v4 v4.15.3
 	github.com/mmcdole/gofeed v1.5.0
 	github.com/openai/openai-go/v3 v3.37.0
@@ -90,3 +91,5 @@ require (
 	modernc.org/memory v1.11.0 // indirect
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
+
+replace github.com/kue02/krss/sdk => ../sdk

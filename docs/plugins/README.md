@@ -29,15 +29,16 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
    }
    ```
 
-2. 写 `main.go`，用 SDK 托管（完整可运行示例见 `backend/cmd/examples/hello-menu/`）。注意 SDK 是 `krss/backend/internal/...` 的 internal 包，插件源码必须放在 backend 模块内（例如 `backend/cmd/my-plugin/`）；树外独立 module 无法直接 import internal 包：
+2. 写 `main.go`，用 SDK 托管（完整可运行示例见 `backend/cmd/examples/hello-menu/`）。SDK 现为独立公共 module `github.com/kue02/krss/sdk`，第三方可在**树外独立 module** 中直接引入：`go get github.com/kue02/krss/sdk`。
 
    ```go
    package main
 
    import (
        "context"
-       "krss/backend/internal/plugin"
-       "krss/backend/internal/plugin/sdk"
+
+       "github.com/kue02/krss/sdk"
+       "github.com/kue02/krss/sdk/plugin"
    )
 
    type Plugin struct{}

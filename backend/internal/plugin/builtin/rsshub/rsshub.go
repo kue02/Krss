@@ -19,8 +19,8 @@ import (
 	"regexp"
 	"strings"
 
-	"krss/backend/internal/model"
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/model"
+	"github.com/kue02/krss/sdk/plugin"
 )
 
 func init() { plugin.MustRegister(New()) }
@@ -44,11 +44,11 @@ func (Plugin) settings() plugin.Settings {
 
 func (Plugin) Meta() plugin.Meta {
 	return plugin.Meta{
-		ID:   "rsshub",
-		Name: "RSSHub 适配",
+		ID:          "rsshub",
+		Name:        "RSSHub 适配",
 		Description: "换到自己的 RSSHub 实例。",
-		Version: "1.0.0",
-		Builtin: true,
+		Version:     "1.0.0",
+		Builtin:     true,
 		// DefaultEnabled 留 nil = 默认启用：稳定能力，老实例升级后行为零变化。
 	}
 }

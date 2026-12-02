@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/plugin"
 )
 
 // defaultOffPlugin 声明 DefaultEnabled=false 的假插件。

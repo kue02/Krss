@@ -3,7 +3,7 @@ package plugin
 import (
 	"context"
 
-	"krss/backend/internal/model"
+	"github.com/kue02/krss/sdk/model"
 )
 
 // 56-21 正文装饰契约：插件不许碰 DOM，只声明「哪一段、什么样式」，怎么画由宿主决定。

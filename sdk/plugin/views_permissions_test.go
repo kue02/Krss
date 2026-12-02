@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/plugin"
 )
 
 // viewStub 一个只会注册视图的插件。

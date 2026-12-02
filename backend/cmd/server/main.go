@@ -15,11 +15,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/config"
 	"krss/backend/internal/db"
 	"krss/backend/internal/handler"
 	transport "krss/backend/internal/http"
-	"krss/backend/internal/plugin"
 	"krss/backend/internal/plugin/builtin/bark"              // 内置插件：Bark 推送（55-12）
 	_ "krss/backend/internal/plugin/builtin/bilicomments"    // 内置插件：B 站视频评论面板
 	_ "krss/backend/internal/plugin/builtin/githubavatar"    // 内置插件：GitHub 订阅显示账号头像

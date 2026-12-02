@@ -3,7 +3,7 @@ package plugin
 import (
 	"context"
 
-	"krss/backend/internal/model"
+	"github.com/kue02/krss/sdk/model"
 )
 
 // FeedIconProvider 是可选扩展点：插件可为一个订阅源提供它应使用的图标 URL。

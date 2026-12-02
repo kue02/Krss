@@ -15,8 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/handler"
-	"krss/backend/internal/plugin"
 	"krss/backend/internal/service"
 	"krss/backend/internal/service/mock"
 )

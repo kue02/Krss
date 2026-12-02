@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"krss/backend/internal/model"
+	"github.com/kue02/krss/sdk/model"
 )
 
 // Surface 是宿主暴露的「可插入位置」。名单由 krss 单方面决定，插件只能用这些。

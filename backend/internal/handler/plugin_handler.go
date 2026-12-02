@@ -14,8 +14,8 @@ import (
 
 	"github.com/labstack/echo/v4"
 
-	"krss/backend/internal/plugin"
-	"krss/backend/internal/plugin/sdk"
+	"github.com/kue02/krss/sdk"
+	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/service"
 	"krss/backend/pkg/logger"
 )

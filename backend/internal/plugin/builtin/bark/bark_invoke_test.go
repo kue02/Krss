@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"testing"
 
-	"krss/backend/internal/model"
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/model"
+	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/plugin/builtin/bark"
 
 	"github.com/stretchr/testify/require"

@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"krss/backend/internal/plugin/sdk"
+	"github.com/kue02/krss/sdk"
 )
 
 // TestData_UsesHostAPIWithPluginToken 插件进程没有登录态，只能拿 spawn 时注入的 token

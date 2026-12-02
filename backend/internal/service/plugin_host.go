@@ -31,7 +31,7 @@ import (
 	"syscall"
 	"time"
 
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/repository"
 	"krss/backend/pkg/logger"
 )

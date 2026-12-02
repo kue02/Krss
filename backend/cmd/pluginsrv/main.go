@@ -13,8 +13,8 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/kue02/krss/sdk"
 	demoplugin "krss/backend/cmd/examples/demo"
-	"krss/backend/internal/plugin/sdk"
 	"krss/backend/pkg/logger"
 )
 

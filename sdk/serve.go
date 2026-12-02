@@ -30,8 +30,8 @@ import (
 	"strings"
 	"sync"
 
-	"krss/backend/internal/model"
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/model"
+	"github.com/kue02/krss/sdk/plugin"
 )
 
 // Serve 起 Unix socket 服务并阻塞到 ctx 取消 / 进程收到信号。

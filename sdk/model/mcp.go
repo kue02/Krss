@@ -67,10 +67,10 @@ type MCPServer struct {
 	OAuthScope        string
 	OAuthAuthServer   string
 	// LastFailure 上次失败的结构化 JSON（桶/细分/建议/原始返回 —— 16-12，三处共用）。
-	LastFailure  *string
-	LastUsedAt   *time.Time
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	LastFailure *string
+	LastUsedAt  *time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // HasPurpose 该连接是否被标记为某个用途。
@@ -132,8 +132,8 @@ type MCPFeedConfig struct {
 	ResourceURI string         `json:"resourceUri,omitempty"`
 	Arguments   map[string]any `json:"arguments,omitempty"`
 	// Limit 每次取一页的条数（默认只取一页 —— 否则首次接入会把几千条灌进来）。
-	Limit   int              `json:"limit,omitempty"`
-	Mapping MCPFieldMapping  `json:"mapping"`
+	Limit   int             `json:"limit,omitempty"`
+	Mapping MCPFieldMapping `json:"mapping"`
 	// Pagination 追历史配置（16-8：默认 single 只取一页；history 做单次调用内 cursor 循环）。
 	Pagination *MCPPagination `json:"pagination,omitempty"`
 	// Tier 建源时判定出的「四档」来源；KeyLevel 是去重键实际用了哪一级（界面只显示它）。

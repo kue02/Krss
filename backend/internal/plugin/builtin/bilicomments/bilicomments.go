@@ -14,7 +14,7 @@ import (
 	"embed"
 	"io/fs"
 
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/plugin"
 )
 
 const pluginID = "bilicomments"

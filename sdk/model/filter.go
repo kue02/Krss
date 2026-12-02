@@ -139,11 +139,11 @@ func (a FilterActions) AffectsEntryAI() bool {
 
 // Filter 一条过滤规则（Kind=view 时是「保存筛选视图」，引擎不执行）。
 type Filter struct {
-	ID            int64
-	Name          string
-	Enabled       bool
-	Position      int
-	Kind          string
+	ID        int64
+	Name      string
+	Enabled   bool
+	Position  int
+	Kind      string
 	ScopeType string
 	ScopeID   *int64
 	// ScopeIDs 多选范围时的 id 集合（scope_type='feed' 时为订阅 id、='folder' 时为文件夹 id；空 = 用 ScopeID 的单个）。
@@ -151,7 +151,7 @@ type Filter struct {
 	// ContentTypes 视图只在哪些内容类型下显示（空 = 都显示，老行为）。
 	ContentTypes []string
 	// Icon 视图的自定义图标：`builtin:<key>` / `emoji:<字符>` / `data:image/...`；空 = 用默认图标。
-	Icon string
+	Icon          string
 	Conditions    []FilterCondition
 	Actions       FilterActions
 	MatchCount    int64

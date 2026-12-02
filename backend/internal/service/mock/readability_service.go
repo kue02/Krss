@@ -13,7 +13,7 @@ import (
 	context "context"
 	reflect "reflect"
 
-	plugin "krss/backend/internal/plugin"
+	plugin "github.com/kue02/krss/sdk/plugin"
 	service "krss/backend/internal/service"
 
 	gomock "go.uber.org/mock/gomock"

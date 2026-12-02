@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"strings"
 
-	"krss/backend/internal/model"
+	"github.com/kue02/krss/sdk/model"
 )
 
 // Meta 插件元信息（manifest 的 Go 形态）。

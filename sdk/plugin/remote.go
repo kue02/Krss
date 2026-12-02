@@ -31,7 +31,7 @@ import (
 	"strings"
 	"time"
 
-	"krss/backend/internal/model"
+	"github.com/kue02/krss/sdk/model"
 )
 
 // ErrActionNotTestable 插件没给这个动作实现 ActionTester（远端 /test 返回 400 时用它；

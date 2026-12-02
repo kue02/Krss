@@ -21,7 +21,7 @@ import (
 	"io/fs"
 	"strconv"
 
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/plugin"
 )
 
 const (

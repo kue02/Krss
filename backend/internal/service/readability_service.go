@@ -16,8 +16,8 @@ import (
 	"github.com/Noooste/azuretls-client"
 	"golang.org/x/net/html"
 
+	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/config"
-	"krss/backend/internal/plugin"
 	"krss/backend/internal/repository"
 	"krss/backend/pkg/logger"
 	"krss/backend/pkg/network"

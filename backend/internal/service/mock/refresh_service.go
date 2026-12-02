@@ -11,7 +11,7 @@ package mock
 
 import (
 	context "context"
-	plugin "krss/backend/internal/plugin"
+	plugin "github.com/kue02/krss/sdk/plugin"
 	service "krss/backend/internal/service"
 	reflect "reflect"
 

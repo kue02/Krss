@@ -2,11 +2,10 @@ package plugin
 
 import (
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"sync"
-
-	"krss/backend/pkg/logger"
 )
 
 // Registry 插件注册表。并发安全：启动时 Register，运行时读（dispatch 路径）。
@@ -329,7 +328,7 @@ func sanitizeViews(pluginID string, items []View, customAllowed bool, permission
 			}
 		}
 		if reason != "" {
-			logger.Warn("plugin view dropped",
+			slog.Warn("plugin view dropped",
 				"module", "plugin", "action", "sanitize", "resource", "view", "result", "dropped",
 				"pluginId", pluginID, "id", item.ID, "kind", item.Kind, "reason", reason)
 			continue
@@ -450,7 +449,7 @@ func sanitizeContributions(pluginID string, items []Contribution, permissions []
 			reason = "duplicate id in surface"
 		}
 		if reason != "" {
-			logger.Warn("plugin contribution dropped",
+			slog.Warn("plugin contribution dropped",
 				"module", "plugin", "action", "sanitize", "resource", "contribution", "result", "dropped",
 				"pluginId", pluginID, "id", item.ID, "surface", string(item.Surface), "reason", reason)
 			continue

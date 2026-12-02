@@ -9,7 +9,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 
-	"krss/backend/internal/model"
+	"github.com/kue02/krss/sdk/model"
 	"krss/backend/internal/service"
 	"krss/backend/pkg/logger"
 )
@@ -67,18 +67,18 @@ type filterActionsPayload struct {
 }
 
 type filterWriteRequest struct {
-	Name       string                   `json:"name"`
-	Enabled    *bool                    `json:"enabled"`
-	Position   *int                     `json:"position"`
-	Kind       string                   `json:"kind"`
-	ScopeType  string                   `json:"scopeType"`
-	ScopeID    *string                  `json:"scopeId"`
-	ScopeIDs   []string                 `json:"scopeIds"`
+	Name      string   `json:"name"`
+	Enabled   *bool    `json:"enabled"`
+	Position  *int     `json:"position"`
+	Kind      string   `json:"kind"`
+	ScopeType string   `json:"scopeType"`
+	ScopeID   *string  `json:"scopeId"`
+	ScopeIDs  []string `json:"scopeIds"`
 	// 视图专用（用户 11-5）：只在哪些内容类型下显示 / 自定义图标
 	ContentTypes []string                 `json:"contentTypes"`
 	Icon         string                   `json:"icon"`
 	Conditions   []filterConditionRequest `json:"conditions"`
-	Actions    filterActionsPayload     `json:"actions"`
+	Actions      filterActionsPayload     `json:"actions"`
 }
 
 type filterResponse struct {
@@ -116,11 +116,11 @@ type filterPreviewItem struct {
 }
 
 type filterPreviewResponse struct {
-	Scanned       int                 `json:"scanned"`
-	MatchedCount  int                 `json:"matchedCount"`
-	MuteCount     int                 `json:"muteCount"`
-	MarkReadCount int                 `json:"markReadCount"`
-	StarCount     int                 `json:"starCount"`
+	Scanned       int `json:"scanned"`
+	MatchedCount  int `json:"matchedCount"`
+	MuteCount     int `json:"muteCount"`
+	MarkReadCount int `json:"markReadCount"`
+	StarCount     int `json:"starCount"`
 	// AI 条件的预览口径：吃了几条已有判定缓存、多少条因为「没判过/正文太短/到上限」没算数
 	AIChecked     int                 `json:"aiChecked"`
 	AISkipped     int                 `json:"aiSkipped"`
@@ -493,16 +493,16 @@ func (h *FilterHandler) RevertImpact(c echo.Context) error {
 			Starred:     item.Starred,
 			Muted:       item.Muted,
 			Actions: filterActionsPayload{
-				Mute:       item.Actions.Mute,
-				Unmute:     item.Actions.Unmute,
-				MarkRead:   item.Actions.MarkRead,
-				MarkUnread: item.Actions.MarkUnread,
-				Star:       item.Actions.Star,
-				Unstar:     item.Actions.Unstar,
-				KeepOnly:   item.Actions.KeepOnly,
-				Translate:  item.Actions.Translate,
-				Summarize:  item.Actions.Summarize,
-				Webhook:    item.Actions.Webhook,
+				Mute:          item.Actions.Mute,
+				Unmute:        item.Actions.Unmute,
+				MarkRead:      item.Actions.MarkRead,
+				MarkUnread:    item.Actions.MarkUnread,
+				Star:          item.Actions.Star,
+				Unstar:        item.Actions.Unstar,
+				KeepOnly:      item.Actions.KeepOnly,
+				Translate:     item.Actions.Translate,
+				Summarize:     item.Actions.Summarize,
+				Webhook:       item.Actions.Webhook,
 				PluginActions: item.Actions.PluginActions,
 			},
 		}
@@ -754,34 +754,34 @@ func toFilterResponse(filter model.Filter) filterResponse {
 
 func toActionsPayload(actions model.FilterActions) filterActionsPayload {
 	return filterActionsPayload{
-		Mute:       actions.Mute,
-		Unmute:     actions.Unmute,
-		MarkRead:   actions.MarkRead,
-		MarkUnread: actions.MarkUnread,
-		Star:       actions.Star,
-		Unstar:     actions.Unstar,
-		KeepOnly:   actions.KeepOnly,
-		Translate:  actions.Translate,
-		Summarize:  actions.Summarize,
-		Webhook:    actions.Webhook,
-		WebhookURL: actions.WebhookURL,
+		Mute:          actions.Mute,
+		Unmute:        actions.Unmute,
+		MarkRead:      actions.MarkRead,
+		MarkUnread:    actions.MarkUnread,
+		Star:          actions.Star,
+		Unstar:        actions.Unstar,
+		KeepOnly:      actions.KeepOnly,
+		Translate:     actions.Translate,
+		Summarize:     actions.Summarize,
+		Webhook:       actions.Webhook,
+		WebhookURL:    actions.WebhookURL,
 		PluginActions: actions.PluginActions,
 	}
 }
 
 func toFilterActions(payload filterActionsPayload) model.FilterActions {
 	return model.FilterActions{
-		Mute:       payload.Mute,
-		Unmute:     payload.Unmute,
-		MarkRead:   payload.MarkRead,
-		MarkUnread: payload.MarkUnread,
-		Star:       payload.Star,
-		Unstar:     payload.Unstar,
-		KeepOnly:   payload.KeepOnly,
-		Translate:  payload.Translate,
-		Summarize:  payload.Summarize,
-		Webhook:    payload.Webhook,
-		WebhookURL: strings.TrimSpace(payload.WebhookURL),
+		Mute:          payload.Mute,
+		Unmute:        payload.Unmute,
+		MarkRead:      payload.MarkRead,
+		MarkUnread:    payload.MarkUnread,
+		Star:          payload.Star,
+		Unstar:        payload.Unstar,
+		KeepOnly:      payload.KeepOnly,
+		Translate:     payload.Translate,
+		Summarize:     payload.Summarize,
+		Webhook:       payload.Webhook,
+		WebhookURL:    strings.TrimSpace(payload.WebhookURL),
 		PluginActions: sanitizePluginActions(payload.PluginActions),
 	}
 }

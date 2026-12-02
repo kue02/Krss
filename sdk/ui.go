@@ -16,7 +16,7 @@ import (
 	"path"
 	"strings"
 
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/plugin"
 )
 
 //go:embed ui/bridge.js

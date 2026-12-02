@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/net/html"
 
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/plugin"
 )
 
 const pluginID = "wechatread"

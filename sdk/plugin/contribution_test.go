@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/plugin"
 )
 
 // TestSurfaces 宿主暴露的插入位置名单：无重复、且每个都被 IsSupportedSurface 认可。

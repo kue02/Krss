@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/plugin"
 )
 
 // decoratorPlugin test-only 假插件：声明一段正文装饰（56-21），其它扩展点全空。

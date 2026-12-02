@@ -8,8 +8,11 @@ RUN bun run build
 
 # Stage 2: Backend Builder
 FROM golang:1.26.3 AS backend-builder
+WORKDIR /app
+# 公共插件 SDK 是独立 module，backend 通过 replace ../sdk 引用，必须一并带入构建上下文
+COPY sdk/ ./sdk/
+COPY backend/go.mod backend/go.sum ./backend/
 WORKDIR /app/backend
-COPY backend/go.mod backend/go.sum ./
 RUN go mod download
 COPY backend/ ./
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -v -o krss-server ./cmd/server/main.go

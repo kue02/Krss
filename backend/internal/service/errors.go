@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"krss/backend/internal/model"
+	"github.com/kue02/krss/sdk/model"
 )
 
 var (

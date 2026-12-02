@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/pkg/logger"
 	"krss/backend/pkg/network"
 )

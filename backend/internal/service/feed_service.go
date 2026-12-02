@@ -17,9 +17,9 @@ import (
 
 	"github.com/mmcdole/gofeed"
 
+	"github.com/kue02/krss/sdk/model"
 	"krss/backend/internal/config"
 	"krss/backend/internal/hashutil"
-	"krss/backend/internal/model"
 	"krss/backend/internal/repository"
 	"krss/backend/pkg/logger"
 	"krss/backend/pkg/network"

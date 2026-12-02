@@ -1,6 +1,6 @@
 # Go 插件 API
 
-内置插件和外部插件共用 `backend/internal/plugin` 这一套契约。外部插件只是用 `sdk.Serve` 把它托管到 Unix socket。
+内置插件和外部插件共用公共 SDK module `github.com/kue02/krss/sdk`（`plugin` 包是契约，根 `sdk` 包是运行时；源码位于仓库 `sdk/` 目录）。外部插件用 `sdk.Serve` 把插件托管到 Unix socket。
 
 ## 最小接口
 
