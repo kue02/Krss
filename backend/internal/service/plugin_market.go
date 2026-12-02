@@ -384,3 +384,42 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 	filename := fmt.Sprintf("%s-%s-%s.zip", id, target.Version, platformKey())
 	return s.InstallPackage(ctx, filename, bytes.NewReader(raw), int64(len(raw)))
 }
+
+// LegacyBuiltinIDs 曾经内置、现已迁到官方插件市场的插件 id（P2 cutover）。
+var LegacyBuiltinIDs = []string{
+	"bark", "rsshub", "bilicomments", "youtubecomments",
+	"zhihucomments", "githubavatar", "wechatread",
+}
+
+// MigrateLegacyExternal 升级迁移：旧内置插件已不再随程序编译，原来启用的插件
+// 在后台从官方市场补装成外部插件。失败只记日志（离线环境不阻塞启动），下次启动再试。
+func (s *pluginService) MigrateLegacyExternal(ctx context.Context) {
+	if s.plugins == nil {
+		return
+	}
+	states, err := s.plugins.List(ctx)
+	if err != nil {
+		slog.Warn("legacy plugin migration: 读取插件启停失败", "err", err)
+		return
+	}
+	legacy := make(map[string]bool, len(LegacyBuiltinIDs))
+	for _, id := range LegacyBuiltinIDs {
+		legacy[id] = true
+	}
+	installed := make(map[string]bool)
+	if items, err := s.Catalog(ctx); err == nil {
+		for _, it := range items {
+			installed[it.ID] = true
+		}
+	}
+	for _, st := range states {
+		if !st.Enabled || !legacy[st.ID] || installed[st.ID] {
+			continue
+		}
+		if _, err := s.InstallFromMarket(ctx, st.ID, ""); err != nil {
+			slog.Warn("legacy plugin migration: 补装失败，稍后重试", "plugin", st.ID, "err", err)
+			continue
+		}
+		slog.Info("legacy plugin migration: 已迁为外部插件", "plugin", st.ID)
+	}
+}

@@ -20,13 +20,6 @@ import (
 	"krss/backend/internal/db"
 	"krss/backend/internal/handler"
 	transport "krss/backend/internal/http"
-	"krss/backend/internal/plugin/builtin/bark"              // 内置插件：Bark 推送（55-12）
-	_ "krss/backend/internal/plugin/builtin/bilicomments"    // 内置插件：B 站视频评论面板
-	_ "krss/backend/internal/plugin/builtin/githubavatar"    // 内置插件：GitHub 订阅显示账号头像
-	"krss/backend/internal/plugin/builtin/rsshub"            // 内置插件：RSSHub 适配（55-18）
-	_ "krss/backend/internal/plugin/builtin/wechatread"      // 内置插件：微信公众号阅读模式正文抽取
-	_ "krss/backend/internal/plugin/builtin/youtubecomments" // 内置插件：YouTube 视频评论面板
-	_ "krss/backend/internal/plugin/builtin/zhihucomments"   // 内置插件：知乎文章评论面板
 	"krss/backend/internal/repository"
 	"krss/backend/internal/scheduler"
 	"krss/backend/internal/service"
@@ -115,11 +108,6 @@ func main() {
 	pluginRepo := repository.NewPluginRepository(dbConn)
 	// 插件专属数据（56-19，迁移 34）：插件存自己东西的地方，一张三段式 KV 表。
 	pluginDataRepo := repository.NewPluginDataRepository(dbConn)
-	// bark 推送插件（55-12）：出网 client 用 clientFactory 建（继承代理，与 webhook 同一套路径），
-	// 设置存储给 settingsRepo（键 plugin.bark.url）。
-	bark.Configure(clientFactory.NewHTTPClient(context.Background(), 15*time.Second), settingsRepo)
-	// RSSHub 适配插件（55-18）：只要设置存储（键 plugin.rsshub.base_url / access_key），不出网。
-	rsshub.Configure(settingsRepo)
 	// 规则引擎：抓取入库之后跑，只改条目上的标记（muted / read / starred / auto-translate）。
 	// 本项目有两条入库路径（新订阅首次抓取、刷新），两条都要过规则，所以先建它再注入。
 	// AI 与 webhook 是 P2/P3 动作的依赖：AI 供「AI 条件」与「自然语言建规则」，
@@ -202,6 +190,13 @@ func main() {
 	if _, err := pluginService.Catalog(context.Background()); err != nil {
 		logger.Error("init plugins", "error", err)
 		os.Exit(1)
+	}
+	// 旧内置插件已迁到官方外部市场：升级用户原来启用的插件，在后台从市场补装成外部插件。
+	// 失败只记日志（离线 / 未发布时不影响启动），下次启动会再试。
+	if migrator, ok := pluginService.(interface {
+		MigrateLegacyExternal(ctx context.Context)
+	}); ok {
+		go migrator.MigrateLegacyExternal(context.Background())
 	}
 
 	// Backfill icons for existing feeds (run in background)。
