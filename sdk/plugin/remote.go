@@ -28,6 +28,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -151,6 +152,7 @@ type metaResponse struct {
 	Sections         []SettingsSection  `json:"sections"`
 	EntryProcessors  []idOnly           `json:"entryProcessors"`
 	FetchClassifiers []idOnly           `json:"fetchClassifiers"`
+	Capabilities     []string           `json:"capabilities"`
 }
 
 type remoteActionMeta struct {
@@ -172,7 +174,11 @@ func (c *RemoteClient) Plugin(ctx context.Context) (Plugin, error) {
 	if strings.TrimSpace(meta.ID) == "" {
 		return nil, errors.New("plugin: 外部插件 /meta 没有 id")
 	}
-	return &remotePlugin{client: c, meta: meta, apiVersion: meta.APIVersion}, nil
+	caps := make(map[string]bool, len(meta.Capabilities))
+	for _, name := range meta.Capabilities {
+		caps[name] = true
+	}
+	return &remotePlugin{client: c, meta: meta, apiVersion: meta.APIVersion, caps: caps}, nil
 }
 
 // UIAsset 取一块插件自带的界面资源（56-24）。
@@ -313,6 +319,8 @@ type remotePlugin struct {
 	manifestViews         []View
 	manifestPermissions   []string
 	manifestNetwork       *NetworkConfig
+	// caps 是插件自报（/meta.capabilities）的可选扩展点集合，决定适配器是否发对应 RPC。
+	caps map[string]bool
 }
 
 // APIVersion 外部适配器自报的协议版本（供宿主注册时校验；不属于 plugin.Plugin 主契约）。
@@ -419,6 +427,109 @@ func (c *remoteFetchClassifier) ID() string { return c.id }
 
 func (c *remoteFetchClassifier) Classify(ctx context.Context, feed model.Feed, statusCode int, bodyHead []byte, fetchErr error) string {
 	return c.client.classify(ctx, c.id, feed, statusCode, bodyHead, fetchErr)
+}
+
+// ID 返回插件 id（ReadabilityExtractor / OriginalSiteRenderer 接口要求）。
+func (p *remotePlugin) ID() string { return p.meta.ID }
+
+// hasCapability 判断插件是否自报实现了某扩展点。
+func (p *remotePlugin) hasCapability(name string) bool {
+	if p.caps == nil {
+		return false
+	}
+	return p.caps[name]
+}
+
+// urlString 把 *url.URL 安全转成字符串（nil → 空串）。
+func urlString(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	return u.String()
+}
+
+// FeedIcon 实现 FeedIconProvider：把「这条订阅该用什么图标」的判定转给插件进程。
+func (p *remotePlugin) FeedIcon(ctx context.Context, feed model.Feed) (string, error) {
+	if !p.hasCapability("feed-icon") {
+		return "", nil
+	}
+	var out struct {
+		Icon  string `json:"icon"`
+		Error string `json:"error"`
+	}
+	if err := p.client.do(ctx, http.MethodPost, "/feed-icon", map[string]any{"feed": feed}, &out); err != nil {
+		return "", err
+	}
+	if out.Error != "" {
+		return "", errors.New(out.Error)
+	}
+	return out.Icon, nil
+}
+
+// MatchReadability 实现 ReadabilityExtractor：命中判定走插件进程（未声明能力直接 false，不发 RPC）。
+func (p *remotePlugin) MatchReadability(u *url.URL) bool {
+	if !p.hasCapability("readability") {
+		return false
+	}
+	var out struct {
+		Match bool `json:"match"`
+	}
+	if err := p.client.do(context.Background(), http.MethodPost, "/readability/match", map[string]string{"url": urlString(u)}, &out); err != nil {
+		return false
+	}
+	return out.Match
+}
+
+// ExtractReadable 实现 ReadabilityExtractor：把网页 body 交给插件抽正文。
+func (p *remotePlugin) ExtractReadable(ctx context.Context, u *url.URL, body []byte) (string, error) {
+	if !p.hasCapability("readability") {
+		return "", nil
+	}
+	var out struct {
+		HTML  string `json:"html"`
+		Error string `json:"error"`
+	}
+	req := map[string]string{"url": urlString(u), "body": base64.StdEncoding.EncodeToString(body)}
+	if err := p.client.do(ctx, http.MethodPost, "/readability/extract", req, &out); err != nil {
+		return "", err
+	}
+	if out.Error != "" {
+		return "", errors.New(out.Error)
+	}
+	return out.HTML, nil
+}
+
+// MatchOriginalSite 实现 OriginalSiteRenderer：命中判定走插件进程。
+func (p *remotePlugin) MatchOriginalSite(u *url.URL) bool {
+	if !p.hasCapability("original-site") {
+		return false
+	}
+	var out struct {
+		Match bool `json:"match"`
+	}
+	if err := p.client.do(context.Background(), http.MethodPost, "/original-site/match", map[string]string{"url": urlString(u)}, &out); err != nil {
+		return false
+	}
+	return out.Match
+}
+
+// RenderOriginalSite 实现 OriginalSiteRenderer：整页 HTML 交给插件转成可内嵌文档。
+func (p *remotePlugin) RenderOriginalSite(ctx context.Context, u *url.URL, body []byte) (string, error) {
+	if !p.hasCapability("original-site") {
+		return "", nil
+	}
+	var out struct {
+		HTML  string `json:"html"`
+		Error string `json:"error"`
+	}
+	req := map[string]string{"url": urlString(u), "body": base64.StdEncoding.EncodeToString(body)}
+	if err := p.client.do(ctx, http.MethodPost, "/original-site/render", req, &out); err != nil {
+		return "", err
+	}
+	if out.Error != "" {
+		return "", errors.New(out.Error)
+	}
+	return out.HTML, nil
 }
 
 // AttachManifest 给外部插件适配器挂上 manifest 声明（界面贡献 / 视图 / 权限 / 出网策略）。

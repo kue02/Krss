@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,6 +109,11 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("/entry-processors/", s.entryProcessor)
 	mux.HandleFunc("/fetch-classifiers/", s.fetchClassifier)
 	mux.HandleFunc("/decorate", s.decorate)
+	mux.HandleFunc("/feed-icon", s.feedIcon)
+	mux.HandleFunc("/readability/match", s.readabilityMatch)
+	mux.HandleFunc("/readability/extract", s.readabilityExtract)
+	mux.HandleFunc("/original-site/match", s.originalSiteMatch)
+	mux.HandleFunc("/original-site/render", s.originalSiteRender)
 	mux.HandleFunc("/ui/", s.uiAsset)
 	return mux
 }
@@ -125,6 +131,7 @@ type metaResponse struct {
 	Sections         []plugin.SettingsSection `json:"sections"`
 	EntryProcessors  []idOnly                 `json:"entryProcessors"`
 	FetchClassifiers []idOnly                 `json:"fetchClassifiers"`
+	Capabilities     []string                 `json:"capabilities"`
 }
 
 type actionMetaJSON struct {
@@ -146,13 +153,14 @@ func (s *server) meta(w http.ResponseWriter, _ *http.Request) {
 		meta.Builtin = false
 	}
 	out := metaResponse{
-		ID:          meta.ID,
-		Name:        meta.Name,
-		Description: meta.Description,
-		Version:     meta.Version,
-		Builtin:     meta.Builtin,
-		APIVersion:  plugin.ProtocolVersion,
-		Sections:    s.plugin.SettingsSections(),
+		ID:           meta.ID,
+		Name:         meta.Name,
+		Description:  meta.Description,
+		Version:      meta.Version,
+		Builtin:      meta.Builtin,
+		APIVersion:   plugin.ProtocolVersion,
+		Sections:     s.plugin.SettingsSections(),
+		Capabilities: s.capabilities(),
 	}
 	for _, action := range s.plugin.Actions() {
 		out.Actions = append(out.Actions, actionMetaJSON{ActionID: action.ID(), Label: action.Label(), Fields: action.Fields()})
@@ -391,6 +399,152 @@ func (s *server) decorate(w http.ResponseWriter, r *http.Request) {
 		items = []plugin.Decoration{}
 	}
 	writeJSON(w, map[string]any{"decorations": items})
+}
+
+// capabilities 列出本插件实现的可选扩展点，供宿主侧适配器决定是否走对应 RPC。
+func (s *server) capabilities() []string {
+	caps := []string{}
+	if _, ok := s.plugin.(plugin.UIAssets); ok {
+		caps = append(caps, "ui")
+	}
+	if _, ok := s.plugin.(plugin.RenderDecorator); ok {
+		caps = append(caps, "decorator")
+	}
+	if _, ok := s.plugin.(plugin.FeedIconProvider); ok {
+		caps = append(caps, "feed-icon")
+	}
+	if _, ok := s.plugin.(plugin.ReadabilityExtractor); ok {
+		caps = append(caps, "readability")
+	}
+	if _, ok := s.plugin.(plugin.OriginalSiteRenderer); ok {
+		caps = append(caps, "original-site")
+	}
+	return caps
+}
+
+// parseURLOrNil 解析 URL 字符串；空串 / 解析失败返回 nil（插件侧 Match* 需容忍 nil）。
+func parseURLOrNil(raw string) *url.URL {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil
+	}
+	return u
+}
+
+// feedIcon POST /feed-icon {feed} -> {icon}
+func (s *server) feedIcon(w http.ResponseWriter, r *http.Request) {
+	provider, ok := s.plugin.(plugin.FeedIconProvider)
+	if !ok {
+		writeError(w, http.StatusNotFound, errors.New("unsupported: feed-icon"))
+		return
+	}
+	var body struct {
+		Feed model.Feed `json:"feed"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	icon, err := provider.FeedIcon(r.Context(), body.Feed)
+	if err != nil {
+		writeJSON(w, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]string{"icon": icon})
+}
+
+// readabilityMatch POST /readability/match {url} -> {match}
+func (s *server) readabilityMatch(w http.ResponseWriter, r *http.Request) {
+	extractor, ok := s.plugin.(plugin.ReadabilityExtractor)
+	if !ok {
+		writeError(w, http.StatusNotFound, errors.New("unsupported: readability"))
+		return
+	}
+	var body struct {
+		URL string `json:"url"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"match": extractor.MatchReadability(parseURLOrNil(body.URL))})
+}
+
+// readabilityExtract POST /readability/extract {url, body(base64)} -> {html}
+func (s *server) readabilityExtract(w http.ResponseWriter, r *http.Request) {
+	extractor, ok := s.plugin.(plugin.ReadabilityExtractor)
+	if !ok {
+		writeError(w, http.StatusNotFound, errors.New("unsupported: readability"))
+		return
+	}
+	var body struct {
+		URL  string `json:"url"`
+		Body string `json:"body"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	raw, err := base64.StdEncoding.DecodeString(body.Body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	html, err := extractor.ExtractReadable(r.Context(), parseURLOrNil(body.URL), raw)
+	if err != nil {
+		writeJSON(w, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]string{"html": html})
+}
+
+// originalSiteMatch POST /original-site/match {url} -> {match}
+func (s *server) originalSiteMatch(w http.ResponseWriter, r *http.Request) {
+	renderer, ok := s.plugin.(plugin.OriginalSiteRenderer)
+	if !ok {
+		writeError(w, http.StatusNotFound, errors.New("unsupported: original-site"))
+		return
+	}
+	var body struct {
+		URL string `json:"url"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"match": renderer.MatchOriginalSite(parseURLOrNil(body.URL))})
+}
+
+// originalSiteRender POST /original-site/render {url, body(base64)} -> {html}
+func (s *server) originalSiteRender(w http.ResponseWriter, r *http.Request) {
+	renderer, ok := s.plugin.(plugin.OriginalSiteRenderer)
+	if !ok {
+		writeError(w, http.StatusNotFound, errors.New("unsupported: original-site"))
+		return
+	}
+	var body struct {
+		URL  string `json:"url"`
+		Body string `json:"body"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	raw, err := base64.StdEncoding.DecodeString(body.Body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	html, err := renderer.RenderOriginalSite(r.Context(), parseURLOrNil(body.URL), raw)
+	if err != nil {
+		writeJSON(w, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]string{"html": html})
 }
 
 // injectSettings 若插件实现了 plugin.SettingsReceiver，注入基于 settings.json 的设置存储。
