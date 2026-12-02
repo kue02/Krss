@@ -38,7 +38,7 @@ func newMarketServer(t *testing.T) *echo.Echo {
 	}))
 	t.Cleanup(ts.Close)
 	registry := plugin.NewRegistry()
-	svc := service.NewPluginService(registry, &fakePluginRepo{}, nil, service.WithPluginMarket(ts.URL, ts.Client()))
+	svc := service.NewPluginService(registry, &fakePluginRepo{}, nil, service.WithPluginMarket(ts.URL, ts.Client()), service.WithPluginTopic("off"))
 	e := echo.New()
 	handler.NewPluginHandler(svc).RegisterRoutes(e.Group("/api"))
 	return e

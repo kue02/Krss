@@ -483,7 +483,11 @@ export function PluginsSettings() {
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center">
-                  {item.installed && !item.updateAvailable ? (
+                  {Object.keys(item.platforms).length === 0 ? (
+                    <Button size="sm" variant="ghost" isDisabled>
+                      {t("plugins.market_unavailable")}
+                    </Button>
+                  ) : item.installed && !item.updateAvailable ? (
                     <Button size="sm" variant="ghost" isDisabled>
                       {t("plugins.market_installed")}
                     </Button>

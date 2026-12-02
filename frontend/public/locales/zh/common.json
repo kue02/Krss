@@ -1375,6 +1375,7 @@
     "market_update": "更新",
     "market_installed": "已安装",
     "market_updating": "处理中…",
+    "market_unavailable": "暂不可安装",
     "market_empty": "没有找到可用的官方插件",
     "market_load_failed": "加载插件市场失败：{{reason}}",
     "tier_official": "官方",

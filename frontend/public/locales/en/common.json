@@ -1378,6 +1378,7 @@
     "market_update": "Update",
     "market_installed": "Installed",
     "market_updating": "Working…",
+    "market_unavailable": "Not installable yet",
     "market_empty": "No official plugins found",
     "market_load_failed": "Failed to load plugin market: {{reason}}",
     "tier_official": "Official",

@@ -274,7 +274,7 @@ describe("设置 → 插件（55-8）", () => {
         description: "推送到手机",
         version: "0.0.1",
         tier: "official",
-        platforms: {},
+        platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 1 } },
         installed: false,
         updateAvailable: false,
       },

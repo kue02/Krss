@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"runtime"
@@ -28,6 +29,10 @@ const marketPlatformMaxBytes = 64 << 20
 
 // marketCacheTTL registry.json 的内存缓存时长，避免每次打开插件页都打 GitHub。
 const marketCacheTTL = 5 * time.Minute
+
+// DefaultPluginTopicAPI 用 GitHub topic 发现社区插件（P5）。它只负责「发现」，
+// 社区插件没有官方 registry 的平台包信息，因此标 tier=community 且不可直接安装（先埋点）。
+const DefaultPluginTopicAPI = "https://api.github.com/search/repositories?q=topic:krss-plugin&per_page=50"
 
 // 市场相关错误。
 var (
@@ -207,6 +212,71 @@ func (s *pluginService) marketRegistryURL() string {
 	return DefaultPluginMarketURL
 }
 
+// topicSearchResult 是 GitHub 搜索仓库接口的裁剪形态。
+type topicSearchResult struct {
+	Items []struct {
+		FullName        string `json:"full_name"`
+		Name            string `json:"name"`
+		Description     string `json:"description"`
+		HTMLURL         string `json:"html_url"`
+		StargazersCount int    `json:"stargazers_count"`
+	} `json:"items"`
+}
+
+// FetchCommunityPlugins 从 GitHub topic（默认 krss-plugin）发现社区插件（P5 埋点用）。
+// 只取仓库元信息，标记 tier=community、Platforms 为空——真正的安装包分发由各自作者提供，
+// 本期不做自动安装，避免信任未校验的第三方二进制。
+func FetchCommunityPlugins(ctx context.Context, client *http.Client, url string) ([]MarketItem, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "krss-plugin-market")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: 社区发现失败: %v", ErrPluginMarketUnavailable, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%w: 社区发现返回 %d", ErrPluginMarketUnavailable, resp.StatusCode)
+	}
+	var parsed topicSearchResult
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&parsed); err != nil {
+		return nil, fmt.Errorf("%w: 解析社区结果失败: %v", ErrPluginMarketUnavailable, err)
+	}
+	out := make([]MarketItem, 0, len(parsed.Items))
+	for _, it := range parsed.Items {
+		if strings.TrimSpace(it.FullName) == "" {
+			continue
+		}
+		out = append(out, MarketItem{
+			ID:          it.FullName,
+			Name:        it.Name,
+			Description: it.Description,
+			Tier:        "community",
+			Platforms:   map[string]MarketPlatform{},
+		})
+	}
+	return out, nil
+}
+
+func (s *pluginService) topicAPIURL() string {
+	if s.topicURL == "off" {
+		return ""
+	}
+	if s.topicURL != "" {
+		return s.topicURL
+	}
+	if env := strings.TrimSpace(os.Getenv("KRSS_PLUGIN_TOPIC_URL")); env != "" {
+		if env == "off" {
+			return ""
+		}
+		return env
+	}
+	return DefaultPluginTopicAPI
+}
+
 // Market 官方市场清单（含本机安装/更新状态），带 5 分钟缓存。
 func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
 	client := s.marketClient
@@ -230,21 +300,44 @@ func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
 	return marketState(out, catalog), nil
 }
 
-// SearchMarket 在官方清单里按关键字过滤（id/名称/描述）。P5 再叠加 GitHub topic 发现。
+// SearchMarket 在官方清单 + 社区（GitHub topic）里按关键字过滤（id/名称/描述）。
+// 社区发现是**尽力而为**：失败只记日志，不影响官方结果（P5 先埋点）。
 func (s *pluginService) SearchMarket(ctx context.Context, query string) ([]MarketItem, error) {
 	items, err := s.Market(ctx)
 	if err != nil {
 		return nil, err
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return items, nil
+	match := func(it MarketItem) bool {
+		if q == "" {
+			return true
+		}
+		hay := strings.ToLower(it.ID + " " + it.Name + " " + it.Description)
+		return strings.Contains(hay, q)
 	}
 	out := make([]MarketItem, 0, len(items))
 	for _, it := range items {
-		hay := strings.ToLower(it.ID + " " + it.Name + " " + it.Description)
-		if strings.Contains(hay, q) {
+		if match(it) {
 			out = append(out, it)
+		}
+	}
+	if url := s.topicAPIURL(); url != "" {
+		client := s.marketClient
+		if client == nil {
+			client = &http.Client{Timeout: 20 * time.Second}
+		}
+		community, cerr := FetchCommunityPlugins(ctx, client, url)
+		if cerr != nil {
+			slog.Warn("plugin market: 社区发现失败，忽略", "err", cerr)
+		} else {
+			added := 0
+			for _, c := range community {
+				if match(c) {
+					out = append(out, c)
+					added++
+				}
+			}
+			slog.Debug("plugin market: 社区发现", "total", len(community), "matched", added)
 		}
 	}
 	return out, nil

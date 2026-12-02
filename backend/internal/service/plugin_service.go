@@ -90,6 +90,8 @@ type pluginService struct {
 	marketURL    string
 	marketClient *http.Client
 	market       marketCache
+	// topicURL GitHub topic 发现（P5，社区插件）。空=默认接口；"off"=关闭。
+	topicURL string
 }
 
 // InvokeEntryReader / InvokeFeedReader / InvokeFilterReader 是界面直调需要的只读能力。
@@ -142,6 +144,11 @@ func WithPluginMarket(url string, client *http.Client) PluginServiceOption {
 			s.marketClient = client
 		}
 	}
+}
+
+// WithPluginTopic 覆盖 GitHub topic 发现接口（测试 / 关闭用 "off"）。
+func WithPluginTopic(url string) PluginServiceOption {
+	return func(s *pluginService) { s.topicURL = url }
 }
 
 func NewPluginService(registry *plugin.Registry, plugins repository.PluginRepository, settings repository.SettingsRepository, opts ...PluginServiceOption) PluginService {

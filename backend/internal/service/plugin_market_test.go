@@ -84,3 +84,39 @@ func TestMarketState(t *testing.T) {
 	require.True(t, out[1].Installed)
 	require.False(t, out[1].UpdateAvailable)
 }
+
+func TestFetchPluginMarket_DefaultTierOfficial(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(sampleRegistry))
+	}))
+	defer ts.Close()
+	items, err := FetchPluginMarket(context.Background(), ts.Client(), ts.URL)
+	require.NoError(t, err)
+	require.Equal(t, "official", items[0].Tier)
+}
+
+func TestFetchCommunityPlugins(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "application/vnd.github+json", r.Header.Get("Accept"))
+		_, _ = w.Write([]byte(`{"items":[
+			{"full_name":"alice/krss-plugin-foo","name":"krss-plugin-foo","description":"社区插件","html_url":"https://github.com/alice/krss-plugin-foo","stargazers_count":3},
+			{"full_name":"","name":"bad"}
+		]}`))
+	}))
+	defer ts.Close()
+	items, err := FetchCommunityPlugins(context.Background(), ts.Client(), ts.URL)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.Equal(t, "alice/krss-plugin-foo", items[0].ID)
+	require.Equal(t, "community", items[0].Tier)
+	require.Empty(t, items[0].Platforms)
+}
+
+func TestFetchCommunityPlugins_Non200(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer ts.Close()
+	_, err := FetchCommunityPlugins(context.Background(), ts.Client(), ts.URL)
+	require.ErrorIs(t, err, ErrPluginMarketUnavailable)
+}
