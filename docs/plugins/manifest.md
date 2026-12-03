@@ -61,6 +61,22 @@
 
 未知值按 `inherit` 处理。插件只能声明「怎么走」，**不能指定具体节点**——节点统一由宿主的网络设置管理，避免插件把流量导去未授权的地方。这个声明只影响代抓请求；插件进程自己直接发的网络请求不受宿主控制。
 
+`network.hosts` 声明代抓允许访问的主机后缀（数组，如 `["bilibili.com", "b23.tv"]`）：
+
+- 匹配规则：目标 host 等于后缀，或以 `"." + 后缀` 结尾（`bilibili.com` 覆盖 `api.bilibili.com`）。不接受通配符；`*.bilibili.com`、`.bilibili.com` 会被归一化成 `bilibili.com`。
+- **空 / 缺省 = 不允许代抓**：`POST /api/plugins/<id>/net` 直接返回 `plugin_net_hosts_required`。宿主不再按插件 id 内置任何白名单，插件要代抓就必须自己声明。
+- 每一次重定向都按同一份 `hosts` 重新校验；跳到未声明的主机一律拒绝。
+- 私网 / 回环地址始终拦截，与 `hosts` 无关。
+
+```json
+{
+  "network": {
+    "proxy": "inherit",
+    "hosts": ["bilibili.com", "b23.tv"]
+  }
+}
+```
+
 ## 上传包限制
 
 「添加插件」只接受 `.zip`：

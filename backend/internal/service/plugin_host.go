@@ -78,6 +78,8 @@ type pluginManifest struct {
 	Views         []plugin.View         `json:"views"`
 	// Network 出网策略（inherit/direct/proxy/smart）；未知值按 inherit 处理。
 	Network *plugin.NetworkConfig `json:"network,omitempty"`
+	// CredentialSites 该插件使用哪些站点的共享凭证（如 ["bilibili"]）。
+	CredentialSites []string `json:"credentialSites,omitempty"`
 }
 
 // PluginHostState 一个外部插件的运行时状态（排障 / 测试 / 未来 UI 用）。
@@ -625,7 +627,7 @@ func (h *PluginHost) registerLocked(p *externalPluginProcess) error {
 		return fmt.Errorf("%w：需要 v%d，插件报 v%d（插件需用新 SDK 重新编译）", ErrPluginProtocolIncompatible, plugin.ProtocolVersion, got)
 	}
 	// 56-31：外部插件的界面贡献 / 视图 / 权限只认 manifest —— 插件进程自报的不算。
-	remote = plugin.AttachManifest(remote, p.manifest.Contributions, p.manifest.Views, p.manifest.Permissions, p.manifest.Network)
+	remote = plugin.AttachManifest(remote, p.manifest.Contributions, p.manifest.Views, p.manifest.Permissions, p.manifest.Network, p.manifest.CredentialSites)
 	h.registry.Unregister(p.id) // 幂等：换一份适配器（旧 client 可能已死）
 	if err := h.registry.Register(remote); err != nil {
 		return fmt.Errorf("注册外部插件失败: %w", err)
@@ -1064,13 +1066,14 @@ type placeholderPlugin struct {
 
 func (p placeholderPlugin) Meta() plugin.Meta {
 	return plugin.Meta{
-		ID:          p.manifest.ID,
-		Name:        p.manifest.Name,
-		Description: "外部插件（未能启动，详见 lastError）",
-		Version:     p.manifest.Version,
-		Builtin:     false,
-		Transport:   plugin.TransportHTTP,
-		Network:     p.manifest.Network,
+		ID:              p.manifest.ID,
+		Name:            p.manifest.Name,
+		Description:     "外部插件（未能启动，详见 lastError）",
+		Version:         p.manifest.Version,
+		Builtin:         false,
+		Transport:       plugin.TransportHTTP,
+		Network:         p.manifest.Network,
+		CredentialSites: p.manifest.CredentialSites,
 	}
 }
 func (placeholderPlugin) Actions() []plugin.Action                   { return nil }

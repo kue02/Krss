@@ -787,6 +787,68 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create proxy_rules table: %w", err)
 	}
 
+	// Migration 46: 评论 Cookie 从「按插件存」迁到「按站点存」（插件通用化契约 v2）。
+	// plugin.bilicomments.bili_cookie → site.bilibili.cookie；
+	// plugin.zhihucomments.zhihu_cookie → site.zhihu.cookie。
+	// 只在目标键不存在时复制，幂等；**不删除旧键**（回滚旧版本仍要能读到）。
+	if err := migratePluginCookiesToSiteCredentials(db); err != nil {
+		return err
+	}
+
+	// Migration 47: 存量已装插件补记安装来源，默认 official（契约 v2 之前只有一个官方源）。
+	// 幂等：目标键已存在（用户已在新版本装过）就不覆盖。
+	if err := backfillPluginInstallSource(db); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// backfillPluginInstallSource 迁移 47：给存量已装插件补 plugin.<id>.source=official。
+func backfillPluginInstallSource(db *sql.DB) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err := db.Exec(`
+		INSERT INTO settings (key, value, updated_at)
+		SELECT 'plugin.' || p.id || '.source', 'official', ?
+		FROM plugins p
+		WHERE NOT EXISTS (
+			SELECT 1 FROM settings s WHERE s.key = 'plugin.' || p.id || '.source'
+		)
+	`, now)
+	if err != nil {
+		return fmt.Errorf("backfill plugin install source: %w", err)
+	}
+	return nil
+}
+
+// migratePluginCookiesToSiteCredentials 迁移 46：把老版本按插件 id 存的站点 Cookie
+// 复制到 site.<site>.<field>（跨插件共享），幂等且保留旧键。
+func migratePluginCookiesToSiteCredentials(db *sql.DB) error {
+	pairs := [][2]string{
+		{"plugin.bilicomments.bili_cookie", "site.bilibili.cookie"},
+		{"plugin.zhihucomments.zhihu_cookie", "site.zhihu.cookie"},
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin site credential migration: %w", err)
+	}
+	defer tx.Rollback()
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, pair := range pairs {
+		oldKey, newKey := pair[0], pair[1]
+		if _, err := tx.Exec(`
+			INSERT INTO settings (key, value, updated_at)
+			SELECT ?, value, ?
+			FROM settings
+			WHERE key = ? AND value <> '' AND value <> ?
+			ON CONFLICT(key) DO NOTHING
+		`, newKey, now, oldKey, "••••••••"); err != nil {
+			return fmt.Errorf("migrate %s to %s: %w", oldKey, newKey, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit site credential migration: %w", err)
+	}
 	return nil
 }
 
@@ -1084,6 +1146,7 @@ func migrateNotifyToBarkPlugin(db *sql.DB) error {
 		// 已经迁过（幂等）：pluginActions 里已有 bark.notify 就不再叠
 		migrated := false
 		for _, ref := range legacy.PluginActions {
+			// 历史迁移：早期 bark 内置动作的唯一 id 就是 "bark"，这里只做旧数据整形，保留。
 			if ref.Plugin == "bark" && ref.Action == "notify" {
 				migrated = true
 			}

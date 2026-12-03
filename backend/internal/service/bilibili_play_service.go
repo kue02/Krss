@@ -27,6 +27,8 @@ import (
 type BilibiliPlayService struct {
 	settings repository.SettingsRepository
 	client   *network.ClientFactory
+	// sites 站点共享凭证（site.bilibili.cookie）；nil 时退回旧键与插件设置。
+	sites *SiteCredentialService
 	// pluginSettings 外部插件设置（裸键）。评论插件外部化后 Cookie 存在插件目录的
 	// settings.json 里，不再进 krss 的 DB；nil 时只读旧 DB 键（老部署/测试）。
 	pluginSettings PluginSettingsReader
@@ -41,6 +43,12 @@ type PluginSettingsReader interface {
 
 func NewBilibiliPlayService(settings repository.SettingsRepository, client *network.ClientFactory) *BilibiliPlayService {
 	return &BilibiliPlayService{settings: settings, client: client, apiBase: "https://api.bilibili.com"}
+}
+
+// WithSiteCredentials 接上站点共享凭证（main 里建好 SiteCredentialService 后调用）。
+func (s *BilibiliPlayService) WithSiteCredentials(sites *SiteCredentialService) *BilibiliPlayService {
+	s.sites = sites
+	return s
 }
 
 // WithPluginSettings 接上插件设置读取（main 里在 pluginService 建好后调用）。
@@ -88,12 +96,20 @@ func (s *BilibiliPlayService) clientFor(ctx context.Context, feedID int64) *http
 	return &http.Client{Timeout: 20 * time.Second}
 }
 
-// savedCookie 读评论插件里保存的 bili_cookie。
+// savedCookie 按优先级读 B 站 Cookie：
+//  1. 站点共享凭证 site.bilibili.cookie（契约 v2：评论与播放器共用一份，用户只需填一次）；
+//  2. 评论插件目录 settings.json 里的裸键 bili_cookie（插件外部化后的现值）；
+//  3. 老版本 DB 键 plugin.bilicomments.bili_cookie（迁移 46 会复制到 1，但不删它，作最后兜底）。
 //
-// 评论插件已外部化：设置存在插件目录的 settings.json（裸键 bili_cookie），DB 里只可能残留
-// 老版本写入的 plugin.bilicomments.bili_cookie。先读插件（用户在插件界面填的新值），
-// 插件不可用（停用/未装/进程没起来）时再回落 DB 旧键，保证升级用户不至于突然失去登录态。
+// 这样无论用户从哪个入口登录，播放器都能拿到登录态，升级用户也不会突然掉线。
 func (s *BilibiliPlayService) savedCookie(ctx context.Context) string {
+	if s.sites != nil {
+		if raw, err := s.sites.GetRaw(ctx, SiteBilibili); err == nil {
+			if v := strings.TrimSpace(raw["cookie"]); v != "" {
+				return normalizeCookie(v)
+			}
+		}
+	}
 	if s.pluginSettings != nil {
 		if res, err := s.pluginSettings.GetSettings(ctx, "bilicomments"); err == nil {
 			if raw := strings.TrimSpace(res.Values["bili_cookie"]); raw != "" && !IsMaskedPluginValue(raw) {

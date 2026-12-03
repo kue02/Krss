@@ -78,6 +78,8 @@ func writeServiceError(c echo.Context, err error) error {
 		return c.JSON(http.StatusConflict, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginMarketNotFound):
 		return c.JSON(http.StatusNotFound, errorResponse{Error: err.Error()})
+	case errors.Is(err, service.ErrPluginMarketNotInstallable):
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginMarketNoPlatform):
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginMarketChecksum):
@@ -92,12 +94,17 @@ func writeServiceError(c echo.Context, err error) error {
 	// 插件网络代抓（评论插件）：没权限 403 / 被 SSRF 拦或非文本 400 / 抓取失败 502。
 	case errors.Is(err, service.ErrPluginNoNetworkPermission):
 		return c.JSON(http.StatusForbidden, errorResponse{Error: "plugin has no network permission"})
+	case errors.Is(err, service.ErrPluginNetHostsRequired):
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "plugin has not declared network hosts"})
 	case errors.Is(err, service.ErrPluginNetBlocked):
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "blocked target address"})
 	case errors.Is(err, service.ErrPluginNetUnsupportedContentType):
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "unsupported content-type"})
 	case errors.Is(err, service.ErrPluginNetFetchFailed):
 		return c.JSON(http.StatusBadGateway, errorResponse{Error: "plugin net fetch failed"})
+	// 站点共享凭证：读/写未声明的站点一律 403（插件不该碰别的站点登录态）。
+	case errors.Is(err, service.ErrPluginCredentialSiteUndeclared):
+		return c.JSON(http.StatusForbidden, errorResponse{Error: "plugin credential site not declared"})
 	// 56-5/56-6 界面直调：动作没装 / 没实现 Invoker / 这个挂点没声明。
 	case errors.Is(err, service.ErrPluginActionNotFound):
 		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin action not found"})

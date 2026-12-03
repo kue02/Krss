@@ -60,6 +60,9 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.DELETE("/plugins/:id", h.Uninstall)
 	g.GET("/plugins/:id/settings", h.GetSettings)
 	g.PUT("/plugins/:id/settings", h.PutSettings)
+	// 站点共享凭证（契约 v2）：只回 manifest.credentialSites 声明过的站点，值一律掩码。
+	g.GET("/plugins/:id/credentials", h.PluginCredentials)
+	g.PUT("/plugins/:id/credentials", h.PutPluginCredentials)
 	g.POST("/plugins/:id/actions/:actionId/test", h.TestAction)
 	g.POST("/plugins/:id/actions/:actionId/invoke", h.InvokePluginAction)
 	// 网络代抓（视频评论插件的地基，规格 §3）：同 /plugins/:id/data/* 一样走登录态 JWT。
@@ -100,6 +103,9 @@ type pluginCatalogItem struct {
 	Sections  []plugin.SettingsSection `json:"sections"`
 	// LastError 外部插件最近一次故障（非空 ⇒ UI 显示「已崩溃 / 起不来」）
 	LastError string `json:"lastError,omitempty"`
+	// Tier / Source 插件来源（builtin / official / thirdparty / community / local）
+	Tier   string `json:"tier,omitempty"`
+	Source string `json:"source,omitempty"`
 }
 
 // toCatalogItems 清单出参（三条路由共用一份映射，别各写一遍）。
@@ -117,6 +123,8 @@ func toCatalogItems(items []plugin.CatalogItem) []pluginCatalogItem {
 			Actions:     item.Actions,
 			Sections:    item.Sections,
 			LastError:   item.LastError,
+			Tier:        item.Tier,
+			Source:      item.Source,
 		})
 	}
 	return out
@@ -128,6 +136,26 @@ type pluginSettingsResponse struct {
 
 type pluginSettingsRequest struct {
 	Values map[string]string `json:"values"`
+}
+
+// pluginCredentialsResponse 站点凭证出参：sites.<site>.<field> = 真值；只含该插件声明过的站点。
+type pluginCredentialsResponse struct {
+	Sites map[string]map[string]string `json:"sites"`
+}
+
+// pluginCredentialWriteRequest 写站点凭证：一次写一个站点的若干字段（空值=删该字段）。
+type pluginCredentialWriteRequest struct {
+	Site   string            `json:"site"`
+	Values map[string]string `json:"values"`
+}
+
+// pluginCredentialProvider 只有真 pluginService 实现；用类型断言取，不往 PluginService 接口加方法。
+type pluginCredentialProvider interface {
+	PluginCredentials(ctx context.Context, pluginID string) (map[string]map[string]string, error)
+}
+
+type pluginCredentialWriter interface {
+	PutPluginCredentials(ctx context.Context, pluginID, site string, values map[string]string) (map[string]map[string]string, error)
 }
 
 type pluginEnabledRequest struct {
@@ -270,6 +298,60 @@ func (h *PluginHandler) PutSettings(c echo.Context) error {
 		result.Values = map[string]string{}
 	}
 	return c.JSON(http.StatusOK, pluginSettingsResponse{Values: result.Values})
+}
+
+// PluginCredentials godoc
+// @Summary 读插件声明的站点共享凭证（真值，只含 manifest.credentialSites 声明过的站点）
+// @Tags plugins
+// @Produce json
+// @Success 200 {object} pluginCredentialsResponse
+// @Failure 404 {object} errorResponse
+// @Router /api/plugins/{id}/credentials [get]
+func (h *PluginHandler) PluginCredentials(c echo.Context) error {
+	id := strings.TrimSpace(c.Param("id"))
+	provider, ok := h.service.(pluginCredentialProvider)
+	if !ok {
+		return c.JSON(http.StatusOK, pluginCredentialsResponse{Sites: map[string]map[string]string{}})
+	}
+	sites, err := provider.PluginCredentials(c.Request().Context(), id)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	if sites == nil {
+		sites = map[string]map[string]string{}
+	}
+	return c.JSON(http.StatusOK, pluginCredentialsResponse{Sites: sites})
+}
+
+// PutPluginCredentials godoc
+// @Summary 写插件声明过的站点共享凭证（未声明站点 403）
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param id path string true "插件 id"
+// @Param body body pluginCredentialWriteRequest true "{site, values}"
+// @Success 200 {object} pluginCredentialsResponse
+// @Failure 400 {object} errorResponse
+// @Failure 403 {object} errorResponse "该站点未在 manifest.credentialSites 声明"
+// @Failure 404 {object} errorResponse
+// @Router /api/plugins/{id}/credentials [put]
+func (h *PluginHandler) PutPluginCredentials(c echo.Context) error {
+	writer, ok := h.service.(pluginCredentialWriter)
+	if !ok {
+		return c.JSON(http.StatusOK, pluginCredentialsResponse{Sites: map[string]map[string]string{}})
+	}
+	var req pluginCredentialWriteRequest
+	if err := c.Bind(&req); err != nil {
+		return writeServiceError(c, err)
+	}
+	sites, err := writer.PutPluginCredentials(c.Request().Context(), strings.TrimSpace(c.Param("id")), strings.TrimSpace(req.Site), req.Values)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	if sites == nil {
+		sites = map[string]map[string]string{}
+	}
+	return c.JSON(http.StatusOK, pluginCredentialsResponse{Sites: sites})
 }
 
 // TestAction godoc

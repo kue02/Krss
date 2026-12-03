@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -41,6 +42,8 @@ var (
 	ErrPluginMarketNotFound    = errors.New("市场里没有这个插件")
 	ErrPluginMarketNoPlatform  = errors.New("没有当前平台的安装包")
 	ErrPluginMarketChecksum    = errors.New("插件包校验失败")
+	// ErrPluginMarketNotInstallable 社区 / 第三方插件能看见但装不了（缺 registry.json / 平台包）。
+	ErrPluginMarketNotInstallable = errors.New("该插件暂不支持一键安装")
 )
 
 // MarketPlatform 某个平台（<os>-<arch>）的插件包下载信息。
@@ -59,6 +62,7 @@ type MarketItem struct {
 	Author           string                    `json:"author,omitempty"`
 	Icon             string                    `json:"icon,omitempty"`
 	Tier             string                    `json:"tier"`
+	Source           string                    `json:"source,omitempty"` // 来自哪个源（registry 地址）；只由宿主按来源填
 	Platforms        map[string]MarketPlatform `json:"platforms"`
 	Installed        bool                      `json:"installed"`
 	InstalledVersion string                    `json:"installedVersion,omitempty"`
@@ -121,10 +125,9 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 		if strings.TrimSpace(it.ID) == "" {
 			continue
 		}
-		tier := it.Tier
-		if tier == "" {
-			tier = "official" // 官方 registry 默认全标 official；社区/第三方由 P5 topic 发现填。
-		}
+		// **绝不读 registry 自报的 tier**：来源决定档次，由 FetchPluginMarkets 按 URL 顺序赋值。
+		// 这里单源取用时默认 official（它就是第一个源）。
+		tier := "official"
 		out = append(out, MarketItem{
 			ID:          it.ID,
 			Name:        it.Name,
@@ -135,6 +138,67 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 			Tier:        tier,
 			Platforms:   it.Platforms,
 		})
+	}
+	return out, nil
+}
+
+// tierForSource 由安装来源反推档次（source 存 registry 地址或 builtin/official 标记）。
+func (s *pluginService) tierForSource(source string) string {
+	switch source {
+	case "":
+		return "local"
+	case "builtin", "official":
+		return source
+	}
+	if urls := s.marketRegistryURLs(); len(urls) > 0 && source == urls[0] {
+		return "official"
+	}
+	return "thirdparty"
+}
+
+// FetchPluginMarkets 按顺序拉多个源并合并：同 id 以先出现者为准（顺序即优先级），
+// tier 只由来源决定 —— 第一个源 = official，其余 = thirdparty（community 留给 topic 发现）。
+// 单个源失败只记日志；全部失败才返回 ErrPluginMarketUnavailable。
+func FetchPluginMarkets(ctx context.Context, client *http.Client, urls []string) ([]MarketItem, error) {
+	if len(urls) == 0 {
+		return nil, fmt.Errorf("%w: 没有配置任何市场源", ErrPluginMarketUnavailable)
+	}
+	out := make([]MarketItem, 0, 16)
+	seen := make(map[string]bool, 16)
+	var firstErr error
+	ok := 0
+	for idx, url := range urls {
+		url = strings.TrimSpace(url)
+		if url == "" {
+			continue
+		}
+		items, err := FetchPluginMarket(ctx, client, url)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			if len(urls) > 1 {
+				slog.Warn("plugin market: 某个源拉取失败，跳过", "url", url, "err", err)
+			}
+			continue
+		}
+		ok++
+		tier := "thirdparty"
+		if idx == 0 {
+			tier = "official"
+		}
+		for _, it := range items {
+			if seen[it.ID] {
+				continue // 同 id 高优先级源已占了
+			}
+			seen[it.ID] = true
+			it.Tier = tier
+			it.Source = url
+			out = append(out, it)
+		}
+	}
+	if ok == 0 {
+		return nil, firstErr
 	}
 	return out, nil
 }
@@ -260,15 +324,29 @@ func (s *pluginService) marketHTTPClient(ctx context.Context, timeout time.Durat
 	return &http.Client{Timeout: timeout}
 }
 
-// marketRegistryURL 解析最终使用的 registry 地址（显式配置 > 环境变量 > 默认）。
-func (s *pluginService) marketRegistryURL() string {
-	if s.marketURL != "" {
-		return s.marketURL
+// marketRegistryURLs 解析最终使用的 registry 地址列表（显式配置 > 环境变量 > 默认）。
+// KRSS_PLUGIN_MARKET_URL 支持逗号分隔多源，顺序即优先级。
+func (s *pluginService) marketRegistryURLs() []string {
+	raw := s.marketURL
+	if strings.TrimSpace(raw) == "" {
+		raw = os.Getenv("KRSS_PLUGIN_MARKET_URL")
 	}
-	if env := strings.TrimSpace(os.Getenv("KRSS_PLUGIN_MARKET_URL")); env != "" {
-		return env
+	return splitMarketURLs(raw)
+}
+
+// splitMarketURLs 逗号分隔拆源：去空白、丢空项；全空 ⇒ 默认官方源。
+func splitMarketURLs(raw string) []string {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
 	}
-	return DefaultPluginMarketURL
+	if len(out) == 0 {
+		return []string{DefaultPluginMarketURL}
+	}
+	return out
 }
 
 // topicSearchResult 是 GitHub 搜索仓库接口的裁剪形态。
@@ -286,12 +364,20 @@ type topicSearchResult struct {
 // 只取仓库元信息，标记 tier=community、Platforms 为空——真正的安装包分发由各自作者提供，
 // 本期不做自动安装，避免信任未校验的第三方二进制。
 func FetchCommunityPlugins(ctx context.Context, client *http.Client, url string) ([]MarketItem, error) {
+	return fetchCommunityPlugins(ctx, client, url, "")
+}
+
+// fetchCommunityPlugins 同 FetchCommunityPlugins，可带 GitHub token（提高速率上限 / 私有 topic）。
+func fetchCommunityPlugins(ctx context.Context, client *http.Client, url, token string) ([]MarketItem, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "krss-plugin-market")
+	if token = strings.TrimSpace(token); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: 社区发现失败: %v", ErrPluginMarketUnavailable, err)
@@ -320,7 +406,9 @@ func FetchCommunityPlugins(ctx context.Context, client *http.Client, url string)
 	return out, nil
 }
 
-func (s *pluginService) topicAPIURL() string {
+// topicAPIURL 解析 GitHub topic 发现接口（显式配置 > 环境变量 > 设置 market.github_topic > 默认 krss-plugin）。
+// 默认开启；设置成 "off" 关闭。返回空串 = 关闭。
+func (s *pluginService) topicAPIURL(ctx context.Context) string {
 	if s.topicURL == "off" {
 		return ""
 	}
@@ -333,15 +421,37 @@ func (s *pluginService) topicAPIURL() string {
 		}
 		return env
 	}
+	if s.settings != nil {
+		if st, err := s.settings.Get(ctx, "market.github_topic"); err == nil && st != nil {
+			topic := strings.TrimSpace(st.Value)
+			if strings.EqualFold(topic, "off") {
+				return ""
+			}
+			if topic != "" {
+				return "https://api.github.com/search/repositories?q=topic:" + url.QueryEscape(topic) + "&per_page=50"
+			}
+		}
+	}
 	return DefaultPluginTopicAPI
+}
+
+// githubToken 读设置里的 GitHub token（可选，只用于提高 topic 搜索速率上限）。
+func (s *pluginService) githubToken(ctx context.Context) string {
+	if s.settings == nil {
+		return ""
+	}
+	if st, err := s.settings.Get(ctx, "market.github_token"); err == nil && st != nil {
+		return strings.TrimSpace(st.Value)
+	}
+	return ""
 }
 
 // Market 官方市场清单（含本机安装/更新状态），带 5 分钟缓存。
 func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
 	client := s.marketHTTPClient(ctx, 20*time.Second)
-	url := s.marketRegistryURL()
+	urls := s.marketRegistryURLs()
 	items, err := s.market.get(func() ([]MarketItem, error) {
-		return FetchPluginMarket(ctx, client, url)
+		return FetchPluginMarkets(ctx, client, urls)
 	}, marketCacheTTL)
 	if err != nil {
 		return nil, err
@@ -377,9 +487,9 @@ func (s *pluginService) SearchMarket(ctx context.Context, query string) ([]Marke
 			out = append(out, it)
 		}
 	}
-	if url := s.topicAPIURL(); url != "" {
+	if topicURL := s.topicAPIURL(ctx); topicURL != "" {
 		client := s.marketHTTPClient(ctx, 20*time.Second)
-		community, cerr := FetchCommunityPlugins(ctx, client, url)
+		community, cerr := fetchCommunityPlugins(ctx, client, topicURL, s.githubToken(ctx))
 		if cerr != nil {
 			slog.Warn("plugin market: 社区发现失败，忽略", "err", cerr)
 		} else {
@@ -394,6 +504,25 @@ func (s *pluginService) SearchMarket(ctx context.Context, query string) ([]Marke
 		}
 	}
 	return out, nil
+}
+
+// isCommunityPlugin 该 id 是否是 GitHub topic 发现出来的社区插件（不可一键安装）。
+func (s *pluginService) isCommunityPlugin(ctx context.Context, id string) bool {
+	topicURL := s.topicAPIURL(ctx)
+	if topicURL == "" {
+		return false
+	}
+	client := s.marketHTTPClient(ctx, 15*time.Second)
+	items, err := fetchCommunityPlugins(ctx, client, topicURL, s.githubToken(ctx))
+	if err != nil {
+		return false
+	}
+	for _, it := range items {
+		if it.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // InstallFromMarket 从官方市场安装/更新一个插件：下载当前平台包 → 校验 sha256 → 落盘安装。
@@ -411,6 +540,11 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 		}
 	}
 	if target == nil {
+		// 社区（GitHub topic）发现得到的条目只有仓库元信息，没有 registry.json / 平台包，
+		// 不能一键安装；给一句明确原因，而不是「市场里没有」让人以为源挂了。
+		if s.isCommunityPlugin(ctx, id) {
+			return nil, fmt.Errorf("%w: 社区插件需作者提供 registry.json 与全平台安装包", ErrPluginMarketNotInstallable)
+		}
 		return nil, ErrPluginMarketNotFound
 	}
 	if version != "" && version != target.Version {
@@ -451,6 +585,12 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 	if archived != "" {
 		restorePluginSettings(archived, filepath.Join(s.host.Dir(), id))
 	}
+	// 记安装来源（已安装页显示「官方 / 第三方」用）；写失败不影响安装。
+	if target.Source != "" && s.settings != nil {
+		if serr := s.settings.Set(ctx, "plugin."+id+".source", target.Source); serr != nil {
+			slog.Warn("plugin market: 记录安装来源失败", "plugin", id, "err", serr)
+		}
+	}
 	// 从商店装的插件直接启用：用户点「安装」的意图就是「用起来」，再让他去拨一次开关不友好。
 	// 启用失败（比如宿主起不来）不算安装失败——包已经落地，返回清单让界面显示「已停用」。
 	if enabled, eerr := s.SetEnabled(ctx, id, true); eerr == nil {
@@ -468,7 +608,10 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 	return catalog, nil
 }
 
-// LegacyBuiltinIDs 曾经内置、现已迁到官方插件市场的插件 id（P2 cutover）。
+// LegacyBuiltinIDs 曾经内置、现已迁到官方插件市场的插件 id。
+//
+// 唯一用途：MigrateLegacyExternal 用它把「旧内置 id」对应到市场条目并补装/迁设置，
+// 即「旧 id → 新 id 的迁移映射」。**不得**拿它做运行时功能分支（判断某插件该怎么走）。
 var LegacyBuiltinIDs = []string{
 	"bark", "rsshub", "bilicomments", "youtubecomments",
 	"zhihucomments", "githubavatar", "wechatread",

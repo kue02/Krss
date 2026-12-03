@@ -120,3 +120,53 @@ func TestRegistry_Contributions_SinglePlugin(t *testing.T) {
 	require.NoError(t, r.Register(fakePlugin{}))
 	require.Empty(t, r.PluginContributions("demo"))
 }
+
+// panelPlugin 声明 ui:custom 的插件，用来验「带 Page 的沙箱面板能挂在哪些 surface」。
+type panelPlugin struct {
+	id    string
+	items []plugin.Contribution
+}
+
+func (p panelPlugin) Meta() plugin.Meta {
+	return plugin.Meta{ID: p.id, Name: p.id, Builtin: true, Permissions: []string{plugin.PermissionUICustom}}
+}
+func (p panelPlugin) Actions() []plugin.Action                   { return nil }
+func (p panelPlugin) SettingsSections() []plugin.SettingsSection { return nil }
+func (p panelPlugin) EntryProcessors() []plugin.EntryProcessor   { return nil }
+func (p panelPlugin) FetchClassifiers() []plugin.FetchClassifier { return nil }
+func (p panelPlugin) Contributions() []plugin.Contribution       { return p.items }
+
+// TestRegistry_Contributions_PanelSurfaces 契约 v2：settings.section / view.toolbar 允许带 Page
+// 走沙箱 HTML 设置页；entry.detail.footer 照旧；按钮类 surface 带 Page 仍丢；不安全路径丢。
+func TestRegistry_Contributions_PanelSurfaces(t *testing.T) {
+	r := plugin.NewRegistry()
+	require.NoError(t, r.Register(panelPlugin{id: "panel-demo", items: []plugin.Contribution{
+		{ID: "settings", Surface: plugin.SurfaceSettingsSection, Page: "settings/index.html", Label: "设置"},
+		{ID: "toolbar", Surface: plugin.SurfaceViewToolbar, Page: "toolbar.html", Label: "工具栏"},
+		{ID: "detail", Surface: plugin.SurfaceEntryDetailFooter, Page: "detail.html", Label: "详情"},
+		// 以下都该被丢
+		{ID: "bad-surface", Surface: plugin.SurfaceEntryContextMenu, Page: "menu.html", Label: "按钮带面板"},
+		{ID: "traversal", Surface: plugin.SurfaceSettingsSection, Page: "../secret.html", Label: "穿越"},
+		{ID: "absolute", Surface: plugin.SurfaceSettingsSection, Page: "/etc/passwd", Label: "绝对路径"},
+		{ID: "scheme", Surface: plugin.SurfaceSettingsSection, Page: "https://evil.example/x.html", Label: "带协议"},
+		{ID: "encoded", Surface: plugin.SurfaceViewToolbar, Page: "%2e%2e/escape.html", Label: "编码穿越"},
+	}}))
+
+	surfaces := r.AllContributions()
+	require.Len(t, surfaces[plugin.SurfaceSettingsSection], 1, "设置面板保留、穿越/绝对/协议路径丢掉")
+	require.Equal(t, "settings", surfaces[plugin.SurfaceSettingsSection][0].ID)
+	require.Equal(t, "settings/index.html", surfaces[plugin.SurfaceSettingsSection][0].Page)
+	require.Len(t, surfaces[plugin.SurfaceViewToolbar], 1, "工具栏面板保留、编码穿越丢掉")
+	require.Equal(t, "toolbar", surfaces[plugin.SurfaceViewToolbar][0].ID)
+	require.Len(t, surfaces[plugin.SurfaceEntryDetailFooter], 1)
+	require.Empty(t, surfaces[plugin.SurfaceEntryContextMenu], "按钮类 surface 带 Page 仍丢")
+}
+
+// TestRegistry_Contributions_PanelNeedsUICustom 带 Page 但没声明 ui:custom 一律丢。
+func TestRegistry_Contributions_PanelNeedsUICustom(t *testing.T) {
+	r := plugin.NewRegistry()
+	require.NoError(t, r.Register(contributionPlugin{id: "no-custom", items: []plugin.Contribution{
+		{ID: "settings", Surface: plugin.SurfaceSettingsSection, Page: "settings/index.html", Label: "设置"},
+	}}))
+	require.Empty(t, r.AllContributions()[plugin.SurfaceSettingsSection])
+}

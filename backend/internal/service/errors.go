@@ -54,13 +54,20 @@ var (
 	ErrPluginProtocolIncompatible = errors.New("插件协议版本不兼容")
 	// 插件网络代抓（POST /api/plugins/:id/net，视频评论插件的地基）。
 	//   ErrPluginNoNetworkPermission 插件没声明 network 权限 —— 403；
+	//   ErrPluginNetHostsRequired   插件没声明 network.hosts（空 = 不能代抓）—— 400；
 	//   ErrPluginNetBlocked         目标解析到私网 / loopback / link-local / ULA —— 400（SSRF 拦截）；
 	//   ErrPluginNetUnsupportedContentType 只回文本类，二进制回 400；
 	//   ErrPluginNetFetchFailed     联系不上目标 / 超时 / 重定向过多 —— 502（网关类故障）。
 	ErrPluginNoNetworkPermission       = errors.New("plugin has no network permission")
+	ErrPluginNetHostsRequired          = errors.New("plugin net hosts required")
 	ErrPluginNetBlocked                = errors.New("plugin net target blocked")
 	ErrPluginNetUnsupportedContentType = errors.New("unsupported content-type")
 	ErrPluginNetFetchFailed            = errors.New("plugin net fetch failed")
+	// 站点共享凭证（契约 v2，/api/plugins/:id/credentials）：
+	//   ErrPluginCredentialSiteUndeclared   想读/写的站点不在插件 manifest.credentialSites —— 403；
+	//   ErrPluginCredentialStoreUnavailable 该部署没接站点凭证存储 —— 500。
+	ErrPluginCredentialSiteUndeclared   = errors.New("plugin credential site not declared")
+	ErrPluginCredentialStoreUnavailable = errors.New("plugin credential store unavailable")
 )
 
 // FeedConflictError is returned when a feed URL already exists.

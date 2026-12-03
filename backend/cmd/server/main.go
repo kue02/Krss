@@ -153,7 +153,9 @@ func main() {
 	importTaskService := service.NewImportTaskService()
 	opmlHandler := handler.NewOPMLHandler(opmlService, importTaskService)
 	iconHandler := handler.NewIconHandler(iconService)
-	bilibiliPlayService := service.NewBilibiliPlayService(settingsRepo, clientFactory)
+	siteCredentialService := service.NewSiteCredentialService(settingsRepo)
+	bilibiliPlayService := service.NewBilibiliPlayService(settingsRepo, clientFactory).
+		WithSiteCredentials(siteCredentialService)
 	bilibiliLoginService := service.NewBilibiliLoginService(clientFactory)
 	zhihuLoginService := service.NewZhihuLoginService(clientFactory)
 	proxyHandler := handler.NewProxyHandler(proxyService, handler.WithBilibiliPlay(bilibiliPlayService), handler.WithBilibiliLogin(bilibiliLoginService), handler.WithZhihuLogin(zhihuLoginService))
@@ -184,7 +186,9 @@ func main() {
 		// 插件专属数据（56-19）：/api/plugins/:id/data/... 的存储。
 		service.WithPluginDataRepo(pluginDataRepo),
 		// 评论插件代抓复用统一出网客户端：按条目所属订阅解析代理（订阅→文件夹→全局，含智能档）。
-		service.WithPluginNetOutboundClient(clientFactory))
+		service.WithPluginNetOutboundClient(clientFactory),
+		// 站点共享凭证（契约 v2）：/plugins/:id/credentials 按 manifest.credentialSites 出参。
+		service.WithSiteCredentials(siteCredentialService))
 	// 评论插件已外部化：B 站播放器要读插件目录里的 bili_cookie（DB 里只剩旧版本残留）。
 	bilibiliPlayService.WithPluginSettings(pluginService)
 	// 启动即装载：表里没有的内置插件补进行（bark/rsshub 默认开 ⇒ 老实例行为零变化；demo 默认关），
