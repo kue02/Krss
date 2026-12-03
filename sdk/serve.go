@@ -366,6 +366,10 @@ func (f *fileSettings) All() map[string]string {
 func (f *fileSettings) Replace(values map[string]string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.replaceLocked(values)
+}
+
+func (f *fileSettings) replaceLocked(values map[string]string) error {
 	if values == nil {
 		values = map[string]string{}
 	}
@@ -373,7 +377,57 @@ func (f *fileSettings) Replace(values map[string]string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(f.path, raw, 0o600)
+	return writeFileAtomic(f.path, raw, 0o600)
+}
+
+// Update 在**同一把锁**里做「读 → 改 → 写」。
+//
+// 只读后写的话，两个并发 Set 会互相覆盖（后写的把先写的键丢了）：插件 UI 保存表单
+// 与插件代码自己写一个键可能同时发生。整段持锁比给每个键加锁简单，代价可以忽略
+// （settings.json 只有几个键）。
+func (f *fileSettings) Update(mutate func(map[string]string)) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	all := map[string]string{}
+	if raw, err := os.ReadFile(f.path); err == nil {
+		_ = json.Unmarshal(raw, &all)
+	}
+	if all == nil {
+		all = map[string]string{}
+	}
+	mutate(all)
+	return f.replaceLocked(all)
+}
+
+// writeFileAtomic 先写同目录临时文件再 rename。
+//
+// 直接 os.WriteFile 会在写入中途留下半截 JSON（进程被 kill、磁盘满、并发读），
+// 下次 All() 解析失败就变成「设置全丢」。rename 在同一文件系统内是原子的，
+// 读的人要么看到旧的完整文件，要么看到新的完整文件。
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".settings-*.json")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }() // rename 成功后这里删不到东西，失败时清掉残留
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
 }
 
 // decorate 正文装饰（56-31）：把「哪一段、什么样式」交回宿主画。
@@ -584,13 +638,9 @@ func (s prefixStore) Get(_ context.Context, key string) (*model.Setting, error) 
 }
 
 func (s prefixStore) Set(_ context.Context, key, value string) error {
-	all := s.fs.All()
-	all[bareKey(key)] = value
-	return s.fs.Replace(all)
+	return s.fs.Update(func(all map[string]string) { all[bareKey(key)] = value })
 }
 
 func (s prefixStore) Delete(_ context.Context, key string) error {
-	all := s.fs.All()
-	delete(all, bareKey(key))
-	return s.fs.Replace(all)
+	return s.fs.Update(func(all map[string]string) { delete(all, bareKey(key)) })
 }

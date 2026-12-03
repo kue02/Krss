@@ -24,7 +24,14 @@
 | POST | `/entry-processors/<id>` | 阅读期处理 |
 | POST | `/fetch-classifiers/<id>` | 抓取失败归类 |
 | POST | `/decorate` | 正文装饰 |
+| GET | `/feed-icon?url=` | 订阅源图标（插件声明 `feed-icon` 能力时宿主才问） |
+| POST | `/readability/match` | 这份原文 URL 是否由本插件抽正文（`{url}` → `{match}`） |
+| POST | `/readability/extract` | 抽正文（`{url, body(base64)}` → `{html}` / `{error}`） |
+| POST | `/original-site/match` | 这个站点是否由本插件接管（`{url}` → `{match}`） |
+| POST | `/original-site/render` | 原文整页转可内嵌文档（`{url, body(base64)}` → `{html}` / `{error}`） |
 | GET | `/ui/<path>` | 插件自带界面资源 |
+
+后五组是**按能力门控**的：`/meta` 的 `capabilities` 没声明，宿主根本不会发这几个 RPC（`remote.go` 里先查 `hasCapability` 再连 socket），所以老插件不受影响。
 
 SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实现 Go 接口。下面给出协议报文，便于非 Go 实现或调试。
 

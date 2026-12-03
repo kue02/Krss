@@ -1390,6 +1390,8 @@
     "market_install": "Install",
     "market_update": "Update",
     "market_installed": "Installed",
+    "market_installed_version": "Installed v{{version}}",
+    "market_installed_version_update": "Installed v{{from}} → v{{to}}",
     "market_updating": "Working…",
     "market_unavailable": "Not installable yet",
     "market_empty": "No official plugins found",

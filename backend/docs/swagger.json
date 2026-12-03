@@ -840,6 +840,118 @@
                 }
             }
         },
+        "/api/plugins/market": {
+            "get": {
+                "description": "清单来自官方 registry（可用 KRSS_PLUGIN_MARKET_URL 换源）；installed / installedVersion / updateAvailable 按本机插件目录现算。\n更新判定按语义版本比大小，不会把「源里更旧」也算成可更新。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "官方插件市场清单（带本机安装 / 更新状态）",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginMarketResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "市场不可用",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/plugins/market/install": {
+            "post": {
+                "description": "服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；更新时先归档旧目录、失败回滚，插件数据与设置保留。\n包内 manifest.id 必须与索引 id 一致，否则拒绝并清理。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "从插件市场安装或更新一个插件",
+                "parameters": [
+                    {
+                        "description": "插件 id 与版本（version 留空 = 最新）",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginMarketInstallRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginCatalogResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "参数不合法 / 本机无该平台包",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "市场里没有这个插件或版本",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "下载失败 / 校验不通过",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/plugins/market/search": {
+            "get": {
+                "description": "官方清单按 id / 名称 / 描述过滤；同时尽力并入带 krss-plugin topic 的社区仓（失败只记日志，不影响官方结果）。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "按关键字过滤插件市场（?q=）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "关键字（留空 = 全部）",
+                        "name": "q",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginMarketResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "市场不可用",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/upload": {
             "post": {
                 "description": "包根目录或唯一顶层目录内需有 plugin.json；安装后插件默认停用，需在设置页手动启用。\n只支持外部插件（transport=http），内置插件 id 不可覆盖；同名插件已安装时返回 409。",
@@ -1024,7 +1136,7 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/krss_backend_internal_plugin.InvokeResult"
+                            "$ref": "#/definitions/plugin.InvokeResult"
                         }
                     },
                     "400": {
@@ -5998,7 +6110,7 @@
                 "decorations": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/krss_backend_internal_plugin.Decoration"
+                        "$ref": "#/definitions/plugin.Decoration"
                     }
                 }
             }
@@ -6273,7 +6385,7 @@
                     "description": "ProxyConfig：本条单独指定的一套代理（密码已掩码）；缺省 = 用全局那套",
                     "allOf": [
                         {
-                            "$ref": "#/definitions/krss_backend_internal_model.ProxyOverrideConfig"
+                            "$ref": "#/definitions/model.ProxyOverrideConfig"
                         }
                     ]
                 },
@@ -6347,7 +6459,7 @@
                     "description": "PluginActions 插件贡献的动作（55 批；bark 的「推送到手机」等）。\n必须在这层出/入都带上，否则编辑器改一条规则再保存会把推送动作悄悄丢掉。",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/krss_backend_internal_model.PluginActionRef"
+                        "$ref": "#/definitions/model.PluginActionRef"
                     }
                 },
                 "star": {
@@ -6778,7 +6890,7 @@
                     "description": "ProxyConfig：本层单独指定的一套代理（密码已掩码）；缺省 = 用全局那套",
                     "allOf": [
                         {
-                            "$ref": "#/definitions/krss_backend_internal_model.ProxyOverrideConfig"
+                            "$ref": "#/definitions/model.ProxyOverrideConfig"
                         }
                     ]
                 },
@@ -6899,10 +7011,10 @@
                     "type": "integer"
                 },
                 "mapping": {
-                    "$ref": "#/definitions/krss_backend_internal_model.MCPFieldMapping"
+                    "$ref": "#/definitions/model.MCPFieldMapping"
                 },
                 "pagination": {
-                    "$ref": "#/definitions/krss_backend_internal_model.MCPPagination"
+                    "$ref": "#/definitions/model.MCPPagination"
                 },
                 "resourceUri": {
                     "type": "string"
@@ -6932,7 +7044,7 @@
                     "type": "integer"
                 },
                 "mapping": {
-                    "$ref": "#/definitions/krss_backend_internal_model.MCPFieldMapping"
+                    "$ref": "#/definitions/model.MCPFieldMapping"
                 },
                 "resourceUri": {
                     "type": "string"
@@ -7071,7 +7183,7 @@
                     "description": "LastFailure 结构化失败（16-12：列表行/测试/预览三处共用）",
                     "allOf": [
                         {
-                            "$ref": "#/definitions/krss_backend_internal_model.MCPFailure"
+                            "$ref": "#/definitions/model.MCPFailure"
                         }
                     ]
                 },
@@ -7311,7 +7423,7 @@
                 "actions": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/krss_backend_internal_plugin.ActionMeta"
+                        "$ref": "#/definitions/plugin.ActionMeta"
                     }
                 },
                 "builtin": {
@@ -7336,7 +7448,7 @@
                 "sections": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/krss_backend_internal_plugin.SettingsSection"
+                        "$ref": "#/definitions/plugin.SettingsSection"
                     }
                 },
                 "transport": {
@@ -7367,7 +7479,7 @@
                     "additionalProperties": {
                         "type": "array",
                         "items": {
-                            "$ref": "#/definitions/krss_backend_internal_plugin.Contribution"
+                            "$ref": "#/definitions/plugin.Contribution"
                         }
                     }
                 }
@@ -7421,10 +7533,32 @@
                     }
                 },
                 "selection": {
-                    "$ref": "#/definitions/krss_backend_internal_plugin.Selection"
+                    "$ref": "#/definitions/plugin.Selection"
                 },
                 "surface": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_handler.pluginMarketInstallRequest": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.pluginMarketResponse": {
+            "type": "object",
+            "properties": {
+                "plugins": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.MarketItem"
+                    }
                 }
             }
         },
@@ -7445,7 +7579,7 @@
                 "views": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/krss_backend_internal_plugin.View"
+                        "$ref": "#/definitions/plugin.View"
                     }
                 }
             }
@@ -7480,7 +7614,7 @@
             "type": "object",
             "properties": {
                 "config": {
-                    "$ref": "#/definitions/krss_backend_internal_model.ProxyOverrideConfig"
+                    "$ref": "#/definitions/model.ProxyOverrideConfig"
                 },
                 "createdAt": {
                     "type": "string"
@@ -7827,10 +7961,10 @@
                     "type": "integer"
                 },
                 "mapping": {
-                    "$ref": "#/definitions/krss_backend_internal_model.MCPFieldMapping"
+                    "$ref": "#/definitions/model.MCPFieldMapping"
                 },
                 "pagination": {
-                    "$ref": "#/definitions/krss_backend_internal_model.MCPPagination"
+                    "$ref": "#/definitions/model.MCPPagination"
                 },
                 "resourceUri": {
                     "type": "string"
@@ -8001,474 +8135,6 @@
                 "status": {
                     "description": "not_scanned | scanned | success | expired | risk_control | error",
                     "type": "string"
-                }
-            }
-        },
-        "krss_backend_internal_model.MCPFailure": {
-            "type": "object",
-            "properties": {
-                "bucket": {
-                    "type": "string"
-                },
-                "code": {
-                    "type": "string"
-                },
-                "raw": {
-                    "type": "string"
-                },
-                "suggestion": {
-                    "type": "string"
-                },
-                "title": {
-                    "type": "string"
-                }
-            }
-        },
-        "krss_backend_internal_model.MCPFieldMapping": {
-            "type": "object",
-            "properties": {
-                "author": {
-                    "type": "string"
-                },
-                "content": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "listPath": {
-                    "description": "ListPath 列表路径（如 data.items / results / notes）。空 = 结果本身就是数组。",
-                    "type": "string"
-                },
-                "publishedAt": {
-                    "description": "PublishedAt 时间字段；Author 作者；ID 去重键字段（id / key / slug / url）。",
-                    "type": "string"
-                },
-                "thumbnail": {
-                    "type": "string"
-                },
-                "title": {
-                    "type": "string"
-                },
-                "url": {
-                    "type": "string"
-                }
-            }
-        },
-        "krss_backend_internal_model.MCPPagination": {
-            "type": "object",
-            "properties": {
-                "cursorParam": {
-                    "description": "CursorParam 传给工具的游标参数名（空 = 按 inputSchema 自动找 cursor/nextCursor/pageToken/offset/page）；\nCursorPath 从返回里读下一页游标的路径（空 = 按 nextCursor/cursor/next_cursor/pageToken 自动找）。",
-                    "type": "string"
-                },
-                "cursorPath": {
-                    "type": "string"
-                },
-                "maxItems": {
-                    "type": "integer"
-                },
-                "maxPages": {
-                    "description": "MaxPages 最多追几页；MaxItems 最多收几条（双上限，先到先停）。",
-                    "type": "integer"
-                },
-                "mode": {
-                    "type": "string"
-                }
-            }
-        },
-        "krss_backend_internal_model.PluginActionRef": {
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string"
-                },
-                "config": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "plugin": {
-                    "type": "string"
-                }
-            }
-        },
-        "krss_backend_internal_model.ProxyOverrideConfig": {
-            "type": "object",
-            "properties": {
-                "host": {
-                    "type": "string"
-                },
-                "password": {
-                    "type": "string"
-                },
-                "port": {
-                    "type": "integer"
-                },
-                "type": {
-                    "type": "string"
-                },
-                "username": {
-                    "type": "string"
-                }
-            }
-        },
-        "krss_backend_internal_plugin.ActionMeta": {
-            "type": "object",
-            "properties": {
-                "actionId": {
-                    "type": "string"
-                },
-                "enabled": {
-                    "type": "boolean"
-                },
-                "fields": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/krss_backend_internal_plugin.Field"
-                    }
-                },
-                "label": {
-                    "type": "string"
-                },
-                "pluginId": {
-                    "type": "string"
-                },
-                "pluginName": {
-                    "type": "string"
-                }
-            }
-        },
-        "krss_backend_internal_plugin.Contribution": {
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string"
-                },
-                "confirm": {
-                    "type": "string"
-                },
-                "fields": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/krss_backend_internal_plugin.Field"
-                    }
-                },
-                "group": {
-                    "type": "string"
-                },
-                "icon": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "label": {
-                    "type": "string"
-                },
-                "match": {
-                    "description": "Match 主机后缀匹配（如 bilibili.com / youtube.com）：前端按当前条目 URL 的 host 过滤，\n空 = 不限制。只对带 Page 的富面板有意义。",
-                    "type": "string"
-                },
-                "op": {
-                    "type": "string"
-                },
-                "page": {
-                    "description": "Page 富面板挂点（entry.detail.footer）的 HTML 入口，相对 `/api/plugins/:id/ui/`。\n声明了 Page 的贡献必须是富面板 surface（见 registry.sanitizeContributions），\n否则丢弃 —— 防止把 iframe 面板塞进按钮 / 右键菜单。",
-                    "type": "string"
-                },
-                "permissions": {
-                    "description": "Permissions 由宿主在聚合时注入该插件声明的 Meta.Permissions（与 View.Permissions 同口径），\n前端据此建沙箱 bridge（缺了 network / data 之类会 permission denied）。",
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "plugin": {
-                    "description": "Plugin 由宿主在聚合时注入（插件自己声明时不用填）：前端靠它知道该调哪个插件。",
-                    "type": "string"
-                },
-                "refresh": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "selection": {
-                    "type": "string"
-                },
-                "surface": {
-                    "$ref": "#/definitions/krss_backend_internal_plugin.Surface"
-                },
-                "target": {
-                    "type": "string"
-                }
-            }
-        },
-        "krss_backend_internal_plugin.Decoration": {
-            "type": "object",
-            "properties": {
-                "color": {
-                    "type": "string"
-                },
-                "data": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "end": {
-                    "type": "integer"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "plugin": {
-                    "description": "宿主注入",
-                    "type": "string"
-                },
-                "start": {
-                    "type": "integer"
-                },
-                "style": {
-                    "description": "highlight|underline|note",
-                    "type": "string"
-                }
-            }
-        },
-        "krss_backend_internal_plugin.ExportFile": {
-            "type": "object",
-            "properties": {
-                "content": {
-                    "type": "string"
-                },
-                "filename": {
-                    "type": "string"
-                },
-                "mime": {
-                    "type": "string"
-                }
-            }
-        },
-        "krss_backend_internal_plugin.Field": {
-            "type": "object",
-            "properties": {
-                "help": {
-                    "type": "string"
-                },
-                "key": {
-                    "type": "string"
-                },
-                "label": {
-                    "type": "string"
-                },
-                "options": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/krss_backend_internal_plugin.Option"
-                    }
-                },
-                "placeholder": {
-                    "type": "string"
-                },
-                "required": {
-                    "type": "boolean"
-                },
-                "type": {
-                    "description": "\"text\" | \"secret\" | \"select\" | \"bool\"",
-                    "type": "string"
-                }
-            }
-        },
-        "krss_backend_internal_plugin.InvokeResult": {
-            "type": "object",
-            "properties": {
-                "files": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/krss_backend_internal_plugin.ExportFile"
-                    }
-                },
-                "level": {
-                    "type": "string"
-                },
-                "message": {
-                    "type": "string"
-                },
-                "refresh": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                }
-            }
-        },
-        "krss_backend_internal_plugin.Option": {
-            "type": "object",
-            "properties": {
-                "label": {
-                    "type": "string"
-                },
-                "value": {
-                    "type": "string"
-                }
-            }
-        },
-        "krss_backend_internal_plugin.Selection": {
-            "type": "object",
-            "properties": {
-                "entryIds": {
-                    "type": "array",
-                    "items": {
-                        "type": "integer"
-                    }
-                },
-                "feedIds": {
-                    "type": "array",
-                    "items": {
-                        "type": "integer"
-                    }
-                },
-                "filterId": {
-                    "type": "integer"
-                },
-                "textRange": {
-                    "$ref": "#/definitions/krss_backend_internal_plugin.TextRange"
-                },
-                "viewId": {
-                    "type": "integer"
-                }
-            }
-        },
-        "krss_backend_internal_plugin.SettingsSection": {
-            "type": "object",
-            "properties": {
-                "fields": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/krss_backend_internal_plugin.Field"
-                    }
-                },
-                "id": {
-                    "type": "string"
-                },
-                "title": {
-                    "type": "string"
-                }
-            }
-        },
-        "krss_backend_internal_plugin.Surface": {
-            "type": "string",
-            "enum": [
-                "entry.contextmenu",
-                "entry.list.toolbar",
-                "entry.reader.toolbar",
-                "entry.reader.body",
-                "feed.contextmenu",
-                "filter.editor.footer",
-                "settings.section",
-                "app.command",
-                "view.toolbar",
-                "entry.detail.footer"
-            ],
-            "x-enum-varnames": [
-                "SurfaceEntryContextMenu",
-                "SurfaceEntryListToolbar",
-                "SurfaceEntryReaderToolbar",
-                "SurfaceEntryReaderBody",
-                "SurfaceFeedContextMenu",
-                "SurfaceFilterEditorFooter",
-                "SurfaceSettingsSection",
-                "SurfaceAppCommand",
-                "SurfaceViewToolbar",
-                "SurfaceEntryDetailFooter"
-            ]
-        },
-        "krss_backend_internal_plugin.TextRange": {
-            "type": "object",
-            "properties": {
-                "end": {
-                    "type": "integer"
-                },
-                "start": {
-                    "type": "integer"
-                },
-                "text": {
-                    "type": "string"
-                }
-            }
-        },
-        "krss_backend_internal_plugin.View": {
-            "type": "object",
-            "properties": {
-                "entry": {
-                    "description": "custom 用：iframe 入口",
-                    "type": "string"
-                },
-                "icon": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "kind": {
-                    "description": "\"declarative\" | \"custom\"",
-                    "type": "string"
-                },
-                "label": {
-                    "type": "string"
-                },
-                "layout": {
-                    "description": "list|grid|timeline",
-                    "type": "string"
-                },
-                "open": {
-                    "description": "\"\"|reader|external",
-                    "type": "string"
-                },
-                "permissions": {
-                    "description": "Permissions 宿主注入：该插件声明的权限。沙箱 bridge 靠它决定给不给 data / entries:read。\n插件不用自己填（填了也会被覆盖成它 Meta 里那份）。",
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "plugin": {
-                    "description": "宿主注入",
-                    "type": "string"
-                },
-                "query": {
-                    "$ref": "#/definitions/krss_backend_internal_plugin.ViewQuery"
-                }
-            }
-        },
-        "krss_backend_internal_plugin.ViewQuery": {
-            "type": "object",
-            "properties": {
-                "feedIds": {
-                    "type": "array",
-                    "items": {
-                        "type": "integer"
-                    }
-                },
-                "search": {
-                    "type": "string"
-                },
-                "sort": {
-                    "type": "string"
-                },
-                "starred": {
-                    "type": "boolean"
-                },
-                "types": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "unread": {
-                    "type": "boolean"
                 }
             }
         },
@@ -8748,7 +8414,7 @@
                     "description": "Failure 结构化失败（16-12：向导预览与测试按钮共用同一套文案）。",
                     "allOf": [
                         {
-                            "$ref": "#/definitions/krss_backend_internal_model.MCPFailure"
+                            "$ref": "#/definitions/model.MCPFailure"
                         }
                     ]
                 },
@@ -8756,7 +8422,7 @@
                     "type": "string"
                 },
                 "mapping": {
-                    "$ref": "#/definitions/krss_backend_internal_model.MCPFieldMapping"
+                    "$ref": "#/definitions/model.MCPFieldMapping"
                 },
                 "nextCursor": {
                     "description": "NextCursor 第一页之后还有页时回传（向导「拉更多」把游标塞进 arguments 再 inspect）。",
@@ -8877,7 +8543,7 @@
                     "type": "integer"
                 },
                 "mapping": {
-                    "$ref": "#/definitions/krss_backend_internal_model.MCPFieldMapping"
+                    "$ref": "#/definitions/model.MCPFieldMapping"
                 },
                 "model": {
                     "type": "string"
@@ -8903,7 +8569,7 @@
                     "description": "Failure 结构化失败（16-12：三处共用；成功时为 nil）。",
                     "allOf": [
                         {
-                            "$ref": "#/definitions/krss_backend_internal_model.MCPFailure"
+                            "$ref": "#/definitions/model.MCPFailure"
                         }
                     ]
                 },
@@ -8968,6 +8634,62 @@
                     "items": {
                         "$ref": "#/definitions/krss_backend_internal_service.MCPToolItem"
                     }
+                }
+            }
+        },
+        "krss_backend_internal_service.MarketItem": {
+            "type": "object",
+            "properties": {
+                "author": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "icon": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "installed": {
+                    "type": "boolean"
+                },
+                "installedVersion": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "platforms": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/krss_backend_internal_service.MarketPlatform"
+                    }
+                },
+                "tier": {
+                    "type": "string"
+                },
+                "updateAvailable": {
+                    "type": "boolean"
+                },
+                "version": {
+                    "description": "源里的最新版本",
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.MarketPlatform": {
+            "type": "object",
+            "properties": {
+                "sha256": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "integer"
+                },
+                "url": {
+                    "type": "string"
                 }
             }
         },
@@ -9172,7 +8894,7 @@
             "type": "object",
             "properties": {
                 "config": {
-                    "$ref": "#/definitions/krss_backend_internal_model.ProxyOverrideConfig"
+                    "$ref": "#/definitions/model.ProxyOverrideConfig"
                 },
                 "mode": {
                     "type": "string"
@@ -9373,6 +9095,474 @@
                 },
                 "version": {
                     "type": "string"
+                }
+            }
+        },
+        "model.MCPFailure": {
+            "type": "object",
+            "properties": {
+                "bucket": {
+                    "type": "string"
+                },
+                "code": {
+                    "type": "string"
+                },
+                "raw": {
+                    "type": "string"
+                },
+                "suggestion": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.MCPFieldMapping": {
+            "type": "object",
+            "properties": {
+                "author": {
+                    "type": "string"
+                },
+                "content": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "listPath": {
+                    "description": "ListPath 列表路径（如 data.items / results / notes）。空 = 结果本身就是数组。",
+                    "type": "string"
+                },
+                "publishedAt": {
+                    "description": "PublishedAt 时间字段；Author 作者；ID 去重键字段（id / key / slug / url）。",
+                    "type": "string"
+                },
+                "thumbnail": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "url": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.MCPPagination": {
+            "type": "object",
+            "properties": {
+                "cursorParam": {
+                    "description": "CursorParam 传给工具的游标参数名（空 = 按 inputSchema 自动找 cursor/nextCursor/pageToken/offset/page）；\nCursorPath 从返回里读下一页游标的路径（空 = 按 nextCursor/cursor/next_cursor/pageToken 自动找）。",
+                    "type": "string"
+                },
+                "cursorPath": {
+                    "type": "string"
+                },
+                "maxItems": {
+                    "type": "integer"
+                },
+                "maxPages": {
+                    "description": "MaxPages 最多追几页；MaxItems 最多收几条（双上限，先到先停）。",
+                    "type": "integer"
+                },
+                "mode": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.PluginActionRef": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string"
+                },
+                "config": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "plugin": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.ProxyOverrideConfig": {
+            "type": "object",
+            "properties": {
+                "host": {
+                    "type": "string"
+                },
+                "password": {
+                    "type": "string"
+                },
+                "port": {
+                    "type": "integer"
+                },
+                "type": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.ActionMeta": {
+            "type": "object",
+            "properties": {
+                "actionId": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.Field"
+                    }
+                },
+                "label": {
+                    "type": "string"
+                },
+                "pluginId": {
+                    "type": "string"
+                },
+                "pluginName": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.Contribution": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string"
+                },
+                "confirm": {
+                    "type": "string"
+                },
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.Field"
+                    }
+                },
+                "group": {
+                    "type": "string"
+                },
+                "icon": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "match": {
+                    "description": "Match 主机后缀匹配（如 bilibili.com / youtube.com）：前端按当前条目 URL 的 host 过滤，\n空 = 不限制。只对带 Page 的富面板有意义。",
+                    "type": "string"
+                },
+                "op": {
+                    "type": "string"
+                },
+                "page": {
+                    "description": "Page 富面板挂点（entry.detail.footer）的 HTML 入口，相对 `/api/plugins/:id/ui/`。\n声明了 Page 的贡献必须是富面板 surface（见 registry.sanitizeContributions），\n否则丢弃 —— 防止把 iframe 面板塞进按钮 / 右键菜单。",
+                    "type": "string"
+                },
+                "permissions": {
+                    "description": "Permissions 由宿主在聚合时注入该插件声明的 Meta.Permissions（与 View.Permissions 同口径），\n前端据此建沙箱 bridge（缺了 network / data 之类会 permission denied）。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "plugin": {
+                    "description": "Plugin 由宿主在聚合时注入（插件自己声明时不用填）：前端靠它知道该调哪个插件。",
+                    "type": "string"
+                },
+                "refresh": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "selection": {
+                    "type": "string"
+                },
+                "surface": {
+                    "$ref": "#/definitions/plugin.Surface"
+                },
+                "target": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.Decoration": {
+            "type": "object",
+            "properties": {
+                "color": {
+                    "type": "string"
+                },
+                "data": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "end": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "plugin": {
+                    "description": "宿主注入",
+                    "type": "string"
+                },
+                "start": {
+                    "type": "integer"
+                },
+                "style": {
+                    "description": "highlight|underline|note",
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.ExportFile": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string"
+                },
+                "filename": {
+                    "type": "string"
+                },
+                "mime": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.Field": {
+            "type": "object",
+            "properties": {
+                "help": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "options": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.Option"
+                    }
+                },
+                "placeholder": {
+                    "type": "string"
+                },
+                "required": {
+                    "type": "boolean"
+                },
+                "type": {
+                    "description": "\"text\" | \"secret\" | \"select\" | \"bool\"",
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.InvokeResult": {
+            "type": "object",
+            "properties": {
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.ExportFile"
+                    }
+                },
+                "level": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "refresh": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "plugin.Option": {
+            "type": "object",
+            "properties": {
+                "label": {
+                    "type": "string"
+                },
+                "value": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.Selection": {
+            "type": "object",
+            "properties": {
+                "entryIds": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "feedIds": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "filterId": {
+                    "type": "integer"
+                },
+                "textRange": {
+                    "$ref": "#/definitions/plugin.TextRange"
+                },
+                "viewId": {
+                    "type": "integer"
+                }
+            }
+        },
+        "plugin.SettingsSection": {
+            "type": "object",
+            "properties": {
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/plugin.Field"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.Surface": {
+            "type": "string",
+            "enum": [
+                "entry.contextmenu",
+                "entry.list.toolbar",
+                "entry.reader.toolbar",
+                "entry.reader.body",
+                "feed.contextmenu",
+                "filter.editor.footer",
+                "settings.section",
+                "app.command",
+                "view.toolbar",
+                "entry.detail.footer"
+            ],
+            "x-enum-varnames": [
+                "SurfaceEntryContextMenu",
+                "SurfaceEntryListToolbar",
+                "SurfaceEntryReaderToolbar",
+                "SurfaceEntryReaderBody",
+                "SurfaceFeedContextMenu",
+                "SurfaceFilterEditorFooter",
+                "SurfaceSettingsSection",
+                "SurfaceAppCommand",
+                "SurfaceViewToolbar",
+                "SurfaceEntryDetailFooter"
+            ]
+        },
+        "plugin.TextRange": {
+            "type": "object",
+            "properties": {
+                "end": {
+                    "type": "integer"
+                },
+                "start": {
+                    "type": "integer"
+                },
+                "text": {
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.View": {
+            "type": "object",
+            "properties": {
+                "entry": {
+                    "description": "custom 用：iframe 入口",
+                    "type": "string"
+                },
+                "icon": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "description": "\"declarative\" | \"custom\"",
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "layout": {
+                    "description": "list|grid|timeline",
+                    "type": "string"
+                },
+                "open": {
+                    "description": "\"\"|reader|external",
+                    "type": "string"
+                },
+                "permissions": {
+                    "description": "Permissions 宿主注入：该插件声明的权限。沙箱 bridge 靠它决定给不给 data / entries:read。\n插件不用自己填（填了也会被覆盖成它 Meta 里那份）。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "plugin": {
+                    "description": "宿主注入",
+                    "type": "string"
+                },
+                "query": {
+                    "$ref": "#/definitions/plugin.ViewQuery"
+                }
+            }
+        },
+        "plugin.ViewQuery": {
+            "type": "object",
+            "properties": {
+                "feedIds": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "search": {
+                    "type": "string"
+                },
+                "sort": {
+                    "type": "string"
+                },
+                "starred": {
+                    "type": "boolean"
+                },
+                "types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "unread": {
+                    "type": "boolean"
                 }
             }
         }

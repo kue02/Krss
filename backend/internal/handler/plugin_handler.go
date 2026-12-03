@@ -796,7 +796,14 @@ type pluginMarketResponse struct {
 	Plugins []service.MarketItem `json:"plugins"`
 }
 
-// Market 官方插件市场清单（带本机安装/更新状态）。
+// Market godoc
+// @Summary 官方插件市场清单（带本机安装 / 更新状态）
+// @Description 清单来自官方 registry（可用 KRSS_PLUGIN_MARKET_URL 换源）；installed / installedVersion / updateAvailable 按本机插件目录现算。
+// @Description 更新判定按语义版本比大小，不会把「源里更旧」也算成可更新。
+// @Tags plugins
+// @Produce json
+// @Success 200 {object} pluginMarketResponse
+// @Failure 502 {object} errorResponse "市场不可用"
 // @Router /api/plugins/market [get]
 func (h *PluginHandler) Market(c echo.Context) error {
 	m, ok := h.service.(pluginMarket)
@@ -810,7 +817,14 @@ func (h *PluginHandler) Market(c echo.Context) error {
 	return c.JSON(http.StatusOK, pluginMarketResponse{Plugins: items})
 }
 
-// SearchMarket 按关键字过滤官方市场（?q=）。
+// SearchMarket godoc
+// @Summary 按关键字过滤插件市场（?q=）
+// @Description 官方清单按 id / 名称 / 描述过滤；同时尽力并入带 krss-plugin topic 的社区仓（失败只记日志，不影响官方结果）。
+// @Tags plugins
+// @Produce json
+// @Param q query string false "关键字（留空 = 全部）"
+// @Success 200 {object} pluginMarketResponse
+// @Failure 502 {object} errorResponse "市场不可用"
 // @Router /api/plugins/market/search [get]
 func (h *PluginHandler) SearchMarket(c echo.Context) error {
 	m, ok := h.service.(pluginMarket)
@@ -829,7 +843,18 @@ type pluginMarketInstallRequest struct {
 	Version string `json:"version"`
 }
 
-// InstallFromMarket 从官方市场安装（或更新）一个插件：{id, version?}。
+// InstallFromMarket godoc
+// @Summary 从插件市场安装或更新一个插件
+// @Description 服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；更新时先归档旧目录、失败回滚，插件数据与设置保留。
+// @Description 包内 manifest.id 必须与索引 id 一致，否则拒绝并清理。
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param body body pluginMarketInstallRequest true "插件 id 与版本（version 留空 = 最新）"
+// @Success 201 {object} pluginCatalogResponse
+// @Failure 400 {object} errorResponse "参数不合法 / 本机无该平台包"
+// @Failure 404 {object} errorResponse "市场里没有这个插件或版本"
+// @Failure 502 {object} errorResponse "下载失败 / 校验不通过"
 // @Router /api/plugins/market/install [post]
 func (h *PluginHandler) InstallFromMarket(c echo.Context) error {
 	m, ok := h.service.(pluginMarket)

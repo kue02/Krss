@@ -1387,6 +1387,8 @@
     "market_install": "安装",
     "market_update": "更新",
     "market_installed": "已安装",
+    "market_installed_version": "已装 v{{version}}",
+    "market_installed_version_update": "已装 v{{from}} → v{{to}}",
     "market_updating": "处理中…",
     "market_unavailable": "暂不可安装",
     "market_empty": "没有找到可用的官方插件",

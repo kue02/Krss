@@ -84,7 +84,10 @@ function pluginIcon(id: string, icon?: string): ComponentType<{ className?: stri
 export function PluginsSettings() {
   const { t } = useTranslation();
   const [plugins, setPlugins] = useState<PluginMeta[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // 两个错误分开存：市场拉取失败不该把「本地插件清单」那一段的错误条也点亮，
+  // 反过来也一样 —— 否则用户看到报错却不知道是哪一块坏了。
+  const [listError, setListError] = useState<string | null>(null);
+  const [marketError, setMarketError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rescanning, setRescanning] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -105,7 +108,7 @@ export function PluginsSettings() {
         if (alive) setPlugins(list);
       })
       .catch((e: unknown) => {
-        if (alive) setError(e instanceof Error ? e.message : String(e));
+        if (alive) setListError(e instanceof Error ? e.message : String(e));
       });
     return () => {
       alive = false;
@@ -122,7 +125,7 @@ export function PluginsSettings() {
       .catch((e: unknown) => {
         if (alive) {
           setMarket([]);
-          setError(e instanceof Error ? e.message : String(e));
+          setMarketError(e instanceof Error ? e.message : String(e));
         }
       });
     return () => {
@@ -132,7 +135,7 @@ export function PluginsSettings() {
 
   const rescan = useCallback(async () => {
     setRescanning(true);
-    setError(null);
+    setListError(null);
     try {
       setPlugins(await rescanPlugins());
       // 56-4：新扫进来的外部插件会带进自己的界面贡献（右键菜单 / 工具栏…），
@@ -143,7 +146,7 @@ export function PluginsSettings() {
       // 56-28：视图清单同理 —— 新插件带来自己的视图，停用的要从切换器上消失。
       void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e));
+      setListError(e instanceof Error ? e.message : String(e));
     } finally {
       setRescanning(false);
     }
@@ -151,7 +154,7 @@ export function PluginsSettings() {
 
   const installPackage = useCallback(async (file: File) => {
     setUploading(true);
-    setError(null);
+    setListError(null);
     try {
       setPlugins(await uploadPlugin(file));
       // 新插件可能带界面贡献与视图；与启停/重扫同一套失效口径。
@@ -160,7 +163,7 @@ export function PluginsSettings() {
       });
       void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
     } catch (e: unknown) {
-      setError(
+      setListError(
         t("plugins.install_failed", {
           reason: e instanceof Error ? e.message : String(e),
         }),
@@ -174,7 +177,7 @@ export function PluginsSettings() {
   const installFromMarketItem = useCallback(
     async (item: MarketPlugin) => {
       setInstallingId(item.id);
-      setError(null);
+      setMarketError(null);
       try {
         setPlugins(await installFromMarket(item.id, item.version));
         void queryClient.invalidateQueries({
@@ -187,7 +190,7 @@ export function PluginsSettings() {
         const q = marketQuery.trim();
         setMarket(q ? await searchPluginMarket(q) : await fetchPluginMarket());
       } catch (e: unknown) {
-        setError(
+        setMarketError(
           t("plugins.install_failed", {
             reason: e instanceof Error ? e.message : String(e),
           }),
@@ -200,12 +203,12 @@ export function PluginsSettings() {
   );
 
   const runMarketSearch = useCallback(async () => {
-    setError(null);
+    setMarketError(null);
     try {
       const q = marketQuery.trim();
       setMarket(q ? await searchPluginMarket(q) : await fetchPluginMarket());
     } catch (e: unknown) {
-      setError(
+      setMarketError(
         t("plugins.market_load_failed", {
           reason: e instanceof Error ? e.message : String(e),
         }),
@@ -215,7 +218,7 @@ export function PluginsSettings() {
 
   const toggle = useCallback(async (plugin: PluginMeta, next: boolean) => {
     setBusyId(plugin.id);
-    setError(null);
+    setListError(null);
     try {
       // PATCH 直接回整份清单：启停后不用再补一次 GET，也不会出现「勾了但卡片还是旧的」
       setPlugins(await setPluginEnabled(plugin.id, next));
@@ -228,7 +231,7 @@ export function PluginsSettings() {
       // `?view=` 摘掉并回落内置视图（不会白屏）。
       void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e));
+      setListError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusyId(null);
     }
@@ -239,7 +242,7 @@ export function PluginsSettings() {
     if (!pendingUninstall) return;
     const plugin = pendingUninstall;
     setBusyId(plugin.id);
-    setError(null);
+    setListError(null);
     try {
       setPlugins(await uninstallPlugin(plugin.id));
       // 插件卸掉后它的界面贡献与视图都要从各挂点消失 —— 与启停同一套失效口径。
@@ -249,7 +252,7 @@ export function PluginsSettings() {
       void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
       setPendingUninstall(null);
     } catch (e: unknown) {
-      setError(
+      setListError(
         t("plugins.uninstall_failed", {
           reason: e instanceof Error ? e.message : String(e),
         }),
@@ -301,9 +304,9 @@ export function PluginsSettings() {
           </div>
         }
       >
-        {error && pendingUninstall === null && (
+        {listError && pendingUninstall === null && (
           <p role="alert" className="px-1 pb-1 text-xs text-destructive">
-            {error}
+            {listError}
           </p>
         )}
 
@@ -394,7 +397,7 @@ export function PluginsSettings() {
                           variant="danger-soft"
                           isDisabled={busyId === plugin.id}
                           onPress={() => {
-                            setError(null);
+                            setListError(null);
                             setPendingUninstall(plugin);
                           }}
                         >
@@ -450,6 +453,11 @@ export function PluginsSettings() {
           </div>
         }
       >
+        {marketError && (
+          <p role="alert" className="px-1 pb-2 text-xs text-destructive">
+            {marketError}
+          </p>
+        )}
         {market === null ? (
           <p className="px-1 py-2 text-xs text-muted-foreground">
             {t("common.loading")}
@@ -498,7 +506,21 @@ export function PluginsSettings() {
                           v{item.version}
                         </span>
                       )}
-                      {item.installed && !item.updateAvailable && (
+                      {/* 已装版本单独标出来：只有「可更新」时才有意义 ——
+                          不显示的话用户看不出自己装的是哪一版、更新会从哪跳到哪 */}
+                      {item.installed && item.installedVersion && (
+                        <span className="text-[11px] text-muted-foreground/70">
+                          {item.updateAvailable
+                            ? t("plugins.market_installed_version_update", {
+                                from: item.installedVersion,
+                                to: item.version,
+                              })
+                            : t("plugins.market_installed_version", {
+                                version: item.installedVersion,
+                              })}
+                        </span>
+                      )}
+                      {item.installed && !item.installedVersion && (
                         <span className="text-[11px] text-muted-foreground/70">
                           {t("plugins.market_installed")}
                         </span>
@@ -524,7 +546,7 @@ export function PluginsSettings() {
                     <Button
                       size="sm"
                       variant={item.updateAvailable ? "secondary" : "primary"}
-                      isDisabled={installingId === item.id}
+                      isDisabled={installingId !== null}
                       onPress={() => void installFromMarketItem(item)}
                     >
                       <Download className="size-4" />
@@ -564,9 +586,9 @@ export function PluginsSettings() {
                     name: pendingUninstall?.name ?? "",
                   })}
                 </div>
-                {error && (
+                {listError && (
                   <div className="mt-2 break-all rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                    {error}
+                    {listError}
                   </div>
                 )}
               </AlertDialog.Body>
