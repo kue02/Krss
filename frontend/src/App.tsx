@@ -524,6 +524,20 @@ function AuthenticatedApp() {
     applyUiScaleToDocument(uiScale);
   }, [uiScale]);
 
+  // 悬浮目录（桌面第三栏）：位置/默认展开/垂直比例/固定 —— 全部走 shared，跨设备同步。
+  const tocSide = useUISettingKey("tocSide");
+  const tocDefaultExpanded = useUISettingKey("tocDefaultExpanded");
+  const tocOffsetY = useUISettingKey("tocOffsetY");
+  const tocPinned = useUISettingKey("tocPinned");
+  const handleTocChange = useCallback(
+    (next: { side?: "left" | "right"; offsetY?: number; pinned?: boolean }) => {
+      if (next.side) setUISetting("tocSide", next.side);
+      if (typeof next.offsetY === "number") setUISetting("tocOffsetY", next.offsetY);
+      if (typeof next.pinned === "boolean") setUISetting("tocPinned", next.pinned);
+    },
+    [],
+  );
+
   // 18 批：圆角（组件 / 表单 / 订阅图标 三个旋钮），落 <html> 上的 CSS 变量；默认档把变量摘掉
   useEffect(() => {
     applyComponentRadiusToDocument(componentRadius);
@@ -731,6 +745,11 @@ function AuthenticatedApp() {
             key={selectedEntryId}
             entryId={selectedEntryId}
             contentType={contentType}
+            tocSide={tocSide}
+            tocDefaultExpanded={tocDefaultExpanded}
+            tocOffsetY={tocOffsetY}
+            tocPinned={tocPinned}
+            onTocChange={handleTocChange}
             onClose={() => selectEntry(null)}
           />
         </Suspense>
@@ -747,6 +766,11 @@ function AuthenticatedApp() {
         entryId={retainedDetailEntryId}
         contentType={contentType}
         isMobile
+        tocSide={tocSide}
+        tocDefaultExpanded={tocDefaultExpanded}
+        tocOffsetY={tocOffsetY}
+        tocPinned={tocPinned}
+        onTocChange={handleTocChange}
         onBack={handleMobileBack}
       />
     </Suspense>
@@ -1235,6 +1259,11 @@ function AuthenticatedApp() {
                       key={selectedEntryId}
                       entryId={selectedEntryId}
                       contentType={contentType}
+                      tocSide={tocSide}
+                      tocDefaultExpanded={tocDefaultExpanded}
+                      tocOffsetY={tocOffsetY}
+                      tocPinned={tocPinned}
+                      onTocChange={handleTocChange}
                       onBack={() => selectEntry(null)}
                     />
                   </Suspense>

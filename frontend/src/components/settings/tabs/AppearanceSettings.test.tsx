@@ -149,6 +149,8 @@ vi.mock("@/hooks/useUISettings", async () => {
     articlePushDirection: "right",
     articleCoverList: false,
     articlePaneFrame: "subtle",
+    tocSide: "right",
+    tocDefaultExpanded: false,
     pictureLayout: "grid",
     gridStyle: "masonry",
     hoverRowHeight: "compact",

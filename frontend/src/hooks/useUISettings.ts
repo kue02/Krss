@@ -418,6 +418,20 @@ interface UISettings {
    * `lib/entry-toolbar.ts` 的 `normalizeEntryToolbar` 归一。
    */
   entryToolbar: EntryToolbarItem[];
+  /**
+   * 悬浮目录（桌面第三栏）：目录条 / 面板贴在正文区的哪一侧。
+   * 走 `shared` 同步（跨设备一致），默认右侧。
+   */
+  tocSide: "left" | "right";
+  /**
+   * 进入文章时目录是否默认展开为悬浮面板（true）/ 收起为目录条（false，默认）。
+   * 只决定「进场那一刻」的形态，和目录条自身的展开/收起是两回事。
+   */
+  tocDefaultExpanded: boolean;
+  /** 目录条 / 面板的垂直位置比例（0–1，默认 0.5 = 居中），拖动后写回、跨设备同步 */
+  tocOffsetY: number;
+  /** 目录是否固定（固定后正文向对侧让位），默认 false */
+  tocPinned: boolean;
 }
 
 /**
@@ -559,6 +573,11 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   // 正文视频：加/删域名 Chip 与开关状态当场可见，不必再弹「已保存」
   "iframeVideoHosts",
   "iframeUnknownClickToLoad",
+  // 悬浮目录：拖动/固定/吸附在阅读区当场可见，不必每次弹「已保存」
+  // （tocDefaultExpanded 仍在设置面板里点，保留提示）
+  "tocSide",
+  "tocOffsetY",
+  "tocPinned",
 ]);
 
 /** 存储/同步的整包形状（与 `types/settings.ts` 的 UISettingsPackage 同形） */
@@ -607,6 +626,9 @@ const RADIUS_PRESETS = new Set<string>([
 
 /** 正文栏外框的合法档位（老数据里的 default 会在下方迁成 subtle）。 */
 const ARTICLE_PANE_FRAMES = new Set<string>(["subtle", "none", "full"]);
+
+/** 悬浮目录可以贴的边：左 / 右。 */
+const TOC_SIDES = new Set<string>(["left", "right"]);
 
 /**
  * 收窄一个 bag：只留认识的键、类型对得上的值；对象型的项与默认值浅合并
@@ -709,6 +731,17 @@ function sanitizeBag(input: unknown): Record<string, unknown> {
   // 字重吸附到允许档位，避免越界/奇怪值。
   if (typeof out.entryFontWeight === "number") {
     out.entryFontWeight = normalizeEntryFontWeight(out.entryFontWeight);
+  }
+
+  // 悬浮目录：侧边只认 left/right（认不得的丢掉回落默认）；
+  // 垂直位置比例是跨设备同步的数值，越界/非有限值夹进 [0,1]。
+  if (typeof out.tocSide === "string" && !TOC_SIDES.has(out.tocSide)) {
+    delete out.tocSide;
+  }
+  if (typeof out.tocOffsetY === "number") {
+    out.tocOffsetY = Number.isFinite(out.tocOffsetY)
+      ? Math.min(1, Math.max(0, out.tocOffsetY))
+      : defaultUISettings.tocOffsetY;
   }
 
   return out;
@@ -893,6 +926,11 @@ export const defaultUISettings: UISettings = {
   },
   // 正文工具栏：默认七项全可见，顺序 = 现有渲染顺序
   entryToolbar: defaultEntryToolbar(),
+  // 悬浮目录（桌面第三栏）：默认贴右、进场收起、居中、不固定
+  tocSide: "right",
+  tocDefaultExpanded: false,
+  tocOffsetY: 0.5,
+  tocPinned: false,
   // R18 保护：默认开启（跨设备同步，不进 DEVICE_SCOPED_UI_KEYS）
   r18Protection: true,
 };

@@ -684,6 +684,9 @@ export function AppearanceSettings() {
   const iconRadius = useUISettingKey("iconRadius");
   const unreadStyle = useUISettingKey("unreadStyle");
   const sidebarFeedAppearance = useUISettingKey("sidebarFeedAppearance");
+  // 悬浮目录（桌面第三栏）：位置 / 桌面默认展开
+  const tocSide = useUISettingKey("tocSide");
+  const tocDefaultExpanded = useUISettingKey("tocDefaultExpanded");
   // 2026-10-09 改法 A：按视图「滚动标已读」合并成一行四档 —— 四档的读写都收在 hook 里
   const { perViewChoice: scrollReadPerViewChoice, setPerViewChoice } =
     useScrollReadSetting();
@@ -1206,6 +1209,48 @@ export function AppearanceSettings() {
                 { value: "1", label: t("appearance_reading.ui_scale_default") },
                 { value: "1.1", label: t("appearance_reading.ui_scale_large") },
                 { value: "1.25", label: t("appearance_reading.ui_scale_xl") },
+              ]}
+            />
+          </SettingRow>
+        </div>
+
+        <GroupLabel>{t("appearance_reading.group_toc")}</GroupLabel>
+        <div className="divide-y divide-border/50">
+          <SettingRow
+            label={t("appearance_reading.toc_side")}
+            hint={t("appearance_reading.toc_side_hint")}
+          >
+            <SegmentedControl
+              className="shrink-0"
+              value={tocSide}
+              onValueChange={(value) =>
+                setUISetting("tocSide", value as "left" | "right")
+              }
+              options={[
+                { value: "left", label: t("appearance_reading.toc_side_left") },
+                { value: "right", label: t("appearance_reading.toc_side_right") },
+              ]}
+            />
+          </SettingRow>
+          <SettingRow
+            label={t("appearance_reading.toc_default")}
+            hint={t("appearance_reading.toc_default_hint")}
+          >
+            <SegmentedControl
+              className="shrink-0"
+              value={tocDefaultExpanded ? "expanded" : "collapsed"}
+              onValueChange={(value) =>
+                setUISetting("tocDefaultExpanded", value === "expanded")
+              }
+              options={[
+                {
+                  value: "collapsed",
+                  label: t("appearance_reading.toc_default_collapsed"),
+                },
+                {
+                  value: "expanded",
+                  label: t("appearance_reading.toc_default_expanded"),
+                },
               ]}
             />
           </SettingRow>

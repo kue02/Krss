@@ -63,6 +63,20 @@ interface EntryContentProps {
    * 让 `backdrop-filter` 输出被自身圆角裁住，避免盖住卡片圆角。
    */
   headerBackgroundRoundedTop?: boolean;
+  /** 桌面第三栏悬浮目录：贴左 / 贴右（来自 shared 设置，默认右） */
+  tocSide?: "left" | "right";
+  /** 桌面第三栏：进入文章时目录是否默认展开（来自设置） */
+  tocDefaultExpanded?: boolean;
+  /** 桌面第三栏：目录垂直位置比例 0–1 */
+  tocOffsetY?: number;
+  /** 桌面第三栏：目录是否固定（固定后正文向对侧让位） */
+  tocPinned?: boolean;
+  /** 桌面第三栏：拖动/固定切换时回写偏好 */
+  onTocChange?: (next: {
+    side?: "left" | "right";
+    offsetY?: number;
+    pinned?: boolean;
+  }) => void;
 }
 
 export function EntryContent({
@@ -77,6 +91,11 @@ export function EntryContent({
   showAuxiliary = false,
   headerBackgroundBlur,
   headerBackgroundRoundedTop,
+  tocSide = "right",
+  tocDefaultExpanded = false,
+  tocOffsetY = 0.5,
+  tocPinned = false,
+  onTocChange,
 }: EntryContentProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -100,6 +119,12 @@ export function EntryContent({
   const { scrollRef, isAtTop, scrollNode } = useEntryContentScroll(entryId);
   // #13 在阅读栏里直接加载原站
   const [showOriginalSite, setShowOriginalSite] = useState(false);
+  // 桌面悬浮目录：目录当前是否真的展开（由 EntryToc 的展开/收起回写）。
+  // 固定态让位必须同时满足「已固定且当前确实展开」，否则收起成目录条时正文会白留一条。
+  const [tocOpen, setTocOpen] = useState<boolean>(Boolean(tocDefaultExpanded));
+  useEffect(() => {
+    setTocOpen(Boolean(tocDefaultExpanded));
+  }, [tocDefaultExpanded]);
   // 微信公众号拒绝被 iframe 内嵌，改由后端插件代理出可内嵌的 HTML。
   const originalSiteSrc =
     entry?.url && isWeChatArticleUrl(entry.url)
@@ -297,6 +322,29 @@ export function EntryContent({
     );
   }
 
+  // 桌面第三栏固定态：正文向对侧让出一栏给目录（约 240px，容纳 224px 面板）。
+  // 只有「已固定 + 当前确实展开」才让位；收起成目录条 / 移动端 / 嵌入模式都不留白。
+  const tocReservePx = !isMobile && !embedded && tocPinned && tocOpen ? 240 : 0;
+
+  const entryBody = (
+    <EntryContentBody
+      entry={entry}
+      displayTitle={displayTitle}
+      isSocial={contentType === "social"}
+      /** 39-1：内嵌时用自己的滚动容器会多一层滚动条 —— 传 null，滚动归宿主 */
+      scrollRef={embedded ? noopRef : scrollRef}
+      scrollNode={embedded ? null : scrollNode}
+      embedded={embedded}
+      displayContent={displayContent}
+      displayBlocks={translatedContentBlocks}
+      highlightContent={highlightContent}
+      aiSummary={aiSummary}
+      isLoadingSummary={isLoadingSummary}
+      summaryError={summaryError}
+      notice={cachePreviewNotice}
+    />
+  );
+
   return (
     <div
       ref={contentRootRef}
@@ -354,22 +402,21 @@ export function EntryContent({
       {showOriginalSite && entry.url ? (
         <OriginalSiteView url={entry.url} frameSrc={originalSiteSrc} />
       ) : (
-      <EntryContentBody
-        entry={entry}
-        displayTitle={displayTitle}
-        isSocial={contentType === "social"}
-        /** 39-1：内嵌时用自己的滚动容器会多一层滚动条 —— 传 null，滚动归宿主 */
-        scrollRef={embedded ? noopRef : scrollRef}
-        scrollNode={embedded ? null : scrollNode}
-        embedded={embedded}
-        displayContent={displayContent}
-        displayBlocks={translatedContentBlocks}
-        highlightContent={highlightContent}
-        aiSummary={aiSummary}
-        isLoadingSummary={isLoadingSummary}
-        summaryError={summaryError}
-        notice={cachePreviewNotice}
-      />
+        // 正文外层常驻：固定/取消固定只改 padding，不重建节点（避免 iframe / 选区丢失）
+        <div
+          className="flex min-h-0 flex-1 flex-col"
+          style={{
+            // 移植草图的「正文让位」动画：固定目录时正文平滑让出/收回一栏（220ms）
+            ...(tocReservePx > 0
+              ? tocSide === "left"
+                ? { paddingLeft: tocReservePx }
+                : { paddingRight: tocReservePx }
+              : {}),
+            transition: "padding 220ms cubic-bezier(0.2, 0.8, 0.2, 1)",
+          }}
+        >
+          {entryBody}
+        </div>
       )}
       {/* 39-1：大纲是 `absolute inset-y-0`，内嵌时要对着宿主容器的可见区域，
           由宿主挂在自己的 `relative` 包装上并传 `containerRef` 过来 */}
@@ -379,6 +426,12 @@ export function EntryContent({
           entryId={entryId}
           isMobile={Boolean(isMobile)}
           fixedInline={embedded && showAuxiliary}
+          tocSide={tocSide}
+          tocDefaultExpanded={tocDefaultExpanded}
+          tocOffsetY={tocOffsetY}
+          tocPinned={tocPinned}
+          onTocChange={onTocChange}
+          onExpandedChange={setTocOpen}
         />
       )}
       {isMobile && !embedded && !showOriginalSite && (
