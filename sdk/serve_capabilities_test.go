@@ -29,7 +29,7 @@ func (realCapPlugin) FeedIcon(_ context.Context, _ model.Feed) (string, error) {
 	return "https://avatars.githubusercontent.com/u/1?s=120", nil
 }
 
-func (realCapPlugin) MatchReadability(u *url.URL) bool {
+func (realCapPlugin) MatchReadability(_ context.Context, u *url.URL) bool {
 	return u != nil && u.Hostname() == "mp.weixin.qq.com"
 }
 
@@ -37,7 +37,7 @@ func (realCapPlugin) ExtractReadable(_ context.Context, _ *url.URL, body []byte)
 	return "<div id=\"js_content\">" + string(body) + "</div>", nil
 }
 
-func (realCapPlugin) MatchOriginalSite(u *url.URL) bool {
+func (realCapPlugin) MatchOriginalSite(_ context.Context, u *url.URL) bool {
 	return u != nil && u.Hostname() == "mp.weixin.qq.com"
 }
 

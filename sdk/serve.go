@@ -1,7 +1,7 @@
 // Package sdk 把实现了 plugin.Plugin 的包托管成外部进程插件（55-7c）。
 //
 // 与内置轨同一份契约代码：插件作者写 Go 接口，编进 krss（内置轨）或编成 pluginsrv（外部轨），二选一。
-// 通信走 Unix socket + JSON（协议表见 docs/dev/插件模块.md；宿主侧是 internal/plugin/remote.go）：
+// 通信走 Unix socket + JSON（协议表见 docs/dev/插件模块.md；宿主侧适配器见 sdk/plugin/remote.go）：
 //
 //	GET  /ready                     就绪探针
 //	GET  /meta                      Meta + 各扩展点清单
@@ -525,7 +525,7 @@ func (s *server) readabilityMatch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, map[string]bool{"match": extractor.MatchReadability(parseURLOrNil(body.URL))})
+	writeJSON(w, map[string]bool{"match": extractor.MatchReadability(r.Context(), parseURLOrNil(body.URL))})
 }
 
 // readabilityExtract POST /readability/extract {url, body(base64)} -> {html}
@@ -570,7 +570,7 @@ func (s *server) originalSiteMatch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, map[string]bool{"match": renderer.MatchOriginalSite(parseURLOrNil(body.URL))})
+	writeJSON(w, map[string]bool{"match": renderer.MatchOriginalSite(r.Context(), parseURLOrNil(body.URL))})
 }
 
 // originalSiteRender POST /original-site/render {url, body(base64)} -> {html}
