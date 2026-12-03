@@ -115,23 +115,18 @@ func platformKey() string {
 
 // FetchPluginMarket 拉取并解析 registry.json（纯函数式：不依赖 service 状态，便于单测）。
 func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]MarketItem, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
 	// registry.json 每次发版都会被改写，但同一个 URL。中间代理/CDN 会缓存旧副本，
 	// 导致「索引里的 sha256」和「实际下载到的包」对不上（装插件必失败）。强制每次回源。
-	req.Header.Set("Cache-Control", "no-cache")
-	req.Header.Set("Pragma", "no-cache")
-	req.Header.Set("User-Agent", "krss-plugin-market")
-	resp, err := client.Do(req)
+	// 直连 GitHub 不通时按配置的镜像前缀重试（官方地址永远排第一）。
+	resp, _, err := doWithGitHubMirrors(ctx, client, url, map[string]string{
+		"Cache-Control": "no-cache",
+		"Pragma":        "no-cache",
+		"User-Agent":    "krss-plugin-market",
+	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: 拉取市场索引失败: %v", ErrPluginMarketUnavailable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: 市场索引返回 %d", ErrPluginMarketUnavailable, resp.StatusCode)
-	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return nil, fmt.Errorf("%w: 读市场索引失败: %v", ErrPluginMarketUnavailable, err)
@@ -245,37 +240,57 @@ func downloadAndVerify(ctx context.Context, client *http.Client, platform Market
 	if strings.TrimSpace(platform.URL) == "" {
 		return nil, fmt.Errorf("%w: 该插件没有当前平台的包", ErrPluginMarketNoPlatform)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, platform.URL, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("%w: 下载插件包失败: %v", ErrPluginMarketUnavailable, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: 下载插件包返回 %d", ErrPluginMarketUnavailable, resp.StatusCode)
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, marketPlatformMaxBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("%w: 读插件包失败: %v", ErrPluginMarketUnavailable, err)
-	}
-	if int64(len(raw)) > marketPlatformMaxBytes {
-		return nil, fmt.Errorf("%w: 插件包超过 %d MB", ErrPluginPackageInvalid, marketPlatformMaxBytes>>20)
-	}
 	want := strings.ToLower(strings.TrimSpace(platform.SHA256))
-	if want == "" {
-		if requireChecksum {
-			return nil, fmt.Errorf("%w: 索引里没有 sha256，拒绝安装未校验的包", ErrPluginMarketChecksum)
+	if want == "" && requireChecksum {
+		return nil, fmt.Errorf("%w: 索引里没有 sha256，拒绝安装未校验的包", ErrPluginMarketChecksum)
+	}
+	// 官方地址在前，失败再按镜像前缀逐个重试；每个候选都要过 sha256（有的话）。
+	var lastErr error
+	for _, u := range githubURLCandidates(platform.URL) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			lastErr = fmt.Errorf("下载插件包失败: %v", err)
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf("下载插件包返回 %d", resp.StatusCode)
+			_ = resp.Body.Close()
+			continue
+		}
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, marketPlatformMaxBytes+1))
+		_ = resp.Body.Close()
+		if err != nil {
+			lastErr = fmt.Errorf("读插件包失败: %v", err)
+			continue
+		}
+		if int64(len(raw)) > marketPlatformMaxBytes {
+			lastErr = fmt.Errorf("插件包超过 %d MB", marketPlatformMaxBytes>>20)
+			continue
+		}
+		if want != "" {
+			sum := sha256.Sum256(raw)
+			if got := hex.EncodeToString(sum[:]); got != want {
+				lastErr = fmt.Errorf("插件包 sha256 不匹配（期望 %s，实际 %s）", want, got)
+				continue
+			}
 		}
 		return raw, nil
 	}
-	sum := sha256.Sum256(raw)
-	if got := hex.EncodeToString(sum[:]); got != want {
-		return nil, fmt.Errorf("%w: 插件包 sha256 不匹配（期望 %s，实际 %s）", ErrPluginMarketChecksum, want, got)
+	if lastErr == nil {
+		lastErr = fmt.Errorf("没有可用下载地址")
 	}
-	return raw, nil
+	if strings.Contains(lastErr.Error(), "sha256") {
+		return nil, fmt.Errorf("%w: %v", ErrPluginMarketChecksum, lastErr)
+	}
+	if strings.Contains(lastErr.Error(), "超过") {
+		return nil, fmt.Errorf("%w: %v", ErrPluginPackageInvalid, lastErr)
+	}
+	return nil, fmt.Errorf("%w: %v", ErrPluginMarketUnavailable, lastErr)
 }
 
 // renderReadme 把 README 的 Markdown 转成 HTML。
@@ -358,20 +373,15 @@ func (s *pluginService) FetchPluginReadme(ctx context.Context, rawURL string) (s
 	}
 	readmeCache.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return "", ErrPluginReadmeUnavailable
-	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, _, err := doWithGitHubMirrors(ctx, http.DefaultClient, u.String(), map[string]string{
+		"User-Agent": "krss-plugin-market",
+	})
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrPluginReadmeUnavailable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%w: 返回 %d", ErrPluginReadmeUnavailable, resp.StatusCode)
-	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, readmeMaxBytes+1))
 	if err != nil || int64(len(body)) > readmeMaxBytes {
 		return "", ErrPluginReadmeUnavailable
