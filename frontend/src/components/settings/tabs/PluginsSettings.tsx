@@ -154,6 +154,14 @@ export function PluginsSettings() {
     }
   }, []);
 
+  // 重拉一次市场清单（有搜索词就按词搜）。安装、上传、卸载之后都必须重拉：
+  // 发现页的「已安装 / 可更新」读的是 market 这份 state，它只在挂载时取过一次，
+  // 不重拉的话卸载完发现页还挂着「已安装」，得手动刷新或重搜才对。
+  const refreshMarket = useCallback(async () => {
+    const q = marketQuery.trim();
+    setMarket(q ? await searchPluginMarket(q) : await fetchPluginMarket());
+  }, [marketQuery]);
+
   const installPackage = useCallback(async (file: File) => {
     setUploading(true);
     setListError(null);
@@ -164,6 +172,10 @@ export function PluginsSettings() {
         queryKey: PLUGIN_CONTRIBUTIONS_QUERY_KEY,
       });
       void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
+      // 上传装的包也可能在官方源里：重拉一次，免得发现页还劝你再装一遍。
+      await refreshMarket().catch((e: unknown) => {
+        setMarketError(e instanceof Error ? e.message : String(e));
+      });
     } catch (e: unknown) {
       setListError(
         t("plugins.install_failed", {
@@ -173,7 +185,7 @@ export function PluginsSettings() {
     } finally {
       setUploading(false);
     }
-  }, [t]);
+  }, [refreshMarket, t]);
 
   // 安装 / 更新一个市场插件：后端下载→校验→安装；完成后刷新本地清单与市场状态。
   const installFromMarketItem = useCallback(
@@ -189,8 +201,7 @@ export function PluginsSettings() {
           queryKey: PLUGIN_VIEWS_QUERY_KEY,
         });
         // 重新拉市场，更新「已安装 / 可更新」标记
-        const q = marketQuery.trim();
-        setMarket(q ? await searchPluginMarket(q) : await fetchPluginMarket());
+        await refreshMarket();
       } catch (e: unknown) {
         setMarketError(
           t("plugins.install_failed", {
@@ -201,14 +212,13 @@ export function PluginsSettings() {
         setInstallingId(null);
       }
     },
-    [marketQuery, t],
+    [refreshMarket, t],
   );
 
   const runMarketSearch = useCallback(async () => {
     setMarketError(null);
     try {
-      const q = marketQuery.trim();
-      setMarket(q ? await searchPluginMarket(q) : await fetchPluginMarket());
+      await refreshMarket();
     } catch (e: unknown) {
       setMarketError(
         t("plugins.market_load_failed", {
@@ -216,7 +226,7 @@ export function PluginsSettings() {
         }),
       );
     }
-  }, [marketQuery, t]);
+  }, [refreshMarket, t]);
 
   const toggle = useCallback(async (plugin: PluginMeta, next: boolean) => {
     setBusyId(plugin.id);
@@ -253,6 +263,10 @@ export function PluginsSettings() {
       });
       void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
       setPendingUninstall(null);
+      // 卸载后必须重拉市场：发现页那份清单还带着「已安装」，不重拉得手动搜索才更新。
+      await refreshMarket().catch((e: unknown) => {
+        setMarketError(e instanceof Error ? e.message : String(e));
+      });
     } catch (e: unknown) {
       setListError(
         t("plugins.uninstall_failed", {
@@ -262,7 +276,7 @@ export function PluginsSettings() {
     } finally {
       setBusyId(null);
     }
-  }, [pendingUninstall, t]);
+  }, [pendingUninstall, refreshMarket, t]);
 
   // 发现页里「已装 / 可更新」的判断以本机清单为准，后端 marketState 只做兜底：
   // 刚在已安装页卸载或启停过，市场那份缓存还可能是旧的。

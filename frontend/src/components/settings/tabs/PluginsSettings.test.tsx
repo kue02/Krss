@@ -235,6 +235,9 @@ describe("设置 → 插件（55-8）", () => {
     );
     expect(mocks.uninstallPlugin).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.queryByText("Demo Ext")).toBeNull());
+    // 卸载后必须重拉市场：发现页那份清单只会在挂载时取一次，
+    // 不重拉的话卸载完回去还挂着「已安装」。
+    await waitFor(() => expect(mocks.fetchPluginMarket).toHaveBeenCalledTimes(2));
   });
 
   it("外部插件：取消确认不调 DELETE", async () => {
