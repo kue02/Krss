@@ -370,6 +370,8 @@ export type MarketPlugin = {
   description: string;
   version: string;
   author?: string;
+  /** 插件图标名（registry.json 的 icon 字段，如 bell / rss） */
+  icon?: string;
   /** 层级：official（官方）/ community（社区）/ thirdparty（第三方） */
   tier?: string;
   /** 平台键（linux-amd64 / darwin-arm64 …）→ 下载信息 */

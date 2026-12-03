@@ -38,6 +38,22 @@ func TestFetchPluginMarket(t *testing.T) {
 	require.Equal(t, "https://example.com/bark.zip", items[0].Platforms["darwin-arm64"].URL)
 }
 
+// registry.json 地址固定，代理/CDN 会缓存旧副本 → 索引里的 sha256 与真实包对不上。
+// 必须每次回源，所以请求头要带 no-cache。
+func TestFetchPluginMarket_RequestsNoCache(t *testing.T) {
+	var gotCache, gotPragma string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCache = r.Header.Get("Cache-Control")
+		gotPragma = r.Header.Get("Pragma")
+		_, _ = w.Write([]byte(sampleRegistry))
+	}))
+	defer ts.Close()
+	_, err := FetchPluginMarket(context.Background(), ts.Client(), ts.URL)
+	require.NoError(t, err)
+	require.Equal(t, "no-cache", gotCache)
+	require.Equal(t, "no-cache", gotPragma)
+}
+
 func TestFetchPluginMarket_Non200(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)

@@ -35,7 +35,10 @@ import { queryClient } from "@/lib/queryClient";
 import { HeroSwitch } from "@/components/ui/hero-switch";
 import { SectionCard } from "@/components/settings/settings-primitives";
 
-/** 插件图标：按插件 id 登记；未登记的（含社区/第三方插件）统一回落 Puzzle。 */
+/**
+ * 插件图标：按插件 id 登记；未登记的（含社区/第三方插件）统一回落 Puzzle。
+ * 市场里的新插件先按 id 命中这里，没登记就按 plugin.json 的 icon 名查下面的 ICON_NAMES。
+ */
 const PLUGIN_ICONS: Record<string, ComponentType<{ className?: string }>> = {
   bark: Bell,
   rsshub: Rss,
@@ -45,6 +48,23 @@ const PLUGIN_ICONS: Record<string, ComponentType<{ className?: string }>> = {
   githubavatar: AtSign,
   wechatread: BookOpenText,
 };
+
+/** registry.json 里 icon 用的名字 → lucide 组件（社区插件也能自己指定图标）。 */
+const ICON_NAMES: Record<string, ComponentType<{ className?: string }>> = {
+  bell: Bell,
+  rss: Rss,
+  "messages-square": MessagesSquare,
+  youtube: MonitorPlay,
+  "message-circle": MessageCircle,
+  "at-sign": AtSign,
+  "book-open-text": BookOpenText,
+  "rss-icon": Rss,
+  puzzle: Puzzle,
+};
+
+function pluginIcon(id: string, icon?: string): ComponentType<{ className?: string }> {
+  return PLUGIN_ICONS[id] ?? (icon ? ICON_NAMES[icon] : undefined) ?? Puzzle;
+}
 
 /**
  * 设置 → 插件（55-8）。
@@ -449,7 +469,7 @@ export function PluginsSettings() {
                 <div className="flex min-w-0 flex-1 items-start gap-2.5">
                   <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                     {(() => {
-                      const Icon = PLUGIN_ICONS[item.id] ?? Puzzle;
+                      const Icon = pluginIcon(item.id, item.icon);
                       return <Icon className="size-4" aria-hidden />;
                     })()}
                   </span>

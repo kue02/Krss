@@ -56,6 +56,7 @@ type MarketItem struct {
 	Description      string                    `json:"description"`
 	Version          string                    `json:"version"` // 源里的最新版本
 	Author           string                    `json:"author,omitempty"`
+	Icon             string                    `json:"icon,omitempty"`
 	Tier             string                    `json:"tier"`
 	Platforms        map[string]MarketPlatform `json:"platforms"`
 	Installed        bool                      `json:"installed"`
@@ -77,6 +78,7 @@ type marketItem struct {
 	Description string                    `json:"description"`
 	Version     string                    `json:"version"`
 	Author      string                    `json:"author,omitempty"`
+	Icon        string                    `json:"icon,omitempty"`
 	Tier        string                    `json:"tier,omitempty"`
 	Platforms   map[string]MarketPlatform `json:"platforms"`
 }
@@ -92,6 +94,11 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 	if err != nil {
 		return nil, err
 	}
+	// registry.json 每次发版都会被改写，但同一个 URL。中间代理/CDN 会缓存旧副本，
+	// 导致「索引里的 sha256」和「实际下载到的包」对不上（装插件必失败）。强制每次回源。
+	req.Header.Set("Cache-Control", "no-cache")
+	req.Header.Set("Pragma", "no-cache")
+	req.Header.Set("User-Agent", "krss-plugin-market")
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: 拉取市场索引失败: %v", ErrPluginMarketUnavailable, err)
@@ -123,6 +130,7 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 			Description: it.Description,
 			Version:     it.Version,
 			Author:      it.Author,
+			Icon:        it.Icon,
 			Tier:        tier,
 			Platforms:   it.Platforms,
 		})
