@@ -64,6 +64,7 @@ func isGitHubURL(raw string) bool {
 		strings.HasPrefix(lower, "http://github.com/") ||
 		strings.HasPrefix(lower, "https://raw.githubusercontent.com/") ||
 		strings.HasPrefix(lower, "https://objects.githubusercontent.com/") ||
+		strings.HasPrefix(lower, "https://release-assets.githubusercontent.com/") ||
 		strings.HasPrefix(lower, "https://codeload.github.com/")
 }
 
@@ -86,7 +87,11 @@ func doWithGitHubMirrors(ctx context.Context, client *http.Client, rawURL string
 	var lastErr error
 	// 每个候选单独限时：直连 GitHub 常常是「挂着不动」，不能让它吃光总预算。
 	attemptClient := *client
+	// 只有官方一个候选时（镜像关闭）缩短到 6s：直连不通就尽快报错，别让页面空转十几秒。
 	attemptClient.Timeout = 12 * time.Second
+	if len(candidates) == 1 {
+		attemptClient.Timeout = 6 * time.Second
+	}
 	for _, u := range candidates {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
