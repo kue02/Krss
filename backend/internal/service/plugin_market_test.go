@@ -70,9 +70,30 @@ func TestDownloadAndVerify_OK(t *testing.T) {
 		_, _ = w.Write(payload)
 	}))
 	defer ts.Close()
-	got, err := downloadAndVerify(context.Background(), ts.Client(), MarketPlatform{URL: ts.URL, SHA256: hex.EncodeToString(sum[:])})
+	got, err := downloadAndVerify(context.Background(), ts.Client(), MarketPlatform{URL: ts.URL, SHA256: hex.EncodeToString(sum[:])}, true)
 	require.NoError(t, err)
 	require.Equal(t, payload, got)
+}
+
+// 官方包（requireChecksum=true）缺 sha256 必须拒绝：否则索引被替换 = 远程执行任意二进制。
+func TestDownloadAndVerify_RequireChecksumMissing(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("PK\\x03\\x04fake-zip"))
+	}))
+	defer ts.Close()
+	_, err := downloadAndVerify(context.Background(), ts.Client(), MarketPlatform{URL: ts.URL}, true)
+	require.ErrorIs(t, err, ErrPluginMarketChecksum)
+}
+
+// 非官方源（requireChecksum=false）没有 sha256 时按旧行为放行。
+func TestDownloadAndVerify_OptionalChecksum(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("PK\\x03\\x04fake-zip"))
+	}))
+	defer ts.Close()
+	got, err := downloadAndVerify(context.Background(), ts.Client(), MarketPlatform{URL: ts.URL}, false)
+	require.NoError(t, err)
+	require.Equal(t, []byte("PK\\x03\\x04fake-zip"), got)
 }
 
 func TestDownloadAndVerify_ChecksumMismatch(t *testing.T) {
@@ -80,12 +101,12 @@ func TestDownloadAndVerify_ChecksumMismatch(t *testing.T) {
 		_, _ = w.Write([]byte("data"))
 	}))
 	defer ts.Close()
-	_, err := downloadAndVerify(context.Background(), ts.Client(), MarketPlatform{URL: ts.URL, SHA256: "deadbeef"})
+	_, err := downloadAndVerify(context.Background(), ts.Client(), MarketPlatform{URL: ts.URL, SHA256: "deadbeef"}, true)
 	require.ErrorIs(t, err, ErrPluginMarketChecksum)
 }
 
 func TestDownloadAndVerify_NoURL(t *testing.T) {
-	_, err := downloadAndVerify(context.Background(), http.DefaultClient, MarketPlatform{})
+	_, err := downloadAndVerify(context.Background(), http.DefaultClient, MarketPlatform{}, true)
 	require.ErrorIs(t, err, ErrPluginMarketNoPlatform)
 }
 

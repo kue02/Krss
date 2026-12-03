@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -139,7 +140,10 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 }
 
 // downloadAndVerify 下载插件包并校验 sha256（纯函数：url/期望哈希/平台键 → 包字节）。
-func downloadAndVerify(ctx context.Context, client *http.Client, platform MarketPlatform) ([]byte, error) {
+//
+// requireChecksum=true 时索引里没有 sha256 直接判失败：官方包必须可校验，
+// 否则 registry 被替换（或中间人改写）就等于「远程直接执行任意二进制」。
+func downloadAndVerify(ctx context.Context, client *http.Client, platform MarketPlatform, requireChecksum bool) ([]byte, error) {
 	if strings.TrimSpace(platform.URL) == "" {
 		return nil, fmt.Errorf("%w: 该插件没有当前平台的包", ErrPluginMarketNoPlatform)
 	}
@@ -162,11 +166,16 @@ func downloadAndVerify(ctx context.Context, client *http.Client, platform Market
 	if int64(len(raw)) > marketPlatformMaxBytes {
 		return nil, fmt.Errorf("%w: 插件包超过 %d MB", ErrPluginPackageInvalid, marketPlatformMaxBytes>>20)
 	}
-	if want := strings.ToLower(strings.TrimSpace(platform.SHA256)); want != "" {
-		sum := sha256.Sum256(raw)
-		if got := hex.EncodeToString(sum[:]); got != want {
-			return nil, fmt.Errorf("%w: 插件包 sha256 不匹配（期望 %s，实际 %s）", ErrPluginMarketChecksum, want, got)
+	want := strings.ToLower(strings.TrimSpace(platform.SHA256))
+	if want == "" {
+		if requireChecksum {
+			return nil, fmt.Errorf("%w: 索引里没有 sha256，拒绝安装未校验的包", ErrPluginMarketChecksum)
 		}
+		return raw, nil
+	}
+	sum := sha256.Sum256(raw)
+	if got := hex.EncodeToString(sum[:]); got != want {
+		return nil, fmt.Errorf("%w: 插件包 sha256 不匹配（期望 %s，实际 %s）", ErrPluginMarketChecksum, want, got)
 	}
 	return raw, nil
 }
@@ -181,7 +190,10 @@ func marketState(items []MarketItem, installed []plugin.CatalogItem) []MarketIte
 		if cur, ok := byID[items[i].ID]; ok {
 			items[i].Installed = true
 			items[i].InstalledVersion = cur.Version
-			items[i].UpdateAvailable = cur.Version != "" && items[i].Version != "" && cur.Version != items[i].Version
+			// 按点分段数值比较（与「检查更新」同一套）：纯字符串不等会把 1.10.0 与 1.9.0 也算成「可更新」，
+			// 用户点下去反而降级。只有源里版本更新时才提示。
+			items[i].UpdateAvailable = cur.Version != "" && items[i].Version != "" &&
+				compareVersions(items[i].Version, cur.Version) > 0
 		}
 	}
 	return items
@@ -192,20 +204,47 @@ type marketCache struct {
 	mu      sync.Mutex
 	items   []MarketItem
 	fetched time.Time
+	// inflight 非 nil 表示已有人在拉：并发的冷启动请求等它，不各拉一遍。
+	inflight chan struct{}
 }
 
 func (c *marketCache) get(fetch func() ([]MarketItem, error), ttl time.Duration) ([]MarketItem, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.items != nil && time.Since(c.fetched) < ttl {
-		return c.items, nil
+	// 双检：命中缓存不抢锁。旧实现整段持锁跨网络 fetch，一个慢请求
+	// （国内直连 GitHub 常见 20s 超时）会把同一时刻打开插件页的其他请求全堵在锁上。
+	for {
+		c.mu.Lock()
+		if c.items != nil && time.Since(c.fetched) < ttl {
+			items := c.items
+			c.mu.Unlock()
+			return items, nil
+		}
+		if c.inflight == nil {
+			break
+		}
+		// 已有人在拉：等它拉完再看缓存（它失败的话我们接着自己拉一次）。
+		wait := c.inflight
+		c.mu.Unlock()
+		<-wait
 	}
+	done := make(chan struct{})
+	c.inflight = done
+	c.mu.Unlock()
+	// 无论成功失败都关掉 done 并清空 inflight，等的人不会被永久挂住。
+	defer func() {
+		c.mu.Lock()
+		c.inflight = nil
+		c.mu.Unlock()
+		close(done)
+	}()
+
 	items, err := fetch()
 	if err != nil {
 		return nil, err
 	}
+	c.mu.Lock()
 	c.items = items
 	c.fetched = time.Now()
+	c.mu.Unlock()
 	return items, nil
 }
 
@@ -382,20 +421,34 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 		return nil, fmt.Errorf("%w: %s 没有 %s 平台的包", ErrPluginMarketNoPlatform, id, platformKey())
 	}
 	client := s.marketHTTPClient(ctx, 2*time.Minute)
-	raw, err := downloadAndVerify(ctx, client, pf)
+	// 官方包必须带 sha256：索引被替换就等于「远程直接执行任意二进制」，不能因为字段缺了就放行。
+	raw, err := downloadAndVerify(ctx, client, pf, target.Tier == "official" || target.Tier == "")
 	if err != nil {
 		return nil, err
 	}
-	// 已安装（更新场景）：先归档旧目录，否则 InstallPackage 会因同名目录存在而 409。
+	// 已安装（更新场景）：只归档旧目录，不走 Uninstall。
+	// Uninstall 会删 plugin_data 和 plugin.<id>.* 设置，更新一次用户数据就没了；
+	// 归档只改名（插件自己的 settings.json 跟着目录进归档），装完再回灌。
+	var archived string
 	if target.Installed {
-		if _, err := s.Uninstall(ctx, id); err != nil && !errors.Is(err, ErrPluginNotFound) {
-			return nil, fmt.Errorf("更新前卸载旧版本失败: %w", err)
+		if s.host == nil {
+			return nil, fmt.Errorf("%w：这个部署没有启用外部插件宿主", ErrPluginPackageInvalid)
+		}
+		archived, err = s.host.Archive(id)
+		if err != nil && !errors.Is(err, ErrPluginNotFound) {
+			return nil, fmt.Errorf("更新前归档旧版本失败: %w", err)
 		}
 	}
 	filename := fmt.Sprintf("%s-%s-%s.zip", id, target.Version, platformKey())
-	catalog, err := s.InstallPackage(ctx, filename, bytes.NewReader(raw), int64(len(raw)))
+	// 包内 manifest.ID 必须与索引声明的 id 一致：否则点「bark」可能装成别的插件（并被启用）。
+	catalog, err := s.installPackageAs(ctx, id, filename, bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
+		// 更新失败：把归档的旧目录挪回去，别让用户更新一次就没了插件。
+		s.restoreArchived(id, archived)
 		return nil, err
+	}
+	if archived != "" {
+		restorePluginSettings(archived, filepath.Join(s.host.Dir(), id))
 	}
 	// 从商店装的插件直接启用：用户点「安装」的意图就是「用起来」，再让他去拨一次开关不友好。
 	// 启用失败（比如宿主起不来）不算安装失败——包已经落地，返回清单让界面显示「已停用」。
@@ -413,8 +466,16 @@ var LegacyBuiltinIDs = []string{
 	"zhihucomments", "githubavatar", "wechatread",
 }
 
+// legacyMigrationStateKey 迁移进度标记（存 settings 表）：值是上一次尝试的 UTC 时间。
+// 离线实例补装必然失败，没有这个标记就会每次启动都去 GitHub 重试一遍。
+const legacyMigrationStateKey = "plugin.legacy_migration.last_attempt"
+
+// legacyMigrationBackoff 两次补装尝试的最小间隔。
+const legacyMigrationBackoff = 30 * time.Minute
+
 // MigrateLegacyExternal 升级迁移：旧内置插件已不再随程序编译，原来启用的插件
-// 在后台从官方市场补装成外部插件。失败只记日志（离线环境不阻塞启动），下次启动再试。
+// 在后台从官方市场补装成外部插件，并把旧 DB 里的 plugin.<id>.* 设置播种进新插件。
+// 没有待迁插件时直接返回（不出网）；失败只记日志并退避，离线环境不阻塞启动。
 func (s *pluginService) MigrateLegacyExternal(ctx context.Context) {
 	if s.plugins == nil {
 		return
@@ -434,14 +495,171 @@ func (s *pluginService) MigrateLegacyExternal(ctx context.Context) {
 			installed[it.ID] = true
 		}
 	}
+	pending := make([]string, 0, len(states))
 	for _, st := range states {
 		if !st.Enabled || !legacy[st.ID] || installed[st.ID] {
 			continue
 		}
-		if _, err := s.InstallFromMarket(ctx, st.ID, ""); err != nil {
-			slog.Warn("legacy plugin migration: 补装失败，稍后重试", "plugin", st.ID, "err", err)
+		pending = append(pending, st.ID)
+	}
+	if len(pending) == 0 {
+		return
+	}
+	if !s.legacyMigrationAllowed(ctx) {
+		return
+	}
+	for _, id := range pending {
+		if _, err := s.InstallFromMarket(ctx, id, ""); err != nil {
+			slog.Warn("legacy plugin migration: 补装失败，稍后重试", "plugin", id, "err", err)
 			continue
 		}
-		slog.Info("legacy plugin migration: 已迁为外部插件", "plugin", st.ID)
+		s.seedLegacyPluginSettings(ctx, id)
+		slog.Info("legacy plugin migration: 已迁为外部插件", "plugin", id)
 	}
+}
+
+// legacyMigrationAllowed 退避判定：距上次尝试不到 legacyMigrationBackoff 就先跳过，顺带刷新时间戳。
+func (s *pluginService) legacyMigrationAllowed(ctx context.Context) bool {
+	now := time.Now().UTC()
+	if s.settings != nil {
+		if st, err := s.settings.Get(ctx, legacyMigrationStateKey); err == nil && st != nil {
+			if last, perr := time.Parse(time.RFC3339, st.Value); perr == nil && now.Sub(last) < legacyMigrationBackoff {
+				return false
+			}
+		}
+		if err := s.settings.Set(ctx, legacyMigrationStateKey, now.Format(time.RFC3339)); err != nil {
+			slog.Warn("legacy plugin migration: 记录尝试时间失败", "err", err)
+		}
+	}
+	return true
+}
+
+// seedLegacyPluginSettings 把 DB 里旧的 plugin.<id>.<key> 值播种进外部插件设置（裸键）。
+//
+// 内置插件时代设置存在 settings 表，外部插件存在插件目录的 settings.json，两轨互不相通；
+// 不播种的话，升级用户填过的 Bark 地址 / RSSHub 实例 / ACCESS_KEY 会变成死键（界面显示空、功能失效）。
+// 已存在于插件设置里的键不覆盖：用户在新插件里改过的值优先。
+func (s *pluginService) seedLegacyPluginSettings(ctx context.Context, id string) {
+	if s.settings == nil || s.host == nil {
+		return
+	}
+	rows, err := s.settings.GetByPrefix(ctx, settingsPrefix(id))
+	if err != nil || len(rows) == 0 {
+		return
+	}
+	prefix := settingsPrefix(id)
+	legacyValues := make(map[string]string, len(rows))
+	for _, row := range rows {
+		key := strings.TrimPrefix(row.Key, prefix)
+		if key == "" || key == row.Key || row.Value == "" {
+			continue
+		}
+		legacyValues[key] = row.Value
+	}
+	if len(legacyValues) == 0 {
+		return
+	}
+	// 直接写插件目录下的 settings.json，而不是走 host.PutSettings：后者要插件进程在跑，
+	// 而迁移发生在启动期，插件可能还没起来 / 起不来（离线、缺依赖）。文件是插件读的那份，
+	// 写它效果一样，且不依赖进程状态。
+	dir := filepath.Join(s.host.Dir(), id)
+	path := filepath.Join(dir, "settings.json")
+	current := readSettingsFile(path)
+	merged := make(map[string]string, len(current)+len(legacyValues))
+	for key, value := range legacyValues {
+		merged[key] = value
+	}
+	for key, value := range current {
+		merged[key] = value
+	}
+	if len(merged) == len(current) {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		slog.Warn("legacy plugin migration: 创建插件目录失败，设置未迁移", "plugin", id, "err", err)
+		return
+	}
+	if err := writeSettingsFile(path, merged); err != nil {
+		slog.Warn("legacy plugin migration: 设置迁移失败", "plugin", id, "err", err)
+		return
+	}
+	slog.Info("legacy plugin migration: 旧设置已迁到插件", "plugin", id, "keys", len(legacyValues))
+}
+
+// restoreArchived 更新失败时把归档目录挪回原名，尽量别让用户「更新一次插件就没了」。
+func (s *pluginService) restoreArchived(id, archived string) {
+	if archived == "" || s.host == nil {
+		return
+	}
+	target := filepath.Join(s.host.Dir(), id)
+	if _, err := os.Stat(target); err == nil {
+		return
+	}
+	if err := os.Rename(archived, target); err != nil {
+		slog.Warn("plugin market: 更新失败且回滚旧版本失败", "plugin", id, "err", err)
+	}
+}
+
+// restorePluginSettings 把归档目录里的 settings.json 合并进新装目录（旧值优先，新包自带的键保留）。
+// 必须在插件进程起来之前做完：插件启动时就会读这个文件。
+func restorePluginSettings(archivedDir, targetDir string) {
+	old := readSettingsFile(filepath.Join(archivedDir, "settings.json"))
+	if len(old) == 0 {
+		return
+	}
+	path := filepath.Join(targetDir, "settings.json")
+	merged := readSettingsFile(path)
+	for key, value := range old {
+		merged[key] = value
+	}
+	if err := writeSettingsFile(path, merged); err != nil {
+		slog.Warn("plugin market: 回灌插件设置失败", "dir", targetDir, "err", err)
+	}
+}
+
+// readSettingsFile 读插件目录的 settings.json（不存在 / 坏 JSON 都回空 map，不报错）。
+func readSettingsFile(path string) map[string]string {
+	out := map[string]string{}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return out
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return map[string]string{}
+	}
+	return out
+}
+
+// writeSettingsFile 原子写 settings.json（tmp + rename）：插件随时可能在读，写一半会被读成坏 JSON。
+func writeSettingsFile(path string, values map[string]string) error {
+	if values == nil {
+		values = map[string]string{}
+	}
+	raw, err := json.MarshalIndent(values, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".settings-*.json")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o600); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }

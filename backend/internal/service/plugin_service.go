@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -213,11 +214,30 @@ func (s *pluginService) ensureBuiltin(ctx context.Context) error {
 // InstallPackage 安装设置页上传的 zip 插件包，返回最新清单。
 // 只有挂了外部插件宿主才可用（纯内置部署返回 ErrPluginPackageInvalid）。
 func (s *pluginService) InstallPackage(ctx context.Context, filename string, r io.ReaderAt, size int64) ([]plugin.CatalogItem, error) {
+	return s.installPackageAs(ctx, "", filename, r, size)
+}
+
+// installPackageAs 安装插件包；wantID 非空时校验包内 manifest.id 与期望一致。
+//
+// 为什么必须比对：从市场装时「装哪个插件」由索引的 id 决定（启用、设置、数据都按这个 id），
+// 而落位用的是包内 manifest.id。两者不一致就会出现「点 bark、装成别的插件、还按 bark 启用」，
+// 相当于让索引（可能被篡改）指定要跑哪个包。不一致就删掉刚落的目录并报错。
+func (s *pluginService) installPackageAs(ctx context.Context, wantID, filename string, r io.ReaderAt, size int64) ([]plugin.CatalogItem, error) {
 	if s.host == nil {
 		return nil, fmt.Errorf("%w：这个部署没有启用外部插件宿主", ErrPluginPackageInvalid)
 	}
-	if _, err := s.host.InstallPackage(ctx, filename, r, size); err != nil {
+	installedID, err := s.host.InstallPackage(ctx, filename, r, size)
+	if err != nil {
 		return nil, err
+	}
+	if wantID != "" && !strings.EqualFold(installedID, wantID) {
+		if _, aerr := s.host.Archive(installedID); aerr != nil {
+			slog.Warn("plugin install: 包内 id 与索引不一致，清理失败", "want", wantID, "got", installedID, "err", aerr)
+		}
+		if s.plugins != nil {
+			_ = s.plugins.Delete(ctx, installedID)
+		}
+		return nil, fmt.Errorf("%w：包内插件 id 是 %s，与索引声明的 %s 不一致", ErrPluginPackageInvalid, installedID, wantID)
 	}
 	return s.Catalog(ctx)
 }

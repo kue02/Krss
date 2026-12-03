@@ -27,12 +27,26 @@ import (
 type BilibiliPlayService struct {
 	settings repository.SettingsRepository
 	client   *network.ClientFactory
+	// pluginSettings 外部插件设置（裸键）。评论插件外部化后 Cookie 存在插件目录的
+	// settings.json 里，不再进 krss 的 DB；nil 时只读旧 DB 键（老部署/测试）。
+	pluginSettings PluginSettingsReader
 	// 仅测试用：默认 https://api.bilibili.com
 	apiBase string
 }
 
+// PluginSettingsReader 读插件设置的最小接口（*pluginService 直接满足）。
+type PluginSettingsReader interface {
+	GetSettings(ctx context.Context, id string) (PluginSettingsResult, error)
+}
+
 func NewBilibiliPlayService(settings repository.SettingsRepository, client *network.ClientFactory) *BilibiliPlayService {
 	return &BilibiliPlayService{settings: settings, client: client, apiBase: "https://api.bilibili.com"}
+}
+
+// WithPluginSettings 接上插件设置读取（main 里在 pluginService 建好后调用）。
+func (s *BilibiliPlayService) WithPluginSettings(reader PluginSettingsReader) *BilibiliPlayService {
+	s.pluginSettings = reader
+	return s
 }
 
 // WithAPIBase 只给单测用：把 api.bilibili.com 换成本地 httptest 服务。
@@ -74,8 +88,19 @@ func (s *BilibiliPlayService) clientFor(ctx context.Context, feedID int64) *http
 	return &http.Client{Timeout: 20 * time.Second}
 }
 
-// savedCookie 读评论插件设置里的 bili_cookie（settings 键 plugin.bilicomments.bili_cookie）。
+// savedCookie 读评论插件里保存的 bili_cookie。
+//
+// 评论插件已外部化：设置存在插件目录的 settings.json（裸键 bili_cookie），DB 里只可能残留
+// 老版本写入的 plugin.bilicomments.bili_cookie。先读插件（用户在插件界面填的新值），
+// 插件不可用（停用/未装/进程没起来）时再回落 DB 旧键，保证升级用户不至于突然失去登录态。
 func (s *BilibiliPlayService) savedCookie(ctx context.Context) string {
+	if s.pluginSettings != nil {
+		if res, err := s.pluginSettings.GetSettings(ctx, "bilicomments"); err == nil {
+			if raw := strings.TrimSpace(res.Values["bili_cookie"]); raw != "" && !IsMaskedPluginValue(raw) {
+				return normalizeCookie(raw)
+			}
+		}
+	}
 	if s.settings == nil {
 		return ""
 	}
