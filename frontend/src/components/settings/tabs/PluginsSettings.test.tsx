@@ -90,7 +90,6 @@ describe("设置 → 插件（55-8）", () => {
 
     expect(await screen.findByText("Demo 插件")).toBeTruthy();
     expect(screen.getByText("plugins.disabled")).toBeTruthy();
-    expect(screen.getByText("plugins.builtin")).toBeTruthy();
     expect(screen.getByText("演示用的内置插件")).toBeTruthy();
 
     const toggle = screen.getByRole("switch") as HTMLInputElement;
@@ -131,7 +130,7 @@ describe("设置 → 插件（55-8）", () => {
     expect(await screen.findByText("包里的插件")).toBeTruthy();
   });
 
-  it("外部插件（transport=http）显示「外部」徽标", async () => {
+  it("不标来源徽标：插件就是插件，不显示「内置 / 外部」", async () => {
     mocks.fetchPlugins.mockResolvedValue([
       plugin({
         id: "demo-ext",
@@ -145,8 +144,7 @@ describe("设置 → 插件（55-8）", () => {
     render(<PluginsSettings />);
 
     expect(await screen.findByText("Demo Ext")).toBeTruthy();
-    expect(screen.getByText("plugins.external")).toBeTruthy();
-    // 内置徽标不该出现（外部插件的识别就靠这两者的差）
+    expect(screen.queryByText("plugins.external")).toBeNull();
     expect(screen.queryByText("plugins.builtin")).toBeNull();
   });
 
@@ -237,6 +235,9 @@ describe("设置 → 插件（55-8）", () => {
     );
     expect(mocks.uninstallPlugin).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.queryByText("Demo Ext")).toBeNull());
+    // 卸载后必须重拉市场：发现页那份清单只会在挂载时取一次，
+    // 不重拉的话卸载完回去还挂着「已安装」。
+    await waitFor(() => expect(mocks.fetchPluginMarket).toHaveBeenCalledTimes(2));
   });
 
   it("外部插件：取消确认不调 DELETE", async () => {
@@ -265,7 +266,7 @@ describe("设置 → 插件（55-8）", () => {
     // 卡片还在
     expect(screen.getByText("Demo Ext")).toBeTruthy();
   });
-  it("市场：列出官方插件，点安装调用 installFromMarket 并刷新列表", async () => {
+  it("发现：切到发现页签才显示市场清单，点安装调用 installFromMarket", async () => {
     mocks.fetchPlugins.mockResolvedValue([]);
     mocks.fetchPluginMarket.mockResolvedValue([
       {
@@ -284,6 +285,8 @@ describe("设置 → 插件（55-8）", () => {
     ]);
 
     render(<PluginsSettings />);
+    // 市场清单在「发现」页签里
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
     await screen.findByText("Bark 推送");
     fireEvent.click(screen.getByText("plugins.market_install"));
 
