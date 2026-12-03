@@ -282,24 +282,30 @@ export function PluginsSettings() {
       <section className="overflow-hidden rounded-2xl border border-border/60 bg-card/30 shadow-nf-sm">
         {/* 卡头：左页签、右操作 —— 两个页签共用一张卡，不叠卡片 */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/50 px-4 py-3">
-          <Tabs.Root
-            selectedKey={tab}
-            onSelectionChange={(key) => setTab(key as PluginTabKey)}
-          >
-            <Tabs.List>
-              <Tabs.Tab id="installed">
-                <span className="inline-flex items-center gap-1.5">
-                  {t("plugins.tab_installed")}
-                  {plugins && (
-                    <span className="rounded-full bg-default/50 px-1.5 text-[11px] font-medium tabular-nums text-muted-foreground">
-                      {installedCount}
-                    </span>
-                  )}
-                </span>
-              </Tabs.Tab>
-              <Tabs.Tab id="discover">{t("plugins.tab_discover")}</Tabs.Tab>
-            </Tabs.List>
-          </Tabs.Root>
+          <div className="shrink-0">
+            <Tabs.Root
+              selectedKey={tab}
+              onSelectionChange={(key) => setTab(key as PluginTabKey)}
+            >
+              <Tabs.List className="whitespace-nowrap">
+                <Tabs.Tab id="installed">
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    {t("plugins.tab_installed")}
+                    {plugins && (
+                      <span className="rounded-full bg-default/50 px-1.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+                        {installedCount}
+                      </span>
+                    )}
+                  </span>
+                </Tabs.Tab>
+                <Tabs.Tab id="discover">
+                  <span className="whitespace-nowrap">
+                    {t("plugins.tab_discover")}
+                  </span>
+                </Tabs.Tab>
+              </Tabs.List>
+            </Tabs.Root>
+          </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2">
             {tab === "installed" ? (
