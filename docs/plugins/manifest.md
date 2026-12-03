@@ -1,16 +1,16 @@
 # plugin.json —— 外部插件清单
 
-每个外部插件是一个目录，目录名必须等于 `id`，目录里必须有 `plugin.json`。宿主**只信这份磁盘清单**，不信插件进程自报的 `/meta`。
+每个外部插件是一个目录，目录名必须等于 `id`，目录里必须有 `plugin.json`。宿主**只信这份磁盘清单**来定身份、启动方式和界面声明，不信插件进程自报的 `/meta`（`/meta` 只用来核对协议版本和它实现了哪些扩展点）。
 
 ```json
 {
-  "id": "annotate",
-  "name": "标注",
+  "id": "my-plugin",
+  "name": "我的插件",
   "version": "0.1.0",
   "transport": "http",
-  "entrypoint": "./annotate",
+  "entrypoint": "./my-plugin",
   "autostart": false,
-  "capabilities": ["decorate"],
+  "capabilities": ["decorator", "ui"],
   "permissions": ["entries:read", "data", "ui:custom"],
   "network": { "proxy": "inherit" },
   "contributions": [],
@@ -26,7 +26,7 @@
 | `transport` | 否 | 空值按 `http` 处理；外部插件固定 `http`。 |
 | `entrypoint` | 是 | 可执行文件相对路径（相对插件目录），必须是存在的普通文件。 |
 | `autostart` | 否 | 仅作为首次登记时的默认启用建议；当前安全策略下**所有新发现外部插件一律先停用**，需要在界面手动打开。 |
-| `capabilities` | 否 | 能力标签，供展示/排障用，不参与权限判定。 |
+| `capabilities` | 否 | 能力标签，供展示/排障用。宿主不读它——`feed-icon` / `readability` / `original-site` 这几类 RPC 发不发，由插件进程 `/meta` 自报的 `capabilities` 决定（见 [protocol.md](protocol.md)）。 |
 | `permissions` | 否 | 向宿主申请的数据能力，见下表。 |
 | `network` | 否 | 出网策略，见下文 [network](#network)。缺省等价于 `{"proxy":"inherit"}`。 |
 | `contributions` | 否 | 界面贡献声明，见 [ui.md](ui.md)。 |
@@ -41,6 +41,7 @@
 | `feeds:read` | 可拿到订阅源信息。 |
 | `filters:read` | 可拿到过滤规则信息。 |
 | `data` | 可使用插件专属数据存储（`plugin_data`）与 bridge 的 `data.*`。 |
+| `settings` | 可在沙箱页面里用 bridge 的 `settings.get` / `settings.set` 读写自己的插件设置（与「设置 → 插件」卡片同一份值）。 |
 | `export` | 可通过 `InvokeResult.Files` 产出导出文件。 |
 | `network` | 声明需要访问网络（外部进程本身不受限，此声明用于提示/审计）。 |
 | `ui:custom` | 允许注册 `kind: "custom"` 视图并访问 `/api/plugins/<id>/ui/*` 沙箱资源。 |
@@ -69,5 +70,5 @@
 - 拒绝绝对路径、`..` 越界路径、符号链接。
 - `id` 必须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`；`name`、`version` 不能为空；`transport` 只能省略（默认 `http`）或显式写 `http`。
 - `entrypoint` 必须是包内已存在的普通文件；上传时若缺可执行位会自动补上。
-- `id` 已存在（包括内置插件 id）→ 409，不会覆盖。
+- `id` 已存在 → 409，不会覆盖。
 - 安装成功后插件目录落在数据目录 `plugins/<id>/`，插件默认停用；从「官方插件市场」安装的条目装完会直接启用。
