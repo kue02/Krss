@@ -1,7 +1,7 @@
 /**
  * Krss 插件页面 bridge（SDK 侧，56-26）。
  *
- * 插件页面跑在 `sandbox="allow-scripts"` 的 iframe 里：origin 是 opaque，拿不到宿主的
+ * 插件页面跑在 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` 的 iframe 里：origin 是 opaque，拿不到宿主的
  * DOM / cookie / localStorage，也不能 fetch 宿主接口（宿主 CSP 的 connect-src 'none'）。
  * 两侧唯一的通道是 postMessage —— 这个文件是**插件那一半**（宿主侧见
  * `frontend/src/plugins/bridge.ts`）。不引任何依赖、不给插件塞构建链：`<script src="./bridge.js">`
