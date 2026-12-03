@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SyntheticEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { request } from "@/api";
+import { onPluginSettingsChanged } from "@/plugins/settingsEvents";
 import { ArticleVideo } from "@/components/ui/article-video";
 import { cn } from "@/lib/utils";
 
@@ -181,6 +182,22 @@ export function BiliNativePlayer({
   useEffect(() => {
     void load(112, false);
   }, [load]);
+
+  // Cookie 变更后重取流：站点凭证 site.bilibili.cookie（或旧插件键 bili_cookie）一变化，
+  // 就以当前清晰度、保留播放进度重新加载，让新登录的 Cookie 立刻生效。
+  // 这取代了旧逻辑里「bridge 写死 bilicomments + 整页刷新」——播放器自己认识自己依赖的站点键，
+  // 宿主不再需要认识任何插件 id。
+  useEffect(() => {
+    return onPluginSettingsChanged((detail) => {
+      if (
+        detail.keys.some(
+          (key) => key === "site.bilibili.cookie" || key === "bili_cookie",
+        )
+      ) {
+        void load(qn, true);
+      }
+    });
+  }, [load, qn]);
 
   // 卸载时清掉提示相关的计时器，避免在已卸载组件上 setState。
   useEffect(() => {
