@@ -13,7 +13,7 @@ import (
 type ReadabilityExtractor interface {
 	ID() string
 	// MatchReadability 判断这份原文 URL 是否由本插件接手（例如只看 mp.weixin.qq.com）。
-	MatchReadability(u *url.URL) bool
+	MatchReadability(ctx context.Context, u *url.URL) bool
 	// ExtractReadable 从已抓取的网页 body 抽出正文 HTML 片段。
 	// 返回空串 = 不认这页（交给下一家/回退通用抽取）；error = 本次抽取失败（宿主记日志并回退）。
 	ExtractReadable(ctx context.Context, u *url.URL, body []byte) (string, error)
@@ -31,7 +31,7 @@ type NamedReadabilityExtractor struct {
 type OriginalSiteRenderer interface {
 	ID() string
 	// MatchOriginalSite 判断这份原文 URL 是否由本插件接管（只看站点）。
-	MatchOriginalSite(u *url.URL) bool
+	MatchOriginalSite(ctx context.Context, u *url.URL) bool
 	// RenderOriginalSite 把已抓取的整页 HTML 转成可内嵌的完整 HTML 文档。
 	RenderOriginalSite(ctx context.Context, u *url.URL, body []byte) (string, error)
 }

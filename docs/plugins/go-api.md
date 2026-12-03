@@ -175,7 +175,7 @@ type FeedIconProvider interface {
 ```go
 type ReadabilityExtractor interface {
     ID() string
-    MatchReadability(u *url.URL) bool
+    MatchReadability(ctx context.Context, u *url.URL) bool
     ExtractReadable(ctx context.Context, u *url.URL, body []byte) (string, error)
 }
 ```
@@ -187,7 +187,7 @@ type ReadabilityExtractor interface {
 ```go
 type OriginalSiteRenderer interface {
     ID() string
-    MatchOriginalSite(u *url.URL) bool
+    MatchOriginalSite(ctx context.Context, u *url.URL) bool
     RenderOriginalSite(ctx context.Context, u *url.URL, body []byte) (string, error)
 }
 ```

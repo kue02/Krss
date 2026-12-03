@@ -4,7 +4,7 @@
 // 这里的适配器把远端能力包成与内置**同形**的 plugin.Action / EntryProcessor / FetchClassifier，
 // 于是规则引擎、阅读期钩子、设置页面对 registry 说话时**分不清对面是内置还是外部**。
 //
-// 协议表（服务端实现见 internal/plugin/sdk）：
+// 协议表（服务端实现见 sdk/serve.go 与 sdk/plugin 包内的适配器）：
 //
 //	GET  /ready                         就绪探针
 //	GET  /meta                          Meta + 各扩展点清单
@@ -467,14 +467,14 @@ func (p *remotePlugin) FeedIcon(ctx context.Context, feed model.Feed) (string, e
 }
 
 // MatchReadability 实现 ReadabilityExtractor：命中判定走插件进程（未声明能力直接 false，不发 RPC）。
-func (p *remotePlugin) MatchReadability(u *url.URL) bool {
+func (p *remotePlugin) MatchReadability(ctx context.Context, u *url.URL) bool {
 	if !p.hasCapability("readability") {
 		return false
 	}
 	var out struct {
 		Match bool `json:"match"`
 	}
-	if err := p.client.do(context.Background(), http.MethodPost, "/readability/match", map[string]string{"url": urlString(u)}, &out); err != nil {
+	if err := p.client.do(ctx, http.MethodPost, "/readability/match", map[string]string{"url": urlString(u)}, &out); err != nil {
 		return false
 	}
 	return out.Match
@@ -500,14 +500,14 @@ func (p *remotePlugin) ExtractReadable(ctx context.Context, u *url.URL, body []b
 }
 
 // MatchOriginalSite 实现 OriginalSiteRenderer：命中判定走插件进程。
-func (p *remotePlugin) MatchOriginalSite(u *url.URL) bool {
+func (p *remotePlugin) MatchOriginalSite(ctx context.Context, u *url.URL) bool {
 	if !p.hasCapability("original-site") {
 		return false
 	}
 	var out struct {
 		Match bool `json:"match"`
 	}
-	if err := p.client.do(context.Background(), http.MethodPost, "/original-site/match", map[string]string{"url": urlString(u)}, &out); err != nil {
+	if err := p.client.do(ctx, http.MethodPost, "/original-site/match", map[string]string{"url": urlString(u)}, &out); err != nil {
 		return false
 	}
 	return out.Match
