@@ -75,7 +75,8 @@ const TIER_LABEL_KEY: Record<string, string> = {
 
 function PluginTierChip({ tier }: { tier?: string }) {
   const { t } = useTranslation();
-  const key = TIER_LABEL_KEY[tier ?? "official"];
+  // 未知来源（后端未给 tier/source）不显示徽章，避免把来历不明的插件误标成「官方」。
+  const key = tier ? TIER_LABEL_KEY[tier] : undefined;
   if (!key) return null;
   return (
     <Chip
