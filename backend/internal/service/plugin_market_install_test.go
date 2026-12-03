@@ -595,3 +595,44 @@ func TestInstallFromMarket_CommunityNotInstallable(t *testing.T) {
 	_, err = svc.InstallFromMarket(context.Background(), "someone/krss-plugin-demo", "")
 	require.ErrorIs(t, err, service.ErrPluginMarketNotInstallable)
 }
+
+// marketInstalled 市场清单里某插件的 installed 标记；条目不存在返回 false。
+func marketInstalled(items []service.MarketItem, id string) bool {
+	for _, it := range items {
+		if it.ID == id {
+			return it.Installed
+		}
+	}
+	return false
+}
+
+// TestMarket_ReflectsInstallAndUninstallImmediately 市场缓存只缓存 registry 原始清单
+// （installed/installedVersion/updateAvailable 每次 Market 都按当前 Catalog 现算，不缓存），
+// 所以装完 / 卸完立刻查 Market 必须在同一 TTL 窗口内就反映最新状态 —— 回归
+// 「卸载后官方市场仍显示已安装、非要刷新页面才变」这条用户反馈的后端侧。
+func TestMarket_ReflectsInstallAndUninstallImmediately(t *testing.T) {
+	ctx := context.Background()
+	pkg := pluginZip(t, "bark", "1.0.0")
+	ts := marketServer(t, pkg, "bark", "1.0.0", "official", true)
+	env := newMarketTestEnv(t, ts)
+	m := asMarket(t, env.svc)
+
+	// 初始：市场里有 bark，未安装。
+	items, err := m.Market(ctx)
+	require.NoError(t, err)
+	require.False(t, marketInstalled(items, "bark"), "初始应未安装")
+
+	// 安装后立即再查（5 分钟 TTL 内，registry 走缓存）：必须 installed=true。
+	_, err = m.InstallFromMarket(ctx, "bark", "")
+	require.NoError(t, err)
+	items, err = m.Market(ctx)
+	require.NoError(t, err)
+	require.True(t, marketInstalled(items, "bark"), "安装后市场应立即显示已安装")
+
+	// 卸载后立即再查：必须 installed=false（缓存里没有 installed，全靠现算纠正）。
+	_, err = env.svc.Uninstall(ctx, "bark")
+	require.NoError(t, err)
+	items, err = m.Market(ctx)
+	require.NoError(t, err)
+	require.False(t, marketInstalled(items, "bark"), "卸载后市场应立即显示未安装")
+}

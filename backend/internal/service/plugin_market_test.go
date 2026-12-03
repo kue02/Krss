@@ -266,3 +266,37 @@ func TestPluginService_TierForSource(t *testing.T) {
 	require.Equal(t, "thirdparty", svc.tierForSource("https://third/r.json"))
 	require.Equal(t, "official", svc.tierForSource("official"))
 }
+
+// 详情面板要展示 README：registry 里的 Markdown 原文在后端转成 HTML 一起下发，
+// 前端直接挂到 parseHtml 管线上，不需要再引入 remark 生态。
+func TestFetchPluginMarket_RendersReadme(t *testing.T) {
+	const reg = `{"version":1,"plugins":[
+      {"id":"bark","name":"Bark","version":"0.0.1","readme":"# Bark\n\n推送到手机。\n","platforms":{}},
+      {"id":"rsshub","name":"RSSHub","version":"0.0.1","platforms":{}}
+    ]}`
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(reg))
+	}))
+	defer ts.Close()
+
+	items, err := FetchPluginMarket(context.Background(), ts.Client(), ts.URL)
+	require.NoError(t, err)
+	require.Len(t, items, 2)
+	require.Contains(t, items[0].ReadmeHTML, "<h1>Bark</h1>")
+	require.Contains(t, items[0].ReadmeHTML, "推送到手机。")
+	// 没有 README 的插件留空，前端不渲染详情正文。
+	require.Empty(t, items[1].ReadmeHTML)
+}
+
+func TestRenderReadme(t *testing.T) {
+	require.Empty(t, renderReadme(""))
+	require.Empty(t, renderReadme("   \n\t "))
+
+	// 内联 HTML 一律丢弃（goldmark 默认不开 WithUnsafe，会替换成
+	// "<!-- raw HTML omitted -->"）：README 来自远端仓库，不能当可执行标签用。
+	got := renderReadme("<script>alert(1)</script>\n\n**粗体**")
+	require.NotContains(t, got, "<script>")
+	require.NotContains(t, got, "alert(1)")
+	require.Contains(t, got, "<!-- raw HTML omitted -->")
+	require.Contains(t, got, "<strong>粗体</strong>")
+}

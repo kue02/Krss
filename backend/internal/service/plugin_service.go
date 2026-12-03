@@ -36,8 +36,9 @@ type PluginService interface {
 	Catalog(ctx context.Context) ([]plugin.CatalogItem, error)
 	// SetEnabled 改启停：内存注册表即时生效 + 落库。
 	SetEnabled(ctx context.Context, id string, enabled bool) ([]plugin.CatalogItem, error)
-	// Uninstall 卸载一个**外部**插件：归档目录（停进程 + 改名，不真删）→ 清 plugin_data →
-	// 清 plugin.<id>.* 设置 → 删 plugins 行 → 返回最新清单。
+	// Uninstall 卸载一个**外部**插件：彻底删除插件目录（停进程 + 删目录，连同该 id 历史遗留的
+	// .removed-* 归档一起清掉，不保留任何归档）→ 清 plugin_data → 清 plugin.<id>.* 设置 →
+	// 删 plugins 行 → 返回最新清单。
 	// 内置插件不可卸载（ErrPluginBuiltinCannotUninstall）；不存在 = ErrPluginNotFound。
 	Uninstall(ctx context.Context, id string) ([]plugin.CatalogItem, error)
 	// GetSettings 读插件设置（secret 掩码）。
@@ -487,7 +488,7 @@ func (s *pluginService) Uninstall(ctx context.Context, id string) ([]plugin.Cata
 		return nil, ErrPluginBuiltinCannotUninstall
 	}
 	if !inRegistry && !external {
-		// 可能是上次归档后 DB 清理中途失败：plugins 行仍在 ⇒ 可继续幂等清理。
+		// 可能是上次删除目录后 DB 清理中途失败：plugins 行仍在 ⇒ 可继续幂等清理。
 		hasRow, err := s.pluginRowExists(ctx, id)
 		if err != nil {
 			return nil, err
@@ -496,10 +497,17 @@ func (s *pluginService) Uninstall(ctx context.Context, id string) ([]plugin.Cata
 			return nil, ErrPluginNotFound
 		}
 	}
-	// ① 归档目录（停进程 + 改名）：改名后 <id> 消失，Ensure 不会立刻重新扫到。
+	// ① 彻底删除插件目录（停进程 + os.RemoveAll）：卸载不保留任何归档，插件文件一并消失。
+	// 与「市场更新」不同，卸载是用户明确要清干净，留 .removed-* 只会永久占盘。
 	if s.host != nil {
-		if _, err := s.host.Archive(id); err != nil {
+		if err := s.host.Remove(id); err != nil {
 			return nil, err
+		}
+		// 顺带清掉该 id 历史上遗留的 .removed-* 归档目录（旧版本卸载/更新留下的）。
+		// CleanupArchives 只按 "<id>.removed-" 前缀精确匹配，绝不碰别的插件，也不碰在用的 <id>；
+		// keep=0 表示全部清除。清理失败不阻断卸载（插件本体已删、DB 清理由下面几步完成），只记日志。
+		if err := s.host.CleanupArchives(id, 0); err != nil {
+			slog.Warn("plugin uninstall: 清理历史归档失败", "plugin", id, "err", err)
 		}
 	}
 	// ② 清该插件的全部 plugin_data。

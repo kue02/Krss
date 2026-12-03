@@ -242,8 +242,9 @@ func (h *PluginHandler) SetEnabled(c echo.Context) error {
 }
 
 // Uninstall godoc
-// @Summary 卸载一个外部插件（归档目录并清干净残留）
-// @Description 只对外部插件生效：停进程、把插件目录改名为 <id>.removed-<时间戳> 归档（不真删，可恢复），
+// @Summary 卸载一个外部插件（彻底删除程序文件并清干净残留）
+// @Description 只对外部插件生效：停进程并彻底删除插件目录 plugins/<id>/，
+// @Description 连同该 id 历史遗留的 <id>.removed-* 归档一起清掉（卸载不保留任何归档）；
 // @Description 再清掉 plugin_data、plugin.<id>.* 设置与 plugins 行，返回最新清单。
 // @Description 内置插件不可卸载，只能停用（409）。
 // @Tags plugins

@@ -405,6 +405,12 @@ export type MarketPlugin = {
   author?: string;
   /** 插件图标名（registry.json 的 icon 字段，如 bell / rss） */
   icon?: string;
+  /** 插件主页（registry.json 的 homepage，通常是仓库里的插件目录） */
+  homepage?: string;
+  /** README 原文（registry.json 的 readme，Markdown；详情面板渲染） */
+  readme?: string;
+  /** README 由后端转好的 HTML（goldmark 渲染，前端直接过 parseHtml 消毒） */
+  readmeHtml?: string;
   /** 层级：official（官方）/ community（社区）/ thirdparty（第三方）；未知则前端不显示徽章 */
   tier?: string;
   /** 安装确认展示：插件申请的权限（最终以插件包 manifest 为准） */

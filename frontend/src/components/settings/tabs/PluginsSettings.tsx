@@ -1,14 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ComponentType } from "react";
+import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ComponentProps, ComponentType } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertDialog, Button, Chip, Tabs } from "@heroui/react";
+import { AlertDialog, Button, Chip, Dropdown, Label, Modal, Tabs } from "@heroui/react";
+import type { Components } from "hast-util-to-jsx-runtime";
 import {
   AtSign,
   Bell,
   BookOpenText,
+  Compass,
   Download,
+  ExternalLink,
   MessageCircle,
   MessagesSquare,
+  MoreHorizontal,
+  Package,
   Puzzle,
   Rss,
   Search,
@@ -38,6 +43,7 @@ import {
 } from "@/plugins/useContributions";
 import { PLUGIN_VIEWS_QUERY_KEY } from "@/plugins/usePluginViews";
 import { queryClient } from "@/lib/queryClient";
+import { parseHtml } from "@/lib/parse-html";
 import { HeroSwitch } from "@/components/ui/hero-switch";
 
 /**
@@ -302,6 +308,78 @@ function AppCommandsBlock() {
 type PluginTabKey = "installed" | "discover";
 
 /**
+ * README 里的链接一律开新标签：详情是应用内弹窗，直接导航走用户就回不到应用了。
+ * `components` 只喂给 toJsxRuntime，不进 unified 管线（见 lib/parse-html.ts 注释）。
+ */
+const README_COMPONENTS: Components = {
+  // node 是 hast 的元信息，DOM 属性里不能出现，丢掉
+  a: ({ node: _node, ...props }) =>
+    createElement("a", {
+      ...(props as ComponentProps<"a">),
+      target: "_blank",
+      rel: "noopener noreferrer",
+    }),
+};
+
+/** 插件详情里的 README：后端已用 goldmark 转成 HTML，这里只消毒后渲染。 */
+function PluginReadme({ html }: { html: string }) {
+  const { t } = useTranslation();
+
+  const content = useMemo(() => {
+    if (!html) return null;
+    try {
+      return parseHtml(html, { components: README_COMPONENTS }).toContent();
+    } catch {
+      return null;
+    }
+  }, [html]);
+
+  if (!content) {
+    return (
+      <p className="text-sm text-muted-foreground">{t("plugins.detail_empty")}</p>
+    );
+  }
+  return (
+    <div className="prose prose-sm max-w-none text-foreground dark:prose-invert">
+      {content}
+    </div>
+  );
+}
+
+/** 行尾「⋯」菜单：把卸载这类破坏性操作收起来，卡片上只留开关。 */
+function PluginRowMenu({
+  label,
+  onUninstall,
+}: {
+  label: string;
+  onUninstall: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Dropdown>
+      <Dropdown.Trigger
+        aria-label={label}
+        className="inline-flex size-7 items-center justify-center rounded-[var(--radius)] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground data-[pressed]:bg-secondary"
+      >
+        <MoreHorizontal className="size-4" />
+      </Dropdown.Trigger>
+      <Dropdown.Popover placement="bottom end">
+        <Dropdown.Menu aria-label={label} onAction={() => onUninstall()}>
+          <Dropdown.Item
+            key="uninstall"
+            id="uninstall"
+            textValue={t("plugins.uninstall")}
+            variant="danger"
+          >
+            <Label>{t("plugins.uninstall")}</Label>
+          </Dropdown.Item>
+        </Dropdown.Menu>
+      </Dropdown.Popover>
+    </Dropdown>
+  );
+}
+
+/**
  * 设置 → 插件。
  *
  * 一页两个页签：**已安装**（清单、启停、卸载、各自的设置段）与**发现**（插件市场里的
@@ -341,6 +419,9 @@ export function PluginsSettings() {
   const [installingId, setInstallingId] = useState<string | null>(null);
   // 安装前先确认：把插件申请的权限与代抓主机亮出来，用户点头再装（对应契约 v2 §1.1）。
   const [pendingInstall, setPendingInstall] = useState<MarketPlugin | null>(null);
+  // 详情弹窗：存整条市场项而不是 id —— 弹窗要读 readmeHtml / homepage，
+  // 只存 id 的话市场清单刷新一次（如安装完重拉）弹窗内容就跟着变空了。
+  const [detailItem, setDetailItem] = useState<MarketPlugin | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -393,6 +474,14 @@ export function PluginsSettings() {
     }
   }, []);
 
+  // 重拉一次市场清单（有搜索词就按词搜）。安装、上传、卸载之后都必须重拉：
+  // 发现页的「已安装 / 可更新」读的是 market 这份 state，它只在挂载时取过一次，
+  // 不重拉的话卸载完发现页还挂着「已安装」，得手动刷新或重搜才对。
+  const refreshMarket = useCallback(async () => {
+    const q = marketQuery.trim();
+    setMarket(q ? await searchPluginMarket(q) : await fetchPluginMarket());
+  }, [marketQuery]);
+
   const installPackage = useCallback(async (file: File) => {
     setUploading(true);
     setListError(null);
@@ -403,6 +492,10 @@ export function PluginsSettings() {
         queryKey: PLUGIN_CONTRIBUTIONS_QUERY_KEY,
       });
       void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
+      // 上传装的包也可能在官方源里：重拉一次，免得发现页还劝你再装一遍。
+      await refreshMarket().catch((e: unknown) => {
+        setMarketError(e instanceof Error ? e.message : String(e));
+      });
     } catch (e: unknown) {
       setListError(
         t("plugins.install_failed", {
@@ -412,7 +505,7 @@ export function PluginsSettings() {
     } finally {
       setUploading(false);
     }
-  }, [t]);
+  }, [refreshMarket, t]);
 
   // 安装 / 更新一个市场插件：后端下载→校验→安装；完成后刷新本地清单与市场状态。
   const installFromMarketItem = useCallback(
@@ -428,8 +521,7 @@ export function PluginsSettings() {
           queryKey: PLUGIN_VIEWS_QUERY_KEY,
         });
         // 重新拉市场，更新「已安装 / 可更新」标记
-        const q = marketQuery.trim();
-        setMarket(q ? await searchPluginMarket(q) : await fetchPluginMarket());
+        await refreshMarket();
       } catch (e: unknown) {
         setMarketError(
           t("plugins.install_failed", {
@@ -440,14 +532,13 @@ export function PluginsSettings() {
         setInstallingId(null);
       }
     },
-    [marketQuery, t],
+    [refreshMarket, t],
   );
 
   const runMarketSearch = useCallback(async () => {
     setMarketError(null);
     try {
-      const q = marketQuery.trim();
-      setMarket(q ? await searchPluginMarket(q) : await fetchPluginMarket());
+      await refreshMarket();
     } catch (e: unknown) {
       setMarketError(
         t("plugins.market_load_failed", {
@@ -455,7 +546,7 @@ export function PluginsSettings() {
         }),
       );
     }
-  }, [marketQuery, t]);
+  }, [refreshMarket, t]);
 
   const toggle = useCallback(async (plugin: PluginMeta, next: boolean) => {
     setBusyId(plugin.id);
@@ -492,6 +583,10 @@ export function PluginsSettings() {
       });
       void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
       setPendingUninstall(null);
+      // 卸载后必须重拉市场：发现页那份清单还带着「已安装」，不重拉得手动搜索才更新。
+      await refreshMarket().catch((e: unknown) => {
+        setMarketError(e instanceof Error ? e.message : String(e));
+      });
     } catch (e: unknown) {
       setListError(
         t("plugins.uninstall_failed", {
@@ -501,7 +596,7 @@ export function PluginsSettings() {
     } finally {
       setBusyId(null);
     }
-  }, [pendingUninstall, t]);
+  }, [pendingUninstall, refreshMarket, t]);
 
   // 发现页里「已装 / 可更新」的判断以本机清单为准，后端 marketState 只做兜底：
   // 刚在已安装页卸载或启停过，市场那份缓存还可能是旧的。
@@ -529,6 +624,7 @@ export function PluginsSettings() {
               <Tabs.List className="whitespace-nowrap">
                 <Tabs.Tab id="installed">
                   <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <Package className="size-4" />
                     {t("plugins.tab_installed")}
                     {plugins && (
                       <span className="rounded-full bg-default/50 px-1.5 text-[11px] font-medium tabular-nums text-muted-foreground">
@@ -538,7 +634,8 @@ export function PluginsSettings() {
                   </span>
                 </Tabs.Tab>
                 <Tabs.Tab id="discover">
-                  <span className="whitespace-nowrap">
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <Compass className="size-4" />
                     {t("plugins.tab_discover")}
                   </span>
                 </Tabs.Tab>
@@ -687,7 +784,8 @@ export function PluginsSettings() {
                             </div>
                           </div>
 
-                          <div className="flex shrink-0 flex-col items-end gap-2">
+                          {/* 开关常驻；卸载是破坏性操作，收进行尾「⋯」菜单，卡片上不再占一行按钮 */}
+                          <div className="flex shrink-0 items-start gap-1">
                             <HeroSwitch
                               aria-label={plugin.name}
                               isSelected={plugin.enabled}
@@ -703,17 +801,13 @@ export function PluginsSettings() {
 
                             {/* 只有外部进程插件能卸载：编译进二进制的内置插件不给入口 */}
                             {plugin.transport === "http" && (
-                              <Button
-                                size="sm"
-                                variant="danger-soft"
-                                isDisabled={busyId === plugin.id}
-                                onPress={() => {
+                              <PluginRowMenu
+                                label={t("automation.more_actions")}
+                                onUninstall={() => {
                                   setListError(null);
                                   setPendingUninstall(plugin);
                                 }}
-                              >
-                                {t("plugins.uninstall")}
-                              </Button>
+                              />
                             )}
                           </div>
                         </div>
@@ -805,7 +899,15 @@ export function PluginsSettings() {
                                 )}
                               </div>
                             </div>
-                            <div className="flex shrink-0 items-center">
+                            <div className="flex shrink-0 items-center gap-1">
+                              {/* 详情入口常驻：装与不装的人都可能想先看看 README 再决定 */}
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onPress={() => setDetailItem(item)}
+                              >
+                                {t("plugins.detail_open")}
+                              </Button>
                               {Object.keys(item.platforms).length === 0 ? (
                                 <Button size="sm" variant="ghost" isDisabled>
                                   {t("plugins.market_unavailable")}
@@ -977,6 +1079,56 @@ export function PluginsSettings() {
           </AlertDialog.Container>
         </AlertDialog.Backdrop>
       </AlertDialog>
+      {/* 插件详情：装之前先看 README。内容全部来自市场清单，不额外请求 */}
+      <Modal>
+        <Button className="hidden" aria-hidden />
+        <Modal.Backdrop
+          isOpen={detailItem !== null}
+          onOpenChange={(open) => {
+            if (!open) setDetailItem(null);
+          }}
+        >
+          <Modal.Container>
+            <Modal.Dialog className="max-w-2xl">
+              <Modal.Header>
+                <Modal.Heading>{detailItem?.name}</Modal.Heading>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  {detailItem?.version && (
+                    <span className="tabular-nums">v{detailItem.version}</span>
+                  )}
+                  {detailItem?.author && <span>{detailItem.author}</span>}
+                  {detailItem?.homepage && (
+                    <a
+                      href={detailItem.homepage}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-primary hover:underline"
+                    >
+                      <ExternalLink className="size-3" aria-hidden />
+                      {t("plugins.detail_homepage")}
+                    </a>
+                  )}
+                </div>
+              </Modal.Header>
+              <Modal.Body>
+                <div className="max-h-[52vh] overflow-y-auto rounded-xl border border-border/50 bg-card/40 px-3.5 py-3">
+                  <PluginReadme html={detailItem?.readmeHtml ?? ""} />
+                </div>
+              </Modal.Body>
+              <Modal.Footer>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onPress={() => setDetailItem(null)}
+                >
+                  {t("actions.close")}
+                </Button>
+              </Modal.Footer>
+              <Modal.CloseTrigger />
+            </Modal.Dialog>
+          </Modal.Container>
+        </Modal.Backdrop>
+      </Modal>
     </div>
   );
 }
