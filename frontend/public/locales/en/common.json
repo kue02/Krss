@@ -1415,7 +1415,7 @@
     "test_failed": "Test failed",
     "uninstall": "Uninstall",
     "uninstall_confirm_title": "Uninstall plugin",
-    "uninstall_confirm_body": "Uninstall “{{name}}”? The plugin folder will be archived and its settings and data will be cleared.",
+    "uninstall_confirm_body": "Uninstall “{{name}}”? The plugin’s program files, settings and data will all be deleted, and this cannot be undone.",
     "uninstall_confirm": "Uninstall",
     "uninstall_failed": "Uninstall failed: {{reason}}",
     "bark": {

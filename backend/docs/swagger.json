@@ -1018,14 +1018,14 @@
         },
         "/api/plugins/{id}": {
             "delete": {
-                "description": "只对外部插件生效：停进程、把插件目录改名为 \u003cid\u003e.removed-\u003c时间戳\u003e 归档（不真删，可恢复），\n再清掉 plugin_data、plugin.\u003cid\u003e.* 设置与 plugins 行，返回最新清单。\n内置插件不可卸载，只能停用（409）。",
+                "description": "只对外部插件生效：停进程并彻底删除插件目录 plugins/\u003cid\u003e/，\n连同该 id 历史遗留的 \u003cid\u003e.removed-* 归档一起清掉（卸载不保留任何归档）；\n再清掉 plugin_data、plugin.\u003cid\u003e.* 设置与 plugins 行，返回最新清单。\n内置插件不可卸载，只能停用（409）。",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "plugins"
                 ],
-                "summary": "卸载一个外部插件（归档目录并清干净残留）",
+                "summary": "卸载一个外部插件（彻底删除程序文件并清干净残留）",
                 "parameters": [
                     {
                         "type": "string",
