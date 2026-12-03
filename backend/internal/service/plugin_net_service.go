@@ -418,6 +418,11 @@ func hostAllowed(host string, suffixes []string) bool {
 		if suffix == "" {
 			continue
 		}
+		// "*" = 任意主机：给「实例地址由用户填写」的插件（Bark、自建 RSSHub）用，
+		// 安装确认弹窗会显示「任意主机」，和 permissions 一样是声明 + 用户点头。
+		if suffix == "*" {
+			return true
+		}
 		if host == suffix || strings.HasSuffix(host, "."+suffix) {
 			return true
 		}

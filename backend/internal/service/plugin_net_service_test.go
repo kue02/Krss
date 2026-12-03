@@ -93,6 +93,21 @@ func TestPluginNet_Fetch_ManifestHostsAllowed(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.Status)
 }
 
+// hosts 里的 "*" = 任意主机：给实例地址由用户填写的插件（Bark、自建 RSSHub）。
+func TestPluginNet_Fetch_WildcardHostAllowsAny(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer srv.Close()
+
+	r := newNetRegistryWithHosts(t, "bark", []string{plugin.PermissionNetwork}, true, []string{"*"})
+	svc := service.NewPluginNetService(r, service.WithPluginNetAllowPrivate(true))
+	resp, err := svc.Fetch(context.Background(), "bark", service.PluginNetRequest{URL: srv.URL + "/push"})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.Status)
+}
+
 // manifest 没声明 network.hosts（或为空）⇒ 明确报「不能代抓」，不是静默失败。
 func TestPluginNet_Fetch_HostsRequired(t *testing.T) {
 	r := newNetRegistry(t, "comments", []string{plugin.PermissionNetwork}, true)
