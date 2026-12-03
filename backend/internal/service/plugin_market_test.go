@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/kue02/krss/sdk/plugin"
+	"krss/backend/pkg/network"
 )
 
 const sampleRegistry = `{
@@ -119,4 +121,20 @@ func TestFetchCommunityPlugins_Non200(t *testing.T) {
 	defer ts.Close()
 	_, err := FetchCommunityPlugins(context.Background(), ts.Client(), ts.URL)
 	require.ErrorIs(t, err, ErrPluginMarketUnavailable)
+}
+
+func TestPluginService_MarketHTTPClient_PrefersFactoryAndExplicit(t *testing.T) {
+	// 显式注入的客户端优先级最高（测试 / 私有源）。
+	explicit := &http.Client{}
+	svc := &pluginService{marketClient: explicit, netClientFactory: network.NewClientFactoryForTest(&http.Client{})}
+	require.Same(t, explicit, svc.marketHTTPClient(context.Background(), time.Second))
+
+	// 没显式注入时走统一出网工厂：工厂拿到什么就用什么（= 跟随用户代理设置）。
+	injected := &http.Client{}
+	svc = &pluginService{netClientFactory: network.NewClientFactoryForTest(injected)}
+	require.Same(t, injected, svc.marketHTTPClient(context.Background(), time.Second))
+
+	// 两者都没有时退回直连客户端，且不 panic。
+	svc = &pluginService{}
+	require.NotNil(t, svc.marketHTTPClient(context.Background(), time.Second))
 }

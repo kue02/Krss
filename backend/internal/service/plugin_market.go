@@ -201,6 +201,18 @@ func (c *marketCache) get(fetch func() ([]MarketItem, error), ttl time.Duration)
 	return items, nil
 }
 
+// marketHTTPClient 市场请求用的出网客户端：显式注入 > 统一出网工厂（跟随全局/智能代理）> 直连。
+// 官方包在 GitHub Release，国内直连经常超时，必须复用用户已配置的代理。
+func (s *pluginService) marketHTTPClient(ctx context.Context, timeout time.Duration) *http.Client {
+	if s.marketClient != nil {
+		return s.marketClient
+	}
+	if s.netClientFactory != nil {
+		return s.netClientFactory.NewHTTPClient(ctx, timeout)
+	}
+	return &http.Client{Timeout: timeout}
+}
+
 // marketRegistryURL 解析最终使用的 registry 地址（显式配置 > 环境变量 > 默认）。
 func (s *pluginService) marketRegistryURL() string {
 	if s.marketURL != "" {
@@ -279,10 +291,7 @@ func (s *pluginService) topicAPIURL() string {
 
 // Market 官方市场清单（含本机安装/更新状态），带 5 分钟缓存。
 func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
-	client := s.marketClient
-	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second}
-	}
+	client := s.marketHTTPClient(ctx, 20*time.Second)
 	url := s.marketRegistryURL()
 	items, err := s.market.get(func() ([]MarketItem, error) {
 		return FetchPluginMarket(ctx, client, url)
@@ -322,10 +331,7 @@ func (s *pluginService) SearchMarket(ctx context.Context, query string) ([]Marke
 		}
 	}
 	if url := s.topicAPIURL(); url != "" {
-		client := s.marketClient
-		if client == nil {
-			client = &http.Client{Timeout: 20 * time.Second}
-		}
+		client := s.marketHTTPClient(ctx, 20*time.Second)
 		community, cerr := FetchCommunityPlugins(ctx, client, url)
 		if cerr != nil {
 			slog.Warn("plugin market: 社区发现失败，忽略", "err", cerr)
@@ -367,10 +373,7 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 	if !ok {
 		return nil, fmt.Errorf("%w: %s 没有 %s 平台的包", ErrPluginMarketNoPlatform, id, platformKey())
 	}
-	client := s.marketClient
-	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
-	}
+	client := s.marketHTTPClient(ctx, 2*time.Minute)
 	raw, err := downloadAndVerify(ctx, client, pf)
 	if err != nil {
 		return nil, err
@@ -382,7 +385,18 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 		}
 	}
 	filename := fmt.Sprintf("%s-%s-%s.zip", id, target.Version, platformKey())
-	return s.InstallPackage(ctx, filename, bytes.NewReader(raw), int64(len(raw)))
+	catalog, err := s.InstallPackage(ctx, filename, bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return nil, err
+	}
+	// 从商店装的插件直接启用：用户点「安装」的意图就是「用起来」，再让他去拨一次开关不友好。
+	// 启用失败（比如宿主起不来）不算安装失败——包已经落地，返回清单让界面显示「已停用」。
+	if enabled, eerr := s.SetEnabled(ctx, id, true); eerr == nil {
+		catalog = enabled
+	} else {
+		slog.Warn("plugin market: 安装成功但启用失败", "plugin", id, "err", eerr)
+	}
+	return catalog, nil
 }
 
 // LegacyBuiltinIDs 曾经内置、现已迁到官方插件市场的插件 id（P2 cutover）。
