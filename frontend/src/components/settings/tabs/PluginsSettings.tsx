@@ -5,13 +5,16 @@ import { AlertDialog, Button, Chip } from "@heroui/react";
 import {
   AtSign,
   Bell,
+  BookOpenText,
   Download,
+  MessageCircle,
   MessagesSquare,
   Puzzle,
   Rss,
   Search,
   Store,
   Upload,
+  MonitorPlay,
 } from "lucide-react";
 import {
   fetchPluginMarket,
@@ -32,12 +35,15 @@ import { queryClient } from "@/lib/queryClient";
 import { HeroSwitch } from "@/components/ui/hero-switch";
 import { SectionCard } from "@/components/settings/settings-primitives";
 
-/** 内置插件的图标；只影响观感，未登记的（含所有外部插件）统一回落 Puzzle。 */
+/** 插件图标：按插件 id 登记；未登记的（含社区/第三方插件）统一回落 Puzzle。 */
 const PLUGIN_ICONS: Record<string, ComponentType<{ className?: string }>> = {
   bark: Bell,
   rsshub: Rss,
   bilicomments: MessagesSquare,
+  youtubecomments: MonitorPlay,
+  zhihucomments: MessageCircle,
   githubavatar: AtSign,
+  wechatread: BookOpenText,
 };
 
 /**
@@ -442,7 +448,10 @@ export function PluginsSettings() {
               >
                 <div className="flex min-w-0 flex-1 items-start gap-2.5">
                   <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                    <Store className="size-4" aria-hidden />
+                    {(() => {
+                      const Icon = PLUGIN_ICONS[item.id] ?? Puzzle;
+                      return <Icon className="size-4" aria-hidden />;
+                    })()}
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
