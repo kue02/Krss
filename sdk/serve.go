@@ -1,7 +1,7 @@
 // Package sdk 把实现了 plugin.Plugin 的包托管成外部进程插件（55-7c）。
 //
 // 与内置轨同一份契约代码：插件作者写 Go 接口，编进 krss（内置轨）或编成 pluginsrv（外部轨），二选一。
-// 通信走 Unix socket + JSON（协议表见 docs/dev/插件模块.md；宿主侧适配器见 sdk/plugin/remote.go）：
+// 通信走 Unix socket + JSON（协议表见 docs/plugins/protocol.md；宿主侧适配器见 sdk/plugin/remote.go）：
 //
 //	GET  /ready                     就绪探针
 //	GET  /meta                      Meta + 各扩展点清单

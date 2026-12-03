@@ -444,7 +444,8 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 	catalog, err := s.installPackageAs(ctx, id, filename, bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		// 更新失败：把归档的旧目录挪回去，别让用户更新一次就没了插件。
-		s.restoreArchived(id, archived)
+		// 只有「我们这次的半成品确实落到了 plugins/<id>」才允许删那个目录——见 restoreArchived。
+		s.restoreArchived(id, archived, errors.Is(err, errPackagePlaced))
 		return nil, err
 	}
 	if archived != "" {
@@ -525,7 +526,8 @@ func (s *pluginService) MigrateLegacyExternal(ctx context.Context) {
 	}
 }
 
-// legacyMigrationAllowed 退避判定：距上次尝试不到 legacyMigrationBackoff 就先跳过，顺带刷新时间戳。
+// legacyMigrationAllowed 退避判定：距上次尝试不到 legacyMigrationBackoff 就直接跳过（**不**写时间戳，
+// 否则退避窗口会被每次启动的判定自己续期，永远等不到重试）；只有真正放行时才记下本次尝试时间。
 func (s *pluginService) legacyMigrationAllowed(ctx context.Context) bool {
 	now := time.Now().UTC()
 	if s.settings != nil {
@@ -643,19 +645,22 @@ func (s *pluginService) mergeLegacySettingsViaHost(ctx context.Context, id strin
 // 报错，或 installPackageAs 判 id 不符时清理不彻底）：此刻 plugins/<id> 已被半成品占用，
 // 直接 rename 归档会因目标存在而静默跳过，结果新旧两头空——用户旧插件没了、新插件也残缺。
 // 所以先把占位的目标目录删掉（半成品本来就该丢，留着只是垃圾），再还原归档。
-func (s *pluginService) restoreArchived(id, archived string) {
+//
+// placed 必须为真才删：只有 placed=true 才证明 plugins/<id> 是我们这一次刚 rename 进去的半成品。
+// 若在 rename 之前就失败（最典型的是 ErrPluginPackageExists：目录是上一次异常安装/手工留下的，
+// Catalog 里看不到它），此时那个目录不是本次产物，删掉就是无归档、无备份的静默数据丢失。
+func (s *pluginService) restoreArchived(id, archived string, placed bool) {
 	if s.host == nil {
 		return
 	}
 	target := filepath.Join(s.host.Dir(), id)
-	// 目标存在 = 半成品新目录占着位（更新或首次安装失败都可能出现，后者没有归档可还原）。
-	// 先删掉它，否则下面 rename 会因目标存在而失败/静默跳过，留下半成品。删不动就保留归档
-	// （比留着半成品值钱），两个路径都打进日志让用户手工救。
-	if _, err := os.Stat(target); err == nil {
-		if err := os.RemoveAll(target); err != nil {
-			slog.Error("plugin market: 安装失败回滚时删不掉半成品目录，归档未还原，请手工恢复",
-				"plugin", id, "target", target, "archive", archived, "err", err)
-			return
+	if placed {
+		if _, err := os.Stat(target); err == nil {
+			if err := os.RemoveAll(target); err != nil {
+				slog.Error("plugin market: 安装失败回滚时删不掉半成品目录，归档未还原，请手工恢复",
+					"plugin", id, "target", target, "archive", archived, "err", err)
+				return
+			}
 		}
 	}
 	if archived == "" {

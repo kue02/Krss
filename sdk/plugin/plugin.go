@@ -2,7 +2,7 @@
 //
 // 形态（v1，已拍板）：进程内注册表 + 内置插件。每个内置插件在自己的包里 init() 自注册，
 // main.go 用一条 blank import 登记；启停是 plugins 表一行。不提供 .so / 子进程运行时加载
-// （项目无 CGO，且自用单实例看不到收益）——「怎么加一个插件」见 docs/dev/插件模块.md。
+// （项目无 CGO，且自用单实例看不到收益）——「怎么加一个插件」见 docs/plugins/README.md。
 package plugin
 
 import (

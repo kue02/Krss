@@ -66,12 +66,14 @@ SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实�
 ## 设置
 
 ```json
-GET /settings  →  {"values": {"token": "***"}}
+GET /settings  →  {"values": {"token": "abc"}}
 PUT /settings  ←  {"values": {"token": "abc"}}
 PUT /settings  →  {"values": {"token": "abc"}}
 ```
 
 `PUT` 是**整体覆盖**：请求体里没出现的键会被删掉，写完回一份新的全量 `values`。SDK 把设置写到插件目录下的 `settings.json`（0600，先写临时文件再 rename）。外部插件不直接写 Krss 数据库。
+
+`/settings` 这条 RPC 返回的是**原始值**；把敏感字段换成 `***` 是宿主（后端 service 层）在返回给前端时做的，不在这条协议里。
 
 ## 动作
 

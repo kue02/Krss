@@ -530,3 +530,32 @@ func TestInstallFromMarket_CleansOldArchives(t *testing.T) {
 	_, statErr := os.Stat(otherArchive)
 	require.NoError(t, statErr, "别的插件的归档不能被清理")
 }
+
+// TestInstallFromMarket_ExistingBrokenDirNotDeleted 回归 P1：plugins/<id> 已经存在一个 Catalog
+// 看不到的坏目录（上次异常安装/手工留下的），此时安装同 id 会得到 ErrPluginPackageExists——
+// 那不是本次的产物，绝不能因为「回滚」把它删了（无归档、无备份，等于静默数据丢失）。
+func TestInstallFromMarket_ExistingBrokenDirNotDeleted(t *testing.T) {
+	ctx := context.Background()
+	pkg := pluginZip(t, "bark", "0.0.1")
+	ts := marketServer(t, pkg, "bark", "0.0.1", "official", true)
+	env := newMarketTestEnv(t, ts)
+
+	// 一个没有 plugin.json 的目录：scanLocked 会跳过它，Catalog 不包含 bark，
+	// 所以 target.Installed=false（走首次安装路径），InstallPackage 撞 ErrPluginPackageExists。
+	stray := filepath.Join(env.pluginsDir, "bark")
+	require.NoError(t, os.MkdirAll(stray, 0o755))
+	sentinel := filepath.Join(stray, "user-important-data.txt")
+	require.NoError(t, os.WriteFile(sentinel, []byte("keep me"), 0o644))
+
+	items, err := env.svc.Catalog(ctx)
+	require.NoError(t, err)
+	require.False(t, catalogHas(items, "bark"), "坏目录不该出现在清单里")
+
+	_, err = asMarket(t, env.svc).InstallFromMarket(ctx, "bark", "")
+	require.ErrorIs(t, err, service.ErrPluginPackageExists)
+
+	// 关键断言：那份既有目录必须原封不动。
+	got, rerr := os.ReadFile(sentinel)
+	require.NoError(t, rerr, "回滚不能删掉不是本次安装产生的目录")
+	require.Equal(t, "keep me", string(got))
+}

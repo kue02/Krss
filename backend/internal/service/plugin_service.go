@@ -217,6 +217,10 @@ func (s *pluginService) InstallPackage(ctx context.Context, filename string, r i
 	return s.installPackageAs(ctx, "", filename, r, size)
 }
 
+// errPackagePlaced 表示「包已经 rename 落位到 plugins/<id>，但落位后的登记步骤失败」。
+// 调用方据此区分「失败的半成品目录是我们这次放的，可以删」与「目录是上一次异常残留，不能动」。
+var errPackagePlaced = errors.New("插件包已落位但后续步骤失败")
+
 // installPackageAs 安装插件包；wantID 非空时校验包内 manifest.id 与期望一致。
 //
 // 为什么必须比对：从市场装时「装哪个插件」由索引的 id 决定（启用、设置、数据都按这个 id），
@@ -226,11 +230,24 @@ func (s *pluginService) installPackageAs(ctx context.Context, wantID, filename s
 	if s.host == nil {
 		return nil, fmt.Errorf("%w：这个部署没有启用外部插件宿主", ErrPluginPackageInvalid)
 	}
-	// 先记下安装前已有的插件 id：包内 id 事先猜不到，只能装完再比对；判断「这条 DB 行是不是
-	// 本次安装新插入的」必须靠这个快照，否则会误删一个恰好同 id 但无关的插件记录。
-	before := s.snapshotPluginIDs(ctx)
+	// 先记下安装前已有的插件 id 与启用位：包内 id 事先猜不到，只能装完再比对；判断「这条 DB 行
+	// 是不是本次安装新插入的」「原有的启用位是什么」都必须靠这个快照，否则会误删一个恰好同 id
+	// 但无关的插件记录，或把它的启用位翻成 false。
+	before := s.snapshotPluginStates(ctx)
 	installedID, err := s.host.InstallPackage(ctx, filename, r, size)
 	if err != nil {
+		if installedID != "" {
+			// 目录已 rename 落位，只是 Upsert / syncLocked 失败。
+			if wantID != "" && !strings.EqualFold(installedID, wantID) {
+				// 落的这个 id 不是索引声明的那个：这份目录就是孤儿，删掉，别留在 plugins/ 里。
+				if rerr := s.host.Remove(installedID); rerr != nil {
+					slog.Warn("plugin install: 包内 id 与索引不一致且后续失败，清理目录失败", "want", wantID, "got", installedID, "err", rerr)
+				}
+				s.restorePluginRow(ctx, before, installedID)
+				return nil, err
+			}
+			return nil, fmt.Errorf("%w: %v", errPackagePlaced, err)
+		}
 		return nil, err
 	}
 	if wantID != "" && !strings.EqualFold(installedID, wantID) {
@@ -238,20 +255,33 @@ func (s *pluginService) installPackageAs(ctx context.Context, wantID, filename s
 		if rerr := s.host.Remove(installedID); rerr != nil {
 			slog.Warn("plugin install: 包内 id 与索引不一致，清理目录失败", "want", wantID, "got", installedID, "err", rerr)
 		}
-		// 只删本次安装新插入的 DB 行（InstallPackage 落位后会 Upsert 一条）：安装前就存在的
-		// 同 id 行属于别的插件，绝不能删；快照拿不到时保守跳过，宁留残留也不误删。
-		if before != nil && !before[installedID] {
-			if derr := s.plugins.Delete(ctx, installedID); derr != nil {
-				slog.Warn("plugin install: 包内 id 与索引不一致，清理 DB 行失败", "want", wantID, "got", installedID, "err", derr)
-			}
-		}
+		s.restorePluginRow(ctx, before, installedID)
 		return nil, fmt.Errorf("%w：包内插件 id 是 %s，与索引声明的 %s 不一致", ErrPluginPackageInvalid, installedID, wantID)
 	}
 	return s.Catalog(ctx)
 }
 
-// snapshotPluginIDs 取安装前 plugins 表里已有的 id 集合；List 失败返回 nil（调用方据此保守跳过删除）。
-func (s *pluginService) snapshotPluginIDs(ctx context.Context) map[string]bool {
+// restorePluginRow 把本次安装顺带改动的 plugins 行还原成安装前的样子：
+// 安装前没有这条行 → 删掉本次 Upsert 出来的行；安装前就有 → 把启用位改回去（InstallPackage 一律
+// 按停用 Upsert，会把同一 id 的既有行翻成 false）。
+func (s *pluginService) restorePluginRow(ctx context.Context, before map[string]bool, id string) {
+	if before == nil {
+		// 快照拿不到：保守跳过，宁留残留也不误删。
+		return
+	}
+	if wasEnabled, ok := before[id]; ok {
+		if err := s.plugins.Upsert(ctx, id, wasEnabled); err != nil {
+			slog.Warn("plugin install: 还原既有插件启用位失败", "plugin", id, "err", err)
+		}
+		return
+	}
+	if err := s.plugins.Delete(ctx, id); err != nil {
+		slog.Warn("plugin install: 清理本次新插入的插件行失败", "plugin", id, "err", err)
+	}
+}
+
+// snapshotPluginStates 取安装前 plugins 表的 id → 启用位快照；List 失败返回 nil（调用方据此保守跳过删除）。
+func (s *pluginService) snapshotPluginStates(ctx context.Context) map[string]bool {
 	if s.plugins == nil {
 		return nil
 	}
@@ -259,11 +289,11 @@ func (s *pluginService) snapshotPluginIDs(ctx context.Context) map[string]bool {
 	if err != nil {
 		return nil
 	}
-	ids := make(map[string]bool, len(rows))
+	states := make(map[string]bool, len(rows))
 	for _, r := range rows {
-		ids[r.ID] = true
+		states[r.ID] = r.Enabled
 	}
-	return ids
+	return states
 }
 
 func (s *pluginService) Catalog(ctx context.Context) ([]plugin.CatalogItem, error) {

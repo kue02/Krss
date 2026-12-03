@@ -9,7 +9,7 @@ import (
 //
 // 插件可以自带 HTML/JS（新视图、面板），宿主用
 //
-//	<iframe sandbox="allow-scripts" src="/api/plugins/<id>/ui/index.html">
+//	<iframe sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" src="/api/plugins/<id>/ui/index.html">
 //
 // 加载它。**同源路径、但 opaque origin**：iframe 里的脚本拿不到宿主的 cookie、DOM、localStorage，
 // 也不能 fetch 宿主接口（CSP 的 connect-src 'none' 再兜一道）——插件界面只能靠 postMessage 与宿主说话，
@@ -46,7 +46,7 @@ const PermissionNetwork = "network"
 // UISandboxCSP 沙箱界面的内容安全策略。
 //
 // 为什么这里**不绑定 origin**（不用 'self'，也不写死某个 host）：
-//  1. 沙箱 iframe 是 `sandbox="allow-scripts"`（不给 allow-same-origin）⇒ 文档是 opaque origin，
+//  1. 沙箱 iframe 是 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"`（不给 allow-same-origin）⇒ 文档是 opaque origin，
 //     CSP 的 'self' 匹配的是「文档自己的源」，一个源都匹配不到，插件自己的 `./bridge.js` 会被拦，
 //     页面永远停在「加载中」；
 //  2. 写死「服务它的那个 host」在开发态必错：前端 :5174 经 vite 代理到后端 :8082，
