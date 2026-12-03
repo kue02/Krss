@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
+	"time"
 )
 
 // defaultGitHubMirrors 直连 GitHub 不通时的加速前缀（与 Magpie 同一思路：
@@ -16,6 +18,10 @@ var defaultGitHubMirrors = []string{"https://gh-proxy.com"}
 
 // githubMirrorPrefixes 返回当前启用的镜像前缀列表（已去空白/尾部斜杠）。
 func githubMirrorPrefixes() []string {
+	// 运行期由设置页写入的配置优先（nil = 没配过，走环境变量/默认）。
+	if p := runtimeMirrorPrefixes.Load(); p != nil {
+		return *p
+	}
 	raw, ok := os.LookupEnv("KRSS_GITHUB_MIRRORS")
 	if !ok {
 		return defaultGitHubMirrors
@@ -31,6 +37,24 @@ func githubMirrorPrefixes() []string {
 		}
 	}
 	return out
+}
+
+// runtimeMirrorPrefixes 设置页保存后的镜像配置（空切片 = 明确关闭）。
+var runtimeMirrorPrefixes atomic.Pointer[[]string]
+
+// setRuntimeMirrorPrefixes 更新运行期镜像配置；nil 表示回退到环境变量/默认。
+func setRuntimeMirrorPrefixes(prefixes []string) {
+	if prefixes == nil {
+		runtimeMirrorPrefixes.Store(nil)
+		return
+	}
+	clean := make([]string, 0, len(prefixes))
+	for _, p := range prefixes {
+		if p = strings.TrimRight(strings.TrimSpace(p), "/"); p != "" {
+			clean = append(clean, p)
+		}
+	}
+	runtimeMirrorPrefixes.Store(&clean)
 }
 
 // isGitHubURL 只对 GitHub 的仓库/原始文件地址套镜像，其它源（自建镜像、内网）保持原样。
@@ -60,6 +84,9 @@ func githubURLCandidates(raw string) []string {
 func doWithGitHubMirrors(ctx context.Context, client *http.Client, rawURL string, headers map[string]string) (*http.Response, string, error) {
 	candidates := githubURLCandidates(rawURL)
 	var lastErr error
+	// 每个候选单独限时：直连 GitHub 常常是「挂着不动」，不能让它吃光总预算。
+	attemptClient := *client
+	attemptClient.Timeout = 12 * time.Second
 	for _, u := range candidates {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
@@ -69,7 +96,7 @@ func doWithGitHubMirrors(ctx context.Context, client *http.Client, rawURL string
 		for k, v := range headers {
 			req.Header.Set(k, v)
 		}
-		resp, err := client.Do(req)
+		resp, err := attemptClient.Do(req)
 		if err != nil {
 			lastErr = err
 			continue

@@ -59,6 +59,8 @@ export interface PluginMeta {
   tier?: string;
   /** 来源别名（后端可能以 source 字段回传，取 tier 优先、source 兜底） */
   source?: string;
+  /** 契约 v2：插件声明要读的站点（如 ["bilibili"]），设置页据此渲染站点凭证输入框 */
+  credentialSites?: string[];
   actions: PluginActionMeta[];
   sections: PluginSection[];
 }

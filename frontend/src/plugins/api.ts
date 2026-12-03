@@ -446,6 +446,29 @@ export function fetchPluginReadme(rawUrl: string): Promise<string> {
   return request<{ html: string }>(`/api/plugins/market/readme?url=${u}`).then((r) => r.html ?? "");
 }
 
+export interface PluginMirrorSettings {
+  enabled: boolean;
+  prefixes: string[];
+}
+
+/** GitHub 镜像设置：默认开启（内置 gh-proxy.com），前缀可自定义。 */
+export function fetchPluginMirrors(): Promise<PluginMirrorSettings> {
+  return request<PluginMirrorSettings>("/api/plugins/market/mirrors").then((d) => ({
+    enabled: Boolean(d?.enabled),
+    prefixes: Array.isArray(d?.prefixes) ? d.prefixes : [],
+  }));
+}
+
+export function savePluginMirrors(settings: PluginMirrorSettings): Promise<PluginMirrorSettings> {
+  return request<PluginMirrorSettings>("/api/plugins/market/mirrors", {
+    method: "PUT",
+    body: JSON.stringify(settings),
+  }).then((d) => ({
+    enabled: Boolean(d?.enabled),
+    prefixes: Array.isArray(d?.prefixes) ? d.prefixes : [],
+  }));
+}
+
 /** 在官方市场里按关键字搜索。 */
 export function searchPluginMarket(query: string): Promise<MarketPlugin[]> {
   const q = encodeURIComponent(query.trim());

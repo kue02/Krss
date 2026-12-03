@@ -56,6 +56,8 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/market", h.Market)
 	g.GET("/plugins/market/search", h.SearchMarket)
 	g.GET("/plugins/market/readme", h.MarketReadme)
+	g.GET("/plugins/market/mirrors", h.MarketMirrors)
+	g.PUT("/plugins/market/mirrors", h.MarketMirrors)
 	g.POST("/plugins/market/install", h.InstallFromMarket)
 	g.PATCH("/plugins/:id", h.SetEnabled)
 	g.DELETE("/plugins/:id", h.Uninstall)
@@ -108,6 +110,8 @@ type pluginCatalogItem struct {
 	// Tier / Source 插件来源（builtin / official / thirdparty / community / local）
 	Tier   string `json:"tier,omitempty"`
 	Source string `json:"source,omitempty"`
+	// CredentialSites 插件声明要读的站点（契约 v2）；设置页据此渲染「站点凭证」输入框。
+	CredentialSites []string `json:"credentialSites,omitempty"`
 }
 
 // toCatalogItems 清单出参（三条路由共用一份映射，别各写一遍）。
@@ -115,21 +119,70 @@ func toCatalogItems(items []plugin.CatalogItem) []pluginCatalogItem {
 	out := make([]pluginCatalogItem, 0, len(items))
 	for _, item := range items {
 		out = append(out, pluginCatalogItem{
-			ID:          item.ID,
-			Name:        item.Name,
-			Description: item.Description,
-			Version:     item.Version,
-			Builtin:     item.Builtin,
-			Transport:   item.Transport,
-			Enabled:     item.Enabled,
-			Actions:     item.Actions,
-			Sections:    item.Sections,
-			LastError:   item.LastError,
-			Tier:        item.Tier,
-			Source:      item.Source,
+			ID:              item.ID,
+			Name:            item.Name,
+			Description:     item.Description,
+			Version:         item.Version,
+			Builtin:         item.Builtin,
+			Transport:       item.Transport,
+			Enabled:         item.Enabled,
+			Actions:         item.Actions,
+			Sections:        item.Sections,
+			LastError:       item.LastError,
+			Tier:            item.Tier,
+			Source:          item.Source,
+			CredentialSites: item.CredentialSites,
 		})
 	}
 	return out
+}
+
+type pluginMirrorSettings interface {
+	MirrorSettings(ctx context.Context) (bool, []string, error)
+	PutMirrorSettings(ctx context.Context, enabled bool, prefixes []string) error
+}
+
+type pluginMirrorSettingsResponse struct {
+	Enabled  bool     `json:"enabled"`
+	Prefixes []string `json:"prefixes"`
+}
+
+type pluginMirrorSettingsRequest struct {
+	Enabled  bool     `json:"enabled"`
+	Prefixes []string `json:"prefixes"`
+}
+
+// MarketMirrors godoc
+// @Summary GitHub 镜像加速设置
+// @Description GET 返回开关与生效前缀（未配置时给内置默认）；PUT 保存（关闭写 off，重启后仍生效）。
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Success 200 {object} pluginMirrorSettingsResponse
+// @Router /api/plugins/market/mirrors [get]
+func (h *PluginHandler) MarketMirrors(c echo.Context) error {
+	m, ok := h.service.(pluginMirrorSettings)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, map[string]string{"error": "插件服务不支持镜像设置"})
+	}
+	ctx := c.Request().Context()
+	if c.Request().Method == http.MethodPut {
+		var req pluginMirrorSettingsRequest
+		if err := c.Bind(&req); err != nil {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		}
+		if err := m.PutMirrorSettings(ctx, req.Enabled, req.Prefixes); err != nil {
+			return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		}
+	}
+	enabled, prefixes, err := m.MirrorSettings(ctx)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
+	if prefixes == nil {
+		prefixes = []string{}
+	}
+	return c.JSON(http.StatusOK, pluginMirrorSettingsResponse{Enabled: enabled, Prefixes: prefixes})
 }
 
 type pluginSettingsResponse struct {

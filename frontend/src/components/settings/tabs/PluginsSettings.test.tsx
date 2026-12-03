@@ -20,6 +20,11 @@ const mocks = vi.hoisted(() => ({
   installFromMarket: vi.fn(),
   fetchPluginSettings: vi.fn(),
   savePluginSettings: vi.fn(),
+  fetchPluginMirrors: vi.fn(() => Promise.resolve({ enabled: true, prefixes: ["https://gh-proxy.com"] })),
+  savePluginMirrors: vi.fn((cfg: unknown) => Promise.resolve(cfg)),
+  fetchPluginCredentials: vi.fn(() => Promise.resolve({})),
+  savePluginCredential: vi.fn(() => Promise.resolve({})),
+  fetchPluginReadme: vi.fn(() => Promise.resolve("")),
   // 贡献项按 surface 过滤：默认空，单条用例可改
   useContributions: vi.fn((_surface: string): unknown[] => []),
 }));
@@ -48,6 +53,11 @@ vi.mock("@/plugins/api", () => ({
   installFromMarket: mocks.installFromMarket,
   fetchPluginSettings: mocks.fetchPluginSettings,
   savePluginSettings: mocks.savePluginSettings,
+  fetchPluginMirrors: mocks.fetchPluginMirrors,
+  savePluginMirrors: mocks.savePluginMirrors,
+  fetchPluginCredentials: mocks.fetchPluginCredentials,
+  savePluginCredential: mocks.savePluginCredential,
+  fetchPluginReadme: mocks.fetchPluginReadme,
 }));
 
 /**

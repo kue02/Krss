@@ -362,6 +362,7 @@ var readmeCache = struct {
 // FetchPluginReadme 按插件自身 README 的原始地址拉取 Markdown 并转成 HTML。
 // 只允许 raw.githubusercontent.com：这里拉的是仓库文件，不是任意站点，避免变成通用代理。
 func (s *pluginService) FetchPluginReadme(ctx context.Context, rawURL string) (string, error) {
+	s.applyMirrorSettings(ctx)
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || !readmeHostAllowed(u) {
 		return "", ErrPluginReadmeUnavailable
@@ -597,6 +598,7 @@ func (s *pluginService) githubToken(ctx context.Context) string {
 
 // Market 官方市场清单（含本机安装/更新状态），带 5 分钟缓存。
 func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
+	s.applyMirrorSettings(ctx)
 	client := s.marketHTTPClient(ctx, 20*time.Second)
 	urls := s.marketRegistryURLs()
 	items, err := s.market.get(func() ([]MarketItem, error) {
@@ -618,6 +620,7 @@ func (s *pluginService) Market(ctx context.Context) ([]MarketItem, error) {
 // SearchMarket 在官方清单 + 社区（GitHub topic）里按关键字过滤（id/名称/描述）。
 // 社区发现是**尽力而为**：失败只记日志，不影响官方结果（P5 先埋点）。
 func (s *pluginService) SearchMarket(ctx context.Context, query string) ([]MarketItem, error) {
+	s.applyMirrorSettings(ctx)
 	items, err := s.Market(ctx)
 	if err != nil {
 		return nil, err
@@ -677,6 +680,7 @@ func (s *pluginService) isCommunityPlugin(ctx context.Context, id string) bool {
 // InstallFromMarket 从官方市场安装/更新一个插件：下载当前平台包 → 校验 sha256 → 落盘安装。
 // 已安装时先 Archive 归档旧目录（留底作回滚余量）再装新包，实现「更新」。
 func (s *pluginService) InstallFromMarket(ctx context.Context, id, version string) ([]plugin.CatalogItem, error) {
+	s.applyMirrorSettings(ctx)
 	items, err := s.Market(ctx)
 	if err != nil {
 		return nil, err
@@ -1029,4 +1033,82 @@ func writeSettingsFile(path string, values map[string]string) error {
 		return err
 	}
 	return nil
+}
+
+// marketMirrorsKey 设置页里的 GitHub 镜像配置：空/"off" 表示关闭，否则逗号分隔前缀。
+// 没这个键 = 没配过，用内置默认（gh-proxy.com）或环境变量。
+const marketMirrorsKey = "market.mirrors"
+
+// MirrorSettings 返回当前镜像开关与生效前缀（未配置时返回内置默认）。
+func (s *pluginService) MirrorSettings(ctx context.Context) (bool, []string, error) {
+	if s.settings == nil {
+		return len(githubMirrorPrefixes()) > 0, githubMirrorPrefixes(), nil
+	}
+	st, err := s.settings.Get(ctx, marketMirrorsKey)
+	if err != nil {
+		return false, nil, err
+	}
+	if st == nil || strings.TrimSpace(st.Value) == "" {
+		p := githubMirrorPrefixes()
+		return len(p) > 0, p, nil
+	}
+	v := strings.TrimSpace(st.Value)
+	if strings.EqualFold(v, "off") {
+		return false, nil, nil
+	}
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimRight(strings.TrimSpace(p), "/"); p != "" {
+			out = append(out, p)
+		}
+	}
+	return len(out) > 0, out, nil
+}
+
+// PutMirrorSettings 保存镜像开关与前缀；关闭时写 "off"（不能写空，空等于没配过会回退默认）。
+func (s *pluginService) PutMirrorSettings(ctx context.Context, enabled bool, prefixes []string) error {
+	clean := make([]string, 0, len(prefixes))
+	for _, p := range prefixes {
+		if p = strings.TrimRight(strings.TrimSpace(p), "/"); p != "" {
+			clean = append(clean, p)
+		}
+	}
+	value := "off"
+	if enabled && len(clean) > 0 {
+		value = strings.Join(clean, ",")
+	}
+	// 生效值：关闭 → 空切片（阻止默认）；开启 → clean。
+	if enabled && len(clean) > 0 {
+		setRuntimeMirrorPrefixes(clean)
+	} else {
+		setRuntimeMirrorPrefixes([]string{})
+	}
+	if s.settings == nil {
+		return nil
+	}
+	return s.settings.Set(ctx, marketMirrorsKey, value)
+}
+
+// applyMirrorSettings 把设置页的镜像配置加载到运行期（nil = 未配置，走 env/默认）。
+func (s *pluginService) applyMirrorSettings(ctx context.Context) {
+	if s.settings == nil {
+		return
+	}
+	st, err := s.settings.Get(ctx, marketMirrorsKey)
+	if err != nil || st == nil || strings.TrimSpace(st.Value) == "" {
+		setRuntimeMirrorPrefixes(nil)
+		return
+	}
+	v := strings.TrimSpace(st.Value)
+	if strings.EqualFold(v, "off") {
+		setRuntimeMirrorPrefixes([]string{})
+		return
+	}
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimRight(strings.TrimSpace(p), "/"); p != "" {
+			out = append(out, p)
+		}
+	}
+	setRuntimeMirrorPrefixes(out)
 }

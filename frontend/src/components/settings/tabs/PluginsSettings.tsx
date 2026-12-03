@@ -29,6 +29,10 @@ import {
   savePluginSettings,
   searchPluginMarket,
   fetchPluginReadme,
+  fetchPluginCredentials,
+  savePluginCredential,
+  fetchPluginMirrors,
+  savePluginMirrors,
   setPluginEnabled,
   uninstallPlugin,
   uploadPlugin,
@@ -219,6 +223,228 @@ function PluginSectionForm({ plugin }: { plugin: PluginMeta }) {
 }
 
 /**
+ * 站点凭证表单（契约 v2）：插件用 manifest.credentialSites 声明站点，
+ * 这里按站点渲染一个 Cookie 输入框，值存在后端 `site.<site>.cookie`。
+ *
+ * 为什么不再按插件 id 挂组件：B 站/知乎的「贴 Cookie」原本是写死的设置组件，
+ * 现在所有插件（含第三方）只要声明 credentialSites 就有同样输入框；
+ * 同一站点登录一次，声明了同站点的其它插件直接复用。
+ */
+function CredentialSitesForm({ plugin }: { plugin: PluginMeta }) {
+  const { t } = useTranslation();
+  const sites = plugin.credentialSites ?? [];
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [initial, setInitial] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<{
+    kind: "ok" | "error";
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    fetchPluginCredentials(plugin.id)
+      .then((loaded) => {
+        if (!alive) return;
+        const next: Record<string, string> = {};
+        for (const site of sites) next[site] = loaded[site]?.cookie ?? "";
+        setValues(next);
+        setInitial(next);
+      })
+      .catch(() => {
+        // 读不出来就给空表单
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [plugin.id, sites.join(",")]);
+
+  const dirty = sites.some((site) => (values[site] ?? "") !== (initial[site] ?? ""));
+
+  const handleSave = useCallback(async () => {
+    setSaving(true);
+    setMessage(null);
+    try {
+      let latest;
+      for (const site of sites) {
+        latest = await savePluginCredential(plugin.id, site, {
+          cookie: values[site] ?? "",
+        });
+      }
+      const next: Record<string, string> = {};
+      for (const site of sites) next[site] = latest?.[site]?.cookie ?? values[site] ?? "";
+      setValues(next);
+      setInitial(next);
+      setMessage({ kind: "ok", text: t("plugins.settings_saved") });
+    } catch (error) {
+      setMessage({
+        kind: "error",
+        text: error instanceof Error ? error.message : t("plugins.settings_save_failed"),
+      });
+    } finally {
+      setSaving(false);
+    }
+  }, [plugin.id, sites, values, t]);
+
+  if (sites.length === 0) return null;
+  if (loading) {
+    return <p className="text-xs text-muted-foreground">{t("common.loading")}</p>;
+  }
+
+  return (
+    <div className="space-y-2.5">
+      <div className="text-sm font-medium">{t("plugins.credential_title")}</div>
+      <p className="text-[11px] leading-relaxed text-muted-foreground">
+        {t("plugins.credential_hint")}
+      </p>
+      <div className="grid gap-2.5">
+        {sites.map((site) => (
+          <PluginFieldControl
+            key={site}
+            field={{
+              key: site,
+              label: t("plugins.credential_cookie_label", { site }),
+              type: "secret",
+              required: false,
+            }}
+            value={values[site] ?? ""}
+            onChange={(key, value) => setValues((prev) => ({ ...prev, [key]: value }))}
+          />
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="primary"
+          isDisabled={saving || !dirty}
+          onPress={() => void handleSave()}
+        >
+          {t("actions.save")}
+        </Button>
+        {message && (
+          <span
+            className={
+              message.kind === "ok"
+                ? "text-xs text-muted-foreground"
+                : "text-xs text-destructive"
+            }
+          >
+            {message.text}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * GitHub 镜像开关（设置页可见，写在服务端设置里，重启仍生效）：
+ * 默认开启并带内置 gh-proxy.com；用户可换/加前缀，关掉则完全直连。
+ */
+function MirrorSettingsBar() {
+  const { t } = useTranslation();
+  const [enabled, setEnabled] = useState(true);
+  const [prefixes, setPrefixes] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    let alive = true;
+    fetchPluginMirrors()
+      .then((cfg) => {
+        if (!alive) return;
+        setEnabled(cfg.enabled);
+        setPrefixes(cfg.prefixes.join(", "));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const persist = useCallback(
+    async (nextEnabled: boolean, nextPrefixes: string) => {
+      setSaving(true);
+      setMessage(null);
+      try {
+        const list = nextPrefixes
+          .split(",")
+          .map((p) => p.trim())
+          .filter(Boolean);
+        const cfg = await savePluginMirrors({ enabled: nextEnabled, prefixes: list });
+        setEnabled(cfg.enabled);
+        setPrefixes(cfg.prefixes.join(", "));
+        setMessage({ kind: "ok", text: t("plugins.settings_saved") });
+      } catch (error) {
+        setMessage({
+          kind: "error",
+          text: error instanceof Error ? error.message : t("plugins.settings_save_failed"),
+        });
+      } finally {
+        setSaving(false);
+      }
+    },
+    [t],
+  );
+
+  return (
+    <div className="mb-3 rounded-lg border border-border/60 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="text-xs font-medium">{t("plugins.mirror_title")}</div>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            {t("plugins.mirror_hint")}
+          </p>
+        </div>
+        <HeroSwitch
+          isSelected={enabled}
+          isDisabled={saving}
+          onChange={(next: boolean) => void persist(next, prefixes)}
+          aria-label={t("plugins.mirror_title")}
+        />
+      </div>
+      {enabled && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <input
+            value={prefixes}
+            onChange={(event) => setPrefixes(event.target.value)}
+            placeholder="https://gh-proxy.com"
+            className="min-w-0 flex-1 rounded-md border border-border/60 bg-background px-2.5 py-1.5 text-xs outline-none focus:border-primary"
+            aria-label={t("plugins.mirror_prefixes")}
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            isDisabled={saving}
+            onPress={() => void persist(enabled, prefixes)}
+          >
+            {t("actions.save")}
+          </Button>
+        </div>
+      )}
+      {message && (
+        <p
+          className={
+            message.kind === "ok"
+              ? "mt-1 text-[11px] text-muted-foreground"
+              : "mt-1 text-[11px] text-destructive"
+          }
+        >
+          {message.text}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
  * settings.section 挂点里「带 page」的贡献（契约 v2 §1.4 的富设置 / 自定义 UI 覆盖）：
  * 渲染成指向 `/api/plugins/:id/ui/<page>` 的沙箱 iframe，按 `order` 排序。
  * 不带 page 的贡献由动作机制处理（此处不渲染），不再按插件 id 硬编码任何组件。
@@ -274,11 +500,13 @@ function PluginSettingsPanel({ plugin }: { plugin: PluginMeta }) {
   const hasPages = contributions.some(
     (item) => item.plugin === plugin.id && item.page && !item.op,
   );
-  if (!hasManifestSections && !hasPages) return null;
+  const hasCredentialSites = (plugin.credentialSites ?? []).length > 0;
+  if (!hasManifestSections && !hasPages && !hasCredentialSites) return null;
 
   return (
     <div className="space-y-4 border-t border-border/50 px-3.5 py-3">
       {hasManifestSections && <PluginSectionForm plugin={plugin} />}
+      {hasCredentialSites && <CredentialSitesForm plugin={plugin} />}
       <PluginSettingsPages plugin={plugin} />
     </div>
   );
@@ -849,6 +1077,7 @@ export function PluginsSettings() {
             </>
           ) : (
             <>
+              <MirrorSettingsBar />
               {marketError && (
                 <p role="alert" className="px-1.5 pb-1 pt-2 text-xs text-destructive">
                   {marketError}
