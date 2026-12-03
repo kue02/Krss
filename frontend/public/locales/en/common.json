@@ -1427,6 +1427,11 @@
     "uninstall_confirm_title": "Uninstall plugin",
     "uninstall_confirm_body": "Uninstall “{{name}}”? The plugin folder will be archived and its settings and data will be cleared.",
     "uninstall_confirm": "Uninstall",
+    "install_confirm_title": "Install “{{name}}”?",
+    "install_permissions": "Permissions requested",
+    "install_hosts": "Hosts it will fetch",
+    "install_none": "Not declared in the index",
+    "install_manifest_hint": "The plugin package manifest is authoritative; undeclared hosts are never allowed.",
     "uninstall_failed": "Uninstall failed: {{reason}}",
     "bark": {
       "label": "Push to phone (Bark)",

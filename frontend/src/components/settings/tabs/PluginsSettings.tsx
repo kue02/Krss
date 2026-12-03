@@ -339,6 +339,8 @@ export function PluginsSettings() {
   const [market, setMarket] = useState<MarketPlugin[] | null>(null);
   const [marketQuery, setMarketQuery] = useState("");
   const [installingId, setInstallingId] = useState<string | null>(null);
+  // 安装前先确认：把插件申请的权限与代抓主机亮出来，用户点头再装（对应契约 v2 §1.1）。
+  const [pendingInstall, setPendingInstall] = useState<MarketPlugin | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -817,7 +819,7 @@ export function PluginsSettings() {
                                   size="sm"
                                   variant={item.updateAvailable ? "secondary" : "primary"}
                                   isDisabled={installingId !== null}
-                                  onPress={() => void installFromMarketItem(item)}
+                                  onPress={() => setPendingInstall(item)}
                                 >
                                   <Download className="size-4" />
                                   {installingId === item.id
@@ -886,6 +888,89 @@ export function PluginsSettings() {
                   onPress={() => void confirmUninstall()}
                 >
                   {t("plugins.uninstall_confirm")}
+                </Button>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      </AlertDialog>
+
+      {/* 安装确认：安装前亮出插件要申请的权限、要代抓的主机（最终以插件包 manifest 为准）。 */}
+      <AlertDialog>
+        <Button className="hidden" aria-hidden />
+        <AlertDialog.Backdrop
+          isOpen={pendingInstall !== null}
+          onOpenChange={(open) => {
+            if (!open) setPendingInstall(null);
+          }}
+        >
+          <AlertDialog.Container>
+            <AlertDialog.Dialog className="max-w-lg">
+              <AlertDialog.Header>
+                <AlertDialog.Heading>
+                  {t("plugins.install_confirm_title", {
+                    name: pendingInstall?.name ?? "",
+                  })}
+                </AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                <div className="space-y-3 text-sm text-muted-foreground">
+                  <div>
+                    <div className="mb-1.5 text-xs font-medium text-foreground">
+                      {t("plugins.install_permissions")}
+                    </div>
+                    {pendingInstall && pendingInstall.permissions && pendingInstall.permissions.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {pendingInstall.permissions.map((perm) => (
+                          <Chip key={perm} size="sm" variant="tertiary">
+                            {perm}
+                          </Chip>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-xs">{t("plugins.install_none")}</span>
+                    )}
+                  </div>
+                  <div>
+                    <div className="mb-1.5 text-xs font-medium text-foreground">
+                      {t("plugins.install_hosts")}
+                    </div>
+                    {pendingInstall && pendingInstall.hosts && pendingInstall.hosts.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {pendingInstall.hosts.map((host) => (
+                          <Chip key={host} size="sm" variant="tertiary">
+                            {host}
+                          </Chip>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-xs">{t("plugins.install_none")}</span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground/70">
+                    {t("plugins.install_manifest_hint")}
+                  </p>
+                </div>
+              </AlertDialog.Body>
+              <AlertDialog.Footer>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => setPendingInstall(null)}
+                >
+                  {t("actions.cancel")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  isDisabled={installingId !== null}
+                  onPress={() => {
+                    const item = pendingInstall;
+                    setPendingInstall(null);
+                    if (item) void installFromMarketItem(item);
+                  }}
+                >
+                  {t("actions.confirm")}
                 </Button>
               </AlertDialog.Footer>
             </AlertDialog.Dialog>

@@ -405,8 +405,12 @@ export type MarketPlugin = {
   author?: string;
   /** 插件图标名（registry.json 的 icon 字段，如 bell / rss） */
   icon?: string;
-  /** 层级：official（官方）/ community（社区）/ thirdparty（第三方） */
+  /** 层级：official（官方）/ community（社区）/ thirdparty（第三方）；未知则前端不显示徽章 */
   tier?: string;
+  /** 安装确认展示：插件申请的权限（最终以插件包 manifest 为准） */
+  permissions?: string[];
+  /** 安装确认展示：插件将代抓访问的主机后缀（最终以插件包 manifest 为准） */
+  hosts?: string[];
   /** 平台键（linux-amd64 / darwin-arm64 …）→ 下载信息 */
   platforms: Record<string, { url: string; sha256: string; size: number }>;
   installed: boolean;
@@ -417,7 +421,6 @@ export type MarketPlugin = {
 function normalizeMarket(data: { plugins?: MarketPlugin[] | null }): MarketPlugin[] {
   return (data.plugins ?? []).map((it) => ({
     ...it,
-    tier: it.tier ?? "official",
     installed: it.installed ?? false,
     updateAvailable: it.updateAvailable ?? false,
     platforms: it.platforms ?? {},

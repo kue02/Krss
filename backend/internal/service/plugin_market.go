@@ -55,14 +55,18 @@ type MarketPlatform struct {
 
 // MarketItem registry.json 里的一个可安装插件，附带本机安装状态。
 type MarketItem struct {
-	ID               string                    `json:"id"`
-	Name             string                    `json:"name"`
-	Description      string                    `json:"description"`
-	Version          string                    `json:"version"` // 源里的最新版本
-	Author           string                    `json:"author,omitempty"`
-	Icon             string                    `json:"icon,omitempty"`
-	Tier             string                    `json:"tier"`
-	Source           string                    `json:"source,omitempty"` // 来自哪个源（registry 地址）；只由宿主按来源填
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Version     string `json:"version"` // 源里的最新版本
+	Author      string `json:"author,omitempty"`
+	Icon        string `json:"icon,omitempty"`
+	Tier        string `json:"tier"`
+	Source      string `json:"source,omitempty"` // 来自哪个源（registry 地址）；只由宿主按来源填
+	// Permissions / Hosts 只用于「安装确认」弹窗展示插件会申请什么能力、访问哪些主机；
+	// 最终以插件包内 manifest 为准（宿主按 manifest 执行，不以此为准）。
+	Permissions      []string                  `json:"permissions,omitempty"`
+	Hosts            []string                  `json:"hosts,omitempty"`
 	Platforms        map[string]MarketPlatform `json:"platforms"`
 	Installed        bool                      `json:"installed"`
 	InstalledVersion string                    `json:"installedVersion,omitempty"`
@@ -78,14 +82,22 @@ type marketRegistry struct {
 
 // marketItem 是 registry.json 单个插件的原始形态（不含本机状态）。
 type marketItem struct {
-	ID          string                    `json:"id"`
-	Name        string                    `json:"name"`
-	Description string                    `json:"description"`
-	Version     string                    `json:"version"`
-	Author      string                    `json:"author,omitempty"`
-	Icon        string                    `json:"icon,omitempty"`
-	Tier        string                    `json:"tier,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Version     string `json:"version"`
+	Author      string `json:"author,omitempty"`
+	Icon        string `json:"icon,omitempty"`
+	Tier        string `json:"tier,omitempty"`
+	// Permissions / Network 便于注册表在索引里预先声明能力与主机，供安装确认弹窗展示。
+	Permissions []string                  `json:"permissions,omitempty"`
+	Network     *marketNetwork            `json:"network,omitempty"`
 	Platforms   map[string]MarketPlatform `json:"platforms"`
+}
+
+// marketNetwork registry 索引里可选声明的网络段（只取 hosts）。
+type marketNetwork struct {
+	Hosts []string `json:"hosts,omitempty"`
 }
 
 // platformKey 当前平台键（与 build.sh 的命名一致：linux-amd64 / darwin-arm64 …）。
@@ -136,10 +148,20 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 			Author:      it.Author,
 			Icon:        it.Icon,
 			Tier:        tier,
+			Permissions: it.Permissions,
+			Hosts:       marketHosts(it),
 			Platforms:   it.Platforms,
 		})
 	}
 	return out, nil
+}
+
+// marketHosts 取 registry 索引里声明的代抓主机（没有就空）。
+func marketHosts(it marketItem) []string {
+	if it.Network == nil {
+		return nil
+	}
+	return plugin.NormalizeHosts(it.Network.Hosts)
 }
 
 // tierForSource 由安装来源反推档次（source 存 registry 地址或 builtin/official 标记）。

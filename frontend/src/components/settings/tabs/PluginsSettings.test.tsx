@@ -364,6 +364,8 @@ describe("设置 → 插件（55-8）", () => {
         description: "推送到手机",
         version: "0.0.1",
         tier: "official",
+        permissions: ["network"],
+        hosts: ["bilibili.com"],
         platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 1 } },
         installed: false,
         updateAvailable: false,
@@ -378,6 +380,12 @@ describe("设置 → 插件（55-8）", () => {
     fireEvent.click(screen.getByText("plugins.tab_discover"));
     await screen.findByText("Bark 推送");
     fireEvent.click(screen.getByText("plugins.market_install"));
+
+    // 先弹安装确认：亮出权限与代抓主机，点「确认」才真正安装
+    await screen.findByText("plugins.install_permissions");
+    expect(screen.getByText("network")).toBeTruthy();
+    expect(screen.getByText("bilibili.com")).toBeTruthy();
+    fireEvent.click(screen.getByText("actions.confirm"));
 
     await waitFor(() =>
       expect(mocks.installFromMarket).toHaveBeenCalledWith("bark", "0.0.1"),

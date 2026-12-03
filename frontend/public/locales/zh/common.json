@@ -1424,6 +1424,11 @@
     "uninstall_confirm_title": "卸载插件",
     "uninstall_confirm_body": "确定卸载「{{name}}」？插件目录会被归档，插件的设置与数据会一并清除。",
     "uninstall_confirm": "确认卸载",
+    "install_confirm_title": "安装「{{name}}」？",
+    "install_permissions": "将申请的权限",
+    "install_hosts": "将代抓访问的主机",
+    "install_none": "未在索引中声明",
+    "install_manifest_hint": "实际以插件包内 manifest 为准；未声明的主机不会被代抓放行。",
     "uninstall_failed": "卸载失败：{{reason}}",
     "bark": {
       "label": "推送到手机（Bark）",
