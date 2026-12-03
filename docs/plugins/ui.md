@@ -13,13 +13,19 @@
 | `feed.contextmenu` | 订阅源右键菜单 |
 | `filter.editor.footer` | 过滤规则编辑器底部 |
 | `settings.section` | 设置弹窗插件页 |
-| `app.command` | 命令面板 |
-| `view.toolbar` | 视图工具栏 |
+| `app.command` | 设置 → 插件（已安装）页顶部「插件命令」区 |
+| `view.toolbar` | 条目列表工具栏 |
 | `entry.detail.footer` | 条目详情页底部富面板（沙箱 iframe，不是按钮） |
 
-前 9 个是「按钮 / 菜单项」，点下去走 `action` → `Invoke`。最后一个 `entry.detail.footer` 是**富面板**：贡献带 `page` 指向插件自带的 HTML，宿主渲染成 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` 的 iframe，不带 `action`；`page` 与 `entry.detail.footer` 必须同时出现，塞进别的挂点会被宿主丢弃。富面板还要求插件声明 `ui:custom` 权限。
+前 9 个是「按钮 / 菜单项」，点下去走 `action` → `Invoke`；其中 `settings.section` 也可声明为**富面板**（见下）。`entry.detail.footer` 固定是**富面板**：贡献带 `page` 指向插件自带的 HTML，宿主渲染成 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` 的 iframe，不带 `action`。`page` 只允许出现在 `entry.detail.footer` 与 `settings.section` 两个挂点，塞进别的挂点会被宿主丢弃。富面板还要求插件声明 `ui:custom` 权限。
 
-`settings.section`、`app.command`、`view.toolbar` 三个挂点已在 SDK 与后端登记（贡献能存、能列），前端暂时还没有渲染位置；插件声明了不会报错，只是界面上看不到。另外六个按钮挂点与 `entry.detail.footer` 都已接上。
+十个挂点前端都已接上渲染：
+
+- `entry.contextmenu` / `feed.contextmenu` / `entry.reader.toolbar` / `entry.reader.body` / `entry.list.toolbar` / `filter.editor.footer` → 右键菜单项 / 工具栏按钮（`PluginSlot`）。
+- `settings.section` → 「设置 → 插件」里该插件的设置区：带 `page` 的渲染成沙箱面板（按 `order` 排序），不带 `page` 的交给动作机制。
+- `app.command` → 「设置 → 插件 · 已安装」页顶部的「插件命令」区（应用级命令，无需选中对象）。
+- `view.toolbar` → 条目列表工具栏，接在宿主按钮之后（应用级动作，`selection` 传空）。
+- `entry.detail.footer` → 条目详情页底部富面板。
 
 ## Contribution
 
@@ -54,7 +60,8 @@
 | `fields` | 需要用户填的参数 |
 | `selection` | `none` / `single` / `multi`，缺省 `none` |
 | `refresh` | 调用成功后前端失效哪些缓存 |
-| `page` | 富面板的 HTML 入口（相对 `/api/plugins/<id>/ui/`），只能配 `entry.detail.footer` |
+| `page` | 富面板的 HTML 入口（相对 `/api/plugins/<id>/ui/`），只能配 `entry.detail.footer` 与 `settings.section` |
+| `order` | 可选排序；同一挂点内按升序排列（`settings.section` 的富面板用它定先后） |
 | `match` | 主机后缀匹配（如 `bilibili.com`，可用逗号写多个 `youtube.com,youtu.be`）；前端取当前条目 URL 的 hostname，等于后缀或以 `.`+后缀结尾才命中（`evil-bilibili.com` 不算）；空 = 不限制。只对富面板有意义 |
 
 `plugin` 与 `permissions` 两个字段由宿主注入，插件不要填。宿主丢弃贡献项时会打一条 warn 日志（`reason` 说明是未知 surface、空 id、富面板塞进按钮挂点、没声明 `ui:custom`、普通挂点缺 `action`，还是同 surface 内 id 重复）。
@@ -130,6 +137,10 @@
 | `krss.data.remove(collection, key)` | 删键；需 `data` 权限 |
 | `krss.settings.get()` | 读本插件的全部设置，返回 `{key: value}`；需 `settings` 权限 |
 | `krss.settings.set(key, value)` | 写一个设置键，与「设置 → 插件」那张卡片共用同一份值；需 `settings` 权限 |
+| `krss.credentials.get(site)` | 读某站点的凭证字段表 `{field: 真值}`（如 `bilibili` 的 `{cookie}`）；需 `settings` 权限 |
+| `krss.credentials.set(site, values)` | 写某站点凭证（`{field: 值}`，空串=删该字段）；只允许 manifest `credentialSites` 声明的站点；需 `settings` 权限 |
+
+> `krss.credentials.*` 依赖插件侧 SDK（`sdk/ui/bridge.js`）的 credentials 命名空间，宿主侧协议（`plugin:credentials.get/set` → `host:credentials.result`）已就绪，SDK 封装随 SDK owner 补齐。
 | `krss.entries.get(id)` | 读条目；正文取决于 `entries:read` / `entries:full` |
 | `krss.net.get(url, {method, headers, body})` | 请宿主代抓，返回 `{status, headers, body}`；需 `network` 权限，超时 15 秒 |
 | `krss.biliLogin.start()` / `.poll(key)` | 宿主代调 B 站扫码登录，返回 `{url, qrcodeKey, image}` 或 `{status, cookie?, message?}`；需 `network` 权限 |
@@ -149,6 +160,8 @@
 plugin:ready
 plugin:data.get|set|list|remove   {id, collection, key?, value?, prefix?}
 plugin:settings.get|set           {id, key?, value?}
+plugin:credentials.get            {id, site}
+plugin:credentials.set            {id, site, values}
 plugin:entries.get                {id, entryId}
 plugin:net.get                    {id, url, method?, headers?, body?}
 plugin:bili.login.start|poll      {id, key?}
@@ -167,6 +180,7 @@ host:data.result      {id, value?, error?}
 host:entries.result   {id, entry?, error?}
 host:confirm.result   {id, confirmed, error?}
 host:settings.result  {id, values?, error?}
+host:credentials.result {id, values?, error?}（values 为该 site 的 {field: 真值}）
 host:net.result       {id, status?, headers?, body?, error?}
 host:bili.login.result  {id, result?, error?}
 host:zhihu.login.result {id, result?, error?}

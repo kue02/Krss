@@ -130,6 +130,39 @@ export function savePluginSettings(
   }).then((data) => data.values ?? {});
 }
 
+/**
+ * 站点凭证（契约 v2 §1.2）：按「站点」存、跨插件共享，键 `site.<site>.<field>`。
+ *
+ * 与插件设置（`plugin.<id>.*` 前缀）是两套东西：凭证是站点级的公共资源，
+ * 例如 B 站 Cookie 存成 `site.bilibili.cookie`，所有声明了 bilibili 站点的插件都能读。
+ * 读回的是**真值**（不是掩码）—— 插件拿它去请求站点；写只允许写该插件声明的站点。
+ */
+export type PluginCredentialSites = Record<string, Record<string, string>>;
+
+/** 读一个插件可见的站点凭证：`{ sites: { [site]: { [field]: value } } }` */
+export function fetchPluginCredentials(
+  id: string,
+): Promise<PluginCredentialSites> {
+  return request<{ sites?: PluginCredentialSites | null }>(
+    `/api/plugins/${encodeURIComponent(id)}/credentials`,
+  ).then((data) => data.sites ?? {});
+}
+
+/**
+ * 写一个站点的若干字段（整段覆盖该 site 下给出的字段），回写入后的全量站点表。
+ * 宿主的站点凭证 API 只落 `site.<site>.<field>`，与插件设置互不影响。
+ */
+export function savePluginCredential(
+  id: string,
+  site: string,
+  values: Record<string, string>,
+): Promise<PluginCredentialSites> {
+  return request<{ sites?: PluginCredentialSites | null }>(
+    `/api/plugins/${encodeURIComponent(id)}/credentials`,
+    { method: "PUT", body: JSON.stringify({ site, values }) },
+  ).then((data) => data.sites ?? {});
+}
+
 /** 让插件动作自己发一次测试（失败会抛 ApiError，页面上给红字） */
 export function testPluginAction(id: string, actionId: string): Promise<void> {
   return request<{ status: number }>(

@@ -4,23 +4,50 @@ import { Button, Modal, TextArea } from "@heroui/react";
 import { ApiError } from "@/api";
 import {
   createZhihuLoginQRCode,
+  fetchPluginCredentials,
   fetchPluginSettings,
   pollZhihuLoginStatus,
-  savePluginSettings,
+  savePluginCredential,
   type ZhihuLoginQRCode,
 } from "@/plugins/api";
+import type { PluginCredentialSites } from "@/plugins/api";
+import { emitPluginSettingsChanged } from "@/plugins/settingsEvents";
 import { useSettingsDirty } from "@/stores/settings-dirty-store";
 
 /**
  * 知乎评论插件设置段。
  *
- * 存的是插件自己的设置（键 plugin.zhihucomments.zhihu_cookie），与文章详情下方
- * 知乎评论面板里的「登录知乎」折叠框共用同一份值：两边改任一处，另一端下次打开即生效。
+ * Cookie 按**站点**存（契约 v2 §1.2：键 `site.zhihu.cookie`），跨插件共享 ——
+ * 与文章详情下方知乎评论面板里的「登录知乎」折叠框共用同一份值：两边改任一处，另一端下次打开即生效。
  *
  * Cookie 只在评论插件请求 zhihu.com 时使用，宿主自己的请求从不带它。
  */
 const PLUGIN_ID = "zhihucomments";
-const COOKIE_KEY = "zhihu_cookie";
+const SITE = "zhihu";
+const FIELD = "cookie";
+/** 旧插件设置键（`plugin.zhihucomments.zhihu_cookie`）：升级后站点键为空时兼容读一次 */
+const LEGACY_KEY = "zhihu_cookie";
+
+/** 读站点 Cookie：站点键优先，为空时回退读一次旧插件键 */
+async function readCookie(): Promise<string> {
+  const sites = await fetchPluginCredentials(PLUGIN_ID).catch(
+    () => ({} as PluginCredentialSites),
+  );
+  const stored = sites[SITE]?.[FIELD] ?? "";
+  if (stored) return stored;
+  const legacy = await fetchPluginSettings(PLUGIN_ID).catch(() => ({} as Record<string, string>));
+  return legacy[LEGACY_KEY] ?? "";
+}
+
+/** 写站点 Cookie，返回写入后的值（站点表里读回） */
+async function writeCookie(value: string): Promise<string> {
+  const sites = await savePluginCredential(PLUGIN_ID, SITE, { [FIELD]: value });
+  emitPluginSettingsChanged({
+    pluginId: PLUGIN_ID,
+    keys: [`site.${SITE}.${FIELD}`],
+  });
+  return sites[SITE]?.[FIELD] ?? value;
+}
 
 type QrStatus =
   | "loading"
@@ -50,10 +77,9 @@ export function ZhihuCommentsSettingsSection() {
 
   useEffect(() => {
     let alive = true;
-    fetchPluginSettings(PLUGIN_ID)
-      .then((values) => {
+    readCookie()
+      .then((stored) => {
         if (!alive) return;
-        const stored = values[COOKIE_KEY] ?? "";
         setCookie(stored);
         setSavedCookie(stored);
       })
@@ -95,11 +121,8 @@ export function ZhihuCommentsSettingsSection() {
         if (!alive) return;
         failCount = 0;
         if (result.status === "success" && result.cookie) {
-          const values = await savePluginSettings(PLUGIN_ID, {
-            [COOKIE_KEY]: result.cookie,
-          });
+          const stored = await writeCookie(result.cookie);
           if (!alive) return;
-          const stored = values[COOKIE_KEY] ?? "";
           setCookie(stored);
           setSavedCookie(stored);
           setStatus({ kind: "ok", text: t("plugins.zhihu_comments.qr_success") });
@@ -139,10 +162,7 @@ export function ZhihuCommentsSettingsSection() {
     setIsSaving(true);
     setStatus(null);
     try {
-      const values = await savePluginSettings(PLUGIN_ID, {
-        [COOKIE_KEY]: cookie.trim(),
-      });
-      const stored = values[COOKIE_KEY] ?? "";
+      const stored = await writeCookie(cookie.trim());
       setCookie(stored);
       setSavedCookie(stored);
       setStatus({ kind: "ok", text: t("plugins.zhihu_comments.saved") });
