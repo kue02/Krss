@@ -1402,6 +1402,7 @@
     "tier_official": "官方",
     "tier_community": "社区",
     "tier_thirdparty": "第三方",
+    "tier_local": "本地",
     "builtin": "内置",
     "external": "外部",
     "install_hint": "放入数据目录的 plugins/ 下即生效，删除即卸载。",

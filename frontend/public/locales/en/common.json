@@ -1405,6 +1405,7 @@
     "tier_official": "Official",
     "tier_community": "Community",
     "tier_thirdparty": "Third-party",
+    "tier_local": "Local",
     "builtin": "Built-in",
     "external": "External",
     "install_hint": "Drop it under the data dir’s plugins/ folder; delete it to uninstall.",

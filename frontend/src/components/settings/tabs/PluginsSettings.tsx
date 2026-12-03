@@ -77,6 +77,7 @@ const TIER_LABEL_KEY: Record<string, string> = {
   official: "plugins.tier_official",
   community: "plugins.tier_community",
   thirdparty: "plugins.tier_thirdparty",
+  local: "plugins.tier_local",
 };
 
 function PluginTierChip({ tier }: { tier?: string }) {

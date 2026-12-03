@@ -804,14 +804,18 @@ func runMigrations(db *sql.DB) error {
 	return nil
 }
 
-// backfillPluginInstallSource 迁移 47：给存量已装插件补 plugin.<id>.source=official。
+// backfillPluginInstallSource 迁移 47：给存量「官方七件套」补 plugin.<id>.source=official。
+//
+// 只给契约 v2 之前随官方市场发行的 7 个官方插件兜底；其余（用户自己上传/本地装的）
+// 一律不写，交给 tierForSource 按 source 为空判定为 local，避免本地插件被误标成「官方」。
 func backfillPluginInstallSource(db *sql.DB) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := db.Exec(`
 		INSERT INTO settings (key, value, updated_at)
 		SELECT 'plugin.' || p.id || '.source', 'official', ?
 		FROM plugins p
-		WHERE NOT EXISTS (
+		WHERE p.id IN ('bark','rsshub','bilicomments','youtubecomments','zhihucomments','githubavatar','wechatread')
+		  AND NOT EXISTS (
 			SELECT 1 FROM settings s WHERE s.key = 'plugin.' || p.id || '.source'
 		)
 	`, now)
