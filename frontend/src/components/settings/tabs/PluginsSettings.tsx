@@ -17,37 +17,33 @@ import {
 } from "lucide-react";
 import {
   fetchPluginMarket,
+  fetchPluginSettings,
   fetchPlugins,
   installFromMarket,
   rescanPlugins,
+  savePluginSettings,
   searchPluginMarket,
   setPluginEnabled,
   uninstallPlugin,
   uploadPlugin,
 } from "@/plugins/api";
 import type { MarketPlugin } from "@/plugins/api";
-import type { PluginMeta } from "@/plugins/types";
-import { PLUGIN_SETTINGS_SECTIONS } from "@/plugins/registry";
-import { PLUGIN_CONTRIBUTIONS_QUERY_KEY } from "@/plugins/useContributions";
+import type { PluginMeta, PluginSection } from "@/plugins/types";
+import { PluginFieldControl } from "@/plugins/fields";
+import { PluginSlot } from "@/plugins/PluginSlot";
+import { SandboxFrame } from "@/plugins/SandboxFrame";
+import {
+  PLUGIN_CONTRIBUTIONS_QUERY_KEY,
+  useContributions,
+} from "@/plugins/useContributions";
 import { PLUGIN_VIEWS_QUERY_KEY } from "@/plugins/usePluginViews";
 import { queryClient } from "@/lib/queryClient";
 import { HeroSwitch } from "@/components/ui/hero-switch";
 
 /**
- * 插件图标：按插件 id 登记；未登记的（含社区/第三方插件）统一回落 Puzzle。
- * 市场里的新插件先按 id 命中这里，没登记就按 plugin.json 的 icon 名查下面的 ICON_NAMES。
+ * 插件图标按 manifest 声明的 icon **名字**映射（不再按插件 id 硬编码）：
+ * 插件写 `icon: "bell"` 就命中这里，认不出的（含社区/第三方插件）统一回落 Puzzle。
  */
-const PLUGIN_ICONS: Record<string, ComponentType<{ className?: string }>> = {
-  bark: Bell,
-  rsshub: Rss,
-  bilicomments: MessagesSquare,
-  youtubecomments: MonitorPlay,
-  zhihucomments: MessageCircle,
-  githubavatar: AtSign,
-  wechatread: BookOpenText,
-};
-
-/** registry.json 里 icon 用的名字 → lucide 组件（社区插件也能自己指定图标）。 */
 const ICON_NAMES: Record<string, ComponentType<{ className?: string }>> = {
   bell: Bell,
   rss: Rss,
@@ -60,8 +56,246 @@ const ICON_NAMES: Record<string, ComponentType<{ className?: string }>> = {
   puzzle: Puzzle,
 };
 
-function pluginIcon(id: string, icon?: string): ComponentType<{ className?: string }> {
-  return PLUGIN_ICONS[id] ?? (icon ? ICON_NAMES[icon] : undefined) ?? Puzzle;
+function pluginIcon(icon?: string): ComponentType<{ className?: string }> {
+  return (icon ? ICON_NAMES[icon] : undefined) ?? Puzzle;
+}
+
+/**
+ * 来源徽章（契约 v2 §3）：official → 官方、community → 社区、thirdparty → 第三方。
+ *
+ * 来源是**宿主按下载来源赋值**的 `tier`（安装时持久化），不是插件自报，也与 `transport`
+ * （打包方式）无关。后端缺省时按 official 兜底（当前只有官方市场在发插件，上传包由后端标
+ * thirdparty）。旧的「transport=http 显示外部」逻辑已删除。
+ */
+const TIER_LABEL_KEY: Record<string, string> = {
+  official: "plugins.tier_official",
+  community: "plugins.tier_community",
+  thirdparty: "plugins.tier_thirdparty",
+};
+
+function PluginTierChip({ tier }: { tier?: string }) {
+  const { t } = useTranslation();
+  const key = TIER_LABEL_KEY[tier ?? "official"];
+  if (!key) return null;
+  return (
+    <Chip
+      size="sm"
+      variant="tertiary"
+      className="border border-border text-muted-foreground"
+    >
+      {t(key)}
+    </Chip>
+  );
+}
+
+/**
+ * manifest `sections` 的通用字段表单（契约 v2 §1.4）：每个 section 一组字段，
+ * 用 `PluginFieldControl` 渲染 text/secret/select/bool；值走 fetchPluginSettings，
+ * 保存走 savePluginSettings。secret 回填掩码 `PLUGIN_MASKED_VALUE` 表示「保持不变」，
+ * 因此保存时整份原样提交即可（后端认掩码 = 不动原值）。
+ */
+function PluginSectionForm({ plugin }: { plugin: PluginMeta }) {
+  const { t } = useTranslation();
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [initial, setInitial] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<{
+    kind: "ok" | "error";
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    fetchPluginSettings(plugin.id)
+      .then((loaded) => {
+        if (!alive) return;
+        setValues({ ...loaded });
+        setInitial({ ...loaded });
+      })
+      .catch(() => {
+        // 读不出来就给空表单，至少还能填、能存
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [plugin.id]);
+
+  const fields = useMemo(
+    () => plugin.sections.flatMap((section) => section.fields),
+    [plugin.sections],
+  );
+  const dirty = fields.some(
+    (field) => (values[field.key] ?? "") !== (initial[field.key] ?? ""),
+  );
+
+  const onChange = useCallback((key: string, value: string) => {
+    setValues((prev) => ({ ...prev, [key]: value }));
+  }, []);
+
+  const handleSave = useCallback(async () => {
+    setSaving(true);
+    setMessage(null);
+    try {
+      const next = await savePluginSettings(plugin.id, values);
+      setValues({ ...next });
+      setInitial({ ...next });
+      setMessage({ kind: "ok", text: t("plugins.settings_saved") });
+    } catch (error) {
+      setMessage({
+        kind: "error",
+        text: error instanceof Error ? error.message : t("plugins.settings_save_failed"),
+      });
+    } finally {
+      setSaving(false);
+    }
+  }, [plugin.id, values, t]);
+
+  if (loading) {
+    return (
+      <p className="text-xs text-muted-foreground">{t("common.loading")}</p>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {plugin.sections.map((section: PluginSection) => (
+        <div key={section.id} className="space-y-2.5">
+          {section.title && (
+            <div className="text-sm font-medium">{section.title}</div>
+          )}
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            {section.fields.map((field) => (
+              <div
+                key={field.key}
+                className={field.type === "secret" ? "sm:col-span-2" : undefined}
+              >
+                <PluginFieldControl
+                  field={field}
+                  value={values[field.key] ?? ""}
+                  onChange={onChange}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="primary"
+          isDisabled={saving || !dirty}
+          onPress={() => void handleSave()}
+        >
+          {t("actions.save")}
+        </Button>
+        {message && (
+          <span
+            className={
+              message.kind === "ok"
+                ? "text-xs text-muted-foreground"
+                : "text-xs text-destructive"
+            }
+          >
+            {message.text}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * settings.section 挂点里「带 page」的贡献（契约 v2 §1.4 的富设置 / 自定义 UI 覆盖）：
+ * 渲染成指向 `/api/plugins/:id/ui/<page>` 的沙箱 iframe，按 `order` 排序。
+ * 不带 page 的贡献由动作机制处理（此处不渲染），不再按插件 id 硬编码任何组件。
+ */
+function PluginSettingsPages({ plugin }: { plugin: PluginMeta }) {
+  const { t } = useTranslation();
+  const contributions = useContributions("settings.section");
+  const pages = useMemo(
+    () =>
+      contributions
+        .filter((item) => item.plugin === plugin.id && item.page && !item.op)
+        .slice()
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
+    [contributions, plugin.id],
+  );
+
+  if (pages.length === 0) return null;
+
+  return (
+    <div className="space-y-3">
+      {pages.map((item) => (
+        <div key={item.id} className="space-y-2">
+          {item.label && (
+            <div className="text-sm font-medium">{item.label}</div>
+          )}
+          <div className="h-[420px] w-full overflow-hidden rounded-lg border border-border/60">
+            <SandboxFrame
+              pluginId={plugin.id}
+              page={item.page}
+              title={item.label || plugin.name}
+              permissions={item.permissions}
+              className="h-full w-full"
+            />
+          </div>
+        </div>
+      ))}
+      <p className="text-[11px] text-muted-foreground/70">
+        {t("plugins.settings_page_hint")}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * 已安装插件的设置区：manifest sections 表单 + settings.section 富页面。
+ * 两段都为空则不占位（插件只有清单卡片，符合「没声明就没有」）。
+ */
+function PluginSettingsPanel({ plugin }: { plugin: PluginMeta }) {
+  const contributions = useContributions("settings.section");
+  const hasManifestSections = plugin.sections.some(
+    (section) => section.fields.length > 0,
+  );
+  const hasPages = contributions.some(
+    (item) => item.plugin === plugin.id && item.page && !item.op,
+  );
+  if (!hasManifestSections && !hasPages) return null;
+
+  return (
+    <div className="space-y-4 border-t border-border/50 px-3.5 py-3">
+      {hasManifestSections && <PluginSectionForm plugin={plugin} />}
+      <PluginSettingsPages plugin={plugin} />
+    </div>
+  );
+}
+
+/**
+ * app.command 挂点（契约 v2 §2）：应用级命令区。渲染所有启用插件的应用级命令，
+ * 点下去走现有 bridge 动作协议（PluginSlot 统一处理 fields / confirm / refresh）。
+ * 没有贡献时整块不出现。
+ */
+function AppCommandsBlock() {
+  const { t } = useTranslation();
+  const contributions = useContributions("app.command");
+  const count = contributions.filter((item) => !item.op).length;
+  if (count === 0) return null;
+
+  return (
+    <div className="mb-3 rounded-lg border border-border/60 p-3.5">
+      <div className="text-xs font-medium text-muted-foreground">
+        {t("plugins.commands_title")}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <PluginSlot surface="app.command" variant="toolbar" selection={{}} />
+      </div>
+    </div>
+  );
 }
 
 type PluginTabKey = "installed" | "discover";
@@ -72,15 +306,17 @@ type PluginTabKey = "installed" | "discover";
  * 一页两个页签：**已安装**（清单、启停、卸载、各自的设置段）与**发现**（插件市场里的
  * 全部插件，可搜索、可安装、可更新）。
  *
- * 「已安装」的清单 / 启停 / 崩溃原因全走 API；设置段是**代码**，随前端包发，按插件 id
- * 在 `plugins/registry.tsx` 登记，没登记的插件只显示卡片（不报错，只是这段还没做）；
- * 停用后设置段与自动化动作一并消失 —— 这里只管界面，动作失效由后端 dispatch 保证。
+ * 「已安装」的清单 / 启停 / 崩溃原因全走 API；设置区**完全由插件声明驱动**，不再按
+ * 插件 id 挂组件：manifest 的 `sections` 用通用字段表单渲染（`PluginSectionForm`），
+ * `settings.section` 挂点里带 `page` 的贡献用沙箱 iframe 渲染（`PluginSettingsPages`）。
+ * 停用后设置区与自动化动作一并消失 —— 这里只管界面，动作失效由后端 dispatch 保证。
+ *
+ * 来源徽章（契约 v2 §3）：已安装与发现两处都按后端 `tier`（安装时持久化）显示
+ * 官方 / 社区 / 第三方；`transport`（打包方式）不再被当成来源。
  *
  * 视觉上沿用设置页那张分区卡：整页一张卡，卡头左侧是页签、右侧是当前页签的操作，
  * 卡内每个插件是一个**细边框分组**（图标/名称/版本/说明 + 右侧开关与卸载）；启用且有
- * 设置段的插件，在分组内用一条分隔线直接接设置段，不再另套底色面板。
- *
- * 没有「内置 / 外部」这类来源标识：插件就是插件，用户不需要知道它是怎么被打包的。
+ * 设置声明的插件，在分组内用一条分隔线直接接设置区，不再另套底色面板。
  */
 export function PluginsSettings() {
   const { t } = useTranslation();
@@ -374,6 +610,8 @@ export function PluginsSettings() {
         <div className="px-3 py-2">
           {tab === "installed" ? (
             <>
+              <AppCommandsBlock />
+
               {listError && pendingUninstall === null && (
                 <p role="alert" className="px-1.5 pb-1 pt-2 text-xs text-destructive">
                   {listError}
@@ -405,8 +643,7 @@ export function PluginsSettings() {
               ) : (
                 <div className="space-y-3 py-1.5">
                   {plugins.map((plugin) => {
-                    const Section = PLUGIN_SETTINGS_SECTIONS[plugin.id];
-                    const Icon = PLUGIN_ICONS[plugin.id] ?? Puzzle;
+                    const Icon = pluginIcon(plugin.icon);
                     return (
                       <div
                         key={plugin.id}
@@ -424,6 +661,7 @@ export function PluginsSettings() {
                                 <h3 className="text-sm font-medium text-foreground">
                                   {plugin.name}
                                 </h3>
+                                <PluginTierChip tier={plugin.tier ?? plugin.source} />
                                 {plugin.version && (
                                   <span className="text-[11px] tabular-nums text-muted-foreground/70">
                                     v{plugin.version}
@@ -479,10 +717,8 @@ export function PluginsSettings() {
 
                         {/* 选项：启用且有设置段时直接接在分组内，用一条分隔线与卡头分开；
                             段自身的标题/说明就是这组选项的标签，不再另加小标题或底色面板 */}
-                        {plugin.enabled && Section && (
-                          <div className="border-t border-border/50 px-3.5 py-3">
-                            <Section />
-                          </div>
+                        {plugin.enabled && (
+                          <PluginSettingsPanel plugin={plugin} />
                         )}
                       </div>
                     );
@@ -522,9 +758,7 @@ export function PluginsSettings() {
                         const local = installed.get(item.id);
                         const isInstalled = local !== undefined || item.installed;
                         const localVersion = local?.version ?? item.installedVersion;
-                        const Icon = pluginIcon(item.id, item.icon);
-                        const tier =
-                          item.tier && item.tier !== "official" ? item.tier : null;
+                        const Icon = pluginIcon(item.icon);
                         return (
                           <div
                             key={item.id}
@@ -540,21 +774,7 @@ export function PluginsSettings() {
                                   <h3 className="text-sm font-medium text-foreground">
                                     {item.name}
                                   </h3>
-                                  {/* 来源只标「非官方」：官方就是官方，不需要标签；
-                                      社区 / 第三方要让人知道这不是官方维护的 */}
-                                  {tier && (
-                                    <Chip
-                                      size="sm"
-                                      variant="tertiary"
-                                      className="border border-border text-muted-foreground"
-                                    >
-                                      {t(
-                                        tier === "community"
-                                          ? "plugins.tier_community"
-                                          : "plugins.tier_thirdparty",
-                                      )}
-                                    </Chip>
-                                  )}
+                                  <PluginTierChip tier={item.tier} />
                                   {item.version && (
                                     <span className="text-[11px] tabular-nums text-muted-foreground/70">
                                       v{item.version}

@@ -46,6 +46,19 @@ export interface PluginMeta {
   enabled: boolean;
   /** 崩溃 / 就绪失败时宿主写进来的原因（crashed 状态必带；后端 omitempty，可能是空串） */
   lastError?: string;
+  /**
+   * 插件图标名（manifest 的 icon 字段，如 bell / rss）。宿主按 ICON_NAMES 映射成图标，
+   * 认不出就回落通用占位 —— 不再按插件 id 硬编码图标。
+   */
+  icon?: string;
+  /**
+   * 来源层级：official（官方）/ community（社区）/ thirdparty（第三方）。
+   * 由宿主按「来源」赋值（官方市场 → official，GitHub topic → thirdparty 等），
+   * 安装时持久化；与 transport 无关（transport 说的是打包方式，不是来源）。
+   */
+  tier?: string;
+  /** 来源别名（后端可能以 source 字段回传，取 tier 优先、source 兜底） */
+  source?: string;
   actions: PluginActionMeta[];
   sections: PluginSection[];
 }
@@ -99,6 +112,11 @@ export type PluginContribution = {
   selection: PluginSelectionMode;
   /** 动作跑完后要失效的前端 caches，例如 ["entries"] */
   refresh?: string[];
+  /**
+   * 同一挂点内的排序权重（小的在前）。后端 Contribution 目前没有 order 字段，
+   * 前端先按它排序、缺省当 0 —— 后端补上后无需改这里。
+   */
+  order?: number;
   /**
    * 富面板挂点（entry.detail.footer）的 HTML 入口，相对 `/api/plugins/:id/ui/`。
    * 声明了 page 的贡献渲染成沙箱 iframe 面板（见 PluginPanel），不带 action。

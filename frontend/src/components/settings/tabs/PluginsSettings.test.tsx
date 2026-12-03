@@ -7,7 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { PluginsSettings } from "./PluginsSettings";
-import type { PluginMeta } from "@/plugins/types";
+import type { PluginMeta, PluginSection } from "@/plugins/types";
 
 const mocks = vi.hoisted(() => ({
   fetchPlugins: vi.fn(),
@@ -18,6 +18,10 @@ const mocks = vi.hoisted(() => ({
   fetchPluginMarket: vi.fn(),
   searchPluginMarket: vi.fn(),
   installFromMarket: vi.fn(),
+  fetchPluginSettings: vi.fn(),
+  savePluginSettings: vi.fn(),
+  // 贡献项按 surface 过滤：默认空，单条用例可改
+  useContributions: vi.fn((_surface: string): unknown[] => []),
 }));
 
 /** 只回 key，不拉 i18n 资源（与同目录既有测试一致）；带 params 的键把插值拼进结果 */
@@ -42,16 +46,22 @@ vi.mock("@/plugins/api", () => ({
   fetchPluginMarket: mocks.fetchPluginMarket,
   searchPluginMarket: mocks.searchPluginMarket,
   installFromMarket: mocks.installFromMarket,
+  fetchPluginSettings: mocks.fetchPluginSettings,
+  savePluginSettings: mocks.savePluginSettings,
 }));
 
 /**
- * 设置段挂点：这一段用 mock 替掉空注册表，验证「注册了才有、且只在启用时渲染」。
- * 真注册表本期是空的（bark / rsshub 在 Phase B/C 补），空表本身不影响页面。
+ * 设置区改为「由插件声明驱动」后，页面通过 useContributions("settings.section"/
+ * "app.command") 拉贡献；这里直接 mock 掉，避免测试里搭 QueryClientProvider。
  */
-vi.mock("@/plugins/registry", () => ({
-  PLUGIN_SETTINGS_SECTIONS: {
-    demo: () => <p>section-for-demo</p>,
-  },
+vi.mock("@/plugins/useContributions", () => ({
+  PLUGIN_CONTRIBUTIONS_QUERY_KEY: ["pluginContributions"],
+  useContributions: mocks.useContributions,
+}));
+
+// 动作调用 hook 依赖 QueryClient；命令区用例只验证「渲染成按钮」，调动作不是重点，mock 掉。
+vi.mock("@/plugins/useInvokePluginAction", () => ({
+  useInvokePluginAction: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 function plugin(overrides: Partial<PluginMeta> = {}): PluginMeta {
@@ -82,6 +92,9 @@ beforeEach(() => {
   mocks.fetchPluginMarket.mockResolvedValue([]);
   mocks.searchPluginMarket.mockResolvedValue([]);
   mocks.installFromMarket.mockResolvedValue([]);
+  mocks.fetchPluginSettings.mockResolvedValue({});
+  mocks.savePluginSettings.mockResolvedValue({});
+  mocks.useContributions.mockImplementation(() => []);
 });
 
 describe("设置 → 插件（55-8）", () => {
@@ -130,7 +143,7 @@ describe("设置 → 插件（55-8）", () => {
     expect(await screen.findByText("包里的插件")).toBeTruthy();
   });
 
-  it("不标来源徽标：插件就是插件，不显示「内置 / 外部」", async () => {
+  it("来源徽章按 tier 显示，不再用「内置 / 外部」", async () => {
     mocks.fetchPlugins.mockResolvedValue([
       plugin({
         id: "demo-ext",
@@ -138,14 +151,25 @@ describe("设置 → 插件（55-8）", () => {
         builtin: false,
         transport: "http",
         enabled: true,
+        tier: "thirdparty",
       }),
     ]);
 
     render(<PluginsSettings />);
 
     expect(await screen.findByText("Demo Ext")).toBeTruthy();
+    expect(screen.getByText("plugins.tier_thirdparty")).toBeTruthy();
     expect(screen.queryByText("plugins.external")).toBeNull();
     expect(screen.queryByText("plugins.builtin")).toBeNull();
+  });
+
+  it("官方插件安装后仍显示「官方」徽章", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({ id: "bark", name: "Bark 推送", transport: "http", enabled: true, tier: "official" }),
+    ]);
+    render(<PluginsSettings />);
+    expect(await screen.findByText("Bark 推送")).toBeTruthy();
+    expect(screen.getByText("plugins.tier_official")).toBeTruthy();
   });
 
   it("宿主写了 lastError（崩溃 / 起不来）就红字显示原因", async () => {
@@ -165,33 +189,101 @@ describe("设置 → 插件（55-8）", () => {
     expect(reason.className).toContain("text-destructive");
   });
 
-  it("设置段只在「启用了 + 注册了组件」时渲染", async () => {
-    mocks.fetchPlugins.mockResolvedValue([plugin({ enabled: false })]);
+  const demoSection: PluginSection = {
+    id: "push",
+    title: "推送设置",
+    fields: [{ key: "url", label: "推送地址", type: "text" }],
+  };
+  // 启用后列表由 PATCH 返回值替换，返回的插件必须同样带 sections，否则设置区会消失。
+  const enableWithSection = async (id: string, enabled: boolean) => [
+    plugin({ id, enabled, sections: [demoSection] }),
+  ];
+
+  it("manifest sections 只在「启用 + 有字段」时渲染（通用字段表单）", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({ enabled: false, sections: [demoSection] }),
+    ]);
+    mocks.setPluginEnabled.mockImplementation(enableWithSection);
     render(<PluginsSettings />);
     await screen.findByText("Demo 插件");
 
-    expect(screen.queryByText("section-for-demo")).toBeNull();
+    expect(screen.queryByText("推送地址")).toBeNull();
 
     fireEvent.click(screen.getByRole("switch"));
 
-    expect(await screen.findByText("section-for-demo")).toBeTruthy();
+    expect(await screen.findByText("推送地址")).toBeTruthy();
   });
 
-  it("设置段落在该插件的分组里：启用后出现，停用后消失", async () => {
-    mocks.fetchPlugins.mockResolvedValue([plugin({ enabled: false })]);
+  it("manifest sections 落在该插件的分组里：启用后出现，停用后消失", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({ enabled: false, sections: [demoSection] }),
+    ]);
+    mocks.setPluginEnabled.mockImplementation(enableWithSection);
     render(<PluginsSettings />);
     await screen.findByText("Demo 插件");
 
-    // 停用态：设置段不渲染
-    expect(screen.queryByText("section-for-demo")).toBeNull();
+    expect(screen.queryByText("推送地址")).toBeNull();
 
     fireEvent.click(screen.getByRole("switch"));
 
-    // 启用态：设置段出现，且与插件标题同处一个 plugin-item 分组内
-    expect(await screen.findByText("section-for-demo")).toBeTruthy();
+    expect(await screen.findByText("推送地址")).toBeTruthy();
     const group = screen.getByTestId("plugin-item-demo");
     expect(group.contains(screen.getByText("Demo 插件"))).toBe(true);
-    expect(group.contains(screen.getByText("section-for-demo"))).toBe(true);
+    expect(group.contains(screen.getByText("推送地址"))).toBe(true);
+  });
+
+  it("settings.section 带 page 的贡献渲染成沙箱 iframe 面板", async () => {
+    mocks.fetchPlugins.mockResolvedValue([plugin({ enabled: true })]);
+    mocks.useContributions.mockImplementation((surface: string) =>
+      surface === "settings.section"
+        ? [
+            {
+              plugin: "demo",
+              id: "demo-page",
+              surface: "settings.section",
+              action: "",
+              label: "插件自定义设置",
+              selection: "none",
+              page: "settings.html",
+              permissions: ["settings"],
+            },
+          ]
+        : [],
+    );
+    const { container } = render(<PluginsSettings />);
+    await screen.findByText("Demo 插件");
+
+    expect(await screen.findByText("插件自定义设置")).toBeTruthy();
+    const iframe = container.querySelector("iframe");
+    expect(iframe).toBeTruthy();
+    expect(iframe?.getAttribute("src")).toContain(
+      "/api/plugins/demo/ui/settings.html",
+    );
+  });
+
+  it("app.command 有贡献时渲染命令区，没有时不出现", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    const { rerender } = render(<PluginsSettings />);
+    await screen.findByText("plugins.installed_empty_title");
+    expect(screen.queryByText("plugins.commands_title")).toBeNull();
+
+    mocks.useContributions.mockImplementation((surface: string) =>
+      surface === "app.command"
+        ? [
+            {
+              plugin: "demo",
+              id: "demo-cmd",
+              surface: "app.command",
+              action: "run",
+              label: "刷新全部",
+              selection: "none",
+            },
+          ]
+        : [],
+    );
+    rerender(<PluginsSettings />);
+    expect(await screen.findByText("plugins.commands_title")).toBeTruthy();
+    expect(await screen.findByText("刷新全部")).toBeTruthy();
   });
 
   it("内置插件没有「卸载」按钮（内置不能卸载）", async () => {

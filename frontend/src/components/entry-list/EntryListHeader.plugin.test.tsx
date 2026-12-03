@@ -22,8 +22,11 @@ vi.mock("@/hooks/useScrollToTop", () => ({
   dispatchScrollToTop: vi.fn(),
 }));
 
+// 按 surface 过滤：列表头同时挂了 entry.list.toolbar 与 view.toolbar 两个插槽，
+// 同一个贡献项不能被两个插槽重复渲染（否则 getByText 会多命中）。
 vi.mock("@/plugins/useContributions", () => ({
-  useContributions: () => contributions.current,
+  useContributions: (surface: string) =>
+    contributions.current.filter((item) => item.surface === surface),
 }));
 
 vi.mock("@/plugins/useInvokePluginAction", () => ({
