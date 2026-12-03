@@ -315,10 +315,11 @@ type remotePlugin struct {
 	apiVersion int
 	// 以下三项来自**宿主的 manifest**（plugin.json），不是插件自报的 /meta：
 	// 界面贡献、视图、权限都属于「宿主信任边界」，以磁盘上的文件为准。
-	manifestContributions []Contribution
-	manifestViews         []View
-	manifestPermissions   []string
-	manifestNetwork       *NetworkConfig
+	manifestContributions   []Contribution
+	manifestViews           []View
+	manifestPermissions     []string
+	manifestNetwork         *NetworkConfig
+	manifestCredentialSites []string
 	// caps 是插件自报（/meta.capabilities）的可选扩展点集合，决定适配器是否发对应 RPC。
 	caps map[string]bool
 }
@@ -326,14 +327,15 @@ type remotePlugin struct {
 // APIVersion 外部适配器自报的协议版本（供宿主注册时校验；不属于 plugin.Plugin 主契约）。
 func (p *remotePlugin) APIVersion() int { return p.apiVersion }
 
-// WithManifest 把 manifest 里声明的界面贡献 / 视图 / 权限 / 出网策略挂到适配器上。
+// WithManifest 把 manifest 里声明的界面贡献 / 视图 / 权限 / 出网策略 / 站点凭证挂到适配器上。
 // 没有这一步，外部插件写了 plugin.json 也不会出现在右键菜单、视图切换器里，
-// 权限裁剪也会把它的 entries:full 当成没申请（56-31）。
-func (p *remotePlugin) WithManifest(contributions []Contribution, views []View, permissions []string, network *NetworkConfig) *remotePlugin {
+// 权限裁剪也会把它的 entries:full 当成没申请（56-31），站点凭证也对不上。
+func (p *remotePlugin) WithManifest(contributions []Contribution, views []View, permissions []string, network *NetworkConfig, credentialSites []string) *remotePlugin {
 	p.manifestContributions = contributions
 	p.manifestViews = views
 	p.manifestPermissions = permissions
 	p.manifestNetwork = network
+	p.manifestCredentialSites = credentialSites
 	return p
 }
 
@@ -343,14 +345,15 @@ func (p *remotePlugin) Views() []View { return p.manifestViews }
 
 func (p *remotePlugin) Meta() Meta {
 	return Meta{
-		ID:          p.meta.ID,
-		Name:        p.meta.Name,
-		Description: p.meta.Description,
-		Version:     p.meta.Version,
-		Builtin:     false,
-		Transport:   TransportHTTP,
-		Permissions: p.manifestPermissions,
-		Network:     p.manifestNetwork,
+		ID:              p.meta.ID,
+		Name:            p.meta.Name,
+		Description:     p.meta.Description,
+		Version:         p.meta.Version,
+		Builtin:         false,
+		Transport:       TransportHTTP,
+		Permissions:     p.manifestPermissions,
+		Network:         p.manifestNetwork,
+		CredentialSites: p.manifestCredentialSites,
 	}
 }
 
@@ -532,12 +535,12 @@ func (p *remotePlugin) RenderOriginalSite(ctx context.Context, u *url.URL, body 
 	return out.HTML, nil
 }
 
-// AttachManifest 给外部插件适配器挂上 manifest 声明（界面贡献 / 视图 / 权限 / 出网策略）。
+// AttachManifest 给外部插件适配器挂上 manifest 声明（界面贡献 / 视图 / 权限 / 出网策略 / 站点凭证）。
 // 宿主拿到的 Plugin 是接口，WithManifest 在包内，所以用这个函数做类型断言；
 // 非外部插件（内置、壳、占位）原样返回，不影响。
-func AttachManifest(p Plugin, contributions []Contribution, views []View, permissions []string, network *NetworkConfig) Plugin {
+func AttachManifest(p Plugin, contributions []Contribution, views []View, permissions []string, network *NetworkConfig, credentialSites []string) Plugin {
 	if remote, ok := p.(*remotePlugin); ok {
-		return remote.WithManifest(contributions, views, permissions, network)
+		return remote.WithManifest(contributions, views, permissions, network, credentialSites)
 	}
 	return p
 }

@@ -16,6 +16,8 @@
  *               plugin:ui.confirm                 {id, title, body}
  *               plugin:navigate                   {viewId|entryId}
  *               plugin:net.get                    {id, url, method?, headers?, body?}
+ *               plugin:credentials.get            {id, site}
+ *               plugin:credentials.set            {id, site, values}（只限本插件声明过的站点）
  *               plugin:bili.login.start|poll      {id, key?}
  *               plugin:zhihu.login.start|poll     {id, key?}
  *   宿主 → 插件  host:init                         {version, pluginId, permissions, locale, theme, entry?, view?}
@@ -24,6 +26,7 @@
  *               host:confirm.result               {id, confirmed, error?}
  *               host:settings.result              {id, values?, error?}
  *               host:net.result                   {id, status?, headers?, body?, error?}
+ *               host:credentials.result           {id, values?, error?}
  *               host:bili.login.result            {id, result?, error?}
  *               host:zhihu.login.result           {id, result?, error?}
  *               host:export.result                {id, error?}
@@ -121,6 +124,11 @@
       waiter.resolve(payload.result || {});
       return;
     }
+    if (type === "host:credentials.result") {
+      // 站点凭证回执：{values: {field: value}}（站点未声明/出错时走上面的 payload.error）
+      waiter.resolve(payload.values || {});
+      return;
+    }
     if (type === "host:net.result") {
       // 代抓回执：{status, headers, body}（错误已在上面按 payload.error reject 掉）。
       waiter.resolve({
@@ -179,6 +187,10 @@
 
   function zhihuLoginRequest(action, payload) {
     return request("plugin:zhihu.login." + action, payload || {});
+  }
+
+  function credentialsRequest(action, payload) {
+    return request("plugin:credentials." + action, payload);
   }
 
   function requireText(name, value) {
@@ -305,6 +317,24 @@
           },
           15000
         );
+      }
+    },
+
+    /**
+     * 站点共享凭证（契约 v2）：按站点存、跨插件共享，插件只能碰 manifest.credentialSites
+     * 声明过的站点（否则宿主拒绝）。值是真值，插件要拿它去拼登录态。
+     *   get(site) → Promise<{field: value}>（没填过就是空对象）
+     *   set(site, values) → Promise<{field: value}>（空串 = 删该字段）
+     */
+    credentials: {
+      get: function (site) {
+        return credentialsRequest("get", { site: requireText("site", site) });
+      },
+      set: function (site, values) {
+        return credentialsRequest("set", {
+          site: requireText("site", site),
+          values: values || {}
+        });
       }
     },
 

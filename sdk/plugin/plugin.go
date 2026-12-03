@@ -32,6 +32,9 @@ type Meta struct {
 	Permissions []string `json:"permissions,omitempty"`
 	// Network 插件出网策略（manifest 的 network 段）。nil / inherit = 跟随域名规则与全局设置。
 	Network *NetworkConfig `json:"network,omitempty"`
+	// CredentialSites 该插件使用哪些站点的「按站点共享凭证」（如 ["bilibili"]）。
+	// 凭证存在 site.<site>.<field>，同站点跨插件共享；空 = 不读任何站点凭证。
+	CredentialSites []string `json:"credentialSites,omitempty"`
 }
 
 // NetworkConfig 插件 manifest 的网络策略。插件只能声明「怎么走」（模式），
@@ -39,6 +42,10 @@ type Meta struct {
 type NetworkConfig struct {
 	// Proxy 取值：inherit（默认）| direct | proxy | smart。
 	Proxy string `json:"proxy,omitempty"`
+	// Hosts 插件代抓（network 权限）允许访问的主机后缀，如 "bilibili.com"。
+	// 匹配规则：host 等于后缀，或以 "."+后缀 结尾（"bilibili.com" 覆盖 "api.bilibili.com"）。
+	// 空 = 不允许代抓（请求直接报错），宿主不再按插件 id 内置任何白名单。
+	Hosts []string `json:"hosts,omitempty"`
 }
 
 // 插件网络策略取值。
@@ -54,16 +61,43 @@ func NormalizeNetworkConfig(c *NetworkConfig) *NetworkConfig {
 	if c == nil {
 		return nil
 	}
-	switch strings.ToLower(strings.TrimSpace(c.Proxy)) {
-	case NetworkProxyDirect:
-		return &NetworkConfig{Proxy: NetworkProxyDirect}
-	case NetworkProxyProxy:
-		return &NetworkConfig{Proxy: NetworkProxyProxy}
-	case NetworkProxySmart:
-		return &NetworkConfig{Proxy: NetworkProxySmart}
+	hosts := NormalizeHosts(c.Hosts)
+	mode := strings.ToLower(strings.TrimSpace(c.Proxy))
+	switch mode {
+	case NetworkProxyDirect, NetworkProxyProxy, NetworkProxySmart:
+		return &NetworkConfig{Proxy: mode, Hosts: hosts}
 	default:
+		// Proxy 未声明/未知本身等价于 inherit；但 hosts 是独立声明，不能一起丢掉，
+		// 否则插件「只声明可代抓主机」时会被静默当成不能代抓。
+		if len(hosts) == 0 {
+			return nil
+		}
+		return &NetworkConfig{Hosts: hosts}
+	}
+}
+
+// NormalizeHosts 归一化代抓主机后缀：小写、去空格、去前导 "." / "*."，去空去重并保持顺序。
+func NormalizeHosts(hosts []string) []string {
+	if len(hosts) == 0 {
 		return nil
 	}
+	out := make([]string, 0, len(hosts))
+	seen := make(map[string]bool, len(hosts))
+	for _, raw := range hosts {
+		host := strings.ToLower(strings.TrimSpace(raw))
+		host = strings.TrimPrefix(host, "*.")
+		host = strings.TrimPrefix(host, ".")
+		host = strings.TrimSuffix(host, ".")
+		if host == "" || seen[host] {
+			continue
+		}
+		seen[host] = true
+		out = append(out, host)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // NetworkProxyMode 读插件声明的出网模式；未声明/未知一律 inherit。

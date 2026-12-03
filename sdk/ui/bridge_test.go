@@ -56,3 +56,18 @@ func TestBridgeScript_PostsToParentWithWildcard(t *testing.T) {
 		t.Fatal("bridge.js 不许往 top 发（宿主可能是被嵌的）")
 	}
 }
+
+// TestBridgeScript_CredentialsNamespace 站点共享凭证的桥接协议（契约 v2）：
+// 插件发 plugin:credentials.get|set，宿主回 host:credentials.result，入口是 krss.credentials。
+func TestBridgeScript_CredentialsNamespace(t *testing.T) {
+	for _, token := range []string{
+		"plugin:credentials.get",
+		"plugin:credentials.set",
+		"host:credentials.result",
+		"credentials:",
+	} {
+		if !strings.Contains(bridgeJS, token) {
+			t.Fatalf("bridge.js 的站点凭证桥接缺 %q", token)
+		}
+	}
+}

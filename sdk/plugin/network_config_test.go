@@ -24,3 +24,26 @@ func TestNormalizeNetworkConfig(t *testing.T) {
 	require.Equal(t, &NetworkConfig{Proxy: NetworkProxyProxy}, NormalizeNetworkConfig(&NetworkConfig{Proxy: "proxy"}))
 	require.Equal(t, &NetworkConfig{Proxy: NetworkProxySmart}, NormalizeNetworkConfig(&NetworkConfig{Proxy: "smart"}))
 }
+
+// TestNormalizeNetworkConfigHosts 声明 host 的 network 段必须原样保留（含未知/缺省 proxy 时）。
+func TestNormalizeNetworkConfigHosts(t *testing.T) {
+	got := NormalizeNetworkConfig(&NetworkConfig{Hosts: []string{" Bilibili.com.", "*.b23.tv", "bilibili.com", ""}})
+	require.Equal(t, &NetworkConfig{Hosts: []string{"bilibili.com", "b23.tv"}}, got)
+
+	// 只声明 hosts、未声明 proxy：等价 inherit，但 hosts 不能丢。
+	got = NormalizeNetworkConfig(&NetworkConfig{Proxy: "unknown", Hosts: []string{"zhihu.com"}})
+	require.Equal(t, &NetworkConfig{Hosts: []string{"zhihu.com"}}, got)
+
+	// proxy + hosts 同时声明：两者都留。
+	got = NormalizeNetworkConfig(&NetworkConfig{Proxy: "direct", Hosts: []string{"youtube.com"}})
+	require.Equal(t, &NetworkConfig{Proxy: NetworkProxyDirect, Hosts: []string{"youtube.com"}}, got)
+}
+
+// TestAttachManifestCarriesCredentialSites manifest 的 credentialSites 必须经 AttachManifest 挂到 Meta 上。
+func TestAttachManifestCarriesCredentialSites(t *testing.T) {
+	p := AttachManifest(&remotePlugin{}, nil, nil, []string{"network"}, &NetworkConfig{Hosts: []string{"bilibili.com"}}, []string{"bilibili", "zhihu"})
+	meta := p.Meta()
+	require.Equal(t, []string{"bilibili", "zhihu"}, meta.CredentialSites)
+	require.Equal(t, &NetworkConfig{Hosts: []string{"bilibili.com"}}, meta.Network)
+	require.Equal(t, []string{"network"}, meta.Permissions)
+}
