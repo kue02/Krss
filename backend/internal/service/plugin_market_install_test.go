@@ -40,6 +40,12 @@ type marketTestEnv struct {
 // newMarketTestEnv 起真宿主（快退避），市场地址指向 ts。
 func newMarketTestEnv(t *testing.T, ts *httptest.Server) *marketTestEnv {
 	t.Helper()
+	return newMarketTestEnvWithTopic(t, ts, "off")
+}
+
+// newMarketTestEnvWithTopic 同上，但可指定 GitHub topic 发现源（"" 表示用默认、非空即该地址）。
+func newMarketTestEnvWithTopic(t *testing.T, ts *httptest.Server, topicURL string) *marketTestEnv {
+	t.Helper()
 	db := testutil.NewTestDB(t)
 	pluginRepo := repository.NewPluginRepository(db)
 	dataRepo := repository.NewPluginDataRepository(db)
@@ -56,7 +62,7 @@ func newMarketTestEnv(t *testing.T, ts *httptest.Server) *marketTestEnv {
 	svc := service.NewPluginService(reg, pluginRepo, settingsRepo,
 		service.WithPluginHost(host),
 		service.WithPluginMarket(ts.URL+"/registry.json", ts.Client()),
-		service.WithPluginTopic("off"),
+		service.WithPluginTopic(topicURL),
 		service.WithPluginDataRepo(dataRepo),
 	)
 	return &marketTestEnv{svc: svc, reg: reg, pluginsDir: pluginsDir, settings: settingsRepo, repo: pluginRepo, data: dataRepo}
@@ -199,6 +205,7 @@ type marketInstaller interface {
 	Market(ctx context.Context) ([]service.MarketItem, error)
 	InstallFromMarket(ctx context.Context, id, version string) ([]plugin.CatalogItem, error)
 	MigrateLegacyExternal(ctx context.Context)
+	SearchMarket(ctx context.Context, query string) ([]service.MarketItem, error)
 }
 
 func asMarket(t *testing.T, svc service.PluginService) marketInstaller {
@@ -558,4 +565,33 @@ func TestInstallFromMarket_ExistingBrokenDirNotDeleted(t *testing.T) {
 	got, rerr := os.ReadFile(sentinel)
 	require.NoError(t, rerr, "回滚不能删掉不是本次安装产生的目录")
 	require.Equal(t, "keep me", string(got))
+}
+
+// TestInstallFromMarket_CommunityNotInstallable 社区（GitHub topic）条目可见但不可一键安装：
+// 只返回仓库元信息，没有 registry.json / 平台包，必须给出明确错误而不是「市场里没有」。
+func TestInstallFromMarket_CommunityNotInstallable(t *testing.T) {
+	pkg := pluginZip(t, "bark", "1.0.0")
+	market := marketServer(t, pkg, "bark", "1.0.0", "official", true)
+	topic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"total_count":1,"items":[{"full_name":"someone/krss-plugin-demo","name":"krss-plugin-demo","description":"社区插件","html_url":"https://github.com/someone/krss-plugin-demo"}]}`))
+	}))
+	defer topic.Close()
+	env := newMarketTestEnvWithTopic(t, market, topic.URL)
+	svc := asMarket(t, env.svc)
+
+	// 搜索能看见它（listing 可见），tier=community。
+	found, err := svc.SearchMarket(context.Background(), "demo")
+	require.NoError(t, err)
+	var hit bool
+	for _, it := range found {
+		if it.ID == "someone/krss-plugin-demo" {
+			hit = true
+			require.Equal(t, "community", it.Tier)
+		}
+	}
+	require.True(t, hit, "社区插件应在搜索结果里可见")
+
+	// 但安装必须给明确错误，而不是 ErrPluginMarketNotFound。
+	_, err = svc.InstallFromMarket(context.Background(), "someone/krss-plugin-demo", "")
+	require.ErrorIs(t, err, service.ErrPluginMarketNotInstallable)
 }

@@ -1204,6 +1204,87 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/plugins/{id}/credentials": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "读插件声明的站点共享凭证（真值，只含 manifest.credentialSites 声明过的站点）",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginCredentialsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "写插件声明过的站点共享凭证（未声明站点 403）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件 id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "{site, values}",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginCredentialWriteRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginCredentialsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "该站点未在 manifest.credentialSites 声明",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/{id}/data/{collection}": {
             "get": {
                 "produces": [
@@ -7458,6 +7539,13 @@ const docTemplate = `{
                         "$ref": "#/definitions/plugin.SettingsSection"
                     }
                 },
+                "source": {
+                    "type": "string"
+                },
+                "tier": {
+                    "description": "Tier / Source 插件来源（builtin / official / thirdparty / community / local）",
+                    "type": "string"
+                },
                 "transport": {
                     "description": "Transport builtin（编译进二进制）| http（外部进程，即装即用）",
                     "type": "string"
@@ -7487,6 +7575,34 @@ const docTemplate = `{
                         "type": "array",
                         "items": {
                             "$ref": "#/definitions/plugin.Contribution"
+                        }
+                    }
+                }
+            }
+        },
+        "internal_handler.pluginCredentialWriteRequest": {
+            "type": "object",
+            "properties": {
+                "site": {
+                    "type": "string"
+                },
+                "values": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "internal_handler.pluginCredentialsResponse": {
+            "type": "object",
+            "properties": {
+                "sites": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string"
                         }
                     }
                 }
@@ -8673,6 +8789,10 @@ const docTemplate = `{
                     "additionalProperties": {
                         "$ref": "#/definitions/krss_backend_internal_service.MarketPlatform"
                     }
+                },
+                "source": {
+                    "description": "来自哪个源（registry 地址）；只由宿主按来源填",
+                    "type": "string"
                 },
                 "tier": {
                     "type": "string"

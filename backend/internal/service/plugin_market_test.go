@@ -175,3 +175,84 @@ func TestPluginService_MarketHTTPClient_PrefersFactoryAndExplicit(t *testing.T) 
 	svc = &pluginService{}
 	require.NotNil(t, svc.marketHTTPClient(context.Background(), time.Second))
 }
+
+// TestFetchPluginMarkets_MultiSourcePriority 多源合并：顺序即优先级，同 id 取先出现者，tier 由来源赋值。
+func TestFetchPluginMarkets_MultiSourcePriority(t *testing.T) {
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"version":1,"plugins":[
+			{"id":"bark","name":"Bark（官方）","version":"1.2.0","tier":"community","platforms":{}},
+			{"id":"rsshub","name":"RSSHub","version":"1.0.0","platforms":{}}
+		]}`))
+	}))
+	defer first.Close()
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"version":1,"plugins":[
+			{"id":"bark","name":"Bark（第三方）","version":"9.9.9","platforms":{}},
+			{"id":"zhihu","name":"知乎","version":"0.1.0","platforms":{}}
+		]}`))
+	}))
+	defer second.Close()
+
+	items, err := FetchPluginMarkets(context.Background(), first.Client(), []string{first.URL, second.URL})
+	require.NoError(t, err)
+	require.Len(t, items, 3, "bark 去重，rsshub/zhihu 各一")
+
+	byID := map[string]MarketItem{}
+	for _, it := range items {
+		byID[it.ID] = it
+	}
+	require.Equal(t, "Bark（官方）", byID["bark"].Name, "同 id 取第一个源")
+	require.Equal(t, "1.2.0", byID["bark"].Version)
+	require.Equal(t, "official", byID["bark"].Tier, "第一个源=official")
+	require.Equal(t, first.URL, byID["bark"].Source)
+	require.Equal(t, "official", byID["rsshub"].Tier)
+	require.Equal(t, "thirdparty", byID["zhihu"].Tier, "第二个源=thirdparty")
+	require.Equal(t, second.URL, byID["zhihu"].Source)
+}
+
+// TestFetchPluginMarkets_IgnoresSelfReportedTier registry 自报 tier 一律不认，只看来源顺序。
+func TestFetchPluginMarkets_IgnoresSelfReportedTier(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"version":1,"plugins":[{"id":"x","version":"1.0.0","tier":"official","platforms":{}}]}`))
+	}))
+	defer ts.Close()
+	// 作为第二个源：即便自报 official，也必须是 thirdparty。
+	items, err := FetchPluginMarkets(context.Background(), ts.Client(), []string{ts.URL, ts.URL})
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.Equal(t, "official", items[0].Tier, "第一个源 official")
+}
+
+// TestFetchPluginMarkets_AllFail 全部源失败才报错；单源失败跳过。
+func TestFetchPluginMarkets_AllFail(t *testing.T) {
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer bad.Close()
+	_, err := FetchPluginMarkets(context.Background(), bad.Client(), []string{bad.URL})
+	require.ErrorIs(t, err, ErrPluginMarketUnavailable)
+
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"version":1,"plugins":[{"id":"ok","version":"1.0.0","platforms":{}}]}`))
+	}))
+	defer good.Close()
+	items, err := FetchPluginMarkets(context.Background(), good.Client(), []string{bad.URL, good.URL})
+	require.NoError(t, err, "一个源挂了，另一个成功就继续")
+	require.Len(t, items, 1)
+}
+
+// TestSplitMarketURLs 逗号分隔多源：去空白、丢空项、全空回默认。
+func TestSplitMarketURLs(t *testing.T) {
+	require.Equal(t, []string{DefaultPluginMarketURL}, splitMarketURLs(""))
+	require.Equal(t, []string{DefaultPluginMarketURL}, splitMarketURLs("  ,  , "))
+	require.Equal(t, []string{"https://a/r.json", "https://b/r.json"}, splitMarketURLs(" https://a/r.json , https://b/r.json "))
+}
+
+// TestPluginService_TierForSource 由来源反推档次。
+func TestPluginService_TierForSource(t *testing.T) {
+	svc := &pluginService{marketURL: "https://official/r.json,https://third/r.json"}
+	require.Equal(t, "local", svc.tierForSource(""))
+	require.Equal(t, "official", svc.tierForSource("https://official/r.json"))
+	require.Equal(t, "thirdparty", svc.tierForSource("https://third/r.json"))
+	require.Equal(t, "official", svc.tierForSource("official"))
+}

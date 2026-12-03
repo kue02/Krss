@@ -93,6 +93,9 @@ type pluginService struct {
 	market       marketCache
 	// topicURL GitHub topic 发现（P5，社区插件）。空=默认接口；"off"=关闭。
 	topicURL string
+	// sites 站点共享凭证（契约 v2）：插件按 manifest.credentialSites 声明要读哪些站点。
+	// nil = 没装（该部署不返回站点凭证）。
+	sites *SiteCredentialService
 }
 
 // InvokeEntryReader / InvokeFeedReader / InvokeFilterReader 是界面直调需要的只读能力。
@@ -130,6 +133,11 @@ func WithInvokeRepos(entries InvokeEntryReader, feeds InvokeFeedReader, filters 
 // 不挂 ⇒ GetData/PutData 等回 ErrPluginDataUnavailable（500），不会静默丢数据。
 func WithPluginDataRepo(data repository.PluginDataRepository) PluginServiceOption {
 	return func(s *pluginService) { s.data = data }
+}
+
+// WithSiteCredentials 接上站点共享凭证：/plugins/:id/credentials 按 manifest.credentialSites 出参。
+func WithSiteCredentials(sites *SiteCredentialService) PluginServiceOption {
+	return func(s *pluginService) { s.sites = sites }
 }
 
 // WithPluginNetOutboundClient 让评论插件的代抓走统一出网客户端（复用 Feed/全局代理与智能档）。
@@ -177,6 +185,87 @@ func (s *pluginService) PluginNet(ctx context.Context, pluginID string, req Plug
 		s.net = NewPluginNetService(s.registry, netOpts...)
 	}
 	return s.net.Fetch(ctx, pluginID, req)
+}
+
+// PluginCredentials 返回该插件 manifest.credentialSites 声明的站点凭证（真值）。
+// 插件自己要用登录态，所以这里返回明文；只返回声明过的站点，未声明 ⇒ 空 map。
+// handler 用类型断言取这条能力（与 PluginNet / DataTokenResolver 同一取舍：
+// 不往 PluginService 接口加方法逼所有 mock 改）。
+func (s *pluginService) PluginCredentials(ctx context.Context, pluginID string) (map[string]map[string]string, error) {
+	meta, err := s.pluginMeta(ctx, pluginID)
+	if err != nil {
+		return nil, err
+	}
+	return s.siteCredentialValues(ctx, meta)
+}
+
+// PutPluginCredentials 写一个站点凭证，仅限该插件 manifest.credentialSites 声明过的站点；
+// 未声明 → ErrPluginCredentialSiteUndeclared（handler 回 403）。写后返回全部声明站点的真值。
+func (s *pluginService) PutPluginCredentials(ctx context.Context, pluginID, site string, values map[string]string) (map[string]map[string]string, error) {
+	meta, err := s.pluginMeta(ctx, pluginID)
+	if err != nil {
+		return nil, err
+	}
+	site = strings.TrimSpace(site)
+	if !credentialSiteDeclared(meta.CredentialSites, site) {
+		return nil, ErrPluginCredentialSiteUndeclared
+	}
+	if s.sites == nil {
+		return nil, ErrPluginCredentialStoreUnavailable
+	}
+	if err := s.sites.Set(ctx, site, values); err != nil {
+		return nil, err
+	}
+	return s.siteCredentialValues(ctx, meta)
+}
+
+// pluginMeta 取插件元数据；外部插件可能还没扫进注册表，补一次扫描再取。
+func (s *pluginService) pluginMeta(ctx context.Context, pluginID string) (plugin.Meta, error) {
+	meta, ok := s.registry.Meta(pluginID)
+	if ok {
+		return meta, nil
+	}
+	if s.plugins != nil {
+		if err := s.ensureBuiltin(ctx); err != nil {
+			return plugin.Meta{}, err
+		}
+	}
+	s.ensureExternal(ctx)
+	meta, ok = s.registry.Meta(pluginID)
+	if !ok {
+		return plugin.Meta{}, ErrPluginNotFound
+	}
+	return meta, nil
+}
+
+func (s *pluginService) siteCredentialValues(ctx context.Context, meta plugin.Meta) (map[string]map[string]string, error) {
+	out := map[string]map[string]string{}
+	if len(meta.CredentialSites) == 0 || s.sites == nil {
+		return out, nil
+	}
+	for _, site := range meta.CredentialSites {
+		values, err := s.sites.GetRaw(ctx, site)
+		if err != nil {
+			return nil, err
+		}
+		if values == nil {
+			values = map[string]string{}
+		}
+		out[site] = values
+	}
+	return out, nil
+}
+
+func credentialSiteDeclared(declared []string, site string) bool {
+	if site == "" {
+		return false
+	}
+	for _, item := range declared {
+		if item == site {
+			return true
+		}
+	}
+	return false
 }
 
 // ensureBuiltin 把表里没有的内置插件补进行（默认启用 ⇒ 老实例升级后行为零变化）。
@@ -304,6 +393,22 @@ func (s *pluginService) Catalog(ctx context.Context) ([]plugin.CatalogItem, erro
 	items := s.registry.Catalog()
 	if s.host != nil {
 		s.host.Decorate(items)
+	}
+	// 来源（契约 v2）：已安装清单也带 tier/source，界面就能显示「官方 / 第三方 / 本地」。
+	for i := range items {
+		if items[i].Builtin {
+			items[i].Tier = "builtin"
+			items[i].Source = "builtin"
+			continue
+		}
+		source := ""
+		if s.settings != nil {
+			if st, err := s.settings.Get(ctx, "plugin."+items[i].ID+".source"); err == nil && st != nil {
+				source = strings.TrimSpace(st.Value)
+			}
+		}
+		items[i].Source = source
+		items[i].Tier = s.tierForSource(source)
 	}
 	return items, nil
 }
