@@ -925,6 +925,41 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/plugins/market/readme": {
+            "get": {
+                "description": "详情弹窗用：清单里只放 readmeUrl，点开时现拉。只允许 raw.githubusercontent.com，按 URL 缓存 10 分钟。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "按需拉取插件自身的 README（?url=raw.githubusercontent.com 上的地址）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "README 原始地址（https://raw.githubusercontent.com/...）",
+                        "name": "url",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginReadmeResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "读取失败",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/market/search": {
             "get": {
                 "description": "官方清单按 id / 名称 / 描述过滤；同时尽力并入带 krss-plugin topic 的社区仓（失败只记日志，不影响官方结果）。",
@@ -7685,6 +7720,14 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.pluginReadmeResponse": {
+            "type": "object",
+            "properties": {
+                "html": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.pluginSettingsResponse": {
             "type": "object",
             "properties": {
@@ -8769,6 +8812,16 @@ const docTemplate = `{
                 "description": {
                     "type": "string"
                 },
+                "homepage": {
+                    "description": "插件主页（仓库里的插件目录）",
+                    "type": "string"
+                },
+                "hosts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "icon": {
                     "type": "string"
                 },
@@ -8784,11 +8837,30 @@ const docTemplate = `{
                 "name": {
                     "type": "string"
                 },
+                "permissions": {
+                    "description": "Permissions / Hosts 只用于「安装确认」弹窗展示插件会申请什么能力、访问哪些主机；最终以插件包内 manifest 为准。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "platforms": {
                     "type": "object",
                     "additionalProperties": {
                         "$ref": "#/definitions/krss_backend_internal_service.MarketPlatform"
                     }
+                },
+                "readme": {
+                    "description": "README 原文（旧字段，兼容内联清单）",
+                    "type": "string"
+                },
+                "readmeHtml": {
+                    "description": "README 渲染后的 HTML（旧字段，兼容内联清单）",
+                    "type": "string"
+                },
+                "readmeUrl": {
+                    "description": "插件自身 README 的原始地址（详情弹窗按需拉取）",
+                    "type": "string"
                 },
                 "source": {
                     "description": "来自哪个源（registry 地址）；只由宿主按来源填",

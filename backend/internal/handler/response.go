@@ -84,6 +84,8 @@ func writeServiceError(c echo.Context, err error) error {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginMarketChecksum):
 		return c.JSON(http.StatusBadGateway, errorResponse{Error: err.Error()})
+	case errors.Is(err, service.ErrPluginReadmeUnavailable):
+		return c.JSON(http.StatusBadGateway, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginMarketUnavailable):
 		return c.JSON(http.StatusBadGateway, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginActionNotTestable):

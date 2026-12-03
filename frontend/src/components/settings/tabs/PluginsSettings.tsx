@@ -28,6 +28,7 @@ import {
   rescanPlugins,
   savePluginSettings,
   searchPluginMarket,
+  fetchPluginReadme,
   setPluginEnabled,
   uninstallPlugin,
   uploadPlugin,
@@ -423,6 +424,28 @@ export function PluginsSettings() {
   // 详情弹窗：存整条市场项而不是 id —— 弹窗要读 readmeHtml / homepage，
   // 只存 id 的话市场清单刷新一次（如安装完重拉）弹窗内容就跟着变空了。
   const [detailItem, setDetailItem] = useState<MarketPlugin | null>(null);
+  // 详情 README 按需拉：readmeUrl 拉回来的 HTML + 加载/失败态（清单里不再塞全文）。
+  const [detailHtml, setDetailHtml] = useState("");
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailFailed, setDetailFailed] = useState(false);
+
+  const openDetail = (item: MarketPlugin) => {
+    setDetailItem(item);
+    setDetailHtml(item.readmeHtml ?? "");
+    setDetailFailed(false);
+    if (!item.readmeUrl) {
+      setDetailLoading(false);
+      return;
+    }
+    setDetailLoading(true);
+    fetchPluginReadme(item.readmeUrl)
+      .then((html) => {
+        setDetailHtml(html);
+        setDetailFailed(html.trim() === "");
+      })
+      .catch(() => setDetailFailed(true))
+      .finally(() => setDetailLoading(false));
+  };
 
   useEffect(() => {
     let alive = true;
@@ -905,7 +928,7 @@ export function PluginsSettings() {
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onPress={() => setDetailItem(item)}
+                                onPress={() => openDetail(item)}
                               >
                                 {t("plugins.detail_open")}
                               </Button>
@@ -1080,7 +1103,7 @@ export function PluginsSettings() {
           </AlertDialog.Container>
         </AlertDialog.Backdrop>
       </AlertDialog>
-      {/* 插件详情：装之前先看 README。内容全部来自市场清单，不额外请求 */}
+      {/* 插件详情：装之前先看 README。清单只给 readmeUrl，点开时按需拉取 */}
       <Modal>
         <Button className="hidden" aria-hidden />
         <Modal.Backdrop
@@ -1113,7 +1136,13 @@ export function PluginsSettings() {
               </Modal.Header>
               <Modal.Body>
                 <div className="max-h-[52vh] overflow-y-auto rounded-xl border border-border/50 bg-card/40 px-3.5 py-3">
-                  <PluginReadme html={detailItem?.readmeHtml ?? ""} />
+                  {detailLoading ? (
+                    <p className="text-sm text-muted-foreground">{t("plugins.detail_loading")}</p>
+                  ) : detailFailed && !detailHtml ? (
+                    <p className="text-sm text-muted-foreground">{t("plugins.detail_read_failed")}</p>
+                  ) : (
+                    <PluginReadme html={detailHtml} />
+                  )}
                 </div>
               </Modal.Body>
               <Modal.Footer>

@@ -1488,7 +1488,9 @@
       "qr_refresh": "Refresh QR code",
       "qr_risk_control": "Zhihu's anti-crawl flagged the current network (server IP looks abnormal), so QR login cannot complete. Use 'Paste cookie' instead, or set a clean proxy for Zhihu and retry.",
       "open_verify": "Open verification"
-    }
+    },
+    "detail_loading": "Loading README…",
+    "detail_read_failed": "Could not load this plugin’s README."
   },
   "automation": {
     "title": "Automation",

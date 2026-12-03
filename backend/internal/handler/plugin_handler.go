@@ -55,6 +55,7 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	// 不往 PluginService 接口加方法（同 UploadPlugin / DataTokenResolver 的取舍）。
 	g.GET("/plugins/market", h.Market)
 	g.GET("/plugins/market/search", h.SearchMarket)
+	g.GET("/plugins/market/readme", h.MarketReadme)
 	g.POST("/plugins/market/install", h.InstallFromMarket)
 	g.PATCH("/plugins/:id", h.SetEnabled)
 	g.DELETE("/plugins/:id", h.Uninstall)
@@ -880,6 +881,15 @@ type pluginMarketResponse struct {
 	Plugins []service.MarketItem `json:"plugins"`
 }
 
+// pluginReadme 只由真实现提供：按插件 README 地址按需拉取并转 HTML。
+type pluginReadme interface {
+	FetchPluginReadme(ctx context.Context, rawURL string) (string, error)
+}
+
+type pluginReadmeResponse struct {
+	HTML string `json:"html"`
+}
+
 // Market godoc
 // @Summary 官方插件市场清单（带本机安装 / 更新状态）
 // @Description 清单来自官方 registry（可用 KRSS_PLUGIN_MARKET_URL 换源）；installed / installedVersion / updateAvailable 按本机插件目录现算。
@@ -920,6 +930,27 @@ func (h *PluginHandler) SearchMarket(c echo.Context) error {
 		return writeServiceError(c, err)
 	}
 	return c.JSON(http.StatusOK, pluginMarketResponse{Plugins: items})
+}
+
+// MarketReadme godoc
+// @Summary 按需拉取插件自身的 README（?url=raw.githubusercontent.com 上的地址）
+// @Description 详情弹窗用：清单里只放 readmeUrl，点开时现拉。只允许 raw.githubusercontent.com，按 URL 缓存 10 分钟。
+// @Tags plugins
+// @Produce json
+// @Param url query string true "README 原始地址（https://raw.githubusercontent.com/...）"
+// @Success 200 {object} pluginReadmeResponse
+// @Failure 502 {object} errorResponse "读取失败"
+// @Router /api/plugins/market/readme [get]
+func (h *PluginHandler) MarketReadme(c echo.Context) error {
+	m, ok := h.service.(pluginReadme)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持读取插件说明"})
+	}
+	html, err := m.FetchPluginReadme(c.Request().Context(), c.QueryParam("url"))
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, pluginReadmeResponse{HTML: html})
 }
 
 type pluginMarketInstallRequest struct {

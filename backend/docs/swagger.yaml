@@ -1334,6 +1334,11 @@ definitions:
           $ref: '#/definitions/krss_backend_internal_service.MarketItem'
         type: array
     type: object
+  internal_handler.pluginReadmeResponse:
+    properties:
+      html:
+        type: string
+    type: object
   internal_handler.pluginSettingsResponse:
     properties:
       values:
@@ -2060,6 +2065,13 @@ definitions:
         type: string
       description:
         type: string
+      homepage:
+        description: 插件主页（仓库里的插件目录）
+        type: string
+      hosts:
+        items:
+          type: string
+        type: array
       icon:
         type: string
       id:
@@ -2070,10 +2082,25 @@ definitions:
         type: string
       name:
         type: string
+      permissions:
+        description: Permissions / Hosts 只用于「安装确认」弹窗展示插件会申请什么能力、访问哪些主机；最终以插件包内 manifest
+          为准。
+        items:
+          type: string
+        type: array
       platforms:
         additionalProperties:
           $ref: '#/definitions/krss_backend_internal_service.MarketPlatform'
         type: object
+      readme:
+        description: README 原文（旧字段，兼容内联清单）
+        type: string
+      readmeHtml:
+        description: README 渲染后的 HTML（旧字段，兼容内联清单）
+        type: string
+      readmeUrl:
+        description: 插件自身 README 的原始地址（详情弹窗按需拉取）
+        type: string
       source:
         description: 来自哪个源（registry 地址）；只由宿主按来源填
         type: string
@@ -3809,6 +3836,30 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: 从插件市场安装或更新一个插件
+      tags:
+      - plugins
+  /api/plugins/market/readme:
+    get:
+      description: 详情弹窗用：清单里只放 readmeUrl，点开时现拉。只允许 raw.githubusercontent.com，按 URL
+        缓存 10 分钟。
+      parameters:
+      - description: README 原始地址（https://raw.githubusercontent.com/...）
+        in: query
+        name: url
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.pluginReadmeResponse'
+        "502":
+          description: 读取失败
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 按需拉取插件自身的 README（?url=raw.githubusercontent.com 上的地址）
       tags:
       - plugins
   /api/plugins/market/search:

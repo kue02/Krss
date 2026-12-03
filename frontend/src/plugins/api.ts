@@ -407,6 +407,8 @@ export type MarketPlugin = {
   icon?: string;
   /** 插件主页（registry.json 的 homepage，通常是仓库里的插件目录） */
   homepage?: string;
+  /** 插件自身 README 的原始地址（registry.json 的 readmeUrl）；详情弹窗按需拉取 */
+  readmeUrl?: string;
   /** README 原文（registry.json 的 readme，Markdown；详情面板渲染） */
   readme?: string;
   /** README 由后端转好的 HTML（goldmark 渲染，前端直接过 parseHtml 消毒） */
@@ -436,6 +438,12 @@ function normalizeMarket(data: { plugins?: MarketPlugin[] | null }): MarketPlugi
 /** 官方插件市场清单（带本机安装/更新状态）。 */
 export function fetchPluginMarket(): Promise<MarketPlugin[]> {
   return request<{ plugins: MarketPlugin[] }>("/api/plugins/market").then(normalizeMarket);
+}
+
+/** 按插件 README 地址按需拉取（后端转 HTML，只允许 raw.githubusercontent.com）。 */
+export function fetchPluginReadme(rawUrl: string): Promise<string> {
+  const u = encodeURIComponent(rawUrl);
+  return request<{ html: string }>(`/api/plugins/market/readme?url=${u}`).then((r) => r.html ?? "");
 }
 
 /** 在官方市场里按关键字搜索。 */

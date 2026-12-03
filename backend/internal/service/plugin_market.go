@@ -64,8 +64,9 @@ type MarketItem struct {
 	Author      string `json:"author,omitempty"`
 	Icon        string `json:"icon,omitempty"`
 	Homepage    string `json:"homepage,omitempty"`   // 插件主页（仓库里的插件目录）
-	Readme      string `json:"readme,omitempty"`     // README 原文（Markdown），详情面板渲染
-	ReadmeHTML  string `json:"readmeHtml,omitempty"` // README 渲染后的 HTML（后端用 goldmark 转，前端直接挂）
+	ReadmeURL   string `json:"readmeUrl,omitempty"`  // 插件自身 README 的原始地址（详情弹窗按需拉取）
+	Readme      string `json:"readme,omitempty"`     // README 原文（旧字段，兼容内联清单）
+	ReadmeHTML  string `json:"readmeHtml,omitempty"` // README 渲染后的 HTML（旧字段，兼容内联清单）
 	Tier        string `json:"tier"`
 	Source      string `json:"source,omitempty"` // 来自哪个源（registry 地址）；只由宿主按来源填
 	// Permissions / Hosts 只用于「安装确认」弹窗展示插件会申请什么能力、访问哪些主机；最终以插件包内 manifest 为准。
@@ -93,6 +94,7 @@ type marketItem struct {
 	Author      string `json:"author,omitempty"`
 	Icon        string `json:"icon,omitempty"`
 	Homepage    string `json:"homepage,omitempty"`
+	ReadmeURL   string `json:"readmeUrl,omitempty"`
 	Readme      string `json:"readme,omitempty"`
 	Tier        string `json:"tier,omitempty"`
 	// Permissions / Network 便于注册表在索引里预先声明能力与主机，供安装确认弹窗展示。
@@ -154,6 +156,7 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 			Author:      it.Author,
 			Icon:        it.Icon,
 			Homepage:    it.Homepage,
+			ReadmeURL:   it.ReadmeURL,
 			Readme:      it.Readme,
 			ReadmeHTML:  renderReadme(it.Readme),
 			Tier:        tier,
@@ -290,6 +293,94 @@ func renderReadme(src string) string {
 		return ""
 	}
 	return buf.String()
+}
+
+// ErrPluginReadmeUnavailable README 拉取失败（网络/404/不是允许的主机）。
+var ErrPluginReadmeUnavailable = errors.New("插件说明暂时读不到")
+
+// readmeExtraHosts 额外允许的 README 主机（自建镜像用，逗号分隔）。
+// 默认只允许 GitHub raw；镜像走 http 时需要显式配置并自行承担信任。
+func readmeExtraHosts() map[string]bool {
+	raw := strings.TrimSpace(os.Getenv("KRSS_PLUGIN_README_HOSTS"))
+	if raw == "" {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, h := range strings.Split(raw, ",") {
+		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
+			out[h] = true
+		}
+	}
+	return out
+}
+
+// readmeHostAllowed 默认只放行 https://raw.githubusercontent.com；显式配置的镜像主机
+// 同时允许 https 与 http（内网镜像常见纯 http）。
+func readmeHostAllowed(u *url.URL) bool {
+	host := strings.ToLower(u.Host)
+	if strings.EqualFold(host, "raw.githubusercontent.com") && u.Scheme == "https" {
+		return true
+	}
+	if readmeExtraHosts()[host] && (u.Scheme == "https" || u.Scheme == "http") {
+		return true
+	}
+	return false
+}
+
+// readmeCacheTTL README 内存缓存时长：README 更新不频繁，按 URL 缓存即可。
+const readmeCacheTTL = 10 * time.Minute
+
+// readmeMaxBytes 单个 README 上限，防止异常大文件占内存。
+const readmeMaxBytes = 2 << 20
+
+type readmeCacheEntry struct {
+	html    string
+	fetched time.Time
+}
+
+// readmeCache 进程内按 URL 缓存 README 渲染结果。
+var readmeCache = struct {
+	mu sync.Mutex
+	m  map[string]readmeCacheEntry
+}{m: map[string]readmeCacheEntry{}}
+
+// FetchPluginReadme 按插件自身 README 的原始地址拉取 Markdown 并转成 HTML。
+// 只允许 raw.githubusercontent.com：这里拉的是仓库文件，不是任意站点，避免变成通用代理。
+func (s *pluginService) FetchPluginReadme(ctx context.Context, rawURL string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || !readmeHostAllowed(u) {
+		return "", ErrPluginReadmeUnavailable
+	}
+	readmeCache.mu.Lock()
+	if e, ok := readmeCache.m[u.String()]; ok && time.Since(e.fetched) < readmeCacheTTL {
+		readmeCache.mu.Unlock()
+		return e.html, nil
+	}
+	readmeCache.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return "", ErrPluginReadmeUnavailable
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrPluginReadmeUnavailable, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("%w: 返回 %d", ErrPluginReadmeUnavailable, resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, readmeMaxBytes+1))
+	if err != nil || int64(len(body)) > readmeMaxBytes {
+		return "", ErrPluginReadmeUnavailable
+	}
+	html := renderReadme(string(body))
+	readmeCache.mu.Lock()
+	readmeCache.m[u.String()] = readmeCacheEntry{html: html, fetched: time.Now()}
+	readmeCache.mu.Unlock()
+	return html, nil
 }
 
 // marketState 把 registry 条目与本机已装插件合并出安装/更新状态。

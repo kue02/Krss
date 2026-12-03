@@ -1485,7 +1485,9 @@
       "qr_refresh": "刷新二维码",
       "qr_risk_control": "知乎风控拦截了当前网络（服务器 IP 被判定异常），扫码登录无法完成。请改用「粘贴 Cookie」，或给知乎配置干净的代理后重试。",
       "open_verify": "打开安全验证"
-    }
+    },
+    "detail_loading": "正在读取 README…",
+    "detail_read_failed": "暂时读不到这个插件的 README。"
   },
   "automation": {
     "title": "自动化",
