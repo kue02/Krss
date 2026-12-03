@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { getRefreshStatus, refreshAllFeeds, refreshFeeds } from "@/api";
+import { getRefreshStatus, isRefreshInProgress, refreshAllFeeds, refreshFeeds } from "@/api";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useFolders } from "@/hooks/useFolders";
 import { showToast } from "@/stores/toast-store";
@@ -94,7 +94,11 @@ export function useViewRefresh(selection: SelectionType, contentType: ContentTyp
     try {
       if (ids.length > 0) await refreshFeeds(ids);
       else await refreshAllFeeds();
-    } catch {
+    } catch (err) {
+      if (isRefreshInProgress(err)) {
+        // 已有一轮在跑：进度轮询继续跟着它显示，不当作失败、也别清本地状态
+        return;
+      }
       stopPolling();
       setLocalRefreshing(false);
       setProgress(null);
