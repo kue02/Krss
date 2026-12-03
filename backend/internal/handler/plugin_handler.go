@@ -60,7 +60,8 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.DELETE("/plugins/:id", h.Uninstall)
 	g.GET("/plugins/:id/settings", h.GetSettings)
 	g.PUT("/plugins/:id/settings", h.PutSettings)
-	// 站点共享凭证（契约 v2）：只回 manifest.credentialSites 声明过的站点，值一律掩码。
+	// 站点共享凭证（契约 v2）：只回 manifest.credentialSites 声明过的站点。
+	// GET 返回真值——插件自身要用真实 Cookie 去调第三方；信任模型与 permissions 一致（本机单用户，非沙箱）。
 	g.GET("/plugins/:id/credentials", h.PluginCredentials)
 	g.PUT("/plugins/:id/credentials", h.PutPluginCredentials)
 	g.POST("/plugins/:id/actions/:actionId/test", h.TestAction)
