@@ -194,7 +194,7 @@ describe("设置 → 插件（55-8）", () => {
     expect(group.contains(screen.getByText("section-for-demo"))).toBe(true);
   });
 
-  it("内置插件没有「卸载」按钮（内置不能卸载）", async () => {
+  it("内置插件没有「卸载」入口（内置不能卸载）", async () => {
     mocks.fetchPlugins.mockResolvedValue([
       plugin({ id: "demo", builtin: true, transport: "builtin" }),
     ]);
@@ -202,6 +202,8 @@ describe("设置 → 插件（55-8）", () => {
     render(<PluginsSettings />);
     await screen.findByText("Demo 插件");
 
+    // 卸载收在行尾「⋯」菜单里：内置插件连菜单都不给
+    expect(screen.queryByLabelText("automation.more_actions")).toBeNull();
     expect(screen.queryByText("plugins.uninstall")).toBeNull();
   });
 
@@ -221,8 +223,9 @@ describe("设置 → 插件（55-8）", () => {
     render(<PluginsSettings />);
     await screen.findByText("Demo Ext");
 
-    // 卡片上的「卸载」→ 打开确认弹窗
-    fireEvent.click(screen.getByText("plugins.uninstall"));
+    // 行尾「⋯」菜单 → 「卸载」→ 二次确认弹窗
+    fireEvent.click(screen.getByLabelText("automation.more_actions"));
+    fireEvent.click(await screen.findByText("plugins.uninstall"));
     expect(
       await screen.findByText("plugins.uninstall_confirm_title"),
     ).toBeTruthy();
@@ -254,7 +257,8 @@ describe("设置 → 插件（55-8）", () => {
     render(<PluginsSettings />);
     await screen.findByText("Demo Ext");
 
-    fireEvent.click(screen.getByText("plugins.uninstall"));
+    fireEvent.click(screen.getByLabelText("automation.more_actions"));
+    fireEvent.click(await screen.findByText("plugins.uninstall"));
     await screen.findByText("plugins.uninstall_confirm_title");
 
     fireEvent.click(screen.getByText("actions.cancel"));
@@ -293,5 +297,64 @@ describe("设置 → 插件（55-8）", () => {
     await waitFor(() =>
       expect(mocks.installFromMarket).toHaveBeenCalledWith("bark", "0.0.1"),
     );
+  });
+
+  it("发现：点「查看详情」弹窗渲染 README 与主页外链，未装也能看", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    mocks.fetchPluginMarket.mockResolvedValue([
+      {
+        id: "bark",
+        name: "Bark 推送",
+        description: "推送到手机",
+        version: "0.0.1",
+        author: "krss",
+        homepage: "https://github.com/kue02/krss/tree/main/plugins/bark",
+        readmeHtml: "<h2>配置</h2><p>填 <code>device_key</code> 即可。</p>",
+        tier: "official",
+        platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 1 } },
+        installed: false,
+        updateAvailable: false,
+      },
+    ]);
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("Bark 推送");
+
+    fireEvent.click(screen.getByText("plugins.detail_open"));
+
+    // README 是后端转好的 HTML，前端消毒后渲染 —— 标题/正文/行内代码都要在
+    expect(await screen.findByText("配置")).toBeTruthy();
+    expect(screen.getByText("device_key")).toBeTruthy();
+    const link = screen.getByText("plugins.detail_homepage").closest("a");
+    expect(link?.getAttribute("href")).toBe(
+      "https://github.com/kue02/krss/tree/main/plugins/bark",
+    );
+    // 外链必须新开标签，否则详情弹窗里点一下就把应用导走了
+    expect(link?.getAttribute("target")).toBe("_blank");
+    expect(link?.getAttribute("rel")).toContain("noopener");
+  });
+
+  it("发现：插件没有 README 时详情弹窗给占位文案，不崩", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    mocks.fetchPluginMarket.mockResolvedValue([
+      {
+        id: "bare",
+        name: "裸插件",
+        description: "",
+        version: "0.0.1",
+        platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 1 } },
+        installed: false,
+        updateAvailable: false,
+      },
+    ]);
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("裸插件");
+
+    fireEvent.click(screen.getByText("plugins.detail_open"));
+
+    expect(await screen.findByText("plugins.detail_empty")).toBeTruthy();
   });
 });

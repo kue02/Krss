@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yuin/goldmark"
+
 	"github.com/kue02/krss/sdk/plugin"
 )
 
@@ -58,6 +60,9 @@ type MarketItem struct {
 	Version          string                    `json:"version"` // 源里的最新版本
 	Author           string                    `json:"author,omitempty"`
 	Icon             string                    `json:"icon,omitempty"`
+	Homepage         string                    `json:"homepage,omitempty"` // 插件主页（仓库里的插件目录）
+	Readme           string                    `json:"readme,omitempty"`   // README 原文（Markdown），详情面板渲染
+	ReadmeHTML       string                    `json:"readmeHtml,omitempty"` // README 渲染后的 HTML（后端用 goldmark 转，前端直接挂）
 	Tier             string                    `json:"tier"`
 	Platforms        map[string]MarketPlatform `json:"platforms"`
 	Installed        bool                      `json:"installed"`
@@ -80,6 +85,8 @@ type marketItem struct {
 	Version     string                    `json:"version"`
 	Author      string                    `json:"author,omitempty"`
 	Icon        string                    `json:"icon,omitempty"`
+	Homepage    string                    `json:"homepage,omitempty"`
+	Readme      string                    `json:"readme,omitempty"`
 	Tier        string                    `json:"tier,omitempty"`
 	Platforms   map[string]MarketPlatform `json:"platforms"`
 }
@@ -132,6 +139,9 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 			Version:     it.Version,
 			Author:      it.Author,
 			Icon:        it.Icon,
+			Homepage:    it.Homepage,
+			Readme:      it.Readme,
+			ReadmeHTML:  renderReadme(it.Readme),
 			Tier:        tier,
 			Platforms:   it.Platforms,
 		})
@@ -178,6 +188,23 @@ func downloadAndVerify(ctx context.Context, client *http.Client, platform Market
 		return nil, fmt.Errorf("%w: 插件包 sha256 不匹配（期望 %s，实际 %s）", ErrPluginMarketChecksum, want, got)
 	}
 	return raw, nil
+}
+
+// renderReadme 把 README 的 Markdown 转成 HTML。
+//
+// 为什么在后端转：前端没有 remark 生态的直接依赖，加一套要改 bun.lock（CI 用
+// --frozen-lockfile）；后端 goldmark 是纯 Go，转换一次随 registry 缓存复用。
+// 安全口径：goldmark 默认不解析内联 HTML（raw HTML 原样转义），README 里的
+// <script> 之类不会变成标签；前端再过一遍 parseHtml 的 rehype-sanitize 双保险。
+func renderReadme(src string) string {
+	if strings.TrimSpace(src) == "" {
+		return ""
+	}
+	var buf bytes.Buffer
+	if err := goldmark.Convert([]byte(src), &buf); err != nil {
+		return ""
+	}
+	return buf.String()
 }
 
 // marketState 把 registry 条目与本机已装插件合并出安装/更新状态。

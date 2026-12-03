@@ -1424,6 +1424,10 @@
     "uninstall_confirm_body": "Uninstall “{{name}}”? The plugin’s program files, settings and data will all be deleted, and this cannot be undone.",
     "uninstall_confirm": "Uninstall",
     "uninstall_failed": "Uninstall failed: {{reason}}",
+    "detail_open": "Details",
+    "detail_homepage": "Plugin homepage",
+    "detail_readme": "About",
+    "detail_empty": "This plugin has no description.",
     "bark": {
       "label": "Push to phone (Bark)",
       "description": "Used when a rule has no address of its own.",

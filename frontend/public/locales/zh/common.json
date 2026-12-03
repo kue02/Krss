@@ -1421,6 +1421,10 @@
     "uninstall_confirm_body": "确定卸载「{{name}}」？插件的程序文件、设置与数据都会被删除，无法恢复。",
     "uninstall_confirm": "确认卸载",
     "uninstall_failed": "卸载失败：{{reason}}",
+    "detail_open": "查看详情",
+    "detail_homepage": "插件主页",
+    "detail_readme": "说明",
+    "detail_empty": "这个插件没有提供说明。",
     "bark": {
       "label": "推送到手机（Bark）",
       "description": "规则没填地址时用这个。",
