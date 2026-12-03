@@ -427,15 +427,16 @@ func (r *Registry) AllContributions() map[Surface][]Contribution {
 // sanitizeContributions 清掉插件写错的界面项：未知 surface / 没 action（富面板改为校验 page）/
 // 没 id / 同 surface 内 id 重复。
 // 富面板（声明了 Page）：surface 只能是富面板挂点（entry.detail.footer /
-// settings.section / view.toolbar）且插件声明了 ui:custom，否则丢弃 —— 防止把 iframe
+// settings.section）且插件声明了 ui:custom，否则丢弃 —— 防止把 iframe
 // 面板塞进按钮 / 右键菜单。Page 还必须是安全的相对路径（不许绝对路径、不许 ../ 穿越、
 // 不许带协议）。没声明 Page 的旧贡献行为不变。
 // permissions / customAllowed 由调用方在锁内从插件 Meta 取出传入。
 // 丢弃一律留一条 warn（插件作者的错要能在日志里查到，不能静默少一个按钮）。
-// isPanelSurface 允许带 Page 的挂点：详情页脚、设置分区、视图工具栏（沙箱 HTML 面板）。
+// isPanelSurface 允许带 Page 的挂点：详情页脚、设置分区（沙箱 HTML 面板）。
+// view.toolbar 是 app 级动作挂点，前端只渲染 action、不承载 iframe，故不在此列。
 func isPanelSurface(surface Surface) bool {
 	switch surface {
-	case SurfaceEntryDetailFooter, SurfaceSettingsSection, SurfaceViewToolbar:
+	case SurfaceEntryDetailFooter, SurfaceSettingsSection:
 		return true
 	default:
 		return false

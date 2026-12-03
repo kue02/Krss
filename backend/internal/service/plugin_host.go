@@ -80,6 +80,9 @@ type pluginManifest struct {
 	Network *plugin.NetworkConfig `json:"network,omitempty"`
 	// CredentialSites 该插件使用哪些站点的共享凭证（如 ["bilibili"]）。
 	CredentialSites []string `json:"credentialSites,omitempty"`
+	// Sections 设置弹窗里渲染的设置分区（label/options 等 UI 文案以此为准，
+	// 不信插件进程 /meta 自报，避免插件往宿主设置界面注入任意字段）。
+	Sections []plugin.SettingsSection `json:"sections,omitempty"`
 }
 
 // PluginHostState 一个外部插件的运行时状态（排障 / 测试 / 未来 UI 用）。
@@ -627,7 +630,7 @@ func (h *PluginHost) registerLocked(p *externalPluginProcess) error {
 		return fmt.Errorf("%w：需要 v%d，插件报 v%d（插件需用新 SDK 重新编译）", ErrPluginProtocolIncompatible, plugin.ProtocolVersion, got)
 	}
 	// 56-31：外部插件的界面贡献 / 视图 / 权限只认 manifest —— 插件进程自报的不算。
-	remote = plugin.AttachManifest(remote, p.manifest.Contributions, p.manifest.Views, p.manifest.Permissions, p.manifest.Network, p.manifest.CredentialSites)
+	remote = plugin.AttachManifest(remote, p.manifest.Contributions, p.manifest.Views, p.manifest.Permissions, p.manifest.Network, p.manifest.CredentialSites, p.manifest.Sections)
 	h.registry.Unregister(p.id) // 幂等：换一份适配器（旧 client 可能已死）
 	if err := h.registry.Register(remote); err != nil {
 		return fmt.Errorf("注册外部插件失败: %w", err)

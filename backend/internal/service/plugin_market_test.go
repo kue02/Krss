@@ -212,15 +212,25 @@ func TestFetchPluginMarkets_MultiSourcePriority(t *testing.T) {
 
 // TestFetchPluginMarkets_IgnoresSelfReportedTier registry 自报 tier 一律不认，只看来源顺序。
 func TestFetchPluginMarkets_IgnoresSelfReportedTier(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"version":1,"plugins":[{"id":"x","version":"1.0.0","tier":"official","platforms":{}}]}`))
-	}))
-	defer ts.Close()
-	// 作为第二个源：即便自报 official，也必须是 thirdparty。
-	items, err := FetchPluginMarkets(context.Background(), ts.Client(), []string{ts.URL, ts.URL})
+	// 两个不同 host 的源，避免同 URL 被去重后只剩一份而失去对「来源顺序」的验证。
+	newSrv := func(id string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"version":1,"plugins":[{"id":"` + id + `","version":"1.0.0","tier":"official","platforms":{}}]}`))
+		}))
+	}
+	first := newSrv("a")
+	defer first.Close()
+	second := newSrv("b")
+	defer second.Close()
+	// a 只出现在第一个源 → official；b 只出现在第二个源 → 即便自报 official 也必须是 thirdparty。
+	items, err := FetchPluginMarkets(context.Background(), first.Client(), []string{first.URL, second.URL})
 	require.NoError(t, err)
-	require.Len(t, items, 1)
-	require.Equal(t, "official", items[0].Tier, "第一个源 official")
+	bySource := map[string]string{}
+	for _, it := range items {
+		bySource[it.ID] = it.Tier
+	}
+	require.Equal(t, "official", bySource["a"], "第一个源的插件恒为 official")
+	require.Equal(t, "thirdparty", bySource["b"], "第二个源自报 official 也不认，按来源顺序记 thirdparty")
 }
 
 // TestFetchPluginMarkets_AllFail 全部源失败才报错；单源失败跳过。

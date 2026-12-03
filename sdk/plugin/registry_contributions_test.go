@@ -136,8 +136,8 @@ func (p panelPlugin) EntryProcessors() []plugin.EntryProcessor   { return nil }
 func (p panelPlugin) FetchClassifiers() []plugin.FetchClassifier { return nil }
 func (p panelPlugin) Contributions() []plugin.Contribution       { return p.items }
 
-// TestRegistry_Contributions_PanelSurfaces 契约 v2：settings.section / view.toolbar 允许带 Page
-// 走沙箱 HTML 设置页；entry.detail.footer 照旧；按钮类 surface 带 Page 仍丢；不安全路径丢。
+// TestRegistry_Contributions_PanelSurfaces 契约 v2：settings.section / entry.detail.footer
+// 允许带 Page 走沙箱 HTML 面板；view.toolbar 是 app 级动作挂点，带 Page 一律丢；按钮类 surface 带 Page 仍丢；不安全路径丢。
 func TestRegistry_Contributions_PanelSurfaces(t *testing.T) {
 	r := plugin.NewRegistry()
 	require.NoError(t, r.Register(panelPlugin{id: "panel-demo", items: []plugin.Contribution{
@@ -156,8 +156,7 @@ func TestRegistry_Contributions_PanelSurfaces(t *testing.T) {
 	require.Len(t, surfaces[plugin.SurfaceSettingsSection], 1, "设置面板保留、穿越/绝对/协议路径丢掉")
 	require.Equal(t, "settings", surfaces[plugin.SurfaceSettingsSection][0].ID)
 	require.Equal(t, "settings/index.html", surfaces[plugin.SurfaceSettingsSection][0].Page)
-	require.Len(t, surfaces[plugin.SurfaceViewToolbar], 1, "工具栏面板保留、编码穿越丢掉")
-	require.Equal(t, "toolbar", surfaces[plugin.SurfaceViewToolbar][0].ID)
+	require.Empty(t, surfaces[plugin.SurfaceViewToolbar], "工具栏是 app 级动作挂点，不承载 iframe 面板，带 Page 一律丢")
 	require.Len(t, surfaces[plugin.SurfaceEntryDetailFooter], 1)
 	require.Empty(t, surfaces[plugin.SurfaceEntryContextMenu], "按钮类 surface 带 Page 仍丢")
 }
