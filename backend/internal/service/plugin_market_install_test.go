@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,9 +161,14 @@ func TestInstallFromMarket_RejectsIDMismatch(t *testing.T) {
 	_, err := asMarket(t, env.svc).InstallFromMarket(context.Background(), "bark", "")
 	require.ErrorIs(t, err, service.ErrPluginPackageInvalid)
 	_, statErr := os.Stat(filepath.Join(env.pluginsDir, "evil"))
-	require.True(t, os.IsNotExist(statErr), "id 不符的包应被归档移走")
+	require.True(t, os.IsNotExist(statErr), "id 不符的包应被直接删除（不留归档垃圾）")
 	_, statErr = os.Stat(filepath.Join(env.pluginsDir, "bark"))
 	require.True(t, os.IsNotExist(statErr), "不该出现 bark 目录")
+	entries, err := os.ReadDir(env.pluginsDir)
+	require.NoError(t, err)
+	for _, e := range entries {
+		require.NotContains(t, e.Name(), ".removed-", "安装失败不该留下 .removed- 归档目录")
+	}
 }
 
 // TestInstallFromMarket_OfficialRequiresChecksum 官方包缺 sha256 直接拒绝：索引被替换 = 远程执行任意二进制。
@@ -274,3 +280,74 @@ func TestMigrateLegacyExternal_BacksOff(t *testing.T) {
 // platformKey 与 build.sh 的平台命名一致（linux-amd64 / darwin-arm64 …）。
 // service 包里的同名函数不导出，测试包另写一份。
 func platformKey() string { return runtime.GOOS + "-" + runtime.GOARCH }
+
+// TestInstallFromMarket_IDMismatchKeepsPreexistingRow 包内 id 与期望不一致时只能删本次新插入的
+// DB 行；若该 id 在安装前就有记录（属于别的插件），绝不能删——否则会误删无关插件的启停记录。
+func TestInstallFromMarket_IDMismatchKeepsPreexistingRow(t *testing.T) {
+	ctx := context.Background()
+	pkg := pluginZip(t, "evil", "1.0.0")
+	ts := marketServer(t, pkg, "bark", "1.0.0", "official", true)
+	env := newMarketTestEnv(t, ts)
+
+	// 安装前：DB 里已有一条 evil 记录（比如另一个没落目录的插件残留）。
+	require.NoError(t, env.repo.Upsert(ctx, "evil", true))
+
+	_, err := asMarket(t, env.svc).InstallFromMarket(ctx, "bark", "")
+	require.ErrorIs(t, err, service.ErrPluginPackageInvalid)
+
+	rows, err := env.repo.List(ctx)
+	require.NoError(t, err)
+	found := false
+	for _, r := range rows {
+		if r.ID == "evil" {
+			found = true
+		}
+	}
+	require.True(t, found, "安装前就存在的 evil 记录不能因为 id 不符被误删")
+	_, statErr := os.Stat(filepath.Join(env.pluginsDir, "evil"))
+	require.True(t, os.IsNotExist(statErr), "本次解压的 evil 目录仍应被删掉")
+}
+
+// TestInstallFromMarket_CleansOldArchives 更新成功后要清掉该插件自己的旧归档、只留最近 1 份，
+// 且不碰其它插件的归档：否则反复更新会把完整旧版本一直攒在 plugins/ 下占盘。
+func TestInstallFromMarket_CleansOldArchives(t *testing.T) {
+	ctx := context.Background()
+	pkg := pluginZip(t, "bark", "2.0.0")
+	ts := marketServer(t, pkg, "bark", "2.0.0", "official", true)
+	env := newMarketTestEnv(t, ts)
+
+	// 旧版 bark 在盘上 + DB 行（target.Installed=true ⇒ 走更新路径，先 Archive 旧目录）。
+	oldDir := filepath.Join(env.pluginsDir, "bark")
+	require.NoError(t, os.MkdirAll(oldDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(oldDir, "plugin.json"), []byte(
+		`{"id":"bark","name":"测试插件","version":"1.0.0","transport":"http","entrypoint":"./bark"}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(oldDir, "bark"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
+	require.NoError(t, env.repo.Upsert(ctx, "bark", false))
+
+	// 历史上遗留的两份 bark 旧归档 + 一个别的插件的归档（后者必须保持不动）。
+	oldArchive1 := filepath.Join(env.pluginsDir, "bark.removed-20200101T000000Z")
+	oldArchive2 := filepath.Join(env.pluginsDir, "bark.removed-20210101T000000Z")
+	otherArchive := filepath.Join(env.pluginsDir, "other.removed-20200101T000000Z")
+	for _, d := range []string{oldArchive1, oldArchive2, otherArchive} {
+		require.NoError(t, os.MkdirAll(d, 0o755))
+	}
+
+	items, err := env.svc.Catalog(ctx)
+	require.NoError(t, err)
+	require.True(t, catalogHas(items, "bark"), "旧版应先被扫到")
+
+	_, err = asMarket(t, env.svc).InstallFromMarket(ctx, "bark", "")
+	require.NoError(t, err)
+
+	entries, err := os.ReadDir(env.pluginsDir)
+	require.NoError(t, err)
+	var barkArchives []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "bark.removed-") {
+			barkArchives = append(barkArchives, e.Name())
+		}
+	}
+	require.Len(t, barkArchives, 1, "只保留最近 1 份 bark 归档，实际：%v", barkArchives)
+	_, statErr := os.Stat(otherArchive)
+	require.NoError(t, statErr, "别的插件的归档不能被清理")
+}

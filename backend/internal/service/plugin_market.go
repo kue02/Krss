@@ -457,6 +457,13 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 	} else {
 		slog.Warn("plugin market: 安装成功但启用失败", "plugin", id, "err", eerr)
 	}
+	// 新版本已落位：清掉这个插件自己的旧归档，只留最近 1 份（本次更新刚归档的那份）作回滚余量。
+	// 否则反复更新会在 plugins/ 下越攒越多完整旧目录（scanLocked 会跳过它们，功能无碍但一直占盘）。
+	if archived != "" {
+		if cerr := s.host.CleanupArchives(id, 1); cerr != nil {
+			slog.Warn("plugin market: 清理旧版本归档失败", "plugin", id, "err", cerr)
+		}
+	}
 	return catalog, nil
 }
 
@@ -539,6 +546,13 @@ func (s *pluginService) legacyMigrationAllowed(ctx context.Context) bool {
 // 内置插件时代设置存在 settings 表，外部插件存在插件目录的 settings.json，两轨互不相通；
 // 不播种的话，升级用户填过的 Bark 地址 / RSSHub 实例 / ACCESS_KEY 会变成死键（界面显示空、功能失效）。
 // 已存在于插件设置里的键不覆盖：用户在新插件里改过的值优先。
+//
+// 竞态：插件进程启动后用自己的 fileSettings（进程内锁）读写同一个 settings.json，宿主直接改文件
+// 与它之间没有共享锁，极端时序会丢一边的写入。迁移发生在 InstallFromMarket 之后，此时插件通常
+// 已被启用并在跑，所以优先走进程写（host.GetSettings → 合并 → host.PutSettings，整体替换在进程
+// 自己的锁内完成，进程是唯一写入方）；只有进程没起来时才退回直接写文件。
+// 取舍：不加 flock、不引新依赖——进程在跑时以进程为准最省事，也天然把「进程已有的新值」合并进来；
+// 万一 PutSettings 失败再退回文件写，至少不丢迁移数据。宁保守也不覆盖插件已有的新值。
 func (s *pluginService) seedLegacyPluginSettings(ctx context.Context, id string) {
 	if s.settings == nil || s.host == nil {
 		return
@@ -559,9 +573,14 @@ func (s *pluginService) seedLegacyPluginSettings(ctx context.Context, id string)
 	if len(legacyValues) == 0 {
 		return
 	}
-	// 直接写插件目录下的 settings.json，而不是走 host.PutSettings：后者要插件进程在跑，
-	// 而迁移发生在启动期，插件可能还没起来 / 起不来（离线、缺依赖）。文件是插件读的那份，
-	// 写它效果一样，且不依赖进程状态。
+	// 进程在跑：走进程写，避免和它的 fileSettings 抢同一个文件。
+	if _, running := s.host.State(id); running {
+		if s.mergeLegacySettingsViaHost(ctx, id, legacyValues) {
+			return
+		}
+		// PutSettings 失败（进程可能刚好崩了）就退回直接写文件兜底。
+	}
+	// 进程没起来（离线、缺依赖、刚崩）：直接写插件读的那份文件，插件下次启动会读到。
 	dir := filepath.Join(s.host.Dir(), id)
 	path := filepath.Join(dir, "settings.json")
 	current := readSettingsFile(path)
@@ -583,21 +602,72 @@ func (s *pluginService) seedLegacyPluginSettings(ctx context.Context, id string)
 		slog.Warn("legacy plugin migration: 设置迁移失败", "plugin", id, "err", err)
 		return
 	}
+	// 写文件期间插件可能刚起来：再确认一次，起来了就走进程合并，防止它用自己的内存旧值覆盖刚写的。
+	if _, running := s.host.State(id); running {
+		_ = s.mergeLegacySettingsViaHost(ctx, id, legacyValues)
+	}
 	slog.Info("legacy plugin migration: 旧设置已迁到插件", "plugin", id, "keys", len(legacyValues))
 }
 
-// restoreArchived 更新失败时把归档目录挪回原名，尽量别让用户「更新一次插件就没了」。
+// mergeLegacySettingsViaHost 让运行中的插件进程来落盘：读现有值，把旧 DB 值垫在下面
+// （插件已有新值优先、不覆盖），再整体写回。返回 false 表示进程不可用或写失败，调用方退回文件写。
+func (s *pluginService) mergeLegacySettingsViaHost(ctx context.Context, id string, legacy map[string]string) bool {
+	cur, err := s.host.GetSettings(ctx, id)
+	if err != nil {
+		slog.Warn("legacy plugin migration: 读进程设置失败，改用文件写", "plugin", id, "err", err)
+		return false
+	}
+	merged := make(map[string]string, len(cur)+len(legacy))
+	for key, value := range legacy {
+		merged[key] = value
+	}
+	for key, value := range cur {
+		merged[key] = value
+	}
+	// 没有新增键（旧值都已在、且进程值优先）就不必打扰插件进程。
+	if len(merged) == len(cur) {
+		return true
+	}
+	if _, err := s.host.PutSettings(ctx, id, merged); err != nil {
+		slog.Warn("legacy plugin migration: 经进程写设置失败，改用文件写", "plugin", id, "err", err)
+		return false
+	}
+	slog.Info("legacy plugin migration: 旧设置已经进程迁到插件", "plugin", id, "keys", len(legacy))
+	return true
+}
+
+// restoreArchived 安装/更新失败时的补偿：清掉半成品目录，再把归档的旧版本挪回原名，
+// 尽量别让用户「更新一次插件就没了」。
+//
+// 失败可能发生在新目录已经落位之后（InstallPackage 内部 rename 成功、随后 Upsert/syncLocked
+// 报错，或 installPackageAs 判 id 不符时清理不彻底）：此刻 plugins/<id> 已被半成品占用，
+// 直接 rename 归档会因目标存在而静默跳过，结果新旧两头空——用户旧插件没了、新插件也残缺。
+// 所以先把占位的目标目录删掉（半成品本来就该丢，留着只是垃圾），再还原归档。
 func (s *pluginService) restoreArchived(id, archived string) {
-	if archived == "" || s.host == nil {
+	if s.host == nil {
 		return
 	}
 	target := filepath.Join(s.host.Dir(), id)
+	// 目标存在 = 半成品新目录占着位（更新或首次安装失败都可能出现，后者没有归档可还原）。
+	// 先删掉它，否则下面 rename 会因目标存在而失败/静默跳过，留下半成品。删不动就保留归档
+	// （比留着半成品值钱），两个路径都打进日志让用户手工救。
 	if _, err := os.Stat(target); err == nil {
+		if err := os.RemoveAll(target); err != nil {
+			slog.Error("plugin market: 安装失败回滚时删不掉半成品目录，归档未还原，请手工恢复",
+				"plugin", id, "target", target, "archive", archived, "err", err)
+			return
+		}
+	}
+	if archived == "" {
 		return
 	}
 	if err := os.Rename(archived, target); err != nil {
-		slog.Warn("plugin market: 更新失败且回滚旧版本失败", "plugin", id, "err", err)
+		slog.Error("plugin market: 更新失败且回滚旧版本失败，归档未还原，请手工恢复",
+			"plugin", id, "target", target, "archive", archived, "err", err)
+		return
 	}
+	// 归档目录是旧插件目录整体改名而来，里面的 settings.json（用户旧值）随 rename 原样成了
+	// 目标目录的设置——回灌已由 rename 完成，无需再合并。
 }
 
 // restorePluginSettings 把归档目录里的 settings.json 合并进新装目录（旧值优先，新包自带的键保留）。

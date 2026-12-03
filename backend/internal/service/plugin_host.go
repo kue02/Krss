@@ -25,6 +25,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -758,6 +759,67 @@ func (h *PluginHost) Archive(id string) (string, error) {
 	delete(h.procs, id)
 	h.registry.Unregister(id)
 	return archivePath, nil
+}
+
+// Remove 直接删除一个插件目录（不保留归档），用于「刚解压出来、还没交给用户」的失败清理。
+// 与 Archive 的区别：Archive 是给用户可恢复的卸载留底；这里是安装失败的半成品，留底只会变垃圾。
+// 停进程（若有）→ 删目录 → 摘注册表，删目录失败只返回错误不 panic。
+func (h *PluginHost) Remove(id string) error {
+	if h == nil {
+		return ErrPluginNotFound
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, ok := h.procs[id]; ok {
+		h.stopLocked(id)
+	}
+	dir := filepath.Join(h.dir, id)
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("删除插件目录 %s 失败: %w", dir, err)
+	}
+	delete(h.procs, id)
+	h.registry.Unregister(id)
+	return nil
+}
+
+// CleanupArchives 清理某个插件自己的旧归档目录（<id>.removed-*），只保留最近 keep 份。
+// 更新成功后调用：scanLocked 会跳过归档目录所以功能无碍，但反复更新会把完整旧版本一直攒在
+// plugins/ 下占盘。只按 <id>.removed- 前缀精确匹配，不碰别的插件的归档，也不碰在用的 <id>。
+// 归档名里的时间戳是 UTC、定长（20060102T150405Z），字典序即时间序，排序后留末 keep 个。
+func (h *PluginHost) CleanupArchives(id string, keep int) error {
+	if h == nil || strings.TrimSpace(id) == "" {
+		return nil
+	}
+	if keep < 0 {
+		keep = 0
+	}
+	entries, err := os.ReadDir(h.dir)
+	if err != nil {
+		return fmt.Errorf("扫插件目录 %s 失败: %w", h.dir, err)
+	}
+	prefix := id + archivedPluginMarker
+	names := make([]string, 0, 4)
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), prefix) {
+			names = append(names, e.Name())
+		}
+	}
+	if len(names) <= keep {
+		return nil
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(names)))
+	var firstErr error
+	for _, name := range names[keep:] {
+		if err := os.RemoveAll(filepath.Join(h.dir, name)); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			logger.Warn("external plugin: 清理旧归档失败",
+				"module", "service", "action", "cleanup", "resource", "plugin", "result", "failed",
+				"plugin_id", id, "archive", name, "error", err)
+		}
+	}
+	return firstErr
 }
 
 // InstallPackage 安装一个 zip 插件包（设置页「添加插件」用）。

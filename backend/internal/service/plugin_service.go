@@ -226,20 +226,44 @@ func (s *pluginService) installPackageAs(ctx context.Context, wantID, filename s
 	if s.host == nil {
 		return nil, fmt.Errorf("%w：这个部署没有启用外部插件宿主", ErrPluginPackageInvalid)
 	}
+	// 先记下安装前已有的插件 id：包内 id 事先猜不到，只能装完再比对；判断「这条 DB 行是不是
+	// 本次安装新插入的」必须靠这个快照，否则会误删一个恰好同 id 但无关的插件记录。
+	before := s.snapshotPluginIDs(ctx)
 	installedID, err := s.host.InstallPackage(ctx, filename, r, size)
 	if err != nil {
 		return nil, err
 	}
 	if wantID != "" && !strings.EqualFold(installedID, wantID) {
-		if _, aerr := s.host.Archive(installedID); aerr != nil {
-			slog.Warn("plugin install: 包内 id 与索引不一致，清理失败", "want", wantID, "got", installedID, "err", aerr)
+		// 只删本次刚解压出来的目录：Archive 会留下 .removed- 垃圾目录，安装失败不该留垃圾。
+		if rerr := s.host.Remove(installedID); rerr != nil {
+			slog.Warn("plugin install: 包内 id 与索引不一致，清理目录失败", "want", wantID, "got", installedID, "err", rerr)
 		}
-		if s.plugins != nil {
-			_ = s.plugins.Delete(ctx, installedID)
+		// 只删本次安装新插入的 DB 行（InstallPackage 落位后会 Upsert 一条）：安装前就存在的
+		// 同 id 行属于别的插件，绝不能删；快照拿不到时保守跳过，宁留残留也不误删。
+		if before != nil && !before[installedID] {
+			if derr := s.plugins.Delete(ctx, installedID); derr != nil {
+				slog.Warn("plugin install: 包内 id 与索引不一致，清理 DB 行失败", "want", wantID, "got", installedID, "err", derr)
+			}
 		}
 		return nil, fmt.Errorf("%w：包内插件 id 是 %s，与索引声明的 %s 不一致", ErrPluginPackageInvalid, installedID, wantID)
 	}
 	return s.Catalog(ctx)
+}
+
+// snapshotPluginIDs 取安装前 plugins 表里已有的 id 集合；List 失败返回 nil（调用方据此保守跳过删除）。
+func (s *pluginService) snapshotPluginIDs(ctx context.Context) map[string]bool {
+	if s.plugins == nil {
+		return nil
+	}
+	rows, err := s.plugins.List(ctx)
+	if err != nil {
+		return nil
+	}
+	ids := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		ids[r.ID] = true
+	}
+	return ids
 }
 
 func (s *pluginService) Catalog(ctx context.Context) ([]plugin.CatalogItem, error) {
