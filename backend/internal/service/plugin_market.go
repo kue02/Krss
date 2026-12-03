@@ -397,7 +397,7 @@ func (s *pluginService) SearchMarket(ctx context.Context, query string) ([]Marke
 }
 
 // InstallFromMarket 从官方市场安装/更新一个插件：下载当前平台包 → 校验 sha256 → 落盘安装。
-// 已安装时先归档旧目录（Uninstall 的归档语义）再装新包，实现「更新」。
+// 已安装时先 Archive 归档旧目录（留底作回滚余量）再装新包，实现「更新」。
 func (s *pluginService) InstallFromMarket(ctx context.Context, id, version string) ([]plugin.CatalogItem, error) {
 	items, err := s.Market(ctx)
 	if err != nil {

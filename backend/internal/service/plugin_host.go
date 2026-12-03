@@ -731,9 +731,10 @@ func (h *PluginHost) Stop() {
 	}
 }
 
-// Archive 卸载一个外部插件：进程在跑先停，插件目录改名为 <id>.removed-<UTC 时间戳>
+// Archive 把一个外部插件的目录改名留底：进程在跑先停，插件目录改名为 <id>.removed-<UTC 时间戳>
 // （不真删，可人工恢复），从 procs 移除并摘注册表，返回归档后的目录路径。
-// 改名后目录已不叫 <id>，Ensure/scanLocked 不会立刻把它重新扫成「新发现的插件」。
+// 注意：这只给「市场更新」用（装新版本前把旧目录留下作回滚余量），**不再用于卸载**——
+// 卸载走 Remove 彻底删除。改名后目录已不叫 <id>，Ensure/scanLocked 不会立刻把它重新扫成「新发现的插件」。
 // 目录本来就不在时返回空串（仅摘注册表），仍算成功（幂等）。
 func (h *PluginHost) Archive(id string) (string, error) {
 	if h == nil {
@@ -761,8 +762,9 @@ func (h *PluginHost) Archive(id string) (string, error) {
 	return archivePath, nil
 }
 
-// Remove 直接删除一个插件目录（不保留归档），用于「刚解压出来、还没交给用户」的失败清理。
-// 与 Archive 的区别：Archive 是给用户可恢复的卸载留底；这里是安装失败的半成品，留底只会变垃圾。
+// Remove 直接删除一个插件目录（不保留归档）。两处用：① 卸载外部插件（用户明确要清干净）；
+// ② 「刚解压出来、还没交给用户」的安装失败半成品清理（留底只会变垃圾）。
+// 与 Archive 的区别：Archive 改名留底供市场更新回滚；Remove 是 os.RemoveAll 真删。
 // 停进程（若有）→ 删目录 → 摘注册表，删目录失败只返回错误不 panic。
 func (h *PluginHost) Remove(id string) error {
 	if h == nil {
