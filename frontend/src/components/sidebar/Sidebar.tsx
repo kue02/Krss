@@ -67,7 +67,7 @@ import {
   useSidebarHotkeys,
   type SidebarTarget,
 } from "@/hooks/useSidebarHotkeys";
-import { refreshFeeds, updateFeed as updateFeedApi, updateFolder as updateFolderApi } from "@/api";
+import { isRefreshInProgress, refreshFeeds, updateFeed as updateFeedApi, updateFolder as updateFolderApi } from "@/api";
 import { showToast } from "@/stores/toast-store";
 import { queryClient } from "@/lib/queryClient";
 import { requestEntriesHeadSync } from "@/lib/entries-head-sync";
@@ -932,7 +932,11 @@ function SidebarImpl({
             ? t("entry.refreshing_n_feeds", { count: ids.length })
             : t("entry.refreshing_all"),
         );
-      } catch {
+      } catch (err) {
+        if (isRefreshInProgress(err)) {
+          showToast(t("feeds.refresh_in_progress"));
+          return;
+        }
         showToast(t("entry.refresh_failed"));
       }
       void label;
