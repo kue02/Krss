@@ -1073,6 +1073,10 @@ func (s *pluginService) PutMirrorSettings(ctx context.Context, enabled bool, pre
 			clean = append(clean, p)
 		}
 	}
+	// 打开但没填前缀：回退内置默认，而不是写成 off（否则开关会自己弹回去）。
+	if enabled && len(clean) == 0 {
+		clean = append(clean, defaultGitHubMirrors...)
+	}
 	value := "off"
 	if enabled && len(clean) > 0 {
 		value = strings.Join(clean, ",")

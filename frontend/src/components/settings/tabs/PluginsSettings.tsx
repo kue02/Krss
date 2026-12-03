@@ -406,7 +406,12 @@ function MirrorSettingsBar() {
         <HeroSwitch
           isSelected={enabled}
           isDisabled={saving}
-          onChange={(next: boolean) => void persist(next, prefixes)}
+          onChange={(next: boolean) => {
+            // 打开时若输入框为空，用内置默认前缀，避免后端把「空前缀 + 开启」当成关闭。
+            const value = next && !prefixes.trim() ? "https://gh-proxy.com" : prefixes;
+            if (next && !prefixes.trim()) setPrefixes(value);
+            void persist(next, value);
+          }}
           aria-label={t("plugins.mirror_title")}
         />
       </div>
