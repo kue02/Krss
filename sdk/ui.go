@@ -1,7 +1,7 @@
 // 插件沙箱界面的静态资源通道（56-24 的插件侧，56-26 落到 SDK）。
 //
 // 宿主把 `/api/plugins/<id>/ui/<rest>` 原样代理到插件进程的 `GET /ui/<rest>`
-// （见 internal/plugin/remote.go 的 UIAsset）。插件不必自己写 HTTP handler：
+// （见 sdk/plugin/remote.go 的 UIAsset）。插件不必自己写 HTTP handler：
 // 实现 `plugin.UIAssets` 返回一个 FS（一般 `//go:embed ui`）即可。
 //
 // bridge.js 例外：**永远发 SDK 内嵌的那份**（sdk/ui/bridge.js），插件目录里放同名文件也不生效。

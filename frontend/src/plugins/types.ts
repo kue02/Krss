@@ -1,5 +1,5 @@
 /**
- * 插件模块前端契约（与后端 GET /api/plugins 一一对应）。
+ * 插件模块前端契约（与后端 GET /api/plugins 一一对应；Go 侧契约见 sdk/plugin/）。
  *
  * 后端形状见 backend/internal/handler/plugin_handler.go 的 pluginCatalogItem：
  * 清单只管「是什么、开没开、声明了哪些动作与设置段」；设置段的界面是代码、随包发。
@@ -61,7 +61,7 @@ export interface PluginSettings {
 export const PLUGIN_MASKED_VALUE = "••••••••";
 
 /*
- * 界面贡献（56-4）。后端形状见 backend/internal/plugin/contribution.go 的 Contribution
+ * 界面贡献。后端形状见 sdk/plugin/contribution.go 的 Contribution
  * 与 GET /api/plugins/contributions 的 `{ surfaces: Record<Surface, Contribution[]> }`。
  * 一条 contrib 说的是「哪个挂点上多一个按钮 / 菜单项 / 设置卡片」，点下去调用插件动作。
  */
@@ -128,7 +128,7 @@ export type PluginViewQuery = {
 /**
  * 插件注册的一个视图（56-27 后端 / 56-28 前端）。
  *
- * 后端形状见 backend/internal/plugin/view.go；只含**已启用**插件，
+ * 后端形状见 sdk/plugin/view.go；只含**已启用**插件，
  * 宿主注入 `plugin`，按插件 id 排序。`kind` 的非法值后端已降级成 declarative，
  * 这里仍按字符串收（老前端遇到新 kind 不该炸），渲染前用 `normalizePluginView` 归一。
  */

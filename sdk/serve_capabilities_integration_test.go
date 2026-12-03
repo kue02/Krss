@@ -45,15 +45,15 @@ func TestServe_ExternalRoundTrip(t *testing.T) {
 
 	extractor, ok := pl.(plugin.ReadabilityExtractor)
 	require.True(t, ok)
-	require.True(t, extractor.MatchReadability(&url.URL{Scheme: "https", Host: "mp.weixin.qq.com"}))
-	require.False(t, extractor.MatchReadability(&url.URL{Scheme: "https", Host: "example.com"}))
+	require.True(t, extractor.MatchReadability(context.Background(), &url.URL{Scheme: "https", Host: "mp.weixin.qq.com"}))
+	require.False(t, extractor.MatchReadability(context.Background(), &url.URL{Scheme: "https", Host: "example.com"}))
 	html, err := extractor.ExtractReadable(context.Background(), &url.URL{Host: "mp.weixin.qq.com"}, []byte("hello"))
 	require.NoError(t, err)
 	require.Contains(t, html, "hello")
 
 	renderer, ok := pl.(plugin.OriginalSiteRenderer)
 	require.True(t, ok)
-	require.True(t, renderer.MatchOriginalSite(&url.URL{Scheme: "https", Host: "mp.weixin.qq.com"}))
+	require.True(t, renderer.MatchOriginalSite(context.Background(), &url.URL{Scheme: "https", Host: "mp.weixin.qq.com"}))
 	doc, err := renderer.RenderOriginalSite(context.Background(), &url.URL{Host: "mp.weixin.qq.com"}, []byte("world"))
 	require.NoError(t, err)
 	require.Contains(t, doc, "world")

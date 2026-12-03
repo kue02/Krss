@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertDialog, Button, Chip } from "@heroui/react";
+import { AlertDialog, Button, Chip, Tabs } from "@heroui/react";
 import {
   AtSign,
   Bell,
@@ -12,7 +12,6 @@ import {
   Puzzle,
   Rss,
   Search,
-  Store,
   Upload,
   MonitorPlay,
 } from "lucide-react";
@@ -33,7 +32,6 @@ import { PLUGIN_CONTRIBUTIONS_QUERY_KEY } from "@/plugins/useContributions";
 import { PLUGIN_VIEWS_QUERY_KEY } from "@/plugins/usePluginViews";
 import { queryClient } from "@/lib/queryClient";
 import { HeroSwitch } from "@/components/ui/hero-switch";
-import { SectionCard } from "@/components/settings/settings-primitives";
 
 /**
  * 插件图标：按插件 id 登记；未登记的（含社区/第三方插件）统一回落 Puzzle。
@@ -66,25 +64,29 @@ function pluginIcon(id: string, icon?: string): ComponentType<{ className?: stri
   return PLUGIN_ICONS[id] ?? (icon ? ICON_NAMES[icon] : undefined) ?? Puzzle;
 }
 
+type PluginTabKey = "installed" | "discover";
+
 /**
- * 设置 → 插件（55-8）。
+ * 设置 → 插件。
  *
- * 这一页只做三件事：把清单列出来、能启停、给各插件的设置段留挂点。
- * - 清单 / 启停 / 崩溃原因全走 API（外挂插件与内置插件同一份出参）；
- * - 设置段是**代码**，随前端包发，按插件 id 在 `plugins/registry.tsx` 登记，
- *   没登记的插件只显示卡片（不报错，只是这段还没做）；
- * - 停用后设置段与自动化动作一并消失 —— 这里只管界面，动作失效由后端 dispatch 保证。
+ * 一页两个页签：**已安装**（清单、启停、卸载、各自的设置段）与**发现**（插件市场里的
+ * 全部插件，可搜索、可安装、可更新）。
  *
- * 视觉上与「AI 设置 / 数据控制」同一套外壳：整页一张 SectionCard（图标 + 标题 +
- * 说明 + 右上角操作）。插件区每个插件是一个**细边框分组**（图标/名称/徽标/说明 +
- * 右侧开关与卸载）；启用且有设置段的插件，在分组内用一条分隔线直接接设置段
- * （段自身的标题/说明就是这组选项的标签），不再另套底色面板或「选项」小标题，
- * 整页只保留「页卡 + 插件分组」两层。
+ * 「已安装」的清单 / 启停 / 崩溃原因全走 API；设置段是**代码**，随前端包发，按插件 id
+ * 在 `plugins/registry.tsx` 登记，没登记的插件只显示卡片（不报错，只是这段还没做）；
+ * 停用后设置段与自动化动作一并消失 —— 这里只管界面，动作失效由后端 dispatch 保证。
+ *
+ * 视觉上沿用设置页那张分区卡：整页一张卡，卡头左侧是页签、右侧是当前页签的操作，
+ * 卡内每个插件是一个**细边框分组**（图标/名称/版本/说明 + 右侧开关与卸载）；启用且有
+ * 设置段的插件，在分组内用一条分隔线直接接设置段，不再另套底色面板。
+ *
+ * 没有「内置 / 外部」这类来源标识：插件就是插件，用户不需要知道它是怎么被打包的。
  */
 export function PluginsSettings() {
   const { t } = useTranslation();
+  const [tab, setTab] = useState<PluginTabKey>("installed");
   const [plugins, setPlugins] = useState<PluginMeta[] | null>(null);
-  // 两个错误分开存：市场拉取失败不该把「本地插件清单」那一段的错误条也点亮，
+  // 两个错误分开存：市场拉取失败不该把「已安装」那一段的错误条也点亮，
   // 反过来也一样 —— 否则用户看到报错却不知道是哪一块坏了。
   const [listError, setListError] = useState<string | null>(null);
   const [marketError, setMarketError] = useState<string | null>(null);
@@ -96,7 +98,7 @@ export function PluginsSettings() {
   const [pendingUninstall, setPendingUninstall] = useState<PluginMeta | null>(
     null,
   );
-  // 官方插件市场：清单、搜索词、正在安装的插件 id
+  // 发现页：市场清单、搜索词、正在安装的插件 id
   const [market, setMarket] = useState<MarketPlugin[] | null>(null);
   const [marketQuery, setMarketQuery] = useState("");
   const [installingId, setInstallingId] = useState<string | null>(null);
@@ -115,7 +117,7 @@ export function PluginsSettings() {
     };
   }, []);
 
-  // 市场清单与本地清单并行加载；市场失败不阻塞本页（只提示市场那一段）。
+  // 市场清单与本地清单并行加载；市场失败不阻塞本页（只在发现页提示）。
   useEffect(() => {
     let alive = true;
     fetchPluginMarket()
@@ -262,307 +264,354 @@ export function PluginsSettings() {
     }
   }, [pendingUninstall, t]);
 
-  return (
-    <div className="space-y-5">
-      <SectionCard
-        icon={<Puzzle className="size-4" />}
-        title={t("plugins.settings")}
-        description={t("plugins.install_hint")}
-        action={
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".zip,application/zip"
-              className="hidden"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                // 清空 value：同一个包重选一次也要能触发 onChange
-                event.target.value = "";
-                if (file) void installPackage(file);
-              }}
-            />
-            <Button
-              size="sm"
-              variant="outline"
-              className="shrink-0"
-              isDisabled={rescanning || uploading}
-              onPress={() => void rescan()}
-            >
-              {rescanning ? t("plugins.rescanning") : t("plugins.rescan")}
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              className="shrink-0"
-              isDisabled={uploading || rescanning}
-              onPress={() => fileInputRef.current?.click()}
-            >
-              <Upload className="size-4" />
-              {uploading ? t("plugins.uploading") : t("plugins.add_plugin")}
-            </Button>
-          </div>
-        }
-      >
-        {listError && pendingUninstall === null && (
-          <p role="alert" className="px-1 pb-1 text-xs text-destructive">
-            {listError}
-          </p>
-        )}
+  // 发现页里「已装 / 可更新」的判断以本机清单为准，后端 marketState 只做兜底：
+  // 刚在已安装页卸载或启停过，市场那份缓存还可能是旧的。
+  const installed = useMemo(() => {
+    const map = new Map<string, PluginMeta>();
+    for (const p of plugins ?? []) map.set(p.id, p);
+    return map;
+  }, [plugins]);
 
-        {!plugins ? (
-          <p className="px-1 py-2 text-xs text-muted-foreground">
-            {t("common.loading")}
-          </p>
-        ) : (
-          <div className="space-y-3">
-            {plugins.map((plugin) => {
-              const Section = PLUGIN_SETTINGS_SECTIONS[plugin.id];
-              const Icon = PLUGIN_ICONS[plugin.id] ?? Puzzle;
-              return (
-                <div
-                  key={plugin.id}
-                  data-testid={`plugin-item-${plugin.id}`}
-                  className="rounded-lg border border-border/60"
+  const installedCount = plugins?.length ?? 0;
+  // 发现页只列「还能装或能更新」的（已装且最新的一律不列，避免一屏都是已安装），
+  // 搜索时例外：用户主动搜某个名字，已装的也要能搜到、看到版本。
+  const discovering = marketQuery.trim() !== "";
+
+  return (
+    <div className="space-y-4">
+      <section className="overflow-hidden rounded-2xl border border-border/60 bg-card/30 shadow-nf-sm">
+        {/* 卡头：左页签、右操作 —— 两个页签共用一张卡，不叠卡片 */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/50 px-4 py-3">
+          <Tabs.Root
+            selectedKey={tab}
+            onSelectionChange={(key) => setTab(key as PluginTabKey)}
+          >
+            <Tabs.List>
+              <Tabs.Tab id="installed">
+                <span className="inline-flex items-center gap-1.5">
+                  {t("plugins.tab_installed")}
+                  {plugins && (
+                    <span className="rounded-full bg-default/50 px-1.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+                      {installedCount}
+                    </span>
+                  )}
+                </span>
+              </Tabs.Tab>
+              <Tabs.Tab id="discover">{t("plugins.tab_discover")}</Tabs.Tab>
+            </Tabs.List>
+          </Tabs.Root>
+
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {tab === "installed" ? (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".zip,application/zip"
+                  className="hidden"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    // 清空 value：同一个包重选一次也要能触发 onChange
+                    event.target.value = "";
+                    if (file) void installPackage(file);
+                  }}
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="shrink-0"
+                  isDisabled={rescanning || uploading}
+                  onPress={() => void rescan()}
                 >
-                  {/* 卡头：图标 + 名称/徽标/版本/说明/错误 + 右侧开关与卸载 */}
-                  <div className="flex flex-wrap items-start justify-between gap-3 p-3.5">
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                        <Icon className="size-4" aria-hidden />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <h3 className="text-sm font-medium text-foreground">
-                            {plugin.name}
-                          </h3>
-                          {plugin.builtin && (
-                            <Chip
-                              size="sm"
-                              variant="tertiary"
-                              className="border border-border text-muted-foreground"
-                            >
-                              {t("plugins.builtin")}
-                            </Chip>
-                          )}
-                          {plugin.transport === "http" && (
-                            <Chip
-                              size="sm"
-                              variant="tertiary"
-                              className="border border-border text-muted-foreground"
-                            >
-                              {t("plugins.external")}
-                            </Chip>
-                          )}
-                          {plugin.version && (
-                            <span className="text-[11px] text-muted-foreground/70">
-                              v{plugin.version}
+                  {rescanning ? t("plugins.rescanning") : t("plugins.rescan")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  className="shrink-0"
+                  isDisabled={uploading || rescanning}
+                  onPress={() => fileInputRef.current?.click()}
+                >
+                  <Upload className="size-4" />
+                  {uploading ? t("plugins.uploading") : t("plugins.add_plugin")}
+                </Button>
+              </>
+            ) : (
+              <>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    type="search"
+                    value={marketQuery}
+                    placeholder={t("plugins.market_search_placeholder")}
+                    aria-label={t("plugins.market_search")}
+                    onChange={(event) => setMarketQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") void runMarketSearch();
+                    }}
+                    className="h-8 w-44 rounded-md border border-border bg-background pl-7 pr-2 text-xs text-foreground outline-none focus:border-primary"
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="shrink-0"
+                  onPress={() => void runMarketSearch()}
+                >
+                  {t("plugins.market_search")}
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="px-3 py-2">
+          {tab === "installed" ? (
+            <>
+              {listError && pendingUninstall === null && (
+                <p role="alert" className="px-1.5 pb-1 pt-2 text-xs text-destructive">
+                  {listError}
+                </p>
+              )}
+
+              {!plugins ? (
+                <p className="px-1.5 py-4 text-xs text-muted-foreground">
+                  {t("common.loading")}
+                </p>
+              ) : plugins.length === 0 ? (
+                <div className="flex flex-col items-start gap-3 px-1.5 py-6">
+                  <div>
+                    <p className="text-sm font-medium text-foreground">
+                      {t("plugins.installed_empty_title")}
+                    </p>
+                    <p className="mt-1 max-w-prose text-xs leading-relaxed text-muted-foreground">
+                      {t("plugins.installed_empty_desc")}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onPress={() => setTab("discover")}
+                  >
+                    {t("plugins.installed_empty_action")}
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-3 py-1.5">
+                  {plugins.map((plugin) => {
+                    const Section = PLUGIN_SETTINGS_SECTIONS[plugin.id];
+                    const Icon = PLUGIN_ICONS[plugin.id] ?? Puzzle;
+                    return (
+                      <div
+                        key={plugin.id}
+                        data-testid={`plugin-item-${plugin.id}`}
+                        className="rounded-lg border border-border/60"
+                      >
+                        {/* 卡头：图标 + 名称/版本/说明/错误 + 右侧开关与卸载 */}
+                        <div className="flex flex-wrap items-start justify-between gap-3 p-3.5">
+                          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                            <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                              <Icon className="size-4" aria-hidden />
                             </span>
-                          )}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                                <h3 className="text-sm font-medium text-foreground">
+                                  {plugin.name}
+                                </h3>
+                                {plugin.version && (
+                                  <span className="text-[11px] tabular-nums text-muted-foreground/70">
+                                    v{plugin.version}
+                                  </span>
+                                )}
+                              </div>
+
+                              {plugin.description && (
+                                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                                  {plugin.description}
+                                </p>
+                              )}
+
+                              {/* 崩溃 / 起不来：宿主把原因写在 lastError 里，用户得一眼看见为什么点了没反应 */}
+                              {plugin.lastError && (
+                                <p className="mt-1 text-xs text-destructive">
+                                  {plugin.lastError}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 flex-col items-end gap-2">
+                            <HeroSwitch
+                              aria-label={plugin.name}
+                              isSelected={plugin.enabled}
+                              isDisabled={busyId === plugin.id}
+                              onChange={(checked: boolean) =>
+                                void toggle(plugin, checked)
+                              }
+                            >
+                              {plugin.enabled
+                                ? t("plugins.enabled")
+                                : t("plugins.disabled")}
+                            </HeroSwitch>
+
+                            {/* 只有外部进程插件能卸载：编译进二进制的内置插件不给入口 */}
+                            {plugin.transport === "http" && (
+                              <Button
+                                size="sm"
+                                variant="danger-soft"
+                                isDisabled={busyId === plugin.id}
+                                onPress={() => {
+                                  setListError(null);
+                                  setPendingUninstall(plugin);
+                                }}
+                              >
+                                {t("plugins.uninstall")}
+                              </Button>
+                            )}
+                          </div>
                         </div>
 
-                        {plugin.description && (
-                          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                            {plugin.description}
-                          </p>
-                        )}
-
-                        {/* 崩溃 / 起不来：宿主把原因写在 lastError 里，用户得一眼看见为什么点了没反应 */}
-                        {plugin.lastError && (
-                          <p className="mt-1 text-xs text-destructive">
-                            {plugin.lastError}
-                          </p>
+                        {/* 选项：启用且有设置段时直接接在分组内，用一条分隔线与卡头分开；
+                            段自身的标题/说明就是这组选项的标签，不再另加小标题或底色面板 */}
+                        {plugin.enabled && Section && (
+                          <div className="border-t border-border/50 px-3.5 py-3">
+                            <Section />
+                          </div>
                         )}
                       </div>
-                    </div>
-
-                    <div className="flex shrink-0 flex-col items-end gap-2">
-                      <HeroSwitch
-                        aria-label={plugin.name}
-                        isSelected={plugin.enabled}
-                        isDisabled={busyId === plugin.id}
-                        onChange={(checked: boolean) =>
-                          void toggle(plugin, checked)
-                        }
-                      >
-                        {plugin.enabled
-                          ? t("plugins.enabled")
-                          : t("plugins.disabled")}
-                      </HeroSwitch>
-
-                      {/* 只有外部插件能卸载：内置插件编译进二进制，不给入口 */}
-                      {plugin.transport === "http" && (
-                        <Button
-                          size="sm"
-                          variant="danger-soft"
-                          isDisabled={busyId === plugin.id}
-                          onPress={() => {
-                            setListError(null);
-                            setPendingUninstall(plugin);
-                          }}
-                        >
-                          {t("plugins.uninstall")}
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* 选项：启用且有设置段时直接接在分组内，用一条分隔线与卡头分开；
-                      段自身的标题/说明就是这组选项的标签，不再另加小标题或底色面板 */}
-                  {plugin.enabled && Section && (
-                    <div className="border-t border-border/50 px-3.5 py-3">
-                      <Section />
-                    </div>
-                  )}
+                    );
+                  })}
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </SectionCard>
-
-      {/* 官方插件市场：列出官方 registry 里的插件，未装的给「安装」，有新版本的给「更新」 */}
-      <SectionCard
-        icon={<Store className="size-4" />}
-        title={t("plugins.market_title")}
-        description={t("plugins.market_desc")}
-        action={
-          <div className="flex items-center gap-2">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <input
-                type="search"
-                value={marketQuery}
-                placeholder={t("plugins.market_search_placeholder")}
-                aria-label={t("plugins.market_search")}
-                onChange={(event) => setMarketQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") void runMarketSearch();
-                }}
-                className="h-8 w-44 rounded-md border border-border bg-background pl-7 pr-2 text-xs text-foreground outline-none focus:border-primary"
-              />
-            </div>
-            <Button
-              size="sm"
-              variant="outline"
-              className="shrink-0"
-              onPress={() => void runMarketSearch()}
-            >
-              {t("plugins.market_search")}
-            </Button>
-          </div>
-        }
-      >
-        {marketError && (
-          <p role="alert" className="px-1 pb-2 text-xs text-destructive">
-            {marketError}
-          </p>
-        )}
-        {market === null ? (
-          <p className="px-1 py-2 text-xs text-muted-foreground">
-            {t("common.loading")}
-          </p>
-        ) : market.length === 0 ? (
-          <p className="px-1 py-2 text-xs text-muted-foreground">
-            {t("plugins.market_empty")}
-          </p>
-        ) : (
-          <div className="space-y-3">
-            {market.map((item) => (
-              <div
-                key={item.id}
-                data-testid={`plugin-market-item-${item.id}`}
-                className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border/60 p-3.5"
-              >
-                <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                  <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                    {(() => {
-                      const Icon = pluginIcon(item.id, item.icon);
-                      return <Icon className="size-4" aria-hidden />;
-                    })()}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <h3 className="text-sm font-medium text-foreground">
-                        {item.name}
-                      </h3>
-                      {item.tier && (
-                        <Chip
-                          size="sm"
-                          variant="tertiary"
-                          className="border border-border text-muted-foreground"
-                        >
-                          {t(
-                            item.tier === "community"
-                              ? "plugins.tier_community"
-                              : item.tier === "thirdparty"
-                                ? "plugins.tier_thirdparty"
-                                : "plugins.tier_official",
-                          )}
-                        </Chip>
-                      )}
-                      {item.version && (
-                        <span className="text-[11px] text-muted-foreground/70">
-                          v{item.version}
-                        </span>
-                      )}
-                      {/* 已装版本单独标出来：只有「可更新」时才有意义 ——
-                          不显示的话用户看不出自己装的是哪一版、更新会从哪跳到哪 */}
-                      {item.installed && item.installedVersion && (
-                        <span className="text-[11px] text-muted-foreground/70">
-                          {item.updateAvailable
-                            ? t("plugins.market_installed_version_update", {
-                                from: item.installedVersion,
-                                to: item.version,
-                              })
-                            : t("plugins.market_installed_version", {
-                                version: item.installedVersion,
-                              })}
-                        </span>
-                      )}
-                      {item.installed && !item.installedVersion && (
-                        <span className="text-[11px] text-muted-foreground/70">
-                          {t("plugins.market_installed")}
-                        </span>
-                      )}
-                    </div>
-                    {item.description && (
-                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                        {item.description}
+              )}
+            </>
+          ) : (
+            <>
+              {marketError && (
+                <p role="alert" className="px-1.5 pb-1 pt-2 text-xs text-destructive">
+                  {marketError}
+                </p>
+              )}
+              {market === null ? (
+                <p className="px-1.5 py-4 text-xs text-muted-foreground">
+                  {t("common.loading")}
+                </p>
+              ) : (
+                (() => {
+                  const rows = market.filter(
+                    (item) => discovering || !item.installed || item.updateAvailable,
+                  );
+                  if (rows.length === 0) {
+                    return (
+                      <p className="px-1.5 py-4 text-xs text-muted-foreground">
+                        {discovering
+                          ? t("plugins.market_empty_search")
+                          : t("plugins.market_empty")}
                       </p>
-                    )}
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center">
-                  {Object.keys(item.platforms).length === 0 ? (
-                    <Button size="sm" variant="ghost" isDisabled>
-                      {t("plugins.market_unavailable")}
-                    </Button>
-                  ) : item.installed && !item.updateAvailable ? (
-                    <Button size="sm" variant="ghost" isDisabled>
-                      {t("plugins.market_installed")}
-                    </Button>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant={item.updateAvailable ? "secondary" : "primary"}
-                      isDisabled={installingId !== null}
-                      onPress={() => void installFromMarketItem(item)}
-                    >
-                      <Download className="size-4" />
-                      {installingId === item.id
-                        ? t("plugins.market_updating")
-                        : item.updateAvailable
-                          ? t("plugins.market_update")
-                          : t("plugins.market_install")}
-                    </Button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </SectionCard>
+                    );
+                  }
+                  return (
+                    <div className="space-y-3 py-1.5">
+                      {rows.map((item) => {
+                        // 本机清单优先：卸载 / 启停后立刻正确，不等市场那份缓存
+                        const local = installed.get(item.id);
+                        const isInstalled = local !== undefined || item.installed;
+                        const localVersion = local?.version ?? item.installedVersion;
+                        const Icon = pluginIcon(item.id, item.icon);
+                        const tier =
+                          item.tier && item.tier !== "official" ? item.tier : null;
+                        return (
+                          <div
+                            key={item.id}
+                            data-testid={`plugin-market-item-${item.id}`}
+                            className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border/60 p-3.5"
+                          >
+                            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                              <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                                <Icon className="size-4" aria-hidden />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                                  <h3 className="text-sm font-medium text-foreground">
+                                    {item.name}
+                                  </h3>
+                                  {/* 来源只标「非官方」：官方就是官方，不需要标签；
+                                      社区 / 第三方要让人知道这不是官方维护的 */}
+                                  {tier && (
+                                    <Chip
+                                      size="sm"
+                                      variant="tertiary"
+                                      className="border border-border text-muted-foreground"
+                                    >
+                                      {t(
+                                        tier === "community"
+                                          ? "plugins.tier_community"
+                                          : "plugins.tier_thirdparty",
+                                      )}
+                                    </Chip>
+                                  )}
+                                  {item.version && (
+                                    <span className="text-[11px] tabular-nums text-muted-foreground/70">
+                                      v{item.version}
+                                    </span>
+                                  )}
+                                  {/* 已装版本单独标出来：只有「可更新」时才有意义 ——
+                                      不显示的话用户看不出自己装的是哪一版、更新会从哪跳到哪 */}
+                                  {isInstalled && localVersion && (
+                                    <span className="text-[11px] tabular-nums text-muted-foreground/70">
+                                      {item.updateAvailable
+                                        ? t("plugins.market_installed_version_update", {
+                                            from: localVersion,
+                                            to: item.version,
+                                          })
+                                        : t("plugins.market_installed_version", {
+                                            version: localVersion,
+                                          })}
+                                    </span>
+                                  )}
+                                </div>
+                                {item.description && (
+                                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                                    {item.description}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center">
+                              {Object.keys(item.platforms).length === 0 ? (
+                                <Button size="sm" variant="ghost" isDisabled>
+                                  {t("plugins.market_unavailable")}
+                                </Button>
+                              ) : isInstalled && !item.updateAvailable ? (
+                                <Button size="sm" variant="ghost" isDisabled>
+                                  {t("plugins.market_installed")}
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant={item.updateAvailable ? "secondary" : "primary"}
+                                  isDisabled={installingId !== null}
+                                  onPress={() => void installFromMarketItem(item)}
+                                >
+                                  <Download className="size-4" />
+                                  {installingId === item.id
+                                    ? t("plugins.market_updating")
+                                    : item.updateAvailable
+                                      ? t("plugins.market_update")
+                                      : t("plugins.market_install")}
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()
+              )}
+            </>
+          )}
+        </div>
+      </section>
 
       {/* 卸载确认（照 MCPServersSection / DataControl 那处 AlertDialog 用法） */}
       <AlertDialog>

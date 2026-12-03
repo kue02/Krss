@@ -1,6 +1,6 @@
 # Go 插件 API
 
-内置插件和外部插件共用公共 SDK module `github.com/kue02/krss/sdk`（`plugin` 包是契约，根 `sdk` 包是运行时；源码位于仓库 `sdk/` 目录）。外部插件用 `sdk.Serve` 把插件托管到 Unix socket。
+插件的 Go 契约在 SDK module `github.com/kue02/krss/sdk`（`plugin` 包是契约，根 `sdk` 包是运行时；源码位于仓库 `sdk/` 目录）。外部插件用 `sdk.Serve` 把插件托管到 Unix socket；官方插件全部走这条轨。编译进二进制的插件用同一套接口，只是由宿主进程内直接注册。
 
 ## 最小接口
 
@@ -34,7 +34,7 @@ type NetworkConfig struct {
 }
 ```
 
-内置插件在包 `init()` 里 `plugin.MustRegister(New())`，并由 `backend/cmd/server/main.go` blank import 登记。外部插件的 `Meta.Builtin` 会被宿主强制视为 `false`，`ID` 以 manifest 为准。
+编译进二进制的插件在包 `init()` 里 `plugin.MustRegister(New())`，再在宿主的 `main` 包里 blank import 它的包完成登记。Krss 主仓现在没有这样的插件（`backend/cmd/server/main.go` 不含任何插件包的 import），要自己加这一行。官方插件仓的插件也不这么做，它们各自 `sdk.Serve` 成独立进程。外部插件的 `Meta.Builtin` 会被宿主强制视为 `false`，`ID` 以 manifest 为准。
 
 ## 动作 Action
 
@@ -175,7 +175,7 @@ type FeedIconProvider interface {
 ```go
 type ReadabilityExtractor interface {
     ID() string
-    MatchReadability(u *url.URL) bool
+    MatchReadability(ctx context.Context, u *url.URL) bool
     ExtractReadable(ctx context.Context, u *url.URL, body []byte) (string, error)
 }
 ```
@@ -187,7 +187,7 @@ type ReadabilityExtractor interface {
 ```go
 type OriginalSiteRenderer interface {
     ID() string
-    MatchOriginalSite(u *url.URL) bool
+    MatchOriginalSite(ctx context.Context, u *url.URL) bool
     RenderOriginalSite(ctx context.Context, u *url.URL, body []byte) (string, error)
 }
 ```

@@ -1,11 +1,11 @@
 /**
  * 沙箱插件的 bridge v1（宿主侧，56-25）。
  *
- * 沙箱 iframe 是 `sandbox="allow-scripts"`、**不给** `allow-same-origin`：它的 origin 是 opaque，
+ * 沙箱 iframe 是 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"`、**不给** `allow-same-origin`：它的 origin 是 opaque，
  * 拿不到宿主的 DOM / localStorage / cookie，宿主也认不出它的 origin（`event.origin` 恒为 "null"）。
  * 两侧唯一的通道就是 `postMessage` —— 这个文件是宿主那一半：谁能发、发来什么、能不能办、答什么。
  *
- * 协议（`docs/dev/插件模块.md` / 计划 §3.4）：
+ * 协议（`docs/plugins/protocol.md` / 计划 §3.4）：
  *   host→plugin  host:init            {version, pluginId, permissions, locale, theme, entry?, view?}
  *   host→plugin  host:data.result     {id, value?, error?}
  *   host→plugin  host:entries.result  {id, entry?, error?}
