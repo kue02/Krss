@@ -811,6 +811,11 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create entry_ai_quality table: %w", err)
 	}
 
+	// Migration 47: 订阅级自动质量打分三态覆盖（issue #12 阶段三）：nil=跟随全局类型范围；1=强制开；0=强制关。
+	if err := addColumnIfMissing(db, "feeds", "quality_auto_score", `ALTER TABLE feeds ADD COLUMN quality_auto_score INTEGER NULL`); err != nil {
+		return err
+	}
+
 	return nil
 }
 

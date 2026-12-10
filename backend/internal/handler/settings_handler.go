@@ -45,6 +45,10 @@ type aiSettingsResponse struct {
 	SceneQuality string `json:"sceneQuality"`
 	// QualityAutoScore：入库自动质量打分开关（issue #12 阶段二）。
 	QualityAutoScore bool `json:"qualityAutoScore"`
+	// QualityAutoScoreTypes：自动质量打分适用的内容类型范围（issue #12 阶段三），默认 ["article"]。
+	QualityAutoScoreTypes []string `json:"qualityAutoScoreTypes"`
+	// QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。
+	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
 
 type aiSettingsRequest struct {
@@ -75,6 +79,10 @@ type aiSettingsRequest struct {
 	SceneQuality string `json:"sceneQuality"`
 	// QualityAutoScore：入库自动质量打分开关（issue #12 阶段二）。
 	QualityAutoScore bool `json:"qualityAutoScore"`
+	// QualityAutoScoreTypes：自动质量打分适用的内容类型范围（issue #12 阶段三），默认 ["article"]。
+	QualityAutoScoreTypes []string `json:"qualityAutoScoreTypes"`
+	// QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。
+	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
 
 type aiTestRequest struct {
@@ -303,7 +311,9 @@ func (h *SettingsHandler) GetAISettings(c echo.Context) error {
 		SceneAutomation: settings.SceneAutomation,
 		SceneQuality:    settings.SceneQuality,
 
-		QualityAutoScore: settings.QualityAutoScore,
+		QualityAutoScore:         settings.QualityAutoScore,
+		QualityAutoScoreTypes:    settings.QualityAutoScoreTypes,
+		QualityRescoreOnFullText: settings.QualityRescoreOnFullText,
 	})
 }
 
@@ -363,24 +373,26 @@ func (h *SettingsHandler) UpdateAISettings(c echo.Context) error {
 	}
 
 	settings := &service.AISettings{
-		Provider:          req.Provider,
-		APIKey:            req.APIKey,
-		BaseURL:           req.BaseURL,
-		Model:             req.Model,
-		RequestOptions:    req.RequestOptions,
-		SummaryLanguage:   req.SummaryLanguage,
-		AutoTranslate:     req.AutoTranslate,
-		AutoSummary:       req.AutoSummary,
-		RateLimit:         req.RateLimit,
-		TranslateChannel:  req.TranslateChannel,
-		TranslateChannels: req.TranslateChannels,
-		SceneTranslate:    req.SceneTranslate,
-		SceneSummary:      req.SceneSummary,
-		SceneAutomation:   req.SceneAutomation,
-		SceneQuality:      req.SceneQuality,
-		QualityAutoScore:  req.QualityAutoScore,
-		FallbackToModel:   req.FallbackToModel,
-		UseProxy:          useProxy,
+		Provider:                 req.Provider,
+		APIKey:                   req.APIKey,
+		BaseURL:                  req.BaseURL,
+		Model:                    req.Model,
+		RequestOptions:           req.RequestOptions,
+		SummaryLanguage:          req.SummaryLanguage,
+		AutoTranslate:            req.AutoTranslate,
+		AutoSummary:              req.AutoSummary,
+		RateLimit:                req.RateLimit,
+		TranslateChannel:         req.TranslateChannel,
+		TranslateChannels:        req.TranslateChannels,
+		SceneTranslate:           req.SceneTranslate,
+		SceneSummary:             req.SceneSummary,
+		SceneAutomation:          req.SceneAutomation,
+		SceneQuality:             req.SceneQuality,
+		QualityAutoScore:         req.QualityAutoScore,
+		QualityAutoScoreTypes:    req.QualityAutoScoreTypes,
+		QualityRescoreOnFullText: req.QualityRescoreOnFullText,
+		FallbackToModel:          req.FallbackToModel,
+		UseProxy:                 useProxy,
 
 		Providers:        req.Providers,
 		ActiveProviderID: req.ActiveProviderID,

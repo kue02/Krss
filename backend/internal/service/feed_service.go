@@ -54,8 +54,8 @@ type FeedService interface {
 	// MergeInto 把 source 订阅并入 target（条目改归属、去重、补分类，然后删掉 source）
 	MergeInto(ctx context.Context, sourceID, targetID int64) (FeedMergeResult, error)
 	// UpdateAIOverrides 单独设置某个订阅的自动翻译/自动摘要/正文打开方式（nil = 跟随全局）；
-	// isR18 为 nil 时保持原值不变（迁移 42）。
-	UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary, readerMode, isR18 *bool) (model.Feed, error)
+	// isR18 为 nil 时保持原值不变（迁移 42）；qualityAutoScore 为 nil 时跟随全局类型范围（迁移 47）。
+	UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore *bool) (model.Feed, error)
 	// UpdateProxyOverride 单独设置某个订阅的代理覆盖（迁移 26）：跟随上级 / 走代理 / 直连
 	UpdateProxyOverride(ctx context.Context, id int64, update ProxyOverrideUpdate) (model.Feed, error)
 	// UpdateMCPConfig 改 MCP 订阅的取数配置（16-14 编辑模式）：连接/工具-资源/参数/映射/分页/标题/文件夹。
@@ -248,7 +248,7 @@ func (s *feedService) Add(ctx context.Context, feedURL string, folderID *int64, 
 
 	// 入库后自动质量打分（issue #12 阶段二）：异步、不阻塞建源主流程，两条入库路径都要接。
 	if len(newEntries) > 0 && s.qualityScorer != nil {
-		s.qualityScorer.ScoreNewEntriesAsync(ctx, created.ID, newEntries)
+		s.qualityScorer.ScoreNewEntriesAsync(ctx, created, newEntries)
 	}
 
 	return created, nil
@@ -363,7 +363,7 @@ func (s *feedService) AddMCP(ctx context.Context, input MCPFeedAddInput) (model.
 
 	// 入库后自动质量打分（issue #12 阶段二）：异步、不阻塞建源主流程，两条入库路径都要接。
 	if len(newEntries) > 0 && s.qualityScorer != nil {
-		s.qualityScorer.ScoreNewEntriesAsync(ctx, created.ID, newEntries)
+		s.qualityScorer.ScoreNewEntriesAsync(ctx, created, newEntries)
 	}
 
 	return created, nil
@@ -737,7 +737,7 @@ func (s *feedService) UpdateMCPConfig(ctx context.Context, id int64, input MCPFe
 
 // UpdateAIOverrides 覆盖单个订阅的自动翻译/自动摘要/正文打开方式/R18 标记；
 // 传 nil 表示恢复「跟随全局」（isR18 为 nil 时保持原值不变）。readerMode: true=阅读模式，false=原文。
-func (s *feedService) UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary, readerMode, isR18 *bool) (model.Feed, error) {
+func (s *feedService) UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore *bool) (model.Feed, error) {
 	feed, err := s.feeds.GetByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -751,6 +751,12 @@ func (s *feedService) UpdateAIOverrides(ctx context.Context, id int64, autoTrans
 	feed.ReaderMode = readerMode
 	if isR18 != nil {
 		feed.IsR18 = *isR18
+	}
+	if qualityAutoScore != nil {
+		value := *qualityAutoScore
+		feed.QualityAutoScore = &value
+	} else {
+		feed.QualityAutoScore = nil
 	}
 
 	updated, err := s.feeds.Update(ctx, feed)
