@@ -161,7 +161,7 @@ vi.mock("@/hooks/useUISettings", async () => {
     experimentalPictureHover: false,
     experimentalPictureWall: false,
     experimentalArticleHover: false,
-    videoColumns: 4,
+    videoCardSize: "standard",
     videoCardMaxWidth: "none",
   };
   return {
@@ -248,17 +248,17 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(scrollRows).toHaveLength(5);
   });
 
-  it("视频视图有「每行视频数」与「卡片宽度上限」两组设置（issue #11）", () => {
+  it("视频视图有「卡片大小」与「视频区最大宽度」两组设置（issue #11）", () => {
     render(<AppearanceSettings />);
 
-    const colRow = rowOf("appearance_view.video_columns");
-    for (const value of ["2", "3", "4", "5", "6"]) {
-      expect(within(colRow).getByText(value)).toBeTruthy();
+    const sizeRow = rowOf("appearance_view.video_card_size");
+    for (const value of ["compact", "standard", "large"]) {
+      expect(within(sizeRow).getByText(value)).toBeTruthy();
     }
-    fireEvent.click(within(colRow).getByText("6"));
-    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", 6);
+    fireEvent.click(within(sizeRow).getByText("large"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoCardSize", "large");
 
-    const widthRow = rowOf("appearance_view.video_card_max_width");
+    const widthRow = rowOf("appearance_view.video_grid_max_width");
     for (const value of ["none", "w1200", "w1440", "w1680"]) {
       expect(within(widthRow).getByText(value)).toBeTruthy();
     }

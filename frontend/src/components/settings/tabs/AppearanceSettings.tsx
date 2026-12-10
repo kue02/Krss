@@ -60,7 +60,7 @@ import { FeedAvatar } from "@/components/ui/feed-avatar";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { ArticlePaneFrame } from "@/lib/article-pane-style";
 import {
-  VIDEO_COLUMN_OPTIONS,
+  VIDEO_CARD_SIZE_OPTIONS,
   type VideoCardMaxWidth,
 } from "@/lib/video-grid-layout";
 import { Select } from "@/components/ui/select";
@@ -739,8 +739,8 @@ export function AppearanceSettings() {
   const articleQuickActionMode = useUISettingKey("articleQuickActionMode");
   const articleMobileFullTitle = useUISettingKey("articleMobileFullTitle");
   const articlePaneFrame = useUISettingKey("articlePaneFrame");
-  /* 视频视图（issue #11）：宽屏每行视频数 + 卡片宽度上限 */
-  const videoColumns = useUISettingKey("videoColumns");
+  /* 视频视图（issue #11）：卡片大小 + 视频区最大宽度 */
+  const videoCardSize = useUISettingKey("videoCardSize");
   const videoCardMaxWidth = useUISettingKey("videoCardMaxWidth");
   const { setArticlePaneFrame } = useUISettingActions();
   const hoverImageSize = useUISettingKey("hoverImageSize");
@@ -2071,28 +2071,28 @@ export function AppearanceSettings() {
                     ))}
                   </>
                 )}
-                {/* 视频视图（issue #11）：每行视频数 + 卡片宽度上限 —— 解决「一行 4 个太杂乱」。 */}
+                {/* 视频视图（issue #11）：卡片大小 + 视频区最大宽度 —— 单卡有最大宽度，列数自动算。 */}
                 {view === "video" && (
                   <>
                     <SettingRow
-                      label={t("appearance_view.video_columns")}
-                      hint={t("appearance_view.video_columns_hint")}
+                      label={t("appearance_view.video_card_size")}
+                      hint={t("appearance_view.video_card_size_hint")}
                     >
                       <SegmentedControl
                         className="shrink-0"
-                        value={String(videoColumns)}
+                        value={videoCardSize}
                         onValueChange={(value) =>
-                          setUISetting("videoColumns", Number(value))
+                          setUISetting("videoCardSize", value)
                         }
-                        options={VIDEO_COLUMN_OPTIONS.map((count) => ({
-                          value: String(count),
-                          label: String(count),
+                        options={VIDEO_CARD_SIZE_OPTIONS.map((size) => ({
+                          value: size,
+                          label: t(`appearance_view.video_card_size_${size}`),
                         }))}
                       />
                     </SettingRow>
                     <SettingRow
-                      label={t("appearance_view.video_card_max_width")}
-                      hint={t("appearance_view.video_card_max_width_hint")}
+                      label={t("appearance_view.video_grid_max_width")}
+                      hint={t("appearance_view.video_grid_max_width_hint")}
                     >
                       <SegmentedControl
                         className="shrink-0"
@@ -2107,7 +2107,7 @@ export function AppearanceSettings() {
                           {
                             value: "none",
                             label: t(
-                              "appearance_view.video_card_max_width_none",
+                              "appearance_view.video_grid_max_width_none",
                             ),
                           },
                           { value: "w1200", label: "≤1200" },
