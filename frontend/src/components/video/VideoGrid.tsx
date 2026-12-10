@@ -19,10 +19,7 @@ import { useAISettings } from "@/hooks/useAISettings";
 import { useListTitleTranslations } from "@/hooks/useListTitleTranslations";
 import { useViewRefresh } from "@/hooks/useViewRefresh";
 import { useUISettingKey } from "@/hooks/useUISettings";
-import {
-  videoGridMaxWidthClass,
-  videoGridColumnsClass,
-} from "@/lib/video-grid-layout";
+import { videoGridColumnsClass } from "@/lib/video-grid-layout";
 import { VideoIcon } from "@/components/ui/icons";
 import { VideoCard } from "./VideoCard";
 import { MobileEntryActions } from "@/components/mobile/MobileEntryActions";
@@ -95,9 +92,8 @@ export function VideoGrid({
     useEntriesInfinite({ ...params, unreadOnly });
   const { mutate: markManyAsRead } = useMarkManyAsRead();
 
-  // 视频布局（issue #11）：每行几列（自动/2–6）+ 视频区最大宽度，均可在「外观 → 按视图设置 → 视频」里调
+  // 视频布局（issue #11）：每行几列（自动/2–6），可在「外观 → 按视图设置 → 视频」里调
   const videoColumns = useUISettingKey("videoColumns");
-  const videoCardMaxWidth = useUISettingKey("videoCardMaxWidth");
 
   const entries = useMemo(() => flattenUniqueEntries(data?.pages), [data]);
 
@@ -106,7 +102,6 @@ export function VideoGrid({
   const gridClassName = cn(
     "grid grid-cols-1 gap-3 p-3 sm:gap-4 sm:p-4",
     videoGridColumnsClass(videoColumns),
-    videoGridMaxWidthClass(videoCardMaxWidth),
     "mx-auto w-full",
   );
   const feedsMap = useMemo(() => {

@@ -141,15 +141,13 @@ vi.mock("@/components/mobile/MobileEntryActions", () => ({
   MobileEntryActions: () => null,
 }));
 
-// issue #11 第三次改版：视频布局设置探针（默认 4 列 / 不限制宽度，可被单个用例改）
+// issue #11：视频布局设置探针（默认 4 列，可被单个用例改）
 const videoSettings = vi.hoisted(() => ({
   columns: 4 as "auto" | 2 | 3 | 4 | 5 | 6,
-  maxWidth: "none" as string,
 }));
 vi.mock("@/hooks/useUISettings", () => ({
   useUISettingKey: (key: string) => {
     if (key === "videoColumns") return videoSettings.columns;
-    if (key === "videoCardMaxWidth") return videoSettings.maxWidth;
     return undefined;
   },
 }));
@@ -206,7 +204,6 @@ describe("VideoGrid 列表翻译接线", () => {
     cardProps.length = 0;
     state.isLoading = false;
     videoSettings.columns = 4;
-    videoSettings.maxWidth = "none";
     state.entries = [makeEntry("a"), makeEntry("b")];
     state.feeds = [feed];
     state.aiSettings = {
@@ -302,24 +299,14 @@ describe("VideoGrid 列表翻译接线", () => {
     expect(grid!.className).toContain("grid-cols-1");
   });
 
-  it("按 videoCardMaxWidth 设置给网格加容器最大宽度（issue #11）", () => {
-    videoSettings.maxWidth = "w1440";
-    const { container } = renderGrid();
-    const grid = container.querySelector(".grid");
-    expect(grid).toBeTruthy();
-    expect(grid!.className).toContain("max-w-[1440px]");
-  });
-
-  it("加载骨架屏复用同一套列数/宽度类名（避免首屏列数与真实网格不一致）", () => {
+  it("加载骨架屏复用同一套列数类名（避免首屏列数与真实网格不一致）", () => {
     state.isLoading = true;
     videoSettings.columns = 2;
-    videoSettings.maxWidth = "w1200";
     const { container } = renderGrid();
     const grid = container.querySelector(".grid");
     expect(grid).toBeTruthy();
     expect(grid!.className).toContain(
       "lg:grid-cols-[repeat(2,minmax(0,360px))]",
     );
-    expect(grid!.className).toContain("max-w-[1200px]");
   });
 });

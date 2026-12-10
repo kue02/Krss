@@ -62,7 +62,6 @@ import type { ArticlePaneFrame } from "@/lib/article-pane-style";
 import {
   normalizeVideoColumns,
   VIDEO_COLUMNS_OPTIONS,
-  type VideoCardMaxWidth,
 } from "@/lib/video-grid-layout";
 import { Select } from "@/components/ui/select";
 import {
@@ -740,9 +739,8 @@ export function AppearanceSettings() {
   const articleQuickActionMode = useUISettingKey("articleQuickActionMode");
   const articleMobileFullTitle = useUISettingKey("articleMobileFullTitle");
   const articlePaneFrame = useUISettingKey("articlePaneFrame");
-  /* 视频视图（issue #11）：每行视频列数（自动/2–6）+ 视频区最大宽度 */
+  /* 视频视图（issue #11）：每行视频列数（自动/2–6） */
   const videoColumns = useUISettingKey("videoColumns");
-  const videoCardMaxWidth = useUISettingKey("videoCardMaxWidth");
   const { setArticlePaneFrame } = useUISettingActions();
   const hoverImageSize = useUISettingKey("hoverImageSize");
   const hoverMultiImageSetting = useUISettingKey(
@@ -2072,7 +2070,7 @@ export function AppearanceSettings() {
                     ))}
                   </>
                 )}
-                {/* 视频视图（issue #11）：每行视频列数（自动/2–6）+ 视频区最大宽度；固定列数单卡封顶 360px。 */}
+                {/* 视频视图（issue #11）：每行视频列数（自动/2–6）；固定列数单卡封顶 360px。 */}
                 {view === "video" && (
                   <>
                     <SettingRow
@@ -2092,32 +2090,6 @@ export function AppearanceSettings() {
                           value: String(columns),
                           label: t(`appearance_view.video_columns_${columns}`),
                         }))}
-                      />
-                    </SettingRow>
-                    <SettingRow
-                      label={t("appearance_view.video_grid_max_width")}
-                      hint={t("appearance_view.video_grid_max_width_hint")}
-                    >
-                      <SegmentedControl
-                        className="shrink-0"
-                        value={videoCardMaxWidth}
-                        onValueChange={(value) =>
-                          setUISetting(
-                            "videoCardMaxWidth",
-                            value as VideoCardMaxWidth,
-                          )
-                        }
-                        options={[
-                          {
-                            value: "none",
-                            label: t(
-                              "appearance_view.video_grid_max_width_none",
-                            ),
-                          },
-                          { value: "w1200", label: "≤1200" },
-                          { value: "w1440", label: "≤1440" },
-                          { value: "w1680", label: "≤1680" },
-                        ]}
                       />
                     </SettingRow>
                   </>

@@ -23,9 +23,7 @@ import {
 import type { ArticlePaneFrame } from "@/lib/article-pane-style";
 import { normalizeIframeVideoHost } from "@/lib/video-embed";
 import {
-  VIDEO_CARD_MAX_WIDTH_OPTIONS,
   VIDEO_COLUMNS_OPTIONS,
-  type VideoCardMaxWidth,
   type VideoColumns,
 } from "@/lib/video-grid-layout";
 import {
@@ -211,10 +209,6 @@ interface UISettings {
    * - 2/3/4/5/6 = 直选固定列数，单卡最大 360px、少列居中，避免两张巨卡。
    */
   videoColumns: VideoColumns;
-  /**
-   * 视频视图：整个网格容器的最大宽度（none = 铺满，不额外限宽），不改变单卡大小。
-   */
-  videoCardMaxWidth: VideoCardMaxWidth;
   /**
    * 28-7a：图片视图「悬停大图」档的尺寸自定义（用户 2026-09-25）。
    * 两个维度各自二选一，互不绑定，可混搭：
@@ -587,7 +581,6 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "experimentalArticleRows",
   "gridStyle",
   "videoColumns",
-  "videoCardMaxWidth",
   "hoverRowHeight",
   "articleListRowHeight",
   "articleQuickActionMode",
@@ -682,8 +675,7 @@ function legacyVideoCardSizeToVideoColumns(value: string): VideoColumns | undefi
 
 /**
  * 视频布局（issue #11）脏值清洗：列数只认 auto 或 2/3/4/5/6，
- * 非法值删除、让读取方回落默认 auto；旧临时键 `videoCardSize` 按观感迁移成列数后删除；
- * 视频区宽度档位必须是认得的集合值，认不得就删掉、让读取方回落默认。
+ * 非法值删除、让读取方回落默认 auto；旧临时键 `videoCardSize` 按观感迁移成列数后删除。
  * 抽成纯函数既供 sanitizeBag 调用，也便于单测锁定容错。
  */
 export function sanitizeVideoLayoutBag(
@@ -713,13 +705,6 @@ export function sanitizeVideoLayoutBag(
   }
   // 迁移后（或无论是否迁移）都删掉废弃键，避免脏数据继续同步。
   if ("videoCardSize" in out) delete out.videoCardSize;
-  // 视频区宽度档位必须是认得的集合值，认不得就删掉、让读取方回落 none。
-  if (
-    typeof out.videoCardMaxWidth === "string" &&
-    !VIDEO_CARD_MAX_WIDTH_OPTIONS.includes(out.videoCardMaxWidth as VideoCardMaxWidth)
-  ) {
-    delete out.videoCardMaxWidth;
-  }
 }
 
 /**
@@ -915,7 +900,6 @@ export const defaultUISettings: UISettings = {
   gridStyle: "masonry",
   // 视频视图（issue #11）：默认 auto（原版按宽度自适应），不额外限宽
   videoColumns: "auto",
-  videoCardMaxWidth: "none",
   hoverRowHeight: "compact",
   articleListRowHeight: "compact",
   articleQuickActionMode: "expand",
