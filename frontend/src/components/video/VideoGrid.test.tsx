@@ -141,14 +141,14 @@ vi.mock("@/components/mobile/MobileEntryActions", () => ({
   MobileEntryActions: () => null,
 }));
 
-// issue #11：视频布局设置探针（默认 4 列 / 不限制宽度，可被单个用例改）
+// issue #11：视频布局设置探针（默认中档 / 不限制宽度，可被单个用例改）
 const videoSettings = vi.hoisted(() => ({
-  columns: 4 as number,
+  size: "standard" as string,
   maxWidth: "none" as string,
 }));
 vi.mock("@/hooks/useUISettings", () => ({
   useUISettingKey: (key: string) => {
-    if (key === "videoColumns") return videoSettings.columns;
+    if (key === "videoCardSize") return videoSettings.size;
     if (key === "videoCardMaxWidth") return videoSettings.maxWidth;
     return undefined;
   },
@@ -205,7 +205,7 @@ describe("VideoGrid 列表翻译接线", () => {
     hookCalls.length = 0;
     cardProps.length = 0;
     state.isLoading = false;
-    videoSettings.columns = 4;
+    videoSettings.size = "standard";
     videoSettings.maxWidth = "none";
     state.entries = [makeEntry("a"), makeEntry("b")];
     state.feeds = [feed];
@@ -266,14 +266,16 @@ describe("VideoGrid 列表翻译接线", () => {
     }
   });
 
-  it("按 videoColumns 设置渲染宽屏列数类名（issue #11）", () => {
-    videoSettings.columns = 3;
+  it("按 videoCardSize 设置渲染自动列数模板（issue #11）", () => {
+    videoSettings.size = "large";
     const { container } = renderGrid();
     const grid = container.querySelector(".grid");
     expect(grid).toBeTruthy();
-    expect(grid!.className).toContain("lg:grid-cols-3");
-    // 默认 4 列不应残留
-    expect(grid!.className).not.toContain("lg:grid-cols-4");
+    expect(grid!.className).toContain(
+      "lg:grid-cols-[repeat(3,minmax(0,460px))]",
+    );
+    // 中档模板不应残留
+    expect(grid!.className).not.toContain("minmax(0,380px)");
   });
 
   it("按 videoCardMaxWidth 设置给网格加容器最大宽度（issue #11）", () => {
@@ -284,14 +286,16 @@ describe("VideoGrid 列表翻译接线", () => {
     expect(grid!.className).toContain("max-w-[1440px]");
   });
 
-  it("加载骨架屏复用同一套列数/宽度类名（避免首屏列数与真实网格不一致）", () => {
+  it("加载骨架屏复用同一套卡片大小/宽度类名（避免首屏列数与真实网格不一致）", () => {
     state.isLoading = true;
-    videoSettings.columns = 5;
+    videoSettings.size = "compact";
     videoSettings.maxWidth = "w1200";
     const { container } = renderGrid();
     const grid = container.querySelector(".grid");
     expect(grid).toBeTruthy();
-    expect(grid!.className).toContain("lg:grid-cols-5");
+    expect(grid!.className).toContain(
+      "lg:grid-cols-[repeat(4,minmax(0,320px))]",
+    );
     expect(grid!.className).toContain("max-w-[1200px]");
   });
 });

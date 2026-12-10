@@ -1,28 +1,50 @@
 import { describe, expect, it } from "vitest";
 import {
-  normalizeVideoColumns,
-  videoGridColumnClass,
+  legacyVideoColumnsToCardSize,
+  normalizeVideoCardSize,
   videoGridMaxWidthClass,
+  videoGridSizeClass,
 } from "./video-grid-layout";
 
 describe("video-grid-layout（issue #11）", () => {
-  it("normalizeVideoColumns 把越界 / 非整数 / 非有限值夹进 2–6", () => {
-    expect(normalizeVideoColumns(1)).toBe(2);
-    expect(normalizeVideoColumns(9)).toBe(6);
-    expect(normalizeVideoColumns(4.6)).toBe(5);
-    expect(normalizeVideoColumns(3)).toBe(3);
-    expect(normalizeVideoColumns(Number.NaN)).toBe(4);
-    expect(normalizeVideoColumns(Number.POSITIVE_INFINITY)).toBe(4);
+  it("normalizeVideoCardSize 只认三档，非法值回落中档", () => {
+    expect(normalizeVideoCardSize("compact")).toBe("compact");
+    expect(normalizeVideoCardSize("standard")).toBe("standard");
+    expect(normalizeVideoCardSize("large")).toBe("large");
+    expect(normalizeVideoCardSize("small")).toBe("standard");
+    expect(normalizeVideoCardSize(3)).toBe("standard");
+    expect(normalizeVideoCardSize(undefined)).toBe("standard");
   });
 
-  it("videoGridColumnClass 输出字面量列数类名（Tailwind 能扫描到）且越界不返回 undefined", () => {
-    expect(videoGridColumnClass(2)).toBe("lg:grid-cols-2");
-    // 4 = 旧版默认观感，保留 lg:3 → xl:4 过渡
-    expect(videoGridColumnClass(4)).toBe("lg:grid-cols-3 xl:grid-cols-4");
-    expect(videoGridColumnClass(6)).toBe("lg:grid-cols-6");
-    // 越界走归一化，绝不返回 undefined（否则 className 会出现 "undefined"）
-    expect(videoGridColumnClass(99)).toBe("lg:grid-cols-6");
-    expect(videoGridColumnClass(0)).toBe("lg:grid-cols-2");
+  it("legacyVideoColumnsToCardSize 把老列数迁成接近的卡片大小", () => {
+    expect(legacyVideoColumnsToCardSize(2)).toBe("large");
+    expect(legacyVideoColumnsToCardSize(3)).toBe("large");
+    expect(legacyVideoColumnsToCardSize(4)).toBe("standard");
+    expect(legacyVideoColumnsToCardSize(5)).toBe("compact");
+    expect(legacyVideoColumnsToCardSize(6)).toBe("compact");
+    expect(legacyVideoColumnsToCardSize("4")).toBe("standard");
+  });
+
+  it("videoGridSizeClass 输出字面量自动列数模板（Tailwind 能扫描到）且非法值不返回 undefined", () => {
+    expect(videoGridSizeClass("compact")).toContain(
+      "lg:grid-cols-[repeat(4,minmax(0,320px))]",
+    );
+    expect(videoGridSizeClass("compact")).toContain(
+      "xl:grid-cols-[repeat(5,minmax(0,320px))]",
+    );
+    expect(videoGridSizeClass("standard")).toContain(
+      "lg:grid-cols-[repeat(3,minmax(0,380px))]",
+    );
+    expect(videoGridSizeClass("standard")).toContain(
+      "xl:grid-cols-[repeat(4,minmax(0,380px))]",
+    );
+    expect(videoGridSizeClass("large")).toContain(
+      "lg:grid-cols-[repeat(3,minmax(0,460px))]",
+    );
+    // 非法档位走归一化，绝不返回 undefined（否则 className 会出现 "undefined"）
+    expect(
+      videoGridSizeClass("huge" as unknown as Parameters<typeof videoGridSizeClass>[0]),
+    ).toBe(videoGridSizeClass("standard"));
   });
 
   it("videoGridMaxWidthClass 把档位映射成容器 max-width，none 为空串（铺满）", () => {
