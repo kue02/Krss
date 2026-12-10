@@ -318,7 +318,7 @@ func (s *refreshService) saveAndPostProcess(ctx context.Context, feed model.Feed
 	// 仅当 qualityAutoScore=true 且质量打分场景能解析到可用提供商时才会真的打分；
 	// 打分字段（质量/分类/广告/标题党）在打分完成前视为未命中（过滤规则注释见 filter_service）。
 	if len(newEntries) > 0 && s.qualityScorer != nil {
-		s.qualityScorer.ScoreNewEntriesAsync(ctx, feed.ID, newEntries)
+		s.qualityScorer.ScoreNewEntriesAsync(ctx, feed, newEntries)
 	}
 
 	// Backfill siteURL if empty (for feeds added before siteURL was implemented)
@@ -494,7 +494,7 @@ type refreshService struct {
 	// 抓取失败按 HTTP 状态码原样透传（插件化之前的老行为）。
 	plugins *plugin.Registry
 	// qualityScorer 阶段二：入库后对新条目异步质量打分。可选依赖 —— nil = 不自动打分。
-	qualityScorer QualityAutoScorer
+	qualityScorer   QualityAutoScorer
 	mu              sync.Mutex
 	isRefreshing    bool
 	lastRefreshedAt *time.Time

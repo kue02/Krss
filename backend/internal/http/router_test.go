@@ -36,7 +36,7 @@ func TestNewRouter_RegistersRoutes(t *testing.T) {
 
 	folderHandler := handler.NewFolderHandler(folderService)
 	feedHandler := handler.NewFeedHandler(feedService, refreshService)
-	entryHandler := handler.NewEntryHandler(entryService, readabilityService)
+	entryHandler := handler.NewEntryHandler(entryService, readabilityService, nil)
 	opmlHandler := handler.NewOPMLHandler(opmlService, importTaskService)
 	iconHandler := handler.NewIconHandler(iconService)
 	fontHandler := handler.NewFontHandler(mock.NewMockFontService(ctrl))
@@ -127,7 +127,7 @@ func TestNewRouter_SwaggerDisabled(t *testing.T) {
 
 	folderHandler := handler.NewFolderHandler(folderService)
 	feedHandler := handler.NewFeedHandler(feedService, refreshService)
-	entryHandler := handler.NewEntryHandler(entryService, readabilityService)
+	entryHandler := handler.NewEntryHandler(entryService, readabilityService, nil)
 	opmlHandler := handler.NewOPMLHandler(opmlService, importTaskService)
 	iconHandler := handler.NewIconHandler(iconService)
 	fontHandler := handler.NewFontHandler(mock.NewMockFontService(ctrl))
@@ -204,7 +204,7 @@ func TestNewRouter_LogoutRouteIsPublic(t *testing.T) {
 
 	folderHandler := handler.NewFolderHandler(folderService)
 	feedHandler := handler.NewFeedHandler(feedService, refreshService)
-	entryHandler := handler.NewEntryHandler(entryService, readabilityService)
+	entryHandler := handler.NewEntryHandler(entryService, readabilityService, nil)
 	opmlHandler := handler.NewOPMLHandler(opmlService, importTaskService)
 	iconHandler := handler.NewIconHandler(iconService)
 	fontHandler := handler.NewFontHandler(mock.NewMockFontService(ctrl))
@@ -297,7 +297,7 @@ func TestNewRouter_UpdateCheckRequiresAuth(t *testing.T) {
 
 	folderHandler := handler.NewFolderHandler(folderService)
 	feedHandler := handler.NewFeedHandler(feedService, refreshService)
-	entryHandler := handler.NewEntryHandler(entryService, readabilityService)
+	entryHandler := handler.NewEntryHandler(entryService, readabilityService, nil)
 	opmlHandler := handler.NewOPMLHandler(opmlService, importTaskService)
 	iconHandler := handler.NewIconHandler(iconService)
 	fontHandler := handler.NewFontHandler(mock.NewMockFontService(ctrl))

@@ -5713,6 +5713,21 @@ const docTemplate = `{
                         "$ref": "#/definitions/krss_backend_internal_service.AIProviderConfig"
                     }
                 },
+                "qualityAutoScore": {
+                    "description": "QualityAutoScore：入库自动质量打分开关（issue #12 阶段二）。",
+                    "type": "boolean"
+                },
+                "qualityAutoScoreTypes": {
+                    "description": "QualityAutoScoreTypes：自动质量打分适用的内容类型范围（issue #12 阶段三），默认 [\"article\"]。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "qualityRescoreOnFullText": {
+                    "description": "QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。",
+                    "type": "boolean"
+                },
                 "rateLimit": {
                     "type": "integer"
                 },
@@ -5787,6 +5802,21 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/krss_backend_internal_service.AIProviderConfig"
                     }
+                },
+                "qualityAutoScore": {
+                    "description": "QualityAutoScore：入库自动质量打分开关（issue #12 阶段二）。",
+                    "type": "boolean"
+                },
+                "qualityAutoScoreTypes": {
+                    "description": "QualityAutoScoreTypes：自动质量打分适用的内容类型范围（issue #12 阶段三），默认 [\"article\"]。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "qualityRescoreOnFullText": {
+                    "description": "QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。",
+                    "type": "boolean"
                 },
                 "rateLimit": {
                     "type": "integer"
@@ -6464,6 +6494,10 @@ const docTemplate = `{
                 "proxyMode": {
                     "description": "代理覆盖（14 批）：inherit = 跟随文件夹链 → 全局；proxy / direct 是本条自己选的",
                     "type": "string"
+                },
+                "qualityAutoScore": {
+                    "description": "QualityAutoScore 订阅级自动质量打分三态覆盖（迁移 47）：nil = 跟随全局类型范围。",
+                    "type": "boolean"
                 },
                 "readerMode": {
                     "type": "boolean"
@@ -8019,6 +8053,10 @@ const docTemplate = `{
                 },
                 "isR18": {
                     "description": "IsR18：订阅级 R18 内容标记（迁移 43），nil = 保持原值不变。",
+                    "type": "boolean"
+                },
+                "qualityAutoScore": {
+                    "description": "QualityAutoScore：订阅级自动质量打分三态（迁移 47，issue #12 阶段三），nil = 跟随全局类型范围。",
                     "type": "boolean"
                 },
                 "readerMode": {

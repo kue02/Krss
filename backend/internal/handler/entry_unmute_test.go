@@ -17,7 +17,7 @@ func TestEntryHandler_Unmute_Success(t *testing.T) {
 	defer ctrl.Finish()
 
 	mockService := mock.NewMockEntryService(ctrl)
-	h := handler.NewEntryHandler(mockService, nil)
+	h := handler.NewEntryHandler(mockService, nil, nil)
 
 	mockService.EXPECT().Unmute(gomock.Any(), int64(7)).Return(nil)
 
@@ -34,7 +34,7 @@ func TestEntryHandler_Unmute_InvalidID(t *testing.T) {
 	defer ctrl.Finish()
 
 	mockService := mock.NewMockEntryService(ctrl)
-	h := handler.NewEntryHandler(mockService, nil)
+	h := handler.NewEntryHandler(mockService, nil, nil)
 
 	e := newTestEcho()
 	c, rec := newTestContext(e, newJSONRequest(http.MethodPost, "/entries/abc/unmute", nil))
@@ -49,7 +49,7 @@ func TestEntryHandler_Unmute_NotFound(t *testing.T) {
 	defer ctrl.Finish()
 
 	mockService := mock.NewMockEntryService(ctrl)
-	h := handler.NewEntryHandler(mockService, nil)
+	h := handler.NewEntryHandler(mockService, nil, nil)
 
 	mockService.EXPECT().Unmute(gomock.Any(), int64(9)).Return(service.ErrNotFound)
 

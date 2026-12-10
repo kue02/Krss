@@ -119,6 +119,8 @@ type updateFeedAIRequest struct {
 	ReaderMode *bool `json:"readerMode"`
 	// IsR18：订阅级 R18 内容标记（迁移 43），nil = 保持原值不变。
 	IsR18 *bool `json:"isR18"`
+	// QualityAutoScore：订阅级自动质量打分三态（迁移 47，issue #12 阶段三），nil = 跟随全局类型范围。
+	QualityAutoScore *bool `json:"qualityAutoScore"`
 }
 
 type deleteFeedsRequest struct {
@@ -153,6 +155,8 @@ type feedResponse struct {
 	MCPConfig  json.RawMessage `json:"mcpConfig,omitempty"`
 	// IsR18 订阅级 R18 内容标记（迁移 43）。
 	IsR18 bool `json:"isR18"`
+	// QualityAutoScore 订阅级自动质量打分三态覆盖（迁移 47）：nil = 跟随全局类型范围。
+	QualityAutoScore *bool `json:"qualityAutoScore,omitempty"`
 }
 
 // feedProxyResponse PATCH /feeds/:id/proxy 的回显：订阅本体 + 这一条**实际生效**的结果
@@ -296,7 +300,7 @@ func (h *FeedHandler) Create(c echo.Context) error {
 		logger.Info("mcp feed created", "module", "handler", "action", "create", "resource", "feed", "result", "ok", "feed_id", created.ID, "mcp_server_id", serverID)
 		// MCP 建源落库后再按需补写 R18 标记（AddMCP 本身不接收 isR18）。
 		if req.IsR18 != nil && *req.IsR18 != created.IsR18 {
-			updated, err := h.service.UpdateAIOverrides(c.Request().Context(), created.ID, nil, nil, nil, req.IsR18)
+			updated, err := h.service.UpdateAIOverrides(c.Request().Context(), created.ID, nil, nil, nil, req.IsR18, nil)
 			if err != nil {
 				logger.Error("mcp feed r18 update failed", "module", "handler", "action", "create", "resource", "feed", "result", "failed", "feed_id", created.ID, "error", err)
 				return writeServiceError(c, err)
@@ -591,7 +595,7 @@ func (h *FeedHandler) UpdateAIOverrides(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
 	}
-	feed, err := h.service.UpdateAIOverrides(c.Request().Context(), id, req.AutoTranslate, req.AutoSummary, req.ReaderMode, req.IsR18)
+	feed, err := h.service.UpdateAIOverrides(c.Request().Context(), id, req.AutoTranslate, req.AutoSummary, req.ReaderMode, req.IsR18, req.QualityAutoScore)
 	if err != nil {
 		logger.Error("feed ai overrides update failed", "module", "handler", "action", "update", "resource", "feed", "result", "failed", "feed_id", id, "error", err)
 		return writeServiceError(c, err)
@@ -916,6 +920,7 @@ func toFeedResponse(feed model.Feed) feedResponse {
 		SourceType:            feedSourceTypeOrRSS(feed),
 		MCPConfig:             rawJSONOrNil(feed.MCPConfig),
 		IsR18:                 feed.IsR18,
+		QualityAutoScore:      feed.QualityAutoScore,
 	}
 }
 
