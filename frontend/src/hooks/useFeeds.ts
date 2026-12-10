@@ -87,12 +87,14 @@ export function useUpdateFeedAI() {
       id: string;
       autoTranslate?: boolean | null;
       autoSummary?: boolean | null;
+      qualityAutoScore?: boolean | null;
       readerMode?: boolean | null;
       isR18?: boolean | null;
     }) =>
       updateFeedAI(payload.id, {
         autoTranslate: payload.autoTranslate,
         autoSummary: payload.autoSummary,
+        qualityAutoScore: payload.qualityAutoScore,
         readerMode: payload.readerMode,
         isR18: payload.isR18,
       }),

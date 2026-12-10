@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Button, Chip, Spinner, Table } from "@heroui/react";
+import { Button, Checkbox, Chip, Spinner, Table } from "@heroui/react";
 import { useSettingsDirty } from "@/stores/settings-dirty-store";
 import {
   getAISettings,
@@ -52,6 +52,15 @@ const FREE_TRANSLATE_CHANNELS = [
   "youdao",
   "microsoft",
   "bilibili",
+] as const;
+
+/** 自动质量打分可选的内容类型（与后端 ContentType 口径一致；数组顺序即界面顺序） */
+const QUALITY_AUTO_SCORE_TYPES = [
+  "article",
+  "social",
+  "picture",
+  "video",
+  "notification",
 ] as const;
 
 /** 自动保存的防抖间隔（行为区整块自动保存，拍板 ~800ms） */
@@ -187,6 +196,9 @@ function behaviorSnapshotOf(settings: AISettingsType): string {
     settings.useProxy,
     settings.autoTranslate,
     settings.autoSummary,
+    settings.qualityAutoScore,
+    settings.qualityAutoScoreTypes ?? [],
+    settings.qualityRescoreOnFullText,
     settings.rateLimit,
     settings.sceneTranslate ?? "",
     settings.sceneSummary ?? "",
@@ -1400,6 +1412,50 @@ export function AISettings() {
               checked={settings.qualityAutoScore === true}
               onCheckedChange={(checked) =>
                 handleChange("qualityAutoScore", checked)
+              }
+              className="shrink-0"
+            />
+          </SettingRow>
+
+          <SettingRow
+            label={t("ai_settings.quality_auto_score_types")}
+            hint={t("ai_settings.quality_auto_score_types_hint")}
+          >
+            <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+              {QUALITY_AUTO_SCORE_TYPES.map((type) => {
+                const types = settings.qualityAutoScoreTypes ?? ["article"];
+                return (
+                  <Checkbox
+                    key={type}
+                    isSelected={types.includes(type)}
+                    onChange={(isSelected) => {
+                      const next = isSelected
+                        ? [...types, type]
+                        : types.filter((item) => item !== type);
+                      handleChange("qualityAutoScoreTypes", next);
+                    }}
+                    className="flex flex-row items-center gap-1.5"
+                  >
+                    <Checkbox.Control>
+                      <Checkbox.Indicator />
+                    </Checkbox.Control>
+                    <Checkbox.Content className="text-sm font-normal text-foreground">
+                      {t(`content_type.${type}`)}
+                    </Checkbox.Content>
+                  </Checkbox>
+                );
+              })}
+            </div>
+          </SettingRow>
+
+          <SettingRow
+            label={t("ai_settings.quality_rescore_on_full_text")}
+            hint={t("ai_settings.quality_rescore_on_full_text_hint")}
+          >
+            <Switch
+              checked={settings.qualityRescoreOnFullText !== false}
+              onCheckedChange={(checked) =>
+                handleChange("qualityRescoreOnFullText", checked)
               }
               className="shrink-0"
             />
