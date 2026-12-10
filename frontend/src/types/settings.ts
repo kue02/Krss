@@ -49,6 +49,10 @@ export interface AISettings {
   autoSummary: boolean;
   /** 入库自动质量打分（issue #12 阶段二）：仅当质量打分场景能解析到可用提供商时生效，默认关 */
   qualityAutoScore: boolean;
+  /** 参与自动打分的内容类型（issue #12）：只有这些类型的条目入库后才自动打分，默认 ["article"] */
+  qualityAutoScoreTypes: string[];
+  /** 获取全文后是否重新打分（issue #12）：用户主动抓全文后质量分会随正文重算，默认 true */
+  qualityRescoreOnFullText: boolean;
   rateLimit: number;
   /** 已保存的提供商列表；上面的 provider/apiKey/... 始终等于当前使用的那一份 */
   providers?: AIProviderConfig[];
