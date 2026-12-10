@@ -107,8 +107,20 @@ describe("createPluginBridge", () => {
   });
 
   afterEach(() => {
-    document.documentElement.style.removeProperty("--foreground");
-    document.documentElement.style.removeProperty("--background");
+    for (const name of [
+      "--foreground",
+      "--background",
+      "--accent",
+      "--accent-foreground",
+      "--accent-ink",
+      "--accent-ink-foreground",
+      "--card",
+      "--card-foreground",
+      "--surface",
+      "--surface-foreground",
+    ]) {
+      document.documentElement.style.removeProperty(name);
+    }
   });
 
   it("① host:init 带 version=1 / pluginId / permissions / theme（读 <html> 的 CSS 变量）", () => {
@@ -138,6 +150,54 @@ describe("createPluginBridge", () => {
     });
     // opaque origin 认不出具体源，只能发给「这一个 frame」
     expect(targetOrigin).toBe("*");
+  });
+
+  it("①-2 主题别名：暗色 accent 取 accent-ink，缺失的 card 退回 surface", () => {
+    document.documentElement.style.setProperty("--accent", "#000000");
+    document.documentElement.style.setProperty("--accent-foreground", "#ffffff");
+    document.documentElement.style.setProperty(
+      "--accent-ink",
+      "oklch(from #000000 max(l, 0.78) c h)",
+    );
+    document.documentElement.style.setProperty(
+      "--accent-ink-foreground",
+      "oklch(12% 0.005 285.823)",
+    );
+    document.documentElement.style.setProperty("--surface", "oklch(16% 0.005 285.823)");
+    document.documentElement.style.setProperty(
+      "--surface-foreground",
+      "oklch(0.9911 0 0)",
+    );
+
+    const { bridge, frame } = setup();
+    bridge.sendInit();
+
+    const [message] = frame.postMessage.mock.calls[0]!;
+    expect(message.payload.theme["--accent"]).toBe(
+      "oklch(from #000000 max(l, 0.78) c h)",
+    );
+    expect(message.payload.theme["--accent-foreground"]).toBe(
+      "oklch(12% 0.005 285.823)",
+    );
+    expect(message.payload.theme["--card"]).toBe("oklch(16% 0.005 285.823)");
+    expect(message.payload.theme["--card-foreground"]).toBe(
+      "oklch(0.9911 0 0)",
+    );
+  });
+
+  it("①-3 sendInit 只发一次；换肤走 host:event(type=theme)，不重发 init", () => {
+    const { bridge, frame } = setup();
+    bridge.sendInit();
+    bridge.sendInit();
+    expect(frame.postMessage).toHaveBeenCalledTimes(1);
+
+    bridge.sendTheme();
+    expect(frame.postMessage).toHaveBeenCalledTimes(2);
+    const [message] = frame.postMessage.mock.calls[1]!;
+    expect(message.type).toBe("host:event");
+    expect(message.payload.type).toBe("theme");
+    expect(message.payload.theme).toBeTruthy();
+    expect(message.payload.locale).toBe("zh");
   });
 
   it("② plugin:data.get → 调 /api/plugins/:id/data/... 并回 host:data.result", async () => {
