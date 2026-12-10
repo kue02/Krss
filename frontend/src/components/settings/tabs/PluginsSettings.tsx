@@ -40,6 +40,7 @@ import {
 import type { MarketPlugin } from "@/plugins/api";
 import type { PluginMeta, PluginSection } from "@/plugins/types";
 import { PluginFieldControl } from "@/plugins/fields";
+import { SettingsSchemaForm } from "@/plugins/SettingsSchemaForm";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import { SandboxFrame } from "@/plugins/SandboxFrame";
 import {
@@ -498,6 +499,16 @@ function PluginSettingsPages({ plugin }: { plugin: PluginMeta }) {
  * 两段都为空则不占位（插件只有清单卡片，符合「没声明就没有」）。
  */
 function PluginSettingsPanel({ plugin }: { plugin: PluginMeta }) {
+  // 契约 v2 §3：插件声明了 settings.schema 时，由通用渲染器统一出表单 + 结果；
+  // 旧的 sections / credentialSites / 自定义 page 全部隐藏，避免同一条设置出现两遍。
+  if (plugin.schema && plugin.schema.groups.length > 0) {
+    return (
+      <div className="border-t border-border/50 px-3.5 py-3">
+        <SettingsSchemaForm plugin={plugin} />
+      </div>
+    );
+  }
+
   const contributions = useContributions("settings.section");
   const hasManifestSections = plugin.sections.some(
     (section) => section.fields.length > 0,

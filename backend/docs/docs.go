@@ -925,6 +925,29 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/plugins/market/mirrors": {
+            "get": {
+                "description": "GET 返回开关与生效前缀（未配置时给内置默认）；PUT 保存（关闭写 off，重启后仍生效）。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "GitHub 镜像加速设置",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginMirrorSettingsResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/market/readme": {
             "get": {
                 "description": "详情弹窗用：清单里只放 readmeUrl，点开时现拉。只允许 raw.githubusercontent.com，按 URL 缓存 10 分钟。",
@@ -7552,6 +7575,13 @@ const docTemplate = `{
                 "builtin": {
                     "type": "boolean"
                 },
+                "credentialSites": {
+                    "description": "CredentialSites 插件声明要读的站点（契约 v2）；设置页据此渲染「站点凭证」输入框。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "description": {
                     "type": "string"
                 },
@@ -7690,6 +7720,10 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "params": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
                 "selection": {
                     "$ref": "#/definitions/plugin.Selection"
                 },
@@ -7716,6 +7750,20 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/krss_backend_internal_service.MarketItem"
+                    }
+                }
+            }
+        },
+        "internal_handler.pluginMirrorSettingsResponse": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "prefixes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
                     }
                 }
             }
@@ -9488,6 +9536,13 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "requirePermissions": {
+                    "description": "RequirePermissions 是动作级权限要求（v2 §3.4）：由 SchemaActionsToContributions 从\nsettings.schema.groups[].actions[].permissions 归一写入，与插件级 Permissions 区分；\ninvoke 时按命中该贡献的 RequirePermissions 施加动作级门（feeds:write 允许 hostOps 写 feed 等）。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "selection": {
                     "type": "string"
                 },
@@ -9583,11 +9638,22 @@ const docTemplate = `{
                         "$ref": "#/definitions/plugin.ExportFile"
                     }
                 },
+                "kind": {
+                    "description": "Kind 结果渲染方式（toast|inline|dialog|qr|preview|review|hostOps|files）；空 = 旧动作，按 inline+Message 兜底（v2 §4.1）。",
+                    "type": "string"
+                },
                 "level": {
                     "type": "string"
                 },
                 "message": {
                     "type": "string"
+                },
+                "payload": {
+                    "description": "Payload 对应 Kind 的结构化载荷（JSON 原样透传，结构见前端 ActionResponse 各分支）。",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "refresh": {
                     "type": "array",
@@ -9637,6 +9703,10 @@ const docTemplate = `{
         "plugin.SettingsSection": {
             "type": "object",
             "properties": {
+                "description": {
+                    "description": "Description v2 §3.2 group.description 兼容字段；旧结构没有它 = 空串，JSON 省略。",
+                    "type": "string"
+                },
                 "fields": {
                     "type": "array",
                     "items": {
@@ -9695,6 +9765,14 @@ const docTemplate = `{
         "plugin.View": {
             "type": "object",
             "properties": {
+                "area": {
+                    "description": "split|pane",
+                    "type": "string"
+                },
+                "chrome": {
+                    "description": "v2 §5.1 占位（P0 冻结、P3 渲染消费）。旧视图不填 = 空，行为不变：",
+                    "type": "string"
+                },
                 "entry": {
                     "description": "custom 用：iframe 入口",
                     "type": "string"
@@ -9733,6 +9811,14 @@ const docTemplate = `{
                 },
                 "query": {
                     "$ref": "#/definitions/plugin.ViewQuery"
+                },
+                "render": {
+                    "description": "preferred/fallback（declarative|sandboxed）",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.ViewRender"
+                        }
+                    ]
                 }
             }
         },
@@ -9743,6 +9829,13 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "type": "integer"
+                    }
+                },
+                "hosts": {
+                    "description": "v2 §5.1 视图级主机后缀匹配（如 bilibili.com），空=不限制",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
                     }
                 },
                 "search": {
@@ -9762,6 +9855,17 @@ const docTemplate = `{
                 },
                 "unread": {
                     "type": "boolean"
+                }
+            }
+        },
+        "plugin.ViewRender": {
+            "type": "object",
+            "properties": {
+                "fallback": {
+                    "type": "string"
+                },
+                "preferred": {
+                    "type": "string"
                 }
             }
         }

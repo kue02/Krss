@@ -437,11 +437,13 @@ func (h *PluginHandler) TestAction(c echo.Context) error {
 	}
 }
 
-// pluginInvokeRequest 界面直调的入参：哪个挂点、选了什么、动作自己的配置。
+// pluginInvokeRequest 界面直调的入参：哪个挂点、选了什么、动作自己的配置 + 参数。
+// Params 是 settings.schema 动作的 fields[] 当前值 / review 收集的 decisions（v2 §4.1）。
 type pluginInvokeRequest struct {
 	Surface   string            `json:"surface"`
 	Selection plugin.Selection  `json:"selection"`
 	Config    map[string]string `json:"config"`
+	Params    map[string]any    `json:"params"`
 }
 
 // InvokePluginAction godoc
@@ -468,6 +470,7 @@ func (h *PluginHandler) InvokePluginAction(c echo.Context) error {
 		Surface:   plugin.Surface(req.Surface),
 		Selection: req.Selection,
 		Config:    req.Config,
+		Params:    req.Params,
 	})
 	if err != nil {
 		logger.Error("plugin action invoke failed", "module", "handler", "action", "invoke", "resource", "plugin", "result", "failed", "id", pluginID, "actionId", actionID, "error", err)
@@ -476,6 +479,11 @@ func (h *PluginHandler) InvokePluginAction(c echo.Context) error {
 			return c.JSON(http.StatusNotFound, errorResponse{Error: err.Error()})
 		case errors.Is(err, service.ErrPluginActionNotInvokable), errors.Is(err, service.ErrPluginSurfaceUndeclared):
 			return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
+		case errors.Is(err, service.ErrPluginHostOpsForbidden):
+			// 动作返回 hostOps 但未声明 feeds:write：403（v2 §4.3.1 权限门负例）。
+			return c.JSON(http.StatusForbidden, errorResponse{Error: err.Error()})
+		case errors.Is(err, service.ErrPluginHostOpsUnavailable):
+			return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
 		case errors.Is(err, service.ErrPluginNotFound), errors.Is(err, service.ErrPluginDisabled), errors.Is(err, service.ErrInvalid):
 			return writeServiceError(c, err)
 		case errors.Is(err, service.ErrPluginUnreachable):

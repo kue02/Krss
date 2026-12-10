@@ -3,11 +3,13 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/kue02/krss/sdk/model"
@@ -82,6 +84,11 @@ type pluginService struct {
 	entries InvokeEntryReader
 	feeds   InvokeFeedReader
 	filters InvokeFilterReader
+	// feedHost 界面直调 hostOps / settings 动作全量 feeds 注入所需的 feed 读写能力（复用 FeedService）。
+	// nil = 该部署未接（hostOps 回 ErrPluginHostOpsUnavailable，全量 feeds 注入跳过）。
+	feedHost PluginFeedHost
+	// feedStats 按 feed id 统计条目数/星标数（RSSHub review detail 展示用）。
+	feedStats PluginFeedStatsReader
 	// data 插件专属数据（56-19，迁移 34 的表）。nil = 该部署没开这块（调用回 ErrPluginDataUnavailable）。
 	data repository.PluginDataRepository
 	// net 插件网络代抓（评论插件的地基，规格 §3）：handler 只取插件 + 转调，SSRF / 白名单 / 超时在这里。
@@ -113,6 +120,19 @@ type InvokeFilterReader interface {
 	GetByID(ctx context.Context, id int64) (model.Filter, error)
 }
 
+// PluginFeedHost 界面直调 settings 动作需要的最小 feed 能力：全量列举（feeds:read 注入）与
+// hostOps 写（feed.updateUrl / feed.merge，feeds:write 门后执行）。直接复用 FeedService 的现有方法。
+type PluginFeedHost interface {
+	List(ctx context.Context, folderID *int64) ([]model.Feed, error)
+	UpdateURL(ctx context.Context, id int64, feedURL string) (model.Feed, error)
+	MergeInto(ctx context.Context, sourceID, targetID int64) (FeedMergeResult, error)
+}
+
+// PluginFeedStatsReader 按 feed id 统计条目数/星标数（复用 EntryRepository.FeedEntryStats）。
+type PluginFeedStatsReader interface {
+	FeedEntryStats(ctx context.Context, feedID int64) (total int64, starred int64, err error)
+}
+
 // PluginServiceOption 可选装配（不塞进必填参数，老调用点零改动）。
 type PluginServiceOption func(*pluginService)
 
@@ -128,6 +148,17 @@ func WithInvokeRepos(entries InvokeEntryReader, feeds InvokeFeedReader, filters 
 		s.feeds = feeds
 		s.filters = filters
 	}
+}
+
+// WithPluginFeedHost 挂上 feed 读写能力（v2 §4.3.1）：settings 动作全量 feeds 注入 + hostOps 写操作执行。
+// 不挂 ⇒ settings 动作拿不到全量订阅、hostOps 回 ErrPluginHostOpsUnavailable。
+func WithPluginFeedHost(feedHost PluginFeedHost) PluginServiceOption {
+	return func(s *pluginService) { s.feedHost = feedHost }
+}
+
+// WithPluginFeedStats 挂上订阅统计能力（条目数/星标数），settings 动作按 feed id 填 InvokeRequest.FeedStats。
+func WithPluginFeedStats(stats PluginFeedStatsReader) PluginServiceOption {
+	return func(s *pluginService) { s.feedStats = stats }
 }
 
 // WithPluginDataRepo 挂上插件专属数据仓储（56-19，迁移 34 的 plugin_data 表）。
@@ -561,6 +592,9 @@ func (s *pluginService) secretFieldKeys(id string) map[string]bool {
 				out[key] = true
 			}
 		}
+		for _, key := range plugin.SchemaSecretKeys(item.Meta) {
+			out[key] = true
+		}
 	}
 	return out
 }
@@ -721,6 +755,7 @@ const (
 	permEntriesRead = "entries:read"
 	permEntriesFull = "entries:full"
 	permFeedsRead   = "feeds:read"
+	permFeedsWrite  = "feeds:write"
 	permFiltersRead = "filters:read"
 )
 
@@ -764,6 +799,10 @@ func (s *pluginService) Invoke(ctx context.Context, pluginID, actionID string, r
 	req = s.enrichInvoke(ctx, meta, req)
 	result, err := invoker.Invoke(ctx, req)
 	if err == nil {
+		// hostOps（v2 §4.2/§4.3.1）：写操作不能在插件进程里做，宿主按白名单执行并回执。
+		if result.Kind == invokeKindHostOps {
+			return s.executeHostOps(ctx, contribution, result)
+		}
 		return result, nil
 	}
 	// 分类（56-34）：联系不上插件 → 502；插件答话但报错 → 4xx + 插件原话。
@@ -780,7 +819,7 @@ func (s *pluginService) Invoke(ctx context.Context, pluginID, actionID string, r
 // enrichInvoke 按插件声明的权限补上下文（内置插件不裁剪，仍然补 —— 方便插件出文案）。
 // 取不到的条目跳过并 warn：一条条目查不到不该让整个动作失败。
 func (s *pluginService) enrichInvoke(ctx context.Context, meta plugin.Meta, req plugin.InvokeRequest) plugin.InvokeRequest {
-	if s.entries == nil && s.feeds == nil && s.filters == nil {
+	if s.entries == nil && s.feeds == nil && s.filters == nil && s.feedHost == nil {
 		return req
 	}
 	granted := make(map[string]bool, len(meta.Permissions))
@@ -827,36 +866,65 @@ func (s *pluginService) enrichInvoke(ctx context.Context, meta plugin.Meta, req 
 		req.Entries = entries
 	}
 
-	if allowed(permFeedsRead) && s.feeds != nil {
-		// 订阅来源有两种来路：调用方直接给了 feedIds（订阅右键），
-		// 或者只给了 entryIds（条目右键）——后者要按条目的 FeedID 反推，
-		// 否则插件拿不到来源名，推送正文会缺「来源 · 」那一段。
-		feedIDs := make([]int64, 0, len(req.Selection.FeedIDs)+len(req.Entries))
-		seenFeed := make(map[int64]bool, len(req.Selection.FeedIDs)+len(req.Entries))
-		for _, id := range req.Selection.FeedIDs {
-			if !seenFeed[id] {
-				seenFeed[id] = true
-				feedIDs = append(feedIDs, id)
-			}
-		}
-		for _, entry := range req.Entries {
-			if !seenFeed[entry.FeedID] {
-				seenFeed[entry.FeedID] = true
-				feedIDs = append(feedIDs, entry.FeedID)
-			}
-		}
-		feeds := make([]model.Feed, 0, len(feedIDs))
-		for _, id := range feedIDs {
-			feed, err := s.feeds.GetByID(ctx, id)
+	if allowed(permFeedsRead) {
+		if req.Surface == plugin.SurfaceSettingsSection && s.feedHost != nil {
+			// settings.section 动作没有 selection：声明 feeds:read 时注入**全量 feeds**（v2 §4.3.1 取数侧），
+			// 供 RSSHub instance.preview/review 拿全部订阅产出 diff / 决策行。
+			feeds, err := s.feedHost.List(ctx, nil)
 			if err != nil {
-				logger.Warn("plugin invoke feed lookup failed",
+				logger.Warn("plugin invoke full feeds list failed",
 					"module", "service", "action", "invoke", "resource", "plugin", "result", "skipped",
-					"plugin", meta.ID, "feed", id, "error", err)
+					"plugin", meta.ID, "error", err)
+			} else {
+				req.Feeds = feeds
+			}
+		} else if s.feeds != nil {
+			// 订阅来源有两种来路：调用方直接给了 feedIds（订阅右键），
+			// 或者只给了 entryIds（条目右键）——后者要按条目的 FeedID 反推，
+			// 否则插件拿不到来源名，推送正文会缺「来源 · 」那一段。
+			feedIDs := make([]int64, 0, len(req.Selection.FeedIDs)+len(req.Entries))
+			seenFeed := make(map[int64]bool, len(req.Selection.FeedIDs)+len(req.Entries))
+			for _, id := range req.Selection.FeedIDs {
+				if !seenFeed[id] {
+					seenFeed[id] = true
+					feedIDs = append(feedIDs, id)
+				}
+			}
+			for _, entry := range req.Entries {
+				if !seenFeed[entry.FeedID] {
+					seenFeed[entry.FeedID] = true
+					feedIDs = append(feedIDs, entry.FeedID)
+				}
+			}
+			feeds := make([]model.Feed, 0, len(feedIDs))
+			for _, id := range feedIDs {
+				feed, err := s.feeds.GetByID(ctx, id)
+				if err != nil {
+					logger.Warn("plugin invoke feed lookup failed",
+						"module", "service", "action", "invoke", "resource", "plugin", "result", "skipped",
+						"plugin", meta.ID, "feed", id, "error", err)
+					continue
+				}
+				feeds = append(feeds, feed)
+			}
+			req.Feeds = feeds
+		}
+	}
+
+	if req.Surface == plugin.SurfaceSettingsSection && allowed(permFeedsRead) && s.feedStats != nil && len(req.Feeds) > 0 {
+		// RSSHub review detail 要「源/目标各几条(★几条)」：按注入的 feed 逐条统计（与主树合并弹框同口径）。
+		stats := make(map[string]plugin.FeedStat, len(req.Feeds))
+		for _, feed := range req.Feeds {
+			total, starred, err := s.feedStats.FeedEntryStats(ctx, feed.ID)
+			if err != nil {
+				logger.Warn("plugin invoke feed stats failed",
+					"module", "service", "action", "invoke", "resource", "plugin", "result", "skipped",
+					"plugin", meta.ID, "feed", feed.ID, "error", err)
 				continue
 			}
-			feeds = append(feeds, feed)
+			stats[strconv.FormatInt(feed.ID, 10)] = plugin.FeedStat{Entries: int(total), Starred: int(starred)}
 		}
-		req.Feeds = feeds
+		req.FeedStats = stats
 	}
 
 	if allowed(permFiltersRead) && s.filters != nil && req.Selection.FilterID != nil {
@@ -871,6 +939,92 @@ func (s *pluginService) enrichInvoke(ctx context.Context, meta plugin.Meta, req 
 	}
 
 	return req
+}
+
+// invokeKindHostOps 是 hostOps 结果渲染方式的 Kind（v2 §4.2）。
+const invokeKindHostOps = "hostOps"
+
+// hostOp 是插件 hostOps 结果里的一条写操作（v2 §4.3.1 白名单：feed.updateUrl / feed.merge）。
+// 字段形状与前端 HostOp 类型、插件返回 JSON 对齐。
+type hostOp struct {
+	Op           string `json:"op"`
+	FeedID       int64  `json:"feedId,omitempty"`
+	URL          string `json:"url,omitempty"`
+	SourceFeedID int64  `json:"sourceFeedId,omitempty"`
+	TargetFeedID int64  `json:"targetFeedId,omitempty"`
+}
+
+// hostOpsReceipt hostOps 执行回执：{ok,applied,errors}（前端据此展示每条成败）。
+type hostOpsReceipt struct {
+	OK      bool     `json:"ok"`
+	Applied int      `json:"applied"`
+	Errors  []string `json:"errors"`
+}
+
+// executeHostOps 在宿主侧执行插件返回的 hostOps 写操作（feed.updateUrl / feed.merge）。
+// 权限门取命中 Contribution 的 RequirePermissions（动作级，§3.4/§4.3.1）：未声明 feeds:write 直接拒绝
+// （§九-6 负例）；写能力必须由宿主 feed-service 执行，插件进程只出 JSON、绝不直接写库。
+// 返回的 InvokeResult 仍是 Kind=hostOps，但 Payload 换成执行回执 {ok,applied,errors}。
+func (s *pluginService) executeHostOps(ctx context.Context, contribution plugin.Contribution, result plugin.InvokeResult) (plugin.InvokeResult, error) {
+	if !hasPermission(contribution.RequirePermissions, permFeedsWrite) {
+		return plugin.InvokeResult{}, fmt.Errorf("%w: 动作 %s 未声明 %s", ErrPluginHostOpsForbidden, contribution.Action, permFeedsWrite)
+	}
+	if s.feedHost == nil {
+		return plugin.InvokeResult{}, ErrPluginHostOpsUnavailable
+	}
+	var payload struct {
+		Ops []hostOp `json:"ops"`
+	}
+	if len(result.Payload) > 0 {
+		if err := json.Unmarshal(result.Payload, &payload); err != nil {
+			return plugin.InvokeResult{}, fmt.Errorf("%w: hostOps 载荷解析失败: %v", ErrInvalid, err)
+		}
+	}
+	applied := 0
+	errs := make([]string, 0)
+	for _, op := range payload.Ops {
+		switch op.Op {
+		case "feed.updateUrl":
+			if op.FeedID <= 0 || strings.TrimSpace(op.URL) == "" {
+				errs = append(errs, "feed.updateUrl: feedId/url 缺失")
+				continue
+			}
+			if _, err := s.feedHost.UpdateURL(ctx, op.FeedID, op.URL); err != nil {
+				errs = append(errs, fmt.Sprintf("feed.updateUrl(%d): %v", op.FeedID, err))
+			} else {
+				applied++
+			}
+		case "feed.merge":
+			if op.SourceFeedID <= 0 || op.TargetFeedID <= 0 {
+				errs = append(errs, "feed.merge: sourceFeedId/targetFeedId 缺失")
+				continue
+			}
+			if _, err := s.feedHost.MergeInto(ctx, op.SourceFeedID, op.TargetFeedID); err != nil {
+				errs = append(errs, fmt.Sprintf("feed.merge(%d→%d): %v", op.SourceFeedID, op.TargetFeedID, err))
+			} else {
+				applied++
+			}
+		default:
+			errs = append(errs, fmt.Sprintf("未知 hostOps 操作: %s", op.Op))
+		}
+	}
+	ok := len(errs) == 0
+	raw, _ := json.Marshal(hostOpsReceipt{OK: ok, Applied: applied, Errors: errs})
+	level := "success"
+	if !ok {
+		level = "error"
+	}
+	return plugin.InvokeResult{Kind: invokeKindHostOps, Payload: raw, Level: level, Refresh: []string{"feeds"}}, nil
+}
+
+// hasPermission 判断权限切片里是否含某权限（去空白，大小写敏感）。
+func hasPermission(items []string, want string) bool {
+	for _, item := range items {
+		if strings.TrimSpace(item) == want {
+			return true
+		}
+	}
+	return false
 }
 
 // PluginIDByDataToken 用插件进程的 token 换它的插件 id（56-32 单库数据通道）。

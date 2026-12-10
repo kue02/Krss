@@ -1224,6 +1224,11 @@ definitions:
         type: array
       builtin:
         type: boolean
+      credentialSites:
+        description: CredentialSites 插件声明要读的站点（契约 v2）；设置页据此渲染「站点凭证」输入框。
+        items:
+          type: string
+        type: array
       description:
         type: string
       enabled:
@@ -1315,6 +1320,9 @@ definitions:
         additionalProperties:
           type: string
         type: object
+      params:
+        additionalProperties: {}
+        type: object
       selection:
         $ref: '#/definitions/plugin.Selection'
       surface:
@@ -1332,6 +1340,15 @@ definitions:
       plugins:
         items:
           $ref: '#/definitions/krss_backend_internal_service.MarketItem'
+        type: array
+    type: object
+  internal_handler.pluginMirrorSettingsResponse:
+    properties:
+      enabled:
+        type: boolean
+      prefixes:
+        items:
+          type: string
         type: array
     type: object
   internal_handler.pluginReadmeResponse:
@@ -2532,6 +2549,14 @@ definitions:
         items:
           type: string
         type: array
+      requirePermissions:
+        description: |-
+          RequirePermissions 是动作级权限要求（v2 §3.4）：由 SchemaActionsToContributions 从
+          settings.schema.groups[].actions[].permissions 归一写入，与插件级 Permissions 区分；
+          invoke 时按命中该贡献的 RequirePermissions 施加动作级门（feeds:write 允许 hostOps 写 feed 等）。
+        items:
+          type: string
+        type: array
       selection:
         type: string
       surface:
@@ -2595,10 +2620,19 @@ definitions:
         items:
           $ref: '#/definitions/plugin.ExportFile'
         type: array
+      kind:
+        description: Kind 结果渲染方式（toast|inline|dialog|qr|preview|review|hostOps|files）；空
+          = 旧动作，按 inline+Message 兜底（v2 §4.1）。
+        type: string
       level:
         type: string
       message:
         type: string
+      payload:
+        description: Payload 对应 Kind 的结构化载荷（JSON 原样透传，结构见前端 ActionResponse 各分支）。
+        items:
+          type: integer
+        type: array
       refresh:
         items:
           type: string
@@ -2630,6 +2664,9 @@ definitions:
     type: object
   plugin.SettingsSection:
     properties:
+      description:
+        description: Description v2 §3.2 group.description 兼容字段；旧结构没有它 = 空串，JSON 省略。
+        type: string
       fields:
         items:
           $ref: '#/definitions/plugin.Field'
@@ -2674,6 +2711,12 @@ definitions:
     type: object
   plugin.View:
     properties:
+      area:
+        description: split|pane
+        type: string
+      chrome:
+        description: v2 §5.1 占位（P0 冻结、P3 渲染消费）。旧视图不填 = 空，行为不变：
+        type: string
       entry:
         description: custom 用：iframe 入口
         type: string
@@ -2704,12 +2747,21 @@ definitions:
         type: string
       query:
         $ref: '#/definitions/plugin.ViewQuery'
+      render:
+        allOf:
+        - $ref: '#/definitions/plugin.ViewRender'
+        description: preferred/fallback（declarative|sandboxed）
     type: object
   plugin.ViewQuery:
     properties:
       feedIds:
         items:
           type: integer
+        type: array
+      hosts:
+        description: v2 §5.1 视图级主机后缀匹配（如 bilibili.com），空=不限制
+        items:
+          type: string
         type: array
       search:
         type: string
@@ -2723,6 +2775,13 @@ definitions:
         type: array
       unread:
         type: boolean
+    type: object
+  plugin.ViewRender:
+    properties:
+      fallback:
+        type: string
+      preferred:
+        type: string
     type: object
 info:
   contact: {}
@@ -3836,6 +3895,21 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: 从插件市场安装或更新一个插件
+      tags:
+      - plugins
+  /api/plugins/market/mirrors:
+    get:
+      consumes:
+      - application/json
+      description: GET 返回开关与生效前缀（未配置时给内置默认）；PUT 保存（关闭写 off，重启后仍生效）。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.pluginMirrorSettingsResponse'
+      summary: GitHub 镜像加速设置
       tags:
       - plugins
   /api/plugins/market/readme:
