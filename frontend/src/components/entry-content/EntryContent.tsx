@@ -289,13 +289,11 @@ export function EntryContent({
       showToast(t("entry.tts_unsupported"));
       return;
     }
-    if (tts.status === "playing") {
-      tts.pause();
-      return;
-    }
-    if (tts.status === "paused") {
-      setSpeechBarVisible(true);
-      tts.resume();
+    // 再次点工具栏「朗读」= 关闭朗读（停止并收起底栏），不是暂停；
+    // 暂停/继续由底栏自己的播放按钮负责。
+    if (tts.status === "playing" || tts.status === "paused") {
+      tts.stop();
+      setSpeechBarVisible(false);
       return;
     }
     const segs = segmentNow();

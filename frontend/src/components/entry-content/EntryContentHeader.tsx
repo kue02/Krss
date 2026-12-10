@@ -358,7 +358,7 @@ export function EntryContentHeader({
           {onToggleSpeak ? (
             <MobileActionSheetItem
               icon={<Volume2 className="size-5" />}
-              label={isSpeaking ? t("entry.tts_pause") : t("entry.toolbar_speak")}
+              label={isSpeaking ? t("entry.tts_stop") : t("entry.toolbar_speak")}
               selected={isSpeaking}
               onClick={() => {
                 setMoreOpen(false);
@@ -958,8 +958,8 @@ export function EntryContentHeader({
           <button
             type="button"
             onClick={onToggleSpeak}
-            title={isSpeaking ? t("entry.tts_pause") : t("entry.toolbar_speak")}
-            aria-label={isSpeaking ? t("entry.tts_pause") : t("entry.toolbar_speak")}
+            title={isSpeaking ? t("entry.tts_stop") : t("entry.toolbar_speak")}
+            aria-label={isSpeaking ? t("entry.tts_stop") : t("entry.toolbar_speak")}
             className={cn(
               "no-drag-region flex size-9 items-center justify-center rounded-full transition-colors duration-200 active:scale-95",
               isSpeaking
