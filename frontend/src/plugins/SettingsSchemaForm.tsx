@@ -140,7 +140,7 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
     return JSON.stringify(credentials) !== JSON.stringify(snapshot.credentials);
   }, [values, credentials, snapshot]);
 
-  const handleSave = useCallback(async () => {
+  const handleSave = useCallback(async (): Promise<boolean> => {
     // 必填校验（仅可见字段）
     const invalid = new Set<string>();
     for (const group of schema.groups) {
@@ -155,7 +155,7 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
     if (invalid.size > 0) {
       setInvalidKeys(invalid);
       showToast(t("plugins.schema_required_field"));
-      return;
+      return false;
     }
     setInvalidKeys(new Set());
     setSaving(true);
@@ -169,11 +169,13 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
       }
       setSnapshot({ values: { ...values }, credentials: cloneCredentials(credentials) });
       showToast(t("plugins.settings_saved"));
+      return true;
     } catch (error) {
       showToast(
         t("plugins.settings_save_failed") +
           (error instanceof Error ? `：${error.message}` : ""),
       );
+      return false;
     } finally {
       setSaving(false);
     }
@@ -185,7 +187,9 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
     setInvalidKeys(new Set());
   }, [snapshot]);
 
-  useSettingsDirty(plugin.id, dirty, plugin.name, handleSave);
+  useSettingsDirty(plugin.id, dirty, plugin.name, () => {
+    void handleSave();
+  });
 
   const invalidate = useCallback(
     (names: string[] | undefined) => {
@@ -199,6 +203,12 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
 
   const runAction = useCallback(
     async (action: SettingsAction) => {
+      // 旧行为：动作读的是已保存的 settings store，不是表单当前值。
+      // 所以有未保存改动时先保存；保存失败（含必填校验不通过）就中止，不调动作。
+      if (dirty) {
+        const saved = await handleSave();
+        if (!saved) return;
+      }
       setRunningAction(action.id);
       try {
         const result = await invokePluginAction(plugin.id, action.id, {
@@ -228,7 +238,7 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
         setRunningAction(null);
       }
     },
-    [plugin.id, values, invalidate, t],
+    [plugin.id, values, invalidate, t, dirty, handleSave],
   );
 
   const triggerAction = useCallback(

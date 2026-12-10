@@ -190,4 +190,62 @@ describe("SettingsSchemaForm（§3.2 通用渲染）", () => {
     );
     expect(await screen.findByText("OK 已预览")).toBeTruthy();
   });
+
+  it("动作前若有未保存改动：先保存再 invoke（顺序断言）", async () => {
+    mocks.invokePluginAction.mockResolvedValue({ kind: "inline", payload: { message: "OK" } });
+    render(
+      <SettingsSchemaForm
+        plugin={makePlugin({
+          groups: [
+            {
+              id: "g",
+              title: "实例",
+              fields: [{ type: "text", key: "base_url", label: "地址" }],
+              actions: [{ id: "instance.preview", label: "预览", style: "secondary" }],
+            },
+          ],
+        })}
+      />,
+    );
+    const input = (await screen.findByLabelText("地址")) as HTMLInputElement;
+    await flushLoad();
+    fireEvent.change(input, { target: { value: "https://rsshub.app" } });
+    fireEvent.click(screen.getByText("预览"));
+
+    await waitFor(() => expect(mocks.invokePluginAction).toHaveBeenCalled());
+    expect(mocks.savePluginSettings).toHaveBeenCalledWith(
+      "rsshub",
+      expect.objectContaining({ base_url: "https://rsshub.app" }),
+    );
+    const saveOrder = mocks.savePluginSettings.mock.invocationCallOrder[0]!;
+    const invokeOrder = mocks.invokePluginAction.mock.invocationCallOrder[0]!;
+    expect(saveOrder).toBeLessThan(invokeOrder);
+  });
+
+  it("动作前保存失败：中止，不 invoke", async () => {
+    mocks.savePluginSettings.mockRejectedValueOnce(new Error("boom"));
+    render(
+      <SettingsSchemaForm
+        plugin={makePlugin({
+          groups: [
+            {
+              id: "g",
+              title: "实例",
+              fields: [{ type: "text", key: "base_url", label: "地址" }],
+              actions: [{ id: "instance.preview", label: "预览", style: "secondary" }],
+            },
+          ],
+        })}
+      />,
+    );
+    const input = (await screen.findByLabelText("地址")) as HTMLInputElement;
+    await flushLoad();
+    fireEvent.change(input, { target: { value: "https://x" } });
+    fireEvent.click(screen.getByText("预览"));
+
+    await waitFor(() =>
+      expect(mocks.showToast).toHaveBeenCalledWith(expect.stringContaining("plugins.settings_save_failed")),
+    );
+    expect(mocks.invokePluginAction).not.toHaveBeenCalled();
+  });
 });
