@@ -1,12 +1,16 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/labstack/echo/v4"
 
@@ -16,6 +20,8 @@ import (
 
 type AIHandler struct {
 	service service.AIService
+	// httpClient 打上游 /audio/speech 用；默认 60s 超时（见 ttsClientTimeout）。
+	httpClient *http.Client
 }
 
 // Request/Response types
@@ -45,10 +51,14 @@ type translateResponse struct {
 }
 
 func NewAIHandler(service service.AIService) *AIHandler {
-	return &AIHandler{service: service}
+	return &AIHandler{
+		service:    service,
+		httpClient: &http.Client{Timeout: ttsClientTimeout},
+	}
 }
 
 func (h *AIHandler) RegisterRoutes(g *echo.Group) {
+	g.POST("/tts", h.SynthesizeSpeech)
 	g.POST("/ai/summarize", h.Summarize)
 	g.GET("/ai/summaries/:entryId", h.GetCachedSummary)
 	g.POST("/ai/translate", h.Translate)
@@ -56,6 +66,155 @@ func (h *AIHandler) RegisterRoutes(g *echo.Group) {
 	g.POST("/ai/translate/warm", h.WarmTranslate)
 	g.POST("/ai/translations/batch", h.CachedTranslations)
 	g.DELETE("/ai/cache", h.ClearCache)
+}
+
+const (
+	// ttsMaxTextChars 单次语音合成的最大文本长度（字符数，按 rune 计）。
+	ttsMaxTextChars = 4096
+	// ttsDefaultFormat 请求未指定 format 时的默认音频格式。
+	ttsDefaultFormat = "mp3"
+	// ttsClientTimeout 打上游 /audio/speech 的客户端超时。
+	ttsClientTimeout = 60 * time.Second
+)
+
+// ttsRequest 是 POST /api/tts 的请求体。voice/model/speed/format 都可选，
+// 缺省时回落到 AI 配置（tts-1 / alloy）、语速由上游默认、格式 mp3。
+type ttsRequest struct {
+	Text   string  `json:"text"`
+	Voice  string  `json:"voice"`
+	Model  string  `json:"model"`
+	Speed  float64 `json:"speed"`
+	Format string  `json:"format"`
+}
+
+// upstreamSpeechRequest 是发给 OpenAI 兼容 /audio/speech 上游的 JSON 体。
+type upstreamSpeechRequest struct {
+	Model          string  `json:"model"`
+	Input          string  `json:"input"`
+	Voice          string  `json:"voice"`
+	Speed          float64 `json:"speed,omitempty"`
+	ResponseFormat string  `json:"response_format"`
+}
+
+// ttsAudioFormats 允许的音频格式（对应上游 response_format）。
+var ttsAudioFormats = map[string]struct{}{
+	"mp3":  {},
+	"opus": {},
+	"aac":  {},
+	"flac": {},
+}
+
+// SynthesizeSpeech 把文本转成语音：用已配置的 AI 提供商打 OpenAI 兼容的
+// {baseURL}/audio/speech，然后把音频字节原样回给客户端。
+//
+// 成功时复制上游的 Content-Type 与字节；上游非 2xx 一律映射为 502（绝不 200 空音频）。
+//
+// @Summary Synthesize speech
+// @Description Proxy text to the configured OpenAI-compatible /audio/speech upstream and stream the audio back.
+// @Tags ai
+// @Accept json
+// @Produce audio/mpeg,audio/ogg,audio/aac,audio/flac,application/json
+// @Param request body ttsRequest true "Speech request"
+// @Success 200 {file} binary "Audio bytes"
+// @Failure 400 {object} errorResponse
+// @Failure 501 {object} errorResponse
+// @Failure 502 {object} errorResponse
+// @Router /tts [post]
+func (h *AIHandler) SynthesizeSpeech(c echo.Context) error {
+	var req ttsRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+
+	text := strings.TrimSpace(req.Text)
+	if text == "" {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "text is required"})
+	}
+	if utf8.RuneCountInString(req.Text) > ttsMaxTextChars {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "text exceeds 4096 characters"})
+	}
+
+	format := strings.ToLower(strings.TrimSpace(req.Format))
+	if format == "" {
+		format = ttsDefaultFormat
+	}
+	if _, ok := ttsAudioFormats[format]; !ok {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "unsupported format, want one of mp3/opus/aac/flac"})
+	}
+
+	ctx := c.Request().Context()
+	cfg, err := h.service.GetTTSConfig(ctx)
+	if err != nil {
+		logger.Warn("tts config resolution failed", "module", "handler", "action", "synthesize", "resource", "ai", "result", "failed", "error", err)
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "text-to-speech is not configured: " + err.Error()})
+	}
+	if strings.TrimSpace(cfg.BaseURL) == "" || strings.TrimSpace(cfg.APIKey) == "" {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "text-to-speech is not configured: AI provider base URL or API key is missing"})
+	}
+
+	model := strings.TrimSpace(req.Model)
+	if model == "" {
+		model = cfg.Model
+	}
+	voice := strings.TrimSpace(req.Voice)
+	if voice == "" {
+		voice = cfg.Voice
+	}
+
+	bodyBytes, err := json.Marshal(upstreamSpeechRequest{
+		Model:          model,
+		Input:          text,
+		Voice:          voice,
+		Speed:          req.Speed,
+		ResponseFormat: format,
+	})
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "failed to encode upstream request"})
+	}
+
+	endpoint := strings.TrimRight(cfg.BaseURL, "/") + "/audio/speech"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "failed to build upstream request"})
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	client := h.httpClient
+	if client == nil {
+		client = &http.Client{Timeout: ttsClientTimeout}
+	}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		logger.Warn("tts upstream request failed", "module", "handler", "action", "synthesize", "resource", "ai", "result", "failed", "error", err)
+		return c.JSON(http.StatusBadGateway, errorResponse{Error: "text-to-speech upstream request failed: " + err.Error()})
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		msg := strings.TrimSpace(string(snippet))
+		if msg == "" {
+			msg = http.StatusText(resp.StatusCode)
+		}
+		logger.Warn("tts upstream error", "module", "handler", "action", "synthesize", "resource", "ai", "result", "failed", "status", resp.StatusCode, "error", msg)
+		return c.JSON(http.StatusBadGateway, errorResponse{Error: fmt.Sprintf("text-to-speech upstream error (%d): %s", resp.StatusCode, msg)})
+	}
+
+	audio, err := io.ReadAll(resp.Body)
+	if err != nil {
+		logger.Warn("tts upstream body read failed", "module", "handler", "action", "synthesize", "resource", "ai", "result", "failed", "error", err)
+		return c.JSON(http.StatusBadGateway, errorResponse{Error: "failed to read upstream audio: " + err.Error()})
+	}
+	if len(audio) == 0 {
+		return c.JSON(http.StatusBadGateway, errorResponse{Error: "text-to-speech upstream returned empty audio"})
+	}
+
+	contentType := strings.TrimSpace(resp.Header.Get("Content-Type"))
+	if contentType == "" {
+		contentType = "audio/mpeg"
+	}
+	return c.Blob(http.StatusOK, contentType, audio)
 }
 
 // GetCachedSummary 只读地取某条目已缓存的 AI 摘要（绝不触发生成）。

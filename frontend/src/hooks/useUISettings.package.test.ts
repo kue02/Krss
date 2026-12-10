@@ -143,13 +143,19 @@ describe("界面设置整包：尺寸类按设备分套（21 批）", () => {
     expect(mod.hasSidebarVisibilitySetting()).toBe(true);
   });
 
-  it("设备分套的键表就是那四项（多的不许往里塞）", async () => {
+  it("设备分套的键表就是那几项（多的不许往里塞）", async () => {
     const mod = await freshModule();
     expect([...mod.DEVICE_SCOPED_UI_KEYS]).toEqual([
       "feedColWidth",
       "entryColWidth",
       "uiScale",
       "sidebarVisible",
+      "ttsRate",
+      "ttsVoiceURI",
+      "ttsEngine",
+      "ttsVoiceSource",
+      "ttsCloudVoice",
+      "ttsCloudModel",
     ]);
   });
 });

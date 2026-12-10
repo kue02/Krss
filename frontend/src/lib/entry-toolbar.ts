@@ -19,9 +19,11 @@ export type EntryToolbarItemId =
   | "read"
   | "summary"
   | "translate"
+  | "speak"
   | "originalsite"
   | "readable"
   | "openexternal"
+  | "share"
   | "appearance";
 
 /**
@@ -46,9 +48,11 @@ export const ENTRY_TOOLBAR_ITEM_IDS: readonly EntryToolbarItemId[] = [
   "read",
   "summary",
   "translate",
+  "speak",
   "originalsite",
   "readable",
   "openexternal",
+  "share",
   "appearance",
 ] as const;
 
@@ -61,9 +65,11 @@ const DEFAULT_PLACEMENTS: Record<EntryToolbarItemId, EntryToolbarPlacement> = {
   read: "toolbar",
   summary: "toolbar",
   translate: "toolbar",
+  speak: "toolbar",
   originalsite: "toolbar",
   readable: "toolbar",
   openexternal: "toolbar",
+  share: "toolbar",
   appearance: "more",
 };
 

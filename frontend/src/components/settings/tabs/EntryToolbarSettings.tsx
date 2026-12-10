@@ -29,9 +29,11 @@ const ITEM_LABEL_KEYS: Record<EntryToolbarItemId, string> = {
   read: "appearance_reading.entry_toolbar_item_read",
   summary: "appearance_reading.entry_toolbar_item_summary",
   translate: "appearance_reading.entry_toolbar_item_translate",
+  speak: "appearance_reading.entry_toolbar_item_speak",
   originalsite: "appearance_reading.entry_toolbar_item_originalsite",
   readable: "appearance_reading.entry_toolbar_item_readable",
   openexternal: "appearance_reading.entry_toolbar_item_openexternal",
+  share: "appearance_reading.entry_toolbar_item_share",
   appearance: "appearance_reading.entry_toolbar_item_appearance",
 };
 

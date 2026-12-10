@@ -102,6 +102,19 @@ type AIService interface {
 	// Complete 与 ModelName 让过滤规则侧复用同一套 AI 配置（AI 条件判定、自然语言建规则）。
 	Complete(ctx context.Context, systemPrompt, content string) (string, error)
 	ModelName(ctx context.Context) string
+
+	// GetTTSConfig 返回「语音合成代理」要用的配置：当前 AI 提供商的 baseURL/密钥，
+	// 以及 TTS 模型与音色（读 ai.tts_model / ai.tts_voice，缺省 tts-1 / alloy）。
+	// 只解析配置、不发请求；endpoint 代理层拿到它自己打 {baseURL}/audio/speech。
+	GetTTSConfig(ctx context.Context) (TTSConfig, error)
+}
+
+// TTSConfig 是语音合成代理所需的已解析配置（不含请求内容）。
+type TTSConfig struct {
+	BaseURL string
+	APIKey  string
+	Model   string
+	Voice   string
 }
 
 type aiService struct {
@@ -543,6 +556,31 @@ func (s *aiService) ModelName(ctx context.Context) string {
 		return ""
 	}
 	return cfg.Model
+}
+
+// GetTTSConfig 解析语音合成代理所需的配置。复用当前「使用中」提供商的 baseURL/密钥
+// （与摘要/翻译同源），TTS 的模型与音色单独读 ai.tts_model / ai.tts_voice，缺省
+// tts-1 / alloy。配置不全时返回错误，由 handler 映射为 501。
+func (s *aiService) GetTTSConfig(ctx context.Context) (TTSConfig, error) {
+	cfg, err := s.getAIConfigForScene(ctx, SceneDefault)
+	if err != nil {
+		return TTSConfig{}, err
+	}
+	return TTSConfig{
+		BaseURL: cfg.BaseURL,
+		APIKey:  cfg.APIKey,
+		Model:   s.settingWithDefault(ctx, "ai.tts_model", "tts-1"),
+		Voice:   s.settingWithDefault(ctx, "ai.tts_voice", "alloy"),
+	}, nil
+}
+
+// settingWithDefault 读一个 settings 键，缺失/为空/出错都退回默认值。
+func (s *aiService) settingWithDefault(ctx context.Context, key, def string) string {
+	st, err := s.settingsRepo.Get(ctx, key)
+	if err != nil || st == nil || strings.TrimSpace(st.Value) == "" {
+		return def
+	}
+	return st.Value
 }
 
 // WarmTranslation 只把译文算出来落缓存，不向客户端推送（50-1）。

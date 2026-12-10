@@ -644,6 +644,9 @@ func (s *stubAIService) Complete(ctx context.Context, systemPrompt, content stri
 	return s.complete(ctx, systemPrompt, content)
 }
 func (s *stubAIService) ModelName(ctx context.Context) string { return s.model }
+func (s *stubAIService) GetTTSConfig(ctx context.Context) (service.TTSConfig, error) {
+	return service.TTSConfig{}, nil
+}
 
 // fakeTextMCP 纯文本档（第 ④ 档）：text 不是 JSON，只能 Markdown 切分
 func fakeTextMCP(t *testing.T) *httptest.Server {
