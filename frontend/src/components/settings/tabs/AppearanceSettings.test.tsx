@@ -10,6 +10,11 @@ const setTimelineTimeBasisForView = vi.fn();
 const setEntryFontSize = vi.fn();
 const setEntryLineHeight = vi.fn();
 const setArticlePaneFrame = vi.fn();
+const uiMocks = vi.hoisted(() => ({ setUISetting: vi.fn() }));
+/** 记录每个 SegmentedControl 的 onChange，便于按 option 集合找到「每行视频数」那一组并模拟非法输入 */
+const segmentedControls = vi.hoisted(() => ({
+  handlers: [] as { values: string[]; onChange: (value: string) => void }[],
+}));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh" } }),
@@ -160,9 +165,11 @@ vi.mock("@/hooks/useUISettings", async () => {
     experimentalPictureHover: false,
     experimentalPictureWall: false,
     experimentalArticleHover: false,
+    videoColumns: 4,
   };
   return {
     ...actual,
+    setUISetting: uiMocks.setUISetting,
     useUISettingKey: (key: string) =>
       uiOverride[key as keyof typeof uiOverride] ?? values[key],
     useUISettingActions: () => ({
@@ -198,19 +205,25 @@ vi.mock("@/components/ui/segmented-control", () => ({
     value: string;
     onValueChange: (value: string) => void;
     options: { value: string; label: string }[];
-  }) => (
-    <div data-value={value}>
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          onClick={() => onValueChange(option.value)}
-        >
-          {option.value}
-        </button>
-      ))}
-    </div>
-  ),
+  }) => {
+    segmentedControls.handlers.push({
+      values: options.map((option) => option.value),
+      onChange: onValueChange,
+    });
+    return (
+      <div data-value={value}>
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            onClick={() => onValueChange(option.value)}
+          >
+            {option.value}
+          </button>
+        ))}
+      </div>
+    );
+  },
 }));
 
 import { AppearanceSettings } from "@/components/settings/tabs/AppearanceSettings";
@@ -233,6 +246,8 @@ describe("AppearanceSettings 按视图设置", () => {
     setTimelineCollapseForView.mockClear();
     setTimelineTimeBasisForView.mockClear();
     setArticlePaneFrame.mockClear();
+    uiMocks.setUISetting.mockClear();
+    segmentedControls.handlers.length = 0;
     scrollReadState.mode = "perView";
   });
 
@@ -241,6 +256,29 @@ describe("AppearanceSettings 按视图设置", () => {
 
     const scrollRows = screen.getAllByText("appearance_view.scroll_read");
     expect(scrollRows).toHaveLength(5);
+  });
+
+  it("视频视图有「每行视频数」设置（issue #11）", () => {
+    render(<AppearanceSettings />);
+
+    const columnsRow = rowOf("appearance_view.video_columns");
+    for (const value of ["auto", "2", "3", "4", "5", "6"]) {
+      expect(within(columnsRow).getByText(value)).toBeTruthy();
+    }
+    fireEvent.click(within(columnsRow).getByText("5"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", 5);
+
+    // 写入 auto 或数字；越界/非数字都会经过 normalizeVideoColumns 回落为默认 auto
+    const columnsControl = segmentedControls.handlers.find(
+      (handler) => handler.values.join(",") === "auto,2,3,4,5,6",
+    );
+    expect(columnsControl).toBeTruthy();
+    columnsControl!.onChange("auto");
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", "auto");
+    columnsControl!.onChange("9");
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", "auto");
+    columnsControl!.onChange("oops");
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", "auto");
   });
 
   it("「缺全文时自动抓取」只在文章视图出现（社交链接抓回的是登录墙），默认关", () => {

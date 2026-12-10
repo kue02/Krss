@@ -30,6 +30,7 @@ const cardProps = vi.hoisted(
 
 const state = vi.hoisted(() => ({
   entries: [] as Entry[],
+  isLoading: false,
   feeds: [] as Feed[],
   aiSettings: {
     summaryLanguage: "zh-CN",
@@ -48,7 +49,7 @@ vi.mock("@/hooks/useEntries", () => ({
     fetchNextPage: vi.fn(),
     hasNextPage: false,
     isFetchingNextPage: false,
-    isLoading: false,
+    isLoading: state.isLoading,
   }),
   useMarkManyAsRead: () => ({ mutate: vi.fn() }),
   useUnreadCounts: () => ({ data: { counts: {} } }),
@@ -140,6 +141,17 @@ vi.mock("@/components/mobile/MobileEntryActions", () => ({
   MobileEntryActions: () => null,
 }));
 
+// issue #11：视频布局设置探针（默认 4 列，可被单个用例改）
+const videoSettings = vi.hoisted(() => ({
+  columns: 4 as "auto" | 2 | 3 | 4 | 5 | 6,
+}));
+vi.mock("@/hooks/useUISettings", () => ({
+  useUISettingKey: (key: string) => {
+    if (key === "videoColumns") return videoSettings.columns;
+    return undefined;
+  },
+}));
+
 import { VideoGrid } from "./VideoGrid";
 
 const feed = {
@@ -190,6 +202,8 @@ describe("VideoGrid 列表翻译接线", () => {
   beforeEach(() => {
     hookCalls.length = 0;
     cardProps.length = 0;
+    state.isLoading = false;
+    videoSettings.columns = 4;
     state.entries = [makeEntry("a"), makeEntry("b")];
     state.feeds = [feed];
     state.aiSettings = {
@@ -247,5 +261,52 @@ describe("VideoGrid 列表翻译接线", () => {
     for (const props of cardProps) {
       expect(props.targetLanguage).toBe("en");
     }
+  });
+
+  it("auto 档渲染原版响应式断点（sm 2 / lg 3 / xl 4）", () => {
+    videoSettings.columns = "auto";
+    const { container } = renderGrid();
+    const grid = container.querySelector(".grid");
+    expect(grid).toBeTruthy();
+    expect(grid!.className).toContain("sm:grid-cols-2");
+    expect(grid!.className).toContain("lg:grid-cols-3");
+    expect(grid!.className).toContain("xl:grid-cols-4");
+    expect(grid!.className).not.toContain("360px");
+  });
+
+  it("按 videoColumns 设置渲染对应的固定列数模板（issue #11）", () => {
+    for (const columns of [2, 3, 4, 5, 6] as const) {
+      videoSettings.columns = columns;
+      const { container, unmount } = renderGrid();
+      const grid = container.querySelector(".grid");
+      expect(grid).toBeTruthy();
+      expect(grid!.className).toContain(
+        `lg:grid-cols-[repeat(${columns},minmax(0,360px))]`,
+      );
+      expect(grid!.className).toContain("lg:justify-center");
+      unmount();
+    }
+  });
+
+  it("窄屏两列也不超过 360px：sm 兜底列模板 + 居中，小屏仍单列（issue #11）", () => {
+    const { container } = renderGrid();
+    const grid = container.querySelector(".grid");
+    expect(grid).toBeTruthy();
+    expect(grid!.className).toContain(
+      "sm:grid-cols-[repeat(2,minmax(0,360px))]",
+    );
+    expect(grid!.className).toContain("sm:justify-center");
+    expect(grid!.className).toContain("grid-cols-1");
+  });
+
+  it("加载骨架屏复用同一套列数类名（避免首屏列数与真实网格不一致）", () => {
+    state.isLoading = true;
+    videoSettings.columns = 2;
+    const { container } = renderGrid();
+    const grid = container.querySelector(".grid");
+    expect(grid).toBeTruthy();
+    expect(grid!.className).toContain(
+      "lg:grid-cols-[repeat(2,minmax(0,360px))]",
+    );
   });
 });

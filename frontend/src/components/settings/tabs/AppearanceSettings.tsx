@@ -59,6 +59,10 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { FeedAvatar } from "@/components/ui/feed-avatar";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { ArticlePaneFrame } from "@/lib/article-pane-style";
+import {
+  normalizeVideoColumns,
+  VIDEO_COLUMNS_OPTIONS,
+} from "@/lib/video-grid-layout";
 import { Select } from "@/components/ui/select";
 import {
   ArrowRight,
@@ -735,6 +739,8 @@ export function AppearanceSettings() {
   const articleQuickActionMode = useUISettingKey("articleQuickActionMode");
   const articleMobileFullTitle = useUISettingKey("articleMobileFullTitle");
   const articlePaneFrame = useUISettingKey("articlePaneFrame");
+  /* 视频视图（issue #11）：每行视频列数（自动/2–6） */
+  const videoColumns = useUISettingKey("videoColumns");
   const { setArticlePaneFrame } = useUISettingActions();
   const hoverImageSize = useUISettingKey("hoverImageSize");
   const hoverMultiImageSetting = useUISettingKey(
@@ -2062,6 +2068,30 @@ export function AppearanceSettings() {
                         />
                       </SettingRow>
                     ))}
+                  </>
+                )}
+                {/* 视频视图（issue #11）：每行视频列数（自动/2–6）；固定列数单卡封顶 360px。 */}
+                {view === "video" && (
+                  <>
+                    <SettingRow
+                      label={t("appearance_view.video_columns")}
+                      hint={t("appearance_view.video_columns_hint")}
+                    >
+                      <SegmentedControl
+                        className="shrink-0"
+                        value={String(videoColumns)}
+                        onValueChange={(value) =>
+                          setUISetting(
+                            "videoColumns",
+                            normalizeVideoColumns(value),
+                          )
+                        }
+                        options={VIDEO_COLUMNS_OPTIONS.map((columns) => ({
+                          value: String(columns),
+                          label: t(`appearance_view.video_columns_${columns}`),
+                        }))}
+                      />
+                    </SettingRow>
                   </>
                 )}
                 {/* 2026-10-09 改法 A（用户拍板）：原来两行（滚动标已读 / 已读判定）合并成一行四档 ——
