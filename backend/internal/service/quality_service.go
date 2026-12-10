@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -34,6 +35,12 @@ type qualitySettingsReader interface {
 // qualityIDResolver 把条目 hash 映射成条目 id（新入库的条目入参还没有 id）。
 type qualityIDResolver interface {
 	GetIDsByHashes(ctx context.Context, feedID int64, hashes []string) (map[string]int64, error)
+}
+
+// QualityRuleReapplier 打分成功后回调：对这批已成功打分的条目补跑含 ai_quality_* 条件的规则动作。
+// 由 filterService 实现（ReapplyQualityRules），装配时经 WithQualityRuleReapplier 注入。
+type QualityRuleReapplier interface {
+	ReapplyQualityRules(ctx context.Context, entryIDs []int64) (int, error)
 }
 
 // ScoreEntryToRepo 对单条条目打分并落库。抽出来供「质量打分 handler（手动 batch/recent）」
@@ -88,15 +95,23 @@ type QualityAutoScorer interface {
 }
 
 type qualityAutoScorer struct {
-	ai       qualityJudgeAI
-	quality  repository.EntryAIQualityRepository
-	resolver qualityIDResolver
-	settings qualitySettingsReader
+	ai        qualityJudgeAI
+	quality   repository.EntryAIQualityRepository
+	resolver  qualityIDResolver
+	settings  qualitySettingsReader
+	reapplier QualityRuleReapplier
 }
 
-// NewQualityAutoScorer 建自动打分器。四个依赖都用窄接口，既方便接线也方便黑盒测试替身。
-func NewQualityAutoScorer(ai qualityJudgeAI, quality repository.EntryAIQualityRepository, resolver qualityIDResolver, settings qualitySettingsReader) QualityAutoScorer {
+// NewQualityAutoScorer 建自动打分器。依赖都用窄接口，既方便接线也方便黑盒测试替身。
+// 返回具体类型（未导出），便于 main 再串 WithQualityRuleReapplier；同时仍实现 QualityAutoScorer 接口。
+func NewQualityAutoScorer(ai qualityJudgeAI, quality repository.EntryAIQualityRepository, resolver qualityIDResolver, settings qualitySettingsReader) *qualityAutoScorer {
 	return &qualityAutoScorer{ai: ai, quality: quality, resolver: resolver, settings: settings}
+}
+
+// WithQualityRuleReapplier 注入「打分完成后补跑质量规则」的回调（filterService）。nil = 不补跑。
+func (s *qualityAutoScorer) WithQualityRuleReapplier(reapplier QualityRuleReapplier) *qualityAutoScorer {
+	s.reapplier = reapplier
+	return s
 }
 
 // ScoreNewEntriesAsync 见接口注释。整个流程（读设置、解析 id、去重、打分）都放到后台
@@ -185,9 +200,12 @@ func (s *qualityAutoScorer) scoreEntries(ctx context.Context, feedID int64, entr
 		return
 	}
 	if len(targets) > qualityAutoScoreMaxEntries {
+		logger.Info("quality auto score truncated", "module", "service", "action", "score", "resource", "ai_quality", "result", "skipped", len(targets)-qualityAutoScoreMaxEntries, "limit", qualityAutoScoreMaxEntries)
 		targets = targets[:qualityAutoScoreMaxEntries]
 	}
 
+	var mu sync.Mutex
+	scoredIDs := make([]int64, 0, len(targets))
 	group, gctx := errgroup.WithContext(ctx)
 	group.SetLimit(qualityAutoScoreConcurrency)
 	for _, t := range targets {
@@ -197,11 +215,23 @@ func (s *qualityAutoScorer) scoreEntries(ctx context.Context, feedID int64, entr
 		group.Go(func() error {
 			if _, scoreErr := ScoreEntryToRepo(gctx, s.ai, s.quality, entry); scoreErr != nil {
 				logger.Warn("quality auto score failed", "module", "service", "action", "score", "resource", "ai_quality", "result", "failed", "entry_id", t.id, "error", scoreErr)
+				return nil
 			}
+			mu.Lock()
+			scoredIDs = append(scoredIDs, t.id)
+			mu.Unlock()
 			return nil
 		})
 	}
 	_ = group.Wait()
+
+	// 打分成功后补跑「含 ai_quality_* 条件」的规则动作：入库时这些规则因未打分不命中，
+	// 异步打分完成后需再给它们一次机会（否则 quality<40 → mute 这类规则永远不生效）。
+	if s.reapplier != nil && len(scoredIDs) > 0 {
+		if _, err := s.reapplier.ReapplyQualityRules(ctx, scoredIDs); err != nil {
+			logger.Warn("quality auto score reapply rules failed", "module", "service", "action", "reapply", "resource", "filter", "result", "failed", "error", err)
+		}
+	}
 }
 
 // enabled 判断是否该自动打分：开关打开 + 质量打分场景能解析到可用提供商。
