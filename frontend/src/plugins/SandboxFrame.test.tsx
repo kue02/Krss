@@ -50,6 +50,7 @@ describe("SandboxFrame", () => {
   afterEach(() => {
     cleanup();
     document.documentElement.style.removeProperty("--foreground");
+    document.documentElement.classList.remove("dark");
   });
 
   it("沙箱属性：allow-scripts + 允许开新标签页（无 allow-same-origin）+ 不带 referrer", () => {
@@ -96,6 +97,72 @@ describe("SandboxFrame", () => {
       url: "https://e.x/1",
     });
     expect(targetOrigin).toBe("*");
+  });
+
+  it("宿主切主题后发 host:event(type=theme)，插件只重新上色", async () => {
+    document.documentElement.classList.remove("dark");
+    const { frame } = renderFrame();
+    const postMessage = spyOnFrame(frame);
+    fireEvent.load(frame);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+
+    document.documentElement.classList.add("dark");
+
+    await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(2));
+    const second = postMessage.mock.calls[1]?.[0] as
+      | { type?: string; payload?: { type?: string } }
+      | undefined;
+    expect(second?.type).toBe("host:event");
+    expect(second?.payload?.type).toBe("theme");
+
+    document.documentElement.classList.remove("dark");
+  });
+
+  it("data-theme 属性变化也触发 host:event；卸载后不再发", async () => {
+    document.documentElement.removeAttribute("data-theme");
+    const { frame, unmount } = renderFrame();
+    const postMessage = spyOnFrame(frame);
+    fireEvent.load(frame);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+
+    document.documentElement.setAttribute("data-theme", "nord-dark");
+    await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(2));
+    expect(
+      (postMessage.mock.calls[1]?.[0] as { payload?: { type?: string } }).payload?.type,
+    ).toBe("theme");
+    document.documentElement.removeAttribute("data-theme");
+
+    unmount();
+    postMessage.mockClear();
+    document.documentElement.classList.add("dark");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(postMessage).not.toHaveBeenCalled();
+    document.documentElement.classList.remove("dark");
+  });
+
+  it("仅切换语言时对已加载插件补发 host:event(locale 新值)", async () => {
+    document.documentElement.classList.remove("dark");
+    const { frame, rerender } = renderFrame({ locale: "zh" });
+    const postMessage = spyOnFrame(frame);
+    fireEvent.load(frame);
+    expect(postMessage).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <SandboxFrame
+        pluginId="annotate"
+        title="标注面板"
+        permissions={["data"]}
+        locale="en"
+      />,
+    );
+
+    await waitFor(() => expect(postMessage).toHaveBeenCalledTimes(2));
+    const second = postMessage.mock.calls[1]?.[0] as
+      | { type?: string; payload?: { type?: string; locale?: string } }
+      | undefined;
+    expect(second?.type).toBe("host:event");
+    expect(second?.payload?.type).toBe("theme");
+    expect(second?.payload?.locale).toBe("en");
   });
 
   it("plugin:ui.confirm → 宿主用 HeroUI 弹窗问，点确认回 confirmed=true", async () => {
