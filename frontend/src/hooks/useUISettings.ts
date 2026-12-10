@@ -662,6 +662,22 @@ const ARTICLE_PANE_FRAMES = new Set<string>(["subtle", "none", "full"]);
 const TOC_SIDES = new Set<string>(["left", "right"]);
 
 /**
+ * 视频布局（issue #11）脏值清洗：列数夹进 2–6；宽度档位必须是认得的集合值，
+ * 认不得就删掉、让读取方回落默认。抽成纯函数既供 sanitizeBag 调用，也便于单测锁定容错。
+ */
+export function sanitizeVideoLayoutBag(out: Record<string, unknown>): void {
+  if (typeof out.videoColumns === "number") {
+    out.videoColumns = normalizeVideoColumns(out.videoColumns);
+  }
+  if (
+    typeof out.videoCardMaxWidth === "string" &&
+    !VIDEO_CARD_MAX_WIDTH_OPTIONS.includes(out.videoCardMaxWidth as VideoCardMaxWidth)
+  ) {
+    delete out.videoCardMaxWidth;
+  }
+}
+
+/**
  * 收窄一个 bag：只留认识的键、类型对得上的值；对象型的项与默认值浅合并
  * （防止服务端/导入回来的半份配置把组件读成 undefined）。
  */
@@ -755,15 +771,7 @@ function sanitizeBag(input: unknown): Record<string, unknown> {
   }
 
   // 视频布局（issue #11）：列数是跨设备同步的数值，夹进 2–6；宽度档位必须是认得的集合值。
-  if (typeof out.videoColumns === "number") {
-    out.videoColumns = normalizeVideoColumns(out.videoColumns);
-  }
-  if (
-    typeof out.videoCardMaxWidth === "string" &&
-    !VIDEO_CARD_MAX_WIDTH_OPTIONS.includes(out.videoCardMaxWidth as VideoCardMaxWidth)
-  ) {
-    delete out.videoCardMaxWidth;
-  }
+  sanitizeVideoLayoutBag(out);
 
   // 正文字体颜色 / 加粗色跨设备同步：只留合法 hex 或空串（空 = 跟随默认），
   // 非法值丢弃回落默认，免得别的设备写回一个乱七八糟的颜色。

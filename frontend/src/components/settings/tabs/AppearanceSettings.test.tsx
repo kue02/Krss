@@ -10,6 +10,7 @@ const setTimelineTimeBasisForView = vi.fn();
 const setEntryFontSize = vi.fn();
 const setEntryLineHeight = vi.fn();
 const setArticlePaneFrame = vi.fn();
+const uiMocks = vi.hoisted(() => ({ setUISetting: vi.fn() }));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh" } }),
@@ -160,9 +161,12 @@ vi.mock("@/hooks/useUISettings", async () => {
     experimentalPictureHover: false,
     experimentalPictureWall: false,
     experimentalArticleHover: false,
+    videoColumns: 4,
+    videoCardMaxWidth: "none",
   };
   return {
     ...actual,
+    setUISetting: uiMocks.setUISetting,
     useUISettingKey: (key: string) =>
       uiOverride[key as keyof typeof uiOverride] ?? values[key],
     useUISettingActions: () => ({
@@ -233,6 +237,7 @@ describe("AppearanceSettings 按视图设置", () => {
     setTimelineCollapseForView.mockClear();
     setTimelineTimeBasisForView.mockClear();
     setArticlePaneFrame.mockClear();
+    uiMocks.setUISetting.mockClear();
     scrollReadState.mode = "perView";
   });
 
@@ -241,6 +246,24 @@ describe("AppearanceSettings 按视图设置", () => {
 
     const scrollRows = screen.getAllByText("appearance_view.scroll_read");
     expect(scrollRows).toHaveLength(5);
+  });
+
+  it("视频视图有「每行视频数」与「卡片宽度上限」两组设置（issue #11）", () => {
+    render(<AppearanceSettings />);
+
+    const colRow = rowOf("appearance_view.video_columns");
+    for (const value of ["2", "3", "4", "5", "6"]) {
+      expect(within(colRow).getByText(value)).toBeTruthy();
+    }
+    fireEvent.click(within(colRow).getByText("6"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", 6);
+
+    const widthRow = rowOf("appearance_view.video_card_max_width");
+    for (const value of ["none", "w1200", "w1440", "w1680"]) {
+      expect(within(widthRow).getByText(value)).toBeTruthy();
+    }
+    fireEvent.click(within(widthRow).getByText("w1680"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoCardMaxWidth", "w1680");
   });
 
   it("「缺全文时自动抓取」只在文章视图出现（社交链接抓回的是登录墙），默认关", () => {
