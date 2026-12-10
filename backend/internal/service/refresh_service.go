@@ -314,6 +314,13 @@ func (s *refreshService) saveAndPostProcess(ctx context.Context, feed model.Feed
 		}
 	}
 
+	// 入库后自动质量打分（issue #12 阶段二）：异步、不阻塞刷新主流程。
+	// 仅当 qualityAutoScore=true 且质量打分场景能解析到可用提供商时才会真的打分；
+	// 打分字段（质量/分类/广告/标题党）在打分完成前视为未命中（过滤规则注释见 filter_service）。
+	if len(newEntries) > 0 && s.qualityScorer != nil {
+		s.qualityScorer.ScoreNewEntriesAsync(ctx, feed.ID, newEntries)
+	}
+
 	// Backfill siteURL if empty (for feeds added before siteURL was implemented)
 	if (feed.SiteURL == nil || *feed.SiteURL == "") && siteURL != "" {
 		newSiteURL := strings.TrimSpace(siteURL)
@@ -454,6 +461,8 @@ type RefreshService interface {
 	// WithPlugins 装上插件注册表（55-17：抓取失败归类从这里拿能力）。
 	// builder 形状照 WithDomainMemory：main.go 构造处一行接上，不传 = 老行为。
 	WithPlugins(registry *plugin.Registry) RefreshService
+	// WithQualityAutoScorer 装上「入库后自动质量打分」器（issue #12 阶段二）。
+	WithQualityAutoScorer(scorer QualityAutoScorer) RefreshService
 }
 
 // RefreshFeedResult 单个订阅在一次刷新里的结果（用户 11-8：刷新完要能告诉用户「哪个订阅更新了多少条」）。
@@ -483,7 +492,9 @@ type refreshService struct {
 	mcp MCPService
 	// plugins 55 批：插件注册表（抓取失败分类等扩展点）。可选依赖 —— nil = 没接插件，
 	// 抓取失败按 HTTP 状态码原样透传（插件化之前的老行为）。
-	plugins         *plugin.Registry
+	plugins *plugin.Registry
+	// qualityScorer 阶段二：入库后对新条目异步质量打分。可选依赖 —— nil = 不自动打分。
+	qualityScorer QualityAutoScorer
 	mu              sync.Mutex
 	isRefreshing    bool
 	lastRefreshedAt *time.Time
@@ -522,6 +533,13 @@ func NewRefreshService(feeds repository.FeedRepository, entries repository.Entry
 // 用 builder 而不是加构造参数：既有 10+ 处测试调用点零改动，nil 就是老行为。
 func (s *refreshService) WithPlugins(registry *plugin.Registry) RefreshService {
 	s.plugins = registry
+	return s
+}
+
+// WithQualityAutoScorer 装上「入库后自动质量打分」器（issue #12 阶段二）。
+// 同样是 builder：既有测试调用点零改动，nil = 不自动打分。
+func (s *refreshService) WithQualityAutoScorer(scorer QualityAutoScorer) RefreshService {
+	s.qualityScorer = scorer
 	return s
 }
 

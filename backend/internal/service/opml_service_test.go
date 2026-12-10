@@ -340,6 +340,11 @@ func (s *feedServiceStub) DeleteBatch(ctx context.Context, ids []int64) error {
 	return nil
 }
 
+// WithQualityAutoScorer 阶段二：stub 不接自动打分，返回自己即可（OPML 导入路径用不到）。
+func (s *feedServiceStub) WithQualityAutoScorer(_ service.QualityAutoScorer) service.FeedService {
+	return s
+}
+
 type refreshServiceStub struct {
 	done chan []int64
 }
@@ -388,6 +393,11 @@ func (s *refreshServiceStub) GetRefreshStatus() service.RefreshStatus {
 
 // WithPlugins 55-17：stub 不接插件（OPML 导入路径不碰抓取失败归类），返回自己即可。
 func (s *refreshServiceStub) WithPlugins(_ *plugin.Registry) service.RefreshService {
+	return s
+}
+
+// WithQualityAutoScorer 阶段二：stub 不接自动打分，返回自己即可。
+func (s *refreshServiceStub) WithQualityAutoScorer(_ service.QualityAutoScorer) service.RefreshService {
 	return s
 }
 

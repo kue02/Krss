@@ -96,6 +96,13 @@ type EntryContext struct {
 	HasThumbnail bool
 	Read         bool
 	Starred      bool
+	// 以下为 issue #12 阶段二的 AI 质量打分类字段（来自 entry_ai_quality）。
+	// QualityScored=false 表示这条还没打分：质量类条件一律视为不匹配。
+	QualityScored bool
+	QualityScore  int
+	AICategory    string
+	AIIsAd        bool
+	AIIsClickbait bool
 }
 
 // AIVerdictFunc 由调用方注入的 AI 判定：返回 (是否相关, 这次到底判没判成)。
@@ -138,6 +145,9 @@ type filterService struct {
 	ai       AICompleter
 	webhook  FilterWebhookSender
 	plugins  *plugin.Registry
+	// quality 阶段二：质量打分类条件的求值来源（entry_ai_quality）。nil = 没接，
+	// 质量类字段按「未打分 → 不匹配」处理（与打分前一致）。
+	quality  repository.EntryAIQualityRepository
 	governor *aiJudgeGovernor
 }
 
@@ -151,6 +161,8 @@ type FilterServiceDeps struct {
 	Webhook FilterWebhookSender
 	// Plugins 插件注册表（55 批）：nil = 本实例没接插件（测试里常见），dispatch 直接跳过。
 	Plugins *plugin.Registry
+	// Quality 质量打分库（issue #12 阶段二）：可选，nil = 质量类条件一律不匹配。
+	Quality repository.EntryAIQualityRepository
 }
 
 func NewFilterService(deps FilterServiceDeps) FilterService {
@@ -162,6 +174,7 @@ func NewFilterService(deps FilterServiceDeps) FilterService {
 		ai:       deps.AI,
 		webhook:  deps.Webhook,
 		plugins:  deps.Plugins,
+		quality:  deps.Quality,
 		governor: &aiJudgeGovernor{},
 	}
 }
@@ -401,12 +414,13 @@ func (s *filterService) CountViewMatches(ctx context.Context, contentType *strin
 	}
 
 	now := time.Now()
+	qualityMap := loadEntryQualityMap(ctx, s.quality, candidates)
 	for _, entry := range candidates {
 		feed, ok := feedByID[entry.FeedID]
 		if !ok {
 			continue
 		}
-		entryCtx := buildEntryContext(entry, feed, folderNames)
+		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
 		for _, view := range views {
 			if !ScopeMatches(view, feed) {
 				continue
@@ -446,6 +460,7 @@ func (s *filterService) Preview(ctx context.Context, params FilterWriteParams, l
 
 	// 预览绝不新发起模型调用：AI 条件只吃已有判定缓存（否则按一下预览就花一笔钱）。
 	aiRun := s.newAIJudgeRun(ctx, nil, true)
+	qualityMap := loadEntryQualityMap(ctx, s.quality, entries)
 
 	for _, entry := range entries {
 		feed := feedByID[entry.FeedID]
@@ -453,7 +468,7 @@ func (s *filterService) Preview(ctx context.Context, params FilterWriteParams, l
 			continue
 		}
 		result.Scanned++
-		entryCtx := buildEntryContext(entry, feed, folderNames)
+		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
 		conditionsMatched := MatchConditions(entryCtx, params.Conditions, now, aiRun.verdict)
 
 		// 视图没有动作（存库前就被 effectiveActions 清空了），判定只能看条件本身 ——
@@ -578,6 +593,7 @@ func (s *filterService) ApplyToHistory(ctx context.Context, filterID int64, limi
 	}
 
 	now := time.Now()
+	qualityMap := loadEntryQualityMap(ctx, s.quality, entries)
 	stats := make(map[int64]int64, len(candidates))
 	// AI 判定的额度整次运行共享；跳过与失败按规则分开记（原因要写回真正带 AI 条件的那条规则）
 	budget := newAIJudgeBudget()
@@ -594,7 +610,7 @@ func (s *filterService) ApplyToHistory(ctx context.Context, filterID int64, limi
 			continue
 		}
 		scanned++
-		entryCtx := buildEntryContext(entry, feed, folderNames)
+		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
 		for _, filter := range candidates {
 			if !scopeMatches(filter.ScopeType, filter.ScopeID, filter.ScopeIDs, feed) {
 				continue
@@ -698,6 +714,7 @@ func (s *filterService) ApplyToEntries(ctx context.Context, feed model.Feed, ent
 
 	now := time.Now()
 	applied := 0
+	qualityMap := loadEntryQualityMap(ctx, s.quality, entries)
 	stats := make(map[int64]int64, len(candidates))
 	// 入库路径同样：额度共享、原因按规则分开记
 	budget := newAIJudgeBudget()
@@ -713,7 +730,7 @@ func (s *filterService) ApplyToEntries(ctx context.Context, feed model.Feed, ent
 		if !ok {
 			continue
 		}
-		entryCtx := buildEntryContext(entry, feed, folderNames)
+		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
 		for _, filter := range candidates {
 			var judge AIVerdictFunc
 			if run := runs[filter.ID]; run != nil {
@@ -989,6 +1006,14 @@ func evaluateCondition(entry EntryContext, plain *plainTextCache, condition mode
 		matched = matchBool(entry.Starred, condition)
 	case model.FilterFieldAIRelevance:
 		matched = matchAIRelevance(entry, condition, ai)
+	case model.FilterFieldAIQualityScore:
+		matched = matchQualityScore(entry, condition)
+	case model.FilterFieldAICategory:
+		matched = matchAICategory(entry, condition)
+	case model.FilterFieldAIIsAd:
+		matched = matchQualityBool(entry.QualityScored, entry.AIIsAd, condition)
+	case model.FilterFieldAIIsClickbait:
+		matched = matchQualityBool(entry.QualityScored, entry.AIIsClickbait, condition)
 	default:
 		matched = false
 	}
@@ -1010,6 +1035,47 @@ func matchAIRelevance(entry EntryContext, condition model.FilterCondition, ai AI
 		return false
 	}
 	return verdict
+}
+
+// matchQualityScore AI 质量分条件：未打分 → 不匹配；按数值比较操作符（gt/gte/lt/lte/eq）比较。
+func matchQualityScore(entry EntryContext, condition model.FilterCondition) bool {
+	if !entry.QualityScored {
+		return false
+	}
+	want, err := strconv.Atoi(strings.TrimSpace(condition.Value))
+	if err != nil {
+		return false
+	}
+	switch condition.Operator {
+	case model.FilterOpGreaterThan:
+		return entry.QualityScore > want
+	case model.FilterOpGreaterThanOrEqual:
+		return entry.QualityScore >= want
+	case model.FilterOpLessThan:
+		return entry.QualityScore < want
+	case model.FilterOpLessThanOrEqual:
+		return entry.QualityScore <= want
+	case model.FilterOpEqual:
+		return entry.QualityScore == want
+	default:
+		return false
+	}
+}
+
+// matchAICategory 分类条件：未打分 → 不匹配；分类是字符串，复用文本匹配（exact/contains/regex）。
+func matchAICategory(entry EntryContext, condition model.FilterCondition) bool {
+	if !entry.QualityScored {
+		return false
+	}
+	return matchText(entry.AICategory, nil, condition)
+}
+
+// matchQualityBool 广告/标题党布尔条件：未打分 → 不匹配；已打分再看布尔值是否等于条件。
+func matchQualityBool(scored bool, value bool, condition model.FilterCondition) bool {
+	if !scored {
+		return false
+	}
+	return matchBool(value, condition)
 }
 
 // matchText 文本类条件的求值。
@@ -1141,8 +1207,39 @@ func parseDurationValue(raw string) (time.Duration, bool) {
 	return duration, true
 }
 
+// loadEntryQualityMap 批量取条目的质量打分记录（entry_ai_quality），供质量类过滤字段求值。
+// 未打分的条目不在返回 map 里 —— 调用方据此把 QualityScored 置为 false。
+// repo 为 nil 时返回 nil（质量类条件按未打分处理）。
+func loadEntryQualityMap(ctx context.Context, repo repository.EntryAIQualityRepository, entries []model.Entry) map[int64]model.EntryAIQuality {
+	if repo == nil || len(entries) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(entries))
+	seen := make(map[int64]struct{}, len(entries))
+	for _, entry := range entries {
+		if entry.ID <= 0 {
+			continue
+		}
+		if _, ok := seen[entry.ID]; ok {
+			continue
+		}
+		seen[entry.ID] = struct{}{}
+		ids = append(ids, entry.ID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	qualityMap, err := repo.GetBatch(ctx, ids)
+	if err != nil {
+		logger.Warn("load entry quality for filter failed", "module", "service", "action", "load", "resource", "ai_quality", "result", "failed", "error", err)
+		return nil
+	}
+	return qualityMap
+}
+
 // buildEntryContext 把条目 + 订阅元数据摊平成求值上下文。
-func buildEntryContext(entry model.Entry, feed model.Feed, folderNames map[int64]string) EntryContext {
+// quality 为本次批量取到的质量记录（可为 nil）；匹配到的条目会把质量字段填进上下文。
+func buildEntryContext(entry model.Entry, feed model.Feed, folderNames map[int64]string, quality map[int64]model.EntryAIQuality) EntryContext {
 	context := EntryContext{
 		ID:        entry.ID,
 		FeedTitle: feed.Title,
@@ -1167,6 +1264,13 @@ func buildEntryContext(entry model.Entry, feed model.Feed, folderNames map[int64
 	context.HasThumbnail = entry.ThumbnailURL != nil && *entry.ThumbnailURL != ""
 	if feed.FolderID != nil {
 		context.FolderName = folderNames[*feed.FolderID]
+	}
+	if q, ok := quality[entry.ID]; ok {
+		context.QualityScored = true
+		context.QualityScore = q.Quality
+		context.AICategory = q.Category
+		context.AIIsAd = q.IsAd
+		context.AIIsClickbait = q.IsClickbait
 	}
 	return context
 }
@@ -1503,6 +1607,17 @@ func ValidateFilterParamsBody(params FilterWriteParams) error {
 		} else if condition.Operator == model.FilterOpIsRelevant {
 			return ErrInvalidFilter
 		}
+		// 数值比较操作符只用于 ai_quality_score（value 必须是整数）；ai_quality_score 也只能用它们
+		if isNumericCompareOperator(condition.Operator) {
+			if condition.Field != model.FilterFieldAIQualityScore {
+				return ErrInvalidFilter
+			}
+			if _, err := strconv.Atoi(strings.TrimSpace(condition.Value)); err != nil {
+				return ErrInvalidFilter
+			}
+		} else if condition.Field == model.FilterFieldAIQualityScore {
+			return ErrInvalidFilter
+		}
 		if requiresValue(condition.Operator) && strings.TrimSpace(condition.Value) == "" {
 			return ErrInvalidFilter
 		}
@@ -1536,6 +1651,17 @@ func requiresValue(operator string) bool {
 		return false
 	default:
 		return true
+	}
+}
+
+// isNumericCompareOperator 数值比较操作符（目前只给 ai_quality_score 用）。
+func isNumericCompareOperator(operator string) bool {
+	switch operator {
+	case model.FilterOpGreaterThan, model.FilterOpGreaterThanOrEqual,
+		model.FilterOpLessThan, model.FilterOpLessThanOrEqual, model.FilterOpEqual:
+		return true
+	default:
+		return false
 	}
 }
 

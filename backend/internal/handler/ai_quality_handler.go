@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -223,17 +222,14 @@ func (h *AIQualityHandler) GetLabels(c echo.Context) error {
 }
 
 // scoreOne 对单条条目打分并落库；失败时返回带 error 的项，不中断整单。
+// 算分 + 落库复用 service.ScoreEntryToRepo，与入库自动打分共用同一份实现。
 func (h *AIQualityHandler) scoreOne(c echo.Context, entry model.Entry) qualityItem {
 	title := ""
 	if entry.Title != nil {
 		title = *entry.Title
 	}
-	content := ""
-	if entry.Content != nil {
-		content = *entry.Content
-	}
 	item := qualityItem{Title: title}
-	score, err := h.service.JudgeQuality(c.Request().Context(), title, content)
+	score, err := service.ScoreEntryToRepo(c.Request().Context(), h.service, h.qualityRepo, entry)
 	if err != nil {
 		logger.Warn("ai quality score failed", "module", "handler", "action", "score", "resource", "ai_quality", "result", "failed", "entry_id", entry.ID, "error", err)
 		item.Error = err.Error()
@@ -248,27 +244,5 @@ func (h *AIQualityHandler) scoreOne(c echo.Context, entry model.Entry) qualityIt
 	item.Confidence = score.Confidence
 	item.Model = score.Model
 	item.ProviderName = score.ProviderName
-
-	details := ""
-	if len(score.Details) > 0 {
-		if raw, marshalErr := json.Marshal(score.Details); marshalErr == nil {
-			details = string(raw)
-		}
-	}
-	if saveErr := h.qualityRepo.Save(c.Request().Context(), model.EntryAIQuality{
-		EntryID:       entry.ID,
-		Quality:       score.Quality,
-		Category:      score.Category,
-		IsAd:          score.IsAd,
-		AdProb:        score.AdProb,
-		IsClickbait:   score.IsClickbait,
-		ClickbaitProb: score.ClickbaitProb,
-		Confidence:    score.Confidence,
-		Model:         score.Model,
-		ProviderName:  score.ProviderName,
-		Details:       details,
-	}); saveErr != nil {
-		logger.Warn("ai quality save failed", "module", "handler", "action", "save", "resource", "ai_quality", "result", "failed", "entry_id", entry.ID, "error", saveErr)
-	}
 	return item
 }

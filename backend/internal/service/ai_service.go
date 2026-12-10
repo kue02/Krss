@@ -108,6 +108,10 @@ type AIService interface {
 	// Complete 与 ModelName 让过滤规则侧复用同一套 AI 配置（AI 条件判定、自然语言建规则）。
 	Complete(ctx context.Context, systemPrompt, content string) (string, error)
 	ModelName(ctx context.Context) string
+
+	// QualitySceneReady 报告「质量打分场景」当前是否解析得到可用提供商（TypeSafe 或普通模型）。
+	// 入库自动打分（issue #12 阶段二）据此在「场景没配好」时直接跳过，不逐条抛错。
+	QualitySceneReady(ctx context.Context) bool
 }
 
 type aiService struct {
@@ -801,6 +805,12 @@ func (s *aiService) ModelName(ctx context.Context) string {
 		return ""
 	}
 	return cfg.Model
+}
+
+// QualitySceneReady 质量打分场景是否解析得到可用提供商（TypeSafe 或普通模型配置齐备）。
+func (s *aiService) QualitySceneReady(ctx context.Context) bool {
+	_, err := s.getAIConfigForScene(ctx, SceneQuality)
+	return err == nil
 }
 
 // WarmTranslation 只把译文算出来落缓存，不向客户端推送（50-1）。

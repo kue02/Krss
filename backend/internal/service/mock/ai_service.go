@@ -206,6 +206,20 @@ func (mr *MockAIServiceMockRecorder) ModelName(ctx any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ModelName", reflect.TypeOf((*MockAIService)(nil).ModelName), ctx)
 }
 
+// QualitySceneReady mocks base method.
+func (m *MockAIService) QualitySceneReady(ctx context.Context) bool {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "QualitySceneReady", ctx)
+	ret0, _ := ret[0].(bool)
+	return ret0
+}
+
+// QualitySceneReady indicates an expected call of QualitySceneReady.
+func (mr *MockAIServiceMockRecorder) QualitySceneReady(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "QualitySceneReady", reflect.TypeOf((*MockAIService)(nil).QualitySceneReady), ctx)
+}
+
 // SaveSummary mocks base method.
 func (m *MockAIService) SaveSummary(ctx context.Context, entryID int64, isReadability bool, summary string) error {
 	m.ctrl.T.Helper()

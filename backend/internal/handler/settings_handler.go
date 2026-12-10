@@ -43,6 +43,8 @@ type aiSettingsResponse struct {
 	SceneAutomation string `json:"sceneAutomation"`
 	// SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。
 	SceneQuality string `json:"sceneQuality"`
+	// QualityAutoScore：入库自动质量打分开关（issue #12 阶段二）。
+	QualityAutoScore bool `json:"qualityAutoScore"`
 }
 
 type aiSettingsRequest struct {
@@ -71,6 +73,8 @@ type aiSettingsRequest struct {
 	SceneAutomation string `json:"sceneAutomation"`
 	// SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。
 	SceneQuality string `json:"sceneQuality"`
+	// QualityAutoScore：入库自动质量打分开关（issue #12 阶段二）。
+	QualityAutoScore bool `json:"qualityAutoScore"`
 }
 
 type aiTestRequest struct {
@@ -298,6 +302,8 @@ func (h *SettingsHandler) GetAISettings(c echo.Context) error {
 		SceneSummary:    settings.SceneSummary,
 		SceneAutomation: settings.SceneAutomation,
 		SceneQuality:    settings.SceneQuality,
+
+		QualityAutoScore: settings.QualityAutoScore,
 	})
 }
 
@@ -372,6 +378,7 @@ func (h *SettingsHandler) UpdateAISettings(c echo.Context) error {
 		SceneSummary:      req.SceneSummary,
 		SceneAutomation:   req.SceneAutomation,
 		SceneQuality:      req.SceneQuality,
+		QualityAutoScore:  req.QualityAutoScore,
 		FallbackToModel:   req.FallbackToModel,
 		UseProxy:          useProxy,
 
