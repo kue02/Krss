@@ -23,7 +23,7 @@ vi.mock("@/api", async (importOriginal) => ({
 }));
 
 vi.mock("@/hooks/useFeeds", () => ({
-  useFeeds: () => ({ data: [{ id: "7", title: "订阅七" }] }),
+  useFeeds: () => ({ data: [{ id: "7", title: "订阅七", type: "video" }] }),
 }));
 
 vi.mock("@/components/entry-list/EntryListItem", () => ({
@@ -180,6 +180,20 @@ describe("PluginViewPane · ListSpec 渲染（P3）", () => {
     );
     expect(screen.getByText("订阅七")).toBeTruthy();
     expect(screen.queryByText("drop me")).toBeNull();
+  });
+
+  it("query.types=video 且接口 entry 无 contentType 时，用 feed.type 补类型命中（真实 API 兼容）", async () => {
+    serve([entry({ id: "bv", feedId: "7", title: "B站视频" })]);
+    render(
+      <PluginViewPane
+        view={view({ query: { types: ["video"] }, list: { layout: "list" } })}
+        onExit={() => undefined}
+      />,
+      { wrapper },
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("entry-row")).toHaveLength(1),
+    );
   });
 
   it("chrome=badge 在视图壳显示未读条数（用真实 read 字段）", async () => {

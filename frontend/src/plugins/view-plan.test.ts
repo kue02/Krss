@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { Entry, Feed } from "@/types/api";
+import type { ContentType, Entry, Feed } from "@/types/api";
 import type { PluginView } from "./types";
 import {
+  entryTypeOf,
   filterEntries,
   groupEntries,
   matchesViewQuery,
@@ -261,5 +262,29 @@ describe("matchesViewQuery（types / feedIds / hosts 后缀）", () => {
     const e = entry({ feedId: "7" });
     expect(matchesViewQuery(e, { types: ["article"], feedIds: [7] })).toBe(true);
     expect(matchesViewQuery(e, { feedIds: [8] })).toBe(false);
+  });
+});
+
+describe("entryTypeOf（真实 API 无 contentType 时按 feed.type 补齐）", () => {
+  it("entry.contentType 缺失且 feed.type=video → 视作 video，video 视图命中", () => {
+    const e = entry({ feedId: "9" }); // 真实接口：没有 contentType 字段
+    expect(entryTypeOf(e)).toBe("article"); // 无 feed 类型时缺省 article
+    expect(entryTypeOf(e, "video")).toBe("video");
+
+    // 模拟 Pane 的补类型后，video 类型视图能命中
+    const enriched = { ...e, contentType: "video" } as Entry;
+    expect(matchesViewQuery(enriched, { types: ["video"] })).toBe(true);
+    // 回归保护：未补类型时会被当成 article 而漏掉
+    expect(matchesViewQuery(e, { types: ["video"] })).toBe(false);
+  });
+
+  it("entry.contentType 优先于 feed.type", () => {
+    const e = { ...entry(), contentType: "article" } as Entry;
+    expect(entryTypeOf(e, "video")).toBe("article");
+  });
+
+  it("feed.type 非法时回退 article", () => {
+    const e = entry();
+    expect(entryTypeOf(e, "bogus" as ContentType)).toBe("article");
   });
 });

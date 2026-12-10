@@ -83,13 +83,21 @@ export function pluginViewFetchPlan(view: PluginView): PluginViewFetchPlan {
 }
 
 /**
- * 条目自带的内容类型（`types/api.ts` 的 `Entry` 上没有这个字段）。
- * 只有声明了多个 `types` 时才会被用于前端过滤；拿不到的一律当作 article
- * （文章是缺省内容类型，与路由的 `parseContentType` 同口径）。
+ * 条目内容类型。`/api/entries` 返回的 entry **没有** `contentType` 字段（真实 API 为 null），
+ * 所以这里可按需接收「该条目的订阅源类型」补齐；都没有才当 article（文章是缺省内容类型，
+ * 与路由的 `parseContentType` 同口径）。
+ *
+ * 优先级：entry.contentType → 传入的 feedType → article。
  */
-function entryType(entry: Entry): ContentType {
+export function entryTypeOf(entry: Entry, feedType?: ContentType): ContentType {
   const raw = (entry as Entry & { contentType?: string }).contentType;
-  return raw && isContentType(raw) ? raw : "article";
+  if (raw && isContentType(raw)) return raw;
+  if (feedType && isContentType(feedType)) return feedType;
+  return "article";
+}
+
+function entryType(entry: Entry): ContentType {
+  return entryTypeOf(entry);
 }
 
 function timeOf(entry: Entry): number {

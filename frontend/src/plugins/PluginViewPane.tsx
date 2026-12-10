@@ -4,6 +4,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Button, Chip } from "@heroui/react";
 import { X } from "lucide-react";
 import { listEntries, searchEntries } from "@/api";
+import type { Entry } from "@/types/api";
 import { useFeeds } from "@/hooks/useFeeds";
 import { EntryListItem } from "@/components/entry-list/EntryListItem";
 import { NotificationTimeline } from "@/components/entry-list/NotificationTimeline";
@@ -202,7 +203,15 @@ function DeclarativePluginView({
     const raw = search
       ? (searchQuery.data?.entries ?? [])
       : (listQuery.data?.pages.flatMap((page) => page.entries) ?? []);
-    let shaped = shapeEntries(raw, plan);
+    // `/api/entries` 的 entry 没有 contentType（真实 API 为 null）。在下游的类型匹配 /
+    // 过滤之前，先按订阅源类型补上，否则 `query.types:["video"]` 会把视频条目全滤掉。
+    const typed: Entry[] = raw.map((item) => {
+      if ((item as Entry & { contentType?: string }).contentType) return item;
+      const feedType = feedsById.get(item.feedId)?.type;
+      if (!feedType) return item;
+      return { ...item, contentType: feedType } as Entry & { contentType?: string };
+    });
+    let shaped = shapeEntries(typed, plan);
     shaped = shaped.filter((entry) => matchesViewQuery(entry, view.query));
     shaped = filterEntries(shaped, view.list?.filter);
     if (view.list?.sort) shaped = sortEntries(shaped, spec.sort);
