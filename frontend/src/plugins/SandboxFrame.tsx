@@ -154,6 +154,41 @@ export function SandboxFrame({
     return () => window.removeEventListener("message", handler);
   }, [bridge]);
 
+  /**
+   * 主题变了给沙箱补发一次 `host:event(type=theme)`。
+   *
+   * iframe 只在 onLoad 时收一次 init；用户切「浅色/深色」、换配色主题、改强调色时，宿主的
+   * `--accent-ink` / `--surface` 等变量会变，但沙箱里的页面还拿着旧值（issue #9 的另一个面：
+   * 切主题后评论名还是按上一套颜色画）。监听 `<html>` 的 class/style（主题切 class、强调色
+   * 写内联 style），合并到同一轮事件循环再发，避免一次切换触发多次 postMessage。
+   *
+   * 不重发 host:init：init 带 entry/权限，插件会重跑首屏（评论设置行重复渲染过）。
+   */
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const root = document.documentElement;
+    let timer = 0;
+    const notify = () => {
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = 0;
+        bridge.sendTheme();
+      }, 0);
+    };
+    const observer = new MutationObserver(notify);
+    observer.observe(root, {
+      attributes: true,
+      attributeFilter: ["class", "style", "data-theme"],
+    });
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    media?.addEventListener?.("change", notify);
+    return () => {
+      observer.disconnect();
+      media?.removeEventListener?.("change", notify);
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [bridge]);
+
   /** 卸载（切视图 / 关面板）时按「没确认」收尾还挂着的那个 Promise */
   useEffect(
     () => () => {
