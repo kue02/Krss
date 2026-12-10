@@ -248,4 +248,60 @@ describe("SettingsSchemaForm（§3.2 通用渲染）", () => {
     );
     expect(mocks.invokePluginAction).not.toHaveBeenCalled();
   });
+
+  it("动作带 clearsCredential：成功后以空串清空该站点凭证", async () => {
+    mocks.invokePluginAction.mockResolvedValue({ kind: "toast" });
+    mocks.fetchPluginCredentials.mockResolvedValue({ bilibili: { cookie: "old-cookie" } });
+    render(
+      <SettingsSchemaForm
+        plugin={makePlugin({
+          groups: [
+            {
+              id: "cred",
+              title: "凭证",
+              fields: [
+                { type: "credential", key: "cookie", label: "B 站 Cookie", site: "bilibili", field: "cookie" },
+              ],
+              actions: [{ id: "cookie.clear", label: "清除", clearsCredential: "bilibili" }],
+            },
+          ],
+        })}
+      />,
+    );
+    await flushLoad();
+    fireEvent.click(screen.getByText("清除"));
+
+    await waitFor(() =>
+      expect(mocks.savePluginCredential).toHaveBeenCalledWith("rsshub", "bilibili", { cookie: "" }),
+    );
+  });
+
+  it("动作不带 clearsCredential：不清空站点凭证", async () => {
+    mocks.invokePluginAction.mockResolvedValue({ kind: "toast" });
+    mocks.fetchPluginCredentials.mockResolvedValue({ bilibili: { cookie: "old-cookie" } });
+    render(
+      <SettingsSchemaForm
+        plugin={makePlugin({
+          groups: [
+            {
+              id: "cred",
+              title: "凭证",
+              fields: [
+                { type: "credential", key: "cookie", label: "B 站 Cookie", site: "bilibili", field: "cookie" },
+              ],
+              actions: [{ id: "cookie.test", label: "测试" }],
+            },
+          ],
+        })}
+      />,
+    );
+    await flushLoad();
+    fireEvent.click(screen.getByText("测试"));
+
+    await waitFor(() => expect(mocks.invokePluginAction).toHaveBeenCalled());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mocks.savePluginCredential).not.toHaveBeenCalled();
+  });
 });

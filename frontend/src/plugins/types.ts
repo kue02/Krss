@@ -334,6 +334,11 @@ export interface SettingsAction {
    * 前端只透传、不渲染；后端据此额外编译一条隐藏的 settings.section 贡献用于 invoke 门。
    */
   pollAction?: string;
+  /**
+   * 动作成功后要清空的站点凭证（站点名，如 `bilibili`）。前端执行成功后会找出本 schema 里
+   * `type:"credential" && site===该值` 的字段，以空串调 savePluginCredential，让后端删除该站点凭证。
+   */
+  clearsCredential?: string;
 }
 
 /** 设置分组（§3.2） */

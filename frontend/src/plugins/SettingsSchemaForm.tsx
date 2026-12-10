@@ -243,6 +243,26 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
         } else if (!(parsed.kind === "inline" && !result.kind && !result.message)) {
           setActionResults((prev) => ({ ...prev, [action.id]: parsed }));
         }
+        // 清除凭证类动作（如「清除 Cookie」）：成功后把该站点在 schema 里声明的 credential 字段
+        // 以空串写回，后端 SiteCredentialService.Set 遇空串会 Delete 掉，再重载一次让界面同步。
+        // 放在动作成功之后执行；接口抛错由下面的 catch 显示错误，不静默。
+        if (action.clearsCredential) {
+          const site = action.clearsCredential;
+          const keys = new Set<string>();
+          for (const group of schema.groups) {
+            for (const field of group.fields ?? []) {
+              if (field.type === "credential" && field.site === site) {
+                keys.add(field.field ?? field.key);
+              }
+            }
+          }
+          if (keys.size > 0) {
+            const cleared: Record<string, string> = {};
+            for (const key of keys) cleared[key] = "";
+            await savePluginCredential(plugin.id, site, cleared);
+          }
+          await load();
+        }
       } catch (error) {
         showToast(
           t("plugins.schema_action_failed", {
@@ -253,7 +273,7 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
         setRunningAction(null);
       }
     },
-    [plugin.id, values, invalidate, t, dirty, handleSave],
+    [plugin.id, values, invalidate, t, dirty, handleSave, schema, load],
   );
 
   const triggerAction = useCallback(

@@ -258,6 +258,10 @@ type SchemaAction struct {
 	// 只用于 invoke 门——因为 login.poll 通常不写进 groups[].actions[]，否则 plugin_service.Invoke
 	// 的 findContribution 命中不到、报 ErrPluginSurfaceUndeclared。前端只遍历 schema.actions，不会渲染它。
 	PollAction string `json:"pollAction,omitempty"`
+	// ClearsCredential 是一个站点名（如 "bilibili"）：该动作执行成功后，宿主清空该站点的凭证——
+	// 对本 schema 里 `type:"credential" && site==该值` 的字段写入空串，后端 SiteCredentialService.Set
+	// 遇空串会 Delete。用于「清除 Cookie」这类动作，避免只弹个 toast 而凭证还在。
+	ClearsCredential string `json:"clearsCredential,omitempty"`
 }
 
 // SchemaGroup settings.schema.groups[] 的作者态分组（v2 §3.2）。
