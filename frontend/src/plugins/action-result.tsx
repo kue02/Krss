@@ -308,8 +308,12 @@ function PreviewResult({
                       <span className="mx-1">→</span>
                       <span>{row.after ?? ""}</span>
                     </span>
+                  ) : row.value !== undefined ? (
+                    row.value
+                  ) : row.detail !== undefined ? (
+                    <span className="text-muted-foreground">{row.detail}</span>
                   ) : (
-                    (row.value ?? "")
+                    ""
                   )}
                 </td>
               </tr>

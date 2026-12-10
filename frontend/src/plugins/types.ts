@@ -372,6 +372,8 @@ export interface PreviewRow {
   value?: string;
   before?: string;
   after?: string;
+  /** 插件可选的补充说明（如 rsshub 的改写前后整段）；第二列在没有 before/after/value 时展示它。 */
+  detail?: string;
 }
 
 /** 差异块（preview 里的 diff） */

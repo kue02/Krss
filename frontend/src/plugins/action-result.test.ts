@@ -40,13 +40,14 @@ describe("parseActionResult（§4.2 kind 分派 + 回退）", () => {
       kind: "preview",
       payload: {
         title: "预览",
-        rows: [{ label: "url", before: "a", after: "b" }],
+        rows: [{ label: "url", before: "a", after: "b", detail: "a → b 的完整说明" }],
         diff: [{ header: "h", lines: [{ kind: "add", text: "x" }] }],
       },
     });
     expect(result.kind).toBe("preview");
     if (result.kind === "preview") {
       expect(result.rows).toHaveLength(1);
+      expect(result.rows[0]?.detail).toBe("a → b 的完整说明");
       expect(result.diff).toHaveLength(1);
     }
     const empty = parseActionResult({ kind: "preview", payload: { rows: "nope" } });
