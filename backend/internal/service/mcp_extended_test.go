@@ -646,6 +646,7 @@ func (s *stubAIService) Complete(ctx context.Context, systemPrompt, content stri
 func (s *stubAIService) JudgeQuality(ctx context.Context, title, content string) (*service.QualityScore, error) {
 	return nil, nil
 }
+func (s *stubAIService) QualitySceneReady(ctx context.Context) bool { return false }
 func (s *stubAIService) ModelName(ctx context.Context) string { return s.model }
 
 // fakeTextMCP 纯文本档（第 ④ 档）：text 不是 JSON，只能 Markdown 切分

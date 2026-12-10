@@ -137,23 +137,32 @@ func main() {
 		AI:      aiService,
 		Webhook: service.NewHTTPWebhookSender(webhookClient),
 		Plugins: pluginRegistry,
+		Quality: aiQualityRepo,
 	})
 	// MCP（16 批入向 / 17 批出向）共用同一套协议底座 internal/service/mcp。
 	mcpService := service.NewMCPService(mcpServerRepo, settingsService, clientFactory, aiService)
-	feedService := service.NewFeedService(feedRepo, folderRepo, entryRepo, iconService, settingsService, clientFactory, anubisSolver, filterService, mcpService)
+	// 入库后自动质量打分（issue #12 阶段二）：复用 JudgeQuality + 落库逻辑，异步、不阻塞入库。
+	// 只有 qualityAutoScore=true 且质量打分场景能解析到可用提供商时才会真的打分（见 quality_service.go）。
+	qualityAutoScorer := service.NewQualityAutoScorer(aiService, aiQualityRepo, entryRepo, settingsService)
+	feedService := service.NewFeedService(feedRepo, folderRepo, entryRepo, iconService, settingsService, clientFactory, anubisSolver, filterService, mcpService).
+		WithQualityAutoScorer(qualityAutoScorer)
 	// 条目列表要能按「保存筛选视图」（filters.kind = view）筛，所以 entryService 也拿到 filterRepo；
 	// 55-21：条目详情读取走插件阅读期处理（注册表没接上 = 老行为，原样返回）。
 	entryService := service.NewEntryService(entryRepo, feedRepo, folderRepo, filterRepo).
 		WithPlugins(pluginRegistry).
 		// 1123：清理缓存时按可配置的保留期决定删哪些、墓碑留多久。
-		WithCacheSettings(settingsService)
+		WithCacheSettings(settingsService).
+		// 阶段二：筛选视图里质量类字段的求值来源。
+		WithAIQuality(aiQualityRepo)
 	readabilityService := service.NewReadabilityService(entryRepo, clientFactory, anubisSolver).
 		// 55-24：阅读模式正文抽取先问插件（微信公众号等特化站点）。
 		WithPlugins(pluginRegistry)
 	domainRateLimitService := service.NewDomainRateLimitService(domainRateLimitRepo)
 	refreshService := service.NewRefreshService(feedRepo, entryRepo, settingsService, iconService, clientFactory, anubisSolver, domainRateLimitService, filterService, mcpService).
 		// 55-17：抓取失败分类走插件链（RSSHub 错误页归类在 rsshub 插件里）。
-		WithPlugins(pluginRegistry)
+		WithPlugins(pluginRegistry).
+		// 阶段二：入库后自动质量打分。
+		WithQualityAutoScorer(qualityAutoScorer)
 	opmlService := service.NewOPMLService(folderService, feedService, refreshService, iconService, folderRepo, feedRepo)
 
 	// 代理媒体磁盘缓存（50-2）：图片/音视频取过一次就落盘，第二次起不再出网。

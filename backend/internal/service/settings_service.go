@@ -72,6 +72,9 @@ type AISettings struct {
 	SceneAutomation string `json:"sceneAutomation"`
 	// SceneQuality 质量打分场景的提供商覆盖（issue #12）。空 = 跟随当前使用。
 	SceneQuality string `json:"sceneQuality"`
+	// QualityAutoScore 入库自动质量打分开关（issue #12 阶段二）：默认关。
+	// 仅当质量打分场景能解析到可用提供商时，入库后才会异步打分（见 QualityAutoScorer）。
+	QualityAutoScore bool `json:"qualityAutoScore"`
 }
 
 // ErrInvalidExportDir 导出目录填错（相对路径 / 不存在 / 不是文件夹）—— handler 据此回 400。
@@ -200,6 +203,8 @@ const (
 	keyAISceneAutomation = "ai.scene_automation"
 	// 质量打分场景（issue #12）：可单独指定用哪份提供商；TypeSafe（typesafe）只能用于此场景。
 	keyAISceneQuality = "ai.scene_quality"
+	// 入库自动质量打分开关（issue #12 阶段二）。
+	keyAIQualityAutoScore = "ai.quality_auto_score"
 
 	keyFallbackUserAgent = "general.fallback_user_agent"
 	keyExportDir         = "general.export_dir"
@@ -381,6 +386,7 @@ func (s *settingsService) GetAISettings(ctx context.Context) (*AISettings, error
 	}
 	settings.AutoTranslate = s.getBool(ctx, keyAIAutoTranslate)
 	settings.AutoSummary = s.getBool(ctx, keyAIAutoSummary)
+	settings.QualityAutoScore = s.getBool(ctx, keyAIQualityAutoScore)
 	hasLegacyKey := false
 	if setting, err := s.repo.Get(ctx, keyAITranslateChannel); err == nil && setting != nil {
 		hasLegacyKey = true
@@ -553,6 +559,14 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 	if err := s.repo.Set(ctx, keyAIAutoSummary, autoSummaryVal); err != nil {
 		logger.Warn("ai settings update auto summary failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
 		return fmt.Errorf("set auto summary: %w", err)
+	}
+	autoScoreVal := "false"
+	if settings.QualityAutoScore {
+		autoScoreVal = "true"
+	}
+	if err := s.repo.Set(ctx, keyAIQualityAutoScore, autoScoreVal); err != nil {
+		logger.Warn("ai settings update quality auto score failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
+		return fmt.Errorf("set quality auto score: %w", err)
 	}
 	// Set rate limit and update limiter
 	rateLimit := settings.RateLimit
@@ -1677,6 +1691,8 @@ func importableSettingKeys() []string {
 		keyAISceneTranslate,
 		keyAISceneSummary,
 		keyAISceneAutomation,
+		keyAISceneQuality,
+		keyAIQualityAutoScore,
 		// 通用与拉取
 		keyFallbackUserAgent,
 		keyAutoReadability,

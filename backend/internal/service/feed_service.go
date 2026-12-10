@@ -63,6 +63,8 @@ type FeedService interface {
 	UpdateMCPConfig(ctx context.Context, id int64, input MCPFeedAddInput) (model.Feed, error)
 	Delete(ctx context.Context, id int64) error
 	DeleteBatch(ctx context.Context, ids []int64) error
+	// WithQualityAutoScorer 装上「入库后自动质量打分」器（issue #12 阶段二）。
+	WithQualityAutoScorer(scorer QualityAutoScorer) FeedService
 }
 
 type FeedPreview struct {
@@ -107,6 +109,8 @@ type feedService struct {
 	filters       FilterService
 	// mcp 16 批（入向）：可选依赖 —— 不传就建不了 MCP 订阅，RSS 路径完全不受影响。
 	mcp MCPService
+	// qualityScorer 阶段二：入库后对新条目异步质量打分。可选依赖 —— nil = 不自动打分。
+	qualityScorer QualityAutoScorer
 }
 
 // NewFeedService 建订阅服务。mcpService 是可选依赖（变参，16 批加进来）——
@@ -117,6 +121,13 @@ func NewFeedService(feeds repository.FeedRepository, folders repository.FolderRe
 		svc.mcp = m
 	}
 	return svc
+}
+
+// WithQualityAutoScorer 装上「入库后自动质量打分」器（issue #12 阶段二）。
+// builder 形状：既有调用点零改动，nil = 不自动打分。
+func (s *feedService) WithQualityAutoScorer(scorer QualityAutoScorer) FeedService {
+	s.qualityScorer = scorer
+	return s
 }
 
 func (s *feedService) Add(ctx context.Context, feedURL string, folderID *int64, titleOverride string, feedType string, isR18 bool) (model.Feed, error) {
@@ -235,6 +246,11 @@ func (s *feedService) Add(ctx context.Context, feedURL string, folderID *int64, 
 		}
 	}
 
+	// 入库后自动质量打分（issue #12 阶段二）：异步、不阻塞建源主流程，两条入库路径都要接。
+	if len(newEntries) > 0 && s.qualityScorer != nil {
+		s.qualityScorer.ScoreNewEntriesAsync(ctx, created.ID, newEntries)
+	}
+
 	return created, nil
 }
 
@@ -343,6 +359,11 @@ func (s *feedService) AddMCP(ctx context.Context, input MCPFeedAddInput) (model.
 		} else if applied > 0 {
 			logger.Info("filters applied on new entries", "module", "service", "action", "apply", "resource", "filter", "result", "ok", "feed_id", created.ID, "applied", applied)
 		}
+	}
+
+	// 入库后自动质量打分（issue #12 阶段二）：异步、不阻塞建源主流程，两条入库路径都要接。
+	if len(newEntries) > 0 && s.qualityScorer != nil {
+		s.qualityScorer.ScoreNewEntriesAsync(ctx, created.ID, newEntries)
 	}
 
 	return created, nil
