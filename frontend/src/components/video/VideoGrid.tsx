@@ -18,6 +18,11 @@ import { selectionScrollKey } from "@/components/entry-list/scroll-key";
 import { useAISettings } from "@/hooks/useAISettings";
 import { useListTitleTranslations } from "@/hooks/useListTitleTranslations";
 import { useViewRefresh } from "@/hooks/useViewRefresh";
+import { useUISettingKey } from "@/hooks/useUISettings";
+import {
+  videoGridColumnClass,
+  videoGridMaxWidthClass,
+} from "@/lib/video-grid-layout";
 import { VideoIcon } from "@/components/ui/icons";
 import { VideoCard } from "./VideoCard";
 import { MobileEntryActions } from "@/components/mobile/MobileEntryActions";
@@ -90,7 +95,19 @@ export function VideoGrid({
     useEntriesInfinite({ ...params, unreadOnly });
   const { mutate: markManyAsRead } = useMarkManyAsRead();
 
+  // 视频布局（issue #11）：每行视频数 + 卡片宽度上限，均可在「外观 → 按视图设置 → 视频」里调
+  const videoColumns = useUISettingKey("videoColumns");
+  const videoCardMaxWidth = useUISettingKey("videoCardMaxWidth");
+
   const entries = useMemo(() => flattenUniqueEntries(data?.pages), [data]);
+
+  // issue #11：网格列数 / 宽度上限由设置驱动；小于 lg 的屏幕仍走 1/2 列响应式兜底。
+  const gridClassName = cn(
+    "grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 sm:gap-4 sm:p-4",
+    videoGridColumnClass(videoColumns),
+    videoGridMaxWidthClass(videoCardMaxWidth),
+    "mx-auto w-full",
+  );
   const feedsMap = useMemo(() => {
     const map = new Map<string, Feed>();
     for (const feed of feeds) map.set(feed.id, feed);
@@ -245,14 +262,14 @@ export function VideoGrid({
         )}
       >
         {isLoading ? (
-          <VideoGridSkeleton />
+          <VideoGridSkeleton gridClassName={gridClassName} />
         ) : entries.length === 0 ? (
           <div className="flex min-h-[40vh] flex-col items-center justify-center gap-2 p-8 text-sm text-muted-foreground opacity-70">
             <VideoIcon className="size-10" />
             <span>{t("entry_list.no_videos")}</span>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 sm:gap-4 sm:p-4 lg:grid-cols-3 xl:grid-cols-4">
+          <div className={gridClassName}>
             {entries.map((entry: Entry) => (
               <VideoCard
                 key={entry.id}
@@ -291,9 +308,9 @@ export function VideoGrid({
   );
 }
 
-function VideoGridSkeleton() {
+function VideoGridSkeleton({ gridClassName }: { gridClassName: string }) {
   return (
-    <div className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 sm:gap-4 sm:p-4 lg:grid-cols-3 xl:grid-cols-4">
+    <div className={gridClassName}>
       {Array.from({ length: 8 }).map((_, index) => (
         <div
           key={index}
