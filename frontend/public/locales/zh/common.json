@@ -1756,7 +1756,13 @@
     "switch": "切换",
     "open": "打开",
     "hint": "请输入关键词",
-    "no_results": "没有找到匹配的内容"
+    "no_results": "没有找到匹配的内容",
+    "scope_all": "全部",
+    "scope_unread": "未读",
+    "scope_starred": "星标",
+    "scope_feed": "当前订阅",
+    "load_more": "加载更多",
+    "results_count": "{{count}} 条结果"
   },
   "refresh_report": {
     "title_done": "刷新完成",
