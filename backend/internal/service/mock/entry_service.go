@@ -235,6 +235,21 @@ func (mr *MockEntryServiceMockRecorder) Search(ctx, keyword, limit any) *gomock.
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Search", reflect.TypeOf((*MockEntryService)(nil).Search), ctx, keyword, limit)
 }
 
+// SearchEntries mocks base method.
+func (m *MockEntryService) SearchEntries(ctx context.Context, params service.EntrySearchParams) (service.EntrySearchResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SearchEntries", ctx, params)
+	ret0, _ := ret[0].(service.EntrySearchResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SearchEntries indicates an expected call of SearchEntries.
+func (mr *MockEntryServiceMockRecorder) SearchEntries(ctx, params any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SearchEntries", reflect.TypeOf((*MockEntryService)(nil).SearchEntries), ctx, params)
+}
+
 // Unmute mocks base method.
 func (m *MockEntryService) Unmute(ctx context.Context, id int64) error {
 	m.ctrl.T.Helper()

@@ -9,6 +9,7 @@ import (
 
 	"krss/backend/internal/hashutil"
 	"krss/backend/internal/model"
+	"krss/backend/internal/textutil"
 	"krss/backend/internal/urlutil"
 )
 
@@ -787,6 +788,99 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create proxy_rules table: %w", err)
 	}
 
+	// Migration 46: 搜索增强 A —— 新增纯文本检索字段 entries.search_text。
+	// 把标题/正文/阅读全文/作者/链接压成一份纯文本单独存列，检索时只 LIKE 这一列，
+	// 从而能整句命中被 <br/> 与标签切开的正文（旧实现直接 LIKE content，切片句子搜不到）。
+	// 仅在本次新加列时回填历史行；之后靠 repository 的两条入库路径维护，不再全量重算。
+	if err := migrateAddSearchText(db); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// migrateAddSearchText 为 entries 增加 search_text 列（迁移 46），并在「本次新加列」时回填历史行。
+//
+// 幂等：用 pragma_table_info 判列是否存在；已存在则直接返回，不做任何回填
+// （否则每次启动都会全量重算，3000 行虽快但没必要）。
+func migrateAddSearchText(db *sql.DB) error {
+	var count int
+	if err := db.QueryRow(
+		`SELECT COUNT(*) FROM pragma_table_info('entries') WHERE name = 'search_text'`,
+	).Scan(&count); err != nil {
+		return fmt.Errorf("check entries search_text column: %w", err)
+	}
+	if count > 0 {
+		return nil
+	}
+
+	if _, err := db.Exec(`ALTER TABLE entries ADD COLUMN search_text TEXT NOT NULL DEFAULT ''`); err != nil {
+		return fmt.Errorf("add entries search_text column: %w", err)
+	}
+
+	// 回填历史行：先把待回填的字段读出来，再逐条 UPDATE（sqlite 下不边迭代边写更稳）。
+	type backfillRow struct {
+		id       int64
+		title    string
+		content  string
+		readable string
+		author   string
+		url      string
+	}
+
+	rows, err := db.Query(`
+		SELECT id,
+		       COALESCE(title, ''),
+		       COALESCE(content, ''),
+		       COALESCE(readable_content, ''),
+		       COALESCE(author, ''),
+		       COALESCE(url, '')
+		FROM entries`)
+	if err != nil {
+		return fmt.Errorf("select entries for search_text backfill: %w", err)
+	}
+
+	var pending []backfillRow
+	for rows.Next() {
+		var r backfillRow
+		if err := rows.Scan(&r.id, &r.title, &r.content, &r.readable, &r.author, &r.url); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan entry for search_text backfill: %w", err)
+		}
+		pending = append(pending, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("iterate entries for search_text backfill: %w", err)
+	}
+	rows.Close()
+
+	if len(pending) == 0 {
+		return nil
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin search_text backfill: %w", err)
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.Prepare(`UPDATE entries SET search_text = ? WHERE id = ?`)
+	if err != nil {
+		return fmt.Errorf("prepare search_text backfill: %w", err)
+	}
+	defer stmt.Close()
+
+	for _, r := range pending {
+		searchText := textutil.BuildSearchText(r.title, r.content, r.readable, r.author, r.url)
+		if _, err := stmt.Exec(searchText, r.id); err != nil {
+			return fmt.Errorf("update search_text for entry %d: %w", r.id, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit search_text backfill: %w", err)
+	}
 	return nil
 }
 
