@@ -104,7 +104,7 @@ export function VideoGrid({
   // issue #11：列数直选决定 lg 以上的网格列模板（单卡封顶 360px、少列居中）；
   // 小于 lg 的屏幕仍走 1/2 列响应式兜底。
   const gridClassName = cn(
-    "grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 sm:gap-4 sm:p-4",
+    "grid grid-cols-1 gap-3 p-3 sm:grid-cols-[repeat(2,minmax(0,360px))] sm:justify-center sm:gap-4 sm:p-4",
     videoGridColumnsClass(videoColumns),
     videoGridMaxWidthClass(videoCardMaxWidth),
     "mx-auto w-full",

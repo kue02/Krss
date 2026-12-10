@@ -11,6 +11,10 @@ const setEntryFontSize = vi.fn();
 const setEntryLineHeight = vi.fn();
 const setArticlePaneFrame = vi.fn();
 const uiMocks = vi.hoisted(() => ({ setUISetting: vi.fn() }));
+/** 记录每个 SegmentedControl 的 onChange，便于按 option 集合找到「每行视频数」那一组并模拟非法输入 */
+const segmentedControls = vi.hoisted(() => ({
+  handlers: [] as { values: string[]; onChange: (value: string) => void }[],
+}));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh" } }),
@@ -202,19 +206,25 @@ vi.mock("@/components/ui/segmented-control", () => ({
     value: string;
     onValueChange: (value: string) => void;
     options: { value: string; label: string }[];
-  }) => (
-    <div data-value={value}>
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          onClick={() => onValueChange(option.value)}
-        >
-          {option.value}
-        </button>
-      ))}
-    </div>
-  ),
+  }) => {
+    segmentedControls.handlers.push({
+      values: options.map((option) => option.value),
+      onChange: onValueChange,
+    });
+    return (
+      <div data-value={value}>
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            onClick={() => onValueChange(option.value)}
+          >
+            {option.value}
+          </button>
+        ))}
+      </div>
+    );
+  },
 }));
 
 import { AppearanceSettings } from "@/components/settings/tabs/AppearanceSettings";
@@ -238,6 +248,7 @@ describe("AppearanceSettings 按视图设置", () => {
     setTimelineTimeBasisForView.mockClear();
     setArticlePaneFrame.mockClear();
     uiMocks.setUISetting.mockClear();
+    segmentedControls.handlers.length = 0;
     scrollReadState.mode = "perView";
   });
 
@@ -257,6 +268,16 @@ describe("AppearanceSettings 按视图设置", () => {
     }
     fireEvent.click(within(columnsRow).getByText("5"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", 5);
+
+    // 写入的是数字；越界/非数字都会经过 normalizeVideoColumns 回落为默认 4
+    const columnsControl = segmentedControls.handlers.find(
+      (handler) => handler.values.join(",") === "2,3,4,5,6",
+    );
+    expect(columnsControl).toBeTruthy();
+    columnsControl!.onChange("9");
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", 4);
+    columnsControl!.onChange("oops");
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", 4);
 
     const widthRow = rowOf("appearance_view.video_grid_max_width");
     for (const value of ["none", "w1200", "w1440", "w1680"]) {
