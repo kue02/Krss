@@ -65,6 +65,8 @@ func main() {
 	aiSummaryRepo := repository.NewAISummaryRepository(dbConn)
 	aiTranslationRepo := repository.NewAITranslationRepository(dbConn)
 	aiListTranslationRepo := repository.NewAIListTranslationRepository(dbConn)
+	// 条目 AI 质量打分（issue #12，迁移 46）
+	aiQualityRepo := repository.NewEntryAIQualityRepository(dbConn)
 	domainRateLimitRepo := repository.NewDomainRateLimitRepository(dbConn)
 	filterRepo := repository.NewFilterRepository(dbConn)
 	mcpServerRepo := repository.NewMCPServerRepository(dbConn)
@@ -176,6 +178,7 @@ func main() {
 	proxyRuleService := service.NewProxyRuleService(proxyRuleRepo)
 	proxyRuleHandler := handler.NewProxyRuleHandler(proxyRuleService)
 	aiHandler := handler.NewAIHandler(aiService)
+	aiQualityHandler := handler.NewAIQualityHandler(aiService, aiQualityRepo, entryRepo)
 	authHandler := handler.NewAuthHandler(authService)
 	domainRateLimitHandler := handler.NewDomainRateLimitHandler(domainRateLimitService)
 	filterHandler := handler.NewFilterHandler(filterService)
@@ -228,7 +231,7 @@ func main() {
 	themeMarketplaceService := service.NewThemeMarketplaceService(clientFactory)
 	themeMarketplaceHandler := handler.NewThemeMarketplaceHandler(themeMarketplaceService)
 
-	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, themeMarketplaceHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
+	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, themeMarketplaceHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
 	pprofServer := startPprofServer(cfg.PprofAddr)
 
 	// 定时刷新：间隔来自设置（设置 → 高级 → 拉取），每轮重新读一次 —— 改完下一轮生效，不用重启

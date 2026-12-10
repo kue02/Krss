@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -98,6 +99,11 @@ type AIService interface {
 	// ClearAllCache deletes all AI cache data (summaries, translations, list translations).
 	// Returns the number of deleted records for each type.
 	ClearAllCache(ctx context.Context) (summaries, translations, listTranslations int64, err error)
+
+	// JudgeQuality 对一篇文章做质量打分/分类（issue #12）：可按场景配置走 TypeSafe（Jev）
+	// 或普通模型提供商的 Complete()。只计算、不落库，落库由调用方（质量打分 handler）用
+	// EntryAIQualityRepository 完成，因为这里拿不到 entryID。
+	JudgeQuality(ctx context.Context, title, content string) (*QualityScore, error)
 
 	// Complete 与 ModelName 让过滤规则侧复用同一套 AI 配置（AI 条件判定、自然语言建规则）。
 	Complete(ctx context.Context, systemPrompt, content string) (string, error)
@@ -383,6 +389,8 @@ const (
 	SceneSummary AIScene = "summary"
 	// SceneAutomation 自动化：AI 条件判定 + 用文字创建规则（后端同一个 Complete()）。
 	SceneAutomation AIScene = "automation"
+	// SceneQuality 文章质量打分（issue #12）：只能选普通模型提供商或 TypeSafe（typesafe）。
+	SceneQuality AIScene = "quality"
 )
 
 // sceneSettingKey 场景 → settings KV 键。
@@ -394,6 +402,8 @@ func sceneSettingKey(scene AIScene) string {
 		return "ai.scene_summary"
 	case SceneAutomation:
 		return "ai.scene_automation"
+	case SceneQuality:
+		return "ai.scene_quality"
 	default:
 		return ""
 	}
@@ -520,6 +530,213 @@ func (s *aiService) getAIConfigForScene(ctx context.Context, scene AIScene) (ai.
 		return cfg, nil
 	}
 	return cfg, nil
+}
+
+// QualityScore 一篇文章的质量打分结果（issue #12）。
+type QualityScore struct {
+	Quality       int            `json:"quality"`
+	Category      string         `json:"category"`
+	IsAd          bool           `json:"isAd"`
+	AdProb        float64        `json:"adProb"`
+	IsClickbait   bool           `json:"isClickbait"`
+	ClickbaitProb float64        `json:"clickbaitProb"`
+	Confidence    float64        `json:"confidence"`
+	Model         string         `json:"model"`
+	ProviderName  string         `json:"providerName"`
+	Details       map[string]any `json:"details,omitempty"`
+}
+
+const (
+	qualityTruncateRunes = 6000
+	qualityCallTimeout   = 30 * time.Second
+	// qualityCategoryUnknown 分类为空时兜底显示。
+	qualityCategoryUnknown = "未分类"
+)
+
+// qualityCategoryOptions 质量打分的固定分类选项（choice 类型 criteria：值→说明）。
+var qualityCategoryOptions = map[string]string{
+	"货真价实的干货": "实打实的内容，有信息量",
+	"新闻资讯":    "报道发生了什么",
+	"教程":      "手把手教怎么做",
+	"评测":      "产品/工具的体验与对比",
+	"观点评论":    "作者的主观看法",
+	"推广软文":    "带营销目的软文",
+}
+
+// JudgeQuality 对一篇文章做质量打分/分类（issue #12）。只计算、不落库。
+// 场景配置指向 TypeSafe 时走 Jev System One 的四个类型化问题；否则用普通提供商的 Complete()
+// 发 JSON 提示词并解析兜底。正文截断约 6000 rune，单次调用 30s 超时。
+func (s *aiService) JudgeQuality(ctx context.Context, title, content string) (*QualityScore, error) {
+	cfg, err := s.getAIConfigForScene(ctx, SceneQuality)
+	if err != nil {
+		return nil, err
+	}
+	trimmed := truncateRunes(strings.TrimSpace(content), qualityTruncateRunes)
+	reqCtx, cancel := context.WithTimeout(ctx, qualityCallTimeout)
+	defer cancel()
+
+	if cfg.Provider == ai.ProviderTypeSafe {
+		return s.judgeQualityTypeSafe(reqCtx, cfg, title, trimmed)
+	}
+	return s.judgeQualityModel(reqCtx, cfg, title, trimmed)
+}
+
+// judgeQualityTypeSafe 用 TypeSafe（Jev / System One）打分：一次 Ask 带四个问题。
+func (s *aiService) judgeQualityTypeSafe(ctx context.Context, cfg ai.Config, title, content string) (*QualityScore, error) {
+	var httpClient *http.Client
+	if s.aiProxyEnabled(ctx) && s.clientFactory != nil {
+		httpClient = s.clientFactory.NewHTTPClientForFeed(ctx, 0, 0)
+	}
+	provider, err := ai.NewTypeSafeProvider(cfg.APIKey, cfg.BaseURL, cfg.Model, httpClient)
+	if err != nil {
+		return nil, err
+	}
+	state := map[string]any{"title": title, "content": content}
+	questions := map[string]ai.SystemOneQuestion{
+		"quality": {
+			Type:         "score",
+			Instructions: "评估这篇文章的整体质量与信息价值",
+			// Score 的 criteria 是有序等级描述数组（从低到高），数组下标即分数 0..len-1。
+			// 5 档 → score 0..4，再 *25 得 0..100。
+			Criteria: []string{
+				"垃圾/纯广告，无信息量",
+				"低质水贴，信息很少",
+				"一般，有点信息",
+				"不错，有干货",
+				"高质量干货，信息密集",
+			},
+		},
+		"category": {
+			Type:         "choice",
+			Instructions: "这篇文章属于哪种类型",
+			Criteria:     qualityCategoryOptions,
+		},
+		"is_ad": {
+			Type:         "noul",
+			Instructions: "这篇文章是否是推广/软文/带货",
+		},
+		"is_clickbait": {
+			Type:         "noul",
+			Instructions: "这篇文章是否标题党/文不对题",
+		},
+	}
+	resp, err := provider.Ask(ctx, state, questions)
+	if err != nil {
+		return nil, err
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("TypeSafe 返回空响应")
+	}
+	quality := 0
+	confidence := 0.0
+	if ans, ok := resp.Answers["quality"]; ok {
+		if ans.Score != nil {
+			quality = clampQuality(int(math.Round(*ans.Score * 25)))
+		}
+		if ans.Confidence != nil {
+			confidence = *ans.Confidence
+		}
+	}
+	category := strings.TrimSpace(resp.Answers["category"].Choice)
+	if category == "" {
+		category = qualityCategoryUnknown
+	}
+	adProb := noulOf(resp.Answers["is_ad"])
+	clickbaitProb := noulOf(resp.Answers["is_clickbait"])
+	return &QualityScore{
+		Quality:       quality,
+		Category:      category,
+		IsAd:          adProb >= 0.5,
+		AdProb:        adProb,
+		IsClickbait:   clickbaitProb >= 0.5,
+		ClickbaitProb: clickbaitProb,
+		Confidence:    confidence,
+		Model:         cfg.Model,
+		ProviderName:  cfg.ProviderName,
+		Details: map[string]any{
+			"provider": "typesafe",
+			"answers":  resp.Answers,
+		},
+	}, nil
+}
+
+// judgeQualityModel 用普通模型提供商（openai / anthropic / compatible）的 Complete() 打分。
+func (s *aiService) judgeQualityModel(ctx context.Context, cfg ai.Config, title, content string) (*QualityScore, error) {
+	provider, err := s.newAIProvider(ctx, 0, cfg)
+	if err != nil {
+		return nil, err
+	}
+	systemPrompt := `你是一名内容质量评审。请只输出一个 JSON 对象（不要任何多余文字或代码围栏），字段如下：
+{"quality": 0-4 的整数（0=垃圾/纯广告，1=低质水贴，2=一般，3=不错，4=高质量干货）,
+ "category": "货真价实的干货|新闻资讯|教程|评测|观点评论|推广软文 之一",
+ "is_ad": true/false（是否推广/软文/带货）,
+ "is_clickbait": true/false（是否标题党/文不对题）,
+ "reason": "一句话理由"}`
+	input := "标题：" + title + "\n正文：\n" + content
+	raw, err := provider.Complete(ctx, systemPrompt, input)
+	if err != nil {
+		return nil, err
+	}
+	jsonText := extractJSONObject(raw)
+	if jsonText == "" {
+		return nil, fmt.Errorf("模型未返回可解析的 JSON")
+	}
+	var payload struct {
+		Quality     int    `json:"quality"`
+		Category    string `json:"category"`
+		IsAd        bool   `json:"is_ad"`
+		IsClickbait bool   `json:"is_clickbait"`
+		Reason      string `json:"reason"`
+	}
+	if err := json.Unmarshal([]byte(jsonText), &payload); err != nil {
+		return nil, fmt.Errorf("解析质量打分 JSON 失败: %w", err)
+	}
+	category := strings.TrimSpace(payload.Category)
+	if category == "" {
+		category = qualityCategoryUnknown
+	}
+	adProb := 0.0
+	if payload.IsAd {
+		adProb = 1
+	}
+	clickbaitProb := 0.0
+	if payload.IsClickbait {
+		clickbaitProb = 1
+	}
+	return &QualityScore{
+		Quality:       clampQuality(payload.Quality * 25),
+		Category:      category,
+		IsAd:          payload.IsAd,
+		AdProb:        adProb,
+		IsClickbait:   payload.IsClickbait,
+		ClickbaitProb: clickbaitProb,
+		Confidence:    0,
+		Model:         cfg.Model,
+		ProviderName:  cfg.ProviderName,
+		Details: map[string]any{
+			"provider": cfg.Provider,
+			"reason":   payload.Reason,
+		},
+	}, nil
+}
+
+// noulOf 取 noul 答案（缺失当 0）。
+func noulOf(ans ai.SystemOneAnswer) float64 {
+	if ans.Noul != nil {
+		return *ans.Noul
+	}
+	return 0
+}
+
+// clampQuality 把质量分夹到 0-100。
+func clampQuality(v int) int {
+	if v < 0 {
+		return 0
+	}
+	if v > 100 {
+		return 100
+	}
+	return v
 }
 
 // Complete 实现过滤器侧的 AICompleter：给「AI 条件判定」与「自然语言建规则」一段补全能力。

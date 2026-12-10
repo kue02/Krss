@@ -1,6 +1,6 @@
 import type { ContentType } from "./api";
 
-export type AIProvider = "openai" | "anthropic" | "compatible";
+export type AIProvider = "openai" | "anthropic" | "compatible" | "typesafe";
 
 export type RequestOptions = Record<string, unknown>;
 
@@ -56,6 +56,28 @@ export interface AISettings {
   sceneTranslate?: string;
   sceneSummary?: string;
   sceneAutomation?: string;
+  /** 质量打分场景（issue #12）；仅此场景允许选 typesafe 提供商 */
+  sceneQuality?: string;
+}
+
+/** 单条条目的 AI 质量打分结果（issue #12） */
+export interface EntryQualityItem {
+  title: string;
+  quality: number;
+  category: string;
+  isAd: boolean;
+  adProb: number;
+  isClickbait: boolean;
+  clickbaitProb: number;
+  confidence: number;
+  model: string;
+  providerName: string;
+  error?: string;
+}
+
+/** GET /api/ai/quality/labels 与批量打分接口的返回：entryId(字符串) → 结果 */
+export interface EntryQualityItemsResponse {
+  items: Record<string, EntryQualityItem>;
 }
 
 export interface AITestRequest {

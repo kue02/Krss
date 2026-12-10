@@ -41,6 +41,8 @@ type aiSettingsResponse struct {
 	SceneTranslate  string `json:"sceneTranslate"`
 	SceneSummary    string `json:"sceneSummary"`
 	SceneAutomation string `json:"sceneAutomation"`
+	// SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。
+	SceneQuality string `json:"sceneQuality"`
 }
 
 type aiSettingsRequest struct {
@@ -67,6 +69,8 @@ type aiSettingsRequest struct {
 	SceneTranslate  string `json:"sceneTranslate"`
 	SceneSummary    string `json:"sceneSummary"`
 	SceneAutomation string `json:"sceneAutomation"`
+	// SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。
+	SceneQuality string `json:"sceneQuality"`
 }
 
 type aiTestRequest struct {
@@ -293,6 +297,7 @@ func (h *SettingsHandler) GetAISettings(c echo.Context) error {
 		SceneTranslate:  settings.SceneTranslate,
 		SceneSummary:    settings.SceneSummary,
 		SceneAutomation: settings.SceneAutomation,
+		SceneQuality:    settings.SceneQuality,
 	})
 }
 
@@ -366,6 +371,7 @@ func (h *SettingsHandler) UpdateAISettings(c echo.Context) error {
 		SceneTranslate:    req.SceneTranslate,
 		SceneSummary:      req.SceneSummary,
 		SceneAutomation:   req.SceneAutomation,
+		SceneQuality:      req.SceneQuality,
 		FallbackToModel:   req.FallbackToModel,
 		UseProxy:          useProxy,
 

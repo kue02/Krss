@@ -42,6 +42,9 @@ const (
 	ProviderOpenAI     = "openai"
 	ProviderAnthropic  = "anthropic"
 	ProviderCompatible = "compatible"
+	// ProviderTypeSafe 官方 TypeSafe（Jev / System One）：只用于「质量打分」场景，
+	// 不支持聊天补全（Complete / SummarizeStream 返回 ErrTypeSafeUnsupported）。
+	ProviderTypeSafe = "typesafe"
 )
 
 var (
@@ -118,6 +121,9 @@ func NewProvider(cfg Config) (Provider, error) {
 			return nil, ErrMissingBaseURL
 		}
 		return NewCompatibleProvider(cfg.APIKey, cfg.BaseURL, cfg.Model, cfg.RequestOptions, cfg.HTTPClient)
+	case ProviderTypeSafe:
+		// 官方地址默认值、normalizeBaseURL 已在上面处理；NewTypeSafeProvider 内部再兜一次空 baseURL。
+		return NewTypeSafeProvider(cfg.APIKey, cfg.BaseURL, cfg.Model, cfg.HTTPClient)
 	default:
 		return nil, ErrInvalidProvider
 	}

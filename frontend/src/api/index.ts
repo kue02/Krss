@@ -45,6 +45,7 @@ import type {
   SettingsExportPayload,
   SettingsImportResponse,
   UpdateCheckResult,
+  EntryQualityItemsResponse,
 } from "@/types/settings";
 import type {
   FilterApplyHistoryResult,
@@ -1075,6 +1076,37 @@ export async function listAIModels(config: {
 
 export async function getGeneralSettings(): Promise<GeneralSettings> {
   return request<GeneralSettings>("/api/settings/general");
+}
+
+/** 给最近 N 条条目做 AI 质量打分（设置页「给最近 20 篇打分」预览）
+ *  后端 POST /api/ai/quality/recent，返回 entryId → 打分结果 */
+export async function scoreRecentQuality(
+  limit = 20,
+): Promise<EntryQualityItemsResponse> {
+  return request<EntryQualityItemsResponse>("/api/ai/quality/recent", {
+    method: "POST",
+    body: JSON.stringify({ limit }),
+  });
+}
+
+/** 给指定条目批量做 AI 质量打分（POST /api/ai/quality/batch） */
+export async function scoreBatchQuality(
+  entryIds: string[],
+): Promise<EntryQualityItemsResponse> {
+  return request<EntryQualityItemsResponse>("/api/ai/quality/batch", {
+    method: "POST",
+    body: JSON.stringify({ entryIds }),
+  });
+}
+
+/** 只读地读取某些条目已缓存的质量标签（GET /api/ai/quality/labels?entryIds=a,b） */
+export async function getQualityLabels(
+  entryIds: string[],
+): Promise<EntryQualityItemsResponse> {
+  const query = encodeURIComponent(entryIds.join(","));
+  return request<EntryQualityItemsResponse>(
+    `/api/ai/quality/labels?entryIds=${query}`,
+  );
 }
 
 /** 检查 Krss 自身是否有新版本（后端请求 GitHub Release 列表并缓存 10 分钟） */

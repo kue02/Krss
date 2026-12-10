@@ -1,0 +1,246 @@
+package handler
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/labstack/echo/v4"
+
+	"krss/backend/internal/model"
+	"krss/backend/internal/repository"
+	"krss/backend/internal/service"
+	"krss/backend/pkg/logger"
+)
+
+// AIQualityHandler 条目 AI 质量打分（issue #12）。
+// 计算走 AIService.JudgeQuality（按「质量打分」场景选 TypeSafe / 普通模型），落库走 EntryAIQualityRepository。
+// 列表徽章 / 过滤规则接入留待阶段二。
+type AIQualityHandler struct {
+	service     service.AIService
+	qualityRepo repository.EntryAIQualityRepository
+	entryRepo   repository.EntryRepository
+}
+
+func NewAIQualityHandler(aiService service.AIService, qualityRepo repository.EntryAIQualityRepository, entryRepo repository.EntryRepository) *AIQualityHandler {
+	return &AIQualityHandler{service: aiService, qualityRepo: qualityRepo, entryRepo: entryRepo}
+}
+
+func (h *AIQualityHandler) RegisterRoutes(g *echo.Group) {
+	g.POST("/ai/quality/batch", h.ScoreBatch)
+	g.POST("/ai/quality/recent", h.ScoreRecent)
+	g.GET("/ai/quality/labels", h.GetLabels)
+}
+
+const (
+	qualityBatchLimit  = 200
+	qualityRecentLimit = 50
+	qualityRecentDflt  = 20
+)
+
+type qualityBatchRequest struct {
+	EntryIDs []string `json:"entryIds"`
+}
+
+type qualityRecentRequest struct {
+	Limit int `json:"limit"`
+}
+
+// qualityItem 返回给前端的单条打分结果。entryId 不重复放进内部值，靠外层 map 的 key 标。
+type qualityItem struct {
+	Title         string  `json:"title,omitempty"`
+	Quality       int     `json:"quality"`
+	Category      string  `json:"category"`
+	IsAd          bool    `json:"isAd"`
+	AdProb        float64 `json:"adProb"`
+	IsClickbait   bool    `json:"isClickbait"`
+	ClickbaitProb float64 `json:"clickbaitProb"`
+	Confidence    float64 `json:"confidence"`
+	Model         string  `json:"model"`
+	ProviderName  string  `json:"providerName"`
+	Error         string  `json:"error,omitempty"`
+}
+
+type qualityItemsResponse struct {
+	Items map[string]qualityItem `json:"items"`
+}
+
+// ScoreBatch 对指定条目批量打分并落库。
+// @Summary Batch score entry AI quality
+// @Description Score the given entries' AI quality and persist the results. Up to 200 entries; one failure does not fail the batch.
+// @Tags ai
+// @Accept json
+// @Produce json
+// @Param request body qualityBatchRequest true "Entry IDs"
+// @Success 200 {object} qualityItemsResponse
+// @Failure 400 {object} errorResponse
+// @Router /ai/quality/batch [post]
+func (h *AIQualityHandler) ScoreBatch(c echo.Context) error {
+	var req qualityBatchRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+	if len(req.EntryIDs) == 0 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "entryIds is required"})
+	}
+	if len(req.EntryIDs) > qualityBatchLimit {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "too many entryIds (max 200)"})
+	}
+
+	items := make(map[string]qualityItem, len(req.EntryIDs))
+	for _, raw := range req.EntryIDs {
+		entryID, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+		if err != nil || entryID <= 0 {
+			continue
+		}
+		key := strconv.FormatInt(entryID, 10)
+		entry, err := h.entryRepo.GetByID(c.Request().Context(), entryID)
+		if err != nil {
+			items[key] = qualityItem{Error: "entry not found"}
+			continue
+		}
+		items[key] = h.scoreOne(c, entry)
+	}
+	return c.JSON(http.StatusOK, qualityItemsResponse{Items: items})
+}
+
+// ScoreRecent 取最新入库的 N 条条目逐条打分并落库。
+// @Summary Score recent entries' AI quality
+// @Description Fetch the most recent entries (default 20, max 50), score their AI quality and persist the results.
+// @Tags ai
+// @Accept json
+// @Produce json
+// @Param request body qualityRecentRequest false "Limit"
+// @Success 200 {object} qualityItemsResponse
+// @Failure 500 {object} errorResponse
+// @Router /ai/quality/recent [post]
+func (h *AIQualityHandler) ScoreRecent(c echo.Context) error {
+	var req qualityRecentRequest
+	if err := c.Bind(&req); err != nil {
+		// body 可缺省，忽略绑定错误
+		req.Limit = 0
+	}
+	limit := req.Limit
+	if limit <= 0 {
+		limit = qualityRecentDflt
+	}
+	if limit > qualityRecentLimit {
+		limit = qualityRecentLimit
+	}
+
+	entries, err := h.entryRepo.List(c.Request().Context(), repository.EntryListFilter{
+		Limit:           limit,
+		ContentTruncate: 0,
+	})
+	if err != nil {
+		logger.Warn("ai quality recent list failed", "module", "handler", "action", "list", "resource", "ai_quality", "result", "failed", "error", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
+	}
+
+	items := make(map[string]qualityItem, len(entries))
+	for _, entry := range entries {
+		key := strconv.FormatInt(entry.ID, 10)
+		items[key] = h.scoreOne(c, entry)
+	}
+	return c.JSON(http.StatusOK, qualityItemsResponse{Items: items})
+}
+
+// GetLabels 只读地取已落库的质量打分标签（不触发生成）。
+// @Summary Get cached AI quality labels
+// @Description Return cached AI quality labels for the given entries without triggering scoring.
+// @Tags ai
+// @Produce json
+// @Param entryIds query string true "Comma-separated entry IDs"
+// @Success 200 {object} qualityItemsResponse
+// @Failure 400 {object} errorResponse
+// @Router /ai/quality/labels [get]
+func (h *AIQualityHandler) GetLabels(c echo.Context) error {
+	raw := strings.TrimSpace(c.QueryParam("entryIds"))
+	if raw == "" {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "entryIds is required"})
+	}
+	ids := make([]int64, 0, 16)
+	for _, part := range strings.Split(raw, ",") {
+		id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+		if err != nil || id <= 0 {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid entryIds"})
+	}
+
+	cached, err := h.qualityRepo.GetBatch(c.Request().Context(), ids)
+	if err != nil {
+		logger.Warn("ai quality labels get failed", "module", "handler", "action", "list", "resource", "ai_quality", "result", "failed", "error", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
+	}
+	items := make(map[string]qualityItem, len(cached))
+	for entryID, q := range cached {
+		items[strconv.FormatInt(entryID, 10)] = qualityItem{
+			Quality:       q.Quality,
+			Category:      q.Category,
+			IsAd:          q.IsAd,
+			AdProb:        q.AdProb,
+			IsClickbait:   q.IsClickbait,
+			ClickbaitProb: q.ClickbaitProb,
+			Confidence:    q.Confidence,
+			Model:         q.Model,
+			ProviderName:  q.ProviderName,
+		}
+	}
+	return c.JSON(http.StatusOK, qualityItemsResponse{Items: items})
+}
+
+// scoreOne 对单条条目打分并落库；失败时返回带 error 的项，不中断整单。
+func (h *AIQualityHandler) scoreOne(c echo.Context, entry model.Entry) qualityItem {
+	title := ""
+	if entry.Title != nil {
+		title = *entry.Title
+	}
+	content := ""
+	if entry.Content != nil {
+		content = *entry.Content
+	}
+	item := qualityItem{Title: title}
+	score, err := h.service.JudgeQuality(c.Request().Context(), title, content)
+	if err != nil {
+		logger.Warn("ai quality score failed", "module", "handler", "action", "score", "resource", "ai_quality", "result", "failed", "entry_id", entry.ID, "error", err)
+		item.Error = err.Error()
+		return item
+	}
+	item.Quality = score.Quality
+	item.Category = score.Category
+	item.IsAd = score.IsAd
+	item.AdProb = score.AdProb
+	item.IsClickbait = score.IsClickbait
+	item.ClickbaitProb = score.ClickbaitProb
+	item.Confidence = score.Confidence
+	item.Model = score.Model
+	item.ProviderName = score.ProviderName
+
+	details := ""
+	if len(score.Details) > 0 {
+		if raw, marshalErr := json.Marshal(score.Details); marshalErr == nil {
+			details = string(raw)
+		}
+	}
+	if saveErr := h.qualityRepo.Save(c.Request().Context(), model.EntryAIQuality{
+		EntryID:       entry.ID,
+		Quality:       score.Quality,
+		Category:      score.Category,
+		IsAd:          score.IsAd,
+		AdProb:        score.AdProb,
+		IsClickbait:   score.IsClickbait,
+		ClickbaitProb: score.ClickbaitProb,
+		Confidence:    score.Confidence,
+		Model:         score.Model,
+		ProviderName:  score.ProviderName,
+		Details:       details,
+	}); saveErr != nil {
+		logger.Warn("ai quality save failed", "module", "handler", "action", "save", "resource", "ai_quality", "result", "failed", "entry_id", entry.ID, "error", saveErr)
+	}
+	return item
+}
