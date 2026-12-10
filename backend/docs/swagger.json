@@ -428,7 +428,7 @@
         },
         "/api/entries/search": {
             "get": {
-                "description": "Full-text search over entries (title/content/author/url) via FTS5",
+                "description": "Search entries by keyword with pagination, scope filters and relevance snippets (search_text based)",
                 "produces": [
                     "application/json"
                 ],
@@ -448,6 +448,30 @@
                         "type": "integer",
                         "description": "max results (default 30, max 100)",
                         "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "offset for pagination (default 0, must be >= 0)",
+                        "name": "offset",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "only search within a feed",
+                        "name": "feedId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "only unread entries (true/1)",
+                        "name": "unreadOnly",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "only starred entries (true/1)",
+                        "name": "starredOnly",
                         "in": "query"
                     }
                 ],
@@ -6014,6 +6038,10 @@
                 },
                 "hasMore": {
                     "type": "boolean"
+                },
+                "total": {
+                    "description": "Total 仅搜索接口填（命中总数，供前端分页/「共 N 条」）；列表接口不填，序列化为 0 但前端忽略。",
+                    "type": "integer"
                 }
             }
         },
@@ -6056,6 +6084,10 @@
                     "type": "boolean"
                 },
                 "readableContent": {
+                    "type": "string"
+                },
+                "snippet": {
+                    "description": "Snippet 仅搜索结果里出现：命中关键词的正文片段（search 接口用）。",
                     "type": "string"
                 },
                 "starred": {

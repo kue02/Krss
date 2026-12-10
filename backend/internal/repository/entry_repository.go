@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"krss/backend/internal/model"
+	"krss/backend/internal/textutil"
 	"krss/backend/internal/urlutil"
 	"krss/backend/pkg/snowflake"
 )
@@ -37,6 +38,28 @@ type EntryListFilter struct {
 
 // ListContentTruncate 列表/搜索默认的 content 截断字符数：卡片只需要开头一点正文，全文细读走 GetByID。
 const ListContentTruncate = 2000
+
+// SearchParams 是 SearchEntries 的检索参数（搜索增强 C：分页 / 范围 / 相关度）。
+type SearchParams struct {
+	Keyword     string
+	Limit       int
+	Offset      int
+	FeedID      *int64
+	UnreadOnly  bool
+	StarredOnly bool
+}
+
+// SearchHit 单条命中：条目本身 + 高亮片段。
+type SearchHit struct {
+	Entry   model.Entry
+	Snippet string
+}
+
+// SearchResult 检索结果：当前页命中（Hits）+ 同条件命中总数（Total，供分页判定 hasMore）。
+type SearchResult struct {
+	Hits  []SearchHit
+	Total int
+}
 
 // folderSubtreeSQLFor 给定 n 个文件夹 id（n 个占位符 ?），返回这些文件夹自身 + 所有后代文件夹的 id。
 // 用于「选中父文件夹时，条目/未读/全部标读应覆盖整棵子树」——OPML 多层导入会产生多层文件夹，
@@ -91,6 +114,9 @@ type EntryRepository interface {
 	Count(ctx context.Context, filter EntryListFilter) (int, error)
 	// Search 用 FTS5 检索条目（标题/正文/作者/链接）
 	Search(ctx context.Context, keyword string, limit int) ([]model.Entry, error)
+	// SearchEntries 是搜索增强（Issue #10）的新入口：基于 search_text 纯文本列检索，
+	// 支持分页 / 范围过滤（feedId / 未读 / 收藏）与相关度排序，并返回片段与总数。
+	SearchEntries(ctx context.Context, p SearchParams) (SearchResult, error)
 	UpdateReadStatus(ctx context.Context, id int64, read bool) error
 	UpdateManyReadStatus(ctx context.Context, ids []int64, read bool) error
 	UpdateStarredStatus(ctx context.Context, id int64, starred bool) error
@@ -151,55 +177,111 @@ func (r *entryRepository) GetByID(ctx context.Context, id int64) (model.Entry, e
 
 // Search 关键词检索条目（标题/正文/作者/链接）。
 //
-// 用 LIKE 子串匹配而不是 FTS5：FTS5 的 unicode61 分词把一整串中文当成一个词，
-// 只有「从词首开始」的前缀能命中（搜「黄金」搜不到「今天黄金不错」里的那两个字），
-// 中文场景基本不可用；NextFlux 那边也就是标题 includes 一下。条目量级（几千条）下
-// LIKE 全表扫是毫秒级，够用且行为可预期。
+// 保留旧签名给 MCP 等调用方；内部委托 SearchEntries（基于 search_text 纯文本列），
+// 行为与「首页命中、按时间倒序」一致，自动享受新字段。
 func (r *entryRepository) Search(ctx context.Context, keyword string, limit int) ([]model.Entry, error) {
-	trimmed := strings.TrimSpace(keyword)
+	res, err := r.SearchEntries(ctx, SearchParams{Keyword: keyword, Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]model.Entry, len(res.Hits))
+	for i, hit := range res.Hits {
+		entries[i] = hit.Entry
+	}
+	return entries, nil
+}
+
+// SearchEntries 基于 search_text 纯文本列做子串检索（搜索增强 Issue #10 C 期）。
+//
+// 与旧 Search 的差异：
+//   - 检索列换成 search_text（标题/正文/阅读全文/作者/链接的纯文本拼接），
+//     所以被 <br/> 和标签切开的连续句子也能整句命中；
+//   - 标题命中优先（ORDER BY CASE ... THEN 0 ELSE 1），其余按 published_at DESC, id DESC；
+//   - 支持范围过滤（feedId / 未读 / 收藏）与分页（LIMIT/OFFSET），并单独跑 COUNT 得 Total；
+//   - 每条带一段命中片段 Snippet（search_text 里关键词前 40 字起、长 140 字的窗口）。
+//
+// muted = 0：被规则静音的条目在列表里默认隐藏，搜索口径必须一致（否则「搜得到、点开找不到」）。
+func (r *entryRepository) SearchEntries(ctx context.Context, p SearchParams) (SearchResult, error) {
+	trimmed := strings.TrimSpace(p.Keyword)
 	if trimmed == "" {
-		return []model.Entry{}, nil
+		return SearchResult{Hits: []SearchHit{}, Total: 0}, nil
 	}
 
+	limit := p.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 30
 	}
+	offset := p.Offset
+	if offset < 0 {
+		offset = 0
+	}
 
 	pattern := "%" + escapeLikePattern(trimmed) + "%"
-	// muted = 0：被规则静音的条目在列表里默认隐藏，搜索口径必须一致（否则「搜得到、点开找不到」）
-	// content 取前 ListContentTruncate 字符（卡片够用，全文走 GetByID）；readable_content 不选（搜索/列表都不消费它，NULL 占位保 scan 列数）。
+
+	// 列表与计数共用的 WHERE 片段（muted 排除 + search_text 子串匹配 + 范围过滤）。
+	where := `e.muted = 0 AND e.search_text LIKE ? ESCAPE '\'`
+	whereArgs := []interface{}{pattern}
+	if p.FeedID != nil {
+		where += ` AND e.feed_id = ?`
+		whereArgs = append(whereArgs, *p.FeedID)
+	}
+	if p.UnreadOnly {
+		where += ` AND e.read = 0`
+	}
+	if p.StarredOnly {
+		where += ` AND e.starred = 1`
+	}
+
+	// 先计数（同 WHERE），再取当前页；分开跑避免在同一条连接上边开 rows 边再查询。
+	countQuery := `SELECT COUNT(*) FROM entries e WHERE ` + where
+	var total int
+	if err := r.db.QueryRowContext(ctx, countQuery, whereArgs...).Scan(&total); err != nil {
+		return SearchResult{}, fmt.Errorf("count search entries: %w", err)
+	}
+
+	// SELECT 列与 scanEntry 对齐（18 列，content 截断、readable_content 用 NULL 占位），
+	// 末尾再追加一列 snippet。snippet 的 instr 参数用原词（字面匹配），不是 LIKE 的转义模式。
 	query := `
 		SELECT e.id, e.feed_id, e.hash, e.title, e.url, ` + listContentExpr(ListContentTruncate) + `, NULL, e.thumbnail_url, e.author,
-		       e.published_at, e.read, e.starred, e.muted, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at
+		       e.published_at, e.read, e.starred, e.muted, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at,
+		       CASE WHEN e.search_text <> ''
+		            THEN substr(e.search_text, max(instr(lower(e.search_text), lower(?)) - 40, 1), 140)
+		            ELSE '' END
 		FROM entries e
-		WHERE e.muted = 0
-		  AND (e.title LIKE ? ESCAPE '\'
-		   OR e.content LIKE ? ESCAPE '\'
-		   OR e.author LIKE ? ESCAPE '\'
-		   OR e.url LIKE ? ESCAPE '\')
-		ORDER BY e.published_at DESC
-		LIMIT ?
+		WHERE ` + where + `
+		ORDER BY CASE WHEN e.title LIKE ? ESCAPE '\' THEN 0 ELSE 1 END, e.published_at DESC, e.id DESC
+		LIMIT ? OFFSET ?
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, pattern, pattern, pattern, pattern, limit)
+	// 参数顺序严格按 SQL 文本出现顺序：snippet(原词) → WHERE(search_text pattern + feedId) → ORDER BY(title pattern) → LIMIT/OFFSET。
+	queryArgs := make([]interface{}, 0, len(whereArgs)+4)
+	queryArgs = append(queryArgs, trimmed)
+	queryArgs = append(queryArgs, whereArgs...)
+	queryArgs = append(queryArgs, pattern)
+	queryArgs = append(queryArgs, limit, offset)
+
+	rows, err := r.db.QueryContext(ctx, query, queryArgs...)
 	if err != nil {
-		return nil, fmt.Errorf("search entries: %w", err)
+		return SearchResult{}, fmt.Errorf("search entries: %w", err)
 	}
 	defer rows.Close()
 
-	entries := make([]model.Entry, 0, limit)
+	hits := make([]SearchHit, 0, limit)
 	for rows.Next() {
-		entry, scanErr := scanEntry(rows)
+		var snippet string
+		entry, scanErr := scanEntry(scanWithExtra{s: rows, extra: []interface{}{&snippet}})
 		if scanErr != nil {
-			return nil, fmt.Errorf("scan entry: %w", scanErr)
+			return SearchResult{}, fmt.Errorf("scan entry: %w", scanErr)
 		}
-		entries = append(entries, entry)
+		// snippet 里的换行（search_text 用 \n 连接各语料段）在 Go 侧换成空格并去首尾空白。
+		clean := strings.TrimSpace(strings.NewReplacer("\n", " ", "\r", " ").Replace(snippet))
+		hits = append(hits, SearchHit{Entry: entry, Snippet: clean})
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate entries: %w", err)
+		return SearchResult{}, fmt.Errorf("iterate entries: %w", err)
 	}
 
-	return entries, nil
+	return SearchResult{Hits: hits, Total: total}, nil
 }
 
 // escapeLikePattern 转义 LIKE 的通配符，避免用户输入的 % _ 变成「匹配任意」。
@@ -623,6 +705,17 @@ type entryScanner interface {
 	Scan(dest ...interface{}) error
 }
 
+// scanWithExtra 在底层行扫描时，为 scanEntry 的 18 个目标之后追加额外列的目标。
+// SearchEntries 的 SELECT 在 18 个条目列之后多一列 snippet，用它在不复制 scanEntry 逻辑的前提下取到。
+type scanWithExtra struct {
+	s     entryScanner
+	extra []interface{}
+}
+
+func (w scanWithExtra) Scan(dest ...interface{}) error {
+	return w.s.Scan(append(dest, w.extra...)...)
+}
+
 func scanEntry(s entryScanner) (model.Entry, error) {
 	var e model.Entry
 	var publishedAt sql.NullString
@@ -664,6 +757,14 @@ func parseTimePtr(s string) *time.Time {
 	return &t
 }
 
+// derefString 解引用可空字符串指针（nil 当空串），拼 search_text 用。
+func derefString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
 func (r *entryRepository) CreateOrUpdate(ctx context.Context, entry model.Entry) error {
 	_, err := r.createOrUpdate(ctx, entry, false)
 	return err
@@ -690,6 +791,14 @@ func (r *entryRepository) createOrUpdate(ctx context.Context, entry model.Entry,
 	id := snowflake.NextID()
 	now := formatTime(time.Now())
 
+	// search_text 是检索用纯文本列（迁移 46）：把标题/正文/阅读全文/作者/链接压成一份。
+	// 两条入库路径（refresh_service.saveEntries / feed_service.Add）最终都走 createOrUpdate，
+	// 在这里统一维护，任何新增/更新的条目都不会落下检索字段。
+	searchText := textutil.BuildSearchText(
+		derefString(entry.Title), derefString(entry.Content), derefString(entry.ReadableContent),
+		derefString(entry.Author), derefString(entry.URL),
+	)
+
 	var publishedAt interface{}
 	if entry.PublishedAt != nil {
 		publishedAt = formatTime(*entry.PublishedAt)
@@ -710,6 +819,7 @@ func (r *entryRepository) createOrUpdate(ctx context.Context, entry model.Entry,
 			   content = ?,
 			   thumbnail_url = ?,
 			   author = ?,
+			   search_text = ?,
 			   published_at = COALESCE(entries.published_at, ?),
 			   updated_at = ?
 			 WHERE id = (
@@ -737,6 +847,7 @@ func (r *entryRepository) createOrUpdate(ctx context.Context, entry model.Entry,
 			entry.Content,
 			entry.ThumbnailURL,
 			entry.Author,
+			searchText,
 			publishedAt,
 			now,
 			entry.FeedID,
@@ -756,14 +867,15 @@ func (r *entryRepository) createOrUpdate(ctx context.Context, entry model.Entry,
 
 	_, err := r.db.ExecContext(
 		ctx,
-		`INSERT INTO entries (id, feed_id, hash, title, url, content, thumbnail_url, author, published_at, read, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+		`INSERT INTO entries (id, feed_id, hash, title, url, content, thumbnail_url, author, search_text, published_at, read, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
 		 ON CONFLICT(feed_id, hash) DO UPDATE SET
 		   title = excluded.title,
 		   url = excluded.url,
 		   content = excluded.content,
 		   thumbnail_url = excluded.thumbnail_url,
 		   author = excluded.author,
+		   search_text = excluded.search_text,
 		   published_at = COALESCE(entries.published_at, excluded.published_at),
 		   updated_at = excluded.updated_at`,
 		id,
@@ -774,6 +886,7 @@ func (r *entryRepository) createOrUpdate(ctx context.Context, entry model.Entry,
 		entry.Content,
 		entry.ThumbnailURL,
 		entry.Author,
+		searchText,
 		publishedAt,
 		now,
 		now,
@@ -904,10 +1017,26 @@ func (r *entryRepository) ExistsByLegacyURL(ctx context.Context, feedID int64, r
 }
 
 func (r *entryRepository) UpdateReadableContent(ctx context.Context, id int64, content string) error {
-	_, err := r.db.ExecContext(
+	// 阅读全文入库时 search_text 也要跟着重算（阅读全文是检索语料的一部分）。
+	var title, rawContent, author, url string
+	err := r.db.QueryRowContext(ctx,
+		`SELECT COALESCE(title, ''), COALESCE(content, ''), COALESCE(author, ''), COALESCE(url, '') FROM entries WHERE id = ?`,
+		id,
+	).Scan(&title, &rawContent, &author, &url)
+	if errors.Is(err, sql.ErrNoRows) {
+		// 条目已不存在：保持旧行为（不报错、什么都不做）。
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	searchText := textutil.BuildSearchText(title, rawContent, content, author, url)
+	_, err = r.db.ExecContext(
 		ctx,
-		`UPDATE entries SET readable_content = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE entries SET readable_content = ?, search_text = ?, updated_at = ? WHERE id = ?`,
 		content,
+		searchText,
 		formatTime(time.Now()),
 		id,
 	)
@@ -943,11 +1072,79 @@ func (r *entryRepository) GetStarredCount(ctx context.Context, contentType *stri
 }
 
 func (r *entryRepository) ClearAllReadableContent(ctx context.Context) (int64, error) {
-	result, err := r.db.ExecContext(ctx, `UPDATE entries SET readable_content = NULL, updated_at = ? WHERE readable_content IS NOT NULL`, formatTime(time.Now()))
+	// 清空阅读全文时，search_text 里「阅读全文」那一段也要去掉，否则清完仍能靠全文搜到。
+	// 先查出受影响行的 title/content/author/url，再逐条把 readable_content 置 NULL 并重算 search_text。
+	type clearRow struct {
+		id                          int64
+		title, content, author, url string
+	}
+
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT id, COALESCE(title, ''), COALESCE(content, ''), COALESCE(author, ''), COALESCE(url, '')
+		 FROM entries WHERE readable_content IS NOT NULL`)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	var pending []clearRow
+	for rows.Next() {
+		var cr clearRow
+		if err := rows.Scan(&cr.id, &cr.title, &cr.content, &cr.author, &cr.url); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		pending = append(pending, cr)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+
+	if len(pending) == 0 {
+		return 0, nil
+	}
+
+	now := formatTime(time.Now())
+	// execer 同时被 *sql.Tx 与 dbtx 满足（两者都有 ExecContext）。
+	type execer interface {
+		ExecContext(ctx context.Context, query string, args ...interface{}) (sql.Result, error)
+	}
+	run := func(exec execer) (int64, error) {
+		var affected int64
+		for _, cr := range pending {
+			searchText := textutil.BuildSearchText(cr.title, cr.content, "", cr.author, cr.url)
+			res, err := exec.ExecContext(ctx,
+				`UPDATE entries SET readable_content = NULL, search_text = ?, updated_at = ? WHERE id = ?`,
+				searchText, now, cr.id)
+			if err != nil {
+				return 0, err
+			}
+			if n, err := res.RowsAffected(); err == nil {
+				affected += n
+			}
+		}
+		return affected, nil
+	}
+
+	// 尽量放在同一事务里（*sql.DB 支持 BeginTx；测试 dbtx 不支持则退回顺序执行）。
+	if txer, ok := r.db.(interface {
+		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+	}); ok {
+		tx, err := txer.BeginTx(ctx, nil)
+		if err != nil {
+			return 0, fmt.Errorf("begin clear readable content: %w", err)
+		}
+		count, err := run(tx)
+		if err != nil {
+			_ = tx.Rollback()
+			return 0, err
+		}
+		if err := tx.Commit(); err != nil {
+			return 0, fmt.Errorf("commit clear readable content: %w", err)
+		}
+		return count, nil
+	}
+	return run(r.db)
 }
 
 // DeleteReadUnstarred 删除「已读且未收藏」的条目：只删 starred = 0 AND read = 1，

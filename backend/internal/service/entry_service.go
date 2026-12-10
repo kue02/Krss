@@ -32,8 +32,29 @@ type EntryListParams struct {
 	Offset    int
 }
 
-// ViewMatchedFeed 「保存筛选视图」当前命中的订阅聚合：某订阅在这个视图下当前有多少条内容。
-// 侧栏把视图展开成「智能文件夹」时，用它列出「这个视图当前匹配到的订阅源」。
+// EntrySearchParams 搜索增强的参数（service 层自有的类型，避免把 repository 类型暴露到 handler）。
+type EntrySearchParams struct {
+	Keyword     string
+	Limit       int
+	Offset      int
+	FeedID      *int64
+	UnreadOnly  bool
+	StarredOnly bool
+}
+
+// EntrySearchHit 单条命中：条目 + 命中片段。
+type EntrySearchHit struct {
+	Entry   model.Entry
+	Snippet string
+}
+
+// EntrySearchResult 检索结果：当前页命中 + 命中总数。
+type EntrySearchResult struct {
+	Hits  []EntrySearchHit
+	Total int
+}
+
+// ViewMatchedFeed 「保存筛选视图」当前命中的订阅聚合：某订阅在这个视图下当前有多少条内容。// 侧栏把视图展开成「智能文件夹」时，用它列出「这个视图当前匹配到的订阅源」。
 type ViewMatchedFeed struct {
 	FeedID    int64
 	FeedTitle string
@@ -46,6 +67,8 @@ type EntryService interface {
 	Count(ctx context.Context, params EntryListParams) (int, error)
 	// Search 关键词检索（FTS5），供搜索弹窗用
 	Search(ctx context.Context, keyword string, limit int) ([]model.Entry, error)
+	// SearchEntries 搜索增强（Issue #10）：基于 search_text 纯文本列检索，支持分页/范围/相关度与片段。
+	SearchEntries(ctx context.Context, params EntrySearchParams) (EntrySearchResult, error)
 	GetByID(ctx context.Context, id int64) (model.Entry, error)
 	MarkAsRead(ctx context.Context, id int64, read bool) error
 	MarkManyAsRead(ctx context.Context, ids []int64, read bool) error
@@ -172,6 +195,31 @@ func (s *entryService) Search(ctx context.Context, keyword string, limit int) ([
 		return nil, err
 	}
 	return entries, nil
+}
+
+// SearchEntries 搜索增强（Issue #10）：委托 repository.SearchEntries，把 repo 类型映射成 service 类型。
+func (s *entryService) SearchEntries(ctx context.Context, params EntrySearchParams) (EntrySearchResult, error) {
+	repoResult, err := s.entries.SearchEntries(ctx, repository.SearchParams{
+		Keyword:     params.Keyword,
+		Limit:       params.Limit,
+		Offset:      params.Offset,
+		FeedID:      params.FeedID,
+		UnreadOnly:  params.UnreadOnly,
+		StarredOnly: params.StarredOnly,
+	})
+	if err != nil {
+		logger.Error("search entries", "module", "service", "action", "search", "resource", "entry", "result", "failed", "error", err)
+		return EntrySearchResult{}, err
+	}
+
+	result := EntrySearchResult{
+		Hits:  make([]EntrySearchHit, len(repoResult.Hits)),
+		Total: repoResult.Total,
+	}
+	for i, hit := range repoResult.Hits {
+		result.Hits[i] = EntrySearchHit{Entry: hit.Entry, Snippet: hit.Snippet}
+	}
+	return result, nil
 }
 
 func (s *entryService) List(ctx context.Context, params EntryListParams) ([]model.Entry, error) {
