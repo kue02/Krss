@@ -103,10 +103,11 @@ type AIService interface {
 	Complete(ctx context.Context, systemPrompt, content string) (string, error)
 	ModelName(ctx context.Context) string
 
-	// GetTTSConfig 返回「语音合成代理」要用的配置：当前 AI 提供商的 baseURL/密钥，
-	// 以及 TTS 模型与音色（读 ai.tts_model / ai.tts_voice，缺省 tts-1 / alloy）。
+	// GetTTSConfig 返回「语音合成代理」要用的配置。providerID 为空时用当前「使用中」
+	// 提供商的 baseURL/密钥；非空时用 ai.providers 中对应那条（云端 TTS 指定服务商）。
+	// TTS 模型与音色读 ai.tts_model / ai.tts_voice，缺省 tts-1 / alloy。
 	// 只解析配置、不发请求；endpoint 代理层拿到它自己打 {baseURL}/audio/speech。
-	GetTTSConfig(ctx context.Context) (TTSConfig, error)
+	GetTTSConfig(ctx context.Context, providerID string) (TTSConfig, error)
 }
 
 // TTSConfig 是语音合成代理所需的已解析配置（不含请求内容）。
@@ -561,7 +562,10 @@ func (s *aiService) ModelName(ctx context.Context) string {
 // GetTTSConfig 解析语音合成代理所需的配置。复用当前「使用中」提供商的 baseURL/密钥
 // （与摘要/翻译同源），TTS 的模型与音色单独读 ai.tts_model / ai.tts_voice，缺省
 // tts-1 / alloy。配置不全时返回错误，由 handler 映射为 501。
-func (s *aiService) GetTTSConfig(ctx context.Context) (TTSConfig, error) {
+func (s *aiService) GetTTSConfig(ctx context.Context, providerID string) (TTSConfig, error) {
+	if strings.TrimSpace(providerID) != "" {
+		return s.ttsConfigForProvider(ctx, providerID)
+	}
 	cfg, err := s.getAIConfigForScene(ctx, SceneDefault)
 	if err != nil {
 		return TTSConfig{}, err
@@ -572,6 +576,43 @@ func (s *aiService) GetTTSConfig(ctx context.Context) (TTSConfig, error) {
 		Model:   s.settingWithDefault(ctx, "ai.tts_model", "tts-1"),
 		Voice:   s.settingWithDefault(ctx, "ai.tts_voice", "alloy"),
 	}, nil
+}
+
+// ttsConfigForProvider 按 id 从 ai.providers 里取一条提供商作为 TTS 上游，
+// 用于「云端 TTS 指定服务商」；找不到或该条缺 baseURL/密钥时报错，由 handler 映射 501。
+func (s *aiService) ttsConfigForProvider(ctx context.Context, providerID string) (TTSConfig, error) {
+	settings, err := s.settingsRepo.GetByPrefix(ctx, "ai.")
+	if err != nil {
+		return TTSConfig{}, fmt.Errorf("get AI settings: %w", err)
+	}
+	var raw string
+	for _, st := range settings {
+		if st.Key == "ai.providers" {
+			raw = st.Value
+			break
+		}
+	}
+	var saved []AIProviderConfig
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+			return TTSConfig{}, fmt.Errorf("parse AI providers: %w", err)
+		}
+	}
+	for _, item := range saved {
+		if item.ID != providerID {
+			continue
+		}
+		if strings.TrimSpace(item.BaseURL) == "" || strings.TrimSpace(item.APIKey) == "" {
+			return TTSConfig{}, fmt.Errorf("TTS provider %q is missing base URL or API key", item.Name)
+		}
+		return TTSConfig{
+			BaseURL: item.BaseURL,
+			APIKey:  item.APIKey,
+			Model:   s.settingWithDefault(ctx, "ai.tts_model", "tts-1"),
+			Voice:   s.settingWithDefault(ctx, "ai.tts_voice", "alloy"),
+		}, nil
+	}
+	return TTSConfig{}, fmt.Errorf("TTS provider %q not found", providerID)
 }
 
 // settingWithDefault 读一个 settings 键，缺失/为空/出错都退回默认值。

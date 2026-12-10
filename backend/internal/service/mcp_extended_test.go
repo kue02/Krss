@@ -644,7 +644,7 @@ func (s *stubAIService) Complete(ctx context.Context, systemPrompt, content stri
 	return s.complete(ctx, systemPrompt, content)
 }
 func (s *stubAIService) ModelName(ctx context.Context) string { return s.model }
-func (s *stubAIService) GetTTSConfig(ctx context.Context) (service.TTSConfig, error) {
+func (s *stubAIService) GetTTSConfig(ctx context.Context, providerID string) (service.TTSConfig, error) {
 	return service.TTSConfig{}, nil
 }
 

@@ -26,9 +26,11 @@ export interface UseTextToSpeechOptions {
   voiceURI?: string;
   /** PART 3：朗读引擎，browser = 浏览器 Web Speech；cloud = 后端 /api/tts。 */
   engine?: "browser" | "cloud";
-  /** 云端音色（ttsVoiceSource === "custom" 时才传）。 */
+  /** 云端 TTS 指定服务商 id（空 = 跟随当前使用中的 AI 服务商）。 */
+  cloudProvider?: string;
+  /** 云端音色（空 = 用后端设置里的默认音色）。 */
   cloudVoice?: string;
-  /** 云端模型（ttsVoiceSource === "custom" 时才传）。 */
+  /** 云端模型（空 = 用后端设置里的默认模型）。 */
   cloudModel?: string;
 }
 
@@ -54,6 +56,7 @@ export function useTextToSpeech({
   rate,
   voiceURI,
   engine,
+  cloudProvider,
   cloudVoice,
   cloudModel,
 }: UseTextToSpeechOptions): UseTextToSpeechResult {
@@ -75,6 +78,7 @@ export function useTextToSpeech({
   const engineRef = useRef<SpeechEngine | null>(null);
   const engineKeyRef = useRef<string | null>(null);
   const desiredKindRef = useRef<"browser" | "cloud">(engine ?? "browser");
+  const cloudProviderRef = useRef<string | undefined>(cloudProvider);
   const cloudVoiceRef = useRef<string | undefined>(cloudVoice);
   const cloudModelRef = useRef<string | undefined>(cloudModel);
   const speakAtRef = useRef<(i: number) => void>(() => {});
@@ -84,6 +88,7 @@ export function useTextToSpeech({
   voiceRef.current = voiceURI;
   // 引擎选择 / 云端配置变化时同步进 ref：下一次 speakAt 据 key 判定是否重建引擎。
   desiredKindRef.current = engine ?? "browser";
+  cloudProviderRef.current = cloudProvider;
   cloudVoiceRef.current = cloudVoice;
   cloudModelRef.current = cloudModel;
 
@@ -110,12 +115,13 @@ export function useTextToSpeech({
       setProgress(0);
 
       const kind = desiredKindRef.current;
-      const key = `${kind}:${cloudVoiceRef.current ?? ""}:${cloudModelRef.current ?? ""}`;
+      const key = `${kind}:${cloudProviderRef.current ?? ""}:${cloudVoiceRef.current ?? ""}:${cloudModelRef.current ?? ""}`;
       if (!engineRef.current || engineKeyRef.current !== key) {
         engineRef.current?.stop();
         engineRef.current =
           kind === "cloud"
             ? createCloudSpeechEngine({
+                provider: cloudProviderRef.current,
                 voice: cloudVoiceRef.current,
                 model: cloudModelRef.current,
               })

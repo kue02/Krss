@@ -91,11 +91,12 @@ const (
 // ttsRequest 是 POST /api/tts 的请求体。voice/model/speed/format 都可选，
 // 缺省时回落到 AI 配置（tts-1 / alloy）、语速由上游默认、格式 mp3。
 type ttsRequest struct {
-	Text   string  `json:"text"`
-	Voice  string  `json:"voice"`
-	Model  string  `json:"model"`
-	Speed  float64 `json:"speed"`
-	Format string  `json:"format"`
+	Text     string  `json:"text"`
+	Provider string  `json:"provider"`
+	Voice    string  `json:"voice"`
+	Model    string  `json:"model"`
+	Speed    float64 `json:"speed"`
+	Format   string  `json:"format"`
 }
 
 // upstreamSpeechRequest 是发给 OpenAI 兼容 /audio/speech 上游的 JSON 体。
@@ -154,7 +155,7 @@ func (h *AIHandler) SynthesizeSpeech(c echo.Context) error {
 	}
 
 	ctx := c.Request().Context()
-	cfg, err := h.service.GetTTSConfig(ctx)
+	cfg, err := h.service.GetTTSConfig(ctx, strings.TrimSpace(req.Provider))
 	if err != nil {
 		logger.Warn("tts config resolution failed", "module", "handler", "action", "synthesize", "resource", "ai", "result", "failed", "error", err)
 		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "text-to-speech is not configured: " + err.Error()})

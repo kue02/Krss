@@ -254,9 +254,9 @@ export function EntryContent({
   const ttsVoiceURI = useUISettingKey("ttsVoiceURI");
   // PART 3：引擎（浏览器 / 云端）与云端音色来源。
   const ttsEngine = useUISettingKey("ttsEngine");
-  const ttsVoiceSource = useUISettingKey("ttsVoiceSource");
   const ttsCloudVoice = useUISettingKey("ttsCloudVoice");
   const ttsCloudModel = useUISettingKey("ttsCloudModel");
+  const ttsProviderId = useUISettingKey("ttsProviderId");
   // 稳定的空初始分段：真正的片段由 segmentNow() 通过 reloadSegments 灌入，
   // 避免每次渲染传新数组导致 hook 误判「外部 segments 变更」而停掉播放。
   const emptySpeechSegments = useMemo<SpeechSegment[]>(() => [], []);
@@ -265,8 +265,9 @@ export function EntryContent({
     rate: ttsRate,
     engine: ttsEngine ?? "browser",
     voiceURI: ttsEngine === "cloud" ? undefined : ttsVoiceURI,
-    cloudVoice: ttsVoiceSource === "custom" ? ttsCloudVoice : undefined,
-    cloudModel: ttsVoiceSource === "custom" ? ttsCloudModel : undefined,
+    cloudProvider: ttsProviderId || undefined,
+    cloudVoice: ttsCloudVoice || undefined,
+    cloudModel: ttsCloudModel || undefined,
   });
   const [speechBarVisible, setSpeechBarVisible] = useState(false);
   // 朗读分段缓存：effect 里据 tts.index 找到当前段对应的 DOM 元素做高亮/滚动。
