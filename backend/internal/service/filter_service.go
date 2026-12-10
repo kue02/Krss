@@ -122,6 +122,11 @@ type FilterService interface {
 	ApplyToEntries(ctx context.Context, feed model.Feed, entries []model.Entry) (int, error)
 	// ApplyToHistory 手动回溯：把规则链补跑到某条规则作用域内的历史条目上（幂等）。
 	ApplyToHistory(ctx context.Context, filterID int64, limit int) (scanned int, applied int, err error)
+	// ReapplyQualityRules 打分完成后对「这批已成功打分的条目」只重跑含 ai_quality_* 条件的规则动作（幂等）。
+	// 入库时质量条件尚无分（不命中）；异步打分完成后用它补跑，避免 quality 规则永远拿不到新条目。
+	// 只落幂等动作（mute/unmute/markRead/markUnread/star/unstar/translate/summarize），
+	// webhook / 插件这类非幂等外发动作跳过（见实现注释）。
+	ReapplyQualityRules(ctx context.Context, entryIDs []int64) (int, error)
 	// Revert 把某条规则静音过的条目恢复（muted 清掉，被它标已读的退回未读）。
 	Revert(ctx context.Context, filterID int64) (int64, error)
 	// RevertImpact 撤销前的影响清单（用户 11-23）：列出这条规则当前还管着的条目与当初的动作。
@@ -783,6 +788,124 @@ func (s *filterService) ApplyToEntries(ctx context.Context, feed model.Feed, ent
 	return applied, nil
 }
 
+// ReapplyQualityRules 见接口注释。打分是异步的：入库时 ApplyToEntries 先把规则跑了一遍，
+// 但此时 ai_quality_* 条件都还没分（一律不命中）。打分成功后回调这里，只把「含质量条件」的规则
+// 对这批条目补跑一次。
+//
+// 幂等保证：
+//   - 只处理 entry.FilterID == nil 的条目 —— 已被某条规则接管（含上一次本函数跑过）直接跳过，
+//     避免重复写审计 / 重复计数；同时保留「首个命中即停」的既有语义（不覆盖已生效的规则）。
+//   - 只落幂等动作；webhook / 插件动作是外发副作用，难保证幂等，这里剔除不重放（见 idempotentQualityActions）。
+func (s *filterService) ReapplyQualityRules(ctx context.Context, entryIDs []int64) (int, error) {
+	if len(entryIDs) == 0 || s.quality == nil {
+		return 0, nil
+	}
+	all, err := s.filters.List(ctx)
+	if err != nil {
+		return 0, err
+	}
+	candidates := make([]model.Filter, 0, len(all))
+	for _, filter := range all {
+		if filter.Kind == model.FilterKindView {
+			continue
+		}
+		if !filter.Enabled || len(filter.Conditions) == 0 || filter.Actions.IsEmpty() {
+			continue
+		}
+		if !hasQualityCondition(filter.Conditions) {
+			continue
+		}
+		candidates = append(candidates, filter)
+	}
+	if len(candidates) == 0 {
+		return 0, nil
+	}
+
+	feedByID, folderNames, err := s.loadFeedContext(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	entries := make([]model.Entry, 0, len(entryIDs))
+	seen := make(map[int64]struct{}, len(entryIDs))
+	for _, id := range entryIDs {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		entry, getErr := s.entries.GetByID(ctx, id)
+		if getErr != nil {
+			logger.Warn("reapply quality load entry failed", "module", "service", "action", "load", "resource", "entry", "result", "failed", "entry_id", id, "error", getErr)
+			continue
+		}
+		entries = append(entries, entry)
+	}
+	if len(entries) == 0 {
+		return 0, nil
+	}
+
+	now := time.Now()
+	qualityMap := loadEntryQualityMap(ctx, s.quality, entries)
+	stats := make(map[int64]int64, len(candidates))
+	applied := 0
+	for _, entry := range entries {
+		// 已被某条规则接管（含上一次本函数跑过）：幂等跳过，保留首个命中即停语义。
+		if entry.FilterID != nil {
+			continue
+		}
+		feed, ok := feedByID[entry.FeedID]
+		if !ok {
+			continue
+		}
+		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
+		for _, filter := range candidates {
+			if !scopeMatches(filter.ScopeType, filter.ScopeID, filter.ScopeIDs, feed) {
+				continue
+			}
+			effective, applies := ResolveActions(MatchConditions(entryCtx, filter.Conditions, now, nil), filter.Actions)
+			if !applies {
+				continue
+			}
+			effective = idempotentQualityActions(effective)
+			if effective.IsEmpty() {
+				// 命中的规则只剩非幂等外发动作（webhook / 插件）：跳过，不重放。
+				break
+			}
+			if applyErr := s.entries.ApplyFilterState(ctx, entry.ID, buildFilterState(effective, filter.ID)); applyErr != nil {
+				logger.Warn("reapply quality apply state failed", "module", "service", "action", "apply", "resource", "filter", "result", "failed", "filter_id", filter.ID, "entry_id", entry.ID, "error", applyErr)
+				break
+			}
+			if recErr := s.filters.RecordMatch(ctx, model.FilterMatch{
+				FilterID:  filter.ID,
+				EntryID:   entry.ID,
+				Actions:   effective,
+				CreatedAt: now,
+			}); recErr != nil {
+				logger.Warn("reapply quality record match failed", "module", "service", "action", "record", "resource", "filter", "result", "failed", "filter_id", filter.ID, "entry_id", entry.ID, "error", recErr)
+			}
+			stats[filter.ID]++
+			applied++
+			break
+		}
+	}
+
+	if len(stats) > 0 {
+		if bumpErr := s.filters.BumpMatchStats(ctx, stats, now); bumpErr != nil {
+			logger.Warn("reapply quality bump stats failed", "module", "service", "action", "update", "resource", "filter", "result", "failed", "error", bumpErr)
+		}
+	}
+	if applied > 0 {
+		if pruneErr := s.filters.PruneMatches(ctx, filterMatchRetention); pruneErr != nil {
+			logger.Warn("reapply quality prune matches failed", "module", "service", "action", "prune", "resource", "filter", "result", "failed", "error", pruneErr)
+		}
+		logger.Info("filter quality rules reapplied", "module", "service", "action", "reapply", "resource", "filter", "result", "ok", "applied", applied)
+	}
+	return applied, nil
+}
+
 // Revert 撤销某条规则写入的标记（只影响「当前仍归这条规则」的条目）。
 func (s *filterService) Revert(ctx context.Context, filterID int64) (int64, error) {
 	return s.RevertSelected(ctx, filterID, nil, false)
@@ -1018,9 +1141,24 @@ func evaluateCondition(entry EntryContext, plain *plainTextCache, condition mode
 		matched = false
 	}
 	if condition.Negate {
+		// 质量类条件对「未打分」条目视为无法判定：即便取反也不能把它变成命中，
+		// 否则「非高质量」规则会把所有还没打分的文章都吞进来。语义与「未打分视为不匹配」保持一致。
+		if isQualityConditionField(condition.Field) && !entry.QualityScored {
+			return false
+		}
 		return !matched
 	}
 	return matched
+}
+
+// isQualityConditionField 判断是否质量类字段（这些字段的数据来源是 entry_ai_quality，未打分时无法判定）。
+func isQualityConditionField(field string) bool {
+	switch field {
+	case model.FilterFieldAIQualityScore, model.FilterFieldAICategory, model.FilterFieldAIIsAd, model.FilterFieldAIIsClickbait:
+		return true
+	default:
+		return false
+	}
 }
 
 // matchAIRelevance AI 条件：把 value 当作主题描述交给注入的判定函数。
@@ -1229,12 +1367,25 @@ func loadEntryQualityMap(ctx context.Context, repo repository.EntryAIQualityRepo
 	if len(ids) == 0 {
 		return nil
 	}
-	qualityMap, err := repo.GetBatch(ctx, ids)
-	if err != nil {
-		logger.Warn("load entry quality for filter failed", "module", "service", "action", "load", "resource", "ai_quality", "result", "failed", "error", err)
-		return nil
+	// GetBatch 内部有 200 条硬上限（多出的静默丢弃）。视图候选可达 1000/5000、回溯 2000/500，
+	// 一次全传会把第 200 条之后的质量记录漏掉且无任何报错 —— 这里按 ≤200 分批再合并，保证全命中。
+	const qualityBatchSize = 200
+	result := make(map[int64]model.EntryAIQuality, len(ids))
+	for start := 0; start < len(ids); start += qualityBatchSize {
+		end := start + qualityBatchSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		batch, err := repo.GetBatch(ctx, ids[start:end])
+		if err != nil {
+			logger.Warn("load entry quality for filter failed", "module", "service", "action", "load", "resource", "ai_quality", "result", "failed", "error", err)
+			return nil
+		}
+		for id, q := range batch {
+			result[id] = q
+		}
 	}
-	return qualityMap
+	return result
 }
 
 // buildEntryContext 把条目 + 订阅元数据摊平成求值上下文。
@@ -1325,9 +1476,29 @@ func buildFilterState(actions model.FilterActions, filterID int64) repository.En
 	return state
 }
 
-// hasAICondition 这条规则里有没有 AI 条件（决定要不要把 AI 判定结果写回它）。
-func hasAICondition(conditions []model.FilterCondition) bool {
+// hasQualityCondition 这条规则里有没有 AI 质量条件（决定打分后要不要补跑它）。
+func hasQualityCondition(conditions []model.FilterCondition) bool {
 	for _, condition := range conditions {
+		switch condition.Field {
+		case model.FilterFieldAIQualityScore, model.FilterFieldAICategory,
+			model.FilterFieldAIIsAd, model.FilterFieldAIIsClickbait:
+			return true
+		}
+	}
+	return false
+}
+
+// idempotentQualityActions 去掉非幂等的外发动作（webhook / 插件），只保留可安全重放的条目标记类动作。
+// 打分补跑会重复执行；mute/markRead/star 等写库动作重放无害，而 webhook / 插件是外发副作用，故剔除。
+func idempotentQualityActions(actions model.FilterActions) model.FilterActions {
+	actions.Webhook = false
+	actions.WebhookURL = ""
+	actions.PluginActions = nil
+	return actions
+}
+
+// hasAICondition 这条规则里有没有 AI 条件（决定要不要把 AI 判定结果写回它）。
+func hasAICondition(conditions []model.FilterCondition) bool {	for _, condition := range conditions {
 		if condition.Field == model.FilterFieldAIRelevance {
 			return true
 		}

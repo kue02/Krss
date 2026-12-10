@@ -194,6 +194,21 @@ func (mr *MockFilterServiceMockRecorder) Preview(ctx, params, limit any) *gomock
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Preview", reflect.TypeOf((*MockFilterService)(nil).Preview), ctx, params, limit)
 }
 
+// ReapplyQualityRules mocks base method.
+func (m *MockFilterService) ReapplyQualityRules(ctx context.Context, entryIDs []int64) (int, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReapplyQualityRules", ctx, entryIDs)
+	ret0, _ := ret[0].(int)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ReapplyQualityRules indicates an expected call of ReapplyQualityRules.
+func (mr *MockFilterServiceMockRecorder) ReapplyQualityRules(ctx, entryIDs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReapplyQualityRules", reflect.TypeOf((*MockFilterService)(nil).ReapplyQualityRules), ctx, entryIDs)
+}
+
 // Revert mocks base method.
 func (m *MockFilterService) Revert(ctx context.Context, filterID int64) (int64, error) {
 	m.ctrl.T.Helper()
