@@ -32,6 +32,8 @@ export interface PluginActionMeta {
 export interface PluginSection {
   id: string;
   title: string;
+  /** 契约 v2 §3.2：段说明，旧结构没有它 = 缺省 */
+  description?: string;
   fields: PluginField[];
 }
 
@@ -63,6 +65,11 @@ export interface PluginMeta {
   credentialSites?: string[];
   actions: PluginActionMeta[];
   sections: PluginSection[];
+  /**
+   * 契约 v2 §3：原生设置 schema（可选）。有则优先于 sections / credentialSites 的旧结构，
+   * 由 settings-schema.ts 的 normalizeSettings 归一后供 P1 的 SettingsSchemaForm 消费。
+   */
+  schema?: SettingsSchema;
 }
 
 export interface PluginSettings {
@@ -131,6 +138,11 @@ export type PluginContribution = {
   match?: string;
   /** 宿主注入：该插件声明的权限（sandbox bridge 靠它放行 network / data 等） */
   permissions?: string[];
+  /**
+   * 动作级权限要求（契约 v2 §3.4）：由 settings.schema 动作归一写入，
+   * invoke 时按命中该贡献的 requirePermissions 做动作级门（feeds:write 等）。
+   */
+  requirePermissions?: string[];
 };
 
 export type PluginViewQuery = {
@@ -138,6 +150,8 @@ export type PluginViewQuery = {
   feedIds?: number[];
   /** 限定内容类型（article / picture / notification / social） */
   types?: string[];
+  /** 契约 v2 §5.1 视图级主机后缀匹配（如 bilibili.com）；空/缺省 = 不限制 */
+  hosts?: string[];
   unread?: boolean;
   starred?: boolean;
   search?: string;
@@ -167,6 +181,12 @@ export type PluginView = {
   permissions?: string[];
   /** ""|reader|external（本棒只按主区域渲染，不外跳） */
   open?: string;
+  /** 契约 v2 §5.1 占位：badge|none（P0 冻结、P3 渲染消费） */
+  chrome?: string;
+  /** 契约 v2 §5.1 占位：preferred/fallback（declarative|sandboxed） */
+  render?: { preferred?: string; fallback?: string };
+  /** 契约 v2 §5.1 占位：split|pane */
+  area?: string;
 };
 
 /** 插件动作的返回：给一句提示 + 要刷新哪些 caches */
@@ -176,6 +196,13 @@ export type PluginInvokeResult = {
   refresh?: string[];
   /** 插件导出的文件（后端字段是 filename；宿主决定落到「设置 → 通用 → 导出目录」，没配就浏览器下载） */
   files?: { filename: string; content: string }[];
+  /**
+   * 契约 v2 §4.1：结果渲染方式（toast|inline|dialog|qr|preview|review|hostOps|files）。
+   * 空 = 旧动作，按 inline + message 兜底。
+   */
+  kind?: string;
+  /** 契约 v2 §4.1：对应 kind 的结构化载荷（结构见 ActionResponse 各分支） */
+  payload?: unknown;
 };
 
 /*
@@ -196,3 +223,179 @@ export type PluginDecoration = {
   /** 插件自留的附加信息，原样落到 `data-decoration-data`（JSON） */
   data?: Record<string, string>;
 };
+
+/* ============================================================================
+ * 契约 v2 §三 settings.schema —— P0 冻结（作者态声明形状）
+ *
+ * P0 只冻结类型，供 P1 的 SettingsSchemaForm / settings-schema.ts 归一直接消费；
+ * 渲染器不在 P0 实现。后端 Go 侧对应 sdk/plugin 的 SchemaGroup / SchemaAction。
+ * ========================================================================== */
+
+/** 设置字段类型枚举（契约 v2 §3.2） */
+export type SettingsFieldType =
+  | "text"
+  | "password"
+  | "url"
+  | "number"
+  | "textarea"
+  | "switch"
+  | "select"
+  | "radio"
+  | "credential"
+  | "action"
+  | "label"
+  | "divider";
+
+/** 分组布局（§3.2） */
+export type SettingsLayout = "stack" | "tabs" | "collapse";
+
+/** 动作视觉风格（§3.2） */
+export type SettingsActionStyle = "primary" | "secondary" | "ghost" | "danger";
+
+/** 动作结果渲染方式（§3.2 / §4.1） */
+export type SettingsActionResult =
+  | "toast"
+  | "inline"
+  | "dialog"
+  | "qr"
+  | "preview"
+  | "review"
+  | "hostOps"
+  | "files";
+
+/** 下拉 / 单选选项 */
+export interface SettingsOption {
+  value: string;
+  label: string;
+}
+
+/** 条件显示：字段 key 等于 eq，或命中 in 之一时可见（§3.2） */
+export interface SettingsVisibleWhen {
+  key: string;
+  eq?: string;
+  in?: string[];
+}
+
+/** 设置字段（归一后的统一形状，覆盖旧 secret / multiline 等语义 + v2 新类型） */
+export interface SettingsField {
+  type: SettingsFieldType;
+  /** 裸键（与后端 value 表键一致） */
+  key: string;
+  label?: string;
+  help?: string;
+  placeholder?: string;
+  required?: boolean;
+  disabled?: boolean;
+  /** 条件显示 */
+  visibleWhen?: SettingsVisibleWhen;
+  /** 缺省值 */
+  default?: string | number | boolean;
+  /** select / radio 用 */
+  options?: SettingsOption[];
+  /** password 类：值以掩码回填 */
+  secret?: boolean;
+  /** textarea */
+  multiline?: boolean;
+  rows?: number;
+  /** number */
+  min?: number;
+  max?: number;
+  step?: number;
+  /** credential 类：站点 + 该站点下字段名 */
+  site?: string;
+  field?: string;
+}
+
+/** 动作执行前确认（AlertDialog） */
+export interface SettingsConfirm {
+  title: string;
+  body?: string;
+  danger?: boolean;
+}
+
+/** schema 动作声明（§3.2 / §3.4） */
+export interface SettingsAction {
+  id: string;
+  label?: string;
+  icon?: string;
+  style?: SettingsActionStyle;
+  confirm?: SettingsConfirm;
+  fields?: SettingsField[];
+  result?: SettingsActionResult;
+  /** 动作级权限要求（归一进 PluginContribution.requirePermissions） */
+  permissions?: string[];
+}
+
+/** 设置分组（§3.2） */
+export interface SettingsGroup {
+  id: string;
+  title: string;
+  description?: string;
+  layout?: SettingsLayout;
+  fields?: SettingsField[];
+  actions?: SettingsAction[];
+}
+
+/** 设置 schema 顶层（§3.2） */
+export interface SettingsSchema {
+  version?: number;
+  groups: SettingsGroup[];
+}
+
+/* ============================================================================
+ * 契约 v2 §4.2 动作结果（ActionResponse 联合）—— P0 冻结类型，P1 实现渲染
+ * ========================================================================== */
+
+/** 二维码轮询参数（qr 结果用；宿主按它轮询 qr 状态） */
+export interface QrPoll {
+  actionId: string;
+  params?: Record<string, unknown>;
+  intervalMs?: number;
+}
+
+/** 二维码状态（宿主轮询 qr 状态动作的返回） */
+export type QrStatus =
+  | { state: "pending"; message?: string }
+  | { state: "scanned"; message?: string }
+  | { state: "confirmed"; message?: string }
+  | { state: "expired"; message?: string }
+  | { state: "failed"; message: string };
+
+/** 预览表格一行 */
+export interface PreviewRow {
+  label: string;
+  value?: string;
+  before?: string;
+  after?: string;
+}
+
+/** 差异块（preview 里的 diff） */
+export interface DiffBlock {
+  header?: string;
+  lines: { kind: "add" | "del" | "context"; text: string }[];
+}
+
+/** 复核行（review 结果） */
+export interface ReviewRow {
+  label: string;
+  before?: string;
+  after?: string;
+  /** 是否默认勾选应用 */
+  apply?: boolean;
+}
+
+/** 宿主受控写操作（hostOps 结果；需 feeds:write） */
+export type HostOp =
+  | { op: "feed.updateUrl"; feedId: string; url: string }
+  | { op: "feed.merge"; sourceFeedId: string; targetFeedId: string };
+
+/** 动作结果联合（§4.2）：宿主按 kind 分派渲染 */
+export type ActionResponse =
+  | { kind: "toast"; message: string; level?: "success" | "error" | "info" }
+  | { kind: "inline"; message: string; level?: "success" | "error" | "info" }
+  | { kind: "dialog"; title: string; body: string; danger?: boolean }
+  | { kind: "qr"; url: string; poll: QrPoll; message?: string }
+  | { kind: "preview"; title?: string; rows: PreviewRow[]; diff?: DiffBlock[] }
+  | { kind: "review"; title?: string; rows: ReviewRow[] }
+  | { kind: "hostOps"; ops: HostOp[] }
+  | { kind: "files"; files: { filename: string; content: string }[] };
