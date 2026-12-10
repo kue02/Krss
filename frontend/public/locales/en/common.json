@@ -1759,7 +1759,13 @@
     "switch": "switch",
     "open": "open",
     "hint": "Type a keyword",
-    "no_results": "No matching results"
+    "no_results": "No matching results",
+    "scope_all": "All",
+    "scope_unread": "Unread",
+    "scope_starred": "Starred",
+    "scope_feed": "This feed",
+    "load_more": "Load more",
+    "results_count": "{{count}} results"
   },
   "refresh_report": {
     "title_done": "Refresh complete",

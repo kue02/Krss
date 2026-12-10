@@ -144,7 +144,7 @@ function DeclarativePluginView({
 
   const searchQuery = useQuery({
     queryKey: ["pluginViewSearch", key, search],
-    queryFn: () => searchEntries(search, PAGE_SIZE),
+    queryFn: () => searchEntries(search, { limit: PAGE_SIZE }),
     enabled: Boolean(search),
   });
 

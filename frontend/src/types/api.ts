@@ -219,11 +219,15 @@ export interface Entry {
   autoSummary?: boolean;
   createdAt: string;
   updatedAt: string;
+  /** 搜索命中片段：纯文本上下文（约 140 字符）；标题命中或片段为空时可能没有 */
+  snippet?: string;
 }
 
 export interface EntryListResponse {
   entries: Entry[];
   hasMore: boolean;
+  /** 匹配总数；仅搜索接口返回（分页用），列表接口可能没有 */
+  total?: number;
 }
 
 export interface EntryCountResponse {
