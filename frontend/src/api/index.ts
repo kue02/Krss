@@ -753,11 +753,26 @@ export async function getRefreshStatus(): Promise<RefreshStatus> {
  * 关键词检索条目（标题/正文/作者/链接），搜索弹窗用。
  * 后端走子串匹配而不是 FTS5 —— unicode61 分词下中文只能从词首前缀命中，不可用。
  */
+export interface SearchEntriesOptions {
+  limit?: number;
+  offset?: number;
+  feedId?: string;
+  unreadOnly?: boolean;
+  starredOnly?: boolean;
+}
+
 export async function searchEntries(
   query: string,
-  limit = 30,
+  options: SearchEntriesOptions = {},
 ): Promise<EntryListResponse> {
-  const params = new URLSearchParams({ q: query, limit: String(limit) });
+  const params = new URLSearchParams({
+    q: query,
+    limit: String(options.limit ?? 30),
+    offset: String(options.offset ?? 0),
+  });
+  if (options.feedId) params.set("feedId", options.feedId);
+  if (options.unreadOnly) params.set("unreadOnly", "true");
+  if (options.starredOnly) params.set("starredOnly", "true");
   return request<EntryListResponse>(`/api/entries/search?${params.toString()}`);
 }
 

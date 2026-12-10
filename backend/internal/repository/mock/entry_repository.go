@@ -327,6 +327,21 @@ func (mr *MockEntryRepositoryMockRecorder) Search(ctx, keyword, limit any) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Search", reflect.TypeOf((*MockEntryRepository)(nil).Search), ctx, keyword, limit)
 }
 
+// SearchEntries mocks base method.
+func (m *MockEntryRepository) SearchEntries(ctx context.Context, p repository.SearchParams) (repository.SearchResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SearchEntries", ctx, p)
+	ret0, _ := ret[0].(repository.SearchResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SearchEntries indicates an expected call of SearchEntries.
+func (mr *MockEntryRepositoryMockRecorder) SearchEntries(ctx, p any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SearchEntries", reflect.TypeOf((*MockEntryRepository)(nil).SearchEntries), ctx, p)
+}
+
 // UpdateManyReadStatus mocks base method.
 func (m *MockEntryRepository) UpdateManyReadStatus(ctx context.Context, ids []int64, read bool) error {
 	m.ctrl.T.Helper()
