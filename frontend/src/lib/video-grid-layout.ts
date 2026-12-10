@@ -1,6 +1,5 @@
 /**
- * 视频视图网格布局（issue #11）：把「每行几列」与「视频区最大宽度」
- * 两个设置映射成固定的 Tailwind 类名。
+ * 视频视图网格布局（issue #11）：把「每行几列」映射成固定的 Tailwind 类名。
  *
  * 方案：`auto`（默认）+ 列数直选 2/3/4/5/6。
  * - auto = 原视频视图自适应：sm 2 / lg 3 / xl 4，卡片铺满列宽；
@@ -71,27 +70,4 @@ const COLUMNS_CLASS: Record<VideoColumns, string> = {
 /** 列数 → 宽屏网格类名（非法值先归一，始终返回合法类名，不会返回 undefined）。 */
 export function videoGridColumnsClass(columns: VideoColumns): string {
   return COLUMNS_CLASS[normalizeVideoColumns(columns)];
-}
-
-/** 视频区最大宽度（作用在网格容器的 max-width 上，不改变单卡大小）。 */
-export type VideoCardMaxWidth = "none" | "w1200" | "w1440" | "w1680";
-
-/** 视频区最大宽度档位，顺序即选择器里的顺序。 */
-export const VIDEO_CARD_MAX_WIDTH_OPTIONS: readonly VideoCardMaxWidth[] = [
-  "none",
-  "w1200",
-  "w1440",
-  "w1680",
-] as const;
-
-const MAX_WIDTH_CLASS: Record<VideoCardMaxWidth, string> = {
-  none: "",
-  w1200: "max-w-[1200px]",
-  w1440: "max-w-[1440px]",
-  w1680: "max-w-[1680px]",
-};
-
-/** 视频区最大宽度档位 → 容器 max-width 类名（none 返回空串 = 铺满）。 */
-export function videoGridMaxWidthClass(preset: VideoCardMaxWidth): string {
-  return MAX_WIDTH_CLASS[preset] ?? "";
 }

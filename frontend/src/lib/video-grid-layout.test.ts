@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   normalizeVideoColumns,
   videoGridColumnsClass,
-  videoGridMaxWidthClass,
 } from "./video-grid-layout";
 
 describe("video-grid-layout（issue #11：自动 + 列数直选）", () => {
@@ -42,10 +41,4 @@ describe("video-grid-layout（issue #11：自动 + 列数直选）", () => {
     ).toBe(fallback);
   });
 
-  it("videoGridMaxWidthClass 把档位映射成容器 max-width，none 为空串（铺满）", () => {
-    expect(videoGridMaxWidthClass("none")).toBe("");
-    expect(videoGridMaxWidthClass("w1200")).toBe("max-w-[1200px]");
-    expect(videoGridMaxWidthClass("w1440")).toBe("max-w-[1440px]");
-    expect(videoGridMaxWidthClass("w1680")).toBe("max-w-[1680px]");
-  });
 });

@@ -166,7 +166,6 @@ vi.mock("@/hooks/useUISettings", async () => {
     experimentalPictureWall: false,
     experimentalArticleHover: false,
     videoColumns: 4,
-    videoCardMaxWidth: "none",
   };
   return {
     ...actual,
@@ -259,7 +258,7 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(scrollRows).toHaveLength(5);
   });
 
-  it("视频视图有「每行视频数」与「视频区最大宽度」两组设置（issue #11）", () => {
+  it("视频视图有「每行视频数」设置（issue #11）", () => {
     render(<AppearanceSettings />);
 
     const columnsRow = rowOf("appearance_view.video_columns");
@@ -280,13 +279,6 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", "auto");
     columnsControl!.onChange("oops");
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", "auto");
-
-    const widthRow = rowOf("appearance_view.video_grid_max_width");
-    for (const value of ["none", "w1200", "w1440", "w1680"]) {
-      expect(within(widthRow).getByText(value)).toBeTruthy();
-    }
-    fireEvent.click(within(widthRow).getByText("w1680"));
-    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoCardMaxWidth", "w1680");
   });
 
   it("「缺全文时自动抓取」只在文章视图出现（社交链接抓回的是登录墙），默认关", () => {

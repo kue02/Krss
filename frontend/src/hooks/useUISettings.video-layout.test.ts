@@ -2,9 +2,8 @@ import { describe, expect, it } from "vitest";
 import { sanitizeVideoLayoutBag } from "./useUISettings";
 
 /**
- * issue #11：跨设备同步回来的 videoColumns / videoCardMaxWidth 可能是脏值，
- * 这里锁定「列数只认 auto 或 2..6、旧临时键 videoCardSize 迁移后删除、认不得的宽度档位删除回落默认」
- * 的容错行为。
+ * issue #11：跨设备同步回来的 videoColumns 可能是脏值，
+ * 这里锁定「列数只认 auto 或 2..6、旧临时键 videoCardSize 迁移后删除」的容错行为。
  */
 describe("视频布局脏值清洗（issue #11：自动 + 列数直选）", () => {
   it("videoColumns 只留 auto / 2/3/4/5/6，非法值删除（读方回落默认 auto）", () => {
@@ -57,29 +56,13 @@ describe("视频布局脏值清洗（issue #11：自动 + 列数直选）", () =
     expect(bag.videoColumns).toBe(3);
   });
 
-  it("videoCardMaxWidth 只留认得的档位，非法值删除（读方回落 none）", () => {
-    for (const preset of ["none", "w1200", "w1440", "w1680"]) {
-      const bag: Record<string, unknown> = { videoCardMaxWidth: preset };
-      sanitizeVideoLayoutBag(bag);
-      expect(bag.videoCardMaxWidth).toBe(preset);
-    }
-    for (const bad of ["huge", "w999", "", "1200"]) {
-      const bag: Record<string, unknown> = { videoCardMaxWidth: bad };
-      sanitizeVideoLayoutBag(bag);
-      expect("videoCardMaxWidth" in bag).toBe(false);
-    }
-  });
-
   it("合法列数与其它类型键并存时不动其它键", () => {
     const bag: Record<string, unknown> = {
       videoColumns: 3,
-      videoCardMaxWidth: 1440,
       entryFontSize: 16,
     };
     sanitizeVideoLayoutBag(bag);
     expect(bag.videoColumns).toBe(3);
-    // 非字符串的宽度值不动（sanitizeBag 已按类型闸门挡在外面）
-    expect(bag.videoCardMaxWidth).toBe(1440);
     expect(bag.entryFontSize).toBe(16);
   });
 });
