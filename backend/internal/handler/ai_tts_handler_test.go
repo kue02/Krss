@@ -178,3 +178,54 @@ var errTTSNotConfigured = errStub("AI API key is not configured")
 type errStub string
 
 func (e errStub) Error() string { return string(e) }
+
+func TestAIHandler_SynthesizeSpeech_CachesAudio(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	audio := []byte("ID3-cached-mp3-bytes")
+	var hits int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write(audio)
+	}))
+	defer upstream.Close()
+
+	mockService := mock.NewMockAIService(ctrl)
+	mockService.EXPECT().GetTTSConfig(gomock.Any()).Return(service.TTSConfig{
+		BaseURL: upstream.URL,
+		APIKey:  "sk-test",
+		Model:   "tts-1",
+		Voice:   "alloy",
+	}, nil).AnyTimes()
+
+	h := handler.NewAIHandlerHelper(mockService)
+	e := newTestEcho()
+	body := map[string]any{"text": "缓存这段文本"}
+
+	// 第一次：未命中，回源一次。
+	req1 := newJSONRequest(http.MethodPost, "/tts", body)
+	c1, rec1 := newTestContext(e, req1)
+	require.NoError(t, h.SynthesizeSpeech(c1))
+	require.Equal(t, http.StatusOK, rec1.Code)
+	require.Equal(t, "false", rec1.Header().Get("X-TTS-Cached"))
+	require.Equal(t, audio, rec1.Body.Bytes())
+	require.Equal(t, 1, hits)
+
+	// 第二次（同文本/同音色/同参数）：命中缓存，不再回源。
+	req2 := newJSONRequest(http.MethodPost, "/tts", body)
+	c2, rec2 := newTestContext(e, req2)
+	require.NoError(t, h.SynthesizeSpeech(c2))
+	require.Equal(t, http.StatusOK, rec2.Code)
+	require.Equal(t, "true", rec2.Header().Get("X-TTS-Cached"))
+	require.Equal(t, audio, rec2.Body.Bytes())
+	require.Equal(t, 1, hits, "命中缓存时不应再请求上游")
+
+	// 换文本：key 变化，重新回源。
+	req3 := newJSONRequest(http.MethodPost, "/tts", map[string]any{"text": "另一段文本"})
+	c3, rec3 := newTestContext(e, req3)
+	require.NoError(t, h.SynthesizeSpeech(c3))
+	require.Equal(t, "false", rec3.Header().Get("X-TTS-Cached"))
+	require.Equal(t, 2, hits)
+}
