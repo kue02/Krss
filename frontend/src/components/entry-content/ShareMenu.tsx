@@ -9,8 +9,12 @@ import { useTranslation } from "react-i18next";
 import { Button, Popover } from "@heroui/react";
 import {
   Copy,
+  ExternalLink,
+  Link,
   Link2,
+  Mail,
   MessageCircle,
+  MessageSquare,
   Send,
   Share2,
   Smartphone,
@@ -18,8 +22,10 @@ import {
 
 import { copyToClipboard } from "@/stores/toast-store";
 import {
+  buildEntryDeepLink,
   buildShareMarkdown,
   buildShareTargets,
+  buildWechatShareText,
   shareHref,
   shareNative,
   type ShareTargetId,
@@ -32,6 +38,10 @@ const TARGET_ICON: Record<ShareTargetId, typeof Link2> = {
   x: Share2,
   weibo: MessageCircle,
   telegram: Send,
+  email: Mail,
+  wechat: MessageSquare,
+  open_original: ExternalLink,
+  copy_deeplink: Link,
 };
 
 export function ShareMenu({ entry }: { entry: Entry }) {
@@ -40,7 +50,7 @@ export function ShareMenu({ entry }: { entry: Entry }) {
 
   const url = entry.url && /^https?:\/\//i.test(entry.url) ? entry.url : null;
   const title = entry.title ?? t("entry.untitled");
-  const targets = buildShareTargets({ url: url ?? undefined });
+  const targets = buildShareTargets({ url: url ?? undefined, id: entry.id });
   const canNativeShare =
     typeof navigator !== "undefined" && typeof navigator.share === "function";
 
@@ -53,9 +63,19 @@ export function ShareMenu({ entry }: { entry: Entry }) {
       case "copy_markdown":
         await copyToClipboard(buildShareMarkdown(url, title), t("entry.share_copied"));
         break;
+      case "wechat":
+        await copyToClipboard(buildWechatShareText(url, title), t("entry.share_copied"));
+        break;
+      case "copy_deeplink":
+        await copyToClipboard(buildEntryDeepLink(entry.id), t("entry.share_copied"));
+        break;
+      case "open_original":
+        window.open(url, "_blank", "noopener,noreferrer");
+        break;
       case "x":
       case "weibo":
       case "telegram":
+      case "email":
         window.open(shareHref(id, url, title), "_blank", "noopener,noreferrer");
         break;
       default:

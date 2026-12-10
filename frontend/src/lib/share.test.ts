@@ -1,8 +1,10 @@
 import { describe, it, expect } from "vitest";
 
 import {
+  buildEntryDeepLink,
   buildShareMarkdown,
   buildShareTargets,
+  buildWechatShareText,
   shareHref,
 } from "@/lib/share";
 
@@ -24,10 +26,32 @@ describe("buildShareTargets", () => {
       "x",
       "weibo",
       "telegram",
+      "email",
+      "wechat",
       "copy_markdown",
+      "open_original",
     ]);
     // 每项都带 i18n key
     for (const t of targets) expect(t.labelKey.startsWith("entry.share_")).toBe(true);
+  });
+});
+
+describe("buildShareTargets 深链", () => {
+  it("带 id 时追加「复制 App 深链」", () => {
+    const targets = buildShareTargets({ url: "https://e.com/a", id: 42 });
+    expect(targets.map((t) => t.id)).toContain("copy_deeplink");
+    expect(buildEntryDeepLink(42)).toBe("krss://entry/42");
+  });
+
+  it("无 id 时不含深链", () => {
+    const targets = buildShareTargets({ url: "https://e.com/a" });
+    expect(targets.map((t) => t.id)).not.toContain("copy_deeplink");
+  });
+});
+
+describe("buildWechatShareText", () => {
+  it("拼成「标题 链接」", () => {
+    expect(buildWechatShareText("https://e.com", "标题")).toBe("标题 https://e.com");
   });
 });
 
@@ -46,6 +70,12 @@ describe("shareHref", () => {
     expect(shareHref("telegram", "https://e.com", "t")).toContain(
       "t.me/share/url",
     );
+  });
+
+  it("email 用 mailto: 且编码标题与正文", () => {
+    const href = shareHref("email", "https://e.com", "标题");
+    expect(href.startsWith("mailto:?")).toBe(true);
+    expect(href).toContain(encodeURIComponent("标题"));
   });
 });
 
