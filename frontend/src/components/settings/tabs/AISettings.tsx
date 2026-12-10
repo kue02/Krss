@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Check,
   ChevronRight,
+  Gauge,
   Layers,
   Plus,
   Radar,
@@ -13,13 +14,14 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Button } from "@heroui/react";
+import { Button, Chip, Spinner, Table } from "@heroui/react";
 import { useSettingsDirty } from "@/stores/settings-dirty-store";
 import {
   getAISettings,
   updateAISettings,
   testAIConnection,
   listAIModels,
+  scoreRecentQuality,
   ApiError,
 } from "@/api";
 import { cn } from "@/lib/utils";
@@ -35,6 +37,7 @@ import type {
   AIProvider,
   AIProviderConfig,
   AISettings as AISettingsType,
+  EntryQualityItem,
   RequestOptions,
 } from "@/types/settings";
 import { showToast } from "@/stores/toast-store";
@@ -125,6 +128,11 @@ interface ProviderDraft {
   requestOptionsText: string;
 }
 
+/** 质量预览表格的一行：entryId + 打分结果 */
+interface EntryQualityRow extends EntryQualityItem {
+  entryId: string;
+}
+
 function draftOf(entry: AIProviderConfig): ProviderDraft {
   return {
     id: entry.id,
@@ -179,6 +187,7 @@ function behaviorSnapshotOf(settings: AISettingsType): string {
     settings.sceneTranslate ?? "",
     settings.sceneSummary ?? "",
     settings.sceneAutomation ?? "",
+    settings.sceneQuality ?? "",
   ]);
 }
 
@@ -190,6 +199,7 @@ export function AISettings() {
       { value: "openai", label: t("ai_settings.provider_openai") },
       { value: "anthropic", label: t("ai_settings.provider_anthropic") },
       { value: "compatible", label: t("ai_settings.provider_compatible") },
+      { value: "typesafe", label: t("ai_settings.provider_typesafe") },
     ],
     [t],
   );
@@ -227,6 +237,10 @@ export function AISettings() {
     message?: string;
     error?: string;
   } | null>(null);
+  /** 质量预览（最近 20 条打分）状态 */
+  const [qualityRows, setQualityRows] = useState<EntryQualityRow[]>([]);
+  const [qualityLoading, setQualityLoading] = useState(false);
+  const [qualityError, setQualityError] = useState<string | null>(null);
   /** 行为区自动保存的状态（行内反馈） */
   const [autoSaveState, setAutoSaveState] = useState<
     "idle" | "saving" | "saved" | "error"
@@ -298,6 +312,28 @@ export function AISettings() {
     setSettings({ ...settings, [field]: value } as AISettingsType);
     setSuccessMessage(null);
     setTestResult(null);
+  };
+
+  /** 质量预览：给最近 20 条打分，按质量分从高到低排（失败项排最后） */
+  const runQualityPreview = async () => {
+    setQualityLoading(true);
+    setQualityError(null);
+    try {
+      const data = await scoreRecentQuality(20);
+      const rows: EntryQualityRow[] = Object.entries(data.items ?? {})
+        .map(([entryId, item]) => ({ entryId, ...item }))
+        .sort(
+          (a, b) =>
+            (b.error ? -1 : b.quality) - (a.error ? -1 : a.quality),
+        );
+      setQualityRows(rows);
+    } catch (err) {
+      setQualityError(
+        err instanceof ApiError ? err.message : t("ai_settings.quality_failed"),
+      );
+    } finally {
+      setQualityLoading(false);
+    }
   };
 
   // 免费翻译通道轮询列表：顺序即轮询顺序，全部失败后再回退模型
@@ -675,21 +711,30 @@ export function AISettings() {
   const inputClass =
     "h-9 w-full min-w-0 rounded-md border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none";
 
-  /** 分场景下拉：跟随当前使用 + 每家提供商库里的每个模型 */
-  const sceneOptions: SelectOption[] = [
+  /** 分场景下拉：跟随当前使用 + 每家提供商库里的每个模型。
+   *  allowTypeSafe=false 时过滤掉 typesafe —— 翻译/摘要/自动化只走 chat 补全，
+   *  typesafe 只有 System One 打分接口，只在「质量打分」场景可选。 */
+  const buildSceneOptions = (allowTypeSafe: boolean): SelectOption[] => [
     { value: "", label: t("ai_settings.scene_follow") },
-    ...realProviders.flatMap((item) => {
-      const models = providerModels(item);
-      return models.map((model) => ({
-        value: `provider:${item.id}#${model}`,
-        label: `${item.name || item.provider} · ${model}`,
-      }));
-    }),
+    ...realProviders
+      .filter((item) => allowTypeSafe || item.provider !== "typesafe")
+      .flatMap((item) => {
+        const models = providerModels(item);
+        return models.map((model) => ({
+          value: `provider:${item.id}#${model}`,
+          label: `${item.name || item.provider} · ${model}`,
+        }));
+      }),
   ];
-  const sceneValueOptions = (current?: string): SelectOption[] => {
-    if (!current) return sceneOptions;
-    if (sceneOptions.some((option) => option.value === current)) {
-      return sceneOptions;
+  const sceneOptions = buildSceneOptions(false);
+  const qualitySceneOptions = buildSceneOptions(true);
+  const sceneValueOptions = (
+    current?: string,
+    options: SelectOption[] = sceneOptions,
+  ): SelectOption[] => {
+    if (!current) return options;
+    if (options.some((option) => option.value === current)) {
+      return options;
     }
     // 旧值 provider:<id>（不带模型）/ 免费通道 / 提供商被删：保留原值，标出可读名，别悄悄清空
     let label = current;
@@ -706,7 +751,7 @@ export function AISettings() {
         label = t("ai_settings.scene_provider_gone");
       }
     }
-    return [{ value: current, label }, ...sceneOptions];
+    return [{ value: current, label }, ...options];
   };
 
   const isBaseURLRequiredDraft =
@@ -737,9 +782,22 @@ export function AISettings() {
           <Select
             ariaLabel={t("ai_settings.provider")}
             value={draft.provider}
-            onChange={(value) =>
-              patchDraft({ provider: value as AIProvider })
-            }
+            onChange={(value) => {
+              if (value === "typesafe") {
+                // TypeSafe 只有 System One 打分模型 jel/jev，预填默认值省得用户手敲
+                patchDraft({
+                  provider: "typesafe",
+                  models:
+                    draft.models.length > 0
+                      ? draft.models
+                      : ["jev-latest", "jev-1.14.0"],
+                  model: draft.model || "jev-latest",
+                  baseUrl: draft.baseUrl || "https://api.typesafe.ai",
+                });
+              } else {
+                patchDraft({ provider: value as AIProvider });
+              }
+            }}
             options={PROVIDERS}
             className="shrink-0 sm:w-56"
           />
@@ -788,7 +846,9 @@ export function AISettings() {
                 ? "https://openrouter.ai/api/v1"
                 : draft.provider === "openai"
                   ? "https://api.openai.com/v1"
-                  : t("ai_settings.leave_empty_for_default")
+                  : draft.provider === "typesafe"
+                    ? "https://api.typesafe.ai"
+                    : t("ai_settings.leave_empty_for_default")
             }
             className={cn(inputClass, "shrink-0 sm:w-56")}
           />
@@ -875,7 +935,7 @@ export function AISettings() {
                 }
               }}
               placeholder={t("ai_settings.model_example", {
-                example: "deepseek-chat",
+                example: draft.provider === "typesafe" ? "jev-latest" : "deepseek-chat",
               })}
               className={cn(inputClass, "flex-1")}
             />
@@ -1381,7 +1441,141 @@ export function AISettings() {
               className="w-64 shrink-0"
             />
           </SettingRow>
+          <SettingRow
+            label={t("ai_settings.scene_quality")}
+            hint={t("ai_settings.scene_quality_hint")}
+          >
+            <Select
+              ariaLabel={t("ai_settings.scene_quality")}
+              value={settings.sceneQuality ?? ""}
+              placeholder={t("ai_settings.scene_follow")}
+              onChange={(value) => handleChange("sceneQuality", value)}
+              options={sceneValueOptions(
+                settings.sceneQuality,
+                qualitySceneOptions,
+              )}
+              className="w-64 shrink-0"
+            />
+          </SettingRow>
         </div>
+      </SectionCard>
+
+      {/* 质量预览（issue #12）：给最近 20 条打分，展示 quality 0-100 / 分类 / 是否推广 / 是否标题党 / 置信度 */}
+      <SectionCard
+        icon={<Gauge className="size-4" />}
+        title={t("ai_settings.quality_preview_title")}
+        description={t("ai_settings.quality_preview_hint")}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+          <span className="text-xs text-muted-foreground">
+            {t("ai_settings.quality_preview_desc")}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            isDisabled={qualityLoading}
+            onPress={() => void runQualityPreview()}
+          >
+            {qualityLoading ? (
+              <Spinner size="sm" />
+            ) : (
+              <Gauge className="size-3.5" />
+            )}
+            {t("ai_settings.quality_score_recent")}
+          </Button>
+        </div>
+
+        {qualityError && (
+          <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            {qualityError}
+          </p>
+        )}
+
+        {qualityRows.length === 0 && !qualityError ? (
+          <p className="rounded-md border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
+            {t("ai_settings.quality_empty")}
+          </p>
+        ) : qualityRows.length > 0 ? (
+          <div className="overflow-x-auto">
+            <Table.Root variant="secondary" className="mt-1 w-full">
+              <Table.Content
+                aria-label={t("ai_settings.quality_preview_title")}
+                className="w-full table-fixed"
+              >
+                <Table.Header>
+                  <Table.Column
+                    isRowHeader
+                    className="py-1.5 text-[11px] text-muted-foreground"
+                  >
+                    {t("ai_settings.quality_col_title")}
+                  </Table.Column>
+                  <Table.Column className="w-[88px] py-1.5 text-[11px] text-muted-foreground">
+                    {t("ai_settings.quality_col_quality")}
+                  </Table.Column>
+                  <Table.Column className="w-[110px] py-1.5 text-[11px] text-muted-foreground">
+                    {t("ai_settings.quality_col_category")}
+                  </Table.Column>
+                  <Table.Column className="w-[84px] py-1.5 text-[11px] text-muted-foreground">
+                    {t("ai_settings.quality_col_ad")}
+                  </Table.Column>
+                  <Table.Column className="w-[84px] py-1.5 text-[11px] text-muted-foreground">
+                    {t("ai_settings.quality_col_clickbait")}
+                  </Table.Column>
+                  <Table.Column className="w-[88px] py-1.5 text-[11px] text-muted-foreground">
+                    {t("ai_settings.quality_col_confidence")}
+                  </Table.Column>
+                </Table.Header>
+                <Table.Body>
+                  {qualityRows.map((row) => (
+                    <Table.Row key={row.entryId}>
+                      <Table.Cell>
+                        <div className="truncate text-[13px] leading-normal">
+                          {row.title || row.entryId}
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                          {row.model || row.providerName || "—"}
+                        </div>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <span className="text-sm font-medium tabular-nums">
+                          {row.error ? "—" : row.quality}
+                        </span>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <Chip variant="tertiary" className="text-[11px]">
+                          {row.error
+                            ? t("ai_settings.quality_failed")
+                            : row.category || "—"}
+                        </Chip>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <Chip variant="tertiary" className="text-[11px]">
+                          {row.isAd
+                            ? t("ai_settings.quality_bool_yes")
+                            : t("ai_settings.quality_bool_no")}
+                        </Chip>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <Chip variant="tertiary" className="text-[11px]">
+                          {row.isClickbait
+                            ? t("ai_settings.quality_bool_yes")
+                            : t("ai_settings.quality_bool_no")}
+                        </Chip>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <span className="text-[12px] tabular-nums text-muted-foreground">
+                          {row.error
+                            ? "—"
+                            : `${Math.round(row.confidence * 100)}%`}
+                        </span>
+                      </Table.Cell>
+                    </Table.Row>
+                  ))}
+                </Table.Body>
+              </Table.Content>
+            </Table.Root>
+          </div>
+        ) : null}
       </SectionCard>
 
       {/* 消息 */}

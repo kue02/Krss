@@ -177,6 +177,21 @@ func (mr *MockAIServiceMockRecorder) GetTranslationStatuses(ctx, entryIDs, isRea
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTranslationStatuses", reflect.TypeOf((*MockAIService)(nil).GetTranslationStatuses), ctx, entryIDs, isReadability)
 }
 
+// JudgeQuality mocks base method.
+func (m *MockAIService) JudgeQuality(ctx context.Context, title, content string) (*service.QualityScore, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "JudgeQuality", ctx, title, content)
+	ret0, _ := ret[0].(*service.QualityScore)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// JudgeQuality indicates an expected call of JudgeQuality.
+func (mr *MockAIServiceMockRecorder) JudgeQuality(ctx, title, content any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "JudgeQuality", reflect.TypeOf((*MockAIService)(nil).JudgeQuality), ctx, title, content)
+}
+
 // ModelName mocks base method.
 func (m *MockAIService) ModelName(ctx context.Context) string {
 	m.ctrl.T.Helper()
