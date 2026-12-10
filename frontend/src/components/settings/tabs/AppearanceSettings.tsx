@@ -60,9 +60,9 @@ import { FeedAvatar } from "@/components/ui/feed-avatar";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { ArticlePaneFrame } from "@/lib/article-pane-style";
 import {
+  normalizeVideoColumns,
   VIDEO_COLUMNS_OPTIONS,
   type VideoCardMaxWidth,
-  type VideoColumns,
 } from "@/lib/video-grid-layout";
 import { Select } from "@/components/ui/select";
 import {
@@ -2085,7 +2085,7 @@ export function AppearanceSettings() {
                         onValueChange={(value) =>
                           setUISetting(
                             "videoColumns",
-                            Number(value) as VideoColumns,
+                            normalizeVideoColumns(Number(value)),
                           )
                         }
                         options={VIDEO_COLUMNS_OPTIONS.map((columns) => ({

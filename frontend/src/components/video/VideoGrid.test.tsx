@@ -280,6 +280,17 @@ describe("VideoGrid 列表翻译接线", () => {
     }
   });
 
+  it("窄屏两列也不超过 360px：sm 兜底列模板 + 居中，小屏仍单列（issue #11）", () => {
+    const { container } = renderGrid();
+    const grid = container.querySelector(".grid");
+    expect(grid).toBeTruthy();
+    expect(grid!.className).toContain(
+      "sm:grid-cols-[repeat(2,minmax(0,360px))]",
+    );
+    expect(grid!.className).toContain("sm:justify-center");
+    expect(grid!.className).toContain("grid-cols-1");
+  });
+
   it("按 videoCardMaxWidth 设置给网格加容器最大宽度（issue #11）", () => {
     videoSettings.maxWidth = "w1440";
     const { container } = renderGrid();
