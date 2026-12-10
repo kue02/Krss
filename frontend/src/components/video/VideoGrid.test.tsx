@@ -30,6 +30,7 @@ const cardProps = vi.hoisted(
 
 const state = vi.hoisted(() => ({
   entries: [] as Entry[],
+  isLoading: false,
   feeds: [] as Feed[],
   aiSettings: {
     summaryLanguage: "zh-CN",
@@ -48,7 +49,7 @@ vi.mock("@/hooks/useEntries", () => ({
     fetchNextPage: vi.fn(),
     hasNextPage: false,
     isFetchingNextPage: false,
-    isLoading: false,
+    isLoading: state.isLoading,
   }),
   useMarkManyAsRead: () => ({ mutate: vi.fn() }),
   useUnreadCounts: () => ({ data: { counts: {} } }),
@@ -203,6 +204,7 @@ describe("VideoGrid 列表翻译接线", () => {
   beforeEach(() => {
     hookCalls.length = 0;
     cardProps.length = 0;
+    state.isLoading = false;
     videoSettings.columns = 4;
     videoSettings.maxWidth = "none";
     state.entries = [makeEntry("a"), makeEntry("b")];
@@ -280,5 +282,16 @@ describe("VideoGrid 列表翻译接线", () => {
     const grid = container.querySelector(".grid");
     expect(grid).toBeTruthy();
     expect(grid!.className).toContain("max-w-[1440px]");
+  });
+
+  it("加载骨架屏复用同一套列数/宽度类名（避免首屏列数与真实网格不一致）", () => {
+    state.isLoading = true;
+    videoSettings.columns = 5;
+    videoSettings.maxWidth = "w1200";
+    const { container } = renderGrid();
+    const grid = container.querySelector(".grid");
+    expect(grid).toBeTruthy();
+    expect(grid!.className).toContain("lg:grid-cols-5");
+    expect(grid!.className).toContain("max-w-[1200px]");
   });
 });

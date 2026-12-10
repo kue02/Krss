@@ -17,7 +17,8 @@ describe("video-grid-layout（issue #11）", () => {
 
   it("videoGridColumnClass 输出字面量列数类名（Tailwind 能扫描到）且越界不返回 undefined", () => {
     expect(videoGridColumnClass(2)).toBe("lg:grid-cols-2");
-    expect(videoGridColumnClass(4)).toBe("lg:grid-cols-4");
+    // 4 = 旧版默认观感，保留 lg:3 → xl:4 过渡
+    expect(videoGridColumnClass(4)).toBe("lg:grid-cols-3 xl:grid-cols-4");
     expect(videoGridColumnClass(6)).toBe("lg:grid-cols-6");
     // 越界走归一化，绝不返回 undefined（否则 className 会出现 "undefined"）
     expect(videoGridColumnClass(99)).toBe("lg:grid-cols-6");

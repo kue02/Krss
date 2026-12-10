@@ -40,7 +40,9 @@ export function normalizeVideoColumns(value: number): number {
 const COLUMN_CLASS: Record<number, string> = {
   2: "lg:grid-cols-2",
   3: "lg:grid-cols-3",
-  4: "lg:grid-cols-4",
+  // 4 = 改版前默认观感：旧版是 `lg:grid-cols-3 xl:grid-cols-4`，
+  // 保留这段过渡，避免 1024–1279px 由 3 列变 4 列（否则「默认 4 = 保持现状」在该宽度带不成立）。
+  4: "lg:grid-cols-3 xl:grid-cols-4",
   5: "lg:grid-cols-5",
   6: "lg:grid-cols-6",
 };
