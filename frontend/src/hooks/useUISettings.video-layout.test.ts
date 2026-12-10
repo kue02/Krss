@@ -1,48 +1,60 @@
 import { describe, expect, it } from "vitest";
 import { sanitizeVideoLayoutBag } from "./useUISettings";
-import { legacyVideoColumnsToCardSize } from "@/lib/video-grid-layout";
 
 /**
- * issue #11：跨设备同步回来的 videoCardSize / videoCardMaxWidth 可能是脏值，
- * 这里锁定「卡片大小只认三档、认不得的宽度档位删除回落默认」的容错行为。
+ * issue #11 第三次改版：跨设备同步回来的 videoColumns / videoCardMaxWidth 可能是脏值，
+ * 这里锁定「列数只认 2..6、旧临时键 videoCardSize 迁移后删除、认不得的宽度档位删除回落默认」
+ * 的容错行为。
  */
-describe("视频布局脏值清洗（issue #11）", () => {
-  it("videoCardSize 只留 compact/standard/large，非法值删除（读方回落中档）", () => {
-    for (const preset of ["compact", "standard", "large"]) {
-      const bag: Record<string, unknown> = { videoCardSize: preset };
+describe("视频布局脏值清洗（issue #11 第三次改版：列数直选）", () => {
+  it("videoColumns 只留 2/3/4/5/6，非法值删除（读方回落默认 4）", () => {
+    for (const columns of [2, 3, 4, 5, 6]) {
+      const bag: Record<string, unknown> = { videoColumns: columns };
       sanitizeVideoLayoutBag(bag);
-      expect(bag.videoCardSize).toBe(preset);
+      expect(bag.videoColumns).toBe(columns);
     }
-    for (const bad of ["small", "medium", "", "4", 4]) {
-      const bag: Record<string, unknown> = { videoCardSize: bad };
+    for (const bad of [0, 1, 7, -2, 2.5, "4", true, null]) {
+      const bag: Record<string, unknown> = { videoColumns: bad };
       sanitizeVideoLayoutBag(bag);
-      expect("videoCardSize" in bag).toBe(false);
+      expect("videoColumns" in bag).toBe(false);
     }
   });
 
-  it("老 videoColumns 迁成接近的卡片大小，新值存在时以新值为准", () => {
-    const cases: Array<[number, string]> = [
-      [2, "large"],
-      [3, "large"],
-      [4, "standard"],
-      [5, "compact"],
-      [6, "compact"],
+  it("旧临时键 videoCardSize 在没有合法列数时迁移：compact→5 / standard→4 / large→3，并删除该键", () => {
+    const cases: Array<[string, number]> = [
+      ["compact", 5],
+      ["standard", 4],
+      ["large", 3],
     ];
-    for (const [columns, expected] of cases) {
-      expect(legacyVideoColumnsToCardSize(columns)).toBe(expected);
-      const bag: Record<string, unknown> = {};
-      sanitizeVideoLayoutBag(bag, columns);
-      expect(bag.videoCardSize).toBe(expected);
+    for (const [legacy, expected] of cases) {
+      // 走 sanitizeBag 的真实路径：第二个参数带原始 videoCardSize
+      const viaArg: Record<string, unknown> = {};
+      sanitizeVideoLayoutBag(viaArg, legacy);
+      expect(viaArg.videoColumns).toBe(expected);
+      expect("videoCardSize" in viaArg).toBe(false);
+
+      // 直接放在 bag 里也能识别（防御性）
+      const viaBag: Record<string, unknown> = { videoCardSize: legacy };
+      sanitizeVideoLayoutBag(viaBag);
+      expect(viaBag.videoColumns).toBe(expected);
+      expect("videoCardSize" in viaBag).toBe(false);
     }
+  });
 
-    const winner: Record<string, unknown> = { videoCardSize: "compact" };
-    sanitizeVideoLayoutBag(winner, 3);
-    expect(winner.videoCardSize).toBe("compact");
+  it("有合法 videoColumns 时优先用它，不被 videoCardSize 覆盖；两键都在时也删掉 videoCardSize", () => {
+    const bag: Record<string, unknown> = {
+      videoColumns: 2,
+      videoCardSize: "compact",
+    };
+    sanitizeVideoLayoutBag(bag, "compact");
+    expect(bag.videoColumns).toBe(2);
+    expect("videoCardSize" in bag).toBe(false);
+  });
 
-    // 跨设备同步的脏字符串档位不该压掉老 videoColumns 的迁移。
-    const dirtyWinner: Record<string, unknown> = { videoCardSize: "x-large" };
-    sanitizeVideoLayoutBag(dirtyWinner, 5);
-    expect(dirtyWinner.videoCardSize).toBe("compact");
+  it("videoColumns 非法时回退迁移 videoCardSize", () => {
+    const bag: Record<string, unknown> = { videoColumns: 9 };
+    sanitizeVideoLayoutBag(bag, "large");
+    expect(bag.videoColumns).toBe(3);
   });
 
   it("videoCardMaxWidth 只留认得的档位，非法值删除（读方回落 none）", () => {
@@ -58,14 +70,15 @@ describe("视频布局脏值清洗（issue #11）", () => {
     }
   });
 
-  it("非数值 / 非字符串类型不动其它键", () => {
+  it("合法列数与其它类型键并存时不动其它键", () => {
     const bag: Record<string, unknown> = {
-      videoCardSize: 3,
+      videoColumns: 3,
       videoCardMaxWidth: 1440,
       entryFontSize: 16,
     };
     sanitizeVideoLayoutBag(bag);
-    expect("videoCardSize" in bag).toBe(false);
+    expect(bag.videoColumns).toBe(3);
+    // 非字符串的宽度值不动（sanitizeBag 已按类型闸门挡在外面）
     expect(bag.videoCardMaxWidth).toBe(1440);
     expect(bag.entryFontSize).toBe(16);
   });

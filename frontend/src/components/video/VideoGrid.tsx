@@ -21,7 +21,7 @@ import { useViewRefresh } from "@/hooks/useViewRefresh";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import {
   videoGridMaxWidthClass,
-  videoGridSizeClass,
+  videoGridColumnsClass,
 } from "@/lib/video-grid-layout";
 import { VideoIcon } from "@/components/ui/icons";
 import { VideoCard } from "./VideoCard";
@@ -95,17 +95,17 @@ export function VideoGrid({
     useEntriesInfinite({ ...params, unreadOnly });
   const { mutate: markManyAsRead } = useMarkManyAsRead();
 
-  // 视频布局（issue #11）：卡片大小 + 视频区最大宽度，均可在「外观 → 按视图设置 → 视频」里调
-  const videoCardSize = useUISettingKey("videoCardSize");
+  // 视频布局（issue #11 第三次改版）：每行几列 + 视频区最大宽度，均可在「外观 → 按视图设置 → 视频」里调
+  const videoColumns = useUISettingKey("videoColumns");
   const videoCardMaxWidth = useUISettingKey("videoCardMaxWidth");
 
   const entries = useMemo(() => flattenUniqueEntries(data?.pages), [data]);
 
-  // issue #11：卡片大小决定 lg 以上的列模板（列数自动算、单卡有最大宽度）；
+  // issue #11：列数直选决定 lg 以上的网格列模板（单卡封顶 360px、少列居中）；
   // 小于 lg 的屏幕仍走 1/2 列响应式兜底。
   const gridClassName = cn(
     "grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 sm:gap-4 sm:p-4",
-    videoGridSizeClass(videoCardSize),
+    videoGridColumnsClass(videoColumns),
     videoGridMaxWidthClass(videoCardMaxWidth),
     "mx-auto w-full",
   );

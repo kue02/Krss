@@ -60,8 +60,9 @@ import { FeedAvatar } from "@/components/ui/feed-avatar";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { ArticlePaneFrame } from "@/lib/article-pane-style";
 import {
-  VIDEO_CARD_SIZE_OPTIONS,
+  VIDEO_COLUMNS_OPTIONS,
   type VideoCardMaxWidth,
+  type VideoColumns,
 } from "@/lib/video-grid-layout";
 import { Select } from "@/components/ui/select";
 import {
@@ -739,8 +740,8 @@ export function AppearanceSettings() {
   const articleQuickActionMode = useUISettingKey("articleQuickActionMode");
   const articleMobileFullTitle = useUISettingKey("articleMobileFullTitle");
   const articlePaneFrame = useUISettingKey("articlePaneFrame");
-  /* 视频视图（issue #11）：卡片大小 + 视频区最大宽度 */
-  const videoCardSize = useUISettingKey("videoCardSize");
+  /* 视频视图（issue #11 第三次改版）：每行视频列数 + 视频区最大宽度 */
+  const videoColumns = useUISettingKey("videoColumns");
   const videoCardMaxWidth = useUISettingKey("videoCardMaxWidth");
   const { setArticlePaneFrame } = useUISettingActions();
   const hoverImageSize = useUISettingKey("hoverImageSize");
@@ -2071,22 +2072,25 @@ export function AppearanceSettings() {
                     ))}
                   </>
                 )}
-                {/* 视频视图（issue #11）：卡片大小 + 视频区最大宽度 —— 单卡有最大宽度，列数自动算。 */}
+                {/* 视频视图（issue #11 第三次改版）：每行视频列数 + 视频区最大宽度 —— 单卡封顶 360px。 */}
                 {view === "video" && (
                   <>
                     <SettingRow
-                      label={t("appearance_view.video_card_size")}
-                      hint={t("appearance_view.video_card_size_hint")}
+                      label={t("appearance_view.video_columns")}
+                      hint={t("appearance_view.video_columns_hint")}
                     >
                       <SegmentedControl
                         className="shrink-0"
-                        value={videoCardSize}
+                        value={String(videoColumns)}
                         onValueChange={(value) =>
-                          setUISetting("videoCardSize", value)
+                          setUISetting(
+                            "videoColumns",
+                            Number(value) as VideoColumns,
+                          )
                         }
-                        options={VIDEO_CARD_SIZE_OPTIONS.map((size) => ({
-                          value: size,
-                          label: t(`appearance_view.video_card_size_${size}`),
+                        options={VIDEO_COLUMNS_OPTIONS.map((columns) => ({
+                          value: String(columns),
+                          label: t(`appearance_view.video_columns_${columns}`),
                         }))}
                       />
                     </SettingRow>
