@@ -791,7 +791,8 @@ func runMigrations(db *sql.DB) error {
 	// Migration 46: 搜索增强 A —— 新增纯文本检索字段 entries.search_text。
 	// 把标题/正文/阅读全文/作者/链接压成一份纯文本单独存列，检索时只 LIKE 这一列，
 	// 从而能整句命中被 <br/> 与标签切开的正文（旧实现直接 LIKE content，切片句子搜不到）。
-	// 仅在本次新加列时回填历史行；之后靠 repository 的两条入库路径维护，不再全量重算。
+	// 回填历史行是幂等的（只补 search_text 为空的行），崩溃后下次启动会自动补齐；
+	// 之后靠 repository 的两条入库路径维护，不再每次启动全量重算。
 	if err := migrateAddSearchText(db); err != nil {
 		return err
 	}
@@ -799,10 +800,14 @@ func runMigrations(db *sql.DB) error {
 	return nil
 }
 
-// migrateAddSearchText 为 entries 增加 search_text 列（迁移 46），并在「本次新加列」时回填历史行。
+// migrateAddSearchText 为 entries 增加 search_text 列（迁移 46），并回填缺失的历史行。
 //
-// 幂等：用 pragma_table_info 判列是否存在；已存在则直接返回，不做任何回填
-// （否则每次启动都会全量重算，3000 行虽快但没必要）。
+// 崩溃安全：把「列是否存在」与「是否需要回填」分开判断，不再「列存在就直接返回」。
+//   - 列不存在 → ALTER 加列（SQLite 的 ALTER 原子生效）；
+//   - 回填只挑「search_text 为空且源字段非空」的行，与「本次是否刚加列」无关。
+//
+// 这样若 ALTER 已提交、回填事务尚未提交时进程崩溃，下次启动仍会把空值补上；
+// 已回填的行因 search_text 非空不会被重复处理，也就不会每次启动都全量重算。
 func migrateAddSearchText(db *sql.DB) error {
 	var count int
 	if err := db.QueryRow(
@@ -810,15 +815,18 @@ func migrateAddSearchText(db *sql.DB) error {
 	).Scan(&count); err != nil {
 		return fmt.Errorf("check entries search_text column: %w", err)
 	}
-	if count > 0 {
-		return nil
+	if count == 0 {
+		if _, err := db.Exec(`ALTER TABLE entries ADD COLUMN search_text TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("add entries search_text column: %w", err)
+		}
 	}
 
-	if _, err := db.Exec(`ALTER TABLE entries ADD COLUMN search_text TEXT NOT NULL DEFAULT ''`); err != nil {
-		return fmt.Errorf("add entries search_text column: %w", err)
-	}
+	return backfillMissingSearchText(db)
+}
 
-	// 回填历史行：先把待回填的字段读出来，再逐条 UPDATE（sqlite 下不边迭代边写更稳）。
+// backfillMissingSearchText 只回填 search_text 仍为空、但至少有一个非空源字段的行。
+// 幂等：回填后 search_text 非空，不会被再次选中；源字段全空的行本就没有可检索文本，跳过。
+func backfillMissingSearchText(db *sql.DB) error {
 	type backfillRow struct {
 		id       int64
 		title    string
@@ -835,7 +843,15 @@ func migrateAddSearchText(db *sql.DB) error {
 		       COALESCE(readable_content, ''),
 		       COALESCE(author, ''),
 		       COALESCE(url, '')
-		FROM entries`)
+		FROM entries
+		WHERE search_text = ''
+		  AND (
+		    COALESCE(title, '') <> ''
+		    OR COALESCE(content, '') <> ''
+		    OR COALESCE(readable_content, '') <> ''
+		    OR COALESCE(author, '') <> ''
+		    OR COALESCE(url, '') <> ''
+		  )`)
 	if err != nil {
 		return fmt.Errorf("select entries for search_text backfill: %w", err)
 	}
