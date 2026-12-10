@@ -95,16 +95,16 @@ export function VideoGrid({
     useEntriesInfinite({ ...params, unreadOnly });
   const { mutate: markManyAsRead } = useMarkManyAsRead();
 
-  // 视频布局（issue #11 第三次改版）：每行几列 + 视频区最大宽度，均可在「外观 → 按视图设置 → 视频」里调
+  // 视频布局（issue #11）：每行几列（自动/2–6）+ 视频区最大宽度，均可在「外观 → 按视图设置 → 视频」里调
   const videoColumns = useUISettingKey("videoColumns");
   const videoCardMaxWidth = useUISettingKey("videoCardMaxWidth");
 
   const entries = useMemo(() => flattenUniqueEntries(data?.pages), [data]);
 
-  // issue #11：列数直选决定 lg 以上的网格列模板（单卡封顶 360px、少列居中）；
-  // 小于 lg 的屏幕仍走 1/2 列响应式兜底。
+  // issue #11：auto = 原版 sm 2 / lg 3 / xl 4 的响应式布局；
+  // 固定 2–6 列时由字面量类给出 sm/lg 列模板（单卡封顶 360px、少列居中）。
   const gridClassName = cn(
-    "grid grid-cols-1 gap-3 p-3 sm:grid-cols-[repeat(2,minmax(0,360px))] sm:justify-center sm:gap-4 sm:p-4",
+    "grid grid-cols-1 gap-3 p-3 sm:gap-4 sm:p-4",
     videoGridColumnsClass(videoColumns),
     videoGridMaxWidthClass(videoCardMaxWidth),
     "mx-auto w-full",

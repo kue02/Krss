@@ -740,7 +740,7 @@ export function AppearanceSettings() {
   const articleQuickActionMode = useUISettingKey("articleQuickActionMode");
   const articleMobileFullTitle = useUISettingKey("articleMobileFullTitle");
   const articlePaneFrame = useUISettingKey("articlePaneFrame");
-  /* 视频视图（issue #11 第三次改版）：每行视频列数 + 视频区最大宽度 */
+  /* 视频视图（issue #11）：每行视频列数（自动/2–6）+ 视频区最大宽度 */
   const videoColumns = useUISettingKey("videoColumns");
   const videoCardMaxWidth = useUISettingKey("videoCardMaxWidth");
   const { setArticlePaneFrame } = useUISettingActions();
@@ -2072,7 +2072,7 @@ export function AppearanceSettings() {
                     ))}
                   </>
                 )}
-                {/* 视频视图（issue #11 第三次改版）：每行视频列数 + 视频区最大宽度 —— 单卡封顶 360px。 */}
+                {/* 视频视图（issue #11）：每行视频列数（自动/2–6）+ 视频区最大宽度；固定列数单卡封顶 360px。 */}
                 {view === "video" && (
                   <>
                     <SettingRow
@@ -2085,7 +2085,7 @@ export function AppearanceSettings() {
                         onValueChange={(value) =>
                           setUISetting(
                             "videoColumns",
-                            normalizeVideoColumns(Number(value)),
+                            normalizeVideoColumns(value),
                           )
                         }
                         options={VIDEO_COLUMNS_OPTIONS.map((columns) => ({

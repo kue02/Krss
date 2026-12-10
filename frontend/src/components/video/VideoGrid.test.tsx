@@ -143,7 +143,7 @@ vi.mock("@/components/mobile/MobileEntryActions", () => ({
 
 // issue #11 第三次改版：视频布局设置探针（默认 4 列 / 不限制宽度，可被单个用例改）
 const videoSettings = vi.hoisted(() => ({
-  columns: 4 as number,
+  columns: 4 as "auto" | 2 | 3 | 4 | 5 | 6,
   maxWidth: "none" as string,
 }));
 vi.mock("@/hooks/useUISettings", () => ({
@@ -266,8 +266,19 @@ describe("VideoGrid 列表翻译接线", () => {
     }
   });
 
-  it("按 videoColumns 设置渲染对应的列数模板（issue #11）", () => {
-    for (const columns of [2, 3, 4, 5, 6]) {
+  it("auto 档渲染原版响应式断点（sm 2 / lg 3 / xl 4）", () => {
+    videoSettings.columns = "auto";
+    const { container } = renderGrid();
+    const grid = container.querySelector(".grid");
+    expect(grid).toBeTruthy();
+    expect(grid!.className).toContain("sm:grid-cols-2");
+    expect(grid!.className).toContain("lg:grid-cols-3");
+    expect(grid!.className).toContain("xl:grid-cols-4");
+    expect(grid!.className).not.toContain("360px");
+  });
+
+  it("按 videoColumns 设置渲染对应的固定列数模板（issue #11）", () => {
+    for (const columns of [2, 3, 4, 5, 6] as const) {
       videoSettings.columns = columns;
       const { container, unmount } = renderGrid();
       const grid = container.querySelector(".grid");
