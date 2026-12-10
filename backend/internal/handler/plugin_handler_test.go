@@ -90,6 +90,47 @@ func TestPluginHandler_List(t *testing.T) {
 	require.True(t, resp.Plugins[0].Actions[0].Enabled)
 }
 
+// TestPluginHandler_List_CarriesSettings 目录项必须带出 settings（契约 v2 §3.2）：
+// 之前手写投影漏了 Settings 字段，前端拿不到 schema 就 fallback legacy。
+func TestPluginHandler_List_CarriesSettings(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	items := demoCatalog()
+	items[0].Settings = &plugin.SettingsSchema{
+		Version: 1,
+		Groups: []plugin.SchemaGroup{
+			{ID: "connection", Fields: []plugin.SchemaField{{Type: "text", Key: "base_url"}}},
+			{ID: "interactive", Actions: []plugin.SchemaAction{{ID: "apply", Label: "换到该实例"}}},
+		},
+	}
+	svc := mock.NewMockPluginService(ctrl)
+	svc.EXPECT().Catalog(gomock.Any()).Return(items, nil)
+
+	h := handler.NewPluginHandler(svc)
+	c, rec := newPluginTestContext(http.MethodGet, "/api/plugins", nil)
+	require.NoError(t, h.List(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var resp struct {
+		Plugins []struct {
+			ID       string `json:"id"`
+			Settings *struct {
+				Version int `json:"version"`
+				Groups  []struct {
+					ID string `json:"id"`
+				} `json:"groups"`
+			} `json:"settings"`
+		} `json:"plugins"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp.Plugins, 1)
+	require.NotNil(t, resp.Plugins[0].Settings, "目录项必须带 settings")
+	require.Len(t, resp.Plugins[0].Settings.Groups, 2)
+	require.Equal(t, "connection", resp.Plugins[0].Settings.Groups[0].ID)
+	require.Equal(t, "interactive", resp.Plugins[0].Settings.Groups[1].ID)
+}
+
 // TestPluginHandler_SetEnabled 启停：把 enabled=false 带给 service，回包反映新状态。
 func TestPluginHandler_SetEnabled(t *testing.T) {
 	ctrl := gomock.NewController(t)

@@ -112,6 +112,9 @@ type pluginCatalogItem struct {
 	Source string `json:"source,omitempty"`
 	// CredentialSites 插件声明要读的站点（契约 v2）；设置页据此渲染「站点凭证」输入框。
 	CredentialSites []string `json:"credentialSites,omitempty"`
+	// Settings 原生设置 schema（契约 v2 §3.2）；前端据此走通用 SettingsSchemaForm。
+	// CatalogItem 虽嵌了 Meta 带 Settings，但这个手写投影必须显式带出，否则目录接口丢字段。
+	Settings *plugin.SettingsSchema `json:"settings,omitempty"`
 }
 
 // toCatalogItems 清单出参（三条路由共用一份映射，别各写一遍）。
@@ -132,6 +135,7 @@ func toCatalogItems(items []plugin.CatalogItem) []pluginCatalogItem {
 			Tier:            item.Tier,
 			Source:          item.Source,
 			CredentialSites: item.CredentialSites,
+			Settings:        item.Settings,
 		})
 	}
 	return out
