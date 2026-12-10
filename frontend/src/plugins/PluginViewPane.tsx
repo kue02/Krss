@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Button, Chip } from "@heroui/react";
@@ -7,6 +7,7 @@ import { listEntries, searchEntries } from "@/api";
 import { useFeeds } from "@/hooks/useFeeds";
 import { EntryListItem } from "@/components/entry-list/EntryListItem";
 import { NotificationTimeline } from "@/components/entry-list/NotificationTimeline";
+import { VideoCard } from "@/components/video/VideoCard";
 import {
   DEFAULT_TIMELINE_COLLAPSE,
   DEFAULT_TIMELINE_GRANULARITY,
@@ -14,26 +15,33 @@ import {
 import { ViewIcon } from "@/components/automation/ViewIcon";
 import { cn } from "@/lib/utils";
 import { SandboxFrame } from "./SandboxFrame";
+import { PluginEntryDetail } from "./PluginEntryDetail";
 import { pluginViewKey } from "./usePluginViews";
 import type { PluginViewResolution } from "./usePluginViews";
 import type { PluginView } from "./types";
 import {
+  filterEntries,
+  groupEntries,
+  matchesViewQuery,
   pluginViewFetchPlan,
-  resolvePluginViewLayout,
+  resolveListViewSpec,
   shapeEntries,
+  sortEntries,
+  type EntryGroup,
 } from "./view-plan";
 
 /**
- * 插件视图的渲染（56-28）。
+ * 插件视图的渲染（56-28 + 契约 v2 §5.2/§5.3，P3）。
  *
  * 两种形态（后端 56-27 的 `kind`）：
  *   - `declarative`：插件只声明「取哪些条目」，界面用宿主现成的条目组件画（`EntryListItem` /
- *     现有时间线）。插件不自带界面也能出一个视图，配色与交互自动跟宿主一致。
+ *     `VideoCard` / 现有时间线）。按 `view.list`（ListSpec）渲染 layout/card.kind/groupBy/
+ *     sort/filter/density；有 `view.detail` 时点条目就地出详情（`PluginEntryDetail`）。
  *   - `custom`：插件自带 HTML（56-24 的 `/ui/*` + 56-25 的沙箱 iframe），宿主只给一块画布。
  *
  * 两种都在**视图壳**里：顶部一条有视图名、「插件视图」徽标和退出按钮。
  * 插件自带界面一旦铺满主区域，用户就没路回列表了 —— 所以这道壳是硬要求。
- * 取数翻译（`query` → 接口参数 / `layout` → 版式）在 `./view-plan`，纯函数、单独可验。
+ * 取数与归一（`query`/`list` → 参数与渲染规格）在 `./view-plan`，纯函数、单独可验。
  */
 
 /** 每个视图每页取多少条（与列表的缺省页大小一致，见 useEntries.ts） */
@@ -51,6 +59,8 @@ export type PluginViewPaneProps = {
   onSelectEntry?: (entryId: string) => void;
   /** 插件请求切视图 / 打开条目（沙箱 bridge 的 `plugin:navigate`） */
   onNavigate?: (target: { viewId?: string; entryId?: string }) => void;
+  /** 详情返回列表时清除地址栏 `?entry=`（有外部选中条目时用；缺省只清本地选中） */
+  onCloseEntry?: () => void;
 };
 
 export function PluginViewPane({
@@ -60,8 +70,14 @@ export function PluginViewPane({
   onExit,
   onSelectEntry,
   onNavigate,
+  onCloseEntry,
 }: PluginViewPaneProps) {
   const { t } = useTranslation();
+  const [unreadCount, setUnreadCount] = useState<number | null>(null);
+
+  // 自定义视图不能替宿主算未读，清空 badge，避免残留上一个视图的数字。
+  const showUnreadBadge =
+    view.chrome === "badge" && unreadCount !== null && unreadCount > 0;
 
   return (
     <div
@@ -81,6 +97,16 @@ export function PluginViewPane({
         >
           {t("plugins.plugin_view_badge")}
         </Chip>
+        {showUnreadBadge && (
+          <Chip
+            size="sm"
+            variant="primary"
+            className="shrink-0"
+            data-plugin-view-unread={unreadCount}
+          >
+            {t("plugins.plugin_view_unread", { count: unreadCount })}
+          </Chip>
+        )}
         <span className="grow" />
         <Button
           size="sm"
@@ -106,7 +132,13 @@ export function PluginViewPane({
             onNavigate={onNavigate}
           />
         ) : (
-          <DeclarativePluginView view={view} onSelectEntry={onSelectEntry} />
+          <DeclarativePluginView
+            view={view}
+            externalEntryId={entry?.id}
+            onSelectEntry={onSelectEntry}
+            onUnreadCount={setUnreadCount}
+            onCloseEntry={onCloseEntry}
+          />
         )}
       </div>
     </div>
@@ -118,19 +150,31 @@ export function PluginViewPane({
  *
  * 检索（`query.search`）是另一条接口（`/api/entries/search?q=`，不分页），
  * 所以两条钩子都挂着、用 `enabled` 二选一 —— 钩子不能条件调用。
+ *
+ * P3 渲染链：接口取数 → `shapeEntries`（接口表达不了的集合条件）→ 视图级匹配
+ * （types/feedIds/hosts）→ ListSpec filter → ListSpec sort → ListSpec groupBy。
  */
 function DeclarativePluginView({
   view,
+  externalEntryId,
   onSelectEntry,
+  onUnreadCount,
+  onCloseEntry,
 }: {
   view: PluginView;
+  externalEntryId?: string;
   onSelectEntry?: (entryId: string) => void;
+  onUnreadCount?: (count: number) => void;
+  onCloseEntry?: () => void;
 }) {
   const { t } = useTranslation();
   const plan = useMemo(() => pluginViewFetchPlan(view), [view]);
-  const layout = resolvePluginViewLayout(view.layout);
+  const spec = useMemo(() => resolveListViewSpec(view), [view]);
   const search = plan.search ?? "";
   const key = pluginViewKey(view);
+  const hasDetail = Boolean(view.detail);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const detailEntryId = externalEntryId ?? selectedId;
 
   const listQuery = useInfiniteQuery({
     queryKey: ["pluginViewEntries", key, plan.params],
@@ -158,17 +202,45 @@ function DeclarativePluginView({
     const raw = search
       ? (searchQuery.data?.entries ?? [])
       : (listQuery.data?.pages.flatMap((page) => page.entries) ?? []);
-    return shapeEntries(raw, plan);
-  }, [search, searchQuery.data, listQuery.data, plan]);
+    let shaped = shapeEntries(raw, plan);
+    shaped = shaped.filter((entry) => matchesViewQuery(entry, view.query));
+    shaped = filterEntries(shaped, view.list?.filter);
+    if (view.list?.sort) shaped = sortEntries(shaped, spec.sort);
+    return shaped;
+  }, [search, searchQuery.data, listQuery.data, plan, view.query, view.list, spec.sort]);
+
+  // 报告未读条数给视图壳 badge（用真实的 Entry.read，不造数据）。
+  useEffect(() => {
+    onUnreadCount?.(entries.filter((entry) => !entry.read).length);
+  }, [entries, onUnreadCount]);
 
   const isLoading = search ? searchQuery.isLoading : listQuery.isLoading;
 
-  const handleSelect = useCallback(
+  const handleOpen = useCallback(
     (entryId: string) => {
+      if (hasDetail) {
+        setSelectedId(entryId);
+        return;
+      }
       onSelectEntry?.(entryId);
     },
-    [onSelectEntry],
+    [hasDetail, onSelectEntry],
   );
+
+  const handleBackFromDetail = useCallback(() => {
+    setSelectedId(null);
+    onCloseEntry?.();
+  }, [onCloseEntry]);
+
+  if (hasDetail && detailEntryId) {
+    return (
+      <PluginEntryDetail
+        entryId={detailEntryId}
+        detail={view.detail}
+        onBack={handleBackFromDetail}
+      />
+    );
+  }
 
   if (isLoading) {
     return (
@@ -186,42 +258,70 @@ function DeclarativePluginView({
     );
   }
 
-  if (layout === "timeline") {
-    return (
-      <div className="h-full overflow-y-auto px-3 py-2">
+  const groups = groupEntries(entries, spec.groupBy, feedsById);
+  const compact = spec.density === "compact";
+
+  const renderAtoms = (group: EntryGroup) => {
+    if (spec.layout === "timeline") {
+      return (
         <NotificationTimeline
-          entries={entries}
+          entries={group.entries}
           feeds={feedsById}
           selectedEntryId={null}
-          onSelectEntry={handleSelect}
+          onSelectEntry={handleOpen}
           granularity={DEFAULT_TIMELINE_GRANULARITY}
           collapse={DEFAULT_TIMELINE_COLLAPSE}
           autoTranslate={false}
           targetLanguage="zh-CN"
         />
-      </div>
-    );
-  }
-
-  return (
-    <div className="h-full overflow-y-auto p-2">
+      );
+    }
+    return (
       <div
         className={cn(
-          layout === "grid"
-            ? "grid gap-2 sm:grid-cols-2 2xl:grid-cols-3"
-            : "space-y-1",
+          spec.layout === "grid"
+            ? compact
+              ? "grid gap-1 sm:grid-cols-2 2xl:grid-cols-3"
+              : "grid gap-2 sm:grid-cols-2 2xl:grid-cols-3"
+            : compact
+              ? "space-y-0.5"
+              : "space-y-1",
         )}
       >
-        {entries.map((entry) => (
-          <EntryListItem
-            key={entry.id}
-            entry={entry}
-            feed={feedsById.get(entry.feedId)}
-            isSelected={false}
-            onClick={handleSelect}
-          />
-        ))}
+        {group.entries.map((entry) =>
+          spec.cardKind === "video" ? (
+            <VideoCard
+              key={entry.id}
+              entry={entry}
+              feed={feedsById.get(entry.feedId)}
+              onOpen={handleOpen}
+            />
+          ) : (
+            <EntryListItem
+              key={entry.id}
+              entry={entry}
+              feed={feedsById.get(entry.feedId)}
+              isSelected={false}
+              onClick={handleOpen}
+            />
+          ),
+        )}
       </div>
+    );
+  };
+
+  return (
+    <div className={cn("h-full overflow-y-auto", compact ? "p-1" : "p-2")}>
+      {groups.map((group) => (
+        <section key={group.key} className={compact ? "mb-2" : "mb-4"}>
+          {group.label && (
+            <h3 className="sticky top-0 z-10 mb-1 bg-background/90 px-1 py-1 text-xs font-medium text-muted-foreground backdrop-blur">
+              {group.label}
+            </h3>
+          )}
+          {renderAtoms(group)}
+        </section>
+      ))}
     </div>
   );
 }
@@ -236,6 +336,7 @@ export type PluginViewOutletProps = {
   onExit: () => void;
   onSelectEntry?: (entryId: string) => void;
   onNavigate?: (target: { viewId?: string; entryId?: string }) => void;
+  onCloseEntry?: () => void;
 };
 
 /**
@@ -252,6 +353,7 @@ export function PluginViewOutlet({
   onExit,
   onSelectEntry,
   onNavigate,
+  onCloseEntry,
 }: PluginViewOutletProps) {
   if (resolution.status === "resolved") {
     return (
@@ -262,6 +364,7 @@ export function PluginViewOutlet({
         onExit={onExit}
         onSelectEntry={onSelectEntry}
         onNavigate={onNavigate}
+        onCloseEntry={onCloseEntry}
       />
     );
   }

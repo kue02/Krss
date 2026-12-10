@@ -1,4 +1,12 @@
-import { Bell, Download, ExternalLink, Sparkles, Star } from "lucide-react";
+import {
+  Bell,
+  Download,
+  ExternalLink,
+  FileText,
+  Sparkles,
+  Star,
+  Video,
+} from "lucide-react";
 
 /**
  * 插件贡献项能用的图标（56-10）。
@@ -14,6 +22,8 @@ const PLUGIN_ICONS = {
   download: Download,
   external: ExternalLink,
   sparkles: Sparkles,
+  video: Video,
+  article: FileText,
 } as const;
 
 export type PluginIconName = keyof typeof PLUGIN_ICONS;

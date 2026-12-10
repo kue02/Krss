@@ -1491,6 +1491,8 @@
     "plugin_view_badge": "Plugin view",
     "plugin_view_exit": "Exit plugin view",
     "plugin_view_empty": "No entries in this view",
+    "plugin_view_back": "Back to list",
+    "plugin_view_unread": "{{count}} unread",
     "bili_comments": {
       "label": "Bilibili cookie (optional, for higher video quality)",
       "description": "The cookie only lets the in-app player get higher video quality (anonymous is capped at 720P). Paste your Bilibili cookie (must include SESSDATA); it is stored only in local settings and sent only to bilibili.com.",

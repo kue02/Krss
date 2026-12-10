@@ -1488,6 +1488,8 @@
     "plugin_view_badge": "插件视图",
     "plugin_view_exit": "退出插件视图",
     "plugin_view_empty": "这个视图目前没有条目",
+    "plugin_view_back": "返回列表",
+    "plugin_view_unread": "{{count}} 条未读",
     "bili_comments": {
       "label": "B 站 Cookie（可选，解锁更高画质）",
       "description": "Cookie 只用来让应用内播放器拿到更高清晰度（匿名最高 720P）。可粘贴浏览器里的 B 站 Cookie（需包含 SESSDATA），只保存在本机设置，仅随请求发往 bilibili.com。",

@@ -164,6 +164,76 @@ export type PluginViewQuery = {
   sort?: string;
 };
 
+/** 卡片媒体位置与比例（契约 v2 §5.2） */
+export type PluginCardMedia = {
+  /** top | left（认不出按 top） */
+  position?: string;
+  /** 16:9 | 1:1 | 4:3（认不出按 16:9） */
+  aspect?: string;
+};
+
+/** 列表卡片规格（契约 v2 §5.2） */
+export type PluginListCard = {
+  /** entry | video（认不出按 entry；video-grid = layout:grid + kind:video） */
+  kind?: string;
+  /** 字段词表，映射 Entry/Video props（title/media/meta/actions…） */
+  rows?: string[];
+  media?: PluginCardMedia;
+  titleLines?: number;
+  /** comfortable | compact */
+  density?: string;
+};
+
+/** 列表排序（契约 v2 §5.2） */
+export type PluginListSort = {
+  field?: string;
+  /** asc | desc（认不出按 desc） */
+  dir?: string;
+};
+
+/** 列表前端筛选（契约 v2 §5.2） */
+export type PluginListFilter = {
+  types?: string[];
+  feedIds?: number[];
+  keyword?: string;
+};
+
+/** 列表渲染规格（契约 v2 §5.2） */
+export type PluginListSpec = {
+  /** list | grid | timeline（认不出按 list） */
+  layout?: string;
+  card?: PluginListCard;
+  /** date | feed | none（认不出按 none） */
+  groupBy?: string;
+  sort?: PluginListSort;
+  filter?: PluginListFilter;
+  actions?: string[];
+  density?: string;
+  toolbar?: string[];
+};
+
+/** 详情媒体区（契约 v2 §5.3） */
+export type PluginDetailMedia = {
+  /** video | image | none（audio/gallery 暂不暴露，未知按 none） */
+  type?: string;
+  position?: string;
+  aspect?: string;
+};
+
+/**
+ * 详情渲染规格（契约 v2 §5.3）。
+ * `panels` P3 不渲染（P4 做），但保留透传，避免后端 → 前端往返丢字段。
+ */
+export type PluginDetailSpec = {
+  /** title-meta | hero | minimal（认不出按 minimal） */
+  header?: string;
+  media?: PluginDetailMedia;
+  actions?: string[];
+  /** host | plugin */
+  mode?: string;
+  panels?: unknown;
+};
+
 /**
  * 插件注册的一个视图（56-27 后端 / 56-28 前端）。
  *
@@ -192,6 +262,10 @@ export type PluginView = {
   render?: { preferred?: string; fallback?: string };
   /** 契约 v2 §5.1 占位：split|pane */
   area?: string;
+  /** 契约 v2 §5.2 列表渲染规格（P3 消费；缺省走旧的 layout 字段） */
+  list?: PluginListSpec;
+  /** 契约 v2 §5.3 详情渲染规格（P3 消费；有它且选中条目时主区域可渲染详情） */
+  detail?: PluginDetailSpec;
 };
 
 /** 插件动作的返回：给一句提示 + 要刷新哪些 caches */
