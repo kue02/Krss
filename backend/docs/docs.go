@@ -41,6 +41,120 @@ const docTemplate = `{
                 }
             }
         },
+        "/ai/quality/batch": {
+            "post": {
+                "description": "Score the given entries' AI quality and persist the results. Up to 200 entries; one failure does not fail the batch.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Batch score entry AI quality",
+                "parameters": [
+                    {
+                        "description": "Entry IDs",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.qualityBatchRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.qualityItemsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/quality/labels": {
+            "get": {
+                "description": "Return cached AI quality labels for the given entries without triggering scoring.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Get cached AI quality labels",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Comma-separated entry IDs",
+                        "name": "entryIds",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.qualityItemsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/quality/recent": {
+            "post": {
+                "description": "Fetch the most recent entries (default 20, max 50), score their AI quality and persist the results.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Score recent entries' AI quality",
+                "parameters": [
+                    {
+                        "description": "Limit",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.qualityRecentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.qualityItemsResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/ai/summaries/{entryId}": {
             "get": {
                 "description": "Return the cached AI summary for an entry without triggering generation. 204 when not cached.",
@@ -3840,6 +3954,61 @@ const docTemplate = `{
                 }
             }
         },
+        "/fonts": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "fonts"
+                ],
+                "summary": "列出已安装的自托管字体",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.fontListResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "fonts"
+                ],
+                "summary": "上传自托管字体",
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.LocalFont"
+                        }
+                    }
+                }
+            }
+        },
+        "/fonts/{id}": {
+            "delete": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "fonts"
+                ],
+                "summary": "删除自托管字体",
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                }
+            }
+        },
         "/icons/cache": {
             "delete": {
                 "description": "Delete all feed icon files and clear icon_path references in database",
@@ -5554,6 +5723,10 @@ const docTemplate = `{
                 "sceneAutomation": {
                     "type": "string"
                 },
+                "sceneQuality": {
+                    "description": "SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。",
+                    "type": "string"
+                },
                 "sceneSummary": {
                     "type": "string"
                 },
@@ -5623,6 +5796,10 @@ const docTemplate = `{
                     "additionalProperties": {}
                 },
                 "sceneAutomation": {
+                    "type": "string"
+                },
+                "sceneQuality": {
+                    "description": "SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。",
                     "type": "string"
                 },
                 "sceneSummary": {
@@ -6804,6 +6981,17 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.fontListResponse": {
+            "type": "object",
+            "properties": {
+                "fonts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.LocalFont"
+                    }
+                }
+            }
+        },
         "internal_handler.generalSettingsRequest": {
             "type": "object",
             "properties": {
@@ -7510,6 +7698,74 @@ const docTemplate = `{
                 },
                 "updatedAt": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_handler.qualityBatchRequest": {
+            "type": "object",
+            "properties": {
+                "entryIds": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "internal_handler.qualityItem": {
+            "type": "object",
+            "properties": {
+                "adProb": {
+                    "type": "number"
+                },
+                "category": {
+                    "type": "string"
+                },
+                "clickbaitProb": {
+                    "type": "number"
+                },
+                "confidence": {
+                    "type": "number"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "isAd": {
+                    "type": "boolean"
+                },
+                "isClickbait": {
+                    "type": "boolean"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "providerName": {
+                    "type": "string"
+                },
+                "quality": {
+                    "type": "integer"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.qualityItemsResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/internal_handler.qualityItem"
+                    }
+                }
+            }
+        },
+        "internal_handler.qualityRecentRequest": {
+            "type": "object",
+            "properties": {
+                "limit": {
+                    "type": "integer"
                 }
             }
         },
@@ -8737,6 +8993,35 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "uiTheme": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.LocalFont": {
+            "type": "object",
+            "properties": {
+                "file": {
+                    "description": "与 ID 相同，保留给前端 @font-face 使用",
+                    "type": "string"
+                },
+                "format": {
+                    "description": "woff2 / woff / truetype / opentype",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "存储文件名，即 /fonts/:id 的 id",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "展示名（去扩展名）",
+                    "type": "string"
+                },
+                "size": {
+                    "description": "字节数",
+                    "type": "integer"
+                },
+                "url": {
+                    "description": "相对地址 /fonts/\u003curlencode(id)\u003e",
                     "type": "string"
                 }
             }

@@ -128,3 +128,44 @@ func TestAIQualityHandler_GetLabels(t *testing.T) {
 	require.Equal(t, 60, resp.Items["1"].Quality)
 	require.Equal(t, "新闻资讯", resp.Items["1"].Category)
 }
+
+// TestAIQualityHandler_ScoreBatch_Concurrent P2-C：并发打分下结果按 id 一一对应，
+// 单条失败（条目不存在 / 打分报错）不中断整批。
+func TestAIQualityHandler_ScoreBatch_Concurrent(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockAI := mock.NewMockAIService(ctrl)
+	mockEntry := repomock.NewMockEntryRepository(ctrl)
+	mockQuality := repomock.NewMockEntryAIQualityRepository(ctrl)
+	h := handler.NewAIQualityHandler(mockAI, mockQuality, mockEntry)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodPost, "/ai/quality/batch", map[string]interface{}{
+		"entryIds": []string{"11", "12", "13"},
+	})
+	c, rec := newTestContext(e, req)
+
+	t11, c11 := strp("t11"), strp("c11")
+	t13, c13 := strp("t13"), strp("c13")
+	mockEntry.EXPECT().GetByID(gomock.Any(), int64(11)).Return(model.Entry{ID: 11, Title: t11, Content: c11}, nil)
+	mockEntry.EXPECT().GetByID(gomock.Any(), int64(12)).Return(model.Entry{}, context.Canceled) // 条目不存在
+	mockEntry.EXPECT().GetByID(gomock.Any(), int64(13)).Return(model.Entry{ID: 13, Title: t13, Content: c13}, nil)
+
+	mockAI.EXPECT().JudgeQuality(gomock.Any(), "t11", "c11").Return(&service.QualityScore{
+		Quality: 90, Category: "教程", Model: "m", ProviderName: "typesafe",
+	}, nil)
+	mockQuality.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
+	mockAI.EXPECT().JudgeQuality(gomock.Any(), "t13", "c13").Return(nil, context.DeadlineExceeded)
+
+	err := h.ScoreBatch(c)
+	require.NoError(t, err)
+
+	var resp qualityResponseJSON
+	assertJSONResponse(t, rec, http.StatusOK, &resp)
+	require.Len(t, resp.Items, 3)
+	require.Equal(t, 90, resp.Items["11"].Quality)
+	require.Empty(t, resp.Items["11"].Error)
+	require.Equal(t, "entry not found", resp.Items["12"].Error)
+	require.NotEmpty(t, resp.Items["13"].Error)
+}

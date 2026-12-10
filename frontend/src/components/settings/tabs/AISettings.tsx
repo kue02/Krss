@@ -41,6 +41,10 @@ import type {
   RequestOptions,
 } from "@/types/settings";
 import { showToast } from "@/stores/toast-store";
+import {
+  canBeActiveProvider,
+  nextActiveAfterProviderSave,
+} from "@/components/settings/tabs/aiProviderRules";
 
 /** 免 key 免费翻译通道（可轮询的顺序由用户配置） */
 const FREE_TRANSLATE_CHANNELS = [
@@ -314,12 +318,12 @@ export function AISettings() {
     setTestResult(null);
   };
 
-  /** 质量预览：给最近 20 条打分，按质量分从高到低排（失败项排最后） */
+  /** 质量预览：给最近 5 条打分（真打一次真实 AI，不要一次烧 20 条），按质量分从高到低排（失败项排最后） */
   const runQualityPreview = async () => {
     setQualityLoading(true);
     setQualityError(null);
     try {
-      const data = await scoreRecentQuality(20);
+      const data = await scoreRecentQuality(5);
       const rows: EntryQualityRow[] = Object.entries(data.items ?? {})
         .map(([entryId, item]) => ({ entryId, ...item }))
         .sort(
@@ -550,7 +554,14 @@ export function AISettings() {
     const list = isNew
       ? [...realProviders, entry]
       : realProviders.map((item) => (item.id === id ? entry : item));
-    const nextActive = isNew ? id : activeProviderId;
+    // 新增提供商时：typesafe 不能作为「当前使用」（它只做质量打分，不支持翻译/摘要/自动化），
+    // 故新增 typesafe 卡片后保持原 activeProviderId 不变，需用户手动在质量打分场景里选它。
+    const nextActive = nextActiveAfterProviderSave(
+      isNew,
+      draft.provider,
+      id,
+      activeProviderId,
+    );
     const saved = await persistProviders(list, nextActive);
     if (!saved) return;
     setSuccessMessage(t("ai_settings.settings_saved"));
@@ -575,6 +586,9 @@ export function AISettings() {
   };
 
   const handleSetActiveProvider = async (id: string) => {
+    // typesafe 只能作质量打分场景的来源，不能作「当前使用」，这里再兜底拦一次
+    const target = realProviders.find((item) => item.id === id);
+    if (target?.provider === "typesafe") return;
     const saved = await persistProviders(realProviders, id);
     if (!saved) return;
     setSuccessMessage(t("ai_settings.settings_saved"));
@@ -1081,7 +1095,7 @@ export function AISettings() {
             )}
           </Button>
 
-          {!isNew && draft.id !== activeProviderId && (
+          {!isNew && canBeActiveProvider(draft.provider) && draft.id !== activeProviderId && (
             <Button
               size="sm"
               variant="ghost"
@@ -1460,7 +1474,7 @@ export function AISettings() {
         </div>
       </SectionCard>
 
-      {/* 质量预览（issue #12）：给最近 20 条打分，展示 quality 0-100 / 分类 / 是否推广 / 是否标题党 / 置信度 */}
+      {/* 质量预览（issue #12）：给最近 5 条打分（避免一次真打 20 条），展示 quality 0-100 / 分类 / 是否推广 / 是否标题党 / 置信度 */}
       <SectionCard
         icon={<Gauge className="size-4" />}
         title={t("ai_settings.quality_preview_title")}

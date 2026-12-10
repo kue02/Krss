@@ -85,3 +85,51 @@ func TestAIService_JudgeQuality_TypeSafeScene(t *testing.T) {
 	require.Equal(t, "score", gotQuestions["quality"].Type)
 	require.Len(t, gotCriteria, 5)
 }
+
+// TestAIService_JudgeQuality_TypeSafeScene_NoFlatKey P2-A 回归：
+// 扁平 ai.api_key / ai.model 为空，但 scene_quality=provider:<id> 指向已保存的 typesafe 提供商时，
+// JudgeQuality 仍应成功走该提供商（不能报 "AI API key/model is not configured"）。
+func TestAIService_JudgeQuality_TypeSafeScene_NoFlatKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"answers":{
+			"quality":{"type":"score","score":3.0,"confidence":0.7,
+				"legend":{"0":"a","1":"b","2":"c","3":"d","4":"e"},
+				"probabilities":{"0":0.0,"1":0.0,"2":0.2,"3":0.6,"4":0.2}},
+			"category":{"type":"choice","choice":"新闻资讯"},
+			"is_ad":{"type":"noul","noul":0.1},
+			"is_clickbait":{"type":"noul","noul":0.2}
+		}}`))
+	}))
+	defer srv.Close()
+
+	providers, err := json.Marshal([]service.AIProviderConfig{{
+		ID:       "ts",
+		Name:     "TS",
+		Provider: "typesafe",
+		BaseURL:  srv.URL,
+		Model:    "jev-latest",
+		APIKey:   "ts-key",
+	}})
+	require.NoError(t, err)
+
+	repo := newSettingsRepoStub()
+	// 关键：扁平 key/model 为空，只有场景覆盖指向 typesafe。
+	repo.data["ai.providers"] = string(providers)
+	repo.data["ai.scene_quality"] = "provider:ts"
+
+	svc := service.NewAIService(
+		&summaryRepoStub{},
+		&translationRepoStub{},
+		&listTranslationRepoStub{},
+		repo,
+		ai.NewRateLimiter(100),
+	)
+
+	score, err := svc.JudgeQuality(context.Background(), "标题", "正文")
+	require.NoError(t, err)
+	require.NotNil(t, score)
+	require.Equal(t, 75, score.Quality) // 3.0 * 25
+	require.InDelta(t, 0.7, score.Confidence, 1e-9)
+	require.Equal(t, "TS", score.ProviderName)
+}
