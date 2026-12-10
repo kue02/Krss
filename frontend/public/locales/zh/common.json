@@ -467,6 +467,9 @@
     "summary_translating": "摘要翻译中…",
     "summary_translate_failed": "摘要翻译失败",
     "summary_translated": "摘要已翻译",
+    "quality_score": "{{score}}分",
+    "quality_ad": "疑似推广",
+    "quality_clickbait": "疑似标题党",
     "load_failed": "正文加载失败，请检查网络后重试",
     "content_from_cache": "正文来自本地列表缓存，可能不完整",
     "retry": "重试"
@@ -797,6 +800,8 @@
     "quality_col_confidence": "置信度",
     "quality_bool_yes": "是",
     "quality_bool_no": "否",
+    "quality_auto_score": "入库自动质量打分",
+    "quality_auto_score_hint": "用质量打分场景的 TypeSafe 提供商，在文章入库后自动打分",
     "scene_follow": "跟随当前使用",
     "translate_channels_empty": "未启用免费通道，翻译将直接使用模型",
     "translate_channel_up": "上移",

@@ -1393,6 +1393,19 @@ export function AISettings() {
           </SettingRow>
 
           <SettingRow
+            label={t("ai_settings.quality_auto_score")}
+            hint={t("ai_settings.quality_auto_score_hint")}
+          >
+            <Switch
+              checked={settings.qualityAutoScore === true}
+              onCheckedChange={(checked) =>
+                handleChange("qualityAutoScore", checked)
+              }
+              className="shrink-0"
+            />
+          </SettingRow>
+
+          <SettingRow
             label={t("ai_settings.rate_limit_label")}
             hint={t("ai_settings.rate_limit_hint")}
           >

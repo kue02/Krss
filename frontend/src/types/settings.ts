@@ -47,6 +47,8 @@ export interface AISettings {
   useProxy: boolean;
   autoTranslate: boolean;
   autoSummary: boolean;
+  /** 入库自动质量打分（issue #12 阶段二）：仅当质量打分场景能解析到可用提供商时生效，默认关 */
+  qualityAutoScore: boolean;
   rateLimit: number;
   /** 已保存的提供商列表；上面的 provider/apiKey/... 始终等于当前使用的那一份 */
   providers?: AIProviderConfig[];
