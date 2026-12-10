@@ -263,21 +263,23 @@ describe("AppearanceSettings 按视图设置", () => {
     render(<AppearanceSettings />);
 
     const columnsRow = rowOf("appearance_view.video_columns");
-    for (const value of ["2", "3", "4", "5", "6"]) {
+    for (const value of ["auto", "2", "3", "4", "5", "6"]) {
       expect(within(columnsRow).getByText(value)).toBeTruthy();
     }
     fireEvent.click(within(columnsRow).getByText("5"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", 5);
 
-    // 写入的是数字；越界/非数字都会经过 normalizeVideoColumns 回落为默认 4
+    // 写入 auto 或数字；越界/非数字都会经过 normalizeVideoColumns 回落为默认 auto
     const columnsControl = segmentedControls.handlers.find(
-      (handler) => handler.values.join(",") === "2,3,4,5,6",
+      (handler) => handler.values.join(",") === "auto,2,3,4,5,6",
     );
     expect(columnsControl).toBeTruthy();
+    columnsControl!.onChange("auto");
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", "auto");
     columnsControl!.onChange("9");
-    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", 4);
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", "auto");
     columnsControl!.onChange("oops");
-    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", 4);
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", "auto");
 
     const widthRow = rowOf("appearance_view.video_grid_max_width");
     for (const value of ["none", "w1200", "w1440", "w1680"]) {

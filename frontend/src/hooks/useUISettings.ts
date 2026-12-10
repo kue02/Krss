@@ -206,9 +206,9 @@ interface UISettings {
    */
   gridStyle: "masonry" | "square";
   /**
-   * 视频视图（issue #11 第三次改版）：每行显示几列，2/3/4/5/6 直选。
-   * 单卡最大宽度固定 360px；少列（尤其 2 列）时网格居中、不铺满整屏，避免两张巨卡。
-   * 小于 lg 的屏幕仍走 1/2 列响应式兜底，不套用固定列数。
+   * 视频视图（issue #11）：每行显示几列。
+   * - auto（默认）= 原版按宽度断点自适应（sm 2 / lg 3 / xl 4），卡片铺满列宽；
+   * - 2/3/4/5/6 = 直选固定列数，单卡最大 360px、少列居中，避免两张巨卡。
    */
   videoColumns: VideoColumns;
   /**
@@ -681,8 +681,8 @@ function legacyVideoCardSizeToVideoColumns(value: string): VideoColumns | undefi
 }
 
 /**
- * 视频布局（issue #11 第三次改版）脏值清洗：列数只认 2/3/4/5/6，
- * 非法值删除、让读取方回落默认 4；旧临时键 `videoCardSize` 按观感迁移成列数后删除；
+ * 视频布局（issue #11）脏值清洗：列数只认 auto 或 2/3/4/5/6，
+ * 非法值删除、让读取方回落默认 auto；旧临时键 `videoCardSize` 按观感迁移成列数后删除；
  * 视频区宽度档位必须是认得的集合值，认不得就删掉、让读取方回落默认。
  * 抽成纯函数既供 sanitizeBag 调用，也便于单测锁定容错。
  */
@@ -690,14 +690,14 @@ export function sanitizeVideoLayoutBag(
   out: Record<string, unknown>,
   legacyVideoCardSize?: unknown,
 ): void {
-  // 合法列数 = 数字且在 [2,3,4,5,6] 里；字符串 / 越界 / 布尔等脏值一律删掉。
+  // 合法列数 = "auto" 或数字且在 [2,3,4,5,6] 里；字符串 / 越界 / 布尔等脏值一律删掉。
   if (out.videoColumns !== undefined) {
-    if (
-      typeof out.videoColumns !== "number" ||
-      !(VIDEO_COLUMNS_OPTIONS as readonly number[]).includes(out.videoColumns)
-    ) {
-      delete out.videoColumns;
-    }
+    const value = out.videoColumns;
+    const valid =
+      value === "auto" ||
+      (typeof value === "number" &&
+        (VIDEO_COLUMNS_OPTIONS as readonly (number | string)[]).includes(value));
+    if (!valid) delete out.videoColumns;
   }
   // 兼容上个未发布改版的临时键 videoCardSize：
   // 只有在没有合法 videoColumns 时才按观感迁移（有合法列数则优先用它）。
@@ -738,6 +738,12 @@ function sanitizeBag(input: unknown): Record<string, unknown> {
     // 否则脏角色/脏属性会被原样带进来）。
     if (key === "readingStyle") {
       out.readingStyle = sanitizeReadingStyle(value);
+      continue;
+    }
+    // 视频列数默认是字符串 "auto"，但历史/跨设备值可能是数字 2–6：类型闸门会按
+    // fallback 的 string 把数字全丢掉，所以这里先特判放行，再由 sanitizeVideoLayoutBag 校验。
+    if (key === "videoColumns") {
+      if (value === "auto" || typeof value === "number") out[key] = value;
       continue;
     }
     // iframe 站点白名单：数组逐项归一成主机名，丢掉空值/非法值，去重。
@@ -815,7 +821,7 @@ function sanitizeBag(input: unknown): Record<string, unknown> {
     out.entryLineHeight = clampEntryLineHeight(out.entryLineHeight);
   }
 
-  // 视频布局（issue #11）：列数必须是 2/3/4/5/6（旧临时键 videoCardSize 迁过来后删除）；
+  // 视频布局（issue #11）：列数必须是 auto 或 2/3/4/5/6（旧临时键 videoCardSize 迁过来后删除）；
   // 视频区宽度档位也必须是认得的集合值。
   sanitizeVideoLayoutBag(out, input.videoCardSize);
 
@@ -907,8 +913,8 @@ export const defaultUISettings: UISettings = {
   sidebarVisible: true,
   pictureLayout: "grid",
   gridStyle: "masonry",
-  // 视频视图（issue #11 第三次改版）：默认每行 4 列，不额外限宽
-  videoColumns: 4,
+  // 视频视图（issue #11）：默认 auto（原版按宽度自适应），不额外限宽
+  videoColumns: "auto",
   videoCardMaxWidth: "none",
   hoverRowHeight: "compact",
   articleListRowHeight: "compact",
