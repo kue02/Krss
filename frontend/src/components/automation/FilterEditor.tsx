@@ -538,6 +538,9 @@ export function FilterEditor({
     if (condition.field === "ai_relevance") {
       return t("automation.value_hint_ai");
     }
+    if (condition.field === "ai_quality_score") {
+      return t("automation.value_hint_quality");
+    }
     if (condition.field === "published_at") {
       return condition.operator === "older_than"
         ? t("automation.value_hint_duration")
@@ -546,11 +549,59 @@ export function FilterEditor({
     if (
       condition.field === "is_read" ||
       condition.field === "is_starred" ||
-      condition.field === "has_thumbnail"
+      condition.field === "has_thumbnail" ||
+      condition.field === "ai_is_ad" ||
+      condition.field === "ai_is_clickbait"
     ) {
       return t("automation.value_hint_bool");
     }
     return t("automation.condition_value_placeholder");
+  };
+
+  // 每个字段可用的操作符：AI 相关性只 is_relevant、质量分只数值比较、分类与布尔只 exact，
+  // 其余字段用文本/日期类。避免下拉里出现后端会拒的组合（后端白名单见 internal/model/filter.go）。
+  const operatorOptionsForField = (field: FilterConditionField) => {
+    if (field === "ai_relevance") {
+      return operatorOptions.filter((option) => option.value === "is_relevant");
+    }
+    if (field === "ai_quality_score") {
+      return operatorOptions.filter((option) =>
+        ["gt", "gte", "lt", "lte", "eq"].includes(option.value),
+      );
+    }
+    if (
+      field === "ai_category" ||
+      field === "ai_is_ad" ||
+      field === "ai_is_clickbait"
+    ) {
+      return operatorOptions.filter((option) => option.value === "exact");
+    }
+    return operatorOptions.filter(
+      (option) =>
+        !["is_relevant", "gt", "gte", "lt", "lte", "eq"].includes(option.value),
+    );
+  };
+
+  const defaultOperatorForField = (
+    field: FilterConditionField,
+    current: FilterConditionOperator,
+  ): FilterConditionOperator => {
+    if (field === "ai_relevance") return "is_relevant";
+    if (field === "ai_quality_score") return "gte";
+    if (
+      field === "ai_category" ||
+      field === "ai_is_ad" ||
+      field === "ai_is_clickbait"
+    ) {
+      return "exact";
+    }
+    if (
+      current === "is_relevant" ||
+      ["gt", "gte", "lt", "lte", "eq"].includes(current)
+    ) {
+      return "contains";
+    }
+    return current;
   };
 
   return (
@@ -792,20 +843,13 @@ export function FilterEditor({
                           value={condition.field}
                           onChange={(value) => {
                             const nextField = value as FilterConditionField;
-                            // AI 相关性只配 is_relevant（后端也拦）；换回普通字段时把操作符复位
-                            if (nextField === "ai_relevance") {
-                              updateCondition(index, {
-                                field: nextField,
-                                operator: "is_relevant",
-                              });
-                              return;
-                            }
+                            // 换字段时把操作符复位成该字段合法的默认值（AI 相关性/质量分/分类/布尔各有专配）
                             updateCondition(index, {
                               field: nextField,
-                              operator:
-                                condition.operator === "is_relevant"
-                                  ? "contains"
-                                  : condition.operator,
+                              operator: defaultOperatorForField(
+                                nextField,
+                                condition.operator,
+                              ),
                             });
                           }}
                           options={fieldOptions}
@@ -819,7 +863,7 @@ export function FilterEditor({
                               operator: value as FilterConditionOperator,
                             })
                           }
-                          options={operatorOptions}
+                          options={operatorOptionsForField(condition.field)}
                           className="w-28 shrink-0"
                         />
                         {needsValue ? (

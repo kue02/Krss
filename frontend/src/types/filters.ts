@@ -32,6 +32,10 @@ export const FILTER_CONDITION_FIELDS = [
   "is_read",
   "is_starred",
   "ai_relevance",
+  "ai_quality_score",
+  "ai_category",
+  "ai_is_ad",
+  "ai_is_clickbait",
 ] as const;
 
 export type FilterConditionField = (typeof FILTER_CONDITION_FIELDS)[number];
@@ -47,6 +51,11 @@ export const FILTER_CONDITION_OPERATORS = [
   "is_empty",
   "is_not_empty",
   "is_relevant",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "eq",
 ] as const;
 
 export type FilterConditionOperator =
