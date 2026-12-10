@@ -22,6 +22,8 @@ type AIHandler struct {
 	service service.AIService
 	// httpClient 打上游 /audio/speech 用；默认 60s 超时（见 ttsClientTimeout）。
 	httpClient *http.Client
+	// ttsCache 缓存已合成的音频，避免同一段文本重复计费（见 tts_cache.go）。
+	ttsCache *ttsAudioCache
 }
 
 // Request/Response types
@@ -54,6 +56,7 @@ func NewAIHandler(service service.AIService) *AIHandler {
 	return &AIHandler{
 		service:    service,
 		httpClient: &http.Client{Timeout: ttsClientTimeout},
+		ttsCache:   newTTSAudioCache(),
 	}
 }
 
@@ -66,6 +69,14 @@ func (h *AIHandler) RegisterRoutes(g *echo.Group) {
 	g.POST("/ai/translate/warm", h.WarmTranslate)
 	g.POST("/ai/translations/batch", h.CachedTranslations)
 	g.DELETE("/ai/cache", h.ClearCache)
+}
+
+// ttsCacheStore 返回缓存实例，兼容直接用结构体字面量构造 AIHandler 的场景。
+func (h *AIHandler) ttsCacheStore() *ttsAudioCache {
+	if h.ttsCache == nil {
+		h.ttsCache = newTTSAudioCache()
+	}
+	return h.ttsCache
 }
 
 const (
@@ -161,6 +172,13 @@ func (h *AIHandler) SynthesizeSpeech(c echo.Context) error {
 		voice = cfg.Voice
 	}
 
+	cache := h.ttsCacheStore()
+	cacheKey := ttsCacheKey(cfg.BaseURL, model, voice, format, req.Speed, text)
+	if audio, cachedType, ok := cache.get(cacheKey); ok {
+		c.Response().Header().Set("X-TTS-Cached", "true")
+		return c.Blob(http.StatusOK, cachedType, audio)
+	}
+
 	bodyBytes, err := json.Marshal(upstreamSpeechRequest{
 		Model:          model,
 		Input:          text,
@@ -214,6 +232,8 @@ func (h *AIHandler) SynthesizeSpeech(c echo.Context) error {
 	if contentType == "" {
 		contentType = "audio/mpeg"
 	}
+	cache.put(cacheKey, audio, contentType)
+	c.Response().Header().Set("X-TTS-Cached", "false")
 	return c.Blob(http.StatusOK, contentType, audio)
 }
 
