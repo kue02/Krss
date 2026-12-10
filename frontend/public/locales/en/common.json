@@ -303,7 +303,8 @@
     "proxy_memory_empty": "No memory yet: it learns per domain on the next fetch",
     "export_dir": "Export folder",
     "export_dir_description": "Plugin exports are written here; leave empty to download in the browser.",
-    "export_dir_placeholder": "/Users/you/Obsidian/Vault/Inbox"
+    "export_dir_placeholder": "/Users/you/Obsidian/Vault/Inbox",
+    "tts_scene_hint": "Provider and model come from “Scene models → Text-to-speech”; empty follows current"
   },
   "theme": {
     "system": "Follow System",
@@ -828,7 +829,8 @@
     "translate_channels_empty": "No free channel enabled — translation uses the model directly",
     "translate_channel_up": "Move up",
     "translate_channel_down": "Move down",
-    "translate_channel_remove": "Remove"
+    "translate_channel_remove": "Remove",
+    "scene_tts": "Text-to-speech (TTS)"
   },
   "data_control": {
     "import_opml": "Import OPML",

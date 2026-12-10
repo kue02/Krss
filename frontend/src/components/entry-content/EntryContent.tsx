@@ -256,7 +256,6 @@ export function EntryContent({
   const ttsEngine = useUISettingKey("ttsEngine");
   const ttsCloudVoice = useUISettingKey("ttsCloudVoice");
   const ttsCloudModel = useUISettingKey("ttsCloudModel");
-  const ttsProviderId = useUISettingKey("ttsProviderId");
   // 稳定的空初始分段：真正的片段由 segmentNow() 通过 reloadSegments 灌入，
   // 避免每次渲染传新数组导致 hook 误判「外部 segments 变更」而停掉播放。
   const emptySpeechSegments = useMemo<SpeechSegment[]>(() => [], []);
@@ -265,7 +264,6 @@ export function EntryContent({
     rate: ttsRate,
     engine: ttsEngine ?? "browser",
     voiceURI: ttsEngine === "cloud" ? undefined : ttsVoiceURI,
-    cloudProvider: ttsProviderId || undefined,
     cloudVoice: ttsCloudVoice || undefined,
     cloudModel: ttsCloudModel || undefined,
   });

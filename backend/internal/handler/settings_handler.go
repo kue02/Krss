@@ -41,6 +41,7 @@ type aiSettingsResponse struct {
 	SceneTranslate  string `json:"sceneTranslate"`
 	SceneSummary    string `json:"sceneSummary"`
 	SceneAutomation string `json:"sceneAutomation"`
+	SceneTTS        string `json:"sceneTts"`
 }
 
 type aiSettingsRequest struct {
@@ -67,6 +68,7 @@ type aiSettingsRequest struct {
 	SceneTranslate  string `json:"sceneTranslate"`
 	SceneSummary    string `json:"sceneSummary"`
 	SceneAutomation string `json:"sceneAutomation"`
+	SceneTTS        string `json:"sceneTts"`
 }
 
 type aiTestRequest struct {
@@ -293,6 +295,7 @@ func (h *SettingsHandler) GetAISettings(c echo.Context) error {
 		SceneTranslate:  settings.SceneTranslate,
 		SceneSummary:    settings.SceneSummary,
 		SceneAutomation: settings.SceneAutomation,
+		SceneTTS:        settings.SceneTTS,
 	})
 }
 
@@ -366,6 +369,7 @@ func (h *SettingsHandler) UpdateAISettings(c echo.Context) error {
 		SceneTranslate:    req.SceneTranslate,
 		SceneSummary:      req.SceneSummary,
 		SceneAutomation:   req.SceneAutomation,
+		SceneTTS:          req.SceneTTS,
 		FallbackToModel:   req.FallbackToModel,
 		UseProxy:          useProxy,
 

@@ -88,7 +88,7 @@ func TestGetAIConfigForScene_FollowByDefault(t *testing.T) {
 	repo.data["ai.model"] = "main-model"
 	svc := &aiService{settingsRepo: repo}
 
-	for _, scene := range []AIScene{SceneDefault, SceneTranslate, SceneSummary, SceneAutomation} {
+	for _, scene := range []AIScene{SceneDefault, SceneTranslate, SceneSummary, SceneAutomation, SceneTTS} {
 		cfg, err := svc.getAIConfigForScene(context.Background(), scene)
 		require.NoError(t, err)
 		require.Equal(t, "main-model", cfg.Model, "scene %q", scene)
@@ -237,4 +237,20 @@ func TestSetAISettings_SceneKeys(t *testing.T) {
 		SceneSummary:   "free",
 	})
 	require.Error(t, err, "summary scene must not accept free")
+}
+
+// 朗读场景：GetTTSConfig 未显式指定服务商时跟随「朗读」场景，而不是默认场景。
+func TestGetTTSConfig_FollowsTTSScene(t *testing.T) {
+	repo := newSceneSettingsStub()
+	repo.data["ai.provider"] = "openai"
+	repo.data["ai.api_key"] = "{{SECRET_eyv549m1}}"
+	repo.data["ai.model"] = "main-model"
+	repo.data["ai.providers"] = `[{"id":"speech","name":"Speech","provider":"compatible","baseUrl":"https://speech.example.com/v1","model":"tts-x","apiKey":"sk-cheap-abcdef123456"}]`
+	repo.data["ai.scene_tts"] = "provider:speech"
+	svc := &aiService{settingsRepo: repo}
+
+	cfg, err := svc.GetTTSConfig(context.Background(), "")
+	require.NoError(t, err)
+	require.Equal(t, "https://speech.example.com/v1", cfg.BaseURL)
+	require.Equal(t, "sk-cheap-abcdef123456", cfg.APIKey)
 }

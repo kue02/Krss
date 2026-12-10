@@ -303,7 +303,8 @@
     "proxy_memory_empty": "还没有记忆：下次抓取时会按域自动学习",
     "export_dir": "导出目录",
     "export_dir_description": "插件导出的文件写到这个目录，留空则走浏览器下载。",
-    "export_dir_placeholder": "/Users/你/Obsidian/Vault/Inbox"
+    "export_dir_placeholder": "/Users/你/Obsidian/Vault/Inbox",
+    "tts_scene_hint": "服务商与模型在「分场景模型 → 朗读」里设置；留空跟随当前使用"
   },
   "theme": {
     "system": "跟随系统",
@@ -825,7 +826,8 @@
     "translate_channels_empty": "未启用免费通道，翻译将直接使用模型",
     "translate_channel_up": "上移",
     "translate_channel_down": "下移",
-    "translate_channel_remove": "移除"
+    "translate_channel_remove": "移除",
+    "scene_tts": "朗读（TTS）"
   },
   "data_control": {
     "import_opml": "导入 OPML",

@@ -70,6 +70,7 @@ type AISettings struct {
 	SceneTranslate  string `json:"sceneTranslate"`
 	SceneSummary    string `json:"sceneSummary"`
 	SceneAutomation string `json:"sceneAutomation"`
+	SceneTTS        string `json:"sceneTts"`
 }
 
 // ErrInvalidExportDir 导出目录填错（相对路径 / 不存在 / 不是文件夹）—— handler 据此回 400。
@@ -196,6 +197,7 @@ const (
 	keyAISceneTranslate  = "ai.scene_translate"
 	keyAISceneSummary    = "ai.scene_summary"
 	keyAISceneAutomation = "ai.scene_automation"
+	keyAISceneTTS        = "ai.scene_tts"
 
 	keyFallbackUserAgent = "general.fallback_user_agent"
 	keyExportDir         = "general.export_dir"
@@ -429,6 +431,9 @@ func (s *settingsService) GetAISettings(ctx context.Context) (*AISettings, error
 	if val, err := s.getString(ctx, keyAISceneAutomation); err == nil {
 		settings.SceneAutomation = val
 	}
+	if val, err := s.getString(ctx, keyAISceneTTS); err == nil {
+		settings.SceneTTS = val
+	}
 
 	return settings, nil
 }
@@ -612,6 +617,7 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 		{keyAISceneTranslate, settings.SceneTranslate, true},
 		{keyAISceneSummary, settings.SceneSummary, false},
 		{keyAISceneAutomation, settings.SceneAutomation, false},
+		{keyAISceneTTS, settings.SceneTTS, false},
 	}
 	for _, scene := range sceneValues {
 		stored, err := s.resolveSceneSetting(ctx, scene.val, scene.freeAllowed)
@@ -1627,6 +1633,7 @@ func importableSettingKeys() []string {
 		keyAISceneTranslate,
 		keyAISceneSummary,
 		keyAISceneAutomation,
+		keyAISceneTTS,
 		// 通用与拉取
 		keyFallbackUserAgent,
 		keyAutoReadability,
