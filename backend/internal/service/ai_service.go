@@ -397,6 +397,8 @@ const (
 	SceneSummary AIScene = "summary"
 	// SceneAutomation 自动化：AI 条件判定 + 用文字创建规则（后端同一个 Complete()）。
 	SceneAutomation AIScene = "automation"
+	// SceneTTS 文本朗读（云端 TTS）。空 = 跟随当前使用。
+	SceneTTS AIScene = "tts"
 )
 
 // sceneSettingKey 场景 → settings KV 键。
@@ -408,6 +410,8 @@ func sceneSettingKey(scene AIScene) string {
 		return "ai.scene_summary"
 	case SceneAutomation:
 		return "ai.scene_automation"
+	case SceneTTS:
+		return "ai.scene_tts"
 	default:
 		return ""
 	}
@@ -566,7 +570,9 @@ func (s *aiService) GetTTSConfig(ctx context.Context, providerID string) (TTSCon
 	if strings.TrimSpace(providerID) != "" {
 		return s.ttsConfigForProvider(ctx, providerID)
 	}
-	cfg, err := s.getAIConfigForScene(ctx, SceneDefault)
+	// 未显式指定服务商时跟随「朗读」场景（AI 设置 → 按场景 → 朗读）；
+	// 场景未配置时 getAIConfigForScene 自动回落到「当前使用」。
+	cfg, err := s.getAIConfigForScene(ctx, SceneTTS)
 	if err != nil {
 		return TTSConfig{}, err
 	}

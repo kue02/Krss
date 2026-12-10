@@ -56,6 +56,7 @@ export interface AISettings {
   sceneTranslate?: string;
   sceneSummary?: string;
   sceneAutomation?: string;
+  sceneTts?: string;
 }
 
 export interface AITestRequest {

@@ -11,6 +11,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Volume2,
   X,
 } from "lucide-react";
 import { Button } from "@heroui/react";
@@ -31,6 +32,7 @@ import {
   SettingRow,
 } from "@/components/settings/settings-primitives";
 import { MCPServersSection } from "@/components/settings/tabs/MCPServersSection";
+import { SpeechSettings } from "@/components/settings/tabs/SpeechSettings";
 import type {
   AIProvider,
   AIProviderConfig,
@@ -179,6 +181,7 @@ function behaviorSnapshotOf(settings: AISettingsType): string {
     settings.sceneTranslate ?? "",
     settings.sceneSummary ?? "",
     settings.sceneAutomation ?? "",
+    settings.sceneTts ?? "",
   ]);
 }
 
@@ -1381,7 +1384,26 @@ export function AISettings() {
               className="w-64 shrink-0"
             />
           </SettingRow>
+          <SettingRow label={t("ai_settings.scene_tts")}>
+            <Select
+              ariaLabel={t("ai_settings.scene_tts")}
+              value={settings.sceneTts ?? ""}
+              placeholder={t("ai_settings.scene_follow")}
+              onChange={(value) => handleChange("sceneTts", value)}
+              options={sceneValueOptions(settings.sceneTts)}
+              className="w-64 shrink-0"
+            />
+          </SettingRow>
         </div>
+      </SectionCard>
+
+      {/* 文本朗读：引擎 / 音色 / 语速；云端服务商与模型用上面的「朗读」场景 */}
+      <SectionCard
+        icon={<Volume2 className="size-4" strokeWidth={1.75} />}
+        title={t("settings.tts_title")}
+        description={t("settings.tts_description")}
+      >
+        <SpeechSettings />
       </SectionCard>
 
       {/* 消息 */}
