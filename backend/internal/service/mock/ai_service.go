@@ -162,6 +162,21 @@ func (mr *MockAIServiceMockRecorder) GetSummaryStatuses(ctx, entryIDs, isReadabi
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetSummaryStatuses", reflect.TypeOf((*MockAIService)(nil).GetSummaryStatuses), ctx, entryIDs, isReadability)
 }
 
+// GetTTSConfig mocks base method.
+func (m *MockAIService) GetTTSConfig(ctx context.Context) (service.TTSConfig, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetTTSConfig", ctx)
+	ret0, _ := ret[0].(service.TTSConfig)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetTTSConfig indicates an expected call of GetTTSConfig.
+func (mr *MockAIServiceMockRecorder) GetTTSConfig(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTTSConfig", reflect.TypeOf((*MockAIService)(nil).GetTTSConfig), ctx)
+}
+
 // GetTranslationStatuses mocks base method.
 func (m *MockAIService) GetTranslationStatuses(ctx context.Context, entryIDs []int64, isReadability bool) (map[int64]model.AITranslationStatus, error) {
 	m.ctrl.T.Helper()

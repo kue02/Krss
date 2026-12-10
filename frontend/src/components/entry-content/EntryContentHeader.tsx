@@ -11,11 +11,15 @@ import {
   Baseline,
   Sparkles,
   Star,
+  Share2,
   Type,
+  Volume2,
   X,
 } from "lucide-react";
 import { isSafeUrl } from "@/lib/url";
 import { cn } from "@/lib/utils";
+import { copyToClipboard } from "@/stores/toast-store";
+import { shareNative } from "@/lib/share";
 import { BackIcon, GlobeIcon } from "@/components/ui/icons";
 import { readToggleAction } from "@/components/entry-list/read-toggle-action";
 import { dispatchScrollToTop } from "@/hooks/useScrollToTop";
@@ -49,6 +53,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { describeUsage } from "@/components/entry-list/machine-translated-badge";
+import { ShareMenu } from "@/components/entry-content/ShareMenu";
 import type { Entry } from "@/types/api";
 
 interface EntryContentHeaderProps {
@@ -64,6 +69,10 @@ interface EntryContentHeaderProps {
   onToggleStarred: () => void;
   /** 23-2：「标为已读 / 标为未读」（图标与右键菜单、社交悬停条共用一份定义） */
   onToggleRead?: () => void;
+  /** 56：文本朗读——切换播放 / 暂停。 */
+  onToggleSpeak?: () => void;
+  /** 56：当前是否正在朗读（用于按钮高亮与图标切换）。 */
+  isSpeaking?: boolean;
   isLoadingSummary?: boolean;
   hasSummary?: boolean;
   onToggleSummary?: () => void;
@@ -162,6 +171,8 @@ export function EntryContentHeader({
   onForceRefreshReadable,
   onToggleStarred,
   onToggleRead,
+  onToggleSpeak,
+  isSpeaking = false,
   isLoadingSummary,
   hasSummary,
   onToggleSummary,
@@ -344,6 +355,17 @@ export function EntryContentHeader({
               }}
             />
           ) : null}
+          {onToggleSpeak ? (
+            <MobileActionSheetItem
+              icon={<Volume2 className="size-5" />}
+              label={isSpeaking ? t("entry.tts_pause") : t("entry.toolbar_speak")}
+              selected={isSpeaking}
+              onClick={() => {
+                setMoreOpen(false);
+                onToggleSpeak();
+              }}
+            />
+          ) : null}
           {onToggleSummary ? (
             <MobileActionSheetItem
               icon={<Sparkles className="size-5" />}
@@ -452,6 +474,23 @@ export function EntryContentHeader({
           ) : null}
           {safeUrl ? (
             <MobileActionSheetItem
+              icon={<Share2 className="size-5" />}
+              label={t("entry.toolbar_share")}
+              onClick={() => {
+                setMoreOpen(false);
+                if (
+                  typeof navigator !== "undefined" &&
+                  typeof navigator.share === "function"
+                ) {
+                  void shareNative({ url: safeUrl, title });
+                } else {
+                  void copyToClipboard(safeUrl, t("entry.share_copied"));
+                }
+              }}
+            />
+          ) : null}
+          {safeUrl ? (
+            <MobileActionSheetItem
               icon={<ExternalLink className="size-5" />}
               label={t("entry.open_original")}
               onClick={() => {
@@ -548,6 +587,27 @@ export function EntryContentHeader({
           <DropdownMenuItem className={itemClass} onSelect={() => onToggleRead()}>
             <readAction.Icon className="size-4 shrink-0" aria-hidden="true" />
             <span>{t(readAction.labelKey)}</span>
+          </DropdownMenuItem>
+        );
+      case "speak":
+        if (!onToggleSpeak) return null;
+        return (
+          <DropdownMenuItem className={itemClass} onSelect={() => onToggleSpeak()}>
+            <Volume2 className="size-4 shrink-0" aria-hidden="true" />
+            <span>{t("entry.toolbar_speak")}</span>
+          </DropdownMenuItem>
+        );
+      case "share":
+        if (!safeUrl) return null;
+        return (
+          <DropdownMenuItem
+            className={itemClass}
+            onSelect={() => {
+              void copyToClipboard(safeUrl, t("entry.share_copied"));
+            }}
+          >
+            <Share2 className="size-4 shrink-0" aria-hidden="true" />
+            <span>{t("entry.toolbar_share")}</span>
           </DropdownMenuItem>
         );
       case "summary":
@@ -891,6 +951,29 @@ export function EntryContentHeader({
             </svg>
           </a>
         );
+
+      case "speak":
+        if (!onToggleSpeak) return null;
+        return (
+          <button
+            type="button"
+            onClick={onToggleSpeak}
+            title={isSpeaking ? t("entry.tts_pause") : t("entry.toolbar_speak")}
+            aria-label={isSpeaking ? t("entry.tts_pause") : t("entry.toolbar_speak")}
+            className={cn(
+              "no-drag-region flex size-9 items-center justify-center rounded-full transition-colors duration-200 active:scale-95",
+              isSpeaking
+                ? "bg-item-active text-foreground"
+                : "text-muted-foreground hover:bg-item-hover hover:text-foreground",
+            )}
+          >
+            <Volume2 className="size-5" />
+          </button>
+        );
+
+      case "share":
+        if (!safeUrl) return null;
+        return <ShareMenu entry={entry} />;
 
       case "appearance":
         if (!inlineEditVisible || !onToggleInlineEdit) return null;

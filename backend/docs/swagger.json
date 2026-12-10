@@ -5409,6 +5409,62 @@
                 }
             }
         },
+        "/tts": {
+            "post": {
+                "description": "Proxy text to the configured OpenAI-compatible /audio/speech upstream and stream the audio back.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "audio/mpeg",
+                    "audio/ogg",
+                    "audio/aac",
+                    "audio/flac",
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Synthesize speech",
+                "parameters": [
+                    {
+                        "description": "Speech request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.ttsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Audio bytes",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "501": {
+                        "description": "Not Implemented",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/unread-counts": {
             "get": {
                 "description": "Get a map of feed IDs to their respective unread entry counts",
@@ -7651,6 +7707,26 @@
                     "type": "boolean"
                 },
                 "content": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.ttsRequest": {
+            "type": "object",
+            "properties": {
+                "format": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "speed": {
+                    "type": "number"
+                },
+                "text": {
+                    "type": "string"
+                },
+                "voice": {
                     "type": "string"
                 }
             }

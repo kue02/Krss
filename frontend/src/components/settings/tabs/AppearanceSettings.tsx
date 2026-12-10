@@ -37,6 +37,7 @@ import { useScrollReadSetting, type ScrollReadPerViewChoice } from "@/hooks/useS
 import { AccentColorPicker } from "@/components/settings/tabs/AccentColorPicker";
 import { UnreadBadgeCustomizer } from "@/components/settings/tabs/UnreadBadgeCustomizer";
 import { EntryToolbarSettings } from "@/components/settings/tabs/EntryToolbarSettings";
+import { SpeechSettings } from "@/components/settings/tabs/SpeechSettings";
 import { FontManagerDialog } from "@/components/settings/FontManagerDialog";
 import { ReadingAppearancePreviewCard } from "@/components/settings/ReadingAppearancePreviewCard";
 import type {
@@ -72,6 +73,7 @@ import {
   Smartphone,
   Store,
   Type,
+  Volume2,
   X,
 } from "lucide-react";
 import {
@@ -2204,6 +2206,15 @@ export function AppearanceSettings() {
         <div className="px-1 py-2">
           <EntryToolbarSettings />
         </div>
+      </SectionCard>
+
+      {/* 56: text-to-speech voice + rate */}
+      <SectionCard
+        icon={<Volume2 className="size-4" strokeWidth={1.75} />}
+        title={t("settings.tts_title")}
+        description={t("settings.tts_description")}
+      >
+        <SpeechSettings />
       </SectionCard>
     </div>
   );

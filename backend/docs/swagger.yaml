@@ -1448,6 +1448,19 @@ definitions:
       content:
         type: string
     type: object
+  internal_handler.ttsRequest:
+    properties:
+      format:
+        type: string
+      model:
+        type: string
+      speed:
+        type: number
+      text:
+        type: string
+      voice:
+        type: string
+    type: object
   internal_handler.uiSettingsRequest:
     properties:
       lang:
@@ -6225,6 +6238,45 @@ paths:
       summary: Search VS Code Marketplace themes
       tags:
       - theme
+  /tts:
+    post:
+      consumes:
+      - application/json
+      description: Proxy text to the configured OpenAI-compatible /audio/speech upstream
+        and stream the audio back.
+      parameters:
+      - description: Speech request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.ttsRequest'
+      produces:
+      - audio/mpeg
+      - audio/ogg
+      - audio/aac
+      - audio/flac
+      - application/json
+      responses:
+        "200":
+          description: Audio bytes
+          schema:
+            type: file
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "501":
+          description: Not Implemented
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Synthesize speech
+      tags:
+      - ai
   /unread-counts:
     get:
       description: Get a map of feed IDs to their respective unread entry counts
