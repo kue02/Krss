@@ -59,6 +59,10 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { FeedAvatar } from "@/components/ui/feed-avatar";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { ArticlePaneFrame } from "@/lib/article-pane-style";
+import {
+  VIDEO_COLUMN_OPTIONS,
+  type VideoCardMaxWidth,
+} from "@/lib/video-grid-layout";
 import { Select } from "@/components/ui/select";
 import {
   ArrowRight,
@@ -735,6 +739,9 @@ export function AppearanceSettings() {
   const articleQuickActionMode = useUISettingKey("articleQuickActionMode");
   const articleMobileFullTitle = useUISettingKey("articleMobileFullTitle");
   const articlePaneFrame = useUISettingKey("articlePaneFrame");
+  /* 视频视图（issue #11）：宽屏每行视频数 + 卡片宽度上限 */
+  const videoColumns = useUISettingKey("videoColumns");
+  const videoCardMaxWidth = useUISettingKey("videoCardMaxWidth");
   const { setArticlePaneFrame } = useUISettingActions();
   const hoverImageSize = useUISettingKey("hoverImageSize");
   const hoverMultiImageSetting = useUISettingKey(
@@ -2062,6 +2069,53 @@ export function AppearanceSettings() {
                         />
                       </SettingRow>
                     ))}
+                  </>
+                )}
+                {/* 视频视图（issue #11）：每行视频数 + 卡片宽度上限 —— 解决「一行 4 个太杂乱」。 */}
+                {view === "video" && (
+                  <>
+                    <SettingRow
+                      label={t("appearance_view.video_columns")}
+                      hint={t("appearance_view.video_columns_hint")}
+                    >
+                      <SegmentedControl
+                        className="shrink-0"
+                        value={String(videoColumns)}
+                        onValueChange={(value) =>
+                          setUISetting("videoColumns", Number(value))
+                        }
+                        options={VIDEO_COLUMN_OPTIONS.map((count) => ({
+                          value: String(count),
+                          label: String(count),
+                        }))}
+                      />
+                    </SettingRow>
+                    <SettingRow
+                      label={t("appearance_view.video_card_max_width")}
+                      hint={t("appearance_view.video_card_max_width_hint")}
+                    >
+                      <SegmentedControl
+                        className="shrink-0"
+                        value={videoCardMaxWidth}
+                        onValueChange={(value) =>
+                          setUISetting(
+                            "videoCardMaxWidth",
+                            value as VideoCardMaxWidth,
+                          )
+                        }
+                        options={[
+                          {
+                            value: "none",
+                            label: t(
+                              "appearance_view.video_card_max_width_none",
+                            ),
+                          },
+                          { value: "w1200", label: "≤1200" },
+                          { value: "w1440", label: "≤1440" },
+                          { value: "w1680", label: "≤1680" },
+                        ]}
+                      />
+                    </SettingRow>
                   </>
                 )}
                 {/* 2026-10-09 改法 A（用户拍板）：原来两行（滚动标已读 / 已读判定）合并成一行四档 ——
