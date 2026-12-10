@@ -23,6 +23,11 @@ import {
 import type { ArticlePaneFrame } from "@/lib/article-pane-style";
 import { normalizeIframeVideoHost } from "@/lib/video-embed";
 import {
+  normalizeVideoColumns,
+  VIDEO_CARD_MAX_WIDTH_OPTIONS,
+  type VideoCardMaxWidth,
+} from "@/lib/video-grid-layout";
+import {
   resolveReadingStyle,
   sanitizeReadingStyle,
   type ReadingStyleSettings,
@@ -199,6 +204,15 @@ interface UISettings {
    * 注意：界面上那一档叫「瀑布流」时指的其实是前者；真正的 Pinterest 式瀑布流尚未实现。
    */
   gridStyle: "masonry" | "square";
+  /**
+   * 视频视图（issue #11）：宽屏（≥1024px / lg）每行显示的视频数，2–6，默认 4
+   * （= 改版前 xl 档「一行 4 个」的观感）。小于 lg 的屏幕走 1/2 列响应式兜底。
+   */
+  videoColumns: number;
+  /**
+   * 视频视图：网格内容最大宽度，用来限制单卡宽度上限（none = 铺满，不额外限宽）。
+   */
+  videoCardMaxWidth: VideoCardMaxWidth;
   /**
    * 28-7a：图片视图「悬停大图」档的尺寸自定义（用户 2026-09-25）。
    * 两个维度各自二选一，互不绑定，可混搭：
@@ -570,6 +584,8 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "experimentalArticleHover",
   "experimentalArticleRows",
   "gridStyle",
+  "videoColumns",
+  "videoCardMaxWidth",
   "hoverRowHeight",
   "articleListRowHeight",
   "articleQuickActionMode",
@@ -738,6 +754,17 @@ function sanitizeBag(input: unknown): Record<string, unknown> {
     out.entryLineHeight = clampEntryLineHeight(out.entryLineHeight);
   }
 
+  // 视频布局（issue #11）：列数是跨设备同步的数值，夹进 2–6；宽度档位必须是认得的集合值。
+  if (typeof out.videoColumns === "number") {
+    out.videoColumns = normalizeVideoColumns(out.videoColumns);
+  }
+  if (
+    typeof out.videoCardMaxWidth === "string" &&
+    !VIDEO_CARD_MAX_WIDTH_OPTIONS.includes(out.videoCardMaxWidth as VideoCardMaxWidth)
+  ) {
+    delete out.videoCardMaxWidth;
+  }
+
   // 正文字体颜色 / 加粗色跨设备同步：只留合法 hex 或空串（空 = 跟随默认），
   // 非法值丢弃回落默认，免得别的设备写回一个乱七八糟的颜色。
   for (const key of ["entryFontColor", "entryBoldFontColor"] as const) {
@@ -826,6 +853,9 @@ export const defaultUISettings: UISettings = {
   sidebarVisible: true,
   pictureLayout: "grid",
   gridStyle: "masonry",
+  // 视频视图（issue #11）：默认 4 列（= 改版前 xl 档），宽度不额外限（铺满）
+  videoColumns: 4,
+  videoCardMaxWidth: "none",
   hoverRowHeight: "compact",
   articleListRowHeight: "compact",
   articleQuickActionMode: "expand",
