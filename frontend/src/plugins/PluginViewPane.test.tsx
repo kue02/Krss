@@ -217,6 +217,38 @@ describe("PluginViewPane · ListSpec 渲染（P3）", () => {
     });
   });
 
+  it("切到另一个视图后不残留上一条详情（selectedId 不跨视图）", async () => {
+    serve([entry({ id: "d1", title: "视频详情" })]);
+    // 用同一个 QueryClient，避免 rerender 时整棵树被 provider 重建（那会掩盖 key 的作用）
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const ui = (v: PluginView) => (
+      <QueryClientProvider client={queryClient}>
+        <PluginViewPane view={v} onExit={() => undefined} />
+      </QueryClientProvider>
+    );
+
+    const viewA = view({
+      id: "bili",
+      label: "B站视频",
+      list: { layout: "grid", card: { kind: "video" } },
+      detail: { header: "hero", media: { type: "video" } },
+    });
+    const { rerender } = render(ui(viewA));
+    fireEvent.click(await screen.findByTestId("video-card"));
+    await screen.findByTestId("plugin-detail");
+
+    // 切到另一个视图（不同 id，无 detail）
+    const viewB = view({ id: "zhihu", label: "知乎文章", list: { layout: "list" } });
+    rerender(ui(viewB));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("plugin-detail")).toBeNull(),
+    );
+    expect(await screen.findByTestId("entry-row")).toBeTruthy();
+  });
+
   it("view.detail 存在时点条目就地出详情，返回回到列表", async () => {
     serve([entry({ id: "d1", title: "详情条目" })]);
     render(

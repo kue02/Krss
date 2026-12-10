@@ -134,6 +134,8 @@ export function PluginViewPane({
           />
         ) : (
           <DeclarativePluginView
+            // 切视图必须重挂载，清空本地选中（否则上一视图的详情会残留到新视图）
+            key={pluginViewKey(view)}
             view={view}
             externalEntryId={entry?.id}
             onSelectEntry={onSelectEntry}
@@ -270,6 +272,10 @@ function DeclarativePluginView({
   const groups = groupEntries(entries, spec.groupBy, feedsById);
   const compact = spec.density === "compact";
 
+  // 视频网格：断点列数与主树 VideoGrid.tsx 一致（base1 / sm2 / lg3 / xl4），
+  // 尺寸/间距也照抄；compact 只缩 gap/padding，不改列数。外层不再叠 padding，避免比主树窄。
+  const isVideoGrid = spec.layout === "grid" && spec.cardKind === "video";
+
   const renderAtoms = (group: EntryGroup) => {
     if (spec.layout === "timeline") {
       return (
@@ -285,18 +291,20 @@ function DeclarativePluginView({
         />
       );
     }
+    const containerClass = isVideoGrid
+      ? cn(
+          "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4",
+          compact ? "gap-2 p-2 sm:gap-3 sm:p-3" : "gap-3 p-3 sm:gap-4 sm:p-4",
+        )
+      : spec.layout === "grid"
+        ? compact
+          ? "grid gap-1 sm:grid-cols-2 2xl:grid-cols-3"
+          : "grid gap-2 sm:grid-cols-2 2xl:grid-cols-3"
+        : compact
+          ? "space-y-0.5"
+          : "space-y-1";
     return (
-      <div
-        className={cn(
-          spec.layout === "grid"
-            ? compact
-              ? "grid gap-1 sm:grid-cols-2 2xl:grid-cols-3"
-              : "grid gap-2 sm:grid-cols-2 2xl:grid-cols-3"
-            : compact
-              ? "space-y-0.5"
-              : "space-y-1",
-        )}
-      >
+      <div className={containerClass}>
         {group.entries.map((entry) =>
           spec.cardKind === "video" ? (
             <VideoCard
@@ -320,7 +328,12 @@ function DeclarativePluginView({
   };
 
   return (
-    <div className={cn("h-full overflow-y-auto", compact ? "p-1" : "p-2")}>
+    <div
+      className={cn(
+        "h-full overflow-y-auto",
+        isVideoGrid ? "" : compact ? "p-1" : "p-2",
+      )}
+    >
       {groups.map((group) => (
         <section key={group.key} className={compact ? "mb-2" : "mb-4"}>
           {group.label && (
