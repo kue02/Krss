@@ -9,7 +9,6 @@ import { useTranslation } from "react-i18next";
 import { Button, Popover } from "@heroui/react";
 import {
   Copy,
-  ExternalLink,
   Link,
   Link2,
   Mail,
@@ -40,7 +39,6 @@ const TARGET_ICON: Record<ShareTargetId, typeof Link2> = {
   telegram: Send,
   email: Mail,
   wechat: MessageSquare,
-  open_original: ExternalLink,
   copy_deeplink: Link,
 };
 
@@ -68,9 +66,6 @@ export function ShareMenu({ entry }: { entry: Entry }) {
         break;
       case "copy_deeplink":
         await copyToClipboard(buildEntryDeepLink(entry.id), t("entry.share_copied"));
-        break;
-      case "open_original":
-        window.open(url, "_blank", "noopener,noreferrer");
         break;
       case "x":
       case "weibo":

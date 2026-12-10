@@ -13,7 +13,6 @@ export type ShareTargetId =
   | "telegram"
   | "email"
   | "wechat"
-  | "open_original"
   | "copy_deeplink";
 
 export interface ShareTarget {
@@ -51,7 +50,6 @@ export function buildShareTargets(entry: {
     { id: "email", labelKey: "entry.share_email" },
     { id: "wechat", labelKey: "entry.share_wechat" },
     { id: "copy_markdown", labelKey: "entry.share_copy_markdown" },
-    { id: "open_original", labelKey: "entry.share_open_original" },
   );
   if (entry.id !== undefined && entry.id !== "") {
     targets.push({ id: "copy_deeplink", labelKey: "entry.share_copy_deeplink" });
@@ -85,7 +83,6 @@ export function shareHref(id: ShareTargetId, url: string, title?: string): strin
     case "copy_link":
     case "copy_markdown":
     case "wechat":
-    case "open_original":
     case "copy_deeplink":
     default:
       return url;

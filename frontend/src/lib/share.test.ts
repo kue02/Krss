@@ -29,7 +29,6 @@ describe("buildShareTargets", () => {
       "email",
       "wechat",
       "copy_markdown",
-      "open_original",
     ]);
     // 每项都带 i18n key
     for (const t of targets) expect(t.labelKey.startsWith("entry.share_")).toBe(true);
