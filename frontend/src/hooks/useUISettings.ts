@@ -23,6 +23,10 @@ import {
 import type { ArticlePaneFrame } from "@/lib/article-pane-style";
 import { normalizeIframeVideoHost } from "@/lib/video-embed";
 import {
+  VIDEO_COLUMNS_OPTIONS,
+  type VideoColumns,
+} from "@/lib/video-grid-layout";
+import {
   resolveReadingStyle,
   sanitizeReadingStyle,
   type ReadingStyleSettings,
@@ -199,6 +203,12 @@ interface UISettings {
    * 注意：界面上那一档叫「瀑布流」时指的其实是前者；真正的 Pinterest 式瀑布流尚未实现。
    */
   gridStyle: "masonry" | "square";
+  /**
+   * 视频视图（issue #11）：每行显示几列。
+   * - auto（默认）= 原版按宽度断点自适应（sm 2 / lg 3 / xl 4），卡片铺满列宽；
+   * - 2/3/4/5/6 = 直选固定列数，单卡最大 360px、少列居中，避免两张巨卡。
+   */
+  videoColumns: VideoColumns;
   /**
    * 28-7a：图片视图「悬停大图」档的尺寸自定义（用户 2026-09-25）。
    * 两个维度各自二选一，互不绑定，可混搭：
@@ -570,6 +580,7 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "experimentalArticleHover",
   "experimentalArticleRows",
   "gridStyle",
+  "videoColumns",
   "hoverRowHeight",
   "articleListRowHeight",
   "articleQuickActionMode",
@@ -646,6 +657,57 @@ const ARTICLE_PANE_FRAMES = new Set<string>(["subtle", "none", "full"]);
 const TOC_SIDES = new Set<string>(["left", "right"]);
 
 /**
+ * 上个未发布改版的临时键 `videoCardSize` → 新的列数（compact→5 / standard→4 / large→3）。
+ * 迁移后这个键会被删除，避免脏数据继续跨设备同步。
+ */
+function legacyVideoCardSizeToVideoColumns(value: string): VideoColumns | undefined {
+  switch (value) {
+    case "compact":
+      return 5;
+    case "standard":
+      return 4;
+    case "large":
+      return 3;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * 视频布局（issue #11）脏值清洗：列数只认 auto 或 2/3/4/5/6，
+ * 非法值删除、让读取方回落默认 auto；旧临时键 `videoCardSize` 按观感迁移成列数后删除。
+ * 抽成纯函数既供 sanitizeBag 调用，也便于单测锁定容错。
+ */
+export function sanitizeVideoLayoutBag(
+  out: Record<string, unknown>,
+  legacyVideoCardSize?: unknown,
+): void {
+  // 合法列数 = "auto" 或数字且在 [2,3,4,5,6] 里；字符串 / 越界 / 布尔等脏值一律删掉。
+  if (out.videoColumns !== undefined) {
+    const value = out.videoColumns;
+    const valid =
+      value === "auto" ||
+      (typeof value === "number" &&
+        (VIDEO_COLUMNS_OPTIONS as readonly (number | string)[]).includes(value));
+    if (!valid) delete out.videoColumns;
+  }
+  // 兼容上个未发布改版的临时键 videoCardSize：
+  // 只有在没有合法 videoColumns 时才按观感迁移（有合法列数则优先用它）。
+  const legacyCardSize =
+    typeof legacyVideoCardSize === "string"
+      ? legacyVideoCardSize
+      : typeof out.videoCardSize === "string"
+        ? out.videoCardSize
+        : undefined;
+  if (out.videoColumns === undefined && legacyCardSize !== undefined) {
+    const migrated = legacyVideoCardSizeToVideoColumns(legacyCardSize);
+    if (migrated !== undefined) out.videoColumns = migrated;
+  }
+  // 迁移后（或无论是否迁移）都删掉废弃键，避免脏数据继续同步。
+  if ("videoCardSize" in out) delete out.videoCardSize;
+}
+
+/**
  * 收窄一个 bag：只留认识的键、类型对得上的值；对象型的项与默认值浅合并
  * （防止服务端/导入回来的半份配置把组件读成 undefined）。
  */
@@ -661,6 +723,12 @@ function sanitizeBag(input: unknown): Record<string, unknown> {
     // 否则脏角色/脏属性会被原样带进来）。
     if (key === "readingStyle") {
       out.readingStyle = sanitizeReadingStyle(value);
+      continue;
+    }
+    // 视频列数默认是字符串 "auto"，但历史/跨设备值可能是数字 2–6：类型闸门会按
+    // fallback 的 string 把数字全丢掉，所以这里先特判放行，再由 sanitizeVideoLayoutBag 校验。
+    if (key === "videoColumns") {
+      if (value === "auto" || typeof value === "number") out[key] = value;
       continue;
     }
     // iframe 站点白名单：数组逐项归一成主机名，丢掉空值/非法值，去重。
@@ -737,6 +805,10 @@ function sanitizeBag(input: unknown): Record<string, unknown> {
   if (typeof out.entryLineHeight === "number") {
     out.entryLineHeight = clampEntryLineHeight(out.entryLineHeight);
   }
+
+  // 视频布局（issue #11）：列数必须是 auto 或 2/3/4/5/6（旧临时键 videoCardSize 迁过来后删除）；
+  // 视频区宽度档位也必须是认得的集合值。
+  sanitizeVideoLayoutBag(out, input.videoCardSize);
 
   // 正文字体颜色 / 加粗色跨设备同步：只留合法 hex 或空串（空 = 跟随默认），
   // 非法值丢弃回落默认，免得别的设备写回一个乱七八糟的颜色。
@@ -826,6 +898,8 @@ export const defaultUISettings: UISettings = {
   sidebarVisible: true,
   pictureLayout: "grid",
   gridStyle: "masonry",
+  // 视频视图（issue #11）：默认 auto（原版按宽度自适应），不额外限宽
+  videoColumns: "auto",
   hoverRowHeight: "compact",
   articleListRowHeight: "compact",
   articleQuickActionMode: "expand",

@@ -18,6 +18,8 @@ import { selectionScrollKey } from "@/components/entry-list/scroll-key";
 import { useAISettings } from "@/hooks/useAISettings";
 import { useListTitleTranslations } from "@/hooks/useListTitleTranslations";
 import { useViewRefresh } from "@/hooks/useViewRefresh";
+import { useUISettingKey } from "@/hooks/useUISettings";
+import { videoGridColumnsClass } from "@/lib/video-grid-layout";
 import { VideoIcon } from "@/components/ui/icons";
 import { VideoCard } from "./VideoCard";
 import { MobileEntryActions } from "@/components/mobile/MobileEntryActions";
@@ -90,7 +92,18 @@ export function VideoGrid({
     useEntriesInfinite({ ...params, unreadOnly });
   const { mutate: markManyAsRead } = useMarkManyAsRead();
 
+  // 视频布局（issue #11）：每行几列（自动/2–6），可在「外观 → 按视图设置 → 视频」里调
+  const videoColumns = useUISettingKey("videoColumns");
+
   const entries = useMemo(() => flattenUniqueEntries(data?.pages), [data]);
+
+  // issue #11：auto = 原版 sm 2 / lg 3 / xl 4 的响应式布局；
+  // 固定 2–6 列时由字面量类给出 sm/lg 列模板（单卡封顶 360px、少列居中）。
+  const gridClassName = cn(
+    "grid grid-cols-1 gap-3 p-3 sm:gap-4 sm:p-4",
+    videoGridColumnsClass(videoColumns),
+    "mx-auto w-full",
+  );
   const feedsMap = useMemo(() => {
     const map = new Map<string, Feed>();
     for (const feed of feeds) map.set(feed.id, feed);
@@ -245,14 +258,14 @@ export function VideoGrid({
         )}
       >
         {isLoading ? (
-          <VideoGridSkeleton />
+          <VideoGridSkeleton gridClassName={gridClassName} />
         ) : entries.length === 0 ? (
           <div className="flex min-h-[40vh] flex-col items-center justify-center gap-2 p-8 text-sm text-muted-foreground opacity-70">
             <VideoIcon className="size-10" />
             <span>{t("entry_list.no_videos")}</span>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 sm:gap-4 sm:p-4 lg:grid-cols-3 xl:grid-cols-4">
+          <div className={gridClassName}>
             {entries.map((entry: Entry) => (
               <VideoCard
                 key={entry.id}
@@ -291,9 +304,9 @@ export function VideoGrid({
   );
 }
 
-function VideoGridSkeleton() {
+function VideoGridSkeleton({ gridClassName }: { gridClassName: string }) {
   return (
-    <div className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-2 sm:gap-4 sm:p-4 lg:grid-cols-3 xl:grid-cols-4">
+    <div className={gridClassName}>
       {Array.from({ length: 8 }).map((_, index) => (
         <div
           key={index}
