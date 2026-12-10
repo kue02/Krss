@@ -67,7 +67,7 @@ func TestAIHandler_SynthesizeSpeech_ProxiesAudio(t *testing.T) {
 
 	mockService := mock.NewMockAIService(ctrl)
 	mockService.EXPECT().
-		GetTTSConfig(gomock.Any()).
+		GetTTSConfig(gomock.Any(), gomock.Any()).
 		Return(service.TTSConfig{BaseURL: upstream.URL, APIKey: "sk-test", Model: "tts-1", Voice: "alloy"}, nil)
 
 	h := handler.NewAIHandlerHelper(mockService)
@@ -110,7 +110,7 @@ func TestAIHandler_SynthesizeSpeech_UsesConfigDefaults(t *testing.T) {
 
 	mockService := mock.NewMockAIService(ctrl)
 	mockService.EXPECT().
-		GetTTSConfig(gomock.Any()).
+		GetTTSConfig(gomock.Any(), gomock.Any()).
 		Return(service.TTSConfig{BaseURL: upstream.URL, APIKey: "sk-test", Model: "tts-1", Voice: "alloy"}, nil)
 
 	h := handler.NewAIHandlerHelper(mockService)
@@ -140,7 +140,7 @@ func TestAIHandler_SynthesizeSpeech_UpstreamError(t *testing.T) {
 
 	mockService := mock.NewMockAIService(ctrl)
 	mockService.EXPECT().
-		GetTTSConfig(gomock.Any()).
+		GetTTSConfig(gomock.Any(), gomock.Any()).
 		Return(service.TTSConfig{BaseURL: upstream.URL, APIKey: "sk-test", Model: "tts-1", Voice: "alloy"}, nil)
 
 	h := handler.NewAIHandlerHelper(mockService)
@@ -160,7 +160,7 @@ func TestAIHandler_SynthesizeSpeech_NotConfigured(t *testing.T) {
 
 	mockService := mock.NewMockAIService(ctrl)
 	mockService.EXPECT().
-		GetTTSConfig(gomock.Any()).
+		GetTTSConfig(gomock.Any(), gomock.Any()).
 		Return(service.TTSConfig{}, errTTSNotConfigured)
 
 	h := handler.NewAIHandlerHelper(mockService)
@@ -193,7 +193,7 @@ func TestAIHandler_SynthesizeSpeech_CachesAudio(t *testing.T) {
 	defer upstream.Close()
 
 	mockService := mock.NewMockAIService(ctrl)
-	mockService.EXPECT().GetTTSConfig(gomock.Any()).Return(service.TTSConfig{
+	mockService.EXPECT().GetTTSConfig(gomock.Any(), gomock.Any()).Return(service.TTSConfig{
 		BaseURL: upstream.URL,
 		APIKey:  "sk-test",
 		Model:   "tts-1",

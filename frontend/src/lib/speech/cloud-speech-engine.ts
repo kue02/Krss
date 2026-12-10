@@ -13,6 +13,8 @@ import type {
 } from "./browser-speech-engine";
 
 export interface CloudSpeechConfig {
+  /** 指定 TTS 服务商 id（空 = 跟随当前使用中的 AI 服务商）。 */
+  provider?: string;
   voice?: string;
   model?: string;
   speed?: number;
@@ -32,6 +34,9 @@ export function buildTtsRequestBody(
     text,
     format: cfg.format ?? "mp3",
   };
+  if (cfg.provider !== undefined && cfg.provider !== "") {
+    body.provider = cfg.provider;
+  }
   if (cfg.voice !== undefined && cfg.voice !== "") {
     body.voice = cfg.voice;
   }

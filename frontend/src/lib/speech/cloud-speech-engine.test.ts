@@ -84,6 +84,15 @@ describe("buildTtsRequestBody", () => {
     expect(body).not.toHaveProperty("voice");
     expect(body).not.toHaveProperty("model");
   });
+
+  it("指定服务商时带上 provider，空串则省略", () => {
+    expect(
+      buildTtsRequestBody("hi", { provider: "tts-only" }).provider,
+    ).toBe("tts-only");
+    expect(buildTtsRequestBody("hi", { provider: "" })).not.toHaveProperty(
+      "provider",
+    );
+  });
 });
 
 describe("createCloudSpeechEngine", () => {

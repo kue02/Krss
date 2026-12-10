@@ -400,6 +400,8 @@ interface UISettings {
   ttsCloudVoice: string;
   /** PART 3：自定义云端模型（空 = 交给后端默认/跟随 AI） */
   ttsCloudModel: string;
+  /** PART 3：云端 TTS 指定服务商 id（空 = 跟随当前使用中的 AI 服务商） */
+  ttsProviderId: string;
   /**
    * 「滚动标已读」的总开关形态（2026-09-17 收口，用户要求）：
    * off = 全关（各视图的「已读判定」不再生效）；on = 全开；perView = 允许下面按视图覆盖。
@@ -555,6 +557,7 @@ export const DEVICE_SCOPED_UI_KEYS = [
   "ttsVoiceSource",
   "ttsCloudVoice",
   "ttsCloudModel",
+  "ttsProviderId",
 ] as const;
 
 const DEVICE_SCOPED = new Set<string>(DEVICE_SCOPED_UI_KEYS);
@@ -924,6 +927,7 @@ export const defaultUISettings: UISettings = {
   ttsVoiceSource: "ai",
   ttsCloudVoice: "",
   ttsCloudModel: "",
+  ttsProviderId: "",
   scrollReadTimingByView: {
     article: "scrollPast",
     picture: "scrollPast",

@@ -156,6 +156,7 @@ describe("界面设置整包：尺寸类按设备分套（21 批）", () => {
       "ttsVoiceSource",
       "ttsCloudVoice",
       "ttsCloudModel",
+      "ttsProviderId",
     ]);
   });
 });
