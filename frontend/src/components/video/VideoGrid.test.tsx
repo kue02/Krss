@@ -140,6 +140,19 @@ vi.mock("@/components/mobile/MobileEntryActions", () => ({
   MobileEntryActions: () => null,
 }));
 
+// issue #11：视频布局设置探针（默认 4 列 / 不限制宽度，可被单个用例改）
+const videoSettings = vi.hoisted(() => ({
+  columns: 4 as number,
+  maxWidth: "none" as string,
+}));
+vi.mock("@/hooks/useUISettings", () => ({
+  useUISettingKey: (key: string) => {
+    if (key === "videoColumns") return videoSettings.columns;
+    if (key === "videoCardMaxWidth") return videoSettings.maxWidth;
+    return undefined;
+  },
+}));
+
 import { VideoGrid } from "./VideoGrid";
 
 const feed = {
@@ -190,6 +203,8 @@ describe("VideoGrid 列表翻译接线", () => {
   beforeEach(() => {
     hookCalls.length = 0;
     cardProps.length = 0;
+    videoSettings.columns = 4;
+    videoSettings.maxWidth = "none";
     state.entries = [makeEntry("a"), makeEntry("b")];
     state.feeds = [feed];
     state.aiSettings = {
@@ -247,5 +262,23 @@ describe("VideoGrid 列表翻译接线", () => {
     for (const props of cardProps) {
       expect(props.targetLanguage).toBe("en");
     }
+  });
+
+  it("按 videoColumns 设置渲染宽屏列数类名（issue #11）", () => {
+    videoSettings.columns = 3;
+    const { container } = renderGrid();
+    const grid = container.querySelector(".grid");
+    expect(grid).toBeTruthy();
+    expect(grid!.className).toContain("lg:grid-cols-3");
+    // 默认 4 列不应残留
+    expect(grid!.className).not.toContain("lg:grid-cols-4");
+  });
+
+  it("按 videoCardMaxWidth 设置给网格加容器最大宽度（issue #11）", () => {
+    videoSettings.maxWidth = "w1440";
+    const { container } = renderGrid();
+    const grid = container.querySelector(".grid");
+    expect(grid).toBeTruthy();
+    expect(grid!.className).toContain("max-w-[1440px]");
   });
 });
