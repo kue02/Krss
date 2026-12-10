@@ -19,6 +19,7 @@ import { normalizeSettings } from "./settings-schema";
 import type { CredentialSiteLabels } from "./settings-schema";
 import { CredentialField } from "./CredentialField";
 import { ActionResultView, parseActionResult } from "./action-result";
+import { QrLoginModal } from "./QrLoginModal";
 import type {
   ActionResponse,
   PluginMeta,
@@ -101,6 +102,11 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
   const [actionResults, setActionResults] = useState<Record<string, ActionResponse>>({});
   const [runningAction, setRunningAction] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<SettingsAction | null>(null);
+  // 扫码登录动作（qr 结果不占 actionResults 版面，改为宿主通用弹窗渲染，契约 v2 §4.4）
+  const [qrAction, setQrAction] = useState<{
+    action: SettingsAction;
+    response: Extract<ActionResponse, { kind: "qr" }>;
+  } | null>(null);
 
   // 载入设置 + 站点凭证，并补上 schema 缺省值。snapshot 作为「已保存」基线用于脏判断/重置。
   const load = useCallback(async () => {
@@ -219,7 +225,16 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
         if (result.message) showToast(result.message);
         invalidate(result.refresh);
         const parsed = parseActionResult(result);
-        if (parsed.kind === "toast") {
+        if (parsed.kind === "qr") {
+          // qr 结果不占 actionResults 版面，改由宿主通用扫码弹窗渲染（契约 v2 §4.4，零站点适配）。
+          setActionResults((prev) => {
+            if (!(action.id in prev)) return prev;
+            const next = { ...prev };
+            delete next[action.id];
+            return next;
+          });
+          setQrAction({ action, response: parsed });
+        } else if (parsed.kind === "toast") {
           setActionResults((prev) => {
             const next = { ...prev };
             delete next[action.id];
@@ -313,6 +328,8 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
             help={field.help}
             disabled={field.disabled}
             invalid={invalid}
+            multiline={field.multiline}
+            rows={field.rows}
           />
         </div>
       );
@@ -420,6 +437,17 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
     );
   };
 
+  const saveButton = (
+    <button
+      type="button"
+      onClick={() => void handleSave()}
+      disabled={saving || !dirty}
+      className="rounded-full bg-accent px-3.5 py-1.5 text-xs font-medium text-accent-foreground transition-opacity duration-200 disabled:opacity-50"
+    >
+      {saving ? t("plugins.schema_saving") : t("plugins.schema_save")}
+    </button>
+  );
+
   const renderGroupBody = (group: SettingsGroup): ReactNode => {
     const fields = group.fields ?? [];
     const usedActions = new Set<string>();
@@ -427,11 +455,20 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
     const actionNodes = (group.actions ?? [])
       .filter((action) => !usedActions.has(action.id))
       .map((action) => renderActionButton(action));
+    // 单组 schema 把 Save 放进组内 action 行最前（对齐旧 Bark/RSSHub/Bili 的按钮布局）；
+    // 多组时 Save 仍留在底部，见下方底部按钮的 singleGroup 判断。
+    const singleGroup = schema.groups.length === 1;
+    const showActionRow = actionNodes.length > 0 || singleGroup;
     return (
       <div className="space-y-3">
         {group.description && <p className="text-xs text-muted-foreground">{group.description}</p>}
         {fieldNodes}
-        {actionNodes.length > 0 && <div className="flex flex-wrap items-center gap-2">{actionNodes}</div>}
+        {showActionRow && (
+          <div className="flex flex-wrap items-center gap-2">
+            {singleGroup && saveButton}
+            {actionNodes}
+          </div>
+        )}
       </div>
     );
   };
@@ -483,24 +520,20 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
         ))
       )}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => void handleSave()}
-          disabled={saving || !dirty}
-          className="rounded-full bg-accent px-3.5 py-1.5 text-xs font-medium text-accent-foreground transition-opacity duration-200 disabled:opacity-50"
-        >
-          {saving ? t("plugins.schema_saving") : t("plugins.schema_save")}
-        </button>
-        <button
-          type="button"
-          onClick={handleReset}
-          disabled={saving || !dirty}
-          className="rounded-full border border-border px-3.5 py-1.5 text-xs font-medium transition-colors duration-200 hover:bg-item-hover disabled:opacity-50"
-        >
-          {t("plugins.schema_reset")}
-        </button>
-      </div>
+      {/* 多组 schema 才在底部放 Save/Reset；单组已把 Save 放进组内 action 行，Reset 不显示。 */}
+      {schema.groups.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {saveButton}
+          <button
+            type="button"
+            onClick={handleReset}
+            disabled={saving || !dirty}
+            className="rounded-full border border-border px-3.5 py-1.5 text-xs font-medium transition-colors duration-200 hover:bg-item-hover disabled:opacity-50"
+          >
+            {t("plugins.schema_reset")}
+          </button>
+        </div>
+      )}
 
       {pendingAction && pendingAction.confirm && (
         <AlertDialog isOpen onOpenChange={(next) => !next && setPendingAction(null)}>
@@ -537,6 +570,26 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
             </AlertDialog.Container>
           </AlertDialog.Backdrop>
         </AlertDialog>
+      )}
+
+      {qrAction && (
+        <QrLoginModal
+          pluginId={plugin.id}
+          image={qrAction.response.image}
+          poll={qrAction.response.poll}
+          statusMap={qrAction.response.statusMap}
+          expiresAt={qrAction.response.expiresAt}
+          onClose={() => setQrAction(null)}
+          onSuccess={() => {
+            setQrAction(null);
+            void load();
+          }}
+          onRetry={() => {
+            const action = qrAction.action;
+            setQrAction(null);
+            void runAction(action);
+          }}
+        />
       )}
     </div>
   );

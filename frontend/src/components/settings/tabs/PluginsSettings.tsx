@@ -513,6 +513,9 @@ function PluginSettingsPanel({ plugin }: { plugin: PluginMeta }) {
   const hasManifestSections = plugin.sections.some(
     (section) => section.fields.length > 0,
   );
+  // P6 待删：这条「旧 manifest sections / 自绘 settings.section 页」兜底路径，只为尚未声明
+  // settings.schema 的插件保留。已声明 schema 的插件（含 bili/zhihu）在函数开头就 return 了，
+  // 不会落到这里，因此旧的 page 不会挡住通用表单；等全部插件迁到 schema 后整段删除。
   const hasPages = contributions.some(
     (item) => item.plugin === plugin.id && item.page && !item.op,
   );

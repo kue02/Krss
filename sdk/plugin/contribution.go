@@ -253,6 +253,11 @@ type SchemaAction struct {
 	Confirm     *SchemaConfirm `json:"confirm,omitempty"`
 	Fields      []Field        `json:"fields,omitempty"`
 	Permissions []string       `json:"permissions,omitempty"`
+	// PollAction 仅当 Result=="qr" 时使用：扫码动作（如 login.start）返回 qr 后，宿主按它轮询
+	// 这个插件动作（如 login.poll）拿登录状态。它会额外编译出一条隐藏的 settings.section 贡献，
+	// 只用于 invoke 门——因为 login.poll 通常不写进 groups[].actions[]，否则 plugin_service.Invoke
+	// 的 findContribution 命中不到、报 ErrPluginSurfaceUndeclared。前端只遍历 schema.actions，不会渲染它。
+	PollAction string `json:"pollAction,omitempty"`
 }
 
 // SchemaGroup settings.schema.groups[] 的作者态分组（v2 §3.2）。
@@ -306,6 +311,21 @@ func SchemaActionsToContributions(pluginID string, groups []SchemaGroup) []Contr
 				contribution.Confirm = action.Confirm.Title
 			}
 			out = append(out, contribution)
+			// 扫码动作的轮询动作也要一条（隐藏的）settings.section 贡献：login.poll 一般不在
+			// groups[].actions[] 里，没有这条贡献 findContribution 就命中不到、Invoke 报
+			// ErrPluginSurfaceUndeclared。它只做 invoke 门（Label 空、前端不渲染），权限沿用父
+			// qr action 的动作级权限。action id 全局唯一，已出现过就不再重复生成。
+			if action.PollAction != "" && !seen[action.PollAction] {
+				seen[action.PollAction] = true
+				out = append(out, Contribution{
+					Plugin:             pluginID,
+					ID:                 "settings." + group.ID + "." + action.PollAction,
+					Surface:            SurfaceSettingsSection,
+					Action:             action.PollAction,
+					Selection:          SelectionNone,
+					RequirePermissions: normalizeRequirePermissions(action.Permissions),
+				})
+			}
 		}
 	}
 	return out

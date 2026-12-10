@@ -329,6 +329,11 @@ export interface SettingsAction {
   result?: SettingsActionResult;
   /** 动作级权限要求（归一进 PluginContribution.requirePermissions） */
   permissions?: string[];
+  /**
+   * 仅 `result:"qr"` 的扫码动作使用：宿主轮询的插件动作 id（如 `login.poll`）。
+   * 前端只透传、不渲染；后端据此额外编译一条隐藏的 settings.section 贡献用于 invoke 门。
+   */
+  pollAction?: string;
 }
 
 /** 设置分组（§3.2） */
@@ -358,13 +363,31 @@ export interface QrPoll {
   intervalMs?: number;
 }
 
-/** 二维码状态（宿主轮询 qr 状态动作的返回） */
-export type QrStatus =
-  | { state: "pending"; message?: string }
-  | { state: "scanned"; message?: string }
-  | { state: "confirmed"; message?: string }
-  | { state: "expired"; message?: string }
-  | { state: "failed"; message: string };
+/** 二维码状态值（契约 v2 §4.4 qr 协议枚举） */
+export type QrStatusValue =
+  | "loading"
+  | "not_scanned"
+  | "scanned"
+  | "success"
+  | "expired"
+  | "risk_control"
+  | "error";
+
+/**
+ * 状态词 → 宿主状态枚举映射（契约 v2 §4.4「按 statusMap 渲染」）。
+ * 插件可用自己的状态词（如 `waiting`），这里映射到宿主统一枚举；缺省时宿主直接把原始状态当枚举用。
+ */
+export type QrStatusMap = Record<string, QrStatusValue>;
+
+/**
+ * 二维码轮询结果（插件 `login.poll` 动作返回，契约 v2 §4.4）。
+ * `status` 是宿主可识别的状态枚举；成功时带 `credentials` 供宿主落库到站点凭证库。
+ */
+export interface QrPollResult {
+  status: QrStatusValue;
+  message?: string;
+  credentials?: { site: string; values: Record<string, string> };
+}
 
 /** 预览表格一行 */
 export interface PreviewRow {
@@ -405,7 +428,16 @@ export type ActionResponse =
   | { kind: "toast"; message: string; level?: "success" | "error" | "info" }
   | { kind: "inline"; message: string; level?: "success" | "error" | "info" }
   | { kind: "dialog"; title: string; body: string; danger?: boolean }
-  | { kind: "qr"; url: string; poll: QrPoll; message?: string }
+  | {
+      kind: "qr";
+      /** 二维码图片（data URL 或图床 URL）；兼容旧字段 `url`（宿主解析时回退） */
+      image: string;
+      /** 二维码过期时间（epoch 毫秒，可选；宿主可用于提前停轮询） */
+      expiresAt?: number;
+      poll: QrPoll;
+      statusMap?: QrStatusMap;
+      message?: string;
+    }
   | { kind: "preview"; title?: string; rows: PreviewRow[]; diff?: DiffBlock[] }
   | { kind: "review"; title?: string; rows: ReviewRow[]; submitAction?: string | SettingsAction }
   | { kind: "hostOps"; ops?: HostOp[]; ok?: boolean; applied?: number; errors?: string[] }
