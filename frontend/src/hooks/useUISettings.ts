@@ -23,12 +23,10 @@ import {
 import type { ArticlePaneFrame } from "@/lib/article-pane-style";
 import { normalizeIframeVideoHost } from "@/lib/video-embed";
 import {
-  legacyVideoColumnsToCardSize,
-  normalizeVideoCardSize,
   VIDEO_CARD_MAX_WIDTH_OPTIONS,
-  VIDEO_CARD_SIZE_OPTIONS,
+  VIDEO_COLUMNS_OPTIONS,
   type VideoCardMaxWidth,
-  type VideoCardSize,
+  type VideoColumns,
 } from "@/lib/video-grid-layout";
 import {
   resolveReadingStyle,
@@ -208,13 +206,11 @@ interface UISettings {
    */
   gridStyle: "masonry" | "square";
   /**
-   * 视频视图（issue #11）：卡片大小档位，同时控制单卡最大宽度与最多列数。
-   *  - compact  小：单卡 ≤320px，lg 4 列 / xl 5 列
-   *  - standard 中：单卡 ≤380px，lg 3 列 / xl 4 列（默认，1570px 宽下 4 列）
-   *  - large    大：单卡 ≤460px，lg 及以上 3 列
-   * 小于 lg 的屏幕走 1/2 列响应式兜底，不套用单卡最大宽度。
+   * 视频视图（issue #11 第三次改版）：每行显示几列，2/3/4/5/6 直选。
+   * 单卡最大宽度固定 360px；少列（尤其 2 列）时网格居中、不铺满整屏，避免两张巨卡。
+   * 小于 lg 的屏幕仍走 1/2 列响应式兜底，不套用固定列数。
    */
-  videoCardSize: VideoCardSize;
+  videoColumns: VideoColumns;
   /**
    * 视频视图：整个网格容器的最大宽度（none = 铺满，不额外限宽），不改变单卡大小。
    */
@@ -590,7 +586,7 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "experimentalArticleHover",
   "experimentalArticleRows",
   "gridStyle",
-  "videoCardSize",
+  "videoColumns",
   "videoCardMaxWidth",
   "hoverRowHeight",
   "articleListRowHeight",
@@ -668,32 +664,56 @@ const ARTICLE_PANE_FRAMES = new Set<string>(["subtle", "none", "full"]);
 const TOC_SIDES = new Set<string>(["left", "right"]);
 
 /**
- * 视频布局（issue #11）脏值清洗：卡片大小只认三档、老 videoColumns 按观感迁移；
+ * 上个未发布改版的临时键 `videoCardSize` → 新的列数（compact→5 / standard→4 / large→3）。
+ * 迁移后这个键会被删除，避免脏数据继续跨设备同步。
+ */
+function legacyVideoCardSizeToVideoColumns(value: string): VideoColumns | undefined {
+  switch (value) {
+    case "compact":
+      return 5;
+    case "standard":
+      return 4;
+    case "large":
+      return 3;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * 视频布局（issue #11 第三次改版）脏值清洗：列数只认 2/3/4/5/6，
+ * 非法值删除、让读取方回落默认 4；旧临时键 `videoCardSize` 按观感迁移成列数后删除；
  * 视频区宽度档位必须是认得的集合值，认不得就删掉、让读取方回落默认。
  * 抽成纯函数既供 sanitizeBag 调用，也便于单测锁定容错。
  */
 export function sanitizeVideoLayoutBag(
   out: Record<string, unknown>,
-  legacyVideoColumns?: unknown,
+  legacyVideoCardSize?: unknown,
 ): void {
-  // 老数据只有 videoColumns（2–6）：按接近的观感迁成卡片大小，不丢用户设置。
-  // 跨设备同步可能带来「字符串但不认得的脏档位」，同样回退老值，而不是直接抹掉。
-  const currentCardSizeValid =
-    typeof out.videoCardSize === "string" &&
-    (VIDEO_CARD_SIZE_OPTIONS as readonly string[]).includes(out.videoCardSize);
-  if (!currentCardSizeValid && legacyVideoColumns !== undefined) {
-    out.videoCardSize = legacyVideoColumnsToCardSize(legacyVideoColumns);
-  }
-  if (out.videoCardSize !== undefined) {
+  // 合法列数 = 数字且在 [2,3,4,5,6] 里；字符串 / 越界 / 布尔等脏值一律删掉。
+  if (out.videoColumns !== undefined) {
     if (
-      typeof out.videoCardSize !== "string" ||
-      !(VIDEO_CARD_SIZE_OPTIONS as readonly string[]).includes(out.videoCardSize)
+      typeof out.videoColumns !== "number" ||
+      !(VIDEO_COLUMNS_OPTIONS as readonly number[]).includes(out.videoColumns)
     ) {
-      delete out.videoCardSize;
-    } else {
-      out.videoCardSize = normalizeVideoCardSize(out.videoCardSize);
+      delete out.videoColumns;
     }
   }
+  // 兼容上个未发布改版的临时键 videoCardSize：
+  // 只有在没有合法 videoColumns 时才按观感迁移（有合法列数则优先用它）。
+  const legacyCardSize =
+    typeof legacyVideoCardSize === "string"
+      ? legacyVideoCardSize
+      : typeof out.videoCardSize === "string"
+        ? out.videoCardSize
+        : undefined;
+  if (out.videoColumns === undefined && legacyCardSize !== undefined) {
+    const migrated = legacyVideoCardSizeToVideoColumns(legacyCardSize);
+    if (migrated !== undefined) out.videoColumns = migrated;
+  }
+  // 迁移后（或无论是否迁移）都删掉废弃键，避免脏数据继续同步。
+  if ("videoCardSize" in out) delete out.videoCardSize;
+  // 视频区宽度档位必须是认得的集合值，认不得就删掉、让读取方回落 none。
   if (
     typeof out.videoCardMaxWidth === "string" &&
     !VIDEO_CARD_MAX_WIDTH_OPTIONS.includes(out.videoCardMaxWidth as VideoCardMaxWidth)
@@ -795,9 +815,9 @@ function sanitizeBag(input: unknown): Record<string, unknown> {
     out.entryLineHeight = clampEntryLineHeight(out.entryLineHeight);
   }
 
-  // 视频布局（issue #11）：卡片大小必须是认得的档位（老 videoColumns 迁过来）；
+  // 视频布局（issue #11）：列数必须是 2/3/4/5/6（旧临时键 videoCardSize 迁过来后删除）；
   // 视频区宽度档位也必须是认得的集合值。
-  sanitizeVideoLayoutBag(out, input.videoColumns);
+  sanitizeVideoLayoutBag(out, input.videoCardSize);
 
   // 正文字体颜色 / 加粗色跨设备同步：只留合法 hex 或空串（空 = 跟随默认），
   // 非法值丢弃回落默认，免得别的设备写回一个乱七八糟的颜色。
@@ -887,8 +907,8 @@ export const defaultUISettings: UISettings = {
   sidebarVisible: true,
   pictureLayout: "grid",
   gridStyle: "masonry",
-  // 视频视图（issue #11）：默认「中」档（1570px 宽下约 4 列，保持改版前观感），不额外限宽
-  videoCardSize: "standard",
+  // 视频视图（issue #11 第三次改版）：默认每行 4 列，不额外限宽
+  videoColumns: 4,
   videoCardMaxWidth: "none",
   hoverRowHeight: "compact",
   articleListRowHeight: "compact",

@@ -1,50 +1,36 @@
 import { describe, expect, it } from "vitest";
 import {
-  legacyVideoColumnsToCardSize,
-  normalizeVideoCardSize,
+  normalizeVideoColumns,
+  videoGridColumnsClass,
   videoGridMaxWidthClass,
-  videoGridSizeClass,
 } from "./video-grid-layout";
 
-describe("video-grid-layout（issue #11）", () => {
-  it("normalizeVideoCardSize 只认三档，非法值回落中档", () => {
-    expect(normalizeVideoCardSize("compact")).toBe("compact");
-    expect(normalizeVideoCardSize("standard")).toBe("standard");
-    expect(normalizeVideoCardSize("large")).toBe("large");
-    expect(normalizeVideoCardSize("small")).toBe("standard");
-    expect(normalizeVideoCardSize(3)).toBe("standard");
-    expect(normalizeVideoCardSize(undefined)).toBe("standard");
+describe("video-grid-layout（issue #11 第三次改版：列数直选）", () => {
+  it("normalizeVideoColumns 只认 2/3/4/5/6，非法值回落默认 4", () => {
+    for (const columns of [2, 3, 4, 5, 6] as const) {
+      expect(normalizeVideoColumns(columns)).toBe(columns);
+    }
+    for (const bad of [1, 7, 0, -2, 2.5, "4", null, undefined, true]) {
+      expect(normalizeVideoColumns(bad)).toBe(4);
+    }
   });
 
-  it("legacyVideoColumnsToCardSize 把老列数迁成接近的卡片大小", () => {
-    expect(legacyVideoColumnsToCardSize(2)).toBe("large");
-    expect(legacyVideoColumnsToCardSize(3)).toBe("large");
-    expect(legacyVideoColumnsToCardSize(4)).toBe("standard");
-    expect(legacyVideoColumnsToCardSize(5)).toBe("compact");
-    expect(legacyVideoColumnsToCardSize(6)).toBe("compact");
-    expect(legacyVideoColumnsToCardSize("4")).toBe("standard");
+  it("videoGridColumnsClass 输出字面量列模板（单卡 360px 封顶 + 居中），Tailwind 能扫描到", () => {
+    for (const columns of [2, 3, 4, 5, 6] as const) {
+      const cls = videoGridColumnsClass(columns);
+      expect(cls).toContain(`lg:grid-cols-[repeat(${columns},minmax(0,360px))]`);
+      expect(cls).toContain("lg:justify-center");
+    }
   });
 
-  it("videoGridSizeClass 输出字面量自动列数模板（Tailwind 能扫描到）且非法值不返回 undefined", () => {
-    expect(videoGridSizeClass("compact")).toContain(
-      "lg:grid-cols-[repeat(4,minmax(0,320px))]",
-    );
-    expect(videoGridSizeClass("compact")).toContain(
-      "xl:grid-cols-[repeat(5,minmax(0,320px))]",
-    );
-    expect(videoGridSizeClass("standard")).toContain(
-      "lg:grid-cols-[repeat(3,minmax(0,380px))]",
-    );
-    expect(videoGridSizeClass("standard")).toContain(
-      "xl:grid-cols-[repeat(4,minmax(0,380px))]",
-    );
-    expect(videoGridSizeClass("large")).toContain(
-      "lg:grid-cols-[repeat(3,minmax(0,460px))]",
-    );
-    // 非法档位走归一化，绝不返回 undefined（否则 className 会出现 "undefined"）
+  it("videoGridColumnsClass 对非法列数走归一化，绝不返回 undefined（回落默认 4 列）", () => {
+    const fallback = videoGridColumnsClass(4);
     expect(
-      videoGridSizeClass("huge" as unknown as Parameters<typeof videoGridSizeClass>[0]),
-    ).toBe(videoGridSizeClass("standard"));
+      videoGridColumnsClass("huge" as unknown as Parameters<typeof videoGridColumnsClass>[0]),
+    ).toBe(fallback);
+    expect(
+      videoGridColumnsClass(99 as unknown as Parameters<typeof videoGridColumnsClass>[0]),
+    ).toBe(fallback);
   });
 
   it("videoGridMaxWidthClass 把档位映射成容器 max-width，none 为空串（铺满）", () => {
