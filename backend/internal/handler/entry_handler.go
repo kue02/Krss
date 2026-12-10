@@ -196,12 +196,13 @@ func (h *EntryHandler) Search(c echo.Context) error {
 	}
 
 	result, err := h.service.SearchEntries(c.Request().Context(), service.EntrySearchParams{
-		Keyword:     keyword,
-		Limit:       limit,
-		Offset:      offset,
-		FeedID:      feedID,
-		UnreadOnly:  parseBoolQuery(c.QueryParam("unreadOnly")),
-		StarredOnly: parseBoolQuery(c.QueryParam("starredOnly")),
+		Keyword:         keyword,
+		Limit:           limit,
+		Offset:          offset,
+		FeedID:          feedID,
+		UnreadOnly:      parseBoolQuery(c.QueryParam("unreadOnly")),
+		StarredOnly:     parseBoolQuery(c.QueryParam("starredOnly")),
+		PrioritizeTitle: true,
 	})
 	if err != nil {
 		logger.Error("entry search failed", "module", "handler", "action", "search", "resource", "entry", "result", "failed", "error", err)

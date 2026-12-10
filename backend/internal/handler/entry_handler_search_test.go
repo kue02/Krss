@@ -26,7 +26,7 @@ func TestEntryHandler_Search_Success(t *testing.T) {
 
 	title := "Steam 喜+1"
 	mockService.EXPECT().
-		SearchEntries(gomock.Any(), service.EntrySearchParams{Keyword: "steam", Limit: 20}).
+		SearchEntries(gomock.Any(), service.EntrySearchParams{Keyword: "steam", Limit: 20, PrioritizeTitle: true}).
 		Return(service.EntrySearchResult{
 			Hits:  []service.EntrySearchHit{{Entry: model.Entry{ID: 7, FeedID: 3, Title: &title}, Snippet: "Steam 喜+1 的正文"}},
 			Total: 1,
@@ -60,7 +60,7 @@ func TestEntryHandler_Search_PassesScopeAndPaging(t *testing.T) {
 	title := "x"
 	mockService.EXPECT().
 		SearchEntries(gomock.Any(), service.EntrySearchParams{
-			Keyword: "steam", Limit: 10, Offset: 10, FeedID: &feedID, UnreadOnly: true, StarredOnly: true,
+			Keyword: "steam", Limit: 10, Offset: 10, FeedID: &feedID, UnreadOnly: true, StarredOnly: true, PrioritizeTitle: true,
 		}).
 		Return(service.EntrySearchResult{
 			Hits:  []service.EntrySearchHit{{Entry: model.Entry{ID: 1, Title: &title}}},
@@ -107,7 +107,7 @@ func TestEntryHandler_Search_ClampsLimit(t *testing.T) {
 	c, rec := newTestContext(e, req)
 
 	mockService.EXPECT().
-		SearchEntries(gomock.Any(), service.EntrySearchParams{Keyword: "x", Limit: 30}).
+		SearchEntries(gomock.Any(), service.EntrySearchParams{Keyword: "x", Limit: 30, PrioritizeTitle: true}).
 		Return(service.EntrySearchResult{Hits: []service.EntrySearchHit{}, Total: 0}, nil)
 
 	err := h.Search(c)

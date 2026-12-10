@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -173,4 +174,130 @@ func firstTitle(hits []repository.SearchHit) string {
 		return ""
 	}
 	return *hits[0].Entry.Title
+}
+
+// 刷新入库（ReadableContent 为空）不得把已缓存的「阅读全文」从 search_text 里抹掉（Issue #10 A 期）。
+// 复现：CreateOrUpdate → UpdateReadableContent 写一段 HTML 全文 → 再 CreateOrUpdate 同一条（readable 为空、标题改掉）。
+func TestEntryRepository_CreateOrUpdate_PreservesReadableInSearchText(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := repository.NewEntryRepository(db)
+	ctx := context.Background()
+
+	feedID := testutil.SeedFeed(t, db, model.Feed{Title: "Feed", URL: "https://example.com/feed-preserve"})
+	title1 := "旧标题"
+	content1 := "摘要正文"
+	url := "https://example.com/preserve-post"
+	entryHash := hashString(url)
+
+	require.NoError(t, repo.CreateOrUpdate(ctx, model.Entry{
+		FeedID: feedID, Title: &title1, Content: &content1, URL: &url, Hash: entryHash,
+	}))
+
+	var id int64
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT id FROM entries WHERE feed_id = ? AND hash = ?`, feedID, entryHash).Scan(&id))
+
+	readableHTML := "<p>这里有一段<b>独家全文词</b>的正文</p>"
+	require.NoError(t, repo.UpdateReadableContent(ctx, id, readableHTML))
+
+	// 模拟 feed 刷新：ReadableContent 为空、标题更新
+	title2 := "新标题"
+	require.NoError(t, repo.CreateOrUpdate(ctx, model.Entry{
+		FeedID: feedID, Title: &title2, Content: &content1, URL: &url, Hash: entryHash,
+	}))
+
+	var searchText, readable string
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT search_text, COALESCE(readable_content, '') FROM entries WHERE id = ?`, id).
+		Scan(&searchText, &readable))
+
+	// 已缓存全文仍在库、且仍参与检索
+	require.Contains(t, readable, "独家全文词")
+	require.Contains(t, searchText, "独家全文词")
+	// 新标题也进入了 search_text
+	require.Contains(t, searchText, "新标题")
+
+	var count int
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM entries WHERE feed_id = ? AND hash = ?`, feedID, entryHash).Scan(&count))
+	require.Equal(t, 1, count)
+}
+
+// 兼容路径（旧 URL 派生 hash 原地升级成 GUID hash）同样不得抹掉已缓存的阅读全文。
+func TestEntryRepository_CreateOrUpdate_CompatUpgradePreservesReadableInSearchText(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := repository.NewEntryRepository(db)
+	ctx := context.Background()
+
+	feedID := testutil.SeedFeed(t, db, model.Feed{Title: "Feed", URL: "https://example.com/feed-compat-preserve"})
+	legacyURL := "https://example.com/legacy-preserve"
+	legacyHash := hashString(legacyURL)
+	oldTitle := "旧标题"
+	readableHTML := "<p>旧文里的<b>独家全文词</b></p>"
+
+	testutil.SeedEntry(t, db, model.Entry{
+		FeedID: feedID, Title: &oldTitle, URL: &legacyURL, Hash: legacyHash, ReadableContent: &readableHTML,
+	})
+
+	guidHash := hashString("guid-preserve-1")
+	newTitle := "新标题"
+	content := "新摘要"
+	require.NoError(t, repo.CreateOrUpdate(ctx, model.Entry{
+		FeedID: feedID, Title: &newTitle, Content: &content, URL: &legacyURL, Hash: guidHash,
+	}))
+
+	var count int
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM entries WHERE feed_id = ? AND url = ?`, feedID, legacyURL).Scan(&count))
+	require.Equal(t, 1, count)
+
+	var searchText, readable, gotHash string
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT search_text, COALESCE(readable_content, ''), hash FROM entries WHERE feed_id = ? AND url = ?`, feedID, legacyURL).
+		Scan(&searchText, &readable, &gotHash))
+
+	require.Equal(t, guidHash, gotHash)
+	require.Contains(t, readable, "独家全文词")
+	require.Contains(t, searchText, "独家全文词")
+	require.Contains(t, searchText, "新标题")
+}
+
+// 旧 Search 保持纯 published_at DESC 语义（不因标题命中提前），只有 PrioritizeTitle=true 才标题优先。
+func TestEntryRepository_Search_KeepsPublishedAtOrder(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := repository.NewEntryRepository(db)
+	ctx := context.Background()
+
+	feedID := testutil.SeedFeed(t, db, model.Feed{Title: "Feed", URL: "https://example.com/feed-order"})
+	kw := "排序关键词"
+	now := time.Now().UTC()
+	tOld := now.Add(-3 * time.Hour)
+	tMid := now.Add(-2 * time.Hour)
+	tNew := now.Add(-1 * time.Hour)
+
+	// 最旧的一条关键词只在标题里；最新的两条在正文里。
+	oldTitle := "排序关键词 命中在标题"
+	oldContent := "无关内容"
+	midTitle := "中间标题"
+	midContent := "正文有个排序关键词"
+	newTitle := "最新标题"
+	newContent := "正文含排序关键词"
+	u1 := "https://example.com/order-1"
+	u2 := "https://example.com/order-2"
+	u3 := "https://example.com/order-3"
+
+	idOld := testutil.SeedEntry(t, db, model.Entry{FeedID: feedID, Title: &oldTitle, Content: &oldContent, URL: &u1, Hash: hashString(u1), PublishedAt: &tOld})
+	idMid := testutil.SeedEntry(t, db, model.Entry{FeedID: feedID, Title: &midTitle, Content: &midContent, URL: &u2, Hash: hashString(u2), PublishedAt: &tMid})
+	idNew := testutil.SeedEntry(t, db, model.Entry{FeedID: feedID, Title: &newTitle, Content: &newContent, URL: &u3, Hash: hashString(u3), PublishedAt: &tNew})
+
+	entries, err := repo.Search(ctx, kw, 10)
+	require.NoError(t, err)
+	require.Len(t, entries, 3)
+	require.Equal(t, []int64{idNew, idMid, idOld}, []int64{entries[0].ID, entries[1].ID, entries[2].ID})
+
+	// 搜索接口使用 PrioritizeTitle=true：最旧的「标题命中」应排到最前。
+	res, err := repo.SearchEntries(ctx, repository.SearchParams{Keyword: kw, Limit: 10, PrioritizeTitle: true})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 3)
+	require.Equal(t, idOld, res.Hits[0].Entry.ID)
 }

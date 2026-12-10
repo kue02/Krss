@@ -47,6 +47,9 @@ type SearchParams struct {
 	FeedID      *int64
 	UnreadOnly  bool
 	StarredOnly bool
+	// PrioritizeTitle 标题命中优先排序（搜索接口用 true）。
+	// 旧 Search（MCP 等调用方）传 false，保持原有的纯 published_at DESC 语义。
+	PrioritizeTitle bool
 }
 
 // SearchHit 单条命中：条目本身 + 高亮片段。
@@ -239,6 +242,12 @@ func (r *entryRepository) SearchEntries(ctx context.Context, p SearchParams) (Se
 		return SearchResult{}, fmt.Errorf("count search entries: %w", err)
 	}
 
+	// 排序：搜索接口标题命中优先（PrioritizeTitle=true）；旧 Search 走 false，保持纯 published_at DESC。
+	orderBy := `e.published_at DESC`
+	if p.PrioritizeTitle {
+		orderBy = `CASE WHEN e.title LIKE ? ESCAPE '\' THEN 0 ELSE 1 END, e.published_at DESC, e.id DESC`
+	}
+
 	// SELECT 列与 scanEntry 对齐（18 列，content 截断、readable_content 用 NULL 占位），
 	// 末尾再追加一列 snippet。snippet 的 instr 参数用原词（字面匹配），不是 LIKE 的转义模式。
 	query := `
@@ -249,15 +258,17 @@ func (r *entryRepository) SearchEntries(ctx context.Context, p SearchParams) (Se
 		            ELSE '' END
 		FROM entries e
 		WHERE ` + where + `
-		ORDER BY CASE WHEN e.title LIKE ? ESCAPE '\' THEN 0 ELSE 1 END, e.published_at DESC, e.id DESC
+		ORDER BY ` + orderBy + `
 		LIMIT ? OFFSET ?
 	`
 
-	// 参数顺序严格按 SQL 文本出现顺序：snippet(原词) → WHERE(search_text pattern + feedId) → ORDER BY(title pattern) → LIMIT/OFFSET。
+	// 参数顺序严格按 SQL 文本出现顺序：snippet(原词) → WHERE(search_text pattern + feedId) → ORDER BY(title pattern，仅 PrioritizeTitle) → LIMIT/OFFSET。
 	queryArgs := make([]interface{}, 0, len(whereArgs)+4)
 	queryArgs = append(queryArgs, trimmed)
 	queryArgs = append(queryArgs, whereArgs...)
-	queryArgs = append(queryArgs, pattern)
+	if p.PrioritizeTitle {
+		queryArgs = append(queryArgs, pattern)
+	}
 	queryArgs = append(queryArgs, limit, offset)
 
 	rows, err := r.db.QueryContext(ctx, query, queryArgs...)
@@ -794,8 +805,24 @@ func (r *entryRepository) createOrUpdate(ctx context.Context, entry model.Entry,
 	// search_text 是检索用纯文本列（迁移 46）：把标题/正文/阅读全文/作者/链接压成一份。
 	// 两条入库路径（refresh_service.saveEntries / feed_service.Add）最终都走 createOrUpdate，
 	// 在这里统一维护，任何新增/更新的条目都不会落下检索字段。
+	//
+	// 兼容 read全文：刷新/订阅入库时 entry.ReadableContent 通常为 nil，但库里已有的
+	// readable_content 列会保留（不在这条 SQL 里改）。若此处用空 readable 直接算 search_text，
+	// 会用 excluded.search_text 把已缓存的「阅读全文」从检索列里抹掉（用户读过的文章刷新后正文搜不到）。
+	// 故当入参 readable 为空时，回查旧行的 readable_content 一起参与计算；无旧行则保持空。
+	readableForSearch := derefString(entry.ReadableContent)
+	if strings.TrimSpace(readableForSearch) == "" {
+		existing, err := r.GetExistingEntry(ctx, entry.FeedID, entry.Hash, derefString(entry.URL))
+		if err != nil {
+			return false, err
+		}
+		if existing != nil {
+			readableForSearch = derefString(existing.ReadableContent)
+		}
+	}
+
 	searchText := textutil.BuildSearchText(
-		derefString(entry.Title), derefString(entry.Content), derefString(entry.ReadableContent),
+		derefString(entry.Title), derefString(entry.Content), readableForSearch,
 		derefString(entry.Author), derefString(entry.URL),
 	)
 
