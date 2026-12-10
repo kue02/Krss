@@ -12,6 +12,7 @@ import (
 	"krss/backend/internal/db"
 	"krss/backend/internal/hashutil"
 	"krss/backend/internal/model"
+	"krss/backend/internal/textutil"
 	"krss/backend/pkg/snowflake"
 
 	_ "modernc.org/sqlite"
@@ -57,6 +58,14 @@ func NewTestDB(t *testing.T) *sql.DB {
 func ptrVal[T any](p *T) interface{} {
 	if p == nil {
 		return nil
+	}
+	return *p
+}
+
+// ptrStr 解引用可空字符串指针（nil 当空串），拼 search_text 用。
+func ptrStr(p *string) string {
+	if p == nil {
+		return ""
 	}
 	return *p
 }
@@ -145,12 +154,16 @@ func SeedEntry(t *testing.T, db *sql.DB, entry model.Entry) int64 {
 
 	now := time.Now().UTC().Format(time.RFC3339)
 
+	// search_text（迁移 46）：测试直接写库，也要按和 repository 一致的规则落检索文本，
+	// 否则基于 search_text 的搜索测试/既有搜索测试都命中不到。
+	searchText := textutil.BuildSearchText(ptrStr(entry.Title), ptrStr(entry.Content), ptrStr(entry.ReadableContent), ptrStr(entry.Author), ptrStr(entry.URL))
+
 	_, err := db.ExecContext(
 		context.Background(),
-		`INSERT INTO entries (id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, filter_id, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO entries (id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, search_text, published_at, read, starred, muted, filter_id, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		entry.ID, entry.FeedID, entry.Hash, ptrVal(entry.Title), ptrVal(entry.URL), ptrVal(entry.Content), ptrVal(entry.ReadableContent),
-		ptrVal(entry.ThumbnailURL), ptrVal(entry.Author), timeVal(entry.PublishedAt), boolToInt(entry.Read), boolToInt(entry.Starred),
+		ptrVal(entry.ThumbnailURL), ptrVal(entry.Author), searchText, timeVal(entry.PublishedAt), boolToInt(entry.Read), boolToInt(entry.Starred),
 		boolToInt(entry.Muted), ptrVal(entry.FilterID), now, now,
 	)
 	if err != nil {

@@ -67,6 +67,8 @@ type entryResponse struct {
 	AutoSummary   bool   `json:"autoSummary"`
 	CreatedAt     string `json:"createdAt"`
 	UpdatedAt     string `json:"updatedAt"`
+	// Snippet 仅搜索结果里出现：命中关键词的正文片段（search 接口用）。
+	Snippet string `json:"snippet,omitempty"`
 }
 
 type readableContentResponse struct {
@@ -76,6 +78,8 @@ type readableContentResponse struct {
 type entryListResponse struct {
 	Entries []entryResponse `json:"entries"`
 	HasMore bool            `json:"hasMore"`
+	// Total 仅搜索接口填（命中总数，供前端分页/「共 N 条」）；列表接口不填，序列化为 0 但前端忽略。
+	Total int `json:"total"`
 }
 
 type entryCountResponse struct {
@@ -152,11 +156,15 @@ func parseEntryIDList(rawIDs []string) ([]int64, string) {
 
 // Search godoc
 // @Summary Search entries
-// @Description Full-text search over entries (title/content/author/url) via FTS5
+// @Description Search entries by keyword with pagination, scope filters and relevance snippets (search_text based)
 // @Tags entries
 // @Produce json
 // @Param q query string true "search keyword"
 // @Param limit query int false "max results (default 30, max 100)"
+// @Param offset query int false "offset for pagination (default 0, must be >= 0)"
+// @Param feedId query int false "only search within a feed"
+// @Param unreadOnly query bool false "only unread entries (true/1)"
+// @Param starredOnly query bool false "only starred entries (true/1)"
 // @Success 200 {object} entryListResponse
 // @Failure 400 {object} errorResponse
 // @Router /api/entries/search [get]
@@ -173,21 +181,56 @@ func (h *EntryHandler) Search(c echo.Context) error {
 		}
 	}
 
-	entries, err := h.service.Search(c.Request().Context(), keyword, limit)
+	offset := 0
+	if raw := c.QueryParam("offset"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			offset = parsed
+		}
+	}
+
+	var feedID *int64
+	if raw := c.QueryParam("feedId"); raw != "" {
+		if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed > 0 {
+			feedID = &parsed
+		}
+	}
+
+	result, err := h.service.SearchEntries(c.Request().Context(), service.EntrySearchParams{
+		Keyword:         keyword,
+		Limit:           limit,
+		Offset:          offset,
+		FeedID:          feedID,
+		UnreadOnly:      parseBoolQuery(c.QueryParam("unreadOnly")),
+		StarredOnly:     parseBoolQuery(c.QueryParam("starredOnly")),
+		PrioritizeTitle: true,
+	})
 	if err != nil {
 		logger.Error("entry search failed", "module", "handler", "action", "search", "resource", "entry", "result", "failed", "error", err)
 		return writeServiceError(c, err)
 	}
 
 	response := entryListResponse{
-		Entries: make([]entryResponse, len(entries)),
-		HasMore: false,
+		Entries: make([]entryResponse, len(result.Hits)),
+		HasMore: offset+len(result.Hits) < result.Total,
+		Total:   result.Total,
 	}
-	for i, entry := range entries {
-		response.Entries[i] = toEntryResponse(entry)
+	for i, hit := range result.Hits {
+		entryResp := toEntryResponse(hit.Entry)
+		entryResp.Snippet = hit.Snippet
+		response.Entries[i] = entryResp
 	}
 
 	return c.JSON(http.StatusOK, response)
+}
+
+// parseBoolQuery 把查询参数解析成 bool：接受 "true"/"1"（大小写不敏感），其余视为 false。
+func parseBoolQuery(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true", "1":
+		return true
+	default:
+		return false
+	}
 }
 
 // List returns a list of entries.
