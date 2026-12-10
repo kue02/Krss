@@ -68,6 +68,7 @@ import {
 import { useInView } from "@/hooks/useInView";
 import { ArticleContent } from "@/components/ui/article-content";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
+import { QualityBadges } from "./quality-badges";
 import { resolveReadingFontStack } from "@/lib/reading-fonts";
 import { useMobileLongPress } from "@/hooks/useMobileLongPress";
 import type { Entry, Feed, Folder } from "@/types/api";
@@ -881,6 +882,8 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                       className="ml-1"
                     />
                   )}
+                  {/* issue #12 阶段二：已打分才显示质量分 / 分类 / 推广 / 标题党标记 */}
+                  <QualityBadges entryId={entry.id} className="ml-1" />
                   {entry.muted && <MutedBadge filterId={entry.filterId} />}
                 </div>
 
@@ -1299,6 +1302,8 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                   <span className="line-clamp-1">{readingTime}</span>
                 </div>
               )}
+              {/* issue #12 阶段二：已打分才显示质量标记 */}
+              <QualityBadges entryId={entry.id} className="mt-1" />
               </div>
 
               {/* 缩略图：小图贴右（固定 76×76、垂直居中），大图铺在正文下方 */}

@@ -470,6 +470,9 @@
     "summary_translating": "Translating summary…",
     "summary_translate_failed": "Summary translation failed",
     "summary_translated": "Summary translated",
+    "quality_score": "{{score}} pts",
+    "quality_ad": "Likely promoted",
+    "quality_clickbait": "Possible clickbait",
     "load_failed": "Failed to load this article. Check your connection and try again.",
     "content_from_cache": "Showing a cached preview from the list; it may be incomplete.",
     "retry": "Retry"
@@ -800,6 +803,8 @@
     "quality_col_confidence": "Confidence",
     "quality_bool_yes": "Yes",
     "quality_bool_no": "No",
+    "quality_auto_score": "Auto-score on ingest",
+    "quality_auto_score_hint": "Score articles automatically after ingest using the TypeSafe provider configured for the quality scene",
     "scene_follow": "Follow active provider",
     "translate_channels_empty": "No free channel enabled — translation uses the model directly",
     "translate_channel_up": "Move up",
