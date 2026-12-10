@@ -524,12 +524,13 @@ export async function deleteFeed(id: string): Promise<void> {
   });
 }
 
-/** 订阅级覆盖自动翻译/自动摘要（传 null 表示跟随全局） */
+/** 订阅级覆盖自动翻译/自动摘要/质量打分（传 null 表示跟随全局） */
 export async function updateFeedAI(
   id: string,
   payload: {
     autoTranslate?: boolean | null;
     autoSummary?: boolean | null;
+    qualityAutoScore?: boolean | null;
     readerMode?: boolean | null;
     isR18?: boolean | null;
   },
@@ -861,13 +862,20 @@ export async function updateManyEntryReadStatus(
 /**
  * 抓正文（阅读模式）。抓完由后端落库 `readableContent`，重复调用幂等。
  * `signal` 给预载用 —— 滚出视口时能把这趟请求掐掉。
+ * `force` 忽略已缓存正文强制重抓；`rescore` 抓完让后端对该条异步重打分
+ * （仅用户主动抓取时传 true，后台预载一律不传）。
  */
 export async function fetchReadableContent(
   id: string,
   signal?: AbortSignal,
   force = false,
+  rescore = false,
 ): Promise<string> {
-  const query = force ? "?force=1" : "";
+  const params = new URLSearchParams();
+  if (force) params.set("force", "1");
+  if (rescore) params.set("rescore", "1");
+  const qs = params.toString();
+  const query = qs ? `?${qs}` : "";
   const response = await request<{ readableContent: string }>(
     `/api/entries/${id}/fetch-readable${query}`,
     {

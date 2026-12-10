@@ -71,6 +71,8 @@ export function EditFeedDialog({
   const mergingRef = useRef(false);
   const [autoTranslate, setAutoTranslate] = useState<boolean | null>(null);
   const [autoSummary, setAutoSummary] = useState<boolean | null>(null);
+  // 质量打分覆盖（issue #12）：三态 null=跟随全局类型范围 / true=开 / false=关
+  const [qualityAutoScore, setQualityAutoScore] = useState<boolean | null>(null);
   const [readerMode, setReaderMode] = useState<boolean | null>(null);
   // R18 内容标记：该订阅条目在列表/预览里整卡模糊（详情仍清晰）
   const [r18, setR18] = useState(false);
@@ -98,6 +100,7 @@ export function EditFeedDialog({
       setUrlEditing(false);
       setAutoTranslate(feed.autoTranslate ?? null);
       setAutoSummary(feed.autoSummary ?? null);
+      setQualityAutoScore(feed.qualityAutoScore ?? null);
       setReaderMode(feed.readerMode ?? null);
       setR18(feed.isR18 ?? false);
       setProxyMode(feed.proxyMode ?? "inherit");
@@ -179,6 +182,7 @@ export function EditFeedDialog({
         id: feed.id,
         autoTranslate,
         autoSummary,
+        qualityAutoScore,
         readerMode,
         isR18: r18,
       });
@@ -497,6 +501,13 @@ export function EditFeedDialog({
                 <TriStateControl
                   value={autoSummary}
                   onChange={(v) => setAutoSummary(v === "smart" ? null : v)}
+                />
+              </SettingRow>
+              {/* 自动质量打分：跟随全局类型范围 / 开 / 关 */}
+              <SettingRow label={t("feeds.quality_auto_score")}>
+                <TriStateControl
+                  value={qualityAutoScore}
+                  onChange={(v) => setQualityAutoScore(v === "smart" ? null : v)}
                 />
               </SettingRow>
               {/* 正文打开方式：阅读模式（提取正文）/ 原文 */}
