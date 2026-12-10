@@ -269,12 +269,16 @@ export function EntryContent({
     cloudModel: ttsVoiceSource === "custom" ? ttsCloudModel : undefined,
   });
   const [speechBarVisible, setSpeechBarVisible] = useState(false);
+  // 朗读分段缓存：effect 里据 tts.index 找到当前段对应的 DOM 元素做高亮/滚动。
+  const speechSegmentsRef = useRef<SpeechSegment[]>([]);
+  const speakingElRef = useRef<HTMLElement | null>(null);
 
   const segmentNow = useCallback((): SpeechSegment[] => {
     const prose = contentRootRef.current?.querySelector<HTMLElement>(
       '[data-slot="article-prose"]',
     );
     const segs = segmentArticle(prose ?? null);
+    speechSegmentsRef.current = segs;
     tts.reloadSegments(segs);
     return segs;
   }, [tts]);
@@ -306,6 +310,27 @@ export function EntryContent({
     tts.stop();
     setSpeechBarVisible(false);
   }, [tts]);
+  // 当前朗读段高亮 + 自动滚动到视区中央。
+  useEffect(() => {
+    const prev = speakingElRef.current;
+    if (prev) prev.classList.remove("tts-speaking");
+    speakingElRef.current = null;
+    if (tts.status === "idle") return;
+    const el = speechSegmentsRef.current[tts.index]?.element ?? null;
+    if (!el) return;
+    el.classList.add("tts-speaking");
+    speakingElRef.current = el;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [tts.index, tts.status]);
+
+  // 离开正文/卸载时清掉高亮，避免样式残留。
+  useEffect(() => {
+    return () => {
+      speakingElRef.current?.classList.remove("tts-speaking");
+      speakingElRef.current = null;
+    };
+  }, []);
+
 
   // 切换文章时停掉上一篇文章的朗读，避免「读着 A 切到 B 还在念」。
   useEffect(() => {
