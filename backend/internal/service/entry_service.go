@@ -40,6 +40,8 @@ type EntrySearchParams struct {
 	FeedID      *int64
 	UnreadOnly  bool
 	StarredOnly bool
+	// PrioritizeTitle 标题命中优先（搜索接口传 true）。
+	PrioritizeTitle bool
 }
 
 // EntrySearchHit 单条命中：条目 + 命中片段。
@@ -54,7 +56,8 @@ type EntrySearchResult struct {
 	Total int
 }
 
-// ViewMatchedFeed 「保存筛选视图」当前命中的订阅聚合：某订阅在这个视图下当前有多少条内容。// 侧栏把视图展开成「智能文件夹」时，用它列出「这个视图当前匹配到的订阅源」。
+// ViewMatchedFeed 「保存筛选视图」当前命中的订阅聚合：某订阅在这个视图下当前有多少条内容。
+// 侧栏把视图展开成「智能文件夹」时，用它列出「这个视图当前匹配到的订阅源」。
 type ViewMatchedFeed struct {
 	FeedID    int64
 	FeedTitle string
@@ -200,12 +203,13 @@ func (s *entryService) Search(ctx context.Context, keyword string, limit int) ([
 // SearchEntries 搜索增强（Issue #10）：委托 repository.SearchEntries，把 repo 类型映射成 service 类型。
 func (s *entryService) SearchEntries(ctx context.Context, params EntrySearchParams) (EntrySearchResult, error) {
 	repoResult, err := s.entries.SearchEntries(ctx, repository.SearchParams{
-		Keyword:     params.Keyword,
-		Limit:       params.Limit,
-		Offset:      params.Offset,
-		FeedID:      params.FeedID,
-		UnreadOnly:  params.UnreadOnly,
-		StarredOnly: params.StarredOnly,
+		Keyword:         params.Keyword,
+		Limit:           params.Limit,
+		Offset:          params.Offset,
+		FeedID:          params.FeedID,
+		UnreadOnly:      params.UnreadOnly,
+		StarredOnly:     params.StarredOnly,
+		PrioritizeTitle: params.PrioritizeTitle,
 	})
 	if err != nil {
 		logger.Error("search entries", "module", "service", "action", "search", "resource", "entry", "result", "failed", "error", err)
