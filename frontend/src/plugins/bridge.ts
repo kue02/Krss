@@ -7,6 +7,7 @@
  *
  * 协议（`docs/dev/插件模块.md` / 计划 §3.4）：
  *   host→plugin  host:init            {version, pluginId, permissions, locale, theme, entry?, view?}
+ *   host→plugin  host:event           {type:"theme", theme, locale}（换肤/换语言，不重跑首屏）
  *   host→plugin  host:data.result     {id, value?, error?}
  *   host→plugin  host:entries.result  {id, entry?, error?}
  *   host→plugin  host:confirm.result  {id, confirmed}
@@ -64,6 +65,13 @@ export const BRIDGE_NET_TIMEOUT_MS = 15_000;
  * 名字取 HeroUI 的真变量（`--background` / `--surface` / `--accent` …，见 `index.css` 的
  * `@theme` 段），另外带 `--card` —— 计划里写的就是这个名字，项目里它是 `--surface` 的别名
  * （`--color-card: var(--surface)`）；取不到就不放进结果，插件那边 `?? fallback` 兜底。
+ *
+ * 两个别名在 `getThemeVars()` 里补齐（不要让插件直接读宿主原值）：
+ * - `--accent` → 暗色下取 `--accent-ink`。宿主的 `--accent` 来自用户在设置里选的原色
+ *   （默认 `#000000`），内联写在 `<html>` 上；真正给界面用、暗色下提亮过的是 `.dark body`
+ *   上的 `--accent-ink`。插件把 `--accent` 当文字色，直接抄原值就是黑底黑字（issue #9）。
+ * - `--card` → 取不到时退回 `--surface`。宿主从未定义 `--card`，插件 `var(--card,#fff)`
+ *   于是在暗色里画出白卡片。
  */
 export const THEME_VAR_NAMES = [
   "--background",
@@ -76,6 +84,8 @@ export const THEME_VAR_NAMES = [
   "--overlay-foreground",
   "--accent",
   "--accent-foreground",
+  "--accent-ink",
+  "--accent-ink-foreground",
   "--muted",
   "--border",
   "--danger",
@@ -105,6 +115,20 @@ export function getThemeVars(
       ""
     ).trim();
     if (value) theme[name] = value;
+  }
+
+  // 暗色下 `--accent` 在 `<html>` 上仍是用户选的原色（默认 #000000），真正可读的是提亮过的
+  // `--accent-ink`；插件拿 `--accent` 当文字色，所以这里把插件看到的 `--accent` 换成 ink。
+  if (theme["--accent-ink"]) theme["--accent"] = theme["--accent-ink"];
+  if (theme["--accent-ink-foreground"]) {
+    theme["--accent-foreground"] = theme["--accent-ink-foreground"];
+  }
+  // 宿主没有 `--card`（只用 `--surface`），补上别名；自定义主题若真的定义了 `--card` 则保留原值。
+  if (!theme["--card"] && theme["--surface"]) {
+    theme["--card"] = theme["--surface"];
+  }
+  if (!theme["--card-foreground"] && theme["--surface-foreground"]) {
+    theme["--card-foreground"] = theme["--surface-foreground"];
   }
   return theme;
 }
@@ -166,9 +190,11 @@ export type PluginBridgeOptions = {
 export type PluginBridge = {
   /** iframe onLoad 之后调一次：发 host:init */
   sendInit: () => void;
+  /** 宿主换肤/换语言后主动发一次 host:event(type=theme)，插件只更新主题，不重跑首屏 */
+  sendTheme: () => void;
   /** `window.addEventListener("message", bridge.handleMessage)` */
   handleMessage: (event: MessageEvent) => void;
-  /** 往沙箱发一条消息（目前只有 init 用得到，导出留给宿主主动事件 host:event） */
+  /** 往沙箱发一条消息：初始化用 host:init，换肤/换语言用 host:event */
   post: (type: string, payload: Record<string, unknown>) => void;
 };
 
@@ -288,6 +314,14 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
       ...(entry ? { entry } : {}),
       ...(view ? { view } : {}),
     });
+  }
+
+  /**
+   * 主题/语言变化走 `host:event`，不走重发 `host:init`：init 里带着 entry/权限，插件收到
+   * 会再跑一遍首屏（历史上就重复渲染过评论设置行）。host:event 只带变化项，插件只重上色。
+   */
+  function sendTheme(): void {
+    post("host:event", { type: "theme", theme: getThemeVars(), locale });
   }
 
   /** 数据类请求：先看权限，再打接口，最后统一回 host:data.result */
@@ -678,5 +712,5 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
     }
   }
 
-  return { sendInit, handleMessage, post };
+  return { sendInit, sendTheme, handleMessage, post };
 }
