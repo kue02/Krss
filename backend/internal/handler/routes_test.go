@@ -32,7 +32,7 @@ func TestHandler_RegisterRoutes(t *testing.T) {
 
 	handler.NewDomainRateLimitHandler(nil).RegisterRoutes(g)
 	handler.NewUpdateHandler(nil).RegisterRoutes(g)
-	handler.NewEntryHandler(nil, nil).RegisterRoutes(g)
+	handler.NewEntryHandler(nil, nil, nil).RegisterRoutes(g)
 	handler.NewFeedHandler(nil, nil).RegisterRoutes(g)
 	handler.NewFolderHandler(nil).RegisterRoutes(g)
 	handler.NewFilterHandler(nil).RegisterRoutes(g)

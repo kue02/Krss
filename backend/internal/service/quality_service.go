@@ -53,10 +53,7 @@ func ScoreEntryToRepo(ctx context.Context, ai qualityJudgeAI, repo repository.En
 	if entry.Title != nil {
 		title = *entry.Title
 	}
-	content := ""
-	if entry.Content != nil {
-		content = *entry.Content
-	}
+	content := scoringContent(entry)
 	score, err := ai.JudgeQuality(ctx, title, content)
 	if err != nil {
 		return nil, err
@@ -87,11 +84,31 @@ func ScoreEntryToRepo(ctx context.Context, ai qualityJudgeAI, repo repository.En
 	return score, nil
 }
 
+// scoringContent 取打分用的正文：优先 ReadableContent（抓全文后的干净正文），
+// 否则回退 Content。入库时 ReadableContent 为空，行为与旧版一致（issue #12 阶段三 B）。
+func scoringContent(entry model.Entry) string {
+	if entry.ReadableContent != nil && *entry.ReadableContent != "" {
+		return *entry.ReadableContent
+	}
+	if entry.Content != nil {
+		return *entry.Content
+	}
+	return ""
+}
+
+// entryGetter 读单条条目（重打分需要拿到含 ReadableContent 的完整条目）。
+type entryGetter interface {
+	GetByID(ctx context.Context, id int64) (model.Entry, error)
+}
+
 // QualityAutoScorer 在入库后对新条目异步质量打分（issue #12 阶段二 A）。
 type QualityAutoScorer interface {
 	// ScoreNewEntriesAsync 在后台对刚入库的条目打分，立即返回，不阻塞入库主流程。
-	// 仅当 qualityAutoScore=true 且质量打分场景能解析到可用提供商时才会真的打分。
-	ScoreNewEntriesAsync(ctx context.Context, feedID int64, entries []model.Entry)
+	// 仅当该订阅（三态/类型范围）启用、全局 qualityAutoScore 打开且质量打分场景能解析到可用提供商时才会真打分。
+	ScoreNewEntriesAsync(ctx context.Context, feed model.Feed, entries []model.Entry)
+	// RescoreEntryAsync 获取全文后在后台对单条条目重打分（issue #12 阶段三 C）。
+	// 仅当 qualityRescoreOnFullText=true、质量场景就绪、且该条目已有质量记录时才会重打。
+	RescoreEntryAsync(ctx context.Context, entryID int64)
 }
 
 type qualityAutoScorer struct {
@@ -99,13 +116,14 @@ type qualityAutoScorer struct {
 	quality   repository.EntryAIQualityRepository
 	resolver  qualityIDResolver
 	settings  qualitySettingsReader
+	entries   entryGetter
 	reapplier QualityRuleReapplier
 }
 
 // NewQualityAutoScorer 建自动打分器。依赖都用窄接口，既方便接线也方便黑盒测试替身。
 // 返回具体类型（未导出），便于 main 再串 WithQualityRuleReapplier；同时仍实现 QualityAutoScorer 接口。
-func NewQualityAutoScorer(ai qualityJudgeAI, quality repository.EntryAIQualityRepository, resolver qualityIDResolver, settings qualitySettingsReader) *qualityAutoScorer {
-	return &qualityAutoScorer{ai: ai, quality: quality, resolver: resolver, settings: settings}
+func NewQualityAutoScorer(ai qualityJudgeAI, quality repository.EntryAIQualityRepository, resolver qualityIDResolver, settings qualitySettingsReader, entries entryGetter) *qualityAutoScorer {
+	return &qualityAutoScorer{ai: ai, quality: quality, resolver: resolver, settings: settings, entries: entries}
 }
 
 // WithQualityRuleReapplier 注入「打分完成后补跑质量规则」的回调（filterService）。nil = 不补跑。
@@ -116,7 +134,7 @@ func (s *qualityAutoScorer) WithQualityRuleReapplier(reapplier QualityRuleReappl
 
 // ScoreNewEntriesAsync 见接口注释。整个流程（读设置、解析 id、去重、打分）都放到后台
 // goroutine 里，入库调用只做一次浅拷贝就立刻返回，保证「异步、不阻塞」。
-func (s *qualityAutoScorer) ScoreNewEntriesAsync(ctx context.Context, feedID int64, entries []model.Entry) {
+func (s *qualityAutoScorer) ScoreNewEntriesAsync(ctx context.Context, feed model.Feed, entries []model.Entry) {
 	if s == nil || len(entries) == 0 {
 		return
 	}
@@ -129,16 +147,16 @@ func (s *qualityAutoScorer) ScoreNewEntriesAsync(ctx context.Context, feedID int
 	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), qualityAutoScoreTimeout)
 	go func() {
 		defer cancel()
-		s.scoreEntries(bg, feedID, pending)
+		s.scoreEntries(bg, feed, pending)
 	}()
 }
 
 // scoreEntries 是后台真正干活的部分：前置条件 → hash 解析 id → 去重 → 限量 → 有界并发打分。
-func (s *qualityAutoScorer) scoreEntries(ctx context.Context, feedID int64, entries []model.Entry) {
+func (s *qualityAutoScorer) scoreEntries(ctx context.Context, feed model.Feed, entries []model.Entry) {
 	if s.ai == nil || s.quality == nil || s.resolver == nil || s.settings == nil {
 		return
 	}
-	if !s.enabled(ctx) {
+	if !s.enabled(ctx, feed) {
 		return
 	}
 
@@ -158,9 +176,9 @@ func (s *qualityAutoScorer) scoreEntries(ctx context.Context, feedID int64, entr
 		return
 	}
 
-	idsByHash, err := s.resolver.GetIDsByHashes(ctx, feedID, hashes)
+	idsByHash, err := s.resolver.GetIDsByHashes(ctx, feed.ID, hashes)
 	if err != nil {
-		logger.Warn("quality auto score resolve ids failed", "module", "service", "action", "resolve", "resource", "ai_quality", "result", "failed", "feed_id", feedID, "error", err)
+		logger.Warn("quality auto score resolve ids failed", "module", "service", "action", "resolve", "resource", "ai_quality", "result", "failed", "feed_id", feed.ID, "error", err)
 		return
 	}
 
@@ -234,8 +252,9 @@ func (s *qualityAutoScorer) scoreEntries(ctx context.Context, feedID int64, entr
 	}
 }
 
-// enabled 判断是否该自动打分：开关打开 + 质量打分场景能解析到可用提供商。
-func (s *qualityAutoScorer) enabled(ctx context.Context) bool {
+// enabled 判断该订阅是否该自动打分：全局开关打开 + 订阅三态/类型范围命中 + 质量打分场景能解析到可用提供商。
+// 订阅级 QualityAutoScore 优先（nil = 跟随全局类型范围；true/false = 强制开/关），issue #12 阶段三 A/B。
+func (s *qualityAutoScorer) enabled(ctx context.Context, feed model.Feed) bool {
 	settings, err := s.settings.GetAISettings(ctx)
 	if err != nil {
 		logger.Warn("quality auto score read settings failed", "module", "service", "action", "load", "resource", "ai_settings", "result", "failed", "error", err)
@@ -244,5 +263,68 @@ func (s *qualityAutoScorer) enabled(ctx context.Context) bool {
 	if settings == nil || !settings.QualityAutoScore {
 		return false
 	}
+	enabled := false
+	if feed.QualityAutoScore != nil {
+		enabled = *feed.QualityAutoScore
+	} else {
+		enabled = containsString(settings.QualityAutoScoreTypes, feed.Type)
+	}
+	if !enabled {
+		return false
+	}
 	return s.ai.QualitySceneReady(ctx)
+}
+
+// RescoreEntryAsync 见接口注释：读设置、校验、重打都放到后台 goroutine，立即返回。
+func (s *qualityAutoScorer) RescoreEntryAsync(ctx context.Context, entryID int64) {
+	if s == nil || entryID <= 0 {
+		return
+	}
+	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), qualityAutoScoreTimeout)
+	go func() {
+		defer cancel()
+		s.rescoreEntry(bg, entryID)
+	}()
+}
+
+// rescoreEntry 获取全文后的重打分：仅当开关打开、场景就绪、且该条目已有质量记录时，
+// 用 readable 优先的正文重打并覆盖落库，成功后补跑质量规则（issue #12 阶段三 C）。
+func (s *qualityAutoScorer) rescoreEntry(ctx context.Context, entryID int64) {
+	if s.ai == nil || s.quality == nil || s.entries == nil || s.settings == nil {
+		return
+	}
+	settings, err := s.settings.GetAISettings(ctx)
+	if err != nil {
+		logger.Warn("quality rescore read settings failed", "module", "service", "action", "load", "resource", "ai_settings", "result", "failed", "entry_id", entryID, "error", err)
+		return
+	}
+	if settings == nil || !settings.QualityRescoreOnFullText {
+		return
+	}
+	if !s.ai.QualitySceneReady(ctx) {
+		return
+	}
+	existing, getErr := s.quality.GetBatch(ctx, []int64{entryID})
+	if getErr != nil {
+		logger.Warn("quality rescore load existing failed", "module", "service", "action", "load", "resource", "ai_quality", "result", "failed", "entry_id", entryID, "error", getErr)
+		return
+	}
+	if len(existing) == 0 {
+		// 没打过分就不因抓全文凭空打分，保持「只有已打分的才重打」。
+		return
+	}
+	entry, entryErr := s.entries.GetByID(ctx, entryID)
+	if entryErr != nil {
+		logger.Warn("quality rescore load entry failed", "module", "service", "action", "load", "resource", "entry", "result", "failed", "entry_id", entryID, "error", entryErr)
+		return
+	}
+	if _, scoreErr := ScoreEntryToRepo(ctx, s.ai, s.quality, entry); scoreErr != nil {
+		logger.Warn("quality rescore failed", "module", "service", "action", "score", "resource", "ai_quality", "result", "failed", "entry_id", entryID, "error", scoreErr)
+		return
+	}
+	if s.reapplier != nil {
+		if _, reapplyErr := s.reapplier.ReapplyQualityRules(ctx, []int64{entryID}); reapplyErr != nil {
+			logger.Warn("quality rescore reapply rules failed", "module", "service", "action", "reapply", "resource", "filter", "result", "failed", "entry_id", entryID, "error", reapplyErr)
+		}
+	}
 }

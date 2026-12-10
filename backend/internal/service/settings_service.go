@@ -75,6 +75,11 @@ type AISettings struct {
 	// QualityAutoScore 入库自动质量打分开关（issue #12 阶段二）：默认关。
 	// 仅当质量打分场景能解析到可用提供商时，入库后才会异步打分（见 QualityAutoScorer）。
 	QualityAutoScore bool `json:"qualityAutoScore"`
+	// QualityAutoScoreTypes 入库自动质量打分适用的内容类型范围（issue #12 阶段三）：默认 ["article"]。
+	// 订阅级 QualityAutoScore 为 nil 时按此判断；true/false 分别强制开/关。
+	QualityAutoScoreTypes []string `json:"qualityAutoScoreTypes"`
+	// QualityRescoreOnFullText 获取全文后是否重新打质量分（issue #12 阶段三）：默认 true。
+	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
 
 // ErrInvalidExportDir 导出目录填错（相对路径 / 不存在 / 不是文件夹）—— handler 据此回 400。
@@ -205,6 +210,10 @@ const (
 	keyAISceneQuality = "ai.scene_quality"
 	// 入库自动质量打分开关（issue #12 阶段二）。
 	keyAIQualityAutoScore = "ai.quality_auto_score"
+	// 自动质量打分内容类型范围（JSON 数组，issue #12 阶段三）：默认 ["article"]。
+	keyAIQualityAutoScoreTypes = "ai.quality_auto_score_types"
+	// 获取全文后是否重打分（issue #12 阶段三）：默认 true。
+	keyAIQualityRescoreOnFullText = "ai.quality_rescore_on_full_text"
 
 	keyFallbackUserAgent = "general.fallback_user_agent"
 	keyExportDir         = "general.export_dir"
@@ -387,6 +396,8 @@ func (s *settingsService) GetAISettings(ctx context.Context) (*AISettings, error
 	settings.AutoTranslate = s.getBool(ctx, keyAIAutoTranslate)
 	settings.AutoSummary = s.getBool(ctx, keyAIAutoSummary)
 	settings.QualityAutoScore = s.getBool(ctx, keyAIQualityAutoScore)
+	settings.QualityAutoScoreTypes = s.getQualityAutoScoreTypes(ctx)
+	settings.QualityRescoreOnFullText = s.getBoolDefault(ctx, keyAIQualityRescoreOnFullText, true)
 	hasLegacyKey := false
 	if setting, err := s.repo.Get(ctx, keyAITranslateChannel); err == nil && setting != nil {
 		hasLegacyKey = true
@@ -567,6 +578,27 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 	if err := s.repo.Set(ctx, keyAIQualityAutoScore, autoScoreVal); err != nil {
 		logger.Warn("ai settings update quality auto score failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
 		return fmt.Errorf("set quality auto score: %w", err)
+	}
+	autoScoreTypes := settings.QualityAutoScoreTypes
+	if len(autoScoreTypes) == 0 {
+		autoScoreTypes = []string{"article"}
+	}
+	typesJSON, marshalErr := json.Marshal(autoScoreTypes)
+	if marshalErr != nil {
+		logger.Warn("ai settings marshal quality auto score types failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", marshalErr)
+		return fmt.Errorf("marshal quality auto score types: %w", marshalErr)
+	}
+	if err := s.repo.Set(ctx, keyAIQualityAutoScoreTypes, string(typesJSON)); err != nil {
+		logger.Warn("ai settings update quality auto score types failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
+		return fmt.Errorf("set quality auto score types: %w", err)
+	}
+	rescoreVal := "false"
+	if settings.QualityRescoreOnFullText {
+		rescoreVal = "true"
+	}
+	if err := s.repo.Set(ctx, keyAIQualityRescoreOnFullText, rescoreVal); err != nil {
+		logger.Warn("ai settings update quality rescore flag failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
+		return fmt.Errorf("set quality rescore flag: %w", err)
 	}
 	// Set rate limit and update limiter
 	rateLimit := settings.RateLimit
@@ -1035,6 +1067,20 @@ func (s *settingsService) getBoolDefault(ctx context.Context, key string, fallba
 		return fallback
 	}
 	return val == "true"
+}
+
+// getQualityAutoScoreTypes 读取自动质量打分适用的内容类型范围（issue #12 阶段三）：
+// 键不存在、空、或 JSON 非法/空数组时回落到默认 ["article"]。
+func (s *settingsService) getQualityAutoScoreTypes(ctx context.Context) []string {
+	val, err := s.getString(ctx, keyAIQualityAutoScoreTypes)
+	if err != nil || strings.TrimSpace(val) == "" {
+		return []string{"article"}
+	}
+	var types []string
+	if jsonErr := json.Unmarshal([]byte(val), &types); jsonErr != nil || len(types) == 0 {
+		return []string{"article"}
+	}
+	return types
 }
 
 func (s *settingsService) getRequestOptions(ctx context.Context) (map[string]any, error) {
@@ -1693,6 +1739,8 @@ func importableSettingKeys() []string {
 		keyAISceneAutomation,
 		keyAISceneQuality,
 		keyAIQualityAutoScore,
+		keyAIQualityAutoScoreTypes,
+		keyAIQualityRescoreOnFullText,
 		// 通用与拉取
 		keyFallbackUserAgent,
 		keyAutoReadability,
