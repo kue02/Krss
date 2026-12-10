@@ -72,6 +72,8 @@ export function SandboxFrame({
 }: SandboxFrameProps) {
   const { t } = useTranslation();
   const frameRef = useRef<HTMLIFrameElement | null>(null);
+  /** iframe 是否已经 onLoad；主题/语言事件只对已加载的窗口发，避免发进空窗口 */
+  const loadedRef = useRef(false);
   /** 现取 iframe 的 window：挂载前是 null，onLoad / 收消息时才一定在 */
   const getFrameWindow = useCallback(
     () => frameRef.current?.contentWindow ?? null,
@@ -169,6 +171,7 @@ export function SandboxFrame({
     const root = document.documentElement;
     let timer = 0;
     const notify = () => {
+      if (!loadedRef.current) return;
       if (timer) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         timer = 0;
@@ -182,6 +185,8 @@ export function SandboxFrame({
     });
     const media = window.matchMedia?.("(prefers-color-scheme: dark)");
     media?.addEventListener?.("change", notify);
+    // bridge 也会因语言变化重建；已加载时补发一次，让插件文案/主题跟上（不重跑首屏）。
+    if (loadedRef.current) bridge.sendTheme();
     return () => {
       observer.disconnect();
       media?.removeEventListener?.("change", notify);
@@ -217,7 +222,10 @@ export function SandboxFrame({
         title={title}
         // onLoad 之后 contentWindow 才稳定；此时发 init，插件脚本无论监听得多早都能收到
         // （早于 init 的 ready 由 bridge 忽略，不做握手依赖）
-        onLoad={() => bridge.sendInit()}
+        onLoad={() => {
+          loadedRef.current = true;
+          bridge.sendInit();
+        }}
         data-plugin-id={pluginId}
       />
       {confirmRequest && (
