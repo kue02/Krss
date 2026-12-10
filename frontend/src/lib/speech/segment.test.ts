@@ -84,4 +84,11 @@ describe("segmentArticle", () => {
     expect(segments.length).toBe(1);
     expect(segments[0]?.text).toBe("纯文字内容");
   });
+  it("每个片段带回对应的块级元素（供朗读高亮/滚动）", () => {
+    const prose = makeProse(`<h2>标题</h2><p>段落一</p><blockquote><p>引用</p></blockquote>`);
+    const segments = segmentArticle(prose);
+    expect(segments.map((s) => s.element?.tagName)).toEqual(["H2", "P", "BLOCKQUOTE"]);
+    for (const seg of segments) expect(seg.element).toBeTruthy();
+  });
+
 });

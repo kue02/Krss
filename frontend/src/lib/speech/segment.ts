@@ -10,7 +10,11 @@
  *    尽量不从句中截断（实在没有标点才在空白处硬切）。
  */
 
-export type SpeechSegment = { text: string };
+export type SpeechSegment = {
+  text: string;
+  /** 该片段在正文里对应的块级元素，用于朗读时高亮与自动滚动。 */
+  element?: HTMLElement | null;
+};
 
 /** 可朗读的块级元素选择器（文档顺序）。 */
 const BLOCK_SELECTOR = "p, h1, h2, h3, h4, h5, h6, li, blockquote, td";
@@ -95,7 +99,7 @@ export function segmentArticle(proseEl: HTMLElement | null): SpeechSegment[] {
   if (matched.length === 0) {
     // 没有标准块级元素：退化成整段正文一次读。
     const fallback = collapseWhitespace(proseEl.textContent ?? "");
-    return fallback.length > 0 ? [{ text: fallback }] : [];
+    return fallback.length > 0 ? [{ text: fallback, element: proseEl }] : [];
   }
 
   const matchedSet = new Set<Element>(matched);
@@ -111,7 +115,7 @@ export function segmentArticle(proseEl: HTMLElement | null): SpeechSegment[] {
     if (text.length === 0) continue;
 
     for (const chunk of chunkText(text, MAX_CHARS)) {
-      if (chunk.length > 0) segments.push({ text: chunk });
+      if (chunk.length > 0) segments.push({ text: chunk, element: el });
     }
   }
 

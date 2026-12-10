@@ -1279,3 +1279,17 @@ html[data-icon-radius] [data-slot="feed-icon"] {
     clip-path: inset(0 round 12px);
   }
 }
+
+/* ------------------------------------------------------------------
+ * 朗读当前段高亮（56 批 · 文本朗读）
+ * 朗读时给当前块级元素加 .tts-speaking，柔和高亮并留出滚动余量。
+ * ------------------------------------------------------------------ */
+.entry-content .prose .tts-speaking {
+  background-color: color-mix(in srgb, var(--accent-ink) 15%, transparent);
+  border-radius: 4px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-ink) 15%, transparent);
+  scroll-margin-block: 30vh;
+  transition:
+    background-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
