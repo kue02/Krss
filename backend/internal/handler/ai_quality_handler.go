@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v4"
+	"golang.org/x/sync/errgroup"
 
 	"krss/backend/internal/model"
 	"krss/backend/internal/repository"
@@ -89,6 +90,14 @@ func (h *AIQualityHandler) ScoreBatch(c echo.Context) error {
 	}
 
 	items := make(map[string]qualityItem, len(req.EntryIDs))
+	// P2-C：并发打分（信号量 6），单条失败不影响整批，结果按输入顺序回填到 map。
+	type batchJob struct {
+		key   string
+		entry model.Entry
+		ready bool
+		item  qualityItem
+	}
+	jobs := make([]*batchJob, 0, len(req.EntryIDs))
 	for _, raw := range req.EntryIDs {
 		entryID, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 		if err != nil || entryID <= 0 {
@@ -97,10 +106,29 @@ func (h *AIQualityHandler) ScoreBatch(c echo.Context) error {
 		key := strconv.FormatInt(entryID, 10)
 		entry, err := h.entryRepo.GetByID(c.Request().Context(), entryID)
 		if err != nil {
-			items[key] = qualityItem{Error: "entry not found"}
+			jobs = append(jobs, &batchJob{key: key, item: qualityItem{Error: "entry not found"}})
 			continue
 		}
-		items[key] = h.scoreOne(c, entry)
+		jobs = append(jobs, &batchJob{key: key, entry: entry, ready: true})
+	}
+
+	var g errgroup.Group
+	g.SetLimit(6)
+	for _, job := range jobs {
+		job := job
+		if !job.ready {
+			continue
+		}
+		g.Go(func() error {
+			job.item = h.scoreOne(c, job.entry)
+			return nil
+		})
+	}
+	// scoreOne 内部已把失败写进 item.Error，不会返回 error，整批永远不中断。
+	_ = g.Wait()
+
+	for _, job := range jobs {
+		items[job.key] = job.item
 	}
 	return c.JSON(http.StatusOK, qualityItemsResponse{Items: items})
 }

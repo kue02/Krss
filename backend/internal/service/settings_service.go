@@ -773,6 +773,29 @@ func (s *settingsService) setAIProviders(ctx context.Context, settings *AISettin
 	return nil
 }
 
+// resolveProviderTestKey 为「测试连接」按掩码 key 取真实密钥：优先已保存清单里同一个
+// 提供商那份（typesafe 按 provider 命中，其余按 provider+baseURL 命中），再回落扁平 ai.api_key。
+// P2-E：不能一律取扁平 ai.api_key——那是「当前使用」那家，测 typesafe 时会拿错密钥。
+func (s *settingsService) resolveProviderTestKey(ctx context.Context, provider, baseURL string) string {
+	if raw, err := s.getString(ctx, keyAIProviders); err == nil && raw != "" {
+		var saved []AIProviderConfig
+		if jsonErr := json.Unmarshal([]byte(raw), &saved); jsonErr == nil {
+			for _, item := range saved {
+				if item.Provider != provider || item.APIKey == "" || isMaskedKey(item.APIKey) {
+					continue
+				}
+				if provider == ai.ProviderTypeSafe || strings.TrimRight(item.BaseURL, "/") == strings.TrimRight(baseURL, "/") {
+					return item.APIKey
+				}
+			}
+		}
+	}
+	if stored, err := s.getString(ctx, keyAIAPIKey); err == nil {
+		return stored
+	}
+	return ""
+}
+
 // resolveAPIKeyForProbe 探测模型时用的密钥：传了真密钥就用它，打码/为空则回落到
 // 提供商列表里同 provider+baseUrl 那份，再回落当前使用的 ai.api_key。
 func (s *settingsService) resolveAPIKeyForProbe(ctx context.Context, provider, baseURL, apiKey string) string {
@@ -929,13 +952,9 @@ func isMaskedKey(key string) bool {
 
 // TestAI tests the AI connection with the given configuration.
 func (s *settingsService) TestAI(ctx context.Context, provider, apiKey, baseURL, model string, requestOptions map[string]any) (string, error) {
-	// If apiKey looks like a masked key, try to get the stored key
+	// P2-E：掩码 key 要取「这个提供商自己」的解密值，而不是扁平 ai.api_key（当前使用那家）。
 	if isMaskedKey(apiKey) {
-		storedKey, err := s.getString(ctx, keyAIAPIKey)
-		if err != nil {
-			return "", fmt.Errorf("get stored api key: %w", err)
-		}
-		apiKey = storedKey
+		apiKey = s.resolveProviderTestKey(ctx, provider, baseURL)
 	}
 
 	cfg := ai.Config{

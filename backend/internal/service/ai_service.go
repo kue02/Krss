@@ -431,6 +431,47 @@ func (s *aiService) getAIConfigForScene(ctx context.Context, scene AIScene) (ai.
 		settingsMap[s.Key] = s.Value
 	}
 
+	// P2-A：场景 provider:<id> 覆盖优先于扁平配置。指定了已保存的提供商时以它为准，
+	// 不再要求扁平 ai.api_key / ai.model 非空——质量打分常只配一张 typesafe 场景卡，
+	// 扁平（当前使用）那份可能是空的。清单里的密钥是原始值，可直接用于探测/调用。
+	if key := sceneSettingKey(scene); key != "" {
+		if after, ok := strings.CutPrefix(strings.TrimSpace(settingsMap[key]), "provider:"); ok {
+			id, modelOverride := splitSceneProvider(after)
+			if id != "" {
+				var saved []AIProviderConfig
+				if raw := settingsMap["ai.providers"]; raw != "" {
+					_ = json.Unmarshal([]byte(raw), &saved)
+				}
+				for _, item := range saved {
+					if item.ID != id || item.Provider == "" {
+						continue
+					}
+					cfg.Provider = item.Provider
+					cfg.ProviderName = item.Name
+					cfg.APIKey = item.APIKey
+					cfg.BaseURL = item.BaseURL
+					cfg.Model = item.Model
+					if modelOverride != "" {
+						cfg.Model = modelOverride
+					}
+					if item.RequestOptions != nil {
+						cfg.RequestOptions = item.RequestOptions
+					} else if val := settingsMap["ai.request_options"]; val != "" {
+						var ro map[string]any
+						if err := json.Unmarshal([]byte(val), &ro); err == nil {
+							cfg.RequestOptions = ro
+						}
+					}
+					if cfg.Model == "" {
+						return cfg, fmt.Errorf("AI model is not configured for provider %q", item.Name)
+					}
+					return cfg, nil
+				}
+				// 清单里没有这个 id（提供商被删）：按「跟随当前使用」处理，落到下方扁平逻辑
+			}
+		}
+	}
+
 	// Get provider
 	cfg.Provider = settingsMap["ai.provider"]
 	if cfg.Provider == "" {
