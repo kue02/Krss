@@ -1574,6 +1574,7 @@
     "schema_hostops_ok": "已完成 {{applied}} 项",
     "schema_hostops_errors": "失败项",
     "schema_preview_title": "预览",
+    "schema_preview_empty": "没有可改写的订阅",
     "schema_qr_hint": "请用手机扫描二维码",
     "schema_qr_title": "扫码登录",
     "schema_qr_loading": "正在生成二维码…",

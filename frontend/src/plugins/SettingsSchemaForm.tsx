@@ -318,8 +318,10 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
       if (!action) return null;
       usedActions.add(action.id);
       return (
-        <div key={`${group.id}-${field.key}-action`} className="self-end">
-          {renderActionButton(action)}
+        <div key={`${group.id}-${field.key}-action`} className="flex flex-wrap items-center gap-2 self-end">
+          {actionButton(action)}
+          {actionInlineResult(action)}
+          {actionBlockResult(action)}
         </div>
       );
     }
@@ -430,7 +432,7 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
     );
   };
 
-  const renderActionButton = (action: SettingsAction): ReactNode => {
+  const actionButton = (action: SettingsAction): ReactNode => {
     const running = runningAction === action.id;
     const style = action.style ?? "secondary";
     const cls =
@@ -441,18 +443,34 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
           : style === "ghost"
             ? "rounded-full px-3.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors duration-200 hover:bg-item-hover hover:text-foreground disabled:opacity-50"
             : "rounded-full border border-border px-3.5 py-1.5 text-xs font-medium transition-colors duration-200 hover:bg-item-hover disabled:opacity-50";
-    const result = actionResults[action.id];
     return (
-      <div key={action.id} className="space-y-2">
-        <button
-          type="button"
-          onClick={() => triggerAction(action)}
-          disabled={running || runningAction !== null}
-          className={cls}
-        >
-          {running ? t("plugins.schema_action_running") : action.label ?? action.id}
-        </button>
-        {result && <ActionResultView plugin={plugin.id} response={result} onSettled={onSettled} />}
+      <button
+        key={action.id}
+        type="button"
+        onClick={() => triggerAction(action)}
+        disabled={running || runningAction !== null}
+        className={cls}
+      >
+        {running ? t("plugins.schema_action_running") : action.label ?? action.id}
+      </button>
+    );
+  };
+
+  const actionInlineResult = (action: SettingsAction): ReactNode => {
+    const result = actionResults[action.id];
+    // inline 结果（如 Bark「测试推送已发出」）与按钮同一行；
+    // preview/review/dialog 等有版面的结果统一放到按钮行下方。
+    return result?.kind === "inline" ? (
+      <ActionResultView key={`${action.id}-inline`} plugin={plugin.id} response={result} onSettled={onSettled} />
+    ) : null;
+  };
+
+  const actionBlockResult = (action: SettingsAction): ReactNode => {
+    const result = actionResults[action.id];
+    if (!result || result.kind === "inline") return null;
+    return (
+      <div key={`${action.id}-result`} className="w-full">
+        <ActionResultView plugin={plugin.id} response={result} onSettled={onSettled} />
       </div>
     );
   };
@@ -474,7 +492,13 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
     const fieldNodes = fields.map((field) => renderField(group, field, usedActions));
     const actionNodes = (group.actions ?? [])
       .filter((action) => !usedActions.has(action.id))
-      .map((action) => renderActionButton(action));
+      .map((action) => actionButton(action));
+    const inlineResults = (group.actions ?? [])
+      .filter((action) => !usedActions.has(action.id))
+      .map((action) => actionInlineResult(action));
+    const blockResults = (group.actions ?? [])
+      .filter((action) => !usedActions.has(action.id))
+      .map((action) => actionBlockResult(action));
     // 单组 schema 把 Save 放进组内 action 行最前（对齐旧 Bark/RSSHub/Bili 的按钮布局）；
     // 多组时 Save 仍留在底部，见下方底部按钮的 singleGroup 判断。
     const singleGroup = schema.groups.length === 1;
@@ -487,8 +511,10 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
           <div className="flex flex-wrap items-center gap-2">
             {singleGroup && saveButton}
             {actionNodes}
+            {inlineResults}
           </div>
         )}
+        {blockResults}
       </div>
     );
   };

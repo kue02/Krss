@@ -1577,6 +1577,7 @@
     "schema_hostops_ok": "Applied {{applied}}",
     "schema_hostops_errors": "Failed items",
     "schema_preview_title": "Preview",
+    "schema_preview_empty": "Nothing to rewrite",
     "schema_qr_hint": "Scan the QR code with your phone",
     "schema_qr_title": "Sign in by QR code",
     "schema_qr_loading": "Generating QR code…",

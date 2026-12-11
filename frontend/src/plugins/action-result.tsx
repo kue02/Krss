@@ -336,10 +336,15 @@ function PreviewResult({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="space-y-2 rounded-lg border border-border bg-surface p-3">
-      <div className="text-xs font-medium text-muted-foreground">
-        {title ?? t("plugins.schema_preview_title")}
-      </div>
+    <div className="max-h-64 space-y-2 overflow-y-auto rounded-xl border border-border bg-surface/60 p-2">
+      {title && (
+        <div className="px-2 pt-1 text-xs font-medium text-muted-foreground">{title}</div>
+      )}
+      {rows.length === 0 && !diff?.length && (
+        <p className="px-2 py-1.5 text-xs text-muted-foreground">
+          {t("plugins.schema_preview_empty")}
+        </p>
+      )}
       {rows.length > 0 && (
         <table className="w-full text-xs">
           <tbody>
