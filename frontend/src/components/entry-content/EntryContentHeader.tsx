@@ -833,7 +833,7 @@ export function EntryContentHeader({
                 )}
               >
                 <Sparkles
-                  className={cn("size-[18px]", isRescoringQuality && "animate-pulse")}
+                  className={cn("size-5", isRescoringQuality && "animate-pulse")}
                 />
               </button>
             </TooltipTrigger>
@@ -864,7 +864,7 @@ export function EntryContentHeader({
                   className={cn(isTranslating && "ai-icon-thinking-wrapper")}
                 >
                   <svg
-                    className="size-[18px]"
+                    className="size-5"
                     fill="none"
                     stroke="currentColor"
                     strokeWidth={2}
