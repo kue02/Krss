@@ -466,11 +466,7 @@ export function EntryContentHeader({
           {inlineEditVisible && onToggleInlineEdit ? (
             <MobileActionSheetItem
               icon={<Baseline className="size-5" />}
-              label={t(
-                inlineEditMode
-                  ? "appearance_reading.inline_exit"
-                  : "appearance_reading.inline_enter",
-              )}
+              label={t("appearance_reading.entry_toolbar_item_appearance")}
               selected={inlineEditMode}
               onClick={() => {
                 setMoreOpen(false);
@@ -702,13 +698,7 @@ export function EntryContentHeader({
             }}
           >
             <Baseline className="size-4 shrink-0" aria-hidden="true" />
-            <span>
-              {t(
-                inlineEditMode
-                  ? "appearance_reading.inline_exit"
-                  : "appearance_reading.inline_enter",
-              )}
-            </span>
+            <span>{t("appearance_reading.entry_toolbar_item_appearance")}</span>
           </DropdownMenuItem>
         );
       default:
@@ -843,7 +833,7 @@ export function EntryContentHeader({
                 )}
               >
                 <Sparkles
-                  className={cn("size-5", isRescoringQuality && "animate-pulse")}
+                  className={cn("size-[18px]", isRescoringQuality && "animate-pulse")}
                 />
               </button>
             </TooltipTrigger>
@@ -874,7 +864,7 @@ export function EntryContentHeader({
                   className={cn(isTranslating && "ai-icon-thinking-wrapper")}
                 >
                   <svg
-                    className="size-5"
+                    className="size-[18px]"
                     fill="none"
                     stroke="currentColor"
                     strokeWidth={2}
@@ -1014,7 +1004,7 @@ export function EntryContentHeader({
                 : "text-muted-foreground hover:bg-item-hover hover:text-foreground",
             )}
           >
-            <Volume2 className="size-5" />
+            <Volume2 className="size-[18px]" />
           </button>
         );
 
@@ -1028,16 +1018,8 @@ export function EntryContentHeader({
           <button
             type="button"
             onClick={onToggleInlineEdit}
-            title={t(
-              inlineEditMode
-                ? "appearance_reading.inline_exit"
-                : "appearance_reading.inline_enter",
-            )}
-            aria-label={t(
-              inlineEditMode
-                ? "appearance_reading.inline_exit"
-                : "appearance_reading.inline_enter",
-            )}
+            title={t("appearance_reading.entry_toolbar_item_appearance")}
+            aria-label={t("appearance_reading.entry_toolbar_item_appearance")}
             className={cn(
               "no-drag-region flex size-9 items-center justify-center rounded-full transition-colors duration-200 active:scale-95",
               inlineEditMode
