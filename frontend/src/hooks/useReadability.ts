@@ -149,7 +149,9 @@ export function useReadability({
     if (entry.url) {
       setIsReadableLoading(true);
       setReadableError(null);
-      fetchReadableContent(entry.id)
+      // 打开文章自动抓全文时也带 rescore=1：若该条此前只有摘要（入库推迟打分），
+      // 全文到手后立刻补打一次，避免用户看到的是摘要分。后端会自行判断是否该打。
+      fetchReadableContent(entry.id, undefined, false, true)
         .then((content) => {
           setLocalReadableContent(content);
           setShowReadable(true);
