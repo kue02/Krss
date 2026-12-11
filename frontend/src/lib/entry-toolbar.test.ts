@@ -44,7 +44,7 @@ describe("normalizeEntryToolbar", () => {
 
   it("缺失项补回、脏值回落 toolbar", () => {
     const out = normalizeEntryToolbar([{ id: "star", placement: "bogus" }]);
-    expect(out).toHaveLength(8);
+    expect(out).toHaveLength(9);
     expect(out[0]).toEqual({ id: "star", placement: "toolbar" });
   });
 });

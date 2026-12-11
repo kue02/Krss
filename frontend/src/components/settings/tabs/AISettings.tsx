@@ -54,18 +54,6 @@ const FREE_TRANSLATE_CHANNELS = [
   "bilibili",
 ] as const;
 
-/** 自动质量打分可选的内容类型（与后端 ContentType 口径一致；数组顺序即界面顺序） */
-const QUALITY_AUTO_SCORE_TYPES = [
-  "article",
-  "social",
-  "picture",
-  "video",
-  "notification",
-] as const;
-
-/** 参与自动打分的内容类型为空时的回落（与后端默认口径一致：只给文章打分） */
-const DEFAULT_QUALITY_AUTO_SCORE_TYPES = ["article"] as const;
-
 /** 自动保存的防抖间隔（行为区整块自动保存，拍板 ~800ms） */
 const AUTO_SAVE_DELAY_MS = 800;
 
@@ -199,8 +187,6 @@ function behaviorSnapshotOf(settings: AISettingsType): string {
     settings.useProxy,
     settings.autoTranslate,
     settings.autoSummary,
-    settings.qualityAutoScore,
-    settings.qualityAutoScoreTypes ?? [],
     settings.qualityRescoreOnFullText,
     settings.rateLimit,
     settings.sceneTranslate ?? "",
@@ -1404,65 +1390,6 @@ export function AISettings() {
               disabled={!hasUsableModel}
               title={hasUsableModel ? undefined : t("ai_settings.needs_model_hint")}
               className="shrink-0"
-            />
-          </SettingRow>
-
-          <SettingRow
-            label={t("ai_settings.quality_auto_score")}
-            hint={t("ai_settings.quality_auto_score_hint")}
-          >
-            <Switch
-              checked={settings.qualityAutoScore === true}
-              onCheckedChange={(checked) =>
-                handleChange("qualityAutoScore", checked)
-              }
-              className="shrink-0"
-            />
-          </SettingRow>
-
-          <SettingRow
-            label={t("ai_settings.quality_auto_score_types")}
-            hint={t("ai_settings.quality_auto_score_types_hint")}
-            disabled={!hasUsableModel}
-          >
-            <Select
-              ariaLabel={t("ai_settings.quality_auto_score_types")}
-              selectionMode="multiple"
-              values={settings.qualityAutoScoreTypes ?? [...DEFAULT_QUALITY_AUTO_SCORE_TYPES]}
-              onValuesChange={(selected) => {
-                // 一项都不选 = 谁都不打分，与「自动打分」开关形同虚设；清空即回落默认的「文章」
-                const next = QUALITY_AUTO_SCORE_TYPES.filter((type) =>
-                  selected.includes(type),
-                );
-                handleChange(
-                  "qualityAutoScoreTypes",
-                  next.length > 0 ? next : [...DEFAULT_QUALITY_AUTO_SCORE_TYPES],
-                );
-              }}
-              options={QUALITY_AUTO_SCORE_TYPES.map((type) => ({
-                value: type,
-                label: t(`content_type.${type}`),
-              }))}
-              renderValue={(selected) =>
-                selected.length > 0 ? (
-                  <span className="flex min-w-0 items-center gap-1 text-sm">
-                    <span className="truncate text-foreground">
-                      {selected.map((option) => option.label).join("、")}
-                    </span>
-                    <span className="shrink-0 tabular-nums text-muted-foreground">
-                      {t("ai_settings.quality_auto_score_types_count", {
-                        count: selected.length,
-                      })}
-                    </span>
-                  </span>
-                ) : (
-                  <span className="truncate text-sm text-muted-foreground">
-                    {t("ai_settings.quality_auto_score_types_empty")}
-                  </span>
-                )
-              }
-              disabled={!hasUsableModel}
-              className="shrink-0 sm:w-56"
             />
           </SettingRow>
 

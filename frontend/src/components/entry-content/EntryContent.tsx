@@ -214,6 +214,8 @@ export function EntryContent({
     baseContent,
     handleToggleReadable,
     handleForceRefreshReadable,
+    handleRescoreQuality,
+    isRescoringQuality,
   } = useReadability({ entry, autoReadability });
 
   // AI Summary hook
@@ -376,6 +378,8 @@ export function EntryContent({
         isLoadingSummary={isLoadingSummary}
         hasSummary={!!aiSummary}
         onToggleSummary={handleToggleSummary}
+        onRescoreQuality={handleRescoreQuality}
+        isRescoringQuality={isRescoringQuality}
         summaryError={summaryError}
         summaryUsage={summaryUsage}
         isTranslating={isTranslating}

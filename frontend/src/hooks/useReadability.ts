@@ -1,6 +1,10 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { fetchReadableContent, getQualityLabels } from "@/api";
+import {
+  fetchReadableContent,
+  getQualityLabels,
+  rescoreEntryQuality,
+} from "@/api";
 import { useQualityStore } from "@/stores/quality-store";
 import { showToast } from "@/stores/toast-store";
 import type { Entry } from "@/types/api";
@@ -20,6 +24,9 @@ interface UseReadabilityReturn {
   handleToggleReadable: () => Promise<void>;
   /** 强制获取：忽略已缓存正文，重新抓取并覆盖（右键菜单用）。 */
   handleForceRefreshReadable: () => Promise<void>;
+  /** 手动重新打分（工具栏按钮，issue #12）：后端异步，完成后补拉质量标签。 */
+  handleRescoreQuality: () => Promise<void>;
+  isRescoringQuality: boolean;
 }
 
 export function useReadability({
@@ -27,6 +34,7 @@ export function useReadability({
   autoReadability,
 }: UseReadabilityOptions): UseReadabilityReturn {
   const [isReadableLoading, setIsReadableLoading] = useState(false);
+  const [isRescoringQuality, setIsRescoringQuality] = useState(false);
   const [localReadableContent, setLocalReadableContent] = useState<
     string | null
   >(null);
@@ -159,6 +167,23 @@ export function useReadability({
     }
   }, [autoReadability, entry, isReadableLoading, showReadable]);
 
+  // 手动重新打分（工具栏按钮）：后端异步打分，前端补拉标签刷新徽章。
+  const handleRescoreQuality = useCallback(async () => {
+    if (!entry || isRescoringQuality) return;
+    setIsRescoringQuality(true);
+    try {
+      await rescoreEntryQuality(entry.id);
+      refreshQualityLabel(entry.id);
+      showToast(t("entry.rescore_quality_started"));
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : t("entry.rescore_quality_failed");
+      showToast(message);
+    } finally {
+      setIsRescoringQuality(false);
+    }
+  }, [entry, isRescoringQuality, refreshQualityLabel, t]);
+
   return {
     isReadableLoading,
     readableContent,
@@ -168,5 +193,7 @@ export function useReadability({
     baseContent,
     handleToggleReadable,
     handleForceRefreshReadable,
+    handleRescoreQuality,
+    isRescoringQuality,
   };
 }

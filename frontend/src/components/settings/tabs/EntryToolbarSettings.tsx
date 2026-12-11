@@ -28,6 +28,7 @@ const ITEM_LABEL_KEYS: Record<EntryToolbarItemId, string> = {
   star: "appearance_reading.entry_toolbar_item_star",
   read: "appearance_reading.entry_toolbar_item_read",
   summary: "appearance_reading.entry_toolbar_item_summary",
+  quality: "appearance_reading.entry_toolbar_item_quality",
   translate: "appearance_reading.entry_toolbar_item_translate",
   originalsite: "appearance_reading.entry_toolbar_item_originalsite",
   readable: "appearance_reading.entry_toolbar_item_readable",

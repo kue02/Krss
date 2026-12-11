@@ -1117,6 +1117,13 @@ export async function getQualityLabels(
   );
 }
 
+/** 手动重新打分：后端异步执行，返回 202 后由前端补拉质量标签（issue #12）。 */
+export async function rescoreEntryQuality(id: string): Promise<void> {
+  await request<{ status: string }>(`/api/entries/${id}/quality/rescore`, {
+    method: "POST",
+  });
+}
+
 /** 检查 Krss 自身是否有新版本（后端请求 GitHub Release 列表并缓存 10 分钟） */
 export async function checkForUpdate(): Promise<UpdateCheckResult> {
   return request<UpdateCheckResult>("/api/update/check");

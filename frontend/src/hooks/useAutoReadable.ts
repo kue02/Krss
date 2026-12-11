@@ -45,7 +45,7 @@ export function useAutoReadable(
     requestedIds.add(entry.id);
 
     let cancelled = false;
-    fetchReadableContent(entry.id)
+    fetchReadableContent(entry.id, undefined, false, true)
       .then((html) => {
         if (cancelled || !html) return;
         // 抓回登录墙/付费墙/验证页就丢掉，保留源内容
