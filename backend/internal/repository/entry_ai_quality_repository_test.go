@@ -88,3 +88,55 @@ func TestEntryAIQualityRepository(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+// TestEntryAIQualityRepository_ListRecent 设置页「质量打分预览」历史：
+// 按最近一次打分时间倒序（重打会把该条顶到最前）、limit 生效、带出标题与订阅名、已删条目跳过。
+func TestEntryAIQualityRepository_ListRecent(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := repository.NewEntryAIQualityRepository(db)
+	ctx := context.Background()
+
+	feedA := testutil.SeedFeed(t, db, model.Feed{Title: "小众软件", URL: "feed-a"})
+	feedB := testutil.SeedFeed(t, db, model.Feed{Title: "少数派", URL: "feed-b"})
+	entryA := testutil.SeedEntry(t, db, model.Entry{FeedID: feedA, Title: strPtr("A 文章")})
+	entryB := testutil.SeedEntry(t, db, model.Entry{FeedID: feedB, Title: strPtr("B 文章")})
+
+	// 两条都是早先打过分的（时间用 SQL 固定成 2026-01-01），随后把 A 重打一次：
+	// 重打只覆盖分数、保留首次 created_at，但 updated_at 刷新成现在 → A 应该排到最前。
+	require.NoError(t, repo.Save(ctx, model.EntryAIQuality{EntryID: entryA, Quality: 60, Model: "jev-latest"}))
+	require.NoError(t, repo.Save(ctx, model.EntryAIQuality{EntryID: entryB, Quality: 80, Model: "jev-latest"}))
+	_, err := db.ExecContext(ctx,
+		`UPDATE entry_ai_quality SET created_at = '2026-01-01T00:00:00Z', updated_at = '2026-01-01T00:00:00Z'`)
+	require.NoError(t, err)
+	require.NoError(t, repo.Save(ctx, model.EntryAIQuality{EntryID: entryA, Quality: 70, Model: "jev-latest"}))
+
+	records, err := repo.ListRecent(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, records, 2)
+	require.Equal(t, entryA, records[0].Quality.EntryID, "最近重打过的条目应排第一")
+	require.Equal(t, 70, records[0].Quality.Quality)
+	require.Equal(t, "A 文章", records[0].Title)
+	require.Equal(t, feedA, records[0].FeedID)
+	require.Equal(t, "小众软件", records[0].Feed)
+	require.False(t, records[0].Quality.UpdatedAt.IsZero())
+	require.Equal(t, "少数派", records[1].Feed)
+
+	// limit 生效
+	limited, err := repo.ListRecent(ctx, 1)
+	require.NoError(t, err)
+	require.Len(t, limited, 1)
+	require.Equal(t, entryA, limited[0].Quality.EntryID)
+
+	// 条目被删掉后，它的打分记录不再出现（INNER JOIN entries）
+	_, err = db.ExecContext(ctx, `DELETE FROM entries WHERE id = ?`, entryB)
+	require.NoError(t, err)
+	records, err = repo.ListRecent(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	require.Equal(t, entryA, records[0].Quality.EntryID)
+
+	// limit <= 0 返回空、不报错
+	empty, err := repo.ListRecent(ctx, 0)
+	require.NoError(t, err)
+	require.Empty(t, empty)
+}

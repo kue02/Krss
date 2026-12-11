@@ -3,8 +3,10 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"golang.org/x/sync/errgroup"
@@ -32,12 +34,15 @@ func (h *AIQualityHandler) RegisterRoutes(g *echo.Group) {
 	g.POST("/ai/quality/batch", h.ScoreBatch)
 	g.POST("/ai/quality/recent", h.ScoreRecent)
 	g.GET("/ai/quality/labels", h.GetLabels)
+	g.GET("/ai/quality/history", h.GetHistory)
 }
 
 const (
 	qualityBatchLimit  = 200
 	qualityRecentLimit = 50
 	qualityRecentDflt  = 20
+	// qualityHistoryDflt 设置页「质量打分预览」一次列出的历史条目数。
+	qualityHistoryDflt = 20
 )
 
 type qualityBatchRequest struct {
@@ -67,6 +72,19 @@ type qualityItem struct {
 
 type qualityItemsResponse struct {
 	Items map[string]qualityItem `json:"items"`
+}
+
+// qualityHistoryEntry 设置页预览里的一条历史打分：打分结果 + 条目元信息（标题/所属订阅/打分时间）。
+type qualityHistoryEntry struct {
+	EntryID  string      `json:"entryId"`
+	Entry    qualityItem `json:"entry"`
+	FeedID   string      `json:"feedId,omitempty"`
+	Feed     string      `json:"feed,omitempty"`
+	ScoredAt *time.Time  `json:"scoredAt,omitempty"`
+}
+
+type qualityHistoryResponse struct {
+	Scored []qualityHistoryEntry `json:"scored"`
 }
 
 // qualityDetailKeys 允许下发给前端的 details 字段白名单：去掉体积大且无展示价值的原始 answers/legend。
@@ -315,4 +333,68 @@ func (h *AIQualityHandler) scoreOne(c echo.Context, entry model.Entry) qualityIt
 	item.ProviderName = score.ProviderName
 	item.Details = pickQualityDetails(score.Details)
 	return item
+}
+
+// GetHistory 设置页「质量打分预览」的初始数据：按最近一次打分时间倒序列出已落库的打分记录（不触发打分）。
+// @Summary List recently scored entries
+// @Description Return entries that already have a persisted AI quality score, newest scoring first, with title, feed name and scoring time. Read-only: never triggers scoring.
+// @Tags ai
+// @Produce json
+// @Param limit query int false "Max entries (default 20, max 50)"
+// @Success 200 {object} qualityHistoryResponse
+// @Router /ai/quality/history [get]
+func (h *AIQualityHandler) GetHistory(c echo.Context) error {
+	limit := qualityHistoryDflt
+	if raw := strings.TrimSpace(c.QueryParam("limit")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid limit"})
+		}
+		limit = min(parsed, qualityRecentLimit)
+	}
+
+	records, err := h.qualityRepo.ListRecent(c.Request().Context(), limit)
+	if err != nil {
+		logger.Warn("ai quality history list failed", "module", "handler", "action", "list", "resource", "ai_quality", "result", "failed", "error", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
+	}
+
+	scored := make([]qualityHistoryEntry, 0, len(records))
+	for _, record := range records {
+		q := record.Quality
+		scoredAt := q.UpdatedAt
+		entry := qualityHistoryEntry{
+			EntryID: strconv.FormatInt(q.EntryID, 10),
+			Entry: qualityItem{
+				Title:         record.Title,
+				Quality:       q.Quality,
+				Category:      q.Category,
+				IsAd:          q.IsAd,
+				AdProb:        q.AdProb,
+				IsClickbait:   q.IsClickbait,
+				ClickbaitProb: q.ClickbaitProb,
+				Confidence:    q.Confidence,
+				Model:         q.Model,
+				ProviderName:  q.ProviderName,
+				Details:       parseQualityDetails(q.Details),
+			},
+			Feed: record.Feed,
+		}
+		if record.FeedID > 0 {
+			entry.FeedID = strconv.FormatInt(record.FeedID, 10)
+		}
+		if !scoredAt.IsZero() {
+			entry.ScoredAt = &scoredAt
+		}
+		scored = append(scored, entry)
+	}
+	// 仓储已按 updated_at 倒序；这里再按时间显式排序一次，保证接口契约不依赖 SQL 细节。
+	sort.SliceStable(scored, func(i, j int) bool {
+		left, right := scored[i].ScoredAt, scored[j].ScoredAt
+		if left == nil || right == nil {
+			return left != nil
+		}
+		return left.After(*right)
+	})
+	return c.JSON(http.StatusOK, qualityHistoryResponse{Scored: scored})
 }
