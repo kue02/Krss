@@ -18,6 +18,120 @@ export function qualityTone(score: number): QualityTone {
   return "danger";
 }
 
+/** 0–1 概率 / 0–100 百分数 → 一位小数的百分比文本。 */
+function percent(value?: number): string | null {
+  if (typeof value !== "number" || Number.isNaN(value)) return null;
+  const raw = value <= 1 ? value * 100 : value;
+  return String(Math.round(raw * 10) / 10);
+}
+
+/** 固定六类 → 分类定义 i18n key。 */
+const CATEGORY_DEF_KEYS: Record<string, string> = {
+  货真价实的干货: "entry.quality_cat_def_value",
+  新闻资讯: "entry.quality_cat_def_news",
+  教程: "entry.quality_cat_def_tutorial",
+  评测: "entry.quality_cat_def_review",
+  观点评论: "entry.quality_cat_def_opinion",
+  推广软文: "entry.quality_cat_def_promo",
+};
+
+/** 悬浮分类标签：为什么归到这一类——定义 + 各选项概率 + 置信度。 */
+function CategoryWhy({ item }: { item: EntryQualityItem }) {
+  const { t } = useTranslation();
+  const category = item.category?.trim() ?? "";
+  const evidence = item.details?.categoryEvidence;
+  const defKey = CATEGORY_DEF_KEYS[category];
+  const probabilities = evidence?.probabilities
+    ? Object.entries(evidence.probabilities)
+        .filter((entry): entry is [string, number] => typeof entry[1] === "number")
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 4)
+    : [];
+  const confidence = percent(evidence?.confidence);
+
+  return (
+    <div className="space-y-1.5 text-left">
+      <div className="text-xs font-semibold">
+        {t("entry.quality_cat_why_title", { category })}
+      </div>
+      {defKey ? (
+        <div className="text-[11px] leading-relaxed text-muted-foreground">
+          <span className="font-medium text-foreground/80">
+            {t("entry.quality_cat_def_label")}
+          </span>
+          {t(defKey)}
+        </div>
+      ) : null}
+      {probabilities.length > 0 ? (
+        <div className="space-y-0.5 border-t border-border/50 pt-1.5">
+          <div className="text-[11px] font-medium text-muted-foreground">
+            {t("entry.quality_cat_probs")}
+          </div>
+          {probabilities.map(([name, value]) => (
+            <div key={name} className="flex items-baseline justify-between gap-3 text-[11px]">
+              <span className="text-muted-foreground">{name}</span>
+              <span className="shrink-0 tabular-nums">{percent(value)}%</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {confidence ? (
+        <div className="text-[11px] text-muted-foreground">
+          {t("entry.quality_cat_conf", { conf: confidence })}
+        </div>
+      ) : null}
+      {!evidence ? (
+        <div className="text-[11px] leading-relaxed text-muted-foreground">
+          {t("entry.quality_cat_no_detail")}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** 悬浮警示标签：为什么判疑似推广 / 标题党——判定标准 + 概率。 */
+function FlagWhy({
+  labelKey,
+  defKey,
+  evidence,
+}: {
+  labelKey: string;
+  defKey: string;
+  evidence?: { noul?: number; confidence?: number };
+}) {
+  const { t } = useTranslation();
+  const prob = percent(evidence?.noul);
+  const confidence = percent(evidence?.confidence);
+  return (
+    <div className="space-y-1.5 text-left">
+      <div className="text-xs font-semibold">
+        {t("entry.quality_flag_why_title", { label: t(labelKey) })}
+      </div>
+      <div className="text-[11px] leading-relaxed text-muted-foreground">
+        <span className="font-medium text-foreground/80">
+          {t("entry.quality_flag_def_label")}
+        </span>
+        {t(defKey)}
+      </div>
+      {prob ? (
+        <div className="text-[11px] text-muted-foreground">
+          {t("entry.quality_flag_prob", { prob })}
+        </div>
+      ) : null}
+      {confidence ? (
+        <div className="text-[11px] text-muted-foreground">
+          {t("entry.quality_flag_conf", { conf: confidence })}
+        </div>
+      ) : null}
+      {!evidence ? (
+        <div className="text-[11px] leading-relaxed text-muted-foreground">
+          {t("entry.quality_flag_no_detail")}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** rubric 五个维度：key 与后端 qualityRubricDimensions 一致，labelKey 走 i18n。 */
 const QUALITY_DIMENSIONS: { key: string; labelKey: string }[] = [
   { key: "value", labelKey: "entry.quality_dim_value" },
@@ -35,19 +149,34 @@ function stopCardInteraction(event: SyntheticEvent) {
   event.stopPropagation();
 }
 
-function WarningChip({ label }: { label: string }) {
+function WarningChip({
+  labelKey,
+  defKey,
+  evidence,
+}: {
+  labelKey: string;
+  defKey: string;
+  evidence?: { noul?: number; confidence?: number };
+}) {
+  const { t } = useTranslation();
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <span className="inline-flex">
           <Chip size="sm" variant="soft" color="warning" className="h-5 px-2">
             <Chip.Label className="text-[11px] leading-[14px] font-medium">
-              {label}
+              {t(labelKey)}
             </Chip.Label>
           </Chip>
         </span>
       </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
+      <TooltipContent
+        side="top"
+        align="start"
+        className="max-w-[320px] whitespace-normal rounded-xl px-3 py-2.5 text-left"
+      >
+        <FlagWhy labelKey={labelKey} defKey={defKey} evidence={evidence} />
+      </TooltipContent>
     </Tooltip>
   );
 }
@@ -173,15 +302,38 @@ export function QualityBadges({
         </TooltipContent>
       </Tooltip>
       {category ? (
-        <Chip size="sm" variant="soft" color="default" className="h-5 px-2">
-          <Chip.Label className="text-[11px] leading-[14px] font-medium">
-            {category}
-          </Chip.Label>
-        </Chip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="inline-flex">
+              <Chip size="sm" variant="soft" color="default" className="h-5 px-2">
+                <Chip.Label className="text-[11px] leading-[14px] font-medium">
+                  {category}
+                </Chip.Label>
+              </Chip>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent
+            side="top"
+            align="start"
+            className="max-w-[320px] whitespace-normal rounded-xl px-3 py-2.5 text-left"
+          >
+            <CategoryWhy item={label} />
+          </TooltipContent>
+        </Tooltip>
       ) : null}
-      {label.isAd ? <WarningChip label={t("entry.quality_ad")} /> : null}
+      {label.isAd ? (
+        <WarningChip
+          labelKey="entry.quality_ad"
+          defKey="entry.quality_ad_def"
+          evidence={label.details?.adEvidence}
+        />
+      ) : null}
       {label.isClickbait ? (
-        <WarningChip label={t("entry.quality_clickbait")} />
+        <WarningChip
+          labelKey="entry.quality_clickbait"
+          defKey="entry.quality_clickbait_def"
+          evidence={label.details?.clickbaitEvidence}
+        />
       ) : null}
     </span>
   );

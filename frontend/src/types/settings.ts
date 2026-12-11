@@ -91,6 +91,13 @@ export interface EntryQualityDetails {
   confidence?: number;
   evidence?: string[];
   reason?: string;
+  categoryEvidence?: {
+    choice?: string;
+    confidence?: number;
+    probabilities?: Record<string, number>;
+  };
+  adEvidence?: { noul?: number; confidence?: number };
+  clickbaitEvidence?: { noul?: number; confidence?: number };
 }
 
 /** GET /api/ai/quality/labels 与批量打分接口的返回：entryId(字符串) → 结果 */
