@@ -9,7 +9,6 @@ import (
 
 	"github.com/kue02/krss/sdk/model"
 	"krss/backend/internal/hashutil"
-	"krss/backend/internal/model"
 	"krss/backend/internal/textutil"
 	"krss/backend/internal/urlutil"
 )
