@@ -14,8 +14,10 @@ import (
 )
 
 // TestAIService_JudgeQuality_TypeSafeScene 走真实 JudgeQuality 路径（场景 quality → typesafe 提供商），
-// 用官方文档形状的 Score 响应（legend 是 object），断言 quality≈85、confidence=0.8，
-// 且请求体里 Score 的 criteria 是长度 5 的 JSON 数组。
+// 用官方文档形状的 Score 响应（legend 是 object）。issue #12 rubric 改造后：
+// 请求体里每个维度 + 整体 quality 都是 score 问题且 criteria 为有序数组；
+// 整体分 3.4/5 → 68；各维全满、无推广 → weighted 100（value 4 / orig 4 / read 4 / rel 4 / promo 0 反向）
+// → final = round((100+68)/2) = 84；confidence=0.8。
 func TestAIService_JudgeQuality_TypeSafeScene(t *testing.T) {
 	var gotQuestions map[string]struct {
 		Type     string      `json:"type"`
@@ -37,8 +39,13 @@ func TestAIService_JudgeQuality_TypeSafeScene(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"answers":{
 			"quality":{"type":"score","score":3.4,"confidence":0.8,
-				"legend":{"0":"a","1":"b","2":"c","3":"d","4":"e"},
-				"probabilities":{"0":0.0,"1":0.0,"2":0.1,"3":0.5,"4":0.4}},
+				"legend":{"0":"a","1":"b","2":"c","3":"d","4":"e","5":"f"},
+				"probabilities":{"0":0.0,"1":0.0,"2":0.1,"3":0.5,"4":0.4,"5":0.0}},
+			"value":{"type":"score","score":4.0},
+			"originality":{"type":"score","score":4.0},
+			"readability":{"type":"score","score":4.0},
+			"relevance":{"type":"score","score":4.0},
+			"promotion":{"type":"score","score":0.0},
 			"category":{"type":"choice","choice":"教程"},
 			"is_ad":{"type":"noul","noul":0.05},
 			"is_clickbait":{"type":"noul","noul":0.1}
@@ -74,16 +81,18 @@ func TestAIService_JudgeQuality_TypeSafeScene(t *testing.T) {
 	score, err := svc.JudgeQuality(context.Background(), "标题", "正文内容")
 	require.NoError(t, err)
 	require.NotNil(t, score)
-	require.Equal(t, 85, score.Quality)
+	require.Equal(t, 68, score.Details["overall"])
+	require.Equal(t, 100, score.Details["weighted"])
+	require.Equal(t, 84, score.Quality)
 	require.InDelta(t, 0.8, score.Confidence, 1e-9)
 	require.Equal(t, "教程", score.Category)
 	require.False(t, score.IsAd)
 	require.Equal(t, "TS", score.ProviderName)
 
-	// 请求体里 quality 的 criteria 必须是有序数组（长度 5），而不是 map。
+	// 请求体里 quality 的 criteria 必须是有序数组（6 档），而不是 map。
 	require.NotNil(t, gotQuestions)
 	require.Equal(t, "score", gotQuestions["quality"].Type)
-	require.Len(t, gotCriteria, 5)
+	require.Len(t, gotCriteria, 6)
 }
 
 // TestAIService_JudgeQuality_TypeSafeScene_NoFlatKey P2-A 回归：
@@ -94,8 +103,13 @@ func TestAIService_JudgeQuality_TypeSafeScene_NoFlatKey(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"answers":{
 			"quality":{"type":"score","score":3.0,"confidence":0.7,
-				"legend":{"0":"a","1":"b","2":"c","3":"d","4":"e"},
-				"probabilities":{"0":0.0,"1":0.0,"2":0.2,"3":0.6,"4":0.2}},
+				"legend":{"0":"a","1":"b","2":"c","3":"d","4":"e","5":"f"},
+				"probabilities":{"0":0.0,"1":0.0,"2":0.2,"3":0.6,"4":0.2,"5":0.0}},
+			"value":{"type":"score","score":3.0},
+			"originality":{"type":"score","score":3.0},
+			"readability":{"type":"score","score":3.0},
+			"relevance":{"type":"score","score":3.0},
+			"promotion":{"type":"score","score":3.0},
 			"category":{"type":"choice","choice":"新闻资讯"},
 			"is_ad":{"type":"noul","noul":0.1},
 			"is_clickbait":{"type":"noul","noul":0.2}
@@ -129,7 +143,11 @@ func TestAIService_JudgeQuality_TypeSafeScene_NoFlatKey(t *testing.T) {
 	score, err := svc.JudgeQuality(context.Background(), "标题", "正文")
 	require.NoError(t, err)
 	require.NotNil(t, score)
-	require.Equal(t, 75, score.Quality) // 3.0 * 25
+	// 整体 3/5 → 60；前四维 3/4、推广 3/4 反向 0.25 → weighted = (0.35+0.2+0.15+0.15)*0.75 + 0.15*0.25 = 0.675 → 68
+	// final = round((68+60)/2) = 64
+	require.Equal(t, 60, score.Details["overall"])
+	require.Equal(t, 68, score.Details["weighted"])
+	require.Equal(t, 64, score.Quality)
 	require.InDelta(t, 0.7, score.Confidence, 1e-9)
 	require.Equal(t, "TS", score.ProviderName)
 }

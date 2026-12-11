@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -626,7 +627,15 @@ func (s *aiService) JudgeQuality(ctx context.Context, title, content string) (*Q
 	return s.judgeQualityModel(reqCtx, cfg, title, trimmed)
 }
 
-// judgeQualityTypeSafe 用 TypeSafe（Jev / System One）打分：一次 Ask 带四个问题。
+// judgeQualityTypeSafe 用 TypeSafe（Jev / System One）打分：一次 Ask 带一组问题。
+//
+// 问题按 qualityRubricDimensions 自动生成（与普通模型路径同一份 rubric）：
+//   - 每个维度一个 score 问题，criteria 是该维度有序行为锚点数组（下标即 0..len-1）；
+//   - quality 是整体 score 问题，criteria 是 qualityRubricOverallLevels（6 档，换算 score/5*100）；
+//   - category（choice）、is_ad / is_clickbait（noul）保持原样。
+//
+// 最终 quality = round((加权分 + 整体分) / 2)，加权规则见 weightQualityScore；
+// 缺某维时按剩余维度归一权重。分项全部写进 Details（dimensions / weights / overall / weighted / final）。
 func (s *aiService) judgeQualityTypeSafe(ctx context.Context, cfg ai.Config, title, content string) (*QualityScore, error) {
 	var httpClient *http.Client
 	if s.aiProxyEnabled(ctx) && s.clientFactory != nil {
@@ -637,34 +646,7 @@ func (s *aiService) judgeQualityTypeSafe(ctx context.Context, cfg ai.Config, tit
 		return nil, err
 	}
 	state := map[string]any{"title": title, "content": content}
-	questions := map[string]ai.SystemOneQuestion{
-		"quality": {
-			Type:         "score",
-			Instructions: "评估这篇文章的整体质量与信息价值",
-			// Score 的 criteria 是有序等级描述数组（从低到高），数组下标即分数 0..len-1。
-			// 5 档 → score 0..4，再 *25 得 0..100。
-			Criteria: []string{
-				"垃圾/纯广告，无信息量",
-				"低质水贴，信息很少",
-				"一般，有点信息",
-				"不错，有干货",
-				"高质量干货，信息密集",
-			},
-		},
-		"category": {
-			Type:         "choice",
-			Instructions: "这篇文章属于哪种类型",
-			Criteria:     qualityCategoryOptions,
-		},
-		"is_ad": {
-			Type:         "noul",
-			Instructions: "这篇文章是否是推广/软文/带货",
-		},
-		"is_clickbait": {
-			Type:         "noul",
-			Instructions: "这篇文章是否标题党/文不对题",
-		},
-	}
+	questions := buildQualityTypeSafeQuestions()
 	resp, err := provider.Ask(ctx, state, questions)
 	if err != nil {
 		return nil, err
@@ -672,22 +654,16 @@ func (s *aiService) judgeQualityTypeSafe(ctx context.Context, cfg ai.Config, tit
 	if resp == nil {
 		return nil, fmt.Errorf("TypeSafe 返回空响应")
 	}
-	quality := 0
-	confidence := 0.0
-	if ans, ok := resp.Answers["quality"]; ok {
-		if ans.Score != nil {
-			quality = clampQuality(int(math.Round(*ans.Score * 25)))
-		}
-		if ans.Confidence != nil {
-			confidence = *ans.Confidence
-		}
-	}
+	quality, confidence, details := composeQualityScore(resp.Answers)
+
 	category := strings.TrimSpace(resp.Answers["category"].Choice)
 	if category == "" {
 		category = qualityCategoryUnknown
 	}
 	adProb := noulOf(resp.Answers["is_ad"])
 	clickbaitProb := noulOf(resp.Answers["is_clickbait"])
+	details["provider"] = "typesafe"
+	details["answers"] = resp.Answers
 	return &QualityScore{
 		Quality:       quality,
 		Category:      category,
@@ -698,25 +674,100 @@ func (s *aiService) judgeQualityTypeSafe(ctx context.Context, cfg ai.Config, tit
 		Confidence:    confidence,
 		Model:         cfg.Model,
 		ProviderName:  cfg.ProviderName,
-		Details: map[string]any{
-			"provider": "typesafe",
-			"answers":  resp.Answers,
-		},
+		Details:       details,
 	}, nil
 }
 
+// buildQualityTypeSafeQuestions 按 rubric 生成 System One 问题集合（维度问题名 = 维度 key）。
+func buildQualityTypeSafeQuestions() map[string]ai.SystemOneQuestion {
+	questions := make(map[string]ai.SystemOneQuestion, len(qualityRubricDimensions)+4)
+	for _, d := range qualityRubricDimensions {
+		instructions := "按 rubric 给这篇文章的「" + d.Label + "」打分（0-" +
+			strconv.Itoa(d.MaxScore()) + "，criteria 从低到高）"
+		if d.Reverse {
+			instructions += "；注意：分越高代表越差"
+		}
+		questions[d.Key] = ai.SystemOneQuestion{
+			Type:         "score",
+			Instructions: instructions,
+			// score 的 criteria 必须是有序等级数组，数组下标即分数 0..len-1。
+			Criteria: append([]string(nil), d.Anchors...),
+		}
+	}
+	questions["quality"] = ai.SystemOneQuestion{
+		Type:         "score",
+		Instructions: "综合各维度，给这篇文章的整体质量打分（criteria 从低到高，0-" + strconv.Itoa(len(qualityRubricOverallLevels)-1) + "）",
+		Criteria:     append([]string(nil), qualityRubricOverallLevels...),
+	}
+	questions["category"] = ai.SystemOneQuestion{
+		Type:         "choice",
+		Instructions: "这篇文章属于哪种类型",
+		Criteria:     qualityCategoryOptions,
+	}
+	questions["is_ad"] = ai.SystemOneQuestion{
+		Type:         "noul",
+		Instructions: "这篇文章是否是推广/软文/带货（硬广或隐性软文都算）",
+	}
+	questions["is_clickbait"] = ai.SystemOneQuestion{
+		Type:         "noul",
+		Instructions: "这篇文章是否标题党（标题夸大或与正文不符）",
+	}
+	return questions
+}
+
+// composeQualityScore 从 System One 答案里取各维分 + 整体分，算最终质量分与 Details。
+// 整体分（quality）缺失时只按加权分；各维全缺时 weighted=0、final=0。
+func composeQualityScore(answers map[string]ai.SystemOneAnswer) (int, float64, map[string]any) {
+	dims := qualityRubricDimensions
+	raw := make(map[string]float64, len(dims))
+	for _, d := range dims {
+		if ans, ok := answers[d.Key]; ok && ans.Score != nil {
+			raw[d.Key] = *ans.Score
+		}
+	}
+	scores := sanitizeQualityDimensionScores(dims, raw)
+
+	confidence := 0.0
+	var overall *int
+	if ans, ok := answers["quality"]; ok {
+		if ans.Confidence != nil {
+			confidence = *ans.Confidence
+		}
+		if ans.Score != nil {
+			maxScore := len(qualityRubricOverallLevels) - 1
+			v := clampQuality(int(math.Round(*ans.Score / float64(maxScore) * 100)))
+			overall = &v
+		}
+	}
+	weighted, final := weightQualityScore(dims, scores, overall)
+	weights, _ := rescaleQualityWeights(dims, scores)
+	details := map[string]any{
+		"rubric":        qualityRubricVersion,
+		"dimensions":    dimensionDetailMap(scores),
+		"weights":       weights,
+		"dimensionsMax": 4,
+		"weighted":      weighted,
+		"final":         final,
+	}
+	if overall != nil {
+		details["overall"] = *overall
+	}
+	if confidence > 0 {
+		details["confidence"] = confidence
+	}
+	return final, confidence, details
+}
+
 // judgeQualityModel 用普通模型提供商（openai / anthropic / compatible）的 Complete() 打分。
+// 提示词直接由 qualityRubric 生成（多维打分 + 理由 + 证据引文），只要求输出一个 JSON；
+// 解析容错：缺维度按剩余维度归一权重、越界分数裁剪、probs 越界裁剪；
+// 若模型完全不按 rubric 返回（解析失败/无任何维度分），回退旧的最小 JSON（quality 0-4 + category ...）。
 func (s *aiService) judgeQualityModel(ctx context.Context, cfg ai.Config, title, content string) (*QualityScore, error) {
 	provider, err := s.newAIProvider(ctx, 0, cfg)
 	if err != nil {
 		return nil, err
 	}
-	systemPrompt := `你是一名内容质量评审。请只输出一个 JSON 对象（不要任何多余文字或代码围栏），字段如下：
-{"quality": 0-4 的整数（0=垃圾/纯广告，1=低质水贴，2=一般，3=不错，4=高质量干货）,
- "category": "货真价实的干货|新闻资讯|教程|评测|观点评论|推广软文 之一",
- "is_ad": true/false（是否推广/软文/带货）,
- "is_clickbait": true/false（是否标题党/文不对题）,
- "reason": "一句话理由"}`
+	systemPrompt := qualityModelSystemPrompt()
 	input := "标题：" + title + "\n正文：\n" + content
 	raw, err := provider.Complete(ctx, systemPrompt, input)
 	if err != nil {
@@ -726,43 +777,167 @@ func (s *aiService) judgeQualityModel(ctx context.Context, cfg ai.Config, title,
 	if jsonText == "" {
 		return nil, fmt.Errorf("模型未返回可解析的 JSON")
 	}
-	var payload struct {
-		Quality     int    `json:"quality"`
-		Category    string `json:"category"`
-		IsAd        bool   `json:"is_ad"`
-		IsClickbait bool   `json:"is_clickbait"`
-		Reason      string `json:"reason"`
-	}
+	var payload qualityModelPayload
 	if err := json.Unmarshal([]byte(jsonText), &payload); err != nil {
 		return nil, fmt.Errorf("解析质量打分 JSON 失败: %w", err)
 	}
+
 	category := strings.TrimSpace(payload.Category)
 	if category == "" {
 		category = qualityCategoryUnknown
 	}
-	adProb := 0.0
-	if payload.IsAd {
-		adProb = 1
+	adProb := payload.probOf("is_ad", payload.IsAd)
+	clickbaitProb := payload.probOf("is_clickbait", payload.IsClickbait)
+	details := map[string]any{
+		"provider": cfg.Provider,
+		"rubric":   qualityRubricVersion,
+		"reason":   strings.TrimSpace(payload.Reason),
 	}
-	clickbaitProb := 0.0
-	if payload.IsClickbait {
-		clickbaitProb = 1
+	quality := 0
+
+	scores := sanitizeQualityDimensionScores(qualityRubricDimensions, payload.dimensionScores())
+	if len(scores) > 0 || payload.isRubricShaped() {
+		var overall *int
+		if payload.Weighted != nil {
+			v := clampQuality(int(math.Round(*payload.Weighted)))
+			overall = &v
+			details["modelWeighted"] = v
+		}
+		weighted, final := weightQualityScore(qualityRubricDimensions, scores, overall)
+		weights, _ := rescaleQualityWeights(qualityRubricDimensions, scores)
+		details["dimensions"] = payload.dimensionDetails(scores)
+		details["weights"] = weights
+		details["dimensionsMax"] = 4
+		details["weighted"] = weighted
+		details["final"] = final
+		if overall != nil {
+			details["overall"] = *overall
+		}
+		if evidence := normalizeQualityEvidence(payload.Evidence); len(evidence) > 0 {
+			details["evidence"] = evidence
+		}
+		quality = final
+	} else {
+		// 回退：旧的最小 JSON（quality 0-4）。
+		quality = clampQuality(payload.Quality * 25)
+		details["fallback"] = "legacy-minimal-json"
 	}
 	return &QualityScore{
-		Quality:       clampQuality(payload.Quality * 25),
+		Quality:       quality,
 		Category:      category,
-		IsAd:          payload.IsAd,
+		IsAd:          adProb >= 0.5,
 		AdProb:        adProb,
-		IsClickbait:   payload.IsClickbait,
+		IsClickbait:   clickbaitProb >= 0.5,
 		ClickbaitProb: clickbaitProb,
 		Confidence:    0,
 		Model:         cfg.Model,
 		ProviderName:  cfg.ProviderName,
-		Details: map[string]any{
-			"provider": cfg.Provider,
-			"reason":   payload.Reason,
-		},
+		Details:       details,
 	}, nil
+}
+
+// qualityModelDimension 普通模型路径的单个维度输出：score + 理由。
+type qualityModelDimension struct {
+	Score float64 `json:"score"`
+	Why   string  `json:"why"`
+}
+
+// qualityModelPayload 普通模型路径期望的 JSON（全部字段尽量容错，缺了就缺了）。
+type qualityModelPayload struct {
+	Dimensions  map[string]json.RawMessage `json:"dimensions"`
+	Weighted    *float64                   `json:"weighted"`
+	Quality     int                        `json:"quality"`
+	Category    string                     `json:"category"`
+	IsAd        bool                       `json:"is_ad"`
+	IsClickbait bool                       `json:"is_clickbait"`
+	AdProb      *float64                   `json:"ad_prob"`
+	ClickbaitPr *float64                   `json:"clickbait_prob"`
+	Evidence    []string                   `json:"evidence"`
+	Reason      string                     `json:"reason"`
+}
+
+// dimensionScores 取各维度的数值分（接受 {"score":3}、裸数字 3、"3"，其余忽略）。
+func (p qualityModelPayload) dimensionScores() map[string]float64 {
+	out := make(map[string]float64, len(p.Dimensions))
+	for key, rawMsg := range p.Dimensions {
+		var dim qualityModelDimension
+		if err := json.Unmarshal(rawMsg, &dim); err == nil {
+			out[key] = dim.Score
+			continue
+		}
+		var num float64
+		if err := json.Unmarshal(rawMsg, &num); err == nil {
+			out[key] = num
+			continue
+		}
+		var str string
+		if err := json.Unmarshal(rawMsg, &str); err == nil {
+			if v, convErr := strconv.ParseFloat(strings.TrimSpace(str), 64); convErr == nil {
+				out[key] = v
+			}
+		}
+	}
+	return out
+}
+
+// dimensionDetails 输出维度明细：数值分（已裁剪）+ 模型给的理由。
+func (p qualityModelPayload) dimensionDetails(scores map[string]float64) map[string]any {
+	out := make(map[string]any, len(scores))
+	for key, v := range scores {
+		item := map[string]any{"score": v}
+		var dim qualityModelDimension
+		if rawMsg, ok := p.Dimensions[key]; ok && json.Unmarshal(rawMsg, &dim) == nil {
+			if why := strings.TrimSpace(dim.Why); why != "" {
+				item["why"] = truncateRunes(why, qualityEvidenceRuneLimit)
+			}
+		}
+		out[key] = item
+	}
+	return out
+}
+
+// isRubricShaped 模型是否按 rubric 返回（有 dimensions 字段 / weighted / evidence 之一）。
+func (p qualityModelPayload) isRubricShaped() bool {
+	return p.Dimensions != nil || p.Weighted != nil || len(p.Evidence) > 0
+}
+
+// probOf 取概率：优先显式 probs 字段（裁剪到 0..1），否则按布尔给 1/0。
+func (p qualityModelPayload) probOf(kind string, flag bool) float64 {
+	var raw *float64
+	switch kind {
+	case "is_ad":
+		raw = p.AdProb
+	case "is_clickbait":
+		raw = p.ClickbaitPr
+	}
+	if raw != nil && !math.IsNaN(*raw) && !math.IsInf(*raw, 0) {
+		return math.Max(0, math.Min(1, *raw))
+	}
+	if flag {
+		return 1
+	}
+	return 0
+}
+
+// qualityModelSystemPrompt 普通模型路径的系统提示词（中文，与 TypeSafe 的 rubric 同源）。
+func qualityModelSystemPrompt() string {
+	keys := strings.Join(qualityDimensionKeys(), "|")
+	return `你是一名严格、稳定的内容质量评审，按下面这份多维度 rubric 给一篇 RSS 文章打分（参考 LLM-Rubric 的多维拆分做法：
+每个维度独立打分，再按权重合成，而不是拍脑袋给一个总分）。
+
+` + qualityRubricPromptBlock() + `
+类型 category 只能是：「货真价实的干货|新闻资讯|教程|评测|观点评论|推广软文」之一。
+is_ad：是否推广/软文/带货；is_clickbait：是否标题党（标题夸大或与正文不符）。
+
+只输出一个 JSON 对象（不要任何多余文字或代码围栏），字段如下：
+{"dimensions":{"` + keys + `":{"score":0-4,"why":"一句话理由"}, ...},
+ "weighted":0-100,
+ "category":"...",
+ "is_ad":true/false,
+ "is_clickbait":true/false,
+ "evidence":["逐字引文1","逐字引文2"],
+ "reason":"一句话总评"}
+dimensions 里上述 ` + strconv.Itoa(len(qualityRubricDimensions)) + ` 个 key 必须全部给出；正文过短或缺失时按现有材料保守打分。`
 }
 
 // noulOf 取 noul 答案（缺失当 0）。
