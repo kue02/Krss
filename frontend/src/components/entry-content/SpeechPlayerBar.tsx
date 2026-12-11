@@ -20,6 +20,8 @@ interface SpeechPlayerBarProps {
   progress: number;
   rate: number;
   supported: boolean;
+  /** 移动端：抬高到「上一条/下一条」胶囊之上，并收窄信息区避免溢出。 */
+  mobile?: boolean;
   /** 播放（已暂停时恢复）。 */
   onPlay: () => void;
   onPause: () => void;
@@ -37,6 +39,7 @@ export function SpeechPlayerBar({
   progress,
   rate,
   supported,
+  mobile = false,
   onPlay,
   onPause,
   onStop,
@@ -49,7 +52,19 @@ export function SpeechPlayerBar({
   const overall = total > 0 ? Math.max(0, Math.min(1, (index + progress) / total)) : 0;
 
   return (
-    <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 flex w-full -translate-x-1/2 justify-center px-4">
+    <div
+      className={cn(
+        "pointer-events-none absolute left-1/2 z-20 flex w-full -translate-x-1/2 justify-center px-4",
+        mobile ? undefined : "bottom-4",
+      )}
+      style={
+        mobile
+          ? // MobileEntryNav 在 bottom: max(2.75rem, safe+0.75rem)、高 2.75rem；
+            // 播放条再上移 3.25rem，两者之间留 0.25rem 间隙。
+            { bottom: "calc(max(2.75rem, calc(env(safe-area-inset-bottom) + 0.75rem)) + 3.25rem)" }
+          : undefined
+      }
+    >
       <div
         className={cn(
           "pointer-events-auto flex items-center gap-1 rounded-full border border-border/60",
@@ -103,11 +118,11 @@ export function SpeechPlayerBar({
               <Square className="size-3.5" />
             </Button>
 
-            <div className="mx-1 flex min-w-0 flex-col gap-1">
+            <div className={cn("mx-1 flex min-w-0 flex-col gap-1", mobile && "max-w-16")}>
               <div className="min-w-0 truncate text-xs text-muted-foreground">
                 {t("entry.tts_segment", { i: index + 1, n: total })}
               </div>
-              <div className="h-1 w-24 overflow-hidden rounded-full bg-default-200">
+              <div className={cn("h-1 overflow-hidden rounded-full bg-default-200", mobile ? "w-16" : "w-24")}>
                 <div
                   className="h-full rounded-full bg-primary transition-[width] duration-200"
                   style={{ width: `${Math.round(overall * 100)}%` }}
@@ -115,7 +130,7 @@ export function SpeechPlayerBar({
               </div>
             </div>
 
-            <div className="w-20">
+            <div className={cn("w-20", mobile && "hidden")}>
               <Select
                 ariaLabel={t("entry.tts_rate")}
                 value={String(rate)}

@@ -181,7 +181,6 @@ function behaviorSnapshotOf(settings: AISettingsType): string {
     settings.sceneTranslate ?? "",
     settings.sceneSummary ?? "",
     settings.sceneAutomation ?? "",
-    settings.sceneTts ?? "",
   ]);
 }
 
@@ -1381,16 +1380,6 @@ export function AISettings() {
               onChange={(value) => handleChange("sceneAutomation", value)}
               options={sceneValueOptions(settings.sceneAutomation)}
               disabled={!hasUsableModel}
-              className="w-64 shrink-0"
-            />
-          </SettingRow>
-          <SettingRow label={t("ai_settings.scene_tts")}>
-            <Select
-              ariaLabel={t("ai_settings.scene_tts")}
-              value={settings.sceneTts ?? ""}
-              placeholder={t("ai_settings.scene_follow")}
-              onChange={(value) => handleChange("sceneTts", value)}
-              options={sceneValueOptions(settings.sceneTts)}
               className="w-64 shrink-0"
             />
           </SettingRow>

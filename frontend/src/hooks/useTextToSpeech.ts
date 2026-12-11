@@ -32,6 +32,8 @@ export interface UseTextToSpeechOptions {
   cloudVoice?: string;
   /** 云端模型（空 = 用后端设置里的默认模型）。 */
   cloudModel?: string;
+  /** 引擎报错（如移动端自动播放策略/无可用音色）时回调，供上层提示。 */
+  onError?: (message: string) => void;
 }
 
 export interface UseTextToSpeechResult {
@@ -59,6 +61,7 @@ export function useTextToSpeech({
   cloudProvider,
   cloudVoice,
   cloudModel,
+  onError,
 }: UseTextToSpeechOptions): UseTextToSpeechResult {
   const supported = useMemo(
     () => (engine === "cloud" ? true : isSpeechSupported()),
@@ -81,6 +84,7 @@ export function useTextToSpeech({
   const cloudProviderRef = useRef<string | undefined>(cloudProvider);
   const cloudVoiceRef = useRef<string | undefined>(cloudVoice);
   const cloudModelRef = useRef<string | undefined>(cloudModel);
+  const onErrorRef = useRef<((message: string) => void) | undefined>(onError);
   const speakAtRef = useRef<(i: number) => void>(() => {});
 
   // 外部 rate/voice 变化时同步进 ref（朗读中改倍速走 setRate 立即生效）。
@@ -91,6 +95,7 @@ export function useTextToSpeech({
   cloudProviderRef.current = cloudProvider;
   cloudVoiceRef.current = cloudVoice;
   cloudModelRef.current = cloudModel;
+  onErrorRef.current = onError;
 
   const applyStatus = useCallback((next: TtsStatus) => {
     statusRef.current = next;
@@ -150,9 +155,10 @@ export function useTextToSpeech({
               setProgress(0);
             }
           },
-          onError: () => {
+          onError: (message) => {
             applyStatus("idle");
             setProgress(0);
+            onErrorRef.current?.(message);
           },
         },
       );

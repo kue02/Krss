@@ -256,6 +256,7 @@ export function EntryContent({
   const ttsEngine = useUISettingKey("ttsEngine");
   const ttsCloudVoice = useUISettingKey("ttsCloudVoice");
   const ttsCloudModel = useUISettingKey("ttsCloudModel");
+  const ttsProviderId = useUISettingKey("ttsProviderId");
   // 稳定的空初始分段：真正的片段由 segmentNow() 通过 reloadSegments 灌入，
   // 避免每次渲染传新数组导致 hook 误判「外部 segments 变更」而停掉播放。
   const emptySpeechSegments = useMemo<SpeechSegment[]>(() => [], []);
@@ -264,8 +265,10 @@ export function EntryContent({
     rate: ttsRate,
     engine: ttsEngine ?? "browser",
     voiceURI: ttsEngine === "cloud" ? undefined : ttsVoiceURI,
+    cloudProvider: ttsProviderId || undefined,
     cloudVoice: ttsCloudVoice || undefined,
     cloudModel: ttsCloudModel || undefined,
+    onError: () => showToast(t("entry.tts_error")),
   });
   const [speechBarVisible, setSpeechBarVisible] = useState(false);
   // 朗读分段缓存：effect 里据 tts.index 找到当前段对应的 DOM 元素做高亮/滚动。
@@ -553,6 +556,7 @@ export function EntryContent({
           progress={tts.progress}
           rate={tts.rate}
           supported={tts.supported}
+          mobile={Boolean(isMobile)}
           onPlay={() => {
             if (tts.status === "paused") tts.resume();
             else tts.play(0);

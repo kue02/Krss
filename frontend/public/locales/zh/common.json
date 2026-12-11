@@ -303,8 +303,7 @@
     "proxy_memory_empty": "还没有记忆：下次抓取时会按域自动学习",
     "export_dir": "导出目录",
     "export_dir_description": "插件导出的文件写到这个目录，留空则走浏览器下载。",
-    "export_dir_placeholder": "/Users/你/Obsidian/Vault/Inbox",
-    "tts_scene_hint": "服务商与模型在「分场景模型 → 朗读」里设置；留空跟随当前使用"
+    "export_dir_placeholder": "/Users/你/Obsidian/Vault/Inbox"
   },
   "theme": {
     "system": "跟随系统",
@@ -511,7 +510,8 @@
     "summary_translated": "摘要已翻译",
     "load_failed": "正文加载失败，请检查网络后重试",
     "content_from_cache": "正文来自本地列表缓存，可能不完整",
-    "retry": "重试"
+    "retry": "重试",
+    "tts_error": "朗读失败：移动端请确认已允许声音，或到「设置 → AI → 文本朗读」改用云端朗读"
   },
   "ai_settings": {
     "translate_channel": "免费翻译通道",
@@ -818,7 +818,6 @@
     "autosave_saved": "已自动保存",
     "autosave_failed": "自动保存失败，改动还留着，稍后会再试",
     "scene_section": "分场景模型",
-    "scene_hint": "翻译、摘要、自动化可以各用不同的提供商配置；默认全部跟随上面「当前使用」的那份",
     "scene_translate": "翻译",
     "scene_summary": "摘要",
     "scene_automation": "自动化（AI 条件 / 建规则）",
@@ -827,7 +826,7 @@
     "translate_channel_up": "上移",
     "translate_channel_down": "下移",
     "translate_channel_remove": "移除",
-    "scene_tts": "朗读（TTS）"
+    "scene_hint": "各场景可单独指定用哪份提供商的哪个模型；留空 = 跟随当前使用"
   },
   "data_control": {
     "import_opml": "导入 OPML",
