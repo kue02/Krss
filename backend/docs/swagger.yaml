@@ -1734,27 +1734,6 @@ definitions:
           $ref: '#/definitions/internal_handler.viewMatchedFeedItem'
         type: array
     type: object
-  internal_handler.zhihuLoginQRCodeResponse:
-    properties:
-      image:
-        type: string
-      qrcodeKey:
-        type: string
-      url:
-        type: string
-    type: object
-  internal_handler.zhihuLoginStatusResponse:
-    properties:
-      cookie:
-        type: string
-      message:
-        type: string
-      redirect:
-        type: string
-      status:
-        description: not_scanned | scanned | success | expired | risk_control | error
-        type: string
-    type: object
   krss_backend_internal_service.AIProviderConfig:
     properties:
       apiKey:

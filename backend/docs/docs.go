@@ -8316,38 +8316,8 @@ const docTemplate = `{
                 }
             }
         },
-        "internal_handler.zhihuLoginQRCodeResponse": {
-            "type": "object",
-            "properties": {
-                "image": {
-                    "type": "string"
-                },
-                "qrcodeKey": {
-                    "type": "string"
-                },
-                "url": {
-                    "type": "string"
-                }
-            }
-        },
-        "internal_handler.zhihuLoginStatusResponse": {
-            "type": "object",
-            "properties": {
-                "cookie": {
-                    "type": "string"
-                },
-                "message": {
-                    "type": "string"
-                },
-                "redirect": {
-                    "type": "string"
-                },
-                "status": {
-                    "description": "not_scanned | scanned | success | expired | risk_control | error",
-                    "type": "string"
-                }
-            }
-        },
+        
+        
         "krss_backend_internal_service.AIProviderConfig": {
             "type": "object",
             "properties": {
