@@ -16,8 +16,6 @@ const baseSettings: AISettings = {
   useProxy: false,
   autoTranslate: false,
   autoSummary: false,
-  qualityAutoScore: true,
-  qualityAutoScoreTypes: ["article", "social"],
   qualityRescoreOnFullText: true,
   rateLimit: 0,
 };
@@ -33,7 +31,7 @@ describe("AI 质量打分设置序列化（issue #12）", () => {
     vi.restoreAllMocks();
   });
 
-  it("updateAISettings 把内容类型与全文重打分字段一并提交", async () => {
+  it("updateAISettings 把全文重打分字段一并提交", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(jsonResponse(baseSettings));
@@ -51,7 +49,6 @@ describe("AI 质量打分设置序列化（issue #12）", () => {
     );
 
     const body = JSON.parse(String(init?.body)) as AISettings;
-    expect(body.qualityAutoScoreTypes).toEqual(["article", "social"]);
     expect(body.qualityRescoreOnFullText).toBe(true);
   });
 

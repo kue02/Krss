@@ -67,6 +67,10 @@ interface EntryContentHeaderProps {
   isLoadingSummary?: boolean;
   hasSummary?: boolean;
   onToggleSummary?: () => void;
+  /** issue #12：手动重新打分（工具栏按钮）。 */
+  onRescoreQuality?: () => void;
+  /** 是否正在重新打分（按钮转圈）。 */
+  isRescoringQuality?: boolean;
   /** REQ3：AI 摘要失败时的错误（有值则摘要按钮转红并显示原因）。 */
   summaryError?: string | null;
   isTranslating?: boolean;
@@ -165,6 +169,8 @@ export function EntryContentHeader({
   isLoadingSummary,
   hasSummary,
   onToggleSummary,
+  onRescoreQuality,
+  isRescoringQuality,
   summaryError,
   isTranslating,
   hasTranslation,
@@ -561,6 +567,21 @@ export function EntryContentHeader({
             <span className="truncate">{summaryTitle}</span>
           </DropdownMenuItem>
         );
+      case "quality":
+        if (!onRescoreQuality) return null;
+        return (
+          <DropdownMenuItem
+            className={itemClass}
+            disabled={isRescoringQuality}
+            onSelect={() => { void onRescoreQuality(); }}
+          >
+            <Sparkles
+              className={cn("size-4", isRescoringQuality && "animate-pulse")}
+            />
+            {t("entry.rescore_quality")}
+          </DropdownMenuItem>
+        );
+
       case "translate":
         if (!onToggleTranslation) return null;
         return (
@@ -741,6 +762,32 @@ export function EntryContentHeader({
               </button>
             </TooltipTrigger>
             <TooltipContent>{summaryTooltip}</TooltipContent>
+          </Tooltip>
+        );
+
+      case "quality":
+        if (!onRescoreQuality) return null;
+        return (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={onRescoreQuality}
+                disabled={isRescoringQuality}
+                aria-label={t("entry.rescore_quality")}
+                className={cn(
+                  "no-drag-region flex size-9 items-center justify-center rounded-full transition-colors duration-200 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50",
+                  isRescoringQuality
+                    ? "bg-item-active text-foreground"
+                    : "text-muted-foreground hover:bg-item-hover hover:text-foreground",
+                )}
+              >
+                <Sparkles
+                  className={cn("size-5", isRescoringQuality && "animate-pulse")}
+                />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>{t("entry.rescore_quality")}</TooltipContent>
           </Tooltip>
         );
 
