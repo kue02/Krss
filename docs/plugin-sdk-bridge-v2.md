@@ -122,3 +122,18 @@
 - 插件二进制仓（bilicomments 等）不在本仓、无法读取；本仓无其它内置插件页面模板，故无从核对它们的页面脚本。
 
 > 提示：`docs/plugins/ui.md:143` 仍写着「SDK 封装随 SDK owner 补齐」，v2 已补齐 `krss.credentials.*`，下次维护 docs/plugins 时可同步该句（本次未改 docs/plugins）。
+
+---
+
+## 6. P6 端到端实测记录（2026-12-11）
+
+环境：隔离数据目录 `/tmp/krss-p3-e2e/e2e2`，服务 `127.0.0.1:18094`，四个官方外部插件 + 语料库 `hello-plugin` + 探针 `bridge-probe` 全部由宿主 spawn。
+
+1. **设置页「扫码登录」（P2 回归）**
+   - 修复前 `POST /api/plugins/bilicomments/actions/login.start/invoke` → `{"error":"plugin action not found"}`；根因是 P1 分支未合入 P2 的 `login_actions.go/login.go`，`Plugin.Actions()` 为空。
+   - 合入插件仓 `1a824f3`（bili `19d96ee`）后：bili `login.start` 返回 `kind=qr` + `data:image/png;base64` 二维码，`login.poll` 返回 `status=not_scanned`；zhihu 返回二维码 + `status=risk_control`（原有风控行为）。真实 ego-browser 点「扫码登录」弹出 HeroUI 二维码弹窗。
+2. **自定义页面 bridge（真实宿主 iframe）**
+   - `hello-plugin`：`settings.get` 读到 2 项、`settings.set` 保存成功并弹「设置已保存」toast；`onInit` 收到主题 `--background=oklch(97.02% 0 0)`。
+   - `bridge-probe`：`entries.query` 返回 3 条、`feeds.list` 返回 2 个源、`panels.list` 返回 3 个 panel、`toast` 正常；证明 P5 四个新命名空间在真实宿主全链路可用。
+3. **SDK 资源两轨直出**：内置/外部插件 `GET /api/plugins/<id>/ui/bridge.js`（`var VERSION = 2`）与 `/ui/plugin-ui.css` 均 200 `text/css`，commit `fc0dadd`。
+4. **语料库**：`krss-plugin-corpus` 分支 `plugin-corpus` commit `342a96d`，`node scripts/record.mjs` 真跑 9 步 9 图、`trace.json`、`consoleErrors=[]`。
