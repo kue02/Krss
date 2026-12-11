@@ -797,6 +797,35 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
+	// Migration 47: 条目 AI 质量打分（issue #12）。每条 entry 一行，记录最近一次质量打分结果：
+	// quality 0-100、category 分类、is_ad/ad_prob 推广判定、is_clickbait/clickbait_prob 标题党判定、
+	// confidence 置信度、model/provider_name 打分用的模型与提供商、details 原始明细 JSON。
+	// 供「质量打分」场景落库，列表徽章 / 过滤规则接入留待阶段二。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS entry_ai_quality (
+			entry_id        INTEGER PRIMARY KEY,
+			quality         INTEGER NOT NULL DEFAULT 0,
+			category        TEXT NOT NULL DEFAULT '',
+			is_ad           INTEGER NOT NULL DEFAULT 0,
+			ad_prob         REAL NOT NULL DEFAULT 0,
+			is_clickbait    INTEGER NOT NULL DEFAULT 0,
+			clickbait_prob  REAL NOT NULL DEFAULT 0,
+			confidence      REAL NOT NULL DEFAULT 0,
+			model           TEXT NOT NULL DEFAULT '',
+			provider_name   TEXT NOT NULL DEFAULT '',
+			details         TEXT NOT NULL DEFAULT '',
+			created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		);
+	`); err != nil {
+		return fmt.Errorf("create entry_ai_quality table: %w", err)
+	}
+
+	// Migration 48: 订阅级自动质量打分三态覆盖（issue #12 阶段三）：nil=跟随全局类型范围；1=强制开；0=强制关。
+	if err := addColumnIfMissing(db, "feeds", "quality_auto_score", `ALTER TABLE feeds ADD COLUMN quality_auto_score INTEGER NULL`); err != nil {
+		return err
+	}
+
 	return nil
 }
 

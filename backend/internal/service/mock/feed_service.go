@@ -207,18 +207,18 @@ func (mr *MockFeedServiceMockRecorder) Update(ctx, id, title, folderID, summaryP
 }
 
 // UpdateAIOverrides mocks base method.
-func (m *MockFeedService) UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary, readerMode, isR18 *bool) (model.Feed, error) {
+func (m *MockFeedService) UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore *bool) (model.Feed, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateAIOverrides", ctx, id, autoTranslate, autoSummary, readerMode, isR18)
+	ret := m.ctrl.Call(m, "UpdateAIOverrides", ctx, id, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore)
 	ret0, _ := ret[0].(model.Feed)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // UpdateAIOverrides indicates an expected call of UpdateAIOverrides.
-func (mr *MockFeedServiceMockRecorder) UpdateAIOverrides(ctx, id, autoTranslate, autoSummary, readerMode, isR18 any) *gomock.Call {
+func (mr *MockFeedServiceMockRecorder) UpdateAIOverrides(ctx, id, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateAIOverrides", reflect.TypeOf((*MockFeedService)(nil).UpdateAIOverrides), ctx, id, autoTranslate, autoSummary, readerMode, isR18)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateAIOverrides", reflect.TypeOf((*MockFeedService)(nil).UpdateAIOverrides), ctx, id, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore)
 }
 
 // UpdateMCPConfig mocks base method.
@@ -278,4 +278,18 @@ func (m *MockFeedService) UpdateURL(ctx context.Context, id int64, feedURL strin
 func (mr *MockFeedServiceMockRecorder) UpdateURL(ctx, id, feedURL any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateURL", reflect.TypeOf((*MockFeedService)(nil).UpdateURL), ctx, id, feedURL)
+}
+
+// WithQualityAutoScorer mocks base method.
+func (m *MockFeedService) WithQualityAutoScorer(scorer service.QualityAutoScorer) service.FeedService {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithQualityAutoScorer", scorer)
+	ret0, _ := ret[0].(service.FeedService)
+	return ret0
+}
+
+// WithQualityAutoScorer indicates an expected call of WithQualityAutoScorer.
+func (mr *MockFeedServiceMockRecorder) WithQualityAutoScorer(scorer any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithQualityAutoScorer", reflect.TypeOf((*MockFeedService)(nil).WithQualityAutoScorer), scorer)
 }

@@ -1,6 +1,11 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { fetchReadableContent } from "@/api";
+import {
+  fetchReadableContent,
+  getQualityLabels,
+  rescoreEntryQuality,
+} from "@/api";
+import { useQualityStore } from "@/stores/quality-store";
 import { showToast } from "@/stores/toast-store";
 import type { Entry } from "@/types/api";
 
@@ -19,6 +24,9 @@ interface UseReadabilityReturn {
   handleToggleReadable: () => Promise<void>;
   /** 强制获取：忽略已缓存正文，重新抓取并覆盖（右键菜单用）。 */
   handleForceRefreshReadable: () => Promise<void>;
+  /** 手动重新打分（工具栏按钮，issue #12）：后端异步，完成后补拉质量标签。 */
+  handleRescoreQuality: () => Promise<void>;
+  isRescoringQuality: boolean;
 }
 
 export function useReadability({
@@ -26,6 +34,7 @@ export function useReadability({
   autoReadability,
 }: UseReadabilityOptions): UseReadabilityReturn {
   const [isReadableLoading, setIsReadableLoading] = useState(false);
+  const [isRescoringQuality, setIsRescoringQuality] = useState(false);
   const [localReadableContent, setLocalReadableContent] = useState<
     string | null
   >(null);
@@ -33,12 +42,45 @@ export function useReadability({
   const [readableError, setReadableError] = useState<string | null>(null);
   const { t } = useTranslation();
 
+  // 用户主动抓取全文后触发重打分（后端异步），需要补拉质量标签刷新徽章。
+  const qualityTimersRef = useRef<number[]>([]);
+  const clearQualityTimers = useCallback(() => {
+    for (const timer of qualityTimersRef.current) {
+      window.clearTimeout(timer);
+    }
+    qualityTimersRef.current = [];
+  }, []);
+  useEffect(() => {
+    return () => clearQualityTimers();
+  }, [clearQualityTimers]);
+
+  const refreshQualityLabel = useCallback((entryId: string) => {
+    const pull = () => {
+      getQualityLabels([entryId])
+        .then((response) => {
+          const items = response?.items;
+          if (items && Object.keys(items).length > 0) {
+            useQualityStore.getState().setLabels(items);
+          }
+        })
+        .catch(() => {
+          // 读失败静默：徽章维持现状，不打扰用户
+        });
+    };
+    pull();
+    // 重打分是异步的，稍后再补两次以捕捉重算完成
+    for (const delay of [1500, 4000]) {
+      qualityTimersRef.current.push(window.setTimeout(pull, delay));
+    }
+  }, []);
+
   // Reset state when entry changes
   useEffect(() => {
     setLocalReadableContent(null);
     setShowReadable(false);
     setReadableError(null);
-  }, [entry?.id]);
+    clearQualityTimers();
+  }, [entry?.id, clearQualityTimers]);
 
   const readableContent = localReadableContent || entry?.readableContent;
   const hasReadableContent = !!readableContent;
@@ -57,10 +99,12 @@ export function useReadability({
     setIsReadableLoading(true);
     setReadableError(null);
     try {
-      const content = await fetchReadableContent(entry.id);
+      // 用户主动获取全文：带 rescore=1，让后端用全文重新打分
+      const content = await fetchReadableContent(entry.id, undefined, false, true);
       setLocalReadableContent(content);
       setShowReadable(true);
         showToast(t("entry.auto_readability_on"));
+      refreshQualityLabel(entry.id);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Failed to fetch readable content";
@@ -68,17 +112,19 @@ export function useReadability({
     } finally {
       setIsReadableLoading(false);
     }
-  }, [entry, hasReadableContent, isReadableLoading]);
+  }, [entry, hasReadableContent, isReadableLoading, refreshQualityLabel]);
 
   const handleForceRefreshReadable = useCallback(async () => {
     if (!entry || !entry.url || isReadableLoading) return;
     setIsReadableLoading(true);
     setReadableError(null);
     try {
-      const content = await fetchReadableContent(entry.id, undefined, true);
+      // 用户主动强制获取全文：带 rescore=1，让后端用全文重新打分
+      const content = await fetchReadableContent(entry.id, undefined, true, true);
       setLocalReadableContent(content);
       setShowReadable(true);
       showToast(t("entry.force_readable_on"));
+      refreshQualityLabel(entry.id);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Failed to fetch readable content";
@@ -86,7 +132,7 @@ export function useReadability({
     } finally {
       setIsReadableLoading(false);
     }
-  }, [entry, isReadableLoading, t]);
+  }, [entry, isReadableLoading, t, refreshQualityLabel]);
 
   // Auto-enable readability when entry is selected
   useEffect(() => {
@@ -103,7 +149,9 @@ export function useReadability({
     if (entry.url) {
       setIsReadableLoading(true);
       setReadableError(null);
-      fetchReadableContent(entry.id)
+      // 打开文章自动抓全文时也带 rescore=1：若该条此前只有摘要（入库推迟打分），
+      // 全文到手后立刻补打一次，避免用户看到的是摘要分。后端会自行判断是否该打。
+      fetchReadableContent(entry.id, undefined, false, true)
         .then((content) => {
           setLocalReadableContent(content);
           setShowReadable(true);
@@ -121,6 +169,23 @@ export function useReadability({
     }
   }, [autoReadability, entry, isReadableLoading, showReadable]);
 
+  // 手动重新打分（工具栏按钮）：后端异步打分，前端补拉标签刷新徽章。
+  const handleRescoreQuality = useCallback(async () => {
+    if (!entry || isRescoringQuality) return;
+    setIsRescoringQuality(true);
+    try {
+      await rescoreEntryQuality(entry.id);
+      refreshQualityLabel(entry.id);
+      showToast(t("entry.rescore_quality_started"));
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : t("entry.rescore_quality_failed");
+      showToast(message);
+    } finally {
+      setIsRescoringQuality(false);
+    }
+  }, [entry, isRescoringQuality, refreshQualityLabel, t]);
+
   return {
     isReadableLoading,
     readableContent,
@@ -130,5 +195,7 @@ export function useReadability({
     baseContent,
     handleToggleReadable,
     handleForceRefreshReadable,
+    handleRescoreQuality,
+    isRescoringQuality,
   };
 }

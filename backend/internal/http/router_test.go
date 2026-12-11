@@ -36,13 +36,14 @@ func TestNewRouter_RegistersRoutes(t *testing.T) {
 
 	folderHandler := handler.NewFolderHandler(folderService)
 	feedHandler := handler.NewFeedHandler(feedService, refreshService)
-	entryHandler := handler.NewEntryHandler(entryService, readabilityService)
+	entryHandler := handler.NewEntryHandler(entryService, readabilityService, nil)
 	opmlHandler := handler.NewOPMLHandler(opmlService, importTaskService)
 	iconHandler := handler.NewIconHandler(iconService)
 	fontHandler := handler.NewFontHandler(mock.NewMockFontService(ctrl))
 	proxyHandler := handler.NewProxyHandler(proxyService)
 	settingsHandler := handler.NewSettingsHandler(settingsService, network.NewClientFactoryForTest(&http.Client{}))
 	aiHandler := handler.NewAIHandler(aiService)
+	aiQualityHandler := handler.NewAIQualityHandler(aiService, nil, nil)
 	authHandler := handler.NewAuthHandler(authService)
 	domainRateLimitHandler := handler.NewDomainRateLimitHandler(domainRateLimitService)
 	filterService := mock.NewMockFilterService(ctrl)
@@ -67,6 +68,7 @@ func TestNewRouter_RegistersRoutes(t *testing.T) {
 		proxyHandler,
 		settingsHandler,
 		aiHandler,
+		aiQualityHandler,
 		authHandler,
 		domainRateLimitHandler,
 		filterHandler,
@@ -125,13 +127,14 @@ func TestNewRouter_SwaggerDisabled(t *testing.T) {
 
 	folderHandler := handler.NewFolderHandler(folderService)
 	feedHandler := handler.NewFeedHandler(feedService, refreshService)
-	entryHandler := handler.NewEntryHandler(entryService, readabilityService)
+	entryHandler := handler.NewEntryHandler(entryService, readabilityService, nil)
 	opmlHandler := handler.NewOPMLHandler(opmlService, importTaskService)
 	iconHandler := handler.NewIconHandler(iconService)
 	fontHandler := handler.NewFontHandler(mock.NewMockFontService(ctrl))
 	proxyHandler := handler.NewProxyHandler(proxyService)
 	settingsHandler := handler.NewSettingsHandler(settingsService, network.NewClientFactoryForTest(&http.Client{}))
 	aiHandler := handler.NewAIHandler(aiService)
+	aiQualityHandler := handler.NewAIQualityHandler(aiService, nil, nil)
 	authHandler := handler.NewAuthHandler(authService)
 	domainRateLimitHandler := handler.NewDomainRateLimitHandler(domainRateLimitService)
 	filterService := mock.NewMockFilterService(ctrl)
@@ -156,6 +159,7 @@ func TestNewRouter_SwaggerDisabled(t *testing.T) {
 		proxyHandler,
 		settingsHandler,
 		aiHandler,
+		aiQualityHandler,
 		authHandler,
 		domainRateLimitHandler,
 		filterHandler,
@@ -200,13 +204,14 @@ func TestNewRouter_LogoutRouteIsPublic(t *testing.T) {
 
 	folderHandler := handler.NewFolderHandler(folderService)
 	feedHandler := handler.NewFeedHandler(feedService, refreshService)
-	entryHandler := handler.NewEntryHandler(entryService, readabilityService)
+	entryHandler := handler.NewEntryHandler(entryService, readabilityService, nil)
 	opmlHandler := handler.NewOPMLHandler(opmlService, importTaskService)
 	iconHandler := handler.NewIconHandler(iconService)
 	fontHandler := handler.NewFontHandler(mock.NewMockFontService(ctrl))
 	proxyHandler := handler.NewProxyHandler(proxyService)
 	settingsHandler := handler.NewSettingsHandler(settingsService, network.NewClientFactoryForTest(&http.Client{}))
 	aiHandler := handler.NewAIHandler(aiService)
+	aiQualityHandler := handler.NewAIQualityHandler(aiService, nil, nil)
 	authHandler := handler.NewAuthHandler(authService)
 	domainRateLimitHandler := handler.NewDomainRateLimitHandler(domainRateLimitService)
 	filterService := mock.NewMockFilterService(ctrl)
@@ -231,6 +236,7 @@ func TestNewRouter_LogoutRouteIsPublic(t *testing.T) {
 		proxyHandler,
 		settingsHandler,
 		aiHandler,
+		aiQualityHandler,
 		authHandler,
 		domainRateLimitHandler,
 		filterHandler,
@@ -291,13 +297,14 @@ func TestNewRouter_UpdateCheckRequiresAuth(t *testing.T) {
 
 	folderHandler := handler.NewFolderHandler(folderService)
 	feedHandler := handler.NewFeedHandler(feedService, refreshService)
-	entryHandler := handler.NewEntryHandler(entryService, readabilityService)
+	entryHandler := handler.NewEntryHandler(entryService, readabilityService, nil)
 	opmlHandler := handler.NewOPMLHandler(opmlService, importTaskService)
 	iconHandler := handler.NewIconHandler(iconService)
 	fontHandler := handler.NewFontHandler(mock.NewMockFontService(ctrl))
 	proxyHandler := handler.NewProxyHandler(proxyService)
 	settingsHandler := handler.NewSettingsHandler(settingsService, network.NewClientFactoryForTest(&http.Client{}))
 	aiHandler := handler.NewAIHandler(aiService)
+	aiQualityHandler := handler.NewAIQualityHandler(aiService, nil, nil)
 	authHandler := handler.NewAuthHandler(authService)
 	domainRateLimitHandler := handler.NewDomainRateLimitHandler(domainRateLimitService)
 	filterHandler := handler.NewFilterHandler(mock.NewMockFilterService(ctrl))
@@ -320,6 +327,7 @@ func TestNewRouter_UpdateCheckRequiresAuth(t *testing.T) {
 		proxyHandler,
 		settingsHandler,
 		aiHandler,
+		aiQualityHandler,
 		authHandler,
 		domainRateLimitHandler,
 		filterHandler,

@@ -39,12 +39,26 @@ definitions:
         items:
           $ref: '#/definitions/krss_backend_internal_service.AIProviderConfig'
         type: array
+      qualityAutoScore:
+        description: 'QualityAutoScore：入库自动质量打分开关（issue #12 阶段二）。'
+        type: boolean
+      qualityAutoScoreTypes:
+        description: 'QualityAutoScoreTypes：自动质量打分适用的内容类型范围（issue #12 阶段三），默认 ["article"]。'
+        items:
+          type: string
+        type: array
+      qualityRescoreOnFullText:
+        description: 'QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。'
+        type: boolean
       rateLimit:
         type: integer
       requestOptions:
         additionalProperties: {}
         type: object
       sceneAutomation:
+        type: string
+      sceneQuality:
+        description: 'SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。'
         type: string
       sceneSummary:
         type: string
@@ -88,12 +102,26 @@ definitions:
         items:
           $ref: '#/definitions/krss_backend_internal_service.AIProviderConfig'
         type: array
+      qualityAutoScore:
+        description: 'QualityAutoScore：入库自动质量打分开关（issue #12 阶段二）。'
+        type: boolean
+      qualityAutoScoreTypes:
+        description: 'QualityAutoScoreTypes：自动质量打分适用的内容类型范围（issue #12 阶段三），默认 ["article"]。'
+        items:
+          type: string
+        type: array
+      qualityRescoreOnFullText:
+        description: 'QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。'
+        type: boolean
       rateLimit:
         type: integer
       requestOptions:
         additionalProperties: {}
         type: object
       sceneAutomation:
+        type: string
+      sceneQuality:
+        description: 'SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。'
         type: string
       sceneSummary:
         type: string
@@ -538,6 +566,9 @@ definitions:
       proxyMode:
         description: 代理覆盖（14 批）：inherit = 跟随文件夹链 → 全局；proxy / direct 是本条自己选的
         type: string
+      qualityAutoScore:
+        description: QualityAutoScore 订阅级自动质量打分三态覆盖（迁移 47）：nil = 跟随全局类型范围。
+        type: boolean
       readerMode:
         type: boolean
       siteUrl:
@@ -878,6 +909,13 @@ definitions:
         type: string
       updatedAt:
         type: string
+    type: object
+  internal_handler.fontListResponse:
+    properties:
+      fonts:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.LocalFont'
+        type: array
     type: object
   internal_handler.generalSettingsRequest:
     properties:
@@ -1355,6 +1393,50 @@ definitions:
       updatedAt:
         type: string
     type: object
+  internal_handler.qualityBatchRequest:
+    properties:
+      entryIds:
+        items:
+          type: string
+        type: array
+    type: object
+  internal_handler.qualityItem:
+    properties:
+      adProb:
+        type: number
+      category:
+        type: string
+      clickbaitProb:
+        type: number
+      confidence:
+        type: number
+      error:
+        type: string
+      isAd:
+        type: boolean
+      isClickbait:
+        type: boolean
+      model:
+        type: string
+      providerName:
+        type: string
+      quality:
+        type: integer
+      title:
+        type: string
+    type: object
+  internal_handler.qualityItemsResponse:
+    properties:
+      items:
+        additionalProperties:
+          $ref: '#/definitions/internal_handler.qualityItem'
+        type: object
+    type: object
+  internal_handler.qualityRecentRequest:
+    properties:
+      limit:
+        type: integer
+    type: object
   internal_handler.readableContentResponse:
     properties:
       readableContent:
@@ -1534,6 +1616,9 @@ definitions:
         type: boolean
       isR18:
         description: IsR18：订阅级 R18 内容标记（迁移 43），nil = 保持原值不变。
+        type: boolean
+      qualityAutoScore:
+        description: 'QualityAutoScore：订阅级自动质量打分三态（迁移 47，issue #12 阶段三），nil = 跟随全局类型范围。'
         type: boolean
       readerMode:
         description: ReaderMode：正文打开方式，nil = 跟随全局；true = 阅读模式，false = 原文
@@ -2207,6 +2292,27 @@ definitions:
       uiTheme:
         type: string
     type: object
+  krss_backend_internal_service.LocalFont:
+    properties:
+      file:
+        description: 与 ID 相同，保留给前端 @font-face 使用
+        type: string
+      format:
+        description: woff2 / woff / truetype / opentype
+        type: string
+      id:
+        description: 存储文件名，即 /fonts/:id 的 id
+        type: string
+      name:
+        description: 展示名（去扩展名）
+        type: string
+      size:
+        description: 字节数
+        type: integer
+      url:
+        description: 相对地址 /fonts/<urlencode(id)>
+        type: string
+    type: object
   krss_backend_internal_service.MCPInspectResult:
     properties:
       cursorParam:
@@ -2659,6 +2765,83 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: Clear AI cache
+      tags:
+      - ai
+  /ai/quality/batch:
+    post:
+      consumes:
+      - application/json
+      description: Score the given entries' AI quality and persist the results. Up
+        to 200 entries; one failure does not fail the batch.
+      parameters:
+      - description: Entry IDs
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.qualityBatchRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.qualityItemsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Batch score entry AI quality
+      tags:
+      - ai
+  /ai/quality/labels:
+    get:
+      description: Return cached AI quality labels for the given entries without triggering
+        scoring.
+      parameters:
+      - description: Comma-separated entry IDs
+        in: query
+        name: entryIds
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.qualityItemsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Get cached AI quality labels
+      tags:
+      - ai
+  /ai/quality/recent:
+    post:
+      consumes:
+      - application/json
+      description: Fetch the most recent entries (default 20, max 50), score their
+        AI quality and persist the results.
+      parameters:
+      - description: Limit
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/internal_handler.qualityRecentRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.qualityItemsResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Score recent entries' AI quality
       tags:
       - ai
   /ai/summaries/{entryId}:
@@ -5222,6 +5405,41 @@ paths:
       summary: Update folder type
       tags:
       - folders
+  /fonts:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.fontListResponse'
+      summary: 列出已安装的自托管字体
+      tags:
+      - fonts
+    post:
+      consumes:
+      - multipart/form-data
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.LocalFont'
+      summary: 上传自托管字体
+      tags:
+      - fonts
+  /fonts/{id}:
+    delete:
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+      summary: 删除自托管字体
+      tags:
+      - fonts
   /icons/cache:
     delete:
       description: Delete all feed icon files and clear icon_path references in database
