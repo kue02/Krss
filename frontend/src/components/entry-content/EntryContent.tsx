@@ -268,7 +268,10 @@ export function EntryContent({
     cloudProvider: ttsProviderId || undefined,
     cloudVoice: ttsCloudVoice || undefined,
     cloudModel: ttsCloudModel || undefined,
-    onError: () => showToast(t("entry.tts_error")),
+    onError: (message) => {
+      console.warn("[tts] browser speech error:", message);
+      showToast(t("entry.tts_error"));
+    },
   });
   const [speechBarVisible, setSpeechBarVisible] = useState(false);
   // 朗读分段缓存：effect 里据 tts.index 找到当前段对应的 DOM 元素做高亮/滚动。
