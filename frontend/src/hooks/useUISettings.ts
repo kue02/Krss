@@ -398,6 +398,20 @@ interface UISettings {
   showLineNumbers: boolean;
   /** 界面整体缩放：改的是 rem 基准字号，1 = 标准（对应 16px） */
   uiScale: number;
+  /** 56：文本朗读语速倍率（0.5–2，默认 1） */
+  ttsRate: number;
+  /** 56：文本朗读首选语音（SpeechSynthesisVoice.voiceURI；空 = 跟随系统默认） */
+  ttsVoiceURI: string;
+  /** PART 3：朗读引擎，browser = 浏览器 Web Speech；cloud = 后端 /api/tts（默认 browser） */
+  ttsEngine: "browser" | "cloud";
+  /** PART 3：云端音色来源，ai = 跟随 AI（后端设置）；custom = 自定义音色/模型（默认 ai） */
+  ttsVoiceSource: "ai" | "custom";
+  /** PART 3：自定义云端音色（空 = 交给后端默认/跟随 AI） */
+  ttsCloudVoice: string;
+  /** PART 3：自定义云端模型（空 = 交给后端默认/跟随 AI） */
+  ttsCloudModel: string;
+  /** PART 3：云端 TTS 指定服务商 id（空 = 跟随当前使用中的 AI 服务商） */
+  ttsProviderId: string;
   /**
    * 「滚动标已读」的总开关形态（2026-09-17 收口，用户要求）：
    * off = 全关（各视图的「已读判定」不再生效）；on = 全开；perView = 允许下面按视图覆盖。
@@ -547,6 +561,13 @@ export const DEVICE_SCOPED_UI_KEYS = [
   "entryColWidth",
   "uiScale",
   "sidebarVisible",
+  "ttsRate",
+  "ttsVoiceURI",
+  "ttsEngine",
+  "ttsVoiceSource",
+  "ttsCloudVoice",
+  "ttsCloudModel",
+  "ttsProviderId",
 ] as const;
 
 const DEVICE_SCOPED = new Set<string>(DEVICE_SCOPED_UI_KEYS);
@@ -974,6 +995,13 @@ export const defaultUISettings: UISettings = {
   accentColor: "#000000",
   showLineNumbers: false,
   uiScale: 1,
+  ttsRate: 1,
+  ttsVoiceURI: "",
+  ttsEngine: "browser",
+  ttsVoiceSource: "ai",
+  ttsCloudVoice: "",
+  ttsCloudModel: "",
+  ttsProviderId: "",
   scrollReadTimingByView: {
     article: "scrollPast",
     picture: "scrollPast",
