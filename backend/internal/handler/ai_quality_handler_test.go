@@ -7,6 +7,7 @@ import (
 
 	"krss/backend/internal/handler"
 	"krss/backend/internal/model"
+	"krss/backend/internal/repository"
 	repomock "krss/backend/internal/repository/mock"
 	"krss/backend/internal/service"
 	"krss/backend/internal/service/mock"
@@ -51,7 +52,14 @@ func TestAIQualityHandler_ScoreRecent(t *testing.T) {
 	entry := model.Entry{ID: 7}
 	entry.Title = strp("标题")
 	entry.Content = strp("正文")
-	mockEntry.EXPECT().List(gomock.Any(), gomock.Any()).Return([]model.Entry{entry}, nil)
+	mockEntry.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, filter repository.EntryListFilter) ([]model.Entry, error) {
+			// ScoreRecent 只从已启用自动质量打分（quality_auto_score=1）的订阅取条目。
+			require.True(t, filter.OnlyQualityAutoScore)
+			require.Equal(t, 5, filter.Limit)
+			return []model.Entry{entry}, nil
+		},
+	)
 	mockAI.EXPECT().JudgeQuality(gomock.Any(), "标题", "正文").Return(&service.QualityScore{
 		Quality: 80, Category: "评测", IsAd: false, AdProb: 0.1,
 		IsClickbait: true, ClickbaitProb: 0.7, Confidence: 0.9,
