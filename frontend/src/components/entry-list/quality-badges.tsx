@@ -45,7 +45,6 @@ function CategoryWhy({ item }: { item: EntryQualityItem }) {
     ? Object.entries(evidence.probabilities)
         .filter((entry): entry is [string, number] => typeof entry[1] === "number")
         .sort((a, b) => b[1] - a[1])
-        .slice(0, 4)
     : [];
   const confidence = percent(evidence?.confidence);
 
