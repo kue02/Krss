@@ -46,6 +46,7 @@ import type {
   SettingsImportResponse,
   UpdateCheckResult,
   EntryQualityItemsResponse,
+  QualityHistoryResponse,
 } from "@/types/settings";
 import type {
   FilterApplyHistoryResult,
@@ -1120,6 +1121,15 @@ export async function scoreBatchQuality(
     method: "POST",
     body: JSON.stringify({ entryIds }),
   });
+}
+
+/** 只读地读取已打过分的历史记录（GET /api/ai/quality/history?limit=N，按最近一次打分时间倒序，不触发打分） */
+export async function getQualityHistory(
+  limit = 20,
+): Promise<QualityHistoryResponse> {
+  return request<QualityHistoryResponse>(
+    `/api/ai/quality/history?limit=${limit}`,
+  );
 }
 
 /** 只读地读取某些条目已缓存的质量标签（GET /api/ai/quality/labels?entryIds=a,b） */

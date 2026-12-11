@@ -105,6 +105,20 @@ export interface EntryQualityItemsResponse {
   items: Record<string, EntryQualityItem>;
 }
 
+/** GET /api/ai/quality/history?limit=N 的一条：已打过分的条目 + 所属订阅 + 最近一次打分时间 */
+export interface QualityHistoryEntry {
+  entryId: string;
+  entry: EntryQualityItem;
+  feedId?: string;
+  feed?: string;
+  scoredAt?: string;
+}
+
+/** GET /api/ai/quality/history?limit=N 的返回：按最近一次打分时间倒序 */
+export interface QualityHistoryResponse {
+  scored: QualityHistoryEntry[];
+}
+
 export interface AITestRequest {
   provider: AIProvider;
   apiKey: string;

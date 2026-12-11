@@ -868,6 +868,9 @@
     "quality_preview_hint": "Pick the latest 5 entries from subscriptions with automatic quality scoring enabled, score them with AI and save the results to check whether the scores and categories look right",
     "quality_preview_desc": "Quality 0-100, higher is more worth reading; category / ad / clickbait are judged by the model",
     "quality_score_recent": "Score latest 5",
+    "quality_history_loading": "Loading previously scored entries…",
+    "quality_failed_count": "{{count}} scoring attempt(s) failed, see logs",
+
     "quality_empty": "No scores yet — click “Score latest 5” at the top right to see it work",
     "quality_failed": "Scoring failed",
     "quality_col_title": "Title",
