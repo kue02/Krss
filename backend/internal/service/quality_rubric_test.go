@@ -478,7 +478,8 @@ func TestAIService_JudgeQuality_RealShape_AdAndClickbait(t *testing.T) {
 		},
 	})
 
-	// 只给整体分、缺全部维度时，final 直接取整体分（3.4/5×100 = 68）。
+	// 只给整体分、缺全部维度时，final 直接取整体分（3.4/5×100 = 68），
+	// 不再与缺省的 weighted=0 做平均（旧实现会打成 34，issue #12 修复）。
 	runRubricCase(t, rubricCase{
 		name:  "real-shape-quality-float",
 		title: "普通文章",
@@ -489,10 +490,44 @@ func TestAIService_JudgeQuality_RealShape_AdAndClickbait(t *testing.T) {
 		}}`,
 		check: func(t *testing.T, score *service.QualityScore, _ map[string]rubricQuestion, _ map[string]any) {
 			require.Equal(t, 68, score.Details["overall"])
-			// 实现口径（weightQualityScore）：没有加权分时 final = round((weighted + overall)/2)，
-			// weighted 缺省为 0 —— 即“零信息”被当成 0 分参与平均，只有整体分也只剩一半分。
-			// 用真实响应复测时实测同为 34（2026-12-11）。
-			require.Equal(t, 34, score.Quality)
+			// 没有任何维度分：weighted 直接取整体分、final 与之相等，并标注来源 overall-only。
+			require.Equal(t, 68, score.Details["weighted"])
+			require.Equal(t, 68, score.Quality)
+			require.Equal(t, "overall-only", score.Details["source"])
+			// overall_raw 保留原始浮点，legend 保留「分数→档位文案」映射，便于排查档位一致性。
+			raw, ok := score.Details["overall_raw"].(float64)
+			require.True(t, ok, "details.overall_raw 应为 float64，实际 %T", score.Details["overall_raw"])
+			require.InDelta(t, 3.4, raw, 1e-9)
+			legend, ok := score.Details["legend"].(map[string]any)
+			require.True(t, ok, "details.legend 应为 map，实际 %T", score.Details["legend"])
+			require.Equal(t, "f", legend["5"])
+		},
+	})
+}
+
+// TestAIService_JudgeQuality_TypeSafeRubric_DimensionScoresUseMean 断言「有维度分时仍取加权与整体的均值」——
+// 修复 overall-only 回退后不能顺手把有维度分的情形也改成直接取整体分。
+func TestAIService_JudgeQuality_TypeSafeRubric_DimensionScoresUseMean(t *testing.T) {
+	runRubricCase(t, rubricCase{
+		name:  "dimension-scores-use-mean",
+		title: "一篇普通文章",
+		response: `{"answers":{
+			"quality":{"type":"score","score":3.0,"confidence":0.7},
+			"value":{"type":"score","score":4.0},
+			"originality":{"type":"score","score":4.0},
+			"readability":{"type":"score","score":4.0},
+			"relevance":{"type":"score","score":4.0},
+			"promotion":{"type":"score","score":0.0},
+			"category":{"type":"choice","choice":"新闻资讯"}
+		}}`,
+		check: func(t *testing.T, score *service.QualityScore, _ map[string]rubricQuestion, _ map[string]any) {
+			// 五维全满 → weighted=100；overall = 3/5×100 = 60；final = round((100+60)/2) = 80。
+			require.Equal(t, 100, score.Details["weighted"])
+			require.Equal(t, 60, score.Details["overall"])
+			require.Equal(t, 80, score.Details["final"])
+			require.Equal(t, 80, score.Quality)
+			// 有维度分时不走 overall-only 回退，不应出现 source 标注。
+			require.NotContains(t, score.Details, "source")
 		},
 	})
 }

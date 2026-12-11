@@ -760,8 +760,9 @@ func (s *aiService) JudgeQuality(ctx context.Context, title, content string) (*Q
 //   - quality 是整体 score 问题，criteria 是 qualityRubricOverallLevels（6 档，换算 score/5*100）；
 //   - category（choice）、is_ad / is_clickbait（noul）保持原样。
 //
-// 最终 quality = round((加权分 + 整体分) / 2)，加权规则见 weightQualityScore；
-// 缺某维时按剩余维度归一权重。分项全部写进 Details（dimensions / weights / overall / weighted / final）。
+// 最终 quality = round((加权分 + 整体分) / 2)，加权规则见 weightQualityScore；缺某维时按剩余维度归一权重；
+// 若模型一个维度分都没给、只给了整体分 quality，则直接取整体分（不再与缺省的加权 0 平均）。
+// 分项全部写进 Details（dimensions / weights / overall / overall_raw / legend / weighted / final）。
 func (s *aiService) judgeQualityTypeSafe(ctx context.Context, cfg ai.Config, title, content string) (*QualityScore, error) {
 	target := aiTargetURL(cfg)
 	httpClient := s.aiHTTPClient(ctx, target, 0)
@@ -812,6 +813,12 @@ func buildQualityTypeSafeQuestions() map[string]ai.SystemOneQuestion {
 		if d.Reverse {
 			instructions += "；注意：分越高代表越差"
 		}
+		if d.Key == qualityDimPromotion {
+			// 明确与本组另一个问题 is_ad 的分工，避免两者互相打架：
+			// promotion 分越高=越不像推广，is_ad 电平越高=越像广告，是否广告以 is_ad 为准。
+			instructions += "；本维度只衡量「推广程度」的轻重（分越高=越不像推广），" +
+				"若需判定是不是广告/软文，以 is_ad 问题为准"
+		}
 		questions[d.Key] = ai.SystemOneQuestion{
 			Type:         "score",
 			Instructions: instructions,
@@ -830,12 +837,23 @@ func buildQualityTypeSafeQuestions() map[string]ai.SystemOneQuestion {
 		Criteria:     qualityCategoryOptions,
 	}
 	questions["is_ad"] = ai.SystemOneQuestion{
-		Type:         "noul",
-		Instructions: "这篇文章是否是推广/软文/带货（硬广或隐性软文都算）",
+		Type: "noul",
+		// noul 电平越高=越可能为真（阈值判定见 composeQualityScore：adProb>=0.5 判为广告）。
+		// 用明确判定锚点 + 正例，避免模型对「推广味很重」的条目只给 0.05~0.08 的极低电平。
+		Instructions: "这篇文章的「主要目的」是否是推销商品/服务/课程/优惠（含软广、带货、返利链接、优惠码）。" +
+			"判高的正例：①全文围绕某产品/课程/店铺的卖点展开，并带优惠码、返利链接或下单引导；" +
+			"②以测评、经验分享、干货为壳，实际目的是导购引流或加微信/私信成交；" +
+			"③标题正文反复强调折扣、限时、闭眼入等促销话术。判低：纯资讯，或评测中虽附带购买链接但主体仍是信息、结论中立。" +
+			"电平越高=越可能是广告；是否推广以本问题 is_ad 为准（promotion 维度只衡量推广程度，不替代本判定）。",
 	}
 	questions["is_clickbait"] = ai.SystemOneQuestion{
-		Type:         "noul",
-		Instructions: "这篇文章是否标题党（标题夸大或与正文不符）",
+		Type: "noul",
+		// noul 电平越高=越可能为真；标题党=标题用夸张/悬念/情绪化措辞诱导点击，且正文无法兑现标题承诺。
+		Instructions: "这篇文章是否是标题党：标题用夸张、悬念或情绪化措辞诱导点击，且正文无法兑现标题的承诺。" +
+			"判高的正例：①标题写「限时5折/闭眼入/最后一波」等夸张促销话术，正文只有空洞推销；" +
+			"②标题制造悬念（如「没想到…」「看完我沉默了」）正文却不给答案；" +
+			"③标题与正文主题明显不符、名不副实。判低：标题与正文一致，即使措辞生动也不算标题党。" +
+			"电平越高=越像标题党；是否标题党以本问题 is_clickbait 为准。",
 	}
 	return questions
 }
@@ -854,6 +872,8 @@ func composeQualityScore(answers map[string]ai.SystemOneAnswer) (int, float64, m
 
 	confidence := 0.0
 	var overall *int
+	var overallRaw *float64
+	var legend map[string]any
 	if ans, ok := answers["quality"]; ok {
 		if ans.Confidence != nil {
 			confidence = *ans.Confidence
@@ -862,6 +882,10 @@ func composeQualityScore(answers map[string]ai.SystemOneAnswer) (int, float64, m
 			maxScore := len(qualityRubricOverallLevels) - 1
 			v := clampQuality(int(math.Round(*ans.Score / float64(maxScore) * 100)))
 			overall = &v
+			overallRaw = ans.Score
+		}
+		if len(ans.Legend) > 0 {
+			legend = ans.Legend
 		}
 	}
 	weighted, final := weightQualityScore(dims, scores, overall)
@@ -876,6 +900,16 @@ func composeQualityScore(answers map[string]ai.SystemOneAnswer) (int, float64, m
 	}
 	if overall != nil {
 		details["overall"] = *overall
+		// overall_raw 保留 0..max 的原始浮点（如 3.4），legend 保留「分数→档位文案」映射，
+		// 便于排查「round(score/(len-1)*100) 后的档位与 rubric 档位文案对不上」的情况。
+		details["overall_raw"] = *overallRaw
+	}
+	if legend != nil {
+		details["legend"] = legend
+	}
+	if len(scores) == 0 && overall != nil {
+		// 一个维度分都没有、直接采用整体分的情形，标明 weighted 的来源。
+		details["source"] = "overall-only"
 	}
 	if confidence > 0 {
 		details["confidence"] = confidence
