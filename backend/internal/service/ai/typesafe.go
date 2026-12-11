@@ -13,7 +13,7 @@ import (
 )
 
 // DefaultTypeSafeBaseURL 官方 TypeSafe 服务地址。
-const DefaultTypeSafeBaseURL = "https://api.typesafe.ai"
+const DefaultTypeSafeBaseURL = "https://api.typesafe.ai/v1"
 
 // ErrTypeSafeUnsupported：TypeSafe 只做 System One（Jev）的类型化判定，不提供聊天补全。
 // 摘要（SummarizeStream）/ 通用补全（Complete）落到 typesafe 提供商时统一返回它，
@@ -28,6 +28,8 @@ type TypeSafeProvider struct {
 	baseURL    string
 	model      string
 	httpClient *http.Client
+	// proxyLabel 本次调用实际走的代理（"direct" 或 host:port），仅用于错误提示。
+	proxyLabel string
 }
 
 // NewTypeSafeProvider 构造 TypeSafe 提供商。
@@ -36,10 +38,7 @@ func NewTypeSafeProvider(apiKey, baseURL, model string, httpClient *http.Client)
 	if strings.TrimSpace(apiKey) == "" {
 		return nil, ErrMissingAPIKey
 	}
-	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if baseURL == "" {
-		baseURL = DefaultTypeSafeBaseURL
-	}
+	baseURL = normalizeTypeSafeBaseURL(baseURL)
 	if strings.TrimSpace(model) == "" {
 		return nil, ErrMissingModel
 	}
@@ -52,7 +51,32 @@ func NewTypeSafeProvider(apiKey, baseURL, model string, httpClient *http.Client)
 		baseURL:    baseURL,
 		model:      model,
 		httpClient: client,
+		proxyLabel: "direct",
 	}, nil
+}
+
+// normalizeTypeSafeBaseURL 归一到以单个 /v1 结尾，兼容用户已存的多种写法
+// （https://api.typesafe.ai、.../v1、.../v1/、.../v1/v1），避免 Ask 拼出重复的 /v1。
+func normalizeTypeSafeBaseURL(raw string) string {
+	base := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if base == "" {
+		base = DefaultTypeSafeBaseURL
+	}
+	for strings.HasSuffix(base, "/v1/v1") {
+		base = strings.TrimSuffix(base, "/v1")
+	}
+	if !strings.HasSuffix(base, "/v1") {
+		base += "/v1"
+	}
+	return base
+}
+
+// SetProxyLabel 记录本次调用实际走的代理（"direct" 或 host:port），仅用于错误提示。
+func (p *TypeSafeProvider) SetProxyLabel(label string) {
+	if strings.TrimSpace(label) == "" {
+		label = "direct"
+	}
+	p.proxyLabel = label
 }
 
 // Name 返回提供商类型标识。
@@ -143,7 +167,7 @@ func (p *TypeSafeProvider) Ask(ctx context.Context, state any, questions map[str
 		return nil, fmt.Errorf("marshal typesafe request: %w", err)
 	}
 
-	endpoint := p.baseURL + "/v1/systemone"
+	endpoint := p.baseURL + "/systemone"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return nil, fmt.Errorf("build typesafe request: %w", err)
@@ -168,7 +192,15 @@ func (p *TypeSafeProvider) Ask(ctx context.Context, state any, questions map[str
 		if len(snippet) > 300 {
 			snippet = snippet[:300] + "…"
 		}
-		return nil, fmt.Errorf("typesafe 返回状态 %d: %s", resp.StatusCode, snippet)
+		label := p.proxyLabel
+		if label == "" {
+			label = "direct"
+		}
+		msg := fmt.Sprintf("typesafe 返回状态 %d（proxy=%s）: %s", resp.StatusCode, label, snippet)
+		if resp.StatusCode == 451 {
+			msg += "；该地区不可用，请为 *.typesafe.ai 配域名代理规则或打开「AI 请求走代理」"
+		}
+		return nil, errors.New(msg)
 	}
 
 	var out SystemOneResponse
