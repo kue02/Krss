@@ -432,6 +432,7 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
                 title: entry.title,
                 url: entry.url,
                 feedId: entry.feedId,
+                contentType: entry.contentType ?? undefined,
               }}
             />
           </div>

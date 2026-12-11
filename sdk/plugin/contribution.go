@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"strconv"
@@ -96,7 +97,16 @@ type Contribution struct {
 	Page string `json:"page,omitempty"`
 	// Match 主机后缀匹配（如 bilibili.com / youtube.com）：前端按当前条目 URL 的 host 过滤，
 	// 空 = 不限制。只对带 Page 的富面板有意义。
+	//
+	// 兼容：插件 Go 代码里大量是 `Match: "bilibili.com"` 字符串字面量，类型保持不变；
+	// 需要 types/feedIds/hosts 对象谓词时写 MatchSpec（或让 JSON 的 `match` 是对象，
+	// UnmarshalJSON 会自动解析进 MatchSpec，见下）。
 	Match string `json:"match,omitempty"`
+	// MatchSpec 富面板挂点的对象匹配谓词（契约 v2 §5.4）：types/feedIds/hosts 三者同时满足才命中，
+	// 空/缺省表示该维度不限。旧字符串 match 仍走 Match（前端归一为 {hosts:[…]}）。
+	MatchSpec *MatchSpec `json:"matchSpec,omitempty"`
+	// Order 同挂点内的排序权重（小的在前，缺省 0）。前端按它稳定升序排列面板。
+	Order int `json:"order,omitempty"`
 	// Permissions 由宿主在聚合时注入该插件声明的 Meta.Permissions（与 View.Permissions 同口径），
 	// 前端据此建沙箱 bridge（缺了 network / data 之类会 permission denied）。
 	Permissions []string `json:"permissions,omitempty"`
@@ -104,6 +114,62 @@ type Contribution struct {
 	// settings.schema.groups[].actions[].permissions 归一写入，与插件级 Permissions 区分；
 	// invoke 时按命中该贡献的 RequirePermissions 施加动作级门（feeds:write 允许 hostOps 写 feed 等）。
 	RequirePermissions []string `json:"requirePermissions,omitempty"`
+}
+
+// PanelMatch 富面板挂点的匹配谓词对象形式（契约 v2 §5.4）：types/feedIds/hosts 三者
+// 同时满足才命中；空/缺省表示该维度不限。前端对应 PluginPanelMatch。
+type PanelMatch struct {
+	// Types 内容类型白名单（article/picture/notification/social/video）；空 = 不限。
+	Types []string `json:"types,omitempty"`
+	// FeedIDs 订阅源白名单；空 = 不限。
+	FeedIDs []int64 `json:"feedIds,omitempty"`
+	// Hosts 主机后缀白名单（如 bilibili.com）；空 = 不限。
+	Hosts []string `json:"hosts,omitempty"`
+}
+
+// MatchSpec 是 Contribution.MatchSpec 的类型（与 PanelMatch 同形）。
+// `match` 写成对象时由 Contribution.UnmarshalJSON 解析到这里，再原样下发前端。
+type MatchSpec = PanelMatch
+
+// UnmarshalJSON 让 `match` 同时接受旧的字符串与新的对象谓词（契约 v2 §5.4 / §5.5）：
+//   - `"match": "bilibili.com"` → Match（字符串，旧行为不变）；
+//   - `"match": {"types":…,"feedIds":…,"hosts":…}` → MatchSpec（对象谓词）；
+//   - `"match": null` / 缺省 → 两者都不动（安全空值）；
+//   - 其它标量（数字/布尔等未知形态）→ 安全忽略，不报错、不影响其它字段。
+//
+// 自定义 Unmarshal 用 alias 承载其余字段，绝不丢 label/icon/page/action 等（用测试兜底）。
+// 显式写 `"matchSpec": {...}` 的外来 JSON 也会被 alias 正常解析（此处的 Match 只接管 `match` 键，
+// 层级更浅，优先于 alias 内的同名字段）。
+func (c *Contribution) UnmarshalJSON(data []byte) error {
+	type plain Contribution
+	aux := struct {
+		*plain
+		Match json.RawMessage `json:"match"`
+	}{plain: (*plain)(c)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	raw := bytes.TrimSpace(aux.Match)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return nil
+	}
+	switch raw[0] {
+	case '"':
+		var host string
+		if err := json.Unmarshal(raw, &host); err != nil {
+			return err
+		}
+		c.Match = host
+	case '{':
+		var spec MatchSpec
+		if err := json.Unmarshal(raw, &spec); err != nil {
+			return err
+		}
+		c.MatchSpec = &spec
+	default:
+		// 未知标量形态（数字 / 布尔 / 数组）：安全忽略，保持 Match/MatchSpec 不变。
+	}
+	return nil
 }
 
 type ContributionsProvider interface {

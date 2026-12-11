@@ -133,3 +133,39 @@ func TestServerMeta_ReportsAPIVersion(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Equal(t, plugin.ProtocolVersion, body.APIVersion)
 }
+
+// TestServerUI_ShipsPluginUICSS 契约 v2 §6.4：可选基础样式表由 SDK 直出（/ui/plugin-ui.css），
+// 插件目录里放同名文件也不生效；没自带界面的插件同样拿得到。
+func TestServerUI_ShipsPluginUICSS(t *testing.T) {
+	assets := fstest.MapFS{
+		"index.html":    {Data: []byte("<html></html>")},
+		"plugin-ui.css": {Data: []byte(".kc-card { color: hotpink }")},
+	}
+	h := newUITestHandler(t, uiTestPlugin{assets: assets})
+
+	css := uiGet(t, h, "/ui/plugin-ui.css")
+	require.Equal(t, http.StatusOK, css.Code)
+	require.Contains(t, css.Header().Get("Content-Type"), "text/css")
+	require.Equal(t, "no-store", css.Header().Get("Cache-Control"))
+	require.Contains(t, css.Body.String(), ".kc-card")
+	require.Contains(t, css.Body.String(), "@layer krss-plugin-ui")
+	require.NotContains(t, css.Body.String(), "hotpink", "插件目录里的同名 CSS 不许盖掉 SDK 版本")
+
+	// 没自带界面的插件也能拿到基础样式
+	bare := newUITestHandler(t, plainTestPlugin{})
+	require.Equal(t, http.StatusOK, uiGet(t, bare, "/ui/plugin-ui.css").Code)
+}
+
+// TestPluginUI_Lookup bridge.js / plugin-ui.css 命中，其它名字不命中（宿主与 SDK 共用的预检口径）。
+func TestPluginUI_Lookup(t *testing.T) {
+	body, ok := PluginUI("bridge.js")
+	require.True(t, ok)
+	require.Contains(t, string(body), "window.krss")
+	css, ok := PluginUI("plugin-ui.css")
+	require.True(t, ok)
+	require.Contains(t, string(css), ".kc-button")
+	_, ok = PluginUI("app.js")
+	require.False(t, ok)
+	_, ok = PluginUI("../bridge.js")
+	require.False(t, ok)
+}

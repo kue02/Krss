@@ -28,9 +28,9 @@
  *      导出要 `export`；没有就回 error，**不去打接口**。
  */
 
-import { getEntry } from "@/api";
+import { getEntry, listEntries, listFeeds, listFolders } from "@/api";
 import { showToast } from "@/stores/toast-store";
-import type { Entry } from "@/types/api";
+import type { ContentType, Entry, EntryListParams } from "@/types/api";
 import {
   createBilibiliLoginQRCode,
   createZhihuLoginQRCode,
@@ -46,10 +46,17 @@ import {
   savePluginCredential,
   savePluginSettings,
 } from "./api";
+import { fetchPluginContributions, invokePluginAction } from "./api";
+import {
+  matchesPanel,
+  normalizeMatch,
+  toPanelSpec,
+} from "./panelSpec";
+import type { PluginPanelEntry } from "./panelSpec";
 import { emitPluginSettingsChanged } from "./settingsEvents";
 
 /** 协议版本：宿主与插件对齐用，插件可以据此提示「你的 SDK 太旧」 */
-export const BRIDGE_VERSION = 1;
+export const BRIDGE_VERSION = 2;
 
 /**
  * 请求超时。插件发来一条请求、宿主这边 10 秒还没办完（后端卡住 / 网络挂住），
@@ -201,6 +208,11 @@ export type PluginBridge = {
   handleMessage: (event: MessageEvent) => void;
   /** 往沙箱发一条消息：初始化用 host:init，换肤/换语言用 host:event */
   post: (type: string, payload: Record<string, unknown>) => void;
+  /**
+   * 主动推送主题（契约 v2 §6.3）：宿主主题变化时由 SandboxFrame 调，发 `host:theme`。
+   * 不传参 = 现读 `<html>` 的 CSS 变量；也可以传入一份显式的 `{变量名:值}` 覆盖。
+   */
+  pushTheme: (theme?: Record<string, string>) => void;
 };
 
 /** 插件请求的 id：协议表把它放在 payload 里，顶层也认（两种写法都见过，别让插件白等） */
@@ -592,7 +604,8 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
       reply({ error: "permission denied: settings" });
       return;
     }
-    const site = str(payload.site);
+    // 契约 v2 §6.5：site 必须是非空字符串（数字/对象一律拒绝，不 trim 出空串再当站点用）
+    const site = typeof payload.site === "string" ? payload.site.trim() : "";
     if (!site) {
       reply({ error: "site is required" });
       return;
@@ -707,6 +720,308 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
     }
   }
 
+  /** 条目查询的过滤条件（契约 v2 §6.5，宽进严出：认不出的键/值一律丢弃，不报错） */
+  type EntryFilter = {
+    types?: string[];
+    feedIds?: number[];
+    unread?: boolean;
+    starred?: boolean;
+    search?: string;
+    sort?: "newest" | "oldest";
+  };
+
+  function normalizeEntryFilter(value: unknown): EntryFilter {
+    const raw =
+      value && typeof value === "object" && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : {};
+    const out: EntryFilter = {};
+    if (Array.isArray(raw.types)) {
+      const types = raw.types
+        .filter((entry): entry is string => typeof entry === "string")
+        .map((entry) => entry.trim())
+        .filter(Boolean);
+      if (types.length) out.types = types;
+    }
+    if (Array.isArray(raw.feedIds)) {
+      const ids: number[] = [];
+      for (const entry of raw.feedIds) {
+        const n = typeof entry === "number" ? entry : Number(entry);
+        if (Number.isFinite(n) && Number.isInteger(n) && n > 0) ids.push(n);
+      }
+      if (ids.length) out.feedIds = ids;
+    }
+    if (typeof raw.unread === "boolean") out.unread = raw.unread;
+    if (typeof raw.starred === "boolean") out.starred = raw.starred;
+    if (typeof raw.search === "string" && raw.search.trim()) {
+      out.search = raw.search.trim();
+    }
+    if (raw.sort === "newest" || raw.sort === "oldest") out.sort = raw.sort;
+    return out;
+  }
+
+  /** 整数夹取：非数字 / NaN 用 fallback，越界夹到 [min,max] */
+  function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+    const n = typeof value === "number" ? value : Number(value);
+    if (!Number.isFinite(n)) return fallback;
+    const i = Math.trunc(n);
+    if (i < min) return min;
+    if (i > max) return max;
+    return i;
+  }
+
+  /** 把一条 Entry 投影成「只含身份与展示字段」的白名单对象（正文绝不下发）。 */
+  function projectEntry(entry: Entry): Record<string, unknown> {
+    const out: Record<string, unknown> = {
+      id: entry.id,
+      title: entry.title ?? "",
+      url: entry.url ?? "",
+    };
+    if (entry.feedId) out.feedId = entry.feedId;
+    if (entry.contentType) out.contentType = entry.contentType;
+    const date = entry.publishedAt ?? entry.createdAt;
+    if (date) out.date = date;
+    if (entry.author) out.author = entry.author;
+    const summary = (entry as Entry & { summary?: string }).summary;
+    if (summary) out.summary = summary;
+    if (entry.thumbnailUrl) out.thumbnailUrl = entry.thumbnailUrl;
+    return out;
+  }
+
+  /**
+   * 查一批条目（plugin:entries.query，契约 v2 §6.5）。
+   *
+   * 只回身份与展示字段（`{id,title,url,feedId?,contentType?,date?,author?,summary?,thumbnailUrl?}`），
+   * **绝不下发正文** —— 正文要插件按 entries:full 单独走 plugin:entries.get。
+   * filter 宽进严出：feedIds 数字非法丢弃、types 只留字符串、limit 1..100、offset>=0。
+   */
+  async function handleEntriesQuery(
+    payload: Record<string, unknown>,
+    id: string,
+  ): Promise<void> {
+    const reply = (body: { entries?: unknown[]; error?: string }) =>
+      post("host:entries.query.result", { id, ...body });
+
+    if (!can("entries:read") && !can("entries:full")) {
+      reply({ error: "permission denied: entries:read" });
+      return;
+    }
+    const filter = normalizeEntryFilter(payload.filter);
+    const limit = clampInt(payload.limit, 1, 100, 30);
+    const offset = clampInt(payload.offset, 0, Number.MAX_SAFE_INTEGER, 0);
+
+    try {
+      const params: EntryListParams = { limit, offset };
+      // 单值维度下推给后端；多值维度在后端拿回一页后本地再过滤（后端只接受单值）。
+      if (filter.feedIds && filter.feedIds.length === 1) {
+        params.feedId = String(filter.feedIds[0]);
+      }
+      if (filter.types && filter.types.length === 1) {
+        params.contentType = filter.types[0] as ContentType;
+      }
+      if (filter.unread) params.unreadOnly = true;
+      if (filter.starred) params.starredOnly = true;
+
+      const outcome = await withTimeout(listEntries(params), timeoutMs);
+      if (!outcome.ok) {
+        reply({ error: outcome.error });
+        return;
+      }
+      let entries = outcome.value.entries ?? [];
+      if (filter.feedIds && filter.feedIds.length > 1) {
+        const wanted = new Set(filter.feedIds.map((n) => String(n)));
+        entries = entries.filter((entry) => wanted.has(String(entry.feedId)));
+      }
+      if (filter.types && filter.types.length > 1) {
+        const wanted = new Set(filter.types);
+        entries = entries.filter(
+          (entry) => Boolean(entry.contentType) && wanted.has(entry.contentType as string),
+        );
+      }
+      if (filter.search) {
+        const needle = filter.search.toLowerCase();
+        entries = entries.filter((entry) =>
+          [entry.title, entry.author, entry.url].some(
+            (field) => typeof field === "string" && field.toLowerCase().includes(needle),
+          ),
+        );
+      }
+      if (filter.sort === "oldest") entries = [...entries].reverse();
+      reply({ entries: entries.map(projectEntry) });
+    } catch (error) {
+      reply({ error: errorMessage(error) });
+    }
+  }
+
+  /**
+   * 列订阅源（plugin:feeds.list，契约 v2 §6.5）：只回身份与展示字段，
+   * 不含凭证 / 代理配置等敏感信息。需要 `feeds:read` 或 `feeds:write`。
+   */
+  async function handleFeedsList(id: string): Promise<void> {
+    const reply = (body: { feeds?: unknown[]; error?: string }) =>
+      post("host:feeds.result", { id, ...body });
+
+    if (!can("feeds:read") && !can("feeds:write")) {
+      reply({ error: "permission denied" });
+      return;
+    }
+    try {
+      const outcome = await withTimeout(
+        Promise.all([listFeeds(), listFolders()]),
+        timeoutMs,
+      );
+      if (!outcome.ok) {
+        reply({ error: outcome.error });
+        return;
+      }
+      const [feeds, folders] = outcome.value;
+      const folderName = new Map<string, string>();
+      for (const folder of folders) folderName.set(folder.id, folder.name);
+      reply({
+        feeds: feeds.map((feed) => {
+          const out: Record<string, unknown> = {
+            id: feed.id,
+            title: feed.title,
+            url: feed.url,
+            type: feed.type,
+          };
+          if (feed.folderId) {
+            out.folderId = feed.folderId;
+            const name = folderName.get(feed.folderId);
+            if (name) out.folderTitle = name;
+          }
+          return out;
+        }),
+      });
+    } catch (error) {
+      reply({ error: errorMessage(error) });
+    }
+  }
+
+  /**
+   * 列某条目上命中的面板（plugin:panels.list，契约 v2 §6.5）。
+   *
+   * 与 `PluginPanel.tsx` 共用同一套归一/匹配（`./panelSpec.ts`）：取 `entry.detail.footer`
+   * 的贡献，归一成 PanelSpec 后按当前条目判命中，按 order 升序返回。
+   */
+  async function handlePanelsList(
+    payload: Record<string, unknown>,
+    id: string,
+  ): Promise<void> {
+    const reply = (body: { panels?: unknown[]; error?: string }) =>
+      post("host:panels.result", { id, ...body });
+
+    if (!can("entries:read") && !can("entries:full")) {
+      reply({ error: "permission denied: entries:read" });
+      return;
+    }
+    // 只认 entryId：payload.id 是请求回执 id，绝不能当条目 id 兜底
+    const entryId = str(payload.entryId);
+    if (!entryId) {
+      reply({ error: "entryId is required" });
+      return;
+    }
+    try {
+      const outcome = await withTimeout(
+        Promise.all([getEntry(entryId), fetchPluginContributions()]),
+        timeoutMs,
+      );
+      if (!outcome.ok) {
+        reply({ error: outcome.error });
+        return;
+      }
+      const [found, surfaces] = outcome.value;
+      const footer = surfaces["entry.detail.footer"] ?? [];
+      const target: PluginPanelEntry = {
+        id: found.id,
+        url: found.url,
+        feedId: found.feedId,
+        contentType: found.contentType ?? undefined,
+      };
+      const panels = footer
+        .filter(
+          (contribution) =>
+            Boolean(contribution.page) &&
+            matchesPanel(normalizeMatch(contribution.matchSpec ?? contribution.match), target),
+        )
+        .map((contribution) => {
+          const spec = toPanelSpec(contribution);
+          return {
+            plugin: contribution.plugin,
+            id: contribution.id,
+            title: spec.title,
+            icon: spec.icon,
+            page: spec.page,
+            order: spec.order ?? 0,
+          };
+        })
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      reply({ panels });
+    } catch (error) {
+      reply({ error: errorMessage(error) });
+    }
+  }
+
+  /**
+   * 调本插件自己声明的动作（plugin:actions.invoke，契约 v2 §6.5）。
+   *
+   * 只允许 actionId 命中「本插件」贡献/设置段声明的动作 id 集合；不在集合里回 unknown action。
+   * 复用 `invokePluginAction`，成功回 `{kind,message}`、失败回 `{error}`。
+   */
+  async function handleActionInvoke(
+    payload: Record<string, unknown>,
+    id: string,
+  ): Promise<void> {
+    const reply = (body: { kind?: string; message?: string; error?: string }) =>
+      post("host:actions.result", { id, ...body });
+
+    const actionId = str(payload.actionId);
+    if (!actionId) {
+      reply({ error: "actionId is required" });
+      return;
+    }
+    const rawParams = payload.params;
+    const params =
+      rawParams && typeof rawParams === "object" && !Array.isArray(rawParams)
+        ? (rawParams as Record<string, unknown>)
+        : {};
+    try {
+      const surfacesOutcome = await withTimeout(fetchPluginContributions(), timeoutMs);
+      if (!surfacesOutcome.ok) {
+        reply({ error: surfacesOutcome.error });
+        return;
+      }
+      const ownContributions = Object.values(surfacesOutcome.value)
+        .flat()
+        .filter((contribution) => contribution.plugin === pluginId);
+      const hit = ownContributions.find((contribution) => contribution.action === actionId);
+      if (!hit) {
+        reply({ error: "unknown action" });
+        return;
+      }
+      const outcome = await withTimeout(
+        invokePluginAction(pluginId, actionId, {
+          surface: hit.surface,
+          selection: {},
+          params,
+        }),
+        timeoutMs,
+      );
+      if (!outcome.ok) {
+        reply({ error: outcome.error });
+        return;
+      }
+      const result = outcome.value;
+      reply({ kind: result.kind ?? "", message: result.message ?? "" });
+    } catch (error) {
+      reply({ error: errorMessage(error) });
+    }
+  }
+
+  function pushTheme(theme?: Record<string, string>): void {
+    post("host:theme", { theme: theme ?? getThemeVars() });
+  }
+
   function handleMessage(event: MessageEvent): void {
     const frame = frameWindow();
     // ① 只认自己那个 iframe：别的窗口（含宿主自己的 top）发来的 plugin:* 是想冒充插件
@@ -752,6 +1067,18 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
       case "plugin:entries.get":
         void handleEntriesGet(payload, id);
         return;
+      case "plugin:entries.query":
+        void handleEntriesQuery(payload, id);
+        return;
+      case "plugin:feeds.list":
+        void handleFeedsList(id);
+        return;
+      case "plugin:panels.list":
+        void handlePanelsList(payload, id);
+        return;
+      case "plugin:actions.invoke":
+        void handleActionInvoke(payload, id);
+        return;
       case "plugin:net.get":
         void handleNet(payload, id);
         return;
@@ -791,5 +1118,5 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
     }
   }
 
-  return { sendInit, sendTheme, handleMessage, post };
+  return { sendInit, sendTheme, handleMessage, post, pushTheme };
 }

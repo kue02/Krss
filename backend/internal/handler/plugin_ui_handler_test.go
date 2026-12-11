@@ -113,6 +113,19 @@ func TestPluginUIHandler_BridgeJS(t *testing.T) {
 	require.Contains(t, rec.Header().Get("Content-Security-Policy"), "connect-src 'none'")
 }
 
+// TestPluginUIHandler_PluginUICSS plugin-ui.css 与 bridge.js 同口径：内置插件 FS 里没有也由宿主直出 SDK 那份，
+// 类型 text/css、no-store、CSP 照旧（契约 v2 §6.4）。
+func TestPluginUIHandler_PluginUICSS(t *testing.T) {
+	e, _ := newUIServer(t)
+
+	rec := doJSON(e, http.MethodGet, "/api/plugins/ui-demo/ui/plugin-ui.css", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), ".kc-button", "要发 SDK 那份基础样式")
+	require.Contains(t, rec.Header().Get("Content-Type"), "text/css")
+	require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	require.Contains(t, rec.Header().Get("Content-Security-Policy"), "connect-src 'none'")
+}
+
 // TestPluginUIHandler_Disabled 停用的插件 409（与 /settings、/invoke、/data 同口径）。
 func TestPluginUIHandler_Disabled(t *testing.T) {
 	e, registry := newUIServer(t)

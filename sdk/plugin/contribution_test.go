@@ -79,3 +79,115 @@ func TestInvokeResult_FilesJSON(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"message":"ok"}`, string(empty))
 }
+
+// TestContribution_UnmarshalMatchString 旧行为：match 是字符串 → 进 Match，MatchSpec 保持 nil。
+func TestContribution_UnmarshalMatchString(t *testing.T) {
+	var got plugin.Contribution
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"comments","surface":"entry.detail.footer","action":"","label":"评论","page":"index.html","match":"bilibili.com"}`), &got))
+	require.Equal(t, "bilibili.com", got.Match)
+	require.Nil(t, got.MatchSpec)
+	require.Equal(t, "index.html", got.Page)
+}
+
+// TestContribution_UnmarshalMatchObject 新行为：match 是对象谓词 → 进 MatchSpec（types/feedIds/hosts），Match 保持空。
+func TestContribution_UnmarshalMatchObject(t *testing.T) {
+	var got plugin.Contribution
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"comments","surface":"entry.detail.footer","action":"","label":"评论","page":"index.html","match":{"types":["video","article"],"feedIds":[12,34],"hosts":["bilibili.com","youtube.com"]}}`), &got))
+	require.Empty(t, got.Match)
+	require.NotNil(t, got.MatchSpec)
+	require.Equal(t, []string{"video", "article"}, got.MatchSpec.Types)
+	require.Equal(t, []int64{12, 34}, got.MatchSpec.FeedIDs)
+	require.Equal(t, []string{"bilibili.com", "youtube.com"}, got.MatchSpec.Hosts)
+}
+
+// TestContribution_UnmarshalOrder order 字段（排序权重）能解析，缺省为 0。
+func TestContribution_UnmarshalOrder(t *testing.T) {
+	var withOrder plugin.Contribution
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"c","surface":"entry.detail.footer","action":"","label":"c","order":7}`), &withOrder))
+	require.Equal(t, 7, withOrder.Order)
+
+	var noOrder plugin.Contribution
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"c","surface":"entry.detail.footer","action":"","label":"c"}`), &noOrder))
+	require.Equal(t, 0, noOrder.Order)
+}
+
+// TestContribution_UnmarshalPreservesOtherFields 自定义 Unmarshal（为了 match 兼容）绝对不能丢其它字段：
+// 用一条塞满字段的 JSON 解码后逐项断言，尤其 match 是对象时其余字段也要在。
+func TestContribution_UnmarshalPreservesOtherFields(t *testing.T) {
+	raw := `{
+		"plugin":"bilicomments",
+		"id":"comments",
+		"surface":"entry.detail.footer",
+		"op":"replace",
+		"target":"host-element",
+		"action":"openComments",
+		"label":"评论",
+		"icon":"message",
+		"group":"footer",
+		"confirm":"确定？",
+		"fields":[{"key":"k","label":"L","type":"text","required":true,"placeholder":"p"}],
+		"selection":"single",
+		"refresh":["entries"],
+		"page":"index.html",
+		"match":{"hosts":["bilibili.com"]},
+		"order":3,
+		"permissions":["ui:custom","network"],
+		"requirePermissions":["feeds:write"]
+	}`
+	var got plugin.Contribution
+	require.NoError(t, json.Unmarshal([]byte(raw), &got))
+	require.Equal(t, "bilicomments", got.Plugin)
+	require.Equal(t, "comments", got.ID)
+	require.Equal(t, plugin.SurfaceEntryDetailFooter, got.Surface)
+	require.Equal(t, "replace", got.Op)
+	require.Equal(t, "host-element", got.Target)
+	require.Equal(t, "openComments", got.Action)
+	require.Equal(t, "评论", got.Label)
+	require.Equal(t, "message", got.Icon)
+	require.Equal(t, "footer", got.Group)
+	require.Equal(t, "确定？", got.Confirm)
+	require.Len(t, got.Fields, 1)
+	require.Equal(t, "k", got.Fields[0].Key)
+	require.Equal(t, plugin.SelectionSingle, got.Selection)
+	require.Equal(t, []string{"entries"}, got.Refresh)
+	require.Equal(t, "index.html", got.Page)
+	require.NotNil(t, got.MatchSpec)
+	require.Equal(t, []string{"bilibili.com"}, got.MatchSpec.Hosts)
+	require.Equal(t, 3, got.Order)
+	require.Equal(t, []string{"ui:custom", "network"}, got.Permissions)
+	require.Equal(t, []string{"feeds:write"}, got.RequirePermissions)
+}
+
+// TestContribution_UnmarshalMatchNullAndUnknown null / 未知标量 / 缺省都安全：不报错、不动字段。
+func TestContribution_UnmarshalMatchNullAndUnknown(t *testing.T) {
+	var withNull plugin.Contribution
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"c","surface":"entry.detail.footer","action":"","label":"c","match":null}`), &withNull))
+	require.Empty(t, withNull.Match)
+	require.Nil(t, withNull.MatchSpec)
+
+	var withNumber plugin.Contribution
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"c","surface":"entry.detail.footer","action":"","label":"c","match":123}`), &withNumber))
+	require.Empty(t, withNumber.Match)
+	require.Nil(t, withNumber.MatchSpec)
+	require.Equal(t, "c", withNumber.Label)
+}
+
+// TestContribution_MarshalMatchSpec 下发前端的形状：matchSpec 用驼峰键，order 只在非 0 时出现；
+// 旧字符串 match 仍走 match 键；空的 MatchSpec/Order 不出现在 JSON 里。
+func TestContribution_MarshalMatchSpec(t *testing.T) {
+	raw, err := json.Marshal(plugin.Contribution{
+		ID:        "comments",
+		Surface:   plugin.SurfaceEntryDetailFooter,
+		Action:    "",
+		Label:     "评论",
+		Page:      "index.html",
+		MatchSpec: &plugin.MatchSpec{Types: []string{"video"}, FeedIDs: []int64{12}, Hosts: []string{"bilibili.com"}},
+		Order:     2,
+	})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"id":"comments","surface":"entry.detail.footer","action":"","label":"评论","page":"index.html","selection":"","matchSpec":{"types":["video"],"feedIds":[12],"hosts":["bilibili.com"]},"order":2}`, string(raw))
+
+	plain, err := json.Marshal(plugin.Contribution{ID: "x", Surface: plugin.SurfaceEntryDetailFooter, Action: "", Label: "x", Match: "bilibili.com"})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"id":"x","surface":"entry.detail.footer","action":"","label":"x","selection":"","match":"bilibili.com"}`, string(plain))
+}

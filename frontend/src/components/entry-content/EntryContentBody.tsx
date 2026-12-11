@@ -372,6 +372,7 @@ export function EntryContentBody({
             title: entry.title,
             url: entry.url,
             feedId: entry.feedId,
+            contentType: entry.contentType ?? undefined,
           }}
         />
       </div>

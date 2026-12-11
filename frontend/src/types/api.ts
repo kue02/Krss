@@ -204,6 +204,11 @@ export interface Entry {
   content?: string;
   readableContent?: string;
   thumbnailUrl?: string;
+  /**
+   * 条目内容类型。真实 API 目前返回 null（多为订阅源类型补齐），前端按需从 feed.type 兜底；
+   * 这里保留可选字段，插件面板对象谓词 types 匹配时用它（见 PluginPanel）。
+   */
+  contentType?: ContentType | null;
   /** 视频时长（秒）；仅视频条目可能有，缺省 = 卡片不显示时长角标 */
   durationSeconds?: number;
   author?: string;
