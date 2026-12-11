@@ -175,20 +175,19 @@ func (s *qualityAutoScorer) scoreEntries(ctx context.Context, feed model.Feed, e
 	if !s.enabled(ctx, feed) {
 		return
 	}
-	// 视图开了「缺全文时自动抓取」且本批条目只有摘要正文时，入库先不打分：
-	// 等前端抓回全文并带 rescore=1 再打，避免用摘要打一次、全文到手又不更新（issue #12 阶段四）。
-	if s.autoFullTextView(ctx, feed.Type) {
-		kept := entries[:0]
-		for _, e := range entries {
-			if !needsFullTextBeforeScore(e) {
-				kept = append(kept, e)
-			}
+	// 正文只有摘要（去标签纯文本 < 400 字）且尚未抓到全文时，入库先不打分：
+	// 用 100 多字的 RSS 摘要打出来的分与全文差异很大（用户实测），等抓回全文再打更准。
+	// 与「视图是否开了自动抓全文」无关：摘要就那么多字，任何视图下都不该拿它打分。
+	kept := entries[:0]
+	for _, e := range entries {
+		if !needsFullTextBeforeScore(e) {
+			kept = append(kept, e)
 		}
-		entries = kept
-		if len(entries) == 0 {
-			logger.Info("quality auto score deferred to full text", "module", "service", "action", "score", "resource", "ai_quality", "result", "deferred", "feed_type", feed.Type)
-			return
-		}
+	}
+	entries = kept
+	if len(entries) == 0 {
+		logger.Info("quality auto score deferred to full text", "module", "service", "action", "score", "resource", "ai_quality", "result", "deferred", "feed_type", feed.Type)
+		return
 	}
 
 	hashes := make([]string, 0, len(entries))
@@ -298,35 +297,15 @@ func (s *qualityAutoScorer) enabled(ctx context.Context, feed model.Feed) bool {
 	return s.ai.QualitySceneReady(ctx)
 }
 
-// autoFullTextView 判断某视图是否开了「缺全文时自动抓取」（UI 设置 ui.fetchReadableByView）。
-// 该设置由前端存储，后端经 GetUISettings 读到；读不到一律按未开启处理。
-func (s *qualityAutoScorer) autoFullTextView(ctx context.Context, feedType string) bool {
-	reader, ok := s.settings.(interface {
-		GetUISettings(ctx context.Context) (*UISettings, error)
-	})
-	if !ok {
-		return false
-	}
-	ui, err := reader.GetUISettings(ctx)
-	if err != nil || ui == nil || len(ui.UI) == 0 {
-		return false
-	}
-	var bag struct {
-		FetchReadableByView map[string]bool `json:"fetchReadableByView"`
-	}
-	if json.Unmarshal(ui.UI, &bag) != nil {
-		return false
-	}
-	return bag.FetchReadableByView[feedType]
-}
-
 // needsFullTextBeforeScore：正文只有摘要（去标签纯文本 < 400 字）且尚无抓取全文，需要等全文。
 func needsFullTextBeforeScore(entry model.Entry) bool {
 	if entry.ReadableContent != nil && *entry.ReadableContent != "" {
 		return false
 	}
+	// Content 为空（理论上不该出现在真实入库路径）时不据此推迟，交给打分侧兜底；
+	// 只有「有正文但只是几十上百字的摘要」才必须等全文，否则分会明显失准。
 	if entry.Content == nil {
-		return true
+		return false
 	}
 	return utf8.RuneCountInString(htmlToPlain(*entry.Content)) < 400
 }
@@ -386,8 +365,9 @@ func (s *qualityAutoScorer) runRescore(ctx context.Context, entryID int64, respe
 		logger.Warn("quality rescore load existing failed", "module", "service", "action", "load", "resource", "ai_quality", "result", "failed", "entry_id", entryID, "error", getErr)
 		return
 	}
-	if len(existing) == 0 && !feedEnabled {
-		// 没打过分、订阅也没启用自动打分：不凭空打分。
+	if respectSwitch && len(existing) == 0 && !feedEnabled {
+		// 自动重打分：没打过分、订阅也没启用自动打分时不凭空花钱；
+		// 手动「重新打分」是用户显式要求，即使订阅没开、此前无记录也要打。
 		return
 	}
 	if _, scoreErr := ScoreEntryToRepo(ctx, s.ai, s.quality, entry); scoreErr != nil {
