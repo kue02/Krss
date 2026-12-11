@@ -110,6 +110,11 @@ func TestQualityAutoScorer_ScoresAfterFeedAdd(t *testing.T) {
 	entries, err := fixture.entries.List(ctx, repository.EntryListFilter{FeedID: &feed.ID, Limit: 10, IncludeMuted: true})
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "sampleRSS 只有一条可入库条目")
+	// sampleRSS 的正文是短摘要，真实路径会推迟到全文；这里补成长文验证打分主流程。
+	_, err = fixture.db.ExecContext(ctx, `UPDATE entries SET content = ? WHERE id = ?`, strings.Repeat("这是一段足够长的文章正文内容。", 60), entries[0].ID)
+	require.NoError(t, err)
+	entries, err = fixture.entries.List(ctx, repository.EntryListFilter{FeedID: &feed.ID, Limit: 10, IncludeMuted: true})
+	require.NoError(t, err)
 	// 阶段四：默认关，逐订阅开启后才入库打分（Add 时 feed 还是 nil，这里显式开）
 	scorer.ScoreNewEntriesAsync(ctx, enableQuality(feed), entries)
 
@@ -359,6 +364,10 @@ func TestQualityAutoScorer_ReappliesQualityRulesAfterScoring(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	id := entries[0].ID
+	_, err = fixture.db.ExecContext(ctx, `UPDATE entries SET content = ? WHERE id = ?`, strings.Repeat("这是一段足够长的文章正文内容。", 60), id)
+	require.NoError(t, err)
+	entries, err = fixture.entries.List(ctx, repository.EntryListFilter{FeedID: &feed.ID, Limit: 10, IncludeMuted: true})
+	require.NoError(t, err)
 	scorer.ScoreNewEntriesAsync(ctx, enableQuality(feed), entries)
 
 	waitQuality(t, qualityRepo, id)
@@ -433,12 +442,16 @@ func TestQualityAutoScorer_DefaultOffUnlessFeedEnabled(t *testing.T) {
 	require.Empty(t, m, "订阅未开启时默认不打分")
 	require.Zero(t, atomic.LoadInt32(&ai.calls))
 
+	_, err = fixture.db.ExecContext(ctx, `UPDATE entries SET content = ? WHERE id = ?`, strings.Repeat("这是一段足够长的文章正文内容。", 60), entry.ID)
+	require.NoError(t, err)
+	entry, err = fixture.entries.GetByID(ctx, entry.ID)
+	require.NoError(t, err)
 	scorer.ScoreNewEntriesAsync(ctx, enableQuality(feed), []model.Entry{entry})
 	q := waitQuality(t, qualityRepo, entry.ID)
 	require.Equal(t, 88, q.Quality, "订阅开启后应打分")
 }
 
-// 阶段四：视图开了自动全文、正文只有摘要时，入库跳过打分，等全文抓回再打。
+// 阶段四：正文只有摘要（<400 字）时，无论视图是否开自动全文，入库都跳过打分，等全文抓回再打。
 func TestQualityAutoScorer_DefersToFullText(t *testing.T) {
 	fixture := newFilterFixture(t)
 	ctx := context.Background()
@@ -454,7 +467,7 @@ func TestQualityAutoScorer_DefersToFullText(t *testing.T) {
 	qualityRepo := repository.NewEntryAIQualityRepository(fixture.db)
 	ai := &fakeQualityAI{ready: true, score: &service.QualityScore{Quality: 80}}
 	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries,
-		fakeQualitySettings{ui: &service.UISettings{UI: []byte(`{"fetchReadableByView":{"article":true}}`)}}, fixture.entries)
+		fakeQualitySettings{}, fixture.entries)
 
 	shortEntry, err = fixture.entries.GetByID(ctx, shortEntry.ID)
 	require.NoError(t, err)
@@ -491,6 +504,23 @@ func TestQualityAutoScorer_ManualRescoreIgnoresSwitch(t *testing.T) {
 	require.Equal(t, 66, q.Quality, "手动重打分不应被开关拦住")
 }
 
+// 阶段四：手动「重新打分」必须无条件生效——即使订阅未开启、此前也没有质量记录。
+func TestQualityAutoScorer_ManualRescoreWithoutExistingOrFeedSwitch(t *testing.T) {
+	fixture := newFilterFixture(t)
+	ctx := context.Background()
+	feed := fixture.seedFeed(t, "D", "article") // quality_auto_score 默认 NULL
+	entry := fixture.seedEntry(t, feed.ID, "hd", "从未打过分", timePtr(time.Now()))
+
+	qualityRepo := repository.NewEntryAIQualityRepository(fixture.db)
+	ai := &fakeQualityAI{ready: true, score: &service.QualityScore{Quality: 71}}
+	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries,
+		fakeQualitySettings{}, fixture.entries)
+
+	scorer.RescoreEntryNowAsync(ctx, entry.ID)
+	q := waitQuality(t, qualityRepo, entry.ID)
+	require.Equal(t, 71, q.Quality, "手动重打分不应要求已有记录或订阅开关")
+}
+
 // 订阅级三态覆盖：video+true 强制打分，article+false 强制跳过（issue #12 阶段三 A/B）。
 func TestQualityAutoScorer_FeedOverride(t *testing.T) {
 	fixture := newFilterFixture(t)
@@ -503,6 +533,10 @@ func TestQualityAutoScorer_FeedOverride(t *testing.T) {
 	videoFeed := fixture.seedFeed(t, "V", "video")
 	videoFeed.QualityAutoScore = &yes
 	videoEntry := fixture.seedEntry(t, videoFeed.ID, "hv", "视频", timePtr(time.Now()))
+	_, err := fixture.db.ExecContext(ctx, `UPDATE entries SET content = ? WHERE id = ?`, strings.Repeat("这是一段足够长的视频正文内容。", 60), videoEntry.ID)
+	require.NoError(t, err)
+	videoEntry, err = fixture.entries.GetByID(ctx, videoEntry.ID)
+	require.NoError(t, err)
 	scorer.ScoreNewEntriesAsync(ctx, videoFeed, []model.Entry{videoEntry})
 	q := waitQuality(t, qualityRepo, videoEntry.ID)
 	require.Equal(t, 77, q.Quality, "video 被订阅强制开，应打分")
@@ -511,6 +545,10 @@ func TestQualityAutoScorer_FeedOverride(t *testing.T) {
 	articleFeed := fixture.seedFeed(t, "A", "article")
 	articleFeed.QualityAutoScore = &no
 	articleEntry := fixture.seedEntry(t, articleFeed.ID, "ha", "好文", timePtr(time.Now()))
+	_, err = fixture.db.ExecContext(ctx, `UPDATE entries SET content = ? WHERE id = ?`, strings.Repeat("这是一段足够长的文章正文内容。", 60), articleEntry.ID)
+	require.NoError(t, err)
+	articleEntry, err = fixture.entries.GetByID(ctx, articleEntry.ID)
+	require.NoError(t, err)
 	scorer.ScoreNewEntriesAsync(ctx, articleFeed, []model.Entry{articleEntry})
 	time.Sleep(200 * time.Millisecond)
 	m, err := qualityRepo.GetBatch(ctx, []int64{articleEntry.ID})
