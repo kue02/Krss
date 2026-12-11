@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -112,6 +113,12 @@ type AIService interface {
 	// QualitySceneReady 报告「质量打分场景」当前是否解析得到可用提供商（TypeSafe 或普通模型）。
 	// 入库自动打分（issue #12 阶段二）据此在「场景没配好」时直接跳过，不逐条抛错。
 	QualitySceneReady(ctx context.Context) bool
+
+	// WithRouteResolver 装配「按域解析代理」路由器（ProxySourceService 实现），
+	// 让 AI 出网始终遵循域名代理规则，而不只看 ai.use_proxy。
+	WithRouteResolver(resolver AIProxyRouteResolver) AIService
+	// SetClientFactory 装配网络客户端工厂（按域规则 / smart 建客户端）。
+	SetClientFactory(factory *network.ClientFactory) AIService
 }
 
 type aiService struct {
@@ -124,10 +131,31 @@ type aiService struct {
 	rateLimiter         *ai.RateLimiter
 	// clientFactory：走「设置 → 网络」里配的代理（免 key 翻译通道要用；为 nil 时退回默认客户端）
 	clientFactory *network.ClientFactory
+	// routeResolver：按目标域解析代理规则（ProxySourceService 实现）。有它时域名规则始终生效，
+	// 不再只由 ai.use_proxy 决定是否走代理。
+	routeResolver AIProxyRouteResolver
 	// 预载落缓存（WarmTranslation）的 single-flight 表：key = entryID|可读|语言。
 	// 没有它，预载滚动路过同一条目会重复翻好几遍（每遍都是真金白银的模型/通道调用）。
 	warmMu       sync.Mutex
 	warmInFlight map[string]struct{}
+}
+
+// AIProxyRouteResolver 按目标域解析应使用的代理（由 ProxySourceService 实现）。
+// 域名规则命中「直连」时返回 ok=true 且 URL 为空，表示该域显式直连、优先于全局 / ai.use_proxy。
+type AIProxyRouteResolver interface {
+	ProxyURLForHost(ctx context.Context, host string, feedID int64) (string, bool)
+}
+
+// WithRouteResolver 装配按域解析代理的路由器，返回自身便于链式装配。
+func (s *aiService) WithRouteResolver(resolver AIProxyRouteResolver) AIService {
+	s.routeResolver = resolver
+	return s
+}
+
+// SetClientFactory 装配网络客户端工厂，返回自身便于链式装配。
+func (s *aiService) SetClientFactory(factory *network.ClientFactory) AIService {
+	s.clientFactory = factory
+	return s
 }
 
 // NewAIService creates a new AI service.
@@ -296,11 +324,10 @@ const freeTranslateTimeout = 20 * time.Second
 // entryID > 0 时按「这条条目所属订阅」生效的代理（订阅 → 文件夹父级链 → 全局）；
 // 拿不到条目信息时退回全局那份，行为与改造前一致。
 func (s *aiService) httpClientForTranslate(ctx context.Context, entryID int64) *http.Client {
-	// 免费翻译也受 ai.use_proxy 约束：开着走代理（含智能代理），关掉直接连。
-	if s.aiProxyEnabled(ctx) && s.clientFactory != nil {
-		return s.clientFactory.NewHTTPClientForFeed(ctx, s.feedIDForEntry(ctx, entryID), freeTranslateTimeout)
-	}
-	return &http.Client{Timeout: freeTranslateTimeout}
+	// 免费翻译目标主机不固定（多通道），交给 aiHTTPClientFor 在「目标未知」分支用
+	// 按域路由的 transport 逐请求解析：域名代理规则始终生效。
+	client, _ := s.aiHTTPClientFor(ctx, nil, s.feedIDForEntry(ctx, entryID), freeTranslateTimeout)
+	return client
 }
 
 // feedIDForEntry 由条目反查订阅 id（免费翻译通道要按来源取代理）；查不到返回 0（= 走全局）。
@@ -324,12 +351,111 @@ func (s *aiService) aiProxyEnabled(ctx context.Context) bool {
 	return st.Value == "true"
 }
 
-// newAIProvider 构造模型提供商：开关开着且有代理工厂时注入按订阅解析的 HTTP 客户端
-// （timeout=0 不设客户端超时，靠 ctx 控制；含 smart: 智能代理）。
-func (s *aiService) newAIProvider(ctx context.Context, entryID int64, cfg ai.Config) (ai.Provider, error) {
-	if s.aiProxyEnabled(ctx) && s.clientFactory != nil {
-		cfg.HTTPClient = s.clientFactory.NewHTTPClientForFeed(ctx, s.feedIDForEntry(ctx, entryID), 0)
+// aiDirectClient 返回「显式直连」客户端：Transport.Proxy=nil，
+// 即使用户开了全局代理 / ai.use_proxy，也不覆盖某域「显式直连」的声明。
+func aiDirectClient(timeout time.Duration) *http.Client {
+	return &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: timeout}
+}
+
+// aiDefinitelyDirect 报告目标域是否被域名规则「显式声明为直连」。
+// 只有拿到 routeResolver、解析成功且 URL 为空才算直连；解析不到规则一律 false。
+func (s *aiService) aiDefinitelyDirect(ctx context.Context, target *url.URL) bool {
+	if s.routeResolver == nil || target == nil || target.Hostname() == "" {
+		return false
 	}
+	proxyURL, ok := s.routeResolver.ProxyURLForHost(ctx, target.Hostname(), 0)
+	return ok && proxyURL == ""
+}
+
+// aiHTTPClient 按域名规则为 AI 出网选客户端（feedID=0，AI 调用无订阅上下文）。
+func (s *aiService) aiHTTPClient(ctx context.Context, target *url.URL, timeout time.Duration) *http.Client {
+	client, _ := s.aiHTTPClientFor(ctx, target, 0, timeout)
+	return client
+}
+
+// aiHTTPClientFor 是核心选路逻辑，同时返回「本次代理说明」用于错误提示
+// （"direct" 或代理 host:port）。优先级：
+//  1. 域名规则命中代理 → 用工厂客户端（内部按域解析，含 smart）；
+//  2. 域名规则显式直连 → 显式直连（压过全局 / ai.use_proxy）；
+//  3. 目标域未知（免费翻译多主机、provider 默认基址）→ 用工厂的按域路由 transport 逐请求解析；
+//  4. 其余（无规则 / 未配 routeResolver）→ 旧逻辑：ai.use_proxy 开且工厂在则走工厂，否则默认直连。
+func (s *aiService) aiHTTPClientFor(ctx context.Context, target *url.URL, feedID int64, timeout time.Duration) (*http.Client, string) {
+	host := ""
+	if target != nil {
+		host = target.Hostname()
+	}
+	if s.routeResolver != nil && s.clientFactory != nil {
+		if host == "" {
+			return s.clientFactory.NewHTTPClientForFeed(ctx, feedID, timeout), "route"
+		}
+		if s.aiDefinitelyDirect(ctx, target) {
+			return aiDirectClient(timeout), "direct"
+		}
+		if proxyURL, ok := s.routeResolver.ProxyURLForHost(ctx, host, feedID); ok && proxyURL != "" {
+			return s.clientFactory.NewHTTPClientForFeed(ctx, feedID, timeout), proxyDisplay(proxyURL)
+		}
+	}
+	if s.aiProxyEnabled(ctx) && s.clientFactory != nil {
+		return s.clientFactory.NewHTTPClientForFeed(ctx, feedID, timeout), "proxy"
+	}
+	return &http.Client{Timeout: timeout}, "direct"
+}
+
+// aiProxyLabel 返回本次出网走「直连」还是代理 host:port，用于 TypeSafe 错误提示。
+func (s *aiService) aiProxyLabel(ctx context.Context, target *url.URL, feedID int64) string {
+	host := ""
+	if target != nil {
+		host = target.Hostname()
+	}
+	if s.routeResolver != nil && host != "" {
+		if s.aiDefinitelyDirect(ctx, target) {
+			return "direct"
+		}
+		if proxyURL, ok := s.routeResolver.ProxyURLForHost(ctx, host, feedID); ok && proxyURL != "" {
+			return proxyDisplay(proxyURL)
+		}
+	}
+	if s.aiProxyEnabled(ctx) && s.clientFactory != nil {
+		return "proxy"
+	}
+	return "direct"
+}
+
+// proxyDisplay 把代理 URL（可能带 smart: 前缀）压成错误提示用的 host:port。
+func proxyDisplay(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "direct"
+	}
+	raw = strings.TrimPrefix(raw, "smart:")
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return raw
+}
+
+// aiTargetURL 取 provider 配置的 baseURL（TypeSafe 为空则回退默认基址）用于按域选代理。
+// 其余 provider 基址为空时返回 nil，让「目标未知」分支用按域路由 transport 逐请求解析。
+func aiTargetURL(cfg ai.Config) *url.URL {
+	base := strings.TrimSpace(cfg.BaseURL)
+	if base == "" && cfg.Provider == ai.ProviderTypeSafe {
+		base = ai.DefaultTypeSafeBaseURL
+	}
+	if base == "" {
+		return nil
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return nil
+	}
+	return u
+}
+
+// newAIProvider 构造模型提供商：按目标域选 HTTP 客户端（域名规则始终生效；
+// timeout=0 不设客户端超时，靠 ctx 控制；含 smart: 智能代理）。
+func (s *aiService) newAIProvider(ctx context.Context, entryID int64, cfg ai.Config) (ai.Provider, error) {
+	client, _ := s.aiHTTPClientFor(ctx, aiTargetURL(cfg), s.feedIDForEntry(ctx, entryID), 0)
+	cfg.HTTPClient = client
 	return ai.NewProvider(cfg)
 }
 
@@ -628,14 +754,13 @@ func (s *aiService) JudgeQuality(ctx context.Context, title, content string) (*Q
 
 // judgeQualityTypeSafe 用 TypeSafe（Jev / System One）打分：一次 Ask 带四个问题。
 func (s *aiService) judgeQualityTypeSafe(ctx context.Context, cfg ai.Config, title, content string) (*QualityScore, error) {
-	var httpClient *http.Client
-	if s.aiProxyEnabled(ctx) && s.clientFactory != nil {
-		httpClient = s.clientFactory.NewHTTPClientForFeed(ctx, 0, 0)
-	}
+	target := aiTargetURL(cfg)
+	httpClient := s.aiHTTPClient(ctx, target, 0)
 	provider, err := ai.NewTypeSafeProvider(cfg.APIKey, cfg.BaseURL, cfg.Model, httpClient)
 	if err != nil {
 		return nil, err
 	}
+	provider.SetProxyLabel(s.aiProxyLabel(ctx, target, 0))
 	state := map[string]any{"title": title, "content": content}
 	questions := map[string]ai.SystemOneQuestion{
 		"quality": {
