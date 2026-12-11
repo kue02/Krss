@@ -1846,25 +1846,6 @@ definitions:
       qualityLabel:
         type: string
     type: object
-  krss_backend_internal_service.BilibiliLoginQRCode:
-    properties:
-      image:
-        type: string
-      qrcodeKey:
-        type: string
-      url:
-        type: string
-    type: object
-  krss_backend_internal_service.BilibiliLoginStatus:
-    properties:
-      cookie:
-        type: string
-      message:
-        type: string
-      status:
-        description: not_scanned | scanned | success | expired
-        type: string
-    type: object
   krss_backend_internal_service.BilibiliPlayResult:
     properties:
       cid:
@@ -4140,43 +4121,6 @@ paths:
         cookie
       tags:
       - proxy
-  /api/video/bilibili/login/qrcode:
-    get:
-      parameters:
-      - description: qrcode key
-        in: query
-        name: key
-        required: true
-        type: string
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/krss_backend_internal_service.BilibiliLoginStatus'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-        "502":
-          description: Bad Gateway
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-      summary: Poll Bilibili web login QR code status
-      tags:
-      - proxy
-    post:
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/krss_backend_internal_service.BilibiliLoginQRCode'
-        "502":
-          description: Bad Gateway
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-      summary: Create a Bilibili web login QR code
-      tags:
-      - proxy
   /api/video/bilibili/playurl:
     post:
       consumes:
@@ -4208,43 +4152,6 @@ paths:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: Resolve a playable Bilibili MP4 url using the saved comment-plugin
         cookie
-      tags:
-      - proxy
-  /api/video/zhihu/login/qrcode:
-    get:
-      parameters:
-      - description: qrcode key
-        in: query
-        name: key
-        required: true
-        type: string
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/internal_handler.zhihuLoginStatusResponse'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-        "502":
-          description: Bad Gateway
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-      summary: Poll Zhihu web login QR code status
-      tags:
-      - proxy
-    post:
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/internal_handler.zhihuLoginQRCodeResponse'
-        "502":
-          description: Bad Gateway
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-      summary: Create a Zhihu web login QR code
       tags:
       - proxy
   /auth/login:

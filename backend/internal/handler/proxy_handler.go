@@ -29,8 +29,6 @@ const svgContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline';
 type ProxyHandler struct {
 	proxyService service.ProxyService
 	biliPlay     *service.BilibiliPlayService
-	biliLogin    *service.BilibiliLoginService
-	zhihuLogin   *service.ZhihuLoginService
 }
 
 type ProxyHandlerOption func(*ProxyHandler)
@@ -39,16 +37,6 @@ type ProxyHandlerOption func(*ProxyHandler)
 // 没注入时接口不存在，老部署行为不变。
 func WithBilibiliPlay(biliPlay *service.BilibiliPlayService) ProxyHandlerOption {
 	return func(h *ProxyHandler) { h.biliPlay = biliPlay }
-}
-
-// WithBilibiliLogin 打开 B 站扫码登录接口。
-func WithBilibiliLogin(biliLogin *service.BilibiliLoginService) ProxyHandlerOption {
-	return func(h *ProxyHandler) { h.biliLogin = biliLogin }
-}
-
-// WithZhihuLogin 打开知乎扫码登录接口。
-func WithZhihuLogin(zhihuLogin *service.ZhihuLoginService) ProxyHandlerOption {
-	return func(h *ProxyHandler) { h.zhihuLogin = zhihuLogin }
 }
 
 func NewProxyHandler(proxyService service.ProxyService, opts ...ProxyHandlerOption) *ProxyHandler {
@@ -66,14 +54,6 @@ func (h *ProxyHandler) RegisterRoutes(g *echo.Group) {
 	if h.biliPlay != nil {
 		g.POST("/video/bilibili/playurl", h.BilibiliPlayURL)
 		g.POST("/video/bilibili/dash", h.BilibiliDash)
-	}
-	if h.biliLogin != nil {
-		g.POST("/video/bilibili/login/qrcode", h.BilibiliLoginQRCode)
-		g.GET("/video/bilibili/login/qrcode", h.BilibiliLoginPoll)
-	}
-	if h.zhihuLogin != nil {
-		g.POST("/video/zhihu/login/qrcode", h.ZhihuLoginQRCode)
-		g.GET("/video/zhihu/login/qrcode", h.ZhihuLoginPoll)
 	}
 }
 
@@ -277,101 +257,4 @@ func (h *ProxyHandler) handleServiceError(c echo.Context, err error) error {
 	default:
 		return Error(c, http.StatusInternalServerError, "Failed to fetch media")
 	}
-}
-
-// BilibiliLoginQRCode godoc
-// @Summary Create a Bilibili web login QR code
-// @Tags proxy
-// @Success 200 {object} service.BilibiliLoginQRCode
-// @Failure 502 {object} errorResponse
-// @Router /api/video/bilibili/login/qrcode [post]
-func (h *ProxyHandler) BilibiliLoginQRCode(c echo.Context) error {
-	if h.biliLogin == nil {
-		return Error(c, http.StatusNotImplemented, "bilibili login is not enabled")
-	}
-	result, err := h.biliLogin.CreateQRCode(c.Request().Context())
-	if err != nil {
-		logger.Warn("bilibili qrcode failed", "module", "handler", "action", "request", "resource", "bilibili", "result", "failed", "error", err)
-		return Error(c, http.StatusBadGateway, "failed to create bilibili qrcode")
-	}
-	return c.JSON(http.StatusOK, result)
-}
-
-// BilibiliLoginPoll godoc
-// @Summary Poll Bilibili web login QR code status
-// @Tags proxy
-// @Param key query string true "qrcode key"
-// @Success 200 {object} service.BilibiliLoginStatus
-// @Failure 400 {object} errorResponse
-// @Failure 502 {object} errorResponse
-// @Router /api/video/bilibili/login/qrcode [get]
-func (h *ProxyHandler) BilibiliLoginPoll(c echo.Context) error {
-	if h.biliLogin == nil {
-		return Error(c, http.StatusNotImplemented, "bilibili login is not enabled")
-	}
-	key := c.QueryParam("key")
-	if strings.TrimSpace(key) == "" {
-		return Error(c, http.StatusBadRequest, "key is required")
-	}
-	result, err := h.biliLogin.PollQRCode(c.Request().Context(), key)
-	if err != nil {
-		logger.Warn("bilibili qrcode poll failed", "module", "handler", "action", "request", "resource", "bilibili", "result", "failed", "error", err)
-		return Error(c, http.StatusBadGateway, "failed to poll bilibili qrcode")
-	}
-	return c.JSON(http.StatusOK, result)
-}
-
-type zhihuLoginQRCodeResponse struct {
-	URL   string `json:"url"`
-	Key   string `json:"qrcodeKey"`
-	Image string `json:"image"`
-}
-
-type zhihuLoginStatusResponse struct {
-	Status   string `json:"status"` // not_scanned | scanned | success | expired | risk_control | error
-	Cookie   string `json:"cookie,omitempty"`
-	Message  string `json:"message,omitempty"`
-	Redirect string `json:"redirect,omitempty"`
-}
-
-// ZhihuLoginQRCode godoc
-// @Summary Create a Zhihu web login QR code
-// @Tags proxy
-// @Success 200 {object} zhihuLoginQRCodeResponse
-// @Failure 502 {object} errorResponse
-// @Router /api/video/zhihu/login/qrcode [post]
-func (h *ProxyHandler) ZhihuLoginQRCode(c echo.Context) error {
-	if h.zhihuLogin == nil {
-		return Error(c, http.StatusNotImplemented, "zhihu login is not enabled")
-	}
-	url, key, image, err := h.zhihuLogin.CreateQRCode(c.Request().Context())
-	if err != nil {
-		logger.Warn("zhihu qrcode failed", "module", "handler", "action", "request", "resource", "zhihu", "result", "failed", "error", err)
-		return Error(c, http.StatusBadGateway, "failed to create zhihu qrcode")
-	}
-	return c.JSON(http.StatusOK, zhihuLoginQRCodeResponse{URL: url, Key: key, Image: image})
-}
-
-// ZhihuLoginPoll godoc
-// @Summary Poll Zhihu web login QR code status
-// @Tags proxy
-// @Param key query string true "qrcode key"
-// @Success 200 {object} zhihuLoginStatusResponse
-// @Failure 400 {object} errorResponse
-// @Failure 502 {object} errorResponse
-// @Router /api/video/zhihu/login/qrcode [get]
-func (h *ProxyHandler) ZhihuLoginPoll(c echo.Context) error {
-	if h.zhihuLogin == nil {
-		return Error(c, http.StatusNotImplemented, "zhihu login is not enabled")
-	}
-	key := c.QueryParam("key")
-	if strings.TrimSpace(key) == "" {
-		return Error(c, http.StatusBadRequest, "key is required")
-	}
-	status, cookie, message, redirect, err := h.zhihuLogin.PollQRCode(c.Request().Context(), key)
-	if err != nil {
-		logger.Warn("zhihu qrcode poll failed", "module", "handler", "action", "request", "resource", "zhihu", "result", "failed", "error", err)
-		return Error(c, http.StatusBadGateway, "failed to poll zhihu qrcode")
-	}
-	return c.JSON(http.StatusOK, zhihuLoginStatusResponse{Status: status, Cookie: cookie, Message: message, Redirect: redirect})
 }

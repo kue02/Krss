@@ -143,8 +143,6 @@
 > `krss.credentials.*` 依赖插件侧 SDK（`sdk/ui/bridge.js`）的 credentials 命名空间，宿主侧协议（`plugin:credentials.get/set` → `host:credentials.result`）已就绪，SDK 封装随 SDK owner 补齐。
 | `krss.entries.get(id)` | 读条目；正文取决于 `entries:read` / `entries:full` |
 | `krss.net.get(url, {method, headers, body})` | 请宿主代抓，返回 `{status, headers, body}`；需 `network` 权限，超时 15 秒 |
-| `krss.biliLogin.start()` / `.poll(key)` | 宿主代调 B 站扫码登录，返回 `{url, qrcodeKey, image}` 或 `{status, cookie?, message?}`；需 `network` 权限 |
-| `krss.zhihuLogin.start()` / `.poll(key)` | 同上，知乎；需 `network` 权限 |
 | `krss.toast(message)` | 宿主提示条（不等回执） |
 | `krss.confirm(title, body)` | HeroUI 确认框，返回 boolean |
 | `krss.navigate({viewId\|entryId})` | 只允许切视图/打开条目 |
@@ -164,8 +162,6 @@ plugin:credentials.get            {id, site}
 plugin:credentials.set            {id, site, values}
 plugin:entries.get                {id, entryId}
 plugin:net.get                    {id, url, method?, headers?, body?}
-plugin:bili.login.start|poll      {id, key?}
-plugin:zhihu.login.start|poll     {id, key?}
 plugin:ui.toast                   {message}
 plugin:ui.confirm                 {id, title, body}
 plugin:navigate                   {viewId|entryId}
@@ -182,8 +178,6 @@ host:confirm.result   {id, confirmed, error?}
 host:settings.result  {id, values?, error?}
 host:credentials.result {id, values?, error?}（values 为该 site 的 {field: 真值}）
 host:net.result       {id, status?, headers?, body?, error?}
-host:bili.login.result  {id, result?, error?}
-host:zhihu.login.result {id, result?, error?}
 host:export.result    {id, error?}
 host:event            {…}（v1 预留）
 ```

@@ -25,35 +25,24 @@ import (
 // 想用登录态换清晰度只能由后端代取 playurl（带 Cookie），再把直链交给 <video>（经媒体代理带 Referer）。
 // 目前取的是 fnval=1 的渐进式 MP4：匿名最多 720P，登录/VIP 能拿到更高档（以接口返回为准）。
 type BilibiliPlayService struct {
-	settings repository.SettingsRepository
-	client   *network.ClientFactory
-	// sites 站点共享凭证（site.bilibili.cookie）；nil 时退回旧键与插件设置。
+	client *network.ClientFactory
+	// sites 站点共享凭证（site.bilibili.cookie）。播放器只认这一份，不再按插件 id 读裸键。
 	sites *SiteCredentialService
-	// pluginSettings 外部插件设置（裸键）。评论插件外部化后 Cookie 存在插件目录的
-	// settings.json 里，不再进 krss 的 DB；nil 时只读旧 DB 键（老部署/测试）。
-	pluginSettings PluginSettingsReader
 	// 仅测试用：默认 https://api.bilibili.com
 	apiBase string
 }
 
-// PluginSettingsReader 读插件设置的最小接口（*pluginService 直接满足）。
-type PluginSettingsReader interface {
-	GetSettings(ctx context.Context, id string) (PluginSettingsResult, error)
-}
-
 func NewBilibiliPlayService(settings repository.SettingsRepository, client *network.ClientFactory) *BilibiliPlayService {
-	return &BilibiliPlayService{settings: settings, client: client, apiBase: "https://api.bilibili.com"}
+	return &BilibiliPlayService{
+		client:  client,
+		sites:   NewSiteCredentialService(settings),
+		apiBase: "https://api.bilibili.com",
+	}
 }
 
 // WithSiteCredentials 接上站点共享凭证（main 里建好 SiteCredentialService 后调用）。
 func (s *BilibiliPlayService) WithSiteCredentials(sites *SiteCredentialService) *BilibiliPlayService {
 	s.sites = sites
-	return s
-}
-
-// WithPluginSettings 接上插件设置读取（main 里在 pluginService 建好后调用）。
-func (s *BilibiliPlayService) WithPluginSettings(reader PluginSettingsReader) *BilibiliPlayService {
-	s.pluginSettings = reader
 	return s
 }
 
@@ -96,40 +85,18 @@ func (s *BilibiliPlayService) clientFor(ctx context.Context, feedID int64) *http
 	return &http.Client{Timeout: 20 * time.Second}
 }
 
-// savedCookie 按优先级读 B 站 Cookie：
-//  1. 站点共享凭证 site.bilibili.cookie（契约 v2：评论与播放器共用一份，用户只需填一次）；
-//  2. 评论插件目录 settings.json 里的裸键 bili_cookie（插件外部化后的现值）；
-//  3. 老版本 DB 键 plugin.bilicomments.bili_cookie（迁移 46 会复制到 1，但不删它，作最后兜底）。
-//
-// 这样无论用户从哪个入口登录，播放器都能拿到登录态，升级用户也不会突然掉线。
+// savedCookie 只读站点共享凭证 site.bilibili.cookie（契约 v2：评论与播放器共用一份，
+// 用户只需填一次）。历史 plugin.bilicomments.bili_cookie 已由迁移 47 复制过来，
+// 宿主不再按插件 id 读裸键，也不保留站点特判兜底。
 func (s *BilibiliPlayService) savedCookie(ctx context.Context) string {
-	if s.sites != nil {
-		if raw, err := s.sites.GetRaw(ctx, SiteBilibili); err == nil {
-			if v := strings.TrimSpace(raw["cookie"]); v != "" {
-				return normalizeCookie(v)
-			}
-		}
-	}
-	if s.pluginSettings != nil {
-		if res, err := s.pluginSettings.GetSettings(ctx, "bilicomments"); err == nil {
-			if raw := strings.TrimSpace(res.Values["bili_cookie"]); raw != "" && !IsMaskedPluginValue(raw) {
-				return normalizeCookie(raw)
-			}
-		}
-	}
-	if s.settings == nil {
+	if s.sites == nil {
 		return ""
 	}
-	items, err := s.settings.GetByPrefix(ctx, "plugin.bilicomments.")
+	raw, err := s.sites.GetRaw(ctx, SiteBilibili)
 	if err != nil {
 		return ""
 	}
-	for _, item := range items {
-		if item.Key == "plugin.bilicomments.bili_cookie" {
-			return normalizeCookie(item.Value)
-		}
-	}
-	return ""
+	return normalizeCookie(raw["cookie"])
 }
 
 func normalizeCookie(raw string) string {

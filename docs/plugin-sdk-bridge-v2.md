@@ -32,10 +32,6 @@
 | `panels.list`（v2 新增） | `plugin:panels.list` | `{id, entryId}` | `host:panels.result {panels}` | `entries:read` 或 `entries:full` | :1042 / `handlePanelsList`:873 |
 | `actions.invoke`（v2 新增） | `plugin:actions.invoke` | `{id, actionId, params?}` | `host:actions.result {kind, message}` 或 `{error}` | 动作自身 permissions（只允许本插件声明过的 actionId） | :1045 / `handleActionInvoke`:937 |
 | `net.get` (:422) | `plugin:net.get` | `{id, url, method?, headers?, body?}` | `host:net.result {status, headers, body}` | `network` | :1048 / `handleNet`:412 |
-| `biliLogin.start` (:319) | `plugin:bili.login.start` | `{id}` | `host:bili.login.result {result}` | `network` | :1051 / `handleBiliLogin`:626 |
-| `biliLogin.poll` | `plugin:bili.login.poll` | `{id, key}` | `host:bili.login.result {result}` | `network` | :1054 / `handleBiliLogin`:626 |
-| `zhihuLogin.start` (:329) | `plugin:zhihu.login.start` | `{id}` | `host:zhihu.login.result {result}` | `network` | :1057 / `handleZhihuLogin`:662 |
-| `zhihuLogin.poll` | `plugin:zhihu.login.poll` | `{id, key}` | `host:zhihu.login.result {result}` | `network` | :1060 / `handleZhihuLogin`:662 |
 | `toast(msg)` (:457) | `plugin:ui.toast` | `{message}` | 无（通知） | — | :1063 |
 | `confirm(title, body)` (:462) | `plugin:ui.confirm` | `{id, title, body}` | `host:confirm.result {confirmed}` | — | :1066 / `handleConfirm`:468 |
 | `navigate(target)` (:470) | `plugin:navigate` | `{viewId?}` 或 `{entryId?}` | 无（通知） | — | :1069 / `handleNavigate`:496 |
@@ -63,8 +59,6 @@
 | `host:settings.result` | `{id, values?, error?}` | settings.get/set | `resolve(values ?? {})`（:144） |
 | `host:credentials.result` | `{id, values?, error?}` | credentials.get/set | `resolve(values ?? {})`（:159） |
 | `host:net.result` | `{id, status?, headers?, body?, error?}` | `plugin:net.get` | `resolve({status, headers, body})`（:182） |
-| `host:bili.login.result` | `{id, result?, error?}` | bili.login.* | `resolve(result ?? {})`（:149） |
-| `host:zhihu.login.result` | `{id, result?, error?}` | zhihu.login.* | `resolve(result ?? {})`（:154） |
 | `host:export.result` | `{id, error?}` | **保留**：宿主对 `plugin:export` 只回 error（bridge.ts:1072），SDK 没有 `export()` API | 无（`settle` 兜底，若有 pending 会按 error reject） |
 
 任何带 `error` 的回执统一 `reject(new Error(String(payload.error)))`（bridge.js:130），插件侧用 `try/catch` 或 Promise `.catch` 接。

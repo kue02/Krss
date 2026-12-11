@@ -158,9 +158,7 @@ func main() {
 	siteCredentialService := service.NewSiteCredentialService(settingsRepo)
 	bilibiliPlayService := service.NewBilibiliPlayService(settingsRepo, clientFactory).
 		WithSiteCredentials(siteCredentialService)
-	bilibiliLoginService := service.NewBilibiliLoginService(clientFactory)
-	zhihuLoginService := service.NewZhihuLoginService(clientFactory)
-	proxyHandler := handler.NewProxyHandler(proxyService, handler.WithBilibiliPlay(bilibiliPlayService), handler.WithBilibiliLogin(bilibiliLoginService), handler.WithZhihuLogin(zhihuLoginService))
+	proxyHandler := handler.NewProxyHandler(proxyService, handler.WithBilibiliPlay(bilibiliPlayService))
 	settingsHandler := handler.NewSettingsHandler(settingsService, clientFactory, proxySourceService)
 	proxySourceHandler := handler.NewProxySourceHandler(proxySourceService)
 	proxyRuleService := service.NewProxyRuleService(proxyRuleRepo)
@@ -196,7 +194,6 @@ func main() {
 		// 站点共享凭证（契约 v2）：/plugins/:id/credentials 按 manifest.credentialSites 出参。
 		service.WithSiteCredentials(siteCredentialService))
 	// 评论插件已外部化：B 站播放器要读插件目录里的 bili_cookie（DB 里只剩旧版本残留）。
-	bilibiliPlayService.WithPluginSettings(pluginService)
 	// 启动即装载：表里没有的内置插件补进行（bark/rsshub 默认开 ⇒ 老实例行为零变化；demo 默认关），
 	// 同时扫一遍插件目录把外部插件拉起来（Catalog 链上就带 ensureExternal）。
 	if _, err := pluginService.Catalog(context.Background()); err != nil {

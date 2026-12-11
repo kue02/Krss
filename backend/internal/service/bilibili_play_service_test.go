@@ -48,7 +48,7 @@ func TestBilibiliPlayResolve_WithSavedCookie(t *testing.T) {
 	defer server.Close()
 
 	settings := newSettingsRepoStub()
-	require.NoError(t, settings.Set(context.Background(), "plugin.bilicomments.bili_cookie", "SESSDATA=abc"))
+	require.NoError(t, settings.Set(context.Background(), "site.bilibili.cookie", "SESSDATA=abc"))
 
 	svc := service.NewBilibiliPlayService(settings, network.NewClientFactoryForTest(server.Client())).WithAPIBase(server.URL)
 	result, err := svc.Resolve(context.Background(), 7, "https://www.bilibili.com/video/BV1GJ411x7h7/", 112)
@@ -103,7 +103,7 @@ func TestBilibiliPlayResolveDash_BuildsMPD(t *testing.T) {
 	defer server.Close()
 
 	settings := newSettingsRepoStub()
-	require.NoError(t, settings.Set(context.Background(), "plugin.bilicomments.bili_cookie", "SESSDATA=abc"))
+	require.NoError(t, settings.Set(context.Background(), "site.bilibili.cookie", "SESSDATA=abc"))
 	svc := service.NewBilibiliPlayService(settings, network.NewClientFactoryForTest(server.Client())).WithAPIBase(server.URL)
 
 	result, err := svc.ResolveDash(context.Background(), 7, "https://www.bilibili.com/video/BV18Jy6zoEFf", 112)
@@ -163,7 +163,7 @@ func TestBilibiliPlayResolveDash_FallbackToAvcAndSkipEmptyAudio(t *testing.T) {
 	defer server.Close()
 
 	settings := newSettingsRepoStub()
-	require.NoError(t, settings.Set(context.Background(), "plugin.bilicomments.bili_cookie", "SESSDATA=abc"))
+	require.NoError(t, settings.Set(context.Background(), "site.bilibili.cookie", "SESSDATA=abc"))
 	svc := service.NewBilibiliPlayService(settings, network.NewClientFactoryForTest(server.Client())).WithAPIBase(server.URL)
 
 	result, err := svc.ResolveDash(context.Background(), 7, "https://www.bilibili.com/video/BV18Jy6zoEFf", 112)

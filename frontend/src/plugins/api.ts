@@ -336,69 +336,6 @@ export function exportPluginFiles(
   });
 }
 
-export interface BilibiliLoginQRCode {
-  url: string;
-  qrcodeKey: string;
-  image: string;
-}
-
-export interface BilibiliLoginStatus {
-  status: "not_scanned" | "scanned" | "success" | "expired";
-  cookie?: string;
-  message?: string;
-}
-
-/** 生成 B 站网页扫码登录二维码（图片为 data URL）。 */
-export function createBilibiliLoginQRCode(): Promise<BilibiliLoginQRCode> {
-  return request<BilibiliLoginQRCode>("/api/video/bilibili/login/qrcode", {
-    method: "POST",
-  });
-}
-
-/** 轮询扫码状态；success 时带可用 Cookie。 */
-export function pollBilibiliLoginStatus(
-  qrcodeKey: string,
-): Promise<BilibiliLoginStatus> {
-  return request<BilibiliLoginStatus>(
-    `/api/video/bilibili/login/qrcode?key=${encodeURIComponent(qrcodeKey)}`,
-  );
-}
-
-export interface ZhihuLoginQRCode {
-  url: string;
-  qrcodeKey: string;
-  image: string;
-}
-
-export interface ZhihuLoginStatus {
-  status:
-    | "not_scanned"
-    | "scanned"
-    | "success"
-    | "expired"
-    | "risk_control"
-    | "error";
-  cookie?: string;
-  message?: string;
-  redirect?: string;
-}
-
-/** 生成知乎网页扫码登录二维码（图片为 data URL）。 */
-export function createZhihuLoginQRCode(): Promise<ZhihuLoginQRCode> {
-  return request<ZhihuLoginQRCode>("/api/video/zhihu/login/qrcode", {
-    method: "POST",
-  });
-}
-
-/** 轮询知乎扫码状态；success 时带可用 Cookie。 */
-export function pollZhihuLoginStatus(
-  key: string,
-): Promise<ZhihuLoginStatus> {
-  return request<ZhihuLoginStatus>(
-    `/api/video/zhihu/login/qrcode?key=${encodeURIComponent(key)}`,
-  );
-}
-
 /** 市场里的一个官方插件（对应后端 GET /api/plugins/market 的 items）。 */
 export type MarketPlugin = {
   id: string;

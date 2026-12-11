@@ -12,13 +12,12 @@
  *   host→plugin  host:entries.result  {id, entry?, error?}
  *   host→plugin  host:confirm.result  {id, confirmed}
  *   host→plugin  host:net.result      {id, status?, headers?, body?, error?}
- *   host→plugin  host:bili.login.result {id, result?, error?}
  *   host→plugin  host:credentials.result {id, values?, error?}（values 是该 site 的 {field: 真值}）
  *   host→plugin  host:export.result   {id, error}（v1 不做导出）
  *   plugin→host  plugin:ready | plugin:data.get|set|list|remove | plugin:settings.get|set
  *                | plugin:credentials.get {id, site} | plugin:credentials.set {id, site, values}
  *                | plugin:entries.get | plugin:ui.toast | plugin:ui.confirm | plugin:navigate
- *                | plugin:net.get | plugin:bili.login.start|poll | plugin:export
+ *                | plugin:net.get | plugin:export
  *
  * 三条硬规矩：
  *   1. **只认自己那个 iframe**：`event.source === frameWindow`，否则整条丢掉（连回执都不发 ——
@@ -32,16 +31,12 @@ import { getEntry, listEntries, listFeeds, listFolders } from "@/api";
 import { showToast } from "@/stores/toast-store";
 import type { ContentType, Entry, EntryListParams } from "@/types/api";
 import {
-  createBilibiliLoginQRCode,
-  createZhihuLoginQRCode,
   deletePluginData,
   fetchPluginCredentials,
   fetchPluginData,
   fetchPluginNet,
   fetchPluginSettings,
   listPluginData,
-  pollBilibiliLoginStatus,
-  pollZhihuLoginStatus,
   putPluginData,
   savePluginCredential,
   savePluginSettings,
@@ -650,76 +645,6 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
     }
   }
 
-  /**
-   * B 站网页扫码登录（评论面板里也能直接登录）。
-   *
-   * 插件 iframe 拿不到宿主 API，也生成不了二维码；由宿主代它调现有扫码接口，
-   * 把 `{url, qrcodeKey, image(data URL)}` 与轮询结果原样回给插件。
-   * 只认 `network` 权限（与评论代抓同一档），没有就不打接口。
-   */
-  async function handleBiliLogin(
-    action: "start" | "poll",
-    payload: Record<string, unknown>,
-    id: string,
-  ): Promise<void> {
-    if (!can("network")) {
-      post("host:bili.login.result", {
-        id,
-        error: "permission denied: network",
-      });
-      return;
-    }
-    try {
-      const outcome =
-        action === "start"
-          ? await withTimeout(createBilibiliLoginQRCode(), timeoutMs)
-          : await withTimeout(
-              pollBilibiliLoginStatus(str(payload.key)),
-              timeoutMs,
-            );
-      if (!outcome.ok) {
-        post("host:bili.login.result", { id, error: outcome.error });
-        return;
-      }
-      post("host:bili.login.result", { id, result: outcome.value });
-    } catch (error) {
-      post("host:bili.login.result", { id, error: errorMessage(error) });
-    }
-  }
-
-  /**
-   * 知乎网页扫码登录（知乎评论面板里也能直接登录）。
-   *
-   * 与 B 站同构：宿主代插件调扫码接口，把 `{url, qrcodeKey, image(data URL)}`
-   * 与轮询结果原样回给插件。只认 `network` 权限（与评论代抓同一档），没有就不打接口。
-   */
-  async function handleZhihuLogin(
-    action: "start" | "poll",
-    payload: Record<string, unknown>,
-    id: string,
-  ): Promise<void> {
-    if (!can("network")) {
-      post("host:zhihu.login.result", {
-        id,
-        error: "permission denied: network",
-      });
-      return;
-    }
-    try {
-      const outcome =
-        action === "start"
-          ? await withTimeout(createZhihuLoginQRCode(), timeoutMs)
-          : await withTimeout(pollZhihuLoginStatus(str(payload.key)), timeoutMs);
-      if (!outcome.ok) {
-        post("host:zhihu.login.result", { id, error: outcome.error });
-        return;
-      }
-      post("host:zhihu.login.result", { id, result: outcome.value });
-    } catch (error) {
-      post("host:zhihu.login.result", { id, error: errorMessage(error) });
-    }
-  }
-
   /** 条目查询的过滤条件（契约 v2 §6.5，宽进严出：认不出的键/值一律丢弃，不报错） */
   type EntryFilter = {
     types?: string[];
@@ -972,8 +897,12 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
     payload: Record<string, unknown>,
     id: string,
   ): Promise<void> {
-    const reply = (body: { kind?: string; message?: string; error?: string }) =>
-      post("host:actions.result", { id, ...body });
+    const reply = (body: {
+      kind?: string;
+      message?: string;
+      payload?: unknown;
+      error?: string;
+    }) => post("host:actions.result", { id, ...body });
 
     const actionId = str(payload.actionId);
     if (!actionId) {
@@ -1012,7 +941,11 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
         return;
       }
       const result = outcome.value;
-      reply({ kind: result.kind ?? "", message: result.message ?? "" });
+      reply({
+        kind: result.kind ?? "",
+        message: result.message ?? "",
+        payload: result.payload,
+      });
     } catch (error) {
       reply({ error: errorMessage(error) });
     }
@@ -1081,18 +1014,6 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
         return;
       case "plugin:net.get":
         void handleNet(payload, id);
-        return;
-      case "plugin:bili.login.start":
-        void handleBiliLogin("start", payload, id);
-        return;
-      case "plugin:bili.login.poll":
-        void handleBiliLogin("poll", payload, id);
-        return;
-      case "plugin:zhihu.login.start":
-        void handleZhihuLogin("start", payload, id);
-        return;
-      case "plugin:zhihu.login.poll":
-        void handleZhihuLogin("poll", payload, id);
         return;
       case "plugin:ui.toast":
         toast(str(payload.message));
