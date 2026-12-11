@@ -22,7 +22,17 @@ import (
 //go:embed ui/bridge.js
 var bridgeJS []byte
 
+//go:embed ui/plugin-ui.css
+var pluginUICSS []byte
+
 const bridgeJSName = "bridge.js"
+
+// pluginUICSSName 是可选的基础样式表（契约 v2 §6.4）：和 bridge.js 一样永远发 SDK 内嵌那份，
+// 插件目录里放同名文件也不生效，保证所有插件看到同一套基础类与基线。
+const pluginUICSSName = "plugin-ui.css"
+
+// PluginUICSS 返回 SDK 内嵌的 plugin-ui.css 字节（内置插件分支可直接直出，与 BridgeJS 同口径）。
+func PluginUICSS() []byte { return pluginUICSS }
 
 // BridgeJS 返回 SDK 内嵌的 bridge.js 字节。
 //
@@ -45,6 +55,10 @@ func (s *server) uiAsset(w http.ResponseWriter, r *http.Request) {
 	}
 	if rest == bridgeJSName {
 		writeAsset(w, "text/javascript; charset=utf-8", bridgeJS)
+		return
+	}
+	if rest == pluginUICSSName {
+		writeAsset(w, "text/css; charset=utf-8", pluginUICSS)
 		return
 	}
 	// 折叠 .. 的写法（../secret、a/../../b）一律 404：fs.ReadFile 也拒绝，但先在这里断掉

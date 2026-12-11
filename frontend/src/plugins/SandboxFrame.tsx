@@ -154,6 +154,22 @@ export function SandboxFrame({
     return () => window.removeEventListener("message", handler);
   }, [bridge]);
 
+  /**
+   * 主题变化主动推 `host:theme`（契约 v2 §6.3）。
+   *
+   * 宿主主题落在 `<html>` 的 class / data-theme 与 CSS 变量上，没有现成的「主题变了」事件；
+   * 用 MutationObserver 盯这三个属性，一变就把当前主题整份推给插件（插件照值 setProperty）。
+   */
+  useEffect(() => {
+    if (typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(() => bridge.pushTheme());
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "data-theme", "style"],
+    });
+    return () => observer.disconnect();
+  }, [bridge]);
+
   /** 卸载（切视图 / 关面板）时按「没确认」收尾还挂着的那个 Promise */
   useEffect(
     () => () => {

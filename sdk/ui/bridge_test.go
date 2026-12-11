@@ -71,3 +71,59 @@ func TestBridgeScript_CredentialsNamespace(t *testing.T) {
 		}
 	}
 }
+
+// TestBridgeScript_IsVersion2 bridge v2 与宿主 BRIDGE_VERSION 对齐；版本号写在源里，
+// 两边靠人对齐，测试钉住「别悄悄退回 1」。
+func TestBridgeScript_IsVersion2(t *testing.T) {
+	if !strings.Contains(bridgeJS, "var VERSION = 2") {
+		t.Fatal("bridge.js 的协议版本必须是 2（与宿主 BRIDGE_VERSION 对齐）")
+	}
+}
+
+// TestBridgeScript_AppliesTheme 契约 v2 §6.3：host:init / host:theme 的 theme 要逐项
+// document.documentElement.style.setProperty 落到插件页上，并支持 onTheme 回调。
+// 这条钉住「已确认缺陷」：早期版本收了 theme 只存不发，插件页拿不到宿主配色。
+func TestBridgeScript_AppliesTheme(t *testing.T) {
+	for _, token := range []string{
+		"document.documentElement",
+		"style.setProperty(",
+		"host:theme",
+		"onTheme",
+	} {
+		if !strings.Contains(bridgeJS, token) {
+			t.Fatalf("bridge.js 缺少主题注入相关 token %q（契约 v2 §6.3）", token)
+		}
+	}
+}
+
+// TestBridgeScript_QueryNamespaces 契约 v2 §6.5 新增的四个只读/动作方法及其回执通道。
+func TestBridgeScript_QueryNamespaces(t *testing.T) {
+	for _, token := range []string{
+		"plugin:entries.query",
+		"host:entries.query.result",
+		"plugin:feeds.list",
+		"host:feeds.result",
+		"plugin:panels.list",
+		"host:panels.result",
+		"plugin:actions.invoke",
+		"host:actions.result",
+		"entries:",
+		"feeds:",
+		"panels:",
+		"actions:",
+	} {
+		if !strings.Contains(bridgeJS, token) {
+			t.Fatalf("bridge.js 缺 %q（契约 v2 §6.5 的方法面）", token)
+		}
+	}
+}
+
+// TestBridgeScript_CredentialsSiteTypeCheck 凭证的 site 必须是非空字符串：
+// 非字符串在插件侧就本地抛错，不能 String() 化成 "[object Object]" 再发给宿主。
+func TestBridgeScript_CredentialsSiteTypeCheck(t *testing.T) {
+	for _, token := range []string{"requireSite", "site 必须是字符串"} {
+		if !strings.Contains(bridgeJS, token) {
+			t.Fatalf("bridge.js 缺 site 类型校验 %q", token)
+		}
+	}
+}
