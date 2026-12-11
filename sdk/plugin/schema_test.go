@@ -173,3 +173,71 @@ func TestSettingsSection_DescriptionCompat(t *testing.T) {
 func TestPermissionFeedsWrite(t *testing.T) {
 	require.Equal(t, "feeds:write", plugin.PermissionFeedsWrite)
 }
+
+// TestSchemaActionsToContributions_PollAction 扫码动作的 pollAction 额外生成一条隐藏的
+// settings.section 贡献（只用于 invoke 门）：Selection=none、Label 空、权限继承父 qr action。
+func TestSchemaActionsToContributions_PollAction(t *testing.T) {
+	groups := []plugin.SchemaGroup{
+		{
+			ID: "account",
+			Actions: []plugin.SchemaAction{
+				{ID: "login.start", Label: "扫码登录", Result: "qr", Permissions: []string{"feeds:write"}, PollAction: "login.poll"},
+			},
+		},
+	}
+	got := plugin.SchemaActionsToContributions("bilibili", groups)
+	require.Len(t, got, 2)
+
+	start := got[0]
+	require.Equal(t, "login.start", start.Action)
+	require.Equal(t, "settings.account.login.start", start.ID)
+	require.Equal(t, "扫码登录", start.Label)
+
+	poll := got[1]
+	require.Equal(t, "login.poll", poll.Action)
+	require.Equal(t, "settings.account.login.poll", poll.ID)
+	require.Equal(t, "bilibili", poll.Plugin)
+	require.Equal(t, plugin.SurfaceSettingsSection, poll.Surface)
+	require.Equal(t, plugin.SelectionNone, poll.Selection)
+	require.Empty(t, poll.Label, "隐藏贡献不渲染标签")
+	require.Equal(t, []string{"feeds:write"}, poll.RequirePermissions, "权限沿用父 qr action")
+}
+
+// TestSchemaActionsToContributions_PollActionEmpty 未声明 pollAction 不生成额外贡献。
+func TestSchemaActionsToContributions_PollActionEmpty(t *testing.T) {
+	groups := []plugin.SchemaGroup{
+		{ID: "g", Actions: []plugin.SchemaAction{{ID: "login.start", Result: "qr"}}},
+	}
+	require.Len(t, plugin.SchemaActionsToContributions("p", groups), 1)
+}
+
+// TestSchemaActionsToContributions_PollActionDedup pollAction 与显式声明的同名 action 去重：
+// action id 全局唯一，两条路径只保留一条贡献。
+func TestSchemaActionsToContributions_PollActionDedup(t *testing.T) {
+	groups := []plugin.SchemaGroup{
+		{
+			ID: "g",
+			Actions: []plugin.SchemaAction{
+				{ID: "login.start", Result: "qr", PollAction: "login.poll"},
+				{ID: "login.poll", Label: "显式轮询"},
+			},
+		},
+	}
+	got := plugin.SchemaActionsToContributions("p", groups)
+	// login.start + login.poll（隐藏，先占位）→ 显式 login.poll 被去重跳过，共 2 条。
+	require.Len(t, got, 2)
+	require.Equal(t, "login.start", got[0].Action)
+	require.Equal(t, "login.poll", got[1].Action)
+	require.Empty(t, got[1].Label, "先出现的隐藏贡献占位，显式同名被去重")
+}
+
+// TestSchemaAction_PollActionJSON pollAction 走 pollAction 标签、空则省略（omitempty）。
+func TestSchemaAction_PollActionJSON(t *testing.T) {
+	withPoll, err := json.Marshal(plugin.SchemaAction{ID: "login.start", Result: "qr", PollAction: "login.poll"})
+	require.NoError(t, err)
+	require.Contains(t, string(withPoll), `"pollAction":"login.poll"`)
+
+	noPoll, err := json.Marshal(plugin.SchemaAction{ID: "login.start", Result: "qr"})
+	require.NoError(t, err)
+	require.NotContains(t, string(noPoll), `"pollAction"`)
+}

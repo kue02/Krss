@@ -10,9 +10,10 @@ import type {
   PluginInvokeResult,
   PreviewRow,
   QrPoll,
-  QrStatus,
+  QrPollResult,
   ReviewRow,
 } from "./types";
+import { isQrStatusMap, isTerminalQrStatus, normalizeQrStatus } from "./qr-status";
 
 /**
  * 契约 v2 §4.2 动作结果渲染。
@@ -52,8 +53,11 @@ export function parseActionResult(result: PluginInvokeResult): ActionResponse {
     case "qr":
       return {
         kind: "qr",
-        url: strOr(payload.url, ""),
+        // 契约 v2 §4.4 用 image；旧动作可能仍给 url，回退兼容。
+        image: strOr(payload.image, strOr(payload.url, "")),
+        expiresAt: typeof payload.expiresAt === "number" ? payload.expiresAt : undefined,
         poll: (payload.poll as QrPoll) ?? { actionId: "" },
+        statusMap: isQrStatusMap(payload.statusMap) ? payload.statusMap : undefined,
         message: optStr(payload.message),
       };
     case "preview":
@@ -224,7 +228,7 @@ function DialogResult({
 
 function QrResult({ plugin, response }: { plugin: string; response: Extract<ActionResponse, { kind: "qr" }> }) {
   const { t } = useTranslation();
-  const [status, setStatus] = useState<QrStatus | null>(null);
+  const [result, setResult] = useState<QrPollResult | null>(null);
   const pollRef = useRef<QrPoll>(response.poll);
   pollRef.current = response.poll;
 
@@ -233,25 +237,38 @@ function QrResult({ plugin, response }: { plugin: string; response: Extract<Acti
     if (!poll.actionId) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let failCount = 0;
     const interval = Math.max(1000, poll.intervalMs ?? 2000);
     const tick = async () => {
       if (stopped) return;
       try {
-        const result = await invokePluginAction(plugin, poll.actionId, {
+        const res = await invokePluginAction(plugin, poll.actionId, {
           surface: "settings.section",
           selection: {},
           params: poll.params ?? {},
         });
-        const next = (result.payload ?? {}) as QrStatus;
+        // 外层没有 payload 时用 result 本身（契约 v2 §4.4：插件动作直接回 { status, message?, credentials? }）。
+        const raw = (res.payload ?? res) as Record<string, unknown>;
+        const rawStatus = typeof raw.status === "string" ? raw.status : "";
         if (stopped) return;
-        if (next && typeof next.state === "string") {
-          setStatus(next);
-          if (next.state === "confirmed" || next.state === "expired" || next.state === "failed") {
-            return; // 终态，停止轮询
-          }
+        failCount = 0;
+        if (rawStatus) {
+          const status = normalizeQrStatus(rawStatus, response.statusMap);
+          const next: QrPollResult = {
+            status,
+            message: typeof raw.message === "string" ? raw.message : undefined,
+            credentials: raw.credentials as QrPollResult["credentials"],
+          };
+          setResult(next);
+          if (isTerminalQrStatus(status)) return; // 终态，停止轮询
         }
       } catch {
-        // 单次轮询失败不终止；下一拍继续
+        // 单次轮询失败不终止；连续 5 次才判 error
+        failCount += 1;
+        if (!stopped && failCount >= 5) {
+          setResult({ status: "error", message: t("plugins.schema_qr_error") });
+          return;
+        }
       }
       if (!stopped) timer = setTimeout(tick, interval);
     };
@@ -260,18 +277,23 @@ function QrResult({ plugin, response }: { plugin: string; response: Extract<Acti
       stopped = true;
       if (timer) clearTimeout(timer);
     };
-  }, [plugin]);
+  }, [plugin, response.statusMap, t]);
+
+  const statusText = result
+    ? result.message ??
+      t(`plugins.schema_qr_${result.status}`, { defaultValue: t("plugins.schema_qr_hint") })
+    : undefined;
 
   return (
     <div className="space-y-2 rounded-lg border border-border bg-surface p-3">
       <div className="flex items-center gap-3">
-        {response.url && (
+        {response.image && (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={response.url} alt="QR" className="size-32 rounded-md border border-border" />
+          <img src={response.image} alt="QR" className="size-32 rounded-md border border-border" />
         )}
         <div className="space-y-1 text-xs text-muted-foreground">
           <p>{response.message ?? t("plugins.schema_qr_hint")}</p>
-          {status && <p className="text-foreground">{status.message ?? status.state}</p>}
+          {statusText && <p className="text-foreground">{statusText}</p>}
         </div>
       </div>
     </div>
