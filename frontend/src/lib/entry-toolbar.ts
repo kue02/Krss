@@ -42,7 +42,7 @@ export interface EntryToolbarItem {
 
 /**
  * 默认顺序 = 现有按钮的渲染顺序。
- * 「正文外观」默认收进「更多」（与既有交互一致：默认不占工具栏图标位）。
+ * 「正文外观」与「朗读」默认收进「更多」（与既有交互一致：默认不占工具栏图标位）。
  */
 export const ENTRY_TOOLBAR_ITEM_IDS: readonly EntryToolbarItemId[] = [
   "star",
@@ -59,7 +59,7 @@ export const ENTRY_TOOLBAR_ITEM_IDS: readonly EntryToolbarItemId[] = [
 ] as const;
 
 /**
- * 每一项的**默认去向**：只有「正文外观」默认进「更多」，其余默认都在工具栏。
+ * 每一项的**默认去向**：只有「正文外观」与「朗读」默认进「更多」，其余默认都在工具栏。
  * 新增条目如果默认不该占工具栏，就在这里登记，别改默认值语义。
  */
 const DEFAULT_PLACEMENTS: Record<EntryToolbarItemId, EntryToolbarPlacement> = {
@@ -68,7 +68,7 @@ const DEFAULT_PLACEMENTS: Record<EntryToolbarItemId, EntryToolbarPlacement> = {
   summary: "toolbar",
   quality: "toolbar",
   translate: "toolbar",
-  speak: "toolbar",
+  speak: "more",
   originalsite: "toolbar",
   readable: "toolbar",
   openexternal: "toolbar",
@@ -138,7 +138,7 @@ export function normalizeEntryToolbar(value: unknown): EntryToolbarItem[] {
   }
 
   // 存储里没出现过的默认项 → 按默认顺序补到末尾，去向取该项默认去向
-  // （正文外观默认进「更多」，其余默认在工具栏）。
+  // （正文外观与朗读默认进「更多」，其余默认在工具栏）。
   for (const id of ENTRY_TOOLBAR_ITEM_IDS) {
     if (!seen.has(id)) {
       result.push({ id, placement: DEFAULT_PLACEMENTS[id] });

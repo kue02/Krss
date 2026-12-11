@@ -93,7 +93,7 @@ export function ShareMenu({ entry }: { entry: Entry }) {
           size="sm"
           variant="ghost"
           aria-label={t("entry.toolbar_share")}
-          className="no-drag-region text-muted-foreground hover:text-foreground"
+          className="no-drag-region flex size-9 min-w-9 items-center justify-center text-muted-foreground hover:text-foreground"
         >
           <Share2 className="size-5" />
         </Button>

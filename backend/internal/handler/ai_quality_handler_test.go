@@ -4,9 +4,11 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"krss/backend/internal/handler"
 	"krss/backend/internal/model"
+	"krss/backend/internal/repository"
 	repomock "krss/backend/internal/repository/mock"
 	"krss/backend/internal/service"
 	"krss/backend/internal/service/mock"
@@ -16,6 +18,7 @@ import (
 )
 
 type qualityItemJSON struct {
+	Title         string  `json:"title"`
 	Quality       int     `json:"quality"`
 	Category      string  `json:"category"`
 	IsAd          bool    `json:"isAd"`
@@ -30,6 +33,18 @@ type qualityItemJSON struct {
 
 type qualityResponseJSON struct {
 	Items map[string]qualityItemJSON `json:"items"`
+}
+
+type qualityHistoryEntryJSON struct {
+	EntryID  string          `json:"entryId"`
+	Entry    qualityItemJSON `json:"entry"`
+	FeedID   string          `json:"feedId"`
+	Feed     string          `json:"feed"`
+	ScoredAt *time.Time      `json:"scoredAt"`
+}
+
+type qualityHistoryResponseJSON struct {
+	Scored []qualityHistoryEntryJSON `json:"scored"`
 }
 
 func strp(s string) *string { return &s }
@@ -51,7 +66,14 @@ func TestAIQualityHandler_ScoreRecent(t *testing.T) {
 	entry := model.Entry{ID: 7}
 	entry.Title = strp("标题")
 	entry.Content = strp("正文")
-	mockEntry.EXPECT().List(gomock.Any(), gomock.Any()).Return([]model.Entry{entry}, nil)
+	mockEntry.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, filter repository.EntryListFilter) ([]model.Entry, error) {
+			// ScoreRecent 只从已启用自动质量打分（quality_auto_score=1）的订阅取条目。
+			require.True(t, filter.OnlyQualityAutoScore)
+			require.Equal(t, 5, filter.Limit)
+			return []model.Entry{entry}, nil
+		},
+	)
 	mockAI.EXPECT().JudgeQuality(gomock.Any(), "标题", "正文").Return(&service.QualityScore{
 		Quality: 80, Category: "评测", IsAd: false, AdProb: 0.1,
 		IsClickbait: true, ClickbaitProb: 0.7, Confidence: 0.9,
@@ -168,4 +190,58 @@ func TestAIQualityHandler_ScoreBatch_Concurrent(t *testing.T) {
 	require.Empty(t, resp.Items["11"].Error)
 	require.Equal(t, "entry not found", resp.Items["12"].Error)
 	require.NotEmpty(t, resp.Items["13"].Error)
+}
+
+// TestAIQualityHandler_GetHistory 设置页「质量打分预览」的初始历史：只读仓储、不触发打分，
+// 带出标题/订阅名/打分时间；limit 缺省 20、超过 50 截到 50、非法值 400。
+func TestAIQualityHandler_GetHistory(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockAI := mock.NewMockAIService(ctrl)
+	mockEntry := repomock.NewMockEntryRepository(ctrl)
+	mockQuality := repomock.NewMockEntryAIQualityRepository(ctrl)
+	h := handler.NewAIQualityHandler(mockAI, mockQuality, mockEntry)
+	e := newTestEcho()
+
+	scoredAt := time.Date(2026, 12, 11, 12, 41, 56, 0, time.UTC)
+	mockQuality.EXPECT().ListRecent(gomock.Any(), 20).Return([]repository.RecentQualityRecord{
+		{
+			Quality: model.EntryAIQuality{
+				EntryID: 11, Quality: 77, Category: "新闻资讯", Model: "jev-latest",
+				ProviderName: "typesafe", UpdatedAt: scoredAt,
+			},
+			Title: "Romacs", FeedID: 99, Feed: "小众软件",
+		},
+	}, nil)
+
+	req := newJSONRequest(http.MethodGet, "/ai/quality/history", nil)
+	c, rec := newTestContext(e, req)
+	require.NoError(t, h.GetHistory(c))
+
+	var resp qualityHistoryResponseJSON
+	assertJSONResponse(t, rec, http.StatusOK, &resp)
+	require.Len(t, resp.Scored, 1)
+	require.Equal(t, "11", resp.Scored[0].EntryID)
+	require.Equal(t, "Romacs", resp.Scored[0].Entry.Title)
+	require.Equal(t, "小众软件", resp.Scored[0].Feed)
+	require.Equal(t, "99", resp.Scored[0].FeedID)
+	require.Equal(t, 77, resp.Scored[0].Entry.Quality)
+	require.NotNil(t, resp.Scored[0].ScoredAt)
+	require.True(t, scoredAt.Equal(*resp.Scored[0].ScoredAt))
+
+	// limit 超过上限截到 50
+	mockQuality.EXPECT().ListRecent(gomock.Any(), 50).Return(nil, nil)
+	req = newJSONRequest(http.MethodGet, "/ai/quality/history?limit=999", nil)
+	c, rec = newTestContext(e, req)
+	require.NoError(t, h.GetHistory(c))
+	var capped qualityHistoryResponseJSON
+	assertJSONResponse(t, rec, http.StatusOK, &capped)
+	require.Empty(t, capped.Scored)
+
+	// 非法 limit → 400，不碰仓储
+	req = newJSONRequest(http.MethodGet, "/ai/quality/history?limit=abc", nil)
+	c, rec = newTestContext(e, req)
+	require.NoError(t, h.GetHistory(c))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
