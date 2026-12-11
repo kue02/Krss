@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { Button, Checkbox, Chip, Spinner, Table } from "@heroui/react";
+import { Button, Chip, Spinner, Table } from "@heroui/react";
 import { useSettingsDirty } from "@/stores/settings-dirty-store";
 import {
   getAISettings,
@@ -62,6 +62,9 @@ const QUALITY_AUTO_SCORE_TYPES = [
   "video",
   "notification",
 ] as const;
+
+/** 参与自动打分的内容类型为空时的回落（与后端默认口径一致：只给文章打分） */
+const DEFAULT_QUALITY_AUTO_SCORE_TYPES = ["article"] as const;
 
 /** 自动保存的防抖间隔（行为区整块自动保存，拍板 ~800ms） */
 const AUTO_SAVE_DELAY_MS = 800;
@@ -1420,32 +1423,47 @@ export function AISettings() {
           <SettingRow
             label={t("ai_settings.quality_auto_score_types")}
             hint={t("ai_settings.quality_auto_score_types_hint")}
+            disabled={!hasUsableModel}
           >
-            <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
-              {QUALITY_AUTO_SCORE_TYPES.map((type) => {
-                const types = settings.qualityAutoScoreTypes ?? ["article"];
-                return (
-                  <Checkbox
-                    key={type}
-                    isSelected={types.includes(type)}
-                    onChange={(isSelected) => {
-                      const next = isSelected
-                        ? [...types, type]
-                        : types.filter((item) => item !== type);
-                      handleChange("qualityAutoScoreTypes", next);
-                    }}
-                    className="flex flex-row items-center gap-1.5"
-                  >
-                    <Checkbox.Control>
-                      <Checkbox.Indicator />
-                    </Checkbox.Control>
-                    <Checkbox.Content className="text-sm font-normal text-foreground">
-                      {t(`content_type.${type}`)}
-                    </Checkbox.Content>
-                  </Checkbox>
+            <Select
+              ariaLabel={t("ai_settings.quality_auto_score_types")}
+              selectionMode="multiple"
+              values={settings.qualityAutoScoreTypes ?? [...DEFAULT_QUALITY_AUTO_SCORE_TYPES]}
+              onValuesChange={(selected) => {
+                // 一项都不选 = 谁都不打分，与「自动打分」开关形同虚设；清空即回落默认的「文章」
+                const next = QUALITY_AUTO_SCORE_TYPES.filter((type) =>
+                  selected.includes(type),
                 );
-              })}
-            </div>
+                handleChange(
+                  "qualityAutoScoreTypes",
+                  next.length > 0 ? next : [...DEFAULT_QUALITY_AUTO_SCORE_TYPES],
+                );
+              }}
+              options={QUALITY_AUTO_SCORE_TYPES.map((type) => ({
+                value: type,
+                label: t(`content_type.${type}`),
+              }))}
+              renderValue={(selected) =>
+                selected.length > 0 ? (
+                  <span className="flex min-w-0 items-center gap-1 text-sm">
+                    <span className="truncate text-foreground">
+                      {selected.map((option) => option.label).join("、")}
+                    </span>
+                    <span className="shrink-0 tabular-nums text-muted-foreground">
+                      {t("ai_settings.quality_auto_score_types_count", {
+                        count: selected.length,
+                      })}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="truncate text-sm text-muted-foreground">
+                    {t("ai_settings.quality_auto_score_types_empty")}
+                  </span>
+                )
+              }
+              disabled={!hasUsableModel}
+              className="shrink-0 sm:w-56"
+            />
           </SettingRow>
 
           <SettingRow
