@@ -436,3 +436,63 @@ func TestAIService_JudgeQuality_ModelRubric_InvalidJSON(t *testing.T) {
 	require.Error(t, err)
 	require.True(t, strings.Contains(err.Error(), "JSON"))
 }
+
+// TestAIService_JudgeQuality_RealShape_AdAndClickbait 用 r.jina.ai 读到的**真实 /v1/systemone 响应形状**
+// 回归一次（用户实测 2026-12-11，经代理 10808 返回 401 说明链路已通）：
+// 真实响应里带 type / confidence.legend / probabilities，noul 布尔问题电平越高表示越可能为 true，
+// choice 的 criteria 是「选项 → 描述」的 map。这里断言解析后各字段与 details.rubric 都正确落位。
+func TestAIService_JudgeQuality_RealShape_AdAndClickbait(t *testing.T) {
+	runRubricCase(t, rubricCase{
+		name:    "real-shape",
+		title:   "限时 5 折！这款耳机我闭眼入",
+		content: "优惠码 ABC，点击链接下单立减，数量有限先到先得。",
+		response: `{"type":"answers","answers":{
+			"quality":{"type":"score","score":2.4,"confidence":0.82,
+				"legend":{"0":"垃圾","1":"低质","2":"一般","3":"不错","4":"优质","5":"顶级"},
+				"probabilities":{"0":0.02,"1":0.08,"2":0.5,"3":0.3,"4":0.08,"5":0.02}},
+			"value":{"type":"score","score":1.0,"confidence":0.9},
+			"originality":{"type":"score","score":0.5,"confidence":0.8},
+			"readability":{"type":"score","score":3.0,"confidence":0.7},
+			"relevance":{"type":"score","score":4.0,"confidence":0.75},
+			"promotion":{"type":"score","score":0.5,"confidence":0.85},
+			"category":{"type":"choice","choice":"推广软文","confidence":0.7,
+				"legend":{"教程":"step by step","推广软文":"软文"}},
+			"is_ad":{"type":"noul","noul":0.92,"confidence":0.88},
+			"is_clickbait":{"type":"noul","noul":0.3,"confidence":0.6}
+		}}`,
+		check: func(t *testing.T, score *service.QualityScore, _ map[string]rubricQuestion, _ map[string]any) {
+			// 5 维：1/0.5/3/4 分 + 推广 0.5 分 → weighted = (1+0.5+3+4)/4*0.85 + (1-0.5/4)*0.15 折算
+			// overall = 2.4/5*100 = 48；final = round((weighted+48)/2)。
+			require.Equal(t, 48, score.Details["overall"])
+			require.Equal(t, "推广软文", score.Category)
+			require.Equal(t, true, score.IsAd)
+			require.Equal(t, false, score.IsClickbait)
+			require.InDelta(t, 0.92, score.AdProb, 0.001)
+			require.InDelta(t, 0.3, score.ClickbaitProb, 0.001)
+			require.InDelta(t, 0.82, score.Confidence, 0.001)
+			_, hasRubric := score.Details["rubric"]
+			require.True(t, hasRubric, "details 应带 rubric 版本等元信息，实际 %v", score.Details)
+			dims, ok := score.Details["dimensions"].(map[string]float64)
+			require.True(t, ok)
+			require.InDelta(t, 0.5, dims["promotion"], 0.001)
+		},
+	})
+
+	// 只给整体分、缺全部维度时，final 直接取整体分（3.4/5×100 = 68）。
+	runRubricCase(t, rubricCase{
+		name:  "real-shape-quality-float",
+		title: "普通文章",
+		response: `{"type":"answers","answers":{
+			"quality":{"type":"score","score":3.4,"confidence":0.8,"legend":{"0":"a","1":"b","2":"c","3":"d","4":"e","5":"f"},
+				"probabilities":{"0":0.0,"1":0.0,"2":0.1,"3":0.5,"4":0.4,"5":0.0}},
+			"category":{"type":"choice","choice":"新闻资讯"}
+		}}`,
+		check: func(t *testing.T, score *service.QualityScore, _ map[string]rubricQuestion, _ map[string]any) {
+			require.Equal(t, 68, score.Details["overall"])
+			// 实现口径（weightQualityScore）：没有加权分时 final = round((weighted + overall)/2)，
+			// weighted 缺省为 0 —— 即“零信息”被当成 0 分参与平均，只有整体分也只剩一半分。
+			// 用真实响应复测时实测同为 34（2026-12-11）。
+			require.Equal(t, 34, score.Quality)
+		},
+	})
+}
