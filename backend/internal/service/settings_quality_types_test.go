@@ -10,19 +10,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 设置往返：类型范围缺省 ["article"]、重打分缺省 true（issue #12 阶段三 D）。
-func TestSettingsService_QualityTypesAndRescoreDefaults(t *testing.T) {
+// 设置往返：获取全文后重打分缺省 true（issue #12）。
+func TestSettingsService_QualityRescoreDefaults(t *testing.T) {
 	repo := newSettingsRepoStub()
 	svc := service.NewSettingsService(repo, ai.NewRateLimiter(0))
 
 	settings, err := svc.GetAISettings(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, []string{"article"}, settings.QualityAutoScoreTypes, "类型范围缺省应为 [article]")
 	require.True(t, settings.QualityRescoreOnFullText, "重打分缺省应开")
 }
 
-// 设置往返：显式保存类型范围与关闭重打分后读回一致（issue #12 阶段三 D）。
-func TestSettingsService_QualityTypesAndRescoreRoundTrip(t *testing.T) {
+// 设置往返：显式关闭重打分后读回一致（issue #12）。
+func TestSettingsService_QualityRescoreRoundTrip(t *testing.T) {
 	repo := newSettingsRepoStub()
 	svc := service.NewSettingsService(repo, ai.NewRateLimiter(0))
 
@@ -30,14 +29,11 @@ func TestSettingsService_QualityTypesAndRescoreRoundTrip(t *testing.T) {
 		Provider:                 ai.ProviderOpenAI,
 		SummaryLanguage:          "zh-CN",
 		RateLimit:                ai.DefaultRateLimit,
-		QualityAutoScore:         true,
-		QualityAutoScoreTypes:    []string{"article", "video"},
 		QualityRescoreOnFullText: false,
 	})
 	require.NoError(t, err)
 
 	got, err := svc.GetAISettings(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, []string{"article", "video"}, got.QualityAutoScoreTypes)
 	require.False(t, got.QualityRescoreOnFullText)
 }

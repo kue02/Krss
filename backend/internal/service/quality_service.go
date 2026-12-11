@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sync/errgroup"
 
@@ -107,8 +108,16 @@ type QualityAutoScorer interface {
 	// 仅当该订阅（三态/类型范围）启用、全局 qualityAutoScore 打开且质量打分场景能解析到可用提供商时才会真打分。
 	ScoreNewEntriesAsync(ctx context.Context, feed model.Feed, entries []model.Entry)
 	// RescoreEntryAsync 获取全文后在后台对单条条目重打分（issue #12 阶段三 C）。
-	// 仅当 qualityRescoreOnFullText=true、质量场景就绪、且该条目已有质量记录时才会重打。
+	// 仅当 qualityRescoreOnFullText=true、质量场景就绪、且该条目已有质量记录或该订阅已启用自动打分时才会重打。
 	RescoreEntryAsync(ctx context.Context, entryID int64)
+	// RescoreEntryNowAsync 用户手动「重新打分」：忽略 qualityRescoreOnFullText 开关，
+	// 只要该订阅启用自动打分且质量场景就绪就直接重打（issue #12 阶段四）。
+	RescoreEntryNowAsync(ctx context.Context, entryID int64)
+}
+
+// feedGetter 读订阅（重打分时判断该订阅是否启用自动打分）。
+type feedGetter interface {
+	GetByID(ctx context.Context, id int64) (model.Feed, error)
 }
 
 type qualityAutoScorer struct {
@@ -117,6 +126,7 @@ type qualityAutoScorer struct {
 	resolver  qualityIDResolver
 	settings  qualitySettingsReader
 	entries   entryGetter
+	feeds     feedGetter
 	reapplier QualityRuleReapplier
 }
 
@@ -129,6 +139,12 @@ func NewQualityAutoScorer(ai qualityJudgeAI, quality repository.EntryAIQualityRe
 // WithQualityRuleReapplier 注入「打分完成后补跑质量规则」的回调（filterService）。nil = 不补跑。
 func (s *qualityAutoScorer) WithQualityRuleReapplier(reapplier QualityRuleReapplier) *qualityAutoScorer {
 	s.reapplier = reapplier
+	return s
+}
+
+// WithFeedGetter 注入订阅读取（重打分判断订阅级开关用）。nil = 退回「仅已有记录才重打」的旧口径。
+func (s *qualityAutoScorer) WithFeedGetter(feeds feedGetter) *qualityAutoScorer {
+	s.feeds = feeds
 	return s
 }
 
@@ -158,6 +174,21 @@ func (s *qualityAutoScorer) scoreEntries(ctx context.Context, feed model.Feed, e
 	}
 	if !s.enabled(ctx, feed) {
 		return
+	}
+	// 视图开了「缺全文时自动抓取」且本批条目只有摘要正文时，入库先不打分：
+	// 等前端抓回全文并带 rescore=1 再打，避免用摘要打一次、全文到手又不更新（issue #12 阶段四）。
+	if s.autoFullTextView(ctx, feed.Type) {
+		kept := entries[:0]
+		for _, e := range entries {
+			if !needsFullTextBeforeScore(e) {
+				kept = append(kept, e)
+			}
+		}
+		entries = kept
+		if len(entries) == 0 {
+			logger.Info("quality auto score deferred to full text", "module", "service", "action", "score", "resource", "ai_quality", "result", "deferred", "feed_type", feed.Type)
+			return
+		}
 	}
 
 	hashes := make([]string, 0, len(entries))
@@ -252,27 +283,52 @@ func (s *qualityAutoScorer) scoreEntries(ctx context.Context, feed model.Feed, e
 	}
 }
 
-// enabled 判断该订阅是否该自动打分：全局开关打开 + 订阅三态/类型范围命中 + 质量打分场景能解析到可用提供商。
-// 订阅级 QualityAutoScore 优先（nil = 跟随全局类型范围；true/false = 强制开/关），issue #12 阶段三 A/B。
+// enabled 判断该订阅是否该自动打分：订阅级三态为 true（默认关，逐订阅手动开启）+ 质量打分场景可用。
+// issue #12 阶段四：去掉全局开关与内容类型范围，完全照「翻译/摘要」的逐订阅口径。
 func (s *qualityAutoScorer) enabled(ctx context.Context, feed model.Feed) bool {
-	settings, err := s.settings.GetAISettings(ctx)
-	if err != nil {
-		logger.Warn("quality auto score read settings failed", "module", "service", "action", "load", "resource", "ai_settings", "result", "failed", "error", err)
-		return false
+	if s.settings != nil {
+		if _, err := s.settings.GetAISettings(ctx); err != nil {
+			logger.Warn("quality auto score read settings failed", "module", "service", "action", "load", "resource", "ai_settings", "result", "failed", "error", err)
+			return false
+		}
 	}
-	if settings == nil || !settings.QualityAutoScore {
-		return false
-	}
-	enabled := false
-	if feed.QualityAutoScore != nil {
-		enabled = *feed.QualityAutoScore
-	} else {
-		enabled = containsString(settings.QualityAutoScoreTypes, feed.Type)
-	}
-	if !enabled {
+	if feed.QualityAutoScore == nil || !*feed.QualityAutoScore {
 		return false
 	}
 	return s.ai.QualitySceneReady(ctx)
+}
+
+// autoFullTextView 判断某视图是否开了「缺全文时自动抓取」（UI 设置 ui.fetchReadableByView）。
+// 该设置由前端存储，后端经 GetUISettings 读到；读不到一律按未开启处理。
+func (s *qualityAutoScorer) autoFullTextView(ctx context.Context, feedType string) bool {
+	reader, ok := s.settings.(interface {
+		GetUISettings(ctx context.Context) (*UISettings, error)
+	})
+	if !ok {
+		return false
+	}
+	ui, err := reader.GetUISettings(ctx)
+	if err != nil || ui == nil || len(ui.UI) == 0 {
+		return false
+	}
+	var bag struct {
+		FetchReadableByView map[string]bool `json:"fetchReadableByView"`
+	}
+	if json.Unmarshal(ui.UI, &bag) != nil {
+		return false
+	}
+	return bag.FetchReadableByView[feedType]
+}
+
+// needsFullTextBeforeScore：正文只有摘要（去标签纯文本 < 400 字）且尚无抓取全文，需要等全文。
+func needsFullTextBeforeScore(entry model.Entry) bool {
+	if entry.ReadableContent != nil && *entry.ReadableContent != "" {
+		return false
+	}
+	if entry.Content == nil {
+		return true
+	}
+	return utf8.RuneCountInString(htmlToPlain(*entry.Content)) < 400
 }
 
 // RescoreEntryAsync 见接口注释：读设置、校验、重打都放到后台 goroutine，立即返回。
@@ -287,9 +343,19 @@ func (s *qualityAutoScorer) RescoreEntryAsync(ctx context.Context, entryID int64
 	}()
 }
 
-// rescoreEntry 获取全文后的重打分：仅当开关打开、场景就绪、且该条目已有质量记录时，
-// 用 readable 优先的正文重打并覆盖落库，成功后补跑质量规则（issue #12 阶段三 C）。
+// RescoreEntryNowAsync 用户手动重新打分：忽略 qualityRescoreOnFullText，直接跑。
+func (s *qualityAutoScorer) RescoreEntryNowAsync(ctx context.Context, entryID int64) {
+	s.runRescore(ctx, entryID, false)
+}
+
+// rescoreEntry 获取全文后的自动重打分：受 qualityRescoreOnFullText 开关约束。
 func (s *qualityAutoScorer) rescoreEntry(ctx context.Context, entryID int64) {
+	s.runRescore(ctx, entryID, true)
+}
+
+// runRescore 重打分主体：respectSwitch=true 时要求 qualityRescoreOnFullText 打开。
+// 是否真打：已有质量记录，或该订阅已启用自动打分（全文优先时入库没打过，需要这里补打）。
+func (s *qualityAutoScorer) runRescore(ctx context.Context, entryID int64, respectSwitch bool) {
 	if s.ai == nil || s.quality == nil || s.entries == nil || s.settings == nil {
 		return
 	}
@@ -298,24 +364,30 @@ func (s *qualityAutoScorer) rescoreEntry(ctx context.Context, entryID int64) {
 		logger.Warn("quality rescore read settings failed", "module", "service", "action", "load", "resource", "ai_settings", "result", "failed", "entry_id", entryID, "error", err)
 		return
 	}
-	if settings == nil || !settings.QualityRescoreOnFullText {
+	if respectSwitch && (settings == nil || !settings.QualityRescoreOnFullText) {
 		return
 	}
 	if !s.ai.QualitySceneReady(ctx) {
 		return
+	}
+	entry, entryErr := s.entries.GetByID(ctx, entryID)
+	if entryErr != nil {
+		logger.Warn("quality rescore load entry failed", "module", "service", "action", "load", "resource", "entry", "result", "failed", "entry_id", entryID, "error", entryErr)
+		return
+	}
+	feedEnabled := false
+	if s.feeds != nil {
+		if feed, feedErr := s.feeds.GetByID(ctx, entry.FeedID); feedErr == nil && feed.QualityAutoScore != nil && *feed.QualityAutoScore {
+			feedEnabled = true
+		}
 	}
 	existing, getErr := s.quality.GetBatch(ctx, []int64{entryID})
 	if getErr != nil {
 		logger.Warn("quality rescore load existing failed", "module", "service", "action", "load", "resource", "ai_quality", "result", "failed", "entry_id", entryID, "error", getErr)
 		return
 	}
-	if len(existing) == 0 {
-		// 没打过分就不因抓全文凭空打分，保持「只有已打分的才重打」。
-		return
-	}
-	entry, entryErr := s.entries.GetByID(ctx, entryID)
-	if entryErr != nil {
-		logger.Warn("quality rescore load entry failed", "module", "service", "action", "load", "resource", "entry", "result", "failed", "entry_id", entryID, "error", entryErr)
+	if len(existing) == 0 && !feedEnabled {
+		// 没打过分、订阅也没启用自动打分：不凭空打分。
 		return
 	}
 	if _, scoreErr := ScoreEntryToRepo(ctx, s.ai, s.quality, entry); scoreErr != nil {

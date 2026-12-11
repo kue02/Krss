@@ -146,6 +146,8 @@ func main() {
 	// 入库后自动质量打分（issue #12 阶段二）：复用 JudgeQuality + 落库逻辑，异步、不阻塞入库。
 	// 只有 qualityAutoScore=true 且质量打分场景能解析到可用提供商时才会真的打分（见 quality_service.go）。
 	qualityAutoScorer := service.NewQualityAutoScorer(aiService, aiQualityRepo, entryRepo, settingsService, entryRepo).
+		// 重打分时读订阅级开关（判断该订阅是否启用自动打分）。
+		WithFeedGetter(feedRepo).
 		// 打分完成后补跑含 ai_quality_* 条件的规则动作（入库时未打分不命中，异步打分后补跑）。
 		WithQualityRuleReapplier(filterService)
 	feedService := service.NewFeedService(feedRepo, folderRepo, entryRepo, iconService, settingsService, clientFactory, anubisSolver, filterService, mcpService).
