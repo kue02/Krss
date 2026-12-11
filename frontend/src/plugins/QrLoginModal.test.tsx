@@ -142,15 +142,24 @@ describe("QrLoginModal（通用扫码弹窗 §4.4）", () => {
     expect(mocks.invokePluginAction).toHaveBeenCalledTimes(1);
   });
 
-  it("风控状态：显示风控文案与重试按钮，点重试回调 onRetry", async () => {
-    mocks.invokePluginAction.mockResolvedValue({ payload: { status: "risk_control" } });
-    const { onRetry } = renderModal();
+  it("风控状态：显示文案与「打开安全验证」链接，不显示重试且继续轮询", async () => {
+    mocks.invokePluginAction.mockResolvedValue({
+      payload: { status: "risk_control", redirect: "https://www.zhihu.com/account/unhuman?x=1" },
+    });
+    renderModal();
 
     await advancePoll();
 
     expect(screen.getByText("plugins.schema_qr_risk_control")).toBeTruthy();
-    fireEvent.click(screen.getByText("plugins.schema_qr_retry"));
-    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("link", { name: "plugins.schema_qr_open_verify" }).getAttribute("href")).toBe(
+      "https://www.zhihu.com/account/unhuman?x=1",
+    );
+    expect(screen.queryByText("plugins.schema_qr_retry")).toBeNull();
+    expect(mocks.invokePluginAction).toHaveBeenCalledTimes(1);
+
+    // 风控不是终态：完成安全验证后继续轮询同一二维码。
+    await advancePoll();
+    expect(mocks.invokePluginAction).toHaveBeenCalledTimes(2);
   });
 
   it("statusMap 把插件原始状态词归一成宿主状态枚举", async () => {

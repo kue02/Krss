@@ -505,6 +505,8 @@ export type QrStatusMap = Record<string, QrStatusValue>;
 export interface QrPollResult {
   status: QrStatusValue;
   message?: string;
+  /** 风控等状态下插件给出的安全验证跳转地址（宿主渲染成「打开安全验证」链接）。 */
+  redirect?: string;
   credentials?: { site: string; values: Record<string, string> };
 }
 
@@ -556,6 +558,8 @@ export type ActionResponse =
       poll: QrPoll;
       statusMap?: QrStatusMap;
       message?: string;
+      /** 首屏动作也可直接带安全验证跳转地址。 */
+      redirect?: string;
     }
   | { kind: "preview"; title?: string; rows: PreviewRow[]; diff?: DiffBlock[] }
   | { kind: "review"; title?: string; rows: ReviewRow[]; submitAction?: string | SettingsAction }

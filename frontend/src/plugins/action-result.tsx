@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { invokePluginAction } from "./api";
+import { invokePluginAction, savePluginCredential } from "./api";
 import { showToast } from "@/stores/toast-store";
 import { writeOrDownload } from "./useInvokePluginAction";
 import type {
@@ -13,7 +13,7 @@ import type {
   QrPollResult,
   ReviewRow,
 } from "./types";
-import { isQrStatusMap, isTerminalQrStatus, normalizeQrStatus } from "./qr-status";
+import { isQrPollingTerminal, isQrStatusMap, normalizeQrStatus } from "./qr-status";
 
 /**
  * 契约 v2 §4.2 动作结果渲染。
@@ -59,6 +59,7 @@ export function parseActionResult(result: PluginInvokeResult): ActionResponse {
         poll: (payload.poll as QrPoll) ?? { actionId: "" },
         statusMap: isQrStatusMap(payload.statusMap) ? payload.statusMap : undefined,
         message: optStr(payload.message),
+        redirect: optStr(payload.redirect),
       };
     case "preview":
       return {
@@ -257,10 +258,22 @@ function QrResult({ plugin, response }: { plugin: string; response: Extract<Acti
           const next: QrPollResult = {
             status,
             message: typeof raw.message === "string" ? raw.message : undefined,
+            redirect: typeof raw.redirect === "string" ? raw.redirect : undefined,
             credentials: raw.credentials as QrPollResult["credentials"],
           };
           setResult(next);
-          if (isTerminalQrStatus(status)) return; // 终态，停止轮询
+          if (status === "success") {
+            const creds = next.credentials;
+            if (creds && creds.site && creds.values) {
+              try {
+                await savePluginCredential(plugin, creds.site, creds.values);
+              } catch {
+                // 保存失败由调用方页面提示；这里不阻断成功态展示
+              }
+            }
+            return;
+          }
+          if (isQrPollingTerminal(status)) return; // expired / error 停轮询；risk_control 继续等验证完成
         }
       } catch {
         // 单次轮询失败不终止；连续 5 次才判 error
@@ -294,6 +307,16 @@ function QrResult({ plugin, response }: { plugin: string; response: Extract<Acti
         <div className="space-y-1 text-xs text-muted-foreground">
           <p>{response.message ?? t("plugins.schema_qr_hint")}</p>
           {statusText && <p className="text-foreground">{statusText}</p>}
+          {result?.status === "risk_control" && result.redirect && (
+            <a
+              href={result.redirect}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-primary underline underline-offset-2"
+            >
+              {t("plugins.schema_qr_open_verify")}
+            </a>
+          )}
         </div>
       </div>
     </div>

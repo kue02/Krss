@@ -1584,6 +1584,7 @@
     "schema_qr_success": "扫码登录成功",
     "schema_qr_expired": "二维码已过期，请刷新",
     "schema_qr_risk_control": "登录被风控拦截，请稍后重试，或改用「粘贴 Cookie」",
+    "schema_qr_open_verify": "打开安全验证",
     "schema_qr_error": "登录状态获取失败，请重试",
     "schema_qr_refresh": "刷新二维码",
     "schema_qr_retry": "重试",

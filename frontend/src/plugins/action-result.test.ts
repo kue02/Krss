@@ -35,6 +35,21 @@ describe("parseActionResult（§4.2 kind 分派 + 回退）", () => {
     expect(result).toEqual({ kind: "dialog", title: "注意", body: "正文", danger: true });
   });
 
+  it("qr：保留 redirect（风控安全验证跳转）", () => {
+    const result = parseActionResult({
+      kind: "qr",
+      payload: {
+        image: "data:image/png;base64,AAAA",
+        poll: { actionId: "login.poll", params: { k: "1" } },
+        redirect: "https://www.zhihu.com/account/unhuman?x=1",
+      },
+    });
+    expect(result.kind).toBe("qr");
+    if (result.kind === "qr") {
+      expect(result.redirect).toBe("https://www.zhihu.com/account/unhuman?x=1");
+    }
+  });
+
   it("preview：rows + diff 解析；非数组容错为空", () => {
     const result = parseActionResult({
       kind: "preview",

@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button, Modal } from "@heroui/react";
 import { invokePluginAction, savePluginCredential } from "./api";
 import type { QrPoll, QrPollResult, QrStatusMap } from "./types";
-import { isTerminalQrStatus, normalizeQrStatus } from "./qr-status";
+import { isQrPollingTerminal, normalizeQrStatus } from "./qr-status";
 
 /**
  * 通用扫码登录弹窗（契约 v2 §4.4「qr + 插件动作，零站点适配」）。
@@ -14,7 +14,8 @@ import { isTerminalQrStatus, normalizeQrStatus } from "./qr-status";
  * - 轮询：`poll.intervalMs ?? 1500` 调 `invokePluginAction(pluginId, poll.actionId, {surface:"settings.section",selection:{},params})`；
  * - 解析：外层有 `payload` 用它，否则用 result 本身，当成 `QrPollResult`；
  * - 成功：`credentials.site/values` 齐全时 `savePluginCredential` 落库，然后 `onSuccess()`；
- * - 终态（expired/risk_control/error）：停止轮询并显示重试按钮 `onRetry()`；
+ * - 终态（expired/error）：停止轮询并显示重试按钮 `onRetry()`；风控（risk_control）继续轮询，
+ *   同时渲染插件给的「打开安全验证」链接，用户完成验证后同一二维码仍可继续扫码登录并回填凭证；
  * - 单次轮询失败不终止，连续 5 次才判 `error`；关闭即停止轮询。
  */
 export interface QrLoginModalProps {
@@ -81,6 +82,7 @@ export function QrLoginModal({
         const next: QrPollResult = {
           status,
           message: typeof raw.message === "string" ? raw.message : undefined,
+          redirect: typeof raw.redirect === "string" ? raw.redirect : undefined,
           credentials: raw.credentials as QrPollResult["credentials"],
         };
         setResult(next);
@@ -109,7 +111,7 @@ export function QrLoginModal({
           return;
         }
 
-        if (isTerminalQrStatus(status)) return; // expired / risk_control / error 都停轮询，等用户重试
+        if (isQrPollingTerminal(status)) return; // expired / error 停轮询；risk_control 继续等验证完成
       } catch {
         failCount += 1;
         if (!stopped && failCount >= MAX_POLL_FAILURES) {
@@ -146,7 +148,7 @@ export function QrLoginModal({
     return t(`plugins.schema_qr_${result.status}`, { defaultValue: t("plugins.schema_qr_hint") });
   })();
 
-  const terminal = result ? isTerminalQrStatus(result.status) : false;
+  const terminal = result ? isQrPollingTerminal(result.status) : false;
   const canRetry = terminal || expiredByTime;
   const retryStatus = result?.status;
 
@@ -174,6 +176,16 @@ export function QrLoginModal({
                 </div>
               )}
               <div className="text-center text-xs text-muted-foreground">{statusText}</div>
+              {result?.status === "risk_control" && result.redirect && (
+                <a
+                  href={result.redirect}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs text-primary underline underline-offset-2"
+                >
+                  {t("plugins.schema_qr_open_verify")}
+                </a>
+              )}
               <div className="text-center text-[11px] leading-relaxed text-muted-foreground">
                 {t("plugins.schema_qr_mobile_hint")}
               </div>

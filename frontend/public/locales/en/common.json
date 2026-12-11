@@ -1587,6 +1587,7 @@
     "schema_qr_success": "Signed in successfully",
     "schema_qr_expired": "QR code expired, please refresh",
     "schema_qr_risk_control": "Sign-in blocked by risk control; please retry later or paste the cookie instead",
+    "schema_qr_open_verify": "Open verification",
     "schema_qr_error": "Failed to get sign-in status, please retry",
     "schema_qr_refresh": "Refresh QR code",
     "schema_qr_retry": "Retry",
