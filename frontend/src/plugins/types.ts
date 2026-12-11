@@ -107,6 +107,39 @@ export type PluginSelection = {
   textRange?: { start: number; end: number; text: string };
 };
 
+/**
+ * 面板匹配谓词（契约 v2 §5.4）：types/feedIds/hosts 三者同时满足才命中。
+ * 每个维度为空/缺省 = 该维度不限；旧字符串 match 归一为 `{ hosts: [字符串] }`。
+ */
+export interface PluginPanelMatch {
+  /** 内容类型白名单（article/picture/notification/social/video）；空 = 不限 */
+  types?: string[];
+  /** 订阅源白名单；空 = 不限 */
+  feedIds?: number[];
+  /** 主机后缀白名单（如 bilibili.com）；空 = 不限 */
+  hosts?: string[];
+}
+
+/**
+ * 面板规格（契约 v2 §5.4），把 `entry.detail.footer` 的贡献正式收敛成 PanelSpec。
+ * `page` 必须有才渲染（P 轨沙箱页面）；`slot` 缺省 `entry.detail.footer`。
+ * 当前由 PluginPanel 在运行时归一生成；类型也供 P4 文档 / 后续 bridge 使用。
+ */
+export interface PluginPanelSpec {
+  /** 挂点，缺省 `entry.detail.footer`（预留 sidebar） */
+  slot?: string;
+  /** 匹配谓词；旧字符串兼容（归一为 {hosts:[…]}） */
+  match?: PluginPanelMatch | string;
+  /** 面板标题（取贡献 label） */
+  title?: string;
+  /** 图标（取贡献 icon） */
+  icon?: string;
+  /** P 轨页面路径（相对 /api/plugins/:id/ui/），为空不渲染 */
+  page?: string;
+  /** 同挂点内排序权重（小的在前，缺省 0） */
+  order?: number;
+}
+
 /** 插件声明的一条界面贡献（宿主注入 plugin / pluginName，其余来自插件 manifest） */
 export type PluginContribution = {
   plugin: string; // 宿主注入：来自哪个插件
@@ -127,8 +160,8 @@ export type PluginContribution = {
   /** 动作跑完后要失效的前端 caches，例如 ["entries"] */
   refresh?: string[];
   /**
-   * 同一挂点内的排序权重（小的在前）。后端 Contribution 目前没有 order 字段，
-   * 前端先按它排序、缺省当 0 —— 后端补上后无需改这里。
+   * 同一挂点内的排序权重（小的在前）。后端 Contribution.Order（json order）下发，
+   * 缺省当 0；前端按它稳定升序排序（见 PluginPanel）。
    */
   order?: number;
   /**
@@ -139,8 +172,13 @@ export type PluginContribution = {
   /**
    * 主机后缀匹配（如 bilibili.com / youtube.com）：前端按当前条目 URL 的 host 过滤；
    * 空 = 不限制。只对带 page 的富面板有意义。
+   *
+   * 契约 v2 §5.4：类型从旧字符串升级为「字符串 | 对象谓词」，旧字符串仍兼容
+   * （归一为 `{ hosts: [字符串] }`）。对象谓词优先看 matchSpec。
    */
-  match?: string;
+  match?: string | PluginPanelMatch;
+  /** 面板对象匹配谓词（types/feedIds/hosts）；优先级高于 match。后端 json 键 matchSpec */
+  matchSpec?: PluginPanelMatch;
   /** 宿主注入：该插件声明的权限（sandbox bridge 靠它放行 network / data 等） */
   permissions?: string[];
   /**
@@ -222,7 +260,8 @@ export type PluginDetailMedia = {
 
 /**
  * 详情渲染规格（契约 v2 §5.3）。
- * `panels` P3 不渲染（P4 做），但保留透传，避免后端 → 前端往返丢字段。
+ * `panels` 由 PluginPanel 在 `entry.detail.footer` 渲染（`PanelSpec` 列表）；此处保留透传，
+ * 避免后端 → 前端往返丢字段。
  */
 export type PluginDetailSpec = {
   /** title-meta | hero | minimal（认不出按 minimal） */
@@ -231,7 +270,8 @@ export type PluginDetailSpec = {
   actions?: string[];
   /** host | plugin */
   mode?: string;
-  panels?: unknown;
+  /** 底部插槽面板（契约 v2 §5.4 PanelSpec 列表）；P4 收敛类型，透传不在此直接渲染 */
+  panels?: PluginPanelSpec[];
 };
 
 /**
