@@ -303,8 +303,7 @@
     "proxy_memory_empty": "No memory yet: it learns per domain on the next fetch",
     "export_dir": "Export folder",
     "export_dir_description": "Plugin exports are written here; leave empty to download in the browser.",
-    "export_dir_placeholder": "/Users/you/Obsidian/Vault/Inbox",
-    "tts_scene_hint": "Provider and model come from “Scene models → Text-to-speech”; empty follows current"
+    "export_dir_placeholder": "/Users/you/Obsidian/Vault/Inbox"
   },
   "theme": {
     "system": "Follow System",
@@ -514,7 +513,8 @@
     "summary_translated": "Summary translated",
     "load_failed": "Failed to load this article. Check your connection and try again.",
     "content_from_cache": "Showing a cached preview from the list; it may be incomplete.",
-    "retry": "Retry"
+    "retry": "Retry",
+    "tts_error": "Playback failed: allow sound on mobile, or switch to cloud TTS in Settings → AI → Text-to-speech"
   },
   "ai_settings": {
     "translate_channel": "Free translation channels",
@@ -821,7 +821,6 @@
     "autosave_saved": "Saved automatically",
     "autosave_failed": "Auto-save failed — changes kept, will retry",
     "scene_section": "Per-scene models",
-    "scene_hint": "Translation, summary and automation can each use a different provider; by default they all follow the active one above",
     "scene_translate": "Translation",
     "scene_summary": "Summary",
     "scene_automation": "Automation (AI conditions / rule builder)",
@@ -830,7 +829,7 @@
     "translate_channel_up": "Move up",
     "translate_channel_down": "Move down",
     "translate_channel_remove": "Remove",
-    "scene_tts": "Text-to-speech (TTS)"
+    "scene_hint": "Each scene can use a specific provider and model; empty = follow current"
   },
   "data_control": {
     "import_opml": "Import OPML",
