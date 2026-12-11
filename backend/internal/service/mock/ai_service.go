@@ -13,6 +13,7 @@ import (
 	context "context"
 	model "github.com/kue02/krss/sdk/model"
 	service "krss/backend/internal/service"
+	network "krss/backend/pkg/network"
 	reflect "reflect"
 
 	gomock "go.uber.org/mock/gomock"
@@ -192,6 +193,21 @@ func (mr *MockAIServiceMockRecorder) GetTranslationStatuses(ctx, entryIDs, isRea
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTranslationStatuses", reflect.TypeOf((*MockAIService)(nil).GetTranslationStatuses), ctx, entryIDs, isReadability)
 }
 
+// JudgeQuality mocks base method.
+func (m *MockAIService) JudgeQuality(ctx context.Context, title, content string) (*service.QualityScore, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "JudgeQuality", ctx, title, content)
+	ret0, _ := ret[0].(*service.QualityScore)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// JudgeQuality indicates an expected call of JudgeQuality.
+func (mr *MockAIServiceMockRecorder) JudgeQuality(ctx, title, content any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "JudgeQuality", reflect.TypeOf((*MockAIService)(nil).JudgeQuality), ctx, title, content)
+}
+
 // ModelName mocks base method.
 func (m *MockAIService) ModelName(ctx context.Context) string {
 	m.ctrl.T.Helper()
@@ -204,6 +220,20 @@ func (m *MockAIService) ModelName(ctx context.Context) string {
 func (mr *MockAIServiceMockRecorder) ModelName(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ModelName", reflect.TypeOf((*MockAIService)(nil).ModelName), ctx)
+}
+
+// QualitySceneReady mocks base method.
+func (m *MockAIService) QualitySceneReady(ctx context.Context) bool {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "QualitySceneReady", ctx)
+	ret0, _ := ret[0].(bool)
+	return ret0
+}
+
+// QualitySceneReady indicates an expected call of QualitySceneReady.
+func (mr *MockAIServiceMockRecorder) QualitySceneReady(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "QualitySceneReady", reflect.TypeOf((*MockAIService)(nil).QualitySceneReady), ctx)
 }
 
 // SaveSummary mocks base method.
@@ -232,6 +262,20 @@ func (m *MockAIService) SaveTranslation(ctx context.Context, entryID int64, isRe
 func (mr *MockAIServiceMockRecorder) SaveTranslation(ctx, entryID, isReadability, content any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SaveTranslation", reflect.TypeOf((*MockAIService)(nil).SaveTranslation), ctx, entryID, isReadability, content)
+}
+
+// SetClientFactory mocks base method.
+func (m *MockAIService) SetClientFactory(factory *network.ClientFactory) service.AIService {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetClientFactory", factory)
+	ret0, _ := ret[0].(service.AIService)
+	return ret0
+}
+
+// SetClientFactory indicates an expected call of SetClientFactory.
+func (mr *MockAIServiceMockRecorder) SetClientFactory(factory any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetClientFactory", reflect.TypeOf((*MockAIService)(nil).SetClientFactory), factory)
 }
 
 // Summarize mocks base method.
@@ -296,4 +340,57 @@ func (m *MockAIService) WarmTranslation(ctx context.Context, entryID int64, cont
 func (mr *MockAIServiceMockRecorder) WarmTranslation(ctx, entryID, content, title, isReadability any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WarmTranslation", reflect.TypeOf((*MockAIService)(nil).WarmTranslation), ctx, entryID, content, title, isReadability)
+}
+
+// WithRouteResolver mocks base method.
+func (m *MockAIService) WithRouteResolver(resolver service.AIProxyRouteResolver) service.AIService {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithRouteResolver", resolver)
+	ret0, _ := ret[0].(service.AIService)
+	return ret0
+}
+
+// WithRouteResolver indicates an expected call of WithRouteResolver.
+func (mr *MockAIServiceMockRecorder) WithRouteResolver(resolver any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithRouteResolver", reflect.TypeOf((*MockAIService)(nil).WithRouteResolver), resolver)
+}
+
+// MockAIProxyRouteResolver is a mock of AIProxyRouteResolver interface.
+type MockAIProxyRouteResolver struct {
+	ctrl     *gomock.Controller
+	recorder *MockAIProxyRouteResolverMockRecorder
+	isgomock struct{}
+}
+
+// MockAIProxyRouteResolverMockRecorder is the mock recorder for MockAIProxyRouteResolver.
+type MockAIProxyRouteResolverMockRecorder struct {
+	mock *MockAIProxyRouteResolver
+}
+
+// NewMockAIProxyRouteResolver creates a new mock instance.
+func NewMockAIProxyRouteResolver(ctrl *gomock.Controller) *MockAIProxyRouteResolver {
+	mock := &MockAIProxyRouteResolver{ctrl: ctrl}
+	mock.recorder = &MockAIProxyRouteResolverMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockAIProxyRouteResolver) EXPECT() *MockAIProxyRouteResolverMockRecorder {
+	return m.recorder
+}
+
+// ProxyURLForHost mocks base method.
+func (m *MockAIProxyRouteResolver) ProxyURLForHost(ctx context.Context, host string, feedID int64) (string, bool) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ProxyURLForHost", ctx, host, feedID)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(bool)
+	return ret0, ret1
+}
+
+// ProxyURLForHost indicates an expected call of ProxyURLForHost.
+func (mr *MockAIProxyRouteResolverMockRecorder) ProxyURLForHost(ctx, host, feedID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ProxyURLForHost", reflect.TypeOf((*MockAIProxyRouteResolver)(nil).ProxyURLForHost), ctx, host, feedID)
 }

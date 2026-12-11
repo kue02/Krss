@@ -1,5 +1,6 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Header, ListBox, ListBoxItem, Select as HeroSelect } from "@heroui/react";
+import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -34,8 +35,10 @@ export interface SelectSection {
 }
 
 interface SelectProps {
-  value: string;
-  onChange: (value: string) => void;
+  /** 单选值；多选模式下不需要 */
+  value?: string;
+  /** 单选回调；多选模式下改用 onValuesChange */
+  onChange?: (value: string) => void;
   /**
    * 多选模式：给了 selectionMode="multiple" 就改用 values / onValuesChange
    *（HeroUI 的 Select 原生支持多选，这里只是把「Set<string> ↔ string[]」这层转换包进来）。
@@ -44,6 +47,13 @@ interface SelectProps {
   selectionMode?: "single" | "multiple";
   values?: string[];
   onValuesChange?: (values: string[]) => void;
+  /**
+   * 触发器上的自定义展示（多选时默认什么都不显示，react-aria 只认单选值）。
+   * 当前选中项的 label 由组件算好传进来；返回 null 时回落到默认的 Select.Value，空白由 placeholder 兜底。
+   */
+  renderValue?: (selected: SelectOption[]) => ReactNode;
+  /** 多选的下拉列表要 items 映射，默认用选项 label；要给「已选 N 项」这类文案时可覆盖 */
+  itemTextValue?: (option: SelectOption) => string;
   /** 平铺选项；与 sections 必传其一（由下面的判别联合在编译期强制） */
   options?: SelectOption[];
   /** 分组选项；与 options 二选一 */
@@ -79,11 +89,16 @@ export function Select(props: SelectComponentProps) {
     selectionMode = "single",
     values,
     onValuesChange,
+    renderValue,
+    itemTextValue,
   } = props as Omit<SelectProps, "options" | "sections"> & {
     options?: SelectOption[];
     sections?: SelectSection[];
   };
   const multiple = selectionMode === "multiple";
+  if (!multiple && onChange === undefined) {
+    throw new Error("Select：单选模式必须给 onChange（多选请用 selectionMode=\"multiple\"）");
+  }
   /**
    * 空串选项的哨兵 key。
    *
@@ -103,15 +118,27 @@ export function Select(props: SelectComponentProps) {
     <ListBoxItem
       key={keyOf(option.value)}
       id={keyOf(option.value)}
-      textValue={option.label}
+      textValue={(itemTextValue ?? ((item) => item.label))(option)}
       isDisabled={option.disabled}
     >
-      <span className="flex w-full items-center justify-between gap-3">
-        <span className="truncate">{option.label}</span>
-        {option.hint ? (
-          <span className="shrink-0 text-xs text-muted-foreground">{option.hint}</span>
-        ) : null}
-      </span>
+      {/* 多选时 react-aria 只给 aria-selected 不给 data-selected，HeroUI 的勾选指示器默认不亮，所以这里补一个
+          （照 Dropdown.Menu 的写法：用 [data-selected] 驱动，颜色全走 HeroUI 的 currentColor/text-primary） */}
+      {multiple ? (
+        <span className="flex w-full items-center justify-between gap-3">
+          <span className="truncate">{option.label}</span>
+          {option.hint ? (
+            <span className="shrink-0 text-xs text-muted-foreground">{option.hint}</span>
+          ) : null}
+          <Check className="size-4 shrink-0 text-primary opacity-0 group-data-[selected]:opacity-100" />
+        </span>
+      ) : (
+        <span className="flex w-full items-center justify-between gap-3">
+          <span className="truncate">{option.label}</span>
+          {option.hint ? (
+            <span className="shrink-0 text-xs text-muted-foreground">{option.hint}</span>
+          ) : null}
+        </span>
+      )}
     </ListBoxItem>
   );
 
@@ -122,12 +149,27 @@ export function Select(props: SelectComponentProps) {
   const selectionProps = (multiple
     ? {
         selectionMode: "multiple" as const,
-        selectedKeys: new Set((values ?? []).map(keyOf)),
+        /**
+         * 多选走 `value`（数组）而不是 `selectedKeys`：react-stately 的 useSelectState 在多选时
+         * 只认 value/defaultValue，`selectedKeys` 传进去不生效（选项 aria-selected 恒 false）；
+         * 并且多选的 `onSelectionChange` 根本不触发，变更只从 `onChange` 出来。
+         */
+        value: (values ?? []).map(keyOf),
+        onChange: (next: string[] | null) => {
+          onValuesChange?.((next ?? []).map((key) => valueOf(String(key))));
+        },
       }
     : {
         selectionMode: "single" as const,
-        selectedKey: value === "" ? (hasEmptyOption ? EMPTY_KEY : null) : value,
+        selectedKey:
+          value === undefined || value === ""
+            ? hasEmptyOption
+              ? EMPTY_KEY
+              : null
+            : value,
       }) as ComponentProps<typeof HeroSelect>;
+  const selectedOptions = allOptions.filter((option) => (values ?? []).includes(option.value));
+  const customValue = renderValue ? renderValue(selectedOptions) : null;
   return (
     <HeroSelect
       {...selectionProps}
@@ -135,23 +177,19 @@ export function Select(props: SelectComponentProps) {
       placeholder={placeholder}
       isDisabled={disabled}
       onSelectionChange={(keys) => {
-        // HeroUI 这里沿用了单选 typing（Key | null），多选时运行时给的是 Set —— 按实际形状分派
+        // 单选走 selectedKey / onSelectionChange；多选在 react-aria 里只从 onChange 出来
+        // （useSelectState 多选分支不派发 onSelectionChange），改动见上面的 selectionProps。
+        if (multiple) return;
         const raw: unknown = keys;
-        if (multiple) {
-          if (raw === "all") {
-            onValuesChange?.(allOptions.map((option) => option.value));
-            return;
-          }
-          onValuesChange?.(raw instanceof Set ? [...raw].map(String).map(valueOf) : []);
-          return;
-        }
         const key = raw === "all" ? null : (raw as string | null);
-        onChange(key === null ? "" : valueOf(String(key)));
+        onChange?.(key === null ? "" : valueOf(String(key)));
       }}
       className={cn("w-full", className)}
     >
       <HeroSelect.Trigger className="w-full">
-        <HeroSelect.Value className="truncate" />
+        <HeroSelect.Value className="truncate">
+          {customValue ? () => customValue : undefined}
+        </HeroSelect.Value>
         <HeroSelect.Indicator />
       </HeroSelect.Trigger>
       <HeroSelect.Popover>

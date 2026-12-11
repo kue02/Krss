@@ -41,6 +41,10 @@ type aiSettingsResponse struct {
 	SceneTranslate  string `json:"sceneTranslate"`
 	SceneSummary    string `json:"sceneSummary"`
 	SceneAutomation string `json:"sceneAutomation"`
+	// SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。
+	SceneQuality string `json:"sceneQuality"`
+	// QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。
+	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
 
 type aiSettingsRequest struct {
@@ -67,6 +71,10 @@ type aiSettingsRequest struct {
 	SceneTranslate  string `json:"sceneTranslate"`
 	SceneSummary    string `json:"sceneSummary"`
 	SceneAutomation string `json:"sceneAutomation"`
+	// SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。
+	SceneQuality string `json:"sceneQuality"`
+	// QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。
+	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
 
 type aiTestRequest struct {
@@ -293,6 +301,9 @@ func (h *SettingsHandler) GetAISettings(c echo.Context) error {
 		SceneTranslate:  settings.SceneTranslate,
 		SceneSummary:    settings.SceneSummary,
 		SceneAutomation: settings.SceneAutomation,
+		SceneQuality:    settings.SceneQuality,
+
+		QualityRescoreOnFullText: settings.QualityRescoreOnFullText,
 	})
 }
 
@@ -352,22 +363,24 @@ func (h *SettingsHandler) UpdateAISettings(c echo.Context) error {
 	}
 
 	settings := &service.AISettings{
-		Provider:          req.Provider,
-		APIKey:            req.APIKey,
-		BaseURL:           req.BaseURL,
-		Model:             req.Model,
-		RequestOptions:    req.RequestOptions,
-		SummaryLanguage:   req.SummaryLanguage,
-		AutoTranslate:     req.AutoTranslate,
-		AutoSummary:       req.AutoSummary,
-		RateLimit:         req.RateLimit,
-		TranslateChannel:  req.TranslateChannel,
-		TranslateChannels: req.TranslateChannels,
-		SceneTranslate:    req.SceneTranslate,
-		SceneSummary:      req.SceneSummary,
-		SceneAutomation:   req.SceneAutomation,
-		FallbackToModel:   req.FallbackToModel,
-		UseProxy:          useProxy,
+		Provider:                 req.Provider,
+		APIKey:                   req.APIKey,
+		BaseURL:                  req.BaseURL,
+		Model:                    req.Model,
+		RequestOptions:           req.RequestOptions,
+		SummaryLanguage:          req.SummaryLanguage,
+		AutoTranslate:            req.AutoTranslate,
+		AutoSummary:              req.AutoSummary,
+		RateLimit:                req.RateLimit,
+		TranslateChannel:         req.TranslateChannel,
+		TranslateChannels:        req.TranslateChannels,
+		SceneTranslate:           req.SceneTranslate,
+		SceneSummary:             req.SceneSummary,
+		SceneAutomation:          req.SceneAutomation,
+		SceneQuality:             req.SceneQuality,
+		QualityRescoreOnFullText: req.QualityRescoreOnFullText,
+		FallbackToModel:          req.FallbackToModel,
+		UseProxy:                 useProxy,
 
 		Providers:        req.Providers,
 		ActiveProviderID: req.ActiveProviderID,

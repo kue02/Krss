@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -19,10 +20,15 @@ const maxEntryReadBatchIDs = 1000
 type EntryHandler struct {
 	service            service.EntryService
 	readabilityService service.ReadabilityService
+	qualityScorer      service.QualityAutoScorer
 }
 
-func NewEntryHandler(service service.EntryService, readabilityService service.ReadabilityService) *EntryHandler {
-	return &EntryHandler{service: service, readabilityService: readabilityService}
+func NewEntryHandler(service service.EntryService, readabilityService service.ReadabilityService, qualityScorer ...service.QualityAutoScorer) *EntryHandler {
+	h := &EntryHandler{service: service, readabilityService: readabilityService}
+	if len(qualityScorer) > 0 {
+		h.qualityScorer = qualityScorer[0]
+	}
+	return h
 }
 
 func (h *EntryHandler) RegisterRoutes(g *echo.Group) {
@@ -36,6 +42,7 @@ func (h *EntryHandler) RegisterRoutes(g *echo.Group) {
 	g.PATCH("/entries/:id/starred", h.UpdateStarredStatus)
 	g.POST("/entries/:id/unmute", h.Unmute)
 	g.POST("/entries/:id/fetch-readable", h.FetchReadable)
+	g.POST("/entries/:id/quality/rescore", h.RescoreQuality)
 	g.GET("/entries/:id/original-site", h.OriginalSite)
 	g.POST("/entries/mark-read", h.MarkAllAsRead)
 	g.DELETE("/entries/readability-cache", h.ClearReadabilityCache)
@@ -545,7 +552,33 @@ func (h *EntryHandler) FetchReadable(c echo.Context) error {
 	}
 
 	logger.Info("readability fetched", "module", "handler", "action", "fetch", "resource", "entry", "result", "ok", "entry_id", id)
+	// 只有显式 rescore=1（用户点按钮）才在抓到全文后重打质量分；后台预载不带该参数，不会自动重打分。
+	if c.QueryParam("rescore") == "1" && h.qualityScorer != nil {
+		go h.qualityScorer.RescoreEntryAsync(context.WithoutCancel(c.Request().Context()), id)
+		logger.Info("entry rescore after readable fetch", "module", "handler", "action", "rescore", "resource", "ai_quality", "result", "triggered", "entry_id", id)
+	}
 	return c.JSON(http.StatusOK, readableContentResponse{ReadableContent: content})
+}
+
+// RescoreQuality 用户手动「重新打分」：忽略“获取全文后重打分”开关，直接对当前条目重打分。
+// @Summary Rescore entry AI quality
+// @Description Re-run AI quality scoring for one entry (manual button in reader toolbar)
+// @Tags entries
+// @Produce json
+// @Param id path int true "Entry ID"
+// @Success 202 {object} map[string]string
+// @Failure 400 {object} errorResponse
+// @Router /entries/{id}/quality/rescore [post]
+func (h *EntryHandler) RescoreQuality(c echo.Context) error {
+	id, err := parseIDParam(c, "id")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid id"})
+	}
+	if h.qualityScorer != nil {
+		h.qualityScorer.RescoreEntryNowAsync(context.WithoutCancel(c.Request().Context()), id)
+	}
+	logger.Info("entry manual rescore requested", "module", "handler", "action", "rescore", "resource", "ai_quality", "result", "triggered", "entry_id", id)
+	return c.JSON(http.StatusAccepted, map[string]string{"status": "accepted"})
 }
 
 // OriginalSite 返回一份可由 Krss 同源托管的原站 HTML（仅插件接管的站点，如微信公众号）。

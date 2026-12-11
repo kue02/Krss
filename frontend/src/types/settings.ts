@@ -1,6 +1,6 @@
 import type { ContentType } from "./api";
 
-export type AIProvider = "openai" | "anthropic" | "compatible";
+export type AIProvider = "openai" | "anthropic" | "compatible" | "typesafe";
 
 export type RequestOptions = Record<string, unknown>;
 
@@ -47,6 +47,8 @@ export interface AISettings {
   useProxy: boolean;
   autoTranslate: boolean;
   autoSummary: boolean;
+  /** 获取全文后是否重新打分（issue #12）：用户主动抓全文后质量分会随正文重算，默认 true */
+  qualityRescoreOnFullText: boolean;
   rateLimit: number;
   /** 已保存的提供商列表；上面的 provider/apiKey/... 始终等于当前使用的那一份 */
   providers?: AIProviderConfig[];
@@ -56,6 +58,65 @@ export interface AISettings {
   sceneTranslate?: string;
   sceneSummary?: string;
   sceneAutomation?: string;
+  /** 质量打分场景（issue #12）；仅此场景允许选 typesafe 提供商 */
+  sceneQuality?: string;
+}
+
+/** 单条条目的 AI 质量打分结果（issue #12） */
+export interface EntryQualityItem {
+  title: string;
+  quality: number;
+  category: string;
+  isAd: boolean;
+  adProb: number;
+  isClickbait: boolean;
+  clickbaitProb: number;
+  confidence: number;
+  model: string;
+  providerName: string;
+  error?: string;
+  details?: EntryQualityDetails;
+}
+
+/** 打分明细：各维分/权重/整体档/证据，用于悬浮解释「为什么是这个分」。 */
+export interface EntryQualityDetails {
+  dimensions?: Record<string, number>;
+  weights?: Record<string, number>;
+  dimensionsMax?: number;
+  weighted?: number;
+  final?: number;
+  overall?: number;
+  overall_raw?: number;
+  source?: string;
+  confidence?: number;
+  evidence?: string[];
+  reason?: string;
+  categoryEvidence?: {
+    choice?: string;
+    confidence?: number;
+    probabilities?: Record<string, number>;
+  };
+  adEvidence?: { noul?: number; confidence?: number };
+  clickbaitEvidence?: { noul?: number; confidence?: number };
+}
+
+/** GET /api/ai/quality/labels 与批量打分接口的返回：entryId(字符串) → 结果 */
+export interface EntryQualityItemsResponse {
+  items: Record<string, EntryQualityItem>;
+}
+
+/** GET /api/ai/quality/history?limit=N 的一条：已打过分的条目 + 所属订阅 + 最近一次打分时间 */
+export interface QualityHistoryEntry {
+  entryId: string;
+  entry: EntryQualityItem;
+  feedId?: string;
+  feed?: string;
+  scoredAt?: string;
+}
+
+/** GET /api/ai/quality/history?limit=N 的返回：按最近一次打分时间倒序 */
+export interface QualityHistoryResponse {
+  scored: QualityHistoryEntry[];
 }
 
 export interface AITestRequest {

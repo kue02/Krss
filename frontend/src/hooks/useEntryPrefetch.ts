@@ -69,7 +69,7 @@ export async function runEntryPrefetch(args: {
   // 1) 阅读模式：先把正文抓回来（后端落库），并写进缓存 ⇒ 打开时零等待
   let readableContent = entry.readableContent;
   if (plan.readerMode && !readableContent && entry.url) {
-    readableContent = await fetchReadableContent(entry.id, signal);
+    readableContent = await fetchReadableContent(entry.id, signal, false, true);
     if (readableContent) onReadable(entry.id, readableContent);
   }
 

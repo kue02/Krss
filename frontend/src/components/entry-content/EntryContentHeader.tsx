@@ -76,6 +76,10 @@ interface EntryContentHeaderProps {
   isLoadingSummary?: boolean;
   hasSummary?: boolean;
   onToggleSummary?: () => void;
+  /** issue #12：手动重新打分（工具栏按钮）。 */
+  onRescoreQuality?: () => void;
+  /** 是否正在重新打分（按钮转圈）。 */
+  isRescoringQuality?: boolean;
   /** REQ3：AI 摘要失败时的错误（有值则摘要按钮转红并显示原因）。 */
   summaryError?: string | null;
   isTranslating?: boolean;
@@ -176,6 +180,8 @@ export function EntryContentHeader({
   isLoadingSummary,
   hasSummary,
   onToggleSummary,
+  onRescoreQuality,
+  isRescoringQuality,
   summaryError,
   isTranslating,
   hasTranslation,
@@ -460,11 +466,7 @@ export function EntryContentHeader({
           {inlineEditVisible && onToggleInlineEdit ? (
             <MobileActionSheetItem
               icon={<Baseline className="size-5" />}
-              label={t(
-                inlineEditMode
-                  ? "appearance_reading.inline_exit"
-                  : "appearance_reading.inline_enter",
-              )}
+              label={t("appearance_reading.entry_toolbar_item_appearance")}
               selected={inlineEditMode}
               onClick={() => {
                 setMoreOpen(false);
@@ -621,6 +623,21 @@ export function EntryContentHeader({
             <span className="truncate">{summaryTitle}</span>
           </DropdownMenuItem>
         );
+      case "quality":
+        if (!onRescoreQuality) return null;
+        return (
+          <DropdownMenuItem
+            className={itemClass}
+            disabled={isRescoringQuality}
+            onSelect={() => { void onRescoreQuality(); }}
+          >
+            <Sparkles
+              className={cn("size-4", isRescoringQuality && "animate-pulse")}
+            />
+            {t("entry.rescore_quality")}
+          </DropdownMenuItem>
+        );
+
       case "translate":
         if (!onToggleTranslation) return null;
         return (
@@ -681,13 +698,7 @@ export function EntryContentHeader({
             }}
           >
             <Baseline className="size-4 shrink-0" aria-hidden="true" />
-            <span>
-              {t(
-                inlineEditMode
-                  ? "appearance_reading.inline_exit"
-                  : "appearance_reading.inline_enter",
-              )}
-            </span>
+            <span>{t("appearance_reading.entry_toolbar_item_appearance")}</span>
           </DropdownMenuItem>
         );
       default:
@@ -801,6 +812,32 @@ export function EntryContentHeader({
               </button>
             </TooltipTrigger>
             <TooltipContent>{summaryTooltip}</TooltipContent>
+          </Tooltip>
+        );
+
+      case "quality":
+        if (!onRescoreQuality) return null;
+        return (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={onRescoreQuality}
+                disabled={isRescoringQuality}
+                aria-label={t("entry.rescore_quality")}
+                className={cn(
+                  "no-drag-region flex size-9 items-center justify-center rounded-full transition-colors duration-200 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50",
+                  isRescoringQuality
+                    ? "bg-item-active text-foreground"
+                    : "text-muted-foreground hover:bg-item-hover hover:text-foreground",
+                )}
+              >
+                <Sparkles
+                  className={cn("size-5", isRescoringQuality && "animate-pulse")}
+                />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>{t("entry.rescore_quality")}</TooltipContent>
           </Tooltip>
         );
 
@@ -967,7 +1004,7 @@ export function EntryContentHeader({
                 : "text-muted-foreground hover:bg-item-hover hover:text-foreground",
             )}
           >
-            <Volume2 className="size-5" />
+            <Volume2 className="size-[18px]" />
           </button>
         );
 
@@ -981,16 +1018,8 @@ export function EntryContentHeader({
           <button
             type="button"
             onClick={onToggleInlineEdit}
-            title={t(
-              inlineEditMode
-                ? "appearance_reading.inline_exit"
-                : "appearance_reading.inline_enter",
-            )}
-            aria-label={t(
-              inlineEditMode
-                ? "appearance_reading.inline_exit"
-                : "appearance_reading.inline_enter",
-            )}
+            title={t("appearance_reading.entry_toolbar_item_appearance")}
+            aria-label={t("appearance_reading.entry_toolbar_item_appearance")}
             className={cn(
               "no-drag-region flex size-9 items-center justify-center rounded-full transition-colors duration-200 active:scale-95",
               inlineEditMode

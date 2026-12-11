@@ -23,6 +23,7 @@ type filterFixture struct {
 	entries repository.EntryRepository
 	feeds   repository.FeedRepository
 	filters repository.FilterRepository
+	quality repository.EntryAIQualityRepository
 }
 
 func newFilterFixture(t *testing.T) *filterFixture {
@@ -32,6 +33,7 @@ func newFilterFixture(t *testing.T) *filterFixture {
 	feedRepo := repository.NewFeedRepository(dbConn)
 	folderRepo := repository.NewFolderRepository(dbConn)
 	filterRepo := repository.NewFilterRepository(dbConn)
+	qualityRepo := repository.NewEntryAIQualityRepository(dbConn)
 
 	return &filterFixture{
 		db: dbConn,
@@ -40,10 +42,12 @@ func newFilterFixture(t *testing.T) *filterFixture {
 			Entries: entryRepo,
 			Feeds:   feedRepo,
 			Folders: folderRepo,
+			Quality: qualityRepo,
 		}),
 		entries: entryRepo,
 		feeds:   feedRepo,
 		filters: filterRepo,
+		quality: qualityRepo,
 	}
 }
 

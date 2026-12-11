@@ -6,14 +6,15 @@ import {
 } from "./entry-toolbar";
 
 describe("normalizeEntryToolbar", () => {
-  it("默认：正文外观收进「更多」，其余在工具栏", () => {
+  it("默认：正文外观与朗读收进「更多」，其余在工具栏", () => {
     const byId = Object.fromEntries(
       defaultEntryToolbar().map((i) => [i.id, i.placement]),
     );
     expect(byId.appearance).toBe("more");
+    expect(byId.speak).toBe("more");
     expect(
       defaultEntryToolbar()
-        .filter((i) => i.id !== "appearance")
+        .filter((i) => i.id !== "appearance" && i.id !== "speak")
         .every((i) => i.placement === "toolbar"),
     ).toBe(true);
   });
@@ -44,7 +45,7 @@ describe("normalizeEntryToolbar", () => {
 
   it("缺失项补回、脏值回落 toolbar", () => {
     const out = normalizeEntryToolbar([{ id: "star", placement: "bogus" }]);
-    expect(out).toHaveLength(10);
+    expect(out).toHaveLength(11);
     expect(out[0]).toEqual({ id: "star", placement: "toolbar" });
   });
 });

@@ -2,11 +2,11 @@
 package repository
 
 import (
-	"github.com/kue02/krss/sdk/model"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/kue02/krss/sdk/model"
 	"strings"
 	"time"
 
@@ -34,6 +34,9 @@ type EntryListFilter struct {
 	// ContentTruncate 列表 content 截断字符数：0 = 全文；>0 则 SELECT 里 content 取 substr(content,1,N)。
 	// readable_content 在 List/Search 里一律不传（规则/视图求值只用 content，见 buildEntryContext；全文细读走 GetByID）。
 	ContentTruncate int
+	// OnlyQualityAutoScore 仅取 quality_auto_score=1（订阅级自动质量打分开启）的订阅条目。
+	// 用于「给最近 N 篇打分」时按已启用自动质量打分的订阅筛选；NULL（未设置/跟随全局）与 0 都天然排除。
+	OnlyQualityAutoScore bool
 }
 
 // ListContentTruncate 列表/搜索默认的 content 截断字符数：卡片只需要开头一点正文，全文细读走 GetByID。
@@ -311,7 +314,7 @@ func (r *entryRepository) List(ctx context.Context, filter EntryListFilter) ([]m
 	`
 
 	var conditions []string
-	needFeedsJoin := filter.FolderID != nil || len(filter.FolderIDs) > 0 || filter.ContentType != nil
+	needFeedsJoin := filter.FolderID != nil || len(filter.FolderIDs) > 0 || filter.ContentType != nil || filter.OnlyQualityAutoScore
 
 	if needFeedsJoin {
 		query += " INNER JOIN feeds f ON e.feed_id = f.id"
@@ -334,6 +337,11 @@ func (r *entryRepository) List(ctx context.Context, filter EntryListFilter) ([]m
 	if filter.ContentType != nil {
 		conditions = append(conditions, "f.type = ?")
 		args = append(args, *filter.ContentType)
+	}
+
+	if filter.OnlyQualityAutoScore {
+		// quality_auto_score 为 NULL（未设置/跟随全局）时 = 1 为假，天然排除，只有 =1 才算已启用。
+		conditions = append(conditions, "f.quality_auto_score = 1")
 	}
 
 	if len(filter.FeedIDs) > 0 {
@@ -410,7 +418,7 @@ func (r *entryRepository) Count(ctx context.Context, filter EntryListFilter) (in
 	var args []interface{}
 	query := `SELECT COUNT(*) FROM entries e`
 	var conditions []string
-	needFeedsJoin := filter.FolderID != nil || len(filter.FolderIDs) > 0 || filter.ContentType != nil
+	needFeedsJoin := filter.FolderID != nil || len(filter.FolderIDs) > 0 || filter.ContentType != nil || filter.OnlyQualityAutoScore
 	if needFeedsJoin {
 		query += " INNER JOIN feeds f ON e.feed_id = f.id"
 	}
@@ -426,6 +434,11 @@ func (r *entryRepository) Count(ctx context.Context, filter EntryListFilter) (in
 	if filter.ContentType != nil {
 		conditions = append(conditions, "f.type = ?")
 		args = append(args, *filter.ContentType)
+	}
+
+	if filter.OnlyQualityAutoScore {
+		// quality_auto_score 为 NULL（未设置/跟随全局）时 = 1 为假，天然排除，只有 =1 才算已启用。
+		conditions = append(conditions, "f.quality_auto_score = 1")
 	}
 	if len(filter.FeedIDs) > 0 {
 		placeholders := strings.Repeat("?,", len(filter.FeedIDs))

@@ -882,3 +882,40 @@ func TestEntryRepository_DeleteReadUnstarredHonorsEntryRetention(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT hash FROM entry_tombstones`).Scan(&tombHash))
 	require.Equal(t, hashString(oldURL), tombHash)
 }
+
+// OnlyQualityAutoScore：只返回订阅级自动质量打分开启（feeds.quality_auto_score = 1）的订阅条目；
+// NULL（未设置/跟随全局）与 0 都被排除。List 与 Count 必须同口径。
+func TestEntryRepository_ListOnlyQualityAutoScore(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := repository.NewEntryRepository(db)
+	ctx := context.Background()
+
+	enabledFeed := testutil.SeedFeed(t, db, model.Feed{Title: "enabled", URL: "u1"})
+	nullFeed := testutil.SeedFeed(t, db, model.Feed{Title: "null", URL: "u2"})
+	disabledFeed := testutil.SeedFeed(t, db, model.Feed{Title: "disabled", URL: "u3"})
+
+	// quality_auto_score 是三态列，SeedFeed 不写它（默认 NULL）；这里按需更新为 1 / 0。
+	_, err := db.ExecContext(ctx, `UPDATE feeds SET quality_auto_score = 1 WHERE id = ?`, enabledFeed)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE feeds SET quality_auto_score = 0 WHERE id = ?`, disabledFeed)
+	require.NoError(t, err)
+
+	enabledEntry := testutil.SeedEntry(t, db, model.Entry{FeedID: enabledFeed, URL: stringPtr("https://example.com/enabled")})
+	testutil.SeedEntry(t, db, model.Entry{FeedID: nullFeed, URL: stringPtr("https://example.com/null")})
+	testutil.SeedEntry(t, db, model.Entry{FeedID: disabledFeed, URL: stringPtr("https://example.com/disabled")})
+
+	entries, err := repo.List(ctx, repository.EntryListFilter{OnlyQualityAutoScore: true})
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, enabledEntry, entries[0].ID, "只返回 quality_auto_score=1 订阅的条目")
+
+	// 不带过滤时应看到全部 3 条，确认其他订阅的条目本身存在、只是被过滤掉。
+	all, err := repo.List(ctx, repository.EntryListFilter{})
+	require.NoError(t, err)
+	require.Len(t, all, 3)
+
+	// Count 与 List 同口径。
+	count, err := repo.Count(ctx, repository.EntryListFilter{OnlyQualityAutoScore: true})
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+}

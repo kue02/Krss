@@ -19,6 +19,9 @@ import { BackToTopButton } from "./BackToTopButton";
 import { ArticleProse } from "./ArticleProse";
 import { ReadingInlineInspector, type InlineAnchor } from "./ReadingInlineInspector";
 import { SocialAuthorHeader } from "./SocialAuthorHeader";
+import { QualityBadges } from "@/components/entry-list/quality-badges";
+import { useListQualityLabels } from "@/hooks/useListQualityLabels";
+import { useQualityStore } from "@/stores/quality-store";
 import type { Entry } from "@/types/api";
 
 interface EntryContentBodyProps {
@@ -67,6 +70,9 @@ export function EntryContentBody({
   const { publishedLong, readingTime } = useEntryMeta(entry, displayContent);
   const { data: feeds = [] } = useFeeds();
   const sourceFeed = feeds.find((feed) => feed.id === entry.feedId);
+  // issue #12 阶段二：正文页也显示质量标记。单独取这一条的质量标签（进入详情页时按需拉一次）。
+  useListQualityLabels({ entries: [entry], enabled: true, resetKey: entry.id });
+  const qualityLabel = useQualityStore((state) => state.labels[entry.id]);
   const [iconFailed, setIconFailed] = useState(false);
   useEffect(() => {
     setIconFailed(false);
@@ -232,6 +238,13 @@ export function EntryContentBody({
           {readingTime}
         </span>
       ),
+    });
+  }
+  // issue #12 阶段二：已打分才在署名行挂质量标记（未打分不占位、不留孤立间隔符）。
+  if (qualityLabel && !qualityLabel.error) {
+    bylineFields.push({
+      key: "quality",
+      node: <QualityBadges entryId={entry.id} />,
     });
   }
 

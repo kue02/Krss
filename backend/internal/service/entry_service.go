@@ -97,6 +97,9 @@ type EntryService interface {
 	// WithCacheSettings 装上缓存清理设置来源（1123）：清理时按保留期计算时间门槛。
 	// builder 形状同 WithPlugins：main.go 构造处一行接上，不传 = 用默认保留期。
 	WithCacheSettings(settings SettingsService) EntryService
+	// WithAIQuality 装上质量打分库（issue #12 阶段二）：筛选视图里质量类字段的求值来源。
+	// 不传 = 质量条件一律按「未打分 → 不匹配」处理。
+	WithAIQuality(repo repository.EntryAIQualityRepository) EntryService
 }
 
 // entryProcessorTimeout 单个阅读期处理器的超时（插件运行时安全）。
@@ -115,6 +118,8 @@ type entryService struct {
 	processorTimeout time.Duration
 	// settings 缓存清理设置来源（1123）；nil = 用默认保留期（30/180 天）。
 	settings SettingsService
+	// aiQuality 质量打分类字段来源（issue #12 阶段二）；nil = 质量条件按未打分处理。
+	aiQuality repository.EntryAIQualityRepository
 }
 
 func NewEntryService(
@@ -151,6 +156,12 @@ func (s *entryService) WithEntryProcessorTimeout(timeout time.Duration) EntrySer
 // WithCacheSettings 装上缓存清理设置来源（1123）：不传 = 清理时用默认保留期。
 func (s *entryService) WithCacheSettings(settings SettingsService) EntryService {
 	s.settings = settings
+	return s
+}
+
+// WithAIQuality 装上质量打分库（issue #12 阶段二）：筛选视图里质量类字段的求值来源。
+func (s *entryService) WithAIQuality(repo repository.EntryAIQualityRepository) EntryService {
+	s.aiQuality = repo
 	return s
 }
 
@@ -379,6 +390,7 @@ func (s *entryService) listByView(ctx context.Context, viewID int64, params Entr
 	}
 
 	now := time.Now()
+	qualityMap := loadEntryQualityMap(ctx, s.aiQuality, candidates)
 	matched := make([]model.Entry, 0, limit)
 	skipped := 0
 	for _, entry := range candidates {
@@ -389,7 +401,7 @@ func (s *entryService) listByView(ctx context.Context, viewID int64, params Entr
 		if !ScopeMatches(view, feed) {
 			continue
 		}
-		entryCtx := buildEntryContext(entry, feed, folderNames)
+		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
 		// 视图不执行动作，AI 条件自然也不该在浏览列表时花钱：这里不注入判定函数（判不成 = 不命中）
 		if !MatchConditions(entryCtx, view.Conditions, now, nil) {
 			continue
@@ -460,6 +472,7 @@ func (s *entryService) ListViewMatchedFeeds(ctx context.Context, viewID int64, c
 	}
 
 	now := time.Now()
+	qualityMap := loadEntryQualityMap(ctx, s.aiQuality, candidates)
 	counts := make(map[int64]int)
 	titles := make(map[int64]string)
 	for _, entry := range candidates {
@@ -470,7 +483,7 @@ func (s *entryService) ListViewMatchedFeeds(ctx context.Context, viewID int64, c
 		if !ScopeMatches(view, feed) {
 			continue
 		}
-		entryCtx := buildEntryContext(entry, feed, folderNames)
+		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
 		// 视图不执行动作，AI 条件自然也不该在浏览时花钱：这里不注入判定函数（判不成 = 不命中）。
 		if !MatchConditions(entryCtx, view.Conditions, now, nil) {
 			continue

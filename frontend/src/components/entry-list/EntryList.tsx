@@ -23,6 +23,7 @@ import { useGeneralSettings } from "@/hooks/useGeneralSettings";
 import { useEntryPrefetch } from "@/hooks/useEntryPrefetch";
 import { useListTranslations } from "@/hooks/useListTranslations";
 import { useListSummaryStatuses } from "@/hooks/useListSummaryStatuses";
+import { useListQualityLabels } from "@/hooks/useListQualityLabels";
 import { useRefreshStatus } from "@/hooks/useRefreshStatus";
 import { queryClient } from "@/lib/queryClient";
 import {
@@ -1095,6 +1096,13 @@ export function EntryList({
     entries,
     targetLanguage,
     enabled: isActive && (isSocialView || isNotificationTimeline),
+    resetKey: scrollKey,
+  });
+
+  // 列表卡片的 AI 质量标签（issue #12 阶段二）：批量只读拉取当前可见条目，未打分不显示。
+  useListQualityLabels({
+    entries,
+    enabled: isActive,
     resetKey: scrollKey,
   });
 

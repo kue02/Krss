@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
+	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -99,6 +102,11 @@ type AIService interface {
 	// Returns the number of deleted records for each type.
 	ClearAllCache(ctx context.Context) (summaries, translations, listTranslations int64, err error)
 
+	// JudgeQuality 对一篇文章做质量打分/分类（issue #12）：可按场景配置走 TypeSafe（Jev）
+	// 或普通模型提供商的 Complete()。只计算、不落库，落库由调用方（质量打分 handler）用
+	// EntryAIQualityRepository 完成，因为这里拿不到 entryID。
+	JudgeQuality(ctx context.Context, title, content string) (*QualityScore, error)
+
 	// Complete 与 ModelName 让过滤规则侧复用同一套 AI 配置（AI 条件判定、自然语言建规则）。
 	Complete(ctx context.Context, systemPrompt, content string) (string, error)
 	ModelName(ctx context.Context) string
@@ -108,6 +116,16 @@ type AIService interface {
 	// TTS 模型与音色读 ai.tts_model / ai.tts_voice，缺省 tts-1 / alloy。
 	// 只解析配置、不发请求；endpoint 代理层拿到它自己打 {baseURL}/audio/speech。
 	GetTTSConfig(ctx context.Context, providerID string) (TTSConfig, error)
+
+	// QualitySceneReady 报告「质量打分场景」当前是否解析得到可用提供商（TypeSafe 或普通模型）。
+	// 入库自动打分（issue #12 阶段二）据此在「场景没配好」时直接跳过，不逐条抛错。
+	QualitySceneReady(ctx context.Context) bool
+
+	// WithRouteResolver 装配「按域解析代理」路由器（ProxySourceService 实现），
+	// 让 AI 出网始终遵循域名代理规则，而不只看 ai.use_proxy。
+	WithRouteResolver(resolver AIProxyRouteResolver) AIService
+	// SetClientFactory 装配网络客户端工厂（按域规则 / smart 建客户端）。
+	SetClientFactory(factory *network.ClientFactory) AIService
 }
 
 // TTSConfig 是语音合成代理所需的已解析配置（不含请求内容）。
@@ -128,10 +146,31 @@ type aiService struct {
 	rateLimiter         *ai.RateLimiter
 	// clientFactory：走「设置 → 网络」里配的代理（免 key 翻译通道要用；为 nil 时退回默认客户端）
 	clientFactory *network.ClientFactory
+	// routeResolver：按目标域解析代理规则（ProxySourceService 实现）。有它时域名规则始终生效，
+	// 不再只由 ai.use_proxy 决定是否走代理。
+	routeResolver AIProxyRouteResolver
 	// 预载落缓存（WarmTranslation）的 single-flight 表：key = entryID|可读|语言。
 	// 没有它，预载滚动路过同一条目会重复翻好几遍（每遍都是真金白银的模型/通道调用）。
 	warmMu       sync.Mutex
 	warmInFlight map[string]struct{}
+}
+
+// AIProxyRouteResolver 按目标域解析应使用的代理（由 ProxySourceService 实现）。
+// 域名规则命中「直连」时返回 ok=true 且 URL 为空，表示该域显式直连、优先于全局 / ai.use_proxy。
+type AIProxyRouteResolver interface {
+	ProxyURLForHost(ctx context.Context, host string, feedID int64) (string, bool)
+}
+
+// WithRouteResolver 装配按域解析代理的路由器，返回自身便于链式装配。
+func (s *aiService) WithRouteResolver(resolver AIProxyRouteResolver) AIService {
+	s.routeResolver = resolver
+	return s
+}
+
+// SetClientFactory 装配网络客户端工厂，返回自身便于链式装配。
+func (s *aiService) SetClientFactory(factory *network.ClientFactory) AIService {
+	s.clientFactory = factory
+	return s
 }
 
 // NewAIService creates a new AI service.
@@ -300,11 +339,10 @@ const freeTranslateTimeout = 20 * time.Second
 // entryID > 0 时按「这条条目所属订阅」生效的代理（订阅 → 文件夹父级链 → 全局）；
 // 拿不到条目信息时退回全局那份，行为与改造前一致。
 func (s *aiService) httpClientForTranslate(ctx context.Context, entryID int64) *http.Client {
-	// 免费翻译也受 ai.use_proxy 约束：开着走代理（含智能代理），关掉直接连。
-	if s.aiProxyEnabled(ctx) && s.clientFactory != nil {
-		return s.clientFactory.NewHTTPClientForFeed(ctx, s.feedIDForEntry(ctx, entryID), freeTranslateTimeout)
-	}
-	return &http.Client{Timeout: freeTranslateTimeout}
+	// 免费翻译目标主机不固定（多通道），交给 aiHTTPClientFor 在「目标未知」分支用
+	// 按域路由的 transport 逐请求解析：域名代理规则始终生效。
+	client, _ := s.aiHTTPClientFor(ctx, nil, s.feedIDForEntry(ctx, entryID), freeTranslateTimeout)
+	return client
 }
 
 // feedIDForEntry 由条目反查订阅 id（免费翻译通道要按来源取代理）；查不到返回 0（= 走全局）。
@@ -328,12 +366,111 @@ func (s *aiService) aiProxyEnabled(ctx context.Context) bool {
 	return st.Value == "true"
 }
 
-// newAIProvider 构造模型提供商：开关开着且有代理工厂时注入按订阅解析的 HTTP 客户端
-// （timeout=0 不设客户端超时，靠 ctx 控制；含 smart: 智能代理）。
-func (s *aiService) newAIProvider(ctx context.Context, entryID int64, cfg ai.Config) (ai.Provider, error) {
-	if s.aiProxyEnabled(ctx) && s.clientFactory != nil {
-		cfg.HTTPClient = s.clientFactory.NewHTTPClientForFeed(ctx, s.feedIDForEntry(ctx, entryID), 0)
+// aiDirectClient 返回「显式直连」客户端：Transport.Proxy=nil，
+// 即使用户开了全局代理 / ai.use_proxy，也不覆盖某域「显式直连」的声明。
+func aiDirectClient(timeout time.Duration) *http.Client {
+	return &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: timeout}
+}
+
+// aiDefinitelyDirect 报告目标域是否被域名规则「显式声明为直连」。
+// 只有拿到 routeResolver、解析成功且 URL 为空才算直连；解析不到规则一律 false。
+func (s *aiService) aiDefinitelyDirect(ctx context.Context, target *url.URL) bool {
+	if s.routeResolver == nil || target == nil || target.Hostname() == "" {
+		return false
 	}
+	proxyURL, ok := s.routeResolver.ProxyURLForHost(ctx, target.Hostname(), 0)
+	return ok && proxyURL == ""
+}
+
+// aiHTTPClient 按域名规则为 AI 出网选客户端（feedID=0，AI 调用无订阅上下文）。
+func (s *aiService) aiHTTPClient(ctx context.Context, target *url.URL, timeout time.Duration) *http.Client {
+	client, _ := s.aiHTTPClientFor(ctx, target, 0, timeout)
+	return client
+}
+
+// aiHTTPClientFor 是核心选路逻辑，同时返回「本次代理说明」用于错误提示
+// （"direct" 或代理 host:port）。优先级：
+//  1. 域名规则命中代理 → 用工厂客户端（内部按域解析，含 smart）；
+//  2. 域名规则显式直连 → 显式直连（压过全局 / ai.use_proxy）；
+//  3. 目标域未知（免费翻译多主机、provider 默认基址）→ 用工厂的按域路由 transport 逐请求解析；
+//  4. 其余（无规则 / 未配 routeResolver）→ 旧逻辑：ai.use_proxy 开且工厂在则走工厂，否则默认直连。
+func (s *aiService) aiHTTPClientFor(ctx context.Context, target *url.URL, feedID int64, timeout time.Duration) (*http.Client, string) {
+	host := ""
+	if target != nil {
+		host = target.Hostname()
+	}
+	if s.routeResolver != nil && s.clientFactory != nil {
+		if host == "" {
+			return s.clientFactory.NewHTTPClientForFeed(ctx, feedID, timeout), "route"
+		}
+		if s.aiDefinitelyDirect(ctx, target) {
+			return aiDirectClient(timeout), "direct"
+		}
+		if proxyURL, ok := s.routeResolver.ProxyURLForHost(ctx, host, feedID); ok && proxyURL != "" {
+			return s.clientFactory.NewHTTPClientForFeed(ctx, feedID, timeout), proxyDisplay(proxyURL)
+		}
+	}
+	if s.aiProxyEnabled(ctx) && s.clientFactory != nil {
+		return s.clientFactory.NewHTTPClientForFeed(ctx, feedID, timeout), "proxy"
+	}
+	return &http.Client{Timeout: timeout}, "direct"
+}
+
+// aiProxyLabel 返回本次出网走「直连」还是代理 host:port，用于 TypeSafe 错误提示。
+func (s *aiService) aiProxyLabel(ctx context.Context, target *url.URL, feedID int64) string {
+	host := ""
+	if target != nil {
+		host = target.Hostname()
+	}
+	if s.routeResolver != nil && host != "" {
+		if s.aiDefinitelyDirect(ctx, target) {
+			return "direct"
+		}
+		if proxyURL, ok := s.routeResolver.ProxyURLForHost(ctx, host, feedID); ok && proxyURL != "" {
+			return proxyDisplay(proxyURL)
+		}
+	}
+	if s.aiProxyEnabled(ctx) && s.clientFactory != nil {
+		return "proxy"
+	}
+	return "direct"
+}
+
+// proxyDisplay 把代理 URL（可能带 smart: 前缀）压成错误提示用的 host:port。
+func proxyDisplay(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "direct"
+	}
+	raw = strings.TrimPrefix(raw, "smart:")
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return raw
+}
+
+// aiTargetURL 取 provider 配置的 baseURL（TypeSafe 为空则回退默认基址）用于按域选代理。
+// 其余 provider 基址为空时返回 nil，让「目标未知」分支用按域路由 transport 逐请求解析。
+func aiTargetURL(cfg ai.Config) *url.URL {
+	base := strings.TrimSpace(cfg.BaseURL)
+	if base == "" && cfg.Provider == ai.ProviderTypeSafe {
+		base = ai.DefaultTypeSafeBaseURL
+	}
+	if base == "" {
+		return nil
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return nil
+	}
+	return u
+}
+
+// newAIProvider 构造模型提供商：按目标域选 HTTP 客户端（域名规则始终生效；
+// timeout=0 不设客户端超时，靠 ctx 控制；含 smart: 智能代理）。
+func (s *aiService) newAIProvider(ctx context.Context, entryID int64, cfg ai.Config) (ai.Provider, error) {
+	client, _ := s.aiHTTPClientFor(ctx, aiTargetURL(cfg), s.feedIDForEntry(ctx, entryID), 0)
+	cfg.HTTPClient = client
 	return ai.NewProvider(cfg)
 }
 
@@ -397,6 +534,8 @@ const (
 	SceneSummary AIScene = "summary"
 	// SceneAutomation 自动化：AI 条件判定 + 用文字创建规则（后端同一个 Complete()）。
 	SceneAutomation AIScene = "automation"
+	// SceneQuality 文章质量打分（issue #12）：只能选普通模型提供商或 TypeSafe（typesafe）。
+	SceneQuality AIScene = "quality"
 )
 
 // sceneSettingKey 场景 → settings KV 键。
@@ -408,6 +547,8 @@ func sceneSettingKey(scene AIScene) string {
 		return "ai.scene_summary"
 	case SceneAutomation:
 		return "ai.scene_automation"
+	case SceneQuality:
+		return "ai.scene_quality"
 	default:
 		return ""
 	}
@@ -433,6 +574,47 @@ func (s *aiService) getAIConfigForScene(ctx context.Context, scene AIScene) (ai.
 	settingsMap := make(map[string]string, len(settings))
 	for _, s := range settings {
 		settingsMap[s.Key] = s.Value
+	}
+
+	// P2-A：场景 provider:<id> 覆盖优先于扁平配置。指定了已保存的提供商时以它为准，
+	// 不再要求扁平 ai.api_key / ai.model 非空——质量打分常只配一张 typesafe 场景卡，
+	// 扁平（当前使用）那份可能是空的。清单里的密钥是原始值，可直接用于探测/调用。
+	if key := sceneSettingKey(scene); key != "" {
+		if after, ok := strings.CutPrefix(strings.TrimSpace(settingsMap[key]), "provider:"); ok {
+			id, modelOverride := splitSceneProvider(after)
+			if id != "" {
+				var saved []AIProviderConfig
+				if raw := settingsMap["ai.providers"]; raw != "" {
+					_ = json.Unmarshal([]byte(raw), &saved)
+				}
+				for _, item := range saved {
+					if item.ID != id || item.Provider == "" {
+						continue
+					}
+					cfg.Provider = item.Provider
+					cfg.ProviderName = item.Name
+					cfg.APIKey = item.APIKey
+					cfg.BaseURL = item.BaseURL
+					cfg.Model = item.Model
+					if modelOverride != "" {
+						cfg.Model = modelOverride
+					}
+					if item.RequestOptions != nil {
+						cfg.RequestOptions = item.RequestOptions
+					} else if val := settingsMap["ai.request_options"]; val != "" {
+						var ro map[string]any
+						if err := json.Unmarshal([]byte(val), &ro); err == nil {
+							cfg.RequestOptions = ro
+						}
+					}
+					if cfg.Model == "" {
+						return cfg, fmt.Errorf("AI model is not configured for provider %q", item.Name)
+					}
+					return cfg, nil
+				}
+				// 清单里没有这个 id（提供商被删）：按「跟随当前使用」处理，落到下方扁平逻辑
+			}
+		}
 	}
 
 	// Get provider
@@ -536,6 +718,420 @@ func (s *aiService) getAIConfigForScene(ctx context.Context, scene AIScene) (ai.
 	return cfg, nil
 }
 
+// QualityScore 一篇文章的质量打分结果（issue #12）。
+type QualityScore struct {
+	Quality       int            `json:"quality"`
+	Category      string         `json:"category"`
+	IsAd          bool           `json:"isAd"`
+	AdProb        float64        `json:"adProb"`
+	IsClickbait   bool           `json:"isClickbait"`
+	ClickbaitProb float64        `json:"clickbaitProb"`
+	Confidence    float64        `json:"confidence"`
+	Model         string         `json:"model"`
+	ProviderName  string         `json:"providerName"`
+	Details       map[string]any `json:"details,omitempty"`
+}
+
+const (
+	qualityTruncateRunes = 6000
+	qualityCallTimeout   = 30 * time.Second
+	// qualityCategoryUnknown 分类为空时兜底显示。
+	qualityCategoryUnknown = "未分类"
+)
+
+// qualityCategoryOptions 质量打分的固定分类选项（choice 类型 criteria：值→说明）。
+var qualityCategoryOptions = map[string]string{
+	"货真价实的干货": "实打实的内容，有信息量",
+	"新闻资讯":    "报道发生了什么",
+	"教程":      "手把手教怎么做",
+	"评测":      "产品/工具的体验与对比",
+	"观点评论":    "作者的主观看法",
+	"推广软文":    "带营销目的软文",
+}
+
+// JudgeQuality 对一篇文章做质量打分/分类（issue #12）。只计算、不落库。
+// 场景配置指向 TypeSafe 时走 Jev System One 的四个类型化问题；否则用普通提供商的 Complete()
+// 发 JSON 提示词并解析兜底。正文截断约 6000 rune，单次调用 30s 超时。
+func (s *aiService) JudgeQuality(ctx context.Context, title, content string) (*QualityScore, error) {
+	cfg, err := s.getAIConfigForScene(ctx, SceneQuality)
+	if err != nil {
+		return nil, err
+	}
+	trimmed := truncateRunes(strings.TrimSpace(content), qualityTruncateRunes)
+	reqCtx, cancel := context.WithTimeout(ctx, qualityCallTimeout)
+	defer cancel()
+
+	if cfg.Provider == ai.ProviderTypeSafe {
+		return s.judgeQualityTypeSafe(reqCtx, cfg, title, trimmed)
+	}
+	return s.judgeQualityModel(reqCtx, cfg, title, trimmed)
+}
+
+// judgeQualityTypeSafe 用 TypeSafe（Jev / System One）打分：一次 Ask 带一组问题。
+//
+// 问题按 qualityRubricDimensions 自动生成（与普通模型路径同一份 rubric）：
+//   - 每个维度一个 score 问题，criteria 是该维度有序行为锚点数组（下标即 0..len-1）；
+//   - quality 是整体 score 问题，criteria 是 qualityRubricOverallLevels（6 档，换算 score/5*100）；
+//   - category（choice）、is_ad / is_clickbait（noul）保持原样。
+//
+// 最终 quality = round((加权分 + 整体分) / 2)，加权规则见 weightQualityScore；缺某维时按剩余维度归一权重；
+// 若模型一个维度分都没给、只给了整体分 quality，则直接取整体分（不再与缺省的加权 0 平均）。
+// 分项全部写进 Details（dimensions / weights / overall / overall_raw / legend / weighted / final）。
+func (s *aiService) judgeQualityTypeSafe(ctx context.Context, cfg ai.Config, title, content string) (*QualityScore, error) {
+	target := aiTargetURL(cfg)
+	httpClient := s.aiHTTPClient(ctx, target, 0)
+	provider, err := ai.NewTypeSafeProvider(cfg.APIKey, cfg.BaseURL, cfg.Model, httpClient)
+	if err != nil {
+		return nil, err
+	}
+	provider.SetProxyLabel(s.aiProxyLabel(ctx, target, 0))
+	state := map[string]any{"title": title, "content": content}
+	questions := buildQualityTypeSafeQuestions()
+	resp, err := provider.Ask(ctx, state, questions)
+	if err != nil {
+		return nil, err
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("TypeSafe 返回空响应")
+	}
+	quality, confidence, details := composeQualityScore(resp.Answers)
+
+	category := strings.TrimSpace(resp.Answers["category"].Choice)
+	if category == "" {
+		category = qualityCategoryUnknown
+	}
+	adProb := noulOf(resp.Answers["is_ad"])
+	clickbaitProb := noulOf(resp.Answers["is_clickbait"])
+	details["provider"] = "typesafe"
+	details["answers"] = resp.Answers
+	return &QualityScore{
+		Quality:       quality,
+		Category:      category,
+		IsAd:          adProb >= 0.5,
+		AdProb:        adProb,
+		IsClickbait:   clickbaitProb >= 0.5,
+		ClickbaitProb: clickbaitProb,
+		Confidence:    confidence,
+		Model:         cfg.Model,
+		ProviderName:  cfg.ProviderName,
+		Details:       details,
+	}, nil
+}
+
+// buildQualityTypeSafeQuestions 按 rubric 生成 System One 问题集合（维度问题名 = 维度 key）。
+func buildQualityTypeSafeQuestions() map[string]ai.SystemOneQuestion {
+	questions := make(map[string]ai.SystemOneQuestion, len(qualityRubricDimensions)+4)
+	for _, d := range qualityRubricDimensions {
+		instructions := "按 rubric 给这篇文章的「" + d.Label + "」打分（0-" +
+			strconv.Itoa(d.MaxScore()) + "，criteria 从低到高）"
+		if d.Reverse {
+			instructions += "；注意：分越高代表越差"
+		}
+		if d.Key == qualityDimPromotion {
+			// 明确与本组另一个问题 is_ad 的分工，避免两者互相打架：
+			// promotion 分越高=越不像推广，is_ad 电平越高=越像广告，是否广告以 is_ad 为准。
+			instructions += "；本维度只衡量「推广程度」的轻重（分越高=越不像推广），" +
+				"若需判定是不是广告/软文，以 is_ad 问题为准"
+		}
+		questions[d.Key] = ai.SystemOneQuestion{
+			Type:         "score",
+			Instructions: instructions,
+			// score 的 criteria 必须是有序等级数组，数组下标即分数 0..len-1。
+			Criteria: append([]string(nil), d.Anchors...),
+		}
+	}
+	questions["quality"] = ai.SystemOneQuestion{
+		Type:         "score",
+		Instructions: "综合各维度，给这篇文章的整体质量打分（criteria 从低到高，0-" + strconv.Itoa(len(qualityRubricOverallLevels)-1) + "）",
+		Criteria:     append([]string(nil), qualityRubricOverallLevels...),
+	}
+	questions["category"] = ai.SystemOneQuestion{
+		Type:         "choice",
+		Instructions: "这篇文章属于哪种类型",
+		Criteria:     qualityCategoryOptions,
+	}
+	questions["is_ad"] = ai.SystemOneQuestion{
+		Type: "noul",
+		// noul 电平越高=越可能为真（阈值判定见 composeQualityScore：adProb>=0.5 判为广告）。
+		// 用明确判定锚点 + 正例，避免模型对「推广味很重」的条目只给 0.05~0.08 的极低电平。
+		Instructions: "这篇文章的「主要目的」是否是推销商品/服务/课程/优惠（含软广、带货、返利链接、优惠码）。" +
+			"判高的正例：①全文围绕某产品/课程/店铺的卖点展开，并带优惠码、返利链接或下单引导；" +
+			"②以测评、经验分享、干货为壳，实际目的是导购引流或加微信/私信成交；" +
+			"③标题正文反复强调折扣、限时、闭眼入等促销话术。判低：纯资讯，或评测中虽附带购买链接但主体仍是信息、结论中立。" +
+			"电平越高=越可能是广告；是否推广以本问题 is_ad 为准（promotion 维度只衡量推广程度，不替代本判定）。",
+	}
+	questions["is_clickbait"] = ai.SystemOneQuestion{
+		Type: "noul",
+		// noul 电平越高=越可能为真；标题党=标题用夸张/悬念/情绪化措辞诱导点击，且正文无法兑现标题承诺。
+		Instructions: "这篇文章是否是标题党：标题用夸张、悬念或情绪化措辞诱导点击，且正文无法兑现标题的承诺。" +
+			"判高的正例：①标题写「限时5折/闭眼入/最后一波」等夸张促销话术，正文只有空洞推销；" +
+			"②标题制造悬念（如「没想到…」「看完我沉默了」）正文却不给答案；" +
+			"③标题与正文主题明显不符、名不副实。判低：标题与正文一致，即使措辞生动也不算标题党。" +
+			"电平越高=越像标题党；是否标题党以本问题 is_clickbait 为准。",
+	}
+	return questions
+}
+
+// composeQualityScore 从 System One 答案里取各维分 + 整体分，算最终质量分与 Details。
+// 整体分（quality）缺失时只按加权分；各维全缺时 weighted=0、final=0。
+func composeQualityScore(answers map[string]ai.SystemOneAnswer) (int, float64, map[string]any) {
+	dims := qualityRubricDimensions
+	raw := make(map[string]float64, len(dims))
+	for _, d := range dims {
+		if ans, ok := answers[d.Key]; ok && ans.Score != nil {
+			raw[d.Key] = *ans.Score
+		}
+	}
+	scores := sanitizeQualityDimensionScores(dims, raw)
+
+	confidence := 0.0
+	var overall *int
+	var overallRaw *float64
+	var legend map[string]any
+	if ans, ok := answers["quality"]; ok {
+		if ans.Confidence != nil {
+			confidence = *ans.Confidence
+		}
+		if ans.Score != nil {
+			maxScore := len(qualityRubricOverallLevels) - 1
+			v := clampQuality(int(math.Round(*ans.Score / float64(maxScore) * 100)))
+			overall = &v
+			overallRaw = ans.Score
+		}
+		if len(ans.Legend) > 0 {
+			legend = ans.Legend
+		}
+	}
+	weighted, final := weightQualityScore(dims, scores, overall)
+	weights, _ := rescaleQualityWeights(dims, scores)
+	details := map[string]any{
+		"rubric":        qualityRubricVersion,
+		"dimensions":    dimensionDetailMap(scores),
+		"weights":       weights,
+		"dimensionsMax": 4,
+		"weighted":      weighted,
+		"final":         final,
+	}
+	if overall != nil {
+		details["overall"] = *overall
+		// overall_raw 保留 0..max 的原始浮点（如 3.4），legend 保留「分数→档位文案」映射，
+		// 便于排查「round(score/(len-1)*100) 后的档位与 rubric 档位文案对不上」的情况。
+		details["overall_raw"] = *overallRaw
+	}
+	if legend != nil {
+		details["legend"] = legend
+	}
+	if len(scores) == 0 && overall != nil {
+		// 一个维度分都没有、直接采用整体分的情形，标明 weighted 的来源。
+		details["source"] = "overall-only"
+	}
+	if confidence > 0 {
+		details["confidence"] = confidence
+	}
+	return final, confidence, details
+}
+
+// judgeQualityModel 用普通模型提供商（openai / anthropic / compatible）的 Complete() 打分。
+// 提示词直接由 qualityRubric 生成（多维打分 + 理由 + 证据引文），只要求输出一个 JSON；
+// 解析容错：缺维度按剩余维度归一权重、越界分数裁剪、probs 越界裁剪；
+// 若模型完全不按 rubric 返回（解析失败/无任何维度分），回退旧的最小 JSON（quality 0-4 + category ...）。
+func (s *aiService) judgeQualityModel(ctx context.Context, cfg ai.Config, title, content string) (*QualityScore, error) {
+	provider, err := s.newAIProvider(ctx, 0, cfg)
+	if err != nil {
+		return nil, err
+	}
+	systemPrompt := qualityModelSystemPrompt()
+	input := "标题：" + title + "\n正文：\n" + content
+	raw, err := provider.Complete(ctx, systemPrompt, input)
+	if err != nil {
+		return nil, err
+	}
+	jsonText := extractJSONObject(raw)
+	if jsonText == "" {
+		return nil, fmt.Errorf("模型未返回可解析的 JSON")
+	}
+	var payload qualityModelPayload
+	if err := json.Unmarshal([]byte(jsonText), &payload); err != nil {
+		return nil, fmt.Errorf("解析质量打分 JSON 失败: %w", err)
+	}
+
+	category := strings.TrimSpace(payload.Category)
+	if category == "" {
+		category = qualityCategoryUnknown
+	}
+	adProb := payload.probOf("is_ad", payload.IsAd)
+	clickbaitProb := payload.probOf("is_clickbait", payload.IsClickbait)
+	details := map[string]any{
+		"provider": cfg.Provider,
+		"rubric":   qualityRubricVersion,
+		"reason":   strings.TrimSpace(payload.Reason),
+	}
+	quality := 0
+
+	scores := sanitizeQualityDimensionScores(qualityRubricDimensions, payload.dimensionScores())
+	if len(scores) > 0 || payload.isRubricShaped() {
+		var overall *int
+		if payload.Weighted != nil {
+			v := clampQuality(int(math.Round(*payload.Weighted)))
+			overall = &v
+			details["modelWeighted"] = v
+		}
+		weighted, final := weightQualityScore(qualityRubricDimensions, scores, overall)
+		weights, _ := rescaleQualityWeights(qualityRubricDimensions, scores)
+		details["dimensions"] = payload.dimensionDetails(scores)
+		details["weights"] = weights
+		details["dimensionsMax"] = 4
+		details["weighted"] = weighted
+		details["final"] = final
+		if overall != nil {
+			details["overall"] = *overall
+		}
+		if evidence := normalizeQualityEvidence(payload.Evidence); len(evidence) > 0 {
+			details["evidence"] = evidence
+		}
+		quality = final
+	} else {
+		// 回退：旧的最小 JSON（quality 0-4）。
+		quality = clampQuality(payload.Quality * 25)
+		details["fallback"] = "legacy-minimal-json"
+	}
+	return &QualityScore{
+		Quality:       quality,
+		Category:      category,
+		IsAd:          adProb >= 0.5,
+		AdProb:        adProb,
+		IsClickbait:   clickbaitProb >= 0.5,
+		ClickbaitProb: clickbaitProb,
+		Confidence:    0,
+		Model:         cfg.Model,
+		ProviderName:  cfg.ProviderName,
+		Details:       details,
+	}, nil
+}
+
+// qualityModelDimension 普通模型路径的单个维度输出：score + 理由。
+type qualityModelDimension struct {
+	Score float64 `json:"score"`
+	Why   string  `json:"why"`
+}
+
+// qualityModelPayload 普通模型路径期望的 JSON（全部字段尽量容错，缺了就缺了）。
+type qualityModelPayload struct {
+	Dimensions  map[string]json.RawMessage `json:"dimensions"`
+	Weighted    *float64                   `json:"weighted"`
+	Quality     int                        `json:"quality"`
+	Category    string                     `json:"category"`
+	IsAd        bool                       `json:"is_ad"`
+	IsClickbait bool                       `json:"is_clickbait"`
+	AdProb      *float64                   `json:"ad_prob"`
+	ClickbaitPr *float64                   `json:"clickbait_prob"`
+	Evidence    []string                   `json:"evidence"`
+	Reason      string                     `json:"reason"`
+}
+
+// dimensionScores 取各维度的数值分（接受 {"score":3}、裸数字 3、"3"，其余忽略）。
+func (p qualityModelPayload) dimensionScores() map[string]float64 {
+	out := make(map[string]float64, len(p.Dimensions))
+	for key, rawMsg := range p.Dimensions {
+		var dim qualityModelDimension
+		if err := json.Unmarshal(rawMsg, &dim); err == nil {
+			out[key] = dim.Score
+			continue
+		}
+		var num float64
+		if err := json.Unmarshal(rawMsg, &num); err == nil {
+			out[key] = num
+			continue
+		}
+		var str string
+		if err := json.Unmarshal(rawMsg, &str); err == nil {
+			if v, convErr := strconv.ParseFloat(strings.TrimSpace(str), 64); convErr == nil {
+				out[key] = v
+			}
+		}
+	}
+	return out
+}
+
+// dimensionDetails 输出维度明细：数值分（已裁剪）+ 模型给的理由。
+func (p qualityModelPayload) dimensionDetails(scores map[string]float64) map[string]any {
+	out := make(map[string]any, len(scores))
+	for key, v := range scores {
+		item := map[string]any{"score": v}
+		var dim qualityModelDimension
+		if rawMsg, ok := p.Dimensions[key]; ok && json.Unmarshal(rawMsg, &dim) == nil {
+			if why := strings.TrimSpace(dim.Why); why != "" {
+				item["why"] = truncateRunes(why, qualityEvidenceRuneLimit)
+			}
+		}
+		out[key] = item
+	}
+	return out
+}
+
+// isRubricShaped 模型是否按 rubric 返回（有 dimensions 字段 / weighted / evidence 之一）。
+func (p qualityModelPayload) isRubricShaped() bool {
+	return p.Dimensions != nil || p.Weighted != nil || len(p.Evidence) > 0
+}
+
+// probOf 取概率：优先显式 probs 字段（裁剪到 0..1），否则按布尔给 1/0。
+func (p qualityModelPayload) probOf(kind string, flag bool) float64 {
+	var raw *float64
+	switch kind {
+	case "is_ad":
+		raw = p.AdProb
+	case "is_clickbait":
+		raw = p.ClickbaitPr
+	}
+	if raw != nil && !math.IsNaN(*raw) && !math.IsInf(*raw, 0) {
+		return math.Max(0, math.Min(1, *raw))
+	}
+	if flag {
+		return 1
+	}
+	return 0
+}
+
+// qualityModelSystemPrompt 普通模型路径的系统提示词（中文，与 TypeSafe 的 rubric 同源）。
+func qualityModelSystemPrompt() string {
+	keys := strings.Join(qualityDimensionKeys(), "|")
+	return `你是一名严格、稳定的内容质量评审，按下面这份多维度 rubric 给一篇 RSS 文章打分（参考 LLM-Rubric 的多维拆分做法：
+每个维度独立打分，再按权重合成，而不是拍脑袋给一个总分）。
+
+` + qualityRubricPromptBlock() + `
+类型 category 只能是：「货真价实的干货|新闻资讯|教程|评测|观点评论|推广软文」之一。
+is_ad：是否推广/软文/带货；is_clickbait：是否标题党（标题夸大或与正文不符）。
+
+只输出一个 JSON 对象（不要任何多余文字或代码围栏），字段如下：
+{"dimensions":{"` + keys + `":{"score":0-4,"why":"一句话理由"}, ...},
+ "weighted":0-100,
+ "category":"...",
+ "is_ad":true/false,
+ "is_clickbait":true/false,
+ "evidence":["逐字引文1","逐字引文2"],
+ "reason":"一句话总评"}
+dimensions 里上述 ` + strconv.Itoa(len(qualityRubricDimensions)) + ` 个 key 必须全部给出；正文过短或缺失时按现有材料保守打分。`
+}
+
+// noulOf 取 noul 答案（缺失当 0）。
+func noulOf(ans ai.SystemOneAnswer) float64 {
+	if ans.Noul != nil {
+		return *ans.Noul
+	}
+	return 0
+}
+
+// clampQuality 把质量分夹到 0-100。
+func clampQuality(v int) int {
+	if v < 0 {
+		return 0
+	}
+	if v > 100 {
+		return 100
+	}
+	return v
+}
+
 // Complete 实现过滤器侧的 AICompleter：给「AI 条件判定」与「自然语言建规则」一段补全能力。
 // 不流式、不进摘要/翻译缓存 —— 调用方自己管结果。
 func (s *aiService) Complete(ctx context.Context, systemPrompt, content string) (string, error) {
@@ -624,6 +1220,12 @@ func (s *aiService) settingWithDefault(ctx context.Context, key, def string) str
 		return def
 	}
 	return st.Value
+}
+
+// QualitySceneReady 质量打分场景是否解析得到可用提供商（TypeSafe 或普通模型配置齐备）。
+func (s *aiService) QualitySceneReady(ctx context.Context) bool {
+	_, err := s.getAIConfigForScene(ctx, SceneQuality)
+	return err == nil
 }
 
 // WarmTranslation 只把译文算出来落缓存，不向客户端推送（50-1）。

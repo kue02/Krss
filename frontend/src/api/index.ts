@@ -45,6 +45,8 @@ import type {
   SettingsExportPayload,
   SettingsImportResponse,
   UpdateCheckResult,
+  EntryQualityItemsResponse,
+  QualityHistoryResponse,
 } from "@/types/settings";
 import type {
   FilterApplyHistoryResult,
@@ -531,12 +533,13 @@ export async function deleteFeed(id: string): Promise<void> {
   });
 }
 
-/** 订阅级覆盖自动翻译/自动摘要（传 null 表示跟随全局） */
+/** 订阅级覆盖自动翻译/自动摘要/质量打分（传 null 表示跟随全局） */
 export async function updateFeedAI(
   id: string,
   payload: {
     autoTranslate?: boolean | null;
     autoSummary?: boolean | null;
+    qualityAutoScore?: boolean | null;
     readerMode?: boolean | null;
     isR18?: boolean | null;
   },
@@ -883,13 +886,20 @@ export async function updateManyEntryReadStatus(
 /**
  * 抓正文（阅读模式）。抓完由后端落库 `readableContent`，重复调用幂等。
  * `signal` 给预载用 —— 滚出视口时能把这趟请求掐掉。
+ * `force` 忽略已缓存正文强制重抓；`rescore` 抓完让后端对该条异步重打分
+ * （仅用户主动抓取时传 true，后台预载一律不传）。
  */
 export async function fetchReadableContent(
   id: string,
   signal?: AbortSignal,
   force = false,
+  rescore = false,
 ): Promise<string> {
-  const query = force ? "?force=1" : "";
+  const params = new URLSearchParams();
+  if (force) params.set("force", "1");
+  if (rescore) params.set("rescore", "1");
+  const qs = params.toString();
+  const query = qs ? `?${qs}` : "";
   const response = await request<{ readableContent: string }>(
     `/api/entries/${id}/fetch-readable${query}`,
     {
@@ -1098,6 +1108,53 @@ export async function listAIModels(config: {
 
 export async function getGeneralSettings(): Promise<GeneralSettings> {
   return request<GeneralSettings>("/api/settings/general");
+}
+
+/** 给最近 N 条条目做 AI 质量打分（设置页「给最近 20 篇打分」预览）
+ *  后端 POST /api/ai/quality/recent，返回 entryId → 打分结果 */
+export async function scoreRecentQuality(
+  limit = 20,
+): Promise<EntryQualityItemsResponse> {
+  return request<EntryQualityItemsResponse>("/api/ai/quality/recent", {
+    method: "POST",
+    body: JSON.stringify({ limit }),
+  });
+}
+
+/** 给指定条目批量做 AI 质量打分（POST /api/ai/quality/batch） */
+export async function scoreBatchQuality(
+  entryIds: string[],
+): Promise<EntryQualityItemsResponse> {
+  return request<EntryQualityItemsResponse>("/api/ai/quality/batch", {
+    method: "POST",
+    body: JSON.stringify({ entryIds }),
+  });
+}
+
+/** 只读地读取已打过分的历史记录（GET /api/ai/quality/history?limit=N，按最近一次打分时间倒序，不触发打分） */
+export async function getQualityHistory(
+  limit = 20,
+): Promise<QualityHistoryResponse> {
+  return request<QualityHistoryResponse>(
+    `/api/ai/quality/history?limit=${limit}`,
+  );
+}
+
+/** 只读地读取某些条目已缓存的质量标签（GET /api/ai/quality/labels?entryIds=a,b） */
+export async function getQualityLabels(
+  entryIds: string[],
+): Promise<EntryQualityItemsResponse> {
+  const query = encodeURIComponent(entryIds.join(","));
+  return request<EntryQualityItemsResponse>(
+    `/api/ai/quality/labels?entryIds=${query}`,
+  );
+}
+
+/** 手动重新打分：后端异步执行，返回 202 后由前端补拉质量标签（issue #12）。 */
+export async function rescoreEntryQuality(id: string): Promise<void> {
+  await request<{ status: string }>(`/api/entries/${id}/quality/rescore`, {
+    method: "POST",
+  });
 }
 
 /** 检查 Krss 自身是否有新版本（后端请求 GitHub Release 列表并缓存 10 分钟） */
