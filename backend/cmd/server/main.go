@@ -65,6 +65,8 @@ func main() {
 	aiSummaryRepo := repository.NewAISummaryRepository(dbConn)
 	aiTranslationRepo := repository.NewAITranslationRepository(dbConn)
 	aiListTranslationRepo := repository.NewAIListTranslationRepository(dbConn)
+	// 条目 AI 质量打分（issue #12，迁移 46）
+	aiQualityRepo := repository.NewEntryAIQualityRepository(dbConn)
 	domainRateLimitRepo := repository.NewDomainRateLimitRepository(dbConn)
 	filterRepo := repository.NewFilterRepository(dbConn)
 	mcpServerRepo := repository.NewMCPServerRepository(dbConn)
@@ -125,7 +127,9 @@ func main() {
 	// 本项目有两条入库路径（新订阅首次抓取、刷新），两条都要过规则，所以先建它再注入。
 	// AI 与 webhook 是 P2/P3 动作的依赖：AI 供「AI 条件」与「自然语言建规则」，
 	// webhook 用统一的网络层（继承代理设置）出网投递（所以 aiService 得先于它建好）。
-	aiService := service.NewAIServiceWithFeedContext(aiSummaryRepo, aiTranslationRepo, aiListTranslationRepo, settingsRepo, rateLimiter, entryRepo, feedRepo, clientFactory)
+	aiService := service.NewAIServiceWithFeedContext(aiSummaryRepo, aiTranslationRepo, aiListTranslationRepo, settingsRepo, rateLimiter, entryRepo, feedRepo, clientFactory).
+		WithRouteResolver(proxySourceService).
+		SetClientFactory(clientFactory)
 	webhookClient := clientFactory.NewHTTPClient(context.Background(), 15*time.Second)
 	filterService := service.NewFilterService(service.FilterServiceDeps{
 		Filters: filterRepo,
@@ -135,23 +139,36 @@ func main() {
 		AI:      aiService,
 		Webhook: service.NewHTTPWebhookSender(webhookClient),
 		Plugins: pluginRegistry,
+		Quality: aiQualityRepo,
 	})
 	// MCP（16 批入向 / 17 批出向）共用同一套协议底座 internal/service/mcp。
 	mcpService := service.NewMCPService(mcpServerRepo, settingsService, clientFactory, aiService)
-	feedService := service.NewFeedService(feedRepo, folderRepo, entryRepo, iconService, settingsService, clientFactory, anubisSolver, filterService, mcpService)
+	// 入库后自动质量打分（issue #12 阶段二）：复用 JudgeQuality + 落库逻辑，异步、不阻塞入库。
+	// 只有 qualityAutoScore=true 且质量打分场景能解析到可用提供商时才会真的打分（见 quality_service.go）。
+	qualityAutoScorer := service.NewQualityAutoScorer(aiService, aiQualityRepo, entryRepo, settingsService, entryRepo).
+		// 重打分时读订阅级开关（判断该订阅是否启用自动打分）。
+		WithFeedGetter(feedRepo).
+		// 打分完成后补跑含 ai_quality_* 条件的规则动作（入库时未打分不命中，异步打分后补跑）。
+		WithQualityRuleReapplier(filterService)
+	feedService := service.NewFeedService(feedRepo, folderRepo, entryRepo, iconService, settingsService, clientFactory, anubisSolver, filterService, mcpService).
+		WithQualityAutoScorer(qualityAutoScorer)
 	// 条目列表要能按「保存筛选视图」（filters.kind = view）筛，所以 entryService 也拿到 filterRepo；
 	// 55-21：条目详情读取走插件阅读期处理（注册表没接上 = 老行为，原样返回）。
 	entryService := service.NewEntryService(entryRepo, feedRepo, folderRepo, filterRepo).
 		WithPlugins(pluginRegistry).
 		// 1123：清理缓存时按可配置的保留期决定删哪些、墓碑留多久。
-		WithCacheSettings(settingsService)
+		WithCacheSettings(settingsService).
+		// 阶段二：筛选视图里质量类字段的求值来源。
+		WithAIQuality(aiQualityRepo)
 	readabilityService := service.NewReadabilityService(entryRepo, clientFactory, anubisSolver).
 		// 55-24：阅读模式正文抽取先问插件（微信公众号等特化站点）。
 		WithPlugins(pluginRegistry)
 	domainRateLimitService := service.NewDomainRateLimitService(domainRateLimitRepo)
 	refreshService := service.NewRefreshService(feedRepo, entryRepo, settingsService, iconService, clientFactory, anubisSolver, domainRateLimitService, filterService, mcpService).
 		// 55-17：抓取失败分类走插件链（RSSHub 错误页归类在 rsshub 插件里）。
-		WithPlugins(pluginRegistry)
+		WithPlugins(pluginRegistry).
+		// 阶段二：入库后自动质量打分。
+		WithQualityAutoScorer(qualityAutoScorer)
 	opmlService := service.NewOPMLService(folderService, feedService, refreshService, iconService, folderRepo, feedRepo)
 
 	// 代理媒体磁盘缓存（50-2）：图片/音视频取过一次就落盘，第二次起不再出网。
@@ -162,7 +179,7 @@ func main() {
 
 	folderHandler := handler.NewFolderHandler(folderService, proxySourceService)
 	feedHandler := handler.NewFeedHandler(feedService, refreshService, proxySourceService)
-	entryHandler := handler.NewEntryHandler(entryService, readabilityService)
+	entryHandler := handler.NewEntryHandler(entryService, readabilityService, qualityAutoScorer)
 	importTaskService := service.NewImportTaskService()
 	opmlHandler := handler.NewOPMLHandler(opmlService, importTaskService)
 	iconHandler := handler.NewIconHandler(iconService)
@@ -176,6 +193,7 @@ func main() {
 	proxyRuleService := service.NewProxyRuleService(proxyRuleRepo)
 	proxyRuleHandler := handler.NewProxyRuleHandler(proxyRuleService)
 	aiHandler := handler.NewAIHandler(aiService)
+	aiQualityHandler := handler.NewAIQualityHandler(aiService, aiQualityRepo, entryRepo)
 	authHandler := handler.NewAuthHandler(authService)
 	domainRateLimitHandler := handler.NewDomainRateLimitHandler(domainRateLimitService)
 	filterHandler := handler.NewFilterHandler(filterService)
@@ -228,7 +246,7 @@ func main() {
 	themeMarketplaceService := service.NewThemeMarketplaceService(clientFactory)
 	themeMarketplaceHandler := handler.NewThemeMarketplaceHandler(themeMarketplaceService)
 
-	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, themeMarketplaceHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
+	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, themeMarketplaceHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
 	pprofServer := startPprofServer(cfg.PprofAddr)
 
 	// 定时刷新：间隔来自设置（设置 → 高级 → 拉取），每轮重新读一次 —— 改完下一轮生效，不用重启

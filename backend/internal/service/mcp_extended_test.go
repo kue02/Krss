@@ -643,9 +643,19 @@ func (s *stubAIService) WarmTranslation(ctx context.Context, entryID int64, cont
 func (s *stubAIService) Complete(ctx context.Context, systemPrompt, content string) (string, error) {
 	return s.complete(ctx, systemPrompt, content)
 }
-func (s *stubAIService) ModelName(ctx context.Context) string { return s.model }
+func (s *stubAIService) JudgeQuality(ctx context.Context, title, content string) (*service.QualityScore, error) {
+	return nil, nil
+}
+func (s *stubAIService) QualitySceneReady(ctx context.Context) bool { return false }
+func (s *stubAIService) ModelName(ctx context.Context) string       { return s.model }
 func (s *stubAIService) GetTTSConfig(ctx context.Context, providerID string) (service.TTSConfig, error) {
 	return service.TTSConfig{}, nil
+}
+func (s *stubAIService) WithRouteResolver(resolver service.AIProxyRouteResolver) service.AIService {
+	return s
+}
+func (s *stubAIService) SetClientFactory(factory *network.ClientFactory) service.AIService {
+	return s
 }
 
 // fakeTextMCP 纯文本档（第 ④ 档）：text 不是 JSON，只能 Markdown 切分

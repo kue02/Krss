@@ -70,6 +70,10 @@ type AISettings struct {
 	SceneTranslate  string `json:"sceneTranslate"`
 	SceneSummary    string `json:"sceneSummary"`
 	SceneAutomation string `json:"sceneAutomation"`
+	// SceneQuality 质量打分场景的提供商覆盖（issue #12）。空 = 跟随当前使用。
+	SceneQuality string `json:"sceneQuality"`
+	// QualityRescoreOnFullText 获取全文后是否重新打质量分（issue #12 阶段三）：默认 true。
+	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
 
 // ErrInvalidExportDir 导出目录填错（相对路径 / 不存在 / 不是文件夹）—— handler 据此回 400。
@@ -196,6 +200,10 @@ const (
 	keyAISceneTranslate  = "ai.scene_translate"
 	keyAISceneSummary    = "ai.scene_summary"
 	keyAISceneAutomation = "ai.scene_automation"
+	// 质量打分场景（issue #12）：可单独指定用哪份提供商；TypeSafe（typesafe）只能用于此场景。
+	keyAISceneQuality = "ai.scene_quality"
+	// 获取全文后是否重打分（issue #12 阶段三）：默认 true。
+	keyAIQualityRescoreOnFullText = "ai.quality_rescore_on_full_text"
 
 	keyFallbackUserAgent = "general.fallback_user_agent"
 	keyExportDir         = "general.export_dir"
@@ -377,6 +385,7 @@ func (s *settingsService) GetAISettings(ctx context.Context) (*AISettings, error
 	}
 	settings.AutoTranslate = s.getBool(ctx, keyAIAutoTranslate)
 	settings.AutoSummary = s.getBool(ctx, keyAIAutoSummary)
+	settings.QualityRescoreOnFullText = s.getBoolDefault(ctx, keyAIQualityRescoreOnFullText, true)
 	hasLegacyKey := false
 	if setting, err := s.repo.Get(ctx, keyAITranslateChannel); err == nil && setting != nil {
 		hasLegacyKey = true
@@ -428,6 +437,9 @@ func (s *settingsService) GetAISettings(ctx context.Context) (*AISettings, error
 	}
 	if val, err := s.getString(ctx, keyAISceneAutomation); err == nil {
 		settings.SceneAutomation = val
+	}
+	if val, err := s.getString(ctx, keyAISceneQuality); err == nil {
+		settings.SceneQuality = val
 	}
 
 	return settings, nil
@@ -547,6 +559,14 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 		logger.Warn("ai settings update auto summary failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
 		return fmt.Errorf("set auto summary: %w", err)
 	}
+	rescoreVal := "false"
+	if settings.QualityRescoreOnFullText {
+		rescoreVal = "true"
+	}
+	if err := s.repo.Set(ctx, keyAIQualityRescoreOnFullText, rescoreVal); err != nil {
+		logger.Warn("ai settings update quality rescore flag failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
+		return fmt.Errorf("set quality rescore flag: %w", err)
+	}
 	// Set rate limit and update limiter
 	rateLimit := settings.RateLimit
 	if rateLimit <= 0 {
@@ -605,16 +625,18 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 	// 不在（提供商被删、导入串进来）就落回空 = 跟随，别留一个永远解析不出的值。
 	// free（免 key 通道）只对翻译场景合法 —— 摘要/自动化给 free 直接 400。
 	sceneValues := []struct {
-		key         string
-		val         string
-		freeAllowed bool
+		key           string
+		val           string
+		freeAllowed   bool
+		allowTypeSafe bool
 	}{
-		{keyAISceneTranslate, settings.SceneTranslate, true},
-		{keyAISceneSummary, settings.SceneSummary, false},
-		{keyAISceneAutomation, settings.SceneAutomation, false},
+		{keyAISceneTranslate, settings.SceneTranslate, true, false},
+		{keyAISceneSummary, settings.SceneSummary, false, false},
+		{keyAISceneAutomation, settings.SceneAutomation, false, false},
+		{keyAISceneQuality, settings.SceneQuality, false, true},
 	}
 	for _, scene := range sceneValues {
-		stored, err := s.resolveSceneSetting(ctx, scene.val, scene.freeAllowed)
+		stored, err := s.resolveSceneSetting(ctx, scene.val, scene.freeAllowed, scene.allowTypeSafe)
 		if err != nil {
 			return fmt.Errorf("set %s: %w", scene.key, err)
 		}
@@ -638,7 +660,9 @@ func splitSceneProvider(after string) (id, model string) {
 
 // resolveSceneSetting 校验并归一化场景覆盖值：空/跟随 → ""；free → "free"（仅 freeAllowed）；
 // provider:<id> → id 在已保存清单里才原样返回，否则给空（按跟随处理）。
-func (s *settingsService) resolveSceneSetting(ctx context.Context, val string, freeAllowed bool) (string, error) {
+// allowTypeSafe 为 false 的场景（翻译/摘要/自动化）拒绝引用 typesafe 提供商：
+// TypeSafe 只做 System One 判定，不支持 Complete/SummarizeStream，指过去会让这些场景直接失败。
+func (s *settingsService) resolveSceneSetting(ctx context.Context, val string, freeAllowed, allowTypeSafe bool) (string, error) {
 	val = strings.TrimSpace(val)
 	if val == "" {
 		return "", nil
@@ -658,6 +682,9 @@ func (s *settingsService) resolveSceneSetting(ctx context.Context, val string, f
 		}
 		for _, item := range s.getAIProvidersRaw(ctx) {
 			if item.ID == id {
+				if item.Provider == ai.ProviderTypeSafe && !allowTypeSafe {
+					return "", fmt.Errorf("%w: TypeSafe 仅支持质量打分场景，不能用于翻译/摘要/自动化", ErrInvalid)
+				}
 				if model == "" {
 					return "provider:" + id, nil
 				}
@@ -724,6 +751,19 @@ func (s *settingsService) setAIProviders(ctx context.Context, settings *AISettin
 		list = append(list, entry)
 	}
 
+	// 拒绝把 TypeSafe 设为「当前使用」：当前使用是翻译/摘要/自动化的默认兜底，
+	// 而 TypeSafe 只做质量打分（不支持 Complete/SummarizeStream），指过去会让这些场景直接失败。
+	activeProviderType := strings.TrimSpace(settings.Provider)
+	for _, item := range list {
+		if item.ID == activeID {
+			activeProviderType = item.Provider
+			break
+		}
+	}
+	if activeProviderType == ai.ProviderTypeSafe {
+		return fmt.Errorf("%w: TypeSafe 仅支持质量打分场景，不能设为「当前使用」（其不支持翻译/摘要/自动化）", ErrInvalid)
+	}
+
 	encoded, err := json.Marshal(list)
 	if err != nil {
 		return fmt.Errorf("marshal providers: %w", err)
@@ -744,6 +784,29 @@ func (s *settingsService) setAIProviders(ctx context.Context, settings *AISettin
 		}
 	}
 	return nil
+}
+
+// resolveProviderTestKey 为「测试连接」按掩码 key 取真实密钥：优先已保存清单里同一个
+// 提供商那份（typesafe 按 provider 命中，其余按 provider+baseURL 命中），再回落扁平 ai.api_key。
+// P2-E：不能一律取扁平 ai.api_key——那是「当前使用」那家，测 typesafe 时会拿错密钥。
+func (s *settingsService) resolveProviderTestKey(ctx context.Context, provider, baseURL string) string {
+	if raw, err := s.getString(ctx, keyAIProviders); err == nil && raw != "" {
+		var saved []AIProviderConfig
+		if jsonErr := json.Unmarshal([]byte(raw), &saved); jsonErr == nil {
+			for _, item := range saved {
+				if item.Provider != provider || item.APIKey == "" || isMaskedKey(item.APIKey) {
+					continue
+				}
+				if provider == ai.ProviderTypeSafe || strings.TrimRight(item.BaseURL, "/") == strings.TrimRight(baseURL, "/") {
+					return item.APIKey
+				}
+			}
+		}
+	}
+	if stored, err := s.getString(ctx, keyAIAPIKey); err == nil {
+		return stored
+	}
+	return ""
 }
 
 // resolveAPIKeyForProbe 探测模型时用的密钥：传了真密钥就用它，打码/为空则回落到
@@ -772,6 +835,10 @@ func (s *settingsService) resolveAPIKeyForProbe(ctx context.Context, provider, b
 
 // ListAIModels 向提供商查询可用模型列表（OpenAI/兼容端点 GET /models，Anthropic GET /v1/models）。
 func (s *settingsService) ListAIModels(ctx context.Context, provider, apiKey, baseURL string) ([]string, error) {
+	// TypeSafe 的模型是固定的，不需要 key、不发网络请求。
+	if provider == ai.ProviderTypeSafe {
+		return []string{"jev-latest", "jev-1.14.0"}, nil
+	}
 	key := s.resolveAPIKeyForProbe(ctx, provider, baseURL, apiKey)
 	if key == "" {
 		return nil, ErrInvalid
@@ -898,13 +965,9 @@ func isMaskedKey(key string) bool {
 
 // TestAI tests the AI connection with the given configuration.
 func (s *settingsService) TestAI(ctx context.Context, provider, apiKey, baseURL, model string, requestOptions map[string]any) (string, error) {
-	// If apiKey looks like a masked key, try to get the stored key
+	// P2-E：掩码 key 要取「这个提供商自己」的解密值，而不是扁平 ai.api_key（当前使用那家）。
 	if isMaskedKey(apiKey) {
-		storedKey, err := s.getString(ctx, keyAIAPIKey)
-		if err != nil {
-			return "", fmt.Errorf("get stored api key: %w", err)
-		}
-		apiKey = storedKey
+		apiKey = s.resolveProviderTestKey(ctx, provider, baseURL)
 	}
 
 	cfg := ai.Config{
@@ -1627,6 +1690,8 @@ func importableSettingKeys() []string {
 		keyAISceneTranslate,
 		keyAISceneSummary,
 		keyAISceneAutomation,
+		keyAISceneQuality,
+		keyAIQualityRescoreOnFullText,
 		// 通用与拉取
 		keyFallbackUserAgent,
 		keyAutoReadability,

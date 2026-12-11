@@ -21,6 +21,7 @@ func NewRouter(
 	proxyHandler *handler.ProxyHandler,
 	settingsHandler *handler.SettingsHandler,
 	aiHandler *handler.AIHandler,
+	aiQualityHandler *handler.AIQualityHandler,
 	authHandler *handler.AuthHandler,
 	domainRateLimitHandler *handler.DomainRateLimitHandler,
 	filterHandler *handler.FilterHandler,
@@ -64,6 +65,8 @@ func NewRouter(
 	proxyHandler.RegisterRoutes(api)
 	settingsHandler.RegisterRoutes(api)
 	aiHandler.RegisterRoutes(api)
+	// 质量打分（issue #12）：批量/最近来打分 + 只读标签
+	aiQualityHandler.RegisterRoutes(api)
 	iconHandler.RegisterAPIRoutes(api)
 	fontHandler.RegisterAPIRoutes(api)
 	authHandler.RegisterProtectedRoutes(api)

@@ -32,6 +32,8 @@ export interface Feed {
   /** 订阅级覆盖：null/undefined = 跟随全局设置 */
   autoTranslate?: boolean | null;
   autoSummary?: boolean | null;
+  /** 订阅级质量打分覆盖（issue #12）：null/undefined = 跟随全局类型范围 */
+  qualityAutoScore?: boolean | null;
   /** 正文打开方式：true=阅读模式 false=原文 空=跟随全局（订阅级覆盖） */
   readerMode?: boolean | null;
   /** R18 内容标记：该订阅的条目在列表/预览里会被整卡模糊（详情仍清晰） */
