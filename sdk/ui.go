@@ -34,6 +34,19 @@ const pluginUICSSName = "plugin-ui.css"
 // PluginUICSS 返回 SDK 内嵌的 plugin-ui.css 字节（内置插件分支可直接直出，与 BridgeJS 同口径）。
 func PluginUICSS() []byte { return pluginUICSS }
 
+// PluginUI 按文件名取 SDK 内嵌的沙箱界面资源：bridge.js / plugin-ui.css 命中返回 true 与对应字节，
+// 其它名字返回 false。宿主（内置与外部两条轨都要）在转发 /ui/<rest> 前先查这里，保证「这两份永远发 SDK 那份」。
+func PluginUI(name string) ([]byte, bool) {
+	switch name {
+	case bridgeJSName:
+		return bridgeJS, true
+	case pluginUICSSName:
+		return pluginUICSS, true
+	default:
+		return nil, false
+	}
+}
+
 // BridgeJS 返回 SDK 内嵌的 bridge.js 字节。
 //
 // 内置插件不走本包的 uiAsset 特判（宿主用 http.FileServer 直读插件 embed.FS），
@@ -41,6 +54,9 @@ func PluginUICSS() []byte { return pluginUICSS }
 // 的内置插件分支里调用本函数把 bridge.js 直出，保证「bridge.js 永远发 SDK 那份」这条原则
 // 对内置 / 外部两条轨一致（插件目录里放同名 bridge.js 也不生效）。
 func BridgeJS() []byte { return bridgeJS }
+
+// 命名说明：插件进程的 /ui/<rest> 一律经 PluginUI 预检，bridge.js / plugin-ui.css 由 SDK 直出；
+// 宿主侧的转发（external 插件）与内置插件直读 FS 两处也各自调用 PluginUI，口径统一。
 
 // uiAsset 服务一块插件界面资源。目录根与 index.html 是同一份（宿主那边也这么折，
 // 否则相对资源会在 301 之后按新目录解析）。
@@ -53,12 +69,8 @@ func (s *server) uiAsset(w http.ResponseWriter, r *http.Request) {
 	if rest == "" || rest == "index.html" {
 		rest = "index.html"
 	}
-	if rest == bridgeJSName {
-		writeAsset(w, "text/javascript; charset=utf-8", bridgeJS)
-		return
-	}
-	if rest == pluginUICSSName {
-		writeAsset(w, "text/css; charset=utf-8", pluginUICSS)
+	if body, ok := PluginUI(rest); ok {
+		writeAsset(w, contentTypeOf(rest), body)
 		return
 	}
 	// 折叠 .. 的写法（../secret、a/../../b）一律 404：fs.ReadFile 也拒绝，但先在这里断掉

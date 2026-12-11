@@ -785,8 +785,9 @@ func (h *PluginHandler) ListEntryDecorations(c echo.Context) error {
 // uiIndexFile 目录访问的默认文件（访问 /ui/ 或 /ui 时补上）。
 const uiIndexFile = "index.html"
 
-// uiBridgeFileName 沙箱 SDK 的 bridge.js 文件名。内置插件直读 FS 时宿主特判直出 SDK 内嵌那份。
-const uiBridgeFileName = "bridge.js"
+// uiPluginUISCSSFileName 沙箱基础样式表 plugin-ui.css（契约 v2 §6.4）。与 bridge.js 同一口径：
+// 无论内置还是外部插件，都发 SDK 内嵌那份，插件自带的同名文件不生效。
+const uiPluginUISCSSFileName = "plugin-ui.css"
 
 // GetUIAssets godoc
 // @Summary 插件自带的界面资源（沙箱 iframe 用；内置插件读 embed.FS、外部插件代理到 socket）
@@ -837,18 +838,30 @@ func (h *PluginHandler) GetUIAssets(c echo.Context) error {
 
 	if assets.Files != nil {
 		setUIAssetHeaders(c)
-		// bridge.js 特判：内置插件用 FileServer 直读插件 embed.FS，不会走 SDK 的 uiAsset 特判，
+		// bridge.js / plugin-ui.css 特判：内置插件用 FileServer 直读插件 embed.FS，不会走 SDK 的 uiAsset 特判，
 		// 插件页的 <script src="./bridge.js"> 会 404。这里直出 SDK 内嵌的那份（与外部插件口径一致：
-		// bridge.js 永远发 SDK 的，插件目录里放同名文件也不生效）。CSP / nosniff / no-store 已由
-		// setUIAssetHeaders 设好。
-		if assetPath == uiBridgeFileName {
-			c.Response().Header().Set(echo.HeaderContentType, "text/javascript; charset=utf-8")
-			if _, err := c.Response().Write(sdk.BridgeJS()); err != nil {
+		// bridge.js / plugin-ui.css 永远发 SDK 的，插件目录里放同名文件也不生效）。CSP / nosniff / no-store
+		// 已由 setUIAssetHeaders 设好。
+		if body, ok := sdk.PluginUI(assetPath); ok {
+			c.Response().Header().Set(echo.HeaderContentType, uiAssetContentType(assetPath))
+			if _, err := c.Response().Write(body); err != nil {
 				return err
 			}
 			return nil
 		}
 		serveUIAssetFile(c, assetPath, assets.Files)
+		return nil
+	}
+
+	// 外部插件：bridge.js / plugin-ui.css 同样由宿主直出 SDK 那份 —— 外部插件进程跑的是它自己
+	// go.mod pin 的 SDK 版本，若转发给插件，协议会随插件发布时间漂；宿主只做代理时这条铁律失效，
+	// 所以这里先查 SDK 内嵌资源，命中就不转发（插件自己放的同名文件也不生效）。
+	if body, ok := sdk.PluginUI(assetPath); ok {
+		setUIAssetHeaders(c)
+		c.Response().Header().Set(echo.HeaderContentType, uiAssetContentType(assetPath))
+		if _, err := c.Response().Write(body); err != nil {
+			return err
+		}
 		return nil
 	}
 
@@ -879,6 +892,14 @@ func setUIAssetHeaders(c echo.Context) {
 	header.Set("Content-Security-Policy", plugin.UISandboxCSP)
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Cache-Control", "no-store")
+}
+
+// uiAssetContentType 沙箱 SDK 直出资源的 Content-Type：只认 bridge.js / plugin-ui.css 两种。
+func uiAssetContentType(assetPath string) string {
+	if assetPath == uiPluginUISCSSFileName {
+		return "text/css; charset=utf-8"
+	}
+	return "text/javascript; charset=utf-8"
 }
 
 // serveUIAssetFile 用 FileServer 服务一份内置插件资源。

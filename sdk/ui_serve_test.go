@@ -155,3 +155,17 @@ func TestServerUI_ShipsPluginUICSS(t *testing.T) {
 	bare := newUITestHandler(t, plainTestPlugin{})
 	require.Equal(t, http.StatusOK, uiGet(t, bare, "/ui/plugin-ui.css").Code)
 }
+
+// TestPluginUI_Lookup bridge.js / plugin-ui.css 命中，其它名字不命中（宿主与 SDK 共用的预检口径）。
+func TestPluginUI_Lookup(t *testing.T) {
+	body, ok := PluginUI("bridge.js")
+	require.True(t, ok)
+	require.Contains(t, string(body), "window.krss")
+	css, ok := PluginUI("plugin-ui.css")
+	require.True(t, ok)
+	require.Contains(t, string(css), ".kc-button")
+	_, ok = PluginUI("app.js")
+	require.False(t, ok)
+	_, ok = PluginUI("../bridge.js")
+	require.False(t, ok)
+}
