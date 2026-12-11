@@ -199,9 +199,9 @@ func (h *AIQualityHandler) ScoreBatch(c echo.Context) error {
 	return c.JSON(http.StatusOK, qualityItemsResponse{Items: items})
 }
 
-// ScoreRecent 取最新入库的 N 条条目逐条打分并落库。
+// ScoreRecent 从「已启用自动质量打分」的订阅里取最新入库的 N 条条目逐条打分并落库。
 // @Summary Score recent entries' AI quality
-// @Description Fetch the most recent entries (default 20, max 50), score their AI quality and persist the results.
+// @Description Fetch the most recent entries (default 20, max 50) only from feeds with automatic quality scoring enabled (quality_auto_score=1), score their AI quality and persist the results.
 // @Tags ai
 // @Accept json
 // @Produce json
@@ -224,8 +224,9 @@ func (h *AIQualityHandler) ScoreRecent(c echo.Context) error {
 	}
 
 	entries, err := h.entryRepo.List(c.Request().Context(), repository.EntryListFilter{
-		Limit:           limit,
-		ContentTruncate: 0,
+		Limit:                limit,
+		ContentTruncate:      0,
+		OnlyQualityAutoScore: true,
 	})
 	if err != nil {
 		logger.Warn("ai quality recent list failed", "module", "handler", "action", "list", "resource", "ai_quality", "result", "failed", "error", err)
