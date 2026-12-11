@@ -49,21 +49,26 @@ func (f *fakeQualityAI) JudgeQuality(ctx context.Context, title, content string)
 }
 
 type fakeQualitySettings struct {
-	auto    bool
-	types   []string
 	rescore bool
+	ui      *service.UISettings
 }
 
 func (f fakeQualitySettings) GetAISettings(context.Context) (*service.AISettings, error) {
-	types := f.types
-	if types == nil {
-		types = []string{"article"}
+	return &service.AISettings{QualityRescoreOnFullText: f.rescore}, nil
+}
+
+func (f fakeQualitySettings) GetUISettings(context.Context) (*service.UISettings, error) {
+	if f.ui != nil {
+		return f.ui, nil
 	}
-	return &service.AISettings{
-		QualityAutoScore:         f.auto,
-		QualityAutoScoreTypes:    types,
-		QualityRescoreOnFullText: f.rescore,
-	}, nil
+	return &service.UISettings{UI: []byte("{}")}, nil
+}
+
+// enableQuality 返回把订阅级自动打分强制打开的副本（阶段四改为逐订阅默认关）。
+func enableQuality(f model.Feed) model.Feed {
+	yes := true
+	f.QualityAutoScore = &yes
+	return f
 }
 
 // waitQuality 轮询真实仓储直到出现打分或超时。
@@ -89,7 +94,7 @@ func TestQualityAutoScorer_ScoresAfterFeedAdd(t *testing.T) {
 	qualityRepo := repository.NewEntryAIQualityRepository(fixture.db)
 
 	ai := &fakeQualityAI{ready: true, sleep: 30 * time.Millisecond, score: &service.QualityScore{Quality: 85, Category: "教程", IsAd: true}}
-	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{auto: true}, fixture.entries)
+	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{}, fixture.entries)
 
 	client := &http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(sampleRSS)), Header: make(http.Header), Request: req}, nil
@@ -105,6 +110,8 @@ func TestQualityAutoScorer_ScoresAfterFeedAdd(t *testing.T) {
 	entries, err := fixture.entries.List(ctx, repository.EntryListFilter{FeedID: &feed.ID, Limit: 10, IncludeMuted: true})
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "sampleRSS 只有一条可入库条目")
+	// 阶段四：默认关，逐订阅开启后才入库打分（Add 时 feed 还是 nil，这里显式开）
+	scorer.ScoreNewEntriesAsync(ctx, enableQuality(feed), entries)
 
 	q := waitQuality(t, qualityRepo, entries[0].ID)
 	require.Equal(t, 85, q.Quality)
@@ -125,10 +132,10 @@ func TestQualityAutoScorer_DoesNotBlockAndDedupes(t *testing.T) {
 	require.NoError(t, qualityRepo.Save(ctx, model.EntryAIQuality{EntryID: e1.ID, Quality: 60, Category: "新闻资讯"}))
 
 	ai := &fakeQualityAI{ready: true, sleep: 300 * time.Millisecond, score: &service.QualityScore{Quality: 90, Category: "教程"}}
-	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{auto: true}, fixture.entries)
+	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{}, fixture.entries)
 
 	start := time.Now()
-	scorer.ScoreNewEntriesAsync(ctx, feed, []model.Entry{e1, e2})
+	scorer.ScoreNewEntriesAsync(ctx, enableQuality(feed), []model.Entry{e1, e2})
 	require.Less(t, time.Since(start), 100*time.Millisecond, "入库自动打分不能阻塞调用方")
 
 	q2 := waitQuality(t, qualityRepo, e2.ID)
@@ -149,7 +156,7 @@ func TestQualityAutoScorer_SkipsWhenDisabled(t *testing.T) {
 
 	qualityRepo := repository.NewEntryAIQualityRepository(fixture.db)
 	ai := &fakeQualityAI{ready: true, score: &service.QualityScore{Quality: 90}}
-	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{auto: false}, fixture.entries)
+	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{}, fixture.entries)
 
 	scorer.ScoreNewEntriesAsync(ctx, feed, []model.Entry{entry})
 	time.Sleep(150 * time.Millisecond)
@@ -273,9 +280,9 @@ func TestQualityAutoScorer_SkipsWhenSceneNotReady(t *testing.T) {
 
 	qualityRepo := repository.NewEntryAIQualityRepository(fixture.db)
 	ai := &fakeQualityAI{ready: false, score: &service.QualityScore{Quality: 90}}
-	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{auto: true}, fixture.entries)
+	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{}, fixture.entries)
 
-	scorer.ScoreNewEntriesAsync(ctx, feed, []model.Entry{entry})
+	scorer.ScoreNewEntriesAsync(ctx, enableQuality(feed), []model.Entry{entry})
 	time.Sleep(150 * time.Millisecond)
 
 	require.Zero(t, atomic.LoadInt32(&ai.calls), "场景不可用不应调用打分")
@@ -300,9 +307,9 @@ func TestQualityAutoScorer_TruncatesBeyondLimit(t *testing.T) {
 
 	qualityRepo := repository.NewEntryAIQualityRepository(fixture.db)
 	ai := &fakeQualityAI{ready: true, score: &service.QualityScore{Quality: 90}}
-	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{auto: true}, fixture.entries)
+	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{}, fixture.entries)
 
-	scorer.ScoreNewEntriesAsync(ctx, feed, entries)
+	scorer.ScoreNewEntriesAsync(ctx, enableQuality(feed), entries)
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -335,7 +342,7 @@ func TestQualityAutoScorer_ReappliesQualityRulesAfterScoring(t *testing.T) {
 
 	qualityRepo := repository.NewEntryAIQualityRepository(fixture.db)
 	ai := &fakeQualityAI{ready: true, score: &service.QualityScore{Quality: 20, Category: "推广软文", IsAd: true}}
-	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{auto: true}, fixture.entries).
+	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{}, fixture.entries).
 		WithQualityRuleReapplier(fixture.service)
 
 	client := &http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
@@ -352,6 +359,7 @@ func TestQualityAutoScorer_ReappliesQualityRulesAfterScoring(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	id := entries[0].ID
+	scorer.ScoreNewEntriesAsync(ctx, enableQuality(feed), entries)
 
 	waitQuality(t, qualityRepo, id)
 
@@ -408,28 +416,79 @@ func TestEntryService_ViewWithAIQualityBeyond200(t *testing.T) {
 	require.Len(t, got, 10, "第 200 条之后的候选也应按质量命中")
 }
 
-// 类型范围：types=["article"] 时 article 打分、video 跳过（issue #12 阶段三 A/B）。
-func TestQualityAutoScorer_TypeScope(t *testing.T) {
+// 阶段四：默认关（订阅 QualityAutoScore=nil 不打分），订阅开启后才打分，不再按内容类型范围。
+func TestQualityAutoScorer_DefaultOffUnlessFeedEnabled(t *testing.T) {
 	fixture := newFilterFixture(t)
 	ctx := context.Background()
 	qualityRepo := repository.NewEntryAIQualityRepository(fixture.db)
 	ai := &fakeQualityAI{ready: true, score: &service.QualityScore{Quality: 88, Category: "教程"}}
-	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{auto: true, types: []string{"article"}}, fixture.entries)
+	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{}, fixture.entries)
 
-	articleFeed := fixture.seedFeed(t, "A", "article")
-	articleEntry := fixture.seedEntry(t, articleFeed.ID, "ha", "好文", timePtr(time.Now()))
-	scorer.ScoreNewEntriesAsync(ctx, articleFeed, []model.Entry{articleEntry})
-	q := waitQuality(t, qualityRepo, articleEntry.ID)
-	require.Equal(t, 88, q.Quality)
-
-	videoFeed := fixture.seedFeed(t, "V", "video")
-	videoEntry := fixture.seedEntry(t, videoFeed.ID, "hv", "视频", timePtr(time.Now()))
-	scorer.ScoreNewEntriesAsync(ctx, videoFeed, []model.Entry{videoEntry})
+	feed := fixture.seedFeed(t, "A", "article")
+	entry := fixture.seedEntry(t, feed.ID, "ha", "好文", timePtr(time.Now()))
+	scorer.ScoreNewEntriesAsync(ctx, feed, []model.Entry{entry})
 	time.Sleep(200 * time.Millisecond)
-	m, err := qualityRepo.GetBatch(ctx, []int64{videoEntry.ID})
+	m, err := qualityRepo.GetBatch(ctx, []int64{entry.ID})
 	require.NoError(t, err)
-	require.Empty(t, m, "video 不在类型范围，应跳过")
-	require.Equal(t, int32(1), atomic.LoadInt32(&ai.calls), "只有 article 那条被打分")
+	require.Empty(t, m, "订阅未开启时默认不打分")
+	require.Zero(t, atomic.LoadInt32(&ai.calls))
+
+	scorer.ScoreNewEntriesAsync(ctx, enableQuality(feed), []model.Entry{entry})
+	q := waitQuality(t, qualityRepo, entry.ID)
+	require.Equal(t, 88, q.Quality, "订阅开启后应打分")
+}
+
+// 阶段四：视图开了自动全文、正文只有摘要时，入库跳过打分，等全文抓回再打。
+func TestQualityAutoScorer_DefersToFullText(t *testing.T) {
+	fixture := newFilterFixture(t)
+	ctx := context.Background()
+	feed := fixture.seedFeed(t, "A", "article")
+	shortEntry := fixture.seedEntry(t, feed.ID, "hs", "短摘要", timePtr(time.Now()))
+	_, err := fixture.db.ExecContext(ctx, `UPDATE entries SET content = ? WHERE id = ?`, "很短的一段摘要", shortEntry.ID)
+	require.NoError(t, err)
+	longEntry := fixture.seedEntry(t, feed.ID, "hl", "长文", timePtr(time.Now()))
+	longBody := strings.Repeat("这是一段足够长的正文内容。", 60)
+	_, err = fixture.db.ExecContext(ctx, `UPDATE entries SET content = ? WHERE id = ?`, longBody, longEntry.ID)
+	require.NoError(t, err)
+
+	qualityRepo := repository.NewEntryAIQualityRepository(fixture.db)
+	ai := &fakeQualityAI{ready: true, score: &service.QualityScore{Quality: 80}}
+	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries,
+		fakeQualitySettings{ui: &service.UISettings{UI: []byte(`{"fetchReadableByView":{"article":true}}`)}}, fixture.entries)
+
+	shortEntry, err = fixture.entries.GetByID(ctx, shortEntry.ID)
+	require.NoError(t, err)
+	longEntry, err = fixture.entries.GetByID(ctx, longEntry.ID)
+	require.NoError(t, err)
+	scorer.ScoreNewEntriesAsync(ctx, enableQuality(feed), []model.Entry{shortEntry, longEntry})
+	q := waitQuality(t, qualityRepo, longEntry.ID)
+	require.Equal(t, 80, q.Quality, "正文够长的仍入库打分")
+	time.Sleep(150 * time.Millisecond)
+	m, err := qualityRepo.GetBatch(ctx, []int64{shortEntry.ID})
+	require.NoError(t, err)
+	require.Empty(t, m, "短摘要条目应推迟到全文抓回后再打分")
+	require.Equal(t, int32(1), atomic.LoadInt32(&ai.calls))
+}
+
+// 阶段四：手动「重新打分」忽略“获取全文后重打分”开关，订阅开启即可打（即使此前无记录）。
+func TestQualityAutoScorer_ManualRescoreIgnoresSwitch(t *testing.T) {
+	fixture := newFilterFixture(t)
+	ctx := context.Background()
+	feed := fixture.seedFeed(t, "F", "article")
+	feed.QualityAutoScore = func() *bool { yes := true; return &yes }()
+	// 把订阅开关写进库，供 WithFeedGetter 读到
+	_, err := fixture.db.ExecContext(ctx, `UPDATE feeds SET quality_auto_score = 1 WHERE id = ?`, feed.ID)
+	require.NoError(t, err)
+	entry := fixture.seedEntry(t, feed.ID, "h1", "公告", timePtr(time.Now()))
+
+	qualityRepo := repository.NewEntryAIQualityRepository(fixture.db)
+	ai := &fakeQualityAI{ready: true, score: &service.QualityScore{Quality: 66}}
+	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries,
+		fakeQualitySettings{rescore: false}, fixture.entries).WithFeedGetter(fixture.feeds)
+
+	scorer.RescoreEntryNowAsync(ctx, entry.ID)
+	q := waitQuality(t, qualityRepo, entry.ID)
+	require.Equal(t, 66, q.Quality, "手动重打分不应被开关拦住")
 }
 
 // 订阅级三态覆盖：video+true 强制打分，article+false 强制跳过（issue #12 阶段三 A/B）。
@@ -438,7 +497,7 @@ func TestQualityAutoScorer_FeedOverride(t *testing.T) {
 	ctx := context.Background()
 	qualityRepo := repository.NewEntryAIQualityRepository(fixture.db)
 	ai := &fakeQualityAI{ready: true, score: &service.QualityScore{Quality: 77}}
-	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{auto: true, types: []string{"article"}}, fixture.entries)
+	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{}, fixture.entries)
 
 	yes := true
 	videoFeed := fixture.seedFeed(t, "V", "video")
@@ -472,7 +531,7 @@ func TestQualityAutoScorer_RescoreUsesReadable(t *testing.T) {
 	require.NoError(t, qualityRepo.Save(ctx, model.EntryAIQuality{EntryID: entry.ID, Quality: 50, Category: "旧分类"}))
 
 	ai := &fakeQualityAI{ready: true, score: &service.QualityScore{Quality: 93, Category: "新分类"}}
-	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{auto: true, rescore: true}, fixture.entries)
+	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{rescore: true}, fixture.entries)
 	scorer.RescoreEntryAsync(ctx, entry.ID)
 
 	deadline := time.Now().Add(3 * time.Second)
@@ -505,7 +564,7 @@ func TestQualityAutoScorer_RescoreSkips(t *testing.T) {
 
 	// 无质量记录：即便开关打开也不重打。
 	ai := &fakeQualityAI{ready: true, score: &service.QualityScore{Quality: 90}}
-	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{auto: true, rescore: true}, fixture.entries)
+	scorer := service.NewQualityAutoScorer(ai, qualityRepo, fixture.entries, fakeQualitySettings{rescore: true}, fixture.entries)
 	scorer.RescoreEntryAsync(ctx, entry.ID)
 	time.Sleep(200 * time.Millisecond)
 	require.Zero(t, atomic.LoadInt32(&ai.calls), "无既有记录不应重打分")
@@ -513,7 +572,7 @@ func TestQualityAutoScorer_RescoreSkips(t *testing.T) {
 	// 有记录但开关关闭：不重打，旧记录保持不变。
 	require.NoError(t, qualityRepo.Save(ctx, model.EntryAIQuality{EntryID: entry.ID, Quality: 40, Category: "旧"}))
 	ai2 := &fakeQualityAI{ready: true, score: &service.QualityScore{Quality: 91}}
-	scorer2 := service.NewQualityAutoScorer(ai2, qualityRepo, fixture.entries, fakeQualitySettings{auto: true, rescore: false}, fixture.entries)
+	scorer2 := service.NewQualityAutoScorer(ai2, qualityRepo, fixture.entries, fakeQualitySettings{rescore: false}, fixture.entries)
 	scorer2.RescoreEntryAsync(ctx, entry.ID)
 	time.Sleep(200 * time.Millisecond)
 	require.Zero(t, atomic.LoadInt32(&ai2.calls), "开关关闭不应重打分")
