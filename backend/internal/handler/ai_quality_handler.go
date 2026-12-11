@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -60,10 +61,46 @@ type qualityItem struct {
 	Model         string  `json:"model"`
 	ProviderName  string  `json:"providerName"`
 	Error         string  `json:"error,omitempty"`
+	// Details 打分明细（各维分/权重/整体档/证据），供前端悬浮展示「为什么是这个分」。
+	Details map[string]any `json:"details,omitempty"`
 }
 
 type qualityItemsResponse struct {
 	Items map[string]qualityItem `json:"items"`
+}
+
+// qualityDetailKeys 允许下发给前端的 details 字段白名单：去掉体积大且无展示价值的原始 answers/legend。
+var qualityDetailKeys = []string{
+	"dimensions", "weights", "dimensionsMax", "weighted", "final", "overall",
+	"overall_raw", "source", "confidence", "evidence", "reason", "rubric",
+	"provider", "fallback", "modelWeighted",
+}
+
+func pickQualityDetails(all map[string]any) map[string]any {
+	if len(all) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(qualityDetailKeys))
+	for _, k := range qualityDetailKeys {
+		if v, ok := all[k]; ok {
+			out[k] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func parseQualityDetails(raw string) map[string]any {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var all map[string]any
+	if err := json.Unmarshal([]byte(raw), &all); err != nil {
+		return nil
+	}
+	return pickQualityDetails(all)
 }
 
 // ScoreBatch 对指定条目批量打分并落库。
@@ -216,6 +253,7 @@ func (h *AIQualityHandler) GetLabels(c echo.Context) error {
 			Confidence:    q.Confidence,
 			Model:         q.Model,
 			ProviderName:  q.ProviderName,
+			Details:       parseQualityDetails(q.Details),
 		}
 	}
 	return c.JSON(http.StatusOK, qualityItemsResponse{Items: items})
@@ -244,5 +282,6 @@ func (h *AIQualityHandler) scoreOne(c echo.Context, entry model.Entry) qualityIt
 	item.Confidence = score.Confidence
 	item.Model = score.Model
 	item.ProviderName = score.ProviderName
+	item.Details = pickQualityDetails(score.Details)
 	return item
 }
