@@ -145,6 +145,9 @@ const qualityRubricVersion = "krss-quality-rubric-v1"
 //   - 给了整体分 overall（0-100）时，最终 final = (weighted + overall) / 2 —— 整体档位由模型单独给，
 //     和加权分取平均可抵消「逐维挑刺但整体好评」或「各维一般但整体惊艳」的偏差
 //     （LLM-Rubric 型校准思路）；没给整体分时 final = weighted。
+//   - **一个维度分都没有（len(scores)==0）但有整体分时，直接令 weighted = final = overall**：
+//     此时加权分无从谈起，不能拿缺省的 weighted=0 去和整体分平均，否则整体分会被腰斩
+//     （TypeSafe 真实响应常只答 category/quality、不给各维度分，曾因此把 68 分打成 34）。
 func weightQualityScore(dims []QualityDimension, scores map[string]float64, overall *int) (weighted, final int) {
 	weights, _ := rescaleQualityWeights(dims, scores)
 	weightedF := 0.0
@@ -166,7 +169,13 @@ func weightQualityScore(dims []QualityDimension, scores map[string]float64, over
 	weighted = clampQuality(int(math.Round(weightedF * 100)))
 	final = weighted
 	if overall != nil {
-		final = clampQuality(int(math.Round(float64(weighted+clampQuality(*overall)) / 2)))
+		if len(scores) == 0 {
+			// 没有任何维度分：加权分无从谈起，直接采用整体分，避免被缺省的 weighted=0 腰斩。
+			weighted = clampQuality(*overall)
+			final = weighted
+		} else {
+			final = clampQuality(int(math.Round(float64(weighted+clampQuality(*overall)) / 2)))
+		}
 	}
 	return weighted, final
 }
