@@ -25,7 +25,9 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: "1.25"
-          cache-dependency-path: backend/go.sum
+          cache-dependency-path: |
+            backend/go.sum
+            sdk/go.sum
 
       - name: Download dependencies
         run: go mod download
@@ -38,6 +40,36 @@ jobs:
         with:
           version: latest
           working-directory: backend
+
+  # SDK 是独立 module，backend 通过 replace 引用它；发布前也要过一遍，
+  # 免得发出去的镜像里带的是一份编译不过 / 有竞态的 SDK。
+  test-sdk:
+    name: SDK Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.25"
+          cache-dependency-path: sdk/go.sum
+
+      - name: Download dependencies
+        run: go mod download
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./... -race
 
   test-frontend:
     name: Frontend Tests
@@ -64,7 +96,7 @@ jobs:
         run: bun run test
 
   build:
-    needs: [test-backend, test-frontend]
+    needs: [test-backend, test-sdk, test-frontend]
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read

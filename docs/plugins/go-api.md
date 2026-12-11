@@ -1,6 +1,6 @@
 # Go 插件 API
 
-内置插件和外部插件共用 `backend/internal/plugin` 这一套契约。外部插件只是用 `sdk.Serve` 把它托管到 Unix socket。
+插件的 Go 契约在 SDK module `github.com/kue02/krss/sdk`（`plugin` 包是契约，根 `sdk` 包是运行时；源码位于仓库 `sdk/` 目录）。外部插件用 `sdk.Serve` 把插件托管到 Unix socket；官方插件全部走这条轨。编译进二进制的插件用同一套接口，只是由宿主进程内直接注册。
 
 ## 最小接口
 
@@ -34,7 +34,7 @@ type NetworkConfig struct {
 }
 ```
 
-内置插件在包 `init()` 里 `plugin.MustRegister(New())`，并由 `backend/cmd/server/main.go` blank import 登记。外部插件的 `Meta.Builtin` 会被宿主强制视为 `false`，`ID` 以 manifest 为准。
+编译进二进制的插件在包 `init()` 里 `plugin.MustRegister(New())`，再在宿主的 `main` 包里 blank import 它的包完成登记。Krss 主仓现在没有这样的插件（`backend/cmd/server/main.go` 不含任何插件包的 import），要自己加这一行。官方插件仓的插件也不这么做，它们各自 `sdk.Serve` 成独立进程。外部插件的 `Meta.Builtin` 会被宿主强制视为 `false`，`ID` 以 manifest 为准。
 
 ## 动作 Action
 
@@ -168,31 +168,31 @@ type FeedIconProvider interface {
 }
 ```
 
-返回 http(s) 图标 URL，宿主统一下载、落盘、缓存；空串表示不认这条订阅。插件只给地址，不处理文件。内置 `githubavatar` 是参考实现。
+返回 http(s) 图标 URL，宿主统一下载、落盘、缓存；空串表示不认这条订阅。插件只给地址，不处理文件。参考实现见官方仓 `githubavatar`（<https://github.com/kue02/krss-plugins>）。
 
 ## 阅读模式正文 ReadabilityExtractor
 
 ```go
 type ReadabilityExtractor interface {
     ID() string
-    MatchReadability(u *url.URL) bool
+    MatchReadability(ctx context.Context, u *url.URL) bool
     ExtractReadable(ctx context.Context, u *url.URL, body []byte) (string, error)
 }
 ```
 
-宿主按注册顺序逐个询问已启用插件；`MatchReadability` 命中后调用 `ExtractReadable` 返回正文 HTML，空串或报错则继续/回退通用 go-readability。内置 `wechatread` 是参考实现：只认 `mp.weixin.qq.com` / `weixin.qq.com`，从 `#js_content` 取正文、去掉 `visibility:hidden`/`opacity:0`、补全 `data-src` 懒加载图片。
+宿主按注册顺序逐个询问已启用插件；`MatchReadability` 命中后调用 `ExtractReadable` 返回正文 HTML，空串或报错则继续/回退通用 go-readability。参考实现是官方仓的 `wechatread`（<https://github.com/kue02/krss-plugins>）：只认 `mp.weixin.qq.com` / `weixin.qq.com`，从 `#js_content` 取正文、去掉 `visibility:hidden`/`opacity:0`、补全 `data-src` 懒加载图片。
 
 ## 查看原文网站 OriginalSiteRenderer
 
 ```go
 type OriginalSiteRenderer interface {
     ID() string
-    MatchOriginalSite(u *url.URL) bool
+    MatchOriginalSite(ctx context.Context, u *url.URL) bool
     RenderOriginalSite(ctx context.Context, u *url.URL, body []byte) (string, error)
 }
 ```
 
-用于「查看原文网站」内嵌 iframe：很多站点（如微信公众号）用 `X-Frame-Options` / CSP 拒绝被嵌。宿主抓到原页 HTML 后交给命中插件，插件返回完整可内嵌文档；内置 `wechatread` 会抽出正文、把图片改写成 `/api/proxy/image/...` 走站内媒体代理（带正确 Referer，避免防盗链水印）。未命中插件时维持原有直接 iframe 行为。
+用于「查看原文网站」内嵌 iframe：很多站点（如微信公众号）用 `X-Frame-Options` / CSP 拒绝被嵌。宿主抓到原页 HTML 后交给命中插件，插件返回完整可内嵌文档；官方仓的 `wechatread` 会抽出正文、把图片改写成 `/api/proxy/image/...` 走站内媒体代理（带正确 Referer，避免防盗链水印）。未命中插件时维持原有直接 iframe 行为。
 
 ## 其他可选接口
 

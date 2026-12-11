@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"krss/backend/internal/model"
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/model"
+	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/repository/mock"
 	"krss/backend/internal/service"
 	"krss/backend/pkg/network"
@@ -33,8 +33,12 @@ func (stubExtractorPlugin) SettingsSections() []plugin.SettingsSection { return 
 func (stubExtractorPlugin) EntryProcessors() []plugin.EntryProcessor   { return nil }
 func (stubExtractorPlugin) FetchClassifiers() []plugin.FetchClassifier { return nil }
 func (stubExtractorPlugin) ID() string                                 { return "stub-extractor" }
-func (stubExtractorPlugin) MatchReadability(u *url.URL) bool           { return u != nil }
-func (stubExtractorPlugin) MatchOriginalSite(u *url.URL) bool          { return u != nil }
+func (stubExtractorPlugin) MatchReadability(_ context.Context, u *url.URL) bool {
+	return u != nil
+}
+func (stubExtractorPlugin) MatchOriginalSite(_ context.Context, u *url.URL) bool {
+	return u != nil
+}
 func (p stubExtractorPlugin) RenderOriginalSite(context.Context, *url.URL, []byte) (string, error) {
 	return p.originalSite, p.originalErr
 }

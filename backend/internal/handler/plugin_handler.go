@@ -14,8 +14,8 @@ import (
 
 	"github.com/labstack/echo/v4"
 
-	"krss/backend/internal/plugin"
-	"krss/backend/internal/plugin/sdk"
+	"github.com/kue02/krss/sdk"
+	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/service"
 	"krss/backend/pkg/logger"
 )
@@ -51,10 +51,22 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	// 清单里的固定段：必须在 /plugins/:id 之前注册
 	g.GET("/plugins/contributions", h.ListContributions)
 	g.GET("/plugins/views", h.ListViews)
+	// 插件市场（P3）：官方 registry.json 浏览 / 搜索 / 一键安装。走独立小接口 + 类型断言，
+	// 不往 PluginService 接口加方法（同 UploadPlugin / DataTokenResolver 的取舍）。
+	g.GET("/plugins/market", h.Market)
+	g.GET("/plugins/market/search", h.SearchMarket)
+	g.GET("/plugins/market/readme", h.MarketReadme)
+	g.GET("/plugins/market/mirrors", h.MarketMirrors)
+	g.PUT("/plugins/market/mirrors", h.MarketMirrors)
+	g.POST("/plugins/market/install", h.InstallFromMarket)
 	g.PATCH("/plugins/:id", h.SetEnabled)
 	g.DELETE("/plugins/:id", h.Uninstall)
 	g.GET("/plugins/:id/settings", h.GetSettings)
 	g.PUT("/plugins/:id/settings", h.PutSettings)
+	// 站点共享凭证（契约 v2）：只回 manifest.credentialSites 声明过的站点。
+	// GET 返回真值——插件自身要用真实 Cookie 去调第三方；信任模型与 permissions 一致（本机单用户，非沙箱）。
+	g.GET("/plugins/:id/credentials", h.PluginCredentials)
+	g.PUT("/plugins/:id/credentials", h.PutPluginCredentials)
 	g.POST("/plugins/:id/actions/:actionId/test", h.TestAction)
 	g.POST("/plugins/:id/actions/:actionId/invoke", h.InvokePluginAction)
 	// 网络代抓（视频评论插件的地基，规格 §3）：同 /plugins/:id/data/* 一样走登录态 JWT。
@@ -95,6 +107,11 @@ type pluginCatalogItem struct {
 	Sections  []plugin.SettingsSection `json:"sections"`
 	// LastError 外部插件最近一次故障（非空 ⇒ UI 显示「已崩溃 / 起不来」）
 	LastError string `json:"lastError,omitempty"`
+	// Tier / Source 插件来源（builtin / official / thirdparty / community / local）
+	Tier   string `json:"tier,omitempty"`
+	Source string `json:"source,omitempty"`
+	// CredentialSites 插件声明要读的站点（契约 v2）；设置页据此渲染「站点凭证」输入框。
+	CredentialSites []string `json:"credentialSites,omitempty"`
 }
 
 // toCatalogItems 清单出参（三条路由共用一份映射，别各写一遍）。
@@ -102,19 +119,70 @@ func toCatalogItems(items []plugin.CatalogItem) []pluginCatalogItem {
 	out := make([]pluginCatalogItem, 0, len(items))
 	for _, item := range items {
 		out = append(out, pluginCatalogItem{
-			ID:          item.ID,
-			Name:        item.Name,
-			Description: item.Description,
-			Version:     item.Version,
-			Builtin:     item.Builtin,
-			Transport:   item.Transport,
-			Enabled:     item.Enabled,
-			Actions:     item.Actions,
-			Sections:    item.Sections,
-			LastError:   item.LastError,
+			ID:              item.ID,
+			Name:            item.Name,
+			Description:     item.Description,
+			Version:         item.Version,
+			Builtin:         item.Builtin,
+			Transport:       item.Transport,
+			Enabled:         item.Enabled,
+			Actions:         item.Actions,
+			Sections:        item.Sections,
+			LastError:       item.LastError,
+			Tier:            item.Tier,
+			Source:          item.Source,
+			CredentialSites: item.CredentialSites,
 		})
 	}
 	return out
+}
+
+type pluginMirrorSettings interface {
+	MirrorSettings(ctx context.Context) (bool, []string, error)
+	PutMirrorSettings(ctx context.Context, enabled bool, prefixes []string) error
+}
+
+type pluginMirrorSettingsResponse struct {
+	Enabled  bool     `json:"enabled"`
+	Prefixes []string `json:"prefixes"`
+}
+
+type pluginMirrorSettingsRequest struct {
+	Enabled  bool     `json:"enabled"`
+	Prefixes []string `json:"prefixes"`
+}
+
+// MarketMirrors godoc
+// @Summary GitHub 镜像加速设置
+// @Description GET 返回开关与生效前缀（未配置时给内置默认）；PUT 保存（关闭写 off，重启后仍生效）。
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Success 200 {object} pluginMirrorSettingsResponse
+// @Router /api/plugins/market/mirrors [get]
+func (h *PluginHandler) MarketMirrors(c echo.Context) error {
+	m, ok := h.service.(pluginMirrorSettings)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, map[string]string{"error": "插件服务不支持镜像设置"})
+	}
+	ctx := c.Request().Context()
+	if c.Request().Method == http.MethodPut {
+		var req pluginMirrorSettingsRequest
+		if err := c.Bind(&req); err != nil {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		}
+		if err := m.PutMirrorSettings(ctx, req.Enabled, req.Prefixes); err != nil {
+			return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		}
+	}
+	enabled, prefixes, err := m.MirrorSettings(ctx)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
+	if prefixes == nil {
+		prefixes = []string{}
+	}
+	return c.JSON(http.StatusOK, pluginMirrorSettingsResponse{Enabled: enabled, Prefixes: prefixes})
 }
 
 type pluginSettingsResponse struct {
@@ -123,6 +191,26 @@ type pluginSettingsResponse struct {
 
 type pluginSettingsRequest struct {
 	Values map[string]string `json:"values"`
+}
+
+// pluginCredentialsResponse 站点凭证出参：sites.<site>.<field> = 真值；只含该插件声明过的站点。
+type pluginCredentialsResponse struct {
+	Sites map[string]map[string]string `json:"sites"`
+}
+
+// pluginCredentialWriteRequest 写站点凭证：一次写一个站点的若干字段（空值=删该字段）。
+type pluginCredentialWriteRequest struct {
+	Site   string            `json:"site"`
+	Values map[string]string `json:"values"`
+}
+
+// pluginCredentialProvider 只有真 pluginService 实现；用类型断言取，不往 PluginService 接口加方法。
+type pluginCredentialProvider interface {
+	PluginCredentials(ctx context.Context, pluginID string) (map[string]map[string]string, error)
+}
+
+type pluginCredentialWriter interface {
+	PutPluginCredentials(ctx context.Context, pluginID, site string, values map[string]string) (map[string]map[string]string, error)
 }
 
 type pluginEnabledRequest struct {
@@ -208,8 +296,9 @@ func (h *PluginHandler) SetEnabled(c echo.Context) error {
 }
 
 // Uninstall godoc
-// @Summary 卸载一个外部插件（归档目录并清干净残留）
-// @Description 只对外部插件生效：停进程、把插件目录改名为 <id>.removed-<时间戳> 归档（不真删，可恢复），
+// @Summary 卸载一个外部插件（彻底删除程序文件并清干净残留）
+// @Description 只对外部插件生效：停进程并彻底删除插件目录 plugins/<id>/，
+// @Description 连同该 id 历史遗留的 <id>.removed-* 归档一起清掉（卸载不保留任何归档）；
 // @Description 再清掉 plugin_data、plugin.<id>.* 设置与 plugins 行，返回最新清单。
 // @Description 内置插件不可卸载，只能停用（409）。
 // @Tags plugins
@@ -265,6 +354,60 @@ func (h *PluginHandler) PutSettings(c echo.Context) error {
 		result.Values = map[string]string{}
 	}
 	return c.JSON(http.StatusOK, pluginSettingsResponse{Values: result.Values})
+}
+
+// PluginCredentials godoc
+// @Summary 读插件声明的站点共享凭证（真值，只含 manifest.credentialSites 声明过的站点）
+// @Tags plugins
+// @Produce json
+// @Success 200 {object} pluginCredentialsResponse
+// @Failure 404 {object} errorResponse
+// @Router /api/plugins/{id}/credentials [get]
+func (h *PluginHandler) PluginCredentials(c echo.Context) error {
+	id := strings.TrimSpace(c.Param("id"))
+	provider, ok := h.service.(pluginCredentialProvider)
+	if !ok {
+		return c.JSON(http.StatusOK, pluginCredentialsResponse{Sites: map[string]map[string]string{}})
+	}
+	sites, err := provider.PluginCredentials(c.Request().Context(), id)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	if sites == nil {
+		sites = map[string]map[string]string{}
+	}
+	return c.JSON(http.StatusOK, pluginCredentialsResponse{Sites: sites})
+}
+
+// PutPluginCredentials godoc
+// @Summary 写插件声明过的站点共享凭证（未声明站点 403）
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param id path string true "插件 id"
+// @Param body body pluginCredentialWriteRequest true "{site, values}"
+// @Success 200 {object} pluginCredentialsResponse
+// @Failure 400 {object} errorResponse
+// @Failure 403 {object} errorResponse "该站点未在 manifest.credentialSites 声明"
+// @Failure 404 {object} errorResponse
+// @Router /api/plugins/{id}/credentials [put]
+func (h *PluginHandler) PutPluginCredentials(c echo.Context) error {
+	writer, ok := h.service.(pluginCredentialWriter)
+	if !ok {
+		return c.JSON(http.StatusOK, pluginCredentialsResponse{Sites: map[string]map[string]string{}})
+	}
+	var req pluginCredentialWriteRequest
+	if err := c.Bind(&req); err != nil {
+		return writeServiceError(c, err)
+	}
+	sites, err := writer.PutPluginCredentials(c.Request().Context(), strings.TrimSpace(c.Param("id")), strings.TrimSpace(req.Site), req.Values)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	if sites == nil {
+		sites = map[string]map[string]string{}
+	}
+	return c.JSON(http.StatusOK, pluginCredentialsResponse{Sites: sites})
 }
 
 // TestAction godoc
@@ -778,4 +921,125 @@ func validUIAssetPath(subpath string) bool {
 		return false
 	}
 	return !strings.ContainsAny(decoded, "\\\x00")
+}
+
+// pluginMarket 只由真实现（pluginService）提供：浏览 / 搜索 / 安装官方市场插件。
+type pluginMarket interface {
+	Market(ctx context.Context) ([]service.MarketItem, error)
+	SearchMarket(ctx context.Context, query string) ([]service.MarketItem, error)
+	InstallFromMarket(ctx context.Context, id, version string) ([]plugin.CatalogItem, error)
+}
+
+type pluginMarketResponse struct {
+	Plugins []service.MarketItem `json:"plugins"`
+}
+
+// pluginReadme 只由真实现提供：按插件 README 地址按需拉取并转 HTML。
+type pluginReadme interface {
+	FetchPluginReadme(ctx context.Context, rawURL string) (string, error)
+}
+
+type pluginReadmeResponse struct {
+	HTML string `json:"html"`
+}
+
+// Market godoc
+// @Summary 官方插件市场清单（带本机安装 / 更新状态）
+// @Description 清单来自官方 registry（可用 KRSS_PLUGIN_MARKET_URL 换源）；installed / installedVersion / updateAvailable 按本机插件目录现算。
+// @Description 更新判定按语义版本比大小，不会把「源里更旧」也算成可更新。
+// @Tags plugins
+// @Produce json
+// @Success 200 {object} pluginMarketResponse
+// @Failure 502 {object} errorResponse "市场不可用"
+// @Router /api/plugins/market [get]
+func (h *PluginHandler) Market(c echo.Context) error {
+	m, ok := h.service.(pluginMarket)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持插件市场"})
+	}
+	items, err := m.Market(c.Request().Context())
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, pluginMarketResponse{Plugins: items})
+}
+
+// SearchMarket godoc
+// @Summary 按关键字过滤插件市场（?q=）
+// @Description 官方清单按 id / 名称 / 描述过滤；同时尽力并入带 krss-plugin topic 的社区仓（失败只记日志，不影响官方结果）。
+// @Tags plugins
+// @Produce json
+// @Param q query string false "关键字（留空 = 全部）"
+// @Success 200 {object} pluginMarketResponse
+// @Failure 502 {object} errorResponse "市场不可用"
+// @Router /api/plugins/market/search [get]
+func (h *PluginHandler) SearchMarket(c echo.Context) error {
+	m, ok := h.service.(pluginMarket)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持插件市场"})
+	}
+	items, err := m.SearchMarket(c.Request().Context(), c.QueryParam("q"))
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, pluginMarketResponse{Plugins: items})
+}
+
+// MarketReadme godoc
+// @Summary 按需拉取插件自身的 README（?url=raw.githubusercontent.com 上的地址）
+// @Description 详情弹窗用：清单里只放 readmeUrl，点开时现拉。只允许 raw.githubusercontent.com，按 URL 缓存 10 分钟。
+// @Tags plugins
+// @Produce json
+// @Param url query string true "README 原始地址（https://raw.githubusercontent.com/...）"
+// @Success 200 {object} pluginReadmeResponse
+// @Failure 502 {object} errorResponse "读取失败"
+// @Router /api/plugins/market/readme [get]
+func (h *PluginHandler) MarketReadme(c echo.Context) error {
+	m, ok := h.service.(pluginReadme)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持读取插件说明"})
+	}
+	html, err := m.FetchPluginReadme(c.Request().Context(), c.QueryParam("url"))
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, pluginReadmeResponse{HTML: html})
+}
+
+type pluginMarketInstallRequest struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+}
+
+// InstallFromMarket godoc
+// @Summary 从插件市场安装或更新一个插件
+// @Description 服务端按本机平台下载、校验 sha256（官方包必须带校验值）后落盘并启用；更新时先归档旧目录、失败回滚，插件数据与设置保留。
+// @Description 包内 manifest.id 必须与索引 id 一致，否则拒绝并清理。
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param body body pluginMarketInstallRequest true "插件 id 与版本（version 留空 = 最新）"
+// @Success 201 {object} pluginCatalogResponse
+// @Failure 400 {object} errorResponse "参数不合法 / 本机无该平台包"
+// @Failure 404 {object} errorResponse "市场里没有这个插件或版本"
+// @Failure 502 {object} errorResponse "下载失败 / 校验不通过"
+// @Router /api/plugins/market/install [post]
+func (h *PluginHandler) InstallFromMarket(c echo.Context) error {
+	m, ok := h.service.(pluginMarket)
+	if !ok {
+		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持插件市场"})
+	}
+	var req pluginMarketInstallRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "请求体不合法"})
+	}
+	if strings.TrimSpace(req.ID) == "" {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "缺少插件 id"})
+	}
+	items, err := m.InstallFromMarket(c.Request().Context(), req.ID, req.Version)
+	if err != nil {
+		logger.Error("plugin market install failed", "module", "handler", "action", "install", "resource", "plugin", "result", "failed", "id", req.ID, "error", err)
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusCreated, pluginCatalogResponse{Plugins: toCatalogItems(items)})
 }

@@ -1,11 +1,11 @@
 /**
  * 沙箱插件的 bridge v1（宿主侧，56-25）。
  *
- * 沙箱 iframe 是 `sandbox="allow-scripts"`、**不给** `allow-same-origin`：它的 origin 是 opaque，
+ * 沙箱 iframe 是 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"`、**不给** `allow-same-origin`：它的 origin 是 opaque，
  * 拿不到宿主的 DOM / localStorage / cookie，宿主也认不出它的 origin（`event.origin` 恒为 "null"）。
  * 两侧唯一的通道就是 `postMessage` —— 这个文件是宿主那一半：谁能发、发来什么、能不能办、答什么。
  *
- * 协议（`docs/dev/插件模块.md` / 计划 §3.4）：
+ * 协议（`docs/plugins/protocol.md` / 计划 §3.4）：
  *   host→plugin  host:init            {version, pluginId, permissions, locale, theme, entry?, view?}
  *   host→plugin  host:event           {type:"theme", theme, locale}（换肤/换语言，不重跑首屏）
  *   host→plugin  host:data.result     {id, value?, error?}
@@ -13,8 +13,10 @@
  *   host→plugin  host:confirm.result  {id, confirmed}
  *   host→plugin  host:net.result      {id, status?, headers?, body?, error?}
  *   host→plugin  host:bili.login.result {id, result?, error?}
+ *   host→plugin  host:credentials.result {id, values?, error?}（values 是该 site 的 {field: 真值}）
  *   host→plugin  host:export.result   {id, error}（v1 不做导出）
  *   plugin→host  plugin:ready | plugin:data.get|set|list|remove | plugin:settings.get|set
+ *                | plugin:credentials.get {id, site} | plugin:credentials.set {id, site, values}
  *                | plugin:entries.get | plugin:ui.toast | plugin:ui.confirm | plugin:navigate
  *                | plugin:net.get | plugin:bili.login.start|poll | plugin:export
  *
@@ -33,6 +35,7 @@ import {
   createBilibiliLoginQRCode,
   createZhihuLoginQRCode,
   deletePluginData,
+  fetchPluginCredentials,
   fetchPluginData,
   fetchPluginNet,
   fetchPluginSettings,
@@ -40,8 +43,10 @@ import {
   pollBilibiliLoginStatus,
   pollZhihuLoginStatus,
   putPluginData,
+  savePluginCredential,
   savePluginSettings,
 } from "./api";
+import { emitPluginSettingsChanged } from "./settingsEvents";
 
 /** 协议版本：宿主与插件对齐用，插件可以据此提示「你的 SDK 太旧」 */
 export const BRIDGE_VERSION = 1;
@@ -550,17 +555,85 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
         return;
       }
       post("host:settings.result", { id, values: outcome.value });
-      // B 站评论面板（iframe）里扫码/保存 Cookie 成功后，宿主播放器不会自动重取流；
-      // 刷新一次让播放器以新 Cookie 换到更高清晰度（iframe 沙箱内无法刷新父页，只能由宿主做）。
-      if (
-        action === "set" &&
-        pluginId === "bilicomments" &&
-        str(payload.key) === "bili_cookie"
-      ) {
-        window.setTimeout(() => window.location.reload(), 600);
+      // 保存成功后广播一次通用「设置变更」事件：需要跟随变化的宿主模块（如播放器换 Cookie）
+      // 自己订阅并按 keys 判断，宿主不再认识具体插件 id（旧逻辑写死 bilicomments 后整页刷新）。
+      if (action === "set") {
+        emitPluginSettingsChanged({
+          pluginId,
+          keys: [str(payload.key)],
+        });
       }
     } catch (error) {
       post("host:settings.result", { id, error: errorMessage(error) });
+    }
+  }
+
+  /**
+   * 站点凭证读写（plugin:credentials.get/set）。
+   *
+   * 凭证按「站点」存、跨插件共享（契约 v2 §1.2）：插件读自己声明的站点拿到真值去请求站点；
+   * 写只落在 `site.<site>.<field>`，宿主只允许写该插件 manifest.CredentialSites 声明的站点。
+   * 与 plugin:settings 一样要 `settings` 权限（凭证属于设置的一种），没有就回 error、不打接口。
+   * 消息形状（与后端 / SDK owner 对齐，勿改）：
+   *   plugin→host `plugin:credentials.get {id, site}` / `plugin:credentials.set {id, site, values}`；
+   *   host→plugin `host:credentials.result {id, values}`（values 为该 site 的 `{field: 真值}`），失败 `{id, error}`。
+   */
+  async function handleCredentials(
+    action: "get" | "set",
+    payload: Record<string, unknown>,
+    id: string,
+  ): Promise<void> {
+    const reply = (body: {
+      values?: Record<string, string>;
+      error?: string;
+    }) => post("host:credentials.result", { id, ...body });
+
+    if (!can("settings")) {
+      reply({ error: "permission denied: settings" });
+      return;
+    }
+    const site = str(payload.site);
+    if (!site) {
+      reply({ error: "site is required" });
+      return;
+    }
+    try {
+      if (action === "get") {
+        const sites = await withTimeout(
+          fetchPluginCredentials(pluginId),
+          timeoutMs,
+        );
+        if (!sites.ok) {
+          reply({ error: sites.error });
+          return;
+        }
+        reply({ values: sites.value[site] ?? {} });
+        return;
+      }
+      const values: Record<string, string> = {};
+      const raw = payload.values;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        reply({ error: "values is required" });
+        return;
+      }
+      for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+        if (typeof value === "string") values[key] = value;
+      }
+      const sites = await withTimeout(
+        savePluginCredential(pluginId, site, values),
+        timeoutMs,
+      );
+      if (!sites.ok) {
+        reply({ error: sites.error });
+        return;
+      }
+      reply({ values: sites.value[site] ?? {} });
+      emitPluginSettingsChanged({
+        pluginId,
+        keys: Object.keys(values).map((field) => `site.${site}.${field}`),
+      });
+    } catch (error) {
+      reply({ error: errorMessage(error) });
     }
   }
 
@@ -669,6 +742,12 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
         return;
       case "plugin:settings.set":
         void handleSettings("set", payload, id);
+        return;
+      case "plugin:credentials.get":
+        void handleCredentials("get", payload, id);
+        return;
+      case "plugin:credentials.set":
+        void handleCredentials("set", payload, id);
         return;
       case "plugin:entries.get":
         void handleEntriesGet(payload, id);

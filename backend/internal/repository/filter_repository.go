@@ -8,7 +8,7 @@ import (
 	"errors"
 	"time"
 
-	"krss/backend/internal/model"
+	"github.com/kue02/krss/sdk/model"
 	"krss/backend/pkg/snowflake"
 )
 
@@ -418,7 +418,7 @@ func iconPtr(icon string) *string {
 }
 
 // marshalScopeIDs 多选订阅集合 → JSON 字符串；空集合写 NULL
-//（NULL 与 "[]" 对「有没有多选」是两种含义，别让读的人猜）。
+// （NULL 与 "[]" 对「有没有多选」是两种含义，别让读的人猜）。
 func marshalScopeIDs(ids []int64) (interface{}, error) {
 	if len(ids) == 0 {
 		return nil, nil

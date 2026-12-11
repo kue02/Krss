@@ -7,6 +7,7 @@ on:
     paths:
       - "frontend/**"
       - "backend/**"
+      - "sdk/**"
       - "docker/**"
       - ".dockerignore"
       - ".github/workflows/docker-build.yml"

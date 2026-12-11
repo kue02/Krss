@@ -21,7 +21,8 @@ import (
 //
 // 只做二维码（web qrcode）这一条：短信/密码登录需要极验验证码，服务端很难稳；
 // 二维码登录只需用户用 B 站 App 扫一下，成功后返回 SESSDATA/bili_jct 等 Cookie，
-// 由前端保存到评论插件设置（plugin.bilicomments.bili_cookie），评论与播放器共用。
+// 由前端写入站点凭证（PUT /api/plugins/<plugin-id>/credentials，落 site.bilibili.cookie），
+// 评论插件与播放器共用同一份站点 Cookie（契约 v2：凭证按站点存、跨插件共享）。
 type BilibiliLoginService struct {
 	client       *network.ClientFactory
 	passportBase string

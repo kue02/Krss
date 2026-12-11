@@ -15,8 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/handler"
-	"krss/backend/internal/plugin"
 	"krss/backend/internal/service"
 	"krss/backend/internal/service/mock"
 )
@@ -424,4 +424,122 @@ func TestPluginHandler_Uninstall_Errors(t *testing.T) {
 	c2.SetParamValues("ghost")
 	require.NoError(t, h.Uninstall(c2))
 	require.Equal(t, http.StatusNotFound, rec2.Code)
+}
+
+// credPluginService 在 mock 上补一个 PluginCredentials（只给 /plugins/:id/credentials 用）。
+type credPluginService struct {
+	*mock.MockPluginService
+	sites     map[string]map[string]string
+	err       error
+	calledID  string
+	putSite   string
+	putValues map[string]string
+}
+
+func (c *credPluginService) PluginCredentials(_ context.Context, pluginID string) (map[string]map[string]string, error) {
+	c.calledID = pluginID
+	return c.sites, c.err
+}
+
+func (c *credPluginService) PutPluginCredentials(_ context.Context, pluginID, site string, values map[string]string) (map[string]map[string]string, error) {
+	c.calledID = pluginID
+	c.putSite = site
+	c.putValues = values
+	return c.sites, c.err
+}
+
+// TestPluginHandler_Credentials 站点凭证端点：只回声明过的站点、值掩码、未声明返回空。
+func TestPluginHandler_Credentials(t *testing.T) {
+	t.Run("声明了 bilibili：只回该站点且值掩码", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		svc := &credPluginService{
+			MockPluginService: mock.NewMockPluginService(ctrl),
+			sites:             map[string]map[string]string{"bilibili": {"cookie": "SESSDATA=real"}},
+		}
+		h := handler.NewPluginHandler(svc)
+		c, rec := newPluginTestContext(http.MethodGet, "/api/plugins/comments/credentials", nil, "id")
+		c.SetParamValues("comments")
+
+		require.NoError(t, h.PluginCredentials(c))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, "comments", svc.calledID)
+
+		var resp struct {
+			Sites map[string]map[string]string `json:"sites"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		require.Equal(t, map[string]map[string]string{"bilibili": {"cookie": "SESSDATA=real"}}, resp.Sites)
+	})
+
+	t.Run("未声明：返回空 sites", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		svc := &credPluginService{
+			MockPluginService: mock.NewMockPluginService(ctrl),
+			sites:             map[string]map[string]string{},
+		}
+		h := handler.NewPluginHandler(svc)
+		c, rec := newPluginTestContext(http.MethodGet, "/api/plugins/plain/credentials", nil, "id")
+		c.SetParamValues("plain")
+
+		require.NoError(t, h.PluginCredentials(c))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.JSONEq(t, `{"sites":{}}`, rec.Body.String())
+	})
+
+	t.Run("插件不存在：404", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		svc := &credPluginService{
+			MockPluginService: mock.NewMockPluginService(ctrl),
+			err:               service.ErrPluginNotFound,
+		}
+		h := handler.NewPluginHandler(svc)
+		c, rec := newPluginTestContext(http.MethodGet, "/api/plugins/nope/credentials", nil, "id")
+		c.SetParamValues("nope")
+
+		require.NoError(t, h.PluginCredentials(c))
+		require.Equal(t, http.StatusNotFound, rec.Code)
+	})
+}
+
+// TestPluginHandler_PutCredentials 写站点凭证：转发 {site, values}，返回全部声明站点真值；
+// 未声明站点 403。
+func TestPluginHandler_PutCredentials(t *testing.T) {
+	t.Run("声明站点：200 并转发参数", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		svc := &credPluginService{
+			MockPluginService: mock.NewMockPluginService(ctrl),
+			sites:             map[string]map[string]string{"bilibili": {"cookie": "NEW"}},
+		}
+		h := handler.NewPluginHandler(svc)
+		c, rec := newPluginTestContext(http.MethodPut, "/api/plugins/comments/credentials",
+			map[string]any{"site": "bilibili", "values": map[string]string{"cookie": "NEW"}}, "id")
+		c.SetParamValues("comments")
+
+		require.NoError(t, h.PutPluginCredentials(c))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, "comments", svc.calledID)
+		require.Equal(t, "bilibili", svc.putSite)
+		require.Equal(t, map[string]string{"cookie": "NEW"}, svc.putValues)
+		require.JSONEq(t, `{"sites":{"bilibili":{"cookie":"NEW"}}}`, rec.Body.String())
+	})
+
+	t.Run("未声明站点：403", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		svc := &credPluginService{
+			MockPluginService: mock.NewMockPluginService(ctrl),
+			err:               service.ErrPluginCredentialSiteUndeclared,
+		}
+		h := handler.NewPluginHandler(svc)
+		c, rec := newPluginTestContext(http.MethodPut, "/api/plugins/comments/credentials",
+			map[string]any{"site": "zhihu", "values": map[string]string{"cookie": "x"}}, "id")
+		c.SetParamValues("comments")
+
+		require.NoError(t, h.PutPluginCredentials(c))
+		require.Equal(t, http.StatusForbidden, rec.Code)
+	})
 }

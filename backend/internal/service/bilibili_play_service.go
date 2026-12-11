@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"krss/backend/internal/model"
+	"github.com/kue02/krss/sdk/model"
 	"krss/backend/internal/repository"
 	"krss/backend/pkg/network"
 )
@@ -27,12 +27,34 @@ import (
 type BilibiliPlayService struct {
 	settings repository.SettingsRepository
 	client   *network.ClientFactory
+	// sites 站点共享凭证（site.bilibili.cookie）；nil 时退回旧键与插件设置。
+	sites *SiteCredentialService
+	// pluginSettings 外部插件设置（裸键）。评论插件外部化后 Cookie 存在插件目录的
+	// settings.json 里，不再进 krss 的 DB；nil 时只读旧 DB 键（老部署/测试）。
+	pluginSettings PluginSettingsReader
 	// 仅测试用：默认 https://api.bilibili.com
 	apiBase string
 }
 
+// PluginSettingsReader 读插件设置的最小接口（*pluginService 直接满足）。
+type PluginSettingsReader interface {
+	GetSettings(ctx context.Context, id string) (PluginSettingsResult, error)
+}
+
 func NewBilibiliPlayService(settings repository.SettingsRepository, client *network.ClientFactory) *BilibiliPlayService {
 	return &BilibiliPlayService{settings: settings, client: client, apiBase: "https://api.bilibili.com"}
+}
+
+// WithSiteCredentials 接上站点共享凭证（main 里建好 SiteCredentialService 后调用）。
+func (s *BilibiliPlayService) WithSiteCredentials(sites *SiteCredentialService) *BilibiliPlayService {
+	s.sites = sites
+	return s
+}
+
+// WithPluginSettings 接上插件设置读取（main 里在 pluginService 建好后调用）。
+func (s *BilibiliPlayService) WithPluginSettings(reader PluginSettingsReader) *BilibiliPlayService {
+	s.pluginSettings = reader
+	return s
 }
 
 // WithAPIBase 只给单测用：把 api.bilibili.com 换成本地 httptest 服务。
@@ -74,8 +96,27 @@ func (s *BilibiliPlayService) clientFor(ctx context.Context, feedID int64) *http
 	return &http.Client{Timeout: 20 * time.Second}
 }
 
-// savedCookie 读评论插件设置里的 bili_cookie（settings 键 plugin.bilicomments.bili_cookie）。
+// savedCookie 按优先级读 B 站 Cookie：
+//  1. 站点共享凭证 site.bilibili.cookie（契约 v2：评论与播放器共用一份，用户只需填一次）；
+//  2. 评论插件目录 settings.json 里的裸键 bili_cookie（插件外部化后的现值）；
+//  3. 老版本 DB 键 plugin.bilicomments.bili_cookie（迁移 46 会复制到 1，但不删它，作最后兜底）。
+//
+// 这样无论用户从哪个入口登录，播放器都能拿到登录态，升级用户也不会突然掉线。
 func (s *BilibiliPlayService) savedCookie(ctx context.Context) string {
+	if s.sites != nil {
+		if raw, err := s.sites.GetRaw(ctx, SiteBilibili); err == nil {
+			if v := strings.TrimSpace(raw["cookie"]); v != "" {
+				return normalizeCookie(v)
+			}
+		}
+	}
+	if s.pluginSettings != nil {
+		if res, err := s.pluginSettings.GetSettings(ctx, "bilicomments"); err == nil {
+			if raw := strings.TrimSpace(res.Values["bili_cookie"]); raw != "" && !IsMaskedPluginValue(raw) {
+				return normalizeCookie(raw)
+			}
+		}
+	}
 	if s.settings == nil {
 		return ""
 	}

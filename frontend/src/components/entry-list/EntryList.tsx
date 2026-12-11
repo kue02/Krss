@@ -29,7 +29,7 @@ import {
   requestEntriesHeadSync,
   syncEntriesHeadOnActivate,
 } from "@/lib/entries-head-sync";
-import { getRefreshStatus, refreshAllFeeds, refreshFeeds } from "@/api";
+import { getRefreshStatus, isRefreshInProgress, refreshAllFeeds, refreshFeeds } from "@/api";
 import { showToast } from "@/stores/toast-store";
 import { useFolders } from "@/hooks/useFolders";
 import { useAISettings } from "@/hooks/useAISettings";
@@ -1422,7 +1422,11 @@ export function EntryList({
       }
       // 「已在刷新中」也会走到这里：那就跟着它在跑的这一轮一起显示进度，不报错
       pollRefreshStatus();
-    } catch {
+    } catch (err) {
+      if (isRefreshInProgress(err)) {
+        // 409（已有一轮在跑）：进度轮询已在跑，跟着当前轮次显示即可，不报失败
+        return;
+      }
       stopRefreshPolling();
       setIsRefreshing(false);
       setRefreshProgress(null);

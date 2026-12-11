@@ -16,8 +16,8 @@ import (
 	"github.com/Noooste/azuretls-client"
 	"golang.org/x/net/html"
 
+	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/config"
-	"krss/backend/internal/plugin"
 	"krss/backend/internal/repository"
 	"krss/backend/pkg/logger"
 	"krss/backend/pkg/network"
@@ -149,7 +149,7 @@ func (s *readabilityService) extractWithPlugins(ctx context.Context, parsedURL *
 	}
 	for _, named := range s.plugins.ReadabilityExtractors() {
 		extractor := named.Extractor
-		if !extractor.MatchReadability(parsedURL) {
+		if !extractor.MatchReadability(ctx, parsedURL) {
 			continue
 		}
 		procCtx, cancel := context.WithTimeout(ctx, readabilityPluginTimeout)
@@ -209,7 +209,7 @@ func (s *readabilityService) FetchOriginalSite(ctx context.Context, entryID int6
 	var renderer plugin.OriginalSiteRenderer
 	var pluginID string
 	for _, named := range s.plugins.OriginalSiteRenderers() {
-		if named.Renderer.MatchOriginalSite(parsedURL) {
+		if named.Renderer.MatchOriginalSite(ctx, parsedURL) {
 			renderer = named.Renderer
 			pluginID = named.PluginID
 			break

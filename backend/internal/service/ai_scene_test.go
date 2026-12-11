@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"krss/backend/internal/model"
+	"github.com/kue02/krss/sdk/model"
 )
 
 // 本文件专用的最小 settings 仓储桩（settings_repo_stub_test.go 在 service_test 包，内部测试够不着）。

@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net/http"
 	"strings"
 
-	"krss/backend/internal/model"
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/model"
+	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/repository"
 	"krss/backend/pkg/logger"
 	"krss/backend/pkg/network"
@@ -34,8 +36,9 @@ type PluginService interface {
 	Catalog(ctx context.Context) ([]plugin.CatalogItem, error)
 	// SetEnabled 改启停：内存注册表即时生效 + 落库。
 	SetEnabled(ctx context.Context, id string, enabled bool) ([]plugin.CatalogItem, error)
-	// Uninstall 卸载一个**外部**插件：归档目录（停进程 + 改名，不真删）→ 清 plugin_data →
-	// 清 plugin.<id>.* 设置 → 删 plugins 行 → 返回最新清单。
+	// Uninstall 卸载一个**外部**插件：彻底删除插件目录（停进程 + 删目录，连同该 id 历史遗留的
+	// .removed-* 归档一起清掉，不保留任何归档）→ 清 plugin_data → 清 plugin.<id>.* 设置 →
+	// 删 plugins 行 → 返回最新清单。
 	// 内置插件不可卸载（ErrPluginBuiltinCannotUninstall）；不存在 = ErrPluginNotFound。
 	Uninstall(ctx context.Context, id string) ([]plugin.CatalogItem, error)
 	// GetSettings 读插件设置（secret 掩码）。
@@ -85,6 +88,15 @@ type pluginService struct {
 	net *PluginNetService
 	// netClientFactory 代抓的出网客户端工厂（与 RSS 抓取同一套代理配置，含智能档）。
 	netClientFactory *network.ClientFactory
+	// 插件市场（P3）：registry.json 地址与 HTTP 客户端，nil 用默认/环境变量。
+	marketURL    string
+	marketClient *http.Client
+	market       marketCache
+	// topicURL GitHub topic 发现（P5，社区插件）。空=默认接口；"off"=关闭。
+	topicURL string
+	// sites 站点共享凭证（契约 v2）：插件按 manifest.credentialSites 声明要读哪些站点。
+	// nil = 没装（该部署不返回站点凭证）。
+	sites *SiteCredentialService
 }
 
 // InvokeEntryReader / InvokeFeedReader / InvokeFilterReader 是界面直调需要的只读能力。
@@ -124,9 +136,29 @@ func WithPluginDataRepo(data repository.PluginDataRepository) PluginServiceOptio
 	return func(s *pluginService) { s.data = data }
 }
 
+// WithSiteCredentials 接上站点共享凭证：/plugins/:id/credentials 按 manifest.credentialSites 出参。
+func WithSiteCredentials(sites *SiteCredentialService) PluginServiceOption {
+	return func(s *pluginService) { s.sites = sites }
+}
+
 // WithPluginNetOutboundClient 让评论插件的代抓走统一出网客户端（复用 Feed/全局代理与智能档）。
 func WithPluginNetOutboundClient(f *network.ClientFactory) PluginServiceOption {
 	return func(s *pluginService) { s.netClientFactory = f }
+}
+
+// WithPluginMarket 覆盖插件市场 registry.json 地址与 HTTP 客户端（测试 / 私有源）。
+func WithPluginMarket(url string, client *http.Client) PluginServiceOption {
+	return func(s *pluginService) {
+		s.marketURL = url
+		if client != nil {
+			s.marketClient = client
+		}
+	}
+}
+
+// WithPluginTopic 覆盖 GitHub topic 发现接口（测试 / 关闭用 "off"）。
+func WithPluginTopic(url string) PluginServiceOption {
+	return func(s *pluginService) { s.topicURL = url }
 }
 
 func NewPluginService(registry *plugin.Registry, plugins repository.PluginRepository, settings repository.SettingsRepository, opts ...PluginServiceOption) PluginService {
@@ -154,6 +186,87 @@ func (s *pluginService) PluginNet(ctx context.Context, pluginID string, req Plug
 		s.net = NewPluginNetService(s.registry, netOpts...)
 	}
 	return s.net.Fetch(ctx, pluginID, req)
+}
+
+// PluginCredentials 返回该插件 manifest.credentialSites 声明的站点凭证（真值）。
+// 插件自己要用登录态，所以这里返回明文；只返回声明过的站点，未声明 ⇒ 空 map。
+// handler 用类型断言取这条能力（与 PluginNet / DataTokenResolver 同一取舍：
+// 不往 PluginService 接口加方法逼所有 mock 改）。
+func (s *pluginService) PluginCredentials(ctx context.Context, pluginID string) (map[string]map[string]string, error) {
+	meta, err := s.pluginMeta(ctx, pluginID)
+	if err != nil {
+		return nil, err
+	}
+	return s.siteCredentialValues(ctx, meta)
+}
+
+// PutPluginCredentials 写一个站点凭证，仅限该插件 manifest.credentialSites 声明过的站点；
+// 未声明 → ErrPluginCredentialSiteUndeclared（handler 回 403）。写后返回全部声明站点的真值。
+func (s *pluginService) PutPluginCredentials(ctx context.Context, pluginID, site string, values map[string]string) (map[string]map[string]string, error) {
+	meta, err := s.pluginMeta(ctx, pluginID)
+	if err != nil {
+		return nil, err
+	}
+	site = strings.TrimSpace(site)
+	if !credentialSiteDeclared(meta.CredentialSites, site) {
+		return nil, ErrPluginCredentialSiteUndeclared
+	}
+	if s.sites == nil {
+		return nil, ErrPluginCredentialStoreUnavailable
+	}
+	if err := s.sites.Set(ctx, site, values); err != nil {
+		return nil, err
+	}
+	return s.siteCredentialValues(ctx, meta)
+}
+
+// pluginMeta 取插件元数据；外部插件可能还没扫进注册表，补一次扫描再取。
+func (s *pluginService) pluginMeta(ctx context.Context, pluginID string) (plugin.Meta, error) {
+	meta, ok := s.registry.Meta(pluginID)
+	if ok {
+		return meta, nil
+	}
+	if s.plugins != nil {
+		if err := s.ensureBuiltin(ctx); err != nil {
+			return plugin.Meta{}, err
+		}
+	}
+	s.ensureExternal(ctx)
+	meta, ok = s.registry.Meta(pluginID)
+	if !ok {
+		return plugin.Meta{}, ErrPluginNotFound
+	}
+	return meta, nil
+}
+
+func (s *pluginService) siteCredentialValues(ctx context.Context, meta plugin.Meta) (map[string]map[string]string, error) {
+	out := map[string]map[string]string{}
+	if len(meta.CredentialSites) == 0 || s.sites == nil {
+		return out, nil
+	}
+	for _, site := range meta.CredentialSites {
+		values, err := s.sites.GetRaw(ctx, site)
+		if err != nil {
+			return nil, err
+		}
+		if values == nil {
+			values = map[string]string{}
+		}
+		out[site] = values
+	}
+	return out, nil
+}
+
+func credentialSiteDeclared(declared []string, site string) bool {
+	if site == "" {
+		return false
+	}
+	for _, item := range declared {
+		if item == site {
+			return true
+		}
+	}
+	return false
 }
 
 // ensureBuiltin 把表里没有的内置插件补进行（默认启用 ⇒ 老实例升级后行为零变化）。
@@ -191,13 +304,86 @@ func (s *pluginService) ensureBuiltin(ctx context.Context) error {
 // InstallPackage 安装设置页上传的 zip 插件包，返回最新清单。
 // 只有挂了外部插件宿主才可用（纯内置部署返回 ErrPluginPackageInvalid）。
 func (s *pluginService) InstallPackage(ctx context.Context, filename string, r io.ReaderAt, size int64) ([]plugin.CatalogItem, error) {
+	return s.installPackageAs(ctx, "", filename, r, size)
+}
+
+// errPackagePlaced 表示「包已经 rename 落位到 plugins/<id>，但落位后的登记步骤失败」。
+// 调用方据此区分「失败的半成品目录是我们这次放的，可以删」与「目录是上一次异常残留，不能动」。
+var errPackagePlaced = errors.New("插件包已落位但后续步骤失败")
+
+// installPackageAs 安装插件包；wantID 非空时校验包内 manifest.id 与期望一致。
+//
+// 为什么必须比对：从市场装时「装哪个插件」由索引的 id 决定（启用、设置、数据都按这个 id），
+// 而落位用的是包内 manifest.id。两者不一致就会出现「点 bark、装成别的插件、还按 bark 启用」，
+// 相当于让索引（可能被篡改）指定要跑哪个包。不一致就删掉刚落的目录并报错。
+func (s *pluginService) installPackageAs(ctx context.Context, wantID, filename string, r io.ReaderAt, size int64) ([]plugin.CatalogItem, error) {
 	if s.host == nil {
 		return nil, fmt.Errorf("%w：这个部署没有启用外部插件宿主", ErrPluginPackageInvalid)
 	}
-	if _, err := s.host.InstallPackage(ctx, filename, r, size); err != nil {
+	// 先记下安装前已有的插件 id 与启用位：包内 id 事先猜不到，只能装完再比对；判断「这条 DB 行
+	// 是不是本次安装新插入的」「原有的启用位是什么」都必须靠这个快照，否则会误删一个恰好同 id
+	// 但无关的插件记录，或把它的启用位翻成 false。
+	before := s.snapshotPluginStates(ctx)
+	installedID, err := s.host.InstallPackage(ctx, filename, r, size)
+	if err != nil {
+		if installedID != "" {
+			// 目录已 rename 落位，只是 Upsert / syncLocked 失败。
+			if wantID != "" && !strings.EqualFold(installedID, wantID) {
+				// 落的这个 id 不是索引声明的那个：这份目录就是孤儿，删掉，别留在 plugins/ 里。
+				if rerr := s.host.Remove(installedID); rerr != nil {
+					slog.Warn("plugin install: 包内 id 与索引不一致且后续失败，清理目录失败", "want", wantID, "got", installedID, "err", rerr)
+				}
+				s.restorePluginRow(ctx, before, installedID)
+				return nil, err
+			}
+			return nil, fmt.Errorf("%w: %v", errPackagePlaced, err)
+		}
 		return nil, err
 	}
+	if wantID != "" && !strings.EqualFold(installedID, wantID) {
+		// 只删本次刚解压出来的目录：Archive 会留下 .removed- 垃圾目录，安装失败不该留垃圾。
+		if rerr := s.host.Remove(installedID); rerr != nil {
+			slog.Warn("plugin install: 包内 id 与索引不一致，清理目录失败", "want", wantID, "got", installedID, "err", rerr)
+		}
+		s.restorePluginRow(ctx, before, installedID)
+		return nil, fmt.Errorf("%w：包内插件 id 是 %s，与索引声明的 %s 不一致", ErrPluginPackageInvalid, installedID, wantID)
+	}
 	return s.Catalog(ctx)
+}
+
+// restorePluginRow 把本次安装顺带改动的 plugins 行还原成安装前的样子：
+// 安装前没有这条行 → 删掉本次 Upsert 出来的行；安装前就有 → 把启用位改回去（InstallPackage 一律
+// 按停用 Upsert，会把同一 id 的既有行翻成 false）。
+func (s *pluginService) restorePluginRow(ctx context.Context, before map[string]bool, id string) {
+	if before == nil {
+		// 快照拿不到：保守跳过，宁留残留也不误删。
+		return
+	}
+	if wasEnabled, ok := before[id]; ok {
+		if err := s.plugins.Upsert(ctx, id, wasEnabled); err != nil {
+			slog.Warn("plugin install: 还原既有插件启用位失败", "plugin", id, "err", err)
+		}
+		return
+	}
+	if err := s.plugins.Delete(ctx, id); err != nil {
+		slog.Warn("plugin install: 清理本次新插入的插件行失败", "plugin", id, "err", err)
+	}
+}
+
+// snapshotPluginStates 取安装前 plugins 表的 id → 启用位快照；List 失败返回 nil（调用方据此保守跳过删除）。
+func (s *pluginService) snapshotPluginStates(ctx context.Context) map[string]bool {
+	if s.plugins == nil {
+		return nil
+	}
+	rows, err := s.plugins.List(ctx)
+	if err != nil {
+		return nil
+	}
+	states := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		states[r.ID] = r.Enabled
+	}
+	return states
 }
 
 func (s *pluginService) Catalog(ctx context.Context) ([]plugin.CatalogItem, error) {
@@ -208,6 +394,22 @@ func (s *pluginService) Catalog(ctx context.Context) ([]plugin.CatalogItem, erro
 	items := s.registry.Catalog()
 	if s.host != nil {
 		s.host.Decorate(items)
+	}
+	// 来源（契约 v2）：已安装清单也带 tier/source，界面就能显示「官方 / 第三方 / 本地」。
+	for i := range items {
+		if items[i].Builtin {
+			items[i].Tier = "builtin"
+			items[i].Source = "builtin"
+			continue
+		}
+		source := ""
+		if s.settings != nil {
+			if st, err := s.settings.Get(ctx, "plugin."+items[i].ID+".source"); err == nil && st != nil {
+				source = strings.TrimSpace(st.Value)
+			}
+		}
+		items[i].Source = source
+		items[i].Tier = s.tierForSource(source)
 	}
 	return items, nil
 }
@@ -286,7 +488,7 @@ func (s *pluginService) Uninstall(ctx context.Context, id string) ([]plugin.Cata
 		return nil, ErrPluginBuiltinCannotUninstall
 	}
 	if !inRegistry && !external {
-		// 可能是上次归档后 DB 清理中途失败：plugins 行仍在 ⇒ 可继续幂等清理。
+		// 可能是上次删除目录后 DB 清理中途失败：plugins 行仍在 ⇒ 可继续幂等清理。
 		hasRow, err := s.pluginRowExists(ctx, id)
 		if err != nil {
 			return nil, err
@@ -295,10 +497,17 @@ func (s *pluginService) Uninstall(ctx context.Context, id string) ([]plugin.Cata
 			return nil, ErrPluginNotFound
 		}
 	}
-	// ① 归档目录（停进程 + 改名）：改名后 <id> 消失，Ensure 不会立刻重新扫到。
+	// ① 彻底删除插件目录（停进程 + os.RemoveAll）：卸载不保留任何归档，插件文件一并消失。
+	// 与「市场更新」不同，卸载是用户明确要清干净，留 .removed-* 只会永久占盘。
 	if s.host != nil {
-		if _, err := s.host.Archive(id); err != nil {
+		if err := s.host.Remove(id); err != nil {
 			return nil, err
+		}
+		// 顺带清掉该 id 历史上遗留的 .removed-* 归档目录（旧版本卸载/更新留下的）。
+		// CleanupArchives 只按 "<id>.removed-" 前缀精确匹配，绝不碰别的插件，也不碰在用的 <id>；
+		// keep=0 表示全部清除。清理失败不阻断卸载（插件本体已删、DB 清理由下面几步完成），只记日志。
+		if err := s.host.CleanupArchives(id, 0); err != nil {
+			slog.Warn("plugin uninstall: 清理历史归档失败", "plugin", id, "err", err)
 		}
 	}
 	// ② 清该插件的全部 plugin_data。

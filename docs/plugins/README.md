@@ -9,7 +9,21 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 | 内置（builtin） | 编译进 `krss` 二进制 | 改代码、重新编译 | 不能，只能停用 |
 | 外部（http） | 独立进程 + Unix socket | 设置 → 插件 →「添加插件」上传 zip，或放进数据目录 `plugins/<id>/` | 能，目录归档、数据清空 |
 
-外部插件是**即装即用**的：上传后默认停用，确认来源可信再打开开关。宿主不把插件当成安全边界——插件的 `permissions` 是能力声明，不是沙箱；安装外部插件等于在本机运行它的代码。
+内置轨保留给「想跟主程序一起分发」的自建插件，Krss 自己已经不再内置任何插件，官方能力全部走外部轨。
+
+外部插件是**即装即用**的：手动上传或放进数据目录后默认停用，确认来源可信再打开开关；从「官方插件市场」安装则视为已确认来源，装完直接启用（老实例升级时的自动补装同样直接启用）。宿主不把插件当成安全边界——插件的 `permissions` 是能力声明，不是沙箱；安装外部插件等于在本机运行它的代码。
+
+## 官方插件仓与插件市场
+
+原本内置的 7 个插件（bark、rsshub、B 站 / YouTube / 知乎评论、GitHub 头像、微信公众号正文）已迁到官方仓 <https://github.com/kue02/krss-plugins>，不再编译进主程序。插件页的「官方插件市场」直接读该仓的 `registry.json`，一键安装 / 更新；升级老实例时，原来启用的内置插件会在后台自动从市场补装。
+
+后端三个接口（都需要登录态）：
+
+- `GET /api/plugins/market` — 官方市场清单，带本机安装 / 更新状态；
+- `GET /api/plugins/market/search?q=` — 官方清单 + GitHub topic `krss-plugin` 社区发现（社区项只做展示，`tier=community`，无平台包时不提供安装）；
+- `POST /api/plugins/market/install` `{id, version?}` — 下载当前平台包 → 校验 sha256 → 安装（已装则先归档旧目录，实现更新）。
+
+`registry.json` 可用环境变量 `KRSS_PLUGIN_MARKET_URL` 指向私有镜像；GitHub topic 发现可用 `KRSS_PLUGIN_TOPIC_URL` 覆盖，设为 `off` 关闭。
 
 ## 5 分钟跑通一个外部插件
 
@@ -29,15 +43,16 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
    }
    ```
 
-2. 写 `main.go`，用 SDK 托管（完整可运行示例见 `backend/cmd/examples/hello-menu/`）。注意 SDK 是 `krss/backend/internal/...` 的 internal 包，插件源码必须放在 backend 模块内（例如 `backend/cmd/my-plugin/`）；树外独立 module 无法直接 import internal 包：
+2. 写 `main.go`，用 SDK 托管（完整可运行示例见 `backend/cmd/examples/hello-menu/`）。SDK 是独立 module `github.com/kue02/krss/sdk`（源码在仓库 `sdk/`），怎么把它接进来取决于你在哪儿写插件，见下面「SDK 怎么引用」。
 
    ```go
    package main
 
    import (
        "context"
-       "krss/backend/internal/plugin"
-       "krss/backend/internal/plugin/sdk"
+
+       "github.com/kue02/krss/sdk"
+       "github.com/kue02/krss/sdk/plugin"
    )
 
    type Plugin struct{}
@@ -72,6 +87,45 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 
 5. 打开 Krss → 设置 → 插件 →「添加插件」，选中 zip。安装成功后插件默认是「已停用」，打开开关后宿主会启动进程并握手。安装说明文字就在上传按钮下方。
 
+## SDK 怎么引用
+
+`github.com/kue02/krss/sdk` 目前**没有发布版本 tag**（仓库里只有 `v1.x` 的应用版本），所以 `go get` 拿不到它，`go.mod` 里只写 `require` 也会因为取不到模块而失败。按你写插件的位置选一种：
+
+**一、在 Krss 主仓内开发**——直接把包放在 `backend/` 下（例如 `backend/cmd/examples/hello-menu/`）。`backend/go.mod` 里已经有
+
+```text
+require github.com/kue02/krss/sdk v0.0.0
+replace github.com/kue02/krss/sdk => ../sdk
+```
+
+所以 `import "github.com/kue02/krss/sdk"` 直接可用，编译也不需要额外配置：
+
+```bash
+cd backend
+go build -o /tmp/my-plugin ./cmd/examples/hello-menu
+```
+
+**二、在独立插件仓开发**（官方插件仓就是这么做的）——插件 `go.mod` 照常写 `require github.com/kue02/krss/sdk v0.1.0`，再用 `go.work` 把这个模块指到本机的 SDK 目录。`go.work` 不进版本库，提交一份 `go.work.example` 当模板（官方插件仓根目录有一份可直接抄）：
+
+```text
+go 1.25.5
+
+use ./plugins/my-plugin
+use ../krss/sdk
+
+replace github.com/kue02/krss/sdk v0.1.0 => ../krss/sdk
+```
+
+`use` 与 `replace` 写其中一条就能解析：`use` 让 `../krss/sdk` 成为工作区里的模块，`replace` 把 `v0.1.0` 这个版本号直接指到本机目录。两条都写更明确，也方便别人看懂意图。注意 `go.work` 只在 workspace 模式下生效（`GOWORK=off` 或不带 workspace 构建时读不到它），那种场景要把 `replace github.com/kue02/krss/sdk => ../krss/sdk` 写进插件自己的 `go.mod`。路径按你机器上 Krss 仓库的实际位置改。
+
+**三、SDK 发版之后**——仓库会给 SDK 单独打 `sdk/vX.Y.Z` tag（Go 的多 module 约定：子目录 module 的 tag 带目录前缀），届时独立插件仓不再需要 `go.work`：
+
+```bash
+go get github.com/kue02/krss/sdk@vX.Y.Z
+```
+
+在那之前，上面两种本地引用方式是唯一可用的方式。
+
 ## 插件能扩展什么
 
 | 扩展点 | Go 接口 | 用途 |
@@ -82,7 +136,7 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 | 抓取失败归类 | `plugin.FetchClassifier` | 把 403/验证码/RSSHub 错误翻成人话 |
 | 阅读模式正文 | `plugin.ReadabilityExtractor` | 按站点接管阅读模式的正文抓取（如微信公众号 `#js_content`） |
 | 查看原文网站 | `plugin.OriginalSiteRenderer` | 原站拒绝被 iframe 内嵌时，由插件抓页清洗成可内嵌 HTML |
-| 界面贡献 | `plugin.ContributionsProvider` | 右键菜单、工具栏、正文浮动条等 9 个挂点 |
+| 界面贡献 | `plugin.ContributionsProvider` | 右键菜单、工具栏、正文浮动条等 10 个挂点（含详情页富面板） |
 | 界面直调 | `plugin.Invoker` | 界面点按钮直接调用插件动作 |
 | 自定义视图 | `plugin.ViewProvider` + `plugin.UIAssets` | 视图切换器里的沙箱 iframe 页面 |
 | 正文装饰 | `plugin.RenderDecorator` | 高亮/下划线/批注区间，DOM 由宿主画 |
@@ -99,14 +153,14 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 - **崩溃**：单个插件连续崩溃 5 次后停止看护并显示 `lastError`；其他插件不受影响。
 - **日志**：`plugins/<id>/plugin.log`，启动时超过 5MB 会轮转。
 - **读路径超时**：`EntryProcessor` 由宿主按单个插件 2 秒超时注入 `ctx`；插件必须尊重 `ctx.Done()`，否则宿主仍可能被同步调用拖住。
-- **卸载**：外部插件目录改名为 `<id>.removed-<UTC>` 归档，同时清 `plugin_data`、`plugin.<id>.*` 设置和 `plugins` 行；内置插件只能停用。
+- **卸载**：外部插件目录改名为 `<id>.removed-<UTC>` 归档，同时清 `plugin_data`、`plugin.<id>.*` 设置和 `plugins` 行；编译进二进制的插件只能停用。
 
 ## 安全边界
 
 - 外部插件 = 本机代码。只在信任来源时安装、启用。
 - `permissions` 只控制宿主**给插件多少数据**（例如 `entries:read` / `entries:full` / `data` / `ui:custom`），不是进程隔离。
 - `network.proxy` 控制代抓请求怎么出网（`inherit` / `direct` / `proxy` / `smart`），缺省 `inherit` 跟随域名规则与全局设置；插件不能指定具体节点。见 [manifest.md](manifest.md#network)。
-- 插件界面跑在 `sandbox="allow-scripts"` 的 iframe 里：拿不到宿主 DOM、cookie、localStorage，`connect-src 'none'` 禁止 fetch/XHR/WebSocket；与宿主只通过 `postMessage` bridge 通信，bridge 按 `permissions` 放行。
+- 插件界面跑在 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` 的 iframe 里：拿不到宿主 DOM、cookie、localStorage，`connect-src 'none'` 禁止 fetch/XHR/WebSocket；与宿主只通过 `postMessage` bridge 通信，bridge 按 `permissions` 放行。
 - 插件设置里 `type: "secret"` 的字段会从设置导出中排除，界面回显时掩码。
 
 ## 相关文档

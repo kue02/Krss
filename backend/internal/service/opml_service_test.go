@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"krss/backend/internal/model"
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/model"
+	"github.com/kue02/krss/sdk/plugin"
 	mock_repo "krss/backend/internal/repository/mock"
 	"krss/backend/internal/service"
 	"krss/backend/pkg/opml"

@@ -24,7 +24,14 @@
 | POST | `/entry-processors/<id>` | 阅读期处理 |
 | POST | `/fetch-classifiers/<id>` | 抓取失败归类 |
 | POST | `/decorate` | 正文装饰 |
+| POST | `/feed-icon` | 订阅源图标（`{feed}` → `{icon}` / `{error}`；插件声明 `feed-icon` 能力时宿主才问） |
+| POST | `/readability/match` | 这份原文 URL 是否由本插件抽正文（`{url}` → `{match}`） |
+| POST | `/readability/extract` | 抽正文（`{url, body(base64)}` → `{html}` / `{error}`） |
+| POST | `/original-site/match` | 这个站点是否由本插件接管（`{url}` → `{match}`） |
+| POST | `/original-site/render` | 原文整页转可内嵌文档（`{url, body(base64)}` → `{html}` / `{error}`） |
 | GET | `/ui/<path>` | 插件自带界面资源 |
+
+`/feed-icon`、`/readability/*`、`/original-site/*` 这 5 个端点是**按能力门控**的：`/meta` 的 `capabilities` 没声明对应项，宿主根本不会发这几个 RPC（`remote.go` 里先查 `hasCapability` 再连 socket），所以没实现这些接口的插件不受影响。`/decorate` 与 `/ui/` 不走这套门控：前者未实现时回空数组，后者由 `ui:custom` 权限和 `UIAssets` 接口共同决定。
 
 SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实现 Go 接口。下面给出协议报文，便于非 Go 实现或调试。
 
@@ -47,30 +54,38 @@ SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实�
     {"id": "main", "title": "设置", "fields": []}
   ],
   "entryProcessors": [{"id": "marker"}],
-  "fetchClassifiers": [{"id": "rsshub"}]
+  "fetchClassifiers": [{"id": "rsshub"}],
+  "capabilities": ["decorator", "feed-icon", "readability", "original-site", "ui"]
 }
 ```
+
+`capabilities` 由 SDK 按插件实际实现的接口自动推导，取值只有 `ui`（`UIAssets`）、`decorator`（`RenderDecorator`）、`feed-icon`（`FeedIconProvider`）、`readability`（`ReadabilityExtractor`）、`original-site`（`OriginalSiteRenderer`）五种，插件不用手写。
 
 宿主校验 `apiVersion`；不匹配时拒绝启动该插件（不进入崩溃重启循环）。
 
 ## 设置
 
 ```json
-GET /settings  →  {"values": {"token": "***"}}
+GET /settings  →  {"values": {"token": "abc"}}
 PUT /settings  ←  {"values": {"token": "abc"}}
+PUT /settings  →  {"values": {"token": "abc"}}
 ```
 
-SDK 把设置写到插件目录下的 `settings.json`（0600）。外部插件不直接写 Krss 数据库。
+`PUT` 是**整体覆盖**：请求体里没出现的键会被删掉，写完回一份新的全量 `values`。SDK 把设置写到插件目录下的 `settings.json`（0600，先写临时文件再 rename）。外部插件不直接写 Krss 数据库。
+
+`/settings` 这条 RPC 返回的是**原始值**；把敏感字段换成 `***` 是宿主（后端 service 层）在返回给前端时做的，不在这条协议里。
 
 ## 动作
 
 `POST /actions/<id>/execute`
 
 ```json
-← {"filter": {...}, "feed": {...}, "entry": {...}, "config": {"note": "hi"}}
+← {"Filter": {...}, "Feed": {...}, "Entry": {...}, "Config": {"note": "hi"}}
 → {}
 → {"error": "地址没填"}
 ```
+
+`ActionRequest` 的四个字段没有 json tag，宿主发出的键就是 Go 字段名（首字母大写）；`encoding/json` 解字段名不区分大小写，所以手写小写的 `filter`/`feed`/`entry`/`config` 也认。插件回了 `{"error": "..."}` 就等于执行失败，宿主按插件报错处理。
 
 `POST /actions/<id>/test`：请求体 `{}`，成功 `{}`，失败 `{"error":"..."}`。
 
@@ -128,4 +143,4 @@ SDK 把设置写到插件目录下的 `settings.json`（0600）。外部插件�
 
 ## 界面资源
 
-`GET /ui/<path>` 返回插件目录里的静态文件。宿主会套 CSP 并放进 `sandbox="allow-scripts"` iframe；`bridge.js` 由宿主/SDK 提供，插件页面用 `<script src="./bridge.js">` 引入即可。详见 [ui.md](ui.md)。
+`GET /ui/<path>` 返回插件目录里的静态文件。宿主会套 CSP 并放进 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` iframe；`bridge.js` 由宿主/SDK 提供，插件页面用 `<script src="./bridge.js">` 引入即可。详见 [ui.md](ui.md)。

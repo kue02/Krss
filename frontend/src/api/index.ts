@@ -98,6 +98,14 @@ function isErrorResponse(value: unknown): value is ApiErrorResponse {
   return typeof (value as { error: unknown }).error === "string";
 }
 
+/**
+ * 刷新接口在「已有一轮在跑」时返回 409（`refresh already in progress`）。
+ * 各刷新入口据此跟随当前轮次显示进度，而不是把「已在刷新」误报成「刷新失败」。
+ */
+export function isRefreshInProgress(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409;
+}
+
 async function parseResponse(response: Response): Promise<unknown> {
   const text = await response.text();
   if (!text) return null;

@@ -711,6 +711,9 @@ export function EntryListHeader({
           variant="toolbar"
           selection={{ entryIds: selectedEntryIds ?? [] }}
         />
+        {/* 契约 v2 §2：视图工具栏插件挂点（`view.toolbar`）。与列表工具栏同一排按钮，
+            插件按钮接在宿主按钮之后；应用级动作不依赖选中态，selection 传空。 */}
+        <PluginSlot surface="view.toolbar" variant="toolbar" selection={{}} />
       </div>
     </div>
   );

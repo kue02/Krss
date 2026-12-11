@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/pkg/logger"
 	"krss/backend/pkg/network"
 )
@@ -34,7 +34,10 @@ const (
 )
 
 // defaultPluginNetHostWhitelist 首版主机白名单（评论只用这几个站点）。
-// 命中规则：host == suffix 或 host 以 "."+suffix 结尾（见 hostAllowed）。
+// **生产不再使用**：代抓允许集一律取插件 manifest 的 network.hosts（见 Fetch）。
+// 保留常量只给单测当「测试覆盖主机集」的参照，别再往这里加站点。
+//
+//nolint:unused // 生产不再使用（改按 manifest.Network.Hosts），保留旧白名单供测试与回滚参考。
 var defaultPluginNetHostWhitelist = []string{
 	"bilibili.com",
 	"b23.tv",
@@ -92,9 +95,11 @@ type PluginNetService struct {
 	registry *plugin.Registry
 	// allowPrivate 是否允许抓私网 / loopback —— **仅供单测**，生产恒为 false。
 	allowPrivate bool
-	hosts        []string
-	timeout      time.Duration
-	maxBytes     int64
+	// hosts 测试覆盖用：非空时替代 manifest 声明的 network.hosts（WithPluginNetHosts）。
+	// 生产恒为空，允许集只认插件自己的 manifest。
+	hosts    []string
+	timeout  time.Duration
+	maxBytes int64
 	// proxyURL 出网代理（可选；只在 proxyHosts 命中的目标上使用，其余目标直连）。
 	// 用途：本机/内网访问 youtube 需要走本地代理，而 bilibili 等国内站点直连更快更稳。
 	proxyURL *url.URL
@@ -113,7 +118,8 @@ func WithPluginNetAllowPrivate(allow bool) PluginNetOption {
 	return func(s *PluginNetService) { s.allowPrivate = allow }
 }
 
-// WithPluginNetHosts 覆盖主机白名单（单测把本地测试服务器域名放进来）。
+// WithPluginNetHosts 覆盖主机白名单（**仅供单测**把本地测试服务器域名放进来）。
+// 生产不装；装了它就等于绕过 manifest 的 network.hosts。
 func WithPluginNetHosts(hosts []string) PluginNetOption {
 	return func(s *PluginNetService) { s.hosts = hosts }
 }
@@ -167,11 +173,10 @@ func WithPluginNetMaxBytes(n int64) PluginNetOption {
 	return func(s *PluginNetService) { s.maxBytes = n }
 }
 
-// NewPluginNetService 构造代抓服务；缺省拒绝私网、用内置白名单 / 15s 超时 / 2 MiB 上限。
+// NewPluginNetService 构造代抓服务；缺省拒绝私网、不内置主机白名单（按 manifest 声明）、15s 超时、2 MiB 上限。
 func NewPluginNetService(registry *plugin.Registry, opts ...PluginNetOption) *PluginNetService {
 	s := &PluginNetService{
 		registry:   registry,
-		hosts:      defaultPluginNetHostWhitelist,
 		timeout:    pluginNetTimeout,
 		maxBytes:   pluginNetMaxBytes,
 		proxyHosts: defaultPluginNetProxyHosts,
@@ -207,8 +212,8 @@ func (s *PluginNetService) proxyForHost(host string) *url.URL {
 }
 
 // Fetch 代抓一次：插件在不在（404）→ 开没开（409）→ 有没有 network 权限（403）
-// → 解析 request（method / scheme / 白名单 / SSRF）→ 发请求（跟随≤3 次重定向，每跳重校验）
-// → 只回文本类、截断到上限。
+// → 本次允许主机集（manifest.network.hosts；空 = 400）→ 解析 request（method / scheme / 白名单 / SSRF）
+// → 发请求（跟随≤3 次重定向，每跳按同一份 hosts 重校验）→ 只回文本类、截断到上限。
 func (s *PluginNetService) Fetch(ctx context.Context, pluginID string, req PluginNetRequest) (PluginNetResponse, error) {
 	// 三道门：插件在不在 → 开没开 → 有没有 network 权限。
 	meta, ok := s.registry.Meta(pluginID)
@@ -239,7 +244,17 @@ func (s *PluginNetService) Fetch(ctx context.Context, pluginID string, req Plugi
 	if err != nil {
 		return PluginNetResponse{}, ErrInvalid
 	}
-	if err := s.checkTarget(ctx, parsed); err != nil {
+	// scheme 先判：ftp 之类与「插件有没有声明 hosts」无关，一律 ErrInvalid。
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return PluginNetResponse{}, ErrInvalid
+	}
+	// 代抓允许集只认插件自己的 manifest（network.hosts）；宿主不再按 id 内置白名单。
+	// WithPluginNetHosts 只给单测覆盖，生产不装。空 = 该插件不能代抓。
+	allowedHosts := s.allowedHosts(meta)
+	if len(allowedHosts) == 0 {
+		return PluginNetResponse{}, ErrPluginNetHostsRequired
+	}
+	if err := s.checkTarget(ctx, parsed, allowedHosts); err != nil {
 		return PluginNetResponse{}, err
 	}
 
@@ -266,7 +281,7 @@ func (s *PluginNetService) Fetch(ctx context.Context, pluginID string, req Plugi
 	httpReq = httpReq.WithContext(callCtx)
 
 	start := time.Now()
-	resp, err := s.clientFor(callCtx, req.FeedID).Do(httpReq)
+	resp, err := s.clientFor(callCtx, req.FeedID, allowedHosts).Do(httpReq)
 	if err != nil {
 		// 重定向 / 白名单 / SSRF 的拒绝被 http.Client 包成 url.Error，这里还原成对应哨兵保住 4xx。
 		switch {
@@ -302,9 +317,20 @@ func (s *PluginNetService) Fetch(ctx context.Context, pluginID string, req Plugi
 	}, nil
 }
 
-// checkTarget 校验目标 URL：scheme 仅 http/https、host 过白名单、解析 IP 不是私网 / loopback 等。
-// allowPrivate=true（仅单测）时跳过 IP 检查（但仍校验 scheme + 白名单）。
-func (s *PluginNetService) checkTarget(ctx context.Context, u *url.URL) error {
+// allowedHosts 本次抓取的允许主机集：单测覆盖优先，否则取 manifest 的 network.hosts。
+func (s *PluginNetService) allowedHosts(meta plugin.Meta) []string {
+	if len(s.hosts) > 0 {
+		return s.hosts
+	}
+	if meta.Network == nil {
+		return nil
+	}
+	return plugin.NormalizeHosts(meta.Network.Hosts)
+}
+
+// checkTarget 校验目标 URL：scheme 仅 http/https、host 过本次允许集、解析 IP 不是私网 / loopback 等。
+// allowPrivate=true（仅单测）时跳过 IP 检查（但仍校验 scheme + 允许主机集）。
+func (s *PluginNetService) checkTarget(ctx context.Context, u *url.URL, hosts []string) error {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return ErrInvalid
 	}
@@ -312,7 +338,7 @@ func (s *PluginNetService) checkTarget(ctx context.Context, u *url.URL) error {
 	if host == "" {
 		return ErrInvalid
 	}
-	if !hostAllowed(host, s.hosts) {
+	if !hostAllowed(host, hosts) {
 		return ErrInvalid
 	}
 	if s.allowPrivate {
@@ -337,12 +363,12 @@ func (s *PluginNetService) checkTarget(ctx context.Context, u *url.URL) error {
 	return nil
 }
 
-// newClient 造一个只在本次抓取用的 http.Client：最多跟 3 次重定向，每次目标重新过 checkTarget。
 // clientFor 选出网客户端：装了统一 ClientFactory 就按订阅（FeedID）解析代理，
 // 否则退回简易客户端（env / 显式 proxyHosts 覆盖，供单测与独立部署）。
-func (s *PluginNetService) clientFor(ctx context.Context, feedID int64) *http.Client {
+// 两种客户端都挂同一份本次允许主机集做重定向校验。
+func (s *PluginNetService) clientFor(ctx context.Context, feedID int64, hosts []string) *http.Client {
 	if s.clientFactory == nil {
-		return s.newClient()
+		return s.newClient(hosts)
 	}
 	var client *http.Client
 	if feedID > 0 {
@@ -352,19 +378,22 @@ func (s *PluginNetService) clientFor(ctx context.Context, feedID int64) *http.Cl
 		// 否则智能代理会退化成强制代理（youtube 之外的目标也被推去海外节点）。
 		client = s.clientFactory.NewHTTPClientGlobal(ctx, s.timeout)
 	}
-	client.CheckRedirect = s.checkRedirect
+	client.CheckRedirect = s.checkRedirect(hosts)
 	return client
 }
 
-// checkRedirect 每跳重定向都重新做白名单 + SSRF 校验（防「先给公网、再 302 到内网」）。
-func (s *PluginNetService) checkRedirect(next *http.Request, via []*http.Request) error {
-	if len(via) >= pluginNetMaxRedirects {
-		return fmt.Errorf("stopped after %d redirects", pluginNetMaxRedirects)
+// checkRedirect 每跳重定向都按**本次抓取的同一份 hosts** 重新做白名单 + SSRF 校验
+// （防「先给公网、再 302 到内网 / 未声明主机」）。
+func (s *PluginNetService) checkRedirect(hosts []string) func(*http.Request, []*http.Request) error {
+	return func(next *http.Request, via []*http.Request) error {
+		if len(via) >= pluginNetMaxRedirects {
+			return fmt.Errorf("stopped after %d redirects", pluginNetMaxRedirects)
+		}
+		return s.checkTarget(next.Context(), next.URL, hosts)
 	}
-	return s.checkTarget(next.Context(), next.URL)
 }
 
-func (s *PluginNetService) newClient() *http.Client {
+func (s *PluginNetService) newClient(hosts []string) *http.Client {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	return &http.Client{
 		Transport: &http.Transport{
@@ -376,7 +405,7 @@ func (s *PluginNetService) newClient() *http.Client {
 			ResponseHeaderTimeout: s.timeout,
 			ExpectContinueTimeout: time.Second,
 		},
-		CheckRedirect: s.checkRedirect,
+		CheckRedirect: s.checkRedirect(hosts),
 	}
 }
 
@@ -388,6 +417,11 @@ func hostAllowed(host string, suffixes []string) bool {
 		suffix = strings.ToLower(strings.TrimSuffix(suffix, "."))
 		if suffix == "" {
 			continue
+		}
+		// "*" = 任意主机：给「实例地址由用户填写」的插件（Bark、自建 RSSHub）用，
+		// 安装确认弹窗会显示「任意主机」，和 permissions 一样是声明 + 用户点头。
+		if suffix == "*" {
+			return true
 		}
 		if host == suffix || strings.HasSuffix(host, "."+suffix) {
 			return true

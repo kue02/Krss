@@ -130,6 +130,39 @@ export function savePluginSettings(
   }).then((data) => data.values ?? {});
 }
 
+/**
+ * 站点凭证（契约 v2 §1.2）：按「站点」存、跨插件共享，键 `site.<site>.<field>`。
+ *
+ * 与插件设置（`plugin.<id>.*` 前缀）是两套东西：凭证是站点级的公共资源，
+ * 例如 B 站 Cookie 存成 `site.bilibili.cookie`，所有声明了 bilibili 站点的插件都能读。
+ * 读回的是**真值**（不是掩码）—— 插件拿它去请求站点；写只允许写该插件声明的站点。
+ */
+export type PluginCredentialSites = Record<string, Record<string, string>>;
+
+/** 读一个插件可见的站点凭证：`{ sites: { [site]: { [field]: value } } }` */
+export function fetchPluginCredentials(
+  id: string,
+): Promise<PluginCredentialSites> {
+  return request<{ sites?: PluginCredentialSites | null }>(
+    `/api/plugins/${encodeURIComponent(id)}/credentials`,
+  ).then((data) => data.sites ?? {});
+}
+
+/**
+ * 写一个站点的若干字段（整段覆盖该 site 下给出的字段），回写入后的全量站点表。
+ * 宿主的站点凭证 API 只落 `site.<site>.<field>`，与插件设置互不影响。
+ */
+export function savePluginCredential(
+  id: string,
+  site: string,
+  values: Record<string, string>,
+): Promise<PluginCredentialSites> {
+  return request<{ sites?: PluginCredentialSites | null }>(
+    `/api/plugins/${encodeURIComponent(id)}/credentials`,
+    { method: "PUT", body: JSON.stringify({ site, values }) },
+  ).then((data) => data.sites ?? {});
+}
+
 /** 让插件动作自己发一次测试（失败会抛 ApiError，页面上给红字） */
 export function testPluginAction(id: string, actionId: string): Promise<void> {
   return request<{ status: number }>(
@@ -361,4 +394,94 @@ export function pollZhihuLoginStatus(
   return request<ZhihuLoginStatus>(
     `/api/video/zhihu/login/qrcode?key=${encodeURIComponent(key)}`,
   );
+}
+
+/** 市场里的一个官方插件（对应后端 GET /api/plugins/market 的 items）。 */
+export type MarketPlugin = {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  author?: string;
+  /** 插件图标名（registry.json 的 icon 字段，如 bell / rss） */
+  icon?: string;
+  /** 插件主页（registry.json 的 homepage，通常是仓库里的插件目录） */
+  homepage?: string;
+  /** 插件自身 README 的原始地址（registry.json 的 readmeUrl）；详情弹窗按需拉取 */
+  readmeUrl?: string;
+  /** README 原文（registry.json 的 readme，Markdown；详情面板渲染） */
+  readme?: string;
+  /** README 由后端转好的 HTML（goldmark 渲染，前端直接过 parseHtml 消毒） */
+  readmeHtml?: string;
+  /** 层级：official（官方）/ community（社区）/ thirdparty（第三方）；未知则前端不显示徽章 */
+  tier?: string;
+  /** 安装确认展示：插件申请的权限（最终以插件包 manifest 为准） */
+  permissions?: string[];
+  /** 安装确认展示：插件将代抓访问的主机后缀（最终以插件包 manifest 为准） */
+  hosts?: string[];
+  /** 平台键（linux-amd64 / darwin-arm64 …）→ 下载信息 */
+  platforms: Record<string, { url: string; sha256: string; size: number }>;
+  installed: boolean;
+  installedVersion?: string;
+  updateAvailable: boolean;
+};
+
+function normalizeMarket(data: { plugins?: MarketPlugin[] | null }): MarketPlugin[] {
+  return (data.plugins ?? []).map((it) => ({
+    ...it,
+    installed: it.installed ?? false,
+    updateAvailable: it.updateAvailable ?? false,
+    platforms: it.platforms ?? {},
+  }));
+}
+
+/** 官方插件市场清单（带本机安装/更新状态）。 */
+export function fetchPluginMarket(): Promise<MarketPlugin[]> {
+  return request<{ plugins: MarketPlugin[] }>("/api/plugins/market").then(normalizeMarket);
+}
+
+/** 按插件 README 地址按需拉取（后端转 HTML，只允许 raw.githubusercontent.com）。 */
+export function fetchPluginReadme(rawUrl: string): Promise<string> {
+  const u = encodeURIComponent(rawUrl);
+  return request<{ html: string }>(`/api/plugins/market/readme?url=${u}`).then((r) => r.html ?? "");
+}
+
+export interface PluginMirrorSettings {
+  enabled: boolean;
+  prefixes: string[];
+}
+
+/** GitHub 镜像设置：默认开启（内置 gh-proxy.com），前缀可自定义。 */
+export function fetchPluginMirrors(): Promise<PluginMirrorSettings> {
+  return request<PluginMirrorSettings>("/api/plugins/market/mirrors").then((d) => ({
+    enabled: Boolean(d?.enabled),
+    prefixes: Array.isArray(d?.prefixes) ? d.prefixes : [],
+  }));
+}
+
+export function savePluginMirrors(settings: PluginMirrorSettings): Promise<PluginMirrorSettings> {
+  return request<PluginMirrorSettings>("/api/plugins/market/mirrors", {
+    method: "PUT",
+    body: JSON.stringify(settings),
+  }).then((d) => ({
+    enabled: Boolean(d?.enabled),
+    prefixes: Array.isArray(d?.prefixes) ? d.prefixes : [],
+  }));
+}
+
+/** 在官方市场里按关键字搜索。 */
+export function searchPluginMarket(query: string): Promise<MarketPlugin[]> {
+  const q = encodeURIComponent(query.trim());
+  return request<{ plugins: MarketPlugin[] }>(`/api/plugins/market/search?q=${q}`).then(normalizeMarket);
+}
+
+/**
+ * 从官方市场安装（或更新）一个插件：后端下载当前平台包 → 校验 sha256 → 安装。
+ * 与上传一样回整份插件清单，页面直接 setState。
+ */
+export function installFromMarket(id: string, version?: string): Promise<PluginMeta[]> {
+  return request<{ plugins: PluginMeta[] }>("/api/plugins/market/install", {
+    method: "POST",
+    body: JSON.stringify({ id, version: version ?? "" }),
+  }).then(normalizeList);
 }

@@ -25,13 +25,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
-	"krss/backend/internal/plugin"
+	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/repository"
 	"krss/backend/pkg/logger"
 )
@@ -77,6 +78,11 @@ type pluginManifest struct {
 	Views         []plugin.View         `json:"views"`
 	// Network 出网策略（inherit/direct/proxy/smart）；未知值按 inherit 处理。
 	Network *plugin.NetworkConfig `json:"network,omitempty"`
+	// CredentialSites 该插件使用哪些站点的共享凭证（如 ["bilibili"]）。
+	CredentialSites []string `json:"credentialSites,omitempty"`
+	// Sections 设置弹窗里渲染的设置分区（label/options 等 UI 文案以此为准，
+	// 不信插件进程 /meta 自报，避免插件往宿主设置界面注入任意字段）。
+	Sections []plugin.SettingsSection `json:"sections,omitempty"`
 }
 
 // PluginHostState 一个外部插件的运行时状态（排障 / 测试 / 未来 UI 用）。
@@ -624,7 +630,7 @@ func (h *PluginHost) registerLocked(p *externalPluginProcess) error {
 		return fmt.Errorf("%w：需要 v%d，插件报 v%d（插件需用新 SDK 重新编译）", ErrPluginProtocolIncompatible, plugin.ProtocolVersion, got)
 	}
 	// 56-31：外部插件的界面贡献 / 视图 / 权限只认 manifest —— 插件进程自报的不算。
-	remote = plugin.AttachManifest(remote, p.manifest.Contributions, p.manifest.Views, p.manifest.Permissions, p.manifest.Network)
+	remote = plugin.AttachManifest(remote, p.manifest.Contributions, p.manifest.Views, p.manifest.Permissions, p.manifest.Network, p.manifest.CredentialSites, p.manifest.Sections)
 	h.registry.Unregister(p.id) // 幂等：换一份适配器（旧 client 可能已死）
 	if err := h.registry.Register(remote); err != nil {
 		return fmt.Errorf("注册外部插件失败: %w", err)
@@ -730,9 +736,10 @@ func (h *PluginHost) Stop() {
 	}
 }
 
-// Archive 卸载一个外部插件：进程在跑先停，插件目录改名为 <id>.removed-<UTC 时间戳>
+// Archive 把一个外部插件的目录改名留底：进程在跑先停，插件目录改名为 <id>.removed-<UTC 时间戳>
 // （不真删，可人工恢复），从 procs 移除并摘注册表，返回归档后的目录路径。
-// 改名后目录已不叫 <id>，Ensure/scanLocked 不会立刻把它重新扫成「新发现的插件」。
+// 注意：这只给「市场更新」用（装新版本前把旧目录留下作回滚余量），**不再用于卸载**——
+// 卸载走 Remove 彻底删除。改名后目录已不叫 <id>，Ensure/scanLocked 不会立刻把它重新扫成「新发现的插件」。
 // 目录本来就不在时返回空串（仅摘注册表），仍算成功（幂等）。
 func (h *PluginHost) Archive(id string) (string, error) {
 	if h == nil {
@@ -758,6 +765,68 @@ func (h *PluginHost) Archive(id string) (string, error) {
 	delete(h.procs, id)
 	h.registry.Unregister(id)
 	return archivePath, nil
+}
+
+// Remove 直接删除一个插件目录（不保留归档）。两处用：① 卸载外部插件（用户明确要清干净）；
+// ② 「刚解压出来、还没交给用户」的安装失败半成品清理（留底只会变垃圾）。
+// 与 Archive 的区别：Archive 改名留底供市场更新回滚；Remove 是 os.RemoveAll 真删。
+// 停进程（若有）→ 删目录 → 摘注册表，删目录失败只返回错误不 panic。
+func (h *PluginHost) Remove(id string) error {
+	if h == nil {
+		return ErrPluginNotFound
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, ok := h.procs[id]; ok {
+		h.stopLocked(id)
+	}
+	dir := filepath.Join(h.dir, id)
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("删除插件目录 %s 失败: %w", dir, err)
+	}
+	delete(h.procs, id)
+	h.registry.Unregister(id)
+	return nil
+}
+
+// CleanupArchives 清理某个插件自己的旧归档目录（<id>.removed-*），只保留最近 keep 份。
+// 更新成功后调用：scanLocked 会跳过归档目录所以功能无碍，但反复更新会把完整旧版本一直攒在
+// plugins/ 下占盘。只按 <id>.removed- 前缀精确匹配，不碰别的插件的归档，也不碰在用的 <id>。
+// 归档名里的时间戳是 UTC、定长（20060102T150405Z），字典序即时间序，排序后留末 keep 个。
+func (h *PluginHost) CleanupArchives(id string, keep int) error {
+	if h == nil || strings.TrimSpace(id) == "" {
+		return nil
+	}
+	if keep < 0 {
+		keep = 0
+	}
+	entries, err := os.ReadDir(h.dir)
+	if err != nil {
+		return fmt.Errorf("扫插件目录 %s 失败: %w", h.dir, err)
+	}
+	prefix := id + archivedPluginMarker
+	names := make([]string, 0, 4)
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), prefix) {
+			names = append(names, e.Name())
+		}
+	}
+	if len(names) <= keep {
+		return nil
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(names)))
+	var firstErr error
+	for _, name := range names[keep:] {
+		if err := os.RemoveAll(filepath.Join(h.dir, name)); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			logger.Warn("external plugin: 清理旧归档失败",
+				"module", "service", "action", "cleanup", "resource", "plugin", "result", "failed",
+				"plugin_id", id, "archive", name, "error", err)
+		}
+	}
+	return firstErr
 }
 
 // InstallPackage 安装一个 zip 插件包（设置页「添加插件」用）。
@@ -1002,13 +1071,14 @@ type placeholderPlugin struct {
 
 func (p placeholderPlugin) Meta() plugin.Meta {
 	return plugin.Meta{
-		ID:          p.manifest.ID,
-		Name:        p.manifest.Name,
-		Description: "外部插件（未能启动，详见 lastError）",
-		Version:     p.manifest.Version,
-		Builtin:     false,
-		Transport:   plugin.TransportHTTP,
-		Network:     p.manifest.Network,
+		ID:              p.manifest.ID,
+		Name:            p.manifest.Name,
+		Description:     "外部插件（未能启动，详见 lastError）",
+		Version:         p.manifest.Version,
+		Builtin:         false,
+		Transport:       plugin.TransportHTTP,
+		Network:         p.manifest.Network,
+		CredentialSites: p.manifest.CredentialSites,
 	}
 }
 func (placeholderPlugin) Actions() []plugin.Action                   { return nil }
