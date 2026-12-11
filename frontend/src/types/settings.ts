@@ -75,6 +75,22 @@ export interface EntryQualityItem {
   model: string;
   providerName: string;
   error?: string;
+  details?: EntryQualityDetails;
+}
+
+/** 打分明细：各维分/权重/整体档/证据，用于悬浮解释「为什么是这个分」。 */
+export interface EntryQualityDetails {
+  dimensions?: Record<string, number>;
+  weights?: Record<string, number>;
+  dimensionsMax?: number;
+  weighted?: number;
+  final?: number;
+  overall?: number;
+  overall_raw?: number;
+  source?: string;
+  confidence?: number;
+  evidence?: string[];
+  reason?: string;
 }
 
 /** GET /api/ai/quality/labels 与批量打分接口的返回：entryId(字符串) → 结果 */
