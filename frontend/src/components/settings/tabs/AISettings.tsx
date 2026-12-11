@@ -23,9 +23,11 @@ import {
   testAIConnection,
   listAIModels,
   scoreRecentQuality,
+  getQualityHistory,
   ApiError,
 } from "@/api";
 import { cn } from "@/lib/utils";
+import { formatDateTime } from "@/lib/table-utils";
 import { Switch } from "@/components/ui/switch";
 import { Select } from "@/components/ui/select";
 import type { SelectOption } from "@/components/ui/select";
@@ -134,9 +136,11 @@ interface ProviderDraft {
   requestOptionsText: string;
 }
 
-/** 质量预览表格的一行：entryId + 打分结果 */
+/** 质量预览表格的一行：entryId + 打分结果 + 历史元信息（所属订阅 / 最近打分时间） */
 interface EntryQualityRow extends EntryQualityItem {
   entryId: string;
+  feed?: string;
+  scoredAt?: string;
 }
 
 function draftOf(entry: AIProviderConfig): ProviderDraft {
@@ -244,10 +248,11 @@ export function AISettings() {
     message?: string;
     error?: string;
   } | null>(null);
-  /** 质量预览（最近 20 条打分）状态 */
+  /** 质量预览（已打过分的历史记录，按最近打分时间倒序）状态 */
   const [qualityRows, setQualityRows] = useState<EntryQualityRow[]>([]);
   const [qualityLoading, setQualityLoading] = useState(false);
   const [qualityError, setQualityError] = useState<string | null>(null);
+  const [qualityHistoryLoading, setQualityHistoryLoading] = useState(true);
   /** 行为区自动保存的状态（行内反馈） */
   const [autoSaveState, setAutoSaveState] = useState<
     "idle" | "saving" | "saved" | "error"
@@ -321,19 +326,54 @@ export function AISettings() {
     setTestResult(null);
   };
 
-  /** 质量预览：给最近 5 条打分（真打一次真实 AI，不要一次烧 20 条），按质量分从高到低排（失败项排最后） */
+  /**
+   * 质量预览的初始数据：后端已落库的「最近打过分」记录（不触发打分）。
+   * 和自动刷新历史一样是只读记录 —— 打开设置就能看到之前打过的分，而不是只能看刚点的那一次。
+   */
+  const loadQualityHistory = async () => {
+    setQualityHistoryLoading(true);
+    try {
+      const data = await getQualityHistory(20);
+      const rows: EntryQualityRow[] = (data.scored ?? []).map((item) => ({
+        ...item.entry,
+        entryId: item.entryId,
+        feed: item.feed,
+        scoredAt: item.scoredAt,
+      }));
+      setQualityRows(rows);
+      setQualityError(null);
+    } catch (err) {
+      setQualityError(
+        err instanceof ApiError ? err.message : t("ai_settings.quality_failed"),
+      );
+    } finally {
+      setQualityHistoryLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadQualityHistory();
+    // 只在打开设置页时拉一次；打分后由 runQualityPreview 自己回写列表。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** 质量预览：给最近 5 条打分（真打一次真实 AI，不要一次烧 20 条）后重新拉历史，按最近打分时间倒序 */
   const runQualityPreview = async () => {
     setQualityLoading(true);
     setQualityError(null);
     try {
       const data = await scoreRecentQuality(5);
-      const rows: EntryQualityRow[] = Object.entries(data.items ?? {})
-        .map(([entryId, item]) => ({ entryId, ...item }))
-        .sort(
-          (a, b) =>
-            (b.error ? -1 : b.quality) - (a.error ? -1 : a.quality),
+      const failed = Object.entries(data.items ?? {}).filter(
+        ([, item]) => item.error,
+      );
+      await loadQualityHistory();
+      // 历史里只保留已落库的成功项；失败项（如模型未配置）另外提示，否则用户会以为「点了没反应」。
+      if (failed.length > 0) {
+        setQualityError(
+          failed[0]?.[1].error ||
+            t("ai_settings.quality_failed_count", { count: failed.length }),
         );
-      setQualityRows(rows);
+      }
     } catch (err) {
       setQualityError(
         err instanceof ApiError ? err.message : t("ai_settings.quality_failed"),
@@ -1530,11 +1570,16 @@ export function AISettings() {
           </p>
         )}
 
-        {qualityRows.length === 0 && !qualityError ? (
+        {qualityHistoryLoading && qualityRows.length === 0 ? (
+          <div className="flex items-center gap-2 rounded-md border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
+            <Spinner size="sm" />
+            {t("ai_settings.quality_history_loading")}
+          </div>
+        ) : qualityRows.length === 0 ? (
           <p className="rounded-md border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
             {t("ai_settings.quality_empty")}
           </p>
-        ) : qualityRows.length > 0 ? (
+        ) : (
           <div className="overflow-x-auto">
             <Table.Root variant="secondary" className="mt-1 w-full">
               <Table.Content
@@ -1574,6 +1619,21 @@ export function AISettings() {
                         <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
                           {row.model || row.providerName || "—"}
                         </div>
+                        {(row.feed || row.scoredAt) && (
+                          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+                            {row.feed && (
+                              <span className="truncate">{row.feed}</span>
+                            )}
+                            {row.feed && row.scoredAt && (
+                              <span aria-hidden="true">·</span>
+                            )}
+                            {row.scoredAt && (
+                              <span className="shrink-0 tabular-nums">
+                                {formatDateTime(row.scoredAt)}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </Table.Cell>
                       <Table.Cell>
                         <span className="text-sm font-medium tabular-nums">
@@ -1581,7 +1641,7 @@ export function AISettings() {
                         </span>
                       </Table.Cell>
                       <Table.Cell>
-                        <Chip variant="tertiary" className="text-[11px]">
+                        <Chip variant="tertiary" className="text-[11px] whitespace-nowrap">
                           {row.error
                             ? t("ai_settings.quality_failed")
                             : row.category || "—"}
@@ -1614,7 +1674,7 @@ export function AISettings() {
               </Table.Content>
             </Table.Root>
           </div>
-        ) : null}
+        )}
       </SectionCard>
 
       {/* 消息 */}
