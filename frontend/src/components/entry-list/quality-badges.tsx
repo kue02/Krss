@@ -30,8 +30,8 @@ function WarningChip({ label }: { label: string }) {
     <Tooltip>
       <TooltipTrigger asChild>
         <span className="inline-flex">
-          <Chip size="sm" variant="soft" color="warning">
-            <Chip.Label className="text-[10.5px] leading-none">
+          <Chip size="sm" variant="soft" color="warning" className="h-5 px-2">
+            <Chip.Label className="text-[11px] leading-[14px] font-medium">
               {label}
             </Chip.Label>
           </Chip>
@@ -66,14 +66,19 @@ export function QualityBadges({
       onPointerDown={stopCardInteraction}
       onTouchStart={stopCardInteraction}
     >
-      <Chip size="sm" variant="soft" color={qualityTone(label.quality)}>
-        <Chip.Label className="text-[10.5px] leading-none tabular-nums">
+      <Chip
+        size="sm"
+        variant="soft"
+        color={qualityTone(label.quality)}
+        className="h-5 px-2"
+      >
+        <Chip.Label className="text-[11px] leading-[14px] font-medium tabular-nums">
           {t("entry.quality_score", { score: label.quality })}
         </Chip.Label>
       </Chip>
       {category ? (
-        <Chip size="sm" variant="soft" color="default">
-          <Chip.Label className="text-[10.5px] leading-none">
+        <Chip size="sm" variant="soft" color="default" className="h-5 px-2">
+          <Chip.Label className="text-[11px] leading-[14px] font-medium">
             {category}
           </Chip.Label>
         </Chip>
