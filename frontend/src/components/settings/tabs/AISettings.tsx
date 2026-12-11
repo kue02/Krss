@@ -15,7 +15,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { Button, Chip, Spinner, Table } from "@heroui/react";
+import { Button, Chip, Pagination, Spinner, Table } from "@heroui/react";
 import { useSettingsDirty } from "@/stores/settings-dirty-store";
 import {
   getAISettings,
@@ -137,6 +137,12 @@ interface ProviderDraft {
 }
 
 /** 质量预览表格的一行：entryId + 打分结果 + 历史元信息（所属订阅 / 最近打分时间） */
+/** 质量预览历史记录每页条数（历史会越积越多，分页避免设置弹窗被撑高） */
+const QUALITY_PAGE_SIZE = 10;
+/** 质量历史首次请求条数 / 每次「显示更多」的增量 / 与服务端口径一致的上限 */
+const QUALITY_HISTORY_STEP = 20;
+const QUALITY_HISTORY_MAX = 50;
+
 interface EntryQualityRow extends EntryQualityItem {
   entryId: string;
   feed?: string;
@@ -253,6 +259,23 @@ export function AISettings() {
   const [qualityLoading, setQualityLoading] = useState(false);
   const [qualityError, setQualityError] = useState<string | null>(null);
   const [qualityHistoryLoading, setQualityHistoryLoading] = useState(true);
+  /** 质量历史当前请求的条数（「显示更多」按 +20 递增，上限 50 与接口一致） */
+  const [qualityHistoryLimit, setQualityHistoryLimit] = useState(20);
+  /** 是否还有更多历史可加载（上一页拿满且未到上限才算有） */
+  const [qualityHistoryHasMore, setQualityHistoryHasMore] = useState(false);
+  /** 质量预览历史记录分页（每页 10 条，避免历史越积越多把设置弹窗撑高） */
+  const [qualityPage, setQualityPage] = useState(1);
+  /** 质量预览当前页的行；历史清空/变少导致页码越界时回退到最后一页显示。 */
+  const qualityPageCount = Math.max(
+    1,
+    Math.ceil(qualityRows.length / QUALITY_PAGE_SIZE),
+  );
+  const qualityCurrentPage = Math.min(qualityPage, qualityPageCount);
+  const qualityPageStart = (qualityCurrentPage - 1) * QUALITY_PAGE_SIZE;
+  const qualityPageRows = qualityRows.slice(
+    qualityPageStart,
+    qualityPageStart + QUALITY_PAGE_SIZE,
+  );
   /** 行为区自动保存的状态（行内反馈） */
   const [autoSaveState, setAutoSaveState] = useState<
     "idle" | "saving" | "saved" | "error"
@@ -330,10 +353,12 @@ export function AISettings() {
    * 质量预览的初始数据：后端已落库的「最近打过分」记录（不触发打分）。
    * 和自动刷新历史一样是只读记录 —— 打开设置就能看到之前打过的分，而不是只能看刚点的那一次。
    */
-  const loadQualityHistory = async () => {
+  const loadQualityHistory = async (limit = 20, isStale?: () => boolean) => {
     setQualityHistoryLoading(true);
     try {
-      const data = await getQualityHistory(20);
+      const data = await getQualityHistory(limit);
+      // 首屏请求可能在「给最近 5 篇打分」之后才回来；晚到的响应不能覆盖新列表。
+      if (isStale?.()) return;
       const rows: EntryQualityRow[] = (data.scored ?? []).map((item) => ({
         ...item.entry,
         entryId: item.entryId,
@@ -341,21 +366,36 @@ export function AISettings() {
         scoredAt: item.scoredAt,
       }));
       setQualityRows(rows);
+      // 少于请求条数 = 已经是最后一页，隐藏「显示更多」。
+      setQualityHistoryHasMore(rows.length >= limit && limit < QUALITY_HISTORY_MAX);
       setQualityError(null);
     } catch (err) {
+      if (isStale?.()) return;
       setQualityError(
         err instanceof ApiError ? err.message : t("ai_settings.quality_failed"),
       );
     } finally {
-      setQualityHistoryLoading(false);
+      if (!isStale?.()) setQualityHistoryLoading(false);
     }
   };
 
   useEffect(() => {
-    void loadQualityHistory();
+    let cancelled = false;
     // 只在打开设置页时拉一次；打分后由 runQualityPreview 自己回写列表。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void loadQualityHistory(20, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 故意只在挂载时拉一次
   }, []);
+
+  const canShowMoreHistory = qualityHistoryHasMore;
+  /** 「显示更多」：每次 +20，上限 50 与接口口径一致；拿到不满一页就收起按钮。 */
+  const showMoreQualityHistory = () => {
+    const next = Math.min(qualityHistoryLimit + QUALITY_HISTORY_STEP, QUALITY_HISTORY_MAX);
+    setQualityHistoryLimit(next);
+    void loadQualityHistory(next);
+  };
 
   /** 质量预览：给最近 5 条打分（真打一次真实 AI，不要一次烧 20 条）后重新拉历史，按最近打分时间倒序 */
   const runQualityPreview = async () => {
@@ -367,6 +407,8 @@ export function AISettings() {
         ([, item]) => item.error,
       );
       await loadQualityHistory();
+      // 刚打的分时间最新，回到第一页才能看到结果。
+      setQualityPage(1);
       // 历史里只保留已落库的成功项；失败项（如模型未配置）另外提示，否则用户会以为「点了没反应」。
       if (failed.length > 0) {
         setQualityError(
@@ -1589,20 +1631,20 @@ export function AISettings() {
                 <Table.Header>
                   <Table.Column
                     isRowHeader
-                    className="py-1.5 text-[11px] text-muted-foreground"
+                    className="min-w-[220px] py-1.5 text-[11px] text-muted-foreground"
                   >
                     {t("ai_settings.quality_col_title")}
                   </Table.Column>
                   <Table.Column className="w-[88px] py-1.5 text-[11px] text-muted-foreground">
                     {t("ai_settings.quality_col_quality")}
                   </Table.Column>
-                  <Table.Column className="w-[110px] py-1.5 text-[11px] text-muted-foreground">
+                  <Table.Column className="w-[96px] py-1.5 text-[11px] text-muted-foreground">
                     {t("ai_settings.quality_col_category")}
                   </Table.Column>
-                  <Table.Column className="w-[84px] py-1.5 text-[11px] text-muted-foreground">
+                  <Table.Column className="w-[64px] py-1.5 text-[11px] text-muted-foreground">
                     {t("ai_settings.quality_col_ad")}
                   </Table.Column>
-                  <Table.Column className="w-[84px] py-1.5 text-[11px] text-muted-foreground">
+                  <Table.Column className="w-[72px] py-1.5 text-[11px] text-muted-foreground">
                     {t("ai_settings.quality_col_clickbait")}
                   </Table.Column>
                   <Table.Column className="w-[88px] py-1.5 text-[11px] text-muted-foreground">
@@ -1610,7 +1652,7 @@ export function AISettings() {
                   </Table.Column>
                 </Table.Header>
                 <Table.Body>
-                  {qualityRows.map((row) => (
+                  {qualityPageRows.map((row) => (
                     <Table.Row key={row.entryId}>
                       <Table.Cell>
                         <div className="truncate text-[13px] leading-normal">
@@ -1621,10 +1663,10 @@ export function AISettings() {
                         </div>
                         {(row.feed || row.scoredAt) && (
                           <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
-                            {row.feed && (
-                              <span className="truncate">{row.feed}</span>
-                            )}
-                            {row.feed && row.scoredAt && (
+                            <span className="truncate">
+                              {row.feed || t("ai_settings.quality_deleted_feed")}
+                            </span>
+                            {row.scoredAt && (
                               <span aria-hidden="true">·</span>
                             )}
                             {row.scoredAt && (
@@ -1673,6 +1715,78 @@ export function AISettings() {
                 </Table.Body>
               </Table.Content>
             </Table.Root>
+            {(qualityPageCount > 1 || canShowMoreHistory) && (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                {qualityPageCount > 1 && (
+                  <Pagination
+                    size="sm"
+                    aria-label={t("ai_settings.quality_history_pagination")}
+                  >
+                    <Pagination.Summary className="text-muted-foreground tabular-nums">
+                      {t("ai_settings.quality_history_summary", {
+                        from: qualityPageStart + 1,
+                        to: Math.min(
+                          qualityPageStart + QUALITY_PAGE_SIZE,
+                          qualityRows.length,
+                        ),
+                        total: qualityRows.length,
+                      })}
+                    </Pagination.Summary>
+                    <Pagination.Content className="flex items-center gap-1">
+                      <Pagination.Item>
+                        <Pagination.Previous
+                          isDisabled={qualityCurrentPage <= 1}
+                          onPress={() =>
+                            setQualityPage((p) => Math.max(1, p - 1))
+                          }
+                        >
+                          <Pagination.PreviousIcon />
+                        </Pagination.Previous>
+                      </Pagination.Item>
+                      {Array.from(
+                        { length: qualityPageCount },
+                        (_, i) => i + 1,
+                      ).map((n) => (
+                        <Pagination.Item key={n}>
+                          <Pagination.Link
+                            isActive={n === qualityCurrentPage}
+                            aria-label={t("ai_settings.quality_history_page", {
+                              page: n,
+                            })}
+                            onPress={() => setQualityPage(n)}
+                          >
+                            {n}
+                          </Pagination.Link>
+                        </Pagination.Item>
+                      ))}
+                      <Pagination.Item>
+                        <Pagination.Next
+                          isDisabled={qualityCurrentPage >= qualityPageCount}
+                          onPress={() =>
+                            setQualityPage((p) =>
+                              Math.min(qualityPageCount, p + 1),
+                            )
+                          }
+                        >
+                          <Pagination.NextIcon />
+                        </Pagination.Next>
+                      </Pagination.Item>
+                    </Pagination.Content>
+                  </Pagination>
+                )}
+                {canShowMoreHistory && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="ml-auto"
+                    isDisabled={qualityHistoryLoading}
+                    onPress={showMoreQualityHistory}
+                  >
+                    {t("ai_settings.quality_history_more")}
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </SectionCard>
