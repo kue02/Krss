@@ -78,7 +78,7 @@ export function useInvokePluginAction(contribution: PluginContribution) {
  *
  * 写盘成功就不再下载 —— 用户已经把目录配好了，再弹一次下载反而多一步。
  */
-async function writeOrDownload(files: { filename: string; content: string }[]) {
+export async function writeOrDownload(files: { filename: string; content: string }[]) {
   const named = files.map((file) => ({ name: file.filename, content: file.content }));
   try {
     const { paths } = await exportPluginFiles(named);

@@ -33,6 +33,10 @@ var (
 	ErrPluginActionNotFound     = errors.New("plugin action not found")
 	ErrPluginActionNotInvokable = errors.New("plugin action is not invokable")
 	ErrPluginSurfaceUndeclared  = errors.New("plugin action is not declared for this surface")
+	// ErrPluginHostOpsForbidden 插件动作返回 hostOps，但命中动作未声明 feeds:write —— 403（v2 §4.3.1 权限门）。
+	ErrPluginHostOpsForbidden = errors.New("plugin host ops forbidden")
+	// ErrPluginHostOpsUnavailable 该部署未接 feed 写能力，无法执行 hostOps —— 500。
+	ErrPluginHostOpsUnavailable = errors.New("plugin host ops unavailable")
 	// 插件专属数据（56-19）：这个部署没挂数据仓储（plugin_data 表在、但没接进 service）。
 	// 单独一个错是为了让 500 日志一眼看出是装配漏了，而不是被当成插件的问题。
 	ErrPluginDataUnavailable = errors.New("plugin data storage is not available")

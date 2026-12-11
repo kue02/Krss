@@ -70,6 +70,11 @@ export interface PluginMeta {
    * 由 settings-schema.ts 的 normalizeSettings 归一后供 P1 的 SettingsSchemaForm 消费。
    */
   schema?: SettingsSchema;
+  /**
+   * 后端 HTTP 目录直接透传 `plugin.Meta.Settings`，其 JSON 键是 `settings`（与 manifest 一致）。
+   * normalize() 会把它归一到 `schema`；这里保留原名以便兼容两种字段。
+   */
+  settings?: SettingsSchema;
 }
 
 export interface PluginSettings {
@@ -367,6 +372,8 @@ export interface PreviewRow {
   value?: string;
   before?: string;
   after?: string;
+  /** 插件可选的补充说明（如 rsshub 的改写前后整段）；第二列在没有 before/after/value 时展示它。 */
+  detail?: string;
 }
 
 /** 差异块（preview 里的 diff） */
@@ -375,12 +382,16 @@ export interface DiffBlock {
   lines: { kind: "add" | "del" | "context"; text: string }[];
 }
 
-/** 复核行（review 结果） */
+/** 复核行（review 结果）：id 是决策键，逐行 merge/skip 后收集起来回传 */
 export interface ReviewRow {
+  /** 决策键（回传 decisions[ id ] = merge|skip） */
+  id: string;
   label: string;
+  /** 附注（如源/目标条目数、星标数等展示信息） */
+  detail?: string;
   before?: string;
   after?: string;
-  /** 是否默认勾选应用 */
+  /** 是否默认勾选应用（默认 true） */
   apply?: boolean;
 }
 
@@ -396,6 +407,6 @@ export type ActionResponse =
   | { kind: "dialog"; title: string; body: string; danger?: boolean }
   | { kind: "qr"; url: string; poll: QrPoll; message?: string }
   | { kind: "preview"; title?: string; rows: PreviewRow[]; diff?: DiffBlock[] }
-  | { kind: "review"; title?: string; rows: ReviewRow[] }
-  | { kind: "hostOps"; ops: HostOp[] }
+  | { kind: "review"; title?: string; rows: ReviewRow[]; submitAction?: string | SettingsAction }
+  | { kind: "hostOps"; ops?: HostOp[]; ok?: boolean; applied?: number; errors?: string[] }
   | { kind: "files"; files: { filename: string; content: string }[] };

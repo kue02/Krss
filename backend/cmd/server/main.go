@@ -185,6 +185,10 @@ func main() {
 		service.WithPluginHost(pluginHost),
 		// 界面直调（56-5）要按选择补条目/订阅/规则明细；只读 GetByID，走现成仓储。
 		service.WithInvokeRepos(entryRepo, feedRepo, filterRepo),
+		// settings 动作全量 feeds 注入 + hostOps（feed.updateUrl/feed.merge）写执行（契约 v2 §4.3.1）。
+		service.WithPluginFeedHost(feedService),
+		// settings 动作按 feed id 填条目数/星标数（RSSHub review detail 展示，契约 v2 §4）。
+		service.WithPluginFeedStats(entryRepo),
 		// 插件专属数据（56-19）：/api/plugins/:id/data/... 的存储。
 		service.WithPluginDataRepo(pluginDataRepo),
 		// 评论插件代抓复用统一出网客户端：按条目所属订阅解析代理（订阅→文件夹→全局，含智能档）。

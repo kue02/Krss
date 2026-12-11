@@ -117,7 +117,23 @@ export function sectionToGroup(section: PluginSection): SettingsGroup {
  * credentialSites → credential 字段组（§3.3）：每 site 一组。
  * 组 id 用 `credential.<site>`，字段 key=site 内的 cookie，供设置页渲染站点 Cookie 输入。
  */
-export function credentialSitesToGroups(sites: string[]): SettingsGroup[] {
+/** 凭证站点的展示文案（由调用方按 i18n 提供，避免本模块写死中文）。 */
+export interface CredentialSiteLabels {
+  /** 分组标题，如 "{{site}} 凭证" / "{{site}} credentials" */
+  groupTitle: (site: string) => string;
+  /** 字段标签，如 "{{site}} Cookie" */
+  fieldLabel: (site: string) => string;
+}
+
+const DEFAULT_CREDENTIAL_LABELS: CredentialSiteLabels = {
+  groupTitle: (site) => `${site} credentials`,
+  fieldLabel: (site) => `${site} Cookie`,
+};
+
+export function credentialSitesToGroups(
+  sites: string[],
+  labels: CredentialSiteLabels = DEFAULT_CREDENTIAL_LABELS,
+): SettingsGroup[] {
   const groups: SettingsGroup[] = [];
   const seen = new Set<string>();
   for (const raw of sites) {
@@ -126,7 +142,7 @@ export function credentialSitesToGroups(sites: string[]): SettingsGroup[] {
     seen.add(site);
     groups.push({
       id: `credential.${site}`,
-      title: `${site} 凭证`,
+      title: labels.groupTitle(site),
       layout: "stack",
       fields: [
         {
@@ -134,7 +150,7 @@ export function credentialSitesToGroups(sites: string[]): SettingsGroup[] {
           key: "cookie",
           site,
           field: "cookie",
-          label: `${site} Cookie`,
+          label: labels.fieldLabel(site),
           secret: true,
           multiline: true,
         },
@@ -151,6 +167,8 @@ export interface NormalizeSettingsInput {
   credentialSites?: string[];
   /** 新结构：原生 schema（给了就以它为准，旧 sections / credentialSites 忽略，避免重复） */
   schema?: SettingsSchema;
+  /** 凭证组文案（按 i18n 提供；缺省用英文兜底） */
+  credentialLabels?: CredentialSiteLabels;
 }
 
 /**
@@ -162,7 +180,7 @@ export function normalizeSettings(input: NormalizeSettingsInput): SettingsSchema
     return { version: input.schema.version ?? 1, groups: [...input.schema.groups] };
   }
   const groups: SettingsGroup[] = (input.sections ?? []).map(sectionToGroup);
-  groups.push(...credentialSitesToGroups(input.credentialSites ?? []));
+  groups.push(...credentialSitesToGroups(input.credentialSites ?? [], input.credentialLabels));
   return { version: 1, groups };
 }
 

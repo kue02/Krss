@@ -41,7 +41,7 @@ func TestNormalizeNetworkConfigHosts(t *testing.T) {
 
 // TestAttachManifestCarriesCredentialSites manifest 的 credentialSites 必须经 AttachManifest 挂到 Meta 上。
 func TestAttachManifestCarriesCredentialSites(t *testing.T) {
-	p := AttachManifest(&remotePlugin{}, nil, nil, []string{"network"}, &NetworkConfig{Hosts: []string{"bilibili.com"}}, []string{"bilibili", "zhihu"}, nil)
+	p := AttachManifest(&remotePlugin{}, nil, nil, []string{"network"}, &NetworkConfig{Hosts: []string{"bilibili.com"}}, []string{"bilibili", "zhihu"}, nil, nil)
 	meta := p.Meta()
 	require.Equal(t, []string{"bilibili", "zhihu"}, meta.CredentialSites)
 	require.Equal(t, &NetworkConfig{Hosts: []string{"bilibili.com"}}, meta.Network)

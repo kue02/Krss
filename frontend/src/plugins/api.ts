@@ -25,6 +25,7 @@ function normalize(item: PluginMeta): PluginMeta {
     ...item,
     actions: item.actions ?? [],
     sections: item.sections ?? [],
+    schema: item.schema ?? item.settings,
     lastError: item.lastError ?? "",
   };
 }
@@ -225,6 +226,8 @@ export function invokePluginAction(
     surface: string;
     selection: PluginSelection;
     config?: Record<string, string>;
+    /** settings.schema 动作的字段当前值（v2 §4.1）；宿主原样透传给插件 InvokeRequest.Params */
+    params?: Record<string, unknown>;
   },
 ): Promise<PluginInvokeResult> {
   return request<PluginInvokeResult>(
