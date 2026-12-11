@@ -25,6 +25,7 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 
 vi.mock("@/api", () => ({
+  getAISettings: vi.fn().mockResolvedValue({ providers: [] }),
   updateAppearanceSettings: vi.fn(),
   searchThemeMarketplace: vi.fn(),
   importThemeMarketplace: vi.fn(),

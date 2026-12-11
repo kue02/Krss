@@ -15,12 +15,17 @@ import { useScrollToTop } from "@/hooks/useScrollToTop";
 import { useReadability } from "@/hooks/useReadability";
 import { useAISummary } from "@/hooks/useAISummary";
 import { useAITranslation } from "@/hooks/useAITranslation";
+import { useTextToSpeech } from "@/hooks/useTextToSpeech";
+import { useUISettingKey, setUISetting } from "@/hooks/useUISettings";
 import { useTranslationStore } from "@/stores/translation-store";
+import { showToast } from "@/stores/toast-store";
 import { EntryContentHeader } from "./EntryContentHeader";
 import { EntryContentBody } from "./EntryContentBody";
 import { EntryToc } from "./EntryToc";
 import { OriginalSiteView } from "./OriginalSiteView";
 import { ReadingProgressBar } from "./ReadingProgressBar";
+import { SpeechPlayerBar } from "./SpeechPlayerBar";
+import { segmentArticle, type SpeechSegment } from "@/lib/speech/segment";
 import { MobileEntryNav } from "@/components/mobile/MobileEntryNav";
 import { deferUnreadRemovals } from "@/components/entry-list/deferred-removal";
 import { isPlainKey, isTypingTarget } from "@/lib/keyboard";
@@ -244,6 +249,100 @@ export function EntryContent({
     targetLanguage,
   });
 
+  // 56：文本朗读（浏览器 Web Speech API）。分段懒构建：点「朗读」时才从正文 DOM 切段。
+  const ttsRate = useUISettingKey("ttsRate");
+  const ttsVoiceURI = useUISettingKey("ttsVoiceURI");
+  // PART 3：引擎（浏览器 / 云端）与云端音色来源。
+  const ttsEngine = useUISettingKey("ttsEngine");
+  const ttsCloudVoice = useUISettingKey("ttsCloudVoice");
+  const ttsCloudModel = useUISettingKey("ttsCloudModel");
+  const ttsProviderId = useUISettingKey("ttsProviderId");
+  // 稳定的空初始分段：真正的片段由 segmentNow() 通过 reloadSegments 灌入，
+  // 避免每次渲染传新数组导致 hook 误判「外部 segments 变更」而停掉播放。
+  const emptySpeechSegments = useMemo<SpeechSegment[]>(() => [], []);
+  const tts = useTextToSpeech({
+    segments: emptySpeechSegments,
+    rate: ttsRate,
+    engine: ttsEngine ?? "browser",
+    voiceURI: ttsEngine === "cloud" ? undefined : ttsVoiceURI,
+    cloudProvider: ttsProviderId || undefined,
+    cloudVoice: ttsCloudVoice || undefined,
+    cloudModel: ttsCloudModel || undefined,
+    onError: (message) => {
+      console.warn("[tts] browser speech error:", message);
+      showToast(t("entry.tts_error"));
+    },
+  });
+  const [speechBarVisible, setSpeechBarVisible] = useState(false);
+  // 朗读分段缓存：effect 里据 tts.index 找到当前段对应的 DOM 元素做高亮/滚动。
+  const speechSegmentsRef = useRef<SpeechSegment[]>([]);
+  const speakingElRef = useRef<HTMLElement | null>(null);
+
+  const segmentNow = useCallback((): SpeechSegment[] => {
+    const prose = contentRootRef.current?.querySelector<HTMLElement>(
+      '[data-slot="article-prose"]',
+    );
+    const segs = segmentArticle(prose ?? null);
+    speechSegmentsRef.current = segs;
+    tts.reloadSegments(segs);
+    return segs;
+  }, [tts]);
+
+  const handleToggleSpeak = useCallback(() => {
+    if (!tts.supported) {
+      showToast(t("entry.tts_unsupported"));
+      return;
+    }
+    // 再次点工具栏「朗读」= 关闭朗读（停止并收起底栏），不是暂停；
+    // 暂停/继续由底栏自己的播放按钮负责。
+    if (tts.status === "playing" || tts.status === "paused") {
+      tts.stop();
+      setSpeechBarVisible(false);
+      return;
+    }
+    const segs = segmentNow();
+    if (segs.length === 0) {
+      showToast(t("entry.tts_no_content"));
+      return;
+    }
+    setSpeechBarVisible(true);
+    tts.play(0);
+  }, [tts, segmentNow, t]);
+
+  const handleStopSpeak = useCallback(() => {
+    tts.stop();
+    setSpeechBarVisible(false);
+  }, [tts]);
+  // 当前朗读段高亮 + 自动滚动到视区中央。
+  useEffect(() => {
+    const prev = speakingElRef.current;
+    if (prev) prev.classList.remove("tts-speaking");
+    speakingElRef.current = null;
+    if (tts.status === "idle") return;
+    const el = speechSegmentsRef.current[tts.index]?.element ?? null;
+    if (!el) return;
+    el.classList.add("tts-speaking");
+    speakingElRef.current = el;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [tts.index, tts.status]);
+
+  // 离开正文/卸载时清掉高亮，避免样式残留。
+  useEffect(() => {
+    return () => {
+      speakingElRef.current?.classList.remove("tts-speaking");
+      speakingElRef.current = null;
+    };
+  }, []);
+
+
+  // 切换文章时停掉上一篇文章的朗读，避免「读着 A 切到 B 还在念」。
+  useEffect(() => {
+    tts.stop();
+    setSpeechBarVisible(false);
+    // tts 每次渲染是新对象，只在 entryId 变化时触发
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entryId]);
+
   // Mark as read when entry is loaded
   // Use skipInvalidate to prevent list item from disappearing immediately
   // 39-1：内嵌模式下已读由宿主负责（时间线的 handleSelect 自己标），
@@ -382,6 +481,8 @@ export function EntryContent({
         hasTranslation={hasTranslation}
         translationDisabled={translationDisabled}
         onToggleTranslation={handleToggleTranslation}
+        onToggleSpeak={handleToggleSpeak}
+        isSpeaking={tts.status === "playing"}
         translationError={translationError}
         translationUsage={translationUsage}
         isMobile={isMobile}
@@ -449,6 +550,29 @@ export function EntryContent({
       )}
       {isMobile && !embedded && !showOriginalSite && (
         <MobileEntryNav entryId={entryId} />
+      )}
+      {speechBarVisible && (
+        <SpeechPlayerBar
+          status={tts.status}
+          index={tts.index}
+          total={tts.total}
+          progress={tts.progress}
+          rate={tts.rate}
+          supported={tts.supported}
+          mobile={Boolean(isMobile)}
+          onPlay={() => {
+            if (tts.status === "paused") tts.resume();
+            else tts.play(0);
+          }}
+          onPause={tts.pause}
+          onStop={handleStopSpeak}
+          onPrev={tts.prev}
+          onNext={tts.next}
+          onRateChange={(nextRate) => {
+            setUISetting("ttsRate", nextRate);
+            tts.setRate(nextRate);
+          }}
+        />
       )}
     </div>
   );

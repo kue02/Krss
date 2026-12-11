@@ -98,6 +98,11 @@ vi.mock("@/components/entry-list/deferred-removal", () => ({
 vi.mock("@/lib/auto-translate", () => ({
   resolveEntryAutoTranslate: () => false,
 }));
+vi.mock("@/hooks/useUISettings", () => ({
+  useUISettingKey: (key: string) =>
+    key === "ttsRate" ? 1 : key === "ttsVoiceURI" ? "" : undefined,
+  setUISetting: vi.fn(),
+}));
 
 async function renderContent() {
   const { EntryContent } = await import("./EntryContent");
