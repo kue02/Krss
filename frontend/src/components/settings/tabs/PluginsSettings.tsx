@@ -665,6 +665,8 @@ export function PluginsSettings() {
   // 发现页：市场清单、搜索词、正在安装的插件 id
   const [market, setMarket] = useState<MarketPlugin[] | null>(null);
   const [marketQuery, setMarketQuery] = useState("");
+  // 发现页默认忽略已安装（留着的只有可更新项）；关掉后市场全量列出，方便用户翻看。
+  const [hideInstalled, setHideInstalled] = useState(true);
   const [installingId, setInstallingId] = useState<string | null>(null);
   // 安装前先确认：把插件申请的权限与代抓主机亮出来，用户点头再装（对应契约 v2 §1.1）。
   const [pendingInstall, setPendingInstall] = useState<MarketPlugin | null>(null);
@@ -951,6 +953,14 @@ export function PluginsSettings() {
               </>
             ) : (
               <>
+                <HeroSwitch
+                  isSelected={hideInstalled}
+                  onChange={setHideInstalled}
+                  aria-label={t("plugins.market_hide_installed")}
+                  className="text-xs text-muted-foreground"
+                >
+                  {t("plugins.market_hide_installed")}
+                </HeroSwitch>
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <input
@@ -1108,9 +1118,13 @@ export function PluginsSettings() {
                 </p>
               ) : (
                 (() => {
-                  const rows = market.filter(
-                    (item) => discovering || !item.installed || item.updateAvailable,
-                  );
+                  const rows = market.filter((item) => {
+                    // 搜索时用户主动找名字，已装的也要能搜到；
+                    // 否则「忽略已安装」开启时隐藏已装且最新的，可更新项仍保留。
+                    if (discovering || item.updateAvailable) return true;
+                    const isInstalled = installed.has(item.id) || item.installed;
+                    return !(hideInstalled && isInstalled);
+                  });
                   if (rows.length === 0) {
                     return (
                       <p className="px-1.5 py-4 text-xs text-muted-foreground">
@@ -1132,7 +1146,16 @@ export function PluginsSettings() {
                           <div
                             key={item.id}
                             data-testid={`plugin-market-item-${item.id}`}
-                            className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border/60 p-3.5"
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => openDetail(item)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                event.preventDefault();
+                                openDetail(item);
+                              }
+                            }}
+                            className="flex cursor-pointer flex-wrap items-start justify-between gap-3 rounded-lg border border-border/60 p-3.5 text-left transition-colors hover:bg-default/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
                           >
                             <div className="flex min-w-0 flex-1 items-start gap-2.5">
                               <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -1171,15 +1194,11 @@ export function PluginsSettings() {
                                 )}
                               </div>
                             </div>
-                            <div className="flex shrink-0 items-center gap-1">
-                              {/* 详情入口常驻：装与不装的人都可能想先看看 README 再决定 */}
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onPress={() => openDetail(item)}
-                              >
-                                {t("plugins.detail_open")}
-                              </Button>
+                            <div
+                              className="flex shrink-0 items-center gap-1"
+                              onClick={(event) => event.stopPropagation()}
+                              onKeyDown={(event) => event.stopPropagation()}
+                            >
                               {Object.keys(item.platforms).length === 0 ? (
                                 <Button size="sm" variant="ghost" isDisabled>
                                   {t("plugins.market_unavailable")}

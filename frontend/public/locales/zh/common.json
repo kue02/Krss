@@ -1661,7 +1661,8 @@
       "open_verify": "打开安全验证"
     },
     "detail_loading": "正在读取 README…",
-    "detail_read_failed": "暂时读不到这个插件的 README。"
+    "detail_read_failed": "暂时读不到这个插件的 README。",
+    "market_hide_installed": "忽略已安装"
   },
   "automation": {
     "title": "自动化",

@@ -431,7 +431,7 @@ describe("设置 → 插件（55-8）", () => {
     fireEvent.click(screen.getByText("plugins.tab_discover"));
     await screen.findByText("Bark 推送");
 
-    fireEvent.click(screen.getByText("plugins.detail_open"));
+    fireEvent.click(screen.getByTestId("plugin-market-item-bark"));
 
     // README 是后端转好的 HTML，前端消毒后渲染 —— 标题/正文/行内代码都要在
     expect(await screen.findByText("配置")).toBeTruthy();
@@ -463,7 +463,7 @@ describe("设置 → 插件（55-8）", () => {
     fireEvent.click(screen.getByText("plugins.tab_discover"));
     await screen.findByText("裸插件");
 
-    fireEvent.click(screen.getByText("plugins.detail_open"));
+    fireEvent.click(screen.getByTestId("plugin-market-item-bare"));
 
     expect(await screen.findByText("plugins.detail_empty")).toBeTruthy();
   });

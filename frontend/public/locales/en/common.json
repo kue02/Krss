@@ -1664,7 +1664,8 @@
       "open_verify": "Open verification"
     },
     "detail_loading": "Loading README…",
-    "detail_read_failed": "Could not load this plugin’s README."
+    "detail_read_failed": "Could not load this plugin’s README.",
+    "market_hide_installed": "Hide installed"
   },
   "automation": {
     "title": "Automation",
