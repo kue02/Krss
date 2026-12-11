@@ -86,6 +86,36 @@ func pickQualityDetails(all map[string]any) map[string]any {
 			out[k] = v
 		}
 	}
+	// 分类 / 广告 / 标题党是 choice、noul 问题，答案里自带概率与置信度；
+	// 从原始 answers 里抽出来，供前端解释「为什么打这个标签」，其余原始答案仍然丢弃。
+	if answers, ok := all["answers"].(map[string]any); ok {
+		if raw, ok := answers["category"].(map[string]any); ok {
+			ev := make(map[string]any, 3)
+			for _, k := range []string{"choice", "confidence", "probabilities"} {
+				if v, exists := raw[k]; exists {
+					ev[k] = v
+				}
+			}
+			if len(ev) > 0 {
+				out["categoryEvidence"] = ev
+			}
+		}
+		for answerKey, detailKey := range map[string]string{"is_ad": "adEvidence", "is_clickbait": "clickbaitEvidence"} {
+			raw, ok := answers[answerKey].(map[string]any)
+			if !ok {
+				continue
+			}
+			ev := make(map[string]any, 2)
+			for _, k := range []string{"noul", "confidence"} {
+				if v, exists := raw[k]; exists {
+					ev[k] = v
+				}
+			}
+			if len(ev) > 0 {
+				out[detailKey] = ev
+			}
+		}
+	}
 	if len(out) == 0 {
 		return nil
 	}
