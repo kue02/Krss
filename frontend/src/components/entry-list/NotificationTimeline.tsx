@@ -11,6 +11,7 @@ import { useEntrySourceJump } from "./entry-source-jump";
 import { EntryToc } from "@/components/entry-content/EntryToc";
 import { NotificationBodyPreview } from "./NotificationBodyPreview";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
+import { QualityBadges } from "./quality-badges";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
   EntryContextMenuContent,
@@ -500,6 +501,8 @@ const TimelineCard = memo(function TimelineCard({
               </Chip>
             )}
             <span className="ml-auto flex shrink-0 items-center gap-1">
+              {/* issue #12：通知视图卡片也显示质量标签，已打分才占位 */}
+              <QualityBadges entryId={entry.id} />
               {/* 54-5：预览文字显示的是译文时挂语言图标（判据 = store 里真有译文） */}
               {translation?.content && <MachineTranslatedBadge />}
               {entry.starred && (

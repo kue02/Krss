@@ -3,6 +3,8 @@ import { useFeeds } from "@/hooks/useFeeds";
 import { useEntryMeta } from "@/hooks/useEntryMeta";
 import { parseSocialSource } from "@/lib/social-source";
 import { FeedAvatar } from "@/components/ui/feed-avatar";
+import { QualityBadges } from "@/components/entry-list/quality-badges";
+import { useQualityStore } from "@/stores/quality-store";
 import { CalendarIcon, ClockIcon } from "@/components/ui/icons";
 import type { Entry } from "@/types/api";
 
@@ -24,6 +26,7 @@ export function SocialAuthorHeader({
 }) {
   const { data: feeds = [] } = useFeeds();
   const { publishedLong, readingTime } = useEntryMeta(entry, content);
+  const qualityLabel = useQualityStore((state) => state.labels[entry.id]);
 
   const feed = useMemo(
     () => feeds.find((item) => item.id === entry.feedId),
@@ -61,6 +64,13 @@ export function SocialAuthorHeader({
           {readingTime}
         </span>
       ),
+    });
+  }
+  // issue #12：社交视图不渲染文章 byline，质量标签在这里补；已打分才占位。
+  if (qualityLabel && !qualityLabel.error) {
+    bylineFields.push({
+      key: "quality",
+      node: <QualityBadges entryId={entry.id} />,
     });
   }
 
