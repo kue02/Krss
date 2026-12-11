@@ -100,6 +100,11 @@ func TestAIService_JudgeQualityUsesDomainRuleProxy(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"answers":{
 			"quality":{"type":"score","score":3,"confidence":0.9},
+			"value":{"type":"score","score":3},
+			"originality":{"type":"score","score":3},
+			"readability":{"type":"score","score":3},
+			"relevance":{"type":"score","score":3},
+			"promotion":{"type":"score","score":3},
 			"category":{"type":"choice","choice":"教程"},
 			"is_ad":{"type":"noul","noul":0.05},
 			"is_clickbait":{"type":"noul","noul":0.1}
@@ -121,7 +126,9 @@ func TestAIService_JudgeQualityUsesDomainRuleProxy(t *testing.T) {
 	hits, hosts := proxyRec.snapshot()
 	require.Equal(t, 1, hits, "请求应经域名规则指定的代理出网")
 	require.Equal(t, []string{"api.typesafe.ai"}, hosts)
-	require.Equal(t, 75, score.Quality)
+	// rubric 口径：5 维全 3/4 → weighted = (0.35+0.20+0.15+0.15)×75 + 0.15×(1-3/4)×100 = 67.5；
+	// overall = 3/5×100 = 60；final = round((67.5+60)/2) = 64。
+	require.Equal(t, 64, score.Quality)
 	require.Equal(t, "教程", score.Category)
 }
 
