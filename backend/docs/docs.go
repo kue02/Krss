@@ -81,6 +81,34 @@ const docTemplate = `{
                 }
             }
         },
+        "/ai/quality/history": {
+            "get": {
+                "description": "Return entries that already have a persisted AI quality score, newest scoring first, with title, feed name and scoring time. Read-only: never triggers scoring.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "List recently scored entries",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Max entries (default 20, max 50)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.qualityHistoryResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/ai/quality/labels": {
             "get": {
                 "description": "Return cached AI quality labels for the given entries without triggering scoring.",
@@ -118,7 +146,7 @@ const docTemplate = `{
         },
         "/ai/quality/recent": {
             "post": {
-                "description": "Fetch the most recent entries (default 20, max 50), score their AI quality and persist the results.",
+                "description": "Fetch the most recent entries (default 20, max 50) only from feeds with automatic quality scoring enabled (quality_auto_score=1), score their AI quality and persist the results.",
                 "consumes": [
                     "application/json"
                 ],
@@ -573,7 +601,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "offset for pagination (default 0, must be >= 0)",
+                        "description": "offset for pagination (default 0, must be \u003e= 0)",
                         "name": "offset",
                         "in": "query"
                     },
@@ -2726,6 +2754,44 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/entries/{id}/quality/rescore": {
+            "post": {
+                "description": "Re-run AI quality scoring for one entry (manual button in reader toolbar)",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Rescore entry AI quality",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.errorResponse"
                         }
@@ -5793,17 +5859,6 @@ const docTemplate = `{
                         "$ref": "#/definitions/krss_backend_internal_service.AIProviderConfig"
                     }
                 },
-                "qualityAutoScore": {
-                    "description": "QualityAutoScore：入库自动质量打分开关（issue #12 阶段二）。",
-                    "type": "boolean"
-                },
-                "qualityAutoScoreTypes": {
-                    "description": "QualityAutoScoreTypes：自动质量打分适用的内容类型范围（issue #12 阶段三），默认 [\"article\"]。",
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
                 "qualityRescoreOnFullText": {
                     "description": "QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。",
                     "type": "boolean"
@@ -5881,17 +5936,6 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/krss_backend_internal_service.AIProviderConfig"
-                    }
-                },
-                "qualityAutoScore": {
-                    "description": "QualityAutoScore：入库自动质量打分开关（issue #12 阶段二）。",
-                    "type": "boolean"
-                },
-                "qualityAutoScoreTypes": {
-                    "description": "QualityAutoScoreTypes：自动质量打分适用的内容类型范围（issue #12 阶段三），默认 [\"article\"]。",
-                    "type": "array",
-                    "items": {
-                        "type": "string"
                     }
                 },
                 "qualityRescoreOnFullText": {
@@ -7834,6 +7878,37 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.qualityHistoryEntry": {
+            "type": "object",
+            "properties": {
+                "entry": {
+                    "$ref": "#/definitions/internal_handler.qualityItem"
+                },
+                "entryId": {
+                    "type": "string"
+                },
+                "feed": {
+                    "type": "string"
+                },
+                "feedId": {
+                    "type": "string"
+                },
+                "scoredAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.qualityHistoryResponse": {
+            "type": "object",
+            "properties": {
+                "scored": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_handler.qualityHistoryEntry"
+                    }
+                }
+            }
+        },
         "internal_handler.qualityItem": {
             "type": "object",
             "properties": {
@@ -7848,6 +7923,11 @@ const docTemplate = `{
                 },
                 "confidence": {
                     "type": "number"
+                },
+                "details": {
+                    "description": "Details 打分明细（各维分/权重/整体档/证据），供前端悬浮展示「为什么是这个分」。",
+                    "type": "object",
+                    "additionalProperties": {}
                 },
                 "error": {
                     "type": "string"
@@ -8047,6 +8127,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "model": {
+                    "type": "string"
+                },
+                "provider": {
                     "type": "string"
                 },
                 "speed": {
