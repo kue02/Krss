@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sanitizeVideoLayoutBag } from "./useUISettings";
+import { defaultUISettings, sanitizeVideoLayoutBag } from "./useUISettings";
 
 /**
  * issue #11：跨设备同步回来的 videoColumns 可能是脏值，
@@ -64,5 +64,22 @@ describe("视频布局脏值清洗（issue #11：自动 + 列数直选）", () =
     sanitizeVideoLayoutBag(bag);
     expect(bag.videoColumns).toBe(3);
     expect(bag.entryFontSize).toBe(16);
+  });
+
+  it("videoLayout 只留 grid / list，非法值删除（读方回落默认 grid）", () => {
+    for (const layout of ["grid", "list"]) {
+      const bag: Record<string, unknown> = { videoLayout: layout };
+      sanitizeVideoLayoutBag(bag);
+      expect(bag.videoLayout).toBe(layout);
+    }
+    for (const bad of ["horizontal", "GRID", "", 1, true, null]) {
+      const bag: Record<string, unknown> = { videoLayout: bad };
+      sanitizeVideoLayoutBag(bag);
+      expect("videoLayout" in bag).toBe(false);
+    }
+  });
+
+  it("默认布局是网格（grid）", () => {
+    expect(defaultUISettings.videoLayout).toBe("grid");
   });
 });

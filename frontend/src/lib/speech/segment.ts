@@ -48,7 +48,6 @@ export function chunkText(text: string, max: number = MAX_CHARS): string[] {
     if (sentence.length > max) {
       if (current.trim().length > 0) {
         chunks.push(current.trim());
-        current = "";
       }
       let rest = sentence;
       while (rest.length > max) {

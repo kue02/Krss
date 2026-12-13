@@ -1482,6 +1482,10 @@
     "picture_layout_grid": "Grid",
     "picture_layout_hover": "Hover preview",
     "picture_layout_wall": "Photo wall",
+    "video_layout": "Layout",
+    "video_layout_hint": "Grid shows a multi-column thumbnail wall (then choose how many per row). List puts one video per row — thumbnail on the left, title on the right — so you can scan more of them per screen.",
+    "video_layout_grid": "Grid",
+    "video_layout_list": "List",
     "video_columns": "Videos per row",
     "video_columns_hint": "Auto follows the width (2 columns on small screens, 3–4 on larger ones). A fixed 2–6 caps each card at 360px and centers the grid when there are few columns, so cards never stretch full width.",
     "video_columns_auto": "Auto",
@@ -2004,7 +2008,8 @@
     "never": "Not refreshed yet"
   },
   "common": {
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "more_info": "More info"
   },
   "appearance_shape": {
     "title": "Shape",

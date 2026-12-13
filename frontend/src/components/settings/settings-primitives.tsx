@@ -1,5 +1,14 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { CircleHelp } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Button, Popover } from "@heroui/react";
 import { cn } from "@/lib/utils";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 /**
  * 设置页的共用视觉原语（与「外观」页同一套语言）。
@@ -8,6 +17,127 @@ import { cn } from "@/lib/utils";
  * 让三个设置页共用同一份分区卡片、分组小标题与设置行，避免各写一套、慢慢漂移。
  * 外观页暂时保留自己的私有实现（行为零变化），后续可平滑切到这份。
  */
+
+/**
+ * 「长说明」判定按**视觉宽度**而非字符个数。中日韩等全角字符约占两个半角宽：
+ * 只数个数时，中文十几个字其实已经很长却被判为「短」内联铺开，英文同样宽度却判为「长」
+ * 变成问号，导致中英、页与页之间表现不一致。这里给 CJK/全角字符 ×2 权重，再用统一阈值，
+ * 让中英文在相近视觉长度下同样收敛为问号。
+ */
+export const LONG_HINT_THRESHOLD = 24;
+
+/** 全角 / CJK 字符（各约占两个半角宽，含中文标点与全角标点） */
+const CJK_CHAR_RE =
+  /[\u1100-\u115F\u2E80-\u303F\u3040-\u9FFF\uA960-\uA97F\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE1F\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]/;
+
+/** 估算一段文字的视觉宽度（以半角为 1：CJK/全角计 2，其余计 1） */
+export function hintVisualLength(text?: string | null): number {
+  if (!text) return 0;
+  let width = 0;
+  for (const ch of text) {
+    width += CJK_CHAR_RE.test(ch) ? 2 : 1;
+  }
+  return width;
+}
+
+/** 是否属于「长说明」（视觉宽度超过 {@link LONG_HINT_THRESHOLD}） */
+export function isLongHint(text?: string | null): boolean {
+  return hintVisualLength(text) > LONG_HINT_THRESHOLD;
+}
+
+/**
+ * 是否是「触屏 / 无悬停」设备（手机、平板）。
+ * 这类设备没有 hover，Radix Tooltip 的悬浮不会触发，需改用点击弹出。
+ */
+function useCoarsePointer(): boolean {
+  const [coarse, setCoarse] = useState<boolean>(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return false;
+    }
+    return (
+      window.matchMedia("(hover: none)").matches ||
+      window.matchMedia("(pointer: coarse)").matches
+    );
+  });
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const hoverNone = window.matchMedia("(hover: none)");
+    const coarsePointer = window.matchMedia("(pointer: coarse)");
+    const update = () => setCoarse(hoverNone.matches || coarsePointer.matches);
+    hoverNone.addEventListener?.("change", update);
+    coarsePointer.addEventListener?.("change", update);
+    return () => {
+      hoverNone.removeEventListener?.("change", update);
+      coarsePointer.removeEventListener?.("change", update);
+    };
+  }, []);
+  return coarse;
+}
+
+/**
+ * 小问号按钮的共用外观：刻意做小（12px 图标）、降低对比（/50），并略微上移，
+ * 让它像标点一样贴着标题/标签，而不抢正文。用 ::before 扩大隐形点击区，
+ * 保证移动端也够手指点。
+ */
+const infoHintButtonClass =
+  "relative inline-flex shrink-0 -translate-y-[3px] items-center justify-center rounded-full p-1 -m-1 text-muted-foreground/50 before:absolute before:-inset-1 before:content-[''] transition-colors hover:text-foreground/80 focus-visible:text-foreground/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
+
+/**
+ * 标题 / 标签旁的小问号：桌面端鼠标悬浮（或键盘 focus）用 Tooltip 显示完整说明；
+ * 触屏设备（无 hover）改为点击弹出 Popover，保证移动端也能看。
+ */
+export function InfoHint({
+  text,
+  className,
+}: {
+  text: string;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  const coarse = useCoarsePointer();
+  const label = t("common.more_info");
+
+  if (coarse) {
+    return (
+      <Popover.Root>
+        <Popover.Trigger>
+          <Button
+            isIconOnly
+            variant="ghost"
+            size="sm"
+            aria-label={label}
+            className={cn(
+              "h-6 w-6 min-w-0 -translate-y-[3px] rounded-full bg-transparent p-0 text-muted-foreground/50 data-[hover=true]:bg-transparent data-[pressed=true]:bg-transparent",
+              className,
+            )}
+          >
+            <CircleHelp className="size-3" aria-hidden="true" />
+          </Button>
+        </Popover.Trigger>
+        <Popover.Content className="z-[300] max-w-[16rem] whitespace-normal break-words rounded-lg px-3 py-2 text-left text-xs leading-relaxed">
+          {text}
+        </Popover.Content>
+      </Popover.Root>
+    );
+  }
+
+  return (
+    <TooltipProvider delayDuration={300}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button type="button" aria-label={label} className={cn(infoHintButtonClass, className)}>
+            <CircleHelp className="size-3" aria-hidden="true" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent className="z-[300] max-w-[16rem] whitespace-normal break-words rounded-lg text-left leading-relaxed">
+          {text}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
 
 /** 分区卡片：图标 + 标题 + 描述 + 右侧操作，下面装设置行（纯展示，无状态） */
 export function SectionCard({
@@ -18,6 +148,7 @@ export function SectionCard({
   children,
   className,
   inlineAction = false,
+  descriptionMode = "auto",
 }: {
   icon: ReactNode;
   title: string;
@@ -27,7 +158,17 @@ export function SectionCard({
   className?: string;
   /** 标题、描述与右侧操作强制同一行；描述过长时由调用方自行精简 */
   inlineAction?: boolean;
+  /** 描述呈现方式：auto=按长度（长说明转问号 Tooltip），inline=始终内联，tooltip=始终问号 */
+  descriptionMode?: "auto" | "inline" | "tooltip";
 }) {
+  const showDescTooltip =
+    !!description &&
+    (descriptionMode === "tooltip" ||
+      (descriptionMode === "auto" && isLongHint(description)));
+  const showDescInline =
+    !!description &&
+    !showDescTooltip &&
+    (descriptionMode === "inline" || descriptionMode === "auto");
   return (
     <section
       className={cn(
@@ -39,27 +180,32 @@ export function SectionCard({
         className={cn(
           "flex justify-between gap-3 border-b border-border/50 px-4 py-3.5",
           inlineAction ? "flex-nowrap items-center" : "flex-wrap",
-          description && !inlineAction ? "items-start" : "items-center",
+          showDescInline && !inlineAction ? "items-start" : "items-center",
         )}
       >
         <div
           className={cn(
             "flex min-w-0 gap-3",
             inlineAction && "flex-1",
-            description && !inlineAction ? "items-start" : "items-center",
+            showDescInline && !inlineAction ? "items-start" : "items-center",
           )}
         >
           <span
             className={cn(
               "flex size-8 shrink-0 items-center justify-center rounded-[var(--radius)] bg-primary/10 text-primary",
-              description && !inlineAction && "mt-0.5",
+              showDescInline && !inlineAction && "mt-0.5",
             )}
           >
             {icon}
           </span>
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-            {description && (
+            <h2 className="text-sm font-semibold text-foreground">
+              {title}
+              {showDescTooltip && (
+                <InfoHint className="-ml-0.5 align-middle" text={description!} />
+              )}
+            </h2>
+            {showDescInline && (
               <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                 {description}
               </p>
@@ -88,13 +234,21 @@ export function SettingRow({
   children,
   disabled = false,
   hint,
+  hintMode = "auto",
 }: {
   label: string;
   children: ReactNode;
   /** 该行当前不生效（如「滚动标已读」关了之后的「已读判定」）：整行变淡且不可交互 */
   disabled?: boolean;
   hint?: string;
+  /** hint 呈现方式：auto=按长度（长说明转问号 Tooltip），inline=始终内联，tooltip=始终问号 */
+  hintMode?: "auto" | "inline" | "tooltip";
 }) {
+  const showHintTooltip =
+    !!hint &&
+    (hintMode === "tooltip" || (hintMode === "auto" && isLongHint(hint)));
+  const showHintInline =
+    !!hint && !showHintTooltip && (hintMode === "inline" || hintMode === "auto");
   return (
     <div
       className={cn(
@@ -105,7 +259,10 @@ export function SettingRow({
     >
       <div className="text-sm text-foreground">
         {label}
-        {hint && (
+        {showHintTooltip && (
+          <InfoHint className="-ml-0.5 align-middle" text={hint!} />
+        )}
+        {showHintInline && (
           <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div>
         )}
       </div>

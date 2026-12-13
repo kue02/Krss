@@ -741,7 +741,7 @@ export function EntryContentHeader({
             )}
           >
             <svg
-              className="size-5"
+              className="size-[18px]"
               viewBox="0 0 24 24"
               fill={entry.starred ? "currentColor" : "none"}
               stroke="currentColor"
@@ -770,7 +770,9 @@ export function EntryContentHeader({
                 : "bg-item-active text-foreground",
             )}
           >
-            <readAction.Icon className="size-5" />
+            <readAction.Icon
+              className={entry.read ? "size-[22px]" : "size-[18px]"}
+            />
           </button>
         );
 
@@ -833,7 +835,10 @@ export function EntryContentHeader({
                 )}
               >
                 <Sparkles
-                  className={cn("size-5", isRescoringQuality && "animate-pulse")}
+                  className={cn(
+                    "size-[18px]",
+                    isRescoringQuality && "animate-pulse",
+                  )}
                 />
               </button>
             </TooltipTrigger>
@@ -974,7 +979,7 @@ export function EntryContentHeader({
             aria-label={t("entry.open_original")}
           >
             <svg
-              className="size-5"
+              className="size-[22px]"
               fill="none"
               stroke="currentColor"
               strokeWidth={2}

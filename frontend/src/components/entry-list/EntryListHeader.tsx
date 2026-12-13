@@ -131,6 +131,12 @@ interface EntryListHeaderProps {
    */
   pictureLayoutOrder?: Array<"grid" | "hover" | "wall">;
   /**
+   * 视频视图布局：grid（多列缩略图墙，默认）/ list（横向列表，每行一个）。
+   * 不传 onToggleVideoLayout 就不渲染这颗按钮。
+   */
+  videoLayout?: "grid" | "list";
+  onToggleVideoLayout?: () => void;
+  /**
    * 52-4：从条目点源名跳进来的订阅 → 标题左边多一颗「返回」，
    * 点了回到跳转前的样子（上一个选中是文件夹就回文件夹，正看着某条详情也一并还原）。
    * 不传（没跳转过来）就不渲染 —— 与 articleLayout / pictureLayout 同一口径。
@@ -181,6 +187,8 @@ export function EntryListHeader({
   pictureLayout,
   onTogglePictureLayout,
   pictureLayoutOrder,
+  videoLayout,
+  onToggleVideoLayout,
   selectedEntryIds,
   onSearchClick,
   hidden = false,
@@ -223,6 +231,12 @@ export function EntryListHeader({
   const nextNotificationLayoutKey: "timeline" | "cards" =
     notificationOrder[(currentNotificationIdx + 1) % notificationOrder.length] ??
     "cards";
+  /* 视频视图：网格 ⇄ 横向列表 两档切换 */
+  const videoOrder: Array<"grid" | "list"> = ["grid", "list"];
+  const showVideoToggle = Boolean(onToggleVideoLayout);
+  const currentVideoIdx = Math.max(0, videoOrder.indexOf(videoLayout ?? "grid"));
+  const nextVideoLayoutKey: "grid" | "list" =
+    videoOrder[(currentVideoIdx + 1) % videoOrder.length] ?? "list";
 
   if (isMobile) {
     return (
@@ -442,6 +456,22 @@ export function EntryListHeader({
               }}
             />
           ) : null}
+          {showVideoToggle ? (
+            <MobileActionSheetItem
+              icon={
+                videoLayout === "list" ? (
+                  <LayoutList className="size-5" />
+                ) : (
+                  <LayoutGrid className="size-5" />
+                )
+              }
+              label={t(`appearance_view.video_layout_${nextVideoLayoutKey}`)}
+              onClick={() => {
+                setMoreOpen(false);
+                onToggleVideoLayout?.();
+              }}
+            />
+          ) : null}
           {(selectedEntryIds?.length ?? 0) > 0 ? (
             <div className="border-t border-border/50 px-4 py-2">
               <PluginSlot
@@ -591,6 +621,24 @@ export function EntryListHeader({
               <GalleryHorizontalEnd className="size-4" />
             ) : pictureLayout === "hover" ? (
               <Images className="size-4" />
+            ) : (
+              <LayoutGrid className="size-4" />
+            )}
+          </button>
+        )}
+        {showVideoToggle && (
+          /* 视频视图：网格 ⇄ 横向列表。图标画当前档，提示文案说「点下去会变成什么」。 */
+          <button
+            type="button"
+            onClick={onToggleVideoLayout}
+            aria-label={t(`appearance_view.video_layout_${nextVideoLayoutKey}`)}
+            {...{
+              title: t(`appearance_view.video_layout_${nextVideoLayoutKey}`),
+            }}
+            className="flex size-8 shrink-0 items-center justify-center rounded-full transition-colors duration-200 hover:bg-item-hover active:scale-95"
+          >
+            {videoLayout === "list" ? (
+              <LayoutList className="size-4" />
             ) : (
               <LayoutGrid className="size-4" />
             )}
