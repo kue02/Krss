@@ -91,6 +91,9 @@ type pluginManifest struct {
 	Areas []plugin.AreaContribution `json:"areas,omitempty"`
 	// I18n 插件自带字典：lang → key → 文案（K0 · F1）。宿主下发，贡献里用 {"$t":"key"} 引用。
 	I18n map[string]map[string]string `json:"i18n,omitempty"`
+	// Title 插件卡片标题的可选文本引用（审查 P2-10）：`{"$t":"key"}` 或普通字符串。
+	// 缺省 ⇒ 前端回落 Name。同样以磁盘上的 plugin.json 为准。
+	Title json.RawMessage `json:"title,omitempty"`
 }
 
 // PluginHostState 一个外部插件的运行时状态（排障 / 测试 / 未来 UI 用）。
@@ -659,6 +662,7 @@ func (h *PluginHost) registerLocked(p *externalPluginProcess) error {
 	}
 	remote = plugin.AttachManifest(remote, p.manifest.Contributions, p.manifest.Views, p.manifest.Permissions, p.manifest.Network, p.manifest.CredentialSites, p.manifest.Sections, p.manifest.Settings)
 	remote = plugin.AttachAreaManifest(remote, p.manifest.Areas, p.manifest.I18n)
+	remote = plugin.AttachTitle(remote, p.manifest.Title)
 	h.registry.Unregister(p.id) // 幂等：换一份适配器（旧 client 可能已死）
 	if err := h.registry.Register(remote); err != nil {
 		return fmt.Errorf("注册外部插件失败: %w", err)

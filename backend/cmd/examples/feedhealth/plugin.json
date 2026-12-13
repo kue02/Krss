@@ -1,6 +1,7 @@
 {
   "id": "feed-health",
   "name": "订阅源健康检查",
+  "title": { "$t": "title" },
   "version": "0.0.1",
   "transport": "http",
   "entrypoint": "./feed-health",

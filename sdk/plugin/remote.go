@@ -363,6 +363,8 @@ type remotePlugin struct {
 	// 与插件自带字典都属于「宿主信任边界」，以磁盘上的文件为准（K0 · F1）。
 	manifestAreas []AreaContribution
 	manifestI18n  map[string]map[string]string
+	// manifestTitle 是 manifest 里可选的卡片标题文本引用（审查 P2-10），同样以磁盘为准。
+	manifestTitle json.RawMessage
 }
 
 // APIVersion 外部适配器自报的协议版本（供宿主注册时校验；不属于 plugin.Plugin 主契约）。
@@ -391,6 +393,12 @@ func (p *remotePlugin) WithAreaManifest(areas []AreaContribution, i18n map[strin
 
 // AreaContributions 实现 AreaContributionsProvider。
 func (p *remotePlugin) AreaContributions() []AreaContribution { return p.manifestAreas }
+
+// WithTitle 把 manifest 里可选的卡片标题文本引用挂到适配器上（审查 P2-10）。
+func (p *remotePlugin) WithTitle(title json.RawMessage) *remotePlugin {
+	p.manifestTitle = title
+	return p
+}
 
 // CapabilityKeys 实现 CapabilityDispatcher：插件进程登记了哪些能力 key。
 func (p *remotePlugin) CapabilityKeys() []string { return p.capabilityKeys }
@@ -425,6 +433,7 @@ func (p *remotePlugin) Meta() Meta {
 		CredentialSites: p.manifestCredentialSites,
 		Settings:        settings,
 		I18n:            i18n,
+		Title:           p.manifestTitle,
 	}
 }
 
@@ -629,6 +638,15 @@ func AttachManifest(p Plugin, contributions []Contribution, views []View, permis
 func AttachAreaManifest(p Plugin, areas []AreaContribution, i18n map[string]map[string]string) Plugin {
 	if remote, ok := p.(*remotePlugin); ok {
 		return remote.WithAreaManifest(areas, i18n)
+	}
+	return p
+}
+
+// AttachTitle 给外部插件适配器挂上 manifest 里可选的卡片标题文本引用（审查 P2-10）。
+// 非外部插件原样返回，不影响。
+func AttachTitle(p Plugin, title json.RawMessage) Plugin {
+	if remote, ok := p.(*remotePlugin); ok {
+		return remote.WithTitle(title)
 	}
 	return p
 }

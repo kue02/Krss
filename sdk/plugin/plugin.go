@@ -7,6 +7,7 @@ package plugin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -42,6 +43,10 @@ type Meta struct {
 	// 界面贡献里用 {"$t":"key"} 引用；宿主把字典下发给前端，缺失键回落成 key 本身。
 	// 中英必须同步（契约测试会查两边的键集合是否一致）。
 	I18n map[string]map[string]string `json:"i18n,omitempty"`
+	// Title 插件卡片标题的可选文本引用（审查 P2-10）：`{"$t":"key"}` 或普通字符串，
+	// 前端按当前语言查 I18n 解析；缺省（nil）⇒ 回落 Name。
+	// 与界面贡献一样以磁盘上的 plugin.json 为准，不信插件进程自报的 /meta。
+	Title json.RawMessage `json:"title,omitempty"`
 }
 
 // NetworkConfig 插件 manifest 的网络策略。插件只能声明「怎么走」（模式），

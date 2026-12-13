@@ -45,7 +45,7 @@ import { PluginSlot } from "@/plugins/PluginSlot";
 import { PluginGrantsPanel } from "@/plugins/PluginGrantsPanel";
 import { refreshPluginAreas } from "@/plugins/useAreas";
 import { SandboxFrame } from "@/plugins/SandboxFrame";
-import { isSafeHref } from "@/plugins/areas";
+import { isSafeHref, pluginLang, resolveText } from "@/plugins/areas";
 import {
   PLUGIN_CONTRIBUTIONS_QUERY_KEY,
   useContributions,
@@ -653,7 +653,7 @@ function PluginRowMenu({
  * 设置声明的插件，在分组内用一条分隔线直接接设置区，不再另套底色面板。
  */
 export function PluginsSettings() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [tab, setTab] = useState<PluginTabKey>("installed");
   const [plugins, setPlugins] = useState<PluginMeta[] | null>(null);
   // 两个错误分开存：市场拉取失败不该把「已安装」那一段的错误条也点亮，
@@ -1039,6 +1039,13 @@ export function PluginsSettings() {
                 <div className="space-y-3 py-1.5">
                   {plugins.map((plugin) => {
                     const Icon = pluginIcon(plugin.icon);
+                    // 卡片标题走插件字典（manifest 的可选 title：`{"$t":"key"}` 或字符串），缺省回落 name。
+                    const cardTitle =
+                      resolveText(plugin.title, {
+                        dictionaries: plugin.i18n ? { [plugin.id]: plugin.i18n } : {},
+                        plugin: plugin.id,
+                        lang: pluginLang(i18n?.language),
+                      }) || plugin.name;
                     return (
                       <div
                         key={plugin.id}
@@ -1054,7 +1061,7 @@ export function PluginsSettings() {
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                                 <h3 className="text-sm font-medium text-foreground">
-                                  {plugin.name}
+                                  {cardTitle}
                                 </h3>
                                 <PluginTierChip tier={plugin.tier ?? plugin.source} />
                                 {plugin.version && (

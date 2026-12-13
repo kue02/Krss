@@ -27,11 +27,14 @@ const mocks = vi.hoisted(() => ({
   fetchPluginReadme: vi.fn(() => Promise.resolve("")),
   // 贡献项按 surface 过滤：默认空，单条用例可改
   useContributions: vi.fn((_surface: string): unknown[] => []),
+  // 当前界面语言（单条用例可改，用来验卡片标题走插件字典）
+  lang: "zh",
 }));
 
 /** 只回 key，不拉 i18n 资源（与同目录既有测试一致）；带 params 的键把插值拼进结果 */
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
+    i18n: { language: mocks.lang },
     t: (key: string, params?: Record<string, unknown>) => {
       if (!params) return key;
       const extra = Object.entries(params)
@@ -93,6 +96,7 @@ afterEach(cleanup);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.lang = "zh";
   mocks.fetchPlugins.mockResolvedValue([plugin()]);
   mocks.setPluginEnabled.mockImplementation(
     async (id: string, enabled: boolean) => [plugin({ id, enabled })],
@@ -108,6 +112,35 @@ beforeEach(() => {
 });
 
 describe("设置 → 插件（55-8）", () => {
+  it("卡片标题走插件字典：title 是 {$t} 引用时按当前语言解析，缺省回落 name（审查 P2-10）", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({
+        id: "feed-health",
+        name: "订阅源健康检查（原始名）",
+        builtin: false,
+        transport: "http",
+        title: { $t: "title" },
+        i18n: {
+          zh: { title: "订阅源健康检查" },
+          en: { title: "Feed health check" },
+        },
+      }),
+      plugin({ id: "plain", name: "裸插件" }),
+    ]);
+
+    const { unmount } = render(<PluginsSettings />);
+    expect(await screen.findByText("订阅源健康检查")).toBeTruthy();
+    expect(screen.queryByText("订阅源健康检查（原始名）")).toBeNull();
+    // 没声明 title 的插件照旧显示 name
+    expect(screen.getByText("裸插件")).toBeTruthy();
+    unmount();
+
+    mocks.lang = "en";
+    render(<PluginsSettings />);
+    expect(await screen.findByText("Feed health check")).toBeTruthy();
+    expect(screen.queryByText("订阅源健康检查")).toBeNull();
+  });
+
   it("列出插件：名称 + 已停用 + 开关未勾", async () => {
     render(<PluginsSettings />);
 
