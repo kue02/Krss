@@ -979,7 +979,7 @@ export function EntryContentHeader({
             aria-label={t("entry.open_original")}
           >
             <svg
-              className="size-5"
+              className="size-[22px]"
               fill="none"
               stroke="currentColor"
               strokeWidth={2}
