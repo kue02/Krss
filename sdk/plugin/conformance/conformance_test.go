@@ -1,0 +1,194 @@
+package conformance_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/kue02/krss/sdk/plugin"
+	"github.com/kue02/krss/sdk/plugin/conformance"
+	"github.com/stretchr/testify/require"
+)
+
+// fixture 一个合规插件的最小实现：两个动作（都实现 Invoker）+ 一个可选能力。
+type fixture struct {
+	meta    plugin.Meta
+	actions []plugin.Action
+	capKey  string
+}
+
+func (p *fixture) Meta() plugin.Meta                          { return p.meta }
+func (p *fixture) Actions() []plugin.Action                   { return p.actions }
+func (p *fixture) SettingsSections() []plugin.SettingsSection { return nil }
+func (p *fixture) EntryProcessors() []plugin.EntryProcessor   { return nil }
+func (p *fixture) FetchClassifiers() []plugin.FetchClassifier { return nil }
+
+func (p *fixture) RegisterCapabilities(_ context.Context, reg *plugin.CapabilityRegistrar) error {
+	if p.capKey == "" {
+		return nil
+	}
+	return reg.Register(p.capKey, func(context.Context, plugin.CapabilityRequest) (plugin.CapabilityResult, error) {
+		return plugin.CapabilityResult{}, nil
+	})
+}
+
+type fixtureAction struct{ id string }
+
+func (a fixtureAction) ID() string             { return a.id }
+func (a fixtureAction) Label() string          { return a.id }
+func (a fixtureAction) Fields() []plugin.Field { return nil }
+func (a fixtureAction) Execute(context.Context, plugin.ActionRequest) error {
+	return nil
+}
+func (a fixtureAction) Invoke(context.Context, plugin.InvokeRequest) (plugin.InvokeResult, error) {
+	return plugin.InvokeResult{Kind: plugin.ResultKindToast, Message: "ok"}, nil
+}
+
+func goodFixture() *fixture {
+	return &fixture{
+		meta: plugin.Meta{
+			ID:          "fixture",
+			Name:        "Fixture",
+			Version:     "0.0.1",
+			Transport:   plugin.TransportHTTP,
+			Permissions: []string{plugin.PermissionFeedsRead, plugin.PermissionNetwork},
+			Network:     &plugin.NetworkConfig{Hosts: []string{"example.com"}},
+		},
+		actions: []plugin.Action{fixtureAction{"check"}, fixtureAction{"open"}},
+	}
+}
+
+func goodAreas() []plugin.AreaContribution {
+	return []plugin.AreaContribution{
+		{
+			ID:                 "health",
+			Area:               plugin.AreaSettingsGeneral,
+			Title:              plugin.T("title"),
+			Description:        plugin.T("description"),
+			Icon:               "gauge",
+			Order:              10,
+			RequirePermissions: []string{plugin.PermissionFeedsRead},
+			Query: &plugin.DataSource{
+				Action:      "check",
+				Auto:        boolPtr(true),
+				Placeholder: plugin.T("search.placeholder"),
+				Item:        plugin.ItemSpec{Component: plugin.ComponentListItem},
+				Actions:     []plugin.RowAction{{ID: "open", Label: plugin.T("row.open"), Icon: "info"}},
+				States: plugin.DataStates{
+					Empty: &plugin.StateSpec{Title: plugin.T("state.empty.title"), Icon: "inbox"},
+				},
+			},
+		},
+		{
+			ID:    "entry-menu",
+			Area:  plugin.AreaEntryContextMenu,
+			Title: plugin.Plain("打开"),
+			Icon:  "info",
+			Modal: &plugin.ModalSpec{
+				Title: plugin.T("modal.title"),
+				Size:  "md",
+				Body: []plugin.ComponentNode{
+					{Type: plugin.ComponentAlert, Props: map[string]any{"tone": "info", "title": plugin.T("modal.hint")}},
+					{Type: plugin.ComponentList, Children: []plugin.ComponentNode{
+						{Type: plugin.ComponentListItem, Props: map[string]any{"title": "一行"}},
+					}},
+				},
+			},
+			Selection: plugin.SelectionSingle,
+		},
+	}
+}
+
+func goodI18n() map[string]map[string]string {
+	zh := map[string]string{
+		"title": "健康检查", "description": "说明", "search.placeholder": "筛选",
+		"row.open": "打开", "state.empty.title": "没有", "modal.title": "详情", "modal.hint": "提示",
+	}
+	en := map[string]string{
+		"title": "Health", "description": "Desc", "search.placeholder": "Filter",
+		"row.open": "Open", "state.empty.title": "None", "modal.title": "Details", "modal.hint": "Hint",
+	}
+	return map[string]map[string]string{"zh": zh, "en": en}
+}
+
+func boolPtr(value bool) *bool { return &value }
+
+func TestRun_合规插件全过(t *testing.T) {
+	report := conformance.Run(context.Background(), goodFixture(), conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+	require.True(t, report.OK(), "%s", report.Error())
+	require.Positive(t, report.Checks)
+	require.Empty(t, report.Error())
+}
+
+func TestRun_内置轨从实例上读贡献(t *testing.T) {
+	report := conformance.Run(context.Background(), goodFixture(), conformance.Options{})
+	require.True(t, report.OK(), "%s", report.Error())
+}
+
+func TestRun_声明过的能力词可以登记(t *testing.T) {
+	p := goodFixture()
+	p.meta.Permissions = append(p.meta.Permissions, plugin.PermissionThemeWrite)
+	p.capKey = plugin.PermissionThemeWrite
+	report := conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+	require.True(t, report.OK(), "%s", report.Error())
+}
+
+func TestRun_登记了没声明的能力词要报(t *testing.T) {
+	p := goodFixture()
+	p.capKey = plugin.PermissionThemeWrite
+	report := conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+	require.False(t, report.OK())
+	require.Contains(t, report.Error(), "没声明")
+}
+
+func TestRun_不合规逐条报出(t *testing.T) {
+	bad := goodFixture()
+	bad.meta.ID = "不合法 id"
+	bad.meta.Permissions = append(bad.meta.Permissions, "entries:everything")
+	bad.meta.Network = nil
+	bad.capKey = "comments.read"
+
+	areas := goodAreas()
+	areas[0].Icon = "activity"                                                      // 图标不在白名单
+	areas[0].Query.Actions[0].ID = "nope"                                           // 引用不存在的动作
+	areas[1].Modal.Body[1].Children[0].Props = map[string]any{"title": "<b>粗体</b>"} // 传 HTML
+
+	dict := goodI18n()
+	delete(dict["en"], "state.empty.title")
+	dict["zh"]["extra"] = "只有中文"
+
+	report := conformance.Run(context.Background(), bad, conformance.Options{Areas: areas, I18n: dict})
+	require.False(t, report.OK())
+	joined := report.Error()
+	for _, want := range []string{
+		"Meta.ID", "entries:everything", "network.hosts", "comments.read", "activity",
+		"不存在的动作", "HTML", "state.empty.title", "extra",
+	} {
+		require.Contains(t, joined, want)
+	}
+}
+
+func TestRun_贡献被宿主归一丢弃时失败(t *testing.T) {
+	areas := goodAreas()
+	areas[0].Area = plugin.Area("settings.unknown")
+	report := conformance.Run(context.Background(), goodFixture(), conformance.Options{Areas: areas, I18n: goodI18n()})
+	require.False(t, report.OK())
+	require.Contains(t, report.Error(), "unsupported area")
+}
+
+// Text 的 JSON 形状：纯字符串 ↔ {"$t":"key"}，契约测试靠它识别引用的文案键。
+func TestText_序列化形状(t *testing.T) {
+	raw, err := json.Marshal(plugin.T("title"))
+	require.NoError(t, err)
+	require.JSONEq(t, `{"$t":"title"}`, string(raw))
+
+	raw, err = json.Marshal(plugin.Plain("标题"))
+	require.NoError(t, err)
+	require.JSONEq(t, `"标题"`, string(raw))
+
+	var text plugin.Text
+	require.NoError(t, json.Unmarshal([]byte(`{"$t":"k"}`), &text))
+	require.Equal(t, "k", text.Key)
+	require.NoError(t, json.Unmarshal([]byte(`"literal"`), &text))
+	require.Equal(t, "literal", text.Literal)
+}
