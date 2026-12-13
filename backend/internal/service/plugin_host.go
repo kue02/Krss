@@ -86,6 +86,11 @@ type pluginManifest struct {
 	// Settings 原生设置 schema（契约 v2 §3.2）；有它前端走通用 SettingsSchemaForm，
 	// 否则退回 legacy Sections。同样以 manifest 为准。
 	Settings *plugin.SettingsSchema `json:"settings,omitempty"`
+	// Areas 统一形状的界面贡献（K0 · F1）：宿主渲染，插件只声明结构。
+	// 与 Contributions / Views 一样以磁盘上的 plugin.json 为准，不信插件进程自报。
+	Areas []plugin.AreaContribution `json:"areas,omitempty"`
+	// I18n 插件自带字典：lang → key → 文案（K0 · F1）。宿主下发，贡献里用 {"$t":"key"} 引用。
+	I18n map[string]map[string]string `json:"i18n,omitempty"`
 }
 
 // PluginHostState 一个外部插件的运行时状态（排障 / 测试 / 未来 UI 用）。
@@ -374,6 +379,26 @@ func (h *PluginHost) readManifestLocked(dirName string) (pluginManifest, error) 
 	return manifest, nil
 }
 
+// DeclaredManifests 磁盘上全部外部插件的 manifest（不管启停、不管进程在不在），按 id 升序。
+// K0 · F3 的升级播种用它照抄「manifest 当时声明的内容」——磁盘文件是信任边界，
+// 停用的插件（注册表里只有不带 permissions 的 shell）也读得到。
+func (h *PluginHost) DeclaredManifests() []pluginManifest {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	manifests, err := h.scanLocked()
+	if err != nil {
+		logger.Warn("external plugin manifests scan failed",
+			"module", "service", "action", "declared_manifests", "resource", "plugin", "result", "degraded", "error", err)
+		return nil
+	}
+	out := make([]pluginManifest, 0, len(manifests))
+	for _, manifest := range manifests {
+		out = append(out, manifest)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
 // Has 这个 id 是不是磁盘上的外部插件（或正被宿主看护）。
 func (h *PluginHost) Has(id string) bool {
 	if h == nil || strings.TrimSpace(id) == "" {
@@ -633,6 +658,7 @@ func (h *PluginHost) registerLocked(p *externalPluginProcess) error {
 		return fmt.Errorf("%w：需要 v%d，插件报 v%d（插件需用新 SDK 重新编译）", ErrPluginProtocolIncompatible, plugin.ProtocolVersion, got)
 	}
 	remote = plugin.AttachManifest(remote, p.manifest.Contributions, p.manifest.Views, p.manifest.Permissions, p.manifest.Network, p.manifest.CredentialSites, p.manifest.Sections, p.manifest.Settings)
+	remote = plugin.AttachAreaManifest(remote, p.manifest.Areas, p.manifest.I18n)
 	h.registry.Unregister(p.id) // 幂等：换一份适配器（旧 client 可能已死）
 	if err := h.registry.Register(remote); err != nil {
 		return fmt.Errorf("注册外部插件失败: %w", err)

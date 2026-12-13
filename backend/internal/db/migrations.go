@@ -840,6 +840,47 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
+	// Migration 51: 插件授权（K0 · F3「声明不等于授权」）。
+	// manifest 里的 permissions / network.hosts 只是插件的**申请**；给不给单独存这张表，
+	// 默认关，由用户在插件页逐条启用。升级那一刻已装的插件由 service 层播种一次
+	// （设置键 plugin.grants.seeded 判定只做一次），之后新装/新发现的插件一律默认全关。
+	//   kind   = capability（能力词，如 theme.write / entries:read）| host（逐域名出网授权）
+	//   source = migration（升级播种）| user（用户在插件页手动改的）
+	// 没有这张表时宿主退回「声明即放行」的旧行为（见 service 层 allowedPermission）。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS plugin_grants (
+			plugin_id   TEXT NOT NULL,
+			kind        TEXT NOT NULL,
+			value       TEXT NOT NULL,
+			source      TEXT NOT NULL DEFAULT 'user',
+			granted_at  TEXT NOT NULL DEFAULT '',
+			granted_by  TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (plugin_id, kind, value)
+		)
+	`); err != nil {
+		return fmt.Errorf("create plugin_grants table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_plugin_grants_plugin ON plugin_grants(plugin_id)`); err != nil {
+		return fmt.Errorf("create plugin_grants index: %w", err)
+	}
+
+	// plugin_grant_state：每个插件的「播种 / 用户保存」状态（与 plugin_grants 同一批）。
+	//   legacy        = 1：K0 首跑（settings 里还没有 plugin.grants.seeded）时库里就已经有这一行
+	//                   ⇒ 存量插件，升级后行为不回退；标记之后新装 / 新发现的行不在其中 ⇒ 默认全关。
+	//   seeded_at     = 已按 manifest 声明播种的时间。空 = 还没播种：存量插件的包可能还没落盘
+	//                   （legacy 迁移会在启动过程中才把它装下来），等 manifest 出现再补。
+	//   user_saved_at = 用户在插件页保存过一次（哪怕保存成空集）⇒ 永不再播种。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS plugin_grant_state (
+			plugin_id     TEXT PRIMARY KEY,
+			legacy        INTEGER NOT NULL DEFAULT 0,
+			seeded_at     TEXT NOT NULL DEFAULT '',
+			user_saved_at TEXT NOT NULL DEFAULT ''
+		)
+	`); err != nil {
+		return fmt.Errorf("create plugin_grant_state table: %w", err)
+	}
+
 	return nil
 }
 

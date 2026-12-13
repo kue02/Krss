@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/kue02/krss/sdk/model"
 	"github.com/kue02/krss/sdk/plugin"
@@ -104,6 +106,12 @@ type pluginService struct {
 	// sites 站点共享凭证（契约 v2）：插件按 manifest.credentialSites 声明要读哪些站点。
 	// nil = 没装（该部署不返回站点凭证）。
 	sites *SiteCredentialService
+	// grants 插件授权（K0 · F3，迁移 51 的 plugin_grants 表）。nil = 退回「声明即放行」的旧行为。
+	grants repository.PluginGrantRepository
+	// grantsChecked 进程内不再需要播种（没有挂起的存量插件）之后置位，省掉每次调用的查询。
+	grantsChecked atomic.Bool
+	// grantsLastTry 上一次给「挂起的存量插件」找 manifest 的时刻（限频，别让每次调用都扫盘）。
+	grantsLastTry atomic.Int64
 }
 
 // InvokeEntryReader / InvokeFeedReader / InvokeFilterReader 是界面直调需要的只读能力。
@@ -197,26 +205,43 @@ func NewPluginService(registry *plugin.Registry, plugins repository.PluginReposi
 	for _, opt := range opts {
 		opt(svc)
 	}
-	var netOpts []PluginNetOption
-	if svc.netClientFactory != nil {
-		netOpts = append(netOpts, WithPluginNetClientFactory(svc.netClientFactory))
+	svc.net = svc.newPluginNetService()
+	// K0 · F3：「存量」快照必须在任何同步之前落下 —— 同步会把新发现的插件落库，
+	// 晚一步就会把新插件误当成存量（见 snapshotLegacyPlugins）。
+	if svc.grants != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		svc.snapshotLegacyPlugins(ctx)
+		cancel()
 	}
-	svc.net = NewPluginNetService(registry, netOpts...)
 	return svc
+}
+
+// PluginNetAudit 某个插件最近的代抓审计记录（K0 · F2）。handler 用类型断言取（同 PluginNet）。
+func (s *pluginService) PluginNetAudit(pluginID string, limit int) []PluginNetAuditEntry {
+	if s.net == nil {
+		s.net = s.newPluginNetService()
+	}
+	return s.net.Audit(pluginID, limit)
 }
 
 // PluginNet 代抓一次（POST /api/plugins/:id/net）。handler 用类型断言取这条能力
 // （与 DataTokenResolver 同一套做法）：只有真实现有它，不往 PluginService 接口上加方法，
 // 免得逼所有 mock 跟着改（本批在多棵树上并行，少动接口少冲突）。
 func (s *pluginService) PluginNet(ctx context.Context, pluginID string, req PluginNetRequest) (PluginNetResponse, error) {
+	s.ensurePluginGrantsSeeded(ctx)
 	if s.net == nil {
-		var netOpts []PluginNetOption
-		if s.netClientFactory != nil {
-			netOpts = append(netOpts, WithPluginNetClientFactory(s.netClientFactory))
-		}
-		s.net = NewPluginNetService(s.registry, netOpts...)
+		s.net = s.newPluginNetService()
 	}
 	return s.net.Fetch(ctx, pluginID, req)
+}
+
+// newPluginNetService 代抓服务的统一构造（构造函数与懒建走同一份配置）。
+func (s *pluginService) newPluginNetService() *PluginNetService {
+	netOpts := []PluginNetOption{WithPluginNetAuthorizer(s.authorizePluginNet)}
+	if s.netClientFactory != nil {
+		netOpts = append(netOpts, WithPluginNetClientFactory(s.netClientFactory))
+	}
+	return NewPluginNetService(s.registry, netOpts...)
 }
 
 // PluginCredentials 返回该插件 manifest.credentialSites 声明的站点凭证（真值）。
@@ -422,6 +447,7 @@ func (s *pluginService) Catalog(ctx context.Context) ([]plugin.CatalogItem, erro
 		return nil, err
 	}
 	s.ensureExternal(ctx)
+	s.ensurePluginGrantsSeeded(ctx)
 	items := s.registry.Catalog()
 	if s.host != nil {
 		s.host.Decorate(items)
@@ -550,6 +576,12 @@ func (s *pluginService) Uninstall(ctx context.Context, id string) ([]plugin.Cata
 	// ③ 清 plugin.<id>.* 设置。
 	if _, err := s.settings.DeleteByPrefix(ctx, settingsPrefix(id)); err != nil {
 		return nil, err
+	}
+	// ③' 清该插件的全部授权行（K0 · F3）：卸载后不留任何「已授权」残留。
+	if s.grants != nil {
+		if _, err := s.grants.DeleteAll(ctx, id); err != nil {
+			return nil, err
+		}
 	}
 	// ④ 删 plugins 行。
 	if err := s.plugins.Delete(ctx, id); err != nil {
@@ -744,7 +776,30 @@ func (s *pluginService) Contributions(ctx context.Context) map[plugin.Surface][]
 		}
 	}
 	s.ensureExternal(ctx)
-	return s.registry.AllContributions()
+	s.ensurePluginGrantsSeeded(ctx)
+	all := s.registry.AllContributions()
+	if s.grants == nil {
+		return all
+	}
+	// 声明 ≠ 授权：动作级 RequirePermissions 没授权的贡献不渲染（界面能点的才算数）。
+	for surface, items := range all {
+		kept := items[:0]
+		for _, item := range items {
+			meta, ok := s.registry.Meta(item.Plugin)
+			if !ok {
+				continue
+			}
+			if meta.Builtin || s.permissionsSatisfied(ctx, meta, item.RequirePermissions) {
+				kept = append(kept, item)
+			}
+		}
+		if len(kept) == 0 {
+			delete(all, surface)
+			continue
+		}
+		all[surface] = kept
+	}
+	return all
 }
 
 // invokeEntryLimit 一次直调最多补多少条条目明细（前端多选撑死几百条，取数不该跟着无限涨）。
@@ -783,9 +838,22 @@ func (s *pluginService) Invoke(ctx context.Context, pluginID, actionID string, r
 	if !ok {
 		return plugin.InvokeResult{}, ErrPluginActionNotFound
 	}
+	s.ensurePluginGrantsSeeded(ctx)
 	contribution, found := findContribution(s.registry.PluginContributions(pluginID), req.Surface, actionID)
 	if !found {
-		return plugin.InvokeResult{}, ErrPluginSurfaceUndeclared
+		// K0 · F1：统一形状的区域贡献（宿主渲染）走同一条路，surface = area。
+		areaItem, required, ok := findAreaContribution(s.registry.PluginAreaContributions(pluginID), req.Surface, actionID)
+		if !ok {
+			return plugin.InvokeResult{}, ErrPluginSurfaceUndeclared
+		}
+		contribution = plugin.Contribution{
+			Plugin: pluginID, ID: areaItem.ID, Surface: req.Surface, Action: actionID,
+			Selection: areaItem.Selection, RequirePermissions: required,
+		}
+	}
+	// 声明 ≠ 授权：动作级要求的每个能力词都要在 plugin_grants 里被授过（K0 · F3）。
+	if !meta.Builtin && s.grants != nil && !s.permissionsSatisfied(ctx, meta, contribution.RequirePermissions) {
+		return plugin.InvokeResult{}, fmt.Errorf("%w: %s", ErrPluginCapabilityNotGranted, strings.Join(contribution.RequirePermissions, ", "))
 	}
 	if contribution.Selection != plugin.SelectionNone && req.Selection.IsEmpty() {
 		return plugin.InvokeResult{}, ErrInvalid
@@ -822,22 +890,12 @@ func (s *pluginService) enrichInvoke(ctx context.Context, meta plugin.Meta, req 
 	if s.entries == nil && s.feeds == nil && s.filters == nil && s.feedHost == nil {
 		return req
 	}
-	granted := make(map[string]bool, len(meta.Permissions))
-	for _, perm := range meta.Permissions {
-		granted[perm] = true
-	}
-	// 内置插件编译在宿主里，本来就是同一份信任域 ⇒ 不裁剪。
-	allowed := func(perm string) bool {
-		if meta.Builtin || granted[perm] {
-			return true
-		}
-		// 权限是**分层**的：entries:full（含正文）天然蕴含 entries:read（标题/链接/摘要）。
-		// 不这么算的话，只申请 full 的插件反而拿不到条目 —— 标注插件导出就因此拿不到正文。
-		if perm == permEntriesRead && granted[permEntriesFull] {
-			return true
-		}
-		return false
-	}
+	// 声明 ≠ 授权（K0 · F3）：只有「声明 ∩ 已授权」的能力才补上下文。
+	// 内置插件编译在宿主里，本来就是同一份信任域 ⇒ 不裁剪（effectivePermissions 里按 Builtin 放行）。
+	// 权限是**分层**的：entries:full（含正文）天然蕴含 entries:read（标题/链接/摘要）——
+	// 不这么算的话，只申请 full 的插件反而拿不到条目 —— 标注插件导出就因此拿不到正文。
+	effective := s.effectivePermissions(ctx, meta)
+	allowed := func(perm string) bool { return permissionAllowed(effective, perm) }
 
 	if allowed(permEntriesRead) && s.entries != nil {
 		ids := req.Selection.EntryIDs
@@ -867,7 +925,9 @@ func (s *pluginService) enrichInvoke(ctx context.Context, meta plugin.Meta, req 
 	}
 
 	if allowed(permFeedsRead) {
-		if req.Surface == plugin.SurfaceSettingsSection && s.feedHost != nil {
+		// 设置页的贡献（settings.section 旧轨 + settings.* 统一形状区域，K0 · F1）没有 selection：
+		// 声明 feeds:read 时注入**全量 feeds**，否则这类贡献根本拿不到订阅。
+		if isSettingsSurface(req.Surface) && s.feedHost != nil {
 			// settings.section 动作没有 selection：声明 feeds:read 时注入**全量 feeds**（v2 §4.3.1 取数侧），
 			// 供 RSSHub instance.preview/review 拿全部订阅产出 diff / 决策行。
 			feeds, err := s.feedHost.List(ctx, nil)
@@ -939,6 +999,11 @@ func (s *pluginService) enrichInvoke(ctx context.Context, meta plugin.Meta, req 
 	}
 
 	return req
+}
+
+// isSettingsSurface 这个 surface 是不是「设置页里的贡献」。
+func isSettingsSurface(surface plugin.Surface) bool {
+	return surface == plugin.SurfaceSettingsSection || strings.HasPrefix(string(surface), "settings.")
 }
 
 // invokeKindHostOps 是 hostOps 结果渲染方式的 Kind（v2 §4.2）。

@@ -3,6 +3,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -51,6 +52,8 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	// 清单里的固定段：必须在 /plugins/:id 之前注册
 	g.GET("/plugins/contributions", h.ListContributions)
 	g.GET("/plugins/views", h.ListViews)
+	// K0 · F1 统一贡献协议：按 area 分组的宿主渲染贡献 + 插件 i18n 字典 + 已注册能力词。
+	g.GET("/plugins/areas", h.ListAreas)
 	// 插件市场（P3）：官方 registry.json 浏览 / 搜索 / 一键安装。走独立小接口 + 类型断言，
 	// 不往 PluginService 接口加方法（同 UploadPlugin / DataTokenResolver 的取舍）。
 	g.GET("/plugins/market", h.Market)
@@ -72,6 +75,12 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	// 网络代抓（视频评论插件的地基，规格 §3）：同 /plugins/:id/data/* 一样走登录态 JWT。
 	// 插件在沙箱里不能联网，由宿主按白名单 + SSRF 拦截代抓第三方 API。
 	g.POST("/plugins/:id/net", h.PluginNet)
+	// K0 · F2 代抓审计（最近的记录，给插件页排障用）。
+	g.GET("/plugins/:id/net/audit", h.PluginNetAudit)
+	// K0 · F3 声明 ≠ 授权：读 / 写某个插件的逐条授权；按能力 key 派发（注册表）。
+	g.GET("/plugins/:id/grants", h.GetPluginGrants)
+	g.PUT("/plugins/:id/grants", h.PutPluginGrants)
+	g.POST("/plugins/:id/capabilities/:key", h.InvokePluginCapability)
 	// 插件专属数据（56-19）。段数不同（整 collection 2 段 / 单键 3 段）⇒ 不会互相吃掉；
 	// 宿主只认「插件碰自己」：id 由路由给出，外部插件走 socket 时由宿主注入，插件填不了别人的。
 	g.GET("/plugins/:id/data/:collection", h.ListPluginData)
@@ -448,6 +457,11 @@ type pluginInvokeRequest struct {
 	Selection plugin.Selection  `json:"selection"`
 	Config    map[string]string `json:"config"`
 	Params    map[string]any    `json:"params"`
+	// Query 数据源查询的输入框内容（K0 · F1）；Payload 行内动作被点那一行的 {key, props}；
+	// Lang 当前界面语言（插件 i18n 的动态文案）。三者都只是**透传**：宿主不解释、不改写。
+	Query   string          `json:"query"`
+	Payload json.RawMessage `json:"payload"`
+	Lang    string          `json:"lang"`
 }
 
 // InvokePluginAction godoc
@@ -475,6 +489,9 @@ func (h *PluginHandler) InvokePluginAction(c echo.Context) error {
 		Selection: req.Selection,
 		Config:    req.Config,
 		Params:    req.Params,
+		Query:     req.Query,
+		Payload:   req.Payload,
+		Lang:      req.Lang,
 	})
 	if err != nil {
 		logger.Error("plugin action invoke failed", "module", "handler", "action", "invoke", "resource", "plugin", "result", "failed", "id", pluginID, "actionId", actionID, "error", err)
@@ -749,6 +766,166 @@ func hostOfURL(raw string) string {
 		return ""
 	}
 	return u.Hostname()
+}
+
+// pluginNetAuditor 代抓审计（K0 · F2）。类型断言取，不往 PluginService 接口加方法。
+type pluginNetAuditor interface {
+	PluginNetAudit(pluginID string, limit int) []service.PluginNetAuditEntry
+}
+
+type pluginNetAuditResponse struct {
+	Entries []service.PluginNetAuditEntry `json:"entries"`
+}
+
+// PluginNetAudit godoc
+// @Summary 某个插件最近的代抓审计记录
+// @Description 内存里最近 200 条（新的在前）；outcome = ok | denied | rate_limited | error。
+// @Tags plugins
+// @Produce json
+// @Param id path string true "插件 id"
+// @Param limit query int false "最多几条（默认 50）"
+// @Success 200 {object} pluginNetAuditResponse
+// @Failure 503 {object} errorResponse
+// @Router /api/plugins/{id}/net/audit [get]
+func (h *PluginHandler) PluginNetAudit(c echo.Context) error {
+	auditor, ok := h.service.(pluginNetAuditor)
+	if !ok {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin net audit is not available"})
+	}
+	limit := 50
+	if raw := strings.TrimSpace(c.QueryParam("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	entries := auditor.PluginNetAudit(c.Param("id"), limit)
+	if entries == nil {
+		entries = []service.PluginNetAuditEntry{}
+	}
+	return c.JSON(http.StatusOK, pluginNetAuditResponse{Entries: entries})
+}
+
+// pluginGrantsService 授权与能力（K0 · F3）。类型断言取，不往 PluginService 接口加方法。
+type pluginGrantsService interface {
+	PluginGrants(ctx context.Context, pluginID string) (service.PluginGrants, error)
+	SetPluginGrants(ctx context.Context, pluginID string, capabilities, hosts []string, grantedBy string) (service.PluginGrants, error)
+	InvokeCapability(ctx context.Context, pluginID, key string, payload json.RawMessage) (plugin.CapabilityResult, error)
+	AreaContributions(ctx context.Context) service.PluginAreasResult
+}
+
+// ListAreas godoc
+// @Summary 各插入区域（area）上由宿主渲染的插件贡献 + 插件 i18n 字典 + 能力词表
+// @Description 只含已启用、且所需能力已授权的插件贡献；没有贡献就是空数组（宿主不渲染任何东西）。
+// @Tags plugins
+// @Produce json
+// @Success 200 {object} service.PluginAreasResult
+// @Failure 503 {object} errorResponse
+// @Router /api/plugins/areas [get]
+func (h *PluginHandler) ListAreas(c echo.Context) error {
+	svc, ok := h.service.(pluginGrantsService)
+	if !ok {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin areas are not available"})
+	}
+	res := svc.AreaContributions(c.Request().Context())
+	if res.Areas == nil {
+		res.Areas = []plugin.AreaContribution{}
+	}
+	return c.JSON(http.StatusOK, res)
+}
+
+// GetPluginGrants godoc
+// @Summary 一个插件的「声明 vs 已授权」对照
+// @Tags plugins
+// @Produce json
+// @Param id path string true "插件 id"
+// @Success 200 {object} service.PluginGrants
+// @Failure 404 {object} errorResponse
+// @Failure 503 {object} errorResponse
+// @Router /api/plugins/{id}/grants [get]
+func (h *PluginHandler) GetPluginGrants(c echo.Context) error {
+	svc, ok := h.service.(pluginGrantsService)
+	if !ok {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin grants are not available"})
+	}
+	grants, err := svc.PluginGrants(c.Request().Context(), c.Param("id"))
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, grants)
+}
+
+type putPluginGrantsRequest struct {
+	Capabilities []string `json:"capabilities"`
+	Hosts        []string `json:"hosts"`
+}
+
+// PutPluginGrants godoc
+// @Summary 写一个插件的逐条授权（能力词 + 出网域名）
+// @Description 只能授予 manifest 声明过的项：越出声明一律 400；内置插件不接受逐条授权（409）。
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param id path string true "插件 id"
+// @Param body body putPluginGrantsRequest true "要授权的能力词与域名"
+// @Success 200 {object} service.PluginGrants
+// @Failure 400 {object} errorResponse "越出 manifest 声明"
+// @Failure 404 {object} errorResponse
+// @Failure 409 {object} errorResponse "内置插件 / 已停用"
+// @Failure 503 {object} errorResponse
+// @Router /api/plugins/{id}/grants [put]
+func (h *PluginHandler) PutPluginGrants(c echo.Context) error {
+	svc, ok := h.service.(pluginGrantsService)
+	if !ok {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin grants are not available"})
+	}
+	var req putPluginGrantsRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+	// 单用户本机应用：授权人固定记 "user"（区别于升级播种的 source=migration）。
+	grants, err := svc.SetPluginGrants(c.Request().Context(), c.Param("id"), req.Capabilities, req.Hosts, "user")
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, grants)
+}
+
+// InvokePluginCapability godoc
+// @Summary 按能力 key 派发（K0 · F3 能力注册表）
+// @Description key 按宿主设施命名（entry.process / render.decorate / theme.write …）。没注册 404，未授权 403。
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param id path string true "插件 id"
+// @Param key path string true "能力 key"
+// @Param body body string false "能力载荷（JSON，形状由能力契约定）"
+// @Success 200 {object} plugin.CapabilityResult
+// @Failure 400 {object} errorResponse
+// @Failure 403 {object} errorResponse "未授权"
+// @Failure 404 {object} errorResponse "插件 / 能力不存在"
+// @Failure 409 {object} errorResponse "插件已停用"
+// @Failure 503 {object} errorResponse
+// @Router /api/plugins/{id}/capabilities/{key} [post]
+func (h *PluginHandler) InvokePluginCapability(c echo.Context) error {
+	svc, ok := h.service.(pluginGrantsService)
+	if !ok {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin capabilities are not available"})
+	}
+	var payload json.RawMessage
+	if c.Request().Body != nil {
+		body, err := io.ReadAll(http.MaxBytesReader(c.Response(), c.Request().Body, pluginNetMaxRequestBytes))
+		if err != nil {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+		}
+		if len(strings.TrimSpace(string(body))) > 0 {
+			payload = json.RawMessage(body)
+		}
+	}
+	result, err := svc.InvokeCapability(c.Request().Context(), c.Param("id"), c.Param("key"), payload)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, result)
 }
 
 // entryDecorationsResponse 一条条目的正文装饰。空时是 []（不是 null）—— 阅读器直接遍历，不必判空。

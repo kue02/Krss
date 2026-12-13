@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -9,7 +10,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kue02/krss/sdk/plugin"
@@ -25,13 +28,57 @@ import (
 // 第三方插件页面。安全四件套缺一不可：白名单 + SSRF 私网拦截 + 超时 + 大小上限（+ 权限校验）。
 
 const (
-	// pluginNetTimeout 单次抓取整体超时（评论接口偶尔慢，给 15s）。
-	pluginNetTimeout = 15 * time.Second
-	// pluginNetMaxBytes 响应体读取上限 2 MiB（超出截断，不报错）。
-	pluginNetMaxBytes = 2 << 20
+	// pluginNetTimeout 单次抓取整体超时（K0 · F2：20s）。
+	pluginNetTimeout = 20 * time.Second
+	// pluginNetMaxBytes 响应体读取上限 40 MiB（K0 · F2）。
+	// 文本沿用「超出截断、不报错」的既有语义（回 truncated=true）；二进制超限直接报错——
+	// 悄悄截断的二进制（图片/压缩包）比报错更糟：插件拿到的是坏数据却不知道。
+	pluginNetMaxBytes = 40 << 20
 	// pluginNetMaxRedirects 最多跟随 3 次重定向，每次重定向目标都重新校验。
 	pluginNetMaxRedirects = 3
+	// pluginNetRatePerMinute / pluginNetBurst 单插件限速（令牌桶）：每分钟 60 次、突发 20 次。
+	pluginNetRatePerMinute = 60
+	pluginNetBurst         = 20
+	// pluginNetCooldown 撞到限速后的冷却窗口：窗口内该插件的代抓一律拒。
+	pluginNetCooldown = 5 * time.Second
+	// pluginNetUpstreamCooldown 上游回 429 时的冷却（上游没给 Retry-After 时用）；Retry-After 上限见下。
+	pluginNetUpstreamCooldown    = 30 * time.Second
+	pluginNetMaxUpstreamCooldown = 60 * time.Second
+	// pluginNetAuditSize 审计日志在内存里留多少条（最近的；给插件页排障用，不落库）。
+	pluginNetAuditSize = 200
 )
+
+var (
+	// ErrPluginNetRateLimited 插件代抓被限速 / 处于冷却窗口（429）。
+	ErrPluginNetRateLimited = errors.New("插件代抓被限速")
+	// ErrPluginNetTooLarge 二进制响应超过大小上限（413）。
+	ErrPluginNetTooLarge = errors.New("插件代抓响应超过大小上限")
+)
+
+// PluginNetRateLimitError 限速 / 冷却的细节：还要等多久。
+type PluginNetRateLimitError struct {
+	RetryAfter time.Duration
+}
+
+func (e PluginNetRateLimitError) Error() string {
+	return fmt.Sprintf("%s: %s 后重试", ErrPluginNetRateLimited, e.RetryAfter.Round(time.Second))
+}
+
+func (e PluginNetRateLimitError) Unwrap() error { return ErrPluginNetRateLimited }
+
+// PluginNetAuditEntry 一条代抓审计记录（K0 · F2）。
+type PluginNetAuditEntry struct {
+	Time      string `json:"time"`
+	Plugin    string `json:"plugin"`
+	Host      string `json:"host"`
+	Method    string `json:"method"`
+	Status    int    `json:"status"`
+	Bytes     int64  `json:"bytes"`
+	ElapsedMs int64  `json:"elapsedMs"`
+	// Outcome ok | denied | rate_limited | error
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason,omitempty"`
+}
 
 // defaultPluginNetHostWhitelist 首版主机白名单（评论只用这几个站点）。
 // **生产不再使用**：代抓允许集一律取插件 manifest 的 network.hosts（见 Fetch）。
@@ -70,22 +117,12 @@ var allowedPluginNetRequestHeaders = map[string]bool{
 }
 
 // PluginNetRequest 插件发起的一次代抓请求（对应 POST /api/plugins/:id/net 的 body）。
-type PluginNetRequest struct {
-	URL     string            `json:"url"`
-	Method  string            `json:"method"`
-	Headers map[string]string `json:"headers"`
-	Body    string            `json:"body"`
-	// FeedID 发起请求的条目所属订阅（可选）。带上它就会按该订阅生效的代理出网
-	// （订阅 → 文件夹父级链 → 全局，含「智能」档），与 RSS 抓取完全同一套解析。
-	FeedID int64 `json:"feedId,omitempty"`
-}
+// 与 SDK 同源：线上形状只有一份定义（sdk/plugin.NetRequest），外部插件的 host 客户端用的是同一份。
+type PluginNetRequest = plugin.NetRequest
 
-// PluginNetResponse 代抓结果：只有 status + content-type + 文本 body（不回其它响应头，避免泄漏）。
-type PluginNetResponse struct {
-	Status  int               `json:"status"`
-	Headers map[string]string `json:"headers"`
-	Body    string            `json:"body"`
-}
+// PluginNetResponse 代抓结果：status + content-type + body（不回其它响应头，避免泄漏）。
+// 与 SDK 同源（sdk/plugin.NetResponse）。
+type PluginNetResponse = plugin.NetResponse
 
 // PluginNetService 插件网络代抓服务。
 //
@@ -108,6 +145,28 @@ type PluginNetService struct {
 	// clientFactory 统一出网客户端工厂（与 RSS 抓取同一套代理配置，含智能档域记忆）。
 	// 装上之后优先用它按订阅解析代理；env / WithPluginNetProxy 仅作无工厂时的兜底（单测/运维）。
 	clientFactory *network.ClientFactory
+	// authorize 逐域名授权门（K0 · F2/F3）：能力词 network + 逐域名授权，两道都要过。
+	// nil = 没接授权存储，沿用「manifest 声明即放行」。
+	authorize PluginNetAuthorizer
+	// 限速与冷却（K0 · F2）。
+	ratePerMinute int
+	burst         int
+	cooldown      time.Duration
+	limiters      map[string]*pluginNetLimiter
+	limiterMu     sync.Mutex
+	// 审计日志（K0 · F2）：最近的记录留在内存里（环形），同时每条写一条结构化日志。
+	audit   []PluginNetAuditEntry
+	auditMu sync.Mutex
+}
+
+// PluginNetAuthorizer 出网授权门：返回 nil = 放行；返回错误 = 拒绝（service 层的授权哨兵）。
+type PluginNetAuthorizer func(ctx context.Context, pluginID, host string) error
+
+// pluginNetLimiter 单插件的令牌桶 + 冷却窗口。
+type pluginNetLimiter struct {
+	tokens       float64
+	last         time.Time
+	cooldownTill time.Time
 }
 
 // PluginNetOption 可选装配（便于单测注入白名单 / 超时 / 大小 / 允许私网）。
@@ -173,13 +232,43 @@ func WithPluginNetMaxBytes(n int64) PluginNetOption {
 	return func(s *PluginNetService) { s.maxBytes = n }
 }
 
-// NewPluginNetService 构造代抓服务；缺省拒绝私网、不内置主机白名单（按 manifest 声明）、15s 超时、2 MiB 上限。
+// WithPluginNetAuthorizer 接上逐域名授权门（K0 · F2/F3）。
+func WithPluginNetAuthorizer(fn PluginNetAuthorizer) PluginNetOption {
+	return func(s *PluginNetService) { s.authorize = fn }
+}
+
+// WithPluginNetRateLimit 覆盖限速（每分钟次数 / 突发）。非正数 = 用默认值。
+func WithPluginNetRateLimit(perMinute, burst int) PluginNetOption {
+	return func(s *PluginNetService) {
+		if perMinute > 0 {
+			s.ratePerMinute = perMinute
+		}
+		if burst > 0 {
+			s.burst = burst
+		}
+	}
+}
+
+// WithPluginNetCooldown 覆盖撞到限速后的冷却窗口。
+func WithPluginNetCooldown(d time.Duration) PluginNetOption {
+	return func(s *PluginNetService) {
+		if d > 0 {
+			s.cooldown = d
+		}
+	}
+}
+
+// NewPluginNetService 构造代抓服务；缺省拒绝私网、不内置主机白名单（按 manifest 声明）、20s 超时、40 MiB 上限。
 func NewPluginNetService(registry *plugin.Registry, opts ...PluginNetOption) *PluginNetService {
 	s := &PluginNetService{
-		registry:   registry,
-		timeout:    pluginNetTimeout,
-		maxBytes:   pluginNetMaxBytes,
-		proxyHosts: defaultPluginNetProxyHosts,
+		registry:      registry,
+		timeout:       pluginNetTimeout,
+		maxBytes:      pluginNetMaxBytes,
+		proxyHosts:    defaultPluginNetProxyHosts,
+		ratePerMinute: pluginNetRatePerMinute,
+		burst:         pluginNetBurst,
+		cooldown:      pluginNetCooldown,
+		limiters:      map[string]*pluginNetLimiter{},
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -213,18 +302,46 @@ func (s *PluginNetService) proxyForHost(host string) *url.URL {
 
 // Fetch 代抓一次：插件在不在（404）→ 开没开（409）→ 有没有 network 权限（403）
 // → 本次允许主机集（manifest.network.hosts；空 = 400）→ 解析 request（method / scheme / 白名单 / SSRF）
-// → 发请求（跟随≤3 次重定向，每跳按同一份 hosts 重校验）→ 只回文本类、截断到上限。
-func (s *PluginNetService) Fetch(ctx context.Context, pluginID string, req PluginNetRequest) (PluginNetResponse, error) {
+// → 逐域名授权（K0 · F2/F3）→ 限速与冷却（429）→ 发请求（跟随≤3 次重定向，每跳重新校验）
+// → 文本截断到上限 / 二进制 base64（超限 413）；全程记审计。
+func (s *PluginNetService) Fetch(ctx context.Context, pluginID string, req PluginNetRequest) (out PluginNetResponse, err error) {
+	start := time.Now()
+	entry := PluginNetAuditEntry{
+		Time: start.UTC().Format(time.RFC3339), Plugin: pluginID,
+		Method: strings.ToUpper(strings.TrimSpace(req.Method)), Outcome: "denied",
+	}
+	if entry.Method == "" {
+		entry.Method = http.MethodGet
+	}
+	defer func() {
+		entry.ElapsedMs = time.Since(start).Milliseconds()
+		entry.Status = out.Status
+		entry.Bytes = out.Size
+		switch {
+		case err == nil:
+			entry.Outcome = "ok"
+		case errors.Is(err, ErrPluginNetRateLimited):
+			entry.Outcome = "rate_limited"
+			entry.Reason = err.Error()
+		case errors.Is(err, ErrPluginNetFetchFailed), errors.Is(err, ErrPluginNetTooLarge):
+			entry.Outcome = "error"
+			entry.Reason = err.Error()
+		default:
+			entry.Reason = err.Error()
+		}
+		s.recordAudit(entry)
+	}()
+
 	// 三道门：插件在不在 → 开没开 → 有没有 network 权限。
 	meta, ok := s.registry.Meta(pluginID)
 	if !ok {
-		return PluginNetResponse{}, ErrPluginNotFound
+		return out, ErrPluginNotFound
 	}
 	if !s.registry.Enabled(pluginID) {
-		return PluginNetResponse{}, ErrPluginDisabled
+		return out, ErrPluginDisabled
 	}
 	if !plugin.DeclaresPermission(meta, plugin.PermissionNetwork) {
-		return PluginNetResponse{}, ErrPluginNoNetworkPermission
+		return out, ErrPluginNoNetworkPermission
 	}
 
 	// 插件 manifest 可以显式声明出网模式（direct/proxy/smart），优先级高于域名规则与全局设置。
@@ -238,24 +355,35 @@ func (s *PluginNetService) Fetch(ctx context.Context, pluginID string, req Plugi
 		method = http.MethodGet
 	}
 	if method != http.MethodGet && method != http.MethodPost {
-		return PluginNetResponse{}, ErrInvalid
+		return out, ErrInvalid
 	}
 	parsed, err := url.Parse(strings.TrimSpace(req.URL))
 	if err != nil {
-		return PluginNetResponse{}, ErrInvalid
+		return out, ErrInvalid
 	}
 	// scheme 先判：ftp 之类与「插件有没有声明 hosts」无关，一律 ErrInvalid。
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return PluginNetResponse{}, ErrInvalid
+		return out, ErrInvalid
 	}
+	entry.Host = parsed.Hostname()
 	// 代抓允许集只认插件自己的 manifest（network.hosts）；宿主不再按 id 内置白名单。
 	// WithPluginNetHosts 只给单测覆盖，生产不装。空 = 该插件不能代抓。
 	allowedHosts := s.allowedHosts(meta)
 	if len(allowedHosts) == 0 {
-		return PluginNetResponse{}, ErrPluginNetHostsRequired
+		return out, ErrPluginNetHostsRequired
+	}
+	// 逐域名授权（K0 · F2/F3）：声明 ≠ 授权，能力词 network 与该域名都要在插件页被授过。
+	if s.authorize != nil {
+		if err := s.authorize(ctx, pluginID, parsed.Hostname()); err != nil {
+			return out, err
+		}
 	}
 	if err := s.checkTarget(ctx, parsed, allowedHosts); err != nil {
-		return PluginNetResponse{}, err
+		return out, err
+	}
+	// 限速与冷却（K0 · F2）。
+	if retryAfter, allowed := s.limiterFor(pluginID).allow(start, s.ratePerMinute, s.burst, s.cooldown); !allowed {
+		return out, PluginNetRateLimitError{RetryAfter: retryAfter}
 	}
 
 	// body 只对 POST 生效（GET 的 body 按 HTTP 语义忽略）。
@@ -265,7 +393,7 @@ func (s *PluginNetService) Fetch(ctx context.Context, pluginID string, req Plugi
 	}
 	httpReq, err := http.NewRequest(method, parsed.String(), bodyReader)
 	if err != nil {
-		return PluginNetResponse{}, fmt.Errorf("%w: %v", ErrPluginNetFetchFailed, err)
+		return out, fmt.Errorf("%w: %v", ErrPluginNetFetchFailed, err)
 	}
 	// 请求头白名单：只透传允许的那几个；其余（含 Host）丢弃。
 	for name, value := range req.Headers {
@@ -280,41 +408,163 @@ func (s *PluginNetService) Fetch(ctx context.Context, pluginID string, req Plugi
 	defer cancel()
 	httpReq = httpReq.WithContext(callCtx)
 
-	start := time.Now()
-	resp, err := s.clientFor(callCtx, req.FeedID, allowedHosts).Do(httpReq)
+	resp, err := s.clientFor(callCtx, pluginID, req.FeedID, allowedHosts).Do(httpReq)
 	if err != nil {
 		// 重定向 / 白名单 / SSRF 的拒绝被 http.Client 包成 url.Error，这里还原成对应哨兵保住 4xx。
 		switch {
 		case errors.Is(err, ErrInvalid):
-			return PluginNetResponse{}, ErrInvalid
+			return out, ErrInvalid
 		case errors.Is(err, ErrPluginNetBlocked):
-			return PluginNetResponse{}, ErrPluginNetBlocked
+			return out, ErrPluginNetBlocked
+		case errors.Is(err, ErrPluginCapabilityNotGranted):
+			return out, ErrPluginCapabilityNotGranted
+		case errors.Is(err, ErrPluginHostNotGranted):
+			return out, ErrPluginHostNotGranted
 		case errors.Is(err, context.DeadlineExceeded), errors.Is(callCtx.Err(), context.DeadlineExceeded):
-			return PluginNetResponse{}, fmt.Errorf("%w: timeout", ErrPluginNetFetchFailed)
+			return out, fmt.Errorf("%w: timeout", ErrPluginNetFetchFailed)
 		default:
-			return PluginNetResponse{}, fmt.Errorf("%w: %v", ErrPluginNetFetchFailed, err)
+			return out, fmt.Errorf("%w: %v", ErrPluginNetFetchFailed, err)
 		}
 	}
 	defer resp.Body.Close()
 
 	contentType := resp.Header.Get("Content-Type")
-	if !isTextContentType(contentType) {
-		return PluginNetResponse{}, ErrPluginNetUnsupportedContentType
+	wantBase64 := strings.EqualFold(strings.TrimSpace(req.ResponseEncoding), "base64")
+	if !wantBase64 && !isTextContentType(contentType) {
+		return out, ErrPluginNetUnsupportedContentType
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, s.maxBytes))
+	// 上游 429：该插件进入冷却（按 Retry-After，封顶 60s）。
+	if resp.StatusCode == http.StatusTooManyRequests {
+		s.limiterFor(pluginID).cool(start, upstreamCooldown(resp.Header.Get("Retry-After")))
+	}
+	payload, err := io.ReadAll(io.LimitReader(resp.Body, s.maxBytes+1))
 	if err != nil {
-		return PluginNetResponse{}, fmt.Errorf("%w: %v", ErrPluginNetFetchFailed, err)
+		return out, fmt.Errorf("%w: %v", ErrPluginNetFetchFailed, err)
 	}
-	// 日志：action=fetch / host / status / 耗时；不打印 cookie 等敏感头。
-	logger.Info("plugin net fetch",
+	truncated := false
+	if int64(len(payload)) > s.maxBytes {
+		if wantBase64 {
+			return out, fmt.Errorf("%w: %d 字节上限", ErrPluginNetTooLarge, s.maxBytes)
+		}
+		payload = payload[:s.maxBytes]
+		truncated = true
+	}
+	out = PluginNetResponse{
+		Status:      resp.StatusCode,
+		Headers:     map[string]string{"content-type": contentType},
+		ContentType: contentType,
+		Size:        int64(len(payload)),
+		Truncated:   truncated,
+		Encoding:    "text",
+	}
+	if wantBase64 {
+		out.Encoding = "base64"
+		out.BodyBase64 = base64.StdEncoding.EncodeToString(payload)
+	} else {
+		out.Body = string(payload)
+	}
+	return out, nil
+}
+
+// limiterFor 取（或建）某个插件的限速器。
+func (s *PluginNetService) limiterFor(pluginID string) *pluginNetLimiter {
+	s.limiterMu.Lock()
+	defer s.limiterMu.Unlock()
+	if s.limiters == nil {
+		s.limiters = map[string]*pluginNetLimiter{}
+	}
+	limiter, ok := s.limiters[pluginID]
+	if !ok {
+		limiter = &pluginNetLimiter{tokens: float64(s.burst), last: time.Now()}
+		s.limiters[pluginID] = limiter
+	}
+	return limiter
+}
+
+// allow 令牌桶 + 冷却：返回（还要等多久, 是否放行）。撞到限速即进入冷却窗口。
+func (l *pluginNetLimiter) allow(now time.Time, ratePerMinute, burst int, cooldown time.Duration) (time.Duration, bool) {
+	if now.Before(l.cooldownTill) {
+		return l.cooldownTill.Sub(now), false
+	}
+	if burst <= 0 {
+		burst = pluginNetBurst
+	}
+	if ratePerMinute <= 0 {
+		ratePerMinute = pluginNetRatePerMinute
+	}
+	if !l.last.IsZero() {
+		elapsed := now.Sub(l.last).Seconds()
+		if elapsed > 0 {
+			l.tokens += elapsed * float64(ratePerMinute) / 60
+		}
+	}
+	if l.tokens > float64(burst) {
+		l.tokens = float64(burst)
+	}
+	l.last = now
+	if l.tokens >= 1 {
+		l.tokens--
+		return 0, true
+	}
+	l.cooldownTill = now.Add(cooldown)
+	return cooldown, false
+}
+
+// cool 进入冷却窗口直到 until。
+func (l *pluginNetLimiter) cool(now time.Time, d time.Duration) {
+	if until := now.Add(d); until.After(l.cooldownTill) {
+		l.cooldownTill = until
+	}
+}
+
+// upstreamCooldown 上游 429 的冷却时长：有 Retry-After（秒）按它来，封顶 60s；否则 30s。
+func upstreamCooldown(retryAfter string) time.Duration {
+	if secs, err := strconv.Atoi(strings.TrimSpace(retryAfter)); err == nil && secs > 0 {
+		d := time.Duration(secs) * time.Second
+		if d > pluginNetMaxUpstreamCooldown {
+			return pluginNetMaxUpstreamCooldown
+		}
+		return d
+	}
+	return pluginNetUpstreamCooldown
+}
+
+// recordAudit 记一条审计（内存环形 + 结构化日志）。日志不打印 cookie 等敏感头。
+func (s *PluginNetService) recordAudit(entry PluginNetAuditEntry) {
+	s.auditMu.Lock()
+	s.audit = append(s.audit, entry)
+	if len(s.audit) > pluginNetAuditSize {
+		s.audit = append([]PluginNetAuditEntry(nil), s.audit[len(s.audit)-pluginNetAuditSize:]...)
+	}
+	s.auditMu.Unlock()
+	if entry.Outcome == "ok" {
+		logger.Info("plugin net fetch",
+			"module", "service", "action", "fetch", "resource", "plugin-net",
+			"plugin", entry.Plugin, "host", entry.Host, "method", entry.Method, "status", entry.Status,
+			"bytes", entry.Bytes, "elapsed_ms", entry.ElapsedMs)
+		return
+	}
+	logger.Warn("plugin net fetch denied",
 		"module", "service", "action", "fetch", "resource", "plugin-net",
-		"plugin", pluginID, "host", parsed.Hostname(), "status", resp.StatusCode,
-		"elapsed_ms", time.Since(start).Milliseconds())
-	return PluginNetResponse{
-		Status:  resp.StatusCode,
-		Headers: map[string]string{"content-type": contentType},
-		Body:    string(body),
-	}, nil
+		"plugin", entry.Plugin, "host", entry.Host, "method", entry.Method, "status", entry.Status,
+		"outcome", entry.Outcome, "reason", entry.Reason, "elapsed_ms", entry.ElapsedMs)
+}
+
+// Audit 最近的代抓审计记录（新的在前；pluginID 为空 = 全部），最多 limit 条。
+func (s *PluginNetService) Audit(pluginID string, limit int) []PluginNetAuditEntry {
+	if limit <= 0 {
+		limit = 50
+	}
+	s.auditMu.Lock()
+	defer s.auditMu.Unlock()
+	out := make([]PluginNetAuditEntry, 0, limit)
+	for i := len(s.audit) - 1; i >= 0 && len(out) < limit; i-- {
+		if pluginID != "" && s.audit[i].Plugin != pluginID {
+			continue
+		}
+		out = append(out, s.audit[i])
+	}
+	return out
 }
 
 // allowedHosts 本次抓取的允许主机集：单测覆盖优先，否则取 manifest 的 network.hosts。
@@ -366,9 +616,9 @@ func (s *PluginNetService) checkTarget(ctx context.Context, u *url.URL, hosts []
 // clientFor 选出网客户端：装了统一 ClientFactory 就按订阅（FeedID）解析代理，
 // 否则退回简易客户端（env / 显式 proxyHosts 覆盖，供单测与独立部署）。
 // 两种客户端都挂同一份本次允许主机集做重定向校验。
-func (s *PluginNetService) clientFor(ctx context.Context, feedID int64, hosts []string) *http.Client {
+func (s *PluginNetService) clientFor(ctx context.Context, pluginID string, feedID int64, hosts []string) *http.Client {
 	if s.clientFactory == nil {
-		return s.newClient(hosts)
+		return s.newClient(pluginID, hosts)
 	}
 	var client *http.Client
 	if feedID > 0 {
@@ -378,22 +628,28 @@ func (s *PluginNetService) clientFor(ctx context.Context, feedID int64, hosts []
 		// 否则智能代理会退化成强制代理（youtube 之外的目标也被推去海外节点）。
 		client = s.clientFactory.NewHTTPClientGlobal(ctx, s.timeout)
 	}
-	client.CheckRedirect = s.checkRedirect(hosts)
+	client.CheckRedirect = s.checkRedirect(pluginID, hosts)
 	return client
 }
 
 // checkRedirect 每跳重定向都按**本次抓取的同一份 hosts** 重新做白名单 + SSRF 校验
-// （防「先给公网、再 302 到内网 / 未声明主机」）。
-func (s *PluginNetService) checkRedirect(hosts []string) func(*http.Request, []*http.Request) error {
+// （防「先给公网、再 302 到内网 / 未声明主机」），并重新过一遍逐域名授权
+// （防「先给已授权域名、再 302 到声明了但没授权的域名」）。
+func (s *PluginNetService) checkRedirect(pluginID string, hosts []string) func(*http.Request, []*http.Request) error {
 	return func(next *http.Request, via []*http.Request) error {
 		if len(via) >= pluginNetMaxRedirects {
 			return fmt.Errorf("stopped after %d redirects", pluginNetMaxRedirects)
+		}
+		if s.authorize != nil {
+			if err := s.authorize(next.Context(), pluginID, next.URL.Hostname()); err != nil {
+				return err
+			}
 		}
 		return s.checkTarget(next.Context(), next.URL, hosts)
 	}
 }
 
-func (s *PluginNetService) newClient(hosts []string) *http.Client {
+func (s *PluginNetService) newClient(pluginID string, hosts []string) *http.Client {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	return &http.Client{
 		Transport: &http.Transport{
@@ -405,7 +661,7 @@ func (s *PluginNetService) newClient(hosts []string) *http.Client {
 			ResponseHeaderTimeout: s.timeout,
 			ExpectContinueTimeout: time.Second,
 		},
-		CheckRedirect: s.checkRedirect(hosts),
+		CheckRedirect: s.checkRedirect(pluginID, hosts),
 	}
 }
 

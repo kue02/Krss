@@ -111,6 +111,9 @@ func main() {
 	pluginRepo := repository.NewPluginRepository(dbConn)
 	// 插件专属数据（56-19，迁移 34）：插件存自己东西的地方，一张三段式 KV 表。
 	pluginDataRepo := repository.NewPluginDataRepository(dbConn)
+	// K0 · F3 声明 ≠ 授权：逐条授权存在 plugin_grants（迁移 51）。接上之后
+	// 「老库首次跑 K0 播种一次、新装插件默认全关」才生效。
+	pluginGrantRepo := repository.NewPluginGrantRepository(dbConn)
 	// 规则引擎：抓取入库之后跑，只改条目上的标记（muted / read / starred / auto-translate）。
 	// 本项目有两条入库路径（新订阅首次抓取、刷新），两条都要过规则，所以先建它再注入。
 	// AI 与 webhook 是 P2/P3 动作的依赖：AI 供「AI 条件」与「自然语言建规则」，
@@ -207,6 +210,8 @@ func main() {
 		service.WithPluginFeedStats(entryRepo),
 		// 插件专属数据（56-19）：/api/plugins/:id/data/... 的存储。
 		service.WithPluginDataRepo(pluginDataRepo),
+		// K0 · F3 声明 ≠ 授权：能力词与出网域名逐条授权（plugin_grants，迁移 51）。
+		service.WithPluginGrantRepo(pluginGrantRepo),
 		// 评论插件代抓复用统一出网客户端：按条目所属订阅解析代理（订阅→文件夹→全局，含智能档）。
 		service.WithPluginNetOutboundClient(clientFactory),
 		// 站点共享凭证（契约 v2）：/plugins/:id/credentials 按 manifest.credentialSites 出参。

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/labstack/echo/v4"
 
@@ -114,6 +115,27 @@ func writeServiceError(c echo.Context, err error) error {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "plugin action is not invokable"})
 	case errors.Is(err, service.ErrPluginSurfaceUndeclared):
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "plugin action is not declared for this surface"})
+	// K0 · F3 声明 ≠ 授权：能力词 / 出网域名没在插件页授过 → 403；能力没注册 → 404。
+	// 403 的语义是「插件声明了、但用户没给」——前端据此提示去插件页授权，而不是当成插件坏了。
+	case errors.Is(err, service.ErrPluginCapabilityNotGranted):
+		return c.JSON(http.StatusForbidden, errorResponse{Error: "plugin capability not granted"})
+	case errors.Is(err, service.ErrPluginHostNotGranted):
+		return c.JSON(http.StatusForbidden, errorResponse{Error: "plugin network host not granted"})
+	case errors.Is(err, service.ErrPluginCapabilityUnknown):
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin capability not registered"})
+	// K0 · F2 代抓：被限速 / 冷却 → 429；二进制响应超上限 → 413。
+	case errors.Is(err, service.ErrPluginNetRateLimited):
+		var limited service.PluginNetRateLimitError
+		if errors.As(err, &limited) && limited.RetryAfter > 0 {
+			seconds := int(limited.RetryAfter.Round(time.Second).Seconds())
+			if seconds < 1 {
+				seconds = 1
+			}
+			c.Response().Header().Set("Retry-After", strconv.Itoa(seconds))
+		}
+		return c.JSON(http.StatusTooManyRequests, errorResponse{Error: "plugin net rate limited"})
+	case errors.Is(err, service.ErrPluginNetTooLarge):
+		return c.JSON(http.StatusRequestEntityTooLarge, errorResponse{Error: "plugin net response too large"})
 	default:
 		logger.Error("handler internal error", "module", "handler", "action", "request", "resource", "http", "result", "failed", "error", err)
 		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})

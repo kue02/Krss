@@ -24,5 +24,30 @@ func (s *pluginService) Views(ctx context.Context) []plugin.View {
 		}
 	}
 	s.ensureExternal(ctx)
-	return s.registry.AllViews()
+	s.ensurePluginGrantsSeeded(ctx)
+	views := s.registry.AllViews()
+	if s.grants == nil {
+		return views
+	}
+	// 声明 ≠ 授权（K0 · F3）：视图注入给沙箱 bridge 的 permissions 换成「声明 ∩ 已授权」，
+	// bridge 的 can() 门禁按它放行 data / entries:read；没授权的词一个都不给。
+	for i := range views {
+		meta, ok := s.registry.Meta(views[i].Plugin)
+		if !ok || meta.Builtin {
+			continue
+		}
+		effective := s.effectivePermissions(ctx, meta)
+		kept := views[i].Permissions[:0]
+		for _, perm := range views[i].Permissions {
+			if effective[perm] {
+				kept = append(kept, perm)
+			}
+		}
+		if len(kept) == 0 {
+			views[i].Permissions = nil
+			continue
+		}
+		views[i].Permissions = kept
+	}
+	return views
 }
