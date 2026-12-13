@@ -1,15 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { CircleHelp } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Button, Popover } from "@heroui/react";
+import { Button, Popover, Tooltip, TooltipContent, TooltipTrigger } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { isLongHint } from "@/components/settings/hint-length";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 
 /**
  * 设置页的共用视觉原语（与「外观」页同一套语言）。
@@ -23,7 +17,7 @@ import {
 
 /**
  * 是否是「触屏 / 无悬停」设备（手机、平板）。
- * 这类设备没有 hover，Radix Tooltip 的悬浮不会触发，需改用点击弹出。
+ * 这类设备没有 hover，HeroUI Tooltip 的悬浮不会触发，需改用点击弹出。
  */
 function useCoarsePointer(): boolean {
   const [coarse, setCoarse] = useState<boolean>(() => {
@@ -100,18 +94,23 @@ export function InfoHint({
   }
 
   return (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button type="button" aria-label={label} className={cn(infoHintButtonClass, className)}>
-            <CircleHelp className="size-3" aria-hidden="true" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent className="z-[300] max-w-[16rem] whitespace-normal break-words rounded-lg text-left leading-relaxed">
-          {text}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip delay={300} closeDelay={0}>
+      <TooltipTrigger
+        aria-label={label}
+        tabIndex={0}
+        // HeroUI 的 TooltipTrigger 是 <div role="button">，默认 cursor 是 auto；
+        // 原来是 <button>（cursor: default），这里补回去保持指针样式不变。
+        className={cn(infoHintButtonClass, "cursor-default", className)}
+      >
+        <CircleHelp className="size-3" aria-hidden="true" />
+      </TooltipTrigger>
+      <TooltipContent
+        offset={4}
+        className="z-[300] max-w-[16rem] overflow-hidden rounded-lg border border-border/60 bg-popover/95 px-3 py-1 text-left text-xs leading-relaxed whitespace-normal break-words break-normal text-popover-foreground backdrop-blur-xl shadow-nf-md"
+      >
+        {text}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
