@@ -301,7 +301,6 @@ function QrResult({ plugin, response }: { plugin: string; response: Extract<Acti
     <div className="space-y-2 rounded-lg border border-border bg-surface p-3">
       <div className="flex items-center gap-3">
         {response.image && (
-          // eslint-disable-next-line @next/next/no-img-element
           <img src={response.image} alt="QR" className="size-32 rounded-md border border-border" />
         )}
         <div className="space-y-1 text-xs text-muted-foreground">

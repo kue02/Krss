@@ -39,7 +39,8 @@ import { UnreadBadgeCustomizer } from "@/components/settings/tabs/UnreadBadgeCus
 import { EntryToolbarSettings } from "@/components/settings/tabs/EntryToolbarSettings";
 import { FontManagerDialog } from "@/components/settings/FontManagerDialog";
 import { ReadingAppearancePreviewCard } from "@/components/settings/ReadingAppearancePreviewCard";
-import { InfoHint, isLongHint } from "@/components/settings/settings-primitives";
+import { InfoHint } from "@/components/settings/settings-primitives";
+import { isLongHint } from "@/components/settings/hint-length";
 import type {
   TimelineCollapse,
   TimelineGranularity,

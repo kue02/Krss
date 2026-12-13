@@ -118,8 +118,8 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
         }
       }
     }
-    let loaded: Values = {};
-    let loadedCreds: Credentials = {};
+    let loaded: Values;
+    let loadedCreds: Credentials;
     try {
       loaded = await fetchPluginSettings(plugin.id);
     } catch {

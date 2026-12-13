@@ -164,7 +164,6 @@ export function QrLoginModal({
             </div>
             <div className="mt-4 flex flex-col items-center gap-3">
               {image ? (
-                // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={image}
                   alt={t("plugins.schema_qr_title")}
