@@ -92,6 +92,42 @@ describe("PluginModal 容器规则（设计文档 §9 F1）", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
+  it("Esc 分层：这次按键不会传到 document 上的监听（Radix 设置模态框的位置）", async () => {
+    stubPointer(false);
+    const onClose = renderModal();
+    const dialog = await screen.findByTestId("m");
+    const onDocument = vi.fn();
+    document.addEventListener("keydown", onDocument, true);
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(onDocument).not.toHaveBeenCalled();
+
+    document.removeEventListener("keydown", onDocument, true);
+  });
+
+  it("Esc 分层：插件模态框叠插件模态框（「详情」）时只有最上层关", async () => {
+    stubPointer(false);
+    const onOuterClose = vi.fn();
+    const onInnerClose = vi.fn();
+    render(
+      <PluginModal isOpen onClose={onOuterClose} title="外层" data-testid="outer">
+        <p>外层正文</p>
+      </PluginModal>,
+    );
+    await screen.findByTestId("outer");
+    render(
+      <PluginModal isOpen onClose={onInnerClose} title="详情" data-testid="inner">
+        <p>详情正文</p>
+      </PluginModal>,
+    );
+    const inner = await screen.findByTestId("inner");
+
+    fireEvent.keyDown(inner, { key: "Escape" });
+    await waitFor(() => expect(onInnerClose).toHaveBeenCalledTimes(1));
+    expect(onOuterClose).not.toHaveBeenCalled();
+  });
+
   it("触屏：贴底，且焦点不落进输入框（不弹软键盘）", async () => {
     stubPointer(true);
     renderModal(vi.fn(), (

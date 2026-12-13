@@ -1,8 +1,10 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { PluginIcon } from "./icons";
+import { listenEscape, registerOpenModal } from "./modal-stack";
+import { useCoarsePointer } from "./use-coarse-pointer";
 import type { ModalSize } from "./areas";
 
 /**
@@ -16,27 +18,18 @@ import type { ModalSize } from "./areas";
  *      （量自 `@heroui/styles` 的 `heroui.min.css`），容器列向 flex ⇒ 弹窗贴底；
  *      触屏额外 `pb-0` + `rounded-b-none`，做成底部抽屉。桌面 `placement="center"`。
  *   3. **禁止点外面关闭** —— HeroUI `Modal.Backdrop` 的 `isDismissable` **默认 true**，
- *      必须显式传 `false`；Esc 仍可关（插件弹窗不是危险确认框）。
+ *      必须显式传 `false`。Esc 仍可关（插件弹窗不是危险确认框），但由宿主自己接：
+ *      见下面「Esc 分层」。
  *   4. **触屏不自动聚焦** —— RAC 的 `Overlay` 用 `<FocusScope restoreFocus contain>`，
  *      没有任何 autoFocus 开关，打开时焦点会落到对话框里第一个可聚焦元素（多半是输入框）
  *      → 手机上直接弹软键盘。宿主在打开后把焦点从可编辑元素移回对话框本身。
+ *
+ * **Esc 分层（审查 P2-2）** —— 设置模态框是 Radix、插件模态框是 RAC，两套 overlay 栈
+ * 互不知情，一次 Esc 会把两层全关。这里把 Esc 交给 `./modal-stack`：打开期间在 window
+ * 捕获阶段监听，只有最上层的插件模态框响应并 `stopPropagation()`（早于 document 上的
+ * Radix 监听），同时给 `Modal.Backdrop` 传 `isKeyboardDismissDisabled`，免得 RAC 自己
+ * 再关一次。插件模态框全关后不再有监听，设置模态框的 Esc 不受影响。
  */
-
-const COARSE_POINTER_QUERY = "(pointer: coarse)";
-
-/** 触屏设备（`pointer: coarse`）。jsdom / SSR 没有 matchMedia ⇒ false（桌面行为）。 */
-export function useCoarsePointer(): boolean {
-  const [coarse, setCoarse] = useState(false);
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const query = window.matchMedia(COARSE_POINTER_QUERY);
-    const update = () => setCoarse(query.matches);
-    update();
-    query.addEventListener?.("change", update);
-    return () => query.removeEventListener?.("change", update);
-  }, []);
-  return coarse;
-}
 
 export interface PluginModalProps {
   isOpen: boolean;
@@ -63,6 +56,23 @@ export function PluginModal({
   const { t } = useTranslation();
   const coarse = useCoarsePointer();
   const dialogId = useId();
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  // Esc 分层：登记进插件模态框栈，并在 window 捕获阶段独吞 Esc（只有最上层响应）。
+  // 依赖里不带 onClose —— 重新登记会把栈顺序弄乱，最新回调走 ref。
+  useEffect(() => {
+    if (!isOpen) return;
+    const unregister = registerOpenModal(dialogId);
+    const stopListening = listenEscape(dialogId, () => onCloseRef.current());
+    return () => {
+      unregister();
+      stopListening();
+    };
+  }, [isOpen, dialogId]);
 
   // 规则 4：触屏上别让焦点落进输入框（否则软键盘直接顶起来盖住正文）
   useEffect(() => {
@@ -95,7 +105,11 @@ export function PluginModal({
         if (!open) onClose();
       }}
     >
-      <Modal.Backdrop isDismissable={false} data-testid={testId ? `${testId}-backdrop` : undefined}>
+      <Modal.Backdrop
+        isDismissable={false}
+        isKeyboardDismissDisabled
+        data-testid={testId ? `${testId}-backdrop` : undefined}
+      >
         <Modal.Container
           placement={coarse ? "bottom" : "center"}
           scroll="inside"
