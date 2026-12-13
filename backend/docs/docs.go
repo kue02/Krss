@@ -8106,6 +8106,10 @@ const docTemplate = `{
                     "description": "Tier / Source 插件来源（builtin / official / thirdparty / community / local）",
                     "type": "string"
                 },
+                "title": {
+                    "description": "Title 插件卡片标题的可选文本引用（manifest 的 title，审查 P2-10）：\n` + "`" + `{\"$t\":\"key\"}` + "`" + ` 走插件字典，或普通字符串；缺省时前端回落 name。\n同样因为 CatalogItem 嵌 Meta，这里必须显式带出，否则目录接口丢字段。\nswaggertype：json.RawMessage 默认会被 swag 画成「整数数组」（[]byte），与实际形状不符；\n实际是 ` + "`" + `{\"$t\":\"key\"}` + "`" + ` 对象或普通字符串，文档按 object 标，描述里写清两种形状。",
+                    "type": "object"
+                },
                 "transport": {
                     "description": "Transport builtin（编译进二进制）| http（外部进程，即装即用）",
                     "type": "string"

@@ -124,7 +124,9 @@ type pluginCatalogItem struct {
 	// Title 插件卡片标题的可选文本引用（manifest 的 title，审查 P2-10）：
 	// `{"$t":"key"}` 走插件字典，或普通字符串；缺省时前端回落 name。
 	// 同样因为 CatalogItem 嵌 Meta，这里必须显式带出，否则目录接口丢字段。
-	Title json.RawMessage `json:"title,omitempty"`
+	// swaggertype：json.RawMessage 默认会被 swag 画成「整数数组」（[]byte），与实际形状不符；
+	// 实际是 `{"$t":"key"}` 对象或普通字符串，文档按 object 标，描述里写清两种形状。
+	Title json.RawMessage `json:"title,omitempty" swaggertype:"object"`
 	// Settings 原生设置 schema（契约 v2 §3.2）；前端据此走通用 SettingsSchemaForm。
 	// CatalogItem 虽嵌了 Meta 带 Settings，但这个手写投影必须显式带出，否则目录接口丢字段。
 	Settings *plugin.SettingsSchema `json:"settings,omitempty"`
