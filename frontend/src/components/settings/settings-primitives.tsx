@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { CircleHelp } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Button, Popover } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import {
   Tooltip,
@@ -30,10 +31,47 @@ export function isLongHint(text?: string | null): boolean {
 }
 
 /**
- * 标题 / 标签旁的小问号：鼠标悬浮或键盘 focus 时，用 Tooltip 显示完整说明。
- *
- * 复用项目既有的 Radix Tooltip（@/components/ui/tooltip，与 EntryContentHeader 同款），
- * 自带 TooltipProvider 以便在独立渲染（如各设置页单测）时也能工作。
+ * 是否是「触屏 / 无悬停」设备（手机、平板）。
+ * 这类设备没有 hover，Radix Tooltip 的悬浮不会触发，需改用点击弹出。
+ */
+function useCoarsePointer(): boolean {
+  const [coarse, setCoarse] = useState<boolean>(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return false;
+    }
+    return (
+      window.matchMedia("(hover: none)").matches ||
+      window.matchMedia("(pointer: coarse)").matches
+    );
+  });
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const hoverNone = window.matchMedia("(hover: none)");
+    const coarsePointer = window.matchMedia("(pointer: coarse)");
+    const update = () => setCoarse(hoverNone.matches || coarsePointer.matches);
+    hoverNone.addEventListener?.("change", update);
+    coarsePointer.addEventListener?.("change", update);
+    return () => {
+      hoverNone.removeEventListener?.("change", update);
+      coarsePointer.removeEventListener?.("change", update);
+    };
+  }, []);
+  return coarse;
+}
+
+/**
+ * 小问号按钮的共用外观：刻意做小（12px 图标）、降低对比（/50），并略微上移，
+ * 让它像标点一样贴着标题/标签，而不抢正文。用 ::before 扩大隐形点击区，
+ * 保证移动端也够手指点。
+ */
+const infoHintButtonClass =
+  "relative inline-flex shrink-0 -translate-y-[3px] items-center justify-center rounded-full p-1 -m-1 text-muted-foreground/50 before:absolute before:-inset-1 before:content-[''] transition-colors hover:text-foreground/80 focus-visible:text-foreground/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
+
+/**
+ * 标题 / 标签旁的小问号：桌面端鼠标悬浮（或键盘 focus）用 Tooltip 显示完整说明；
+ * 触屏设备（无 hover）改为点击弹出 Popover，保证移动端也能看。
  */
 export function InfoHint({
   text,
@@ -43,19 +81,39 @@ export function InfoHint({
   className?: string;
 }) {
   const { t } = useTranslation();
+  const coarse = useCoarsePointer();
+  const label = t("common.more_info");
+
+  if (coarse) {
+    return (
+      <Popover.Root>
+        <Popover.Trigger>
+          <Button
+            isIconOnly
+            variant="ghost"
+            size="sm"
+            aria-label={label}
+            className={cn(
+              "h-6 w-6 min-w-0 -translate-y-[3px] rounded-full bg-transparent p-0 text-muted-foreground/50 data-[hover=true]:bg-transparent data-[pressed=true]:bg-transparent",
+              className,
+            )}
+          >
+            <CircleHelp className="size-3" aria-hidden="true" />
+          </Button>
+        </Popover.Trigger>
+        <Popover.Content className="z-[300] max-w-[16rem] whitespace-normal break-words rounded-lg px-3 py-2 text-left text-xs leading-relaxed">
+          {text}
+        </Popover.Content>
+      </Popover.Root>
+    );
+  }
+
   return (
     <TooltipProvider delayDuration={300}>
       <Tooltip>
         <TooltipTrigger asChild>
-          <button
-            type="button"
-            aria-label={t("common.more_info")}
-            className={cn(
-              "inline-flex shrink-0 items-center justify-center rounded-full text-muted-foreground/70 transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-              className,
-            )}
-          >
-            <CircleHelp className="size-3.5" aria-hidden="true" />
+          <button type="button" aria-label={label} className={cn(infoHintButtonClass, className)}>
+            <CircleHelp className="size-3" aria-hidden="true" />
           </button>
         </TooltipTrigger>
         <TooltipContent className="z-[300] max-w-[16rem] whitespace-normal break-words rounded-lg text-left leading-relaxed">
