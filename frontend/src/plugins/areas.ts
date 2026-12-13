@@ -249,6 +249,41 @@ export function isSafeImageSrc(value: unknown): value is string {
   return DATA_IMAGE_RE.test(value);
 }
 
+// 链接目标白名单：`http:` / `https:` / 宿主相对路径。
+const SAFE_HREF_SCHEME_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
+
+/** C0 控制字符（含 \t \n \r）、空格、DEL —— 浏览器解析 URL 前会剥掉它们，混淆写法一律拒绝。 */
+function hasUnsafeHrefChar(raw: string): boolean {
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/**
+ * 契约只许三种链接目标：`http:`、`https:`、宿主相对路径（单斜杠开头）。
+ * **不许脚本协议**（`javascript:` / `vbscript:` / `data:`）—— 不合法就返回 false，
+ * 渲染侧「不画链接、不报错」。
+ *
+ * 判定顺序按浏览器的解析行为来：浏览器会先剥掉首尾空白与 URL 里的控制字符
+ * （`java\tscript:alert(1)` 实际等于 `javascript:alert(1)`），所以含控制字符 / 空白的值
+ * 一律拒绝；含反斜杠、协议相对 `//` 一律拒绝；带 scheme 的只认 http(s)（大小写不敏感）。
+ */
+export function isSafeHref(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const raw = value.trim();
+  if (raw === "" || hasUnsafeHrefChar(raw)) return false;
+  if (raw.includes("\\") || raw.startsWith("//")) return false;
+  const scheme = SAFE_HREF_SCHEME_RE.exec(raw);
+  if (scheme) {
+    const name = scheme[1]?.toLowerCase();
+    return name === "http" || name === "https";
+  }
+  // 没 scheme 就只认宿主相对路径，别的相对写法（`foo/bar`）一律不当链接。
+  return raw.startsWith("/");
+}
+
 // —— 组件树 / 模态框 / 数据 ——
 
 function parseNodes(raw: unknown, depth = 0): ComponentNode[] {

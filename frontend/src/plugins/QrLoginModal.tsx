@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Modal } from "@heroui/react";
 import { invokePluginAction, savePluginCredential } from "./api";
+import { isSafeHref, isSafeImageSrc } from "./areas";
 import type { QrPoll, QrPollResult, QrStatusMap } from "./types";
 import { isQrPollingTerminal, normalizeQrStatus } from "./qr-status";
 
@@ -163,7 +164,7 @@ export function QrLoginModal({
               {t("plugins.schema_qr_hint")}
             </div>
             <div className="mt-4 flex flex-col items-center gap-3">
-              {image ? (
+              {isSafeImageSrc(image) ? (
                 <img
                   src={image}
                   alt={t("plugins.schema_qr_title")}
@@ -175,7 +176,7 @@ export function QrLoginModal({
                 </div>
               )}
               <div className="text-center text-xs text-muted-foreground">{statusText}</div>
-              {result?.status === "risk_control" && result.redirect && (
+              {result?.status === "risk_control" && isSafeHref(result.redirect) && (
                 <a
                   href={result.redirect}
                   target="_blank"

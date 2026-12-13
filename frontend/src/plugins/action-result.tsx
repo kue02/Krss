@@ -4,6 +4,7 @@ import { Alert } from "@heroui/react";
 import { invokePluginAction, savePluginCredential } from "./api";
 import { showToast } from "@/stores/toast-store";
 import { writeOrDownload } from "./useInvokePluginAction";
+import { isSafeHref, isSafeImageSrc } from "./areas";
 import type {
   ActionResponse,
   DiffBlock,
@@ -326,13 +327,13 @@ function QrResult({ plugin, response }: { plugin: string; response: Extract<Acti
   return (
     <div className="space-y-2 rounded-lg border border-border bg-surface p-3">
       <div className="flex items-center gap-3">
-        {response.image && (
+        {isSafeImageSrc(response.image) && (
           <img src={response.image} alt="QR" className="size-32 rounded-md border border-border" />
         )}
         <div className="space-y-1 text-xs text-muted-foreground">
           <p>{response.message ?? t("plugins.schema_qr_hint")}</p>
           {statusText && <p className="text-foreground">{statusText}</p>}
-          {result?.status === "risk_control" && result.redirect && (
+          {result?.status === "risk_control" && isSafeHref(result.redirect) && (
             <a
               href={result.redirect}
               target="_blank"

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   areaEntryKind,
+  isSafeHref,
   isSafeImageSrc,
   isUnifiedArea,
   normalizeArea,
@@ -289,5 +290,34 @@ describe("isSafeImageSrc", () => {
     expect(isSafeImageSrc("javascript:alert(1)")).toBe(false);
     expect(isSafeImageSrc("/api/plugins/..\\..\\etc")).toBe(false);
     expect(isSafeImageSrc("")).toBe(false);
+  });
+});
+
+describe("isSafeHref", () => {
+  it("只放行 http(s) 与宿主相对路径", () => {
+    expect(isSafeHref("https://example.com/verify?token=1")).toBe(true);
+    expect(isSafeHref("http://example.com/verify")).toBe(true);
+    expect(isSafeHref("HTTPS://example.com/verify")).toBe(true);
+    expect(isSafeHref("/settings/plugins")).toBe(true);
+    expect(isSafeHref("/api/plugins/feed-health/page")).toBe(true);
+  });
+
+  it("拒脚本协议、data、协议相对、反斜杠与混淆写法", () => {
+    expect(isSafeHref("javascript:alert(1)")).toBe(false);
+    expect(isSafeHref("JaVaScRiPt:alert(1)")).toBe(false);
+    expect(isSafeHref("vbscript:msgbox(1)")).toBe(false);
+    expect(isSafeHref("data:text/html,<script>alert(1)</script>")).toBe(false);
+    expect(isSafeHref("//evil.com/steal")).toBe(false);
+    expect(isSafeHref("/\\evil.com")).toBe(false);
+    expect(isSafeHref("https://example.com\\@evil.com")).toBe(false);
+    // 浏览器会先剥掉控制字符与空白：`java\tscript:` 实际等于 `javascript:`
+    expect(isSafeHref("java\tscript:alert(1)")).toBe(false);
+    expect(isSafeHref("java\nscript:alert(1)")).toBe(false);
+    expect(isSafeHref(" javascript:alert(1)")).toBe(false);
+    expect(isSafeHref("foo/bar")).toBe(false);
+    expect(isSafeHref("")).toBe(false);
+    expect(isSafeHref(undefined)).toBe(false);
+    expect(isSafeHref(null)).toBe(false);
+    expect(isSafeHref(42)).toBe(false);
   });
 });

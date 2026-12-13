@@ -162,6 +162,23 @@ describe("QrLoginModal（通用扫码弹窗 §4.4）", () => {
     expect(mocks.invokePluginAction).toHaveBeenCalledTimes(2);
   });
 
+  it("风控跳转是脚本协议时不渲染链接（K0 收口）", async () => {
+    mocks.invokePluginAction.mockResolvedValue({
+      payload: { status: "risk_control", redirect: "javascript:alert(1)" },
+    });
+    renderModal();
+
+    await advancePoll();
+
+    expect(screen.getByText("plugins.schema_qr_risk_control")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "plugins.schema_qr_open_verify" })).toBeNull();
+  });
+
+  it("二维码图片不是宿主相对路径 / data:image 时不渲染 <img>（K0 收口）", () => {
+    const { container } = renderModal({ image: "javascript:alert(1)" });
+    expect(container.querySelector("img")).toBeNull();
+  });
+
   it("statusMap 把插件原始状态词归一成宿主状态枚举", async () => {
     mocks.invokePluginAction.mockResolvedValue({ payload: { status: "waiting" } });
     renderModal({ statusMap: { waiting: "not_scanned" } });

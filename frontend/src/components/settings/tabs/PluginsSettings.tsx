@@ -45,6 +45,7 @@ import { PluginSlot } from "@/plugins/PluginSlot";
 import { PluginGrantsPanel } from "@/plugins/PluginGrantsPanel";
 import { refreshPluginAreas } from "@/plugins/useAreas";
 import { SandboxFrame } from "@/plugins/SandboxFrame";
+import { isSafeHref } from "@/plugins/areas";
 import {
   PLUGIN_CONTRIBUTIONS_QUERY_KEY,
   useContributions,
@@ -1405,7 +1406,7 @@ export function PluginsSettings() {
                     <span className="tabular-nums">v{detailItem.version}</span>
                   )}
                   {detailItem?.author && <span>{detailItem.author}</span>}
-                  {detailItem?.homepage && (
+                  {isSafeHref(detailItem?.homepage) && (
                     <a
                       href={detailItem.homepage}
                       target="_blank"
