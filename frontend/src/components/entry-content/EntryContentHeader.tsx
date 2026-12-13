@@ -741,7 +741,7 @@ export function EntryContentHeader({
             )}
           >
             <svg
-              className="size-5"
+              className="size-[18px]"
               viewBox="0 0 24 24"
               fill={entry.starred ? "currentColor" : "none"}
               stroke="currentColor"
@@ -770,7 +770,9 @@ export function EntryContentHeader({
                 : "bg-item-active text-foreground",
             )}
           >
-            <readAction.Icon className="size-5" />
+            <readAction.Icon
+              className={entry.read ? "size-[22px]" : "size-[18px]"}
+            />
           </button>
         );
 
