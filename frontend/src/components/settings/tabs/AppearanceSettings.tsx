@@ -39,6 +39,7 @@ import { UnreadBadgeCustomizer } from "@/components/settings/tabs/UnreadBadgeCus
 import { EntryToolbarSettings } from "@/components/settings/tabs/EntryToolbarSettings";
 import { FontManagerDialog } from "@/components/settings/FontManagerDialog";
 import { ReadingAppearancePreviewCard } from "@/components/settings/ReadingAppearancePreviewCard";
+import { InfoHint, isLongHint } from "@/components/settings/settings-primitives";
 import type {
   TimelineCollapse,
   TimelineGranularity,
@@ -520,6 +521,7 @@ function SectionCard({
   action,
   children,
   className,
+  descriptionMode = "auto",
 }: {
   icon: ReactNode;
   title: string;
@@ -527,7 +529,17 @@ function SectionCard({
   action?: ReactNode;
   children: ReactNode;
   className?: string;
+  /** 描述呈现方式：auto=按长度（长说明转问号 Tooltip），inline=始终内联，tooltip=始终问号 */
+  descriptionMode?: "auto" | "inline" | "tooltip";
 }) {
+  const showDescTooltip =
+    !!description &&
+    (descriptionMode === "tooltip" ||
+      (descriptionMode === "auto" && isLongHint(description)));
+  const showDescInline =
+    !!description &&
+    !showDescTooltip &&
+    (descriptionMode === "inline" || descriptionMode === "auto");
   return (
     <section
       className={cn(
@@ -538,26 +550,31 @@ function SectionCard({
       <div
         className={cn(
           "flex flex-wrap justify-between gap-3 border-b border-border/50 px-4 py-3.5",
-          description ? "items-start" : "items-center",
+          showDescInline ? "items-start" : "items-center",
         )}
       >
         <div
           className={cn(
             "flex min-w-0 gap-3",
-            description ? "items-start" : "items-center",
+            showDescInline ? "items-start" : "items-center",
           )}
         >
           <span
             className={cn(
               "flex size-8 shrink-0 items-center justify-center rounded-[var(--radius)] bg-primary/10 text-primary",
-              description && "mt-0.5",
+              showDescInline && "mt-0.5",
             )}
           >
             {icon}
           </span>
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-            {description && (
+            <h2 className="text-sm font-semibold text-foreground">
+              {title}
+              {showDescTooltip && (
+                <InfoHint className="ml-1 align-middle" text={description!} />
+              )}
+            </h2>
+            {showDescInline && (
               <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                 {description}
               </p>
@@ -586,13 +603,21 @@ function SettingRow({
   children,
   disabled = false,
   hint,
+  hintMode = "auto",
 }: {
   label: string;
   children: ReactNode;
   /** 该行当前不生效（如「滚动标已读」关了之后的「已读判定」）：整行变淡且不可交互 */
   disabled?: boolean;
   hint?: string;
+  /** hint 呈现方式：auto=按长度（长说明转问号 Tooltip），inline=始终内联，tooltip=始终问号 */
+  hintMode?: "auto" | "inline" | "tooltip";
 }) {
+  const showHintTooltip =
+    !!hint &&
+    (hintMode === "tooltip" || (hintMode === "auto" && isLongHint(hint)));
+  const showHintInline =
+    !!hint && !showHintTooltip && (hintMode === "inline" || hintMode === "auto");
   return (
     // 对齐 Nextflux 的设置行：min-h-12 / px-1 py-2.5 / 标签 14px
     <div
@@ -604,7 +629,10 @@ function SettingRow({
     >
       <div className="text-sm text-foreground">
         {label}
-        {hint && (
+        {showHintTooltip && (
+          <InfoHint className="ml-1 align-middle" text={hint!} />
+        )}
+        {showHintInline && (
           <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div>
         )}
       </div>

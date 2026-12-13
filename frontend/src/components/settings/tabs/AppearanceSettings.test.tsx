@@ -521,16 +521,16 @@ describe("AppearanceSettings 按视图设置", () => {
 
       const articleRow = rowOf("appearance_view.article_layout");
       expect(within(articleRow).queryByText("hover")).toBeNull();
-      // 当前正用着已停用的实验布局时，给出解释性提示（不再让分段控件「无高亮」且无说明）
+      // 当前正用着已停用的实验布局时，给出解释性提示（长说明收敛为标签旁的问号 Tooltip）
       expect(
-        within(articleRow).getByText("appearance_view.experimental_disabled_hint"),
+        within(articleRow).getByRole("button", { name: "common.more_info" }),
       ).toBeTruthy();
 
       const pictureRow = rowOf("appearance_view.picture_layout");
       expect(within(pictureRow).queryByText("hover")).toBeNull();
       expect(within(pictureRow).queryByText("wall")).toBeNull();
       expect(
-        within(pictureRow).getByText("appearance_view.experimental_disabled_hint"),
+        within(pictureRow).getByRole("button", { name: "common.more_info" }),
       ).toBeTruthy();
     } finally {
       uiOverride.articleLayout = undefined;

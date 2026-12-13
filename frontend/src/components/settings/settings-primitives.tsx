@@ -1,5 +1,13 @@
 import type { ReactNode } from "react";
+import { CircleHelp } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 /**
  * 设置页的共用视觉原语（与「外观」页同一套语言）。
@@ -8,6 +16,55 @@ import { cn } from "@/lib/utils";
  * 让三个设置页共用同一份分区卡片、分组小标题与设置行，避免各写一套、慢慢漂移。
  * 外观页暂时保留自己的私有实现（行为零变化），后续可平滑切到这份。
  */
+
+/**
+ * 「长说明」判定阈值（字符数，中英文自适应）。
+ * 超过阈值即视为一段偏长的解释性文字：不内联铺开，改为标题/标签旁的问号 Tooltip，
+ * 让界面更干净。阈值集中在此，日后要调只改这一处。
+ */
+export const LONG_HINT_THRESHOLD = 30;
+
+/** 是否属于「长说明」（超过 {@link LONG_HINT_THRESHOLD} 个字符） */
+export function isLongHint(text?: string | null): boolean {
+  return !!text && text.length > LONG_HINT_THRESHOLD;
+}
+
+/**
+ * 标题 / 标签旁的小问号：鼠标悬浮或键盘 focus 时，用 Tooltip 显示完整说明。
+ *
+ * 复用项目既有的 Radix Tooltip（@/components/ui/tooltip，与 EntryContentHeader 同款），
+ * 自带 TooltipProvider 以便在独立渲染（如各设置页单测）时也能工作。
+ */
+export function InfoHint({
+  text,
+  className,
+}: {
+  text: string;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <TooltipProvider delayDuration={300}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            aria-label={t("common.more_info")}
+            className={cn(
+              "inline-flex shrink-0 items-center justify-center rounded-full text-muted-foreground/70 transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+              className,
+            )}
+          >
+            <CircleHelp className="size-3.5" aria-hidden="true" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent className="max-w-[16rem] whitespace-normal break-words rounded-lg text-left leading-relaxed">
+          {text}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
 
 /** 分区卡片：图标 + 标题 + 描述 + 右侧操作，下面装设置行（纯展示，无状态） */
 export function SectionCard({
@@ -18,6 +75,7 @@ export function SectionCard({
   children,
   className,
   inlineAction = false,
+  descriptionMode = "auto",
 }: {
   icon: ReactNode;
   title: string;
@@ -27,7 +85,17 @@ export function SectionCard({
   className?: string;
   /** 标题、描述与右侧操作强制同一行；描述过长时由调用方自行精简 */
   inlineAction?: boolean;
+  /** 描述呈现方式：auto=按长度（长说明转问号 Tooltip），inline=始终内联，tooltip=始终问号 */
+  descriptionMode?: "auto" | "inline" | "tooltip";
 }) {
+  const showDescTooltip =
+    !!description &&
+    (descriptionMode === "tooltip" ||
+      (descriptionMode === "auto" && isLongHint(description)));
+  const showDescInline =
+    !!description &&
+    !showDescTooltip &&
+    (descriptionMode === "inline" || descriptionMode === "auto");
   return (
     <section
       className={cn(
@@ -39,27 +107,32 @@ export function SectionCard({
         className={cn(
           "flex justify-between gap-3 border-b border-border/50 px-4 py-3.5",
           inlineAction ? "flex-nowrap items-center" : "flex-wrap",
-          description && !inlineAction ? "items-start" : "items-center",
+          showDescInline && !inlineAction ? "items-start" : "items-center",
         )}
       >
         <div
           className={cn(
             "flex min-w-0 gap-3",
             inlineAction && "flex-1",
-            description && !inlineAction ? "items-start" : "items-center",
+            showDescInline && !inlineAction ? "items-start" : "items-center",
           )}
         >
           <span
             className={cn(
               "flex size-8 shrink-0 items-center justify-center rounded-[var(--radius)] bg-primary/10 text-primary",
-              description && !inlineAction && "mt-0.5",
+              showDescInline && !inlineAction && "mt-0.5",
             )}
           >
             {icon}
           </span>
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-            {description && (
+            <h2 className="text-sm font-semibold text-foreground">
+              {title}
+              {showDescTooltip && (
+                <InfoHint className="ml-1 align-middle" text={description!} />
+              )}
+            </h2>
+            {showDescInline && (
               <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                 {description}
               </p>
@@ -88,13 +161,21 @@ export function SettingRow({
   children,
   disabled = false,
   hint,
+  hintMode = "auto",
 }: {
   label: string;
   children: ReactNode;
   /** 该行当前不生效（如「滚动标已读」关了之后的「已读判定」）：整行变淡且不可交互 */
   disabled?: boolean;
   hint?: string;
+  /** hint 呈现方式：auto=按长度（长说明转问号 Tooltip），inline=始终内联，tooltip=始终问号 */
+  hintMode?: "auto" | "inline" | "tooltip";
 }) {
+  const showHintTooltip =
+    !!hint &&
+    (hintMode === "tooltip" || (hintMode === "auto" && isLongHint(hint)));
+  const showHintInline =
+    !!hint && !showHintTooltip && (hintMode === "inline" || hintMode === "auto");
   return (
     <div
       className={cn(
@@ -105,7 +186,10 @@ export function SettingRow({
     >
       <div className="text-sm text-foreground">
         {label}
-        {hint && (
+        {showHintTooltip && (
+          <InfoHint className="ml-1 align-middle" text={hint!} />
+        )}
+        {showHintInline && (
           <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div>
         )}
       </div>
