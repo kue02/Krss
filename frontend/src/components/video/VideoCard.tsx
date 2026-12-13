@@ -46,6 +46,8 @@ interface VideoCardProps {
   onLongPress?: (entry: Entry, point: { x: number; y: number }) => void;
   /** 目标语言（= ai.summary_language）：由列表统一取一次后下发，避免每张卡各查一次设置 */
   targetLanguage?: string;
+  /** 卡片布局：grid = 多列缩略图墙（上缩略图下标题）；list = 横向列表（左缩略图右标题，每行一个）。 */
+  layout?: "grid" | "list";
 }
 
 /**
@@ -68,8 +70,10 @@ export const VideoCard = memo(function VideoCard({
   onMarkAboveEntry,
   onLongPress,
   targetLanguage = "zh-CN",
+  layout = "grid",
 }: VideoCardProps) {
   const { t } = useTranslation();
+  const isList = layout === "list";
   const feedMenu = useFeedMenuActions();
   const longPress = useMobileLongPress(
     isMobile,
@@ -198,19 +202,33 @@ export const VideoCard = memo(function VideoCard({
           data-entry-card
           data-entry-id={entry.id}
           data-long-press-root
-          className="group flex cursor-pointer flex-col overflow-hidden rounded-xl border border-border/50 bg-card shadow-sm transition-shadow hover:shadow-md"
+          data-layout={layout}
+          className={cn(
+            "group flex cursor-pointer overflow-hidden rounded-xl border border-border/50 bg-card shadow-sm transition-shadow hover:shadow-md",
+            isList ? "flex-row gap-3 p-2.5" : "flex-col",
+          )}
           onClick={handleOpen}
           onMouseEnter={handleEnter}
           onMouseLeave={handleLeave}
           data-testid="video-card"
         >
-          <R18Blur active={r18} className="flex flex-1 flex-col">
+          <R18Blur
+            active={r18}
+            className={cn(
+              isList ? "flex flex-1 flex-row gap-3" : "flex flex-1 flex-col",
+            )}
+          >
           <button
             type="button"
             data-long-press-root
             onClick={handleButtonOpen}
             aria-label={displayTitle}
-            className="relative block aspect-video w-full overflow-hidden bg-muted text-left"
+            className={cn(
+              "relative block aspect-video overflow-hidden bg-muted text-left",
+              isList
+                ? "w-32 shrink-0 self-start rounded-lg sm:w-40"
+                : "w-full",
+            )}
           >
             {previewing && directSrc ? (
               <video
@@ -242,8 +260,18 @@ export const VideoCard = memo(function VideoCard({
             {/* 播放键：直链非预览态 / iframe 源都显示（iframe 源悬停只微动效 + 播放键）。 */}
             {!previewing && (
               <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                <span className="flex size-12 items-center justify-center rounded-full bg-black/45 text-white shadow-lg backdrop-blur-sm transition-transform duration-200 group-hover:scale-110">
-                  <Play className="ml-0.5 size-6 fill-white text-white" />
+                <span
+                  className={cn(
+                    "flex items-center justify-center rounded-full bg-black/45 text-white shadow-lg backdrop-blur-sm transition-transform duration-200 group-hover:scale-110",
+                    isList ? "size-9" : "size-12",
+                  )}
+                >
+                  <Play
+                    className={cn(
+                      "ml-0.5 fill-white text-white",
+                      isList ? "size-4" : "size-6",
+                    )}
+                  />
                 </span>
               </span>
             )}
@@ -255,7 +283,12 @@ export const VideoCard = memo(function VideoCard({
             )}
           </button>
 
-          <div className="flex flex-1 flex-col gap-1 px-2.5 py-2">
+          <div
+            className={cn(
+              "flex flex-1 flex-col gap-1",
+              isList ? "min-w-0 justify-center" : "px-2.5 py-2",
+            )}
+          >
             {/* 标题 + 机器翻译标记同一行：徽章 shrink-0，标题吃掉剩余宽度，长标题不挤掉徽章 */}
             <div className="flex items-start gap-1">
               <button
@@ -279,7 +312,12 @@ export const VideoCard = memo(function VideoCard({
               )}
             </div>
 
-            <div className="mt-auto flex items-center text-xs text-muted-foreground">
+            <div
+              className={cn(
+                "flex items-center text-xs text-muted-foreground",
+                !isList && "mt-auto",
+              )}
+            >
               <span
                 className={cn(
                   "mr-1.5 size-1.5 shrink-0 rounded-full bg-orange-500 transition-all duration-200",

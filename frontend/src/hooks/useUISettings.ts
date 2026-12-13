@@ -25,6 +25,7 @@ import { normalizeIframeVideoHost } from "@/lib/video-embed";
 import {
   VIDEO_COLUMNS_OPTIONS,
   type VideoColumns,
+  type VideoLayout,
 } from "@/lib/video-grid-layout";
 import {
   resolveReadingStyle,
@@ -209,6 +210,8 @@ interface UISettings {
    * - 2/3/4/5/6 = 直选固定列数，单卡最大 360px、少列居中，避免两张巨卡。
    */
   videoColumns: VideoColumns;
+  /** 视频视图布局形态：grid（多列缩略图墙） / list（横向列表，每行一个）。 */
+  videoLayout: VideoLayout;
   /**
    * 28-7a：图片视图「悬停大图」档的尺寸自定义（用户 2026-09-25）。
    * 两个维度各自二选一，互不绑定，可混搭：
@@ -602,6 +605,7 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "experimentalArticleRows",
   "gridStyle",
   "videoColumns",
+  "videoLayout",
   "hoverRowHeight",
   "articleListRowHeight",
   "articleQuickActionMode",
@@ -703,6 +707,15 @@ export function sanitizeVideoLayoutBag(
   out: Record<string, unknown>,
   legacyVideoCardSize?: unknown,
 ): void {
+  // 布局形态只认 grid / list：sanitizeBag 的类型门只挡非字符串，挡不住乱七八糟的字符串，
+  // 认不得的删掉，读取方回落默认 grid。
+  if (
+    out.videoLayout !== undefined &&
+    out.videoLayout !== "grid" &&
+    out.videoLayout !== "list"
+  ) {
+    delete out.videoLayout;
+  }
   // 合法列数 = "auto" 或数字且在 [2,3,4,5,6] 里；字符串 / 越界 / 布尔等脏值一律删掉。
   if (out.videoColumns !== undefined) {
     const value = out.videoColumns;
@@ -921,6 +934,8 @@ export const defaultUISettings: UISettings = {
   gridStyle: "masonry",
   // 视频视图（issue #11）：默认 auto（原版按宽度自适应），不额外限宽
   videoColumns: "auto",
+  // 视频视图布局：默认网格（原版观感），可切「横向列表（每行一个）」。
+  videoLayout: "grid",
   hoverRowHeight: "compact",
   articleListRowHeight: "compact",
   articleQuickActionMode: "expand",

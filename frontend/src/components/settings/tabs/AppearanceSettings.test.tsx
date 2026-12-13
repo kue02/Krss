@@ -76,6 +76,7 @@ const uiOverride = vi.hoisted(() => ({
   experimentalArticleHover: undefined as unknown,
   experimentalPictureHover: undefined as unknown,
   experimentalPictureWall: undefined as unknown,
+  videoLayout: undefined as unknown,
 }));
 
 vi.mock("@/hooks/useScrollReadSetting", () => ({
@@ -167,6 +168,7 @@ vi.mock("@/hooks/useUISettings", async () => {
     experimentalPictureWall: false,
     experimentalArticleHover: false,
     videoColumns: 4,
+    videoLayout: "grid",
   };
   return {
     ...actual,
@@ -250,6 +252,7 @@ describe("AppearanceSettings 按视图设置", () => {
     uiMocks.setUISetting.mockClear();
     segmentedControls.handlers.length = 0;
     scrollReadState.mode = "perView";
+    uiOverride.videoLayout = undefined;
   });
 
   it("五个内容类型（含社交媒体与视频）各有一组按视图设置", () => {
@@ -280,6 +283,24 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", "auto");
     columnsControl!.onChange("oops");
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", "auto");
+  });
+
+  it("视频视图新增「布局」切换（网格 / 横向列表），切换写入 videoLayout", () => {
+    render(<AppearanceSettings />);
+
+    const layoutRow = rowOf("appearance_view.video_layout");
+    expect(within(layoutRow).getByText("grid")).toBeTruthy();
+    expect(within(layoutRow).getByText("list")).toBeTruthy();
+    fireEvent.click(within(layoutRow).getByText("list"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoLayout", "list");
+  });
+
+  it("横向列表布局下隐藏「每行视频数」，布局切换仍在", () => {
+    uiOverride.videoLayout = "list";
+    render(<AppearanceSettings />);
+
+    expect(screen.queryByText("appearance_view.video_columns")).toBeNull();
+    expect(screen.getByText("appearance_view.video_layout")).toBeTruthy();
   });
 
   it("「缺全文时自动抓取」只在文章视图出现（社交链接抓回的是登录墙），默认关", () => {

@@ -25,7 +25,7 @@ const hookCalls = vi.hoisted(
 );
 
 const cardProps = vi.hoisted(
-  () => [] as Array<{ id: string; targetLanguage?: string }>,
+  () => [] as Array<{ id: string; targetLanguage?: string; layout?: string }>,
 );
 
 const state = vi.hoisted(() => ({
@@ -131,8 +131,16 @@ vi.mock("@/components/entry-list/scroll-surface", () => ({
 
 // 卡片换成探针：只记录下发的 targetLanguage，渲染细节归 VideoCard.test.tsx。
 vi.mock("./VideoCard", () => ({
-  VideoCard: (props: { entry: Entry; targetLanguage?: string }) => {
-    cardProps.push({ id: props.entry.id, targetLanguage: props.targetLanguage });
+  VideoCard: (props: {
+    entry: Entry;
+    targetLanguage?: string;
+    layout?: string;
+  }) => {
+    cardProps.push({
+      id: props.entry.id,
+      targetLanguage: props.targetLanguage,
+      layout: props.layout,
+    });
     return <div data-testid={`video-card-${props.entry.id}`} />;
   },
 }));
@@ -144,10 +152,12 @@ vi.mock("@/components/mobile/MobileEntryActions", () => ({
 // issue #11：视频布局设置探针（默认 4 列，可被单个用例改）
 const videoSettings = vi.hoisted(() => ({
   columns: 4 as "auto" | 2 | 3 | 4 | 5 | 6,
+  layout: "grid" as "grid" | "list",
 }));
 vi.mock("@/hooks/useUISettings", () => ({
   useUISettingKey: (key: string) => {
     if (key === "videoColumns") return videoSettings.columns;
+    if (key === "videoLayout") return videoSettings.layout;
     return undefined;
   },
 }));
@@ -204,6 +214,7 @@ describe("VideoGrid 列表翻译接线", () => {
     cardProps.length = 0;
     state.isLoading = false;
     videoSettings.columns = 4;
+    videoSettings.layout = "grid";
     state.entries = [makeEntry("a"), makeEntry("b")];
     state.feeds = [feed];
     state.aiSettings = {
@@ -308,5 +319,29 @@ describe("VideoGrid 列表翻译接线", () => {
     expect(grid!.className).toContain(
       "lg:grid-cols-[repeat(2,minmax(0,360px))]",
     );
+  });
+
+  it("列表布局：单列容器、不渲染 .grid，卡片收到 layout=\"list\"", () => {
+    videoSettings.layout = "list";
+    const { container } = renderGrid();
+    expect(container.querySelector(".grid")).toBeNull();
+    const list = container.querySelector(".mx-auto.w-full");
+    expect(list).toBeTruthy();
+    expect(list!.className).toContain("flex-col");
+    expect(cardProps.map((props) => props.layout)).toEqual(["list", "list"]);
+  });
+
+  it("网格布局：卡片收到 layout=\"grid\"，仍渲染 .grid", () => {
+    videoSettings.layout = "grid";
+    const { container } = renderGrid();
+    expect(container.querySelector(".grid")).toBeTruthy();
+    expect(cardProps.map((props) => props.layout)).toEqual(["grid", "grid"]);
+  });
+
+  it("列表布局加载骨架也走单列（不再渲染 .grid）", () => {
+    state.isLoading = true;
+    videoSettings.layout = "list";
+    const { container } = renderGrid();
+    expect(container.querySelector(".grid")).toBeNull();
   });
 });

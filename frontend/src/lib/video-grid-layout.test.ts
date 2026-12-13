@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  normalizeVideoLayout,
+  VIDEO_LAYOUT_DEFAULT,
+  VIDEO_LAYOUT_OPTIONS,
+  VIDEO_LIST_CONTAINER_CLASS,
   normalizeVideoColumns,
   videoGridColumnsClass,
 } from "./video-grid-layout";
@@ -41,4 +45,26 @@ describe("video-grid-layout（issue #11：自动 + 列数直选）", () => {
     ).toBe(fallback);
   });
 
+});
+
+describe("video-grid-layout 布局形态（grid / list）", () => {
+  it("可选布局只有 grid / list，默认网格", () => {
+    expect(VIDEO_LAYOUT_OPTIONS).toEqual(["grid", "list"]);
+    expect(VIDEO_LAYOUT_DEFAULT).toBe("grid");
+  });
+
+  it("normalizeVideoLayout 只认 grid / list，其余一律回落默认 grid", () => {
+    expect(normalizeVideoLayout("grid")).toBe("grid");
+    expect(normalizeVideoLayout("list")).toBe("list");
+    for (const bad of ["horizontal", "GRID", 1, true, null, undefined, {}]) {
+      expect(normalizeVideoLayout(bad)).toBe("grid");
+    }
+  });
+
+  it("列表容器是单列（flex-col），不套网格列模板", () => {
+    expect(VIDEO_LIST_CONTAINER_CLASS).toContain("flex-col");
+    expect(VIDEO_LIST_CONTAINER_CLASS).not.toContain("grid");
+    expect(VIDEO_LIST_CONTAINER_CLASS).toContain("w-full");
+    expect(VIDEO_LIST_CONTAINER_CLASS).toContain("max-w-3xl");
+  });
 });
