@@ -976,6 +976,7 @@ export function FilterEditor({
               })}
               <SettingRow
                 label={t("automation.action_keep_only")}
+                hintMode="inline"
                 hint={
                   keepOnlyBlocksMute
                     ? t("automation.mute_blocked_by_keep_only")

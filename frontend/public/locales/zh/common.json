@@ -1920,7 +1920,8 @@
     "never": "还没有刷新过"
   },
   "common": {
-    "loading": "加载中…"
+    "loading": "加载中…",
+    "more_info": "更多说明"
   },
   "appearance_shape": {
     "title": "形状",

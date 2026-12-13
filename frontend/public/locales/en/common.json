@@ -1923,7 +1923,8 @@
     "never": "Not refreshed yet"
   },
   "common": {
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "more_info": "More info"
   },
   "appearance_shape": {
     "title": "Shape",
