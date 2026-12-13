@@ -278,5 +278,7 @@ describe("VideoCard", () => {
     expect(card.getAttribute("data-layout")).toBe("list");
     expect(card.className).toContain("flex-row");
     expect(card.className).not.toContain("flex-col");
+    // 缩略图与文字列之间要有间距（R18Blur 未命中时不渲染 wrapper，间距须落在根节点上）
+    expect(card.className).toContain("gap-3");
   });
 });

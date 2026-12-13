@@ -63,7 +63,7 @@ export function normalizeVideoLayout(value: unknown): VideoLayout {
  * （网格布局的容器类名由 `videoGridColumnsClass` 拼接，见 `VideoGrid`；列表是另一套，不套列模板。）
  */
 export const VIDEO_LIST_CONTAINER_CLASS =
-  "mx-auto flex w-full flex-col gap-2 p-3 sm:gap-2.5 sm:p-4";
+  "mx-auto flex w-full max-w-3xl flex-col gap-2 p-3 sm:gap-2.5 sm:p-4";
 
 /** 跨设备同步回来 / 本地存的脏值归一：认不得的列数一律回落默认 auto。 */
 export function normalizeVideoColumns(value: unknown): VideoColumns {

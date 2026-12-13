@@ -205,7 +205,7 @@ export const VideoCard = memo(function VideoCard({
           data-layout={layout}
           className={cn(
             "group flex cursor-pointer overflow-hidden rounded-xl border border-border/50 bg-card shadow-sm transition-shadow hover:shadow-md",
-            isList ? "flex-row p-2.5" : "flex-col",
+            isList ? "flex-row gap-3 p-2.5" : "flex-col",
           )}
           onClick={handleOpen}
           onMouseEnter={handleEnter}
@@ -226,7 +226,7 @@ export const VideoCard = memo(function VideoCard({
             className={cn(
               "relative block aspect-video overflow-hidden bg-muted text-left",
               isList
-                ? "w-40 shrink-0 self-start rounded-lg sm:w-[200px]"
+                ? "w-32 shrink-0 self-start rounded-lg sm:w-40"
                 : "w-full",
             )}
           >

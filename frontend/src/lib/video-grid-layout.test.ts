@@ -65,5 +65,6 @@ describe("video-grid-layout 布局形态（grid / list）", () => {
     expect(VIDEO_LIST_CONTAINER_CLASS).toContain("flex-col");
     expect(VIDEO_LIST_CONTAINER_CLASS).not.toContain("grid");
     expect(VIDEO_LIST_CONTAINER_CLASS).toContain("w-full");
+    expect(VIDEO_LIST_CONTAINER_CLASS).toContain("max-w-3xl");
   });
 });
