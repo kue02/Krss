@@ -27,6 +27,9 @@ const mocks = vi.hoisted(() => ({
   fetchPluginReadme: vi.fn(() => Promise.resolve("")),
   // 贡献项按 surface 过滤：默认空，单条用例可改
   useContributions: vi.fn((_surface: string): unknown[] => []),
+  // 插件字典（`GET /api/plugins/areas` 的 `i18n`）：pluginId → lang → key → 文案
+  dictionaries: {} as Record<string, Record<string, Record<string, string>>>,
+  refreshPluginAreas: vi.fn(() => Promise.resolve()),
   // 当前界面语言（单条用例可改，用来验卡片标题走插件字典）
   lang: "zh",
 }));
@@ -72,6 +75,16 @@ vi.mock("@/plugins/useContributions", () => ({
   useContributions: mocks.useContributions,
 }));
 
+// 卡片标题的字典来自 useAreas 的模块级小仓（一次拉全语种），这里直接喂数据。
+vi.mock("@/plugins/useAreas", () => ({
+  refreshPluginAreas: mocks.refreshPluginAreas,
+  usePluginAreas: () => ({
+    areas: [],
+    dictionaries: mocks.dictionaries,
+    capabilities: [],
+  }),
+}));
+
 // 动作调用 hook 依赖 QueryClient；命令区用例只验证「渲染成按钮」，调动作不是重点，mock 掉。
 vi.mock("@/plugins/useInvokePluginAction", () => ({
   useInvokePluginAction: () => ({ mutate: vi.fn(), isPending: false }),
@@ -97,6 +110,8 @@ afterEach(cleanup);
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.lang = "zh";
+  mocks.dictionaries = {};
+  mocks.refreshPluginAreas.mockImplementation(() => Promise.resolve());
   mocks.fetchPlugins.mockResolvedValue([plugin()]);
   mocks.setPluginEnabled.mockImplementation(
     async (id: string, enabled: boolean) => [plugin({ id, enabled })],
@@ -113,6 +128,12 @@ beforeEach(() => {
 
 describe("设置 → 插件（55-8）", () => {
   it("卡片标题走插件字典：title 是 {$t} 引用时按当前语言解析，缺省回落 name（审查 P2-10）", async () => {
+    mocks.dictionaries = {
+      "feed-health": {
+        zh: { title: "订阅源健康检查" },
+        en: { title: "Feed health check" },
+      },
+    };
     mocks.fetchPlugins.mockResolvedValue([
       plugin({
         id: "feed-health",
@@ -120,10 +141,6 @@ describe("设置 → 插件（55-8）", () => {
         builtin: false,
         transport: "http",
         title: { $t: "title" },
-        i18n: {
-          zh: { title: "订阅源健康检查" },
-          en: { title: "Feed health check" },
-        },
       }),
       plugin({ id: "plain", name: "裸插件" }),
     ]);

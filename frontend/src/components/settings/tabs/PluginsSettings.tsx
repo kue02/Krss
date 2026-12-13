@@ -43,7 +43,7 @@ import { PluginFieldControl } from "@/plugins/fields";
 import { SettingsSchemaForm } from "@/plugins/SettingsSchemaForm";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import { PluginGrantsPanel } from "@/plugins/PluginGrantsPanel";
-import { refreshPluginAreas } from "@/plugins/useAreas";
+import { refreshPluginAreas, usePluginAreas } from "@/plugins/useAreas";
 import { SandboxFrame } from "@/plugins/SandboxFrame";
 import { isSafeHref, pluginLang, resolveText } from "@/plugins/areas";
 import {
@@ -654,6 +654,9 @@ function PluginRowMenu({
  */
 export function PluginsSettings() {
   const { t, i18n } = useTranslation();
+  // 插件字典来自 `GET /api/plugins/areas`（与各挂点共享同一份小仓）：卡片标题的
+  // `{"$t":"key"}` 按当前界面语言在这里解析，缺键回落 key、缺 title 回落 name。
+  const { dictionaries } = usePluginAreas();
   const [tab, setTab] = useState<PluginTabKey>("installed");
   const [plugins, setPlugins] = useState<PluginMeta[] | null>(null);
   // 两个错误分开存：市场拉取失败不该把「已安装」那一段的错误条也点亮，
@@ -1042,7 +1045,7 @@ export function PluginsSettings() {
                     // 卡片标题走插件字典（manifest 的可选 title：`{"$t":"key"}` 或字符串），缺省回落 name。
                     const cardTitle =
                       resolveText(plugin.title, {
-                        dictionaries: plugin.i18n ? { [plugin.id]: plugin.i18n } : {},
+                        dictionaries,
                         plugin: plugin.id,
                         lang: pluginLang(i18n?.language),
                       }) || plugin.name;

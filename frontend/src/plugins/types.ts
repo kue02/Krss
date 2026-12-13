@@ -77,11 +77,9 @@ export interface PluginMeta {
   settings?: SettingsSchema;
   /**
    * 插件卡片标题的可选文本引用（manifest 的 title）：`{"$t":"key"}` 或普通字符串。
-   * 前端按当前语言查 i18n 解析，缺省回落 name。
+   * 前端按当前语言查 `GET /api/plugins/areas` 的 `i18n` 字典解析，缺省回落 name。
    */
   title?: unknown;
-  /** 插件自带字典（manifest 的 i18n）：lang（zh / en）→ key → 文案 */
-  i18n?: Record<string, Record<string, string>>;
 }
 
 export interface PluginSettings {
