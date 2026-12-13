@@ -58,7 +58,7 @@ export function InfoHint({
             <CircleHelp className="size-3.5" aria-hidden="true" />
           </button>
         </TooltipTrigger>
-        <TooltipContent className="max-w-[16rem] whitespace-normal break-words rounded-lg text-left leading-relaxed">
+        <TooltipContent className="z-[300] max-w-[16rem] whitespace-normal break-words rounded-lg text-left leading-relaxed">
           {text}
         </TooltipContent>
       </Tooltip>
