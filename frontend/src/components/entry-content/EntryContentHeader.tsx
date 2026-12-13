@@ -1,15 +1,12 @@
 import { Fragment, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Circle,
-  CircleCheck,
   ExternalLink,
   FileText,
   Globe,
   Globe2,
   Languages,
   Lightbulb,
-  Loader2,
   MoreHorizontal,
   Baseline,
   Sparkles,
@@ -23,7 +20,7 @@ import { isSafeUrl } from "@/lib/url";
 import { cn } from "@/lib/utils";
 import { copyToClipboard } from "@/stores/toast-store";
 import { shareNative } from "@/lib/share";
-import { BackIcon } from "@/components/ui/icons";
+import { BackIcon, GlobeIcon } from "@/components/ui/icons";
 import { readToggleAction } from "@/components/entry-list/read-toggle-action";
 import { dispatchScrollToTop } from "@/hooks/useScrollToTop";
 import { useUISettingKey } from "@/hooks/useUISettings";
@@ -743,10 +740,19 @@ export function EntryContentHeader({
                 : "text-muted-foreground hover:bg-item-hover hover:text-foreground",
             )}
           >
-            <Star
+            <svg
               className="size-5"
+              viewBox="0 0 24 24"
               fill={entry.starred ? "currentColor" : "none"}
-            />
+              stroke="currentColor"
+              strokeWidth={2}
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"
+              />
+            </svg>
           </button>
         );
 
@@ -764,11 +770,7 @@ export function EntryContentHeader({
                 : "bg-item-active text-foreground",
             )}
           >
-            {entry.read ? (
-              <Circle className="size-5" />
-            ) : (
-              <CircleCheck className="size-5" />
-            )}
+            <readAction.Icon className="size-5" />
           </button>
         );
 
@@ -793,7 +795,19 @@ export function EntryContentHeader({
                 <span
                   className={cn(isLoadingSummary && "ai-icon-thinking-wrapper")}
                 >
-                  <Lightbulb className="size-5" />
+                  <svg
+                    className="size-5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"
+                    />
+                  </svg>
                 </span>
               </button>
             </TooltipTrigger>
@@ -849,7 +863,19 @@ export function EntryContentHeader({
                 <span
                   className={cn(isTranslating && "ai-icon-thinking-wrapper")}
                 >
-                  <Languages className="size-5" />
+                  <svg
+                    className="size-5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129"
+                    />
+                  </svg>
                 </span>
               </button>
             </TooltipTrigger>
@@ -875,7 +901,7 @@ export function EntryContentHeader({
                 : "text-muted-foreground hover:bg-item-hover hover:text-foreground",
             )}
           >
-            <Globe className="size-5" />
+            <GlobeIcon className="size-5" />
           </button>
         );
 
@@ -903,11 +929,27 @@ export function EntryContentHeader({
                   : "text-muted-foreground hover:bg-item-hover hover:text-foreground",
             )}
           >
-            {isLoading ? (
-              <Loader2 className="size-5 animate-spin" />
-            ) : (
-              <FileText className="size-5" />
-            )}
+            <svg
+              className={cn("size-5", isLoading && "animate-spin")}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              viewBox="0 0 24 24"
+            >
+              {isLoading ? (
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                />
+              ) : (
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                />
+              )}
+            </svg>
           </button>
             </ContextMenuTrigger>
             <ContextMenuContent>
@@ -931,7 +973,19 @@ export function EntryContentHeader({
             className="no-drag-region flex size-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-item-hover hover:text-foreground"
             aria-label={t("entry.open_original")}
           >
-            <ExternalLink className="size-5" />
+            <svg
+              className="size-5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"
+              />
+            </svg>
           </a>
         );
 
@@ -950,7 +1004,7 @@ export function EntryContentHeader({
                 : "text-muted-foreground hover:bg-item-hover hover:text-foreground",
             )}
           >
-            <Volume2 className="size-5" />
+            <Volume2 className="size-[18px]" />
           </button>
         );
 
