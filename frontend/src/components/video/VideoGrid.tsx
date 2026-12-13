@@ -19,7 +19,11 @@ import { useAISettings } from "@/hooks/useAISettings";
 import { useListTitleTranslations } from "@/hooks/useListTitleTranslations";
 import { useViewRefresh } from "@/hooks/useViewRefresh";
 import { useUISettingKey } from "@/hooks/useUISettings";
-import { videoGridColumnsClass } from "@/lib/video-grid-layout";
+import {
+  VIDEO_LIST_CONTAINER_CLASS,
+  normalizeVideoLayout,
+  videoGridColumnsClass,
+} from "@/lib/video-grid-layout";
 import { VideoIcon } from "@/components/ui/icons";
 import { VideoCard } from "./VideoCard";
 import { MobileEntryActions } from "@/components/mobile/MobileEntryActions";
@@ -94,6 +98,9 @@ export function VideoGrid({
 
   // 视频布局（issue #11）：每行几列（自动/2–6），可在「外观 → 按视图设置 → 视频」里调
   const videoColumns = useUISettingKey("videoColumns");
+  // 布局形态：grid = 多列缩略图墙；list = 横向列表（每行一个），由「外观 → 按视图设置 → 视频」切换
+  const videoLayout = normalizeVideoLayout(useUISettingKey("videoLayout"));
+  const isListLayout = videoLayout === "list";
 
   const entries = useMemo(() => flattenUniqueEntries(data?.pages), [data]);
 
@@ -104,6 +111,10 @@ export function VideoGrid({
     videoGridColumnsClass(videoColumns),
     "mx-auto w-full",
   );
+  // 列表布局是另一套容器（单列、每行一个），不套列模板；与网格互斥。
+  const containerClassName = isListLayout
+    ? VIDEO_LIST_CONTAINER_CLASS
+    : gridClassName;
   const feedsMap = useMemo(() => {
     const map = new Map<string, Feed>();
     for (const feed of feeds) map.set(feed.id, feed);
@@ -258,14 +269,17 @@ export function VideoGrid({
         )}
       >
         {isLoading ? (
-          <VideoGridSkeleton gridClassName={gridClassName} />
+          <VideoGridSkeleton
+            containerClassName={containerClassName}
+            layout={videoLayout}
+          />
         ) : entries.length === 0 ? (
           <div className="flex min-h-[40vh] flex-col items-center justify-center gap-2 p-8 text-sm text-muted-foreground opacity-70">
             <VideoIcon className="size-10" />
             <span>{t("entry_list.no_videos")}</span>
           </div>
         ) : (
-          <div className={gridClassName}>
+          <div className={containerClassName}>
             {entries.map((entry: Entry) => (
               <VideoCard
                 key={entry.id}
@@ -277,6 +291,7 @@ export function VideoGrid({
                 onMarkAboveEntry={handleMarkAboveEntry}
                 onLongPress={handleEntryLongPress}
                 targetLanguage={targetLanguage}
+                layout={videoLayout}
               />
             ))}
           </div>
@@ -304,16 +319,38 @@ export function VideoGrid({
   );
 }
 
-function VideoGridSkeleton({ gridClassName }: { gridClassName: string }) {
+function VideoGridSkeleton({
+  containerClassName,
+  layout,
+}: {
+  containerClassName: string;
+  layout: "grid" | "list";
+}) {
+  const isList = layout === "list";
   return (
-    <div className={gridClassName}>
+    <div className={containerClassName}>
       {Array.from({ length: 8 }).map((_, index) => (
         <div
           key={index}
-          className="flex flex-col overflow-hidden rounded-xl border border-border/50 bg-card"
+          className={cn(
+            "flex overflow-hidden rounded-xl border border-border/50 bg-card",
+            isList ? "flex-row gap-3 p-2.5" : "flex-col",
+          )}
         >
-          <div className="aspect-video w-full animate-pulse bg-secondary" />
-          <div className="flex flex-col gap-2 px-2.5 py-2">
+          <div
+            className={cn(
+              "animate-pulse bg-secondary",
+              isList
+                ? "aspect-video w-40 shrink-0 self-start rounded-lg sm:w-[200px]"
+                : "aspect-video w-full",
+            )}
+          />
+          <div
+            className={cn(
+              "flex flex-col gap-2",
+              isList ? "min-w-0 flex-1 justify-center" : "px-2.5 py-2",
+            )}
+          >
             <div className="h-3.5 w-4/5 animate-pulse rounded bg-secondary" />
             <div className="h-3 w-2/5 animate-pulse rounded bg-secondary" />
           </div>

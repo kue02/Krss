@@ -36,6 +36,35 @@ export const VIDEO_COLUMNS_OPTIONS: readonly VideoColumns[] = [
 
 export const VIDEO_COLUMNS_DEFAULT: VideoColumns = "auto";
 
+/**
+ * 视频视图的布局形态：
+ * - `grid`：多列缩略图墙（原版，列数由 videoColumns 决定）；
+ * - `list`：横向列表，每行一个 —— 左缩略图、右标题/频道/时间，一屏能竖着扫更多视频。
+ *
+ * 这两种是互斥的布局，选 `list` 时「每行视频数」不再生效（设置里也隐藏）。
+ */
+export type VideoLayout = "grid" | "list";
+
+/** 可选布局，顺序即选择器里的顺序；grid 放在最前，保持原版默认观感。 */
+export const VIDEO_LAYOUT_OPTIONS: readonly VideoLayout[] = [
+  "grid",
+  "list",
+] as const;
+
+export const VIDEO_LAYOUT_DEFAULT: VideoLayout = "grid";
+
+/** 跨设备同步回来 / 本地存的脏值归一：只认 grid / list，认不得的一律回落默认 grid。 */
+export function normalizeVideoLayout(value: unknown): VideoLayout {
+  return value === "list" ? "list" : VIDEO_LAYOUT_DEFAULT;
+}
+
+/**
+ * 横向列表布局的容器类名：单列、每行一个、卡片之间窄一点的竖向间距。
+ * （网格布局的容器类名由 `videoGridColumnsClass` 拼接，见 `VideoGrid`；列表是另一套，不套列模板。）
+ */
+export const VIDEO_LIST_CONTAINER_CLASS =
+  "mx-auto flex w-full flex-col gap-2 p-3 sm:gap-2.5 sm:p-4";
+
 /** 跨设备同步回来 / 本地存的脏值归一：认不得的列数一律回落默认 auto。 */
 export function normalizeVideoColumns(value: unknown): VideoColumns {
   if (value === "auto") return "auto";

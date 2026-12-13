@@ -61,7 +61,9 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { ArticlePaneFrame } from "@/lib/article-pane-style";
 import {
   normalizeVideoColumns,
+  normalizeVideoLayout,
   VIDEO_COLUMNS_OPTIONS,
+  VIDEO_LAYOUT_OPTIONS,
 } from "@/lib/video-grid-layout";
 import { Select } from "@/components/ui/select";
 import {
@@ -741,6 +743,8 @@ export function AppearanceSettings() {
   const articlePaneFrame = useUISettingKey("articlePaneFrame");
   /* 视频视图（issue #11）：每行视频列数（自动/2–6） */
   const videoColumns = useUISettingKey("videoColumns");
+  /* 视频视图布局形态：网格（多列缩略图墙） / 横向列表（每行一个） */
+  const videoLayout = useUISettingKey("videoLayout");
   const { setArticlePaneFrame } = useUISettingActions();
   const hoverImageSize = useUISettingKey("hoverImageSize");
   const hoverMultiImageSetting = useUISettingKey(
@@ -2070,9 +2074,28 @@ export function AppearanceSettings() {
                     ))}
                   </>
                 )}
-                {/* 视频视图（issue #11）：每行视频列数（自动/2–6）；固定列数单卡封顶 360px。 */}
+                {/* 视频视图：布局形态（网格 / 横向列表，每行一个），两种互斥；
+                    网格下再选「每行视频数」（自动/2–6，固定列数单卡封顶 360px）。 */}
                 {view === "video" && (
                   <>
+                    <SettingRow
+                      label={t("appearance_view.video_layout")}
+                      hint={t("appearance_view.video_layout_hint")}
+                    >
+                      <SegmentedControl
+                        className="shrink-0"
+                        value={videoLayout}
+                        onValueChange={(value) =>
+                          setUISetting("videoLayout", normalizeVideoLayout(value))
+                        }
+                        options={VIDEO_LAYOUT_OPTIONS.map((layout) => ({
+                          value: layout,
+                          label: t(`appearance_view.video_layout_${layout}`),
+                        }))}
+                      />
+                    </SettingRow>
+                    {/* 「每行视频数」只在网格布局下生效；横向列表每行一个，列数无意义，直接隐藏 */}
+                    {videoLayout !== "list" && (
                     <SettingRow
                       label={t("appearance_view.video_columns")}
                       hint={t("appearance_view.video_columns_hint")}
@@ -2092,6 +2115,7 @@ export function AppearanceSettings() {
                         }))}
                       />
                     </SettingRow>
+                    )}
                   </>
                 )}
                 {/* 2026-10-09 改法 A（用户拍板）：原来两行（滚动标已读 / 已读判定）合并成一行四档 ——

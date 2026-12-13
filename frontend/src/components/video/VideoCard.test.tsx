@@ -256,4 +256,27 @@ describe("VideoCard", () => {
     render(<VideoCard entry={makeEntry({ id: "abc" })} feed={feed} onOpen={() => undefined} />);
     expect(screen.getByTestId("video-card").getAttribute("data-entry-id")).toBe("abc");
   });
+
+  it("默认网格布局：卡片竖向 flex-col，data-layout=grid", () => {
+    render(<VideoCard entry={makeEntry({})} feed={feed} onOpen={() => undefined} />);
+    const card = screen.getByTestId("video-card");
+    expect(card.getAttribute("data-layout")).toBe("grid");
+    expect(card.className).toContain("flex-col");
+    expect(card.className).not.toContain("flex-row");
+  });
+
+  it("横向列表布局：卡片改横向 flex-row，data-layout=list", () => {
+    render(
+      <VideoCard
+        entry={makeEntry({})}
+        feed={feed}
+        onOpen={() => undefined}
+        layout="list"
+      />,
+    );
+    const card = screen.getByTestId("video-card");
+    expect(card.getAttribute("data-layout")).toBe("list");
+    expect(card.className).toContain("flex-row");
+    expect(card.className).not.toContain("flex-col");
+  });
 });
