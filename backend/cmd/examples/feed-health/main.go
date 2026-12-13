@@ -2,7 +2,7 @@
 //
 // 装：go build -o feed-health ./cmd/examples/feed-health
 //
-//	cp feed-health plugin.json "$KRSS_DATA_DIR/plugins/feed-health/"
+//	cp feed-health cmd/examples/feedhealth/plugin.json "$KRSS_DATA_DIR/plugins/feed-health/"
 //
 // 宿主 4~5 秒内发现并 spawn；启用后「设置 → 通用」里出现入口。
 // 插件不碰网络：出网一律由宿主代抓（域名白名单 + 逐域名授权 + 限速 + 审计）。

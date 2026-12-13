@@ -67,9 +67,13 @@ const (
 	// maxFeeds 一次检查最多探测几个订阅源（别把宿主代抓当爬虫用）。
 	maxFeeds = 20
 	// maxConcurrent 同时探测几个。
-	maxConcurrent = 4
+	maxConcurrent = 8
 	// probeTimeout 单个订阅源的探测上限（宿主代抓自己还有 20s 上限）。
-	probeTimeout = 15 * time.Second
+	probeTimeout = 6 * time.Second
+	// checkBudget 一次整表检查的总预算。宿主 → 插件的动作调用有 15s 传输上限
+	// （sdk/plugin/remote.go 的 remoteRequestTimeout），插件必须在这个时间内答话，
+	// 否则宿主按「插件没有响应」报 502 —— 慢订阅源再慢也不能把整次检查拖过线。
+	checkBudget = 11 * time.Second
 	// noteLimit 错误原话最多留多少字符（别把整页 HTML 塞进列表）。
 	noteLimit = 120
 )
@@ -184,6 +188,8 @@ func (a checkAction) Invoke(ctx context.Context, req plugin.InvokeRequest) (plug
 	if len(feeds) > maxFeeds {
 		feeds = feeds[:maxFeeds]
 	}
+	ctx, cancel := context.WithTimeout(ctx, checkBudget)
+	defer cancel()
 	return dataResult(a.p.probeAll(ctx, feeds, lang))
 }
 
