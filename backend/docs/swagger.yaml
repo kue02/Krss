@@ -1272,6 +1272,12 @@ definitions:
         items:
           $ref: '#/definitions/plugin.SettingsSection'
         type: array
+      settings:
+        allOf:
+        - $ref: '#/definitions/plugin.SettingsSchema'
+        description: |-
+          Settings 原生设置 schema（契约 v2 §3.2）；前端据此走通用 SettingsSchemaForm。
+          CatalogItem 虽嵌了 Meta 带 Settings，但这个手写投影必须显式带出，否则目录接口丢字段。
       source:
         type: string
       tier:
@@ -1348,9 +1354,20 @@ definitions:
         additionalProperties:
           type: string
         type: object
+      lang:
+        type: string
       params:
         additionalProperties: {}
         type: object
+      payload:
+        items:
+          type: integer
+        type: array
+      query:
+        description: |-
+          Query 数据源查询的输入框内容（K0 · F1）；Payload 行内动作被点那一行的 {key, props}；
+          Lang 当前界面语言（插件 i18n 的动态文案）。三者都只是**透传**：宿主不解释、不改写。
+        type: string
       selection:
         $ref: '#/definitions/plugin.Selection'
       surface:
@@ -1377,6 +1394,13 @@ definitions:
       prefixes:
         items:
           type: string
+        type: array
+    type: object
+  internal_handler.pluginNetAuditResponse:
+    properties:
+      entries:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.PluginNetAuditEntry'
         type: array
     type: object
   internal_handler.pluginReadmeResponse:
@@ -1436,6 +1460,17 @@ definitions:
         type: integer
       updatedAt:
         type: string
+    type: object
+  internal_handler.putPluginGrantsRequest:
+    properties:
+      capabilities:
+        items:
+          type: string
+        type: array
+      hosts:
+        items:
+          type: string
+        type: array
     type: object
   internal_handler.qualityBatchRequest:
     properties:
@@ -2277,6 +2312,92 @@ definitions:
       state:
         type: string
     type: object
+  krss_backend_internal_service.PluginAreasResult:
+    properties:
+      areas:
+        description: Areas 全部已启用插件的贡献（已按 area→order→id 排序；未授权能力的贡献已剔除）。
+        items:
+          $ref: '#/definitions/plugin.AreaContribution'
+        type: array
+      capabilities:
+        description: Capabilities 宿主能力词表（与 PluginGrants.Capabilities 同一份）。
+        items:
+          type: string
+        type: array
+      i18n:
+        additionalProperties:
+          additionalProperties:
+            additionalProperties:
+              type: string
+            type: object
+          type: object
+        description: I18n 插件自带字典：pluginID → lang → key → 文案。
+        type: object
+    type: object
+  krss_backend_internal_service.PluginGrants:
+    properties:
+      builtin:
+        description: Builtin 内置插件随二进制分发，视为已授予其声明的全部能力（不做逐条授权）。
+        type: boolean
+      capabilities:
+        description: Capabilities 宿主能力词表（可授予的词，按宿主设施命名）。
+        items:
+          type: string
+        type: array
+      declared:
+        description: Declared 插件 manifest 声明的能力词（申请）。
+        items:
+          type: string
+        type: array
+      granted:
+        description: Granted 已授权的能力词。
+        items:
+          type: string
+        type: array
+      hostsDeclared:
+        description: HostsDeclared manifest network.hosts 声明的域名（申请）。
+        items:
+          type: string
+        type: array
+      hostsGranted:
+        description: HostsGranted 已授权的域名。
+        items:
+          type: string
+        type: array
+      pluginId:
+        type: string
+      seeded:
+        description: Seeded 这个库是否已经做过升级播种（没做过 = 全新库 / 播种失败，全部按默认关）。
+        type: boolean
+      sources:
+        additionalProperties:
+          type: string
+        description: Sources 每条授权的来源：key = "capability:<词>" / "host:<域名>"，值 = migration
+          | user。
+        type: object
+    type: object
+  krss_backend_internal_service.PluginNetAuditEntry:
+    properties:
+      bytes:
+        type: integer
+      elapsedMs:
+        type: integer
+      host:
+        type: string
+      method:
+        type: string
+      outcome:
+        description: Outcome ok | denied | rate_limited | error
+        type: string
+      plugin:
+        type: string
+      reason:
+        type: string
+      status:
+        type: integer
+      time:
+        type: string
+    type: object
   krss_backend_internal_service.PluginNetRequest:
     properties:
       body:
@@ -2292,19 +2413,40 @@ definitions:
         type: object
       method:
         type: string
+      responseEncoding:
+        description: |-
+          ResponseEncoding 响应体编码："" / "text" = 只回文本类；"base64" = 二进制响应，body 以 base64 回
+          （配合 ContentType / Size）。
+        type: string
       url:
         type: string
     type: object
   krss_backend_internal_service.PluginNetResponse:
     properties:
       body:
+        description: Body 文本响应体（Encoding=text 时有值）。
+        type: string
+      bodyBase64:
+        description: BodyBase64 二进制响应体（Encoding=base64 时有值）。
+        type: string
+      contentType:
+        description: ContentType 响应 content-type（原样）。
+        type: string
+      encoding:
+        description: Encoding 实际用的响应体编码："text" | "base64"。
         type: string
       headers:
         additionalProperties:
           type: string
         type: object
+      size:
+        description: Size 回给插件的字节数。
+        type: integer
       status:
         type: integer
+      truncated:
+        description: Truncated 文本响应是否被大小上限截断。
+        type: boolean
     type: object
   krss_backend_internal_service.ProxyEffective:
     properties:
@@ -2599,6 +2741,110 @@ definitions:
       pluginName:
         type: string
     type: object
+  plugin.Area:
+    enum:
+    - settings.appearance
+    - settings.ai
+    - settings.general
+    - entry.contextmenu
+    - entry.detail.footer
+    - entry.list.actions
+    - sidebar
+    - views
+    - settings.section
+    type: string
+    x-enum-varnames:
+    - AreaSettingsAppearance
+    - AreaSettingsAI
+    - AreaSettingsGeneral
+    - AreaEntryContextMenu
+    - AreaEntryDetailFooter
+    - AreaEntryListActions
+    - AreaSidebar
+    - AreaViews
+    - AreaSettingsSection
+  plugin.AreaContribution:
+    properties:
+      action:
+        type: string
+      area:
+        $ref: '#/definitions/plugin.Area'
+      confirm:
+        $ref: '#/definitions/plugin.Text'
+      description:
+        $ref: '#/definitions/plugin.Text'
+      fields:
+        items:
+          $ref: '#/definitions/plugin.Field'
+        type: array
+      icon:
+        type: string
+      id:
+        description: ID 插件写的本地 id；宿主归一时改写成 "<pluginID>:<localId>"。
+        type: string
+      modal:
+        $ref: '#/definitions/plugin.ModalSpec'
+      order:
+        description: Order 同 area 内的排序权重（小的在前，缺省 0）；相等时按 id 排，保证输出稳定。
+        type: integer
+      permissions:
+        items:
+          type: string
+        type: array
+      plugin:
+        description: Plugin / Source / Permissions 由宿主注入，插件声明时不用（也不该）填。
+        type: string
+      query:
+        $ref: '#/definitions/plugin.DataSource'
+      refresh:
+        items:
+          type: string
+        type: array
+      requirePermissions:
+        items:
+          type: string
+        type: array
+      selection:
+        type: string
+      source:
+        description: Source 固定 "plugin:<pluginID>"，前端据此分组。
+        type: string
+      title:
+        allOf:
+        - $ref: '#/definitions/plugin.Text'
+        description: Title / Description 可以是字面量，也可以是 {"$t":"key"}。
+      visible:
+        description: Visible 缺省 true。false = 宿主不下发（贡献仍在册，但不渲染）。
+        type: boolean
+    type: object
+  plugin.CapabilityResult:
+    properties:
+      payload:
+        items:
+          type: integer
+        type: array
+    type: object
+  plugin.CardMedia:
+    properties:
+      aspect:
+        description: 16:9|1:1|4:3
+        type: string
+      position:
+        description: top|left
+        type: string
+    type: object
+  plugin.ComponentNode:
+    properties:
+      children:
+        items:
+          $ref: '#/definitions/plugin.ComponentNode'
+        type: array
+      props:
+        additionalProperties: {}
+        type: object
+      type:
+        type: string
+    type: object
   plugin.Contribution:
     properties:
       action:
@@ -2621,9 +2867,22 @@ definitions:
         description: |-
           Match 主机后缀匹配（如 bilibili.com / youtube.com）：前端按当前条目 URL 的 host 过滤，
           空 = 不限制。只对带 Page 的富面板有意义。
+
+          兼容：插件 Go 代码里大量是 `Match: "bilibili.com"` 字符串字面量，类型保持不变；
+          需要 types/feedIds/hosts 对象谓词时写 MatchSpec（或让 JSON 的 `match` 是对象，
+          UnmarshalJSON 会自动解析进 MatchSpec，见下）。
         type: string
+      matchSpec:
+        allOf:
+        - $ref: '#/definitions/plugin.MatchSpec'
+        description: |-
+          MatchSpec 富面板挂点的对象匹配谓词（契约 v2 §5.4）：types/feedIds/hosts 三者同时满足才命中，
+          空/缺省表示该维度不限。旧字符串 match 仍走 Match（前端归一为 {hosts:[…]}）。
       op:
         type: string
+      order:
+        description: Order 同挂点内的排序权重（小的在前，缺省 0）。前端按它稳定升序排列面板。
+        type: integer
       page:
         description: |-
           Page 富面板挂点（entry.detail.footer）的 HTML 入口，相对 `/api/plugins/:id/ui/`。
@@ -2659,6 +2918,52 @@ definitions:
       target:
         type: string
     type: object
+  plugin.DataSource:
+    properties:
+      action:
+        description: Action 查询动作 id（插件实现 Invoker）。
+        type: string
+      actions:
+        description: Actions 行内动作（宿主把被点的那一行的 {key, props} 作为 payload 带给动作）。
+        items:
+          $ref: '#/definitions/plugin.RowAction'
+        type: array
+      auto:
+        description: Auto 打开模态框即查一次（缺省 true）。
+        type: boolean
+      debounceMs:
+        description: DebounceMs >0 = 输入即查（防抖）；0 / 缺省 = 回车或点搜索按钮才查。
+        type: integer
+      item:
+        allOf:
+        - $ref: '#/definitions/plugin.ItemSpec'
+        description: Item 结果行的组件与默认 props（每行 props 与它合并，行覆盖默认）。
+      params:
+        additionalProperties: {}
+        description: Params 固定参数，宿主原样带给动作。
+        type: object
+      placeholder:
+        allOf:
+        - $ref: '#/definitions/plugin.Text'
+        description: Placeholder 输入框占位文案。
+      states:
+        allOf:
+        - $ref: '#/definitions/plugin.DataStates'
+        description: States 三态文案（缺省用宿主文案）。
+    type: object
+  plugin.DataStates:
+    properties:
+      empty:
+        $ref: '#/definitions/plugin.StateSpec'
+      error:
+        $ref: '#/definitions/plugin.StateSpec'
+      idle:
+        allOf:
+        - $ref: '#/definitions/plugin.StateSpec'
+        description: 还没查过
+      loading:
+        $ref: '#/definitions/plugin.StateSpec'
+    type: object
   plugin.Decoration:
     properties:
       color:
@@ -2679,6 +2984,36 @@ definitions:
       style:
         description: highlight|underline|note
         type: string
+    type: object
+  plugin.DetailMedia:
+    properties:
+      aspect:
+        type: string
+      position:
+        type: string
+      type:
+        description: video|image|none
+        type: string
+    type: object
+  plugin.DetailSpec:
+    properties:
+      actions:
+        items:
+          type: string
+        type: array
+      header:
+        description: title-meta|hero|minimal
+        type: string
+      media:
+        $ref: '#/definitions/plugin.DetailMedia'
+      mode:
+        description: host|plugin
+        type: string
+      panels:
+        description: P4：原样透传
+        items:
+          type: integer
+        type: array
     type: object
   plugin.ExportFile:
     properties:
@@ -2716,8 +3051,7 @@ definitions:
           $ref: '#/definitions/plugin.ExportFile'
         type: array
       kind:
-        description: Kind 结果渲染方式（toast|inline|dialog|qr|preview|review|hostOps|files）；空
-          = 旧动作，按 inline+Message 兜底（v2 §4.1）。
+        description: Kind 结果渲染方式（见 ResultKinds）；空 = 旧动作，按 inline+Message 兜底（v2 §4.1）。
         type: string
       level:
         type: string
@@ -2733,11 +3067,256 @@ definitions:
           type: string
         type: array
     type: object
+  plugin.ItemSpec:
+    properties:
+      component:
+        type: string
+      props:
+        additionalProperties: {}
+        type: object
+    type: object
+  plugin.ListCard:
+    properties:
+      density:
+        type: string
+      kind:
+        description: entry|video
+        type: string
+      media:
+        $ref: '#/definitions/plugin.CardMedia'
+      rows:
+        items:
+          type: string
+        type: array
+      titleLines:
+        type: integer
+    type: object
+  plugin.ListFilter:
+    properties:
+      feedIds:
+        items:
+          type: integer
+        type: array
+      keyword:
+        type: string
+      types:
+        items:
+          type: string
+        type: array
+    type: object
+  plugin.ListSort:
+    properties:
+      dir:
+        description: asc|desc
+        type: string
+      field:
+        type: string
+    type: object
+  plugin.ListSpec:
+    properties:
+      actions:
+        items:
+          type: string
+        type: array
+      card:
+        allOf:
+        - $ref: '#/definitions/plugin.ListCard'
+        description: 卡片规格
+      density:
+        description: comfortable|compact
+        type: string
+      filter:
+        $ref: '#/definitions/plugin.ListFilter'
+      groupBy:
+        description: date|feed|none
+        type: string
+      layout:
+        description: list|grid|timeline
+        type: string
+      sort:
+        $ref: '#/definitions/plugin.ListSort'
+      toolbar:
+        items:
+          type: string
+        type: array
+    type: object
+  plugin.MatchSpec:
+    properties:
+      feedIds:
+        description: FeedIDs 订阅源白名单；空 = 不限。
+        items:
+          type: integer
+        type: array
+      hosts:
+        description: Hosts 主机后缀白名单（如 bilibili.com）；空 = 不限。
+        items:
+          type: string
+        type: array
+      types:
+        description: Types 内容类型白名单（article/picture/notification/social/video）；空 =
+          不限。
+        items:
+          type: string
+        type: array
+    type: object
+  plugin.ModalSpec:
+    properties:
+      body:
+        items:
+          $ref: '#/definitions/plugin.ComponentNode'
+        type: array
+      description:
+        $ref: '#/definitions/plugin.Text'
+      footer:
+        items:
+          $ref: '#/definitions/plugin.ComponentNode'
+        type: array
+      icon:
+        type: string
+      size:
+        description: Size sm | md | lg，缺省 md。
+        type: string
+      title:
+        $ref: '#/definitions/plugin.Text'
+    type: object
   plugin.Option:
     properties:
       label:
         type: string
       value:
+        type: string
+    type: object
+  plugin.RowAction:
+    properties:
+      confirm:
+        $ref: '#/definitions/plugin.Text'
+      icon:
+        type: string
+      id:
+        type: string
+      label:
+        $ref: '#/definitions/plugin.Text'
+      requirePermissions:
+        items:
+          type: string
+        type: array
+      style:
+        description: default | primary | danger
+        type: string
+    type: object
+  plugin.SchemaAction:
+    properties:
+      clearsCredential:
+        description: |-
+          ClearsCredential 是一个站点名（如 "bilibili"）：该动作执行成功后，宿主清空该站点的凭证——
+          对本 schema 里 `type:"credential" && site==该值` 的字段写入空串，后端 SiteCredentialService.Set
+          遇空串会 Delete。用于「清除 Cookie」这类动作，避免只弹个 toast 而凭证还在。
+        type: string
+      confirm:
+        $ref: '#/definitions/plugin.SchemaConfirm'
+      fields:
+        items:
+          $ref: '#/definitions/plugin.Field'
+        type: array
+      icon:
+        type: string
+      id:
+        type: string
+      label:
+        type: string
+      permissions:
+        items:
+          type: string
+        type: array
+      pollAction:
+        description: |-
+          PollAction 仅当 Result=="qr" 时使用：扫码动作（如 login.start）返回 qr 后，宿主按它轮询
+          这个插件动作（如 login.poll）拿登录状态。它会额外编译出一条隐藏的 settings.section 贡献，
+          只用于 invoke 门——因为 login.poll 通常不写进 groups[].actions[]，否则 plugin_service.Invoke
+          的 findContribution 命中不到、报 ErrPluginSurfaceUndeclared。前端只遍历 schema.actions，不会渲染它。
+        type: string
+      result:
+        type: string
+      style:
+        type: string
+    type: object
+  plugin.SchemaConfirm:
+    properties:
+      body:
+        type: string
+      danger:
+        type: boolean
+      title:
+        type: string
+    type: object
+  plugin.SchemaField:
+    properties:
+      default: {}
+      disabled:
+        type: boolean
+      field:
+        type: string
+      help:
+        type: string
+      key:
+        type: string
+      label:
+        type: string
+      max:
+        type: number
+      min:
+        type: number
+      multiline:
+        type: boolean
+      options:
+        items:
+          $ref: '#/definitions/plugin.Option'
+        type: array
+      placeholder:
+        type: string
+      required:
+        type: boolean
+      rows:
+        type: integer
+      secret:
+        type: boolean
+      site:
+        type: string
+      step:
+        type: number
+      type:
+        type: string
+      visibleWhen:
+        $ref: '#/definitions/plugin.SchemaVisibleWhen'
+    type: object
+  plugin.SchemaGroup:
+    properties:
+      actions:
+        items:
+          $ref: '#/definitions/plugin.SchemaAction'
+        type: array
+      description:
+        type: string
+      fields:
+        items:
+          $ref: '#/definitions/plugin.SchemaField'
+        type: array
+      id:
+        type: string
+      layout:
+        type: string
+      title:
+        type: string
+    type: object
+  plugin.SchemaVisibleWhen:
+    properties:
+      eq:
+        type: string
+      in:
+        items:
+          type: string
+        type: array
+      key:
         type: string
     type: object
   plugin.Selection:
@@ -2757,6 +3336,15 @@ definitions:
       viewId:
         type: integer
     type: object
+  plugin.SettingsSchema:
+    properties:
+      groups:
+        items:
+          $ref: '#/definitions/plugin.SchemaGroup'
+        type: array
+      version:
+        type: integer
+    type: object
   plugin.SettingsSection:
     properties:
       description:
@@ -2770,6 +3358,18 @@ definitions:
         type: string
       title:
         type: string
+    type: object
+  plugin.StateSpec:
+    properties:
+      description:
+        $ref: '#/definitions/plugin.Text'
+      icon:
+        type: string
+      rows:
+        description: Rows loading 态画几行骨架（缺省 3，1–10）。
+        type: integer
+      title:
+        $ref: '#/definitions/plugin.Text'
     type: object
   plugin.Surface:
     enum:
@@ -2795,6 +3395,13 @@ definitions:
     - SurfaceAppCommand
     - SurfaceViewToolbar
     - SurfaceEntryDetailFooter
+  plugin.Text:
+    properties:
+      key:
+        type: string
+      literal:
+        type: string
+    type: object
   plugin.TextRange:
     properties:
       end:
@@ -2812,6 +3419,8 @@ definitions:
       chrome:
         description: v2 §5.1 占位（P0 冻结、P3 渲染消费）。旧视图不填 = 空，行为不变：
         type: string
+      detail:
+        $ref: '#/definitions/plugin.DetailSpec'
       entry:
         description: custom 用：iframe 入口
         type: string
@@ -2827,6 +3436,10 @@ definitions:
       layout:
         description: list|grid|timeline
         type: string
+      list:
+        allOf:
+        - $ref: '#/definitions/plugin.ListSpec'
+        description: v2 §5.1 列表/详情声明（P3 渲染消费）。旧视图不填 = nil，行为不变：
       open:
         description: '""|reader|external'
         type: string
@@ -3668,6 +4281,58 @@ paths:
       summary: 让插件动作自己发一条测试（Bark 发送测试推送）
       tags:
       - plugins
+  /api/plugins/{id}/capabilities/{key}:
+    post:
+      consumes:
+      - application/json
+      description: key 按宿主设施命名（entry.process / render.decorate / theme.write …）。没注册
+        404，未授权 403。
+      parameters:
+      - description: 插件 id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 能力 key
+        in: path
+        name: key
+        required: true
+        type: string
+      - description: 能力载荷（JSON，形状由能力契约定）
+        in: body
+        name: body
+        schema:
+          type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/plugin.CapabilityResult'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "403":
+          description: 未授权
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: 插件 / 能力不存在
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "409":
+          description: 插件已停用
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 按能力 key 派发（K0 · F3 能力注册表）
+      tags:
+      - plugins
   /api/plugins/{id}/credentials:
     get:
       produces:
@@ -3920,6 +4585,74 @@ paths:
       summary: 写 / 覆盖插件自己的一个键（同键再写 = 覆盖）
       tags:
       - plugins
+  /api/plugins/{id}/grants:
+    get:
+      parameters:
+      - description: 插件 id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.PluginGrants'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 一个插件的「声明 vs 已授权」对照
+      tags:
+      - plugins
+    put:
+      consumes:
+      - application/json
+      description: 只能授予 manifest 声明过的项：越出声明一律 400；内置插件不接受逐条授权（409）。
+      parameters:
+      - description: 插件 id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 要授权的能力词与域名
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.putPluginGrantsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.PluginGrants'
+        "400":
+          description: 越出 manifest 声明
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "409":
+          description: 内置插件 / 已停用
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 写一个插件的逐条授权（能力词 + 出网域名）
+      tags:
+      - plugins
   /api/plugins/{id}/net:
     post:
       consumes:
@@ -3968,6 +4701,33 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: 插件网络代抓（宿主按白名单 + SSRF 拦截代抓第三方 API）
+      tags:
+      - plugins
+  /api/plugins/{id}/net/audit:
+    get:
+      description: 内存里最近 200 条（新的在前）；outcome = ok | denied | rate_limited | error。
+      parameters:
+      - description: 插件 id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 最多几条（默认 50）
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.pluginNetAuditResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 某个插件最近的代抓审计记录
       tags:
       - plugins
   /api/plugins/{id}/settings:
@@ -4038,6 +4798,23 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: 插件自带的界面资源（沙箱 iframe 用；内置插件读 embed.FS、外部插件代理到 socket）
+      tags:
+      - plugins
+  /api/plugins/areas:
+    get:
+      description: 只含已启用、且所需能力已授权的插件贡献；没有贡献就是空数组（宿主不渲染任何东西）。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.PluginAreasResult'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 各插入区域（area）上由宿主渲染的插件贡献 + 插件 i18n 字典 + 能力词表
       tags:
       - plugins
   /api/plugins/contributions:
