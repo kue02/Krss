@@ -499,6 +499,10 @@ function PluginSettingsPages({ plugin }: { plugin: PluginMeta }) {
  * 两段都为空则不占位（插件只有清单卡片，符合「没声明就没有」）。
  */
 function PluginSettingsPanel({ plugin }: { plugin: PluginMeta }) {
+  // Hook 必须无条件调用：schema 会在插件重载 / 清单刷新后变化，若放在早 return 之后，
+  // 同一个已挂载实例的 Hook 顺序会变，React 抛 "Rendered fewer/more hooks than expected"。
+  const contributions = useContributions("settings.section");
+
   // 契约 v2 §3：插件声明了 settings.schema 时，由通用渲染器统一出表单 + 结果；
   // 旧的 sections / credentialSites / 自定义 page 全部隐藏，避免同一条设置出现两遍。
   if (plugin.schema && plugin.schema.groups.length > 0) {
@@ -509,7 +513,6 @@ function PluginSettingsPanel({ plugin }: { plugin: PluginMeta }) {
     );
   }
 
-  const contributions = useContributions("settings.section");
   const hasManifestSections = plugin.sections.some(
     (section) => section.fields.length > 0,
   );
