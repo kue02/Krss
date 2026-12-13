@@ -38,18 +38,6 @@ import { isQrPollingTerminal, isQrStatusMap, normalizeQrStatus } from "./qr-stat
  * 插件的 payload 一个字都不画。
  */
 
-/** 宿主认识的结果类型（`parseActionResult` 会解析的 kind）。 */
-export const KNOWN_RESULT_KINDS = [
-  "toast",
-  "inline",
-  "dialog",
-  "qr",
-  "preview",
-  "review",
-  "hostOps",
-  "files",
-] as const;
-
 /** 把一次 invoke 的返回归一成 ActionResponse（含旧动作兜底与未知 kind 回退）。 */
 export function parseActionResult(result: PluginInvokeResult): ActionResponse {
   const kind = result.kind ?? "";

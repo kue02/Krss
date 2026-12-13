@@ -7,7 +7,8 @@ import {
   type DataPayload,
   type ModalSpec,
 } from "./areas";
-import { KNOWN_RESULT_KINDS, parseActionResult } from "./action-result";
+import { KNOWN_RESULT_KINDS } from "./action-result-kinds";
+import { parseActionResult } from "./action-result";
 import type { ActionResponse, PluginInvokeResult } from "./types";
 
 /**

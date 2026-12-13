@@ -15,6 +15,7 @@ import { PluginFieldControl } from "./fields";
 import { PluginIcon } from "./icons";
 import { PluginModal } from "./PluginModal";
 import { ActionResultView } from "./action-result";
+import { fitsAreaSelection } from "./area-selection";
 import {
   areaEntryKind,
   asString,
@@ -35,7 +36,6 @@ import {
   type HostErrorState,
 } from "./areaResult";
 import {
-  closeAreaView,
   openAreaView,
   useAreaHostStore,
   type AreaView,
@@ -87,19 +87,6 @@ export interface AreaEntryProps {
 }
 
 const EMPTY_SELECTION: PluginSelection = {};
-
-/** 贡献要求的选区是否满足（与旧轨 `PluginSlot` 同口径）。 */
-export function fitsAreaSelection(
-  contribution: AreaContribution,
-  selection: PluginSelection,
-): boolean {
-  const kind = contribution.selection ?? "none";
-  if (kind === "none") return true;
-  const count = (selection.entryIds?.length ?? 0) + (selection.feedIds?.length ?? 0);
-  if (kind === "single") return count === 1;
-  if (kind === "multi") return count >= 1;
-  return true;
-}
 
 interface AreaInvokeInput {
   action: string;
@@ -1020,5 +1007,3 @@ export function AreaHostDialog() {
       return <AreaFormView key={key} view={top} />;
   }
 }
-
-export { closeAreaView, openAreaView };
