@@ -327,6 +327,44 @@ describe("EntryListHeader 通知视图布局切换", () => {
   });
 });
 
+describe("EntryListHeader 视频视图布局切换", () => {
+  it("网格档：按钮提示下一档是横向列表，点击触发切换", () => {
+    const onToggleVideoLayout = vi.fn();
+    render(
+      <EntryListHeader
+        {...baseProps}
+        videoLayout="grid"
+        onToggleVideoLayout={onToggleVideoLayout}
+      />,
+    );
+
+    const button = screen.getByLabelText("appearance_view.video_layout_list");
+    fireEvent.click(button);
+    expect(onToggleVideoLayout).toHaveBeenCalledTimes(1);
+  });
+
+  it("横向列表档：按钮提示下一档是网格", () => {
+    render(
+      <EntryListHeader
+        {...baseProps}
+        videoLayout="list"
+        onToggleVideoLayout={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByLabelText("appearance_view.video_layout_grid"),
+    ).toBeTruthy();
+  });
+
+  it("不传 onToggleVideoLayout 时不渲染切换按钮", () => {
+    render(<EntryListHeader {...baseProps} />);
+
+    expect(screen.queryByLabelText("appearance_view.video_layout_list")).toBeNull();
+    expect(screen.queryByLabelText("appearance_view.video_layout_grid")).toBeNull();
+  });
+});
+
 describe("EntryListHeader 可视区域以上标为已读（新动作）", () => {
   it("桌面：左键变成「标上方为已读」，原标题不再标成全部已读", () => {
     const onMarkAboveVisibleRead = vi.fn();

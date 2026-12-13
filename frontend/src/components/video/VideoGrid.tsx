@@ -18,7 +18,7 @@ import { selectionScrollKey } from "@/components/entry-list/scroll-key";
 import { useAISettings } from "@/hooks/useAISettings";
 import { useListTitleTranslations } from "@/hooks/useListTitleTranslations";
 import { useViewRefresh } from "@/hooks/useViewRefresh";
-import { useUISettingKey } from "@/hooks/useUISettings";
+import { setUISetting, useUISettingKey } from "@/hooks/useUISettings";
 import {
   VIDEO_LIST_CONTAINER_CLASS,
   normalizeVideoLayout,
@@ -101,6 +101,9 @@ export function VideoGrid({
   // 布局形态：grid = 多列缩略图墙；list = 横向列表（每行一个），由「外观 → 按视图设置 → 视频」切换
   const videoLayout = normalizeVideoLayout(useUISettingKey("videoLayout"));
   const isListLayout = videoLayout === "list";
+  const handleToggleVideoLayout = useCallback(() => {
+    setUISetting("videoLayout", isListLayout ? "grid" : "list");
+  }, [isListLayout]);
 
   const entries = useMemo(() => flattenUniqueEntries(data?.pages), [data]);
 
@@ -256,6 +259,8 @@ export function VideoGrid({
           onToggleSidebar={onToggleSidebar}
           sidebarVisible={sidebarVisible}
           onSearchClick={onSearchClick}
+          videoLayout={videoLayout}
+          onToggleVideoLayout={handleToggleVideoLayout}
         />
       </MobileDocumentHeader>
 
