@@ -157,6 +157,9 @@ type PluginNetService struct {
 	// 审计日志（K0 · F2）：最近的记录留在内存里（环形），同时每条写一条结构化日志。
 	audit   []PluginNetAuditEntry
 	auditMu sync.Mutex
+	// lookupIP 解析主机名（缺省 = 系统解析器）。**仅供单测**替换，用来模拟
+	// 「checkTarget 查到的记录是公网、拨号期却连上私网」（DNS rebinding）。生产不装。
+	lookupIP func(ctx context.Context, host string) ([]net.IPAddr, error)
 }
 
 // PluginNetAuthorizer 出网授权门：返回 nil = 放行；返回错误 = 拒绝（service 层的授权哨兵）。
@@ -237,6 +240,12 @@ func WithPluginNetAuthorizer(fn PluginNetAuthorizer) PluginNetOption {
 	return func(s *PluginNetService) { s.authorize = fn }
 }
 
+// WithPluginNetResolver 覆盖主机名解析（**仅供单测**模拟 DNS rebinding：checkTarget 看到公网记录，
+// 拨号期却连上私网）。生产不装，缺省走系统解析器。
+func WithPluginNetResolver(fn func(ctx context.Context, host string) ([]net.IPAddr, error)) PluginNetOption {
+	return func(s *PluginNetService) { s.lookupIP = fn }
+}
+
 // WithPluginNetRateLimit 覆盖限速（每分钟次数 / 突发）。非正数 = 用默认值。
 func WithPluginNetRateLimit(perMinute, burst int) PluginNetOption {
 	return func(s *PluginNetService) {
@@ -269,6 +278,7 @@ func NewPluginNetService(registry *plugin.Registry, opts ...PluginNetOption) *Pl
 		burst:         pluginNetBurst,
 		cooldown:      pluginNetCooldown,
 		limiters:      map[string]*pluginNetLimiter{},
+		lookupIP:      net.DefaultResolver.LookupIPAddr,
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -601,7 +611,11 @@ func (s *PluginNetService) checkTarget(ctx context.Context, u *url.URL, hosts []
 		}
 		return nil
 	}
-	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	lookup := s.lookupIP
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupIPAddr
+	}
+	ips, err := lookup(ctx, host)
 	if err != nil {
 		return fmt.Errorf("%w: resolve %s failed", ErrPluginNetFetchFailed, host)
 	}
@@ -651,18 +665,57 @@ func (s *PluginNetService) checkRedirect(pluginID string, hosts []string) func(*
 
 func (s *PluginNetService) newClient(pluginID string, hosts []string) *http.Client {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	// 拨的是代理时不复核 SSRF：用户自己的代理常在 127.0.0.1 / 192.168.x.x，那是他主动配的出网通道，
+	// 不是插件借它去摸内网。Transport 先问 Proxy(req) 再拨号，所以这里记下本次见过的代理主机，拨号时对号入座。
+	var seenProxyHosts sync.Map
 	return &http.Client{
 		Transport: &http.Transport{
 			Proxy: func(req *http.Request) (*url.URL, error) {
-				return s.proxyForHost(req.URL.Hostname()), nil
+				proxy := s.proxyForHost(req.URL.Hostname())
+				if proxy != nil {
+					seenProxyHosts.Store(strings.ToLower(proxy.Hostname()), struct{}{})
+				}
+				return proxy, nil
 			},
-			DialContext:           dialer.DialContext,
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				conn, err := dialer.DialContext(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				if err := s.guardDialedConn(conn, addr, &seenProxyHosts); err != nil {
+					_ = conn.Close()
+					return nil, err
+				}
+				return conn, nil
+			},
 			TLSHandshakeTimeout:   10 * time.Second,
 			ResponseHeaderTimeout: s.timeout,
 			ExpectContinueTimeout: time.Second,
 		},
 		CheckRedirect: s.checkRedirect(pluginID, hosts),
 	}
+}
+
+// guardDialedConn 拨号期复核（审查 P2-6）：checkTarget 通过之后到真正连上之间，DNS 记录可能已经被换成
+// 私网地址（rebinding）。这里对**实际连上的 IP** 再跑一次 isBlockedIP，与 checkTarget 共用同一函数；
+// 拨的是代理时放行（见 newClient）。allowPrivate（仅单测）时与 checkTarget 一致地跳过。
+func (s *PluginNetService) guardDialedConn(conn net.Conn, addr string, seenProxyHosts *sync.Map) error {
+	if s.allowPrivate {
+		return nil
+	}
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		if _, ok := seenProxyHosts.Load(strings.ToLower(host)); ok {
+			return nil
+		}
+	}
+	remote, ok := conn.RemoteAddr().(*net.TCPAddr)
+	if !ok || remote == nil {
+		return nil
+	}
+	if isBlockedIP(remote.IP) {
+		return fmt.Errorf("%w: dial-time address %s", ErrPluginNetBlocked, remote.IP)
+	}
+	return nil
 }
 
 // hostAllowed 主机后缀白名单：host == suffix 或 host 以 "."+suffix 结尾。
@@ -686,14 +739,35 @@ func hostAllowed(host string, suffixes []string) bool {
 	return false
 }
 
-// isBlockedIP SSRF 判定：loopback / private（含 ULA）/ link-local / unspecified / multicast 全部拒。
+// pluginNetReservedNets Go 标准库没有现成判定、但同样不该让插件碰的几段保留地址（审查 P2-7）：
+// 100.64.0.0/10 CGNAT、192.0.0.0/24 IETF 协议保留、198.18.0.0/15 基准测试、240.0.0.0/4 保留段。
+var pluginNetReservedNets = func() []*net.IPNet {
+	out := make([]*net.IPNet, 0, 4)
+	for _, cidr := range []string{"100.64.0.0/10", "192.0.0.0/24", "198.18.0.0/15", "240.0.0.0/4"} {
+		if _, n, err := net.ParseCIDR(cidr); err == nil && n != nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}()
+
+// isBlockedIP SSRF 判定：loopback / private（含 ULA）/ link-local / unspecified / multicast 全部拒，
+// 外加 pluginNetReservedNets 里的四段保留地址。
 func isBlockedIP(ip net.IP) bool {
-	return ip.IsLoopback() ||
+	if ip.IsLoopback() ||
 		ip.IsPrivate() ||
 		ip.IsLinkLocalUnicast() ||
 		ip.IsLinkLocalMulticast() ||
 		ip.IsUnspecified() ||
-		ip.IsMulticast()
+		ip.IsMulticast() {
+		return true
+	}
+	for _, n := range pluginNetReservedNets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // isTextContentType 只回文本类（content-type 含 json / text / javascript）的 body。
