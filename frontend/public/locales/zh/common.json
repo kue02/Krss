@@ -2115,5 +2115,72 @@
     "copy": "复制详情",
     "copied": "已复制",
     "row_failed": "这条内容加载出错，已跳过。"
+  },
+  "plugin_area": {
+    "run": "运行",
+    "open": "打开",
+    "close": "关闭",
+    "modal": {
+      "close": "关闭"
+    },
+    "query": {
+      "placeholder": "输入关键词搜索",
+      "search": "搜索",
+      "total": "共 {{total}} 条，显示前 {{shown}} 条"
+    },
+    "state": {
+      "idle": {
+        "title": "输入关键词开始查询",
+        "description": "也可以直接点「搜索」列出全部。"
+      },
+      "loading": {
+        "title": "正在查询…"
+      },
+      "empty": {
+        "title": "没有结果",
+        "description": "换个关键词再试一次。"
+      },
+      "error": {
+        "title": "查询失败"
+      }
+    },
+    "result": {
+      "title": "插件返回的结果"
+    },
+    "data": {
+      "title": "插件返回的数据"
+    },
+    "confirm": {
+      "title": "请确认",
+      "ok": "确认",
+      "cancel": "取消"
+    },
+    "form": {
+      "submit": "提交",
+      "required": "请先填完必填项。"
+    },
+    "error": {
+      "forbidden": "插件没有获得所需授权",
+      "plugin_reported": "插件执行失败",
+      "unreachable": "插件没有响应",
+      "generic": "插件动作失败"
+    },
+    "unknown_kind": "插件返回了宿主不认识的结果类型 {{kind}}",
+    "invalid_payload": "插件返回的 {{kind}} 结果格式不正确"
+  },
+  "plugin_grants": {
+    "title": "授权",
+    "hint": "插件声明的能力默认关闭；打开后它才能用。",
+    "capabilities": "能力",
+    "hosts": "出网域名",
+    "empty": "这个插件没有声明任何能力或域名。",
+    "builtin": "内置插件随程序分发，声明的能力视为已授权。",
+    "loading": "正在读取授权…",
+    "source": {
+      "migration": "升级播种",
+      "user": "手动授权"
+    },
+    "ungranted": "未授权",
+    "save_failed": "保存授权失败"
   }
 }

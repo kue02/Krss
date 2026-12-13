@@ -54,6 +54,7 @@ import { RefreshReportDialog } from "@/components/refresh/RefreshReportDialog";
 import { useRefreshReportWatcher } from "@/hooks/useRefreshReportWatcher";
 import { FilterEditorDialog } from "@/components/automation/FilterEditorDialog";
 import { PluginActionDialog } from "@/plugins/PluginSlot";
+import { AreaHostDialog } from "@/plugins/AreaHost";
 import { PluginViewOutlet } from "@/plugins/PluginViewPane";
 import { usePluginViewRoute } from "@/plugins/usePluginViewRoute";
 import { SettingsModal, ProfileModal } from "@/components/settings";
@@ -1534,6 +1535,9 @@ function App() {
             {/* 插件动作的弹窗（参数表单 / 确认）：同样必须在顶层 ——
                 右键菜单一点就卸载，挂在菜单项里的弹窗会跟着消失 */}
             <PluginActionDialog />
+            {/* 统一贡献（areas）的模态框层：与 PluginActionDialog 同理必须挂顶层 ——
+                右键菜单 / 行内动作一点就卸载，挂点里的弹窗会跟着消失 */}
+            <AreaHostDialog />
             {/*
              * 设置 / 资料弹窗挂在这里（与侧栏 Sheet 平级），不挂在 Sidebar 里 ——
              * 弹窗要能从任意一栏唤起（桌面端 Sidebar 只存在于第一栏），挂在里面就到不了第二栏；

@@ -56,6 +56,7 @@ import {
 import { showToast } from "@/stores/toast-store";
 import type { ThemeMarketplaceItem } from "@/types/theme-marketplace";
 import { cn } from "@/lib/utils";
+import { AreaMount } from "@/plugins/AreaHost";
 import { AlertDialog, Button, Chip, Input, Skeleton, Spinner } from "@heroui/react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { FeedAvatar } from "@/components/ui/feed-avatar";
@@ -2288,6 +2289,14 @@ export function AppearanceSettings() {
           <EntryToolbarSettings />
         </div>
       </SectionCard>
+
+      {/* K0 · F1：设置页「外观」分区挂点；没有贡献时不渲染 */}
+      <AreaMount
+        area="settings.appearance"
+        variant="settings"
+        selection={{}}
+        wrapperClassName="space-y-3"
+      />
     </div>
   );
 }

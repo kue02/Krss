@@ -564,4 +564,12 @@ export type ActionResponse =
   | { kind: "preview"; title?: string; rows: PreviewRow[]; diff?: DiffBlock[] }
   | { kind: "review"; title?: string; rows: ReviewRow[]; submitAction?: string | SettingsAction }
   | { kind: "hostOps"; ops?: HostOp[]; ok?: boolean; applied?: number; errors?: string[] }
-  | { kind: "files"; files: { filename: string; content: string }[] };
+  | { kind: "files"; files: { filename: string; content: string }[] }
+  /**
+   * K0 · F1：宿主不认识的结果类型（`kind` 不在白名单里）。
+   *
+   * 以前这里会降级成「把 payload 的 JSON 原文当 inline 文本吐出来」—— 那等于把插件的
+   * 内部结构原样摊给用户看（也可能很长 / 很怪）。现在宿主只说人话：
+   * 「插件返回了宿主不认识的结果类型 <kind>」，**不渲染任何插件内容**。
+   */
+  | { kind: "unknown"; kindName: string };

@@ -37,6 +37,7 @@ import { cn } from "@/lib/utils";
 import { BiliNativePlayer } from "@/components/video/BiliNativePlayer";
 import { ArticleVideo } from "@/components/ui/article-video";
 import { PluginPanel } from "@/plugins/PluginPanel";
+import { AreaMount } from "@/plugins/AreaHost";
 
 interface VideoDetailProps {
   entryId: string;
@@ -434,6 +435,12 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
                 feedId: entry.feedId,
                 contentType: entry.contentType ?? undefined,
               }}
+            />
+            {/* K0 · F1：详情页脚挂点；没有贡献时 AreaMount 返回 null */}
+            <AreaMount
+              area="entry.detail.footer"
+              variant="block"
+              selection={{ entryIds: [entry.id] }}
             />
           </div>
         )}

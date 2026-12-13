@@ -12,6 +12,7 @@ import { CalendarIcon, ClockIcon } from "@/components/ui/icons";
 import { FeedIcon } from "@/components/ui/feed-icon";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import { PluginPanel } from "@/plugins/PluginPanel";
+import { AreaMount } from "@/plugins/AreaHost";
 import { useEntryDecorations } from "@/components/reader/useEntryDecorations";
 import { useReaderTextRange } from "@/components/reader/useReaderTextRange";
 import { AiSummaryBox } from "./AiSummaryBox";
@@ -387,6 +388,12 @@ export function EntryContentBody({
             feedId: entry.feedId,
             contentType: entry.contentType ?? undefined,
           }}
+        />
+        {/* K0 · F1：详情页脚挂点；没有贡献时 AreaMount 返回 null */}
+        <AreaMount
+          area="entry.detail.footer"
+          variant="block"
+          selection={{ entryIds: [entry.id] }}
         />
       </div>
 

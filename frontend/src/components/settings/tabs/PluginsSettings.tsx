@@ -42,6 +42,8 @@ import type { PluginMeta, PluginSection } from "@/plugins/types";
 import { PluginFieldControl } from "@/plugins/fields";
 import { SettingsSchemaForm } from "@/plugins/SettingsSchemaForm";
 import { PluginSlot } from "@/plugins/PluginSlot";
+import { PluginGrantsPanel } from "@/plugins/PluginGrantsPanel";
+import { refreshPluginAreas } from "@/plugins/useAreas";
 import { SandboxFrame } from "@/plugins/SandboxFrame";
 import {
   PLUGIN_CONTRIBUTIONS_QUERY_KEY,
@@ -743,6 +745,9 @@ export function PluginsSettings() {
       });
       // 56-28：视图清单同理 —— 新插件带来自己的视图，停用的要从切换器上消失。
       void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
+      // K0：区域贡献（settings.* / entry.* / sidebar / views）走的是独立的区域仓，
+      // 不在 react-query 里；重扫后不重拉的话新扫进来的插件入口不会出现在挂点上。
+      void refreshPluginAreas();
     } catch (e: unknown) {
       setListError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -838,6 +843,9 @@ export function PluginsSettings() {
       // 56-28：停用插件的视图立刻从切换器消失；若正开着它的视图，路由钩子会把
       // `?view=` 摘掉并回落内置视图（不会白屏）。
       void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
+      // K0：区域贡献走的是独立的区域仓（不在 react-query 里），启停后必须自己重拉一次：
+      // 停用后不重拉，入口会一直挂在那儿，点开才发现后端已经拒绝；启用后不重拉，入口不出现。
+      void refreshPluginAreas();
     } catch (e: unknown) {
       setListError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -858,6 +866,8 @@ export function PluginsSettings() {
         queryKey: PLUGIN_CONTRIBUTIONS_QUERY_KEY,
       });
       void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
+      // 与启停同一套口径：卸载后区域贡献也要立刻从各挂点消失。
+      void refreshPluginAreas();
       setPendingUninstall(null);
       // 卸载后必须重拉市场：发现页那份清单还带着「已安装」，不重拉得手动搜索才更新。
       await refreshMarket().catch((e: unknown) => {
@@ -1095,6 +1105,10 @@ export function PluginsSettings() {
                             )}
                           </div>
                         </div>
+
+                        {/* 授权开关（K0 · F3）：声明 ≠ 授权，逐条开/关；没声明任何能力就整块不出现 */}
+                        {/* key=plugin.id：换插件时整块重挂，状态（草稿 / 加载）不串到下一个插件上 */}
+                        <PluginGrantsPanel key={plugin.id} pluginId={plugin.id} />
 
                         {/* 选项：启用且有设置段时直接接在分组内，用一条分隔线与卡头分开；
                             段自身的标题/说明就是这组选项的标签，不再另加小标题或底色面板 */}

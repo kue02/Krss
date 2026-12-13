@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Alert } from "@heroui/react";
 import { invokePluginAction, savePluginCredential } from "./api";
 import { showToast } from "@/stores/toast-store";
 import { writeOrDownload } from "./useInvokePluginAction";
@@ -29,8 +30,24 @@ import { isQrPollingTerminal, isQrStatusMap, normalizeQrStatus } from "./qr-stat
  *   files   → 文件清单 + 写入导出目录/浏览器下载
  *
  * 安全铁律：**不执行插件返回的 HTML/JS**。所有字符串都当纯文本渲染（React 默认转义），
- * 不 dangerouslySetInnerHTML、不 eval。未知 kind 回退 inline 显示原文（JSON）。
+ * 不 dangerouslySetInnerHTML、不 eval。
+ *
+ * 未知 kind（K0 · F1 第 7 条）：**不再降级成 JSON 文本** —— 那等于把插件的内部结构
+ * 原样摊给用户。现在宿主只渲染自己的错误态：「插件返回了宿主不认识的结果类型 <kind>」，
+ * 插件的 payload 一个字都不画。
  */
+
+/** 宿主认识的结果类型（`parseActionResult` 会解析的 kind）。 */
+export const KNOWN_RESULT_KINDS = [
+  "toast",
+  "inline",
+  "dialog",
+  "qr",
+  "preview",
+  "review",
+  "hostOps",
+  "files",
+] as const;
 
 /** 把一次 invoke 的返回归一成 ActionResponse（含旧动作兜底与未知 kind 回退）。 */
 export function parseActionResult(result: PluginInvokeResult): ActionResponse {
@@ -91,12 +108,11 @@ export function parseActionResult(result: PluginInvokeResult): ActionResponse {
           : (result.files ?? []),
       };
     default:
-      // 空 kind = 旧动作：inline + message 兜底。未知 kind 也按 inline 显示原文。
+      // 空 kind = 旧动作：inline + message 兜底。
       if (!kind) return { kind: "inline", message };
-      return {
-        kind: "inline",
-        message: `[${kind}] ${safeJson(payload)}`,
-      };
+      // 未知 kind：宿主自己的错误态（不画插件内容）。K0 的 `data` / `modal` 由 area 宿主处理，
+      // 走到这里的都是旧挂点 —— 对它们来说这两个 kind 确实「不认识」。
+      return { kind: "unknown", kindName: kind };
   }
 }
 
@@ -108,13 +124,6 @@ function optStr(value: unknown): string | undefined {
 }
 function levelOf(value: unknown): "success" | "error" | "info" | undefined {
   return value === "success" || value === "error" || value === "info" ? value : undefined;
-}
-function safeJson(value: unknown): string {
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
 }
 
 export interface ActionResultViewProps {
@@ -174,11 +183,28 @@ function ActionResultBody({
       return <HostOpsResult response={response} />;
     case "files":
       return <FilesResult files={response.files} />;
+    case "unknown":
+      return <UnknownResult kindName={response.kindName} />;
     default: {
-      // 类型上不可达；运行时仍防御一次，按 inline 原文显示。
-      return <InlineResult message={safeJson(response)} level="info" />;
+      // 类型上不可达；运行时也不替插件画任何东西。
+      return null;
     }
   }
+}
+
+/* --------------------------------------------------------------- unknown */
+
+/** 宿主不认识的结果类型：只说人话，不渲染插件的 payload。 */
+export function UnknownResult({ kindName }: { kindName: string }) {
+  const { t } = useTranslation();
+  return (
+    <Alert status="warning" data-slot="plugin-unknown-result">
+      <Alert.Indicator />
+      <Alert.Content>
+        <Alert.Title>{t("plugin_area.unknown_kind", { kind: kindName || "?" })}</Alert.Title>
+      </Alert.Content>
+    </Alert>
+  );
 }
 
 /* ---------------------------------------------------------------- inline */

@@ -63,6 +63,7 @@ import { useAuth } from "@/hooks/useAuth";
 import type { SelectionType } from "@/hooks/useSelection";
 import type { Folder, Feed, ContentType } from "@/types/api";
 import type { PluginView } from "@/plugins/types";
+import { AreaMount } from "@/plugins/AreaHost";
 import {
   useSidebarHotkeys,
   type SidebarTarget,
@@ -1325,6 +1326,13 @@ function SidebarImpl({
                 </div>
               </SidebarDndProvider>
             </SidebarScrollArea>
+            {/* K0 · F1：侧栏挂点；没有贡献时 AreaMount 返回 null（不留空壳） */}
+            <AreaMount
+              area="sidebar"
+              variant="block"
+              selection={{}}
+              wrapperClassName="space-y-2 px-2 pb-1"
+            />
           </motion.div>
         </AnimatePresence>
       </div>

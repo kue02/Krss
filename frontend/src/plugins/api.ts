@@ -8,6 +8,17 @@ import type {
   PluginSettings,
   PluginView,
 } from "./types";
+import {
+  normalizeAreas,
+  normalizeDictionaries,
+  type AreaContribution,
+  type PluginDictionaries,
+} from "./areas";
+import {
+  normalizeGrants,
+  type PluginGrants,
+  type PluginGrantsInput,
+} from "./grants";
 
 /**
  * 插件 API（55-8）。
@@ -198,6 +209,56 @@ export function fetchPluginContributions(): Promise<
 }
 
 /**
+ * K0 · F1 统一形状的贡献 + 插件字典 + 能力词表：`GET /api/plugins/areas`。
+ *
+ * 与旧轨 `surfaces` 是两套东西，互不影响：这里只含**已启用、且贡献级
+ * `requirePermissions` 已授权**的贡献，插件停用 ⇒ 一条都没有（宿主零残留）。
+ * 字典一次拿全语种（pluginId → lang → key → 文案），前端按当前语言取、缺键回落 key 本身。
+ * 空切片后端会序列化成 `null`，这里统一摊成 `[]` / `{}`。
+ */
+export interface PluginAreasResult {
+  areas: AreaContribution[];
+  dictionaries: PluginDictionaries;
+  /** 宿主能力词表（可授予的词），只用于展示。 */
+  capabilities: string[];
+}
+
+export function fetchPluginAreas(): Promise<PluginAreasResult> {
+  return request<{
+    areas?: unknown;
+    i18n?: unknown;
+    capabilities?: unknown;
+  }>("/api/plugins/areas").then((data) => ({
+    areas: normalizeAreas(data?.areas),
+    dictionaries: normalizeDictionaries(data?.i18n),
+    capabilities: Array.isArray(data?.capabilities)
+      ? data.capabilities.filter((item): item is string => typeof item === "string")
+      : [],
+  }));
+}
+
+/**
+ * K0 · F3 一个插件的「声明 vs 已授权」对照：`GET /api/plugins/:id/grants`。
+ * 形状见 `./grants.ts`（扁平与嵌套两种都认）。
+ */
+export function fetchPluginGrants(id: string): Promise<PluginGrants> {
+  return request<unknown>(`/api/plugins/${encodeURIComponent(id)}/grants`).then(
+    normalizeGrants,
+  );
+}
+
+/** 整份替换一个插件的授权（只能是声明里有的词 / 域名，否则后端 400）；回写入后的对照。 */
+export function savePluginGrants(
+  id: string,
+  input: PluginGrantsInput,
+): Promise<PluginGrants> {
+  return request<unknown>(`/api/plugins/${encodeURIComponent(id)}/grants`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  }).then(normalizeGrants);
+}
+
+/**
  * 插件注册的视图（56-27 的后端接口，56-28 的视图切换器用）。
  *
  * `GET /api/plugins/views` 只含**已启用**插件，回 `{views: [...]}`；空时后端给 `[]`，
@@ -228,6 +289,12 @@ export function invokePluginAction(
     config?: Record<string, string>;
     /** settings.schema 动作的字段当前值（v2 §4.1）；宿主原样透传给插件 InvokeRequest.Params */
     params?: Record<string, unknown>;
+    /** K0 · F1 数据源输入框的内容；宿主原样透传给插件 InvokeRequest.Query */
+    query?: string;
+    /** K0 · F1 行内动作被点的那一行 `{key, props}`；宿主原样透传给插件 InvokeRequest.Payload */
+    payload?: unknown;
+    /** K0 · F1 当前界面语言（zh / en），插件用它给动态文案选字典 */
+    lang?: string;
   },
 ): Promise<PluginInvokeResult> {
   return request<PluginInvokeResult>(

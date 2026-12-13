@@ -7,13 +7,22 @@ describe("parseActionResult（§4.2 kind 分派 + 回退）", () => {
     expect(result).toEqual({ kind: "inline", message: "done" });
   });
 
-  it("未知 kind：回退 inline 并显示原文", () => {
+  it("未知 kind：宿主错误态，不降级成 JSON 原文（K0 · F1 第 7 条）", () => {
     const result = parseActionResult({ kind: "weird", payload: { a: 1 } });
-    expect(result.kind).toBe("inline");
-    if (result.kind === "inline") {
-      expect(result.message).toContain("[weird]");
-      expect(result.message).toContain('"a":1');
-    }
+    expect(result).toEqual({ kind: "unknown", kindName: "weird" });
+    // 插件的 payload 一个字都不带出去
+    expect(JSON.stringify(result)).not.toContain("\"a\"");
+  });
+
+  it("K0 的 data / modal 落到旧挂点时同样按「不认识」处理", () => {
+    expect(parseActionResult({ kind: "data", payload: { items: [], total: 0 } })).toEqual({
+      kind: "unknown",
+      kindName: "data",
+    });
+    expect(parseActionResult({ kind: "modal", payload: { body: [] } })).toEqual({
+      kind: "unknown",
+      kindName: "modal",
+    });
   });
 
   it("toast：取 payload.message，缺省回退顶层 message", () => {

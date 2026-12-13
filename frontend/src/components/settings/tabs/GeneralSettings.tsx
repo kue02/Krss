@@ -16,6 +16,7 @@ import { useScrollReadSetting } from "@/hooks/useScrollReadSetting";
 import { VideoEmbedSettings } from "@/components/settings/tabs/VideoEmbedSettings";
 import { setUISetting, useUISettingKey, type ScrollReadMode } from "@/hooks/useUISettings";
 import { setUILang } from "@/lib/ui-lang";
+import { AreaMount } from "@/plugins/AreaHost";
 
 type Language = "zh" | "en";
 
@@ -323,6 +324,14 @@ export function GeneralSettings() {
           </SettingRow>
         </div>
       </SectionCard>
+
+      {/* K0 · F1：设置页「通用」分区挂点；没有贡献时不渲染 */}
+      <AreaMount
+        area="settings.general"
+        variant="settings"
+        selection={{}}
+        wrapperClassName="space-y-3"
+      />
     </div>
   );
 }

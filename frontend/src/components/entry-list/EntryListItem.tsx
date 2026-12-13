@@ -46,6 +46,7 @@ import { useFeedMenuActions } from "@/hooks/useFeedMenuActions";
 import { useUnmuteEntry, useFilters, useCreateFilterException } from "@/hooks/useFilters";
 import { showToast } from "@/stores/toast-store";
 import { PluginSlot } from "@/plugins/PluginSlot";
+import { AreaMount } from "@/plugins/AreaHost";
 import { useTargetOps } from "@/plugins/useTargetOps";
 import { openFilterEditorForEntry } from "@/stores/filter-editor-store";
 import { useAutoReadable } from "@/hooks/useAutoReadable";
@@ -335,6 +336,12 @@ export function EntryContextMenuContent({
           会同时牵动 56-13 的 feedIds，已记进 `docs/dev/todo.md` 待观察，不在本棒私改。 */}
       <PluginSlot
         surface="entry.contextmenu"
+        variant="menu"
+        selection={{ entryIds: [entry.id] }}
+      />
+      {/* K0 · F1：统一贡献轨的条目右键菜单挂点；没有贡献时 AreaMount 返回 null */}
+      <AreaMount
+        area="entry.contextmenu"
         variant="menu"
         selection={{ entryIds: [entry.id] }}
       />
@@ -1069,10 +1076,16 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                         }
                         className="flex size-7 items-center justify-center rounded-[var(--radius)] text-muted-foreground transition-colors duration-200 hover:bg-item-hover hover:text-foreground"
                       >
-                        <Link2 className="size-4" />
-                      </button>
+                      <Link2 className="size-4" />
+                    </button>
                     </>
                   )}
+                  {/* K0 · F1：行内动作挂点（图标按钮）；没有贡献时不渲染 */}
+                  <AreaMount
+                    area="entry.list.actions"
+                    variant="row"
+                    selection={{ entryIds: [entry.id] }}
+                  />
                 </div>
 
                 {/* 底部元信息 */}
@@ -1373,4 +1386,3 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
  * 卡片自己的内部状态（图片加载、展开）不受影响，所以浅比较就够。
  */
 export const EntryListItem = memo(EntryListItemBase);
-

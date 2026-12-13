@@ -2115,5 +2115,72 @@
     "copy": "Copy details",
     "copied": "Copied",
     "row_failed": "This post failed to load and was skipped."
+  },
+  "plugin_area": {
+    "run": "Run",
+    "open": "Open",
+    "close": "Close",
+    "modal": {
+      "close": "Close"
+    },
+    "query": {
+      "placeholder": "Search",
+      "search": "Search",
+      "total": "{{total}} results, showing the first {{shown}}"
+    },
+    "state": {
+      "idle": {
+        "title": "Type to search",
+        "description": "Or press Search to list everything."
+      },
+      "loading": {
+        "title": "Searching…"
+      },
+      "empty": {
+        "title": "No results",
+        "description": "Try a different keyword."
+      },
+      "error": {
+        "title": "Search failed"
+      }
+    },
+    "result": {
+      "title": "Plugin result"
+    },
+    "data": {
+      "title": "Plugin data"
+    },
+    "confirm": {
+      "title": "Please confirm",
+      "ok": "Confirm",
+      "cancel": "Cancel"
+    },
+    "form": {
+      "submit": "Submit",
+      "required": "Please fill in the required fields."
+    },
+    "error": {
+      "forbidden": "The plugin lacks the required permission",
+      "plugin_reported": "The plugin reported an error",
+      "unreachable": "The plugin did not respond",
+      "generic": "The plugin action failed"
+    },
+    "unknown_kind": "The plugin returned a result type the host does not understand: {{kind}}",
+    "invalid_payload": "The plugin returned a malformed {{kind}} result"
+  },
+  "plugin_grants": {
+    "title": "Permissions",
+    "hint": "Declared permissions are off by default; the plugin can only use what you turn on.",
+    "capabilities": "Capabilities",
+    "hosts": "Outbound hosts",
+    "empty": "This plugin declares no capabilities or hosts.",
+    "builtin": "Built-in plugins ship with the app; their declared capabilities count as granted.",
+    "loading": "Loading permissions…",
+    "source": {
+      "migration": "Carried over from upgrade",
+      "user": "Granted manually"
+    },
+    "ungranted": "Not granted",
+    "save_failed": "Failed to save permissions"
   }
 }
