@@ -161,6 +161,14 @@ func (c *checker) checkAreas(meta plugin.Meta, areas []plugin.AreaContribution, 
 			c.fail("area 贡献 %q 会被宿主丢弃：%s", item.ID, plugin.AreaContributionProblem(item))
 			continue
 		}
+		// 入口级必须写清需要哪些宿主能力：宿主按「声明即申请、授权才放行」决定入口是否下发。
+		// 省略等于对所有人显示入口、点开才报未授权 —— 统一形状的贡献不允许这样（行内动作的 requirePermissions 可省略）。
+		if plugin.IsUnifiedArea(item.Area) {
+			c.check()
+			if len(item.RequirePermissions) == 0 {
+				c.fail("area 贡献 %q 没声明 requirePermissions：统一形状的入口必须写清它需要哪些宿主能力，宿主按「声明即申请、授权才放行」决定是否下发入口", item.ID)
+			}
+		}
 		c.check()
 		if item.Icon != "" && !plugin.IsIconName(item.Icon) {
 			c.fail("area 贡献 %q 的图标 %q 不在宿主白名单里", item.ID, item.Icon)
@@ -283,7 +291,7 @@ func (c *checker) checkCapabilities(ctx context.Context, p plugin.Plugin, meta p
 	if err != nil {
 		c.check()
 		c.fail("注册能力失败：%v", err)
-		return
+		// 不 return：已经登记上的 key 继续逐条查，插件作者一次看到全部问题。
 	}
 	declared := make(map[string]bool, len(meta.Permissions))
 	for _, perm := range meta.Permissions {

@@ -185,7 +185,10 @@ func NewCapabilityHost(ctx context.Context, p Plugin, pluginID string) (*Capabil
 	}
 	registrar := newCapabilityRegistrar(pluginID)
 	if err := provider.RegisterCapabilities(ctx, registrar); err != nil {
-		return nil, fmt.Errorf("plugin %s: 注册能力失败: %w", pluginID, err)
+		// 出错时仍把已经登记上的部分交回去：调用方要先判 err（serve.go 就是这么用的），
+		// 契约测试则靠它把「登记失败」和「已登记的 key 有问题」一次报全，而不是只报第一条。
+		host.entries = registrar.entries
+		return host, fmt.Errorf("plugin %s: 注册能力失败: %w", pluginID, err)
 	}
 	host.entries = registrar.entries
 	return host, nil

@@ -3,6 +3,7 @@ package conformance_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/kue02/krss/sdk/plugin"
@@ -15,6 +16,7 @@ type fixture struct {
 	meta    plugin.Meta
 	actions []plugin.Action
 	capKey  string
+	capErr  error
 }
 
 func (p *fixture) Meta() plugin.Meta                          { return p.meta }
@@ -24,12 +26,14 @@ func (p *fixture) EntryProcessors() []plugin.EntryProcessor   { return nil }
 func (p *fixture) FetchClassifiers() []plugin.FetchClassifier { return nil }
 
 func (p *fixture) RegisterCapabilities(_ context.Context, reg *plugin.CapabilityRegistrar) error {
-	if p.capKey == "" {
-		return nil
+	if p.capKey != "" {
+		if err := reg.Register(p.capKey, func(context.Context, plugin.CapabilityRequest) (plugin.CapabilityResult, error) {
+			return plugin.CapabilityResult{}, nil
+		}); err != nil {
+			return err
+		}
 	}
-	return reg.Register(p.capKey, func(context.Context, plugin.CapabilityRequest) (plugin.CapabilityResult, error) {
-		return plugin.CapabilityResult{}, nil
-	})
+	return p.capErr
 }
 
 type fixtureAction struct{ id string }
@@ -80,10 +84,11 @@ func goodAreas() []plugin.AreaContribution {
 			},
 		},
 		{
-			ID:    "entry-menu",
-			Area:  plugin.AreaEntryContextMenu,
-			Title: plugin.Plain("打开"),
-			Icon:  "info",
+			ID:                 "entry-menu",
+			Area:               plugin.AreaEntryContextMenu,
+			Title:              plugin.Plain("打开"),
+			Icon:               "info",
+			RequirePermissions: []string{plugin.PermissionFeedsRead},
 			Modal: &plugin.ModalSpec{
 				Title: plugin.T("modal.title"),
 				Size:  "md",
@@ -174,6 +179,49 @@ func TestRun_贡献被宿主归一丢弃时失败(t *testing.T) {
 	report := conformance.Run(context.Background(), goodFixture(), conformance.Options{Areas: areas, I18n: goodI18n()})
 	require.False(t, report.OK())
 	require.Contains(t, report.Error(), "unsupported area")
+}
+
+func TestRun_旧轨area的丢弃原因不为空(t *testing.T) {
+	areas := goodAreas()
+	areas[0].Area = plugin.AreaViews
+	report := conformance.Run(context.Background(), goodFixture(), conformance.Options{Areas: areas, I18n: goodI18n()})
+	require.False(t, report.OK())
+	require.Contains(t, report.Error(), "area views is rendered by the legacy track")
+	require.NotContains(t, report.Error(), "会被宿主丢弃：\n")
+}
+
+func TestRun_空id的丢弃原因不为空(t *testing.T) {
+	areas := goodAreas()
+	areas[0].ID = "   "
+	report := conformance.Run(context.Background(), goodFixture(), conformance.Options{Areas: areas, I18n: goodI18n()})
+	require.False(t, report.OK())
+	require.Contains(t, report.Error(), "empty id")
+}
+
+func TestRun_能力登记失败时仍逐条报出(t *testing.T) {
+	p := goodFixture()
+	p.capKey = "comments.read"    // 登记了一个没声明的能力词
+	p.capErr = errors.New("boom") // 然后登记过程整体失败
+	report := conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+	require.False(t, report.OK())
+	require.Contains(t, report.Error(), "注册能力失败")
+	require.Contains(t, report.Error(), `能力 key "comments.read" 宿主不认识`)
+}
+
+func TestRun_省略requirePermissions的入口要报(t *testing.T) {
+	areas := goodAreas()
+	areas[1].RequirePermissions = nil
+	report := conformance.Run(context.Background(), goodFixture(), conformance.Options{Areas: areas, I18n: goodI18n()})
+	require.False(t, report.OK())
+	require.Contains(t, report.Error(), `area 贡献 "entry-menu" 没声明 requirePermissions`)
+	require.Contains(t, report.Error(), "声明即申请、授权才放行")
+}
+
+func TestRun_行内动作的requirePermissions可以省略(t *testing.T) {
+	areas := goodAreas()
+	areas[0].Query.Actions[0].RequirePermissions = nil
+	report := conformance.Run(context.Background(), goodFixture(), conformance.Options{Areas: areas, I18n: goodI18n()})
+	require.True(t, report.OK(), "%s", report.Error())
 }
 
 // Text 的 JSON 形状：纯字符串 ↔ {"$t":"key"}，契约测试靠它识别引用的文案键。

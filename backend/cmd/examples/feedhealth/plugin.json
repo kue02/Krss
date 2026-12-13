@@ -32,6 +32,7 @@
       "description": { "$t": "description" },
       "icon": "gauge",
       "order": 100,
+      "requirePermissions": ["feeds:read", "network"],
       "query": {
         "action": "check",
         "auto": true,

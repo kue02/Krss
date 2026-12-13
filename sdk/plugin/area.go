@@ -287,17 +287,7 @@ func NormalizeAreaContributions(pluginID string, items []AreaContribution, permi
 	order := make([]slot, 0, len(items))
 	for _, item := range items {
 		localID := strings.TrimSpace(item.ID)
-		reason := ""
-		switch {
-		case !IsSupportedArea(item.Area):
-			reason = "unsupported area"
-		case !IsUnifiedArea(item.Area):
-			reason = "area is rendered by the legacy track (views / settings.section)"
-		case localID == "":
-			reason = "empty id"
-		default:
-			reason = validateAreaContribution(item)
-		}
+		reason := areaDropReason(item)
 		if reason != "" {
 			slog.Warn("plugin area contribution dropped",
 				"module", "plugin", "action", "sanitize", "resource", "area-contribution", "result", "dropped",
@@ -426,14 +416,24 @@ func validateAreaContribution(item AreaContribution) string {
 	return ""
 }
 
-// AreaContributionProblem 一条贡献为什么会被宿主丢弃（空串 = 没问题）。
-// 只看贡献本身（area 是否在目录里由 IsSupportedArea 判）。契约测试拿它给插件作者一句人话。
-func AreaContributionProblem(item AreaContribution) string {
-	if !IsSupportedArea(item.Area) {
+// areaDropReason 一条贡献为什么会被宿主丢弃（空串 = 没问题）。
+// 归一与 AreaContributionProblem 共用这一份，保证「宿主丢它的原因」和「契约测试报的原因」永远一致。
+func areaDropReason(item AreaContribution) string {
+	switch {
+	case !IsSupportedArea(item.Area):
 		return "unsupported area " + string(item.Area)
+	case !IsUnifiedArea(item.Area):
+		return "area " + string(item.Area) + " is rendered by the legacy track (views / settings.section)"
+	case strings.TrimSpace(item.ID) == "":
+		return "empty id"
+	default:
+		return validateAreaContribution(item)
 	}
-	return validateAreaContribution(item)
 }
+
+// AreaContributionProblem 一条贡献为什么会被宿主丢弃（空串 = 没问题）。
+// 契约测试拿它给插件作者一句人话；四个分支与 NormalizeAreaContributions 的丢弃条件一一对应。
+func AreaContributionProblem(item AreaContribution) string { return areaDropReason(item) }
 
 // normalizeDataSource 补齐数据源的缺省值（auto、loading 行数）。
 func normalizeDataSource(query *DataSource) *DataSource {
