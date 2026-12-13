@@ -187,7 +187,7 @@ export function SectionCard({
             <h2 className="text-sm font-semibold text-foreground">
               {title}
               {showDescTooltip && (
-                <InfoHint className="ml-1 align-middle" text={description!} />
+                <InfoHint className="-ml-0.5 align-middle" text={description!} />
               )}
             </h2>
             {showDescInline && (
@@ -245,7 +245,7 @@ export function SettingRow({
       <div className="text-sm text-foreground">
         {label}
         {showHintTooltip && (
-          <InfoHint className="ml-1 align-middle" text={hint!} />
+          <InfoHint className="-ml-0.5 align-middle" text={hint!} />
         )}
         {showHintInline && (
           <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div>

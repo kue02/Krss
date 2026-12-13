@@ -833,7 +833,10 @@ export function EntryContentHeader({
                 )}
               >
                 <Sparkles
-                  className={cn("size-5", isRescoringQuality && "animate-pulse")}
+                  className={cn(
+                    "size-[18px]",
+                    isRescoringQuality && "animate-pulse",
+                  )}
                 />
               </button>
             </TooltipTrigger>
