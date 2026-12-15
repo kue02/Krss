@@ -62,9 +62,50 @@ function TriStateRow({
   );
 }
 
+/** 通用分段选择行：任意档位（含「不修改」），用严格相等高亮 */
+function SegmentedRow<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-sm text-foreground">{label}</span>
+      <div className="flex shrink-0 gap-1 rounded-full border border-border p-0.5">
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            onClick={() => onChange(option.value)}
+            className={cn(
+              "rounded-full px-2.5 py-0.5 text-xs transition-colors duration-200",
+              option.value === value
+                ? "bg-item-active text-foreground"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** R18 行的选择值（keep = 请求里不带该字段，后端保持原值） */
+type R18Choice = "keep" | "on" | "off";
+/** 代理行的选择值（keep = 不调用代理接口） */
+type ProxyChoice = "keep" | "inherit" | "proxy" | "direct";
+
 /**
- * 分类批量设置：把这一分类下所有订阅的「自动翻译 / 自动摘要 / 正文打开方式」一次设好。
- * 注意会覆盖这些订阅各自的单独设置（编辑器里逐条改仍然更细）。
+ * 分类批量设置：把这一分类下所有订阅的「自动翻译 / 自动摘要 / 自动质量打分 / 正文打开方式 /
+ * R18 / 代理」一次设好。注意会覆盖这些订阅各自的单独设置（编辑器里逐条改仍然更细）。
  */
 export function FolderOverridesDialog({
   open,
@@ -75,7 +116,12 @@ export function FolderOverridesDialog({
   const { t } = useTranslation();
   const [autoTranslate, setAutoTranslate] = useState<boolean | null>(null);
   const [autoSummary, setAutoSummary] = useState<boolean | null>(null);
+  const [qualityAutoScore, setQualityAutoScore] = useState<boolean | null>(null);
   const [readerMode, setReaderMode] = useState<boolean | null>(null);
+  const [r18, setR18] = useState<boolean | undefined>(undefined);
+  const [proxyMode, setProxyMode] = useState<
+    "inherit" | "proxy" | "direct" | undefined
+  >(undefined);
   const [error, setError] = useState<string | null>(null);
   const updateOverrides = useUpdateFeedsOverrides();
 
@@ -84,10 +130,17 @@ export function FolderOverridesDialog({
     /* eslint-disable react-hooks/set-state-in-effect */
     setAutoTranslate(null);
     setAutoSummary(null);
+    setQualityAutoScore(null);
     setReaderMode(null);
+    setR18(undefined);
+    setProxyMode(undefined);
     setError(null);
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [open]);
+
+  const r18Value: R18Choice =
+    r18 === undefined ? "keep" : r18 ? "on" : "off";
+  const proxyValue: ProxyChoice = proxyMode ?? "keep";
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -98,7 +151,10 @@ export function FolderOverridesDialog({
         feedIds,
         autoTranslate,
         autoSummary,
+        qualityAutoScore,
         readerMode,
+        isR18: r18,
+        proxyMode,
       });
       onOpenChange(false);
     } catch {
@@ -133,11 +189,45 @@ export function FolderOverridesDialog({
             offLabel={t("feeds.off")}
           />
           <TriStateRow
+            label={t("feeds.quality_auto_score")}
+            value={qualityAutoScore}
+            onChange={setQualityAutoScore}
+            onLabel={t("feeds.on")}
+            offLabel={t("feeds.off")}
+          />
+          <TriStateRow
             label={t("feeds.reader_mode")}
             value={readerMode}
             onChange={setReaderMode}
             onLabel={t("feeds.reader_mode_on")}
             offLabel={t("feeds.reader_mode_off")}
+          />
+          <SegmentedRow<R18Choice>
+            label={t("feeds.r18_content")}
+            value={r18Value}
+            onChange={(choice) =>
+              setR18(
+                choice === "keep" ? undefined : choice === "on" ? true : false,
+              )
+            }
+            options={[
+              { value: "keep", label: t("feeds.bulk_keep_unchanged") },
+              { value: "on", label: t("feeds.on") },
+              { value: "off", label: t("feeds.off") },
+            ]}
+          />
+          <SegmentedRow<ProxyChoice>
+            label={t("proxy.override_label")}
+            value={proxyValue}
+            onChange={(choice) =>
+              setProxyMode(choice === "keep" ? undefined : choice)
+            }
+            options={[
+              { value: "keep", label: t("feeds.bulk_keep_unchanged") },
+              { value: "inherit", label: t("proxy.follow_parent") },
+              { value: "proxy", label: t("proxy.use_proxy") },
+              { value: "direct", label: t("proxy.direct") },
+            ]}
           />
           {error && <p className="text-xs text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">
