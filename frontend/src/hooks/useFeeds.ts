@@ -61,6 +61,13 @@ export function useUpdateFeedType() {
   });
 }
 
+/** 分类批量设置的结果：成功条数 + 失败条数（部分失败时两者都 > 0） */
+export interface BulkOverridesResult {
+  total: number;
+  succeeded: number;
+  failed: number;
+}
+
 /** 分类批量设置：把一个分类下所有订阅的覆盖项一次写完（逐条走同一个接口，并发） */
 export function useUpdateFeedsOverrides() {
   const queryClient = useQueryClient();
@@ -76,27 +83,31 @@ export function useUpdateFeedsOverrides() {
       isR18?: boolean;
       /** undefined = 不修改（不调用代理接口） */
       proxyMode?: "inherit" | "proxy" | "direct";
-    }) => {
-      await Promise.all(
-        payload.feedIds.map((id) =>
-          updateFeedAI(id, {
+    }): Promise<BulkOverridesResult> => {
+      // 每个订阅先写 AI 覆盖，代理非「不修改」时再写代理；单条失败不中断其余，
+      // 用 allSettled 统计成功/失败条数，避免「改了一半却报整体失败」。
+      const outcomes = await Promise.allSettled(
+        payload.feedIds.map(async (id) => {
+          await updateFeedAI(id, {
             autoTranslate: payload.autoTranslate,
             autoSummary: payload.autoSummary,
             qualityAutoScore: payload.qualityAutoScore,
             readerMode: payload.readerMode,
             isR18: payload.isR18,
-          }),
-        ),
+          });
+          if (payload.proxyMode !== undefined) {
+            const mode: ProxyMode = payload.proxyMode;
+            await updateFeedProxy(id, { mode });
+          }
+        }),
       );
-      if (payload.proxyMode !== undefined) {
-        const mode: ProxyMode = payload.proxyMode;
-        await Promise.all(
-          payload.feedIds.map((id) => updateFeedProxy(id, { mode })),
-        );
-      }
-      return payload.feedIds.length;
+      const failed = outcomes.filter((o) => o.status === "rejected").length;
+      const total = payload.feedIds.length;
+      return { total, succeeded: total - failed, failed };
     },
-    onSuccess: () => {
+    // 无论整体成功还是部分失败，服务端都可能已改了一部分，必须刷新缓存，
+    // 否则界面仍是旧值、用户会误判「什么都没变」。
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["feeds"] });
       // 代理改动后，代理来源一览 / 文件夹树也要一起刷新（与 useUpdateFeedProxy 保持一致）
       queryClient.invalidateQueries({ queryKey: PROXY_SOURCES_QUERY_KEY });

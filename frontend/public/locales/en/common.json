@@ -1097,9 +1097,10 @@
   "feeds": {
     "folder_overrides_menu": "Bulk settings",
     "folder_overrides_title": "Bulk settings for {{name}}",
-    "folder_overrides_hint": "Applies to all {{count}} feeds, overwriting their individual overrides. Follow global clears them. \"Keep unchanged\" keeps the existing settings.",
+    "folder_overrides_hint": "Applies to all {{count}} feeds, overwriting their individual overrides. \"Follow global\" clears them; \"Keep unchanged\" (the default) leaves them as is.",
     "bulk_keep_unchanged": "Keep unchanged",
     "bulk_update_failed": "Bulk update failed",
+    "bulk_update_partial": "{{failed}} of {{total}} feeds failed to update; the rest were saved. Please retry the failed ones.",
     "overrides_group": "Feed overrides",
     "reader_mode": "Article view",
     "reader_mode_on": "Reader",

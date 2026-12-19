@@ -1094,9 +1094,10 @@
   "feeds": {
     "folder_overrides_menu": "批量设置订阅",
     "folder_overrides_title": "批量设置「{{name}}」下的订阅",
-    "folder_overrides_hint": "会覆盖这 {{count}} 个订阅各自的单独设置；选「跟随全局」= 清掉单独设置；选「不修改」= 保留原设置。",
+    "folder_overrides_hint": "会覆盖这 {{count}} 个订阅各自的单独设置；选「跟随全局」= 清掉单独设置；选「不修改」= 保留原设置（默认不动）。",
     "bulk_keep_unchanged": "不修改",
     "bulk_update_failed": "批量设置失败",
+    "bulk_update_partial": "有 {{failed}}/{{total}} 个订阅设置失败，其余已更新，请重试失败项。",
     "overrides_group": "订阅级覆盖",
     "reader_mode": "正文打开方式",
     "reader_mode_on": "阅读模式",

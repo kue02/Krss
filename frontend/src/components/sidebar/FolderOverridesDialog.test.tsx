@@ -45,7 +45,7 @@ function renderDialog() {
 
 beforeEach(() => {
   mockMutateAsync.mockReset();
-  mockMutateAsync.mockResolvedValue(2);
+  mockMutateAsync.mockResolvedValue({ total: 2, succeeded: 2, failed: 0 });
 });
 
 afterEach(() => {
@@ -61,26 +61,29 @@ describe("FolderOverridesDialog", () => {
     expect(screen.getByText("proxy.override_label")).toBeTruthy();
   });
 
-  it("默认未选时提交：R18 与代理传 undefined（= 不修改），质量打分跟随全局 null", async () => {
+  it("默认全部「不修改」时提交：六个覆盖项都传 undefined（省略字段，后端保持原值）", async () => {
     renderDialog();
 
     fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
 
     expect(mockMutateAsync).toHaveBeenCalledWith({
       feedIds: ["f1", "f2"],
-      autoTranslate: null,
-      autoSummary: null,
-      qualityAutoScore: null,
-      readerMode: null,
+      autoTranslate: undefined,
+      autoSummary: undefined,
+      qualityAutoScore: undefined,
+      readerMode: undefined,
       isR18: undefined,
       proxyMode: undefined,
     });
   });
 
-  it("选自动质量打分=开 / R18=开 / 代理=走代理 后提交，payload 正确", async () => {
+  it("选自动翻译=开 / 自动摘要=跟随全局 / 质量=开 / 打开方式=关 / R18=开 / 代理=走代理 后提交，payload 正确", async () => {
     renderDialog();
 
+    clickOptionInRow("feeds.auto_translate", "feeds.on");
+    clickOptionInRow("feeds.auto_summary", "feeds.follow_global");
     clickOptionInRow("feeds.quality_auto_score", "feeds.on");
+    clickOptionInRow("feeds.reader_mode", "feeds.reader_mode_off");
     clickOptionInRow("feeds.r18_content", "feeds.on");
     clickOptionInRow("proxy.override_label", "proxy.use_proxy");
 
@@ -88,12 +91,43 @@ describe("FolderOverridesDialog", () => {
 
     expect(mockMutateAsync).toHaveBeenCalledWith({
       feedIds: ["f1", "f2"],
-      autoTranslate: null,
+      autoTranslate: true,
       autoSummary: null,
       qualityAutoScore: true,
-      readerMode: null,
+      readerMode: false,
       isR18: true,
       proxyMode: "proxy",
     });
+  });
+
+  it("先选开再点「不修改」回到 undefined", async () => {
+    renderDialog();
+
+    clickOptionInRow("feeds.auto_translate", "feeds.on");
+    clickOptionInRow("feeds.auto_translate", "feeds.bulk_keep_unchanged");
+
+    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
+
+    expect(mockMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ autoTranslate: undefined }),
+    );
+  });
+
+  it("部分失败时显示失败条数、不关闭对话框", async () => {
+    const onOpenChange = vi.fn();
+    mockMutateAsync.mockResolvedValue({ total: 2, succeeded: 1, failed: 1 });
+    render(
+      <FolderOverridesDialog
+        open
+        onOpenChange={onOpenChange}
+        folderName="技术"
+        feedIds={["f1", "f2"]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
+
+    expect(await screen.findByText("feeds.bulk_update_partial")).toBeTruthy();
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
   });
 });
