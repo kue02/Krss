@@ -238,11 +238,14 @@ const (
 	ResultKindData = "data"
 	// ResultKindModal payload 是 ModalSpec：宿主打开模态框（容器与三态都由宿主负责）。
 	ResultKindModal = "modal"
+	// ResultKindHostEffects payload 是 HostEffectsPayload：插件只**请求**宿主执行一串宿主效果
+	// （如 theme.write），真正写宿主状态的是宿主执行器 —— 插件碰不到宿主的状态。
+	ResultKindHostEffects = "hostEffects"
 )
 
 // ResultKinds 宿主认识的结果种类（排序）。
 var ResultKinds = []string{
-	ResultKindData, ResultKindDialog, ResultKindFiles, ResultKindHostOps, ResultKindInline,
+	ResultKindData, ResultKindDialog, ResultKindFiles, ResultKindHostEffects, ResultKindHostOps, ResultKindInline,
 	ResultKindModal, ResultKindPreview, ResultKindQR, ResultKindReview, ResultKindToast,
 }
 
@@ -254,6 +257,20 @@ func IsResultKind(kind string) bool {
 		}
 	}
 	return false
+}
+
+// HostEffectsPayload 结果 kind hostEffects 的载荷：插件请求宿主执行的一串效果。
+//
+// 效果词（Effect）与入参（Input）都由宿主定义：宿主不认识的效果词不执行、只提示，
+// 插件不能靠这个口子写宿主状态，只能「请求」。
+type HostEffectsPayload struct {
+	Effects []HostEffect `json:"effects"`
+}
+
+// HostEffect 一个请求宿主执行的效果：Effect 是宿主设施词，Input 是该效果的入参（原样透传）。
+type HostEffect struct {
+	Effect string          `json:"effect"`
+	Input  json.RawMessage `json:"input,omitempty"`
 }
 
 // ExportFile 插件导出的一份文件。内容由插件生成，宿主只负责命名与落盘/下载；

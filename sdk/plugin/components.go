@@ -236,6 +236,17 @@ func validateNode(path string, node ComponentNode) error {
 		if tone, ok := node.Props["badgeTone"].(string); ok && !isAlertTone(tone) {
 			return fmt.Errorf("%s: list-item.badgeTone 只能是 neutral/info/success/warning/danger（收到 %q）", path, tone)
 		}
+		if variant, ok := node.Props["variant"]; ok {
+			text, isText := variant.(string)
+			if !isText || (text != "" && text != "card") {
+				return fmt.Errorf("%s: list-item.variant 只能是 card（收到 %v）", path, variant)
+			}
+		}
+		if avatarText, ok := node.Props["avatarText"]; ok {
+			if _, isBool := avatarText.(bool); !isBool {
+				return fmt.Errorf("%s: list-item.avatarText 只能是布尔值（收到 %v）", path, avatarText)
+			}
+		}
 	case ComponentImage:
 		src, _ := node.Props["src"].(string)
 		if strings.TrimSpace(src) == "" {

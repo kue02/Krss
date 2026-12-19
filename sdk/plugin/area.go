@@ -3,7 +3,6 @@ package plugin
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"sort"
 	"strings"
@@ -132,8 +131,11 @@ func (t *Text) UnmarshalJSON(data []byte) error {
 
 // AreaContribution 统一形状的界面贡献。
 //
-// 入口三选一（必须有且只有一个）：Action（点了调动作）/ Modal（点了开宿主模态框）/
+// 入口（必须有且只有一个）：Action（点了调动作）/ Modal（点了开宿主模态框）/
 // Query（点了开模态框，模态框里是宿主驱动的异步数据源）。
+//
+// Modal 可以与 Query 同时出现：此时 Modal 只当 Query 模态框的**外壳**
+// （标题 / 描述 / 图标 / 尺寸 / 容器），Body 可以为空；Modal 单独出现时 Body 必须非空。
 type AreaContribution struct {
 	// Plugin / Source / Permissions 由宿主注入，插件声明时不用（也不该）填。
 	Plugin string `json:"plugin,omitempty"`
@@ -144,6 +146,9 @@ type AreaContribution struct {
 	Title       Text   `json:"title"`
 	Description Text   `json:"description,omitempty"`
 	Icon        string `json:"icon,omitempty"`
+	// Variant 入口的画法（宿主定义的变体名；空 = 宿主默认画法）。目前只有 "entry"
+	// （设置页里的整行入口）。未知取值被清空，不丢贡献。
+	Variant string `json:"variant,omitempty"`
 	// Order 同 area 内的排序权重（小的在前，缺省 0）；相等时按 id 排，保证输出稳定。
 	Order int `json:"order,omitempty"`
 	// Visible 缺省 true。false = 宿主不下发（贡献仍在册，但不渲染）。
@@ -177,9 +182,11 @@ type ModalSpec struct {
 	Description Text   `json:"description,omitempty"`
 	Icon        string `json:"icon,omitempty"`
 	// Size sm | md | lg，缺省 md。
-	Size   string          `json:"size,omitempty"`
-	Body   []ComponentNode `json:"body"`
-	Footer []ComponentNode `json:"footer,omitempty"`
+	Size string `json:"size,omitempty"`
+	// Container 模态框容器：heroui（缺省，K0 现有行为）| radix。未知取值被清空。
+	Container string          `json:"container,omitempty"`
+	Body      []ComponentNode `json:"body"`
+	Footer    []ComponentNode `json:"footer,omitempty"`
 }
 
 // DataSource 异步数据源贡献（K0 · F1 第 3 条）。
@@ -197,12 +204,43 @@ type DataSource struct {
 	DebounceMs int `json:"debounceMs,omitempty"`
 	// Placeholder 输入框占位文案。
 	Placeholder Text `json:"placeholder,omitempty"`
+	// Container query 模态框的容器（与 ModalSpec.Container 同口径；贡献同时给了 modal 时以 modal 为准）。
+	Container string `json:"container,omitempty"`
+	// Search 搜索框的补充规格（按钮文案 / 回车是否提交）；缺省 = 宿主默认。
+	Search *SearchSpec `json:"search,omitempty"`
 	// Item 结果行的组件与默认 props（每行 props 与它合并，行覆盖默认）。
 	Item ItemSpec `json:"item"`
 	// Actions 行内动作（宿主把被点的那一行的 {key, props} 作为 payload 带给动作）。
 	Actions []RowAction `json:"actions,omitempty"`
 	// States 三态文案（缺省用宿主文案）。
 	States DataStates `json:"states,omitempty"`
+	// Footer 模态框页脚（说明文案 + 关闭按钮文案）；缺省 = 宿主不画页脚。
+	Footer *DataFooter `json:"footer,omitempty"`
+	// KeepResultsOnError 查询失败时是否保留上一次的结果（缺省 false = 失败即换成错误视图）。
+	KeepResultsOnError *bool `json:"keepResultsOnError,omitempty"`
+	// RowState 行态推导：宿主拿每行 props[KeyProp] 当作效果 Effect 的入参，问执行器
+	// 「这条是不是已经生效」，据此把行内动作切到 done 态。
+	RowState *RowState `json:"rowState,omitempty"`
+}
+
+// SearchSpec 搜索框的补充规格。
+type SearchSpec struct {
+	// Button 搜索按钮文案；空 = 不画按钮。
+	Button Text `json:"button,omitempty"`
+	// SubmitOnEnter 回车是否提交（缺省 false = 沿用 debounceMs 的口径）。
+	SubmitOnEnter *bool `json:"submitOnEnter,omitempty"`
+}
+
+// DataFooter 数据源模态框的页脚。
+type DataFooter struct {
+	Note  Text `json:"note,omitempty"`
+	Close Text `json:"close,omitempty"`
+}
+
+// RowState 行态推导规格（Effect = 宿主效果词，KeyProp = 行 props 里取入参的键名）。
+type RowState struct {
+	Effect  string `json:"effect"`
+	KeyProp string `json:"keyProp"`
 }
 
 // ItemSpec 结果行的渲染规格。Component 必须在组件库里（目前只有 list-item）。
@@ -229,9 +267,24 @@ type RowAction struct {
 	ID                 string   `json:"id"`
 	Label              Text     `json:"label"`
 	Icon               string   `json:"icon,omitempty"`
-	Style              string   `json:"style,omitempty"` // default | primary | danger
+	Style              string   `json:"style,omitempty"` // default | primary | danger | secondary
 	Confirm            Text     `json:"confirm,omitempty"`
 	RequirePermissions []string `json:"requirePermissions,omitempty"`
+	// States 过渡态（pending = 执行中，done = 已生效）。
+	States *RowActionStates `json:"states,omitempty"`
+}
+
+// RowActionStates 行内动作的过渡态文案与图标。
+type RowActionStates struct {
+	Pending *RowActionState `json:"pending,omitempty"`
+	Done    *RowActionState `json:"done,omitempty"`
+}
+
+// RowActionState 行内动作的一个过渡态（未知图标被清空，不丢贡献）。
+type RowActionState struct {
+	Label    Text   `json:"label,omitempty"`
+	Icon     string `json:"icon,omitempty"`
+	Disabled *bool  `json:"disabled,omitempty"`
 }
 
 // DataStates 三态文案（K0 · F1 第 8 条：语义由贡献带、渲染由宿主做）。
@@ -249,6 +302,34 @@ type StateSpec struct {
 	Icon        string `json:"icon,omitempty"`
 	// Rows loading 态画几行骨架（缺省 3，1–10）。
 	Rows int `json:"rows,omitempty"`
+	// Shape 骨架形状：row-card（行卡片骨架）；空 = 宿主默认。未知取值被清空。
+	Shape string `json:"shape,omitempty"`
+	// Variant 状态的画法：dashed（虚线框）/ inline（行内条）；空 = 宿主默认。未知取值被清空。
+	Variant string `json:"variant,omitempty"`
+}
+
+// 宿主定义的枚举：入口变体 / 模态框容器 / 状态形状与画法 / 结果行变体。
+// 未知取值一律清空（丢弃这个取值，不丢贡献）—— 插件写错一个词不该让整条入口消失。
+var (
+	areaVariants    = []string{"entry"}
+	modalContainers = []string{"heroui", "radix"}
+	stateShapes     = []string{"row-card"}
+	stateVariants   = []string{"dashed", "inline"}
+	itemVariants    = []string{"card"}
+)
+
+// normalizeEnum 取值在白名单里就原样返回（去掉首尾空白），否则清空。
+func normalizeEnum(value string, allowed []string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	for _, item := range allowed {
+		if item == value {
+			return value
+		}
+	}
+	return ""
 }
 
 // DataPayload 插件对一次数据源查询的回答。
@@ -308,6 +389,17 @@ func NormalizeAreaContributions(pluginID string, items []AreaContribution, permi
 				"pluginId", pluginID, "id", item.ID, "icon", item.Icon)
 			normalized.Icon = ""
 		}
+		normalized.Variant = normalizeEnum(item.Variant, areaVariants)
+		if item.Variant != "" && normalized.Variant == "" {
+			slog.Warn("plugin area contribution variant cleared",
+				"module", "plugin", "action", "sanitize", "resource", "area-contribution", "result", "variant-cleared",
+				"pluginId", pluginID, "id", item.ID, "variant", item.Variant)
+		}
+		if normalized.Modal != nil {
+			modal := *normalized.Modal
+			modal.Container = normalizeEnum(modal.Container, modalContainers)
+			normalized.Modal = &modal
+		}
 		normalized.Query = normalizeDataSource(item.Query)
 		key := slot{area: item.Area, id: normalized.ID}
 		if _, dup := kept[key]; !dup {
@@ -337,18 +429,14 @@ func NormalizeAreaContributions(pluginID string, items []AreaContribution, permi
 
 // validateAreaContribution 校验一条贡献的内在合法性（空串 = 没问题）。
 func validateAreaContribution(item AreaContribution) string {
-	entries := 0
-	if strings.TrimSpace(item.Action) != "" {
-		entries++
-	}
-	if item.Modal != nil {
-		entries++
-	}
-	if item.Query != nil {
-		entries++
-	}
-	if entries != 1 {
-		return fmt.Sprintf("needs exactly one of action / modal / query (got %d)", entries)
+	hasAction := strings.TrimSpace(item.Action) != ""
+	hasModal := item.Modal != nil
+	hasQuery := item.Query != nil
+	switch {
+	case hasAction && (hasModal || hasQuery):
+		return "action cannot be combined with modal / query"
+	case !hasAction && !hasModal && !hasQuery:
+		return "needs one of action / modal / query"
 	}
 	switch item.Selection {
 	case "", SelectionNone, SelectionSingle, SelectionMulti:
@@ -361,7 +449,8 @@ func validateAreaContribution(item AreaContribution) string {
 		}
 	}
 	if item.Modal != nil {
-		if len(item.Modal.Body) == 0 {
+		// modal 与 query 同时出现时，modal 只是 query 模态框的外壳，body 可以为空。
+		if len(item.Modal.Body) == 0 && !hasQuery {
 			return "modal without body"
 		}
 		if err := ValidateComponentTree(item.Modal.Body); err != nil {
@@ -402,7 +491,7 @@ func validateAreaContribution(item AreaContribution) string {
 				return "unknown row action icon " + action.Icon
 			}
 			switch action.Style {
-			case "", "default", "primary", "danger":
+			case "", "default", "primary", "danger", "secondary":
 			default:
 				return "unknown row action style " + action.Style
 			}
@@ -442,16 +531,78 @@ func normalizeDataSource(query *DataSource) *DataSource {
 	}
 	out := *query
 	out.Auto = boolPtr(query.Auto == nil || *query.Auto)
+	out.Container = normalizeEnum(query.Container, modalContainers)
 	out.States.Loading = withStateDefaults(out.States.Loading, 3)
 	out.States.Idle = withStateDefaults(out.States.Idle, 0)
 	out.States.Empty = withStateDefaults(out.States.Empty, 0)
 	out.States.Error = withStateDefaults(out.States.Error, 0)
-	if len(out.Item.Props) > 0 {
-		props := make(map[string]any, len(out.Item.Props))
-		for key, value := range out.Item.Props {
-			props[key] = value
+	out.Item.Props = normalizeItemProps(out.Item.Props)
+	out.Actions = normalizeRowActions(query.Actions)
+	if query.Search != nil {
+		search := *query.Search
+		out.Search = &search
+	}
+	if query.Footer != nil {
+		footer := *query.Footer
+		out.Footer = &footer
+	}
+	if query.RowState != nil {
+		rowState := *query.RowState
+		out.RowState = &rowState
+	}
+	return &out
+}
+
+// normalizeItemProps 结果行默认 props：拷贝一份（不与插件共享 map），并把 K1 新增的
+// 枚举 / 布尔 props 里取值不合法的键丢掉（K0 的 props 本来不做白名单，只拒 HTML）。
+func normalizeItemProps(props map[string]any) map[string]any {
+	if len(props) == 0 {
+		return props
+	}
+	out := make(map[string]any, len(props))
+	for key, value := range props {
+		out[key] = value
+	}
+	if variant, ok := out["variant"]; ok {
+		text, isText := variant.(string)
+		if !isText || normalizeEnum(text, itemVariants) == "" {
+			delete(out, "variant")
 		}
-		out.Item.Props = props
+	}
+	if avatarText, ok := out["avatarText"]; ok {
+		if _, isBool := avatarText.(bool); !isBool {
+			delete(out, "avatarText")
+		}
+	}
+	return out
+}
+
+// normalizeRowActions 拷贝行内动作，并清掉过渡态里的未知图标（图标是陪衬，不丢贡献）。
+func normalizeRowActions(actions []RowAction) []RowAction {
+	if len(actions) == 0 {
+		return nil
+	}
+	out := make([]RowAction, len(actions))
+	for i, action := range actions {
+		out[i] = action
+		if action.States == nil {
+			continue
+		}
+		states := *action.States
+		states.Pending = normalizeRowActionState(states.Pending)
+		states.Done = normalizeRowActionState(states.Done)
+		out[i].States = &states
+	}
+	return out
+}
+
+func normalizeRowActionState(state *RowActionState) *RowActionState {
+	if state == nil {
+		return nil
+	}
+	out := *state
+	if out.Icon != "" && !IsIconName(out.Icon) {
+		out.Icon = ""
 	}
 	return &out
 }
@@ -473,6 +624,8 @@ func withStateDefaults(spec *StateSpec, rows int) *StateSpec {
 	if out.Icon != "" && !IsIconName(out.Icon) {
 		out.Icon = ""
 	}
+	out.Shape = normalizeEnum(out.Shape, stateShapes)
+	out.Variant = normalizeEnum(out.Variant, stateVariants)
 	return &out
 }
 

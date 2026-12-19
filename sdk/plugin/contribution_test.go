@@ -191,3 +191,38 @@ func TestContribution_MarshalMatchSpec(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"id":"x","surface":"entry.detail.footer","action":"","label":"x","selection":"","match":"bilibili.com"}`, string(plain))
 }
+
+// TestResultKinds 结果种类名单：无重复、升序、每一项都被 IsResultKind 认可。
+// 前端有一条「跨语言同源」断言（KNOWN_RESULT_KINDS ∪ AREA_KINDS ⊇ ResultKinds），这里保证 SDK 侧名单自洽。
+func TestResultKinds(t *testing.T) {
+	seen := make(map[string]bool, len(plugin.ResultKinds))
+	for i, kind := range plugin.ResultKinds {
+		require.False(t, seen[kind], "结果种类重复：%s", kind)
+		seen[kind] = true
+		require.True(t, plugin.IsResultKind(kind), "列在 ResultKinds 里的必须被认可：%s", kind)
+		if i > 0 {
+			require.Less(t, plugin.ResultKinds[i-1], kind, "ResultKinds 要保持升序")
+		}
+	}
+	require.NotEmpty(t, plugin.ResultKinds)
+	require.Contains(t, plugin.ResultKinds, plugin.ResultKindHostEffects)
+	require.Equal(t, "hostEffects", plugin.ResultKindHostEffects)
+	require.False(t, plugin.IsResultKind("host-effects"))
+	require.False(t, plugin.IsResultKind(""))
+}
+
+// TestHostEffectsPayload 宿主副作用结果的下发形状：effects[]，每条 {effect, input}。
+func TestHostEffectsPayload(t *testing.T) {
+	payload := plugin.HostEffectsPayload{Effects: []plugin.HostEffect{
+		{Effect: "theme.write", Input: json.RawMessage(`{"extensionId":"p.ext","themes":[]}`)},
+	}}
+	raw, err := json.Marshal(payload)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"effects":[{"effect":"theme.write","input":{"extensionId":"p.ext","themes":[]}}]}`, string(raw))
+
+	var back plugin.HostEffectsPayload
+	require.NoError(t, json.Unmarshal([]byte(`{"effects":[{"effect":"theme.write"},{"effect":"x"}]}`), &back))
+	require.Len(t, back.Effects, 2)
+	require.Equal(t, "theme.write", back.Effects[0].Effect)
+	require.Empty(t, back.Effects[0].Input, "input 可省略")
+}
