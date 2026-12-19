@@ -197,7 +197,7 @@ func TestPluginNet_FactoryPath_RedirectEachHopGuarded(t *testing.T) {
 		p := guardNetProvider{ipStack: "default"}
 		factory := network.NewClientFactory(p, p).WithSourceProxy(guardRouteProvider{routes: map[string]string{
 			"first.example": proxy.URL,
-			"localhost":    "",
+			"localhost":     "",
 		}})
 		svc := newGuardService(t, []string{"first.example", "localhost"}, factory)
 

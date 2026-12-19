@@ -35,8 +35,8 @@ func (a *settingsResultAction) Invoke(_ context.Context, req plugin.InvokeReques
 
 // recordingFeedHost 是 PluginFeedHost 的测试替身：记录写调用、按配置返回错误。
 type recordingFeedHost struct {
-	feeds     []model.Feed
-	updated   []struct {
+	feeds   []model.Feed
+	updated []struct {
 		ID  int64
 		URL string
 	}

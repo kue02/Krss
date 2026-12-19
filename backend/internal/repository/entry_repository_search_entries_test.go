@@ -1,9 +1,9 @@
 package repository_test
 
 import (
-	"github.com/kue02/krss/sdk/model"
 	"context"
 	"fmt"
+	"github.com/kue02/krss/sdk/model"
 	"testing"
 	"time"
 
