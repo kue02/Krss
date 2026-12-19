@@ -1617,18 +1617,6 @@ definitions:
       summary:
         type: string
     type: object
-  internal_handler.themeImportRequest:
-    properties:
-      id:
-        type: string
-    type: object
-  internal_handler.themeSearchResponse:
-    properties:
-      themes:
-        items:
-          $ref: '#/definitions/krss_backend_internal_service.ThemeSearchItem'
-        type: array
-    type: object
   internal_handler.translateRequest:
     properties:
       content:
@@ -1724,18 +1712,25 @@ definitions:
   internal_handler.updateFeedAIRequest:
     properties:
       autoSummary:
-        type: boolean
+        items:
+          type: integer
+        type: array
       autoTranslate:
-        type: boolean
+        items:
+          type: integer
+        type: array
       isR18:
-        description: IsR18：订阅级 R18 内容标记（迁移 43），nil = 保持原值不变。
-        type: boolean
+        items:
+          type: integer
+        type: array
       qualityAutoScore:
-        description: 'QualityAutoScore：订阅级自动质量打分三态（迁移 47，issue #12 阶段三），nil = 跟随全局类型范围。'
-        type: boolean
+        items:
+          type: integer
+        type: array
       readerMode:
-        description: ReaderMode：正文打开方式，nil = 跟随全局；true = 阅读模式，false = 原文
-        type: boolean
+        items:
+          type: integer
+        type: array
     type: object
   internal_handler.updateFeedFolderRequest:
     properties:
@@ -2024,17 +2019,6 @@ definitions:
         type: string
       total:
         type: integer
-    type: object
-  krss_backend_internal_service.ImportedTheme:
-    properties:
-      contents:
-        type: string
-      hasInclude:
-        type: boolean
-      label:
-        type: string
-      uiTheme:
-        type: string
     type: object
   krss_backend_internal_service.LocalFont:
     properties:
@@ -2575,28 +2559,6 @@ definitions:
       version:
         type: integer
     type: object
-  krss_backend_internal_service.ThemeImportResult:
-    properties:
-      extensionId:
-        type: string
-      themes:
-        items:
-          $ref: '#/definitions/krss_backend_internal_service.ImportedTheme'
-        type: array
-    type: object
-  krss_backend_internal_service.ThemeSearchItem:
-    properties:
-      description:
-        type: string
-      displayName:
-        type: string
-      extensionId:
-        type: string
-      installs:
-        type: integer
-      publisher:
-        type: string
-    type: object
   krss_backend_internal_service.UpdateAsset:
     properties:
       name:
@@ -2821,6 +2783,11 @@ definitions:
         allOf:
         - $ref: '#/definitions/plugin.Text'
         description: Title / Description 可以是字面量，也可以是 {"$t":"key"}。
+      variant:
+        description: |-
+          Variant 入口的画法（宿主定义的变体名；空 = 宿主默认画法）。目前只有 "entry"
+          （设置页里的整行入口）。未知取值被清空，不丢贡献。
+        type: string
       visible:
         description: Visible 缺省 true。false = 宿主不下发（贡献仍在册，但不渲染）。
         type: boolean
@@ -2926,6 +2893,13 @@ definitions:
       target:
         type: string
     type: object
+  plugin.DataFooter:
+    properties:
+      close:
+        $ref: '#/definitions/plugin.Text'
+      note:
+        $ref: '#/definitions/plugin.Text'
+    type: object
   plugin.DataSource:
     properties:
       action:
@@ -2939,13 +2913,24 @@ definitions:
       auto:
         description: Auto 打开模态框即查一次（缺省 true）。
         type: boolean
+      container:
+        description: Container query 模态框的容器（与 ModalSpec.Container 同口径；贡献同时给了 modal
+          时以 modal 为准）。
+        type: string
       debounceMs:
         description: DebounceMs >0 = 输入即查（防抖）；0 / 缺省 = 回车或点搜索按钮才查。
         type: integer
+      footer:
+        allOf:
+        - $ref: '#/definitions/plugin.DataFooter'
+        description: Footer 模态框页脚（说明文案 + 关闭按钮文案）；缺省 = 宿主不画页脚。
       item:
         allOf:
         - $ref: '#/definitions/plugin.ItemSpec'
         description: Item 结果行的组件与默认 props（每行 props 与它合并，行覆盖默认）。
+      keepResultsOnError:
+        description: KeepResultsOnError 查询失败时是否保留上一次的结果（缺省 false = 失败即换成错误视图）。
+        type: boolean
       params:
         additionalProperties: {}
         description: Params 固定参数，宿主原样带给动作。
@@ -2954,6 +2939,16 @@ definitions:
         allOf:
         - $ref: '#/definitions/plugin.Text'
         description: Placeholder 输入框占位文案。
+      rowState:
+        allOf:
+        - $ref: '#/definitions/plugin.RowState'
+        description: |-
+          RowState 行态推导：宿主拿每行 props[KeyProp] 当作效果 Effect 的入参，问执行器
+          「这条是不是已经生效」，据此把行内动作切到 done 态。
+      search:
+        allOf:
+        - $ref: '#/definitions/plugin.SearchSpec'
+        description: Search 搜索框的补充规格（按钮文案 / 回车是否提交）；缺省 = 宿主默认。
       states:
         allOf:
         - $ref: '#/definitions/plugin.DataStates'
@@ -3173,6 +3168,9 @@ definitions:
         items:
           $ref: '#/definitions/plugin.ComponentNode'
         type: array
+      container:
+        description: Container 模态框容器：heroui（缺省，K0 现有行为）| radix。未知取值被清空。
+        type: string
       description:
         $ref: '#/definitions/plugin.Text'
       footer:
@@ -3208,8 +3206,35 @@ definitions:
         items:
           type: string
         type: array
+      states:
+        allOf:
+        - $ref: '#/definitions/plugin.RowActionStates'
+        description: States 过渡态（pending = 执行中，done = 已生效）。
       style:
-        description: default | primary | danger
+        description: default | primary | danger | secondary
+        type: string
+    type: object
+  plugin.RowActionState:
+    properties:
+      disabled:
+        type: boolean
+      icon:
+        type: string
+      label:
+        $ref: '#/definitions/plugin.Text'
+    type: object
+  plugin.RowActionStates:
+    properties:
+      done:
+        $ref: '#/definitions/plugin.RowActionState'
+      pending:
+        $ref: '#/definitions/plugin.RowActionState'
+    type: object
+  plugin.RowState:
+    properties:
+      effect:
+        type: string
+      keyProp:
         type: string
     type: object
   plugin.SchemaAction:
@@ -3327,6 +3352,16 @@ definitions:
       key:
         type: string
     type: object
+  plugin.SearchSpec:
+    properties:
+      button:
+        allOf:
+        - $ref: '#/definitions/plugin.Text'
+        description: Button 搜索按钮文案；空 = 不画按钮。
+      submitOnEnter:
+        description: SubmitOnEnter 回车是否提交（缺省 false = 沿用 debounceMs 的口径）。
+        type: boolean
+    type: object
   plugin.Selection:
     properties:
       entryIds:
@@ -3376,8 +3411,14 @@ definitions:
       rows:
         description: Rows loading 态画几行骨架（缺省 3，1–10）。
         type: integer
+      shape:
+        description: Shape 骨架形状：row-card（行卡片骨架）；空 = 宿主默认。未知取值被清空。
+        type: string
       title:
         $ref: '#/definitions/plugin.Text'
+      variant:
+        description: Variant 状态的画法：dashed（虚线框）/ inline（行内条）；空 = 宿主默认。未知取值被清空。
+        type: string
     type: object
   plugin.Surface:
     enum:
@@ -3955,8 +3996,8 @@ paths:
     patch:
       consumes:
       - application/json
-      description: Per-feed override for auto translate / auto summary (null = follow
-        global)
+      description: Per-feed override for auto translate / auto summary / reader mode
+        / quality score / R18 (omitted = keep, null = follow global)
       parameters:
       - description: Feed ID
         in: path
@@ -7479,68 +7520,6 @@ paths:
       summary: Get starred count
       tags:
       - entries
-  /theme/marketplace/import:
-    post:
-      consumes:
-      - application/json
-      description: 下载指定扩展（publisher.extension）的最新 vsix，解析 package.json 的 contributes.themes，返回每个主题的
-        label / uiTheme / 是否 include / 主题 JSON 原文。只取配色，不执行任何主题代码。
-      parameters:
-      - description: 扩展 id，形如 publisher.extension
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/internal_handler.themeImportRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/krss_backend_internal_service.ThemeImportResult'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-        "502":
-          description: Bad Gateway
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-      summary: Import a VS Code Marketplace theme
-      tags:
-      - theme
-  /theme/marketplace/search:
-    get:
-      description: 在 Marketplace 的 Themes 类目下搜索配色主题（自动过滤文件/产品图标类主题）。q 为空返回最热门的一批；limit
-        默认 20，夹在 1..40。
-      parameters:
-      - description: 搜索关键字
-        in: query
-        name: q
-        type: string
-      - description: 返回条数（默认 20，最大 40）
-        in: query
-        name: limit
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/internal_handler.themeSearchResponse'
-        "502":
-          description: Bad Gateway
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-      summary: Search VS Code Marketplace themes
-      tags:
-      - theme
   /tts:
     post:
       consumes:

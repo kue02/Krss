@@ -3,6 +3,7 @@ package http_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"krss/backend/internal/handler"
@@ -80,7 +81,6 @@ func TestNewRouter_RegistersRoutes(t *testing.T) {
 		exportHandler,
 		backupHandler,
 		handler.NewUpdateHandler(nil),
-		handler.NewThemeMarketplaceHandler(service.NewThemeMarketplaceService(nil)),
 		authService,
 		"",
 		true,
@@ -102,9 +102,10 @@ func TestNewRouter_RegistersRoutes(t *testing.T) {
 	require.True(t, hasRoute(e, http.MethodPost, "/mcp"))
 	// 检查自身更新
 	require.True(t, hasRoute(e, http.MethodGet, "/api/update/check"))
-	// 主题商店：搜索 + 导入（VS Code Marketplace，只取配色）
-	require.True(t, hasRoute(e, http.MethodGet, "/api/theme/marketplace/search"))
-	require.True(t, hasRoute(e, http.MethodPost, "/api/theme/marketplace/import"))
+	// 主题商店已整体迁到外部插件 vscode-theme-store：宿主不再有任何 /api/theme/marketplace/* 路由
+	require.False(t, hasRoute(e, http.MethodGet, "/api/theme/marketplace/search"))
+	require.False(t, hasRoute(e, http.MethodPost, "/api/theme/marketplace/import"))
+	require.False(t, hasRoutePrefix(e, "/api/theme/marketplace/"))
 }
 
 func TestNewRouter_SwaggerDisabled(t *testing.T) {
@@ -171,7 +172,6 @@ func TestNewRouter_SwaggerDisabled(t *testing.T) {
 		exportHandler,
 		backupHandler,
 		handler.NewUpdateHandler(nil),
-		handler.NewThemeMarketplaceHandler(service.NewThemeMarketplaceService(nil)),
 		authService,
 		"",
 		false,
@@ -248,7 +248,6 @@ func TestNewRouter_LogoutRouteIsPublic(t *testing.T) {
 		exportHandler,
 		backupHandler,
 		handler.NewUpdateHandler(nil),
-		handler.NewThemeMarketplaceHandler(service.NewThemeMarketplaceService(nil)),
 		authService,
 		"",
 		false,
@@ -339,7 +338,6 @@ func TestNewRouter_UpdateCheckRequiresAuth(t *testing.T) {
 		exportHandler,
 		backupHandler,
 		handler.NewUpdateHandler(nil),
-		handler.NewThemeMarketplaceHandler(service.NewThemeMarketplaceService(nil)),
 		authService,
 		"",
 		false,
@@ -365,6 +363,16 @@ func TestNewRouter_UpdateCheckRequiresAuth(t *testing.T) {
 func hasRoute(e *echo.Echo, method, path string) bool {
 	for _, r := range e.Routes() {
 		if r.Method == method && r.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
+// hasRoutePrefix 判断是否还有任何挂在某个前缀下的路由（零残留负断言用）。
+func hasRoutePrefix(e *echo.Echo, prefix string) bool {
+	for _, r := range e.Routes() {
+		if strings.HasPrefix(r.Path, prefix) {
 			return true
 		}
 	}

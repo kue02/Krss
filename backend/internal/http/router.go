@@ -33,7 +33,6 @@ func NewRouter(
 	exportHandler *handler.ExportHandler,
 	backupHandler *handler.BackupHandler,
 	updateHandler *handler.UpdateHandler,
-	themeMarketplaceHandler *handler.ThemeMarketplaceHandler,
 	authService service.AuthService,
 	staticDir string,
 	enableSwagger bool,
@@ -82,8 +81,6 @@ func NewRouter(
 	exportHandler.RegisterRoutes(api)
 	backupHandler.RegisterRoutes(api)
 	updateHandler.RegisterRoutes(api)
-	// 主题商店（VS Code Marketplace 主题搜索 + 导入，只取配色）
-	themeMarketplaceHandler.RegisterRoutes(api)
 
 	// MCP 出向端点 /mcp：**不走 JWT** —— 它用长期 token（MCP 客户端只会带这个）
 	mcpEndpointHandler.RegisterRoutes(e)

@@ -249,11 +249,8 @@ func main() {
 	backupHandler := handler.NewBackupHandler(service.NewBackupService(folderRepo, feedRepo, settingsRepo, pluginRepo, mcpServerRepo))
 	// 检查自身更新：GitHub 最新 Release 对比运行版本，服务层 10 分钟缓存；出网走统一 ClientFactory（继承代理）。
 	updateHandler := handler.NewUpdateHandler(service.NewUpdateService(clientFactory))
-	// 主题商店：VS Code Marketplace 主题搜索 + 导入（只取配色）。出网走统一 ClientFactory（继承代理，国内访问 marketplace 需要代理）。
-	themeMarketplaceService := service.NewThemeMarketplaceService(clientFactory)
-	themeMarketplaceHandler := handler.NewThemeMarketplaceHandler(themeMarketplaceService)
 
-	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, themeMarketplaceHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
+	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
 	pprofServer := startPprofServer(cfg.PprofAddr)
 
 	// 定时刷新：间隔来自设置（设置 → 高级 → 拉取），每轮重新读一次 —— 改完下一轮生效，不用重启

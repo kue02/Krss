@@ -713,7 +713,7 @@ const docTemplate = `{
         },
         "/api/feeds/{id}/ai": {
             "patch": {
-                "description": "Per-feed override for auto translate / auto summary (null = follow global)",
+                "description": "Per-feed override for auto translate / auto summary / reader mode / quality score / R18 (omitted = keep, null = follow global)",
                 "consumes": [
                     "application/json"
                 ],
@@ -5967,98 +5967,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/theme/marketplace/import": {
-            "post": {
-                "description": "下载指定扩展（publisher.extension）的最新 vsix，解析 package.json 的 contributes.themes，返回每个主题的 label / uiTheme / 是否 include / 主题 JSON 原文。只取配色，不执行任何主题代码。",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "theme"
-                ],
-                "summary": "Import a VS Code Marketplace theme",
-                "parameters": [
-                    {
-                        "description": "扩展 id，形如 publisher.extension",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.themeImportRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/krss_backend_internal_service.ThemeImportResult"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.errorResponse"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.errorResponse"
-                        }
-                    },
-                    "502": {
-                        "description": "Bad Gateway",
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.errorResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/theme/marketplace/search": {
-            "get": {
-                "description": "在 Marketplace 的 Themes 类目下搜索配色主题（自动过滤文件/产品图标类主题）。q 为空返回最热门的一批；limit 默认 20，夹在 1..40。",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "theme"
-                ],
-                "summary": "Search VS Code Marketplace themes",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "搜索关键字",
-                        "name": "q",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
-                        "description": "返回条数（默认 20，最大 40）",
-                        "name": "limit",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.themeSearchResponse"
-                        }
-                    },
-                    "502": {
-                        "description": "Bad Gateway",
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.errorResponse"
-                        }
-                    }
-                }
-            }
-        },
         "/tts": {
             "post": {
                 "description": "Proxy text to the configured OpenAI-compatible /audio/speech upstream and stream the audio back.",
@@ -8600,25 +8508,6 @@ const docTemplate = `{
                 }
             }
         },
-        "internal_handler.themeImportRequest": {
-            "type": "object",
-            "properties": {
-                "id": {
-                    "type": "string"
-                }
-            }
-        },
-        "internal_handler.themeSearchResponse": {
-            "type": "object",
-            "properties": {
-                "themes": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/krss_backend_internal_service.ThemeSearchItem"
-                    }
-                }
-            }
-        },
         "internal_handler.translateRequest": {
             "type": "object",
             "properties": {
@@ -8764,22 +8653,34 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "autoSummary": {
-                    "type": "boolean"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "autoTranslate": {
-                    "type": "boolean"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "isR18": {
-                    "description": "IsR18：订阅级 R18 内容标记（迁移 43），nil = 保持原值不变。",
-                    "type": "boolean"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "qualityAutoScore": {
-                    "description": "QualityAutoScore：订阅级自动质量打分三态（迁移 47，issue #12 阶段三），nil = 跟随全局类型范围。",
-                    "type": "boolean"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "readerMode": {
-                    "description": "ReaderMode：正文打开方式，nil = 跟随全局；true = 阅读模式，false = 原文",
-                    "type": "boolean"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 }
             }
         },
@@ -9204,23 +9105,6 @@ const docTemplate = `{
                 },
                 "total": {
                     "type": "integer"
-                }
-            }
-        },
-        "krss_backend_internal_service.ImportedTheme": {
-            "type": "object",
-            "properties": {
-                "contents": {
-                    "type": "string"
-                },
-                "hasInclude": {
-                    "type": "boolean"
-                },
-                "label": {
-                    "type": "string"
-                },
-                "uiTheme": {
-                    "type": "string"
                 }
             }
         },
@@ -10011,40 +9895,6 @@ const docTemplate = `{
                 }
             }
         },
-        "krss_backend_internal_service.ThemeImportResult": {
-            "type": "object",
-            "properties": {
-                "extensionId": {
-                    "type": "string"
-                },
-                "themes": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/krss_backend_internal_service.ImportedTheme"
-                    }
-                }
-            }
-        },
-        "krss_backend_internal_service.ThemeSearchItem": {
-            "type": "object",
-            "properties": {
-                "description": {
-                    "type": "string"
-                },
-                "displayName": {
-                    "type": "string"
-                },
-                "extensionId": {
-                    "type": "string"
-                },
-                "installs": {
-                    "type": "integer"
-                },
-                "publisher": {
-                    "type": "string"
-                }
-            }
-        },
         "krss_backend_internal_service.UpdateAsset": {
             "type": "object",
             "properties": {
@@ -10368,6 +10218,10 @@ const docTemplate = `{
                         }
                     ]
                 },
+                "variant": {
+                    "description": "Variant 入口的画法（宿主定义的变体名；空 = 宿主默认画法）。目前只有 \"entry\"\n（设置页里的整行入口）。未知取值被清空，不丢贡献。",
+                    "type": "string"
+                },
                 "visible": {
                     "description": "Visible 缺省 true。false = 宿主不下发（贡献仍在册，但不渲染）。",
                     "type": "boolean"
@@ -10501,6 +10355,17 @@ const docTemplate = `{
                 }
             }
         },
+        "plugin.DataFooter": {
+            "type": "object",
+            "properties": {
+                "close": {
+                    "$ref": "#/definitions/plugin.Text"
+                },
+                "note": {
+                    "$ref": "#/definitions/plugin.Text"
+                }
+            }
+        },
         "plugin.DataSource": {
             "type": "object",
             "properties": {
@@ -10519,9 +10384,21 @@ const docTemplate = `{
                     "description": "Auto 打开模态框即查一次（缺省 true）。",
                     "type": "boolean"
                 },
+                "container": {
+                    "description": "Container query 模态框的容器（与 ModalSpec.Container 同口径；贡献同时给了 modal 时以 modal 为准）。",
+                    "type": "string"
+                },
                 "debounceMs": {
                     "description": "DebounceMs \u003e0 = 输入即查（防抖）；0 / 缺省 = 回车或点搜索按钮才查。",
                     "type": "integer"
+                },
+                "footer": {
+                    "description": "Footer 模态框页脚（说明文案 + 关闭按钮文案）；缺省 = 宿主不画页脚。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.DataFooter"
+                        }
+                    ]
                 },
                 "item": {
                     "description": "Item 结果行的组件与默认 props（每行 props 与它合并，行覆盖默认）。",
@@ -10530,6 +10407,10 @@ const docTemplate = `{
                             "$ref": "#/definitions/plugin.ItemSpec"
                         }
                     ]
+                },
+                "keepResultsOnError": {
+                    "description": "KeepResultsOnError 查询失败时是否保留上一次的结果（缺省 false = 失败即换成错误视图）。",
+                    "type": "boolean"
                 },
                 "params": {
                     "description": "Params 固定参数，宿主原样带给动作。",
@@ -10541,6 +10422,22 @@ const docTemplate = `{
                     "allOf": [
                         {
                             "$ref": "#/definitions/plugin.Text"
+                        }
+                    ]
+                },
+                "rowState": {
+                    "description": "RowState 行态推导：宿主拿每行 props[KeyProp] 当作效果 Effect 的入参，问执行器\n「这条是不是已经生效」，据此把行内动作切到 done 态。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.RowState"
+                        }
+                    ]
+                },
+                "search": {
+                    "description": "Search 搜索框的补充规格（按钮文案 / 回车是否提交）；缺省 = 宿主默认。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.SearchSpec"
                         }
                     ]
                 },
@@ -10875,6 +10772,10 @@ const docTemplate = `{
                         "$ref": "#/definitions/plugin.ComponentNode"
                     }
                 },
+                "container": {
+                    "description": "Container 模态框容器：heroui（缺省，K0 现有行为）| radix。未知取值被清空。",
+                    "type": "string"
+                },
                 "description": {
                     "$ref": "#/definitions/plugin.Text"
                 },
@@ -10928,8 +10829,52 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "states": {
+                    "description": "States 过渡态（pending = 执行中，done = 已生效）。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.RowActionStates"
+                        }
+                    ]
+                },
                 "style": {
-                    "description": "default | primary | danger",
+                    "description": "default | primary | danger | secondary",
+                    "type": "string"
+                }
+            }
+        },
+        "plugin.RowActionState": {
+            "type": "object",
+            "properties": {
+                "disabled": {
+                    "type": "boolean"
+                },
+                "icon": {
+                    "type": "string"
+                },
+                "label": {
+                    "$ref": "#/definitions/plugin.Text"
+                }
+            }
+        },
+        "plugin.RowActionStates": {
+            "type": "object",
+            "properties": {
+                "done": {
+                    "$ref": "#/definitions/plugin.RowActionState"
+                },
+                "pending": {
+                    "$ref": "#/definitions/plugin.RowActionState"
+                }
+            }
+        },
+        "plugin.RowState": {
+            "type": "object",
+            "properties": {
+                "effect": {
+                    "type": "string"
+                },
+                "keyProp": {
                     "type": "string"
                 }
             }
@@ -11097,6 +11042,23 @@ const docTemplate = `{
                 }
             }
         },
+        "plugin.SearchSpec": {
+            "type": "object",
+            "properties": {
+                "button": {
+                    "description": "Button 搜索按钮文案；空 = 不画按钮。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/plugin.Text"
+                        }
+                    ]
+                },
+                "submitOnEnter": {
+                    "description": "SubmitOnEnter 回车是否提交（缺省 false = 沿用 debounceMs 的口径）。",
+                    "type": "boolean"
+                }
+            }
+        },
         "plugin.Selection": {
             "type": "object",
             "properties": {
@@ -11171,8 +11133,16 @@ const docTemplate = `{
                     "description": "Rows loading 态画几行骨架（缺省 3，1–10）。",
                     "type": "integer"
                 },
+                "shape": {
+                    "description": "Shape 骨架形状：row-card（行卡片骨架）；空 = 宿主默认。未知取值被清空。",
+                    "type": "string"
+                },
                 "title": {
                     "$ref": "#/definitions/plugin.Text"
+                },
+                "variant": {
+                    "description": "Variant 状态的画法：dashed（虚线框）/ inline（行内条）；空 = 宿主默认。未知取值被清空。",
+                    "type": "string"
                 }
             }
         },
