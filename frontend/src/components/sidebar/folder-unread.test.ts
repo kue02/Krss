@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { Folder, Feed, ContentType } from "@/types/api";
-import { computeFolderUnreadCounts } from "./folder-unread";
+import { computeFolderUnreadCounts, filterUnreadSubtree } from "./folder-unread";
 
 function makeFolder(
   id: string,
@@ -118,5 +118,83 @@ describe("computeFolderUnreadCounts", () => {
     // 每个文件夹都能拿到环内互相贡献的合计，且不挂死
     expect(counts.get("a")).toBe(5);
     expect(counts.get("b")).toBe(5);
+  });
+});
+
+describe("filterUnreadSubtree", () => {
+  it("removes feeds with no unread and keeps feeds with unread", () => {
+    const folders = [makeFolder("f1")];
+    const feeds = [makeFeed("a", "f1"), makeFeed("b", "f1")];
+    const result = filterUnreadSubtree(folders, feeds, unreadMap({ a: 2 }));
+    expect(result.feeds.map((feed) => feed.id)).toEqual(["a"]);
+    expect(result.folders.map((folder) => folder.id)).toEqual(["f1"]);
+  });
+
+  it("keeps a parent folder that has no direct feeds but a child with unread", () => {
+    const folders = [
+      makeFolder("parent"),
+      makeFolder("child", "parent"),
+      makeFolder("emptyChild", "parent"),
+    ];
+    const feeds = [makeFeed("a", "child")];
+    const result = filterUnreadSubtree(folders, feeds, unreadMap({ a: 4 }));
+    expect(result.folders.map((folder) => folder.id)).toEqual([
+      "parent",
+      "child",
+    ]);
+    expect(result.feeds.map((feed) => feed.id)).toEqual(["a"]);
+  });
+
+  it("drops a folder subtree that has no unread anywhere", () => {
+    const folders = [
+      makeFolder("keep"),
+      makeFolder("drop"),
+      makeFolder("dropChild", "drop"),
+    ];
+    const feeds = [
+      makeFeed("x", "keep"),
+      makeFeed("y", "keep"),
+      makeFeed("z", "dropChild"),
+    ];
+    const result = filterUnreadSubtree(
+      folders,
+      feeds,
+      unreadMap({ x: 1, z: 0 }),
+    );
+    expect(result.folders.map((folder) => folder.id)).toEqual(["keep"]);
+    expect(result.feeds.map((feed) => feed.id)).toEqual(["x"]);
+  });
+
+  it("keeps uncategorized feeds only when they have unread", () => {
+    const feeds = [makeFeed("unread"), makeFeed("read")];
+    const result = filterUnreadSubtree([], feeds, unreadMap({ unread: 3 }));
+    expect(result.folders).toEqual([]);
+    expect(result.feeds.map((feed) => feed.id)).toEqual(["unread"]);
+  });
+
+  it("handles deep nesting and empty input", () => {
+    const folders = [
+      makeFolder("grandparent"),
+      makeFolder("parent", "grandparent"),
+      makeFolder("child", "parent"),
+      makeFolder("elsewhere"),
+    ];
+    const feeds = [makeFeed("a", "child"), makeFeed("b", "elsewhere")];
+    const result = filterUnreadSubtree(
+      folders,
+      feeds,
+      unreadMap({ a: 1, b: 0 }),
+    );
+    expect(result.folders.map((folder) => folder.id)).toEqual([
+      "grandparent",
+      "parent",
+      "child",
+    ]);
+    expect(result.feeds.map((feed) => feed.id)).toEqual(["a"]);
+
+    expect(filterUnreadSubtree([], [], unreadMap({}))).toEqual({
+      folders: [],
+      feeds: [],
+    });
   });
 });
