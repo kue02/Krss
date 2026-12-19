@@ -203,7 +203,7 @@ export function FeedContextMenuItems({
             onClick={() => onDelete(feed.id)}
           >
             <Trash2 className="size-4 shrink-0" />
-            {t("actions.delete")}
+            {t("actions.unsubscribe")}
           </ContextMenuItem>
         </>
       )}

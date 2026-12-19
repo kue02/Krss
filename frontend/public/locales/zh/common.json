@@ -80,6 +80,7 @@
     "copy_failed": "复制失败，请手动复制",
     "refresh": "刷新",
     "delete": "删除",
+    "unsubscribe": "取消订阅",
     "move_to_folder": "移动到文件夹",
     "move_to_root": "移到顶层",
     "no_folder": "无文件夹",

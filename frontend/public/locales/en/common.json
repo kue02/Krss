@@ -80,6 +80,7 @@
     "copy_failed": "Copy failed, please copy manually",
     "refresh": "Refresh",
     "delete": "Delete",
+    "unsubscribe": "Unsubscribe",
     "move_to_folder": "Move to Folder",
     "move_to_root": "Move to Top Level",
     "no_folder": "No Folder",
