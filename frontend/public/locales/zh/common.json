@@ -334,28 +334,10 @@
     "accent_hex": "十六进制色值",
     "accent_shuffle": "随机配色",
     "import": {
-      "button": "从 VS Code 商店导入主题",
-      "button_hint": "搜索 VS Code Marketplace 的配色，一键导入",
-      "title": "导入 VS Code 主题",
-      "desc": "搜索 VS Code Marketplace 的配色主题，只导入配色（不含语法高亮）",
-      "search_placeholder": "搜索主题名称，如 One Dark Pro",
-      "search": "搜索",
-      "search_failed": "搜索失败：{{message}}",
-      "import": "导入",
-      "importing": "导入中…",
-      "installs": "{{n}} 次安装",
-      "success": "已导入 {{n}} 个主题",
-      "skipped_include": "{{n}} 个主题依赖 include，暂不支持导入",
-      "failed": "{{n}} 个主题导入失败",
-      "empty": "没有找到可导入的颜色主题",
-      "no_results": "未找到匹配的主题",
       "delete": "删除导入的主题",
       "delete_title": "删除导入的主题",
       "delete_confirm": "确定删除这个导入的主题吗？删除后该配色将从所有设备移除。",
-      "imported": "已导入",
-      "sync_note": "导入的配色会同步到你的所有设备",
-      "cancel": "取消",
-      "close": "关闭"
+      "cancel": "取消"
     }
   },
   "language": {
@@ -2170,6 +2152,11 @@
       "plugin_reported": "插件执行失败",
       "unreachable": "插件没有响应",
       "generic": "插件动作失败"
+    },
+    "effect": {
+      "unknown": "宿主不认识这个效果 {{effect}}",
+      "forbidden": "插件没有获得执行 {{effect}} 所需的授权",
+      "failed": "宿主执行 {{effect}} 失败"
     },
     "unknown_kind": "插件返回了宿主不认识的结果类型 {{kind}}",
     "invalid_payload": "插件返回的 {{kind}} 结果格式不正确"

@@ -75,12 +75,6 @@ import type {
   MCPTestResult,
   MCPToolsResponse,
 } from "@/types/mcp";
-import type {
-  ThemeMarketplaceItem,
-  ThemeMarketplaceSearchResponse,
-  ImportedVscodeTheme,
-  ThemeMarketplaceImportResponse,
-} from "@/types/theme-marketplace";
 
 // 登录 token 存 localStorage（键名见 LS_KEYS.authToken）
 const TOKEN_SPEC = LS_KEYS.authToken;
@@ -2084,40 +2078,6 @@ export async function createMCPOutboundToken(): Promise<MCPOutboundTokenResponse
 
 export async function revokeMCPOutboundToken(): Promise<void> {
   return request<void>("/api/mcp/outbound/token", { method: "DELETE" });
-}
-
-
-// ---------- VS Code 主题商店导入（只取配色） ----------
-
-/** 搜索 VS Code Marketplace 主题。后端返回的 installs 可能缺失，统一兜底。 */
-export async function searchThemeMarketplace(
-  query: string,
-  limit = 20,
-): Promise<ThemeMarketplaceItem[]> {
-  const params = new URLSearchParams({
-    q: query,
-    limit: String(limit),
-  });
-  const url = `${API_BASE_URL}/api/theme/marketplace/search?${params.toString()}`;
-  const response = await fetchWithAuth(url, { method: "GET" });
-  const data = (await parseResponse(response)) as ThemeMarketplaceSearchResponse | null;
-  return data?.themes ?? [];
-}
-
-/** 导入指定扩展里的所有主题（返回每套主题的 JSON 原文与 hasInclude 标记）。 */
-export async function importThemeMarketplace(
-  id: string,
-): Promise<{ extensionId: string; themes: ImportedVscodeTheme[] }> {
-  const url = `${API_BASE_URL}/api/theme/marketplace/import`;
-  const response = await fetchWithAuth(url, {
-    method: "POST",
-    body: JSON.stringify({ id }),
-  });
-  const data = (await parseResponse(response)) as ThemeMarketplaceImportResponse | null;
-  if (!data) {
-    throw new ApiError("导入失败：后端返回了空响应", 0);
-  }
-  return { extensionId: data.extensionId, themes: data.themes ?? [] };
 }
 
 // ---------------------------------------------------------------------------

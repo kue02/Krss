@@ -334,28 +334,10 @@
     "accent_hex": "Hex color",
     "accent_shuffle": "Shuffle color",
     "import": {
-      "button": "Import theme from VS Code Marketplace",
-      "button_hint": "Search VS Code Marketplace colors and import in one click",
-      "title": "Import VS Code theme",
-      "desc": "Search color themes on the VS Code Marketplace; only colors are imported (no syntax highlighting)",
-      "search_placeholder": "Search themes, e.g. One Dark Pro",
-      "search": "Search",
-      "search_failed": "Search failed: {{message}}",
-      "import": "Import",
-      "importing": "Importing…",
-      "installs": "{{n}} installs",
-      "success": "Imported {{n}} theme(s)",
-      "skipped_include": "{{n}} theme(s) depend on include and were skipped",
-      "failed": "{{n}} theme(s) failed to import",
-      "empty": "No importable color theme found",
-      "no_results": "No matching themes",
       "delete": "Delete imported theme",
       "delete_title": "Delete imported theme",
       "delete_confirm": "Delete this imported theme? It will be removed from all your devices.",
-      "imported": "Imported",
-      "sync_note": "Imported colors sync to all your devices",
-      "cancel": "Cancel",
-      "close": "Close"
+      "cancel": "Cancel"
     }
   },
   "language": {
@@ -2170,6 +2152,11 @@
       "plugin_reported": "The plugin reported an error",
       "unreachable": "The plugin did not respond",
       "generic": "The plugin action failed"
+    },
+    "effect": {
+      "unknown": "The host does not know the effect {{effect}}",
+      "forbidden": "The plugin is not granted the capability required for {{effect}}",
+      "failed": "The host failed to run {{effect}}"
     },
     "unknown_kind": "The plugin returned a result type the host does not understand: {{kind}}",
     "invalid_payload": "The plugin returned a malformed {{kind}} result"

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, EmptyState, SearchField, Skeleton } from "@heroui/react";
+import { Alert, Button, EmptyState, Input, SearchField, Skeleton, Spinner } from "@heroui/react";
+import { ArrowRight } from "lucide-react";
 import { ContextMenuItem } from "@/components/ui/context-menu";
 import { showToast } from "@/stores/toast-store";
 import { cn } from "@/lib/utils";
@@ -9,23 +10,27 @@ import { invokePluginAction } from "./api";
 import {
   ComponentTree,
   ListItemView,
+  pickRowText,
   type ResolvedRowAction,
 } from "./ComponentTree";
 import { PluginFieldControl } from "./fields";
 import { PluginIcon } from "./icons";
 import { PluginModal } from "./PluginModal";
+import { PluginRadixModal } from "./PluginRadixModal";
 import { ActionResultView } from "./action-result";
 import { fitsAreaSelection } from "./area-selection";
 import {
   areaEntryKind,
   asString,
   pluginLang,
-  resolveText,
   stateRows,
   type AreaContribution,
   type ChipTone,
   type DataItem,
   type DataSource,
+  type ModalContainer,
+  type ModalSize,
+  type RowStateSpec,
   type StateSpec,
   type TextContext,
 } from "./areas";
@@ -35,6 +40,15 @@ import {
   type AreaOutcome,
   type HostErrorState,
 } from "./areaResult";
+import {
+  applyHostEffectSelections,
+  getHostEffect,
+  hostEffectMessages,
+  resolvePluginMessage,
+  runHostEffects,
+  subscribeHostEffectChanges,
+  type HostEffect,
+} from "./host-effects";
 import {
   openAreaView,
   useAreaHostStore,
@@ -99,6 +113,8 @@ interface AreaInvokeInput {
 interface AreaRunner {
   invoke: (input: AreaInvokeInput) => Promise<{ result: PluginInvokeResult; outcome: AreaOutcome }>;
   present: (outcome: AreaOutcome) => void;
+  /** 执行一批宿主效果（结果 kind = `hostEffects`）：注册表 → 授权门 → 执行器 → toast → 写后偏好 */
+  runEffects: (effects: readonly HostEffect[]) => Promise<void>;
 }
 
 /**
@@ -112,6 +128,7 @@ function useAreaRunner(contribution: AreaContribution, selection: PluginSelectio
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const lang = pluginLang(i18n.language);
+  const { ctx } = usePluginText(contribution.plugin);
 
   const invoke = useCallback(
     async (input: AreaInvokeInput) => {
@@ -138,6 +155,44 @@ function useAreaRunner(contribution: AreaContribution, selection: PluginSelectio
     [contribution.area, contribution.plugin, contribution.refresh, lang, queryClient, selection],
   );
 
+  const runEffects = useCallback(
+    async (effects: readonly HostEffect[]) => {
+      const outcomes = await runHostEffects(effects, { pluginId: contribution.plugin });
+      for (const outcome of outcomes) {
+        if (outcome.type === "applied") {
+          applyHostEffectSelections(outcome.result.selections ?? []);
+          for (const message of hostEffectMessages(outcome.result)) {
+            showToast(resolvePluginMessage(ctx, message));
+          }
+          continue;
+        }
+        if (outcome.type === "unknown") {
+          openAreaView({
+            kind: "notice",
+            tone: "danger",
+            title: t("plugin_area.effect.unknown", { effect: outcome.effect }),
+          });
+          continue;
+        }
+        if (outcome.type === "forbidden") {
+          openAreaView({
+            kind: "notice",
+            tone: "danger",
+            title: t("plugin_area.effect.forbidden", { effect: outcome.effect }),
+          });
+          continue;
+        }
+        openAreaView({
+          kind: "notice",
+          tone: "danger",
+          title: t("plugin_area.effect.failed", { effect: outcome.effect }),
+          description: outcome.error instanceof Error ? outcome.error.message : undefined,
+        });
+      }
+    },
+    [contribution.plugin, ctx, t],
+  );
+
   const present = useCallback(
     (outcome: AreaOutcome) => {
       switch (outcome.type) {
@@ -155,6 +210,9 @@ function useAreaRunner(contribution: AreaContribution, selection: PluginSelectio
         case "data":
           openAreaView({ kind: "data", plugin: contribution.plugin, payload: outcome.payload });
           return;
+        case "hostEffects":
+          void runEffects(outcome.effects);
+          return;
         case "unknown":
           openAreaView({
             kind: "notice",
@@ -171,10 +229,10 @@ function useAreaRunner(contribution: AreaContribution, selection: PluginSelectio
           return;
       }
     },
-    [contribution.plugin, t],
+    [contribution.plugin, runEffects, t],
   );
 
-  return { invoke, present };
+  return { invoke, present, runEffects };
 }
 
 /** 一次失败的调用：把错误态压成一层宿主提示（403 / 422 / 502 各说各的）。 */
@@ -248,6 +306,34 @@ export function AreaEntry({ contribution, selection, variant, className }: AreaE
 
   const label = kind === "action" ? t("plugin_area.run") : t("plugin_area.open");
   const icon = <PluginIcon name={contribution.icon} className="size-4 shrink-0 text-muted-foreground" />;
+
+  // 贡献自报「整行入口」（`variant: "entry"`）：虚线整行按钮 = 图标块 + 两行文案 + 右箭头
+  if (contribution.variant === "entry" && variant !== "menu" && variant !== "row") {
+    return (
+      <Button
+        variant="outline"
+        onPress={open}
+        isDisabled={busy}
+        isPending={busy}
+        className={cn(
+          "h-auto w-full justify-start gap-3 rounded-xl border-dashed border-border/70 px-3 py-2.5 text-left",
+          className,
+        )}
+        data-slot="plugin-area-entry"
+      >
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+          <PluginIcon name={contribution.icon} className="size-5" strokeWidth={1.75} />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="text-sm font-medium text-foreground">{title}</span>
+          {description && (
+            <span className="truncate text-xs text-muted-foreground">{description}</span>
+          )}
+        </span>
+        <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
+      </Button>
+    );
+  }
 
   if (variant === "menu") {
     return (
@@ -395,9 +481,44 @@ type QueryStatus = "idle" | "loading" | "ready" | "empty" | "error";
 
 const BADGE_TONES: readonly ChipTone[] = ["neutral", "info", "success", "warning", "danger"];
 
+/* ------------------------------------------------------------------ 数据源面板快照 */
+
+/**
+ * 宿主只画栈顶那一层：数据源面板上面压了别的层（详情 / 确认框）时它会卸载，
+ * 关掉上面那层又重新挂载 —— 打开即查的 `autoRanRef` 跟着重置，于是**多打一次探测请求**。
+ * 这里只在「这一层还在栈里、只是被盖住」时把面板状态留一份，回来时原样接上；
+ * 这一层真被关掉（不在栈里了）就把快照丢掉，不做跨会话缓存。
+ */
+interface QuerySnapshot {
+  input: string;
+  status: QueryStatus;
+  items: DataItem[];
+  total: number;
+  error: HostErrorState | null;
+  searched: boolean;
+  queried: string;
+}
+
+const querySnapshots = new Map<string, QuerySnapshot>();
+
+function querySnapshotKey(contribution: AreaContribution, selection: unknown): string {
+  return `${contribution.id}\u0000${JSON.stringify(selection ?? null)}`;
+}
+
+function isAreaViewOpen(view: AreaView): boolean {
+  return useAreaHostStore.getState().stack.includes(view);
+}
+
 function badgeTone(value: unknown): ChipTone | undefined {
   const raw = asString(value);
   return raw && (BADGE_TONES as readonly string[]).includes(raw) ? (raw as ChipTone) : undefined;
+}
+
+/** 行态：这一行交给哪个宿主效果判「是否已完成」（执行器没注册就当没完成）。 */
+function isRowApplied(rowState: RowStateSpec, item: DataItem): boolean {
+  const executor = getHostEffect(rowState.effect);
+  if (!executor) return false;
+  return executor.isApplied(item.props?.[rowState.keyProp]);
 }
 
 function StateBlock({
@@ -440,11 +561,15 @@ function AreaRow({
   if (component === "list-item") {
     return (
       <ListItemView
-        title={resolveText(props.title, ctx)}
-        subtitle={resolveText(props.subtitle, ctx) || undefined}
+        title={pickRowText(props, "title", ctx)}
+        subtitle={pickRowText(props, "subtitle", ctx) || undefined}
+        description={pickRowText(props, "description", ctx) || undefined}
         avatar={asString(props.avatar)}
-        badge={resolveText(props.badge, ctx) || undefined}
+        avatarText={props.avatarText === true}
+        badge={pickRowText(props, "badge", ctx) || undefined}
         badgeTone={badgeTone(props.badgeTone)}
+        badgeVariant={props.badgeVariant === "default" ? "default" : undefined}
+        variant={props.variant === "card" ? "card" : undefined}
         actions={actions}
         onAction={onAction}
       />
@@ -470,23 +595,61 @@ function AreaQueryPanelBody({
   contribution,
   selection,
   source,
-}: AreaQueryPanelProps & { source: DataSource }) {
+  layout = "stack",
+  view,
+}: AreaQueryPanelProps & {
+  source: DataSource;
+  layout?: "stack" | "modal";
+  /** 这一层在栈里的那一份（只有关掉上面那层还要回来时才给） */
+  view?: AreaView;
+}) {
   const { t } = useTranslation();
   const { ctx, text } = usePluginText(contribution.plugin);
   const { invoke, present } = useAreaRunner(contribution, selection);
 
-  const [input, setInput] = useState("");
-  const [status, setStatus] = useState<QueryStatus>("idle");
-  const [items, setItems] = useState<DataItem[]>([]);
-  const [total, setTotal] = useState(0);
-  const [error, setError] = useState<HostErrorState | null>(null);
+  const snapshotKey = view ? querySnapshotKey(contribution, selection) : null;
+  // 只在挂载时取一次：取走即删，免得下一轮挂载拿到上一轮的旧结果
+  const [restored] = useState<QuerySnapshot | null>(() => {
+    if (!snapshotKey) return null;
+    const snapshot = querySnapshots.get(snapshotKey) ?? null;
+    querySnapshots.delete(snapshotKey);
+    return snapshot;
+  });
+
+  const [input, setInput] = useState(() => restored?.input ?? "");
+  const [status, setStatus] = useState<QueryStatus>(() => restored?.status ?? "idle");
+  const [items, setItems] = useState<DataItem[]>(() => restored?.items ?? []);
+  const [total, setTotal] = useState(() => restored?.total ?? 0);
+  const [error, setError] = useState<HostErrorState | null>(() => restored?.error ?? null);
   const [rowError, setRowError] = useState<HostErrorState | null>(null);
   const [pendingRow, setPendingRow] = useState<string | null>(null);
   const [typed, setTyped] = useState(false);
+  /** 至少成功查过一轮（失败不算）：keep 模式下据此决定画不画空态 */
+  const [searched, setSearched] = useState(() => restored?.searched ?? false);
 
-  const itemsRef = useRef<DataItem[]>([]);
-  const queriedRef = useRef("");
-  const autoRanRef = useRef(false);
+  const itemsRef = useRef<DataItem[]>(restored?.items ?? []);
+  const queriedRef = useRef(restored?.queried ?? "");
+  // 接过快照 = 这一轮已经查过了，别再自动探一次
+  const autoRanRef = useRef(restored !== null);
+
+  const latestRef = useRef<QuerySnapshot>({
+    input,
+    status,
+    items,
+    total,
+    error,
+    searched,
+    queried: queriedRef.current,
+  });
+  latestRef.current = { input, status, items, total, error, searched, queried: queriedRef.current };
+
+  useEffect(() => {
+    if (!snapshotKey || !view) return;
+    return () => {
+      if (isAreaViewOpen(view)) querySnapshots.set(snapshotKey, latestRef.current);
+      else querySnapshots.delete(snapshotKey);
+    };
+  }, [snapshotKey, view]);
 
   const debounceMs = source.debounceMs ?? 0;
   const placeholder = text(source.placeholder) || t("plugin_area.query.placeholder");
@@ -504,6 +667,7 @@ function AreaQueryPanelBody({
           setItems(outcome.payload.items);
           itemsRef.current = outcome.payload.items;
           setTotal(outcome.payload.total);
+          setSearched(true);
           setStatus(outcome.payload.items.length > 0 ? "ready" : "empty");
           return;
         }
@@ -511,6 +675,7 @@ function AreaQueryPanelBody({
           setItems([]);
           itemsRef.current = [];
           setTotal(0);
+          setSearched(true);
           setStatus("empty");
           return;
         }
@@ -539,16 +704,53 @@ function AreaQueryPanelBody({
     return () => window.clearTimeout(timer);
   }, [debounceMs, input, runQuery, typed]);
 
-  const rowActions = useMemo<ResolvedRowAction[]>(
-    () =>
-      (source.actions ?? []).map((action) => ({
-        id: action.id,
-        label: text(action.label),
-        icon: action.icon,
-        style: action.style ?? "default",
-        confirm: action.confirm ? text(action.confirm) : undefined,
-      })),
-    [source.actions, text],
+  // 宿主效果状态变了（执行器写过 / 宿主库被别处改动）就重算「已完成」行态
+  const [libraryVersion, setLibraryVersion] = useState(0);
+  useEffect(() => subscribeHostEffectChanges(() => setLibraryVersion((value) => value + 1)), []);
+
+  /** 已经「生效」的行 key（`rowState` 指向的宿主效果 `isApplied`）；没声明 `rowState` 就是 null。 */
+  const appliedKeys = useMemo(() => {
+    void libraryVersion; // 宿主库变了就重算
+    const rowState = source.rowState;
+    if (!rowState) return null;
+    return new Set(items.filter((item) => isRowApplied(rowState, item)).map((item) => item.key));
+  }, [items, libraryVersion, source.rowState]);
+
+  /** 这一行的行内动作（含进行中 / 已完成两态）；「已完成」由宿主自己的状态推导（`rowState`）。 */
+  const rowActionsFor = useCallback(
+    (item: DataItem): ResolvedRowAction[] => {
+      const applied = appliedKeys?.has(item.key) ?? false;
+      return (source.actions ?? []).map((action) => {
+        const base: ResolvedRowAction = {
+          id: action.id,
+          label: text(action.label),
+          icon: action.icon,
+          style: action.style ?? "default",
+          confirm: action.confirm ? text(action.confirm) : undefined,
+        };
+        if (pendingRow === `${item.key}\u0000${action.id}`) {
+          const pending = action.states?.pending;
+          return {
+            ...base,
+            label: (pending && text(pending.label)) || base.label,
+            icon: pending?.icon ?? base.icon,
+            pending: true,
+            disabled: true,
+          };
+        }
+        if (applied && action.states?.done) {
+          const done = action.states.done;
+          return {
+            ...base,
+            label: text(done.label) || base.label,
+            icon: done.icon ?? base.icon,
+            disabled: done.disabled === true,
+          };
+        }
+        return { ...base, disabled: pendingRow !== null };
+      });
+    },
+    [appliedKeys, pendingRow, source.actions, text],
   );
 
   const runRowAction = useCallback(
@@ -607,9 +809,63 @@ function AreaQueryPanelBody({
   const stateDescription = (spec: StateSpec | undefined, fallbackKey: string) =>
     text(spec?.description) || t(fallbackKey);
 
-  return (
-    <div className="space-y-3" data-slot="plugin-area-query">
-      <div className="flex items-center gap-2">
+  const keepResults = source.keepResultsOnError === true;
+  const cardRows = source.item.props?.variant === "card";
+
+  const idleTitle = stateTitle(states?.idle, "plugin_area.state.idle.title");
+  const idleDescription = stateDescription(states?.idle, "plugin_area.state.idle.description");
+  const idleOwnDescription = text(states?.idle?.description);
+  const loadingTitle = stateTitle(states?.loading, "plugin_area.state.loading.title");
+  const emptyTitle = stateTitle(states?.empty, "plugin_area.state.empty.title");
+  const emptyDescription = stateDescription(states?.empty, "plugin_area.state.empty.description");
+  const emptyOwnDescription = text(states?.empty?.description);
+
+  // 失败时的单行红条文案：403 固定说「没授权」；其余用插件自己的文案，`{{message}}` 换成原因
+  const errorLine = useMemo(() => {
+    if (!error) return "";
+    if (error.status === 403) return t("plugin_area.error.forbidden");
+    const title = text(states?.error?.title);
+    const reason = error.description ?? "";
+    if (!title) return reason ? `${error.title} · ${reason}` : error.title;
+    return title.includes("{{message}}") ? title.replaceAll("{{message}}", reason) : title;
+  }, [error, states?.error?.title, t, text]);
+
+  const searchRow = source.search ? (
+    <div className="flex items-center gap-2">
+      <Input
+        aria-label={placeholder}
+        placeholder={placeholder}
+        value={input}
+        onChange={(event) => {
+          setInput(event.target.value);
+          setTyped(true);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && source.search?.submitOnEnter === true) {
+            event.preventDefault();
+            void runQuery(input.trim());
+          }
+        }}
+        enterKeyHint="search"
+        inputMode="search"
+        className="flex-1"
+      />
+      <Button
+        variant="primary"
+        isDisabled={status === "loading"}
+        onPress={() => void runQuery(input.trim())}
+        className="shrink-0"
+      >
+        {status === "loading" ? (
+          <Spinner size="sm" />
+        ) : (
+          <PluginIcon name="search" className="size-4" />
+        )}
+        {text(source.search.button) || t("plugin_area.query.search")}
+      </Button>
+    </div>
+  ) : (
+    <div className="flex items-center gap-2">
         <SearchField
           value={input}
           onChange={(value) => {
@@ -637,90 +893,192 @@ function AreaQueryPanelBody({
             {t("plugin_area.query.search")}
           </Button>
         )}
+    </div>
+  );
+
+  const idleBlock =
+    states?.idle?.variant === "dashed" ? (
+      <div
+        className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/70 py-10 text-center"
+        data-slot="plugin-area-idle"
+      >
+        {states.idle.icon && (
+          <PluginIcon name={states.idle.icon} className="size-6 text-muted-foreground/60" />
+        )}
+        <p className="text-xs text-muted-foreground">{idleTitle}</p>
+        {idleOwnDescription && <p className="text-xs text-muted-foreground">{idleOwnDescription}</p>}
       </div>
+    ) : (
+      <StateBlock
+        slot="plugin-area-idle"
+        icon={states?.idle?.icon}
+        fallbackTitle={idleTitle}
+        fallbackDescription={idleDescription}
+      />
+    );
 
-      {status === "idle" && (
-        <StateBlock
-          slot="plugin-area-idle"
-          icon={states?.idle?.icon}
-          fallbackTitle={stateTitle(states?.idle, "plugin_area.state.idle.title")}
-          fallbackDescription={stateDescription(states?.idle, "plugin_area.state.idle.description")}
-        />
-      )}
-
-      {status === "loading" && (
-        <div data-slot="plugin-area-loading" role="status" aria-live="polite">
-          <span className="sr-only">{stateTitle(states?.loading, "plugin_area.state.loading.title")}</span>
-          <div className="space-y-2">
-            {Array.from({ length: stateRows(states?.loading) }, (_, index) => (
-              <Skeleton key={index} className="h-10 w-full rounded-lg" />
-            ))}
-          </div>
-        </div>
-      )}
-
-      {status === "empty" && (
-        <EmptyState data-slot="plugin-area-empty">
-          <StateBlock
-            slot="plugin-area-empty-state"
-            icon={states?.empty?.icon}
-            fallbackTitle={stateTitle(states?.empty, "plugin_area.state.empty.title")}
-            fallbackDescription={stateDescription(states?.empty, "plugin_area.state.empty.description")}
-          />
-        </EmptyState>
-      )}
-
-      {status === "error" && error && (
-        <Alert status="danger" data-slot="plugin-area-error">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Title>{stateTitle(states?.error, "plugin_area.state.error.title")}</Alert.Title>
-            <Alert.Description>
-              {text(states?.error?.description) || error.title}
-              {error.description ? ` · ${error.description}` : ""}
-            </Alert.Description>
-          </Alert.Content>
-        </Alert>
-      )}
-
-      {status === "ready" && (
+  const loadingBlock =
+    states?.loading?.shape === "row-card" ? (
+      <div data-slot="plugin-area-loading" role="status" aria-live="polite">
         <div className="space-y-2">
-          <ul className="divide-y divide-border/50" data-slot="plugin-area-list-rows">
-            {rows.map((row) => (
-              <li key={row.key}>
-                <AreaRow
-                  component={source.item.component}
-                  props={row.props}
-                  ctx={ctx}
-                  actions={rowActions.map((action) => ({
-                    ...action,
-                    disabled: pendingRow !== null,
-                  }))}
-                  onAction={(action) => {
-                    const item = items.find((candidate) => candidate.key === row.key);
-                    if (item) onRowAction(item, action);
-                  }}
-                />
-              </li>
-            ))}
-          </ul>
-          {total > rows.length && (
-            <p className="text-xs text-muted-foreground">
-              {t("plugin_area.query.total", { shown: rows.length, total })}
-            </p>
-          )}
+          {Array.from({ length: stateRows(states?.loading) }, (_, index) => (
+            <div key={index} className="flex items-center gap-3 rounded-xl border border-border/60 p-3">
+              <Skeleton className="size-9 rounded-lg" />
+              <div className="flex-1 space-y-1.5">
+                <Skeleton className="h-3.5 w-1/3 rounded" />
+                <Skeleton className="h-3 w-2/3 rounded" />
+              </div>
+              <Skeleton className="h-8 w-16 rounded-lg" />
+            </div>
+          ))}
         </div>
-      )}
+      </div>
+    ) : (
+      <div data-slot="plugin-area-loading" role="status" aria-live="polite">
+        <span className="sr-only">{loadingTitle}</span>
+        <div className="space-y-2">
+          {Array.from({ length: stateRows(states?.loading) }, (_, index) => (
+            <Skeleton key={index} className="h-10 w-full rounded-lg" />
+          ))}
+        </div>
+      </div>
+    );
 
-      {rowError && (
-        <Alert status="danger" data-slot="plugin-area-row-error">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Title>{rowError.title}</Alert.Title>
-            {rowError.description && <Alert.Description>{rowError.description}</Alert.Description>}
-          </Alert.Content>
-        </Alert>
-      )}
+  const emptyBlock =
+    states?.empty?.variant === "inline" ? (
+      <div className="flex flex-col items-center gap-2 py-10 text-center" data-slot="plugin-area-empty">
+        {states.empty.icon && (
+          <PluginIcon name={states.empty.icon} className="size-6 text-muted-foreground/60" />
+        )}
+        <p className="text-xs text-muted-foreground">{emptyTitle}</p>
+        {emptyOwnDescription && <p className="text-xs text-muted-foreground">{emptyOwnDescription}</p>}
+      </div>
+    ) : (
+      <EmptyState data-slot="plugin-area-empty">
+        <StateBlock
+          slot="plugin-area-empty-state"
+          icon={states?.empty?.icon}
+          fallbackTitle={emptyTitle}
+          fallbackDescription={emptyDescription}
+        />
+      </EmptyState>
+    );
+
+  const errorBlock = !error ? null : keepResults ? (
+    <div
+      role="alert"
+      className="rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-xs leading-relaxed text-danger"
+      data-slot="plugin-area-error"
+    >
+      {errorLine}
+    </div>
+  ) : (
+    <Alert status="danger" data-slot="plugin-area-error">
+      <Alert.Indicator />
+      <Alert.Content>
+        <Alert.Title>{stateTitle(states?.error, "plugin_area.state.error.title")}</Alert.Title>
+        <Alert.Description>
+          {text(states?.error?.description) || error.title}
+          {error.description ? ` · ${error.description}` : ""}
+        </Alert.Description>
+      </Alert.Content>
+    </Alert>
+  );
+
+  const totalNote =
+    total > rows.length ? (
+      <p className="text-xs text-muted-foreground">
+        {t("plugin_area.query.total", { shown: rows.length, total })}
+      </p>
+    ) : null;
+
+  const rowNodes = rows.map((row) => {
+    const item = items.find((candidate) => candidate.key === row.key);
+    return (
+      <AreaRow
+        key={row.key}
+        component={source.item.component}
+        props={row.props}
+        ctx={ctx}
+        actions={item ? rowActionsFor(item) : undefined}
+        onAction={(action) => {
+          if (item) onRowAction(item, action);
+        }}
+      />
+    );
+  });
+
+  // 卡片行 = 结果容器的直接子元素（靠容器 space-y-2 拉开），不套 ul/li、不画分隔线
+  const rowsBlock = cardRows ? (
+    <>
+      {rowNodes}
+      {totalNote}
+    </>
+  ) : (
+    <div className="space-y-2">
+      <ul className="divide-y divide-border/50" data-slot="plugin-area-list-rows">
+        {rowNodes.map((node) => (
+          <li key={node.key}>{node}</li>
+        ))}
+      </ul>
+      {totalNote}
+    </div>
+  );
+
+  const rowErrorBlock = rowError ? (
+    <Alert status="danger" data-slot="plugin-area-row-error">
+      <Alert.Indicator />
+      <Alert.Content>
+        <Alert.Title>{rowError.title}</Alert.Title>
+        {rowError.description && <Alert.Description>{rowError.description}</Alert.Description>}
+      </Alert.Content>
+    </Alert>
+  ) : null;
+
+  // K0 口径：三态互斥，失败时列表不画
+  const stackBody = (
+    <>
+      {status === "idle" && idleBlock}
+      {status === "loading" && loadingBlock}
+      {status === "empty" && emptyBlock}
+      {status === "error" && errorBlock}
+      {status === "ready" && rowsBlock}
+    </>
+  );
+
+  // keepResultsOnError：失败保留上一轮结果，红条压在旧结果上方
+  const keepBody = (
+    <>
+      {errorBlock}
+      {status === "loading" && items.length === 0 && loadingBlock}
+      {status !== "loading" && !searched && items.length === 0 && idleBlock}
+      {items.length > 0 && rowsBlock}
+      {searched && items.length === 0 && status !== "loading" && emptyBlock}
+    </>
+  );
+
+  const body = keepResults ? keepBody : stackBody;
+
+  if (layout === "modal") {
+    return (
+      <>
+        <div className="shrink-0 px-5 pb-3 pt-4">{searchRow}</div>
+        <div
+          className="min-h-0 flex-1 space-y-2 overflow-y-auto px-5 py-3"
+          data-slot="plugin-query-results"
+        >
+          {body}
+          {rowErrorBlock}
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <div className="space-y-3" data-slot="plugin-area-query">
+      {searchRow}
+      {body}
+      {rowErrorBlock}
     </div>
   );
 }
@@ -738,20 +1096,40 @@ type FormView = Extract<AreaView, { kind: "form" }>;
 /** 模态框容器：插件只给内容，容器规则全在 `PluginModal` 里。 */
 function AreaModalShell({
   title,
+  description,
   icon,
   size,
+  container = "heroui",
   testId,
   children,
   footer,
 }: {
   title: string;
+  description?: string;
   icon?: string;
-  size?: "sm" | "md" | "lg";
+  size?: ModalSize;
+  container?: ModalContainer;
   testId: string;
   children: ReactNode;
   footer?: ReactNode;
 }) {
   const close = useAreaHostStore((state) => state.pop);
+  if (container === "radix") {
+    return (
+      <PluginRadixModal
+        isOpen
+        onClose={close}
+        title={title}
+        description={description}
+        icon={icon}
+        size={size}
+        footer={footer}
+        data-testid={testId}
+      >
+        {children}
+      </PluginRadixModal>
+    );
+  }
   return (
     <PluginModal
       isOpen
@@ -771,14 +1149,17 @@ function AreaModalView({ view }: { view: ModalView }) {
   const { ctx, text } = usePluginText(view.plugin);
   const [values, setValues] = useState<Record<string, string>>({});
   const description = text(view.spec.description);
+  const container = view.spec.container ?? "heroui";
   const onFieldChange = useCallback((key: string, value: string) => {
     setValues((previous) => ({ ...previous, [key]: value }));
   }, []);
   return (
     <AreaModalShell
       title={text(view.spec.title)}
+      description={description}
       icon={view.spec.icon}
       size={view.spec.size}
+      container={container}
       testId="plugin-area-modal"
       footer={
         view.spec.footer && view.spec.footer.length > 0 ? (
@@ -786,21 +1167,53 @@ function AreaModalView({ view }: { view: ModalView }) {
         ) : undefined
       }
     >
-      {description && <p className="text-xs text-muted-foreground">{description}</p>}
+      {container === "radix" ? null : description && <p className="text-xs text-muted-foreground">{description}</p>}
       <ComponentTree nodes={view.spec.body} ctx={ctx} values={values} onFieldChange={onFieldChange} />
     </AreaModalShell>
   );
 }
 
+/** 数据源面板页脚：备注（窄屏不画）+ 关闭按钮。 */
+function AreaQueryFooter({ plugin, source }: { plugin: string; source: DataSource }) {
+  const { t } = useTranslation();
+  const { text } = usePluginText(plugin);
+  const close = useAreaHostStore((state) => state.pop);
+  const footer = source.footer;
+  if (!footer) return null;
+  const note = text(footer.note);
+  return (
+    <>
+      {note && <span className="hidden text-[11px] text-muted-foreground sm:block">{note}</span>}
+      <Button variant="ghost" onPress={close}>
+        {text(footer.close) || t("plugin_area.close")}
+      </Button>
+    </>
+  );
+}
+
 function AreaQueryView({ view }: { view: QueryView }) {
   const { text } = usePluginText(view.plugin);
+  const source = view.contribution.query;
+  if (!source) return null;
+  const modal = view.contribution.modal;
+  const container = modal?.container ?? source.container ?? "heroui";
   return (
     <AreaModalShell
-      title={text(view.contribution.title)}
-      icon={view.contribution.icon}
+      title={text(modal?.title) || text(view.contribution.title)}
+      description={text(modal?.description) || undefined}
+      icon={modal?.icon ?? view.contribution.icon}
+      size={modal?.size}
+      container={container}
       testId="plugin-area-query-modal"
+      footer={source.footer ? <AreaQueryFooter plugin={view.plugin} source={source} /> : undefined}
     >
-      <AreaQueryPanel contribution={view.contribution} selection={view.selection} />
+      <AreaQueryPanelBody
+        contribution={view.contribution}
+        selection={view.selection}
+        source={source}
+        layout="modal"
+        view={view}
+      />
     </AreaModalShell>
   );
 }

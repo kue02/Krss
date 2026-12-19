@@ -63,6 +63,8 @@ export interface ResolvedRowAction {
   /** 点了要先确认（宿主弹确认框，文案已解析） */
   confirm?: string;
   disabled?: boolean;
+  /** 进行中：宿主画 spinner，不画图标（插件声明的 pending 图标不生效）。 */
+  pending?: boolean;
 }
 
 function chipColor(tone: ChipTone | undefined): "default" | "accent" | "success" | "warning" | "danger" {
@@ -121,28 +123,131 @@ function parseOptions(raw: unknown, ctx: TextContext): SelectLikeOption[] {
   return out;
 }
 
+/** 行内动作风格 → HeroUI Button 变体（`default` 沿用 K0 的 ghost）。 */
+function rowActionVariant(style: RowActionStyle): "primary" | "danger" | "secondary" | "ghost" {
+  switch (style) {
+    case "primary":
+      return "primary";
+    case "danger":
+      return "danger";
+    case "secondary":
+      return "secondary";
+    default:
+      return "ghost";
+  }
+}
+
+/**
+ * 行文案取值：`item.props` 可以用 `descriptionProp` / `badgeProp` 间接指定行 props 里的键名
+ * （行 props 本身用通用名）；取不到就回落同名直接键。
+ */
+export function pickRowText(
+  props: Record<string, unknown>,
+  key: string,
+  ctx: TextContext,
+): string {
+  const alias = asString(props[`${key}Prop`]);
+  const raw = alias !== undefined && props[alias] !== undefined ? props[alias] : props[key];
+  return resolveText(raw, ctx);
+}
+
 /** 一行 list-item（头像 + 标题 + 副标题 + 徽标 + 行内按钮）。数据源列表与静态列表共用。 */
 export function ListItemView({
   title,
   subtitle,
+  description,
   avatar,
+  avatarText,
   badge,
   badgeTone,
+  badgeVariant,
+  variant,
   actions,
   onAction,
   className,
 }: {
   title: string;
   subtitle?: string;
+  /** 第三行简介（普通行与卡片行都画；K0 插件不传这个键，所以 K0 行不变） */
+  description?: string;
   avatar?: string;
+  /** 没有头像图时画首字母块（取副标题首字母，没有副标题取标题） */
+  avatarText?: boolean;
   badge?: string;
   badgeTone?: ChipTone;
+  /** `default` = 不带色调的默认 Chip */
+  badgeVariant?: "default";
+  /** `card` = 卡片行（首字母块 + 标题/徽标 + 副标题 + 简介 + 行内按钮） */
+  variant?: "card";
   actions?: ResolvedRowAction[];
   onAction?: (action: ResolvedRowAction) => void;
   className?: string;
 }) {
   // 头像不合法（外网直连 / 脚本协议）就当没有：宁可少画一个头像，也不让插件借浏览器发请求
   const safeAvatar = isSafeImageSrc(avatar) ? avatar : undefined;
+  const card = variant === "card";
+  const plainBadge = card || badgeVariant === "default";
+
+  if (card) {
+    const initial = (subtitle || title || "?").slice(0, 1);
+    return (
+      <div
+        className={cn(
+          "flex items-start gap-3 rounded-xl border border-border/60 bg-card/40 p-3 transition-colors hover:border-primary/40",
+          className,
+        )}
+        data-slot="plugin-list-item"
+      >
+        {safeAvatar ? (
+          <Avatar className="size-9 shrink-0">
+            <Avatar.Image src={safeAvatar} alt="" />
+            <Avatar.Fallback />
+          </Avatar>
+        ) : (
+          avatarText && (
+            <span
+              aria-hidden
+              className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-sm font-semibold uppercase text-primary"
+            >
+              {initial}
+            </span>
+          )
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="truncate text-sm font-medium text-foreground">{title}</span>
+            {badge && <Chip size="sm">{badge}</Chip>}
+          </div>
+          {subtitle && <div className="truncate text-xs text-muted-foreground">{subtitle}</div>}
+          {description && (
+            <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+              {description}
+            </div>
+          )}
+        </div>
+        {actions &&
+          actions.length > 0 &&
+          actions.map((action) => (
+            <Button
+              key={action.id}
+              size="sm"
+              variant={rowActionVariant(action.style)}
+              isDisabled={action.disabled}
+              onPress={() => onAction?.(action)}
+              className="shrink-0"
+            >
+              {action.pending ? (
+                <Spinner size="sm" />
+              ) : (
+                action.icon && <PluginIcon name={action.icon} className="size-4" />
+              )}
+              {action.label}
+            </Button>
+          ))}
+      </div>
+    );
+  }
+
   return (
     <div
       className={cn(
@@ -157,17 +262,36 @@ export function ListItemView({
           <Avatar.Fallback />
         </Avatar>
       )}
+      {!safeAvatar && avatarText && (
+        <span
+          aria-hidden
+          className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-sm font-semibold uppercase text-primary"
+        >
+          {(subtitle || title || "?").slice(0, 1)}
+        </span>
+      )}
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
           <p className="truncate text-sm text-foreground">{title}</p>
-          {badge && (
+          {badge && plainBadge ? (
+            <Chip size="sm" className="shrink-0">
+              {badge}
+            </Chip>
+          ) : (
+            badge && (
             <Chip color={chipColor(badgeTone)} size="sm" variant="soft" className="shrink-0">
               {badge}
             </Chip>
+            )
           )}
         </div>
         {subtitle && (
           <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
+        )}
+        {description && (
+          <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+            {description}
+          </p>
         )}
       </div>
       {actions && actions.length > 0 && (
@@ -176,12 +300,16 @@ export function ListItemView({
             <Button
               key={action.id}
               size="sm"
-              variant={action.style === "primary" ? "primary" : action.style === "danger" ? "danger" : "ghost"}
+              variant={rowActionVariant(action.style)}
               isDisabled={action.disabled}
               onPress={() => onAction?.(action)}
               aria-label={action.label}
             >
-              {action.icon && <PluginIcon name={action.icon} className="size-3.5" />}
+              {action.pending ? (
+                <Spinner size="sm" />
+              ) : (
+                action.icon && <PluginIcon name={action.icon} className="size-3.5" />
+              )}
               {action.label}
             </Button>
           ))}
@@ -519,9 +647,13 @@ function ComponentNodeView({
         <ListItemView
           title={resolveText(props.title, ctx)}
           subtitle={resolveText(props.subtitle, ctx) || undefined}
+          description={pickRowText(props, "description", ctx) || undefined}
           avatar={asString(props.avatar)}
-          badge={resolveText(props.badge, ctx) || undefined}
+          avatarText={props.avatarText === true}
+          badge={pickRowText(props, "badge", ctx) || undefined}
           badgeTone={parseTone<ChipTone>(props.badgeTone, CHIP_TONES)}
+          badgeVariant={asString(props.badgeVariant) === "default" ? "default" : undefined}
+          variant={asString(props.variant) === "card" ? "card" : undefined}
         />
       );
 
