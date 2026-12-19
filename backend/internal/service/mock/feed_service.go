@@ -207,7 +207,7 @@ func (mr *MockFeedServiceMockRecorder) Update(ctx, id, title, folderID, summaryP
 }
 
 // UpdateAIOverrides mocks base method.
-func (m *MockFeedService) UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore *bool) (model.Feed, error) {
+func (m *MockFeedService) UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore service.TriStateBool) (model.Feed, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "UpdateAIOverrides", ctx, id, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore)
 	ret0, _ := ret[0].(model.Feed)

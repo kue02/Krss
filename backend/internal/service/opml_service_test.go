@@ -457,7 +457,7 @@ func strPtr(value string) *string {
 
 // Ensure we satisfy the io.Reader interface import when not used in build tags.
 
-func (s *feedServiceStub) UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore *bool) (model.Feed, error) {
+func (s *feedServiceStub) UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore service.TriStateBool) (model.Feed, error) {
 	return model.Feed{}, nil
 }
 

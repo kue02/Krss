@@ -26,8 +26,7 @@ func TestFeedService_UpdateAIOverrides_IsR18(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, base.IsR18)
 
-	isR18 := true
-	updated, err := svc.UpdateAIOverrides(ctx, id, nil, nil, nil, &isR18, nil)
+	updated, err := svc.UpdateAIOverrides(ctx, id, service.KeepTriState(), service.KeepTriState(), service.KeepTriState(), service.SetTriState(true), service.KeepTriState())
 	require.NoError(t, err)
 	require.True(t, updated.IsR18)
 
@@ -35,8 +34,8 @@ func TestFeedService_UpdateAIOverrides_IsR18(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, persisted.IsR18)
 
-	// isR18 传 nil → 保持原值，不应被重置为 false
-	unchanged, err := svc.UpdateAIOverrides(ctx, id, nil, nil, nil, nil, nil)
+	// isR18 传 Keep → 保持原值，不应被重置为 false
+	unchanged, err := svc.UpdateAIOverrides(ctx, id, service.KeepTriState(), service.KeepTriState(), service.KeepTriState(), service.KeepTriState(), service.KeepTriState())
 	require.NoError(t, err)
 	require.True(t, unchanged.IsR18)
 
