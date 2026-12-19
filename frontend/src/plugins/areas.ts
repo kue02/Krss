@@ -48,9 +48,15 @@ export function pluginLang(language: string | undefined | null): PluginLang {
 }
 
 export type ModalSize = "sm" | "md" | "lg";
+/** 模态框容器：默认 `heroui`（K0 行为）；`radix` = 宿主设置页那套 Dialog（无 X、几何不同）。 */
+export type ModalContainer = "heroui" | "radix";
 export type ChipTone = "neutral" | "info" | "success" | "warning" | "danger";
 export type AlertTone = "info" | "success" | "warning" | "danger";
-export type RowActionStyle = "default" | "primary" | "danger";
+export type RowActionStyle = "default" | "primary" | "danger" | "secondary";
+/** 骨架形状：`row-card` = 「头像块 + 两行字 + 右侧按钮」的卡片骨架。 */
+export type StateShape = "row-card";
+/** 状态块形态：`dashed` = 虚线框；`inline` = 只有图标 + 文案。 */
+export type StateVariant = "dashed" | "inline";
 /** 贡献声明它需要哪种选中态（area.go 的 selectionOrNone）。 */
 export type SelectionKind = "none" | "single" | "multi";
 
@@ -67,6 +73,7 @@ export interface ModalSpec {
   description?: PluginText;
   icon?: string;
   size?: ModalSize;
+  container?: ModalContainer;
   body: ComponentNode[];
   footer?: ComponentNode[];
 }
@@ -77,6 +84,13 @@ export interface ItemSpec {
   props?: Record<string, unknown>;
 }
 
+/** 行内动作的一个状态（进行中 / 已完成）的呈现。 */
+export interface RowActionState {
+  label: PluginText;
+  icon?: string;
+  disabled?: boolean;
+}
+
 /** 行内动作（area.go 的 `RowAction`）。 */
 export interface RowAction {
   id: string;
@@ -85,6 +99,10 @@ export interface RowAction {
   style?: RowActionStyle;
   confirm?: PluginText;
   requirePermissions?: string[];
+  states?: {
+    pending?: RowActionState;
+    done?: RowActionState;
+  };
 }
 
 /** 三态的文案（area.go 的 `StateSpec`）。 */
@@ -93,6 +111,8 @@ export interface StateSpec {
   description?: PluginText;
   icon?: string;
   rows?: number;
+  shape?: StateShape;
+  variant?: StateVariant;
 }
 
 export interface DataStates {
@@ -100,6 +120,24 @@ export interface DataStates {
   loading?: StateSpec;
   empty?: StateSpec;
   error?: StateSpec;
+}
+
+/** 显式搜索（按钮常显 + 可选回车提交）。 */
+export interface DataSourceSearch {
+  button?: PluginText;
+  submitOnEnter?: boolean;
+}
+
+/** 数据源面板页脚：一句备注 + 关闭按钮文案。 */
+export interface DataSourceFooter {
+  note?: PluginText;
+  close?: PluginText;
+}
+
+/** 行态推导：这一行的哪个属性交给哪个宿主效果判「是否已完成」。 */
+export interface RowStateSpec {
+  effect: string;
+  keyProp: string;
 }
 
 /** 异步数据源（area.go 的 `DataSource`）。 */
@@ -114,6 +152,16 @@ export interface DataSource {
   item: ItemSpec;
   actions?: RowAction[];
   states?: DataStates;
+  /** 显式搜索按钮（缺省 = K0 的输入框 + 小按钮）。 */
+  search?: DataSourceSearch;
+  /** 页脚（备注 + 关闭）；缺省不画页脚。 */
+  footer?: DataSourceFooter;
+  /** 查询失败时保留上一轮结果，只在上方出一条红条。 */
+  keepResultsOnError?: boolean;
+  /** 行态推导（行内动作的「已完成」态读宿主自己的状态）。 */
+  rowState?: RowStateSpec;
+  /** 模态框容器（`contribution.modal.container` 优先）。 */
+  container?: ModalContainer;
 }
 
 /** 一条统一形状的贡献（area.go 的 `AreaContribution`）。 */
@@ -133,6 +181,8 @@ export interface AreaContribution {
   action?: string;
   modal?: ModalSpec;
   query?: DataSource;
+  /** 入口变体：`entry` = 虚线整行入口（图标块 + 两行文案 + 右箭头）。 */
+  variant?: "entry";
   fields?: PluginField[];
   confirm?: PluginText;
   selection?: SelectionKind;
@@ -304,12 +354,25 @@ function parseNodes(raw: unknown, depth = 0): ComponentNode[] {
   return out;
 }
 
-/** 读一个 `ModalSpec`；body 为空就整份不要（契约要求 body 不能空）。 */
-export function parseModalSpec(raw: unknown): ModalSpec | null {
+function parseContainer(raw: unknown): ModalContainer | undefined {
+  const value = asString(raw);
+  return value === "heroui" || value === "radix" ? value : undefined;
+}
+
+/**
+ * 读一个 `ModalSpec`；body 为空就整份不要（契约要求 body 不能空）。
+ *
+ * `allowEmptyBody` 只给「`modal` 当 `query` 的外壳」用：那时 body 本来就是空的
+ * （外壳只管标题 / 描述 / 图标 / 尺寸 / 容器）。
+ */
+export function parseModalSpec(
+  raw: unknown,
+  options?: { allowEmptyBody?: boolean },
+): ModalSpec | null {
   const record = asRecord(raw);
   if (!record) return null;
   const body = parseNodes(record.body);
-  if (body.length === 0) return null;
+  if (body.length === 0 && options?.allowEmptyBody !== true) return null;
   const spec: ModalSpec = { title: asText(record.title) ?? "", body };
   const description = asText(record.description);
   if (description) spec.description = description;
@@ -317,6 +380,8 @@ export function parseModalSpec(raw: unknown): ModalSpec | null {
   if (icon) spec.icon = icon;
   const size = asString(record.size);
   if (size === "sm" || size === "md" || size === "lg") spec.size = size;
+  const container = parseContainer(record.container);
+  if (container) spec.container = container;
   const footer = parseNodes(record.footer);
   if (footer.length > 0) spec.footer = footer;
   return spec;
@@ -351,7 +416,22 @@ function parseStateSpec(raw: unknown): StateSpec | undefined {
   if (icon) spec.icon = icon;
   const rows = asFiniteNumber(record.rows);
   if (rows !== undefined) spec.rows = Math.min(10, Math.max(1, Math.round(rows)));
+  if (asString(record.shape) === "row-card") spec.shape = "row-card";
+  const variant = asString(record.variant);
+  if (variant === "dashed" || variant === "inline") spec.variant = variant;
   return spec;
+}
+
+function parseRowActionState(raw: unknown): RowActionState | undefined {
+  const record = asRecord(raw);
+  if (!record) return undefined;
+  const label = asText(record.label);
+  if (!label) return undefined;
+  const state: RowActionState = { label };
+  const icon = asString(record.icon);
+  if (icon) state.icon = icon;
+  if (typeof record.disabled === "boolean") state.disabled = record.disabled;
+  return state;
 }
 
 function parseRowAction(raw: unknown): RowAction | null {
@@ -364,11 +444,24 @@ function parseRowAction(raw: unknown): RowAction | null {
   const icon = asString(record.icon);
   if (icon) action.icon = icon;
   const style = asString(record.style);
-  if (style === "default" || style === "primary" || style === "danger") action.style = style;
+  if (
+    style === "default" ||
+    style === "primary" ||
+    style === "danger" ||
+    style === "secondary"
+  ) {
+    action.style = style;
+  }
   const confirm = asText(record.confirm);
   if (confirm) action.confirm = confirm;
   const requirePermissions = asStringArray(record.requirePermissions);
   if (requirePermissions) action.requirePermissions = requirePermissions;
+  const states = asRecord(record.states);
+  if (states) {
+    const pending = parseRowActionState(states.pending);
+    const done = parseRowActionState(states.done);
+    if (pending || done) action.states = { ...(pending ? { pending } : {}), ...(done ? { done } : {}) };
+  }
   return action;
 }
 
@@ -392,6 +485,32 @@ function parseDataSource(raw: unknown): DataSource | null {
   }
   const placeholder = asText(record.placeholder);
   if (placeholder) source.placeholder = placeholder;
+  const search = asRecord(record.search);
+  if (search) {
+    const spec: DataSourceSearch = {};
+    const button = asText(search.button);
+    if (button) spec.button = button;
+    if (typeof search.submitOnEnter === "boolean") spec.submitOnEnter = search.submitOnEnter;
+    if (Object.keys(spec).length > 0) source.search = spec;
+  }
+  const footer = asRecord(record.footer);
+  if (footer) {
+    const spec: DataSourceFooter = {};
+    const note = asText(footer.note);
+    if (note) spec.note = note;
+    const close = asText(footer.close);
+    if (close) spec.close = close;
+    if (Object.keys(spec).length > 0) source.footer = spec;
+  }
+  if (record.keepResultsOnError === true) source.keepResultsOnError = true;
+  const rowState = asRecord(record.rowState);
+  if (rowState) {
+    const effect = asString(rowState.effect);
+    const keyProp = asString(rowState.keyProp);
+    if (effect && keyProp) source.rowState = { effect, keyProp };
+  }
+  const container = parseContainer(record.container);
+  if (container) source.container = container;
   if (Array.isArray(record.actions)) {
     const actions = record.actions
       .map(parseRowAction)
@@ -473,10 +592,13 @@ export function normalizeArea(raw: unknown): AreaContribution | null {
   if (source) contribution.source = source;
   const action = asString(record.action);
   if (action) contribution.action = action;
-  const modal = parseModalSpec(record.modal);
-  if (modal) contribution.modal = modal;
   const query = parseDataSource(record.query);
   if (query) contribution.query = query;
+  // `modal` 与 `query` 同时出现时，modal 只当 query 模态框的外壳（body 可以为空）；
+  // 单独出现时仍然要求 body 非空，否则整条不渲染。
+  const modal = parseModalSpec(record.modal, { allowEmptyBody: query !== null });
+  if (modal) contribution.modal = modal;
+  if (asString(record.variant) === "entry") contribution.variant = "entry";
   const fields = parseFields(record.fields);
   if (fields) contribution.fields = fields;
   const confirm = asText(record.confirm);

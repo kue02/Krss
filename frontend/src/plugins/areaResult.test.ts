@@ -1,6 +1,14 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/api";
-import { classifyAreaResult, describeInvokeError } from "./areaResult";
+import { KNOWN_RESULT_KINDS } from "./action-result-kinds";
+import {
+  AREA_KINDS,
+  classifyAreaResult,
+  describeInvokeError,
+  parseHostEffects,
+} from "./areaResult";
 
 describe("classifyAreaResult（area 宿主的结果分派）", () => {
   it("空结果 / 只有一句话：toast", () => {
@@ -65,6 +73,122 @@ describe("classifyAreaResult（area 宿主的结果分派）", () => {
       kind: "hologram",
     });
     expect(classifyAreaResult({ kind: "carousel" }).type).toBe("unknown");
+  });
+});
+
+describe("hostEffects（K1：插件只交数据，宿主自己执行）", () => {
+  it("payload 是效果列表 → hostEffects（这里只分派，不执行）", () => {
+    const outcome = classifyAreaResult({
+      kind: "hostEffects",
+      payload: {
+        effects: [
+          { effect: "theme.write", input: { extensionId: "sdras.night-owl", themes: [] } },
+        ],
+      },
+    });
+    expect(outcome).toEqual({
+      type: "hostEffects",
+      effects: [
+        { effect: "theme.write", input: { extensionId: "sdras.night-owl", themes: [] } },
+      ],
+    });
+  });
+
+  it("effects 不是数组 / 整个 payload 缺失 → invalid", () => {
+    expect(classifyAreaResult({ kind: "hostEffects", payload: { effects: {} } })).toEqual({
+      type: "invalid",
+      kind: "hostEffects",
+    });
+    expect(classifyAreaResult({ kind: "hostEffects" })).toEqual({
+      type: "invalid",
+      kind: "hostEffects",
+    });
+  });
+
+  it("有一条没有 effect 词（或空串）→ 整份 invalid（宿主不替插件猜哪条算数）", () => {
+    expect(
+      classifyAreaResult({
+        kind: "hostEffects",
+        payload: { effects: [{ effect: "theme.write" }, { input: {} }] },
+      }),
+    ).toEqual({ type: "invalid", kind: "hostEffects" });
+    expect(
+      classifyAreaResult({ kind: "hostEffects", payload: { effects: [{ effect: "" }] } }),
+    ).toEqual({ type: "invalid", kind: "hostEffects" });
+  });
+
+  it("空数组也算合法形状：零条效果，宿主什么都不做", () => {
+    expect(classifyAreaResult({ kind: "hostEffects", payload: { effects: [] } })).toEqual({
+      type: "hostEffects",
+      effects: [],
+    });
+  });
+
+  it("parseHostEffects 直接吃 unknown：input 缺省就留 undefined", () => {
+    expect(parseHostEffects({ effects: [{ effect: "x" }] })).toEqual([
+      { effect: "x", input: undefined },
+    ]);
+    expect(parseHostEffects(null)).toBeNull();
+    expect(parseHostEffects({ effects: [{ effect: 1 }] })).toBeNull();
+  });
+});
+
+/**
+ * 跨语言同源：前端认识的结果 kind 必须与 SDK 的 `ResultKinds` 对齐。
+ *
+ * 两个方向都要查——只查一个方向，漏的那一侧会静默降级：
+ *   - SDK 有、前端没有 → 前端把插件的结果当 `unknown`，用户什么都看不到；
+ *   - 前端有、SDK 没有 → 插件根本发不出这种结果（后端 `IsResultKind` 会拒）。
+ */
+describe("跨语言同源：前端结果 kind ↔ SDK ResultKinds", () => {
+  /** 从当前工作目录往上找仓库根里的 SDK 文件（不依赖 vitest 的 import.meta.url）。 */
+  function findSdkContribution(): string {
+    let dir = process.cwd();
+    for (let depth = 0; depth < 6; depth += 1) {
+      const candidate = resolve(dir, "sdk/plugin/contribution.go");
+      if (existsSync(candidate)) return candidate;
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    throw new Error("找不到 sdk/plugin/contribution.go");
+  }
+
+  const SDK_CONTRIBUTION_GO = findSdkContribution();
+
+  function readSdkResultKinds(): string[] {
+    const source = readFileSync(SDK_CONTRIBUTION_GO, "utf8");
+    const constants = new Map<string, string>();
+    for (const match of source.matchAll(/\b(ResultKind\w+)\s*=\s*"([^"]+)"/g)) {
+      constants.set(match[1] ?? "", match[2] ?? "");
+    }
+    const block = source.match(/var\s+ResultKinds\s*=\s*\[\]string\{([\s\S]*?)\n\}/);
+    if (!block?.[1]) {
+      throw new Error("sdk/plugin/contribution.go 里找不到 var ResultKinds");
+    }
+    return block[1]
+      .replace(/\/\/[^\n]*/g, "")
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item !== "")
+      .map((name) => {
+        const value = constants.get(name);
+        if (value === undefined) {
+          throw new Error(`ResultKinds 里的 ${name} 在 contribution.go 里没有对应常量`);
+        }
+        return value;
+      });
+  }
+
+  const sdkKinds = readSdkResultKinds();
+  const frontendKinds = new Set<string>([...KNOWN_RESULT_KINDS, ...AREA_KINDS]);
+
+  it("SDK 声明的每个结果 kind 前端都认识", () => {
+    expect(sdkKinds.filter((kind) => !frontendKinds.has(kind))).toEqual([]);
+  });
+
+  it("前端 area 专属的 kind 都在 SDK ResultKinds 里", () => {
+    expect([...AREA_KINDS].filter((kind) => !sdkKinds.includes(kind))).toEqual([]);
   });
 });
 

@@ -9,6 +9,7 @@ import {
 } from "./areas";
 import { KNOWN_RESULT_KINDS } from "./action-result-kinds";
 import { parseActionResult } from "./action-result";
+import type { HostEffect } from "./host-effects";
 import type { ActionResponse, PluginInvokeResult } from "./types";
 
 /**
@@ -17,11 +18,12 @@ import type { ActionResponse, PluginInvokeResult } from "./types";
  * 与旧轨 `parseActionResult` 的分工：
  *   - `parseActionResult` 认识的是契约 v2 §4.2 那八个 kind（toast/inline/dialog/qr/preview/
  *     review/hostOps/files），不认识的一律 `{kind:"unknown"}`；
- *   - 这里在它前面多认两个 **area 专属**的结果：`modal`（payload 是 ModalSpec）与
- *     `data`（payload 是 DataPayload）。这两个 kind 只在 area 宿主里有意义 ——
+ *   - 这里在它前面多认三个 **area 专属**的结果：`modal`（payload 是 ModalSpec）、
+ *     `data`（payload 是 DataPayload）与 `hostEffects`（payload 是要宿主执行的效果列表）。
+ *     这三个 kind 只在 area 宿主里有意义 ——
  *     落到旧挂点上时它们确实是「宿主不认识的结果类型」。
  *
- * 形状不对（`modal` / `data` 的 payload 解析不出来）走 `invalid`：宿主只说「形状不对」，
+ * 形状不对（这三个 kind 的 payload 解析不出来）走 `invalid`：宿主只说「形状不对」，
  * 不替插件猜、也不把它的原始结构摊给用户。
  */
 export type AreaOutcome =
@@ -33,6 +35,11 @@ export type AreaOutcome =
   | { type: "modal"; spec: ModalSpec }
   /** 数据源结果（kind=data）：由调用方决定是「刷新当前列表」还是「渲染这份结果」 */
   | { type: "data"; payload: DataPayload }
+  /**
+   * 宿主效果（kind=hostEffects）：插件只交「要宿主做什么」的数据，
+   * 执行由宿主自己注册的执行器完成（见 `./host-effects`）。这里**只分派不执行**。
+   */
+  | { type: "hostEffects"; effects: HostEffect[] }
   /** 旧轨认识的结果：交给 `ActionResultView` 画 */
   | { type: "render"; response: ActionResponse }
   /** 宿主不认识的结果类型 */
@@ -40,7 +47,23 @@ export type AreaOutcome =
   /** 认识这个 kind，但 payload 形状不对 */
   | { type: "invalid"; kind: string };
 
-const AREA_KINDS = new Set<string>(["modal", "data"]);
+export const AREA_KINDS = new Set<string>(["modal", "data", "hostEffects"]);
+
+/**
+ * 解析 `hostEffects` 的 payload：`{ effects: [{ effect, input }] }`。
+ * 只要有一条没有字符串 `effect` 词，就算整份形状不对（宿主不替插件猜哪条算数）。
+ */
+export function parseHostEffects(payload: unknown): HostEffect[] | null {
+  const record = asRecord(payload);
+  if (!record || !Array.isArray(record.effects)) return null;
+  const effects: HostEffect[] = [];
+  for (const raw of record.effects) {
+    const item = asRecord(raw);
+    if (!item || typeof item.effect !== "string" || item.effect === "") return null;
+    effects.push({ effect: item.effect, input: item.input });
+  }
+  return effects;
+}
 
 export function classifyAreaResult(
   result: PluginInvokeResult | undefined | null,
@@ -68,6 +91,11 @@ export function classifyAreaResult(
   if (kind === "data") {
     const data = parseDataPayload(result.payload);
     return data ? { type: "data", payload: data } : { type: "invalid", kind };
+  }
+
+  if (kind === "hostEffects") {
+    const effects = parseHostEffects(result.payload);
+    return effects ? { type: "hostEffects", effects } : { type: "invalid", kind };
   }
 
   if ((KNOWN_RESULT_KINDS as readonly string[]).includes(kind)) {

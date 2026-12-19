@@ -111,9 +111,12 @@ function writeThemes(themes: ImportedTheme[]): void {
   writeLocalValue(LS_KEYS.importedThemes, JSON.stringify(themes));
 }
 
+/** 宿主主题库变了（导入 / 删除 / 远端覆盖）时广播的 DOM 事件名。 */
+export const IMPORTED_THEMES_CHANGED_EVENT = "krss:imported-themes-changed";
+
 function notifyImportedThemesChanged(): void {
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event("krss:imported-themes-changed"));
+    window.dispatchEvent(new Event(IMPORTED_THEMES_CHANGED_EVENT));
   }
 }
 
