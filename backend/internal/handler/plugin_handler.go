@@ -510,6 +510,10 @@ func (h *PluginHandler) InvokePluginAction(c echo.Context) error {
 		case errors.Is(err, service.ErrPluginHostOpsForbidden):
 			// 动作返回 hostOps 但未声明 feeds:write：403（v2 §4.3.1 权限门负例）。
 			return c.JSON(http.StatusForbidden, errorResponse{Error: err.Error()})
+		case errors.Is(err, service.ErrPluginCapabilityNotGranted):
+			// 插件声明了这个能力但用户没授权：403（与 hostOps 未声明、出网域名未授权同一约定）。
+			// 落到 default 会变 502，前端按状态码显示「插件没有响应」，与「未获授权」自相矛盾。
+			return c.JSON(http.StatusForbidden, errorResponse{Error: err.Error()})
 		case errors.Is(err, service.ErrPluginHostOpsUnavailable):
 			return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
 		case errors.Is(err, service.ErrPluginNotFound), errors.Is(err, service.ErrPluginDisabled), errors.Is(err, service.ErrInvalid):

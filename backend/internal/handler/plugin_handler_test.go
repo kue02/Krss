@@ -378,6 +378,26 @@ func TestPluginHandler_Invoke(t *testing.T) {
 	require.Contains(t, rec.Body.String(), "插件没有响应")
 }
 
+// TestPluginHandler_Invoke_CapabilityNotGranted 插件声明了能力但用户没授权 → 403（不是 502）。
+// 前端 describeInvokeError 按状态码选标题：502 会显示「插件没有响应」，与「未获授权」自相矛盾。
+func TestPluginHandler_Invoke_CapabilityNotGranted(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	svc := mock.NewMockPluginService(ctrl)
+	svc.EXPECT().Invoke(gomock.Any(), "demo", "search", gomock.Any()).
+		Return(plugin.InvokeResult{}, fmt.Errorf("%w: network, theme.write", service.ErrPluginCapabilityNotGranted))
+
+	h := handler.NewPluginHandler(svc)
+	c, rec := newPluginTestContext(http.MethodPost, "/api/plugins/demo/actions/search/invoke",
+		map[string]any{"surface": "app.command"}, "id", "actionId")
+	c.SetParamValues("demo", "search")
+
+	require.NoError(t, h.InvokePluginAction(c))
+	require.Equal(t, http.StatusForbidden, rec.Code)
+	require.JSONEq(t, `{"error":"插件未获授权该能力: network, theme.write"}`, rec.Body.String())
+}
+
 // TestPluginHandler_Invoke_BadBody 请求体不是 JSON → 400 统一错误（前端拿它当「参数坏了」）。
 func TestPluginHandler_Invoke_BadBody(t *testing.T) {
 	ctrl := gomock.NewController(t)
