@@ -55,12 +55,20 @@ func newFakeHost(t *testing.T, replies map[string][]fakeReply) (*fakeHost, *vsco
 	state := &fakeHost{replies: replies}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 处理器跑在服务端的 goroutine 上：这里只能用 Errorf（require 的 FailNow 不能跨 goroutine）。
+		token := r.Header.Get("X-Krss-Plugin-Token")
 		if r.URL.Path != "/api/plugins/"+pluginID+"/net" {
-			t.Errorf("意外请求：%s %s（headers=%v）", r.Method, r.URL.String(), r.Header)
+			if token == "" {
+				// 本机 DSH 的端口探针会扫到 httptest 的随机端口，这不是插件发的：只记一行。
+				// SDK 发往宿主的每个请求都带 X-Krss-Plugin-Token（sdk/host.go、sdk/data.go），
+				// 所以「不带 token」一定不是插件；插件自己打错路径照旧走下面的 Errorf。
+				t.Logf("忽略无令牌的外部请求：%s %s（UA=%q）", r.Method, r.URL.String(), r.Header.Get("User-Agent"))
+			} else {
+				t.Errorf("意外请求：%s %s（headers=%v）", r.Method, r.URL.String(), r.Header)
+			}
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		if token := r.Header.Get("X-Krss-Plugin-Token"); token != "test-token" {
+		if token != "test-token" {
 			t.Errorf("意外令牌：%q（headers=%v）", token, r.Header)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
