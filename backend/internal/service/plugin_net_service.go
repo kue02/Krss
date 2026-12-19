@@ -416,6 +416,10 @@ func (s *PluginNetService) Fetch(ctx context.Context, pluginID string, req Plugi
 
 	callCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
+	// 连接守卫（审查 P2-6）：统一出网工厂的每条腿（直连 / HTTP 代理 / SOCKS / 智能档）建连成功后
+	// 都对**实际连上的**远端再复核一次，堵住「checkTarget 通过之后、拨号之前」的 DNS rebinding 窗口。
+	// 挂在请求 context 上：重定向每一跳的请求都继承同一个 context，所以每一跳的连接都会被复核。
+	callCtx = network.WithConnGuard(callCtx, s.guardConn)
 	httpReq = httpReq.WithContext(callCtx)
 
 	resp, err := s.clientFor(callCtx, pluginID, req.FeedID, allowedHosts).Do(httpReq)
@@ -682,7 +686,12 @@ func (s *PluginNetService) newClient(pluginID string, hosts []string) *http.Clie
 				if err != nil {
 					return nil, err
 				}
-				if err := s.guardDialedConn(conn, addr, &seenProxyHosts); err != nil {
+				// 这条简易客户端没有工厂层的「直连腿 / 代理腿」之分，拨的是不是代理按记下的代理主机对号入座。
+				viaProxy := false
+				if host, _, splitErr := net.SplitHostPort(addr); splitErr == nil {
+					_, viaProxy = seenProxyHosts.Load(strings.ToLower(host))
+				}
+				if err := s.guardConn(ctx, network, addr, conn, viaProxy); err != nil {
 					_ = conn.Close()
 					return nil, err
 				}
@@ -696,17 +705,18 @@ func (s *PluginNetService) newClient(pluginID string, hosts []string) *http.Clie
 	}
 }
 
-// guardDialedConn 拨号期复核（审查 P2-6）：checkTarget 通过之后到真正连上之间，DNS 记录可能已经被换成
-// 私网地址（rebinding）。这里对**实际连上的 IP** 再跑一次 isBlockedIP，与 checkTarget 共用同一函数；
-// 拨的是代理时放行（见 newClient）。allowPrivate（仅单测）时与 checkTarget 一致地跳过。
-func (s *PluginNetService) guardDialedConn(conn net.Conn, addr string, seenProxyHosts *sync.Map) error {
-	if s.allowPrivate {
+// guardConn 连接守卫（审查 P2-6）：checkTarget 通过之后到真正连上之间，DNS 记录可能已经被换成
+// 私网地址（rebinding）。这里对**实际连上的 IP** 再跑一次 isBlockedIP，与 checkTarget 共用同一函数。
+// 拨的是代理主机时放行（那是用户自己配的出网通道，不是插件借它去摸内网）。
+// allowPrivate（仅单测）时与 checkTarget 一致地跳过。
+//
+// 形状就是 network.ConnGuard：简易客户端（newClient）与统一出网工厂（WithPluginNetClientFactory）
+// 两条路径共用这一份判定，区别只在「这条连接是不是拨给代理的」由谁告诉它。
+var _ network.ConnGuard = (&PluginNetService{}).guardConn
+
+func (s *PluginNetService) guardConn(_ context.Context, _ string, _ string, conn net.Conn, viaProxy bool) error {
+	if s.allowPrivate || viaProxy {
 		return nil
-	}
-	if host, _, err := net.SplitHostPort(addr); err == nil {
-		if _, ok := seenProxyHosts.Load(strings.ToLower(host)); ok {
-			return nil
-		}
 	}
 	remote, ok := conn.RemoteAddr().(*net.TCPAddr)
 	if !ok || remote == nil {

@@ -185,23 +185,24 @@ func (f *ClientFactory) mediaTransport(proxyURL, ipStack string, headerTimeout t
 // 首字节超时全都不生效，首字节挂死 40s。这里对 smart 档也重建两条「media 档」腿再包进
 // SmartTransport，保证底层腿一定是长连接 + ResponseHeaderTimeout。
 func (f *ClientFactory) buildMediaTransport(proxyURL, ipStack string, headerTimeout time.Duration) http.RoundTripper {
-	dialFunc := f.makeDialFunc(ipStack)
 	if rest, ok := strings.CutPrefix(proxyURL, smartMarker); ok {
 		var viaProxy http.RoundTripper
 		if rest != "" {
-			viaProxy = f.newMediaTransport(dialFunc, rest, headerTimeout)
+			viaProxy = f.newMediaTransport(ipStack, rest, headerTimeout)
 		}
-		return NewSmartTransport(f.newMediaTransport(dialFunc, "", headerTimeout), viaProxy, f.domainMemory)
+		return NewSmartTransport(f.newMediaTransport(ipStack, "", headerTimeout), viaProxy, f.domainMemory)
 	}
-	return f.newMediaTransport(dialFunc, proxyURL, headerTimeout)
+	return f.newMediaTransport(ipStack, proxyURL, headerTimeout)
 }
 
 // newMediaTransport 造一条「长连接 + 只限响应头超时」的 *http.Transport。
 // proxyURL 为空 = 直连；支持 http(s) 与 socks 代理，语义对齐 newPlainTransport，
 // 只是换成长连接、并把 Client.Timeout 换成 ResponseHeaderTimeout。
-func (f *ClientFactory) newMediaTransport(dialFunc func(ctx context.Context, network, addr string) (net.Conn, error), proxyURL string, headerTimeout time.Duration) *http.Transport {
+// 拨号函数在这里按「直连腿 / 代理腿」分开取（见 makeDialFunc / makeProxyDialFunc）：
+// 代理腿连上的是代理主机，连接守卫据此放行；解析不出代理主机时退回直连腿。
+func (f *ClientFactory) newMediaTransport(ipStack, proxyURL string, headerTimeout time.Duration) *http.Transport {
 	t := &http.Transport{
-		DialContext:           dialFunc,
+		DialContext:           f.makeDialFunc(ipStack),
 		DisableKeepAlives:     false,
 		ForceAttemptHTTP2:     true,
 		ResponseHeaderTimeout: headerTimeout,
@@ -228,12 +229,15 @@ func (f *ClientFactory) newMediaTransport(dialFunc func(ctx context.Context, net
 		if derr != nil {
 			return t
 		}
-		t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		t.DialContext = guardDialContext(func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return dialer.Dial(network, addr)
-		}
+		}, true)
 		return t
 	}
 	t.Proxy = http.ProxyURL(parsed)
+	if parsed.Host != "" {
+		t.DialContext = f.makeProxyDialFunc(ipStack)
+	}
 	return t
 }
 
@@ -557,12 +561,17 @@ func (f *ClientFactory) newPlainTransport(proxyURL, ipStack string) http.RoundTr
 		}
 
 		// Create transport with SOCKS5 dialer
-		return newOneShotTransport(func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return newOneShotTransport(guardDialContext(func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return dialer.Dial(network, addr)
-		}, nil)
+		}, true), nil)
 	}
 
 	// For HTTP/HTTPS proxies, use standard http.ProxyURL with custom dial
+	// 拨的是代理主机：换成「代理腿」拨号函数，连接守卫据此放行代理主机（parsed.Host 为空
+	// 说明这不是一个真的代理地址，仍按直连腿复核）。
+	if parsed.Host != "" {
+		dialFunc = f.makeProxyDialFunc(ipStack)
+	}
 	return newOneShotTransport(dialFunc, http.ProxyURL(parsed))
 }
 
@@ -583,8 +592,19 @@ func (d *ipStackDialer) Dial(network, addr string) (net.Conn, error) {
 	return dialWithIPStack(context.Background(), network, addr, d.ipStack)
 }
 
-// makeDialFunc creates a DialContext function with IP stack preference.
+// makeDialFunc creates a DialContext function with IP stack preference（直连腿）。
+// 建连成功后会跑一次 context 上的连接守卫（没挂守卫 = 老行为）。
 func (f *ClientFactory) makeDialFunc(ipStack string) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return guardDialContext(f.rawDialFunc(ipStack), false)
+}
+
+// makeProxyDialFunc 拨给代理主机的腿：建连成功后同样跑连接守卫，但 viaProxy=true。
+func (f *ClientFactory) makeProxyDialFunc(ipStack string) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return guardDialContext(f.rawDialFunc(ipStack), true)
+}
+
+// rawDialFunc 不带守卫的拨号函数（按 IP 栈偏好）；守卫由 guardDialContext 统一套上。
+func (f *ClientFactory) rawDialFunc(ipStack string) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		return dialWithIPStack(ctx, network, addr, ipStack)
 	}
