@@ -86,15 +86,26 @@ export function useUpdateFeedsOverrides() {
     }): Promise<BulkOverridesResult> => {
       // 每个订阅先写 AI 覆盖，代理非「不修改」时再写代理；单条失败不中断其余，
       // 用 allSettled 统计成功/失败条数，避免「改了一半却报整体失败」。
+      //
+      // 注意：后端 PATCH /ai 把 nil 解释为「清空覆盖 = 跟随全局」，所以四个 AI 字段
+      // 全为「不修改」(undefined) 时**不能**发一个空对象过去，否则会把订阅原有的
+      // 自动翻译/摘要/打开方式/质量覆盖全清掉。此时整条 AI 请求直接跳过。
+      const hasAiChange =
+        payload.autoTranslate !== undefined ||
+        payload.autoSummary !== undefined ||
+        payload.qualityAutoScore !== undefined ||
+        payload.readerMode !== undefined;
       const outcomes = await Promise.allSettled(
         payload.feedIds.map(async (id) => {
-          await updateFeedAI(id, {
-            autoTranslate: payload.autoTranslate,
-            autoSummary: payload.autoSummary,
-            qualityAutoScore: payload.qualityAutoScore,
-            readerMode: payload.readerMode,
-            isR18: payload.isR18,
-          });
+          if (hasAiChange) {
+            await updateFeedAI(id, {
+              autoTranslate: payload.autoTranslate,
+              autoSummary: payload.autoSummary,
+              qualityAutoScore: payload.qualityAutoScore,
+              readerMode: payload.readerMode,
+              isR18: payload.isR18,
+            });
+          }
           if (payload.proxyMode !== undefined) {
             const mode: ProxyMode = payload.proxyMode;
             await updateFeedProxy(id, { mode });

@@ -34,6 +34,27 @@ beforeEach(() => {
 });
 
 describe("useUpdateFeedsOverrides", () => {
+  it("四个 AI 行全为「不修改」时：完全不发 AI 请求（避免空对象清空覆盖），只改代理", async () => {
+    const { result } = renderHook(() => useUpdateFeedsOverrides(), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        feedIds: ["f1", "f2"],
+        autoTranslate: undefined,
+        autoSummary: undefined,
+        qualityAutoScore: undefined,
+        readerMode: undefined,
+        isR18: undefined,
+        proxyMode: "direct",
+      });
+    });
+
+    // 关键：后端把 nil 当「清空覆盖」，所以空对象 AI 请求绝不能发
+    expect(mockAI).not.toHaveBeenCalled();
+    expect(mockProxy).toHaveBeenCalledTimes(2);
+    expect(mockProxy).toHaveBeenCalledWith("f1", { mode: "direct" });
+  });
+
   it("R18 与代理为「不修改」时：AI 请求体不含 isR18 键，且不调用代理接口", async () => {
     const { result } = renderHook(() => useUpdateFeedsOverrides(), { wrapper });
 
@@ -41,6 +62,26 @@ describe("useUpdateFeedsOverrides", () => {
       await result.current.mutateAsync({
         feedIds: ["f1", "f2"],
         autoTranslate: undefined,
+        autoSummary: undefined,
+        qualityAutoScore: undefined,
+        readerMode: undefined,
+        isR18: undefined,
+        proxyMode: undefined,
+      });
+    });
+
+    // 全都不修改：既不发 AI 请求，也不发代理请求
+    expect(mockAI).not.toHaveBeenCalled();
+    expect(mockProxy).not.toHaveBeenCalled();
+  });
+
+  it("有 AI 改动时：AI 请求体不含 isR18 键（不修改），且不调用代理接口", async () => {
+    const { result } = renderHook(() => useUpdateFeedsOverrides(), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        feedIds: ["f1", "f2"],
+        autoTranslate: true,
         autoSummary: undefined,
         qualityAutoScore: undefined,
         readerMode: undefined,
@@ -64,6 +105,7 @@ describe("useUpdateFeedsOverrides", () => {
     await act(async () => {
       await result.current.mutateAsync({
         feedIds: ["f1", "f2"],
+        autoTranslate: true,
         isR18: true,
         proxyMode: "direct",
       });
@@ -87,7 +129,10 @@ describe("useUpdateFeedsOverrides", () => {
 
     let res: Awaited<ReturnType<typeof result.current.mutateAsync>> | undefined;
     await act(async () => {
-      res = await result.current.mutateAsync({ feedIds: ["f1", "f2"] });
+      res = await result.current.mutateAsync({
+        feedIds: ["f1", "f2"],
+        autoTranslate: true,
+      });
     });
 
     expect(res).toEqual({ total: 2, succeeded: 1, failed: 1 });
