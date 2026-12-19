@@ -26,10 +26,10 @@ import { SidebarHeader } from "./SidebarHeader";
 import { SidebarAccountBar } from "./SidebarAccountBar";
 import { StarredItem } from "./StarredItem";
 import { FeedCategory } from "./FeedCategory";
-import { computeFolderUnreadCounts } from "./folder-unread";
+import { computeFolderUnreadCounts, filterUnreadSubtree } from "./folder-unread";
 import { collectDescendantFolderIds } from "@/lib/folder-tree";
 import { ListBox } from "@heroui/react";
-import { ListOrdered } from "lucide-react";
+import { Filter, ListOrdered } from "lucide-react";
 import { useFilterEditorStore } from "@/stores/filter-editor-store";
 import { FeedItem } from "./FeedItem";
 import { SmartViewFolder } from "./SmartViewFolder";
@@ -96,6 +96,9 @@ type SortBy = "name" | "date" | "custom";
 
 // 侧栏排序方式持久化：否则拖拽自定义排序刷新后会回退到名称序，用户会误以为拖拽没生效。
 const SORT_BY_STORAGE_KEY = "krss.sidebar.sortBy";
+
+// 「只显示有未读的源」开关持久化（issue #14）：刷新后保持用户的选择。
+const UNREAD_ONLY_STORAGE_KEY = "krss.sidebar.unreadOnly";
 
 // ASCII first (English/numbers before Chinese)
 function compareNames(a: string, b: string): number {
@@ -213,6 +216,22 @@ function SidebarImpl({
     }
   }, [sortBy]);
 
+  const [unreadOnly, setUnreadOnly] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(UNREAD_ONLY_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(UNREAD_ONLY_STORAGE_KEY, unreadOnly ? "1" : "0");
+    } catch {
+      // 忽略持久化失败
+    }
+  }, [unreadOnly]);
+
   const visibleContentTypes = useMemo(() => {
     const current = appearanceSettings?.contentTypes;
     if (!current || current.length === 0) return defaultContentTypes;
@@ -327,10 +346,20 @@ function SidebarImpl({
     [folders, feeds, unreadCounts],
   );
 
+  // 「只显示有未读的源」：文件夹按聚合未读过滤（父级因后代有未读自然保留），
+  // 订阅按自身未读过滤。后续建树 / 排序 / 展开收起 / 键盘导航都基于这份可见集合。
+  const displaySource = useMemo(
+    () =>
+      unreadOnly
+        ? filterUnreadSubtree(folders, feeds, unreadCounts)
+        : { folders, feeds },
+    [unreadOnly, folders, feeds, unreadCounts],
+  );
+
   // Group feeds by folder (uses animatedContentType for content sync with animation)
   const { foldersWithFeeds, uncategorizedFeeds } = groupFeedsByFolder(
-    folders,
-    feeds,
+    displaySource.folders,
+    displaySource.feeds,
   );
 
   // Sort feeds helper
@@ -886,6 +915,12 @@ function SidebarImpl({
     [uncategorizedFeeds, sortFeeds],
   );
 
+  // 过滤开启但一条可见的源都没有时显示空态（分类树与未分组列表都为空）
+  const showUnreadOnlyEmpty =
+    unreadOnly &&
+    folderTree.length === 0 &&
+    sortedUncategorizedFeeds.length === 0;
+
   // 侧栏键盘导航目标（视觉顺序：分组 → 组内订阅 → 未分组订阅）
   const navTargets = useMemo(() => {
     const targets: SidebarTarget[] = [];
@@ -1063,6 +1098,25 @@ function SidebarImpl({
     <div className="flex items-center gap-0.5">
       <button
         type="button"
+        onClick={() => setUnreadOnly((value) => !value)}
+        aria-pressed={unreadOnly}
+        title={
+          unreadOnly ? t("sidebar.show_all_sources") : t("sidebar.unread_only")
+        }
+        aria-label={
+          unreadOnly ? t("sidebar.show_all_sources") : t("sidebar.unread_only")
+        }
+        className={cn(
+          "flex size-6 items-center justify-center rounded-[var(--radius)] transition-colors duration-200 hover:bg-secondary/50",
+          unreadOnly
+            ? "text-accent"
+            : "text-muted-foreground hover:text-foreground",
+        )}
+      >
+        <Filter className="size-3.5" />
+      </button>
+      <button
+        type="button"
         onClick={handleToggleAllFolders}
         title={allFoldersOpen ? t("sidebar.collapse_all") : t("sidebar.expand_all")}
         aria-label={
@@ -1232,6 +1286,12 @@ function SidebarImpl({
                   21-2：按 parentId 建树，子文件夹缩进渲染在父级下面（OPML 多层导入的数据） */}
               <SidebarDndProvider value={dndValue}>
                 <div className="space-y-px">
+                {showUnreadOnlyEmpty ? (
+                  <div className="px-2.5 py-6 text-center text-xs text-muted-foreground">
+                    {t("sidebar.unread_only_empty")}
+                  </div>
+                ) : (
+                  <>
                 {folderTree.map((node, nodeIndex) => (
                   <div
                     key={node.folder.id}
@@ -1322,6 +1382,8 @@ function SidebarImpl({
                     onChangeType={handleChangeFeedType}
                   />
                   ))
+                )}
+                  </>
                 )}
                 </div>
               </SidebarDndProvider>

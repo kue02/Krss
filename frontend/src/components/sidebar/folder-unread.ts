@@ -57,3 +57,26 @@ export function computeFolderUnreadCounts(
 
   return result;
 }
+
+/**
+ * 「只显示有未读的源」过滤（issue #14）。
+ *
+ * 用 computeFolderUnreadCounts 的聚合未读判断文件夹是否还有未读：
+ *  - 父文件夹自身没有直接订阅、但子孙里还有未读时，聚合值 > 0，于是整条祖先链自然保留；
+ *  - 整棵子树都没有未读的文件夹会整段去掉；
+ *  - 未分组（folderId 为空）的订阅只看自身未读数。
+ *
+ * 返回新数组，不修改入参。调用方拿它去 groupFeedsByFolder / 建树即可，
+ * 排序、展开收起、键盘导航等后续派生都基于过滤后的集合。
+ */
+export function filterUnreadSubtree(
+  folders: Folder[],
+  feeds: Feed[],
+  unreadCounts: Map<string, number>,
+): { folders: Folder[]; feeds: Feed[] } {
+  const folderUnread = computeFolderUnreadCounts(folders, feeds, unreadCounts);
+  return {
+    folders: folders.filter((folder) => (folderUnread.get(folder.id) || 0) > 0),
+    feeds: feeds.filter((feed) => (unreadCounts.get(feed.id) || 0) > 0),
+  };
+}

@@ -112,15 +112,36 @@ type updateFeedURLRequest struct {
 	URL string `json:"url"`
 }
 
+// updateFeedAIRequest 每个字段三态：
+//   - 字段缺省（不出现）：保持原值不变（「不修改」）
+//   - 显式 null：清空覆盖 = 跟随全局
+//   - true/false：写入具体值
+//
+// 用 json.RawMessage 承接，以便把「缺省」与「显式 null」区分开（*bool 会把两者都变成 nil）。
 type updateFeedAIRequest struct {
-	AutoTranslate *bool `json:"autoTranslate"`
-	AutoSummary   *bool `json:"autoSummary"`
-	// ReaderMode：正文打开方式，nil = 跟随全局；true = 阅读模式，false = 原文
-	ReaderMode *bool `json:"readerMode"`
-	// IsR18：订阅级 R18 内容标记（迁移 43），nil = 保持原值不变。
-	IsR18 *bool `json:"isR18"`
-	// QualityAutoScore：订阅级自动质量打分三态（迁移 47，issue #12 阶段三），nil = 跟随全局类型范围。
-	QualityAutoScore *bool `json:"qualityAutoScore"`
+	AutoTranslate    json.RawMessage `json:"autoTranslate"`
+	AutoSummary      json.RawMessage `json:"autoSummary"`
+	ReaderMode       json.RawMessage `json:"readerMode"`
+	IsR18            json.RawMessage `json:"isR18"`
+	QualityAutoScore json.RawMessage `json:"qualityAutoScore"`
+}
+
+// parseTriStateBool 把三态 JSON 原始值解析成 service.TriStateBool：
+//   - 缺省（len==0）：Keep（保持原值）
+//   - 显式 null：Clear（清空覆盖 = 跟随全局）
+//   - true/false：Set（写入具体值）
+func parseTriStateBool(raw json.RawMessage) (service.TriStateBool, error) {
+	if len(raw) == 0 {
+		return service.KeepTriState(), nil
+	}
+	if string(raw) == "null" {
+		return service.ClearTriState(), nil
+	}
+	var v bool
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return service.KeepTriState(), err
+	}
+	return service.SetTriState(v), nil
 }
 
 type deleteFeedsRequest struct {
@@ -300,7 +321,7 @@ func (h *FeedHandler) Create(c echo.Context) error {
 		logger.Info("mcp feed created", "module", "handler", "action", "create", "resource", "feed", "result", "ok", "feed_id", created.ID, "mcp_server_id", serverID)
 		// MCP 建源落库后再按需补写 R18 标记（AddMCP 本身不接收 isR18）。
 		if req.IsR18 != nil && *req.IsR18 != created.IsR18 {
-			updated, err := h.service.UpdateAIOverrides(c.Request().Context(), created.ID, nil, nil, nil, req.IsR18, nil)
+			updated, err := h.service.UpdateAIOverrides(c.Request().Context(), created.ID, service.KeepTriState(), service.KeepTriState(), service.KeepTriState(), service.SetTriState(*req.IsR18), service.KeepTriState())
 			if err != nil {
 				logger.Error("mcp feed r18 update failed", "module", "handler", "action", "create", "resource", "feed", "result", "failed", "feed_id", created.ID, "error", err)
 				return writeServiceError(c, err)
@@ -576,10 +597,11 @@ func (h *FeedHandler) MergeInto(c echo.Context) error {
 	})
 }
 
-// UpdateAIOverrides 单独设置某个订阅的自动翻译/自动摘要（字段为 null 表示跟随全局）。
+// UpdateAIOverrides 单独设置某个订阅的自动翻译/自动摘要/正文打开方式/质量打分/R18。
+// 每个字段三态：缺省=保持原值（不修改）；显式 null=清空覆盖（跟随全局）；true/false=写入。
 //
 // @Summary Update feed AI overrides
-// @Description Per-feed override for auto translate / auto summary (null = follow global)
+// @Description Per-feed override for auto translate / auto summary / reader mode / quality score / R18 (omitted = keep, null = follow global)
 // @Tags feeds
 // @Accept json
 // @Param id path int true "Feed ID"
@@ -595,7 +617,27 @@ func (h *FeedHandler) UpdateAIOverrides(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
 	}
-	feed, err := h.service.UpdateAIOverrides(c.Request().Context(), id, req.AutoTranslate, req.AutoSummary, req.ReaderMode, req.IsR18, req.QualityAutoScore)
+	autoTranslate, err := parseTriStateBool(req.AutoTranslate)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid autoTranslate"})
+	}
+	autoSummary, err := parseTriStateBool(req.AutoSummary)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid autoSummary"})
+	}
+	readerMode, err := parseTriStateBool(req.ReaderMode)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid readerMode"})
+	}
+	isR18, err := parseTriStateBool(req.IsR18)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid isR18"})
+	}
+	qualityAutoScore, err := parseTriStateBool(req.QualityAutoScore)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid qualityAutoScore"})
+	}
+	feed, err := h.service.UpdateAIOverrides(c.Request().Context(), id, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore)
 	if err != nil {
 		logger.Error("feed ai overrides update failed", "module", "handler", "action", "update", "resource", "feed", "result", "failed", "feed_id", id, "error", err)
 		return writeServiceError(c, err)

@@ -90,7 +90,7 @@ describe("FeedContextMenuItems（卡 B：第一栏与第二栏共用的订阅组
     expect(screen.getByText("actions.open_site")).toBeTruthy();
     expect(screen.getByText("actions.copy_site_url")).toBeTruthy();
     expect(screen.getByText("automation.rule_from_feed")).toBeTruthy();
-    expect(screen.getByText("actions.delete")).toBeTruthy();
+    expect(screen.getByText("actions.unsubscribe")).toBeTruthy();
 
     // 顺序与原来第一栏一致：刷新 → 编辑 → 复制地址 → 主站 → 新建规则 → 删除（最后）
     const items = screen.getAllByRole("menuitem").map((el) => el.textContent);
@@ -101,7 +101,7 @@ describe("FeedContextMenuItems（卡 B：第一栏与第二栏共用的订阅组
       "actions.open_site",
       "actions.copy_site_url",
       "automation.rule_from_feed",
-      "actions.delete",
+      "actions.unsubscribe",
     ];
     // 「移动到文件夹 / 更改类型」是子菜单触发器（role 不同），只断直接项的相对顺序
     let lastIndex = -1;
@@ -131,13 +131,13 @@ describe("FeedContextMenuItems（卡 B：第一栏与第二栏共用的订阅组
 
     fireEvent.contextMenu(screen.getByText("trigger"));
 
-    const deleteItem = screen.getByText("actions.delete");
+    const deleteItem = screen.getByText("actions.unsubscribe");
     expect(deleteItem.className).toContain("text-destructive");
     // 同一菜单里排在「为此订阅新建规则」之后（最后）
     const items = screen.getAllByRole("menuitem").map((el) => el.textContent);
-    expect(items[items.length - 1]).toContain("actions.delete");
+    expect(items[items.length - 1]).toContain("actions.unsubscribe");
     expect(items.indexOf("automation.rule_from_feed")).toBeLessThan(
-      items.indexOf("actions.delete"),
+      items.indexOf("actions.unsubscribe"),
     );
   });
 

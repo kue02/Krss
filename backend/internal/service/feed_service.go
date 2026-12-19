@@ -53,9 +53,9 @@ type FeedService interface {
 	MergePreview(ctx context.Context, sourceID int64, targetURL string) (FeedMergePreview, error)
 	// MergeInto 把 source 订阅并入 target（条目改归属、去重、补分类，然后删掉 source）
 	MergeInto(ctx context.Context, sourceID, targetID int64) (FeedMergeResult, error)
-	// UpdateAIOverrides 单独设置某个订阅的自动翻译/自动摘要/正文打开方式（nil = 跟随全局）；
-	// isR18 为 nil 时保持原值不变（迁移 42）；qualityAutoScore 为 nil 时跟随全局类型范围（迁移 47）。
-	UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore *bool) (model.Feed, error)
+	// UpdateAIOverrides 单独设置某个订阅的自动翻译/自动摘要/正文打开方式/质量打分/R18。
+	// 每个字段都是 TriStateBool：不修改（保持原值）/ 清空覆盖（跟随全局）/ 写入具体值。
+	UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore TriStateBool) (model.Feed, error)
 	// UpdateProxyOverride 单独设置某个订阅的代理覆盖（迁移 26）：跟随上级 / 走代理 / 直连
 	UpdateProxyOverride(ctx context.Context, id int64, update ProxyOverrideUpdate) (model.Feed, error)
 	// UpdateMCPConfig 改 MCP 订阅的取数配置（16-14 编辑模式）：连接/工具-资源/参数/映射/分页/标题/文件夹。
@@ -79,6 +79,24 @@ type FeedPreview struct {
 	// 用于添加订阅时按所选视图渲染真实效果。
 	Entries []model.Entry
 }
+
+// TriStateBool 三态布尔，用于「不修改 / 跟随全局 / 开 / 关」这类订阅级覆盖：
+//   - Set=false：保持原值不变（「不修改」）
+//   - Set=true 且 Value=nil：清空覆盖（跟随全局）
+//   - Set=true 且 Value!=nil：写入具体值
+type TriStateBool struct {
+	Set   bool
+	Value *bool
+}
+
+// Keep 表示「不修改」。
+func KeepTriState() TriStateBool { return TriStateBool{} }
+
+// SetTriState 表示「写入具体值」。
+func SetTriState(v bool) TriStateBool { return TriStateBool{Set: true, Value: &v} }
+
+// ClearTriState 表示「清空覆盖 = 跟随全局」。
+func ClearTriState() TriStateBool { return TriStateBool{Set: true, Value: nil} }
 
 // MCPFeedAddInput 新建 MCP 订阅的入参（建源向导最后一步传进来的那份配置）。
 // UpdateMCPConfig 复用它（忽略 FeedType）：编辑模式回填的连接/工具-资源/参数/映射/分页/标题/文件夹。
@@ -735,9 +753,10 @@ func (s *feedService) UpdateMCPConfig(ctx context.Context, id int64, input MCPFe
 	return updated, nil
 }
 
-// UpdateAIOverrides 覆盖单个订阅的自动翻译/自动摘要/正文打开方式/R18 标记；
-// 传 nil 表示恢复「跟随全局」（isR18 为 nil 时保持原值不变）。readerMode: true=阅读模式，false=原文。
-func (s *feedService) UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore *bool) (model.Feed, error) {
+// UpdateAIOverrides 覆盖单个订阅的自动翻译/自动摘要/正文打开方式/质量打分/R18 标记。
+// 每个字段都是 TriStateBool：不修改（保持原值）/ 清空覆盖（跟随全局）/ 写入具体值。
+// readerMode: true=阅读模式，false=原文。
+func (s *feedService) UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore TriStateBool) (model.Feed, error) {
 	feed, err := s.feeds.GetByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -746,17 +765,20 @@ func (s *feedService) UpdateAIOverrides(ctx context.Context, id int64, autoTrans
 		return model.Feed{}, fmt.Errorf("get feed: %w", err)
 	}
 
-	feed.AutoTranslate = autoTranslate
-	feed.AutoSummary = autoSummary
-	feed.ReaderMode = readerMode
-	if isR18 != nil {
-		feed.IsR18 = *isR18
+	if autoTranslate.Set {
+		feed.AutoTranslate = autoTranslate.Value
 	}
-	if qualityAutoScore != nil {
-		value := *qualityAutoScore
-		feed.QualityAutoScore = &value
-	} else {
-		feed.QualityAutoScore = nil
+	if autoSummary.Set {
+		feed.AutoSummary = autoSummary.Value
+	}
+	if readerMode.Set {
+		feed.ReaderMode = readerMode.Value
+	}
+	if isR18.Set && isR18.Value != nil {
+		feed.IsR18 = *isR18.Value
+	}
+	if qualityAutoScore.Set {
+		feed.QualityAutoScore = qualityAutoScore.Value
 	}
 
 	updated, err := s.feeds.Update(ctx, feed)

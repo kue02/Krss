@@ -815,10 +815,10 @@ describe("EntryListItem", () => {
 
       // 订阅组标题行（t mock 直接返回 key）
       expect(screen.getByText("entry.feed_menu_group")).toBeTruthy();
-      // 订阅项与第一栏同一套 key：刷新 / 新建规则 / 删除
+      // 订阅项与第一栏同一套 key：刷新 / 新建规则 / 取消订阅
       expect(screen.getByText("actions.refresh")).toBeTruthy();
       expect(screen.getByText("automation.rule_from_feed")).toBeTruthy();
-      expect(screen.getByText("actions.delete")).toBeTruthy();
+      expect(screen.getByText("actions.unsubscribe")).toBeTruthy();
     });
 
     it("订阅组的操作调的是传入的同一份行为（点刷新 → feedActions.onRefresh(feed.id)）", () => {
