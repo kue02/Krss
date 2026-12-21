@@ -42,6 +42,36 @@ var ErrActionNotTestable = errors.New("plugin: 动作不支持测试")
 // remoteRequestTimeout 单次 RPC 的超时（本地 socket，正常都在毫秒级；超时说明插件卡死了）。
 const remoteRequestTimeout = 15 * time.Second
 
+// maxPluginResponseBytes 插件一次 RPC 响应的上限：96MiB。
+//
+// 对应主题商店三道闸 16MiB / 64 条 / 64MiB（单条主题 16MiB、一次最多 64 条、总量 64MiB，
+// 见 backend/cmd/plugins/vscode-theme-store/main.go），JSON 转义与外层包装再留一半余量。
+// 原内置服务（theme_marketplace_service.go）用 c.JSON 直接回浏览器，没有这个上限；
+// 旧的 8MiB 上限相对原服务是容量回归：超过就被 io.LimitReader 静默截断，
+// JSON 解析失败后被当成「插件没有响应」，插件声明的闸门在 8MiB 以上全部失效。
+const maxPluginResponseBytes = 96 << 20
+
+// maxUIAssetBytes 插件自带界面资源的上限（HTML/JS/CSS/图片），保持 8MiB 不变。
+const maxUIAssetBytes = 8 << 20
+
+// errResponseTooLarge 响应超过上限（readLimited 读满 max+1 字节时给出）。
+var errResponseTooLarge = errors.New("plugin: 响应超过上限")
+
+// readLimited 读 r 的全部内容，最多 max 字节。
+//
+// 与 io.ReadAll(io.LimitReader(r, max)) 的区别：**超限时返回错误**，
+// 而不是把截断的半截数据当成功结果交给上层（上层会拿它去解析 JSON，失败后误判成插件没响应）。
+func readLimited(r io.Reader, max int64) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > max {
+		return nil, fmt.Errorf("%w: 超过 %d 字节", errResponseTooLarge, max)
+	}
+	return raw, nil
+}
+
 // RemoteClient 外部插件的 Unix socket 客户端（一个插件进程一个）。
 type RemoteClient struct {
 	socketPath string
@@ -104,9 +134,9 @@ func (c *RemoteClient) do(ctx context.Context, method, path string, body, out in
 		return fmt.Errorf("%w: 调用 %s: %v", ErrTransport, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	raw, err := readLimited(resp.Body, maxPluginResponseBytes)
 	if err != nil {
-		return fmt.Errorf("%w: 读 %s 响应: %v", ErrTransport, path, err)
+		return fmt.Errorf("%w: 读 %s 响应: %w", ErrTransport, path, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var failure struct {
@@ -234,8 +264,9 @@ func (c *RemoteClient) UIAsset(ctx context.Context, subpath string) (UIAssetFile
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return UIAssetFile{}, fmt.Errorf("plugin: %s 返回 %d", path, resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	body, err := readLimited(resp.Body, maxUIAssetBytes)
 	if err != nil {
+		// 超限也走这里：明确报「响应超过上限」，不返回被截断的资源
 		return UIAssetFile{}, fmt.Errorf("plugin: 读 %s 响应失败: %w", path, err)
 	}
 	return UIAssetFile{Body: body, ContentType: resp.Header.Get("Content-Type")}, nil
