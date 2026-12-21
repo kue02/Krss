@@ -42,6 +42,29 @@ export interface ThemeWriteInput {
   themes: ThemeWriteTheme[];
 }
 
+/**
+ * 宿主侧的体积闸门：插件交来的 `colors` 原文不是「插件自觉」，宿主自己也要按原内置服务的
+ * 三道闸过一遍（`theme_marketplace_service.go` 的 `themeMaxEntryBytes` / `themeMaxThemes` /
+ * `themeMaxTotalExtractBytes`）。
+ *
+ * 体积一律按 **UTF-8 字节数**算（原服务量的是解压后的字节，不是字符数）。
+ */
+export interface ThemeWriteLimits {
+  /** 单条主题原文上限（原服务 16MiB） */
+  entryBytes: number;
+  /** 一次最多处理的主题条数（原服务 64 条） */
+  maxThemes: number;
+  /** 一次处理的原文总量上限（原服务 64MiB） */
+  totalBytes: number;
+}
+
+/** 默认闸门：与原内置服务同值。 */
+export const THEME_WRITE_LIMITS: ThemeWriteLimits = {
+  entryBytes: 16 << 20,
+  maxThemes: 64,
+  totalBytes: 64 << 20,
+};
+
 /** 宿主偏好键：写成功后要落地的「当前浅色 / 深色主题」。 */
 export const THEME_LIGHT_PREFERENCE = "ui.theme_light";
 export const THEME_DARK_PREFERENCE = "ui.theme_dark";
@@ -57,6 +80,72 @@ export const THEME_WRITE_MESSAGE_KEYS = {
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   return value as Record<string, unknown>;
+}
+
+/**
+ * UTF-8 字节数（不分配中间缓冲区；孤立代理项按 TextEncoder 的口径记 3 字节）。
+ *
+ * 闸门必须量字节：一条 16MiB 的中文主题按 `String.length` 算只有约 5.6M 字符，
+ * 会把上限放宽近三倍。
+ */
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  let index = 0;
+  while (index < text.length) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+      const next = text.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        index += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+    index += 1;
+  }
+  return bytes;
+}
+
+/**
+ * 三道闸：按原内置服务 `extractThemesFromVSIX` 的循环语义过滤插件交来的主题。
+ *
+ * 原服务逐条 `for` 下去：
+ *   - `len(themes) >= themeMaxThemes` → `break`：**超条数的静默丢弃**，不计数；
+ *   - `remaining <= 0` → `break`：总量用尽后**静默丢弃**剩余，不计数；
+ *   - `limit := min(themeMaxEntryBytes, remaining)`，读条目超 `limit` → `remaining -= limit; continue`：
+ *     **这条丢弃**（既不算 applied 也不算 skipped / failed），但预算按上限扣掉；
+ *   - `hasInclude`（原服务里 path 为空）直接 append，**不占**总量预算。
+ *
+ * 宿主照搬同一语义：超限的主题不进库、不计入任何计数，也不新增用户可见文案
+ * （一条都不剩时照旧落 `theme.import.empty`）。
+ */
+function gateThemes(themes: readonly ThemeWriteTheme[], limits: ThemeWriteLimits): ThemeWriteTheme[] {
+  const accepted: ThemeWriteTheme[] = [];
+  let remaining = limits.totalBytes;
+  for (const theme of themes) {
+    if (accepted.length >= limits.maxThemes) break;
+    if (theme.hasInclude) {
+      accepted.push(theme);
+      continue;
+    }
+    if (remaining <= 0) break;
+    const size = utf8ByteLength(theme.colors);
+    const limit = Math.min(limits.entryBytes, remaining);
+    if (size > limit) {
+      remaining -= limit;
+      continue;
+    }
+    remaining -= size;
+    accepted.push(theme);
+  }
+  return accepted;
 }
 
 /** 把插件交来的 `input` 收成 {@link ThemeWriteInput}；形状不对就整条不执行。 */
@@ -81,15 +170,22 @@ export function parseThemeWriteInput(value: unknown): ThemeWriteInput | null {
   return { extensionId, themes };
 }
 
-/** 写主题库：逐条转换 + 落盘，回三个计数与提示 / 选中项。 */
-export async function applyThemeWrite(input: ThemeWriteInput): Promise<HostEffectResult> {
+/**
+ * 写主题库：先过三道闸，再逐条转换 + 落盘，回三个计数与提示 / 选中项。
+ *
+ * `limits` 仅供单测注入小上限；运行时一律用 {@link THEME_WRITE_LIMITS}。
+ */
+export async function applyThemeWrite(
+  input: ThemeWriteInput,
+  limits: ThemeWriteLimits = THEME_WRITE_LIMITS,
+): Promise<HostEffectResult> {
   let applied = 0;
   let skipped = 0;
   let failed = 0;
   let firstLightId: string | null = null;
   let firstDarkId: string | null = null;
 
-  for (const theme of input.themes) {
+  for (const theme of gateThemes(input.themes, limits)) {
     if (theme.hasInclude) {
       skipped += 1;
       continue;
