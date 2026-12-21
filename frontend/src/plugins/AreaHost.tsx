@@ -247,6 +247,16 @@ function reportInvokeError(error: unknown, t: (key: string) => string) {
 }
 
 /**
+ * 失败态标题里的 `{{message}}` 换成原因。
+ *
+ * 两条失败分支（`keepResultsOnError` 的单行红条 / 整页失败态）共用同一口径，
+ * 免得插件写了 `{{message}}` 却只在其中一条分支里生效。
+ */
+function interpolateMessage(title: string, reason: string): string {
+  return title.includes("{{message}}") ? title.replaceAll("{{message}}", reason) : title;
+}
+
+/**
  * 一条贡献的入口。入口类型三选一（`areaEntryKind`）：
  *   - `query` / `modal`：点开宿主模态框；
  *   - `action`：带 `fields` 先画表单、带 `confirm` 先确认、否则直接调。
@@ -827,7 +837,7 @@ function AreaQueryPanelBody({
     const title = text(states?.error?.title);
     const reason = error.description ?? "";
     if (!title) return reason ? `${error.title} · ${reason}` : error.title;
-    return title.includes("{{message}}") ? title.replaceAll("{{message}}", reason) : title;
+    return interpolateMessage(title, reason);
   }, [error, states?.error?.title, t, text]);
 
   const searchRow = source.search ? (
@@ -976,7 +986,12 @@ function AreaQueryPanelBody({
     <Alert status="danger" data-slot="plugin-area-error">
       <Alert.Indicator />
       <Alert.Content>
-        <Alert.Title>{stateTitle(states?.error, "plugin_area.state.error.title")}</Alert.Title>
+        <Alert.Title>
+          {interpolateMessage(
+            stateTitle(states?.error, "plugin_area.state.error.title"),
+            error.description ?? "",
+          )}
+        </Alert.Title>
         <Alert.Description>
           {text(states?.error?.description) || error.title}
           {error.description ? ` · ${error.description}` : ""}

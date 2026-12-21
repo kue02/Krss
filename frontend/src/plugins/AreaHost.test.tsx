@@ -811,6 +811,23 @@ describe("K1 数据源 knob：显式搜索行 / 三态 / 失败保留结果", ()
     );
     expect(screen.getByText("Night Owl")).toBeTruthy();
   });
+
+  it("{{message}} 两条失败分支口径一致：整页失败态（keepResultsOnError:false）的标题也插值", async () => {
+    // 同一份 `states.error.title`（含 {{message}}），两条分支都得把原因插进去
+    const wholePage = k1Area({ query: { ...K1_FIXTURE.query, keepResultsOnError: false } });
+    mocks.invokePluginAction.mockRejectedValue(new ApiError("Failed to fetch", 502));
+
+    renderHost(<AreaQueryPanel contribution={wholePage} selection={NO_SELECTION} />);
+    press(screen.getByRole("button", { name: "搜索" }));
+
+    const block = await waitFor(() => {
+      const node = slot("plugin-area-error");
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    expect(block.textContent).toContain("搜索失败：Failed to fetch");
+    expect(block.textContent).not.toContain("{{message}}");
+  });
 });
 
 describe("K1 入口与外壳：虚线整行入口 + radix 容器（无 X）+ 页脚", () => {
