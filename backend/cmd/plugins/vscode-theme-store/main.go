@@ -441,10 +441,11 @@ func (a importAction) ID() string { return "import" }
 
 func (a importAction) Label() string { return "导入 VS Code 主题" }
 
+// Fields 声明为空：这个动作的 Execute 恒报错（导入只在「外观」页的主题商店弹框里走 Invoke，
+// 入参是那一行的 {key, props.extensionId}），声明一个扩展 id 字段只会让设置页的「试运行」
+// 和自动化规则编辑器画出一个点了必报错的输入框。
 func (a importAction) Fields() []plugin.Field {
-	return []plugin.Field{
-		{Key: "extensionId", Label: "扩展 id（publisher.extension）", Type: "text"},
-	}
+	return nil
 }
 
 func (a importAction) Execute(context.Context, plugin.ActionRequest) error {

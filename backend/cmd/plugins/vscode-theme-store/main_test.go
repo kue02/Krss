@@ -469,6 +469,21 @@ func TestActions_ExecuteRejected(t *testing.T) {
 	}
 }
 
+// TestImportAction_NoFields 导入动作的 Execute 用不到手动入参（只在界面里走 Invoke），
+// 所以 Fields() 必须是空的：设置页「试运行」不再显示一个点了必报错的扩展 id 输入框。
+func TestImportAction_NoFields(t *testing.T) {
+	p := vscodethemestore.NewWithHost(sdk.NewHost())
+	found := false
+	for _, action := range p.Actions() {
+		if action.ID() != "import" {
+			continue
+		}
+		found = true
+		require.Empty(t, action.Fields())
+	}
+	require.True(t, found, "找不到 import 动作")
+}
+
 // ---------- 搜索 ----------
 
 func TestSearch_GalleryRequest(t *testing.T) {
