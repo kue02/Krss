@@ -112,7 +112,11 @@ interface AreaInvokeInput {
 
 interface AreaRunner {
   invoke: (input: AreaInvokeInput) => Promise<{ result: PluginInvokeResult; outcome: AreaOutcome }>;
-  present: (outcome: AreaOutcome) => void;
+  /**
+   * 分派一次结果。`hostEffects` 分支返回执行宿主效果的 Promise：行内动作要等它跑完才收 pending
+   * （否则写库还没完成按钮就恢复可点，连点会重复打外网）；其余分支同步返回 `undefined`。
+   */
+  present: (outcome: AreaOutcome) => void | Promise<void>;
   /** 执行一批宿主效果（结果 kind = `hostEffects`）：注册表 → 授权门 → 执行器 → toast → 写后偏好 */
   runEffects: (effects: readonly HostEffect[]) => Promise<void>;
 }
@@ -211,8 +215,7 @@ function useAreaRunner(contribution: AreaContribution, selection: PluginSelectio
           openAreaView({ kind: "data", plugin: contribution.plugin, payload: outcome.payload });
           return;
         case "hostEffects":
-          void runEffects(outcome.effects);
-          return;
+          return runEffects(outcome.effects);
         case "unknown":
           openAreaView({
             kind: "notice",
@@ -278,7 +281,7 @@ export function AreaEntry({ contribution, selection, variant, className }: AreaE
       setBusy(true);
       try {
         const { outcome } = await invoke({ action, config });
-        present(outcome);
+        void present(outcome);
       } catch (error) {
         reportInvokeError(error, t);
       } finally {
@@ -690,7 +693,7 @@ function AreaQueryPanelBody({
           return;
         }
         // 插件没按数据源该有的样子回答：照常分派（toast / 模态框 / 错误态），列表保持原样
-        present(outcome);
+        void present(outcome);
         setStatus(itemsRef.current.length > 0 ? "ready" : "empty");
       } catch (caught) {
         setStatus("error");
@@ -780,7 +783,8 @@ function AreaQueryPanelBody({
           return;
         }
         if (outcome.type === "none") return;
-        present(outcome);
+        // 宿主效果要等执行完：写库没完成前这一行保持 pending，避免连点重复下载
+        await present(outcome);
       } catch (caught) {
         setRowError(describeInvokeError(caught, t));
       } finally {
@@ -1355,7 +1359,7 @@ function AreaFormView({ view }: { view: FormView }) {
     try {
       const { outcome } = await invoke({ action, config: values });
       close();
-      present(outcome);
+      void present(outcome);
     } catch (error) {
       close();
       reportInvokeError(error, t);

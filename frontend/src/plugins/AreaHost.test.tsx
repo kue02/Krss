@@ -1005,4 +1005,42 @@ describe("K1 行内动作两态 + 宿主效果 theme.write", () => {
     expect(notice.textContent).toContain("plugin_area.effect.unknown");
     expect(listImportedThemes()).toEqual([]);
   });
+
+  it("pending 保持到宿主效果执行完：效果没跑完按钮仍「导入中…」且不可再点，效果完成后才翻「已导入」", async () => {
+    let releaseGrants: (value: unknown) => void = () => {};
+    mocks.invokePluginAction
+      .mockResolvedValueOnce({ kind: "data", payload: { items: [K1_ROW_A], total: 1 } })
+      .mockResolvedValueOnce(hostEffectsPayload("sdras.night-owl"));
+    // 授权门还没回 ⇒ 宿主效果没执行完
+    mocks.fetchPluginGrants.mockReturnValue(
+      new Promise((resolve) => {
+        releaseGrants = resolve;
+      }),
+    );
+
+    renderHost(<AreaQueryPanel contribution={k1Area()} selection={NO_SELECTION} />);
+    press(screen.getByRole("button", { name: "搜索" }));
+    await screen.findByText("Night Owl");
+
+    press(rowButton(0));
+    await waitFor(() => expect(mocks.fetchPluginGrants).toHaveBeenCalled());
+
+    // 效果未完成：仍 pending + disabled，写库也还没发生
+    expect(rowButton(0).textContent).toContain("导入中…");
+    expect(rowButton(0).hasAttribute("disabled")).toBe(true);
+    expect(listImportedThemes()).toEqual([]);
+    // 不可再点：再按一次不会重复调插件（1 次搜索 + 1 次导入）
+    press(rowButton(0));
+    expect(mocks.invokePluginAction).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      releaseGrants(k1Grants(true));
+    });
+
+    // 效果完成后才翻「已导入」
+    await waitFor(() => expect(rowButton(0).textContent).toBe("已导入"));
+    expect(listImportedThemes().length).toBe(2);
+    expect(rowButton(0).hasAttribute("disabled")).toBe(false);
+    expect(mocks.invokePluginAction).toHaveBeenCalledTimes(2);
+  });
 });
