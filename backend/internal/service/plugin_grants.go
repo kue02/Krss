@@ -232,29 +232,45 @@ func (s *pluginService) permissionsSatisfied(ctx context.Context, meta plugin.Me
 // findAreaContribution 统一形状的区域贡献里有没有声明这个动作（K0 · F1）。
 // surface = area；命中顺序：入口动作 → 数据源查询动作 → 行内动作。
 // 返回该贡献与「这次调用所需的能力词」（入口/查询 = 贡献级；行内 = 贡献级 ∪ 行内动作级）。
+// 能力词按声明顺序去重：贡献级与行内动作级常声明同一个词，不去重的话未授权报错里
+// 会把它列两遍（门禁语义不变 —— 重复项本来就逐条校验，去重后仍是逐条校验）。
 func findAreaContribution(items []plugin.AreaContribution, surface plugin.Surface, actionID string) (plugin.AreaContribution, []string, bool) {
 	for _, item := range items {
 		if string(item.Area) != string(surface) {
 			continue
 		}
 		if item.Action != "" && item.Action == actionID {
-			return item, item.RequirePermissions, true
+			return item, dedupePermissions(item.RequirePermissions), true
 		}
 		if item.Query == nil {
 			continue
 		}
 		if item.Query.Action != "" && item.Query.Action == actionID {
-			return item, item.RequirePermissions, true
+			return item, dedupePermissions(item.RequirePermissions), true
 		}
 		for _, row := range item.Query.Actions {
 			if row.ID == "" || row.ID != actionID {
 				continue
 			}
-			required := append(append([]string(nil), item.RequirePermissions...), row.RequirePermissions...)
+			required := dedupePermissions(append(append([]string(nil), item.RequirePermissions...), row.RequirePermissions...))
 			return item, required, true
 		}
 	}
 	return plugin.AreaContribution{}, nil, false
+}
+
+// dedupePermissions 按声明顺序去重（不改词本身：门禁与报错都用原词）。
+func dedupePermissions(perms []string) []string {
+	seen := make(map[string]struct{}, len(perms))
+	out := make([]string, 0, len(perms))
+	for _, perm := range perms {
+		if _, ok := seen[perm]; ok {
+			continue
+		}
+		seen[perm] = struct{}{}
+		out = append(out, perm)
+	}
+	return out
 }
 
 // hostGranted 这个域名现在能不能代抓：既要落在 manifest 声明里，也要被用户逐域名授过权。
