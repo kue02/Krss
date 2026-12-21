@@ -249,7 +249,11 @@ var ResultKinds = []string{
 	ResultKindModal, ResultKindPreview, ResultKindQR, ResultKindReview, ResultKindToast,
 }
 
-// IsResultKind 该 kind 宿主认不认识。
+// IsResultKind 该 kind 在不在 ResultKinds 名单里。
+//
+// 目前只有测试在用：宿主运行时**不**按这张名单拒插件的结果（不认识的 kind 由前端当 unknown
+// 处理、只给提示），所以它是「名单自洽」检查，不是运行时闸门。要不要接成运行时校验留给后续
+// 拍板 —— 那会改变存量插件的行为。
 func IsResultKind(kind string) bool {
 	for _, item := range ResultKinds {
 		if item == kind {

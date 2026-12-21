@@ -193,7 +193,9 @@ func TestContribution_MarshalMatchSpec(t *testing.T) {
 }
 
 // TestResultKinds 结果种类名单：无重复、升序、每一项都被 IsResultKind 认可。
-// 前端有一条「跨语言同源」断言（KNOWN_RESULT_KINDS ∪ AREA_KINDS ⊇ ResultKinds），这里保证 SDK 侧名单自洽。
+// 前端 frontend/src/plugins/areaResult.test.ts 有一条「跨语言同源」断言：ResultKinds ⊆
+// KNOWN_RESULT_KINDS ∪ AREA_KINDS、且 AREA_KINDS ⊆ ResultKinds —— 它用正则读 contribution.go，
+// 不调用 IsResultKind。这里只保证 SDK 侧名单自洽；IsResultKind 没有运行时调用点，宿主不按它拒结果。
 func TestResultKinds(t *testing.T) {
 	seen := make(map[string]bool, len(plugin.ResultKinds))
 	for i, kind := range plugin.ResultKinds {

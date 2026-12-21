@@ -138,7 +138,8 @@ describe("hostEffects（K1：插件只交数据，宿主自己执行）", () => 
  *
  * 两个方向都要查——只查一个方向，漏的那一侧会静默降级：
  *   - SDK 有、前端没有 → 前端把插件的结果当 `unknown`，用户什么都看不到；
- *   - 前端有、SDK 没有 → 插件根本发不出这种结果（后端 `IsResultKind` 会拒）。
+ *   - 前端有、SDK 没有 → 名单漂移：宿主运行时并不按 SDK 名单拒结果（`IsResultKind` 没有运行时
+ *     调用点），插件仍能发出这种 kind、前端照常解析；这条断言只用来提醒两边同步。
  */
 describe("跨语言同源：前端结果 kind ↔ SDK ResultKinds", () => {
   /** 从当前工作目录往上找仓库根里的 SDK 文件（不依赖 vitest 的 import.meta.url）。 */
