@@ -169,6 +169,8 @@ vi.mock("@/hooks/useUISettings", async () => {
     experimentalArticleHover: false,
     videoColumns: 4,
     videoLayout: "grid",
+    videoMarkReadOnFinish: true,
+    podcastMarkReadOnFinish: true,
   };
   return {
     ...actual,
@@ -311,6 +313,22 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(within(layoutRow).getByText("list")).toBeTruthy();
     fireEvent.click(within(layoutRow).getByText("list"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoLayout", "list");
+  });
+
+  it("视频与播客各有「播完自动标已读」，默认开，切换分别写入对应设置", () => {
+    render(<AppearanceSettings />);
+
+    const rows = screen.getAllByText("appearance_view.mark_read_on_finish");
+    expect(rows).toHaveLength(2);
+    const videoRow = rowOf("appearance_view.mark_read_on_finish", 0);
+    const podcastRow = rowOf("appearance_view.mark_read_on_finish", 1);
+    expect(videoRow.querySelector("[data-value]")?.getAttribute("data-value")).toBe("on");
+    expect(podcastRow.querySelector("[data-value]")?.getAttribute("data-value")).toBe("on");
+
+    fireEvent.click(within(videoRow).getByText("off"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoMarkReadOnFinish", false);
+    fireEvent.click(within(podcastRow).getByText("off"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("podcastMarkReadOnFinish", false);
   });
 
   it("横向列表布局下隐藏「每行视频数」，布局切换仍在", () => {

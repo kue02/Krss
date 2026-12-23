@@ -1,8 +1,18 @@
 import { create } from "zustand";
-import { getPodcastProgress, savePodcastProgress } from "@/api";
+import {
+  getPodcastProgress,
+  savePodcastProgress,
+  updateEntryReadStatus,
+} from "@/api";
 import { queryClient } from "@/lib/queryClient";
 import { getProxiedAudioUrl, getProxiedImageUrl } from "@/lib/image-proxy";
 import { apiUrl } from "@/lib/server-url";
+import { patchEntriesReadStatus } from "@/hooks/useEntries";
+import { getUISettings } from "@/hooks/useUISettings";
+import {
+  deferUnreadRemovals,
+  patchDeferredEntry,
+} from "@/components/entry-list/deferred-removal";
 import type {
   Entry,
   Feed,
@@ -209,6 +219,26 @@ export function isPodcastCompleted(
   if (!Number.isFinite(duration) || duration <= 0) return false;
   if (position <= 0) return false;
   return position >= duration - 5 || position / duration >= 0.98;
+}
+
+/**
+ * 播客播完自动标已读（默认开，设置项 podcastMarkReadOnFinish）。
+ * store 没有 React 上下文：同步更新 entry / entries / deferred 缓存与未读计数，
+ * 再调接口落盘（失败不打断播放，下次刷新会以服务端为准）。
+ */
+function markFinishedTrackRead(entryId: string | null): void {
+  if (!entryId) return;
+  if (getUISettings().podcastMarkReadOnFinish === false) return;
+  queryClient.setQueryData<Entry>(["entry", entryId], (old) =>
+    old && !old.read ? { ...old, read: true } : old,
+  );
+  patchEntriesReadStatus(queryClient, new Set([entryId]), true);
+  deferUnreadRemovals(queryClient, new Set([entryId]));
+  patchDeferredEntry(entryId, { read: true });
+  void queryClient.invalidateQueries({ queryKey: ["unreadCounts"] });
+  void updateEntryReadStatus(entryId, true).catch(() => {
+    // 标已读失败不打断播放
+  });
 }
 
 /** 列表 / 详情用的展示进度：正在播的那集用实时位置覆盖服务端进度 */
@@ -458,6 +488,8 @@ function ensureAudio(): HTMLAudioElement | null {
     });
     lastSavedAt = 0;
     saveProgress(true);
+    // 听完自动标已读（默认开；关闭则沿用详情页打开即读的旧逻辑）
+    markFinishedTrackRead(state.track?.entryId ?? null);
     // 自动续播：按当前模式挑下一集（定时关闭继续计时，到点会暂停下一集）
     const currentId = state.track?.entryId ?? null;
     const next = pickNextPodcastTrack({

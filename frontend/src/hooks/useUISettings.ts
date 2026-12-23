@@ -213,6 +213,16 @@ interface UISettings {
   /** 视频视图布局形态：grid（多列缩略图墙） / list（横向列表，每行一个）。 */
   videoLayout: VideoLayout;
   /**
+   * 视频「播完再标已读」（默认开）：开启时打开详情不立刻标已读，视频播放结束才标；
+   * 关闭则回到原逻辑（打开详情即标已读）。
+   */
+  videoMarkReadOnFinish: boolean;
+  /**
+   * 播客「播完再标已读」（默认开）：开启时打开详情不立刻标已读，单集播完才标；
+   * 关闭则回到原逻辑（打开详情即标已读）。
+   */
+  podcastMarkReadOnFinish: boolean;
+  /**
    * 28-7a：图片视图「悬停大图」档的尺寸自定义（用户 2026-09-25）。
    * 两个维度各自二选一，互不绑定，可混搭：
    *  - hoverRowHeight：行高尺度。compact = 5179 现值（padding 10px/标题 14.5px·500）；
@@ -947,6 +957,9 @@ export const defaultUISettings: UISettings = {
   videoColumns: "auto",
   // 视频视图布局：默认网格（原版观感），可切「横向列表（每行一个）」。
   videoLayout: "grid",
+  // 视频 / 播客：默认「播完再标已读」（用户 2026-12-23 要求，置为默认）
+  videoMarkReadOnFinish: true,
+  podcastMarkReadOnFinish: true,
   hoverRowHeight: "compact",
   articleListRowHeight: "compact",
   articleQuickActionMode: "expand",

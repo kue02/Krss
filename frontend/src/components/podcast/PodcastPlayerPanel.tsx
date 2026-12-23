@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertCircle,
@@ -27,6 +27,8 @@ import type { Entry, Feed } from "@/types/api";
 interface PodcastPlayerPanelProps {
   entry: Entry;
   feed?: Feed;
+  /** 单集封面（已过代理/鉴权）；无封面时回落到耳机图标 */
+  coverUrl?: string;
   className?: string;
 }
 
@@ -270,9 +272,16 @@ function PodcastVolumeControl() {
 export function PodcastPlayerPanel({
   entry,
   feed,
+  coverUrl,
   className,
 }: PodcastPlayerPanelProps) {
   const { t } = useTranslation();
+  // 封面加载失败时回落到耳机图标，不把浏览器的裂图占位留在播放器抬头里。
+  const [coverFailed, setCoverFailed] = useState(false);
+  useEffect(() => {
+    setCoverFailed(false);
+  }, [coverUrl]);
+  const showCover = Boolean(coverUrl) && !coverFailed;
   const track = usePodcastPlayerStore((s) => s.track);
   const playing = usePodcastPlayerStore((s) => s.playing);
   const buffering = usePodcastPlayerStore((s) => s.buffering);
@@ -340,11 +349,20 @@ export function PodcastPlayerPanel({
         className,
       )}
     >
-      {/* 播放器抬头：节目图标 + 节目名 + 当前状态 */}
+      {/* 播放器抬头：单集封面 + 节目名 + 当前状态 */}
       <div className="flex min-w-0 items-center gap-2.5">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-secondary text-foreground">
-          <HeadphonesIcon className="size-[18px]" />
-        </span>
+        {showCover ? (
+          <img
+            src={coverUrl}
+            alt=""
+            className="size-10 shrink-0 rounded-xl object-cover ring-1 ring-black/5"
+            onError={() => setCoverFailed(true)}
+          />
+        ) : (
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-secondary text-foreground">
+            <HeadphonesIcon className="size-[18px]" />
+          </span>
+        )}
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
           {feed?.title?.trim() || t("podcast.title")}
         </span>

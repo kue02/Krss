@@ -1497,6 +1497,8 @@
     "picture_layout_wall": "Photo wall",
     "video_layout": "Layout",
     "video_layout_hint": "Grid shows a multi-column thumbnail wall (then choose how many per row). List puts one video per row — thumbnail on the left, title on the right — so you can scan more of them per screen.",
+    "mark_read_on_finish": "Mark read when finished",
+    "mark_read_on_finish_hint": "Marks the entry read after playback ends; when off, the original behavior applies and opening the entry marks it read.",
     "video_layout_grid": "Grid",
     "video_layout_list": "List",
     "video_columns": "Videos per row",

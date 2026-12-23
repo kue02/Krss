@@ -1,6 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
-import { Calendar, ChevronLeft, Download, ListChecks, ListPlus } from "lucide-react";
+import { ChevronLeft, Download, ListChecks, ListPlus } from "lucide-react";
 import { Button } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
@@ -8,13 +15,22 @@ import { downloadPodcastEpisode } from "@/lib/podcast-download";
 import { useAuthedImageUrl } from "@/lib/use-authed-image";
 import { getProxiedImageUrl } from "@/lib/image-proxy";
 import { stripHtml } from "@/lib/html-utils";
+import { isSafeUrl } from "@/lib/url";
+import { resolveEntryAutoTranslate } from "@/lib/auto-translate";
 import { useEntry, useMarkAsRead, useMarkAsStarred } from "@/hooks/useEntries";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useEntryMeta } from "@/hooks/useEntryMeta";
+import { useAISettings } from "@/hooks/useAISettings";
+import { useReadability } from "@/hooks/useReadability";
+import { useAISummary } from "@/hooks/useAISummary";
+import { useAITranslation } from "@/hooks/useAITranslation";
+import { useUISettingKey } from "@/hooks/useUISettings";
 import { EntryContentHeader } from "@/components/entry-content/EntryContentHeader";
+import { OriginalSiteView } from "@/components/entry-content/OriginalSiteView";
 import { FeedIcon } from "@/components/ui/feed-icon";
-import { HeadphonesIcon } from "@/components/ui/icons";
+import { CalendarIcon, HeadphonesIcon } from "@/components/ui/icons";
 import { formatDuration } from "@/components/video/video-duration";
+import { PluginPanel } from "@/plugins/PluginPanel";
 import { showToast } from "@/stores/toast-store";
 import { usePodcastPlayerStore } from "@/stores/podcast-player-store";
 import { PodcastPlayerPanel } from "./PodcastPlayerPanel";
@@ -29,8 +45,9 @@ interface PodcastDetailProps {
 }
 
 /**
- * 播客单集播放页（issue #13）：封面 + 标题/节目信息 + 播放器面板 + 本期简介。
- * 与视频详情页同构（独立详情层，由 App 在选中条目时盖在列表上）。
+ * 播客单集播放页：与视频详情页 / 正文详情同构 ——
+ * 顶部播放器 → 标题 / 来源·作者·日期署名 / 分隔线 → AI 摘要 → 本期简介 → 字幕 → 评论插件；
+ * 顶栏复用 EntryContentHeader 的全量工具栏（阅读模式 / 摘要 / 翻译 / 原站 / 星标 / 已读）。
  */
 export function PodcastDetail({
   entryId,
@@ -54,35 +71,157 @@ export function PodcastDetail({
   const { publishedLong } = useEntryMeta(entry);
   const [iconError, setIconError] = useState(false);
   const [coverError, setCoverError] = useState(false);
+  const [showOriginalSite, setShowOriginalSite] = useState(false);
+
+  // 默认「播完再标已读」：打开详情先不标；播完由全局播放器 store 标已读。
+  const markReadOnFinish =
+    useUISettingKey("podcastMarkReadOnFinish") !== false;
+
+  // 与正文栏 / 视频详情一致的工具栏状态：阅读模式、AI 摘要、AI 翻译。
+  const { data: aiSettings } = useAISettings();
+  const targetLanguage = aiSettings?.summaryLanguage ?? "zh-CN";
+  const autoTranslate = resolveEntryAutoTranslate({ entry, feed, aiSettings });
+  const autoSummary = entry?.autoSummary
+    ? true
+    : (feed?.autoSummary ?? aiSettings?.autoSummary ?? false);
+  const {
+    isReadableLoading,
+    readableContent,
+    readableError,
+    isReadableActive,
+    baseContent,
+    handleToggleReadable,
+  } = useReadability({ entry, autoReadability: false });
+  const {
+    aiSummary,
+    isLoadingSummary,
+    summaryError,
+    handleToggleSummary,
+  } = useAISummary({
+    entry,
+    isReadableActive,
+    readableContent,
+    autoSummary,
+    targetLanguage,
+  });
+  const {
+    isTranslating,
+    hasTranslation,
+    translationDisabled,
+    displayTitle,
+    combinedTranslatedContent,
+    translationError,
+    handleToggleTranslation,
+  } = useAITranslation({
+    entry,
+    isReadableActive,
+    readableContent,
+    autoTranslate,
+    targetLanguage,
+  });
 
   useEffect(() => {
     setIconError(false);
     setCoverError(false);
+    setShowOriginalSite(false);
   }, [entryId]);
 
-  // 打开这一集即标已读（与视频详情同一口径）
+  // 打开详情即标已读——仅在「播完再标已读」关闭时适用（原逻辑）。
   const autoReadRef = useRef<string | null>(null);
   useEffect(() => {
     if (!entry) return;
     if (entry.read) return;
     if (autoReadRef.current === entry.id) return;
     autoReadRef.current = entry.id;
+    if (markReadOnFinish) return;
     markAsRead({ id: entry.id, read: true, skipInvalidate: true });
-  }, [entry, markAsRead]);
+  }, [entry, markAsRead, markReadOnFinish]);
 
   const coverSource = entry?.thumbnailUrl
     ? getProxiedImageUrl(entry.thumbnailUrl, entry.url ?? undefined)
-    : undefined;
+    : feed?.iconPath
+      ? apiUrl(`/icons/${feed.iconPath}`)
+      : undefined;
   const authedCover = useAuthedImageUrl(coverSource);
+  const coverUrl = authedCover && !coverError ? authedCover : undefined;
 
   const description = useMemo(() => {
-    const raw = entry?.content ?? "";
-    const text = stripHtml(raw).trim();
-    return text;
-  }, [entry?.content]);
+    const raw = combinedTranslatedContent || baseContent || entry?.content || "";
+    return stripHtml(raw).trim();
+  }, [combinedTranslatedContent, baseContent, entry?.content]);
 
-  const title = entry?.title?.trim() || feed?.title || t("podcast.title");
+  const title =
+    displayTitle?.trim() || entry?.title?.trim() || feed?.title || t("podcast.title");
   const durationLabel = formatDuration(entry?.durationSeconds);
+
+  // 标题下署名行：与正文 / 视频详情同一套排版（来源 · 作者 · 日期 · 时长）。
+  const byline: { key: string; node: ReactNode }[] = [];
+  if (feed?.title) {
+    const sourceInner = (
+      <>
+        {feed.iconPath && !iconError ? (
+          <img
+            src={apiUrl(`/icons/${feed.iconPath}`)}
+            alt=""
+            width={18}
+            height={18}
+            loading="lazy"
+            decoding="async"
+            className="size-[18px] shrink-0 rounded-[3px] object-contain"
+            onError={() => setIconError(true)}
+          />
+        ) : (
+          <span className="flex size-[18px] shrink-0 items-center justify-center rounded-[3px] bg-secondary text-muted-foreground">
+            <FeedIcon className="size-3" />
+          </span>
+        )}
+        <span className="min-w-0 truncate font-medium text-foreground/85">
+          {feed.title}
+        </span>
+      </>
+    );
+    byline.push({
+      key: "source",
+      node: onSelectFeedFromEntry ? (
+        <button
+          type="button"
+          onClick={() => onSelectFeedFromEntry(feed.id)}
+          className="flex min-w-0 items-center gap-1.5 text-left transition-opacity hover:opacity-80"
+        >
+          {sourceInner}
+        </button>
+      ) : (
+        <span className="flex min-w-0 items-center gap-1.5">{sourceInner}</span>
+      ),
+    });
+  }
+  if (entry?.author) {
+    byline.push({
+      key: "author",
+      node: <span className="min-w-0 truncate">{entry.author}</span>,
+    });
+  }
+  if (publishedLong) {
+    byline.push({
+      key: "date",
+      node: (
+        <span className="inline-flex items-center gap-1">
+          <CalendarIcon className="size-3.5 shrink-0 opacity-60" />
+          <span className="tabular-nums">{publishedLong}</span>
+        </span>
+      ),
+    });
+  }
+  if (durationLabel) {
+    byline.push({
+      key: "duration",
+      node: (
+        <span className="tabular-nums">
+          {t("podcast.episode_duration", { time: durationLabel })}
+        </span>
+      ),
+    });
+  }
 
   return (
     <div
@@ -94,21 +233,34 @@ export function PodcastDetail({
           entry={entry}
           displayTitle={title}
           isAtTop={false}
-          isReadableActive={false}
-          isLoading={false}
-          error={null}
+          isReadableActive={isReadableActive}
+          isLoading={isReadableLoading}
+          error={readableError}
+          onToggleReadable={handleToggleReadable}
           onToggleStarred={() =>
             markAsStarred({ id: entry.id, starred: !entry.starred })
           }
-          onToggleRead={() =>
-            markAsRead({ id: entry.id, read: !entry.read })
+          onToggleRead={entry ? () => markAsRead({ id: entry.id, read: !entry.read }) : undefined}
+          isLoadingSummary={isLoadingSummary}
+          hasSummary={!!aiSummary}
+          onToggleSummary={handleToggleSummary}
+          summaryError={summaryError}
+          isTranslating={isTranslating}
+          hasTranslation={hasTranslation}
+          translationDisabled={translationDisabled}
+          onToggleTranslation={handleToggleTranslation}
+          translationError={translationError}
+          isOriginalSiteActive={showOriginalSite}
+          onToggleOriginalSite={
+            entry.url && isSafeUrl(entry.url)
+              ? () => setShowOriginalSite((value) => !value)
+              : undefined
           }
           isMobile={isMobile}
           onBack={onBack}
           sticky
           stickyTopClassName="top-0"
           backgroundBlur
-          hideReadingSettings
         />
       ) : (
         <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border/45 px-2">
@@ -127,174 +279,147 @@ export function PodcastDetail({
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div
-          className={cn(
-            "mx-auto w-full max-w-3xl px-4 pb-5 pt-4 sm:px-8 sm:pb-8 sm:pt-6",
-            isMobile && "pb-24",
-          )}
-        >
-          {isLoading && !entry ? (
-            <div className="flex justify-center py-16">
-              <div className="size-6 animate-spin rounded-full border-2 border-muted-foreground/20 border-t-muted-foreground/60" />
-            </div>
-          ) : !entry ? (
-            <div className="flex min-h-[40vh] flex-col items-center justify-center gap-2 text-sm text-muted-foreground opacity-70">
-              <HeadphonesIcon className="size-10" />
-              <span>{t("podcast.select_episode")}</span>
-            </div>
-          ) : (
-            <>
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:gap-6">
-                {/* 封面 */}
-                <div className="mx-auto size-40 shrink-0 overflow-hidden rounded-2xl bg-secondary shadow-sm ring-1 ring-black/5 sm:mx-0 sm:size-52">
-                  {authedCover && !coverError ? (
-                    <img
-                      src={authedCover}
-                      alt=""
-                      className="size-full object-cover"
-                      onError={() => setCoverError(true)}
-                    />
-                  ) : feed?.iconPath && !iconError ? (
-                    <img
-                      src={apiUrl(`/icons/${feed.iconPath}`)}
-                      alt=""
-                      className="size-full object-cover"
-                      onError={() => setIconError(true)}
-                    />
-                  ) : (
-                    <span className="flex size-full items-center justify-center text-muted-foreground/40">
-                      <HeadphonesIcon className="size-16" />
-                    </span>
-                  )}
-                </div>
+        {isLoading ? (
+          <div className="flex h-full items-center justify-center py-16">
+            <div className="size-6 animate-spin rounded-full border-2 border-muted-foreground/20 border-t-muted-foreground/60" />
+          </div>
+        ) : !entry ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 py-16 text-sm text-muted-foreground opacity-70">
+            <HeadphonesIcon className="size-10" />
+            <span>{t("podcast.select_episode")}</span>
+          </div>
+        ) : showOriginalSite && entry.url ? (
+          <OriginalSiteView url={entry.url} reserveHeaderSpace={false} />
+        ) : (
+          <div
+            className={cn(
+              "mx-auto w-full max-w-3xl px-4 py-4 sm:px-6",
+              isMobile && "pb-24",
+            )}
+          >
+            <PodcastPlayerPanel
+              entry={entry}
+              feed={feed}
+              coverUrl={coverUrl}
+              className="my-0"
+            />
 
-                {/* 标题与节目信息 */}
-                <div className="min-w-0 flex-1">
-                  <h1 className="break-words text-[19px] font-semibold leading-snug tracking-[-0.01em] text-foreground sm:text-2xl">
+            <header className="mt-5">
+              <h1 className="text-[24px] font-semibold leading-[1.22] tracking-[-0.02em] text-foreground wrap-anywhere sm:text-[28px] sm:leading-[1.2]">
+                {entry.url && isSafeUrl(entry.url) ? (
+                  <a
+                    href={entry.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="transition-opacity hover:opacity-80"
+                  >
                     {title}
-                  </h1>
-
-                  <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-muted-foreground">
-                    {feed &&
-                      (onSelectFeedFromEntry ? (
-                        <button
-                          type="button"
-                          onClick={() => onSelectFeedFromEntry(feed.id)}
-                          className="flex min-w-0 items-center gap-1.5 font-medium text-foreground/85 hover:text-primary"
-                        >
-                          {feed.iconPath && !iconError ? (
-                            <img
-                              src={apiUrl(`/icons/${feed.iconPath}`)}
-                              alt=""
-                              width={18}
-                              height={18}
-                              className="size-[18px] shrink-0 rounded object-contain"
-                              onError={() => setIconError(true)}
-                            />
-                          ) : (
-                            <span className="flex size-[18px] shrink-0 items-center justify-center rounded bg-secondary text-muted-foreground">
-                              <FeedIcon className="size-3" />
-                            </span>
-                          )}
-                          <span className="truncate">{feed.title}</span>
-                        </button>
-                      ) : (
-                        <span className="flex items-center gap-1.5 font-medium text-foreground/85">
-                          <FeedIcon className="size-4" />
-                          {feed.title}
-                        </span>
-                      ))}
-                    {entry.author && (
-                      <span className="truncate">{entry.author}</span>
-                    )}
-                  </div>
-
-                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                    {publishedLong && (
-                      <span className="inline-flex items-center gap-1">
-                        <Calendar className="size-3.5 opacity-60" />
-                        <span className="tabular-nums">{publishedLong}</span>
-                      </span>
-                    )}
-                    {durationLabel && (
-                      <span className="tabular-nums">
-                        {t("podcast.episode_duration", { time: durationLabel })}
-                      </span>
-                    )}
-                    {entry.enclosureUrl && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={
-                          inQueue
-                            ? t("podcast.remove_from_queue")
-                            : t("podcast.add_to_queue")
-                        }
-                        className={cn(
-                          "h-7 gap-1 rounded-lg px-2 text-xs",
-                          inQueue && "bg-primary/10 text-primary",
-                        )}
-                        onPress={() => {
-                          const result = toggleQueue(entry, feed);
-                          if (result === "added")
-                            showToast(t("podcast.added_to_queue"));
-                          else if (result === "removed")
-                            showToast(t("podcast.removed_from_queue"));
-                        }}
-                      >
-                        {inQueue ? (
-                          <ListChecks className="size-3.5" />
-                        ) : (
-                          <ListPlus className="size-3.5" />
-                        )}
-                        <span>
-                          {inQueue
-                            ? t("podcast.in_queue")
-                            : t("podcast.add_to_queue")}
-                        </span>
-                      </Button>
-                    )}
-                    {entry.enclosureUrl && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={t("podcast.download")}
-                        className="h-7 gap-1 rounded-lg px-2 text-xs"
-                        onPress={() => {
-                          if (downloadPodcastEpisode(entry)) {
-                            showToast(t("podcast.download_started"));
-                          }
-                        }}
-                      >
-                        <Download className="size-3.5" />
-                        <span>{t("podcast.download")}</span>
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <PodcastPlayerPanel entry={entry} feed={feed} className="mt-5 sm:mt-6" />
-
-              <PodcastTranscriptPanel entry={entry} feed={feed} />
-
-              <section className="mt-7 border-t border-border/40 pt-6 sm:mt-8">
-                <h2 className="text-sm font-semibold text-foreground">
-                  {t("podcast.show_notes")}
-                </h2>
-                {description ? (
-                  <div className="mt-2 whitespace-pre-line text-[14px] leading-7 text-foreground/85">
-                    {description}
-                  </div>
+                  </a>
                 ) : (
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    {t("podcast.no_notes")}
-                  </p>
+                  title
                 )}
-              </section>
-            </>
-          )}
-        </div>
+              </h1>
+
+              {byline.length > 0 && (
+                <div className="mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-2 text-[13px] leading-5 text-foreground/80">
+                  {byline.map((field, index) => (
+                    <Fragment key={field.key}>
+                      {index > 0 && (
+                        <span className="text-muted-foreground/40">·</span>
+                      )}
+                      {field.node}
+                    </Fragment>
+                  ))}
+                </div>
+              )}
+
+              <div
+                aria-hidden="true"
+                className="relative mt-5 h-px w-full bg-border/50"
+              >
+                <span className="absolute left-0 top-1/2 h-[2px] w-10 -translate-y-1/2 rounded-full bg-primary" />
+              </div>
+            </header>
+
+            {aiSummary && (
+              <div className="mt-3 rounded-xl border border-border/60 bg-card/50 p-3 text-sm leading-relaxed text-foreground/80 whitespace-pre-line">
+                {aiSummary}
+              </div>
+            )}
+
+            {description && (
+              <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-foreground/80">
+                {description}
+              </p>
+            )}
+
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              {entry.enclosureUrl && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={
+                    inQueue
+                      ? t("podcast.remove_from_queue")
+                      : t("podcast.add_to_queue")
+                  }
+                  className={cn(
+                    "h-8 gap-1 rounded-full border border-border/60 px-3 text-xs",
+                    inQueue && "bg-primary/10 text-primary",
+                  )}
+                  onPress={() => {
+                    const result = toggleQueue(entry, feed);
+                    if (result === "added")
+                      showToast(t("podcast.added_to_queue"));
+                    else if (result === "removed")
+                      showToast(t("podcast.removed_from_queue"));
+                  }}
+                >
+                  {inQueue ? (
+                    <ListChecks className="size-3.5" />
+                  ) : (
+                    <ListPlus className="size-3.5" />
+                  )}
+                  <span>
+                    {inQueue
+                      ? t("podcast.in_queue")
+                      : t("podcast.add_to_queue")}
+                  </span>
+                </Button>
+              )}
+              {entry.enclosureUrl && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t("podcast.download")}
+                  className="h-8 gap-1 rounded-full border border-border/60 px-3 text-xs"
+                  onPress={() => {
+                    if (downloadPodcastEpisode(entry)) {
+                      showToast(t("podcast.download_started"));
+                    }
+                  }}
+                >
+                  <Download className="size-3.5" />
+                  <span>{t("podcast.download")}</span>
+                </Button>
+              )}
+            </div>
+
+            <PodcastTranscriptPanel entry={entry} feed={feed} />
+
+            <div className="mt-4">
+              <PluginPanel
+                surface="entry.detail.footer"
+                entry={{
+                  id: entry.id,
+                  title: entry.title,
+                  url: entry.url,
+                  feedId: entry.feedId,
+                }}
+              />
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

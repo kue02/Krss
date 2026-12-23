@@ -1494,6 +1494,8 @@
     "picture_layout_wall": "照片墙",
     "video_layout": "布局",
     "video_layout_hint": "网格 = 多列缩略图墙（可再选每行视频数）；横向列表 = 每行一个，左缩略图右标题，一屏能竖着扫更多视频",
+    "mark_read_on_finish": "播完自动标已读",
+    "mark_read_on_finish_hint": "播放结束后自动标为已读；关闭则沿用原逻辑，打开详情就标已读。",
     "video_layout_grid": "网格",
     "video_layout_list": "横向列表",
     "video_columns": "每行视频数",

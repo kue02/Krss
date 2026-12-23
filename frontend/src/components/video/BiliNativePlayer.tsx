@@ -29,6 +29,8 @@ interface BiliNativePlayerProps {
   className?: string;
   wide?: boolean;
   onToggleWide?: () => void;
+  /** 视频真正播放结束（播放器 ended）时通知宿主，用于「播完自动标已读」。 */
+  onEnded?: () => void;
 }
 
 // 「未配置 Cookie」提示：本次会话内每个视频只在**第一次起播**时闪一次。
@@ -71,6 +73,7 @@ export function BiliNativePlayer({
   className,
   wide,
   onToggleWide,
+  onEnded,
 }: BiliNativePlayerProps) {
   const { t } = useTranslation();
   const currentTimeRef = useRef(0);
@@ -234,6 +237,7 @@ export function BiliNativePlayer({
           startTime={startAt}
           autoPlay={autoPlay}
           onTimeUpdate={handleTimeUpdate}
+          onEnded={onEnded}
           onPlay={() => {
             playingRef.current = true;
           }}
