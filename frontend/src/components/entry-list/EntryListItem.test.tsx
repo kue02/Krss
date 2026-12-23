@@ -175,6 +175,29 @@ describe("EntryListItem", () => {
     expect(screen.queryByText("entry.r18_badge")).toBeNull();
   });
 
+  it("非社交视图也渲染推荐理由 chip", () => {
+    render(
+      <EntryListItem
+        entry={{
+          ...entry,
+          reasons: [
+            {
+              type: "interest",
+              label: "符合画像「关注 AI、编程」",
+              impact: "positive",
+            },
+          ],
+        }}
+        feed={feed}
+        isSelected={false}
+        onClick={vi.fn()}
+      />,
+    );
+
+    const chips = screen.getByTestId("entry-reason-chips");
+    expect(chips.textContent).toContain("符合画像「关注 AI、编程」");
+  });
+
   it("keeps published time outside the truncated feed title", () => {
     render(
       <EntryListItem

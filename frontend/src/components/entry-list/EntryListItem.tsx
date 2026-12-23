@@ -1273,6 +1273,13 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                   )}
                 </div>
 
+              {/* 推荐理由标签：非社媒卡片同样要显示（推荐视图混排文章/播客等） */}
+              {entry.reasons && entry.reasons.length > 0 && (
+                <div className="mt-1">
+                  <EntryReasonChips reasons={entry.reasons} />
+                </div>
+              )}
+
               {/* 摘要（行数可在 设置 → 外观 里调，0 = 不显示） */}
               {displaySummary && cardPreviewLines > 0 && !isExpanded && (
                 <div className="mt-1 flex items-start gap-1">
