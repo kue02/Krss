@@ -631,17 +631,22 @@ func (s *pluginService) AreaContributions(ctx context.Context) PluginAreasResult
 }
 
 // areaPermitted 一个区域贡献所需的全部能力是否都已授权（入口 + 行内动作逐条算）。
+// 能力词先裁空白再比（与 permissionsSatisfied 同一口径）：宿主归一化（sdk/plugin/area.go 的
+// validateAreaContribution）认带空白的词合法，授权链路（declaredPluginGrants / SetPluginGrants /
+// effectivePermissions）存的又全是裁过的词 —— 这里不裁的话，manifest 里写了 " theme.write "
+// 的贡献会「授权页显示正常、用户勾了也永远不渲染」，且没有任何提示。
+// 裁完是空串的词仍然按「没授权」处理（permissionAllowed 对空词返回 false），不放宽。
 func (s *pluginService) areaPermitted(ctx context.Context, meta plugin.Meta, item plugin.AreaContribution) bool {
 	effective := s.effectivePermissions(ctx, meta)
 	for _, perm := range item.RequirePermissions {
-		if !permissionAllowed(effective, perm) {
+		if !permissionAllowed(effective, strings.TrimSpace(perm)) {
 			return false
 		}
 	}
 	if item.Query != nil {
 		for _, action := range item.Query.Actions {
 			for _, perm := range action.RequirePermissions {
-				if !permissionAllowed(effective, perm) {
+				if !permissionAllowed(effective, strings.TrimSpace(perm)) {
 					return false
 				}
 			}
