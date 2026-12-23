@@ -93,6 +93,74 @@ func TestFilterHandler_Create_Success(t *testing.T) {
 	require.Equal(t, "5", resp.ID)
 }
 
+// sort / foldLow 在 POST / PATCH / GET 响应里往返透出。
+func TestFilterHandler_SortFoldLowRoundTrip(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockService := mock.NewMockFilterService(ctrl)
+	h := handler.NewFilterHandlerHelper(mockService)
+
+	body := map[string]interface{}{
+		"name":      "值得读",
+		"kind":      "view",
+		"scopeType": "all",
+		"sort":      "decision",
+		"foldLow":   true,
+	}
+
+	mockService.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, params service.FilterWriteParams) (model.Filter, error) {
+			require.Equal(t, "decision", params.Sort)
+			require.True(t, params.FoldLow)
+			return model.Filter{
+				ID: 7, Name: params.Name, Kind: params.Kind, ScopeType: params.ScopeType,
+				Sort: params.Sort, FoldLow: params.FoldLow,
+			}, nil
+		})
+
+	e := newTestEcho()
+	c, rec := newTestContext(e, newJSONRequest(http.MethodPost, "/filters", body))
+	require.NoError(t, h.Create(c))
+
+	var resp handler.FilterResponse
+	assertJSONResponse(t, rec, http.StatusCreated, &resp)
+	require.Equal(t, "decision", resp.Sort)
+	require.True(t, resp.FoldLow)
+
+	// PATCH 同样把 sort/foldLow 收进入参并在响应里透出
+	mockService.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ int64, params service.FilterWriteParams) (model.Filter, error) {
+			require.Equal(t, "decision", params.Sort)
+			require.True(t, params.FoldLow)
+			return model.Filter{
+				ID: 7, Name: params.Name, Kind: params.Kind, ScopeType: params.ScopeType,
+				Sort: params.Sort, FoldLow: params.FoldLow,
+			}, nil
+		})
+	c2, rec2 := newTestContext(e, newJSONRequest(http.MethodPatch, "/filters/7", body))
+	setPathParams(c2, map[string]string{"id": "7"})
+	require.NoError(t, h.Update(c2))
+
+	var resp2 handler.FilterResponse
+	assertJSONResponse(t, rec2, http.StatusOK, &resp2)
+	require.Equal(t, "decision", resp2.Sort)
+	require.True(t, resp2.FoldLow)
+
+	// GET 列表响应透出
+	mockService.EXPECT().List(gomock.Any()).Return([]model.Filter{{
+		ID: 7, Name: "值得读", Kind: "view", ScopeType: "all", Sort: "decision", FoldLow: true,
+	}}, nil)
+	c3, rec3 := newTestContext(e, newJSONRequest(http.MethodGet, "/filters", nil))
+	require.NoError(t, h.List(c3))
+
+	var listResp handler.FilterListResponse
+	assertJSONResponse(t, rec3, http.StatusOK, &listResp)
+	require.Len(t, listResp.Filters, 1)
+	require.Equal(t, "decision", listResp.Filters[0].Sort)
+	require.True(t, listResp.Filters[0].FoldLow)
+}
+
 func TestFilterHandler_Create_InvalidFilter(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
