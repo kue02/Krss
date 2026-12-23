@@ -694,6 +694,15 @@ func (s *settingsServiceStub) SetUISettings(ctx context.Context, settings *servi
 	return nil
 }
 
+// 阅读画像：feed/refresh 测试未配置画像（两段空），判定走 fail open。
+func (s *settingsServiceStub) GetReadingProfile(ctx context.Context) (*service.ReadingProfile, error) {
+	return &service.ReadingProfile{}, nil
+}
+
+func (s *settingsServiceStub) SetReadingProfile(ctx context.Context, profile *service.ReadingProfile) error {
+	return nil
+}
+
 func (s *settingsServiceStub) ExportSettings(ctx context.Context) (*service.SettingsExport, error) {
 	return &service.SettingsExport{Version: 1}, nil
 }

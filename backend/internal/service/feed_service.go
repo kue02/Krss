@@ -65,6 +65,8 @@ type FeedService interface {
 	DeleteBatch(ctx context.Context, ids []int64) error
 	// WithQualityAutoScorer 装上「入库后自动质量打分」器（issue #12 阶段二）。
 	WithQualityAutoScorer(scorer QualityAutoScorer) FeedService
+	// WithReadingDecisionScorer 装上「入库后阅读判定」器（阅读判定层 v1 §1.3）。
+	WithReadingDecisionScorer(scorer ReadingDecisionScorer) FeedService
 }
 
 type FeedPreview struct {
@@ -129,6 +131,8 @@ type feedService struct {
 	mcp MCPService
 	// qualityScorer 阶段二：入库后对新条目异步质量打分。可选依赖 —— nil = 不自动打分。
 	qualityScorer QualityAutoScorer
+	// decisionScorer 阅读判定层 v1：入库后对新条目异步阅读判定。可选依赖 —— nil = 不判定。
+	decisionScorer ReadingDecisionScorer
 }
 
 // NewFeedService 建订阅服务。mcpService 是可选依赖（变参，16 批加进来）——
@@ -145,6 +149,13 @@ func NewFeedService(feeds repository.FeedRepository, folders repository.FolderRe
 // builder 形状：既有调用点零改动，nil = 不自动打分。
 func (s *feedService) WithQualityAutoScorer(scorer QualityAutoScorer) FeedService {
 	s.qualityScorer = scorer
+	return s
+}
+
+// WithReadingDecisionScorer 装上「入库后阅读判定」器（阅读判定层 v1 §1.3）。
+// builder 形状同 WithQualityAutoScorer：既有调用点零改动，nil = 不判定。
+func (s *feedService) WithReadingDecisionScorer(scorer ReadingDecisionScorer) FeedService {
+	s.decisionScorer = scorer
 	return s
 }
 
@@ -269,6 +280,11 @@ func (s *feedService) Add(ctx context.Context, feedURL string, folderID *int64, 
 		s.qualityScorer.ScoreNewEntriesAsync(ctx, created, newEntries)
 	}
 
+	// 入库后阅读判定（阅读判定层 v1 §1.3）：异步、不阻塞建源主流程，两条入库路径都要接。
+	if len(newEntries) > 0 && s.decisionScorer != nil {
+		s.decisionScorer.ScoreNewEntriesAsync(ctx, created, newEntries)
+	}
+
 	return created, nil
 }
 
@@ -382,6 +398,11 @@ func (s *feedService) AddMCP(ctx context.Context, input MCPFeedAddInput) (model.
 	// 入库后自动质量打分（issue #12 阶段二）：异步、不阻塞建源主流程，两条入库路径都要接。
 	if len(newEntries) > 0 && s.qualityScorer != nil {
 		s.qualityScorer.ScoreNewEntriesAsync(ctx, created, newEntries)
+	}
+
+	// 入库后阅读判定（阅读判定层 v1 §1.3）：异步、不阻塞建源主流程，两条入库路径都要接。
+	if len(newEntries) > 0 && s.decisionScorer != nil {
+		s.decisionScorer.ScoreNewEntriesAsync(ctx, created, newEntries)
 	}
 
 	return created, nil

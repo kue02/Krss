@@ -345,6 +345,11 @@ func (s *feedServiceStub) WithQualityAutoScorer(_ service.QualityAutoScorer) ser
 	return s
 }
 
+// WithReadingDecisionScorer 阅读判定：stub 不接，返回自己即可。
+func (s *feedServiceStub) WithReadingDecisionScorer(_ service.ReadingDecisionScorer) service.FeedService {
+	return s
+}
+
 type refreshServiceStub struct {
 	done chan []int64
 }
@@ -398,6 +403,11 @@ func (s *refreshServiceStub) WithPlugins(_ *plugin.Registry) service.RefreshServ
 
 // WithQualityAutoScorer 阶段二：stub 不接自动打分，返回自己即可。
 func (s *refreshServiceStub) WithQualityAutoScorer(_ service.QualityAutoScorer) service.RefreshService {
+	return s
+}
+
+// WithReadingDecisionScorer 阅读判定：stub 不接，返回自己即可。
+func (s *refreshServiceStub) WithReadingDecisionScorer(_ service.ReadingDecisionScorer) service.RefreshService {
 	return s
 }
 
