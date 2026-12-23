@@ -1,8 +1,7 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@heroui/react";
-import { CalendarIcon, LoaderCircle, Music2, VideoIcon } from "lucide-react";
+import { LoaderCircle, Music2, VideoIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useFavoriteContent } from "@/hooks/useFavorites";
 import { useUISettingKey } from "@/hooks/useUISettings";
@@ -19,7 +18,6 @@ import { WideIcon } from "@/components/ui/video-control-extras";
 import { PluginPanel } from "@/plugins/PluginPanel";
 import type { Entry } from "@/types/api";
 import type { FavoriteItem } from "@/types/favorites";
-import { favoriteSourceMeta, formatFavoriteDate } from "./favorites-meta";
 
 interface FavoriteViewProps {
   item: FavoriteItem;
@@ -47,60 +45,6 @@ function favoritePluginEntry(item: FavoriteItem) {
   };
 }
 
-/** 与现有正文/视频/播客详情一致的署名行：来源徽标 · 作者 · 发布日期。 */
-function FavoriteByline({ item }: { item: FavoriteItem }) {
-  const meta = favoriteSourceMeta[item.source];
-  const publishedLabel = formatFavoriteDate(item.publishedAt);
-  const fields: { key: string; node: ReactNode }[] = [
-    {
-      key: "source",
-      node: (
-        <span className={cn("rounded px-1.5 py-0.5 text-xs font-medium", meta.badgeClass)}>
-          {meta.label}
-        </span>
-      ),
-    },
-  ];
-  if (item.author) {
-    fields.push({
-      key: "author",
-      node: item.authorUrl ? (
-        <a
-          href={item.authorUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="min-w-0 truncate hover:text-foreground hover:underline"
-        >
-          {item.author}
-        </a>
-      ) : (
-        <span className="min-w-0 truncate">{item.author}</span>
-      ),
-    });
-  }
-  if (publishedLabel) {
-    fields.push({
-      key: "date",
-      node: (
-        <span className="inline-flex items-center gap-1">
-          <CalendarIcon className="size-3.5 shrink-0 opacity-60" />
-          <span className="tabular-nums">{publishedLabel}</span>
-        </span>
-      ),
-    });
-  }
-  return (
-    <div className="mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-2 text-[13px] leading-5 text-foreground/80">
-      {fields.map((field, index) => (
-        <Fragment key={field.key}>
-          {index > 0 && <span className="text-muted-foreground/40">·</span>}
-          {field.node}
-        </Fragment>
-      ))}
-    </div>
-  );
-}
-
 function FavoriteHeading({ item }: { item: FavoriteItem }) {
   const title = item.title || item.url;
   return (
@@ -108,7 +52,6 @@ function FavoriteHeading({ item }: { item: FavoriteItem }) {
       <h1 className="text-[24px] font-semibold leading-[1.22] tracking-[-0.02em] text-foreground wrap-anywhere sm:text-[28px] sm:leading-[1.2]">
         {title}
       </h1>
-      <FavoriteByline item={item} />
       <div aria-hidden="true" className="relative mt-5 h-px w-full bg-border/50">
         <span className="absolute left-0 top-1/2 h-[2px] w-10 -translate-y-1/2 rounded-full bg-primary" />
       </div>
