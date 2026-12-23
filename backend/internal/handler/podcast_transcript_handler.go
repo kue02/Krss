@@ -1,0 +1,222 @@
+package handler
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/labstack/echo/v4"
+
+	"krss/backend/internal/model"
+	"krss/backend/internal/service"
+	"krss/backend/pkg/logger"
+)
+
+// PodcastTranscriptHandler 提供播客字幕查询、订阅源拉取与语音识别生成接口。
+type PodcastTranscriptHandler struct {
+	service service.PodcastTranscriptService
+}
+
+func NewPodcastTranscriptHandler(service service.PodcastTranscriptService) *PodcastTranscriptHandler {
+	return &PodcastTranscriptHandler{service: service}
+}
+
+func (h *PodcastTranscriptHandler) RegisterRoutes(g *echo.Group) {
+	g.GET("/podcast/entries/:entryId/transcript", h.GetStatus)
+	g.POST("/podcast/entries/:entryId/transcript/fetch", h.Fetch)
+	g.POST("/podcast/entries/:entryId/transcript/generate", h.Generate)
+	g.GET("/podcast/transcript/options", h.GetOptions)
+}
+
+type transcriptResponse struct {
+	EntryID   string                           `json:"entryId"`
+	Source    string                           `json:"source"`
+	Format    string                           `json:"format"`
+	Language  string                           `json:"language"`
+	Text      string                           `json:"text"`
+	Segments  []model.PodcastTranscriptSegment `json:"segments"`
+	Model     string                           `json:"model,omitempty"`
+	Provider  string                           `json:"provider,omitempty"`
+	UpdatedAt string                           `json:"updatedAt"`
+}
+
+type transcriptJobResponse struct {
+	EntryID   string `json:"entryId"`
+	Status    string `json:"status"`
+	Engine    string `json:"engine"`
+	Step      string `json:"step"`
+	Progress  int    `json:"progress"`
+	Error     string `json:"error,omitempty"`
+	Language  string `json:"language,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Provider  string `json:"provider,omitempty"`
+	StartedAt string `json:"startedAt"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+type transcriptStatusResponse struct {
+	EntryID    string                          `json:"entryId"`
+	Transcript *transcriptResponse             `json:"transcript"`
+	Sources    []model.PodcastTranscriptSource `json:"sources"`
+	Job        *transcriptJobResponse          `json:"job"`
+}
+
+type transcriptFetchRequest struct {
+	SourceURL string `json:"sourceUrl"`
+}
+
+func toTranscriptResponse(t *model.PodcastTranscript) *transcriptResponse {
+	if t == nil {
+		return nil
+	}
+	segments := t.Segments
+	if segments == nil {
+		segments = []model.PodcastTranscriptSegment{}
+	}
+	return &transcriptResponse{
+		EntryID:   idToString(t.EntryID),
+		Source:    t.Source,
+		Format:    t.Format,
+		Language:  t.Language,
+		Text:      t.Text,
+		Segments:  segments,
+		Model:     t.Model,
+		Provider:  t.Provider,
+		UpdatedAt: t.UpdatedAt.UTC().Format(time.RFC3339),
+	}
+}
+
+func toTranscriptJobResponse(j *model.PodcastTranscriptJob) *transcriptJobResponse {
+	if j == nil {
+		return nil
+	}
+	return &transcriptJobResponse{
+		EntryID:   idToString(j.EntryID),
+		Status:    j.Status,
+		Engine:    j.Engine,
+		Step:      j.Step,
+		Progress:  j.Progress,
+		Error:     j.Error,
+		Language:  j.Language,
+		Model:     j.Model,
+		Provider:  j.Provider,
+		StartedAt: j.StartedAt.UTC().Format(time.RFC3339),
+		UpdatedAt: j.UpdatedAt.UTC().Format(time.RFC3339),
+	}
+}
+
+func writeTranscriptError(c echo.Context, err error, entryID int64) error {
+	switch {
+	case errors.Is(err, service.ErrNotFound):
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "entry not found"})
+	case errors.Is(err, service.ErrInvalid):
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
+	case errors.Is(err, service.ErrTranscriptBusy):
+		return c.JSON(http.StatusConflict, errorResponse{Error: err.Error()})
+	case errors.Is(err, service.ErrTranscriptUnavailable):
+		return c.JSON(http.StatusUnprocessableEntity, errorResponse{Error: err.Error()})
+	default:
+		logger.Error("podcast transcript request failed", "module", "handler", "action", "transcript", "resource", "podcast", "result", "failed", "entry_id", entryID, "error", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+	}
+}
+
+// GetStatus godoc
+// @Summary Get podcast transcript status
+// @Description Get cached transcript, RSS transcript sources and current async job state.
+// @Tags podcast
+// @Produce json
+// @Param entryId path int true "Entry ID"
+// @Success 200 {object} transcriptStatusResponse
+// @Router /podcast/entries/{entryId}/transcript [get]
+func (h *PodcastTranscriptHandler) GetStatus(c echo.Context) error {
+	entryID, err := parseIDParam(c, "entryId")
+	if err != nil || entryID <= 0 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid entryId"})
+	}
+	status, err := h.service.GetStatus(c.Request().Context(), entryID)
+	if err != nil {
+		return writeTranscriptError(c, err, entryID)
+	}
+	sources := status.Sources
+	if sources == nil {
+		sources = []model.PodcastTranscriptSource{}
+	}
+	return c.JSON(http.StatusOK, transcriptStatusResponse{
+		EntryID:    idToString(status.EntryID),
+		Transcript: toTranscriptResponse(status.Transcript),
+		Sources:    sources,
+		Job:        toTranscriptJobResponse(status.Job),
+	})
+}
+
+// Fetch godoc
+// @Summary Fetch podcast transcript from RSS
+// @Description Start async download/parse of the episode's <podcast:transcript> source.
+// @Tags podcast
+// @Accept json
+// @Produce json
+// @Param entryId path int true "Entry ID"
+// @Success 202 {object} transcriptJobResponse
+// @Router /podcast/entries/{entryId}/transcript/fetch [post]
+func (h *PodcastTranscriptHandler) Fetch(c echo.Context) error {
+	entryID, err := parseIDParam(c, "entryId")
+	if err != nil || entryID <= 0 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid entryId"})
+	}
+	var req transcriptFetchRequest
+	if c.Request().Body != nil {
+		if err := json.NewDecoder(c.Request().Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+		}
+	}
+	job, err := h.service.StartFeedFetch(c.Request().Context(), entryID, req.SourceURL)
+	if err != nil {
+		return writeTranscriptError(c, err, entryID)
+	}
+	return c.JSON(http.StatusAccepted, toTranscriptJobResponse(job))
+}
+
+// Generate godoc
+// @Summary Generate podcast transcript with ASR
+// @Description Start async cloud (OpenAI-compatible /audio/transcriptions) or local whisper.cpp transcription.
+// @Tags podcast
+// @Accept json
+// @Produce json
+// @Param entryId path int true "Entry ID"
+// @Param body body service.TranscriptGenerationRequest true "ASR options"
+// @Success 202 {object} transcriptJobResponse
+// @Router /podcast/entries/{entryId}/transcript/generate [post]
+func (h *PodcastTranscriptHandler) Generate(c echo.Context) error {
+	entryID, err := parseIDParam(c, "entryId")
+	if err != nil || entryID <= 0 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid entryId"})
+	}
+	var req service.TranscriptGenerationRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+	job, err := h.service.StartGeneration(c.Request().Context(), entryID, req)
+	if err != nil {
+		return writeTranscriptError(c, err, entryID)
+	}
+	return c.JSON(http.StatusAccepted, toTranscriptJobResponse(job))
+}
+
+// GetOptions godoc
+// @Summary Get podcast transcript generation options
+// @Description Detected cloud AI providers and local ffmpeg / whisper.cpp availability.
+// @Tags podcast
+// @Produce json
+// @Success 200 {object} service.PodcastTranscriptOptions
+// @Router /podcast/transcript/options [get]
+func (h *PodcastTranscriptHandler) GetOptions(c echo.Context) error {
+	opts, err := h.service.GetOptions(c.Request().Context())
+	if err != nil {
+		logger.Error("podcast transcript options failed", "module", "handler", "action", "options", "resource", "podcast", "result", "failed", "error", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+	}
+	return c.JSON(http.StatusOK, opts)
+}

@@ -713,7 +713,7 @@ const docTemplate = `{
         },
         "/api/feeds/{id}/ai": {
             "patch": {
-                "description": "Per-feed override for auto translate / auto summary (null = follow global)",
+                "description": "Per-feed override for auto translate / auto summary / reader mode / quality score / R18 (omitted = keep, null = follow global)",
                 "consumes": [
                     "application/json"
                 ],
@@ -2367,7 +2367,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filter by content type (article, picture, video, notification, social)",
+                        "description": "Filter by content type (article, picture, video, notification, social, podcast)",
                         "name": "contentType",
                         "in": "query"
                     },
@@ -4712,6 +4712,198 @@ const docTemplate = `{
                 }
             }
         },
+        "/podcast/entries/{entryId}/transcript": {
+            "get": {
+                "description": "Get cached transcript, RSS transcript sources and current async job state.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Get podcast transcript status",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptStatusResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/entries/{entryId}/transcript/fetch": {
+            "post": {
+                "description": "Start async download/parse of the episode's \u003cpodcast:transcript\u003e source.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Fetch podcast transcript from RSS",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptJobResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/entries/{entryId}/transcript/generate": {
+            "post": {
+                "description": "Start async cloud (OpenAI-compatible /audio/transcriptions) or local whisper.cpp transcription.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Generate podcast transcript with ASR",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "ASR options",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.TranscriptGenerationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptJobResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/progress": {
+            "get": {
+                "description": "Get playback progress for all podcast episodes (seconds)",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "List podcast playback progress",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.podcastProgressResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/progress/{entryId}": {
+            "put": {
+                "description": "Upsert playback progress for a podcast episode (seconds)",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Save podcast playback progress",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Playback position and duration",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.savePodcastProgressRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/transcript/options": {
+            "get": {
+                "description": "Detected cloud AI providers and local ffmpeg / whisper.cpp availability.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Get podcast transcript generation options",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.PodcastTranscriptOptions"
+                        }
+                    }
+                }
+            }
+        },
         "/proxy/memory": {
             "get": {
                 "description": "智能代理按域记下的结论（direct/proxy），供网络页展示",
@@ -6378,6 +6570,16 @@ const docTemplate = `{
                 "createdAt": {
                     "type": "string"
                 },
+                "durationSeconds": {
+                    "type": "integer"
+                },
+                "enclosureType": {
+                    "type": "string"
+                },
+                "enclosureUrl": {
+                    "description": "播客/音频媒体（issue #13）：RSS enclosure 与时长，普通文章条目为空。",
+                    "type": "string"
+                },
                 "feedId": {
                     "type": "string"
                 },
@@ -6514,6 +6716,16 @@ const docTemplate = `{
                 "content": {
                     "type": "string"
                 },
+                "durationSeconds": {
+                    "type": "integer"
+                },
+                "enclosureType": {
+                    "type": "string"
+                },
+                "enclosureUrl": {
+                    "description": "播客媒体（issue #13）",
+                    "type": "string"
+                },
                 "publishedAt": {
                     "type": "string"
                 },
@@ -6551,6 +6763,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "siteUrl": {
+                    "type": "string"
+                },
+                "suggestedType": {
+                    "description": "SuggestedType 建议的内容类型（如 \"podcast\"）；空 = 无建议",
                     "type": "string"
                 },
                 "title": {
@@ -7811,6 +8027,34 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.podcastProgressItem": {
+            "type": "object",
+            "properties": {
+                "duration": {
+                    "type": "number"
+                },
+                "entryId": {
+                    "type": "string"
+                },
+                "position": {
+                    "type": "number"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.podcastProgressResponse": {
+            "type": "object",
+            "properties": {
+                "progress": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/internal_handler.podcastProgressItem"
+                    }
+                }
+            }
+        },
         "internal_handler.proxyMemoryItem": {
             "type": "object",
             "properties": {
@@ -8029,6 +8273,17 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.savePodcastProgressRequest": {
+            "type": "object",
+            "properties": {
+                "duration": {
+                    "type": "number"
+                },
+                "position": {
+                    "type": "number"
+                }
+            }
+        },
         "internal_handler.settingsImportResponse": {
             "type": "object",
             "properties": {
@@ -8089,6 +8344,99 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/krss_backend_internal_service.ThemeSearchItem"
                     }
+                }
+            }
+        },
+        "internal_handler.transcriptJobResponse": {
+            "type": "object",
+            "properties": {
+                "engine": {
+                    "type": "string"
+                },
+                "entryId": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "language": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "progress": {
+                    "type": "integer"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "startedAt": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "step": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.transcriptResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "format": {
+                    "type": "string"
+                },
+                "language": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_model.PodcastTranscriptSegment"
+                    }
+                },
+                "source": {
+                    "type": "string"
+                },
+                "text": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.transcriptStatusResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "job": {
+                    "$ref": "#/definitions/internal_handler.transcriptJobResponse"
+                },
+                "sources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_model.PodcastTranscriptSource"
+                    }
+                },
+                "transcript": {
+                    "$ref": "#/definitions/internal_handler.transcriptResponse"
                 }
             }
         },
@@ -8237,22 +8585,34 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "autoSummary": {
-                    "type": "boolean"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "autoTranslate": {
-                    "type": "boolean"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "isR18": {
-                    "description": "IsR18：订阅级 R18 内容标记（迁移 43），nil = 保持原值不变。",
-                    "type": "boolean"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "qualityAutoScore": {
-                    "description": "QualityAutoScore：订阅级自动质量打分三态（迁移 47，issue #12 阶段三），nil = 跟随全局类型范围。",
-                    "type": "boolean"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "readerMode": {
-                    "description": "ReaderMode：正文打开方式，nil = 跟随全局；true = 阅读模式，false = 原文",
-                    "type": "boolean"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 }
             }
         },
@@ -8582,6 +8942,40 @@ const docTemplate = `{
                     }
                 },
                 "plugin": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_model.PodcastTranscriptSegment": {
+            "type": "object",
+            "properties": {
+                "end": {
+                    "type": "number"
+                },
+                "speaker": {
+                    "type": "string"
+                },
+                "start": {
+                    "type": "number"
+                },
+                "text": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_model.PodcastTranscriptSource": {
+            "type": "object",
+            "properties": {
+                "language": {
+                    "type": "string"
+                },
+                "rel": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                },
+                "url": {
                     "type": "string"
                 }
             }
@@ -9596,6 +9990,58 @@ const docTemplate = `{
                 }
             }
         },
+        "krss_backend_internal_service.PodcastTranscriptOptions": {
+            "type": "object",
+            "properties": {
+                "activeProviderId": {
+                    "type": "string"
+                },
+                "cloudReady": {
+                    "type": "boolean"
+                },
+                "defaultCloudModel": {
+                    "type": "string"
+                },
+                "ffmpegAvailable": {
+                    "type": "boolean"
+                },
+                "localBinary": {
+                    "type": "string"
+                },
+                "localModel": {
+                    "type": "string"
+                },
+                "localReady": {
+                    "type": "boolean"
+                },
+                "localReason": {
+                    "type": "string"
+                },
+                "providers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.PodcastTranscriptProviderOption"
+                    }
+                }
+            }
+        },
+        "krss_backend_internal_service.PodcastTranscriptProviderOption": {
+            "type": "object",
+            "properties": {
+                "baseUrl": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "krss_backend_internal_service.ProxyEffective": {
             "type": "object",
             "properties": {
@@ -9806,6 +10252,30 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "publisher": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.TranscriptGenerationRequest": {
+            "type": "object",
+            "properties": {
+                "cloudModel": {
+                    "type": "string"
+                },
+                "engine": {
+                    "description": "cloud / local",
+                    "type": "string"
+                },
+                "language": {
+                    "type": "string"
+                },
+                "localBinary": {
+                    "type": "string"
+                },
+                "localModel": {
+                    "type": "string"
+                },
+                "providerId": {
                     "type": "string"
                 }
             }

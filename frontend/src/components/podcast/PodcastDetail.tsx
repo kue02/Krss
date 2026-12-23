@@ -18,6 +18,7 @@ import { formatDuration } from "@/components/video/video-duration";
 import { showToast } from "@/stores/toast-store";
 import { usePodcastPlayerStore } from "@/stores/podcast-player-store";
 import { PodcastPlayerPanel } from "./PodcastPlayerPanel";
+import { PodcastTranscriptPanel } from "./PodcastTranscriptPanel";
 import type { Feed } from "@/types/api";
 
 interface PodcastDetailProps {
@@ -274,6 +275,8 @@ export function PodcastDetail({
               </div>
 
               <PodcastPlayerPanel entry={entry} feed={feed} className="mt-5 sm:mt-6" />
+
+              <PodcastTranscriptPanel entry={entry} feed={feed} />
 
               <section className="mt-7 border-t border-border/40 pt-6 sm:mt-8">
                 <h2 className="text-sm font-semibold text-foreground">

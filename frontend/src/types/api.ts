@@ -315,3 +315,78 @@ export interface PodcastProgressItem {
 export interface PodcastProgressResponse {
   progress: Record<string, PodcastProgressItem>;
 }
+
+export interface PodcastTranscriptSource {
+  url: string;
+  type: string;
+  language?: string;
+  rel?: string;
+}
+
+export interface PodcastTranscriptSegment {
+  start: number;
+  end: number;
+  text: string;
+  speaker?: string;
+}
+
+export interface PodcastTranscript {
+  entryId: string;
+  source: "feed" | "generated" | string;
+  format: string;
+  language: string;
+  text: string;
+  segments: PodcastTranscriptSegment[];
+  model?: string;
+  provider?: string;
+  updatedAt: string;
+}
+
+export interface PodcastTranscriptJob {
+  entryId: string;
+  status: "processing" | "failed" | string;
+  engine: string;
+  step: string;
+  progress: number;
+  error?: string;
+  language?: string;
+  model?: string;
+  provider?: string;
+  startedAt: string;
+  updatedAt: string;
+}
+
+export interface PodcastTranscriptStatus {
+  entryId: string;
+  transcript: PodcastTranscript | null;
+  sources: PodcastTranscriptSource[];
+  job: PodcastTranscriptJob | null;
+}
+
+export interface PodcastTranscriptProviderOption {
+  id: string;
+  name: string;
+  baseUrl?: string;
+  model?: string;
+}
+
+export interface PodcastTranscriptOptions {
+  cloudReady: boolean;
+  activeProviderId?: string;
+  defaultCloudModel: string;
+  providers: PodcastTranscriptProviderOption[];
+  ffmpegAvailable: boolean;
+  localBinary?: string;
+  localModel?: string;
+  localReady: boolean;
+  localReason?: string;
+}
+
+export interface PodcastTranscriptGenerationRequest {
+  engine: "cloud" | "local";
+  language?: string;
+  providerId?: string;
+  cloudModel?: string;
+  localBinary?: string;
+  localModel?: string;
+}

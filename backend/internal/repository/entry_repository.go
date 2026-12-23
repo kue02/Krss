@@ -800,15 +800,78 @@ func derefString(p *string) string {
 }
 
 func (r *entryRepository) CreateOrUpdate(ctx context.Context, entry model.Entry) error {
-	_, err := r.createOrUpdate(ctx, entry, false)
-	return err
+	written, err := r.createOrUpdate(ctx, entry, false)
+	if err != nil || !written {
+		return err
+	}
+	if !mayHaveTranscriptSources(entry) {
+		return nil
+	}
+	return r.replaceTranscriptSources(ctx, entry)
 }
 
 // CreateOrUpdateSkippingTombstones 与 CreateOrUpdate 相同，但写入前先查 entry_tombstones：
 // 若 (feed_id, hash) 或 (feed_id, 规范化 url) 命中墓碑，就直接跳过、不写库并返回 false。
 // 这是「清理文章缓存」后防止被删文章在下次刷新时重新入库变回未读的关键闸门。
 func (r *entryRepository) CreateOrUpdateSkippingTombstones(ctx context.Context, entry model.Entry) (bool, error) {
-	return r.createOrUpdate(ctx, entry, true)
+	written, err := r.createOrUpdate(ctx, entry, true)
+	if err != nil || !written {
+		return written, err
+	}
+	if mayHaveTranscriptSources(entry) {
+		if err := r.replaceTranscriptSources(ctx, entry); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
+}
+
+// mayHaveTranscriptSources 非播客文章（无 enclosure 且无字幕来源）跳过字幕来源表查询与清理，
+// 避免每次刷新普通订阅都为每条文章多打 SELECT + DELETE。
+func mayHaveTranscriptSources(entry model.Entry) bool {
+	return len(entry.TranscriptSources) > 0 || entry.EnclosureURL != nil || entry.EnclosureType != nil
+}
+
+// replaceTranscriptSources 把 RSS <podcast:transcript> 解析出的来源替换成最新一份（迁移 50）。
+// 两条入库路径最终都会走 CreateOrUpdate*，因此播客首次建源与后续刷新都不会漏。
+// TranscriptSources 为空时也会清空旧来源（订阅源删掉 transcript 标签后不留下过期地址）。
+func (r *entryRepository) replaceTranscriptSources(ctx context.Context, entry model.Entry) error {
+	if entry.Hash == "" {
+		return nil
+	}
+	var entryID int64
+	err := r.db.QueryRowContext(
+		ctx,
+		`SELECT id FROM entries WHERE feed_id = ? AND hash = ? LIMIT 1`,
+		entry.FeedID,
+		entry.Hash,
+	).Scan(&entryID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	if _, err := r.db.ExecContext(ctx, `DELETE FROM podcast_transcript_sources WHERE entry_id = ?`, entryID); err != nil {
+		return err
+	}
+	for i, source := range entry.TranscriptSources {
+		_, err := r.db.ExecContext(
+			ctx,
+			`INSERT OR REPLACE INTO podcast_transcript_sources (entry_id, url, type, language, rel, position)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			entryID,
+			source.URL,
+			source.Type,
+			source.Language,
+			source.Rel,
+			i,
+		)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *entryRepository) createOrUpdate(ctx context.Context, entry model.Entry, respectTombstones bool) (bool, error) {
@@ -1013,6 +1076,9 @@ func (r *entryRepository) GetExistingEntry(ctx context.Context, feedID int64, ha
 		)
 		entry, err := scanEntry(row)
 		if err == nil {
+			if err := r.attachTranscriptSources(ctx, &entry); err != nil {
+				return nil, err
+			}
 			return &entry, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -1047,7 +1113,24 @@ func (r *entryRepository) GetExistingEntry(ctx context.Context, feedID int64, ha
 		}
 		return nil, err
 	}
+	if err := r.attachTranscriptSources(ctx, &entry); err != nil {
+		return nil, err
+	}
 	return &entry, nil
+}
+
+// attachTranscriptSources 给刷新比较用的旧条目补上字幕来源；仅当条目带音频字段时查一次，
+// 避免给纯文章刷新增加逐条查询。不补的话 entryContentEqual 永远判不等，每次刷新都会虚增 updated 数。
+func (r *entryRepository) attachTranscriptSources(ctx context.Context, entry *model.Entry) error {
+	if entry == nil || (entry.EnclosureURL == nil && entry.EnclosureType == nil) {
+		return nil
+	}
+	sources, err := queryTranscriptSources(ctx, r.db, entry.ID)
+	if err != nil {
+		return err
+	}
+	entry.TranscriptSources = sources
+	return nil
 }
 
 func (r *entryRepository) ExistsByLegacyURL(ctx context.Context, feedID int64, rawURL string, hash string) (bool, error) {

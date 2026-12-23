@@ -851,6 +851,65 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create podcast_progress table: %w", err)
 	}
 
+	// Migration 50: 播客字幕（Podcasting 2.0 transcript + 语音识别生成）。
+	//   podcast_transcript_sources —— RSS <podcast:transcript> 声明的来源（url/type/language/rel），
+	//     入库时随条目刷新替换；支持同一集多格式/多语言。
+	//   podcast_transcripts —— 已就绪字幕（source=feed/generated，segments JSON + 纯文本全文）。
+	//   podcast_transcript_jobs —— 下载/生成任务状态（progress/step/error），成功后删除行；
+	//     失败行保留供前端展示原因与重试；服务启动时把 restart 遗留的 processing 标为 failed。
+	// 全是新表 ⇒ 老库升级零变化。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS podcast_transcript_sources (
+			entry_id INTEGER NOT NULL,
+			url TEXT NOT NULL,
+			type TEXT NOT NULL DEFAULT '',
+			language TEXT NOT NULL DEFAULT '',
+			rel TEXT NOT NULL DEFAULT '',
+			position INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (entry_id, url),
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_transcript_sources table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_podcast_transcript_sources_entry ON podcast_transcript_sources(entry_id, position)`); err != nil {
+		return fmt.Errorf("create podcast_transcript_sources index: %w", err)
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS podcast_transcripts (
+			entry_id INTEGER PRIMARY KEY,
+			source TEXT NOT NULL DEFAULT 'feed',
+			format TEXT NOT NULL DEFAULT '',
+			language TEXT NOT NULL DEFAULT '',
+			text TEXT NOT NULL DEFAULT '',
+			segments TEXT NOT NULL DEFAULT '[]',
+			model TEXT NOT NULL DEFAULT '',
+			provider TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL,
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_transcripts table: %w", err)
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS podcast_transcript_jobs (
+			entry_id INTEGER PRIMARY KEY,
+			status TEXT NOT NULL DEFAULT 'processing',
+			engine TEXT NOT NULL DEFAULT '',
+			step TEXT NOT NULL DEFAULT '',
+			progress INTEGER NOT NULL DEFAULT 0,
+			error TEXT NOT NULL DEFAULT '',
+			language TEXT NOT NULL DEFAULT '',
+			model TEXT NOT NULL DEFAULT '',
+			provider TEXT NOT NULL DEFAULT '',
+			started_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_transcript_jobs table: %w", err)
+	}
+
 	return nil
 }
 

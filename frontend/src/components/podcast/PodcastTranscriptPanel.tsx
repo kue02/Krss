@@ -1,0 +1,1099 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  AlertCircle,
+  Captions,
+  ChevronDown,
+  ChevronUp,
+  Cloud,
+  HardDrive,
+  LocateFixed,
+  Play,
+  RefreshCw,
+  SlidersHorizontal,
+  Sparkles,
+} from "lucide-react";
+import {
+  Button,
+  Chip,
+  Input,
+  Popover,
+  ProgressBar,
+  Spinner,
+  ToggleButtonGroup,
+  ToggleButton,
+} from "@heroui/react";
+import { cn } from "@/lib/utils";
+import { Select, type SelectOption } from "@/components/ui/select";
+import {
+  fetchPodcastTranscript,
+  generatePodcastTranscript,
+  getPodcastTranscript,
+  getPodcastTranscriptOptions,
+} from "@/api";
+import type {
+  Entry,
+  Feed,
+  PodcastTranscriptGenerationRequest,
+  PodcastTranscriptJob,
+  PodcastTranscriptOptions,
+  PodcastTranscriptSegment,
+  PodcastTranscriptStatus,
+} from "@/types/api";
+import {
+  usePodcastPlayerStore,
+} from "@/stores/podcast-player-store";
+
+interface PodcastTranscriptPanelProps {
+  entry: Entry;
+  feed?: Feed;
+}
+
+type TranscriptEngine = "cloud" | "local";
+
+interface TranscriptPrefs {
+  engine: TranscriptEngine;
+  language: string;
+  providerId: string;
+  cloudModel: string;
+  localBinary: string;
+  localModel: string;
+}
+
+function findActiveTranscriptIndex(
+  segments: PodcastTranscriptSegment[],
+  currentTime: number,
+): number {
+  if (segments.length === 0) return -1;
+  const liveTime = currentTime + 0.05;
+  let lo = 0;
+  let hi = segments.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const seg = segments[mid];
+    if (seg && seg.start <= liveTime) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans;
+}
+
+const PREFS_STORAGE_KEY = "krss.podcast.transcriptPrefs";
+const POLL_INTERVAL_MS = 1500;
+const TRANSCRIPT_LANGUAGES = [
+  "auto",
+  "zh",
+  "en",
+  "ja",
+  "ko",
+  "es",
+  "fr",
+  "de",
+  "pt",
+  "ru",
+] as const;
+
+const DEFAULT_PREFS: TranscriptPrefs = {
+  engine: "cloud",
+  language: "auto",
+  providerId: "",
+  cloudModel: "",
+  localBinary: "",
+  localModel: "",
+};
+
+const STEP_KEYS: Record<string, string> = {
+  download: "podcast.transcript_step_feed_download",
+  parse: "podcast.transcript_step_feed_parse",
+  save: "podcast.transcript_step_feed_save",
+  download_audio: "podcast.transcript_step_download_audio",
+  prepare_audio: "podcast.transcript_step_prepare_audio",
+  transcribe: "podcast.transcript_step_transcribe",
+  postprocess: "podcast.transcript_step_postprocess",
+};
+
+
+function readPrefs(): TranscriptPrefs {
+  try {
+    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return DEFAULT_PREFS;
+    const parsed = JSON.parse(raw) as Partial<TranscriptPrefs> | null;
+    if (!parsed || typeof parsed !== "object") return DEFAULT_PREFS;
+    return {
+      engine: parsed.engine === "local" ? "local" : "cloud",
+      language:
+        typeof parsed.language === "string" && parsed.language
+          ? parsed.language
+          : DEFAULT_PREFS.language,
+      providerId:
+        typeof parsed.providerId === "string" ? parsed.providerId : "",
+      cloudModel:
+        typeof parsed.cloudModel === "string" ? parsed.cloudModel : "",
+      localBinary:
+        typeof parsed.localBinary === "string" ? parsed.localBinary : "",
+      localModel:
+        typeof parsed.localModel === "string" ? parsed.localModel : "",
+    };
+  } catch {
+    return DEFAULT_PREFS;
+  }
+}
+
+function writePrefs(prefs: TranscriptPrefs): void {
+  try {
+    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // 忽略持久化失败
+  }
+}
+
+function normalizePrefsWithOptions(
+  prefs: TranscriptPrefs,
+  options: PodcastTranscriptOptions,
+): TranscriptPrefs {
+  if (!prefs.providerId) return prefs;
+  const exists = options.providers.some((item) => item.id === prefs.providerId);
+  return exists ? prefs : { ...prefs, providerId: "" };
+}
+
+/** 字幕时间码：m:ss，超过一小时才显示 h:mm:ss */
+function formatTranscriptTime(seconds: number): string {
+  const total = Math.max(
+    0,
+    Math.floor(Number.isFinite(seconds) ? seconds : 0),
+  );
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+  return `${minutes}:${String(secs).padStart(2, "0")}`;
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error && error.message.trim()) return error.message;
+  return String(error);
+}
+
+/**
+ * 播客单集字幕面板（issue #13）：
+ * - 优先展示 RSS `<podcast:transcript>` 拉取并清洗后的字幕；
+ * - 没有来源字幕时可切云端（OpenAI 兼容 /audio/transcriptions）或本机 whisper.cpp 生成；
+ * - 每句带时间码，当前播放句高亮并自动跟随滚动，点句可直接从该句开始播放；
+ * - 面板本身的设置保存在 localStorage，生成进度/结果由后端按集缓存，重开页面可继续查看。
+ */
+export function PodcastTranscriptPanel({
+  entry,
+  feed,
+}: PodcastTranscriptPanelProps) {
+  const { t } = useTranslation();
+  const entryId = entry.id;
+  const entryIdRef = useRef(entryId);
+  entryIdRef.current = entryId;
+
+  const [status, setStatus] = useState<PodcastTranscriptStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [options, setOptions] = useState<PodcastTranscriptOptions | null>(null);
+  const [optionsError, setOptionsError] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selectedSourceUrl, setSelectedSourceUrl] = useState("");
+  const [prefs, setPrefs] = useState<TranscriptPrefs>(readPrefs);
+  const [collapsed, setCollapsed] = useState(false);
+  const [followPlayback, setFollowPlayback] = useState(true);
+
+  const requestSeqRef = useRef(0);
+  const autoFetchRef = useRef<string | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const cueRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+
+  const updatePrefs = useCallback((patch: Partial<TranscriptPrefs>) => {
+    setPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      writePrefs(next);
+      return next;
+    });
+  }, []);
+
+  const loadStatus = useCallback(
+    async (silent = false) => {
+      const targetEntryId = entryId;
+      const seq = ++requestSeqRef.current;
+      if (!silent) setLoading(true);
+      try {
+        const next = await getPodcastTranscript(targetEntryId);
+        if (entryIdRef.current !== targetEntryId || seq !== requestSeqRef.current) {
+          return;
+        }
+        setStatus(next);
+        setLoadError(null);
+      } catch (error) {
+        if (entryIdRef.current !== targetEntryId || seq !== requestSeqRef.current) {
+          return;
+        }
+        if (!silent) setLoadError(errorMessage(error));
+      } finally {
+        if (
+          entryIdRef.current === targetEntryId &&
+          seq === requestSeqRef.current &&
+          !silent
+        ) {
+          setLoading(false);
+        }
+      }
+    },
+    [entryId],
+  );
+
+  const loadOptions = useCallback(async () => {
+    const targetEntryId = entryIdRef.current;
+    setOptionsError(null);
+    try {
+      const next = await getPodcastTranscriptOptions();
+      if (entryIdRef.current !== targetEntryId) return;
+      setOptions(next);
+      setPrefs((prev) => {
+        const normalized = normalizePrefsWithOptions(prev, next);
+        if (normalized !== prev) writePrefs(normalized);
+        return normalized;
+      });
+    } catch (error) {
+      if (entryIdRef.current !== targetEntryId) return;
+      setOptionsError(errorMessage(error));
+    }
+  }, []);
+
+  // 切换单集：清空上一集的状态并加载字幕；配置探测一次即可（打开设置弹层时会再刷新）。
+  useEffect(() => {
+    requestSeqRef.current += 1;
+    autoFetchRef.current = null;
+    cueRefs.current = {};
+    setStatus(null);
+    setLoading(true);
+    setLoadError(null);
+    setActionError(null);
+    setSubmitting(false);
+    setSettingsOpen(false);
+    setSelectedSourceUrl("");
+    setCollapsed(false);
+    setFollowPlayback(true);
+    void loadStatus();
+  }, [entryId, loadStatus]);
+
+  useEffect(() => {
+    void loadOptions();
+  }, [loadOptions]);
+
+  useEffect(() => {
+    if (settingsOpen) void loadOptions();
+  }, [settingsOpen, loadOptions]);
+
+  // 有 processing 任务时轮询状态（完成后后端会删掉任务行并带回 transcript）。
+  const processing = status?.job?.status === "processing";
+  useEffect(() => {
+    if (!processing) return;
+    const timer = window.setInterval(() => {
+      void loadStatus(true);
+    }, POLL_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [processing, loadStatus]);
+
+  const applyJob = useCallback((job: PodcastTranscriptJob) => {
+    setStatus((prev) =>
+      prev
+        ? { ...prev, job }
+        : { entryId: job.entryId, transcript: null, sources: [], job },
+    );
+  }, []);
+
+  const handleFetch = useCallback(
+    async (automatic = false) => {
+      const targetEntryId = entryId;
+      setActionError(null);
+      setSubmitting(true);
+      try {
+        const job = selectedSourceUrl
+          ? await fetchPodcastTranscript(targetEntryId, selectedSourceUrl)
+          : await fetchPodcastTranscript(targetEntryId);
+        if (entryIdRef.current !== targetEntryId) return;
+        applyJob(job);
+      } catch (error) {
+        if (entryIdRef.current !== targetEntryId) return;
+        setActionError(errorMessage(error));
+        if (!automatic) {
+          // 自动拉取失败时留着内联错误与「获取字幕」按钮，不反复重试
+        }
+      } finally {
+        if (entryIdRef.current === targetEntryId) setSubmitting(false);
+      }
+    },
+    [entryId, applyJob, selectedSourceUrl],
+  );
+
+  // 打开一期没有字幕、没有任务、但 RSS 声明了 <podcast:transcript> 的节目：自动拉一次。
+  useEffect(() => {
+    if (loading || !status || status.transcript || status.job) return;
+    if (status.sources.length === 0) return;
+    if (autoFetchRef.current === entryId) return;
+    autoFetchRef.current = entryId;
+    void handleFetch(true);
+  }, [loading, status, entryId, handleFetch]);
+
+  const cloudAvailable = options ? options.cloudReady : false;
+  const localInputsReady = Boolean(
+    options?.ffmpegAvailable &&
+      (prefs.localBinary.trim() || options?.localBinary) &&
+      (prefs.localModel.trim() || options?.localModel),
+  );
+  const canGenerate =
+    Boolean(entry.enclosureUrl) &&
+    (prefs.engine === "cloud"
+      ? cloudAvailable
+      : Boolean(options?.localReady) || localInputsReady);
+
+  type GenerateOverrides = {
+    engine?: TranscriptEngine;
+    language?: string;
+    cloudModel?: string;
+  };
+  const handleGenerate = useCallback(
+    async (overrides?: GenerateOverrides) => {
+      if (submitting) return;
+      const targetEntryId = entryId;
+      const current = prefsRef.current;
+      const engine = overrides?.engine ?? current.engine;
+      const payload: PodcastTranscriptGenerationRequest = {
+        engine,
+        language: overrides?.language ?? current.language ?? "auto",
+      };
+      if (engine === "cloud") {
+        if (current.providerId) payload.providerId = current.providerId;
+        const cloudModel =
+          overrides?.cloudModel !== undefined
+            ? overrides.cloudModel
+            : current.cloudModel;
+        if (cloudModel.trim()) payload.cloudModel = cloudModel.trim();
+      } else {
+        if (current.localBinary.trim()) {
+          payload.localBinary = current.localBinary.trim();
+        }
+        if (current.localModel.trim()) {
+          payload.localModel = current.localModel.trim();
+        }
+      }
+      setActionError(null);
+      setSubmitting(true);
+      try {
+        const job = await generatePodcastTranscript(targetEntryId, payload);
+        if (entryIdRef.current !== targetEntryId) return;
+        applyJob(job);
+        setSettingsOpen(false);
+      } catch (error) {
+        if (entryIdRef.current !== targetEntryId) return;
+        setSettingsOpen(false);
+        setActionError(errorMessage(error));
+      } finally {
+        if (entryIdRef.current === targetEntryId) setSubmitting(false);
+      }
+    },
+    [entryId, applyJob, submitting],
+  );
+
+  const transcript = status?.transcript ?? null;
+  const sources = useMemo(() => status?.sources ?? [], [status]);
+  const job = status?.job ?? null;
+  const segments = useMemo<PodcastTranscriptSegment[]>(
+    () => {
+      const raw = transcript?.segments ?? [];
+      if (raw.length < 2) return raw;
+      return [...raw].sort((a, b) =>
+        a.start === b.start ? a.end - b.end : a.start - b.start,
+      );
+    },
+    [transcript],
+  );
+
+  const playEntryAt = usePodcastPlayerStore((s) => s.playEntryAt);
+  // 当前播放句直接由 store selector 算成索引：timeupdate 每 ~250ms 触发一次 selector，
+  // 但只有跨句时索引变化才会让面板重渲染，避免上千句列表跟着秒数高频重绘。
+  const activeIndex = usePodcastPlayerStore((s) =>
+    s.track?.entryId === entryId
+      ? findActiveTranscriptIndex(segments, s.currentTime)
+      : -1,
+  );
+
+  // 跟随播放：只滚字幕列表自身，不带动整页；尊重减少动效偏好。
+  useEffect(() => {
+    if (collapsed || !followPlayback || activeIndex < 0) return;
+    const container = listRef.current;
+    const row = cueRefs.current[activeIndex];
+    if (!container || !row) return;
+    if (typeof container.scrollTo !== "function") return;
+    const targetTop =
+      row.offsetTop - container.clientHeight / 2 + row.clientHeight / 2;
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    container.scrollTo({
+      top: Math.max(0, targetTop),
+      behavior: reduced ? "auto" : "smooth",
+    });
+  }, [activeIndex, collapsed, followPlayback]);
+
+  const handleCueClick = (seconds: number) => {
+    if (!entry.enclosureUrl) return;
+    setFollowPlayback(true);
+    playEntryAt(entry, feed ?? null, seconds);
+  };
+
+  const stepLabel = useCallback(
+    (step: string) =>
+      t(STEP_KEYS[step] ?? "podcast.transcript_step_unknown"),
+    [t],
+  );
+
+  const languageLabel = useCallback(
+    (code: string) => {
+      const normalized = code.trim().toLowerCase();
+      if (!normalized) return "";
+      if (normalized === "auto") return t("podcast.transcript_lang_auto");
+      const base = normalized.split(/[-_]/)[0] ?? normalized;
+      const key = `podcast.transcript_lang_${base}`;
+      const label = t(key);
+      return label === key ? normalized.toUpperCase() : label;
+    },
+    [t],
+  );
+
+  const languageOptions = useMemo<SelectOption[]>(
+    () =>
+      TRANSCRIPT_LANGUAGES.map((code) => ({
+        value: code,
+        label: languageLabel(code),
+      })),
+    [languageLabel],
+  );
+
+  const providerOptions = useMemo<SelectOption[]>(
+    () => [
+      { value: "", label: t("podcast.transcript_provider_follow") },
+      ...(options?.providers ?? []).map((provider) => ({
+        value: provider.id,
+        label: provider.name || provider.id,
+      })),
+    ],
+    [options, t],
+  );
+
+  const sourceOptions = useMemo<SelectOption[]>(
+    () => [
+      { value: "", label: t("podcast.transcript_source_auto") },
+      ...sources.map((source) => {
+        const meta = [source.language, source.type]
+          .filter((part): part is string => Boolean(part && part.trim()))
+          .join(" · ");
+        return {
+          value: source.url,
+          label: meta ? `${meta} — ${source.url}` : source.url,
+        };
+      }),
+    ],
+    [sources, t],
+  );
+
+  const sourceLabel = transcript
+    ? transcript.source === "feed"
+      ? t("podcast.transcript_source_feed")
+      : t("podcast.transcript_source_generated")
+    : "";
+
+  const metaParts = useMemo(() => {
+    if (!transcript) return [];
+    const parts: string[] = [];
+    if (transcript.format) parts.push(transcript.format.toUpperCase());
+    const lang = languageLabel(transcript.language);
+    if (lang) parts.push(lang);
+    if (transcript.source === "generated") {
+      const engine =
+        transcript.provider === "whisper.cpp"
+          ? transcript.provider
+          : transcript.provider || t("podcast.transcript_engine_cloud");
+      parts.push(engine);
+      if (transcript.model) parts.push(transcript.model);
+    }
+    if (segments.length > 0) {
+      parts.push(t("podcast.transcript_segments_count", { count: segments.length }));
+    }
+    return parts;
+  }, [transcript, segments.length, languageLabel, t]);
+
+  let localStatusText = t("podcast.transcript_local_hint");
+  let localStatusWarning = false;
+  if (options?.localReady) {
+    localStatusText = t("podcast.transcript_local_ready");
+  } else if (options && !options.localReady) {
+    localStatusWarning = true;
+    switch (options.localReason) {
+      case "ffmpeg_missing":
+        localStatusText = t("podcast.transcript_local_ffmpeg_missing");
+        break;
+      case "binary_missing":
+        localStatusText = t("podcast.transcript_local_binary_missing");
+        break;
+      case "model_missing":
+        localStatusText = t("podcast.transcript_local_model_missing");
+        break;
+      default:
+        localStatusText = t("podcast.transcript_local_hint");
+    }
+  }
+
+  const renderJob = () => {
+    if (!job) return null;
+    if (job.status === "processing") {
+      const progress = Math.max(0, Math.min(100, job.progress || 0));
+      return (
+        <div
+          className="mt-3 rounded-xl border border-border/60 bg-secondary/40 px-3.5 py-3"
+          data-testid="podcast-transcript-progress"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="flex items-center justify-between gap-3 text-xs">
+            <span className="flex min-w-0 items-center gap-2 font-medium text-foreground">
+              <Spinner size="sm" className="shrink-0" />
+              <span className="truncate">{stepLabel(job.step)}</span>
+            </span>
+            <span className="shrink-0 tabular-nums text-muted-foreground">
+              {progress}%
+            </span>
+          </div>
+          <ProgressBar
+            value={progress}
+            minValue={0}
+            maxValue={100}
+            aria-label={stepLabel(job.step)}
+            className="mt-2 block w-full"
+          >
+            <ProgressBar.Track className="h-1 bg-foreground/10">
+              <ProgressBar.Fill className="rounded-full" />
+            </ProgressBar.Track>
+          </ProgressBar>
+          {job.engine === "local" && (
+            <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+              {t("podcast.transcript_local_wait")}
+            </p>
+          )}
+        </div>
+      );
+    }
+    if (job.status === "failed") {
+      return (
+        <div
+          className="mt-3 flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-xs text-destructive"
+          role="alert"
+          data-testid="podcast-transcript-failed"
+        >
+          <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">{t("podcast.transcript_job_failed")}</p>
+            {job.error && (
+              <p className="mt-0.5 break-words leading-relaxed opacity-85">
+                {job.error}
+              </p>
+            )}
+          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 shrink-0 rounded-lg px-2 text-xs"
+            isDisabled={submitting}
+            onPress={() => {
+              if (job.engine === "feed") {
+                void handleFetch();
+              } else {
+                void handleGenerate({
+                  engine: job.engine === "local" ? "local" : "cloud",
+                  language: job.language || prefs.language,
+                  cloudModel: job.model || prefs.cloudModel,
+                });
+              }
+            }}
+          >
+            {t("podcast.retry")}
+          </Button>
+        </div>
+      );
+    }
+    return null;
+  };
+
+  return (
+    <section
+      className="mt-7 border-t border-border/40 pt-6 sm:mt-8"
+      data-testid="podcast-transcript"
+      aria-label={t("podcast.transcript_title")}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+              <Captions className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              {t("podcast.transcript_title")}
+            </h2>
+            {transcript && (
+              <Chip variant="tertiary" className="text-[11px] whitespace-nowrap">
+                {sourceLabel}
+              </Chip>
+            )}
+          </div>
+          {transcript && metaParts.length > 0 && (
+            <p className="mt-1 break-words text-xs text-muted-foreground">
+              {metaParts.join(" · ")}
+            </p>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-0.5">
+          {transcript && (
+            <>
+              <Button
+                isIconOnly
+                size="sm"
+                variant={followPlayback ? "secondary" : "ghost"}
+                aria-label={t("podcast.transcript_follow")}
+                aria-pressed={followPlayback}
+                className={cn(
+                  "size-8 rounded-full",
+                  !followPlayback && "text-muted-foreground",
+                )}
+                onPress={() => setFollowPlayback((v) => !v)}
+              >
+                <LocateFixed className="size-4" />
+              </Button>
+              {sources.length > 0 && (
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t("podcast.transcript_refetch")}
+                  className="size-8 rounded-full text-muted-foreground"
+                  isDisabled={processing || submitting}
+                  onPress={() => void handleFetch()}
+                >
+                  <RefreshCw
+                    className={cn("size-4", submitting && "animate-spin")}
+                  />
+                </Button>
+              )}
+              <Button
+                isIconOnly
+                size="sm"
+                variant="ghost"
+                aria-label={
+                  collapsed
+                    ? t("podcast.transcript_expand")
+                    : t("podcast.transcript_collapse")
+                }
+                aria-expanded={!collapsed}
+                className="size-8 rounded-full text-muted-foreground"
+                onPress={() => setCollapsed((v) => !v)}
+              >
+                {collapsed ? (
+                  <ChevronDown className="size-4" />
+                ) : (
+                  <ChevronUp className="size-4" />
+                )}
+              </Button>
+            </>
+          )}
+
+          <Popover.Root isOpen={settingsOpen} onOpenChange={setSettingsOpen}>
+            <Popover.Trigger>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={t("podcast.transcript_settings")}
+                className="h-8 gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground"
+              >
+                <SlidersHorizontal className="size-3.5 shrink-0" />
+                <span className="hidden sm:inline">
+                  {t("podcast.transcript_settings")}
+                </span>
+              </Button>
+            </Popover.Trigger>
+            <Popover.Content
+              placement="bottom end"
+              className="w-[22rem] max-w-[calc(100vw-1.5rem)] p-3"
+            >
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-foreground">
+                    {t("podcast.transcript_settings")}
+                  </span>
+                  {optionsError && (
+                    <span
+                      className="truncate text-[11px] text-destructive"
+                      title={optionsError}
+                    >
+                      {optionsError}
+                    </span>
+                  )}
+                </div>
+
+                {sources.length > 1 && (
+                  <div>
+                    <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                      {t("podcast.transcript_source")}
+                    </span>
+                    <Select
+                      className="w-full"
+                      ariaLabel={t("podcast.transcript_source")}
+                      value={selectedSourceUrl}
+                      onChange={(value) => setSelectedSourceUrl(value)}
+                      options={sourceOptions}
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                    {t("podcast.transcript_engine")}
+                  </span>
+                  <ToggleButtonGroup
+                    selectionMode="single"
+                    size="sm"
+                    className="grid w-full grid-cols-2 gap-1.5"
+                    selectedKeys={[prefs.engine]}
+                    onSelectionChange={(keys) => {
+                      const next = [...keys][0];
+                      if (next === "cloud" || next === "local") {
+                        updatePrefs({ engine: next });
+                      }
+                    }}
+                  >
+                    <ToggleButton
+                      id="cloud"
+                      aria-label={t("podcast.transcript_engine_cloud")}
+                      className="h-8 w-full gap-1.5 text-xs"
+                    >
+                      <Cloud className="size-3.5" aria-hidden="true" />
+                      {t("podcast.transcript_engine_cloud")}
+                    </ToggleButton>
+                    <ToggleButton
+                      id="local"
+                      aria-label={t("podcast.transcript_engine_local")}
+                      className="h-8 w-full gap-1.5 text-xs"
+                    >
+                      <HardDrive className="size-3.5" aria-hidden="true" />
+                      {t("podcast.transcript_engine_local")}
+                    </ToggleButton>
+                  </ToggleButtonGroup>
+                </div>
+
+                <div>
+                  <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                    {t("podcast.transcript_language")}
+                  </span>
+                  <Select
+                    className="w-full"
+                    ariaLabel={t("podcast.transcript_language")}
+                    value={prefs.language}
+                    onChange={(value) => updatePrefs({ language: value })}
+                    options={languageOptions}
+                  />
+                </div>
+
+                {prefs.engine === "cloud" ? (
+                  <div className="flex flex-col gap-2.5">
+                    {options && options.providers.length > 0 && (
+                      <div>
+                        <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                          {t("podcast.transcript_provider")}
+                        </span>
+                        <Select
+                          className="w-full"
+                          ariaLabel={t("podcast.transcript_provider")}
+                          value={prefs.providerId}
+                          onChange={(value) => updatePrefs({ providerId: value })}
+                          options={providerOptions}
+                        />
+                      </div>
+                    )}
+                    <div>
+                      <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                        {t("podcast.transcript_cloud_model")}
+                      </span>
+                      <Input
+                        type="text"
+                        aria-label={t("podcast.transcript_cloud_model")}
+                        value={prefs.cloudModel}
+                        onChange={(event) =>
+                          updatePrefs({ cloudModel: event.target.value })
+                        }
+                        placeholder={t(
+                          "podcast.transcript_cloud_model_placeholder",
+                          {
+                            model: options?.defaultCloudModel || "whisper-1",
+                          },
+                        )}
+                        className="w-full"
+                      />
+                    </div>
+                    {options && !options.cloudReady && (
+                      <p className="text-[11px] leading-relaxed text-warning">
+                        {t("podcast.transcript_cloud_missing")}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2.5">
+                    <div>
+                      <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                        {t("podcast.transcript_local_binary")}
+                      </span>
+                      <Input
+                        type="text"
+                        aria-label={t("podcast.transcript_local_binary")}
+                        value={prefs.localBinary}
+                        onChange={(event) =>
+                          updatePrefs({ localBinary: event.target.value })
+                        }
+                        placeholder={
+                          options?.localBinary ||
+                          t("podcast.transcript_local_binary_placeholder")
+                        }
+                        className="w-full"
+                      />
+                    </div>
+                    <div>
+                      <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                        {t("podcast.transcript_local_model")}
+                      </span>
+                      <Input
+                        type="text"
+                        aria-label={t("podcast.transcript_local_model")}
+                        value={prefs.localModel}
+                        onChange={(event) =>
+                          updatePrefs({ localModel: event.target.value })
+                        }
+                        placeholder={
+                          options?.localModel ||
+                          t("podcast.transcript_local_model_placeholder")
+                        }
+                        className="w-full"
+                      />
+                    </div>
+                    <p
+                      className={cn(
+                        "text-[11px] leading-relaxed",
+                        localStatusWarning
+                          ? "text-warning"
+                          : "text-muted-foreground",
+                      )}
+                    >
+                      {localStatusText}
+                    </p>
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      {t("podcast.transcript_local_hint")}
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-2 border-t border-border/50 pt-3">
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    {t("podcast.transcript_generate_hint")}
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    className="h-8 w-full rounded-lg text-xs"
+                    isDisabled={!canGenerate || submitting || processing}
+                    onPress={() => void handleGenerate()}
+                  >
+                    {submitting ? (
+                      <Spinner size="sm" />
+                    ) : (
+                      <Sparkles className="size-3.5" aria-hidden="true" />
+                    )}
+                    {transcript
+                      ? t("podcast.transcript_regenerate")
+                      : t("podcast.transcript_generate")}
+                  </Button>
+                </div>
+              </div>
+            </Popover.Content>
+          </Popover.Root>
+        </div>
+      </div>
+
+      {loading && !status ? (
+        <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
+          <Spinner size="sm" />
+          {t("podcast.transcript_loading")}
+        </div>
+      ) : loadError && !status ? (
+        <div
+          className="mt-3 flex items-center gap-2.5 rounded-xl border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-xs text-destructive"
+          role="alert"
+        >
+          <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 break-words">
+            {t("podcast.transcript_load_failed")}: {loadError}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 shrink-0 rounded-lg px-2 text-xs"
+            onPress={() => void loadStatus()}
+          >
+            {t("podcast.retry")}
+          </Button>
+        </div>
+      ) : (
+        <>
+          {actionError && (
+            <div
+              className="mt-3 flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-xs text-destructive"
+              role="alert"
+            >
+              <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 flex-1 break-words">{actionError}</span>
+            </div>
+          )}
+
+          {renderJob()}
+
+          {transcript ? (
+            !collapsed && (
+              <div className="mt-3">
+                <div
+                  ref={listRef}
+                  className="relative max-h-[26rem] overflow-y-auto overscroll-contain rounded-xl bg-secondary/40 px-1.5 py-1.5"
+                  data-testid="podcast-transcript-list"
+                >
+                  {segments.length > 0 ? (
+                    segments.map((seg, index) => {
+                      const isActive = index === activeIndex;
+                      return (
+                        <button
+                          key={`${index}-${Math.round(seg.start * 1000)}`}
+                          ref={(el) => {
+                            cueRefs.current[index] = el;
+                          }}
+                          type="button"
+                          data-testid="podcast-transcript-cue"
+                          data-active={isActive ? "true" : undefined}
+                          aria-current={isActive ? "true" : undefined}
+                          disabled={!entry.enclosureUrl}
+                          onClick={() => handleCueClick(seg.start)}
+                          className={cn(
+                            "group flex w-full items-baseline gap-2.5 rounded-lg px-2 py-1.5 text-left text-[14px] leading-6 transition-colors [content-visibility:auto] [contain-intrinsic-size:auto_42px]",
+                            isActive
+                              ? "bg-primary/10 font-medium text-foreground"
+                              : "text-foreground/80 hover:bg-item-hover hover:text-foreground",
+                            !entry.enclosureUrl && "cursor-default",
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "w-[3.25rem] shrink-0 text-right text-[11px] tabular-nums",
+                              isActive
+                                ? "font-semibold text-primary"
+                                : "text-muted-foreground/80",
+                            )}
+                          >
+                            {formatTranscriptTime(seg.start)}
+                          </span>
+                          <span className="min-w-0 flex-1 break-words">
+                            {seg.speaker && (
+                              <span className="mr-1.5 text-xs font-semibold text-muted-foreground">
+                                {seg.speaker}
+                              </span>
+                            )}
+                            {seg.text}
+                          </span>
+                          {entry.enclosureUrl && (
+                            <Play
+                              aria-hidden="true"
+                              className={cn(
+                                "mt-1 size-3 shrink-0 self-start transition-opacity",
+                                isActive
+                                  ? "text-primary opacity-70"
+                                  : "text-muted-foreground opacity-0 group-hover:opacity-60 group-focus-visible:opacity-60",
+                              )}
+                            />
+                          )}
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <p className="whitespace-pre-line break-words px-2 py-1.5 text-[14px] leading-7 text-foreground/80">
+                      {transcript.text}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )
+          ) : job ? null : submitting ? (
+            <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
+              <span
+                aria-hidden="true"
+                className="size-3.5 animate-spin rounded-full border-2 border-border border-t-muted-foreground"
+              />
+              {sources.length > 0
+                ? t("podcast.transcript_auto_fetching")
+                : t("podcast.transcript_loading")}
+            </div>
+          ) : (
+            <div className="mt-3 flex flex-col gap-3 rounded-xl border border-dashed border-border/70 bg-secondary/25 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <Captions
+                  className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {t("podcast.transcript_empty")}
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-8 gap-1.5 rounded-lg px-3 text-xs"
+                  isDisabled={submitting}
+                  onPress={() => void handleFetch()}
+                >
+                  <RefreshCw className="size-3.5" aria-hidden="true" />
+                  {sources.length > 0
+                    ? t("podcast.transcript_fetch")
+                    : t("podcast.transcript_fetch_feed")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  className="h-8 gap-1.5 rounded-lg px-3 text-xs"
+                  isDisabled={submitting || processing}
+                  onPress={() => setSettingsOpen(true)}
+                >
+                  <Sparkles className="size-3.5" aria-hidden="true" />
+                  {t("podcast.transcript_generate")}
+                </Button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

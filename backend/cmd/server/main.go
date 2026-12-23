@@ -245,8 +245,15 @@ func main() {
 	// 主题商店：VS Code Marketplace 主题搜索 + 导入（只取配色）。出网走统一 ClientFactory（继承代理，国内访问 marketplace 需要代理）。
 	themeMarketplaceService := service.NewThemeMarketplaceService(clientFactory)
 	themeMarketplaceHandler := handler.NewThemeMarketplaceHandler(themeMarketplaceService)
+	// 播客字幕（issue #13）：RSS 内嵌 <podcast:transcript> 解析 + 云端/本地 ASR 生成。
+	transcriptRepo := repository.NewPodcastTranscriptRepository(dbConn)
+	transcriptService := service.NewPodcastTranscriptService(transcriptRepo, entryRepo, feedRepo, settingsRepo, clientFactory, cfg.DataDir)
+	if err := transcriptService.RecoverStaleJobs(context.Background()); err != nil {
+		logger.Warn("recover stale transcript jobs", "error", err)
+	}
+	podcastTranscriptHandler := handler.NewPodcastTranscriptHandler(transcriptService)
 
-	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, themeMarketplaceHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
+	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, themeMarketplaceHandler, podcastTranscriptHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
 	pprofServer := startPprofServer(cfg.PprofAddr)
 
 	// 定时刷新：间隔来自设置（设置 → 高级 → 拉取），每轮重新读一次 —— 改完下一轮生效，不用重启

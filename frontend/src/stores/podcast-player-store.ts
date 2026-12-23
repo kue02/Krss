@@ -89,6 +89,8 @@ interface PodcastPlayerState {
   init: () => void;
   /** 播放某一集；同一集时等价于继续播放 */
   playEntry: (entry: Entry, feed?: Feed | null) => void;
+  /** 从指定秒数开始播放某一集（字幕点句跳转用）：同一集会 seek 并继续播放 */
+  playEntryAt: (entry: Entry, feed: Feed | null | undefined, seconds: number) => void;
   toggle: () => void;
   pause: () => void;
   seek: (seconds: number) => void;
@@ -521,19 +523,25 @@ function attachTrack(track: PodcastTrack, startAt: number): HTMLAudioElement | n
  * 开始播放一个已构建的 track（切换单集 / 自动续播 / 队列共用）。
  * 调用前会确保用当前 token 重算代理地址。
  */
-function startTrack(input: PodcastTrack): void {
+function startTrack(input: PodcastTrack, startAtOverride?: number): void {
   const track = refreshTrackUrls(input);
   const state = usePodcastPlayerStore.getState();
+  const override =
+    startAtOverride !== undefined && Number.isFinite(startAtOverride)
+      ? Math.max(0, startAtOverride)
+      : undefined;
   if (state.track?.entryId === track.entryId) {
-    // 同一集：等价于继续播放
+    // 同一集：等价于继续播放；给了起播点（字幕后跳转）则先 seek 再播
     const el = ensureAudio();
     if (!el) return;
     if (sourceTrackId !== track.entryId || !el.src) {
       const saved = loadCachedProgress()[track.entryId];
       const resume =
-        saved && !isPodcastCompleted(saved.position, saved.duration)
-          ? saved.position
-          : 0;
+        override !== undefined
+          ? override
+          : saved && !isPodcastCompleted(saved.position, saved.duration)
+            ? saved.position
+            : 0;
       usePodcastPlayerStore.setState({ error: null, buffering: true });
       const attached = attachTrack(track, resume);
       if (!attached) {
@@ -543,6 +551,21 @@ function startTrack(input: PodcastTrack): void {
         });
         return;
       }
+    } else if (override !== undefined) {
+      let target = override;
+      if (Number.isFinite(el.duration) && el.duration > 0) {
+        target = Math.min(target, Math.max(0, el.duration - 0.1));
+      }
+      try {
+        if (el.readyState >= 1) {
+          el.currentTime = target;
+        } else {
+          resumeAt = target;
+        }
+      } catch {
+        resumeAt = target;
+      }
+      usePodcastPlayerStore.setState({ currentTime: target, error: null });
     }
     usePodcastPlayerStore.setState({ error: null });
     el.play().catch(() => {
@@ -555,9 +578,11 @@ function startTrack(input: PodcastTrack): void {
   saveProgress(true);
   const saved = loadCachedProgress()[track.entryId];
   const resume =
-    saved && !isPodcastCompleted(saved.position, saved.duration)
-      ? saved.position
-      : 0;
+    override !== undefined
+      ? override
+      : saved && !isPodcastCompleted(saved.position, saved.duration)
+        ? saved.position
+        : 0;
   usePodcastPlayerStore.setState({
     track,
     playing: false,
@@ -689,6 +714,12 @@ export const usePodcastPlayerStore = create<PodcastPlayerState>((set, get) => ({
     const track = buildPodcastTrack(entry, feed);
     if (!track) return;
     startTrack(track);
+  },
+
+  playEntryAt: (entry, feed, seconds) => {
+    const track = buildPodcastTrack(entry, feed);
+    if (!track) return;
+    startTrack(track, seconds);
   },
 
   toggle: () => {

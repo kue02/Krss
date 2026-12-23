@@ -10,3 +10,50 @@ type PodcastProgress struct {
 	Duration  float64
 	UpdatedAt time.Time
 }
+
+// PodcastTranscriptSource 是 RSS <podcast:transcript> 声明的一条字幕来源（Podcasting 2.0）。
+// 同一个单集可能同时提供 VTT/SRT/JSON 或不同语言，入库时全部保留，拉取时按格式优先级选择。
+type PodcastTranscriptSource struct {
+	URL      string `json:"url"`
+	Type     string `json:"type"`
+	Language string `json:"language,omitempty"`
+	Rel      string `json:"rel,omitempty"`
+}
+
+// PodcastTranscriptSegment 是归一化后的字幕句：时间单位秒，Text 为纯文本。
+type PodcastTranscriptSegment struct {
+	Start   float64 `json:"start"`
+	End     float64 `json:"end"`
+	Text    string  `json:"text"`
+	Speaker string  `json:"speaker,omitempty"`
+}
+
+// PodcastTranscript 是已就绪的字幕（来自订阅源或语音识别生成）。
+// 每个单集一行：Source = feed / generated，Format = vtt / srt / json / asr。
+type PodcastTranscript struct {
+	EntryID   int64                      `json:"entryId"`
+	Source    string                     `json:"source"`
+	Format    string                     `json:"format"`
+	Language  string                     `json:"language"`
+	Text      string                     `json:"text"`
+	Segments  []PodcastTranscriptSegment `json:"segments"`
+	Model     string                     `json:"model,omitempty"`
+	Provider  string                     `json:"provider,omitempty"`
+	UpdatedAt time.Time                  `json:"updatedAt"`
+}
+
+// PodcastTranscriptJob 是一次尚未成功的字幕任务（下载 feed 字幕 / 云端 ASR / 本地 ASR）。
+// 成功完成后任务行删除；失败行保留，供前端展示原因与重试；服务重启时把 processing 标为 failed。
+type PodcastTranscriptJob struct {
+	EntryID   int64     `json:"entryId"`
+	Status    string    `json:"status"` // processing / failed
+	Engine    string    `json:"engine"` // feed / cloud / local
+	Step      string    `json:"step"`
+	Progress  int       `json:"progress"`
+	Error     string    `json:"error,omitempty"`
+	Language  string    `json:"language,omitempty"`
+	Model     string    `json:"model,omitempty"`
+	Provider  string    `json:"provider,omitempty"`
+	StartedAt time.Time `json:"startedAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}

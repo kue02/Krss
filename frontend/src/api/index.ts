@@ -9,6 +9,10 @@ import type {
   FeedPreview,
   Folder,
   PodcastProgressResponse,
+  PodcastTranscriptGenerationRequest,
+  PodcastTranscriptJob,
+  PodcastTranscriptOptions,
+  PodcastTranscriptStatus,
   ImportTask,
   MarkAllReadParams,
   StarredCountResponse,
@@ -2161,4 +2165,46 @@ export async function savePodcastProgress(
     method: "PUT",
     body: JSON.stringify({ position, duration }),
   });
+}
+
+/** 单集播客字幕状态：已缓存字幕、RSS 声明来源、当前任务（issue #13）。 */
+export async function getPodcastTranscript(
+  entryId: string,
+): Promise<PodcastTranscriptStatus> {
+  return request<PodcastTranscriptStatus>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript`,
+  );
+}
+
+/** 拉取 RSS <podcast:transcript> 声明的字幕（不传 sourceUrl 时后端按 VTT > SRT > JSON 选）。 */
+export async function fetchPodcastTranscript(
+  entryId: string,
+  sourceUrl?: string,
+): Promise<PodcastTranscriptJob> {
+  return request<PodcastTranscriptJob>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/fetch`,
+    {
+      method: "POST",
+      body: JSON.stringify(sourceUrl ? { sourceUrl } : {}),
+    },
+  );
+}
+
+/** 启动云端 / 本地 whisper.cpp 语音识别生成字幕。 */
+export async function generatePodcastTranscript(
+  entryId: string,
+  payload: PodcastTranscriptGenerationRequest,
+): Promise<PodcastTranscriptJob> {
+  return request<PodcastTranscriptJob>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/generate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+/** 生成字幕设置弹层用：探测云端提供商与本地 ffmpeg / whisper.cpp 是否就绪。 */
+export async function getPodcastTranscriptOptions(): Promise<PodcastTranscriptOptions> {
+  return request<PodcastTranscriptOptions>("/api/podcast/transcript/options");
 }
