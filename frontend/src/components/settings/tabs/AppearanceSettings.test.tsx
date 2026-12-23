@@ -169,6 +169,7 @@ vi.mock("@/hooks/useUISettings", async () => {
     experimentalArticleHover: false,
     videoColumns: 4,
     videoLayout: "grid",
+    contentPanelBackground: true,
   };
   return {
     ...actual,
@@ -619,5 +620,17 @@ describe("AppearanceSettings 按视图设置", () => {
     ]) {
       expect(screen.queryAllByText(key)).toHaveLength(0);
     }
+  });
+
+  it("新增「第三栏白色背景」设置：默认开，切到关写入 contentPanelBackground=false", () => {
+    render(<AppearanceSettings />);
+
+    const row = rowOf("appearance_reading.content_panel_background");
+    expect(within(row).getByText("on")).toBeTruthy();
+    fireEvent.click(within(row).getByText("off"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith(
+      "contentPanelBackground",
+      false,
+    );
   });
 });

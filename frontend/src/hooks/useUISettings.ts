@@ -182,6 +182,12 @@ interface UISettings {
   entryColWidth: number;
   sidebarVisible: boolean;
   /**
+   * 第三栏（正文栏）白色背景（2026-12-23 用户需求，默认开 = 现状）：
+   * 开 = 正文栏是一张 bg-card 白色圆角卡片（带阴影，浮在页面底色上）；
+   * 关 = 正文栏透明、去阴影，只透出页面底色。作用于桌面三栏/覆盖模式的正文卡片。
+   */
+  contentPanelBackground: boolean;
+  /**
    * R18 保护（跨设备同步的全局开关，默认开）：
    * 开启时，属于 R18 订阅的条目在【所有列表视图 + 悬停/长按预览】里整卡模糊
    * （缩略图/标题/摘要都看不清），点开详情正文与图片灯箱仍然清晰。
@@ -634,6 +640,8 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "tocSide",
   "tocOffsetY",
   "tocPinned",
+  // 第三栏白色背景：开关一按正文栏马上去掉/恢复白底，效果当场可见
+  "contentPanelBackground",
 ]);
 
 /** 存储/同步的整包形状（与 `types/settings.ts` 的 UISettingsPackage 同形） */
@@ -941,6 +949,8 @@ export const defaultUISettings: UISettings = {
   feedColWidth: 256,
   entryColWidth: 336,
   sidebarVisible: true,
+  // 第三栏（正文栏）白色卡片底：默认开 = 现状；关掉透出页面底色
+  contentPanelBackground: true,
   pictureLayout: "grid",
   gridStyle: "masonry",
   // 视频视图（issue #11）：默认 auto（原版按宽度自适应），不额外限宽
