@@ -254,6 +254,22 @@ export function ThreeColumnLayout({
     };
   }, [showSidebar, feedColResizable.position]);
 
+  // 正文栏（第三栏）的屏幕左缘：桌面迷你播放条放在正文栏里面、跟它同样的圆角与留白，
+  // 不再从侧栏一路横铺到最右把第三栏底边截断。三栏经典档要算上第二栏宽度；
+  // 双栏（hideList / 覆盖 / 内联）以及只剩条目栏（hideContent）只从侧栏后开始。
+  const usesEntryColumn =
+    !hideList && !hideContent && !inlineContent && !coverList;
+  const contentLeft =
+    (showSidebar ? feedColResizable.position : 0) +
+    (usesEntryColumn ? entryColResizable.position : 0);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--app-content-left", `${contentLeft}px`);
+    return () => {
+      root.style.removeProperty("--app-content-left");
+    };
+  }, [contentLeft]);
+
   // Double-click handlers to reset to defaults
   const handleFeedColDoubleClick = useCallback(() => {
     setUISetting("feedColWidth", defaultUISettings.feedColWidth);

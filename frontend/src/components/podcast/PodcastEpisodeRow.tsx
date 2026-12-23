@@ -51,8 +51,9 @@ function episodeDescription(entry: Entry): string {
 }
 
 /**
- * 播客单集行（issue #13）：左 88px 封面 + 标题/节目名·时间/一行简介 +
- * 右侧播放钮与时长 + 底部已播进度条。视觉与视频列表的 list 布局同一套卡片语言。
+ * 播客单集行（issue #13）：左 88px 封面 + 标题/节目名·时间·时长/一行简介 +
+ * 右侧「加入队列 + 播放」同排居中对齐 + 底部已播进度条。
+ * 时长不再挂在播放钮下方（会让右侧操作区一高一低），统一收进元信息行。
  */
 export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
   entry,
@@ -112,7 +113,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
   const relativeTime = entry.publishedAt
     ? formatRelativeTime(entry.publishedAt, t)
     : "";
-  const metaParts = [feed?.title, relativeTime].filter(Boolean) as string[];
+  const hasMeta = Boolean(feed?.title || relativeTime || durationLabel);
 
   const { position, total, completed } = useMemo(() => {
     const savedDuration = progress?.duration ?? 0;
@@ -216,10 +217,10 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
             </h3>
           </div>
 
-          {metaParts.length > 0 && (
-            <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+          {hasMeta && (
+            <div className="mt-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground sm:gap-1.5">
               {feed && (
-                <span className="flex size-4 shrink-0 items-center justify-center rounded bg-secondary text-muted-foreground">
+                <span className="hidden size-4 shrink-0 items-center justify-center rounded bg-secondary text-muted-foreground sm:flex">
                   <FeedIcon className="size-2.5" />
                 </span>
               )}
@@ -228,18 +229,24 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
                   <button
                     type="button"
                     onClick={handleFeedClick}
-                    className="max-w-[45%] truncate font-medium text-foreground/80 hover:text-primary"
+                    className="min-w-0 max-w-[45%] truncate font-medium text-foreground/80 hover:text-primary"
                   >
                     {feed.title}
                   </button>
                 ) : (
-                  <span className="max-w-[45%] truncate font-medium text-foreground/80">
+                  <span className="min-w-0 max-w-[45%] truncate font-medium text-foreground/80">
                     {feed.title}
                   </span>
                 ))}
               {feed?.title && relativeTime && <span aria-hidden="true">·</span>}
               {relativeTime && (
                 <span className="shrink-0 tabular-nums">{relativeTime}</span>
+              )}
+              {(feed?.title || relativeTime) && durationLabel && (
+                <span aria-hidden="true">·</span>
+              )}
+              {durationLabel && (
+                <span className="shrink-0 tabular-nums">{durationLabel}</span>
               )}
             </div>
           )}
@@ -280,9 +287,9 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
         </div>
       </R18Blur>
 
-      {/* 右侧：加入队列 + 播放钮 + 时长 */}
+      {/* 右侧：加入队列 + 播放钮（同一行、中心对齐；时长在元信息行） */}
       {onPlay && (
-        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {entry.enclosureUrl && (
             <Button
               isIconOnly
@@ -294,7 +301,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
                   : t("podcast.add_to_queue")
               }
               className={cn(
-                "size-8 rounded-full text-muted-foreground",
+                "size-9 rounded-full text-muted-foreground",
                 inQueue && "bg-primary/10 text-primary",
               )}
               onPress={handleQueueClick}
@@ -307,31 +314,26 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
               )}
             </Button>
           )}
-          <div className="flex flex-col items-center justify-center gap-1.5">
-            <Button
-              isIconOnly
-              size="sm"
-              variant={isPlayingThis ? "primary" : "secondary"}
-              aria-label={
-                isPlayingThis ? t("podcast.pause") : t("podcast.play_episode")
-              }
-              className="size-10 rounded-full"
-              onPress={() => {
-                if (preview) return;
-                onPlay(entry, feed ?? undefined);
-              }}
-              onClick={(event) => event.stopPropagation()}
-            >
-              {isPlayingThis ? (
-                <Pause className="size-4 fill-current" />
-              ) : (
-                <Play className="ml-0.5 size-4 fill-current" />
-              )}
-            </Button>
-            <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
-              {durationLabel ?? ""}
-            </span>
-          </div>
+          <Button
+            isIconOnly
+            size="sm"
+            variant={isPlayingThis ? "primary" : "secondary"}
+            aria-label={
+              isPlayingThis ? t("podcast.pause") : t("podcast.play_episode")
+            }
+            className="size-10 rounded-full"
+            onPress={() => {
+              if (preview) return;
+              onPlay(entry, feed ?? undefined);
+            }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {isPlayingThis ? (
+              <Pause className="size-4 fill-current" />
+            ) : (
+              <Play className="size-4 fill-current" />
+            )}
+          </Button>
         </div>
       )}
     </div>

@@ -7,6 +7,7 @@ import {
   CONTENT_TYPE_ORDER,
   contentTypeMeta,
 } from "@/lib/content-type-meta";
+import { setMobileTabBarHidden } from "@/stores/mobile-tab-bar-store";
 import type { ContentType } from "@/types/api";
 
 interface MobileTabBarProps {
@@ -46,6 +47,18 @@ export function MobileTabBar({
 }: MobileTabBarProps) {
   const { t } = useTranslation();
   const [hidden, setHidden] = useState(false);
+
+  // 同步给全局迷你播放条：tab 收起时迷你条滑到底部，tab 回来时被顶回去。
+  useEffect(() => {
+    setMobileTabBarHidden(hidden);
+  }, [hidden]);
+  useEffect(
+    () => () => {
+      setMobileTabBarHidden(false);
+    },
+    [],
+  );
+
   useEffect(() => {
     let last = window.scrollY;
     let lockUntil = 0;
