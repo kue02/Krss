@@ -174,3 +174,46 @@ func TestBilibiliPlayResolveDash_FallbackToAvcAndSkipEmptyAudio(t *testing.T) {
 	// 第一路音频 baseUrl 为空应被跳过，选 30280。
 	require.Contains(t, result.MPD, `id="30280"`)
 }
+
+func TestBilibiliPlayResolveAudio_UsesSystemCredential(t *testing.T) {
+	var gotCookie string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCookie = r.Header.Get("Cookie")
+		switch r.URL.Path {
+		case "/x/web-interface/view":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"cid":43916333048}}`))
+		case "/x/player/playurl":
+			require.Equal(t, "16", r.URL.Query().Get("fnval"))
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"timelength": 973184,
+					"dash": map[string]any{
+						"audio": []map[string]any{
+							{"id": 30216, "baseUrl": "https://cdn.example.com/a16.m4s", "codecs": "mp4a.40.2", "bandwidth": 65684},
+							{"id": 30280, "baseUrl": "https://cdn.example.com/a80.m4s", "codecs": "mp4a.40.2", "bandwidth": 92418},
+						},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	settings := newSettingsRepoStub()
+	// 把系统级凭证和旧插件键设成不同值：系统级应该优先
+	require.NoError(t, settings.Set(context.Background(), "site.bilibili.cookie", "SESSDATA=system"))
+	require.NoError(t, settings.Set(context.Background(), "plugin.bilicomments.bili_cookie", "SESSDATA=plugin-old"))
+
+	svc := service.NewBilibiliPlayService(settings, network.NewClientFactoryForTest(server.Client())).
+		SetSiteCredential(service.NewSiteCredentialService(settings)).
+		WithAPIBase(server.URL)
+	result, err := svc.ResolveAudio(context.Background(), 1, "https://www.bilibili.com/video/BV18Jy6zoEFf")
+	require.NoError(t, err)
+	require.Equal(t, "https://cdn.example.com/a80.m4s", result.URL)
+	require.InDelta(t, 973.184, result.DurationSeconds, 0.001)
+	require.True(t, result.CookieUsed)
+	require.Equal(t, "SESSDATA=system", gotCookie)
+}

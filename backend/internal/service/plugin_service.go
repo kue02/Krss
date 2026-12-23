@@ -480,13 +480,12 @@ func syncSiteCredentialFromPluginValues(ctx context.Context, settings repository
 		if site == "" || IsMaskedPluginValue(value) {
 			continue
 		}
-		siteKey := siteCredentialKey(site)
 		cookie := normalizeCookie(value)
 		if cookie == "" {
-			_ = settings.Delete(ctx, siteKey)
+			// 插件清空自己的 Cookie 只清插件自己；系统级凭证是一对多共享的，不能被插件清空带走。
 			continue
 		}
-		_ = settings.Set(ctx, siteKey, cookie)
+		_ = settings.Set(ctx, siteCredentialKey(site), cookie)
 	}
 }
 

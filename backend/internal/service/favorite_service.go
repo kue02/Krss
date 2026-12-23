@@ -56,6 +56,8 @@ type FavoriteService interface {
 	// SetKind 手动标注内容形态（kind = auto/video/article/music/other）；
 	// auto 会按链接重新自动识别，其它值记为手动标注、同步时不覆盖。
 	SetKind(ctx context.Context, favoriteID int64, kind string) (model.Favorite, error)
+	// ResolveContent 按当前内容形态解析详情页要加载的正文/音频等（文章抓全文、音乐解析音频）。
+	ResolveContent(ctx context.Context, favoriteID int64) (FavoriteContent, error)
 }
 
 type favoriteSourceDef struct {
@@ -84,6 +86,8 @@ type favoriteService struct {
 	clientFactory *network.ClientFactory
 	testClient    *http.Client
 	adapters      map[string]FavoriteSourceAdapter
+	readability   favoriteReadability
+	audioResolver favoriteAudioResolver
 	now           func() time.Time
 }
 

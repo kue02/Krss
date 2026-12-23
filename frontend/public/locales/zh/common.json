@@ -2188,6 +2188,11 @@
     "kind_updated": "内容形态已更新",
     "kind_update_failed": "更新内容形态失败",
     "music_card_label": "音乐收藏",
-    "listen_original": "去原平台听"
+    "listen_original": "去原平台听",
+    "content_loading": "正在加载内容…",
+    "content_load_failed": "加载内容失败，请重试",
+    "article_load_failed": "未能加载原文正文，先显示摘要",
+    "article_retry": "重新加载",
+    "audio_unavailable": "未能解析这条收藏的音频播放地址"
   }
 }

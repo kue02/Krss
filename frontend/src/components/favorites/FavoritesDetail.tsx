@@ -4,24 +4,22 @@ import { AlertDialog, Button } from "@heroui/react";
 import { ExternalLink, FileText, LoaderCircle, Music2, Play, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useFavorite, useRemoveFavorite, useUpdateFavoriteKind } from "@/hooks/useFavorites";
-import { useUISettingKey } from "@/hooks/useUISettings";
 import { showToast } from "@/stores/toast-store";
-import { toAbsoluteUrl } from "@/lib/image-proxy";
-import { isDirectVideoUrl } from "@/lib/video-embed";
 import { BackIcon, BookmarkIcon } from "@/components/ui/icons";
 import { Select } from "@/components/ui/select";
-import { ArticleIframe, resolveIframeSrc } from "@/components/ui/article-iframe";
-import { ArticleVideo } from "@/components/ui/article-video";
-import { PluginPanel } from "@/plugins/PluginPanel";
-import type { FavoriteItem, FavoriteKind } from "@/types/favorites";
+import type { FavoriteKind } from "@/types/favorites";
 import {
   FAVORITE_KIND_ORDER,
   favoriteKindBadgeClass,
-  favoriteKindGradient,
-  favoriteSourceGradient,
   favoriteSourceMeta,
   formatFavoriteDate,
 } from "./favorites-meta";
+import {
+  FavoriteArticleView,
+  FavoriteMusicView,
+  FavoriteOtherView,
+  FavoriteVideoView,
+} from "./FavoriteViews";
 
 interface FavoritesDetailProps {
   favoriteId: string | null;
@@ -34,26 +32,15 @@ function isFavoriteKind(value: string): value is FavoriteKind {
   return value === "video" || value === "article" || value === "music" || value === "other";
 }
 
-function isBilibiliUrl(url: string): boolean {
-  try {
-    const host = new URL(url, window.location.origin).hostname.toLowerCase();
-    return (
-      host === "player.bilibili.com" ||
-      host === "bilibili.com" ||
-      host.endsWith(".bilibili.com") ||
-      host === "b23.tv"
-    );
-  } catch {
-    return false;
-  }
-}
-
 /**
  * 收藏详情（桌面第三栏 / 移动端滑出页）。
  *
- * 按内容形态（kind）呈现：视频直接内嵌播放器、音乐显示音乐卡、文章/其他显示图文版式；
- * 形态同步时自动识别，也可在元信息行里手动标注（自动 → 视频 / 文章 / 音乐 / 其他）。
- * 详情底部挂 entry.detail.footer 插件面板，评论类插件按原站 URL 命中后就能作用在收藏上。
+ * 按内容形态（kind）复用现有视图来加载内容本体，不再把用户赶去原站：
+ * - 视频 → 视频视图（应用内 B站原生播放器 / 内嵌播放器 / 直链播放器）；
+ * - 音乐 → 播客视图（封面 + 播客播放器面板）；
+ * - 文章 → 正文阅读视图（按需抓取全文，ArticleProse 排版）；
+ * - 其他 → 社交/图文卡片式展示。
+ * 各视图底部统一挂 entry.detail.footer 插件面板，评论类插件按原站 URL 命中。
  */
 export function FavoritesDetail({
   favoriteId,
@@ -65,7 +52,6 @@ export function FavoritesDetail({
   const { data: item, isLoading, isError } = useFavorite(favoriteId);
   const removeMutation = useRemoveFavorite();
   const kindMutation = useUpdateFavoriteKind();
-  const extraHosts = useUISettingKey("iframeVideoHosts") ?? [];
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   const handleRemove = async () => {
@@ -144,15 +130,6 @@ export function FavoritesDetail({
   const publishedLabel = formatFavoriteDate(item.publishedAt);
   const kind: FavoriteKind = item.kind ?? "other";
   const kindLabel = t(`favorites.kind_${kind}`);
-  const isBilibili = isBilibiliUrl(item.url);
-  const directSrc =
-    kind === "video" && isDirectVideoUrl(item.url)
-      ? toAbsoluteUrl(item.url, undefined)
-      : null;
-  const iframeSrc =
-    kind === "video" && !directSrc
-      ? resolveIframeSrc(item.url, extraHosts, { bilibiliPlayer: "external" })
-      : null;
   const kindOptions = [
     { value: "auto", label: t("favorites.kind_auto") },
     ...FAVORITE_KIND_ORDER.map((value) => ({
@@ -160,6 +137,17 @@ export function FavoritesDetail({
       label: t(`favorites.kind_${value}`),
     })),
   ];
+
+  const kindView =
+    kind === "video" ? (
+      <FavoriteVideoView item={item} />
+    ) : kind === "music" ? (
+      <FavoriteMusicView item={item} />
+    ) : kind === "article" ? (
+      <FavoriteArticleView item={item} />
+    ) : (
+      <FavoriteOtherView item={item} />
+    );
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -208,23 +196,9 @@ export function FavoritesDetail({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <article className="mx-auto w-full max-w-3xl px-5 py-5 sm:px-7">
-          <FavoriteKindMedia
-            item={item}
-            kind={kind}
-            kindLabel={kindLabel}
-            directSrc={directSrc}
-            iframeSrc={iframeSrc}
-            isBilibili={isBilibili}
-          />
-
+        <div className="mx-auto w-full max-w-3xl px-5 pt-5 sm:px-7">
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            <span
-              className={cn(
-                "rounded px-1.5 py-0.5 font-medium",
-                meta.badgeClass,
-              )}
-            >
+            <span className={cn("rounded px-1.5 py-0.5 font-medium", meta.badgeClass)}>
               {meta.label}
             </span>
             <span
@@ -273,48 +247,9 @@ export function FavoritesDetail({
                 : t("favorites.kind_source_auto")}
             </span>
           </div>
+        </div>
 
-          <h1 className="mt-3 text-xl font-bold leading-snug tracking-tight text-foreground">
-            {item.title || item.url}
-          </h1>
-
-          {item.author && (
-            <div className="mt-2 text-sm text-muted-foreground">
-              {item.authorUrl ? (
-                <a
-                  href={item.authorUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:text-foreground hover:underline"
-                >
-                  {item.author}
-                </a>
-              ) : (
-                item.author
-              )}
-            </div>
-          )}
-
-          {item.summary ? (
-            <p className="mt-4 whitespace-pre-wrap break-words text-[0.9375rem] leading-7 text-foreground/85">
-              {item.summary}
-            </p>
-          ) : (
-            <p className="mt-4 text-sm text-muted-foreground">
-              {t("favorites.no_summary")}
-            </p>
-          )}
-
-          {/* 插件面板：评论类插件按原站 URL 命中，收藏里的视频/文章同样能看评论。 */}
-          <PluginPanel
-            surface="entry.detail.footer"
-            entry={{
-              id: `favorite:${item.id}`,
-              title: item.title,
-              url: item.url,
-            }}
-          />
-        </article>
+        {kindView}
       </div>
 
       <AlertDialog>
@@ -356,135 +291,6 @@ export function FavoritesDetail({
           </AlertDialog.Container>
         </AlertDialog.Backdrop>
       </AlertDialog>
-    </div>
-  );
-}
-
-/** 按内容形态渲染详情顶部：视频播放器 / 音乐卡 / 图文封面。 */
-function FavoriteKindMedia({
-  item,
-  kind,
-  kindLabel,
-  directSrc,
-  iframeSrc,
-  isBilibili,
-}: {
-  item: FavoriteItem;
-  kind: FavoriteKind;
-  kindLabel: string;
-  directSrc: string | null;
-  iframeSrc: string | null;
-  isBilibili: boolean;
-}) {
-  const { t } = useTranslation();
-
-  if (kind === "video") {
-    if (directSrc) {
-      return (
-        <div className="mb-5 overflow-hidden rounded-2xl">
-          <ArticleVideo
-            src={directSrc}
-            poster={item.coverUrl}
-            showSource={false}
-            className="my-0"
-          />
-        </div>
-      );
-    }
-    if (iframeSrc) {
-      return (
-        <div className="mb-5 overflow-hidden rounded-2xl">
-          <ArticleIframe
-            src={item.url}
-            bilibiliPlayer="external"
-            allowPopups={!isBilibili}
-            className="my-0"
-          />
-        </div>
-      );
-    }
-    return <FavoriteCover item={item} kind={kind} />;
-  }
-
-  if (kind === "music") {
-    return (
-      <div
-        className={cn(
-          "mb-5 flex items-center gap-4 overflow-hidden rounded-2xl border border-border/60 bg-gradient-to-br p-4",
-          favoriteKindGradient.music,
-        )}
-      >
-        <div className="relative size-20 shrink-0 overflow-hidden rounded-xl bg-secondary/70">
-          {item.coverUrl ? (
-            <img
-              src={item.coverUrl}
-              alt=""
-              referrerPolicy="no-referrer"
-              className="size-full object-cover"
-            />
-          ) : (
-            <div className="flex size-full items-center justify-center text-emerald-600 dark:text-emerald-300">
-              <Music2 className="size-8" />
-            </div>
-          )}
-          <span className="absolute right-1 bottom-1 flex size-5 items-center justify-center rounded-full bg-black/55 text-white">
-            <Music2 className="size-3" />
-          </span>
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="text-[0.6875rem] font-medium text-muted-foreground">
-            {t("favorites.music_card_label")} · {kindLabel}
-          </div>
-          <div className="mt-1 line-clamp-2 text-sm font-semibold leading-snug">
-            {item.title || item.url}
-          </div>
-          {item.author && (
-            <div className="mt-1 truncate text-xs text-muted-foreground">
-              {item.author}
-            </div>
-          )}
-        </div>
-        <a
-          href={item.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-primary px-3 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
-        >
-          <ExternalLink className="size-3.5" />
-          {t("favorites.listen_original")}
-        </a>
-      </div>
-    );
-  }
-
-  return <FavoriteCover item={item} kind={kind} />;
-}
-
-/** 图文/其他/无法内嵌的视频：封面或形态渐变占位。 */
-function FavoriteCover({ item, kind }: { item: FavoriteItem; kind: FavoriteKind }) {
-  if (item.coverUrl) {
-    return (
-      <div className="mb-5 overflow-hidden rounded-2xl bg-secondary/60">
-        <img
-          src={item.coverUrl}
-          alt=""
-          referrerPolicy="no-referrer"
-          className="max-h-[320px] w-full object-cover"
-        />
-      </div>
-    );
-  }
-  const Icon =
-    kind === "video" ? Play : kind === "article" ? FileText : kind === "music" ? Music2 : BookmarkIcon;
-  return (
-    <div
-      className={cn(
-        "mb-5 flex h-24 items-center justify-center rounded-2xl bg-gradient-to-br text-muted-foreground",
-        favoriteSourceGradient(item.source),
-        favoriteKindGradient[kind],
-      )}
-    >
-      <Icon className="size-7 opacity-50" />
     </div>
   );
 }

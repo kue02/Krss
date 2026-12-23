@@ -2191,6 +2191,11 @@
     "kind_updated": "Content type updated",
     "kind_update_failed": "Failed to update content type",
     "music_card_label": "Music bookmark",
-    "listen_original": "Listen at source"
+    "listen_original": "Listen at source",
+    "content_loading": "Loading content…",
+    "content_load_failed": "Failed to load content. Try again.",
+    "article_load_failed": "Could not load the full article — showing the summary first.",
+    "article_retry": "Reload",
+    "audio_unavailable": "Could not resolve an audio stream for this bookmark."
   }
 }

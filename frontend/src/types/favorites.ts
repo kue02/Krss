@@ -22,6 +22,15 @@ export interface FavoriteItem {
   savedAt: string;
 }
 
+/** 收藏详情按形态解析出的内容：文章正文 HTML / 音乐音频地址。 */
+export interface FavoriteContent {
+  kind: FavoriteKind;
+  content?: string;
+  audioUrl?: string;
+  durationSeconds?: number;
+  audioReferer?: string;
+}
+
 export interface FavoriteListResponse {
   items: FavoriteItem[];
   total: number;

@@ -77,6 +77,7 @@ import type {
   MCPToolsResponse,
 } from "@/types/mcp";
 import type {
+  FavoriteContent,
   FavoriteCountResponse,
   FavoriteItem,
   FavoriteKind,
@@ -2196,6 +2197,15 @@ export async function listFavorites(params: {
 /** 单条收藏详情（刷新 / 直接打开 /favorites/:id 时用）。 */
 export async function getFavorite(id: string): Promise<FavoriteItem> {
   return request<FavoriteItem>(`/api/favorites/${encodeURIComponent(id)}`);
+}
+
+/** 收藏详情按内容形态解析出的内容（文章正文 / 音乐音频）。 */
+export async function getFavoriteContent(
+  id: string,
+): Promise<FavoriteContent> {
+  return request<FavoriteContent>(
+    `/api/favorites/${encodeURIComponent(id)}/content`,
+  );
 }
 
 /** 侧栏收藏图标角标用的总数。 */

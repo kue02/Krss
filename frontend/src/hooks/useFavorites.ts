@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-query";
 import {
   getFavorite,
+  getFavoriteContent,
   getFavoriteCount,
   getFavoriteStatus,
   getSiteCredential,
@@ -78,6 +79,17 @@ export function useFavorite(id: string | null) {
     queryFn: () => getFavorite(id!),
     enabled: id !== null,
     staleTime: 30_000,
+  });
+}
+
+/** 收藏详情按形态解析内容（文章抓全文 / 音乐解析音频）；仅详情需要时启用。 */
+export function useFavoriteContent(id: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ["favorites", "content", id],
+    queryFn: () => getFavoriteContent(id!),
+    enabled: id !== null && enabled,
+    staleTime: 5 * 60_000,
+    retry: false,
   });
 }
 

@@ -251,8 +251,11 @@ func main() {
 		service.WithSiteCredentialPluginWriter(pluginService),
 	)
 	siteCredentialHandler := handler.NewSiteCredentialHandler(siteCredentialService)
+	bilibiliPlayService.SetSiteCredential(siteCredentialService)
 	favoriteRepo := repository.NewFavoriteRepository(dbConn)
-	favoriteService := service.NewFavoriteService(favoriteRepo, settingsRepo, siteCredentialService, clientFactory)
+	favoriteService := service.NewFavoriteService(favoriteRepo, settingsRepo, siteCredentialService, clientFactory).
+		WithReadability(readabilityService).
+		WithAudioResolver(bilibiliPlayService)
 	favoriteHandler := handler.NewFavoriteHandler(favoriteService)
 
 	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, themeMarketplaceHandler, siteCredentialHandler, favoriteHandler, authService, cfg.StaticDir, cfg.EnableSwagger)

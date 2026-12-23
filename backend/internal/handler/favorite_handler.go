@@ -78,6 +78,7 @@ func (h *FavoriteHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/favorites/count", h.Count)
 	g.POST("/favorites/sync", h.Sync)
 	g.GET("/favorites/:id", h.Get)
+	g.GET("/favorites/:id/content", h.Content)
 	g.PATCH("/favorites/:id", h.UpdateKind)
 	g.DELETE("/favorites/:id", h.Remove)
 }
@@ -118,6 +119,19 @@ func (h *FavoriteHandler) Get(c echo.Context) error {
 		return writeFavoriteError(c, err)
 	}
 	return c.JSON(http.StatusOK, favoriteToResponse(item))
+}
+
+// Content 按收藏当前内容形态返回详情页要加载的内容（文章正文 HTML / 音乐音频地址）。
+func (h *FavoriteHandler) Content(c echo.Context) error {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return Error(c, http.StatusBadRequest, "收藏 id 不合法")
+	}
+	content, err := h.service.ResolveContent(c.Request().Context(), id)
+	if err != nil {
+		return writeFavoriteError(c, err)
+	}
+	return c.JSON(http.StatusOK, content)
 }
 
 func (h *FavoriteHandler) Status(c echo.Context) error {

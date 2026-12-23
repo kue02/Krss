@@ -24,8 +24,8 @@ func siteCredentialKey(site string) string {
 }
 
 // 老的评论插件 Cookie 键：B站/知乎之前把登录态存在插件自己的设置里。
-// 读：旧键存在时以旧键为准（用户在插件设置里改过/清过要立刻生效）；
-// 写：两边一起写，评论插件（iframe 读自己的设置）和收藏同步都能看到同一份登录态。
+// 系统级凭证是一对多（多个功能共用），插件设置可能是一对一（插件可能用另一个账号）。
+// 插件保存非空 Cookie 会同步到系统级；插件清空只清它自己，绝不删除系统级凭证。
 var legacySiteCookieKeys = map[string]string{
 	"bilibili": "plugin.bilicomments.bili_cookie",
 	"zhihu":    "plugin.zhihucomments.zhihu_cookie",
@@ -85,7 +85,8 @@ type SiteCredential struct {
 // SiteCredentialService 跨功能共享的站点凭证（目前只有 Cookie 一种）。
 //
 // B站：收藏夹同步 / 评论插件 / 播放器直链；知乎：收藏夹同步 / 评论插件；X：书签同步。
-// 「一处登录，处处可用」：任意入口写进来的 Cookie 都存在同一个键下。
+// 系统级凭证是「一对多」的共享默认值：任意入口保存的非空 Cookie 都可写入；
+// 评论插件自己的设置是「一对一」的，清空插件 Cookie 只影响插件自己，不清系统级凭证。
 type SiteCredentialService interface {
 	Get(ctx context.Context, site string) (SiteCredential, error)
 	SetCookie(ctx context.Context, site, cookie string) error
@@ -123,38 +124,41 @@ func (s *siteCredentialService) GetCookie(ctx context.Context, site string) stri
 	if s.settings == nil || !isSupportedCredentialSite(site) {
 		return ""
 	}
-	// ① 外部评论插件的设置是唯一真源：插件里扫码/粘贴/清除 Cookie 后这里立刻可见，
-	// 顺手缓存到 site.<site>.cookie，插件停掉时也还能用。
+	// ① 外部评论插件里有非空 Cookie：插件扫码/粘贴后同步进系统级凭证，并顺手缓存，
+	// 插件停掉时系统级仍可用。注意：插件里为空只代表插件自己没登录（或退出了），
+	// 不能反过来清掉系统级凭证——系统级是一对多共享的，插件可能只是用另一个账号。
 	if binding, ok := sitePluginBindings[site]; ok && s.pluginHost != nil {
 		if values, err := s.pluginHost.GetSettings(ctx, binding.PluginID); err == nil {
 			if raw, exists := values[binding.Key]; exists {
-				cookie := normalizeCookie(raw)
-				s.cacheSiteCookie(ctx, site, cookie)
-				return cookie
+				if cookie := normalizeCookie(raw); cookie != "" {
+					s.cacheSiteCookie(ctx, site, cookie)
+					return cookie
+				}
 			}
 		}
 	}
-	// ② 内置/旧评论插件直接写 settings 的旧键（哪怕值是空串，用户刚清掉，也以旧键为准）
+	// ② 系统级统一键（一对多共享的默认凭证）
+	if setting, err := s.settings.Get(ctx, siteCredentialKey(site)); err == nil && setting != nil {
+		if cookie := normalizeCookie(setting.Value); cookie != "" {
+			return cookie
+		}
+	}
+	// ③ 内置/旧评论插件直接写 settings 的旧键：只在系统级没有凭证时兜底；空值不覆盖系统级。
 	if legacyKey, ok := legacySiteCookieKeys[site]; ok {
 		if setting, err := s.settings.Get(ctx, legacyKey); err == nil && setting != nil {
 			return normalizeCookie(setting.Value)
 		}
 	}
-	// ③ 统一键
-	setting, err := s.settings.Get(ctx, siteCredentialKey(site))
-	if err != nil || setting == nil {
-		return ""
-	}
-	return normalizeCookie(setting.Value)
+	return ""
 }
 
-// cacheSiteCookie 把刚从插件读到的最新 Cookie 缓存进统一键（best-effort）。
+// cacheSiteCookie 把从插件读到的非空 Cookie 缓存进系统级统一键（best-effort）。
+// 空值永远不在这里删除系统级凭证（清空插件只清插件自己）。
 func (s *siteCredentialService) cacheSiteCookie(ctx context.Context, site, cookie string) {
-	key := siteCredentialKey(site)
 	if cookie == "" {
-		_ = s.settings.Delete(ctx, key)
 		return
 	}
+	key := siteCredentialKey(site)
 	if setting, err := s.settings.Get(ctx, key); err == nil && setting != nil && normalizeCookie(setting.Value) == cookie {
 		return
 	}

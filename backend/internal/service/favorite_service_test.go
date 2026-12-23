@@ -537,3 +537,94 @@ func TestFavoriteService_KindClassificationAndManualOverride(t *testing.T) {
 	_, err = favService.SetKind(ctx, video.ID, "podcast")
 	require.ErrorIs(t, err, service.ErrFavoriteInvalidKind)
 }
+
+type stubFavoriteReadability struct {
+	content   string
+	err       error
+	gotURL    string
+	gotCookie string
+}
+
+func (s *stubFavoriteReadability) FetchReadableFromURL(_ context.Context, rawURL, cookie string) (string, error) {
+	s.gotURL = rawURL
+	s.gotCookie = cookie
+	return s.content, s.err
+}
+
+type stubFavoriteAudioResolver struct {
+	result *service.BilibiliAudioResult
+	err    error
+	gotURL string
+}
+
+func (s *stubFavoriteAudioResolver) ResolveAudio(_ context.Context, _ int64, rawURL string) (*service.BilibiliAudioResult, error) {
+	s.gotURL = rawURL
+	return s.result, s.err
+}
+
+func TestFavoriteService_ResolveContentArticleAndMusic(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+	require.NoError(t, credService.SetCookie(ctx, "zhihu", "z_c0=test-cookie"))
+
+	adapter := &stubFavoriteAdapter{id: model.FavoriteSourceZhihu}
+	readability := &stubFavoriteReadability{content: "<article><p>完整正文</p></article>"}
+	audio := &stubFavoriteAudioResolver{result: &service.BilibiliAudioResult{URL: "https://cdn.example.com/audio.m4s", DurationSeconds: 123.4}}
+	favService := service.NewFavoriteService(favRepo, settingsRepo, credService, nil).
+		WithAdapter(adapter).
+		WithReadability(readability).
+		WithAudioResolver(audio)
+
+	adapter.fetchItems = []model.Favorite{
+		{SourceItemID: "a1", Title: "知乎回答", URL: "https://www.zhihu.com/question/1/answer/2", SavedAt: time.Unix(1700000000, 0).UTC()},
+		{SourceItemID: "v1", Title: "B站视频", URL: "https://www.bilibili.com/video/BV1xx411c7mD", SavedAt: time.Unix(1700000100, 0).UTC()},
+		{SourceItemID: "m1", Title: "直接音频", URL: "https://example.com/song.mp3", SavedAt: time.Unix(1700000200, 0).UTC()},
+		{SourceItemID: "m2", Title: "B站音乐", URL: "https://www.bilibili.com/video/BV1xx411c7mD?p=2", SavedAt: time.Unix(1700000300, 0).UTC()},
+	}
+	_, err := favService.Sync(ctx, "")
+	require.NoError(t, err)
+	list, err := favService.List(ctx, repository.FavoriteListParams{})
+	require.NoError(t, err)
+	byItem := map[string]model.Favorite{}
+	for _, item := range list.Items {
+		byItem[item.SourceItemID] = item
+	}
+	articleID := byItem["a1"].ID
+	audioID := byItem["m1"].ID
+	require.Equal(t, model.FavoriteKindArticle, byItem["a1"].Kind)
+	// 知乎来源的条目默认归文章；手动标注音乐后按音乐形态解析
+	_, err = favService.SetKind(ctx, audioID, model.FavoriteKindMusic)
+	require.NoError(t, err)
+
+	content, err := favService.ResolveContent(ctx, articleID)
+	require.NoError(t, err)
+	require.Equal(t, model.FavoriteKindArticle, content.Kind)
+	require.Equal(t, "<article><p>完整正文</p></article>", content.Content)
+	require.Equal(t, "https://www.zhihu.com/question/1/answer/2", readability.gotURL)
+	require.Equal(t, "z_c0=test-cookie", readability.gotCookie)
+
+	// 直接音频链接无需抓页面
+	music, err := favService.ResolveContent(ctx, audioID)
+	require.NoError(t, err)
+	require.Equal(t, model.FavoriteKindMusic, music.Kind)
+	require.Equal(t, "https://example.com/song.mp3", music.AudioURL)
+
+	// 手动把 B 站视频标成音乐 → 走 B 站音频解析
+	manualMusicID := byItem["v1"].ID
+	_, err = favService.SetKind(ctx, manualMusicID, model.FavoriteKindMusic)
+	require.NoError(t, err)
+	biliMusic, err := favService.ResolveContent(ctx, manualMusicID)
+	require.NoError(t, err)
+	require.Equal(t, "https://cdn.example.com/audio.m4s", biliMusic.AudioURL)
+	require.InDelta(t, 123.4, biliMusic.DurationSeconds, 0.001)
+	require.Equal(t, "https://www.bilibili.com/", biliMusic.AudioReferer)
+
+	// 文章抓取失败返回错误（前端会退回摘要展示）
+	readability.err = errors.New("HTTP 403")
+	_, err = favService.ResolveContent(ctx, articleID)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "加载原文失败")
+}

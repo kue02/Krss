@@ -67,16 +67,17 @@ func TestSiteCredential_PrefersPluginHostAndCaches(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "z_c0=from-plugin", cached.Value)
 
-	// 插件里显式清空（退出登录）→ 返回空，同时清掉缓存，不再回落到旧值
+	// 插件里显式清空（插件自己的登录退出）→ 只清插件自己，系统级凭证保持不动
 	host.values = map[string]string{"zhihu_cookie": ""}
-	require.Empty(t, cred.GetCookie(ctx, "zhihu"))
+	require.Equal(t, "z_c0=from-plugin", cred.GetCookie(ctx, "zhihu"))
 	cached, err = settingsRepo.Get(ctx, "site.zhihu.cookie")
 	require.NoError(t, err)
-	require.Nil(t, cached)
+	require.NotNil(t, cached)
+	require.Equal(t, "z_c0=from-plugin", cached.Value)
 
-	// 插件宿主不可用（未运行/未安装）→ 回退到 DB 旧键
+	// 插件宿主不可用（未运行/未安装）→ 系统级凭证仍可用
 	host.err = errors.New("plugin not running")
-	require.Equal(t, "z_c0=db-old", cred.GetCookie(ctx, "zhihu"))
+	require.Equal(t, "z_c0=from-plugin", cred.GetCookie(ctx, "zhihu"))
 
 	// 不支持的站点直接空，不碰插件
 	require.Empty(t, cred.GetCookie(ctx, "weibo"))
@@ -118,4 +119,30 @@ func TestSiteCredential_WriteAndDeleteMirrorToPlugin(t *testing.T) {
 	writer.err = errors.New("plugin down")
 	require.NoError(t, cred.SetCookie(ctx, "zhihu", "z_c0=still-saved"))
 	require.Equal(t, "z_c0=still-saved", cred.GetCookie(ctx, "zhihu"))
+}
+
+func TestSiteCredential_PluginClearOnlyAffectsPlugin(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	settingsRepo := repository.NewSettingsRepository(db)
+
+	// 系统级没有凭证时，插件清空后仍可回退到旧的评论插件键（兼容老数据）
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.zhihucomments.zhihu_cookie", "z_c0=legacy"))
+	host := &stubPluginHost{values: map[string]string{"zhihu_cookie": ""}}
+	cred := service.NewSiteCredentialService(settingsRepo,
+		service.WithSiteCredentialPluginHost(host),
+	)
+	require.Equal(t, "z_c0=legacy", cred.GetCookie(ctx, "zhihu"))
+	// legacy 兜底只读，不会因为插件为空就删系统级其他值
+
+	// 系统级已有凭证时优先系统级；插件清空不影响它
+	require.NoError(t, settingsRepo.Set(ctx, "site.zhihu.cookie", "z_c0=system"))
+	require.Equal(t, "z_c0=system", cred.GetCookie(ctx, "zhihu"))
+	// 插件保存非空 Cookie 仍同步更新系统级
+	host.values = map[string]string{"zhihu_cookie": "z_c0=plugin-new"}
+	require.Equal(t, "z_c0=plugin-new", cred.GetCookie(ctx, "zhihu"))
+	site, err := settingsRepo.Get(ctx, "site.zhihu.cookie")
+	require.NoError(t, err)
+	require.NotNil(t, site)
+	require.Equal(t, "z_c0=plugin-new", site.Value)
 }

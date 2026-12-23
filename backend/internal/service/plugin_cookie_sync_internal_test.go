@@ -34,7 +34,17 @@ func TestSyncSiteCredentialFromPluginValues(t *testing.T) {
 	require.NotNil(t, setting)
 	require.Equal(t, "z_c0=scanned", setting.Value)
 
-	// 插件里清空 Cookie → 删除系统级凭证（一处退出，处处退出）
+	// 插件里清空 Cookie → 只清插件自己，绝不删除系统级凭证（系统级一对多，插件可能一对一）
+	syncSiteCredentialFromPluginValues(ctx, settingsRepo, "zhihucomments", map[string]string{
+		"zhihu_cookie": "",
+	})
+	setting, err = settingsRepo.Get(ctx, "site.zhihu.cookie")
+	require.NoError(t, err)
+	require.NotNil(t, setting)
+	require.Equal(t, "z_c0=scanned", setting.Value)
+
+	// 没有系统级凭证时清空也不会凭空新建空值
+	require.NoError(t, settingsRepo.Delete(ctx, "site.zhihu.cookie"))
 	syncSiteCredentialFromPluginValues(ctx, settingsRepo, "zhihucomments", map[string]string{
 		"zhihu_cookie": "",
 	})
