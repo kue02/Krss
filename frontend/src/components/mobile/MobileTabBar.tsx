@@ -183,19 +183,39 @@ export function MobileTabBar({
   );
 
   // 2026-12-23 重做：视图数量自适应。
-  // - ≤ 5 个：等分撑满（上限 5.5rem），只有 1–2 个时居中收拢，不再拉成巨块；
-  // - ≥ 6 个：单行横滑轨道（每个 3.75rem 固定宽度 + snap），视图再多也不会挤扁 / 加高，
-  //   切换视图时把当前 tab 自动滚到可视区中央。
+  // - ≤ 5 个：按 clamp(44px, 18vw, 5.5rem) 排布、整体居中，1–2 个也收成一小组不拉伸；
+  //   下限用 px 而非 rem，界面字号放大时不会把 5 个 tab 撑得比屏幕还宽；
+  // - ≥ 6 个：固定 3.5rem 宽度的单行横滑轨道，视图再多也不会挤扁 / 加高。
+  // 两种模式都放在同一个横向滚动层里：界面字号调大或超窄屏导致总宽超出胶囊时，
+  // 仍可横向滑动，不会被 overflow-hidden 裁掉首尾 tab。
+  // 切换视图时把当前 tab 手动滚到可视区中央（不用 CSS scroll-snap，避免与居中互抢；
+  // 首帧与「减少动态效果」下瞬时定位）。
   const dense = tabs.length > 5;
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Partial<Record<ContentType, HTMLButtonElement | null>>>(
     {},
   );
+  const centeredOnceRef = useRef(false);
   useEffect(() => {
-    if (!dense) return;
-    tabRefs.current[contentType]?.scrollIntoView?.({
-      behavior: "smooth",
-      inline: "center",
-      block: "nearest",
+    const scroller = scrollerRef.current;
+    const tab = tabRefs.current[contentType];
+    if (!scroller || !tab) return;
+    // fit 模式只有内容确实溢出（大字号 / 超窄屏）时才需要滚动定位
+    if (!dense && scroller.scrollWidth <= scroller.clientWidth) return;
+    const reduceMotion =
+      document.documentElement.dataset.reduceMotion === "true" ||
+      window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+    const animate = centeredOnceRef.current && !reduceMotion;
+    centeredOnceRef.current = true;
+    const scrollerRect = scroller.getBoundingClientRect();
+    const tabRect = tab.getBoundingClientRect();
+    const left =
+      scroller.scrollLeft +
+      (tabRect.left - scrollerRect.left) -
+      (scrollerRect.width - tabRect.width) / 2;
+    scroller.scrollTo?.({
+      left: Math.max(0, left),
+      behavior: animate ? "smooth" : "auto",
     });
   }, [contentType, dense]);
 
@@ -215,17 +235,16 @@ export function MobileTabBar({
           1–2 个视图时是一颗小胶囊居中；6 个以上在胶囊内单行横滑，高度恒为 56px。 */}
       <div className="pointer-events-auto flex max-w-full min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-background/85 shadow-[0_8px_24px_rgba(0,0,0,0.10)] backdrop-blur-xl">
         <div
-          className={cn(
-            "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-w-0",
-            dense && "overflow-x-auto overscroll-x-contain",
-          )}
+          ref={scrollerRef}
+          data-testid="mobile-tab-scroller"
+          className="min-w-0 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           <div
             role="tablist"
             data-layout={dense ? "rail" : "fit"}
             className={cn(
-              "mx-auto flex h-14 items-stretch justify-center",
-              dense && "w-max snap-x snap-mandatory px-0.5",
+              "mx-auto flex h-14 w-max min-w-full items-stretch justify-center",
+              dense && "px-0.5",
             )}
           >
             {tabs.map((type) => {
@@ -247,8 +266,8 @@ export function MobileTabBar({
                   className={cn(
                     "relative flex h-full shrink-0 flex-col items-center justify-center gap-0.5 outline-none transition-colors duration-200 active:scale-[0.96]",
                     dense
-                      ? "w-14 snap-start"
-                      : "w-[clamp(3.5rem,18vw,5.5rem)]",
+                      ? "w-14"
+                      : "w-[clamp(44px,18vw,5.5rem)]",
                     active ? "text-accent" : "text-muted-foreground",
                   )}
                 >

@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Popover } from "@heroui/react";
+import { Button, Popover, type ButtonProps } from "@heroui/react";
 import { Check, ChevronsUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { contentTypeMeta } from "@/lib/content-type-meta";
@@ -37,37 +37,43 @@ interface ContentTypeSwitcherProps {
  *
  * - 入口不再把所有视图摊成一排分段胶囊（视图一多就挤爆 / 换行变高，
  *   只有 1–2 个视图时又把按钮拉成整条巨块）。现在只占一行 44px：
- *   当前视图的图标卡 + 名称 + 未读数，点击后弹出两列「视图面板」，
- *   所有视图（含后续的推荐 / 收藏等）都在面板里按图标 + 名称 + 计数排列，
- *   面板高度有上限（超出内部滚动），视图再多也不会把侧栏撑高。
- * - 只有 1 个视图时退化成不可点的静态条（不显示展开符号），不会出现
- *   「点开只有自己」的多余交互；2 个及以上才出现切换入口。
+ *   当前视图的图标卡 + 名称 + 未读数，点击后（HeroUI Popover + Button）
+ *   弹出两列「视图面板」，所有视图（含后续的推荐 / 收藏等）都在面板里按
+ *   图标 + 名称 + 计数排列，面板高度有上限（超出内部滚动），视图再多也不会
+ *   把侧栏撑高。
+ * - 只有 1 个内置视图且没在看插件视图时退化成不可点的静态条（不显示展开
+ *   符号），不会出现「点开只有自己」的多余交互；2 个及以上、或插件视图
+ *   激活时保留可点击入口，方便切回内置视图。
+ * - 插件视图（activePluginView 命中时）是当前的「实际视图」：触发条显示它的
+ *   图标与名称，面板里的内置 tile 不再标成当前，避免同时出现两个选中态。
  * - 这里只放内置内容类型；插件视图仍归分隔线之后的「插件」分组（行样式与
  *   侧栏「保存的筛选视图」同一套 `feedItemStyles`）。
  */
 
 function ViewTriggerContent({
-  icon: Icon,
+  icon,
   label,
   count,
   withChevron,
 }: {
-  icon: typeof contentTypeMeta.article.icon;
+  icon: ReactNode;
   label: string;
-  count: number;
+  count?: number | null;
   withChevron: boolean;
 }) {
   return (
     <>
       <span className="flex size-7 shrink-0 items-center justify-center rounded-[9px] bg-card text-primary shadow-nf">
-        <Icon className="size-[1.125rem]" />
+        {icon}
       </span>
       <span className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium leading-none text-foreground">
         {label}
       </span>
-      <span className="shrink-0 rounded-full bg-background/70 px-1.5 py-1 text-[0.625rem] font-semibold leading-none tabular-nums text-muted-foreground">
-        {count}
-      </span>
+      {typeof count === "number" ? (
+        <span className="shrink-0 rounded-full bg-background/70 px-1.5 py-1 text-[0.625rem] font-semibold leading-none tabular-nums text-muted-foreground">
+          {count}
+        </span>
+      ) : null}
       {withChevron ? (
         <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground/80" />
       ) : null}
@@ -89,20 +95,29 @@ export function ContentTypeSwitcher({
 }: ContentTypeSwitcherProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const boardTitleId = useId();
 
   // 按 plugin 排序（同一插件的视图挨在一起）：调用方传乱序也不会跳来跳去
   const sortedPluginViews = useMemo(
     () => sortPluginViews(pluginViews),
     [pluginViews],
   );
+  const activePlugin = useMemo(
+    () =>
+      sortedPluginViews.find((view) => pluginViewKey(view) === activePluginView),
+    [sortedPluginViews, activePluginView],
+  );
+  const pluginActive = activePlugin !== undefined;
 
   const visible = visibleContentTypes;
   const activeMeta = contentTypeMeta[contentType];
+  const ActiveIcon = activeMeta.icon;
   const activeLabel = t(activeMeta.labelKey);
   const activeCount = counts[contentType] ?? 0;
-  const switchable = visible.length > 1;
+  const switchable = visible.length > 1 || (visible.length > 0 && pluginActive);
   const triggerLabel = t("content_type.switch_view_label", {
-    name: activeLabel,
+    // 名称里带上笔数，读屏聚焦触发条时不会漏掉未读计数
+    name: pluginActive ? activePlugin.label : `${activeLabel} ${activeCount}`,
   });
 
   const handlePick = (type: ContentType) => {
@@ -116,7 +131,7 @@ export function ContentTypeSwitcher({
         {visible.length > 0 && !switchable ? (
           <div className={cn(TRIGGER_CLASS, "cursor-default")}>
             <ViewTriggerContent
-              icon={activeMeta.icon}
+              icon={<ActiveIcon className="size-[1.125rem]" />}
               label={activeLabel}
               count={activeCount}
               withChevron={false}
@@ -126,28 +141,40 @@ export function ContentTypeSwitcher({
 
         {switchable ? (
           <Popover.Root isOpen={open} onOpenChange={setOpen}>
-            <Popover.Trigger<"button">
+            <Popover.Trigger
               render={(triggerProps) => {
                 const { className: triggerClassName, ...rest } = triggerProps;
+                // HeroUI 的 Trigger render 参数按原生元素标注；交给 HeroUI Button 渲染，
+                // 去掉 onClick 的 HTMLElement 类型冲突（运行时属性原样透传）
+                const buttonProps = rest as unknown as ButtonProps;
                 return (
-                  <button
-                    {...rest}
+                  <Button
+                    {...buttonProps}
                     type="button"
                     aria-label={triggerLabel}
                     data-testid="view-switcher-trigger"
                     className={cn(
                       TRIGGER_CLASS,
-                      "hover:bg-secondary/70 data-[pressed]:bg-secondary/70",
+                      "hover:bg-secondary/70",
                       triggerClassName,
                     )}
                   >
                     <ViewTriggerContent
-                      icon={activeMeta.icon}
-                      label={activeLabel}
-                      count={activeCount}
+                      icon={
+                        pluginActive ? (
+                          <ViewIcon
+                            icon={activePlugin.icon}
+                            className="size-[1.125rem] -translate-y-0 text-primary"
+                          />
+                        ) : (
+                          <ActiveIcon className="size-[1.125rem]" />
+                        )
+                      }
+                      label={pluginActive ? activePlugin.label : activeLabel}
+                      count={pluginActive ? null : activeCount}
                       withChevron
                     />
-                  </button>
+                  </Button>
                 );
               }}
             />
@@ -159,14 +186,21 @@ export function ContentTypeSwitcher({
                 data-testid="view-switcher-board"
                 className="flex flex-col gap-1"
               >
-                <div className="px-1.5 pb-0.5 pt-0.5 text-[0.625rem] font-medium tracking-wide text-muted-foreground">
+                <div
+                  id={boardTitleId}
+                  className="px-1.5 pb-0.5 pt-0.5 text-[0.625rem] font-medium tracking-wide text-muted-foreground"
+                >
                   {t("content_type.switch_view")}
                 </div>
-                <div className="grid max-h-[min(60vh,18rem)] grid-cols-2 gap-1 overflow-y-auto overscroll-contain">
+                <div
+                  role="group"
+                  aria-labelledby={boardTitleId}
+                  className="grid max-h-[min(60vh,18rem)] grid-cols-2 gap-1 overflow-y-auto overscroll-contain"
+                >
                   {visible.map((type) => {
                     const meta = contentTypeMeta[type];
                     const Icon = meta.icon;
-                    const isActive = contentType === type;
+                    const isActive = !pluginActive && contentType === type;
                     return (
                       <button
                         key={type}

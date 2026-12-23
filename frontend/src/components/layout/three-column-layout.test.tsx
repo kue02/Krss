@@ -221,4 +221,13 @@ describe("ThreeColumnLayout 第三栏白色背景设置（contentPanelBackground
       "bg-transparent",
     );
   });
+
+  it("关闭：两栏页（hideList，如社交/图片/通知/播客/添加订阅）的主内容面板仍保留白色卡片", () => {
+    setUISetting("contentPanelBackground", false);
+    const { container } = renderLayout({ hideList: true });
+    const panel = container.querySelector("main > div");
+    expect(panel?.className).toContain("bg-card");
+    expect(panel?.className).toContain("sm:shadow-nf");
+    expect(panel?.className).not.toContain("bg-transparent");
+  });
 });

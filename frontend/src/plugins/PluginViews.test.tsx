@@ -169,6 +169,34 @@ describe("56-28 插件视图", () => {
     ]);
   });
 
+  it("①-2 插件视图激活时：触发条显示插件视图，插件行高亮，面板不把内置视图标成当前", async () => {
+    render(
+      <ContentTypeSwitcher
+        contentType="article"
+        counts={counts}
+        onSelect={() => undefined}
+        visibleContentTypes={[...builtinTypes]}
+        pluginViews={twoViews}
+        activePluginView="alpha:picks"
+        onSelectPluginView={() => undefined}
+      />,
+    );
+    const trigger = screen.getByTestId("view-switcher-trigger");
+    expect(trigger.textContent).toContain("精选");
+    const activeRow = within(screen.getByTestId("view-switcher-plugin"))
+      .getAllByTestId("view-switcher-plugin-item")
+      .find((row) => row.getAttribute("data-plugin") === "alpha");
+    expect(activeRow?.getAttribute("data-active")).toBe("true");
+
+    fireEvent.click(trigger);
+    const board = await screen.findByTestId("view-switcher-board");
+    expect(
+      within(board)
+        .getAllByTestId("view-switcher-board-item")
+        .map((item) => item.getAttribute("aria-pressed")),
+    ).toEqual(["false", "false", "false", "false"]);
+  });
+
   it("② 声明式视图把 query 翻成条目接口参数（真的是这么请求的）", async () => {
     mocks.listEntries.mockResolvedValue({
       entries: [

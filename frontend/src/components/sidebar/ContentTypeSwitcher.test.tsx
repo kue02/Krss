@@ -10,7 +10,10 @@ import { ContentTypeSwitcher } from "./ContentTypeSwitcher";
 import type { ContentType } from "@/types/api";
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, options?: { name?: string }) =>
+      options?.name ? `${key}:${options.name}` : key,
+  }),
 }));
 
 /** 让测试能塞进超出当前 6 个内置类型的未来视图（推荐/收藏）验证面板不会撑高 */
@@ -89,6 +92,8 @@ describe("ContentTypeSwitcher「当前视图条 + 视图面板」重做（2026-1
     expect(trigger.getAttribute("aria-label")).toContain(
       "content_type.switch_view",
     );
+    // 未读数也进触发条的无障碍名称，读屏不会漏读
+    expect(trigger.getAttribute("aria-label")).toContain("238");
     // 面板默认关闭：视图选项不占任何页面高度
     expect(screen.queryByTestId("view-switcher-board")).toBeNull();
   });
@@ -117,6 +122,10 @@ describe("ContentTypeSwitcher「当前视图条 + 视图面板」重做（2026-1
     const grid = within(board).getAllByTestId(
       "view-switcher-board-item",
     )[0]!.parentElement!;
+    // 面板标题与选项组关联，读屏能听出这是一组视图切换
+    expect(
+      within(board).getByRole("group", { name: "content_type.switch_view" }),
+    ).toBe(grid);
     expect(grid.className).toContain("grid-cols-2");
     expect(grid.className).toContain("overflow-y-auto");
     expect(grid.className).toContain("max-h-[min(60vh,18rem)]");
@@ -171,5 +180,83 @@ describe("ContentTypeSwitcher「当前视图条 + 视图面板」重做（2026-1
     expect(items[0]!.textContent).toContain("238");
     expect(items[5]!.textContent).toContain("content_type.notification");
     expect(items[5]!.textContent).toContain("1123");
+  });
+});
+
+describe("ContentTypeSwitcher 插件视图激活态（2026-12-23 审查修复）", () => {
+  const pluginViews = [
+    {
+      plugin: "alpha",
+      id: "picks",
+      label: "精选",
+      icon: "star",
+      kind: "custom" as const,
+      entry: "index.html",
+    },
+  ];
+
+  function renderWithPlugin(
+    types: ContentType[],
+    onSelect = vi.fn(),
+    activePluginView: string | null = "alpha:picks",
+  ) {
+    render(
+      <ContentTypeSwitcher
+        contentType="article"
+        counts={counts}
+        onSelect={onSelect}
+        visibleContentTypes={types}
+        pluginViews={pluginViews}
+        activePluginView={activePluginView}
+        onSelectPluginView={() => undefined}
+      />,
+    );
+    return { onSelect };
+  }
+
+  it("触发条显示实际激活的插件视图，面板不再把内置视图标成当前", async () => {
+    renderWithPlugin(["article", "video"]);
+    const trigger = screen.getByTestId("view-switcher-trigger");
+    expect(trigger.textContent).toContain("精选");
+    expect(trigger.textContent).not.toContain("content_type.article");
+    expect(trigger.getAttribute("aria-label")).toContain(
+      "content_type.switch_view_label:精选",
+    );
+
+    fireEvent.click(trigger);
+    const board = await screen.findByTestId("view-switcher-board");
+    const items = within(board).getAllByTestId("view-switcher-board-item");
+    expect(items.map((el) => el.getAttribute("aria-pressed"))).toEqual([
+      "false",
+      "false",
+    ]);
+  });
+
+  it("只有 1 个内置视图 + 插件视图激活时，触发条仍可点开面板切回内置视图", async () => {
+    const { onSelect } = renderWithPlugin(["article"]);
+    const trigger = screen.getByTestId("view-switcher-trigger");
+    fireEvent.click(trigger);
+    const board = await screen.findByTestId("view-switcher-board");
+    const items = within(board).getAllByTestId("view-switcher-board-item");
+    expect(items).toHaveLength(1);
+    fireEvent.click(items[0]!);
+    expect(onSelect).toHaveBeenCalledWith("article");
+    expect(screen.queryByTestId("view-switcher-board")).toBeNull();
+  });
+
+  it("插件视图不在列表里（回落）时仍按内置当前视图渲染", () => {
+    render(
+      <ContentTypeSwitcher
+        contentType="article"
+        counts={counts}
+        onSelect={() => undefined}
+        visibleContentTypes={["article", "video"]}
+        pluginViews={[]}
+        activePluginView={null}
+      />,
+    );
+    const trigger = screen.getByTestId("view-switcher-trigger");
+    expect(trigger.textContent).toContain("content_type.article");
+    expect(trigger.textContent).toContain("238");
   });
 });

@@ -212,7 +212,7 @@ describe("MobileTabBar 收起逻辑", () => {
     expectVisible();
   });
 
-  it("≤5 个视图用等分居中布局（fit），1–2 个也不拉成整条巨块", () => {
+  it("≤5 个视图用居中收拢布局（fit），1–2 个也不拉成整条巨块，且仍可横滑兜底", () => {
     render(
       <MobileTabBar
         contentType="article"
@@ -221,15 +221,21 @@ describe("MobileTabBar 收起逻辑", () => {
       />,
     );
     const tablist = screen.getByRole("tablist");
+    const scroller = screen.getByTestId("mobile-tab-scroller");
     expect(tablist.getAttribute("data-layout")).toBe("fit");
     expect(tablist.className).toContain("justify-center");
+    expect(tablist.className).toContain("w-max");
+    expect(tablist.className).toContain("min-w-full");
+    // 界面字号放大 / 超窄屏导致溢出时，fit 模式也能横向滑动，不被胶囊裁切
+    expect(scroller.className).toContain("overflow-x-auto");
+    expect(scroller.className).toContain("overscroll-x-contain");
     for (const tab of screen.getAllByRole("tab")) {
-      expect(tab.className).toContain("w-[clamp(3.5rem,18vw,5.5rem)]");
+      expect(tab.className).toContain("w-[clamp(44px,18vw,5.5rem)]");
       expect(tab.className).toContain("shrink-0");
     }
   });
 
-  it("≥6 个视图切到单行横滑轨道（rail：固定宽度 + snap），不再越挤越扁", () => {
+  it("≥6 个视图切到单行横滑轨道（rail：固定宽度），不再越挤越扁", () => {
     render(
       <MobileTabBar
         contentType="article"
@@ -238,13 +244,45 @@ describe("MobileTabBar 收起逻辑", () => {
       />,
     );
     const tablist = screen.getByRole("tablist");
+    const scroller = screen.getByTestId("mobile-tab-scroller");
     expect(tablist.getAttribute("data-layout")).toBe("rail");
-    expect(tablist.className).toContain("snap-x");
+    expect(tablist.className).toContain("w-max");
+    expect(scroller.className).toContain("overflow-x-auto");
+    // 不再用 CSS scroll-snap，避免与「当前 tab 自动居中」互相拉扯
+    expect(tablist.className).not.toContain("snap-x");
     for (const tab of screen.getAllByRole("tab")) {
       expect(tab.className).toContain("w-14");
       expect(tab.className).toContain("shrink-0");
-      expect(tab.className).toContain("snap-start");
+      expect(tab.className).not.toContain("snap-start");
     }
+  });
+
+  it("切换视图时把当前 tab 滚到可视区中央（首次瞬时、之后平滑）", () => {
+    const { rerender } = render(
+      <MobileTabBar
+        contentType="article"
+        visibleContentTypes={[...SIX_TYPES]}
+        onSelect={() => {}}
+      />,
+    );
+    const scroller = screen.getByTestId("mobile-tab-scroller");
+    const scrollTo = vi.fn();
+    (scroller as HTMLElement & { scrollTo: typeof scrollTo }).scrollTo = scrollTo;
+
+    rerender(
+      <MobileTabBar
+        contentType="video"
+        visibleContentTypes={[...SIX_TYPES]}
+        onSelect={() => {}}
+      />,
+    );
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    const arg = scrollTo.mock.calls[0]![0] as {
+      left: number;
+      behavior: string;
+    };
+    expect(arg.left).toBeGreaterThanOrEqual(0);
+    expect(arg.behavior).toBe("smooth");
   });
 
   it("点击 tab 回调内容类型", () => {
