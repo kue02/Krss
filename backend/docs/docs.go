@@ -10101,11 +10101,66 @@ const docTemplate = `{
                 }
             }
         },
+        "krss_backend_internal_service.PodcastTranscriptASRPreset": {
+            "type": "object",
+            "properties": {
+                "baseUrl": {
+                    "type": "string"
+                },
+                "chunkSeconds": {
+                    "type": "integer"
+                },
+                "defaultModel": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "needsKey": {
+                    "type": "boolean"
+                },
+                "protocol": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.PodcastTranscriptCloudConfig": {
+            "type": "object",
+            "properties": {
+                "baseUrl": {
+                    "type": "string"
+                },
+                "hasApiKey": {
+                    "type": "boolean"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "protocol": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                }
+            }
+        },
         "krss_backend_internal_service.PodcastTranscriptOptions": {
             "type": "object",
             "properties": {
                 "activeProviderId": {
                     "type": "string"
+                },
+                "cloudConfig": {
+                    "$ref": "#/definitions/krss_backend_internal_service.PodcastTranscriptCloudConfig"
                 },
                 "cloudReady": {
                     "type": "boolean"
@@ -10127,6 +10182,12 @@ const docTemplate = `{
                 },
                 "localReason": {
                     "type": "string"
+                },
+                "presets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.PodcastTranscriptASRPreset"
+                    }
                 },
                 "providers": {
                     "type": "array",
@@ -10370,7 +10431,17 @@ const docTemplate = `{
         "krss_backend_internal_service.TranscriptGenerationRequest": {
             "type": "object",
             "properties": {
+                "cloudApiKey": {
+                    "type": "string"
+                },
+                "cloudBaseUrl": {
+                    "type": "string"
+                },
                 "cloudModel": {
+                    "type": "string"
+                },
+                "cloudProvider": {
+                    "description": "CloudProvider 为空表示沿用旧逻辑（可选 providerId）；\"follow\" 强制跟随当前 AI 服务商；\n其余值为独立云端识别预设（doubao / deepseek / openai / custom ...），生成前保存到设置表。",
                     "type": "string"
                 },
                 "engine": {

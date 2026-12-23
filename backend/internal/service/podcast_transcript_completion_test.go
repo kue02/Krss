@@ -23,21 +23,21 @@ import (
 
 func TestNormalizeTranscriptLanguage(t *testing.T) {
 	cases := map[string]string{
-		"":          "auto",
-		"auto":      "auto",
-		"自动":        "auto",
-		"English":   "en",
-		"english":   "en",
-		"中文":        "zh",
-		"chinese":   "zh",
-		"zh-CN":     "zh",
-		"zh_Hans":   "zh",
-		"粤语":        "yue",
-		"Japanese":  "ja",
-		"ko-KR":     "ko",
-		"português": "pt",
-		"eng":               "en",
-		"english language":  "",
+		"":                 "auto",
+		"auto":             "auto",
+		"自动":               "auto",
+		"English":          "en",
+		"english":          "en",
+		"中文":               "zh",
+		"chinese":          "zh",
+		"zh-CN":            "zh",
+		"zh_Hans":          "zh",
+		"粤语":               "yue",
+		"Japanese":         "ja",
+		"ko-KR":            "ko",
+		"português":        "pt",
+		"eng":              "en",
+		"english language": "",
 	}
 	for raw, want := range cases {
 		require.Equal(t, want, normalizeTranscriptLanguage(raw), "raw=%q", raw)
@@ -359,4 +359,133 @@ func TestPodcastTranscriptService_SwitchVariantsAndCancel(t *testing.T) {
 	require.Nil(t, finalStatus.Job)
 	require.Nil(t, finalStatus.Transcript)
 	require.True(t, strings.HasPrefix(slowServer.URL, "http://"))
+}
+func TestResolveCloudASRConfig_IndependentConfigAndProtocols(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	settings := repository.NewSettingsRepository(db)
+	ctx := context.Background()
+	require.NoError(t, settings.Set(ctx, "ai.base_url", "https://chat.example.com/v1"))
+	require.NoError(t, settings.Set(ctx, "ai.api_key", "chat-key"))
+	svc := NewPodcastTranscriptService(nil, nil, nil, settings, nil, t.TempDir()).(*podcastTranscriptService)
+
+	// 独立配置优先，不依赖当前 AI 服务商；豆包用自己协议与切块时长。
+	require.NoError(t, svc.persistCloudASRConfig(ctx, TranscriptGenerationRequest{
+		CloudProvider: "doubao", CloudAPIKey: "doubao-key", CloudModel: "bigmodel",
+	}))
+	cfg, err := svc.resolveCloudASRConfig(ctx, "", "")
+	require.NoError(t, err)
+	require.Equal(t, "doubao", cfg.ProviderID)
+	require.Equal(t, "doubao", cfg.Protocol)
+	require.Equal(t, "https://openspeech.bytedance.com/api/v3", cfg.BaseURL)
+	require.Equal(t, "doubao-key", cfg.APIKey)
+	require.Equal(t, 300, cfg.ChunkSeconds)
+
+	// 同一服务留空 Key：沿用已保存的 Key，不因重新打开设置而要求重填。
+	require.NoError(t, svc.persistCloudASRConfig(ctx, TranscriptGenerationRequest{CloudProvider: "doubao"}))
+	cfg, err = svc.resolveCloudASRConfig(ctx, "", "")
+	require.NoError(t, err)
+	require.Equal(t, "doubao-key", cfg.APIKey)
+
+	// 切换服务但没填新 Key：必须报错，避免拿旧服务的 Key 去请求新服务。
+	err = svc.persistCloudASRConfig(ctx, TranscriptGenerationRequest{CloudProvider: "groq"})
+	require.ErrorContains(t, err, "API key is required")
+
+	// 自定义 OpenAI 兼容服务：填地址和模型即可，不强制 Key。
+	require.NoError(t, svc.persistCloudASRConfig(ctx, TranscriptGenerationRequest{
+		CloudProvider: "custom", CloudBaseURL: "http://127.0.0.1:8765/v1", CloudModel: "whisper-1",
+	}))
+	cfg, err = svc.resolveCloudASRConfig(ctx, "", "")
+	require.NoError(t, err)
+	require.Equal(t, "openai", cfg.Protocol)
+	require.Equal(t, "http://127.0.0.1:8765/v1", cfg.BaseURL)
+	require.Equal(t, "whisper-1", cfg.Model)
+	require.Equal(t, defaultCloudChunkSeconds, cfg.ChunkSeconds)
+
+	// forceFollow 强制忽略独立配置，回到当前 AI 服务商。
+	followCfg, err := svc.resolveCloudASRConfigWithMode(ctx, "", "", true)
+	require.NoError(t, err)
+	require.Equal(t, "https://chat.example.com/v1", followCfg.BaseURL)
+	require.Equal(t, "chat-key", followCfg.APIKey)
+	require.Equal(t, "openai", followCfg.Protocol)
+
+	opts, err := svc.GetOptions(ctx)
+	require.NoError(t, err)
+	require.NotEmpty(t, opts.Presets)
+	require.Equal(t, "custom", opts.CloudConfig.Provider)
+	require.False(t, opts.CloudConfig.HasAPIKey)
+	require.True(t, opts.CloudReady)
+	raw, err := json.Marshal(opts)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "doubao-key")
+}
+
+func TestTranscribeCloudChunk_DoubaoProtocol(t *testing.T) {
+	var gotPath, gotKey, gotResource string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotKey = r.Header.Get("X-Api-Key")
+		gotResource = r.Header.Get("X-Api-Resource-Id")
+		var payload struct {
+			Audio struct {
+				Data string `json:"data"`
+			} `json:"audio"`
+			Request struct {
+				Model string `json:"model_name"`
+			} `json:"request"`
+		}
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
+		require.NotEmpty(t, payload.Audio.Data)
+		require.Equal(t, "bigmodel", payload.Request.Model)
+		w.Header().Set("X-Api-Status-Code", "20000000")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"result":{"utterances":[{"text":"豆包第一句。","start_time":1000,"end_time":2500}]}}`))
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	chunkPath := filepath.Join(dir, "chunk.wav")
+	require.NoError(t, os.WriteFile(chunkPath, []byte("RIFFfakewav"), 0o600))
+	svc := NewPodcastTranscriptService(nil, nil, nil, nil, network.NewClientFactoryForTest(server.Client()), dir).(*podcastTranscriptService)
+	cfg := resolvedASRConfig{ProviderID: "doubao", Protocol: "doubao", BaseURL: server.URL, APIKey: "k", Model: "bigmodel"}
+	segs, _, err := svc.transcribeCloudChunk(context.Background(), cfg, audioChunk{path: chunkPath, name: "chunk.wav", offset: 60, duration: 5}, "auto", "")
+	require.NoError(t, err)
+	require.Equal(t, "/auc/bigmodel/recognize/flash", gotPath)
+	require.Equal(t, "k", gotKey)
+	require.Equal(t, "volc.bigasr.auc_turbo", gotResource)
+	require.Len(t, segs, 1)
+	require.InDelta(t, 61, segs[0].Start, 0.001)
+	require.InDelta(t, 62.5, segs[0].End, 0.001)
+	require.Equal(t, "豆包第一句。", segs[0].Text)
+}
+
+func TestTranscribeCloudChunk_DeepSeekProtocol(t *testing.T) {
+	var gotPath, gotAuth, gotFile string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		require.NoError(t, r.ParseMultipartForm(8<<20))
+		f, _, err := r.FormFile("file")
+		require.NoError(t, err)
+		defer f.Close()
+		buf := make([]byte, 16)
+		n, _ := f.Read(buf)
+		gotFile = string(buf[:n])
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"text":"DeepSeek 第一句。DeepSeek 第二句。"}`))
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	chunkPath := filepath.Join(dir, "chunk.wav")
+	require.NoError(t, os.WriteFile(chunkPath, []byte("RIFFdeepseek"), 0o600))
+	svc := NewPodcastTranscriptService(nil, nil, nil, nil, network.NewClientFactoryForTest(server.Client()), dir).(*podcastTranscriptService)
+	cfg := resolvedASRConfig{ProviderID: "deepseek", Protocol: "deepseek", BaseURL: server.URL, APIKey: "dsk", Model: "asr"}
+	segs, _, err := svc.transcribeCloudChunk(context.Background(), cfg, audioChunk{path: chunkPath, name: "chunk.wav", offset: 60, duration: 8}, "auto", "")
+	require.NoError(t, err)
+	require.Equal(t, "/v1/tools/asr", gotPath)
+	require.Equal(t, "Bearer dsk", gotAuth)
+	require.Equal(t, "RIFFdeepseek", gotFile)
+	require.NotEmpty(t, segs)
+	require.GreaterOrEqual(t, segs[0].Start, 60.0)
+	require.Contains(t, segs[len(segs)-1].Text, "第二句")
 }

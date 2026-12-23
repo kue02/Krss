@@ -2153,11 +2153,12 @@
     "transcript_lang_pt": "Português",
     "transcript_lang_ru": "Русский",
     "transcript_provider": "Provider",
-    "transcript_provider_follow": "Use active AI provider",
+    "transcript_provider_follow": "Follow current AI provider",
     "transcript_cloud_model": "Model",
     "transcript_cloud_model_placeholder": "Default: {{model}}",
-    "transcript_cloud_hint": "Cloud ASR means speech-to-text, not the TTS used for AI narration. No separate URL or key is needed here: it reuses the selected provider's Base URL and API key from Settings → AI providers. The provider must support /audio/transcriptions; a TTS-only provider cannot transcribe.",
-    "transcript_cloud_missing": "No cloud AI provider is ready. Add an OpenAI-compatible provider that supports /audio/transcriptions in Settings → AI providers first.",
+    "transcript_cloud_model_required_placeholder": "Enter a model",
+    "transcript_cloud_hint": "Cloud ASR is speech-to-text, unrelated to TTS for AI narration. Pick a dedicated service such as Doubao, DeepSeek, SiliconFlow or Groq, and enter its URL and key.",
+    "transcript_cloud_missing": "Cloud ASR is incomplete: check the service URL, model and API key.",
     "transcript_local_binary": "whisper.cpp binary",
     "transcript_local_model": "ggml model file",
     "transcript_local_binary_placeholder": "e.g. /opt/homebrew/bin/whisper-cli",
@@ -2175,6 +2176,13 @@
     "transcript_fetch_feed": "Find transcript in feed",
     "transcript_cancel": "Cancel",
     "transcript_variant_switch": "Transcript version",
-    "has_transcript": "Includes transcript"
+    "has_transcript": "Includes transcript",
+    "transcript_provider_mode": "Recognition service",
+    "transcript_cloud_base_url": "Service URL (Base URL)",
+    "transcript_cloud_api_key": "API key",
+    "transcript_cloud_api_key_placeholder": "Enter API key",
+    "transcript_cloud_api_key_optional_placeholder": "Optional (e.g. local server)",
+    "transcript_cloud_api_key_saved_placeholder": "Saved — leave blank to reuse",
+    "transcript_cloud_custom_hint": "Stored separately from AI providers. Enter any service URL and key for its protocol; custom services may leave the key empty (e.g. local servers)."
   }
 }

@@ -78,6 +78,8 @@ type PodcastTranscriptOptions struct {
 	ActiveProviderID  string                            `json:"activeProviderId"`
 	DefaultCloudModel string                            `json:"defaultCloudModel"`
 	Providers         []PodcastTranscriptProviderOption `json:"providers"`
+	Presets           []PodcastTranscriptASRPreset      `json:"presets"`
+	CloudConfig       PodcastTranscriptCloudConfig      `json:"cloudConfig"`
 	FFmpegAvailable   bool                              `json:"ffmpegAvailable"`
 	LocalBinary       string                            `json:"localBinary"`
 	LocalModel        string                            `json:"localModel"`
@@ -87,22 +89,29 @@ type PodcastTranscriptOptions struct {
 
 // TranscriptGenerationRequest 生成字幕的参数（前端按本机/云端选择传入）。
 type TranscriptGenerationRequest struct {
-	Engine      string `json:"engine"` // cloud / local
-	Language    string `json:"language"`
-	ProviderID  string `json:"providerId"`
-	CloudModel  string `json:"cloudModel"`
-	LocalBinary string `json:"localBinary"`
-	LocalModel  string `json:"localModel"`
+	Engine     string `json:"engine"` // cloud / local
+	Language   string `json:"language"`
+	ProviderID string `json:"providerId"`
+	CloudModel string `json:"cloudModel"`
+	// CloudProvider 为空表示沿用旧逻辑（可选 providerId）；"follow" 强制跟随当前 AI 服务商；
+	// 其余值为独立云端识别预设（doubao / deepseek / openai / custom ...），生成前保存到设置表。
+	CloudProvider string `json:"cloudProvider"`
+	CloudBaseURL  string `json:"cloudBaseUrl"`
+	CloudAPIKey   string `json:"cloudApiKey"`
+	LocalBinary   string `json:"localBinary"`
+	LocalModel    string `json:"localModel"`
 }
 
 type resolvedASRConfig struct {
 	Engine       string
 	ProviderID   string
 	ProviderName string
+	Protocol     string
 	Model        string
 	Language     string
 	BaseURL      string
 	APIKey       string
+	ChunkSeconds int
 	LocalBinary  string
 	LocalModel   string
 	FFmpeg       string
@@ -602,7 +611,14 @@ func (s *podcastTranscriptService) StartGeneration(ctx context.Context, entryID 
 
 	var cfg resolvedASRConfig
 	if engine == "cloud" {
-		cfg, err = s.resolveCloudASRConfig(ctx, strings.TrimSpace(req.ProviderID), strings.TrimSpace(req.CloudModel))
+		cloudProvider := strings.ToLower(strings.TrimSpace(req.CloudProvider))
+		forceFollow := cloudProvider == "follow"
+		if cloudProvider != "" && !forceFollow {
+			if err := s.persistCloudASRConfig(ctx, req); err != nil {
+				return nil, fmt.Errorf("%w: %s", ErrTranscriptUnavailable, err.Error())
+			}
+		}
+		cfg, err = s.resolveCloudASRConfigWithMode(ctx, strings.TrimSpace(req.ProviderID), strings.TrimSpace(req.CloudModel), forceFollow)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %s", ErrTranscriptUnavailable, err.Error())
 		}
@@ -730,7 +746,56 @@ var transcriptLanguageAliases = map[string]string{
 
 var transcriptLanguageRe = regexp.MustCompile(`^[a-z]{2,3}(-[a-z0-9]{2,8})*$`)
 
+func (s *podcastTranscriptService) persistCloudASRConfig(ctx context.Context, req TranscriptGenerationRequest) error {
+	settings, err := s.settings.GetByPrefix(ctx, "")
+	if err != nil {
+		return fmt.Errorf("read ASR settings: %w", err)
+	}
+	values := make(map[string]string, len(settings))
+	for _, item := range settings {
+		values[item.Key] = item.Value
+	}
+	provider := strings.ToLower(strings.TrimSpace(req.CloudProvider))
+	preset := findPodcastASRPreset(provider)
+	if preset == nil {
+		return fmt.Errorf("unknown cloud ASR provider %q", provider)
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(req.CloudBaseURL), "/")
+	if baseURL == "" {
+		baseURL = strings.TrimRight(preset.BaseURL, "/")
+	}
+	if baseURL == "" || (!strings.HasPrefix(baseURL, "http://") && !strings.HasPrefix(baseURL, "https://")) {
+		return fmt.Errorf("cloud ASR base URL must start with http:// or https://")
+	}
+	model := strings.TrimSpace(req.CloudModel)
+	if model == "" {
+		model = preset.DefaultModel
+	}
+	if model == "" {
+		return fmt.Errorf("cloud ASR model is required")
+	}
+	apiKey := strings.TrimSpace(req.CloudAPIKey)
+	savedProvider := strings.ToLower(strings.TrimSpace(values["podcast.asr_cloud_provider"]))
+	if apiKey == "" && savedProvider == provider {
+		// 同一服务留空表示沿用已保存的 Key；切换服务时必须显式填写新 Key。
+		apiKey = strings.TrimSpace(values["podcast.asr_cloud_api_key"])
+	}
+	if preset.NeedsKey && apiKey == "" {
+		return fmt.Errorf("%s API key is required", preset.Name)
+	}
+	return s.settings.SetMany(ctx, map[string]string{
+		"podcast.asr_cloud_provider": provider,
+		"podcast.asr_cloud_base_url": baseURL,
+		"podcast.asr_cloud_model":    model,
+		"podcast.asr_cloud_api_key":  apiKey,
+	})
+}
+
 func (s *podcastTranscriptService) resolveCloudASRConfig(ctx context.Context, providerID, modelOverride string) (resolvedASRConfig, error) {
+	return s.resolveCloudASRConfigWithMode(ctx, providerID, modelOverride, false)
+}
+
+func (s *podcastTranscriptService) resolveCloudASRConfigWithMode(ctx context.Context, providerID, modelOverride string, forceFollow bool) (resolvedASRConfig, error) {
 	settings, err := s.settings.GetByPrefix(ctx, "")
 	if err != nil {
 		return resolvedASRConfig{}, fmt.Errorf("read AI settings: %w", err)
@@ -738,6 +803,52 @@ func (s *podcastTranscriptService) resolveCloudASRConfig(ctx context.Context, pr
 	values := make(map[string]string, len(settings))
 	for _, item := range settings {
 		values[item.Key] = item.Value
+	}
+	// 独立云端识别配置优先于「跟随 AI 服务商」；forceFollow 时本次强制忽略保存的独立配置。
+	savedProvider := strings.ToLower(strings.TrimSpace(values["podcast.asr_cloud_provider"]))
+	if providerID == "" && !forceFollow && savedProvider != "" && savedProvider != "follow" {
+		preset := findPodcastASRPreset(savedProvider)
+		protocol := "openai"
+		providerName := savedProvider
+		defaultModel := ""
+		chunkSeconds := defaultCloudChunkSeconds
+		needsKey := false
+		if preset != nil {
+			protocol = preset.Protocol
+			providerName = preset.Name
+			defaultModel = preset.DefaultModel
+			needsKey = preset.NeedsKey
+			if preset.ChunkSeconds > 0 {
+				chunkSeconds = preset.ChunkSeconds
+			}
+		}
+		baseURL := strings.TrimRight(strings.TrimSpace(values["podcast.asr_cloud_base_url"]), "/")
+		if baseURL == "" && preset != nil {
+			baseURL = strings.TrimRight(preset.BaseURL, "/")
+		}
+		apiKey := strings.TrimSpace(values["podcast.asr_cloud_api_key"])
+		if baseURL == "" || (needsKey && apiKey == "") {
+			return resolvedASRConfig{}, fmt.Errorf("cloud ASR is not configured: set a service URL and API key")
+		}
+		model := strings.TrimSpace(modelOverride)
+		if model == "" {
+			model = strings.TrimSpace(values["podcast.asr_cloud_model"])
+		}
+		if model == "" {
+			model = defaultModel
+		}
+		if model == "" {
+			model = defaultCloudASRModel
+		}
+		return resolvedASRConfig{
+			ProviderID:   savedProvider,
+			ProviderName: providerName,
+			Protocol:     protocol,
+			Model:        model,
+			BaseURL:      baseURL,
+			APIKey:       apiKey,
+			ChunkSeconds: chunkSeconds,
+		}, nil
 	}
 	var (
 		baseURL, apiKey, providerType, providerName, providerModel string
@@ -830,9 +941,11 @@ func (s *podcastTranscriptService) resolveCloudASRConfig(ctx context.Context, pr
 	return resolvedASRConfig{
 		ProviderID:   providerID,
 		ProviderName: providerName,
+		Protocol:     "openai",
 		Model:        model,
 		BaseURL:      strings.TrimRight(baseURL, "/"),
 		APIKey:       apiKey,
+		ChunkSeconds: defaultCloudChunkSeconds,
 	}, nil
 }
 
@@ -1059,7 +1172,11 @@ func isWhisperTrustedDir(dir, dataDir string) bool {
 }
 
 func (s *podcastTranscriptService) GetOptions(ctx context.Context) (PodcastTranscriptOptions, error) {
-	opts := PodcastTranscriptOptions{DefaultCloudModel: defaultCloudASRModel, Providers: []PodcastTranscriptProviderOption{}}
+	opts := PodcastTranscriptOptions{
+		DefaultCloudModel: defaultCloudASRModel,
+		Providers:         []PodcastTranscriptProviderOption{},
+		Presets:           podcastASRPresetsCopy(),
+	}
 	settings, err := s.settings.GetByPrefix(ctx, "")
 	if err != nil {
 		return opts, err
@@ -1070,6 +1187,35 @@ func (s *podcastTranscriptService) GetOptions(ctx context.Context) (PodcastTrans
 	}
 	opts.ActiveProviderID = strings.TrimSpace(values["ai.active_provider_id"])
 	modelConfigured := false
+	savedASRProvider := strings.ToLower(strings.TrimSpace(values["podcast.asr_cloud_provider"]))
+	savedASRConfigured := false
+	if savedASRProvider != "" && savedASRProvider != "follow" {
+		preset := findPodcastASRPreset(savedASRProvider)
+		cfg := PodcastTranscriptCloudConfig{
+			Provider:  savedASRProvider,
+			Protocol:  "openai",
+			BaseURL:   strings.TrimRight(strings.TrimSpace(values["podcast.asr_cloud_base_url"]), "/"),
+			Model:     strings.TrimSpace(values["podcast.asr_cloud_model"]),
+			HasAPIKey: strings.TrimSpace(values["podcast.asr_cloud_api_key"]) != "",
+		}
+		needsKey := false
+		if preset != nil {
+			cfg.Protocol = preset.Protocol
+			needsKey = preset.NeedsKey
+			if cfg.BaseURL == "" {
+				cfg.BaseURL = strings.TrimRight(preset.BaseURL, "/")
+			}
+			if cfg.Model == "" {
+				cfg.Model = preset.DefaultModel
+			}
+		}
+		opts.CloudConfig = cfg
+		if cfg.Model != "" {
+			opts.DefaultCloudModel = cfg.Model
+			modelConfigured = true
+		}
+		savedASRConfigured = cfg.BaseURL != "" && cfg.Model != "" && (!needsKey || cfg.HasAPIKey)
+	}
 	if v := strings.TrimSpace(values["podcast.asr_cloud_model"]); v != "" {
 		opts.DefaultCloudModel = v
 		modelConfigured = true
@@ -1120,6 +1266,10 @@ func (s *podcastTranscriptService) GetOptions(ctx context.Context) (PodcastTrans
 				break
 			}
 		}
+	}
+	if savedASRProvider != "" && savedASRProvider != "follow" {
+		// 独立云端识别配置存在时，就绪状态只看它，避免 TTS-only 的聊天服务商把按钮误点亮。
+		opts.CloudReady = savedASRConfigured
 	}
 
 	_, ffmpegErr := exec.LookPath("ffmpeg")

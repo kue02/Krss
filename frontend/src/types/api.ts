@@ -382,11 +382,32 @@ export interface PodcastTranscriptProviderOption {
   model?: string;
 }
 
+export interface PodcastTranscriptASRPreset {
+  id: string;
+  name: string;
+  protocol: string;
+  baseUrl: string;
+  defaultModel: string;
+  models: string[];
+  chunkSeconds?: number;
+  needsKey: boolean;
+}
+
+export interface PodcastTranscriptCloudConfig {
+  provider: string;
+  protocol: string;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+}
+
 export interface PodcastTranscriptOptions {
   cloudReady: boolean;
   activeProviderId?: string;
   defaultCloudModel: string;
   providers: PodcastTranscriptProviderOption[];
+  presets?: PodcastTranscriptASRPreset[];
+  cloudConfig?: PodcastTranscriptCloudConfig;
   ffmpegAvailable: boolean;
   localBinary?: string;
   localModel?: string;
@@ -399,6 +420,9 @@ export interface PodcastTranscriptGenerationRequest {
   language?: string;
   providerId?: string;
   cloudModel?: string;
+  cloudProvider?: string;
+  cloudBaseUrl?: string;
+  cloudApiKey?: string;
   localBinary?: string;
   localModel?: string;
 }

@@ -2710,10 +2710,46 @@ definitions:
       status:
         type: integer
     type: object
+  krss_backend_internal_service.PodcastTranscriptASRPreset:
+    properties:
+      baseUrl:
+        type: string
+      chunkSeconds:
+        type: integer
+      defaultModel:
+        type: string
+      id:
+        type: string
+      models:
+        items:
+          type: string
+        type: array
+      name:
+        type: string
+      needsKey:
+        type: boolean
+      protocol:
+        type: string
+    type: object
+  krss_backend_internal_service.PodcastTranscriptCloudConfig:
+    properties:
+      baseUrl:
+        type: string
+      hasApiKey:
+        type: boolean
+      model:
+        type: string
+      protocol:
+        type: string
+      provider:
+        type: string
+    type: object
   krss_backend_internal_service.PodcastTranscriptOptions:
     properties:
       activeProviderId:
         type: string
+      cloudConfig:
+        $ref: '#/definitions/krss_backend_internal_service.PodcastTranscriptCloudConfig'
       cloudReady:
         type: boolean
       defaultCloudModel:
@@ -2728,6 +2764,10 @@ definitions:
         type: boolean
       localReason:
         type: string
+      presets:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.PodcastTranscriptASRPreset'
+        type: array
       providers:
         items:
           $ref: '#/definitions/krss_backend_internal_service.PodcastTranscriptProviderOption'
@@ -2887,7 +2927,16 @@ definitions:
     type: object
   krss_backend_internal_service.TranscriptGenerationRequest:
     properties:
+      cloudApiKey:
+        type: string
+      cloudBaseUrl:
+        type: string
       cloudModel:
+        type: string
+      cloudProvider:
+        description: |-
+          CloudProvider 为空表示沿用旧逻辑（可选 providerId）；"follow" 强制跟随当前 AI 服务商；
+          其余值为独立云端识别预设（doubao / deepseek / openai / custom ...），生成前保存到设置表。
         type: string
       engine:
         description: cloud / local

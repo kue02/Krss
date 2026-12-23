@@ -2150,11 +2150,12 @@
     "transcript_lang_pt": "Português",
     "transcript_lang_ru": "Русский",
     "transcript_provider": "服务商",
-    "transcript_provider_follow": "跟随当前 AI 设置",
+    "transcript_provider_follow": "跟随当前 AI 服务商",
     "transcript_cloud_model": "识别模型",
     "transcript_cloud_model_placeholder": "留空用默认：{{model}}",
-    "transcript_cloud_hint": "云端识别用的是语音转文字（ASR），不是「AI 朗读」的 TTS。这里不重复填地址和密钥：会自动使用所选服务商在「设置 → AI 服务商」里的 Base URL 与 API Key，服务商需支持 /audio/transcriptions；只有 TTS 的服务商不能用于识别。",
-    "transcript_cloud_missing": "还没有可用的云端 AI 服务商。请先到「设置 → AI 服务商」添加支持 /audio/transcriptions 的 OpenAI 兼容服务商。",
+    "transcript_cloud_model_required_placeholder": "请输入模型",
+    "transcript_cloud_hint": "云端识别是语音转文字（ASR），与「AI 朗读」的 TTS 无关；可单独选择豆包、DeepSeek、硅基流动、Groq 等服务并填写自己的地址与 Key。",
+    "transcript_cloud_missing": "当前云端识别配置不完整：请检查服务地址、模型，以及对应 API Key。",
     "transcript_local_binary": "whisper.cpp 可执行文件",
     "transcript_local_model": "ggml 模型文件",
     "transcript_local_binary_placeholder": "例如 /opt/homebrew/bin/whisper-cli",
@@ -2172,6 +2173,13 @@
     "transcript_fetch_feed": "从订阅源查找字幕",
     "transcript_cancel": "取消",
     "transcript_variant_switch": "字幕版本",
-    "has_transcript": "自带字幕"
+    "has_transcript": "自带字幕",
+    "transcript_provider_mode": "识别服务",
+    "transcript_cloud_base_url": "服务地址（Base URL）",
+    "transcript_cloud_api_key": "API Key",
+    "transcript_cloud_api_key_placeholder": "填写 API Key",
+    "transcript_cloud_api_key_optional_placeholder": "可留空（如本机服务）",
+    "transcript_cloud_api_key_saved_placeholder": "已保存，留空沿用",
+    "transcript_cloud_custom_hint": "独立于「AI 服务商」保存，可填任意支持对应协议的地址与 Key；自定义服务 Key 可留空（如本机服务）。"
   }
 }

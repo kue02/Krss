@@ -392,6 +392,73 @@ describe("PodcastTranscriptPanel", () => {
       expect(api.generatePodcastTranscript).toHaveBeenCalledWith("ep1", {
         engine: "cloud",
         language: "auto",
+        cloudProvider: "follow",
+      }),
+    );
+  });
+
+  it("独立云端识别服务（豆包）提交自己的地址、Key 与模型", async () => {
+    localStorage.setItem(
+      "krss.podcast.transcriptPrefs",
+      JSON.stringify({
+        engine: "cloud",
+        language: "auto",
+        providerId: "",
+        cloudProvider: "doubao",
+        cloudBaseUrl: "https://openspeech.bytedance.com/api/v3",
+        cloudModel: "bigmodel",
+      }),
+    );
+    api.getPodcastTranscript.mockResolvedValue(status());
+    api.getPodcastTranscriptOptions.mockResolvedValue({
+      ...options,
+      presets: [
+        {
+          id: "doubao",
+          name: "豆包语音（极速版）",
+          protocol: "doubao",
+          baseUrl: "https://openspeech.bytedance.com/api/v3",
+          defaultModel: "bigmodel",
+          models: ["bigmodel"],
+          needsKey: true,
+        },
+      ],
+      cloudConfig: {
+        provider: "doubao",
+        protocol: "doubao",
+        baseUrl: "https://openspeech.bytedance.com/api/v3",
+        model: "bigmodel",
+        hasApiKey: false,
+      },
+    });
+    api.generatePodcastTranscript.mockResolvedValue({
+      entryId: "ep1",
+      status: "processing",
+      engine: "cloud",
+      step: "download_audio",
+      progress: 2,
+      startedAt: "2026-12-23T00:00:00Z",
+      updatedAt: "2026-12-23T00:00:00Z",
+    });
+
+    render(<PodcastTranscriptPanel entry={entry} feed={feed} />);
+    await screen.findByText("podcast.transcript_empty");
+    const settingsButton = screen
+      .getAllByRole("button", { name: "podcast.transcript_settings" })
+      .find((el) => el.tagName === "BUTTON");
+    fireEvent.click(settingsButton!);
+    const keyInput = await screen.findByLabelText("podcast.transcript_cloud_api_key");
+    fireEvent.change(keyInput, { target: { value: "doubao-key" } });
+    fireEvent.click(screen.getByRole("button", { name: "podcast.transcript_generate" }));
+
+    await waitFor(() =>
+      expect(api.generatePodcastTranscript).toHaveBeenCalledWith("ep1", {
+        engine: "cloud",
+        language: "auto",
+        cloudProvider: "doubao",
+        cloudBaseUrl: "https://openspeech.bytedance.com/api/v3",
+        cloudModel: "bigmodel",
+        cloudApiKey: "doubao-key",
       }),
     );
   });

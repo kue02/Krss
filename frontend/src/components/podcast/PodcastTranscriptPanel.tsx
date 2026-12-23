@@ -56,7 +56,11 @@ type TranscriptEngine = "cloud" | "local";
 interface TranscriptPrefs {
   engine: TranscriptEngine;
   language: string;
+  /** 跟随 AI 服务商时的 provider id（空 = 当前使用中的服务商） */
   providerId: string;
+  /** 独立云端识别服务预设：follow / doubao / deepseek / openai / custom ...；空串表示尚未同步过 */
+  cloudProvider: string;
+  cloudBaseUrl: string;
   cloudModel: string;
   localBinary: string;
   localModel: string;
@@ -111,6 +115,8 @@ const DEFAULT_PREFS: TranscriptPrefs = {
   engine: "cloud",
   language: "auto",
   providerId: "",
+  cloudProvider: "",
+  cloudBaseUrl: "",
   cloudModel: "",
   localBinary: "",
   localModel: "",
@@ -141,6 +147,10 @@ function readPrefs(): TranscriptPrefs {
           : DEFAULT_PREFS.language,
       providerId:
         typeof parsed.providerId === "string" ? parsed.providerId : "",
+      cloudProvider:
+        typeof parsed.cloudProvider === "string" ? parsed.cloudProvider : "",
+      cloudBaseUrl:
+        typeof parsed.cloudBaseUrl === "string" ? parsed.cloudBaseUrl : "",
       cloudModel:
         typeof parsed.cloudModel === "string" ? parsed.cloudModel : "",
       localBinary:
@@ -165,9 +175,33 @@ function normalizePrefsWithOptions(
   prefs: TranscriptPrefs,
   options: PodcastTranscriptOptions,
 ): TranscriptPrefs {
-  if (!prefs.providerId) return prefs;
-  const exists = options.providers.some((item) => item.id === prefs.providerId);
-  return exists ? prefs : { ...prefs, providerId: "" };
+  let next = prefs;
+  if (next.providerId && !options.providers.some((item) => item.id === next.providerId)) {
+    next = { ...next, providerId: "" };
+  }
+  const presets = options.presets ?? [];
+  if (!next.cloudProvider) {
+    // 老用户首次打开：优先展示服务端已保存的独立 ASR 配置，否则跟随当前 AI 服务商。
+    const saved = options.cloudConfig;
+    if (saved?.provider) {
+      next = {
+        ...next,
+        cloudProvider: saved.provider,
+        cloudBaseUrl: saved.baseUrl || "",
+        cloudModel: saved.model || "",
+        providerId: "",
+      };
+    } else {
+      next = { ...next, cloudProvider: "follow" };
+    }
+  } else if (
+    presets.length > 0 &&
+    next.cloudProvider !== "follow" &&
+    !presets.some((item) => item.id === next.cloudProvider)
+  ) {
+    next = { ...next, cloudProvider: "follow" };
+  }
+  return next;
 }
 
 /** 字幕时间码：m:ss，超过一小时才显示 h:mm:ss */
@@ -218,6 +252,7 @@ export function PodcastTranscriptPanel({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedSourceUrl, setSelectedSourceUrl] = useState("");
   const [prefs, setPrefs] = useState<TranscriptPrefs>(readPrefs);
+  const [cloudApiKey, setCloudApiKey] = useState("");
   const [collapsed, setCollapsed] = useState(false);
   const [followPlayback, setFollowPlayback] = useState(true);
 
@@ -405,7 +440,23 @@ export function PodcastTranscriptPanel({
     void handleFetch(true);
   }, [loading, status, entryId, handleFetch]);
 
-  const cloudAvailable = options ? options.cloudReady : false;
+  const cloudPresets = useMemo(() => options?.presets ?? [], [options]);
+  const selectedCloudPreset = useMemo(
+    () => cloudPresets.find((preset) => preset.id === prefs.cloudProvider) ?? null,
+    [cloudPresets, prefs.cloudProvider],
+  );
+  const savedCloudKeyAvailable = Boolean(
+    options?.cloudConfig?.hasApiKey &&
+      options.cloudConfig.provider === prefs.cloudProvider,
+  );
+  const cloudAvailable = useMemo(() => {
+    if (prefs.cloudProvider === "follow") return Boolean(options?.cloudReady);
+    if (!selectedCloudPreset) return false;
+    const baseUrl = (prefs.cloudBaseUrl || selectedCloudPreset.baseUrl).trim();
+    const model = (prefs.cloudModel || selectedCloudPreset.defaultModel).trim();
+    const hasKey = Boolean(cloudApiKey.trim()) || savedCloudKeyAvailable;
+    return Boolean(baseUrl && model && (!selectedCloudPreset.needsKey || hasKey));
+  }, [cloudApiKey, options, prefs.cloudBaseUrl, prefs.cloudModel, prefs.cloudProvider, savedCloudKeyAvailable, selectedCloudPreset]);
   const localInputsReady = Boolean(
     options?.ffmpegAvailable &&
       (prefs.localBinary.trim() || options?.localBinary) &&
@@ -433,12 +484,22 @@ export function PodcastTranscriptPanel({
         language: overrides?.language ?? current.language ?? "auto",
       };
       if (engine === "cloud") {
-        if (current.providerId) payload.providerId = current.providerId;
+        const cloudProvider = current.cloudProvider || "follow";
+        payload.cloudProvider = cloudProvider;
         const cloudModel =
           overrides?.cloudModel !== undefined
             ? overrides.cloudModel
             : current.cloudModel;
-        if (cloudModel.trim()) payload.cloudModel = cloudModel.trim();
+        if (cloudProvider === "follow") {
+          if (current.providerId) payload.providerId = current.providerId;
+          if (cloudModel.trim()) payload.cloudModel = cloudModel.trim();
+        } else {
+          const baseUrl = current.cloudBaseUrl.trim();
+          if (baseUrl) payload.cloudBaseUrl = baseUrl;
+          if (cloudModel.trim()) payload.cloudModel = cloudModel.trim();
+          const apiKey = cloudApiKey.trim();
+          if (apiKey) payload.cloudApiKey = apiKey;
+        }
       } else {
         if (current.localBinary.trim()) {
           payload.localBinary = current.localBinary.trim();
@@ -462,7 +523,7 @@ export function PodcastTranscriptPanel({
         if (entryIdRef.current === targetEntryId) setSubmitting(false);
       }
     },
-    [entryId, applyJob, submitting],
+    [entryId, applyJob, cloudApiKey, submitting],
   );
 
   const transcript = status?.transcript ?? null;
@@ -556,13 +617,34 @@ export function PodcastTranscriptPanel({
     [options, t],
   );
 
+  const cloudPresetOptions = useMemo<SelectOption[]>(() => {
+    const base: SelectOption[] = [
+      { value: "follow", label: t("podcast.transcript_provider_follow") },
+      ...cloudPresets.map((preset) => ({
+        value: preset.id,
+        label: preset.name || preset.id,
+      })),
+    ];
+    if (
+      prefs.cloudProvider &&
+      prefs.cloudProvider !== "follow" &&
+      !cloudPresets.some((preset) => preset.id === prefs.cloudProvider)
+    ) {
+      base.push({ value: prefs.cloudProvider, label: prefs.cloudProvider });
+    }
+    return base;
+  }, [cloudPresets, prefs.cloudProvider, t]);
+
   const effectiveDefaultCloudModel = useMemo(() => {
+    if (prefs.cloudProvider && prefs.cloudProvider !== "follow") {
+      return selectedCloudPreset?.defaultModel || options?.defaultCloudModel || "whisper-1";
+    }
     const selected = options?.providers.find((provider) => provider.id === prefs.providerId);
     if (selected && looksLikeASRModel(selected.model)) {
       return selected.model?.trim() || "whisper-1";
     }
     return options?.defaultCloudModel || "whisper-1";
-  }, [options, prefs.providerId]);
+  }, [options, prefs.cloudProvider, prefs.providerId, selectedCloudPreset]);
 
   const sourceOptions = useMemo<SelectOption[]>(
     () => [
@@ -846,7 +928,7 @@ export function PodcastTranscriptPanel({
             </Popover.Trigger>
             <Popover.Content
               placement="bottom end"
-              className="w-[22rem] max-w-[calc(100vw-1.5rem)] p-3"
+              className="max-h-[calc(100vh-6rem)] w-[24rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto p-3"
             >
               <div className="flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-2">
@@ -928,44 +1010,137 @@ export function PodcastTranscriptPanel({
 
                 {prefs.engine === "cloud" ? (
                   <div className="flex flex-col gap-2.5">
-                    {options && options.providers.length > 0 && (
-                      <div>
-                        <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                          {t("podcast.transcript_provider")}
-                        </span>
-                        <Select
-                          className="w-full"
-                          ariaLabel={t("podcast.transcript_provider")}
-                          value={prefs.providerId}
-                          onChange={(value) => updatePrefs({ providerId: value })}
-                          options={providerOptions}
-                        />
-                      </div>
-                    )}
                     <div>
                       <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                        {t("podcast.transcript_cloud_model")}
+                        {t("podcast.transcript_provider_mode")}
                       </span>
-                      <Input
-                        type="text"
-                        aria-label={t("podcast.transcript_cloud_model")}
-                        value={prefs.cloudModel}
-                        onChange={(event) =>
-                          updatePrefs({ cloudModel: event.target.value })
-                        }
-                        placeholder={t(
-                          "podcast.transcript_cloud_model_placeholder",
-                          {
-                            model: effectiveDefaultCloudModel,
-                          },
-                        )}
+                      <Select
                         className="w-full"
+                        ariaLabel={t("podcast.transcript_provider_mode")}
+                        value={prefs.cloudProvider || "follow"}
+                        onChange={(value) => {
+                          const preset = cloudPresets.find((item) => item.id === value);
+                          setCloudApiKey("");
+                          updatePrefs({
+                            cloudProvider: value,
+                            cloudBaseUrl:
+                              value === "follow" ? "" : (preset?.baseUrl ?? ""),
+                            cloudModel:
+                              value === "follow" ? "" : (preset?.defaultModel ?? ""),
+                            providerId: value === "follow" ? prefs.providerId : "",
+                          });
+                        }}
+                        options={cloudPresetOptions}
                       />
                     </div>
+
+                    {prefs.cloudProvider === "follow" ? (
+                      <>
+                        {options && options.providers.length > 0 && (
+                          <div>
+                            <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                              {t("podcast.transcript_provider")}
+                            </span>
+                            <Select
+                              className="w-full"
+                              ariaLabel={t("podcast.transcript_provider")}
+                              value={prefs.providerId}
+                              onChange={(value) => updatePrefs({ providerId: value })}
+                              options={providerOptions}
+                            />
+                          </div>
+                        )}
+                        <div>
+                          <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                            {t("podcast.transcript_cloud_model")}
+                          </span>
+                          <Input
+                            type="text"
+                            aria-label={t("podcast.transcript_cloud_model")}
+                            value={prefs.cloudModel}
+                            onChange={(event) =>
+                              updatePrefs({ cloudModel: event.target.value })
+                            }
+                            placeholder={t(
+                              "podcast.transcript_cloud_model_placeholder",
+                              {
+                                model: effectiveDefaultCloudModel,
+                              },
+                            )}
+                            className="w-full"
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div>
+                          <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                            {t("podcast.transcript_cloud_base_url")}
+                          </span>
+                          <Input
+                            type="text"
+                            aria-label={t("podcast.transcript_cloud_base_url")}
+                            value={prefs.cloudBaseUrl}
+                            onChange={(event) =>
+                              updatePrefs({ cloudBaseUrl: event.target.value })
+                            }
+                            placeholder={selectedCloudPreset?.baseUrl || "https://"}
+                            className="w-full"
+                          />
+                        </div>
+                        <div>
+                          <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                            {t("podcast.transcript_cloud_api_key")}
+                          </span>
+                          <Input
+                            type="password"
+                            aria-label={t("podcast.transcript_cloud_api_key")}
+                            value={cloudApiKey}
+                            onChange={(event) => setCloudApiKey(event.target.value)}
+                            autoComplete="off"
+                            placeholder={
+                              savedCloudKeyAvailable
+                                ? t("podcast.transcript_cloud_api_key_saved_placeholder")
+                                : selectedCloudPreset?.needsKey === false
+                                  ? t("podcast.transcript_cloud_api_key_optional_placeholder")
+                                  : t("podcast.transcript_cloud_api_key_placeholder")
+                            }
+                            className="w-full"
+                          />
+                        </div>
+                        <div>
+                          <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                            {t("podcast.transcript_cloud_model")}
+                          </span>
+                          <Input
+                            type="text"
+                            aria-label={t("podcast.transcript_cloud_model")}
+                            value={prefs.cloudModel}
+                            onChange={(event) =>
+                              updatePrefs({ cloudModel: event.target.value })
+                            }
+                            placeholder={
+                              selectedCloudPreset?.defaultModel
+                                ? t("podcast.transcript_cloud_model_placeholder", {
+                                    model: selectedCloudPreset.defaultModel,
+                                  })
+                                : t("podcast.transcript_cloud_model_required_placeholder")
+                            }
+                            className="w-full"
+                          />
+                        </div>
+                      </>
+                    )}
+
                     <p className="text-[11px] leading-relaxed text-muted-foreground">
                       {t("podcast.transcript_cloud_hint")}
                     </p>
-                    {options && !options.cloudReady && (
+                    {prefs.cloudProvider === "custom" && (
+                      <p className="text-[11px] leading-relaxed text-muted-foreground">
+                        {t("podcast.transcript_cloud_custom_hint")}
+                      </p>
+                    )}
+                    {options && !cloudAvailable && (
                       <p className="text-[11px] leading-relaxed text-warning">
                         {t("podcast.transcript_cloud_missing")}
                       </p>

@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/google/uuid"
 
 	"krss/backend/internal/model"
 	"krss/backend/internal/repository"
@@ -215,7 +218,15 @@ func audioExtensionFromURLAndType(rawURL, contentType string) string {
 func (s *podcastTranscriptService) transcribeCloud(ctx context.Context, entryID int64, token string, cfg resolvedASRConfig, audioPath, tmpDir, language, prompt string) ([]model.PodcastTranscriptSegment, string, error) {
 	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, token, "prepare_audio", 10)
 	ffmpeg, _ := exec.LookPath("ffmpeg")
-	chunks, err := prepareCloudAudioChunks(ctx, ffmpeg, audioPath, tmpDir)
+	chunkSeconds := cfg.ChunkSeconds
+	if chunkSeconds <= 0 {
+		chunkSeconds = defaultCloudChunkSeconds
+	}
+	chunkFormat := "mp3"
+	if cfg.Protocol == "doubao" || cfg.Protocol == "deepseek" {
+		chunkFormat = "wav"
+	}
+	chunks, err := prepareCloudAudioChunks(ctx, ffmpeg, audioPath, tmpDir, chunkFormat, chunkSeconds)
 	if err != nil {
 		return nil, "", err
 	}
@@ -249,7 +260,13 @@ func (s *podcastTranscriptService) transcribeCloud(ctx context.Context, entryID 
 	return segments, detectedLang, nil
 }
 
-func prepareCloudAudioChunks(ctx context.Context, ffmpeg, audioPath, tmpDir string) ([]audioChunk, error) {
+func prepareCloudAudioChunks(ctx context.Context, ffmpeg, audioPath, tmpDir, format string, chunkSeconds int) ([]audioChunk, error) {
+	if chunkSeconds <= 0 {
+		chunkSeconds = defaultCloudChunkSeconds
+	}
+	if format != "wav" {
+		format = "mp3"
+	}
 	if ffmpeg == "" {
 		info, err := os.Stat(audioPath)
 		if err != nil {
@@ -262,19 +279,23 @@ func prepareCloudAudioChunks(ctx context.Context, ffmpeg, audioPath, tmpDir stri
 		duration := probeAudioDuration(ctx, ffprobe, audioPath)
 		return []audioChunk{{path: audioPath, name: filepath.Base(audioPath), offset: 0, duration: duration}}, nil
 	}
-	pattern := filepath.Join(tmpDir, "chunk_%03d.mp3")
+	pattern := filepath.Join(tmpDir, "chunk_%03d."+format)
 	args := []string{
 		"-hide_banner", "-loglevel", "error", "-y",
 		"-i", audioPath,
-		"-vn", "-ac", "1", "-ar", "16000", "-b:a", cloudChunkBitrate,
-		"-f", "segment", "-segment_time", strconv.Itoa(cloudChunkSeconds), "-reset_timestamps", "1",
-		pattern,
+		"-vn", "-ac", "1", "-ar", "16000",
 	}
+	if format == "wav" {
+		args = append(args, "-c:a", "pcm_s16le")
+	} else {
+		args = append(args, "-b:a", cloudChunkBitrate)
+	}
+	args = append(args, "-f", "segment", "-segment_time", strconv.Itoa(chunkSeconds), "-reset_timestamps", "1", pattern)
 	cmd := exec.CommandContext(ctx, ffmpeg, args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("ffmpeg split audio failed: %v: %s", err, strings.TrimSpace(string(out)))
 	}
-	paths, err := filepath.Glob(filepath.Join(tmpDir, "chunk_*.mp3"))
+	paths, err := filepath.Glob(filepath.Join(tmpDir, "chunk_*."+format))
 	if err != nil || len(paths) == 0 {
 		return nil, fmt.Errorf("ffmpeg produced no audio chunks")
 	}
@@ -285,7 +306,7 @@ func prepareCloudAudioChunks(ctx context.Context, ffmpeg, audioPath, tmpDir stri
 	for _, path := range paths {
 		duration := probeAudioDuration(ctx, ffprobe, path)
 		if duration <= 0 {
-			duration = cloudChunkSeconds
+			duration = float64(chunkSeconds)
 		}
 		chunks = append(chunks, audioChunk{
 			path:     path,
@@ -315,6 +336,17 @@ func probeAudioDuration(ctx context.Context, ffprobe, path string) float64 {
 }
 
 func (s *podcastTranscriptService) transcribeCloudChunk(ctx context.Context, cfg resolvedASRConfig, chunk audioChunk, language, prompt string) ([]model.PodcastTranscriptSegment, string, error) {
+	switch cfg.Protocol {
+	case "doubao":
+		return s.transcribeDoubaoChunk(ctx, cfg, chunk)
+	case "deepseek":
+		return s.transcribeDeepSeekChunk(ctx, cfg, chunk)
+	default:
+		return s.transcribeOpenAIChunk(ctx, cfg, chunk, language, prompt)
+	}
+}
+
+func (s *podcastTranscriptService) transcribeOpenAIChunk(ctx context.Context, cfg resolvedASRConfig, chunk audioChunk, language, prompt string) ([]model.PodcastTranscriptSegment, string, error) {
 	endpoint := strings.TrimRight(cfg.BaseURL, "/") + "/audio/transcriptions"
 	buildReq := func(verbose bool) (*http.Request, error) {
 		var body bytes.Buffer
@@ -334,26 +366,29 @@ func (s *podcastTranscriptService) transcribeCloudChunk(ctx context.Context, cfg
 		if err := writer.WriteField("model", cfg.Model); err != nil {
 			return nil, err
 		}
-		responseFormat := "json"
-		if verbose {
-			responseFormat = "verbose_json"
-		}
-		if err := writer.WriteField("response_format", responseFormat); err != nil {
-			return nil, err
-		}
-		if verbose {
-			if err := writer.WriteField("timestamp_granularities[]", "segment"); err != nil {
+		// 硅基流动只接受 file + model，其余字段会 400；其它 OpenAI 兼容服务照常带时间戳参数。
+		if cfg.ProviderID != "siliconflow" {
+			responseFormat := "json"
+			if verbose {
+				responseFormat = "verbose_json"
+			}
+			if err := writer.WriteField("response_format", responseFormat); err != nil {
 				return nil, err
 			}
-		}
-		if language != "" && language != "auto" {
-			if err := writer.WriteField("language", language); err != nil {
-				return nil, err
+			if verbose {
+				if err := writer.WriteField("timestamp_granularities[]", "segment"); err != nil {
+					return nil, err
+				}
 			}
-		}
-		if prompt != "" {
-			if err := writer.WriteField("prompt", prompt); err != nil {
-				return nil, err
+			if language != "" && language != "auto" {
+				if err := writer.WriteField("language", language); err != nil {
+					return nil, err
+				}
+			}
+			if prompt != "" {
+				if err := writer.WriteField("prompt", prompt); err != nil {
+					return nil, err
+				}
 			}
 		}
 		if err := writer.Close(); err != nil {
@@ -363,7 +398,9 @@ func (s *podcastTranscriptService) transcribeCloudChunk(ctx context.Context, cfg
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+		if strings.TrimSpace(cfg.APIKey) != "" {
+			req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+		}
 		req.Header.Set("Content-Type", writer.FormDataContentType())
 		return req, nil
 	}
@@ -468,6 +505,172 @@ func (s *podcastTranscriptService) transcribeCloudChunk(ctx context.Context, cfg
 	}
 	_ = contentType
 	return segs, lang, nil
+}
+
+func (s *podcastTranscriptService) transcribeDeepSeekChunk(ctx context.Context, cfg resolvedASRConfig, chunk audioChunk) ([]model.PodcastTranscriptSegment, string, error) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	file, err := os.Open(chunk.path)
+	if err != nil {
+		return nil, "", err
+	}
+	defer file.Close()
+	part, err := writer.CreateFormFile("file", "input.wav")
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err := io.Copy(part, file); err != nil {
+		return nil, "", err
+	}
+	if err := writer.Close(); err != nil {
+		return nil, "", err
+	}
+	endpoint := strings.TrimRight(cfg.BaseURL, "/") + "/v1/tools/asr"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &body)
+	if err != nil {
+		return nil, "", err
+	}
+	if strings.TrimSpace(cfg.APIKey) != "" {
+		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	resp, err := s.httpClient(ctx, 15*time.Minute).Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if readErr != nil {
+		return nil, "", readErr
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", fmt.Errorf("upstream status %d: %s", resp.StatusCode, clipErrorBody(raw))
+	}
+	var parsed struct {
+		Text  string `json:"text"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, "", fmt.Errorf("parse DeepSeek ASR response: %w", err)
+	}
+	if parsed.Error != nil && parsed.Error.Message != "" {
+		return nil, "", fmt.Errorf("deepseek ASR error: %s", parsed.Error.Message)
+	}
+	text := normalizeTranscriptText(parsed.Text)
+	if text == "" {
+		return nil, "", nil
+	}
+	duration := chunk.duration
+	if duration <= 0 {
+		duration = estimateSpeechDuration(text)
+	}
+	return SplitTimedText(text, chunk.offset, chunk.offset+duration), "", nil
+}
+
+func (s *podcastTranscriptService) transcribeDoubaoChunk(ctx context.Context, cfg resolvedASRConfig, chunk audioChunk) ([]model.PodcastTranscriptSegment, string, error) {
+	raw, err := os.ReadFile(chunk.path)
+	if err != nil {
+		return nil, "", err
+	}
+	modelName := strings.TrimSpace(cfg.Model)
+	if modelName == "" {
+		modelName = "bigmodel"
+	}
+	payload := map[string]any{
+		"user":  map[string]any{"uid": "krss"},
+		"audio": map[string]any{"data": base64.StdEncoding.EncodeToString(raw)},
+		"request": map[string]any{
+			"model_name":      modelName,
+			"enable_itn":      true,
+			"enable_punc":     true,
+			"show_utterances": true,
+		},
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return nil, "", err
+	}
+	endpoint := strings.TrimRight(cfg.BaseURL, "/") + "/auc/bigmodel/recognize/flash"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(encoded))
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if strings.TrimSpace(cfg.APIKey) != "" {
+		req.Header.Set("X-Api-Key", cfg.APIKey)
+	}
+	req.Header.Set("X-Api-Resource-Id", "volc.bigasr.auc_turbo")
+	req.Header.Set("X-Api-Request-Id", uuid.NewString())
+	req.Header.Set("X-Api-Sequence", "-1")
+	resp, err := s.httpClient(ctx, 15*time.Minute).Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if readErr != nil {
+		return nil, "", readErr
+	}
+	statusCode := strings.TrimSpace(resp.Header.Get("X-Api-Status-Code"))
+	statusMessage := strings.TrimSpace(resp.Header.Get("X-Api-Message"))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", fmt.Errorf("upstream status %d: %s", resp.StatusCode, clipErrorBody(body))
+	}
+	if statusCode == "20000003" {
+		// 静音块没有识别结果，直接跳过。
+		return nil, "", nil
+	}
+	if statusCode != "" && statusCode != "20000000" {
+		return nil, "", fmt.Errorf("doubao ASR error %s: %s", statusCode, statusMessage)
+	}
+	var parsed struct {
+		Result struct {
+			Text       string `json:"text"`
+			Utterances []struct {
+				Text      string  `json:"text"`
+				StartTime float64 `json:"start_time"`
+				EndTime   float64 `json:"end_time"`
+			} `json:"utterances"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, "", fmt.Errorf("parse Doubao ASR response: %w", err)
+	}
+	out := make([]model.PodcastTranscriptSegment, 0, len(parsed.Result.Utterances))
+	for _, item := range parsed.Result.Utterances {
+		text := normalizeTranscriptText(item.Text)
+		if text == "" {
+			continue
+		}
+		start := chunk.offset + item.StartTime/1000
+		end := chunk.offset + item.EndTime/1000
+		if end <= start {
+			end = start + 1.5
+		}
+		out = append(out, model.PodcastTranscriptSegment{Start: start, End: end, Text: text})
+	}
+	if len(out) > 0 {
+		return out, "", nil
+	}
+	text := normalizeTranscriptText(parsed.Result.Text)
+	if text == "" {
+		return nil, "", nil
+	}
+	duration := chunk.duration
+	if duration <= 0 {
+		duration = estimateSpeechDuration(text)
+	}
+	return SplitTimedText(text, chunk.offset, chunk.offset+duration), "", nil
+}
+
+func clipErrorBody(raw []byte) string {
+	msg := strings.TrimSpace(string(raw))
+	if len(msg) > 400 {
+		msg = msg[:400]
+	}
+	return msg
 }
 
 func estimateSpeechDuration(text string) float64 {
