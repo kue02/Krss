@@ -22,6 +22,7 @@ func NewRouter(
 	settingsHandler *handler.SettingsHandler,
 	aiHandler *handler.AIHandler,
 	aiQualityHandler *handler.AIQualityHandler,
+	aiDecisionHandler *handler.AIDecisionHandler,
 	authHandler *handler.AuthHandler,
 	domainRateLimitHandler *handler.DomainRateLimitHandler,
 	filterHandler *handler.FilterHandler,
@@ -67,6 +68,8 @@ func NewRouter(
 	aiHandler.RegisterRoutes(api)
 	// 质量打分（issue #12）：批量/最近来打分 + 只读标签
 	aiQualityHandler.RegisterRoutes(api)
+	// 阅读判定层 v1：画像读写 + 只读判定标签 + 后台重判
+	aiDecisionHandler.RegisterRoutes(api)
 	iconHandler.RegisterAPIRoutes(api)
 	fontHandler.RegisterAPIRoutes(api)
 	authHandler.RegisterProtectedRoutes(api)
