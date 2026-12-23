@@ -826,6 +826,32 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
+	// Migration 49: 阅读判定层 v1 —— entry_ai_decision 表。每条 entry 一行，记录最近一次阅读判定：
+	// want（4 档得分的概率加权位置 Σ p_i·i/(n-1)）、skip_prob（命中画像「不想看」的 noul 概率）、
+	// confidence、model、profile_hash（画像 SHA-256 前 16 位，用于判断判定是否过期）、decided_at。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS entry_ai_decision (
+			entry_id      INTEGER PRIMARY KEY,
+			want          REAL NOT NULL DEFAULT 0,
+			skip_prob     REAL NOT NULL DEFAULT 0,
+			confidence    REAL NOT NULL DEFAULT 0,
+			model         TEXT NOT NULL DEFAULT '',
+			profile_hash  TEXT NOT NULL DEFAULT '',
+			decided_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		);
+	`); err != nil {
+		return fmt.Errorf("create entry_ai_decision table: %w", err)
+	}
+
+	// Migration 50: 保存筛选视图的排序与折叠配置（阅读判定层 v1 §3）。
+	// sort='' = 按最新（现状）；sort='decision' = 按阅读判定排序；fold_low=1 把低判定分条目收进一行。
+	if err := addColumnIfMissing(db, "filters", "sort", `ALTER TABLE filters ADD COLUMN sort TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(db, "filters", "fold_low", `ALTER TABLE filters ADD COLUMN fold_low INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+
 	return nil
 }
 
