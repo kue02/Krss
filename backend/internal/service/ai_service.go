@@ -107,6 +107,11 @@ type AIService interface {
 	// EntryAIQualityRepository 完成，因为这里拿不到 entryID。
 	JudgeQuality(ctx context.Context, title, content string) (*QualityScore, error)
 
+	// JudgeIntent 判定「这篇内容是否符合这段意图描述（含排除边界）」：场景 quality 配 TypeSafe 时
+	// 走 Jev noul 问题（≥0.6 命中），否则回退普通聊天模型 Complete + YES/NO 解析。失败/超时 = err，
+	// 规则侧按不命中处理（fail open）。confidence 取模型给的置信度，没有则回落到判定电平。
+	JudgeIntent(ctx context.Context, title, content, intentText string) (matched bool, confidence float64, err error)
+
 	// Complete 与 ModelName 让过滤规则侧复用同一套 AI 配置（AI 条件判定、自然语言建规则）。
 	Complete(ctx context.Context, systemPrompt, content string) (string, error)
 	ModelName(ctx context.Context) string

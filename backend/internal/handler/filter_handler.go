@@ -77,6 +77,9 @@ type filterWriteRequest struct {
 	// 视图专用（用户 11-5）：只在哪些内容类型下显示 / 自定义图标
 	ContentTypes []string                 `json:"contentTypes"`
 	Icon         string                   `json:"icon"`
+	// Sort 视图排序："" = 默认 newest；"decision" = 按阅读判定排序。FoldLow 折叠低判定分。
+	Sort    string                   `json:"sort"`
+	FoldLow bool                     `json:"foldLow"`
 	Conditions   []filterConditionRequest `json:"conditions"`
 	Actions    filterActionsPayload     `json:"actions"`
 }
@@ -92,6 +95,8 @@ type filterResponse struct {
 	ScopeIDs      []string                 `json:"scopeIds,omitempty"`
 	ContentTypes  []string                 `json:"contentTypes,omitempty"`
 	Icon          string                   `json:"icon,omitempty"`
+	Sort          string                   `json:"sort,omitempty"`
+	FoldLow       bool                     `json:"foldLow"`
 	Conditions    []filterConditionRequest `json:"conditions"`
 	Actions       filterActionsPayload     `json:"actions"`
 	MatchCount    int64                    `json:"matchCount"`
@@ -655,6 +660,8 @@ func bindFilterWriteRequest(c echo.Context) (service.FilterWriteParams, error) {
 	}
 	params.ContentTypes = req.ContentTypes
 	params.Icon = req.Icon
+	params.Sort = req.Sort
+	params.FoldLow = req.FoldLow
 
 	// 多选订阅（用户 11-16）：同样是 snowflake 字符串
 	for _, raw := range req.ScopeIDs {
@@ -727,6 +734,8 @@ func toFilterResponse(filter model.Filter) filterResponse {
 	}
 	response.ContentTypes = filter.ContentTypes
 	response.Icon = filter.Icon
+	response.Sort = filter.Sort
+	response.FoldLow = filter.FoldLow
 	response.Conditions = make([]filterConditionRequest, len(filter.Conditions))
 	for i, condition := range filter.Conditions {
 		response.Conditions[i] = filterConditionRequest{

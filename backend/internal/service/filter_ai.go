@@ -32,11 +32,12 @@ const (
 	aiJudgeMaxContentRunes   = 2000
 )
 
-// AICompleter 过滤器侧需要的 AI 能力：一段补全 + 当前模型名。
-// 由 AIService 实现（见 ai_service.go 的 Complete / ModelName）。
+// AICompleter 过滤器侧需要的 AI 能力：一段补全 + 当前模型名 + 意图判定。
+// 由 AIService 实现（见 ai_service.go 的 Complete / ModelName / JudgeIntent）。
 type AICompleter interface {
 	Complete(ctx context.Context, systemPrompt, content string) (string, error)
 	ModelName(ctx context.Context) string
+	JudgeIntent(ctx context.Context, title, content, intentText string) (matched bool, confidence float64, err error)
 }
 
 // aiJudgeGovernor 进程内滑动窗口限速。刻意不做成全局变量（项目规矩：依赖注入，不要全局状态），
@@ -108,12 +109,12 @@ func (s *filterService) newAIJudgeRun(ctx context.Context, budget *aiJudgeBudget
 	return &aiJudgeRun{service: s, ctx: ctx, budget: budget, cacheOnly: cacheOnly}
 }
 
-// verdict 取「这条内容与这个主题是否相关」。
+// verdict 取「这条内容是否命中这条 AI 条件」：field=ai_relevance 判主题相关，field=intent 判意图符合。
 // ok=false 表示这次没判成（未配置 / 调用失败 / 正文过短 / 额度用尽 / 预览只吃缓存）——
 // 调用方按「不命中」处理，并把原因写进规则的 last_error，绝不静默吞掉。
-func (r *aiJudgeRun) verdict(entry EntryContext, question string) (bool, bool) {
-	question = strings.TrimSpace(question)
-	if r == nil || r.service == nil || question == "" {
+func (r *aiJudgeRun) verdict(entry EntryContext, field, value string) (bool, bool) {
+	value = strings.TrimSpace(value)
+	if r == nil || r.service == nil || value == "" {
 		return false, false
 	}
 	if r.service.ai == nil {
@@ -121,7 +122,8 @@ func (r *aiJudgeRun) verdict(entry EntryContext, question string) (bool, bool) {
 		return false, false
 	}
 
-	hash := questionHash(question)
+	// 缓存键必须按判定类型分开：intent 带前缀/分隔，不能和 ai_relevance 的主题哈希撞键。
+	hash := aiJudgementHash(field, value)
 	if entry.ID > 0 {
 		cached, found, err := r.service.filters.GetAIJudgement(r.ctx, entry.ID, hash)
 		if err == nil && found {
@@ -151,23 +153,48 @@ func (r *aiJudgeRun) verdict(entry EntryContext, question string) (bool, bool) {
 
 	callCtx, cancel := context.WithTimeout(r.ctx, aiJudgeTimeout)
 	defer cancel()
-	raw, err := r.service.ai.Complete(callCtx, ai.GetRelevanceJudgePrompt(question), ai.WrapInput(text))
-	if err != nil {
-		r.record("AI 判定调用失败：" + err.Error())
-		return false, false
-	}
-	answer, ok := parseRelevanceAnswer(raw)
-	if !ok {
-		r.record("AI 判定无法解析（模型回答：" + truncateRunes(strings.TrimSpace(raw), 40) + "）")
+
+	matched, callErr := r.callAI(callCtx, entry, field, value)
+	if callErr != nil {
+		r.record("AI 判定调用失败：" + callErr.Error())
 		return false, false
 	}
 
 	if entry.ID > 0 {
-		if err := r.service.filters.SaveAIJudgement(r.ctx, entry.ID, hash, answer, r.service.ai.ModelName(r.ctx), now); err != nil {
+		if err := r.service.filters.SaveAIJudgement(r.ctx, entry.ID, hash, matched, r.service.ai.ModelName(r.ctx), now); err != nil {
 			logger.Warn("save ai judgement failed", "module", "service", "action", "save", "resource", "filter", "result", "failed", "entry_id", entry.ID, "error", err)
 		}
 	}
-	return answer, true
+	return matched, true
+}
+
+// callAI 按判定类型走对应模型接口：intent 走 JudgeIntent，其余走 relevance 的 Complete + YES/NO。
+func (r *aiJudgeRun) callAI(ctx context.Context, entry EntryContext, field, value string) (bool, error) {
+	if field == model.FilterFieldIntent {
+		matched, _, err := r.service.ai.JudgeIntent(ctx, entry.Title, entry.Content, value)
+		return matched, err
+	}
+	text := judgeContent(entry)
+	raw, err := r.service.ai.Complete(ctx, ai.GetRelevanceJudgePrompt(value), ai.WrapInput(text))
+	if err != nil {
+		return false, err
+	}
+	answer, ok := parseRelevanceAnswer(raw)
+	if !ok {
+		return false, fmt.Errorf("AI 判定无法解析（模型回答：%s）", truncateRunes(strings.TrimSpace(raw), 40))
+	}
+	return answer, nil
+}
+
+// AIJudgementHashForTest 暴露 aiJudgementHash 给黑盒测试，校验两类判定缓存键不串。
+func AIJudgementHashForTest(field, value string) string { return aiJudgementHash(field, value) }
+
+// aiJudgementHash 判定缓存键：intent 带类型前缀与分隔符，避免与 ai_relevance 主题哈希串键。
+func aiJudgementHash(field, value string) string {
+	if field == model.FilterFieldIntent {
+		return questionHash("intent\x00" + value)
+	}
+	return questionHash(value)
 }
 
 func (r *aiJudgeRun) record(message string) {
