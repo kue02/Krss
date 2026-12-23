@@ -19,17 +19,22 @@ import (
 // AI 条件（P3）与自然语言建规则共用的成本护栏。
 //
 // 判定是整条规则链里唯一「按条花钱」的地方，所以刻意做成：宁可漏判并把原因写在规则的
-// last_error 上，也不让一次刷新把钱包掏空。
-//   - 正文短于 aiJudgeMinChars：不值得问模型（按「不命中」处理并计数）
-//   - 单次运行（一次入库批次）最多新发起 aiJudgeMaxCallsPerRun 次判定（吃缓存的不算）
-//   - 进程内滑动窗口 aiJudgeWindow 内最多 aiJudgeMaxCallsPerWindow 次
+// last_error 上，也不让一次刷新把钱包掏空。护栏按判定路径区分：
+//   - 聊天模型路径（ai_relevance，以及质量场景没配 TypeSafe 时回退聊天模型的 intent）：
+//     正文短于 aiJudgeMinChars 不判；单次运行最多 aiJudgeMaxCallsPerRun 次新判定（吃缓存的不算）；
+//     进程内滑动窗口 aiJudgeWindow 内最多 aiJudgeMaxCallsPerWindow 次。
+//   - Jev 路径（质量场景 TypeSafe 时的 intent）：一次 noul 问题成本远低于聊天补全，
+//     不再套 400 字门槛（仅标题与正文都为空才不判），额度也放宽到 100 / 1000。
 const (
 	aiJudgeMinChars          = 400
 	aiJudgeMaxCallsPerRun    = 5
 	aiJudgeMaxCallsPerWindow = 60
-	aiJudgeWindow            = 10 * time.Minute
-	aiJudgeTimeout           = 20 * time.Second
-	aiJudgeMaxContentRunes   = 2000
+	// Jev（质量场景 TypeSafe）路径的额度：一次只问一个 noul 问题，按条花的成本远小于聊天模型。
+	aiJudgeJevMaxCallsPerRun    = 100
+	aiJudgeJevMaxCallsPerWindow = 1000
+	aiJudgeWindow               = 10 * time.Minute
+	aiJudgeTimeout              = 20 * time.Second
+	aiJudgeMaxContentRunes      = 2000
 )
 
 // AICompleter 过滤器侧需要的 AI 能力：一段补全 + 当前模型名 + 意图判定。
@@ -40,66 +45,92 @@ type AICompleter interface {
 	JudgeIntent(ctx context.Context, title, content, intentText string) (matched bool, confidence float64, err error)
 }
 
-// aiJudgeGovernor 进程内滑动窗口限速。刻意不做成全局变量（项目规矩：依赖注入，不要全局状态），
-// 由 NewFilterService 建一个、随服务实例存活。
-type aiJudgeGovernor struct {
-	mu     sync.Mutex
-	window []time.Time
+// intentJudgeMode 可选能力：实现它就能告诉过滤引擎「intent 判定当前是否走 Jev（质量场景 TypeSafe）」，
+// 让护栏按路径分别套用正文门槛与额度。AIService 实现了 IntentUsesJev；测试假实现不实现时按聊天路径处理。
+type intentJudgeMode interface {
+	IntentUsesJev(ctx context.Context) bool
 }
 
-func (g *aiJudgeGovernor) allow(now time.Time) bool {
+// aiJudgeGovernor 进程内滑动窗口限速（聊天 / Jev 各一个桶）。刻意不做成全局变量
+// （项目规矩：依赖注入，不要全局状态），由 NewFilterService 建一个、随服务实例存活。
+type aiJudgeGovernor struct {
+	mu   sync.Mutex
+	chat []time.Time
+	jev  []time.Time
+}
+
+func (g *aiJudgeGovernor) allow(now time.Time, jev bool) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
+	limit := aiJudgeMaxCallsPerWindow
+	bucket := &g.chat
+	if jev {
+		limit = aiJudgeJevMaxCallsPerWindow
+		bucket = &g.jev
+	}
+
 	cutoff := now.Add(-aiJudgeWindow)
-	kept := make([]time.Time, 0, len(g.window)+1)
-	for _, stamp := range g.window {
+	kept := make([]time.Time, 0, len(*bucket)+1)
+	for _, stamp := range *bucket {
 		if stamp.After(cutoff) {
 			kept = append(kept, stamp)
 		}
 	}
-	g.window = kept
+	*bucket = kept
 
-	if len(g.window) >= aiJudgeMaxCallsPerWindow {
+	if len(*bucket) >= limit {
 		return false
 	}
-	g.window = append(g.window, now)
+	*bucket = append(*bucket, now)
 	return true
 }
 
 // aiJudgeBudget 一次运行（一次入库批次 / 一次回溯）共享的 AI 判定额度。
 // 之所以共享：额度是「这一轮最多问几次模型」的成本护栏，不该按规则条数翻倍。
+// 聊天与 Jev 分开计（两条路径成本差一个量级）。
 type aiJudgeBudget struct {
-	mu        sync.Mutex
-	remaining int
+	mu       sync.Mutex
+	chatLeft int
+	jevLeft  int
 }
 
 func newAIJudgeBudget() *aiJudgeBudget {
-	return &aiJudgeBudget{remaining: aiJudgeMaxCallsPerRun}
+	return &aiJudgeBudget{chatLeft: aiJudgeMaxCallsPerRun, jevLeft: aiJudgeJevMaxCallsPerRun}
 }
 
-func (b *aiJudgeBudget) take(now time.Time, governor *aiJudgeGovernor) bool {
+func (b *aiJudgeBudget) take(now time.Time, governor *aiJudgeGovernor, jev bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.remaining <= 0 {
+	left := &b.chatLeft
+	if jev {
+		left = &b.jevLeft
+	}
+	if *left <= 0 {
 		return false
 	}
-	if governor != nil && !governor.allow(now) {
+	if governor != nil && !governor.allow(now, jev) {
 		return false
 	}
-	b.remaining--
+	*left--
 	return true
 }
 
 // aiJudgeRun 一次规则执行内的 AI 判定状态：**按规则**统计跳过与失败（原因要写回正确的规则）。
+// 未判定原因分开计数：空正文 / 聊天路径正文过短 / 预览无缓存 / 聊天额度 / Jev 额度 / 调用失败。
 type aiJudgeRun struct {
-	service   *filterService
-	ctx       context.Context
-	budget    *aiJudgeBudget
-	cacheOnly bool
-	short     int
-	limited   int
-	failures  []string
+	service     *filterService
+	ctx         context.Context
+	budget      *aiJudgeBudget
+	cacheOnly   bool
+	jevMode     *bool
+	empty       int
+	short       int
+	cacheMiss   int
+	limitedChat int
+	limitedJev  int
+	failed      int
+	failures    []string
 }
 
 func (s *filterService) newAIJudgeRun(ctx context.Context, budget *aiJudgeBudget, cacheOnly bool) *aiJudgeRun {
@@ -109,8 +140,20 @@ func (s *filterService) newAIJudgeRun(ctx context.Context, budget *aiJudgeBudget
 	return &aiJudgeRun{service: s, ctx: ctx, budget: budget, cacheOnly: cacheOnly}
 }
 
+// intentUsesJev 当前 intent 判定是否走 Jev（质量场景 TypeSafe）路径；一轮运行只解析一次。
+func (r *aiJudgeRun) intentUsesJev() bool {
+	if r.jevMode == nil {
+		jev := false
+		if mode, ok := r.service.ai.(intentJudgeMode); ok {
+			jev = mode.IntentUsesJev(r.ctx)
+		}
+		r.jevMode = &jev
+	}
+	return *r.jevMode
+}
+
 // verdict 取「这条内容是否命中这条 AI 条件」：field=ai_relevance 判主题相关，field=intent 判意图符合。
-// ok=false 表示这次没判成（未配置 / 调用失败 / 正文过短 / 额度用尽 / 预览只吃缓存）——
+// ok=false 表示这次没判成（未配置 / 调用失败 / 正文过短或为空 / 额度用尽 / 预览只吃缓存）——
 // 调用方按「不命中」处理，并把原因写进规则的 last_error，绝不静默吞掉。
 func (r *aiJudgeRun) verdict(entry EntryContext, field, value string) (bool, bool) {
 	value = strings.TrimSpace(value)
@@ -135,19 +178,30 @@ func (r *aiJudgeRun) verdict(entry EntryContext, field, value string) (bool, boo
 		}
 	}
 
-	text := judgeContent(entry)
-	if len([]rune(text)) < aiJudgeMinChars {
+	jev := field == model.FilterFieldIntent && r.intentUsesJev()
+	if jev {
+		// Jev 路径不再套 400 字门槛：只要标题与正文（HTMLToText 去标签后）都为空才不判。
+		if strings.TrimSpace(entry.Title) == "" && strings.TrimSpace(ai.HTMLToText(entry.Content)) == "" {
+			r.empty++
+			return false, false
+		}
+	} else if len([]rune(judgeContent(entry))) < aiJudgeMinChars {
+		// 聊天模型回退路径保留 400 字护栏（补全按 token 计费，短正文不值得问）。
 		r.short++
 		return false, false
 	}
 	if r.cacheOnly {
-		r.short++
+		r.cacheMiss++
 		return false, false
 	}
 
 	now := time.Now()
-	if r.budget == nil || !r.budget.take(now, r.service.governor) {
-		r.limited++
+	if r.budget == nil || !r.budget.take(now, r.service.governor, jev) {
+		if jev {
+			r.limitedJev++
+		} else {
+			r.limitedChat++
+		}
 		return false, false
 	}
 
@@ -198,24 +252,42 @@ func aiJudgementHash(field, value string) string {
 }
 
 func (r *aiJudgeRun) record(message string) {
-	r.limited++
+	// 调用失败单独计数，不再混进额度用尽的数字里（否则 last_error 会把「失败」说成「到上限」）。
+	r.failed++
 	if len(r.failures) >= 3 || containsString(r.failures, message) {
 		return
 	}
 	r.failures = append(r.failures, message)
 }
 
-// message 把这一轮的原因合成一句话（写进规则的 last_error）；没问题时返回空串。
+// skippedTotal 这一轮没判成的条目总数（预览的 AISkipped 口径）。
+func (r *aiJudgeRun) skippedTotal() int {
+	if r == nil {
+		return 0
+	}
+	return r.empty + r.short + r.cacheMiss + r.limitedChat + r.limitedJev + r.failed
+}
+
+// message 把这一轮的原因合成一句话（写进规则的 last_error）；按原因分开表述，没问题时返回空串。
 func (r *aiJudgeRun) message() string {
 	if r == nil {
 		return ""
 	}
 	parts := append([]string{}, r.failures...)
+	if r.empty > 0 {
+		parts = append(parts, fmt.Sprintf("%d 条标题与正文都为空，未做 AI 判定", r.empty))
+	}
 	if r.short > 0 {
 		parts = append(parts, fmt.Sprintf("%d 条正文短于 %d 字，未做 AI 判定", r.short, aiJudgeMinChars))
 	}
-	if r.limited > 0 {
-		parts = append(parts, fmt.Sprintf("%d 条达到本次 AI 判定上限（单次 %d 次 / 10 分钟 %d 次），留到下次", r.limited, aiJudgeMaxCallsPerRun, aiJudgeMaxCallsPerWindow))
+	if r.cacheMiss > 0 {
+		parts = append(parts, fmt.Sprintf("%d 条暂无 AI 判定缓存（预览不发起新调用）", r.cacheMiss))
+	}
+	if r.limitedChat > 0 {
+		parts = append(parts, fmt.Sprintf("%d 条达到本次 AI 判定上限（单次 %d 次 / 10 分钟 %d 次），留到下次", r.limitedChat, aiJudgeMaxCallsPerRun, aiJudgeMaxCallsPerWindow))
+	}
+	if r.limitedJev > 0 {
+		parts = append(parts, fmt.Sprintf("%d 条达到本次 AI 判定上限（单次 %d 次 / 10 分钟 %d 次），留到下次", r.limitedJev, aiJudgeJevMaxCallsPerRun, aiJudgeJevMaxCallsPerWindow))
 	}
 	return strings.Join(parts, "；")
 }

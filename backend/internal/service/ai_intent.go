@@ -21,6 +21,13 @@ const (
 	intentJudgeTimeout = 20 * time.Second
 )
 
+// IntentUsesJev 当前 intent 判定是否走 TypeSafe（Jev）路径：与 JudgeIntent 的分支条件同一口径，
+// 供过滤引擎按路径套用不同的正文门槛与额度（Jev 不套 400 字门槛、额度更宽）。
+func (s *aiService) IntentUsesJev(ctx context.Context) bool {
+	cfg, err := s.getAIConfigForScene(ctx, SceneQuality)
+	return err == nil && cfg.Provider == ai.ProviderTypeSafe
+}
+
 // JudgeIntent 判定「这篇内容是否符合这段意图描述（含排除边界）」。
 // 场景 quality 配 TypeSafe 时走 Jev noul 问题；否则回退普通聊天模型 Complete + YES/NO 解析。
 // 失败/超时一律返回 err，规则侧按不命中处理（fail open，绝不误静音）。
