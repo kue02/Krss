@@ -1,0 +1,175 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ContentTypeSwitcher } from "./ContentTypeSwitcher";
+import type { ContentType } from "@/types/api";
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+
+/** 让测试能塞进超出当前 6 个内置类型的未来视图（推荐/收藏）验证面板不会撑高 */
+vi.mock("@/lib/content-type-meta", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/content-type-meta")>();
+  const fallbackIcon = () => null;
+  return {
+    ...actual,
+    contentTypeMeta: new Proxy(actual.contentTypeMeta, {
+      get(target, prop) {
+        if (typeof prop === "string" && !(prop in target)) {
+          return { icon: fallbackIcon, labelKey: "content_type.article" };
+        }
+        return target[prop as keyof typeof target];
+      },
+    }),
+  };
+});
+
+const counts = {
+  article: 238,
+  picture: 0,
+  notification: 1123,
+  social: 502,
+  video: 40,
+  podcast: 0,
+};
+
+const ALL_TYPES: ContentType[] = [
+  "article",
+  "social",
+  "picture",
+  "video",
+  "podcast",
+  "notification",
+];
+
+afterEach(cleanup);
+
+function renderSwitcher(
+  types: ContentType[],
+  {
+    active = types[0] ?? "article",
+    onSelect = vi.fn(),
+  }: { active?: ContentType; onSelect?: (type: ContentType) => void } = {},
+) {
+  render(
+    <ContentTypeSwitcher
+      contentType={active}
+      counts={counts}
+      onSelect={onSelect}
+      visibleContentTypes={types}
+    />,
+  );
+  return {
+    builtin: screen.getByTestId("view-switcher-builtin"),
+    onSelect,
+  };
+}
+
+/** 打开「当前视图条」弹出的视图面板（单视图时没有触发器） */
+async function openBoard() {
+  const trigger = screen.getByTestId("view-switcher-trigger");
+  fireEvent.click(trigger);
+  const board = await screen.findByTestId("view-switcher-board");
+  return { trigger, board };
+}
+
+describe("ContentTypeSwitcher「当前视图条 + 视图面板」重做（2026-12-23）", () => {
+  it("一行固定 44px 的当前视图条：图标 + 名称 + 未读数，不再把视图摊成多行", () => {
+    const { builtin } = renderSwitcher(ALL_TYPES);
+    const trigger = within(builtin).getByTestId("view-switcher-trigger");
+    expect(trigger.className).toContain("h-11");
+    expect(trigger.textContent).toContain("content_type.article");
+    expect(trigger.textContent).toContain("238");
+    expect(trigger.getAttribute("aria-label")).toContain(
+      "content_type.switch_view",
+    );
+    // 面板默认关闭：视图选项不占任何页面高度
+    expect(screen.queryByTestId("view-switcher-board")).toBeNull();
+  });
+
+  it("只有 1 个视图 → 静态条，不显示展开入口（点开只有自己的多余交互）", () => {
+    const { builtin } = renderSwitcher(["article"]);
+    expect(screen.queryByTestId("view-switcher-trigger")).toBeNull();
+    expect(builtin.textContent).toContain("content_type.article");
+    expect(builtin.textContent).toContain("238");
+    expect(within(builtin).queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("2 个视图（以前被拉伸变形的极端情况）：视图条 + 面板恰好 2 项", async () => {
+    renderSwitcher(["article", "video"]);
+    const { board } = await openBoard();
+    const items = within(board).getAllByTestId("view-switcher-board-item");
+    expect(items.map((el) => el.getAttribute("data-type"))).toEqual([
+      "article",
+      "video",
+    ]);
+  });
+
+  it("面板两列网格、高度有上限且内部滚动：6 个视图一样高，8 个视图也不撑高", async () => {
+    renderSwitcher(ALL_TYPES);
+    const { board } = await openBoard();
+    const grid = within(board).getAllByTestId(
+      "view-switcher-board-item",
+    )[0]!.parentElement!;
+    expect(grid.className).toContain("grid-cols-2");
+    expect(grid.className).toContain("overflow-y-auto");
+    expect(grid.className).toContain("max-h-[min(60vh,18rem)]");
+    expect(within(board).getAllByTestId("view-switcher-board-item")).toHaveLength(
+      6,
+    );
+  });
+
+  it("后续加入推荐/收藏（8 个视图）：面板 8 项全在、网格不增高外部", async () => {
+    const eight = [
+      "article",
+      "social",
+      "picture",
+      "video",
+      "podcast",
+      "notification",
+      "recommend",
+      "favorites",
+    ] as unknown as ContentType[];
+    renderSwitcher(eight);
+    const { board } = await openBoard();
+    const items = within(board).getAllByTestId("view-switcher-board-item");
+    expect(items).toHaveLength(8);
+    expect(items.map((el) => el.getAttribute("data-type"))).toEqual(eight);
+    // 触发条仍是同一行 h-11，不随视图数变高
+    expect(screen.getByTestId("view-switcher-trigger").className).toContain(
+      "h-11",
+    );
+  });
+
+  it("当前视图 tile 带 aria-pressed；点另一个 tile 回调 onSelect 并关闭面板", async () => {
+    const { onSelect } = renderSwitcher(ALL_TYPES, { active: "video" });
+    const { board } = await openBoard();
+    const items = within(board).getAllByTestId("view-switcher-board-item");
+    const video = items.find((el) => el.getAttribute("data-type") === "video")!;
+    const article = items.find(
+      (el) => el.getAttribute("data-type") === "article",
+    )!;
+    expect(video.getAttribute("aria-pressed")).toBe("true");
+    expect(article.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(article);
+    expect(onSelect).toHaveBeenCalledWith("article");
+    expect(screen.queryByTestId("view-switcher-board")).toBeNull();
+  });
+
+  it("每个视图 tile 显示名称与计数（未读数不丢）", async () => {
+    renderSwitcher(ALL_TYPES);
+    const { board } = await openBoard();
+    const items = within(board).getAllByTestId("view-switcher-board-item");
+    expect(items[0]!.textContent).toContain("content_type.article");
+    expect(items[0]!.textContent).toContain("238");
+    expect(items[5]!.textContent).toContain("content_type.notification");
+    expect(items[5]!.textContent).toContain("1123");
+  });
+});

@@ -712,6 +712,8 @@ export function AppearanceSettings() {
   const iconRadius = useUISettingKey("iconRadius");
   const unreadStyle = useUISettingKey("unreadStyle");
   const sidebarFeedAppearance = useUISettingKey("sidebarFeedAppearance");
+  // 第三栏（正文栏）白色卡片底：默认开 = 现状；关掉透明、透出页面底色
+  const contentPanelBackground = useUISettingKey("contentPanelBackground");
   // 头部「已读」按钮左键执行哪个动作：all=全部标记已读（默认）/ above=可视区域以上标为已读
   const markReadAction = useUISettingKey("markReadAction");
   // 2026-10-09 改法 A：按视图「滚动标已读」合并成一行四档 —— 四档的读写都收在 hook 里
@@ -1181,6 +1183,22 @@ export function AppearanceSettings() {
                   value: "name_and_site",
                   label: t("appearance_reading.sidebar_feed_name_and_site"),
                 },
+              ]}
+            />
+          </SettingRow>
+          <SettingRow
+            label={t("appearance_reading.content_panel_background")}
+            hint={t("appearance_reading.content_panel_background_hint")}
+          >
+            <SegmentedControl
+              className="shrink-0"
+              value={contentPanelBackground ? "on" : "off"}
+              onValueChange={(value) =>
+                setUISetting("contentPanelBackground", value === "on")
+              }
+              options={[
+                { value: "off", label: t("appearance_view.off") },
+                { value: "on", label: t("appearance_view.on") },
               ]}
             />
           </SettingRow>

@@ -41,6 +41,8 @@
     "dialog_label": "Sidebar"
   },
   "content_type": {
+    "switch_view_label": "Switch view: {{name}}",
+    "switch_view": "Switch view",
     "article": "Articles",
     "picture": "Pictures",
     "notification": "Notifications",
@@ -1336,6 +1338,8 @@
     "sidebar_feed_appearance": "Feed row style",
     "sidebar_feed_default": "Name only",
     "sidebar_feed_name_and_site": "Name + @site",
+    "content_panel_background": "Third column background",
+    "content_panel_background_hint": "Turn off to make the content column transparent",
     "unread_badge_customize": "Customize unread badge",
     "unread_badge_customize_short": "Customize",
     "unread_badge_title": "Unread badge · Customize",

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { useFeeds } from "@/hooks/useFeeds";
@@ -182,6 +182,23 @@ export function MobileTabBar({
     visibleContentTypes.includes(type),
   );
 
+  // 2026-12-23 重做：视图数量自适应。
+  // - ≤ 5 个：等分撑满（上限 5.5rem），只有 1–2 个时居中收拢，不再拉成巨块；
+  // - ≥ 6 个：单行横滑轨道（每个 3.75rem 固定宽度 + snap），视图再多也不会挤扁 / 加高，
+  //   切换视图时把当前 tab 自动滚到可视区中央。
+  const dense = tabs.length > 5;
+  const tabRefs = useRef<Partial<Record<ContentType, HTMLButtonElement | null>>>(
+    {},
+  );
+  useEffect(() => {
+    if (!dense) return;
+    tabRefs.current[contentType]?.scrollIntoView?.({
+      behavior: "smooth",
+      inline: "center",
+      block: "nearest",
+    });
+  }, [contentType, dense]);
+
   if (tabs.length === 0) return null;
 
   return (
@@ -190,55 +207,79 @@ export function MobileTabBar({
       data-state={hidden ? "hidden" : "open"}
       inert={hidden}
       className={cn(
-        "mobile-tab-bar fixed inset-x-0 bottom-0 z-20 border-t border-border/50 bg-background/75 pb-[env(safe-area-inset-bottom)] shadow-[0_-1px_0_rgba(0,0,0,0.03)] backdrop-blur-xl transition-transform duration-300 ease-out",
+        "mobile-tab-bar pointer-events-none fixed inset-x-0 bottom-0 z-20 flex justify-center px-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-1 transition-transform duration-300 ease-out",
         hidden ? "translate-y-full" : "translate-y-0",
       )}
     >
-      <div role="tablist" className="mx-auto flex h-14 w-full max-w-md items-stretch">
-        {tabs.map((type) => {
-          const meta = contentTypeMeta[type];
-          const Icon = meta.icon;
-          const active = contentType === type;
-          const count = counts[type] ?? 0;
-          return (
-            <button
-              key={type}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              aria-current={active ? "page" : undefined}
-              onClick={() => onSelect(type)}
-              className={cn(
-                "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 outline-none transition-colors duration-200 active:scale-[0.96]",
-                active ? "text-accent" : "text-muted-foreground",
-              )}
-            >
-              <span
-                className={cn(
-                  "relative flex h-8 w-12 items-center justify-center rounded-full transition-colors duration-200",
-                  active && "bg-accent/12",
-                )}
-              >
-                <Icon className="size-[21px]" />
-                {count > 0 ? (
+      {/* 2026-12-23 重做：悬浮胶囊底栏（不再是贴底通栏）。宽度随视图数收放：
+          1–2 个视图时是一颗小胶囊居中；6 个以上在胶囊内单行横滑，高度恒为 56px。 */}
+      <div className="pointer-events-auto flex max-w-full min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-background/85 shadow-[0_8px_24px_rgba(0,0,0,0.10)] backdrop-blur-xl">
+        <div
+          className={cn(
+            "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-w-0",
+            dense && "overflow-x-auto overscroll-x-contain",
+          )}
+        >
+          <div
+            role="tablist"
+            data-layout={dense ? "rail" : "fit"}
+            className={cn(
+              "mx-auto flex h-14 items-stretch justify-center",
+              dense && "w-max snap-x snap-mandatory px-0.5",
+            )}
+          >
+            {tabs.map((type) => {
+              const meta = contentTypeMeta[type];
+              const Icon = meta.icon;
+              const active = contentType === type;
+              const count = counts[type] ?? 0;
+              return (
+                <button
+                  key={type}
+                  ref={(el) => {
+                    tabRefs.current[type] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => onSelect(type)}
+                  className={cn(
+                    "relative flex h-full shrink-0 flex-col items-center justify-center gap-0.5 outline-none transition-colors duration-200 active:scale-[0.96]",
+                    dense
+                      ? "w-14 snap-start"
+                      : "w-[clamp(3.5rem,18vw,5.5rem)]",
+                    active ? "text-accent" : "text-muted-foreground",
+                  )}
+                >
                   <span
                     className={cn(
-                      "absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
-                      active
-                        ? "bg-accent text-accent-foreground"
-                        : "bg-default text-muted-foreground",
+                      "relative flex h-8 w-12 items-center justify-center rounded-full transition-colors duration-200",
+                      active && "bg-accent/12",
                     )}
                   >
-                    {count}
+                    <Icon className="size-[21px]" />
+                    {count > 0 ? (
+                      <span
+                        className={cn(
+                          "absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
+                          active
+                            ? "bg-accent text-accent-foreground"
+                            : "bg-default text-muted-foreground",
+                        )}
+                      >
+                        {count}
+                      </span>
+                    ) : null}
                   </span>
-                ) : null}
-              </span>
-              <span className="max-w-full truncate px-1 text-[10px] font-semibold leading-3">
-                {t(meta.labelKey)}
-              </span>
-            </button>
-          );
-        })}
+                  <span className="max-w-full truncate px-1 text-[10px] font-semibold leading-3">
+                    {t(meta.labelKey)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
     </nav>
   );
