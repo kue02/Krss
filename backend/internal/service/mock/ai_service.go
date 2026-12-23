@@ -193,6 +193,22 @@ func (mr *MockAIServiceMockRecorder) GetTranslationStatuses(ctx, entryIDs, isRea
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTranslationStatuses", reflect.TypeOf((*MockAIService)(nil).GetTranslationStatuses), ctx, entryIDs, isReadability)
 }
 
+// JudgeIntent mocks base method.
+func (m *MockAIService) JudgeIntent(ctx context.Context, title, content, intentText string) (bool, float64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "JudgeIntent", ctx, title, content, intentText)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(float64)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// JudgeIntent indicates an expected call of JudgeIntent.
+func (mr *MockAIServiceMockRecorder) JudgeIntent(ctx, title, content, intentText any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "JudgeIntent", reflect.TypeOf((*MockAIService)(nil).JudgeIntent), ctx, title, content, intentText)
+}
+
 // JudgeQuality mocks base method.
 func (m *MockAIService) JudgeQuality(ctx context.Context, title, content string) (*service.QualityScore, error) {
 	m.ctrl.T.Helper()

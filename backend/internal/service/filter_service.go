@@ -53,6 +53,10 @@ type FilterWriteParams struct {
 	ContentTypes []string `json:"contentTypes"`
 	// Icon 视图自定义图标：`builtin:<key>` / `emoji:<字符>` / `data:image/...`（用户 11-5）。
 	Icon       string                  `json:"icon"`
+	// Sort 视图排序："" = 默认 newest；"decision" = 按阅读判定排序。rule 保存时强制清空。
+	Sort string `json:"sort"`
+	// FoldLow 折叠低判定分：仅 Sort=="decision" 的视图保留，否则 false。
+	FoldLow   bool                    `json:"foldLow"`
 	Conditions []model.FilterCondition `json:"conditions"`
 	Actions    model.FilterActions     `json:"actions"`
 }
@@ -105,9 +109,9 @@ type EntryContext struct {
 	AIIsClickbait bool
 }
 
-// AIVerdictFunc 由调用方注入的 AI 判定：返回 (是否相关, 这次到底判没判成)。
-// nil 或 ok=false 都按「不命中」处理 —— 引擎不猜。
-type AIVerdictFunc func(entry EntryContext, question string) (bool, bool)
+// AIVerdictFunc 由调用方注入的 AI 判定：field 区分 relevance / intent，value 是主题或意图句。
+// 返回 (是否命中, 这次到底判没判成)。nil 或 ok=false 都按「不命中」处理 —— 引擎不猜。
+type AIVerdictFunc func(entry EntryContext, field, value string) (bool, bool)
 
 type FilterService interface {
 	List(ctx context.Context) ([]model.Filter, error)
@@ -205,6 +209,7 @@ func (s *filterService) Create(ctx context.Context, params FilterWriteParams) (m
 		Conditions:   params.Conditions,
 		Actions:      effectiveActions(params.Kind, params.Actions),
 	}
+	filter.Sort, filter.FoldLow = normalizeViewSort(params.Kind, params.Sort, params.FoldLow)
 	if filter.ScopeType == "" {
 		filter.ScopeType = model.FilterScopeAll
 	}
@@ -248,6 +253,7 @@ func (s *filterService) Update(ctx context.Context, id int64, params FilterWrite
 	current.Icon = normalizeViewIcon(params.Kind, params.Icon)
 	current.Conditions = params.Conditions
 	current.Actions = effectiveActions(params.Kind, params.Actions)
+	current.Sort, current.FoldLow = normalizeViewSort(params.Kind, params.Sort, params.FoldLow)
 	if params.Enabled != nil {
 		current.Enabled = *params.Enabled
 	}
@@ -311,6 +317,18 @@ func normalizeViewIcon(kind string, icon string) string {
 	default:
 		return ""
 	}
+}
+
+// normalizeViewSort 排序/折叠只对视图有意义：rule 一律清空；视图只认 "" / "decision"，
+// 折叠开关在非 decision 排序下强制关掉（前端也只在 decision 下展示）。
+func normalizeViewSort(kind string, sort string, foldLow bool) (string, bool) {
+	if normalizeKind(kind) != model.FilterKindView {
+		return "", false
+	}
+	if sort != model.FilterSortDecision {
+		return "", false
+	}
+	return model.FilterSortDecision, foldLow
 }
 
 // normalizeScopeIDs 多选订阅集合：去重、丢掉非法值；空集合 = 「没多选」（回落到单个 scope_id）。
@@ -1159,6 +1177,8 @@ func evaluateCondition(entry EntryContext, plain *plainTextCache, condition mode
 		matched = matchBool(entry.Starred, condition)
 	case model.FilterFieldAIRelevance:
 		matched = matchAIRelevance(entry, condition, ai)
+	case model.FilterFieldIntent:
+		matched = matchIntent(entry, condition, ai)
 	case model.FilterFieldAIQualityScore:
 		matched = matchQualityScore(entry, condition)
 	case model.FilterFieldAICategory:
@@ -1198,7 +1218,20 @@ func matchAIRelevance(entry EntryContext, condition model.FilterCondition, ai AI
 	if question == "" || ai == nil {
 		return false
 	}
-	verdict, ok := ai(entry, question)
+	verdict, ok := ai(entry, model.FilterFieldAIRelevance, question)
+	if !ok {
+		return false
+	}
+	return verdict
+}
+
+// matchIntent 意图条件：把 value 当作意图句交给注入的判定函数（与 relevance 同一套成本护栏/缓存机制）。
+func matchIntent(entry EntryContext, condition model.FilterCondition, ai AIVerdictFunc) bool {
+	intentText := strings.TrimSpace(condition.Value)
+	if intentText == "" || ai == nil {
+		return false
+	}
+	verdict, ok := ai(entry, model.FilterFieldIntent, intentText)
 	if !ok {
 		return false
 	}
@@ -1518,10 +1551,13 @@ func hasQualityCondition(conditions []model.FilterCondition) bool {
 	return false
 }
 
+// HasAIConditionForTest 暴露 hasAICondition 给黑盒测试（与 MatchConditions 同口径）。
+func HasAIConditionForTest(conditions []model.FilterCondition) bool { return hasAICondition(conditions) }
+
 // hasAICondition 这条规则里有没有 AI 条件（决定要不要把 AI 判定结果写回它）。
 func hasAICondition(conditions []model.FilterCondition) bool {
 	for _, condition := range conditions {
-		if condition.Field == model.FilterFieldAIRelevance {
+		if condition.Field == model.FilterFieldAIRelevance || condition.Field == model.FilterFieldIntent {
 			return true
 		}
 	}
@@ -1751,12 +1787,16 @@ func ValidateFilterParamsBody(params FilterWriteParams) error {
 		return ErrInvalidFilter
 	}
 	if normalizeKind(params.Kind) == model.FilterKindView {
-		// 视图不执行动作、只筛条目：动作必须为空（存库时也会被清掉），但必须至少有一个条件
-		// （FilterActions 含 slice 后不可比较，用 IsEmpty 表达「完全没有任何动作」）
+		// 视图不执行动作、只筛条目：动作必须为空（存库时也会被清掉）。
+		// 排序只认 "" / "decision"；「值得读」视图（sort=decision）允许 conditions 为空（all + 无额外条件），
+		// 其它视图仍必须至少有一个条件。
 		if !params.Actions.IsEmpty() {
 			return ErrInvalidFilter
 		}
-		if len(params.Conditions) == 0 {
+		if params.Sort != model.FilterSortDefault && params.Sort != model.FilterSortDecision {
+			return ErrInvalidFilter
+		}
+		if len(params.Conditions) == 0 && params.Sort != model.FilterSortDecision {
 			return ErrInvalidFilter
 		}
 	} else {
@@ -1798,6 +1838,19 @@ func ValidateFilterParamsBody(params FilterWriteParams) error {
 				return ErrInvalidFilter
 			}
 		} else if condition.Operator == model.FilterOpIsRelevant {
+			return ErrInvalidFilter
+		}
+		// intent 只配 matches（要「不符合」用取反）；matches 也只能配 intent。
+		// value 非空且 ≤200 rune（意图句可写包含 + 排除边界）。
+		if condition.Field == model.FilterFieldIntent {
+			if condition.Operator != model.FilterOpMatches {
+				return ErrInvalidFilter
+			}
+			valueLen := len([]rune(strings.TrimSpace(condition.Value)))
+			if valueLen == 0 || valueLen > 200 {
+				return ErrInvalidFilter
+			}
+		} else if condition.Operator == model.FilterOpMatches {
 			return ErrInvalidFilter
 		}
 		// 数值比较操作符只用于 ai_quality_score（value 必须是整数）；ai_quality_score 也只能用它们

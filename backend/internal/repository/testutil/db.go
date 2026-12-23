@@ -47,6 +47,18 @@ func NewTestDB(t *testing.T) *sql.DB {
 		t.Fatalf("failed to migrate test database: %v", err)
 	}
 
+	// 临时补齐 filters.sort / filters.fold_low 两列（正式迁移由阅读判定层另一棵子树提供，
+	// 见 design-阅读判定-v1.md §3）；列已存在时忽略 duplicate column 错误。这里不动 migrations.go。
+	for _, ddl := range []string{
+		`ALTER TABLE filters ADD COLUMN sort TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE filters ADD COLUMN fold_low INTEGER NOT NULL DEFAULT 0`,
+	} {
+		if _, err := database.Exec(ddl); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			database.Close()
+			t.Fatalf("failed to add filter test columns: %v", err)
+		}
+	}
+
 	t.Cleanup(func() {
 		database.Close()
 	})

@@ -34,6 +34,9 @@ const (
 	// FilterFieldAIRelevance（P3）：把「这条与我给的主题相关吗」交给已配置的 AI provider 判断。
 	// 条件里的 value 就是那句主题描述；判定结果按 (条目, 主题) 永久缓存，重复不会重复花钱。
 	FilterFieldAIRelevance = "ai_relevance"
+	// FilterFieldIntent = "intent"：把「这篇内容是否符合这段意图描述（含排除边界）」交给 AI 判定。
+	// value = 意图句（≤200 字），只能配 matches；缓存键与 ai_relevance 分开，不串。
+	FilterFieldIntent = "intent"
 	// 以下四个是 issue #12 阶段二的 AI 质量打分类字段，从 entry_ai_quality 读取。
 	// 未打分（没有质量记录）的条目一律视为「不匹配」—— 打分是入库后异步产生的，
 	// 因此在打分完成前这些字段不会命中。
@@ -41,6 +44,12 @@ const (
 	FilterFieldAICategory     = "ai_category"
 	FilterFieldAIIsAd         = "ai_is_ad"
 	FilterFieldAIIsClickbait  = "ai_is_clickbait"
+)
+
+// 视图排序方式：空 = newest（现状）；decision = 按阅读判定排序。只对 Kind=view 有意义。
+const (
+	FilterSortDefault  = ""
+	FilterSortDecision = "decision"
 )
 
 // 条件可用操作符
@@ -56,6 +65,8 @@ const (
 	FilterOpIsNotEmpty = "is_not_empty"
 	// FilterOpIsRelevant 只配 ai_relevance 使用（value = 主题描述）；要「不相关」用条件的取反。
 	FilterOpIsRelevant = "is_relevant"
+	// FilterOpMatches 只配 intent 使用（value = 意图句描述）。
+	FilterOpMatches = "matches"
 	// 以下数值比较操作符只配 ai_quality_score 使用（value 为整数）。
 	FilterOpGreaterThan        = "gt"
 	FilterOpGreaterThanOrEqual = "gte"
@@ -79,6 +90,7 @@ var FilterConditionFields = []string{
 	FilterFieldIsRead,
 	FilterFieldIsStarred,
 	FilterFieldAIRelevance,
+	FilterFieldIntent,
 	FilterFieldAIQualityScore,
 	FilterFieldAICategory,
 	FilterFieldAIIsAd,
@@ -96,6 +108,7 @@ var FilterConditionOperators = []string{
 	FilterOpIsEmpty,
 	FilterOpIsNotEmpty,
 	FilterOpIsRelevant,
+	FilterOpMatches,
 	FilterOpGreaterThan,
 	FilterOpGreaterThanOrEqual,
 	FilterOpLessThan,
@@ -174,6 +187,11 @@ type Filter struct {
 	ContentTypes []string
 	// Icon 视图的自定义图标：`builtin:<key>` / `emoji:<字符>` / `data:image/...`；空 = 用默认图标。
 	Icon string
+	// Sort 视图排序："" = newest（现状）；"decision" = 按阅读判定排序。只对 Kind=view 有意义；
+	// rule 保存时强制清空（见 filter_service 规范化）。
+	Sort string
+	// FoldLow 视图是否把「折叠」档条目收进一行；仅在 Sort=="decision" 时保留，否则 false。
+	FoldLow bool
 	Conditions    []FilterCondition
 	Actions       FilterActions
 	MatchCount    int64

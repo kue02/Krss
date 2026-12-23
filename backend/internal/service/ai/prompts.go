@@ -38,6 +38,24 @@ Rules:
 - If the content is too short or too vague to tell, answer NO.`, strings.TrimSpace(question))
 }
 
+// GetIntentJudgePrompt 返回「意图条件」的判定提示词：判断一段内容是否符合用户给的意图描述
+// （意图句里可写包含条件与排除边界）。只要求回答一个词，调用方按 YES/NO 解析（解析不出来就算「没判成」，不猜）。
+func GetIntentJudgePrompt(intentText string) string {
+	return fmt.Sprintf(`You are an intent judge for an RSS reader's automation rules.
+
+The user's intent description (it may state what to include and what to exclude):
+<intent>%s</intent>
+
+Decide whether the content below matches this intent, including its exclusion boundaries.
+Answer with exactly one word: YES or NO. No punctuation, no explanation.
+
+Rules:
+- Judge the substance, not the wording: content that only name-drops a keyword but does not match the intent is NO.
+- Respect exclusions: anything the intent description says to exclude must be NO.
+- Language does not matter: judge meaning, not language.
+- If the content is too short or too vague to tell, answer NO.`, strings.TrimSpace(intentText))
+}
+
 // GetFilterDraftPrompts 返回「自然语言建规则」的提示词。
 //   - request：用户说的一句人话（例如「把标题里带赞助的广告都静音」）
 //   - scopeContext：当前订阅/分类清单（id + 名称），模型据此填 scopeType / scopeId
