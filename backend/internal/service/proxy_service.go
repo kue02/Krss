@@ -276,10 +276,14 @@ func bufferStandardMediaResponse(resp *http.Response, parsedURL *url.URL, rangeH
 // .mp4/.m4s/.webm 之类结尾（如 twimg 的 /vid/avc1/.../x.mp4）。判断不出就当图片，
 // 保持图片路径行为完全不变。
 func setProxyMediaHeaders(header http.Header, refererURL string, parsedURL *url.URL) {
-	if mediaKindFromURL(parsedURL) == mediaKindVideo {
+	switch mediaKindFromURL(parsedURL) {
+	case mediaKindVideo:
 		header.Set("accept", "video/avif,video/webm,video/mp4,video/*;q=0.9,*/*;q=0.8")
 		header.Set("sec-fetch-dest", "video")
-	} else {
+	case mediaKindAudio:
+		header.Set("accept", "audio/webm,audio/ogg,audio/wav,audio/mpeg,audio/*;q=0.9,*/*;q=0.8")
+		header.Set("sec-fetch-dest", "audio")
+	default:
 		header.Set("accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
 		header.Set("sec-fetch-dest", "image")
 	}
@@ -296,6 +300,7 @@ func setProxyMediaHeaders(header http.Header, refererURL string, parsedURL *url.
 const (
 	mediaKindImage = "image"
 	mediaKindVideo = "video"
+	mediaKindAudio = "audio"
 )
 
 // mediaKindFromURL 按 URL 路径扩展名（以及 /vid/、/video/ 路径段）判断媒体类型。
@@ -312,6 +317,8 @@ func mediaKindFromURL(parsedURL *url.URL) string {
 		return mediaKindImage
 	case ".mp4", ".m4v", ".m4s", ".webm", ".mov", ".mkv", ".ogv", ".avi", ".ts", ".m3u8", ".mpd":
 		return mediaKindVideo
+	case ".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac", ".weba", ".mka":
+		return mediaKindAudio
 	}
 	if strings.Contains(lowerPath, "/vid/") || strings.Contains(lowerPath, "/video/") {
 		return mediaKindVideo
@@ -350,9 +357,13 @@ func (s *proxyService) doFetch(ctx context.Context, session *azuretls.Session, i
 	// （有些 CDN 看 sec-fetch-dest/accept 决定回什么内容）。
 	accept := "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
 	secFetchDest := "image"
-	if mediaKindFromURL(parsedURL) == mediaKindVideo {
+	switch mediaKindFromURL(parsedURL) {
+	case mediaKindVideo:
 		accept = "video/avif,video/webm,video/mp4,video/*;q=0.9,*/*;q=0.8"
 		secFetchDest = "video"
+	case mediaKindAudio:
+		accept = "audio/webm,audio/ogg,audio/wav,audio/mpeg,audio/*;q=0.9,*/*;q=0.8"
+		secFetchDest = "audio"
 	}
 	headers := azuretls.OrderedHeaders{
 		{"accept", accept},

@@ -148,6 +148,14 @@ func JWTAuthMiddleware(authService service.AuthService, opts ...AuthOption) echo
 				}
 			}
 
+			// 媒体代理路径的查询串 token（issue #13）：App 自定义 scheme 里 <audio> 带不了
+			// Authorization 头、跨站也不带 cookie，只能把 token 拼在 src 上。范围严格限定在
+			// 只读的 /api/proxy/image/*（音频与图片共用），其它接口不认 query token；
+			// 访问日志只记 path，不落查询串。
+			if token == "" && strings.HasPrefix(c.Request().URL.Path, "/api/proxy/image/") {
+				token = strings.TrimSpace(c.QueryParam("token"))
+			}
+
 			if token == "" {
 				logger.Warn("auth missing",
 					"module", "http",

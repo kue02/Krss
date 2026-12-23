@@ -161,6 +161,10 @@ type EntryRepository interface {
 	ApplyFilterState(ctx context.Context, id int64, state EntryFilterState) error
 	// ResetFilterState 撤销规则标记（muted 清零、filter_id 置空；restoreUnread 时把已读退回未读）。
 	ResetFilterState(ctx context.Context, ids []int64, restoreUnread bool) (int64, error)
+	// ListPodcastProgress 全部播客单集的收听进度（issue #13），供列表进度条与断点续播使用。
+	ListPodcastProgress(ctx context.Context) ([]model.PodcastProgress, error)
+	// UpsertPodcastProgress 写入/覆盖单集的收听进度（entry_id 唯一）。
+	UpsertPodcastProgress(ctx context.Context, progress model.PodcastProgress) error
 }
 
 type entryRepository struct {
@@ -174,7 +178,7 @@ func NewEntryRepository(db dbtx) EntryRepository {
 func (r *entryRepository) GetByID(ctx context.Context, id int64) (model.Entry, error) {
 	row := r.db.QueryRowContext(
 		ctx,
-		`SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, filter_id, auto_translate, auto_summary, created_at, updated_at
+		`SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, filter_id, auto_translate, auto_summary, created_at, updated_at, enclosure_url, enclosure_type, duration_seconds
 		 FROM entries WHERE id = ?`,
 		id,
 	)
@@ -251,11 +255,11 @@ func (r *entryRepository) SearchEntries(ctx context.Context, p SearchParams) (Se
 		orderBy = `CASE WHEN e.title LIKE ? ESCAPE '\' THEN 0 ELSE 1 END, e.published_at DESC, e.id DESC`
 	}
 
-	// SELECT 列与 scanEntry 对齐（18 列，content 截断、readable_content 用 NULL 占位），
+	// SELECT 列与 scanEntry 对齐（21 列，content 截断、readable_content 用 NULL 占位），
 	// 末尾再追加一列 snippet。snippet 的 instr 参数用原词（字面匹配），不是 LIKE 的转义模式。
 	query := `
 		SELECT e.id, e.feed_id, e.hash, e.title, e.url, ` + listContentExpr(ListContentTruncate) + `, NULL, e.thumbnail_url, e.author,
-		       e.published_at, e.read, e.starred, e.muted, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at,
+		       e.published_at, e.read, e.starred, e.muted, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at, e.enclosure_url, e.enclosure_type, e.duration_seconds,
 		       CASE WHEN e.search_text <> ''
 		            THEN substr(e.search_text, max(instr(lower(e.search_text), lower(?)) - 40, 1), 140)
 		            ELSE '' END
@@ -309,7 +313,7 @@ func (r *entryRepository) List(ctx context.Context, filter EntryListFilter) ([]m
 	// content 按 filter.ContentTruncate 截断（0=全文）；readable_content 一律不选（NULL 占位保 scan 列数）。
 	query := `
 		SELECT e.id, e.feed_id, e.hash, e.title, e.url, ` + listContentExpr(filter.ContentTruncate) + `, NULL, e.thumbnail_url, e.author,
-		       e.published_at, e.read, e.starred, e.muted, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at
+		       e.published_at, e.read, e.starred, e.muted, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at, e.enclosure_url, e.enclosure_type, e.duration_seconds
 		FROM entries e
 	`
 
@@ -746,10 +750,12 @@ func scanEntry(s entryScanner) (model.Entry, error) {
 	var createdAt, updatedAt string
 	var readInt, starredInt, mutedInt, autoTranslateInt, autoSummaryInt int
 	var filterID sql.NullInt64
+	var durationSeconds sql.NullInt64
 
 	err := s.Scan(
 		&e.ID, &e.FeedID, &e.Hash, &e.Title, &e.URL, &e.Content, &e.ReadableContent, &e.ThumbnailURL, &e.Author,
 		&publishedAt, &readInt, &starredInt, &mutedInt, &filterID, &autoTranslateInt, &autoSummaryInt, &createdAt, &updatedAt,
+		&e.EnclosureURL, &e.EnclosureType, &durationSeconds,
 	)
 	if err != nil {
 		return model.Entry{}, err
@@ -763,6 +769,10 @@ func scanEntry(s entryScanner) (model.Entry, error) {
 	if filterID.Valid {
 		value := filterID.Int64
 		e.FilterID = &value
+	}
+	if durationSeconds.Valid {
+		value := int(durationSeconds.Int64)
+		e.DurationSeconds = &value
 	}
 	if publishedAt.Valid {
 		e.PublishedAt = parseTimePtr(publishedAt.String)
@@ -859,6 +869,9 @@ func (r *entryRepository) createOrUpdate(ctx context.Context, entry model.Entry,
 			   content = ?,
 			   thumbnail_url = ?,
 			   author = ?,
+			   enclosure_url = ?,
+			   enclosure_type = ?,
+			   duration_seconds = ?,
 			   search_text = ?,
 			   published_at = COALESCE(entries.published_at, ?),
 			   updated_at = ?
@@ -887,6 +900,9 @@ func (r *entryRepository) createOrUpdate(ctx context.Context, entry model.Entry,
 			entry.Content,
 			entry.ThumbnailURL,
 			entry.Author,
+			entry.EnclosureURL,
+			entry.EnclosureType,
+			entry.DurationSeconds,
 			searchText,
 			publishedAt,
 			now,
@@ -907,14 +923,17 @@ func (r *entryRepository) createOrUpdate(ctx context.Context, entry model.Entry,
 
 	_, err := r.db.ExecContext(
 		ctx,
-		`INSERT INTO entries (id, feed_id, hash, title, url, content, thumbnail_url, author, search_text, published_at, read, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+		`INSERT INTO entries (id, feed_id, hash, title, url, content, thumbnail_url, author, enclosure_url, enclosure_type, duration_seconds, search_text, published_at, read, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
 		 ON CONFLICT(feed_id, hash) DO UPDATE SET
 		   title = excluded.title,
 		   url = excluded.url,
 		   content = excluded.content,
 		   thumbnail_url = excluded.thumbnail_url,
 		   author = excluded.author,
+		   enclosure_url = excluded.enclosure_url,
+		   enclosure_type = excluded.enclosure_type,
+		   duration_seconds = excluded.duration_seconds,
 		   search_text = excluded.search_text,
 		   published_at = COALESCE(entries.published_at, excluded.published_at),
 		   updated_at = excluded.updated_at`,
@@ -926,6 +945,9 @@ func (r *entryRepository) createOrUpdate(ctx context.Context, entry model.Entry,
 		entry.Content,
 		entry.ThumbnailURL,
 		entry.Author,
+		entry.EnclosureURL,
+		entry.EnclosureType,
+		entry.DurationSeconds,
 		searchText,
 		publishedAt,
 		now,
@@ -979,7 +1001,7 @@ func (r *entryRepository) ExistsByHash(ctx context.Context, feedID int64, hash s
 }
 
 func (r *entryRepository) GetExistingEntry(ctx context.Context, feedID int64, hash string, rawURL string) (*model.Entry, error) {
-	const columns = `SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, filter_id, auto_translate, auto_summary, created_at, updated_at
+	const columns = `SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, filter_id, auto_translate, auto_summary, created_at, updated_at, enclosure_url, enclosure_type, duration_seconds
 	 FROM entries`
 
 	if hash != "" {
@@ -1301,4 +1323,46 @@ func (r *entryRepository) MoveFeedEntries(ctx context.Context, fromFeedID, toFee
 	moved, _ := upd.RowsAffected()
 
 	return moved, deduped, nil
+}
+
+// ListPodcastProgress 全部播客单集进度；按更新时间倒序，行数随收听集数增长，量级很小。
+func (r *entryRepository) ListPodcastProgress(ctx context.Context) ([]model.PodcastProgress, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT entry_id, position, duration, updated_at FROM podcast_progress ORDER BY updated_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []model.PodcastProgress
+	for rows.Next() {
+		var p model.PodcastProgress
+		var updatedAt string
+		if err := rows.Scan(&p.EntryID, &p.Position, &p.Duration, &updatedAt); err != nil {
+			return nil, err
+		}
+		p.UpdatedAt, _ = parseTime(updatedAt)
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// UpsertPodcastProgress 写入/覆盖单集收听进度。
+func (r *entryRepository) UpsertPodcastProgress(ctx context.Context, progress model.PodcastProgress) error {
+	_, err := r.db.ExecContext(
+		ctx,
+		`INSERT INTO podcast_progress (entry_id, position, duration, updated_at)
+		 VALUES (?, ?, ?, ?)
+		 ON CONFLICT(entry_id) DO UPDATE SET
+		   position = excluded.position,
+		   duration = excluded.duration,
+		   updated_at = excluded.updated_at`,
+		progress.EntryID,
+		progress.Position,
+		progress.Duration,
+		formatTime(progress.UpdatedAt),
+	)
+	return err
 }

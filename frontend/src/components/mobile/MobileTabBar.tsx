@@ -156,6 +156,7 @@ export function MobileTabBar({
       notification: 0,
       social: 0,
       video: 0,
+      podcast: 0,
     };
     const unread = unreadCountsData?.counts ?? {};
     for (const feed of feeds ?? []) {

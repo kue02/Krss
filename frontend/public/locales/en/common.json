@@ -46,7 +46,8 @@
     "notification": "Notifications",
     "social": "Social",
     "video": "Videos",
-    "nav_label": "Content types"
+    "nav_label": "Content types",
+    "podcast": "Podcasts"
   },
   "video": {
     "select_video": "Select a video to start watching",
@@ -1163,7 +1164,9 @@
     "folder": "Folder",
     "no_articles": "No articles",
     "no_videos": "No videos",
-    "back_to_top": "Back to top"
+    "back_to_top": "Back to top",
+    "all_podcasts": "All Podcasts",
+    "no_podcasts": "No podcasts"
   },
   "update": {
     "available": "Update Available",
@@ -2047,5 +2050,35 @@
     "copy": "Copy details",
     "copied": "Copied",
     "row_failed": "This post failed to load and was skipped."
+  },
+  "podcast": {
+    "title": "Podcast",
+    "select_episode": "Select an episode to start listening",
+    "play": "Play",
+    "pause": "Pause",
+    "resume": "Resume",
+    "skip_back": "Back 15 seconds",
+    "skip_forward": "Forward 15 seconds",
+    "speed": "Speed",
+    "cycle_speed": "Change playback speed",
+    "sleep_timer": "Sleep timer",
+    "sleep_timer_off": "Off",
+    "sleep_timer_minutes": "Pause in {{count}} min",
+    "sleep_timer_end": "Pause after this episode",
+    "sleep_timer_remaining": "Pauses in {{time}}",
+    "show_notes": "Show notes",
+    "no_notes": "No description",
+    "play_episode": "Play episode",
+    "pause_episode": "Pause",
+    "completed": "Played",
+    "error_playback": "Audio failed to load. Check your connection and try again.",
+    "retry": "Retry",
+    "close_player": "Close player",
+    "open_now_playing": "Open player",
+    "progress": "{{time}} listened",
+    "total_episodes": "{{count}} episodes",
+    "unknown_show": "Podcast",
+    "now_playing": "Now playing",
+    "episode_duration": "{{time}} long"
   }
 }

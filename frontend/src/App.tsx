@@ -36,6 +36,7 @@ import {
 } from "@/components/entry-list/scroll-key";
 import { PictureMasonry, Lightbox } from "@/components/picture-masonry";
 import { VideoGrid, VideoDetail } from "@/components/video";
+import { PodcastList, PodcastDetail, MiniPodcastPlayer } from "@/components/podcast";
 import { MobileTabBar } from "@/components/mobile/MobileTabBar";
 import {
   applyMobileTabTap,
@@ -116,6 +117,7 @@ const defaultContentTypes: ContentType[] = [
   "notification",
   "social",
   "video",
+  "podcast",
 ];
 const LazyEntryContent = lazy(async () => {
   const module = await import("@/components/entry-content");
@@ -602,7 +604,8 @@ function AuthenticatedApp() {
         item === "picture" ||
         item === "notification" ||
         item === "social" ||
-        item === "video",
+        item === "video" ||
+        item === "podcast",
     );
   }, [appearanceSettings]);
 
@@ -1008,6 +1011,64 @@ function AuthenticatedApp() {
           />
         </div>
       );
+    } else if (contentType === "podcast") {
+      mobileContent = (
+        <div className="mobile-reading-stack relative min-h-[var(--app-dvh)] w-screen max-w-full bg-background">
+          <section
+            className={cn(
+              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(4.5rem+env(safe-area-inset-bottom))]",
+              mobileView === "detail" && "pointer-events-none select-none",
+            )}
+            aria-hidden={mobileView === "detail"}
+            inert={mobileView === "detail" ? true : undefined}
+          >
+            <PodcastList
+              selection={selection}
+              contentType={contentType}
+              unreadOnly={unreadOnly}
+              onToggleUnreadOnly={toggleUnreadOnly}
+              onMarkAllRead={handleMarkAllRead}
+              selectedEntryId={selectedEntryId}
+              onSelectEntry={selectEntry}
+              isMobile
+              onMenuClick={openSidebar}
+              onSelectFeedFromEntry={handleJumpToFeed}
+              feedJumpBackHref={jumpBackHref}
+              onBackFromFeedJump={handleBackFromFeedJump}
+              onSearchClick={() => setIsSearchOpen(true)}
+            />
+          </section>
+          <section
+            className={cn(
+              "mobile-detail-page fixed inset-0 z-30 h-[var(--app-dvh)] overflow-hidden bg-background",
+              isDetailInstantClose
+                ? "transition-none"
+                : "transition-transform duration-300 ease-out",
+              mobileView === "detail"
+                ? mobileDetailVertical
+                  ? "translate-y-0"
+                  : "translate-x-0"
+                : mobileDetailVertical
+                  ? "pointer-events-none translate-y-full"
+                  : "pointer-events-none translate-x-full",
+            )}
+            aria-hidden={mobileView !== "detail"}
+            inert={mobileView !== "detail" ? true : undefined}
+            onTransitionEnd={handleDetailTransitionEnd}
+          >
+            {retainedDetailEntryId ? (
+              <PodcastDetail
+                entryId={retainedDetailEntryId}
+                onBack={handleMobileBack}
+                isMobile
+                onSelectFeedFromEntry={handleJumpToFeed}
+              />
+            ) : (
+              <EntryContentPlaceholder message={t("podcast.select_episode")} />
+            )}
+          </section>
+        </div>
+      );
     } else if (contentType === "video") {
       mobileContent = (
         <div className="mobile-reading-stack relative min-h-[var(--app-dvh)] w-screen max-w-full bg-background">
@@ -1317,6 +1378,65 @@ function AuthenticatedApp() {
     );
   }
 
+  // Desktop podcast mode (issue #13) - two column layout (sidebar + episode list);
+  // 列表常驻不卸载，点某集只在列表上盖一层播放页。
+  if (contentType === "podcast") {
+    return (
+      <>
+        <ThreeColumnLayout
+          sidebar={sidebarContent}
+          list={null}
+          content={
+            <div className="relative h-full min-h-0">
+              <section
+                className={cn(
+                  "h-full min-h-0",
+                  selectedEntryId && "pointer-events-none select-none",
+                )}
+                aria-hidden={selectedEntryId ? true : undefined}
+                inert={selectedEntryId ? true : undefined}
+              >
+                <PodcastList
+                  selection={selection}
+                  contentType={contentType}
+                  unreadOnly={unreadOnly}
+                  onToggleUnreadOnly={toggleUnreadOnly}
+                  onMarkAllRead={handleMarkAllRead}
+                  selectedEntryId={selectedEntryId}
+                  onSelectEntry={selectEntry}
+                  isTablet={isTablet}
+                  onToggleSidebar={toggleSidebarVisible}
+                  sidebarVisible={sidebarVisible}
+                  onSelectFeedFromEntry={handleJumpToFeed}
+                  feedJumpBackHref={jumpBackHref}
+                  onBackFromFeedJump={handleBackFromFeedJump}
+                />
+              </section>
+
+              {selectedEntryId && (
+                <section className="absolute inset-0 z-10 overflow-hidden bg-background">
+                  <PodcastDetail
+                    entryId={selectedEntryId}
+                    onBack={() => selectEntry(null)}
+                    onSelectFeedFromEntry={handleJumpToFeed}
+                  />
+                </section>
+              )}
+            </div>
+          }
+          hideList
+          showSidebar={showSidebar}
+        />
+        <ImagePreview />
+        <ShortcutsHelpDialog
+          open={isShortcutsOpen}
+          onOpenChange={(open) => shortcutsHelp.set(open)}
+        />
+        <SearchModal open={isSearchOpen} onOpenChange={setIsSearchOpen} />
+      </>
+    );
+  }
+
   // Desktop video mode - two column layout (sidebar + full-width grid);
   // 列表常驻不卸载，点卡片只在网格上盖一层详情。
   if (contentType === "video") {
@@ -1499,6 +1619,7 @@ function AppContent() {
     return (
       <>
         <AuthenticatedApp />
+        <MiniPodcastPlayer />
         <UpdateChecker />
         <UpdateDetailsDialog />
       </>

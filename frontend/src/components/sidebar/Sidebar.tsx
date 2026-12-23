@@ -86,6 +86,7 @@ const defaultContentTypes: ContentType[] = [
   "notification",
   "social",
   "video",
+  "podcast",
 ];
 
 // Per-contentType scroll position cache (module-level to survive unmount/remount)
@@ -240,7 +241,8 @@ function SidebarImpl({
         type === "picture" ||
         type === "notification" ||
         type === "social" ||
-        type === "video",
+        type === "video" ||
+        type === "podcast",
     );
   }, [appearanceSettings]);
 
@@ -328,6 +330,7 @@ function SidebarImpl({
       notification: 0,
       social: 0,
       video: 0,
+      podcast: 0,
     };
     for (const feed of allFeeds) {
       counts[feed.type] += unreadCounts.get(feed.id) || 0;

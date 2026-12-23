@@ -826,6 +826,31 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
+	// Migration 49: 音频播客（issue #13）。
+	//   entries.enclosure_url / enclosure_type / duration_seconds —— RSS <enclosure type="audio/*"> 与 itunes:duration 落库；
+	//   podcast_progress —— 单集收听进度（断点续播 / 列表进度条）。entry 删除时随外键级联清理。
+	// 全是新增可空列 / 新表 ⇒ 老库升级零变化。
+	if err := addColumnIfMissing(db, "entries", "enclosure_url", `ALTER TABLE entries ADD COLUMN enclosure_url TEXT`); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(db, "entries", "enclosure_type", `ALTER TABLE entries ADD COLUMN enclosure_type TEXT`); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(db, "entries", "duration_seconds", `ALTER TABLE entries ADD COLUMN duration_seconds INTEGER`); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS podcast_progress (
+			entry_id INTEGER PRIMARY KEY,
+			position REAL NOT NULL DEFAULT 0,
+			duration REAL NOT NULL DEFAULT 0,
+			updated_at TEXT NOT NULL,
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_progress table: %w", err)
+	}
+
 	return nil
 }
 

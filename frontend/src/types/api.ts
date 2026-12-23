@@ -5,7 +5,8 @@ export type ContentType =
   | "picture"
   | "notification"
   | "social"
-  | "video";
+  | "video"
+  | "podcast";
 
 
 export interface Folder {
@@ -184,6 +185,10 @@ export interface FeedPreviewEntry {
   thumbnailUrl?: string;
   author?: string;
   publishedAt?: string;
+  /** 播客音频地址与 MIME（issue #13）；普通条目为空 */
+  enclosureUrl?: string;
+  enclosureType?: string;
+  durationSeconds?: number;
 }
 
 export interface FeedPreview {
@@ -196,6 +201,8 @@ export interface FeedPreview {
   lastUpdated?: string;
   /** 订阅前试看的前几条条目（不落库），用于按所选视图渲染真实效果 */
   entries?: FeedPreviewEntry[];
+  /** 建议的内容类型（如 "podcast"）：添加订阅页据此默认选中对应视图 */
+  suggestedType?: ContentType;
 }
 
 export interface Entry {
@@ -206,8 +213,11 @@ export interface Entry {
   content?: string;
   readableContent?: string;
   thumbnailUrl?: string;
-  /** 视频时长（秒）；仅视频条目可能有，缺省 = 卡片不显示时长角标 */
+  /** 视频/播客时长（秒）；缺省 = 不显示时长角标 */
   durationSeconds?: number;
+  /** 播客音频地址（issue #13）；普通条目为空 */
+  enclosureUrl?: string;
+  enclosureType?: string;
   author?: string;
   publishedAt?: string;
   read: boolean;
@@ -292,4 +302,16 @@ export interface ImportTask {
   result?: ImportResult;
   error?: string;
   createdAt?: string;
+}
+
+/** 单集播客收听进度（issue #13，秒） */
+export interface PodcastProgressItem {
+  entryId: string;
+  position: number;
+  duration: number;
+  updatedAt: string;
+}
+
+export interface PodcastProgressResponse {
+  progress: Record<string, PodcastProgressItem>;
 }

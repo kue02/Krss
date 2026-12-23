@@ -49,6 +49,9 @@ func (h *EntryHandler) RegisterRoutes(g *echo.Group) {
 	g.DELETE("/entries/cache", h.ClearEntryCache)
 	g.GET("/unread-counts", h.GetUnreadCounts)
 	g.GET("/starred-count", h.GetStarredCount)
+	// 音频播客（issue #13）：收听进度（列表进度条 + 断点续播）。
+	g.GET("/podcast/progress", h.ListPodcastProgress)
+	g.PUT("/podcast/progress/:entryId", h.SavePodcastProgress)
 	// 智能文件夹：展开「保存筛选视图」时取该视图当前匹配到的订阅列表（动态聚合）。
 	g.GET("/views/:id/matched-feeds", h.ViewMatchedFeeds)
 }
@@ -70,10 +73,14 @@ type entryResponse struct {
 	FilterID *string `json:"filterId,omitempty"`
 	// AutoTranslate / AutoSummary：规则动作 translate/summarize 打的条目级标记 ——
 	// 打开这条时自动翻译 / 自动摘要（前端与订阅级、全局设置取「或」）。
-	AutoTranslate bool   `json:"autoTranslate"`
-	AutoSummary   bool   `json:"autoSummary"`
-	CreatedAt     string `json:"createdAt"`
-	UpdatedAt     string `json:"updatedAt"`
+	AutoTranslate bool `json:"autoTranslate"`
+	AutoSummary   bool `json:"autoSummary"`
+	// 播客/音频媒体（issue #13）：RSS enclosure 与时长，普通文章条目为空。
+	EnclosureURL    *string `json:"enclosureUrl,omitempty"`
+	EnclosureType   *string `json:"enclosureType,omitempty"`
+	DurationSeconds *int    `json:"durationSeconds,omitempty"`
+	CreatedAt       string  `json:"createdAt"`
+	UpdatedAt       string  `json:"updatedAt"`
 	// Snippet 仅搜索结果里出现：命中关键词的正文片段（search 接口用）。
 	Snippet string `json:"snippet,omitempty"`
 }
@@ -247,7 +254,7 @@ func parseBoolQuery(raw string) bool {
 // @Produce json
 // @Param feedId query int false "Filter by feed ID"
 // @Param folderId query int false "Filter by folder ID"
-// @Param contentType query string false "Filter by content type (article, picture, video, notification, social)"
+// @Param contentType query string false "Filter by content type (article, picture, video, notification, social, podcast)"
 // @Param unreadOnly query bool false "Only return unread entries"
 // @Param starredOnly query bool false "Only return starred entries"
 // @Param includeMuted query bool false "Include entries muted by filter rules"
@@ -289,7 +296,7 @@ func (h *EntryHandler) List(c echo.Context) error {
 	}
 
 	if raw := c.QueryParam("contentType"); raw != "" {
-		if raw != "article" && raw != "picture" && raw != "notification" && raw != "social" && raw != "video" {
+		if !isValidContentType(raw) {
 			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
 		}
 		params.ContentType = &raw
@@ -399,7 +406,7 @@ func (h *EntryHandler) Count(c echo.Context) error {
 		params.ViewID = &id
 	}
 	if raw := c.QueryParam("contentType"); raw != "" {
-		if raw != "article" && raw != "picture" && raw != "notification" && raw != "social" && raw != "video" {
+		if !isValidContentType(raw) {
 			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
 		}
 		params.ContentType = &raw
@@ -646,7 +653,7 @@ func (h *EntryHandler) MarkAllAsRead(c echo.Context) error {
 	var contentType *string
 	if req.ContentType != nil {
 		ct := *req.ContentType
-		if ct != "article" && ct != "picture" && ct != "notification" && ct != "social" && ct != "video" {
+		if !isValidContentType(ct) {
 			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
 		}
 		contentType = &ct
@@ -791,7 +798,7 @@ func (h *EntryHandler) ViewMatchedFeeds(c echo.Context) error {
 
 	var contentType *string
 	if raw := c.QueryParam("contentType"); raw != "" {
-		if raw != "article" && raw != "picture" && raw != "notification" && raw != "social" && raw != "video" {
+		if !isValidContentType(raw) {
 			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
 		}
 		contentType = &raw
@@ -868,6 +875,9 @@ func toEntryResponse(e model.Entry) entryResponse {
 		FilterID:        idPtrToString(e.FilterID),
 		AutoTranslate:   e.AutoTranslate,
 		AutoSummary:     e.AutoSummary,
+		EnclosureURL:    e.EnclosureURL,
+		EnclosureType:   e.EnclosureType,
+		DurationSeconds: e.DurationSeconds,
 		CreatedAt:       e.CreatedAt.UTC().Format(time.RFC3339),
 		UpdatedAt:       e.UpdatedAt.UTC().Format(time.RFC3339),
 	}
@@ -878,4 +888,77 @@ func toEntryResponse(e model.Entry) entryResponse {
 	}
 
 	return resp
+}
+
+type podcastProgressItem struct {
+	EntryID   string  `json:"entryId"`
+	Position  float64 `json:"position"`
+	Duration  float64 `json:"duration"`
+	UpdatedAt string  `json:"updatedAt"`
+}
+
+type podcastProgressResponse struct {
+	Progress map[string]podcastProgressItem `json:"progress"`
+}
+
+type savePodcastProgressRequest struct {
+	Position float64 `json:"position"`
+	Duration float64 `json:"duration"`
+}
+
+// ListPodcastProgress godoc
+// @Summary List podcast playback progress
+// @Description Get playback progress for all podcast episodes (seconds)
+// @Tags entries
+// @Produce json
+// @Success 200 {object} podcastProgressResponse
+// @Failure 500 {object} errorResponse
+// @Router /podcast/progress [get]
+func (h *EntryHandler) ListPodcastProgress(c echo.Context) error {
+	items, err := h.service.ListPodcastProgress(c.Request().Context())
+	if err != nil {
+		logger.Error("podcast progress list failed", "module", "handler", "action", "list", "resource", "podcast", "result", "failed", "error", err)
+		return writeServiceError(c, err)
+	}
+	resp := podcastProgressResponse{Progress: make(map[string]podcastProgressItem, len(items))}
+	for _, item := range items {
+		id := idToString(item.EntryID)
+		resp.Progress[id] = podcastProgressItem{
+			EntryID:   id,
+			Position:  item.Position,
+			Duration:  item.Duration,
+			UpdatedAt: item.UpdatedAt.UTC().Format(time.RFC3339),
+		}
+	}
+	return c.JSON(http.StatusOK, resp)
+}
+
+// SavePodcastProgress godoc
+// @Summary Save podcast playback progress
+// @Description Upsert playback progress for a podcast episode (seconds)
+// @Tags entries
+// @Accept json
+// @Produce json
+// @Param entryId path int true "Entry ID"
+// @Param body body savePodcastProgressRequest true "Playback position and duration"
+// @Success 204 "No Content"
+// @Failure 400 {object} errorResponse
+// @Router /podcast/progress/{entryId} [put]
+func (h *EntryHandler) SavePodcastProgress(c echo.Context) error {
+	entryID, err := parseIDParam(c, "entryId")
+	if err != nil || entryID <= 0 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid entryId"})
+	}
+	var req savePodcastProgressRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+	if err := h.service.SavePodcastProgress(c.Request().Context(), entryID, req.Position, req.Duration); err != nil {
+		if errors.Is(err, service.ErrInvalid) {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid progress"})
+		}
+		logger.Error("podcast progress save failed", "module", "handler", "action", "update", "resource", "podcast", "result", "failed", "entry_id", entryID, "error", err)
+		return writeServiceError(c, err)
+	}
+	return c.NoContent(http.StatusNoContent)
 }

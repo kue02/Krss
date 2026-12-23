@@ -17,6 +17,7 @@ interface ContentTypeSwitcherProps {
     notification: number;
     social: number;
     video: number;
+    podcast: number;
   };
   onSelect: (type: ContentType) => void;
   visibleContentTypes: ContentType[];

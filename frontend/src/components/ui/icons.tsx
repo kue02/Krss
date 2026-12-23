@@ -157,6 +157,26 @@ export function VideoIcon({ className }: IconProps) {
   );
 }
 
+export function HeadphonesIcon({ className }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {/* 头梁 */}
+      <path d="M4.5 14.5v-2.2a7.5 7.5 0 0 1 15 0v2.2" />
+      {/* 左右耳罩（实心、圆角，与播放三角同一套语汇） */}
+      <rect x="3" y="13.2" width="4.4" height="6.8" rx="2.1" fill="currentColor" stroke="none" />
+      <rect x="16.6" y="13.2" width="4.4" height="6.8" rx="2.1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export function BackIcon({ className }: IconProps) {
   return (
     <svg

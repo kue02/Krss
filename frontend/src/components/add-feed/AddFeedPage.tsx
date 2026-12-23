@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { useAddFeed, type SubscribeOptions } from "@/hooks/useAddFeed";
@@ -28,6 +28,15 @@ export function AddFeedPage({
     useAddFeed(selectedType);
 
   const { data: folders = [] } = useFolders();
+
+  // issue #13：预览拿到 feed 后，若后端判断这更像播客（多数条目带音频 enclosure），
+  // 默认把视图切到「播客」——用户仍可手动改回别的类型。
+  useEffect(() => {
+    const suggested = feedPreview?.suggestedType;
+    if (suggested === "podcast") {
+      setSelectedType("podcast");
+    }
+  }, [feedPreview]);
 
   const handleSubscribe = useCallback(
     async (feedUrl: string, options: SubscribeOptions) => {
@@ -61,7 +70,7 @@ export function AddFeedPage({
 
       {/* Content */}
       <div className="flex-1 overflow-auto">
-        <div className="mx-auto max-w-2xl px-6 py-16">
+        <div className="mx-auto max-w-2xl px-6 pt-16 pb-[calc(6.5rem+env(safe-area-inset-bottom))]">
           {/* Hero Section */}
           <div className="mb-8 text-center">
             <div className="mx-auto mb-4 flex size-16 items-center justify-center rounded-2xl bg-primary/10">

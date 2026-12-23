@@ -8,6 +8,7 @@ import type {
   Feed,
   FeedPreview,
   Folder,
+  PodcastProgressResponse,
   ImportTask,
   MarkAllReadParams,
   StarredCountResponse,
@@ -2142,5 +2143,22 @@ export async function uploadFont(file: File): Promise<LocalFont> {
 export async function deleteFont(id: string): Promise<void> {
   return request<void>(`/api/fonts/${encodeURIComponent(id)}`, {
     method: "DELETE",
+  });
+}
+
+/** 全部播客单集的收听进度（issue #13）。 */
+export async function getPodcastProgress(): Promise<PodcastProgressResponse> {
+  return request<PodcastProgressResponse>("/api/podcast/progress");
+}
+
+/** 保存单集播客收听进度（秒）。 */
+export async function savePodcastProgress(
+  entryId: string,
+  position: number,
+  duration: number,
+): Promise<void> {
+  return request<void>(`/api/podcast/progress/${encodeURIComponent(entryId)}`, {
+    method: "PUT",
+    body: JSON.stringify({ position, duration }),
   });
 }

@@ -6,10 +6,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	gh "krss/backend/internal/http"
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	gh "krss/backend/internal/http"
 
 	"krss/backend/internal/service/mock"
 )
@@ -101,6 +101,28 @@ func TestJWTAuthMiddleware(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, http.StatusOK, rec.Code)
 	})
+
+	t.Run("QueryTokenOnMediaProxy", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/proxy/image/abc?token=query-token", nil)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		mockAuth.EXPECT().ValidateToken("query-token").Return(true, nil)
+
+		err := middleware(handler)(c)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, rec.Code)
+	})
+
+	t.Run("QueryTokenRejectedOutsideMediaProxy", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/entries?token=query-token", nil)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		err := middleware(handler)(c)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusUnauthorized, rec.Code)
+	})
 }
 
 func TestRequestLoggerMiddleware_StatusBranches(t *testing.T) {
@@ -149,8 +171,8 @@ func TestIsPluginUIAssetPath(t *testing.T) {
 		{"/api/plugins/annotate/actions/notify/invoke", false},
 		{"/api/plugins/annotate/data/annotations", false},
 		{"/api/plugins/contributions", false},
-		{"/api/plugins/ui/x", false},        // 缺插件 id
-		{"/api/plugins/a/b/ui/x", false},    // id 里带斜杠
+		{"/api/plugins/ui/x", false},         // 缺插件 id
+		{"/api/plugins/a/b/ui/x", false},     // id 里带斜杠
 		{"/api/plugins/annotate/uix", false}, // 前缀像但不相邻
 	}
 	for _, tc := range tests {

@@ -88,7 +88,7 @@ function wrapper({ children }: { children: React.ReactNode }) {
   );
 }
 
-const counts = { article: 3, picture: 2, notification: 1, social: 4, video: 0 };
+const counts = { article: 3, picture: 2, notification: 1, social: 4, video: 0, podcast: 0 };
 const builtinTypes = ["article", "picture", "notification", "social"] as const;
 
 /** 两个插件视图：一个声明式（alpha）、一个自定义（zeta）——故意乱序传入，验排序 */

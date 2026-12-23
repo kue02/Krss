@@ -100,6 +100,10 @@ type EntryService interface {
 	// WithAIQuality 装上质量打分库（issue #12 阶段二）：筛选视图里质量类字段的求值来源。
 	// 不传 = 质量条件一律按「未打分 → 不匹配」处理。
 	WithAIQuality(repo repository.EntryAIQualityRepository) EntryService
+	// ListPodcastProgress 全部播客单集收听进度（issue #13）。
+	ListPodcastProgress(ctx context.Context) ([]model.PodcastProgress, error)
+	// SavePodcastProgress 写入单集收听进度（position/duration 均为秒，>= 0）。
+	SavePodcastProgress(ctx context.Context, entryID int64, position, duration float64) error
 }
 
 // entryProcessorTimeout 单个阅读期处理器的超时（插件运行时安全）。
@@ -738,4 +742,22 @@ func (s *entryService) ClearEntryCache(ctx context.Context) (int64, error) {
 	// CreateOrUpdateSkippingTombstones 挡住，不会把清理过的文章重新插回来。
 	logger.Info("entry cache cleared", "module", "service", "action", "clear", "resource", "entry", "result", "ok", "count", deleted)
 	return deleted, nil
+}
+
+// ListPodcastProgress 全部播客单集收听进度。
+func (s *entryService) ListPodcastProgress(ctx context.Context) ([]model.PodcastProgress, error) {
+	return s.entries.ListPodcastProgress(ctx)
+}
+
+// SavePodcastProgress 写入单集收听进度；负值/NaN 视为无效输入。
+func (s *entryService) SavePodcastProgress(ctx context.Context, entryID int64, position, duration float64) error {
+	if entryID <= 0 || position < 0 || duration < 0 || position != position || duration != duration {
+		return ErrInvalid
+	}
+	return s.entries.UpsertPodcastProgress(ctx, model.PodcastProgress{
+		EntryID:   entryID,
+		Position:  position,
+		Duration:  duration,
+		UpdatedAt: time.Now().UTC(),
+	})
 }

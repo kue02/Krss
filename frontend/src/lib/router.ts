@@ -13,7 +13,8 @@ function parseContentType(value: string | null): ContentType {
     value === "picture" ||
     value === "notification" ||
     value === "social" ||
-    value === "video"
+    value === "video" ||
+    value === "podcast"
   ) {
     return value;
   }

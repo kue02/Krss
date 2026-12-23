@@ -546,6 +546,9 @@ func TestMediaKindFromURL_PrefersImageExtension(t *testing.T) {
 		"https://x.example/vid/avc1/a.mp4":    "video",
 		"https://x.example/clip.webm":         "video",
 		"https://x.example/media/stream.m3u8": "video",
+		"https://x.example/ep/one.mp3":        "audio",
+		"https://x.example/ep/one.m4a":        "audio",
+		"https://x.example/ep/one.opus":       "audio",
 	}
 	for rawURL, want := range cases {
 		require.Equal(t, want, service.MediaKindFromURLForTest(rawURL), rawURL)

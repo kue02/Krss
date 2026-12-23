@@ -267,6 +267,21 @@ func (mr *MockEntryRepositoryMockRecorder) List(ctx, filter any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*MockEntryRepository)(nil).List), ctx, filter)
 }
 
+// ListPodcastProgress mocks base method.
+func (m *MockEntryRepository) ListPodcastProgress(ctx context.Context) ([]model.PodcastProgress, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListPodcastProgress", ctx)
+	ret0, _ := ret[0].([]model.PodcastProgress)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListPodcastProgress indicates an expected call of ListPodcastProgress.
+func (mr *MockEntryRepositoryMockRecorder) ListPodcastProgress(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListPodcastProgress", reflect.TypeOf((*MockEntryRepository)(nil).ListPodcastProgress), ctx)
+}
+
 // MarkAllAsRead mocks base method.
 func (m *MockEntryRepository) MarkAllAsRead(ctx context.Context, feedID, folderID *int64, contentType *string) error {
 	m.ctrl.T.Helper()
@@ -396,6 +411,20 @@ func (m *MockEntryRepository) UpdateStarredStatus(ctx context.Context, id int64,
 func (mr *MockEntryRepositoryMockRecorder) UpdateStarredStatus(ctx, id, starred any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateStarredStatus", reflect.TypeOf((*MockEntryRepository)(nil).UpdateStarredStatus), ctx, id, starred)
+}
+
+// UpsertPodcastProgress mocks base method.
+func (m *MockEntryRepository) UpsertPodcastProgress(ctx context.Context, progress model.PodcastProgress) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpsertPodcastProgress", ctx, progress)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpsertPodcastProgress indicates an expected call of UpsertPodcastProgress.
+func (mr *MockEntryRepositoryMockRecorder) UpsertPodcastProgress(ctx, progress any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertPodcastProgress", reflect.TypeOf((*MockEntryRepository)(nil).UpsertPodcastProgress), ctx, progress)
 }
 
 // MockentryScanner is a mock of entryScanner interface.

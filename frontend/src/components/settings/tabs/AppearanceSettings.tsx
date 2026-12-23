@@ -89,6 +89,7 @@ import {
   EyeOffIcon,
   SocialIcon,
   VideoIcon,
+  HeadphonesIcon,
 } from "@/components/ui/icons";
 import type { ContentType } from "@/types/api";
 
@@ -98,6 +99,7 @@ const defaultContentTypes: ContentType[] = [
   "notification",
   "social",
   "video",
+  "podcast",
 ];
 
 /** 色块上的骨架条该用深色还是浅色（按底色亮度判断） */
@@ -871,7 +873,8 @@ export function AppearanceSettings() {
         item === "picture" ||
         item === "notification" ||
         item === "social" ||
-        item === "video",
+        item === "video" ||
+        item === "podcast",
     );
   }, [appearanceSettings]);
 
@@ -967,6 +970,10 @@ export function AppearanceSettings() {
       video: {
         label: t("content_type.video"),
         icon: <VideoIcon className="size-4" />,
+      },
+      podcast: {
+        label: t("content_type.podcast"),
+        icon: <HeadphonesIcon className="size-4" />,
       },
     }),
     [t],
@@ -1487,7 +1494,7 @@ export function AppearanceSettings() {
             </SettingRow>
           </div>
           {(
-            ["article", "picture", "notification", "social", "video"] as ContentType[]
+            ["article", "picture", "notification", "social", "video", "podcast"] as ContentType[]
           ).map(
             (view) => (
               <div

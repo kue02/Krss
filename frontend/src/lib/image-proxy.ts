@@ -1,7 +1,8 @@
 /**
  * Convert relative URL to absolute URL based on the article link
  */
-import { apiUrl } from "@/lib/server-url";
+import { API_BASE_URL, apiUrl } from "@/lib/server-url";
+import { LS_KEYS, readLocalValue } from "@/lib/settings-storage";
 
 export function toAbsoluteUrl(
   url: string,
@@ -77,6 +78,22 @@ export function getProxiedImageUrl(src: string, articleUrl?: string): string {
   // Pass article URL as referer for CDN anti-hotlinking
   if (articleUrl) {
     url += `?ref=${toBase64Url(articleUrl)}`;
+  }
+  return url;
+}
+
+/**
+ * 音频代理地址（issue #13）：与图片同一接口（/api/proxy/image 支持 Range 与 audio/*）。
+ * App（自定义 scheme）里 `<audio>` 带不了 Authorization 头、跨站也不带 cookie，
+ * 因此非空 API_BASE_URL 时把 token 附在查询串里（后端只对媒体代理路径认 query token）。
+ */
+export function getProxiedAudioUrl(src: string, articleUrl?: string): string {
+  let url = getProxiedImageUrl(src, articleUrl);
+  if (API_BASE_URL && !url.startsWith("data:")) {
+    const token = readLocalValue(LS_KEYS.authToken);
+    if (token) {
+      url += `${url.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
+    }
   }
   return url;
 }

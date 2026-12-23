@@ -7,12 +7,13 @@ import { CONTENT_TYPE_ORDER, contentTypeMeta } from "./content-type-meta";
  * 四种内容类型都要有图标与文案键，且图标互不相同（同一个类型在两处长得不一样就白抽了）。
  */
 describe("contentTypeMeta", () => {
-  it("五种内容类型齐全，顺序固定（文章 → 社交媒体 → 图片 → 视频 → 通知）", () => {
+  it("六种内容类型齐全，顺序固定（文章 → 社交媒体 → 图片 → 视频 → 播客 → 通知）", () => {
     expect(CONTENT_TYPE_ORDER).toEqual([
       "article",
       "social",
       "picture",
       "video",
+      "podcast",
       "notification",
     ]);
     for (const type of CONTENT_TYPE_ORDER) {

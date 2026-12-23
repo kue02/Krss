@@ -987,6 +987,7 @@ export const defaultUISettings: UISettings = {
     notification: false,
     social: false,
     video: false,
+    podcast: false,
   },
   // 进视口预载：默认开（用户 2026-10-10 原话「订阅条目出现在视口内时后台批量执行」）
   entryPrefetch: true,
@@ -1000,6 +1001,7 @@ export const defaultUISettings: UISettings = {
     notification: false,
     social: true,
     video: false,
+    podcast: false,
   },
   splitterVisibleByView: {
     article: true,
@@ -1007,6 +1009,7 @@ export const defaultUISettings: UISettings = {
     notification: false,
     social: false,
     video: false,
+    podcast: false,
   },
   // 11-24：默认关 = 平时也画这条线（= 改之前的样子，行为零变化）
   splitterAutoHide: false,
@@ -1034,6 +1037,7 @@ export const defaultUISettings: UISettings = {
     notification: "scrollPast",
     social: "scrollPast",
     video: "scrollPast",
+    podcast: "scrollPast",
   },
   scrollReadByView: {
     article: "inherit",
@@ -1041,6 +1045,7 @@ export const defaultUISettings: UISettings = {
     notification: "inherit",
     social: "inherit",
     video: "inherit",
+    podcast: "inherit",
   },
   // 20-3：默认「不实时消失」（离开视图/换订阅回来才摘掉）
   scrollReadDeferRemoval: true,
@@ -1053,6 +1058,7 @@ export const defaultUISettings: UISettings = {
     notification: "hour",
     social: "hour",
     video: "hour",
+    podcast: "hour",
   },
   timelineCollapseByView: {
     article: "2",
@@ -1060,6 +1066,7 @@ export const defaultUISettings: UISettings = {
     notification: "2",
     social: "2",
     video: "2",
+    podcast: "2",
   },
   // 26-2：通知视图时间线的时间基准 —— 默认「发布时间」（= 现状，升级零变化）
   timelineTimeBasisByView: {
@@ -1068,6 +1075,7 @@ export const defaultUISettings: UISettings = {
     notification: "published",
     social: "published",
     video: "published",
+    podcast: "published",
   },
   // 窄栏自动合一栏（默认开）
   timelineSingleSideByView: {
@@ -1076,6 +1084,7 @@ export const defaultUISettings: UISettings = {
     notification: true,
     social: true,
     video: true,
+    podcast: true,
   },
   // 正文工具栏：默认七项全可见，顺序 = 现有渲染顺序
   entryToolbar: defaultEntryToolbar(),

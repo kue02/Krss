@@ -1,6 +1,7 @@
 import {
   BellIcon,
   FileTextIcon,
+  HeadphonesIcon,
   ImageIcon,
   SocialIcon,
   VideoIcon,
@@ -19,6 +20,7 @@ export const CONTENT_TYPE_ORDER: ContentType[] = [
   "social",
   "picture",
   "video",
+  "podcast",
   "notification",
 ];
 
@@ -31,4 +33,5 @@ export const contentTypeMeta: Record<
   notification: { icon: BellIcon, labelKey: "content_type.notification" },
   social: { icon: SocialIcon, labelKey: "content_type.social" },
   video: { icon: VideoIcon, labelKey: "content_type.video" },
+  podcast: { icon: HeadphonesIcon, labelKey: "content_type.podcast" },
 };

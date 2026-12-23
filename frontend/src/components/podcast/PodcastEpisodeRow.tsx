@@ -1,0 +1,298 @@
+import { memo, useCallback, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Check, Pause, Play } from "lucide-react";
+import { Button } from "@heroui/react";
+import { cn } from "@/lib/utils";
+import { apiUrl } from "@/lib/server-url";
+import { useAuthedImageUrl } from "@/lib/use-authed-image";
+import { getProxiedImageUrl } from "@/lib/image-proxy";
+import { formatRelativeTime } from "@/lib/date-utils";
+import { stripHtml } from "@/lib/html-utils";
+import { FeedIcon } from "@/components/ui/feed-icon";
+import { HeadphonesIcon } from "@/components/ui/icons";
+import {
+  ContextMenu,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { useFeedMenuActions } from "@/hooks/useFeedMenuActions";
+import { EntryContextMenuContent } from "@/components/entry-list/EntryListItem";
+import { useIsR18 } from "@/hooks/useIsR18";
+import { R18Blur } from "@/components/r18/R18Blur";
+import { useMobileLongPress } from "@/hooks/useMobileLongPress";
+import { formatDuration } from "@/components/video/video-duration";
+import { usePodcastPlayerStore } from "@/stores/podcast-player-store";
+import type { Entry, Feed } from "@/types/api";
+
+interface PodcastEpisodeRowProps {
+  entry: Entry;
+  feed?: Feed;
+  /** 已听秒数 / 总时长（无进度时传 undefined 不画进度条） */
+  progress?: { position: number; duration: number; completed?: boolean };
+  onOpen: (entryId: string) => void;
+  /** 点右侧播放钮；试看（添加订阅页）不传则不渲染播放按钮 */
+  onPlay?: (entry: Entry, feed?: Feed) => void;
+  onSelectFeedFromEntry?: (feedId: string) => void;
+  isMobile?: boolean;
+  onMarkAboveEntry?: (entryId: string) => void;
+  onLongPress?: (entry: Entry, point: { x: number; y: number }) => void;
+  /** 试看态：整行不可交互、不弹右键菜单 */
+  preview?: boolean;
+}
+
+function episodeDescription(entry: Entry): string {
+  const raw = entry.content ?? entry.readableContent ?? "";
+  const text = stripHtml(raw).replace(/\s+/g, " ").trim();
+  if (!text) return "";
+  return text.length > 160 ? `${text.slice(0, 160).trimEnd()}…` : text;
+}
+
+/**
+ * 播客单集行（issue #13）：左 88px 封面 + 标题/节目名·时间/一行简介 +
+ * 右侧播放钮与时长 + 底部已播进度条。视觉与视频列表的 list 布局同一套卡片语言。
+ */
+export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
+  entry,
+  feed,
+  progress,
+  onOpen,
+  onPlay,
+  onSelectFeedFromEntry,
+  isMobile = false,
+  onMarkAboveEntry,
+  onLongPress,
+  preview = false,
+}: PodcastEpisodeRowProps) {
+  const { t } = useTranslation();
+  const [thumbError, setThumbError] = useState(false);
+  const [iconError, setIconError] = useState(false);
+  const r18 = useIsR18(entry.feedId);
+  const feedMenu = useFeedMenuActions();
+  const longPress = useMobileLongPress(
+    isMobile && !preview,
+    onLongPress ? (point) => onLongPress(entry, point) : undefined,
+    { allowButtonRoot: true },
+  );
+  const feedMenuFolders = useMemo(
+    () =>
+      feed
+        ? (feedMenu.folders ?? []).filter((folder) => folder.type === feed.type)
+        : [],
+    [feed, feedMenu.folders],
+  );
+
+  const track = usePodcastPlayerStore((s) => s.track);
+  const playing = usePodcastPlayerStore((s) => s.playing);
+  const isCurrent = track?.entryId === entry.id;
+  const isPlayingThis = isCurrent && playing;
+
+  const coverSource = entry.thumbnailUrl
+    ? getProxiedImageUrl(entry.thumbnailUrl, entry.url ?? undefined)
+    : undefined;
+  const authedCover = useAuthedImageUrl(coverSource);
+
+  const title = entry.title?.trim() || t("podcast.title");
+  const description = useMemo(() => episodeDescription(entry), [entry]);
+  const durationLabel = formatDuration(entry.durationSeconds);
+  const relativeTime = entry.publishedAt
+    ? formatRelativeTime(entry.publishedAt, t)
+    : "";
+  const metaParts = [feed?.title, relativeTime].filter(Boolean) as string[];
+
+  const { position, total, completed } = useMemo(() => {
+    const savedDuration = progress?.duration ?? 0;
+    const totalDuration =
+      savedDuration > 0 ? savedDuration : (entry.durationSeconds ?? 0);
+    const pos = progress?.position ?? 0;
+    return {
+      position: pos,
+      total: totalDuration,
+      completed: Boolean(progress?.completed),
+    };
+  }, [progress, entry.durationSeconds]);
+  const progressPercent =
+    total > 0 ? Math.max(0, Math.min(100, (position / total) * 100)) : 0;
+  const showProgress =
+    total > 0 && (completed || (progress?.position ?? 0) > 0);
+
+  const handleOpen = useCallback(() => {
+    if (preview) return;
+    if (longPress.consumeClick()) return;
+    onOpen(entry.id);
+  }, [onOpen, entry.id, longPress, preview]);
+
+  const handleFeedClick = useCallback(
+    (event: React.MouseEvent) => {
+      event.stopPropagation();
+      if (!feed || !onSelectFeedFromEntry) return;
+      onSelectFeedFromEntry(feed.id);
+    },
+    [feed, onSelectFeedFromEntry],
+  );
+
+  const card = (
+    <div
+      {...longPress.touchHandlers}
+      data-entry-card
+      data-entry-id={entry.id}
+      data-long-press-root
+      data-testid="podcast-episode-row"
+      className={cn(
+        "group flex cursor-pointer gap-3.5 rounded-2xl border border-border/50 bg-card p-3 shadow-sm transition-shadow hover:shadow-md sm:gap-4 sm:p-3.5",
+        isPlayingThis && "border-primary/35",
+      )}
+      onClick={handleOpen}
+    >
+      <R18Blur active={r18} className="flex flex-1 gap-3.5 sm:gap-4">
+        {/* 封面 88px */}
+        <div className="relative size-[72px] shrink-0 overflow-hidden rounded-xl bg-secondary sm:size-[88px]">
+          {authedCover && !thumbError ? (
+            <img
+              src={authedCover}
+              alt=""
+              className="size-full object-cover"
+              loading="lazy"
+              decoding="async"
+              onError={() => setThumbError(true)}
+            />
+          ) : feed?.iconPath && !iconError ? (
+            <img
+              src={apiUrl(`/icons/${feed.iconPath}`)}
+              alt=""
+              className="size-full object-cover"
+              loading="lazy"
+              decoding="async"
+              onError={() => setIconError(true)}
+            />
+          ) : (
+            <span className="flex size-full items-center justify-center text-muted-foreground/45">
+              <HeadphonesIcon className="size-8" />
+            </span>
+          )}
+        </div>
+
+        {/* 文字区 */}
+        <div className="flex min-w-0 flex-1 flex-col justify-center">
+          <div className="flex items-start gap-1.5">
+            {!entry.read && (
+              <span
+                className="mt-[7px] size-1.5 shrink-0 rounded-full bg-primary"
+                aria-hidden="true"
+              />
+            )}
+            <h3 className="line-clamp-2 text-[15px] font-semibold leading-snug text-foreground transition-colors group-hover:text-primary">
+              {title}
+            </h3>
+          </div>
+
+          {metaParts.length > 0 && (
+            <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+              {feed && (
+                <span className="flex size-4 shrink-0 items-center justify-center rounded bg-secondary text-muted-foreground">
+                  <FeedIcon className="size-2.5" />
+                </span>
+              )}
+              {feed?.title &&
+                (onSelectFeedFromEntry && !preview ? (
+                  <button
+                    type="button"
+                    onClick={handleFeedClick}
+                    className="max-w-[45%] truncate font-medium text-foreground/80 hover:text-primary"
+                  >
+                    {feed.title}
+                  </button>
+                ) : (
+                  <span className="max-w-[45%] truncate font-medium text-foreground/80">
+                    {feed.title}
+                  </span>
+                ))}
+              {feed?.title && relativeTime && <span aria-hidden="true">·</span>}
+              {relativeTime && (
+                <span className="shrink-0 tabular-nums">{relativeTime}</span>
+              )}
+            </div>
+          )}
+
+          {description && (
+            <p className="mt-1.5 line-clamp-1 text-[13px] leading-relaxed text-muted-foreground/85">
+              {description}
+            </p>
+          )}
+
+          {showProgress && (
+            <div className="mt-2.5 flex items-center gap-2.5">
+              <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-secondary">
+                <div
+                  className={cn(
+                    "h-full rounded-full transition-[width] duration-300",
+                    completed ? "bg-primary/55" : "bg-primary",
+                  )}
+                  style={{
+                    width: `${completed ? 100 : progressPercent}%`,
+                  }}
+                />
+              </div>
+              <span className="flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-muted-foreground">
+                {completed ? (
+                  <>
+                    <Check className="size-3" />
+                    {t("podcast.completed")}
+                  </>
+                ) : (
+                  t("podcast.progress", {
+                    time: formatDuration(position) ?? "0:00",
+                  })
+                )}
+              </span>
+            </div>
+          )}
+        </div>
+      </R18Blur>
+
+      {/* 右侧：播放钮 + 时长 */}
+      {onPlay && (
+        <div className="flex shrink-0 flex-col items-center justify-center gap-1.5">
+          <Button
+            isIconOnly
+            size="sm"
+            variant={isPlayingThis ? "primary" : "secondary"}
+            aria-label={
+              isPlayingThis ? t("podcast.pause") : t("podcast.play_episode")
+            }
+            className="size-10 rounded-full"
+            onPress={() => {
+              if (preview) return;
+              onPlay(entry, feed ?? undefined);
+            }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {isPlayingThis ? (
+              <Pause className="size-4 fill-current" />
+            ) : (
+              <Play className="ml-0.5 size-4 fill-current" />
+            )}
+          </Button>
+          <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
+            {durationLabel ?? ""}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+
+  if (preview || isMobile) return card;
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{card}</ContextMenuTrigger>
+      <EntryContextMenuContent
+        entry={entry}
+        feed={feed}
+        feedActions={feedMenu}
+        feedFolders={feedMenuFolders}
+        onMarkAbove={
+          onMarkAboveEntry ? () => onMarkAboveEntry(entry.id) : undefined
+        }
+      />
+    </ContextMenu>
+  );
+});

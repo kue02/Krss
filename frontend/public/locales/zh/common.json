@@ -46,7 +46,8 @@
     "notification": "通知",
     "social": "社交媒体",
     "video": "视频",
-    "nav_label": "内容类型"
+    "nav_label": "内容类型",
+    "podcast": "播客"
   },
   "video": {
     "select_video": "选择一个视频开始观看",
@@ -1160,7 +1161,9 @@
     "folder": "文件夹",
     "no_articles": "暂无文章",
     "no_videos": "暂无视频",
-    "back_to_top": "回到顶部"
+    "back_to_top": "回到顶部",
+    "all_podcasts": "全部播客",
+    "no_podcasts": "暂无播客"
   },
   "update": {
     "available": "发现新版本",
@@ -2044,5 +2047,35 @@
     "copy": "复制详情",
     "copied": "已复制",
     "row_failed": "这条内容加载出错，已跳过。"
+  },
+  "podcast": {
+    "title": "播客",
+    "select_episode": "选择一期节目开始收听",
+    "play": "播放",
+    "pause": "暂停",
+    "resume": "继续播放",
+    "skip_back": "后退 15 秒",
+    "skip_forward": "前进 15 秒",
+    "speed": "倍速",
+    "cycle_speed": "切换播放速度",
+    "sleep_timer": "定时关闭",
+    "sleep_timer_off": "关闭定时",
+    "sleep_timer_minutes": "{{count}} 分钟后暂停",
+    "sleep_timer_end": "本集播完后暂停",
+    "sleep_timer_remaining": "{{time}} 后暂停",
+    "show_notes": "本期简介",
+    "no_notes": "暂无简介",
+    "play_episode": "播放本期节目",
+    "pause_episode": "暂停播放",
+    "completed": "已听完",
+    "error_playback": "音频加载失败，请检查网络后重试",
+    "retry": "重试",
+    "close_player": "关闭播放器",
+    "open_now_playing": "查看播放页",
+    "progress": "已听 {{time}}",
+    "total_episodes": "{{count}} 期节目",
+    "unknown_show": "播客",
+    "now_playing": "正在播放",
+    "episode_duration": "时长 {{time}}"
   }
 }

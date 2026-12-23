@@ -415,7 +415,10 @@ func entryContentEqual(oldEntry, newEntry model.Entry) bool {
 		strPtrEq(oldEntry.URL, newEntry.URL) &&
 		strPtrEq(oldEntry.Content, newEntry.Content) &&
 		strPtrEq(oldEntry.ThumbnailURL, newEntry.ThumbnailURL) &&
-		strPtrEq(oldEntry.Author, newEntry.Author)
+		strPtrEq(oldEntry.Author, newEntry.Author) &&
+		strPtrEq(oldEntry.EnclosureURL, newEntry.EnclosureURL) &&
+		strPtrEq(oldEntry.EnclosureType, newEntry.EnclosureType) &&
+		intPtrEq(oldEntry.DurationSeconds, newEntry.DurationSeconds)
 }
 
 func strPtrEq(a, b *string) bool {
@@ -1238,4 +1241,11 @@ func (s *refreshService) refreshFeedWithFreshClient(ctx context.Context, feed mo
 	}
 
 	return s.processParsedFeed(ctx, feed, parsed, resp)
+}
+
+func intPtrEq(a, b *int) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }

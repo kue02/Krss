@@ -134,6 +134,7 @@ const VIEW_ORDER: ContentType[] = [
   "notification",
   "social",
   "video",
+  "podcast",
 ];
 
 /** 按视图设置里那一行的四档（改法 A 合并出来的） */

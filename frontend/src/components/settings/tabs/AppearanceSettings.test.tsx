@@ -255,11 +255,11 @@ describe("AppearanceSettings 按视图设置", () => {
     uiOverride.videoLayout = undefined;
   });
 
-  it("五个内容类型（含社交媒体与视频）各有一组按视图设置", () => {
+  it("六个内容类型（含社交媒体、视频与播客）各有一组按视图设置", () => {
     render(<AppearanceSettings />);
 
     const scrollRows = screen.getAllByText("appearance_view.scroll_read");
-    expect(scrollRows).toHaveLength(5);
+    expect(scrollRows).toHaveLength(6);
   });
 
   it("视频视图有「每行视频数」设置（issue #11）", () => {
@@ -604,7 +604,7 @@ describe("AppearanceSettings 按视图设置", () => {
     render(<AppearanceSettings />);
 
     // 旧版要先去通用选「按视图单独设」才出现，现在四个视图的行常显
-    expect(screen.getAllByText("appearance_view.scroll_read")).toHaveLength(5);
+    expect(screen.getAllByText("appearance_view.scroll_read")).toHaveLength(6);
   });
 
   it("分界限改为随布局自动联动：外观设置不再暴露任何分界限开关或说明（2026-11-25）", () => {

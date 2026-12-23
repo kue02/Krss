@@ -23,6 +23,11 @@ type Entry struct {
 	// （与订阅级/全局的 auto_translate 三态是「或」的关系，见前端 EntryContent）。
 	AutoTranslate bool
 	AutoSummary   bool
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// 播客/音频媒体（迁移 49）：RSS <enclosure type="audio/*"> 落库，供播客视图与详情播放器使用。
+	// 普通文章条目为 nil，老数据零变化。
+	EnclosureURL    *string
+	EnclosureType   *string
+	DurationSeconds *int
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }

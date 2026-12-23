@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { EntryListItem } from "@/components/entry-list/EntryListItem";
 import { PictureItem } from "@/components/picture-masonry/PictureItem";
+import { PodcastEpisodeRow } from "@/components/podcast/PodcastEpisodeRow";
 import type {
   ContentType,
   Entry,
@@ -29,6 +30,9 @@ function toPreviewEntry(item: FeedPreviewEntry, index: number): Entry {
     thumbnailUrl: item.thumbnailUrl,
     author: item.author,
     publishedAt: item.publishedAt,
+    enclosureUrl: item.enclosureUrl,
+    enclosureType: item.enclosureType,
+    durationSeconds: item.durationSeconds,
     read: false,
     starred: false,
     muted: false,
@@ -67,14 +71,16 @@ export function ViewPreviewEntries({ type, feed }: ViewPreviewEntriesProps) {
     [feed.description, feed.siteUrl, feed.title, feed.url, type],
   );
 
-  // 图片视图只画有图的条目（与真正的瀑布流一致：没图不占位）
-  const items = useMemo(
-    () =>
-      type === "picture"
-        ? entries.filter((entry) => Boolean(entry.thumbnailUrl))
-        : entries,
-    [entries, type],
-  );
+  // 图片视图只画有图的条目（与真正的瀑布流一致：没图不占位）；播客视图只画带音频的条目
+  const items = useMemo(() => {
+    if (type === "picture") {
+      return entries.filter((entry) => Boolean(entry.thumbnailUrl));
+    }
+    if (type === "podcast") {
+      return entries.filter((entry) => Boolean(entry.enclosureUrl));
+    }
+    return entries;
+  }, [entries, type]);
 
   if (items.length === 0) {
     return (
@@ -96,6 +102,18 @@ export function ViewPreviewEntries({ type, feed }: ViewPreviewEntriesProps) {
           <div className="grid grid-cols-3 gap-2">
             {items.map((entry) => (
               <PictureItem key={entry.id} entry={entry} />
+            ))}
+          </div>
+        ) : type === "podcast" ? (
+          <div className="space-y-2">
+            {items.map((entry) => (
+              <PodcastEpisodeRow
+                key={entry.id}
+                entry={entry}
+                feed={previewFeed}
+                onOpen={() => undefined}
+                preview
+              />
             ))}
           </div>
         ) : (

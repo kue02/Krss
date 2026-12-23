@@ -203,10 +203,12 @@ func TestSettingsService_AppearanceSettings_Validate(t *testing.T) {
 
 	settings, err := svc.GetAppearanceSettings(context.Background())
 	require.NoError(t, err)
-	require.Len(t, settings.ContentTypes, 3)
+	// issue #13：老库已保存的列表没有 podcast，读取时补在末尾。
+	require.Len(t, settings.ContentTypes, 4)
 	require.Equal(t, "picture", settings.ContentTypes[0])
 	require.Equal(t, "article", settings.ContentTypes[1])
 	require.Equal(t, "video", settings.ContentTypes[2])
+	require.Equal(t, "podcast", settings.ContentTypes[3])
 }
 
 func TestSettingsService_GetNetworkSettings_StoredValues(t *testing.T) {

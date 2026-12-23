@@ -1435,6 +1435,11 @@ func (s *settingsService) GetAppearanceSettings(ctx context.Context) (*Appearanc
 	if len(contentTypes) == 0 {
 		return settings, nil
 	}
+	// issue #13：播客是新加的内容类型 —— 老库已保存的列表里没有它，升级后默认补上
+	// （否则所有老用户都看不到播客视图入口）；之后用户在设置里手动去掉仍会生效。
+	if !appearanceTypesContain(contentTypes, "podcast") {
+		contentTypes = append(contentTypes, "podcast")
+	}
 	settings.ContentTypes = contentTypes
 	return settings, nil
 }
@@ -1470,11 +1475,11 @@ func normalizeContentTypes(values []string) []string {
 	return ordered
 }
 
-var defaultAppearanceContentTypes = []string{"article", "social", "picture", "video", "notification"}
+var defaultAppearanceContentTypes = []string{"article", "social", "picture", "video", "podcast", "notification"}
 
 func isValidAppearanceContentType(value string) bool {
 	switch value {
-	case "article", "picture", "notification", "social", "video":
+	case "article", "picture", "notification", "social", "video", "podcast":
 		return true
 	default:
 		return false
@@ -1880,4 +1885,13 @@ func isValidShortToken(value string) bool {
 		}
 	}
 	return true
+}
+
+func appearanceTypesContain(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
 }
