@@ -1061,7 +1061,6 @@ function AuthenticatedApp() {
                 favoriteId={retainedDetailEntryId}
                 onClose={handleMobileBack}
                 onBack={handleMobileBack}
-                onOpenSources={handleOpenFavoriteSources}
                 isMobile
               />
             ) : (
@@ -1378,7 +1377,6 @@ function AuthenticatedApp() {
             <FavoritesDetail
               favoriteId={selectedEntryId}
               onClose={() => selectFavorite(null)}
-              onOpenSources={handleOpenFavoriteSources}
             />
           }
           showSidebar={showSidebar}

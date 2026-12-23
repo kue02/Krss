@@ -78,14 +78,39 @@ func zhihuCheckAuth(status int, body []byte) error {
 	return nil
 }
 
+// zhihuID 兼容知乎接口里时而是数字、时而是字符串的 id（如内容 id 可能是
+// "1001653673" 或 1001653673），统一按字符串处理，避免整段解析失败。
+type zhihuID string
+
+func (id *zhihuID) UnmarshalJSON(data []byte) error {
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed == "null" {
+		*id = ""
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var value string
+		if err := json.Unmarshal(data, &value); err != nil {
+			return err
+		}
+		*id = zhihuID(strings.TrimSpace(value))
+		return nil
+	}
+	*id = zhihuID(trimmed)
+	return nil
+}
+
+func (id zhihuID) String() string { return string(id) }
+
 type zhihuCollection struct {
-	ID        int64  `json:"id"`
-	Title     string `json:"title"`
-	ItemCount int    `json:"item_count"`
+	ID        zhihuID `json:"id"`
+	Title     string  `json:"title"`
+	ItemCount int     `json:"item_count"`
 }
 
 type zhihuPaging struct {
-	IsEnd bool `json:"is_end"`
+	IsEnd bool   `json:"is_end"`
+	Next  string `json:"next"`
 }
 
 type zhihuMe struct {
@@ -168,18 +193,20 @@ type zhihuMeResponse struct {
 	Data zhihuMe `json:"data"`
 }
 type zhihuContent struct {
-	Type        string `json:"type"`
-	ID          int64  `json:"id"`
-	Title       string `json:"title"`
-	URL         string `json:"url"`
-	Excerpt     string `json:"excerpt"`
-	Thumbnail   string `json:"thumbnail"`
-	ImageURL    string `json:"image_url"`
-	CreatedTime int64  `json:"created_time"`
-	UpdatedTime int64  `json:"updated_time"`
+	Type        string  `json:"type"`
+	ID          zhihuID `json:"id"`
+	Title       string  `json:"title"`
+	URL         string  `json:"url"`
+	Excerpt     string  `json:"excerpt"`
+	ExcerptNew  string  `json:"excerpt_new"`
+	Content     string  `json:"content"`
+	Thumbnail   string  `json:"thumbnail"`
+	ImageURL    string  `json:"image_url"`
+	CreatedTime int64   `json:"created_time"`
+	UpdatedTime int64   `json:"updated_time"`
 	Question    struct {
-		ID    int64  `json:"id"`
-		Title string `json:"title"`
+		ID    zhihuID `json:"id"`
+		Title string  `json:"title"`
 	} `json:"question"`
 	Author struct {
 		Name      string `json:"name"`
@@ -189,16 +216,68 @@ type zhihuContent struct {
 }
 
 type zhihuCollectionItem struct {
-	ID          int64        `json:"id"`
+	ID          zhihuID      `json:"id"`
 	CreatedTime int64        `json:"created_time"`
 	UpdatedTime int64        `json:"updated_time"`
 	Content     zhihuContent `json:"content"`
 }
 
+// zhihuActivity 个人动态（赞同的回答/文章等）；真源接口是
+// /api/v3/moments/{url_token}/activities，旧接口 /api/v4/members/{url_token}/activities 兜底。
+type zhihuActivity struct {
+	Verb        string       `json:"verb"`
+	Type        string       `json:"type"`
+	Target      zhihuContent `json:"target"`
+	Content     zhihuContent `json:"content"`
+	CreatedTime int64        `json:"created_time"`
+}
+
+func zhihuActivityIsVoteUp(verb string) bool {
+	v := strings.ToUpper(strings.TrimSpace(verb))
+	return strings.Contains(v, "VOTE_UP") || strings.Contains(v, "VOTEUP") || strings.Contains(v, "LIKE")
+}
+
+// zhihuActivityContent 取出「赞同」动作指向的内容（target，少数版本直接铺平或放在 content）。
+func zhihuActivityContent(act zhihuActivity) (zhihuContent, bool) {
+	if !zhihuActivityIsVoteUp(act.Verb) {
+		return zhihuContent{}, false
+	}
+	content := act.Target
+	if content.ID == "" && content.Type == "" {
+		content = act.Content
+	}
+	if content.ID == "" || content.Type == "" {
+		return zhihuContent{}, false
+	}
+	switch strings.ToLower(content.Type) {
+	case "answer", "article", "pin", "zvideo":
+		return content, true
+	default:
+		return zhihuContent{}, false
+	}
+}
+
+func zhihuVotedFolder(contentType string) string {
+	switch strings.ToLower(contentType) {
+	case "answer":
+		return "赞同的回答"
+	case "article":
+		return "赞同的文章"
+	case "pin":
+		return "赞同的想法"
+	case "zvideo":
+		return "赞同的视频"
+	default:
+		return "赞同"
+	}
+}
+
 type zhihuFavoriteMeta struct {
-	CollectionID int64  `json:"collectionId"`
-	ContentType  string `json:"contentType"`
-	ContentID    int64  `json:"contentId"`
+	// Origin 为空/collection = 收藏夹条目；vote = 赞同的内容。
+	Origin       string  `json:"origin,omitempty"`
+	CollectionID zhihuID `json:"collectionId,omitempty"`
+	ContentType  string  `json:"contentType"`
+	ContentID    zhihuID `json:"contentId"`
 }
 
 var zhihuTagPattern = regexp.MustCompile(`<[^>]+>`)
@@ -226,15 +305,15 @@ func zhihuItemURL(content zhihuContent) string {
 	}
 	switch content.Type {
 	case "answer":
-		if content.Question.ID > 0 && content.ID > 0 {
-			return fmt.Sprintf("https://www.zhihu.com/question/%d/answer/%d", content.Question.ID, content.ID)
+		if content.Question.ID != "" && content.ID != "" {
+			return fmt.Sprintf("https://www.zhihu.com/question/%s/answer/%s", content.Question.ID, content.ID)
 		}
 	case "article":
-		return fmt.Sprintf("https://zhuanlan.zhihu.com/p/%d", content.ID)
+		return fmt.Sprintf("https://zhuanlan.zhihu.com/p/%s", content.ID)
 	case "pin":
-		return fmt.Sprintf("https://www.zhihu.com/pin/%d", content.ID)
+		return fmt.Sprintf("https://www.zhihu.com/pin/%s", content.ID)
 	case "question":
-		return fmt.Sprintf("https://www.zhihu.com/question/%d", content.ID)
+		return fmt.Sprintf("https://www.zhihu.com/question/%s", content.ID)
 	}
 	return "https://www.zhihu.com/"
 }
@@ -293,10 +372,12 @@ func (a *zhihuFavoriteAdapter) Fetch(ctx context.Context, client *http.Client, c
 	}
 
 	items := make([]model.Favorite, 0, 64)
+	// 同一内容可能既在收藏夹又被赞同；收藏夹优先（保留收藏夹名），赞同列表只补收藏夹里没有的。
+	seenContent := make(map[string]bool)
 	for _, collection := range collections {
 		collectionTruncated := false
 		for offset, page := 0, 1; page <= a.pagesPerCap; offset, page = offset+20, page+1 {
-			fullURL := fmt.Sprintf("%s/api/v4/collections/%d/items?offset=%d&limit=20", a.baseURL, collection.ID, offset)
+			fullURL := fmt.Sprintf("%s/api/v4/collections/%s/items?offset=%d&limit=20", a.baseURL, url.PathEscape(collection.ID.String()), offset)
 			body, status, err := a.do(ctx, client, http.MethodGet, fullURL, cookie, nil)
 			if err != nil {
 				return nil, false, fmt.Errorf("获取知乎收藏夹「%s」失败: %w", collection.Title, err)
@@ -313,7 +394,7 @@ func (a *zhihuFavoriteAdapter) Fetch(ctx context.Context, client *http.Client, c
 			}
 			for _, rawItem := range resp.Data {
 				content := rawItem.Content
-				if content.ID == 0 && content.Type == "" && rawItem.ID != 0 {
+				if content.ID == "" && content.Type == "" && rawItem.ID != "" {
 					// 少数接口版本把内容字段直接铺在 item 上
 					plain, _ := json.Marshal(rawItem)
 					var direct zhihuContent
@@ -321,10 +402,11 @@ func (a *zhihuFavoriteAdapter) Fetch(ctx context.Context, client *http.Client, c
 						content = direct
 					}
 				}
-				if content.ID == 0 && content.Type == "" {
+				if content.ID == "" && content.Type == "" {
 					continue
 				}
-				excerpt := stripZhihuExcerpt(content.Excerpt)
+				excerpt := zhihuExcerpt(content)
+				seenContent[content.Type+":"+content.ID.String()] = true
 				cover := strings.TrimSpace(content.Thumbnail)
 				if cover == "" {
 					cover = strings.TrimSpace(content.ImageURL)
@@ -347,7 +429,7 @@ func (a *zhihuFavoriteAdapter) Fetch(ctx context.Context, client *http.Client, c
 				})
 				item := model.Favorite{
 					Source:       model.FavoriteSourceZhihu,
-					SourceItemID: fmt.Sprintf("%d:%s:%d", collection.ID, content.Type, content.ID),
+					SourceItemID: fmt.Sprintf("%s:%s:%s", collection.ID, content.Type, content.ID),
 					Title:        zhihuItemTitle(content, excerpt),
 					URL:          zhihuItemURL(content),
 					Author:       strings.TrimSpace(content.Author.Name),
@@ -381,15 +463,190 @@ func (a *zhihuFavoriteAdapter) Fetch(ctx context.Context, client *http.Client, c
 			truncated = true
 		}
 	}
+
+	// 3) 赞同的内容（回答 / 文章 / 想法 / 视频），补进同一份收藏视图
+	voted, votedTruncated, err := a.fetchVoted(ctx, client, cookie, urlToken)
+	if err != nil {
+		return nil, false, err
+	}
+	if votedTruncated {
+		truncated = true
+	}
+	for _, act := range voted {
+		content, ok := zhihuActivityContent(act)
+		if !ok {
+			continue
+		}
+		key := content.Type + ":" + content.ID.String()
+		if seenContent[key] {
+			continue
+		}
+		seenContent[key] = true
+		excerpt := zhihuExcerpt(content)
+		cover := strings.TrimSpace(content.Thumbnail)
+		if cover == "" {
+			cover = strings.TrimSpace(content.ImageURL)
+		}
+		if strings.HasPrefix(cover, "//") {
+			cover = "https:" + cover
+		}
+		authorURL := ""
+		if content.Author.URLToken != "" {
+			authorURL = "https://www.zhihu.com/people/" + content.Author.URLToken
+		}
+		published := content.CreatedTime
+		if published <= 0 {
+			published = content.UpdatedTime
+		}
+		votedAt := act.CreatedTime
+		if votedAt <= 0 {
+			votedAt = content.UpdatedTime
+		}
+		if votedAt <= 0 {
+			votedAt = content.CreatedTime
+		}
+		meta, _ := json.Marshal(zhihuFavoriteMeta{
+			Origin:      "vote",
+			ContentType: content.Type,
+			ContentID:   content.ID,
+		})
+		item := model.Favorite{
+			Source:       model.FavoriteSourceZhihu,
+			SourceItemID: fmt.Sprintf("vote:%s:%s", content.Type, content.ID),
+			Title:        zhihuItemTitle(content, excerpt),
+			URL:          zhihuItemURL(content),
+			Author:       strings.TrimSpace(content.Author.Name),
+			AuthorURL:    authorURL,
+			CoverURL:     cover,
+			Summary:      excerpt,
+			Folder:       zhihuVotedFolder(content.Type),
+			PublishedAt:  unixTimePtr(published),
+			SourceMeta:   string(meta),
+		}
+		if votedAt > 0 {
+			item.SavedAt = time.Unix(votedAt, 0).UTC()
+		}
+		items = append(items, item)
+	}
 	return items, truncated, nil
+}
+
+// fetchVoted 拉取「我赞同的内容」。知乎没有单独的赞同列表接口，赞同记录混在个人动态里：
+// 主用 /api/v3/moments/{token}/activities，返回 404/非 2xx 时退回 /api/v4/members/{token}/activities；
+// 只保留 verb 为 ANSWER_VOTE_UP / ARTICLE_VOTE_UP 等赞同动作且 target 是回答/文章/想法/视频的项。
+func (a *zhihuFavoriteAdapter) fetchVoted(ctx context.Context, client *http.Client, cookie, urlToken string) ([]zhihuActivity, bool, error) {
+	endpoints := []string{
+		fmt.Sprintf("%s/api/v3/moments/%s/activities?limit=20&desktop=true", a.baseURL, url.PathEscape(urlToken)),
+		fmt.Sprintf("%s/api/v4/members/%s/activities?limit=20&desktop=true", a.baseURL, url.PathEscape(urlToken)),
+	}
+	const maxPages = 25
+	var lastErr error
+	allNotFound := true
+	for _, endpoint := range endpoints {
+		activities := make([]zhihuActivity, 0, 32)
+		truncated := false
+		nextURL := endpoint
+		seenPages := make(map[string]bool)
+		ok := true
+		for page := 0; page < maxPages && nextURL != ""; page++ {
+			if seenPages[nextURL] {
+				break
+			}
+			seenPages[nextURL] = true
+			body, status, err := a.do(ctx, client, http.MethodGet, nextURL, cookie, nil)
+			if err != nil {
+				lastErr = fmt.Errorf("获取知乎赞同内容失败: %w", err)
+				allNotFound = false
+				ok = false
+				break
+			}
+			if status == http.StatusUnauthorized || status == http.StatusForbidden {
+				return nil, false, fmt.Errorf("%w: 知乎 Cookie 未登录或已过期", ErrFavoriteLoginRequired)
+			}
+			if status < 200 || status >= 300 {
+				lastErr = fmt.Errorf("知乎赞同内容接口返回 HTTP %d: %s", status, strings.TrimSpace(string(body[:minInt(len(body), 160)])))
+				if status != http.StatusNotFound {
+					allNotFound = false
+				}
+				ok = false
+				break
+			}
+			var resp struct {
+				Data   []zhihuActivity `json:"data"`
+				Paging zhihuPaging     `json:"paging"`
+			}
+			if err := json.Unmarshal(body, &resp); err != nil {
+				lastErr = fmt.Errorf("解析知乎赞同内容失败: %w", err)
+				allNotFound = false
+				ok = false
+				break
+			}
+			activities = append(activities, resp.Data...)
+			if resp.Paging.IsEnd || len(resp.Data) == 0 {
+				break
+			}
+			next := strings.TrimSpace(resp.Paging.Next)
+			if next == "" {
+				// 没给 next 时按 offset 翻页（部分接口版本只认 offset）
+				parsed, err := url.Parse(endpoint)
+				if err != nil {
+					break
+				}
+				q := parsed.Query()
+				q.Set("offset", strconv.Itoa((page+1)*20))
+				parsed.RawQuery = q.Encode()
+				next = parsed.String()
+			} else if strings.HasPrefix(next, "/") {
+				next = a.baseURL + next
+			}
+			if page == maxPages-1 {
+				truncated = true
+			}
+			nextURL = next
+		}
+		if ok {
+			return activities, truncated, nil
+		}
+	}
+	if allNotFound {
+		// 两个动态接口都 404：视为当前接口版本不支持/无动态，不阻断收藏夹同步。
+		return nil, false, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("获取知乎赞同内容失败")
+	}
+	return nil, false, lastErr
+}
+
+// zhihuExcerpt 摘要优先 excerpt / excerpt_new，没有时从正文 HTML 里裁一段。
+func zhihuExcerpt(content zhihuContent) string {
+	raw := strings.TrimSpace(content.Excerpt)
+	if raw == "" {
+		raw = strings.TrimSpace(content.ExcerptNew)
+	}
+	if raw == "" {
+		raw = strings.TrimSpace(content.Content)
+	}
+	text := stripZhihuExcerpt(raw)
+	runes := []rune(text)
+	if len(runes) > 240 {
+		text = string(runes[:240]) + "…"
+	}
+	return text
 }
 
 func (a *zhihuFavoriteAdapter) Remove(ctx context.Context, client *http.Client, cookie string, fav model.Favorite) error {
 	var meta zhihuFavoriteMeta
-	if err := json.Unmarshal([]byte(fav.SourceMeta), &meta); err != nil || meta.CollectionID == 0 || meta.ContentID == 0 {
+	if err := json.Unmarshal([]byte(fav.SourceMeta), &meta); err != nil || meta.ContentID == "" {
+		return fmt.Errorf("知乎收藏条目缺少内容信息，无法取消收藏")
+	}
+	if meta.Origin == "vote" {
+		return a.removeVoted(ctx, client, cookie, meta)
+	}
+	if meta.CollectionID == "" {
 		return fmt.Errorf("知乎收藏条目缺少收藏夹信息，无法取消收藏")
 	}
-	fullURL := fmt.Sprintf("%s/api/v4/collections/%d/items/%d", a.baseURL, meta.CollectionID, meta.ContentID)
+	fullURL := fmt.Sprintf("%s/api/v4/collections/%s/items/%s", a.baseURL, url.PathEscape(meta.CollectionID.String()), url.PathEscape(meta.ContentID.String()))
 	body, status, err := a.do(ctx, client, http.MethodDelete, fullURL, cookie, nil)
 	if err != nil {
 		return fmt.Errorf("知乎取消收藏失败: %w", err)
@@ -403,6 +660,38 @@ func (a *zhihuFavoriteAdapter) Remove(ctx context.Context, client *http.Client, 
 	}
 	if status < 200 || status >= 300 {
 		return fmt.Errorf("知乎取消收藏失败: HTTP %d %s", status, strings.TrimSpace(string(body[:minInt(len(body), 120)])))
+	}
+	return nil
+}
+
+// removeVoted 取消对回答/文章/想法/视频的赞同（POST .../{id}/voters {"vote":0}）。
+func (a *zhihuFavoriteAdapter) removeVoted(ctx context.Context, client *http.Client, cookie string, meta zhihuFavoriteMeta) error {
+	var resource string
+	switch strings.ToLower(meta.ContentType) {
+	case "answer":
+		resource = "answers"
+	case "article":
+		resource = "articles"
+	case "pin":
+		resource = "pins"
+	case "zvideo":
+		resource = "zvideos"
+	default:
+		return fmt.Errorf("不支持取消该知乎赞同内容的收藏")
+	}
+	fullURL := fmt.Sprintf("%s/api/v4/%s/%s/voters", a.baseURL, resource, url.PathEscape(meta.ContentID.String()))
+	body, status, err := a.do(ctx, client, http.MethodPost, fullURL, cookie, strings.NewReader(`{"vote":0}`))
+	if err != nil {
+		return fmt.Errorf("知乎取消赞同失败: %w", err)
+	}
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return fmt.Errorf("%w: 知乎 Cookie 未登录或已过期", ErrFavoriteLoginRequired)
+	}
+	if status == http.StatusNotFound {
+		return nil
+	}
+	if status < 200 || status >= 300 {
+		return fmt.Errorf("知乎取消赞同失败: HTTP %d %s", status, strings.TrimSpace(string(body[:minInt(len(body), 120)])))
 	}
 	return nil
 }

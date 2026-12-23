@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -78,6 +79,125 @@ func TestZhihuAdapter_FetchAndRemove(t *testing.T) {
 	require.Equal(t, http.MethodDelete, deleteMethod)
 	require.Contains(t, deleteSigned, "2.0_")
 	mu.Unlock()
+}
+
+func TestZhihuAdapter_StringIDsAndVotedActivities(t *testing.T) {
+	var mu sync.Mutex
+	var voteMethod, votePath, voteBody string
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v4/me":
+			_, _ = w.Write([]byte(`{"id":"e8002099d78754129be0180a00890361","url_token":"tester","name":"Tester"}`))
+		case r.URL.Path == "/api/v4/people/tester/collections":
+			// 收藏夹 id 也返回字符串
+			_, _ = w.Write([]byte(`{"data":[{"id":"11","title":"我的收藏","item_count":2}],"paging":{"is_end":true}}`))
+		case r.URL.Path == "/api/v4/collections/11/items":
+			// 真实知乎接口 content.id / question.id 是字符串，曾导致 int64 反序列化失败
+			_, _ = w.Write([]byte(`{
+				"data":[
+					{"created_time":1700000000,"content":{"type":"answer","id":"101","url":"/question/9/answer/101","excerpt":"<em>回答</em>摘要","created_time":1690000000,"question":{"id":"9","title":"问题标题"},"author":{"name":"张三","url_token":"zhangsan"}}},
+					{"created_time":1700000100,"content":{"type":"article","id":"202","title":"文章标题","url":"https://zhuanlan.zhihu.com/p/202","excerpt":"文章摘要","created_time":1690000100,"author":{"name":"李四","url_token":"lisi"}}}
+				],"paging":{"is_end":true}}`))
+		case r.URL.Path == "/api/v3/moments/tester/activities":
+			// 赞同动态：101 已在收藏夹（去重），303 是赞同的文章，404 是赞同的回答；非赞同动作忽略
+			_, _ = w.Write([]byte(`{"data":[
+				{"verb":"ANSWER_VOTE_UP","type":"feed","created_time":1700000200,"target":{"type":"answer","id":"101","excerpt":"重复","question":{"id":"9","title":"问题标题"},"author":{"name":"张三","url_token":"zhangsan"}}},
+				{"verb":"QUESTION_FOLLOW","type":"feed","created_time":1700000250,"target":{"type":"question","id":"777","title":"只关注的问题"}},
+				{"verb":"ARTICLE_VOTE_UP","type":"feed","created_time":1700000300,"target":{"type":"article","id":"303","title":"赞同的文章","excerpt_new":"来自赞同的文章摘要","image_url":"//pic.example.com/vote.jpg","created_time":1690000300,"author":{"name":"王五","url_token":"wangwu"}}},
+				{"verb":"ANSWER_VOTE_UP","type":"feed","created_time":1700000400,"target":{"type":"answer","id":"404","content":"<p>赞同的回答<b>正文</b></p>","created_time":1690000400,"question":{"id":"10","title":"另一个问题"},"author":{"name":"赵六","url_token":"zhaoliu"}}}
+			],"paging":{"is_end":true}}`))
+		case r.URL.Path == "/api/v4/answers/404/voters" && r.Method == http.MethodPost:
+			raw, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			voteMethod, votePath, voteBody = r.Method, r.URL.Path, string(raw)
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"success":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	adapter := service.NewZhihuFavoriteAdapter(server.URL)
+	items, truncated, err := adapter.Fetch(context.Background(), server.Client(), "z_c0=zzz")
+	require.NoError(t, err)
+	require.False(t, truncated)
+	require.Len(t, items, 4)
+
+	require.Equal(t, "11:answer:101", items[0].SourceItemID)
+	require.Equal(t, "https://www.zhihu.com/question/9/answer/101", items[0].URL)
+	require.Equal(t, "文章标题", items[1].Title)
+
+	votedArticle := items[2]
+	require.Equal(t, "vote:article:303", votedArticle.SourceItemID)
+	require.Equal(t, "赞同的文章", votedArticle.Title)
+	require.Equal(t, "https://zhuanlan.zhihu.com/p/303", votedArticle.URL)
+	require.Equal(t, "赞同的文章", votedArticle.Folder)
+	require.Equal(t, "来自赞同的文章摘要", votedArticle.Summary)
+	require.Equal(t, "https://pic.example.com/vote.jpg", votedArticle.CoverURL)
+	require.Equal(t, int64(1700000300), votedArticle.SavedAt.Unix())
+
+	votedAnswer := items[3]
+	require.Equal(t, "vote:answer:404", votedAnswer.SourceItemID)
+	require.Equal(t, "另一个问题 · 赵六", votedAnswer.Title)
+	require.Equal(t, "https://www.zhihu.com/question/10/answer/404", votedAnswer.URL)
+	require.Equal(t, "赞同的回答", votedAnswer.Folder)
+	require.Equal(t, "赞同的回答正文", votedAnswer.Summary)
+
+	// 取消赞同走 /voters {"vote":0}
+	require.NoError(t, adapter.Remove(context.Background(), server.Client(), "z_c0=zzz", votedAnswer))
+	mu.Lock()
+	require.Equal(t, http.MethodPost, voteMethod)
+	require.Equal(t, "/api/v4/answers/404/voters", votePath)
+	require.JSONEq(t, `{"vote":0}`, voteBody)
+	mu.Unlock()
+}
+
+func TestZhihuAdapter_VotedFallbackToV4Activities(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v4/me":
+			_, _ = w.Write([]byte(`{"id":"u1","url_token":"tester","name":"Tester"}`))
+		case "/api/v4/people/tester/collections":
+			_, _ = w.Write([]byte(`{"data":[],"paging":{"is_end":true}}`))
+		case "/api/v3/moments/tester/activities":
+			http.NotFound(w, r)
+		case "/api/v4/members/tester/activities":
+			_, _ = w.Write([]byte(`{"data":[{"verb":"ANSWER_VOTE_UP","created_time":1700000500,"target":{"type":"answer","id":"505","content":"<p>兜底接口的回答</p>","question":{"id":"12","title":"兜底问题"},"author":{"name":"小明"}}}],"paging":{"is_end":true}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	adapter := service.NewZhihuFavoriteAdapter(server.URL)
+	items, truncated, err := adapter.Fetch(context.Background(), server.Client(), "z_c0=zzz")
+	require.NoError(t, err)
+	require.False(t, truncated)
+	require.Len(t, items, 1)
+	require.Equal(t, "vote:answer:505", items[0].SourceItemID)
+	require.Equal(t, "赞同的回答", items[0].Folder)
+	require.Equal(t, "兜底接口的回答", items[0].Summary)
+}
+
+func TestZhihuAdapter_VotedEndpointsNotFoundDoesNotBreakCollections(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v4/me":
+			_, _ = w.Write([]byte(`{"id":"u1","url_token":"tester","name":"Tester"}`))
+		case "/api/v4/people/tester/collections":
+			_, _ = w.Write([]byte(`{"data":[],"paging":{"is_end":true}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	adapter := service.NewZhihuFavoriteAdapter(server.URL)
+	items, _, err := adapter.Fetch(context.Background(), server.Client(), "z_c0=zzz")
+	require.NoError(t, err)
+	require.Empty(t, items)
 }
 
 func TestBilibiliAdapter_FetchAndRemove(t *testing.T) {

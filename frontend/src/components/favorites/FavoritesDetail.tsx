@@ -26,7 +26,6 @@ import {
 interface FavoritesDetailProps {
   favoriteId: string | null;
   onClose: () => void;
-  onOpenSources: () => void;
   onBack?: () => void;
   isMobile?: boolean;
 }
@@ -59,7 +58,6 @@ function isBilibiliUrl(url: string): boolean {
 export function FavoritesDetail({
   favoriteId,
   onClose,
-  onOpenSources,
   onBack,
   isMobile,
 }: FavoritesDetailProps) {
@@ -306,28 +304,6 @@ export function FavoritesDetail({
               {t("favorites.no_summary")}
             </p>
           )}
-
-          <div className="mt-8 rounded-xl border border-border/60 bg-secondary/30 p-4">
-            <div className="text-sm text-muted-foreground">
-              {t("favorites.origin_hint", { source: meta.label })}
-            </div>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <a
-                href={item.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
-              >
-                <ExternalLink className="size-3.5" />
-                {t("favorites.open_original")}
-              </a>
-              {!onOpenSources ? null : (
-                <Button size="sm" variant="secondary" onPress={onOpenSources}>
-                  {t("favorites.manage_sources")}
-                </Button>
-              )}
-            </div>
-          </div>
 
           {/* 插件面板：评论类插件按原站 URL 命中，收藏里的视频/文章同样能看评论。 */}
           <PluginPanel
