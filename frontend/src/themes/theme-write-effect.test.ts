@@ -1,7 +1,15 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { listImportedThemes } from "./imported-themes";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { LS_KEYS, writeLocalValue } from "@/lib/settings-storage";
+import {
+  IMPORTED_THEMES_CHANGED_EVENT,
+  listImportedThemes,
+  removeImportedTheme,
+  upsertImportedTheme,
+  type ImportedTheme,
+} from "./imported-themes";
 import {
   applyThemeWrite,
+  isThemeWritten,
   THEME_LIGHT_PREFERENCE,
   THEME_DARK_PREFERENCE,
   THEME_WRITE_LIMITS,
@@ -211,5 +219,65 @@ describe("三道闸（语义照搬原内置服务 extractThemesFromVSIX）", () 
       messages: [{ key: THEME_WRITE_MESSAGE_KEYS.empty }],
       selections: [],
     });
+  });
+});
+
+describe("isThemeWritten：source 集合按库版本缓存", () => {
+  const imported = (id: string, source: string): ImportedTheme => ({
+    id,
+    name: id,
+    mode: "dark",
+    source,
+    tokens: { "--background": "#011627" },
+    importedAt: 1,
+  });
+
+  it("重复推导不再每行重读整库（存储读取计数）", () => {
+    upsertImportedTheme(imported("vsc-acme-a", "acme.a"));
+    // 预热：第一次推导把整座库读一遍并建缓存
+    expect(isThemeWritten("acme.a")).toBe(true);
+
+    const getItem = vi.spyOn(Storage.prototype, "getItem");
+    try {
+      const rows = Array.from({ length: 200 }, (_, index) => `acme.row-${index}`);
+      expect(rows.map((id) => isThemeWritten(id))).toEqual(rows.map(() => false));
+      expect(isThemeWritten("acme.a")).toBe(true);
+      expect(isThemeWritten({ extensionId: "acme.a", themes: [] })).toBe(true);
+      // 200+ 次推导：整库读取 0 次（缓存命中）
+      expect(getItem).not.toHaveBeenCalled();
+    } finally {
+      getItem.mockRestore();
+    }
+  });
+
+  it("写库 / 删主题 / 事件广播 / 整库被清掉后缓存都失效", () => {
+    upsertImportedTheme(imported("vsc-acme-a", "acme.a"));
+    expect(isThemeWritten("acme.a")).toBe(true);
+    expect(isThemeWritten("acme.b")).toBe(false);
+
+    // 写库
+    upsertImportedTheme(imported("vsc-acme-b", "acme.b"));
+    expect(isThemeWritten("acme.b")).toBe(true);
+
+    // 删主题
+    removeImportedTheme("vsc-acme-a");
+    expect(isThemeWritten("acme.a")).toBe(false);
+    expect(isThemeWritten("acme.b")).toBe(true);
+
+    // 库内容被别处直接改过（键还在、不经写路径），只有事件广播能让缓存失效
+    writeLocalValue(LS_KEYS.importedThemes, JSON.stringify([imported("vsc-acme-c", "acme.c")]));
+    const getItem = vi.spyOn(Storage.prototype, "getItem");
+    try {
+      window.dispatchEvent(new Event(IMPORTED_THEMES_CHANGED_EVENT));
+      expect(isThemeWritten("acme.c")).toBe(true);
+      // 失效后重读整座库一次
+      expect(getItem.mock.calls.filter(([key]) => key === LS_KEYS.importedThemes.key)).toHaveLength(1);
+    } finally {
+      getItem.mockRestore();
+    }
+
+    // 整库被别处清掉（绕开写路径、也不发事件）也要失效
+    window.localStorage.clear();
+    expect(isThemeWritten("acme.c")).toBe(false);
   });
 });

@@ -22,8 +22,9 @@ import {
 import { setDarkTheme, setLightTheme } from "@/hooks/useTheme";
 import {
   IMPORTED_THEMES_CHANGED_EVENT,
-  listImportedThemes,
-  upsertImportedTheme,
+  importedThemeSources,
+  upsertImportedThemes,
+  type ImportedTheme,
 } from "./imported-themes";
 import { convertVscodeTheme, parseVscodeThemeJson, vscodeThemeSlug } from "./vscode-theme";
 
@@ -171,7 +172,7 @@ export function parseThemeWriteInput(value: unknown): ThemeWriteInput | null {
 }
 
 /**
- * 写主题库：先过三道闸，再逐条转换 + 落盘，回三个计数与提示 / 选中项。
+ * 写主题库：先过三道闸，再逐条转换，最后**一次性**落盘，回三个计数与提示 / 选中项。
  *
  * `limits` 仅供单测注入小上限；运行时一律用 {@link THEME_WRITE_LIMITS}。
  */
@@ -184,6 +185,7 @@ export async function applyThemeWrite(
   let failed = 0;
   let firstLightId: string | null = null;
   let firstDarkId: string | null = null;
+  const written: ImportedTheme[] = [];
 
   for (const theme of gateThemes(input.themes, limits)) {
     if (theme.hasInclude) {
@@ -198,7 +200,7 @@ export async function applyThemeWrite(
       // id 纳入扩展标识：不同扩展可能有同名主题（如多个 "One Dark Pro"），
       // 只用 name 生成会在 upsert 时静默覆盖、丢掉配色。
       const id = vscodeThemeSlug(`${input.extensionId}-${name}`);
-      upsertImportedTheme({
+      written.push({
         id,
         name,
         mode: converted.mode,
@@ -218,6 +220,10 @@ export async function applyThemeWrite(
       failed += 1;
     }
   }
+
+  // 一次导入多个主题只写库一次（逐条写是 O(条数 × 库字节数) 的整库读改写）。
+  // 没有任何主题转换成功时不落盘、不发事件、不推同步。
+  upsertImportedThemes(written);
 
   const messages: HostEffectMessage[] = [];
   if (applied > 0) messages.push({ key: THEME_WRITE_MESSAGE_KEYS.success, args: { n: applied } });
@@ -239,6 +245,9 @@ export async function applyThemeWrite(
  *
  * 入参两种都认：完整入参 `{ extensionId, themes }`，或行 props 里取出来的扩展 id 字符串
  * （`rowState.keyProp` 指向的那个值）。
+ *
+ * 行态推导会对每一行调一次：source 集合按库版本缓存（见 `importedThemeSources`），
+ * 库没变就不再重读整座主题库 —— 推导开销从 O(行数 × 库字节数) 降到一次整库读 + O(行数)。
  */
 export function isThemeWritten(input: unknown): boolean {
   const extensionId =
@@ -246,7 +255,7 @@ export function isThemeWritten(input: unknown): boolean {
       ? input
       : parseThemeWriteInput(input)?.extensionId ?? "";
   if (extensionId === "") return false;
-  return listImportedThemes().some((theme) => theme.source === extensionId);
+  return importedThemeSources().has(extensionId);
 }
 
 registerHostEffectPreference(THEME_LIGHT_PREFERENCE, (value) => setLightTheme(value));
