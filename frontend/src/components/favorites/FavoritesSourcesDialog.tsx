@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Modal, TextArea } from "@heroui/react";
-import { CheckCircle2, CircleAlert, LogOut, QrCode, RefreshCw } from "lucide-react";
+import { Check, CheckCircle2, CircleAlert, Copy, LogOut, QrCode, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   useFavoriteStatus,
@@ -16,6 +16,7 @@ import {
   type BilibiliLoginQRCode,
   type ZhihuLoginQRCode,
 } from "@/plugins/api";
+import { getSiteCredential } from "@/api";
 import { showToast } from "@/stores/toast-store";
 import {
   FAVORITE_SOURCE_ORDER,
@@ -340,6 +341,26 @@ function SourceCard({
     status.configured && status.source !== "x"
       ? t("favorites.cookie_replace_placeholder")
       : placeholder;
+  const [copied, setCopied] = useState(false);
+
+  const handleCopyCookie = async () => {
+    try {
+      let value = draft.trim();
+      if (!value && status.configured) {
+        const cred = await getSiteCredential(status.source);
+        value = cred.cookie ?? "";
+      }
+      if (!value) {
+        showToast(t("actions.copy_failed"));
+        return;
+      }
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      showToast(t("actions.copy_failed"));
+    }
+  };
 
   return (
     <div className="rounded-xl border border-border/60 p-3" data-testid={`favorite-source-${status.source}`}>
@@ -402,14 +423,27 @@ function SourceCard({
         </div>
       )}
 
-      <TextArea
-        aria-label={t("favorites.cookie_input_label", { source: status.name })}
-        value={draft}
-        onChange={(event) => onDraftChange(event.target.value)}
-        rows={2}
-        className="mt-2 w-full font-mono text-xs"
-        placeholder={placeholderText}
-      />
+      <div className="mt-2 flex items-start gap-1.5">
+        <TextArea
+          aria-label={t("favorites.cookie_input_label", { source: status.name })}
+          value={draft}
+          onChange={(event) => onDraftChange(event.target.value)}
+          rows={2}
+          className="w-full flex-1 font-mono text-xs"
+          placeholder={placeholderText}
+        />
+        <Button
+          size="sm"
+          variant="secondary"
+          isIconOnly
+          aria-label={t("actions.copy")}
+          isDisabled={isSaving || (!draft.trim() && !status.configured)}
+          onPress={() => void handleCopyCookie()}
+          className="mt-0.5 shrink-0"
+        >
+          {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+        </Button>
+      </div>
 
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         <Button
