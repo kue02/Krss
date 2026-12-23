@@ -37,6 +37,13 @@ import { cn } from "@/lib/utils";
 import { BiliNativePlayer } from "@/components/video/BiliNativePlayer";
 import { ArticleVideo } from "@/components/ui/article-video";
 import { PluginPanel } from "@/plugins/PluginPanel";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { RefreshCw } from "lucide-react";
 
 interface VideoDetailProps {
   entryId: string;
@@ -105,7 +112,13 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
     autoTranslate,
     targetLanguage,
   });
-  const { aiSummary, isLoadingSummary, summaryError, handleToggleSummary } = useAISummary({
+  const {
+    aiSummary,
+    isLoadingSummary,
+    summaryError,
+    handleToggleSummary,
+    handleRegenerateSummary,
+  } = useAISummary({
     entry,
     isReadableActive,
     readableContent,
@@ -403,9 +416,19 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
             </header>
 
             {aiSummary && (
-              <div className="mt-3 rounded-xl border border-border/60 bg-card/50 p-3 text-sm leading-relaxed text-foreground/80 whitespace-pre-line">
-                {aiSummary}
-              </div>
+              <ContextMenu>
+                <ContextMenuTrigger asChild>
+                  <div className="mt-3 rounded-xl border border-border/60 bg-card/50 p-3 text-sm leading-relaxed text-foreground/80 whitespace-pre-line">
+                    {aiSummary}
+                  </div>
+                </ContextMenuTrigger>
+                <ContextMenuContent>
+                  <ContextMenuItem onClick={() => void handleRegenerateSummary()}>
+                    <RefreshCw className="size-4 shrink-0 text-muted-foreground" />
+                    {t("entry.regenerate_summary")}
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
             )}
 
             {description && (

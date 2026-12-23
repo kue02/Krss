@@ -278,7 +278,7 @@ export function EntryContextMenuContent({
       {briefEnabled && (
         <ContextMenuItem
           onClick={() => {
-            void regenerateEntryBriefForEntry(entry.id).then((ok) => {
+            void regenerateEntryBriefForEntry(entry, { feed }).then((ok) => {
               if (!ok) showToast(t("entry.brief_regenerate_failed"));
             });
           }}

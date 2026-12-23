@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { Entry } from "@/types/api";
 import { useAISummary } from "./useAISummary";
 
@@ -178,3 +178,66 @@ describe("useAISummary 处理顺序（全文 → 翻译 → 摘要）", () => {
   });
 });
 
+describe("useAISummary 右键重新摘要", () => {
+  it("跳过缓存强制重新生成，替换旧摘要", async () => {
+    mockGetCachedSummary.mockResolvedValue("旧摘要");
+    mockStreamSummary.mockImplementation(() => summaryChunks(["新摘要"]));
+
+    const { result } = renderHook(() =>
+      useAISummary(baseOptions({ autoSummary: true })),
+    );
+    await waitFor(() => {
+      expect(result.current.aiSummary).toBe("旧摘要");
+    });
+
+    await act(async () => {
+      await result.current.handleRegenerateSummary();
+    });
+
+    expect(mockStreamSummary).toHaveBeenCalledTimes(1);
+    expect(mockStreamSummary.mock.calls[0]![0]).toMatchObject({
+      entryId: "entry-1",
+      force: true,
+    });
+    await waitFor(() => {
+      expect(result.current.aiSummary).toBe("新摘要");
+    });
+  });
+
+  it("全文/翻译未收敛时先排队，收敛后再带 force 生成", async () => {
+    mockGetCachedSummary.mockResolvedValue("旧摘要");
+    mockStreamSummary.mockImplementation(() => summaryChunks(["基于译文的新摘要"]));
+
+    const { result, rerender } = renderHook(
+      (props: { translationSettled: boolean }) =>
+        useAISummary(
+          baseOptions({
+            autoSummary: true,
+            translationSettled: props.translationSettled,
+            translatedContent: "<p>译文</p>",
+          }),
+        ),
+      { initialProps: { translationSettled: false } },
+    );
+    await waitFor(() => {
+      expect(result.current.aiSummary).toBe("旧摘要");
+    });
+
+    await act(async () => {
+      await result.current.handleRegenerateSummary();
+    });
+    expect(mockStreamSummary).not.toHaveBeenCalled();
+
+    rerender({ translationSettled: true });
+    await waitFor(() => {
+      expect(mockStreamSummary).toHaveBeenCalledTimes(1);
+    });
+    expect(mockStreamSummary.mock.calls[0]![0]).toMatchObject({
+      content: "<p>译文</p>",
+      force: true,
+    });
+    await waitFor(() => {
+      expect(result.current.aiSummary).toBe("基于译文的新摘要");
+    });
+  });
+});

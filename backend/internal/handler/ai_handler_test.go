@@ -48,6 +48,43 @@ func TestAIHandler_Summarize_CacheHit(t *testing.T) {
 	require.True(t, resp.Cached)
 }
 
+func TestAIHandler_Summarize_ForceSkipsCache(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockService := mock.NewMockAIService(ctrl)
+	h := handler.NewAIHandlerHelper(mockService)
+
+	e := newTestEcho()
+	reqBody := map[string]interface{}{
+		"entryId": "123",
+		"content": "test content",
+		"title":   "test title",
+		"force":   true,
+	}
+	req := newJSONRequest(http.MethodPost, "/ai/summarize", reqBody)
+	c, rec := newTestContext(e, req)
+
+	// force 不应读缓存；直接进入重新生成
+	textCh := make(chan string, 1)
+	textCh <- "fresh summary"
+	close(textCh)
+	mockService.EXPECT().
+		Summarize(gomock.Any(), int64(123), "test content", "test title", false).
+		Return(textCh, make(<-chan error), nil)
+	mockService.EXPECT().
+		SaveSummary(gomock.Any(), int64(123), false, "fresh summary").
+		Return(nil)
+	mockService.EXPECT().
+		FinishSummary(gomock.Any(), int64(123), false, "").
+		Return(nil)
+
+	err := h.Summarize(c)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), "fresh summary")
+}
+
 func TestAIHandler_Summarize_InvalidRequest(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()

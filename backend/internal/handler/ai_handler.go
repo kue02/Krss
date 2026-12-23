@@ -33,6 +33,8 @@ type summarizeRequest struct {
 	Content       string `json:"content"`
 	Title         string `json:"title"`
 	IsReadability bool   `json:"isReadability"`
+	// Force 跳过缓存强制重新生成（正文栏顶部摘要右键「重新摘要」）。
+	Force bool `json:"force,omitempty"`
 }
 
 type summarizeResponse struct {
@@ -357,17 +359,19 @@ func (h *AIHandler) Summarize(c echo.Context) error {
 
 	ctx := c.Request().Context()
 
-	// Check cache first
-	cached, err := h.service.GetCachedSummary(ctx, entryID, req.IsReadability)
-	if err != nil {
-		logger.Warn("ai summarize cache lookup failed", "module", "handler", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", err)
-	}
-	if cached != nil {
-		logger.Info("ai summarize cache hit", "module", "handler", "action", "fetch", "resource", "ai", "result", "ok", "entry_id", entryID, "cache", "hit")
-		return c.JSON(http.StatusOK, summarizeResponse{
-			Summary: cached.Summary,
-			Cached:  true,
-		})
+	// Check cache first（force 时跳过缓存，走重新生成；完成后 SaveSummary 覆盖旧缓存）
+	if !req.Force {
+		cached, err := h.service.GetCachedSummary(ctx, entryID, req.IsReadability)
+		if err != nil {
+			logger.Warn("ai summarize cache lookup failed", "module", "handler", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", err)
+		}
+		if cached != nil {
+			logger.Info("ai summarize cache hit", "module", "handler", "action", "fetch", "resource", "ai", "result", "ok", "entry_id", entryID, "cache", "hit")
+			return c.JSON(http.StatusOK, summarizeResponse{
+				Summary: cached.Summary,
+				Cached:  true,
+			})
+		}
 	}
 
 	// Generate summary with streaming

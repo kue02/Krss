@@ -1203,6 +1203,8 @@ export interface SummarizeRequest {
   content: string;
   title?: string;
   isReadability?: boolean;
+  /** 跳过缓存强制重新生成（正文栏顶部摘要右键「重新摘要」）。 */
+  force?: boolean;
 }
 
 export interface SummarizeResponse {

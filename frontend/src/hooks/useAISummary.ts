@@ -29,6 +29,8 @@ interface UseAISummaryReturn {
   isLoadingSummary: boolean;
   summaryError: string | null;
   handleToggleSummary: () => Promise<void>;
+  /** 跳过缓存强制重新生成（右键「重新摘要」）。 */
+  handleRegenerateSummary: () => Promise<void>;
 }
 
 export function useAISummary({
@@ -61,6 +63,8 @@ export function useAISummary({
   const cacheHitRef = useRef(false);
   // 用户在处理链还没跑完时点了摘要：等全文/翻译收敛后再补跑，不抢跑源内容。
   const pendingManualRef = useRef(false);
+  // 同上，但收敛后强制重新生成（右键「重新摘要」）。
+  const pendingRegenerateRef = useRef(false);
 
   const entryId = entry?.id;
 
@@ -79,6 +83,7 @@ export function useAISummary({
     cacheReadyRef.current = false;
     cacheHitRef.current = false;
     pendingManualRef.current = false;
+    pendingRegenerateRef.current = false;
     setCacheChecked(false);
   }, [entryId]);
 
@@ -137,7 +142,7 @@ export function useAISummary({
   }, [entryId, isReadableActive, targetLanguage]);
 
   const generateSummary = useCallback(
-    async (forReadability: boolean) => {
+    async (forReadability: boolean, force = false) => {
       if (!entry) return;
 
       if (summaryAbortRef.current) {
@@ -174,6 +179,7 @@ export function useAISummary({
             content,
             title: summaryTitle,
             isReadability: forReadability,
+            ...(force ? { force: true } : {}),
           },
           abortController.signal,
         );
@@ -234,6 +240,7 @@ export function useAISummary({
       // 全文 / 翻译还在跑：记下来，等链条收敛后自动用最终内容生成。
       summaryManuallyDisabledRef.current = false;
       pendingManualRef.current = true;
+      pendingRegenerateRef.current = false;
       return;
     }
 
@@ -255,6 +262,7 @@ export function useAISummary({
 
     summaryManuallyDisabledRef.current = false;
     pendingManualRef.current = false;
+    pendingRegenerateRef.current = false;
     await generateSummary(isReadableActive);
   }, [
     entry,
@@ -264,6 +272,21 @@ export function useAISummary({
     isReadableActive,
     generateSummary,
   ]);
+
+  const handleRegenerateSummary = useCallback(async () => {
+    if (!entry) return;
+    if (!gateReady) {
+      // 全文 / 翻译没收敛：等链条完成后再强制重新生成，避免拿源内容抢跑。
+      summaryManuallyDisabledRef.current = false;
+      pendingManualRef.current = true;
+      pendingRegenerateRef.current = true;
+      return;
+    }
+    summaryManuallyDisabledRef.current = false;
+    pendingManualRef.current = false;
+    pendingRegenerateRef.current = false;
+    await generateSummary(isReadableActive, true);
+  }, [entry, gateReady, isReadableActive, generateSummary]);
 
   // Auto-regenerate when readability mode changes
   useEffect(() => {
@@ -295,9 +318,9 @@ export function useAISummary({
     if (!gateReady) return;
     if (!autoSummary || !entry || isLoadingSummary) return;
     if (summaryManuallyDisabledRef.current) return;
+    if (pendingManualRef.current) return;
     if (aiSummary || summaryRequestedRef.current) return;
 
-    pendingManualRef.current = false;
     generateSummary(isReadableActive);
   }, [
     cacheChecked,
@@ -310,14 +333,17 @@ export function useAISummary({
     generateSummary,
   ]);
 
-  // 用户提前点了摘要：等全文/翻译收敛后补跑一次。
+  // 用户提前点了摘要：等全文/翻译收敛后补跑一次（右键重新摘要则强制跳过缓存）。
   useEffect(() => {
     if (!pendingManualRef.current) return;
     if (!cacheReadyRef.current || !gateReady) return;
-    if (!entry || isLoadingSummary || aiSummary) return;
+    const force = pendingRegenerateRef.current;
+    if (!entry || isLoadingSummary) return;
+    if (aiSummary && !force) return;
     pendingManualRef.current = false;
+    pendingRegenerateRef.current = false;
     summaryManuallyDisabledRef.current = false;
-    generateSummary(isReadableActive);
+    generateSummary(isReadableActive, force);
   }, [
     cacheChecked,
     gateReady,
@@ -333,5 +359,6 @@ export function useAISummary({
     isLoadingSummary,
     summaryError,
     handleToggleSummary,
+    handleRegenerateSummary,
   };
 }

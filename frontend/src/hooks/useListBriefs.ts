@@ -1,9 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { warmTranslate } from "@/api";
 import { stripHtml } from "@/lib/html-utils";
-import { resolveEntryAutoTranslate } from "@/lib/auto-translate";
-import { translateWorthPrefetching } from "@/services/entry-prefetch-plan";
-import { translationActions } from "@/stores/translation-store";
+import { prepareEntryBriefTranslation } from "@/services/entry-brief-translation";
 import {
   configureEntryBriefClient,
   requestEntryBrief,
@@ -96,45 +93,11 @@ export function useListBriefs({
   const requestAfterTranslation = async (entry: Entry): Promise<void> => {
     const gen = generationRef.current;
     const config = translateRef.current;
-    const shouldTranslate =
-      config.autoTranslate &&
-      resolveEntryAutoTranslate({
-        entry,
-        feed: config.feedsById?.get(entry.feedId),
-        aiSettings: { autoTranslate: config.autoTranslate },
-      });
-    const source = entry.content ?? entry.readableContent ?? "";
-    if (
-      shouldTranslate &&
-      !translationActions.isDisabled(entry.id) &&
-      source.trim()
-    ) {
-      let worth = true;
-      try {
-        worth = await translateWorthPrefetching(entry, config.targetLanguage);
-      } catch {
-        worth = true;
-      }
-      if (worth) {
-        const already = translationActions.get(
-          entry.id,
-          config.targetLanguage,
-          false,
-        )?.content;
-        if (!already) {
-          try {
-            await warmTranslate({
-              entryId: entry.id,
-              content: source,
-              title: entry.title ?? undefined,
-              isReadability: false,
-            });
-          } catch {
-            // 网络失败不挡摘要：后端拿不到译文会按「无翻译」回退源内容
-          }
-        }
-      }
-    }
+    await prepareEntryBriefTranslation(entry, {
+      feed: config.feedsById?.get(entry.feedId),
+      autoTranslate: config.autoTranslate,
+      targetLanguage: config.targetLanguage,
+    });
     if (gen !== generationRef.current) return;
     requestEntryBrief(entry.id);
   };

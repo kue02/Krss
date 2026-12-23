@@ -248,8 +248,13 @@ export function EntryContent({
   });
 
   // AI Summary hook：等全文与翻译都收敛后再生成；有译文时基于译文（目标语言）。
-  const { aiSummary, isLoadingSummary, summaryError, handleToggleSummary } =
-    useAISummary({
+  const {
+    aiSummary,
+    isLoadingSummary,
+    summaryError,
+    handleToggleSummary,
+    handleRegenerateSummary,
+  } = useAISummary({
       entry,
       isReadableActive,
       readableContent,
@@ -464,6 +469,7 @@ export function EntryContent({
       aiSummary={aiSummary}
       isLoadingSummary={isLoadingSummary}
       summaryError={summaryError}
+      onRegenerateSummary={handleRegenerateSummary}
       notice={cachePreviewNotice}
     />
   );

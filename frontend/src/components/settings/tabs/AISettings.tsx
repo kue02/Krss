@@ -33,6 +33,7 @@ import { Switch } from "@/components/ui/switch";
 import { Select } from "@/components/ui/select";
 import type { SelectOption } from "@/components/ui/select";
 import {
+  GroupLabel,
   SectionCard,
   SettingRow,
 } from "@/components/settings/settings-primitives";
@@ -1340,7 +1341,9 @@ export function AISettings() {
           </span>
         }
       >
-        <div className="divide-y divide-border/50">
+        <div>
+          <GroupLabel>{t("ai_settings.behavior_group_content")}</GroupLabel>
+          <div className="divide-y divide-border/50">
           <SettingRow
             label={t("ai_settings.summary_language")}
             hint={t("ai_settings.summary_language_hint")}
@@ -1428,32 +1431,6 @@ export function AISettings() {
           </div>
 
           <SettingRow
-            label={t("ai_settings.fallback_to_model")}
-            hint={t("ai_settings.fallback_to_model_hint")}
-          >
-            <Switch
-              className="shrink-0"
-              checked={settings.fallbackToModel !== false}
-              onCheckedChange={(checked) =>
-                handleChange("fallbackToModel", checked)
-              }
-            />
-          </SettingRow>
-
-          <SettingRow
-            label={t("ai_settings.ai_use_proxy")}
-            hint={t("ai_settings.ai_use_proxy_hint")}
-          >
-            <Switch
-              className="shrink-0"
-              checked={settings.useProxy === true}
-              onCheckedChange={(checked) =>
-                handleChange("useProxy", checked)
-              }
-            />
-          </SettingRow>
-
-          <SettingRow
             label={t("ai_settings.auto_translate")}
             hint={t("ai_settings.auto_translate_hint")}
           >
@@ -1492,6 +1469,42 @@ export function AISettings() {
             />
           </SettingRow>
 
+          </div>
+        </div>
+        <div className="border-t border-border/50">
+          <GroupLabel>{t("ai_settings.behavior_group_model")}</GroupLabel>
+          <div className="divide-y divide-border/50">
+          <SettingRow
+            label={t("ai_settings.fallback_to_model")}
+            hint={t("ai_settings.fallback_to_model_hint")}
+          >
+            <Switch
+              className="shrink-0"
+              checked={settings.fallbackToModel !== false}
+              onCheckedChange={(checked) =>
+                handleChange("fallbackToModel", checked)
+              }
+            />
+          </SettingRow>
+
+          <SettingRow
+            label={t("ai_settings.ai_use_proxy")}
+            hint={t("ai_settings.ai_use_proxy_hint")}
+          >
+            <Switch
+              className="shrink-0"
+              checked={settings.useProxy === true}
+              onCheckedChange={(checked) =>
+                handleChange("useProxy", checked)
+              }
+            />
+          </SettingRow>
+
+          </div>
+        </div>
+        <div className="border-t border-border/50">
+          <GroupLabel>{t("ai_settings.behavior_group_quality")}</GroupLabel>
+          <div className="divide-y divide-border/50">
           <SettingRow
             label={t("ai_settings.quality_rescore_on_full_text")}
             hint={t("ai_settings.quality_rescore_on_full_text_hint")}
@@ -1520,6 +1533,7 @@ export function AISettings() {
               className={cn(inputClass, "w-20 shrink-0")}
             />
           </SettingRow>
+          </div>
         </div>
       </SectionCard>
 

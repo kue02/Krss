@@ -33,6 +33,20 @@ export function EntryBriefLine({
 
   if (!featureEnabled) return null;
 
+  // 重写期间 pending 优先于旧内容：先显示同高骨架，失败时清掉 pending 会恢复旧句子。
+  if (pending) {
+    return (
+      <div
+        aria-hidden="true"
+        data-entry-brief-pending=""
+        className={cn("mt-1.5 flex items-center gap-1.5", className)}
+      >
+        <Sparkles className="size-3.5 shrink-0 text-primary/30" />
+        <span className="h-[13px] w-2/3 max-w-[28rem] animate-pulse rounded bg-muted/70" />
+      </div>
+    );
+  }
+
   if (item?.status === "ready" && item.brief) {
     return (
       <div
@@ -50,19 +64,6 @@ export function EntryBriefLine({
         <span className="min-w-0 flex-1 wrap-anywhere whitespace-normal">
           {item.brief}
         </span>
-      </div>
-    );
-  }
-
-  if (pending) {
-    return (
-      <div
-        aria-hidden="true"
-        data-entry-brief-pending=""
-        className={cn("mt-1.5 flex items-center gap-1.5", className)}
-      >
-        <Sparkles className="size-3.5 shrink-0 text-primary/30" />
-        <span className="h-[13px] w-2/3 max-w-[28rem] animate-pulse rounded bg-muted/70" />
       </div>
     );
   }

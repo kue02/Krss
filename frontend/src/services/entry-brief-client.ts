@@ -3,7 +3,11 @@ import {
   regenerateEntryBrief,
   warmEntryBriefs,
 } from "@/api";
+import { queryClient } from "@/lib/queryClient";
+import { prepareEntryBriefTranslation } from "@/services/entry-brief-translation";
 import { useEntryBriefStore } from "@/stores/entry-brief-store";
+import type { Entry, Feed } from "@/types/api";
+import type { AISettings } from "@/types/settings";
 
 /**
  * 条目页「一句话摘要」的客户端调度（模块级单例，列表只挂一份）。
@@ -240,26 +244,45 @@ async function poll(): Promise<void> {
 }
 
 /**
- * 右键「重写一句话摘要」：清服务端缓存并重新生成。
+ * 右键「重写一句话摘要」：先按「翻译 → 摘要」顺序把译文交代出去，再清服务端缓存重新生成。
  * 调用方（右键菜单）在失败时给 toast；成功后卡片会走 pending 骨架 → 新的一句话。
+ * 翻译失败 / 超时不挡重写，后端等不到译文会按源内容回退。
  */
 export async function regenerateEntryBriefForEntry(
-  entryId: string,
+  entry: Entry,
+  options: {
+    feed?: Feed;
+    autoTranslate?: boolean;
+    targetLanguage?: string;
+  } = {},
 ): Promise<boolean> {
-  if (!enabled || !entryId) return false;
+  if (!enabled || !entry.id) return false;
   const gen = generation;
+  const settings = queryClient.getQueryData<AISettings>(["aiSettings"]);
+  const autoTranslate = options.autoTranslate ?? settings?.autoTranslate ?? false;
+  const targetLanguage =
+    options.targetLanguage ?? settings?.summaryLanguage ?? language;
+  const store = useEntryBriefStore.getState();
+  // 先标 pending（卡片显示骨架），并把条目挂进 inFlight，换列表时能一并清掉。
+  inFlight.add(entry.id);
+  store.markPending([entry.id]);
   try {
-    await regenerateEntryBrief(entryId);
+    await prepareEntryBriefTranslation(entry, {
+      feed: options.feed,
+      autoTranslate,
+      targetLanguage,
+    });
     if (gen !== generation) return false;
-    const store = useEntryBriefStore.getState();
-    store.clearItem(entryId);
-    requested.add(keyOf(entryId));
-    inFlight.add(entryId);
-    startedAt.set(entryId, Date.now());
-    store.markPending([entryId]);
+    await regenerateEntryBrief(entry.id);
+    if (gen !== generation) return false;
+    requested.add(keyOf(entry.id));
+    startedAt.set(entry.id, Date.now());
     ensurePolling();
     return true;
   } catch {
+    inFlight.delete(entry.id);
+    startedAt.delete(entry.id);
+    useEntryBriefStore.getState().clearPending([entry.id]);
     return false;
   }
 }

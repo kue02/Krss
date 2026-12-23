@@ -55,6 +55,19 @@ describe("EntryBriefLine", () => {
     expect(line?.getAttribute("title")).toBeNull();
   });
 
+  it("重写期间 pending 优先于旧句子（先显示骨架）", () => {
+    useEntryBriefStore.setState({
+      featureEnabled: true,
+      pending: { "1": true },
+      items: {
+        "1": { brief: "旧的一句", status: "ready" },
+      },
+    });
+    const { container } = render(<EntryBriefLine entryId="1" />);
+    expect(container.querySelector("[data-entry-brief-pending]")).not.toBeNull();
+    expect(container.querySelector("[data-entry-brief]")).toBeNull();
+  });
+
   it("生成中显示一行骨架；失败后隐藏", () => {
     useEntryBriefStore.setState({
       featureEnabled: true,
