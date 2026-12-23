@@ -433,7 +433,19 @@ export function AutomationSettings() {
     );
   };
 
+  const viewNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const view of views) map.set(view.id, view.name);
+    return map;
+  }, [views]);
+
   const scopeLabel = (rule: FilterRule): string => {
+    if (rule.scopeType === "view") {
+      const name = rule.scopeId ? viewNames.get(rule.scopeId) : undefined;
+      return name
+        ? t("automation.scope_view_named", { name })
+        : t("automation.scope_view");
+    }
     if (rule.scopeType === "feed") {
       if (rule.scopeIds?.length) {
         return t("automation.scope_selected_count", { count: rule.scopeIds.length });

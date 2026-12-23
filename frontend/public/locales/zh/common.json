@@ -1926,7 +1926,12 @@
     "plugin_actions": "插件动作",
     "plugin_actions_hint": "停用的插件不在这里出现。",
     "plugin_action_field_required": "插件动作的「{{field}}」是必填的。",
-    "plugin_action_from": "来自插件 {{name}}"
+    "plugin_action_from": "来自插件 {{name}}",
+    "scope_view": "视图",
+    "scope_view_placeholder": "选择筛选视图",
+    "scope_view_hint": "单选：规则只作用于该视图筛出来的条目（沿用视图的范围与条件）",
+    "scope_view_empty_hint": "还没有保存的筛选视图：先在下方新建一个视图，或改用其它范围",
+    "scope_view_named": "视图「{{name}}」"
   },
   "search": {
     "title": "搜索",

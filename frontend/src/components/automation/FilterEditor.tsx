@@ -36,7 +36,7 @@ import { CONTENT_TYPE_ORDER } from "@/lib/content-type-meta";
 import type { ContentType } from "@/types/api";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useFolders } from "@/hooks/useFolders";
-import { useFilterPreview } from "@/hooks/useFilters";
+import { useFilterPreview, useFilters } from "@/hooks/useFilters";
 import { fetchPlugins } from "@/plugins/api";
 import type { PluginActionMeta, PluginMeta } from "@/plugins/types";
 import {
@@ -157,6 +157,7 @@ export function FilterEditor({
   const { t } = useTranslation();
   const { data: feeds } = useFeeds();
   const { data: folders } = useFolders();
+  const { data: filters } = useFilters();
   const preview = useFilterPreview();
 
   const isView = kind === "view";
@@ -327,8 +328,8 @@ export function FilterEditor({
     setPreviewResult(null);
   };
 
-  const scopeOptions = useMemo(
-    () => [
+  const scopeOptions = useMemo(() => {
+    const options = [
       {
         value: "all" as FilterScopeType,
         label: (
@@ -356,8 +357,30 @@ export function FilterEditor({
           </>
         ),
       },
-    ],
-    [t],
+    ];
+    // 「按视图」只给规则用（视图自身不能再按视图，后端也会拒）
+    if (!isView) {
+      options.push({
+        value: "view" as FilterScopeType,
+        label: (
+          <>
+            <Eye className="size-4" />
+            {t("automation.scope_view")}
+          </>
+        ),
+      });
+    }
+    return options;
+  }, [t, isView]);
+
+  /** 「按视图」范围可选的视图列表（保存的筛选视图，按名称排序） */
+  const viewOptions = useMemo(
+    () =>
+      [...(filters ?? [])]
+        .filter((filter) => filter.kind === "view")
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((view) => ({ value: view.id, label: view.name })),
+    [filters],
   );
 
   const fieldOptions = useMemo(
@@ -426,6 +449,10 @@ export function FilterEditor({
       !payload.scopeId &&
       (payload.scopeIds ?? []).length === 0
     ) {
+      return t("automation.invalid");
+    }
+    // 按视图范围：必须选一个保存的筛选视图
+    if (payload.scopeType === "view" && !payload.scopeId) {
       return t("automation.invalid");
     }
     for (const condition of payload.conditions) {
@@ -721,6 +748,30 @@ export function FilterEditor({
                   label: folder.name,
                 }))}
                 emptyLabel={t("automation.scope_folder_placeholder")}
+              />
+            )}
+            {draft.scopeType === "view" && !isView && (
+              // 按视图范围：单选一个保存的筛选视图，规则只作用于该视图筛出来的条目
+              // （语义 = 视图自身范围 + 视图条件；视图的排序/折叠只是展示，不算范围）。
+              <ScopeMultiPicker
+                single
+                ariaLabel={t("automation.scope_view")}
+                title={t("automation.scope_view")}
+                icon={<Eye className="size-4" />}
+                hint={
+                  viewOptions.length === 0
+                    ? t("automation.scope_view_empty_hint")
+                    : t("automation.scope_view_hint")
+                }
+                values={draft.scopeId ? [draft.scopeId] : []}
+                onValuesChange={(values) =>
+                  update({
+                    scopeId: values[0],
+                    scopeIds: [],
+                  })
+                }
+                options={viewOptions}
+                emptyLabel={t("automation.scope_view_placeholder")}
               />
             )}
             {draft.scopeType === "feed" && (

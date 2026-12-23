@@ -14,6 +14,7 @@ vi.mock("@/hooks/useFeeds", () => ({ useFeeds: () => ({ data: [] }) }));
 vi.mock("@/hooks/useFolders", () => ({ useFolders: () => ({ data: [] }) }));
 vi.mock("@/hooks/useFilters", () => ({
   useFilterPreview: () => ({ mutate: vi.fn(), isPending: false }),
+  useFilters: () => ({ data: [] }),
   useFilterMutations: () => ({
     // 56-14：外壳的保存要能 await（底栏插件按钮「先保存再调用」靠它拿新 id），
     // 所以 mutateAsync 与 mutate 打同一个桩

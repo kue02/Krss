@@ -22,9 +22,12 @@ export function ScopeMultiPicker({
   emptyLabel,
   icon,
   hint,
+  single = false,
 }: {
   values: string[];
   onValuesChange: (values: string[]) => void;
+  /** true = 单选（「按视图」范围）：点一项即替换，不累加 */
+  single?: boolean;
   options: Array<{ value: string; label: string }>;
   ariaLabel?: string;
   /** 字段名（触发器的第一行），如「文件夹」「订阅」 */
@@ -42,7 +45,7 @@ export function ScopeMultiPicker({
   // 与「备份分区」一致：摘要直接列出已选的名字（多了就截断）；一个都没选显示空态文案。
   const summary = selectedLabels.length
     ? selectedLabels.join(" · ")
-    : values.length > 0
+    : !single && values.length > 0
       ? `${values.length}`
       : emptyLabel;
 
@@ -82,9 +85,15 @@ export function ScopeMultiPicker({
         <Dropdown.Popover>
           <Dropdown.Menu
             aria-label={ariaLabel ?? title}
-            selectionMode="multiple"
+            selectionMode={single ? "single" : "multiple"}
             selectedKeys={new Set(values)}
             onSelectionChange={(keys) => {
+              if (single) {
+                const picked =
+                  keys === "all" ? [] : Array.from(keys).map(String);
+                onValuesChange(picked.slice(0, 1));
+                return;
+              }
               const next =
                 keys === "all"
                   ? options.map((option) => option.value)

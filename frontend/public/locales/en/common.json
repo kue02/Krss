@@ -1929,7 +1929,12 @@
     "plugin_actions": "Plugin actions",
     "plugin_actions_hint": "Disabled plugins are not listed here.",
     "plugin_action_field_required": "The plugin action needs \"{{field}}\".",
-    "plugin_action_from": "from {{name}}"
+    "plugin_action_from": "from {{name}}",
+    "scope_view": "View",
+    "scope_view_placeholder": "Select a view",
+    "scope_view_hint": "Single select: the rule only applies to entries matched by that view (reusing its scope and conditions)",
+    "scope_view_empty_hint": "No saved view yet: create one below first, or pick another scope",
+    "scope_view_named": "View “{{name}}”"
   },
   "search": {
     "title": "Search",

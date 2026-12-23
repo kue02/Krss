@@ -47,6 +47,13 @@ vi.mock("@/hooks/useFilters", () => ({
     isPending: false,
     isError: false,
   }),
+  // 「按视图」范围的数据源（保存的筛选视图）；普通规则/视图混在一起，只取 kind=view
+  useFilters: () => ({
+    data: [
+      { id: "view-weather", name: "天气视图", kind: "view", position: 0 },
+      { id: "rule-1", name: "规则一", kind: "rule", position: 1 },
+    ],
+  }),
 }));
 
 afterEach(cleanup);
@@ -716,5 +723,63 @@ describe("FilterEditor 阅读判定字段与视图排序", () => {
 
     fireEvent.click(screen.getByText("automation.save"));
     expect(onSubmit).toHaveBeenCalled();
+  });
+});
+
+describe("FilterEditor 按视图范围", () => {
+  it("保存时把 scopeType=view 与所选的视图 id 原样提交", () => {
+    const onSubmit = vi.fn();
+    render(
+      <FilterEditor
+        initial={draft({
+          scopeType: "view",
+          scopeId: "view-weather",
+          conditions: [{ field: "title", operator: "contains", value: "寒潮" }],
+          actions: { mute: true },
+        })}
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("automation.save"));
+    expect(onSubmit).toHaveBeenCalled();
+    const payload = onSubmit.mock.calls[0]![0] as Partial<FilterWritePayload>;
+    expect(payload.scopeType).toBe("view");
+    expect(payload.scopeId).toBe("view-weather");
+  });
+
+  it("按视图但没选具体视图时拦下保存", () => {
+    const onSubmit = vi.fn();
+    render(
+      <FilterEditor
+        initial={draft({ scopeType: "view", scopeId: undefined })}
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("automation.save"));
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("规则的范围选项里多出「按视图」，切过去后出现视图选择器（视图编辑里不出现该选项）", () => {
+    const { rerender } = render(
+      <FilterEditor initial={draft()} onSubmit={vi.fn()} onCancel={vi.fn()} />,
+    );
+    expect(screen.getByText("automation.scope_view")).toBeTruthy();
+    fireEvent.click(screen.getByText("automation.scope_view"));
+    expect(screen.getByText("automation.scope_view_placeholder")).toBeTruthy();
+
+    // 视图编辑器不能按视图（防嵌套；后端同样拒绝）
+    rerender(
+      <FilterEditor
+        kind="view"
+        initial={draft({ actions: {}, conditions: [{ field: "title", operator: "contains", value: "x" }] })}
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText("automation.scope_view")).toBeNull();
   });
 });

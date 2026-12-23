@@ -9,7 +9,11 @@
 
 import type { ContentType } from "@/types/api";
 
-export type FilterScopeType = "all" | "folder" | "feed";
+/**
+ * 作用范围：all 全部 / folder 文件夹 / feed 订阅 / view 按视图（选一个保存的筛选视图作为范围，
+ * 语义 = 该视图的范围 + 条件；只能给规则用，视图自身不能再按视图）。
+ */
+export type FilterScopeType = "all" | "folder" | "feed" | "view";
 
 /**
  * 规则种类：

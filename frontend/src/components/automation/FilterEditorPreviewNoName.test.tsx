@@ -27,6 +27,7 @@ vi.mock("@/hooks/useFolders", () => ({
 }));
 
 vi.mock("@/hooks/useFilters", () => ({
+  useFilters: () => ({ data: [] }),
   useFilterPreview: () => ({
     mutate: previewMutate,
     isPending: false,
