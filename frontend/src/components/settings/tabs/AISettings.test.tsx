@@ -179,4 +179,48 @@ describe("AISettings 阅读画像卡片", () => {
       expect(clearReadingProfileLearned).toHaveBeenCalledTimes(1);
     });
   });
+  it("学习失败时保留旧学习文本并显示错误", async () => {
+    getReadingProfile.mockResolvedValueOnce({
+      interests: "AI",
+      skip: "广告",
+      learned: "旧学习画像",
+      learnedAt: "2026-12-20T00:00:00Z",
+    });
+    learnReadingProfile.mockRejectedValueOnce(new Error("model down"));
+    renderSettings();
+    await waitFor(() => screen.getByDisplayValue("AI"));
+    expect(screen.getByText("旧学习画像")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("ai_settings.profile_learn"));
+
+    await waitFor(() => {
+      expect(screen.getByText("ai_settings.profile_learn_failed")).toBeTruthy();
+    });
+    expect(screen.getByText("旧学习画像")).toBeTruthy();
+  });
+
+  it("清空失败时保留旧学习文本并显示错误", async () => {
+    getReadingProfile.mockResolvedValueOnce({
+      interests: "AI",
+      skip: "广告",
+      learned: "旧学习画像",
+      learnedAt: "2026-12-20T00:00:00Z",
+    });
+    clearReadingProfileLearned.mockRejectedValueOnce(new Error("boom"));
+    renderSettings();
+    await waitFor(() => screen.getByDisplayValue("AI"));
+
+    fireEvent.click(screen.getByText("ai_settings.profile_clear_learned"));
+    const confirmButtons = screen.getAllByText(
+      "ai_settings.profile_clear_learned",
+      { selector: "button" },
+    );
+    fireEvent.click(confirmButtons[1]!);
+
+    await waitFor(() => {
+      expect(screen.getByText("ai_settings.profile_clear_failed")).toBeTruthy();
+    });
+    expect(screen.getByText("旧学习画像")).toBeTruthy();
+  });
 });
+

@@ -15,19 +15,19 @@ import (
 // 推荐视图 v1 · 候选与多样性边界（设计稿 §2.1 / §2.3）。
 const (
 	recommendCandidateWindow  = 7 * 24 * time.Hour
-	recommendStatsWindow       = 30 * 24 * time.Hour
-	recommendCandidateLimit    = 500
-	recommendDiversityTopN     = 20
-	recommendDiversityPerFeed  = 5
-	recommendListDfltLimit     = 50
-	recommendListMaxLimit      = 100
+	recommendStatsWindow      = 30 * 24 * time.Hour
+	recommendCandidateLimit   = 500
+	recommendDiversityTopN    = 20
+	recommendDiversityPerFeed = 5
+	recommendListDfltLimit    = 50
+	recommendListMaxLimit     = 100
 )
 
 // 打分权重（设计稿 §2.2）：集中一处，前后端不要另造数字。
 const (
 	recommendFreshnessDecayHours = 36
 	recommendFreshnessWeight     = 0.18
-	recommendSourceWeight         = 0.18
+	recommendSourceWeight        = 0.18
 	recommendStateWeight         = 0.04
 	recommendWantWeight          = 0.40
 	recommendSkipWeight          = 0.15
@@ -36,8 +36,8 @@ const (
 	recommendNoJudgmentFreshness = 0.55
 	recommendSourceRawDivisor    = 20
 	recommendSourceClearDivisor  = 10
-	recommendSourcePosThreshold   = 0.05
-	recommendSourceNegThreshold   = -0.05
+	recommendSourcePosThreshold  = 0.05
+	recommendSourceNegThreshold  = -0.05
 )
 
 // 来源分每类反馈的系数（§2.2 来源分）。
@@ -104,11 +104,11 @@ func NewRecommendService(entries recommendEntryRepository, decisions recommendDe
 
 // scoredEntry 打分过程中的中间结构。
 type scoredEntry struct {
-	cand       repository.RecommendedCandidate
-	score      float64
-	source     float64
+	cand        repository.RecommendedCandidate
+	score       float64
+	source      float64
 	hasDecision bool
-	decision   model.EntryAIDecision
+	decision    model.EntryAIDecision
 }
 
 // ListRecommended 取候选 → 打分 → 排序 → 多样性 rerank → 分页。
@@ -289,14 +289,17 @@ func buildRecommendReasons(se scoredEntry, stat repository.FeedFeedbackStat, now
 			}
 		}
 		if d.SkipProb >= recommendNegSkipThreshold {
-			add("interest", "命中画像「不想看」· 已降权", "negative")
+			add("interest_negative", "命中画像「不想看」· 已降权", "negative")
 		}
 	}
 
+	sourceAdded := false
 	if se.source >= recommendSourcePosThreshold {
 		add("source", "来自「"+se.cand.FeedTitle+"」（你常读）", "positive")
+		sourceAdded = true
 	} else if se.source <= recommendSourceNegThreshold {
 		add("source", "来自「"+se.cand.FeedTitle+"」· 互动偏少", "negative")
+		sourceAdded = true
 	}
 
 	ageHours := recommendAgeHours(se.cand.Entry, now)
@@ -310,7 +313,8 @@ func buildRecommendReasons(se scoredEntry, stat repository.FeedFeedbackStat, now
 		add("freshness", fmt.Sprintf("%d 小时前", hours), "neutral")
 	}
 
-	if stat.Starred > 0 {
+	// feed 无 source 理由时补位（设计 §3 第 4 条），不挤占已有来源理由的名额。
+	if !sourceAdded && stat.Starred > 0 {
 		add("feedback", fmt.Sprintf("你星标过该订阅 %d 篇文章", stat.Starred), "positive")
 	}
 

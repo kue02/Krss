@@ -80,8 +80,8 @@ type entryResponse struct {
 	Read            bool    `json:"read"`
 	Starred         bool    `json:"starred"`
 	// Muted 条目是被过滤规则静音的（列表默认隐藏，可在「已静音」里回看）。
-	Muted    bool    `json:"muted"`
-	Folded   bool    `json:"folded"`
+	Muted  bool `json:"muted"`
+	Folded bool `json:"folded"`
 	// 阅读反馈信号（推荐视图 v1）：不感兴趣 / 读完 / 最近打开时间 / 累计打开次数。
 	NotInterested bool    `json:"notInterested"`
 	ReadCompleted bool    `json:"readCompleted"`
@@ -476,7 +476,7 @@ func (h *EntryHandler) listRecommended(c echo.Context) error {
 			Decided:        result.Decided,
 			CandidateTotal: result.Total,
 			Total:          result.Total,
-			ProfileEmpty:    result.ProfileEmpty,
+			ProfileEmpty:   result.ProfileEmpty,
 			Basic:          result.Basic,
 		},
 	})
@@ -785,11 +785,11 @@ func (h *EntryHandler) MarkAllAsRead(c echo.Context) error {
 		folderID = &id
 	}
 
-	// Validate contentType if provided
+	// Validate contentType if provided；推荐视图是混排内置视图，按推荐候选口径标已读。
 	var contentType *string
 	if req.ContentType != nil {
 		ct := *req.ContentType
-		if !isValidContentType(ct) {
+		if ct != "recommended" && !isValidContentType(ct) {
 			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
 		}
 		contentType = &ct

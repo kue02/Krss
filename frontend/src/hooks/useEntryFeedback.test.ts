@@ -56,6 +56,19 @@ describe("useEntryReadCompleteFeedback", () => {
     expect(markEntryReadComplete).toHaveBeenCalledTimes(1);
     expect(markEntryReadComplete).toHaveBeenCalledWith("e2");
   });
+
+  it("未到 90% 不上报读完", () => {
+    const node = {
+      ...makeScrollNode(),
+      scrollTop: 500,
+      scrollHeight: 1000,
+      clientHeight: 100,
+    } as unknown as HTMLElement;
+    renderHook(({ id }) => useEntryReadCompleteFeedback(id, node), {
+      initialProps: { id: "e-under90" },
+    });
+    expect(markEntryReadComplete).not.toHaveBeenCalled();
+  });
 });
 
 describe("markReadCompleteOnce", () => {

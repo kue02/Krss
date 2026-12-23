@@ -1732,10 +1732,11 @@ func (s *settingsService) SetReadingProfile(ctx context.Context, profile *Readin
 
 // SetReadingProfileLearned 写入行为学到的偏好短句与时间戳（推荐视图 v1 · P）。
 func (s *settingsService) SetReadingProfileLearned(ctx context.Context, learned, learnedAt string) error {
-	if err := s.repo.Set(ctx, readingProfileLearnedKey, strings.TrimSpace(learned)); err != nil {
-		return err
-	}
-	return s.repo.Set(ctx, readingProfileLearnedAtKey, strings.TrimSpace(learnedAt))
+	// 文本与时间戳同事务写入，避免中途失败留下「新文本 + 旧时间戳」的半写状态。
+	return s.repo.SetMany(ctx, map[string]string{
+		readingProfileLearnedKey:   strings.TrimSpace(learned),
+		readingProfileLearnedAtKey: strings.TrimSpace(learnedAt),
+	})
 }
 
 // ClearReadingProfileLearned 清空行为学到的偏好与时间戳。
@@ -1772,6 +1773,8 @@ func importableSettingKeys() []string {
 		keyAISceneQuality,
 		keyAIQualityRescoreOnFullText,
 		readingProfileSettingKey,
+		readingProfileLearnedKey,
+		readingProfileLearnedAtKey,
 		// 通用与拉取
 		keyFallbackUserAgent,
 		keyAutoReadability,

@@ -91,6 +91,56 @@ func TestEntryHandler_MarkNotInterested(t *testing.T) {
 	require.True(t, resp.NotInterested)
 }
 
+func TestEntryHandler_MarkNotInterested_FalseUndo(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockService := mock.NewMockEntryService(ctrl)
+	h := handler.NewEntryHandlerHelper(mockService, nil)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodPost, "/entries/123/not-interested", map[string]bool{"value": false})
+	c, rec := newTestContext(e, req)
+	setPathParams(c, map[string]string{"id": "123"})
+
+	mockService.EXPECT().MarkNotInterested(gomock.Any(), int64(123), false).Return(nil)
+	require.NoError(t, h.MarkNotInterested(c))
+	var resp handler.NotInterestedResponse
+	assertJSONResponse(t, rec, http.StatusOK, &resp)
+	require.Equal(t, "123", resp.EntryID)
+	require.False(t, resp.NotInterested)
+}
+
+func TestEntryHandler_MarkNotInterested_InvalidValueType(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockService := mock.NewMockEntryService(ctrl)
+	h := handler.NewEntryHandlerHelper(mockService, nil)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodPost, "/entries/123/not-interested", map[string]any{"value": "yes"})
+	c, rec := newTestContext(e, req)
+	setPathParams(c, map[string]string{"id": "123"})
+
+	require.NoError(t, h.MarkNotInterested(c))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestEntryHandler_MarkAllAsRead_Recommended(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockService := mock.NewMockEntryService(ctrl)
+	h := handler.NewEntryHandlerHelper(mockService, nil)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodPost, "/entries/mark-read", map[string]any{"contentType": "recommended"})
+	c, rec := newTestContext(e, req)
+
+	ct := "recommended"
+	mockService.EXPECT().MarkAllAsRead(gomock.Any(), (*int64)(nil), (*int64)(nil), &ct).Return(nil)
+	require.NoError(t, h.MarkAllAsRead(c))
+	require.Equal(t, http.StatusNoContent, rec.Code)
+}
+
 func TestEntryHandler_MarkNotInterested_MissingValue(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()

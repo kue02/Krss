@@ -148,7 +148,7 @@ func TestEntryRepository_ListRecommendedCandidates(t *testing.T) {
 	for _, e := range []model.Entry{read, muted, folded, meh} {
 		_, err := db.ExecContext(ctx,
 			`UPDATE entries SET read = ?, muted = ?, folded = ?, not_interested = ? WHERE id = ?`,
-				boolToIntForTest(e.Read), boolToIntForTest(e.Muted), boolToIntForTest(e.Folded), boolToIntForTest(e.NotInterested), e.ID)
+			boolToIntForTest(e.Read), boolToIntForTest(e.Muted), boolToIntForTest(e.Folded), boolToIntForTest(e.NotInterested), e.ID)
 		require.NoError(t, err)
 	}
 
@@ -185,7 +185,7 @@ func TestEntryRepository_FeedFeedbackStats(t *testing.T) {
 		e := newFeedbackEntry(t, repo, feedID, url, "https://example.com/"+url)
 		_, err := db.ExecContext(ctx,
 			`UPDATE entries SET starred = ?, read_completed = ?, muted = ?, folded = ?, not_interested = ? WHERE id = ?`,
-				boolToIntForTest(starred), boolToIntForTest(readCompleted), boolToIntForTest(muted), boolToIntForTest(folded), boolToIntForTest(notInterested), e.ID)
+			boolToIntForTest(starred), boolToIntForTest(readCompleted), boolToIntForTest(muted), boolToIntForTest(folded), boolToIntForTest(notInterested), e.ID)
 		require.NoError(t, err)
 	}
 	add(feedA, "s1", true, false, false, false, false)
@@ -217,6 +217,43 @@ func TestEntryRepository_LatestFeedbackSignalAt(t *testing.T) {
 	latest, err = repo.LatestFeedbackSignalAt(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, latest)
+}
+
+// TestEntryRepository_MarkAllAsRead_Recommended 推荐视图全部标已读只标候选（7 天内、未隐藏），不碰隐藏/过期条。
+func TestEntryRepository_MarkAllAsRead_Recommended(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := repository.NewEntryRepository(db)
+	ctx := context.Background()
+	feedID := testutil.SeedFeed(t, db, model.Feed{Title: "F", URL: "u"})
+
+	clean := newFeedbackEntry(t, repo, feedID, "clean", "https://example.com/mar-clean")
+	muted := newFeedbackEntry(t, repo, feedID, "muted", "https://example.com/mar-muted")
+	folded := newFeedbackEntry(t, repo, feedID, "folded", "https://example.com/mar-folded")
+	meh := newFeedbackEntry(t, repo, feedID, "meh", "https://example.com/mar-meh")
+	stale := newFeedbackEntry(t, repo, feedID, "stale", "https://example.com/mar-stale")
+	_, err := db.ExecContext(ctx, `UPDATE entries SET muted = 1 WHERE id = ?`, muted.ID)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE entries SET folded = 1 WHERE id = ?`, folded.ID)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE entries SET not_interested = 1 WHERE id = ?`, meh.ID)
+	require.NoError(t, err)
+	old := time.Now().Add(-10 * 24 * time.Hour).Format(time.RFC3339)
+	_, err = db.ExecContext(ctx, `UPDATE entries SET published_at = ? WHERE id = ?`, old, stale.ID)
+	require.NoError(t, err)
+
+	ct := "recommended"
+	require.NoError(t, repo.MarkAllAsRead(ctx, nil, nil, &ct))
+
+	get := func(id int64) model.Entry {
+		e, err := repo.GetByID(ctx, id)
+		require.NoError(t, err)
+		return e
+	}
+	require.True(t, get(clean.ID).Read, "候选应标已读")
+	require.False(t, get(muted.ID).Read, "静音不标")
+	require.False(t, get(folded.ID).Read, "折叠不标")
+	require.False(t, get(meh.ID).Read, "不感兴趣不标")
+	require.False(t, get(stale.ID).Read, "超 7 天窗不标")
 }
 
 func boolToIntForTest(v bool) int {

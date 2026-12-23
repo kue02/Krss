@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"krss/backend/internal/handler"
 	"krss/backend/internal/model"
@@ -31,14 +32,18 @@ func (f *fakeDecisionScorer) RescoreAsync(_ context.Context, limit int) int {
 
 // fakeProfileLearner 是 service.ProfileLearner 的黑盒替身。
 type fakeProfileLearner struct {
-	result   *service.LearnProfileResult
-	err      error
-	called   bool
+	result    *service.LearnProfileResult
+	err       error
+	called    bool
 	calledNow bool
+	done      chan struct{}
 }
 
 func (f *fakeProfileLearner) LearnReadingProfile(context.Context) (*service.LearnProfileResult, error) {
 	f.called = true
+	if f.done != nil {
+		close(f.done)
+	}
 	return f.result, f.err
 }
 
@@ -112,7 +117,7 @@ func TestAIDecisionHandler_RescoreCallsLearner(t *testing.T) {
 	defer ctrl.Finish()
 	mockSettings := svcmock.NewMockSettingsService(ctrl)
 	mockRepo := repomock.NewMockEntryAIDecisionRepository(ctrl)
-	learner := &fakeProfileLearner{err: errors.New("best-effort failed")}
+	learner := &fakeProfileLearner{err: errors.New("best-effort failed"), done: make(chan struct{})}
 	scorer := &fakeDecisionScorer{queued: 4}
 	h := handler.NewAIDecisionHandler(mockSettings, mockRepo, scorer).SetProfileLearner(learner)
 
@@ -120,6 +125,11 @@ func TestAIDecisionHandler_RescoreCallsLearner(t *testing.T) {
 	req := newJSONRequest(http.MethodPost, "/ai/decision/rescore", nil)
 	c, rec := newTestContext(e, req)
 	require.NoError(t, h.Rescore(c))
+	select {
+	case <-learner.done:
+	case <-time.After(2 * time.Second):
+		require.Fail(t, "后台归纳未被触发")
+	}
 	require.True(t, learner.called)
 	require.Equal(t, 4, scorer.queued, "归纳失败不阻塞重判")
 	var resp decisionRescoreResponseJSON
@@ -138,7 +148,7 @@ func TestAIDecisionHandler_GetProfile(t *testing.T) {
 	h := handler.NewAIDecisionHandler(mockSettings, mockRepo, scorer)
 
 	mockSettings.EXPECT().GetReadingProfile(gomock.Any()).Return(
-		&service.ReadingProfile{Interests: "编程", Skip: "广告"}, nil)
+		&service.ReadingProfile{Interests: "编程", Skip: "广告", Learned: "喜欢深度长文", LearnedAt: "2026-12-23T01:00:00Z"}, nil)
 
 	e := newTestEcho()
 	req := newJSONRequest(http.MethodGet, "/ai/reading-profile", nil)
@@ -149,6 +159,8 @@ func TestAIDecisionHandler_GetProfile(t *testing.T) {
 	assertJSONResponse(t, rec, http.StatusOK, &resp)
 	require.Equal(t, "编程", resp.Interests)
 	require.Equal(t, "广告", resp.Skip)
+	require.Equal(t, "喜欢深度长文", resp.Learned)
+	require.Equal(t, "2026-12-23T01:00:00Z", resp.LearnedAt)
 }
 
 // TestAIDecisionHandler_PutProfile_OK 保存画像：两段传入 service 落库，返回保存后的结构。
@@ -278,6 +290,8 @@ func TestAIDecisionHandler_Rescore(t *testing.T) {
 type readingProfileResponseJSON struct {
 	Interests string `json:"interests"`
 	Skip      string `json:"skip"`
+	Learned   string `json:"learned"`
+	LearnedAt string `json:"learnedAt"`
 }
 
 type decisionLabelItemJSON struct {

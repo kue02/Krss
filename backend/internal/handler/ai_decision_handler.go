@@ -1,11 +1,13 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/labstack/echo/v4"
@@ -21,6 +23,7 @@ const (
 	decisionProfileMaxRunes = 4000
 	decisionRescoreDflt     = 200
 	decisionRescoreMax      = 2000
+	profileLearnBgTimeout   = 60 * time.Second
 )
 
 // AIDecisionHandler 阅读判定层 v1：阅读画像设置 + 判定标签只读 + 手动重判触发。
@@ -61,10 +64,10 @@ type readingProfileRequest struct {
 
 // readingProfileResponse 画像返回结构。
 type readingProfileResponse struct {
-	Interests  string `json:"interests"`
-	Skip       string `json:"skip"`
-	Learned    string `json:"learned,omitempty"`
-	LearnedAt  string `json:"learnedAt,omitempty"`
+	Interests string `json:"interests"`
+	Skip      string `json:"skip"`
+	Learned   string `json:"learned,omitempty"`
+	LearnedAt string `json:"learnedAt,omitempty"`
 }
 
 // decisionLabelItem 单条判定标签（未判定的条目不返回）。
@@ -288,11 +291,15 @@ func (h *AIDecisionHandler) Rescore(c echo.Context) error {
 		limit = decisionRescoreMax
 	}
 
-	// 入队前 best-effort 做一次行为偏好归纳：失败只记日志，不阻塞、不报错给前端。
+	// 入队前 best-effort 触发一次行为偏好归纳：放后台异步跑，模型慢/失败都不阻塞重判队列。
 	if h.learner != nil {
-		if _, err := h.learner.LearnReadingProfile(c.Request().Context()); err != nil {
-			logger.Warn("auto learn reading profile before rescore failed", "module", "handler", "action", "learn", "resource", "reading_profile", "result", "failed", "error", err)
-		}
+		bgCtx, cancel := context.WithTimeout(context.WithoutCancel(c.Request().Context()), profileLearnBgTimeout)
+		go func() {
+			defer cancel()
+			if _, err := h.learner.LearnReadingProfile(bgCtx); err != nil {
+				logger.Warn("auto learn reading profile before rescore failed", "module", "handler", "action", "learn", "resource", "reading_profile", "result", "failed", "error", err)
+			}
+		}()
 	}
 
 	queued := h.scorer.RescoreAsync(c.Request().Context(), limit)

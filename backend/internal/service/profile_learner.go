@@ -9,11 +9,11 @@ import (
 	"krss/backend/internal/repository"
 )
 
-// 行为偏好归纳（推荐视图 v1 · P）的边界：两类样本各取 ≤20；归纳结果 ≤300 字；
+// 行为偏好归纳（推荐视图 v1 · P）的边界：两类样本各取 ≤20；归纳结果 ≤200 字（learned 设置键 ≤300 字上限）；
 // learned 超过 24h 且有更新信号才重学；归纳失败不动旧值。
 const (
 	profileLearnSampleLimit = 20
-	profileLearnMaxChars    = 300
+	profileLearnMaxChars    = 200
 	profileLearnMaxLines    = 5
 	profileLearnFreshness   = 24 * time.Hour
 )
@@ -135,7 +135,7 @@ func profileNeedsLearning(profile *ReadingProfile, latest *time.Time) bool {
 // summarize 把两类样本拼成提示词，调聊天模型归纳偏好短句；返回规范化后的文本（≤300 字）。
 func (s *profileLearnerService) summarize(ctx context.Context, positive, negative []repository.FeedbackSample) (string, error) {
 	system := "你是读者阅读画像助手。根据用户最近星标/读完的文章（正例）与静音/折叠/不感兴趣的文章（负例），" +
-		"归纳 3–5 条中文偏好短句，描述用户爱看什么类型的内容；每条一行、不超过 20 字，总字数 ≤300 字。" +
+		"归纳 3–5 条中文偏好短句，描述用户爱看什么类型的内容；每条一行、不超过 20 字，总字数 ≤200 字。" +
 		"只输出短句清单，不要解释、不要标题、不要 markdown 编号以外的格式。"
 	content := buildSamplesPrompt(positive, negative)
 	raw, err := s.completer.Complete(ctx, system, content)

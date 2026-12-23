@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,7 +99,7 @@ func TestProfileLearner_ModelErrorKeepsOldValue(t *testing.T) {
 	now := time.Now()
 	latest := now.Add(-time.Hour)
 	// learned_at 已超过 24h 且有更新信号 → 应触发归纳；模型失败不动旧值。
-	store := &fakeLearnerStore{profile: &ReadingProfile{Learned: "旧偏好", LearnedAt: now.Add(-25*time.Hour).Format(time.RFC3339)}}
+	store := &fakeLearnerStore{profile: &ReadingProfile{Learned: "旧偏好", LearnedAt: now.Add(-25 * time.Hour).Format(time.RFC3339)}}
 	entries := &fakeLearnerEntries{latest: &latest, samples: []repository.FeedbackSample{
 		{EntryID: 1, Positive: true},
 	}}
@@ -129,6 +130,23 @@ func TestProfileLearner_SkipsWithinFreshness(t *testing.T) {
 	require.Equal(t, "旧偏好", result.Learned)
 }
 
+func TestProfileLearner_SkipsStaleWhenSignalNotNewer(t *testing.T) {
+	now := time.Now()
+	// learned_at 已超过 24h，但最新信号早于 learned_at（没有新信号）→ 不学、不调模型。
+	learnedAt := now.Add(-25 * time.Hour)
+	latest := now.Add(-26 * time.Hour)
+	store := &fakeLearnerStore{profile: &ReadingProfile{Learned: "旧偏好", LearnedAt: learnedAt.Format(time.RFC3339)}}
+	entries := &fakeLearnerEntries{latest: &latest, samples: []repository.FeedbackSample{{EntryID: 1, Positive: true}}}
+	completer := &fakeLearnerCompleter{}
+	svc := NewProfileLearner(store, entries, completer)
+
+	result, err := svc.LearnReadingProfile(context.Background())
+	require.NoError(t, err)
+	require.False(t, completer.called)
+	require.False(t, store.setLearnedCalled)
+	require.Equal(t, "旧偏好", result.Learned)
+}
+
 func TestProfileLearner_ReturnsCurrentWhenNoSignal(t *testing.T) {
 	store := &fakeLearnerStore{profile: &ReadingProfile{Learned: "旧偏好"}}
 	entries := &fakeLearnerEntries{latest: nil}
@@ -139,6 +157,12 @@ func TestProfileLearner_ReturnsCurrentWhenNoSignal(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, completer.called)
 	require.Equal(t, "旧偏好", result.Learned)
+}
+
+func TestImportableSettingKeys_IncludesLearnedProfile(t *testing.T) {
+	keys := strings.Join(importableSettingKeys(), ",")
+	require.Contains(t, keys, readingProfileLearnedKey)
+	require.Contains(t, keys, readingProfileLearnedAtKey)
 }
 
 func TestHashReadingProfile_IncludesLearned(t *testing.T) {

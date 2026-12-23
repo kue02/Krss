@@ -34,8 +34,8 @@ type EntryListFilter struct {
 	// 默认（两个都为 false）= 隐藏被规则折叠的条目；FoldedOnly 只取折叠条目（默认列表底部展开用）。
 	IncludeFolded bool
 	FoldedOnly    bool
-	Limit        int
-	Offset       int
+	Limit         int
+	Offset        int
 	// ContentTruncate 列表 content 截断字符数：0 = 全文；>0 则 SELECT 里 content 取 substr(content,1,N)。
 	// readable_content 在 List/Search 里一律不传（规则/视图求值只用 content，见 buildEntryContext；全文细读走 GetByID）。
 	ContentTruncate int
@@ -751,6 +751,19 @@ func (r *entryRepository) UpdateManyReadStatus(ctx context.Context, ids []int64,
 func (r *entryRepository) MarkAllAsRead(ctx context.Context, feedID *int64, folderID *int64, contentType *string) error {
 	now := formatTime(time.Now())
 
+	// 推荐视图「全部标为已读」：只标当前推荐候选（未读/未静音/未折叠/未不感兴趣，7 天内），
+	// 与 GET /api/entries?contentType=recommended 的候选口径一致。
+	if contentType != nil && *contentType == "recommended" {
+		since := time.Now().Add(-7 * 24 * time.Hour)
+		_, err := r.db.ExecContext(ctx,
+			`UPDATE entries SET read = 1, updated_at = ?
+			  WHERE read = 0 AND muted = 0 AND folded = 0 AND not_interested = 0
+			    AND COALESCE(published_at, created_at) >= ?`,
+			now, formatTime(since),
+		)
+		return err
+	}
+
 	if folderID != nil {
 		// 与列表口径一致：选中文件夹「全部标为已读」要覆盖整棵子树，而不只是直接子文件夹；
 		// contentType 有值时只清该类型的订阅（列表此时也只展示该类型，数量才对得上）。
@@ -1333,7 +1346,7 @@ func (r *entryRepository) FeedFeedbackStats(ctx context.Context, since time.Time
 	stats := make(map[int64]FeedFeedbackStat)
 	for rows.Next() {
 		var (
-			feedID                                              int64
+			feedID                                               int64
 			starred, readCompleted, muted, folded, notInterested int
 		)
 		if err := rows.Scan(&feedID, &starred, &readCompleted, &muted, &folded, &notInterested); err != nil {

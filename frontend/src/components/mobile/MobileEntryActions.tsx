@@ -14,10 +14,15 @@ import {
   ShieldOff,
   Star,
   Tags,
+  ThumbsDown,
   Trash2,
   Wand2,
 } from "lucide-react";
-import { useMarkAsRead, useMarkAsStarred } from "@/hooks/useEntries";
+import {
+  useMarkAsRead,
+  useMarkAsStarred,
+  useSetNotInterested,
+} from "@/hooks/useEntries";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useIsR18 } from "@/hooks/useIsR18";
 import { useFeedMenuActions } from "@/hooks/useFeedMenuActions";
@@ -65,6 +70,7 @@ export function MobileEntryActions({
   const exception = useCreateFilterException();
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
+  const setNotInterested = useSetNotInterested();
   const { data: feeds = [] } = useFeeds();
   const feedMenu = useFeedMenuActions();
   const placement = useUISettingKey("mobileEntryMenuPlacement");
@@ -207,6 +213,33 @@ export function MobileEntryActions({
             onClick={() => {
               close();
               markAsStarred({ id: entry.id, starred: !entry.starred });
+            }}
+          />
+          <MobileActionSheetItem
+            icon={
+              <ThumbsDown
+                className={
+                  entry.notInterested
+                    ? "size-5 text-primary"
+                    : "size-5 text-muted-foreground"
+                }
+              />
+            }
+            label={t(
+              entry.notInterested
+                ? "entry.not_interested_off"
+                : "entry.not_interested",
+            )}
+            selected={entry.notInterested}
+            onClick={() => {
+              close();
+              setNotInterested.mutate(
+                { id: entry.id, value: !entry.notInterested },
+                {
+                  onError: () =>
+                    showToast(t("entry.not_interested_failed")),
+                },
+              );
             }}
           />
           {onMarkAbove && (

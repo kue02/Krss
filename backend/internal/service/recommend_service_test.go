@@ -58,6 +58,13 @@ func TestSourceScore(t *testing.T) {
 
 	// 无信号 → clearFactor=0，来源分为 0。
 	require.Zero(t, sourceScore(repository.FeedFeedbackStat{}))
+
+	// 精确数值锁定：tanh(raw/20)*0.18*clamp(clear/10,0,1)。
+	require.InDelta(t, math.Tanh(26.0/20.0)*0.18*0.5, sourceScore(positive), 1e-12)
+	require.InDelta(t, math.Tanh(-20.5/20.0)*0.18*0.5, sourceScore(negative), 1e-12)
+	// clear_signals 封顶 10：10 个星标与 20 个星标同样按 1.0 系数。
+	require.InDelta(t, math.Tanh(60.0/20.0)*0.18, sourceScore(repository.FeedFeedbackStat{Starred: 10}), 1e-12)
+	require.InDelta(t, math.Tanh(120.0/20.0)*0.18, sourceScore(repository.FeedFeedbackStat{Starred: 20}), 1e-12)
 }
 
 func TestScoreEntry_Judged(t *testing.T) {
@@ -117,10 +124,10 @@ func TestBuildRecommendReasons(t *testing.T) {
 
 	// 有判定 + 有主题 + 正向来源 + 新鲜 + 星标过：interest 优先，最终 ≤3。
 	se := scoredEntry{
-		cand:       repository.RecommendedCandidate{Entry: testRecommendEntry(1, 1, now.Add(-1*time.Hour), false), FeedTitle: "科技周刊"},
+		cand:        repository.RecommendedCandidate{Entry: testRecommendEntry(1, 1, now.Add(-1*time.Hour), false), FeedTitle: "科技周刊"},
 		hasDecision: true,
-		decision:   model.EntryAIDecision{Want: 0.8, SkipProb: 0.1, Topic: "机器学习"},
-		source:     0.1,
+		decision:    model.EntryAIDecision{Want: 0.8, SkipProb: 0.1, Topic: "机器学习"},
+		source:      0.1,
 	}
 	reasons := buildRecommendReasons(se, stat, now)
 	require.LessOrEqual(t, len(reasons), 3)
@@ -128,12 +135,34 @@ func TestBuildRecommendReasons(t *testing.T) {
 	require.Equal(t, "符合画像「机器学习」", reasons[0].Label)
 	require.Equal(t, "positive", reasons[0].Impact)
 
-	// 负向 skip → interest 负向理由。
+	// 负向 skip → 独立 type 的负向理由，不会与正向 interest 互相去重吞掉。
 	se.decision = model.EntryAIDecision{Want: 0.2, SkipProb: 0.8}
 	reasons = buildRecommendReasons(se, repository.FeedFeedbackStat{}, now)
-	require.Equal(t, "interest", reasons[0].Type)
+	require.Equal(t, "interest_negative", reasons[0].Type)
 	require.Equal(t, "命中画像「不想看」· 已降权", reasons[0].Label)
 	require.Equal(t, "negative", reasons[0].Impact)
+
+	// 同时 want≥0.5 且 skip≥0.62：正负两条都在；有 source 理由时 feedback 不补位。
+	seBoth := scoredEntry{
+		cand:        repository.RecommendedCandidate{Entry: testRecommendEntry(5, 5, now.Add(-1*time.Hour), false), FeedTitle: "双面"},
+		hasDecision: true,
+		decision:    model.EntryAIDecision{Want: 0.8, SkipProb: 0.8},
+		source:      0.1,
+	}
+	reasons = buildRecommendReasons(seBoth, repository.FeedFeedbackStat{Starred: 9}, now)
+	require.Contains(t, reasonTypes(reasons), "interest")
+	require.Contains(t, reasonTypes(reasons), "interest_negative")
+	require.NotContains(t, reasonTypes(reasons), "feedback", "已有 source 理由时 feedback 不占名额")
+
+	// 无 source 理由时 feedback 补位。
+	seNoSource := scoredEntry{
+		cand:        repository.RecommendedCandidate{Entry: testRecommendEntry(6, 6, now.Add(-1*time.Hour), false), FeedTitle: "补位"},
+		hasDecision: true,
+		decision:    model.EntryAIDecision{Want: 0.8, SkipProb: 0.1},
+		source:      0.01,
+	}
+	reasons = buildRecommendReasons(seNoSource, repository.FeedFeedbackStat{Starred: 4}, now)
+	require.Contains(t, reasonTypes(reasons), "feedback")
 
 	// 无判定 + 20h 前：freshness 走「N 小时前」，并带 fallback。
 	seNone := scoredEntry{cand: repository.RecommendedCandidate{Entry: testRecommendEntry(2, 2, now.Add(-20*time.Hour), false), FeedTitle: "B"}, source: 0}

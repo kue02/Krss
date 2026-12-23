@@ -69,9 +69,27 @@ export function useEntryReadCompleteFeedback(
     };
 
     measure();
-    scrollNode?.addEventListener("scroll", measure, { passive: true });
+    const range = rangeRef?.current ?? null;
+    // 手机内联合列走文档滚动：滚动目标是 window，且正文高度会随图片/字体变化，需要 observer + 补测。
+    if (!range && !scrollNode) return;
+    const scrollTarget: HTMLElement | Window = range ? window : scrollNode!;
+    scrollTarget.addEventListener("scroll", measure, { passive: true });
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(measure);
+      if (range) {
+        observer.observe(range);
+      } else if (scrollNode) {
+        observer.observe(scrollNode);
+        const content = scrollNode.firstElementChild;
+        if (content) observer.observe(content);
+      }
+    }
+    const retry = window.setTimeout(measure, 400);
     return () => {
-      scrollNode?.removeEventListener("scroll", measure);
+      scrollTarget.removeEventListener("scroll", measure);
+      observer?.disconnect();
+      window.clearTimeout(retry);
     };
   }, [entryId, scrollNode, rangeRef]);
 }

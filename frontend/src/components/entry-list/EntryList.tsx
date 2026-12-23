@@ -1385,9 +1385,13 @@ export function EntryList({
         .filter((feed) => feed.folderId && folderIds.has(feed.folderId))
         .map((feed) => feed.id);
     } else if (selection.type === "all") {
-      ids = feeds
-        .filter((feed) => (feed.type ?? "article") === contentType)
-        .map((feed) => feed.id);
+      // 推荐视图是混排全类型的全局视图：刷新范围就是全部订阅（不能按 feeds.type 过滤成空集）。
+      ids =
+        contentType === "recommended"
+          ? feeds.map((feed) => feed.id)
+          : feeds
+              .filter((feed) => (feed.type ?? "article") === contentType)
+              .map((feed) => feed.id);
     }
     // 星标视图或算不出范围时刷新全部（ids 为空即刷新全部）
 
@@ -1916,6 +1920,8 @@ export function EntryList({
             return t("entry_list.all_notifications");
           case "social":
             return t("entry_list.all_social");
+          case "recommended":
+            return t("content_type.recommended");
           default:
             return t("entry_list.all_articles");
         }
@@ -1936,6 +1942,11 @@ export function EntryList({
     const counts = unreadCounts.counts;
     switch (selection.type) {
       case "all":
+        // 推荐视图是混排全类型：未读数用候选总数（与推荐列表同口径），缺失时汇总全部订阅。
+        if (contentType === "recommended") {
+          if (recommendation) return recommendation.candidateTotal;
+          return feeds.reduce((sum, f) => sum + (counts[f.id] ?? 0), 0);
+        }
         // Sum all feeds' unread counts, filtered by contentType
         return feeds
           .filter((f) => f.type === contentType)
@@ -1954,7 +1965,7 @@ export function EntryList({
       case "starred":
         return 0; // Starred view doesn't show unread count
     }
-  }, [unreadCounts, selection, feeds, folders, contentType]);
+  }, [unreadCounts, selection, feeds, folders, contentType, recommendation]);
 
   // filterValue 见文件上方，用于请求参数与标题判断
   // 「已静音」是回看视图：标题跟着变，并给一行说明（这条视图里看到的不是新内容，而是被规则收起来的）
