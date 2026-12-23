@@ -10,6 +10,18 @@ interface UseAISummaryOptions {
   autoSummary: boolean;
   /** 目标语言（与翻译共用 ai.summary_language），用于写摘要状态供顶栏 Tooltip 显示。 */
   targetLanguage?: string;
+  /** 当前模式的译文 HTML（有译文时摘要直接基于译文，输出目标语言）。 */
+  translatedContent?: string | null;
+  /** 当前显示的标题（翻译完成后是目标语言标题）。 */
+  translatedTitle?: string | null;
+  /** 自动阅读模式还在等全文抓取结论（摘要不能先拿短摘要跑）。 */
+  readabilityPending?: boolean;
+  /** 正在抓全文（手动/自动）；抓完再摘要。 */
+  isReadableLoading?: boolean;
+  /** 自动翻译是否已经有结论；没有结论就等它。 */
+  translationSettled?: boolean;
+  /** 正在翻译（手动/自动）；翻译完再摘要。 */
+  isTranslating?: boolean;
 }
 
 interface UseAISummaryReturn {
@@ -25,6 +37,12 @@ export function useAISummary({
   readableContent,
   autoSummary,
   targetLanguage = "zh-CN",
+  translatedContent = null,
+  translatedTitle = null,
+  readabilityPending = false,
+  isReadableLoading = false,
+  translationSettled = true,
+  isTranslating = false,
 }: UseAISummaryOptions): UseAISummaryReturn {
   const [aiSummary, setAiSummary] = useState<string | null>(null);
   const [isLoadingSummary, setIsLoadingSummary] = useState(false);
@@ -41,6 +59,8 @@ export function useAISummary({
   const cacheReadyRef = useRef(false);
   // 当前模式是否命中缓存（命中就不必为切换可读模式再生成）。
   const cacheHitRef = useRef(false);
+  // 用户在处理链还没跑完时点了摘要：等全文/翻译收敛后再补跑，不抢跑源内容。
+  const pendingManualRef = useRef(false);
 
   const entryId = entry?.id;
 
@@ -58,6 +78,7 @@ export function useAISummary({
     summaryManuallyDisabledRef.current = false;
     cacheReadyRef.current = false;
     cacheHitRef.current = false;
+    pendingManualRef.current = false;
     setCacheChecked(false);
   }, [entryId]);
 
@@ -123,11 +144,20 @@ export function useAISummary({
         summaryAbortRef.current.abort();
       }
 
-      const content = forReadability ? readableContent : entry.content;
+      const baseContent = forReadability ? readableContent : entry.content;
+      // 有当前模式的译文就基于译文摘要（目标语言直接出）；没有则回退当前模式正文。
+      const content =
+        translatedContent && translatedContent.trim()
+          ? translatedContent
+          : baseContent;
       if (!content) {
         setSummaryError("No content to summarize");
         return;
       }
+      const summaryTitle =
+        translatedTitle && translatedTitle.trim()
+          ? translatedTitle
+          : entry.title ?? undefined;
 
       setIsLoadingSummary(true);
       setSummaryError(null);
@@ -142,7 +172,7 @@ export function useAISummary({
           {
             entryId: entry.id,
             content,
-            title: entry.title ?? undefined,
+            title: summaryTitle,
             isReadability: forReadability,
           },
           abortController.signal,
@@ -188,11 +218,24 @@ export function useAISummary({
         });
       })();
     },
-    [entry, readableContent, targetLanguage],
+    [entry, readableContent, targetLanguage, translatedContent, translatedTitle],
   );
+
+  const gateReady =
+    !readabilityPending &&
+    !isReadableLoading &&
+    translationSettled &&
+    !isTranslating;
 
   const handleToggleSummary = useCallback(async () => {
     if (!entry) return;
+
+    if (!gateReady) {
+      // 全文 / 翻译还在跑：记下来，等链条收敛后自动用最终内容生成。
+      summaryManuallyDisabledRef.current = false;
+      pendingManualRef.current = true;
+      return;
+    }
 
     if (aiSummary && !isLoadingSummary) {
       setAiSummary(null);
@@ -211,13 +254,23 @@ export function useAISummary({
     }
 
     summaryManuallyDisabledRef.current = false;
+    pendingManualRef.current = false;
     await generateSummary(isReadableActive);
-  }, [entry, aiSummary, isLoadingSummary, isReadableActive, generateSummary]);
+  }, [
+    entry,
+    gateReady,
+    aiSummary,
+    isLoadingSummary,
+    isReadableActive,
+    generateSummary,
+  ]);
 
   // Auto-regenerate when readability mode changes
   useEffect(() => {
     // 缓存检查未完成（含刚切换模式）时先不动手，等它出结果。
     if (!cacheReadyRef.current) return;
+    // 全文 / 翻译还没收敛先别切换摘要：等 gateReady 后再按最终内容生成。
+    if (!gateReady) return;
     if (prevReadableActiveRef.current === isReadableActive) return;
     prevReadableActiveRef.current = isReadableActive;
     // 新模式有缓存：直接显示缓存，不重新生成。
@@ -225,24 +278,53 @@ export function useAISummary({
     if (summaryRequestedRef.current && (aiSummary || isLoadingSummary)) {
       generateSummary(isReadableActive);
     }
-  }, [cacheChecked, isReadableActive, aiSummary, isLoadingSummary, generateSummary]);
+  }, [
+    cacheChecked,
+    isReadableActive,
+    aiSummary,
+    isLoadingSummary,
+    generateSummary,
+    gateReady,
+  ]);
 
   // Auto-generate when entry is selected
   useEffect(() => {
     // 缓存检查未完成：先别自动生成（有缓存时要等预取把它恢复出来）。
     if (!cacheReadyRef.current) return;
+    // 处理顺序：全文抓取 → 翻译 → 摘要。两个前置步骤没收敛前不抢跑。
+    if (!gateReady) return;
     if (!autoSummary || !entry || isLoadingSummary) return;
     if (summaryManuallyDisabledRef.current) return;
     if (aiSummary || summaryRequestedRef.current) return;
 
+    pendingManualRef.current = false;
     generateSummary(isReadableActive);
   }, [
     cacheChecked,
+    gateReady,
     autoSummary,
     entry,
     isReadableActive,
     isLoadingSummary,
     aiSummary,
+    generateSummary,
+  ]);
+
+  // 用户提前点了摘要：等全文/翻译收敛后补跑一次。
+  useEffect(() => {
+    if (!pendingManualRef.current) return;
+    if (!cacheReadyRef.current || !gateReady) return;
+    if (!entry || isLoadingSummary || aiSummary) return;
+    pendingManualRef.current = false;
+    summaryManuallyDisabledRef.current = false;
+    generateSummary(isReadableActive);
+  }, [
+    cacheChecked,
+    gateReady,
+    entry,
+    isLoadingSummary,
+    aiSummary,
+    isReadableActive,
     generateSummary,
   ]);
 

@@ -1,11 +1,15 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { warmTranslate } from "@/api";
 import { stripHtml } from "@/lib/html-utils";
+import { resolveEntryAutoTranslate } from "@/lib/auto-translate";
+import { translateWorthPrefetching } from "@/services/entry-prefetch-plan";
+import { translationActions } from "@/stores/translation-store";
 import {
   configureEntryBriefClient,
   requestEntryBrief,
   resetEntryBriefClient,
 } from "@/services/entry-brief-client";
-import type { Entry } from "@/types/api";
+import type { Entry, Feed } from "@/types/api";
 
 /**
  * 条目页「一句话摘要」的列表接入层：只负责**可见性**——
@@ -26,6 +30,10 @@ interface UseListBriefsOptions {
   enabled: boolean;
   /** 目标语言（= ai.summary_language；切换会清掉前端缓存） */
   targetLanguage: string;
+  /** feedId → feed（判断订阅级 autoTranslate 覆盖） */
+  feedsById?: Map<string, Feed>;
+  /** AI 全局自动翻译开关（条目级/订阅级/全局三态解析用） */
+  autoTranslate?: boolean;
   /** 滚动容器（null = 文档滚动） */
   intersectionRoot: HTMLElement | null;
   /** 列表视口节点（观察它里面的 `[data-entry-id]` 行） */
@@ -45,6 +53,8 @@ export function useListBriefs({
   entries,
   enabled,
   targetLanguage,
+  feedsById,
+  autoTranslate = false,
   intersectionRoot,
   contentRootRef,
   resetKey,
@@ -54,6 +64,14 @@ export function useListBriefs({
     entriesRef.current = entries;
   }, [entries]);
 
+  // 翻译顺序用的最新配置（观察器只建一次，靠 ref 拿当前三态/订阅/语言）
+  const translateRef = useRef({ feedsById, autoTranslate, targetLanguage });
+  useEffect(() => {
+    translateRef.current = { feedsById, autoTranslate, targetLanguage };
+  }, [feedsById, autoTranslate, targetLanguage]);
+  // 换列表 / 换视图时让还在等翻译的旧回调失效，别把上一轮条目的摘要请求带进来。
+  const generationRef = useRef(0);
+
   // 配置调度器（启用状态 + 语言）；必须在观察器与重置 effect 之前
   useEffect(() => {
     configureEntryBriefClient({ enabled, language: targetLanguage });
@@ -61,11 +79,65 @@ export function useListBriefs({
 
   // 换列表 / 换视图：停掉排队与轮询（旧回调靠 client 内部的 generation 自我作废）
   useEffect(() => {
+    generationRef.current += 1;
     resetEntryBriefClient();
     return () => {
+      generationRef.current += 1;
       resetEntryBriefClient();
     };
-  }, [resetKey, enabled]);
+  }, [resetKey, enabled, targetLanguage]);
+
+  /**
+   * 自动翻译生效的条目：先让后端把译文跑出来，再请求一句话摘要。
+   * 后端在生成摘要时若看到译文状态仍是 translating 会等它落库后再用译文；
+   * 这里先发 warmTranslate 是为了保证「翻译先启动、摘要后开始」的明确顺序。
+   * 翻译不需要 / 已缓存在 store / warm 失败时都不阻塞，回退源内容摘要。
+   */
+  const requestAfterTranslation = async (entry: Entry): Promise<void> => {
+    const gen = generationRef.current;
+    const config = translateRef.current;
+    const shouldTranslate =
+      config.autoTranslate &&
+      resolveEntryAutoTranslate({
+        entry,
+        feed: config.feedsById?.get(entry.feedId),
+        aiSettings: { autoTranslate: config.autoTranslate },
+      });
+    const source = entry.content ?? entry.readableContent ?? "";
+    if (
+      shouldTranslate &&
+      !translationActions.isDisabled(entry.id) &&
+      source.trim()
+    ) {
+      let worth = true;
+      try {
+        worth = await translateWorthPrefetching(entry, config.targetLanguage);
+      } catch {
+        worth = true;
+      }
+      if (worth) {
+        const already = translationActions.get(
+          entry.id,
+          config.targetLanguage,
+          false,
+        )?.content;
+        if (!already) {
+          try {
+            await warmTranslate({
+              entryId: entry.id,
+              content: source,
+              title: entry.title ?? undefined,
+              isReadability: false,
+            });
+          } catch {
+            // 网络失败不挡摘要：后端拿不到译文会按「无翻译」回退源内容
+          }
+        }
+      }
+    }
+    if (gen !== generationRef.current) return;
+    requestEntryBrief(entry.id);
+  };
 
   const observedRef = useRef<{
     node: HTMLElement | null;
@@ -118,7 +190,7 @@ export function useListBriefs({
             (candidate) => candidate.id === id,
           );
           if (!entry || !entryHasBriefText(entry)) continue;
-          requestEntryBrief(id);
+          void requestAfterTranslation(entry);
         }
       },
       {

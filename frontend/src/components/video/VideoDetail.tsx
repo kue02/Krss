@@ -88,15 +88,10 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
     baseContent,
     handleToggleReadable,
   } = useReadability({ entry, autoReadability: false });
-  const { aiSummary, isLoadingSummary, summaryError, handleToggleSummary } = useAISummary({
-    entry,
-    isReadableActive,
-    readableContent,
-    autoSummary,
-    targetLanguage,
-  });
+  // 与正文页同一顺序：先翻译，摘要等翻译收敛后基于译文生成。
   const {
     isTranslating,
+    translationSettled,
     hasTranslation,
     translationDisabled,
     displayTitle,
@@ -109,6 +104,18 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
     readableContent,
     autoTranslate,
     targetLanguage,
+  });
+  const { aiSummary, isLoadingSummary, summaryError, handleToggleSummary } = useAISummary({
+    entry,
+    isReadableActive,
+    readableContent,
+    autoSummary,
+    targetLanguage,
+    translatedContent: combinedTranslatedContent,
+    translatedTitle: displayTitle,
+    isReadableLoading,
+    translationSettled,
+    isTranslating,
   });
 
   // 打开详情即标已读（视频视图没有正文滚动标已读，进入即读）。

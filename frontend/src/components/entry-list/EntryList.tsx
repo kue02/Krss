@@ -1120,6 +1120,8 @@ export function EntryList({
         isNotificationTimeline ||
         (contentType === "article" && !isArticlePlain)),
     targetLanguage,
+    feedsById: feedsMap,
+    autoTranslate: aiSettings?.autoTranslate ?? false,
     intersectionRoot: scrollSurface.getIntersectionRoot(),
     contentRootRef: containerRef,
     resetKey: scrollKey,

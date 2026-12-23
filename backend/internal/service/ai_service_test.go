@@ -322,6 +322,7 @@ func (s *translationRepoStub) DeleteAll(ctx context.Context) (int64, error) {
 type listTranslationRepoStub struct {
 	deleteAllErr error
 	batchResult  map[int64]*model.AIListTranslation
+	getResult    *model.AIListTranslation
 	// 记录最后一次 Save 的提供商/模型/译文，供测试断言
 	lastProvider string
 	lastModel    string
@@ -330,7 +331,7 @@ type listTranslationRepoStub struct {
 }
 
 func (s *listTranslationRepoStub) Get(ctx context.Context, entryID int64, language string) (*model.AIListTranslation, error) {
-	return nil, nil
+	return s.getResult, nil
 }
 
 func (s *listTranslationRepoStub) GetBatch(ctx context.Context, entryIDs []int64, language string) (map[int64]*model.AIListTranslation, error) {

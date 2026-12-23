@@ -324,3 +324,114 @@ func TestEntryBrief_MissingConfigFallsBackToLocal(t *testing.T) {
 		require.FailNow(t, "本地兜底一句话摘要超时")
 	}
 }
+
+// transitioningTranslationRepoStub 模拟「翻译还在进行中」：前几次查询状态为
+// translating，达到次数后切换为 done 并返回译文。
+type transitioningTranslationRepoStub struct {
+	*translationRepoStub
+	mu         sync.Mutex
+	statusIdx  int
+	untilDone  int
+	translated string
+}
+
+func (s *transitioningTranslationRepoStub) Get(ctx context.Context, entryID int64, isReadability bool, language string) (*model.AITranslation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.statusIdx < s.untilDone {
+		return nil, nil
+	}
+	return &model.AITranslation{EntryID: entryID, IsReadability: isReadability, Language: language, Content: s.translated}, nil
+}
+
+func (s *transitioningTranslationRepoStub) GetStatusBatch(ctx context.Context, entryIDs []int64, isReadability bool, language string) (map[int64]model.AITranslationStatus, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.statusIdx < s.untilDone {
+		s.statusIdx++
+		return map[int64]model.AITranslationStatus{entryIDs[0]: {Status: "translating"}}, nil
+	}
+	return map[int64]model.AITranslationStatus{entryIDs[0]: {Status: "done"}}, nil
+}
+
+func TestEntryBrief_PrefersTranslationOverReadableSource(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	title := "FreshRSS release"
+	content := "<p>FreshRSS is a self-hosted RSS reader with multi-account support.</p>"
+	readable := "<p>FreshRSS is a self-hosted RSS reader with multi-account support and Fever API, plus more original English details.</p>"
+	translated := "<p>FreshRSS 是一款开源自托管的 RSS 阅读器，支持多账号与 Fever API。</p>"
+	entryRepo := repositorymock.NewMockEntryRepository(ctrl)
+	entryRepo.EXPECT().GetByID(gomock.Any(), int64(18)).Return(model.Entry{
+		ID: 18, Title: &title, Content: &content, ReadableContent: &readable,
+	}, nil).AnyTimes()
+
+	briefRepo := newEntryBriefRepoStub()
+	settings := newSettingsRepoStub()
+	settings.data["ai.summary_language"] = "zh-CN"
+	translationRepo := &translationRepoStub{getResult: &model.AITranslation{
+		EntryID: 18, IsReadability: true, Language: "zh-CN", Content: translated,
+	}}
+	listRepo := &listTranslationRepoStub{getResult: &model.AIListTranslation{
+		EntryID: 18, Language: "zh-CN", Title: "FreshRSS 发布：开源自托管 RSS 阅读器",
+	}}
+	svc := service.NewAIServiceWithFeedContext(
+		&summaryRepoStub{}, translationRepo, listRepo,
+		settings, ai.NewRateLimiter(100), entryRepo, nil,
+	).WithEntryBriefRepository(briefRepo)
+
+	ready, err := svc.WarmEntryBrief(context.Background(), 18)
+	require.NoError(t, err)
+	require.False(t, ready)
+	select {
+	case saved := <-briefRepo.saveCh:
+		require.Equal(t, "ready", saved.Status)
+		require.Contains(t, saved.Brief, "FreshRSS")
+		require.Contains(t, saved.Brief, "RSS")
+		// 用中文译文生成，一句话摘要直接是目标语言，而不是英文原文。
+		require.NotContains(t, saved.Brief, "self-hosted")
+		require.NotContains(t, saved.Brief, "reader")
+	case <-time.After(8 * time.Second):
+		require.FailNow(t, "使用译文的一句话摘要超时")
+	}
+}
+
+func TestEntryBrief_WaitsForInFlightTranslation(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	title := "FreshRSS release"
+	content := "<p>FreshRSS is a self-hosted RSS reader.</p>"
+	translated := "<p>FreshRSS 是一款开源自托管的 RSS 阅读器，支持多账号与 Fever API。</p>"
+	entryRepo := repositorymock.NewMockEntryRepository(ctrl)
+	entryRepo.EXPECT().GetByID(gomock.Any(), int64(19)).Return(model.Entry{
+		ID: 19, Title: &title, Content: &content,
+	}, nil).AnyTimes()
+
+	briefRepo := newEntryBriefRepoStub()
+	settings := newSettingsRepoStub()
+	settings.data["ai.summary_language"] = "zh-CN"
+	translationRepo := &transitioningTranslationRepoStub{
+		translationRepoStub: &translationRepoStub{},
+		untilDone:           3,
+		translated:          translated,
+	}
+	svc := service.NewAIServiceWithFeedContext(
+		&summaryRepoStub{}, translationRepo, &listTranslationRepoStub{},
+		settings, ai.NewRateLimiter(100), entryRepo, nil,
+	).WithEntryBriefRepository(briefRepo)
+
+	ready, err := svc.WarmEntryBrief(context.Background(), 19)
+	require.NoError(t, err)
+	require.False(t, ready)
+	select {
+	case saved := <-briefRepo.saveCh:
+		require.Equal(t, "ready", saved.Status)
+		require.Contains(t, saved.Brief, "FreshRSS")
+		require.NotContains(t, saved.Brief, "self-hosted")
+		require.True(t, translationRepo.statusIdx >= translationRepo.untilDone, "应先等到翻译完成再生成摘要")
+	case <-time.After(8 * time.Second):
+		require.FailNow(t, "等待翻译后的一句话摘要超时")
+	}
+}

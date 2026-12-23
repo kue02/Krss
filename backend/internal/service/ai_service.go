@@ -390,6 +390,10 @@ const (
 	entryBriefMaxRunesOther = 200
 	// entryBriefTimeout 单条一句话摘要的模型调用超时。
 	entryBriefTimeout = 90 * time.Second
+	// briefTranslationWaitTimeout 一句话摘要等待同条译文的上限：翻译还在跑时先等它，
+	// 拿到译文再用译文生成（目标语言直接出）；等不到或翻译失败则回退源内容，不能卡死。
+	briefTranslationWaitTimeout  = 45 * time.Second
+	briefTranslationPollInterval = 250 * time.Millisecond
 )
 
 // isZhBriefLanguage 判断一句话摘要是否按中文长度口径截断。
@@ -513,6 +517,77 @@ func (s *aiService) RegenerateEntryBrief(ctx context.Context, entryID int64) (bo
 	return !alreadyReady, err
 }
 
+// waitForBriefTranslation 等某条条目当前模式（原文 / 阅读全文）的翻译落库。
+//
+// 只在「翻译状态为 translating」时轮询等待；没有状态、已失败或已过等待上限都返回空串，
+// 由调用方回退源内容。已经是 done 且缓存有内容时立刻返回译文。
+func (s *aiService) waitForBriefTranslation(ctx context.Context, entryID int64, isReadability bool, language string) string {
+	if s.translationRepo == nil {
+		return ""
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, briefTranslationWaitTimeout)
+	defer cancel()
+	for {
+		if cached, err := s.translationRepo.Get(waitCtx, entryID, isReadability, language); err == nil && cached != nil && strings.TrimSpace(cached.Content) != "" {
+			return cached.Content
+		}
+		statuses, err := s.translationRepo.GetStatusBatch(waitCtx, []int64{entryID}, isReadability, language)
+		if err != nil {
+			return ""
+		}
+		status, ok := statuses[entryID]
+		// 没有进行中的翻译（未开始 / 已失败 / 状态缺失）就交给回退逻辑，不在这里干等。
+		if !ok || status.Status != "translating" {
+			return ""
+		}
+		select {
+		case <-waitCtx.Done():
+			return ""
+		case <-time.After(briefTranslationPollInterval):
+		}
+	}
+}
+
+// resolveEntryBriefSource 按「翻译完成 → 全文 → 源内容」选一句话摘要的输入：
+//   - 如果有翻译（优先阅读全文的译文，其次源内容的译文），直接用译文 + 列表译文标题，
+//     这样摘要天然是目标语言；
+//   - 没译文但有已抓取的阅读全文，用全文（更完整）；
+//   - 否则用条目的源标题/源内容。
+func (s *aiService) resolveEntryBriefSource(ctx context.Context, entry model.Entry, language string) (title, content string) {
+	if entry.Title != nil {
+		title = strings.TrimSpace(*entry.Title)
+	}
+	translatedTitle := ""
+	if s.listTranslationRepo != nil {
+		if listTr, err := s.listTranslationRepo.Get(ctx, entry.ID, language); err == nil && listTr != nil {
+			translatedTitle = strings.TrimSpace(listTr.Title)
+		}
+	}
+
+	hasReadable := entry.ReadableContent != nil && strings.TrimSpace(*entry.ReadableContent) != ""
+	modes := make([]bool, 0, 2)
+	if hasReadable {
+		modes = append(modes, true)
+	}
+	modes = append(modes, false)
+	for _, isReadability := range modes {
+		if translated := strings.TrimSpace(s.waitForBriefTranslation(ctx, entry.ID, isReadability, language)); translated != "" {
+			if translatedTitle != "" {
+				title = translatedTitle
+			}
+			return title, translated
+		}
+	}
+
+	if hasReadable {
+		return title, *entry.ReadableContent
+	}
+	if entry.Content != nil {
+		return title, *entry.Content
+	}
+	return title, ""
+}
+
 // startEntryBrief 起一条一句话摘要生成任务（single-flight）。
 // 配了模型走模型；没配模型、模型创建失败、调用失败或输出为空时，自动回退本地规则摘要。
 func (s *aiService) startEntryBrief(ctx context.Context, entryID int64, language string) (bool, error) {
@@ -532,11 +607,14 @@ func (s *aiService) startEntryBrief(ctx context.Context, entryID int64, language
 		rawContent = *entry.Content
 	}
 	plain := strings.TrimSpace(ai.HTMLToText(rawContent))
-	if title == "" && plain == "" {
+	readablePlain := ""
+	if entry.ReadableContent != nil {
+		readablePlain = strings.TrimSpace(ai.HTMLToText(*entry.ReadableContent))
+	}
+	if title == "" && plain == "" && readablePlain == "" {
 		// 纯图片 / 无文字条目：不生成也不占位
 		return true, nil
 	}
-	plain = truncateBriefInput(plain, entryBriefMaxInputRunes)
 
 	key := fmt.Sprintf("brief|%d|%s", entryID, language)
 	s.warmMu.Lock()
@@ -561,6 +639,17 @@ func (s *aiService) startEntryBrief(ctx context.Context, entryID int64, language
 		}()
 
 		bg := context.Background()
+		// 先等翻译（如果正在翻）：有译文就用译文生成，摘要直接是目标语言；
+		// 没有翻译在跑就立刻按「全文 → 源内容」回退，不拖慢普通条目。
+		briefTitle, briefRaw := s.resolveEntryBriefSource(bg, entry, language)
+		briefPlain := truncateBriefInput(strings.TrimSpace(ai.HTMLToText(briefRaw)), entryBriefMaxInputRunes)
+		if briefTitle == "" && briefPlain == "" {
+			if statusErr := s.entryBriefRepo.UpsertStatus(bg, entryID, language, "failed", "empty brief input", LocalSummaryProvider, LocalBriefModel); statusErr != nil {
+				logger.Warn("entry brief status write failed", "module", "service", "action", "brief", "resource", "ai", "result", "failed", "entry_id", entryID, "status", "failed", "error", statusErr)
+			}
+			return
+		}
+
 		runCtx, cancel := context.WithTimeout(bg, entryBriefTimeout)
 		defer cancel()
 
@@ -581,8 +670,8 @@ func (s *aiService) startEntryBrief(ctx context.Context, entryID int64, language
 				if rateErr := s.rateLimiter.Wait(runCtx); rateErr != nil {
 					logger.Warn("entry brief rate limit wait failed, fallback to local", "module", "service", "action", "brief", "resource", "ai", "result", "degraded", "entry_id", entryID, "error", rateErr)
 				} else {
-					prompt := ai.GetBriefPrompt(title, language)
-					input := ai.WrapInput(plain)
+					prompt := ai.GetBriefPrompt(briefTitle, language)
+					input := ai.WrapInput(briefPlain)
 					raw, completeErr := provider.Complete(runCtx, prompt, input)
 					if completeErr == nil {
 						brief = cleanEntryBrief(raw, language)
@@ -608,7 +697,7 @@ func (s *aiService) startEntryBrief(ctx context.Context, entryID int64, language
 		}
 
 		if brief == "" {
-			if local := strings.TrimSpace(localsummary.Brief(title, rawContent, language)); local != "" {
+			if local := strings.TrimSpace(localsummary.Brief(briefTitle, briefRaw, language)); local != "" {
 				brief = local
 				providerName, modelName = LocalSummaryProvider, LocalBriefModel
 			}

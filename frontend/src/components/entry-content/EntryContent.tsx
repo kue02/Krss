@@ -213,6 +213,7 @@ export function EntryContent({
   // Readability hook
   const {
     isReadableLoading,
+    readabilitySettled,
     readableContent,
     readableError,
     isReadableActive,
@@ -223,19 +224,14 @@ export function EntryContent({
     isRescoringQuality,
   } = useReadability({ entry, autoReadability });
 
-  // AI Summary hook
-  const { aiSummary, isLoadingSummary, summaryError, handleToggleSummary } =
-    useAISummary({
-      entry,
-      isReadableActive,
-      readableContent,
-      autoSummary,
-      targetLanguage,
-    });
+  // 处理顺序：全文抓取 → 翻译 → 摘要。
+  // 自动翻译先等阅读模式收敛，避免拿源摘要先翻一遍、全文回来又重翻。
+  const readabilityPending = autoReadability && !readabilitySettled;
 
   // AI Translation hook
   const {
     isTranslating,
+    translationSettled,
     hasTranslation,
     translationDisabled,
     displayTitle,
@@ -247,9 +243,25 @@ export function EntryContent({
     entry,
     isReadableActive,
     readableContent,
-    autoTranslate,
+    autoTranslate: autoTranslate && !readabilityPending,
     targetLanguage,
   });
+
+  // AI Summary hook：等全文与翻译都收敛后再生成；有译文时基于译文（目标语言）。
+  const { aiSummary, isLoadingSummary, summaryError, handleToggleSummary } =
+    useAISummary({
+      entry,
+      isReadableActive,
+      readableContent,
+      autoSummary,
+      targetLanguage,
+      translatedContent: combinedTranslatedContent,
+      translatedTitle: displayTitle,
+      readabilityPending,
+      isReadableLoading,
+      translationSettled,
+      isTranslating,
+    });
 
   // 56：文本朗读（浏览器 Web Speech API）。分段懒构建：点「朗读」时才从正文 DOM 切段。
   const ttsRate = useUISettingKey("ttsRate");

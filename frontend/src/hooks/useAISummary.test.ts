@@ -89,3 +89,92 @@ describe("useAISummary 缓存预取（问题④）", () => {
     expect(mockStreamSummary).not.toHaveBeenCalled();
   });
 });
+
+async function* summaryChunks(chunks: string[]) {
+  for (const chunk of chunks) yield chunk;
+}
+
+describe("useAISummary 处理顺序（全文 → 翻译 → 摘要）", () => {
+  it("全文/翻译未收敛时不生成；收敛后用译文和译文标题生成", async () => {
+    mockGetCachedSummary.mockResolvedValue(null);
+    mockStreamSummary.mockImplementation(() => summaryChunks(["目标语言摘要"]));
+
+    type OrderProps = {
+      readabilityPending: boolean;
+      translationSettled: boolean;
+      translatedContent?: string | null;
+      translatedTitle?: string | null;
+      isTranslating?: boolean;
+      isReadableLoading?: boolean;
+    };
+    const { result, rerender } = renderHook(
+      (overrides: OrderProps) =>
+        useAISummary(
+          baseOptions({
+            autoSummary: true,
+            ...overrides,
+          }),
+        ),
+      {
+        initialProps: {
+          readabilityPending: true,
+          translationSettled: false,
+        } as OrderProps,
+      },
+    );
+
+    await waitFor(() => {
+      expect(mockGetCachedSummary).toHaveBeenCalled();
+    });
+    // 全文还没抓完、翻译还没结论：不能先拿源内容抢跑
+    expect(mockStreamSummary).not.toHaveBeenCalled();
+
+    rerender({
+      readabilityPending: false,
+      translationSettled: true,
+      translatedContent: "<p>这是目标语言译文正文</p>",
+      translatedTitle: "目标语言译文标题",
+      isTranslating: false,
+      isReadableLoading: false,
+    });
+
+    await waitFor(() => {
+      expect(mockStreamSummary).toHaveBeenCalledTimes(1);
+    });
+    expect(mockStreamSummary.mock.calls[0]![0]).toMatchObject({
+      entryId: "entry-1",
+      content: "<p>这是目标语言译文正文</p>",
+      title: "目标语言译文标题",
+      isReadability: false,
+    });
+    await waitFor(() => {
+      expect(result.current.aiSummary).toBe("目标语言摘要");
+    });
+  });
+
+  it("没有译文时回退当前正文生成，不会一直等", async () => {
+    mockGetCachedSummary.mockResolvedValue(null);
+    mockStreamSummary.mockImplementation(() => summaryChunks(["摘要"]));
+
+    renderHook(() =>
+      useAISummary(
+        baseOptions({
+          autoSummary: true,
+          readabilityPending: false,
+          translationSettled: true,
+          isReadableLoading: false,
+          translatedContent: null,
+        }),
+      ),
+    );
+
+    await waitFor(() => {
+      expect(mockStreamSummary).toHaveBeenCalledTimes(1);
+    });
+    expect(mockStreamSummary.mock.calls[0]![0]).toMatchObject({
+      content: "<p>body</p>",
+      title: "Entry title",
+    });
+  });
+});
+
