@@ -56,12 +56,21 @@ type areaGateFixture struct {
 // newAreaGateFixture withGrants=false ⇒ 不接授权仓储（退回「声明即放行」）。
 func newAreaGateFixture(t *testing.T, withGrants bool, plugins ...*areaGatePlugin) *areaGateFixture {
 	t.Helper()
-	reg := plugin.NewRegistry()
 	for _, p := range plugins {
 		for _, item := range p.areas {
 			// 夹具先过宿主归一校验：否则「被剔除」可能只是写法不合法，而不是权限门在起作用。
 			require.Empty(t, plugin.AreaContributionProblem(item), "夹具贡献 %q 必须先过宿主归一校验", item.ID)
 		}
+	}
+	return newAreaGateFixtureUnchecked(t, withGrants, plugins...)
+}
+
+// newAreaGateFixtureUnchecked 同上，但不做「必须过宿主归一校验」的前置断言：
+// 只给「宿主本来就会丢」的用例用（纯空白的能力词在归一化阶段就不合法，贡献到不了授权门）。
+func newAreaGateFixtureUnchecked(t *testing.T, withGrants bool, plugins ...*areaGatePlugin) *areaGateFixture {
+	t.Helper()
+	reg := plugin.NewRegistry()
+	for _, p := range plugins {
 		require.NoError(t, reg.Register(p))
 	}
 	var opts []service.PluginServiceOption
@@ -386,5 +395,63 @@ func TestPluginService_InvokeCapability_GrantGate(t *testing.T) {
 		_, err := f.svc.InvokeCapability(ctx, "ext-full", plugin.CapabilityKeyEntryProcess, nil)
 		require.NoError(t, err)
 		require.Len(t, p.calls, 1)
+	})
+}
+
+// TestPluginService_AreaContributions_WhitespacePermissionTrimmed 回归：能力词带前后空白时按裁剪后的词比对。
+//
+// 修复前 areaPermitted（plugin_grants.go 的 areaPermitted）拿原样的词去比 effectivePermissions，
+// manifest 里写成 " theme.write " 的贡献「归一化不报错、授权页正常列出、用户勾了也永远不渲染」。
+func TestPluginService_AreaContributions_WhitespacePermissionTrimmed(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("贡献级 RequirePermissions 带前后空白", func(t *testing.T) {
+		p := &areaGatePlugin{
+			meta: plugin.Meta{ID: "ext-ws", Name: "外部空白词",
+				Permissions: []string{plugin.PermissionThemeWrite}},
+			areas: []plugin.AreaContribution{
+				actionArea("open", plugin.AreaEntryContextMenu, "open", "  "+plugin.PermissionThemeWrite+"\t"),
+			},
+		}
+		f := newAreaGateFixture(t, true, p) // 前置断言：带空白的词宿主归一化认为合法
+
+		require.Empty(t, areaIDs(f.svc.AreaContributions(ctx)), "没授权仍然剔除：裁剪不放宽")
+		f.grant(t, "ext-ws", plugin.PermissionThemeWrite)
+		require.Equal(t, []string{"ext-ws:open"}, areaIDs(f.svc.AreaContributions(ctx)),
+			"已授权时带空白的词不再被误杀")
+	})
+
+	t.Run("行内动作 RequirePermissions 带前后空白", func(t *testing.T) {
+		p := &areaGatePlugin{
+			meta: plugin.Meta{ID: "ext-ws-row", Name: "外部空白词行内",
+				Permissions: []string{plugin.PermissionEntriesRead, plugin.PermissionThemeWrite}},
+			areas: []plugin.AreaContribution{
+				queryArea("browse", plugin.AreaEntryListActions, "search",
+					plugin.RowAction{ID: "apply", Label: plugin.Plain("应用"),
+						RequirePermissions: []string{" " + plugin.PermissionThemeWrite + "  "}}),
+			},
+		}
+		f := newAreaGateFixture(t, true, p)
+		f.grant(t, "ext-ws-row", plugin.PermissionEntriesRead)
+		require.Empty(t, areaIDs(f.svc.AreaContributions(ctx)), "行内动作要的词没授权 ⇒ 整条剔除")
+		f.grant(t, "ext-ws-row", plugin.PermissionEntriesRead, plugin.PermissionThemeWrite)
+		require.Equal(t, []string{"ext-ws-row:browse"}, areaIDs(f.svc.AreaContributions(ctx)),
+			"授权后带空白的行内动作词不再被误杀")
+	})
+
+	t.Run("裁完是空串的词仍然剔除", func(t *testing.T) {
+		item := actionArea("open", plugin.AreaEntryContextMenu, "open", "   ")
+		// 纯空白词过不了宿主归一化（IsValidPermission("") == false），贡献到不了授权门；
+		// 这条钉的是端到端「裁剪不会把空串变成放行」。
+		require.NotEmpty(t, plugin.AreaContributionProblem(item))
+		p := &areaGatePlugin{
+			meta: plugin.Meta{ID: "ext-blank", Name: "外部纯空白词",
+				Permissions: []string{plugin.PermissionThemeWrite}},
+			areas: []plugin.AreaContribution{item},
+		}
+		f := newAreaGateFixtureUnchecked(t, true, p)
+		f.grant(t, "ext-blank", plugin.PermissionThemeWrite)
+
+		require.Empty(t, areaIDs(f.svc.AreaContributions(ctx)), "裁完是空串的词仍然不算已授权")
 	})
 }
