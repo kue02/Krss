@@ -44,6 +44,7 @@ func TestNewRouter_RegistersRoutes(t *testing.T) {
 	settingsHandler := handler.NewSettingsHandler(settingsService, network.NewClientFactoryForTest(&http.Client{}))
 	aiHandler := handler.NewAIHandler(aiService)
 	aiQualityHandler := handler.NewAIQualityHandler(aiService, nil, nil)
+	aiDecisionHandler := handler.NewAIDecisionHandler(settingsService, nil, nil)
 	authHandler := handler.NewAuthHandler(authService)
 	domainRateLimitHandler := handler.NewDomainRateLimitHandler(domainRateLimitService)
 	filterService := mock.NewMockFilterService(ctrl)
@@ -69,6 +70,7 @@ func TestNewRouter_RegistersRoutes(t *testing.T) {
 		settingsHandler,
 		aiHandler,
 		aiQualityHandler,
+		aiDecisionHandler,
 		authHandler,
 		domainRateLimitHandler,
 		filterHandler,
@@ -135,6 +137,7 @@ func TestNewRouter_SwaggerDisabled(t *testing.T) {
 	settingsHandler := handler.NewSettingsHandler(settingsService, network.NewClientFactoryForTest(&http.Client{}))
 	aiHandler := handler.NewAIHandler(aiService)
 	aiQualityHandler := handler.NewAIQualityHandler(aiService, nil, nil)
+	aiDecisionHandler := handler.NewAIDecisionHandler(settingsService, nil, nil)
 	authHandler := handler.NewAuthHandler(authService)
 	domainRateLimitHandler := handler.NewDomainRateLimitHandler(domainRateLimitService)
 	filterService := mock.NewMockFilterService(ctrl)
@@ -160,6 +163,7 @@ func TestNewRouter_SwaggerDisabled(t *testing.T) {
 		settingsHandler,
 		aiHandler,
 		aiQualityHandler,
+		aiDecisionHandler,
 		authHandler,
 		domainRateLimitHandler,
 		filterHandler,
@@ -212,6 +216,7 @@ func TestNewRouter_LogoutRouteIsPublic(t *testing.T) {
 	settingsHandler := handler.NewSettingsHandler(settingsService, network.NewClientFactoryForTest(&http.Client{}))
 	aiHandler := handler.NewAIHandler(aiService)
 	aiQualityHandler := handler.NewAIQualityHandler(aiService, nil, nil)
+	aiDecisionHandler := handler.NewAIDecisionHandler(settingsService, nil, nil)
 	authHandler := handler.NewAuthHandler(authService)
 	domainRateLimitHandler := handler.NewDomainRateLimitHandler(domainRateLimitService)
 	filterService := mock.NewMockFilterService(ctrl)
@@ -237,6 +242,7 @@ func TestNewRouter_LogoutRouteIsPublic(t *testing.T) {
 		settingsHandler,
 		aiHandler,
 		aiQualityHandler,
+		aiDecisionHandler,
 		authHandler,
 		domainRateLimitHandler,
 		filterHandler,
@@ -305,6 +311,7 @@ func TestNewRouter_UpdateCheckRequiresAuth(t *testing.T) {
 	settingsHandler := handler.NewSettingsHandler(settingsService, network.NewClientFactoryForTest(&http.Client{}))
 	aiHandler := handler.NewAIHandler(aiService)
 	aiQualityHandler := handler.NewAIQualityHandler(aiService, nil, nil)
+	aiDecisionHandler := handler.NewAIDecisionHandler(settingsService, nil, nil)
 	authHandler := handler.NewAuthHandler(authService)
 	domainRateLimitHandler := handler.NewDomainRateLimitHandler(domainRateLimitService)
 	filterHandler := handler.NewFilterHandler(mock.NewMockFilterService(ctrl))
@@ -328,6 +335,7 @@ func TestNewRouter_UpdateCheckRequiresAuth(t *testing.T) {
 		settingsHandler,
 		aiHandler,
 		aiQualityHandler,
+		aiDecisionHandler,
 		authHandler,
 		domainRateLimitHandler,
 		filterHandler,

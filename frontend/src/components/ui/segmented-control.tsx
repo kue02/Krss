@@ -44,7 +44,7 @@ export function SegmentedControl<T extends string>({
               onValueChange(option.value);
             }}
             className={cn(
-              "relative flex h-6 items-center gap-1.5 rounded-full px-3 text-sm font-medium transition-colors",
+              "relative flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm font-medium transition-colors",
               isActive
                 ? "text-foreground"
                 : "text-muted-foreground hover:text-foreground",
@@ -53,7 +53,7 @@ export function SegmentedControl<T extends string>({
             )}
             data-state={isActive ? "active" : "inactive"}
           >
-            <span className="z-[1] flex items-center gap-1.5">
+            <span className="z-[1] flex items-center gap-1.5 whitespace-nowrap">
               {option.label}
             </span>
             {isActive && (

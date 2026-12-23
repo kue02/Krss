@@ -1,5 +1,6 @@
 import { forwardRef, memo, useEffect, useRef, useState, useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { EntryRuleBadge } from "./EntryRuleBadge";
 import {
   ChevronDown,
   ChevronsUp,
@@ -43,7 +44,7 @@ import {
   type FeedMenuActions,
 } from "@/components/feed/FeedContextMenuItems";
 import { useFeedMenuActions } from "@/hooks/useFeedMenuActions";
-import { useUnmuteEntry, useFilters, useCreateFilterException } from "@/hooks/useFilters";
+import { useUnmuteEntry, useCreateFilterException } from "@/hooks/useFilters";
 import { showToast } from "@/stores/toast-store";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import { useTargetOps } from "@/plugins/useTargetOps";
@@ -163,34 +164,6 @@ const SOCIAL_COLLAPSE_MASK =
  * 不会因为「0 高 → 满高」把可见内容顶得跳动。
  */
 const SOCIAL_PLACEHOLDER_MIN_HEIGHT = 600;
-
-/**
- * 「已静音」细标签 —— 被过滤规则静音时的标记。
- *
- * 挂在元信息行里当一个小字标签用（细边 + 2px 圆角 + 10px 字号），
- * 不做大卡片/大圆角：它只是状态说明，不是操作入口（撤销在右键菜单里）。
- * 悬停时说明是哪条规则干的（entry.filterId → 规则名），规则被删了就说清楚。
- */
-function MutedBadge({ filterId }: { filterId?: string }) {
-  const { t } = useTranslation();
-  const { data: filters } = useFilters();
-  const rule = filterId
-    ? filters?.find((item) => item.id === filterId)
-    : undefined;
-
-  return (
-    <span
-      title={
-        rule
-          ? t("automation.muted_by", { name: rule.name })
-          : t("automation.muted_unknown_rule")
-      }
-      className="shrink-0 rounded-[3px] border border-border/60 bg-secondary/40 px-1 py-px text-[10px] font-medium leading-4 text-muted-foreground"
-    >
-      {t("automation.muted_badge")}
-    </span>
-  );
-}
 
 /**
  * 条目卡片的右键菜单。
@@ -884,7 +857,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                   )}
                   {/* issue #12 阶段二：已打分才显示质量分 / 分类 / 推广 / 标题党标记 */}
                   <QualityBadges entryId={entry.id} className="ml-1" />
-                  {entry.muted && <MutedBadge filterId={entry.filterId} />}
+                  {entry.muted && <EntryRuleBadge kind="muted" filterId={entry.filterId} />}
                 </div>
 
                 {/* 标题：只有不是「正文开头」时才单独显示（对齐 Folo：社交条目以正文为主） */}
@@ -1232,7 +1205,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                   {publishedAt}
                 </span>
               )}
-              {entry.muted && <MutedBadge filterId={entry.filterId} />}
+              {entry.muted && <EntryRuleBadge kind="muted" filterId={entry.filterId} />}
             </div>
 
             {/* 24-7：第二行标题摘要 + 右侧缩略图（固定 76×76、object-cover、

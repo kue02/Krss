@@ -34,6 +34,100 @@
                 }
             }
         },
+        "/ai/decision/labels": {
+            "get": {
+                "description": "Return persisted reading decision labels for the given entries without triggering judging. Undecided entries are omitted.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Get cached reading decision labels",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Comma-separated entry IDs (max 200)",
+                        "name": "entryIds",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.decisionLabelsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/decision/rescore": {
+            "post": {
+                "description": "Start a background pass that re-judges entries with no decision or a stale profile hash. Returns the number queued immediately.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Rescore undecided or stale entries",
+                "parameters": [
+                    {
+                        "description": "Limit (default 200, max 2000)",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.decisionRescoreRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.decisionRescoreResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/judgements/clear": {
+            "post": {
+                "description": "Delete all cached AI condition judgements (intent / ai_relevance). Does not touch reading decision cache (entry_ai_decision).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "filters"
+                ],
+                "summary": "Clear AI condition judgement cache",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.aiJudgementsClearResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/ai/quality/batch": {
             "post": {
                 "description": "Score the given entries' AI quality and persist the results. Up to 200 entries; one failure does not fail the batch.",
@@ -165,6 +259,76 @@
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.qualityItemsResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/reading-profile": {
+            "get": {
+                "description": "Return the saved reading profile (interests / skip), empty strings when unset.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Get reading profile",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.readingProfileResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "description": "Save the reading profile; both segments are trimmed before persistence. Each segment must be at most 4000 runes.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Save reading profile",
+                "parameters": [
+                    {
+                        "description": "Reading profile",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.readingProfileRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.readingProfileResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
@@ -706,7 +870,7 @@
         },
         "/api/feeds/{id}/ai": {
             "patch": {
-                "description": "Per-feed override for auto translate / auto summary (null = follow global)",
+                "description": "Per-feed override for auto translate / auto summary / reader mode / quality score / R18 (omitted = keep, null = follow global)",
                 "consumes": [
                     "application/json"
                 ],
@@ -2389,6 +2553,12 @@
                         "in": "query"
                     },
                     {
+                        "type": "boolean",
+                        "description": "Only return entries folded by filter rules",
+                        "name": "foldedOnly",
+                        "in": "query"
+                    },
+                    {
                         "type": "integer",
                         "description": "Limit the number of entries (default 50)",
                         "name": "limit",
@@ -2506,6 +2676,12 @@
                         "type": "boolean",
                         "description": "Muted only",
                         "name": "mutedOnly",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Folded only",
+                        "name": "foldedOnly",
                         "in": "query"
                     }
                 ],
@@ -5793,6 +5969,14 @@
         }
     },
     "definitions": {
+        "internal_handler.aiJudgementsClearResponse": {
+            "type": "object",
+            "properties": {
+                "deleted": {
+                    "type": "integer"
+                }
+            }
+        },
         "internal_handler.aiModelsRequest": {
             "type": "object",
             "properties": {
@@ -6241,6 +6425,50 @@
                 }
             }
         },
+        "internal_handler.decisionLabelItem": {
+            "type": "object",
+            "properties": {
+                "confidence": {
+                    "type": "number"
+                },
+                "entryId": {
+                    "type": "string"
+                },
+                "skipProb": {
+                    "type": "number"
+                },
+                "want": {
+                    "type": "number"
+                }
+            }
+        },
+        "internal_handler.decisionLabelsResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_handler.decisionLabelItem"
+                    }
+                }
+            }
+        },
+        "internal_handler.decisionRescoreRequest": {
+            "type": "object",
+            "properties": {
+                "limit": {
+                    "type": "integer"
+                }
+            }
+        },
+        "internal_handler.decisionRescoreResponse": {
+            "type": "object",
+            "properties": {
+                "queued": {
+                    "type": "integer"
+                }
+            }
+        },
         "internal_handler.deleteFeedsRequest": {
             "type": "object",
             "properties": {
@@ -6376,6 +6604,9 @@
                 },
                 "filterId": {
                     "type": "string"
+                },
+                "folded": {
+                    "type": "boolean"
                 },
                 "id": {
                     "type": "string"
@@ -6674,6 +6905,9 @@
         "internal_handler.filterActionsPayload": {
             "type": "object",
             "properties": {
+                "fold": {
+                    "type": "boolean"
+                },
                 "keepOnly": {
                     "type": "boolean"
                 },
@@ -6810,6 +7044,9 @@
                 "feedTitle": {
                     "type": "string"
                 },
+                "folded": {
+                    "type": "boolean"
+                },
                 "muted": {
                     "type": "boolean"
                 },
@@ -6901,6 +7138,18 @@
                 "id": {
                     "type": "string"
                 },
+                "inScope": {
+                    "type": "boolean"
+                },
+                "matched": {
+                    "type": "boolean"
+                },
+                "matchedConditions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_model.FilterCondition"
+                    }
+                },
                 "publishedAt": {
                     "type": "string"
                 },
@@ -6912,8 +7161,17 @@
         "internal_handler.filterPreviewResponse": {
             "type": "object",
             "properties": {
-                "aiChecked": {
-                    "description": "AI 条件的预览口径：吃了几条已有判定缓存、多少条因为「没判过/正文太短/到上限」没算数",
+                "aiCached": {
+                    "type": "integer"
+                },
+                "aiJudged": {
+                    "type": "integer"
+                },
+                "aiNew": {
+                    "type": "integer"
+                },
+                "aiSampleTotal": {
+                    "description": "AI 条件的预览口径：预览会真发起 Jev 判定（一次最多新判 40 条样本），\n判成的进缓存、再点秒出；返回样本总数 / 判成（新判 + 缓存）/ 未判及原因。",
                     "type": "integer"
                 },
                 "aiSkipReasons": {
@@ -6922,7 +7180,10 @@
                         "type": "string"
                     }
                 },
-                "aiSkipped": {
+                "aiUnjudged": {
+                    "type": "integer"
+                },
+                "foldCount": {
                     "type": "integer"
                 },
                 "markReadCount": {
@@ -6939,6 +7200,12 @@
                 },
                 "muteCount": {
                     "type": "integer"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_handler.filterPreviewItem"
+                    }
                 },
                 "scanned": {
                     "type": "integer"
@@ -7046,6 +7313,13 @@
                 },
                 "enabled": {
                     "type": "boolean"
+                },
+                "entryIds": {
+                    "description": "EntryIDs 预览专用：非空时只评测所选条目（最多 50 条，见 service.previewSelectedMaxEntries）。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "icon": {
                     "type": "string"
@@ -7972,6 +8246,28 @@
                 }
             }
         },
+        "internal_handler.readingProfileRequest": {
+            "type": "object",
+            "properties": {
+                "interests": {
+                    "type": "string"
+                },
+                "skip": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.readingProfileResponse": {
+            "type": "object",
+            "properties": {
+                "interests": {
+                    "type": "string"
+                },
+                "skip": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.refreshStatusResponse": {
             "type": "object",
             "properties": {
@@ -8230,22 +8526,34 @@
             "type": "object",
             "properties": {
                 "autoSummary": {
-                    "type": "boolean"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "autoTranslate": {
-                    "type": "boolean"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "isR18": {
-                    "description": "IsR18：订阅级 R18 内容标记（迁移 43），nil = 保持原值不变。",
-                    "type": "boolean"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "qualityAutoScore": {
-                    "description": "QualityAutoScore：订阅级自动质量打分三态（迁移 47，issue #12 阶段三），nil = 跟随全局类型范围。",
-                    "type": "boolean"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "readerMode": {
-                    "description": "ReaderMode：正文打开方式，nil = 跟随全局；true = 阅读模式，false = 原文",
-                    "type": "boolean"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 }
             }
         },
@@ -8485,6 +8793,26 @@
                 },
                 "status": {
                     "description": "not_scanned | scanned | success | expired | risk_control | error",
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_model.FilterCondition": {
+            "type": "object",
+            "properties": {
+                "field": {
+                    "type": "string"
+                },
+                "logic": {
+                    "type": "string"
+                },
+                "negate": {
+                    "type": "boolean"
+                },
+                "operator": {
+                    "type": "string"
+                },
+                "value": {
                     "type": "string"
                 }
             }

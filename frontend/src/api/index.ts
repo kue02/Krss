@@ -275,10 +275,13 @@ export function setOnUnauthorized(callback: () => void): void {
 const REQUEST_TIMEOUT_MS = 30_000;
 
 /** 合并「调用方自己的 signal」与兜底超时（浏览器不支持就退化成调用方的 signal） */
-function withTimeout(existing?: AbortSignal | null): AbortSignal | undefined {
+function withTimeout(
+  existing?: AbortSignal | null,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
+): AbortSignal | undefined {
   const timeout =
     typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
-      ? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      ? AbortSignal.timeout(timeoutMs)
       : undefined;
   if (!timeout) return existing ?? undefined;
   if (!existing) return timeout;
@@ -291,13 +294,19 @@ function withTimeout(existing?: AbortSignal | null): AbortSignal | undefined {
  * 通用请求器。55-8 起对外导出：插件模块（src/plugins/api.ts）要复用同一套
  * 地址拼接 / 认证头 / 超时与错误映射，别在那边另写一份 fetch。
  */
+export type RequestOptions = RequestInit & {
+  /** 覆盖这次请求的兜底超时（毫秒）；缺省用 REQUEST_TIMEOUT_MS（30s） */
+  timeoutMs?: number;
+};
+
 export async function request<T>(
   path: string,
-  options: RequestInit = {},
+  options: RequestOptions = {},
 ): Promise<T> {
+  const { timeoutMs = REQUEST_TIMEOUT_MS, ...init } = options;
   const url = `${API_BASE_URL}${path}`;
-  const headers = new Headers(options.headers);
-  const body = options.body;
+  const headers = new Headers(init.headers);
+  const body = init.body;
 
   if (body && !(body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -312,15 +321,15 @@ export async function request<T>(
   let response: Response;
   try {
     response = await fetch(url, {
-      ...options,
+      ...init,
       headers,
-      signal: withTimeout(options.signal),
+      signal: withTimeout(init.signal, timeoutMs),
     });
   } catch (error) {
     // 超时要给一句人能看懂的失败原因（别让界面永远转圈）
     if (error instanceof DOMException && error.name === "TimeoutError") {
       throw new ApiError(
-        `请求超时：${REQUEST_TIMEOUT_MS / 1000} 秒内没有响应（后端可能正卡在某个外部依赖上）`,
+        `请求超时：${timeoutMs / 1000} 秒内没有响应（后端可能正卡在某个外部依赖上）`,
         0,
       );
     }
@@ -818,6 +827,9 @@ export async function listEntries(
   if (params.mutedOnly) {
     searchParams.set("mutedOnly", "true");
   }
+  if (params.foldedOnly) {
+    searchParams.set("foldedOnly", "true");
+  }
   if (params.limit !== undefined) {
     searchParams.set("limit", String(params.limit));
   }
@@ -844,6 +856,7 @@ export async function countEntries(
   if (params.hasThumbnail) searchParams.set("hasThumbnail", "true");
   if (params.includeMuted) searchParams.set("includeMuted", "true");
   if (params.mutedOnly) searchParams.set("mutedOnly", "true");
+  if (params.foldedOnly) searchParams.set("foldedOnly", "true");
   const queryString = searchParams.toString();
   const path = queryString ? `/api/entries/count?${queryString}` : "/api/entries/count";
   return request<EntryCountResponse>(path, { signal });
@@ -1147,6 +1160,65 @@ export async function getQualityLabels(
 export async function rescoreEntryQuality(id: string): Promise<void> {
   await request<{ status: string }>(`/api/entries/${id}/quality/rescore`, {
     method: "POST",
+  });
+}
+
+// ---------- 阅读判定层（阅读画像 + 值得读分组） ----------
+
+/** 阅读画像：两段自然语言（想看什么 / 不想看什么）；两段都空 = 不判定。 */
+export interface ReadingProfile {
+  interests: string;
+  skip: string;
+}
+
+/** 单条条目的阅读判定结果（只读；未判定的条目不出现在返回里）。 */
+export interface DecisionLabel {
+  entryId: string;
+  /** 0..1：想读程度（4 档概率加权位置） */
+  want: number;
+  /** 0..1：命中「不想看」画像的概率 */
+  skipProb: number;
+  confidence: number;
+}
+
+/** 读取阅读画像（GET /api/ai/reading-profile）。两段都空表示尚未配置。 */
+export async function getReadingProfile(): Promise<ReadingProfile> {
+  return request<ReadingProfile>("/api/ai/reading-profile");
+}
+
+/** 保存阅读画像（PUT /api/ai/reading-profile）；每段 ≤4000 字由后端校验。 */
+export async function saveReadingProfile(
+  profile: ReadingProfile,
+): Promise<ReadingProfile> {
+  return request<ReadingProfile>("/api/ai/reading-profile", {
+    method: "PUT",
+    body: JSON.stringify(profile),
+  });
+}
+
+/**
+ * 批量取已落库的阅读判定标签（GET /api/ai/decision/labels?entryIds=1,2）。
+ * 只返回已判定的条目；未判定的不在返回值里，调用方按「普通」归组。
+ */
+export async function getDecisionLabels(
+  entryIds: string[],
+): Promise<DecisionLabel[]> {
+  if (entryIds.length === 0) return [];
+  const query = encodeURIComponent(entryIds.join(","));
+  const data = await request<{ items: DecisionLabel[] | null }>(
+    `/api/ai/decision/labels?entryIds=${query}`,
+  );
+  return data.items ?? [];
+}
+
+/**
+ * 后台异步重判：把「没有判定记录 或 画像已过期」的条目排队重打。
+ * 返回排队条数；判定结果随后由列表按 labels 接口拉取。
+ */
+export async function rescoreDecisions(limit = 200): Promise<{ queued: number }> {
+  return request<{ queued: number }>("/api/ai/decision/rescore", {
+    method: "POST",
+    body: JSON.stringify({ limit }),
   });
 }
 
@@ -1645,10 +1717,28 @@ export async function deleteFilter(
 export async function previewFilter(
   payload: FilterWritePayload,
   limit = 200,
+  entryIds?: string[],
 ): Promise<FilterPreviewResult> {
+  // 手动选择条目预览：entryIds 单独放请求体（不进 FilterWritePayload —— 写请求没有这个字段），
+  // 后端只评测所选条目（≤50），不扫描订阅最近 N 条。
+  const body =
+    entryIds && entryIds.length > 0 ? { ...payload, entryIds } : payload;
   return request<FilterPreviewResult>(`/api/filters/preview?limit=${limit}`, {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: JSON.stringify(body),
+    // 预览会真发起 AI 判定（订阅扫描最多新判 40 条；手动选条目最多 50 条），Jev 逐条串行可能超过通用 30s 兜底；
+    // 单独放宽到 180s，避免样本还没判完就被请求超时误杀。
+    timeoutMs: 180_000,
+  });
+}
+
+/**
+ * 清空 AI 条件判定缓存（entry_ai_judgements：intent / ai_relevance）。
+ * 后端挂在需要登录的 /api 组下；不含阅读判定缓存 entry_ai_decision。返回清掉的条数。
+ */
+export async function clearAIJudgements(): Promise<{ deleted: number }> {
+  return request<{ deleted: number }>("/api/ai/judgements/clear", {
+    method: "POST",
   });
 }
 

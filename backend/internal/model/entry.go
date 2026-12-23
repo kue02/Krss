@@ -17,6 +17,8 @@ type Entry struct {
 	Starred         bool
 	// Muted 由过滤规则写入（静音）：列表默认隐藏，但仍可回看、可反悔。
 	Muted bool
+	// Folded 由过滤规则写入（折叠）：默认列表隐藏，但可在列表底部「查看折叠」展开。
+	Folded bool
 	// FilterID 最后命中这条条目的规则 ID（用于「为什么看不到这条」与撤销豁免）。
 	FilterID *int64
 	// AutoTranslate / AutoSummary：规则命中后打的条目级标记 —— 打开这条时自动翻译 / 自动摘要

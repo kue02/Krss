@@ -43,7 +43,7 @@ func TestMigrate_NotifyToBarkPlugin(t *testing.T) {
 	require.NotContains(t, actions, `"notify":true`, "旧 notify 标记要摘掉")
 	require.NotContains(t, actions, `"notifyUrl"`, "旧地址键要摘掉（地址搬进插件动作 config）")
 	require.JSONEq(t, `{
-		"mute":false,"unmute":false,"markRead":false,"markUnread":false,
+		"mute":false,"unmute":false,"fold":false,"markRead":false,"markUnread":false,
 		"star":false,"unstar":false,"keepOnly":false,"translate":false,"summarize":false,
 		"webhook":false,
 		"pluginActions":[{"plugin":"bark","action":"notify","config":{"url":"https://api.day.app/RULEKEY"}}]

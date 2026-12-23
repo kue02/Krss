@@ -204,6 +204,8 @@ const (
 	keyAISceneQuality = "ai.scene_quality"
 	// 获取全文后是否重打分（issue #12 阶段三）：默认 true。
 	keyAIQualityRescoreOnFullText = "ai.quality_rescore_on_full_text"
+	// 阅读画像（阅读判定层 v1 §1.1）：JSON {"interests","skip"}，两段自然语言。
+	readingProfileSettingKey = "ai.reading_profile"
 
 	keyFallbackUserAgent = "general.fallback_user_agent"
 	keyExportDir         = "general.export_dir"
@@ -327,6 +329,10 @@ type SettingsService interface {
 	ExportSettings(ctx context.Context) (*SettingsExport, error)
 	// ImportSettings 导入设置：只接受白名单键，整体覆盖；出现白名单外的键直接报错，不静默忽略。
 	ImportSettings(ctx context.Context, payload *SettingsExport) error
+	// GetReadingProfile 读阅读画像（阅读判定层 v1 §1.1）；未配置时两段都返回空串。
+	GetReadingProfile(ctx context.Context) (*ReadingProfile, error)
+	// SetReadingProfile 保存阅读画像：两段 trim 后落库。
+	SetReadingProfile(ctx context.Context, profile *ReadingProfile) error
 }
 
 type settingsService struct {
@@ -1672,6 +1678,37 @@ func (s *settingsService) ImportSettings(ctx context.Context, payload *SettingsE
 	return nil
 }
 
+// GetReadingProfile 读阅读画像（阅读判定层 v1 §1.1）：键 ai.reading_profile，JSON {"interests","skip"}。
+// 未配置 / 解析失败都返回两段空串，不报错。
+func (s *settingsService) GetReadingProfile(ctx context.Context) (*ReadingProfile, error) {
+	profile := &ReadingProfile{}
+	st, err := s.repo.Get(ctx, readingProfileSettingKey)
+	if err != nil {
+		return nil, err
+	}
+	if st == nil || strings.TrimSpace(st.Value) == "" {
+		return profile, nil
+	}
+	_ = json.Unmarshal([]byte(st.Value), profile)
+	profile.Interests = strings.TrimSpace(profile.Interests)
+	profile.Skip = strings.TrimSpace(profile.Skip)
+	return profile, nil
+}
+
+// SetReadingProfile 保存阅读画像：两段 trim 后以规范化 JSON 落库。
+func (s *settingsService) SetReadingProfile(ctx context.Context, profile *ReadingProfile) error {
+	normalized := ReadingProfile{}
+	if profile != nil {
+		normalized.Interests = strings.TrimSpace(profile.Interests)
+		normalized.Skip = strings.TrimSpace(profile.Skip)
+	}
+	raw, err := json.Marshal(normalized)
+	if err != nil {
+		return err
+	}
+	return s.repo.Set(ctx, readingProfileSettingKey, string(raw))
+}
+
 // importableSettingKeys 可导出/可导入的键白名单。
 //
 // **新增设置键时要往这里补一条**，否则导出会漏、导入会拒 —— 这是故意的：
@@ -1697,6 +1734,7 @@ func importableSettingKeys() []string {
 		keyAISceneAutomation,
 		keyAISceneQuality,
 		keyAIQualityRescoreOnFullText,
+		readingProfileSettingKey,
 		// 通用与拉取
 		keyFallbackUserAgent,
 		keyAutoReadability,

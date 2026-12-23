@@ -22,10 +22,13 @@ export function ScopeMultiPicker({
   emptyLabel,
   icon,
   hint,
+  single = false,
 }: {
   values: string[];
   onValuesChange: (values: string[]) => void;
-  options: Array<{ value: string; label: string }>;
+  /** true = 单选（「按视图」范围）：点一项即替换，不累加 */
+  single?: boolean;
+  options: Array<{ value: string; label: string; icon?: ReactNode }>;
   ariaLabel?: string;
   /** 字段名（触发器的第一行），如「文件夹」「订阅」 */
   title: string;
@@ -42,7 +45,7 @@ export function ScopeMultiPicker({
   // 与「备份分区」一致：摘要直接列出已选的名字（多了就截断）；一个都没选显示空态文案。
   const summary = selectedLabels.length
     ? selectedLabels.join(" · ")
-    : values.length > 0
+    : !single && values.length > 0
       ? `${values.length}`
       : emptyLabel;
 
@@ -82,9 +85,15 @@ export function ScopeMultiPicker({
         <Dropdown.Popover>
           <Dropdown.Menu
             aria-label={ariaLabel ?? title}
-            selectionMode="multiple"
+            selectionMode={single ? "single" : "multiple"}
             selectedKeys={new Set(values)}
             onSelectionChange={(keys) => {
+              if (single) {
+                const picked =
+                  keys === "all" ? [] : Array.from(keys).map(String);
+                onValuesChange(picked.slice(0, 1));
+                return;
+              }
               const next =
                 keys === "all"
                   ? options.map((option) => option.value)
@@ -98,7 +107,17 @@ export function ScopeMultiPicker({
                 id={option.value}
                 textValue={option.label}
               >
-                <Label className="max-w-[18rem] truncate">{option.label}</Label>
+                <Label className="flex min-w-0 max-w-[18rem] items-center gap-2">
+                  {option.icon ? (
+                    <span
+                      className="flex size-4 shrink-0 items-center justify-center [&>svg]:size-4"
+                      aria-hidden="true"
+                    >
+                      {option.icon}
+                    </span>
+                  ) : null}
+                  <span className="truncate">{option.label}</span>
+                </Label>
                 <Dropdown.ItemIndicator className="ms-auto" />
               </Dropdown.Item>
             ))}

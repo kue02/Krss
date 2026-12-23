@@ -2,9 +2,11 @@ package handler_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"krss/backend/internal/handler"
 	"krss/backend/internal/model"
@@ -333,5 +335,138 @@ func TestFilterHandler_InternalError(t *testing.T) {
 	c, rec := newTestContext(e, newJSONRequest(http.MethodGet, "/filters", nil))
 
 	require.NoError(t, h.List(c))
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+// 内容类型视图范围 + 手动选条目预览：
+//   - scopeType=view 时 scopeId 是内容类型 key（article），解析进 params.ScopeView，不按数字 parse；
+//   - entryIds 解析为 int64、去重保序；
+//   - 响应返回逐条 Results（matched / inScope / matchedConditions / actions）。
+func TestFilterHandler_Preview_ViewScopeAndSelectedEntries(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockService := mock.NewMockFilterService(ctrl)
+	h := handler.NewFilterHandlerHelper(mockService)
+
+	body := map[string]interface{}{
+		"name":      "手动预览",
+		"scopeType": "view",
+		"scopeId":   "article",
+		"entryIds":  []string{"11", "22", "11"},
+		"conditions": []map[string]interface{}{
+			{"field": "intent", "operator": "matches", "value": "天气预警"},
+		},
+		"actions": map[string]interface{}{"mute": true},
+	}
+
+	mockService.EXPECT().
+		Preview(gomock.Any(), gomock.Any(), 200).
+		DoAndReturn(func(_ context.Context, params service.FilterWriteParams, _ int) (service.FilterPreviewResult, error) {
+			require.Equal(t, model.FilterScopeView, params.ScopeType)
+			require.Equal(t, "article", params.ScopeView)
+			require.Nil(t, params.ScopeID)
+			require.Equal(t, []int64{11, 22}, params.EntryIDs)
+			published := time.Now()
+			return service.FilterPreviewResult{
+				Scanned:       2,
+				MatchedCount:  1,
+				MuteCount:     1,
+				AINew:         2,
+				AIJudged:      2,
+				AISampleTotal: 2,
+				Matched: []service.FilterPreviewItem{
+					{ID: 11, Title: "寒潮预警", FeedTitle: "天气源", PublishedAt: &published, Actions: model.FilterActions{Mute: true}, Matched: true, InScope: true},
+				},
+				Results: []service.FilterPreviewItem{
+					{ID: 11, Title: "寒潮预警", FeedTitle: "天气源", PublishedAt: &published, Actions: model.FilterActions{Mute: true}, Matched: true, InScope: true},
+					{ID: 22, Title: "读书笔记", FeedTitle: "天气源", PublishedAt: &published, Matched: false, InScope: true},
+				},
+			}, nil
+		})
+
+	e := newTestEcho()
+	c, rec := newTestContext(e, newJSONRequest(http.MethodPost, "/filters/preview", body))
+	require.NoError(t, h.Preview(c))
+
+	var resp handler.FilterPreviewResponse
+	assertJSONResponse(t, rec, http.StatusOK, &resp)
+	require.Equal(t, 2, resp.Scanned)
+	require.Len(t, resp.Results, 2)
+	require.Equal(t, "11", resp.Results[0].ID)
+	require.True(t, resp.Results[0].Matched)
+	require.True(t, resp.Results[0].InScope)
+	require.True(t, resp.Results[0].Actions.Mute)
+	require.False(t, resp.Results[1].Matched)
+	require.Equal(t, "22", resp.Results[1].ID)
+}
+
+// 范围=内容类型视图时，响应 scopeId 直接回内容类型 key（前端统一读 scopeId）。
+func TestFilterHandler_Create_ViewScopeReturnsContentType(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockService := mock.NewMockFilterService(ctrl)
+	h := handler.NewFilterHandlerHelper(mockService)
+
+	body := map[string]interface{}{
+		"name":       "文章规则",
+		"scopeType":  "view",
+		"scopeId":    "article",
+		"conditions": []map[string]interface{}{{"field": "title", "operator": "contains", "value": "寒潮"}},
+		"actions":    map[string]interface{}{"mute": true},
+	}
+
+	mockService.EXPECT().
+		Create(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, params service.FilterWriteParams) (model.Filter, error) {
+			require.Equal(t, "article", params.ScopeView)
+			require.Nil(t, params.ScopeID)
+			return model.Filter{ID: 9, Name: params.Name, Enabled: true, ScopeType: params.ScopeType, ScopeView: params.ScopeView}, nil
+		})
+
+	e := newTestEcho()
+	c, rec := newTestContext(e, newJSONRequest(http.MethodPost, "/filters", body))
+	require.NoError(t, h.Create(c))
+
+	var resp handler.FilterResponse
+	assertJSONResponse(t, rec, http.StatusCreated, &resp)
+	require.NotNil(t, resp.ScopeID)
+	require.Equal(t, "article", *resp.ScopeID)
+}
+
+// POST /api/ai/judgements/clear：返回清掉的缓存条数，供预览页「清除判定缓存」按钮反馈。
+func TestFilterHandler_ClearAIJudgements_Success(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockService := mock.NewMockFilterService(ctrl)
+	h := handler.NewFilterHandlerHelper(mockService)
+	mockService.EXPECT().ClearAIJudgements(gomock.Any()).Return(int64(12), nil)
+
+	e := newTestEcho()
+	c, rec := newTestContext(e, newJSONRequest(http.MethodPost, "/ai/judgements/clear", nil))
+
+	require.NoError(t, h.ClearAIJudgements(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var resp struct {
+		Deleted int64 `json:"deleted"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.EqualValues(t, 12, resp.Deleted)
+}
+
+func TestFilterHandler_ClearAIJudgements_Error(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockService := mock.NewMockFilterService(ctrl)
+	h := handler.NewFilterHandlerHelper(mockService)
+	mockService.EXPECT().ClearAIJudgements(gomock.Any()).Return(int64(0), errors.New("db down"))
+
+	e := newTestEcho()
+	c, rec := newTestContext(e, newJSONRequest(http.MethodPost, "/ai/judgements/clear", nil))
+
+	require.NoError(t, h.ClearAIJudgements(c))
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 }

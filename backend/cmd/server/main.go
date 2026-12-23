@@ -67,6 +67,8 @@ func main() {
 	aiListTranslationRepo := repository.NewAIListTranslationRepository(dbConn)
 	// 条目 AI 质量打分（issue #12，迁移 46）
 	aiQualityRepo := repository.NewEntryAIQualityRepository(dbConn)
+	// 阅读判定层 v1（迁移 50）：条目阅读判定记录仓储。
+	decisionRepo := repository.NewEntryAIDecisionRepository(dbConn)
 	domainRateLimitRepo := repository.NewDomainRateLimitRepository(dbConn)
 	filterRepo := repository.NewFilterRepository(dbConn)
 	mcpServerRepo := repository.NewMCPServerRepository(dbConn)
@@ -150,8 +152,11 @@ func main() {
 		WithFeedGetter(feedRepo).
 		// 打分完成后补跑含 ai_quality_* 条件的规则动作（入库时未打分不命中，异步打分后补跑）。
 		WithQualityRuleReapplier(filterService)
+	// 阅读判定层 v1：入库后异步阅读判定 + 手动重判；场景未就绪 / 画像为空时 fail open。
+	decisionScorer := service.NewReadingDecisionScorer(aiService, decisionRepo, entryRepo, settingsService, entryRepo)
 	feedService := service.NewFeedService(feedRepo, folderRepo, entryRepo, iconService, settingsService, clientFactory, anubisSolver, filterService, mcpService).
-		WithQualityAutoScorer(qualityAutoScorer)
+		WithQualityAutoScorer(qualityAutoScorer).
+		WithReadingDecisionScorer(decisionScorer)
 	// 条目列表要能按「保存筛选视图」（filters.kind = view）筛，所以 entryService 也拿到 filterRepo；
 	// 55-21：条目详情读取走插件阅读期处理（注册表没接上 = 老行为，原样返回）。
 	entryService := service.NewEntryService(entryRepo, feedRepo, folderRepo, filterRepo).
@@ -168,7 +173,9 @@ func main() {
 		// 55-17：抓取失败分类走插件链（RSSHub 错误页归类在 rsshub 插件里）。
 		WithPlugins(pluginRegistry).
 		// 阶段二：入库后自动质量打分。
-		WithQualityAutoScorer(qualityAutoScorer)
+		WithQualityAutoScorer(qualityAutoScorer).
+		// 阅读判定层 v1：入库后异步阅读判定。
+		WithReadingDecisionScorer(decisionScorer)
 	opmlService := service.NewOPMLService(folderService, feedService, refreshService, iconService, folderRepo, feedRepo)
 
 	// 代理媒体磁盘缓存（50-2）：图片/音视频取过一次就落盘，第二次起不再出网。
@@ -194,6 +201,7 @@ func main() {
 	proxyRuleHandler := handler.NewProxyRuleHandler(proxyRuleService)
 	aiHandler := handler.NewAIHandler(aiService)
 	aiQualityHandler := handler.NewAIQualityHandler(aiService, aiQualityRepo, entryRepo)
+	aiDecisionHandler := handler.NewAIDecisionHandler(settingsService, decisionRepo, decisionScorer)
 	authHandler := handler.NewAuthHandler(authService)
 	domainRateLimitHandler := handler.NewDomainRateLimitHandler(domainRateLimitService)
 	filterHandler := handler.NewFilterHandler(filterService)
@@ -246,7 +254,7 @@ func main() {
 	themeMarketplaceService := service.NewThemeMarketplaceService(clientFactory)
 	themeMarketplaceHandler := handler.NewThemeMarketplaceHandler(themeMarketplaceService)
 
-	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, themeMarketplaceHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
+	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, aiDecisionHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, themeMarketplaceHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
 	pprofServer := startPprofServer(cfg.PprofAddr)
 
 	// 定时刷新：间隔来自设置（设置 → 高级 → 拉取），每轮重新读一次 —— 改完下一轮生效，不用重启

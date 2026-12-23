@@ -33,6 +33,9 @@ func (h *FilterHandler) RegisterRoutes(g *echo.Group) {
 	g.PATCH("/filters/:id", h.Update)
 	g.DELETE("/filters/:id", h.Delete)
 	g.POST("/filters/preview", h.Preview)
+	// 清空 AI 条件判定缓存（entry_ai_judgements）。挂在 /api 鉴权组下，需登录；
+	// 范围仅 AI 条件判定缓存（intent / ai_relevance），不含阅读判定缓存 entry_ai_decision。
+	g.POST("/ai/judgements/clear", h.ClearAIJudgements)
 	g.POST("/filters/:id/apply", h.ApplyToHistory)
 	g.POST("/filters/:id/revert", h.Revert)
 	g.GET("/filters/:id/impact", h.RevertImpact)
@@ -51,6 +54,7 @@ type filterConditionRequest struct {
 type filterActionsPayload struct {
 	Mute       bool `json:"mute"`
 	Unmute     bool `json:"unmute"`
+	Fold       bool `json:"fold"`
 	MarkRead   bool `json:"markRead"`
 	MarkUnread bool `json:"markUnread"`
 	Star       bool `json:"star"`
@@ -67,18 +71,20 @@ type filterActionsPayload struct {
 }
 
 type filterWriteRequest struct {
-	Name       string                   `json:"name"`
-	Enabled    *bool                    `json:"enabled"`
-	Position   *int                     `json:"position"`
-	Kind       string                   `json:"kind"`
-	ScopeType  string                   `json:"scopeType"`
-	ScopeID    *string                  `json:"scopeId"`
-	ScopeIDs   []string                 `json:"scopeIds"`
+	Name      string   `json:"name"`
+	Enabled   *bool    `json:"enabled"`
+	Position  *int     `json:"position"`
+	Kind      string   `json:"kind"`
+	ScopeType string   `json:"scopeType"`
+	ScopeID   *string  `json:"scopeId"`
+	ScopeIDs  []string `json:"scopeIds"`
+	// EntryIDs 预览专用：非空时只评测所选条目（最多 50 条，见 service.previewSelectedMaxEntries）。
+	EntryIDs []string `json:"entryIds,omitempty"`
 	// 视图专用（用户 11-5）：只在哪些内容类型下显示 / 自定义图标
 	ContentTypes []string                 `json:"contentTypes"`
 	Icon         string                   `json:"icon"`
 	Conditions   []filterConditionRequest `json:"conditions"`
-	Actions    filterActionsPayload     `json:"actions"`
+	Actions      filterActionsPayload     `json:"actions"`
 }
 
 type filterResponse struct {
@@ -108,28 +114,42 @@ type filterListResponse struct {
 }
 
 type filterPreviewItem struct {
-	ID          string               `json:"id"`
-	Title       string               `json:"title"`
-	FeedTitle   string               `json:"feedTitle"`
-	PublishedAt *string              `json:"publishedAt,omitempty"`
-	Actions     filterActionsPayload `json:"actions"`
+	ID                string                  `json:"id"`
+	Title             string                  `json:"title"`
+	FeedTitle         string                  `json:"feedTitle"`
+	PublishedAt       *string                 `json:"publishedAt,omitempty"`
+	Actions           filterActionsPayload    `json:"actions"`
+	MatchedConditions []model.FilterCondition `json:"matchedConditions,omitempty"`
+	Matched           bool                    `json:"matched"`
+	InScope           bool                    `json:"inScope"`
 }
 
 type filterPreviewResponse struct {
-	Scanned       int                 `json:"scanned"`
-	MatchedCount  int                 `json:"matchedCount"`
-	MuteCount     int                 `json:"muteCount"`
-	MarkReadCount int                 `json:"markReadCount"`
-	StarCount     int                 `json:"starCount"`
-	// AI 条件的预览口径：吃了几条已有判定缓存、多少条因为「没判过/正文太短/到上限」没算数
-	AIChecked     int                 `json:"aiChecked"`
-	AISkipped     int                 `json:"aiSkipped"`
+	Scanned       int `json:"scanned"`
+	MatchedCount  int `json:"matchedCount"`
+	MuteCount     int `json:"muteCount"`
+	FoldCount     int `json:"foldCount"`
+	MarkReadCount int `json:"markReadCount"`
+	StarCount     int `json:"starCount"`
+	// AI 条件的预览口径：预览会真发起 Jev 判定（一次最多新判 40 条样本），
+	// 判成的进缓存、再点秒出；返回样本总数 / 判成（新判 + 缓存）/ 未判及原因。
+	AISampleTotal int                 `json:"aiSampleTotal"`
+	AIJudged      int                 `json:"aiJudged"`
+	AINew         int                 `json:"aiNew"`
+	AICached      int                 `json:"aiCached"`
+	AIUnjudged    int                 `json:"aiUnjudged"`
 	AISkipReasons []string            `json:"aiSkipReasons,omitempty"`
 	Matched       []filterPreviewItem `json:"matched"`
+	Results       []filterPreviewItem `json:"results,omitempty"`
 }
 
 type filterRevertResponse struct {
 	Reverted int64 `json:"reverted"`
+}
+
+// aiJudgementsClearResponse 清空 AI 条件判定缓存的返回：deleted = 本次删掉的 entry_ai_judgements 行数。
+type aiJudgementsClearResponse struct {
+	Deleted int64 `json:"deleted"`
 }
 
 // filterRevertRequest 撤销的勾选（用户 11-23：可以只撤其中几条）。
@@ -148,6 +168,7 @@ type filterImpactItem struct {
 	Read        bool                 `json:"read"`
 	Starred     bool                 `json:"starred"`
 	Muted       bool                 `json:"muted"`
+	Folded      bool                 `json:"folded"`
 	Actions     filterActionsPayload `json:"actions"`
 }
 
@@ -361,27 +382,66 @@ func (h *FilterHandler) Preview(c echo.Context) error {
 		Scanned:       result.Scanned,
 		MatchedCount:  result.MatchedCount,
 		MuteCount:     result.MuteCount,
+		FoldCount:     result.FoldCount,
 		MarkReadCount: result.MarkReadCount,
 		StarCount:     result.StarCount,
-		AIChecked:     result.AIChecked,
-		AISkipped:     result.AISkipped,
+		AISampleTotal: result.AISampleTotal,
+		AIJudged:      result.AIJudged,
+		AINew:         result.AINew,
+		AICached:      result.AICached,
+		AIUnjudged:    result.AIUnjudged,
 		AISkipReasons: result.AISkipReasons,
 		Matched:       make([]filterPreviewItem, len(result.Matched)),
 	}
 	for i, item := range result.Matched {
-		entry := filterPreviewItem{
-			ID:        idToString(item.ID),
-			Title:     item.Title,
-			FeedTitle: item.FeedTitle,
-			Actions:   toActionsPayload(item.Actions),
+		response.Matched[i] = toFilterPreviewItem(item)
+	}
+	if result.Results != nil {
+		response.Results = make([]filterPreviewItem, len(result.Results))
+		for i, item := range result.Results {
+			response.Results[i] = toFilterPreviewItem(item)
 		}
-		if item.PublishedAt != nil {
-			formatted := item.PublishedAt.UTC().Format(time.RFC3339)
-			entry.PublishedAt = &formatted
-		}
-		response.Matched[i] = entry
 	}
 	return c.JSON(http.StatusOK, response)
+}
+
+// ClearAIJudgements 清空 AI 条件判定缓存（预览页「清除判定缓存」按钮）。
+//
+// 权限：挂在 /api 鉴权组下，需登录（单用户实例即管理员，无额外角色）。
+// 范围：只清 entry_ai_judgements（AI 条件 intent / ai_relevance 的判定缓存），返回删除行数；
+// 不碰阅读判定缓存 entry_ai_decision、不碰 filter_matches / entries / filters。
+// 清完后同一规则下次预览会重新调用模型判定（aiNew 全量、aiCached 归零）。
+//
+// @Summary Clear AI condition judgement cache
+// @Description Delete all cached AI condition judgements (intent / ai_relevance). Does not touch reading decision cache (entry_ai_decision).
+// @Tags filters
+// @Produce json
+// @Success 200 {object} aiJudgementsClearResponse
+// @Router /ai/judgements/clear [post]
+func (h *FilterHandler) ClearAIJudgements(c echo.Context) error {
+	deleted, err := h.service.ClearAIJudgements(c.Request().Context())
+	if err != nil {
+		return writeFilterError(c, err)
+	}
+	logger.Info("ai judgement cache cleared", "module", "handler", "action", "clear", "resource", "entry_ai_judgements", "result", "ok", "deleted", deleted)
+	return c.JSON(http.StatusOK, aiJudgementsClearResponse{Deleted: deleted})
+}
+
+func toFilterPreviewItem(item service.FilterPreviewItem) filterPreviewItem {
+	out := filterPreviewItem{
+		ID:                idToString(item.ID),
+		Title:             item.Title,
+		FeedTitle:         item.FeedTitle,
+		Actions:           toActionsPayload(item.Actions),
+		MatchedConditions: item.MatchedConditions,
+		Matched:           item.Matched,
+		InScope:           item.InScope,
+	}
+	if item.PublishedAt != nil {
+		formatted := item.PublishedAt.UTC().Format(time.RFC3339)
+		out.PublishedAt = &formatted
+	}
+	return out
 }
 
 // ApplyToHistory re-runs the rule chain over historical entries in the rule's scope.
@@ -492,17 +552,19 @@ func (h *FilterHandler) RevertImpact(c echo.Context) error {
 			Read:        item.Read,
 			Starred:     item.Starred,
 			Muted:       item.Muted,
+			Folded:      item.Folded,
 			Actions: filterActionsPayload{
-				Mute:       item.Actions.Mute,
-				Unmute:     item.Actions.Unmute,
-				MarkRead:   item.Actions.MarkRead,
-				MarkUnread: item.Actions.MarkUnread,
-				Star:       item.Actions.Star,
-				Unstar:     item.Actions.Unstar,
-				KeepOnly:   item.Actions.KeepOnly,
-				Translate:  item.Actions.Translate,
-				Summarize:  item.Actions.Summarize,
-				Webhook:    item.Actions.Webhook,
+				Mute:          item.Actions.Mute,
+				Unmute:        item.Actions.Unmute,
+				Fold:          item.Actions.Fold,
+				MarkRead:      item.Actions.MarkRead,
+				MarkUnread:    item.Actions.MarkUnread,
+				Star:          item.Actions.Star,
+				Unstar:        item.Actions.Unstar,
+				KeepOnly:      item.Actions.KeepOnly,
+				Translate:     item.Actions.Translate,
+				Summarize:     item.Actions.Summarize,
+				Webhook:       item.Actions.Webhook,
 				PluginActions: item.Actions.PluginActions,
 			},
 		}
@@ -647,11 +709,16 @@ func bindFilterWriteRequest(c echo.Context) (service.FilterWriteParams, error) {
 	}
 
 	if req.ScopeID != nil && *req.ScopeID != "" {
-		scopeID, err := strconv.ParseInt(*req.ScopeID, 10, 64)
-		if err != nil || scopeID <= 0 {
-			return service.FilterWriteParams{}, errors.New("invalid scopeId")
+		if req.ScopeType == model.FilterScopeView {
+			// 范围=视图时 scopeId 是内容类型视图 key（article / picture / ... / plugin:<plugin>:<id>）
+			params.ScopeView = strings.TrimSpace(*req.ScopeID)
+		} else {
+			scopeID, err := strconv.ParseInt(*req.ScopeID, 10, 64)
+			if err != nil || scopeID <= 0 {
+				return service.FilterWriteParams{}, errors.New("invalid scopeId")
+			}
+			params.ScopeID = &scopeID
 		}
-		params.ScopeID = &scopeID
 	}
 	params.ContentTypes = req.ContentTypes
 	params.Icon = req.Icon
@@ -666,6 +733,27 @@ func bindFilterWriteRequest(c echo.Context) (service.FilterWriteParams, error) {
 			return service.FilterWriteParams{}, errors.New("invalid scopeIds")
 		}
 		params.ScopeIDs = append(params.ScopeIDs, scopeID)
+	}
+
+	// 预览手动选条目：snowflake 字符串 → int64，保留顺序、去重，最多 50 条。
+	seenEntryIDs := make(map[int64]struct{}, len(req.EntryIDs))
+	for _, raw := range req.EntryIDs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		entryID, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || entryID <= 0 {
+			return service.FilterWriteParams{}, errors.New("invalid entryIds")
+		}
+		if _, dup := seenEntryIDs[entryID]; dup {
+			continue
+		}
+		seenEntryIDs[entryID] = struct{}{}
+		params.EntryIDs = append(params.EntryIDs, entryID)
+		if len(params.EntryIDs) > 50 {
+			return service.FilterWriteParams{}, errors.New("at most 50 entryIds")
+		}
 	}
 
 	conditions := make([]model.FilterCondition, len(req.Conditions))
@@ -705,6 +793,12 @@ func toFilterResponse(filter model.Filter) filterResponse {
 	if kind == "" {
 		kind = model.FilterKindRule
 	}
+	scopeID := idPtrToString(filter.ScopeID)
+	if filter.ScopeView != "" {
+		// 范围=内容类型视图时，scopeId 直接返回内容类型视图 key（前端统一读 scopeId）。
+		value := filter.ScopeView
+		scopeID = &value
+	}
 	response := filterResponse{
 		ID:         idToString(filter.ID),
 		Name:       filter.Name,
@@ -712,7 +806,7 @@ func toFilterResponse(filter model.Filter) filterResponse {
 		Position:   filter.Position,
 		Kind:       kind,
 		ScopeType:  filter.ScopeType,
-		ScopeID:    idPtrToString(filter.ScopeID),
+		ScopeID:    scopeID,
 		Actions:    toActionsPayload(filter.Actions),
 		MatchCount: filter.MatchCount,
 		CreatedAt:  filter.CreatedAt.UTC().Format(time.RFC3339),
@@ -754,34 +848,36 @@ func toFilterResponse(filter model.Filter) filterResponse {
 
 func toActionsPayload(actions model.FilterActions) filterActionsPayload {
 	return filterActionsPayload{
-		Mute:       actions.Mute,
-		Unmute:     actions.Unmute,
-		MarkRead:   actions.MarkRead,
-		MarkUnread: actions.MarkUnread,
-		Star:       actions.Star,
-		Unstar:     actions.Unstar,
-		KeepOnly:   actions.KeepOnly,
-		Translate:  actions.Translate,
-		Summarize:  actions.Summarize,
-		Webhook:    actions.Webhook,
-		WebhookURL: actions.WebhookURL,
+		Mute:          actions.Mute,
+		Unmute:        actions.Unmute,
+		Fold:          actions.Fold,
+		MarkRead:      actions.MarkRead,
+		MarkUnread:    actions.MarkUnread,
+		Star:          actions.Star,
+		Unstar:        actions.Unstar,
+		KeepOnly:      actions.KeepOnly,
+		Translate:     actions.Translate,
+		Summarize:     actions.Summarize,
+		Webhook:       actions.Webhook,
+		WebhookURL:    actions.WebhookURL,
 		PluginActions: actions.PluginActions,
 	}
 }
 
 func toFilterActions(payload filterActionsPayload) model.FilterActions {
 	return model.FilterActions{
-		Mute:       payload.Mute,
-		Unmute:     payload.Unmute,
-		MarkRead:   payload.MarkRead,
-		MarkUnread: payload.MarkUnread,
-		Star:       payload.Star,
-		Unstar:     payload.Unstar,
-		KeepOnly:   payload.KeepOnly,
-		Translate:  payload.Translate,
-		Summarize:  payload.Summarize,
-		Webhook:    payload.Webhook,
-		WebhookURL: strings.TrimSpace(payload.WebhookURL),
+		Mute:          payload.Mute,
+		Unmute:        payload.Unmute,
+		Fold:          payload.Fold,
+		MarkRead:      payload.MarkRead,
+		MarkUnread:    payload.MarkUnread,
+		Star:          payload.Star,
+		Unstar:        payload.Unstar,
+		KeepOnly:      payload.KeepOnly,
+		Translate:     payload.Translate,
+		Summarize:     payload.Summarize,
+		Webhook:       payload.Webhook,
+		WebhookURL:    strings.TrimSpace(payload.WebhookURL),
 		PluginActions: sanitizePluginActions(payload.PluginActions),
 	}
 }

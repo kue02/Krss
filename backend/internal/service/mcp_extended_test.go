@@ -646,7 +646,14 @@ func (s *stubAIService) Complete(ctx context.Context, systemPrompt, content stri
 func (s *stubAIService) JudgeQuality(ctx context.Context, title, content string) (*service.QualityScore, error) {
 	return nil, nil
 }
+func (s *stubAIService) JudgeIntent(ctx context.Context, title, content, intentText string) (bool, float64, error) {
+	return false, 0, nil
+}
 func (s *stubAIService) QualitySceneReady(ctx context.Context) bool { return false }
+func (s *stubAIService) JudgeReadingDecision(ctx context.Context, _, _, _, _ string) (*service.ReadingDecisionScore, error) {
+	return nil, nil
+}
+func (s *stubAIService) ReadingDecisionSceneReady(ctx context.Context) bool { return false }
 func (s *stubAIService) ModelName(ctx context.Context) string       { return s.model }
 func (s *stubAIService) GetTTSConfig(ctx context.Context, providerID string) (service.TTSConfig, error) {
 	return service.TTSConfig{}, nil

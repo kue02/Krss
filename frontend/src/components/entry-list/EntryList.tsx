@@ -47,6 +47,7 @@ import {
   articlePaneStyleForFrame,
 } from "@/lib/article-pane-style";
 import { EntryListItem } from "./EntryListItem";
+import { SelectableEntryRow } from "./SelectableEntryRow";
 import { ArticleRowsListRow } from "./ArticleRowsList";
 import { ArticlePlainListRow } from "./ArticlePlainList";
 import { MobileSwipeEntryRow } from "@/components/mobile/MobileSwipeEntryRow";
@@ -100,9 +101,11 @@ import {
   type NotificationTimelineHandle,
 } from "./NotificationTimeline";
 import { NotificationCards } from "./NotificationCards";
+import { FoldedEntriesFooter } from "./FoldedEntriesFooter";
 import { NotificationBodyPreview } from "./NotificationBodyPreview";
 import { useScrollReadSetting } from "@/hooks/useScrollReadSetting";
 import { useFilterViewStore } from "@/stores/filter-view-store";
+import { useFilterEntrySelectionStore } from "@/stores/filter-entry-selection-store";
 import { MobilePullToRefresh } from "@/components/mobile/MobilePullToRefresh";
 import { MobileEntryActions } from "@/components/mobile/MobileEntryActions";
 import { ArrowUp, Check, Inbox } from "lucide-react";
@@ -199,6 +202,10 @@ export function EntryList({
    */
   const mutedOnly = useFilterViewStore((state) => state.mutedOnly);
   const setMutedOnly = useFilterViewStore((state) => state.setMutedOnly);
+  /** 页面内选条目模式：列表底部给浮条留出空间 */
+  const entrySelectionActive = useFilterEntrySelectionStore(
+    (state) => state.active,
+  );
 
   /**
    * 「已静音」是**全局回看**：静音条目可能属于任何内容类型（文章 / 社交媒体 / 通知…），
@@ -340,10 +347,38 @@ export function EntryList({
         ? { includeMuted: true }
         : {}),
   };
+  // 折叠条目：作用域跟当前视图一致（订阅/文件夹/内容类型/保存筛选视图），
+  // 但不叠加「只看未读」（折叠条目会标已读，叠加未读永远看不到）。
+  // 注意：先调折叠查询、再调主列表查询（让 useEntriesInfinite 最后一次调用始终是主列表，
+  // 既有单测据此断言主列表参数）。
+  const foldedParams = {
+    ...params,
+    unreadOnly: false,
+    ...(activeViewId ? { viewId: activeViewId } : {}),
+    foldedOnly: true,
+  };
+  const [foldedOpen, setFoldedOpen] = useState(false);
+  const { data: foldedCountData } = useEntryCount(
+    foldedParams,
+    isActive && !mutedOnly,
+  );
+  const foldedCount = foldedCountData?.count ?? 0;
+  const { data: foldedData, isLoading: foldedLoading } = useEntriesInfinite(
+    foldedParams,
+    isActive && !mutedOnly && foldedOpen,
+  );
+  const foldedEntries = useMemo(
+    () => flattenUniqueEntries(foldedData?.pages),
+    [foldedData],
+  );
+
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
     useEntriesInfinite(entriesListParams);
   // 右上角浮标的「共 N 条」：与列表同口径，分页参数在 hook 内剥掉。
   const { data: entryCount } = useEntryCount(entriesListParams, isActive);
+  useEffect(() => {
+    setFoldedOpen(false);
+  }, [selectionScopeKey, contentType, activeViewId, unreadOnly, mutedOnly]);
 
   // Swipe gesture: Right swipe opens sidebar (only on mobile)
   useSwipeGesture(listWrapperRef, {
@@ -1923,6 +1958,25 @@ export function EntryList({
     ? t("automation.muted_view_hint")
     : undefined;
 
+  /**
+   * 页面内「选择条目」模式：给每条列表项前面加一颗复选框。
+   * 非选择模式下 SelectableEntryRow 直接返回 children，列表形态零变化。
+   */
+  const withEntrySelection = (
+    entry: Entry,
+    node: ReactNode,
+    variant: "card" | "row" = "card",
+  ) => (
+    <SelectableEntryRow
+      entry={entry}
+      checkboxClassName={
+        variant === "row" ? "ml-1 self-center" : "ml-1.5 mt-3"
+      }
+    >
+      {node}
+    </SelectableEntryRow>
+  );
+
   return (
     <div
       ref={listWrapperRef}
@@ -2140,7 +2194,23 @@ export function EntryList({
           {isLoading ? (
             <EntryListSkeleton />
           ) : entries.length === 0 ? (
-            <EntryListEmpty documentScroll={usesDocumentScroll} />
+            <div className="flex h-full w-full flex-col">
+              <div className="min-h-0 flex-1">
+                <EntryListEmpty documentScroll={usesDocumentScroll} />
+              </div>
+              {!mutedOnly && (
+                <FoldedEntriesFooter
+                  count={foldedCount}
+                  open={foldedOpen}
+                  onToggle={() => setFoldedOpen((value) => !value)}
+                  entries={foldedEntries}
+                  loading={foldedLoading}
+                  feeds={feedsMap}
+                  selectedEntryId={selectedEntryId}
+                  onSelectEntry={handleSelectEntry}
+                />
+              )}
+            </div>
           ) : (
             <div
               className="w-full"
@@ -2224,9 +2294,15 @@ export function EntryList({
                             className="[content-visibility:auto] [contain-intrinsic-size:auto_64px]"
                           >
                             {isMobile ? (
-                              <MobileSwipeEntryRow entry={entry}>{row}</MobileSwipeEntryRow>
+                              withEntrySelection(
+                                entry,
+                                <MobileSwipeEntryRow entry={entry}>
+                                  {row}
+                                </MobileSwipeEntryRow>,
+                                "row",
+                              )
                             ) : (
-                              row
+                              withEntrySelection(entry, row, "row")
                             )}
                           </div>
                           {inlinePaneFor(entry.id)}
@@ -2256,9 +2332,15 @@ export function EntryList({
                         return (
                           <>
                             {isMobile ? (
-                              <MobileSwipeEntryRow entry={entry}>{row}</MobileSwipeEntryRow>
+                              withEntrySelection(
+                                entry,
+                                <MobileSwipeEntryRow entry={entry}>
+                                  {row}
+                                </MobileSwipeEntryRow>,
+                                "row",
+                              )
                             ) : (
-                              row
+                              withEntrySelection(entry, row, "row")
                             )}
                             {inlinePaneFor(entry.id)}
                           </>
@@ -2279,16 +2361,20 @@ export function EntryList({
                           data-index={index}
                           className="[content-visibility:auto] [contain-intrinsic-size:auto_88px]"
                         >
-                          <ArticleRowsListRow
-                            entry={entry}
-                            feed={feedsMap.get(entry.feedId)}
-                            onSelectEntry={handleSelectEntry}
-                            selectedEntryId={selectedEntryId}
-                            onMarkAboveEntry={handleMarkAboveEntry}
-                            isMobile={isMobile}
-                            feedUnreadCount={unreadCounts?.counts?.[entry.feedId]}
-                            targetLanguage={targetLanguage}
-                          />
+                          {withEntrySelection(
+                            entry,
+                            <ArticleRowsListRow
+                              entry={entry}
+                              feed={feedsMap.get(entry.feedId)}
+                              onSelectEntry={handleSelectEntry}
+                              selectedEntryId={selectedEntryId}
+                              onMarkAboveEntry={handleMarkAboveEntry}
+                              isMobile={isMobile}
+                              feedUnreadCount={unreadCounts?.counts?.[entry.feedId]}
+                              targetLanguage={targetLanguage}
+                            />,
+                            "row",
+                          )}
                         </div>
                         {inlinePaneFor(entry.id)}
                       </Fragment>
@@ -2300,16 +2386,20 @@ export function EntryList({
                       disableTransform={inlineActive}
                       renderItem={(entry) => (
                         <>
-                          <ArticleRowsListRow
-                            entry={entry}
-                            feed={feedsMap.get(entry.feedId)}
-                            onSelectEntry={handleSelectEntry}
-                            selectedEntryId={selectedEntryId}
-                            onMarkAboveEntry={handleMarkAboveEntry}
-                            isMobile={isMobile}
-                            feedUnreadCount={unreadCounts?.counts?.[entry.feedId]}
-                            targetLanguage={targetLanguage}
-                          />
+                          {withEntrySelection(
+                            entry,
+                            <ArticleRowsListRow
+                              entry={entry}
+                              feed={feedsMap.get(entry.feedId)}
+                              onSelectEntry={handleSelectEntry}
+                              selectedEntryId={selectedEntryId}
+                              onMarkAboveEntry={handleMarkAboveEntry}
+                              isMobile={isMobile}
+                              feedUnreadCount={unreadCounts?.counts?.[entry.feedId]}
+                              targetLanguage={targetLanguage}
+                            />,
+                            "row",
+                          )}
                           {inlinePaneFor(entry.id)}
                         </>
                       )}
@@ -2359,11 +2449,14 @@ export function EntryList({
                     return (
                       <>
                         {isMobile ? (
-                          <MobileSwipeEntryRow entry={entry}>
-                            {guarded}
-                          </MobileSwipeEntryRow>
+                          withEntrySelection(
+                            entry,
+                            <MobileSwipeEntryRow entry={entry}>
+                              {guarded}
+                            </MobileSwipeEntryRow>,
+                          )
                         ) : (
-                          guarded
+                          withEntrySelection(entry, guarded)
                         )}
                         {inlinePaneFor(entry.id)}
                       </>
@@ -2408,11 +2501,17 @@ export function EntryList({
                   return (
                     <Fragment key={entry.id}>
                       {isMobile ? (
-                        <MobileSwipeEntryRow entry={entry} contentVisibility={isSocialView}>
-                          {guarded}
-                        </MobileSwipeEntryRow>
+                        withEntrySelection(
+                          entry,
+                          <MobileSwipeEntryRow
+                            entry={entry}
+                            contentVisibility={isSocialView}
+                          >
+                            {guarded}
+                          </MobileSwipeEntryRow>,
+                        )
                       ) : (
-                        guarded
+                        withEntrySelection(entry, guarded)
                       )}
                       {inlinePaneFor(entry.id)}
                     </Fragment>
@@ -2436,6 +2535,18 @@ export function EntryList({
                   </button>
                 </div>
               )}
+              {!mutedOnly && (
+                <FoldedEntriesFooter
+                  count={foldedCount}
+                  open={foldedOpen}
+                  onToggle={() => setFoldedOpen((value) => !value)}
+                  entries={foldedEntries}
+                  loading={foldedLoading}
+                  feeds={feedsMap}
+                  selectedEntryId={selectedEntryId}
+                  onSelectEntry={handleSelectEntry}
+                />
+              )}
               {scrollReadEndPaddingHeight > 0 && (
                 <div
                   aria-hidden="true"
@@ -2447,6 +2558,9 @@ export function EntryList({
           )}
 
           {isFetchingNextPage && <LoadingMore />}
+          {entrySelectionActive && (
+            <div aria-hidden="true" className="h-24" data-testid="entry-selection-spacer" />
+          )}
         </div>
 
         {isArticleHover && (() => {

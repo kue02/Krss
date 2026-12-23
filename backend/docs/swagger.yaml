@@ -1,5 +1,10 @@
 basePath: /api
 definitions:
+  internal_handler.aiJudgementsClearResponse:
+    properties:
+      deleted:
+        type: integer
+    type: object
   internal_handler.aiModelsRequest:
     properties:
       apiKey:
@@ -301,6 +306,34 @@ definitions:
       url:
         type: string
     type: object
+  internal_handler.decisionLabelItem:
+    properties:
+      confidence:
+        type: number
+      entryId:
+        type: string
+      skipProb:
+        type: number
+      want:
+        type: number
+    type: object
+  internal_handler.decisionLabelsResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/internal_handler.decisionLabelItem'
+        type: array
+    type: object
+  internal_handler.decisionRescoreRequest:
+    properties:
+      limit:
+        type: integer
+    type: object
+  internal_handler.decisionRescoreResponse:
+    properties:
+      queued:
+        type: integer
+    type: object
   internal_handler.deleteFeedsRequest:
     properties:
       ids:
@@ -391,6 +424,8 @@ definitions:
         type: string
       filterId:
         type: string
+      folded:
+        type: boolean
       id:
         type: string
       muted:
@@ -586,6 +621,8 @@ definitions:
     type: object
   internal_handler.filterActionsPayload:
     properties:
+      fold:
+        type: boolean
       keepOnly:
         type: boolean
       markRead:
@@ -678,6 +715,8 @@ definitions:
         type: string
       feedTitle:
         type: string
+      folded:
+        type: boolean
       muted:
         type: boolean
       publishedAt:
@@ -737,6 +776,14 @@ definitions:
         type: string
       id:
         type: string
+      inScope:
+        type: boolean
+      matched:
+        type: boolean
+      matchedConditions:
+        items:
+          $ref: '#/definitions/krss_backend_internal_model.FilterCondition'
+        type: array
       publishedAt:
         type: string
       title:
@@ -744,14 +791,24 @@ definitions:
     type: object
   internal_handler.filterPreviewResponse:
     properties:
-      aiChecked:
-        description: AI 条件的预览口径：吃了几条已有判定缓存、多少条因为「没判过/正文太短/到上限」没算数
+      aiCached:
+        type: integer
+      aiJudged:
+        type: integer
+      aiNew:
+        type: integer
+      aiSampleTotal:
+        description: |-
+          AI 条件的预览口径：预览会真发起 Jev 判定（一次最多新判 40 条样本），
+          判成的进缓存、再点秒出；返回样本总数 / 判成（新判 + 缓存）/ 未判及原因。
         type: integer
       aiSkipReasons:
         items:
           type: string
         type: array
-      aiSkipped:
+      aiUnjudged:
+        type: integer
+      foldCount:
         type: integer
       markReadCount:
         type: integer
@@ -763,6 +820,10 @@ definitions:
         type: integer
       muteCount:
         type: integer
+      results:
+        items:
+          $ref: '#/definitions/internal_handler.filterPreviewItem'
+        type: array
       scanned:
         type: integer
       starCount:
@@ -834,6 +895,11 @@ definitions:
         type: array
       enabled:
         type: boolean
+      entryIds:
+        description: EntryIDs 预览专用：非空时只评测所选条目（最多 50 条，见 service.previewSelectedMaxEntries）。
+        items:
+          type: string
+        type: array
       icon:
         type: string
       kind:
@@ -1450,6 +1516,20 @@ definitions:
       readableContent:
         type: string
     type: object
+  internal_handler.readingProfileRequest:
+    properties:
+      interests:
+        type: string
+      skip:
+        type: string
+    type: object
+  internal_handler.readingProfileResponse:
+    properties:
+      interests:
+        type: string
+      skip:
+        type: string
+    type: object
   internal_handler.refreshStatusResponse:
     properties:
       completed:
@@ -1621,18 +1701,25 @@ definitions:
   internal_handler.updateFeedAIRequest:
     properties:
       autoSummary:
-        type: boolean
+        items:
+          type: integer
+        type: array
       autoTranslate:
-        type: boolean
+        items:
+          type: integer
+        type: array
       isR18:
-        description: IsR18：订阅级 R18 内容标记（迁移 43），nil = 保持原值不变。
-        type: boolean
+        items:
+          type: integer
+        type: array
       qualityAutoScore:
-        description: 'QualityAutoScore：订阅级自动质量打分三态（迁移 47，issue #12 阶段三），nil = 跟随全局类型范围。'
-        type: boolean
+        items:
+          type: integer
+        type: array
       readerMode:
-        description: ReaderMode：正文打开方式，nil = 跟随全局；true = 阅读模式，false = 原文
-        type: boolean
+        items:
+          type: integer
+        type: array
     type: object
   internal_handler.updateFeedFolderRequest:
     properties:
@@ -1788,6 +1875,19 @@ definitions:
         type: string
       status:
         description: not_scanned | scanned | success | expired | risk_control | error
+        type: string
+    type: object
+  krss_backend_internal_model.FilterCondition:
+    properties:
+      field:
+        type: string
+      logic:
+        type: string
+      negate:
+        type: boolean
+      operator:
+        type: string
+      value:
         type: string
     type: object
   krss_backend_internal_model.MCPFailure:
@@ -2777,6 +2877,70 @@ paths:
       summary: Clear AI cache
       tags:
       - ai
+  /ai/decision/labels:
+    get:
+      description: Return persisted reading decision labels for the given entries
+        without triggering judging. Undecided entries are omitted.
+      parameters:
+      - description: Comma-separated entry IDs (max 200)
+        in: query
+        name: entryIds
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.decisionLabelsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Get cached reading decision labels
+      tags:
+      - ai
+  /ai/decision/rescore:
+    post:
+      consumes:
+      - application/json
+      description: Start a background pass that re-judges entries with no decision
+        or a stale profile hash. Returns the number queued immediately.
+      parameters:
+      - description: Limit (default 200, max 2000)
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/internal_handler.decisionRescoreRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.decisionRescoreResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Rescore undecided or stale entries
+      tags:
+      - ai
+  /ai/judgements/clear:
+    post:
+      description: Delete all cached AI condition judgements (intent / ai_relevance).
+        Does not touch reading decision cache (entry_ai_decision).
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.aiJudgementsClearResponse'
+      summary: Clear AI condition judgement cache
+      tags:
+      - filters
   /ai/quality/batch:
     post:
       consumes:
@@ -2873,6 +3037,54 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: Score recent entries' AI quality
+      tags:
+      - ai
+  /ai/reading-profile:
+    get:
+      description: Return the saved reading profile (interests / skip), empty strings
+        when unset.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.readingProfileResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Get reading profile
+      tags:
+      - ai
+    put:
+      consumes:
+      - application/json
+      description: Save the reading profile; both segments are trimmed before persistence.
+        Each segment must be at most 4000 runes.
+      parameters:
+      - description: Reading profile
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.readingProfileRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.readingProfileResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Save reading profile
       tags:
       - ai
   /ai/summaries/{entryId}:
@@ -3210,8 +3422,8 @@ paths:
     patch:
       consumes:
       - application/json
-      description: Per-feed override for auto translate / auto summary (null = follow
-        global)
+      description: Per-feed override for auto translate / auto summary / reader mode
+        / quality score / R18 (omitted = keep, null = follow global)
       parameters:
       - description: Feed ID
         in: path
@@ -4360,6 +4572,10 @@ paths:
         in: query
         name: mutedOnly
         type: boolean
+      - description: Only return entries folded by filter rules
+        in: query
+        name: foldedOnly
+        type: boolean
       - description: Limit the number of entries (default 50)
         in: query
         name: limit
@@ -4639,6 +4855,10 @@ paths:
       - description: Muted only
         in: query
         name: mutedOnly
+        type: boolean
+      - description: Folded only
+        in: query
+        name: foldedOnly
         type: boolean
       produces:
       - application/json

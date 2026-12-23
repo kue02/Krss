@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import {
   ArrowDown,
   ArrowUp,
+  BookOpen,
   Check,
   ChevronRight,
   Gauge,
@@ -24,7 +25,11 @@ import {
   listAIModels,
   scoreRecentQuality,
   getQualityHistory,
+  getReadingProfile,
+  saveReadingProfile,
+  rescoreDecisions,
   ApiError,
+  type ReadingProfile,
 } from "@/api";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/table-utils";
@@ -283,6 +288,14 @@ export function AISettings() {
   const behaviorBaselineRef = useRef<string | null>(null);
   const providerDirtyRef = useRef(false);
 
+  // 阅读画像（想看什么 / 不想看什么）+ 后台重判状态
+  const [profile, setProfile] = useState<ReadingProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [rescorePending, setRescorePending] = useState(false);
+  const [rescoreMessage, setRescoreMessage] = useState<string | null>(null);
+
   const realProviders = providers.filter((item) => !item.placeholder);
   const activeProvider =
     realProviders.find((item) => item.id === activeProviderId) ?? null;
@@ -389,6 +402,31 @@ export function AISettings() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 故意只在挂载时拉一次
   }, []);
 
+  // 阅读画像：挂载时拉一次；保存 / 重判后就地回写。两段都空 = 不判定。
+  useEffect(() => {
+    let cancelled = false;
+    const loadProfile = async () => {
+      setProfileLoading(true);
+      try {
+        const data = await getReadingProfile();
+        if (!cancelled) setProfile(data);
+      } catch (err) {
+        if (!cancelled) {
+          setProfileError(
+            err instanceof ApiError ? err.message : t("ai_settings.profile_failed"),
+          );
+        }
+      } finally {
+        if (!cancelled) setProfileLoading(false);
+      }
+    };
+    void loadProfile();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 故意只在挂载时拉一次
+  }, []);
+
   const canShowMoreHistory = qualityHistoryHasMore;
   /** 「显示更多」：每次 +20，上限 50 与接口口径一致；拿到不满一页就收起按钮。 */
   const showMoreQualityHistory = () => {
@@ -422,6 +460,49 @@ export function AISettings() {
       );
     } finally {
       setQualityLoading(false);
+    }
+  };
+
+  /** 保存阅读画像；两段都允许为空（空 = 不判定）。 */
+  const handleSaveProfile = async () => {
+    if (!profile) return;
+    setProfileSaving(true);
+    setProfileError(null);
+    setRescoreMessage(null);
+    try {
+      const saved = await saveReadingProfile({
+        interests: profile.interests,
+        skip: profile.skip,
+      });
+      setProfile(saved);
+      showToast(t("ai_settings.profile_saved"));
+    } catch (err) {
+      setProfileError(
+        err instanceof ApiError ? err.message : t("ai_settings.profile_failed"),
+      );
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
+  /** 后台重判：把没判定 / 画像过期的条目排队，结果随后由视图按标签拉取。 */
+  const handleRescoreProfile = async () => {
+    setRescorePending(true);
+    setProfileError(null);
+    setRescoreMessage(null);
+    try {
+      const result = await rescoreDecisions(200);
+      setRescoreMessage(
+        t("ai_settings.profile_rescore_queued", { count: result.queued }),
+      );
+    } catch (err) {
+      setProfileError(
+        err instanceof ApiError
+          ? err.message
+          : t("ai_settings.profile_rescore_failed"),
+      );
+    } finally {
+      setRescorePending(false);
     }
   };
 
@@ -1505,6 +1586,120 @@ export function AISettings() {
               className={cn(inputClass, "w-20 shrink-0")}
             />
           </SettingRow>
+        </div>
+      </SectionCard>
+
+      {/* 阅读画像：想看 / 不想看两段自然语言；两段都空 = 不判定 */}
+      <SectionCard
+        icon={<BookOpen className="size-4" />}
+        title={t("ai_settings.profile_section")}
+        description={t("ai_settings.profile_hint")}
+      >
+        <div className="space-y-3 px-1 py-2.5">
+          {profileLoading ? (
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Spinner size="sm" />
+              {t("ai_settings.profile_loading")}
+            </div>
+          ) : (
+            <>
+              <div>
+                <label className="text-sm font-medium text-foreground">
+                  {t("ai_settings.profile_interests")}
+                </label>
+                <textarea
+                  value={profile?.interests ?? ""}
+                  onChange={(event) =>
+                    setProfile((prev) => ({
+                      interests: event.target.value,
+                      skip: prev?.skip ?? "",
+                    }))
+                  }
+                  rows={3}
+                  maxLength={4000}
+                  placeholder={t("ai_settings.profile_interests_placeholder")}
+                  className={cn(
+                    "mt-2 w-full rounded-field border border-border bg-background px-2 py-1.5 text-sm",
+                    "placeholder:text-muted-foreground/50",
+                    "focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20",
+                  )}
+                />
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t("ai_settings.profile_interests_hint")}
+                </p>
+              </div>
+              <div>
+                <label className="text-sm font-medium text-foreground">
+                  {t("ai_settings.profile_skip")}
+                </label>
+                <textarea
+                  value={profile?.skip ?? ""}
+                  onChange={(event) =>
+                    setProfile((prev) => ({
+                      interests: prev?.interests ?? "",
+                      skip: event.target.value,
+                    }))
+                  }
+                  rows={3}
+                  maxLength={4000}
+                  placeholder={t("ai_settings.profile_skip_placeholder")}
+                  className={cn(
+                    "mt-2 w-full rounded-field border border-border bg-background px-2 py-1.5 text-sm",
+                    "placeholder:text-muted-foreground/50",
+                    "focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20",
+                  )}
+                />
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t("ai_settings.profile_skip_hint")}
+                </p>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {t("ai_settings.profile_empty_hint")}
+              </p>
+            </>
+          )}
+          {profileError && (
+            <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {profileError}
+            </p>
+          )}
+          {rescoreMessage && (
+            <p className="text-xs text-green-600 dark:text-green-400">
+              {rescoreMessage}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="primary"
+              isDisabled={profileSaving || profileLoading}
+              onPress={() => void handleSaveProfile()}
+            >
+              {profileSaving ? (
+                <>
+                  <Spinner size="sm" />
+                  {t("ai_settings.profile_save_saving")}
+                </>
+              ) : (
+                t("ai_settings.profile_save")
+              )}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              isDisabled={rescorePending || profileLoading}
+              onPress={() => void handleRescoreProfile()}
+            >
+              {rescorePending ? (
+                <>
+                  <Spinner size="sm" />
+                  {t("ai_settings.profile_rescore_pending")}
+                </>
+              ) : (
+                t("ai_settings.profile_rescore")
+              )}
+            </Button>
+          </div>
         </div>
       </SectionCard>
 

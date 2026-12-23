@@ -19,7 +19,9 @@ const TooltipContent = React.forwardRef<
       ref={ref}
       sideOffset={sideOffset}
       className={cn(
-        "z-50 overflow-hidden rounded-full px-3 py-1",
+        // 抬到 HeroUI overlay 层（--z-index-overlay: 100000）之上：设置弹窗 z-[200]、
+        // HeroUI Modal/Drawer/Select 都是 100000，Radix 默认 z-50 会被它们盖住。
+        "z-[100001] overflow-hidden rounded-full px-3 py-1",
         "border border-border/60 bg-popover/95 text-popover-foreground text-xs",
         "backdrop-blur-xl shadow-nf-md",
         "animate-in fade-in-0 zoom-in-95",

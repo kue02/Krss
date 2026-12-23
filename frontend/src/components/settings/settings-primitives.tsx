@@ -1,14 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { CircleHelp } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Button, Popover } from "@heroui/react";
+import { Button, Popover, Tooltip, TooltipContent, TooltipTrigger } from "@heroui/react";
 import { cn } from "@/lib/utils";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 
 /**
  * 设置页的共用视觉原语（与「外观」页同一套语言）。
@@ -47,7 +41,7 @@ export function isLongHint(text?: string | null): boolean {
 
 /**
  * 是否是「触屏 / 无悬停」设备（手机、平板）。
- * 这类设备没有 hover，Radix Tooltip 的悬浮不会触发，需改用点击弹出。
+ * 这类设备没有 hover，HeroUI Tooltip 的悬浮不会触发，需改用点击弹出。
  */
 function useCoarsePointer(): boolean {
   const [coarse, setCoarse] = useState<boolean>(() => {
@@ -116,26 +110,34 @@ export function InfoHint({
             <CircleHelp className="size-3" aria-hidden="true" />
           </Button>
         </Popover.Trigger>
-        <Popover.Content className="z-[300] max-w-[16rem] whitespace-normal break-words rounded-lg px-3 py-2 text-left text-xs leading-relaxed">
+        <Popover.Content className="max-w-[16rem] whitespace-normal break-words rounded-lg px-3 py-2 text-left text-xs leading-relaxed">
           {text}
         </Popover.Content>
       </Popover.Root>
     );
   }
 
+  // 桌面端用 HeroUI v3 Tooltip（React Aria overlay 层 z-index 100000），不能用 Radix 版
+  // @/components/ui/tooltip：它默认 z-50、这里原先把 popper 抬到 z-[300]，但设置抽屉
+  // （HeroUI Drawer）与弹层是 --z-index-overlay 100000，问号提示会被压在抽屉下面（实测）。
   return (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button type="button" aria-label={label} className={cn(infoHintButtonClass, className)}>
-            <CircleHelp className="size-3" aria-hidden="true" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent className="z-[300] max-w-[16rem] whitespace-normal break-words rounded-lg text-left leading-relaxed">
-          {text}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip delay={300} closeDelay={0}>
+      <TooltipTrigger
+        aria-label={label}
+        tabIndex={0}
+        // HeroUI 的 TooltipTrigger 是 <div role="button">，默认 cursor 是 auto；
+        // 原来是 <button>（cursor: default），这里补回去保持指针样式不变。
+        className={cn(infoHintButtonClass, "cursor-default", className)}
+      >
+        <CircleHelp className="size-3" aria-hidden="true" />
+      </TooltipTrigger>
+      <TooltipContent
+        offset={4}
+        className="max-w-[16rem] overflow-hidden rounded-lg border border-border/60 bg-popover/95 px-3 py-1 text-left text-xs leading-relaxed whitespace-normal break-words break-normal text-popover-foreground backdrop-blur-xl shadow-nf-md"
+      >
+        {text}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

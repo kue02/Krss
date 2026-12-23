@@ -54,6 +54,8 @@ import { Toaster } from "@/components/ui/toaster";
 import { RefreshReportDialog } from "@/components/refresh/RefreshReportDialog";
 import { useRefreshReportWatcher } from "@/hooks/useRefreshReportWatcher";
 import { FilterEditorDialog } from "@/components/automation/FilterEditorDialog";
+import { FilterEntrySelectionBar } from "@/components/automation/FilterEntrySelectionBar";
+import { useFilterEntrySelectionStore } from "@/stores/filter-entry-selection-store";
 import { PluginActionDialog } from "@/plugins/PluginSlot";
 import { PluginViewOutlet } from "@/plugins/PluginViewPane";
 import { usePluginViewRoute } from "@/plugins/usePluginViewRoute";
@@ -251,6 +253,35 @@ function AuthenticatedApp() {
    * 放在这里而不是靠后的布局分支里 —— 它是钩子，必须在所有 early return 之前。
    */
   const pluginViewRoute = usePluginViewRoute();
+
+  /**
+   * 页面内选条目模式：从预览页「选择条目…」进入后，收起设置弹窗 / 侧栏 Sheet / 移动端详情，
+   * 把条目列表露出来（插件视图接管主内容区时跳回当前内容类型列表）。
+   * 只在 false→true 的瞬间做一次，模式中用户自己点开条目不受影响。
+   */
+  const entrySelectionActive = useFilterEntrySelectionStore(
+    (state) => state.active,
+  );
+  const prevEntrySelectionActiveRef = useRef(false);
+  useEffect(() => {
+    const entered = entrySelectionActive && !prevEntrySelectionActiveRef.current;
+    prevEntrySelectionActiveRef.current = entrySelectionActive;
+    if (!entered) return;
+    useSettingsModalStore.getState().setOpen(false);
+    closeSidebar();
+    if (selectedEntryId) selectEntry(null);
+    if (pluginViewRoute.resolution.status !== "none") {
+      navigate(`/all?type=${contentType}`, { replace: true });
+    }
+  }, [
+    entrySelectionActive,
+    closeSidebar,
+    contentType,
+    navigate,
+    pluginViewRoute.resolution.status,
+    selectEntry,
+    selectedEntryId,
+  ]);
 
   const { mutate: markAllAsRead } = useMarkAllAsRead();
   const [addFeedContentType, setAddFeedContentType] =
@@ -1652,6 +1683,8 @@ function App() {
             <UpdateNotice />
             {/* 规则编辑器：设置页/订阅右键/条目右键都靠 filter-editor-store 唤起它 */}
             <FilterEditorDialog />
+            {/* 页面内选条目模式：底部浮条常驻（已选 N 条 · 用所选预览 · 取消） */}
+            <FilterEntrySelectionBar />
             {/* 插件动作的弹窗（参数表单 / 确认）：同样必须在顶层 ——
                 右键菜单一点就卸载，挂在菜单项里的弹窗会跟着消失 */}
             <PluginActionDialog />

@@ -2,11 +2,14 @@ package model
 
 import "time"
 
-// 规则作用范围：全部 / 分类（文件夹）/ 单个订阅
+// 规则作用范围：全部 / 分类（文件夹）/ 订阅 / 内容类型视图。
+// FilterScopeView：ScopeView 指向一个内容类型视图（article/picture/...，或可映射到内容类型的插件声明式视图
+// `plugin:<plugin>:<id>`），语义 = 条目所属订阅的内容类型属于所选视图类型（不是保存的筛选视图/智能文件夹）。
 const (
 	FilterScopeAll    = "all"
 	FilterScopeFolder = "folder"
 	FilterScopeFeed   = "feed"
+	FilterScopeView   = "view"
 )
 
 // 规则种类：
@@ -34,6 +37,9 @@ const (
 	// FilterFieldAIRelevance（P3）：把「这条与我给的主题相关吗」交给已配置的 AI provider 判断。
 	// 条件里的 value 就是那句主题描述；判定结果按 (条目, 主题) 永久缓存，重复不会重复花钱。
 	FilterFieldAIRelevance = "ai_relevance"
+	// FilterFieldIntent = "intent"：把「这篇内容是否符合这段意图描述（含排除边界）」交给 AI 判定。
+	// value = 意图句（≤200 字），只能配 matches；缓存键与 ai_relevance 分开，不串。
+	FilterFieldIntent = "intent"
 	// 以下四个是 issue #12 阶段二的 AI 质量打分类字段，从 entry_ai_quality 读取。
 	// 未打分（没有质量记录）的条目一律视为「不匹配」—— 打分是入库后异步产生的，
 	// 因此在打分完成前这些字段不会命中。
@@ -56,6 +62,8 @@ const (
 	FilterOpIsNotEmpty = "is_not_empty"
 	// FilterOpIsRelevant 只配 ai_relevance 使用（value = 主题描述）；要「不相关」用条件的取反。
 	FilterOpIsRelevant = "is_relevant"
+	// FilterOpMatches 只配 intent 使用（value = 意图句描述）。
+	FilterOpMatches = "matches"
 	// 以下数值比较操作符只配 ai_quality_score 使用（value 为整数）。
 	FilterOpGreaterThan        = "gt"
 	FilterOpGreaterThanOrEqual = "gte"
@@ -79,6 +87,7 @@ var FilterConditionFields = []string{
 	FilterFieldIsRead,
 	FilterFieldIsStarred,
 	FilterFieldAIRelevance,
+	FilterFieldIntent,
 	FilterFieldAIQualityScore,
 	FilterFieldAICategory,
 	FilterFieldAIIsAd,
@@ -96,6 +105,7 @@ var FilterConditionOperators = []string{
 	FilterOpIsEmpty,
 	FilterOpIsNotEmpty,
 	FilterOpIsRelevant,
+	FilterOpMatches,
 	FilterOpGreaterThan,
 	FilterOpGreaterThanOrEqual,
 	FilterOpLessThan,
@@ -117,6 +127,8 @@ type FilterCondition struct {
 type FilterActions struct {
 	Mute       bool `json:"mute"`
 	Unmute     bool `json:"unmute"`
+	// Fold：折叠（默认列表隐藏在列表底部「查看折叠」回看）；与 mute/unmute/keepOnly 互斥。
+	Fold       bool `json:"fold"`
 	MarkRead   bool `json:"markRead"`
 	MarkUnread bool `json:"markUnread"`
 	Star       bool `json:"star"`
@@ -144,7 +156,7 @@ type PluginActionRef struct {
 
 // IsEmpty 表示这条规则没有任何动作（视为无效规则）。
 func (a FilterActions) IsEmpty() bool {
-	return !a.Mute && !a.Unmute && !a.MarkRead && !a.MarkUnread && !a.Star && !a.Unstar &&
+	return !a.Mute && !a.Unmute && !a.Fold && !a.MarkRead && !a.MarkUnread && !a.Star && !a.Unstar &&
 		!a.KeepOnly && !a.Translate && !a.Summarize && !a.Webhook &&
 		len(a.PluginActions) == 0
 }
@@ -154,6 +166,11 @@ func (a FilterActions) AffectsMute() bool {
 	return a.Mute || a.KeepOnly
 }
 
+// AffectsFold 表示该动作组合会写入 folded 标记（折叠）。
+func (a FilterActions) AffectsFold() bool {
+	return a.Fold
+}
+
 // AffectsEntryAI 表示该动作组合会写入条目级的「打开时自动翻译 / 自动摘要」标记。
 func (a FilterActions) AffectsEntryAI() bool {
 	return a.Translate || a.Summarize
@@ -161,19 +178,21 @@ func (a FilterActions) AffectsEntryAI() bool {
 
 // Filter 一条过滤规则（Kind=view 时是「保存筛选视图」，引擎不执行）。
 type Filter struct {
-	ID            int64
-	Name          string
-	Enabled       bool
-	Position      int
-	Kind          string
+	ID        int64
+	Name      string
+	Enabled   bool
+	Position  int
+	Kind      string
 	ScopeType string
 	ScopeID   *int64
 	// ScopeIDs 多选范围时的 id 集合（scope_type='feed' 时为订阅 id、='folder' 时为文件夹 id；空 = 用 ScopeID 的单个）。
 	ScopeIDs []int64
+	// ScopeView 内容类型视图范围（scope_type='view'）：内置内容类型 key，或 `plugin:<plugin>:<id>` 插件视图。
+	ScopeView string
 	// ContentTypes 视图只在哪些内容类型下显示（空 = 都显示，老行为）。
 	ContentTypes []string
 	// Icon 视图的自定义图标：`builtin:<key>` / `emoji:<字符>` / `data:image/...`；空 = 用默认图标。
-	Icon string
+	Icon          string
 	Conditions    []FilterCondition
 	Actions       FilterActions
 	MatchCount    int64

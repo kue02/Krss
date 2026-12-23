@@ -23,6 +23,12 @@ vi.mock("./EntryListItem", () => ({
   SOCIAL_CLIPPED_SLACK_PX: 8,
 }));
 
+// Ripple 用真实 setTimeout 在卸载后触发 setState，整套测试并发跑时环境先销毁会抛
+// 「window is not defined」未处理异常；这里只测通知卡片结构，水波纹用空组件替代。
+vi.mock("m3-ripple", () => ({
+  Ripple: () => null,
+}));
+
 vi.mock("@/stores/translation-store", () => ({
   useTranslationStore: (selector: (state: unknown) => unknown) =>
     selector({ getTranslation: () => undefined }),

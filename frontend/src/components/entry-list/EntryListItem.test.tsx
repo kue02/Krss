@@ -646,19 +646,24 @@ describe("EntryListItem", () => {
     it("被静音的条目在元信息行显示「已静音」细标签", () => {
       render(
         <EntryListItem
-          entry={{ ...entry, muted: true }}
+          entry={{ ...entry, muted: true, filterId: "rule-1" }}
           feed={feed}
           isSelected={false}
           onClick={vi.fn()}
         />,
       );
 
-      const badge = screen.getByText("automation.muted_badge");
+      const badge = document.querySelector(
+        '[data-entry-rule-badge="muted"]',
+      ) as HTMLElement;
       // 细标签而不是大卡片：小字号 + muted-foreground + 小圆角
       expect(badge.className).toContain("text-[10px]");
       expect(badge.className).toContain("text-muted-foreground");
       expect(badge.className).toContain("rounded-[3px]");
       expect(badge.className).not.toContain("rounded-full");
+      // 触发规则名直接显示在条目上（不再只藏在 tooltip 里）
+      expect(badge.textContent).toContain("automation.muted_badge");
+      expect(badge.textContent).toContain("automation.rule_name");
     });
 
     it("未被静音的条目不显示标签", () => {

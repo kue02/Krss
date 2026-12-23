@@ -70,6 +70,7 @@ type entryResponse struct {
 	Starred         bool    `json:"starred"`
 	// Muted 条目是被过滤规则静音的（列表默认隐藏，可在「已静音」里回看）。
 	Muted    bool    `json:"muted"`
+	Folded   bool    `json:"folded"`
 	FilterID *string `json:"filterId,omitempty"`
 	// AutoTranslate / AutoSummary：规则动作 translate/summarize 打的条目级标记 ——
 	// 打开这条时自动翻译 / 自动摘要（前端与订阅级、全局设置取「或」）。
@@ -259,6 +260,7 @@ func parseBoolQuery(raw string) bool {
 // @Param starredOnly query bool false "Only return starred entries"
 // @Param includeMuted query bool false "Include entries muted by filter rules"
 // @Param mutedOnly query bool false "Only return entries muted by filter rules"
+// @Param foldedOnly query bool false "Only return entries folded by filter rules"
 // @Param limit query int false "Limit the number of entries (default 50)"
 // @Param offset query int false "Offset for pagination"
 // @Success 200 {object} entryListResponse
@@ -322,6 +324,10 @@ func (h *EntryHandler) List(c echo.Context) error {
 		params.MutedOnly = true
 		params.IncludeMuted = true
 	}
+	// 被规则折叠的条目默认隐藏；foldedOnly 只看折叠的（列表底部「查看折叠」展开）
+	if c.QueryParam("foldedOnly") == "true" || c.QueryParam("folded") == "1" || c.QueryParam("folded") == "true" {
+		params.FoldedOnly = true
+	}
 
 	if raw := c.QueryParam("limit"); raw != "" {
 		limit, err := strconv.Atoi(raw)
@@ -378,6 +384,7 @@ func (h *EntryHandler) List(c echo.Context) error {
 // @Param hasThumbnail query bool false "Has thumbnail"
 // @Param includeMuted query bool false "Include muted"
 // @Param mutedOnly query bool false "Muted only"
+// @Param foldedOnly query bool false "Folded only"
 // @Success 200 {object} entryCountResponse
 // @Failure 400 {object} errorResponse
 // @Failure 500 {object} errorResponse
@@ -426,6 +433,10 @@ func (h *EntryHandler) Count(c echo.Context) error {
 	if c.QueryParam("mutedOnly") == "true" {
 		params.MutedOnly = true
 		params.IncludeMuted = true
+	}
+	// 被规则折叠的条目默认隐藏；foldedOnly 只看折叠的（列表底部「查看折叠」展开）
+	if c.QueryParam("foldedOnly") == "true" || c.QueryParam("folded") == "1" || c.QueryParam("folded") == "true" {
+		params.FoldedOnly = true
 	}
 	total, err := h.service.Count(c.Request().Context(), params)
 	if err != nil {
@@ -872,6 +883,7 @@ func toEntryResponse(e model.Entry) entryResponse {
 		Read:            e.Read,
 		Starred:         e.Starred,
 		Muted:           e.Muted,
+		Folded:          e.Folded,
 		FilterID:        idPtrToString(e.FilterID),
 		AutoTranslate:   e.AutoTranslate,
 		AutoSummary:     e.AutoSummary,
