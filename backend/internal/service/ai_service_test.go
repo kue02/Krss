@@ -79,6 +79,23 @@ func TestAIService_Summarize_MissingConfig(t *testing.T) {
 	require.Error(t, err, "expected error for missing config")
 }
 
+func TestAIService_SummarizeLocal_SavesCacheAndStatus(t *testing.T) {
+	repo := newSettingsRepoStub()
+	summaryRepo := &summaryRepoStub{}
+	svc := service.NewAIService(summaryRepo, &translationRepoStub{}, &listTranslationRepoStub{}, repo, ai.NewRateLimiter(100))
+
+	content := `<p>苹果开源的 Docker 替代品 container 1.8.0：一年半过去，终于堪用了？</p>
+<p>2025 年 6 月，苹果在 WWDC 上开源了自己的 Linux 容器工具 container 0.1.0，让 Mac 用户无需安装 Docker Desktop，就能运行常见的 Docker 镜像。</p>
+<p>一年半后，container 已经更新至 1.8.0，不仅支持持久化存储、自定义网络、构建镜像，还能运行完整的 Linux 环境。</p>`
+	got, err := svc.SummarizeLocal(context.Background(), 9, content, "container 1.8.0", false)
+	require.NoError(t, err)
+	require.NotEmpty(t, got)
+	require.Equal(t, got, summaryRepo.lastSummary)
+	require.Equal(t, service.LocalSummaryProvider, summaryRepo.lastProvider)
+	require.Equal(t, service.LocalSummaryModel, summaryRepo.lastModel)
+	require.Equal(t, "done", summaryRepo.lastStatus)
+}
+
 func TestAIService_TranslateBlocks_EmptyContent(t *testing.T) {
 	svc := service.NewAIService(&summaryRepoStub{}, &translationRepoStub{}, &listTranslationRepoStub{}, newSettingsRepoStub(), ai.NewRateLimiter(100))
 
@@ -180,6 +197,9 @@ type summaryRepoStub struct {
 	statusResult  map[int64]model.AISummaryStatus
 	statusErr     error
 	lastStatus    string
+	lastProvider  string
+	lastModel     string
+	lastSummary   string
 }
 
 func (s *summaryRepoStub) Get(ctx context.Context, entryID int64, isReadability bool, language string) (*model.AISummary, error) {
@@ -191,11 +211,14 @@ func (s *summaryRepoStub) Get(ctx context.Context, entryID int64, isReadability 
 
 func (s *summaryRepoStub) Save(ctx context.Context, entryID int64, isReadability bool, language, summary string) error {
 	s.lastLanguage = language
+	s.lastSummary = summary
 	return nil
 }
 
 func (s *summaryRepoStub) UpsertStatus(ctx context.Context, entryID int64, isReadability bool, language, status, errMsg, provider, modelName string) error {
 	s.lastStatus = status
+	s.lastProvider = provider
+	s.lastModel = modelName
 	return nil
 }
 

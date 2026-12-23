@@ -373,6 +373,13 @@ func (h *AIHandler) Summarize(c echo.Context) error {
 	// Generate summary with streaming
 	textCh, errCh, err := h.service.Summarize(ctx, entryID, req.Content, req.Title, req.IsReadability)
 	if err != nil {
+		// 未配置模型 / 模型起不来：用本地基础摘要兜底（不依赖任何模型）。
+		if local, localErr := h.service.SummarizeLocal(ctx, entryID, req.Content, req.Title, req.IsReadability); localErr == nil && strings.TrimSpace(local) != "" {
+			logger.Info("ai summarize fallback to local", "module", "handler", "action", "fetch", "resource", "ai", "result", "degraded", "entry_id", entryID, "reason", err.Error())
+			return c.JSON(http.StatusOK, summarizeResponse{Summary: local, Cached: false})
+		} else if localErr != nil {
+			logger.Warn("local summarize fallback failed", "module", "handler", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", localErr)
+		}
 		logger.Error("ai summarize start failed", "module", "handler", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", err)
 		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
 	}
@@ -396,6 +403,19 @@ func (h *AIHandler) Summarize(c echo.Context) error {
 				select {
 				case err := <-errCh:
 					if err != nil {
+						// 流在出字前就失败：用本地基础摘要兜底，已建立 SSE 连接就直接把兜底文本当流写回。
+						if fullText.Len() == 0 {
+							if local, localErr := h.service.SummarizeLocal(ctx, entryID, req.Content, req.Title, req.IsReadability); localErr == nil && strings.TrimSpace(local) != "" {
+								logger.Info("ai summarize stream fallback to local", "module", "handler", "action", "fetch", "resource", "ai", "result", "degraded", "entry_id", entryID, "reason", err.Error())
+								if _, writeErr := c.Response().Write([]byte(local)); writeErr != nil {
+									return nil
+								}
+								c.Response().Flush()
+								return nil
+							} else if localErr != nil {
+								logger.Warn("local summarize stream fallback failed", "module", "handler", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", localErr)
+							}
+						}
 						logger.Error("ai summarize stream error", "module", "handler", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", err)
 						if statusErr := h.service.FinishSummary(context.Background(), entryID, req.IsReadability, err.Error()); statusErr != nil {
 							logger.Warn("ai summarize status finish failed", "module", "handler", "action", "summarize", "resource", "ai", "result", "failed", "entry_id", entryID, "error", statusErr)

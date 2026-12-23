@@ -1469,15 +1469,12 @@ export function AISettings() {
           <SettingRow
             label={t("ai_settings.auto_summary")}
             hint={t("ai_settings.auto_summary_hint")}
-            disabled={!hasUsableModel}
           >
             <Switch
               checked={settings.autoSummary}
               onCheckedChange={(checked) =>
                 handleChange("autoSummary", checked)
               }
-              disabled={!hasUsableModel}
-              title={hasUsableModel ? undefined : t("ai_settings.needs_model_hint")}
               className="shrink-0"
             />
           </SettingRow>
@@ -1485,15 +1482,12 @@ export function AISettings() {
           <SettingRow
             label={t("ai_settings.entry_brief")}
             hint={t("ai_settings.entry_brief_hint")}
-            disabled={!hasUsableModel}
           >
             <Switch
               checked={settings.entryBriefEnabled !== false}
               onCheckedChange={(checked) =>
                 handleChange("entryBriefEnabled", checked)
               }
-              disabled={!hasUsableModel}
-              title={hasUsableModel ? undefined : t("ai_settings.needs_model_hint")}
               className="shrink-0"
             />
           </SettingRow>

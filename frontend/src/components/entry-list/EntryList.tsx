@@ -1116,7 +1116,6 @@ export function EntryList({
     enabled:
       isActive &&
       (aiSettings?.entryBriefEnabled ?? true) &&
-      Boolean(aiSettings?.model?.trim()) &&
       (isSocialView ||
         isNotificationTimeline ||
         (contentType === "article" && !isArticlePlain)),

@@ -340,6 +340,21 @@ func (mr *MockAIServiceMockRecorder) Summarize(ctx, entryID, content, title, isR
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Summarize", reflect.TypeOf((*MockAIService)(nil).Summarize), ctx, entryID, content, title, isReadability)
 }
 
+// SummarizeLocal mocks base method.
+func (m *MockAIService) SummarizeLocal(ctx context.Context, entryID int64, content, title string, isReadability bool) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SummarizeLocal", ctx, entryID, content, title, isReadability)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SummarizeLocal indicates an expected call of SummarizeLocal.
+func (mr *MockAIServiceMockRecorder) SummarizeLocal(ctx, entryID, content, title, isReadability any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SummarizeLocal", reflect.TypeOf((*MockAIService)(nil).SummarizeLocal), ctx, entryID, content, title, isReadability)
+}
+
 // TranslateBatch mocks base method.
 func (m *MockAIService) TranslateBatch(ctx context.Context, articles []service.BatchArticleInput) (<-chan service.BatchTranslateResult, <-chan error, error) {
 	m.ctrl.T.Helper()

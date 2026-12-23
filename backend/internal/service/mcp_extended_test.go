@@ -606,6 +606,9 @@ func (s *stubAIService) GetCachedSummary(ctx context.Context, entryID int64, isR
 func (s *stubAIService) Summarize(ctx context.Context, entryID int64, content, title string, isReadability bool) (<-chan string, <-chan error, error) {
 	return nil, nil, nil
 }
+func (s *stubAIService) SummarizeLocal(ctx context.Context, entryID int64, content, title string, isReadability bool) (string, error) {
+	return "", nil
+}
 func (s *stubAIService) SaveSummary(ctx context.Context, entryID int64, isReadability bool, summary string) error {
 	return nil
 }

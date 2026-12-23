@@ -292,12 +292,12 @@ func TestEntryBrief_SkipsEntryWithoutText(t *testing.T) {
 	require.False(t, ok, "无文字条目不写任何状态")
 }
 
-func TestEntryBrief_MissingConfigMarksFailed(t *testing.T) {
+func TestEntryBrief_MissingConfigFallsBackToLocal(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
-	title := "Title"
-	content := "Some content"
+	title := "Photo Breakout 是款跑在浏览器里的本地抠像与破框网格编辑器"
+	content := "<p>Photo Breakout 是款跑在浏览器里的本地抠像与破框网格编辑器，自动识别人像并让主体跃出九宫格。</p><p>所有处理都在本地完成，不需要上传图片，支持导出 PNG 与 WebP。</p>"
 	entryRepo := repositorymock.NewMockEntryRepository(ctrl)
 	entryRepo.EXPECT().GetByID(gomock.Any(), int64(9)).Return(model.Entry{
 		ID: 9, Title: &title, Content: &content,
@@ -311,10 +311,16 @@ func TestEntryBrief_MissingConfigMarksFailed(t *testing.T) {
 		settings, ai.NewRateLimiter(100), entryRepo, nil,
 	).WithEntryBriefRepository(briefRepo)
 
-	_, err := svc.WarmEntryBrief(context.Background(), 9)
-	require.Error(t, err)
-	st, ok := briefRepo.statusOf(9, "zh-CN")
-	require.True(t, ok)
-	require.Equal(t, "failed", st.Status)
-	require.NotEmpty(t, st.Error)
+	ready, err := svc.WarmEntryBrief(context.Background(), 9)
+	require.NoError(t, err)
+	require.False(t, ready)
+	select {
+	case st := <-briefRepo.saveCh:
+		require.Equal(t, "ready", st.Status)
+		require.Contains(t, st.Brief, "Photo Breakout")
+		require.Equal(t, service.LocalSummaryProvider, st.Provider)
+		require.Equal(t, service.LocalBriefModel, st.Model)
+	case <-time.After(8 * time.Second):
+		require.FailNow(t, "本地兜底一句话摘要超时")
+	}
 }

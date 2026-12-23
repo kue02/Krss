@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"krss/backend/internal/localsummary"
 	"krss/backend/internal/model"
 	"krss/backend/internal/repository"
 	"krss/backend/internal/service/ai"
@@ -66,6 +67,9 @@ type AIService interface {
 	// Summarize generates a summary using AI streaming.
 	// Returns channels for text chunks and errors.
 	Summarize(ctx context.Context, entryID int64, content, title string, isReadability bool) (<-chan string, <-chan error, error)
+	// SummarizeLocal 不调用模型，用本地 TF-IDF + TextRank 生成抽取式摘要并落缓存/状态；
+	// 未配置模型或模型调用失败时由 handler 兜底使用。
+	SummarizeLocal(ctx context.Context, entryID int64, content, title string, isReadability bool) (string, error)
 	// SaveSummary saves a summary to cache.
 	SaveSummary(ctx context.Context, entryID int64, isReadability bool, summary string) error
 	// GetSummaryStatuses 批量取 AI 摘要生成状态（摘要中/已完成/失败 + 失败原因、模型提供商），供列表徽章展示。
@@ -282,6 +286,30 @@ func (s *aiService) Summarize(ctx context.Context, entryID int64, content, title
 	return textCh, errCh, nil
 }
 
+// LocalSummaryProvider / LocalSummaryModel：本地基础摘要写入状态表的来源标识。
+const (
+	LocalSummaryProvider = "本地规则"
+	LocalSummaryModel    = "TF-IDF + TextRank"
+	LocalBriefModel      = "规则提炼"
+)
+
+func (s *aiService) SummarizeLocal(ctx context.Context, entryID int64, content, title string, isReadability bool) (string, error) {
+	plain := strings.TrimSpace(ai.HTMLToText(content))
+	summary := strings.TrimSpace(localsummary.Summarize(plain, title))
+	if summary == "" {
+		return "", fmt.Errorf("local summary: content is empty")
+	}
+	if err := s.SaveSummary(ctx, entryID, isReadability, summary); err != nil {
+		return "", err
+	}
+	language := s.GetSummaryLanguage(ctx)
+	if statusErr := s.summaryRepo.UpsertStatus(ctx, entryID, isReadability, language, "done", "", LocalSummaryProvider, LocalSummaryModel); statusErr != nil {
+		logger.Warn("local summary status write failed", "module", "service", "action", "summarize", "resource", "ai", "result", "failed", "entry_id", entryID, "error", statusErr)
+	}
+	logger.Info("local summary generated", "module", "service", "action", "summarize", "resource", "ai", "result", "ok", "entry_id", entryID, "length", len([]rune(summary)))
+	return summary, nil
+}
+
 func (s *aiService) buildSummarizeSystemPrompt(ctx context.Context, entryID int64, title string) string {
 	return ai.GetSummarizePrompt(title, s.GetSummaryLanguage(ctx), s.getSummaryPromptReminder(ctx, entryID))
 }
@@ -486,6 +514,7 @@ func (s *aiService) RegenerateEntryBrief(ctx context.Context, entryID int64) (bo
 }
 
 // startEntryBrief 起一条一句话摘要生成任务（single-flight）。
+// 配了模型走模型；没配模型、模型创建失败、调用失败或输出为空时，自动回退本地规则摘要。
 func (s *aiService) startEntryBrief(ctx context.Context, entryID int64, language string) (bool, error) {
 	if s.entryRepo == nil {
 		return false, fmt.Errorf("entry repository is not configured")
@@ -498,10 +527,11 @@ func (s *aiService) startEntryBrief(ctx context.Context, entryID int64, language
 	if entry.Title != nil {
 		title = strings.TrimSpace(*entry.Title)
 	}
-	plain := ""
+	rawContent := ""
 	if entry.Content != nil {
-		plain = strings.TrimSpace(ai.HTMLToText(*entry.Content))
+		rawContent = *entry.Content
 	}
+	plain := strings.TrimSpace(ai.HTMLToText(rawContent))
 	if title == "" && plain == "" {
 		// 纯图片 / 无文字条目：不生成也不占位
 		return true, nil
@@ -520,23 +550,6 @@ func (s *aiService) startEntryBrief(ctx context.Context, entryID int64, language
 	s.warmInFlight[key] = struct{}{}
 	s.warmMu.Unlock()
 
-	cfg, err := s.getAIConfigForScene(ctx, SceneSummary)
-	if err != nil {
-		s.clearEntryBriefInFlight(key)
-		_ = s.entryBriefRepo.UpsertStatus(context.Background(), entryID, language, "failed", err.Error(), "", "")
-		return false, err
-	}
-	provider, err := s.newAIProvider(ctx, entryID, cfg)
-	if err != nil {
-		s.clearEntryBriefInFlight(key)
-		_ = s.entryBriefRepo.UpsertStatus(context.Background(), entryID, language, "failed", err.Error(), providerDisplayName(cfg), cfg.Model)
-		return false, err
-	}
-	providerName, modelName := providerDisplayName(cfg), cfg.Model
-	if statusErr := s.entryBriefRepo.UpsertStatus(ctx, entryID, language, "translating", "", providerName, modelName); statusErr != nil {
-		logger.Warn("entry brief status write failed", "module", "service", "action", "brief", "resource", "ai", "result", "failed", "entry_id", entryID, "status", "translating", "error", statusErr)
-	}
-
 	go func() {
 		// 成功落盘时在锁内把 single-flight 标记一并摘掉（见下），避免「刚保存完
 		// 立刻点重写」时旧标记还没清、把新任务挡回去。
@@ -551,44 +564,62 @@ func (s *aiService) startEntryBrief(ctx context.Context, entryID int64, language
 		runCtx, cancel := context.WithTimeout(bg, entryBriefTimeout)
 		defer cancel()
 
-		fail := func(reason string) {
-			if statusErr := s.entryBriefRepo.UpsertStatus(bg, entryID, language, "failed", reason, providerName, modelName); statusErr != nil {
-				logger.Warn("entry brief status write failed", "module", "service", "action", "brief", "resource", "ai", "result", "failed", "entry_id", entryID, "status", "failed", "error", statusErr)
-			}
-		}
-
-		if err := s.rateLimiter.Wait(runCtx); err != nil {
-			logger.Warn("entry brief rate limit wait failed", "module", "service", "action", "brief", "resource", "ai", "result", "failed", "entry_id", entryID, "error", err)
-			fail(err.Error())
-			return
-		}
-
-		prompt := ai.GetBriefPrompt(title, language)
-		input := ai.WrapInput(plain)
-		raw, completeErr := provider.Complete(runCtx, prompt, input)
+		providerName, modelName := LocalSummaryProvider, LocalBriefModel
 		brief := ""
-		if completeErr == nil {
-			brief = cleanEntryBrief(raw, language)
-		}
-		if completeErr == nil && brief == "" {
-			// 空 / 提示词泄漏 / 超短：用更严格的提示重试一次
-			strictPrompt := prompt + "\n\nIMPORTANT: Your previous output was empty, invalid, or not one sentence. Output ONLY one plain-text sentence within the length limit. No quotes, no prefix, no line breaks."
-			retryRaw, retryErr := provider.Complete(runCtx, strictPrompt, input)
-			if retryErr != nil {
-				completeErr = retryErr
+
+		// 先尝试配置好的模型；任何一步失败都留给后面本地规则兜底。
+		cfg, cfgErr := s.getAIConfigForScene(runCtx, SceneSummary)
+		if cfgErr == nil {
+			provider, provErr := s.newAIProvider(runCtx, entryID, cfg)
+			if provErr != nil {
+				logger.Warn("entry brief provider create failed, fallback to local", "module", "service", "action", "brief", "resource", "ai", "result", "degraded", "entry_id", entryID, "error", provErr)
 			} else {
-				brief = cleanEntryBrief(retryRaw, language)
+				providerName, modelName = providerDisplayName(cfg), cfg.Model
+				if statusErr := s.entryBriefRepo.UpsertStatus(runCtx, entryID, language, "translating", "", providerName, modelName); statusErr != nil {
+					logger.Warn("entry brief status write failed", "module", "service", "action", "brief", "resource", "ai", "result", "failed", "entry_id", entryID, "status", "translating", "error", statusErr)
+				}
+				if rateErr := s.rateLimiter.Wait(runCtx); rateErr != nil {
+					logger.Warn("entry brief rate limit wait failed, fallback to local", "module", "service", "action", "brief", "resource", "ai", "result", "degraded", "entry_id", entryID, "error", rateErr)
+				} else {
+					prompt := ai.GetBriefPrompt(title, language)
+					input := ai.WrapInput(plain)
+					raw, completeErr := provider.Complete(runCtx, prompt, input)
+					if completeErr == nil {
+						brief = cleanEntryBrief(raw, language)
+					}
+					if completeErr == nil && brief == "" {
+						// 空 / 提示词泄漏 / 超短：用更严格的提示重试一次
+						strictPrompt := prompt + "\n\nIMPORTANT: Your previous output was empty, invalid, or not one sentence. Output ONLY one plain-text sentence within the length limit. No quotes, no prefix, no line breaks."
+						retryRaw, retryErr := provider.Complete(runCtx, strictPrompt, input)
+						if retryErr != nil {
+							completeErr = retryErr
+						} else {
+							brief = cleanEntryBrief(retryRaw, language)
+						}
+					}
+					if completeErr != nil {
+						logger.Warn("entry brief model generation failed, fallback to local", "module", "service", "action", "brief", "resource", "ai", "result", "degraded", "entry_id", entryID, "error", completeErr)
+						brief = ""
+					}
+				}
 			}
+		} else {
+			logger.Info("entry brief model not configured, using local rules", "module", "service", "action", "brief", "resource", "ai", "result", "ok", "entry_id", entryID)
 		}
-		if completeErr != nil {
-			logger.Warn("entry brief generation failed", "module", "service", "action", "brief", "resource", "ai", "result", "failed", "entry_id", entryID, "error", completeErr)
-			fail(completeErr.Error())
-			return
+
+		if brief == "" {
+			if local := strings.TrimSpace(localsummary.Brief(title, rawContent, language)); local != "" {
+				brief = local
+				providerName, modelName = LocalSummaryProvider, LocalBriefModel
+			}
 		}
 		if brief == "" {
-			fail("empty brief")
+			if statusErr := s.entryBriefRepo.UpsertStatus(bg, entryID, language, "failed", "empty brief", providerName, modelName); statusErr != nil {
+				logger.Warn("entry brief status write failed", "module", "service", "action", "brief", "resource", "ai", "result", "failed", "entry_id", entryID, "status", "failed", "error", statusErr)
+			}
 			return
 		}
+
 		s.warmMu.Lock()
 		saveErr := s.entryBriefRepo.Save(bg, entryID, language, brief, providerName, modelName)
 		delete(s.warmInFlight, key)
@@ -598,7 +629,7 @@ func (s *aiService) startEntryBrief(ctx context.Context, entryID int64, language
 			logger.Warn("entry brief save failed", "module", "service", "action", "brief", "resource", "ai", "result", "failed", "entry_id", entryID, "error", saveErr)
 			return
 		}
-		logger.Info("entry brief saved", "module", "service", "action", "brief", "resource", "ai", "result", "ok", "entry_id", entryID, "language", language)
+		logger.Info("entry brief saved", "module", "service", "action", "brief", "resource", "ai", "result", "ok", "entry_id", entryID, "language", language, "provider", providerName, "model", modelName)
 	}()
 
 	return false, nil
