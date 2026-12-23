@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Calendar, ChevronLeft } from "lucide-react";
+import { Calendar, ChevronLeft, ListChecks, ListPlus } from "lucide-react";
+import { Button } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
 import { useAuthedImageUrl } from "@/lib/use-authed-image";
@@ -13,6 +14,8 @@ import { EntryContentHeader } from "@/components/entry-content/EntryContentHeade
 import { FeedIcon } from "@/components/ui/feed-icon";
 import { HeadphonesIcon } from "@/components/ui/icons";
 import { formatDuration } from "@/components/video/video-duration";
+import { showToast } from "@/stores/toast-store";
+import { usePodcastPlayerStore } from "@/stores/podcast-player-store";
 import { PodcastPlayerPanel } from "./PodcastPlayerPanel";
 import type { Feed } from "@/types/api";
 
@@ -42,6 +45,10 @@ export function PodcastDetail({
   );
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
+  const toggleQueue = usePodcastPlayerStore((s) => s.toggleQueue);
+  const inQueue = usePodcastPlayerStore((s) =>
+    entry ? s.queue.some((item) => item.entryId === entry.id) : false,
+  );
   const { publishedLong } = useEntryMeta(entry);
   const [iconError, setIconError] = useState(false);
   const [coverError, setCoverError] = useState(false);
@@ -211,6 +218,39 @@ export function PodcastDetail({
                       <span className="tabular-nums">
                         {t("podcast.episode_duration", { time: durationLabel })}
                       </span>
+                    )}
+                    {entry.enclosureUrl && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={
+                          inQueue
+                            ? t("podcast.remove_from_queue")
+                            : t("podcast.add_to_queue")
+                        }
+                        className={cn(
+                          "h-7 gap-1 rounded-lg px-2 text-xs",
+                          inQueue && "bg-primary/10 text-primary",
+                        )}
+                        onPress={() => {
+                          const result = toggleQueue(entry, feed);
+                          if (result === "added")
+                            showToast(t("podcast.added_to_queue"));
+                          else if (result === "removed")
+                            showToast(t("podcast.removed_from_queue"));
+                        }}
+                      >
+                        {inQueue ? (
+                          <ListChecks className="size-3.5" />
+                        ) : (
+                          <ListPlus className="size-3.5" />
+                        )}
+                        <span>
+                          {inQueue
+                            ? t("podcast.in_queue")
+                            : t("podcast.add_to_queue")}
+                        </span>
+                      </Button>
                     )}
                   </div>
                 </div>

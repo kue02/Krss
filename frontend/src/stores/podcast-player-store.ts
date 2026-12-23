@@ -20,11 +20,27 @@ import type {
 
 const TRACK_STORAGE_KEY = "krss.podcast.lastTrack";
 const RATE_STORAGE_KEY = "krss.podcast.rate";
+const AUTO_PLAY_STORAGE_KEY = "krss.podcast.autoPlayMode";
+const QUEUE_STORAGE_KEY = "krss.podcast.queue";
 const SAVE_INTERVAL_MS = 10_000;
 const SEEK_SAVE_DEBOUNCE_MS = 600;
 
 export const PODCAST_RATES = [0.8, 1, 1.25, 1.5, 1.75, 2] as const;
 export const PODCAST_SLEEP_OPTIONS = [15, 30, 45, 60] as const;
+export const PODCAST_AUTO_PLAY_MODES = [
+  "off",
+  "sequential",
+  "random",
+  "queue",
+] as const;
+export type PodcastAutoPlayMode = (typeof PODCAST_AUTO_PLAY_MODES)[number];
+
+function isAutoPlayMode(value: unknown): value is PodcastAutoPlayMode {
+  return (
+    typeof value === "string" &&
+    (PODCAST_AUTO_PLAY_MODES as readonly string[]).includes(value)
+  );
+}
 
 export interface PodcastTrack {
   entryId: string;
@@ -37,6 +53,10 @@ export interface PodcastTrack {
   /** RSS 给的海报时长（秒）；真实时长以 audio.duration 为准 */
   duration: number;
   publishedAt?: string;
+  /** 原始音频地址；刷新页面 / 换 token 后用来重算代理地址 */
+  enclosureUrl?: string;
+  /** 条目原始链接（代理 referer 用） */
+  articleUrl?: string;
 }
 
 interface PodcastPlayerState {
@@ -51,6 +71,12 @@ interface PodcastPlayerState {
   error: string | null;
   /** 定时关闭：剩余秒数；null = 未开启 */
   sleepRemainingSeconds: number | null;
+  /** 自动续播模式：关闭 / 顺序 / 随机 / 按播放队列 */
+  autoPlayMode: PodcastAutoPlayMode;
+  /** 手动加入的播放队列（按顺序播放） */
+  queue: PodcastTrack[];
+  /** 当前播客列表上下文：顺序 / 随机续播从这里取下一集 */
+  contextTracks: PodcastTrack[];
 
   /** 应用启动调一次：建 audio 元素、恢复上次那集（暂停态） */
   init: () => void;
@@ -66,6 +92,22 @@ interface PodcastPlayerState {
   setSleepTimer: (minutes: number | null) => void;
   retry: () => void;
   close: () => void;
+  /** 切换自动续播模式 */
+  setAutoPlayMode: (mode: PodcastAutoPlayMode) => void;
+  /** 列表 / 详情注册当前播客列表顺序（供顺序 / 随机续播使用） */
+  setPlayContext: (tracks: PodcastTrack[]) => void;
+  /** 加入 / 移出播放队列；返回操作结果 */
+  toggleQueue: (
+    entry: Entry,
+    feed?: Feed | null,
+  ) => "added" | "removed" | "noop";
+  removeFromQueue: (entryId: string) => void;
+  moveQueueItem: (entryId: string, direction: -1 | 1) => void;
+  clearQueue: () => void;
+  /** 直接播放队列里的一集（会把它从队列移除） */
+  playQueueItem: (entryId: string) => void;
+  /** 直接播放一个已构建的 track（自动续播 / 队列用） */
+  playTrack: (track: PodcastTrack) => void;
 }
 
 let audioEl: HTMLAudioElement | null = null;
@@ -74,6 +116,7 @@ let seekSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let sleepTicker: ReturnType<typeof setInterval> | null = null;
 let resumeAt: number | null = null;
 let sourceTrackId: string | null = null;
+let prefsHydrated = false;
 
 function readStorage(key: string): string | null {
   try {
@@ -97,6 +140,29 @@ function loadCachedProgress(): Record<string, { position: number; duration: numb
     "podcastProgress",
   ]);
   return cached?.progress ?? {};
+}
+
+function readStoredAutoPlayMode(): PodcastAutoPlayMode {
+  const raw = readStorage(AUTO_PLAY_STORAGE_KEY);
+  return isAutoPlayMode(raw) ? raw : "sequential";
+}
+
+function readStoredQueue(): PodcastTrack[] {
+  const raw = readStorage(QUEUE_STORAGE_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as PodcastTrack[];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => item?.entryId && item.audioUrl)
+      .map(refreshTrackUrls);
+  } catch {
+    return [];
+  }
+}
+
+function persistQueue(queue: PodcastTrack[]): void {
+  writeStorage(QUEUE_STORAGE_KEY, JSON.stringify(queue));
 }
 
 function patchProgressCache(
@@ -153,7 +219,10 @@ export function useDisplayedProgress(
   return { position, duration, completed: isPodcastCompleted(position, duration) };
 }
 
-function buildTrack(entry: Entry, feed?: Feed | null): PodcastTrack | null {
+export function buildPodcastTrack(
+  entry: Entry,
+  feed?: Feed | null,
+): PodcastTrack | null {
   if (!entry.enclosureUrl) return null;
   const coverSource = entry.thumbnailUrl
     ? getProxiedImageUrl(entry.thumbnailUrl, entry.url ?? undefined)
@@ -169,7 +238,60 @@ function buildTrack(entry: Entry, feed?: Feed | null): PodcastTrack | null {
     audioUrl: getProxiedAudioUrl(entry.enclosureUrl, entry.url ?? undefined),
     duration: entry.durationSeconds ?? 0,
     publishedAt: entry.publishedAt,
+    enclosureUrl: entry.enclosureUrl,
+    articleUrl: entry.url ?? undefined,
   };
+}
+
+/** 重新按当前 token 计算音频代理地址（队列持久化 / 自动续播跨时间用） */
+function refreshTrackUrls(track: PodcastTrack): PodcastTrack {
+  if (!track.enclosureUrl) return track;
+  return {
+    ...track,
+    audioUrl: getProxiedAudioUrl(track.enclosureUrl, track.articleUrl),
+  };
+}
+
+/**
+ * 计算当前集播完后该自动续播哪一集。
+ * 纯函数，便于单测：queue 模式取队列里第一集（跳过当前集）；
+ * sequential 取当前列表上下文里的下一集；random 从上下文里随机挑一集（优先没听完的）。
+ */
+export function pickNextPodcastTrack(params: {
+  mode: PodcastAutoPlayMode;
+  currentId: string | null;
+  queue: PodcastTrack[];
+  contextTracks: PodcastTrack[];
+  isCompleted?: (track: PodcastTrack) => boolean;
+  random?: () => number;
+}): { track: PodcastTrack; source: "queue" | "context" } | null {
+  const { mode, currentId, queue, contextTracks, isCompleted } = params;
+  if (mode === "off" || !currentId) return null;
+
+  if (mode === "queue") {
+    const next = queue.find((item) => item.entryId !== currentId);
+    return next ? { track: next, source: "queue" } : null;
+  }
+
+  if (mode === "sequential") {
+    const index = contextTracks.findIndex((item) => item.entryId === currentId);
+    if (index < 0) return null;
+    const next = contextTracks[index + 1];
+    if (!next || next.entryId === currentId) return null;
+    return { track: next, source: "context" };
+  }
+
+  // random：候选排除当前集；优先没听完的，全听完则从全部候选里挑
+  const candidates = contextTracks.filter((item) => item.entryId !== currentId);
+  if (candidates.length === 0) return null;
+  const unfinished = isCompleted
+    ? candidates.filter((item) => !isCompleted(item))
+    : candidates;
+  const pool = unfinished.length > 0 ? unfinished : candidates;
+  const r = params.random ? params.random() : Math.random();
+  const idx = Math.max(0, Math.min(pool.length - 1, Math.floor(r * pool.length)));
+  const next = pool[idx];
+  return next ? { track: next, source: "context" } : null;
 }
 
 function syncMediaSession(track: PodcastTrack | null, playing: boolean): void {
@@ -295,15 +417,30 @@ function ensureAudio(): HTMLAudioElement | null {
   el.addEventListener("ended", () => {
     const state = usePodcastPlayerStore.getState();
     const duration = state.duration > 0 ? state.duration : el.duration;
+    // 听完：位置记到结尾（列表显示「已听完」），下次点播放从 0 开始
     usePodcastPlayerStore.setState({
       playing: false,
       currentTime: duration > 0 ? duration : el.currentTime,
     });
-    // 听完：位置记到结尾（列表显示「已听完」），下次点播放从 0 开始
     lastSavedAt = 0;
     saveProgress(true);
-    if (state.sleepRemainingSeconds !== null) {
-      state.setSleepTimer(null);
+    // 自动续播：按当前模式挑下一集（定时关闭继续计时，到点会暂停下一集）
+    const currentId = state.track?.entryId ?? null;
+    const next = pickNextPodcastTrack({
+      mode: state.autoPlayMode,
+      currentId,
+      queue: state.queue,
+      contextTracks: state.contextTracks,
+      isCompleted: (item) => {
+        const saved = loadCachedProgress()[item.entryId];
+        return saved
+          ? isPodcastCompleted(saved.position, saved.duration)
+          : false;
+      },
+    });
+    if (next) {
+      if (next.source === "queue") state.removeFromQueue(next.track.entryId);
+      startTrack(next.track);
     }
   });
 
@@ -345,6 +482,90 @@ function attachTrack(track: PodcastTrack, startAt: number): HTMLAudioElement | n
   return el;
 }
 
+/**
+ * 开始播放一个已构建的 track（切换单集 / 自动续播 / 队列共用）。
+ * 调用前会确保用当前 token 重算代理地址。
+ */
+function startTrack(input: PodcastTrack): void {
+  const track = refreshTrackUrls(input);
+  const state = usePodcastPlayerStore.getState();
+  if (state.track?.entryId === track.entryId) {
+    // 同一集：等价于继续播放
+    const el = ensureAudio();
+    if (!el) return;
+    if (sourceTrackId !== track.entryId || !el.src) {
+      const saved = loadCachedProgress()[track.entryId];
+      const resume =
+        saved && !isPodcastCompleted(saved.position, saved.duration)
+          ? saved.position
+          : 0;
+      usePodcastPlayerStore.setState({ error: null, buffering: true });
+      const attached = attachTrack(track, resume);
+      if (!attached) {
+        usePodcastPlayerStore.setState({
+          buffering: false,
+          error: "playback",
+        });
+        return;
+      }
+    }
+    usePodcastPlayerStore.setState({ error: null });
+    el.play().catch(() => {
+      usePodcastPlayerStore.setState({ playing: false, buffering: false });
+    });
+    return;
+  }
+
+  // 切集前先把上一集进度落盘
+  saveProgress(true);
+  const saved = loadCachedProgress()[track.entryId];
+  const resume =
+    saved && !isPodcastCompleted(saved.position, saved.duration)
+      ? saved.position
+      : 0;
+  usePodcastPlayerStore.setState({
+    track,
+    playing: false,
+    buffering: true,
+    error: null,
+    currentTime: resume,
+    duration: saved?.duration || track.duration || 0,
+  });
+  writeStorage(TRACK_STORAGE_KEY, JSON.stringify(track));
+  syncMediaSession(track, false);
+  const el = attachTrack(track, resume);
+  if (!el) {
+    usePodcastPlayerStore.setState({ buffering: false, error: "playback" });
+    return;
+  }
+  el.play().catch(() => {
+    usePodcastPlayerStore.setState({ playing: false, buffering: false });
+  });
+  // 服务端进度可能比本地缓存新（换设备）：后台对一次，仅在尚未开播时应用
+  void getPodcastProgress()
+    .then((data) => {
+      queryClient.setQueryData(["podcastProgress"], data);
+      const st = usePodcastPlayerStore.getState();
+      const current = st.track;
+      if (current?.entryId !== track.entryId) return;
+      if (st.playing || st.currentTime > 0.5) return;
+      const fresh = data.progress?.[track.entryId];
+      if (!fresh || isPodcastCompleted(fresh.position, fresh.duration)) return;
+      if (Math.abs(fresh.position - st.currentTime) < 3) return;
+      try {
+        if (audioEl && sourceTrackId === track.entryId) {
+          audioEl.currentTime = fresh.position;
+          usePodcastPlayerStore.setState({ currentTime: fresh.position });
+        }
+      } catch {
+        // 忽略
+      }
+    })
+    .catch(() => {
+      // 进度接口失败不影响播放
+    });
+}
+
 export const usePodcastPlayerStore = create<PodcastPlayerState>((set, get) => ({
   track: null,
   playing: false,
@@ -354,8 +575,18 @@ export const usePodcastPlayerStore = create<PodcastPlayerState>((set, get) => ({
   rate: 1,
   error: null,
   sleepRemainingSeconds: null,
+  autoPlayMode: "sequential",
+  queue: [],
+  contextTracks: [],
 
   init: () => {
+    if (!prefsHydrated) {
+      prefsHydrated = true;
+      set({
+        autoPlayMode: readStoredAutoPlayMode(),
+        queue: readStoredQueue(),
+      });
+    }
     const el = ensureAudio();
     if (!el) return;
     const savedRate = Number(readStorage(RATE_STORAGE_KEY));
@@ -408,56 +639,9 @@ export const usePodcastPlayerStore = create<PodcastPlayerState>((set, get) => ({
       get().toggle();
       return;
     }
-    const track = buildTrack(entry, feed);
+    const track = buildPodcastTrack(entry, feed);
     if (!track) return;
-    // 切集前先把上一集进度落盘
-    saveProgress(true);
-    const saved = loadCachedProgress()[track.entryId];
-    const resume =
-      saved && !isPodcastCompleted(saved.position, saved.duration)
-        ? saved.position
-        : 0;
-    set({
-      track,
-      playing: false,
-      buffering: true,
-      error: null,
-      currentTime: resume,
-      duration: saved?.duration || track.duration || 0,
-    });
-    writeStorage(TRACK_STORAGE_KEY, JSON.stringify(track));
-    syncMediaSession(track, false);
-    const el = attachTrack(track, resume);
-    if (!el) {
-      set({ buffering: false, error: "playback" });
-      return;
-    }
-    el.play().catch(() => {
-      // 自动播放被拒 / 加载失败：以 audio error 事件为准，这里只兜底解锁状态
-      set({ playing: false, buffering: false });
-    });
-    // 服务端进度可能比本地缓存新（换设备）：后台对一次，仅在尚未开播时应用
-    void getPodcastProgress()
-      .then((data) => {
-        queryClient.setQueryData(["podcastProgress"], data);
-        const current = get().track;
-        if (current?.entryId !== track.entryId) return;
-        if (get().playing || get().currentTime > 0.5) return;
-        const fresh = data.progress?.[track.entryId];
-        if (!fresh || isPodcastCompleted(fresh.position, fresh.duration)) return;
-        if (Math.abs(fresh.position - (get().currentTime || 0)) < 3) return;
-        try {
-          if (audioEl && sourceTrackId === track.entryId) {
-            audioEl.currentTime = fresh.position;
-            set({ currentTime: fresh.position });
-          }
-        } catch {
-          // 忽略
-        }
-      })
-      .catch(() => {
-        // 进度接口失败不影响播放
-      });
+    startTrack(track);
   },
 
   toggle: () => {
@@ -568,6 +752,90 @@ export const usePodcastPlayerStore = create<PodcastPlayerState>((set, get) => ({
     if (playing) {
       el.play().catch(() => set({ playing: false, buffering: false }));
     }
+  },
+
+  setAutoPlayMode: (mode) => {
+    if (!isAutoPlayMode(mode)) return;
+    set({ autoPlayMode: mode });
+    writeStorage(AUTO_PLAY_STORAGE_KEY, mode);
+  },
+
+  setPlayContext: (tracks) => {
+    const current = get();
+    const currentId = current.track?.entryId;
+    const existing = current.contextTracks;
+    // 正在播的那集不在新列表里、但旧列表里有时，保留旧列表（避免切到别的订阅后顺序续播断掉）
+    if (
+      currentId &&
+      existing.some((item) => item.entryId === currentId) &&
+      !tracks.some((item) => item.entryId === currentId)
+    ) {
+      return;
+    }
+    const same =
+      existing.length === tracks.length &&
+      existing.every(
+        (item, index) => item.entryId === tracks[index]?.entryId,
+      );
+    if (same) return;
+    set({ contextTracks: tracks });
+  },
+
+  toggleQueue: (entry, feed) => {
+    const track = buildPodcastTrack(entry, feed);
+    if (!track) return "noop";
+    const queue = get().queue;
+    const existingIndex = queue.findIndex(
+      (item) => item.entryId === entry.id,
+    );
+    if (existingIndex >= 0) {
+      const next = queue.filter((item) => item.entryId !== entry.id);
+      persistQueue(next);
+      set({ queue: next });
+      return "removed";
+    }
+    const next = [...queue, track];
+    persistQueue(next);
+    set({ queue: next });
+    return "added";
+  },
+
+  removeFromQueue: (entryId) => {
+    const queue = get().queue;
+    if (!queue.some((item) => item.entryId === entryId)) return;
+    const next = queue.filter((item) => item.entryId !== entryId);
+    persistQueue(next);
+    set({ queue: next });
+  },
+
+  moveQueueItem: (entryId, direction) => {
+    const queue = get().queue;
+    const index = queue.findIndex((item) => item.entryId === entryId);
+    if (index < 0) return;
+    const target = index + direction;
+    if (target < 0 || target >= queue.length) return;
+    const next = [...queue];
+    const [item] = next.splice(index, 1);
+    if (!item) return;
+    next.splice(target, 0, item);
+    persistQueue(next);
+    set({ queue: next });
+  },
+
+  clearQueue: () => {
+    persistQueue([]);
+    set({ queue: [] });
+  },
+
+  playQueueItem: (entryId) => {
+    const item = get().queue.find((entry) => entry.entryId === entryId);
+    if (!item) return;
+    get().removeFromQueue(entryId);
+    startTrack(item);
+  },
+
+  playTrack: (track) => {
+    startTrack(track);
   },
 
   close: () => {

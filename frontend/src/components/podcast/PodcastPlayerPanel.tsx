@@ -18,6 +18,7 @@ import {
   isPodcastCompleted,
   usePodcastPlayerStore,
 } from "@/stores/podcast-player-store";
+import { PodcastAutoPlayPopover } from "./PodcastAutoPlayPopover";
 import type { Entry, Feed } from "@/types/api";
 
 function formatRate(rate: number): string {
@@ -214,8 +215,9 @@ export function PodcastPlayerPanel({
           </div>
         </div>
 
-        {/* 倍速 + 定时 */}
+        {/* 自动续播 + 倍速 + 定时 */}
         <div className="flex shrink-0 items-center gap-2">
+          <PodcastAutoPlayPopover className="h-9" />
           <Button
             size="sm"
             variant="secondary"

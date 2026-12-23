@@ -18,7 +18,11 @@ import { useEntryListScrollSurface } from "@/components/entry-list/scroll-surfac
 import { useViewRefresh } from "@/hooks/useViewRefresh";
 import { HeadphonesIcon } from "@/components/ui/icons";
 import { MobileEntryActions } from "@/components/mobile/MobileEntryActions";
-import { usePodcastPlayerStore } from "@/stores/podcast-player-store";
+import {
+  buildPodcastTrack,
+  usePodcastPlayerStore,
+  type PodcastTrack,
+} from "@/stores/podcast-player-store";
 import { PodcastEpisodeRow } from "./PodcastEpisodeRow";
 import type { ContentType, Entry, Feed } from "@/types/api";
 
@@ -91,6 +95,7 @@ export function PodcastList({
     useEntriesInfinite({ ...params, unreadOnly });
   const { mutate: markManyAsRead } = useMarkManyAsRead();
   const playEntry = usePodcastPlayerStore((s) => s.playEntry);
+  const setPlayContext = usePodcastPlayerStore((s) => s.setPlayContext);
 
   const entries = useMemo(() => flattenUniqueEntries(data?.pages), [data]);
   const feedsMap = useMemo(() => {
@@ -104,6 +109,16 @@ export function PodcastList({
     return map;
   }, [folders]);
   const progressMap = progressData?.progress;
+
+  // 顺序 / 随机自动续播的候选范围：当前播客列表（含已加载的下一页）
+  useEffect(() => {
+    const tracks: PodcastTrack[] = [];
+    for (const entry of entries) {
+      const track = buildPodcastTrack(entry, feedsMap.get(entry.feedId));
+      if (track) tracks.push(track);
+    }
+    setPlayContext(tracks);
+  }, [entries, feedsMap, setPlayContext]);
 
   const title = useMemo(() => {
     switch (selection.type) {

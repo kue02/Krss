@@ -1,6 +1,6 @@
 import { memo, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Pause, Play } from "lucide-react";
+import { Check, ListChecks, ListPlus, Pause, Play } from "lucide-react";
 import { Button } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
@@ -20,6 +20,7 @@ import { useIsR18 } from "@/hooks/useIsR18";
 import { R18Blur } from "@/components/r18/R18Blur";
 import { useMobileLongPress } from "@/hooks/useMobileLongPress";
 import { formatDuration } from "@/components/video/video-duration";
+import { showToast } from "@/stores/toast-store";
 import {
   isPodcastCompleted,
   usePodcastPlayerStore,
@@ -85,6 +86,10 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
 
   const track = usePodcastPlayerStore((s) => s.track);
   const playing = usePodcastPlayerStore((s) => s.playing);
+  const toggleQueue = usePodcastPlayerStore((s) => s.toggleQueue);
+  const inQueue = usePodcastPlayerStore((s) =>
+    s.queue.some((item) => item.entryId === entry.id),
+  );
   const isCurrent = track?.entryId === entry.id;
   const isPlayingThis = isCurrent && playing;
   // 当前这一集直接订阅播放器里的实时进度（只让这一行重渲染）：
@@ -148,6 +153,13 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
     },
     [feed, onSelectFeedFromEntry],
   );
+
+  const handleQueueClick = useCallback(() => {
+    if (preview) return;
+    const result = toggleQueue(entry, feed);
+    if (result === "added") showToast(t("podcast.added_to_queue"));
+    else if (result === "removed") showToast(t("podcast.removed_from_queue"));
+  }, [entry, feed, preview, t, toggleQueue]);
 
   const card = (
     <div
@@ -268,32 +280,58 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
         </div>
       </R18Blur>
 
-      {/* 右侧：播放钮 + 时长 */}
+      {/* 右侧：加入队列 + 播放钮 + 时长 */}
       {onPlay && (
-        <div className="flex shrink-0 flex-col items-center justify-center gap-1.5">
-          <Button
-            isIconOnly
-            size="sm"
-            variant={isPlayingThis ? "primary" : "secondary"}
-            aria-label={
-              isPlayingThis ? t("podcast.pause") : t("podcast.play_episode")
-            }
-            className="size-10 rounded-full"
-            onPress={() => {
-              if (preview) return;
-              onPlay(entry, feed ?? undefined);
-            }}
-            onClick={(event) => event.stopPropagation()}
-          >
-            {isPlayingThis ? (
-              <Pause className="size-4 fill-current" />
-            ) : (
-              <Play className="ml-0.5 size-4 fill-current" />
-            )}
-          </Button>
-          <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
-            {durationLabel ?? ""}
-          </span>
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          {entry.enclosureUrl && (
+            <Button
+              isIconOnly
+              size="sm"
+              variant="ghost"
+              aria-label={
+                inQueue
+                  ? t("podcast.remove_from_queue")
+                  : t("podcast.add_to_queue")
+              }
+              className={cn(
+                "size-8 rounded-full text-muted-foreground",
+                inQueue && "bg-primary/10 text-primary",
+              )}
+              onPress={handleQueueClick}
+              onClick={(event) => event.stopPropagation()}
+            >
+              {inQueue ? (
+                <ListChecks className="size-4" />
+              ) : (
+                <ListPlus className="size-4" />
+              )}
+            </Button>
+          )}
+          <div className="flex flex-col items-center justify-center gap-1.5">
+            <Button
+              isIconOnly
+              size="sm"
+              variant={isPlayingThis ? "primary" : "secondary"}
+              aria-label={
+                isPlayingThis ? t("podcast.pause") : t("podcast.play_episode")
+              }
+              className="size-10 rounded-full"
+              onPress={() => {
+                if (preview) return;
+                onPlay(entry, feed ?? undefined);
+              }}
+              onClick={(event) => event.stopPropagation()}
+            >
+              {isPlayingThis ? (
+                <Pause className="size-4 fill-current" />
+              ) : (
+                <Play className="ml-0.5 size-4 fill-current" />
+              )}
+            </Button>
+            <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
+              {durationLabel ?? ""}
+            </span>
+          </div>
         </div>
       )}
     </div>

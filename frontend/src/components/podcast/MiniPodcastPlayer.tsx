@@ -7,6 +7,7 @@ import { Button } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { formatDuration } from "@/components/video/video-duration";
 import { usePodcastPlayerStore } from "@/stores/podcast-player-store";
+import { PodcastAutoPlayPopover } from "./PodcastAutoPlayPopover";
 
 /**
  * 全局底部迷你播放条（issue #13）：任何视图都在底部挂着当前这一集，
@@ -87,14 +88,15 @@ export function MiniPodcastPlayer() {
           />
         </div>
 
-        {/* 封面 + 标题（点进播放页） */}
-        <button
-          type="button"
-          onClick={openDetail}
-          title={t("podcast.open_now_playing")}
-          className="flex min-w-0 flex-1 items-center gap-3 pr-1 text-left"
-        >
-          <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-secondary">
+        {/* 封面 + 标题 + 自动续播入口（点标题/封面进播放页） */}
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+          <button
+            type="button"
+            onClick={openDetail}
+            title={t("podcast.open_now_playing")}
+            aria-label={t("podcast.open_now_playing")}
+            className="relative size-11 shrink-0 overflow-hidden rounded-xl bg-secondary shadow-sm ring-1 ring-black/5 transition-transform active:scale-95"
+          >
             {track.coverUrl ? (
               <img
                 src={track.coverUrl}
@@ -105,13 +107,21 @@ export function MiniPodcastPlayer() {
             ) : (
               <HeadphonesIcon className="size-5 text-muted-foreground/50" />
             )}
-          </span>
-          <span className="flex min-w-0 flex-1 flex-col leading-tight">
-            <span className="truncate text-sm font-semibold text-foreground">
+          </button>
+          <div className="flex min-w-0 flex-1 flex-col leading-tight">
+            <button
+              type="button"
+              onClick={openDetail}
+              title={track.title}
+              className="truncate text-left text-sm font-semibold text-foreground transition-colors hover:text-primary"
+            >
               {track.title}
-            </span>
-            <span className="mt-0.5 flex items-center gap-2 truncate text-xs text-muted-foreground">
+            </button>
+            <span className="mt-1 flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
               <span className="truncate">{track.feedTitle}</span>
+              {track.feedTitle && (
+                <span className="shrink-0 text-muted-foreground/50">·</span>
+              )}
               <span className="shrink-0 tabular-nums">
                 {formatDuration(currentTime) ?? "0:00"} /{" "}
                 {totalDuration > 0
@@ -126,8 +136,9 @@ export function MiniPodcastPlayer() {
                 </span>
               )}
             </span>
-          </span>
-        </button>
+          </div>
+          <PodcastAutoPlayPopover compact />
+        </div>
 
         {/* 控制区 */}
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
