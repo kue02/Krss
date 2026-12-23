@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { getPodcastProgress, savePodcastProgress } from "@/api";
+import { markReadCompleteOnce } from "@/hooks/useEntryFeedback";
 import { queryClient } from "@/lib/queryClient";
 import { getProxiedAudioUrl, getProxiedImageUrl } from "@/lib/image-proxy";
 import { apiUrl } from "@/lib/server-url";
@@ -370,6 +371,10 @@ function saveProgress(force: boolean): void {
   void savePodcastProgress(track.entryId, position, duration).catch(() => {
     // 进度保存失败不打断播放；下一次 timeupdate/pause 会重试
   });
+  // 播客播放进度 ≥90%：上报「读完」，每会话每条一次。
+  if (duration > 0 && position / duration >= 0.9) {
+    markReadCompleteOnce(track.entryId);
+  }
 }
 
 function scheduleSaveAfterSeek(): void {

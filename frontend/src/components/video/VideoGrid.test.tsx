@@ -44,6 +44,8 @@ vi.mock("react-i18next", () => ({
 }));
 
 vi.mock("@/hooks/useEntries", () => ({
+    useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useRecommendedCount: () => ({ data: { count: 0 } }),
   useEntriesInfinite: () => ({
     data: { pages: [{ entries: state.entries }] },
     fetchNextPage: vi.fn(),

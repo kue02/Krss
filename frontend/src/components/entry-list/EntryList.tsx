@@ -56,6 +56,7 @@ import {
   EntryRowErrorFallback,
 } from "@/components/error-boundary";
 import { EntryListHeader } from "./EntryListHeader";
+import { RecommendedBanner } from "./RecommendedBanner";
 import { needsListTranslation as needsListTranslationAsync } from "@/lib/language-detect-async";
 import {
   translateArticlesBatch,
@@ -109,7 +110,7 @@ import { useFilterEntrySelectionStore } from "@/stores/filter-entry-selection-st
 import { MobilePullToRefresh } from "@/components/mobile/MobilePullToRefresh";
 import { MobileEntryActions } from "@/components/mobile/MobileEntryActions";
 import { ArrowUp, Check, Inbox } from "lucide-react";
-import type { Entry, Feed, Folder, ContentType } from "@/types/api";
+import type { Entry, Feed, Folder, ContentType, ListViewType } from "@/types/api";
 
 /** 刚点刷新时后端可能还没开始跑，这段宽限期内先别宣布「刷完了」（毫秒） */
 const REFRESH_START_GRACE_MS = 1500;
@@ -139,7 +140,7 @@ interface EntryListProps {
   onToggleUnreadOnly: () => void;
   /** 12-6：星标视图下的「只查看当前视图」开关（与侧栏那个是同一个语义） */
   onToggleStarredViewOnly?: () => void;
-  contentType: ContentType;
+  contentType: ListViewType;
   isMobile?: boolean;
   onMenuClick?: () => void;
   isTablet?: boolean;
@@ -193,6 +194,9 @@ export function EntryList({
   "use no memo";
 
   const { t } = useTranslation();
+  /** 推荐视图是混排，不参与「按视图」的设置表；退回 article 默认档。 */
+  const recordKey: ContentType =
+    contentType === "recommended" ? "article" : contentType;
   /**
    * 「已静音」是独立的回看态（2026-09-17 起入口在 设置 → 自动化）。
    *
@@ -374,6 +378,9 @@ export function EntryList({
 
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
     useEntriesInfinite(entriesListParams);
+  // 推荐视图元信息（已判定 / 候选总数 / 画像是否为空等）；普通视图没有这个字段。
+  const recommendation = data?.pages[0]?.recommendation;
+  const isRecommendedView = contentType === "recommended";
   // 右上角浮标的「共 N 条」：与列表同口径，分页参数在 hook 内剥掉。
   const { data: entryCount } = useEntryCount(entriesListParams, isActive);
   useEffect(() => {
@@ -592,18 +599,18 @@ export function EntryList({
   const articlePaneStyle = articlePaneStyleForFrame(articlePaneFrame);
 
   const timelineGranularity = resolveTimelineGranularity(
-    useUISettingKey("timelineGranularityByView")?.[contentType],
+    useUISettingKey("timelineGranularityByView")?.[recordKey],
   );
   const timelineCollapse = resolveTimelineCollapse(
-    useUISettingKey("timelineCollapseByView")?.[contentType],
+    useUISettingKey("timelineCollapseByView")?.[recordKey],
   );
   /** 26-2：时间基准（发布时间默认 = 现状；抓取时间 = 刷新批次） */
   const timelineTimeBasis = resolveTimelineTimeBasis(
-    useUISettingKey("timelineTimeBasisByView")?.[contentType],
+    useUISettingKey("timelineTimeBasisByView")?.[recordKey],
   );
   /** 窄栏自动合一栏（默认开；关掉则始终左右交替） */
   const timelineAutoSingleSide =
-    useUISettingKey("timelineSingleSideByView")?.[contentType] !== false;
+    useUISettingKey("timelineSingleSideByView")?.[recordKey] !== false;
   /** 29-1：正文悬停档（默认 false = 现状一字不改） */
   const notificationBodyOnHover =
     useUISettingKey("notificationBodyOnHover") ?? false;
@@ -628,7 +635,7 @@ export function EntryList({
   // 实测对社交链接抓回的是 X 未登录落地页，比源内容还差。
   // 这里同时挡住存量设置里可能残留的 social=true。
   const fetchReadableEnabled =
-    contentType === "article" && (fetchReadableByView?.[contentType] ?? false);
+    contentType === "article" && (fetchReadableByView?.[recordKey] ?? false);
   const scrollReadEnabled = resolveScrollRead(contentType);
 
   // Save/restore scroll position per selection+contentType
@@ -795,9 +802,14 @@ export function EntryList({
     () => 0,
   );
   const entries = useMemo(
-    () =>
-      mergeDeferredRemovals(flattenUniqueEntries(data?.pages)),
-    [data, deferredRemovalVersion],
+    () => {
+      const merged = mergeDeferredRemovals(flattenUniqueEntries(data?.pages));
+      // 推荐视图里被标「不感兴趣」的条目即时摘掉；普通视图仍显示该条。
+      return isRecommendedView
+        ? merged.filter((entry) => !entry.notInterested)
+        : merged;
+    },
+    [data, deferredRemovalVersion, isRecommendedView],
   );
 
   /**
@@ -1685,7 +1697,7 @@ export function EntryList({
     // （叠加 QueryClient staleTime 30s 不重拉，切回来还在）。把 activeViewId 并入 resetKey，
     // 切视图即 flush：把本段记的待摘 id 从 unreadOnly 缓存里摘掉，回来就看不到了。
     resetKey: `${scrollKey}\u0000${effectiveUnreadOnly}\u0000${scrollReadEnabled}\u0000${activeViewId ?? ""}`,
-    timing: scrollReadTimingByView?.[contentType] ?? "scrollPast",
+    timing: scrollReadTimingByView?.[recordKey] ?? "scrollPast",
     deferRemoval: scrollReadDeferRemoval !== false,
     shouldSkipEntry: shouldSkipScrollRead,
   });
@@ -2060,6 +2072,10 @@ export function EntryList({
           onSearchClick={onSearchClick}
         />
 
+        {isRecommendedView && (
+          <RecommendedBanner recommendation={recommendation} />
+        )}
+
         <AlertDialog>
           <Button className="hidden" aria-hidden />
           <AlertDialog.Backdrop
@@ -2196,7 +2212,12 @@ export function EntryList({
           ) : entries.length === 0 ? (
             <div className="flex h-full w-full flex-col">
               <div className="min-h-0 flex-1">
-                <EntryListEmpty documentScroll={usesDocumentScroll} />
+                <EntryListEmpty
+                  documentScroll={usesDocumentScroll}
+                  message={
+                    isRecommendedView ? t("recommended.empty") : undefined
+                  }
+                />
               </div>
               {!mutedOnly && (
                 <FoldedEntriesFooter
@@ -2232,7 +2253,7 @@ export function EntryList({
                     onCloseEntry={onCloseEntry}
                     granularity={timelineGranularity}
                     collapse={timelineCollapse}
-                    autoExpandLong={expandLongByView?.[contentType] ?? false}
+                    autoExpandLong={expandLongByView?.[recordKey] ?? false}
                     timeBasis={timelineTimeBasis}
                     autoSingleSide={timelineAutoSingleSide}
                     bodyOnHover={notificationBodyOnHover}
@@ -2252,7 +2273,7 @@ export function EntryList({
                     onCloseEntry={onCloseEntry}
                     granularity={timelineGranularity}
                     collapse={timelineCollapse}
-                    autoExpandLong={expandLongByView?.[contentType] ?? false}
+                    autoExpandLong={expandLongByView?.[recordKey] ?? false}
                     timeBasis={timelineTimeBasis}
                     autoSingleSide={timelineAutoSingleSide}
                     bodyOnHover={notificationBodyOnHover}
@@ -2428,7 +2449,7 @@ export function EntryList({
                         social={isSocialView}
                         deferSocialOffscreen={false}
                         fetchReadable={fetchReadableEnabled}
-                        autoExpandLong={expandLongByView?.[contentType] ?? false}
+                        autoExpandLong={expandLongByView?.[recordKey] ?? false}
                         isMobile={isMobile}
                         onLongPress={handleEntryLongPress}
                         onSelectFeedFromEntry={onSelectFeedFromEntry}
@@ -2480,7 +2501,7 @@ export function EntryList({
                       targetLanguage={targetLanguage}
                       social={isSocialView}
                       fetchReadable={fetchReadableEnabled}
-                      autoExpandLong={expandLongByView?.[contentType] ?? false}
+                      autoExpandLong={expandLongByView?.[recordKey] ?? false}
                       isMobile={isMobile}
                       onLongPress={handleEntryLongPress}
                       onSelectFeedFromEntry={onSelectFeedFromEntry}
@@ -2691,7 +2712,13 @@ function EntryListSkeleton() {
   );
 }
 
-function EntryListEmpty({ documentScroll = false }: { documentScroll?: boolean }) {
+function EntryListEmpty({
+  documentScroll = false,
+  message,
+}: {
+  documentScroll?: boolean;
+  message?: string;
+}) {
   const { t } = useTranslation();
   // 对齐 Nextflux 的 EmptyPlaceholder：图标 + 文案，整体压暗到 60%。
   // 只有移动端（document 滚动）需要兜一条 min-h：那时外层只有 min-height、没有确定高度，
@@ -2705,7 +2732,7 @@ function EntryListEmpty({ documentScroll = false }: { documentScroll?: boolean }
       )}
     >
       <Inbox className="size-16" strokeWidth={1.5} />
-      <p className="text-sm">{t("entry_list.no_articles")}</p>
+      <p className="text-sm">{message ?? t("entry_list.no_articles")}</p>
     </div>
   );
 }

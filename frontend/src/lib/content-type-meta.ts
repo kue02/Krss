@@ -4,9 +4,10 @@ import {
   HeadphonesIcon,
   ImageIcon,
   SocialIcon,
+  SparklesIcon,
   VideoIcon,
 } from "@/components/ui/icons";
-import type { ContentType } from "@/types/api";
+import type { ContentType, RecommendedType } from "@/types/api";
 
 /**
  * 内容类型 → 图标 + 文案键。
@@ -34,4 +35,15 @@ export const contentTypeMeta: Record<
   social: { icon: SocialIcon, labelKey: "content_type.social" },
   video: { icon: VideoIcon, labelKey: "content_type.video" },
   podcast: { icon: HeadphonesIcon, labelKey: "content_type.podcast" },
+};
+
+/** 推荐视图：独立于订阅类型（不进「更改类型」/规则范围选项），单独一份图标 + 文案键。 */
+export const recommendedMeta: {
+  type: RecommendedType;
+  icon: typeof FileTextIcon;
+  labelKey: string;
+} = {
+  type: "recommended",
+  icon: SparklesIcon,
+  labelKey: "content_type.recommended",
 };

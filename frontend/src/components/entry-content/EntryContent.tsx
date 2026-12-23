@@ -6,11 +6,16 @@ import {
   useEntry,
   useMarkAsRead,
   useMarkAsStarred,
+  useSetNotInterested,
 } from "@/hooks/useEntries";
 import { useAISettings } from "@/hooks/useAISettings";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useGeneralSettings } from "@/hooks/useGeneralSettings";
 import { useEntryContentScroll } from "@/hooks/useEntryContentScroll";
+import {
+  useEntryOpenFeedback,
+  useEntryReadCompleteFeedback,
+} from "@/hooks/useEntryFeedback";
 import { useScrollToTop } from "@/hooks/useScrollToTop";
 import { useReadability } from "@/hooks/useReadability";
 import { useAISummary } from "@/hooks/useAISummary";
@@ -33,13 +38,13 @@ import { findCachedListEntry } from "@/lib/entry-cache";
 import { isWeChatArticleUrl } from "@/lib/wechat";
 import { resolveEntryAutoTranslate } from "@/lib/auto-translate";
 import { cn } from "@/lib/utils";
-import type { ContentType } from "@/types/api";
+import type { ListViewType } from "@/types/api";
 
 interface EntryContentProps {
   entryId: string | null;
   isMobile?: boolean;
   /** 37-1：当前中栏的内容类型。社交视图的正文页用「无标题 + 订阅源头像」的页头 */
-  contentType?: ContentType;
+  contentType?: ListViewType;
   /**
    * 39-1：**内嵌模式** —— 渲染在别处的容器里（通知视图的时间线展开容器），而不是
    * 自己占满一栏。此时：工具栏改成 `sticky` 顶在容器顶部、**不自带滚动容器**
@@ -121,6 +126,7 @@ export function EntryContent({
   const { data: generalSettings } = useGeneralSettings();
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
+  const setNotInterested = useSetNotInterested();
   const { scrollRef, isAtTop, scrollNode } = useEntryContentScroll(entryId);
   // #13 在阅读栏里直接加载原站
   const [showOriginalSite, setShowOriginalSite] = useState(false);
@@ -180,6 +186,14 @@ export function EntryContent({
   const autoMarkedEntryRef = useRef<string | null>(null);
   /** 手机内联合列：整段正文根节点，用来按视口算阅读进度（文档滚动，宿主容器不滚） */
   const contentRootRef = useRef<HTMLDivElement>(null);
+
+  // 阅读反馈埋点：打开一次；正文滚动 ≥90% 上报一次（播客进度走播放器 store）。
+  useEntryOpenFeedback(entryId);
+  useEntryReadCompleteFeedback(
+    entryId,
+    auxScrollNode,
+    embedded && showAuxiliary && isMobile ? contentRootRef : undefined,
+  );
 
   const { data: feeds = [] } = useFeeds();
   // #5/#8 订阅级覆盖 + 条目级规则标记，口径与 autoSummary 对齐（唯一解析器）
@@ -406,6 +420,15 @@ export function EntryContent({
     markAsRead({ id: entry.id, read: !entry.read });
   }, [entry, markAsRead]);
 
+  /** 不感兴趣（可撤销）：乐观更新 + 失败回滚；失败 toast 提示。 */
+  const handleToggleNotInterested = useCallback(() => {
+    if (!entry) return;
+    setNotInterested.mutate(
+      { id: entry.id, value: !entry.notInterested },
+      { onError: () => showToast(t("entry.not_interested_failed")) },
+    );
+  }, [entry, setNotInterested, t]);
+
   // Determine display content
   const displayContent = combinedTranslatedContent ?? baseContent;
   const highlightContent = combinedTranslatedContent ?? baseContent ?? "";
@@ -474,6 +497,7 @@ export function EntryContent({
         onToggleReadable={handleToggleReadable}
         onToggleStarred={handleToggleStarred}
         onToggleRead={handleToggleRead}
+        onToggleNotInterested={handleToggleNotInterested}
         isLoadingSummary={isLoadingSummary}
         hasSummary={!!aiSummary}
         onToggleSummary={handleToggleSummary}

@@ -11,6 +11,8 @@ vi.mock("@/hooks/useFeeds", () => ({
 }));
 
 vi.mock("@/hooks/useEntries", () => ({
+    useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useRecommendedCount: () => ({ data: { count: 0 } }),
   useUnreadCounts: () => ({ data: undefined }),
 }));
 
@@ -213,9 +215,9 @@ describe("MobileTabBar 收起逻辑", () => {
         onSelect={onSelect}
       />,
     );
-    // CONTENT_TYPE_ORDER 是 article / social / picture / notification
+    // 推荐固定在最前；其后按 CONTENT_TYPE_ORDER：article / social / picture / notification
     const tabs = screen.getAllByRole("tab");
-    fireEvent.click(tabs[2]!);
+    fireEvent.click(tabs[3]!);
     expect(onSelect).toHaveBeenCalledWith("picture");
   });
 });

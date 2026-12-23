@@ -1,14 +1,14 @@
 import type { SelectionType } from "@/hooks/useSelection";
-import type { ContentType } from "@/types/api";
+import type { ListViewType } from "@/types/api";
 
 export interface RouteState {
   selection: SelectionType;
   entryId: string | null;
   unreadOnly: boolean;
-  contentType: ContentType;
+  contentType: ListViewType;
 }
 
-function parseContentType(value: string | null): ContentType {
+function parseContentType(value: string | null): ListViewType {
   if (
     value === "picture" ||
     value === "notification" ||
@@ -17,6 +17,9 @@ function parseContentType(value: string | null): ContentType {
     value === "podcast"
   ) {
     return value;
+  }
+  if (value === "recommended") {
+    return "recommended";
   }
   return "article";
 }
@@ -107,7 +110,7 @@ export function buildPath(
   selection: SelectionType,
   entryId?: string | null,
   unreadOnly?: boolean,
-  contentType?: ContentType,
+  contentType?: ListViewType,
 ): string {
   let path: string;
 

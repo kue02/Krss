@@ -16,7 +16,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { Button, Chip, Pagination, Spinner, Table } from "@heroui/react";
+import { AlertDialog, Button, Chip, Pagination, Spinner, Table } from "@heroui/react";
 import { useSettingsDirty } from "@/stores/settings-dirty-store";
 import {
   getAISettings,
@@ -27,6 +27,8 @@ import {
   getQualityHistory,
   getReadingProfile,
   saveReadingProfile,
+  learnReadingProfile,
+  clearReadingProfileLearned,
   rescoreDecisions,
   ApiError,
   type ReadingProfile,
@@ -295,6 +297,9 @@ export function AISettings() {
   const [profileError, setProfileError] = useState<string | null>(null);
   const [rescorePending, setRescorePending] = useState(false);
   const [rescoreMessage, setRescoreMessage] = useState<string | null>(null);
+  const [learnPending, setLearnPending] = useState(false);
+  const [clearLearnedOpen, setClearLearnedOpen] = useState(false);
+  const [clearPending, setClearPending] = useState(false);
 
   const realProviders = providers.filter((item) => !item.placeholder);
   const activeProvider =
@@ -503,6 +508,47 @@ export function AISettings() {
       );
     } finally {
       setRescorePending(false);
+    }
+  };
+
+  /** 从阅读记录学习画像：成功后刷新画像并 toast；失败保留旧文本并 toast。 */
+  const handleLearnProfile = async () => {
+    setLearnPending(true);
+    setProfileError(null);
+    try {
+      const learned = await learnReadingProfile();
+      setProfile((prev) =>
+        prev
+          ? { ...prev, learned: learned.learned, learnedAt: learned.learnedAt }
+          : prev,
+      );
+      showToast(t("ai_settings.profile_learn_success"));
+    } catch (err) {
+      setProfileError(
+        err instanceof ApiError ? err.message : t("ai_settings.profile_learn_failed"),
+      );
+    } finally {
+      setLearnPending(false);
+    }
+  };
+
+  /** 清空学习所得画像（二次确认）：成功刷新并 toast。 */
+  const handleClearLearned = async () => {
+    setClearPending(true);
+    setProfileError(null);
+    try {
+      await clearReadingProfileLearned();
+      setProfile((prev) =>
+        prev ? { ...prev, learned: "", learnedAt: "" } : prev,
+      );
+      setClearLearnedOpen(false);
+      showToast(t("ai_settings.profile_clear_success"));
+    } catch (err) {
+      setProfileError(
+        err instanceof ApiError ? err.message : t("ai_settings.profile_clear_failed"),
+      );
+    } finally {
+      setClearPending(false);
     }
   };
 
@@ -1653,6 +1699,20 @@ export function AISettings() {
                   {t("ai_settings.profile_skip_hint")}
                 </p>
               </div>
+              <div>
+                <label className="text-sm font-medium text-foreground">
+                  {t("ai_settings.profile_learned_label")}
+                </label>
+                {profile?.learned ? (
+                  <p className="mt-2 whitespace-pre-wrap break-words text-sm text-foreground/90">
+                    {profile.learned}
+                  </p>
+                ) : (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    {t("ai_settings.profile_learned_empty")}
+                  </p>
+                )}
+              </div>
               <p className="text-xs text-muted-foreground">
                 {t("ai_settings.profile_empty_hint")}
               </p>
@@ -1699,9 +1759,82 @@ export function AISettings() {
                 t("ai_settings.profile_rescore")
               )}
             </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              isDisabled={learnPending || profileLoading}
+              onPress={() => void handleLearnProfile()}
+            >
+              {learnPending ? (
+                <>
+                  <Spinner size="sm" />
+                  {t("ai_settings.profile_learning")}
+                </>
+              ) : (
+                t("ai_settings.profile_learn")
+              )}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              isDisabled={!profile?.learned || clearPending || profileLoading}
+              onPress={() => setClearLearnedOpen(true)}
+            >
+              {t("ai_settings.profile_clear_learned")}
+            </Button>
           </div>
         </div>
       </SectionCard>
+
+      {/* 清空学习所得画像二次确认 */}
+      <AlertDialog>
+        <Button className="hidden" aria-hidden />
+        <AlertDialog.Backdrop
+          isOpen={clearLearnedOpen}
+          onOpenChange={(open) => {
+            if (!open) setClearLearnedOpen(false);
+          }}
+        >
+          <AlertDialog.Container>
+            <AlertDialog.Dialog className="max-w-lg">
+              <AlertDialog.Header>
+                <AlertDialog.Heading>
+                  {t("ai_settings.profile_clear_learned")}
+                </AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                <div className="text-sm text-muted-foreground">
+                  {t("ai_settings.profile_clear_confirm")}
+                </div>
+              </AlertDialog.Body>
+              <AlertDialog.Footer>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => setClearLearnedOpen(false)}
+                >
+                  {t("actions.cancel")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  isDisabled={clearPending}
+                  onPress={() => void handleClearLearned()}
+                >
+                  {clearPending ? (
+                    <>
+                      <Spinner size="sm" />
+                      {t("ai_settings.profile_clear_learned")}
+                    </>
+                  ) : (
+                    t("ai_settings.profile_clear_learned")
+                  )}
+                </Button>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      </AlertDialog>
 
       {/* 分场景模型：翻译 / 摘要 / 自动化各可用不同提供商的某个模型 */}
       <SectionCard

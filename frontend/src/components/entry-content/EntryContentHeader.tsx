@@ -12,6 +12,7 @@ import {
   Sparkles,
   Star,
   Share2,
+  ThumbsDown,
   Type,
   Volume2,
   X,
@@ -69,6 +70,8 @@ interface EntryContentHeaderProps {
   onToggleStarred: () => void;
   /** 23-2：「标为已读 / 标为未读」（图标与右键菜单、社交悬停条共用一份定义） */
   onToggleRead?: () => void;
+  /** 不感兴趣（可撤销）：切换本条的 notInterested 状态。 */
+  onToggleNotInterested?: () => void;
   /** 56：文本朗读——切换播放 / 暂停。 */
   onToggleSpeak?: () => void;
   /** 56：当前是否正在朗读（用于按钮高亮与图标切换）。 */
@@ -177,6 +180,7 @@ export function EntryContentHeader({
   onForceRefreshReadable,
   onToggleStarred,
   onToggleRead,
+  onToggleNotInterested,
   onToggleSpeak,
   isSpeaking = false,
   isLoadingSummary,
@@ -1049,11 +1053,34 @@ export function EntryContentHeader({
   };
 
   // 「更多」菜单的内容：按配置顺序，过滤掉当前不可用的项。
-  const moreMenuItems = toolbarItems
-    .filter((item) => item.placement === "more")
-    .map((item) => ({ id: item.id, node: renderToolbarMenuItem(item.id) }))
-    .filter((entry) => entry.node !== null)
-    .map((entry) => <Fragment key={entry.id}>{entry.node}</Fragment>);
+  const moreMenuItems = [
+    ...toolbarItems
+      .filter((item) => item.placement === "more")
+      .map((item) => ({ id: item.id, node: renderToolbarMenuItem(item.id) }))
+      .filter((entry) => entry.node !== null)
+      .map((entry) => <Fragment key={entry.id}>{entry.node}</Fragment>),
+    onToggleNotInterested ? (
+      <DropdownMenuItem
+        key="not-interested"
+        className="gap-2"
+        onSelect={onToggleNotInterested}
+      >
+        <ThumbsDown
+          className={cn(
+            "size-4 shrink-0",
+            entry.notInterested ? "text-primary" : "text-muted-foreground",
+          )}
+        />
+        <span>
+          {t(
+            entry.notInterested
+              ? "entry.not_interested_off"
+              : "entry.not_interested",
+          )}
+        </span>
+      </DropdownMenuItem>
+    ) : null,
+  ];
 
   return (
     <div

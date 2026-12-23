@@ -2,18 +2,19 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { useFeeds } from "@/hooks/useFeeds";
-import { useUnreadCounts } from "@/hooks/useEntries";
+import { useUnreadCounts, useRecommendedCount } from "@/hooks/useEntries";
 import {
   CONTENT_TYPE_ORDER,
   contentTypeMeta,
+  recommendedMeta,
 } from "@/lib/content-type-meta";
 import { setMobileTabBarHidden } from "@/stores/mobile-tab-bar-store";
-import type { ContentType } from "@/types/api";
+import type { ContentType, ListViewType } from "@/types/api";
 
 interface MobileTabBarProps {
-  contentType: ContentType;
+  contentType: ListViewType;
   visibleContentTypes: ContentType[];
-  onSelect: (type: ContentType) => void;
+  onSelect: (type: ListViewType) => void;
 }
 
 /** 低于这个滚动位置一律算「在顶部」，此时底栏必须可见。 */
@@ -161,6 +162,7 @@ export function MobileTabBar({
 
   const { data: feeds } = useFeeds();
   const { data: unreadCountsData } = useUnreadCounts();
+  const recommendedCount = useRecommendedCount().data?.count ?? 0;
 
   const counts = useMemo(() => {
     const total: Record<ContentType, number> = {
@@ -182,7 +184,52 @@ export function MobileTabBar({
     visibleContentTypes.includes(type),
   );
 
-  if (tabs.length === 0) return null;
+  const renderTab = (
+    type: ListViewType,
+    Icon: typeof recommendedMeta.icon,
+    labelKey: string,
+    count: number,
+  ) => {
+    const active = contentType === type;
+    return (
+      <button
+        key={type}
+        type="button"
+        role="tab"
+        aria-selected={active}
+        aria-current={active ? "page" : undefined}
+        onClick={() => onSelect(type)}
+        className={cn(
+          "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 outline-none transition-colors duration-200 active:scale-[0.96]",
+          active ? "text-accent" : "text-muted-foreground",
+        )}
+      >
+        <span
+          className={cn(
+            "relative flex h-8 w-12 items-center justify-center rounded-full transition-colors duration-200",
+            active && "bg-accent/12",
+          )}
+        >
+          <Icon className="size-[21px]" />
+          {count > 0 ? (
+            <span
+              className={cn(
+                "absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
+                active
+                  ? "bg-accent text-accent-foreground"
+                  : "bg-default text-muted-foreground",
+              )}
+            >
+              {count}
+            </span>
+          ) : null}
+        </span>
+        <span className="max-w-full truncate px-1 text-[10px] font-semibold leading-3">
+          {t(labelKey)}
+        </span>
+      </button>
+    );
+  };
 
   return (
     <nav
@@ -195,49 +242,15 @@ export function MobileTabBar({
       )}
     >
       <div role="tablist" className="mx-auto flex h-14 w-full max-w-md items-stretch">
+        {renderTab(
+          recommendedMeta.type,
+          recommendedMeta.icon,
+          recommendedMeta.labelKey,
+          recommendedCount,
+        )}
         {tabs.map((type) => {
           const meta = contentTypeMeta[type];
-          const Icon = meta.icon;
-          const active = contentType === type;
-          const count = counts[type] ?? 0;
-          return (
-            <button
-              key={type}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              aria-current={active ? "page" : undefined}
-              onClick={() => onSelect(type)}
-              className={cn(
-                "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 outline-none transition-colors duration-200 active:scale-[0.96]",
-                active ? "text-accent" : "text-muted-foreground",
-              )}
-            >
-              <span
-                className={cn(
-                  "relative flex h-8 w-12 items-center justify-center rounded-full transition-colors duration-200",
-                  active && "bg-accent/12",
-                )}
-              >
-                <Icon className="size-[21px]" />
-                {count > 0 ? (
-                  <span
-                    className={cn(
-                      "absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
-                      active
-                        ? "bg-accent text-accent-foreground"
-                        : "bg-default text-muted-foreground",
-                    )}
-                  >
-                    {count}
-                  </span>
-                ) : null}
-              </span>
-              <span className="max-w-full truncate px-1 text-[10px] font-semibold leading-3">
-                {t(meta.labelKey)}
-              </span>
-            </button>
-          );
+          return renderTab(type, meta.icon, meta.labelKey, counts[type]);
         })}
       </div>
     </nav>

@@ -129,6 +129,7 @@ describe("56-28 插件视图", () => {
       <ContentTypeSwitcher
         contentType="article"
         counts={counts}
+        recommendedCount={0}
         onSelect={() => undefined}
         visibleContentTypes={[...builtinTypes]}
         pluginViews={twoViews}
@@ -140,8 +141,12 @@ describe("56-28 插件视图", () => {
     const builtin = screen.getByTestId("view-switcher-builtin");
     const pluginGroup = screen.getByTestId("view-switcher-plugin");
 
-    // 内置四个都在（文章/图片/通知/社交），且整组排在插件组之前
-    expect(within(builtin).getAllByRole("button")).toHaveLength(4);
+    // 内置：推荐（固定最前）+ 可见的四个真实类型，整组排在插件组之前
+    expect(within(builtin).getAllByRole("button")).toHaveLength(5);
+    // 推荐胶囊是内置组第一个，且角标取 recommendedCount
+    const firstBuiltin = within(builtin).getAllByRole("button")[0]!;
+    expect(firstBuiltin.getAttribute("title")).toBe("content_type.recommended");
+    expect(firstBuiltin.textContent).toContain("0");
     expect(
       builtin.compareDocumentPosition(pluginGroup) &
         Node.DOCUMENT_POSITION_FOLLOWING,

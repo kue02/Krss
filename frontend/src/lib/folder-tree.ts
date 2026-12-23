@@ -1,4 +1,4 @@
-import type { ContentType, Feed, Folder } from "@/types/api";
+import type { Feed, Folder, ListViewType } from "@/types/api";
 
 /**
  * 给定一个文件夹 id，返回它自身 + 所有后代（子、孙…）文件夹 id 的集合。
@@ -43,13 +43,14 @@ export function computeFolderSubtreeUnread(
   feeds: Feed[],
   unreadCounts: Record<string, number>,
   rootId: string,
-  contentType?: ContentType,
+  contentType?: ListViewType,
 ): number {
   const folderIds = collectDescendantFolderIds(folders, rootId);
   let sum = 0;
   for (const feed of feeds) {
     if (!feed.folderId || !folderIds.has(feed.folderId)) continue;
-    if (contentType && feed.type !== contentType) continue;
+    if (contentType && contentType !== "recommended" && feed.type !== contentType)
+      continue;
     sum += unreadCounts[feed.id] ?? 0;
   }
   return sum;
