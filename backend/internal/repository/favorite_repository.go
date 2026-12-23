@@ -1,0 +1,253 @@
+//go:generate mockgen -source=$GOFILE -destination=mock/$GOFILE -package=mock
+package repository
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"krss/backend/internal/model"
+	"krss/backend/pkg/snowflake"
+)
+
+// FavoriteListParams 收藏列表查询参数。
+type FavoriteListParams struct {
+	Source string // 空 = 全部来源
+	Query  string // 标题/作者/收藏夹模糊搜索
+	Limit  int
+	Offset int
+}
+
+type FavoriteRepository interface {
+	// UpsertMany 按 (source, source_item_id) 幂等写入；新增或覆盖字段。
+	UpsertMany(ctx context.Context, items []model.Favorite) error
+	// List 按收藏时间倒序分页，同时返回满足筛选条件的总数。
+	List(ctx context.Context, params FavoriteListParams) ([]model.Favorite, int64, error)
+	GetByID(ctx context.Context, id int64) (model.Favorite, error)
+	// ListSavedAt 返回某来源已有的 source_item_id -> saved_at，供适配器在平台不提供
+	// 收藏时间（X 书签）时保留首次同步时间，避免排序每次刷新被打乱。
+	ListSavedAt(ctx context.Context, source string) (map[string]time.Time, error)
+	Delete(ctx context.Context, id int64) error
+	// DeleteMissing 删除该来源中不在 keepIDs 里的条目（平台侧已取消收藏），返回删除条数。
+	DeleteMissing(ctx context.Context, source string, keepIDs []string) (int64, error)
+	// CountBySource 每个来源的条目数（含 0 条来源不返回，由调用方补 0）。
+	CountBySource(ctx context.Context) (map[string]int64, error)
+}
+
+type favoriteRepository struct {
+	db *sql.DB
+}
+
+func NewFavoriteRepository(db *sql.DB) FavoriteRepository {
+	return &favoriteRepository{db: db}
+}
+
+const favoriteColumns = `id, source, source_item_id, title, url, author, author_url, cover_url, summary, folder, published_at, saved_at, source_meta, created_at, updated_at`
+
+func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favorite) error {
+	if len(items) == 0 {
+		return nil
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin favorites upsert: %w", err)
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO favorites (
+			id, source, source_item_id, title, url, author, author_url, cover_url,
+			summary, folder, published_at, saved_at, source_meta, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(source, source_item_id) DO UPDATE SET
+			title = excluded.title,
+			url = excluded.url,
+			author = excluded.author,
+			author_url = excluded.author_url,
+			cover_url = excluded.cover_url,
+			summary = excluded.summary,
+			folder = excluded.folder,
+			published_at = excluded.published_at,
+			saved_at = excluded.saved_at,
+			source_meta = excluded.source_meta,
+			updated_at = excluded.updated_at
+	`)
+	if err != nil {
+		return fmt.Errorf("prepare favorites upsert: %w", err)
+	}
+	defer stmt.Close()
+
+	for _, item := range items {
+		id := item.ID
+		if id == 0 {
+			id = snowflake.NextID()
+		}
+		now := item.UpdatedAt
+		if now.IsZero() {
+			now = time.Now().UTC()
+		}
+		created := item.CreatedAt
+		if created.IsZero() {
+			created = now
+		}
+		var published interface{}
+		if item.PublishedAt != nil && !item.PublishedAt.IsZero() {
+			published = formatTime(*item.PublishedAt)
+		}
+		if _, err := stmt.ExecContext(ctx,
+			id, item.Source, item.SourceItemID, item.Title, item.URL, item.Author, item.AuthorURL,
+			item.CoverURL, item.Summary, item.Folder, published, formatTime(item.SavedAt),
+			item.SourceMeta, formatTime(created), formatTime(now),
+		); err != nil {
+			return fmt.Errorf("upsert favorite %s/%s: %w", item.Source, item.SourceItemID, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit favorites upsert: %w", err)
+	}
+	return nil
+}
+
+func favoriteWhere(params FavoriteListParams) (string, []interface{}) {
+	clauses := []string{"1 = 1"}
+	args := make([]interface{}, 0, 4)
+	if params.Source != "" {
+		clauses = append(clauses, "source = ?")
+		args = append(args, params.Source)
+	}
+	if q := strings.TrimSpace(params.Query); q != "" {
+		like := "%" + escapeLikePattern(q) + "%"
+		clauses = append(clauses, "(title LIKE ? ESCAPE '\\' OR author LIKE ? ESCAPE '\\' OR folder LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\')")
+		args = append(args, like, like, like, like)
+	}
+	return strings.Join(clauses, " AND "), args
+}
+
+func (r *favoriteRepository) List(ctx context.Context, params FavoriteListParams) ([]model.Favorite, int64, error) {
+	where, args := favoriteWhere(params)
+	var total int64
+	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM favorites WHERE "+where, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count favorites: %w", err)
+	}
+	limit := params.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	offset := params.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	query := "SELECT " + favoriteColumns + " FROM favorites WHERE " + where +
+		" ORDER BY saved_at DESC, id DESC LIMIT ? OFFSET ?"
+	rows, err := r.db.QueryContext(ctx, query, append(args, limit, offset)...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list favorites: %w", err)
+	}
+	defer rows.Close()
+	items := make([]model.Favorite, 0)
+	for rows.Next() {
+		item, err := scanFavorite(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("iterate favorites: %w", err)
+	}
+	return items, total, nil
+}
+
+func scanFavorite(row rowScanner) (model.Favorite, error) {
+	var item model.Favorite
+	var published sql.NullString
+	var savedAt, createdAt, updatedAt string
+	if err := row.Scan(
+		&item.ID, &item.Source, &item.SourceItemID, &item.Title, &item.URL, &item.Author,
+		&item.AuthorURL, &item.CoverURL, &item.Summary, &item.Folder, &published,
+		&savedAt, &item.SourceMeta, &createdAt, &updatedAt,
+	); err != nil {
+		return model.Favorite{}, fmt.Errorf("scan favorite: %w", err)
+	}
+	if published.Valid && published.String != "" {
+		if t, err := parseTime(published.String); err == nil {
+			item.PublishedAt = &t
+		}
+	}
+	item.SavedAt, _ = parseTime(savedAt)
+	item.CreatedAt, _ = parseTime(createdAt)
+	item.UpdatedAt, _ = parseTime(updatedAt)
+	return item, nil
+}
+
+func (r *favoriteRepository) GetByID(ctx context.Context, id int64) (model.Favorite, error) {
+	row := r.db.QueryRowContext(ctx, "SELECT "+favoriteColumns+" FROM favorites WHERE id = ?", id)
+	return scanFavorite(row)
+}
+
+func (r *favoriteRepository) ListSavedAt(ctx context.Context, source string) (map[string]time.Time, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT source_item_id, saved_at FROM favorites WHERE source = ?`, source)
+	if err != nil {
+		return nil, fmt.Errorf("list favorite saved_at: %w", err)
+	}
+	defer rows.Close()
+	result := make(map[string]time.Time)
+	for rows.Next() {
+		var itemID, savedAt string
+		if err := rows.Scan(&itemID, &savedAt); err != nil {
+			return nil, fmt.Errorf("scan favorite saved_at: %w", err)
+		}
+		if t, err := parseTime(savedAt); err == nil {
+			result[itemID] = t
+		}
+	}
+	return result, rows.Err()
+}
+
+func (r *favoriteRepository) Delete(ctx context.Context, id int64) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM favorites WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("delete favorite: %w", err)
+	}
+	return nil
+}
+
+func (r *favoriteRepository) DeleteMissing(ctx context.Context, source string, keepIDs []string) (int64, error) {
+	if keepIDs == nil {
+		keepIDs = []string{}
+	}
+	payload, err := json.Marshal(keepIDs)
+	if err != nil {
+		return 0, fmt.Errorf("encode favorite keep ids: %w", err)
+	}
+	res, err := r.db.ExecContext(ctx, `
+		DELETE FROM favorites
+		WHERE source = ? AND source_item_id NOT IN (SELECT value FROM json_each(?))
+	`, source, string(payload))
+	if err != nil {
+		return 0, fmt.Errorf("delete missing favorites: %w", err)
+	}
+	deleted, _ := res.RowsAffected()
+	return deleted, nil
+}
+
+func (r *favoriteRepository) CountBySource(ctx context.Context) (map[string]int64, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT source, COUNT(*) FROM favorites GROUP BY source`)
+	if err != nil {
+		return nil, fmt.Errorf("count favorites by source: %w", err)
+	}
+	defer rows.Close()
+	result := make(map[string]int64)
+	for rows.Next() {
+		var source string
+		var count int64
+		if err := rows.Scan(&source, &count); err != nil {
+			return nil, fmt.Errorf("scan favorite counts: %w", err)
+		}
+		result[source] = count
+	}
+	return result, rows.Err()
+}

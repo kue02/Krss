@@ -11,7 +11,9 @@ export type SelectionType =
   | { type: "feed"; feedId: string }
   | { type: "folder"; folderId: string }
   // viewOnly = 只显示当前内容类型（视图）下的星标条目
-  | { type: "starred"; viewOnly?: boolean };
+  | { type: "starred"; viewOnly?: boolean }
+  // favorites = 收藏视图（外部平台「我的收藏」聚合，没有已读状态）
+  | { type: "favorites" };
 
 interface NavigateOptions {
   replace?: boolean;
@@ -31,6 +33,8 @@ interface UseSelectionReturn {
     contentType?: ContentType,
   ) => void;
   selectStarred: (options?: NavigateOptions, viewOnly?: boolean) => void;
+  selectFavorites: (options?: NavigateOptions) => void;
+  selectFavorite: (favoriteId: string | null, options?: NavigateOptions) => void;
   selectedEntryId: string | null;
   selectEntry: (entryId: string | null, options?: NavigateOptions) => void;
   unreadOnly: boolean;
@@ -136,9 +140,41 @@ export function useSelection(): UseSelectionReturn {
     [navigate, routeState.contentType],
   );
 
+  const selectFavorites = useCallback(
+    (options?: NavigateOptions) => {
+      navigate(
+        buildPath(
+          { type: "favorites" },
+          null,
+          // 收藏视图不受未读筛选影响
+          false,
+          routeState.contentType,
+        ),
+        options,
+      );
+    },
+    [navigate, routeState.contentType],
+  );
+
+  // 在收藏视图里选/取消选中一条收藏：不预取条目（收藏不是 Entry），只改地址栏第二段。
+  const selectFavorite = useCallback(
+    (favoriteId: string | null, options?: NavigateOptions) => {
+      navigate(
+        buildPath(
+          { type: "favorites" },
+          favoriteId,
+          false,
+          routeState.contentType,
+        ),
+        options,
+      );
+    },
+    [navigate, routeState.contentType],
+  );
+
   const selectEntry = useCallback(
     (entryId: string | null, options?: NavigateOptions) => {
-      if (entryId !== null) {
+      if (entryId !== null && routeState.selection.type !== "favorites") {
         queryClient
           .prefetchQuery({
             queryKey: ["entry", entryId],
@@ -207,6 +243,8 @@ export function useSelection(): UseSelectionReturn {
     selectFeed,
     selectFolder,
     selectStarred,
+    selectFavorites,
+    selectFavorite,
     selectedEntryId: routeState.entryId,
     selectEntry,
     unreadOnly: routeState.unreadOnly,
@@ -254,5 +292,7 @@ export function selectionToParams(
       return { ...base, folderId: selection.folderId };
     case "starred":
       return { ...base, starredOnly: true };
+    case "favorites":
+      return base;
   }
 }

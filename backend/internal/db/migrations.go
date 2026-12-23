@@ -851,6 +851,45 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create podcast_progress table: %w", err)
 	}
 
+	// Migration 50: 收藏视图（外部平台「我的收藏」统一聚合）。
+	//   favorites —— B站收藏夹 / 知乎收藏夹 / X 书签统一落库，(source, source_item_id) 唯一；
+	//   站点凭证 —— 把旧的评论插件 Cookie 复制到统一键 site.<site>.cookie（只补不存在），
+	//   以后 B站/知乎/X 的登录态都从这一个地方读（插件旧键仍然优先兼容）。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS favorites (
+			id             INTEGER PRIMARY KEY,
+			source         TEXT NOT NULL,
+			source_item_id TEXT NOT NULL,
+			title          TEXT NOT NULL DEFAULT '',
+			url            TEXT NOT NULL DEFAULT '',
+			author         TEXT NOT NULL DEFAULT '',
+			author_url     TEXT NOT NULL DEFAULT '',
+			cover_url      TEXT NOT NULL DEFAULT '',
+			summary        TEXT NOT NULL DEFAULT '',
+			folder         TEXT NOT NULL DEFAULT '',
+			published_at   TEXT,
+			saved_at       TEXT NOT NULL,
+			source_meta    TEXT NOT NULL DEFAULT '{}',
+			created_at     TEXT NOT NULL,
+			updated_at     TEXT NOT NULL,
+			UNIQUE(source, source_item_id)
+		);
+		CREATE INDEX IF NOT EXISTS idx_favorites_saved_at ON favorites(saved_at DESC);
+		CREATE INDEX IF NOT EXISTS idx_favorites_source_saved ON favorites(source, saved_at DESC);
+	`); err != nil {
+		return fmt.Errorf("create favorites table: %w", err)
+	}
+	if _, err := db.Exec(`
+		INSERT OR IGNORE INTO settings (key, value, updated_at)
+		SELECT 'site.bilibili.cookie', value, updated_at FROM settings
+		WHERE key = 'plugin.bilicomments.bili_cookie' AND TRIM(value) != '';
+		INSERT OR IGNORE INTO settings (key, value, updated_at)
+		SELECT 'site.zhihu.cookie', value, updated_at FROM settings
+		WHERE key = 'plugin.zhihucomments.zhihu_cookie' AND TRIM(value) != '';
+	`); err != nil {
+		return fmt.Errorf("migrate site credentials: %w", err)
+	}
+
 	return nil
 }
 

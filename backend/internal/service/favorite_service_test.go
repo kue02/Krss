@@ -1,0 +1,339 @@
+package service_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"krss/backend/internal/model"
+	"krss/backend/internal/repository"
+	"krss/backend/internal/repository/testutil"
+	"krss/backend/internal/service"
+)
+
+func TestZhihuAdapter_FetchAndRemove(t *testing.T) {
+	var mu sync.Mutex
+	var deleteSigned string
+	var deleteMethod string
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "101_3_3.0", r.Header.Get("x-zse-93"))
+		require.Contains(t, r.Header.Get("x-zse-96"), "2.0_")
+		switch {
+		case r.URL.Path == "/api/v4/me":
+			// 与插件 JS 算法对齐的固定向量（pathname 相同，签名不含 host）
+			require.Equal(t, "2.0_JiqOBSvfUuTt28VKHDHpMzuS8bXtWHl6KbmGWzgWMXU8YrBDtzqqlG30fvtuMYVa", r.Header.Get("x-zse-96"))
+			_, _ = w.Write([]byte(`{"id":1,"url_token":"tester","name":"Tester"}`))
+		case r.URL.Path == "/api/v4/people/tester/collections":
+			_, _ = w.Write([]byte(`{"data":[{"id":11,"title":"我的收藏","item_count":2}],"paging":{"is_end":true}}`))
+		case r.URL.Path == "/api/v4/collections/11/items":
+			_, _ = w.Write([]byte(`{
+				"data":[
+					{"created_time":1700000000,"content":{"type":"answer","id":101,"url":"/question/9/answer/101","excerpt":"<em>回答</em>摘要","created_time":1690000000,"question":{"id":9,"title":"问题标题"},"author":{"name":"张三","url_token":"zhangsan"}}},
+					{"created_time":1700000100,"content":{"type":"article","id":202,"title":"文章标题","url":"https://zhuanlan.zhihu.com/p/202","excerpt":"文章摘要","image_url":"//pic.example.com/a.jpg","created_time":1690000100,"author":{"name":"李四","url_token":"lisi"}}}
+				],"paging":{"is_end":true}}`))
+		case r.URL.Path == "/api/v4/collections/11/items/101" && r.Method == http.MethodDelete:
+			mu.Lock()
+			deleteSigned = r.Header.Get("x-zse-96")
+			deleteMethod = r.Method
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	adapter := service.NewZhihuFavoriteAdapter(server.URL)
+	// 不带 d_c0 时签名与已知固定向量一致（算法与 zhihucomments 插件同一套）
+	items, truncated, err := adapter.Fetch(context.Background(), server.Client(), "z_c0=zzz")
+	require.NoError(t, err)
+	require.False(t, truncated)
+	require.Len(t, items, 2)
+
+	answer := items[0]
+	require.Equal(t, model.FavoriteSourceZhihu, answer.Source)
+	require.Equal(t, "11:answer:101", answer.SourceItemID)
+	require.Equal(t, "问题标题 · 张三", answer.Title)
+	require.Equal(t, "https://www.zhihu.com/question/9/answer/101", answer.URL)
+	require.Equal(t, "回答摘要", answer.Summary)
+	require.Equal(t, "我的收藏", answer.Folder)
+	require.Equal(t, int64(1700000000), answer.SavedAt.Unix())
+
+	article := items[1]
+	require.Equal(t, "文章标题", article.Title)
+	require.Equal(t, "https://zhuanlan.zhihu.com/p/202", article.URL)
+	require.Equal(t, "https://pic.example.com/a.jpg", article.CoverURL)
+
+	require.NoError(t, adapter.Remove(context.Background(), server.Client(), "d_c0=abc; z_c0=zzz", answer))
+	mu.Lock()
+	require.Equal(t, http.MethodDelete, deleteMethod)
+	require.Contains(t, deleteSigned, "2.0_")
+	mu.Unlock()
+}
+
+func TestBilibiliAdapter_FetchAndRemove(t *testing.T) {
+	var mu sync.Mutex
+	var gotResources, gotCSRF, gotMediaID string
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "SESSDATA=sess; bili_jct=csrf123", r.Header.Get("Cookie"))
+		switch r.URL.Path {
+		case "/x/web-interface/nav":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"isLogin":true,"mid":42,"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}`))
+		case "/x/v3/fav/folder/created/list-all":
+			require.Equal(t, "42", r.URL.Query().Get("up_mid"))
+			require.NotEmpty(t, r.URL.Query().Get("w_rid"))
+			require.NotEmpty(t, r.URL.Query().Get("wts"))
+			_, _ = w.Write([]byte(`{"code":0,"data":{"list":[{"id":100,"title":"学习","media_count":1}]}}`))
+		case "/x/v3/fav/resource/list":
+			require.Equal(t, "100", r.URL.Query().Get("media_id"))
+			require.NotEmpty(t, r.URL.Query().Get("w_rid"))
+			_, _ = w.Write([]byte(`{"code":0,"data":{"info":{"title":"学习"},"has_more":false,"medias":[{"id":555,"bvid":"BV1xx411c7mD","title":"视频标题","cover":"http://i0.hdslb.com/a.jpg","intro":"视频简介","page":1,"duration":120,"upper":{"mid":7,"name":"UP主"},"ctime":1690000000,"pubtime":1690000001,"fav_time":1700000000,"type":2}]}}`))
+		case "/x/v3/fav/resource/batch-del":
+			require.NoError(t, r.ParseForm())
+			mu.Lock()
+			gotResources = r.Form.Get("resources")
+			gotCSRF = r.Form.Get("csrf")
+			gotMediaID = r.Form.Get("media_id")
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"code":0,"message":"0"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	adapter := service.NewBilibiliFavoriteAdapter(server.URL)
+	items, truncated, err := adapter.Fetch(context.Background(), server.Client(), "SESSDATA=sess; bili_jct=csrf123")
+	require.NoError(t, err)
+	require.False(t, truncated)
+	require.Len(t, items, 1)
+	item := items[0]
+	require.Equal(t, model.FavoriteSourceBilibili, item.Source)
+	require.Equal(t, "100:2:555", item.SourceItemID)
+	require.Equal(t, "视频标题", item.Title)
+	require.Equal(t, "https://www.bilibili.com/video/BV1xx411c7mD", item.URL)
+	require.Equal(t, "https://i0.hdslb.com/a.jpg", item.CoverURL)
+	require.Equal(t, "UP主", item.Author)
+	require.Equal(t, "学习", item.Folder)
+	require.Equal(t, int64(1700000000), item.SavedAt.Unix())
+
+	require.NoError(t, adapter.Remove(context.Background(), server.Client(), "SESSDATA=sess; bili_jct=csrf123", item))
+	mu.Lock()
+	require.Equal(t, "555:2", gotResources)
+	require.Equal(t, "csrf123", gotCSRF)
+	require.Equal(t, "100", gotMediaID)
+	mu.Unlock()
+}
+
+func TestXAdapter_FetchAndRemove(t *testing.T) {
+	var mu sync.Mutex
+	var deletedTweetID string
+
+	page1 := `{
+		"data":{"bookmark_timeline_v2":{"timeline":{"instructions":[
+			{"type":"TimelineAddEntries","entries":[
+				{"entryId":"tweet-111","content":{"itemContent":{"tweet_results":{"result":{
+					"__typename":"TweetWithVisibilityResults",
+					"rest_id":"111",
+					"legacy":{
+						"full_text":"第一条书签 &amp; 文字",
+						"created_at":"Wed Oct 10 20:19:24 +0000 2018",
+						"extended_entities":{"media":[{"media_url_https":"https://pbs.twimg.com/media/a.jpg"}]}
+					},
+					"core":{"user_results":{"result":{"legacy":{"name":"Alice","screen_name":"alice","profile_image_url_https":"https://pbs.twimg.com/a.png"}}}}
+				}}}}},
+				{"entryId":"cursor-bottom-1","content":{"entryType":"TimelineTimelineCursor","cursorType":"Bottom","value":"cursor-2"}}
+			]}]}}},"errors":[]}`
+	page2 := `{
+		"data":{"bookmark_timeline_v2":{"timeline":{"instructions":[
+			{"type":"TimelineAddEntries","entries":[
+				{"entryId":"tweet-222","content":{"itemContent":{"tweet_results":{"result":{"rest_id":"222","legacy":{"full_text":"第二条","created_at":"Thu Oct 11 20:19:24 +0000 2018"},"core":{"user_results":{"result":{"legacy":{"name":"Bob","screen_name":"bob"}}}}}}}}}
+			]}]}}},"errors":[]}`
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "Bearer "+"AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA", r.Header.Get("authorization"))
+		require.Equal(t, "ct0-value", r.Header.Get("x-csrf-token"))
+		require.Contains(t, r.Header.Get("cookie"), "auth_token=token")
+		switch {
+		case strings.Contains(r.URL.Path, "/Bookmarks"):
+			require.Contains(t, r.URL.Path, "RV1g3b8n_SGOHwkqKYSCFw")
+			require.Contains(t, r.URL.Query().Get("features"), "graphql_timeline_v2_bookmark_timeline")
+			if r.URL.Query().Get("variables") != "" && strings.Contains(r.URL.Query().Get("variables"), "cursor-2") {
+				_, _ = w.Write([]byte(page2))
+				return
+			}
+			_, _ = w.Write([]byte(page1))
+		case strings.Contains(r.URL.Path, "/DeleteBookmark"):
+			var body struct {
+				Variables struct {
+					TweetID string `json:"tweet_id"`
+				} `json:"variables"`
+			}
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			mu.Lock()
+			deletedTweetID = body.Variables.TweetID
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	adapter := service.NewXFavoriteAdapter(server.URL)
+	items, truncated, err := adapter.Fetch(context.Background(), server.Client(), "auth_token=token; ct0=ct0-value")
+	require.NoError(t, err)
+	require.False(t, truncated)
+	require.Len(t, items, 2)
+	require.Equal(t, "111", items[0].SourceItemID)
+	require.Equal(t, "第一条书签 & 文字", items[0].Summary)
+	require.Equal(t, "Alice", items[0].Author)
+	require.Equal(t, "https://x.com/alice/status/111", items[0].URL)
+	require.Equal(t, "https://pbs.twimg.com/media/a.jpg", items[0].CoverURL)
+	require.True(t, items[0].SavedAt.IsZero())
+	require.Equal(t, "222", items[1].SourceItemID)
+	require.Equal(t, "https://x.com/bob/status/222", items[1].URL)
+
+	require.NoError(t, adapter.Remove(context.Background(), server.Client(), "auth_token=token; ct0=ct0-value", items[0]))
+	mu.Lock()
+	require.Equal(t, "111", deletedTweetID)
+	mu.Unlock()
+}
+
+type stubFavoriteAdapter struct {
+	id        string
+	mu        sync.Mutex
+	fetchItems []model.Favorite
+	truncated bool
+	fetchErr  error
+	removeErr error
+	removed   []string
+}
+
+func (s *stubFavoriteAdapter) ID() string   { return s.id }
+func (s *stubFavoriteAdapter) Name() string { return s.id }
+func (s *stubFavoriteAdapter) Fetch(ctx context.Context, client *http.Client, cookie string) ([]model.Favorite, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fetchErr != nil {
+		return nil, false, s.fetchErr
+	}
+	return append([]model.Favorite(nil), s.fetchItems...), s.truncated, nil
+}
+func (s *stubFavoriteAdapter) Remove(ctx context.Context, client *http.Client, cookie string, fav model.Favorite) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.removeErr != nil {
+		return s.removeErr
+	}
+	s.removed = append(s.removed, fav.SourceItemID)
+	return nil
+}
+
+func TestFavoriteService_SyncReconcileAndRemove(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+
+	// 旧插件键里已有 B站 Cookie → 统一凭证能直接读到；写入时两边同步
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.bilicomments.bili_cookie", "SESSDATA=old"))
+	cred, err := credService.Get(ctx, "bilibili")
+	require.NoError(t, err)
+	require.True(t, cred.Configured)
+	require.Equal(t, "SESSDATA=old", cred.Cookie)
+
+	require.NoError(t, credService.SetCookie(ctx, "bilibili", "SESSDATA=new"))
+	legacy, err := settingsRepo.Get(ctx, "plugin.bilicomments.bili_cookie")
+	require.NoError(t, err)
+	require.Equal(t, "SESSDATA=new", legacy.Value)
+
+	adapter := &stubFavoriteAdapter{id: model.FavoriteSourceBilibili}
+	favService := service.NewFavoriteService(favRepo, settingsRepo, credService, nil).WithAdapter(adapter)
+
+	// 未配置来源：单源同步给出错误，不 panic
+	results, err := favService.Sync(ctx, model.FavoriteSourceZhihu)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Contains(t, results[0].Error, "未登录")
+
+	// 第一次同步：2 条（一条平台给收藏时间，一条不给 → 服务补时间）
+	adapter.fetchItems = []model.Favorite{
+		{SourceItemID: "a", Title: "第一条", URL: "https://example.com/a", SavedAt: time.Unix(1700000000, 0).UTC()},
+		{SourceItemID: "b", Title: "第二条", URL: "https://example.com/b"},
+	}
+	results, err = favService.Sync(ctx, "")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Empty(t, results[0].Error)
+	require.Equal(t, 2, results[0].Added)
+	require.Equal(t, 0, results[0].Removed)
+
+	list, err := favService.List(ctx, repository.FavoriteListParams{Source: model.FavoriteSourceBilibili})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), list.Total)
+	require.Equal(t, int64(2), list.Counts[model.FavoriteSourceBilibili])
+	require.Equal(t, int64(0), list.Counts[model.FavoriteSourceZhihu])
+
+	// 第二次同步：平台侧删掉 b（只剩 a）→ a 保留原 id / 原 savedAt，b 被清理
+	adapter.fetchItems = []model.Favorite{
+		{SourceItemID: "a", Title: "第一条（改）", URL: "https://example.com/a", SavedAt: time.Unix(1700000000, 0).UTC()},
+	}
+	results, err = favService.Sync(ctx, model.FavoriteSourceBilibili)
+	require.NoError(t, err)
+	require.Equal(t, 1, results[0].Updated)
+	require.Equal(t, 1, results[0].Removed)
+	list, err = favService.List(ctx, repository.FavoriteListParams{})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), list.Total)
+	require.Equal(t, "第一条（改）", list.Items[0].Title)
+
+	// truncated：抓取被页数上限截断时不清理缺失项
+	adapter.fetchItems = []model.Favorite{
+		{SourceItemID: "a", Title: "第一条（改）", URL: "https://example.com/a"},
+		{SourceItemID: "c", Title: "新来的", URL: "https://example.com/c"},
+	}
+	adapter.truncated = true
+	results, err = favService.Sync(ctx, model.FavoriteSourceBilibili)
+	require.NoError(t, err)
+	require.Equal(t, 0, results[0].Removed)
+	list, err = favService.List(ctx, repository.FavoriteListParams{})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), list.Total)
+
+	// 取消收藏：平台失败时本地保留
+	target := list.Items[0]
+	adapter.removeErr = errors.New("平台拒绝")
+	require.Error(t, favService.Remove(ctx, target.ID))
+	list, err = favService.List(ctx, repository.FavoriteListParams{})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), list.Total)
+
+	adapter.removeErr = nil
+	require.NoError(t, favService.Remove(ctx, target.ID))
+	list, err = favService.List(ctx, repository.FavoriteListParams{})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), list.Total)
+	require.Contains(t, adapter.removed, target.SourceItemID)
+
+	// 状态里带上次同步时间 / 数量
+	statuses, err := favService.Status(ctx)
+	require.NoError(t, err)
+	require.Len(t, statuses, 3)
+	require.Equal(t, model.FavoriteSourceBilibili, statuses[0].Source)
+	require.True(t, statuses[0].Configured)
+	require.NotNil(t, statuses[0].LastSyncAt)
+	require.Equal(t, int64(1), statuses[0].Count)
+	require.False(t, statuses[1].Configured)
+}

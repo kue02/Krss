@@ -4,6 +4,7 @@ import { Ripple } from "m3-ripple";
 import { cn } from "@/lib/utils";
 import { contentTypeMeta } from "@/lib/content-type-meta";
 import { ViewIcon } from "@/components/automation/ViewIcon";
+import { BookmarkIcon } from "@/components/ui/icons";
 import { pluginViewKey, sortPluginViews } from "@/plugins/usePluginViews";
 import type { PluginView } from "@/plugins/types";
 import type { ContentType } from "@/types/api";
@@ -29,6 +30,13 @@ interface ContentTypeSwitcherProps {
   /** 正在显示的插件视图 key（`插件id:视图id`），用于高亮 */
   activePluginView?: string | null;
   onSelectPluginView?: (key: string) => void;
+  /**
+   * 收藏视图：数据来自「自己的账号」而非订阅源，和上面这些内容类型不是一类，
+   * 所以单独一条入口，不混进分段胶囊里。不传回调就不渲染。
+   */
+  favoritesCount?: number;
+  favoritesActive?: boolean;
+  onSelectFavorites?: () => void;
 }
 
 /**
@@ -47,6 +55,9 @@ export function ContentTypeSwitcher({
   pluginViews = [],
   activePluginView = null,
   onSelectPluginView,
+  favoritesCount = 0,
+  favoritesActive = false,
+  onSelectFavorites,
 }: ContentTypeSwitcherProps) {
   const { t } = useTranslation();
   // 按 plugin 排序（同一插件的视图挨在一起）：调用方传乱序也不会跳来跳去
@@ -87,6 +98,36 @@ export function ContentTypeSwitcher({
           );
         })}
       </div>
+
+      {onSelectFavorites && (
+        <button
+          type="button"
+          data-testid="view-switcher-favorites"
+          data-active={favoritesActive}
+          onClick={onSelectFavorites}
+          title={t("favorites.title")}
+          className={cn(
+            "relative mt-1.5 flex h-10 w-full items-center gap-2 overflow-hidden rounded-xl border px-2.5 text-sm transition-all duration-200",
+            favoritesActive
+              ? "border-border/60 bg-card text-foreground shadow-nf"
+              : "border-transparent bg-secondary/30 text-muted-foreground hover:bg-secondary/50 hover:text-foreground",
+          )}
+        >
+          <Ripple hoverOpacity={0} pressedOpacity={0.05} duration={100} />
+          <BookmarkIcon
+            className={cn(
+              "size-[1.125rem] shrink-0",
+              favoritesActive && "text-primary",
+            )}
+          />
+          <span className="flex-1 truncate text-left text-[0.8125rem] font-medium">
+            {t("content_type.favorites")}
+          </span>
+          <span className="shrink-0 text-[0.6875rem] font-medium tabular-nums text-muted-foreground">
+            {favoritesCount}
+          </span>
+        </button>
+      )}
 
       {sortedPluginViews.length > 0 && (
         <div

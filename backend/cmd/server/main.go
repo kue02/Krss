@@ -245,8 +245,14 @@ func main() {
 	// 主题商店：VS Code Marketplace 主题搜索 + 导入（只取配色）。出网走统一 ClientFactory（继承代理，国内访问 marketplace 需要代理）。
 	themeMarketplaceService := service.NewThemeMarketplaceService(clientFactory)
 	themeMarketplaceHandler := handler.NewThemeMarketplaceHandler(themeMarketplaceService)
+	// 站点凭证（B站/知乎/X 共享 Cookie）+ 收藏视图：三个平台各自的「我的收藏」聚合到一处
+	siteCredentialService := service.NewSiteCredentialService(settingsRepo)
+	siteCredentialHandler := handler.NewSiteCredentialHandler(siteCredentialService)
+	favoriteRepo := repository.NewFavoriteRepository(dbConn)
+	favoriteService := service.NewFavoriteService(favoriteRepo, settingsRepo, siteCredentialService, clientFactory)
+	favoriteHandler := handler.NewFavoriteHandler(favoriteService)
 
-	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, themeMarketplaceHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
+	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, themeMarketplaceHandler, siteCredentialHandler, favoriteHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
 	pprofServer := startPprofServer(cfg.PprofAddr)
 
 	// 定时刷新：间隔来自设置（设置 → 高级 → 拉取），每轮重新读一次 —— 改完下一轮生效，不用重启

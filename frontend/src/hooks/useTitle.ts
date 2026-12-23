@@ -41,6 +41,8 @@ export function buildTitle({
     }
     case "starred":
       return `${t("entry_list.starred")} | Krss`;
+    case "favorites":
+      return `${t("favorites.title")} | Krss`;
     default:
       return "Krss";
   }

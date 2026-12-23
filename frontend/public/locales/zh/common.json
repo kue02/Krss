@@ -38,7 +38,9 @@
     "view_no_matches": "暂无匹配的订阅",
     "starred_view": "只看当前视图的星标",
     "plugin_views": "插件",
-    "dialog_label": "侧栏"
+    "dialog_label": "侧栏",
+    "new_smart_folder": "新建智能文件夹",
+    "import_feeds": "导入订阅源"
   },
   "content_type": {
     "article": "文章",
@@ -47,7 +49,8 @@
     "social": "社交媒体",
     "video": "视频",
     "nav_label": "内容类型",
-    "podcast": "播客"
+    "podcast": "播客",
+    "favorites": "收藏"
   },
   "video": {
     "select_video": "选择一个视频开始观看",
@@ -106,7 +109,8 @@
     "open_site": "前往主站",
     "copy_site_url": "复制主站地址",
     "copied_site_url": "已复制主站地址",
-    "more": "更多"
+    "more": "更多",
+    "retry": "重试"
   },
   "folders": {
     "delete": "删除文件夹",
@@ -2111,5 +2115,66 @@
     "queue_count": "{{count}} 集",
     "download": "下载",
     "download_started": "开始下载"
+  },
+  "opml_import": {
+    "title": "导入订阅源",
+    "description": "从 OPML 文件导入订阅源与文件夹",
+    "pick_file": "选择 OPML 文件",
+    "accept_hint": "支持 .opml / .xml",
+    "pick_another": "重新选择文件"
+  },
+  "favorites": {
+    "title": "收藏",
+    "all": "全部",
+    "search_placeholder": "搜索标题、作者、收藏夹",
+    "clear_search": "清空搜索",
+    "sync": "同步",
+    "syncing": "同步中…",
+    "sync_now": "立即同步",
+    "sync_need_login": "还没有登录任何来源，点击去登录",
+    "manage_sources": "来源与登录",
+    "load_failed": "加载收藏失败",
+    "load_more": "加载更多",
+    "empty_title": "还没有收藏",
+    "empty_desc": "点右上角同步，把各平台的收藏拉到这里。",
+    "empty_login_title": "还没有登录收藏来源",
+    "empty_login_desc": "登录 B站、知乎或 X，然后同步你的收藏。一处登录，评论插件和播放器也能共用。",
+    "empty_filtered_title": "没有匹配的收藏",
+    "empty_filtered_desc": "换个关键词或来源试试。",
+    "clear_filter": "清空筛选",
+    "select_item": "选择一条收藏查看详情",
+    "select_item_desc": "这里聚合了你在 B站、知乎、X 上收藏的内容。",
+    "detail_title": "收藏详情",
+    "open_original": "打开原站",
+    "unbookmark": "取消收藏",
+    "unbookmark_confirm_title": "取消这条收藏？",
+    "unbookmark_confirm_desc": "会同时在原平台取消收藏，并从收藏视图移除。",
+    "removed": "已取消收藏",
+    "remove_failed": "取消收藏失败",
+    "not_found": "这条收藏已不在",
+    "folder_label": "收藏夹「{{name}}」",
+    "saved_at": "收藏于 {{date}}",
+    "published_at": "发布于 {{date}}",
+    "no_summary": "这条收藏没有文字摘要，点「打开原站」查看原文。",
+    "origin_hint": "内容来自 {{source}}，在你的收藏里。",
+    "sources_title": "来源与登录",
+    "sources_description": "登录后点「同步」拉取你的收藏。Cookie 在所有功能间共用：这里登录一次，评论插件和视频播放器也直接用。",
+    "status_logged_in": "已登录",
+    "status_logged_out": "未登录",
+    "count_items": "共 {{count}} 条",
+    "last_sync": "上次同步 {{time}}",
+    "never_synced": "尚未同步",
+    "save_cookie": "保存 Cookie",
+    "qr_login": "扫码登录",
+    "logout": "退出登录",
+    "cookie_input_label": "{{source}} Cookie",
+    "cookie_replace_placeholder": "已配置；粘贴新 Cookie 可覆盖",
+    "cookie_saved": "{{source}} Cookie 已保存",
+    "cookie_save_failed": "保存 Cookie 失败",
+    "logged_out": "已退出 {{source}}",
+    "login_success": "{{source}} 登录成功",
+    "x_cookie_hint": "在已登录 x.com 的浏览器里复制 Cookie，必须包含 auth_token 与 ct0。",
+    "bilibili_cookie_hint": "可扫码登录，也可粘贴含 SESSDATA 与 bili_jct 的 Cookie。",
+    "zhihu_cookie_hint": "可扫码登录（可能触发风控），也可粘贴含 z_c0 的 Cookie。"
   }
 }

@@ -157,6 +157,8 @@ export function VideoGrid({
         return foldersMap.get(selection.folderId)?.name || t("entry_list.folder");
       case "starred":
         return t("entry_list.starred");
+      case "favorites":
+        return t("favorites.title");
     }
   }, [selection, feedsMap, foldersMap, t]);
 
@@ -178,6 +180,8 @@ export function VideoGrid({
           )
           .reduce((sum, feed) => sum + (counts[feed.id] ?? 0), 0);
       case "starred":
+        return 0;
+      case "favorites":
         return 0;
     }
   }, [unreadCounts, selection, feeds, contentType]);

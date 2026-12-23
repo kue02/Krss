@@ -38,7 +38,9 @@
     "view_no_matches": "No matching feeds",
     "starred_view": "Only starred in this view",
     "plugin_views": "Plugins",
-    "dialog_label": "Sidebar"
+    "dialog_label": "Sidebar",
+    "new_smart_folder": "New smart folder",
+    "import_feeds": "Import feeds"
   },
   "content_type": {
     "article": "Articles",
@@ -47,7 +49,8 @@
     "social": "Social",
     "video": "Videos",
     "nav_label": "Content types",
-    "podcast": "Podcasts"
+    "podcast": "Podcasts",
+    "favorites": "Favorites"
   },
   "video": {
     "select_video": "Select a video to start watching",
@@ -106,7 +109,8 @@
     "open_site": "Open site",
     "copy_site_url": "Copy site URL",
     "copied_site_url": "Site URL copied",
-    "more": "More"
+    "more": "More",
+    "retry": "Retry"
   },
   "folders": {
     "delete": "Delete Folder",
@@ -2114,5 +2118,66 @@
     "queue_count": "{{count}} episodes",
     "download": "Download",
     "download_started": "Download started"
+  },
+  "opml_import": {
+    "title": "Import feeds",
+    "description": "Import feeds and folders from an OPML file",
+    "pick_file": "Choose an OPML file",
+    "accept_hint": "Supports .opml / .xml",
+    "pick_another": "Choose another file"
+  },
+  "favorites": {
+    "title": "Favorites",
+    "all": "All",
+    "search_placeholder": "Search titles, authors, folders",
+    "clear_search": "Clear search",
+    "sync": "Sync",
+    "syncing": "Syncing…",
+    "sync_now": "Sync now",
+    "sync_need_login": "No sources signed in — click to sign in",
+    "manage_sources": "Sources & sign-in",
+    "load_failed": "Failed to load favorites",
+    "load_more": "Load more",
+    "empty_title": "No favorites yet",
+    "empty_desc": "Hit sync in the top-right to pull your bookmarks here.",
+    "empty_login_title": "No bookmark sources signed in",
+    "empty_login_desc": "Sign in to Bilibili, Zhihu or X, then sync your bookmarks. One sign-in is shared with comments and the player.",
+    "empty_filtered_title": "No matching favorites",
+    "empty_filtered_desc": "Try another keyword or source.",
+    "clear_filter": "Clear filters",
+    "select_item": "Select a favorite to view details",
+    "select_item_desc": "Your bookmarks from Bilibili, Zhihu and X live here.",
+    "detail_title": "Bookmark details",
+    "open_original": "Open original",
+    "unbookmark": "Unbookmark",
+    "unbookmark_confirm_title": "Remove this bookmark?",
+    "unbookmark_confirm_desc": "It will also be unbookmarked on the original platform and removed from this view.",
+    "removed": "Bookmark removed",
+    "remove_failed": "Failed to remove bookmark",
+    "not_found": "This bookmark no longer exists",
+    "folder_label": "Folder “{{name}}”",
+    "saved_at": "Saved {{date}}",
+    "published_at": "Published {{date}}",
+    "no_summary": "No text summary — open the original to read it.",
+    "origin_hint": "From {{source}}, in your bookmarks.",
+    "sources_title": "Sources & sign-in",
+    "sources_description": "Sign in, then press Sync to pull your bookmarks. Cookies are shared across the app: one sign-in also covers comments and the player.",
+    "status_logged_in": "Signed in",
+    "status_logged_out": "Not signed in",
+    "count_items": "{{count}} items",
+    "last_sync": "Synced {{time}}",
+    "never_synced": "Never synced",
+    "save_cookie": "Save cookie",
+    "qr_login": "Sign in with QR",
+    "logout": "Sign out",
+    "cookie_input_label": "{{source}} cookie",
+    "cookie_replace_placeholder": "Configured — paste a new cookie to replace",
+    "cookie_saved": "{{source}} cookie saved",
+    "cookie_save_failed": "Failed to save cookie",
+    "logged_out": "Signed out of {{source}}",
+    "login_success": "Signed in to {{source}}",
+    "x_cookie_hint": "Copy the Cookie from a signed-in x.com browser tab; it must include auth_token and ct0.",
+    "bilibili_cookie_hint": "Use QR sign-in, or paste a cookie containing SESSDATA and bili_jct.",
+    "zhihu_cookie_hint": "Use QR sign-in (may hit risk control), or paste a cookie containing z_c0."
   }
 }

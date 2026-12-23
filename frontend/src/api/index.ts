@@ -77,6 +77,15 @@ import type {
   MCPToolsResponse,
 } from "@/types/mcp";
 import type {
+  FavoriteCountResponse,
+  FavoriteItem,
+  FavoriteListResponse,
+  FavoriteSource,
+  FavoriteStatusResponse,
+  FavoriteSyncResponse,
+  SiteCredential,
+} from "@/types/favorites";
+import type {
   ThemeMarketplaceItem,
   ThemeMarketplaceSearchResponse,
   ImportedVscodeTheme,
@@ -2160,5 +2169,73 @@ export async function savePodcastProgress(
   return request<void>(`/api/podcast/progress/${encodeURIComponent(entryId)}`, {
     method: "PUT",
     body: JSON.stringify({ position, duration }),
+  });
+}
+
+/* ------------------------------ 收藏视图 ------------------------------ */
+
+/** 分页列出收藏（source 为空 = 全部来源；q 搜标题/作者/收藏夹/摘要）。 */
+export async function listFavorites(params: {
+  source?: FavoriteSource | null;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<FavoriteListResponse> {
+  const query = new URLSearchParams();
+  if (params.source) query.set("source", params.source);
+  if (params.q?.trim()) query.set("q", params.q.trim());
+  if (params.limit != null) query.set("limit", String(params.limit));
+  if (params.offset != null) query.set("offset", String(params.offset));
+  const qs = query.toString();
+  return request<FavoriteListResponse>(`/api/favorites${qs ? `?${qs}` : ""}`);
+}
+
+/** 单条收藏详情（刷新 / 直接打开 /favorites/:id 时用）。 */
+export async function getFavorite(id: string): Promise<FavoriteItem> {
+  return request<FavoriteItem>(`/api/favorites/${encodeURIComponent(id)}`);
+}
+
+/** 侧栏收藏图标角标用的总数。 */
+export async function getFavoriteCount(): Promise<FavoriteCountResponse> {
+  return request<FavoriteCountResponse>("/api/favorites/count");
+}
+
+/** 各来源的登录 / 上次同步 / 错误状态。 */
+export async function getFavoriteStatus(): Promise<FavoriteStatusResponse> {
+  return request<FavoriteStatusResponse>("/api/favorites/status");
+}
+
+/** 同步收藏：source 不传 = 同步全部已登录来源。 */
+export async function syncFavorites(
+  source?: FavoriteSource,
+): Promise<FavoriteSyncResponse> {
+  return request<FavoriteSyncResponse>("/api/favorites/sync", {
+    method: "POST",
+    body: JSON.stringify(source ? { source } : {}),
+  });
+}
+
+/** 取消收藏：先回原平台取消，成功后本地删除。 */
+export async function removeFavorite(id: string): Promise<void> {
+  return request<void>(`/api/favorites/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+/** 读取站点共享 Cookie（B站 / 知乎 / X）。 */
+export async function getSiteCredential(
+  site: FavoriteSource,
+): Promise<SiteCredential> {
+  return request<SiteCredential>(`/api/site-credentials/${site}`);
+}
+
+/** 保存 / 清空站点 Cookie（cookie 传空串 = 退出登录）。 */
+export async function saveSiteCredential(
+  site: FavoriteSource,
+  cookie: string,
+): Promise<SiteCredential> {
+  return request<SiteCredential>(`/api/site-credentials/${site}`, {
+    method: "PUT",
+    body: JSON.stringify({ cookie }),
   });
 }

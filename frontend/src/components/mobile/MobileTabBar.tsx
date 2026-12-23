@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useUnreadCounts } from "@/hooks/useEntries";
+import { BookmarkIcon } from "@/components/ui/icons";
 import {
   CONTENT_TYPE_ORDER,
   contentTypeMeta,
@@ -14,6 +15,10 @@ interface MobileTabBarProps {
   contentType: ContentType;
   visibleContentTypes: ContentType[];
   onSelect: (type: ContentType) => void;
+  /** 收藏视图（独立于内容类型，不参与 visibleContentTypes 过滤） */
+  favoritesActive?: boolean;
+  onSelectFavorites?: () => void;
+  favoritesCount?: number;
 }
 
 /** 低于这个滚动位置一律算「在顶部」，此时底栏必须可见。 */
@@ -44,6 +49,9 @@ export function MobileTabBar({
   contentType,
   visibleContentTypes,
   onSelect,
+  favoritesActive = false,
+  onSelectFavorites,
+  favoritesCount = 0,
 }: MobileTabBarProps) {
   const { t } = useTranslation();
   const [hidden, setHidden] = useState(false);
@@ -182,7 +190,7 @@ export function MobileTabBar({
     visibleContentTypes.includes(type),
   );
 
-  if (tabs.length === 0) return null;
+  if (tabs.length === 0 && !onSelectFavorites) return null;
 
   return (
     <nav
@@ -239,6 +247,44 @@ export function MobileTabBar({
             </button>
           );
         })}
+        {onSelectFavorites && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={favoritesActive}
+            aria-current={favoritesActive ? "page" : undefined}
+            data-testid="mobile-tab-favorites"
+            onClick={onSelectFavorites}
+            className={cn(
+              "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 outline-none transition-colors duration-200 active:scale-[0.96]",
+              favoritesActive ? "text-accent" : "text-muted-foreground",
+            )}
+          >
+            <span
+              className={cn(
+                "relative flex h-8 w-12 items-center justify-center rounded-full transition-colors duration-200",
+                favoritesActive && "bg-accent/12",
+              )}
+            >
+              <BookmarkIcon className="size-[21px]" />
+              {favoritesCount > 0 ? (
+                <span
+                  className={cn(
+                    "absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
+                    favoritesActive
+                      ? "bg-accent text-accent-foreground"
+                      : "bg-default text-muted-foreground",
+                  )}
+                >
+                  {favoritesCount}
+                </span>
+              ) : null}
+            </span>
+            <span className="max-w-full truncate px-1 text-[10px] font-semibold leading-3">
+              {t("content_type.favorites")}
+            </span>
+          </button>
+        )}
       </div>
     </nav>
   );
