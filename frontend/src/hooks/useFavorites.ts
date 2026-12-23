@@ -10,6 +10,10 @@ import {
   getFavoriteCount,
   getFavoriteStatus,
   getSiteCredential,
+  addFavoritePublicAccount,
+  deleteFavoritePublicAccount,
+  deleteSiteCredentialAccount,
+  listFavoritePublicAccounts,
   listFavorites,
   removeFavorite,
   saveSiteCredential,
@@ -109,6 +113,10 @@ export function useSyncFavorites() {
         const removed = ok.reduce((sum, r) => sum + r.removed, 0);
         showToast(`收藏已同步：新增 ${added} 条${removed > 0 ? `，移除 ${removed} 条` : ""}`);
       }
+      const firstWarning = ok.flatMap((r) => r.warnings ?? [])[0];
+      if (firstWarning) {
+        showToast(firstWarning);
+      }
       if (failed.length > 0 && ok.length > 0) {
         showToast(`${failed.length} 个来源同步失败，点此查看`);
       }
@@ -139,12 +147,13 @@ export function useRemoveFavorite() {
   });
 }
 
-/** 站点共享 Cookie。 */
-export function useSiteCredential(site: FavoriteSource) {
+/** 站点共享 Cookie（含同站点多账号列表）。 */
+export function useSiteCredential(site: FavoriteSource, enabled = true) {
   return useQuery({
     queryKey: ["site-credentials", site],
     queryFn: () => getSiteCredential(site),
     staleTime: 15_000,
+    enabled,
   });
 }
 
@@ -152,8 +161,15 @@ export function useSiteCredential(site: FavoriteSource) {
 export function useSaveSiteCredential() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ site, cookie }: { site: FavoriteSource; cookie: string }) =>
-      saveSiteCredential(site, cookie),
+    mutationFn: ({
+      site,
+      cookie,
+      label,
+    }: {
+      site: FavoriteSource;
+      cookie: string;
+      label?: string;
+    }) => saveSiteCredential(site, cookie, label),
     onSuccess: (cred) => {
       void queryClient.invalidateQueries({
         queryKey: ["site-credentials", cred.site],
@@ -161,6 +177,55 @@ export function useSaveSiteCredential() {
       void queryClient.invalidateQueries({ queryKey: ["favorites", "status"] });
       // 评论插件读的是同一份 Cookie（后端会同步旧插件键），把它们的设置缓存也刷掉
       void queryClient.invalidateQueries({ queryKey: ["pluginSettings"] });
+    },
+  });
+}
+
+/** 删除站点下一个 Cookie 账号。 */
+export function useDeleteSiteCredentialAccount() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ site, accountId }: { site: FavoriteSource; accountId: string }) =>
+      deleteSiteCredentialAccount(site, accountId),
+    onSuccess: (cred) => {
+      void queryClient.invalidateQueries({ queryKey: ["site-credentials", cred.site] });
+      void queryClient.invalidateQueries({ queryKey: ["favorites", "status"] });
+      void queryClient.invalidateQueries({ queryKey: ["pluginSettings"] });
+    },
+  });
+}
+
+/** RSSHub 公开主页 / 收藏夹来源。 */
+export function useFavoritePublicAccounts(enabled = true) {
+  return useQuery({
+    queryKey: ["favorites", "public-accounts"],
+    queryFn: listFavoritePublicAccounts,
+    staleTime: 15_000,
+    enabled,
+  });
+}
+
+/** 添加公开主页来源（RSSHub 免登录拉取）。 */
+export function useAddFavoritePublicAccount() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { source: FavoriteSource; input: string; label?: string }) =>
+      addFavoritePublicAccount(payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["favorites", "public-accounts"] });
+      void queryClient.invalidateQueries({ queryKey: ["favorites", "status"] });
+    },
+  });
+}
+
+/** 删除公开主页来源。 */
+export function useDeleteFavoritePublicAccount() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (accountId: string) => deleteFavoritePublicAccount(accountId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["favorites", "public-accounts"] });
+      void queryClient.invalidateQueries({ queryKey: ["favorites", "status"] });
     },
   });
 }

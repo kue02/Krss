@@ -249,6 +249,7 @@ func main() {
 	siteCredentialService := service.NewSiteCredentialService(settingsRepo,
 		service.WithSiteCredentialPluginHost(pluginHost),
 		service.WithSiteCredentialPluginWriter(pluginService),
+		service.WithSiteProfileResolver(service.NewHTTPSiteProfileResolver(clientFactory)),
 	)
 	siteCredentialHandler := handler.NewSiteCredentialHandler(siteCredentialService)
 	bilibiliPlayService.SetSiteCredential(siteCredentialService)

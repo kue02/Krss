@@ -46,6 +46,9 @@ export interface FavoriteSourceStatus {
   lastSyncAt?: string;
   lastError?: string;
   supportsQrLogin: boolean;
+  supportsPublic: boolean;
+  cookieCount: number;
+  publicCount: number;
   cookieHint?: string;
 }
 
@@ -56,6 +59,7 @@ export interface FavoriteSyncResult {
   removed: number;
   total: number;
   truncated: boolean;
+  warnings?: string[];
   error?: string;
 }
 
@@ -71,9 +75,38 @@ export interface FavoriteSyncResponse {
   results: FavoriteSyncResult[];
 }
 
-/** 站点凭证：B站 / 知乎 / X 共用一份 Cookie（「一处登录，处处可用」）。 */
+/** 站点下的一个 Cookie 账号（同一站点可保存多个账号）。 */
+export interface SiteCookieAccount {
+  id: string;
+  label?: string;
+  /** 平台昵称（后端用该账号 Cookie 查询） */
+  name?: string;
+  /** 平台头像地址 */
+  avatar?: string;
+  cookie: string;
+  primary: boolean;
+  source?: string;
+}
+
+/** 站点凭证：B站 / 知乎 / X 共用 Cookie（「一处登录，处处可用」），支持同站点多账号。 */
 export interface SiteCredential {
   site: FavoriteSource;
   cookie: string;
   configured: boolean;
+  accounts: SiteCookieAccount[];
+}
+
+/** 通过 RSSHub 拉取的公开主页 / 收藏夹来源（免登录）。 */
+export interface FavoritePublicAccount {
+  id: string;
+  source: FavoriteSource;
+  input: string;
+  label: string;
+  uid?: string;
+  routes: string[];
+  createdAt: string;
+}
+
+export interface FavoritePublicAccountsResponse {
+  accounts: FavoritePublicAccount[];
 }

@@ -62,6 +62,12 @@ type favoriteKindRequest struct {
 	Kind string `json:"kind"`
 }
 
+type favoritePublicAccountRequest struct {
+	Source string `json:"source"`
+	Input  string `json:"input"`
+	Label  string `json:"label"`
+}
+
 // FavoriteHandler 「收藏」视图：聚合 B站 / 知乎 / X 上自己的收藏。
 // 没有已读/未读状态，唯一的写操作是「取消收藏」——先回原平台取消，再删本地。
 type FavoriteHandler struct {
@@ -77,6 +83,9 @@ func (h *FavoriteHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/favorites/status", h.Status)
 	g.GET("/favorites/count", h.Count)
 	g.POST("/favorites/sync", h.Sync)
+	g.GET("/favorites/public-accounts", h.PublicAccounts)
+	g.POST("/favorites/public-accounts", h.AddPublicAccount)
+	g.DELETE("/favorites/public-accounts/:accountId", h.DeletePublicAccount)
 	g.GET("/favorites/:id", h.Get)
 	g.GET("/favorites/:id/content", h.Content)
 	g.PATCH("/favorites/:id", h.UpdateKind)
@@ -162,6 +171,40 @@ func (h *FavoriteHandler) Sync(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]any{"results": results})
 }
 
+// PublicAccounts 列出已配置的 RSSHub 公开主页/收藏夹来源。
+func (h *FavoriteHandler) PublicAccounts(c echo.Context) error {
+	accounts, err := h.service.ListPublicAccounts(c.Request().Context())
+	if err != nil {
+		return writeFavoriteError(c, err)
+	}
+	return c.JSON(http.StatusOK, map[string]any{"accounts": accounts})
+}
+
+// AddPublicAccount 添加公开主页来源（B站/知乎主页链接或 RSSHub 路由）。
+func (h *FavoriteHandler) AddPublicAccount(c echo.Context) error {
+	var req favoritePublicAccountRequest
+	if err := c.Bind(&req); err != nil {
+		return Error(c, http.StatusBadRequest, "请求格式不正确")
+	}
+	account, err := h.service.AddPublicAccount(c.Request().Context(), req.Source, req.Input, req.Label)
+	if err != nil {
+		return writeFavoriteError(c, err)
+	}
+	return c.JSON(http.StatusCreated, account)
+}
+
+// DeletePublicAccount 删除公开主页来源。
+func (h *FavoriteHandler) DeletePublicAccount(c echo.Context) error {
+	accountID := c.Param("accountId")
+	if accountID == "" {
+		return Error(c, http.StatusBadRequest, "公开来源 id 不合法")
+	}
+	if err := h.service.DeletePublicAccount(c.Request().Context(), accountID); err != nil {
+		return writeFavoriteError(c, err)
+	}
+	return c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
 // UpdateKind 手动标注 / 自动识别一条收藏的内容形态。
 func (h *FavoriteHandler) UpdateKind(c echo.Context) error {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -198,6 +241,10 @@ func writeFavoriteError(c echo.Context, err error) error {
 		return Error(c, http.StatusBadRequest, err.Error())
 	case errors.Is(err, service.ErrFavoriteInvalidKind):
 		return Error(c, http.StatusBadRequest, err.Error())
+	case errors.Is(err, service.ErrFavoritePublicInvalidInput), errors.Is(err, service.ErrFavoritePublicUnsupported):
+		return Error(c, http.StatusBadRequest, err.Error())
+	case errors.Is(err, service.ErrFavoritePublicAccountNotFound):
+		return Error(c, http.StatusNotFound, err.Error())
 	case errors.Is(err, service.ErrFavoriteLoginRequired):
 		return Error(c, http.StatusBadRequest, err.Error())
 	default:

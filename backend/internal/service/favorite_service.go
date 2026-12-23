@@ -30,17 +30,21 @@ type FavoriteSourceStatus struct {
 	LastSyncAt      *time.Time `json:"lastSyncAt,omitempty"`
 	LastError       string     `json:"lastError,omitempty"`
 	SupportsQRLogin bool       `json:"supportsQrLogin"`
+	SupportsPublic  bool       `json:"supportsPublic"`
+	CookieCount     int        `json:"cookieCount"`
+	PublicCount     int        `json:"publicCount"`
 	CookieHint      string     `json:"cookieHint,omitempty"`
 }
 
 type FavoriteSyncResult struct {
-	Source    string `json:"source"`
-	Added     int    `json:"added"`
-	Updated   int    `json:"updated"`
-	Removed   int    `json:"removed"`
-	Total     int    `json:"total"`
-	Truncated bool   `json:"truncated"`
-	Error     string `json:"error,omitempty"`
+	Source    string   `json:"source"`
+	Added     int      `json:"added"`
+	Updated   int      `json:"updated"`
+	Removed   int      `json:"removed"`
+	Total     int      `json:"total"`
+	Truncated bool     `json:"truncated"`
+	Warnings  []string `json:"warnings,omitempty"`
+	Error     string   `json:"error,omitempty"`
 }
 
 type FavoriteService interface {
@@ -58,6 +62,12 @@ type FavoriteService interface {
 	SetKind(ctx context.Context, favoriteID int64, kind string) (model.Favorite, error)
 	// ResolveContent 按当前内容形态解析详情页要加载的正文/音频等（文章抓全文、音乐解析音频）。
 	ResolveContent(ctx context.Context, favoriteID int64) (FavoriteContent, error)
+	// ListPublicAccounts 列出通过 RSSHub 拉取的公开主页/收藏夹来源。
+	ListPublicAccounts(ctx context.Context) ([]FavoritePublicAccount, error)
+	// AddPublicAccount 添加公开主页来源（支持 B站/知乎主页链接或 RSSHub 路由）。
+	AddPublicAccount(ctx context.Context, source, input, label string) (FavoritePublicAccount, error)
+	// DeletePublicAccount 删除公开来源（已同步的收藏条目保留，下次同步按剩余来源清理）。
+	DeletePublicAccount(ctx context.Context, accountID string) error
 }
 
 type favoriteSourceDef struct {
@@ -221,17 +231,27 @@ func (s *favoriteService) Status(ctx context.Context) ([]FavoriteSourceStatus, e
 	if err != nil {
 		return nil, err
 	}
+	publicAccounts, _ := s.loadPublicAccounts(ctx)
+	publicCounts := make(map[string]int, len(favoriteSourceDefs))
+	for _, account := range publicAccounts {
+		publicCounts[account.Source]++
+	}
 	result := make([]FavoriteSourceStatus, 0, len(favoriteSourceDefs))
 	for _, def := range favoriteSourceDefs {
 		state := s.getSyncState(ctx, def.ID)
+		cookieCount := len(s.creds.GetCookieAccounts(ctx, def.ID))
+		publicCount := publicCounts[def.ID]
 		result = append(result, FavoriteSourceStatus{
 			Source:          def.ID,
 			Name:            def.Name,
-			Configured:      s.creds.GetCookie(ctx, def.ID) != "",
+			Configured:      cookieCount > 0 || publicCount > 0,
 			Count:           counts[def.ID],
 			LastSyncAt:      state.LastSyncAt,
 			LastError:       state.LastError,
 			SupportsQRLogin: def.SupportsQRLogin,
+			SupportsPublic:  supportedPublicFavoriteSource(def.ID),
+			CookieCount:     cookieCount,
+			PublicCount:     publicCount,
 			CookieHint:      def.CookieHint,
 		})
 	}
@@ -244,6 +264,11 @@ func (s *favoriteService) Sync(ctx context.Context, source string) ([]FavoriteSy
 			return nil, ErrFavoriteSourceUnknown
 		}
 	}
+	publicAccounts, _ := s.loadPublicAccounts(ctx)
+	publicCounts := make(map[string]int, len(favoriteSourceDefs))
+	for _, account := range publicAccounts {
+		publicCounts[account.Source]++
+	}
 	sources := make([]string, 0, len(favoriteSourceDefs))
 	for _, def := range favoriteSourceDefs {
 		if source != "" {
@@ -252,8 +277,8 @@ func (s *favoriteService) Sync(ctx context.Context, source string) ([]FavoriteSy
 			}
 			continue
 		}
-		// 全部同步：只跑已经登录的来源，没配的跳过（前端另有登录引导）
-		if s.creds.GetCookie(ctx, def.ID) != "" {
+		// 全部同步：跑已登录 Cookie 或已添加公开主页的来源，没配的跳过（前端另有引导）
+		if s.creds.GetCookie(ctx, def.ID) != "" || publicCounts[def.ID] > 0 {
 			sources = append(sources, def.ID)
 		}
 	}
@@ -274,27 +299,103 @@ func (s *favoriteService) syncOne(ctx context.Context, source string) FavoriteSy
 		s.saveSyncState(ctx, source, state)
 		return result
 	}
-	cookie := s.creds.GetCookie(ctx, source)
-	if cookie == "" {
-		return fail(fmt.Errorf("%w: 请先登录 / 配置 %s Cookie", ErrFavoriteLoginRequired, source))
+	cookieAccounts := s.creds.GetCookieAccounts(ctx, source)
+	publicAccounts, _ := s.loadPublicAccounts(ctx)
+	publicForSource := make([]FavoritePublicAccount, 0)
+	for _, account := range publicAccounts {
+		if account.Source == source {
+			publicForSource = append(publicForSource, account)
+		}
 	}
-	items, truncated, err := adapter.Fetch(ctx, s.httpClient(ctx), cookie)
-	if err != nil {
-		return fail(err)
+	if len(cookieAccounts) == 0 && len(publicForSource) == 0 {
+		return fail(fmt.Errorf("%w: 请先登录 / 配置 %s Cookie 或添加公开主页", ErrFavoriteLoginRequired, source))
 	}
+
 	existing, err := s.repo.ListSavedAt(ctx, source)
 	if err != nil {
 		return fail(fmt.Errorf("读取本收藏失败: %w", err))
 	}
-	now := s.now()
-	seen := make(map[string]bool, len(items))
-	added, updated := 0, 0
-	cleaned := make([]model.Favorite, 0, len(items))
-	for i := range items {
-		item := items[i]
+
+	warnings := make([]string, 0)
+	allClean := true
+	successCount := 0
+	merged := make([]model.Favorite, 0, 64)
+	seenIDs := make(map[string]bool)
+	seenCookieURLs := make(map[string]bool)
+	seenPublicURLs := make(map[string]bool)
+	appendItem := func(item model.Favorite, public bool) {
 		if item.SourceItemID == "" {
+			return
+		}
+		if seenIDs[item.SourceItemID] {
+			return
+		}
+		if public && item.URL != "" && (seenCookieURLs[item.URL] || seenPublicURLs[item.URL]) {
+			return
+		}
+		seenIDs[item.SourceItemID] = true
+		if public {
+			if item.URL != "" {
+				seenPublicURLs[item.URL] = true
+			}
+		} else if item.URL != "" {
+			seenCookieURLs[item.URL] = true
+		}
+		merged = append(merged, item)
+	}
+
+	for i, account := range cookieAccounts {
+		items, truncated, err := adapter.Fetch(ctx, s.httpClient(ctx), account.Cookie)
+		if err != nil {
+			label := account.Label
+			if label == "" {
+				label = fmt.Sprintf("Cookie 账号 %d", i+1)
+			}
+			warnings = append(warnings, label+"："+err.Error())
+			allClean = false
 			continue
 		}
+		successCount++
+		if truncated {
+			result.Truncated = true
+			allClean = false
+		}
+		for _, item := range items {
+			appendItem(item, false)
+		}
+	}
+	for _, account := range publicForSource {
+		items, truncated, err := s.fetchPublicAccount(ctx, account)
+		if err != nil {
+			warnings = append(warnings, "公开来源「"+account.Label+"」："+err.Error())
+			allClean = false
+			continue
+		}
+		successCount++
+		if truncated {
+			result.Truncated = true
+			allClean = false
+		}
+		for _, item := range items {
+			appendItem(item, true)
+		}
+	}
+	if successCount == 0 {
+		message := strings.Join(warnings, "；")
+		if message == "" {
+			message = "同步失败"
+		}
+		result.Error = message
+		state.LastError = message
+		s.saveSyncState(ctx, source, state)
+		return result
+	}
+
+	now := s.now()
+	added, updated := 0, 0
+	cleaned := make([]model.Favorite, 0, len(merged))
+	for i := range merged {
+		item := merged[i]
 		if item.Source == "" {
 			item.Source = source
 		}
@@ -307,17 +408,14 @@ func (s *favoriteService) syncOne(ctx context.Context, source string) FavoriteSy
 			if prev, ok := existing[item.SourceItemID]; ok {
 				item.SavedAt = prev
 			} else {
-				// 平台不给收藏时间（X）：按接口返回顺序（新→旧）依次错开 1 秒，保证首屏排序稳定
+				// 平台不给收藏时间（X / RSSHub 部分条目）：按接口返回顺序（新→旧）依次错开 1 秒，保证首屏排序稳定
 				item.SavedAt = now.Add(-time.Duration(i) * time.Second)
 			}
 		}
-		if !seen[item.SourceItemID] {
-			seen[item.SourceItemID] = true
-			if _, ok := existing[item.SourceItemID]; ok {
-				updated++
-			} else {
-				added++
-			}
+		if _, ok := existing[item.SourceItemID]; ok {
+			updated++
+		} else {
+			added++
 		}
 		cleaned = append(cleaned, item)
 	}
@@ -325,9 +423,9 @@ func (s *favoriteService) syncOne(ctx context.Context, source string) FavoriteSy
 		return fail(fmt.Errorf("保存收藏失败: %w", err))
 	}
 	removed := int64(0)
-	if !truncated {
-		keep := make([]string, 0, len(seen))
-		for id := range seen {
+	if allClean && !result.Truncated {
+		keep := make([]string, 0, len(seenIDs))
+		for id := range seenIDs {
 			keep = append(keep, id)
 		}
 		removed, err = s.repo.DeleteMissing(ctx, source, keep)
@@ -338,14 +436,17 @@ func (s *favoriteService) syncOne(ctx context.Context, source string) FavoriteSy
 	result.Added = added
 	result.Updated = updated
 	result.Removed = int(removed)
-	result.Total = len(seen)
-	result.Truncated = truncated
+	result.Total = len(cleaned)
+	if len(warnings) > 0 {
+		result.Warnings = warnings
+		state.LastError = strings.Join(warnings, "；")
+	} else {
+		state.LastError = ""
+	}
 	state.LastSyncAt = &now
-	state.LastError = ""
 	s.saveSyncState(ctx, source, state)
 	return result
 }
-
 func (s *favoriteService) Remove(ctx context.Context, favoriteID int64) error {
 	fav, err := s.repo.GetByID(ctx, favoriteID)
 	if err != nil {
@@ -358,12 +459,25 @@ func (s *favoriteService) Remove(ctx context.Context, favoriteID int64) error {
 	if !ok {
 		return ErrFavoriteSourceUnknown
 	}
-	cookie := s.creds.GetCookie(ctx, fav.Source)
-	if cookie == "" {
+	cookies := s.creds.GetCookies(ctx, fav.Source)
+	if len(cookies) == 0 {
 		return fmt.Errorf("%w: 请先登录 %s 再取消收藏", ErrFavoriteLoginRequired, fav.Source)
 	}
-	if err := adapter.Remove(ctx, s.httpClient(ctx), cookie, fav); err != nil {
-		return err
+	var lastErr error
+	removed := false
+	for _, cookie := range cookies {
+		if err := adapter.Remove(ctx, s.httpClient(ctx), cookie, fav); err != nil {
+			lastErr = err
+			continue
+		}
+		removed = true
+		break
+	}
+	if !removed {
+		if lastErr == nil {
+			lastErr = errors.New("取消收藏失败")
+		}
+		return lastErr
 	}
 	return s.repo.Delete(ctx, favoriteID)
 }

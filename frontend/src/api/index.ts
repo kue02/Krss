@@ -82,6 +82,8 @@ import type {
   FavoriteItem,
   FavoriteKind,
   FavoriteListResponse,
+  FavoritePublicAccount,
+  FavoritePublicAccountsResponse,
   FavoriteSource,
   FavoriteStatusResponse,
   FavoriteSyncResponse,
@@ -2253,13 +2255,50 @@ export async function getSiteCredential(
   return request<SiteCredential>(`/api/site-credentials/${site}`);
 }
 
-/** 保存 / 清空站点 Cookie（cookie 传空串 = 退出登录）。 */
+/** 保存站点 Cookie：非空 cookie 追加/更新账号并设为主账号；空串 = 退出全部登录。 */
 export async function saveSiteCredential(
   site: FavoriteSource,
   cookie: string,
+  label?: string,
 ): Promise<SiteCredential> {
   return request<SiteCredential>(`/api/site-credentials/${site}`, {
     method: "PUT",
-    body: JSON.stringify({ cookie }),
+    body: JSON.stringify({ cookie, label: label ?? "" }),
   });
+}
+
+/** 删除站点下一个 Cookie 账号（删主账号时自动顺延）。 */
+export async function deleteSiteCredentialAccount(
+  site: FavoriteSource,
+  accountId: string,
+): Promise<SiteCredential> {
+  return request<SiteCredential>(
+    `/api/site-credentials/${site}/accounts/${encodeURIComponent(accountId)}`,
+    { method: "DELETE" },
+  );
+}
+
+/** 列出 RSSHub 公开主页 / 收藏夹来源。 */
+export async function listFavoritePublicAccounts(): Promise<FavoritePublicAccountsResponse> {
+  return request<FavoritePublicAccountsResponse>("/api/favorites/public-accounts");
+}
+
+/** 添加公开主页来源（B站/知乎主页链接或 RSSHub 路由）。 */
+export async function addFavoritePublicAccount(payload: {
+  source: FavoriteSource;
+  input: string;
+  label?: string;
+}): Promise<FavoritePublicAccount> {
+  return request<FavoritePublicAccount>("/api/favorites/public-accounts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 删除公开主页来源。 */
+export async function deleteFavoritePublicAccount(accountId: string): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/api/favorites/public-accounts/${encodeURIComponent(accountId)}`,
+    { method: "DELETE" },
+  );
 }
