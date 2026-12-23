@@ -34,6 +34,27 @@ describe("EntryBriefLine", () => {
     ).toBeTruthy();
   });
 
+  it("完整换行展示，不做省略截断", () => {
+    useEntryBriefStore.setState({
+      featureEnabled: true,
+      items: {
+        "1": {
+          brief: "推荐开源自托管 RSS 阅读器 FreshRSS：支持多账号与 Fever API，可替代已停运的 Google Reader。",
+          status: "ready",
+        },
+      },
+    });
+    const { container } = render(<EntryBriefLine entryId="1" />);
+    const line = container.querySelector("[data-entry-brief]");
+    const text = line?.querySelector("span");
+    expect(text?.textContent).toBe(
+      "推荐开源自托管 RSS 阅读器 FreshRSS：支持多账号与 Fever API，可替代已停运的 Google Reader。",
+    );
+    expect(text?.className).toContain("whitespace-normal");
+    expect(text?.className).not.toContain("line-clamp");
+    expect(line?.getAttribute("title")).toBeNull();
+  });
+
   it("生成中显示一行骨架；失败后隐藏", () => {
     useEntryBriefStore.setState({
       featureEnabled: true,

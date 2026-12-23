@@ -16,8 +16,9 @@ interface EntryBriefLineProps {
  * 占一行与最终文字同高的淡骨架（避免生成完成后卡片高度二次跳动）；未请求 /
  * 失败 / 关闭功能时直接不渲染，不占位、不弹错。
  *
- * 视觉上只用「sparkle 图标 + 一行小字」做区分，不加底框、不做左侧色条，
- * 避免社交媒体列表本身元素已经很多时再叠一块噪声；窄屏允许最多两行。
+ * 视觉上只用「sparkle 图标 + 小字」做区分，不加底框、不做左侧色条，
+ * 避免社交媒体列表本身元素已经很多时再叠一块噪声；**不截断**，按可用宽度
+ * 自然换行把整句话显示完（桌面与移动端一致，不需要悬浮或点击）。
  */
 export function EntryBriefLine({
   entryId,
@@ -36,7 +37,6 @@ export function EntryBriefLine({
     return (
       <div
         data-entry-brief=""
-        title={item.brief}
         className={cn(
           "mt-1.5 flex items-start gap-1.5 text-[13px] font-medium leading-[1.5] animate-in fade-in-0 duration-150",
           dimmed ? "text-muted-foreground" : "text-foreground/85",
@@ -47,7 +47,7 @@ export function EntryBriefLine({
           className="mt-[3px] size-3.5 shrink-0 text-primary/80"
           aria-hidden="true"
         />
-        <span className="min-w-0 flex-1 line-clamp-2 wrap-anywhere sm:line-clamp-1">
+        <span className="min-w-0 flex-1 wrap-anywhere whitespace-normal">
           {item.brief}
         </span>
       </div>
