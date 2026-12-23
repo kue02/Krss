@@ -52,6 +52,17 @@
   var TIMEOUT_MS = 10000;
 
   /**
+   * 大载荷请求（动作直调 / 网络代抓）的超时：5 分钟，与宿主侧 BRIDGE_INVOKE_TIMEOUT_MS /
+   * BRIDGE_NET_TIMEOUT_MS 同口径。
+   *
+   * 为什么只有这两条放宽：动作直调与代抓是唯一可能带大载荷回来的调用 —— 主题商店导入要经宿主
+   * 代抓下载最多 40MiB 的 VSIX（40MiB 按 512KiB/s 的慢链路要 ≈80s），宿主那两层现在都是
+   * 5 分钟；沙箱这一侧不能比宿主短，否则「本来能成」的大包会先在这里被判超时。
+   * 仍然是有界超时，不是永不超时。
+   */
+  var HEAVY_TIMEOUT_MS = 300000;
+
+  /**
    * 目标 origin。沙箱 iframe 的 origin 是 opaque（宿主侧读到的 event.origin 恒为 "null"），
    * 给不出具体值，只能 "*"；安全性由「只发 window.parent」+ 宿主只认自己的 contentWindow 保证。
    */
@@ -367,7 +378,7 @@
         return request("plugin:actions.invoke", {
           actionId: requireText("actionId", opts.actionId),
           params: opts.params && typeof opts.params === "object" ? opts.params : {}
-        });
+        }, HEAVY_TIMEOUT_MS);
       }
     },
 
@@ -376,7 +387,8 @@
      *
      * 沙箱页面自己不能联网（opaque origin + CSP connect-src 'none'），只能请宿主代抓。
      * 要声明 network 权限，否则宿主回 permission denied。返回 Promise<{status, headers, body}>。
-     * 网络请求偶尔慢：这条给 15s 超时（比默认 10s 宽），与宿主侧一致。
+     * 这条给 5 分钟超时（HEAVY_TIMEOUT_MS），与宿主侧 BRIDGE_NET_TIMEOUT_MS 一致：
+     * 一次代抓最多 40MiB，按 512KiB/s 的慢链路要 ≈80s。
      */
     net: {
       get: function (url, opts) {
@@ -389,7 +401,7 @@
             headers: options.headers || {},
             body: options.body === undefined || options.body === null ? "" : String(options.body)
           },
-          15000
+          HEAVY_TIMEOUT_MS
         );
       }
     },

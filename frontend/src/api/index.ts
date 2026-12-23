@@ -276,10 +276,13 @@ export function setOnUnauthorized(callback: () => void): void {
 const REQUEST_TIMEOUT_MS = 30_000;
 
 /** 合并「调用方自己的 signal」与兜底超时（浏览器不支持就退化成调用方的 signal） */
-function withTimeout(existing?: AbortSignal | null): AbortSignal | undefined {
+function withTimeout(
+  existing?: AbortSignal | null,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
+): AbortSignal | undefined {
   const timeout =
     typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
-      ? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      ? AbortSignal.timeout(timeoutMs)
       : undefined;
   if (!timeout) return existing ?? undefined;
   if (!existing) return timeout;
@@ -289,16 +292,25 @@ function withTimeout(existing?: AbortSignal | null): AbortSignal | undefined {
 }
 
 /**
+ * request 的可选项：标准 RequestInit + 可选的 timeoutMs（覆盖 30s 兜底）。
+ *
+ * 大载荷调用（插件动作直调，见 src/plugins/api.ts 的 PLUGIN_INVOKE_TIMEOUT_MS）必须与后端
+ * 预算同档，否则后端还没做完、前端就先掐断了 —— 那正是「本来能成却被判超时」。
+ */
+export type RequestOptions = RequestInit & { timeoutMs?: number };
+
+/**
  * 通用请求器。55-8 起对外导出：插件模块（src/plugins/api.ts）要复用同一套
  * 地址拼接 / 认证头 / 超时与错误映射，别在那边另写一份 fetch。
  */
 export async function request<T>(
   path: string,
-  options: RequestInit = {},
+  options: RequestOptions = {},
 ): Promise<T> {
+  const { timeoutMs = REQUEST_TIMEOUT_MS, ...init } = options;
   const url = `${API_BASE_URL}${path}`;
-  const headers = new Headers(options.headers);
-  const body = options.body;
+  const headers = new Headers(init.headers);
+  const body = init.body;
 
   if (body && !(body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -313,15 +325,15 @@ export async function request<T>(
   let response: Response;
   try {
     response = await fetch(url, {
-      ...options,
+      ...init,
       headers,
-      signal: withTimeout(options.signal),
+      signal: withTimeout(init.signal, timeoutMs),
     });
   } catch (error) {
     // 超时要给一句人能看懂的失败原因（别让界面永远转圈）
     if (error instanceof DOMException && error.name === "TimeoutError") {
       throw new ApiError(
-        `请求超时：${REQUEST_TIMEOUT_MS / 1000} 秒内没有响应（后端可能正卡在某个外部依赖上）`,
+        `请求超时：${timeoutMs / 1000} 秒内没有响应（后端可能正卡在某个外部依赖上）`,
         0,
       );
     }

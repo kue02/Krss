@@ -28,8 +28,14 @@ import (
 // 第三方插件页面。安全四件套缺一不可：白名单 + SSRF 私网拦截 + 超时 + 大小上限（+ 权限校验）。
 
 const (
-	// pluginNetTimeout 单次抓取整体超时（K0 · F2：20s）。
-	pluginNetTimeout = 20 * time.Second
+	// pluginNetTimeout 单次抓取整体超时：5 分钟。
+	//
+	// 原来的 20s 只够 40MiB 在 2MiB/s 以上的链路上跑完；主题商店导入要经这里下载最多 40MiB 的
+	// VSIX（pluginNetMaxBytes 与插件侧 themeMaxVSIXBytes 都是 40MiB），按 512KiB/s 的慢链路要
+	// ≈80s。这一层不能比宿主 → 插件的动作直调预算（sdk/plugin 的 remoteActionInvokeTimeout，
+	// 5 分钟）短，否则「本来能成」的大包会先在这里被判超时；故与那一层取同一个 5 分钟。
+	// 仍然是有界超时（不是无超时）：域名门禁 / SSRF / 大小上限 / 限速一概不动。
+	pluginNetTimeout = 5 * time.Minute
 	// pluginNetMaxBytes 响应体读取上限 40 MiB（K0 · F2）。
 	// 文本沿用「超出截断、不报错」的既有语义（回 truncated=true）；二进制超限直接报错——
 	// 悄悄截断的二进制（图片/压缩包）比报错更糟：插件拿到的是坏数据却不知道。
@@ -267,7 +273,7 @@ func WithPluginNetCooldown(d time.Duration) PluginNetOption {
 	}
 }
 
-// NewPluginNetService 构造代抓服务；缺省拒绝私网、不内置主机白名单（按 manifest 声明）、20s 超时、40 MiB 上限。
+// NewPluginNetService 构造代抓服务；缺省拒绝私网、不内置主机白名单（按 manifest 声明）、5 分钟超时、40 MiB 上限。
 func NewPluginNetService(registry *plugin.Registry, opts ...PluginNetOption) *PluginNetService {
 	s := &PluginNetService{
 		registry:      registry,

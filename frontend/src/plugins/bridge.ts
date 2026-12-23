@@ -60,10 +60,20 @@ export const BRIDGE_VERSION = 2;
 export const BRIDGE_TIMEOUT_MS = 10_000;
 
 /**
- * 网络代抓的超时（比默认 10s 宽）。评论接口偶尔慢，且后端本身给 15s 整体超时，
- * 两端口径对齐：宿主在 15s 内没拿到就回 `{error:"timeout"}`。
+ * 网络代抓的超时：5 分钟，与后端宿主代抓（pluginNetTimeout）同值。
+ *
+ * 原来的 15s 是按「后端本身给 15s 整体超时」对齐的；后端代抓预算放宽到 5 分钟之后（一次代抓要
+ * 下载最多 40MiB，按 512KiB/s 的慢链路要 ≈80s），这里不能比它短，否则「本来能成」的大包会先在
+ * 宿主这一侧被判超时。仍然是有界超时：宿主在 5 分钟内没拿到就回 `{error:"timeout"}`。
  */
-export const BRIDGE_NET_TIMEOUT_MS = 15_000;
+export const BRIDGE_NET_TIMEOUT_MS = 300_000;
+
+/**
+ * 沙箱插件发起动作直调的超时：5 分钟，与 `invokePluginAction` 内部的长预算同值
+ * （见 src/plugins/api.ts 的 PLUGIN_INVOKE_TIMEOUT_MS）。动作直调可能带大载荷回来，
+ * 外层这圈不能比内层短。
+ */
+export const BRIDGE_INVOKE_TIMEOUT_MS = 300_000;
 
 /**
  * 抄给插件的主题变量。
@@ -476,7 +486,7 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
           ...(entry?.feedId && Number(entry.feedId) > 0
             ? { feedId: Number(entry.feedId) }
             : {}),
-        }),
+        }, BRIDGE_NET_TIMEOUT_MS),
         BRIDGE_NET_TIMEOUT_MS,
       );
       if (!outcome.ok) {
@@ -934,7 +944,7 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
           selection: {},
           params,
         }),
-        timeoutMs,
+        BRIDGE_INVOKE_TIMEOUT_MS,
       );
       if (!outcome.ok) {
         reply({ error: outcome.error });

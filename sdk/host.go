@@ -31,6 +31,14 @@ type Host struct {
 	client   *http.Client
 }
 
+// hostNetTimeout 插件 → 宿主代抓的超时：5 分钟。
+//
+// 与宿主代抓那一层（backend/internal/service/plugin_net_service.go 的 pluginNetTimeout）
+// 和宿主 → 插件的动作直调预算（sdk/plugin 的 remoteActionInvokeTimeout）同值：一次代抓要
+// 下载最多 40MiB（宿主上限 pluginNetMaxBytes），按 512KiB/s 的慢链路要 ≈80s，再加 base64
+// 编码回传（≈53MiB）。这一层不比上面两层短，否则「本来能成」的大包会先在这里被判超时。
+const hostNetTimeout = 5 * time.Minute
+
 // NewHost 读宿主注入的环境变量。缺 API/TOKEN/ID 时返回的 Host 会在每次调用上报错
 // （不 panic：插件可能被单独跑起来做冒烟）。
 func NewHost() *Host {
@@ -38,7 +46,7 @@ func NewHost() *Host {
 		api:      strings.TrimRight(strings.TrimSpace(os.Getenv("KRSS_PLUGIN_API")), "/"),
 		token:    strings.TrimSpace(os.Getenv("KRSS_PLUGIN_TOKEN")),
 		pluginID: strings.TrimSpace(os.Getenv("KRSS_PLUGIN_ID")),
-		client:   &http.Client{Timeout: 30 * time.Second},
+		client:   &http.Client{Timeout: hostNetTimeout},
 	}
 }
 

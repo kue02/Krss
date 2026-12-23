@@ -115,10 +115,15 @@ export type PluginNetResult = {
 export function fetchPluginNet(
   pluginId: string,
   payload: PluginNetPayload,
+  timeoutMs?: number,
 ): Promise<PluginNetResult> {
   return request<PluginNetResult>(
     `/api/plugins/${encodeURIComponent(pluginId)}/net`,
-    { method: "POST", body: JSON.stringify(payload) },
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      ...(timeoutMs ? { timeoutMs } : {}),
+    },
   ).then((data) => data ?? { status: 0 });
 }
 
@@ -271,6 +276,16 @@ export function fetchPluginViews(): Promise<PluginView[]> {
 }
 
 /**
+ * 插件动作直调的兜底超时：5 分钟，与后端这条链上每一层同值。
+ *
+ * 后端这条链上每一层都是 5 分钟：宿主 → 插件动作直调（sdk/plugin 的
+ * remoteActionInvokeTimeout）、插件自身 invoke 预算、插件 → 宿主代抓（sdk 的 hostNetTimeout）、
+ * 宿主代抓（pluginNetTimeout）。前端不能比它们短：主题商店导入要经宿主代抓下载最多 40MiB 的
+ * VSIX，40MiB 按 512KiB/s 的慢链路要 ≈80s，最坏约 2 分钟，取 5 分钟留 2.5× 余量。
+ */
+export const PLUGIN_INVOKE_TIMEOUT_MS = 300_000;
+
+/**
  * 调用插件动作（56-8）：`POST /api/plugins/:id/actions/:actionId/invoke`。
  *
  * 与 `/test` 的区别：`/test` 是设置页里「发一条测试」、只回状态码；这里带 `surface` +
@@ -299,7 +314,11 @@ export function invokePluginAction(
 ): Promise<PluginInvokeResult> {
   return request<PluginInvokeResult>(
     `/api/plugins/${encodeURIComponent(plugin)}/actions/${encodeURIComponent(action)}/invoke`,
-    { method: "POST", body: JSON.stringify(body) },
+    {
+      method: "POST",
+      body: JSON.stringify(body),
+      timeoutMs: PLUGIN_INVOKE_TIMEOUT_MS,
+    },
   ).then((data) => data ?? {});
 }
 

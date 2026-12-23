@@ -42,6 +42,20 @@ var ErrActionNotTestable = errors.New("plugin: 动作不支持测试")
 // remoteRequestTimeout 单次 RPC 的超时（本地 socket，正常都在毫秒级；超时说明插件卡死了）。
 const remoteRequestTimeout = 15 * time.Second
 
+// remoteActionInvokeTimeout 界面直调动作（POST /actions/:actionId/invoke）的预算：5 分钟。
+//
+// 为什么只有这一条 RPC 单独放宽：invoke 是唯一可能带大载荷回来的调用 —— 主题商店导入要经
+// 宿主代抓下载最多 40MiB 的 VSIX（宿主代抓上限 pluginNetMaxBytes 与插件侧 themeMaxVSIXBytes
+// 都是 40MiB），代抓回给插件时 base64 还要膨胀 4/3（≈53MiB）；插件解包总量上限 64MiB，
+// 再把主题 JSON 写回宿主（响应上限 maxPluginResponseBytes = 96MiB）。
+// 40MiB 按 512KiB/s 的慢链路要 ≈80s，加上一次 Gallery 查询、解包与回传，最坏约 2 分钟；
+// 取 5 分钟留 2.5× 余量。仍然是**有界**超时，不是「永不超时」。
+//
+// 其它 RPC（就绪探针 / /meta / 设置读写 / execute / test / entry processor /
+// fetch classifier / decorate / capability / UI 资源）一律保持 remoteRequestTimeout = 15s：
+// 插件卡死仍然要能快速判出来。
+const remoteActionInvokeTimeout = 5 * time.Minute
+
 // maxPluginResponseBytes 插件一次 RPC 响应的上限：96MiB。
 //
 // 对应主题商店三道闸 16MiB / 64 条 / 64MiB（单条主题 16MiB、一次最多 64 条、总量 64MiB，
@@ -76,11 +90,21 @@ func readLimited(r io.Reader, max int64) ([]byte, error) {
 type RemoteClient struct {
 	socketPath string
 	token      string
-	http       *http.Client
+	// http 快预算（remoteRequestTimeout）：除动作直调外的一切 RPC。
+	http *http.Client
+	// httpInvoke 长预算（remoteActionInvokeTimeout）：只给动作直调用。
+	// 与 http **共用同一个 Transport**（连接复用与关闭都不变），只有 Timeout 不同。
+	httpInvoke *http.Client
 }
 
 // NewRemoteClient 造一个指向 plugin.sock 的客户端（token 由宿主 spawn 时生成并注入插件）。
 func NewRemoteClient(socketPath, token string) *RemoteClient {
+	return newRemoteClient(socketPath, token, remoteRequestTimeout, remoteActionInvokeTimeout)
+}
+
+// newRemoteClient 与 NewRemoteClient 同形，只是把两档预算显式传进来：单测用极短的值验
+// 「invoke 走长预算、其它 RPC 仍走短预算」，不必真等 15s。生产只走上面那两个常量。
+func newRemoteClient(socketPath, token string, fast, invoke time.Duration) *RemoteClient {
 	dialer := &net.Dialer{Timeout: 2 * time.Second}
 	transport := &http.Transport{
 		// URL 的 host 只是占位，真正连的是插件目录下的 socket 文件。
@@ -93,7 +117,8 @@ func NewRemoteClient(socketPath, token string) *RemoteClient {
 	return &RemoteClient{
 		socketPath: socketPath,
 		token:      token,
-		http:       &http.Client{Transport: transport, Timeout: remoteRequestTimeout},
+		http:       &http.Client{Transport: transport, Timeout: fast},
+		httpInvoke: &http.Client{Transport: transport, Timeout: invoke},
 	}
 }
 
@@ -101,6 +126,7 @@ func NewRemoteClient(socketPath, token string) *RemoteClient {
 func (c *RemoteClient) SocketPath() string { return c.socketPath }
 
 // Close 关掉空闲连接（插件停用 / 进程退出后调，别把 fd 留着）。
+// 两个 client 共用同一个 Transport，关一次就够。
 func (c *RemoteClient) Close() {
 	if c == nil || c.http == nil {
 		return
@@ -111,7 +137,13 @@ func (c *RemoteClient) Close() {
 }
 
 // do 发一次 RPC：body 编码成 JSON，2xx 时把响应解进 out；非 2xx 提取 {"error"} 变成 error。
+// 走快预算的 client；动作直调（invokeAction）显式用长预算的那个。
 func (c *RemoteClient) do(ctx context.Context, method, path string, body, out interface{}) error {
+	return c.doWith(ctx, c.http, method, path, body, out)
+}
+
+// doWith 与 do 同形，只是显式指定用哪个 http.Client（ctx 仍放第一个参数）。
+func (c *RemoteClient) doWith(ctx context.Context, client *http.Client, method, path string, body, out interface{}) error {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -128,7 +160,7 @@ func (c *RemoteClient) do(ctx context.Context, method, path string, body, out in
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.http.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		// 连不上 / 超时：插件没工作，是我们这边联系不上它（502）
 		return fmt.Errorf("%w: 调用 %s: %v", ErrTransport, path, err)
@@ -690,7 +722,12 @@ func (c *RemoteClient) invokeAction(ctx context.Context, actionID string, req In
 		Error string `json:"error"`
 	}
 	path := ActionPath(actionID, ActionModeInvoke)
-	if err := c.do(ctx, http.MethodPost, path, req, &out); err != nil {
+	// 动作直调是唯一可能带大载荷回来的 RPC：走长预算的 client（见 remoteActionInvokeTimeout）。
+	client := c.httpInvoke
+	if client == nil {
+		client = c.http
+	}
+	if err := c.doWith(ctx, client, http.MethodPost, path, req, &out); err != nil {
 		return InvokeResult{}, err
 	}
 	if out.Error != "" {

@@ -108,10 +108,13 @@ const (
 	galleryValueThemes         = "Themes"
 	galleryValueThemeTag       = "4096"
 
-	// invokeBudget 单次 invoke 的总预算。宿主给外部插件的 RPC 超时是 15s
-	// （sdk/plugin/remote.go remoteRequestTimeout），超了宿主只会报 502「插件没有响应」；
-	// 这里留 1s 余量，把超时收成插件自己的错误原因。
-	invokeBudget = 14 * time.Second
+	// invokeBudget 单次 invoke 的总预算：5 分钟，与宿主给动作直调的预算同值
+	// （sdk/plugin/remote.go 的 remoteActionInvokeTimeout）。
+	// 导入要经宿主代抓下载最多 40MiB 的 VSIX（base64 回传 ≈53MiB）并解包最多 64MiB 主题：
+	// 40MiB 按 512KiB/s 的慢链路要 ≈80s，加上 Gallery 查询、解包与回传，最坏约 2 分钟，
+	// 取 5 分钟留 2.5× 余量。宿主代抓（pluginNetTimeout）与插件 → 宿主（sdk 的 hostNetTimeout）
+	// 两层同为 5 分钟，不比这里短。
+	invokeBudget = 5 * time.Minute
 )
 
 // themeIDRe 扩展 id 形如 publisher.extension。

@@ -7,7 +7,7 @@
 > 沙箱 iframe 是 opaque origin，插件页只能通过 `<script src="./bridge.js">` 拿到 `window.krss`。
 > 三条硬规矩（两份文件都写着）：只发 `window.parent`、只发 `host:` 前缀当回执、只认 `event.source === window.parent` 发来的 `host:*`。
 
-超时：普通请求 10s（`BRIDGE_TIMEOUT_MS`，bridge.ts:64），`plugin:net.get` 15s（`BRIDGE_NET_TIMEOUT_MS`，bridge.ts:70）。浏览器侧 `TIMEOUT_MS = 10000`（bridge.js:56），`net` 请求传 15000。
+超时：普通请求 10s（`BRIDGE_TIMEOUT_MS`，bridge.ts:60）；动作直调 5 分钟（`BRIDGE_INVOKE_TIMEOUT_MS`）与 `plugin:net.get` 5 分钟（`BRIDGE_NET_TIMEOUT_MS`）——这两条可能带大载荷回来（主题导入要经宿主代抓下载最多 40MiB 的 VSIX），与后端各层预算同值。浏览器侧 `TIMEOUT_MS = 10000`（bridge.js:52），`actions.invoke` / `net` 请求传 `HEAVY_TIMEOUT_MS = 300000`。
 
 ---
 
