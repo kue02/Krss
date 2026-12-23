@@ -387,6 +387,8 @@ export function EntryList({
   const scrollReadTimingByView = useUISettingKey("scrollReadTimingByView");
   /** 20-3：滚动标已读后「不实时摘掉」（默认开）——摘除推迟到离开这个列表时 */
   const scrollReadDeferRemoval = useUISettingKey("scrollReadDeferRemoval");
+  // 已读按钮左键动作（全局设置「外观 → 视图 → 已读按钮」）：all=全部已读（默认）/ above=可视区域以上
+  const markReadAction = useUISettingKey("markReadAction");
   // 社交媒体是第四类内容（与文章 / 图片 / 通知并列），不是文章视图的另一种排布
   const isSocialView = contentType === "social";
   /**
@@ -1963,6 +1965,7 @@ export function EntryList({
           onToggleUnreadOnly={onToggleUnreadOnly}
           onMarkAllRead={onMarkAllRead}
           onMarkAboveVisibleRead={handleMarkAboveVisibleRead}
+          markReadAction={markReadAction}
           onRefresh={handleRefresh}
           onForceRefresh={() => void handleRefresh(true)}
           starredViewOnly={
@@ -2429,7 +2432,7 @@ export function EntryList({
                     className="flex h-[35px] w-full items-center justify-center gap-1.5 rounded-[10px] border border-border bg-transparent px-3 text-[13px] text-muted-foreground transition-colors duration-200 hover:bg-item-hover hover:text-foreground"
                   >
                     <Check className="size-4 shrink-0" />
-                    {t("entry.mark_visible_above_read")}
+                    {t("entry.mark_above_all_read")}
                   </button>
                 </div>
               )}

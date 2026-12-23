@@ -432,6 +432,11 @@ interface UISettings {
    */
   scrollReadDeferRemoval: boolean;
   /**
+   * 头部「已读」按钮左键执行的动作：`all` = 全部标记已读（默认）；`above` = 可视区域以上标为已读。
+   * 无论选哪个，右键菜单 / 「更多」面板始终提供「另一个」动作。图片视图无「以上」概念，恒为全部已读。
+   */
+  markReadAction: "all" | "above";
+  /**
    * 第十五批（15-5）：通知视图时间线的**时间粒度**（只影响分组与节点标注，不重新请求数据）。
    * 放在 ByView 家族里是为了和「按视图设置」其他项同一套存储（只有 notification 会用到）。
    */
@@ -745,7 +750,7 @@ export function sanitizeVideoLayoutBag(
  * 收窄一个 bag：只留认识的键、类型对得上的值；对象型的项与默认值浅合并
  * （防止服务端/导入回来的半份配置把组件读成 undefined）。
  */
-function sanitizeBag(input: unknown): Record<string, unknown> {
+export function sanitizeBag(input: unknown): Record<string, unknown> {
   if (!isPlainObject(input)) return {};
 
   const out: Record<string, unknown> = {};
@@ -779,6 +784,12 @@ function sanitizeBag(input: unknown): Record<string, unknown> {
     // 默认是字符串、但允许显式 null 的键（accentColor=「跟随主题」）：先于类型闸门放行。
     if (NULLABLE_STRING_KEYS.has(key)) {
       if (value === null || typeof value === "string") out[key] = value;
+      continue;
+    }
+    // 已读按钮动作：白名单枚举校验，脏值/大小写变体回退 "all"。
+    // 否则任何非 "all" 的字符串都会被头部按 "above" 处理，静默反转左右键语义。
+    if (key === "markReadAction") {
+      if (value === "all" || value === "above") out[key] = value;
       continue;
     }
     if (fallback !== undefined && fallback !== null) {
@@ -1033,6 +1044,8 @@ export const defaultUISettings: UISettings = {
   },
   // 20-3：默认「不实时消失」（离开视图/换订阅回来才摘掉）
   scrollReadDeferRemoval: true,
+  // 头部「已读」按钮默认「全部标记已读」（用户 2026-12-23 拍板的默认档）
+  markReadAction: "all",
   // 第十五批：通知视图时间线 —— 默认「每小时」+ 折叠 2 行（都是用户拍板的默认档）
   timelineGranularityByView: {
     article: "hour",

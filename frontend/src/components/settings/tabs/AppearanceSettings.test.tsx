@@ -285,6 +285,24 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoColumns", "auto");
   });
 
+  it("新增全局「已读按钮」设置：全部已读 / 视区以上，切换写入 markReadAction", () => {
+    render(<AppearanceSettings />);
+
+    const row = rowOf("appearance_view.mark_read_action");
+    expect(within(row).getByText("all")).toBeTruthy();
+    expect(within(row).getByText("above")).toBeTruthy();
+
+    fireEvent.click(within(row).getByText("above"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("markReadAction", "above");
+
+    const control = segmentedControls.handlers.find(
+      (handler) => handler.values.join(",") === "all,above",
+    );
+    expect(control).toBeTruthy();
+    control!.onChange("all");
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("markReadAction", "all");
+  });
+
   it("视频视图新增「布局」切换（网格 / 横向列表），切换写入 videoLayout", () => {
     render(<AppearanceSettings />);
 

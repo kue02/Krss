@@ -433,6 +433,7 @@
     "starred_view_only_off": "显示全部星标",
     "mark_all_read": "全部标记已读",
     "mark_visible_above_read": "可视区域以上标为已读",
+    "mark_above_all_read": "以上全部标记为已读",
     "mark_above_visible_no_unread": "可视区域以上没有未读文章",
     "add_to_starred": "加入星标",
     "remove_from_starred": "取消星标",
@@ -1470,6 +1471,8 @@
   "appearance_view": {
     "title": "按视图设置",
     "description": "文章 / 图片 / 通知 / 社交媒体四个视图各自独立",
+    "mark_read_action": "已读按钮",
+    "mark_read_action_hint": "左键执行的动作；右键菜单始终提供另一个动作。全部视图通用",
     "fetch_readable": "缺全文时自动抓取",
     "expand_long": "长贴自动展开",
     "scroll_read": "滚动标已读",

@@ -127,13 +127,25 @@ export function useScrollMarkRead({
     () => entries.some((entry) => !entry.read && !shouldSkipEntry?.(entry)),
     [entries, shouldSkipEntry],
   );
-  const endPaddingHeight =
+  /** 「滚动标已读」需要把最后几条能继续滚过判定线，预留一整屏高度 */
+  const scrollReadEndPadding =
     enabled &&
     hasUnreadEntries &&
     !hasNextPage &&
     scrollLayout.naturalContentOverflows
       ? scrollLayout.containerHeight
       : 0;
+  /**
+   * 第二栏体验优化（用户 2026-12-23）：列表滑到底后还能继续下滚，露出约半屏（≈40vh）空白，
+   * 避免最后一条紧贴底边。只在「内容自然就超出一屏（可滚动）且已无下一页」时生效 ——
+   * 短列表不制造多余滚动条。与滚动标已读的预留取**较大值**，避免两条空白叠加成两屏。
+   */
+  const BOTTOM_BLANK_RATIO = 0.4;
+  const bottomBlank =
+    !hasNextPage && scrollLayout.naturalContentOverflows
+      ? Math.round(scrollLayout.containerHeight * BOTTOM_BLANK_RATIO)
+      : 0;
+  const endPaddingHeight = Math.max(scrollReadEndPadding, bottomBlank);
 
   useEffect(() => {
     endPaddingHeightRef.current = endPaddingHeight;

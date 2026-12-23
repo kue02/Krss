@@ -1101,6 +1101,84 @@ describe("EntryList translation scheduling", () => {
     );
   });
 
+  it("列表尾按钮文案改为「以上全部标记为已读」", () => {
+    render(<EntryList {...defaultProps} />);
+
+    expect(
+      screen.getByTestId("mark-all-read-footer").textContent,
+    ).toContain("entry.mark_above_all_read");
+  });
+
+  it("内容超出一屏且无下一页时，即使没开滚动标已读也预留约半屏底部空白", async () => {
+    vi.mocked(useGeneralSettings).mockReturnValue({
+      data: { markReadOnScroll: false },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    const previousClientHeight = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "clientHeight",
+    );
+    const previousScrollHeight = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "scrollHeight",
+    );
+
+    try {
+      Object.defineProperties(HTMLElement.prototype, {
+        clientHeight: {
+          configurable: true,
+          get() {
+            return this instanceof HTMLElement &&
+              this.dataset.testid === "entry-list-viewport"
+              ? 240
+              : 0;
+          },
+        },
+        scrollHeight: {
+          configurable: true,
+          get() {
+            return this instanceof HTMLElement &&
+              this.dataset.testid === "entry-list-viewport"
+              ? 360
+              : 0;
+          },
+        },
+      });
+
+      render(<EntryList {...defaultProps} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const spacer = screen
+        .getByTestId("entry-list-viewport")
+        .querySelector(
+          '[data-testid="scroll-read-end-padding"]',
+        ) as HTMLElement | null;
+      // 240 * 0.4 = 96
+      expect(spacer?.style.height).toBe("96px");
+    } finally {
+      if (previousClientHeight) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "clientHeight",
+          previousClientHeight,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+      }
+      if (previousScrollHeight) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "scrollHeight",
+          previousScrollHeight,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "scrollHeight");
+      }
+    }
+  });
+
   it("有未读时，点列表尾按钮标记「列表顶部到可视区最后一条」的未读条目", async () => {
     const requestAnimationFrameMock = vi
       .spyOn(globalThis, "requestAnimationFrame")

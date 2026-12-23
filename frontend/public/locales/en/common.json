@@ -434,6 +434,7 @@
     "starred_view_only_off": "Show all starred",
     "mark_all_read": "Mark all as read",
     "mark_visible_above_read": "Mark above view as read",
+    "mark_above_all_read": "Mark all above as read",
     "mark_above_visible_no_unread": "No unread articles above the view",
     "copy_feed_url": "Copy feed URL",
     "copied_feed_url": "Feed URL copied",
@@ -1473,6 +1474,8 @@
   "appearance_view": {
     "title": "Per-view settings",
     "description": "Article / image / notification / social are four separate views",
+    "mark_read_action": "Mark-read button",
+    "mark_read_action_hint": "Action on left click; the right-click menu always offers the other action. Applies to all views.",
     "fetch_readable": "Fetch full text when missing",
     "expand_long": "Auto-expand long posts",
     "scroll_read": "Mark read on scroll",

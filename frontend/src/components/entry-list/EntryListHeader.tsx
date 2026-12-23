@@ -76,6 +76,12 @@ interface EntryListHeaderProps {
    * 传了才切到「左键标上方为已读 + 右键菜单全部已读」这套。
    */
   onMarkAboveVisibleRead?: () => void;
+  /**
+   * 已读按钮左键执行的动作（全局设置「外观 → 视图 → 已读按钮」）：
+   * `all` = 全部标记已读（默认）；`above` = 可视区域以上标为已读。
+   * 无论选哪个，右键菜单始终提供「另一个」动作。
+   */
+  markReadAction?: "all" | "above";
   /** 刷新当前选中范围（文件夹 / 单个源 / 某个视图） */
   onRefresh?: () => void;
   /** 强制拉取当前范围（用户 11-19：忽略缓存标记整轮重抓；右键刷新图标出这个菜单） */
@@ -164,6 +170,7 @@ export function EntryListHeader({
   onToggleUnreadOnly,
   onMarkAllRead,
   onMarkAboveVisibleRead,
+  markReadAction,
   onRefresh,
   onForceRefresh,
   starredViewOnly,
@@ -237,6 +244,26 @@ export function EntryListHeader({
   const currentVideoIdx = Math.max(0, videoOrder.indexOf(videoLayout ?? "grid"));
   const nextVideoLayoutKey: "grid" | "list" =
     videoOrder[(currentVideoIdx + 1) % videoOrder.length] ?? "list";
+
+  /*
+   * 已读按钮：左键动作由设置 markReadAction 决定（默认 all=全部已读）；
+   * 右键菜单 / 「更多」面板始终给「另一个」动作。onMarkAboveVisibleRead 未传
+   * （图片视图复用本组件、没有可视区索引）时只有「全部已读」一颗，行为与样式零变化。
+   */
+  const markPrimaryIsAll =
+    !onMarkAboveVisibleRead || (markReadAction ?? "all") === "all";
+  const primaryMarkAction = markPrimaryIsAll
+    ? onMarkAllRead
+    : (onMarkAboveVisibleRead ?? onMarkAllRead);
+  const secondaryMarkAction = markPrimaryIsAll
+    ? (onMarkAboveVisibleRead ?? onMarkAllRead)
+    : onMarkAllRead;
+  const primaryMarkLabel = markPrimaryIsAll
+    ? t("entry.mark_all_read")
+    : t("entry.mark_visible_above_read");
+  const secondaryMarkLabel = markPrimaryIsAll
+    ? t("entry.mark_visible_above_read")
+    : t("entry.mark_all_read");
 
   if (isMobile) {
     return (
@@ -329,18 +356,14 @@ export function EntryListHeader({
           ) : null}
           <button
             type="button"
-            onClick={onMarkAboveVisibleRead ?? onMarkAllRead}
-            aria-label={
-              onMarkAboveVisibleRead
-                ? t("entry.mark_visible_above_read")
-                : t("entry.mark_all_read")
-            }
+            onClick={primaryMarkAction}
+            aria-label={primaryMarkLabel}
             className="flex size-8 shrink-0 items-center justify-center rounded-full text-foreground transition-colors active:bg-item-hover"
           >
-            {onMarkAboveVisibleRead ? (
-              <MarkAboveReadIcon className="size-4" />
-            ) : (
+            {markPrimaryIsAll ? (
               <CheckCircleIcon className="size-4" />
+            ) : (
+              <MarkAboveReadIcon className="size-4" />
             )}
           </button>
           <button
@@ -381,11 +404,17 @@ export function EntryListHeader({
           ) : null}
           {onMarkAboveVisibleRead ? (
             <MobileActionSheetItem
-              icon={<CheckCircleIcon className="size-5" />}
-              label={t("entry.mark_all_read")}
+              icon={
+                markPrimaryIsAll ? (
+                  <MarkAboveReadIcon className="size-5" />
+                ) : (
+                  <CheckCircleIcon className="size-5" />
+                )
+              }
+              label={secondaryMarkLabel}
               onClick={() => {
                 setMoreOpen(false);
-                onMarkAllRead();
+                secondaryMarkAction();
               }}
             />
           ) : null}
@@ -726,18 +755,26 @@ export function EntryListHeader({
             <ContextMenuTrigger asChild>
               <button
                 type="button"
-                onClick={onMarkAboveVisibleRead}
-                title={t("entry.mark_visible_above_read")}
-                aria-label={t("entry.mark_visible_above_read")}
+                onClick={primaryMarkAction}
+                title={primaryMarkLabel}
+                aria-label={primaryMarkLabel}
                 className="flex size-8 items-center justify-center rounded-full transition-colors duration-200 hover:bg-item-hover active:scale-95"
               >
-                <MarkAboveReadIcon className="size-4" />
+                {markPrimaryIsAll ? (
+                  <CheckCircleIcon className="size-4" />
+                ) : (
+                  <MarkAboveReadIcon className="size-4" />
+                )}
               </button>
             </ContextMenuTrigger>
             <ContextMenuContent>
-              <ContextMenuItem onClick={onMarkAllRead}>
-                <CheckCircleIcon className="size-4 shrink-0 text-muted-foreground" />
-                {t("entry.mark_all_read")}
+              <ContextMenuItem onClick={secondaryMarkAction}>
+                {markPrimaryIsAll ? (
+                  <MarkAboveReadIcon className="size-4 shrink-0 text-muted-foreground" />
+                ) : (
+                  <CheckCircleIcon className="size-4 shrink-0 text-muted-foreground" />
+                )}
+                {secondaryMarkLabel}
               </ContextMenuItem>
             </ContextMenuContent>
           </ContextMenu>

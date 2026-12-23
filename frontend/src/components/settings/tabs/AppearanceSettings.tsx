@@ -709,6 +709,8 @@ export function AppearanceSettings() {
   const iconRadius = useUISettingKey("iconRadius");
   const unreadStyle = useUISettingKey("unreadStyle");
   const sidebarFeedAppearance = useUISettingKey("sidebarFeedAppearance");
+  // 头部「已读」按钮左键执行哪个动作：all=全部标记已读（默认）/ above=可视区域以上标为已读
+  const markReadAction = useUISettingKey("markReadAction");
   // 2026-10-09 改法 A：按视图「滚动标已读」合并成一行四档 —— 四档的读写都收在 hook 里
   const { perViewChoice: scrollReadPerViewChoice, setPerViewChoice } =
     useScrollReadSetting();
@@ -1457,6 +1459,25 @@ export function AppearanceSettings() {
         description={t("appearance_view.description")}
       >
         <div className="space-y-2.5">
+          {/* 全局：头部「已读」按钮左键的动作（右键菜单始终给另一个）。跨视图设置，单独一张卡放最上。 */}
+          <div className="rounded-xl border border-border/60 bg-background/40 p-2">
+            <SettingRow
+              label={t("appearance_view.mark_read_action")}
+              hint={t("appearance_view.mark_read_action_hint")}
+            >
+              <SegmentedControl
+                className="shrink-0"
+                value={markReadAction ?? "all"}
+                onValueChange={(value) =>
+                  setUISetting("markReadAction", value as "all" | "above")
+                }
+                options={[
+                  { value: "all", label: t("entry.mark_all_read") },
+                  { value: "above", label: t("entry.mark_visible_above_read") },
+                ]}
+              />
+            </SettingRow>
+          </div>
           {(
             ["article", "picture", "notification", "social", "video"] as ContentType[]
           ).map(
