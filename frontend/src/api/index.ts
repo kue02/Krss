@@ -817,6 +817,9 @@ export async function listEntries(
   if (params.mutedOnly) {
     searchParams.set("mutedOnly", "true");
   }
+  if (params.sort) {
+    searchParams.set("sort", params.sort);
+  }
   if (params.limit !== undefined) {
     searchParams.set("limit", String(params.limit));
   }
@@ -843,6 +846,7 @@ export async function countEntries(
   if (params.hasThumbnail) searchParams.set("hasThumbnail", "true");
   if (params.includeMuted) searchParams.set("includeMuted", "true");
   if (params.mutedOnly) searchParams.set("mutedOnly", "true");
+  if (params.sort) searchParams.set("sort", params.sort);
   const queryString = searchParams.toString();
   const path = queryString ? `/api/entries/count?${queryString}` : "/api/entries/count";
   return request<EntryCountResponse>(path, { signal });
@@ -1146,6 +1150,65 @@ export async function getQualityLabels(
 export async function rescoreEntryQuality(id: string): Promise<void> {
   await request<{ status: string }>(`/api/entries/${id}/quality/rescore`, {
     method: "POST",
+  });
+}
+
+// ---------- 阅读判定层（阅读画像 + 值得读分组） ----------
+
+/** 阅读画像：两段自然语言（想看什么 / 不想看什么）；两段都空 = 不判定。 */
+export interface ReadingProfile {
+  interests: string;
+  skip: string;
+}
+
+/** 单条条目的阅读判定结果（只读；未判定的条目不出现在返回里）。 */
+export interface DecisionLabel {
+  entryId: string;
+  /** 0..1：想读程度（4 档概率加权位置） */
+  want: number;
+  /** 0..1：命中「不想看」画像的概率 */
+  skipProb: number;
+  confidence: number;
+}
+
+/** 读取阅读画像（GET /api/ai/reading-profile）。两段都空表示尚未配置。 */
+export async function getReadingProfile(): Promise<ReadingProfile> {
+  return request<ReadingProfile>("/api/ai/reading-profile");
+}
+
+/** 保存阅读画像（PUT /api/ai/reading-profile）；每段 ≤4000 字由后端校验。 */
+export async function saveReadingProfile(
+  profile: ReadingProfile,
+): Promise<ReadingProfile> {
+  return request<ReadingProfile>("/api/ai/reading-profile", {
+    method: "PUT",
+    body: JSON.stringify(profile),
+  });
+}
+
+/**
+ * 批量取已落库的阅读判定标签（GET /api/ai/decision/labels?entryIds=1,2）。
+ * 只返回已判定的条目；未判定的不在返回值里，调用方按「普通」归组。
+ */
+export async function getDecisionLabels(
+  entryIds: string[],
+): Promise<DecisionLabel[]> {
+  if (entryIds.length === 0) return [];
+  const query = encodeURIComponent(entryIds.join(","));
+  const data = await request<{ items: DecisionLabel[] | null }>(
+    `/api/ai/decision/labels?entryIds=${query}`,
+  );
+  return data.items ?? [];
+}
+
+/**
+ * 后台异步重判：把「没有判定记录 或 画像已过期」的条目排队重打。
+ * 返回排队条数；判定结果随后由列表按 labels 接口拉取。
+ */
+export async function rescoreDecisions(limit = 200): Promise<{ queued: number }> {
+  return request<{ queued: number }>("/api/ai/decision/rescore", {
+    method: "POST",
+    body: JSON.stringify({ limit }),
   });
 }
 

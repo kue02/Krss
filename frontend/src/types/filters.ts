@@ -36,6 +36,7 @@ export const FILTER_CONDITION_FIELDS = [
   "ai_category",
   "ai_is_ad",
   "ai_is_clickbait",
+  "intent",
 ] as const;
 
 export type FilterConditionField = (typeof FILTER_CONDITION_FIELDS)[number];
@@ -51,6 +52,7 @@ export const FILTER_CONDITION_OPERATORS = [
   "is_empty",
   "is_not_empty",
   "is_relevant",
+  "matches",
   "gt",
   "gte",
   "lt",
@@ -129,6 +131,10 @@ export interface FilterRule {
   contentTypes?: ContentType[];
   /** 视图自定义图标：builtin:<key> / emoji:<字符> / data:image/...（用户 11-5） */
   icon?: string;
+  /** 视图排序：缺省 = 最新；`decision` = 按阅读判定分（「值得读」视图）。仅 kind=view 生效 */
+  sort?: "" | "decision";
+  /** 视图：把低判定分的条目收进一行折叠（仅 sort=decision 时生效） */
+  foldLow?: boolean;
   conditions: FilterCondition[];
   actions: FilterActions;
   matchCount: number;
@@ -153,6 +159,10 @@ export interface FilterWritePayload {
   contentTypes?: ContentType[];
   /** 视图自定义图标：builtin:<key> / emoji:<字符> / data:image/...（用户 11-5） */
   icon?: string;
+  /** 视图排序：缺省 = 最新；`decision` = 按阅读判定分。仅 kind=view 生效 */
+  sort?: "" | "decision";
+  /** 视图：折叠低判定分条目（仅 sort=decision 时生效） */
+  foldLow?: boolean;
   conditions: FilterCondition[];
   actions: FilterActions;
 }
@@ -168,6 +178,10 @@ export interface FilterDraft {
   contentTypes?: ContentType[];
   /** 视图自定义图标（用户 11-5） */
   icon?: string;
+  /** 视图排序：缺省 = 最新；`decision` = 按阅读判定分 */
+  sort?: "" | "decision";
+  /** 视图：折叠低判定分条目 */
+  foldLow?: boolean;
   conditions: FilterCondition[];
   actions: FilterActions;
   /** 模型的一句话解释 */
