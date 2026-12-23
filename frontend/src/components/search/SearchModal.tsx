@@ -15,7 +15,13 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { SearchIcon } from "@/components/ui/icons";
 import { formatRelativeTime } from "@/lib/date-utils";
 import { FeedAvatar } from "@/components/ui/feed-avatar";
+import { SelectableEntryRow } from "@/components/entry-list/SelectableEntryRow";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import {
+  ENTRY_SELECTION_LIMIT,
+  useFilterEntrySelectionStore,
+} from "@/stores/filter-entry-selection-store";
+import { showToast } from "@/stores/toast-store";
 import type { Entry } from "@/types/api";
 
 interface SearchModalProps {
@@ -43,6 +49,9 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const { selectEntry, selectFeed, selection } = useSelection();
+  /** 页面内选条目模式：搜索/翻页照常，点结果 = 勾选条目、不关弹窗（跨视图累积） */
+  const entrySelectionActive = useFilterEntrySelectionStore((state) => state.active);
+  const toggleEntry = useFilterEntrySelectionStore((state) => state.toggleEntry);
   const { data: feeds } = useFeeds();
   const r18Protection = useUISettingKey("r18Protection");
   const { data: folders } = useFolders();
@@ -231,6 +240,17 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
       if (tab === "articles") {
         const entry = entries[index];
         if (!entry) return;
+        if (entrySelectionActive) {
+          const result = toggleEntry(entry);
+          if (result === "limit") {
+            showToast(
+              t("automation.preview_selection_max_reached", {
+                max: ENTRY_SELECTION_LIMIT,
+              }),
+            );
+          }
+          return;
+        }
         onOpenChange(false);
         if (!entry.read) markAsRead({ id: entry.id, read: true });
         selectEntry(entry.id);
@@ -251,16 +271,19 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
       selectFeed(feed.id, undefined, feed.type);
     },
     [
-      tab,
-      entries,
-      feedResults,
-      markAsRead,
-      selectEntry,
-      selectFeed,
-      folderNameById,
-      expandAll,
-      onOpenChange,
-    ],
+        tab,
+        entries,
+        feedResults,
+        markAsRead,
+        selectEntry,
+        selectFeed,
+        folderNameById,
+        expandAll,
+        onOpenChange,
+        entrySelectionActive,
+        toggleEntry,
+        t,
+      ],
   );
 
   const handleInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -368,8 +391,12 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
               {tab === "articles" ? (
                 <>
                   {entries.map((entry, index) => (
-                    <button
+                    <SelectableEntryRow
                       key={entry.id}
+                      entry={entry}
+                      checkboxClassName="ml-0.5 self-center"
+                    >
+                    <button
                       type="button"
                       onClick={() => handleSelect(index)}
                       className={cn(
@@ -418,6 +445,7 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                           : ""}
                       </span>
                     </button>
+                    </SelectableEntryRow>
                   ))}
                   {hasMore ? (
                     <button

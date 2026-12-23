@@ -1728,6 +1728,16 @@ export async function previewFilter(
 }
 
 /**
+ * 清空 AI 条件判定缓存（entry_ai_judgements：intent / ai_relevance）。
+ * 后端挂在需要登录的 /api 组下；不含阅读判定缓存 entry_ai_decision。返回清掉的条数。
+ */
+export async function clearAIJudgements(): Promise<{ deleted: number }> {
+  return request<{ deleted: number }>("/api/ai/judgements/clear", {
+    method: "POST",
+  });
+}
+
+/**
  * 撤销规则影响。options.entryIds 为空 = 全部（老行为）；
  * includeStarred 时连「规则当初加过的星」一起撤（用户 11-23 / 11-3）。
  */

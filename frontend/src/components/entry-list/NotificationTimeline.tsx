@@ -10,6 +10,7 @@ import { FeedIcon } from "@/components/ui/feed-icon";
 import { useEntrySourceJump } from "./entry-source-jump";
 import { EntryToc } from "@/components/entry-content/EntryToc";
 import { NotificationBodyPreview } from "./NotificationBodyPreview";
+import { SelectableEntryRow } from "./SelectableEntryRow";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
 import { QualityBadges } from "./quality-badges";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -1550,6 +1551,7 @@ export function NotificationTimeline({
 
         const entry = row.entry;
         const card = (
+          <SelectableEntryRow entry={entry} checkboxClassName="ml-1 mt-3">
           <TimelineCard
             entry={entry}
             feed={feeds.get(entry.feedId)}
@@ -1587,6 +1589,7 @@ export function NotificationTimeline({
             autoTranslate={autoTranslate}
             targetLanguage={targetLanguage}
           />
+          </SelectableEntryRow>
         );
 
         return (

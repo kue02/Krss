@@ -28,6 +28,7 @@ vi.mock("@/hooks/useFolders", () => ({
 
 vi.mock("@/hooks/useFilters", () => ({
   useFilters: () => ({ data: [] }),
+  useClearAIJudgements: () => ({ mutate: vi.fn(), isPending: false }),
   useFilterPreview: () => ({
     mutate: previewMutate,
     isPending: false,

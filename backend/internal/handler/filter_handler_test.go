@@ -2,6 +2,7 @@ package handler_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
@@ -432,4 +433,40 @@ func TestFilterHandler_Create_ViewScopeReturnsContentType(t *testing.T) {
 	assertJSONResponse(t, rec, http.StatusCreated, &resp)
 	require.NotNil(t, resp.ScopeID)
 	require.Equal(t, "article", *resp.ScopeID)
+}
+
+// POST /api/ai/judgements/clear：返回清掉的缓存条数，供预览页「清除判定缓存」按钮反馈。
+func TestFilterHandler_ClearAIJudgements_Success(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockService := mock.NewMockFilterService(ctrl)
+	h := handler.NewFilterHandlerHelper(mockService)
+	mockService.EXPECT().ClearAIJudgements(gomock.Any()).Return(int64(12), nil)
+
+	e := newTestEcho()
+	c, rec := newTestContext(e, newJSONRequest(http.MethodPost, "/ai/judgements/clear", nil))
+
+	require.NoError(t, h.ClearAIJudgements(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var resp struct {
+		Deleted int64 `json:"deleted"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.EqualValues(t, 12, resp.Deleted)
+}
+
+func TestFilterHandler_ClearAIJudgements_Error(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockService := mock.NewMockFilterService(ctrl)
+	h := handler.NewFilterHandlerHelper(mockService)
+	mockService.EXPECT().ClearAIJudgements(gomock.Any()).Return(int64(0), errors.New("db down"))
+
+	e := newTestEcho()
+	c, rec := newTestContext(e, newJSONRequest(http.MethodPost, "/ai/judgements/clear", nil))
+
+	require.NoError(t, h.ClearAIJudgements(c))
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
 }

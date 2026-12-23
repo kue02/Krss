@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   applyFilterToHistory,
+  clearAIJudgements,
   createFilter,
   createFilterException,
   deleteFilter,
@@ -90,6 +91,13 @@ export function useFilterPreview() {
         variables.limit ?? 200,
         variables.entryIds,
       ),
+  });
+}
+
+/** 清空 AI 条件判定缓存（预览页「清除判定缓存」按钮用）：只清 intent / ai_relevance 缓存 */
+export function useClearAIJudgements() {
+  return useMutation({
+    mutationFn: () => clearAIJudgements(),
   });
 }
 

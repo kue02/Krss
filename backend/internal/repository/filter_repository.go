@@ -58,6 +58,9 @@ type FilterRepository interface {
 	GetAIJudgement(ctx context.Context, entryID int64, questionHash string) (verdict bool, found bool, err error)
 	// SaveAIJudgement 落一条判定缓存（同条目同问题只问一次模型）。
 	SaveAIJudgement(ctx context.Context, entryID int64, questionHash string, verdict bool, model string, at time.Time) error
+	// ClearAIJudgements 清空 AI 条件判定缓存（entry_ai_judgements：intent / ai_relevance 两类），返回删除行数。
+	// 不影响阅读判定缓存（entry_ai_decision），也不改任何规则 / 条目状态。
+	ClearAIJudgements(ctx context.Context) (int64, error)
 }
 
 type filterRepository struct {
@@ -320,6 +323,16 @@ func (r *filterRepository) SaveAIJudgement(ctx context.Context, entryID int64, q
 		ON CONFLICT(entry_id, question_hash) DO UPDATE SET verdict = excluded.verdict`,
 		snowflake.NextID(), entryID, questionHash, boolToInt(verdict), model, formatTime(at))
 	return err
+}
+
+// ClearAIJudgements 清空 AI 条件判定缓存（intent / ai_relevance），返回删除的缓存行数。
+// 只动 entry_ai_judgements；entry_ai_decision（阅读判定缓存）与业务表一律不碰。
+func (r *filterRepository) ClearAIJudgements(ctx context.Context) (int64, error) {
+	result, err := r.db.ExecContext(ctx, `DELETE FROM entry_ai_judgements`)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 // ListRevertImpact 撤销影响清单：与 ListMatchedEntryIDs 同一口径（最近一次命中、且条目当前仍归它管），

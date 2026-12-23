@@ -74,6 +74,21 @@ func (mr *MockFilterServiceMockRecorder) ApplyToHistory(ctx, filterID, limit any
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ApplyToHistory", reflect.TypeOf((*MockFilterService)(nil).ApplyToHistory), ctx, filterID, limit)
 }
 
+// ClearAIJudgements mocks base method.
+func (m *MockFilterService) ClearAIJudgements(ctx context.Context) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClearAIJudgements", ctx)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ClearAIJudgements indicates an expected call of ClearAIJudgements.
+func (mr *MockFilterServiceMockRecorder) ClearAIJudgements(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClearAIJudgements", reflect.TypeOf((*MockFilterService)(nil).ClearAIJudgements), ctx)
+}
+
 // CountViewMatches mocks base method.
 func (m *MockFilterService) CountViewMatches(ctx context.Context, contentType *string) (map[int64]int, error) {
 	m.ctrl.T.Helper()

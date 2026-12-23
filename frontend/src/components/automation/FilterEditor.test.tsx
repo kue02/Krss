@@ -1,17 +1,24 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, cleanup, fireEvent, screen, act, waitFor } from "@testing-library/react";
 import { FilterEditor } from "./FilterEditor";
-import type { FilterWritePayload } from "@/types/filters";
+import type {
+  FilterPreviewResult,
+  FilterWritePayload,
+} from "@/types/filters";
+import type { Entry } from "@/types/api";
+import type { FilterEditorResume } from "@/stores/filter-editor-store";
 import type { PluginContribution, PluginMeta } from "@/plugins/types";
 
 const {
   previewMutate,
+  clearJudgementsMutate,
   fetchPluginsMock,
   fetchPluginViewsMock,
   invokeMutate,
   footerContributions,
 } = vi.hoisted(() => ({
   previewMutate: vi.fn(),
+  clearJudgementsMutate: vi.fn(),
   fetchPluginsMock: vi.fn(),
   fetchPluginViewsMock: vi.fn(),
   invokeMutate: vi.fn(),
@@ -56,11 +63,16 @@ vi.mock("@/hooks/useFilters", () => ({
     isPending: false,
     isError: false,
   }),
+  useClearAIJudgements: () => ({
+    mutate: clearJudgementsMutate,
+    isPending: false,
+  }),
 }));
 
 afterEach(cleanup);
 beforeEach(() => {
-  previewMutate.mockClear();
+  previewMutate.mockReset();
+  clearJudgementsMutate.mockReset();
   invokeMutate.mockReset();
   footerContributions.current = [];
   fetchPluginsMock.mockReset();
@@ -454,6 +466,138 @@ describe("FilterEditor", () => {
     expect(screen.getByText("寒潮预警")).toBeTruthy();
     expect(screen.getByText(/天气预警/)).toBeTruthy();
     expect(screen.getByText("automation.action_mute")).toBeTruthy();
+  });
+
+  it("AI 判定块有「清除判定缓存」：先弹确认，确认后调用接口并显示已清除反馈", async () => {
+    previewMutate.mockImplementation(
+      (_payload: unknown, options: { onSuccess: (result: unknown) => void }) => {
+        options.onSuccess({
+          scanned: 200,
+          matchedCount: 1,
+          muteCount: 1,
+          markReadCount: 0,
+          starCount: 0,
+          aiSampleTotal: 200,
+          aiJudged: 40,
+          aiNew: 40,
+          aiCached: 0,
+          aiUnjudged: 160,
+          aiSkipReasons: [],
+          matched: [],
+        });
+      },
+    );
+    clearJudgementsMutate.mockImplementation(
+      (_vars: unknown, options: { onSuccess: (result: { deleted: number }) => void }) => {
+        options.onSuccess({ deleted: 37 });
+      },
+    );
+
+    render(
+      <FilterEditor
+        initial={draft({
+          conditions: [
+            { field: "intent", operator: "matches", value: "天气预警", logic: "or" },
+          ],
+        })}
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("automation.preview"));
+    await screen.findByTestId("filter-preview-panel");
+
+    fireEvent.click(screen.getByTestId("filter-preview-clear-judgements"));
+    expect(clearJudgementsMutate).not.toHaveBeenCalled();
+    expect(screen.getByText("automation.preview_cache_confirm_title")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("filter-preview-clear-judgements-confirm"));
+    await waitFor(() => {
+      expect(clearJudgementsMutate).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByTestId("filter-preview-cache-feedback").textContent).toBe(
+      "automation.preview_cache_cleared",
+    );
+  });
+
+  it("点「选择条目…」不再开弹窗，而是把当前草稿与预览态交给 onEnterSelection 进入页面内选择模式", async () => {
+    const onEnterSelection = vi.fn();
+    render(
+      <FilterEditor
+        initial={draft({ name: "选条目规则" })}
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+        onEnterSelection={onEnterSelection}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("automation.preview_tab_preview"));
+    fireEvent.click(screen.getByText("automation.preview_select_entries"));
+
+    expect(onEnterSelection).toHaveBeenCalledTimes(1);
+    const context = onEnterSelection.mock.calls[0]?.[0] as {
+      payload: FilterWritePayload;
+      previewResult: unknown;
+      selectedEntries: unknown[];
+    };
+    expect(context.payload.name).toBe("选条目规则");
+    expect(context.previewResult).toBeNull();
+    expect(context.selectedEntries).toEqual([]);
+  });
+
+  it("从选择模式带条目回来时：effect 延后触发一次所选预览，并用结果撑起预览面板", async () => {
+    const entry = {
+      id: "entry-1",
+      feedId: "feed-1",
+      title: "所选条目",
+      read: false,
+      starred: false,
+      muted: false,
+      createdAt: "2026-12-23T08:00:00Z",
+      updatedAt: "2026-12-23T08:00:00Z",
+    } satisfies Entry;
+    const result: FilterPreviewResult = {
+      scanned: 1,
+      matchedCount: 0,
+      muteCount: 0,
+      markReadCount: 0,
+      starCount: 0,
+      matched: [],
+      results: [],
+    };
+    previewMutate.mockImplementation(
+      (
+        vars: { entryIds?: string[] },
+        options: { onSuccess: (value: FilterPreviewResult) => void },
+      ) => {
+        expect(vars.entryIds).toEqual(["entry-1"]);
+        options.onSuccess(result);
+      },
+    );
+    const resume: FilterEditorResume = {
+      token: 7,
+      mode: "preview",
+      entries: [entry],
+      previewResult: null,
+      selectedEntries: [entry],
+      baseDraft: draft(),
+    };
+
+    render(
+      <FilterEditor
+        initial={draft()}
+        resume={resume}
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(previewMutate).toHaveBeenCalledTimes(1);
+    });
+    await screen.findByTestId("filter-preview-panel");
+    expect(previewMutate).toHaveBeenCalledTimes(1);
   });
 
   it("保存时提交去掉首尾空格的名称", () => {

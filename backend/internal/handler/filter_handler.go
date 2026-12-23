@@ -33,6 +33,9 @@ func (h *FilterHandler) RegisterRoutes(g *echo.Group) {
 	g.PATCH("/filters/:id", h.Update)
 	g.DELETE("/filters/:id", h.Delete)
 	g.POST("/filters/preview", h.Preview)
+	// 清空 AI 条件判定缓存（entry_ai_judgements）。挂在 /api 鉴权组下，需登录；
+	// 范围仅 AI 条件判定缓存（intent / ai_relevance），不含阅读判定缓存 entry_ai_decision。
+	g.POST("/ai/judgements/clear", h.ClearAIJudgements)
 	g.POST("/filters/:id/apply", h.ApplyToHistory)
 	g.POST("/filters/:id/revert", h.Revert)
 	g.GET("/filters/:id/impact", h.RevertImpact)
@@ -140,6 +143,11 @@ type filterPreviewResponse struct {
 
 type filterRevertResponse struct {
 	Reverted int64 `json:"reverted"`
+}
+
+// aiJudgementsClearResponse 清空 AI 条件判定缓存的返回：deleted = 本次删掉的 entry_ai_judgements 行数。
+type aiJudgementsClearResponse struct {
+	Deleted int64 `json:"deleted"`
 }
 
 // filterRevertRequest 撤销的勾选（用户 11-23：可以只撤其中几条）。
@@ -391,6 +399,28 @@ func (h *FilterHandler) Preview(c echo.Context) error {
 		}
 	}
 	return c.JSON(http.StatusOK, response)
+}
+
+// ClearAIJudgements 清空 AI 条件判定缓存（预览页「清除判定缓存」按钮）。
+//
+// 权限：挂在 /api 鉴权组下，需登录（单用户实例即管理员，无额外角色）。
+// 范围：只清 entry_ai_judgements（AI 条件 intent / ai_relevance 的判定缓存），返回删除行数；
+// 不碰阅读判定缓存 entry_ai_decision、不碰 filter_matches / entries / filters。
+// 清完后同一规则下次预览会重新调用模型判定（aiNew 全量、aiCached 归零）。
+//
+// @Summary Clear AI condition judgement cache
+// @Description Delete all cached AI condition judgements (intent / ai_relevance). Does not touch reading decision cache (entry_ai_decision).
+// @Tags filters
+// @Produce json
+// @Success 200 {object} aiJudgementsClearResponse
+// @Router /ai/judgements/clear [post]
+func (h *FilterHandler) ClearAIJudgements(c echo.Context) error {
+	deleted, err := h.service.ClearAIJudgements(c.Request().Context())
+	if err != nil {
+		return writeFilterError(c, err)
+	}
+	logger.Info("ai judgement cache cleared", "module", "handler", "action", "clear", "resource", "entry_ai_judgements", "result", "ok", "deleted", deleted)
+	return c.JSON(http.StatusOK, aiJudgementsClearResponse{Deleted: deleted})
 }
 
 func toFilterPreviewItem(item service.FilterPreviewItem) filterPreviewItem {

@@ -130,6 +130,9 @@ type FilterService interface {
 	Update(ctx context.Context, id int64, params FilterWriteParams) (model.Filter, error)
 	Delete(ctx context.Context, id int64, revert bool) (int64, error)
 	Preview(ctx context.Context, params FilterWriteParams, limit int) (FilterPreviewResult, error)
+	// ClearAIJudgements 清空 AI 条件判定缓存（entry_ai_judgements：intent / ai_relevance），返回清掉条数。
+	// 范围只有预览用的 AI 条件判定缓存，不含阅读判定缓存 entry_ai_decision。
+	ClearAIJudgements(ctx context.Context) (int64, error)
 	// CountViewMatches 数每条「视图」（filters.kind = view）当前命中的条目数 —— 侧栏「收藏 / 视图」的数量角标用。
 	// contentType 非 nil 时只数该内容类型（与列表跟进当前内容类型的行为一致）。
 	CountViewMatches(ctx context.Context, contentType *string) (map[int64]int, error)
@@ -502,6 +505,17 @@ func (s *filterService) CountViewMatches(ctx context.Context, contentType *strin
 	logger.Debug("filter view counts", "module", "service", "action", "count", "resource", "filter", "result", "ok",
 		"views", len(views), "scanned", len(candidates))
 	return counts, nil
+}
+
+// ClearAIJudgements 清空 AI 条件判定缓存（intent / ai_relevance），返回删除的缓存条数。
+// 下次预览同一条件会全部重新调用模型判定（aiNew 增加、aiCached 归零）；不写规则、不改条目状态。
+func (s *filterService) ClearAIJudgements(ctx context.Context) (int64, error) {
+	n, err := s.filters.ClearAIJudgements(ctx)
+	if err != nil {
+		return 0, err
+	}
+	logger.Info("ai judgements cleared", "module", "service", "action", "clear", "resource", "entry_ai_judgements", "deleted", n)
+	return n, nil
 }
 
 func (s *filterService) Preview(ctx context.Context, params FilterWriteParams, limit int) (FilterPreviewResult, error) {

@@ -18,6 +18,7 @@ import { selectionToParams, type SelectionType } from "@/hooks/useSelection";
 import { flattenUniqueEntries } from "@/lib/entry-pagination";
 import { cn } from "@/lib/utils";
 import { useImageDimensionsStore } from "@/stores/image-dimensions-store";
+import { SelectableEntryRow } from "@/components/entry-list/SelectableEntryRow";
 import { PictureItem } from "./PictureItem";
 import { PictureHoverList } from "@/components/picture-hover/PictureHoverList";
 import { PictureWall } from "@/components/picture-wall/PictureWall";
@@ -341,13 +342,15 @@ export function PictureMasonry({
       if (!item?.entry) return null;
       return (
         <div data-entry-id={item.entry.id}>
-          <PictureItem
-            entry={item.entry}
-            feed={item.feed}
-            square={isGrid}
-            gallery={gallery}
-            onSelectFeedFromEntry={onSelectFeedFromEntry}
-          />
+          <SelectableEntryRow entry={item.entry} checkboxClassName="ml-1 mt-2">
+            <PictureItem
+              entry={item.entry}
+              feed={item.feed}
+              square={isGrid}
+              gallery={gallery}
+              onSelectFeedFromEntry={onSelectFeedFromEntry}
+            />
+          </SelectableEntryRow>
         </div>
       );
     },

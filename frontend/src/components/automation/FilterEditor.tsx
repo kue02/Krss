@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  AlertDialog,
   Button,
   Checkbox,
   Input,
@@ -20,6 +21,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Target,
+  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -32,7 +34,6 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select } from "@/components/ui/select";
 import { ViewIconPicker } from "@/components/automation/ViewIconPicker";
 import { ScopeMultiPicker } from "@/components/automation/ScopeMultiPicker";
-import { EntryPickerDialog } from "@/components/automation/EntryPickerDialog";
 import { ViewIcon } from "@/components/automation/ViewIcon";
 import { PluginActionFields } from "@/components/automation/PluginActionFields";
 import { PluginSlot } from "@/plugins/PluginSlot";
@@ -40,7 +41,7 @@ import { CONTENT_TYPE_ORDER, contentTypeMeta } from "@/lib/content-type-meta";
 import type { ContentType, Entry } from "@/types/api";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useFolders } from "@/hooks/useFolders";
-import { useFilterPreview } from "@/hooks/useFilters";
+import { useClearAIJudgements, useFilterPreview } from "@/hooks/useFilters";
 import { fetchPluginViews, fetchPlugins } from "@/plugins/api";
 import type { PluginActionMeta, PluginMeta, PluginView } from "@/plugins/types";
 import {
@@ -59,6 +60,7 @@ import {
   type FilterScopeType,
   type FilterWritePayload,
 } from "@/types/filters";
+import type { FilterEditorResume } from "@/stores/filter-editor-store";
 
 interface FilterEditorProps {
   initial: FilterWritePayload;
@@ -93,6 +95,16 @@ interface FilterEditorProps {
     payload: FilterWritePayload,
   ) => Promise<string | void> | string | void;
   onCancel: () => void;
+  /** 点「选择条目…」：进入页面内选择模式，把当前草稿与预览态交给外壳保存 */
+  onEnterSelection?: (context: {
+    payload: FilterWritePayload;
+    previewResult: FilterPreviewResult | null;
+    selectedEntries: Entry[];
+  }) => void;
+  /** 从页面内选择模式回来时的一次性恢复指令（自动预览 / 恢复取消前预览态） */
+  resume?: FilterEditorResume | null;
+  /** 脏判定基准；不传 = initial（从选择模式回来时 initial 是最新草稿，基准是来源最初草稿） */
+  dirtyBase?: FilterWritePayload | null;
 }
 
 /** 正反成对的动作（勾了正就禁用反，同一条规则里互斥）；xxxUrl / 插件动作不是开关，排除在外 */
@@ -159,11 +171,15 @@ export function FilterEditor({
   onPayloadChange,
   onSubmit,
   onCancel,
+  onEnterSelection,
+  resume = null,
+  dirtyBase = null,
 }: FilterEditorProps) {
   const { t } = useTranslation();
   const { data: feeds } = useFeeds();
   const { data: folders } = useFolders();
   const preview = useFilterPreview();
+  const clearJudgements = useClearAIJudgements();
 
   const isView = kind === "view";
 
@@ -172,13 +188,22 @@ export function FilterEditor({
   /** 「只保留匹配」与「静音」互斥：前者已把不匹配的静音，再叠静音等于全静音 */
   const keepOnlyBlocksMute = Boolean(draft.actions.keepOnly);
   const [previewResult, setPreviewResult] =
-    useState<FilterPreviewResult | null>(null);
+    useState<FilterPreviewResult | null>(resume?.previewResult ?? null);
   const [validationError, setValidationError] = useState<string | null>(null);
   /** 编辑区两个页签：「规则」编辑全部字段，「预览」把干跑结果当一等内容展示 */
-  const [activeTab, setActiveTab] = useState<"rule" | "preview">("rule");
-  /** 手动选择条目预览：弹窗开关 + 当前这批所选条目（用于顶部摘要与“清除所选”） */
-  const [entryPickerOpen, setEntryPickerOpen] = useState(false);
-  const [selectedEntries, setSelectedEntries] = useState<Entry[]>([]);
+  const [activeTab, setActiveTab] = useState<"rule" | "preview">(
+    resume ? "preview" : "rule",
+  );
+  /** 页面内选择模式选回来的条目：用于顶部摘要与「清除所选」 */
+  const [selectedEntries, setSelectedEntries] = useState<Entry[]>(
+    resume?.selectedEntries ?? [],
+  );
+  /** 清除 AI 判定缓存：确认弹窗 + 清掉后的反馈（成功条数 / 失败原因） */
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [cacheFeedback, setCacheFeedback] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
 
   /**
    * 55-14：插件贡献的动作。清单来自 `GET /api/plugins` —— 只把**已启用插件里已启用的动作**
@@ -547,7 +572,7 @@ export function FilterEditor({
           .sort(([a], [b]) => a.localeCompare(b)),
       ),
     });
-  const initialSignature = signature(initial);
+  const initialSignature = signature(dirtyBase ?? initial);
   const payload = buildPayload();
   const payloadSignature = signature(payload);
   const isDirty = payloadSignature !== initialSignature;
@@ -573,6 +598,8 @@ export function FilterEditor({
     const picked = entries && entries.length > 0 ? entries : null;
     const entryIds = picked ? picked.map((entry) => entry.id) : undefined;
     setSelectedEntries(picked ?? []);
+    // 新一轮预览开始：旧的「已清除 N 条」提示让位给新的判定统计
+    setCacheFeedback(null);
     // 立刻切到预览页签：用户马上看到「正在判定…」，而不是站在规则页干等
     setActiveTab("preview");
     preview.mutate(
@@ -583,8 +610,49 @@ export function FilterEditor({
     );
   };
 
+  /**
+   * 从页面内选择模式「用所选预览」回来：自动用所选条目（entryIds）跑一次预览。
+   * key 随 resume.token 变化会重挂载编辑器，这里只消费一次；取消模式靠初始状态恢复，无需重跑。
+   */
+  const consumedResumeRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!resume || consumedResumeRef.current === resume.token) return;
+    if (resume.mode !== "preview" || resume.entries.length === 0) return;
+    // 不能在本 effect 里同步 mutate：StrictMode 会在挂载后立刻执行一轮 effect cleanup，
+    // useMutation 的 MutationObserver 会在 unsubscribe 时与正在进行的 mutation 解绑；
+    // 随后重订阅也不会重新挂回去，结果就是请求已 200 但 isPending 永远停在 loading。
+    // 推迟到下一轮事件循环再触发，确保订阅稳定后再发请求。
+    const timer = window.setTimeout(() => {
+      consumedResumeRef.current = resume.token;
+      runPreview(resume.entries);
+    }, 0);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resume]);
+
   const handlePreview = () => runPreview();
   const hasPerEntryResults = (previewResult?.results?.length ?? 0) > 0;
+
+  const handleClearJudgements = () => {
+    clearJudgements.mutate(undefined, {
+      onSuccess: (result) => {
+        setClearConfirmOpen(false);
+        setCacheFeedback({
+          kind: "success",
+          text: t("automation.preview_cache_cleared", {
+            count: result.deleted,
+          }),
+        });
+      },
+      onError: () => {
+        setClearConfirmOpen(false);
+        setCacheFeedback({
+          kind: "error",
+          text: t("automation.preview_cache_failed"),
+        });
+      },
+    });
+  };
 
   /**
    * 校验 + 标红，返回「有没有问题」。保存按钮与底栏插件按钮（先保存）共用这一份，
@@ -1316,7 +1384,13 @@ export function FilterEditor({
                   size="sm"
                   variant="secondary"
                   isDisabled={preview.isPending}
-                  onPress={() => setEntryPickerOpen(true)}
+                  onPress={() =>
+                    onEnterSelection?.({
+                      payload: buildPayload(),
+                      previewResult,
+                      selectedEntries,
+                    })
+                  }
                 >
                   <ListChecks className="size-3.5" />
                   {t("automation.preview_select_entries")}
@@ -1422,9 +1496,28 @@ export function FilterEditor({
 
             {(previewResult.aiSampleTotal ?? 0) > 0 && (
               <div className="border-b border-border/50 px-4 py-3">
-                <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                  <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />
-                  {t("automation.preview_ai_title")}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
+                    <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />
+                    {t("automation.preview_ai_title")}
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="shrink-0"
+                    isDisabled={clearJudgements.isPending}
+                    onPress={() => setClearConfirmOpen(true)}
+                    data-testid="filter-preview-clear-judgements"
+                  >
+                    {clearJudgements.isPending ? (
+                      <LoaderCircle className="size-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="size-3.5" />
+                    )}
+                    {clearJudgements.isPending
+                      ? t("automation.preview_cache_clearing")
+                      : t("automation.preview_cache_clear")}
+                  </Button>
                 </div>
                 <div className="mt-1 text-xs tabular-nums text-foreground">
                   {t("automation.preview_ai_samples", {
@@ -1435,6 +1528,19 @@ export function FilterEditor({
                     unjudged: previewResult.aiUnjudged ?? 0,
                   })}
                 </div>
+                {cacheFeedback && (
+                  <div
+                    role="status"
+                    data-testid="filter-preview-cache-feedback"
+                    className={
+                      cacheFeedback.kind === "error"
+                        ? "mt-1.5 text-[11px] font-medium text-danger"
+                        : "mt-1.5 text-[11px] font-medium text-success"
+                    }
+                  >
+                    {cacheFeedback.text}
+                  </div>
+                )}
                 {(previewResult.aiSkipReasons ?? []).length > 0 && (
                   <div className="mt-2">
                     <div className="text-[11px] text-muted-foreground">
@@ -1644,7 +1750,13 @@ export function FilterEditor({
                 variant="ghost"
                 className="rounded-[var(--radius)] border border-border"
                 isDisabled={preview.isPending}
-                onPress={() => setEntryPickerOpen(true)}
+                onPress={() =>
+                  onEnterSelection?.({
+                    payload: buildPayload(),
+                    previewResult,
+                    selectedEntries,
+                  })
+                }
               >
                 <ListChecks className="size-3.5" />
                 {t("automation.preview_select_entries_action")}
@@ -1700,13 +1812,53 @@ export function FilterEditor({
         </div>
       </div>
 
-      {entryPickerOpen && (
-        <EntryPickerDialog
-          open
-          onClose={() => setEntryPickerOpen(false)}
-          onConfirm={(entries) => runPreview(entries)}
-        />
-      )}
+      {/* 清除 AI 判定缓存：危险操作先确认，成功后在上方 AI 判定块里显示「已清除 N 条」 */}
+      <AlertDialog>
+        <Button className="hidden" aria-hidden />
+        <AlertDialog.Backdrop
+          isOpen={clearConfirmOpen}
+          onOpenChange={(open) => !open && setClearConfirmOpen(false)}
+        >
+          <AlertDialog.Container>
+            <AlertDialog.Dialog className="max-w-md">
+              <AlertDialog.Header>
+                <AlertDialog.Heading>
+                  {t("automation.preview_cache_confirm_title")}
+                </AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                <div className="text-sm leading-relaxed text-muted-foreground">
+                  {t("automation.preview_cache_confirm_desc")}
+                </div>
+              </AlertDialog.Body>
+              <AlertDialog.Footer>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  isDisabled={clearJudgements.isPending}
+                  onPress={() => setClearConfirmOpen(false)}
+                >
+                  {t("actions.cancel")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  isDisabled={clearJudgements.isPending}
+                  onPress={handleClearJudgements}
+                  data-testid="filter-preview-clear-judgements-confirm"
+                >
+                  {clearJudgements.isPending ? (
+                    <LoaderCircle className="size-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="size-3.5" />
+                  )}
+                  {t("automation.preview_cache_confirm_action")}
+                </Button>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      </AlertDialog>
     </div>
   );
 }
