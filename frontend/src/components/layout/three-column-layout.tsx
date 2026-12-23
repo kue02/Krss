@@ -3,6 +3,7 @@ import {
   useMemo,
   useRef,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useState,
 } from "react";
@@ -239,6 +240,19 @@ export function ThreeColumnLayout({
       setUISetting("entryColWidth", position);
     },
   });
+
+  // 全局底部迷你播放条要避开第一栏（订阅栏）：把当前侧栏宽度写到根元素 CSS 变量，
+  // 侧栏隐藏/拖拽/动画时同步更新（迷你条用 var(--app-sidebar-width) 偏移）。
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty(
+      "--app-sidebar-width",
+      showSidebar ? `${feedColResizable.position}px` : "0px",
+    );
+    return () => {
+      root.style.removeProperty("--app-sidebar-width");
+    };
+  }, [showSidebar, feedColResizable.position]);
 
   // Double-click handlers to reset to defaults
   const handleFeedColDoubleClick = useCallback(() => {

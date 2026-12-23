@@ -20,7 +20,10 @@ import { useIsR18 } from "@/hooks/useIsR18";
 import { R18Blur } from "@/components/r18/R18Blur";
 import { useMobileLongPress } from "@/hooks/useMobileLongPress";
 import { formatDuration } from "@/components/video/video-duration";
-import { usePodcastPlayerStore } from "@/stores/podcast-player-store";
+import {
+  isPodcastCompleted,
+  usePodcastPlayerStore,
+} from "@/stores/podcast-player-store";
 import type { Entry, Feed } from "@/types/api";
 
 interface PodcastEpisodeRowProps {
@@ -84,6 +87,14 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
   const playing = usePodcastPlayerStore((s) => s.playing);
   const isCurrent = track?.entryId === entry.id;
   const isPlayingThis = isCurrent && playing;
+  // 当前这一集直接订阅播放器里的实时进度（只让这一行重渲染）：
+  // 否则退出详情回到列表时，行内进度要等下一次 10 秒落盘才出现。
+  const livePosition = usePodcastPlayerStore((s) =>
+    s.track?.entryId === entry.id ? s.currentTime : null,
+  );
+  const liveDuration = usePodcastPlayerStore((s) =>
+    s.track?.entryId === entry.id ? s.duration : 0,
+  );
 
   const coverSource = entry.thumbnailUrl
     ? getProxiedImageUrl(entry.thumbnailUrl, entry.url ?? undefined)
@@ -101,18 +112,27 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
   const { position, total, completed } = useMemo(() => {
     const savedDuration = progress?.duration ?? 0;
     const totalDuration =
-      savedDuration > 0 ? savedDuration : (entry.durationSeconds ?? 0);
-    const pos = progress?.position ?? 0;
+      (liveDuration > 0 ? liveDuration : savedDuration) ||
+      (entry.durationSeconds ?? 0);
+    const savedCompleted = Boolean(progress?.completed);
+    if (livePosition !== null) {
+      const liveCompleted = isPodcastCompleted(livePosition, totalDuration);
+      return {
+        position: livePosition,
+        total: totalDuration,
+        completed: liveCompleted || (livePosition <= 0 && savedCompleted),
+      };
+    }
     return {
-      position: pos,
+      position: progress?.position ?? 0,
       total: totalDuration,
-      completed: Boolean(progress?.completed),
+      completed: savedCompleted,
     };
-  }, [progress, entry.durationSeconds]);
+  }, [progress, entry.durationSeconds, livePosition, liveDuration]);
   const progressPercent =
     total > 0 ? Math.max(0, Math.min(100, (position / total) * 100)) : 0;
   const showProgress =
-    total > 0 && (completed || (progress?.position ?? 0) > 0);
+    total > 0 && (completed || position > 0);
 
   const handleOpen = useCallback(() => {
     if (preview) return;

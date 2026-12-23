@@ -57,7 +57,11 @@ export function MiniPodcastPlayer() {
   return (
     <div
       data-testid="mini-podcast-player"
-      className="pointer-events-none fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-40 px-2 pb-1 md:bottom-0 md:px-0 md:pb-0"
+      className={cn(
+        "pointer-events-none fixed right-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-0 z-40 px-2 pb-1",
+        // 桌面端：避开第一栏（订阅栏），只盖在右侧内容区上
+        "md:bottom-0 md:left-[calc(var(--app-sidebar-width,0px)+env(safe-area-inset-left,0px))] md:px-0 md:pb-0",
+      )}
     >
       <div
         className={cn(
