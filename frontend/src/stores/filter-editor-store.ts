@@ -115,6 +115,9 @@ export const useFilterEditorStore = create<FilterEditorStore>((set) => ({
         scopeIds: rule.scopeIds,
         contentTypes: rule.contentTypes,
         icon: rule.icon,
+        // 判定排序 / 折叠低判定分必须回填：否则编辑已有视图保存会把这两项冲成默认（实测踩到）。
+        sort: rule.sort,
+        foldLow: rule.foldLow,
         // 老规则缺 logic 时后端按 and 求值（见 filter_service.MatchConditions）；
         // 读回来归一成显式 "and"，避免下方「缺省兜底 or」把老规则误显示成「或」。
         conditions: (rule.conditions ?? []).map((condition) => ({

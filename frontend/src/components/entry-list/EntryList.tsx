@@ -892,7 +892,7 @@ export function EntryList({
   const readingProfileLoading = readingProfile === null && !readingProfileFailed;
   const readingProfileConfigured =
     readingProfile !== null && !isReadingProfileEmpty(readingProfile);
-  const decisionEmptyMessage = !isDecisionView
+  const decisionEmptyMessage = !isDecisionView || isNotificationTimeline
     ? undefined
     : readingProfileFailed || readingProfileLoading
       ? undefined
@@ -906,6 +906,7 @@ export function EntryList({
   );
   const decisionNotice =
     !isDecisionView ||
+    isNotificationTimeline ||
     readingProfileFailed ||
     readingProfileLoading ||
     entries.length === 0
