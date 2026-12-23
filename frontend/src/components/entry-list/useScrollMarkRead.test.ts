@@ -9,6 +9,8 @@ const removeFromUnreadList = vi.fn();
 const removeReadEntriesFromUnreadList = vi.fn();
 
 vi.mock("@/hooks/useEntries", () => ({
+    useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useRecommendedCount: () => ({ data: { count: 0 } }),
   useMarkManyAsRead: () => ({ mutate: markManyAsRead }),
   useRemoveFromUnreadList: () => removeFromUnreadList,
   useRemoveReadEntriesFromUnreadList: () => removeReadEntriesFromUnreadList,

@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import type { ContentType } from "@/types/api";
+import type { ContentType, ListViewType } from "@/types/api";
 import { useGeneralSettings } from "@/hooks/useGeneralSettings";
 import {
   getUISettings,
@@ -50,8 +50,10 @@ export function useScrollReadSetting() {
   );
 
   const resolveFor = useCallback(
-    (contentType: ContentType): boolean => {
-      const override = scrollReadByView?.[contentType];
+    (contentType: ListViewType): boolean => {
+      const recordKey: ContentType | undefined =
+        contentType === "recommended" ? undefined : contentType;
+      const override = recordKey ? scrollReadByView?.[recordKey] : undefined;
       if (override === "off") return false;
       if (override === "on") return true;
       return globalOn;

@@ -1,6 +1,7 @@
 import { forwardRef, memo, useEffect, useRef, useState, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { EntryRuleBadge } from "./EntryRuleBadge";
+import { EntryReasonChips } from "./EntryReasonChips";
 import {
   ChevronDown,
   ChevronsUp,
@@ -10,7 +11,7 @@ import {
   Link2,
   Star,
 } from "lucide-react";
-import { BellOff, ShieldOff, Wand2 } from "lucide-react";
+import { BellOff, ShieldOff, ThumbsDown, Wand2 } from "lucide-react";
 import { Ripple } from "m3-ripple";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
@@ -37,7 +38,7 @@ import {
   UnreadIndicator,
   unreadRowClass,
 } from "@/components/entry-list/unread-indicator";
-import { useMarkAsRead, useMarkAsStarred } from "@/hooks/useEntries";
+import { useMarkAsRead, useMarkAsStarred, useSetNotInterested } from "@/hooks/useEntries";
 import { readToggleAction } from "@/components/entry-list/read-toggle-action";
 import {
   FeedContextMenuItems,
@@ -206,6 +207,7 @@ export function EntryContextMenuContent({
   const exception = useCreateFilterException();
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
+  const setNotInterested = useSetNotInterested();
   const readAction = readToggleAction(!entry.read);
   /**
    * 56-16：这个菜单上的可改控件。宿主登记了 `entry.mark_read` 允许**隐藏**
@@ -237,6 +239,28 @@ export function EntryContextMenuContent({
           )}
         />
         {t(entry.starred ? "entry.unstar" : "entry.star")}
+      </ContextMenuItem>
+      <ContextMenuItem
+        onClick={() =>
+          setNotInterested.mutate(
+            { id: entry.id, value: !entry.notInterested },
+            {
+              onError: () => showToast(t("entry.not_interested_failed")),
+            },
+          )
+        }
+      >
+        <ThumbsDown
+          className={cn(
+            "size-4 shrink-0",
+            entry.notInterested ? "text-primary" : "text-muted-foreground",
+          )}
+        />
+        {t(
+          entry.notInterested
+            ? "entry.not_interested_off"
+            : "entry.not_interested",
+        )}
       </ContextMenuItem>
       {onMarkAbove && (
         <ContextMenuItem onClick={onMarkAbove}>
@@ -866,6 +890,8 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                     {displayTitle}
                   </div>
                 )}
+
+                <EntryReasonChips reasons={entry.reasons} />
 
                 {/* 正文：纯文字 + 300px 折叠（Folo 的 CollapsedSocialMediaItem）。
                     47-5：这里只放「正文段」，引文段在下面的图片画廊之后再渲染。 */}

@@ -71,6 +71,8 @@ vi.mock("@/plugins/useContributions", () => ({
 }));
 
 vi.mock("@/hooks/useEntries", () => ({
+    useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useRecommendedCount: () => ({ data: { count: 0 } }),
   useMarkAsRead: () => ({ mutate: markAsRead }),
   useMarkAsStarred: () => ({ mutate: markAsStarred }),
 }));

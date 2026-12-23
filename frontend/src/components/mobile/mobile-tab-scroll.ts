@@ -1,4 +1,4 @@
-import type { ContentType } from "@/types/api";
+import type { ListViewType } from "@/types/api";
 
 /**
  * 移动端底栏「首击回顶部、再击切全部」的判定。
@@ -22,7 +22,7 @@ export function isMobileListAtTop(
   return getMobileListScrollTop() <= threshold;
 }
 
-export function scrollScopeForType(type: ContentType): MobileTabScrollScope {
+export function scrollScopeForType(type: ListViewType): MobileTabScrollScope {
   return type === "picture" ? "picture" : "entrylist";
 }
 
@@ -58,7 +58,7 @@ export function resolveMobileTabTap({
 }
 
 export interface ApplyMobileTabTapInput extends ResolveMobileTabTapInput {
-  type: ContentType;
+  type: ListViewType;
   scrollToTop: (scope: MobileTabScrollScope) => void;
   closePluginView: () => void;
   selectAll: () => void;

@@ -19,6 +19,8 @@ const {
   getReadingProfile,
   saveReadingProfile,
   rescoreDecisions,
+  learnReadingProfile,
+  clearReadingProfileLearned,
   getAISettings,
   updateAISettings,
   testAIConnection,
@@ -26,9 +28,21 @@ const {
   scoreRecentQuality,
   getQualityHistory,
 } = vi.hoisted(() => ({
-  getReadingProfile: vi.fn(async () => ({ interests: "AI", skip: "广告" })),
+  getReadingProfile: vi.fn(async () => ({
+    interests: "AI",
+    skip: "广告",
+    learned: "",
+    learnedAt: "",
+  })),
   saveReadingProfile: vi.fn(async (p: { interests: string; skip: string }) => p),
   rescoreDecisions: vi.fn(async () => ({ queued: 12 })),
+  learnReadingProfile: vi.fn(async () => ({
+    learned: "常读：独立游戏、机械键盘",
+    learnedAt: "2026-12-23T00:00:00Z",
+    positive: 5,
+    negative: 1,
+  })),
+  clearReadingProfileLearned: vi.fn(async () => ({ learned: "", learnedAt: "" })),
   getAISettings: vi.fn(async () => ({
     provider: "openai",
     apiKey: "",
@@ -59,6 +73,8 @@ vi.mock("@/api", () => ({
   getReadingProfile,
   saveReadingProfile,
   rescoreDecisions,
+  learnReadingProfile,
+  clearReadingProfileLearned,
   getAISettings,
   updateAISettings,
   testAIConnection,
@@ -80,6 +96,8 @@ beforeEach(() => {
   getReadingProfile.mockClear();
   saveReadingProfile.mockClear();
   rescoreDecisions.mockClear();
+  learnReadingProfile.mockClear();
+  clearReadingProfileLearned.mockClear();
 });
 
 describe("AISettings 阅读画像卡片", () => {
@@ -119,6 +137,46 @@ describe("AISettings 阅读画像卡片", () => {
     });
     await waitFor(() => {
       expect(screen.getByText("ai_settings.profile_rescore_queued")).toBeTruthy();
+    });
+  });
+
+  it("点「从阅读记录学习」调用学习接口并回填学习所得", async () => {
+    renderSettings();
+    await waitFor(() => screen.getByDisplayValue("AI"));
+
+    fireEvent.click(screen.getByText("ai_settings.profile_learn"));
+
+    await waitFor(() => {
+      expect(learnReadingProfile).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByText("常读：独立游戏、机械键盘"),
+      ).toBeTruthy();
+    });
+  });
+
+  it("已有学习所得时，清空经二次确认后调用清空接口", async () => {
+    getReadingProfile.mockResolvedValueOnce({
+      interests: "AI",
+      skip: "广告",
+      learned: "常读：独立游戏",
+      learnedAt: "2026-12-23T00:00:00Z",
+    });
+    renderSettings();
+    await waitFor(() => screen.getByDisplayValue("AI"));
+    expect(screen.getByText("常读：独立游戏")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("ai_settings.profile_clear_learned"));
+    // 二次确认弹窗里再点一次确认（toolbar 按钮与弹窗确认按钮文案相同，取后者）
+    const confirmButtons = screen.getAllByText(
+      "ai_settings.profile_clear_learned",
+      { selector: "button" },
+    );
+    fireEvent.click(confirmButtons[1]!);
+
+    await waitFor(() => {
+      expect(clearReadingProfileLearned).toHaveBeenCalledTimes(1);
     });
   });
 });

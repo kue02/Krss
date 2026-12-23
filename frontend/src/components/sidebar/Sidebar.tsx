@@ -53,7 +53,7 @@ import {
 } from "@/hooks/useFolders";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useFeedMenuActions } from "@/hooks/useFeedMenuActions";
-import { useUnreadCounts, useStarredCount } from "@/hooks/useEntries";
+import { useUnreadCounts, useStarredCount, useRecommendedCount } from "@/hooks/useEntries";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import {
   useAllCategoriesOpen,
@@ -61,7 +61,7 @@ import {
 } from "@/hooks/useCategoryState";
 import { useAuth } from "@/hooks/useAuth";
 import type { SelectionType } from "@/hooks/useSelection";
-import type { Folder, Feed, ContentType } from "@/types/api";
+import type { Folder, Feed, ContentType, ListViewType } from "@/types/api";
 import type { PluginView } from "@/plugins/types";
 import {
   useSidebarHotkeys,
@@ -117,8 +117,8 @@ interface SidebarProps {
   onSelectFeed: (feedId: string) => void;
   onSelectFolder: (folderId: string, contentType?: ContentType) => void;
   onSelectStarred: () => void;
-  onSelectAll?: (contentType?: ContentType) => void;
-  contentType: ContentType;
+  onSelectAll?: (contentType?: ListViewType) => void;
+  contentType: ListViewType;
   appearanceSettings?: AppearanceSettings;
   /**
    * 56-28：插件注册的视图（`GET /api/plugins/views`）。缺省空数组 = 切换器上没有「插件」分组，
@@ -246,11 +246,15 @@ function SidebarImpl({
     );
   }, [appearanceSettings]);
 
+  // 订阅/文件夹侧的操作只认真实类型；推荐视图回落 article（新增/归类/保存视图过滤）。
+  const feedContentType: ContentType =
+    contentType === "recommended" ? "article" : contentType;
+
   // Animation direction tracking:
   // 1. direction is a state (set synchronously in effect, BEFORE setTimeout)
   // 2. prevOrderIndexRef tracks contentType's orderIndex (not animatedContentType)
   // 3. animatedContentType update is delayed via setTimeout
-  const orderIndex = visibleContentTypes.indexOf(contentType);
+  const orderIndex = visibleContentTypes.indexOf(feedContentType);
   const prevOrderIndexRef = useRef(-1);
   const [isAnimationReady, setIsAnimationReady] = useState(false);
   const [direction, setDirection] = useState<1 | -1>(1);
@@ -288,16 +292,24 @@ function SidebarImpl({
   } = useFeedMenuActions();
 
   // Filter by content type - use animatedContentType to keep content in sync with animation
+  // 推荐视图是混排，不按类型筛订阅/文件夹。
   const folders = useMemo(
-    () => allFolders.filter((f) => f.type === animatedContentType),
+    () =>
+      animatedContentType === "recommended"
+        ? allFolders
+        : allFolders.filter((f) => f.type === animatedContentType),
     [allFolders, animatedContentType],
   );
   const feeds = useMemo(
-    () => allFeeds.filter((f) => f.type === animatedContentType),
+    () =>
+      animatedContentType === "recommended"
+        ? allFeeds
+        : allFeeds.filter((f) => f.type === animatedContentType),
     [allFeeds, animatedContentType],
   );
 
   const { data: unreadCountsData } = useUnreadCounts();
+  const recommendedCount = useRecommendedCount().data?.count ?? 0;
 
   const handleDeleteFolder = useCallback(
     (folderId: string) => {
@@ -949,7 +961,7 @@ function SidebarImpl({
     selection,
     onSelectFeed,
     onSelectFolder,
-    onAddFeed: onAddClick ? () => onAddClick(contentType) : undefined,
+    onAddFeed: onAddClick ? () => onAddClick(feedContentType) : undefined,
   });
 
   /**
@@ -1058,7 +1070,7 @@ function SidebarImpl({
       (filterList ?? []).filter(
         (item) =>
           item.kind === "view" &&
-          (!item.contentTypes?.length || item.contentTypes.includes(contentType)),
+          (!item.contentTypes?.length || item.contentTypes.includes(feedContentType)),
       ),
     [filterList, contentType],
   );
@@ -1185,7 +1197,7 @@ function SidebarImpl({
       )}
     >
       <SidebarHeader
-        onAddClick={() => onAddClick?.(contentType)}
+        onAddClick={() => onAddClick?.(feedContentType)}
         onCreateFolder={() => setIsCreateFolderOpen(true)}
         mobile={isMobile}
       />
@@ -1194,6 +1206,7 @@ function SidebarImpl({
         <ContentTypeSwitcher
           contentType={contentType}
           counts={contentTypeCounts}
+          recommendedCount={recommendedCount}
           onSelect={(type) => onSelectAll?.(type)}
           visibleContentTypes={visibleContentTypes}
           pluginViews={pluginViews}
@@ -1252,7 +1265,7 @@ function SidebarImpl({
                         count={viewCountOf(viewCounts, view.id)}
                         isActive={activeViewId === view.id}
                         isMobile={isMobile}
-                        contentType={contentType}
+                        contentType={feedContentType}
                         feeds={feeds}
                         folders={folders}
                         isFeedSelected={isFeedSelected}
@@ -1423,7 +1436,7 @@ function SidebarImpl({
       <CreateFolderDialog
         open={isCreateFolderOpen}
         onOpenChange={setIsCreateFolderOpen}
-        contentType={contentType}
+        contentType={feedContentType}
       />
 
       <FolderOverridesDialog

@@ -111,7 +111,7 @@ import {
   headerBackgroundRoundedTopFor,
 } from "@/lib/article-pane-style";
 import { cn } from "@/lib/utils";
-import type { ContentType, Feed, Folder } from "@/types/api";
+import type { ContentType, Feed, Folder, ListViewType } from "@/types/api";
 
 const defaultContentTypes: ContentType[] = [
   "article",
@@ -491,7 +491,7 @@ function AuthenticatedApp() {
   }, [markAllAsRead, selection, contentType]);
 
   const handleSelectAll = useCallback(
-    (type?: ContentType) => {
+    (type?: ListViewType) => {
       jumpToTopOnWeb(
         selectionScrollKey({ type: "all" }, type ?? contentType),
       );
@@ -502,7 +502,7 @@ function AuthenticatedApp() {
   );
 
   const handleMobileTabSelect = useCallback(
-    (type: ContentType) => {
+    (type: ListViewType) => {
       // 用户 2026-11-22：第一次点当前 tab 回顶部，第二次才切到该类的「全部」。
       // 插件视图是路由上的一层覆盖；走「切全部」分支前先退出，否则 ?view= 会把新列表挡住。
       applyMobileTabTap({
@@ -641,6 +641,8 @@ function AuthenticatedApp() {
   }, [appearanceSettings]);
 
   useEffect(() => {
+    // 推荐视图始终可用，不受「隐藏内容类型」清单影响，也不回退到首档。
+    if (contentType === "recommended") return;
     if (!visibleContentTypes.includes(contentType)) {
       const next = visibleContentTypes[0] ?? "article";
       selectAll(next, { replace: true });

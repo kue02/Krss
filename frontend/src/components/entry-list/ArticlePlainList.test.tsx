@@ -21,6 +21,8 @@ const quickActionMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/hooks/useEntries", () => ({
+    useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useRecommendedCount: () => ({ data: { count: 0 } }),
   useMarkAsRead: () => ({ mutate: quickActionMocks.read }),
   useMarkAsStarred: () => ({ mutate: quickActionMocks.star }),
 }));

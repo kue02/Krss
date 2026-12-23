@@ -8,6 +8,39 @@ export type ContentType =
   | "video"
   | "podcast";
 
+/** 推荐视图（混排全类型，不是订阅/文件夹类型）；不进订阅类型、规则范围选项 */
+export type RecommendedType = "recommended";
+
+/** 列表/切换器/路由层的视图标识：普通内容类型 + 推荐视图 */
+export type ListViewType = ContentType | RecommendedType;
+
+/** 推荐理由（后端模板生成，≤3 条，不带数字分数） */
+export interface RecommendationReason {
+  type:
+    | "interest"
+    | "source"
+    | "freshness"
+    | "feedback"
+    | "fallback"
+    | string;
+  label: string;
+  impact: "positive" | "negative" | "neutral";
+}
+
+/** 推荐视图元信息（列表响应 `recommendation` 字段） */
+export interface RecommendationMeta {
+  /** 已出判定的条目数 */
+  decided: number;
+  /** 候选总数（7 天窗、未读、未静音、未折叠、未不感兴趣） */
+  candidateTotal: number;
+  /** 本次返回条目数 */
+  total: number;
+  /** 手写画像 + 学习画像都为空（冷启动） */
+  profileEmpty: boolean;
+  /** 画像未配置，走基础排序 */
+  basic: boolean;
+}
+
 
 export interface Folder {
   id: string;
@@ -235,6 +268,16 @@ export interface Entry {
   updatedAt: string;
   /** 搜索命中片段：纯文本上下文（约 140 字符）；标题命中或片段为空时可能没有 */
   snippet?: string;
+  /** 阅读反馈：不感兴趣（可撤销；仅从推荐候选剔除，普通视图仍显示） */
+  notInterested?: boolean;
+  /** 阅读反馈：读完（滚动到 ≥90% / 播客播放 ≥90% 后落库） */
+  readCompleted?: boolean;
+  /** 最近一次打开详情的时间（RFC3339）；未打开过为空 */
+  openedAt?: string;
+  /** 累计打开详情次数（仅统计） */
+  openCount?: number;
+  /** 推荐理由（仅推荐视图返回，≤3 条） */
+  reasons?: RecommendationReason[];
 }
 
 export interface EntryListResponse {
@@ -242,6 +285,8 @@ export interface EntryListResponse {
   hasMore: boolean;
   /** 匹配总数；仅搜索接口返回（分页用），列表接口可能没有 */
   total?: number;
+  /** 推荐视图元信息（仅 `contentType=recommended` 列表返回） */
+  recommendation?: RecommendationMeta;
 }
 
 export interface EntryCountResponse {
@@ -251,7 +296,7 @@ export interface EntryCountResponse {
 export interface EntryListParams {
   feedId?: string;
   folderId?: string;
-  contentType?: ContentType;
+  contentType?: ListViewType;
   /** 按「保存筛选视图」取条目（作用域与条件都在视图里） */
   viewId?: string;
   unreadOnly?: boolean;
@@ -283,7 +328,7 @@ export interface StarredCountResponse {
 export interface MarkAllReadParams {
   feedId?: string;
   folderId?: string;
-  contentType?: ContentType;
+  contentType?: ListViewType;
 }
 
 export interface ApiErrorResponse {

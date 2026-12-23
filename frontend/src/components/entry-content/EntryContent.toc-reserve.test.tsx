@@ -28,8 +28,15 @@ vi.mock("@/components/mobile/MobileEntryNav", () => ({ MobileEntryNav: () => nul
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({}) }));
+vi.mock("@tanstack/react-query", () => ({
+  useQueryClient: () => ({}),
+  QueryClient: class {
+    constructor() {}
+  },
+}));
 vi.mock("@/hooks/useEntries", () => ({
+    useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useRecommendedCount: () => ({ data: { count: 0 } }),
   useEntry: () => ({
     data: {
       id: "entry-1",

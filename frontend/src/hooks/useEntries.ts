@@ -16,6 +16,7 @@ import {
   markAllAsRead,
   getUnreadCounts,
   getStarredCount,
+  setEntryNotInterested,
 } from "@/api";
 import { countLoadedEntries } from "@/lib/entry-pagination";
 import {
@@ -25,9 +26,9 @@ import {
   removeUnstarredFromStarredList,
 } from "@/components/entry-list/deferred-removal";
 import type {
-  ContentType,
   Entry,
   EntryListParams,
+  ListViewType,
   MarkAllReadParams,
 } from "@/types/api";
 
@@ -86,6 +87,40 @@ function patchEntriesReadStatus(
  * 乐观改星标：同样只碰真的含该 id 的 entries 查询，并保留各查询原来的 `dataUpdatedAt`。
  * 否则在文件夹里点一次星，就会把社媒根视图的缓存刷成「刚更新」，P1 的激活补同步会被跳过。
  */
+function patchNotInterested(
+  queryClient: QueryClient,
+  id: string,
+  value: boolean,
+): void {
+  for (const query of queryClient.getQueryCache().findAll({
+    queryKey: ["entries"],
+  })) {
+    const data = query.state.data as EntriesPages | undefined;
+    if (!data?.pages) continue;
+    const hit = data.pages.some((page) =>
+      page.entries.some((entry) => entry.id === id),
+    );
+    if (!hit) continue;
+    const updatedAt = query.state.dataUpdatedAt;
+    queryClient.setQueryData<EntriesPages>(
+      query.queryKey,
+      (old) => {
+        if (!old) return old;
+        return {
+          ...old,
+          pages: old.pages.map((page) => ({
+            ...page,
+            entries: page.entries.map((entry) =>
+              entry.id === id ? { ...entry, notInterested: value } : entry,
+            ),
+          })),
+        };
+      },
+      { updatedAt },
+    );
+  }
+}
+
 function patchEntriesStarredStatus(
   queryClient: QueryClient,
   id: string,
@@ -220,6 +255,15 @@ export function useEntryCount(params: EntryListParams, enabled = true) {
     queryFn: () => countEntries(countParams),
     staleTime: 30_000,
     enabled,
+  });
+}
+
+/** 推荐视图候选数（GET /api/entries/count?contentType=recommended），供切换器角标。 */
+export function useRecommendedCount() {
+  return useQuery({
+    queryKey: ["entries", "count", "recommended"],
+    queryFn: () => countEntries({ contentType: "recommended" }),
+    staleTime: 30_000,
   });
 }
 
@@ -497,7 +541,7 @@ export function useMarkAllAsRead() {
   });
 }
 
-export function useStarredCount(contentType?: ContentType) {
+export function useStarredCount(contentType?: ListViewType) {
   return useQuery({
     // 两档星标各一个数（全部 / 只当前内容类型），缓存键要带内容类型
     queryKey: ["starredCount", contentType ?? "all"],
@@ -564,6 +608,46 @@ export function useMarkAsStarred() {
 
     onError: (_, { id }, context) => {
       // 出错回滚到旧值
+      if (context?.previousEntry) {
+        queryClient.setQueryData(["entry", id], context.previousEntry);
+      }
+      if (context?.previousEntries) {
+        restoreEntriesSnapshot(queryClient, context.previousEntries);
+      }
+    },
+  });
+}
+
+/**
+ * 不感兴趣（可撤销）：乐观更新单条与列表缓存，失败回滚。
+ * 不删条目、不标已读；推荐视图由列表本地过滤摘掉，普通视图仍显示。
+ */
+export function useSetNotInterested() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, value }: { id: string; value: boolean }) =>
+      setEntryNotInterested(id, value),
+
+    onMutate: async ({ id, value }) => {
+      await queryClient.cancelQueries({ queryKey: ["entry", id] });
+      await queryClient.cancelQueries({ queryKey: ["entries"] });
+
+      const previousEntry = queryClient.getQueryData<Entry>(["entry", id]);
+      const previousEntries = queryClient.getQueriesData<EntriesPages>({
+        queryKey: ["entries"],
+      });
+
+      queryClient.setQueryData(["entry", id], (old: Entry | undefined) => {
+        if (!old) return old;
+        return { ...old, notInterested: value };
+      });
+      patchNotInterested(queryClient, id, value);
+
+      return { previousEntry, previousEntries };
+    },
+
+    onError: (_, { id }, context) => {
       if (context?.previousEntry) {
         queryClient.setQueryData(["entry", id], context.previousEntry);
       }
