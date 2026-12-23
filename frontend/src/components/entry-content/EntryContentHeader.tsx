@@ -63,7 +63,7 @@ interface EntryContentHeaderProps {
   isReadableActive: boolean;
   isLoading: boolean;
   error: string | null;
-  onToggleReadable: () => void;
+  onToggleReadable?: () => void;
   /** 强制获取正文：忽略已缓存内容重新抓取（阅读模式按钮右键菜单）。 */
   onForceRefreshReadable?: () => void;
   onToggleStarred: () => void;
@@ -130,6 +130,8 @@ interface EntryContentHeaderProps {
    * 只在「卡片档 + 正文栏非贴顶」时为 true（见 `headerBackgroundRoundedTopFor`）。
    */
   backgroundTopRadius?: boolean;
+  /** 播客等无正文阅读场景：移动端「更多」里不展示阅读设置入口 */
+  hideReadingSettings?: boolean;
 }
 
 interface TranslationButtonState {
@@ -203,6 +205,7 @@ export function EntryContentHeader({
   mobileInlineSticky = false,
   backgroundBlur = !sticky,
   backgroundTopRadius = false,
+  hideReadingSettings = false,
 }: EntryContentHeaderProps) {
   const { t } = useTranslation();
   const safeUrl = entry.url && isSafeUrl(entry.url) ? entry.url : null;
@@ -425,7 +428,7 @@ export function EntryContentHeader({
               }}
             />
           ) : null}
-          {entry.url ? (
+          {entry.url && onToggleReadable ? (
             <MobileActionSheetItem
               icon={<FileText className="size-5" />}
               label={
@@ -455,14 +458,16 @@ export function EntryContentHeader({
               }}
             />
           ) : null}
-          <MobileActionSheetItem
-            icon={<Type className="size-5" />}
-            label={t("entry.reading_settings")}
-            onClick={() => {
-              setMoreOpen(false);
-              setReadingSettingsOpen(true);
-            }}
-          />
+          {!hideReadingSettings ? (
+            <MobileActionSheetItem
+              icon={<Type className="size-5" />}
+              label={t("entry.reading_settings")}
+              onClick={() => {
+                setMoreOpen(false);
+                setReadingSettingsOpen(true);
+              }}
+            />
+          ) : null}
           {inlineEditVisible && onToggleInlineEdit ? (
             <MobileActionSheetItem
               icon={<Baseline className="size-5" />}
@@ -510,10 +515,12 @@ export function EntryContentHeader({
           </div>
         </MobileActionSheet>
 
-        <MobileReadingSettings
-          open={readingSettingsOpen}
-          onOpenChange={setReadingSettingsOpen}
-        />
+        {!hideReadingSettings ? (
+          <MobileReadingSettings
+            open={readingSettingsOpen}
+            onOpenChange={setReadingSettingsOpen}
+          />
+        ) : null}
       </>
     );
   }
@@ -661,7 +668,7 @@ export function EntryContentHeader({
           </DropdownMenuItem>
         );
       case "readable":
-        if (!entry.url) return null;
+        if (!entry.url || !onToggleReadable) return null;
         return (
           <DropdownMenuItem
             className={cn(itemClass, error && "text-destructive focus:text-destructive")}
@@ -911,7 +918,7 @@ export function EntryContentHeader({
         );
 
       case "readable":
-        if (!entry.url) return null;
+        if (!entry.url || !onToggleReadable) return null;
         return (
           <ContextMenu>
             <ContextMenuTrigger asChild>

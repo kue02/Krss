@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Calendar, ChevronLeft, Star } from "lucide-react";
-import { Button } from "@heroui/react";
+import { Calendar, ChevronLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
 import { useAuthedImageUrl } from "@/lib/use-authed-image";
@@ -10,6 +9,7 @@ import { stripHtml } from "@/lib/html-utils";
 import { useEntry, useMarkAsRead, useMarkAsStarred } from "@/hooks/useEntries";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useEntryMeta } from "@/hooks/useEntryMeta";
+import { EntryContentHeader } from "@/components/entry-content/EntryContentHeader";
 import { FeedIcon } from "@/components/ui/feed-icon";
 import { HeadphonesIcon } from "@/components/ui/icons";
 import { formatDuration } from "@/components/video/video-duration";
@@ -80,26 +80,47 @@ export function PodcastDetail({
       className="flex h-full min-h-0 flex-col bg-background"
       data-testid="podcast-detail"
     >
-      <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-1 border-b border-border/45 bg-background/88 px-2 backdrop-blur-xl">
-        <Button
-          isIconOnly
-          size="sm"
-          variant="ghost"
-          aria-label={t("video.back")}
-          className="size-9 rounded-full"
-          onPress={onBack}
-        >
-          <ChevronLeft className="size-5" />
-        </Button>
-        <span className="truncate text-sm font-semibold text-foreground">
-          {t("podcast.title")}
-        </span>
-      </header>
+      {entry ? (
+        <EntryContentHeader
+          entry={entry}
+          displayTitle={title}
+          isAtTop={false}
+          isReadableActive={false}
+          isLoading={false}
+          error={null}
+          onToggleStarred={() =>
+            markAsStarred({ id: entry.id, starred: !entry.starred })
+          }
+          onToggleRead={() =>
+            markAsRead({ id: entry.id, read: !entry.read })
+          }
+          isMobile={isMobile}
+          onBack={onBack}
+          sticky
+          stickyTopClassName="top-0"
+          backgroundBlur
+          hideReadingSettings
+        />
+      ) : (
+        <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border/45 px-2">
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label={t("video.back")}
+            className="flex size-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-item-hover hover:text-foreground"
+          >
+            <ChevronLeft className="size-5" />
+          </button>
+          <span className="truncate text-sm font-semibold text-foreground">
+            {t("podcast.title")}
+          </span>
+        </header>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div
           className={cn(
-            "mx-auto w-full max-w-3xl px-4 py-5 sm:px-8 sm:py-8",
+            "mx-auto w-full max-w-3xl px-4 pb-5 pt-4 sm:px-8 sm:pb-8 sm:pt-6",
             isMobile && "pb-24",
           )}
         >
@@ -114,9 +135,9 @@ export function PodcastDetail({
             </div>
           ) : (
             <>
-              <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:gap-7">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:gap-6">
                 {/* 封面 */}
-                <div className="mx-auto size-44 shrink-0 overflow-hidden rounded-2xl bg-secondary shadow-sm sm:mx-0 sm:size-56">
+                <div className="mx-auto size-40 shrink-0 overflow-hidden rounded-2xl bg-secondary shadow-sm ring-1 ring-black/5 sm:mx-0 sm:size-52">
                   {authedCover && !coverError ? (
                     <img
                       src={authedCover}
@@ -140,11 +161,11 @@ export function PodcastDetail({
 
                 {/* 标题与节目信息 */}
                 <div className="min-w-0 flex-1">
-                  <h1 className="text-lg font-bold leading-snug text-foreground sm:text-2xl">
+                  <h1 className="text-balance text-[19px] font-semibold leading-snug tracking-[-0.01em] text-foreground sm:text-2xl">
                     {title}
                   </h1>
 
-                  <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-muted-foreground">
+                  <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-muted-foreground">
                     {feed &&
                       (onSelectFeedFromEntry ? (
                         <button
@@ -191,34 +212,13 @@ export function PodcastDetail({
                         {t("podcast.episode_duration", { time: durationLabel })}
                       </span>
                     )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={t("entry.star")}
-                      className="h-7 gap-1 rounded-lg px-2 text-xs"
-                      onPress={() =>
-                        markAsStarred({
-                          id: entry.id,
-                          starred: !entry.starred,
-                        })
-                      }
-                    >
-                      <Star
-                        className={cn(
-                          "size-3.5",
-                          entry.starred &&
-                            "fill-amber-400 text-amber-400",
-                        )}
-                      />
-                      <span>{t("entry.star")}</span>
-                    </Button>
                   </div>
                 </div>
               </div>
 
-              <PodcastPlayerPanel entry={entry} feed={feed} className="mt-6" />
+              <PodcastPlayerPanel entry={entry} feed={feed} className="mt-5 sm:mt-6" />
 
-              <section className="mt-8">
+              <section className="mt-7 border-t border-border/40 pt-6 sm:mt-8">
                 <h2 className="text-sm font-semibold text-foreground">
                   {t("podcast.show_notes")}
                 </h2>
