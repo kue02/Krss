@@ -27,6 +27,8 @@ func (h *PodcastTranscriptHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/podcast/entries/:entryId/transcript", h.GetStatus)
 	g.POST("/podcast/entries/:entryId/transcript/fetch", h.Fetch)
 	g.POST("/podcast/entries/:entryId/transcript/generate", h.Generate)
+	g.POST("/podcast/entries/:entryId/transcript/cancel", h.Cancel)
+	g.POST("/podcast/entries/:entryId/transcript/select", h.Select)
 	g.GET("/podcast/transcript/options", h.GetOptions)
 }
 
@@ -56,15 +58,58 @@ type transcriptJobResponse struct {
 	UpdatedAt string `json:"updatedAt"`
 }
 
+type transcriptVariantResponse struct {
+	Source       string `json:"source"`
+	Format       string `json:"format"`
+	Language     string `json:"language"`
+	SegmentCount int    `json:"segmentCount"`
+	UpdatedAt    string `json:"updatedAt"`
+}
+
 type transcriptStatusResponse struct {
 	EntryID    string                          `json:"entryId"`
 	Transcript *transcriptResponse             `json:"transcript"`
+	Variants   []transcriptVariantResponse     `json:"variants"`
 	Sources    []model.PodcastTranscriptSource `json:"sources"`
 	Job        *transcriptJobResponse          `json:"job"`
 }
 
 type transcriptFetchRequest struct {
 	SourceURL string `json:"sourceUrl"`
+}
+
+type transcriptSelectRequest struct {
+	Source string `json:"source"`
+}
+
+func toTranscriptStatusResponse(status *service.PodcastTranscriptStatus) transcriptStatusResponse {
+	if status == nil {
+		return transcriptStatusResponse{
+			Variants: []transcriptVariantResponse{},
+			Sources:  []model.PodcastTranscriptSource{},
+		}
+	}
+	sources := status.Sources
+	if sources == nil {
+		sources = []model.PodcastTranscriptSource{}
+	}
+	variants := make([]transcriptVariantResponse, 0, len(status.Variants))
+	for _, variant := range status.Variants {
+		variants = append(variants, transcriptVariantResponse{
+			Source:       variant.Source,
+			Format:       variant.Format,
+			Language:     variant.Language,
+			SegmentCount: variant.SegmentCount,
+			UpdatedAt:    variant.UpdatedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	return transcriptStatusResponse{
+		EntryID:    idToString(status.EntryID),
+		Transcript: toTranscriptResponse(status.Transcript),
+		Variants:   variants,
+		Sources:    sources,
+		Job:        toTranscriptJobResponse(status.Job),
+	}
 }
 
 func toTranscriptResponse(t *model.PodcastTranscript) *transcriptResponse {
@@ -140,16 +185,7 @@ func (h *PodcastTranscriptHandler) GetStatus(c echo.Context) error {
 	if err != nil {
 		return writeTranscriptError(c, err, entryID)
 	}
-	sources := status.Sources
-	if sources == nil {
-		sources = []model.PodcastTranscriptSource{}
-	}
-	return c.JSON(http.StatusOK, transcriptStatusResponse{
-		EntryID:    idToString(status.EntryID),
-		Transcript: toTranscriptResponse(status.Transcript),
-		Sources:    sources,
-		Job:        toTranscriptJobResponse(status.Job),
-	})
+	return c.JSON(http.StatusOK, toTranscriptStatusResponse(status))
 }
 
 // Fetch godoc
@@ -203,6 +239,52 @@ func (h *PodcastTranscriptHandler) Generate(c echo.Context) error {
 		return writeTranscriptError(c, err, entryID)
 	}
 	return c.JSON(http.StatusAccepted, toTranscriptJobResponse(job))
+}
+
+// Cancel godoc
+// @Summary Cancel running podcast transcript job
+// @Description Cancel the processing download/ASR job for an episode (idempotent).
+// @Tags podcast
+// @Produce json
+// @Param entryId path int true "Entry ID"
+// @Success 200 {object} transcriptStatusResponse
+// @Router /podcast/entries/{entryId}/transcript/cancel [post]
+func (h *PodcastTranscriptHandler) Cancel(c echo.Context) error {
+	entryID, err := parseIDParam(c, "entryId")
+	if err != nil || entryID <= 0 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid entryId"})
+	}
+	status, err := h.service.CancelJob(c.Request().Context(), entryID)
+	if err != nil {
+		return writeTranscriptError(c, err, entryID)
+	}
+	return c.JSON(http.StatusOK, toTranscriptStatusResponse(status))
+}
+
+// Select godoc
+// @Summary Select active podcast transcript variant
+// @Description Switch between stored feed and generated transcripts for an episode.
+// @Tags podcast
+// @Accept json
+// @Produce json
+// @Param entryId path int true "Entry ID"
+// @Param body body transcriptSelectRequest true "Target source"
+// @Success 200 {object} transcriptStatusResponse
+// @Router /podcast/entries/{entryId}/transcript/select [post]
+func (h *PodcastTranscriptHandler) Select(c echo.Context) error {
+	entryID, err := parseIDParam(c, "entryId")
+	if err != nil || entryID <= 0 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid entryId"})
+	}
+	var req transcriptSelectRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+	status, err := h.service.SelectTranscriptSource(c.Request().Context(), entryID, req.Source)
+	if err != nil {
+		return writeTranscriptError(c, err, entryID)
+	}
+	return c.JSON(http.StatusOK, toTranscriptStatusResponse(status))
 }
 
 // GetOptions godoc

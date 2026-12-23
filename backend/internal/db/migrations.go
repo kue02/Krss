@@ -910,7 +910,112 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create podcast_transcript_jobs table: %w", err)
 	}
 
+	// Migration 51: 字幕能力补齐（任务取消 + 双版本切换 + 老库来源检查）。
+	//   podcast_transcript_jobs.token —— 每次占坑生成唯一 token，进度/完成/失败都带 token 条件，
+	//     取消后旧协程无法覆盖随后启动的新任务；
+	//   podcast_transcripts 主键改为 (entry_id, source) —— feed 与 generated 字幕同时保留，
+	//     由 podcast_transcript_preferences 记录当前展示哪一版；
+	//   podcast_transcript_source_checks —— 老库条目首次打开自动回填只尝试一次（无论有无字幕），
+	//     避免没有 <podcast:transcript> 的播客每次打开都重复拉整份 RSS。
+	if err := addColumnIfMissing(db, "podcast_transcript_jobs", "token", `ALTER TABLE podcast_transcript_jobs ADD COLUMN token TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := migratePodcastTranscriptsToVariants(db); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS podcast_transcript_preferences (
+			entry_id INTEGER PRIMARY KEY,
+			source TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL,
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_transcript_preferences table: %w", err)
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS podcast_transcript_source_checks (
+			entry_id INTEGER PRIMARY KEY,
+			checked_at TEXT NOT NULL,
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_transcript_source_checks table: %w", err)
+	}
+
 	return nil
+}
+
+// migratePodcastTranscriptsToVariants 把迁移 50 的「每集一行」字幕表升级为
+// 主键 (entry_id, source) 的双版本表；已是新结构时直接跳过，可重复执行。
+func migratePodcastTranscriptsToVariants(db *sql.DB) error {
+	rows, err := db.Query(`SELECT name, pk FROM pragma_table_info('podcast_transcripts')`)
+	if err != nil {
+		return fmt.Errorf("inspect podcast_transcripts schema: %w", err)
+	}
+	defer rows.Close()
+	hasSourcePK := false
+	tableExists := false
+	for rows.Next() {
+		var name string
+		var pk int
+		if err := rows.Scan(&name, &pk); err != nil {
+			return fmt.Errorf("scan podcast_transcripts schema: %w", err)
+		}
+		tableExists = true
+		if name == "source" && pk > 0 {
+			hasSourcePK = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if !tableExists || hasSourcePK {
+		return nil
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`DROP TABLE IF EXISTS podcast_transcripts_migrating`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+		CREATE TABLE podcast_transcripts_migrating (
+			entry_id INTEGER NOT NULL,
+			source TEXT NOT NULL DEFAULT 'feed',
+			format TEXT NOT NULL DEFAULT '',
+			language TEXT NOT NULL DEFAULT '',
+			text TEXT NOT NULL DEFAULT '',
+			segments TEXT NOT NULL DEFAULT '[]',
+			model TEXT NOT NULL DEFAULT '',
+			provider TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY (entry_id, source),
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_transcripts_migrating table: %w", err)
+	}
+	if _, err := tx.Exec(`
+		INSERT OR REPLACE INTO podcast_transcripts_migrating
+			(entry_id, source, format, language, text, segments, model, provider, updated_at)
+		SELECT entry_id,
+		       CASE WHEN source IN ('feed', 'generated') THEN source ELSE 'feed' END,
+		       format, language, text, segments, model, provider, updated_at
+		FROM podcast_transcripts
+	`); err != nil {
+		return fmt.Errorf("copy podcast_transcripts rows: %w", err)
+	}
+	if _, err := tx.Exec(`DROP TABLE podcast_transcripts`); err != nil {
+		return fmt.Errorf("drop old podcast_transcripts: %w", err)
+	}
+	if _, err := tx.Exec(`ALTER TABLE podcast_transcripts_migrating RENAME TO podcast_transcripts`); err != nil {
+		return fmt.Errorf("rename podcast_transcripts_migrating: %w", err)
+	}
+	return tx.Commit()
 }
 
 // migrateAddSearchText 为 entries 增加 search_text 列（迁移 46），并回填缺失的历史行。

@@ -4741,6 +4741,35 @@ const docTemplate = `{
                 }
             }
         },
+        "/podcast/entries/{entryId}/transcript/cancel": {
+            "post": {
+                "description": "Cancel the processing download/ASR job for an episode (idempotent).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Cancel running podcast transcript job",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptStatusResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/podcast/entries/{entryId}/transcript/fetch": {
             "post": {
                 "description": "Start async download/parse of the episode's \u003cpodcast:transcript\u003e source.",
@@ -4809,6 +4838,47 @@ const docTemplate = `{
                         "description": "Accepted",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.transcriptJobResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/entries/{entryId}/transcript/select": {
+            "post": {
+                "description": "Switch between stored feed and generated transcripts for an episode.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Select active podcast transcript variant",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Target source",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptSelectRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptStatusResponse"
                         }
                     }
                 }
@@ -6585,6 +6655,10 @@ const docTemplate = `{
                 },
                 "filterId": {
                     "type": "string"
+                },
+                "hasTranscript": {
+                    "description": "HasTranscript：该播客单集在 RSS 里声明了 \u003cpodcast:transcript\u003e（列表字幕角标）。",
+                    "type": "boolean"
                 },
                 "id": {
                     "type": "string"
@@ -8420,6 +8494,14 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.transcriptSelectRequest": {
+            "type": "object",
+            "properties": {
+                "source": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.transcriptStatusResponse": {
             "type": "object",
             "properties": {
@@ -8437,6 +8519,32 @@ const docTemplate = `{
                 },
                 "transcript": {
                     "$ref": "#/definitions/internal_handler.transcriptResponse"
+                },
+                "variants": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_handler.transcriptVariantResponse"
+                    }
+                }
+            }
+        },
+        "internal_handler.transcriptVariantResponse": {
+            "type": "object",
+            "properties": {
+                "format": {
+                    "type": "string"
+                },
+                "language": {
+                    "type": "string"
+                },
+                "segmentCount": {
+                    "type": "integer"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
                 }
             }
         },

@@ -2204,6 +2204,30 @@ export async function generatePodcastTranscript(
   );
 }
 
+/** 取消运行中的字幕任务；无任务时也返回最新状态（幂等）。 */
+export async function cancelPodcastTranscript(
+  entryId: string,
+): Promise<PodcastTranscriptStatus> {
+  return request<PodcastTranscriptStatus>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/cancel`,
+    { method: "POST" },
+  );
+}
+
+/** 在订阅源字幕（feed）与语音识别字幕（generated）之间切换当前版本。 */
+export async function selectPodcastTranscriptSource(
+  entryId: string,
+  source: "feed" | "generated",
+): Promise<PodcastTranscriptStatus> {
+  return request<PodcastTranscriptStatus>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/select`,
+    {
+      method: "POST",
+      body: JSON.stringify({ source }),
+    },
+  );
+}
+
 /** 生成字幕设置弹层用：探测云端提供商与本地 ffmpeg / whisper.cpp 是否就绪。 */
 export async function getPodcastTranscriptOptions(): Promise<PodcastTranscriptOptions> {
   return request<PodcastTranscriptOptions>("/api/podcast/transcript/options");

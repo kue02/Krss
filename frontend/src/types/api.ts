@@ -218,6 +218,8 @@ export interface Entry {
   /** 播客音频地址（issue #13）；普通条目为空 */
   enclosureUrl?: string;
   enclosureType?: string;
+  /** RSS 里自带 <podcast:transcript> 字幕来源（列表字幕角标） */
+  hasTranscript?: boolean;
   author?: string;
   publishedAt?: string;
   read: boolean;
@@ -356,9 +358,19 @@ export interface PodcastTranscriptJob {
   updatedAt: string;
 }
 
+export interface PodcastTranscriptVariant {
+  source: "feed" | "generated" | string;
+  format: string;
+  language: string;
+  segmentCount: number;
+  updatedAt: string;
+}
+
 export interface PodcastTranscriptStatus {
   entryId: string;
   transcript: PodcastTranscript | null;
+  /** 已保存的字幕版本；feed 与 generated 同时存在时可切换 */
+  variants: PodcastTranscriptVariant[];
   sources: PodcastTranscriptSource[];
   job: PodcastTranscriptJob | null;
 }

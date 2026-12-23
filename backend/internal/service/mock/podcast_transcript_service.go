@@ -42,6 +42,21 @@ func (m *MockPodcastTranscriptService) EXPECT() *MockPodcastTranscriptServiceMoc
 	return m.recorder
 }
 
+// CancelJob mocks base method.
+func (m *MockPodcastTranscriptService) CancelJob(ctx context.Context, entryID int64) (*service.PodcastTranscriptStatus, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CancelJob", ctx, entryID)
+	ret0, _ := ret[0].(*service.PodcastTranscriptStatus)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CancelJob indicates an expected call of CancelJob.
+func (mr *MockPodcastTranscriptServiceMockRecorder) CancelJob(ctx, entryID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CancelJob", reflect.TypeOf((*MockPodcastTranscriptService)(nil).CancelJob), ctx, entryID)
+}
+
 // GetOptions mocks base method.
 func (m *MockPodcastTranscriptService) GetOptions(ctx context.Context) (service.PodcastTranscriptOptions, error) {
 	m.ctrl.T.Helper()
@@ -84,6 +99,21 @@ func (m *MockPodcastTranscriptService) RecoverStaleJobs(ctx context.Context) err
 func (mr *MockPodcastTranscriptServiceMockRecorder) RecoverStaleJobs(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecoverStaleJobs", reflect.TypeOf((*MockPodcastTranscriptService)(nil).RecoverStaleJobs), ctx)
+}
+
+// SelectTranscriptSource mocks base method.
+func (m *MockPodcastTranscriptService) SelectTranscriptSource(ctx context.Context, entryID int64, source string) (*service.PodcastTranscriptStatus, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SelectTranscriptSource", ctx, entryID, source)
+	ret0, _ := ret[0].(*service.PodcastTranscriptStatus)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SelectTranscriptSource indicates an expected call of SelectTranscriptSource.
+func (mr *MockPodcastTranscriptServiceMockRecorder) SelectTranscriptSource(ctx, entryID, source any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectTranscriptSource", reflect.TypeOf((*MockPodcastTranscriptService)(nil).SelectTranscriptSource), ctx, entryID, source)
 }
 
 // StartFeedFetch mocks base method.

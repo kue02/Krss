@@ -26,10 +26,12 @@ import {
 import { cn } from "@/lib/utils";
 import { Select, type SelectOption } from "@/components/ui/select";
 import {
+  cancelPodcastTranscript,
   fetchPodcastTranscript,
   generatePodcastTranscript,
   getPodcastTranscript,
   getPodcastTranscriptOptions,
+  selectPodcastTranscriptSource,
 } from "@/api";
 import type {
   Entry,
@@ -58,6 +60,14 @@ interface TranscriptPrefs {
   cloudModel: string;
   localBinary: string;
   localModel: string;
+}
+
+function looksLikeASRModel(model?: string): boolean {
+  const lower = (model ?? "").trim().toLowerCase();
+  if (!lower) return false;
+  return ["whisper", "transcribe", "asr", "sensevoice", "paraformer", "funasr", "audio", "voice"].some(
+    (keyword) => lower.includes(keyword),
+  );
 }
 
 function findActiveTranscriptIndex(
@@ -201,6 +211,8 @@ export function PodcastTranscriptPanel({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [switchingSource, setSwitchingSource] = useState<string | null>(null);
   const [options, setOptions] = useState<PodcastTranscriptOptions | null>(null);
   const [optionsError, setOptionsError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -282,6 +294,8 @@ export function PodcastTranscriptPanel({
     setLoadError(null);
     setActionError(null);
     setSubmitting(false);
+    setCancelling(false);
+    setSwitchingSource(null);
     setSettingsOpen(false);
     setSelectedSourceUrl("");
     setCollapsed(false);
@@ -311,9 +325,47 @@ export function PodcastTranscriptPanel({
     setStatus((prev) =>
       prev
         ? { ...prev, job }
-        : { entryId: job.entryId, transcript: null, sources: [], job },
+        : { entryId: job.entryId, transcript: null, variants: [], sources: [], job },
     );
   }, []);
+
+  const handleCancel = useCallback(async () => {
+    if (cancelling) return;
+    const targetEntryId = entryId;
+    setActionError(null);
+    setCancelling(true);
+    try {
+      const next = await cancelPodcastTranscript(targetEntryId);
+      if (entryIdRef.current !== targetEntryId) return;
+      setStatus(next);
+    } catch (error) {
+      if (entryIdRef.current !== targetEntryId) return;
+      setActionError(errorMessage(error));
+      void loadStatus(true);
+    } finally {
+      if (entryIdRef.current === targetEntryId) setCancelling(false);
+    }
+  }, [cancelling, entryId, loadStatus]);
+
+  const handleSelectSource = useCallback(
+    async (source: "feed" | "generated") => {
+      if (switchingSource) return;
+      const targetEntryId = entryId;
+      setActionError(null);
+      setSwitchingSource(source);
+      try {
+        const next = await selectPodcastTranscriptSource(targetEntryId, source);
+        if (entryIdRef.current !== targetEntryId) return;
+        setStatus(next);
+      } catch (error) {
+        if (entryIdRef.current !== targetEntryId) return;
+        setActionError(errorMessage(error));
+      } finally {
+        if (entryIdRef.current === targetEntryId) setSwitchingSource(null);
+      }
+    },
+    [entryId, switchingSource],
+  );
 
   const handleFetch = useCallback(
     async (automatic = false) => {
@@ -409,6 +461,10 @@ export function PodcastTranscriptPanel({
   );
 
   const transcript = status?.transcript ?? null;
+  const variants = useMemo(() => status?.variants ?? [], [status]);
+  const canSwitchSource =
+    variants.some((variant) => variant.source === "feed") &&
+    variants.some((variant) => variant.source === "generated");
   const sources = useMemo(() => status?.sources ?? [], [status]);
   const job = status?.job ?? null;
   const segments = useMemo<PodcastTranscriptSegment[]>(
@@ -495,6 +551,14 @@ export function PodcastTranscriptPanel({
     [options, t],
   );
 
+  const effectiveDefaultCloudModel = useMemo(() => {
+    const selected = options?.providers.find((provider) => provider.id === prefs.providerId);
+    if (selected && looksLikeASRModel(selected.model)) {
+      return selected.model?.trim() || "whisper-1";
+    }
+    return options?.defaultCloudModel || "whisper-1";
+  }, [options, prefs.providerId]);
+
   const sourceOptions = useMemo<SelectOption[]>(
     () => [
       { value: "", label: t("podcast.transcript_source_auto") },
@@ -574,8 +638,20 @@ export function PodcastTranscriptPanel({
               <Spinner size="sm" className="shrink-0" />
               <span className="truncate">{stepLabel(job.step)}</span>
             </span>
-            <span className="shrink-0 tabular-nums text-muted-foreground">
-              {progress}%
+            <span className="flex shrink-0 items-center gap-1.5">
+              <span className="tabular-nums text-muted-foreground">
+                {progress}%
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 rounded-lg px-2 text-xs text-muted-foreground"
+                isDisabled={cancelling}
+                onPress={() => void handleCancel()}
+              >
+                {cancelling && <Spinner size="sm" className="size-3" />}
+                {t("podcast.transcript_cancel")}
+              </Button>
             </span>
           </div>
           <ProgressBar
@@ -651,11 +727,42 @@ export function PodcastTranscriptPanel({
               <Captions className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               {t("podcast.transcript_title")}
             </h2>
-            {transcript && (
+            {transcript && canSwitchSource ? (
+              <ToggleButtonGroup
+                selectionMode="single"
+                size="sm"
+                aria-label={t("podcast.transcript_variant_switch")}
+                className="inline-flex gap-1"
+                selectedKeys={[transcript.source]}
+                isDisabled={processing || Boolean(switchingSource)}
+                onSelectionChange={(keys) => {
+                  const next = [...keys][0];
+                  if (
+                    (next === "feed" || next === "generated") &&
+                    next !== transcript.source
+                  ) {
+                    void handleSelectSource(next);
+                  }
+                }}
+              >
+                <ToggleButton
+                  id="feed"
+                  className="h-7 rounded-full px-2 text-[11px] whitespace-nowrap"
+                >
+                  {t("podcast.transcript_source_feed")}
+                </ToggleButton>
+                <ToggleButton
+                  id="generated"
+                  className="h-7 rounded-full px-2 text-[11px] whitespace-nowrap"
+                >
+                  {t("podcast.transcript_source_generated")}
+                </ToggleButton>
+              </ToggleButtonGroup>
+            ) : transcript ? (
               <Chip variant="tertiary" className="text-[11px] whitespace-nowrap">
                 {sourceLabel}
               </Chip>
-            )}
+            ) : null}
           </div>
           {transcript && metaParts.length > 0 && (
             <p className="mt-1 break-words text-xs text-muted-foreground">
@@ -844,7 +951,7 @@ export function PodcastTranscriptPanel({
                         placeholder={t(
                           "podcast.transcript_cloud_model_placeholder",
                           {
-                            model: options?.defaultCloudModel || "whisper-1",
+                            model: effectiveDefaultCloudModel,
                           },
                         )}
                         className="w-full"

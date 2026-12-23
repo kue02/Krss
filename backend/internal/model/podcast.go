@@ -29,7 +29,7 @@ type PodcastTranscriptSegment struct {
 }
 
 // PodcastTranscript 是已就绪的字幕（来自订阅源或语音识别生成）。
-// 每个单集一行：Source = feed / generated，Format = vtt / srt / json / asr。
+// 同一单集可同时保留 feed 与 generated 两版（主键 entry_id + source）。
 type PodcastTranscript struct {
 	EntryID   int64                      `json:"entryId"`
 	Source    string                     `json:"source"`
@@ -44,9 +44,10 @@ type PodcastTranscript struct {
 
 // PodcastTranscriptJob 是一次尚未成功的字幕任务（下载 feed 字幕 / 云端 ASR / 本地 ASR）。
 // 成功完成后任务行删除；失败行保留，供前端展示原因与重试；服务重启时把 processing 标为 failed。
+// Token 仅用于服务端协程隔离：取消后旧协程不能改写新任务的进度/结果。
 type PodcastTranscriptJob struct {
 	EntryID   int64     `json:"entryId"`
-	Status    string    `json:"status"` // processing / failed
+	Status    string    `json:"status"` // processing / failed / cancelled
 	Engine    string    `json:"engine"` // feed / cloud / local
 	Step      string    `json:"step"`
 	Progress  int       `json:"progress"`
@@ -54,6 +55,7 @@ type PodcastTranscriptJob struct {
 	Language  string    `json:"language,omitempty"`
 	Model     string    `json:"model,omitempty"`
 	Provider  string    `json:"provider,omitempty"`
+	Token     string    `json:"-"`
 	StartedAt time.Time `json:"startedAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }

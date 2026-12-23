@@ -337,7 +337,9 @@ func TestPodcastTranscriptService_LocalWhisper(t *testing.T) {
 	dir := t.TempDir()
 	fakeModel := filepath.Join(dir, "ggml-test.bin")
 	require.NoError(t, os.WriteFile(fakeModel, []byte("model"), 0o644))
-	fakeBin := filepath.Join(dir, "whisper-cli")
+	binDir := filepath.Join(dir, "bin")
+	require.NoError(t, os.MkdirAll(binDir, 0o755))
+	fakeBin := filepath.Join(binDir, "whisper-cli")
 	script := `#!/bin/sh
 prefix=""
 while [ $# -gt 0 ]; do

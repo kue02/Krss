@@ -61,14 +61,13 @@ export function PodcastAudioPlayer({
     <div
       data-testid="podcast-audio-player"
       className={cn(
-        // 移动端：第一行三键居中，第二行进度+时间占满；
-        // 桌面端：三键在左、进度+时间占满剩余宽度（右侧不再放音量）。
-        "grid w-full min-w-0 grid-cols-[1fr_auto_1fr] items-center gap-x-2 gap-y-2.5 sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-x-4 sm:gap-y-0",
+        // 所有宽度都保持一行：三键在左、进度+时间占满剩余宽度（移动端也不换行）。
+        "grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 sm:gap-x-4",
         className,
       )}
     >
       {/* 快退 15s / 播放 / 快进 15s */}
-      <div className="col-start-2 row-start-1 flex shrink-0 items-center justify-center gap-2 sm:col-start-1 sm:justify-start">
+      <div className="col-start-1 row-start-1 flex shrink-0 items-center justify-start gap-1.5 sm:gap-2">
         <Button
           isIconOnly
           size="sm"
@@ -111,7 +110,7 @@ export function PodcastAudioPlayer({
       </div>
 
       {/* 细线进度 + 下方起止时间 */}
-      <div className="col-span-3 row-start-2 min-w-0 sm:col-span-1 sm:col-start-2 sm:row-start-1">
+      <div className="col-start-2 row-start-1 min-w-0">
         <Slider
           className="min-w-0 gap-0"
           style={{ gridTemplateRows: "0 auto" }}

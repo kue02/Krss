@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mmcdole/gofeed"
@@ -35,14 +37,27 @@ var (
 const (
 	transcriptJobTimeout     = 2 * time.Hour
 	transcriptFeedFetchLimit = 60 * time.Second
+	transcriptBackfillLimit  = 15 * time.Second
 	maxTranscriptFileBytes   = 8 << 20
 	defaultCloudASRModel     = "whisper-1"
 )
+
+var transcriptJobSeq atomic.Uint64
+
+// PodcastTranscriptVariant 是某集已保存的字幕版本摘要（feed 订阅源 / generated 语音识别）。
+type PodcastTranscriptVariant struct {
+	Source       string    `json:"source"`
+	Format       string    `json:"format"`
+	Language     string    `json:"language"`
+	SegmentCount int       `json:"segmentCount"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
 
 // PodcastTranscriptStatus 是详情页打开字幕面板时拿到的完整状态。
 type PodcastTranscriptStatus struct {
 	EntryID    int64                           `json:"entryId"`
 	Transcript *model.PodcastTranscript        `json:"transcript"`
+	Variants   []PodcastTranscriptVariant      `json:"variants"`
 	Sources    []model.PodcastTranscriptSource `json:"sources"`
 	Job        *model.PodcastTranscriptJob     `json:"job"`
 }
@@ -97,7 +112,16 @@ type PodcastTranscriptService interface {
 	GetOptions(ctx context.Context) (PodcastTranscriptOptions, error)
 	StartFeedFetch(ctx context.Context, entryID int64, sourceURL string) (*model.PodcastTranscriptJob, error)
 	StartGeneration(ctx context.Context, entryID int64, req TranscriptGenerationRequest) (*model.PodcastTranscriptJob, error)
+	// CancelJob 取消当前运行中的字幕任务；没有任务时也返回最新状态（幂等）。
+	CancelJob(ctx context.Context, entryID int64) (*PodcastTranscriptStatus, error)
+	// SelectTranscriptSource 在已有的 feed / generated 两版字幕间切换当前展示版本。
+	SelectTranscriptSource(ctx context.Context, entryID int64, source string) (*PodcastTranscriptStatus, error)
 	RecoverStaleJobs(ctx context.Context) error
+}
+
+type runningTranscriptJob struct {
+	token  string
+	cancel context.CancelFunc
 }
 
 type podcastTranscriptService struct {
@@ -107,6 +131,9 @@ type podcastTranscriptService struct {
 	settings    repository.SettingsRepository
 	clients     *network.ClientFactory
 	dataDir     string
+
+	runningMu sync.Mutex
+	running   map[int64]runningTranscriptJob
 }
 
 func NewPodcastTranscriptService(
@@ -124,7 +151,42 @@ func NewPodcastTranscriptService(
 		settings:    settings,
 		clients:     clients,
 		dataDir:     dataDir,
+		running:     make(map[int64]runningTranscriptJob),
 	}
+}
+
+func newTranscriptJobToken() string {
+	return fmt.Sprintf("%d-%d", time.Now().UnixNano(), transcriptJobSeq.Add(1))
+}
+
+func (s *podcastTranscriptService) registerRunningJob(entryID int64, token string, cancel context.CancelFunc) {
+	s.runningMu.Lock()
+	defer s.runningMu.Unlock()
+	if s.running == nil {
+		s.running = make(map[int64]runningTranscriptJob)
+	}
+	s.running[entryID] = runningTranscriptJob{token: token, cancel: cancel}
+}
+
+func (s *podcastTranscriptService) unregisterRunningJob(entryID int64, token string) {
+	s.runningMu.Lock()
+	defer s.runningMu.Unlock()
+	if current, ok := s.running[entryID]; ok && current.token == token {
+		delete(s.running, entryID)
+	}
+}
+
+func (s *podcastTranscriptService) cancelRunningJob(entryID int64) bool {
+	s.runningMu.Lock()
+	current, ok := s.running[entryID]
+	if ok {
+		delete(s.running, entryID)
+	}
+	s.runningMu.Unlock()
+	if ok && current.cancel != nil {
+		current.cancel()
+	}
+	return ok
 }
 
 func (s *podcastTranscriptService) RecoverStaleJobs(ctx context.Context) error {
@@ -135,16 +197,23 @@ func (s *podcastTranscriptService) GetStatus(ctx context.Context, entryID int64)
 	if entryID <= 0 {
 		return nil, ErrInvalid
 	}
-	if _, err := s.getEntry(ctx, entryID); err != nil {
+	entry, err := s.getEntry(ctx, entryID)
+	if err != nil {
 		return nil, err
 	}
-	transcript, err := s.transcripts.GetTranscript(ctx, entryID)
+	transcripts, err := s.transcripts.ListTranscripts(ctx, entryID)
 	if err != nil {
 		return nil, err
 	}
 	sources, err := s.transcripts.GetTranscriptSources(ctx, entryID)
 	if err != nil {
 		return nil, err
+	}
+	if len(sources) == 0 {
+		sources, err = s.maybeBackfillTranscriptSources(ctx, entry, sources)
+		if err != nil {
+			return nil, err
+		}
 	}
 	job, err := s.transcripts.GetTranscriptJob(ctx, entryID)
 	if err != nil {
@@ -153,12 +222,131 @@ func (s *podcastTranscriptService) GetStatus(ctx context.Context, entryID int64)
 	if sources == nil {
 		sources = []model.PodcastTranscriptSource{}
 	}
+	active, variants := selectActiveTranscript(ctx, s.transcripts, entryID, transcripts)
 	return &PodcastTranscriptStatus{
 		EntryID:    entryID,
-		Transcript: transcript,
+		Transcript: active,
+		Variants:   variants,
 		Sources:    sources,
 		Job:        job,
 	}, nil
+}
+
+// selectActiveTranscript 按用户保存的选择取当前字幕；没选过时优先 feed，其次 generated。
+func selectActiveTranscript(
+	ctx context.Context,
+	repo repository.PodcastTranscriptRepository,
+	entryID int64,
+	transcripts []model.PodcastTranscript,
+) (*model.PodcastTranscript, []PodcastTranscriptVariant) {
+	variants := make([]PodcastTranscriptVariant, 0, len(transcripts))
+	bySource := make(map[string]*model.PodcastTranscript, len(transcripts))
+	for i := range transcripts {
+		t := &transcripts[i]
+		bySource[t.Source] = t
+		variants = append(variants, PodcastTranscriptVariant{
+			Source:       t.Source,
+			Format:       t.Format,
+			Language:     t.Language,
+			SegmentCount: len(t.Segments),
+			UpdatedAt:    t.UpdatedAt,
+		})
+	}
+	if len(transcripts) == 0 {
+		return nil, variants
+	}
+	preferred, _ := repo.GetActiveTranscriptSource(ctx, entryID)
+	if t := bySource[preferred]; t != nil {
+		return t, variants
+	}
+	if t := bySource["feed"]; t != nil {
+		return t, variants
+	}
+	if t := bySource["generated"]; t != nil {
+		return t, variants
+	}
+	return &transcripts[0], variants
+}
+
+// maybeBackfillTranscriptSources 给老库条目在首次打开字幕面板时自动从 RSS 回填 <podcast:transcript>。
+// 每集只尝试一次（包括确认「订阅源确实没有字幕」），避免没有字幕的播客每次打开都拉整份 RSS；
+// 网络失败不写检查标记，下次打开还能重试。
+func (s *podcastTranscriptService) maybeBackfillTranscriptSources(
+	ctx context.Context,
+	entry model.Entry,
+	sources []model.PodcastTranscriptSource,
+) ([]model.PodcastTranscriptSource, error) {
+	if len(sources) > 0 {
+		return sources, nil
+	}
+	checked, err := s.transcripts.HasTranscriptSourceCheck(ctx, entry.ID)
+	if err != nil {
+		return nil, err
+	}
+	if checked {
+		return sources, nil
+	}
+	canBackfill := entry.FeedID > 0 &&
+		entry.URL != nil && strings.TrimSpace(*entry.URL) != "" &&
+		entry.EnclosureURL != nil && strings.TrimSpace(*entry.EnclosureURL) != ""
+	if !canBackfill {
+		_ = s.transcripts.MarkTranscriptSourceCheck(ctx, entry.ID)
+		return sources, nil
+	}
+	backfillCtx, cancel := context.WithTimeout(ctx, transcriptBackfillLimit)
+	defer cancel()
+	backfilled, err := s.backfillTranscriptSources(backfillCtx, entry)
+	// 无论回填成功、确认无字幕还是网络失败都记为「已尝试」：否则前端 1.5s 轮询状态时，
+	// 不可达的旧 feed 会每次 GET 都再等一次超时。失败后用户仍可手动点刷新重试。
+	if markErr := s.transcripts.MarkTranscriptSourceCheck(ctx, entry.ID); markErr != nil {
+		logger.Warn("mark transcript source check failed", "module", "service", "action", "backfill_sources", "resource", "transcript", "result", "failed", "entry_id", entry.ID, "error", markErr)
+	}
+	if err != nil {
+		logger.Warn("podcast transcript source auto-backfill failed", "module", "service", "action", "backfill_sources", "resource", "transcript", "result", "failed", "entry_id", entry.ID, "error", err)
+		return sources, nil
+	}
+	if backfilled == nil {
+		return sources, nil
+	}
+	return backfilled, nil
+}
+
+func (s *podcastTranscriptService) CancelJob(ctx context.Context, entryID int64) (*PodcastTranscriptStatus, error) {
+	if entryID <= 0 {
+		return nil, ErrInvalid
+	}
+	if _, err := s.getEntry(ctx, entryID); err != nil {
+		return nil, err
+	}
+	if _, err := s.transcripts.CancelTranscriptJob(ctx, entryID); err != nil {
+		return nil, err
+	}
+	s.cancelRunningJob(entryID)
+	return s.GetStatus(ctx, entryID)
+}
+
+func (s *podcastTranscriptService) SelectTranscriptSource(ctx context.Context, entryID int64, source string) (*PodcastTranscriptStatus, error) {
+	if entryID <= 0 {
+		return nil, ErrInvalid
+	}
+	source = strings.ToLower(strings.TrimSpace(source))
+	if source != "feed" && source != "generated" {
+		return nil, fmt.Errorf("%w: source must be feed or generated", ErrInvalid)
+	}
+	if _, err := s.getEntry(ctx, entryID); err != nil {
+		return nil, err
+	}
+	existing, err := s.transcripts.GetTranscript(ctx, entryID, source)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, fmt.Errorf("%w: transcript variant %q not found", ErrInvalid, source)
+	}
+	if err := s.transcripts.SetActiveTranscriptSource(ctx, entryID, source); err != nil {
+		return nil, err
+	}
+	return s.GetStatus(ctx, entryID)
 }
 
 func (s *podcastTranscriptService) getEntry(ctx context.Context, entryID int64) (model.Entry, error) {
@@ -187,6 +375,7 @@ func (s *podcastTranscriptService) StartFeedFetch(ctx context.Context, entryID i
 		if backfillErr != nil {
 			return nil, fmt.Errorf("%w: refresh transcript sources: %s", ErrTranscriptUnavailable, backfillErr.Error())
 		}
+		_ = s.transcripts.MarkTranscriptSourceCheck(ctx, entryID)
 		sources = backfilled
 	}
 	source, err := pickTranscriptSource(sources, strings.TrimSpace(sourceURL))
@@ -207,6 +396,7 @@ func (s *podcastTranscriptService) StartFeedFetch(ctx context.Context, entryID i
 		Progress: 5,
 		Language: source.Language,
 		Provider: "feed",
+		Token:    newTranscriptJobToken(),
 	}
 	claimed, err := s.transcripts.ClaimTranscriptJob(ctx, job)
 	if err != nil {
@@ -220,15 +410,17 @@ func (s *podcastTranscriptService) StartFeedFetch(ctx context.Context, entryID i
 	job.UpdatedAt = now
 
 	jobCtx, cancel := context.WithTimeout(context.Background(), transcriptFeedFetchLimit)
+	s.registerRunningJob(entryID, job.Token, cancel)
 	go func() {
 		defer cancel()
+		defer s.unregisterRunningJob(entryID, job.Token)
 		defer func() {
 			if r := recover(); r != nil {
 				logger.Error("transcript feed fetch panic", "module", "service", "action", "fetch_feed", "resource", "transcript", "entry_id", entryID, "error", r)
-				_ = s.transcripts.FailTranscriptJob(context.Background(), entryID, "transcript fetch panic")
+				_ = s.transcripts.FailTranscriptJob(context.Background(), entryID, job.Token, "transcript fetch panic")
 			}
 		}()
-		s.runFeedFetch(jobCtx, entryID, source)
+		s.runFeedFetch(jobCtx, entryID, job.Token, source)
 	}()
 	return &job, nil
 }
@@ -340,25 +532,31 @@ func (s *podcastTranscriptService) resolveTranscriptURL(ctx context.Context, fee
 	return baseURL.ResolveReference(ref).String(), nil
 }
 
-func (s *podcastTranscriptService) runFeedFetch(ctx context.Context, entryID int64, source model.PodcastTranscriptSource) {
-	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, "download", 15)
+func (s *podcastTranscriptService) runFeedFetch(ctx context.Context, entryID int64, token string, source model.PodcastTranscriptSource) {
+	fail := func(msg string) {
+		if ctx.Err() != nil {
+			return
+		}
+		_ = s.transcripts.FailTranscriptJob(context.Background(), entryID, token, msg)
+	}
+	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, token, "download", 15)
 	body, err := s.downloadText(ctx, source.URL)
 	if err != nil {
-		_ = s.transcripts.FailTranscriptJob(context.Background(), entryID, "download transcript: "+err.Error())
+		fail("download transcript: " + err.Error())
 		return
 	}
-	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, "parse", 65)
+	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, token, "parse", 65)
 	segments, format, err := ParsePodcastTranscript(body, source.Type)
 	if err != nil {
-		_ = s.transcripts.FailTranscriptJob(context.Background(), entryID, "parse transcript: "+err.Error())
+		fail("parse transcript: " + err.Error())
 		return
 	}
 	segments = ResegmentTranscript(CleanTranscriptSegments(segments))
 	if len(segments) == 0 {
-		_ = s.transcripts.FailTranscriptJob(context.Background(), entryID, "parse transcript: "+ErrTranscriptNoContent.Error())
+		fail("parse transcript: " + ErrTranscriptNoContent.Error())
 		return
 	}
-	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, "save", 90)
+	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, token, "save", 90)
 	transcript := model.PodcastTranscript{
 		EntryID:   entryID,
 		Source:    "feed",
@@ -369,8 +567,11 @@ func (s *podcastTranscriptService) runFeedFetch(ctx context.Context, entryID int
 		Provider:  "feed",
 		UpdatedAt: time.Now(),
 	}
-	if err := s.transcripts.CompleteTranscriptJob(ctx, transcript); err != nil {
-		_ = s.transcripts.FailTranscriptJob(context.Background(), entryID, "save transcript: "+err.Error())
+	if err := s.transcripts.CompleteTranscriptJob(ctx, transcript, token); err != nil {
+		if errors.Is(err, repository.ErrTranscriptJobNotActive) {
+			return
+		}
+		fail("save transcript: " + err.Error())
 		return
 	}
 	logger.Info("podcast transcript fetched from feed", "module", "service", "action", "fetch_feed", "resource", "transcript", "result", "ok",
@@ -392,11 +593,10 @@ func (s *podcastTranscriptService) StartGeneration(ctx context.Context, entryID 
 	if engine != "cloud" && engine != "local" {
 		return nil, fmt.Errorf("%w: engine must be cloud or local", ErrInvalid)
 	}
-	rawLanguage := strings.TrimSpace(strings.ToLower(req.Language))
-	if rawLanguage != "" && rawLanguage != "auto" && !transcriptLanguageRe.MatchString(rawLanguage) {
+	language := normalizeTranscriptLanguage(req.Language)
+	if language == "" {
 		return nil, fmt.Errorf("%w: invalid language code", ErrInvalid)
 	}
-	language := normalizeTranscriptLanguage(req.Language)
 
 	var cfg resolvedASRConfig
 	if engine == "cloud" {
@@ -424,6 +624,7 @@ func (s *podcastTranscriptService) StartGeneration(ctx context.Context, entryID 
 		Language: language,
 		Model:    cfg.Model,
 		Provider: cfg.ProviderName,
+		Token:    newTranscriptJobToken(),
 	}
 	claimed, err := s.transcripts.ClaimTranscriptJob(ctx, job)
 	if err != nil {
@@ -443,34 +644,92 @@ func (s *podcastTranscriptService) StartGeneration(ctx context.Context, entryID 
 		}
 	}
 	jobCtx, cancel := context.WithTimeout(context.Background(), transcriptJobTimeout)
+	s.registerRunningJob(entryID, job.Token, cancel)
 	go func() {
 		defer cancel()
+		defer s.unregisterRunningJob(entryID, job.Token)
 		defer func() {
 			if r := recover(); r != nil {
 				logger.Error("transcript generation panic", "module", "service", "action", "generate", "resource", "transcript", "entry_id", entryID, "error", r)
-				_ = s.transcripts.FailTranscriptJob(context.Background(), entryID, "transcript generation panic")
+				_ = s.transcripts.FailTranscriptJob(context.Background(), entryID, job.Token, "transcript generation panic")
 			}
 		}()
-		s.runGeneration(jobCtx, entry, feed, cfg, language)
+		s.runGeneration(jobCtx, entry, feed, cfg, language, job.Token)
 	}()
 	return &job, nil
 }
 
+// normalizeTranscriptLanguage 把界面/接口传来的语言全称或地区码统一成 ASR 可接收的基础码
+// （english、zh-CN、中文 → en、zh；无法识别返回空串，由调用方报 400）。
 func normalizeTranscriptLanguage(raw string) string {
 	language := strings.TrimSpace(strings.ToLower(raw))
-	if language == "" || language == "auto" {
+	language = strings.ReplaceAll(language, "_", "-")
+	if language == "" || language == "auto" || language == "自动" {
 		return "auto"
+	}
+	if code, ok := transcriptLanguageAliases[language]; ok {
+		return code
 	}
 	if !transcriptLanguageRe.MatchString(language) {
-		return "auto"
+		return ""
 	}
-	return language
+	// 地区/书写变体（zh-CN、en_US、pt-BR）只保留基础语言码。
+	return strings.Split(language, "-")[0]
+}
+
+var transcriptLanguageAliases = map[string]string{
+	"中文": "zh", "普通话": "zh", "汉语": "zh", "国语": "zh", "chinese": "zh", "mandarin": "zh",
+	"粤语": "yue", "广东话": "yue", "cantonese": "yue",
+	"英语": "en", "英文": "en", "english": "en",
+	"日语": "ja", "日文": "ja", "japanese": "ja",
+	"韩语": "ko", "韩文": "ko", "朝鲜语": "ko", "korean": "ko",
+	"西班牙语": "es", "spanish": "es", "español": "es", "espanol": "es",
+	"法语": "fr", "french": "fr", "français": "fr", "francais": "fr",
+	"德语": "de", "german": "de", "deutsch": "de",
+	"葡萄牙语": "pt", "portuguese": "pt", "português": "pt", "portugues": "pt", //nolint:misspell // ASCII 别名，无重音符号
+	"俄语": "ru", "russian": "ru", "русский": "ru",
+	"意大利语": "it", "italian": "it", "italiano": "it",
+	"阿拉伯语": "ar", "arabic": "ar",
+	"印地语": "hi", "hindi": "hi",
+	"泰语": "th", "thai": "th",
+	"越南语": "vi", "vietnamese": "vi",
+	"印尼语": "id", "印度尼西亚语": "id", "indonesian": "id",
+	"土耳其语": "tr", "turkish": "tr",
+	"荷兰语": "nl", "dutch": "nl",
+	"波兰语": "pl", "polish": "pl",
+	"马来语": "ms", "malay": "ms",
+	"乌克兰语": "uk", "ukrainian": "uk",
+	"瑞典语": "sv", "swedish": "sv",
+	"丹麦语": "da", "danish": "da",
+	"挪威语": "no", "norwegian": "no",
+	"芬兰语": "fi", "finnish": "fi",
+	"希腊语": "el", "greek": "el",
+	"希伯来语": "he", "hebrew": "he",
+	"捷克语": "cs", "czech": "cs",
+	"罗马尼亚语": "ro", "romanian": "ro",
+	"匈牙利语": "hu", "hungarian": "hu",
+	"persian": "fa", "farsi": "fa", "波斯语": "fa",
+	"bengali": "bn", "孟加拉语": "bn",
+	"tamil": "ta", "泰米尔语": "ta",
+	"telugu": "te", "泰卢固语": "te",
+	"urdu": "ur", "乌尔都语": "ur",
+	"swahili": "sw", "斯瓦希里语": "sw",
+	// ISO 639-2/3 三字母码统一回 Whisper 常用的基础码。
+	"eng": "en", "zho": "zh", "chi": "zh", "cmn": "zh", "yue": "yue",
+	"jpn": "ja", "kor": "ko", "spa": "es", "fra": "fr", "fre": "fr",
+	"deu": "de", "ger": "de", "por": "pt", "rus": "ru", "ita": "it",
+	"ara": "ar", "hin": "hi", "tha": "th", "vie": "vi", "ind": "id",
+	"tur": "tr", "nld": "nl", "dut": "nl", "pol": "pl", "msa": "ms", "may": "ms",
+	"ukr": "uk", "swe": "sv", "dan": "da", "nor": "no", "fin": "fi",
+	"ell": "el", "gre": "el", "heb": "he", "ces": "cs", "cze": "cs",
+	"ron": "ro", "rum": "ro", "hun": "hu", "fas": "fa", "per": "fa",
+	"ben": "bn", "tam": "ta", "tel": "te", "urd": "ur", "swa": "sw",
 }
 
 var transcriptLanguageRe = regexp.MustCompile(`^[a-z]{2,3}(-[a-z0-9]{2,8})*$`)
 
 func (s *podcastTranscriptService) resolveCloudASRConfig(ctx context.Context, providerID, modelOverride string) (resolvedASRConfig, error) {
-	settings, err := s.settings.GetByPrefix(ctx, "ai.")
+	settings, err := s.settings.GetByPrefix(ctx, "")
 	if err != nil {
 		return resolvedASRConfig{}, fmt.Errorf("read AI settings: %w", err)
 	}
@@ -479,7 +738,7 @@ func (s *podcastTranscriptService) resolveCloudASRConfig(ctx context.Context, pr
 		values[item.Key] = item.Value
 	}
 	var (
-		baseURL, apiKey, providerType, providerName string
+		baseURL, apiKey, providerType, providerName, providerModel string
 	)
 	if providerID != "" {
 		var saved []AIProviderConfig
@@ -494,6 +753,7 @@ func (s *podcastTranscriptService) resolveCloudASRConfig(ctx context.Context, pr
 			apiKey = strings.TrimSpace(item.APIKey)
 			providerType = item.Provider
 			providerName = item.Name
+			providerModel = strings.TrimSpace(item.Model)
 			if providerName == "" {
 				providerName = item.Provider
 			}
@@ -511,6 +771,7 @@ func (s *podcastTranscriptService) resolveCloudASRConfig(ctx context.Context, pr
 		providerType = strings.TrimSpace(values["ai.provider"])
 		baseURL = strings.TrimSpace(values["ai.base_url"])
 		apiKey = strings.TrimSpace(values["ai.api_key"])
+		providerModel = strings.TrimSpace(values["ai.model"])
 		// 平铺字段为空时，尝试当前使用中的提供商（老实例 / 只保存了列表的情况）。
 		if baseURL == "" && apiKey == "" {
 			activeID := strings.TrimSpace(values["ai.active_provider_id"])
@@ -529,6 +790,9 @@ func (s *podcastTranscriptService) resolveCloudASRConfig(ctx context.Context, pr
 				apiKey = strings.TrimSpace(item.APIKey)
 				providerType = item.Provider
 				providerName = item.Name
+				if model := strings.TrimSpace(item.Model); model != "" {
+					providerModel = model
+				}
 				break
 			}
 		}
@@ -545,6 +809,11 @@ func (s *podcastTranscriptService) resolveCloudASRConfig(ctx context.Context, pr
 	}
 	if model == "" {
 		model = strings.TrimSpace(values["ai.asr_model"])
+	}
+	if model == "" && isLikelyASRModel(providerModel) {
+		// 自定义提供商把默认模型直接配成 whisper-* / transcribe-* / sensevoice 等 ASR 模型时，
+		// 不再被硬编码的 whisper-1 覆盖；普通聊天模型（gpt-4o 等）仍回落到 whisper-1。
+		model = providerModel
 	}
 	if model == "" {
 		model = defaultCloudASRModel
@@ -565,6 +834,20 @@ func (s *podcastTranscriptService) resolveCloudASRConfig(ctx context.Context, pr
 	}, nil
 }
 
+// isLikelyASRModel 判断提供商默认模型是否本身就是语音识别模型，避免拿聊天模型去调 /audio/transcriptions。
+func isLikelyASRModel(model string) bool {
+	lower := strings.ToLower(strings.TrimSpace(model))
+	if lower == "" {
+		return false
+	}
+	for _, keyword := range []string{"whisper", "transcribe", "asr", "sensevoice", "paraformer", "funasr", "audio", "voice"} {
+		if strings.Contains(lower, keyword) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *podcastTranscriptService) resolveLocalASRConfig(binaryOverride, modelOverride string) (resolvedASRConfig, error) {
 	ffmpeg, ffmpegErr := exec.LookPath("ffmpeg")
 	if ffmpegErr != nil {
@@ -577,10 +860,11 @@ func (s *podcastTranscriptService) resolveLocalASRConfig(binaryOverride, modelOv
 	if binary == "" {
 		return resolvedASRConfig{}, fmt.Errorf("whisper.cpp binary not found; set the whisper-cli path in transcript settings")
 	}
-	binary = expandHomePath(binary)
-	if info, err := os.Stat(binary); err != nil || info.IsDir() {
-		return resolvedASRConfig{}, fmt.Errorf("whisper.cpp binary not found at %s", binary)
+	validatedBinary, err := validateLocalWhisperBinary(binary, s.dataDir)
+	if err != nil {
+		return resolvedASRConfig{}, fmt.Errorf("whisper.cpp binary rejected: %w", err)
 	}
+	binary = validatedBinary
 	model := strings.TrimSpace(modelOverride)
 	if model == "" {
 		model = detectLocalWhisperModel(s.dataDir)
@@ -657,9 +941,124 @@ func expandHomePath(path string) string {
 	return path
 }
 
+var allowedWhisperBinaryNames = map[string]bool{
+	"whisper-cli": true,
+	"whisper-cpp": true,
+	"whisper":     true,
+}
+
+// validateLocalWhisperBinary 限制本地 ASR 不能执行任意路径：只允许
+//  1. 运维通过 KRSS_WHISPER_BIN / WHISPER_CPP_BIN 显式指定的可执行文件；
+//  2. 文件名必须是 whisper-cli / whisper-cpp / whisper，且位于受信任目录
+//     （dataDir/bin、PATH 目录、/opt/homebrew/bin、/usr/local/bin 等）。
+//
+// 这样前端可继续填写 Homebrew/自定义安装路径，但不能把 localBinary 指向 /bin/sh 等任意程序。
+func validateLocalWhisperBinary(raw, dataDir string) (string, error) {
+	expanded := expandHomePath(strings.TrimSpace(raw))
+	if expanded == "" {
+		return "", fmt.Errorf("path is empty")
+	}
+	if !filepath.IsAbs(expanded) {
+		return "", fmt.Errorf("path must be absolute")
+	}
+	clean := filepath.Clean(expanded)
+
+	for _, env := range []string{"KRSS_WHISPER_BIN", "WHISPER_CPP_BIN"} {
+		value := strings.TrimSpace(os.Getenv(env))
+		if value == "" {
+			continue
+		}
+		envPath := expandHomePath(value)
+		if filepath.IsAbs(envPath) && filepath.Clean(envPath) == clean {
+			return checkWhisperExecutable(clean)
+		}
+	}
+
+	base := strings.ToLower(strings.TrimSuffix(filepath.Base(clean), ".exe"))
+	if !allowedWhisperBinaryNames[base] {
+		return "", fmt.Errorf("only whisper-cli, whisper-cpp or whisper binaries are allowed")
+	}
+	if !isWhisperTrustedDir(filepath.Dir(clean), dataDir) {
+		return "", fmt.Errorf("binary must be inside a trusted directory (%s)", strings.Join(whisperTrustedDirs(dataDir), ", "))
+	}
+	return checkWhisperExecutable(clean)
+}
+
+func checkWhisperExecutable(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("not found at %s", path)
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("%s is a directory", path)
+	}
+	if info.Mode().Perm()&0o111 == 0 {
+		return "", fmt.Errorf("%s is not executable", path)
+	}
+	return path, nil
+}
+
+func whisperTrustedDirs(dataDir string) []string {
+	var dirs []string
+	if dataDir != "" {
+		dirs = append(dirs, filepath.Join(dataDir, "bin"))
+	}
+	dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin", "/bin")
+	if pathEnv := os.Getenv("PATH"); pathEnv != "" {
+		dirs = append(dirs, filepath.SplitList(pathEnv)...)
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		dirs = append(dirs, filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin"))
+	}
+	seen := make(map[string]bool, len(dirs))
+	out := make([]string, 0, len(dirs))
+	tempDir := filepath.Clean(os.TempDir())
+	var dataBin string
+	if dataDir != "" {
+		if abs, err := filepath.Abs(expandHomePath(filepath.Join(dataDir, "bin"))); err == nil {
+			dataBin = filepath.Clean(abs)
+		}
+	}
+	for _, dir := range dirs {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			continue
+		}
+		abs, err := filepath.Abs(expandHomePath(dir))
+		if err != nil {
+			continue
+		}
+		clean := filepath.Clean(abs)
+		// 不信任临时目录（测试/下载目录里随时可放一个同名脚本）；dataDir/bin 例外。
+		if clean != dataBin && (clean == tempDir || strings.HasPrefix(clean, tempDir+string(filepath.Separator))) {
+			continue
+		}
+		if seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		out = append(out, clean)
+	}
+	return out
+}
+
+func isWhisperTrustedDir(dir, dataDir string) bool {
+	abs, err := filepath.Abs(expandHomePath(dir))
+	if err != nil {
+		return false
+	}
+	clean := filepath.Clean(abs)
+	for _, trusted := range whisperTrustedDirs(dataDir) {
+		if clean == trusted || strings.HasPrefix(clean, trusted+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *podcastTranscriptService) GetOptions(ctx context.Context) (PodcastTranscriptOptions, error) {
 	opts := PodcastTranscriptOptions{DefaultCloudModel: defaultCloudASRModel, Providers: []PodcastTranscriptProviderOption{}}
-	settings, err := s.settings.GetByPrefix(ctx, "ai.")
+	settings, err := s.settings.GetByPrefix(ctx, "")
 	if err != nil {
 		return opts, err
 	}
@@ -668,10 +1067,13 @@ func (s *podcastTranscriptService) GetOptions(ctx context.Context) (PodcastTrans
 		values[item.Key] = item.Value
 	}
 	opts.ActiveProviderID = strings.TrimSpace(values["ai.active_provider_id"])
+	modelConfigured := false
 	if v := strings.TrimSpace(values["podcast.asr_cloud_model"]); v != "" {
 		opts.DefaultCloudModel = v
+		modelConfigured = true
 	} else if v := strings.TrimSpace(values["ai.asr_model"]); v != "" {
 		opts.DefaultCloudModel = v
+		modelConfigured = true
 	}
 	var saved []AIProviderConfig
 	if raw := values["ai.providers"]; raw != "" {
@@ -691,9 +1093,16 @@ func (s *podcastTranscriptService) GetOptions(ctx context.Context) (PodcastTrans
 			BaseURL: item.BaseURL,
 			Model:   item.Model,
 		})
-		if strings.TrimSpace(item.BaseURL) != "" && strings.TrimSpace(item.APIKey) != "" && item.Provider != "typesafe" {
+		if strings.TrimSpace(item.BaseURL) != "" && strings.TrimSpace(item.APIKey) != "" && !strings.EqualFold(item.Provider, "typesafe") {
 			opts.CloudReady = true
 		}
+		if !modelConfigured && opts.ActiveProviderID != "" && item.ID == opts.ActiveProviderID && isLikelyASRModel(item.Model) {
+			opts.DefaultCloudModel = strings.TrimSpace(item.Model)
+			modelConfigured = true
+		}
+	}
+	if !modelConfigured && isLikelyASRModel(values["ai.model"]) {
+		opts.DefaultCloudModel = strings.TrimSpace(values["ai.model"])
 	}
 	flatBase := strings.TrimSpace(values["ai.base_url"])
 	flatKey := strings.TrimSpace(values["ai.api_key"])
@@ -704,7 +1113,7 @@ func (s *podcastTranscriptService) GetOptions(ctx context.Context) (PodcastTrans
 	}
 	if !opts.CloudReady && opts.ActiveProviderID != "" {
 		for _, p := range saved {
-			if p.ID == opts.ActiveProviderID && !p.Placeholder && strings.TrimSpace(p.BaseURL) != "" && strings.TrimSpace(p.APIKey) != "" && p.Provider != "typesafe" {
+			if p.ID == opts.ActiveProviderID && !p.Placeholder && strings.TrimSpace(p.BaseURL) != "" && strings.TrimSpace(p.APIKey) != "" && !strings.EqualFold(p.Provider, "typesafe") {
 				opts.CloudReady = true
 				break
 			}
@@ -713,7 +1122,11 @@ func (s *podcastTranscriptService) GetOptions(ctx context.Context) (PodcastTrans
 
 	_, ffmpegErr := exec.LookPath("ffmpeg")
 	opts.FFmpegAvailable = ffmpegErr == nil
-	opts.LocalBinary = detectLocalWhisperBinary()
+	if detected := detectLocalWhisperBinary(); detected != "" {
+		if validated, err := validateLocalWhisperBinary(detected, s.dataDir); err == nil {
+			opts.LocalBinary = validated
+		}
+	}
 	opts.LocalModel = detectLocalWhisperModel(s.dataDir)
 	switch {
 	case !opts.FFmpegAvailable:

@@ -2165,12 +2165,15 @@
     "transcript_local_ffmpeg_missing": "ffmpeg was not found: local transcription needs it to convert audio (try brew install ffmpeg on macOS).",
     "transcript_local_binary_missing": "whisper-cli was not found. Install whisper.cpp or enter the executable path.",
     "transcript_local_model_missing": "No ggml model was found. Download a whisper.cpp model such as ggml-base.bin or enter the model path.",
-    "transcript_local_hint": "Local transcription is free but slower, and the first run loads the model. Custom paths are supported.",
+    "transcript_local_hint": "Local transcription is free but slower, and the first run loads the model. Only whisper-cli / whisper-cpp / whisper in trusted directories are allowed (e.g. /opt/homebrew/bin, /usr/local/bin, or the data directory bin).",
     "transcript_generate_hint": "Downloads this episode's audio and transcribes it. Long episodes may take a few minutes.",
     "transcript_segments_count": "{{count}} lines",
     "download_started": "Download started",
     "transcript_source": "Transcript source",
     "transcript_source_auto": "Auto (format priority)",
-    "transcript_fetch_feed": "Find transcript in feed"
+    "transcript_fetch_feed": "Find transcript in feed",
+    "transcript_cancel": "Cancel",
+    "transcript_variant_switch": "Transcript version",
+    "has_transcript": "Includes transcript"
   }
 }

@@ -13,6 +13,8 @@ const api = vi.hoisted(() => ({
   getPodcastTranscriptOptions: vi.fn(),
   fetchPodcastTranscript: vi.fn(),
   generatePodcastTranscript: vi.fn(),
+  cancelPodcastTranscript: vi.fn(),
+  selectPodcastTranscriptSource: vi.fn(),
 }));
 
 const player = vi.hoisted(() => ({
@@ -76,6 +78,7 @@ function status(overrides: Partial<PodcastTranscriptStatus> = {}): PodcastTransc
   return {
     entryId: "ep1",
     transcript: null,
+    variants: [],
     sources: [],
     job: null,
     ...overrides,
@@ -388,6 +391,83 @@ describe("PodcastTranscriptPanel", () => {
         engine: "cloud",
         language: "auto",
       }),
+    );
+  });
+
+  it("同时有订阅源与生成字幕时可切换版本", async () => {
+    const baseTranscript = {
+      entryId: "ep1",
+      format: "vtt",
+      language: "en",
+      updatedAt: "2026-12-23T00:00:00Z",
+      segments: [{ start: 0, end: 5, text: "feed line" }],
+    };
+    api.getPodcastTranscript.mockResolvedValue(
+      status({
+        transcript: {
+          ...baseTranscript,
+          source: "feed",
+          text: "feed line",
+        },
+        variants: [
+          { source: "feed", format: "vtt", language: "en", segmentCount: 1, updatedAt: "2026-12-23T00:00:00Z" },
+          { source: "generated", format: "asr", language: "en", segmentCount: 1, updatedAt: "2026-12-23T00:00:00Z" },
+        ],
+        sources: [{ url: "https://cdn.example.com/ep1.vtt", type: "text/vtt" }],
+      }),
+    );
+    api.selectPodcastTranscriptSource.mockResolvedValue(
+      status({
+        transcript: {
+          ...baseTranscript,
+          source: "generated",
+          format: "asr",
+          text: "generated line",
+          segments: [{ start: 0, end: 5, text: "generated line" }],
+        },
+        variants: [
+          { source: "feed", format: "vtt", language: "en", segmentCount: 1, updatedAt: "2026-12-23T00:00:00Z" },
+          { source: "generated", format: "asr", language: "en", segmentCount: 1, updatedAt: "2026-12-23T00:00:00Z" },
+        ],
+        sources: [{ url: "https://cdn.example.com/ep1.vtt", type: "text/vtt" }],
+      }),
+    );
+
+    render(<PodcastTranscriptPanel entry={entry} feed={feed} />);
+    await screen.findByText("feed line");
+    fireEvent.click(screen.getByText("podcast.transcript_source_generated"));
+    await waitFor(() =>
+      expect(api.selectPodcastTranscriptSource).toHaveBeenCalledWith(
+        "ep1",
+        "generated",
+      ),
+    );
+    expect(await screen.findByText("generated line")).toBeTruthy();
+  });
+
+  it("运行中的字幕任务可以取消", async () => {
+    const runningJob = {
+      entryId: "ep1",
+      status: "processing",
+      engine: "cloud",
+      step: "transcribe",
+      progress: 40,
+      startedAt: "2026-12-23T00:00:00Z",
+      updatedAt: "2026-12-23T00:00:00Z",
+    };
+    api.getPodcastTranscript.mockResolvedValue(status({ job: runningJob }));
+    api.cancelPodcastTranscript.mockResolvedValue(status());
+
+    render(<PodcastTranscriptPanel entry={entry} feed={feed} />);
+    expect(await screen.findByTestId("podcast-transcript-progress")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "podcast.transcript_cancel" }),
+    );
+    await waitFor(() =>
+      expect(api.cancelPodcastTranscript).toHaveBeenCalledWith("ep1"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("podcast-transcript-progress")).toBeNull(),
     );
   });
 });

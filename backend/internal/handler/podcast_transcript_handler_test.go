@@ -105,3 +105,41 @@ func TestPodcastTranscriptHandler_FetchAndOptions(t *testing.T) {
 	require.Equal(t, true, opts["cloudReady"])
 	require.Equal(t, "whisper-1", opts["defaultCloudModel"])
 }
+
+func TestPodcastTranscriptHandler_CancelAndSelect(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	svc := mock.NewMockPodcastTranscriptService(ctrl)
+	h := handler.NewPodcastTranscriptHandler(svc)
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	status := &service.PodcastTranscriptStatus{
+		EntryID: 12,
+		Transcript: &model.PodcastTranscript{
+			EntryID: 12, Source: "generated", Format: "asr", Language: "en", Text: "hello", UpdatedAt: now,
+			Segments: []model.PodcastTranscriptSegment{{Start: 0, End: 1, Text: "hello"}},
+		},
+		Variants: []service.PodcastTranscriptVariant{
+			{Source: "feed", Format: "vtt", Language: "en", SegmentCount: 1, UpdatedAt: now},
+			{Source: "generated", Format: "asr", Language: "en", SegmentCount: 1, UpdatedAt: now},
+		},
+		Sources: []model.PodcastTranscriptSource{{URL: "https://example.com/ep.vtt", Type: "text/vtt"}},
+	}
+	svc.EXPECT().CancelJob(gomock.Any(), int64(12)).Return(status, nil)
+	svc.EXPECT().SelectTranscriptSource(gomock.Any(), int64(12), "feed").Return(status, nil)
+
+	e := newTestEcho()
+	c, rec := newTestContext(e, newJSONRequest(http.MethodPost, "/podcast/entries/12/transcript/cancel", nil))
+	c.SetParamNames("entryId")
+	c.SetParamValues("12")
+	require.NoError(t, h.Cancel(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp["variants"].([]any), 2)
+
+	c2, rec2 := newTestContext(e, newJSONRequest(http.MethodPost, "/podcast/entries/12/transcript/select", map[string]any{"source": "feed"}))
+	c2.SetParamNames("entryId")
+	c2.SetParamValues("12")
+	require.NoError(t, h.Select(c2))
+	require.Equal(t, http.StatusOK, rec2.Code)
+}

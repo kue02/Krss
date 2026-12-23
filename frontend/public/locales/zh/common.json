@@ -2162,12 +2162,15 @@
     "transcript_local_ffmpeg_missing": "未检测到 ffmpeg：本地转码需要它（macOS 可 brew install ffmpeg）。",
     "transcript_local_binary_missing": "未检测到 whisper-cli：请安装 whisper.cpp，或手动填写可执行文件路径。",
     "transcript_local_model_missing": "未检测到 ggml 模型：请下载 whisper.cpp 模型（如 ggml-base.bin），或手动填写模型路径。",
-    "transcript_local_hint": "本地识别免费，但首次运行需要加载模型，长节目会比较慢；可以手动填写路径。",
+    "transcript_local_hint": "本地识别免费，但首次运行需要加载模型，长节目会比较慢；只允许受信任目录中的 whisper-cli / whisper-cpp / whisper（如 /opt/homebrew/bin、/usr/local/bin 或数据目录 bin）。",
     "transcript_generate_hint": "会下载本期音频并转写，长节目可能需要几分钟。",
     "transcript_segments_count": "共 {{count}} 句",
     "download_started": "开始下载",
     "transcript_source": "字幕来源",
     "transcript_source_auto": "自动（按格式优先级）",
-    "transcript_fetch_feed": "从订阅源查找字幕"
+    "transcript_fetch_feed": "从订阅源查找字幕",
+    "transcript_cancel": "取消",
+    "transcript_variant_switch": "字幕版本",
+    "has_transcript": "自带字幕"
   }
 }

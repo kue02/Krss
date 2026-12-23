@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -20,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"krss/backend/internal/model"
+	"krss/backend/internal/repository"
 	"krss/backend/pkg/logger"
 )
 
@@ -52,13 +54,16 @@ func (s *podcastTranscriptService) mediaClient(ctx context.Context, headerTimeou
 	return &http.Client{}
 }
 
-func (s *podcastTranscriptService) runGeneration(ctx context.Context, entry model.Entry, feed model.Feed, cfg resolvedASRConfig, language string) {
+func (s *podcastTranscriptService) runGeneration(ctx context.Context, entry model.Entry, feed model.Feed, cfg resolvedASRConfig, language, token string) {
 	entryID := entry.ID
 	fail := func(msg string) {
+		if ctx.Err() != nil {
+			return
+		}
 		logger.Warn("podcast transcript generation failed", "module", "service", "action", "generate", "resource", "transcript", "result", "failed", "entry_id", entryID, "engine", cfg.Engine, "error", msg)
-		_ = s.transcripts.FailTranscriptJob(context.Background(), entryID, msg)
+		_ = s.transcripts.FailTranscriptJob(context.Background(), entryID, token, msg)
 	}
-	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, "download_audio", 4)
+	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, token, "download_audio", 4)
 	tmpDir, err := os.MkdirTemp("", "krss-podcast-transcript-*")
 	if err != nil {
 		fail("prepare temp dir: " + err.Error())
@@ -79,9 +84,9 @@ func (s *podcastTranscriptService) runGeneration(ctx context.Context, entry mode
 	)
 	switch cfg.Engine {
 	case "cloud":
-		segments, detectedLang, err = s.transcribeCloud(ctx, entryID, cfg, audioPath, tmpDir, language, prompt)
+		segments, detectedLang, err = s.transcribeCloud(ctx, entryID, token, cfg, audioPath, tmpDir, language, prompt)
 	case "local":
-		segments, err = s.transcribeLocal(ctx, entryID, cfg, audioPath, tmpDir, language, prompt)
+		segments, err = s.transcribeLocal(ctx, entryID, token, cfg, audioPath, tmpDir, language, prompt)
 	default:
 		err = fmt.Errorf("unsupported engine %q", cfg.Engine)
 	}
@@ -90,7 +95,7 @@ func (s *podcastTranscriptService) runGeneration(ctx context.Context, entry mode
 		return
 	}
 
-	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, "postprocess", 94)
+	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, token, "postprocess", 94)
 	segments = ResegmentTranscript(CleanTranscriptSegments(segments))
 	if len(segments) == 0 {
 		fail("transcript contains no usable cues after post-processing")
@@ -114,7 +119,10 @@ func (s *podcastTranscriptService) runGeneration(ctx context.Context, entry mode
 		Provider:  cfg.ProviderName,
 		UpdatedAt: time.Now(),
 	}
-	if err := s.transcripts.CompleteTranscriptJob(ctx, transcript); err != nil {
+	if err := s.transcripts.CompleteTranscriptJob(ctx, transcript, token); err != nil {
+		if errors.Is(err, repository.ErrTranscriptJobNotActive) {
+			return
+		}
 		fail("save transcript: " + err.Error())
 		return
 	}
@@ -204,14 +212,14 @@ func audioExtensionFromURLAndType(rawURL, contentType string) string {
 	return ".mp3"
 }
 
-func (s *podcastTranscriptService) transcribeCloud(ctx context.Context, entryID int64, cfg resolvedASRConfig, audioPath, tmpDir, language, prompt string) ([]model.PodcastTranscriptSegment, string, error) {
-	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, "prepare_audio", 10)
+func (s *podcastTranscriptService) transcribeCloud(ctx context.Context, entryID int64, token string, cfg resolvedASRConfig, audioPath, tmpDir, language, prompt string) ([]model.PodcastTranscriptSegment, string, error) {
+	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, token, "prepare_audio", 10)
 	ffmpeg, _ := exec.LookPath("ffmpeg")
 	chunks, err := prepareCloudAudioChunks(ctx, ffmpeg, audioPath, tmpDir)
 	if err != nil {
 		return nil, "", err
 	}
-	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, "transcribe", 15)
+	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, token, "transcribe", 15)
 	var (
 		segments     []model.PodcastTranscriptSegment
 		detectedLang string
@@ -222,7 +230,7 @@ func (s *podcastTranscriptService) transcribeCloud(ctx context.Context, entryID 
 		if total > 0 {
 			progress += 70 * i / total
 		}
-		_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, "transcribe", progress)
+		_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, token, "transcribe", progress)
 		chunkSegs, lang, err := s.transcribeCloudChunk(ctx, cfg, chunk, language, prompt)
 		if err != nil {
 			if total > 1 {
@@ -236,7 +244,7 @@ func (s *podcastTranscriptService) transcribeCloud(ctx context.Context, entryID 
 		}
 	}
 	if total > 0 {
-		_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, "transcribe", 88)
+		_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, token, "transcribe", 88)
 	}
 	return segments, detectedLang, nil
 }
@@ -471,8 +479,8 @@ func estimateSpeechDuration(text string) float64 {
 	return d
 }
 
-func (s *podcastTranscriptService) transcribeLocal(ctx context.Context, entryID int64, cfg resolvedASRConfig, audioPath, tmpDir, language, prompt string) ([]model.PodcastTranscriptSegment, error) {
-	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, "prepare_audio", 10)
+func (s *podcastTranscriptService) transcribeLocal(ctx context.Context, entryID int64, token string, cfg resolvedASRConfig, audioPath, tmpDir, language, prompt string) ([]model.PodcastTranscriptSegment, error) {
+	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, token, "prepare_audio", 10)
 	ffmpeg := cfg.FFmpeg
 	if ffmpeg == "" {
 		ffmpeg, _ = exec.LookPath("ffmpeg")
@@ -485,7 +493,7 @@ func (s *podcastTranscriptService) transcribeLocal(ctx context.Context, entryID 
 	if out, err := exec.CommandContext(ctx, ffmpeg, args...).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("ffmpeg convert audio failed: %v: %s", err, strings.TrimSpace(string(out)))
 	}
-	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, "transcribe", 25)
+	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, token, "transcribe", 25)
 
 	outPrefix := filepath.Join(tmpDir, "whisper-output")
 	lang := language
@@ -510,7 +518,7 @@ func (s *podcastTranscriptService) transcribeLocal(ctx context.Context, entryID 
 		}
 		return nil, fmt.Errorf("whisper.cpp failed: %w", err)
 	}
-	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, "transcribe", 85)
+	_ = s.transcripts.UpdateTranscriptJob(ctx, entryID, token, "transcribe", 85)
 
 	raw, err := os.ReadFile(outPrefix + ".json")
 	if err != nil {

@@ -313,7 +313,8 @@ func (r *entryRepository) List(ctx context.Context, filter EntryListFilter) ([]m
 	// content 按 filter.ContentTruncate 截断（0=全文）；readable_content 一律不选（NULL 占位保 scan 列数）。
 	query := `
 		SELECT e.id, e.feed_id, e.hash, e.title, e.url, ` + listContentExpr(filter.ContentTruncate) + `, NULL, e.thumbnail_url, e.author,
-		       e.published_at, e.read, e.starred, e.muted, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at, e.enclosure_url, e.enclosure_type, e.duration_seconds
+		       e.published_at, e.read, e.starred, e.muted, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at, e.enclosure_url, e.enclosure_type, e.duration_seconds,
+		       EXISTS(SELECT 1 FROM podcast_transcript_sources ts WHERE ts.entry_id = e.id) AS has_transcript
 		FROM entries e
 	`
 
@@ -402,10 +403,12 @@ func (r *entryRepository) List(ctx context.Context, filter EntryListFilter) ([]m
 
 	var entries []model.Entry
 	for rows.Next() {
-		entry, err := scanEntry(rows)
+		var hasTranscript int
+		entry, err := scanEntry(scanWithExtra{s: rows, extra: []interface{}{&hasTranscript}})
 		if err != nil {
 			return nil, err
 		}
+		entry.HasTranscript = hasTranscript == 1
 		entries = append(entries, entry)
 	}
 

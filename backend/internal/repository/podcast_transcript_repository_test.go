@@ -56,6 +56,11 @@ func TestPodcastTranscriptRepository_EntryUpsertSyncsSources(t *testing.T) {
 	require.Equal(t, []model.PodcastTranscriptSource{
 		{URL: "https://example.com/ep1.json", Type: "application/json", Language: "en"},
 	}, sources)
+	// 列表查询带出字幕角标标记。
+	listed, err := entryRepo.List(ctx, repository.EntryListFilter{FeedID: &feedID, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.True(t, listed[0].HasTranscript)
 
 	// 来源为空时清空旧行。
 	entry.TranscriptSources = nil
@@ -63,6 +68,10 @@ func TestPodcastTranscriptRepository_EntryUpsertSyncsSources(t *testing.T) {
 	sources, err = transcriptRepo.GetTranscriptSources(ctx, stored.ID)
 	require.NoError(t, err)
 	require.Empty(t, sources)
+	listed, err = entryRepo.List(ctx, repository.EntryListFilter{FeedID: &feedID, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.False(t, listed[0].HasTranscript)
 }
 
 func TestPodcastTranscriptRepository_JobLifecycle(t *testing.T) {
@@ -74,45 +83,46 @@ func TestPodcastTranscriptRepository_JobLifecycle(t *testing.T) {
 
 	job := model.PodcastTranscriptJob{
 		EntryID: entryID, Status: "processing", Engine: "cloud", Step: "download_audio", Progress: 2,
-		Language: "auto", Model: "whisper-1", Provider: "OpenAI",
+		Language: "auto", Model: "whisper-1", Provider: "OpenAI", Token: "job-1",
 	}
 	claimed, err := repo.ClaimTranscriptJob(ctx, job)
 	require.NoError(t, err)
 	require.True(t, claimed)
 
-	// 同一集正在跑时不能再起一个任务。
-	second, err := repo.ClaimTranscriptJob(ctx, job)
+	// 同一集正在跑时不能再起一个任务（带不同 token 也不行）。
+	secondJob := job
+	secondJob.Token = "job-2"
+	second, err := repo.ClaimTranscriptJob(ctx, secondJob)
 	require.NoError(t, err)
 	require.False(t, second)
 
-	require.NoError(t, repo.UpdateTranscriptJob(ctx, entryID, "transcribe", 55))
+	require.NoError(t, repo.UpdateTranscriptJob(ctx, entryID, "job-1", "transcribe", 55))
+	// 旧协程 token 不匹配时不能改进度。
+	require.NoError(t, repo.UpdateTranscriptJob(ctx, entryID, "stale-token", "transcribe", 99))
 	running, err := repo.GetTranscriptJob(ctx, entryID)
 	require.NoError(t, err)
 	require.NotNil(t, running)
 	require.Equal(t, "transcribe", running.Step)
 	require.Equal(t, 55, running.Progress)
 
-	// 服务重启：遗留 processing 被标为 failed。
-	require.NoError(t, repo.FailStaleTranscriptJobs(ctx))
-	failed, err := repo.GetTranscriptJob(ctx, entryID)
+	// 取消：任务行对外不可见；旧 token 既不能完成也不能失败。
+	cancelled, err := repo.CancelTranscriptJob(ctx, entryID)
 	require.NoError(t, err)
-	require.NotNil(t, failed)
-	require.Equal(t, "failed", failed.Status)
-	require.Contains(t, failed.Error, "restart")
+	require.True(t, cancelled)
+	hiddenJob, err := repo.GetTranscriptJob(ctx, entryID)
+	require.NoError(t, err)
+	require.Nil(t, hiddenJob)
+	staleTranscript := model.PodcastTranscript{
+		EntryID: entryID, Source: "generated", Format: "asr", Language: "zh", Text: "旧协程", UpdatedAt: time.Now().UTC(),
+	}
+	require.ErrorIs(t, repo.CompleteTranscriptJob(ctx, staleTranscript, "job-1"), repository.ErrTranscriptJobNotActive)
+	require.NoError(t, repo.FailTranscriptJob(ctx, entryID, "job-1", "late failure"))
+	jobAfterCancel, err := repo.GetTranscriptJob(ctx, entryID)
+	require.NoError(t, err)
+	require.Nil(t, jobAfterCancel)
 
-	// 失败行允许新任务覆盖。
-	claimed, err = repo.ClaimTranscriptJob(ctx, job)
-	require.NoError(t, err)
-	require.True(t, claimed)
-	require.NoError(t, repo.FailTranscriptJob(ctx, entryID, "upstream status 401"))
-	failed, err = repo.GetTranscriptJob(ctx, entryID)
-	require.NoError(t, err)
-	require.NotNil(t, failed)
-	require.Equal(t, "failed", failed.Status)
-	require.Equal(t, "upstream status 401", failed.Error)
-
-	// 成功后写字幕并删除任务行。
-	claimed, err = repo.ClaimTranscriptJob(ctx, job)
+	// 取消后允许立即启动新任务，新 token 正常完成。
+	claimed, err = repo.ClaimTranscriptJob(ctx, secondJob)
 	require.NoError(t, err)
 	require.True(t, claimed)
 	transcript := model.PodcastTranscript{
@@ -126,9 +136,9 @@ func TestPodcastTranscriptRepository_JobLifecycle(t *testing.T) {
 		Provider:  "OpenAI",
 		UpdatedAt: time.Now().UTC(),
 	}
-	require.NoError(t, repo.CompleteTranscriptJob(ctx, transcript))
+	require.NoError(t, repo.CompleteTranscriptJob(ctx, transcript, "job-2"))
 
-	stored, err := repo.GetTranscript(ctx, entryID)
+	stored, err := repo.GetTranscript(ctx, entryID, "generated")
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	require.Equal(t, "generated", stored.Source)
@@ -140,4 +150,51 @@ func TestPodcastTranscriptRepository_JobLifecycle(t *testing.T) {
 	jobAfter, err := repo.GetTranscriptJob(ctx, entryID)
 	require.NoError(t, err)
 	require.Nil(t, jobAfter)
+
+	// 再保存一版订阅源字幕：两版共存，最后完成的版本成为当前版本，之后可手动切回。
+	feedJob := job
+	feedJob.Engine = "feed"
+	feedJob.Token = "job-3"
+	claimed, err = repo.ClaimTranscriptJob(ctx, feedJob)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	feedTranscript := model.PodcastTranscript{
+		EntryID: entryID, Source: "feed", Format: "vtt", Language: "en", Text: "feed line",
+		Segments: []model.PodcastTranscriptSegment{{Start: 0, End: 2, Text: "feed line"}}, UpdatedAt: time.Now().UTC(),
+	}
+	require.NoError(t, repo.CompleteTranscriptJob(ctx, feedTranscript, "job-3"))
+	all, err := repo.ListTranscripts(ctx, entryID)
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	activeSource, err := repo.GetActiveTranscriptSource(ctx, entryID)
+	require.NoError(t, err)
+	require.Equal(t, "feed", activeSource)
+	require.NoError(t, repo.SetActiveTranscriptSource(ctx, entryID, "generated"))
+	activeSource, err = repo.GetActiveTranscriptSource(ctx, entryID)
+	require.NoError(t, err)
+	require.Equal(t, "generated", activeSource)
+
+	// 服务重启：遗留 processing 被标为 failed。
+	staleJob := job
+	staleJob.Token = "job-4"
+	claimed, err = repo.ClaimTranscriptJob(ctx, staleJob)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	require.NoError(t, repo.FailStaleTranscriptJobs(ctx))
+	failed, err := repo.GetTranscriptJob(ctx, entryID)
+	require.NoError(t, err)
+	require.NotNil(t, failed)
+	require.Equal(t, "failed", failed.Status)
+	require.Contains(t, failed.Error, "restart")
+
+	// 失败行允许新任务覆盖。
+	claimed, err = repo.ClaimTranscriptJob(ctx, staleJob)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	require.NoError(t, repo.FailTranscriptJob(ctx, entryID, "job-4", "upstream status 401"))
+	failed, err = repo.GetTranscriptJob(ctx, entryID)
+	require.NoError(t, err)
+	require.NotNil(t, failed)
+	require.Equal(t, "failed", failed.Status)
+	require.Equal(t, "upstream status 401", failed.Error)
 }

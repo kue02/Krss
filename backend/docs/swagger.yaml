@@ -398,6 +398,9 @@ definitions:
         type: string
       filterId:
         type: string
+      hasTranscript:
+        description: HasTranscript：该播客单集在 RSS 里声明了 <podcast:transcript>（列表字幕角标）。
+        type: boolean
       id:
         type: string
       muted:
@@ -1616,6 +1619,11 @@ definitions:
       updatedAt:
         type: string
     type: object
+  internal_handler.transcriptSelectRequest:
+    properties:
+      source:
+        type: string
+    type: object
   internal_handler.transcriptStatusResponse:
     properties:
       entryId:
@@ -1628,6 +1636,23 @@ definitions:
         type: array
       transcript:
         $ref: '#/definitions/internal_handler.transcriptResponse'
+      variants:
+        items:
+          $ref: '#/definitions/internal_handler.transcriptVariantResponse'
+        type: array
+    type: object
+  internal_handler.transcriptVariantResponse:
+    properties:
+      format:
+        type: string
+      language:
+        type: string
+      segmentCount:
+        type: integer
+      source:
+        type: string
+      updatedAt:
+        type: string
     type: object
   internal_handler.translateRequest:
     properties:
@@ -6096,6 +6121,25 @@ paths:
       summary: Get podcast transcript status
       tags:
       - podcast
+  /podcast/entries/{entryId}/transcript/cancel:
+    post:
+      description: Cancel the processing download/ASR job for an episode (idempotent).
+      parameters:
+      - description: Entry ID
+        in: path
+        name: entryId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.transcriptStatusResponse'
+      summary: Cancel running podcast transcript job
+      tags:
+      - podcast
   /podcast/entries/{entryId}/transcript/fetch:
     post:
       consumes:
@@ -6144,6 +6188,33 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.transcriptJobResponse'
       summary: Generate podcast transcript with ASR
+      tags:
+      - podcast
+  /podcast/entries/{entryId}/transcript/select:
+    post:
+      consumes:
+      - application/json
+      description: Switch between stored feed and generated transcripts for an episode.
+      parameters:
+      - description: Entry ID
+        in: path
+        name: entryId
+        required: true
+        type: integer
+      - description: Target source
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.transcriptSelectRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.transcriptStatusResponse'
+      summary: Select active podcast transcript variant
       tags:
       - podcast
   /podcast/progress:

@@ -79,8 +79,10 @@ type entryResponse struct {
 	EnclosureURL    *string `json:"enclosureUrl,omitempty"`
 	EnclosureType   *string `json:"enclosureType,omitempty"`
 	DurationSeconds *int    `json:"durationSeconds,omitempty"`
-	CreatedAt       string  `json:"createdAt"`
-	UpdatedAt       string  `json:"updatedAt"`
+	// HasTranscript：该播客单集在 RSS 里声明了 <podcast:transcript>（列表字幕角标）。
+	HasTranscript bool   `json:"hasTranscript,omitempty"`
+	CreatedAt     string `json:"createdAt"`
+	UpdatedAt     string `json:"updatedAt"`
 	// Snippet 仅搜索结果里出现：命中关键词的正文片段（search 接口用）。
 	Snippet string `json:"snippet,omitempty"`
 }
@@ -878,6 +880,7 @@ func toEntryResponse(e model.Entry) entryResponse {
 		EnclosureURL:    e.EnclosureURL,
 		EnclosureType:   e.EnclosureType,
 		DurationSeconds: e.DurationSeconds,
+		HasTranscript:   e.HasTranscript,
 		CreatedAt:       e.CreatedAt.UTC().Format(time.RFC3339),
 		UpdatedAt:       e.UpdatedAt.UTC().Format(time.RFC3339),
 	}
