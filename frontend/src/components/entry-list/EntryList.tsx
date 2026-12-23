@@ -796,14 +796,16 @@ export function EntryList({
   );
 
   // 阅读画像（空 = 不判定）：只在「值得读」视图里拉，用来区分两种空态。
-  const { data: readingProfile } = useReadingProfile(isDecisionView);
+  const { data: readingProfile, failed: readingProfileFailed } =
+    useReadingProfile(isDecisionView);
 
   // 当前已加载条目的判定标签（未判定不在返回里，归「普通」）。
-  const decisionLabels = useDecisionLabels({
-    entries,
-    enabled: isDecisionView,
-    resetKey: activeViewId ?? undefined,
-  });
+  const { labels: decisionLabels, loaded: decisionLabelsLoaded } =
+    useDecisionLabels({
+      entries,
+      enabled: isDecisionView,
+      resetKey: activeViewId ?? undefined,
+    });
 
   const decisionGroups = useMemo(
     () =>
@@ -884,12 +886,35 @@ export function EntryList({
     return rows;
   }, [decisionGroups, entries, foldExpanded]);
 
-  // 判定视图两种空态：画像为空 → 引导去填；画像有内容但还没判定完 → 稍候自动出现。
+  // 判定视图空态：
+  // - 画像为空 → 引导去填；画像拉取失败 → 交给默认空态，不引导（避免把失败误判为未配置）；
+  // - 画像有内容但还没判定完 → 稍候自动出现。
+  const readingProfileLoading = readingProfile === null && !readingProfileFailed;
+  const readingProfileConfigured =
+    readingProfile !== null && !isReadingProfileEmpty(readingProfile);
   const decisionEmptyMessage = !isDecisionView
     ? undefined
-    : isReadingProfileEmpty(readingProfile)
-      ? t("decision.empty_profile")
-      : t("decision.empty_judging");
+    : readingProfileFailed || readingProfileLoading
+      ? undefined
+      : !readingProfileConfigured
+        ? t("decision.empty_profile")
+        : t("decision.empty_judging");
+
+  // 列表里已有条目时也给出同样的提示：画像为空引导去填；画像有内容但已加载条目一条判定都没有 → 正在判定。
+  const decisionHasAnyLabel = entries.some(
+    (entry) => decisionLabels[entry.id] !== undefined,
+  );
+  const decisionNotice =
+    !isDecisionView ||
+    readingProfileFailed ||
+    readingProfileLoading ||
+    entries.length === 0
+      ? undefined
+      : !readingProfileConfigured
+        ? t("decision.empty_profile")
+        : decisionLabelsLoaded && !decisionHasAnyLabel
+          ? t("decision.empty_judging")
+          : undefined;
 
   /**
    * 「正文推入方向 = 向下」合列（方案 2 · 整列一起滚）的两件事：
@@ -2280,6 +2305,15 @@ export function EntryList({
               data-article-body-hover={isArticleHover ? "true" : undefined}
             >
               {/* 底部留白由外层布局承担（移动端 Tab 栏 padding / 桌面无悬浮胶囊），此处不再叠加 */}
+              {decisionNotice && (
+                <div
+                  className="mx-4 mt-3 flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground"
+                  data-testid="decision-notice"
+                >
+                  <Info className="size-4 shrink-0" />
+                  <span>{decisionNotice}</span>
+                </div>
+              )}
               {isNotificationTimeline ? (
                 notificationLayout === "cards" ? (
                   <NotificationCards

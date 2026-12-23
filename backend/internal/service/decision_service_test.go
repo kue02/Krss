@@ -15,6 +15,7 @@ import (
 	"krss/backend/internal/service"
 	"krss/backend/pkg/network"
 
+	"github.com/mmcdole/gofeed"
 	"github.com/stretchr/testify/require"
 )
 
@@ -241,4 +242,48 @@ func TestDecisionScorer_TriggersOnRefresh(t *testing.T) {
 	require.Len(t, entries, 1)
 	waitDecision(t, decisionRepo, entries[0].ID)
 	require.Equal(t, int32(1), atomic.LoadInt32(&ai.calls), "刷新入库后应触发一次判定")
+}
+
+// fakeMCPFetcher 只实现 FetchFeedItems（其余 MCPService 方法不需要被 AddMCP 调用）。
+type fakeMCPFetcher struct {
+	service.MCPService
+	item *gofeed.Item
+}
+
+func (f *fakeMCPFetcher) FetchFeedItems(context.Context, model.Feed) (service.MCPFetchResult, error) {
+	return service.MCPFetchResult{Items: []*gofeed.Item{f.item}}, nil
+}
+
+// 入库路径三：MCP 订阅 AddMCP 拿到首批条目后同样触发阅读判定。
+func TestDecisionScorer_TriggersOnMCPAdd(t *testing.T) {
+	fixture := newFilterFixture(t)
+	ctx := context.Background()
+	decisionRepo := repository.NewEntryAIDecisionRepository(fixture.db)
+
+	profile := &service.ReadingProfile{Interests: "编程", Skip: "广告"}
+	ai := &fakeDecisionAI{ready: true, score: &service.ReadingDecisionScore{Want: 0.7, Model: "jev"}}
+	scorer := newDecisionScorer(ai, decisionRepo, fakeDecisionProfile{profile: profile}, fixture.entries)
+
+	now := time.Now()
+	mcp := &fakeMCPFetcher{item: &gofeed.Item{
+		Title:           "MCP 条目",
+		Link:            "https://example.com/mcp-1",
+		Description:     "MCP 正文",
+		PublishedParsed: &now,
+	}}
+	feedSvc := service.NewFeedService(
+		fixture.feeds, repository.NewFolderRepository(fixture.db), fixture.entries,
+		nil, nil, nil, nil, nil, mcp,
+	).WithReadingDecisionScorer(scorer)
+
+	feed, err := feedSvc.AddMCP(ctx, service.MCPFeedAddInput{
+		ServerID: 1, Kind: "tool", ToolName: "search", FeedType: "article",
+	})
+	require.NoError(t, err)
+
+	entries, err := fixture.entries.List(ctx, repository.EntryListFilter{FeedID: &feed.ID, Limit: 10, IncludeMuted: true})
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	waitDecision(t, decisionRepo, entries[0].ID)
+	require.Equal(t, int32(1), atomic.LoadInt32(&ai.calls), "AddMCP 入库后应触发一次判定")
 }

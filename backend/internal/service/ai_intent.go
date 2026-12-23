@@ -10,7 +10,8 @@ import (
 	"krss/backend/internal/service/ai"
 )
 
-// 意图判定（filters 条件 field=intent）的阈值与截断：与质量打分共用 SceneQuality 配置。
+// 意图判定（filters 条件 field=intent）的阈值与截断：质量场景为 TypeSafe 时走 Jev，
+// 否则回退普通聊天模型（自动化场景，与 ai_relevance 同源）。
 const (
 	// intentMatchThreshold noul 电平 ≥ 该值才算「符合意图」（边界值 0.59 不命中 / 0.6 命中，单测锁定）。
 	intentMatchThreshold = 0.6
@@ -28,16 +29,21 @@ func (s *aiService) JudgeIntent(ctx context.Context, title, content, intentText 
 	if intentText == "" {
 		return false, 0, errors.New("empty intent")
 	}
-	cfg, err := s.getAIConfigForScene(ctx, SceneQuality)
-	if err != nil {
-		return false, 0, err
-	}
-	trimmed := truncateRunes(strings.TrimSpace(content), intentContentMaxRunes)
+	// 正文先去标签再截断（与 ai_relevance 的 judgeContent 同口径，避免 HTML 标签噪声干扰判定）。
+	plain := strings.TrimSpace(ai.HTMLToText(content))
+	// truncateRunes 截断时会追加省略号，留 1 位余量，保证送判正文 ≤4000 rune。
+	trimmed := truncateRunes(plain, intentContentMaxRunes-1)
 	reqCtx, cancel := context.WithTimeout(ctx, intentJudgeTimeout)
 	defer cancel()
 
-	if cfg.Provider == ai.ProviderTypeSafe {
+	// 质量场景配成 TypeSafe（Jev）时走类型化 noul 判定；否则回退普通聊天模型。
+	if cfg, err := s.getAIConfigForScene(ctx, SceneQuality); err == nil && cfg.Provider == ai.ProviderTypeSafe {
 		return s.judgeIntentTypeSafe(reqCtx, cfg, title, trimmed, intentText)
+	}
+	// 回退与 ai_relevance 同源：Chat 补全走自动化场景（SceneAutomation，见 Complete）。
+	cfg, err := s.getAIConfigForScene(ctx, SceneAutomation)
+	if err != nil {
+		return false, 0, err
 	}
 	return s.judgeIntentModel(reqCtx, cfg, title, trimmed, intentText)
 }

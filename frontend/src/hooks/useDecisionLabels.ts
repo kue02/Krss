@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { getDecisionLabels, type DecisionLabel } from "@/api";
 import type { Entry } from "@/types/api";
@@ -8,6 +8,12 @@ interface UseDecisionLabelsOptions {
   enabled: boolean;
   /** 视图 / 列表切换时重置轮询 */
   resetKey?: string | number;
+}
+
+interface UseDecisionLabelsResult {
+  labels: Record<string, DecisionLabel>;
+  /** 至少完成过一次拉取（用于避免「正在判定」提示在首批标签回来前闪现） */
+  loaded: boolean;
 }
 
 const BATCH_SIZE = 50;
@@ -27,15 +33,28 @@ export function useDecisionLabels({
   entries,
   enabled,
   resetKey,
-}: UseDecisionLabelsOptions): Record<string, DecisionLabel> {
+}: UseDecisionLabelsOptions): UseDecisionLabelsResult {
   const [labels, setLabels] = useState<Record<string, DecisionLabel>>({});
+  const [loaded, setLoaded] = useState(false);
+  // 轮询窗口以视图 / 列表会话（resetKey）为起点固定：翻页、重拉 entries 只重启拉取节奏，
+  // 不把 60s 截止时间往后推。
+  const startedAtRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    startedAtRef.current = null;
+    setLabels({});
+    setLoaded(false);
+  }, [enabled, resetKey]);
 
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
 
     const run = async (): Promise<void> => {
-      if (entries.length === 0) return;
+      if (entries.length === 0) {
+        if (alive) setLoaded(true);
+        return;
+      }
       const ids = Array.from(new Set(entries.map((entry) => entry.id)));
       const next: Record<string, DecisionLabel> = {};
       for (let i = 0; i < ids.length; i += BATCH_SIZE) {
@@ -48,23 +67,32 @@ export function useDecisionLabels({
           // 读失败静默：下一轮再试，分组维持现状
         }
       }
-      if (alive) setLabels(next);
+      if (alive) {
+        setLabels(next);
+        setLoaded(true);
+      }
     };
 
+    if (startedAtRef.current === null) startedAtRef.current = Date.now();
+    const startedAt = startedAtRef.current;
     void run();
-    const interval = window.setInterval(() => {
-      void run();
-    }, POLL_INTERVAL_MS);
-    const stop = window.setTimeout(() => {
-      window.clearInterval(interval);
-    }, MAX_POLL_MS);
+
+    let interval = 0;
+    if (Date.now() - startedAt < MAX_POLL_MS) {
+      interval = window.setInterval(() => {
+        if (Date.now() - startedAt >= MAX_POLL_MS) {
+          window.clearInterval(interval);
+          return;
+        }
+        void run();
+      }, POLL_INTERVAL_MS);
+    }
 
     return () => {
       alive = false;
-      window.clearInterval(interval);
-      window.clearTimeout(stop);
+      if (interval) window.clearInterval(interval);
     };
   }, [enabled, resetKey, entries]);
 
-  return labels;
+  return { labels, loaded };
 }

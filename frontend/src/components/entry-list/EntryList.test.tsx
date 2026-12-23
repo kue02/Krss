@@ -71,11 +71,11 @@ vi.mock("@/hooks/useFilters", () => ({
 }));
 
 vi.mock("@/hooks/useDecisionLabels", () => ({
-  useDecisionLabels: vi.fn(() => ({})),
+  useDecisionLabels: vi.fn(() => ({ labels: {}, loaded: true })),
 }));
 
 vi.mock("@/hooks/useReadingProfile", () => ({
-  useReadingProfile: vi.fn(() => ({ data: null })),
+  useReadingProfile: vi.fn(() => ({ data: null, failed: false })),
 }));
 
 vi.mock("@/hooks/useGeneralSettings", () => ({
@@ -1874,9 +1874,13 @@ describe("EntryList 阅读判定分组（值得读视图）", () => {
   beforeEach(() => {
     useFilterViewStore.getState().clearView();
     vi.mocked(useFilters).mockReturnValue({ data: [decisionView] });
-    vi.mocked(useDecisionLabels).mockReturnValue(decisionLabels);
+    vi.mocked(useDecisionLabels).mockReturnValue({
+      labels: decisionLabels,
+      loaded: true,
+    });
     vi.mocked(useReadingProfile).mockReturnValue({
       data: { interests: "AI", skip: "广告" },
+      failed: false,
     });
     vi.mocked(useAISettings).mockReturnValue({
       data: { autoTranslate: false, summaryLanguage: "zh-CN" },
@@ -1934,6 +1938,7 @@ describe("EntryList 阅读判定分组（值得读视图）", () => {
   it("画像为空时空态引导去填画像", () => {
     vi.mocked(useReadingProfile).mockReturnValue({
       data: { interests: "", skip: "   " },
+      failed: false,
     });
     renderDecision([]);
     expect(screen.getByText("decision.empty_profile")).toBeTruthy();
@@ -1942,5 +1947,37 @@ describe("EntryList 阅读判定分组（值得读视图）", () => {
   it("画像有内容但尚无判定时空态提示稍后出现", () => {
     renderDecision([]);
     expect(screen.getByText("decision.empty_judging")).toBeTruthy();
+  });
+
+  it("画像有内容但已加载条目一条判定都没有时，列表顶部提示正在判定", () => {
+    vi.mocked(useDecisionLabels).mockReturnValue({ labels: {}, loaded: true });
+    renderDecision(["1", "2"].map(makeEntry));
+    expect(screen.getByTestId("decision-notice").textContent).toContain(
+      "decision.empty_judging",
+    );
+  });
+
+  it("画像为空但列表有条目时，顶部引导去填画像", () => {
+    vi.mocked(useReadingProfile).mockReturnValue({
+      data: { interests: "", skip: "  " },
+      failed: false,
+    });
+    vi.mocked(useDecisionLabels).mockReturnValue({ labels: {}, loaded: true });
+    renderDecision(["1"].map(makeEntry));
+    expect(screen.getByTestId("decision-notice").textContent).toContain(
+      "decision.empty_profile",
+    );
+  });
+
+  it("已有判定时不显示顶部提示", () => {
+    renderDecision(["1", "2"].map(makeEntry));
+    expect(screen.queryByTestId("decision-notice")).toBeNull();
+  });
+
+  it("画像拉取失败不误判为未配置（空态走默认、不引导去填）", () => {
+    vi.mocked(useReadingProfile).mockReturnValue({ data: null, failed: true });
+    renderDecision([]);
+    expect(screen.queryByText("decision.empty_profile")).toBeNull();
+    expect(screen.queryByText("decision.empty_judging")).toBeNull();
   });
 });

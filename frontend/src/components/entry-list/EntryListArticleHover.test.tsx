@@ -44,11 +44,11 @@ vi.mock("@/hooks/useFilters", () => ({
 }));
 
 vi.mock("@/hooks/useReadingProfile", () => ({
-  useReadingProfile: vi.fn(() => ({ data: null })),
+  useReadingProfile: vi.fn(() => ({ data: null, failed: false })),
 }));
 
 vi.mock("@/hooks/useDecisionLabels", () => ({
-  useDecisionLabels: vi.fn(() => ({})),
+  useDecisionLabels: vi.fn(() => ({ labels: {}, loaded: true })),
 }));
 
 vi.mock("@/hooks/useAISettings", () => ({

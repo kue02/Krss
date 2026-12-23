@@ -1170,7 +1170,6 @@
     "section_want": "值得读",
     "section_rest": "其余",
     "basis_note": "按你的阅读画像判定",
-    "basis_note": "按你的阅读画像判定",
     "fold_toggle": "已折叠 {{count}} 条 · 展开",
     "fold_collapse": "已折叠 {{count}} 条 · 收起",
     "threshold_hint": "按你的阅读画像判定：想读程度 ≥ 0.5 且不想看概率 < 0.5 归入「值得读」；不想看概率 ≥ 0.7 或想读程度 < 0.25 归入折叠。",

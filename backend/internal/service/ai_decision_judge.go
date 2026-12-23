@@ -38,7 +38,9 @@ func (s *aiService) JudgeReadingDecision(ctx context.Context, title, content, in
 	if cfg.Provider != ai.ProviderTypeSafe {
 		return nil, nil
 	}
-	trimmed := truncateRunes(strings.TrimSpace(content), decisionTruncateRunes)
+	// 正文先去标签再截断：避免 HTML 标签噪声挤占 4000 rune 预算、干扰判定。
+	// truncateRunes 会在截断时追加省略号，这里留 1 位余量，确保送判正文 ≤4000 rune。
+	trimmed := truncateRunes(strings.TrimSpace(ai.HTMLToText(content)), decisionTruncateRunes-1)
 	reqCtx, cancel := context.WithTimeout(ctx, decisionCallTimeout)
 	defer cancel()
 
