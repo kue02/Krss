@@ -495,6 +495,7 @@ export function EntryContent({
         isLoadingSummary={isLoadingSummary}
         hasSummary={!!aiSummary}
         onToggleSummary={handleToggleSummary}
+        onRegenerateSummary={handleRegenerateSummary}
         onRescoreQuality={handleRescoreQuality}
         isRescoringQuality={isRescoringQuality}
         summaryError={summaryError}

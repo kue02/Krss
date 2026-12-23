@@ -1,4 +1,4 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { EntryContentHeader } from "./EntryContentHeader";
@@ -118,5 +118,21 @@ describe("EntryContentHeader 顶栏按钮 Tooltip 文案（问题③）", () => 
     expect(
       container.querySelector('button[aria-label="translate boom"]'),
     ).not.toBeNull();
+  });
+});
+
+describe("EntryContentHeader 顶栏摘要按钮右键", () => {
+  it("右键摘要按钮出现「重新摘要」，点击调用重新生成", () => {
+    const onRegenerateSummary = vi.fn();
+    renderHeader({
+      hasSummary: true,
+      onToggleSummary: vi.fn(),
+      onRegenerateSummary,
+    });
+    const button = screen.getByRole("button", { name: "entry.hide_summary" });
+    fireEvent.contextMenu(button);
+    const item = screen.getByText("entry.regenerate_summary");
+    fireEvent.click(item);
+    expect(onRegenerateSummary).toHaveBeenCalledTimes(1);
   });
 });

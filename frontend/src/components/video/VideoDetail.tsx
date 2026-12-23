@@ -278,6 +278,7 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
         isLoadingSummary={isLoadingSummary}
         hasSummary={!!aiSummary}
         onToggleSummary={handleToggleSummary}
+        onRegenerateSummary={handleRegenerateSummary}
         summaryError={summaryError}
         isTranslating={isTranslating}
         hasTranslation={hasTranslation}

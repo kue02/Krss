@@ -8,6 +8,7 @@ import {
   Languages,
   Lightbulb,
   MoreHorizontal,
+  RefreshCw,
   Baseline,
   Sparkles,
   Star,
@@ -76,6 +77,8 @@ interface EntryContentHeaderProps {
   isLoadingSummary?: boolean;
   hasSummary?: boolean;
   onToggleSummary?: () => void;
+  /** 顶栏摘要按钮右键「重新摘要」：跳过缓存重新生成。 */
+  onRegenerateSummary?: () => void;
   /** issue #12：手动重新打分（工具栏按钮）。 */
   onRescoreQuality?: () => void;
   /** 是否正在重新打分（按钮转圈）。 */
@@ -180,6 +183,7 @@ export function EntryContentHeader({
   isLoadingSummary,
   hasSummary,
   onToggleSummary,
+  onRegenerateSummary,
   onRescoreQuality,
   isRescoringQuality,
   summaryError,
@@ -778,44 +782,62 @@ export function EntryContentHeader({
 
       case "summary":
         if (!onToggleSummary) return null;
-        return (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                onClick={onToggleSummary}
-                aria-label={summaryTooltip}
-                className={cn(
-                  "no-drag-region flex size-9 items-center justify-center rounded-full transition-colors duration-200 active:scale-95",
-                  summaryFailed
-                    ? "bg-destructive/10 text-destructive hover:bg-destructive/20"
-                    : hasSummary
-                      ? "bg-item-active text-foreground"
-                      : "text-muted-foreground hover:bg-item-hover hover:text-foreground",
-                )}
-              >
-                <span
-                  className={cn(isLoadingSummary && "ai-icon-thinking-wrapper")}
+        {
+          const summaryButton = (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={onToggleSummary}
+                  aria-label={summaryTooltip}
+                  className={cn(
+                    "no-drag-region flex size-9 items-center justify-center rounded-full transition-colors duration-200 active:scale-95",
+                    summaryFailed
+                      ? "bg-destructive/10 text-destructive hover:bg-destructive/20"
+                      : hasSummary
+                        ? "bg-item-active text-foreground"
+                        : "text-muted-foreground hover:bg-item-hover hover:text-foreground",
+                  )}
                 >
-                  <svg
-                    className="size-5"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                    viewBox="0 0 24 24"
+                  <span
+                    className={cn(isLoadingSummary && "ai-icon-thinking-wrapper")}
                   >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"
-                    />
-                  </svg>
+                    <svg
+                      className="size-5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                      viewBox="0 0 24 24"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"
+                      />
+                    </svg>
+                  </span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>{summaryTooltip}</TooltipContent>
+            </Tooltip>
+          );
+          if (!onRegenerateSummary) return summaryButton;
+          return (
+            <ContextMenu>
+              <ContextMenuTrigger asChild>
+                <span className="no-drag-region inline-flex">
+                  {summaryButton}
                 </span>
-              </button>
-            </TooltipTrigger>
-            <TooltipContent>{summaryTooltip}</TooltipContent>
-          </Tooltip>
-        );
+              </ContextMenuTrigger>
+              <ContextMenuContent>
+                <ContextMenuItem onClick={() => onRegenerateSummary()}>
+                  <RefreshCw className="size-4 shrink-0 text-muted-foreground" />
+                  {t("entry.regenerate_summary")}
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
+          );
+        }
 
       case "quality":
         if (!onRescoreQuality) return null;
