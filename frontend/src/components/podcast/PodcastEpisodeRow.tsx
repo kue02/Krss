@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ListChecks, ListPlus, Pause, Play } from "lucide-react";
-import { Button } from "@heroui/react";
+import { Button, Slider } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
 import { useAuthedImageUrl } from "@/lib/use-authed-image";
@@ -88,6 +88,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
   const track = usePodcastPlayerStore((s) => s.track);
   const playing = usePodcastPlayerStore((s) => s.playing);
   const toggleQueue = usePodcastPlayerStore((s) => s.toggleQueue);
+  const seek = usePodcastPlayerStore((s) => s.seek);
   const inQueue = usePodcastPlayerStore((s) =>
     s.queue.some((item) => item.entryId === entry.id),
   );
@@ -137,8 +138,11 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
   }, [progress, entry.durationSeconds, livePosition, liveDuration]);
   const progressPercent =
     total > 0 ? Math.max(0, Math.min(100, (position / total) * 100)) : 0;
+  // 当前集即使刚开始 0:00 也显示可拖动的起止时间；其余集只在有进度/听完时显示静态进度
   const showProgress =
-    total > 0 && (completed || position > 0);
+    total > 0 && (isCurrent || completed || position > 0);
+  const progressMax = Math.max(total, 1);
+  const progressValue = Math.max(0, Math.min(position, progressMax));
 
   const handleOpen = useCallback(() => {
     if (preview) return;
@@ -171,7 +175,8 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
       data-testid="podcast-episode-row"
       className={cn(
         "group flex cursor-pointer gap-3.5 rounded-2xl border border-border/50 bg-card p-3 shadow-sm transition-shadow hover:shadow-md sm:gap-4 sm:p-3.5",
-        isPlayingThis && "border-primary/35",
+        // 选中态跟当前集走（暂停 / 刷新恢复后也保留），不只是正在播时
+        isCurrent && "border-primary/35",
       )}
       onClick={handleOpen}
     >
@@ -257,7 +262,40 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
             </p>
           )}
 
-          {showProgress && (
+          {showProgress && isCurrent ? (
+            <div
+              className="mt-1.5 min-w-0 cursor-default"
+              onClick={(event) => event.stopPropagation()}
+              onTouchStart={(event) => event.stopPropagation()}
+            >
+              <Slider
+                className="min-w-0 gap-0"
+                style={{ gridTemplateRows: "0 auto" }}
+                minValue={0}
+                maxValue={progressMax}
+                step={1}
+                value={progressValue}
+                aria-label={t("podcast.episode_progress")}
+                onChange={(next) => {
+                  const value = Array.isArray(next) ? next[0] : next;
+                  if (typeof value === "number") seek(value);
+                }}
+              >
+                <Slider.Track className="h-4 border-x-0 bg-transparent">
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-secondary"
+                  />
+                  <Slider.Fill className="top-1/2 h-1 -translate-y-1/2 rounded-full bg-primary" />
+                  <Slider.Thumb className="top-1/2 size-3 rounded-full border border-primary/30 bg-background shadow-sm [&::after]:hidden" />
+                </Slider.Track>
+              </Slider>
+              <div className="mt-0.5 flex items-center justify-between text-[11px] leading-none tabular-nums text-muted-foreground">
+                <span>{formatDuration(position) ?? "0:00"}</span>
+                <span>{formatDuration(total) ?? "--:--"}</span>
+              </div>
+            </div>
+          ) : showProgress ? (
             <div className="mt-2.5 flex items-center gap-2.5">
               <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-secondary">
                 <div
@@ -283,7 +321,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
                 )}
               </span>
             </div>
-          )}
+          ) : null}
         </div>
       </R18Blur>
 

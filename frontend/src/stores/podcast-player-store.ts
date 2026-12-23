@@ -21,6 +21,7 @@ import type {
 const TRACK_STORAGE_KEY = "krss.podcast.lastTrack";
 const RATE_STORAGE_KEY = "krss.podcast.rate";
 const MUTED_STORAGE_KEY = "krss.podcast.muted";
+const VOLUME_STORAGE_KEY = "krss.podcast.volume";
 const AUTO_PLAY_STORAGE_KEY = "krss.podcast.autoPlayMode";
 const QUEUE_STORAGE_KEY = "krss.podcast.queue";
 const SAVE_INTERVAL_MS = 10_000;
@@ -70,6 +71,8 @@ interface PodcastPlayerState {
   duration: number;
   rate: number;
   muted: boolean;
+  /** 音量 0..1（静音时仍保留原音量，取消静音恢复） */
+  volume: number;
   error: string | null;
   /** 定时关闭：剩余秒数；null = 未开启 */
   sleepRemainingSeconds: number | null;
@@ -79,6 +82,8 @@ interface PodcastPlayerState {
   queue: PodcastTrack[];
   /** 当前播客列表上下文：顺序 / 随机续播从这里取下一集 */
   contextTracks: PodcastTrack[];
+  /** 列表定位请求序号：迷你条点播放时 +1，列表据此滚到当前播放行 */
+  locateRequestSeq: number;
 
   /** 应用启动调一次：建 audio 元素、恢复上次那集（暂停态） */
   init: () => void;
@@ -89,8 +94,13 @@ interface PodcastPlayerState {
   seek: (seconds: number) => void;
   seekBy: (delta: number) => void;
   setRate: (rate: number) => void;
-  cycleRate: () => void;
   toggleMute: () => void;
+  setVolume: (volume: number) => void;
+  /** 请求列表滚动定位到当前播放项 */
+  requestLocateCurrent: () => void;
+  /** 播放当前列表上下文里的上/下一集 */
+  playPrevious: () => void;
+  playNext: () => void;
   /** 设置定时关闭（分钟）；传 null 关闭 */
   setSleepTimer: (minutes: number | null) => void;
   retry: () => void;
@@ -297,6 +307,25 @@ export function pickNextPodcastTrack(params: {
   return next ? { track: next, source: "context" } : null;
 }
 
+/**
+ * 计算当前列表上下文里的「上一集 / 下一集」（迷你条 SkipBack / SkipForward）。
+ * direction=-1 取列表中前一集（更新的一集），direction=1 取后一集（更旧的一集）；
+ * 当前集不在上下文里时返回 null，不跨列表瞎猜。
+ */
+export function pickAdjacentPodcastTrack(params: {
+  direction: -1 | 1;
+  currentId: string | null;
+  contextTracks: PodcastTrack[];
+}): PodcastTrack | null {
+  const { direction, currentId, contextTracks } = params;
+  if (!currentId) return null;
+  const index = contextTracks.findIndex((item) => item.entryId === currentId);
+  if (index < 0) return null;
+  const next = contextTracks[index + direction];
+  if (!next || next.entryId === currentId) return null;
+  return next;
+}
+
 function syncMediaSession(track: PodcastTrack | null, playing: boolean): void {
   if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
   try {
@@ -478,7 +507,9 @@ function attachTrack(track: PodcastTrack, startAt: number): HTMLAudioElement | n
   const el = ensureAudio();
   if (!el) return null;
   sourceTrackId = track.entryId;
-  el.muted = usePodcastPlayerStore.getState().muted;
+  const prefs = usePodcastPlayerStore.getState();
+  el.muted = prefs.muted;
+  el.volume = prefs.volume;
   resumeAt = startAt > 0 ? startAt : null;
   el.src = track.audioUrl;
   el.playbackRate = usePodcastPlayerStore.getState().rate;
@@ -578,11 +609,13 @@ export const usePodcastPlayerStore = create<PodcastPlayerState>((set, get) => ({
   duration: 0,
   rate: 1,
   muted: false,
+  volume: 1,
   error: null,
   sleepRemainingSeconds: null,
   autoPlayMode: "sequential",
   queue: [],
   contextTracks: [],
+  locateRequestSeq: 0,
 
   init: () => {
     if (!prefsHydrated) {
@@ -603,8 +636,14 @@ export const usePodcastPlayerStore = create<PodcastPlayerState>((set, get) => ({
       el.playbackRate = savedRate;
     }
     const savedMuted = readStorage(MUTED_STORAGE_KEY) === "1";
-    set({ muted: savedMuted });
+    const rawVolume = readStorage(VOLUME_STORAGE_KEY);
+    const parsedVolume = rawVolume === null ? 1 : Number(rawVolume);
+    const savedVolume = Number.isFinite(parsedVolume)
+      ? Math.max(0, Math.min(1, parsedVolume))
+      : 1;
+    set({ muted: savedMuted, volume: savedVolume });
     el.muted = savedMuted;
+    el.volume = savedVolume;
     if (get().track) return;
     const raw = readStorage(TRACK_STORAGE_KEY);
     if (!raw) return;
@@ -715,18 +754,66 @@ export const usePodcastPlayerStore = create<PodcastPlayerState>((set, get) => ({
     writeStorage(RATE_STORAGE_KEY, String(rate));
   },
 
-  cycleRate: () => {
-    const current = get().rate;
-    const index = (PODCAST_RATES as readonly number[]).indexOf(current);
-    const next = PODCAST_RATES[(index + 1) % PODCAST_RATES.length];
-    get().setRate(next ?? 1);
+  toggleMute: () => {
+    const { muted, volume } = get();
+    if (!muted) {
+      set({ muted: true });
+      if (audioEl) audioEl.muted = true;
+      writeStorage(MUTED_STORAGE_KEY, "1");
+      return;
+    }
+    // 音量为 0 时取消静音会把音量拉回 100%，否则图标还像静音
+    const nextVolume = volume > 0 ? volume : 1;
+    set({ muted: false, volume: nextVolume });
+    if (audioEl) {
+      audioEl.muted = false;
+      audioEl.volume = nextVolume;
+    }
+    writeStorage(MUTED_STORAGE_KEY, null);
+    if (nextVolume !== volume) {
+      writeStorage(
+        VOLUME_STORAGE_KEY,
+        nextVolume >= 1 ? null : String(nextVolume),
+      );
+    }
   },
 
-  toggleMute: () => {
-    const next = !get().muted;
-    set({ muted: next });
-    if (audioEl) audioEl.muted = next;
-    writeStorage(MUTED_STORAGE_KEY, next ? "1" : null);
+  setVolume: (volume) => {
+    if (!Number.isFinite(volume)) return;
+    const next = Math.max(0, Math.min(1, volume));
+    set({ volume: next, muted: next > 0 ? false : get().muted });
+    if (audioEl) {
+      audioEl.volume = next;
+      if (next > 0) audioEl.muted = false;
+    }
+    writeStorage(VOLUME_STORAGE_KEY, next >= 1 ? null : String(next));
+    if (next > 0) writeStorage(MUTED_STORAGE_KEY, null);
+  },
+
+  requestLocateCurrent: () => {
+    set({ locateRequestSeq: get().locateRequestSeq + 1 });
+  },
+
+  playPrevious: () => {
+    const { track, contextTracks } = get();
+    if (!track) return;
+    const prev = pickAdjacentPodcastTrack({
+      direction: -1,
+      currentId: track.entryId,
+      contextTracks,
+    });
+    if (prev) startTrack(prev);
+  },
+
+  playNext: () => {
+    const { track, contextTracks } = get();
+    if (!track) return;
+    const next = pickAdjacentPodcastTrack({
+      direction: 1,
+      currentId: track.entryId,
+      contextTracks,
+    });
+    if (next) startTrack(next);
   },
 
   setSleepTimer: (minutes) => {

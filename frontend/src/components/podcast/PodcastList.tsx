@@ -96,6 +96,11 @@ export function PodcastList({
   const { mutate: markManyAsRead } = useMarkManyAsRead();
   const playEntry = usePodcastPlayerStore((s) => s.playEntry);
   const setPlayContext = usePodcastPlayerStore((s) => s.setPlayContext);
+  const locateRequestSeq = usePodcastPlayerStore((s) => s.locateRequestSeq);
+  const currentTrackId = usePodcastPlayerStore(
+    (s) => s.track?.entryId ?? null,
+  );
+  const lastLocateSeqRef = useRef(0);
 
   const entries = useMemo(() => flattenUniqueEntries(data?.pages), [data]);
   const feedsMap = useMemo(() => {
@@ -119,6 +124,23 @@ export function PodcastList({
     }
     setPlayContext(tracks);
   }, [entries, feedsMap, setPlayContext]);
+
+  // 刷新后从底部迷你条点播放：滚到当前集在列表里的那一行（等列表加载/分页就位再消费请求）
+  useEffect(() => {
+    if (locateRequestSeq === lastLocateSeqRef.current) return;
+    if (!currentTrackId || isLoading) return;
+    const root = wrapperRef.current;
+    if (!root) return;
+    const rows = root.querySelectorAll<HTMLElement>(
+      '[data-testid="podcast-episode-row"]',
+    );
+    const row = Array.from(rows).find(
+      (item) => item.dataset.entryId === currentTrackId,
+    );
+    if (!row) return;
+    lastLocateSeqRef.current = locateRequestSeq;
+    row.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [locateRequestSeq, currentTrackId, isLoading, entries]);
 
   const title = useMemo(() => {
     switch (selection.type) {

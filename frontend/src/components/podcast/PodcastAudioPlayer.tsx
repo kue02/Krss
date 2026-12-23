@@ -1,13 +1,14 @@
-import { Loader2, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX } from "lucide-react";
+import { Loader2, Pause, Play, RotateCcw, RotateCw } from "lucide-react";
 import { Button, Slider } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { formatDuration } from "@/components/video/video-duration";
 
 /**
- * 播客播放器主控制条（issue #13）：
- * 倒退 / 播放 / 前进固定居中同组；进度条占满可用宽度，当前/总时长放在
- * 进度条下方两端（不再和进度条抢同一行的横向空间）。桌面端三键在左、
- * 音量在右，和进度条同一行；移动端三键居中一行、进度与时间另起一行。
+ * 播客详情播放器主控制条（issue #13）：
+ * 快退 ±15s / 播放 / 快进 ±15s 固定一组（移动端居中、桌面端靠左），
+ * 细线进度占满剩余宽度，当前/总时长放在进度条下方两端。
+ * 音量统一收进播放器下方的次级操作行，这里不再占一格。
+ * 图标沿用迷你条的后退/前进（RotateCcw/RotateCw），上/下一集搬到迷你条。
  * 颜色全部走 Krss 主题 token，跟随换肤与深浅色。
  */
 
@@ -16,20 +17,17 @@ export interface PodcastAudioPlayerProps {
   buffering?: boolean;
   currentTime: number;
   duration: number;
-  muted?: boolean;
   playDisabled?: boolean;
   seekDisabled?: boolean;
   playLabel: string;
   progressLabel: string;
   skipBackLabel: string;
   skipForwardLabel: string;
-  muteLabel?: string;
   className?: string;
   onTogglePlay?: () => void;
   onSeek?: (seconds: number) => void;
   onSkipBack?: () => void;
   onSkipForward?: () => void;
-  onToggleMute?: () => void;
 }
 
 export function PodcastAudioPlayer({
@@ -37,20 +35,17 @@ export function PodcastAudioPlayer({
   buffering = false,
   currentTime,
   duration,
-  muted = false,
   playDisabled = false,
   seekDisabled = false,
   playLabel,
   progressLabel,
   skipBackLabel,
   skipForwardLabel,
-  muteLabel,
   className,
   onTogglePlay,
   onSeek,
   onSkipBack,
   onSkipForward,
-  onToggleMute,
 }: PodcastAudioPlayerProps) {
   const safeTime = Number.isFinite(currentTime) ? Math.max(0, currentTime) : 0;
   const safeDuration = Number.isFinite(duration) ? Math.max(0, duration) : 0;
@@ -66,13 +61,13 @@ export function PodcastAudioPlayer({
     <div
       data-testid="podcast-audio-player"
       className={cn(
-        // 移动端：第一行 [1fr | 三键居中 | 音量]，第二行进度+时间占满；
-        // 桌面端：第一行 [三键 | 进度+时间占满剩余 | 音量]
-        "grid w-full min-w-0 grid-cols-[1fr_auto_1fr] items-center gap-x-2 gap-y-2.5 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-4 sm:gap-y-0",
+        // 移动端：第一行三键居中，第二行进度+时间占满；
+        // 桌面端：三键在左、进度+时间占满剩余宽度（右侧不再放音量）。
+        "grid w-full min-w-0 grid-cols-[1fr_auto_1fr] items-center gap-x-2 gap-y-2.5 sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-x-4 sm:gap-y-0",
         className,
       )}
     >
-      {/* 倒退 / 播放 / 前进 */}
+      {/* 快退 15s / 播放 / 快进 15s */}
       <div className="col-start-2 row-start-1 flex shrink-0 items-center justify-center gap-2 sm:col-start-1 sm:justify-start">
         <Button
           isIconOnly
@@ -83,7 +78,7 @@ export function PodcastAudioPlayer({
           className="size-9 shrink-0 rounded-full text-foreground/80"
           onPress={onSkipBack}
         >
-          <SkipBack className="size-[18px] sm:size-5" strokeWidth={1.9} />
+          <RotateCcw className="size-[18px] sm:size-5" strokeWidth={1.9} />
         </Button>
         <Button
           isIconOnly
@@ -111,11 +106,11 @@ export function PodcastAudioPlayer({
           className="size-9 shrink-0 rounded-full text-foreground/80"
           onPress={onSkipForward}
         >
-          <SkipForward className="size-[18px] sm:size-5" strokeWidth={1.9} />
+          <RotateCw className="size-[18px] sm:size-5" strokeWidth={1.9} />
         </Button>
       </div>
 
-      {/* 细线进度 + 下方时间 */}
+      {/* 细线进度 + 下方起止时间 */}
       <div className="col-span-3 row-start-2 min-w-0 sm:col-span-1 sm:col-start-2 sm:row-start-1">
         <Slider
           className="min-w-0 gap-0"
@@ -137,8 +132,7 @@ export function PodcastAudioPlayer({
               className="pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-foreground/15"
             />
             <Slider.Fill className="top-1/2 h-1 -translate-y-1/2 rounded-full bg-foreground" />
-            {/* RAC 自带 transform: translate(-50%, -50%)，只保留 top-1/2 就能贴住轨道中心；
-                之前再叠 -mt-2 会把圆点顶到轨道上方 8px（图二那个错位 bug）。 */}
+            {/* RAC 自带 transform: translate(-50%, -50%)，只保留 top-1/2 就能贴住轨道中心。 */}
             <Slider.Thumb className="top-1/2 size-4 rounded-full border border-foreground/25 bg-background shadow-[0_1px_4px_rgba(0,0,0,0.16)] [&::after]:hidden" />
           </Slider.Track>
         </Slider>
@@ -147,23 +141,6 @@ export function PodcastAudioPlayer({
           <span>{totalText}</span>
         </div>
       </div>
-
-      {onToggleMute && muteLabel ? (
-        <Button
-          isIconOnly
-          size="sm"
-          variant="ghost"
-          aria-label={muteLabel}
-          className="col-start-3 row-start-1 size-8 shrink-0 justify-self-end rounded-full text-foreground/80 sm:col-start-3"
-          onPress={onToggleMute}
-        >
-          {muted ? (
-            <VolumeX className="size-[18px]" />
-          ) : (
-            <Volume2 className="size-[18px]" />
-          )}
-        </Button>
-      ) : null}
     </div>
   );
 }

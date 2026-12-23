@@ -169,7 +169,7 @@ export function PodcastDetail({
 
                 {/* 标题与节目信息 */}
                 <div className="min-w-0 flex-1">
-                  <h1 className="text-balance text-[19px] font-semibold leading-snug tracking-[-0.01em] text-foreground sm:text-2xl">
+                  <h1 className="break-words text-[19px] font-semibold leading-snug tracking-[-0.01em] text-foreground sm:text-2xl">
                     {title}
                   </h1>
 

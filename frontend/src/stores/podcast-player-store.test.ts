@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   isPodcastCompleted,
+  pickAdjacentPodcastTrack,
   pickNextPodcastTrack,
   usePodcastPlayerStore,
   type PodcastTrack,
@@ -120,6 +121,68 @@ describe("pickNextPodcastTrack", () => {
   });
 });
 
+describe("pickAdjacentPodcastTrack", () => {
+  const context = [track("a"), track("b"), track("c")];
+
+  it("按列表顺序取上一集 / 下一集，边界返回 null", () => {
+    expect(
+      pickAdjacentPodcastTrack({
+        direction: -1,
+        currentId: "b",
+        contextTracks: context,
+      })?.entryId,
+    ).toBe("a");
+    expect(
+      pickAdjacentPodcastTrack({
+        direction: 1,
+        currentId: "b",
+        contextTracks: context,
+      })?.entryId,
+    ).toBe("c");
+    expect(
+      pickAdjacentPodcastTrack({
+        direction: -1,
+        currentId: "a",
+        contextTracks: context,
+      }),
+    ).toBeNull();
+    expect(
+      pickAdjacentPodcastTrack({
+        direction: 1,
+        currentId: "c",
+        contextTracks: context,
+      }),
+    ).toBeNull();
+  });
+
+  it("当前集不在上下文或没有当前集时不瞎猜", () => {
+    expect(
+      pickAdjacentPodcastTrack({
+        direction: 1,
+        currentId: "x",
+        contextTracks: context,
+      }),
+    ).toBeNull();
+    expect(
+      pickAdjacentPodcastTrack({
+        direction: 1,
+        currentId: null,
+        contextTracks: context,
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("定位请求", () => {
+  it("requestLocateCurrent 递增序号，供列表滚动定位", () => {
+    usePodcastPlayerStore.setState({ locateRequestSeq: 0 });
+    usePodcastPlayerStore.getState().requestLocateCurrent();
+    expect(usePodcastPlayerStore.getState().locateRequestSeq).toBe(1);
+    usePodcastPlayerStore.getState().requestLocateCurrent();
+    expect(usePodcastPlayerStore.getState().locateRequestSeq).toBe(2);
+  });
+});
+
 describe("播放队列操作", () => {
   it("上移 / 下移 / 移出 / 清空", () => {
     const state = usePodcastPlayerStore.getState();
@@ -154,15 +217,43 @@ describe("播放队列操作", () => {
   });
 });
 
-describe("静音", () => {
+describe("静音与音量", () => {
   it("toggleMute 切换并持久化", () => {
     localStorage.removeItem("krss.podcast.muted");
-    usePodcastPlayerStore.setState({ muted: false });
+    usePodcastPlayerStore.setState({ muted: false, volume: 1 });
     usePodcastPlayerStore.getState().toggleMute();
     expect(usePodcastPlayerStore.getState().muted).toBe(true);
     expect(localStorage.getItem("krss.podcast.muted")).toBe("1");
     usePodcastPlayerStore.getState().toggleMute();
     expect(usePodcastPlayerStore.getState().muted).toBe(false);
     expect(localStorage.getItem("krss.podcast.muted")).toBeNull();
+  });
+
+  it("setVolume 手动设置并持久化，调大音量会取消静音", () => {
+    localStorage.removeItem("krss.podcast.muted");
+    localStorage.removeItem("krss.podcast.volume");
+    usePodcastPlayerStore.setState({ muted: false, volume: 1 });
+    usePodcastPlayerStore.getState().setVolume(0.35);
+    expect(usePodcastPlayerStore.getState().volume).toBeCloseTo(0.35);
+    expect(localStorage.getItem("krss.podcast.volume")).toBe("0.35");
+
+    usePodcastPlayerStore.getState().toggleMute();
+    expect(usePodcastPlayerStore.getState().muted).toBe(true);
+    usePodcastPlayerStore.getState().setVolume(0.6);
+    expect(usePodcastPlayerStore.getState().muted).toBe(false);
+    expect(usePodcastPlayerStore.getState().volume).toBeCloseTo(0.6);
+    expect(localStorage.getItem("krss.podcast.muted")).toBeNull();
+  });
+
+  it("音量为 0 时取消静音回到 100%", () => {
+    localStorage.removeItem("krss.podcast.muted");
+    localStorage.removeItem("krss.podcast.volume");
+    usePodcastPlayerStore.setState({ muted: false, volume: 0 });
+    usePodcastPlayerStore.getState().toggleMute();
+    expect(usePodcastPlayerStore.getState().muted).toBe(true);
+    usePodcastPlayerStore.getState().toggleMute();
+    expect(usePodcastPlayerStore.getState().muted).toBe(false);
+    expect(usePodcastPlayerStore.getState().volume).toBe(1);
+    expect(localStorage.getItem("krss.podcast.volume")).toBeNull();
   });
 });
