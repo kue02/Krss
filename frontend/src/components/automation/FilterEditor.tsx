@@ -123,6 +123,7 @@ const ACTION_PAIRS: { positive: ActionKey; negative: ActionKey }[] = [
 const ACTION_LABEL_KEYS: Record<string, string> = {
   mute: "action_mute",
   unmute: "action_unmute",
+  fold: "action_fold",
   markRead: "action_mark_read",
   markUnread: "action_mark_unread",
   star: "action_star",
@@ -187,6 +188,11 @@ export function FilterEditor({
 
   /** 「只保留匹配」与「静音」互斥：前者已把不匹配的静音，再叠静音等于全静音 */
   const keepOnlyBlocksMute = Boolean(draft.actions.keepOnly);
+  /** 折叠与静音/取消静音/只保留匹配互斥（隐藏方式二选一，后端同口径校验） */
+  const foldSelected = Boolean(draft.actions.fold);
+  const hideSelected = Boolean(
+    draft.actions.mute || draft.actions.unmute || draft.actions.keepOnly,
+  );
   const [previewResult, setPreviewResult] =
     useState<FilterPreviewResult | null>(resume?.previewResult ?? null);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -492,6 +498,14 @@ export function FilterEditor({
       }
     } else {
       if (!hasAnyAction(payload.actions)) return t("automation.invalid");
+      if (
+        payload.actions.fold &&
+        (payload.actions.mute ||
+          payload.actions.unmute ||
+          payload.actions.keepOnly)
+      ) {
+        return t("automation.fold_conflict");
+      }
       if (payload.actions.webhook && !(payload.actions.webhookUrl ?? "").trim()) {
         return t("automation.webhook_needs_url");
       }
@@ -1192,10 +1206,13 @@ export function FilterEditor({
                       <ToggleButton id="none">
                         {t("automation.action_none")}
                       </ToggleButton>
-                      <ToggleButton id="positive" isDisabled={muteBlocked}>
+                      <ToggleButton
+                        id="positive"
+                        isDisabled={muteBlocked || foldSelected}
+                      >
                         {t(`automation.${ACTION_LABEL_KEYS[positive]}`)}
                       </ToggleButton>
-                      <ToggleButton id="negative">
+                      <ToggleButton id="negative" isDisabled={foldSelected}>
                         {t(`automation.${ACTION_LABEL_KEYS[negative]}`)}
                       </ToggleButton>
                     </ToggleButtonGroup>
@@ -1214,10 +1231,37 @@ export function FilterEditor({
                 <HeroSwitch
                   aria-label={t("automation.action_keep_only")}
                   isSelected={Boolean(draft.actions.keepOnly)}
-                  isDisabled={Boolean(draft.actions.mute)}
+                  isDisabled={Boolean(draft.actions.mute) || foldSelected}
                   onChange={(checked: boolean) =>
                     update({
                       actions: { ...draft.actions, keepOnly: checked },
+                    })
+                  }
+                />
+              </SettingRow>
+              <SettingRow
+                label={t("automation.action_fold")}
+                hintMode="inline"
+                hint={
+                  hideSelected && !foldSelected
+                    ? t("automation.fold_conflict")
+                    : t("automation.fold_hint")
+                }
+              >
+                <HeroSwitch
+                  aria-label={t("automation.action_fold")}
+                  isSelected={foldSelected}
+                  isDisabled={hideSelected && !foldSelected}
+                  onChange={(checked: boolean) =>
+                    update({
+                      actions: {
+                        ...draft.actions,
+                        fold: checked,
+                        // 选中折叠时清掉互相冲突的隐藏动作，避免提交被后端校验拦下
+                        ...(checked
+                          ? { mute: false, unmute: false, keepOnly: false }
+                          : {}),
+                      },
                     })
                   }
                 />
@@ -1468,6 +1512,13 @@ export function FilterEditor({
                     <span className="inline-flex items-center rounded-full border border-border/60 bg-secondary/40 px-2 py-0.5 tabular-nums text-foreground">
                       {t("automation.preview_mute", {
                         count: previewResult.muteCount,
+                      })}
+                    </span>
+                  )}
+                  {(previewResult.foldCount ?? 0) > 0 && (
+                    <span className="inline-flex items-center rounded-full border border-border/60 bg-secondary/40 px-2 py-0.5 tabular-nums text-foreground">
+                      {t("automation.preview_fold", {
+                        count: previewResult.foldCount,
                       })}
                     </span>
                   )}

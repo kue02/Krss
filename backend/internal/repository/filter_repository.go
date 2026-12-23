@@ -27,6 +27,7 @@ type RevertImpactEntry struct {
 	Read        bool
 	Starred     bool
 	Muted       bool
+	Folded      bool
 	// Actions 当初这条规则对它做过什么（撤销会影响到的就是这些）
 	Actions model.FilterActions
 }
@@ -343,7 +344,7 @@ func (r *filterRepository) ListRevertImpact(ctx context.Context, filterID int64,
 	}
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT fm.entry_id, COALESCE(e.title, ''), COALESCE(f.title, ''), COALESCE(e.published_at, ''),
-		       e.read, e.starred, e.muted, fm.actions
+		       e.read, e.starred, e.muted, e.folded, fm.actions
 		FROM filter_matches fm
 		INNER JOIN entries e ON e.id = fm.entry_id
 		LEFT JOIN feeds f ON f.id = e.feed_id
@@ -362,15 +363,16 @@ func (r *filterRepository) ListRevertImpact(ctx context.Context, filterID int64,
 	out := make([]RevertImpactEntry, 0, 16)
 	for rows.Next() {
 		var item RevertImpactEntry
-		var readInt, starredInt, mutedInt int
+		var readInt, starredInt, mutedInt, foldedInt int
 		var rawActions string
 		if err := rows.Scan(&item.EntryID, &item.Title, &item.FeedTitle, &item.PublishedAt,
-			&readInt, &starredInt, &mutedInt, &rawActions); err != nil {
+			&readInt, &starredInt, &mutedInt, &foldedInt, &rawActions); err != nil {
 			return nil, err
 		}
 		item.Read = readInt == 1
 		item.Starred = starredInt == 1
 		item.Muted = mutedInt == 1
+		item.Folded = foldedInt == 1
 		_ = json.Unmarshal([]byte(rawActions), &item.Actions)
 		out = append(out, item)
 	}

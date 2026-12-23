@@ -161,11 +161,15 @@ function uniqueStrings(values: string[]): string[] {
   return Array.from(new Set(values));
 }
 
-export function useEntriesInfinite(params: Omit<EntryListParams, "offset">) {
+export function useEntriesInfinite(
+  params: Omit<EntryListParams, "offset">,
+  enabled = true,
+) {
   const pageSize = params.limit ?? 50;
 
   return useInfiniteQuery({
     queryKey: entriesQueryKey({ ...params, limit: pageSize }),
+    enabled,
     queryFn: ({ pageParam = 0, signal }) =>
       listEntries({ ...params, limit: pageSize, offset: pageParam }, signal),
     getNextPageParam: (lastPage, allPages) => {
@@ -209,6 +213,7 @@ export function useEntryCount(params: EntryListParams, enabled = true) {
     hasThumbnail: params.hasThumbnail,
     includeMuted: params.includeMuted,
     mutedOnly: params.mutedOnly,
+    foldedOnly: params.foldedOnly,
   };
   return useQuery({
     queryKey: ["entries", "count", countParams],

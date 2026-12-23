@@ -54,6 +54,7 @@ type filterConditionRequest struct {
 type filterActionsPayload struct {
 	Mute       bool `json:"mute"`
 	Unmute     bool `json:"unmute"`
+	Fold       bool `json:"fold"`
 	MarkRead   bool `json:"markRead"`
 	MarkUnread bool `json:"markUnread"`
 	Star       bool `json:"star"`
@@ -127,6 +128,7 @@ type filterPreviewResponse struct {
 	Scanned       int `json:"scanned"`
 	MatchedCount  int `json:"matchedCount"`
 	MuteCount     int `json:"muteCount"`
+	FoldCount     int `json:"foldCount"`
 	MarkReadCount int `json:"markReadCount"`
 	StarCount     int `json:"starCount"`
 	// AI 条件的预览口径：预览会真发起 Jev 判定（一次最多新判 40 条样本），
@@ -166,6 +168,7 @@ type filterImpactItem struct {
 	Read        bool                 `json:"read"`
 	Starred     bool                 `json:"starred"`
 	Muted       bool                 `json:"muted"`
+	Folded      bool                 `json:"folded"`
 	Actions     filterActionsPayload `json:"actions"`
 }
 
@@ -379,6 +382,7 @@ func (h *FilterHandler) Preview(c echo.Context) error {
 		Scanned:       result.Scanned,
 		MatchedCount:  result.MatchedCount,
 		MuteCount:     result.MuteCount,
+		FoldCount:     result.FoldCount,
 		MarkReadCount: result.MarkReadCount,
 		StarCount:     result.StarCount,
 		AISampleTotal: result.AISampleTotal,
@@ -548,9 +552,11 @@ func (h *FilterHandler) RevertImpact(c echo.Context) error {
 			Read:        item.Read,
 			Starred:     item.Starred,
 			Muted:       item.Muted,
+			Folded:      item.Folded,
 			Actions: filterActionsPayload{
 				Mute:          item.Actions.Mute,
 				Unmute:        item.Actions.Unmute,
+				Fold:          item.Actions.Fold,
 				MarkRead:      item.Actions.MarkRead,
 				MarkUnread:    item.Actions.MarkUnread,
 				Star:          item.Actions.Star,
@@ -844,6 +850,7 @@ func toActionsPayload(actions model.FilterActions) filterActionsPayload {
 	return filterActionsPayload{
 		Mute:          actions.Mute,
 		Unmute:        actions.Unmute,
+		Fold:          actions.Fold,
 		MarkRead:      actions.MarkRead,
 		MarkUnread:    actions.MarkUnread,
 		Star:          actions.Star,
@@ -861,6 +868,7 @@ func toFilterActions(payload filterActionsPayload) model.FilterActions {
 	return model.FilterActions{
 		Mute:          payload.Mute,
 		Unmute:        payload.Unmute,
+		Fold:          payload.Fold,
 		MarkRead:      payload.MarkRead,
 		MarkUnread:    payload.MarkUnread,
 		Star:          payload.Star,

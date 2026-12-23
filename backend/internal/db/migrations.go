@@ -833,6 +833,12 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
+	// Migration 51: 折叠动作 —— entries.folded（默认列表隐藏，可在列表底部「查看折叠」回看）。
+	// 与 muted 同口径：folded=1 的条目默认不出现在列表/搜索里；删除规则撤销时由 ResetFilterState 清零。
+	if err := addColumnIfMissing(db, "entries", "folded", `ALTER TABLE entries ADD COLUMN folded INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+
 	// Migration 49: 阅读判定层 v1 —— entry_ai_decision 表。每条 entry 一行，记录最近一次阅读判定：
 	// want（4 档得分的概率加权位置 Σ p_i·i/(n-1)）、skip_prob（命中画像「不想看」的 noul 概率）、
 	// confidence、model、profile_hash（画像 SHA-256 前 16 位，用于判断判定是否过期）、decided_at。

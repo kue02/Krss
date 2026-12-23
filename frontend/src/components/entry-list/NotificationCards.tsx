@@ -1,5 +1,6 @@
 import { memo, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { EntryRuleBadge } from "./EntryRuleBadge";
 import { ChevronDown, ChevronUp, Star } from "lucide-react";
 import { Ripple } from "m3-ripple";
 import { Chip } from "@heroui/react";
@@ -365,11 +366,7 @@ const TimelineCard = memo(function TimelineCard({
                   data-entry-starred-badge=""
                 />
               )}
-              {entry.muted && (
-                <span className="rounded-[3px] border border-border/60 bg-secondary/40 px-1 py-px text-[10px] leading-4">
-                  {t("automation.muted_badge")}
-                </span>
-              )}
+              {entry.muted && <EntryRuleBadge kind="muted" filterId={entry.filterId} />}
               <span
                 data-timeline-time=""
                 className={cn(

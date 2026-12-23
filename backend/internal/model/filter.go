@@ -127,6 +127,8 @@ type FilterCondition struct {
 type FilterActions struct {
 	Mute       bool `json:"mute"`
 	Unmute     bool `json:"unmute"`
+	// Fold：折叠（默认列表隐藏在列表底部「查看折叠」回看）；与 mute/unmute/keepOnly 互斥。
+	Fold       bool `json:"fold"`
 	MarkRead   bool `json:"markRead"`
 	MarkUnread bool `json:"markUnread"`
 	Star       bool `json:"star"`
@@ -154,7 +156,7 @@ type PluginActionRef struct {
 
 // IsEmpty 表示这条规则没有任何动作（视为无效规则）。
 func (a FilterActions) IsEmpty() bool {
-	return !a.Mute && !a.Unmute && !a.MarkRead && !a.MarkUnread && !a.Star && !a.Unstar &&
+	return !a.Mute && !a.Unmute && !a.Fold && !a.MarkRead && !a.MarkUnread && !a.Star && !a.Unstar &&
 		!a.KeepOnly && !a.Translate && !a.Summarize && !a.Webhook &&
 		len(a.PluginActions) == 0
 }
@@ -162,6 +164,11 @@ func (a FilterActions) IsEmpty() bool {
 // AffectsMute 表示该动作组合会写入 muted 标记（静音或「只保留匹配」的落空分支）。
 func (a FilterActions) AffectsMute() bool {
 	return a.Mute || a.KeepOnly
+}
+
+// AffectsFold 表示该动作组合会写入 folded 标记（折叠）。
+func (a FilterActions) AffectsFold() bool {
+	return a.Fold
 }
 
 // AffectsEntryAI 表示该动作组合会写入条目级的「打开时自动翻译 / 自动摘要」标记。

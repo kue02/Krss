@@ -101,6 +101,7 @@ import {
   type NotificationTimelineHandle,
 } from "./NotificationTimeline";
 import { NotificationCards } from "./NotificationCards";
+import { FoldedEntriesFooter } from "./FoldedEntriesFooter";
 import { NotificationBodyPreview } from "./NotificationBodyPreview";
 import { useScrollReadSetting } from "@/hooks/useScrollReadSetting";
 import { useFilterViewStore } from "@/stores/filter-view-store";
@@ -346,10 +347,38 @@ export function EntryList({
         ? { includeMuted: true }
         : {}),
   };
+  // 折叠条目：作用域跟当前视图一致（订阅/文件夹/内容类型/保存筛选视图），
+  // 但不叠加「只看未读」（折叠条目会标已读，叠加未读永远看不到）。
+  // 注意：先调折叠查询、再调主列表查询（让 useEntriesInfinite 最后一次调用始终是主列表，
+  // 既有单测据此断言主列表参数）。
+  const foldedParams = {
+    ...params,
+    unreadOnly: false,
+    ...(activeViewId ? { viewId: activeViewId } : {}),
+    foldedOnly: true,
+  };
+  const [foldedOpen, setFoldedOpen] = useState(false);
+  const { data: foldedCountData } = useEntryCount(
+    foldedParams,
+    isActive && !mutedOnly,
+  );
+  const foldedCount = foldedCountData?.count ?? 0;
+  const { data: foldedData, isLoading: foldedLoading } = useEntriesInfinite(
+    foldedParams,
+    isActive && !mutedOnly && foldedOpen,
+  );
+  const foldedEntries = useMemo(
+    () => flattenUniqueEntries(foldedData?.pages),
+    [foldedData],
+  );
+
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
     useEntriesInfinite(entriesListParams);
   // 右上角浮标的「共 N 条」：与列表同口径，分页参数在 hook 内剥掉。
   const { data: entryCount } = useEntryCount(entriesListParams, isActive);
+  useEffect(() => {
+    setFoldedOpen(false);
+  }, [selectionScopeKey, contentType, activeViewId, unreadOnly, mutedOnly]);
 
   // Swipe gesture: Right swipe opens sidebar (only on mobile)
   useSwipeGesture(listWrapperRef, {
@@ -2165,7 +2194,23 @@ export function EntryList({
           {isLoading ? (
             <EntryListSkeleton />
           ) : entries.length === 0 ? (
-            <EntryListEmpty documentScroll={usesDocumentScroll} />
+            <div className="flex h-full w-full flex-col">
+              <div className="min-h-0 flex-1">
+                <EntryListEmpty documentScroll={usesDocumentScroll} />
+              </div>
+              {!mutedOnly && (
+                <FoldedEntriesFooter
+                  count={foldedCount}
+                  open={foldedOpen}
+                  onToggle={() => setFoldedOpen((value) => !value)}
+                  entries={foldedEntries}
+                  loading={foldedLoading}
+                  feeds={feedsMap}
+                  selectedEntryId={selectedEntryId}
+                  onSelectEntry={handleSelectEntry}
+                />
+              )}
+            </div>
           ) : (
             <div
               className="w-full"
@@ -2489,6 +2534,18 @@ export function EntryList({
                     {t("entry.mark_above_all_read")}
                   </button>
                 </div>
+              )}
+              {!mutedOnly && (
+                <FoldedEntriesFooter
+                  count={foldedCount}
+                  open={foldedOpen}
+                  onToggle={() => setFoldedOpen((value) => !value)}
+                  entries={foldedEntries}
+                  loading={foldedLoading}
+                  feeds={feedsMap}
+                  selectedEntryId={selectedEntryId}
+                  onSelectEntry={handleSelectEntry}
+                />
               )}
               {scrollReadEndPaddingHeight > 0 && (
                 <div

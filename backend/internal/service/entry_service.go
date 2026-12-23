@@ -28,6 +28,8 @@ type EntryListParams struct {
 	IncludeMuted bool
 	// MutedOnly 只看被规则静音的条目（「已静音」视图）。
 	MutedOnly bool
+	// FoldedOnly 只看被规则折叠的条目（列表底部「查看折叠」）。
+	FoldedOnly bool
 	Limit     int
 	Offset    int
 }
@@ -284,6 +286,7 @@ func (s *entryService) List(ctx context.Context, params EntryListParams) ([]mode
 		HasThumbnail:    params.HasThumbnail,
 		IncludeMuted:    params.IncludeMuted,
 		MutedOnly:       params.MutedOnly,
+		FoldedOnly:      params.FoldedOnly,
 		Limit:           limit,
 		Offset:          params.Offset,
 		ContentTruncate: repository.ListContentTruncate,
@@ -320,6 +323,7 @@ func (s *entryService) Count(ctx context.Context, params EntryListParams) (int, 
 		HasThumbnail: params.HasThumbnail,
 		IncludeMuted: params.IncludeMuted,
 		MutedOnly:    params.MutedOnly,
+		FoldedOnly:   params.FoldedOnly,
 	}
 	total, err := s.entries.Count(ctx, filter)
 	if err != nil {
@@ -360,6 +364,7 @@ func (s *entryService) listByView(ctx context.Context, viewID int64, params Entr
 		HasThumbnail:    params.HasThumbnail,
 		IncludeMuted:    params.IncludeMuted,
 		MutedOnly:       params.MutedOnly,
+		FoldedOnly:      params.FoldedOnly,
 		Limit:           viewScanLimit,
 		ContentTruncate: 0,
 	}

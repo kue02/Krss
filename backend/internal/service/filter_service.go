@@ -80,6 +80,7 @@ type FilterPreviewResult struct {
 	Scanned       int `json:"scanned"`
 	MatchedCount  int `json:"matchedCount"`
 	MuteCount     int `json:"muteCount"`
+	FoldCount     int `json:"foldCount"`
 	MarkReadCount int `json:"markReadCount"`
 	StarCount     int `json:"starCount"`
 	// AI 条件的预览口径：预览会真正发起 Jev 判定（一次最多新判 previewAIJudgeMaxCalls 条样本），
@@ -630,6 +631,9 @@ func (s *filterService) Preview(ctx context.Context, params FilterWriteParams, l
 			if effective.AffectsMute() {
 				result.MuteCount++
 			}
+			if effective.AffectsFold() {
+				result.FoldCount++
+			}
 			if effective.MarkRead {
 				result.MarkReadCount++
 			}
@@ -705,8 +709,8 @@ func (s *filterService) ApplyToHistory(ctx context.Context, filterID int64, limi
 		return 0, 0, nil
 	}
 
-	// 扫描范围 = 这条规则的作用域（分类 / 订阅 / 全部 / 内容类型视图），含已静音条目（它们也要能被回溯修正）
-	scope := repository.EntryListFilter{Limit: limit, IncludeMuted: true}
+	// 扫描范围 = 这条规则的作用域（分类 / 订阅 / 全部 / 内容类型视图），含已静音/已折叠条目（它们也要能被回溯修正）
+	scope := repository.EntryListFilter{Limit: limit, IncludeMuted: true, IncludeFolded: true}
 	if rule.ScopeType == model.FilterScopeView && len(scopeViewContentTypes(rule.ScopeView, s.plugins)) == 0 {
 		// 内容类型视图无法解析（插件停用/卸载）：fail-closed，不扫任何条目
 		return 0, 0, nil
@@ -1105,7 +1109,7 @@ func (s *filterService) RevertSelected(ctx context.Context, filterID int64, entr
 	keepRead := make([]int64, 0, len(matched))
 	for _, item := range matched {
 		// 规则当初把条目标成已读/静音 → 撤销时要退回未读；只加星之类的不动已读位
-		if item.Actions.AffectsMute() || item.Actions.MarkRead {
+		if item.Actions.AffectsMute() || item.Actions.AffectsFold() || item.Actions.MarkRead {
 			restoreUnread = append(restoreUnread, item.EntryID)
 			continue
 		}
@@ -1574,7 +1578,7 @@ func buildEntryContext(entry model.Entry, feed model.Feed, folderNames map[int64
 
 // buildFilterState 把动作翻成要写到 entries 上的标记。
 func buildFilterState(actions model.FilterActions, filterID int64) repository.EntryFilterState {
-	state := repository.EntryFilterState{FilterID: filterID}
+	state := repository.EntryFilterState{FilterID: filterID, Folded: actions.Fold}
 
 	switch {
 	case actions.Unmute:
@@ -1590,8 +1594,8 @@ func buildFilterState(actions model.FilterActions, filterID int64) repository.En
 	case actions.MarkUnread:
 		value := false
 		state.Read = &value
-	case state.Muted:
-		// 静音的语义：入库即已读（不进未读计数，但可在「已静音」里回看）
+	case state.Muted || state.Folded:
+		// 静音/折叠的语义：入库即已读（不进未读计数，但可在「已静音」/「查看折叠」里回看）
 		value := true
 		state.Read = &value
 	case actions.Unmute:
@@ -1819,7 +1823,7 @@ const viewCountScanLimit = 5000
 func scopeListFilter(params FilterWriteParams, limit int, registry *plugin.Registry) repository.EntryListFilter {
 	// ContentTruncate 显式 0 = 全文：data-perf 实测 content 超 2000 字符的条目占 18.3%（487/2667），
 	// 截断会漏判（buildEntryContext 用 content 全文求值）；readable_content 在 List 里本就不选（NULL 占位），无需动。
-	filter := repository.EntryListFilter{Limit: limit, IncludeMuted: true, ContentTruncate: 0}
+	filter := repository.EntryListFilter{Limit: limit, IncludeMuted: true, IncludeFolded: true, ContentTruncate: 0}
 	applyScopeToEntryFilter(&filter, params.ScopeType, params.ScopeID, params.ScopeIDs, params.ScopeView, registry)
 	return filter
 }
@@ -1912,6 +1916,11 @@ func ValidateFilterParamsBody(params FilterWriteParams) error {
 		}
 		// keepOnly 已经把「不匹配的」全静音了，再叠 mute 等于整片静音（UI 互斥，API 也要拦）
 		if params.Actions.Mute && params.Actions.KeepOnly {
+			return ErrInvalidFilter
+		}
+		// fold 与 mute/unmute/keepOnly 互斥：折叠和静音都是「隐藏」，同一规则同时选两条会冲突；
+		// 折叠也不与 keepOnly 组合（keepOnly 落空分支本来就会静音未匹配条目）。
+		if params.Actions.Fold && (params.Actions.Mute || params.Actions.Unmute || params.Actions.KeepOnly) {
 			return ErrInvalidFilter
 		}
 		if params.Actions.Webhook {

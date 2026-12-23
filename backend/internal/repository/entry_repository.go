@@ -31,6 +31,9 @@ type EntryListFilter struct {
 	// 默认（两个都为 false）= 隐藏被规则静音的条目
 	IncludeMuted bool
 	MutedOnly    bool
+	// 默认（两个都为 false）= 隐藏被规则折叠的条目；FoldedOnly 只取折叠条目（默认列表底部展开用）。
+	IncludeFolded bool
+	FoldedOnly    bool
 	Limit        int
 	Offset       int
 	// ContentTruncate 列表 content 截断字符数：0 = 全文；>0 则 SELECT 里 content 取 substr(content,1,N)。
@@ -101,6 +104,7 @@ func listContentExpr(truncate int) string {
 // EntryFilterState 过滤规则要写到条目上的标记（nil 表示该位不动）。
 type EntryFilterState struct {
 	Muted    bool
+	Folded   bool
 	Read     *bool
 	Starred  *bool
 	FilterID int64
@@ -161,7 +165,7 @@ type EntryRepository interface {
 	GetIDsByHashes(ctx context.Context, feedID int64, hashes []string) (map[string]int64, error)
 	// ApplyFilterState 写入规则标记（muted / filter_id，可选 read / starred）。
 	ApplyFilterState(ctx context.Context, id int64, state EntryFilterState) error
-	// ResetFilterState 撤销规则标记（muted 清零、filter_id 置空；restoreUnread 时把已读退回未读）。
+	// ResetFilterState 撤销规则标记（muted / folded 清零、filter_id 置空；restoreUnread 时把已读退回未读）。
 	ResetFilterState(ctx context.Context, ids []int64, restoreUnread bool) (int64, error)
 }
 
@@ -176,7 +180,7 @@ func NewEntryRepository(db dbtx) EntryRepository {
 func (r *entryRepository) GetByID(ctx context.Context, id int64) (model.Entry, error) {
 	row := r.db.QueryRowContext(
 		ctx,
-		`SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, filter_id, auto_translate, auto_summary, created_at, updated_at
+		`SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, folded, filter_id, auto_translate, auto_summary, created_at, updated_at
 		 FROM entries WHERE id = ?`,
 		id,
 	)
@@ -253,11 +257,11 @@ func (r *entryRepository) SearchEntries(ctx context.Context, p SearchParams) (Se
 		orderBy = `CASE WHEN e.title LIKE ? ESCAPE '\' THEN 0 ELSE 1 END, e.published_at DESC, e.id DESC`
 	}
 
-	// SELECT 列与 scanEntry 对齐（18 列，content 截断、readable_content 用 NULL 占位），
+	// SELECT 列与 scanEntry 对齐（19 列，content 截断、readable_content 用 NULL 占位），
 	// 末尾再追加一列 snippet。snippet 的 instr 参数用原词（字面匹配），不是 LIKE 的转义模式。
 	query := `
 		SELECT e.id, e.feed_id, e.hash, e.title, e.url, ` + listContentExpr(ListContentTruncate) + `, NULL, e.thumbnail_url, e.author,
-		       e.published_at, e.read, e.starred, e.muted, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at,
+		       e.published_at, e.read, e.starred, e.muted, e.folded, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at,
 		       CASE WHEN e.search_text <> ''
 		            THEN substr(e.search_text, max(instr(lower(e.search_text), lower(?)) - 40, 1), 140)
 		            ELSE '' END
@@ -311,7 +315,7 @@ func (r *entryRepository) List(ctx context.Context, filter EntryListFilter) ([]m
 	// content 按 filter.ContentTruncate 截断（0=全文）；readable_content 一律不选（NULL 占位保 scan 列数）。
 	query := `
 		SELECT e.id, e.feed_id, e.hash, e.title, e.url, ` + listContentExpr(filter.ContentTruncate) + `, NULL, e.thumbnail_url, e.author,
-		       e.published_at, e.read, e.starred, e.muted, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at
+		       e.published_at, e.read, e.starred, e.muted, e.folded, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at
 		FROM entries e
 	`
 
@@ -383,6 +387,12 @@ func (r *entryRepository) List(ctx context.Context, filter EntryListFilter) ([]m
 		conditions = append(conditions, "e.muted = 1")
 	} else if !filter.IncludeMuted {
 		conditions = append(conditions, "e.muted = 0")
+	}
+	// 被规则折叠的条目默认不出现在列表里；「查看折叠」才按 FoldedOnly 单独取
+	if filter.FoldedOnly {
+		conditions = append(conditions, "e.folded = 1")
+	} else if !filter.IncludeFolded {
+		conditions = append(conditions, "e.folded = 0")
 	}
 
 	if len(conditions) > 0 {
@@ -483,6 +493,12 @@ func (r *entryRepository) Count(ctx context.Context, filter EntryListFilter) (in
 	} else if !filter.IncludeMuted {
 		conditions = append(conditions, "e.muted = 0")
 	}
+	// 被规则折叠的条目默认不出现在列表里；「查看折叠」才按 FoldedOnly 单独取
+	if filter.FoldedOnly {
+		conditions = append(conditions, "e.folded = 1")
+	} else if !filter.IncludeFolded {
+		conditions = append(conditions, "e.folded = 0")
+	}
 	if len(conditions) > 0 {
 		query += " WHERE " + strings.Join(conditions, " AND ")
 	}
@@ -556,10 +572,11 @@ func (r *entryRepository) GetIDsByHashes(ctx context.Context, feedID int64, hash
 	return result, nil
 }
 
-// ApplyFilterState 写入规则标记（muted / filter_id，可选 read / starred）。
+// ApplyFilterState 写入规则标记（muted / folded / filter_id，可选 read / starred）。
+// muted 与 folded 互斥：每次应用状态都同时写两个位（当前规则不选的那个写 0）。
 func (r *entryRepository) ApplyFilterState(ctx context.Context, id int64, state EntryFilterState) error {
-	sets := []string{"muted = ?", "filter_id = ?"}
-	args := []interface{}{boolToInt(state.Muted), state.FilterID}
+	sets := []string{"muted = ?", "folded = ?", "filter_id = ?"}
+	args := []interface{}{boolToInt(state.Muted), boolToInt(state.Folded), state.FilterID}
 	if state.Read != nil {
 		sets = append(sets, "read = ?")
 		args = append(args, boolToInt(*state.Read))
@@ -584,13 +601,13 @@ func (r *entryRepository) ApplyFilterState(ctx context.Context, id int64, state 
 	return err
 }
 
-// ResetFilterState 撤销规则标记（muted 清零、filter_id 置空；restoreUnread 时把已读退回未读）。
+// ResetFilterState 撤销规则标记（muted / folded 清零、filter_id 置空；restoreUnread 时把已读退回未读）。
 func (r *entryRepository) ResetFilterState(ctx context.Context, ids []int64, restoreUnread bool) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
 
-	sets := "muted = 0, filter_id = NULL, auto_translate = 0, auto_summary = 0"
+	sets := "muted = 0, folded = 0, filter_id = NULL, auto_translate = 0, auto_summary = 0"
 	if restoreUnread {
 		sets += ", read = 0"
 	}
@@ -762,12 +779,12 @@ func scanEntry(s entryScanner) (model.Entry, error) {
 	var e model.Entry
 	var publishedAt sql.NullString
 	var createdAt, updatedAt string
-	var readInt, starredInt, mutedInt, autoTranslateInt, autoSummaryInt int
+	var readInt, starredInt, mutedInt, foldedInt, autoTranslateInt, autoSummaryInt int
 	var filterID sql.NullInt64
 
 	err := s.Scan(
 		&e.ID, &e.FeedID, &e.Hash, &e.Title, &e.URL, &e.Content, &e.ReadableContent, &e.ThumbnailURL, &e.Author,
-		&publishedAt, &readInt, &starredInt, &mutedInt, &filterID, &autoTranslateInt, &autoSummaryInt, &createdAt, &updatedAt,
+		&publishedAt, &readInt, &starredInt, &mutedInt, &foldedInt, &filterID, &autoTranslateInt, &autoSummaryInt, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		return model.Entry{}, err
@@ -776,6 +793,7 @@ func scanEntry(s entryScanner) (model.Entry, error) {
 	e.Read = readInt == 1
 	e.Starred = starredInt == 1
 	e.Muted = mutedInt == 1
+	e.Folded = foldedInt == 1
 	e.AutoTranslate = autoTranslateInt == 1
 	e.AutoSummary = autoSummaryInt == 1
 	if filterID.Valid {
@@ -997,7 +1015,7 @@ func (r *entryRepository) ExistsByHash(ctx context.Context, feedID int64, hash s
 }
 
 func (r *entryRepository) GetExistingEntry(ctx context.Context, feedID int64, hash string, rawURL string) (*model.Entry, error) {
-	const columns = `SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, filter_id, auto_translate, auto_summary, created_at, updated_at
+	const columns = `SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, folded, filter_id, auto_translate, auto_summary, created_at, updated_at
 	 FROM entries`
 
 	if hash != "" {

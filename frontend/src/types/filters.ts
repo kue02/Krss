@@ -95,6 +95,8 @@ export interface FilterCondition {
 export interface FilterActions {
   mute?: boolean;
   unmute?: boolean;
+  /** 折叠：默认列表隐藏，可在当前视图底部「查看折叠」回看；与 mute/unmute/keepOnly 互斥 */
+  fold?: boolean;
   markRead?: boolean;
   markUnread?: boolean;
   star?: boolean;
@@ -200,6 +202,7 @@ export interface FilterPreviewResult {
   scanned: number;
   matchedCount: number;
   muteCount: number;
+  foldCount?: number;
   markReadCount: number;
   starCount: number;
   /** AI 条件预览口径：预览会真发起 Jev 判定（一次最多新判 40 条样本），判成的进缓存 */
@@ -256,6 +259,7 @@ export function hasAnyAction(actions: FilterActions): boolean {
   return Boolean(
     actions.mute ||
       actions.unmute ||
+      actions.fold ||
       actions.markRead ||
       actions.markUnread ||
       actions.star ||
@@ -277,6 +281,7 @@ export function describeActions(
   const parts: string[] = [];
   if (actions.mute) parts.push(t("automation.action_mute"));
   if (actions.unmute) parts.push(t("automation.action_unmute"));
+  if (actions.fold) parts.push(t("automation.action_fold"));
   if (actions.markRead) parts.push(t("automation.action_mark_read"));
   if (actions.markUnread) parts.push(t("automation.action_mark_unread"));
   if (actions.star) parts.push(t("automation.action_star"));
@@ -320,6 +325,7 @@ export interface FilterImpactItem {
   read: boolean;
   starred: boolean;
   muted: boolean;
+  folded?: boolean;
   /** 当初这条规则对它做过什么（撤销会影响到的就是这些） */
   actions: FilterActions;
 }

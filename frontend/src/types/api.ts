@@ -214,6 +214,8 @@ export interface Entry {
   starred: boolean;
   /** 被过滤规则静音：列表默认隐藏，可在「已静音」里回看、可撤销 */
   muted: boolean;
+  /** 被规则折叠（默认列表隐藏，可在当前视图底部「查看折叠」展开） */
+  folded?: boolean;
   /** 最后命中这条条目的规则 ID（用于显示「已静音 · 规则名」） */
   filterId?: string;
   /** 规则动作 translate/summarize 打的条目级标记：打开这条时自动翻译 / 自动摘要 */
@@ -249,6 +251,8 @@ export interface EntryListParams {
   includeMuted?: boolean;
   /** 只看被规则静音的条目 */
   mutedOnly?: boolean;
+  /** 只看被规则折叠的条目（列表底部「查看折叠」） */
+  foldedOnly?: boolean;
   limit?: number;
   offset?: number;
 }

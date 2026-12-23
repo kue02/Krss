@@ -826,6 +826,9 @@ export async function listEntries(
   if (params.mutedOnly) {
     searchParams.set("mutedOnly", "true");
   }
+  if (params.foldedOnly) {
+    searchParams.set("foldedOnly", "true");
+  }
   if (params.limit !== undefined) {
     searchParams.set("limit", String(params.limit));
   }
@@ -852,6 +855,7 @@ export async function countEntries(
   if (params.hasThumbnail) searchParams.set("hasThumbnail", "true");
   if (params.includeMuted) searchParams.set("includeMuted", "true");
   if (params.mutedOnly) searchParams.set("mutedOnly", "true");
+  if (params.foldedOnly) searchParams.set("foldedOnly", "true");
   const queryString = searchParams.toString();
   const path = queryString ? `/api/entries/count?${queryString}` : "/api/entries/count";
   return request<EntryCountResponse>(path, { signal });
