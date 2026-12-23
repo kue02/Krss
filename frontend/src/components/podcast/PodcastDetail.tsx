@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Calendar, ChevronLeft, ListChecks, ListPlus } from "lucide-react";
+import { Calendar, ChevronLeft, Download, ListChecks, ListPlus } from "lucide-react";
 import { Button } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
+import { downloadPodcastEpisode } from "@/lib/podcast-download";
 import { useAuthedImageUrl } from "@/lib/use-authed-image";
 import { getProxiedImageUrl } from "@/lib/image-proxy";
 import { stripHtml } from "@/lib/html-utils";
@@ -250,6 +251,22 @@ export function PodcastDetail({
                             ? t("podcast.in_queue")
                             : t("podcast.add_to_queue")}
                         </span>
+                      </Button>
+                    )}
+                    {entry.enclosureUrl && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={t("podcast.download")}
+                        className="h-7 gap-1 rounded-lg px-2 text-xs"
+                        onPress={() => {
+                          if (downloadPodcastEpisode(entry)) {
+                            showToast(t("podcast.download_started"));
+                          }
+                        }}
+                      >
+                        <Download className="size-3.5" />
+                        <span>{t("podcast.download")}</span>
                       </Button>
                     )}
                   </div>

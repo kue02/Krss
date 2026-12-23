@@ -2103,6 +2103,8 @@
     "clear_queue": "Clear queue",
     "move_up": "Move up",
     "move_down": "Move down",
-    "queue_count": "{{count}} episodes"
+    "queue_count": "{{count}} episodes",
+    "download": "Download",
+    "download_started": "Download started"
   }
 }
