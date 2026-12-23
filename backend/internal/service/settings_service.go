@@ -53,7 +53,9 @@ type AISettings struct {
 	SummaryLanguage string         `json:"summaryLanguage"`
 	AutoTranslate   bool           `json:"autoTranslate"`
 	AutoSummary     bool           `json:"autoSummary"`
-	RateLimit       int            `json:"rateLimit"`
+	// EntryBriefEnabled 条目页「一句话摘要」总开关（默认开；只在列表卡片显示，正文页不受影响）。
+	EntryBriefEnabled bool `json:"entryBriefEnabled"`
+	RateLimit         int  `json:"rateLimit"`
 	// TranslateChannel：旧的单值通道（兼容用，始终等于轮询列表的第一个）。空 = 用上面配置的模型。
 	TranslateChannel string `json:"translateChannel"`
 	// TranslateChannels：免费翻译通道轮询列表（顺序即轮询顺序）。为空 = 不走免费通道，翻译直接用模型。
@@ -206,6 +208,8 @@ const (
 	keyAIQualityRescoreOnFullText = "ai.quality_rescore_on_full_text"
 	// 阅读画像（阅读判定层 v1 §1.1）：JSON {"interests","skip"}，两段自然语言。
 	readingProfileSettingKey = "ai.reading_profile"
+	// 条目页「一句话摘要」开关（默认开）。
+	keyAIEntryBriefEnabled = "ai.entry_brief_enabled"
 
 	keyFallbackUserAgent = "general.fallback_user_agent"
 	keyExportDir         = "general.export_dir"
@@ -391,6 +395,7 @@ func (s *settingsService) GetAISettings(ctx context.Context) (*AISettings, error
 	}
 	settings.AutoTranslate = s.getBool(ctx, keyAIAutoTranslate)
 	settings.AutoSummary = s.getBool(ctx, keyAIAutoSummary)
+	settings.EntryBriefEnabled = s.getBoolDefault(ctx, keyAIEntryBriefEnabled, true)
 	settings.QualityRescoreOnFullText = s.getBoolDefault(ctx, keyAIQualityRescoreOnFullText, true)
 	hasLegacyKey := false
 	if setting, err := s.repo.Get(ctx, keyAITranslateChannel); err == nil && setting != nil {
@@ -564,6 +569,14 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 	if err := s.repo.Set(ctx, keyAIAutoSummary, autoSummaryVal); err != nil {
 		logger.Warn("ai settings update auto summary failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
 		return fmt.Errorf("set auto summary: %w", err)
+	}
+	entryBriefVal := "false"
+	if settings.EntryBriefEnabled {
+		entryBriefVal = "true"
+	}
+	if err := s.repo.Set(ctx, keyAIEntryBriefEnabled, entryBriefVal); err != nil {
+		logger.Warn("ai settings update entry brief flag failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
+		return fmt.Errorf("set entry brief flag: %w", err)
 	}
 	rescoreVal := "false"
 	if settings.QualityRescoreOnFullText {

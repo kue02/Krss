@@ -20,6 +20,7 @@ import { EntryContextMenuContent } from "./EntryListItem";
 import { RowQuickActions } from "./RowQuickActions";
 import { UnreadIndicator, unreadRowClass } from "./unread-indicator";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
+import { EntryBriefLine } from "./EntryBriefLine";
 
 interface ArticleRowsListRowProps {
   entry: Entry;
@@ -141,6 +142,7 @@ export function ArticleRowsListRow({
             <MachineTranslatedBadge state="done" className="mt-0.5 shrink-0" />
           )}
         </div>
+        <EntryBriefLine entryId={entry.id} dimmed={!isUnread} className="mt-0.5" />
         </R18Blur>
         <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           {feed && (

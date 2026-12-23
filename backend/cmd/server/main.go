@@ -65,6 +65,7 @@ func main() {
 	aiSummaryRepo := repository.NewAISummaryRepository(dbConn)
 	aiTranslationRepo := repository.NewAITranslationRepository(dbConn)
 	aiListTranslationRepo := repository.NewAIListTranslationRepository(dbConn)
+	aiEntryBriefRepo := repository.NewAIEntryBriefRepository(dbConn)
 	// 条目 AI 质量打分（issue #12，迁移 46）
 	aiQualityRepo := repository.NewEntryAIQualityRepository(dbConn)
 	// 阅读判定层 v1（迁移 50）：条目阅读判定记录仓储。
@@ -130,6 +131,7 @@ func main() {
 	// AI 与 webhook 是 P2/P3 动作的依赖：AI 供「AI 条件」与「自然语言建规则」，
 	// webhook 用统一的网络层（继承代理设置）出网投递（所以 aiService 得先于它建好）。
 	aiService := service.NewAIServiceWithFeedContext(aiSummaryRepo, aiTranslationRepo, aiListTranslationRepo, settingsRepo, rateLimiter, entryRepo, feedRepo, clientFactory).
+		WithEntryBriefRepository(aiEntryBriefRepo).
 		WithRouteResolver(proxySourceService).
 		SetClientFactory(clientFactory)
 	webhookClient := clientFactory.NewHTTPClient(context.Background(), 15*time.Second)

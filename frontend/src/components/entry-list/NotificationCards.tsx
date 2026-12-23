@@ -13,6 +13,7 @@ import { EntryToc } from "@/components/entry-content/EntryToc";
 import { NotificationBodyPreview } from "./NotificationBodyPreview";
 import { SelectableEntryRow } from "./SelectableEntryRow";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
+import { EntryBriefLine } from "./EntryBriefLine";
 import { QualityBadges } from "./quality-badges";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
@@ -383,14 +384,17 @@ const TimelineCard = memo(function TimelineCard({
               40-1：展开态下**隐藏卡片标题** —— 展开容器里那个完整正文页自带 h1，
               两份标题挨在一起是重复。悬停档不展开、标题必须留着。 */}
           {bodyOnHover || !expanded ? (
-            <div
-              className={cn(
-                "mt-2 line-clamp-2 text-[14.5px] font-semibold leading-[1.45] tracking-[-0.01em] wrap-anywhere",
-                isUnread ? "text-foreground" : "text-foreground/80",
-              )}
-            >
-              {displayTitle || t("entry.untitled")}
-            </div>
+            <>
+              <div
+                className={cn(
+                  "mt-2 line-clamp-2 text-[14.5px] font-semibold leading-[1.45] tracking-[-0.01em] wrap-anywhere",
+                  isUnread ? "text-foreground" : "text-foreground/80",
+                )}
+              >
+                {displayTitle || t("entry.untitled")}
+              </div>
+              <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
+            </>
           ) : null}
 
           {/* 29-1：悬停档 = 来源行 + 标题，不再渲染正文预览/展开按钮/展开容器/拖高手柄 */}

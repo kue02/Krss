@@ -162,3 +162,8 @@ func FreeTranslateChannelsForTest(svc AIService, ctx context.Context) []string {
 	}
 	return nil
 }
+
+// CleanEntryBriefForTest 暴露一句话摘要输出清洗（单测用）。
+func CleanEntryBriefForTest(raw, language string) string {
+	return cleanEntryBrief(raw, language)
+}

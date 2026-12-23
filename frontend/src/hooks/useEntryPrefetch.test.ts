@@ -15,12 +15,14 @@ const {
   mockWarmTranslate,
   mockWarmEntryImages,
   mockNeedsTranslation,
+  mockFetchCachedTranslations,
 } = vi.hoisted(() => ({
   mockFetchReadable: vi.fn(),
   mockStreamSummary: vi.fn(),
   mockWarmTranslate: vi.fn(async () => true),
   mockWarmEntryImages: vi.fn(),
   mockNeedsTranslation: vi.fn(async () => true),
+  mockFetchCachedTranslations: vi.fn(),
 }));
 
 // 50-1 之后预载**不再开流**：只叫后端「后台翻好落缓存」。
@@ -30,6 +32,7 @@ vi.mock("@/api", () => ({
   fetchReadableContent: mockFetchReadable,
   streamSummary: mockStreamSummary,
   warmTranslate: mockWarmTranslate,
+  fetchCachedTranslations: mockFetchCachedTranslations,
 }));
 
 vi.mock("@/lib/warm-images", () => ({
@@ -91,6 +94,11 @@ describe("runEntryPrefetch", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockNeedsTranslation.mockResolvedValue(true);
+    mockFetchCachedTranslations.mockResolvedValue({
+      translations: { "1": { content: "<p>translated</p>" } },
+      statuses: { "1": { status: "done" } },
+      language: "zh-CN",
+    });
   });
 
   it("三态全关：一个请求都不发", async () => {
@@ -120,6 +128,54 @@ describe("runEntryPrefetch", () => {
       entryId: "1",
       content: "<p>full</p>",
       isReadability: true,
+    });
+  });
+
+  it("顺序：先抓全文，再启动翻译并等译文，最后用译文生成摘要", async () => {
+    mockFetchReadable.mockResolvedValue("<p>full</p>");
+    mockFetchCachedTranslations.mockResolvedValueOnce({
+      translations: { "1": { content: "<p>full translated</p>" } },
+      statuses: { "1": { status: "done" } },
+      language: "zh-CN",
+    });
+    mockStreamSummary.mockImplementation(() => summaryStream(["s"]));
+
+    await run(entry(), plan({ readerMode: true, autoTranslate: true, autoSummary: true }));
+
+    expect(mockFetchReadable).toHaveBeenCalledTimes(1);
+    expect(mockWarmTranslate).toHaveBeenCalledWith(
+      expect.objectContaining({ content: "<p>full</p>", isReadability: true }),
+    );
+    expect(mockFetchCachedTranslations).toHaveBeenCalledWith(
+      ["1"],
+      true,
+      expect.any(AbortSignal),
+    );
+    expect(mockStreamSummary.mock.calls[0]![0]).toMatchObject({
+      content: "<p>full translated</p>",
+      isReadability: true,
+    });
+    // 翻译启动、译文回读都必须早于摘要生成
+    expect(mockWarmTranslate.mock.invocationCallOrder[0]).toBeLessThan(
+      mockFetchCachedTranslations.mock.invocationCallOrder[0]!,
+    );
+    expect(mockFetchCachedTranslations.mock.invocationCallOrder[0]).toBeLessThan(
+      mockStreamSummary.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("翻译失败（status=failed）不阻塞摘要，回退当前正文", async () => {
+    mockFetchCachedTranslations.mockResolvedValueOnce({
+      translations: {},
+      statuses: { "1": { status: "failed" } },
+      language: "zh-CN",
+    });
+    mockStreamSummary.mockImplementation(() => summaryStream(["s"]));
+
+    await run(entry(), plan({ autoTranslate: true, autoSummary: true }));
+
+    expect(mockStreamSummary.mock.calls[0]![0]).toMatchObject({
+      content: "<p>body</p>",
     });
   });
 

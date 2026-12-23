@@ -680,3 +680,64 @@ describe("useAITranslation · 摘要解析推迟到空闲回调", () => {
   });
 });
 
+describe("useAITranslation · 翻译完成态（给摘要排序用）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockStoreGetTranslation.mockReturnValue(undefined);
+    mockNeedsTranslation.mockReturnValue(true);
+    mockTranslationActionsIsDisabled.mockReturnValue(false);
+  });
+
+  it("翻译进行中 translationSettled=false，结束后变为 true", async () => {
+    let releaseStream: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      releaseStream = resolve;
+    });
+    mockStreamTranslateBlocks.mockImplementation(() => {
+      return (async function* () {
+        await gate;
+        yield { done: true };
+      })();
+    });
+
+    const { result } = renderHook(() =>
+      useAITranslation({
+        entry: createEntry("foreign normal content"),
+        isReadableActive: false,
+        readableContent: null,
+        autoTranslate: true,
+        targetLanguage: "zh-CN",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.isTranslating).toBe(true);
+    });
+    expect(result.current.translationSettled).toBe(false);
+
+    releaseStream();
+    await waitFor(() => {
+      expect(result.current.isTranslating).toBe(false);
+      expect(result.current.translationSettled).toBe(true);
+    });
+  });
+
+  it("当前内容已是目标语言时无需翻译，translationSettled 直接为 true", async () => {
+    mockNeedsTranslation.mockResolvedValue(false);
+    const { result } = renderHook(() =>
+      useAITranslation({
+        entry: createEntry("中文正文"),
+        isReadableActive: false,
+        readableContent: null,
+        autoTranslate: true,
+        targetLanguage: "zh-CN",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.translationSettled).toBe(true);
+    });
+    expect(mockStreamTranslateBlocks).not.toHaveBeenCalled();
+  });
+});
+

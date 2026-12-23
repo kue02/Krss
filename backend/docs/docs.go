@@ -15,6 +15,127 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/ai/briefs/batch": {
+            "post": {
+                "description": "Read cached one-sentence briefs and their statuses for many entries. Read-only: never triggers generation.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Batch read entry one-sentence briefs",
+                "parameters": [
+                    {
+                        "description": "Entry IDs",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.batchEntryBriefRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.batchEntryBriefResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/briefs/warm": {
+            "post": {
+                "description": "Start background generation of one-sentence briefs for the given entries. Already-ready or in-flight entries are skipped.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Warm entry one-sentence briefs",
+                "parameters": [
+                    {
+                        "description": "Entry IDs",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.batchEntryBriefRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.briefWarmResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/briefs/{entryId}/regenerate": {
+            "post": {
+                "description": "Clear the cached brief for one entry and queue a fresh generation.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Regenerate entry one-sentence brief",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.briefWarmResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/ai/cache": {
             "delete": {
                 "description": "Delete all AI-generated summaries and translations cache.",
@@ -6027,6 +6148,9 @@ const docTemplate = `{
                 "baseUrl": {
                     "type": "string"
                 },
+                "entryBriefEnabled": {
+                    "type": "boolean"
+                },
                 "fallbackToModel": {
                     "description": "FallbackToModel：免费通道失败时是否自动切回模型",
                     "type": "boolean"
@@ -6105,6 +6229,9 @@ const docTemplate = `{
                 },
                 "baseUrl": {
                     "type": "string"
+                },
+                "entryBriefEnabled": {
+                    "type": "boolean"
                 },
                 "fallbackToModel": {
                     "description": "FallbackToModel：免费通道失败时是否自动切回模型",
@@ -6332,6 +6459,51 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.batchEntryBriefItem": {
+            "type": "object",
+            "properties": {
+                "brief": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.batchEntryBriefRequest": {
+            "type": "object",
+            "properties": {
+                "entryIds": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "internal_handler.batchEntryBriefResponse": {
+            "type": "object",
+            "properties": {
+                "briefs": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/internal_handler.batchEntryBriefItem"
+                    }
+                },
+                "language": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.batchTranslateRequest": {
             "type": "object",
             "properties": {
@@ -6368,6 +6540,14 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.briefWarmResponse": {
+            "type": "object",
+            "properties": {
+                "queued": {
+                    "type": "integer"
+                }
+            }
+        },
         "internal_handler.cacheSettingsRequest": {
             "type": "object",
             "properties": {
@@ -6393,6 +6573,9 @@ const docTemplate = `{
         "internal_handler.clearCacheResponse": {
             "type": "object",
             "properties": {
+                "entryBriefs": {
+                    "type": "integer"
+                },
                 "listTranslations": {
                     "type": "integer"
                 },

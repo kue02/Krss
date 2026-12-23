@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"krss/backend/internal/localsummary"
 	"krss/backend/internal/model"
 	"krss/backend/internal/repository"
 	"krss/backend/internal/service/ai"
@@ -66,12 +67,25 @@ type AIService interface {
 	// Summarize generates a summary using AI streaming.
 	// Returns channels for text chunks and errors.
 	Summarize(ctx context.Context, entryID int64, content, title string, isReadability bool) (<-chan string, <-chan error, error)
+	// SummarizeLocal 不调用模型，用本地 TF-IDF + TextRank 生成抽取式摘要并落缓存/状态；
+	// 未配置模型或模型调用失败时由 handler 兜底使用。
+	SummarizeLocal(ctx context.Context, entryID int64, content, title string, isReadability bool) (string, error)
 	// SaveSummary saves a summary to cache.
 	SaveSummary(ctx context.Context, entryID int64, isReadability bool, summary string) error
 	// GetSummaryStatuses 批量取 AI 摘要生成状态（摘要中/已完成/失败 + 失败原因、模型提供商），供列表徽章展示。
 	GetSummaryStatuses(ctx context.Context, entryIDs []int64, isReadability bool) (map[int64]model.AISummaryStatus, error)
 	// FinishSummary 收尾摘要状态：errMsg 为空写 done，否则写 failed。
 	FinishSummary(ctx context.Context, entryID int64, isReadability bool, errMsg string) error
+	// GetEntryBriefs 批量读条目页「一句话摘要」缓存（只读，绝不触发生成）。
+	GetEntryBriefs(ctx context.Context, entryIDs []int64) (map[int64]model.EntryBrief, error)
+	// WarmEntryBrief 确保某条的一句话摘要已生成并落缓存：
+	// 已就绪返回 alreadyReady=true；否则起后台任务（single-flight）返回 false。
+	// 条目没有可总结的文字时也返回 true（不生成、不占位）。
+	WarmEntryBrief(ctx context.Context, entryID int64) (alreadyReady bool, err error)
+	// RegenerateEntryBrief 清掉旧缓存并重新生成（右键「重写一句话摘要」）。
+	RegenerateEntryBrief(ctx context.Context, entryID int64) (queued bool, err error)
+	// ClearAllBriefs 清空全部一句话摘要缓存（随「清空 AI 缓存」一起调用）。
+	ClearAllBriefs(ctx context.Context) (int64, error)
 	// GetSummaryLanguage returns the configured summary language.
 	GetSummaryLanguage(ctx context.Context) string
 
@@ -131,6 +145,8 @@ type AIService interface {
 	// 入库自动打分（issue #12 阶段二）据此在「场景没配好」时直接跳过，不逐条抛错。
 	QualitySceneReady(ctx context.Context) bool
 
+	// WithEntryBriefRepository 装配「一句话摘要」缓存仓储。
+	WithEntryBriefRepository(repo repository.AIEntryBriefRepository) AIService
 	// WithRouteResolver 装配「按域解析代理」路由器（ProxySourceService 实现），
 	// 让 AI 出网始终遵循域名代理规则，而不只看 ai.use_proxy。
 	WithRouteResolver(resolver AIProxyRouteResolver) AIService
@@ -161,8 +177,11 @@ type aiService struct {
 	routeResolver AIProxyRouteResolver
 	// 预载落缓存（WarmTranslation）的 single-flight 表：key = entryID|可读|语言。
 	// 没有它，预载滚动路过同一条目会重复翻好几遍（每遍都是真金白银的模型/通道调用）。
+	// 一句话摘要（WarmEntryBrief）也共用这张表，key 前缀 brief|。
 	warmMu       sync.Mutex
 	warmInFlight map[string]struct{}
+	// entryBriefRepo 条目页「一句话摘要」缓存（迁移 49）；为 nil 时该功能视为未启用。
+	entryBriefRepo repository.AIEntryBriefRepository
 }
 
 // AIProxyRouteResolver 按目标域解析应使用的代理（由 ProxySourceService 实现）。
@@ -174,6 +193,12 @@ type AIProxyRouteResolver interface {
 // WithRouteResolver 装配按域解析代理的路由器，返回自身便于链式装配。
 func (s *aiService) WithRouteResolver(resolver AIProxyRouteResolver) AIService {
 	s.routeResolver = resolver
+	return s
+}
+
+// WithEntryBriefRepository 装配「一句话摘要」缓存仓储，返回自身便于链式装配。
+func (s *aiService) WithEntryBriefRepository(repo repository.AIEntryBriefRepository) AIService {
+	s.entryBriefRepo = repo
 	return s
 }
 
@@ -271,6 +296,30 @@ func (s *aiService) Summarize(ctx context.Context, entryID int64, content, title
 	return textCh, errCh, nil
 }
 
+// LocalSummaryProvider / LocalSummaryModel：本地基础摘要写入状态表的来源标识。
+const (
+	LocalSummaryProvider = "本地规则"
+	LocalSummaryModel    = "TF-IDF + TextRank"
+	LocalBriefModel      = "规则提炼"
+)
+
+func (s *aiService) SummarizeLocal(ctx context.Context, entryID int64, content, title string, isReadability bool) (string, error) {
+	plain := strings.TrimSpace(ai.HTMLToText(content))
+	summary := strings.TrimSpace(localsummary.Summarize(plain, title))
+	if summary == "" {
+		return "", fmt.Errorf("local summary: content is empty")
+	}
+	if err := s.SaveSummary(ctx, entryID, isReadability, summary); err != nil {
+		return "", err
+	}
+	language := s.GetSummaryLanguage(ctx)
+	if statusErr := s.summaryRepo.UpsertStatus(ctx, entryID, isReadability, language, "done", "", LocalSummaryProvider, LocalSummaryModel); statusErr != nil {
+		logger.Warn("local summary status write failed", "module", "service", "action", "summarize", "resource", "ai", "result", "failed", "entry_id", entryID, "error", statusErr)
+	}
+	logger.Info("local summary generated", "module", "service", "action", "summarize", "resource", "ai", "result", "ok", "entry_id", entryID, "length", len([]rune(summary)))
+	return summary, nil
+}
+
 func (s *aiService) buildSummarizeSystemPrompt(ctx context.Context, entryID int64, title string) string {
 	return ai.GetSummarizePrompt(title, s.GetSummaryLanguage(ctx), s.getSummaryPromptReminder(ctx, entryID))
 }
@@ -340,6 +389,361 @@ func (s *aiService) GetSummaryStatuses(ctx context.Context, entryIDs []int64, is
 		}
 	}
 	return statuses, nil
+}
+
+const (
+	// entryBriefMaxInputRunes 送进模型的一句话摘要正文上限（社交帖通常全量，长文取开头）。
+	entryBriefMaxInputRunes = 1500
+	// entryBriefMaxRunesZh 中文一句话的硬上限（目标 ≤40，硬上限 60 字）。
+	entryBriefMaxRunesZh = 60
+	// entryBriefMaxRunesOther 其它语言按「≤25 词」放宽到 200 字符。
+	entryBriefMaxRunesOther = 200
+	// entryBriefTimeout 单条一句话摘要的模型调用超时。
+	entryBriefTimeout = 90 * time.Second
+	// briefTranslationWaitTimeout 一句话摘要等待同条译文的上限：翻译还在跑时先等它，
+	// 拿到译文再用译文生成（目标语言直接出）；等不到或翻译失败则回退源内容，不能卡死。
+	briefTranslationWaitTimeout  = 45 * time.Second
+	briefTranslationPollInterval = 250 * time.Millisecond
+)
+
+// isZhBriefLanguage 判断一句话摘要是否按中文长度口径截断。
+func isZhBriefLanguage(language string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(language)), "zh")
+}
+
+// truncateBriefInput 按 rune 截断输入正文，避免长文把上下文撑爆。
+func truncateBriefInput(s string, max int) string {
+	if max <= 0 {
+		return s
+	}
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	return string(runes[:max])
+}
+
+// cleanEntryBrief 清洗模型输出为一行干净的一句话：
+// 去特殊 token / 控制字符、去代码栅栏与引用包裹、去掉「摘要：」等前缀、合并换行、
+// 过滤提示词泄漏，并按语言硬上限截断（优先断在句末标点，其次逗号）。
+// 返回空串表示这条输出不可用（调用方会重试一次，仍空则记失败）。
+func cleanEntryBrief(raw, language string) string {
+	s := strings.TrimSpace(ai.SanitizeModelOutput(strings.TrimSpace(raw)))
+	if s == "" || ai.IsCorruptTranslationOutput(s) {
+		return ""
+	}
+	// 去掉整段被 ``` 包住的情况
+	s = strings.TrimSpace(strings.Trim(s, "`"))
+	// 换行 / 连续空白并成单空格
+	s = strings.Join(strings.Fields(s), " ")
+	// 去掉整句被引号包裹
+	s = strings.Trim(s, "\"'“”‘’「」『』")
+	// 去掉常见前缀
+	for _, prefix := range []string{
+		"一句话摘要：", "一句话摘要:", "一句话总结：", "一句话总结:",
+		"一句话：", "一句话:", "摘要：", "摘要:", "总结：", "总结:",
+		"Summary:", "Brief:", "TL;DR:", "TLDR:",
+	} {
+		if strings.HasPrefix(strings.ToLower(s), strings.ToLower(prefix)) {
+			s = strings.TrimSpace(s[len(prefix):])
+			break
+		}
+	}
+	// 明确表示没有可总结内容
+	if strings.EqualFold(s, "NONE") || strings.EqualFold(s, "N/A") {
+		return ""
+	}
+	// 再次去掉清理后残留的首尾引号
+	s = strings.Trim(s, "\"'“”‘’「」『』 ")
+	limit := entryBriefMaxRunesOther
+	if isZhBriefLanguage(language) {
+		limit = entryBriefMaxRunesZh
+	}
+	return strings.TrimSpace(truncateBriefOutput(s, limit))
+}
+
+// truncateBriefOutput 超过硬上限时按标点断句，避免从句子中间生硬截断。
+func truncateBriefOutput(s string, limit int) string {
+	runes := []rune(s)
+	if len(runes) <= limit {
+		return s
+	}
+	head := runes[:limit]
+	// 1) 优先断在句末标点
+	for i := len(head) - 1; i >= limit/3; i-- {
+		switch head[i] {
+		case '。', '！', '？', '.', '!', '?', '；', ';':
+			return strings.TrimSpace(string(head[:i+1]))
+		}
+	}
+	// 2) 其次断在逗号 / 顿号
+	for i := len(head) - 1; i >= limit/2; i-- {
+		switch head[i] {
+		case '，', ',', '、':
+			return strings.TrimRight(strings.TrimSpace(string(head[:i])), "，,、 ")
+		}
+	}
+	// 3) 兜底硬截断
+	return strings.TrimRight(strings.TrimSpace(string(head)), "，,、；;：: ")
+}
+
+func (s *aiService) clearEntryBriefInFlight(key string) {
+	s.warmMu.Lock()
+	delete(s.warmInFlight, key)
+	s.warmMu.Unlock()
+}
+
+// GetEntryBriefs 批量读条目页「一句话摘要」缓存：只读，绝不触发生成。
+func (s *aiService) GetEntryBriefs(ctx context.Context, entryIDs []int64) (map[int64]model.EntryBrief, error) {
+	if s.entryBriefRepo == nil {
+		return nil, fmt.Errorf("entry brief repository is not configured")
+	}
+	language := s.GetSummaryLanguage(ctx)
+	return s.entryBriefRepo.GetBatch(ctx, entryIDs, language)
+}
+
+// WarmEntryBrief 确保某条的一句话摘要就绪；未就绪则起后台任务。
+func (s *aiService) WarmEntryBrief(ctx context.Context, entryID int64) (bool, error) {
+	if s.entryBriefRepo == nil {
+		return false, fmt.Errorf("entry brief repository is not configured")
+	}
+	language := s.GetSummaryLanguage(ctx)
+	if cached, err := s.entryBriefRepo.Get(ctx, entryID, language); err == nil && cached != nil && cached.Status == "ready" && strings.TrimSpace(cached.Brief) != "" {
+		return true, nil
+	}
+	return s.startEntryBrief(ctx, entryID, language)
+}
+
+// RegenerateEntryBrief 清掉旧缓存并重新生成（右键「重写一句话摘要」）。
+func (s *aiService) RegenerateEntryBrief(ctx context.Context, entryID int64) (bool, error) {
+	if s.entryBriefRepo == nil {
+		return false, fmt.Errorf("entry brief repository is not configured")
+	}
+	if err := s.entryBriefRepo.DeleteByEntryID(ctx, entryID); err != nil {
+		return false, err
+	}
+	language := s.GetSummaryLanguage(ctx)
+	alreadyReady, err := s.startEntryBrief(ctx, entryID, language)
+	return !alreadyReady, err
+}
+
+// waitForBriefTranslation 等某条条目当前模式（原文 / 阅读全文）的翻译落库。
+//
+// 只在「翻译状态为 translating」时轮询等待；没有状态、已失败或已过等待上限都返回空串，
+// 由调用方回退源内容。已经是 done 且缓存有内容时立刻返回译文。
+func (s *aiService) waitForBriefTranslation(ctx context.Context, entryID int64, isReadability bool, language string) string {
+	if s.translationRepo == nil {
+		return ""
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, briefTranslationWaitTimeout)
+	defer cancel()
+	for {
+		if cached, err := s.translationRepo.Get(waitCtx, entryID, isReadability, language); err == nil && cached != nil && strings.TrimSpace(cached.Content) != "" {
+			return cached.Content
+		}
+		statuses, err := s.translationRepo.GetStatusBatch(waitCtx, []int64{entryID}, isReadability, language)
+		if err != nil {
+			return ""
+		}
+		status, ok := statuses[entryID]
+		// 没有进行中的翻译（未开始 / 已失败 / 状态缺失）就交给回退逻辑，不在这里干等。
+		if !ok || status.Status != "translating" {
+			return ""
+		}
+		select {
+		case <-waitCtx.Done():
+			return ""
+		case <-time.After(briefTranslationPollInterval):
+		}
+	}
+}
+
+// resolveEntryBriefSource 按「翻译完成 → 全文 → 源内容」选一句话摘要的输入：
+//   - 如果有翻译（优先阅读全文的译文，其次源内容的译文），直接用译文 + 列表译文标题，
+//     这样摘要天然是目标语言；
+//   - 没译文但有已抓取的阅读全文，用全文（更完整）；
+//   - 否则用条目的源标题/源内容。
+func (s *aiService) resolveEntryBriefSource(ctx context.Context, entry model.Entry, language string) (title, content string) {
+	if entry.Title != nil {
+		title = strings.TrimSpace(*entry.Title)
+	}
+	translatedTitle := ""
+	if s.listTranslationRepo != nil {
+		if listTr, err := s.listTranslationRepo.Get(ctx, entry.ID, language); err == nil && listTr != nil {
+			translatedTitle = strings.TrimSpace(listTr.Title)
+		}
+	}
+
+	hasReadable := entry.ReadableContent != nil && strings.TrimSpace(*entry.ReadableContent) != ""
+	modes := make([]bool, 0, 2)
+	if hasReadable {
+		modes = append(modes, true)
+	}
+	modes = append(modes, false)
+	for _, isReadability := range modes {
+		if translated := strings.TrimSpace(s.waitForBriefTranslation(ctx, entry.ID, isReadability, language)); translated != "" {
+			if translatedTitle != "" {
+				title = translatedTitle
+			}
+			return title, translated
+		}
+	}
+
+	if hasReadable {
+		return title, *entry.ReadableContent
+	}
+	if entry.Content != nil {
+		return title, *entry.Content
+	}
+	return title, ""
+}
+
+// startEntryBrief 起一条一句话摘要生成任务（single-flight）。
+// 配了模型走模型；没配模型、模型创建失败、调用失败或输出为空时，自动回退本地规则摘要。
+func (s *aiService) startEntryBrief(ctx context.Context, entryID int64, language string) (bool, error) {
+	if s.entryRepo == nil {
+		return false, fmt.Errorf("entry repository is not configured")
+	}
+	entry, err := s.entryRepo.GetByID(ctx, entryID)
+	if err != nil {
+		return false, err
+	}
+	title := ""
+	if entry.Title != nil {
+		title = strings.TrimSpace(*entry.Title)
+	}
+	rawContent := ""
+	if entry.Content != nil {
+		rawContent = *entry.Content
+	}
+	plain := strings.TrimSpace(ai.HTMLToText(rawContent))
+	readablePlain := ""
+	if entry.ReadableContent != nil {
+		readablePlain = strings.TrimSpace(ai.HTMLToText(*entry.ReadableContent))
+	}
+	if title == "" && plain == "" && readablePlain == "" {
+		// 纯图片 / 无文字条目：不生成也不占位
+		return true, nil
+	}
+
+	key := fmt.Sprintf("brief|%d|%s", entryID, language)
+	s.warmMu.Lock()
+	if s.warmInFlight == nil {
+		s.warmInFlight = make(map[string]struct{})
+	}
+	if _, running := s.warmInFlight[key]; running {
+		s.warmMu.Unlock()
+		return false, nil
+	}
+	s.warmInFlight[key] = struct{}{}
+	s.warmMu.Unlock()
+
+	go func() {
+		// 成功落盘时在锁内把 single-flight 标记一并摘掉（见下），避免「刚保存完
+		// 立刻点重写」时旧标记还没清、把新任务挡回去。
+		cleared := false
+		defer func() {
+			if !cleared {
+				s.clearEntryBriefInFlight(key)
+			}
+		}()
+
+		bg := context.Background()
+		// 先等翻译（如果正在翻）：有译文就用译文生成，摘要直接是目标语言；
+		// 没有翻译在跑就立刻按「全文 → 源内容」回退，不拖慢普通条目。
+		briefTitle, briefRaw := s.resolveEntryBriefSource(bg, entry, language)
+		briefPlain := truncateBriefInput(strings.TrimSpace(ai.HTMLToText(briefRaw)), entryBriefMaxInputRunes)
+		if briefTitle == "" && briefPlain == "" {
+			if statusErr := s.entryBriefRepo.UpsertStatus(bg, entryID, language, "failed", "empty brief input", LocalSummaryProvider, LocalBriefModel); statusErr != nil {
+				logger.Warn("entry brief status write failed", "module", "service", "action", "brief", "resource", "ai", "result", "failed", "entry_id", entryID, "status", "failed", "error", statusErr)
+			}
+			return
+		}
+
+		runCtx, cancel := context.WithTimeout(bg, entryBriefTimeout)
+		defer cancel()
+
+		providerName, modelName := LocalSummaryProvider, LocalBriefModel
+		brief := ""
+
+		// 先尝试配置好的模型；任何一步失败都留给后面本地规则兜底。
+		cfg, cfgErr := s.getAIConfigForScene(runCtx, SceneSummary)
+		if cfgErr == nil {
+			provider, provErr := s.newAIProvider(runCtx, entryID, cfg)
+			if provErr != nil {
+				logger.Warn("entry brief provider create failed, fallback to local", "module", "service", "action", "brief", "resource", "ai", "result", "degraded", "entry_id", entryID, "error", provErr)
+			} else {
+				providerName, modelName = providerDisplayName(cfg), cfg.Model
+				if statusErr := s.entryBriefRepo.UpsertStatus(runCtx, entryID, language, "translating", "", providerName, modelName); statusErr != nil {
+					logger.Warn("entry brief status write failed", "module", "service", "action", "brief", "resource", "ai", "result", "failed", "entry_id", entryID, "status", "translating", "error", statusErr)
+				}
+				if rateErr := s.rateLimiter.Wait(runCtx); rateErr != nil {
+					logger.Warn("entry brief rate limit wait failed, fallback to local", "module", "service", "action", "brief", "resource", "ai", "result", "degraded", "entry_id", entryID, "error", rateErr)
+				} else {
+					prompt := ai.GetBriefPrompt(briefTitle, language)
+					input := ai.WrapInput(briefPlain)
+					raw, completeErr := provider.Complete(runCtx, prompt, input)
+					if completeErr == nil {
+						brief = cleanEntryBrief(raw, language)
+					}
+					if completeErr == nil && brief == "" {
+						// 空 / 提示词泄漏 / 超短：用更严格的提示重试一次
+						strictPrompt := prompt + "\n\nIMPORTANT: Your previous output was empty, invalid, or not one sentence. Output ONLY one plain-text sentence within the length limit. No quotes, no prefix, no line breaks."
+						retryRaw, retryErr := provider.Complete(runCtx, strictPrompt, input)
+						if retryErr != nil {
+							completeErr = retryErr
+						} else {
+							brief = cleanEntryBrief(retryRaw, language)
+						}
+					}
+					if completeErr != nil {
+						logger.Warn("entry brief model generation failed, fallback to local", "module", "service", "action", "brief", "resource", "ai", "result", "degraded", "entry_id", entryID, "error", completeErr)
+						brief = ""
+					}
+				}
+			}
+		} else {
+			logger.Info("entry brief model not configured, using local rules", "module", "service", "action", "brief", "resource", "ai", "result", "ok", "entry_id", entryID)
+		}
+
+		if brief == "" {
+			if local := strings.TrimSpace(localsummary.Brief(briefTitle, briefRaw, language)); local != "" {
+				brief = local
+				providerName, modelName = LocalSummaryProvider, LocalBriefModel
+			}
+		}
+		if brief == "" {
+			if statusErr := s.entryBriefRepo.UpsertStatus(bg, entryID, language, "failed", "empty brief", providerName, modelName); statusErr != nil {
+				logger.Warn("entry brief status write failed", "module", "service", "action", "brief", "resource", "ai", "result", "failed", "entry_id", entryID, "status", "failed", "error", statusErr)
+			}
+			return
+		}
+
+		s.warmMu.Lock()
+		saveErr := s.entryBriefRepo.Save(bg, entryID, language, brief, providerName, modelName)
+		delete(s.warmInFlight, key)
+		cleared = true
+		s.warmMu.Unlock()
+		if saveErr != nil {
+			logger.Warn("entry brief save failed", "module", "service", "action", "brief", "resource", "ai", "result", "failed", "entry_id", entryID, "error", saveErr)
+			return
+		}
+		logger.Info("entry brief saved", "module", "service", "action", "brief", "resource", "ai", "result", "ok", "entry_id", entryID, "language", language, "provider", providerName, "model", modelName)
+	}()
+
+	return false, nil
+}
+
+// ClearAllBriefs 清空全部一句话摘要缓存。
+func (s *aiService) ClearAllBriefs(ctx context.Context) (int64, error) {
+	if s.entryBriefRepo == nil {
+		return 0, nil
+	}
+	n, err := s.entryBriefRepo.DeleteAll(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("clear entry briefs: %w", err)
+	}
+	return n, nil
 }
 
 // freeTranslateTimeout：免 key 通道单块翻译的超时（这些端点很快，不该像模型那样等很久）

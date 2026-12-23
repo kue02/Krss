@@ -37,6 +37,13 @@ import { cn } from "@/lib/utils";
 import { BiliNativePlayer } from "@/components/video/BiliNativePlayer";
 import { ArticleVideo } from "@/components/ui/article-video";
 import { PluginPanel } from "@/plugins/PluginPanel";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { RefreshCw } from "lucide-react";
 
 interface VideoDetailProps {
   entryId: string;
@@ -88,15 +95,10 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
     baseContent,
     handleToggleReadable,
   } = useReadability({ entry, autoReadability: false });
-  const { aiSummary, isLoadingSummary, summaryError, handleToggleSummary } = useAISummary({
-    entry,
-    isReadableActive,
-    readableContent,
-    autoSummary,
-    targetLanguage,
-  });
+  // 与正文页同一顺序：先翻译，摘要等翻译收敛后基于译文生成。
   const {
     isTranslating,
+    translationSettled,
     hasTranslation,
     translationDisabled,
     displayTitle,
@@ -109,6 +111,24 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
     readableContent,
     autoTranslate,
     targetLanguage,
+  });
+  const {
+    aiSummary,
+    isLoadingSummary,
+    summaryError,
+    handleToggleSummary,
+    handleRegenerateSummary,
+  } = useAISummary({
+    entry,
+    isReadableActive,
+    readableContent,
+    autoSummary,
+    targetLanguage,
+    translatedContent: combinedTranslatedContent,
+    translatedTitle: displayTitle,
+    isReadableLoading,
+    translationSettled,
+    isTranslating,
   });
 
   // 打开详情即标已读（视频视图没有正文滚动标已读，进入即读）。
@@ -258,6 +278,7 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
         isLoadingSummary={isLoadingSummary}
         hasSummary={!!aiSummary}
         onToggleSummary={handleToggleSummary}
+        onRegenerateSummary={handleRegenerateSummary}
         summaryError={summaryError}
         isTranslating={isTranslating}
         hasTranslation={hasTranslation}
@@ -396,9 +417,19 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
             </header>
 
             {aiSummary && (
-              <div className="mt-3 rounded-xl border border-border/60 bg-card/50 p-3 text-sm leading-relaxed text-foreground/80 whitespace-pre-line">
-                {aiSummary}
-              </div>
+              <ContextMenu>
+                <ContextMenuTrigger asChild>
+                  <div className="mt-3 rounded-xl border border-border/60 bg-card/50 p-3 text-sm leading-relaxed text-foreground/80 whitespace-pre-line">
+                    {aiSummary}
+                  </div>
+                </ContextMenuTrigger>
+                <ContextMenuContent>
+                  <ContextMenuItem onClick={() => void handleRegenerateSummary()}>
+                    <RefreshCw className="size-4 shrink-0 text-muted-foreground" />
+                    {t("entry.regenerate_summary")}
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
             )}
 
             {description && (

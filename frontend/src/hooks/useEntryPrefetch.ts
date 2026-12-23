@@ -15,8 +15,14 @@
 
 import { useEffect, useRef, type RefObject } from "react";
 import { queryClient } from "@/lib/queryClient";
-import { fetchReadableContent, streamSummary, warmTranslate } from "@/api";
+import {
+  fetchCachedTranslations,
+  fetchReadableContent,
+  streamSummary,
+  warmTranslate,
+} from "@/api";
 import { PrefetchQueue } from "@/services/prefetch-queue";
+import { translationActions } from "@/stores/translation-store";
 import { warmEntryImages } from "@/lib/warm-images";
 import {
   buildPrefetchTask,
@@ -52,6 +58,66 @@ interface UseEntryPrefetchOptions {
   concurrency?: number;
 }
 
+/** 预载等译文落缓存的上限；翻译失败/超时就回退源内容做摘要，不占死队列。 */
+const PREFETCH_TRANSLATION_WAIT_MS = 45_000;
+const PREFETCH_TRANSLATION_POLL_MS = 500;
+
+function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * 等一条后台翻译落缓存并返回译文 HTML。
+ * 没起翻译任务时不会调用；调用后轮询短连接（不开 SSE），直到拿到译文、判定失败或超时。
+ */
+async function waitForPrefetchedTranslation(
+  entryId: string,
+  isReadability: boolean,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const deadline = Date.now() + PREFETCH_TRANSLATION_WAIT_MS;
+  while (Date.now() < deadline && !signal.aborted) {
+    try {
+      const response = await fetchCachedTranslations(
+        [entryId],
+        isReadability,
+        signal,
+      );
+      const content = response.translations?.[entryId]?.content;
+      if (content) return content;
+      const status = response.statuses?.[entryId]?.status;
+      if (status === "failed") return null;
+      if (status === "done") return null;
+    } catch {
+      if (signal.aborted) return null;
+    }
+    await sleepWithSignal(PREFETCH_TRANSLATION_POLL_MS, signal);
+  }
+  return null;
+}
+
+function translationTitleForEntry(
+  entryId: string,
+  language: string,
+): string | undefined {
+  const title = translationActions.get(entryId, language)?.title;
+  return title?.trim() ? title : undefined;
+}
+
 /**
  * 把一条条目的预载真跑起来。
  * 抽成独立函数是为了能在单测里直接断言「请求顺序 / 缓存回写」，
@@ -78,33 +144,17 @@ export async function runEntryPrefetch(args: {
   const content = useReadable ? readableContent : entry.content;
   if (!content) return;
 
-  // 2) 摘要：结果只落进后端缓存（打开时 streamSummary 会回 {cached:true}）
-  if (plan.autoSummary && summaryWorthPrefetching(entry)) {
-    const stream = streamSummary(
-      {
-        entryId: entry.id,
-        content,
-        title: entry.title ?? undefined,
-        isReadability: useReadable,
-      },
-      signal,
-    );
-    // 必须把流读完：只取首块就退出会把连接挂在半路，后端那次生成也就白跑了
-    for await (const _chunk of stream) void _chunk;
-  }
-
-  // 3) 翻译（50-1 改法）
+  // 2) 翻译（50-1 改法：只叫后端「后台翻好落缓存」，请求立即返回 202，不占长连接）
   //
-  // 原来这里直接开一条 SSE 流、把它读完 —— 而 SSE 是**长连接**，浏览器对同源
-  // HTTP/1.1 只给 6 条并发。预载并发 3 + 正文 1 + 批次 1 就顶满，设置页与其他条目
-  // 全部排队（实测开到第 6 条时 /api/settings/ai 卡 45,630ms）。
-  //
-  // 现在只叫后端「后台翻好落缓存」，请求**立即返回**（202）；用户点开时流式接口
-  // 命中缓存直接吐 JSON，正文仍然只占 1 条连接。
-  if (
+  // 顺序约束：摘要必须等全文（上面第 1 步）和翻译都完成后再做；如果翻好了，
+  // 摘要直接基于译文，输出也跟着是目标语言。
+  const wantsTranslate =
     plan.autoTranslate &&
-    (await translateWorthPrefetching(entry, context.targetLanguage))
-  ) {
+    (await translateWorthPrefetching(entry, context.targetLanguage).catch(
+      () => true,
+    ));
+  let startedTranslate = false;
+  if (wantsTranslate) {
     try {
       await warmTranslate({
         entryId: entry.id,
@@ -112,12 +162,46 @@ export async function runEntryPrefetch(args: {
         title: entry.title ?? undefined,
         isReadability: useReadable,
       });
+      startedTranslate = true;
     } catch {
       // 预载失败不该影响别的任务；用户点开时会照旧自己发一次
     }
-
     // 50-2：顺带把正文头几张图也 warm 进代理缓存（后端落盘后，点开就是毫秒级）
     warmEntryImages(content, entry.url);
+  }
+
+  // 3) 摘要：等翻译完成后基于译文生成；翻译失败/超时回退当前正文。
+  //    结果只落进后端缓存（打开时 streamSummary 会回 {cached:true}）。
+  if (plan.autoSummary && summaryWorthPrefetching(entry)) {
+    let summaryContent = content;
+    let summaryTitle = entry.title ?? undefined;
+    if (startedTranslate) {
+      const translated = await waitForPrefetchedTranslation(
+        entry.id,
+        useReadable,
+        signal,
+      );
+      if (translated) {
+        summaryContent = translated;
+      }
+      const cachedTitle = translationTitleForEntry(
+        entry.id,
+        context.targetLanguage,
+      );
+      if (cachedTitle) summaryTitle = cachedTitle;
+    }
+
+    const stream = streamSummary(
+      {
+        entryId: entry.id,
+        content: summaryContent,
+        title: summaryTitle,
+        isReadability: useReadable,
+      },
+      signal,
+    );
+    // 必须把流读完：只取首块就退出会把连接挂在半路，后端那次生成也就白跑了
+    for await (const _chunk of stream) void _chunk;
   }
 }
 

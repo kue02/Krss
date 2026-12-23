@@ -16,6 +16,8 @@ interface UseReadabilityOptions {
 
 interface UseReadabilityReturn {
   isReadableLoading: boolean;
+  /** 自动阅读模式是否已经「有结论」：命中缓存/抓取成功/抓取失败/不需要抓。摘要要等它。 */
+  readabilitySettled: boolean;
   readableContent: string | null | undefined;
   showReadable: boolean;
   readableError: string | null;
@@ -34,7 +36,10 @@ export function useReadability({
   autoReadability,
 }: UseReadabilityOptions): UseReadabilityReturn {
   const [isReadableLoading, setIsReadableLoading] = useState(false);
+  const [readabilitySettled, setReadabilitySettled] = useState(false);
   const [isRescoringQuality, setIsRescoringQuality] = useState(false);
+  // 自动抓全文每个条目只尝试一次：抓失败后不要把 effect 变成死循环。
+  const autoReadAttemptedRef = useRef<string | null>(null);
   const [localReadableContent, setLocalReadableContent] = useState<
     string | null
   >(null);
@@ -79,6 +84,8 @@ export function useReadability({
     setLocalReadableContent(null);
     setShowReadable(false);
     setReadableError(null);
+    setReadabilitySettled(false);
+    autoReadAttemptedRef.current = null;
     clearQualityTimers();
   }, [entry?.id, clearQualityTimers]);
 
@@ -97,6 +104,7 @@ export function useReadability({
 
     if (!entry.url || isReadableLoading) return;
     setIsReadableLoading(true);
+    setReadabilitySettled(false);
     setReadableError(null);
     try {
       // 用户主动获取全文：带 rescore=1，让后端用全文重新打分
@@ -111,12 +119,14 @@ export function useReadability({
       setReadableError(message);
     } finally {
       setIsReadableLoading(false);
+      setReadabilitySettled(true);
     }
   }, [entry, hasReadableContent, isReadableLoading, refreshQualityLabel]);
 
   const handleForceRefreshReadable = useCallback(async () => {
     if (!entry || !entry.url || isReadableLoading) return;
     setIsReadableLoading(true);
+    setReadabilitySettled(false);
     setReadableError(null);
     try {
       // 用户主动强制获取全文：带 rescore=1，让后端用全文重新打分
@@ -131,23 +141,34 @@ export function useReadability({
       setReadableError(message);
     } finally {
       setIsReadableLoading(false);
+      setReadabilitySettled(true);
     }
   }, [entry, isReadableLoading, t, refreshQualityLabel]);
 
   // Auto-enable readability when entry is selected
   useEffect(() => {
-    if (!autoReadability || !entry || isReadableLoading) return;
-    if (showReadable) return;
+    if (!autoReadability || !entry) {
+      setReadabilitySettled(true);
+      return;
+    }
+    if (isReadableLoading) return;
+    if (showReadable) {
+      setReadabilitySettled(true);
+      return;
+    }
 
     if (entry.readableContent) {
       setShowReadable(true);
+      setReadabilitySettled(true);
       // 自动展开全文是要给用户一个交代的，不然正文「自己变了」很懵
       showToast(t("entry.auto_readability_on"));
       return;
     }
 
-    if (entry.url) {
+    if (entry.url && autoReadAttemptedRef.current !== entry.id) {
+      autoReadAttemptedRef.current = entry.id;
       setIsReadableLoading(true);
+      setReadabilitySettled(false);
       setReadableError(null);
       // 打开文章自动抓全文时也带 rescore=1：若该条此前只有摘要（入库推迟打分），
       // 全文到手后立刻补打一次，避免用户看到的是摘要分。后端会自行判断是否该打。
@@ -165,8 +186,13 @@ export function useReadability({
         })
         .finally(() => {
           setIsReadableLoading(false);
+          setReadabilitySettled(true);
         });
+      return;
     }
+
+    // 没有 url，或自动抓取已经尝试过（失败也认了）：视为已有结论，让摘要继续。
+    setReadabilitySettled(true);
   }, [autoReadability, entry, isReadableLoading, showReadable]);
 
   // 手动重新打分（工具栏按钮）：后端异步打分，前端补拉标签刷新徽章。
@@ -188,6 +214,7 @@ export function useReadability({
 
   return {
     isReadableLoading,
+    readabilitySettled,
     readableContent,
     showReadable,
     readableError,

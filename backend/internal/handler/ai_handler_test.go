@@ -48,6 +48,43 @@ func TestAIHandler_Summarize_CacheHit(t *testing.T) {
 	require.True(t, resp.Cached)
 }
 
+func TestAIHandler_Summarize_ForceSkipsCache(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockService := mock.NewMockAIService(ctrl)
+	h := handler.NewAIHandlerHelper(mockService)
+
+	e := newTestEcho()
+	reqBody := map[string]interface{}{
+		"entryId": "123",
+		"content": "test content",
+		"title":   "test title",
+		"force":   true,
+	}
+	req := newJSONRequest(http.MethodPost, "/ai/summarize", reqBody)
+	c, rec := newTestContext(e, req)
+
+	// force 不应读缓存；直接进入重新生成
+	textCh := make(chan string, 1)
+	textCh <- "fresh summary"
+	close(textCh)
+	mockService.EXPECT().
+		Summarize(gomock.Any(), int64(123), "test content", "test title", false).
+		Return(textCh, make(<-chan error), nil)
+	mockService.EXPECT().
+		SaveSummary(gomock.Any(), int64(123), false, "fresh summary").
+		Return(nil)
+	mockService.EXPECT().
+		FinishSummary(gomock.Any(), int64(123), false, "").
+		Return(nil)
+
+	err := h.Summarize(c)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), "fresh summary")
+}
+
 func TestAIHandler_Summarize_InvalidRequest(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
@@ -246,6 +283,9 @@ func TestAIHandler_ClearCache_Success(t *testing.T) {
 	mockService.EXPECT().
 		ClearAllCache(gomock.Any()).
 		Return(int64(10), int64(5), int64(3), nil)
+	mockService.EXPECT().
+		ClearAllBriefs(gomock.Any()).
+		Return(int64(4), nil)
 
 	err := h.ClearCache(c)
 	require.NoError(t, err)
@@ -253,6 +293,7 @@ func TestAIHandler_ClearCache_Success(t *testing.T) {
 	var resp handler.ClearCacheResponse
 	assertJSONResponse(t, rec, http.StatusOK, &resp)
 	require.Equal(t, int64(10), resp.Summaries)
+	require.Equal(t, int64(4), resp.EntryBriefs)
 	require.Equal(t, int64(5), resp.Translations)
 	require.Equal(t, int64(3), resp.ListTranslations)
 }
@@ -306,6 +347,45 @@ func TestAIHandler_Summarize_StreamResponse(t *testing.T) {
 	require.Contains(t, body, "First chunk")
 	require.Contains(t, body, "Second chunk")
 	require.Contains(t, body, "Final chunk")
+}
+
+func TestAIHandler_Summarize_StreamErrorFallsBackToLocal(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockService := mock.NewMockAIService(ctrl)
+	h := handler.NewAIHandlerHelper(mockService)
+
+	mockService.EXPECT().
+		GetCachedSummary(gomock.Any(), int64(123), false).
+		Return(nil, nil)
+
+	textCh := make(chan string)
+	close(textCh)
+	errCh := make(chan error, 1)
+	errCh <- errors.New("upstream failed")
+
+	mockService.EXPECT().
+		Summarize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		Return(textCh, errCh, nil)
+	mockService.EXPECT().
+		SummarizeLocal(gomock.Any(), int64(123), "test content", "test title", false).
+		Return("本地兜底摘要", nil)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodPost, "/ai/summarize", map[string]interface{}{
+		"entryId": "123",
+		"content": "test content",
+		"title":   "test title",
+	})
+	c, rec := newTestContext(e, req)
+
+	err := h.Summarize(c)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Header().Get("Content-Type"), "text/event-stream")
+	require.Contains(t, rec.Body.String(), "本地兜底摘要")
+	require.NotContains(t, rec.Body.String(), "event: error")
 }
 
 func TestAIHandler_Translate_StreamResponse(t *testing.T) {
@@ -364,6 +444,9 @@ func TestAIHandler_Summarize_ServiceError(t *testing.T) {
 	mockService.EXPECT().
 		Summarize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 		Return(nil, nil, errors.New("AI service error"))
+	mockService.EXPECT().
+		SummarizeLocal(gomock.Any(), int64(123), "test content", "test title", false).
+		Return("", errors.New("local error"))
 
 	e := newTestEcho()
 	reqBody := map[string]interface{}{
@@ -377,6 +460,38 @@ func TestAIHandler_Summarize_ServiceError(t *testing.T) {
 	err := h.Summarize(c)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+func TestAIHandler_Summarize_FallsBackToLocal(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockService := mock.NewMockAIService(ctrl)
+	h := handler.NewAIHandlerHelper(mockService)
+
+	mockService.EXPECT().
+		GetCachedSummary(gomock.Any(), int64(123), false).
+		Return(nil, nil)
+	mockService.EXPECT().
+		Summarize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		Return(nil, nil, errors.New("AI model is not configured"))
+	mockService.EXPECT().
+		SummarizeLocal(gomock.Any(), int64(123), "test content", "test title", false).
+		Return("本地基础摘要", nil)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodPost, "/ai/summarize", map[string]interface{}{
+		"entryId": "123",
+		"content": "test content",
+		"title":   "test title",
+	})
+	c, rec := newTestContext(e, req)
+
+	err := h.Summarize(c)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+	require.Contains(t, rec.Body.String(), "本地基础摘要")
 }
 
 func TestAIHandler_Translate_InvalidRequest(t *testing.T) {

@@ -606,6 +606,9 @@ func (s *stubAIService) GetCachedSummary(ctx context.Context, entryID int64, isR
 func (s *stubAIService) Summarize(ctx context.Context, entryID int64, content, title string, isReadability bool) (<-chan string, <-chan error, error) {
 	return nil, nil, nil
 }
+func (s *stubAIService) SummarizeLocal(ctx context.Context, entryID int64, content, title string, isReadability bool) (string, error) {
+	return "", nil
+}
 func (s *stubAIService) SaveSummary(ctx context.Context, entryID int64, isReadability bool, summary string) error {
 	return nil
 }
@@ -636,6 +639,19 @@ func (s *stubAIService) TranslateBatch(ctx context.Context, articles []service.B
 }
 func (s *stubAIService) ClearAllCache(ctx context.Context) (int64, int64, int64, error) {
 	return 0, 0, 0, nil
+}
+func (s *stubAIService) GetEntryBriefs(ctx context.Context, entryIDs []int64) (map[int64]model.EntryBrief, error) {
+	return map[int64]model.EntryBrief{}, nil
+}
+func (s *stubAIService) WarmEntryBrief(ctx context.Context, entryID int64) (bool, error) {
+	return true, nil
+}
+func (s *stubAIService) RegenerateEntryBrief(ctx context.Context, entryID int64) (bool, error) {
+	return false, nil
+}
+func (s *stubAIService) ClearAllBriefs(ctx context.Context) (int64, error) { return 0, nil }
+func (s *stubAIService) WithEntryBriefRepository(repo repository.AIEntryBriefRepository) service.AIService {
+	return s
 }
 func (s *stubAIService) WarmTranslation(ctx context.Context, entryID int64, content, title string, isReadability bool) (bool, error) {
 	return true, nil

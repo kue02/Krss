@@ -188,7 +188,7 @@ func (s *backupService) ExportWithOptions(ctx context.Context, opts BackupExport
 		MCPServers: []BackupMCPServer{},
 		Sections:   []string{},
 		Excluded: BackupExclusions{
-			Tables: []string{"entries", "entry_ai_judgements", "ai_summaries", "ai_translations", "ai_list_translations", "ai_summary_status", "ai_translation_status", "filter_matches", "filters", "plugin_data", "domain_rate_limits"},
+			Tables: []string{"entries", "entry_ai_judgements", "ai_summaries", "ai_entry_briefs", "ai_translations", "ai_list_translations", "ai_summary_status", "ai_translation_status", "filter_matches", "filters", "plugin_data", "domain_rate_limits"},
 			Note:   "不含文章正文与 AI 缓存（可重新抓取生成）；不含筛选规则（引用会被重建的订阅/文件夹 ID）；不含插件 KV 数据（无全量枚举接口，可由插件重建）。登录密码哈希与 JWT 密钥始终不导出。",
 		},
 	}

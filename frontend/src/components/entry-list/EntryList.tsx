@@ -23,6 +23,7 @@ import { useGeneralSettings } from "@/hooks/useGeneralSettings";
 import { useEntryPrefetch } from "@/hooks/useEntryPrefetch";
 import { useListTranslations } from "@/hooks/useListTranslations";
 import { useListSummaryStatuses } from "@/hooks/useListSummaryStatuses";
+import { useListBriefs } from "@/hooks/useListBriefs";
 import { useListQualityLabels } from "@/hooks/useListQualityLabels";
 import { useRefreshStatus } from "@/hooks/useRefreshStatus";
 import { queryClient } from "@/lib/queryClient";
@@ -1142,6 +1143,25 @@ export function EntryList({
     enabled: isActive,
     resetKey: scrollKey,
   });
+  // 条目页「一句话摘要」：卡片进视口才按需生成（只读缓存优先，未命中再 warm）。
+  // 只在会渲染 EntryBriefLine 的列表形态启用：社交 / 通知 / 文章卡片与列表行；
+  // 图片瀑布流、视频网格、文章「紧凑单行」不启用（不渲染，也不该白花模型调用）。
+  useListBriefs({
+    entries,
+    enabled:
+      isActive &&
+      (aiSettings?.entryBriefEnabled ?? true) &&
+      (isSocialView ||
+        isNotificationTimeline ||
+        (contentType === "article" && !isArticlePlain)),
+    targetLanguage,
+    feedsById: feedsMap,
+    autoTranslate: aiSettings?.autoTranslate ?? false,
+    intersectionRoot: scrollSurface.getIntersectionRoot(),
+    contentRootRef: containerRef,
+    resetKey: scrollKey,
+  });
+
 
   // 24-5：右键「标记上方为已读」—— 把这条之上的未读一次标掉。
   // 与菜单里「标为已读」同语义（直接写库、不推迟摘除），上面被标掉的当场消失。

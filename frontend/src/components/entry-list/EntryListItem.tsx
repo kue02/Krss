@@ -10,7 +10,7 @@ import {
   Link2,
   Star,
 } from "lucide-react";
-import { BellOff, ShieldOff, Wand2 } from "lucide-react";
+import { BellOff, ShieldOff, Sparkles, Wand2 } from "lucide-react";
 import { Ripple } from "m3-ripple";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
@@ -46,6 +46,9 @@ import {
 import { useFeedMenuActions } from "@/hooks/useFeedMenuActions";
 import { useUnmuteEntry, useCreateFilterException } from "@/hooks/useFilters";
 import { showToast } from "@/stores/toast-store";
+import { useEntryBriefStore } from "@/stores/entry-brief-store";
+import { regenerateEntryBriefForEntry } from "@/services/entry-brief-client";
+import { EntryBriefLine } from "./EntryBriefLine";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import { useTargetOps } from "@/plugins/useTargetOps";
 import { openFilterEditorForEntry } from "@/stores/filter-editor-store";
@@ -212,6 +215,7 @@ export function EntryContextMenuContent({
    * （插件自己接管阅读状态时不再需要宿主这颗），不允许替换。
    */
   const targetOps = useTargetOps("entry.contextmenu");
+  const briefEnabled = useEntryBriefStore((state) => state.featureEnabled);
 
   return (
     <ContextMenuContent>
@@ -242,6 +246,18 @@ export function EntryContextMenuContent({
         <ContextMenuItem onClick={onMarkAbove}>
           <ChevronsUp className="size-4 shrink-0 text-muted-foreground" />
           {t("entry.mark_above_read")}
+        </ContextMenuItem>
+      )}
+      {briefEnabled && (
+        <ContextMenuItem
+          onClick={() => {
+            void regenerateEntryBriefForEntry(entry, { feed }).then((ok) => {
+              if (!ok) showToast(t("entry.brief_regenerate_failed"));
+            });
+          }}
+        >
+          <Sparkles className="size-4 shrink-0 text-muted-foreground" />
+          {t("entry.regenerate_brief")}
         </ContextMenuItem>
       )}
       <ContextMenuSeparator />
@@ -867,6 +883,9 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                   </div>
                 )}
 
+                {/* 条目页「一句话摘要」：只在列表卡片出现，正文页不挂 */}
+                <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
+
                 {/* 正文：纯文字 + 300px 折叠（Folo 的 CollapsedSocialMediaItem）。
                     47-5：这里只放「正文段」，引文段在下面的图片画廊之后再渲染。 */}
                 <div className="relative mt-1">
@@ -1246,6 +1265,9 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                     />
                   )}
                 </div>
+
+              {/* 条目页「一句话摘要」：标题下、正文摘要上，只在列表卡片出现 */}
+              <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
 
               {/* 摘要（行数可在 设置 → 外观 里调，0 = 不显示） */}
               {displaySummary && cardPreviewLines > 0 && !isExpanded && (

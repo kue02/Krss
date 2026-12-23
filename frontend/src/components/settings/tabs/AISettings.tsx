@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   ArrowDown,
@@ -37,6 +38,7 @@ import { Switch } from "@/components/ui/switch";
 import { Select } from "@/components/ui/select";
 import type { SelectOption } from "@/components/ui/select";
 import {
+  GroupLabel,
   SectionCard,
   SettingRow,
 } from "@/components/settings/settings-primitives";
@@ -204,6 +206,7 @@ function behaviorSnapshotOf(settings: AISettingsType): string {
     settings.useProxy,
     settings.autoTranslate,
     settings.autoSummary,
+    settings.entryBriefEnabled !== false,
     settings.qualityRescoreOnFullText,
     settings.rateLimit,
     settings.sceneTranslate ?? "",
@@ -240,6 +243,7 @@ export function AISettings() {
     [t],
   );
 
+  const queryClient = useQueryClient();
   const [settings, setSettings] = useState<AISettingsType | null>(null);
   const [providers, setProviders] = useState<AIProviderConfig[]>([]);
   const [activeProviderId, setActiveProviderId] = useState<string>("");
@@ -676,6 +680,7 @@ export function AISettings() {
     setError(null);
     try {
       const saved = await updateAISettings(payload);
+      queryClient.setQueryData(["aiSettings"], saved);
       setSettings(saved);
       setProviders(
         saved.providers && saved.providers.length > 0
@@ -853,6 +858,7 @@ export function AISettings() {
       setAutoSaveState("saving");
       try {
         const saved = await updateAISettings(payload);
+        queryClient.setQueryData(["aiSettings"], saved);
         setSettings(saved);
         behaviorBaselineRef.current = behaviorSnapshotOf(saved);
         setAutoSaveState("saved");
@@ -1416,7 +1422,9 @@ export function AISettings() {
           </span>
         }
       >
-        <div className="divide-y divide-border/50">
+        <div>
+          <GroupLabel>{t("ai_settings.behavior_group_content")}</GroupLabel>
+          <div className="divide-y divide-border/50">
           <SettingRow
             label={t("ai_settings.summary_language")}
             hint={t("ai_settings.summary_language_hint")}
@@ -1504,6 +1512,50 @@ export function AISettings() {
           </div>
 
           <SettingRow
+            label={t("ai_settings.auto_translate")}
+            hint={t("ai_settings.auto_translate_hint")}
+          >
+            <Switch
+              checked={settings.autoTranslate}
+              onCheckedChange={(checked) =>
+                handleChange("autoTranslate", checked)
+              }
+              className="shrink-0"
+            />
+          </SettingRow>
+
+          <SettingRow
+            label={t("ai_settings.auto_summary")}
+            hint={t("ai_settings.auto_summary_hint")}
+          >
+            <Switch
+              checked={settings.autoSummary}
+              onCheckedChange={(checked) =>
+                handleChange("autoSummary", checked)
+              }
+              className="shrink-0"
+            />
+          </SettingRow>
+
+          <SettingRow
+            label={t("ai_settings.entry_brief")}
+            hint={t("ai_settings.entry_brief_hint")}
+          >
+            <Switch
+              checked={settings.entryBriefEnabled !== false}
+              onCheckedChange={(checked) =>
+                handleChange("entryBriefEnabled", checked)
+              }
+              className="shrink-0"
+            />
+          </SettingRow>
+
+          </div>
+        </div>
+        <div className="border-t border-border/50">
+          <GroupLabel>{t("ai_settings.behavior_group_model")}</GroupLabel>
+          <div className="divide-y divide-border/50">
+          <SettingRow
             label={t("ai_settings.fallback_to_model")}
             hint={t("ai_settings.fallback_to_model_hint")}
           >
@@ -1529,35 +1581,11 @@ export function AISettings() {
             />
           </SettingRow>
 
-          <SettingRow
-            label={t("ai_settings.auto_translate")}
-            hint={t("ai_settings.auto_translate_hint")}
-          >
-            <Switch
-              checked={settings.autoTranslate}
-              onCheckedChange={(checked) =>
-                handleChange("autoTranslate", checked)
-              }
-              className="shrink-0"
-            />
-          </SettingRow>
-
-          <SettingRow
-            label={t("ai_settings.auto_summary")}
-            hint={t("ai_settings.auto_summary_hint")}
-            disabled={!hasUsableModel}
-          >
-            <Switch
-              checked={settings.autoSummary}
-              onCheckedChange={(checked) =>
-                handleChange("autoSummary", checked)
-              }
-              disabled={!hasUsableModel}
-              title={hasUsableModel ? undefined : t("ai_settings.needs_model_hint")}
-              className="shrink-0"
-            />
-          </SettingRow>
-
+          </div>
+        </div>
+        <div className="border-t border-border/50">
+          <GroupLabel>{t("ai_settings.behavior_group_quality")}</GroupLabel>
+          <div className="divide-y divide-border/50">
           <SettingRow
             label={t("ai_settings.quality_rescore_on_full_text")}
             hint={t("ai_settings.quality_rescore_on_full_text_hint")}
@@ -1586,6 +1614,7 @@ export function AISettings() {
               className={cn(inputClass, "w-20 shrink-0")}
             />
           </SettingRow>
+          </div>
         </div>
       </SectionCard>
 

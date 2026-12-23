@@ -82,6 +82,7 @@ vi.mock("@/hooks/useAITranslation", () => ({
     });
     return {
       isTranslating: false,
+      translationSettled: true,
       hasTranslation: false,
       translationDisabled: false,
       displayTitle: null,

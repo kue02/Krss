@@ -47,6 +47,8 @@ export interface AISettings {
   useProxy: boolean;
   autoTranslate: boolean;
   autoSummary: boolean;
+  /** 条目页「一句话摘要」总开关（默认开；只在列表卡片显示） */
+  entryBriefEnabled?: boolean;
   /** 获取全文后是否重新打分（issue #12）：用户主动抓全文后质量分会随正文重算，默认 true */
   qualityRescoreOnFullText: boolean;
   rateLimit: number;
