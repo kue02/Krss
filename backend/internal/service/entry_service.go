@@ -28,10 +28,8 @@ type EntryListParams struct {
 	IncludeMuted bool
 	// MutedOnly 只看被规则静音的条目（「已静音」视图）。
 	MutedOnly bool
-	// Sort 列表排序口径："" = 按最新（现状）；"decision" = 按阅读判定排序（未判定最后）。
-	Sort   string
-	Limit  int
-	Offset int
+	Limit     int
+	Offset    int
 }
 
 // EntrySearchParams 搜索增强的参数（service 层自有的类型，避免把 repository 类型暴露到 handler）。
@@ -102,8 +100,6 @@ type EntryService interface {
 	// WithAIQuality 装上质量打分库（issue #12 阶段二）：筛选视图里质量类字段的求值来源。
 	// 不传 = 质量条件一律按「未打分 → 不匹配」处理。
 	WithAIQuality(repo repository.EntryAIQualityRepository) EntryService
-	// WithReadingDecision 装上阅读判定库（阅读判定层 v1 §2）：sort=decision 时视图内存排序的取值来源。
-	WithReadingDecision(repo repository.EntryAIDecisionRepository) EntryService
 }
 
 // entryProcessorTimeout 单个阅读期处理器的超时（插件运行时安全）。
@@ -124,8 +120,6 @@ type entryService struct {
 	settings SettingsService
 	// aiQuality 质量打分类字段来源（issue #12 阶段二）；nil = 质量条件按未打分处理。
 	aiQuality repository.EntryAIQualityRepository
-	// aiDecision 阅读判定来源（阅读判定层 v1 §2）；nil = sort=decision 退回按最新排序。
-	aiDecision repository.EntryAIDecisionRepository
 }
 
 func NewEntryService(
@@ -168,12 +162,6 @@ func (s *entryService) WithCacheSettings(settings SettingsService) EntryService 
 // WithAIQuality 装上质量打分库（issue #12 阶段二）：筛选视图里质量类字段的求值来源。
 func (s *entryService) WithAIQuality(repo repository.EntryAIQualityRepository) EntryService {
 	s.aiQuality = repo
-	return s
-}
-
-// WithReadingDecision 装上阅读判定库（阅读判定层 v1 §2）：sort=decision 时视图内存排序的取值来源。
-func (s *entryService) WithReadingDecision(repo repository.EntryAIDecisionRepository) EntryService {
-	s.aiDecision = repo
 	return s
 }
 
@@ -296,7 +284,6 @@ func (s *entryService) List(ctx context.Context, params EntryListParams) ([]mode
 		HasThumbnail:    params.HasThumbnail,
 		IncludeMuted:    params.IncludeMuted,
 		MutedOnly:       params.MutedOnly,
-		Sort:            params.Sort,
 		Limit:           limit,
 		Offset:          params.Offset,
 		ContentTruncate: repository.ListContentTruncate,
@@ -373,7 +360,6 @@ func (s *entryService) listByView(ctx context.Context, viewID int64, params Entr
 		HasThumbnail:    params.HasThumbnail,
 		IncludeMuted:    params.IncludeMuted,
 		MutedOnly:       params.MutedOnly,
-		Sort:            params.Sort,
 		Limit:           viewScanLimit,
 		ContentTruncate: 0,
 	}
@@ -405,7 +391,8 @@ func (s *entryService) listByView(ctx context.Context, viewID int64, params Entr
 
 	now := time.Now()
 	qualityMap := loadEntryQualityMap(ctx, s.aiQuality, candidates)
-	matched := make([]model.Entry, 0, len(candidates))
+	matched := make([]model.Entry, 0, limit)
+	skipped := 0
 	for _, entry := range candidates {
 		feed, ok := feedByID[entry.FeedID]
 		if !ok {
@@ -419,90 +406,19 @@ func (s *entryService) listByView(ctx context.Context, viewID int64, params Entr
 		if !MatchConditions(entryCtx, view.Conditions, now, nil) {
 			continue
 		}
+		if skipped < params.Offset {
+			skipped++
+			continue
+		}
 		matched = append(matched, entry)
+		if len(matched) >= limit {
+			break
+		}
 	}
-
-	// sort=decision：内存里按判定口径排序（未判定最后，want 降序，再 published_at DESC / id DESC），
-	// 之后再按 offset/limit 切片。Count 不受影响（不经过这里的排序）。
-	if params.Sort == "decision" {
-		decisionMap := loadEntryDecisionMap(ctx, s.aiDecision, matched)
-		sort.SliceStable(matched, func(i, j int) bool {
-			return decisionLess(matched[i], matched[j], decisionMap)
-		})
-	}
-
-	start := params.Offset
-	if start > len(matched) {
-		start = len(matched)
-	}
-	end := start + limit
-	if end > len(matched) {
-		end = len(matched)
-	}
-	matched = matched[start:end]
 
 	logger.Debug("entry list by view", "module", "service", "action", "list", "resource", "entry", "result", "ok",
 		"view_id", viewID, "scanned", len(candidates), "matched", len(matched))
 	return matched, nil
-}
-
-// loadEntryDecisionMap 批量取候选条目的阅读判定；repo 为 nil 或无候选时返回 nil。
-func loadEntryDecisionMap(ctx context.Context, repo repository.EntryAIDecisionRepository, entries []model.Entry) map[int64]model.EntryAIDecision {
-	if repo == nil || len(entries) == 0 {
-		return nil
-	}
-	ids := make([]int64, 0, len(entries))
-	seen := make(map[int64]struct{}, len(entries))
-	for _, entry := range entries {
-		if entry.ID <= 0 {
-			continue
-		}
-		if _, ok := seen[entry.ID]; ok {
-			continue
-		}
-		seen[entry.ID] = struct{}{}
-		ids = append(ids, entry.ID)
-	}
-	decisions, err := repo.GetByEntryIDs(ctx, ids)
-	if err != nil {
-		logger.Warn("entry load decision map failed", "module", "service", "action", "load", "resource", "entry_ai_decision", "result", "failed", "error", err)
-		return nil
-	}
-	return decisions
-}
-
-// decisionLess 判定排序口径：未判定排最后；want 高的在前；want 并列再按 published_at DESC, id DESC。
-func decisionLess(a, b model.Entry, decisions map[int64]model.EntryAIDecision) bool {
-	da, aOK := decisions[a.ID]
-	db, bOK := decisions[b.ID]
-	switch {
-	case !aOK && !bOK:
-		return entryFallbackLess(a, b)
-	case !aOK:
-		return false
-	case !bOK:
-		return true
-	default:
-		if da.Want != db.Want {
-			return da.Want > db.Want
-		}
-		return entryFallbackLess(a, b)
-	}
-}
-
-// entryFallbackLess 同 want（或都未判定）时的回退口径：published_at DESC, id DESC。
-func entryFallbackLess(a, b model.Entry) bool {
-	switch {
-	case a.PublishedAt != nil && b.PublishedAt != nil:
-		if !a.PublishedAt.Equal(*b.PublishedAt) {
-			return a.PublishedAt.After(*b.PublishedAt)
-		}
-	case a.PublishedAt != nil:
-		return true
-	case b.PublishedAt != nil:
-		return false
-	}
-	return a.ID > b.ID
 }
 
 // ListViewMatchedFeeds 按「保存筛选视图」聚合当前命中的订阅（侧栏「智能文件夹」展开用）。

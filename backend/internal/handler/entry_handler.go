@@ -330,14 +330,6 @@ func (h *EntryHandler) List(c echo.Context) error {
 		}
 	}
 
-	// sort：仅允许 ""（按最新，现状）或 "decision"（按阅读判定排序）；其余 400。
-	if raw := c.QueryParam("sort"); raw != "" {
-		if raw != "decision" {
-			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid sort"})
-		}
-		params.Sort = raw
-	}
-
 	// Request one extra to determine if there are more results
 	queryParams := params
 	queryParams.Limit = params.Limit + 1

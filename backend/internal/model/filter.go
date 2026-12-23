@@ -49,12 +49,6 @@ const (
 	FilterFieldAIIsClickbait  = "ai_is_clickbait"
 )
 
-// 视图排序方式：空 = newest（现状）；decision = 按阅读判定排序。只对 Kind=view 有意义。
-const (
-	FilterSortDefault  = ""
-	FilterSortDecision = "decision"
-)
-
 // 条件可用操作符
 const (
 	FilterOpContains   = "contains"
@@ -189,12 +183,7 @@ type Filter struct {
 	// ContentTypes 视图只在哪些内容类型下显示（空 = 都显示，老行为）。
 	ContentTypes []string
 	// Icon 视图的自定义图标：`builtin:<key>` / `emoji:<字符>` / `data:image/...`；空 = 用默认图标。
-	Icon string
-	// Sort 视图排序："" = newest（现状）；"decision" = 按阅读判定排序。只对 Kind=view 有意义；
-	// rule 保存时强制清空（见 filter_service 规范化）。
-	Sort string
-	// FoldLow 视图是否把「折叠」档条目收进一行；仅在 Sort=="decision" 时保留，否则 false。
-	FoldLow       bool
+	Icon          string
 	Conditions    []FilterCondition
 	Actions       FilterActions
 	MatchCount    int64

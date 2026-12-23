@@ -274,10 +274,13 @@ export function setOnUnauthorized(callback: () => void): void {
 const REQUEST_TIMEOUT_MS = 30_000;
 
 /** 合并「调用方自己的 signal」与兜底超时（浏览器不支持就退化成调用方的 signal） */
-function withTimeout(existing?: AbortSignal | null): AbortSignal | undefined {
+function withTimeout(
+  existing?: AbortSignal | null,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
+): AbortSignal | undefined {
   const timeout =
     typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
-      ? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      ? AbortSignal.timeout(timeoutMs)
       : undefined;
   if (!timeout) return existing ?? undefined;
   if (!existing) return timeout;
@@ -290,13 +293,19 @@ function withTimeout(existing?: AbortSignal | null): AbortSignal | undefined {
  * 通用请求器。55-8 起对外导出：插件模块（src/plugins/api.ts）要复用同一套
  * 地址拼接 / 认证头 / 超时与错误映射，别在那边另写一份 fetch。
  */
+export type RequestOptions = RequestInit & {
+  /** 覆盖这次请求的兜底超时（毫秒）；缺省用 REQUEST_TIMEOUT_MS（30s） */
+  timeoutMs?: number;
+};
+
 export async function request<T>(
   path: string,
-  options: RequestInit = {},
+  options: RequestOptions = {},
 ): Promise<T> {
+  const { timeoutMs = REQUEST_TIMEOUT_MS, ...init } = options;
   const url = `${API_BASE_URL}${path}`;
-  const headers = new Headers(options.headers);
-  const body = options.body;
+  const headers = new Headers(init.headers);
+  const body = init.body;
 
   if (body && !(body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -311,15 +320,15 @@ export async function request<T>(
   let response: Response;
   try {
     response = await fetch(url, {
-      ...options,
+      ...init,
       headers,
-      signal: withTimeout(options.signal),
+      signal: withTimeout(init.signal, timeoutMs),
     });
   } catch (error) {
     // 超时要给一句人能看懂的失败原因（别让界面永远转圈）
     if (error instanceof DOMException && error.name === "TimeoutError") {
       throw new ApiError(
-        `请求超时：${REQUEST_TIMEOUT_MS / 1000} 秒内没有响应（后端可能正卡在某个外部依赖上）`,
+        `请求超时：${timeoutMs / 1000} 秒内没有响应（后端可能正卡在某个外部依赖上）`,
         0,
       );
     }
@@ -817,9 +826,6 @@ export async function listEntries(
   if (params.mutedOnly) {
     searchParams.set("mutedOnly", "true");
   }
-  if (params.sort) {
-    searchParams.set("sort", params.sort);
-  }
   if (params.limit !== undefined) {
     searchParams.set("limit", String(params.limit));
   }
@@ -846,7 +852,6 @@ export async function countEntries(
   if (params.hasThumbnail) searchParams.set("hasThumbnail", "true");
   if (params.includeMuted) searchParams.set("includeMuted", "true");
   if (params.mutedOnly) searchParams.set("mutedOnly", "true");
-  if (params.sort) searchParams.set("sort", params.sort);
   const queryString = searchParams.toString();
   const path = queryString ? `/api/entries/count?${queryString}` : "/api/entries/count";
   return request<EntryCountResponse>(path, { signal });
@@ -1711,6 +1716,9 @@ export async function previewFilter(
   return request<FilterPreviewResult>(`/api/filters/preview?limit=${limit}`, {
     method: "POST",
     body: JSON.stringify(payload),
+    // 预览会真发起 AI 判定（一次最多新判 40 条样本），Jev 逐条串行最坏可能超过 30s 的通用兜底；
+    // 单独放宽到 120s，避免样本还没判完就被请求超时误杀。
+    timeoutMs: 120_000,
   });
 }
 

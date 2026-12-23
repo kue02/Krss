@@ -305,14 +305,65 @@ func TestFilterGuard_CallFailureNotCountedAsLimit(t *testing.T) {
 	require.NotContains(t, *lastErr, "达到本次 AI 判定上限")
 }
 
-// 预览只吃缓存：没缓存的原因单独写「暂无 AI 判定缓存（预览不发起新调用）」，不混成短于 400 字/额度。
-func TestFilterGuard_PreviewCacheMissHasOwnReason(t *testing.T) {
+// 预览会真发起 AI 判定（Jev 廉价路径），新判结果写进判定缓存；同条件再点一次直接吃缓存、不再调模型。
+func TestFilterGuard_PreviewJudgesAndCaches(t *testing.T) {
 	ai := &guardAI{jev: true}
 	fixture := newGuardFixture(t, ai)
 	ctx := context.Background()
 
 	feed := fixture.seedFeed(t, "预览源")
-	fixture.seedEntry(t, feed.ID, "hash-preview", "寒潮预警", "寒潮今晚来袭，气温骤降 8℃，注意防寒保暖。")
+	entry := fixture.seedEntry(t, feed.ID, "hash-preview", "寒潮预警", "寒潮今晚来袭，气温骤降 8℃，注意防寒保暖。")
+	params := service.FilterWriteParams{
+		Kind:      model.FilterKindRule,
+		ScopeType: model.FilterScopeAll,
+		Conditions: []model.FilterCondition{{
+			Field:    model.FilterFieldIntent,
+			Operator: model.FilterOpMatches,
+			Value:    "天气预警",
+		}},
+		Actions: model.FilterActions{Mute: true},
+	}
+
+	first, err := fixture.service.Preview(ctx, params, 50)
+	require.NoError(t, err)
+	require.Equal(t, 1, ai.Calls(), "预览应真发起判定")
+	require.Equal(t, 1, first.AISampleTotal)
+	require.Equal(t, 1, first.AIJudged)
+	require.Equal(t, 1, first.AINew)
+	require.Equal(t, 0, first.AICached)
+	require.Equal(t, 0, first.AIUnjudged)
+	require.Empty(t, first.AISkipReasons)
+
+	// 不写条目状态、不写命中记录：预览只落 AI 判定缓存
+	reloaded := fixture.reloadEntry(t, entry.ID)
+	require.False(t, reloaded.Muted)
+	require.False(t, reloaded.Read)
+	var matchCount int
+	require.NoError(t, fixture.db.QueryRow(`SELECT COUNT(*) FROM filter_matches`).Scan(&matchCount))
+	require.Equal(t, 0, matchCount)
+
+	// 再点一次预览：命中缓存，不再调模型
+	second, err := fixture.service.Preview(ctx, params, 50)
+	require.NoError(t, err)
+	require.Equal(t, 1, ai.Calls(), "已判结果应走缓存")
+	require.Equal(t, 1, second.AISampleTotal)
+	require.Equal(t, 1, second.AIJudged)
+	require.Equal(t, 0, second.AINew)
+	require.Equal(t, 1, second.AICached)
+	require.Equal(t, 0, second.AIUnjudged)
+}
+
+// 预览固定取前 previewAIJudgeMaxCalls(40) 条样本：其余按「超出本次预览样本上限」分项报出来；
+// 同条件再点预览全部命中缓存、不再调模型。
+func TestFilterGuard_PreviewSampleCap(t *testing.T) {
+	ai := &guardAI{jev: true}
+	fixture := newGuardFixture(t, ai)
+	ctx := context.Background()
+
+	feed := fixture.seedFeed(t, "预览上限源")
+	for i := 0; i < 45; i++ {
+		fixture.seedEntry(t, feed.ID, "hash-cap-"+string(rune('a'+i%26))+string(rune('a'+i/26)), "寒潮预警", "寒潮今晚来袭，注意保暖。")
+	}
 
 	preview, err := fixture.service.Preview(ctx, service.FilterWriteParams{
 		Kind:      model.FilterKindRule,
@@ -325,11 +376,32 @@ func TestFilterGuard_PreviewCacheMissHasOwnReason(t *testing.T) {
 		Actions: model.FilterActions{Mute: true},
 	}, 50)
 	require.NoError(t, err)
-	require.Greater(t, preview.AISkipped, 0)
+	require.Equal(t, 40, ai.Calls(), "一次预览最多新判 40 条样本")
+	require.Equal(t, 45, preview.AISampleTotal)
+	require.Equal(t, 40, preview.AIJudged)
+	require.Equal(t, 40, preview.AINew)
+	require.Equal(t, 0, preview.AICached)
+	require.Equal(t, 5, preview.AIUnjudged)
 	require.NotEmpty(t, preview.AISkipReasons)
-	require.Contains(t, strings.Join(preview.AISkipReasons, "；"), "暂无 AI 判定缓存（预览不发起新调用）")
-	require.NotContains(t, strings.Join(preview.AISkipReasons, "；"), "正文短于")
-	require.Equal(t, 0, ai.Calls(), "预览不发起新调用")
+	require.Contains(t, strings.Join(preview.AISkipReasons, "；"), "超出本次预览样本上限")
+	require.Contains(t, strings.Join(preview.AISkipReasons, "；"), "前 40 条")
+
+	second, err := fixture.service.Preview(ctx, service.FilterWriteParams{
+		Kind:      model.FilterKindRule,
+		ScopeType: model.FilterScopeAll,
+		Conditions: []model.FilterCondition{{
+			Field:    model.FilterFieldIntent,
+			Operator: model.FilterOpMatches,
+			Value:    "天气预警",
+		}},
+		Actions: model.FilterActions{Mute: true},
+	}, 50)
+	require.NoError(t, err)
+	require.Equal(t, 40, ai.Calls(), "同条件再点预览不应再调模型")
+	require.Equal(t, 40, second.AIJudged)
+	require.Equal(t, 0, second.AINew)
+	require.Equal(t, 40, second.AICached)
+	require.Equal(t, 5, second.AIUnjudged)
 }
 
 // —— 按视图范围 ——

@@ -348,38 +348,3 @@ describe("AutomationSettings", () => {
   });
 });
 
-describe("新建「值得读」视图", () => {
-  it("没有同名视图时创建空条件 + 按判定排序 + 折叠低判定分的视图", () => {
-    rules.current = [];
-    render(<AutomationSettings />);
-
-    fireEvent.click(screen.getByText("+ automation.new_worth_reading_view"));
-
-    expect(createMutate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: "值得读",
-        kind: "view",
-        scopeType: "all",
-        conditions: [],
-        sort: "decision",
-        foldLow: true,
-        actions: {},
-      }),
-      expect.anything(),
-    );
-  });
-
-  it("已存在同名视图时复用并打开编辑，不重复建", () => {
-    rules.current = [
-      rule({ id: "view-worth", name: "值得读", kind: "view" }),
-    ];
-    render(<AutomationSettings />);
-
-    fireEvent.click(screen.getByText("+ automation.new_worth_reading_view"));
-
-    expect(createMutate).not.toHaveBeenCalled();
-    const store = useFilterEditorStore.getState();
-    expect(store.open).toBe(true);
-    expect(store.draft?.name).toBe("值得读");
-  });
-});

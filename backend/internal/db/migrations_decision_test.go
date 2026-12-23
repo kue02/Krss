@@ -69,37 +69,3 @@ func TestMigrate_EntryAIDecisionTable(t *testing.T) {
 	require.Empty(t, model)
 	require.Empty(t, profileHash)
 }
-
-// TestMigrate_FiltersSortFoldLowColumns 迁移 50：filters 表新增 sort / fold_low 列。
-func TestMigrate_FiltersSortFoldLowColumns(t *testing.T) {
-	database, err := sql.Open("sqlite", "file:filtersdecision?mode=memory&cache=shared&_pragma=foreign_keys(1)")
-	require.NoError(t, err)
-	defer database.Close()
-
-	require.NoError(t, db.Migrate(database))
-	require.NoError(t, db.Migrate(database))
-
-	rows, err := database.Query(`PRAGMA table_info(filters)`)
-	require.NoError(t, err)
-	defer rows.Close()
-
-	found := map[string]string{}
-	for rows.Next() {
-		var (
-			cid       int
-			name      string
-			ctype     string
-			notnull   int
-			dfltValue sql.NullString
-			pk        int
-		)
-		require.NoError(t, rows.Scan(&cid, &name, &ctype, &notnull, &dfltValue, &pk))
-		found[name] = ctype
-	}
-	require.NoError(t, rows.Err())
-
-	require.Contains(t, found, "sort")
-	require.Equal(t, "TEXT", found["sort"])
-	require.Contains(t, found, "fold_low")
-	require.Equal(t, "INTEGER", found["fold_low"])
-}

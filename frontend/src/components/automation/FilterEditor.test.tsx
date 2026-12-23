@@ -394,6 +394,64 @@ describe("FilterEditor", () => {
     expect(screen.getByText("赞助商投稿")).toBeTruthy();
   });
 
+  it("预览面板展示 AI 样本统计、未判原因、逐条命中条件与将执行动作", async () => {
+    render(
+      <FilterEditor
+        initial={draft({
+          conditions: [
+            {
+              field: "intent",
+              operator: "matches",
+              value: "天气预警",
+              logic: "or",
+            },
+          ],
+        })}
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("automation.preview"));
+    const [, options] = previewMutate.mock.calls[0] as [
+      { payload: FilterWritePayload },
+      { onSuccess: (result: unknown) => void },
+    ];
+    await act(async () => {
+      options.onSuccess({
+        scanned: 200,
+        matchedCount: 1,
+        muteCount: 1,
+        markReadCount: 0,
+        starCount: 0,
+        aiSampleTotal: 200,
+        aiJudged: 40,
+        aiNew: 40,
+        aiCached: 0,
+        aiUnjudged: 160,
+        aiSkipReasons: ["160 条达到本次预览上限"],
+        matched: [
+          {
+            id: "9",
+            title: "寒潮预警",
+            feedTitle: "气象台",
+            actions: { mute: true },
+            matchedConditions: [
+              { field: "intent", operator: "matches", value: "天气预警" },
+            ],
+          },
+        ],
+      });
+    });
+
+    expect(screen.getByTestId("filter-preview-panel")).toBeTruthy();
+    expect(screen.getByText("automation.preview_ai_samples")).toBeTruthy();
+    expect(screen.getByText("160 条达到本次预览上限")).toBeTruthy();
+    expect(screen.getByText("寒潮预警")).toBeTruthy();
+    expect(screen.getByText(/天气预警/)).toBeTruthy();
+    expect(screen.getByText("automation.action_mute")).toBeTruthy();
+  });
+
   it("保存时提交去掉首尾空格的名称", () => {
     const onSubmit = vi.fn();
     render(
@@ -621,7 +679,7 @@ describe("FilterEditor × 插件底栏（56-14）", () => {
   });
 });
 
-describe("FilterEditor 阅读判定字段与视图排序", () => {
+describe("FilterEditor 阅读判定字段", () => {
   it("intent 条件的值输入限长 200，提交带上 intent/matches", () => {
     const onSubmit = vi.fn();
     render(
@@ -645,84 +703,6 @@ describe("FilterEditor 阅读判定字段与视图排序", () => {
         ],
       }),
     );
-  });
-
-  it("视图：按阅读判定排序时显示折叠开关，提交带上 sort/foldLow", () => {
-    const onSubmit = vi.fn();
-    render(
-      <FilterEditor
-        kind="view"
-        initial={draft({
-          conditions: [],
-          actions: {},
-          sort: "decision",
-          foldLow: true,
-        })}
-        onSubmit={onSubmit}
-        onCancel={vi.fn()}
-      />,
-    );
-
-    // 折叠开关仅在「按阅读判定」排序时显示
-    expect(screen.getByText("automation.view_fold_low")).toBeTruthy();
-
-    fireEvent.click(screen.getByText("automation.save"));
-    expect(onSubmit).toHaveBeenCalledWith(
-      expect.objectContaining({ sort: "decision", foldLow: true }),
-    );
-  });
-
-  it("视图：默认最新排序时不显示折叠开关", () => {
-    const onSubmit = vi.fn();
-    render(
-      <FilterEditor
-        kind="view"
-        initial={draft({
-          conditions: [{ field: "title", operator: "contains", value: "推广" }],
-          actions: {},
-          sort: "",
-        })}
-        onSubmit={onSubmit}
-        onCancel={vi.fn()}
-      />,
-    );
-
-    expect(screen.queryByText("automation.view_fold_low")).toBeNull();
-  });
-
-  it("普通规则不携带 sort/foldLow（默认行为不变）", () => {
-    const onSubmit = vi.fn();
-    render(
-      <FilterEditor
-        initial={draft({ actions: { mute: true } })}
-        onSubmit={onSubmit}
-        onCancel={vi.fn()}
-      />,
-    );
-
-    fireEvent.click(screen.getByText("automation.save"));
-    const payload = onSubmit.mock.calls[0]![0] as Partial<FilterWritePayload>;
-    expect(payload.sort).toBeUndefined();
-    expect(payload.foldLow).toBeUndefined();
-  });
-
-  it("「按阅读判定」视图允许空条件保存", () => {
-    const onSubmit = vi.fn();
-    render(
-      <FilterEditor
-        kind="view"
-        initial={draft({
-          conditions: [],
-          actions: {},
-          sort: "decision",
-        })}
-        onSubmit={onSubmit}
-        onCancel={vi.fn()}
-      />,
-    );
-
-    fireEvent.click(screen.getByText("automation.save"));
-    expect(onSubmit).toHaveBeenCalled();
   });
 });
 

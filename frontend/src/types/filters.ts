@@ -135,10 +135,6 @@ export interface FilterRule {
   contentTypes?: ContentType[];
   /** 视图自定义图标：builtin:<key> / emoji:<字符> / data:image/...（用户 11-5） */
   icon?: string;
-  /** 视图排序：缺省 = 最新；`decision` = 按阅读判定分（「值得读」视图）。仅 kind=view 生效 */
-  sort?: "" | "decision";
-  /** 视图：把低判定分的条目收进一行折叠（仅 sort=decision 时生效） */
-  foldLow?: boolean;
   conditions: FilterCondition[];
   actions: FilterActions;
   matchCount: number;
@@ -163,10 +159,6 @@ export interface FilterWritePayload {
   contentTypes?: ContentType[];
   /** 视图自定义图标：builtin:<key> / emoji:<字符> / data:image/...（用户 11-5） */
   icon?: string;
-  /** 视图排序：缺省 = 最新；`decision` = 按阅读判定分。仅 kind=view 生效 */
-  sort?: "" | "decision";
-  /** 视图：折叠低判定分条目（仅 sort=decision 时生效） */
-  foldLow?: boolean;
   conditions: FilterCondition[];
   actions: FilterActions;
 }
@@ -182,10 +174,6 @@ export interface FilterDraft {
   contentTypes?: ContentType[];
   /** 视图自定义图标（用户 11-5） */
   icon?: string;
-  /** 视图排序：缺省 = 最新；`decision` = 按阅读判定分 */
-  sort?: "" | "decision";
-  /** 视图：折叠低判定分条目 */
-  foldLow?: boolean;
   conditions: FilterCondition[];
   actions: FilterActions;
   /** 模型的一句话解释 */
@@ -200,6 +188,8 @@ export interface FilterPreviewItem {
   feedTitle: string;
   publishedAt?: string;
   actions: FilterActions;
+  /** 这条命中的条件（逐条命中原因；keepOnly 未命中被静音的条目为空） */
+  matchedConditions?: FilterCondition[];
 }
 
 export interface FilterPreviewResult {
@@ -208,9 +198,13 @@ export interface FilterPreviewResult {
   muteCount: number;
   markReadCount: number;
   starCount: number;
-  /** AI 条件：吃了几条已有判定缓存 / 多少条没判成（预览绝不新发起模型调用） */
-  aiChecked?: number;
-  aiSkipped?: number;
+  /** AI 条件预览口径：预览会真发起 Jev 判定（一次最多新判 40 条样本），判成的进缓存 */
+  aiSampleTotal?: number;
+  aiJudged?: number;
+  aiNew?: number;
+  aiCached?: number;
+  aiUnjudged?: number;
+  /** 未判定原因分项（标题正文为空 / 正文过短 / 达到预览上限 / 调用失败 / 额度…） */
   aiSkipReasons?: string[];
   matched: FilterPreviewItem[];
 }

@@ -17,21 +17,7 @@ import {
   useMarkManyAsRead,
   useMarkAsRead,
 } from "@/hooks/useEntries";
-import {
-  AlertDialog,
-  Button,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@heroui/react";
-import {
-  ArrowUp,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Info,
-  Inbox,
-} from "lucide-react";
+import { AlertDialog, Button } from "@heroui/react";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useGeneralSettings } from "@/hooks/useGeneralSettings";
 import { useEntryPrefetch } from "@/hooks/useEntryPrefetch";
@@ -40,13 +26,6 @@ import { useListSummaryStatuses } from "@/hooks/useListSummaryStatuses";
 import { useListQualityLabels } from "@/hooks/useListQualityLabels";
 import { useRefreshStatus } from "@/hooks/useRefreshStatus";
 import { queryClient } from "@/lib/queryClient";
-import { useFilters } from "@/hooks/useFilters";
-import { useDecisionLabels } from "@/hooks/useDecisionLabels";
-import { useReadingProfile } from "@/hooks/useReadingProfile";
-import {
-  buildDecisionGroups,
-  isReadingProfileEmpty,
-} from "@/lib/decision-groups";
 import {
   requestEntriesHeadSync,
   syncEntriesHeadOnActivate,
@@ -126,6 +105,7 @@ import { useScrollReadSetting } from "@/hooks/useScrollReadSetting";
 import { useFilterViewStore } from "@/stores/filter-view-store";
 import { MobilePullToRefresh } from "@/components/mobile/MobilePullToRefresh";
 import { MobileEntryActions } from "@/components/mobile/MobileEntryActions";
+import { ArrowUp, Check, Inbox } from "lucide-react";
 import type { Entry, Feed, Folder, ContentType } from "@/types/api";
 
 /** 刚点刷新时后端可能还没开始跑，这段宽限期内先别宣布「刷完了」（毫秒） */
@@ -345,23 +325,13 @@ export function EntryList({
 
   const { data: feeds = [] } = useFeeds();
   const { data: folders = [] } = useFolders();
-  const { data: filters } = useFilters();
   const { data: aiSettings } = useAISettings();
   const { data: unreadCounts } = useUnreadCounts();
-  // 当前选中的筛选视图元信息（sort / foldLow 从这里取，不另存一份本地状态）
-  const activeView = useMemo(
-    () => filters?.find((rule) => rule.id === activeViewId),
-    [filters, activeViewId],
-  );
-  const isDecisionView = activeView?.sort === "decision";
-
   const entriesListParams = {
     ...params,
     unreadOnly: effectiveUnreadOnly,
     // 选中的筛选视图：作用域与条件都由视图携带（后端按视图取数）
     ...(activeViewId ? { viewId: activeViewId } : {}),
-    // 「值得读」视图：后端按判定分排序、未判定排最后
-    ...(isDecisionView ? { sort: "decision" as const } : {}),
     // 「已静音」才传 mutedOnly；星标视图带上静音条目（用户显式收藏的内容不该被规则藏起来）；
     // 其余状态不传 includeMuted（默认就是隐藏静音条目）
     ...(mutedOnly
@@ -795,128 +765,6 @@ export function EntryList({
     [data, deferredRemovalVersion],
   );
 
-  // 阅读画像（空 = 不判定）：只在「值得读」视图里拉，用来区分两种空态。
-  const { data: readingProfile, failed: readingProfileFailed } =
-    useReadingProfile(isDecisionView);
-
-  // 当前已加载条目的判定标签（未判定不在返回里，归「普通」）。
-  const { labels: decisionLabels, loaded: decisionLabelsLoaded } =
-    useDecisionLabels({
-      entries,
-      enabled: isDecisionView,
-      resetKey: activeViewId ?? undefined,
-    });
-
-  const decisionGroups = useMemo(
-    () =>
-      isDecisionView
-        ? buildDecisionGroups(
-            entries,
-            decisionLabels,
-            activeView?.foldLow === true,
-          )
-        : null,
-    [isDecisionView, entries, decisionLabels, activeView?.foldLow],
-  );
-
-  // 通知时间线保持原结构（吸附分组 + sticky 日期头），判定分组只作用于文章 / 社媒流。
-  const decisionGrouped = decisionGroups !== null && !isNotificationTimeline;
-
-  // 折叠段展开 / 收起状态；切视图时收回。
-  const [foldExpanded, setFoldExpanded] = useState(false);
-  useEffect(() => {
-    setFoldExpanded(false);
-  }, [activeViewId]);
-
-  type DecisionRow =
-    | { kind: "header"; section: "want" | "rest"; rowKey: string }
-    | { kind: "fold-toggle"; rowKey: string; count: number }
-    | { kind: "entry"; entry: Entry; entryIndex: number };
-
-  /**
-   * 布局行：非判定视图 = 原始条目流（行为一字不动）；判定视图 =
-   * 「值得读」段 → 「其余」段 → 折叠段（默认收起，点击展开）。
-   * 分组头 / 折叠行是插在条目流里的占位行，行组件外观与现有列表一致。
-   */
-  const layoutRows = useMemo<DecisionRow[]>(() => {
-    if (!decisionGroups) {
-      return entries.map((entry, entryIndex) => ({
-        kind: "entry" as const,
-        entry,
-        entryIndex,
-      }));
-    }
-    const rows: DecisionRow[] = [];
-    const { want, rest, folded } = decisionGroups;
-    const sectionCount = [
-      want.length > 0,
-      rest.length > 0,
-      folded.length > 0,
-    ].filter(Boolean).length;
-    const showHeaders = sectionCount > 1;
-    const pushEntry = (entry: Entry) => {
-      rows.push({
-        kind: "entry",
-        entry,
-        entryIndex: entries.findIndex((candidate) => candidate.id === entry.id),
-      });
-    };
-    if (want.length > 0) {
-      if (showHeaders) {
-        rows.push({ kind: "header", section: "want", rowKey: "hdr-want" });
-      }
-      for (const entry of want) pushEntry(entry);
-    }
-    if (rest.length > 0) {
-      if (showHeaders) {
-        rows.push({ kind: "header", section: "rest", rowKey: "hdr-rest" });
-      }
-      for (const entry of rest) pushEntry(entry);
-    }
-    if (folded.length > 0) {
-      rows.push({
-        kind: "fold-toggle",
-        rowKey: "fold-toggle",
-        count: folded.length,
-      });
-      if (foldExpanded) {
-        for (const entry of folded) pushEntry(entry);
-      }
-    }
-    return rows;
-  }, [decisionGroups, entries, foldExpanded]);
-
-  // 判定视图空态：
-  // - 画像为空 → 引导去填；画像拉取失败 → 交给默认空态，不引导（避免把失败误判为未配置）；
-  // - 画像有内容但还没判定完 → 稍候自动出现。
-  const readingProfileLoading = readingProfile === null && !readingProfileFailed;
-  const readingProfileConfigured =
-    readingProfile !== null && !isReadingProfileEmpty(readingProfile);
-  const decisionEmptyMessage = !isDecisionView || isNotificationTimeline
-    ? undefined
-    : readingProfileFailed || readingProfileLoading
-      ? undefined
-      : !readingProfileConfigured
-        ? t("decision.empty_profile")
-        : t("decision.empty_judging");
-
-  // 列表里已有条目时也给出同样的提示：画像为空引导去填；画像有内容但已加载条目一条判定都没有 → 正在判定。
-  const decisionHasAnyLabel = entries.some(
-    (entry) => decisionLabels[entry.id] !== undefined,
-  );
-  const decisionNotice =
-    !isDecisionView ||
-    isNotificationTimeline ||
-    readingProfileFailed ||
-    readingProfileLoading ||
-    entries.length === 0
-      ? undefined
-      : !readingProfileConfigured
-        ? t("decision.empty_profile")
-        : decisionLabelsLoaded && !decisionHasAnyLabel
-          ? t("decision.empty_judging")
-          : undefined;
-
   /**
    * 「正文推入方向 = 向下」合列（方案 2 · 整列一起滚）的两件事：
    * 1) 点条目后把正文滚进视野并把正文顶部吸到视口顶 —— 用户的期待就是「点完继续往下滚」；
@@ -952,7 +800,6 @@ export function EntryList({
   const useVirtualList =
     !isArticleHover &&
     !inlineNoVirtual &&
-    !decisionGrouped &&
     (contentType === "article" || isSocialView);
   /**
    * 虚拟列表（文章 / 社媒）必须 `overflow-anchor:none` + JS 补「头部插入」：
@@ -2293,10 +2140,7 @@ export function EntryList({
           {isLoading ? (
             <EntryListSkeleton />
           ) : entries.length === 0 ? (
-            <EntryListEmpty
-              documentScroll={usesDocumentScroll}
-              message={decisionEmptyMessage}
-            />
+            <EntryListEmpty documentScroll={usesDocumentScroll} />
           ) : (
             <div
               className="w-full"
@@ -2306,15 +2150,6 @@ export function EntryList({
               data-article-body-hover={isArticleHover ? "true" : undefined}
             >
               {/* 底部留白由外层布局承担（移动端 Tab 栏 padding / 桌面无悬浮胶囊），此处不再叠加 */}
-              {decisionNotice && (
-                <div
-                  className="mx-4 mt-3 flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-muted-foreground"
-                  data-testid="decision-notice"
-                >
-                  <Info className="size-4 shrink-0" />
-                  <span>{decisionNotice}</span>
-                </div>
-              )}
               {isNotificationTimeline ? (
                 notificationLayout === "cards" ? (
                   <NotificationCards
@@ -2362,28 +2197,9 @@ export function EntryList({
                 /* 常规「Inoreader列表」—— 来源图标 + 加粗标题 + 右侧来源·时间，
                    没有缩略图、没有摘要、没有悬停浮层（就是图片视图「悬停大图」去掉悬停）。 */
                 <div className="w-full" data-testid="article-plain-list">
-                  {inlineNoVirtual || decisionGrouped ? (
-                    layoutRows.map((row) => {
-                      if (row.kind === "header") {
-                        return (
-                          <DecisionSectionHeader
-                            key={row.rowKey}
-                            section={row.section}
-                          />
-                        );
-                      }
-                      if (row.kind === "fold-toggle") {
-                        return (
-                          <DecisionFoldToggle
-                            key={row.rowKey}
-                            count={row.count}
-                            expanded={foldExpanded}
-                            onToggle={() => setFoldExpanded((v) => !v)}
-                          />
-                        );
-                      }
-                      const entry = row.entry;
-                      const rowEl = (
+                  {inlineNoVirtual ? (
+                    entries.map((entry, index) => {
+                      const row = (
                         <ArticlePlainListRow
                           entry={entry}
                           feed={feedsMap.get(entry.feedId)}
@@ -2404,13 +2220,13 @@ export function EntryList({
                               这里的 IntersectionObserver 翻译排队就扫不到；补上绝对下标后
                               与虚拟态同口径，移动端合列的行也能被翻译。 */}
                           <div
-                            data-index={row.entryIndex}
+                            data-index={index}
                             className="[content-visibility:auto] [contain-intrinsic-size:auto_64px]"
                           >
                             {isMobile ? (
-                              <MobileSwipeEntryRow entry={entry}>{rowEl}</MobileSwipeEntryRow>
+                              <MobileSwipeEntryRow entry={entry}>{row}</MobileSwipeEntryRow>
                             ) : (
-                              rowEl
+                              row
                             )}
                           </div>
                           {inlinePaneFor(entry.id)}
@@ -2455,49 +2271,28 @@ export function EntryList({
                 /* 实验布局批：文章「列表」布局 —— 紧凑行（缩略图+标题+元信息），无悬停浮层。
                    走通用虚拟容器（大列表性能），jsdom 测不到尺寸时内部全量渲染。 */
                 <div className="w-full" data-testid="article-rows-list">
-                  {inlineNoVirtual || decisionGrouped ? (
-                    layoutRows.map((row) => {
-                      if (row.kind === "header") {
-                        return (
-                          <DecisionSectionHeader
-                            key={row.rowKey}
-                            section={row.section}
+                  {inlineNoVirtual ? (
+                    entries.map((entry, index) => (
+                      <Fragment key={entry.id}>
+                        {/* data-index：非虚拟 rows 行补上绝对下标，供翻译排队 IntersectionObserver 扫描（见上）。 */}
+                        <div
+                          data-index={index}
+                          className="[content-visibility:auto] [contain-intrinsic-size:auto_88px]"
+                        >
+                          <ArticleRowsListRow
+                            entry={entry}
+                            feed={feedsMap.get(entry.feedId)}
+                            onSelectEntry={handleSelectEntry}
+                            selectedEntryId={selectedEntryId}
+                            onMarkAboveEntry={handleMarkAboveEntry}
+                            isMobile={isMobile}
+                            feedUnreadCount={unreadCounts?.counts?.[entry.feedId]}
+                            targetLanguage={targetLanguage}
                           />
-                        );
-                      }
-                      if (row.kind === "fold-toggle") {
-                        return (
-                          <DecisionFoldToggle
-                            key={row.rowKey}
-                            count={row.count}
-                            expanded={foldExpanded}
-                            onToggle={() => setFoldExpanded((v) => !v)}
-                          />
-                        );
-                      }
-                      const entry = row.entry;
-                      return (
-                        <Fragment key={entry.id}>
-                          {/* data-index：非虚拟 rows 行补上绝对下标，供翻译排队 IntersectionObserver 扫描（见上）。 */}
-                          <div
-                            data-index={row.entryIndex}
-                            className="[content-visibility:auto] [contain-intrinsic-size:auto_88px]"
-                          >
-                            <ArticleRowsListRow
-                              entry={entry}
-                              feed={feedsMap.get(entry.feedId)}
-                              onSelectEntry={handleSelectEntry}
-                              selectedEntryId={selectedEntryId}
-                              onMarkAboveEntry={handleMarkAboveEntry}
-                              isMobile={isMobile}
-                              feedUnreadCount={unreadCounts?.counts?.[entry.feedId]}
-                              targetLanguage={targetLanguage}
-                            />
-                          </div>
-                          {inlinePaneFor(entry.id)}
-                        </Fragment>
-                      );
-                    })
+                        </div>
+                        {inlinePaneFor(entry.id)}
+                      </Fragment>
+                    ))
                   ) : (
                     <VirtualizedArticleList
                       virtualList={virtualList}
@@ -2576,31 +2371,12 @@ export function EntryList({
                   }}
                 />
               ) : (
-                layoutRows.map((row) => {
-                  if (row.kind === "header") {
-                    return (
-                      <DecisionSectionHeader
-                        key={row.rowKey}
-                        section={row.section}
-                      />
-                    );
-                  }
-                  if (row.kind === "fold-toggle") {
-                    return (
-                      <DecisionFoldToggle
-                        key={row.rowKey}
-                        count={row.count}
-                        expanded={foldExpanded}
-                        onToggle={() => setFoldExpanded((v) => !v)}
-                      />
-                    );
-                  }
-                  const entry = row.entry;
+                entries.map((entry, index) => {
                   const item = (
                     <EntryListItem
                       feedUnreadCount={unreadCounts?.counts?.[entry.feedId]}
                       key={entry.id}
-                      data-index={row.entryIndex}
+                      data-index={index}
                       data-entry-id={entry.id}
                       entry={entry}
                       feed={feedsMap.get(entry.feedId)}
@@ -2801,13 +2577,7 @@ function EntryListSkeleton() {
   );
 }
 
-function EntryListEmpty({
-  documentScroll = false,
-  message,
-}: {
-  documentScroll?: boolean;
-  message?: string;
-}) {
+function EntryListEmpty({ documentScroll = false }: { documentScroll?: boolean }) {
   const { t } = useTranslation();
   // 对齐 Nextflux 的 EmptyPlaceholder：图标 + 文案，整体压暗到 60%。
   // 只有移动端（document 滚动）需要兜一条 min-h：那时外层只有 min-height、没有确定高度，
@@ -2821,94 +2591,7 @@ function EntryListEmpty({
       )}
     >
       <Inbox className="size-16" strokeWidth={1.5} />
-      <p className="text-sm">{message ?? t("entry_list.no_articles")}</p>
-    </div>
-  );
-}
-
-/** 判定视图分组头：「值得读」/「其余」；旁侧 tooltip 说明判定阈值（不显示分数、不显示六类标签）。 */
-function DecisionSectionHeader({ section }: { section: "want" | "rest" }) {
-  const { t } = useTranslation();
-  const label =
-    section === "want" ? t("decision.section_want") : t("decision.section_rest");
-  return (
-    <div
-      className="flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-muted-foreground"
-      data-testid={`decision-section-${section}`}
-    >
-      <span>{label}</span>
-      <span className="text-muted-foreground/60">{t("decision.basis_note")}</span>
-      <Tooltip>
-        <TooltipTrigger>
-          <Button
-            size="sm"
-            variant="ghost"
-            isIconOnly
-            aria-label={t("decision.threshold_hint")}
-            className="h-5 w-5 min-w-5"
-          >
-            <Info className="size-3.5" />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{t("decision.threshold_hint")}</TooltipContent>
-      </Tooltip>
-    </div>
-  );
-}
-
-/** 判定视图折叠段：默认收起为一行，点击展开 / 收起低判定分条目（不删除、不标已读）。 */
-function DecisionFoldToggle({
-  count,
-  expanded,
-  onToggle,
-}: {
-  count: number;
-  expanded: boolean;
-  onToggle: () => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={onToggle}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onToggle();
-        }
-      }}
-      data-testid="decision-fold-toggle"
-      data-count={count}
-      aria-expanded={expanded}
-      className="flex w-full items-center gap-1.5 px-4 py-2 text-xs text-muted-foreground transition-colors hover:bg-item-hover hover:text-foreground"
-    >
-      {expanded ? (
-        <ChevronDown className="size-3.5 shrink-0" />
-      ) : (
-        <ChevronRight className="size-3.5 shrink-0" />
-      )}
-      <span>
-        {t(expanded ? "decision.fold_collapse" : "decision.fold_toggle", {
-          count,
-        })}
-      </span>
-      <span className="text-muted-foreground/60">{t("decision.basis_note")}</span>
-      <Tooltip>
-        <TooltipTrigger>
-          <Button
-            size="sm"
-            variant="ghost"
-            isIconOnly
-            aria-label={t("decision.fold_hint")}
-            className="h-5 w-5 min-w-5"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <Info className="size-3.5" />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{t("decision.fold_hint")}</TooltipContent>
-      </Tooltip>
+      <p className="text-sm">{t("entry_list.no_articles")}</p>
     </div>
   );
 }

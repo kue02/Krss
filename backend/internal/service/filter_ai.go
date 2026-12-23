@@ -32,9 +32,12 @@ const (
 	// Jev（质量场景 TypeSafe）路径的额度：一次只问一个 noul 问题，按条花的成本远小于聊天模型。
 	aiJudgeJevMaxCallsPerRun    = 100
 	aiJudgeJevMaxCallsPerWindow = 1000
-	aiJudgeWindow               = 10 * time.Minute
-	aiJudgeTimeout              = 20 * time.Second
-	aiJudgeMaxContentRunes      = 2000
+	// 预览专用：一次预览最多判定前这么多条含 AI 条件的样本（走 Jev 时很便宜）。
+	// 固定取前 N 条样本：同条件再点预览全部命中缓存、秒出；改条件后重新取前 N 条真判。
+	previewAIJudgeMaxCalls = 40
+	aiJudgeWindow          = 10 * time.Minute
+	aiJudgeTimeout         = 20 * time.Second
+	aiJudgeMaxContentRunes = 2000
 )
 
 // AICompleter 过滤器侧需要的 AI 能力：一段补全 + 当前模型名 + 意图判定。
@@ -93,13 +96,22 @@ type aiJudgeBudget struct {
 	mu       sync.Mutex
 	chatLeft int
 	jevLeft  int
+	// preview：预览专用额度（一次最多判定前 previewAIJudgeMaxCalls 条样本）；
+	// 用完时报「超出本次预览样本上限」，与入库/回溯的额度原因分开。
+	preview bool
 }
 
 func newAIJudgeBudget() *aiJudgeBudget {
 	return &aiJudgeBudget{chatLeft: aiJudgeMaxCallsPerRun, jevLeft: aiJudgeJevMaxCallsPerRun}
 }
 
-func (b *aiJudgeBudget) take(now time.Time, governor *aiJudgeGovernor, jev bool) bool {
+func newPreviewAIJudgeBudget() *aiJudgeBudget {
+	return &aiJudgeBudget{chatLeft: previewAIJudgeMaxCalls, jevLeft: previewAIJudgeMaxCalls, preview: true}
+}
+
+// take 拿一次新判定额度。返回 (是否允许, 是否因本次预算耗尽被拦)：
+// 预算耗尽与 10 分钟滑动窗口限速是两回事，原因要分开报。
+func (b *aiJudgeBudget) take(now time.Time, governor *aiJudgeGovernor, jev bool) (bool, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	left := &b.chatLeft
@@ -107,30 +119,36 @@ func (b *aiJudgeBudget) take(now time.Time, governor *aiJudgeGovernor, jev bool)
 		left = &b.jevLeft
 	}
 	if *left <= 0 {
-		return false
+		return false, true
 	}
 	if governor != nil && !governor.allow(now, jev) {
-		return false
+		return false, false
 	}
 	*left--
-	return true
+	return true, true
 }
 
 // aiJudgeRun 一次规则执行内的 AI 判定状态：**按规则**统计跳过与失败（原因要写回正确的规则）。
 // 未判定原因分开计数：空正文 / 聊天路径正文过短 / 预览无缓存 / 聊天额度 / Jev 额度 / 调用失败。
 type aiJudgeRun struct {
-	service     *filterService
-	ctx         context.Context
-	budget      *aiJudgeBudget
-	cacheOnly   bool
-	jevMode     *bool
-	empty       int
-	short       int
-	cacheMiss   int
-	limitedChat int
-	limitedJev  int
-	failed      int
-	failures    []string
+	service        *filterService
+	ctx            context.Context
+	budget         *aiJudgeBudget
+	cacheOnly      bool
+	jevMode        *bool
+	empty          int
+	short          int
+	cacheMiss      int
+	limitedChat    int
+	limitedJev     int
+	limitedPreview int
+	failed         int
+	failures       []string
+	// newJudged / cacheHits：本次运行里「新发起并成功判定」与「命中判定缓存」的样本数（预览统计用）。
+	newJudged int
+	cacheHits int
+	// previewSampled：预览里已经进入判定的样本数（含缓存命中与未判），固定取前 N 条，后续条目直接计入 limitedPreview。
+	previewSampled int
 }
 
 func (s *filterService) newAIJudgeRun(ctx context.Context, budget *aiJudgeBudget, cacheOnly bool) *aiJudgeRun {
@@ -160,6 +178,15 @@ func (r *aiJudgeRun) verdict(entry EntryContext, field, value string) (bool, boo
 	if r == nil || r.service == nil || value == "" {
 		return false, false
 	}
+	// 预览固定样本窗口：只判前 N 条含 AI 条件的条目；同条件再点预览全走缓存（秒出），
+	// 改条件后重新取前 N 条真判。超出窗口的条目按「超出本次预览样本上限」计未判。
+	if r.budget != nil && r.budget.preview {
+		if r.previewSampled >= previewAIJudgeMaxCalls {
+			r.limitedPreview++
+			return false, false
+		}
+		r.previewSampled++
+	}
 	if r.service.ai == nil {
 		r.record("AI 未配置：先在 设置 → AI 里填好 provider / API key / model")
 		return false, false
@@ -170,6 +197,7 @@ func (r *aiJudgeRun) verdict(entry EntryContext, field, value string) (bool, boo
 	if entry.ID > 0 {
 		cached, found, err := r.service.filters.GetAIJudgement(r.ctx, entry.ID, hash)
 		if err == nil && found {
+			r.cacheHits++
 			return cached, true
 		}
 		if err != nil {
@@ -196,10 +224,18 @@ func (r *aiJudgeRun) verdict(entry EntryContext, field, value string) (bool, boo
 	}
 
 	now := time.Now()
-	if r.budget == nil || !r.budget.take(now, r.service.governor, jev) {
-		if jev {
+	if r.budget == nil {
+		r.limitedPreview++
+		return false, false
+	}
+	allowed, budgetExhausted := r.budget.take(now, r.service.governor, jev)
+	if !allowed {
+		switch {
+		case budgetExhausted && r.budget.preview:
+			r.limitedPreview++
+		case jev:
 			r.limitedJev++
-		} else {
+		default:
 			r.limitedChat++
 		}
 		return false, false
@@ -213,6 +249,7 @@ func (r *aiJudgeRun) verdict(entry EntryContext, field, value string) (bool, boo
 		r.record("AI 判定调用失败：" + callErr.Error())
 		return false, false
 	}
+	r.newJudged++
 
 	if entry.ID > 0 {
 		if err := r.service.filters.SaveAIJudgement(r.ctx, entry.ID, hash, matched, r.service.ai.ModelName(r.ctx), now); err != nil {
@@ -260,18 +297,34 @@ func (r *aiJudgeRun) record(message string) {
 	r.failures = append(r.failures, message)
 }
 
-// skippedTotal 这一轮没判成的条目总数（预览的 AISkipped 口径）。
+// skippedTotal 这一轮没判成的条目总数（预览的 AIUnjudged 口径）。
 func (r *aiJudgeRun) skippedTotal() int {
 	if r == nil {
 		return 0
 	}
-	return r.empty + r.short + r.cacheMiss + r.limitedChat + r.limitedJev + r.failed
+	return r.empty + r.short + r.cacheMiss + r.limitedChat + r.limitedJev + r.limitedPreview + r.failed
 }
 
-// message 把这一轮的原因合成一句话（写进规则的 last_error）；按原因分开表述，没问题时返回空串。
-func (r *aiJudgeRun) message() string {
+// judgedTotal 这一轮判成的样本数（新判 + 缓存命中）。
+func (r *aiJudgeRun) judgedTotal() int {
 	if r == nil {
-		return ""
+		return 0
+	}
+	return r.newJudged + r.cacheHits
+}
+
+// sampleTotal 这一轮进过 AI 判定的样本总数（判成 + 未判）。
+func (r *aiJudgeRun) sampleTotal() int {
+	if r == nil {
+		return 0
+	}
+	return r.judgedTotal() + r.skippedTotal()
+}
+
+// reasons 把这一轮未判定的原因分项列出（预览逐项展示；last_error 再合成一句）。
+func (r *aiJudgeRun) reasons() []string {
+	if r == nil {
+		return nil
 	}
 	parts := append([]string{}, r.failures...)
 	if r.empty > 0 {
@@ -281,7 +334,10 @@ func (r *aiJudgeRun) message() string {
 		parts = append(parts, fmt.Sprintf("%d 条正文短于 %d 字，未做 AI 判定", r.short, aiJudgeMinChars))
 	}
 	if r.cacheMiss > 0 {
-		parts = append(parts, fmt.Sprintf("%d 条暂无 AI 判定缓存（预览不发起新调用）", r.cacheMiss))
+		parts = append(parts, fmt.Sprintf("%d 条暂无 AI 判定缓存（本次不发起新调用）", r.cacheMiss))
+	}
+	if r.limitedPreview > 0 {
+		parts = append(parts, fmt.Sprintf("%d 条超出本次预览样本上限（一次最多判定前 %d 条含 AI 条件的条目）", r.limitedPreview, previewAIJudgeMaxCalls))
 	}
 	if r.limitedChat > 0 {
 		parts = append(parts, fmt.Sprintf("%d 条达到本次 AI 判定上限（单次 %d 次 / 10 分钟 %d 次），留到下次", r.limitedChat, aiJudgeMaxCallsPerRun, aiJudgeMaxCallsPerWindow))
@@ -289,7 +345,12 @@ func (r *aiJudgeRun) message() string {
 	if r.limitedJev > 0 {
 		parts = append(parts, fmt.Sprintf("%d 条达到本次 AI 判定上限（单次 %d 次 / 10 分钟 %d 次），留到下次", r.limitedJev, aiJudgeJevMaxCallsPerRun, aiJudgeJevMaxCallsPerWindow))
 	}
-	return strings.Join(parts, "；")
+	return parts
+}
+
+// message 把这一轮的原因合成一句话（写进规则的 last_error）；没问题时返回空串。
+func (r *aiJudgeRun) message() string {
+	return strings.Join(r.reasons(), "；")
 }
 
 // questionHash 判定缓存的键：同一个主题描述只问一次。

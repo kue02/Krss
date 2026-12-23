@@ -249,8 +249,6 @@ export interface EntryListParams {
   includeMuted?: boolean;
   /** 只看被规则静音的条目 */
   mutedOnly?: boolean;
-  /** 排序：缺省 = 最新；`decision` = 按阅读判定分排序（「值得读」视图） */
-  sort?: "" | "decision";
   limit?: number;
   offset?: number;
 }

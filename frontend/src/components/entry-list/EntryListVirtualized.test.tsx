@@ -36,14 +36,6 @@ vi.mock("@/hooks/useFilters", () => ({
   useFilters: () => ({ data: [], isLoading: false, isError: false }),
 }));
 
-vi.mock("@/hooks/useReadingProfile", () => ({
-  useReadingProfile: () => ({ data: null, failed: false }),
-}));
-
-vi.mock("@/hooks/useDecisionLabels", () => ({
-  useDecisionLabels: () => ({ labels: {}, loaded: true }),
-}));
-
 vi.mock("@/plugins/useContributions", () => ({
   useContributions: () => [],
 }));

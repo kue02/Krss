@@ -164,9 +164,7 @@ func main() {
 		// 1123：清理缓存时按可配置的保留期决定删哪些、墓碑留多久。
 		WithCacheSettings(settingsService).
 		// 阶段二：筛选视图里质量类字段的求值来源。
-		WithAIQuality(aiQualityRepo).
-		// 阅读判定层 v1：sort=decision 时视图内存排序的取值来源。
-		WithReadingDecision(decisionRepo)
+		WithAIQuality(aiQualityRepo)
 	readabilityService := service.NewReadabilityService(entryRepo, clientFactory, anubisSolver).
 		// 55-24：阅读模式正文抽取先问插件（微信公众号等特化站点）。
 		WithPlugins(pluginRegistry)

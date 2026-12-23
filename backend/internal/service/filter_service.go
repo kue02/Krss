@@ -52,11 +52,7 @@ type FilterWriteParams struct {
 	// ContentTypes 视图只在哪些内容类型下显示（空 = 都显示）。用户 11-5。
 	ContentTypes []string `json:"contentTypes"`
 	// Icon 视图自定义图标：`builtin:<key>` / `emoji:<字符>` / `data:image/...`（用户 11-5）。
-	Icon string `json:"icon"`
-	// Sort 视图排序："" = 默认 newest；"decision" = 按阅读判定排序。rule 保存时强制清空。
-	Sort string `json:"sort"`
-	// FoldLow 折叠低判定分：仅 Sort=="decision" 的视图保留，否则 false。
-	FoldLow    bool                    `json:"foldLow"`
+	Icon       string                  `json:"icon"`
 	Conditions []model.FilterCondition `json:"conditions"`
 	Actions    model.FilterActions     `json:"actions"`
 }
@@ -68,6 +64,8 @@ type FilterPreviewItem struct {
 	FeedTitle   string              `json:"feedTitle"`
 	PublishedAt *time.Time          `json:"publishedAt"`
 	Actions     model.FilterActions `json:"actions"`
+	// MatchedConditions 这条命中的条件（逐条命中原因；keepOnly 未命中被静音的条目为空）。
+	MatchedConditions []model.FilterCondition `json:"matchedConditions,omitempty"`
 }
 
 // FilterPreviewResult 干跑结果：扫了多少条、命中哪些、各动作会影响多少条。
@@ -77,10 +75,14 @@ type FilterPreviewResult struct {
 	MuteCount     int `json:"muteCount"`
 	MarkReadCount int `json:"markReadCount"`
 	StarCount     int `json:"starCount"`
-	// AIChecked / AISkipped：这次预览里 AI 条件是「吃了缓存判定」还是「没判成」（预览绝不新发起模型调用）
-	AIChecked     int                 `json:"aiChecked"`
-	AISkipped     int                 `json:"aiSkipped"`
-	AISkipReasons []string            `json:"aiSkipReasons"`
+	// AI 条件的预览口径：预览会真正发起 Jev 判定（一次最多新判 previewAIJudgeMaxCalls 条样本），
+	// 判成的进缓存、再点秒出；这里把样本统计与未判原因摊开给界面。
+	AISampleTotal int                 `json:"aiSampleTotal"`
+	AIJudged      int                 `json:"aiJudged"`
+	AINew         int                 `json:"aiNew"`
+	AICached      int                 `json:"aiCached"`
+	AIUnjudged    int                 `json:"aiUnjudged"`
+	AISkipReasons []string            `json:"aiSkipReasons,omitempty"`
 	Matched       []FilterPreviewItem `json:"matched"`
 }
 
@@ -213,7 +215,6 @@ func (s *filterService) Create(ctx context.Context, params FilterWriteParams) (m
 		Conditions:   params.Conditions,
 		Actions:      effectiveActions(params.Kind, params.Actions),
 	}
-	filter.Sort, filter.FoldLow = normalizeViewSort(params.Kind, params.Sort, params.FoldLow)
 	if filter.ScopeType == "" {
 		filter.ScopeType = model.FilterScopeAll
 	}
@@ -261,7 +262,6 @@ func (s *filterService) Update(ctx context.Context, id int64, params FilterWrite
 	current.Icon = normalizeViewIcon(params.Kind, params.Icon)
 	current.Conditions = params.Conditions
 	current.Actions = effectiveActions(params.Kind, params.Actions)
-	current.Sort, current.FoldLow = normalizeViewSort(params.Kind, params.Sort, params.FoldLow)
 	if params.Enabled != nil {
 		current.Enabled = *params.Enabled
 	}
@@ -325,18 +325,6 @@ func normalizeViewIcon(kind string, icon string) string {
 	default:
 		return ""
 	}
-}
-
-// normalizeViewSort 排序/折叠只对视图有意义：rule 一律清空；视图只认 "" / "decision"，
-// 折叠开关在非 decision 排序下强制关掉（前端也只在 decision 下展示）。
-func normalizeViewSort(kind string, sort string, foldLow bool) (string, bool) {
-	if normalizeKind(kind) != model.FilterKindView {
-		return "", false
-	}
-	if sort != model.FilterSortDecision {
-		return "", false
-	}
-	return model.FilterSortDecision, foldLow
 }
 
 // normalizeScopeIDsFor 按范围类型清洗多选集合：「按视图」只用单个 scope_id，多选一律清空。
@@ -537,8 +525,9 @@ func (s *filterService) Preview(ctx context.Context, params FilterWriteParams, l
 		return FilterPreviewResult{}, err
 	}
 
-	// 预览绝不新发起模型调用：AI 条件只吃已有判定缓存（否则按一下预览就花一笔钱）。
-	aiRun := s.newAIJudgeRun(ctx, nil, true)
+	// 预览会真发 AI 判定（走 Jev 路径成本低），固定取前 previewAIJudgeMaxCalls 条含 AI 条件的样本；
+	// 新判结果写进 AI 判定缓存（SaveAIJudgement），同条件再点预览全走缓存；不写 filter_matches、不改 entries 状态。
+	aiRun := s.newAIJudgeRun(ctx, newPreviewAIJudgeBudget(), false)
 	qualityMap := loadEntryQualityMap(ctx, s.quality, entries)
 
 	for _, entry := range entries {
@@ -548,7 +537,7 @@ func (s *filterService) Preview(ctx context.Context, params FilterWriteParams, l
 			continue
 		}
 		result.Scanned++
-		conditionsMatched := MatchConditions(entryCtx, params.Conditions, now, aiRun.verdict)
+		conditionsMatched, matchedConditions := evaluateConditions(entryCtx, params.Conditions, now, aiRun.verdict)
 
 		// 视图没有动作（存库前就被 effectiveActions 清空了），判定只能看条件本身 ——
 		// 否则「预览」一个视图永远显示 0 命中（实测：条件在全库命中 628 条，预览却回 matchedCount: 0）。
@@ -563,10 +552,11 @@ func (s *filterService) Preview(ctx context.Context, params FilterWriteParams, l
 					title = *entry.Title
 				}
 				result.Matched = append(result.Matched, FilterPreviewItem{
-					ID:          entry.ID,
-					Title:       title,
-					FeedTitle:   feed.Title,
-					PublishedAt: entry.PublishedAt,
+					ID:                entry.ID,
+					Title:             title,
+					FeedTitle:         feed.Title,
+					PublishedAt:       entry.PublishedAt,
+					MatchedConditions: matchedConditions,
 				})
 			}
 			continue
@@ -592,23 +582,23 @@ func (s *filterService) Preview(ctx context.Context, params FilterWriteParams, l
 				title = *entry.Title
 			}
 			result.Matched = append(result.Matched, FilterPreviewItem{
-				ID:          entry.ID,
-				Title:       title,
-				FeedTitle:   feed.Title,
-				PublishedAt: entry.PublishedAt,
-				Actions:     effective,
+				ID:                entry.ID,
+				Title:             title,
+				FeedTitle:         feed.Title,
+				PublishedAt:       entry.PublishedAt,
+				Actions:           effective,
+				MatchedConditions: matchedConditions,
 			})
 		}
 	}
 
-	// AI 条件的预览口径：吃了几条缓存、多少条没判成（原因照抄给界面）
-	result.AIChecked = len(result.Matched)
-	if skipped := aiRun.skippedTotal(); skipped > 0 {
-		result.AISkipped = skipped
-		if message := aiRun.message(); message != "" {
-			result.AISkipReasons = []string{message}
-		}
-	}
+	// AI 条件的预览口径：样本总数 / 判成（新判 + 缓存）/ 未判，原因分项照给界面。
+	result.AISampleTotal = aiRun.sampleTotal()
+	result.AIJudged = aiRun.judgedTotal()
+	result.AINew = aiRun.newJudged
+	result.AICached = aiRun.cacheHits
+	result.AIUnjudged = aiRun.skippedTotal()
+	result.AISkipReasons = aiRun.reasons()
 
 	return result, nil
 }
@@ -1191,7 +1181,7 @@ func scopeViewFor(viewID *int64, views map[int64]model.Filter) (model.Filter, bo
 }
 
 // scopeMatchesEntry 判断作用范围是否覆盖某一条目。普通范围只看订阅维度（scopeMatches）；
-// 「按视图」= 视图自身的范围覆盖该订阅 + 视图的条件链也命中该条目（sort/foldLow/contentTypes 只是展示，不算范围语义）。
+// 「按视图」= 视图自身的范围覆盖该订阅 + 视图的条件链也命中该条目（contentTypes 只是展示，不算范围语义）。
 func scopeMatchesEntry(scopeType string, scopeID *int64, scopeIDs []int64, entry EntryContext, feed model.Feed, now time.Time, ai AIVerdictFunc, views map[int64]model.Filter) bool {
 	if scopeType != model.FilterScopeView {
 		return scopeMatches(scopeType, scopeID, scopeIDs, feed)
@@ -1236,14 +1226,24 @@ func filterHasQualityCondition(filter model.Filter, views map[int64]model.Filter
 // MatchConditions 求值条件链：条件之间按各自的 logic（and/or）折叠，空条件视为命中。
 // ai 为 nil 时 AI 条件一律不命中（AI 条件判不成就不猜）。
 func MatchConditions(entry EntryContext, conditions []model.FilterCondition, now time.Time, ai AIVerdictFunc) bool {
+	matched, _ := evaluateConditions(entry, conditions, now, ai)
+	return matched
+}
+
+// evaluateConditions 与 MatchConditions 同一套逻辑，额外带回「命中的条件」列表（预览逐条展示命中原因）。
+func evaluateConditions(entry EntryContext, conditions []model.FilterCondition, now time.Time, ai AIVerdictFunc) (bool, []model.FilterCondition) {
 	if len(conditions) == 0 {
-		return true
+		return true, nil
 	}
 	// 47-4：纯文本命中的备忘（按这次调用建一份，见 filter_text.go）
 	plain := &plainTextCache{}
 	result := false
+	matchedConditions := make([]model.FilterCondition, 0, len(conditions))
 	for index, condition := range conditions {
 		value := evaluateCondition(entry, plain, condition, now, ai)
+		if value {
+			matchedConditions = append(matchedConditions, condition)
+		}
 		if index == 0 || condition.Logic == "" || condition.Logic == "and" {
 			if index == 0 {
 				result = value
@@ -1258,7 +1258,7 @@ func MatchConditions(entry EntryContext, conditions []model.FilterCondition, now
 		}
 		result = result && value
 	}
-	return result
+	return result, matchedConditions
 }
 
 // ResolveActions 给出这条规则对当前条目的「实际动作」，以及是否真的生效。
@@ -1934,15 +1934,11 @@ func ValidateFilterParamsBody(params FilterWriteParams) error {
 			return ErrInvalidFilter
 		}
 		// 视图不执行动作、只筛条目：动作必须为空（存库时也会被清掉）。
-		// 排序只认 "" / "decision"；「值得读」视图（sort=decision）允许 conditions 为空（all + 无额外条件），
-		// 其它视图仍必须至少有一个条件。
+		// 视图必须有至少一条条件，否则就等于「全部」。
 		if !params.Actions.IsEmpty() {
 			return ErrInvalidFilter
 		}
-		if params.Sort != model.FilterSortDefault && params.Sort != model.FilterSortDecision {
-			return ErrInvalidFilter
-		}
-		if len(params.Conditions) == 0 && params.Sort != model.FilterSortDecision {
+		if len(params.Conditions) == 0 {
 			return ErrInvalidFilter
 		}
 	} else {

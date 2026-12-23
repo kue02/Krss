@@ -176,33 +176,6 @@ func TestAIDecisionHandler_Rescore(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
-// TestEntryHandler_List_InvalidSort sort 仅允许 ""/decision，其余 400；decision 透传到 service。
-func TestEntryHandler_List_InvalidSort(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockService := svcmock.NewMockEntryService(ctrl)
-	h := handler.NewEntryHandlerHelper(mockService, nil)
-	e := newTestEcho()
-
-	// 非法 sort → 400，不触达 service。
-	req := newJSONRequest(http.MethodGet, "/entries?sort=rank", nil)
-	c, rec := newTestContext(e, req)
-	require.NoError(t, h.List(c))
-	require.Equal(t, http.StatusBadRequest, rec.Code)
-
-	// sort=decision → 200，params.Sort 透传。
-	mockService.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, params service.EntryListParams) ([]model.Entry, error) {
-			require.Equal(t, "decision", params.Sort)
-			return nil, nil
-		})
-	req = newJSONRequest(http.MethodGet, "/entries?sort=decision", nil)
-	c, rec = newTestContext(e, req)
-	require.NoError(t, h.List(c))
-	require.Equal(t, http.StatusOK, rec.Code)
-}
-
 type readingProfileResponseJSON struct {
 	Interests string `json:"interests"`
 	Skip      string `json:"skip"`

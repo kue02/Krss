@@ -843,15 +843,6 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create entry_ai_decision table: %w", err)
 	}
 
-	// Migration 50: 保存筛选视图的排序与折叠配置（阅读判定层 v1 §3）。
-	// sort='' = 按最新（现状）；sort='decision' = 按阅读判定排序；fold_low=1 把低判定分条目收进一行。
-	if err := addColumnIfMissing(db, "filters", "sort", `ALTER TABLE filters ADD COLUMN sort TEXT NOT NULL DEFAULT ''`); err != nil {
-		return err
-	}
-	if err := addColumnIfMissing(db, "filters", "fold_low", `ALTER TABLE filters ADD COLUMN fold_low INTEGER NOT NULL DEFAULT 0`); err != nil {
-		return err
-	}
-
 	return nil
 }
 

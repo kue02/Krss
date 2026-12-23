@@ -39,18 +39,6 @@ vi.mock("@/hooks/useFolders", () => ({
   useFolders: vi.fn(() => ({ data: [] })),
 }));
 
-vi.mock("@/hooks/useFilters", () => ({
-  useFilters: vi.fn(() => ({ data: [] })),
-}));
-
-vi.mock("@/hooks/useReadingProfile", () => ({
-  useReadingProfile: vi.fn(() => ({ data: null, failed: false })),
-}));
-
-vi.mock("@/hooks/useDecisionLabels", () => ({
-  useDecisionLabels: vi.fn(() => ({ labels: {}, loaded: true })),
-}));
-
 vi.mock("@/hooks/useAISettings", () => ({
   useAISettings: vi.fn(),
 }));

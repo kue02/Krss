@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getDecisionLabels,
   getReadingProfile,
-  listEntries,
   rescoreDecisions,
   saveReadingProfile,
 } from "@/api";
@@ -114,16 +113,4 @@ describe("阅读判定层 API", () => {
     expect(result.queued).toBe(12);
   });
 
-  it("listEntries 透出 sort=decision 参数", async () => {
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        jsonResponse({ entries: [], hasMore: false }),
-      );
-
-    await listEntries({ viewId: "v1", sort: "decision" });
-
-    const [url] = fetchMock.mock.calls[0]!;
-    expect(url).toBe("/api/entries?viewId=v1&sort=decision");
-  });
 });

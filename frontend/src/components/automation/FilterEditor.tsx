@@ -12,6 +12,7 @@ import {
   FolderClosed,
   Layers,
   ListFilter,
+  LoaderCircle,
   PenLine,
   Plus,
   Rss,
@@ -43,6 +44,8 @@ import {
   FILTER_CONDITION_FIELDS,
   FILTER_CONDITION_OPERATORS,
   FILTER_OPERATORS_WITHOUT_VALUE,
+  describeActions,
+  describeConditions,
   hasAnyAction,
   type FilterActions,
   type FilterCondition,
@@ -169,6 +172,8 @@ export function FilterEditor({
   const [previewResult, setPreviewResult] =
     useState<FilterPreviewResult | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
+  /** 编辑区两个页签：「规则」编辑全部字段，「预览」把干跑结果当一等内容展示 */
+  const [activeTab, setActiveTab] = useState<"rule" | "preview">("rule");
 
   /**
    * 55-14：插件贡献的动作。清单来自 `GET /api/plugins` —— 只把**已启用插件里已启用的动作**
@@ -334,7 +339,7 @@ export function FilterEditor({
         value: "all" as FilterScopeType,
         label: (
           <>
-            <Layers className="size-4" />
+            <Layers className="size-4 shrink-0 max-[440px]:hidden" />
             {t("automation.scope_all")}
           </>
         ),
@@ -343,7 +348,7 @@ export function FilterEditor({
         value: "folder" as FilterScopeType,
         label: (
           <>
-            <FolderClosed className="size-4" />
+            <FolderClosed className="size-4 shrink-0 max-[440px]:hidden" />
             {t("automation.scope_folder")}
           </>
         ),
@@ -352,7 +357,7 @@ export function FilterEditor({
         value: "feed" as FilterScopeType,
         label: (
           <>
-            <Rss className="size-4" />
+            <Rss className="size-4 shrink-0 max-[440px]:hidden" />
             {t("automation.scope_feed")}
           </>
         ),
@@ -364,7 +369,7 @@ export function FilterEditor({
         value: "view" as FilterScopeType,
         label: (
           <>
-            <Eye className="size-4" />
+            <Eye className="size-4 shrink-0 max-[440px]:hidden" />
             {t("automation.scope_view")}
           </>
         ),
@@ -414,12 +419,8 @@ export function FilterEditor({
       return t("automation.invalid");
     }
     if (isView) {
-      // 视图只筛条目：不带任何动作。「按阅读判定」视图允许空条件（= 全部条目进判定分组）；
-      // 其余视图必须有一条条件，否则就等于「全部」。
-      if (
-        payload.conditions.length === 0 &&
-        payload.sort !== "decision"
-      ) {
+      // 视图只筛条目：不带任何动作，且必须有一条条件，否则就等于「全部」。
+      if (payload.conditions.length === 0) {
         return t("automation.view_needs_condition");
       }
     } else {
@@ -477,9 +478,6 @@ export function FilterEditor({
     name: draft.name.trim(),
     kind: isView ? "view" : "rule",
     actions: isView ? {} : draft.actions,
-    // 排序 / 折叠只对视图生效；规则不带这两个字段
-    sort: isView ? (draft.sort === "decision" ? "decision" : "") : undefined,
-    foldLow: isView ? Boolean(draft.foldLow) : undefined,
   });
 
   /**
@@ -494,8 +492,6 @@ export function FilterEditor({
       // 多选订阅：顺序不参与比较，否则「换个点选顺序」会被当成改过
       scopeId: input.scopeId ?? "",
       scopeIds: [...(input.scopeIds ?? [])].sort(),
-      sort: input.sort ?? "",
-      foldLow: Boolean(input.foldLow),
       conditions: (input.conditions ?? []).map((condition) => ({
         logic: condition.logic ?? "or",
         negate: Boolean(condition.negate),
@@ -523,10 +519,17 @@ export function FilterEditor({
     // 52-6：预览不要求名称（后端 /filters/preview 同步放开，见 ValidateFilterParamsBody）
     const error = validate(draft, { requireName: false });
     setValidationError(error);
-    if (error) return;
+    if (error) {
+      setActiveTab("rule");
+      return;
+    }
+    // 立刻切到预览页签：用户马上看到「正在判定…」，而不是站在规则页干等
+    setActiveTab("preview");
     preview.mutate(
       { payload: buildPayload() },
-      { onSuccess: (result) => setPreviewResult(result) },
+      {
+        onSuccess: (result) => setPreviewResult(result),
+      },
     );
   };
 
@@ -652,6 +655,40 @@ export function FilterEditor({
   return (
     <div className="flex h-full min-h-0 flex-col text-foreground">
       <div className="min-h-0 flex-1 space-y-4 overflow-auto px-5 py-5">
+        {/* 规则 | 预览：预览是干跑结果，和规则编辑并列成一等页签，不再缩在角落 */}
+        <SegmentedControl
+          className="w-full [&>button]:min-w-0 [&>button]:flex-1 [&>button]:justify-center"
+          value={activeTab}
+          onValueChange={(value) => setActiveTab(value as "rule" | "preview")}
+          options={[
+            {
+              value: "rule",
+              label: (
+                <>
+                  <ListFilter className="size-4 shrink-0" />
+                  {t("automation.preview_tab_rule")}
+                </>
+              ),
+            },
+            {
+              value: "preview",
+              label: (
+                <>
+                  <Eye className="size-4 shrink-0" />
+                  {t("automation.preview_tab_preview")}
+                  {previewResult && (
+                    <span className="tabular-nums opacity-70">
+                      · {previewResult.matchedCount}
+                    </span>
+                  )}
+                </>
+              ),
+            },
+          ]}
+        />
+
+        {activeTab === "rule" ? (
+          <>
         {/* 基本信息：名称 + 启用 */}
         <SectionCard
           icon={<PenLine className="size-4" />}
@@ -711,10 +748,9 @@ export function FilterEditor({
           title={t("automation.scope")}
         >
           <div className="space-y-3 px-1 py-3">
-            {/* 范围三段：卡片标题已写明「范围」，这里不再重复标签；收成居中一小段（桌面限宽 320，窄屏按可用宽度等分），别拉满整行留出大片空隙 */}
-            <div className="flex justify-center">
+            {/* 范围分段：4 项等分排一行、文字不换行；窄屏收窄左右内边距并隐藏图标，避免把「全部订阅」断成两行 */}
             <SegmentedControl
-              className="w-full max-w-xs [&_button]:flex-1 [&_button]:justify-center"
+              className="w-full [&>button]:min-w-0 [&>button]:flex-1 [&>button]:justify-center [&>button]:px-2 sm:[&>button]:px-3 [&>button]:text-[13px] sm:[&>button]:text-sm"
               value={draft.scopeType}
               onValueChange={(value) =>
                 update({
@@ -726,7 +762,6 @@ export function FilterEditor({
               }
               options={scopeOptions}
             />
-            </div>
             {draft.scopeType === "folder" && (
               // 文件夹范围同样可多选：勾几个分类，规则/视图就作用在这几个分类里的全部订阅上。
               // 多选用「备份与恢复」那种整行富字段（12-23 用户要求），不再用 SettingRow 套一颗朴素按钮。
@@ -831,43 +866,6 @@ export function FilterEditor({
                   onChange={(icon) => update({ icon })}
                 />
               </SettingRow>
-              <SettingRow
-                label={t("automation.view_sort")}
-                hint={t("automation.view_sort_hint")}
-              >
-                <SegmentedControl
-                  value={draft.sort ?? ""}
-                  onValueChange={(value) =>
-                    update({
-                      sort: value,
-                      // 切回默认排序时收起折叠项，避免带上无意义的 foldLow
-                      foldLow: value === "decision" ? draft.foldLow : false,
-                    })
-                  }
-                  options={[
-                    {
-                      value: "",
-                      label: t("automation.view_sort_default"),
-                    },
-                    {
-                      value: "decision",
-                      label: t("automation.view_sort_decision"),
-                    },
-                  ]}
-                />
-              </SettingRow>
-              {draft.sort === "decision" && (
-                <SettingRow
-                  label={t("automation.view_fold_low")}
-                  hint={t("automation.view_fold_low_hint")}
-                >
-                  <HeroSwitch
-                    aria-label={t("automation.view_fold_low")}
-                    isSelected={Boolean(draft.foldLow)}
-                    onChange={(checked) => update({ foldLow: checked })}
-                  />
-                </SettingRow>
-              )}
             </div>
           </SectionCard>
         )}
@@ -1232,74 +1230,223 @@ export function FilterEditor({
           </SectionCard>
         )}
 
-        {/* 预览结果：一次性结果卡，跟着设置页的卡片语言走（不抢 SectionCard 的标题栏） */}
-        {previewResult && (
-          <section className="rounded-2xl border border-border/60 bg-card/30 p-3 shadow-nf-sm">
-            <div className="text-sm font-semibold text-foreground">
+          </>
+        ) : preview.isPending ? (
+          <section
+            className="flex flex-col items-center rounded-2xl border border-border/60 bg-card/30 px-4 py-10 text-center shadow-nf-sm"
+            data-testid="filter-preview-loading"
+          >
+            <LoaderCircle className="size-5 animate-spin text-muted-foreground" />
+            <h3 className="mt-3 text-sm font-medium text-foreground">
+              {t("automation.preview_running")}
+            </h3>
+            <p className="mt-1 max-w-xs text-xs leading-relaxed text-muted-foreground">
+              {t("automation.preview_loading_hint")}
+            </p>
+          </section>
+        ) : previewResult ? (
+          <section
+            className="overflow-hidden rounded-2xl border border-border/60 bg-card/30 shadow-nf-sm"
+            data-testid="filter-preview-panel"
+          >
+            <div className="flex items-center gap-2 border-b border-border/50 px-4 py-3.5">
+              <Eye className="size-4 shrink-0 text-muted-foreground" />
+              <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+                {t("automation.preview_panel_title")}
+              </h3>
+            </div>
+
+            <div className="grid grid-cols-2 divide-x divide-border/50 border-b border-border/50">
+              <div className="px-4 py-3">
+                <div className="text-[11px] text-muted-foreground">
+                  {t("automation.preview_stat_scanned")}
+                </div>
+                <div className="mt-0.5 text-2xl font-semibold tabular-nums tracking-tight text-foreground">
+                  {previewResult.scanned}
+                </div>
+              </div>
+              <div className="px-4 py-3">
+                <div className="text-[11px] text-muted-foreground">
+                  {t("automation.preview_stat_matched")}
+                </div>
+                <div className="mt-0.5 text-2xl font-semibold tabular-nums tracking-tight text-foreground">
+                  {previewResult.matchedCount}
+                </div>
+              </div>
+            </div>
+
+            <div className="border-b border-border/50 px-4 py-2.5 text-xs text-muted-foreground">
               {t("automation.preview_summary", {
                 scanned: previewResult.scanned,
                 matched: previewResult.matchedCount,
               })}
             </div>
-            {previewResult.matchedCount === 0 ? (
-              <div className="mt-1 text-xs text-muted-foreground">
-                {t("automation.preview_empty", {
-                  scanned: previewResult.scanned,
-                })}
-              </div>
-            ) : (
-              <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-                {previewResult.muteCount > 0 && (
-                  <span>
-                    {t("automation.preview_mute", {
-                      count: previewResult.muteCount,
-                    })}
-                  </span>
-                )}
-                {previewResult.markReadCount > 0 && (
-                  <span>
-                    {t("automation.preview_mark_read", {
-                      count: previewResult.markReadCount,
-                    })}
-                  </span>
-                )}
-                {previewResult.starCount > 0 && (
-                  <span>
-                    {t("automation.preview_star", {
-                      count: previewResult.starCount,
-                    })}
-                  </span>
-                )}
-              </div>
-            )}
-            {/* AI 条件在预览里只吃已有判定缓存：这里把「没判成多少条」说清楚 */}
-            {(previewResult.aiSkipped ?? 0) > 0 && (
-              <div className="mt-1 text-xs text-muted-foreground">
-                {t("automation.preview_ai_skipped", {
-                  count: previewResult.aiSkipped ?? 0,
-                })}
-                {(previewResult.aiSkipReasons ?? []).length > 0
-                  ? ` — ${(previewResult.aiSkipReasons ?? []).join("；")}`
-                  : ""}
-              </div>
-            )}
-            {previewResult.matched.length > 0 && (
-              <ul className="mt-2 max-h-40 space-y-0.5 overflow-auto border-t border-border/50 pt-2">
-                {previewResult.matched.map((item) => (
-                  <li
-                    key={item.id}
-                    className="flex items-baseline gap-2 text-xs text-muted-foreground"
-                  >
-                    <span className="shrink-0 text-[11px] opacity-70">
-                      {item.feedTitle}
+
+            <div className="border-b border-border/50 px-4 py-3">
+              {previewResult.matchedCount === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  {t("automation.preview_empty", {
+                    scanned: previewResult.scanned,
+                  })}
+                </p>
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  {previewResult.muteCount > 0 && (
+                    <span className="inline-flex items-center rounded-full border border-border/60 bg-secondary/40 px-2 py-0.5 tabular-nums text-foreground">
+                      {t("automation.preview_mute", {
+                        count: previewResult.muteCount,
+                      })}
                     </span>
-                    <span className="truncate text-foreground">
-                      {item.title}
+                  )}
+                  {previewResult.markReadCount > 0 && (
+                    <span className="inline-flex items-center rounded-full border border-border/60 bg-secondary/40 px-2 py-0.5 tabular-nums text-foreground">
+                      {t("automation.preview_mark_read", {
+                        count: previewResult.markReadCount,
+                      })}
                     </span>
-                  </li>
-                ))}
-              </ul>
+                  )}
+                  {previewResult.starCount > 0 && (
+                    <span className="inline-flex items-center rounded-full border border-border/60 bg-secondary/40 px-2 py-0.5 tabular-nums text-foreground">
+                      {t("automation.preview_star", {
+                        count: previewResult.starCount,
+                      })}
+                    </span>
+                  )}
+                  {isView && (
+                    <span className="text-muted-foreground">
+                      {t("automation.preview_view_only")}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {(previewResult.aiSampleTotal ?? 0) > 0 && (
+              <div className="border-b border-border/50 px-4 py-3">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                  <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />
+                  {t("automation.preview_ai_title")}
+                </div>
+                <div className="mt-1 text-xs tabular-nums text-foreground">
+                  {t("automation.preview_ai_samples", {
+                    judged: previewResult.aiJudged ?? 0,
+                    total: previewResult.aiSampleTotal ?? 0,
+                    new: previewResult.aiNew ?? 0,
+                    cached: previewResult.aiCached ?? 0,
+                    unjudged: previewResult.aiUnjudged ?? 0,
+                  })}
+                </div>
+                {(previewResult.aiSkipReasons ?? []).length > 0 && (
+                  <div className="mt-2">
+                    <div className="text-[11px] text-muted-foreground">
+                      {t("automation.preview_ai_reasons")}
+                    </div>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] leading-relaxed text-muted-foreground">
+                      {(previewResult.aiSkipReasons ?? []).map((reason, index) => (
+                        <li key={index}>{reason}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
             )}
+
+            <div className="px-4 py-3">
+              <div className="flex items-baseline justify-between gap-2">
+                <h4 className="text-xs font-medium text-foreground">
+                  {t("automation.preview_matches_title")}
+                </h4>
+                <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                  {t("automation.preview_matches_count", {
+                    shown: previewResult.matched.length,
+                    total: previewResult.matchedCount,
+                  })}
+                </span>
+              </div>
+              {previewResult.matched.length === 0 ? (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {t("automation.preview_empty", {
+                    scanned: previewResult.scanned,
+                  })}
+                </p>
+              ) : (
+                <ul className="mt-2 space-y-2">
+                  {previewResult.matched.map((item) => {
+                    const reasons = item.matchedConditions ?? [];
+                    const actionText = describeActions(item.actions, t);
+                    const hasActions = actionText.length > 0;
+                    return (
+                      <li
+                        key={item.id}
+                        className="rounded-[var(--radius)] border border-border/50 bg-background/40 px-3 py-2"
+                      >
+                        <div className="truncate text-sm font-medium text-foreground">
+                          {item.title || t("automation.preview_untitled")}
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                          {item.feedTitle}
+                        </div>
+                        {(reasons.length > 0 || hasActions) && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            {reasons.length > 0 && (
+                              <>
+                                <span className="text-[11px] text-muted-foreground">
+                                  {t("automation.preview_reason_label")}
+                                </span>
+                                {reasons.map((condition, index) => (
+                                  <span
+                                    key={index}
+                                    className="inline-flex max-w-full items-center rounded-full border border-border/60 bg-secondary/40 px-2 py-0.5 text-[11px] text-foreground/80"
+                                  >
+                                    <span className="truncate">
+                                      {describeConditions([condition], t)}
+                                    </span>
+                                  </span>
+                                ))}
+                              </>
+                            )}
+                            {hasActions && (
+                              <>
+                                <span className="text-[11px] text-muted-foreground">
+                                  {t("automation.preview_action_label")}
+                                </span>
+                                <span className="inline-flex max-w-full items-center rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                                  <span className="truncate">{actionText}</span>
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </section>
+        ) : (
+          <section className="flex flex-col items-center rounded-2xl border border-dashed border-border/70 bg-card/20 px-4 py-10 text-center">
+            <span className="flex size-9 items-center justify-center rounded-full bg-secondary/60 text-muted-foreground">
+              <Eye className="size-4" />
+            </span>
+            <h3 className="mt-3 text-sm font-medium text-foreground">
+              {t("automation.preview_tab_empty_title")}
+            </h3>
+            <p className="mt-1 max-w-xs text-xs leading-relaxed text-muted-foreground">
+              {t("automation.preview_tab_empty_desc")}
+            </p>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="mt-4"
+              isDisabled={preview.isPending}
+              onPress={handlePreview}
+            >
+              <Eye className="size-3.5" />
+              {preview.isPending
+                ? t("automation.preview_running")
+                : t("automation.preview")}
+            </Button>
           </section>
         )}
 
@@ -1313,33 +1460,39 @@ export function FilterEditor({
       </div>
 
       {/* 底部常驻操作区 */}
-      <div className="flex items-center gap-2 border-t border-border/60 bg-card/30 px-5 py-3">
+      <div className="flex flex-wrap items-center gap-2 border-t border-border/60 bg-card/30 px-4 py-3 sm:px-5">
         <Button
           size="sm"
-          variant="outline"
+          variant="secondary"
+          className="flex-1 justify-center sm:flex-none sm:min-w-[7.5rem]"
           isDisabled={preview.isPending}
           onPress={handlePreview}
         >
+          <Eye className="size-3.5" />
           {preview.isPending
             ? t("automation.preview_running")
-            : t("automation.preview")}
+            : previewResult
+              ? t("automation.preview_again")
+              : t("automation.preview")}
         </Button>
-        <div className="flex-1" />
-        {/* 56-14：插件往底栏加的按钮（这个挂点没有贡献就不占位）。
-            点击先走 beforeInvoke 保存这份草稿：新建规则时还没 id，直接推就是一条
-            「没有规则的推送」；保存成功才继续调用，返回的新 id 补进 selection。 */}
-        <PluginSlot
-          surface="filter.editor.footer"
-          variant="toolbar"
-          selection={filterSelection(filterId)}
-          beforeInvoke={async () => filterSelection(await saveDraft())}
-        />
-        <Button size="sm" variant="ghost" onPress={onCancel}>
-          {t("automation.cancel")}
-        </Button>
-        <Button size="sm" variant="primary" isDisabled={saving} onPress={handleSubmit}>
-          {saving ? t("automation.saving") : t("automation.save")}
-        </Button>
+        <div className="hidden flex-1 sm:block" />
+        <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
+          {/* 56-14：插件往底栏加的按钮（这个挂点没有贡献就不占位）。
+              点击先走 beforeInvoke 保存这份草稿：新建规则时还没 id，直接推就是一条
+              「没有规则的推送」；保存成功才继续调用，返回的新 id 补进 selection。 */}
+          <PluginSlot
+            surface="filter.editor.footer"
+            variant="toolbar"
+            selection={filterSelection(filterId)}
+            beforeInvoke={async () => filterSelection(await saveDraft())}
+          />
+          <Button size="sm" variant="ghost" onPress={onCancel}>
+            {t("automation.cancel")}
+          </Button>
+          <Button size="sm" variant="primary" isDisabled={saving} onPress={handleSubmit}>
+            {saving ? t("automation.saving") : t("automation.save")}
+          </Button>
+        </div>
       </div>
     </div>
   );
