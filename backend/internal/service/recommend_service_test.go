@@ -1,0 +1,218 @@
+package service
+
+import (
+	"context"
+	"math"
+	"testing"
+	"time"
+
+	"krss/backend/internal/model"
+	"krss/backend/internal/repository"
+
+	"github.com/stretchr/testify/require"
+)
+
+type fakeRecommendEntries struct {
+	candidates []repository.RecommendedCandidate
+	stats      map[int64]repository.FeedFeedbackStat
+}
+
+func (f *fakeRecommendEntries) ListRecommendedCandidates(_ context.Context, _ time.Time, _ int) ([]repository.RecommendedCandidate, error) {
+	return f.candidates, nil
+}
+
+func (f *fakeRecommendEntries) FeedFeedbackStats(_ context.Context, _ time.Time) (map[int64]repository.FeedFeedbackStat, error) {
+	return f.stats, nil
+}
+
+type fakeRecommendDecisions struct {
+	byID map[int64]model.EntryAIDecision
+}
+
+func (f *fakeRecommendDecisions) GetByEntryIDs(_ context.Context, _ []int64) (map[int64]model.EntryAIDecision, error) {
+	return f.byID, nil
+}
+
+type fakeProfileSource struct {
+	profile *ReadingProfile
+}
+
+func (f *fakeProfileSource) GetReadingProfile(_ context.Context) (*ReadingProfile, error) {
+	return f.profile, nil
+}
+
+func testRecommendEntry(id, feedID int64, published time.Time, starred bool) model.Entry {
+	title := "标题"
+	url := "https://example.com/" + string(rune('a'+id%26))
+	e := model.Entry{ID: id, FeedID: feedID, Title: &title, URL: &url, PublishedAt: &published, Starred: starred}
+	return e
+}
+
+func TestSourceScore(t *testing.T) {
+	// 全正反馈 → 正分；全负反馈 → 负分。
+	positive := repository.FeedFeedbackStat{Starred: 3, ReadCompleted: 2, Muted: 0, Folded: 0, NotInterested: 0}
+	require.Greater(t, sourceScore(positive), 0.0)
+
+	negative := repository.FeedFeedbackStat{Starred: 0, ReadCompleted: 0, Muted: 2, Folded: 1, NotInterested: 2}
+	require.Less(t, sourceScore(negative), 0.0)
+
+	// 无信号 → clearFactor=0，来源分为 0。
+	require.Zero(t, sourceScore(repository.FeedFeedbackStat{}))
+}
+
+func TestScoreEntry_Judged(t *testing.T) {
+	now := time.Now()
+	svc := &recommendService{now: func() time.Time { return now }}
+	entry := testRecommendEntry(1, 1, now.Add(-2*time.Hour), false)
+
+	// 高 want、低 skip → 高得分。
+	high := svc.scoreEntry(entry, model.EntryAIDecision{Want: 0.9, SkipProb: 0.1}, true, 0.1, now, false)
+	require.Greater(t, high, 0.5)
+
+	// skip_prob 恰在门槛 0.62：neg 为 0；0.8 才产生负向折减。
+	at := svc.scoreEntry(entry, model.EntryAIDecision{Want: 0.9, SkipProb: 0.62}, true, 0.1, now, false)
+	above := svc.scoreEntry(entry, model.EntryAIDecision{Want: 0.9, SkipProb: 0.8}, true, 0.1, now, false)
+	require.Greater(t, at, above)
+
+	// 无判定：走无判定公式 0.55*exp(-age/36)+source+state。
+	none := svc.scoreEntry(entry, model.EntryAIDecision{}, false, 0.1, now, false)
+	age := now.Sub(publishedAt(entry)).Hours()
+	expected := recommendNoJudgmentFreshness*math.Exp(-age/recommendFreshnessDecayHours) + 0.1
+	require.InDelta(t, expected, none, 1e-9)
+
+	// clamp：极端正值压到 1，极端负值压到 0。
+	require.Equal(t, 1.0, svc.scoreEntry(entry, model.EntryAIDecision{Want: 1, SkipProb: 0}, true, 10, now, false))
+	require.Equal(t, 0.0, svc.scoreEntry(entry, model.EntryAIDecision{Want: 0, SkipProb: 1}, true, -10, now, false))
+}
+
+func TestScoreEntry_BasicWhenProfileEmpty(t *testing.T) {
+	now := time.Now()
+	svc := &recommendService{now: func() time.Time { return now }}
+	entry := testRecommendEntry(1, 1, now.Add(-2*time.Hour), false)
+	// 画像为空强制基础公式：即使有判定也不取 interest/neg。
+	basic := svc.scoreEntry(entry, model.EntryAIDecision{Want: 0.9, SkipProb: 0.9}, true, 0.1, now, true)
+	age := now.Sub(publishedAt(entry)).Hours()
+	expected := recommendNoJudgmentFreshness*math.Exp(-age/recommendFreshnessDecayHours) + 0.1
+	require.InDelta(t, expected, basic, 1e-9)
+}
+
+func TestDiversifyRecommend_PerFeedLimit(t *testing.T) {
+	now := time.Now()
+	items := make([]scoredEntry, 0, 6)
+	for i := 1; i <= 6; i++ {
+		entry := testRecommendEntry(int64(i), 100, now.Add(-time.Hour), false)
+		items = append(items, scoredEntry{cand: repository.RecommendedCandidate{Entry: entry, FeedTitle: "同订阅"}, score: float64(10 - i)})
+	}
+	out := diversifyRecommend(items)
+	require.Len(t, out, 6)
+	// 前 20 名窗口内同订阅最多 5 条：前 5 名在前，第 6 条顺延到末尾。
+	require.Equal(t, int64(1), out[0].cand.Entry.ID)
+	require.Equal(t, int64(5), out[4].cand.Entry.ID)
+	require.Equal(t, int64(6), out[5].cand.Entry.ID)
+}
+
+func TestBuildRecommendReasons(t *testing.T) {
+	now := time.Now()
+	stat := repository.FeedFeedbackStat{Starred: 3}
+
+	// 有判定 + 有主题 + 正向来源 + 新鲜 + 星标过：interest 优先，最终 ≤3。
+	se := scoredEntry{
+		cand:       repository.RecommendedCandidate{Entry: testRecommendEntry(1, 1, now.Add(-1*time.Hour), false), FeedTitle: "科技周刊"},
+		hasDecision: true,
+		decision:   model.EntryAIDecision{Want: 0.8, SkipProb: 0.1, Topic: "机器学习"},
+		source:     0.1,
+	}
+	reasons := buildRecommendReasons(se, stat, now)
+	require.LessOrEqual(t, len(reasons), 3)
+	require.Equal(t, "interest", reasons[0].Type)
+	require.Equal(t, "符合画像「机器学习」", reasons[0].Label)
+	require.Equal(t, "positive", reasons[0].Impact)
+
+	// 负向 skip → interest 负向理由。
+	se.decision = model.EntryAIDecision{Want: 0.2, SkipProb: 0.8}
+	reasons = buildRecommendReasons(se, repository.FeedFeedbackStat{}, now)
+	require.Equal(t, "interest", reasons[0].Type)
+	require.Equal(t, "命中画像「不想看」· 已降权", reasons[0].Label)
+	require.Equal(t, "negative", reasons[0].Impact)
+
+	// 无判定 + 20h 前：freshness 走「N 小时前」，并带 fallback。
+	seNone := scoredEntry{cand: repository.RecommendedCandidate{Entry: testRecommendEntry(2, 2, now.Add(-20*time.Hour), false), FeedTitle: "B"}, source: 0}
+	reasons = buildRecommendReasons(seNone, repository.FeedFeedbackStat{}, now)
+	require.Contains(t, reasonTypes(reasons), "freshness")
+	require.Contains(t, reasonTypes(reasons), "fallback")
+	require.Equal(t, "还没判定 · 按新鲜度排序", reasons[len(reasons)-1].Label)
+
+	// 无判定 + 1h 前：freshness 走「刚发布」，来源分 ≥0.05 给正向 source 理由。
+	seFresh := scoredEntry{cand: repository.RecommendedCandidate{Entry: testRecommendEntry(3, 3, now.Add(-1*time.Hour), false), FeedTitle: "周刊C"}, source: 0.06}
+	reasons = buildRecommendReasons(seFresh, repository.FeedFeedbackStat{}, now)
+	require.Contains(t, reasonTypes(reasons), "source")
+	require.Contains(t, reasonTypes(reasons), "freshness")
+	require.Contains(t, reasons[0].Label, "周刊C")
+	for _, r := range reasons {
+		if r.Type == "freshness" {
+			require.Contains(t, r.Label, "刚发布")
+		}
+	}
+
+	// 来源分 ≤ -0.05：negative source 理由。
+	seNeg := scoredEntry{cand: repository.RecommendedCandidate{Entry: testRecommendEntry(4, 4, now.Add(-5*time.Hour), false), FeedTitle: "号D"}, source: -0.06}
+	reasons = buildRecommendReasons(seNeg, repository.FeedFeedbackStat{}, now)
+	require.Contains(t, reasonTypes(reasons), "source")
+	require.Equal(t, "negative", reasons[0].Impact)
+}
+
+func reasonTypes(reasons []RecommendReason) []string {
+	out := make([]string, len(reasons))
+	for i, r := range reasons {
+		out[i] = r.Type
+	}
+	return out
+}
+
+func TestListRecommended_Integration(t *testing.T) {
+	now := time.Now()
+	entries := []repository.RecommendedCandidate{
+		{Entry: testRecommendEntry(1, 1, now.Add(-1*time.Hour), false), FeedTitle: "A"},
+		{Entry: testRecommendEntry(2, 2, now.Add(-5*time.Hour), true), FeedTitle: "B"},
+		{Entry: testRecommendEntry(3, 3, now.Add(-20*time.Hour), false), FeedTitle: "C"},
+	}
+	entries[0].Entry.Starred = false
+	entries[1].Entry.Starred = true
+
+	svc := NewRecommendService(
+		&fakeRecommendEntries{candidates: entries, stats: map[int64]repository.FeedFeedbackStat{}},
+		&fakeRecommendDecisions{byID: map[int64]model.EntryAIDecision{
+			1: {Want: 0.8, SkipProb: 0.1, Topic: "编程"},
+		}},
+		&fakeProfileSource{profile: &ReadingProfile{Interests: "编程", Skip: "广告"}},
+	)
+	result, err := svc.ListRecommended(context.Background(), 10, 0)
+	require.NoError(t, err)
+	require.Len(t, result.Entries, 3)
+	require.Equal(t, 3, result.Total)
+	require.Equal(t, 1, result.Decided)
+	require.False(t, result.ProfileEmpty)
+	require.False(t, result.Basic)
+	require.NotEmpty(t, result.Reasons[1])
+
+	// 分页：offset 截断。
+	result, err = svc.ListRecommended(context.Background(), 1, 1)
+	require.NoError(t, err)
+	require.Len(t, result.Entries, 1)
+	require.Equal(t, 3, result.Total)
+
+	// 画像为空 → profileEmpty/basic=true。
+	emptySvc := NewRecommendService(
+		&fakeRecommendEntries{candidates: entries, stats: map[int64]repository.FeedFeedbackStat{}},
+		&fakeRecommendDecisions{byID: map[int64]model.EntryAIDecision{}},
+		&fakeProfileSource{profile: &ReadingProfile{}},
+	)
+	result, err = emptySvc.ListRecommended(context.Background(), 10, 0)
+	require.NoError(t, err)
+	require.True(t, result.ProfileEmpty)
+	require.True(t, result.Basic)
+
+	count, err := emptySvc.CountRecommended(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 3, count)
+}

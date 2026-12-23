@@ -177,6 +177,21 @@ func (mr *MockEntryRepositoryMockRecorder) FeedEntryStats(ctx, feedID any) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FeedEntryStats", reflect.TypeOf((*MockEntryRepository)(nil).FeedEntryStats), ctx, feedID)
 }
 
+// FeedFeedbackStats mocks base method.
+func (m *MockEntryRepository) FeedFeedbackStats(ctx context.Context, since time.Time) (map[int64]repository.FeedFeedbackStat, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FeedFeedbackStats", ctx, since)
+	ret0, _ := ret[0].(map[int64]repository.FeedFeedbackStat)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FeedFeedbackStats indicates an expected call of FeedFeedbackStats.
+func (mr *MockEntryRepositoryMockRecorder) FeedFeedbackStats(ctx, since any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FeedFeedbackStats", reflect.TypeOf((*MockEntryRepository)(nil).FeedFeedbackStats), ctx, since)
+}
+
 // GetAllUnreadCounts mocks base method.
 func (m *MockEntryRepository) GetAllUnreadCounts(ctx context.Context) ([]repository.UnreadCount, error) {
 	m.ctrl.T.Helper()
@@ -252,6 +267,21 @@ func (mr *MockEntryRepositoryMockRecorder) GetStarredCount(ctx, contentType any)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetStarredCount", reflect.TypeOf((*MockEntryRepository)(nil).GetStarredCount), ctx, contentType)
 }
 
+// LatestFeedbackSignalAt mocks base method.
+func (m *MockEntryRepository) LatestFeedbackSignalAt(ctx context.Context) (*time.Time, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LatestFeedbackSignalAt", ctx)
+	ret0, _ := ret[0].(*time.Time)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// LatestFeedbackSignalAt indicates an expected call of LatestFeedbackSignalAt.
+func (mr *MockEntryRepositoryMockRecorder) LatestFeedbackSignalAt(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LatestFeedbackSignalAt", reflect.TypeOf((*MockEntryRepository)(nil).LatestFeedbackSignalAt), ctx)
+}
+
 // List mocks base method.
 func (m *MockEntryRepository) List(ctx context.Context, filter repository.EntryListFilter) ([]model.Entry, error) {
 	m.ctrl.T.Helper()
@@ -282,6 +312,36 @@ func (mr *MockEntryRepositoryMockRecorder) ListPodcastProgress(ctx any) *gomock.
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListPodcastProgress", reflect.TypeOf((*MockEntryRepository)(nil).ListPodcastProgress), ctx)
 }
 
+// ListRecentFeedbackSamples mocks base method.
+func (m *MockEntryRepository) ListRecentFeedbackSamples(ctx context.Context, positiveLimit, negativeLimit int) ([]repository.FeedbackSample, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListRecentFeedbackSamples", ctx, positiveLimit, negativeLimit)
+	ret0, _ := ret[0].([]repository.FeedbackSample)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListRecentFeedbackSamples indicates an expected call of ListRecentFeedbackSamples.
+func (mr *MockEntryRepositoryMockRecorder) ListRecentFeedbackSamples(ctx, positiveLimit, negativeLimit any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListRecentFeedbackSamples", reflect.TypeOf((*MockEntryRepository)(nil).ListRecentFeedbackSamples), ctx, positiveLimit, negativeLimit)
+}
+
+// ListRecommendedCandidates mocks base method.
+func (m *MockEntryRepository) ListRecommendedCandidates(ctx context.Context, since time.Time, limit int) ([]repository.RecommendedCandidate, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListRecommendedCandidates", ctx, since, limit)
+	ret0, _ := ret[0].([]repository.RecommendedCandidate)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListRecommendedCandidates indicates an expected call of ListRecommendedCandidates.
+func (mr *MockEntryRepositoryMockRecorder) ListRecommendedCandidates(ctx, since, limit any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListRecommendedCandidates", reflect.TypeOf((*MockEntryRepository)(nil).ListRecommendedCandidates), ctx, since, limit)
+}
+
 // MarkAllAsRead mocks base method.
 func (m *MockEntryRepository) MarkAllAsRead(ctx context.Context, feedID, folderID *int64, contentType *string) error {
 	m.ctrl.T.Helper()
@@ -294,6 +354,36 @@ func (m *MockEntryRepository) MarkAllAsRead(ctx context.Context, feedID, folderI
 func (mr *MockEntryRepositoryMockRecorder) MarkAllAsRead(ctx, feedID, folderID, contentType any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkAllAsRead", reflect.TypeOf((*MockEntryRepository)(nil).MarkAllAsRead), ctx, feedID, folderID, contentType)
+}
+
+// MarkOpened mocks base method.
+func (m *MockEntryRepository) MarkOpened(ctx context.Context, id int64) (int, time.Time, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MarkOpened", ctx, id)
+	ret0, _ := ret[0].(int)
+	ret1, _ := ret[1].(time.Time)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// MarkOpened indicates an expected call of MarkOpened.
+func (mr *MockEntryRepositoryMockRecorder) MarkOpened(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkOpened", reflect.TypeOf((*MockEntryRepository)(nil).MarkOpened), ctx, id)
+}
+
+// MarkReadComplete mocks base method.
+func (m *MockEntryRepository) MarkReadComplete(ctx context.Context, id int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MarkReadComplete", ctx, id)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// MarkReadComplete indicates an expected call of MarkReadComplete.
+func (mr *MockEntryRepositoryMockRecorder) MarkReadComplete(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkReadComplete", reflect.TypeOf((*MockEntryRepository)(nil).MarkReadComplete), ctx, id)
 }
 
 // MoveFeedEntries mocks base method.
@@ -355,6 +445,20 @@ func (m *MockEntryRepository) SearchEntries(ctx context.Context, p repository.Se
 func (mr *MockEntryRepositoryMockRecorder) SearchEntries(ctx, p any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SearchEntries", reflect.TypeOf((*MockEntryRepository)(nil).SearchEntries), ctx, p)
+}
+
+// SetNotInterested mocks base method.
+func (m *MockEntryRepository) SetNotInterested(ctx context.Context, id int64, value bool) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetNotInterested", ctx, id, value)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetNotInterested indicates an expected call of SetNotInterested.
+func (mr *MockEntryRepositoryMockRecorder) SetNotInterested(ctx, id, value any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetNotInterested", reflect.TypeOf((*MockEntryRepository)(nil).SetNotInterested), ctx, id, value)
 }
 
 // UpdateManyReadStatus mocks base method.

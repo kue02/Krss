@@ -58,7 +58,7 @@ func TestComposeReadingDecision(t *testing.T) {
 		"want": {Probabilities: map[string]float64{"3": 1.0}, Confidence: &conf},
 		"skip": {Noul: float64Ptr(0.2)},
 	}
-	score := composeReadingDecision(answers, "jev-latest")
+	score := composeReadingDecision(answers, "jev-latest", nil)
 	require.InDelta(t, 1.0, score.Want, 1e-9)
 	require.InDelta(t, 0.2, score.SkipProb, 1e-9)
 	require.InDelta(t, 0.85, score.Confidence, 1e-9)
@@ -70,7 +70,7 @@ func TestComposeReadingDecision(t *testing.T) {
 		"want": {Score: float64Ptr(1)},
 		"skip": {Noul: float64Ptr(0.4), Confidence: &skipConf},
 	}
-	score2 := composeReadingDecision(answers2, "m")
+	score2 := composeReadingDecision(answers2, "m", nil)
 	require.InDelta(t, 0.6, score2.Confidence, 1e-9)
 }
 

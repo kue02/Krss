@@ -1,0 +1,152 @@
+package handler_test
+
+import (
+	"context"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+
+	"krss/backend/internal/handler"
+	"krss/backend/internal/model"
+	"krss/backend/internal/service"
+	"krss/backend/internal/service/mock"
+)
+
+type fakeRecommendService struct {
+	result *service.RecommendResult
+	count  int
+}
+
+func (f *fakeRecommendService) ListRecommended(_ context.Context, _, _ int) (*service.RecommendResult, error) {
+	return f.result, nil
+}
+
+func (f *fakeRecommendService) CountRecommended(_ context.Context) (int, error) {
+	return f.count, nil
+}
+
+func TestEntryHandler_MarkOpened(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockService := mock.NewMockEntryService(ctrl)
+	h := handler.NewEntryHandlerHelper(mockService, nil)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodPost, "/entries/123/open", nil)
+	c, rec := newTestContext(e, req)
+	setPathParams(c, map[string]string{"id": "123"})
+
+	openedAt := time.Now().UTC()
+	mockService.EXPECT().MarkOpened(gomock.Any(), int64(123)).Return(2, openedAt, nil)
+
+	require.NoError(t, h.MarkOpened(c))
+	var resp handler.OpenEntryResponse
+	assertJSONResponse(t, rec, http.StatusOK, &resp)
+	require.Equal(t, "123", resp.EntryID)
+	require.Equal(t, 2, resp.OpenCount)
+	require.NotEmpty(t, resp.OpenedAt)
+}
+
+func TestEntryHandler_MarkReadComplete(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockService := mock.NewMockEntryService(ctrl)
+	h := handler.NewEntryHandlerHelper(mockService, nil)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodPost, "/entries/123/read-complete", nil)
+	c, rec := newTestContext(e, req)
+	setPathParams(c, map[string]string{"id": "123"})
+
+	mockService.EXPECT().MarkReadComplete(gomock.Any(), int64(123)).Return(nil)
+
+	require.NoError(t, h.MarkReadComplete(c))
+	var resp handler.ReadCompleteResponse
+	assertJSONResponse(t, rec, http.StatusOK, &resp)
+	require.Equal(t, "123", resp.EntryID)
+	require.True(t, resp.ReadCompleted)
+	require.True(t, resp.Read)
+}
+
+func TestEntryHandler_MarkNotInterested(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockService := mock.NewMockEntryService(ctrl)
+	h := handler.NewEntryHandlerHelper(mockService, nil)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodPost, "/entries/123/not-interested", map[string]bool{"value": true})
+	c, rec := newTestContext(e, req)
+	setPathParams(c, map[string]string{"id": "123"})
+
+	mockService.EXPECT().MarkNotInterested(gomock.Any(), int64(123), true).Return(nil)
+
+	require.NoError(t, h.MarkNotInterested(c))
+	var resp handler.NotInterestedResponse
+	assertJSONResponse(t, rec, http.StatusOK, &resp)
+	require.Equal(t, "123", resp.EntryID)
+	require.True(t, resp.NotInterested)
+}
+
+func TestEntryHandler_MarkNotInterested_MissingValue(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockService := mock.NewMockEntryService(ctrl)
+	h := handler.NewEntryHandlerHelper(mockService, nil)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodPost, "/entries/123/not-interested", map[string]string{})
+	c, rec := newTestContext(e, req)
+	setPathParams(c, map[string]string{"id": "123"})
+
+	require.NoError(t, h.MarkNotInterested(c))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestEntryHandler_ListRecommended(t *testing.T) {
+	mockService := mock.NewMockEntryService(gomock.NewController(t))
+	title := "推荐文章"
+	entries := []model.Entry{{ID: 1, FeedID: 1, Title: &title}}
+	recommend := &fakeRecommendService{result: &service.RecommendResult{
+		Entries:      entries,
+		Reasons:      map[int64][]service.RecommendReason{1: {{Type: "interest", Label: "符合画像「编程」", Impact: "positive"}}},
+		Decided:      1,
+		Total:        3,
+		ProfileEmpty: false,
+		Basic:        false,
+	}}
+	h := handler.NewEntryHandlerHelper(mockService, nil).WithRecommend(recommend)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodGet, "/entries?contentType=recommended&limit=10", nil)
+	c, rec := newTestContext(e, req)
+
+	require.NoError(t, h.List(c))
+	var resp handler.RecommendListResponse
+	assertJSONResponse(t, rec, http.StatusOK, &resp)
+	require.Len(t, resp.Entries, 1)
+	require.Equal(t, "符合画像「编程」", resp.Entries[0].Reasons[0].Label)
+	require.NotNil(t, resp.Recommendation)
+	require.Equal(t, 3, resp.Recommendation.Total)
+	require.Equal(t, 3, resp.Recommendation.CandidateTotal)
+	require.Equal(t, 1, resp.Recommendation.Decided)
+	require.False(t, resp.Recommendation.Basic)
+}
+
+func TestEntryHandler_CountRecommended(t *testing.T) {
+	mockService := mock.NewMockEntryService(gomock.NewController(t))
+	recommend := &fakeRecommendService{count: 5}
+	h := handler.NewEntryHandlerHelper(mockService, nil).WithRecommend(recommend)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodGet, "/entries/count?contentType=recommended", nil)
+	c, rec := newTestContext(e, req)
+
+	require.NoError(t, h.Count(c))
+	var resp handler.EntryCountResponse
+	assertJSONResponse(t, rec, http.StatusOK, &resp)
+	require.Equal(t, 5, resp.Count)
+}

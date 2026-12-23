@@ -881,6 +881,30 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
+	// Migration 53: 推荐视图 v1 —— 阅读反馈信号（entries）。
+	//   not_interested：用户在条目菜单里点「不感兴趣」（可撤销；只从推荐候选剔除，正常列表仍显示）。
+	//   read_completed：读完信号（正文滚到 ≥90% / 播客进度 ≥90%）；标回未读时随之清零。
+	//   opened_at / open_count：打开详情的最近一次时间与累计次数（open 只统计，不进来源分权重）。
+	// 全是新增列 + 默认值 ⇒ 老库升级零变化。
+	if err := addColumnIfMissing(db, "entries", "not_interested", `ALTER TABLE entries ADD COLUMN not_interested INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(db, "entries", "read_completed", `ALTER TABLE entries ADD COLUMN read_completed INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(db, "entries", "opened_at", `ALTER TABLE entries ADD COLUMN opened_at DATETIME NULL`); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(db, "entries", "open_count", `ALTER TABLE entries ADD COLUMN open_count INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+
+	// Migration 54: 阅读判定主题名（推荐视图 v1 · T）—— entry_ai_decision.topic。
+	// 命中画像里的哪一条主题（画像 interests 拆条后多问一个 choice 落库）；none/越界存空串。
+	if err := addColumnIfMissing(db, "entry_ai_decision", "topic", `ALTER TABLE entry_ai_decision ADD COLUMN topic TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+
 	return nil
 }
 

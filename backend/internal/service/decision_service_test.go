@@ -28,7 +28,7 @@ type fakeDecisionAI struct {
 
 func (f *fakeDecisionAI) ReadingDecisionSceneReady(context.Context) bool { return f.ready }
 
-func (f *fakeDecisionAI) JudgeReadingDecision(_ context.Context, _, _, _, _ string) (*service.ReadingDecisionScore, error) {
+func (f *fakeDecisionAI) JudgeReadingDecision(_ context.Context, _, _, _, _, _ string) (*service.ReadingDecisionScore, error) {
 	atomic.AddInt32(&f.calls, 1)
 	return f.score, nil
 }

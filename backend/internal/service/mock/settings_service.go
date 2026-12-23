@@ -57,6 +57,20 @@ func (mr *MockSettingsServiceMockRecorder) ClearAnubisCookies(ctx any) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClearAnubisCookies", reflect.TypeOf((*MockSettingsService)(nil).ClearAnubisCookies), ctx)
 }
 
+// ClearReadingProfileLearned mocks base method.
+func (m *MockSettingsService) ClearReadingProfileLearned(ctx context.Context) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClearReadingProfileLearned", ctx)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ClearReadingProfileLearned indicates an expected call of ClearReadingProfileLearned.
+func (mr *MockSettingsServiceMockRecorder) ClearReadingProfileLearned(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClearReadingProfileLearned", reflect.TypeOf((*MockSettingsService)(nil).ClearReadingProfileLearned), ctx)
+}
+
 // ExportSettings mocks base method.
 func (m *MockSettingsService) ExportSettings(ctx context.Context) (*service.SettingsExport, error) {
 	m.ctrl.T.Helper()
@@ -385,6 +399,20 @@ func (m *MockSettingsService) SetReadingProfile(ctx context.Context, profile *se
 func (mr *MockSettingsServiceMockRecorder) SetReadingProfile(ctx, profile any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetReadingProfile", reflect.TypeOf((*MockSettingsService)(nil).SetReadingProfile), ctx, profile)
+}
+
+// SetReadingProfileLearned mocks base method.
+func (m *MockSettingsService) SetReadingProfileLearned(ctx context.Context, learned, learnedAt string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetReadingProfileLearned", ctx, learned, learnedAt)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetReadingProfileLearned indicates an expected call of SetReadingProfileLearned.
+func (mr *MockSettingsServiceMockRecorder) SetReadingProfileLearned(ctx, learned, learnedAt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetReadingProfileLearned", reflect.TypeOf((*MockSettingsService)(nil).SetReadingProfileLearned), ctx, learned, learnedAt)
 }
 
 // SetUISettings mocks base method.

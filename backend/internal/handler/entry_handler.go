@@ -21,6 +21,7 @@ type EntryHandler struct {
 	service            service.EntryService
 	readabilityService service.ReadabilityService
 	qualityScorer      service.QualityAutoScorer
+	recommend          service.RecommendService
 }
 
 func NewEntryHandler(service service.EntryService, readabilityService service.ReadabilityService, qualityScorer ...service.QualityAutoScorer) *EntryHandler {
@@ -28,6 +29,12 @@ func NewEntryHandler(service service.EntryService, readabilityService service.Re
 	if len(qualityScorer) > 0 {
 		h.qualityScorer = qualityScorer[0]
 	}
+	return h
+}
+
+// WithRecommend 装配推荐视图服务（contentType=recommended 的列表/计数分支用）。
+func (h *EntryHandler) WithRecommend(recommend service.RecommendService) *EntryHandler {
+	h.recommend = recommend
 	return h
 }
 
@@ -41,6 +48,10 @@ func (h *EntryHandler) RegisterRoutes(g *echo.Group) {
 	g.PATCH("/entries/:id/read", h.UpdateReadStatus)
 	g.PATCH("/entries/:id/starred", h.UpdateStarredStatus)
 	g.POST("/entries/:id/unmute", h.Unmute)
+	// 推荐视图 v1 · 阅读反馈信号：打开 / 读完 / 不感兴趣（可撤销）。
+	g.POST("/entries/:id/open", h.MarkOpened)
+	g.POST("/entries/:id/read-complete", h.MarkReadComplete)
+	g.POST("/entries/:id/not-interested", h.MarkNotInterested)
 	g.POST("/entries/:id/fetch-readable", h.FetchReadable)
 	g.POST("/entries/:id/quality/rescore", h.RescoreQuality)
 	g.GET("/entries/:id/original-site", h.OriginalSite)
@@ -71,7 +82,12 @@ type entryResponse struct {
 	// Muted 条目是被过滤规则静音的（列表默认隐藏，可在「已静音」里回看）。
 	Muted    bool    `json:"muted"`
 	Folded   bool    `json:"folded"`
-	FilterID *string `json:"filterId,omitempty"`
+	// 阅读反馈信号（推荐视图 v1）：不感兴趣 / 读完 / 最近打开时间 / 累计打开次数。
+	NotInterested bool    `json:"notInterested"`
+	ReadCompleted bool    `json:"readCompleted"`
+	OpenedAt      *string `json:"openedAt,omitempty"`
+	OpenCount     int     `json:"openCount"`
+	FilterID      *string `json:"filterId,omitempty"`
 	// AutoTranslate / AutoSummary：规则动作 translate/summarize 打的条目级标记 ——
 	// 打开这条时自动翻译 / 自动摘要（前端与订阅级、全局设置取「或」）。
 	AutoTranslate bool `json:"autoTranslate"`
@@ -101,6 +117,29 @@ type entryCountResponse struct {
 	Count int `json:"count"`
 }
 
+// recommendEntryResponse 推荐列表条目：基础条目字段 + 挂载在该条目上的理由。
+type recommendEntryResponse struct {
+	entryResponse
+	Reasons []service.RecommendReason `json:"reasons,omitempty"`
+}
+
+// recommendMeta 推荐视图顶层画像/打分元信息（仅 recommended 响应输出）。
+type recommendMeta struct {
+	Decided        int  `json:"decided"`
+	CandidateTotal int  `json:"candidateTotal"`
+	Total          int  `json:"total"`
+	ProfileEmpty   bool `json:"profileEmpty"`
+	Basic          bool `json:"basic"`
+}
+
+// recommendListResponse 推荐列表响应：非 recommended 响应不输出 recommendation 字段。
+type recommendListResponse struct {
+	Entries        []recommendEntryResponse `json:"entries"`
+	HasMore        bool                     `json:"hasMore"`
+	Total          int                      `json:"total"`
+	Recommendation *recommendMeta           `json:"recommendation,omitempty"`
+}
+
 type updateReadRequest struct {
 	Read bool `json:"read"`
 }
@@ -112,6 +151,28 @@ type updateManyReadRequest struct {
 
 type updateStarredRequest struct {
 	Starred bool `json:"starred"`
+}
+
+// notInterestedRequest 「不感兴趣」入参；value 为指针，缺字段时判 400。
+type notInterestedRequest struct {
+	Value *bool `json:"value"`
+}
+
+type openEntryResponse struct {
+	EntryID   string `json:"entryId"`
+	OpenCount int    `json:"openCount"`
+	OpenedAt  string `json:"openedAt"`
+}
+
+type readCompleteResponse struct {
+	EntryID       string `json:"entryId"`
+	ReadCompleted bool   `json:"readCompleted"`
+	Read          bool   `json:"read"`
+}
+
+type notInterestedResponse struct {
+	EntryID       string `json:"entryId"`
+	NotInterested bool   `json:"notInterested"`
 }
 
 type starredCountResponse struct {
@@ -267,6 +328,11 @@ func parseBoolQuery(raw string) bool {
 // @Failure 400 {object} errorResponse
 // @Router /entries [get]
 func (h *EntryHandler) List(c echo.Context) error {
+	// 推荐视图 v1：contentType=recommended 走独立推荐服务，忽略 feedId/folderId 等其它筛选。
+	if strings.TrimSpace(c.QueryParam("contentType")) == "recommended" {
+		return h.listRecommended(c)
+	}
+
 	params := service.EntryListParams{
 		Limit:  50,
 		Offset: 0,
@@ -370,6 +436,52 @@ func (h *EntryHandler) List(c echo.Context) error {
 	return c.JSON(http.StatusOK, response)
 }
 
+// listRecommended 推荐视图列表：limit 默认 50、最多 100；返回挂载理由的条目 + 顶层推荐元信息。
+func (h *EntryHandler) listRecommended(c echo.Context) error {
+	if h.recommend == nil {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend service unavailable"})
+	}
+	limit := 50
+	if raw := c.QueryParam("limit"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 && parsed <= 100 {
+			limit = parsed
+		}
+	}
+	offset := 0
+	if raw := c.QueryParam("offset"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 {
+			offset = parsed
+		}
+	}
+
+	result, err := h.recommend.ListRecommended(c.Request().Context(), limit, offset)
+	if err != nil {
+		logger.Error("recommend list failed", "module", "handler", "action", "list", "resource", "entry", "result", "failed", "error", err)
+		return writeServiceError(c, err)
+	}
+
+	entries := make([]recommendEntryResponse, len(result.Entries))
+	for i, e := range result.Entries {
+		entries[i] = recommendEntryResponse{
+			entryResponse: toEntryResponse(e),
+			Reasons:       result.Reasons[e.ID],
+		}
+	}
+
+	return c.JSON(http.StatusOK, recommendListResponse{
+		Entries: entries,
+		HasMore: offset+len(result.Entries) < result.Total,
+		Total:   result.Total,
+		Recommendation: &recommendMeta{
+			Decided:        result.Decided,
+			CandidateTotal: result.Total,
+			Total:          result.Total,
+			ProfileEmpty:    result.ProfileEmpty,
+			Basic:          result.Basic,
+		},
+	})
+}
+
 // Count returns the total number of entries matching the same filters as List.
 // @Summary Count entries
 // @Description Get the total number of entries matching the list filters (no pagination).
@@ -390,6 +502,19 @@ func (h *EntryHandler) List(c echo.Context) error {
 // @Failure 500 {object} errorResponse
 // @Router /entries/count [get]
 func (h *EntryHandler) Count(c echo.Context) error {
+	// 推荐视图 v1：候选总数走独立推荐服务（切换器角标用）。
+	if strings.TrimSpace(c.QueryParam("contentType")) == "recommended" {
+		if h.recommend == nil {
+			return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend service unavailable"})
+		}
+		total, err := h.recommend.CountRecommended(c.Request().Context())
+		if err != nil {
+			logger.Error("recommend count failed", "module", "handler", "action", "count", "resource", "entry", "result", "failed", "error", err)
+			return writeServiceError(c, err)
+		}
+		return c.JSON(http.StatusOK, entryCountResponse{Count: total})
+	}
+
 	params := service.EntryListParams{}
 	if raw := c.QueryParam("feedId"); raw != "" {
 		id, err := strconv.ParseInt(raw, 10, 64)
@@ -772,6 +897,91 @@ func (h *EntryHandler) Unmute(c echo.Context) error {
 	return c.NoContent(http.StatusNoContent)
 }
 
+// MarkOpened 记录一次详情打开：open_count 累加、opened_at 刷新（每次调用累加计数，幂等语义）。
+// @Summary Mark entry opened
+// @Description Record an entry detail open (increments open_count, refreshes opened_at)
+// @Tags entries
+// @Produce json
+// @Param id path int true "Entry ID"
+// @Success 200 {object} openEntryResponse
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Router /entries/{id}/open [post]
+func (h *EntryHandler) MarkOpened(c echo.Context) error {
+	id, err := parseIDParam(c, "id")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid id"})
+	}
+	openCount, openedAt, err := h.service.MarkOpened(c.Request().Context(), id)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	openedAtStr := ""
+	if !openedAt.IsZero() {
+		openedAtStr = openedAt.UTC().Format(time.RFC3339)
+	}
+	return c.JSON(http.StatusOK, openEntryResponse{
+		EntryID:   strconv.FormatInt(id, 10),
+		OpenCount: openCount,
+		OpenedAt:  openedAtStr,
+	})
+}
+
+// MarkReadComplete 标记读完（同时标已读，幂等）。
+// @Summary Mark entry read completed
+// @Description Mark an entry as read-completed (also marks it read; idempotent)
+// @Tags entries
+// @Produce json
+// @Param id path int true "Entry ID"
+// @Success 200 {object} readCompleteResponse
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Router /entries/{id}/read-complete [post]
+func (h *EntryHandler) MarkReadComplete(c echo.Context) error {
+	id, err := parseIDParam(c, "id")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid id"})
+	}
+	if err := h.service.MarkReadComplete(c.Request().Context(), id); err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, readCompleteResponse{
+		EntryID:       strconv.FormatInt(id, 10),
+		ReadCompleted: true,
+		Read:          true,
+	})
+}
+
+// MarkNotInterested 置/清「不感兴趣」（false 撤销；不删条目不标已读）。
+// @Summary Toggle not-interested flag
+// @Description Set/clear the not-interested flag (false reverses; entry is kept and left unread)
+// @Tags entries
+// @Accept json
+// @Produce json
+// @Param id path int true "Entry ID"
+// @Param request body notInterestedRequest true "Not-interested value"
+// @Success 200 {object} notInterestedResponse
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Router /entries/{id}/not-interested [post]
+func (h *EntryHandler) MarkNotInterested(c echo.Context) error {
+	id, err := parseIDParam(c, "id")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid id"})
+	}
+	var req notInterestedRequest
+	if err := c.Bind(&req); err != nil || req.Value == nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "value is required"})
+	}
+	if err := h.service.MarkNotInterested(c.Request().Context(), id, *req.Value); err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, notInterestedResponse{
+		EntryID:       strconv.FormatInt(id, 10),
+		NotInterested: *req.Value,
+	})
+}
+
 // GetStarredCount returns the count of starred entries.
 // @Summary Get starred count
 // @Description Get the total count of starred entries
@@ -884,6 +1094,9 @@ func toEntryResponse(e model.Entry) entryResponse {
 		Starred:         e.Starred,
 		Muted:           e.Muted,
 		Folded:          e.Folded,
+		NotInterested:   e.NotInterested,
+		ReadCompleted:   e.ReadCompleted,
+		OpenCount:       e.OpenCount,
 		FilterID:        idPtrToString(e.FilterID),
 		AutoTranslate:   e.AutoTranslate,
 		AutoSummary:     e.AutoSummary,
@@ -897,6 +1110,10 @@ func toEntryResponse(e model.Entry) entryResponse {
 	if e.PublishedAt != nil {
 		formatted := e.PublishedAt.UTC().Format(time.RFC3339)
 		resp.PublishedAt = &formatted
+	}
+	if e.OpenedAt != nil {
+		opened := e.OpenedAt.UTC().Format(time.RFC3339)
+		resp.OpenedAt = &opened
 	}
 
 	return resp
