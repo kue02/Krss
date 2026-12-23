@@ -95,10 +95,29 @@ func (s *favoriteService) fetchFavoriteArticle(ctx context.Context, item model.F
 	if err != nil {
 		return "", errors.New("加载原文失败: " + err.Error())
 	}
-	if strings.TrimSpace(content) == "" {
-		return "", errors.New("没有提取到正文内容")
+	if strings.TrimSpace(content) == "" || looksLikeStructuredJSONContent(content) {
+		return "", errors.New("没有提取到可读正文")
 	}
 	return content, nil
+}
+
+// looksLikeStructuredJSONContent 有些 JSON 接口地址会被 readability 当成网页，
+// 把整段 JSON 包成正文；这种内容不能当文章渲染，交给前端显示加载失败与摘要兜底。
+func looksLikeStructuredJSONContent(content string) bool {
+	text := structurlessHTMLText(content)
+	if len(text) < 20 {
+		return false
+	}
+	if text[0] != '{' && text[0] != '[' {
+		return false
+	}
+	head := text[:minInt(len(text), 120)]
+	return strings.Contains(head, `"`) && (strings.Contains(head, `":`) || strings.Contains(head, `": `))
+}
+
+func structurlessHTMLText(content string) string {
+	stripped := regexp.MustCompile(`(?s)<[^>]*>`).ReplaceAllString(content, "")
+	return strings.TrimSpace(html.UnescapeString(stripped))
 }
 
 var (

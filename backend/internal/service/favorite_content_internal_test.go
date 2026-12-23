@@ -16,6 +16,13 @@ func TestZhihuContentAPIPath(t *testing.T) {
 	require.Equal(t, "", zhihuContentAPIPath("https://example.com/question/1/answer/2"))
 }
 
+func TestLooksLikeStructuredJSONContent(t *testing.T) {
+	require.True(t, looksLikeStructuredJSONContent(`<div id="readability-page-1">{"allow_segment_interaction":1,"answer_type":"normal","author":{"name":"洛惹"}}</div>`))
+	require.True(t, looksLikeStructuredJSONContent(`<div>[{"id":1,"title":"x"}]</div>`))
+	require.False(t, looksLikeStructuredJSONContent(`<div id="readability-page-1"><article><h2>本地测试文章</h2><p>这是正常正文，不是 JSON。</p></article></div>`))
+	require.False(t, looksLikeStructuredJSONContent(`<p>用代码示例说明：<code>{"a":1}</code> 只是正文里的片段。</p>`))
+}
+
 func TestExtractAudioURLFromHTML(t *testing.T) {
 	base, err := url.Parse("https://example.com/song/123")
 	require.NoError(t, err)
