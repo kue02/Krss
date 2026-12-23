@@ -223,34 +223,11 @@ export function FavoritesDetail({
                 {t("favorites.folder_label", { name: item.folder })}
               </span>
             )}
-            {item.author && (
-              <span className="inline-flex min-w-0 items-center gap-1">
-                <span className="text-muted-foreground/40">·</span>
-                {item.authorUrl ? (
-                  <a
-                    href={item.authorUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="truncate hover:text-foreground hover:underline"
-                  >
-                    {item.author}
-                  </a>
-                ) : (
-                  <span className="truncate">{item.author}</span>
-                )}
-              </span>
-            )}
             {savedLabel && (
-              <span className="inline-flex items-center gap-1">
-                <span className="text-muted-foreground/40">·</span>
-                <span>{t("favorites.saved_at", { date: savedLabel })}</span>
-              </span>
+              <span>{t("favorites.saved_at", { date: savedLabel })}</span>
             )}
             {publishedLabel && (
-              <span className="inline-flex items-center gap-1">
-                <span className="text-muted-foreground/40">·</span>
-                <span>{t("favorites.published_at", { date: publishedLabel })}</span>
-              </span>
+              <span>· {t("favorites.published_at", { date: publishedLabel })}</span>
             )}
           </div>
 
