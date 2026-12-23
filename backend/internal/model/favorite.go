@@ -41,7 +41,10 @@ type Favorite struct {
 	AuthorURL    string
 	CoverURL     string
 	Summary      string
-	Folder       string
+	// Content 平台收藏接口随条目返回的正文 HTML（如知乎）；没有时详情按需抓取。
+	// 订阅条目里已有同链接全文时，详情解析也会复用它，避免再打一次源站。
+	Content string
+	Folder  string
 	// Kind 内容形态（video / article / music / other）；KindSource 记录是自动识别还是手动标注。
 	Kind        string
 	KindSource  string

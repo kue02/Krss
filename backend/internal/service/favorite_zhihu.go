@@ -289,31 +289,52 @@ func stripZhihuExcerpt(raw string) string {
 	return strings.TrimSpace(text)
 }
 
-func zhihuItemURL(content zhihuContent) string {
-	raw := strings.TrimSpace(content.URL)
-	if raw != "" {
-		if strings.HasPrefix(raw, "//") {
-			return "https:" + raw
-		}
-		if strings.HasPrefix(raw, "/") {
-			return "https://www.zhihu.com" + raw
-		}
-		if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
-			return raw
-		}
-		return "https://www.zhihu.com/" + raw
-	}
+func zhihuCanonicalURL(content zhihuContent) string {
 	switch content.Type {
 	case "answer":
 		if content.Question.ID != "" && content.ID != "" {
 			return fmt.Sprintf("https://www.zhihu.com/question/%s/answer/%s", content.Question.ID, content.ID)
 		}
+		if content.ID != "" {
+			return fmt.Sprintf("https://www.zhihu.com/answer/%s", content.ID)
+		}
 	case "article":
-		return fmt.Sprintf("https://zhuanlan.zhihu.com/p/%s", content.ID)
+		if content.ID != "" {
+			return fmt.Sprintf("https://zhuanlan.zhihu.com/p/%s", content.ID)
+		}
 	case "pin":
-		return fmt.Sprintf("https://www.zhihu.com/pin/%s", content.ID)
+		if content.ID != "" {
+			return fmt.Sprintf("https://www.zhihu.com/pin/%s", content.ID)
+		}
 	case "question":
-		return fmt.Sprintf("https://www.zhihu.com/question/%s", content.ID)
+		if content.ID != "" {
+			return fmt.Sprintf("https://www.zhihu.com/question/%s", content.ID)
+		}
+	}
+	return ""
+}
+
+func zhihuItemURL(content zhihuContent) string {
+	raw := strings.TrimSpace(content.URL)
+	if raw != "" {
+		normalized := raw
+		if strings.HasPrefix(normalized, "//") {
+			normalized = "https:" + normalized
+		} else if strings.HasPrefix(normalized, "/") {
+			normalized = "https://www.zhihu.com" + normalized
+		} else if !strings.HasPrefix(normalized, "http://") && !strings.HasPrefix(normalized, "https://") {
+			normalized = "https://www.zhihu.com/" + normalized
+		}
+		// 个人动态里的 target.url 常是 api.zhihu.com/answers/...，展示/插件匹配都该用网页规范链接。
+		if parsed, err := url.Parse(normalized); err == nil && strings.EqualFold(parsed.Hostname(), "api.zhihu.com") {
+			if canonical := zhihuCanonicalURL(content); canonical != "" {
+				return canonical
+			}
+		}
+		return normalized
+	}
+	if canonical := zhihuCanonicalURL(content); canonical != "" {
+		return canonical
 	}
 	return "https://www.zhihu.com/"
 }
@@ -436,6 +457,7 @@ func (a *zhihuFavoriteAdapter) Fetch(ctx context.Context, client *http.Client, c
 					AuthorURL:    authorURL,
 					CoverURL:     cover,
 					Summary:      excerpt,
+					Content:      strings.TrimSpace(content.Content),
 					Folder:       collection.Title,
 					PublishedAt:  unixTimePtr(published),
 					SourceMeta:   string(meta),
@@ -519,6 +541,7 @@ func (a *zhihuFavoriteAdapter) Fetch(ctx context.Context, client *http.Client, c
 			AuthorURL:    authorURL,
 			CoverURL:     cover,
 			Summary:      excerpt,
+			Content:      strings.TrimSpace(content.Content),
 			Folder:       zhihuVotedFolder(content.Type),
 			PublishedAt:  unixTimePtr(published),
 			SourceMeta:   string(meta),

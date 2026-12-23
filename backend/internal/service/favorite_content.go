@@ -77,10 +77,21 @@ func (s *favoriteService) favoriteCookie(ctx context.Context, item model.Favorit
 }
 
 func (s *favoriteService) fetchFavoriteArticle(ctx context.Context, item model.Favorite) (string, error) {
+	if strings.TrimSpace(item.URL) == "" && strings.TrimSpace(item.Content) == "" {
+		return "", errors.New("这条收藏没有原文链接，无法加载正文")
+	}
+	// 1) 同步时平台接口已经带回正文（知乎收藏/赞同接口会随条目返回 content HTML）。
+	if content := strings.TrimSpace(item.Content); content != "" && !looksLikeStructuredJSONContent(content) {
+		return content, nil
+	}
+	// 2) 复用订阅条目里已入库的同链接全文（如 RSSHub 的知乎动态），不必再打一次源站。
+	if content := s.findCachedEntryContent(ctx, item); content != "" && !looksLikeStructuredJSONContent(content) {
+		return content, nil
+	}
 	if strings.TrimSpace(item.URL) == "" {
 		return "", errors.New("这条收藏没有原文链接，无法加载正文")
 	}
-	// 知乎优先走 v4 内容接口（带系统 Cookie + 签名，比抓 HTML 稳，回答/文章/想法都能拿到正文 HTML）。
+	// 3) 知乎优先走 v4 内容接口（带系统 Cookie + 签名，比抓 HTML 稳，回答/文章/想法都能拿到正文 HTML）。
 	if content, ok := s.fetchZhihuArticleAPI(ctx, item); ok {
 		return content, nil
 	}
@@ -118,6 +129,34 @@ func looksLikeStructuredJSONContent(content string) bool {
 func structurlessHTMLText(content string) string {
 	stripped := regexp.MustCompile(`(?s)<[^>]*>`).ReplaceAllString(content, "")
 	return strings.TrimSpace(html.UnescapeString(stripped))
+}
+
+func (s *favoriteService) findCachedEntryContent(ctx context.Context, item model.Favorite) string {
+	if s.repo == nil || strings.TrimSpace(item.URL) == "" && item.Source != model.FavoriteSourceZhihu {
+		return ""
+	}
+	patterns := make([]string, 0, 3)
+	if item.Source == model.FavoriteSourceZhihu {
+		var meta zhihuFavoriteMeta
+		if err := json.Unmarshal([]byte(item.SourceMeta), &meta); err == nil && meta.ContentID != "" {
+			id := meta.ContentID.String()
+			switch meta.ContentType {
+			case "article":
+				patterns = append(patterns, "%/p/"+id+"%")
+			case "answer":
+				patterns = append(patterns, "%/answer/"+id+"%", "%/answers/"+id+"%")
+			case "pin":
+				patterns = append(patterns, "%/pin/"+id+"%")
+			case "question":
+				patterns = append(patterns, "%/question/"+id+"%")
+			}
+		}
+	}
+	content, err := s.repo.FindCachedEntryContent(ctx, item.URL, patterns)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(content)
 }
 
 var (

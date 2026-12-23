@@ -38,7 +38,7 @@ func TestZhihuAdapter_FetchAndRemove(t *testing.T) {
 		case r.URL.Path == "/api/v4/collections/11/items":
 			_, _ = w.Write([]byte(`{
 				"data":[
-					{"created_time":1700000000,"content":{"type":"answer","id":101,"url":"/question/9/answer/101","excerpt":"<em>回答</em>摘要","created_time":1690000000,"question":{"id":9,"title":"问题标题"},"author":{"name":"张三","url_token":"zhangsan"}}},
+					{"created_time":1700000000,"content":{"type":"answer","id":101,"url":"/question/9/answer/101","content":"<p>回答正文</p>","excerpt":"<em>回答</em>摘要","created_time":1690000000,"question":{"id":9,"title":"问题标题"},"author":{"name":"张三","url_token":"zhangsan"}}},
 					{"created_time":1700000100,"content":{"type":"article","id":202,"title":"文章标题","url":"https://zhuanlan.zhihu.com/p/202","excerpt":"文章摘要","image_url":"//pic.example.com/a.jpg","created_time":1690000100,"author":{"name":"李四","url_token":"lisi"}}}
 				],"paging":{"is_end":true}}`))
 		case r.URL.Path == "/api/v4/collections/11/items/101" && r.Method == http.MethodDelete:
@@ -66,6 +66,7 @@ func TestZhihuAdapter_FetchAndRemove(t *testing.T) {
 	require.Equal(t, "问题标题 · 张三", answer.Title)
 	require.Equal(t, "https://www.zhihu.com/question/9/answer/101", answer.URL)
 	require.Equal(t, "回答摘要", answer.Summary)
+	require.Equal(t, "<p>回答正文</p>", answer.Content)
 	require.Equal(t, "我的收藏", answer.Folder)
 	require.Equal(t, int64(1700000000), answer.SavedAt.Unix())
 
@@ -105,7 +106,7 @@ func TestZhihuAdapter_StringIDsAndVotedActivities(t *testing.T) {
 				{"verb":"ANSWER_VOTE_UP","type":"feed","created_time":1700000200,"target":{"type":"answer","id":"101","excerpt":"重复","question":{"id":"9","title":"问题标题"},"author":{"name":"张三","url_token":"zhangsan"}}},
 				{"verb":"QUESTION_FOLLOW","type":"feed","created_time":1700000250,"target":{"type":"question","id":"777","title":"只关注的问题"}},
 				{"verb":"ARTICLE_VOTE_UP","type":"feed","created_time":1700000300,"target":{"type":"article","id":"303","title":"赞同的文章","excerpt_new":"来自赞同的文章摘要","image_url":"//pic.example.com/vote.jpg","created_time":1690000300,"author":{"name":"王五","url_token":"wangwu"}}},
-				{"verb":"ANSWER_VOTE_UP","type":"feed","created_time":1700000400,"target":{"type":"answer","id":"404","content":"<p>赞同的回答<b>正文</b></p>","created_time":1690000400,"question":{"id":"10","title":"另一个问题"},"author":{"name":"赵六","url_token":"zhaoliu"}}}
+				{"verb":"ANSWER_VOTE_UP","type":"feed","created_time":1700000400,"target":{"type":"answer","id":"404","url":"https://api.zhihu.com/answers/404","content":"<p>赞同的回答<b>正文</b></p>","created_time":1690000400,"question":{"id":"10","title":"另一个问题"},"author":{"name":"赵六","url_token":"zhaoliu"}}}
 			],"paging":{"is_end":true}}`))
 		case r.URL.Path == "/api/v4/answers/404/voters" && r.Method == http.MethodPost:
 			raw, _ := io.ReadAll(r.Body)
@@ -142,6 +143,7 @@ func TestZhihuAdapter_StringIDsAndVotedActivities(t *testing.T) {
 	require.Equal(t, "vote:answer:404", votedAnswer.SourceItemID)
 	require.Equal(t, "另一个问题 · 赵六", votedAnswer.Title)
 	require.Equal(t, "https://www.zhihu.com/question/10/answer/404", votedAnswer.URL)
+	require.Equal(t, `<p>赞同的回答<b>正文</b></p>`, votedAnswer.Content)
 	require.Equal(t, "赞同的回答", votedAnswer.Folder)
 	require.Equal(t, "赞同的回答正文", votedAnswer.Summary)
 
@@ -578,13 +580,23 @@ func TestFavoriteService_ResolveContentArticleAndMusic(t *testing.T) {
 		WithReadability(readability).
 		WithAudioResolver(audio)
 
+	now := "2026-12-23T00:00:00Z"
+	_, err := db.Exec(`INSERT INTO feeds (id, title, url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+		100, "知乎动态", "https://example.com/feed", now, now)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO entries (id, feed_id, hash, title, url, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		200, 100, "h1", "订阅里的知乎回答", "https://www.zhihu.com/question/7/answer/8", "<p>订阅源全文</p>", now, now)
+	require.NoError(t, err)
+
 	adapter.fetchItems = []model.Favorite{
 		{SourceItemID: "a1", Title: "知乎回答", URL: "https://www.zhihu.com/question/1/answer/2", SavedAt: time.Unix(1700000000, 0).UTC()},
+		{SourceItemID: "a-content", Title: "知乎自带正文", URL: "https://zhuanlan.zhihu.com/p/3", Content: "<article><p>收藏接口正文</p></article>", SavedAt: time.Unix(1700000050, 0).UTC()},
+		{SourceItemID: "a-entry", Title: "订阅已抓正文", URL: "https://api.zhihu.com/answers/8", SourceMeta: `{"contentType":"answer","contentId":"8"}`, SavedAt: time.Unix(1700000080, 0).UTC()},
 		{SourceItemID: "v1", Title: "B站视频", URL: "https://www.bilibili.com/video/BV1xx411c7mD", SavedAt: time.Unix(1700000100, 0).UTC()},
 		{SourceItemID: "m1", Title: "直接音频", URL: "https://example.com/song.mp3", SavedAt: time.Unix(1700000200, 0).UTC()},
 		{SourceItemID: "m2", Title: "B站音乐", URL: "https://www.bilibili.com/video/BV1xx411c7mD?p=2", SavedAt: time.Unix(1700000300, 0).UTC()},
 	}
-	_, err := favService.Sync(ctx, "")
+	_, err = favService.Sync(ctx, "")
 	require.NoError(t, err)
 	list, err := favService.List(ctx, repository.FavoriteListParams{})
 	require.NoError(t, err)
@@ -593,6 +605,8 @@ func TestFavoriteService_ResolveContentArticleAndMusic(t *testing.T) {
 		byItem[item.SourceItemID] = item
 	}
 	articleID := byItem["a1"].ID
+	contentID := byItem["a-content"].ID
+	entryCachedID := byItem["a-entry"].ID
 	audioID := byItem["m1"].ID
 	require.Equal(t, model.FavoriteKindArticle, byItem["a1"].Kind)
 	// 知乎来源的条目默认归文章；手动标注音乐后按音乐形态解析
@@ -605,6 +619,18 @@ func TestFavoriteService_ResolveContentArticleAndMusic(t *testing.T) {
 	require.Equal(t, "<article><p>完整正文</p></article>", content.Content)
 	require.Equal(t, "https://www.zhihu.com/question/1/answer/2", readability.gotURL)
 	require.Equal(t, "z_c0=test-cookie", readability.gotCookie)
+
+	// 收藏接口同步时带回来的正文优先直接返回，不再抓源站
+	stored, err := favService.ResolveContent(ctx, contentID)
+	require.NoError(t, err)
+	require.Equal(t, "<article><p>收藏接口正文</p></article>", stored.Content)
+	require.Equal(t, "https://www.zhihu.com/question/1/answer/2", readability.gotURL)
+
+	// 旧收藏没有正文时，复用订阅源里同一条回答已入库的全文（api.zhihu.com URL 通过 meta id 匹配）
+	cached, err := favService.ResolveContent(ctx, entryCachedID)
+	require.NoError(t, err)
+	require.Equal(t, "<p>订阅源全文</p>", cached.Content)
+	require.Equal(t, "https://www.zhihu.com/question/1/answer/2", readability.gotURL)
 
 	// 直接音频链接无需抓页面
 	music, err := favService.ResolveContent(ctx, audioID)

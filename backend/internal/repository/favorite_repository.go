@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -40,6 +41,9 @@ type FavoriteRepository interface {
 	CountByKind(ctx context.Context) (map[string]int64, error)
 	// UpdateKind 手动标注 / 重置单条收藏的内容形态与来源（manual / auto）。
 	UpdateKind(ctx context.Context, id int64, kind, kindSource string) error
+	// FindCachedEntryContent 在订阅条目里按链接（或 LIKE 模式）找已入库的正文 HTML，
+	// 让收藏详情复用同一篇文章的订阅源全文，不再重复抓源站。
+	FindCachedEntryContent(ctx context.Context, rawURL string, patterns []string) (string, error)
 }
 
 type favoriteRepository struct {
@@ -50,7 +54,7 @@ func NewFavoriteRepository(db *sql.DB) FavoriteRepository {
 	return &favoriteRepository{db: db}
 }
 
-const favoriteColumns = `id, source, source_item_id, title, url, author, author_url, cover_url, summary, folder, kind, kind_source, published_at, saved_at, source_meta, created_at, updated_at`
+const favoriteColumns = `id, source, source_item_id, title, url, author, author_url, cover_url, summary, content, folder, kind, kind_source, published_at, saved_at, source_meta, created_at, updated_at`
 
 func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favorite) error {
 	if len(items) == 0 {
@@ -65,8 +69,8 @@ func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favor
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO favorites (
 			id, source, source_item_id, title, url, author, author_url, cover_url,
-			summary, folder, kind, kind_source, published_at, saved_at, source_meta, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			summary, content, folder, kind, kind_source, published_at, saved_at, source_meta, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(source, source_item_id) DO UPDATE SET
 			title = excluded.title,
 			url = excluded.url,
@@ -74,6 +78,8 @@ func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favor
 			author_url = excluded.author_url,
 			cover_url = excluded.cover_url,
 			summary = excluded.summary,
+			-- 本次同步没带正文时保留上次存下来的正文，不要清空
+			content = CASE WHEN excluded.content != '' THEN excluded.content ELSE favorites.content END,
 			folder = excluded.folder,
 			-- 用户手动标注过的类型同步时不被自动分类覆盖
 			kind = CASE WHEN favorites.kind_source = 'manual' THEN favorites.kind ELSE excluded.kind END,
@@ -115,7 +121,7 @@ func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favor
 		}
 		if _, err := stmt.ExecContext(ctx,
 			id, item.Source, item.SourceItemID, item.Title, item.URL, item.Author, item.AuthorURL,
-			item.CoverURL, item.Summary, item.Folder, kind, kindSource, published, formatTime(item.SavedAt),
+			item.CoverURL, item.Summary, item.Content, item.Folder, kind, kindSource, published, formatTime(item.SavedAt),
 			item.SourceMeta, formatTime(created), formatTime(now),
 		); err != nil {
 			return fmt.Errorf("upsert favorite %s/%s: %w", item.Source, item.SourceItemID, err)
@@ -187,7 +193,7 @@ func scanFavorite(row rowScanner) (model.Favorite, error) {
 	var savedAt, createdAt, updatedAt string
 	if err := row.Scan(
 		&item.ID, &item.Source, &item.SourceItemID, &item.Title, &item.URL, &item.Author,
-		&item.AuthorURL, &item.CoverURL, &item.Summary, &item.Folder, &item.Kind, &item.KindSource, &published,
+		&item.AuthorURL, &item.CoverURL, &item.Summary, &item.Content, &item.Folder, &item.Kind, &item.KindSource, &published,
 		&savedAt, &item.SourceMeta, &createdAt, &updatedAt,
 	); err != nil {
 		return model.Favorite{}, fmt.Errorf("scan favorite: %w", err)
@@ -299,4 +305,31 @@ func (r *favoriteRepository) CountBySource(ctx context.Context) (map[string]int6
 		result[source] = count
 	}
 	return result, rows.Err()
+}
+
+func (r *favoriteRepository) FindCachedEntryContent(ctx context.Context, rawURL string, patterns []string) (string, error) {
+	conds := []string{"url = ?"}
+	args := []interface{}{rawURL}
+	for _, pattern := range patterns {
+		pattern = strings.TrimSpace(pattern)
+		if pattern == "" {
+			continue
+		}
+		conds = append(conds, "url LIKE ?")
+		args = append(args, pattern)
+	}
+	query := `SELECT COALESCE(NULLIF(TRIM(readable_content), ''), content)
+		FROM entries
+		WHERE (` + strings.Join(conds, " OR ") + `)
+		  AND (TRIM(COALESCE(readable_content, '')) != '' OR TRIM(COALESCE(content, '')) != '')
+		ORDER BY updated_at DESC
+		LIMIT 1`
+	var content string
+	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&content); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return "", fmt.Errorf("find cached entry content: %w", err)
+	}
+	return strings.TrimSpace(content), nil
 }

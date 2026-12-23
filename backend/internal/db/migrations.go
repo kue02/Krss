@@ -906,6 +906,12 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
+	// Migration 52: 收藏条目自带的正文 HTML（知乎收藏接口会随条目返回 content），
+	// 详情页优先读它，避免每次打开都去源站抓（源站风控时会 403）。
+	if err := addColumnIfMissing(db, "favorites", "content", `ALTER TABLE favorites ADD COLUMN content TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+
 	return nil
 }
 
