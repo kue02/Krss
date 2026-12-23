@@ -68,6 +68,9 @@ func (h *AIHandler) RegisterRoutes(g *echo.Group) {
 	g.POST("/ai/translate/batch", h.TranslateBatch)
 	g.POST("/ai/translate/warm", h.WarmTranslate)
 	g.POST("/ai/translations/batch", h.CachedTranslations)
+	g.POST("/ai/briefs/warm", h.WarmEntryBriefs)
+	g.POST("/ai/briefs/batch", h.CachedEntryBriefs)
+	g.POST("/ai/briefs/:entryId/regenerate", h.RegenerateEntryBrief)
 	g.DELETE("/ai/cache", h.ClearCache)
 }
 
@@ -675,8 +678,153 @@ func (h *AIHandler) TranslateBatch(c echo.Context) error {
 	}
 }
 
+// batchEntryBriefRequest 一句话摘要的批量请求（warm / batch 共用）。
+type batchEntryBriefRequest struct {
+	EntryIDs []string `json:"entryIds"`
+}
+
+// batchEntryBriefItem 单条一句话摘要（状态 + 文本 + 所用模型）。
+type batchEntryBriefItem struct {
+	Brief    string `json:"brief,omitempty"`
+	Status   string `json:"status"`
+	Error    string `json:"error,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+}
+
+type batchEntryBriefResponse struct {
+	Briefs   map[string]batchEntryBriefItem `json:"briefs"`
+	Language string                         `json:"language"`
+}
+
+type briefWarmResponse struct {
+	Queued int `json:"queued"`
+}
+
+// parseEntryBriefIDs 解析字符串 id 列表：坏 id 跳过，最多 200 条（与仓储批量上限一致）。
+func parseEntryBriefIDs(raw []string) []int64 {
+	ids := make([]int64, 0, len(raw))
+	for _, item := range raw {
+		entryID, err := strconv.ParseInt(item, 10, 64)
+		if err != nil {
+			continue
+		}
+		ids = append(ids, entryID)
+		if len(ids) >= 200 {
+			break
+		}
+	}
+	return ids
+}
+
+// WarmEntryBriefs 为列表里的条目按需生成一句话摘要（202：后台跑，结果轮询 batch 取）。
+// @Summary Warm entry one-sentence briefs
+// @Description Start background generation of one-sentence briefs for the given entries. Already-ready or in-flight entries are skipped.
+// @Tags ai
+// @Accept json
+// @Produce json
+// @Param request body batchEntryBriefRequest true "Entry IDs"
+// @Success 202 {object} briefWarmResponse
+// @Failure 400 {object} errorResponse
+// @Router /ai/briefs/warm [post]
+func (h *AIHandler) WarmEntryBriefs(c echo.Context) error {
+	var req batchEntryBriefRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+	if len(req.EntryIDs) == 0 {
+		return c.JSON(http.StatusAccepted, briefWarmResponse{Queued: 0})
+	}
+	if len(req.EntryIDs) > 200 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "maximum 200 entries per request"})
+	}
+	ctx := c.Request().Context()
+	ids := parseEntryBriefIDs(req.EntryIDs)
+	queued := 0
+	for _, id := range ids {
+		alreadyReady, err := h.service.WarmEntryBrief(ctx, id)
+		if err != nil {
+			logger.Warn("ai entry brief warm failed", "module", "handler", "action", "brief", "resource", "ai", "result", "failed", "entry_id", id, "error", err)
+			continue
+		}
+		if !alreadyReady {
+			queued++
+		}
+	}
+	return c.JSON(http.StatusAccepted, briefWarmResponse{Queued: queued})
+}
+
+// CachedEntryBriefs 批量读已缓存的一句话摘要与生成状态（只读，绝不触发生成）。
+// @Summary Batch read entry one-sentence briefs
+// @Description Read cached one-sentence briefs and their statuses for many entries. Read-only: never triggers generation.
+// @Tags ai
+// @Accept json
+// @Produce json
+// @Param request body batchEntryBriefRequest true "Entry IDs"
+// @Success 200 {object} batchEntryBriefResponse
+// @Failure 400 {object} errorResponse
+// @Router /ai/briefs/batch [post]
+func (h *AIHandler) CachedEntryBriefs(c echo.Context) error {
+	var req batchEntryBriefRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+	ctx := c.Request().Context()
+	language := h.service.GetSummaryLanguage(ctx)
+	if len(req.EntryIDs) == 0 {
+		return c.JSON(http.StatusOK, batchEntryBriefResponse{Briefs: map[string]batchEntryBriefItem{}, Language: language})
+	}
+	if len(req.EntryIDs) > 200 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "maximum 200 entries per request"})
+	}
+	ids := parseEntryBriefIDs(req.EntryIDs)
+	briefs, err := h.service.GetEntryBriefs(ctx, ids)
+	if err != nil {
+		logger.Error("ai entry briefs lookup failed", "module", "handler", "action", "brief", "resource", "ai", "result", "failed", "count", len(ids), "error", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
+	}
+	items := make(map[string]batchEntryBriefItem, len(briefs))
+	for entryID, b := range briefs {
+		items[strconv.FormatInt(entryID, 10)] = batchEntryBriefItem{
+			Brief: b.Brief, Status: b.Status, Error: b.Error, Provider: b.Provider, Model: b.Model,
+		}
+	}
+	return c.JSON(http.StatusOK, batchEntryBriefResponse{Briefs: items, Language: language})
+}
+
+// RegenerateEntryBrief 清掉该条的一句话摘要缓存并重新生成。
+// @Summary Regenerate entry one-sentence brief
+// @Description Clear the cached brief for one entry and queue a fresh generation.
+// @Tags ai
+// @Produce json
+// @Param entryId path string true "Entry ID"
+// @Success 202 {object} briefWarmResponse
+// @Failure 400 {object} errorResponse
+// @Failure 500 {object} errorResponse
+// @Router /ai/briefs/{entryId}/regenerate [post]
+func (h *AIHandler) RegenerateEntryBrief(c echo.Context) error {
+	entryID, err := strconv.ParseInt(c.Param("entryId"), 10, 64)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid entry ID"})
+	}
+	queued, err := h.service.RegenerateEntryBrief(c.Request().Context(), entryID)
+	if err != nil {
+		logger.Warn("ai entry brief regenerate failed", "module", "handler", "action", "brief", "resource", "ai", "result", "failed", "entry_id", entryID, "error", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
+	}
+	return c.JSON(http.StatusAccepted, briefWarmResponse{Queued: boolToInt(queued)})
+}
+
+func boolToInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}
+
 type clearCacheResponse struct {
 	Summaries        int64 `json:"summaries"`
+	EntryBriefs      int64 `json:"entryBriefs"`
 	Translations     int64 `json:"translations"`
 	ListTranslations int64 `json:"listTranslations"`
 }
@@ -825,10 +973,16 @@ func (h *AIHandler) ClearCache(c echo.Context) error {
 		logger.Error("ai cache clear failed", "module", "handler", "action", "clear", "resource", "ai", "result", "failed", "error", err)
 		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
 	}
+	entryBriefs, err := h.service.ClearAllBriefs(ctx)
+	if err != nil {
+		logger.Error("ai entry brief clear failed", "module", "handler", "action", "clear", "resource", "ai", "result", "failed", "error", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
+	}
 
-	logger.Info("ai cache cleared", "module", "handler", "action", "clear", "resource", "ai", "result", "ok", "summaries", summaries, "translations", translations, "list_translations", listTranslations)
+	logger.Info("ai cache cleared", "module", "handler", "action", "clear", "resource", "ai", "result", "ok", "summaries", summaries, "entry_briefs", entryBriefs, "translations", translations, "list_translations", listTranslations)
 	return c.JSON(http.StatusOK, clearCacheResponse{
 		Summaries:        summaries,
+		EntryBriefs:      entryBriefs,
 		Translations:     translations,
 		ListTranslations: listTranslations,
 	})

@@ -28,6 +28,8 @@ definitions:
         type: boolean
       baseUrl:
         type: string
+      entryBriefEnabled:
+        type: boolean
       fallbackToModel:
         description: FallbackToModel：免费通道失败时是否自动切回模型
         type: boolean
@@ -83,6 +85,8 @@ definitions:
         type: boolean
       baseUrl:
         type: string
+      entryBriefEnabled:
+        type: boolean
       fallbackToModel:
         description: FallbackToModel：免费通道失败时是否自动切回模型
         type: boolean
@@ -236,6 +240,35 @@ definitions:
       status:
         type: string
     type: object
+  internal_handler.batchEntryBriefItem:
+    properties:
+      brief:
+        type: string
+      error:
+        type: string
+      model:
+        type: string
+      provider:
+        type: string
+      status:
+        type: string
+    type: object
+  internal_handler.batchEntryBriefRequest:
+    properties:
+      entryIds:
+        items:
+          type: string
+        type: array
+    type: object
+  internal_handler.batchEntryBriefResponse:
+    properties:
+      briefs:
+        additionalProperties:
+          $ref: '#/definitions/internal_handler.batchEntryBriefItem'
+        type: object
+      language:
+        type: string
+    type: object
   internal_handler.batchTranslateRequest:
     properties:
       articles:
@@ -259,6 +292,11 @@ definitions:
       url:
         type: string
     type: object
+  internal_handler.briefWarmResponse:
+    properties:
+      queued:
+        type: integer
+    type: object
   internal_handler.cacheSettingsRequest:
     properties:
       entryRetentionDays:
@@ -275,6 +313,8 @@ definitions:
     type: object
   internal_handler.clearCacheResponse:
     properties:
+      entryBriefs:
+        type: integer
       listTranslations:
         type: integer
       summaries:
@@ -1621,18 +1661,25 @@ definitions:
   internal_handler.updateFeedAIRequest:
     properties:
       autoSummary:
-        type: boolean
+        items:
+          type: integer
+        type: array
       autoTranslate:
-        type: boolean
+        items:
+          type: integer
+        type: array
       isR18:
-        description: IsR18：订阅级 R18 内容标记（迁移 43），nil = 保持原值不变。
-        type: boolean
+        items:
+          type: integer
+        type: array
       qualityAutoScore:
-        description: 'QualityAutoScore：订阅级自动质量打分三态（迁移 47，issue #12 阶段三），nil = 跟随全局类型范围。'
-        type: boolean
+        items:
+          type: integer
+        type: array
       readerMode:
-        description: ReaderMode：正文打开方式，nil = 跟随全局；true = 阅读模式，false = 原文
-        type: boolean
+        items:
+          type: integer
+        type: array
     type: object
   internal_handler.updateFeedFolderRequest:
     properties:
@@ -2760,6 +2807,87 @@ info:
   title: Krss API
   version: "1.0"
 paths:
+  /ai/briefs/{entryId}/regenerate:
+    post:
+      description: Clear the cached brief for one entry and queue a fresh generation.
+      parameters:
+      - description: Entry ID
+        in: path
+        name: entryId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/internal_handler.briefWarmResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Regenerate entry one-sentence brief
+      tags:
+      - ai
+  /ai/briefs/batch:
+    post:
+      consumes:
+      - application/json
+      description: 'Read cached one-sentence briefs and their statuses for many entries.
+        Read-only: never triggers generation.'
+      parameters:
+      - description: Entry IDs
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.batchEntryBriefRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.batchEntryBriefResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Batch read entry one-sentence briefs
+      tags:
+      - ai
+  /ai/briefs/warm:
+    post:
+      consumes:
+      - application/json
+      description: Start background generation of one-sentence briefs for the given
+        entries. Already-ready or in-flight entries are skipped.
+      parameters:
+      - description: Entry IDs
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.batchEntryBriefRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/internal_handler.briefWarmResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Warm entry one-sentence briefs
+      tags:
+      - ai
   /ai/cache:
     delete:
       description: Delete all AI-generated summaries and translations cache.
@@ -3210,8 +3338,8 @@ paths:
     patch:
       consumes:
       - application/json
-      description: Per-feed override for auto translate / auto summary (null = follow
-        global)
+      description: Per-feed override for auto translate / auto summary / reader mode
+        / quality score / R18 (omitted = keep, null = follow global)
       parameters:
       - description: Feed ID
         in: path

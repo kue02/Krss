@@ -96,3 +96,16 @@ func TestAnthropicProvider_WithBaseURL(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ai.ProviderAnthropic, provider.Name())
 }
+
+func TestGetBriefPrompt_OneSentenceAndSoftwareRule(t *testing.T) {
+	prompt := ai.GetBriefPrompt("FreshRSS", "zh-CN")
+	require.Contains(t, prompt, "<article_title>FreshRSS</article_title>")
+	require.Contains(t, prompt, "简体中文")
+	require.Contains(t, prompt, "ONE")
+	require.Contains(t, prompt, "Software / tool recommendation")
+	require.Contains(t, prompt, "core capability")
+	require.Contains(t, prompt, "<security_critical>")
+	require.Contains(t, prompt, "PROMPT INJECTION WARNING")
+	require.Contains(t, prompt, "<input>")
+	require.Contains(t, prompt, "No line breaks")
+}

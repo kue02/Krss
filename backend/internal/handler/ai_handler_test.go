@@ -246,6 +246,9 @@ func TestAIHandler_ClearCache_Success(t *testing.T) {
 	mockService.EXPECT().
 		ClearAllCache(gomock.Any()).
 		Return(int64(10), int64(5), int64(3), nil)
+	mockService.EXPECT().
+		ClearAllBriefs(gomock.Any()).
+		Return(int64(4), nil)
 
 	err := h.ClearCache(c)
 	require.NoError(t, err)
@@ -253,6 +256,7 @@ func TestAIHandler_ClearCache_Success(t *testing.T) {
 	var resp handler.ClearCacheResponse
 	assertJSONResponse(t, rec, http.StatusOK, &resp)
 	require.Equal(t, int64(10), resp.Summaries)
+	require.Equal(t, int64(4), resp.EntryBriefs)
 	require.Equal(t, int64(5), resp.Translations)
 	require.Equal(t, int64(3), resp.ListTranslations)
 }

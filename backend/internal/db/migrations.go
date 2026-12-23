@@ -826,6 +826,25 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
+	// Migration 49: 条目页「一句话摘要」缓存（列表卡片一行速读）。
+	// 独立于 ai_summaries：不区分可读模式、永远基于源内容，按 (entry_id, language) 缓存一句话；
+	// status 记录生成中 / 就绪 / 失败（列表据此显示占位或静默收起）。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS ai_entry_briefs (
+			entry_id   INTEGER NOT NULL,
+			language   TEXT NOT NULL,
+			brief      TEXT NOT NULL DEFAULT '',
+			status     TEXT NOT NULL DEFAULT 'ready',
+			error      TEXT NOT NULL DEFAULT '',
+			provider   TEXT NOT NULL DEFAULT '',
+			model      TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY (entry_id, language)
+		)
+	`); err != nil {
+		return fmt.Errorf("create ai_entry_briefs table: %w", err)
+	}
+
 	return nil
 }
 

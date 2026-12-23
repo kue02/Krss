@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   ArrowDown,
@@ -199,6 +200,7 @@ function behaviorSnapshotOf(settings: AISettingsType): string {
     settings.useProxy,
     settings.autoTranslate,
     settings.autoSummary,
+    settings.entryBriefEnabled !== false,
     settings.qualityRescoreOnFullText,
     settings.rateLimit,
     settings.sceneTranslate ?? "",
@@ -235,6 +237,7 @@ export function AISettings() {
     [t],
   );
 
+  const queryClient = useQueryClient();
   const [settings, setSettings] = useState<AISettingsType | null>(null);
   const [providers, setProviders] = useState<AIProviderConfig[]>([]);
   const [activeProviderId, setActiveProviderId] = useState<string>("");
@@ -595,6 +598,7 @@ export function AISettings() {
     setError(null);
     try {
       const saved = await updateAISettings(payload);
+      queryClient.setQueryData(["aiSettings"], saved);
       setSettings(saved);
       setProviders(
         saved.providers && saved.providers.length > 0
@@ -772,6 +776,7 @@ export function AISettings() {
       setAutoSaveState("saving");
       try {
         const saved = await updateAISettings(payload);
+        queryClient.setQueryData(["aiSettings"], saved);
         setSettings(saved);
         behaviorBaselineRef.current = behaviorSnapshotOf(saved);
         setAutoSaveState("saved");
@@ -1470,6 +1475,22 @@ export function AISettings() {
               checked={settings.autoSummary}
               onCheckedChange={(checked) =>
                 handleChange("autoSummary", checked)
+              }
+              disabled={!hasUsableModel}
+              title={hasUsableModel ? undefined : t("ai_settings.needs_model_hint")}
+              className="shrink-0"
+            />
+          </SettingRow>
+
+          <SettingRow
+            label={t("ai_settings.entry_brief")}
+            hint={t("ai_settings.entry_brief_hint")}
+            disabled={!hasUsableModel}
+          >
+            <Switch
+              checked={settings.entryBriefEnabled !== false}
+              onCheckedChange={(checked) =>
+                handleChange("entryBriefEnabled", checked)
               }
               disabled={!hasUsableModel}
               title={hasUsableModel ? undefined : t("ai_settings.needs_model_hint")}

@@ -1518,8 +1518,58 @@ export async function fetchCachedTranslations(
   });
 }
 
+export interface EntryBriefBatchItem {
+  brief?: string;
+  status: string;
+  error?: string;
+  provider?: string;
+  model?: string;
+}
+
+export interface EntryBriefBatchResponse {
+  briefs: Record<string, EntryBriefBatchItem>;
+  language: string;
+}
+
+/** 列表里的条目进视口后按需生成一句话摘要（202；结果用 batch 轮询回收）。 */
+export async function warmEntryBriefs(
+  entryIds: string[],
+  signal?: AbortSignal,
+): Promise<{ queued: number }> {
+  if (entryIds.length === 0) return { queued: 0 };
+  return request<{ queued: number }>("/api/ai/briefs/warm", {
+    method: "POST",
+    body: JSON.stringify({ entryIds }),
+    signal,
+  });
+}
+
+/** 批量读已缓存的一句话摘要与状态（只读，绝不触发生成）。 */
+export async function fetchEntryBriefsBatch(
+  entryIds: string[],
+  signal?: AbortSignal,
+): Promise<EntryBriefBatchResponse> {
+  if (entryIds.length === 0) return { briefs: {}, language: "" };
+  return request<EntryBriefBatchResponse>("/api/ai/briefs/batch", {
+    method: "POST",
+    body: JSON.stringify({ entryIds }),
+    signal,
+  });
+}
+
+/** 清掉该条的一句话摘要缓存并重新生成（右键「重写一句话摘要」）。 */
+export async function regenerateEntryBrief(
+  entryId: string,
+): Promise<{ queued: number }> {
+  return request<{ queued: number }>(
+    `/api/ai/briefs/${encodeURIComponent(entryId)}/regenerate`,
+    { method: "POST" },
+  );
+}
+
 export interface ClearAICacheResponse {
   summaries: number;
+  entryBriefs?: number;
   translations: number;
   listTranslations: number;
 }

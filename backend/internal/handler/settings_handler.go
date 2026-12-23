@@ -18,15 +18,16 @@ import (
 // Request/Response types
 
 type aiSettingsResponse struct {
-	Provider        string         `json:"provider"`
-	APIKey          string         `json:"apiKey"`
-	BaseURL         string         `json:"baseUrl"`
-	Model           string         `json:"model"`
-	RequestOptions  map[string]any `json:"requestOptions"`
-	SummaryLanguage string         `json:"summaryLanguage"`
-	AutoTranslate   bool           `json:"autoTranslate"`
-	AutoSummary     bool           `json:"autoSummary"`
-	RateLimit       int            `json:"rateLimit"`
+	Provider          string         `json:"provider"`
+	APIKey            string         `json:"apiKey"`
+	BaseURL           string         `json:"baseUrl"`
+	Model             string         `json:"model"`
+	RequestOptions    map[string]any `json:"requestOptions"`
+	SummaryLanguage   string         `json:"summaryLanguage"`
+	AutoTranslate     bool           `json:"autoTranslate"`
+	AutoSummary       bool           `json:"autoSummary"`
+	EntryBriefEnabled bool           `json:"entryBriefEnabled"`
+	RateLimit         int            `json:"rateLimit"`
 	// TranslateChannel：旧的单值通道（兼容用，缺失时后端会从 TranslateChannels 推导）
 	TranslateChannel string `json:"translateChannel"`
 	// TranslateChannels：免费翻译通道轮询列表（顺序即轮询顺序）；为空 = 翻译直接走模型
@@ -48,15 +49,16 @@ type aiSettingsResponse struct {
 }
 
 type aiSettingsRequest struct {
-	Provider        string         `json:"provider"`
-	APIKey          string         `json:"apiKey"`
-	BaseURL         string         `json:"baseUrl"`
-	Model           string         `json:"model"`
-	RequestOptions  map[string]any `json:"requestOptions"`
-	SummaryLanguage string         `json:"summaryLanguage"`
-	AutoTranslate   bool           `json:"autoTranslate"`
-	AutoSummary     bool           `json:"autoSummary"`
-	RateLimit       int            `json:"rateLimit"`
+	Provider          string         `json:"provider"`
+	APIKey            string         `json:"apiKey"`
+	BaseURL           string         `json:"baseUrl"`
+	Model             string         `json:"model"`
+	RequestOptions    map[string]any `json:"requestOptions"`
+	SummaryLanguage   string         `json:"summaryLanguage"`
+	AutoTranslate     bool           `json:"autoTranslate"`
+	AutoSummary       bool           `json:"autoSummary"`
+	EntryBriefEnabled bool           `json:"entryBriefEnabled"`
+	RateLimit         int            `json:"rateLimit"`
 	// TranslateChannel：旧的单值通道（兼容用，缺失时后端会从 TranslateChannels 推导）
 	TranslateChannel string `json:"translateChannel"`
 	// TranslateChannels：免费翻译通道轮询列表（顺序即轮询顺序）；为空 = 翻译直接走模型
@@ -289,6 +291,7 @@ func (h *SettingsHandler) GetAISettings(c echo.Context) error {
 		SummaryLanguage:   settings.SummaryLanguage,
 		AutoTranslate:     settings.AutoTranslate,
 		AutoSummary:       settings.AutoSummary,
+		EntryBriefEnabled: settings.EntryBriefEnabled,
 		RateLimit:         settings.RateLimit,
 		TranslateChannel:  settings.TranslateChannel,
 		TranslateChannels: settings.TranslateChannels,
@@ -371,6 +374,7 @@ func (h *SettingsHandler) UpdateAISettings(c echo.Context) error {
 		SummaryLanguage:          req.SummaryLanguage,
 		AutoTranslate:            req.AutoTranslate,
 		AutoSummary:              req.AutoSummary,
+		EntryBriefEnabled:        req.EntryBriefEnabled,
 		RateLimit:                req.RateLimit,
 		TranslateChannel:         req.TranslateChannel,
 		TranslateChannels:        req.TranslateChannels,
