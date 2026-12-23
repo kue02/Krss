@@ -4798,6 +4798,9 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/internal_handler.transcriptJobResponse"
                         }
+                    },
+                    "204": {
+                        "description": "Episode has no feed transcript; UI keeps empty state"
                     }
                 }
             }

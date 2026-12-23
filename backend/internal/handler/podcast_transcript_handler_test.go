@@ -97,6 +97,13 @@ func TestPodcastTranscriptHandler_FetchAndOptions(t *testing.T) {
 	require.NoError(t, h.Fetch(c))
 	require.Equal(t, http.StatusAccepted, rec.Code)
 
+	svc.EXPECT().StartFeedFetch(gomock.Any(), int64(9), "").Return(nil, errors.Join(service.ErrNoFeedTranscript, service.ErrInvalid))
+	c3, rec3 := newTestContext(e, newJSONRequest(http.MethodPost, "/podcast/entries/9/transcript/fetch", map[string]any{}))
+	c3.SetParamNames("entryId")
+	c3.SetParamValues("9")
+	require.NoError(t, h.Fetch(c3))
+	require.Equal(t, http.StatusNoContent, rec3.Code)
+
 	c2, rec2 := newTestContext(e, newJSONRequest(http.MethodGet, "/podcast/transcript/options", nil))
 	require.NoError(t, h.GetOptions(c2))
 	require.Equal(t, http.StatusOK, rec2.Code)

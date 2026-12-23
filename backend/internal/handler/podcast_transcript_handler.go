@@ -196,6 +196,7 @@ func (h *PodcastTranscriptHandler) GetStatus(c echo.Context) error {
 // @Produce json
 // @Param entryId path int true "Entry ID"
 // @Success 202 {object} transcriptJobResponse
+// @Success 204 "Episode has no feed transcript; UI keeps empty state"
 // @Router /podcast/entries/{entryId}/transcript/fetch [post]
 func (h *PodcastTranscriptHandler) Fetch(c echo.Context) error {
 	entryID, err := parseIDParam(c, "entryId")
@@ -210,6 +211,10 @@ func (h *PodcastTranscriptHandler) Fetch(c echo.Context) error {
 	}
 	job, err := h.service.StartFeedFetch(c.Request().Context(), entryID, req.SourceURL)
 	if err != nil {
+		if errors.Is(err, service.ErrNoFeedTranscript) {
+			// 订阅源没有声明字幕是正常情况：204 让前端保持空态，不弹 invalid 报错。
+			return c.NoContent(http.StatusNoContent)
+		}
 		return writeTranscriptError(c, err, entryID)
 	}
 	return c.JSON(http.StatusAccepted, toTranscriptJobResponse(job))

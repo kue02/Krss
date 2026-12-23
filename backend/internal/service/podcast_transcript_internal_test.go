@@ -436,6 +436,7 @@ func TestPodcastTranscriptService_OptionsAndValidation(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalid)
 	_, err = svc.StartFeedFetch(ctx, stored.ID, "")
 	require.ErrorIs(t, err, ErrInvalid)
+	require.ErrorIs(t, err, ErrNoFeedTranscript)
 
 	entry.EnclosureURL = strPtr("https://example.com/audio.mp3")
 	require.NoError(t, entryRepo.CreateOrUpdate(ctx, entry))

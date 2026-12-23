@@ -2176,18 +2176,19 @@ export async function getPodcastTranscript(
   );
 }
 
-/** 拉取 RSS <podcast:transcript> 声明的字幕（不传 sourceUrl 时后端按 VTT > SRT > JSON 选）。 */
+/** 拉取 RSS <podcast:transcript> 声明的字幕（不传 sourceUrl 时后端按 VTT > SRT > JSON 选）；没有声明时返回 null。 */
 export async function fetchPodcastTranscript(
   entryId: string,
   sourceUrl?: string,
-): Promise<PodcastTranscriptJob> {
-  return request<PodcastTranscriptJob>(
+): Promise<PodcastTranscriptJob | null> {
+  const job = await request<PodcastTranscriptJob | undefined>(
     `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/fetch`,
     {
       method: "POST",
       body: JSON.stringify(sourceUrl ? { sourceUrl } : {}),
     },
   );
+  return job ?? null;
 }
 
 /** 启动云端 / 本地 whisper.cpp 语音识别生成字幕。 */

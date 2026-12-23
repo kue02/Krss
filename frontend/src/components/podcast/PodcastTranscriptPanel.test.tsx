@@ -277,16 +277,18 @@ describe("PodcastTranscriptPanel", () => {
     expect(await screen.findByTestId("podcast-transcript-progress")).toBeTruthy();
   });
 
-  it("无来源空态也能手动从订阅源查找字幕", async () => {
+  it("无来源空态也能手动从订阅源查找字幕，没有字幕时保持空态不报错", async () => {
     api.getPodcastTranscript.mockResolvedValue(status());
-    api.fetchPodcastTranscript.mockRejectedValue(new Error("no feed transcript"));
+    api.fetchPodcastTranscript.mockResolvedValue(null);
     render(<PodcastTranscriptPanel entry={entry} feed={feed} />);
     const button = await screen.findByRole("button", {
       name: /podcast.transcript_fetch_feed/,
     });
     fireEvent.click(button);
     await waitFor(() => expect(api.fetchPodcastTranscript).toHaveBeenCalledWith("ep1"));
-    expect(await screen.findByText(/no feed transcript/)).toBeTruthy();
+    await waitFor(() => expect(api.getPodcastTranscript).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("podcast.transcript_empty")).toBeTruthy();
+    expect(screen.queryByText(/no feed transcript/)).toBeNull();
   });
 
   it("多个字幕来源可在设置里选择并传给 fetch", async () => {

@@ -6159,6 +6159,8 @@ paths:
           description: Accepted
           schema:
             $ref: '#/definitions/internal_handler.transcriptJobResponse'
+        "204":
+          description: Episode has no feed transcript; UI keeps empty state
       summary: Fetch podcast transcript from RSS
       tags:
       - podcast

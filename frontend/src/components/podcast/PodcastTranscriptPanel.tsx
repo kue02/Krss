@@ -377,6 +377,11 @@ export function PodcastTranscriptPanel({
           ? await fetchPodcastTranscript(targetEntryId, selectedSourceUrl)
           : await fetchPodcastTranscript(targetEntryId);
         if (entryIdRef.current !== targetEntryId) return;
+        if (!job) {
+          // 订阅源没有声明字幕：保持「这期节目没有附带字幕」空态，不显示错误。
+          await loadStatus(true);
+          return;
+        }
         applyJob(job);
       } catch (error) {
         if (entryIdRef.current !== targetEntryId) return;
@@ -388,7 +393,7 @@ export function PodcastTranscriptPanel({
         if (entryIdRef.current === targetEntryId) setSubmitting(false);
       }
     },
-    [entryId, applyJob, selectedSourceUrl],
+    [entryId, applyJob, selectedSourceUrl, loadStatus],
   );
 
   // 打开一期没有字幕、没有任务、但 RSS 声明了 <podcast:transcript> 的节目：自动拉一次。
@@ -957,6 +962,9 @@ export function PodcastTranscriptPanel({
                         className="w-full"
                       />
                     </div>
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      {t("podcast.transcript_cloud_hint")}
+                    </p>
                     {options && !options.cloudReady && (
                       <p className="text-[11px] leading-relaxed text-warning">
                         {t("podcast.transcript_cloud_missing")}

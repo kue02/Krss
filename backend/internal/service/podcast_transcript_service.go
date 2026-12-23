@@ -32,6 +32,8 @@ var (
 	ErrTranscriptBusy = errors.New("transcript job already running")
 	// ErrTranscriptUnavailable 运行条件不满足（没配云端 ASR / 缺 ffmpeg / 没装 whisper.cpp 或模型）。
 	ErrTranscriptUnavailable = errors.New("transcript unavailable")
+	// ErrNoFeedTranscript 该集 RSS 没有声明字幕；手动“从订阅源加载字幕”时属于正常空态，不是错误。
+	ErrNoFeedTranscript = errors.New("episode has no feed transcript")
 )
 
 const (
@@ -427,7 +429,7 @@ func (s *podcastTranscriptService) StartFeedFetch(ctx context.Context, entryID i
 
 func pickTranscriptSource(sources []model.PodcastTranscriptSource, requestedURL string) (model.PodcastTranscriptSource, error) {
 	if len(sources) == 0 {
-		return model.PodcastTranscriptSource{}, fmt.Errorf("%w: episode has no feed transcript", ErrInvalid)
+		return model.PodcastTranscriptSource{}, fmt.Errorf("%w: %w", ErrNoFeedTranscript, ErrInvalid)
 	}
 	if requestedURL != "" {
 		for _, source := range sources {
@@ -1080,7 +1082,7 @@ func (s *podcastTranscriptService) GetOptions(ctx context.Context) (PodcastTrans
 		_ = json.Unmarshal([]byte(raw), &saved)
 	}
 	for _, item := range saved {
-		if item.Placeholder || strings.TrimSpace(item.ID) == "" {
+		if item.Placeholder || strings.TrimSpace(item.ID) == "" || strings.EqualFold(item.Provider, "typesafe") {
 			continue
 		}
 		name := strings.TrimSpace(item.Name)
