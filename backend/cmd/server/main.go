@@ -246,7 +246,10 @@ func main() {
 	themeMarketplaceService := service.NewThemeMarketplaceService(clientFactory)
 	themeMarketplaceHandler := handler.NewThemeMarketplaceHandler(themeMarketplaceService)
 	// 站点凭证（B站/知乎/X 共享 Cookie）+ 收藏视图：三个平台各自的「我的收藏」聚合到一处
-	siteCredentialService := service.NewSiteCredentialService(settingsRepo)
+	siteCredentialService := service.NewSiteCredentialService(settingsRepo,
+		service.WithSiteCredentialPluginHost(pluginHost),
+		service.WithSiteCredentialPluginWriter(pluginService),
+	)
 	siteCredentialHandler := handler.NewSiteCredentialHandler(siteCredentialService)
 	favoriteRepo := repository.NewFavoriteRepository(dbConn)
 	favoriteService := service.NewFavoriteService(favoriteRepo, settingsRepo, siteCredentialService, clientFactory)

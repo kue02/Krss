@@ -2178,6 +2178,19 @@
     "login_success": "Signed in to {{source}}",
     "x_cookie_hint": "Copy the Cookie from a signed-in x.com browser tab; it must include auth_token and ct0.",
     "bilibili_cookie_hint": "Use QR sign-in, or paste a cookie containing SESSDATA and bili_jct.",
-    "zhihu_cookie_hint": "Use QR sign-in (may hit risk control), or paste a cookie containing z_c0."
+    "zhihu_cookie_hint": "Use QR sign-in (may hit risk control), or paste a cookie containing z_c0.",
+    "kind_all": "All types",
+    "kind_video": "Video",
+    "kind_article": "Article",
+    "kind_music": "Music",
+    "kind_other": "Other",
+    "kind_auto": "Auto detect",
+    "kind_label": "Content type",
+    "kind_source_auto": "Detected from link",
+    "kind_source_manual": "Manually set",
+    "kind_updated": "Content type updated",
+    "kind_update_failed": "Failed to update content type",
+    "music_card_label": "Music bookmark",
+    "listen_original": "Listen at source"
   }
 }

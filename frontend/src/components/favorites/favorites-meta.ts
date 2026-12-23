@@ -1,6 +1,13 @@
-import type { FavoriteSource } from "@/types/favorites";
+import type { FavoriteKind, FavoriteSource } from "@/types/favorites";
 
 export const FAVORITE_SOURCE_ORDER: FavoriteSource[] = ["bilibili", "zhihu", "x"];
+
+export const FAVORITE_KIND_ORDER: FavoriteKind[] = [
+  "video",
+  "article",
+  "music",
+  "other",
+];
 
 export const favoriteSourceMeta: Record<
   FavoriteSource,
@@ -67,3 +74,18 @@ export function favoriteSourceGradient(source: FavoriteSource): string {
       return "from-neutral-700/25 via-neutral-500/10 to-transparent";
   }
 }
+
+/** 内容形态在卡片/详情里的视觉：视频=播放、文章=文档、音乐=音符、其他=书签。 */
+export const favoriteKindGradient: Record<FavoriteKind, string> = {
+  video: "from-violet-500/30 via-indigo-400/15 to-transparent",
+  article: "from-sky-500/25 via-blue-400/10 to-transparent",
+  music: "from-emerald-500/30 via-teal-400/15 to-transparent",
+  other: "from-amber-500/25 via-orange-400/10 to-transparent",
+};
+
+export const favoriteKindBadgeClass: Record<FavoriteKind, string> = {
+  video: "bg-violet-500/12 text-violet-600 dark:bg-violet-400/15 dark:text-violet-300",
+  article: "bg-sky-500/12 text-sky-600 dark:bg-sky-400/15 dark:text-sky-300",
+  music: "bg-emerald-500/12 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-300",
+  other: "bg-amber-500/12 text-amber-600 dark:bg-amber-400/15 dark:text-amber-300",
+};

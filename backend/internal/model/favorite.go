@@ -9,6 +9,22 @@ const (
 	FavoriteSourceX        = "x"
 )
 
+// 收藏条目的内容形态：自动判断 + 允许手动标注（视频 / 文章 / 音乐 / 其他）。
+// 和订阅视图的 ContentType 不同，这里只负责决定「这条收藏长什么样、能用哪些插件」，
+// 不参与订阅/未读体系。
+const (
+	FavoriteKindVideo   = "video"
+	FavoriteKindArticle = "article"
+	FavoriteKindMusic   = "music"
+	FavoriteKindOther   = "other"
+)
+
+// 类型来源：auto = 内核按链接/来源自动判断；manual = 用户手动标注（同步时不覆盖）。
+const (
+	FavoriteKindSourceAuto   = "auto"
+	FavoriteKindSourceManual = "manual"
+)
+
 // Favorite 外部平台上的「我的收藏」条目。
 //
 // 与 Entry 的本质区别：Entry 是订阅源抓来的别人的内容，有已读/星标；
@@ -26,8 +42,11 @@ type Favorite struct {
 	CoverURL     string
 	Summary      string
 	Folder       string
-	PublishedAt  *time.Time
-	SavedAt      time.Time
+	// Kind 内容形态（video / article / music / other）；KindSource 记录是自动识别还是手动标注。
+	Kind        string
+	KindSource  string
+	PublishedAt *time.Time
+	SavedAt     time.Time
 	// SourceMeta 适配器自己留的 JSON（如 B站收藏夹 id/aid、知乎收藏夹 id、X tweet id），
 	// 取消收藏时按它回原平台操作。
 	SourceMeta string

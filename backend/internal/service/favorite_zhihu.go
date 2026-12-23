@@ -89,9 +89,25 @@ type zhihuPaging struct {
 }
 
 type zhihuMe struct {
-	ID       int64  `json:"id"`
-	URLToken string `json:"url_token"`
-	Name     string `json:"name"`
+	// 知乎 /api/v4/me 的 id 现在是 32 位十六进制字符串（如 e8002099...），
+	// 老接口/测试里可能是数字；用 RawMessage 两种都吃得下，否则整段 Unmarshal 失败
+	// 会被误判成「无法读取知乎账号信息，请重新登录」。
+	ID       json.RawMessage `json:"id"`
+	URLToken string          `json:"url_token"`
+	Name     string          `json:"name"`
+}
+
+// zhihuMeID 把 id 统一成字符串（字符串去引号，数字去空白；空值返回空串）。
+func zhihuMeID(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ""
+	}
+	var asString string
+	if err := json.Unmarshal(raw, &asString); err == nil {
+		return strings.TrimSpace(asString)
+	}
+	return trimmed
 }
 
 func (a *zhihuFavoriteAdapter) fetchCollections(ctx context.Context, client *http.Client, cookie, urlToken string) ([]zhihuCollection, bool, error) {
@@ -255,15 +271,16 @@ func (a *zhihuFavoriteAdapter) Fetch(ctx context.Context, client *http.Client, c
 	}
 	var meResp zhihuMe
 	// /api/v4/me 直接返回用户对象；也兼容 {data: ...} 包一层
-	if err := json.Unmarshal(body, &meResp); err != nil || (meResp.URLToken == "" && meResp.ID == 0) {
+	_ = json.Unmarshal(body, &meResp)
+	if strings.TrimSpace(meResp.URLToken) == "" && len(meResp.ID) == 0 {
 		var wrapped zhihuMeResponse
-		if err2 := json.Unmarshal(body, &wrapped); err2 == nil {
+		if err := json.Unmarshal(body, &wrapped); err == nil {
 			meResp = wrapped.Data
 		}
 	}
 	urlToken := strings.TrimSpace(meResp.URLToken)
-	if urlToken == "" && meResp.ID > 0 {
-		urlToken = strconv.FormatInt(meResp.ID, 10)
+	if urlToken == "" {
+		urlToken = zhihuMeID(meResp.ID)
 	}
 	if urlToken == "" {
 		return nil, false, fmt.Errorf("%w: 无法读取知乎账号信息，请重新登录", ErrFavoriteLoginRequired)

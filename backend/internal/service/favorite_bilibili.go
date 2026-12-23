@@ -33,6 +33,7 @@ var (
 	ErrFavoriteLoginRequired = errors.New("未登录或登录已过期")
 	ErrFavoriteSourceUnknown = errors.New("不支持的收藏来源")
 	ErrFavoriteNotFound      = errors.New("收藏条目不存在")
+	ErrFavoriteInvalidKind   = errors.New("不支持的收藏类型")
 )
 
 // readJSONBody 读响应体并做大小上限保护（收藏接口响应都很小，防止异常站点灌爆内存）。

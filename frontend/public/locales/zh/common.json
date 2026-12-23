@@ -2175,6 +2175,19 @@
     "login_success": "{{source}} 登录成功",
     "x_cookie_hint": "在已登录 x.com 的浏览器里复制 Cookie，必须包含 auth_token 与 ct0。",
     "bilibili_cookie_hint": "可扫码登录，也可粘贴含 SESSDATA 与 bili_jct 的 Cookie。",
-    "zhihu_cookie_hint": "可扫码登录（可能触发风控），也可粘贴含 z_c0 的 Cookie。"
+    "zhihu_cookie_hint": "可扫码登录（可能触发风控），也可粘贴含 z_c0 的 Cookie。",
+    "kind_all": "全部形态",
+    "kind_video": "视频",
+    "kind_article": "文章",
+    "kind_music": "音乐",
+    "kind_other": "其他",
+    "kind_auto": "自动识别",
+    "kind_label": "内容形态",
+    "kind_source_auto": "按链接自动判断",
+    "kind_source_manual": "手动标注",
+    "kind_updated": "内容形态已更新",
+    "kind_update_failed": "更新内容形态失败",
+    "music_card_label": "音乐收藏",
+    "listen_original": "去原平台听"
   }
 }

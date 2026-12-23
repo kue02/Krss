@@ -1,5 +1,9 @@
 export type FavoriteSource = "bilibili" | "zhihu" | "x";
 
+/** 收藏内容形态：同步时自动识别，可手动标注改正；自动判断不出来就留 other。 */
+export type FavoriteKind = "video" | "article" | "music" | "other";
+export type FavoriteKindSource = "auto" | "manual";
+
 /** 收藏视图条目：自己在外部平台收藏的内容（不是订阅源抓来的条目，没有已读状态）。 */
 export interface FavoriteItem {
   id: string;
@@ -12,6 +16,8 @@ export interface FavoriteItem {
   coverUrl?: string;
   summary?: string;
   folder?: string;
+  kind: FavoriteKind;
+  kindSource: FavoriteKindSource;
   publishedAt?: string;
   savedAt: string;
 }
@@ -20,6 +26,7 @@ export interface FavoriteListResponse {
   items: FavoriteItem[];
   total: number;
   counts: Record<string, number>;
+  kindCounts?: Record<string, number>;
 }
 
 export interface FavoriteSourceStatus {

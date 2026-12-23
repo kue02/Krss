@@ -890,6 +890,55 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("migrate site credentials: %w", err)
 	}
 
+	// Migration 51: 收藏内容形态（video / article / music / other）+ 手动标注来源。
+	//   kind/kind_source 都是可空默认列；已存在的 auto 行按链接自动回填一次，
+	//   手动标注（manual）的行不动。
+	if err := addColumnIfMissing(db, "favorites", "kind", `ALTER TABLE favorites ADD COLUMN kind TEXT NOT NULL DEFAULT 'other'`); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(db, "favorites", "kind_source", `ALTER TABLE favorites ADD COLUMN kind_source TEXT NOT NULL DEFAULT 'auto'`); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_favorites_kind_saved ON favorites(kind, saved_at DESC)`); err != nil {
+		return fmt.Errorf("create favorites kind index: %w", err)
+	}
+	if err := backfillFavoriteKinds(db); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// backfillFavoriteKinds 给历史收藏（kind_source = auto）补自动分类；幂等，手动标注不动。
+func backfillFavoriteKinds(db *sql.DB) error {
+	rows, err := db.Query(`SELECT id, source, url, title, summary FROM favorites WHERE kind_source = 'auto'`)
+	if err != nil {
+		return fmt.Errorf("select favorites for kind backfill: %w", err)
+	}
+	type row struct {
+		id                          int64
+		source, url, title, summary string
+	}
+	var pending []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.source, &r.url, &r.title, &r.summary); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan favorite for kind backfill: %w", err)
+		}
+		pending = append(pending, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("iterate favorites for kind backfill: %w", err)
+	}
+	rows.Close()
+	for _, r := range pending {
+		kind := model.ClassifyFavoriteKind(r.source, r.url, r.title, r.summary)
+		if _, err := db.Exec(`UPDATE favorites SET kind = ? WHERE id = ? AND kind_source = 'auto'`, kind, r.id); err != nil {
+			return fmt.Errorf("backfill favorite %d kind: %w", r.id, err)
+		}
+	}
 	return nil
 }
 

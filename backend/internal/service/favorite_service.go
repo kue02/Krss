@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"krss/backend/internal/model"
@@ -15,9 +16,10 @@ import (
 )
 
 type FavoriteListResult struct {
-	Items  []model.Favorite `json:"items"`
-	Total  int64            `json:"total"`
-	Counts map[string]int64 `json:"counts"`
+	Items      []model.Favorite `json:"items"`
+	Total      int64            `json:"total"`
+	Counts     map[string]int64 `json:"counts"`
+	KindCounts map[string]int64 `json:"kindCounts"`
 }
 
 type FavoriteSourceStatus struct {
@@ -51,6 +53,9 @@ type FavoriteService interface {
 	Sync(ctx context.Context, source string) ([]FavoriteSyncResult, error)
 	// Remove 取消收藏：先回原平台取消，成功了再删本地；平台失败时本地保留，避免「看着删了其实还在」。
 	Remove(ctx context.Context, favoriteID int64) error
+	// SetKind 手动标注内容形态（kind = auto/video/article/music/other）；
+	// auto 会按链接重新自动识别，其它值记为手动标注、同步时不覆盖。
+	SetKind(ctx context.Context, favoriteID int64, kind string) (model.Favorite, error)
 }
 
 type favoriteSourceDef struct {
@@ -142,7 +147,16 @@ func (s *favoriteService) List(ctx context.Context, params repository.FavoriteLi
 			counts[def.ID] = 0
 		}
 	}
-	return FavoriteListResult{Items: items, Total: total, Counts: counts}, nil
+	kindCounts, err := s.repo.CountByKind(ctx)
+	if err != nil {
+		return FavoriteListResult{}, err
+	}
+	for _, kind := range []string{model.FavoriteKindVideo, model.FavoriteKindArticle, model.FavoriteKindMusic, model.FavoriteKindOther} {
+		if _, ok := kindCounts[kind]; !ok {
+			kindCounts[kind] = 0
+		}
+	}
+	return FavoriteListResult{Items: items, Total: total, Counts: counts, KindCounts: kindCounts}, nil
 }
 
 func (s *favoriteService) Get(ctx context.Context, favoriteID int64) (model.Favorite, error) {
@@ -281,6 +295,8 @@ func (s *favoriteService) syncOne(ctx context.Context, source string) FavoriteSy
 			item.Source = source
 		}
 		item.ID = 0 // 由仓储按唯一键决定新增或覆盖，不携带适配器临时 id
+		item.Kind = model.ClassifyFavoriteKind(item.Source, item.URL, item.Title, item.Summary)
+		item.KindSource = model.FavoriteKindSourceAuto
 		item.UpdatedAt = now
 		item.CreatedAt = now
 		if item.SavedAt.IsZero() {
@@ -346,4 +362,27 @@ func (s *favoriteService) Remove(ctx context.Context, favoriteID int64) error {
 		return err
 	}
 	return s.repo.Delete(ctx, favoriteID)
+}
+
+// SetKind 手动标注收藏的内容形态；kind = "auto" 时恢复自动识别。
+func (s *favoriteService) SetKind(ctx context.Context, favoriteID int64, kind string) (model.Favorite, error) {
+	item, err := s.Get(ctx, favoriteID)
+	if err != nil {
+		return model.Favorite{}, err
+	}
+	kind = strings.TrimSpace(strings.ToLower(kind))
+	if kind == "" || kind == "auto" {
+		kind = model.ClassifyFavoriteKind(item.Source, item.URL, item.Title, item.Summary)
+		if err := s.repo.UpdateKind(ctx, item.ID, kind, model.FavoriteKindSourceAuto); err != nil {
+			return model.Favorite{}, err
+		}
+		return s.Get(ctx, favoriteID)
+	}
+	if !model.IsValidFavoriteKind(kind) {
+		return model.Favorite{}, ErrFavoriteInvalidKind
+	}
+	if err := s.repo.UpdateKind(ctx, item.ID, kind, model.FavoriteKindSourceManual); err != nil {
+		return model.Favorite{}, err
+	}
+	return s.Get(ctx, favoriteID)
 }

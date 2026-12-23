@@ -13,9 +13,14 @@ import {
   removeFavorite,
   saveSiteCredential,
   syncFavorites,
+  updateFavoriteKind,
 } from "@/api";
 import { showToast } from "@/stores/toast-store";
-import type { FavoriteSource, FavoriteSyncResult } from "@/types/favorites";
+import type {
+  FavoriteKind,
+  FavoriteSource,
+  FavoriteSyncResult,
+} from "@/types/favorites";
 
 const FAVORITE_PAGE_SIZE = 40;
 
@@ -38,18 +43,21 @@ export function useFavoriteStatus(enabled = true) {
   });
 }
 
-/** 收藏列表（分页加载；source 为空 = 全部来源）。 */
+/** 收藏列表（分页加载；source / kind 为空 = 全部）。 */
 export function useFavorites(params: {
   source?: FavoriteSource | null;
+  kind?: FavoriteKind | null;
   query?: string;
 }) {
   const source = params.source ?? null;
+  const kind = params.kind ?? null;
   const query = params.query?.trim() ?? "";
   return useInfiniteQuery({
-    queryKey: ["favorites", "list", source ?? "all", query],
+    queryKey: ["favorites", "list", source ?? "all", kind ?? "all", query],
     queryFn: ({ pageParam }) =>
       listFavorites({
         source,
+        kind,
         q: query,
         limit: FAVORITE_PAGE_SIZE,
         offset: pageParam,
@@ -92,6 +100,18 @@ export function useSyncFavorites() {
       if (failed.length > 0 && ok.length > 0) {
         showToast(`${failed.length} 个来源同步失败，点此查看`);
       }
+    },
+  });
+}
+
+/** 手动标注收藏的内容形态（"auto" = 恢复自动识别）。 */
+export function useUpdateFavoriteKind() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, kind }: { id: string; kind: FavoriteKind | "auto" }) =>
+      updateFavoriteKind(id, kind),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["favorites"] });
     },
   });
 }

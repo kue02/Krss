@@ -24,6 +24,8 @@ type favoriteItemResponse struct {
 	CoverURL     string  `json:"coverUrl,omitempty"`
 	Summary      string  `json:"summary,omitempty"`
 	Folder       string  `json:"folder,omitempty"`
+	Kind         string  `json:"kind"`
+	KindSource   string  `json:"kindSource"`
 	PublishedAt  *string `json:"publishedAt,omitempty"`
 	SavedAt      string  `json:"savedAt"`
 }
@@ -40,6 +42,8 @@ func favoriteToResponse(item model.Favorite) favoriteItemResponse {
 		CoverURL:     item.CoverURL,
 		Summary:      item.Summary,
 		Folder:       item.Folder,
+		Kind:         item.Kind,
+		KindSource:   item.KindSource,
 		SavedAt:      item.SavedAt.UTC().Format(time.RFC3339),
 	}
 	if item.PublishedAt != nil && !item.PublishedAt.IsZero() {
@@ -51,6 +55,11 @@ func favoriteToResponse(item model.Favorite) favoriteItemResponse {
 
 type favoriteSyncRequest struct {
 	Source string `json:"source"`
+}
+
+type favoriteKindRequest struct {
+	// Kind = auto/video/article/music/other；auto 恢复自动识别，其余记为手动标注。
+	Kind string `json:"kind"`
 }
 
 // FavoriteHandler 「收藏」视图：聚合 B站 / 知乎 / X 上自己的收藏。
@@ -69,6 +78,7 @@ func (h *FavoriteHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/favorites/count", h.Count)
 	g.POST("/favorites/sync", h.Sync)
 	g.GET("/favorites/:id", h.Get)
+	g.PATCH("/favorites/:id", h.UpdateKind)
 	g.DELETE("/favorites/:id", h.Remove)
 }
 
@@ -78,6 +88,7 @@ func (h *FavoriteHandler) List(c echo.Context) error {
 	offset, _ := strconv.Atoi(c.QueryParam("offset"))
 	result, err := h.service.List(c.Request().Context(), repository.FavoriteListParams{
 		Source: c.QueryParam("source"),
+		Kind:   c.QueryParam("kind"),
 		Query:  c.QueryParam("q"),
 		Limit:  limit,
 		Offset: offset,
@@ -90,9 +101,10 @@ func (h *FavoriteHandler) List(c echo.Context) error {
 		items = append(items, favoriteToResponse(item))
 	}
 	return c.JSON(http.StatusOK, map[string]any{
-		"items":  items,
-		"total":  result.Total,
-		"counts": result.Counts,
+		"items":      items,
+		"total":      result.Total,
+		"counts":     result.Counts,
+		"kindCounts": result.KindCounts,
 	})
 }
 
@@ -136,6 +148,23 @@ func (h *FavoriteHandler) Sync(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]any{"results": results})
 }
 
+// UpdateKind 手动标注 / 自动识别一条收藏的内容形态。
+func (h *FavoriteHandler) UpdateKind(c echo.Context) error {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return Error(c, http.StatusBadRequest, "收藏 id 不合法")
+	}
+	var req favoriteKindRequest
+	if err := c.Bind(&req); err != nil {
+		return Error(c, http.StatusBadRequest, "请求格式不正确")
+	}
+	item, err := h.service.SetKind(c.Request().Context(), id, req.Kind)
+	if err != nil {
+		return writeFavoriteError(c, err)
+	}
+	return c.JSON(http.StatusOK, favoriteToResponse(item))
+}
+
 func (h *FavoriteHandler) Remove(c echo.Context) error {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -152,6 +181,8 @@ func writeFavoriteError(c echo.Context, err error) error {
 	case errors.Is(err, service.ErrFavoriteNotFound):
 		return Error(c, http.StatusNotFound, err.Error())
 	case errors.Is(err, service.ErrFavoriteSourceUnknown):
+		return Error(c, http.StatusBadRequest, err.Error())
+	case errors.Is(err, service.ErrFavoriteInvalidKind):
 		return Error(c, http.StatusBadRequest, err.Error())
 	case errors.Is(err, service.ErrFavoriteLoginRequired):
 		return Error(c, http.StatusBadRequest, err.Error())

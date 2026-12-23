@@ -16,6 +16,7 @@ import (
 // FavoriteListParams 收藏列表查询参数。
 type FavoriteListParams struct {
 	Source string // 空 = 全部来源
+	Kind   string // 空 = 全部类型（video / article / music / other）
 	Query  string // 标题/作者/收藏夹模糊搜索
 	Limit  int
 	Offset int
@@ -35,6 +36,10 @@ type FavoriteRepository interface {
 	DeleteMissing(ctx context.Context, source string, keepIDs []string) (int64, error)
 	// CountBySource 每个来源的条目数（含 0 条来源不返回，由调用方补 0）。
 	CountBySource(ctx context.Context) (map[string]int64, error)
+	// CountByKind 每个内容形态的条目数（含 0 条来源不返回，由调用方补 0）。
+	CountByKind(ctx context.Context) (map[string]int64, error)
+	// UpdateKind 手动标注 / 重置单条收藏的内容形态与来源（manual / auto）。
+	UpdateKind(ctx context.Context, id int64, kind, kindSource string) error
 }
 
 type favoriteRepository struct {
@@ -45,7 +50,7 @@ func NewFavoriteRepository(db *sql.DB) FavoriteRepository {
 	return &favoriteRepository{db: db}
 }
 
-const favoriteColumns = `id, source, source_item_id, title, url, author, author_url, cover_url, summary, folder, published_at, saved_at, source_meta, created_at, updated_at`
+const favoriteColumns = `id, source, source_item_id, title, url, author, author_url, cover_url, summary, folder, kind, kind_source, published_at, saved_at, source_meta, created_at, updated_at`
 
 func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favorite) error {
 	if len(items) == 0 {
@@ -60,8 +65,8 @@ func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favor
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO favorites (
 			id, source, source_item_id, title, url, author, author_url, cover_url,
-			summary, folder, published_at, saved_at, source_meta, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			summary, folder, kind, kind_source, published_at, saved_at, source_meta, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(source, source_item_id) DO UPDATE SET
 			title = excluded.title,
 			url = excluded.url,
@@ -70,6 +75,9 @@ func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favor
 			cover_url = excluded.cover_url,
 			summary = excluded.summary,
 			folder = excluded.folder,
+			-- 用户手动标注过的类型同步时不被自动分类覆盖
+			kind = CASE WHEN favorites.kind_source = 'manual' THEN favorites.kind ELSE excluded.kind END,
+			kind_source = CASE WHEN favorites.kind_source = 'manual' THEN 'manual' ELSE excluded.kind_source END,
 			published_at = excluded.published_at,
 			saved_at = excluded.saved_at,
 			source_meta = excluded.source_meta,
@@ -97,9 +105,17 @@ func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favor
 		if item.PublishedAt != nil && !item.PublishedAt.IsZero() {
 			published = formatTime(*item.PublishedAt)
 		}
+		kind := item.Kind
+		if kind == "" {
+			kind = model.FavoriteKindOther
+		}
+		kindSource := item.KindSource
+		if kindSource == "" {
+			kindSource = model.FavoriteKindSourceAuto
+		}
 		if _, err := stmt.ExecContext(ctx,
 			id, item.Source, item.SourceItemID, item.Title, item.URL, item.Author, item.AuthorURL,
-			item.CoverURL, item.Summary, item.Folder, published, formatTime(item.SavedAt),
+			item.CoverURL, item.Summary, item.Folder, kind, kindSource, published, formatTime(item.SavedAt),
 			item.SourceMeta, formatTime(created), formatTime(now),
 		); err != nil {
 			return fmt.Errorf("upsert favorite %s/%s: %w", item.Source, item.SourceItemID, err)
@@ -117,6 +133,10 @@ func favoriteWhere(params FavoriteListParams) (string, []interface{}) {
 	if params.Source != "" {
 		clauses = append(clauses, "source = ?")
 		args = append(args, params.Source)
+	}
+	if params.Kind != "" {
+		clauses = append(clauses, "kind = ?")
+		args = append(args, params.Kind)
 	}
 	if q := strings.TrimSpace(params.Query); q != "" {
 		like := "%" + escapeLikePattern(q) + "%"
@@ -167,7 +187,7 @@ func scanFavorite(row rowScanner) (model.Favorite, error) {
 	var savedAt, createdAt, updatedAt string
 	if err := row.Scan(
 		&item.ID, &item.Source, &item.SourceItemID, &item.Title, &item.URL, &item.Author,
-		&item.AuthorURL, &item.CoverURL, &item.Summary, &item.Folder, &published,
+		&item.AuthorURL, &item.CoverURL, &item.Summary, &item.Folder, &item.Kind, &item.KindSource, &published,
 		&savedAt, &item.SourceMeta, &createdAt, &updatedAt,
 	); err != nil {
 		return model.Favorite{}, fmt.Errorf("scan favorite: %w", err)
@@ -232,6 +252,35 @@ func (r *favoriteRepository) DeleteMissing(ctx context.Context, source string, k
 	}
 	deleted, _ := res.RowsAffected()
 	return deleted, nil
+}
+
+func (r *favoriteRepository) CountByKind(ctx context.Context) (map[string]int64, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT kind, COUNT(*) FROM favorites GROUP BY kind`)
+	if err != nil {
+		return nil, fmt.Errorf("count favorites by kind: %w", err)
+	}
+	defer rows.Close()
+	result := make(map[string]int64)
+	for rows.Next() {
+		var kind string
+		var count int64
+		if err := rows.Scan(&kind, &count); err != nil {
+			return nil, fmt.Errorf("scan favorite kind count: %w", err)
+		}
+		result[kind] = count
+	}
+	return result, rows.Err()
+}
+
+func (r *favoriteRepository) UpdateKind(ctx context.Context, id int64, kind, kindSource string) error {
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE favorites SET kind = ?, kind_source = ?, updated_at = ? WHERE id = ?`,
+		kind, kindSource, formatTime(time.Now().UTC()), id,
+	)
+	if err != nil {
+		return fmt.Errorf("update favorite kind: %w", err)
+	}
+	return nil
 }
 
 func (r *favoriteRepository) CountBySource(ctx context.Context) (map[string]int64, error) {

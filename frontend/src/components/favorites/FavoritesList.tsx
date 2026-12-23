@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@heroui/react";
-import { LoaderCircle, Settings2, X } from "lucide-react";
+import { FileText, LoaderCircle, Music2, Play, Settings2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useFavorites, useFavoriteStatus, useSyncFavorites } from "@/hooks/useFavorites";
 import { BookmarkIcon, MenuIcon, RefreshIcon, SearchIcon } from "@/components/ui/icons";
-import type { FavoriteItem, FavoriteSource } from "@/types/favorites";
+import type { FavoriteItem, FavoriteKind, FavoriteSource } from "@/types/favorites";
 import {
+  FAVORITE_KIND_ORDER,
   FAVORITE_SOURCE_ORDER,
+  favoriteKindBadgeClass,
+  favoriteKindGradient,
   favoriteSourceGradient,
   favoriteSourceMeta,
   formatFavoriteDate,
@@ -42,6 +45,7 @@ export function FavoritesList({
 }: FavoritesListProps) {
   const { t } = useTranslation();
   const [source, setSource] = useState<FavoriteSource | null>(null);
+  const [kind, setKind] = useState<FavoriteKind | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [query, setQuery] = useState("");
   const loadMoreRef = useRef<HTMLDivElement>(null);
@@ -60,7 +64,7 @@ export function FavoritesList({
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
-  } = useFavorites({ source, query });
+  } = useFavorites({ source, kind, query });
   const { data: statusData } = useFavoriteStatus();
   const syncMutation = useSyncFavorites();
 
@@ -82,6 +86,7 @@ export function FavoritesList({
     (sum, key) => sum + (counts[key] ?? 0),
     0,
   );
+  const kindCounts = data?.pages[0]?.kindCounts ?? {};
   const totalMatched = data?.pages[0]?.total ?? 0;
   const configuredCount = (statusData?.sources ?? []).filter(
     (s) => s.configured,
@@ -120,7 +125,15 @@ export function FavoritesList({
       count: counts[key] ?? 0,
     })),
   ];
-  const hasActiveFilter = source !== null || query !== "";
+  const kindFilters: { key: FavoriteKind | null; label: string; count: number }[] = [
+    { key: null, label: t("favorites.kind_all"), count: totalAll },
+    ...FAVORITE_KIND_ORDER.map((key) => ({
+      key,
+      label: t(`favorites.kind_${key}`),
+      count: kindCounts[key] ?? 0,
+    })),
+  ];
+  const hasActiveFilter = source !== null || kind !== null || query !== "";
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -214,6 +227,31 @@ export function FavoritesList({
               );
             })}
           </div>
+          <div
+            className="flex items-center gap-1 overflow-x-auto"
+            data-testid="favorites-kind-filter"
+          >
+            {kindFilters.map((filter) => {
+              const active = kind === filter.key;
+              return (
+                <Button
+                  key={filter.key ?? "all-kind"}
+                  size="sm"
+                  variant={active ? "secondary" : "ghost"}
+                  onPress={() => setKind(filter.key)}
+                  className={cn(
+                    "h-6 min-w-0 shrink-0 rounded-full px-2 text-[0.6875rem]",
+                    active && "font-semibold",
+                  )}
+                >
+                  {filter.label}
+                  <span className="ml-1 tabular-nums text-muted-foreground">
+                    {filter.count}
+                  </span>
+                </Button>
+              );
+            })}
+          </div>
           <div className="flex h-8 items-center gap-2 rounded-full bg-secondary/50 px-3">
             <SearchIcon className="size-4 shrink-0 text-muted-foreground/70" />
             <input
@@ -287,6 +325,7 @@ export function FavoritesList({
                   variant="secondary"
                   onPress={() => {
                     setSource(null);
+                    setKind(null);
                     setSearchInput("");
                   }}
                 >
@@ -365,13 +404,25 @@ function FavoriteCard({
   selected: boolean;
   onSelect: () => void;
 }) {
+  const { t } = useTranslation();
   const meta = favoriteSourceMeta[item.source];
   const savedLabel = formatFavoriteDate(item.savedAt);
+  const kind = item.kind ?? "other";
+  const kindLabel = t(`favorites.kind_${kind}`);
+  const KindIcon =
+    kind === "video"
+      ? Play
+      : kind === "article"
+        ? FileText
+        : kind === "music"
+          ? Music2
+          : BookmarkIcon;
   return (
     <button
       type="button"
       data-testid="favorite-card"
       data-source={item.source}
+      data-kind={kind}
       onClick={onSelect}
       className={cn(
         "group flex w-full gap-3 px-3 py-3 text-left transition-colors",
@@ -392,10 +443,23 @@ function FavoriteCard({
             className={cn(
               "flex size-full items-center justify-center bg-gradient-to-br text-muted-foreground",
               favoriteSourceGradient(item.source),
+              favoriteKindGradient[kind],
             )}
           >
-            <BookmarkIcon className="size-5 opacity-50" />
+            <KindIcon className="size-5 opacity-60" />
           </div>
+        )}
+        {kind === "video" && (
+          <span className="absolute inset-0 flex items-center justify-center">
+            <span className="flex size-8 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm">
+              <Play className="size-4 fill-current" />
+            </span>
+          </span>
+        )}
+        {kind === "music" && (
+          <span className="absolute right-1.5 bottom-1.5 flex size-5 items-center justify-center rounded-full bg-black/55 text-white">
+            <Music2 className="size-3" />
+          </span>
         )}
       </div>
       <div className="min-w-0 flex-1">
@@ -407,6 +471,14 @@ function FavoriteCard({
             )}
           >
             {meta.label}
+          </span>
+          <span
+            className={cn(
+              "inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-px font-medium",
+              favoriteKindBadgeClass[kind],
+            )}
+          >
+            {kindLabel}
           </span>
           {item.folder && <span className="truncate">{item.folder}</span>}
         </div>

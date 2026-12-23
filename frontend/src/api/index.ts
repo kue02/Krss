@@ -79,6 +79,7 @@ import type {
 import type {
   FavoriteCountResponse,
   FavoriteItem,
+  FavoriteKind,
   FavoriteListResponse,
   FavoriteSource,
   FavoriteStatusResponse,
@@ -2177,12 +2178,14 @@ export async function savePodcastProgress(
 /** 分页列出收藏（source 为空 = 全部来源；q 搜标题/作者/收藏夹/摘要）。 */
 export async function listFavorites(params: {
   source?: FavoriteSource | null;
+  kind?: FavoriteKind | null;
   q?: string;
   limit?: number;
   offset?: number;
 }): Promise<FavoriteListResponse> {
   const query = new URLSearchParams();
   if (params.source) query.set("source", params.source);
+  if (params.kind) query.set("kind", params.kind);
   if (params.q?.trim()) query.set("q", params.q.trim());
   if (params.limit != null) query.set("limit", String(params.limit));
   if (params.offset != null) query.set("offset", String(params.offset));
@@ -2212,6 +2215,17 @@ export async function syncFavorites(
   return request<FavoriteSyncResponse>("/api/favorites/sync", {
     method: "POST",
     body: JSON.stringify(source ? { source } : {}),
+  });
+}
+
+/** 手动标注收藏的内容形态（传 "auto" 恢复自动识别）。 */
+export async function updateFavoriteKind(
+  id: string,
+  kind: FavoriteKind | "auto",
+): Promise<FavoriteItem> {
+  return request<FavoriteItem>(`/api/favorites/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ kind }),
   });
 }
 

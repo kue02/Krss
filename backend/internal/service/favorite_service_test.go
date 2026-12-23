@@ -31,7 +31,7 @@ func TestZhihuAdapter_FetchAndRemove(t *testing.T) {
 		case r.URL.Path == "/api/v4/me":
 			// 与插件 JS 算法对齐的固定向量（pathname 相同，签名不含 host）
 			require.Equal(t, "2.0_JiqOBSvfUuTt28VKHDHpMzuS8bXtWHl6KbmGWzgWMXU8YrBDtzqqlG30fvtuMYVa", r.Header.Get("x-zse-96"))
-			_, _ = w.Write([]byte(`{"id":1,"url_token":"tester","name":"Tester"}`))
+			_, _ = w.Write([]byte(`{"id":"e8002099d78754129be0180a00890361","url_token":"tester","name":"Tester"}`))
 		case r.URL.Path == "/api/v4/people/tester/collections":
 			_, _ = w.Write([]byte(`{"data":[{"id":11,"title":"我的收藏","item_count":2}],"paging":{"is_end":true}}`))
 		case r.URL.Path == "/api/v4/collections/11/items":
@@ -211,13 +211,13 @@ func TestXAdapter_FetchAndRemove(t *testing.T) {
 }
 
 type stubFavoriteAdapter struct {
-	id        string
-	mu        sync.Mutex
+	id         string
+	mu         sync.Mutex
 	fetchItems []model.Favorite
-	truncated bool
-	fetchErr  error
-	removeErr error
-	removed   []string
+	truncated  bool
+	fetchErr   error
+	removeErr  error
+	removed    []string
 }
 
 func (s *stubFavoriteAdapter) ID() string   { return s.id }
@@ -336,4 +336,84 @@ func TestFavoriteService_SyncReconcileAndRemove(t *testing.T) {
 	require.NotNil(t, statuses[0].LastSyncAt)
 	require.Equal(t, int64(1), statuses[0].Count)
 	require.False(t, statuses[1].Configured)
+}
+func TestFavoriteService_KindClassificationAndManualOverride(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+	require.NoError(t, settingsRepo.Set(ctx, "site.bilibili.cookie", "SESSDATA=x"))
+
+	adapter := &stubFavoriteAdapter{id: model.FavoriteSourceBilibili}
+	favService := service.NewFavoriteService(favRepo, settingsRepo, credService, nil).WithAdapter(adapter)
+
+	adapter.fetchItems = []model.Favorite{
+		{SourceItemID: "v1", Title: "视频", URL: "https://www.bilibili.com/video/BV1xx411c7mD", SavedAt: time.Unix(1700000000, 0).UTC()},
+		{SourceItemID: "a1", Title: "文章", URL: "https://zhuanlan.zhihu.com/p/123456", SavedAt: time.Unix(1700000100, 0).UTC()},
+		{SourceItemID: "m1", Title: "音乐", URL: "https://music.163.com/song?id=123", SavedAt: time.Unix(1700000200, 0).UTC()},
+		{SourceItemID: "o1", Title: "其他", URL: "https://example.com/unknown", SavedAt: time.Unix(1700000300, 0).UTC()},
+	}
+	_, err := favService.Sync(ctx, "")
+	require.NoError(t, err)
+
+	list, err := favService.List(ctx, repository.FavoriteListParams{})
+	require.NoError(t, err)
+	require.Equal(t, int64(4), list.Total)
+	require.Equal(t, map[string]int64{
+		model.FavoriteKindVideo:   1,
+		model.FavoriteKindArticle: 1,
+		model.FavoriteKindMusic:   1,
+		model.FavoriteKindOther:   1,
+	}, list.KindCounts)
+	kinds := map[string]string{}
+	for _, it := range list.Items {
+		kinds[it.SourceItemID] = it.Kind
+		require.Equal(t, model.FavoriteKindSourceAuto, it.KindSource)
+	}
+	require.Equal(t, model.FavoriteKindVideo, kinds["v1"])
+	require.Equal(t, model.FavoriteKindArticle, kinds["a1"])
+	require.Equal(t, model.FavoriteKindMusic, kinds["m1"])
+	require.Equal(t, model.FavoriteKindOther, kinds["o1"])
+
+	// 按形态筛选
+	videos, err := favService.List(ctx, repository.FavoriteListParams{Kind: model.FavoriteKindVideo})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), videos.Total)
+	require.Equal(t, "v1", videos.Items[0].SourceItemID)
+
+	var video model.Favorite
+	for _, it := range list.Items {
+		if it.SourceItemID == "v1" {
+			video = it
+		}
+	}
+
+	// 手动把视频标成「文章」，再同步一次：手动标注不被自动识别覆盖
+	updated, err := favService.SetKind(ctx, video.ID, model.FavoriteKindArticle)
+	require.NoError(t, err)
+	require.Equal(t, model.FavoriteKindArticle, updated.Kind)
+	require.Equal(t, model.FavoriteKindSourceManual, updated.KindSource)
+
+	_, err = favService.Sync(ctx, "")
+	require.NoError(t, err)
+	got, err := favService.Get(ctx, video.ID)
+	require.NoError(t, err)
+	require.Equal(t, model.FavoriteKindArticle, got.Kind)
+	require.Equal(t, model.FavoriteKindSourceManual, got.KindSource)
+
+	list, err = favService.List(ctx, repository.FavoriteListParams{})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), list.KindCounts[model.FavoriteKindArticle])
+	require.Equal(t, int64(0), list.KindCounts[model.FavoriteKindVideo])
+
+	// 恢复自动识别 → 回到视频 + auto
+	restored, err := favService.SetKind(ctx, video.ID, "auto")
+	require.NoError(t, err)
+	require.Equal(t, model.FavoriteKindVideo, restored.Kind)
+	require.Equal(t, model.FavoriteKindSourceAuto, restored.KindSource)
+
+	// 非法形态报错
+	_, err = favService.SetKind(ctx, video.ID, "podcast")
+	require.ErrorIs(t, err, service.ErrFavoriteInvalidKind)
 }
