@@ -391,8 +391,14 @@ export function FilterEditor({
       return t("automation.invalid");
     }
     if (isView) {
-      // 视图只筛条目：必须有条件，且不带任何动作
-      if (payload.conditions.length === 0) return t("automation.view_needs_condition");
+      // 视图只筛条目：不带任何动作。「按阅读判定」视图允许空条件（= 全部条目进判定分组）；
+      // 其余视图必须有一条条件，否则就等于「全部」。
+      if (
+        payload.conditions.length === 0 &&
+        payload.sort !== "decision"
+      ) {
+        return t("automation.view_needs_condition");
+      }
     } else {
       if (!hasAnyAction(payload.actions)) return t("automation.invalid");
       if (payload.actions.webhook && !(payload.actions.webhookUrl ?? "").trim()) {
@@ -444,6 +450,9 @@ export function FilterEditor({
     name: draft.name.trim(),
     kind: isView ? "view" : "rule",
     actions: isView ? {} : draft.actions,
+    // 排序 / 折叠只对视图生效；规则不带这两个字段
+    sort: isView ? (draft.sort === "decision" ? "decision" : "") : undefined,
+    foldLow: isView ? Boolean(draft.foldLow) : undefined,
   });
 
   /**
@@ -458,6 +467,8 @@ export function FilterEditor({
       // 多选订阅：顺序不参与比较，否则「换个点选顺序」会被当成改过
       scopeId: input.scopeId ?? "",
       scopeIds: [...(input.scopeIds ?? [])].sort(),
+      sort: input.sort ?? "",
+      foldLow: Boolean(input.foldLow),
       conditions: (input.conditions ?? []).map((condition) => ({
         logic: condition.logic ?? "or",
         negate: Boolean(condition.negate),
@@ -538,6 +549,9 @@ export function FilterEditor({
     if (condition.field === "ai_relevance") {
       return t("automation.value_hint_ai");
     }
+    if (condition.field === "intent") {
+      return t("automation.value_hint_intent");
+    }
     if (condition.field === "ai_quality_score") {
       return t("automation.value_hint_quality");
     }
@@ -564,6 +578,9 @@ export function FilterEditor({
     if (field === "ai_relevance") {
       return operatorOptions.filter((option) => option.value === "is_relevant");
     }
+    if (field === "intent") {
+      return operatorOptions.filter((option) => option.value === "matches");
+    }
     if (field === "ai_quality_score") {
       return operatorOptions.filter((option) =>
         ["gt", "gte", "lt", "lte", "eq"].includes(option.value),
@@ -587,6 +604,7 @@ export function FilterEditor({
     current: FilterConditionOperator,
   ): FilterConditionOperator => {
     if (field === "ai_relevance") return "is_relevant";
+    if (field === "intent") return "matches";
     if (field === "ai_quality_score") return "gte";
     if (
       field === "ai_category" ||
@@ -762,6 +780,43 @@ export function FilterEditor({
                   onChange={(icon) => update({ icon })}
                 />
               </SettingRow>
+              <SettingRow
+                label={t("automation.view_sort")}
+                hint={t("automation.view_sort_hint")}
+              >
+                <SegmentedControl
+                  value={draft.sort ?? ""}
+                  onValueChange={(value) =>
+                    update({
+                      sort: value,
+                      // 切回默认排序时收起折叠项，避免带上无意义的 foldLow
+                      foldLow: value === "decision" ? draft.foldLow : false,
+                    })
+                  }
+                  options={[
+                    {
+                      value: "",
+                      label: t("automation.view_sort_default"),
+                    },
+                    {
+                      value: "decision",
+                      label: t("automation.view_sort_decision"),
+                    },
+                  ]}
+                />
+              </SettingRow>
+              {draft.sort === "decision" && (
+                <SettingRow
+                  label={t("automation.view_fold_low")}
+                  hint={t("automation.view_fold_low_hint")}
+                >
+                  <HeroSwitch
+                    aria-label={t("automation.view_fold_low")}
+                    isSelected={Boolean(draft.foldLow)}
+                    onChange={(checked) => update({ foldLow: checked })}
+                  />
+                </SettingRow>
+              )}
             </div>
           </SectionCard>
         )}
@@ -877,6 +932,8 @@ export function FilterEditor({
                             }
                             placeholder={valuePlaceholder(condition)}
                             aria-label={`${t("automation.condition_value")} ${index + 1}`}
+                            // 意图句 ≤200 字（与后端校验口径一致）
+                            maxLength={condition.field === "intent" ? 200 : undefined}
                             // min-w：窄抽屉里原来会被挤成 22px 一条；
                             // 配合上面行的 flex-wrap，空间不够时它整行落到下一行
                             className="min-w-[10rem] flex-1"

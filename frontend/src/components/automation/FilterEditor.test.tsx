@@ -613,3 +613,108 @@ describe("FilterEditor × 插件底栏（56-14）", () => {
     expect(invokeMutate).not.toHaveBeenCalled();
   });
 });
+
+describe("FilterEditor 阅读判定字段与视图排序", () => {
+  it("intent 条件的值输入限长 200，提交带上 intent/matches", () => {
+    const onSubmit = vi.fn();
+    render(
+      <FilterEditor
+        initial={draft({
+          conditions: [{ field: "intent", operator: "matches", value: "AI 编程" }],
+        })}
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    const valueInput = screen.getByDisplayValue("AI 编程") as HTMLInputElement;
+    expect(valueInput.maxLength).toBe(200);
+
+    fireEvent.click(screen.getByText("automation.save"));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conditions: [
+          expect.objectContaining({ field: "intent", operator: "matches" }),
+        ],
+      }),
+    );
+  });
+
+  it("视图：按阅读判定排序时显示折叠开关，提交带上 sort/foldLow", () => {
+    const onSubmit = vi.fn();
+    render(
+      <FilterEditor
+        kind="view"
+        initial={draft({
+          conditions: [],
+          actions: {},
+          sort: "decision",
+          foldLow: true,
+        })}
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    // 折叠开关仅在「按阅读判定」排序时显示
+    expect(screen.getByText("automation.view_fold_low")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("automation.save"));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ sort: "decision", foldLow: true }),
+    );
+  });
+
+  it("视图：默认最新排序时不显示折叠开关", () => {
+    const onSubmit = vi.fn();
+    render(
+      <FilterEditor
+        kind="view"
+        initial={draft({
+          conditions: [{ field: "title", operator: "contains", value: "推广" }],
+          actions: {},
+          sort: "",
+        })}
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText("automation.view_fold_low")).toBeNull();
+  });
+
+  it("普通规则不携带 sort/foldLow（默认行为不变）", () => {
+    const onSubmit = vi.fn();
+    render(
+      <FilterEditor
+        initial={draft({ actions: { mute: true } })}
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("automation.save"));
+    const payload = onSubmit.mock.calls[0]![0] as Partial<FilterWritePayload>;
+    expect(payload.sort).toBeUndefined();
+    expect(payload.foldLow).toBeUndefined();
+  });
+
+  it("「按阅读判定」视图允许空条件保存", () => {
+    const onSubmit = vi.fn();
+    render(
+      <FilterEditor
+        kind="view"
+        initial={draft({
+          conditions: [],
+          actions: {},
+          sort: "decision",
+        })}
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("automation.save"));
+    expect(onSubmit).toHaveBeenCalled();
+  });
+});
