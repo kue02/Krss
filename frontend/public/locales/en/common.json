@@ -2061,6 +2061,8 @@
     "skip_forward": "Forward 15 seconds",
     "speed": "Speed",
     "cycle_speed": "Change playback speed",
+    "mute": "Mute",
+    "unmute": "Unmute",
     "sleep_timer": "Sleep timer",
     "sleep_timer_off": "Off",
     "sleep_timer_minutes": "Pause in {{count}} min",

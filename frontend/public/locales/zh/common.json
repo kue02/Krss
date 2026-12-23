@@ -2058,6 +2058,8 @@
     "skip_forward": "前进 15 秒",
     "speed": "倍速",
     "cycle_speed": "切换播放速度",
+    "mute": "静音",
+    "unmute": "取消静音",
     "sleep_timer": "定时关闭",
     "sleep_timer_off": "关闭定时",
     "sleep_timer_minutes": "{{count}} 分钟后暂停",

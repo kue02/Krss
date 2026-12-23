@@ -20,6 +20,7 @@ import type {
 
 const TRACK_STORAGE_KEY = "krss.podcast.lastTrack";
 const RATE_STORAGE_KEY = "krss.podcast.rate";
+const MUTED_STORAGE_KEY = "krss.podcast.muted";
 const AUTO_PLAY_STORAGE_KEY = "krss.podcast.autoPlayMode";
 const QUEUE_STORAGE_KEY = "krss.podcast.queue";
 const SAVE_INTERVAL_MS = 10_000;
@@ -68,6 +69,7 @@ interface PodcastPlayerState {
   /** 音频总时长（秒）；未知为 0 */
   duration: number;
   rate: number;
+  muted: boolean;
   error: string | null;
   /** 定时关闭：剩余秒数；null = 未开启 */
   sleepRemainingSeconds: number | null;
@@ -88,6 +90,7 @@ interface PodcastPlayerState {
   seekBy: (delta: number) => void;
   setRate: (rate: number) => void;
   cycleRate: () => void;
+  toggleMute: () => void;
   /** 设置定时关闭（分钟）；传 null 关闭 */
   setSleepTimer: (minutes: number | null) => void;
   retry: () => void;
@@ -475,6 +478,7 @@ function attachTrack(track: PodcastTrack, startAt: number): HTMLAudioElement | n
   const el = ensureAudio();
   if (!el) return null;
   sourceTrackId = track.entryId;
+  el.muted = usePodcastPlayerStore.getState().muted;
   resumeAt = startAt > 0 ? startAt : null;
   el.src = track.audioUrl;
   el.playbackRate = usePodcastPlayerStore.getState().rate;
@@ -573,6 +577,7 @@ export const usePodcastPlayerStore = create<PodcastPlayerState>((set, get) => ({
   currentTime: 0,
   duration: 0,
   rate: 1,
+  muted: false,
   error: null,
   sleepRemainingSeconds: null,
   autoPlayMode: "sequential",
@@ -597,6 +602,9 @@ export const usePodcastPlayerStore = create<PodcastPlayerState>((set, get) => ({
       set({ rate: savedRate });
       el.playbackRate = savedRate;
     }
+    const savedMuted = readStorage(MUTED_STORAGE_KEY) === "1";
+    set({ muted: savedMuted });
+    el.muted = savedMuted;
     if (get().track) return;
     const raw = readStorage(TRACK_STORAGE_KEY);
     if (!raw) return;
@@ -712,6 +720,13 @@ export const usePodcastPlayerStore = create<PodcastPlayerState>((set, get) => ({
     const index = (PODCAST_RATES as readonly number[]).indexOf(current);
     const next = PODCAST_RATES[(index + 1) % PODCAST_RATES.length];
     get().setRate(next ?? 1);
+  },
+
+  toggleMute: () => {
+    const next = !get().muted;
+    set({ muted: next });
+    if (audioEl) audioEl.muted = next;
+    writeStorage(MUTED_STORAGE_KEY, next ? "1" : null);
   },
 
   setSleepTimer: (minutes) => {

@@ -153,3 +153,16 @@ describe("播放队列操作", () => {
     expect(usePodcastPlayerStore.getState().queue).toEqual([]);
   });
 });
+
+describe("静音", () => {
+  it("toggleMute 切换并持久化", () => {
+    localStorage.removeItem("krss.podcast.muted");
+    usePodcastPlayerStore.setState({ muted: false });
+    usePodcastPlayerStore.getState().toggleMute();
+    expect(usePodcastPlayerStore.getState().muted).toBe(true);
+    expect(localStorage.getItem("krss.podcast.muted")).toBe("1");
+    usePodcastPlayerStore.getState().toggleMute();
+    expect(usePodcastPlayerStore.getState().muted).toBe(false);
+    expect(localStorage.getItem("krss.podcast.muted")).toBeNull();
+  });
+});

@@ -2,9 +2,6 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertCircle,
-  Loader2,
-  Pause,
-  Play,
   RotateCcw,
   RotateCw,
   Timer,
@@ -19,11 +16,9 @@ import {
   usePodcastPlayerStore,
 } from "@/stores/podcast-player-store";
 import { PodcastAutoPlayPopover } from "./PodcastAutoPlayPopover";
+import { ToneAudioPlayer } from "./ToneAudioPlayer";
+import { buildPodcastPeaks } from "./podcast-peaks";
 import type { Entry, Feed } from "@/types/api";
-
-function formatRate(rate: number): string {
-  return `${Number.isInteger(rate) ? rate.toFixed(1) : String(rate)}x`;
-}
 
 interface PodcastPlayerPanelProps {
   entry: Entry;
@@ -33,7 +28,8 @@ interface PodcastPlayerPanelProps {
 
 /**
  * 播客详情页的播放器面板（issue #13）：
- * 播放/暂停、±15 秒、倍速、定时关闭、可拖动进度条与时间；空闲态显示上次听到的位置。
+ * 视觉与交互移植自 Tone UI Audio Player（波形拖动 / 键盘 / 倍速 / 静音），
+ * 播放状态由全局 podcast-player-store 统一驱动，补充 ±15 秒、自动续播与定时关闭。
  */
 export function PodcastPlayerPanel({
   entry,
@@ -47,6 +43,7 @@ export function PodcastPlayerPanel({
   const liveTime = usePodcastPlayerStore((s) => s.currentTime);
   const liveDuration = usePodcastPlayerStore((s) => s.duration);
   const rate = usePodcastPlayerStore((s) => s.rate);
+  const muted = usePodcastPlayerStore((s) => s.muted);
   const error = usePodcastPlayerStore((s) => s.error);
   const sleepRemaining = usePodcastPlayerStore((s) => s.sleepRemainingSeconds);
   const playEntry = usePodcastPlayerStore((s) => s.playEntry);
@@ -54,6 +51,7 @@ export function PodcastPlayerPanel({
   const seek = usePodcastPlayerStore((s) => s.seek);
   const seekBy = usePodcastPlayerStore((s) => s.seekBy);
   const cycleRate = usePodcastPlayerStore((s) => s.cycleRate);
+  const toggleMute = usePodcastPlayerStore((s) => s.toggleMute);
   const setSleepTimer = usePodcastPlayerStore((s) => s.setSleepTimer);
   const retry = usePodcastPlayerStore((s) => s.retry);
 
@@ -76,13 +74,10 @@ export function PodcastPlayerPanel({
 
   const canPlay = Boolean(entry.enclosureUrl);
   const durationSec = Math.max(effectiveDuration, 0);
-  const progressMax = durationSec > 0 ? durationSec : 1;
-  const progressValue = Math.max(
-    0,
-    Math.min(effectivePosition, progressMax),
+  const peaks = useMemo(
+    () => buildPodcastPeaks(entry.id || entry.title || "podcast"),
+    [entry.id, entry.title],
   );
-  const percent =
-    durationSec > 0 ? (progressValue / durationSec) * 100 : 0;
 
   const playLabel = useMemo(() => {
     if (!isCurrent) {
@@ -124,120 +119,86 @@ export function PodcastPlayerPanel({
       ? (formatDuration(sleepRemaining) ?? "0:00")
       : t("podcast.sleep_timer");
 
+  const currentText = formatDuration(effectivePosition) ?? "0:00";
+  const durationText =
+    durationSec > 0 ? (formatDuration(durationSec) ?? "--:--") : "--:--";
+
   return (
     <div
       data-testid="podcast-player-panel"
       className={cn(
-        "flex flex-col gap-4 rounded-2xl border border-border/60 bg-secondary/25 p-4 sm:p-6",
+        "flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-5",
         className,
       )}
     >
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-4">
-        {/* 播放 / 暂停（主操作） */}
+      {/* 元信息行：节目名 + 等宽时间（Tone Audio Player 的标题/时间行） */}
+      <div className="flex items-baseline justify-between gap-3">
+        <div className="min-w-0 truncate text-xs font-medium text-foreground">
+          {feed?.title?.trim() || t("podcast.title")}
+        </div>
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+          {currentText} / {durationText}
+        </span>
+      </div>
+
+      <ToneAudioPlayer
+        size="md"
+        playing={isCurrent && playing}
+        buffering={buffering}
+        currentTime={effectivePosition}
+        duration={durationSec}
+        peaks={peaks}
+        disabled={!canPlay}
+        seekDisabled={!isCurrent || !canPlay || durationSec <= 0}
+        rate={rate}
+        muted={muted}
+        playLabel={playLabel}
+        progressLabel={t("podcast.title")}
+        speedLabel={t("podcast.cycle_speed")}
+        muteLabel={muted ? t("podcast.unmute") : t("podcast.mute")}
+        showMute
+        onTogglePlay={handleMainAction}
+        onSeek={seek}
+        onCycleRate={cycleRate}
+        onToggleMute={toggleMute}
+      />
+
+      {/* 次级操作：±15 秒、自动续播、定时关闭 */}
+      <div className="flex flex-wrap items-center gap-1.5">
         <Button
-          isIconOnly
-          size="lg"
-          variant="primary"
-          isDisabled={!canPlay}
-          aria-label={playLabel}
-          className="size-14 shrink-0 rounded-full shadow-sm"
-          onPress={handleMainAction}
+          size="sm"
+          variant="ghost"
+          aria-label={t("podcast.skip_back")}
+          className="h-8 gap-1 rounded-lg px-2 text-xs text-muted-foreground"
+          isDisabled={!isCurrent || !canPlay}
+          onPress={() => seekBy(-15)}
         >
-          {buffering && playing ? (
-            <Loader2 className="size-6 animate-spin" />
-          ) : isCurrent && playing ? (
-            <Pause className="size-6 fill-current" />
-          ) : (
-            <Play className="ml-0.5 size-6 fill-current" />
-          )}
+          <RotateCcw className="size-4" />
+          <span className="tabular-nums">15</span>
         </Button>
-
-        {/* ±15 秒 */}
-        <div className="flex items-center gap-2">
-          <Button
-            isIconOnly
-            size="sm"
-            variant="ghost"
-            aria-label={t("podcast.skip_back")}
-            className="size-10 rounded-full"
-            isDisabled={!isCurrent || !canPlay}
-            onPress={() => seekBy(-15)}
-          >
-            <span className="relative flex items-center justify-center">
-              <RotateCcw className="size-5" />
-              <span className="absolute text-[9px] font-semibold tabular-nums">
-                15
-              </span>
-            </span>
-          </Button>
-          <Button
-            isIconOnly
-            size="sm"
-            variant="ghost"
-            aria-label={t("podcast.skip_forward")}
-            className="size-10 rounded-full"
-            isDisabled={!isCurrent || !canPlay}
-            onPress={() => seekBy(15)}
-          >
-            <span className="relative flex items-center justify-center">
-              <RotateCw className="size-5" />
-              <span className="absolute text-[9px] font-semibold tabular-nums">
-                15
-              </span>
-            </span>
-          </Button>
-        </div>
-
-        {/* 进度条 + 时间 */}
-        <div className="min-w-[220px] flex-1">
-          <div className="relative flex h-5 items-center">
-            <div className="absolute inset-x-0 h-1.5 overflow-hidden rounded-full bg-secondary">
-              <div
-                className="h-full rounded-full bg-primary transition-[width] duration-200"
-                style={{ width: `${percent}%` }}
-              />
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={progressMax}
-              step={1}
-              value={progressValue}
-              disabled={!isCurrent || !canPlay || durationSec <= 0}
-              aria-label={t("podcast.title")}
-              onChange={(event) => seek(Number(event.target.value))}
-              className="relative z-10 h-5 w-full cursor-pointer appearance-none bg-transparent accent-primary disabled:cursor-default"
-            />
-          </div>
-          <div className="mt-0.5 flex items-center justify-between text-xs tabular-nums text-muted-foreground">
-            <span>{formatDuration(effectivePosition) ?? "0:00"}</span>
-            <span>{durationSec > 0 ? formatDuration(durationSec) : "--:--"}</span>
-          </div>
-        </div>
-
-        {/* 自动续播 + 倍速 + 定时 */}
-        <div className="flex shrink-0 items-center gap-2">
-          <PodcastAutoPlayPopover className="h-9" />
-          <Button
-            size="sm"
-            variant="secondary"
-            aria-label={t("podcast.cycle_speed")}
-            className="h-9 min-w-[52px] rounded-lg px-2.5 text-xs font-semibold tabular-nums"
-            onPress={cycleRate}
-          >
-            {formatRate(rate)}
-          </Button>
-          <Button
-            size="sm"
-            variant={sleepRemaining !== null ? "primary" : "ghost"}
-            aria-label={t("podcast.sleep_timer")}
-            className="h-9 gap-1.5 rounded-lg px-2.5 text-xs font-medium tabular-nums"
-            onPress={handleCycleSleep}
-          >
-            <Timer className="size-4" />
-            <span>{sleepLabel}</span>
-          </Button>
-        </div>
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label={t("podcast.skip_forward")}
+          className="h-8 gap-1 rounded-lg px-2 text-xs text-muted-foreground"
+          isDisabled={!isCurrent || !canPlay}
+          onPress={() => seekBy(15)}
+        >
+          <RotateCw className="size-4" />
+          <span className="tabular-nums">15</span>
+        </Button>
+        <span className="mx-0.5 h-4 w-px bg-border" aria-hidden="true" />
+        <PodcastAutoPlayPopover className="h-8" />
+        <Button
+          size="sm"
+          variant={sleepRemaining !== null ? "secondary" : "ghost"}
+          aria-label={t("podcast.sleep_timer")}
+          className="h-8 gap-1.5 rounded-full px-2.5 text-xs font-medium tabular-nums text-muted-foreground"
+          onPress={handleCycleSleep}
+        >
+          <Timer className="size-4" />
+          <span>{sleepLabel}</span>
+        </Button>
       </div>
 
       {error && (
