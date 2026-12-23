@@ -124,7 +124,7 @@ afterEach(() => {
 });
 
 describe("56-28 插件视图", () => {
-  it("① 切换器里内置视图在前、插件视图在后，插件按 plugin 排序", () => {
+  it("① 切换器里内置视图在前、插件视图在后，插件按 plugin 排序", async () => {
     render(
       <ContentTypeSwitcher
         contentType="article"
@@ -140,8 +140,16 @@ describe("56-28 插件视图", () => {
     const builtin = screen.getByTestId("view-switcher-builtin");
     const pluginGroup = screen.getByTestId("view-switcher-plugin");
 
-    // 内置四个都在（文章/图片/通知/社交），且整组排在插件组之前
-    expect(within(builtin).getAllByRole("button")).toHaveLength(4);
+    // 2026-12-23 重做后内置视图收进「当前视图条 + 视图面板」：触发条一个按钮，
+    // 点开面板四个内置视图都在（文章/图片/通知/社交），且整组排在插件组之前
+    expect(within(builtin).getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(within(builtin).getByTestId("view-switcher-trigger"));
+    const board = await screen.findByTestId("view-switcher-board");
+    expect(
+      within(board)
+        .getAllByTestId("view-switcher-board-item")
+        .map((item) => item.getAttribute("data-type")),
+    ).toEqual(["article", "picture", "notification", "social"]);
     expect(
       builtin.compareDocumentPosition(pluginGroup) &
         Node.DOCUMENT_POSITION_FOLLOWING,

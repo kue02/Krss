@@ -15,6 +15,14 @@ vi.mock("@/hooks/useEntries", () => ({
 }));
 
 const ALL_TYPES = ["article", "picture", "notification", "social"] as const;
+const SIX_TYPES = [
+  "article",
+  "social",
+  "picture",
+  "video",
+  "podcast",
+  "notification",
+] as const;
 
 function setScrollY(value: number) {
   Object.defineProperty(window, "scrollY", {
@@ -202,6 +210,41 @@ describe("MobileTabBar 收起逻辑", () => {
     advance(400);
     scrollTo(0);
     expectVisible();
+  });
+
+  it("≤5 个视图用等分居中布局（fit），1–2 个也不拉成整条巨块", () => {
+    render(
+      <MobileTabBar
+        contentType="article"
+        visibleContentTypes={["article", "video"]}
+        onSelect={() => {}}
+      />,
+    );
+    const tablist = screen.getByRole("tablist");
+    expect(tablist.getAttribute("data-layout")).toBe("fit");
+    expect(tablist.className).toContain("justify-center");
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(tab.className).toContain("w-[clamp(3.5rem,18vw,5.5rem)]");
+      expect(tab.className).toContain("shrink-0");
+    }
+  });
+
+  it("≥6 个视图切到单行横滑轨道（rail：固定宽度 + snap），不再越挤越扁", () => {
+    render(
+      <MobileTabBar
+        contentType="article"
+        visibleContentTypes={[...SIX_TYPES]}
+        onSelect={() => {}}
+      />,
+    );
+    const tablist = screen.getByRole("tablist");
+    expect(tablist.getAttribute("data-layout")).toBe("rail");
+    expect(tablist.className).toContain("snap-x");
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(tab.className).toContain("w-14");
+      expect(tab.className).toContain("shrink-0");
+      expect(tab.className).toContain("snap-start");
+    }
   });
 
   it("点击 tab 回调内容类型", () => {
