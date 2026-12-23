@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"krss/backend/internal/model"
+	"krss/backend/internal/plugin"
 	"krss/backend/internal/repository"
 	"krss/backend/internal/repository/testutil"
 	"krss/backend/internal/service"
@@ -69,6 +70,11 @@ type guardFixture struct {
 
 func newGuardFixture(t *testing.T, ai service.AICompleter) *guardFixture {
 	t.Helper()
+	return newGuardFixtureWithPlugins(t, ai, nil)
+}
+
+func newGuardFixtureWithPlugins(t *testing.T, ai service.AICompleter, registry *plugin.Registry) *guardFixture {
+	t.Helper()
 	db := testutil.NewTestDB(t)
 	entryRepo := repository.NewEntryRepository(db)
 	feedRepo := repository.NewFeedRepository(db)
@@ -83,12 +89,20 @@ func newGuardFixture(t *testing.T, ai service.AICompleter) *guardFixture {
 	if ai != nil {
 		deps.AI = ai
 	}
+	if registry != nil {
+		deps.Plugins = registry
+	}
 	return &guardFixture{db: db, service: service.NewFilterService(deps), entries: entryRepo, filters: filterRepo}
 }
 
 func (f *guardFixture) seedFeed(t *testing.T, title string) model.Feed {
 	t.Helper()
-	feed := model.Feed{Title: title, URL: "https://example.com/" + title + ".xml", Type: "article"}
+	return f.seedFeedType(t, title, "article")
+}
+
+func (f *guardFixture) seedFeedType(t *testing.T, title, contentType string) model.Feed {
+	t.Helper()
+	feed := model.Feed{Title: title, URL: "https://example.com/" + title + ".xml", Type: contentType}
 	feed.ID = testutil.SeedFeed(t, f.db, feed)
 	return feed
 }
@@ -404,169 +418,306 @@ func TestFilterGuard_PreviewSampleCap(t *testing.T) {
 	require.Equal(t, 5, second.AIUnjudged)
 }
 
-// —— 按视图范围 ——
+// —— 内容类型视图范围（scope_type=view） ——
+//
+// 范围 → 视图 = 视图切换器里的内容类型视图（文章/图片/通知/社交媒体/视频/播客，以及可映射到内容类型的
+// 插件声明式视图），不是保存的筛选视图/智能文件夹。判定语义 = 订阅内容类型属于所选视图类型。
 
-func viewScopeParams(viewID int64, ruleConditions []model.FilterCondition, actions model.FilterActions) service.FilterWriteParams {
+func viewScopeParams(view string, ruleConditions []model.FilterCondition, actions model.FilterActions) service.FilterWriteParams {
 	return service.FilterWriteParams{
-		Name:       "按视图规则",
+		Name:       "内容类型视图规则",
 		ScopeType:  model.FilterScopeView,
-		ScopeID:    &viewID,
+		ScopeView:  view,
 		Conditions: ruleConditions,
 		Actions:    actions,
 	}
 }
 
-// 按视图范围校验：必须指向已存在的视图、视图不能按视图、不能指向自己/普通规则。
-func TestFilterScopeView_Validation(t *testing.T) {
-	fixture := newGuardFixture(t, nil)
-	ctx := context.Background()
-	feed := fixture.seedFeed(t, "源")
-
-	view := fixture.create(t, service.FilterWriteParams{
-		Name:       "天气视图",
-		Kind:       model.FilterKindView,
-		ScopeType:  model.FilterScopeFeed,
-		ScopeID:    &feed.ID,
-		Conditions: []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "天气"}},
-	})
-
-	// 指向视图：合法
-	rule := fixture.create(t, viewScopeParams(view.ID, []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "寒潮"}}, model.FilterActions{Mute: true}))
-	require.Equal(t, model.FilterScopeView, rule.ScopeType)
-	require.NotNil(t, rule.ScopeID)
-	require.Equal(t, view.ID, *rule.ScopeID)
-
-	// 指向不存在的视图
-	missing := int64(999999)
-	_, err := fixture.service.Create(ctx, viewScopeParams(missing, []model.FilterCondition{{Field: model.FilterFieldAuthor, Operator: model.FilterOpContains, Value: "气象"}}, model.FilterActions{Mute: true}))
-	require.ErrorIs(t, err, service.ErrInvalidFilter)
-
-	// 指向普通规则（非视图）
-	plainRule := fixture.create(t, service.FilterWriteParams{
-		Name:       "普通规则",
-		ScopeType:  model.FilterScopeAll,
-		Conditions: []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "x"}},
-		Actions:    model.FilterActions{Star: true},
-	})
-	_, err = fixture.service.Create(ctx, viewScopeParams(plainRule.ID, []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "x"}}, model.FilterActions{Mute: true}))
-	require.ErrorIs(t, err, service.ErrInvalidFilter)
-
-	// 视图自身按视图：拒绝
-	_, err = fixture.service.Create(ctx, service.FilterWriteParams{
-		Name:       "嵌套视图",
-		Kind:       model.FilterKindView,
-		ScopeType:  model.FilterScopeView,
-		ScopeID:    &view.ID,
-		Conditions: []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "x"}},
-	})
-	require.ErrorIs(t, err, service.ErrInvalidFilter)
-
-	// 更新时不能指向自己
-	_, err = fixture.service.Update(ctx, rule.ID, viewScopeParams(rule.ID, []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "寒潮"}}, model.FilterActions{Mute: true}))
-	require.ErrorIs(t, err, service.ErrInvalidFilter)
-
-	// 校验函数本身：缺 scopeID / 视图按视图
-	require.ErrorIs(t, service.ValidateFilterParamsBody(service.FilterWriteParams{
-		Kind:       model.FilterKindRule,
-		ScopeType:  model.FilterScopeView,
-		ScopeID:    nil,
-		Actions:    model.FilterActions{Mute: true},
-		Conditions: []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "x"}},
-	}), service.ErrInvalidFilter)
-	require.ErrorIs(t, service.ValidateFilterParamsBody(service.FilterWriteParams{
-		Kind:       model.FilterKindView,
-		ScopeType:  model.FilterScopeView,
-		ScopeID:    &view.ID,
-		Conditions: []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "x"}},
-	}), service.ErrInvalidFilter)
+type guardViewPlugin struct {
+	meta  plugin.Meta
+	views []plugin.View
 }
 
-// 按视图范围在预览 / 回溯 / 入库三处口径一致：视图自身范围 + 视图条件 + 规则条件 都满足才命中。
+func (p guardViewPlugin) Meta() plugin.Meta                          { return p.meta }
+func (p guardViewPlugin) Actions() []plugin.Action                   { return nil }
+func (p guardViewPlugin) SettingsSections() []plugin.SettingsSection { return nil }
+func (p guardViewPlugin) EntryProcessors() []plugin.EntryProcessor   { return nil }
+func (p guardViewPlugin) FetchClassifiers() []plugin.FetchClassifier { return nil }
+func (p guardViewPlugin) Views() []plugin.View                       { return p.views }
+
+func newGuardViewPluginRegistry(t *testing.T) *plugin.Registry {
+	t.Helper()
+	registry := plugin.NewRegistry()
+	require.NoError(t, registry.Register(guardViewPlugin{
+		meta: plugin.Meta{ID: "alpha", Name: "Alpha", Builtin: true},
+		views: []plugin.View{
+			{ID: "picks", Label: "精选", Kind: plugin.ViewKindDeclarative, Query: &plugin.ViewQuery{Types: []string{"article", "video"}}},
+			{ID: "empty", Label: "空类型", Kind: plugin.ViewKindDeclarative, Query: &plugin.ViewQuery{}},
+			{ID: "custom", Label: "自定义", Kind: plugin.ViewKindCustom},
+		},
+	}))
+	return registry
+}
+
+// 内容类型视图范围校验：内置内容类型合法；旧「保存筛选视图 id」/ 未知类型 / 无法映射的插件视图拒绝；
+// 保存筛选视图自身也可以用内容类型范围（不是嵌套）。
+func TestFilterScopeView_Validation(t *testing.T) {
+	fixture := newGuardFixtureWithPlugins(t, nil, newGuardViewPluginRegistry(t))
+	ctx := context.Background()
+
+	// 内置内容类型：article 合法，落 scope_view 且清空旧 scopeId/scopeIds
+	rule := fixture.create(t, service.FilterWriteParams{
+		Name:       "文章规则",
+		ScopeType:  model.FilterScopeView,
+		ScopeView:  "article",
+		ScopeID:    int64Ptr(123),
+		ScopeIDs:   []int64{456},
+		Conditions: []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "寒潮"}},
+		Actions:    model.FilterActions{Mute: true},
+	})
+	require.Equal(t, model.FilterScopeView, rule.ScopeType)
+	require.Equal(t, "article", rule.ScopeView)
+	require.Nil(t, rule.ScopeID, "内容类型视图不再写 scope_id")
+	require.Empty(t, rule.ScopeIDs)
+
+	// 插件声明式视图映射到 article/video：合法
+	pluginRule := fixture.create(t, viewScopeParams("plugin:alpha:picks", []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "x"}}, model.FilterActions{Mute: true}))
+	require.Equal(t, "plugin:alpha:picks", pluginRule.ScopeView)
+
+	// 保存筛选视图自身也可以用内容类型范围
+	savedView := fixture.create(t, service.FilterWriteParams{
+		Name:       "文章视图",
+		Kind:       model.FilterKindView,
+		ScopeType:  model.FilterScopeView,
+		ScopeView:  "article",
+		Conditions: []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "天气"}},
+	})
+	require.Equal(t, "article", savedView.ScopeView)
+
+	// 旧语义（scopeId 指向保存的视图 id）不再合法
+	oldViewID := int64(999999)
+	_, err := fixture.service.Create(ctx, service.FilterWriteParams{
+		Name:       "旧按视图规则",
+		ScopeType:  model.FilterScopeView,
+		ScopeID:    &oldViewID,
+		Conditions: []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "x"}},
+		Actions:    model.FilterActions{Mute: true},
+	})
+	require.ErrorIs(t, err, service.ErrInvalidFilter)
+
+	// 未知内容类型 / 空值 / 无法映射的插件视图（custom / 空 types / 不存在）都拒绝
+	for _, bad := range []string{"", "weather", "plugin:alpha:custom", "plugin:alpha:empty", "plugin:alpha:missing", "plugin:other:picks"} {
+		_, err := fixture.service.Create(ctx, viewScopeParams(bad, []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "x"}}, model.FilterActions{Mute: true}))
+		require.ErrorIs(t, err, service.ErrInvalidFilter, "value=%q", bad)
+	}
+
+	// 更新切回全部：清空 scope_view
+	updated, err := fixture.service.Update(ctx, rule.ID, service.FilterWriteParams{
+		Name:       "文章规则",
+		ScopeType:  model.FilterScopeAll,
+		Conditions: []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "寒潮"}},
+		Actions:    model.FilterActions{Mute: true},
+	})
+	require.NoError(t, err)
+	require.Empty(t, updated.ScopeView)
+
+	// ValidateFilterParamsBody 只查语法：内置/plugin key 通过，空/未知拒绝
+	require.NoError(t, service.ValidateFilterParamsBody(viewScopeParams("article", []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "x"}}, model.FilterActions{Mute: true})))
+	require.NoError(t, service.ValidateFilterParamsBody(viewScopeParams("plugin:alpha:picks", []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "x"}}, model.FilterActions{Mute: true})))
+	require.ErrorIs(t, service.ValidateFilterParamsBody(viewScopeParams("", []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "x"}}, model.FilterActions{Mute: true})), service.ErrInvalidFilter)
+	require.ErrorIs(t, service.ValidateFilterParamsBody(viewScopeParams("weather", []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "x"}}, model.FilterActions{Mute: true})), service.ErrInvalidFilter)
+}
+
+// 内容类型视图范围在预览 / 回溯 / 入库三处口径一致：只作用于所选内容类型的订阅条目，不按保存筛选视图条件收窄。
 func TestFilterScopeView_MatchesInPreviewHistoryAndIntake(t *testing.T) {
 	fixture := newGuardFixture(t, nil)
 	ctx := context.Background()
-	feedA := fixture.seedFeed(t, "源A")
-	feedB := fixture.seedFeed(t, "源B")
+	feedArticle := fixture.seedFeedType(t, "文章源", "article")
+	feedPicture := fixture.seedFeedType(t, "图片源", "picture")
 
-	// 历史条目：A 命中视图、A 不命中视图、B 同条件但不在视图范围
-	hitHistory := fixture.seedEntry(t, feedA.ID, "h-hit-view", "寒潮天气预警", "寒潮来袭，注意保暖。")
-	_, err := fixture.db.Exec("UPDATE entries SET author = ? WHERE id = ?", "气象台", hitHistory.ID)
+	hitHistory := fixture.seedEntry(t, feedArticle.ID, "h-hit-view", "寒潮天气预警", "寒潮来袭，注意保暖。")
+	missHistory := fixture.seedEntry(t, feedArticle.ID, "h-miss-view", "读书笔记", "今天读完一本书。")
+	pictureHistory := fixture.seedEntry(t, feedPicture.ID, "h-picture", "寒潮天气预警", "寒潮来袭，注意保暖。")
+
+	rule := fixture.create(t, viewScopeParams("article", []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "寒潮"}}, model.FilterActions{Mute: true}))
+
+	// 订阅内容类型命中判定
+	require.True(t, service.ScopeMatches(rule, feedArticle))
+	require.False(t, service.ScopeMatches(rule, feedPicture))
+
+	// 预览：只扫文章源两条，命中 1 条
+	preview, err := fixture.service.Preview(ctx, viewScopeParams("article", rule.Conditions, rule.Actions), 50)
 	require.NoError(t, err)
-	missHistory := fixture.seedEntry(t, feedA.ID, "h-miss-view", "读书笔记", "今天读完一本书。")
-	otherFeedHistory := fixture.seedEntry(t, feedB.ID, "h-other-feed", "寒潮天气预警", "寒潮来袭，注意保暖。")
-
-	view := fixture.create(t, service.FilterWriteParams{
-		Name:       "A 源天气视图",
-		Kind:       model.FilterKindView,
-		ScopeType:  model.FilterScopeFeed,
-		ScopeID:    &feedA.ID,
-		Conditions: []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "天气"}},
-	})
-	rule := fixture.create(t, viewScopeParams(view.ID, []model.FilterCondition{{Field: model.FilterFieldAuthor, Operator: model.FilterOpContains, Value: "气象"}}, model.FilterActions{Mute: true}))
-
-	// 预览：只命中「A 源 + 标题含天气 + 作者含气象」那条
-	preview, err2 := fixture.service.Preview(ctx, viewScopeParams(view.ID, rule.Conditions, rule.Actions), 50)
-	require.NoError(t, err2)
+	require.Equal(t, 2, preview.Scanned)
 	require.Equal(t, 1, preview.MatchedCount)
 
-	// 预览：目标视图被删/不存在应报 ErrInvalidFilter
-	badID := int64(424242)
-	_, err = fixture.service.Preview(ctx, viewScopeParams(badID, rule.Conditions, rule.Actions), 50)
+	// 预览非法内容类型：ErrInvalidFilter
+	_, err = fixture.service.Preview(ctx, viewScopeParams("weather", rule.Conditions, rule.Actions), 50)
 	require.ErrorIs(t, err, service.ErrInvalidFilter)
 
-	// 回溯：只静音历史里那条命中的
+	// 回溯：只扫文章源两条，只静音命中的那条
 	scanned, applied, err := fixture.service.ApplyToHistory(ctx, rule.ID, 50)
 	require.NoError(t, err)
-	require.Equal(t, 2, scanned, "扫描范围跟视图自身范围走（只剩 A 源两条）")
+	require.Equal(t, 2, scanned)
 	require.Equal(t, 1, applied)
 	require.True(t, fixture.reloadEntry(t, hitHistory.ID).Muted)
 	require.False(t, fixture.reloadEntry(t, missHistory.ID).Muted)
-	require.False(t, fixture.reloadEntry(t, otherFeedHistory.ID).Muted)
+	require.False(t, fixture.reloadEntry(t, pictureHistory.ID).Muted)
 
-	// 入库：新条目走同一口径
-	intakeHit := fixture.seedEntry(t, feedA.ID, "h-intake-hit", "暴雨天气提醒", "暴雨天气提醒。")
-	// 作者补成气象，满足规则条件
-	_, err = fixture.db.Exec("UPDATE entries SET author = ? WHERE id = ?", "气象台", intakeHit.ID)
-	require.NoError(t, err)
+	// 入库：文章源新条目命中；图片源同标题不命中
+	intakeHit := fixture.seedEntry(t, feedArticle.ID, "h-intake-hit", "寒潮天气提醒", "寒潮天气提醒。")
 	intakeEntry, err := fixture.entries.GetByID(ctx, intakeHit.ID)
 	require.NoError(t, err)
-	appliedIntake, err := fixture.service.ApplyToEntries(ctx, feedA, []model.Entry{intakeEntry})
+	appliedIntake, err := fixture.service.ApplyToEntries(ctx, feedArticle, []model.Entry{intakeEntry})
 	require.NoError(t, err)
 	require.Equal(t, 1, appliedIntake)
 	require.True(t, fixture.reloadEntry(t, intakeHit.ID).Muted)
+
+	intakePicture := fixture.seedEntry(t, feedPicture.ID, "h-intake-picture", "寒潮天气提醒", "寒潮天气提醒。")
+	intakePictureEntry, err := fixture.entries.GetByID(ctx, intakePicture.ID)
+	require.NoError(t, err)
+	appliedPicture, err := fixture.service.ApplyToEntries(ctx, feedPicture, []model.Entry{intakePictureEntry})
+	require.NoError(t, err)
+	require.Equal(t, 0, appliedPicture)
+	require.False(t, fixture.reloadEntry(t, intakePicture.ID).Muted)
 }
 
-// 按视图范围里带 AI（intent）条件：Jev 短正文可在视图条件里判定，规则照样静音；AI 缓存命中后不再重复调用。
-func TestFilterScopeView_AIInsideViewUsesJudgeRun(t *testing.T) {
+// 插件声明式视图映射到多个内容类型：预览/回溯按 query.types 的并集判定；停用或无法映射的插件视图不接受。
+func TestFilterScopeView_PluginViewMapping(t *testing.T) {
+	registry := newGuardViewPluginRegistry(t)
+	fixture := newGuardFixtureWithPlugins(t, nil, registry)
+	ctx := context.Background()
+	feedArticle := fixture.seedFeedType(t, "文章源", "article")
+	feedVideo := fixture.seedFeedType(t, "视频源", "video")
+	feedPicture := fixture.seedFeedType(t, "图片源", "picture")
+	articleHit := fixture.seedEntry(t, feedArticle.ID, "h-plugin-article", "寒潮预警", "寒潮来袭。")
+	videoHit := fixture.seedEntry(t, feedVideo.ID, "h-plugin-video", "寒潮预警", "寒潮来袭。")
+	pictureHit := fixture.seedEntry(t, feedPicture.ID, "h-plugin-picture", "寒潮预警", "寒潮来袭。")
+
+	rule := fixture.create(t, viewScopeParams("plugin:alpha:picks", []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "寒潮"}}, model.FilterActions{Mute: true}))
+	scanned, applied, err := fixture.service.ApplyToHistory(ctx, rule.ID, 50)
+	require.NoError(t, err)
+	require.Equal(t, 2, scanned, "只扫 article + video")
+	require.Equal(t, 2, applied)
+	require.True(t, fixture.reloadEntry(t, articleHit.ID).Muted)
+	require.True(t, fixture.reloadEntry(t, videoHit.ID).Muted)
+	require.False(t, fixture.reloadEntry(t, pictureHit.ID).Muted)
+
+	preview, err := fixture.service.Preview(ctx, viewScopeParams("plugin:alpha:picks", rule.Conditions, rule.Actions), 50)
+	require.NoError(t, err)
+	require.Equal(t, 2, preview.Scanned)
+	require.Equal(t, 2, preview.MatchedCount)
+}
+
+// —— 预览手动选择条目 ——
+
+// 手动选条目预览：只评测所选条目、逐条返回命中/未命中与命中条件/动作、AI 真判并缓存、不写库。
+func TestFilterGuard_PreviewSelectedEntries(t *testing.T) {
 	ai := &guardAI{jev: true, intentMatched: true}
 	fixture := newGuardFixture(t, ai)
 	ctx := context.Background()
-	feed := fixture.seedFeed(t, "短讯源")
+	feed := fixture.seedFeed(t, "手动预览源")
+	hit := fixture.seedEntry(t, feed.ID, "h-manual-hit", "寒潮预警", "寒潮今晚来袭，注意保暖。")
+	miss := fixture.seedEntry(t, feed.ID, "h-manual-miss", "读书笔记", "今天读完一本书。")
 
-	shortBody := "寒潮今晚来袭，多地气温骤降 8℃，气象台发布大风蓝色预警，请市民注意防寒保暖。"
-	entry := fixture.seedEntry(t, feed.ID, "h-view-ai", "寒潮预警", shortBody)
-	require.Less(t, len([]rune(shortBody)), 400)
+	params := viewScopeParams("article", []model.FilterCondition{
+		{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "寒潮"},
+		{Field: model.FilterFieldIntent, Operator: model.FilterOpMatches, Value: "天气预警", Logic: "and"},
+	}, model.FilterActions{Mute: true})
+	params.EntryIDs = []int64{hit.ID, miss.ID}
 
-	view := fixture.create(t, service.FilterWriteParams{
-		Name:      "天气意图视图",
-		Kind:      model.FilterKindView,
-		ScopeType: model.FilterScopeAll,
-		Conditions: []model.FilterCondition{{
-			Field:    model.FilterFieldIntent,
-			Operator: model.FilterOpMatches,
-			Value:    "天气预警、寒潮降温",
-		}},
-	})
-	rule := fixture.create(t, viewScopeParams(view.ID, []model.FilterCondition{{Field: model.FilterFieldTitle, Operator: model.FilterOpContains, Value: "寒潮"}}, model.FilterActions{Mute: true}))
-
-	scanned, applied, err := fixture.service.ApplyToHistory(ctx, rule.ID, 50)
+	first, err := fixture.service.Preview(ctx, params, 200)
 	require.NoError(t, err)
-	require.Equal(t, 1, scanned)
-	require.Equal(t, 1, applied)
-	require.Equal(t, 1, ai.Calls(), "视图里的 intent 条件走同一个 judge run")
-	require.True(t, fixture.reloadEntry(t, entry.ID).Muted)
-	lastErr := fixture.reloadFilter(t, rule.ID).LastError
-	if lastErr != nil {
-		require.NotContains(t, *lastErr, "正文短于")
+	require.Equal(t, 2, first.Scanned)
+	require.Equal(t, 1, first.MatchedCount)
+	require.Len(t, first.Results, 2, "逐条返回所选条目")
+	require.Equal(t, hit.ID, first.Results[0].ID)
+	require.True(t, first.Results[0].Matched)
+	require.True(t, first.Results[0].InScope)
+	require.True(t, first.Results[0].Actions.Mute)
+	require.NotEmpty(t, first.Results[0].MatchedConditions)
+	require.Equal(t, miss.ID, first.Results[1].ID)
+	require.False(t, first.Results[1].Matched)
+	require.False(t, first.Results[1].Actions.Mute)
+	require.Equal(t, 2, ai.Calls(), "所选条目里的 AI 条件真的判")
+	require.Equal(t, 2, first.AIJudged)
+	require.Equal(t, 2, first.AINew)
+	require.Equal(t, 0, first.AIUnjudged)
+	require.Empty(t, first.AISkipReasons)
+
+	// 不写条目状态、不写命中记录
+	require.False(t, fixture.reloadEntry(t, hit.ID).Muted)
+	require.False(t, fixture.reloadEntry(t, hit.ID).Read)
+	var matchCount int
+	require.NoError(t, fixture.db.QueryRow(`SELECT COUNT(*) FROM filter_matches`).Scan(&matchCount))
+	require.Equal(t, 0, matchCount)
+
+	// 同条件再点：AI 走缓存，不再调模型，结果仍然逐条可见
+	second, err := fixture.service.Preview(ctx, params, 200)
+	require.NoError(t, err)
+	require.Equal(t, 2, ai.Calls())
+	require.Equal(t, 2, second.AIJudged)
+	require.Equal(t, 0, second.AINew)
+	require.Equal(t, 2, second.AICached)
+	require.Len(t, second.Results, 2)
+	require.True(t, second.Results[0].Matched)
+	require.False(t, second.Results[1].Matched)
+}
+
+// 手动选条目：不在范围里的条目也逐条列出（命中=false、inScope=false），且不为它花 AI 调用。
+func TestFilterGuard_PreviewSelectedRespectsScope(t *testing.T) {
+	ai := &guardAI{jev: true, intentMatched: true}
+	fixture := newGuardFixture(t, ai)
+	ctx := context.Background()
+	feedArticle := fixture.seedFeedType(t, "文章源", "article")
+	feedPicture := fixture.seedFeedType(t, "图片源", "picture")
+	articleEntry := fixture.seedEntry(t, feedArticle.ID, "h-manual-scope-a", "寒潮预警", "寒潮来袭。")
+	pictureEntry := fixture.seedEntry(t, feedPicture.ID, "h-manual-scope-p", "寒潮预警", "寒潮来袭。")
+
+	params := viewScopeParams("article", []model.FilterCondition{{Field: model.FilterFieldIntent, Operator: model.FilterOpMatches, Value: "天气预警"}}, model.FilterActions{Mute: true})
+	params.EntryIDs = []int64{articleEntry.ID, pictureEntry.ID}
+	result, err := fixture.service.Preview(ctx, params, 200)
+	require.NoError(t, err)
+	require.Equal(t, 2, result.Scanned)
+	require.Len(t, result.Results, 2)
+	require.True(t, result.Results[0].InScope)
+	require.True(t, result.Results[0].Matched)
+	require.False(t, result.Results[1].InScope)
+	require.False(t, result.Results[1].Matched)
+	require.Equal(t, 1, ai.Calls(), "范围外的所选条目不求值 AI 条件")
+	require.Equal(t, 1, result.AISampleTotal)
+}
+
+// 手动选条目预览不套「订阅扫描前 40 条」样本上限：选 45 条就判 45 条；上限 50 条。
+func TestFilterGuard_PreviewSelectedNotCappedAt40(t *testing.T) {
+	ai := &guardAI{jev: true, intentMatched: true}
+	fixture := newGuardFixture(t, ai)
+	ctx := context.Background()
+	feed := fixture.seedFeed(t, "手动预览45源")
+	ids := make([]int64, 0, 45)
+	for i := 0; i < 45; i++ {
+		entry := fixture.seedEntry(t, feed.ID, "h-manual-45-"+string(rune('a'+i%26))+string(rune('a'+i/26)), "寒潮预警", "寒潮今晚来袭，注意保暖。")
+		ids = append(ids, entry.ID)
 	}
+	params := intentRule("手动45条", "天气预警")
+	params.EntryIDs = ids
+	result, err := fixture.service.Preview(ctx, params, 200)
+	require.NoError(t, err)
+	require.Equal(t, 45, result.Scanned)
+	require.Equal(t, 45, result.AISampleTotal)
+	require.Equal(t, 45, result.AIJudged)
+	require.Equal(t, 45, result.AINew)
+	require.Equal(t, 0, result.AIUnjudged)
+	require.Empty(t, result.AISkipReasons)
+	require.Equal(t, 45, ai.Calls(), "手动选条目不套 40 条订阅扫描样本上限")
+	require.Len(t, result.Results, 45)
+
+	// 51 条超过上限：拒绝
+	tooMany := make([]int64, 0, 51)
+	for i := 1; i <= 51; i++ {
+		tooMany = append(tooMany, int64(i))
+	}
+	params.EntryIDs = tooMany
+	_, err = fixture.service.Preview(ctx, params, 200)
+	require.ErrorIs(t, err, service.ErrInvalidFilter)
 }

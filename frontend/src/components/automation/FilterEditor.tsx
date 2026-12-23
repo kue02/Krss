@@ -11,6 +11,7 @@ import {
   Eye,
   FolderClosed,
   Layers,
+  ListChecks,
   ListFilter,
   LoaderCircle,
   PenLine,
@@ -31,15 +32,17 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select } from "@/components/ui/select";
 import { ViewIconPicker } from "@/components/automation/ViewIconPicker";
 import { ScopeMultiPicker } from "@/components/automation/ScopeMultiPicker";
+import { EntryPickerDialog } from "@/components/automation/EntryPickerDialog";
+import { ViewIcon } from "@/components/automation/ViewIcon";
 import { PluginActionFields } from "@/components/automation/PluginActionFields";
 import { PluginSlot } from "@/plugins/PluginSlot";
-import { CONTENT_TYPE_ORDER } from "@/lib/content-type-meta";
-import type { ContentType } from "@/types/api";
+import { CONTENT_TYPE_ORDER, contentTypeMeta } from "@/lib/content-type-meta";
+import type { ContentType, Entry } from "@/types/api";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useFolders } from "@/hooks/useFolders";
-import { useFilterPreview, useFilters } from "@/hooks/useFilters";
-import { fetchPlugins } from "@/plugins/api";
-import type { PluginActionMeta, PluginMeta } from "@/plugins/types";
+import { useFilterPreview } from "@/hooks/useFilters";
+import { fetchPluginViews, fetchPlugins } from "@/plugins/api";
+import type { PluginActionMeta, PluginMeta, PluginView } from "@/plugins/types";
 import {
   FILTER_CONDITION_FIELDS,
   FILTER_CONDITION_OPERATORS,
@@ -160,7 +163,6 @@ export function FilterEditor({
   const { t } = useTranslation();
   const { data: feeds } = useFeeds();
   const { data: folders } = useFolders();
-  const { data: filters } = useFilters();
   const preview = useFilterPreview();
 
   const isView = kind === "view";
@@ -174,6 +176,9 @@ export function FilterEditor({
   const [validationError, setValidationError] = useState<string | null>(null);
   /** 编辑区两个页签：「规则」编辑全部字段，「预览」把干跑结果当一等内容展示 */
   const [activeTab, setActiveTab] = useState<"rule" | "preview">("rule");
+  /** 手动选择条目预览：弹窗开关 + 当前这批所选条目（用于顶部摘要与“清除所选”） */
+  const [entryPickerOpen, setEntryPickerOpen] = useState(false);
+  const [selectedEntries, setSelectedEntries] = useState<Entry[]>([]);
 
   /**
    * 55-14：插件贡献的动作。清单来自 `GET /api/plugins` —— 只把**已启用插件里已启用的动作**
@@ -198,6 +203,23 @@ export function FilterEditor({
     };
     // 依赖 initial：抽屉关掉后编辑器仍挂在那儿，重新打开（新草稿）必须重拉一次 ——
     // 否则「刚刚停用某个插件」后编辑器还在列出它的动作（真机踩到，只有刷新页面才消失）
+  }, [initial]);
+
+  /** 插件注册的视图：只有声明式且 query.types 能映射到内容类型的才可作为「按视图」范围 */
+  const [pluginViews, setPluginViews] = useState<PluginView[]>([]);
+  useEffect(() => {
+    let alive = true;
+    // 用 Promise.resolve().then 包一层：测试里若 mock 了插件 api 却没导出 fetchPluginViews，
+    // 这里只会变成一次被吞掉的 rejection，不会同步抛错打断整个编辑器渲染。
+    Promise.resolve()
+      .then(() => fetchPluginViews())
+      .then((list) => {
+        if (alive) setPluginViews(list ?? []);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
   }, [initial]);
 
   const pluginActions = useMemo(
@@ -363,30 +385,50 @@ export function FilterEditor({
         ),
       },
     ];
-    // 「按视图」只给规则用（视图自身不能再按视图，后端也会拒）
-    if (!isView) {
-      options.push({
-        value: "view" as FilterScopeType,
-        label: (
-          <>
-            <Eye className="size-4 shrink-0 max-[440px]:hidden" />
-            {t("automation.scope_view")}
-          </>
-        ),
-      });
-    }
+    // 范围 → 视图 = 内容类型视图（文章/图片/通知/社交媒体/视频/播客…），规则与保存筛选视图都可用
+    options.push({
+      value: "view" as FilterScopeType,
+      label: (
+        <>
+          <Eye className="size-4 shrink-0 max-[440px]:hidden" />
+          {t("automation.scope_view")}
+        </>
+      ),
+    });
     return options;
-  }, [t, isView]);
+  }, [t]);
 
-  /** 「按视图」范围可选的视图列表（保存的筛选视图，按名称排序） */
-  const viewOptions = useMemo(
-    () =>
-      [...(filters ?? [])]
-        .filter((filter) => filter.kind === "view")
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map((view) => ({ value: view.id, label: view.name })),
-    [filters],
-  );
+  /**
+   * 「按视图」范围可选项：内置内容类型视图（与顶部视图切换器同一套图标/文案）
+   * + 启用中的、声明式且 query.types 能映射到内容类型的插件视图（key: plugin:<plugin>:<id>）。
+   * 不再列保存的筛选视图（智能文件夹）—— 那套语义已移除。
+   */
+  const scopeViewOptions = useMemo(() => {
+    const builtins = CONTENT_TYPE_ORDER.map((type) => {
+      const meta = contentTypeMeta[type];
+      const Icon = meta.icon;
+      return {
+        value: type as string,
+        label: t(meta.labelKey),
+        icon: <Icon className="size-4 shrink-0" />,
+      };
+    });
+    const knownTypes = new Set<string>(CONTENT_TYPE_ORDER);
+    const pluginOptions = pluginViews
+      .filter(
+        (view) =>
+          view.kind === "declarative" &&
+          Boolean(view.plugin) &&
+          Boolean(view.id) &&
+          (view.query?.types ?? []).some((type) => knownTypes.has(type)),
+      )
+      .map((view) => ({
+        value: `plugin:${view.plugin}:${view.id}`,
+        label: view.label,
+        icon: <ViewIcon icon={view.icon} className="size-4 shrink-0" />,
+      }));
+    return [...builtins, ...pluginOptions];
+  }, [pluginViews, t]);
 
   const fieldOptions = useMemo(
     () =>
@@ -515,7 +557,12 @@ export function FilterEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [payloadSignature, isDirty, onPayloadChange]);
 
-  const handlePreview = () => {
+  /**
+   * 跑预览。
+   * - 不传 entries：扫描订阅最近 200 条（AI 样本上限 40）；
+   * - 传入 entries：只评测所选条目（≤50，AI 条件选了就判，不套 40 条扫描上限）。
+   */
+  const runPreview = (entries?: Entry[]) => {
     // 52-6：预览不要求名称（后端 /filters/preview 同步放开，见 ValidateFilterParamsBody）
     const error = validate(draft, { requireName: false });
     setValidationError(error);
@@ -523,15 +570,21 @@ export function FilterEditor({
       setActiveTab("rule");
       return;
     }
+    const picked = entries && entries.length > 0 ? entries : null;
+    const entryIds = picked ? picked.map((entry) => entry.id) : undefined;
+    setSelectedEntries(picked ?? []);
     // 立刻切到预览页签：用户马上看到「正在判定…」，而不是站在规则页干等
     setActiveTab("preview");
     preview.mutate(
-      { payload: buildPayload() },
+      { payload: buildPayload(), entryIds },
       {
         onSuccess: (result) => setPreviewResult(result),
       },
     );
   };
+
+  const handlePreview = () => runPreview();
+  const hasPerEntryResults = (previewResult?.results?.length ?? 0) > 0;
 
   /**
    * 校验 + 标红，返回「有没有问题」。保存按钮与底栏插件按钮（先保存）共用这一份，
@@ -785,16 +838,17 @@ export function FilterEditor({
                 emptyLabel={t("automation.scope_folder_placeholder")}
               />
             )}
-            {draft.scopeType === "view" && !isView && (
-              // 按视图范围：单选一个保存的筛选视图，规则只作用于该视图筛出来的条目
-              // （语义 = 视图自身范围 + 视图条件；视图的排序/折叠只是展示，不算范围）。
+            {draft.scopeType === "view" && (
+              // 按视图范围：单选一个「内容类型视图」（文章/图片/通知/社交媒体/视频/播客…），
+              // 判定语义 = 条目所属订阅的内容类型属于所选视图类型（插件视图按 query.types 映射）。
+              // 注意：不是保存的筛选视图（智能文件夹）。
               <ScopeMultiPicker
                 single
                 ariaLabel={t("automation.scope_view")}
                 title={t("automation.scope_view")}
                 icon={<Eye className="size-4" />}
                 hint={
-                  viewOptions.length === 0
+                  scopeViewOptions.length === 0
                     ? t("automation.scope_view_empty_hint")
                     : t("automation.scope_view_hint")
                 }
@@ -805,7 +859,7 @@ export function FilterEditor({
                     scopeIds: [],
                   })
                 }
-                options={viewOptions}
+                options={scopeViewOptions}
                 emptyLabel={t("automation.scope_view_placeholder")}
               />
             )}
@@ -1231,7 +1285,45 @@ export function FilterEditor({
         )}
 
           </>
-        ) : preview.isPending ? (
+        ) : (
+          <>
+            <section
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-card/30 px-3 py-2"
+              data-testid="filter-preview-select-bar"
+            >
+              <div className="min-w-0 text-xs leading-relaxed text-muted-foreground">
+                {selectedEntries.length > 0
+                  ? t("automation.preview_selected_summary", {
+                      count: selectedEntries.length,
+                    })
+                  : t("automation.preview_select_hint")}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {selectedEntries.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    isDisabled={preview.isPending}
+                    onPress={() => {
+                      setSelectedEntries([]);
+                      setPreviewResult(null);
+                    }}
+                  >
+                    {t("automation.preview_selected_clear")}
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  isDisabled={preview.isPending}
+                  onPress={() => setEntryPickerOpen(true)}
+                >
+                  <ListChecks className="size-3.5" />
+                  {t("automation.preview_select_entries")}
+                </Button>
+              </div>
+            </section>
+            {preview.isPending ? (
           <section
             className="flex flex-col items-center rounded-2xl border border-border/60 bg-card/30 px-4 py-10 text-center shadow-nf-sm"
             data-testid="filter-preview-loading"
@@ -1259,7 +1351,9 @@ export function FilterEditor({
             <div className="grid grid-cols-2 divide-x divide-border/50 border-b border-border/50">
               <div className="px-4 py-3">
                 <div className="text-[11px] text-muted-foreground">
-                  {t("automation.preview_stat_scanned")}
+                  {hasPerEntryResults
+                    ? t("automation.preview_selected_stat_scanned")
+                    : t("automation.preview_stat_scanned")}
                 </div>
                 <div className="mt-0.5 text-2xl font-semibold tabular-nums tracking-tight text-foreground">
                   {previewResult.scanned}
@@ -1276,10 +1370,15 @@ export function FilterEditor({
             </div>
 
             <div className="border-b border-border/50 px-4 py-2.5 text-xs text-muted-foreground">
-              {t("automation.preview_summary", {
-                scanned: previewResult.scanned,
-                matched: previewResult.matchedCount,
-              })}
+              {hasPerEntryResults
+                ? t("automation.preview_selected_summary_stats", {
+                    count: previewResult.scanned,
+                    matched: previewResult.matchedCount,
+                  })
+                : t("automation.preview_summary", {
+                    scanned: previewResult.scanned,
+                    matched: previewResult.matchedCount,
+                  })}
             </div>
 
             <div className="border-b border-border/50 px-4 py-3">
@@ -1351,6 +1450,98 @@ export function FilterEditor({
               </div>
             )}
 
+            {hasPerEntryResults ? (
+              <div className="px-4 py-3" data-testid="filter-preview-results">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h4 className="text-xs font-medium text-foreground">
+                    {t("automation.preview_selected_title")}
+                  </h4>
+                  <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                    {t("automation.preview_selected_count", {
+                      count: previewResult.results?.length ?? 0,
+                    })}
+                  </span>
+                </div>
+                <ul className="mt-2 space-y-2">
+                  {(previewResult.results ?? []).map((item) => {
+                    const outOfScope = item.inScope === false;
+                    const matched = !outOfScope && item.matched !== false;
+                    const reasons = outOfScope ? [] : item.matchedConditions ?? [];
+                    const actionText = matched
+                      ? describeActions(item.actions, t)
+                      : "";
+                    return (
+                      <li
+                        key={item.id}
+                        className="rounded-[var(--radius)] border border-border/50 bg-background/40 px-3 py-2"
+                      >
+                        <div className="flex items-start gap-2">
+                          <span
+                            className={
+                              outOfScope
+                                ? "mt-px shrink-0 rounded-full border border-dashed border-border/70 px-2 py-0.5 text-[11px] text-muted-foreground"
+                                : matched
+                                  ? "mt-px shrink-0 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary"
+                                  : "mt-px shrink-0 rounded-full border border-border/60 bg-secondary/40 px-2 py-0.5 text-[11px] text-muted-foreground"
+                            }
+                          >
+                            {outOfScope
+                              ? t("automation.preview_status_out_of_scope")
+                              : matched
+                                ? t("automation.preview_status_matched")
+                                : t("automation.preview_status_unmatched")}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-sm font-medium text-foreground">
+                              {item.title || t("automation.preview_untitled")}
+                            </div>
+                            <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                              {item.feedTitle}
+                            </div>
+                          </div>
+                        </div>
+                        {outOfScope ? (
+                          <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
+                            {t("automation.preview_out_of_scope_hint")}
+                          </p>
+                        ) : matched ? (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            {reasons.length > 0 && (
+                              <>
+                                <span className="text-[11px] text-muted-foreground">
+                                  {t("automation.preview_reason_label")}
+                                </span>
+                                {reasons.map((condition, index) => (
+                                  <span
+                                    key={index}
+                                    className="inline-flex max-w-full items-center rounded-full border border-border/60 bg-secondary/40 px-2 py-0.5 text-[11px] text-foreground/80"
+                                  >
+                                    <span className="truncate">
+                                      {describeConditions([condition], t)}
+                                    </span>
+                                  </span>
+                                ))}
+                              </>
+                            )}
+                            <span className="text-[11px] text-muted-foreground">
+                              {t("automation.preview_action_label")}
+                            </span>
+                            <span className="inline-flex max-w-full items-center rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                              <span className="truncate">
+                                {actionText ||
+                                  (isView
+                                    ? t("automation.preview_view_only")
+                                    : t("automation.preview_no_actions"))}
+                              </span>
+                            </span>
+                          </div>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : (
             <div className="px-4 py-3">
               <div className="flex items-baseline justify-between gap-2">
                 <h4 className="text-xs font-medium text-foreground">
@@ -1423,6 +1614,7 @@ export function FilterEditor({
                 </ul>
               )}
             </div>
+            )}
           </section>
         ) : (
           <section className="flex flex-col items-center rounded-2xl border border-dashed border-border/70 bg-card/20 px-4 py-10 text-center">
@@ -1435,19 +1627,32 @@ export function FilterEditor({
             <p className="mt-1 max-w-xs text-xs leading-relaxed text-muted-foreground">
               {t("automation.preview_tab_empty_desc")}
             </p>
-            <Button
-              size="sm"
-              variant="secondary"
-              className="mt-4"
-              isDisabled={preview.isPending}
-              onPress={handlePreview}
-            >
-              <Eye className="size-3.5" />
-              {preview.isPending
-                ? t("automation.preview_running")
-                : t("automation.preview")}
-            </Button>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                isDisabled={preview.isPending}
+                onPress={handlePreview}
+              >
+                <Eye className="size-3.5" />
+                {preview.isPending
+                  ? t("automation.preview_running")
+                  : t("automation.preview")}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="rounded-[var(--radius)] border border-border"
+                isDisabled={preview.isPending}
+                onPress={() => setEntryPickerOpen(true)}
+              >
+                <ListChecks className="size-3.5" />
+                {t("automation.preview_select_entries_action")}
+              </Button>
+            </div>
           </section>
+            )}
+          </>
         )}
 
         {(validationError || saveError || preview.isError) && (
@@ -1494,6 +1699,14 @@ export function FilterEditor({
           </Button>
         </div>
       </div>
+
+      {entryPickerOpen && (
+        <EntryPickerDialog
+          open
+          onClose={() => setEntryPickerOpen(false)}
+          onConfirm={(entries) => runPreview(entries)}
+        />
+      )}
     </div>
   );
 }

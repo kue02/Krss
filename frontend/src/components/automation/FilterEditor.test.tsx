@@ -4,21 +4,30 @@ import { FilterEditor } from "./FilterEditor";
 import type { FilterWritePayload } from "@/types/filters";
 import type { PluginContribution, PluginMeta } from "@/plugins/types";
 
-const { previewMutate, fetchPluginsMock, invokeMutate, footerContributions } =
-  vi.hoisted(() => ({
-    previewMutate: vi.fn(),
-    fetchPluginsMock: vi.fn(),
-    invokeMutate: vi.fn(),
-    /** 56-14：`filter.editor.footer` 这个挂点上的贡献（每个用例自己填） */
-    footerContributions: { current: [] as PluginContribution[] },
-  }));
+const {
+  previewMutate,
+  fetchPluginsMock,
+  fetchPluginViewsMock,
+  invokeMutate,
+  footerContributions,
+} = vi.hoisted(() => ({
+  previewMutate: vi.fn(),
+  fetchPluginsMock: vi.fn(),
+  fetchPluginViewsMock: vi.fn(),
+  invokeMutate: vi.fn(),
+  /** 56-14：`filter.editor.footer` 这个挂点上的贡献（每个用例自己填） */
+  footerContributions: { current: [] as PluginContribution[] },
+}));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
 /** 55-14：规则编辑器挂载时会拉插件清单（停用不渲染 / 动态字段都靠它） */
-vi.mock("@/plugins/api", () => ({ fetchPlugins: fetchPluginsMock }));
+vi.mock("@/plugins/api", () => ({
+  fetchPlugins: fetchPluginsMock,
+  fetchPluginViews: fetchPluginViewsMock,
+}));
 
 /**
  * 56-14：底栏插件插槽。只打桩「挂点上有哪些贡献」与「调用动作」两层，
@@ -47,13 +56,6 @@ vi.mock("@/hooks/useFilters", () => ({
     isPending: false,
     isError: false,
   }),
-  // 「按视图」范围的数据源（保存的筛选视图）；普通规则/视图混在一起，只取 kind=view
-  useFilters: () => ({
-    data: [
-      { id: "view-weather", name: "天气视图", kind: "view", position: 0 },
-      { id: "rule-1", name: "规则一", kind: "rule", position: 1 },
-    ],
-  }),
 }));
 
 afterEach(cleanup);
@@ -62,8 +64,10 @@ beforeEach(() => {
   invokeMutate.mockReset();
   footerContributions.current = [];
   fetchPluginsMock.mockReset();
+  fetchPluginViewsMock.mockReset();
   // 默认「没有插件」：老用例不看插件动作区，别让它们被异步清单影响
   fetchPluginsMock.mockResolvedValue([]);
+  fetchPluginViewsMock.mockResolvedValue([]);
 });
 
 /** 一份插件清单样本：demo 的 log 动作（demo 内置、默认停用，这里按需改成启用） */
@@ -706,14 +710,14 @@ describe("FilterEditor 阅读判定字段", () => {
   });
 });
 
-describe("FilterEditor 按视图范围", () => {
-  it("保存时把 scopeType=view 与所选的视图 id 原样提交", () => {
+describe("FilterEditor 按视图范围（内容类型视图，不是保存的筛选视图）", () => {
+  it("保存时把 scopeType=view 与所选内容类型视图 key（article）原样提交", () => {
     const onSubmit = vi.fn();
     render(
       <FilterEditor
         initial={draft({
           scopeType: "view",
-          scopeId: "view-weather",
+          scopeId: "article",
           conditions: [{ field: "title", operator: "contains", value: "寒潮" }],
           actions: { mute: true },
         })}
@@ -726,10 +730,10 @@ describe("FilterEditor 按视图范围", () => {
     expect(onSubmit).toHaveBeenCalled();
     const payload = onSubmit.mock.calls[0]![0] as Partial<FilterWritePayload>;
     expect(payload.scopeType).toBe("view");
-    expect(payload.scopeId).toBe("view-weather");
+    expect(payload.scopeId).toBe("article");
   });
 
-  it("按视图但没选具体视图时拦下保存", () => {
+  it("按视图但没选具体内容类型视图时拦下保存", () => {
     const onSubmit = vi.fn();
     render(
       <FilterEditor
@@ -743,7 +747,29 @@ describe("FilterEditor 按视图范围", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it("规则的范围选项里多出「按视图」，切过去后出现视图选择器（视图编辑里不出现该选项）", () => {
+  it("范围选项里多出「按视图」：列内置内容类型视图 + 可映射的插件声明式视图，过滤掉 custom/无法映射的；视图编辑器也可用", async () => {
+    fetchPluginViewsMock.mockResolvedValue([
+      {
+        plugin: "alpha",
+        id: "picks",
+        label: "精选",
+        kind: "declarative",
+        query: { types: ["article", "video"] },
+      },
+      {
+        plugin: "alpha",
+        id: "custom",
+        label: "自定义视图",
+        kind: "custom",
+      },
+      {
+        plugin: "alpha",
+        id: "unmapped",
+        label: "无法映射",
+        kind: "declarative",
+        query: { types: ["unknown"] },
+      },
+    ]);
     const { rerender } = render(
       <FilterEditor initial={draft()} onSubmit={vi.fn()} onCancel={vi.fn()} />,
     );
@@ -751,15 +777,103 @@ describe("FilterEditor 按视图范围", () => {
     fireEvent.click(screen.getByText("automation.scope_view"));
     expect(screen.getByText("automation.scope_view_placeholder")).toBeTruthy();
 
-    // 视图编辑器不能按视图（防嵌套；后端同样拒绝）
+    // 打开内容类型视图选择器：内置 5 类都在，插件只留可映射的声明式视图
+    fireEvent.click(screen.getByText("automation.scope_view_placeholder"));
+    await waitFor(() =>
+      expect(screen.getByText("content_type.article")).toBeTruthy(),
+    );
+    expect(screen.getByText("content_type.picture")).toBeTruthy();
+    expect(screen.getByText("content_type.notification")).toBeTruthy();
+    expect(screen.getByText("content_type.social")).toBeTruthy();
+    expect(screen.getByText("content_type.video")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("精选")).toBeTruthy());
+    expect(screen.queryByText("自定义视图")).toBeNull();
+    expect(screen.queryByText("无法映射")).toBeNull();
+
+    // 视图（保存筛选视图）编辑器也允许按内容类型视图范围
     rerender(
       <FilterEditor
         kind="view"
-        initial={draft({ actions: {}, conditions: [{ field: "title", operator: "contains", value: "x" }] })}
+        initial={draft({
+          actions: {},
+          conditions: [{ field: "title", operator: "contains", value: "x" }],
+        })}
         onSubmit={vi.fn()}
         onCancel={vi.fn()}
       />,
     );
-    expect(screen.queryByText("automation.scope_view")).toBeNull();
+    expect(screen.getAllByText("automation.scope_view").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("预览页签有「选择条目…」入口；手动所选条目逐条列出命中 / 未命中 / 不在范围与动作", () => {
+    previewMutate.mockImplementation(
+      (_vars: unknown, options?: { onSuccess?: (result: unknown) => void }) => {
+        options?.onSuccess?.({
+          scanned: 3,
+          matchedCount: 1,
+          muteCount: 1,
+          markReadCount: 0,
+          starCount: 0,
+          aiSampleTotal: 1,
+          aiJudged: 1,
+          aiNew: 1,
+          aiCached: 0,
+          aiUnjudged: 0,
+          matched: [],
+          results: [
+            {
+              id: "11",
+              title: "寒潮预警",
+              feedTitle: "天气源",
+              actions: { mute: true },
+              matchedConditions: [
+                { field: "title", operator: "contains", value: "寒潮" },
+              ],
+              matched: true,
+              inScope: true,
+            },
+            {
+              id: "22",
+              title: "读书笔记",
+              feedTitle: "天气源",
+              actions: {},
+              matchedConditions: [],
+              matched: false,
+              inScope: true,
+            },
+            {
+              id: "33",
+              title: "图片动态",
+              feedTitle: "图片源",
+              actions: {},
+              matchedConditions: [],
+              matched: false,
+              inScope: false,
+            },
+          ],
+        });
+      },
+    );
+    render(
+      <FilterEditor initial={draft()} onSubmit={vi.fn()} onCancel={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByText("automation.preview_tab_preview"));
+    expect(screen.getByText("automation.preview_select_entries")).toBeTruthy();
+    expect(
+      screen.getByText("automation.preview_select_entries_action"),
+    ).toBeTruthy();
+
+    // 普通预览（不传 entryIds）也能渲染逐条结果
+    fireEvent.click(screen.getAllByText("automation.preview").at(-1)!);
+    expect(previewMutate).toHaveBeenCalled();
+    expect((previewMutate.mock.calls[0]![0] as { entryIds?: string[] }).entryIds).toBeUndefined();
+    expect(screen.getByTestId("filter-preview-results")).toBeTruthy();
+    expect(screen.getByText("automation.preview_status_matched")).toBeTruthy();
+    expect(screen.getByText("automation.preview_status_unmatched")).toBeTruthy();
+    expect(
+      screen.getByText("automation.preview_status_out_of_scope"),
+    ).toBeTruthy();
+    expect(screen.getByText("automation.preview_out_of_scope_hint")).toBeTruthy();
+    expect(screen.getByText("automation.preview_action_label")).toBeTruthy();
   });
 });

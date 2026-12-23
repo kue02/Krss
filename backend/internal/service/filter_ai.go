@@ -35,9 +35,11 @@ const (
 	// 预览专用：一次预览最多判定前这么多条含 AI 条件的样本（走 Jev 时很便宜）。
 	// 固定取前 N 条样本：同条件再点预览全部命中缓存、秒出；改条件后重新取前 N 条真判。
 	previewAIJudgeMaxCalls = 40
-	aiJudgeWindow          = 10 * time.Minute
-	aiJudgeTimeout         = 20 * time.Second
-	aiJudgeMaxContentRunes = 2000
+	// 预览「手动选择条目」模式：只评选手动勾选的条目，不套 40 条订阅扫描样本上限，但最多 50 条。
+	previewSelectedMaxEntries = 50
+	aiJudgeWindow             = 10 * time.Minute
+	aiJudgeTimeout            = 20 * time.Second
+	aiJudgeMaxContentRunes    = 2000
 )
 
 // AICompleter 过滤器侧需要的 AI 能力：一段补全 + 当前模型名 + 意图判定。
@@ -96,9 +98,10 @@ type aiJudgeBudget struct {
 	mu       sync.Mutex
 	chatLeft int
 	jevLeft  int
-	// preview：预览专用额度（一次最多判定前 previewAIJudgeMaxCalls 条样本）；
+	// preview：预览专用额度（一次最多判定前 previewLimit 条样本）；
 	// 用完时报「超出本次预览样本上限」，与入库/回溯的额度原因分开。
-	preview bool
+	preview      bool
+	previewLimit int
 }
 
 func newAIJudgeBudget() *aiJudgeBudget {
@@ -106,7 +109,20 @@ func newAIJudgeBudget() *aiJudgeBudget {
 }
 
 func newPreviewAIJudgeBudget() *aiJudgeBudget {
-	return &aiJudgeBudget{chatLeft: previewAIJudgeMaxCalls, jevLeft: previewAIJudgeMaxCalls, preview: true}
+	return &aiJudgeBudget{chatLeft: previewAIJudgeMaxCalls, jevLeft: previewAIJudgeMaxCalls, preview: true, previewLimit: previewAIJudgeMaxCalls}
+}
+
+// newPreviewSelectedAIJudgeBudget 手动选择条目预览：选了就真判，不套 40 条订阅扫描样本上限，
+// 上限按所选条目数（previewSelectedMaxEntries=50）给。
+func newPreviewSelectedAIJudgeBudget() *aiJudgeBudget {
+	return &aiJudgeBudget{chatLeft: previewSelectedMaxEntries, jevLeft: previewSelectedMaxEntries, preview: true, previewLimit: previewSelectedMaxEntries}
+}
+
+func (b *aiJudgeBudget) previewSampleLimit() int {
+	if b != nil && b.preview && b.previewLimit > 0 {
+		return b.previewLimit
+	}
+	return previewAIJudgeMaxCalls
 }
 
 // take 拿一次新判定额度。返回 (是否允许, 是否因本次预算耗尽被拦)：
@@ -181,7 +197,7 @@ func (r *aiJudgeRun) verdict(entry EntryContext, field, value string) (bool, boo
 	// 预览固定样本窗口：只判前 N 条含 AI 条件的条目；同条件再点预览全走缓存（秒出），
 	// 改条件后重新取前 N 条真判。超出窗口的条目按「超出本次预览样本上限」计未判。
 	if r.budget != nil && r.budget.preview {
-		if r.previewSampled >= previewAIJudgeMaxCalls {
+		if r.previewSampled >= r.budget.previewSampleLimit() {
 			r.limitedPreview++
 			return false, false
 		}
@@ -337,7 +353,11 @@ func (r *aiJudgeRun) reasons() []string {
 		parts = append(parts, fmt.Sprintf("%d 条暂无 AI 判定缓存（本次不发起新调用）", r.cacheMiss))
 	}
 	if r.limitedPreview > 0 {
-		parts = append(parts, fmt.Sprintf("%d 条超出本次预览样本上限（一次最多判定前 %d 条含 AI 条件的条目）", r.limitedPreview, previewAIJudgeMaxCalls))
+		limit := previewAIJudgeMaxCalls
+		if r.budget != nil {
+			limit = r.budget.previewSampleLimit()
+		}
+		parts = append(parts, fmt.Sprintf("%d 条超出本次预览样本上限（一次最多判定前 %d 条含 AI 条件的条目）", r.limitedPreview, limit))
 	}
 	if r.limitedChat > 0 {
 		parts = append(parts, fmt.Sprintf("%d 条达到本次 AI 判定上限（单次 %d 次 / 10 分钟 %d 次），留到下次", r.limitedChat, aiJudgeMaxCallsPerRun, aiJudgeMaxCallsPerWindow))

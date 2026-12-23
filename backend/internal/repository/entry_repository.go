@@ -21,8 +21,10 @@ type EntryListFilter struct {
 	FeedIDs  []int64
 	FolderID *int64
 	// FolderIDs 多选文件夹（范围 = 文件夹时可多选）；非空时优先于 FolderID。
-	FolderIDs    []int64
-	ContentType  *string
+	FolderIDs   []int64
+	ContentType *string
+	// ContentTypes 多选内容类型（内容类型视图/插件声明式视图可能映射多个类型）；非空时按 f.type IN (...) 过滤。
+	ContentTypes []string
 	UnreadOnly   bool
 	StarredOnly  bool
 	HasThumbnail bool
@@ -314,7 +316,7 @@ func (r *entryRepository) List(ctx context.Context, filter EntryListFilter) ([]m
 	`
 
 	var conditions []string
-	needFeedsJoin := filter.FolderID != nil || len(filter.FolderIDs) > 0 || filter.ContentType != nil || filter.OnlyQualityAutoScore
+	needFeedsJoin := filter.FolderID != nil || len(filter.FolderIDs) > 0 || filter.ContentType != nil || len(filter.ContentTypes) > 0 || filter.OnlyQualityAutoScore
 
 	if needFeedsJoin {
 		query += " INNER JOIN feeds f ON e.feed_id = f.id"
@@ -337,6 +339,14 @@ func (r *entryRepository) List(ctx context.Context, filter EntryListFilter) ([]m
 	if filter.ContentType != nil {
 		conditions = append(conditions, "f.type = ?")
 		args = append(args, *filter.ContentType)
+	}
+	if len(filter.ContentTypes) > 0 {
+		placeholders := strings.Repeat("?,", len(filter.ContentTypes))
+		placeholders = placeholders[:len(placeholders)-1]
+		conditions = append(conditions, "f.type IN ("+placeholders+")")
+		for _, t := range filter.ContentTypes {
+			args = append(args, t)
+		}
 	}
 
 	if filter.OnlyQualityAutoScore {
@@ -418,7 +428,7 @@ func (r *entryRepository) Count(ctx context.Context, filter EntryListFilter) (in
 	var args []interface{}
 	query := `SELECT COUNT(*) FROM entries e`
 	var conditions []string
-	needFeedsJoin := filter.FolderID != nil || len(filter.FolderIDs) > 0 || filter.ContentType != nil || filter.OnlyQualityAutoScore
+	needFeedsJoin := filter.FolderID != nil || len(filter.FolderIDs) > 0 || filter.ContentType != nil || len(filter.ContentTypes) > 0 || filter.OnlyQualityAutoScore
 	if needFeedsJoin {
 		query += " INNER JOIN feeds f ON e.feed_id = f.id"
 	}
@@ -434,6 +444,14 @@ func (r *entryRepository) Count(ctx context.Context, filter EntryListFilter) (in
 	if filter.ContentType != nil {
 		conditions = append(conditions, "f.type = ?")
 		args = append(args, *filter.ContentType)
+	}
+	if len(filter.ContentTypes) > 0 {
+		placeholders := strings.Repeat("?,", len(filter.ContentTypes))
+		placeholders = placeholders[:len(placeholders)-1]
+		conditions = append(conditions, "f.type IN ("+placeholders+")")
+		for _, t := range filter.ContentTypes {
+			args = append(args, t)
+		}
 	}
 
 	if filter.OnlyQualityAutoScore {

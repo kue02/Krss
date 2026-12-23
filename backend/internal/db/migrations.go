@@ -826,6 +826,13 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
+	// Migration 50: 规则范围「视图」改为内容类型视图（文章/图片/通知/社交媒体/视频/播客）。
+	// filters.scope_view 存所选内容类型 key，或 `plugin:<plugin>:<id>`（可映射到内容类型的插件声明式视图）。
+	// 旧 scope_id / scope_ids 不再承载「保存筛选视图 id」。
+	if err := addColumnIfMissing(db, "filters", "scope_view", `ALTER TABLE filters ADD COLUMN scope_view TEXT`); err != nil {
+		return err
+	}
+
 	// Migration 49: 阅读判定层 v1 —— entry_ai_decision 表。每条 entry 一行，记录最近一次阅读判定：
 	// want（4 档得分的概率加权位置 Σ p_i·i/(n-1)）、skip_prob（命中画像「不想看」的 noul 概率）、
 	// confidence、model、profile_hash（画像 SHA-256 前 16 位，用于判断判定是否过期）、decided_at。

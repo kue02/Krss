@@ -190,6 +190,10 @@ export interface FilterPreviewItem {
   actions: FilterActions;
   /** 这条命中的条件（逐条命中原因；keepOnly 未命中被静音的条目为空） */
   matchedConditions?: FilterCondition[];
+  /** 是否命中（手动选条目预览的逐条结果用；普通预览的 matched[] 恒为 true） */
+  matched?: boolean;
+  /** 是否在规则范围内（手动选到范围外条目时为 false，不判定条件也不执行动作） */
+  inScope?: boolean;
 }
 
 export interface FilterPreviewResult {
@@ -207,6 +211,8 @@ export interface FilterPreviewResult {
   /** 未判定原因分项（标题正文为空 / 正文过短 / 达到预览上限 / 调用失败 / 额度…） */
   aiSkipReasons?: string[];
   matched: FilterPreviewItem[];
+  /** 手动选择条目预览：逐条结果（含未命中 / 不在范围）；普通订阅扫描预览不返回 */
+  results?: FilterPreviewItem[];
 }
 
 export interface FilterMatch {

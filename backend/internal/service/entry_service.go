@@ -363,20 +363,7 @@ func (s *entryService) listByView(ctx context.Context, viewID int64, params Entr
 		Limit:           viewScanLimit,
 		ContentTruncate: 0,
 	}
-	switch view.ScopeType {
-	case model.FilterScopeFeed:
-		if len(view.ScopeIDs) > 0 {
-			scope.FeedIDs = view.ScopeIDs
-		} else {
-			scope.FeedID = view.ScopeID
-		}
-	case model.FilterScopeFolder:
-		if len(view.ScopeIDs) > 0 {
-			scope.FolderIDs = view.ScopeIDs
-		} else {
-			scope.FolderID = view.ScopeID
-		}
-	}
+	applyScopeToEntryFilter(&scope, view.ScopeType, view.ScopeID, view.ScopeIDs, view.ScopeView, s.plugins)
 
 	candidates, err := s.entries.List(ctx, scope)
 	if err != nil {
@@ -398,7 +385,7 @@ func (s *entryService) listByView(ctx context.Context, viewID int64, params Entr
 		if !ok {
 			continue
 		}
-		if !ScopeMatches(view, feed) {
+		if !scopeMatchesFilter(view, feed, s.plugins) {
 			continue
 		}
 		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
@@ -449,16 +436,7 @@ func (s *entryService) ListViewMatchedFeeds(ctx context.Context, viewID int64, c
 		UnreadOnly:      true,
 		ContentTruncate: 0,
 	}
-	switch view.ScopeType {
-	case model.FilterScopeFeed:
-		if len(view.ScopeIDs) > 0 {
-			scope.FeedIDs = view.ScopeIDs
-		} else {
-			scope.FeedID = view.ScopeID
-		}
-	case model.FilterScopeFolder:
-		scope.FolderID = view.ScopeID
-	}
+	applyScopeToEntryFilter(&scope, view.ScopeType, view.ScopeID, view.ScopeIDs, view.ScopeView, s.plugins)
 
 	candidates, err := s.entries.List(ctx, scope)
 	if err != nil {
@@ -480,7 +458,7 @@ func (s *entryService) ListViewMatchedFeeds(ctx context.Context, viewID int64, c
 		if !ok {
 			continue
 		}
-		if !ScopeMatches(view, feed) {
+		if !scopeMatchesFilter(view, feed, s.plugins) {
 			continue
 		}
 		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)

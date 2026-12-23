@@ -28,7 +28,7 @@ export function ScopeMultiPicker({
   onValuesChange: (values: string[]) => void;
   /** true = 单选（「按视图」范围）：点一项即替换，不累加 */
   single?: boolean;
-  options: Array<{ value: string; label: string }>;
+  options: Array<{ value: string; label: string; icon?: ReactNode }>;
   ariaLabel?: string;
   /** 字段名（触发器的第一行），如「文件夹」「订阅」 */
   title: string;
@@ -107,7 +107,17 @@ export function ScopeMultiPicker({
                 id={option.value}
                 textValue={option.label}
               >
-                <Label className="max-w-[18rem] truncate">{option.label}</Label>
+                <Label className="flex min-w-0 max-w-[18rem] items-center gap-2">
+                  {option.icon ? (
+                    <span
+                      className="flex size-4 shrink-0 items-center justify-center [&>svg]:size-4"
+                      aria-hidden="true"
+                    >
+                      {option.icon}
+                    </span>
+                  ) : null}
+                  <span className="truncate">{option.label}</span>
+                </Label>
                 <Dropdown.ItemIndicator className="ms-auto" />
               </Dropdown.Item>
             ))}

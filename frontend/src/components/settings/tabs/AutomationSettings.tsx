@@ -1,8 +1,20 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Reorder, useDragControls } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import { AlertDialog, Button, Checkbox, Dropdown, Label, Modal, Tooltip, TooltipContent, TooltipTrigger } from "@heroui/react";
-import { ChevronRight, Eye, ListFilter, MoreHorizontal } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronRight,
+  Eye,
+  History,
+  ListChecks,
+  ListFilter,
+  MoreHorizontal,
+  Pencil,
+  Trash2,
+  Undo2,
+} from "lucide-react";
 import { GripVerticalIcon } from "@/components/ui/icons";
 import {
   SectionCard,
@@ -25,6 +37,8 @@ import { FilterMatchesDialog } from "@/components/automation/FilterMatchesDialog
 import { RevertFilterDialog } from "@/components/automation/RevertFilterDialog";
 import { useFilterEditorStore } from "@/stores/filter-editor-store";
 import { showToast } from "@/stores/toast-store";
+import { contentTypeMeta } from "@/lib/content-type-meta";
+import type { ContentType } from "@/types/api";
 import {
   describeActions,
   describeConditions,
@@ -91,6 +105,7 @@ function RowMenu({
   items: {
     id: string;
     label: string;
+    icon: ReactNode;
     onSelect: () => void;
     danger?: boolean;
     /** 置灰项（例如首行的「上移」）——react-aria 会同时给 aria-disabled */
@@ -125,7 +140,15 @@ function RowMenu({
               variant={item.danger ? "danger" : undefined}
               isDisabled={item.disabled ? true : undefined}
             >
-              <Label>{item.label}</Label>
+              <Label className="flex min-w-0 items-center gap-2">
+                <span
+                  className="flex size-4 shrink-0 items-center justify-center [&>svg]:size-4"
+                  aria-hidden="true"
+                >
+                  {item.icon}
+                </span>
+                <span className="truncate">{item.label}</span>
+              </Label>
             </Dropdown.Item>
           ))}
         </Dropdown.Menu>
@@ -291,30 +314,45 @@ function RuleRow({
           {
             id: "move_up",
             label: t("automation.move_up"),
+            icon: <ArrowUp />,
             disabled: index === 0,
             onSelect: () => onMove(-1),
           },
           {
             id: "move_down",
             label: t("automation.move_down"),
+            icon: <ArrowDown />,
             disabled: index === total - 1,
             onSelect: () => onMove(1),
           },
-          { id: "edit", label: t("automation.edit"), onSelect: onEdit },
+          {
+            id: "edit",
+            label: t("automation.edit"),
+            icon: <Pencil />,
+            onSelect: onEdit,
+          },
           {
             id: "matches",
             label: t("automation.matches_title"),
+            icon: <ListChecks />,
             onSelect: onShowMatches,
           },
           {
             id: "apply",
             label: t("automation.apply_history"),
+            icon: <History />,
             onSelect: onApplyHistory,
           },
-          { id: "revert", label: t("automation.revert"), onSelect: onRevert },
+          {
+            id: "revert",
+            label: t("automation.revert"),
+            icon: <Undo2 />,
+            onSelect: onRevert,
+          },
           {
             id: "delete",
             label: t("automation.delete"),
+            icon: <Trash2 />,
             danger: true,
             onSelect: onDelete,
           },
@@ -396,15 +434,13 @@ export function AutomationSettings() {
     return map;
   }, [folders]);
 
-  const viewNames = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const view of views) map.set(view.id, view.name);
-    return map;
-  }, [views]);
-
   const scopeLabel = (rule: FilterRule): string => {
     if (rule.scopeType === "view") {
-      const name = rule.scopeId ? viewNames.get(rule.scopeId) : undefined;
+      // 范围=视图 指内容类型视图（文章/图片/通知/社交媒体/视频…），不是保存的筛选视图。
+      // 内置类型直接取对应文案；插件视图的 key 是 plugin:<plugin>:<id>，这里拿不到插件清单时用通用文案。
+      const key = rule.scopeId ?? "";
+      const meta = contentTypeMeta[key as ContentType];
+      const name = meta ? t(meta.labelKey) : undefined;
       return name
         ? t("automation.scope_view_named", { name })
         : t("automation.scope_view");
@@ -675,11 +711,13 @@ export function AutomationSettings() {
                     {
                       id: "edit",
                       label: t("automation.edit"),
+                      icon: <Pencil />,
                       onSelect: () => openEdit(view),
                     },
                     {
                       id: "delete",
                       label: t("automation.delete"),
+                      icon: <Trash2 />,
                       danger: true,
                       onSelect: () => {
                         setDeleteWithRevert(false);

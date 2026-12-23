@@ -49,6 +49,10 @@ type FilterWriteParams struct {
 	ScopeID   *int64 `json:"scopeId"`
 	// ScopeIDs 多选订阅（scope_type=feed；空 = 用 ScopeID 的单个）。用户 11-16：规则范围里订阅可多选。
 	ScopeIDs []int64 `json:"scopeIds"`
+	// ScopeView 内容类型视图范围（scope_type=view）：内置内容类型 key（article/picture/...）或 plugin:<plugin>:<id>。
+	ScopeView string `json:"scopeView"`
+	// EntryIDs 预览专用：非空时只评测这些条目（不扫描订阅列表），最多 previewSelectedMaxEntries 条。
+	EntryIDs []int64 `json:"entryIds,omitempty"`
 	// ContentTypes 视图只在哪些内容类型下显示（空 = 都显示）。用户 11-5。
 	ContentTypes []string `json:"contentTypes"`
 	// Icon 视图自定义图标：`builtin:<key>` / `emoji:<字符>` / `data:image/...`（用户 11-5）。
@@ -66,6 +70,9 @@ type FilterPreviewItem struct {
 	Actions     model.FilterActions `json:"actions"`
 	// MatchedConditions 这条命中的条件（逐条命中原因；keepOnly 未命中被静音的条目为空）。
 	MatchedConditions []model.FilterCondition `json:"matchedConditions,omitempty"`
+	// Matched / InScope 手动选条目预览的逐条结果：是否命中（会执行动作）与是否在规则范围内。
+	Matched bool `json:"matched"`
+	InScope bool `json:"inScope"`
 }
 
 // FilterPreviewResult 干跑结果：扫了多少条、命中哪些、各动作会影响多少条。
@@ -84,6 +91,8 @@ type FilterPreviewResult struct {
 	AIUnjudged    int                 `json:"aiUnjudged"`
 	AISkipReasons []string            `json:"aiSkipReasons,omitempty"`
 	Matched       []FilterPreviewItem `json:"matched"`
+	// Results 手动选择条目预览时按所选顺序返回逐条结果（含未命中）；订阅扫描预览为空。
+	Results []FilterPreviewItem `json:"results,omitempty"`
 }
 
 // EntryContext 一条条目在求值时可用的全部事实。
@@ -199,17 +208,19 @@ func (s *filterService) Create(ctx context.Context, params FilterWriteParams) (m
 		return model.Filter{}, err
 	}
 	kind := normalizeKind(params.Kind)
-	if err := s.validateViewScope(ctx, 0, kind, params.ScopeType, params.ScopeID); err != nil {
+	if err := s.validateFilterScope(params); err != nil {
 		return model.Filter{}, err
 	}
+	scopeID, scopeIDs, scopeView := normalizeFilterScope(params)
 	filter := model.Filter{
 		Name:         strings.TrimSpace(params.Name),
 		Enabled:      true,
 		Position:     0,
 		Kind:         kind,
 		ScopeType:    params.ScopeType,
-		ScopeID:      params.ScopeID,
-		ScopeIDs:     normalizeScopeIDsFor(params.ScopeType, params.ScopeIDs),
+		ScopeID:      scopeID,
+		ScopeIDs:     scopeIDs,
+		ScopeView:    scopeView,
 		ContentTypes: normalizeViewContentTypes(params.ContentTypes),
 		Icon:         normalizeViewIcon(params.Kind, params.Icon),
 		Conditions:   params.Conditions,
@@ -247,17 +258,19 @@ func (s *filterService) Update(ctx context.Context, id int64, params FilterWrite
 		return model.Filter{}, ErrFilterNotFound
 	}
 	newKind := normalizeKind(params.Kind)
-	if err := s.validateViewScope(ctx, id, newKind, params.ScopeType, params.ScopeID); err != nil {
+	if err := s.validateFilterScope(params); err != nil {
 		return model.Filter{}, err
 	}
+	scopeID, scopeIDs, scopeView := normalizeFilterScope(params)
 	current.Name = strings.TrimSpace(params.Name)
 	current.Kind = newKind
 	current.ScopeType = params.ScopeType
 	if current.ScopeType == "" {
 		current.ScopeType = model.FilterScopeAll
 	}
-	current.ScopeID = params.ScopeID
-	current.ScopeIDs = normalizeScopeIDsFor(params.ScopeType, params.ScopeIDs)
+	current.ScopeID = scopeID
+	current.ScopeIDs = scopeIDs
+	current.ScopeView = scopeView
 	current.ContentTypes = normalizeViewContentTypes(params.ContentTypes)
 	current.Icon = normalizeViewIcon(params.Kind, params.Icon)
 	current.Conditions = params.Conditions
@@ -277,7 +290,7 @@ func (s *filterService) Update(ctx context.Context, id int64, params FilterWrite
 
 // contentTypeWhitelist 视图能绑的内容类型（与 handler 的参数白名单同一套语义）。
 var contentTypeWhitelist = map[string]struct{}{
-	"article": {}, "picture": {}, "notification": {}, "social": {}, "video": {},
+	"article": {}, "picture": {}, "notification": {}, "social": {}, "video": {}, "podcast": {},
 }
 
 // normalizeViewContentTypes 视图的「只在哪些内容类型下显示」：只留白名单内、去重；空 = 都显示。
@@ -327,40 +340,40 @@ func normalizeViewIcon(kind string, icon string) string {
 	}
 }
 
-// normalizeScopeIDsFor 按范围类型清洗多选集合：「按视图」只用单个 scope_id，多选一律清空。
-func normalizeScopeIDsFor(scopeType string, ids []int64) []int64 {
-	if scopeType == model.FilterScopeView {
-		return nil
-	}
-	return normalizeScopeIDs(ids)
+// filterHasAICondition 规则自身是否带 AI 条件（intent / ai_relevance）；决定是否建 aiJudgeRun。
+func filterHasAICondition(filter model.Filter) bool {
+	return hasAICondition(filter.Conditions)
 }
 
-// validateViewScope 按视图范围的落库校验：必须指向一个已存在的 kind=view 视图；
-// 视图自身不能再按视图（防嵌套/循环）；也不能指向自己。
-func (s *filterService) validateViewScope(ctx context.Context, selfID int64, kind, scopeType string, scopeID *int64) error {
-	if scopeType != model.FilterScopeView {
+// filterHasQualityCondition 规则自身是否带质量打分条件（ai_quality_*）。
+func filterHasQualityCondition(filter model.Filter) bool {
+	return hasQualityCondition(filter.Conditions)
+}
+
+// normalizeFilterScope 按范围类型整理落库字段：
+//   - view（内容类型视图）只存 scope_view（内置类型 key 或 plugin:<plugin>:<id>），清空旧的 scope_id/scope_ids；
+//   - all 清空三者；feed/folder 清空 scope_view，保留单选 + 多选 id。
+func normalizeFilterScope(params FilterWriteParams) (scopeID *int64, scopeIDs []int64, scopeView string) {
+	switch params.ScopeType {
+	case "", model.FilterScopeAll:
+		return nil, nil, ""
+	case model.FilterScopeView:
+		return nil, nil, strings.TrimSpace(params.ScopeView)
+	default:
+		return params.ScopeID, normalizeScopeIDs(params.ScopeIDs), ""
+	}
+}
+
+// validateFilterScope 校验内容类型视图范围：内置 key 必须合法；plugin:<plugin>:<id> 必须是启用中、
+// 声明式且 query.types 能映射到内容类型的插件视图（视图已停用/卸载时 fail-closed，拒绝保存与预览）。
+func (s *filterService) validateFilterScope(params FilterWriteParams) error {
+	if params.ScopeType != model.FilterScopeView {
 		return nil
 	}
-	if kind == model.FilterKindView || scopeID == nil || *scopeID <= 0 || *scopeID == selfID {
-		return ErrInvalidFilter
-	}
-	target, err := s.filters.GetByID(ctx, *scopeID)
-	if err != nil || target.Kind != model.FilterKindView {
+	if !validScopeViewKey(params.ScopeView, s.plugins) {
 		return ErrInvalidFilter
 	}
 	return nil
-}
-
-// resolveViewScope 解析「按视图」范围指向的视图（预览/回溯等只读路径用）：必须存在且 kind=view。
-func (s *filterService) resolveViewScope(ctx context.Context, viewID *int64) (model.Filter, error) {
-	if viewID == nil || *viewID <= 0 {
-		return model.Filter{}, ErrInvalidFilter
-	}
-	view, err := s.filters.GetByID(ctx, *viewID)
-	if err != nil || view.Kind != model.FilterKindView {
-		return model.Filter{}, ErrInvalidFilter
-	}
-	return view, nil
 }
 
 // normalizeScopeIDs 多选订阅集合：去重、丢掉非法值；空集合 = 「没多选」（回落到单个 scope_id）。
@@ -477,7 +490,7 @@ func (s *filterService) CountViewMatches(ctx context.Context, contentType *strin
 		}
 		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
 		for _, view := range views {
-			if !ScopeMatches(view, feed) {
+			if !scopeMatchesFilter(view, feed, s.plugins) {
 				continue
 			}
 			if MatchConditions(entryCtx, view.Conditions, now, nil) {
@@ -496,99 +509,122 @@ func (s *filterService) Preview(ctx context.Context, params FilterWriteParams, l
 	if err := ValidateFilterParamsBody(params); err != nil {
 		return FilterPreviewResult{}, err
 	}
+	if err := s.validateFilterScope(params); err != nil {
+		return FilterPreviewResult{}, err
+	}
+	selectedIDs := normalizePreviewEntryIDs(params.EntryIDs)
+	if len(selectedIDs) > previewSelectedMaxEntries {
+		return FilterPreviewResult{}, ErrInvalidFilter
+	}
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
+	manual := len(selectedIDs) > 0
 
 	now := time.Now()
 	result := FilterPreviewResult{Matched: make([]FilterPreviewItem, 0)}
+	if manual {
+		result.Results = make([]FilterPreviewItem, 0, len(selectedIDs))
+	}
 
 	feedByID, folderNames, err := s.loadFeedContext(ctx)
 	if err != nil {
 		return FilterPreviewResult{}, err
 	}
 
-	// 按视图范围：先解析目标视图，底层扫描范围跟着视图自己的范围走，视图条件留到逐条求值。
-	baseFilter := scopeListFilter(params, limit)
-	var views map[int64]model.Filter
-	if params.ScopeType == model.FilterScopeView {
-		view, viewErr := s.resolveViewScope(ctx, params.ScopeID)
-		if viewErr != nil {
-			return FilterPreviewResult{}, viewErr
+	var entries []model.Entry
+	if manual {
+		// 手动选择条目预览：只评测所选条目，不扫描订阅最近 N 条。
+		entries = make([]model.Entry, 0, len(selectedIDs))
+		for _, id := range selectedIDs {
+			entry, getErr := s.entries.GetByID(ctx, id)
+			if getErr != nil {
+				// 选中的条目可能刚被清理/删除：跳过，不阻断整次预览。
+				continue
+			}
+			entries = append(entries, entry)
 		}
-		views = map[int64]model.Filter{view.ID: view}
-		baseFilter = repository.EntryListFilter{Limit: limit, IncludeMuted: true, ContentTruncate: 0}
-		applyScopeToEntryFilter(&baseFilter, view.ScopeType, view.ScopeID, view.ScopeIDs)
-	}
-	entries, err := s.entries.List(ctx, baseFilter)
-	if err != nil {
-		return FilterPreviewResult{}, err
+	} else {
+		// 订阅扫描预览：按规则范围取最近 limit 条（范围=内容类型视图时下推 f.type IN）。
+		entries, err = s.entries.List(ctx, scopeListFilter(params, limit, s.plugins))
+		if err != nil {
+			return FilterPreviewResult{}, err
+		}
 	}
 
-	// 预览会真发 AI 判定（走 Jev 路径成本低），固定取前 previewAIJudgeMaxCalls 条含 AI 条件的样本；
+	// 预览会真发 AI 判定（走 Jev 路径成本低）：
+	//   - 订阅扫描：固定取前 previewAIJudgeMaxCalls(40) 条含 AI 条件的样本；
+	//   - 手动选条目：选了就判，不套 40 条扫描上限，最多 previewSelectedMaxEntries(50) 条。
 	// 新判结果写进 AI 判定缓存（SaveAIJudgement），同条件再点预览全走缓存；不写 filter_matches、不改 entries 状态。
-	aiRun := s.newAIJudgeRun(ctx, newPreviewAIJudgeBudget(), false)
+	budget := newPreviewAIJudgeBudget()
+	if manual {
+		budget = newPreviewSelectedAIJudgeBudget()
+	}
+	aiRun := s.newAIJudgeRun(ctx, budget, false)
 	qualityMap := loadEntryQualityMap(ctx, s.quality, entries)
+	isViewKind := normalizeKind(params.Kind) == model.FilterKindView
 
 	for _, entry := range entries {
-		feed := feedByID[entry.FeedID]
+		feed, ok := feedByID[entry.FeedID]
+		if !ok {
+			continue
+		}
 		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
-		if !scopeMatchesEntry(params.ScopeType, params.ScopeID, params.ScopeIDs, entryCtx, feed, now, aiRun.verdict, views) {
+		inScope := scopeMatches(params.ScopeType, params.ScopeID, params.ScopeIDs, params.ScopeView, feed, s.plugins)
+		if !manual && !inScope {
 			continue
 		}
 		result.Scanned++
-		conditionsMatched, matchedConditions := evaluateConditions(entryCtx, params.Conditions, now, aiRun.verdict)
 
-		// 视图没有动作（存库前就被 effectiveActions 清空了），判定只能看条件本身 ——
-		// 否则「预览」一个视图永远显示 0 命中（实测：条件在全库命中 628 条，预览却回 matchedCount: 0）。
-		if normalizeKind(params.Kind) == model.FilterKindView {
-			if !conditionsMatched {
-				continue
+		var (
+			matchedConditions []model.FilterCondition
+			effective         model.FilterActions
+			applies           bool
+		)
+		if inScope {
+			conditionsMatched, matched := evaluateConditions(entryCtx, params.Conditions, now, aiRun.verdict)
+			matchedConditions = matched
+			if isViewKind {
+				applies = conditionsMatched
+			} else {
+				effective, applies = ResolveActions(conditionsMatched, params.Actions)
 			}
-			result.MatchedCount++
-			if len(result.Matched) < 50 {
-				title := ""
-				if entry.Title != nil {
-					title = *entry.Title
-				}
-				result.Matched = append(result.Matched, FilterPreviewItem{
-					ID:                entry.ID,
-					Title:             title,
-					FeedTitle:         feed.Title,
-					PublishedAt:       entry.PublishedAt,
-					MatchedConditions: matchedConditions,
-				})
-			}
-			continue
 		}
 
-		effective, applies := ResolveActions(conditionsMatched, params.Actions)
+		title := ""
+		if entry.Title != nil {
+			title = *entry.Title
+		}
+		item := FilterPreviewItem{
+			ID:                entry.ID,
+			Title:             title,
+			FeedTitle:         feed.Title,
+			PublishedAt:       entry.PublishedAt,
+			Actions:           effective,
+			MatchedConditions: matchedConditions,
+			Matched:           applies,
+			InScope:           inScope,
+		}
+		if manual {
+			result.Results = append(result.Results, item)
+		}
 		if !applies {
 			continue
 		}
 		result.MatchedCount++
-		if effective.AffectsMute() {
-			result.MuteCount++
-		}
-		if effective.MarkRead {
-			result.MarkReadCount++
-		}
-		if effective.Star {
-			result.StarCount++
+		if !isViewKind {
+			if effective.AffectsMute() {
+				result.MuteCount++
+			}
+			if effective.MarkRead {
+				result.MarkReadCount++
+			}
+			if effective.Star {
+				result.StarCount++
+			}
 		}
 		if len(result.Matched) < 50 {
-			title := ""
-			if entry.Title != nil {
-				title = *entry.Title
-			}
-			result.Matched = append(result.Matched, FilterPreviewItem{
-				ID:                entry.ID,
-				Title:             title,
-				FeedTitle:         feed.Title,
-				PublishedAt:       entry.PublishedAt,
-				Actions:           effective,
-				MatchedConditions: matchedConditions,
-			})
+			result.Matched = append(result.Matched, item)
 		}
 	}
 
@@ -601,6 +637,26 @@ func (s *filterService) Preview(ctx context.Context, params FilterWriteParams, l
 	result.AISkipReasons = aiRun.reasons()
 
 	return result, nil
+}
+
+// normalizePreviewEntryIDs 清洗手动预览所选条目 id：保留顺序、去重、丢掉非法值。
+func normalizePreviewEntryIDs(ids []int64) []int64 {
+	if len(ids) == 0 {
+		return nil
+	}
+	seen := make(map[int64]struct{}, len(ids))
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
 }
 
 // ApplyToHistory 手动回溯：把规则链补跑到某条规则作用域内的历史条目上。
@@ -620,7 +676,6 @@ func (s *filterService) ApplyToHistory(ctx context.Context, filterID int64, limi
 	if err != nil {
 		return 0, 0, err
 	}
-	views := scopeViewMap(all)
 	candidates := make([]model.Filter, 0, len(all))
 	for _, filter := range all {
 		// 视图只筛条目、不执行动作：引擎完全跳过它
@@ -636,18 +691,13 @@ func (s *filterService) ApplyToHistory(ctx context.Context, filterID int64, limi
 		return 0, 0, nil
 	}
 
-	// 扫描范围 = 这条规则的作用域（分类 / 订阅 / 全部 / 按视图），含已静音条目（它们也要能被回溯修正）
+	// 扫描范围 = 这条规则的作用域（分类 / 订阅 / 全部 / 内容类型视图），含已静音条目（它们也要能被回溯修正）
 	scope := repository.EntryListFilter{Limit: limit, IncludeMuted: true}
-	if rule.ScopeType == model.FilterScopeView {
-		view, ok := scopeViewFor(rule.ScopeID, views)
-		if !ok {
-			// 目标视图已不存在：按视图范围 fail-closed，不扫任何条目
-			return 0, 0, nil
-		}
-		applyScopeToEntryFilter(&scope, view.ScopeType, view.ScopeID, view.ScopeIDs)
-	} else {
-		applyScopeToEntryFilter(&scope, rule.ScopeType, rule.ScopeID, rule.ScopeIDs)
+	if rule.ScopeType == model.FilterScopeView && len(scopeViewContentTypes(rule.ScopeView, s.plugins)) == 0 {
+		// 内容类型视图无法解析（插件停用/卸载）：fail-closed，不扫任何条目
+		return 0, 0, nil
 	}
+	applyScopeToEntryFilter(&scope, rule.ScopeType, rule.ScopeID, rule.ScopeIDs, rule.ScopeView, s.plugins)
 	entries, err := s.entries.List(ctx, scope)
 	if err != nil {
 		return 0, 0, err
@@ -665,7 +715,7 @@ func (s *filterService) ApplyToHistory(ctx context.Context, filterID int64, limi
 	budget := newAIJudgeBudget()
 	runs := make(map[int64]*aiJudgeRun, len(candidates))
 	for _, filter := range candidates {
-		if filterHasAICondition(filter, views) {
+		if filterHasAICondition(filter) {
 			runs[filter.ID] = s.newAIJudgeRun(ctx, budget, false)
 		}
 	}
@@ -682,11 +732,11 @@ func (s *filterService) ApplyToHistory(ctx context.Context, filterID int64, limi
 			if run := runs[filter.ID]; run != nil {
 				judge = run.verdict
 			}
-			if !scopeMatchesEntry(filter.ScopeType, filter.ScopeID, filter.ScopeIDs, entryCtx, feed, now, judge, views) {
+			if !scopeMatchesFilter(filter, feed, s.plugins) {
 				continue
 			}
 			// 还没打分的条目：质量条件视为不命中，直接跳过该质量规则，避免 keepOnly 在无分时误静音。
-			if filterHasQualityCondition(filter, views) && !entryCtx.QualityScored {
+			if filterHasQualityCondition(filter) && !entryCtx.QualityScored {
 				continue
 			}
 			effective, applies := ResolveActions(MatchConditions(entryCtx, filter.Conditions, now, judge), filter.Actions)
@@ -748,7 +798,6 @@ func (s *filterService) ApplyToEntries(ctx context.Context, feed model.Feed, ent
 		return 0, err
 	}
 
-	views := scopeViewMap(all)
 	candidates := make([]model.Filter, 0, len(all))
 	for _, filter := range all {
 		// 视图只筛条目、不执行动作：引擎完全跳过它
@@ -760,16 +809,10 @@ func (s *filterService) ApplyToEntries(ctx context.Context, feed model.Feed, ent
 		}
 		// 入库阶段还没有质量分：含 ai_quality_* 条件的规则一律不执行，
 		// 避免 keepOnly 把新条目全部静音、避免误发 webhook。打分完成后由 ReapplyQualityRules 补跑。
-		if filterHasQualityCondition(filter, views) {
+		if filterHasQualityCondition(filter) {
 			continue
 		}
-		if filter.ScopeType == model.FilterScopeView {
-			// 按视图：先用视图自身的范围（feed 维度）预筛，视图条件要等 entryCtx 再判
-			view, ok := scopeViewFor(filter.ScopeID, views)
-			if !ok || !scopeMatches(view.ScopeType, view.ScopeID, view.ScopeIDs, feed) {
-				continue
-			}
-		} else if !scopeMatches(filter.ScopeType, filter.ScopeID, filter.ScopeIDs, feed) {
+		if !scopeMatchesFilter(filter, feed, s.plugins) {
 			continue
 		}
 		candidates = append(candidates, filter)
@@ -802,7 +845,7 @@ func (s *filterService) ApplyToEntries(ctx context.Context, feed model.Feed, ent
 	budget := newAIJudgeBudget()
 	runs := make(map[int64]*aiJudgeRun, len(candidates))
 	for _, filter := range candidates {
-		if filterHasAICondition(filter, views) {
+		if filterHasAICondition(filter) {
 			runs[filter.ID] = s.newAIJudgeRun(ctx, budget, false)
 		}
 	}
@@ -818,7 +861,7 @@ func (s *filterService) ApplyToEntries(ctx context.Context, feed model.Feed, ent
 			if run := runs[filter.ID]; run != nil {
 				judge = run.verdict
 			}
-			if !scopeMatchesEntry(filter.ScopeType, filter.ScopeID, filter.ScopeIDs, entryCtx, feed, now, judge, views) {
+			if !scopeMatchesFilter(filter, feed, s.plugins) {
 				continue
 			}
 			effective, applies := ResolveActions(MatchConditions(entryCtx, filter.Conditions, now, judge), filter.Actions)
@@ -885,7 +928,6 @@ func (s *filterService) ReapplyQualityRules(ctx context.Context, entryIDs []int6
 	if err != nil {
 		return 0, err
 	}
-	views := scopeViewMap(all)
 	candidates := make([]model.Filter, 0, len(all))
 	for _, filter := range all {
 		if filter.Kind == model.FilterKindView {
@@ -894,7 +936,7 @@ func (s *filterService) ReapplyQualityRules(ctx context.Context, entryIDs []int6
 		if !filter.Enabled || (len(filter.Conditions) == 0 && filter.Actions.IsEmpty()) {
 			continue
 		}
-		if !filterHasQualityCondition(filter, views) {
+		if !filterHasQualityCondition(filter) {
 			continue
 		}
 		candidates = append(candidates, filter)
@@ -956,7 +998,7 @@ func (s *filterService) ReapplyQualityRules(ctx context.Context, entryIDs []int6
 		}
 		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
 		for _, filter := range candidates {
-			if !scopeMatchesEntry(filter.ScopeType, filter.ScopeID, filter.ScopeIDs, entryCtx, feed, now, nil, views) {
+			if !scopeMatchesFilter(filter, feed, s.plugins) {
 				continue
 			}
 			// 完整 ResolveActions：命中执行该规则全部动作（含 webhook / 插件，入库阶段已跳过，这里是首次执行）；
@@ -1119,109 +1161,6 @@ func (s *filterService) loadFeedContext(ctx context.Context) (map[int64]model.Fe
 }
 
 // —— 纯函数部分（可单测） ——
-
-// ScopeMatches 判断规则的作用范围是否覆盖这个订阅。
-func ScopeMatches(filter model.Filter, feed model.Feed) bool {
-	return scopeMatches(filter.ScopeType, filter.ScopeID, filter.ScopeIDs, feed)
-}
-
-func scopeMatches(scopeType string, scopeID *int64, scopeIDs []int64, feed model.Feed) bool {
-	switch scopeType {
-	case model.FilterScopeFeed:
-		// 多选订阅优先：集合里命中即可（用户 11-16）；没多选时沿用单个 scope_id
-		if len(scopeIDs) > 0 {
-			for _, id := range scopeIDs {
-				if id == feed.ID {
-					return true
-				}
-			}
-			return false
-		}
-		return scopeID != nil && *scopeID == feed.ID
-	case model.FilterScopeFolder:
-		// 多选文件夹：集合里命中即可（与多选订阅同理）；没多选时沿用单个 scope_id
-		if len(scopeIDs) > 0 {
-			if feed.FolderID == nil {
-				return false
-			}
-			for _, id := range scopeIDs {
-				if id == *feed.FolderID {
-					return true
-				}
-			}
-			return false
-		}
-		return scopeID != nil && feed.FolderID != nil && *scopeID == *feed.FolderID
-	default:
-		return true
-	}
-}
-
-// scopeViewMap 把全部过滤器里的视图（kind=view）索引成 id → 视图，供「按视图」范围解析。
-func scopeViewMap(filters []model.Filter) map[int64]model.Filter {
-	views := make(map[int64]model.Filter)
-	for _, filter := range filters {
-		if filter.Kind == model.FilterKindView {
-			views[filter.ID] = filter
-		}
-	}
-	return views
-}
-
-// scopeViewFor 取「按视图」范围指向的视图；不存在或不是视图都视为没有（fail-closed）。
-func scopeViewFor(viewID *int64, views map[int64]model.Filter) (model.Filter, bool) {
-	if viewID == nil || len(views) == 0 {
-		return model.Filter{}, false
-	}
-	view, ok := views[*viewID]
-	if !ok || view.Kind != model.FilterKindView {
-		return model.Filter{}, false
-	}
-	return view, true
-}
-
-// scopeMatchesEntry 判断作用范围是否覆盖某一条目。普通范围只看订阅维度（scopeMatches）；
-// 「按视图」= 视图自身的范围覆盖该订阅 + 视图的条件链也命中该条目（contentTypes 只是展示，不算范围语义）。
-func scopeMatchesEntry(scopeType string, scopeID *int64, scopeIDs []int64, entry EntryContext, feed model.Feed, now time.Time, ai AIVerdictFunc, views map[int64]model.Filter) bool {
-	if scopeType != model.FilterScopeView {
-		return scopeMatches(scopeType, scopeID, scopeIDs, feed)
-	}
-	view, ok := scopeViewFor(scopeID, views)
-	if !ok {
-		return false
-	}
-	if !scopeMatches(view.ScopeType, view.ScopeID, view.ScopeIDs, feed) {
-		return false
-	}
-	return MatchConditions(entry, view.Conditions, now, ai)
-}
-
-// filterHasAICondition 规则自身或它的「按视图」范围里带 AI 条件（intent / ai_relevance）。
-// 视图条件也要走同一个 AI judge，所以这类规则在运行里同样要建 run。
-func filterHasAICondition(filter model.Filter, views map[int64]model.Filter) bool {
-	if hasAICondition(filter.Conditions) {
-		return true
-	}
-	if filter.ScopeType == model.FilterScopeView {
-		if view, ok := scopeViewFor(filter.ScopeID, views); ok {
-			return hasAICondition(view.Conditions)
-		}
-	}
-	return false
-}
-
-// filterHasQualityCondition 规则自身或它的「按视图」范围里带质量打分条件（ai_quality_*）。
-func filterHasQualityCondition(filter model.Filter, views map[int64]model.Filter) bool {
-	if hasQualityCondition(filter.Conditions) {
-		return true
-	}
-	if filter.ScopeType == model.FilterScopeView {
-		if view, ok := scopeViewFor(filter.ScopeID, views); ok {
-			return hasQualityCondition(view.Conditions)
-		}
-	}
-	return false
-}
 
 // MatchConditions 求值条件链：条件之间按各自的 logic（and/or）折叠，空条件视为命中。
 // ai 为 nil 时 AI 条件一律不命中（AI 条件判不成就不猜）。
@@ -1863,16 +1802,17 @@ func newWebhookEntry(entry model.Entry, feed model.Feed) FilterWebhookEntry {
 // 超过这个数时角标显示的是「至少这么多」，不是精确值 —— 本机库（几千条）远在上面。
 const viewCountScanLimit = 5000
 
-func scopeListFilter(params FilterWriteParams, limit int) repository.EntryListFilter {
+func scopeListFilter(params FilterWriteParams, limit int, registry *plugin.Registry) repository.EntryListFilter {
 	// ContentTruncate 显式 0 = 全文：data-perf 实测 content 超 2000 字符的条目占 18.3%（487/2667），
 	// 截断会漏判（buildEntryContext 用 content 全文求值）；readable_content 在 List 里本就不选（NULL 占位），无需动。
 	filter := repository.EntryListFilter{Limit: limit, IncludeMuted: true, ContentTruncate: 0}
-	applyScopeToEntryFilter(&filter, params.ScopeType, params.ScopeID, params.ScopeIDs)
+	applyScopeToEntryFilter(&filter, params.ScopeType, params.ScopeID, params.ScopeIDs, params.ScopeView, registry)
 	return filter
 }
 
-// applyScopeToEntryFilter 把作用范围翻译成仓储列表过滤条件（feed / folder / all；按视图由调用方先解析出视图自身的范围）。
-func applyScopeToEntryFilter(filter *repository.EntryListFilter, scopeType string, scopeID *int64, scopeIDs []int64) {
+// applyScopeToEntryFilter 把作用范围翻译成仓储列表过滤条件（feed / folder / all / 内容类型视图）。
+// 内容类型视图解析为 f.type IN (...)；解析不到时留空（上层会按 fail-closed 处理或逐条 scopeMatches 兜底）。
+func applyScopeToEntryFilter(filter *repository.EntryListFilter, scopeType string, scopeID *int64, scopeIDs []int64, scopeView string, registry *plugin.Registry) {
 	switch scopeType {
 	case model.FilterScopeFeed:
 		if len(scopeIDs) > 0 {
@@ -1885,6 +1825,10 @@ func applyScopeToEntryFilter(filter *repository.EntryListFilter, scopeType strin
 			filter.FolderIDs = scopeIDs
 		} else {
 			filter.FolderID = scopeID
+		}
+	case model.FilterScopeView:
+		if types := scopeViewContentTypes(scopeView, registry); len(types) > 0 {
+			filter.ContentTypes = types
 		}
 	}
 }
@@ -1921,18 +1865,16 @@ func ValidateFilterParamsBody(params FilterWriteParams) error {
 			return ErrInvalidFilter
 		}
 	case model.FilterScopeView:
-		// 按视图：只能指定一个视图 id（scope_id），不支持多选
-		if params.ScopeID == nil || *params.ScopeID <= 0 {
+		// 内容类型视图：scope_view 必须是内置内容类型 key 或 plugin:<plugin>:<id> 语法；
+		// 插件视图是否存在/可映射到内容类型由服务层 validateFilterScope 校验。
+		if !isScopeViewKeySyntax(params.ScopeView) {
 			return ErrInvalidFilter
 		}
 	default:
 		return ErrInvalidFilter
 	}
 	if normalizeKind(params.Kind) == model.FilterKindView {
-		// 视图自身不能再按视图（会嵌套/循环）；「按视图」只给规则用
-		if params.ScopeType == model.FilterScopeView {
-			return ErrInvalidFilter
-		}
+		// 内容类型视图范围只是按订阅类型收窄，不是嵌套保存筛选视图，视图自身也可以用。
 		// 视图不执行动作、只筛条目：动作必须为空（存库时也会被清掉）。
 		// 视图必须有至少一条条件，否则就等于「全部」。
 		if !params.Actions.IsEmpty() {

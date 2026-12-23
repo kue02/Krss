@@ -80,8 +80,16 @@ export function useFilterMutations() {
 /** 干跑预览（会命中哪些、会影响多少条）—— 不写任何数据 */
 export function useFilterPreview() {
   return useMutation({
-    mutationFn: (variables: { payload: FilterWritePayload; limit?: number }) =>
-      previewFilter(variables.payload, variables.limit ?? 200),
+    mutationFn: (variables: {
+      payload: FilterWritePayload;
+      limit?: number;
+      entryIds?: string[];
+    }) =>
+      previewFilter(
+        variables.payload,
+        variables.limit ?? 200,
+        variables.entryIds,
+      ),
   });
 }
 

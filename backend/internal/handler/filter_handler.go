@@ -74,6 +74,8 @@ type filterWriteRequest struct {
 	ScopeType string   `json:"scopeType"`
 	ScopeID   *string  `json:"scopeId"`
 	ScopeIDs  []string `json:"scopeIds"`
+	// EntryIDs 预览专用：非空时只评测所选条目（最多 50 条，见 service.previewSelectedMaxEntries）。
+	EntryIDs []string `json:"entryIds,omitempty"`
 	// 视图专用（用户 11-5）：只在哪些内容类型下显示 / 自定义图标
 	ContentTypes []string                 `json:"contentTypes"`
 	Icon         string                   `json:"icon"`
@@ -114,6 +116,8 @@ type filterPreviewItem struct {
 	PublishedAt       *string                 `json:"publishedAt,omitempty"`
 	Actions           filterActionsPayload    `json:"actions"`
 	MatchedConditions []model.FilterCondition `json:"matchedConditions,omitempty"`
+	Matched           bool                    `json:"matched"`
+	InScope           bool                    `json:"inScope"`
 }
 
 type filterPreviewResponse struct {
@@ -131,6 +135,7 @@ type filterPreviewResponse struct {
 	AIUnjudged    int                 `json:"aiUnjudged"`
 	AISkipReasons []string            `json:"aiSkipReasons,omitempty"`
 	Matched       []filterPreviewItem `json:"matched"`
+	Results       []filterPreviewItem `json:"results,omitempty"`
 }
 
 type filterRevertResponse struct {
@@ -377,20 +382,32 @@ func (h *FilterHandler) Preview(c echo.Context) error {
 		Matched:       make([]filterPreviewItem, len(result.Matched)),
 	}
 	for i, item := range result.Matched {
-		entry := filterPreviewItem{
-			ID:                idToString(item.ID),
-			Title:             item.Title,
-			FeedTitle:         item.FeedTitle,
-			Actions:           toActionsPayload(item.Actions),
-			MatchedConditions: item.MatchedConditions,
+		response.Matched[i] = toFilterPreviewItem(item)
+	}
+	if result.Results != nil {
+		response.Results = make([]filterPreviewItem, len(result.Results))
+		for i, item := range result.Results {
+			response.Results[i] = toFilterPreviewItem(item)
 		}
-		if item.PublishedAt != nil {
-			formatted := item.PublishedAt.UTC().Format(time.RFC3339)
-			entry.PublishedAt = &formatted
-		}
-		response.Matched[i] = entry
 	}
 	return c.JSON(http.StatusOK, response)
+}
+
+func toFilterPreviewItem(item service.FilterPreviewItem) filterPreviewItem {
+	out := filterPreviewItem{
+		ID:                idToString(item.ID),
+		Title:             item.Title,
+		FeedTitle:         item.FeedTitle,
+		Actions:           toActionsPayload(item.Actions),
+		MatchedConditions: item.MatchedConditions,
+		Matched:           item.Matched,
+		InScope:           item.InScope,
+	}
+	if item.PublishedAt != nil {
+		formatted := item.PublishedAt.UTC().Format(time.RFC3339)
+		out.PublishedAt = &formatted
+	}
+	return out
 }
 
 // ApplyToHistory re-runs the rule chain over historical entries in the rule's scope.
@@ -656,11 +673,16 @@ func bindFilterWriteRequest(c echo.Context) (service.FilterWriteParams, error) {
 	}
 
 	if req.ScopeID != nil && *req.ScopeID != "" {
-		scopeID, err := strconv.ParseInt(*req.ScopeID, 10, 64)
-		if err != nil || scopeID <= 0 {
-			return service.FilterWriteParams{}, errors.New("invalid scopeId")
+		if req.ScopeType == model.FilterScopeView {
+			// 范围=视图时 scopeId 是内容类型视图 key（article / picture / ... / plugin:<plugin>:<id>）
+			params.ScopeView = strings.TrimSpace(*req.ScopeID)
+		} else {
+			scopeID, err := strconv.ParseInt(*req.ScopeID, 10, 64)
+			if err != nil || scopeID <= 0 {
+				return service.FilterWriteParams{}, errors.New("invalid scopeId")
+			}
+			params.ScopeID = &scopeID
 		}
-		params.ScopeID = &scopeID
 	}
 	params.ContentTypes = req.ContentTypes
 	params.Icon = req.Icon
@@ -675,6 +697,27 @@ func bindFilterWriteRequest(c echo.Context) (service.FilterWriteParams, error) {
 			return service.FilterWriteParams{}, errors.New("invalid scopeIds")
 		}
 		params.ScopeIDs = append(params.ScopeIDs, scopeID)
+	}
+
+	// 预览手动选条目：snowflake 字符串 → int64，保留顺序、去重，最多 50 条。
+	seenEntryIDs := make(map[int64]struct{}, len(req.EntryIDs))
+	for _, raw := range req.EntryIDs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		entryID, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || entryID <= 0 {
+			return service.FilterWriteParams{}, errors.New("invalid entryIds")
+		}
+		if _, dup := seenEntryIDs[entryID]; dup {
+			continue
+		}
+		seenEntryIDs[entryID] = struct{}{}
+		params.EntryIDs = append(params.EntryIDs, entryID)
+		if len(params.EntryIDs) > 50 {
+			return service.FilterWriteParams{}, errors.New("at most 50 entryIds")
+		}
 	}
 
 	conditions := make([]model.FilterCondition, len(req.Conditions))
@@ -714,6 +757,12 @@ func toFilterResponse(filter model.Filter) filterResponse {
 	if kind == "" {
 		kind = model.FilterKindRule
 	}
+	scopeID := idPtrToString(filter.ScopeID)
+	if filter.ScopeView != "" {
+		// 范围=内容类型视图时，scopeId 直接返回内容类型视图 key（前端统一读 scopeId）。
+		value := filter.ScopeView
+		scopeID = &value
+	}
 	response := filterResponse{
 		ID:         idToString(filter.ID),
 		Name:       filter.Name,
@@ -721,7 +770,7 @@ func toFilterResponse(filter model.Filter) filterResponse {
 		Position:   filter.Position,
 		Kind:       kind,
 		ScopeType:  filter.ScopeType,
-		ScopeID:    idPtrToString(filter.ScopeID),
+		ScopeID:    scopeID,
 		Actions:    toActionsPayload(filter.Actions),
 		MatchCount: filter.MatchCount,
 		CreatedAt:  filter.CreatedAt.UTC().Format(time.RFC3339),

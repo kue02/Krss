@@ -1712,13 +1712,18 @@ export async function deleteFilter(
 export async function previewFilter(
   payload: FilterWritePayload,
   limit = 200,
+  entryIds?: string[],
 ): Promise<FilterPreviewResult> {
+  // 手动选择条目预览：entryIds 单独放请求体（不进 FilterWritePayload —— 写请求没有这个字段），
+  // 后端只评测所选条目（≤50），不扫描订阅最近 N 条。
+  const body =
+    entryIds && entryIds.length > 0 ? { ...payload, entryIds } : payload;
   return request<FilterPreviewResult>(`/api/filters/preview?limit=${limit}`, {
     method: "POST",
-    body: JSON.stringify(payload),
-    // 预览会真发起 AI 判定（一次最多新判 40 条样本），Jev 逐条串行最坏可能超过 30s 的通用兜底；
-    // 单独放宽到 120s，避免样本还没判完就被请求超时误杀。
-    timeoutMs: 120_000,
+    body: JSON.stringify(body),
+    // 预览会真发起 AI 判定（订阅扫描最多新判 40 条；手动选条目最多 50 条），Jev 逐条串行可能超过通用 30s 兜底；
+    // 单独放宽到 180s，避免样本还没判完就被请求超时误杀。
+    timeoutMs: 180_000,
   });
 }
 

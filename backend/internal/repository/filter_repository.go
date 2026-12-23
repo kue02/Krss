@@ -68,7 +68,7 @@ func NewFilterRepository(db dbtx) FilterRepository {
 	return &filterRepository{db: db}
 }
 
-const filterColumns = `id, name, enabled, position, kind, scope_type, scope_id, scope_ids, content_types, icon, conditions, actions, match_count, last_matched_at, last_error, last_error_at, created_at, updated_at`
+const filterColumns = `id, name, enabled, position, kind, scope_type, scope_id, scope_ids, scope_view, content_types, icon, conditions, actions, match_count, last_matched_at, last_error, last_error_at, created_at, updated_at`
 
 func (r *filterRepository) List(ctx context.Context) ([]model.Filter, error) {
 	rows, err := r.db.QueryContext(ctx,
@@ -126,9 +126,9 @@ func (r *filterRepository) Create(ctx context.Context, filter model.Filter) (mod
 	}
 
 	_, err = r.db.ExecContext(ctx, `
-		INSERT INTO filters (id, name, enabled, position, kind, scope_type, scope_id, scope_ids, content_types, icon, conditions, actions,
+		INSERT INTO filters (id, name, enabled, position, kind, scope_type, scope_id, scope_ids, scope_view, content_types, icon, conditions, actions,
 		                     match_count, last_matched_at, last_error, last_error_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, NULL, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, NULL, ?, ?)`,
 		filter.ID,
 		filter.Name,
 		boolToInt(filter.Enabled),
@@ -137,6 +137,7 @@ func (r *filterRepository) Create(ctx context.Context, filter model.Filter) (mod
 		filter.ScopeType,
 		nullableInt64(filter.ScopeID),
 		scopeIDs,
+		nullableText(filter.ScopeView),
 		contentTypes,
 		nullableString(iconPtr(filter.Icon)),
 		string(conditions),
@@ -170,7 +171,7 @@ func (r *filterRepository) Update(ctx context.Context, filter model.Filter) erro
 
 	_, err = r.db.ExecContext(ctx, `
 		UPDATE filters SET
-			name = ?, enabled = ?, position = ?, kind = ?, scope_type = ?, scope_id = ?, scope_ids = ?, content_types = ?, icon = ?,
+			name = ?, enabled = ?, position = ?, kind = ?, scope_type = ?, scope_id = ?, scope_ids = ?, scope_view = ?, content_types = ?, icon = ?,
 			conditions = ?, actions = ?, updated_at = ?
 		WHERE id = ?`,
 		filter.Name,
@@ -180,6 +181,7 @@ func (r *filterRepository) Update(ctx context.Context, filter model.Filter) erro
 		filter.ScopeType,
 		nullableInt64(filter.ScopeID),
 		scopeIDs,
+		nullableText(filter.ScopeView),
 		contentTypes,
 		nullableString(iconPtr(filter.Icon)),
 		string(conditions),
@@ -409,6 +411,14 @@ func marshalStringList(values []string) (interface{}, error) {
 	return string(raw), nil
 }
 
+// nullableText 空串写 NULL（scope_view 等可空文本列）。
+func nullableText(value string) interface{} {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
 // iconPtr 空图标写 NULL，别存空串。
 func iconPtr(icon string) *string {
 	if icon == "" {
@@ -436,6 +446,7 @@ func scanFilter(scan func(dest ...interface{}) error) (model.Filter, error) {
 		enabled       int
 		scopeID       sql.NullInt64
 		scopeIDsRaw   sql.NullString
+		scopeView     sql.NullString
 		contentTypes  sql.NullString
 		icon          sql.NullString
 		conditionsRaw string
@@ -446,7 +457,7 @@ func scanFilter(scan func(dest ...interface{}) error) (model.Filter, error) {
 		createdAt     string
 		updatedAt     string
 	)
-	if err := scan(&filter.ID, &filter.Name, &enabled, &filter.Position, &filter.Kind, &filter.ScopeType, &scopeID, &scopeIDsRaw,
+	if err := scan(&filter.ID, &filter.Name, &enabled, &filter.Position, &filter.Kind, &filter.ScopeType, &scopeID, &scopeIDsRaw, &scopeView,
 		&contentTypes, &icon, &conditionsRaw, &actionsRaw, &filter.MatchCount, &lastMatched, &lastError, &lastErrorAt, &createdAt, &updatedAt); err != nil {
 		return model.Filter{}, err
 	}
@@ -457,6 +468,9 @@ func scanFilter(scan func(dest ...interface{}) error) (model.Filter, error) {
 	if scopeID.Valid {
 		value := scopeID.Int64
 		filter.ScopeID = &value
+	}
+	if scopeView.Valid {
+		filter.ScopeView = scopeView.String
 	}
 	if contentTypes.Valid && contentTypes.String != "" {
 		var types []string

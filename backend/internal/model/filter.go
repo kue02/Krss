@@ -2,9 +2,9 @@ package model
 
 import "time"
 
-// 规则作用范围：全部 / 分类（文件夹）/ 单个订阅 / 按视图（保存的筛选视图）
-// FilterScopeView：scopeID 指向一个 kind=view 的筛选视图，语义 = 该视图的范围 + 条件。
-// 只有规则（rule）能用「按视图」；视图自身不能再按视图（避免嵌套/循环）。
+// 规则作用范围：全部 / 分类（文件夹）/ 订阅 / 内容类型视图。
+// FilterScopeView：ScopeView 指向一个内容类型视图（article/picture/...，或可映射到内容类型的插件声明式视图
+// `plugin:<plugin>:<id>`），语义 = 条目所属订阅的内容类型属于所选视图类型（不是保存的筛选视图/智能文件夹）。
 const (
 	FilterScopeAll    = "all"
 	FilterScopeFolder = "folder"
@@ -180,6 +180,8 @@ type Filter struct {
 	ScopeID   *int64
 	// ScopeIDs 多选范围时的 id 集合（scope_type='feed' 时为订阅 id、='folder' 时为文件夹 id；空 = 用 ScopeID 的单个）。
 	ScopeIDs []int64
+	// ScopeView 内容类型视图范围（scope_type='view'）：内置内容类型 key，或 `plugin:<plugin>:<id>` 插件视图。
+	ScopeView string
 	// ContentTypes 视图只在哪些内容类型下显示（空 = 都显示，老行为）。
 	ContentTypes []string
 	// Icon 视图的自定义图标：`builtin:<key>` / `emoji:<字符>` / `data:image/...`；空 = 用默认图标。
