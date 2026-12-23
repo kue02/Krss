@@ -703,6 +703,14 @@ func (s *settingsServiceStub) SetReadingProfile(ctx context.Context, profile *se
 	return nil
 }
 
+func (s *settingsServiceStub) SetReadingProfileLearned(ctx context.Context, learned, learnedAt string) error {
+	return nil
+}
+
+func (s *settingsServiceStub) ClearReadingProfileLearned(ctx context.Context) error {
+	return nil
+}
+
 func (s *settingsServiceStub) ExportSettings(ctx context.Context) (*service.SettingsExport, error) {
 	return &service.SettingsExport{Version: 1}, nil
 }

@@ -39,7 +39,7 @@ func TestJudgeReadingDecision_RequestAndScore(t *testing.T) {
 	)
 
 	longHTML := "<p>" + strings.Repeat("长", 5000) + "</p><script>bad()</script>"
-	score, err := svc.JudgeReadingDecision(context.Background(), "标题", longHTML, "编程", "广告")
+	score, err := svc.JudgeReadingDecision(context.Background(), "标题", longHTML, "编程", "广告", "")
 	require.NoError(t, err)
 	require.NotNil(t, score)
 	require.InDelta(t, (0.4*2.0+0.6*3.0)/3.0, score.Want, 1e-9)
@@ -83,11 +83,11 @@ func TestJudgeReadingDecision_FailOpenNoRequest(t *testing.T) {
 		repo, ai.NewRateLimiter(100),
 	)
 
-	score, err := svc.JudgeReadingDecision(context.Background(), "标题", "正文", "", " ")
+	score, err := svc.JudgeReadingDecision(context.Background(), "标题", "正文", "", " ", "")
 	require.NoError(t, err)
 	require.Nil(t, score)
 
-	score, err = svc.JudgeReadingDecision(context.Background(), "标题", "正文", "编程", "广告")
+	score, err = svc.JudgeReadingDecision(context.Background(), "标题", "正文", "编程", "广告", "")
 	require.NoError(t, err)
 	require.Nil(t, score, "非 TypeSafe 场景不判定")
 	require.Zero(t, hits)

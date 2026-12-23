@@ -287,6 +287,13 @@ definitions:
       translations:
         type: integer
     type: object
+  internal_handler.clearLearnedResponse:
+    properties:
+      learned:
+        type: string
+      learnedAt:
+        type: string
+    type: object
   internal_handler.createFeedRequest:
     properties:
       folderId:
@@ -420,6 +427,13 @@ definitions:
         type: string
       createdAt:
         type: string
+      durationSeconds:
+        type: integer
+      enclosureType:
+        type: string
+      enclosureUrl:
+        description: '播客/音频媒体（issue #13）：RSS enclosure 与时长，普通文章条目为空。'
+        type: string
       feedId:
         type: string
       filterId:
@@ -431,9 +445,18 @@ definitions:
       muted:
         description: Muted 条目是被过滤规则静音的（列表默认隐藏，可在「已静音」里回看）。
         type: boolean
+      notInterested:
+        description: 阅读反馈信号（推荐视图 v1）：不感兴趣 / 读完 / 最近打开时间 / 累计打开次数。
+        type: boolean
+      openCount:
+        type: integer
+      openedAt:
+        type: string
       publishedAt:
         type: string
       read:
+        type: boolean
+      readCompleted:
         type: boolean
       readableContent:
         type: string
@@ -511,6 +534,13 @@ definitions:
         type: string
       content:
         type: string
+      durationSeconds:
+        type: integer
+      enclosureType:
+        type: string
+      enclosureUrl:
+        description: '播客媒体（issue #13）'
+        type: string
       publishedAt:
         type: string
       thumbnailUrl:
@@ -536,6 +566,9 @@ definitions:
       lastUpdated:
         type: string
       siteUrl:
+        type: string
+      suggestedType:
+        description: SuggestedType 建议的内容类型（如 "podcast"）；空 = 无建议
         type: string
       title:
         type: string
@@ -1006,6 +1039,17 @@ definitions:
       status:
         type: string
     type: object
+  internal_handler.learnProfileResponse:
+    properties:
+      learned:
+        type: string
+      learnedAt:
+        type: string
+      negative:
+        type: integer
+      positive:
+        type: integer
+    type: object
   internal_handler.loginRequest:
     properties:
       identifier:
@@ -1310,6 +1354,27 @@ definitions:
       success:
         type: boolean
     type: object
+  internal_handler.notInterestedRequest:
+    properties:
+      value:
+        type: boolean
+    type: object
+  internal_handler.notInterestedResponse:
+    properties:
+      entryId:
+        type: string
+      notInterested:
+        type: boolean
+    type: object
+  internal_handler.openEntryResponse:
+    properties:
+      entryId:
+        type: string
+      openCount:
+        type: integer
+      openedAt:
+        type: string
+    type: object
   internal_handler.pluginCatalogItem:
     properties:
       actions:
@@ -1403,6 +1468,24 @@ definitions:
         items:
           $ref: '#/definitions/krss_backend_internal_plugin.View'
         type: array
+    type: object
+  internal_handler.podcastProgressItem:
+    properties:
+      duration:
+        type: number
+      entryId:
+        type: string
+      position:
+        type: number
+      updatedAt:
+        type: string
+    type: object
+  internal_handler.podcastProgressResponse:
+    properties:
+      progress:
+        additionalProperties:
+          $ref: '#/definitions/internal_handler.podcastProgressItem'
+        type: object
     type: object
   internal_handler.proxyMemoryItem:
     properties:
@@ -1511,6 +1594,15 @@ definitions:
       limit:
         type: integer
     type: object
+  internal_handler.readCompleteResponse:
+    properties:
+      entryId:
+        type: string
+      read:
+        type: boolean
+      readCompleted:
+        type: boolean
+    type: object
   internal_handler.readableContentResponse:
     properties:
       readableContent:
@@ -1526,6 +1618,10 @@ definitions:
   internal_handler.readingProfileResponse:
     properties:
       interests:
+        type: string
+      learned:
+        type: string
+      learnedAt:
         type: string
       skip:
         type: string
@@ -1565,6 +1661,13 @@ definitions:
         type: string
       username:
         type: string
+    type: object
+  internal_handler.savePodcastProgressRequest:
+    properties:
+      duration:
+        type: number
+      position:
+        type: number
     type: object
   internal_handler.settingsImportResponse:
     properties:
@@ -3087,6 +3190,45 @@ paths:
       summary: Save reading profile
       tags:
       - ai
+  /ai/reading-profile/learn:
+    post:
+      description: Summarize preferences from recent feedback into the learned profile
+        segment; failures leave the old value untouched.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.learnProfileResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Learn reading profile from behavior
+      tags:
+      - ai
+  /ai/reading-profile/learned:
+    delete:
+      description: Remove the behavior-learned preference segment and its timestamp.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.clearLearnedResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Clear learned profile
+      tags:
+      - ai
   /ai/summaries/{entryId}:
     get:
       description: Return the cached AI summary for an entry without triggering generation.
@@ -4552,7 +4694,7 @@ paths:
         name: folderId
         type: integer
       - description: Filter by content type (article, picture, video, notification,
-          social)
+          social, podcast)
         in: query
         name: contentType
         type: string
@@ -4652,6 +4794,69 @@ paths:
       summary: Fetch readable content
       tags:
       - entries
+  /entries/{id}/not-interested:
+    post:
+      consumes:
+      - application/json
+      description: Set/clear the not-interested flag (false reverses; entry is kept
+        and left unread)
+      parameters:
+      - description: Entry ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Not-interested value
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.notInterestedRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.notInterestedResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Toggle not-interested flag
+      tags:
+      - entries
+  /entries/{id}/open:
+    post:
+      description: Record an entry detail open (increments open_count, refreshes opened_at)
+      parameters:
+      - description: Entry ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.openEntryResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Mark entry opened
+      tags:
+      - entries
   /entries/{id}/original-site:
     get:
       description: Render original site HTML for iframe embedding (plugin-backed hosts
@@ -4737,6 +4942,33 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: Update read status
+      tags:
+      - entries
+  /entries/{id}/read-complete:
+    post:
+      description: Mark an entry as read-completed (also marks it read; idempotent)
+      parameters:
+      - description: Entry ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.readCompleteResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Mark entry read completed
       tags:
       - entries
   /entries/{id}/starred:
@@ -6114,6 +6346,52 @@ paths:
       summary: Import Status
       tags:
       - opml
+  /podcast/progress:
+    get:
+      description: Get playback progress for all podcast episodes (seconds)
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.podcastProgressResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: List podcast playback progress
+      tags:
+      - entries
+  /podcast/progress/{entryId}:
+    put:
+      consumes:
+      - application/json
+      description: Upsert playback progress for a podcast episode (seconds)
+      parameters:
+      - description: Entry ID
+        in: path
+        name: entryId
+        required: true
+        type: integer
+      - description: Playback position and duration
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.savePodcastProgressRequest'
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Save podcast playback progress
+      tags:
+      - entries
   /proxy/memory:
     delete:
       description: 清空智能代理的按域记忆；返回清掉的条数

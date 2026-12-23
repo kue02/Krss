@@ -30,6 +30,13 @@ type Entry struct {
 	EnclosureURL    *string
 	EnclosureType   *string
 	DurationSeconds *int
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	// 阅读反馈信号（迁移 53，推荐视图 v1）：
+	// NotInterested 用户标「不感兴趣」（可撤销；只从推荐候选剔除，正常列表仍显示）；
+	// ReadCompleted 读完信号；OpenedAt 最近一次打开详情时间；OpenCount 累计打开次数。
+	NotInterested bool
+	ReadCompleted bool
+	OpenedAt      *time.Time
+	OpenCount     int
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }

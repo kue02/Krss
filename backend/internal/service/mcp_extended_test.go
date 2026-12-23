@@ -650,7 +650,7 @@ func (s *stubAIService) JudgeIntent(ctx context.Context, title, content, intentT
 	return false, 0, nil
 }
 func (s *stubAIService) QualitySceneReady(ctx context.Context) bool { return false }
-func (s *stubAIService) JudgeReadingDecision(ctx context.Context, _, _, _, _ string) (*service.ReadingDecisionScore, error) {
+func (s *stubAIService) JudgeReadingDecision(ctx context.Context, _, _, _, _, _ string) (*service.ReadingDecisionScore, error) {
 	return nil, nil
 }
 func (s *stubAIService) ReadingDecisionSceneReady(ctx context.Context) bool { return false }

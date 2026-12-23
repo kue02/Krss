@@ -25,7 +25,7 @@ type capturingDecisionAI struct {
 
 func (c *capturingDecisionAI) ReadingDecisionSceneReady(context.Context) bool { return c.ready }
 
-func (c *capturingDecisionAI) JudgeReadingDecision(_ context.Context, title, content, _, _ string) (*service.ReadingDecisionScore, error) {
+func (c *capturingDecisionAI) JudgeReadingDecision(_ context.Context, title, content, _, _, _ string) (*service.ReadingDecisionScore, error) {
 	atomic.AddInt32(&c.calls, 1)
 	c.title = title
 	c.content = content
