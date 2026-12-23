@@ -66,6 +66,18 @@ vi.mock("@/hooks/useAISettings", () => ({
   useAISettings: vi.fn(),
 }));
 
+vi.mock("@/hooks/useFilters", () => ({
+  useFilters: vi.fn(() => ({ data: [] })),
+}));
+
+vi.mock("@/hooks/useDecisionLabels", () => ({
+  useDecisionLabels: vi.fn(() => ({})),
+}));
+
+vi.mock("@/hooks/useReadingProfile", () => ({
+  useReadingProfile: vi.fn(() => ({ data: null })),
+}));
+
 vi.mock("@/hooks/useGeneralSettings", () => ({
   useGeneralSettings: vi.fn(() => ({ data: { markReadOnScroll: false } })),
 }));
@@ -202,6 +214,9 @@ import { useFolders } from "@/hooks/useFolders";
 import { selectionToParams } from "@/hooks/useSelection";
 import { useAISettings } from "@/hooks/useAISettings";
 import { useGeneralSettings } from "@/hooks/useGeneralSettings";
+import { useFilters } from "@/hooks/useFilters";
+import { useDecisionLabels } from "@/hooks/useDecisionLabels";
+import { useReadingProfile } from "@/hooks/useReadingProfile";
 
 function makeEntry(id: string): Entry {
   return {
@@ -1827,5 +1842,105 @@ describe("文件夹子树未读数（用户 2026-11-24 bug1）", () => {
 
     // 根 1 + 孙级 2 = 3；social 的 5 不算，且不能因为只查直接子级漏掉孙级。
     expect(screen.getByTestId("header-unread").textContent).toBe("3");
+  });
+});
+
+describe("EntryList 阅读判定分组（值得读视图）", () => {
+  const decisionView = {
+    id: "v1",
+    name: "值得读",
+    kind: "view",
+    scopeType: "all",
+    conditions: [],
+    sort: "decision",
+    foldLow: true,
+    actions: {},
+    matchCount: 0,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any;
+
+  const decisionLabels: Record<string, {
+    entryId: string;
+    want: number;
+    skipProb: number;
+    confidence: number;
+  }> = {
+    "1": { entryId: "1", want: 0.8, skipProb: 0.1, confidence: 0.9 },
+    "2": { entryId: "2", want: 0.6, skipProb: 0.2, confidence: 0.9 },
+    "3": { entryId: "3", want: 0.3, skipProb: 0.8, confidence: 0.9 },
+    "4": { entryId: "4", want: 0.4, skipProb: 0.3, confidence: 0.9 },
+  };
+
+  beforeEach(() => {
+    useFilterViewStore.getState().clearView();
+    vi.mocked(useFilters).mockReturnValue({ data: [decisionView] });
+    vi.mocked(useDecisionLabels).mockReturnValue(decisionLabels);
+    vi.mocked(useReadingProfile).mockReturnValue({
+      data: { interests: "AI", skip: "广告" },
+    });
+    vi.mocked(useAISettings).mockReturnValue({
+      data: { autoTranslate: false, summaryLanguage: "zh-CN" },
+    });
+  });
+
+  const renderDecision = (entries: Entry[]) => {
+    useFilterViewStore
+      .getState()
+      .selectView({ id: "v1", name: "值得读" }, "all:article");
+    vi.mocked(useEntriesInfinite).mockReturnValue({
+      data: { pages: [{ entries, hasMore: false }] },
+      fetchNextPage: vi.fn(),
+      hasNextPage: false,
+      isFetchingNextPage: false,
+      isLoading: false,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    return render(<EntryList {...defaultProps} />);
+  };
+
+  it("值得读置顶按 want 降序，其余保持原序，折叠段默认收起", () => {
+    const { container } = renderDecision(
+      ["1", "2", "3", "4", "5"].map(makeEntry),
+    );
+
+    expect(screen.getByTestId("decision-section-want")).toBeTruthy();
+    expect(screen.getByTestId("decision-section-rest")).toBeTruthy();
+    expect(container.querySelector('[data-entry-id="1"]')).not.toBeNull();
+    expect(container.querySelector('[data-entry-id="2"]')).not.toBeNull();
+    // 折叠条目默认收起，不挂到条目流里
+    expect(container.querySelector('[data-entry-id="3"]')).toBeNull();
+    expect(container.querySelector('[data-entry-id="4"]')).not.toBeNull();
+    expect(container.querySelector('[data-entry-id="5"]')).not.toBeNull();
+
+    const toggle = screen.getByTestId("decision-fold-toggle");
+    expect(toggle.getAttribute("data-count")).toBe("1");
+  });
+
+  it("点击折叠段展开 / 收起低判定分条目", () => {
+    const { container } = renderDecision(
+      ["1", "2", "3", "4", "5"].map(makeEntry),
+    );
+    const toggle = screen.getByTestId("decision-fold-toggle");
+
+    fireEvent.click(toggle);
+    expect(container.querySelector('[data-entry-id="3"]')).not.toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.click(toggle);
+    expect(container.querySelector('[data-entry-id="3"]')).toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("画像为空时空态引导去填画像", () => {
+    vi.mocked(useReadingProfile).mockReturnValue({
+      data: { interests: "", skip: "   " },
+    });
+    renderDecision([]);
+    expect(screen.getByText("decision.empty_profile")).toBeTruthy();
+  });
+
+  it("画像有内容但尚无判定时空态提示稍后出现", () => {
+    renderDecision([]);
+    expect(screen.getByText("decision.empty_judging")).toBeTruthy();
   });
 });

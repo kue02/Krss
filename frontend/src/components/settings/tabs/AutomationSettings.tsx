@@ -46,10 +46,16 @@ function toWritePayload(rule: FilterRule, position: number): FilterWritePayload 
     // 视图的内容类型与图标也要带上：后端 Update 对空值会覆盖清空。
     contentTypes: rule.contentTypes,
     icon: rule.icon,
+    // 判定排序 / 折叠低判定分同样要回填，否则启停、拖拽保存会把这两项冲掉。
+    sort: rule.sort,
+    foldLow: rule.foldLow,
     conditions: rule.conditions ?? [],
     actions: rule.actions ?? {},
   };
 }
+
+/** 「值得读」视图的固定名称（与设计稿契约一致；重名即复用，不重复建） */
+const WORTH_READING_VIEW_NAME = "值得读";
 
 function formatTime(value: string | undefined): string {
   if (!value) return "";
@@ -349,7 +355,7 @@ export function AutomationSettings() {
   const { data: feeds } = useFeeds();
   const { data: folders } = useFolders();
   // revert 现在由 RevertFilterDialog 自己调（要带勾选项），这里不再直接用
-  const { update, remove } = useFilterMutations();
+  const { create, update, remove } = useFilterMutations();
   const applyHistory = useApplyFilterHistory();
   const nlDraft = useFilterDraft();
   const openNew = useFilterEditorStore((state) => state.openNew);
@@ -395,6 +401,37 @@ export function AutomationSettings() {
     for (const folder of folders ?? []) map.set(folder.id, folder.name);
     return map;
   }, [folders]);
+
+  const worthReadingView = views.find(
+    (view) => view.name === WORTH_READING_VIEW_NAME,
+  );
+
+  /**
+   * 新建「值得读」视图：空条件 + 按判定排序 + 折叠低判定分。
+   * 已存在同名视图则直接打开编辑，不重复建（契约：重名复用 / 提示）。
+   */
+  const handleCreateWorthReading = () => {
+    if (worthReadingView) {
+      openEdit(worthReadingView);
+      showToast(t("automation.worth_reading_exists"));
+      return;
+    }
+    create.mutate(
+      {
+        name: WORTH_READING_VIEW_NAME,
+        kind: "view",
+        scopeType: "all",
+        conditions: [],
+        sort: "decision",
+        foldLow: true,
+        actions: {},
+      },
+      {
+        onSuccess: () =>
+          showToast(t("automation.worth_reading_created")),
+      },
+    );
+  };
 
   const scopeLabel = (rule: FilterRule): string => {
     if (rule.scopeType === "feed") {
@@ -622,6 +659,14 @@ export function AutomationSettings() {
             <span className="rounded-full border border-border/60 bg-secondary/40 px-2 py-px text-[11px] tabular-nums text-muted-foreground">
               {views.length}
             </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="rounded-[var(--radius)] border border-border"
+              onPress={handleCreateWorthReading}
+            >
+              + {t("automation.new_worth_reading_view")}
+            </Button>
             <Button
               size="sm"
               variant="ghost"
