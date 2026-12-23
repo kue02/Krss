@@ -130,6 +130,19 @@ describe("PodcastTranscriptPanel", () => {
     expect(player.playEntryAt).toHaveBeenCalledWith(entry, feed, 10);
   });
 
+  it("embedded 模式不渲染独立字幕标题", async () => {
+    api.getPodcastTranscript.mockResolvedValue(status());
+
+    render(<PodcastTranscriptPanel entry={entry} feed={feed} embedded />);
+
+    await waitFor(() =>
+      expect(api.getPodcastTranscript).toHaveBeenCalledWith("ep1"),
+    );
+    expect(
+      screen.queryByRole("heading", { name: "podcast.transcript_title" }),
+    ).toBeNull();
+  });
+
   it("没有字幕但有 RSS 字幕来源时自动拉取一次", async () => {
     api.getPodcastTranscript.mockResolvedValue(
       status({

@@ -2076,6 +2076,8 @@
     "sleep_timer_custom_placeholder": "输入分钟数",
     "sleep_timer_apply": "开始计时",
     "show_notes": "本期简介",
+    "body_tab_description": "简介",
+    "body_tab_transcript": "字幕",
     "no_notes": "暂无简介",
     "play_episode": "播放本期节目",
     "pause_episode": "暂停播放",

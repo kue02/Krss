@@ -2079,6 +2079,8 @@
     "sleep_timer_custom_placeholder": "Enter minutes",
     "sleep_timer_apply": "Start timer",
     "show_notes": "Show notes",
+    "body_tab_description": "Description",
+    "body_tab_transcript": "Transcript",
     "no_notes": "No description",
     "play_episode": "Play episode",
     "pause_episode": "Pause",

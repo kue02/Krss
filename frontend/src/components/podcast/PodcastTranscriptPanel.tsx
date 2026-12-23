@@ -49,6 +49,8 @@ import {
 interface PodcastTranscriptPanelProps {
   entry: Entry;
   feed?: Feed;
+  /** 嵌在「简介 / 字幕」切换里时去掉独立分区标题与上下分隔 */
+  embedded?: boolean;
 }
 
 type TranscriptEngine = "cloud" | "local";
@@ -234,6 +236,7 @@ function errorMessage(error: unknown): string {
 export function PodcastTranscriptPanel({
   entry,
   feed,
+  embedded = false,
 }: PodcastTranscriptPanelProps) {
   const { t } = useTranslation();
   const entryId = entry.id;
@@ -801,55 +804,62 @@ export function PodcastTranscriptPanel({
     return null;
   };
 
+  const variantControl =
+    transcript && canSwitchSource ? (
+      <ToggleButtonGroup
+        selectionMode="single"
+        size="sm"
+        aria-label={t("podcast.transcript_variant_switch")}
+        className="inline-flex gap-1"
+        selectedKeys={[transcript.source]}
+        isDisabled={processing || Boolean(switchingSource)}
+        onSelectionChange={(keys) => {
+          const next = [...keys][0];
+          if (
+            (next === "feed" || next === "generated") &&
+            next !== transcript.source
+          ) {
+            void handleSelectSource(next);
+          }
+        }}
+      >
+        <ToggleButton
+          id="feed"
+          className="h-7 rounded-full px-2 text-[11px] whitespace-nowrap"
+        >
+          {t("podcast.transcript_source_feed")}
+        </ToggleButton>
+        <ToggleButton
+          id="generated"
+          className="h-7 rounded-full px-2 text-[11px] whitespace-nowrap"
+        >
+          {t("podcast.transcript_source_generated")}
+        </ToggleButton>
+      </ToggleButtonGroup>
+    ) : transcript ? (
+      <Chip variant="tertiary" className="text-[11px] whitespace-nowrap">
+        {sourceLabel}
+      </Chip>
+    ) : null;
+
   return (
     <section
-      className="mt-7 border-t border-border/40 pt-6 sm:mt-8"
+      className={cn(
+        !embedded && "mt-7 border-t border-border/40 pt-6 sm:mt-8",
+      )}
       data-testid="podcast-transcript"
       aria-label={t("podcast.transcript_title")}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-              <Captions className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              {t("podcast.transcript_title")}
-            </h2>
-            {transcript && canSwitchSource ? (
-              <ToggleButtonGroup
-                selectionMode="single"
-                size="sm"
-                aria-label={t("podcast.transcript_variant_switch")}
-                className="inline-flex gap-1"
-                selectedKeys={[transcript.source]}
-                isDisabled={processing || Boolean(switchingSource)}
-                onSelectionChange={(keys) => {
-                  const next = [...keys][0];
-                  if (
-                    (next === "feed" || next === "generated") &&
-                    next !== transcript.source
-                  ) {
-                    void handleSelectSource(next);
-                  }
-                }}
-              >
-                <ToggleButton
-                  id="feed"
-                  className="h-7 rounded-full px-2 text-[11px] whitespace-nowrap"
-                >
-                  {t("podcast.transcript_source_feed")}
-                </ToggleButton>
-                <ToggleButton
-                  id="generated"
-                  className="h-7 rounded-full px-2 text-[11px] whitespace-nowrap"
-                >
-                  {t("podcast.transcript_source_generated")}
-                </ToggleButton>
-              </ToggleButtonGroup>
-            ) : transcript ? (
-              <Chip variant="tertiary" className="text-[11px] whitespace-nowrap">
-                {sourceLabel}
-              </Chip>
-            ) : null}
+            {!embedded && (
+              <h2 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                <Captions className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                {t("podcast.transcript_title")}
+              </h2>
+            )}
+            {variantControl}
           </div>
           {transcript && metaParts.length > 0 && (
             <p className="mt-1 break-words text-xs text-muted-foreground">

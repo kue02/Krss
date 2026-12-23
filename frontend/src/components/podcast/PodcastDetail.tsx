@@ -8,7 +8,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, Download, ListChecks, ListPlus } from "lucide-react";
-import { Button } from "@heroui/react";
+import { Button, Tabs } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
 import { downloadPodcastEpisode } from "@/lib/podcast-download";
@@ -72,6 +72,7 @@ export function PodcastDetail({
   const [iconError, setIconError] = useState(false);
   const [coverError, setCoverError] = useState(false);
   const [showOriginalSite, setShowOriginalSite] = useState(false);
+  const [bodyTab, setBodyTab] = useState<"description" | "transcript">("description");
 
   // 默认「播完再标已读」：打开详情先不标；播完由全局播放器 store 标已读。
   const markReadOnFinish =
@@ -124,6 +125,7 @@ export function PodcastDetail({
     setIconError(false);
     setCoverError(false);
     setShowOriginalSite(false);
+    setBodyTab("description");
   }, [entryId]);
 
   // 打开详情即标已读——仅在「播完再标已读」关闭时适用（原逻辑）。
@@ -347,12 +349,6 @@ export function PodcastDetail({
               </div>
             )}
 
-            {description && (
-              <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-foreground/80">
-                {description}
-              </p>
-            )}
-
             <div className="mt-4 flex flex-wrap items-center gap-2">
               {entry.enclosureUrl && (
                 <Button
@@ -405,7 +401,42 @@ export function PodcastDetail({
               )}
             </div>
 
-            <PodcastTranscriptPanel entry={entry} feed={feed} />
+            <Tabs.Root
+              selectedKey={bodyTab}
+              onSelectionChange={(key) =>
+                setBodyTab(key as "description" | "transcript")
+              }
+              className="mt-5"
+            >
+              <Tabs.ListContainer className="w-fit">
+                <Tabs.List>
+                  <Tabs.Tab id="description">
+                    {t("podcast.body_tab_description")}
+                  </Tabs.Tab>
+                  <Tabs.Tab id="transcript">
+                    {t("podcast.body_tab_transcript")}
+                  </Tabs.Tab>
+                </Tabs.List>
+              </Tabs.ListContainer>
+              <Tabs.Panel id="description" className="p-0">
+                {description ? (
+                  <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/80">
+                    {description}
+                  </p>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    {t("podcast.no_notes")}
+                  </p>
+                )}
+              </Tabs.Panel>
+              <Tabs.Panel
+                id="transcript"
+                shouldForceMount
+                className={cn("p-0", bodyTab !== "transcript" && "hidden")}
+              >
+                <PodcastTranscriptPanel entry={entry} feed={feed} embedded />
+              </Tabs.Panel>
+            </Tabs.Root>
 
             <div className="mt-4">
               <PluginPanel
