@@ -11,10 +11,9 @@ package mock
 
 import (
 	context "context"
-	reflect "reflect"
-
 	plugin "krss/backend/internal/plugin"
 	service "krss/backend/internal/service"
+	reflect "reflect"
 
 	gomock "go.uber.org/mock/gomock"
 )
@@ -55,21 +54,6 @@ func (mr *MockReadabilityServiceMockRecorder) Close() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Close", reflect.TypeOf((*MockReadabilityService)(nil).Close))
 }
 
-// FetchReadableContent mocks base method.
-func (m *MockReadabilityService) FetchReadableContent(ctx context.Context, entryID int64) (string, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "FetchReadableContent", ctx, entryID)
-	ret0, _ := ret[0].(string)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// FetchReadableContent indicates an expected call of FetchReadableContent.
-func (mr *MockReadabilityServiceMockRecorder) FetchReadableContent(ctx, entryID any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchReadableContent", reflect.TypeOf((*MockReadabilityService)(nil).FetchReadableContent), ctx, entryID)
-}
-
 // FetchOriginalSite mocks base method.
 func (m *MockReadabilityService) FetchOriginalSite(ctx context.Context, entryID int64) (string, error) {
 	m.ctrl.T.Helper()
@@ -83,6 +67,21 @@ func (m *MockReadabilityService) FetchOriginalSite(ctx context.Context, entryID 
 func (mr *MockReadabilityServiceMockRecorder) FetchOriginalSite(ctx, entryID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchOriginalSite", reflect.TypeOf((*MockReadabilityService)(nil).FetchOriginalSite), ctx, entryID)
+}
+
+// FetchReadableContent mocks base method.
+func (m *MockReadabilityService) FetchReadableContent(ctx context.Context, entryID int64) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FetchReadableContent", ctx, entryID)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FetchReadableContent indicates an expected call of FetchReadableContent.
+func (mr *MockReadabilityServiceMockRecorder) FetchReadableContent(ctx, entryID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchReadableContent", reflect.TypeOf((*MockReadabilityService)(nil).FetchReadableContent), ctx, entryID)
 }
 
 // FetchReadableContentForce mocks base method.

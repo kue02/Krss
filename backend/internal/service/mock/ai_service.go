@@ -208,6 +208,21 @@ func (mr *MockAIServiceMockRecorder) JudgeQuality(ctx, title, content any) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "JudgeQuality", reflect.TypeOf((*MockAIService)(nil).JudgeQuality), ctx, title, content)
 }
 
+// JudgeReadingDecision mocks base method.
+func (m *MockAIService) JudgeReadingDecision(ctx context.Context, title, content, interests, skip string) (*service.ReadingDecisionScore, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "JudgeReadingDecision", ctx, title, content, interests, skip)
+	ret0, _ := ret[0].(*service.ReadingDecisionScore)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// JudgeReadingDecision indicates an expected call of JudgeReadingDecision.
+func (mr *MockAIServiceMockRecorder) JudgeReadingDecision(ctx, title, content, interests, skip any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "JudgeReadingDecision", reflect.TypeOf((*MockAIService)(nil).JudgeReadingDecision), ctx, title, content, interests, skip)
+}
+
 // ModelName mocks base method.
 func (m *MockAIService) ModelName(ctx context.Context) string {
 	m.ctrl.T.Helper()
@@ -234,6 +249,20 @@ func (m *MockAIService) QualitySceneReady(ctx context.Context) bool {
 func (mr *MockAIServiceMockRecorder) QualitySceneReady(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "QualitySceneReady", reflect.TypeOf((*MockAIService)(nil).QualitySceneReady), ctx)
+}
+
+// ReadingDecisionSceneReady mocks base method.
+func (m *MockAIService) ReadingDecisionSceneReady(ctx context.Context) bool {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReadingDecisionSceneReady", ctx)
+	ret0, _ := ret[0].(bool)
+	return ret0
+}
+
+// ReadingDecisionSceneReady indicates an expected call of ReadingDecisionSceneReady.
+func (mr *MockAIServiceMockRecorder) ReadingDecisionSceneReady(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadingDecisionSceneReady", reflect.TypeOf((*MockAIService)(nil).ReadingDecisionSceneReady), ctx)
 }
 
 // SaveSummary mocks base method.

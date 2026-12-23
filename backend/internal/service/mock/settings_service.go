@@ -218,6 +218,21 @@ func (mr *MockSettingsServiceMockRecorder) GetProxyURL(ctx any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProxyURL", reflect.TypeOf((*MockSettingsService)(nil).GetProxyURL), ctx)
 }
 
+// GetReadingProfile mocks base method.
+func (m *MockSettingsService) GetReadingProfile(ctx context.Context) (*service.ReadingProfile, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetReadingProfile", ctx)
+	ret0, _ := ret[0].(*service.ReadingProfile)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetReadingProfile indicates an expected call of GetReadingProfile.
+func (mr *MockSettingsServiceMockRecorder) GetReadingProfile(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetReadingProfile", reflect.TypeOf((*MockSettingsService)(nil).GetReadingProfile), ctx)
+}
+
 // GetUISettings mocks base method.
 func (m *MockSettingsService) GetUISettings(ctx context.Context) (*service.UISettings, error) {
 	m.ctrl.T.Helper()
@@ -356,6 +371,20 @@ func (m *MockSettingsService) SetNetworkSettings(ctx context.Context, settings *
 func (mr *MockSettingsServiceMockRecorder) SetNetworkSettings(ctx, settings any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetNetworkSettings", reflect.TypeOf((*MockSettingsService)(nil).SetNetworkSettings), ctx, settings)
+}
+
+// SetReadingProfile mocks base method.
+func (m *MockSettingsService) SetReadingProfile(ctx context.Context, profile *service.ReadingProfile) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetReadingProfile", ctx, profile)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetReadingProfile indicates an expected call of SetReadingProfile.
+func (mr *MockSettingsServiceMockRecorder) SetReadingProfile(ctx, profile any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetReadingProfile", reflect.TypeOf((*MockSettingsService)(nil).SetReadingProfile), ctx, profile)
 }
 
 // SetUISettings mocks base method.

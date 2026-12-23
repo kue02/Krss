@@ -37,6 +37,8 @@ type EntryListFilter struct {
 	// OnlyQualityAutoScore 仅取 quality_auto_score=1（订阅级自动质量打分开启）的订阅条目。
 	// 用于「给最近 N 篇打分」时按已启用自动质量打分的订阅筛选；NULL（未设置/跟随全局）与 0 都天然排除。
 	OnlyQualityAutoScore bool
+	// Sort 列表排序口径："" = 按最新（现状）；"decision" = 按阅读判定排序（未判定最后）。
+	Sort string
 }
 
 // ListContentTruncate 列表/搜索默认的 content 截断字符数：卡片只需要开头一点正文，全文细读走 GetByID。
@@ -320,6 +322,12 @@ func (r *entryRepository) List(ctx context.Context, filter EntryListFilter) ([]m
 		query += " INNER JOIN feeds f ON e.feed_id = f.id"
 	}
 
+	// sort=decision：LEFT JOIN 阅读判定表，未判定排最后（d.want IS NULL 优先），want 降序，
+	// 再按 published_at DESC, id DESC。空 sort 保持现状的纯 published_at DESC, id DESC。
+	if filter.Sort == "decision" {
+		query += " LEFT JOIN entry_ai_decision d ON d.entry_id = e.id"
+	}
+
 	if len(filter.FolderIDs) > 0 {
 		// 多选文件夹同样按整棵子树展开：过滤器/视图编辑器保存的范围走 FolderIDs，
 		// 若这里只做直接匹配，会与单选文件夹（子树）语义分叉。
@@ -379,7 +387,11 @@ func (r *entryRepository) List(ctx context.Context, filter EntryListFilter) ([]m
 		query += " WHERE " + strings.Join(conditions, " AND ")
 	}
 
-	query += " ORDER BY e.published_at DESC, e.id DESC"
+	if filter.Sort == "decision" {
+		query += " ORDER BY (d.want IS NULL) ASC, d.want DESC, e.published_at DESC, e.id DESC"
+	} else {
+		query += " ORDER BY e.published_at DESC, e.id DESC"
+	}
 
 	if filter.Limit > 0 {
 		query += " LIMIT ?"
