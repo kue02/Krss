@@ -71,6 +71,7 @@ import {
   ArrowRight,
   ArrowUpDown,
   Check,
+  Globe,
   LayoutGrid,
   Palette,
   PanelTop,
@@ -1459,11 +1460,18 @@ export function AppearanceSettings() {
         description={t("appearance_view.description")}
       >
         <div className="space-y-2.5">
-          {/* 全局：头部「已读」按钮左键的动作（右键菜单始终给另一个）。跨视图设置，单独一张卡放最上。 */}
-          <div className="rounded-xl border border-border/60 bg-background/40 p-2">
+          {/* 全局：头部「已读」按钮左键的动作（右键菜单始终给另一个）。跨视图设置，置顶并淡化底色与下方视图区分。 */}
+          <div className="rounded-xl bg-secondary/30 p-2">
+            <div className="flex items-center gap-2 px-1 pb-0.5 pt-1 text-xs font-semibold text-foreground">
+              <span className="text-primary/80">
+                <Globe className="size-3.5" strokeWidth={2} />
+              </span>
+              {t("appearance_view.global")}
+            </div>
             <SettingRow
               label={t("appearance_view.mark_read_action")}
               hint={t("appearance_view.mark_read_action_hint")}
+              hintMode="inline"
             >
               <SegmentedControl
                 className="shrink-0"

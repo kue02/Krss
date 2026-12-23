@@ -1471,6 +1471,7 @@
   "appearance_view": {
     "title": "按视图设置",
     "description": "文章 / 图片 / 通知 / 社交媒体四个视图各自独立",
+    "global": "全局",
     "mark_read_action": "已读按钮",
     "mark_read_action_hint": "左键执行的动作；右键菜单始终提供另一个动作。全部视图通用",
     "fetch_readable": "缺全文时自动抓取",

@@ -1474,6 +1474,7 @@
   "appearance_view": {
     "title": "Per-view settings",
     "description": "Article / image / notification / social are four separate views",
+    "global": "Global",
     "mark_read_action": "Mark-read button",
     "mark_read_action_hint": "Action on left click; the right-click menu always offers the other action. Applies to all views.",
     "fetch_readable": "Fetch full text when missing",
