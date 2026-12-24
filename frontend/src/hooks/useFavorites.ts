@@ -17,6 +17,7 @@ import {
   listFavorites,
   removeFavorite,
   saveSiteCredential,
+  syncFavoriteAccount,
   syncFavorites,
   updateFavoriteKind,
 } from "@/api";
@@ -127,6 +128,23 @@ export function useSyncFavorites() {
       if (failed.length > 0 && ok.length > 0) {
         showToast(`${failed.length} 个来源同步失败，点此查看`);
       }
+    },
+  });
+}
+
+/** 只刷新单个账号的收藏（独立 loading / 错误 toast 由调用方按账号维护）。 */
+export function useSyncFavoriteAccount() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      source,
+      accountId,
+    }: {
+      source: FavoriteSource;
+      accountId: string;
+    }) => syncFavoriteAccount(source, accountId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["favorites"] });
     },
   });
 }

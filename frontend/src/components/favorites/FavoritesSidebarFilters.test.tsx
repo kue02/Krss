@@ -140,4 +140,31 @@ describe("FavoritesSidebarFilters 第一栏筛选", () => {
     expect(useFavoriteFilterStore.getState().source).toBe("zhihu");
     expect(useFavoriteFilterStore.getState().account).toBeNull();
   });
+
+  it("公开主页账号优先显示真实昵称头像，label 作为兜底", () => {
+    useFavoriteFilterStore.setState({
+      accountsBySource: {
+        bilibili: [
+          {
+            id: "pub_1",
+            name: "测试UP",
+            avatar: "https://example.com/up.jpg",
+            kind: "public",
+            count: 5,
+          },
+          { id: "pub_2", name: "B站 UID 67890", kind: "public", count: 1 },
+        ],
+      },
+    });
+    render(<FavoritesSidebarFilters />);
+    if (!screen.queryByTestId("favorites-sidebar-accounts")) {
+      fireEvent.click(screen.getAllByTestId("favorites-sidebar-source-toggle")[0]!);
+    }
+    const accounts = screen.getAllByTestId("favorites-sidebar-account");
+    expect(accounts[0]!.textContent).toContain("测试UP");
+    expect(accounts[0]!.querySelector("img")?.getAttribute("src")).toBe(
+      "https://example.com/up.jpg",
+    );
+    expect(accounts[1]!.textContent).toContain("B站 UID 67890");
+  });
 });

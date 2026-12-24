@@ -36,6 +36,9 @@ type FavoriteRepository interface {
 	Delete(ctx context.Context, id int64) error
 	// DeleteMissing 删除该来源中不在 keepIDs 里的条目（平台侧已取消收藏），返回删除条数。
 	DeleteMissing(ctx context.Context, source string, keepIDs []string) (int64, error)
+	// DeleteMissingForAccount 只清理「该账号已取消」的条目：source 内不在 keepIDs 且
+	// 没有关联到其他账号的条目才删除，避免单个账号刷新误删其他账号的收藏。
+	DeleteMissingForAccount(ctx context.Context, source, accountKey string, keepIDs []string) (int64, error)
 	// CountBySource 每个来源的条目数（含 0 条来源不返回，由调用方补 0）。
 	CountBySource(ctx context.Context) (map[string]int64, error)
 	// CountByKind 每个内容形态的条目数（含 0 条来源不返回，由调用方补 0）。
@@ -267,6 +270,30 @@ func (r *favoriteRepository) DeleteMissing(ctx context.Context, source string, k
 	`, source, string(payload))
 	if err != nil {
 		return 0, fmt.Errorf("delete missing favorites: %w", err)
+	}
+	deleted, _ := res.RowsAffected()
+	return deleted, nil
+}
+
+func (r *favoriteRepository) DeleteMissingForAccount(ctx context.Context, source, accountKey string, keepIDs []string) (int64, error) {
+	if keepIDs == nil {
+		keepIDs = []string{}
+	}
+	payload, err := json.Marshal(keepIDs)
+	if err != nil {
+		return 0, fmt.Errorf("encode favorite keep ids: %w", err)
+	}
+	res, err := r.db.ExecContext(ctx, `
+		DELETE FROM favorites
+		WHERE source = ?
+		  AND source_item_id NOT IN (SELECT value FROM json_each(?))
+		  AND NOT EXISTS (
+			SELECT 1 FROM favorite_accounts fa
+			WHERE fa.favorite_id = favorites.id AND fa.account_key <> ?
+		  )
+	`, source, string(payload), accountKey)
+	if err != nil {
+		return 0, fmt.Errorf("delete missing favorites for account: %w", err)
 	}
 	deleted, _ := res.RowsAffected()
 	return deleted, nil

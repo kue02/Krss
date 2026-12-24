@@ -2444,7 +2444,7 @@
     "delete_account": "删除账号",
     "logout_all": "退出全部登录",
     "public_section_label": "公开主页（RSSHub）",
-    "public_section_hint": "粘贴 B站 / 知乎主页或收藏夹链接（或 RSSHub 路由），自动识别所属站点；无需登录。添加后点对应站点的「立即同步」拉取。",
+    "public_section_hint": "粘贴 B站 / 知乎主页或收藏夹链接（或 RSSHub 路由），自动识别所属站点；无需登录。添加后点该行刷新按钮只拉这个来源，也可点对应站点的「立即同步」。",
     "public_input_label": "公开主页地址",
     "public_input_placeholder": "space.bilibili.com/12345、zhihu.com/people/xxx 或 /bilibili/user/like/12345",
     "public_add": "添加公开来源",
@@ -2456,6 +2456,10 @@
     "public_empty": "还没有公开来源（支持 B站 / 知乎）",
     "account_deleted": "账号已删除",
     "account_delete_failed": "删除账号失败",
-    "cookie_account_unnamed": "{{source}}账号 · {{tail}}"
+    "cookie_account_unnamed": "{{source}}账号 · {{tail}}",
+    "refresh_account": "刷新该账号",
+    "account_refreshed": "{{name}} 已同步：新增 {{added}} 条{{removed}}",
+    "account_refreshed_removed": "，移除 {{count}} 条",
+    "account_refresh_failed": "{{name}} 同步失败：{{error}}"
   }
 }

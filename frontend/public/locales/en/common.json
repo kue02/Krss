@@ -2447,7 +2447,7 @@
     "delete_account": "Delete account",
     "logout_all": "Sign out all",
     "public_section_label": "Public profile (RSSHub)",
-    "public_section_hint": "Paste a Bilibili/Zhihu profile or favorites URL (or RSSHub route); the site is detected automatically and no sign-in is required. After adding, press Sync on that site's card to pull it.",
+    "public_section_hint": "Paste a Bilibili / Zhihu profile or folder link (or an RSSHub route) — the site is detected automatically and no sign-in is needed. After adding, use the row refresh button to pull just that source, or Sync now for the whole site.",
     "public_input_label": "Public profile URL",
     "public_input_placeholder": "space.bilibili.com/12345, zhihu.com/people/xxx or /bilibili/user/like/12345",
     "public_add": "Add public source",
@@ -2459,6 +2459,10 @@
     "public_empty": "No public sources yet (Bilibili / Zhihu supported)",
     "account_deleted": "Account removed",
     "account_delete_failed": "Failed to delete account",
-    "cookie_account_unnamed": "{{source}} account · {{tail}}"
+    "cookie_account_unnamed": "{{source}} account · {{tail}}",
+    "refresh_account": "Refresh this account",
+    "account_refreshed": "{{name}} synced: {{added}} added{{removed}}",
+    "account_refreshed_removed": ", {{count}} removed",
+    "account_refresh_failed": "Failed to sync {{name}}: {{error}}"
   }
 }
