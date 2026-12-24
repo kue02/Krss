@@ -52,7 +52,7 @@ describe("28-8 「已保存」提示分级", () => {
     // 切档位 / 切样式类
     mod.setUISetting("pictureLayout", "hover");
     mod.setUISetting("articleLayout", "hover");
-    mod.setUISetting("gridStyle", "square");
+    mod.setUISetting("pictureMultiStack", false);
     mod.setUISetting("hoverRowHeight", "comfortable");
     mod.setUISetting("hoverImageSize", "large");
 
@@ -92,7 +92,7 @@ describe("28-8 「已保存」提示分级", () => {
       await import("@/lib/settings-sync"),
       "scheduleSettingsFlush",
     );
-    mod.setUISetting("gridStyle", "square");
+    mod.setUISetting("pictureMultiStack", false);
     expect(syncSpy).toHaveBeenCalledWith("ui");
   });
 });

@@ -206,7 +206,7 @@ interface UISettings {
   r18Protection: boolean;
   /**
    * 图片视图的排布（28-7 收敛为两档；31-1 增「照片墙」一档）：
-   *  - grid = 网格（合并了原先的「瀑布流」与「网格」，具体样式看 gridStyle）
+   *  - grid = 网格（按原图比例排；原先的「正方格」样式已按用户要求删除）
    *  - hover = 悬停大图
    *  - wall = 照片墙（obsidianui art-gallery 原件：three.js 透镜网格，可拖拽平移；
    *    铺的是照片本身、不按条目分组，见 components/picture-wall/）
@@ -214,12 +214,13 @@ interface UISettings {
    */
   pictureLayout: "grid" | "hover" | "wall" | "masonry";
   /**
-   * 28-7：网格档下的样式（用户：「合并网格应该只有两个选项」）：
-   *  - "masonry"（默认）= 之前「瀑布流」的效果，按原图比例排
-   *  - "square" = 之前「网格」的效果，裁成等高正方格
-   * 注意：界面上那一档叫「瀑布流」时指的其实是前者；真正的 Pinterest 式瀑布流尚未实现。
+   * 图片视图「多图叠加」（默认开）：
+   *  - true：多条图片的条目在瀑布流里叠成一摞（照片叠层 + 张数角标），
+   *    点击进灯箱左右切换查看该条目的全部图片；
+   *  - false：条目的所有图片逐张单独占一个格子铺进瀑布流。
+   * 只作用于图片视图的网格档（按原图比例的瀑布流）。
    */
-  gridStyle: "masonry" | "square";
+  pictureMultiStack: boolean;
   /**
    * 视频视图（issue #11）：每行显示几列。
    * - auto（默认）= 原版按宽度断点自适应（sm 2 / lg 3 / xl 4），卡片铺满列宽；
@@ -529,7 +530,7 @@ const STORAGE_SPEC = LS_KEYS.uiSettings;
  */
 /**
  * 28-7：把历史遗留的 pictureLayout 归一。
- * 老数据里 "masonry" 表示「按原图比例那一档」，合并后它 = 网格档 + 样式 masonry。
+ * 老数据里 "masonry" 表示「按原图比例那一档」，合并后它 = 网格档（按原图比例）。
  */
 export function resolvePictureLayout(layout: string): "grid" | "hover" | "wall" {
   if (layout === "hover") return "hover";
@@ -537,14 +538,6 @@ export function resolvePictureLayout(layout: string): "grid" | "hover" | "wall" 
   return "grid";
 }
 
-/** 28-7：老数据里 "masonry" 对应网格档的 masonry 样式；"grid" 则看用户选的样式。 */
-export function resolveGridStyle(
-  layout: string,
-  style: "masonry" | "square" | undefined,
-): "masonry" | "square" {
-  if (style === "square" || style === "masonry") return style;
-  return layout === "grid" ? "square" : "masonry";
-}
 
 /**
  * 实验布局批：某一档文章布局的「自动预设」——切换布局时由 setArticleLayout 统一套用。
@@ -646,7 +639,8 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "experimentalPictureWall",
   "experimentalArticleHover",
   "experimentalArticleRows",
-  "gridStyle",
+  // 图片视图「多图叠加」：开关一按瀑布流当场在「叠成一摞 / 逐张铺开」之间切换，不必弹「已保存」
+  "pictureMultiStack",
   "videoColumns",
   "videoLayout",
   "hoverRowHeight",
@@ -1002,7 +996,8 @@ export const defaultUISettings: UISettings = {
   // 视图切换器：默认经典（分段胶囊 / 贴底通栏）
   viewSwitcherStyle: "classic",
   pictureLayout: "grid",
-  gridStyle: "masonry",
+  // 多图叠加：默认开（保持一条目一格，多图叠成一摞）；关掉则每条图片单独占一格
+  pictureMultiStack: true,
   // 视频视图（issue #11）：默认 auto（原版按宽度自适应），不额外限宽
   videoColumns: "auto",
   // 视频视图布局：默认网格（原版观感），可切「横向列表（每行一个）」。
@@ -1392,11 +1387,6 @@ export function useUISettingActions() {
     [],
   );
 
-  /** 28-7：网格档下的样式（masonry = 之前瀑布流的效果 / square = 之前网格的效果） */
-  const setGridStyle = useCallback((style: "masonry" | "square") => {
-    setUISetting("gridStyle", style);
-  }, []);
-
   /** 28-7a：悬停大图档的行高尺度（compact = 5179 默认 / comfortable = 5175 那套） */
   const setHoverRowHeight = useCallback((value: "compact" | "comfortable") => {
     setUISetting("hoverRowHeight", value);
@@ -1755,7 +1745,6 @@ export function useUISettingActions() {
     toggleSidebarVisible,
     setCardImageSize,
     setPictureLayout,
-    setGridStyle,
     setHoverRowHeight,
     setArticleListRowHeight,
     setArticleQuickActionMode,

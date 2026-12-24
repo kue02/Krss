@@ -38,7 +38,7 @@ beforeEach(async () => {
 });
 
 describe("28-9 推送时只盖本机动过的键（端到端接线）", () => {
-  it("本机改了 gridStyle → PUT 出去的 body 里带上了新值（接线完整）", async () => {
+  it("本机改了 pictureMultiStack → PUT 出去的 body 里带上了新值（接线完整）", async () => {
     const [ui, sync] = await freshModules();
     const api = await import("@/api");
 
@@ -46,7 +46,7 @@ describe("28-9 推送时只盖本机动过的键（端到端接线）", () => {
     vi.mocked(api.getUISettings).mockResolvedValue({
       empty: false,
       ui: {
-        shared: { cardPreviewLines: 9, gridStyle: "square" },
+        shared: { cardPreviewLines: 9, pictureMultiStack: false },
         device: { desktop: {}, mobile: {} },
       },
       theme: { mode: "dark" },
@@ -64,15 +64,15 @@ describe("28-9 推送时只盖本机动过的键（端到端接线）", () => {
     // 先按正常启动流程把服务端那份拉进来（本机缓存此时是 cardPreviewLines=9）
     await sync.initSettingsSync();
 
-    // 本机改了 gridStyle（唯一动过的键）
-    ui.setUISetting("gridStyle", "masonry");
+    // 本机改了 pictureMultiStack（唯一动过的键）
+    ui.setUISetting("pictureMultiStack", true);
 
     await sync.flushSettingsNow();
 
     const payload = vi.mocked(api.putUISettings).mock.calls.at(-1)?.[0] as {
       ui?: { shared?: Record<string, unknown> };
     };
-    expect(payload?.ui?.shared?.gridStyle).toBe("masonry");
+    expect(payload?.ui?.shared?.pictureMultiStack).toBe(true);
     // 本机那份的 cardPreviewLines 与服务端一致（都是 9），这里只是确认它没被写坏
     expect(payload?.ui?.shared?.cardPreviewLines).toBe(9);
   });

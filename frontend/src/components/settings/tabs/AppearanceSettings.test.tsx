@@ -72,6 +72,7 @@ const scrollReadState = vi.hoisted(() => ({
 const uiOverride = vi.hoisted(() => ({
   articleLayout: undefined as unknown,
   pictureLayout: undefined as unknown,
+  pictureMultiStack: undefined as unknown,
   experimentalFeaturesEnabled: undefined as unknown,
   experimentalArticleHover: undefined as unknown,
   experimentalPictureHover: undefined as unknown,
@@ -161,7 +162,7 @@ vi.mock("@/hooks/useUISettings", async () => {
     tocSide: "right",
     tocDefaultExpanded: false,
     pictureLayout: "grid",
-    gridStyle: "masonry",
+    pictureMultiStack: true,
     hoverRowHeight: "compact",
     hoverImageSize: "small",
     notificationBodyOnHover: false,
@@ -695,5 +696,26 @@ describe("AppearanceSettings 按视图设置", () => {
     fireEvent.click(reset);
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("uiFontFamily", "");
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("uiFontFamilyCjk", undefined);
+  });
+
+  it("图片视图（网格档）新增「多图叠加」设置：默认开，切档写入 pictureMultiStack", () => {
+    render(<AppearanceSettings />);
+
+    const row = rowOf("appearance_view.picture_multi_stack");
+    expect(row.querySelector('[data-value="on"]')).not.toBeNull();
+    fireEvent.click(within(row).getByText("off"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith(
+      "pictureMultiStack",
+      false,
+    );
+    fireEvent.click(within(row).getByText("on"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("pictureMultiStack", true);
+  });
+
+  it("照片墙档不显示「多图叠加」（只作用于网格/瀑布流档）", () => {
+    uiOverride.pictureLayout = "wall";
+    render(<AppearanceSettings />);
+
+    expect(screen.queryByText("appearance_view.picture_multi_stack")).toBeNull();
   });
 });

@@ -31,14 +31,18 @@ import {
   useUISettingKey,
   useUISettingActions,
   resolvePictureLayout,
-  resolveGridStyle,
   resolveExperimentalLayoutVisibility,
 } from "@/hooks/useUISettings";
-import { getEntryImages } from "@/lib/extract-images";
+import {
+  getEntryImageSourceVariants,
+  type EntryImageSourceVariants,
+} from "@/lib/extract-images";
+import { getProxiedImageUrl } from "@/lib/image-proxy";
 import { EntryListHeader } from "@/components/entry-list/EntryListHeader";
 import { MobileDocumentHeader } from "@/components/layout/MobileDocumentHeader";
 import { useEntryListScrollSurface } from "@/components/entry-list/scroll-surface";
 import { useViewRefresh } from "@/hooks/useViewRefresh";
+import type { LightboxGalleryItem } from "@/stores/lightbox-store";
 import type { ContentType, Entry, Feed } from "@/types/api";
 
 interface PictureMasonryProps {
@@ -64,6 +68,85 @@ interface PictureMasonryProps {
 interface MasonryItem {
   entry: Entry;
   feed?: Feed;
+  /** 这一格展示的原图（未代理，交给 PictureItem 再拼代理地址）；缺省 = entry.thumbnailUrl */
+  imageUrl?: string;
+  /** 这一格对应条目图集里的下标（点击开灯箱从这张开始） */
+  imageIndex: number;
+  /** 多图叠加开启且条目多图时 = 图片张数（渲染叠层 + 张数角标） */
+  stackCount?: number;
+  /** 条目的全部图片（代理后，顺序与灯箱一致）：透传给 PictureItem，避免逐格重复解析正文 */
+  images?: string[];
+  /** 这一格是条目的第几张图（多图叠加关闭时一条目占多格）：供滚动标已读按格记账 */
+  tileIndex: number;
+  /** 条目的总格数（多图叠加开启/单图为 1，关闭时为图片张数） */
+  tileCount: number;
+}
+
+/**
+ * VirtuosoMasonry 只在首次挂载时发布 ItemContent 闭包，之后只更新 data / context。
+ * 会随分页、订阅数据变化的渲染参数必须走 context（或 data），不能从 ItemContent
+ * 闭包里直接读，否则翻页后挂载的格子仍用首屏快照（灯箱 gallery 缺后续页）。
+ */
+interface MasonryItemContext {
+  gallery: LightboxGalleryItem[];
+  onSelectFeedFromEntry?: (feedId: string) => void;
+}
+
+interface EntrySourceCacheEntry {
+  thumbnailUrl?: string;
+  articleUrl?: string;
+  /** 正文摘要（长度+首尾片段）：不常驻全文，又能识别正文变化 */
+  contentKey: string;
+  variants: EntryImageSourceVariants;
+}
+
+/**
+ * 单条目图片解析缓存（模块级，按条目字段比对）：
+ * 标已读等乐观更新会换 entries 数组/条目对象，但正文没变时不用重新 DOMParser
+ * （图片视图列表返回全文，逐条解析成本不低）。字段一变自动重算；
+ * 只存解析出的图片地址、不存正文全文，并设上限防长时间浏览常驻内存。
+ */
+const entrySourceCache = new Map<string, EntrySourceCacheEntry>();
+const ENTRY_SOURCE_CACHE_LIMIT = 500;
+
+function getEntryContentKey(content?: string): string {
+  if (!content) return "";
+  if (content.length <= 160) return content;
+  return `${content.length}:${content.slice(0, 80)}:${content.slice(-80)}`;
+}
+
+function getCachedEntryImageSources(entry: Entry): EntryImageSourceVariants {
+  const thumbnailUrl = entry.thumbnailUrl ?? undefined;
+  const articleUrl = entry.url ?? undefined;
+  const content = entry.content ?? undefined;
+  const contentKey = getEntryContentKey(content);
+  const cached = entrySourceCache.get(entry.id);
+  if (
+    cached &&
+    cached.thumbnailUrl === thumbnailUrl &&
+    cached.articleUrl === articleUrl &&
+    cached.contentKey === contentKey
+  ) {
+    return cached.variants;
+  }
+  const variants = getEntryImageSourceVariants(
+    thumbnailUrl,
+    content,
+    articleUrl,
+  );
+  if (cached) entrySourceCache.delete(entry.id);
+  entrySourceCache.set(entry.id, {
+    thumbnailUrl,
+    articleUrl,
+    contentKey,
+    variants,
+  });
+  while (entrySourceCache.size > ENTRY_SOURCE_CACHE_LIMIT) {
+    const oldest = entrySourceCache.keys().next().value;
+    if (oldest === undefined) break;
+    entrySourceCache.delete(oldest);
+  }
+  return variants;
 }
 
 function getSelectionKey(selection: SelectionType): string {
@@ -144,13 +227,13 @@ export function PictureMasonry({
     enabled: Boolean(isMobile && onMenuClick),
   });
 
-  // 图片视图排布：瀑布流（默认）或等高正方格（用户 2026-09-17 要求可切）
+  // 图片视图排布：网格档一律按原图比例（原先的「正方格」样式已按用户要求删除）
   const pictureLayout = useUISettingKey("pictureLayout");
-  // 28-7：档位收敛为两档（grid / hover），「正方格 vs 原图比例」降为 grid 档下的样式
+  // 28-7：档位收敛为两档（grid / hover），31-1 又增「照片墙」
   const resolvedLayout: "grid" | "hover" | "wall" =
     resolvePictureLayout(pictureLayout);
-  const gridStyle = resolveGridStyle(pictureLayout, useUISettingKey("gridStyle"));
-  const isGrid = resolvedLayout === "grid" && gridStyle === "square";
+  /** 多图叠加（默认开）：网格档下 开 = 多图条目叠成一摞；关 = 每条图片逐张铺开 */
+  const pictureMultiStack = useUISettingKey("pictureMultiStack");
   /** 第三档：hover-img（复用 obsidianui 组件），走普通列表而不是瀑布流虚拟滚动 */
   const isHover = resolvedLayout === "hover";
   /** 第四档（31-1）：照片墙（obsidianui art-gallery，three.js）——铺照片本身、不按条目分组 */
@@ -244,10 +327,53 @@ export function PictureMasonry({
 
   const entries = useMemo(() => flattenUniqueEntries(data?.pages), [data]);
 
+  /** 只对网格档（VirtuosoMasonry）生效：hover / 照片墙仍按「一条目一项」 */
+  const stackMultiImage =
+    resolvedLayout === "grid" && pictureMultiStack !== false;
+
+  /**
+   * 每个条目的两套原始图片地址（缩略图优先 / 原图优先）：只在网格档算，
+   * hover / 照片墙档由各自组件自己铺图，这里不白解析正文。
+   * - sources.thumbnailFirst：叠加卡封面用（保留缩略图，不放大格子里的小图流量）；
+   * - sources.preferOriginal：逐张展开与灯箱画廊用（同图有原图变体时取原图）。
+   * 按条目缓存：标已读等乐观更新换了条目对象、正文没变时直接复用上次解析结果。
+   */
+  const entrySources = useMemo(() => {
+    const map = new Map<string, EntryImageSourceVariants>();
+    if (resolvedLayout !== "grid") return map;
+    for (const entry of entries) {
+      map.set(entry.id, getCachedEntryImageSources(entry));
+    }
+    return map;
+  }, [entries, resolvedLayout]);
+
+  /**
+   * 每个条目的全部图片（代理后 URL，顺序与灯箱一致，原图优先）：
+   * 与 entrySources 同源只算一次，供瀑布流格子（多图叠加关闭时每格复用同一份）
+   * 与灯箱画廊共用。
+   */
+  const entryImages = useMemo(() => {
+    const map = new Map<string, string[]>();
+    if (resolvedLayout !== "grid") return map;
+    for (const entry of entries) {
+      const variants = entrySources.get(entry.id);
+      if (!variants) continue;
+      map.set(
+        entry.id,
+        variants.preferOriginal.map((src) =>
+          getProxiedImageUrl(src, entry.url ?? undefined),
+        ),
+      );
+    }
+    return map;
+  }, [entries, entrySources, resolvedLayout]);
+
   const filterKey = useMemo(
     () => `${getSelectionKey(selection)}-${unreadOnly}`,
     [selection, unreadOnly],
   );
+  /** VirtuosoMasonry 重建键：这些输入变化必须整体重挂载，见渲染处注释 */
+  const virtuosoKey = `${filterKey}-${resolvedLayout}-${stackMultiImage ? "stack" : "flat"}`;
 
   /**
    * 图片视图标题翻译：挂上列表标题批量翻译钩子。
@@ -274,24 +400,75 @@ export function PictureMasonry({
     clearFailed();
   }, [filterKey, clearFailed]);
 
-  // Load cached dimensions from IndexedDB
+  const items: MasonryItem[] = useMemo(() => {
+    const next: MasonryItem[] = [];
+    for (const entry of entries) {
+      const feed = feedsMap.get(entry.feedId);
+      // hover / 照片墙：保持一条目一项（各自内部自己铺全部图片）
+      if (resolvedLayout !== "grid") {
+        next.push({
+          entry,
+          feed,
+          imageIndex: 0,
+          tileIndex: 0,
+          tileCount: 1,
+        });
+        continue;
+      }
+      const variants = entrySources.get(entry.id);
+      const coverSources = variants?.thumbnailFirst ?? [];
+      const tileSources = variants?.preferOriginal ?? [];
+      if (stackMultiImage) {
+        // 多图叠加开：一条目一格，多图叠成一摞（封面保留缩略图）
+        next.push({
+          entry,
+          feed,
+          imageUrl: coverSources[0],
+          imageIndex: 0,
+          stackCount: coverSources.length > 1 ? coverSources.length : undefined,
+          images: entryImages.get(entry.id) ?? [],
+          tileIndex: 0,
+          tileCount: 1,
+        });
+        continue;
+      }
+      // 多图叠加关：条目的每张图片单独占一格（与灯箱同序、原图优先）
+      if (tileSources.length === 0) {
+        next.push({
+          entry,
+          feed,
+          imageIndex: 0,
+          images: [],
+          tileIndex: 0,
+          tileCount: 1,
+        });
+        continue;
+      }
+      const images = entryImages.get(entry.id) ?? [];
+      tileSources.forEach((src, index) => {
+        next.push({
+          entry,
+          feed,
+          imageUrl: src,
+          imageIndex: index,
+          images,
+          tileIndex: index,
+          tileCount: tileSources.length,
+        });
+      });
+    }
+    return next;
+  }, [entries, feedsMap, entrySources, entryImages, resolvedLayout, stackMultiImage]);
+
+  // Load cached dimensions from IndexedDB（包含多图展开后的正文图片）
   useEffect(() => {
-    const srcs = entries
-      .map((entry) => entry.thumbnailUrl)
+    const srcs = items
+      .map((item) => item.imageUrl)
       .filter((url): url is string => !!url);
     if (srcs.length > 0) {
       loadFromDB(srcs);
     }
-  }, [entries, loadFromDB]);
-
-  const items: MasonryItem[] = useMemo(
-    () =>
-      entries.map((entry) => ({
-        entry,
-        feed: feedsMap.get(entry.feedId),
-      })),
-    [entries, feedsMap],
-  );
+  }, [items, loadFromDB]);
 
   /**
    * hover 档的 R18 保护：这一档直接把条目标题与正文原图铺出来（PictureHoverList
@@ -324,38 +501,52 @@ export function PictureMasonry({
    */
   const gallery = useMemo(
     () =>
-      items
-        .map(({ entry, feed }) => ({
-          entry,
-          feed,
-          images: getEntryImages(
-            entry.thumbnailUrl,
-            entry.content,
-            entry.url ?? undefined,
-          ),
-        }))
+      entries
+        .map((entry) => {
+          const feed = feedsMap.get(entry.feedId);
+          const images = entryImages.get(entry.id) ?? [];
+          return { entry, feed, images };
+        })
         .filter((item) => item.images.length > 0),
-    [items],
+    [entries, feedsMap, entryImages],
+  );
+
+  const masonryContext = useMemo<MasonryItemContext>(
+    () => ({ gallery, onSelectFeedFromEntry }),
+    [gallery, onSelectFeedFromEntry],
   );
 
   const MasonryItemContent = useCallback(
-    ({ data: item }: { data: MasonryItem }) => {
+    ({
+      data: item,
+      context,
+    }: {
+      data: MasonryItem;
+      context: MasonryItemContext;
+    }) => {
       if (!item?.entry) return null;
       return (
-        <div data-entry-id={item.entry.id}>
+        <div
+          data-entry-id={item.entry.id}
+          data-entry-tile-index={item.tileIndex}
+          data-entry-tile-count={item.tileCount}
+        >
           <SelectableEntryRow entry={item.entry} checkboxClassName="ml-1 mt-2">
             <PictureItem
               entry={item.entry}
               feed={item.feed}
-              square={isGrid}
-              gallery={gallery}
-              onSelectFeedFromEntry={onSelectFeedFromEntry}
+              imageUrl={item.imageUrl}
+              imageIndex={item.imageIndex}
+              stackCount={item.stackCount}
+              images={item.images}
+              gallery={context?.gallery}
+              onSelectFeedFromEntry={context?.onSelectFeedFromEntry}
             />
           </SelectableEntryRow>
         </div>
       );
     },
-    [isGrid, gallery, onSelectFeedFromEntry],
+    [],
   );
 
   // Reset before passive scroll effects can inspect a previous view's position.
@@ -428,6 +619,7 @@ export function PictureMasonry({
     isReady,
     scrollSurface,
     usesDocumentScroll,
+    virtuosoKey,
   ]);
 
   const { endPaddingHeight: scrollReadEndPaddingHeight } =
@@ -583,12 +775,13 @@ export function PictureMasonry({
             />
           </div>
         ) : isReady ? (
-          /* key 里必须带上 gridStyle：VirtuosoMasonry 只在 data / columnCount 这类输入变化时
-             重建内部项，换 ItemContent（新的 useCallback）它不理会 —— 表现为改了「网格 · 样式」
-             后已挂载的卡片不变，必须刷新整页才生效。带上样式即强制重建。 */
+          /* key 里必须带上布局与叠加开关：VirtuosoMasonry 只在 data / columnCount 这类输入变化时
+             重建内部项，换 ItemContent（新的 useCallback）它不理会 —— 表现为改了开关后
+             已挂载的卡片不变，必须刷新整页才生效。带上即强制重建。 */
           <VirtuosoMasonry
-            key={`${filterKey}-${resolvedLayout}-${gridStyle}`}
+            key={virtuosoKey}
             data={items}
+            context={masonryContext}
             columnCount={currentColumn}
             ItemContent={MasonryItemContent}
             useWindowScroll={usesDocumentScroll}
