@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   READING_ROLES,
   ROLE_DEFAULTS,
+  readingStyleToCss,
   readingStyleToCssVars,
   readingStyleVarName,
   resolveReadingStyle,
@@ -9,6 +10,7 @@ import {
   getRoleDef,
   resolveRoleDefaults,
 } from "@/lib/reading-style";
+import { resolveReadingFontPair } from "@/lib/reading-fonts";
 
 describe("sanitizeReadingStyle", () => {
   it("非对象输入一律归为空对象", () => {
@@ -285,5 +287,35 @@ describe("resolveRoleDefaults 随全局字号变化", () => {
       fontSize: 16,
       lineHeight: 1.8,
     });
+  });
+});
+
+describe("中英分体字体（fontFamilyCjk）", () => {
+  it("sanitize 保留空串（显式跟随主题）与合法引用，拒绝非法值", () => {
+    expect(sanitizeReadingStyle({ body: { fontFamilyCjk: "" } })).toEqual({
+      body: { fontFamilyCjk: "" },
+    });
+    expect(sanitizeReadingStyle({ body: { fontFamilyCjk: "serif" } })).toEqual({
+      body: { fontFamilyCjk: "serif" },
+    });
+    expect(sanitizeReadingStyle({ body: { fontFamilyCjk: 123 } })).toEqual({});
+    expect(sanitizeReadingStyle({ title: { fontFamilyCjk: "local:x" } })).toEqual({
+      title: { fontFamilyCjk: "local:x" },
+    });
+  });
+
+  it("resolveReadingStyle 透传 fontFamilyCjk 到生效样式", () => {
+    const out = resolveReadingStyle({ body: { fontFamily: "serif", fontFamilyCjk: "mono" } }, {});
+    expect(out.body?.fontFamily).toBe("serif");
+    expect(out.body?.fontFamilyCjk).toBe("mono");
+  });
+
+  it("readingStyleToCss 输出分别设置后的字体栈并携带别名 face", () => {
+    const css = readingStyleToCss(
+      { body: { fontFamily: "serif", fontFamilyCjk: "mono" } },
+      { resolveFontPair: resolveReadingFontPair },
+    );
+    expect(css).toContain("@font-face");
+    expect(css).toContain("unicode-range:");
   });
 });

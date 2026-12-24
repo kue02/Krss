@@ -45,7 +45,7 @@ export function ReadingAppearanceEditor({
     setRole(initialRole);
   }
 
-  const { readingStyle, effectiveStyle, setProp, resetRole, hasRoleOverride, hasAnyOverride, resetAll } =
+  const { readingStyle, effectiveStyle, setProp, setProps, resetRole, hasRoleOverride, hasAnyOverride, resetAll } =
     useReadingStyleEditor();
 
   const entryFontFamily = useUISettingKey("entryFontFamily") as string;
@@ -122,24 +122,26 @@ export function ReadingAppearanceEditor({
         }}
         sections={roleSections}
       />
-      <TooltipProvider delayDuration={300}>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              size="sm"
-              variant="ghost"
-              isIconOnly
-              className="shrink-0"
-              aria-label={t("appearance_reading.role_reset_all")}
-              isDisabled={!hasAnyOverride}
-              onPress={() => setConfirmResetAll(true)}
-            >
-              <RotateCcw className="size-4" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{t("appearance_reading.role_reset_all")}</TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
+      {/* 只有任意角色被改过才显示「全部恢复默认」；没修改时不渲染禁用占位。 */}
+      {hasAnyOverride ? (
+        <TooltipProvider delayDuration={300}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="sm"
+                variant="ghost"
+                isIconOnly
+                className="shrink-0"
+                aria-label={t("appearance_reading.role_reset_all")}
+                onPress={() => setConfirmResetAll(true)}
+              >
+                <RotateCcw className="size-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t("appearance_reading.role_reset_all")}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      ) : null}
     </div>
   );
 
@@ -148,6 +150,7 @@ export function ReadingAppearanceEditor({
       role={role}
       value={effectiveStyle[role] ?? {}}
       onSetProp={(prop, value) => setProp(role, prop, value)}
+      onSetProps={(updates) => setProps(role, updates)}
       onReset={() => resetRole(role)}
       canReset={hasRoleOverride(role)}
       defaultOverrides={roleDefaults}

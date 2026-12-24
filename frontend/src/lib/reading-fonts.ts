@@ -118,3 +118,176 @@ export function buildLocalFontFaceCss(fonts: LocalFontInfo[]): string {
     )
     .join("\n");
 }
+
+
+/** 主题正文默认字体栈（与 index.css 的 --krss-theme-font-family 保持一致）。 */
+export const THEME_READING_FONT_STACK =
+  'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+
+/** 中文无衬线兜底栈。 */
+const CJK_SANS_FALLBACK =
+  '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif';
+/** 中文衬线兜底栈。 */
+const CJK_SERIF_FALLBACK =
+  '"Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", serif';
+
+/**
+ * 中文字体别名 @font-face 只覆盖 CJK 字形范围，不碰基本拉丁字母，这样它排在
+ * 英文字体栈前面时：中文命中中文字体，英文自然落回后面的英文字体。
+ */
+const CJK_UNICODE_RANGE =
+  "U+2E80-2FFF, U+3000-303F, U+3040-30FF, U+3100-312F, U+31A0-31BF, U+3200-32FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-2FA1F";
+
+/**
+ * 内置预设对应的本机中文字体 local() 候选。
+ *
+ * Chrome 的 local() 只认 PostScript 名或完整字体名（不认 PingFang SC / Songti SC
+ * 这类族名，实测直接 error），所以这里同时列 PostScript 名与完整名，跨平台多写几个，
+ * 不存在的前面会自动跳过。
+ */
+const CJK_LOCAL_SOURCES: Record<string, readonly string[]> = {
+  "": [
+    "PingFangSC-Regular",
+    "PingFang SC Regular",
+    "HiraginoSansGB-W3",
+    "Hiragino Sans GB W3",
+    "MicrosoftYaHei",
+    "Microsoft YaHei",
+    "NotoSansCJKsc-Regular",
+    "Noto Sans CJK SC Regular",
+    "SourceHanSansSC-Regular",
+    "Source Han Sans SC Regular",
+    "WenQuanYi Micro Hei",
+  ],
+  sans: [
+    "PingFangSC-Regular",
+    "PingFang SC Regular",
+    "HiraginoSansGB-W3",
+    "Hiragino Sans GB W3",
+    "MicrosoftYaHei",
+    "Microsoft YaHei",
+    "NotoSansCJKsc-Regular",
+    "Noto Sans CJK SC Regular",
+    "SourceHanSansSC-Regular",
+    "Source Han Sans SC Regular",
+    "WenQuanYi Micro Hei",
+  ],
+  mono: [
+    "PingFangSC-Regular",
+    "PingFang SC Regular",
+    "HiraginoSansGB-W3",
+    "Hiragino Sans GB W3",
+    "MicrosoftYaHei",
+    "Microsoft YaHei",
+    "NotoSansCJKsc-Regular",
+    "Noto Sans CJK SC Regular",
+    "SourceHanSansSC-Regular",
+    "Source Han Sans SC Regular",
+    "WenQuanYi Micro Hei",
+  ],
+  serif: [
+    "STSongti-SC-Regular",
+    "Songti SC Regular",
+    "STSong",
+    "SimSun",
+    "NSimSun",
+    "NotoSerifCJKsc-Regular",
+    "Noto Serif CJK SC Regular",
+    "SourceHanSerifSC-Regular",
+    "Source Han Serif SC Regular",
+  ],
+};
+
+function tokenHash(value: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < value.length; i++) {
+    h ^= value.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+/** 中文字体 token → 仅覆盖 CJK 范围的 @font-face 别名 family 名。 */
+export function cjkFontAliasName(token: string): string {
+  if (token === "" || token === "sans" || token === "serif" || token === "mono") {
+    return `__krss_cjk_preset_${token || "theme"}`;
+  }
+  return `__krss_cjk_${tokenHash(token)}`;
+}
+
+function cjkFallbackStack(token: string): string {
+  return token === "serif" ? CJK_SERIF_FALLBACK : CJK_SANS_FALLBACK;
+}
+
+/** 生成中文字体别名 @font-face；无法解析（如自托管字体已删）返回 undefined。 */
+function buildCjkAliasFace(token: string): { alias: string; css: string } | undefined {
+  const alias = cjkFontAliasName(token);
+  const prefix = `@font-face{font-family:${cssQuote(alias)};`;
+  if (token === "" || token === "sans" || token === "serif" || token === "mono") {
+    const sources = CJK_LOCAL_SOURCES[token] ?? CJK_LOCAL_SOURCES[""];
+    if (!sources?.length) return undefined;
+    const src = sources.map((name) => `local(${cssQuote(name)})`).join(", ");
+    return {
+      alias,
+      css: `${prefix}src:${src};unicode-range:${CJK_UNICODE_RANGE};font-display:swap;}`,
+    };
+  }
+  if (token.startsWith(LOCAL_FONT_PREFIX)) {
+    const id = token.slice(LOCAL_FONT_PREFIX.length);
+    const font = localFonts.find((item) => item.id === id);
+    if (!font) return undefined;
+    return {
+      alias,
+      css: `${prefix}src:url(${cssQuote(font.url)}) format(${cssQuote(font.format)});unicode-range:${CJK_UNICODE_RANGE};font-display:swap;}`,
+    };
+  }
+  if (token.startsWith("manual:")) {
+    const name = token.slice("manual:".length).trim();
+    if (!name) return undefined;
+    return {
+      alias,
+      css: `${prefix}src:local(${cssQuote(name)});unicode-range:${CJK_UNICODE_RANGE};font-display:swap;}`,
+    };
+  }
+  return undefined;
+}
+
+export interface ResolvedReadingFontPair {
+  /** 组合后的 CSS font-family；undefined 表示跟随主题、无需覆盖。 */
+  fontFamily?: string;
+  /** 分体中文字体所需的 @font-face 别名规则。 */
+  fontFaceCss?: string;
+}
+
+/**
+ * 解析中英字体组合。
+ *
+ * - `cjkInput === undefined` 或与英文 token 相同：沿用单字体栈（旧数据语义完全不变）。
+ * - 真正分体：把仅覆盖 CJK 范围的中文字体别名排在英文字体栈前，返回别名 @font-face。
+ * - `cjkInput === ""`：中文跟随主题（显式空串与 undefined 语义不同，必须保留）。
+ */
+export function resolveReadingFontPair(
+  latinInput: unknown,
+  cjkInput: unknown,
+): ResolvedReadingFontPair | undefined {
+  const latin = typeof latinInput === "string" ? latinInput.trim() : "";
+  const cjk = typeof cjkInput === "string" ? cjkInput.trim() : undefined;
+
+  if (cjk === undefined || cjk === latin) {
+    const stack = resolveReadingFontStack(latin);
+    return stack ? { fontFamily: stack } : undefined;
+  }
+
+  const face = buildCjkAliasFace(cjk);
+  if (!face) {
+    // 中文字体已不可用（例如自托管字体被删）：退回归英文栈，别让整段回退失效。
+    const stack = resolveReadingFontStack(latin);
+    return stack ? { fontFamily: stack } : undefined;
+  }
+
+  const latinStack = resolveReadingFontStack(latin) ?? THEME_READING_FONT_STACK;
+  return {
+    fontFamily: `${cssQuote(face.alias)}, ${latinStack}, ${cjkFallbackStack(cjk)}`,
+    fontFaceCss: face.css,
+  };
+}

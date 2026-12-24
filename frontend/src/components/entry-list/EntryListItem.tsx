@@ -81,7 +81,7 @@ import { useInView } from "@/hooks/useInView";
 import { ArticleContent } from "@/components/ui/article-content";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
 import { QualityBadges } from "./quality-badges";
-import { resolveReadingFontStack } from "@/lib/reading-fonts";
+import { resolveReadingFontPair } from "@/lib/reading-fonts";
 import { useMobileLongPress } from "@/hooks/useMobileLongPress";
 import type { Entry, Feed, Folder } from "@/types/api";
 
@@ -402,6 +402,11 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
     const cardImageSize = useUISettingKey("cardImageSize");
     const cardPreviewLines = useUISettingKey("cardPreviewLines");
     const entryFontFamily = useUISettingKey("entryFontFamily");
+    const readingStyleBody = (
+      useUISettingKey("readingStyle") as
+        | { body?: { fontFamily?: string; fontFamilyCjk?: string } }
+        | undefined
+    )?.body;
     const entryFontSize = useUISettingKey("entryFontSize");
     const entryLineHeight = useUISettingKey("entryLineHeight");
 
@@ -546,7 +551,10 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
         node.removeEventListener("load", measure, true);
       };
     }, [inView, entry.id, cardImageSize]);
-    const readingFontStack = resolveReadingFontStack(entryFontFamily);
+    const readingFontStack = resolveReadingFontPair(
+      readingStyleBody?.fontFamily ?? entryFontFamily,
+      readingStyleBody?.fontFamilyCjk,
+    )?.fontFamily;
     const expandedContent = autoReadable ?? entry.content ?? null;
     /**
      * 54-3：卡片里的正文用**译文**（用户 2026-10-20 拍板「译文顶替原文」）。
