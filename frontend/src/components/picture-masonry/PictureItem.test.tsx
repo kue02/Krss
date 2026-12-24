@@ -344,19 +344,45 @@ describe("PictureItem 图片尺寸记录", () => {
       ).toContain("pt-[22px]");
     });
 
-    it("悬停两段式：外层先抬升、内层延迟倾斜展开，只动 transform", () => {
+    it("悬停两段式：外层无延迟先抬升，内层延迟 100ms 再倾斜展开", () => {
       render(<PictureItem entry={multiEntry} feed={feed} stackCount={3} />);
       const layers = screen.getAllByTestId("picture-stack-layer");
       expect(layers).toHaveLength(2);
       for (const layer of layers) {
+        // 外层：只管抬升，没有延迟
         expect(layer.className).toMatch(/group-hover:-translate-y-/);
         expect(layer.className).toContain("transition-transform");
         expect(layer.className).not.toContain("transition-all");
+        expect(layer.className).not.toContain("delay-");
+        // 内层：过渡属性必须含 rotate（Tailwind 4 把 rotate-* 编译成独立属性，
+        // 只写 transform 的话倾斜会一步到位、延迟也失效）
         const sheet = layer.firstElementChild as HTMLElement;
         expect(sheet.className).toContain("origin-bottom");
         expect(sheet.className).toMatch(/group-hover:-?rotate-/);
+        expect(sheet.className).toContain(
+          "transition-[transform,translate,rotate]",
+        );
         expect(sheet.className).toContain("group-hover:delay-100");
         expect(sheet.className).not.toContain("transition-all");
+      }
+    });
+
+    it("三层叠：最远与最近两层向两侧倾斜、中间层端正；纸片只有细边不加投影", () => {
+      render(<PictureItem entry={multiEntry} feed={feed} stackCount={8} />);
+      // DOM 顺序 = 从最远一层到最近一层
+      const layers = screen.getAllByTestId("picture-stack-layer");
+      expect(layers).toHaveLength(3);
+      const sheets = layers.map(
+        (layer) => layer.firstElementChild as HTMLElement,
+      );
+      expect(sheets[0]?.className).toMatch(/group-hover:rotate-/);
+      expect(sheets[1]?.className).not.toMatch(/group-hover:-?rotate-/);
+      expect(sheets[2]?.className).toMatch(/group-hover:-rotate-/);
+      for (const sheet of sheets) {
+        expect(sheet.className).toContain("group-hover:delay-100");
+        expect(sheet.className).toContain("border-border");
+        // 无边框纸片：不加投影，悬停也不加深（层次留给封面）
+        expect(sheet.className).not.toMatch(/\bshadow-/);
       }
     });
 

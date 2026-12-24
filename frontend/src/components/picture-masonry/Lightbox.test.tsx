@@ -909,6 +909,47 @@ describe("Lightbox 底部玻璃控制条", () => {
     expect(screen.getByText("1 / 3")).toBeDefined();
     // 正文留给正文页：灯箱里不再出现 content 去标签后的摘要
     expect(screen.queryByText(/Image content/)).toBeNull();
+    // 玻璃条要有描边与饱和度，否则直接糊在黑底上
+    const bar = screen.getByTestId("lightbox-thumb-strip").parentElement;
+    expect(bar?.className).toContain("border-white/15");
+    expect(bar?.className).toContain("backdrop-saturate-150");
+  });
+
+  it("单图条目不显示条目内计数；画廊里有多条时只显示画廊位置", () => {
+    const other: Entry = {
+      ...mockImageEntry,
+      id: "3",
+      title: "Other Entry",
+      thumbnailUrl: "https://example.com/other.jpg",
+    };
+    useLightboxStore
+      .getState()
+      .open(mockImageEntry, mockFeed, [mockImageEntry.thumbnailUrl!], 0, [
+        {
+          entry: mockImageEntry,
+          feed: mockFeed,
+          images: [mockImageEntry.thumbnailUrl!],
+        },
+        { entry: other, feed: mockFeed, images: [other.thumbnailUrl!] },
+      ]);
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+
+    expect(screen.queryByTestId("lightbox-thumb-strip")).toBeNull();
+    expect(screen.getByTestId("gallery-counter").textContent).toBe("1 / 2");
+    expect(screen.queryByText("1 / 1")).toBeNull();
+  });
+
+  it("没有标题时控制条只留来源、时间与计数", () => {
+    useLightboxStore
+      .getState()
+      .open({ ...mockImageEntry, title: "" }, mockFeed, mockMultipleImages);
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+
+    expect(screen.queryByText("Image Entry")).toBeNull();
+    expect(screen.getByText("Test Feed")).toBeDefined();
+    expect(screen.getByText("1 / 3")).toBeDefined();
   });
 
   it("点控制条任意位置（含缩略图条）都不会关闭预览", () => {

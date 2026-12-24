@@ -845,7 +845,7 @@ export function Lightbox() {
               className="relative z-10 shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] pt-2 sm:px-6"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="mx-auto max-w-3xl rounded-2xl bg-white/10 px-4 py-3 backdrop-blur-md">
+              <div className="mx-auto max-w-3xl rounded-2xl border border-white/15 bg-white/10 px-4 py-3 backdrop-blur-[20px] backdrop-saturate-150">
                 <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                   {displayTitle && (
                     <h2 className="min-w-0 flex-1 basis-full truncate text-sm font-medium text-white sm:basis-0 sm:text-[15px]">
@@ -910,7 +910,7 @@ export function Lightbox() {
                             emblaApi?.scrollTo(index);
                           }}
                           className={cn(
-                            "relative h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-white/10 transition-opacity duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white",
+                            "relative h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-white/10 transition-opacity duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:h-11 sm:w-11",
                             active
                               ? "ring-2 ring-white"
                               : "opacity-55 hover:opacity-100",

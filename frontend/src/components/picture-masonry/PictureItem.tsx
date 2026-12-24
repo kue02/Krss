@@ -65,10 +65,14 @@ const STACK_MAX_LAYERS = 3;
  * 下标 0 = 紧贴封面的那一层，越往后越窄、探得越高（10 / 19 / 28px）。
  * `pad` = 封面为了让出背层而留的顶部空间（不占图片本身的高度）。
  *
- * 悬停两段式，只动 transform、不触发重排：
+ * 悬停两段式，只动 transform / rotate、不触发重排：
  *   1. 外层先整体抬升（lift，无延迟，150ms）；
  *   2. 内层稍后再倾斜展开（tilt，延迟 100ms，150ms）—— 先「启动」再「展开」。
- * 抬升量按「不压到上一格的图下说明」取：最远一层升到顶也只到两格之间的空隙里。
+ * 抬升量按「不压到上一格的图下说明」取：最远一层升到顶也只到两格之间的空隙里；
+ * 窄屏格子间距只有 8px（p-1），抬升量相应减半，sm 以上才用足量。
+ *
+ * 内层的过渡属性必须显式写上 rotate：Tailwind 4 把 `rotate-*` 编译成独立的
+ * `rotate` 属性，`transition-[transform]` 不会过渡它（会一步到位、延迟也失效）。
  *
  * `clip` = 背层容器从封面顶上沿往下藏多深：正常是封面顶上沿再往下 24px（被封面盖住，
  * 悬停倾斜时底角也不会从封面下沿露出来）；图片特别矮（宽幅横幅）时退到离底 16px，
@@ -88,7 +92,7 @@ const STACK_LAYERS: Record<
     layers: [
       {
         box: "inset-x-1.5 top-0.5",
-        lift: "group-hover:-translate-y-1.5",
+        lift: "group-hover:-translate-y-1 sm:group-hover:-translate-y-1.5",
         tilt: "",
       },
     ],
@@ -99,12 +103,12 @@ const STACK_LAYERS: Record<
     layers: [
       {
         box: "inset-x-1.5 top-3",
-        lift: "group-hover:-translate-y-1.5",
+        lift: "group-hover:-translate-y-1 sm:group-hover:-translate-y-1.5",
         tilt: "group-hover:-rotate-[2.5deg]",
       },
       {
         box: "inset-x-3 top-[3px]",
-        lift: "group-hover:-translate-y-3",
+        lift: "group-hover:-translate-y-1.5 sm:group-hover:-translate-y-3",
         tilt: "group-hover:rotate-[2.5deg]",
       },
     ],
@@ -115,17 +119,17 @@ const STACK_LAYERS: Record<
     layers: [
       {
         box: "inset-x-1.5 top-[22px]",
-        lift: "group-hover:-translate-y-1.5",
+        lift: "group-hover:-translate-y-1 sm:group-hover:-translate-y-1.5",
         tilt: "group-hover:-rotate-3",
       },
       {
         box: "inset-x-3 top-[13px]",
-        lift: "group-hover:-translate-y-[9px]",
+        lift: "group-hover:-translate-y-1 sm:group-hover:-translate-y-[9px]",
         tilt: "",
       },
       {
         box: "inset-x-[18px] top-1",
-        lift: "group-hover:-translate-y-3",
+        lift: "group-hover:-translate-y-1.5 sm:group-hover:-translate-y-3",
         tilt: "group-hover:rotate-3",
       },
     ],
@@ -290,10 +294,11 @@ export const PictureItem = memo(function PictureItem({
                     layer.lift,
                   )}
                 >
-                  {/* 纯色卡边，不为露一条边额外拉图；倾斜绕底边中点，像一摞文件被拨开 */}
+                  {/* 纯色纸片：只有一圈细边、不加投影（层次留给封面），不为露一条边额外拉图；
+                      倾斜绕底边中点，像一摞文件被拨开 */}
                   <div
                     className={cn(
-                      "size-full origin-bottom rounded-t-xl border border-border bg-card shadow-nf transition-[transform,box-shadow] duration-150 ease-out group-hover:shadow-nf-md group-hover:delay-100 motion-reduce:transition-none",
+                      "size-full origin-bottom rounded-t-xl border border-border bg-card transition-[transform,translate,rotate] duration-150 ease-out group-hover:delay-100 motion-reduce:transition-none",
                       layer.tilt,
                     )}
                   />
@@ -301,8 +306,9 @@ export const PictureItem = memo(function PictureItem({
               ))}
             </div>
           )}
-          <R18Blur active={r18} className="relative z-10">
-            <div className="overflow-hidden rounded-xl bg-card shadow-nf transition-shadow duration-200 group-hover:shadow-nf-md">
+          <R18Blur active={r18}>
+            {/* z-10 落在封面自身：R18Blur 未命中时不渲染包裹，挂在它上面的类名会丢 */}
+            <div className="relative z-10 overflow-hidden rounded-xl bg-card shadow-nf">
               {/* Image container with aspect ratio */}
               <div
                 className="relative overflow-hidden bg-secondary"

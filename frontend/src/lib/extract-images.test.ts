@@ -335,6 +335,42 @@ describe("extract-images", () => {
           { preferOriginal: true },
         ),
       ).toEqual(["https://example.com/photo.jpg?fit=cover"]);
+      // 比例 / 百分比不是像素：crop=16:9 不参与质量分，同分仍保留第一张
+      expect(
+        getEntryImageSources(
+          "https://example.com/photo.jpg?crop=16:9",
+          '<img src="https://example.com/photo.jpg?fit=cover">',
+          "https://example.com/post",
+          { preferOriginal: true },
+        ),
+      ).toEqual(["https://example.com/photo.jpg?crop=16:9"]);
+      // size=50% 不当像素读（不会因为「50」压过同组里没标尺寸的变体）
+      expect(
+        getEntryImageSources(
+          "https://example.com/photo.jpg?size=50%25",
+          '<img src="https://example.com/photo.jpg?size=800">',
+          "https://example.com/post",
+          { preferOriginal: true },
+        ),
+      ).toEqual(["https://example.com/photo.jpg?size=800"]);
+      // Photon 四段写法 crop=宽,高,x,y：第一对才是尺寸
+      expect(
+        getEntryImageSources(
+          "https://example.com/photo.jpg?crop=100,50,300,200",
+          '<img src="https://example.com/photo.jpg?crop=300,200">',
+          "https://example.com/post",
+          { preferOriginal: true },
+        ),
+      ).toEqual(["https://example.com/photo.jpg?crop=300,200"]);
+      // 纯数字与带 px 的单值照读
+      expect(
+        getEntryImageSources(
+          "https://example.com/photo.jpg?resize=300",
+          '<img src="https://example.com/photo.jpg?resize=1024px">',
+          "https://example.com/post",
+          { preferOriginal: true },
+        ),
+      ).toEqual(["https://example.com/photo.jpg?resize=1024px"]);
     });
     it("preferOriginal：没有原图变体时保留第一张；与原图混合时只替换同图位置", () => {
       expect(

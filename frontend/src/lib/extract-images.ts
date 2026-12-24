@@ -88,13 +88,20 @@ function parseNameScore(value: string): number {
 }
 
 /**
- * `300,200` / `1024x683` 这类「宽,高」「宽x高」参数：取较长边参与质量比较。
- * 读不出宽高对（`fit=cover`、`crop=entropy` 这类非尺寸取值）返回 0。
+ * `size` / `resize` / `fit` / `crop` 这类尺寸参数的质量分：
+ * - 纯数字（`size=800`、`resize=300px`）：按数值读；
+ * - 宽高对（`resize=300,200`、`size=800x1200`）取较长边；Photon 的四段写法
+ *   `crop=100,50,300,200` 第一对才是尺寸（后面那对是偏移），所以取第一对；
+ * - 其余一律 0：`fit=cover`、`crop=entropy`、`crop=16:9`、`size=50%` 这类非尺寸取值
+ *   不能当像素读，也就不会压过同组里同样没标尺寸的变体。
  */
-function parseDimensionPair(value: string): number {
-  const dims = value.trim().match(/^(\d{1,5})\s*[,x×]\s*(\d{1,5})$/i);
-  if (!dims) return 0;
-  return Math.max(Number(dims[1]), Number(dims[2]));
+function parseSizeParam(value: string): number {
+  const text = value.trim();
+  const plain = text.match(/^(\d{1,5}(?:\.\d+)?)(?:px)?$/i);
+  if (plain) return Number(plain[1]);
+  const pair = text.match(/(\d{1,5}(?:\.\d+)?)\s*[,x×]\s*(\d{1,5}(?:\.\d+)?)/);
+  if (!pair) return 0;
+  return Math.max(Number(pair[1]), Number(pair[2]));
 }
 
 /** 从 x-oss-process / imageview2 这类复合参数里抠出 w_300 / w/300 等尺寸 */
@@ -158,8 +165,15 @@ function analyzeImageIdentity(
           lowerKey === "fit" ||
           lowerKey === "crop"
         ) {
-          // 宽高对（resize=300,200 / size=800x1200）取较长边；单值参数按数值读
-          const size = parseDimensionPair(value) || Number.parseFloat(value);
+          // size / resize / fit / crop 只认纯数字或宽高对，不回落 parseFloat
+          //（否则 crop=16:9、size=50% 这类非尺寸取值会被当成像素）
+          const size =
+            lowerKey === "size" ||
+            lowerKey === "resize" ||
+            lowerKey === "fit" ||
+            lowerKey === "crop"
+              ? parseSizeParam(value)
+              : Number.parseFloat(value);
           if (Number.isFinite(size) && size > quality) quality = size;
         } else if (
           lowerKey === "x-oss-process" ||
