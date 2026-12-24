@@ -176,6 +176,13 @@ export type UnreadStyle = "badge" | "dot" | "dim";
  *   name_and_site = 名称 + @源站（悬浮源站可点，直接开主页）
  */
 export type SidebarFeedAppearance = "default" | "name_and_site";
+/**
+ * 视图切换器样式（2026-12-24 用户需求，默认 panel = 当前新版）：
+ *   classic = 之前样式：桌面侧栏分段胶囊 + 移动端贴底通栏
+ *   panel   = 目前样式：桌面「当前视图条 + 视图面板」+ 移动端悬浮胶囊
+ * 桌面与移动端共用这一个共享设置。
+ */
+export type ViewSwitcherStyle = "classic" | "panel";
 
 interface UISettings {
   feedColWidth: number;
@@ -187,6 +194,8 @@ interface UISettings {
    * 关 = 正文栏透明、去阴影，只透出页面底色。作用于桌面三栏/覆盖模式的正文卡片。
    */
   contentPanelBackground: boolean;
+  /** 视图切换器样式（见 ViewSwitcherStyle）：桌面侧栏与移动端底栏共用。 */
+  viewSwitcherStyle: ViewSwitcherStyle;
   /**
    * R18 保护（跨设备同步的全局开关，默认开）：
    * 开启时，属于 R18 订阅的条目在【所有列表视图 + 悬停/长按预览】里整卡模糊
@@ -642,6 +651,8 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "tocPinned",
   // 第三栏白色背景：开关一按正文栏马上去掉/恢复白底，效果当场可见
   "contentPanelBackground",
+  // 视图切换器样式：切「之前 / 目前」时侧栏与移动底栏当场换样，不必弹保存提示
+  "viewSwitcherStyle",
 ]);
 
 /** 存储/同步的整包形状（与 `types/settings.ts` 的 UISettingsPackage 同形） */
@@ -800,6 +811,11 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
       if (value === "all" || value === "above") out[key] = value;
       continue;
     }
+    // 视图切换器样式：只认 classic / panel，脏值丢弃回落默认 panel。
+    if (key === "viewSwitcherStyle") {
+      if (value === "classic" || value === "panel") out[key] = value;
+      continue;
+    }
     if (fallback !== undefined && fallback !== null) {
       if (typeof value !== typeof fallback) continue;
       if (isPlainObject(fallback) && isPlainObject(value)) {
@@ -951,6 +967,8 @@ export const defaultUISettings: UISettings = {
   sidebarVisible: true,
   // 第三栏（正文栏）白色卡片底：默认开 = 现状；关掉透出页面底色
   contentPanelBackground: true,
+  // 视图切换器：默认目前样式（当前视图条 + 视图面板 / 悬浮胶囊）
+  viewSwitcherStyle: "panel",
   pictureLayout: "grid",
   gridStyle: "masonry",
   // 视频视图（issue #11）：默认 auto（原版按宽度自适应），不额外限宽

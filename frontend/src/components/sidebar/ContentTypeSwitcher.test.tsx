@@ -9,6 +9,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ContentTypeSwitcher } from "./ContentTypeSwitcher";
 import type { ContentType } from "@/types/api";
 
+const uiState = vi.hoisted(() => ({
+  viewSwitcherStyle: "panel" as "panel" | "classic",
+}));
+
+vi.mock("@/hooks/useUISettings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useUISettings")>()),
+  useUISettingKey: (key: string) =>
+    key === "viewSwitcherStyle" ? uiState.viewSwitcherStyle : undefined,
+}));
+
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string, options?: { name?: string }) =>
@@ -51,7 +61,10 @@ const ALL_TYPES: ContentType[] = [
   "notification",
 ];
 
-afterEach(cleanup);
+afterEach(() => {
+  uiState.viewSwitcherStyle = "panel";
+  cleanup();
+});
 
 function renderSwitcher(
   types: ContentType[],
@@ -180,6 +193,94 @@ describe("ContentTypeSwitcher「当前视图条 + 视图面板」重做（2026-1
     expect(items[0]!.textContent).toContain("238");
     expect(items[5]!.textContent).toContain("content_type.notification");
     expect(items[5]!.textContent).toContain("1123");
+  });
+
+  it("选中 tile 不再显示右上角勾选图标，只靠底色表示当前", async () => {
+    renderSwitcher(ALL_TYPES, { active: "video" });
+    const { board } = await openBoard();
+    const video = within(board)
+      .getAllByTestId("view-switcher-board-item")
+      .find((el) => el.getAttribute("data-type") === "video")!;
+    expect(video.getAttribute("aria-pressed")).toBe("true");
+    expect(video.querySelector("svg.lucide-check")).toBeNull();
+    expect(board.querySelector("svg.lucide-check")).toBeNull();
+  });
+});
+
+describe("ContentTypeSwitcher 之前样式（分段胶囊，2026-12-24）", () => {
+  it("切回之前样式：渲染分段胶囊而不是当前视图条，选中项只保留原样高亮", () => {
+    uiState.viewSwitcherStyle = "classic";
+    const onSelect = vi.fn();
+    renderSwitcher(ALL_TYPES, { active: "video", onSelect });
+    const classic = screen.getByTestId("view-switcher-classic");
+    const items = within(classic).getAllByTestId("view-switcher-classic-item");
+    expect(items).toHaveLength(6);
+    expect(items.find((el) => el.getAttribute("data-type") === "video")!
+      .getAttribute("aria-pressed")).toBe("true");
+    expect(classic.getAttribute("data-layout")).toBe("fit");
+    expect(screen.queryByTestId("view-switcher-trigger")).toBeNull();
+    expect(screen.queryByTestId("view-switcher-board")).toBeNull();
+    // 6 个默认视图以内沿用旧版等分撑满，不改成固定宽度轨道
+    for (const item of items) {
+      expect(item.className).toContain("shrink-0");
+      expect(item.className).toContain("grow");
+    }
+    fireEvent.click(items.find((el) => el.getAttribute("data-type") === "article")!);
+    expect(onSelect).toHaveBeenCalledWith("article");
+  });
+
+  it("之前样式下视图超过 6 个：固定 44px 宽单行横滑，不撑爆侧栏", () => {
+    uiState.viewSwitcherStyle = "classic";
+    const eight = [
+      "article",
+      "social",
+      "picture",
+      "video",
+      "podcast",
+      "notification",
+      "recommend",
+      "favorites",
+    ] as unknown as ContentType[];
+    renderSwitcher(eight);
+    const classic = screen.getByTestId("view-switcher-classic");
+    expect(classic.getAttribute("data-layout")).toBe("rail");
+    expect(classic.className).toContain("overflow-x-auto");
+    expect(classic.className).toContain("overscroll-x-contain");
+    for (const item of within(classic).getAllByTestId("view-switcher-classic-item")) {
+      expect(item.className).toContain("w-11");
+      expect(item.className).toContain("shrink-0");
+    }
+  });
+
+  it("之前样式下插件视图激活时内置项不标当前，插件分组仍保留", () => {
+    uiState.viewSwitcherStyle = "classic";
+    const pluginViews = [
+      {
+        plugin: "alpha",
+        id: "picks",
+        label: "精选",
+        icon: "star",
+        kind: "custom" as const,
+        entry: "index.html",
+      },
+    ];
+    render(
+      <ContentTypeSwitcher
+        contentType="article"
+        counts={counts}
+        onSelect={() => undefined}
+        visibleContentTypes={["article", "video"]}
+        pluginViews={pluginViews}
+        activePluginView="alpha:picks"
+        onSelectPluginView={() => undefined}
+      />,
+    );
+    const items = screen.getAllByTestId("view-switcher-classic-item");
+    expect(items.map((el) => el.getAttribute("aria-pressed"))).toEqual([
+      "false",
+      "false",
+    ]);
+    expect(screen.getByTestId("view-switcher-plugin")).toBeTruthy();
   });
 });
 

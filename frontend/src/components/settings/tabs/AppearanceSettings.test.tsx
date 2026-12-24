@@ -170,6 +170,7 @@ vi.mock("@/hooks/useUISettings", async () => {
     videoColumns: 4,
     videoLayout: "grid",
     contentPanelBackground: true,
+    viewSwitcherStyle: "panel",
   };
   return {
     ...actual,
@@ -631,6 +632,19 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(uiMocks.setUISetting).toHaveBeenCalledWith(
       "contentPanelBackground",
       false,
+    );
+  });
+
+  it("新增「视图切换样式」设置：默认目前样式，可切回之前样式（桌面与移动共用）", () => {
+    render(<AppearanceSettings />);
+
+    const row = rowOf("appearance_reading.view_switcher_style");
+    expect(within(row).getByText("panel")).toBeTruthy();
+    expect(within(row).getByText("classic")).toBeTruthy();
+    fireEvent.click(within(row).getByText("classic"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith(
+      "viewSwitcherStyle",
+      "classic",
     );
   });
 });

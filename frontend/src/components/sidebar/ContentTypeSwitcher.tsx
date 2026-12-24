@@ -1,7 +1,9 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Popover, type ButtonProps } from "@heroui/react";
-import { Check, ChevronsUpDown } from "lucide-react";
+import { ChevronsUpDown } from "lucide-react";
+import { Ripple } from "m3-ripple";
+import { useUISettingKey } from "@/hooks/useUISettings";
 import { cn } from "@/lib/utils";
 import { contentTypeMeta } from "@/lib/content-type-meta";
 import { ViewIcon } from "@/components/automation/ViewIcon";
@@ -48,6 +50,10 @@ interface ContentTypeSwitcherProps {
  *   图标与名称，面板里的内置 tile 不再标成当前，避免同时出现两个选中态。
  * - 这里只放内置内容类型；插件视图仍归分隔线之后的「插件」分组（行样式与
  *   侧栏「保存的筛选视图」同一套 `feedItemStyles`）。
+ *
+ * 2026-12-24：设置里可选「之前样式 / 目前样式」（viewSwitcherStyle）。
+ * 之前样式回退到原 Nextflux 分段胶囊（窄屏/视图特别多时单行横滑），
+ * 目前样式就是上面的当前视图条 + 视图面板；两种样式共用同一套插件分组。
  */
 
 function ViewTriggerContent({
@@ -94,6 +100,8 @@ export function ContentTypeSwitcher({
   onSelectPluginView,
 }: ContentTypeSwitcherProps) {
   const { t } = useTranslation();
+  const viewSwitcherStyle = useUISettingKey("viewSwitcherStyle");
+  const isClassic = viewSwitcherStyle === "classic";
   const [open, setOpen] = useState(false);
   const boardTitleId = useId();
 
@@ -115,6 +123,9 @@ export function ContentTypeSwitcher({
   const activeLabel = t(activeMeta.labelKey);
   const activeCount = counts[contentType] ?? 0;
   const switchable = visible.length > 1 || (visible.length > 0 && pluginActive);
+  // 之前样式的分段胶囊：默认 6 个视图按原样等分撑满；> 6 个改固定 44px 宽单行横滑，
+  // 后续再加推荐 / 收藏也不会把胶囊撑爆或挤成看不清的小块。
+  const classicScrollable = visible.length > 6;
   const triggerLabel = t("content_type.switch_view_label", {
     // 名称里带上笔数，读屏聚焦触发条时不会漏掉未读计数
     name: pluginActive ? activePlugin.label : `${activeLabel} ${activeCount}`,
@@ -128,7 +139,54 @@ export function ContentTypeSwitcher({
   return (
     <div className="relative mb-1 mt-2 px-1">
       <div data-testid="view-switcher-builtin">
-        {visible.length > 0 && !switchable ? (
+        {isClassic && visible.length > 0 ? (
+          <div
+            data-testid="view-switcher-classic"
+            data-layout={classicScrollable ? "rail" : "fit"}
+            className={cn(
+              "flex h-12 items-center gap-1 rounded-xl bg-secondary/50 p-1",
+              classicScrollable
+                ? "overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                : "overflow-hidden",
+            )}
+          >
+            {visible.map((type) => {
+              const { icon: Icon, labelKey } = contentTypeMeta[type];
+              const isActive = !pluginActive && contentType === type;
+              const label = t(labelKey);
+              const count = counts[type] ?? 0;
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  data-testid="view-switcher-classic-item"
+                  data-type={type}
+                  aria-label={`${label} ${count}`}
+                  aria-pressed={isActive}
+                  title={label}
+                  onClick={() => handlePick(type)}
+                  className={cn(
+                    "relative flex h-full flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg outline-none transition-all duration-200 focus-visible:ring-2 focus-visible:ring-ring",
+                    classicScrollable ? "w-11 shrink-0" : "shrink-0 grow",
+                    isActive
+                      ? "bg-card text-foreground shadow-nf"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Ripple hoverOpacity={0} pressedOpacity={0.05} duration={100} />
+                  <Icon
+                    className={cn("size-[1.125rem]", isActive && "text-primary")}
+                  />
+                  <div className="text-[0.625rem] font-medium leading-none tabular-nums">
+                    {count}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
+        {!isClassic && visible.length > 0 && !switchable ? (
           <div className={cn(TRIGGER_CLASS, "cursor-default")}>
             <ViewTriggerContent
               icon={<ActiveIcon className="size-[1.125rem]" />}
@@ -139,7 +197,7 @@ export function ContentTypeSwitcher({
           </div>
         ) : null}
 
-        {switchable ? (
+        {!isClassic && switchable ? (
           <Popover.Root isOpen={open} onOpenChange={setOpen}>
             <Popover.Trigger
               render={(triggerProps) => {
@@ -234,12 +292,6 @@ export function ContentTypeSwitcher({
                             {counts[type]}
                           </span>
                         </span>
-                        {isActive ? (
-                          <Check
-                            className="absolute right-1.5 top-1.5 size-3 text-primary"
-                            aria-hidden="true"
-                          />
-                        ) : null}
                       </button>
                     );
                   })}
