@@ -92,7 +92,16 @@ func pluginPermissionWords() []string {
 // capabilityPermission 一个注册能力 key 需要哪个能力词。
 // 词表与授权存储是通用机制；这里只是宿主对「自己注册的能力」定的门。
 // 未知 key 一律要求「它自己就是一个合法的能力词」，否则拒绝（不默认放行）。
+//
+// key 先裁空白再认：与 area 门禁（areaPermitted / permissionsSatisfied）同一口径 —— 宿主归一化
+// （sdk/plugin/area.go 的 validateAreaContribution）认带空白的词合法，授权链路
+// （declaredPluginGrants / SetPluginGrants / effectivePermissions）存的又全是裁过的词，
+// 这里不裁的话，登记成 " theme.write " 的能力会「授权页显示正常、area 贡献能渲染、
+// 按 key 派发却永远被判没有这个能力」，且没有任何提示。
+// 裁完是空串 / 仍不是能力词的 key 照旧返回 ("", false)（不放宽）；注册表按 key 精确匹配
+// （HasCapability / DispatchCapability）不在本次改动范围内，派发仍用调用方给的原样 key。
 func capabilityPermission(key string) (string, bool) {
+	key = strings.TrimSpace(key)
 	switch key {
 	case plugin.CapabilityKeyEntryProcess, plugin.CapabilityKeyRenderDecorate:
 		return plugin.PermissionEntriesRead, true
