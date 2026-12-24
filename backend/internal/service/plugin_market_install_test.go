@@ -161,6 +161,58 @@ func seedOldPlugin(t *testing.T, env *marketTestEnv, id, version string, setting
 	require.NoError(t, env.repo.Upsert(context.Background(), id, false))
 }
 
+// pluginZipWithManifest 造一个带 permissions / network.hosts 的最小插件包（权限确认与更新用例）。
+func pluginZipWithManifest(t *testing.T, id, version string, bin []byte, permissions, hosts []string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	manifest := map[string]any{
+		"id": id, "name": "测试插件", "version": version, "transport": "http",
+		"entrypoint": "./" + id, "autostart": false,
+	}
+	if len(permissions) > 0 {
+		manifest["permissions"] = permissions
+	}
+	if len(hosts) > 0 {
+		manifest["network"] = map[string]any{"hosts": hosts}
+	}
+	raw, err := json.Marshal(manifest)
+	require.NoError(t, err)
+	w, err := zw.Create("plugin.json")
+	require.NoError(t, err)
+	_, err = w.Write(raw)
+	require.NoError(t, err)
+	w, err = zw.Create(id)
+	require.NoError(t, err)
+	_, err = w.Write(bin)
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+// seedOldManagedPlugin 摆一个已装旧版插件（可执行的 pluginsrv 二进制 + 带权限声明的 manifest），
+// 返回后由调用方走 Catalog / SetPluginGrants / SetEnabled 走完「已确认并启用」的现状。
+func seedOldManagedPlugin(t *testing.T, env *marketTestEnv, id, version string, bin []byte, permissions, hosts []string) {
+	t.Helper()
+	dir := filepath.Join(env.pluginsDir, id)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	manifest := map[string]any{
+		"id": id, "name": "测试插件", "version": version, "transport": "http",
+		"entrypoint": "./" + id,
+	}
+	if len(permissions) > 0 {
+		manifest["permissions"] = permissions
+	}
+	if len(hosts) > 0 {
+		manifest["network"] = map[string]any{"hosts": hosts}
+	}
+	raw, err := json.Marshal(manifest)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "plugin.json"), raw, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, id), bin, 0o755))
+	require.NoError(t, env.repo.Upsert(context.Background(), id, false))
+}
+
 // catalogVersion 取清单里某插件的版本；插件不存在返回空串。
 func catalogVersion(items []plugin.CatalogItem, id string) string {
 	for _, it := range items {
@@ -291,6 +343,65 @@ func TestInstallFromMarket_UpdateKeepsSettings(t *testing.T) {
 	manifest, err := os.ReadFile(filepath.Join(env.pluginsDir, "bark", "plugin.json"))
 	require.NoError(t, err)
 	require.Contains(t, string(manifest), "2.0.0", "目录里应是新版本")
+}
+
+// TestInstallFromMarket_UpdateUnchangedDeclAutoEnables 更新时声明未变（且之前已确认过）：
+// 保留授权行，沿用原行为自动启用。
+func TestInstallFromMarket_UpdateUnchangedDeclAutoEnables(t *testing.T) {
+	bin, err := os.ReadFile(pluginsrvBinary(t))
+	require.NoError(t, err)
+	pkg := pluginZipWithManifest(t, "evolve", "2.0.0", bin, []string{"network"}, []string{"api.example.com"})
+	ts := marketServer(t, pkg, "evolve", "2.0.0", "official", true)
+	env := newMarketTestEnv(t, ts)
+	ctx := context.Background()
+
+	// 现状：旧版 1.0.0 已确认（全量授权）并启用。
+	seedOldManagedPlugin(t, env, "evolve", "1.0.0", bin, []string{"network"}, []string{"api.example.com"})
+	_, err = env.svc.Catalog(ctx)
+	require.NoError(t, err)
+	grantSvc, ok := env.svc.(service.PluginGrantsService)
+	require.True(t, ok)
+	_, err = grantSvc.SetPluginGrants(ctx, "evolve", []string{"network"}, []string{"api.example.com"}, "user")
+	require.NoError(t, err)
+	_, err = env.svc.SetEnabled(ctx, "evolve", true)
+	require.NoError(t, err)
+
+	_, err = asMarket(t, env.svc).InstallFromMarket(ctx, "evolve", "")
+	require.NoError(t, err)
+	require.Equal(t, "2.0.0", manifestVersion(t, filepath.Join(env.pluginsDir, "evolve")))
+	require.True(t, env.reg.Enabled("evolve"), "声明未变且已确认过的更新沿用自动启用")
+}
+
+// TestInstallFromMarket_UpdateNewDeclStaysDisabled 更新新增声明权限：旧授权行保留，
+// 但不自动启用（留给前端按 grants.consentRequired 弹确认）。
+func TestInstallFromMarket_UpdateNewDeclStaysDisabled(t *testing.T) {
+	bin, err := os.ReadFile(pluginsrvBinary(t))
+	require.NoError(t, err)
+	pkg := pluginZipWithManifest(t, "evolve", "2.0.0", bin, []string{"network", "feeds:read"}, []string{"api.example.com"})
+	ts := marketServer(t, pkg, "evolve", "2.0.0", "official", true)
+	env := newMarketTestEnv(t, ts)
+	ctx := context.Background()
+
+	seedOldManagedPlugin(t, env, "evolve", "1.0.0", bin, []string{"network"}, []string{"api.example.com"})
+	_, err = env.svc.Catalog(ctx)
+	require.NoError(t, err)
+	grantSvc, ok := env.svc.(service.PluginGrantsService)
+	require.True(t, ok)
+	_, err = grantSvc.SetPluginGrants(ctx, "evolve", []string{"network"}, []string{"api.example.com"}, "user")
+	require.NoError(t, err)
+	_, err = env.svc.SetEnabled(ctx, "evolve", true)
+	require.NoError(t, err)
+
+	_, err = asMarket(t, env.svc).InstallFromMarket(ctx, "evolve", "")
+	require.NoError(t, err)
+	require.Equal(t, "2.0.0", manifestVersion(t, filepath.Join(env.pluginsDir, "evolve")))
+	require.False(t, env.reg.Enabled("evolve"), "新增声明权限的更新必须保持停用，等前端弹确认")
+
+	grants, err := grantSvc.PluginGrants(ctx, "evolve")
+	require.NoError(t, err)
+	require.True(t, grants.ConsentRequired)
+	require.ElementsMatch(t, []string{"network"}, grants.Granted, "旧授权行保留")
+	require.ElementsMatch(t, []string{"network", "feeds:read"}, grants.Declared)
 }
 
 // TestInstallFromMarket_UpdateChecksumFailureKeepsOld 更新时新包校验失败（早于归档）：

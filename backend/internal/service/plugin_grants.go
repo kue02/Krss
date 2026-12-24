@@ -283,8 +283,8 @@ func grantedPermissionWords(effective map[string]bool, permissions []string) []s
 // findAreaContribution 统一形状的区域贡献里有没有声明这个动作（K0 · F1）。
 // surface = area；命中顺序：入口动作 → 数据源查询动作 → 行内动作。
 // 返回该贡献与「这次调用所需的能力词」（入口/查询 = 贡献级；行内 = 贡献级 ∪ 行内动作级）。
-// 能力词按声明顺序去重：贡献级与行内动作级常声明同一个词，不去重后未授权报错里
-// 会把它列两遍（门禁语义不变 —— 重复项本来就逐条校验，不重复后仍是逐条校验）。
+// 能力词按声明顺序去重：贡献级与行内动作级常声明同一个词，不去重的话未授权报错里
+// 会把它列两遍（门禁语义不变 —— 重复项本来就逐条校验，去重后仍是逐条校验）。
 func findAreaContribution(items []plugin.AreaContribution, surface plugin.Surface, actionID string) (plugin.AreaContribution, []string, bool) {
 	for _, item := range items {
 		if string(item.Area) != string(surface) {
@@ -426,7 +426,8 @@ func (s *pluginService) PluginGrants(ctx context.Context, pluginID string) (Plug
 
 // SetPluginGrants 把一个插件的授权同步成用户给的那一份（逐条开/关）。
 // 只能授予 manifest 声明过的内容：请求里出现声明之外的词或域名一律 400，绝不放大。
-// 保存成功的同时把当前声明的完整快照记为「已确认」（用户在面板保存过 = 看过声明）。
+// 只有把当前声明的全部可授予能力词与域名都授予了，才把当前声明记为「已确认」（同意快照）；
+// 部分 / 空保存不写快照，不能用来绕过首次启用的权限确认。
 func (s *pluginService) SetPluginGrants(ctx context.Context, pluginID string, capabilities, hosts []string, grantedBy string) (PluginGrants, error) {
 	if s.grants == nil {
 		return PluginGrants{}, ErrPluginHostOpsUnavailable
@@ -501,11 +502,50 @@ func (s *pluginService) SetPluginGrants(ctx context.Context, pluginID string, ca
 	if err := s.grants.Sync(ctx, pluginID, rows); err != nil {
 		return PluginGrants{}, err
 	}
-	// 保存授权 = 用户看过当前声明：记下完整声明快照（含被关掉的项），后续停用再启用不重复弹。
-	if err := s.grants.SetConsent(ctx, pluginID, consentSnapshotJSON(declared, declaredHosts)); err != nil {
-		return PluginGrants{}, err
+	// 只有把当前声明的全部能力词与域名都授予了（点「允许」/ 逐项全开），才记为「已确认声明」。
+	// 部分 / 空保存不写同意快照：首次安装时这样保存仍过不了启用门禁（确认后必须全开）；
+	// 已确认过的插件之后在面板关掉单项，旧快照仍覆盖当前声明，停用再启用不重复弹。
+	if allDeclaredGranted(declared, grantedValues(rows, repository.PluginGrantKindCapability),
+		declaredHosts, grantedValues(rows, repository.PluginGrantKindHost)) {
+		if err := s.grants.SetConsent(ctx, pluginID, consentSnapshotJSON(declared, declaredHosts)); err != nil {
+			return PluginGrants{}, err
+		}
 	}
 	return s.PluginGrants(ctx, pluginID)
+}
+
+// allDeclaredGranted 这次保存是否覆盖了当前声明的全部可授予能力词与域名。
+func allDeclaredGranted(declaredCaps, grantedCaps, declaredHosts, grantedHosts []string) bool {
+	capSet := make(map[string]bool, len(grantedCaps))
+	for _, c := range grantedCaps {
+		capSet[c] = true
+	}
+	for _, c := range declaredCaps {
+		if !capSet[c] {
+			return false
+		}
+	}
+	hostSet := make(map[string]bool, len(grantedHosts))
+	for _, h := range grantedHosts {
+		hostSet[h] = true
+	}
+	for _, h := range declaredHosts {
+		if !hostSet[h] {
+			return false
+		}
+	}
+	return true
+}
+
+// grantedValues 从待写入的授权行里挑出某一 kind 的值（用于判断这次保存是否覆盖了全部声明）。
+func grantedValues(rows []repository.PluginGrant, kind string) []string {
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.Kind == kind {
+			out = append(out, row.Value)
+		}
+	}
+	return out
 }
 
 // InvokeCapability 宿主按 key 派发一个插件主动注册的能力（K0 · F3）。

@@ -197,12 +197,22 @@ function fromNested(record: Record<string, unknown>): PluginGrants | null {
   }
 
   const descriptions = asDescriptions(record);
-  const capabilityEntries = declaredCaps.map((value) => {
-    const hit = capMap.get(value);
-    return hit
-      ? { value, granted: true, source: hit.source, description: descriptions[value] }
-      : { value, granted: false, source: null, description: descriptions[value] };
-  });
+  const unknownCaps = asStringArray(record.unknownCapabilities) ?? [];
+  const capabilityEntries = [
+    ...declaredCaps.map((value) => {
+      const hit = capMap.get(value);
+      return hit
+        ? { value, granted: true, source: hit.source, description: descriptions[value] }
+        : { value, granted: false, source: null, description: descriptions[value] };
+    }),
+    ...unknownCaps.map((value) => ({
+      value,
+      granted: false,
+      source: null,
+      description: descriptions[value],
+      unknown: true,
+    })),
+  ];
   const hostEntries = declaredHosts.map((value) => {
     const hit = hostMap.get(value);
     return hit
@@ -218,7 +228,7 @@ function fromNested(record: Record<string, unknown>): PluginGrants | null {
     granted: grantedCaps.map((row) => row.value),
     hostsDeclared: declaredHosts,
     hostsGranted: grantedHosts.map((row) => row.value),
-    unknownCapabilities: asStringArray(record.unknownCapabilities) ?? [],
+    unknownCapabilities: unknownCaps,
     consentRequired: asBoolean(record.consentRequired),
     descriptions,
     capabilityEntries,

@@ -10,7 +10,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { fetchPluginAreas, fetchPluginGrants, savePluginGrants } from "./api";
+import { fetchPluginGrants, savePluginGrants } from "./api";
+import { refreshPluginAreas } from "./useAreas";
 import {
   emptyGrants,
   type GrantEntry,
@@ -51,10 +52,10 @@ export function PluginGrantsPanel({ pluginId }: { pluginId: string }) {
   if (!loaded) return null;
 
   const total = grants.capabilityEntries.length + grants.hostEntries.length;
-  const grantedCount = [
-    ...grants.capabilityEntries,
-    ...grants.hostEntries,
-  ].filter((row) => row.granted).length;
+  // 内置插件不逐条授权，声明即视为已授予（与开关禁用态一致）。
+  const grantedCount = grants.builtin
+    ? total
+    : [...grants.capabilityEntries, ...grants.hostEntries].filter((row) => row.granted).length;
 
   const persist = async (old: PluginGrants, next: PluginGrants) => {
     setSaving(true);
@@ -66,8 +67,9 @@ export function PluginGrantsPanel({ pluginId }: { pluginId: string }) {
         hosts: next.hostEntries.filter((row) => row.granted).map((row) => row.value),
       });
       setGrants(saved);
-      // 授权变了 ⇒ 贡献级 requirePermissions 的下发结果也变了：重新拉一次 areas 贡献表。
-      await fetchPluginAreas();
+      // 授权变了 ⇒ 贡献级 requirePermissions 的下发结果也变了：重新拉一次 areas 贡献表
+      // （必须走 useAreas 的 refreshPluginAreas，才会更新模块级缓存并通知各挂点）。
+      await refreshPluginAreas();
     } catch (error) {
       showToast(
         `${t("plugin_grants.save_failed")}：${error instanceof Error ? error.message : ""}`,
@@ -110,8 +112,17 @@ export function PluginGrantsPanel({ pluginId }: { pluginId: string }) {
   const renderRow = (kind: "capability" | "host", entry: GrantEntry) => {
     const disabled = grants.builtin || entry.unknown;
     const sourceLabel = entry.source ? t(`plugin_grants.source.${entry.source}`) : t("plugin_grants.ungranted");
-    const label = entry.unknown ? t("plugin_grants.unknown") : describe(entry);
-    const isWildcard = kind === "host" && entry.value === "*";
+    const isHost = kind === "host";
+    const isWildcard = isHost && entry.value === "*";
+    // 能力词：人话说明为主、原始词为次级小字；域名：直接显示域名（通配 * 换成说明 + 星号），不重复渲染两遍。
+    const label = entry.unknown
+      ? t("plugin_grants.unknown")
+      : isHost
+        ? isWildcard
+          ? t("plugin_grants.wildcard_host")
+          : entry.value
+        : describe(entry);
+    const showCode = !isHost || isWildcard;
     return (
       <div
         key={`${kind}:${entry.value}`}
@@ -131,12 +142,9 @@ export function PluginGrantsPanel({ pluginId }: { pluginId: string }) {
                 className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
               >
                 <span className="truncate text-xs text-foreground">{label}</span>
-                <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
-                  {entry.value}
-                </span>
-                {isWildcard && (
-                  <span className="shrink-0 text-[10.5px] text-muted-foreground">
-                    {t("plugin_grants.wildcard_host")}
+                {showCode && (
+                  <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+                    {entry.value}
                   </span>
                 )}
               </span>
@@ -146,7 +154,7 @@ export function PluginGrantsPanel({ pluginId }: { pluginId: string }) {
         </TooltipProvider>
         <HeroSwitch
           isSelected={entry.granted}
-          isDisabled={disabled}
+          isDisabled={disabled || saving}
           onChange={() => toggleEntry(kind, entry.value)}
           aria-label={label}
         />

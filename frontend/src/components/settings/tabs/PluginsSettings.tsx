@@ -689,6 +689,8 @@ export function PluginsSettings() {
     name: string;
     grants: PluginGrants;
   } | null>(null);
+  // 权限确认成功后授权变了：给授权面板换 key 重挂，摘要立刻变全开（面板自己不会收到外部变更）。
+  const [grantsEpoch, setGrantsEpoch] = useState(0);
   // 详情弹窗：存整条市场项而不是 id —— 弹窗要读 readmeHtml / homepage，
   // 只存 id 的话市场清单刷新一次（如安装完重拉）弹窗内容就跟着变空了。
   const [detailItem, setDetailItem] = useState<MarketPlugin | null>(null);
@@ -942,6 +944,7 @@ export function PluginsSettings() {
         hosts: pending.grants.hostEntries.map((entry) => entry.value),
       });
       await setEnabled(pending.pluginId, true);
+      setGrantsEpoch((epoch) => epoch + 1);
       setPendingConsent(null);
     } catch (e: unknown) {
       setListError(
@@ -1215,8 +1218,8 @@ export function PluginsSettings() {
                         </div>
 
                         {/* 授权开关（K0 · F3）：声明 ≠ 授权，逐条开/关；没声明任何能力就整块不出现 */}
-                        {/* key=plugin.id：换插件时整块重挂，状态（草稿 / 加载）不串到下一个插件上 */}
-                        <PluginGrantsPanel key={plugin.id} pluginId={plugin.id} />
+                        {/* key=plugin.id:epoch：换插件时整块重挂；权限确认允许后 epoch+1 重挂，摘要立刻变全开 */}
+                        <PluginGrantsPanel key={`${plugin.id}:${grantsEpoch}`} pluginId={plugin.id} />
 
                         {/* 选项：启用且有设置段时直接接在分组内，用一条分隔线与卡头分开；
                             段自身的标题/说明就是这组选项的标签，不再另加小标题或底色面板 */}
@@ -1471,9 +1474,11 @@ export function PluginsSettings() {
                             <span className="text-foreground">
                               {host === "*" ? t("plugin_grants.wildcard_host") : host}
                             </span>
-                            <code className="text-[11px] text-muted-foreground">
-                              {host}
-                            </code>
+                            {host === "*" && (
+                              <code className="text-[11px] text-muted-foreground">
+                                {host}
+                              </code>
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -1546,10 +1551,12 @@ export function PluginsSettings() {
                               className="flex items-baseline justify-between gap-2"
                             >
                               <span className="text-foreground">
-                                {describePermission(
-                                  entry.value,
-                                  pendingConsent.grants.descriptions,
-                                )}
+                                {entry.unknown
+                                  ? t("plugin_grants.unknown")
+                                  : describePermission(
+                                      entry.value,
+                                      pendingConsent.grants.descriptions,
+                                    )}
                               </span>
                               <code className="text-[11px] text-muted-foreground">
                                 {entry.value}
@@ -1575,9 +1582,11 @@ export function PluginsSettings() {
                                   ? t("plugin_grants.wildcard_host")
                                   : entry.value}
                               </span>
-                              <code className="text-[11px] text-muted-foreground">
-                                {entry.value}
-                              </code>
+                              {entry.value === "*" && (
+                                <code className="text-[11px] text-muted-foreground">
+                                  {entry.value}
+                                </code>
+                              )}
                             </li>
                           ))}
                         </ul>

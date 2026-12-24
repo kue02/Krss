@@ -470,9 +470,11 @@ func (s *pluginService) ensureExternal(ctx context.Context) {
 
 // ensureGrantsReady 读授权前把内置 / 外部清单对齐（幂等；失败不挡读，退化成注册表默认值并留日志）。
 func (s *pluginService) ensureGrantsReady(ctx context.Context) {
-	if err := s.ensureBuiltin(ctx); err != nil {
-		logger.Warn("plugin grants ensure builtin failed",
-			"module", "service", "action", "grants", "resource", "plugin", "result", "degraded", "error", err)
+	if s.plugins != nil {
+		if err := s.ensureBuiltin(ctx); err != nil {
+			logger.Warn("plugin grants ensure builtin failed",
+				"module", "service", "action", "grants", "resource", "plugin", "result", "degraded", "error", err)
+		}
 	}
 	s.ensureExternal(ctx)
 }

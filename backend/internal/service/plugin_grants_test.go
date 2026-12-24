@@ -340,3 +340,32 @@ func TestPluginGrants_内置插件不需要确认(t *testing.T) {
 	require.True(t, result.Builtin)
 	require.False(t, result.ConsentRequired)
 }
+
+// ⑫ 部分 / 空保存不能写同意快照、不能绕过启用门禁；全部声明都授予后才算已确认。
+func TestPluginGrants_部分保存不能绕过启用确认(t *testing.T) {
+	f := newGrantsFixture(t)
+	f.install(t, grantsSpec{id: "demo", permissions: []string{"feeds:read", "network"}, hosts: []string{"example.com"}})
+	f.boot(t)
+	f.catalog(t)
+
+	// 只授一半（缺 network 与域名）→ 不算看过/同意当前声明。
+	grants, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "demo", []string{"feeds:read"}, nil, "user")
+	require.NoError(t, err)
+	require.True(t, grants.ConsentRequired, "部分授予不能记为已确认")
+	_, err = f.svc.SetEnabled(context.Background(), "demo", true)
+	require.ErrorIs(t, err, service.ErrPluginConsentRequired)
+
+	// 空保存也不能绕过。
+	grants, err = f.grantsSvc(t).SetPluginGrants(context.Background(), "demo", nil, nil, "user")
+	require.NoError(t, err)
+	require.True(t, grants.ConsentRequired, "空保存不能记为已确认")
+
+	// 全量授予后才算确认，可以启用。
+	grants, err = f.grantsSvc(t).SetPluginGrants(context.Background(), "demo",
+		[]string{"feeds:read", "network"}, []string{"example.com"}, "user")
+	require.NoError(t, err)
+	require.False(t, grants.ConsentRequired)
+	_, err = f.svc.SetEnabled(context.Background(), "demo", true)
+	require.NoError(t, err)
+	require.True(t, f.reg.Enabled("demo"))
+}

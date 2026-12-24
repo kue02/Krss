@@ -109,7 +109,8 @@ describe("PluginGrantsPanel", () => {
 
     await waitFor(() => expect(screen.getAllByText("feeds:read").length).toBeGreaterThan(0));
     expect(screen.getAllByText("network").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("example.com").length).toBeGreaterThan(0);
+    // 域名行只渲染一次域名（不重复成「example.com example.com」）
+    expect(screen.getAllByText("example.com")).toHaveLength(1);
     expect(screen.getByText("plugin_grants.capabilities")).toBeTruthy();
     expect(screen.getByText("plugin_grants.hosts")).toBeTruthy();
 

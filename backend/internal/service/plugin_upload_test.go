@@ -85,6 +85,24 @@ func TestInstallPackage_InstallsZipAndStaysDisabled(t *testing.T) {
 	require.Contains(t, string(manifest), `"hello-pack"`)
 }
 
+func TestInstallPackage_RejectsUnknownPermissionWord(t *testing.T) {
+	svc, _ := newUploadTestService(t, t.TempDir())
+	payload := buildPluginZip(t, map[string]string{
+		"plugin.json": `{"id":"odd-pack","name":"怪词","version":"0.1.0","transport":"http","entrypoint":"./odd-pack","permissions":["feeds:read","comments.read"]}`,
+		"odd-pack":    "#!/bin/sh\n",
+	})
+	_, err := svc.(packageInstaller).InstallPackage(context.Background(), "odd.zip", bytes.NewReader(payload), int64(len(payload)))
+	require.ErrorIs(t, err, service.ErrPluginPackageInvalid, "manifest 里的未知权限词必须拒收")
+
+	// 内部词 settings 仍放行（插件读写自身设置用），已装/上传不拦。
+	okPayload := buildPluginZip(t, map[string]string{
+		"plugin.json": `{"id":"settings-pack","name":"内部词","version":"0.1.0","transport":"http","entrypoint":"./settings-pack","permissions":["feeds:read","settings"]}`,
+		"settings-pack": "#!/bin/sh\n",
+	})
+	_, err = svc.(packageInstaller).InstallPackage(context.Background(), "settings.zip", bytes.NewReader(okPayload), int64(len(okPayload)))
+	require.NoError(t, err)
+}
+
 func TestInstallPackage_RejectsPathTraversal(t *testing.T) {
 	svc, _ := newUploadTestService(t, t.TempDir())
 	payload := buildPluginZip(t, map[string]string{

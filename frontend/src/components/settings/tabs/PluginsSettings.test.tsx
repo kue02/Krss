@@ -7,6 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { PluginsSettings } from "./PluginsSettings";
+import { ApiError } from "@/api";
 import type { PluginMeta, PluginSection } from "@/plugins/types";
 
 const mocks = vi.hoisted(() => ({
@@ -251,6 +252,7 @@ describe("设置 → 插件（55-8）", () => {
 
     fireEvent.click(screen.getByRole("switch"));
     await screen.findByText("plugins.consent_title");
+    const grantsFetchesBefore = mocks.fetchPluginGrants.mock.calls.length;
     fireEvent.click(screen.getByText("plugins.consent_confirm"));
 
     await waitFor(() =>
@@ -260,6 +262,50 @@ describe("设置 → 插件（55-8）", () => {
       }),
     );
     await waitFor(() => expect(mocks.setPluginEnabled).toHaveBeenCalledWith("demo-ext", true));
+    // 允许后授权面板换 key 重挂：重新拉一次 grants，摘要立刻反映全开。
+    await waitFor(() =>
+      expect(mocks.fetchPluginGrants.mock.calls.length).toBeGreaterThan(grantsFetchesBefore),
+    );
+  });
+
+  it("启用竞态（后端回 409 plugin_consent_required）⇒ 自动转入权限确认弹窗", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({ id: "demo-ext", name: "Demo Ext", builtin: false, transport: "http", enabled: false }),
+    ]);
+    // 首次拉取显示不需要确认；PATCH 时后端回 409，之后重拉拿到需要确认的声明。
+    mocks.fetchPluginGrants.mockResolvedValue({ ...consentGrants("demo-ext"), consentRequired: false });
+    mocks.setPluginEnabled.mockImplementationOnce(async () => {
+      mocks.fetchPluginGrants.mockResolvedValue(consentGrants("demo-ext"));
+      throw new ApiError("plugin consent required", 409, "plugin_consent_required");
+    });
+    render(<PluginsSettings />);
+    await screen.findByText("Demo Ext");
+
+    fireEvent.click(screen.getByRole("switch"));
+
+    await screen.findByText("plugins.consent_title");
+    expect(mocks.setPluginEnabled).toHaveBeenCalledWith("demo-ext", true);
+    expect(mocks.savePluginGrants).not.toHaveBeenCalled();
+  });
+
+  it("确认弹窗保存授权失败 ⇒ 保持停用（不调用启用）", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({ id: "demo-ext", name: "Demo Ext", builtin: false, transport: "http", enabled: false }),
+    ]);
+    mocks.fetchPluginGrants.mockResolvedValue(consentGrants("demo-ext"));
+    mocks.savePluginGrants.mockRejectedValue(new Error("未知能力词"));
+    render(<PluginsSettings />);
+    await screen.findByText("Demo Ext");
+
+    fireEvent.click(screen.getByRole("switch"));
+    await screen.findByText("plugins.consent_title");
+    fireEvent.click(screen.getByText("plugins.consent_confirm"));
+
+    await waitFor(() =>
+      expect(screen.getByText("plugins.consent_failed(reason=未知能力词)")).toBeTruthy(),
+    );
+    expect(mocks.setPluginEnabled).not.toHaveBeenCalled();
+    expect(screen.getByText("plugins.consent_title")).toBeTruthy();
   });
 
   it("停用后再启用（声明未变）：不弹窗，直接启用", async () => {
