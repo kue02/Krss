@@ -5,7 +5,6 @@ import { Chip } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { useIsR18 } from "@/hooks/useIsR18";
 import { R18Blur } from "@/components/r18/R18Blur";
-import { apiUrl } from "@/lib/server-url";
 import { useAuthedImageUrl } from "@/lib/use-authed-image";
 import { getEntryImages } from "@/lib/extract-images";
 import { getProxiedImageUrl } from "@/lib/image-proxy";
@@ -20,7 +19,6 @@ import {
   useImageDimensionsStore,
   useImageFailed,
 } from "@/stores/image-dimensions-store";
-import { FeedIcon } from "@/components/ui/feed-icon";
 import { useEntrySourceJump } from "@/components/entry-list/entry-source-jump";
 import { MachineTranslatedBadge } from "@/components/entry-list/machine-translated-badge";
 import { useTranslationStore } from "@/stores/translation-store";
@@ -58,6 +56,82 @@ interface PictureItemProps {
 
 // Default 3:4 vertical aspect ratio for uncached images
 const DEFAULT_RATIO = 3 / 4;
+
+/** 向上叠最多露几层背层（再多也看不出来，格子顶部空间也有限） */
+const STACK_MAX_LAYERS = 3;
+
+/**
+ * 向上叠的背层（像箱子里的文件，从封面上沿探出来）：
+ * 下标 0 = 紧贴封面的那一层，越往后越窄、探得越高（10 / 19 / 28px）。
+ * `pad` = 封面为了让出背层而留的顶部空间（不占图片本身的高度）。
+ *
+ * 悬停两段式，只动 transform、不触发重排：
+ *   1. 外层先整体抬升（lift，无延迟，150ms）；
+ *   2. 内层稍后再倾斜展开（tilt，延迟 100ms，150ms）—— 先「启动」再「展开」。
+ * 抬升量按「不压到上一格的图下说明」取：最远一层升到顶也只到两格之间的空隙里。
+ *
+ * `clip` = 背层容器从封面顶上沿往下藏多深：正常是封面顶上沿再往下 24px（被封面盖住，
+ * 悬停倾斜时底角也不会从封面下沿露出来）；图片特别矮（宽幅横幅）时退到离底 16px，
+ * 保证纸片始终贴着封面、不会悬空露出一条缝。
+ */
+const STACK_LAYERS: Record<
+  1 | 2 | 3,
+  {
+    pad: string;
+    clip: string;
+    layers: { box: string; lift: string; tilt: string }[];
+  }
+> = {
+  1: {
+    pad: "pt-3",
+    clip: "bottom-[max(16px,calc(100%_-_36px))]",
+    layers: [
+      {
+        box: "inset-x-1.5 top-0.5",
+        lift: "group-hover:-translate-y-1.5",
+        tilt: "",
+      },
+    ],
+  },
+  2: {
+    pad: "pt-[22px]",
+    clip: "bottom-[max(16px,calc(100%_-_46px))]",
+    layers: [
+      {
+        box: "inset-x-1.5 top-3",
+        lift: "group-hover:-translate-y-1.5",
+        tilt: "group-hover:-rotate-[2.5deg]",
+      },
+      {
+        box: "inset-x-3 top-[3px]",
+        lift: "group-hover:-translate-y-3",
+        tilt: "group-hover:rotate-[2.5deg]",
+      },
+    ],
+  },
+  3: {
+    pad: "pt-8",
+    clip: "bottom-[max(16px,calc(100%_-_56px))]",
+    layers: [
+      {
+        box: "inset-x-1.5 top-[22px]",
+        lift: "group-hover:-translate-y-1.5",
+        tilt: "group-hover:-rotate-3",
+      },
+      {
+        box: "inset-x-3 top-[13px]",
+        lift: "group-hover:-translate-y-[9px]",
+        tilt: "",
+      },
+      {
+        box: "inset-x-[18px] top-1",
+        lift: "group-hover:-translate-y-3",
+        tilt: "group-hover:rotate-3",
+      },
+    ],
+  },
+};
+
 export const PictureItem = memo(function PictureItem({
   entry,
   feed,
@@ -87,13 +161,11 @@ export const PictureItem = memo(function PictureItem({
   );
 
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
-  const [iconError, setIconError] = useState(false);
   const imgRef = useRef<HTMLImageElement>(null);
   // 按「哪张图加载完了」记状态：同一格子复用成别的图片时自动回到未加载态
   const imageLoaded = Boolean(imageSrc) && loadedSrc === imageSrc;
 
-  const showIcon = feed?.iconPath && !iconError;
-  /* 52-4：底部来源行的图标 + 源名可点（行为与文章卡片同一份） */
+  /* 52-4：图下来源行里的源名可点（行为与文章卡片同一份） */
   const { sourceProps } = useEntrySourceJump(feed, onSelectFeedFromEntry);
   const r18 = useIsR18(entry.feedId);
 
@@ -109,6 +181,13 @@ export const PictureItem = memo(function PictureItem({
   );
   const stacked = Boolean(stackCount && stackCount > 1);
   const stackTotal = stacked ? (stackCount ?? 0) : 0;
+  const stackLayerCount = Math.min(
+    Math.max(stackTotal - 1, 1),
+    STACK_MAX_LAYERS,
+  ) as 1 | 2 | 3;
+  const stack = STACK_LAYERS[stackLayerCount];
+  /** 多图叠加关闭时一条目占多格：只在首格（图集第 1 张）保留说明，其余格只有图 */
+  const showCaption = imageIndex === 0;
 
   /**
    * 标题译文：与列表卡片同一套读法（`EntryListItem.tsx:417` 范式）：
@@ -179,162 +258,148 @@ export const PictureItem = memo(function PictureItem({
     return null;
   }
 
+  const unreadDot = !entry.read && (
+    <span className="size-1.5 shrink-0 rounded-full bg-orange-500" />
+  );
+
   return (
     <div className="p-1 sm:p-1.5">
       <div
-        className={cn(
-          "group relative cursor-pointer",
-          // 叠层从主卡片底下探出来：给外层留出两张背层的位置
-          stacked && "pb-3",
-        )}
+        className="group relative cursor-pointer"
         onClick={handleClick}
         data-testid="picture-item"
         data-stack-count={stacked ? stackTotal : undefined}
       >
-        {stacked && (
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-0 z-0"
-          >
-            {/* 最底层（第 3 张起）：更窄、探得更低。纯色卡边，不为露 8px 额外拉图 */}
-            {stackTotal >= 3 && (
-              <div
-                data-testid="picture-stack-layer"
-                className="absolute inset-x-4 bottom-0 top-4 border border-border/70 bg-card shadow-sm transition-transform duration-200 ease-out group-hover:translate-y-1 motion-reduce:transition-none"
-              />
-            )}
-            {/* 第 2 张的背层：紧贴主卡片下方 */}
+        <div className={cn("relative", stacked && stack.pad)}>
+          {stacked && (
             <div
-              data-testid="picture-stack-layer"
-              className="absolute inset-x-2 bottom-1 top-2 border border-border/70 bg-card shadow-sm transition-transform duration-200 ease-out group-hover:translate-y-0.5 motion-reduce:transition-none"
-            />
-          </div>
-        )}
-        <div className="relative z-10 overflow-hidden bg-card shadow-sm transition-shadow hover:shadow-md">
-          <R18Blur active={r18}>
-          {/* Image container with aspect ratio */}
-          <div
-            className="relative overflow-hidden bg-secondary"
-            style={{ aspectRatio }}
-          >
-            <img
-              ref={imgRef}
-              src={authedThumbnail}
-              alt={entry.title || ""}
+              aria-hidden
               className={cn(
-                "size-full object-cover transition-opacity duration-300",
-                imageLoaded ? "opacity-100" : "opacity-0",
+                "pointer-events-none absolute inset-x-0 top-0 z-0",
+                stack.clip,
               )}
-              loading="lazy"
-              onLoad={handleImageLoad}
-              onError={() => imageSrc && markFailed(imageSrc)}
-            />
-            {!imageLoaded && (
-              <div className="absolute inset-0 flex items-center justify-center">
-                <div className="size-6 animate-spin rounded-full border-2 border-muted-foreground/20 border-t-muted-foreground/60" />
-              </div>
-            )}
-            {/* 多图叠加：张数角标（点击整卡后进灯箱左右切换） */}
-            {stacked && (
-              <Chip
-                size="sm"
-                variant="tertiary"
-                data-testid="picture-stack-badge"
-                aria-label={t("entry.image_count_label", {
-                  count: stackTotal,
-                })}
-                title={t("entry.image_count_label", { count: stackTotal })}
-                className="pointer-events-none absolute right-2 top-2 z-10 gap-1 text-[11px] font-medium leading-none text-white backdrop-blur-sm [--chip-bg:rgba(0,0,0,0.6)]"
-              >
-                <Images className="size-3" aria-hidden />
-                <Chip.Label className="px-0 tabular-nums">{stackTotal}</Chip.Label>
-              </Chip>
-            )}
-            {/* Video play icon overlay */}
-            {isVideo && imageLoaded && (
-              <div className="absolute inset-0 flex items-center justify-center">
-                <Play className="size-12 fill-white text-white drop-shadow-lg" />
-              </div>
-            )}
-
-            {/*
-              译文优先的标题遮罩：绝对定位覆盖在图片底部，**不占布局高度**——
-              格子高度完全由外层 aspectRatio 决定，加这一层不会把格子撑高（瀑布流很敏感）。
-              - pointer-events-none：点击穿透到外层 handleClick，仍能打开灯箱；
-              - line-clamp-2 + text-xs：长标题最多两行不溢出；
-              - 深色渐变底 + 白字：避免在图片上读不清（不用 text-foreground）；
-              - 空标题不渲染，不留空占位。
-            */}
-            {displayTitle && (
-              <div
-                data-testid="picture-item-title"
-                className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent p-2 text-xs text-white"
-              >
-                <div className="flex items-start gap-1">
-                  <span className="line-clamp-2 flex-1">{displayTitle}</span>
-                  {summaryBadgeState === "done" && (
-                    <span className="mt-0.5 inline-flex shrink-0 items-center rounded bg-black/40 px-1">
-                      <MachineTranslatedBadge
-                        state="done"
-                        service={translationStatus?.summary?.service}
-                        provider={translationStatus?.summary?.provider}
-                        model={translationStatus?.summary?.model}
-                        variant="summary"
-                        className="text-white/80"
-                      />
-                    </span>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Footer */}
-          <div className="flex h-10 items-center px-2 text-xs text-muted-foreground">
-            {/* Unread indicator */}
-            <div
-              className={cn(
-                "mr-1.5 size-1.5 shrink-0 rounded-full bg-orange-500 transition-all duration-200",
-                entry.read && "mr-0 w-0",
-              )}
-            />
-            {showIcon ? (
-              <img
-                src={apiUrl(`/icons/${feed.iconPath}`)}
-                alt=""
-                {...sourceProps}
-                className={cn(
-                  "mr-1.5 size-4 shrink-0 rounded-[var(--ui-icon-radius,4px)] object-contain",
-                  sourceProps?.className,
-                )}
-                onError={() => setIconError(true)}
-              />
-            ) : (
-              <span
-                {...sourceProps}
-                className={cn(
-                  "mr-1.5 flex size-4 shrink-0 items-center justify-center",
-                  sourceProps?.className,
-                )}
-              >
-                <FeedIcon className="size-4 text-muted-foreground/50" />
-              </span>
-            )}
-            <span
-              {...sourceProps}
-              className={cn("truncate", sourceProps?.className)}
             >
-              {feed?.title || t("entry.unknown_feed")}
-            </span>
-            {publishedAt && (
-              <>
-                <span className="mx-1.5 text-muted-foreground/50">·</span>
-                <span className="shrink-0">{publishedAt}</span>
-              </>
-            )}
-          </div>
+              {/* 先画最远的一层：同一层叠放顺序里后面的（更靠近封面的）盖在上面 */}
+              {[...stack.layers].reverse().map((layer, index) => (
+                <div
+                  key={index}
+                  data-testid="picture-stack-layer"
+                  className={cn(
+                    "absolute bottom-0 transition-transform duration-150 ease-out motion-reduce:transition-none",
+                    layer.box,
+                    layer.lift,
+                  )}
+                >
+                  {/* 纯色卡边，不为露一条边额外拉图；倾斜绕底边中点，像一摞文件被拨开 */}
+                  <div
+                    className={cn(
+                      "size-full origin-bottom rounded-t-xl border border-border bg-card shadow-nf transition-[transform,box-shadow] duration-150 ease-out group-hover:shadow-nf-md group-hover:delay-100 motion-reduce:transition-none",
+                      layer.tilt,
+                    )}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+          <R18Blur active={r18} className="relative z-10">
+            <div className="overflow-hidden rounded-xl bg-card shadow-nf transition-shadow duration-200 group-hover:shadow-nf-md">
+              {/* Image container with aspect ratio */}
+              <div
+                className="relative overflow-hidden bg-secondary"
+                style={{ aspectRatio }}
+              >
+                <img
+                  ref={imgRef}
+                  src={authedThumbnail}
+                  alt={entry.title || ""}
+                  className={cn(
+                    "size-full object-cover transition-opacity duration-300",
+                    imageLoaded ? "opacity-100" : "opacity-0",
+                  )}
+                  loading="lazy"
+                  onLoad={handleImageLoad}
+                  onError={() => imageSrc && markFailed(imageSrc)}
+                />
+                {!imageLoaded && (
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <div className="size-6 animate-spin rounded-full border-2 border-muted-foreground/20 border-t-muted-foreground/60" />
+                  </div>
+                )}
+                {/* 多图叠加：张数角标（点击整卡后进灯箱左右切换） */}
+                {stacked && (
+                  <Chip
+                    size="sm"
+                    variant="tertiary"
+                    data-testid="picture-stack-badge"
+                    aria-label={t("entry.image_count_label", {
+                      count: stackTotal,
+                    })}
+                    title={t("entry.image_count_label", { count: stackTotal })}
+                    className="pointer-events-none absolute right-2 top-2 z-10 gap-1 text-[11px] font-medium leading-none text-white backdrop-blur-sm [--chip-bg:rgba(0,0,0,0.6)]"
+                  >
+                    <Images className="size-3" aria-hidden />
+                    <Chip.Label className="px-0 tabular-nums">
+                      {stackTotal}
+                    </Chip.Label>
+                  </Chip>
+                )}
+                {/* Video play icon overlay */}
+                {isVideo && imageLoaded && (
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <Play className="size-12 fill-white text-white drop-shadow-lg" />
+                  </div>
+                )}
+              </div>
+            </div>
           </R18Blur>
         </div>
+
+        {/*
+          图下说明（不压图）：标题一行省略 + 「源名 · 时间」。
+          标题与来源都放在图外，图片本身保持干净；未读用标题前的小圆点表示。
+        */}
+        {showCaption && (
+          <R18Blur active={r18}>
+            <div className="px-0.5 pt-1.5">
+              {displayTitle && (
+                <div className="flex items-center gap-1.5">
+                  {unreadDot}
+                  <span
+                    data-testid="picture-item-title"
+                    className="truncate text-[13px] font-medium leading-snug text-foreground"
+                  >
+                    {displayTitle}
+                  </span>
+                  {summaryBadgeState === "done" && (
+                    <MachineTranslatedBadge
+                      state="done"
+                      service={translationStatus?.summary?.service}
+                      provider={translationStatus?.summary?.provider}
+                      model={translationStatus?.summary?.model}
+                      variant="summary"
+                      className="shrink-0 text-muted-foreground"
+                    />
+                  )}
+                </div>
+              )}
+              <div className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
+                {!displayTitle && unreadDot}
+                <span
+                  {...sourceProps}
+                  className={cn("truncate", sourceProps?.className)}
+                >
+                  {feed?.title || t("entry.unknown_feed")}
+                </span>
+                {publishedAt && (
+                  <>
+                    <span className="shrink-0">·</span>
+                    <span className="shrink-0 tabular-nums">{publishedAt}</span>
+                  </>
+                )}
+              </div>
+            </div>
+          </R18Blur>
+        )}
       </div>
     </div>
   );

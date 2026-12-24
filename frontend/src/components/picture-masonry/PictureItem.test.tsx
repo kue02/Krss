@@ -182,6 +182,17 @@ describe("PictureItem 图片尺寸记录", () => {
     expect(screen.queryByText("entry.r18_badge")).toBeNull();
   });
 
+  it("图下说明：未读圆点 + 标题 + 源名 · 时间；已读后圆点消失", () => {
+    const { container, rerender } = render(
+      <PictureItem entry={entry} feed={feed} />,
+    );
+    expect(container.querySelector(".bg-orange-500")).not.toBeNull();
+    expect(screen.getByText("F")).toBeDefined();
+
+    rerender(<PictureItem entry={{ ...entry, read: true } as Entry} feed={feed} />);
+    expect(container.querySelector(".bg-orange-500")).toBeNull();
+  });
+
   describe("标题（译文优先）", () => {
     it("有译文时显示译文标题", () => {
       useTranslationStore.setState({
@@ -208,7 +219,7 @@ describe("PictureItem 图片尺寸记录", () => {
       expect(screen.queryByTestId("picture-item-title")).toBeNull();
     });
 
-    it("标题遮罩不阻挡点击：点卡片仍打开灯箱", () => {
+    it("标题放在图下也不阻挡点击：点卡片仍打开灯箱", () => {
       useTranslationStore.setState({
         data: {
           "1": { "zh-CN": { title: "译文标题", summary: null, content: null } },
@@ -301,12 +312,76 @@ describe("PictureItem 图片尺寸记录", () => {
       render(<PictureItem entry={multiEntry} feed={feed} stackCount={3} />);
       const layers = screen.getAllByTestId("picture-stack-layer");
       expect(layers).toHaveLength(2);
-      // 背层是纯色卡边 div：内部不放 img，不额外拉整张图片
+      // 背层是纯色卡边 div（外层管抬升、内层管倾斜）：内部不放 img，不额外拉整张图片
       for (const layer of layers) {
         expect(layer.tagName).toBe("DIV");
         expect(layer.querySelector("img")).toBeNull();
-        expect(layer.children).toHaveLength(0);
+        expect(layer.firstElementChild?.children).toHaveLength(0);
       }
+    });
+
+    it("向上叠：背层贴着格子顶、封面往下让出空间，4 张及以上最多露三层", () => {
+      const { rerender } = render(
+        <PictureItem entry={multiEntry} feed={feed} stackCount={8} />,
+      );
+      const layers = screen.getAllByTestId("picture-stack-layer");
+      expect(layers).toHaveLength(3);
+      // 背层容器贴着格子顶（top-0），封面被往下让出顶部空间 → 文件从封面上沿探出来
+      const holder = layers[0]?.parentElement as HTMLElement;
+      expect(holder.className).toContain("top-0");
+      expect(holder.parentElement?.className).toContain("pt-8");
+      // 每一层都靠 top-* 决定露出高度（底边藏在封面后面），越靠后越窄、探得越高
+      for (const layer of layers) {
+        expect(layer.className).toMatch(/\btop-/);
+        expect(layer.className).toContain("bottom-0");
+      }
+
+      rerender(<PictureItem entry={multiEntry} feed={feed} stackCount={3} />);
+      expect(screen.getAllByTestId("picture-stack-layer")).toHaveLength(2);
+      expect(
+        screen.getAllByTestId("picture-stack-layer")[0]?.parentElement
+          ?.parentElement?.className,
+      ).toContain("pt-[22px]");
+    });
+
+    it("悬停两段式：外层先抬升、内层延迟倾斜展开，只动 transform", () => {
+      render(<PictureItem entry={multiEntry} feed={feed} stackCount={3} />);
+      const layers = screen.getAllByTestId("picture-stack-layer");
+      expect(layers).toHaveLength(2);
+      for (const layer of layers) {
+        expect(layer.className).toMatch(/group-hover:-translate-y-/);
+        expect(layer.className).toContain("transition-transform");
+        expect(layer.className).not.toContain("transition-all");
+        const sheet = layer.firstElementChild as HTMLElement;
+        expect(sheet.className).toContain("origin-bottom");
+        expect(sheet.className).toMatch(/group-hover:-?rotate-/);
+        expect(sheet.className).toContain("group-hover:delay-100");
+        expect(sheet.className).not.toContain("transition-all");
+      }
+    });
+
+    it("叠加关：只在条目首格保留图下说明，其余格只有图", () => {
+      const { rerender } = render(
+        <PictureItem
+          entry={multiEntry}
+          feed={feed}
+          imageUrl="https://example.com/b.jpg"
+          imageIndex={1}
+        />,
+      );
+      expect(screen.queryByTestId("picture-item-title")).toBeNull();
+
+      rerender(
+        <PictureItem
+          entry={multiEntry}
+          feed={feed}
+          imageUrl="https://example.com/a.jpg"
+          imageIndex={0}
+        />,
+      );
+      expect(screen.getByTestId("picture-item-title").textContent).toContain(
+        "A picture",
+      );
     });
   });
 });

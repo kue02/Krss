@@ -87,6 +87,16 @@ function parseNameScore(value: string): number {
   return NAME_SIZE_SCORE[value.toLowerCase()] ?? 0;
 }
 
+/**
+ * `300,200` / `1024x683` 这类「宽,高」「宽x高」参数：取较长边参与质量比较。
+ * 读不出宽高对（`fit=cover`、`crop=entropy` 这类非尺寸取值）返回 0。
+ */
+function parseDimensionPair(value: string): number {
+  const dims = value.trim().match(/^(\d{1,5})\s*[,x×]\s*(\d{1,5})$/i);
+  if (!dims) return 0;
+  return Math.max(Number(dims[1]), Number(dims[2]));
+}
+
 /** 从 x-oss-process / imageview2 这类复合参数里抠出 w_300 / w/300 等尺寸 */
 function parseCompositeSize(value: string): number {
   let best = 0;
@@ -102,7 +112,9 @@ function parseCompositeSize(value: string): number {
 /**
  * 给图片算一个「身份」：忽略协议、缩放查询参数、`-300x200` 这类路径尺寸后缀；
  * 同时标出它是不是缩放变体（原图优先逻辑用），并给缩放变体打质量分
- * （同组没有未缩放原图时，灯箱优先选较大的那一档）。
+ * （同组没有未缩放原图时，灯箱优先选较大的那一档）：
+ * 路径 -WxH、w/width/h/height/imwidth/imheight、size/resize/fit/crop（单值或宽高对）、
+ * name=small|large 档位、x-oss-process / imageview2 复合参数都参与。
  */
 function analyzeImageIdentity(
   rawUrl: string,
@@ -141,9 +153,13 @@ function analyzeImageIdentity(
           lowerKey === "height" ||
           lowerKey === "imwidth" ||
           lowerKey === "imheight" ||
-          lowerKey === "size"
+          lowerKey === "size" ||
+          lowerKey === "resize" ||
+          lowerKey === "fit" ||
+          lowerKey === "crop"
         ) {
-          const size = Number.parseFloat(value);
+          // 宽高对（resize=300,200 / size=800x1200）取较长边；单值参数按数值读
+          const size = parseDimensionPair(value) || Number.parseFloat(value);
           if (Number.isFinite(size) && size > quality) quality = size;
         } else if (
           lowerKey === "x-oss-process" ||

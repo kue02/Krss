@@ -290,6 +290,52 @@ describe("extract-images", () => {
       ]);
     });
 
+    it("preferOriginal：resize / fit / crop 宽高对与 size=WxH 也按较长边比质量", () => {
+      // WordPress / Jetpack Photon：?resize=300,200（缩略图） vs ?resize=1024,683（正文另一档缩放）
+      expect(
+        getEntryImageSources(
+          "https://example.com/photo.jpg?resize=300%2C200",
+          '<img src="https://example.com/photo.jpg?resize=1024%2C683">',
+          "https://example.com/post",
+          { preferOriginal: true },
+        ),
+      ).toEqual(["https://example.com/photo.jpg?resize=1024%2C683"]);
+      // fit / crop 同理
+      expect(
+        getEntryImageSources(
+          "https://example.com/photo.jpg?fit=300%2C200",
+          '<img src="https://example.com/photo.jpg?fit=1024%2C683">',
+          "https://example.com/post",
+          { preferOriginal: true },
+        ),
+      ).toEqual(["https://example.com/photo.jpg?fit=1024%2C683"]);
+      expect(
+        getEntryImageSources(
+          "https://example.com/photo.jpg?crop=300%2C200",
+          '<img src="https://example.com/photo.jpg?crop=1024%2C683">',
+          "https://example.com/post",
+          { preferOriginal: true },
+        ),
+      ).toEqual(["https://example.com/photo.jpg?crop=1024%2C683"]);
+      // size=WxH 取较长边：800x1200 的长边 1200 > 900x600 的长边 900
+      expect(
+        getEntryImageSources(
+          "https://example.com/photo.jpg?size=900x600",
+          '<img src="https://example.com/photo.jpg?size=800x1200">',
+          "https://example.com/post",
+          { preferOriginal: true },
+        ),
+      ).toEqual(["https://example.com/photo.jpg?size=800x1200"]);
+      // 非尺寸取值（fit=cover / crop=entropy）不参与质量分：同分仍保留第一张
+      expect(
+        getEntryImageSources(
+          "https://example.com/photo.jpg?fit=cover",
+          '<img src="https://example.com/photo.jpg?crop=entropy">',
+          "https://example.com/post",
+          { preferOriginal: true },
+        ),
+      ).toEqual(["https://example.com/photo.jpg?fit=cover"]);
+    });
     it("preferOriginal：没有原图变体时保留第一张；与原图混合时只替换同图位置", () => {
       expect(
         getEntryImageSources(

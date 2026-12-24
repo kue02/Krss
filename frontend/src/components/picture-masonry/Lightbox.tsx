@@ -6,11 +6,9 @@ import { AnimatePresence, motion } from "framer-motion";
 import useEmblaCarousel from "embla-carousel-react";
 import { Play } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { apiUrl } from "@/lib/server-url";
 import { AuthedImage } from "@/components/ui/authed-image";
 import { isVideoThumbnail } from "@/lib/media-utils";
 import { formatRelativeTime } from "@/lib/date-utils";
-import { stripHtml } from "@/lib/html-utils";
 import {
   useMarkAsRead,
   useMarkAsStarred,
@@ -19,7 +17,6 @@ import {
 import { useLightboxStore } from "@/stores/lightbox-store";
 import { useTranslationStore } from "@/stores/translation-store";
 import { useAISettings } from "@/hooks/useAISettings";
-import { FeedIcon } from "@/components/ui/feed-icon";
 
 export function Lightbox() {
   const { t } = useTranslation();
@@ -154,9 +151,6 @@ export function Lightbox() {
       emblaApi.reInit({ startIndex: latestIndexRef.current });
     }
   }, [emblaApi, images, isOpen]);
-
-  const [iconError, setIconError] = useState(false);
-  const showIcon = feed?.iconPath && !iconError;
 
   /**
    * 底部缩略图画廊：多图条目在底部显示全部图片，当前张高亮。
@@ -544,11 +538,6 @@ export function Lightbox() {
     ? formatRelativeTime(entry.publishedAt, t)
     : null;
 
-  // Strip HTML for content preview
-  const contentPreview = entry?.content
-    ? stripHtml(entry.content).slice(0, 200)
-    : null;
-
   /**
    * 切到下一条目时给一条简洁提示（来源 + 标题）。
    * 只在「画廊里跨条目」时出现 —— 同一条目内切图不需要提示（用户 2026-09-17 要求）。
@@ -849,18 +838,57 @@ export function Lightbox() {
               )}
             </AnimatePresence>
 
-            {/* Bottom info bar：参与 flex 布局（不再 absolute 盖在图片上），
-                多图缩略图条加进来后短屏也不会挡住主图底部/吞掉点击 */}
+            {/* 底部玻璃控制条：标题 + 来源时间 + 计数一行，下方缩略图条。
+                参与 flex 布局（不 absolute 盖在图片上），短屏也不会挡住主图底部 / 吞掉点击。
+                只留「这条是什么、现在在第几张」，正文留给正文页，不在灯箱里堆长文。 */}
             <div
-              className="relative z-10 shrink-0 border-t border-white/10 bg-black/55 px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] backdrop-blur-sm sm:px-6"
+              className="relative z-10 shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] pt-2 sm:px-6"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="mx-auto max-w-3xl">
+              <div className="mx-auto max-w-3xl rounded-2xl bg-white/10 px-4 py-3 backdrop-blur-md">
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  {displayTitle && (
+                    <h2 className="min-w-0 flex-1 basis-full truncate text-sm font-medium text-white sm:basis-0 sm:text-[15px]">
+                      {displayTitle}
+                    </h2>
+                  )}
+                  {/* 来源 · 时间 */}
+                  <div className="flex min-w-0 items-center gap-1.5 text-xs text-white/60">
+                    <span className="truncate">
+                      {feed?.title || t("entry.unknown_feed")}
+                    </span>
+                    {publishedAt && (
+                      <>
+                        <span className="shrink-0">·</span>
+                        <span className="shrink-0">{publishedAt}</span>
+                      </>
+                    )}
+                  </div>
+                  {/* 计数：条目内第几张 · 画廊里第几条（能跨条目浏览时才有意义） */}
+                  {(images.length > 1 || gallery.length > 1) && (
+                    <div className="ml-auto flex shrink-0 items-center gap-1.5 text-xs tabular-nums text-white/80">
+                      {images.length > 1 && (
+                        <span>
+                          {currentIndex + 1} / {images.length}
+                        </span>
+                      )}
+                      {images.length > 1 && gallery.length > 1 && (
+                        <span className="text-white/40">·</span>
+                      )}
+                      {gallery.length > 1 && (
+                        <span data-testid="gallery-counter">
+                          {galleryIndex + 1} / {gallery.length}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 {/* 多图条目：底部缩略图画廊（全部图片一排，当前张高亮，点任意一张直达） */}
                 {images.length > 1 && (
                   <div
                     data-testid="lightbox-thumb-strip"
-                    className="mb-3 flex gap-1.5 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    className="mt-2.5 flex gap-1.5 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                   >
                     {images.map((src, index) => {
                       const active = index === currentIndex;
@@ -882,7 +910,7 @@ export function Lightbox() {
                             emblaApi?.scrollTo(index);
                           }}
                           className={cn(
-                            "relative h-11 w-11 shrink-0 overflow-hidden bg-white/10 transition-opacity duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:h-12 sm:w-12",
+                            "relative h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-white/10 transition-opacity duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white",
                             active
                               ? "ring-2 ring-white"
                               : "opacity-55 hover:opacity-100",
@@ -899,58 +927,6 @@ export function Lightbox() {
                       );
                     })}
                   </div>
-                )}
-
-                {/* Source and time */}
-                <div className="mb-2 flex items-center gap-2 text-sm text-white/60">
-                  {showIcon ? (
-                    <img
-                      src={apiUrl(`/icons/${feed.iconPath}`)}
-                      alt=""
-                      className="size-4 shrink-0 rounded-[var(--ui-icon-radius,4px)] object-contain"
-                      onError={() => setIconError(true)}
-                    />
-                  ) : (
-                    <FeedIcon className="size-4 shrink-0" />
-                  )}
-                  <span>{feed?.title || t("entry.unknown_feed")}</span>
-                  {publishedAt && (
-                    <>
-                      <span>·</span>
-                      <span>{publishedAt}</span>
-                    </>
-                  )}
-                  {images.length > 1 && (
-                    <>
-                      <span>·</span>
-                      <span>
-                        {currentIndex + 1} / {images.length}
-                      </span>
-                    </>
-                  )}
-                  {/* 画廊位置：能跨条目浏览时才有意义 */}
-                  {gallery.length > 1 && (
-                    <>
-                      <span>·</span>
-                      <span data-testid="gallery-counter">
-                        {galleryIndex + 1} / {gallery.length}
-                      </span>
-                    </>
-                  )}
-                </div>
-
-                {/* Title */}
-                {displayTitle && (
-                  <h2 className="mb-1 text-lg font-semibold text-white">
-                    {displayTitle}
-                  </h2>
-                )}
-
-                {/* Content preview */}
-                {contentPreview && (
-                  <p className="line-clamp-2 text-sm text-white/70">
-                    {contentPreview}
-                  </p>
                 )}
               </div>
             </div>

@@ -892,6 +892,40 @@ describe("Lightbox 标题译文", () => {
   });
 });
 
+describe("Lightbox 底部玻璃控制条", () => {
+  beforeEach(() => {
+    useLightboxStore.getState().reset();
+  });
+
+  it("只留标题、来源时间与计数，不再堆正文摘要", () => {
+    useLightboxStore
+      .getState()
+      .open(mockImageEntry, mockFeed, mockMultipleImages);
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+
+    expect(screen.getByText("Image Entry")).toBeDefined();
+    expect(screen.getByText("Test Feed")).toBeDefined();
+    expect(screen.getByText("1 / 3")).toBeDefined();
+    // 正文留给正文页：灯箱里不再出现 content 去标签后的摘要
+    expect(screen.queryByText(/Image content/)).toBeNull();
+  });
+
+  it("点控制条任意位置（含缩略图条）都不会关闭预览", () => {
+    useLightboxStore
+      .getState()
+      .open(mockImageEntry, mockFeed, mockMultipleImages);
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+
+    fireEvent.click(screen.getByText("Test Feed"));
+    expect(useLightboxStore.getState().isOpen).toBe(true);
+
+    fireEvent.click(screen.getByTestId("lightbox-thumb-strip"));
+    expect(useLightboxStore.getState().isOpen).toBe(true);
+  });
+});
+
 describe("Lightbox 底部缩略图画廊", () => {
   beforeEach(() => {
     mockScrollTo.mockClear();
