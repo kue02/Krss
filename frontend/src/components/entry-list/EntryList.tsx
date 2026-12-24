@@ -360,14 +360,19 @@ export function EntryList({
   };
   // 折叠条目：作用域跟当前视图一致（订阅/文件夹/内容类型/保存筛选视图），
   // 但不叠加「只看未读」（折叠条目会标已读，叠加未读永远看不到）。
+  // 推荐视图例外：推荐覆盖全部来源、候选本身排除 folded，页脚「查看折叠」必须走
+  // 通用 all 折叠查询（不带 contentType=recommended，也不带订阅/文件夹/视图筛选），
+  // 否则后端推荐分支会忽略 foldedOnly，把推荐列表当折叠列表返回（曾显示 489/488）。
   // 注意：先调折叠查询、再调主列表查询（让 useEntriesInfinite 最后一次调用始终是主列表，
   // 既有单测据此断言主列表参数）。
-  const foldedParams = {
-    ...params,
-    unreadOnly: false,
-    ...(activeViewId ? { viewId: activeViewId } : {}),
-    foldedOnly: true,
-  };
+  const foldedParams = isRecommendedView
+    ? { unreadOnly: false, foldedOnly: true }
+    : {
+        ...params,
+        unreadOnly: false,
+        ...(activeViewId ? { viewId: activeViewId } : {}),
+        foldedOnly: true,
+      };
   const [foldedOpen, setFoldedOpen] = useState(false);
   const { data: foldedCountData } = useEntryCount(
     foldedParams,

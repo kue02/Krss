@@ -324,6 +324,13 @@ func parseBoolQuery(raw string) bool {
 	}
 }
 
+// isFoldedOnlyQuery 判断是否请求「只看规则折叠条目」（兼容早期 folded=1/true 写法）。
+func isFoldedOnlyQuery(c echo.Context) bool {
+	return c.QueryParam("foldedOnly") == "true" ||
+		c.QueryParam("folded") == "1" ||
+		c.QueryParam("folded") == "true"
+}
+
 // List returns a list of entries.
 // @Summary List entries
 // @Description Get a list of entries with optional filters and pagination
@@ -344,7 +351,9 @@ func parseBoolQuery(raw string) bool {
 // @Router /entries [get]
 func (h *EntryHandler) List(c echo.Context) error {
 	// 推荐视图 v1：contentType=recommended 走独立推荐服务，忽略 feedId/folderId 等其它筛选。
-	if strings.TrimSpace(c.QueryParam("contentType")) == "recommended" {
+	// 例外：foldedOnly 是「查看规则折叠条目」的回看查询，折叠条目本就不在推荐候选里，
+	// 走通用 all 折叠查询（推荐视图覆盖全部来源），不能拿推荐列表冒充折叠列表。
+	if strings.TrimSpace(c.QueryParam("contentType")) == "recommended" && !isFoldedOnlyQuery(c) {
 		return h.listRecommended(c)
 	}
 
@@ -379,10 +388,13 @@ func (h *EntryHandler) List(c echo.Context) error {
 	}
 
 	if raw := c.QueryParam("contentType"); raw != "" {
-		if !isValidContentType(raw) {
-			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
+		// recommended + foldedOnly：推荐覆盖全部来源，折叠查询不按 contentType 过滤。
+		if raw != "recommended" {
+			if !isValidContentType(raw) {
+				return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
+			}
+			params.ContentType = &raw
 		}
-		params.ContentType = &raw
 	}
 
 	if c.QueryParam("unreadOnly") == "true" {
@@ -406,7 +418,7 @@ func (h *EntryHandler) List(c echo.Context) error {
 		params.IncludeMuted = true
 	}
 	// 被规则折叠的条目默认隐藏；foldedOnly 只看折叠的（列表底部「查看折叠」展开）
-	if c.QueryParam("foldedOnly") == "true" || c.QueryParam("folded") == "1" || c.QueryParam("folded") == "true" {
+	if isFoldedOnlyQuery(c) {
 		params.FoldedOnly = true
 	}
 
@@ -524,7 +536,8 @@ func (h *EntryHandler) listRecommended(c echo.Context) error {
 // @Router /entries/count [get]
 func (h *EntryHandler) Count(c echo.Context) error {
 	// 推荐视图 v1：候选总数走独立推荐服务（切换器角标用）。
-	if strings.TrimSpace(c.QueryParam("contentType")) == "recommended" {
+	// 例外：foldedOnly 走通用 all 折叠查询，统计真实规则折叠条目。
+	if strings.TrimSpace(c.QueryParam("contentType")) == "recommended" && !isFoldedOnlyQuery(c) {
 		if h.recommend == nil {
 			return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend service unavailable"})
 		}
@@ -560,10 +573,13 @@ func (h *EntryHandler) Count(c echo.Context) error {
 		params.ViewID = &id
 	}
 	if raw := c.QueryParam("contentType"); raw != "" {
-		if !isValidContentType(raw) {
-			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
+		// recommended + foldedOnly：推荐覆盖全部来源，折叠查询不按 contentType 过滤。
+		if raw != "recommended" {
+			if !isValidContentType(raw) {
+				return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
+			}
+			params.ContentType = &raw
 		}
-		params.ContentType = &raw
 	}
 	if c.QueryParam("unreadOnly") == "true" {
 		params.UnreadOnly = true
@@ -582,7 +598,7 @@ func (h *EntryHandler) Count(c echo.Context) error {
 		params.IncludeMuted = true
 	}
 	// 被规则折叠的条目默认隐藏；foldedOnly 只看折叠的（列表底部「查看折叠」展开）
-	if c.QueryParam("foldedOnly") == "true" || c.QueryParam("folded") == "1" || c.QueryParam("folded") == "true" {
+	if isFoldedOnlyQuery(c) {
 		params.FoldedOnly = true
 	}
 	total, err := h.service.Count(c.Request().Context(), params)

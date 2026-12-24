@@ -19,15 +19,19 @@ type fakeRecommendService struct {
 	result         *service.RecommendResult
 	count          int
 	lastUnreadOnly bool
+	listCalls      int
+	countCalls     int
 }
 
 func (f *fakeRecommendService) ListRecommended(_ context.Context, _, _ int, unreadOnly bool) (*service.RecommendResult, error) {
 	f.lastUnreadOnly = unreadOnly
+	f.listCalls++
 	return f.result, nil
 }
 
 func (f *fakeRecommendService) CountRecommended(_ context.Context, unreadOnly bool) (int, error) {
 	f.lastUnreadOnly = unreadOnly
+	f.countCalls++
 	return f.count, nil
 }
 
@@ -347,4 +351,57 @@ func TestEntryHandler_CountRecommended_UnreadOnly(t *testing.T) {
 	require.NoError(t, h.Count(c))
 	require.False(t, recommend.lastUnreadOnly)
 	assertJSONResponse(t, rec, http.StatusOK, &resp)
+}
+
+func TestEntryHandler_ListRecommended_FoldedOnlyUsesGenericFoldedQuery(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockService := mock.NewMockEntryService(ctrl)
+	recommend := &fakeRecommendService{result: &service.RecommendResult{}}
+	h := handler.NewEntryHandlerHelper(mockService, nil).WithRecommend(recommend)
+
+	title := "被规则折叠的条目"
+	mockService.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, params service.EntryListParams) ([]model.Entry, error) {
+			require.True(t, params.FoldedOnly)
+			require.False(t, params.UnreadOnly)
+			require.Nil(t, params.ContentType, "推荐视图折叠查询应走通用 all 折叠查询，不带 contentType")
+			return []model.Entry{{ID: 1, FeedID: 1, Title: &title, Folded: true}}, nil
+		},
+	)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodGet, "/entries?contentType=recommended&unreadOnly=false&foldedOnly=true", nil)
+	c, rec := newTestContext(e, req)
+	require.NoError(t, h.List(c))
+	var resp handler.EntryListResponse
+	assertJSONResponse(t, rec, http.StatusOK, &resp)
+	require.Len(t, resp.Entries, 1)
+	require.Zero(t, recommend.listCalls, "foldedOnly 不应误走推荐列表分支")
+}
+
+func TestEntryHandler_CountRecommended_FoldedOnlyUsesGenericFoldedQuery(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockService := mock.NewMockEntryService(ctrl)
+	recommend := &fakeRecommendService{count: 489}
+	h := handler.NewEntryHandlerHelper(mockService, nil).WithRecommend(recommend)
+
+	mockService.EXPECT().Count(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, params service.EntryListParams) (int, error) {
+			require.True(t, params.FoldedOnly)
+			require.False(t, params.UnreadOnly)
+			require.Nil(t, params.ContentType, "推荐视图折叠计数应走通用 all 折叠查询，不带 contentType")
+			return 14, nil
+		},
+	)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodGet, "/entries/count?contentType=recommended&unreadOnly=false&foldedOnly=true", nil)
+	c, rec := newTestContext(e, req)
+	require.NoError(t, h.Count(c))
+	var resp handler.EntryCountResponse
+	assertJSONResponse(t, rec, http.StatusOK, &resp)
+	require.Equal(t, 14, resp.Count)
+	require.Zero(t, recommend.countCalls, "foldedOnly 不应误走推荐计数分支")
 }

@@ -221,7 +221,7 @@ vi.mock("./NotificationCards", () => ({
 import { EntryList } from "./EntryList";
 import { setUISetting } from "@/hooks/useUISettings";
 import { entryListScrollPositions } from "./scroll-key";
-import { useEntriesInfinite, useUnreadCounts } from "@/hooks/useEntries";
+import { useEntriesInfinite, useEntryCount, useUnreadCounts } from "@/hooks/useEntries";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useFolders } from "@/hooks/useFolders";
 import { selectionToParams } from "@/hooks/useSelection";
@@ -1857,6 +1857,16 @@ describe("文件夹子树未读数（用户 2026-11-24 bug1）", () => {
 
 
 describe("EntryList 推荐视图回归普通未读两态（v3 验收返工）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    entryListScrollPositions.clear();
+    useFilterViewStore.getState().setMutedOnly(false);
+    vi.mocked(useAISettings).mockReturnValue({
+      data: { autoTranslate: false, summaryLanguage: "zh-CN" },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+  });
+
   function mockRecommended(entries: Entry[], recommendation: {
     decided: number;
     total: number;
@@ -1957,6 +1967,84 @@ describe("EntryList 推荐视图回归普通未读两态（v3 验收返工）", 
     expect(ids).toContain("r1");
     expect(ids).toContain("i1");
     expect(ids).toContain("n1");
+  });
+
+  it("折叠页脚在推荐视图走通用 all 折叠查询：foldedParams 不带 contentType=recommended 与其它筛选，主列表仍走推荐", () => {
+    mockRecommended([], {
+      decided: 0,
+      total: 0,
+      candidateTotal: 0,
+      profileEmpty: false,
+      basic: false,
+    });
+    vi.mocked(useEntryCount).mockClear();
+    vi.mocked(useEntriesInfinite).mockClear();
+    const selectionParamsMock = vi.mocked(selectionToParams);
+    selectionParamsMock.mockReturnValue({
+      contentType: "recommended",
+      feedId: "feed-1",
+      starredOnly: true,
+    });
+
+    try {
+      render(<EntryList {...defaultProps} contentType="recommended" />);
+
+      // 折叠计数（useEntryCount 第一次调用）与折叠展开列表（useEntriesInfinite 第一次调用）
+      // 都必须是不带 contentType 的通用折叠查询，覆盖全部来源。
+      const foldedCountParams = vi.mocked(useEntryCount).mock.calls[0]?.[0];
+      expect(foldedCountParams).toEqual({
+        unreadOnly: false,
+        foldedOnly: true,
+      });
+      expect(foldedCountParams).not.toHaveProperty("contentType");
+      expect(foldedCountParams).not.toHaveProperty("feedId");
+
+      const foldedListParams = vi.mocked(useEntriesInfinite).mock.calls[0]?.[0];
+      expect(foldedListParams).toEqual({
+        unreadOnly: false,
+        foldedOnly: true,
+      });
+      expect(foldedListParams).not.toHaveProperty("contentType");
+
+      // 主列表仍是推荐查询（带 contentType=recommended），不受折叠查询影响。
+      const mainParams = vi.mocked(useEntriesInfinite).mock.calls.at(-1)?.[0];
+      expect(mainParams?.contentType).toBe("recommended");
+    } finally {
+      selectionParamsMock.mockImplementation(() => ({}));
+    }
+  });
+
+  it("普通视图折叠页脚继续保持原作用域：带当前 contentType，不叠加只看未读", () => {
+    mockRecommended([], {
+      decided: 0,
+      total: 0,
+      candidateTotal: 0,
+      profileEmpty: false,
+      basic: false,
+    });
+    vi.mocked(useEntryCount).mockClear();
+    vi.mocked(useEntriesInfinite).mockClear();
+    const selectionParamsMock = vi.mocked(selectionToParams);
+    selectionParamsMock.mockReturnValue({ contentType: "article" });
+
+    try {
+      render(<EntryList {...defaultProps} contentType="article" unreadOnly />);
+
+      const foldedCountParams = vi.mocked(useEntryCount).mock.calls[0]?.[0];
+      expect(foldedCountParams).toEqual({
+        contentType: "article",
+        unreadOnly: false,
+        foldedOnly: true,
+      });
+      const foldedListParams = vi.mocked(useEntriesInfinite).mock.calls[0]?.[0];
+      expect(foldedListParams).toEqual({
+        contentType: "article",
+        unreadOnly: false,
+        foldedOnly: true,
+      });
+    } finally {
+      selectionParamsMock.mockImplementation(() => ({}));
+    }
   });
 
   it("标题旁的动态说明：画像为空→学习中；已配但未判定→判定中；已判定→已判定 x/y", () => {
