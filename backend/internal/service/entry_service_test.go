@@ -691,6 +691,67 @@ func TestEntryService_List_WithFilters(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// 图片视图点进某个订阅：请求只带 feedId + hasThumbnail（selectionToParams 对 feed 不带
+// contentType），同样不能截断正文，否则正文 2000 字之后的图片会漏。
+func TestEntryService_List_PictureByFeed_NoTruncate(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockEntries := mock.NewMockEntryRepository(ctrl)
+	mockFeeds := mock.NewMockFeedRepository(ctrl)
+	mockFolders := mock.NewMockFolderRepository(ctrl)
+	svc := service.NewEntryService(mockEntries, mockFeeds, mockFolders, nil)
+	ctx := context.Background()
+
+	feedID := int64(42)
+	mockFeeds.EXPECT().
+		GetByID(ctx, feedID).
+		Return(model.Feed{ID: feedID, Title: "Picture Feed"}, nil)
+	mockEntries.EXPECT().
+		List(ctx, repository.EntryListFilter{
+			FeedID:          &feedID,
+			ContentType:     nil,
+			HasThumbnail:    true,
+			Limit:           20,
+			ContentTruncate: 0,
+		}).
+		Return([]model.Entry{}, nil)
+
+	_, err := svc.List(ctx, service.EntryListParams{
+		FeedID:       &feedID,
+		HasThumbnail: true,
+		Limit:        20,
+	})
+	require.NoError(t, err)
+}
+
+// 非图片列表保持 2000 字符截断（改动只影响图片视图）。
+func TestEntryService_List_NonPictureKeepsTruncate(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockEntries := mock.NewMockEntryRepository(ctrl)
+	mockFeeds := mock.NewMockFeedRepository(ctrl)
+	mockFolders := mock.NewMockFolderRepository(ctrl)
+	svc := service.NewEntryService(mockEntries, mockFeeds, mockFolders, nil)
+	ctx := context.Background()
+
+	contentType := "article"
+	mockEntries.EXPECT().
+		List(ctx, repository.EntryListFilter{
+			ContentType:     &contentType,
+			Limit:           20,
+			ContentTruncate: repository.ListContentTruncate,
+		}).
+		Return([]model.Entry{}, nil)
+
+	_, err := svc.List(ctx, service.EntryListParams{
+		ContentType: &contentType,
+		Limit:       20,
+	})
+	require.NoError(t, err)
+}
+
 // TestEntryService_ClearEntryCache_DoesNotResetConditionalGet 固化新语义：
 // 只删「已读且未收藏」，不减 feeds 的 ETag，避免被删的已读文章在下轮刷新时
 // 以未读身份全量回灌，破坏「保留已收藏和未读」的预期。

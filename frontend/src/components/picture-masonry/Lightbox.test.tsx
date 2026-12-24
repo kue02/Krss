@@ -63,6 +63,7 @@ const createWrapper = () => {
 const mockScrollPrev = vi.fn();
 const mockScrollNext = vi.fn();
 const mockScrollTo = vi.fn();
+const mockReInit = vi.fn();
 const mockSelectedScrollSnap = vi.fn(() => 0);
 const mockOn = vi.fn();
 const mockOff = vi.fn();
@@ -90,6 +91,7 @@ vi.mock("embla-carousel-react", () => ({
         scrollPrev: mockScrollPrev,
         scrollNext: mockScrollNext,
         scrollTo: mockScrollTo,
+        reInit: mockReInit,
         selectedScrollSnap: mockSelectedScrollSnap,
         on: mockOn,
         off: mockOff,
@@ -188,6 +190,7 @@ describe("Lightbox", () => {
     mockScrollPrev.mockClear();
     mockScrollNext.mockClear();
     mockScrollTo.mockClear();
+    mockReInit.mockClear();
     mockSelectedScrollSnap.mockClear();
     mockOn.mockClear();
     mockOff.mockClear();
@@ -954,5 +957,58 @@ describe("Lightbox 底部缩略图画廊", () => {
     });
 
     expect(capturedEmblaOptions.startIndex).toBe(2);
+  });
+
+  it("跨条目切换（本条末张→下一条第 1 张）时显式按新 startIndex 重建 Embla", () => {
+    const entryB = {
+      ...mockImageEntry,
+      id: "entry-b",
+      title: "Image Entry B",
+    };
+    const imagesB = [
+      "https://example.com/b1.jpg",
+      "https://example.com/b2.jpg",
+    ];
+    useLightboxStore.getState().open(
+      mockImageEntry,
+      mockFeed,
+      mockMultipleImages,
+      2,
+      [
+        { entry: mockImageEntry, feed: mockFeed, images: mockMultipleImages },
+        { entry: entryB, feed: mockFeed, images: imagesB },
+      ],
+    );
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+    mockReInit.mockClear();
+
+    act(() => {
+      useLightboxStore.getState().next();
+    });
+
+    expect(useLightboxStore.getState().images).toEqual(imagesB);
+    expect(mockReInit).toHaveBeenCalledWith({ startIndex: 0 });
+    expect(screen.getByTestId("lightbox-thumb-strip").querySelectorAll("button")).toHaveLength(2);
+  });
+
+  it("关闭后立刻重开同一条目并点第 2 张：Embla 实例还在时也按新 startIndex 重建", () => {
+    useLightboxStore
+      .getState()
+      .open(mockImageEntry, mockFeed, mockMultipleImages, 2);
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+    mockReInit.mockClear();
+
+    act(() => {
+      useLightboxStore.getState().close();
+    });
+    act(() => {
+      useLightboxStore
+        .getState()
+        .open(mockImageEntry, mockFeed, mockMultipleImages, 1);
+    });
+
+    expect(mockReInit).toHaveBeenCalledWith({ startIndex: 1 });
   });
 });

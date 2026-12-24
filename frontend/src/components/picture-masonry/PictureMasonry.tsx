@@ -73,6 +73,54 @@ interface MasonryItem {
   stackCount?: number;
   /** 条目的全部图片（代理后，顺序与灯箱一致）：透传给 PictureItem，避免逐格重复解析正文 */
   images?: string[];
+  /** 这一格是条目的第几张图（多图叠加关闭时一条目占多格）：供滚动标已读按格记账 */
+  tileIndex: number;
+  /** 条目的总格数（多图叠加开启/单图为 1，关闭时为图片张数） */
+  tileCount: number;
+}
+
+interface EntrySourceCacheEntry {
+  thumbnailUrl?: string;
+  articleUrl?: string;
+  content?: string;
+  sources: string[];
+}
+
+/**
+ * 单条目图片解析缓存（模块级，按条目字段比对）：
+ * 标已读等乐观更新会换 entries 数组/条目对象，但正文没变时不用重新 DOMParser
+ * （图片视图列表返回全文，逐条解析成本不低）。字段一变自动重算，缓存设上限防无限增长。
+ */
+const entrySourceCache = new Map<string, EntrySourceCacheEntry>();
+const ENTRY_SOURCE_CACHE_LIMIT = 2000;
+
+function getCachedEntryImageSources(entry: Entry): string[] {
+  const thumbnailUrl = entry.thumbnailUrl ?? undefined;
+  const articleUrl = entry.url ?? undefined;
+  const content = entry.content ?? undefined;
+  const cached = entrySourceCache.get(entry.id);
+  if (
+    cached &&
+    cached.thumbnailUrl === thumbnailUrl &&
+    cached.articleUrl === articleUrl &&
+    cached.content === content
+  ) {
+    return cached.sources;
+  }
+  const sources = getEntryImageSources(thumbnailUrl, content, articleUrl);
+  if (cached) entrySourceCache.delete(entry.id);
+  entrySourceCache.set(entry.id, {
+    thumbnailUrl,
+    articleUrl,
+    content,
+    sources,
+  });
+  while (entrySourceCache.size > ENTRY_SOURCE_CACHE_LIMIT) {
+    const oldest = entrySourceCache.keys().next().value;
+    if (oldest === undefined) break;
+    entrySourceCache.delete(oldest);
+  }
+  return sources;
 }
 
 function getSelectionKey(selection: SelectionType): string {
@@ -261,14 +309,13 @@ export function PictureMasonry({
   /**
    * 每个条目的原始图片列表（缩略图第一，其后正文图去重）：
    * 解析一次，供「叠加 / 逐张铺开」与灯箱画廊共用，避免同一条目反复 DOMParser。
+   * 按条目缓存：标已读等乐观更新会换 entries 数组/条目对象，但正文没变时直接复用上次解析结果
+   * （图片视图正文是全文下发，重复解析所有已加载条目代价不小）。
    */
   const entrySources = useMemo(() => {
     const map = new Map<string, string[]>();
     for (const entry of entries) {
-      map.set(
-        entry.id,
-        getEntryImageSources(entry.thumbnailUrl, entry.content, entry.url ?? undefined),
-      );
+      map.set(entry.id, getCachedEntryImageSources(entry));
     }
     return map;
   }, [entries]);
@@ -327,7 +374,13 @@ export function PictureMasonry({
       const sources = entrySources.get(entry.id) ?? [];
       // hover / 照片墙：保持一条目一项（各自内部自己铺全部图片）
       if (resolvedLayout !== "grid") {
-        next.push({ entry, feed, imageIndex: 0 });
+        next.push({
+          entry,
+          feed,
+          imageIndex: 0,
+          tileIndex: 0,
+          tileCount: 1,
+        });
         continue;
       }
       if (stackMultiImage) {
@@ -339,17 +392,34 @@ export function PictureMasonry({
           imageIndex: 0,
           stackCount: sources.length > 1 ? sources.length : undefined,
           images: entryImages.get(entry.id) ?? [],
+          tileIndex: 0,
+          tileCount: 1,
         });
         continue;
       }
       // 多图叠加关：条目的每张图片单独占一格
       if (sources.length === 0) {
-        next.push({ entry, feed, imageIndex: 0, images: [] });
+        next.push({
+          entry,
+          feed,
+          imageIndex: 0,
+          images: [],
+          tileIndex: 0,
+          tileCount: 1,
+        });
         continue;
       }
       const images = entryImages.get(entry.id) ?? [];
       sources.forEach((src, index) => {
-        next.push({ entry, feed, imageUrl: src, imageIndex: index, images });
+        next.push({
+          entry,
+          feed,
+          imageUrl: src,
+          imageIndex: index,
+          images,
+          tileIndex: index,
+          tileCount: sources.length,
+        });
       });
     }
     return next;
@@ -410,7 +480,11 @@ export function PictureMasonry({
     ({ data: item }: { data: MasonryItem }) => {
       if (!item?.entry) return null;
       return (
-        <div data-entry-id={item.entry.id}>
+        <div
+          data-entry-id={item.entry.id}
+          data-entry-tile-index={item.tileIndex}
+          data-entry-tile-count={item.tileCount}
+        >
           <SelectableEntryRow entry={item.entry} checkboxClassName="ml-1 mt-2">
             <PictureItem
               entry={item.entry}

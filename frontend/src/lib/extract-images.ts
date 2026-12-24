@@ -54,16 +54,12 @@ const SIZE_NAME_VALUES =
 
 /**
  * 给图片算一个「身份」：忽略协议、缩放查询参数、`-300x200` 这类路径尺寸后缀。
- * resized=true 表示这个地址本身带缩放标记（同身份里优先保留未缩放的原图）。
+ * 仅用于去重：同一张图的缩放变体只算一张（不改变原有顺序与取图行为）。
  */
-function analyzeImageIdentity(
-  rawUrl: string,
-  articleUrl?: string,
-): { key: string; resized: boolean } {
+function getImageIdentityKey(rawUrl: string, articleUrl?: string): string {
   const absolute = toAbsoluteUrl(rawUrl, articleUrl) ?? rawUrl;
   try {
     const parsed = new URL(absolute);
-    let resized = false;
 
     let pathname = parsed.pathname;
     const strippedPath = pathname.replace(
@@ -72,7 +68,6 @@ function analyzeImageIdentity(
     );
     if (strippedPath !== pathname) {
       pathname = strippedPath;
-      resized = true;
     }
 
     const keptParams: [string, string][] = [];
@@ -82,7 +77,6 @@ function analyzeImageIdentity(
         SIZE_QUERY_KEYS.has(lowerKey) ||
         (lowerKey === "name" && SIZE_NAME_VALUES.test(value))
       ) {
-        resized = true;
         return;
       }
       keptParams.push([lowerKey, value]);
@@ -93,12 +87,9 @@ function analyzeImageIdentity(
       ? `?${new URLSearchParams(keptParams).toString()}`
       : "";
     const port = parsed.port ? `:${parsed.port}` : "";
-    return {
-      key: `${parsed.hostname.toLowerCase()}${port}${pathname}${query}`,
-      resized,
-    };
+    return `${parsed.hostname.toLowerCase()}${port}${pathname}${query}`;
   } catch {
-    return { key: `raw:${absolute}`, resized: false };
+    return `raw:${absolute}`;
   }
 }
 
@@ -112,7 +103,9 @@ function analyzeImageIdentity(
  * - 代理后等价的地址（相对路径 / 协议相对 / 绝对地址）算同一张，恢复
  *   基线 `getEntryImages` 的代理后去重行为；
  * - 明显是尺寸变体的同一张图（如缩略图 `photo-300.jpg` 与正文 `photo.jpg`）
- *   只算一张，优先保留未带缩放标记的原图，避免单图条目被误判成多图。
+ *   只算一张，避免单图条目被误判成多图；
+ * - 同一张图保留最先出现的地址（缩略图优先），与基线「thumbnailUrl 放第 0 位」
+ *   一致，不改变文章列表行 / 悬停列表 / 封面等其它调用方的取图行为。
  */
 export function getEntryImageSources(
   thumbnailUrl?: string,
@@ -124,23 +117,13 @@ export function getEntryImageSources(
   if (content) candidates.push(...extractImagesFromHtml(content));
 
   const images: string[] = [];
-  const indexByKey = new Map<string, number>();
-  const resizedByKey = new Map<string, boolean>();
+  const seenKeys = new Set<string>();
 
   for (const candidate of candidates) {
-    const { key, resized } = analyzeImageIdentity(candidate, articleUrl);
-    const existingIndex = indexByKey.get(key);
-    if (existingIndex === undefined) {
-      indexByKey.set(key, images.length);
-      resizedByKey.set(key, resized);
-      images.push(candidate);
-      continue;
-    }
-    // 同一张图的缩放变体：保留原图（未带尺寸后缀/参数的那张）
-    if (resizedByKey.get(key) && !resized) {
-      images[existingIndex] = candidate;
-      resizedByKey.set(key, false);
-    }
+    const key = getImageIdentityKey(candidate, articleUrl);
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    images.push(candidate);
   }
 
   return images;

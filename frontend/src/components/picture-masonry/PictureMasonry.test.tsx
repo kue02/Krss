@@ -114,17 +114,20 @@ vi.mock("./PictureItem", () => ({
     imageUrl,
     imageIndex,
     stackCount,
+    images,
   }: {
     entry: Entry;
     imageUrl?: string;
     imageIndex?: number;
     stackCount?: number;
+    images?: string[];
   }) => (
     <div
       data-testid={`picture-item-${entry.id}`}
       data-image-url={imageUrl}
       data-image-index={imageIndex}
       data-stack-count={stackCount}
+      data-images={images?.join(",") ?? ""}
     >
       {entry.title}
     </div>
@@ -914,6 +917,8 @@ describe("PictureMasonry scroll mark read", () => {
       "https://example.com/m.jpg",
     );
     expect(multiItem.getAttribute("data-image-index")).toBe("0");
+    // 条目的全部图片（代理后）透传给 PictureItem，供点击开灯箱与叠层复用
+    expect(multiItem.getAttribute("data-images")?.split(",")).toHaveLength(3);
   });
 
   it("多图叠加关：条目的每张图片逐张单独占一格，下标与灯箱顺序一致", () => {
@@ -940,6 +945,10 @@ describe("PictureMasonry scroll mark read", () => {
       ).toEqual(["0", "1", "2"]);
       for (const tile of tiles) {
         expect(tile.getAttribute("data-stack-count")).toBeNull();
+      }
+      // 关闭叠加时每格复用父级同一份条目图集，不各自解析正文
+      for (const tile of tiles) {
+        expect(tile.getAttribute("data-images")?.split(",")).toHaveLength(3);
       }
     } finally {
       setUISetting("pictureMultiStack", true);
@@ -1026,8 +1035,13 @@ describe("PictureMasonry scroll mark read", () => {
       await flushMarkReadBatch();
       expect(mockMarkManyAsRead).not.toHaveBeenCalled();
 
-      // 三格都滚出顶部后再离开：整条标读
+      // 第 2 格滚出、第 3 格还在视口里：仍不标读
       tile1.getBoundingClientRect = rect(0);
+      fire(tile1);
+      await flushMarkReadBatch();
+      expect(mockMarkManyAsRead).not.toHaveBeenCalled();
+
+      // 最后一格也滚出顶部后才整条标读
       tile2.getBoundingClientRect = rect(0);
       fire(tile2);
       await flushMarkReadBatch();
@@ -1036,6 +1050,111 @@ describe("PictureMasonry scroll mark read", () => {
         expect.objectContaining({ onSuccess: expect.any(Function) }),
       );
     } finally {
+      setUISetting("pictureMultiStack", true);
+    }
+  });
+
+  it("多图叠加关 + 虚拟化：同条目还有未挂载格子时不会提前整条标读", async () => {
+    setUISetting("pictureMultiStack", false);
+    vi.mocked(useGeneralSettings).mockReturnValue({
+      data: { markReadOnScroll: true },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+
+    let observerCallback: IntersectionObserverCallback | undefined;
+    globalThis.IntersectionObserver = class {
+      constructor(callback: IntersectionObserverCallback) {
+        observerCallback = callback;
+      }
+      observe = vi.fn();
+      disconnect = vi.fn();
+      unobserve = vi.fn();
+      takeRecords = () => [];
+      root = null;
+      rootMargin = "";
+      thresholds = [];
+    } as unknown as typeof IntersectionObserver;
+
+    try {
+      const multi = {
+        ...makeEntry("m"),
+        content:
+          '<img src="https://example.com/m-2.jpg"><img src="https://example.com/m-3.jpg">',
+      };
+      mockEntries([multi]);
+      // 模拟虚拟瀑布流：同条目只挂载第 1 格，后两格尚未挂载（不在 DOM 里）
+      mockVisibleEntryCount.value = 1;
+
+      const { rerender } = render(
+        <PictureMasonry {...defaultProps} unreadOnly />,
+      );
+
+      const getMountedTiles = () =>
+        screen
+          .getAllByTestId("picture-item-m")
+          .map((el) => el.closest("[data-entry-id]") as HTMLElement);
+      const rect = (bottom: number) => () => ({
+        x: 0,
+        y: bottom - 40,
+        width: 160,
+        height: 40,
+        top: bottom - 40,
+        bottom,
+        left: 0,
+        right: 160,
+        toJSON: () => ({}),
+      });
+
+      const fire = (target: HTMLElement) => {
+        act(() => {
+          observerCallback!(
+            [
+              {
+                isIntersecting: true,
+                target,
+              } as unknown as IntersectionObserverEntry,
+              {
+                isIntersecting: false,
+                target,
+                boundingClientRect: {
+                  bottom: target.getBoundingClientRect().bottom,
+                },
+                rootBounds: { top: 10 },
+              } as unknown as IntersectionObserverEntry,
+            ],
+            {} as IntersectionObserver,
+          );
+        });
+      };
+
+      const tile0 = getMountedTiles()[0]!;
+      tile0.getBoundingClientRect = rect(0);
+      fire(tile0);
+      await flushMarkReadBatch();
+      expect(mockMarkManyAsRead).not.toHaveBeenCalled();
+
+      // 只补挂载并滚出第 2 格：还缺第 3 格，仍不标读
+      mockVisibleEntryCount.value = 2;
+      rerender(<PictureMasonry {...defaultProps} unreadOnly />);
+      const tile1 = getMountedTiles()[1]!;
+      tile1.getBoundingClientRect = rect(0);
+      fire(tile1);
+      await flushMarkReadBatch();
+      expect(mockMarkManyAsRead).not.toHaveBeenCalled();
+
+      // 第 3 格也挂载并滚出顶部：三格齐了才整条标读
+      mockVisibleEntryCount.value = 3;
+      rerender(<PictureMasonry {...defaultProps} unreadOnly />);
+      const tile2 = getMountedTiles()[2]!;
+      tile2.getBoundingClientRect = rect(0);
+      fire(tile2);
+      await flushMarkReadBatch();
+      expect(mockMarkManyAsRead).toHaveBeenCalledWith(
+        { ids: ["m"], read: true, skipInvalidate: true },
+        expect.objectContaining({ onSuccess: expect.any(Function) }),
+      );
+    } finally {
+      mockVisibleEntryCount.value = Number.POSITIVE_INFINITY;
       setUISetting("pictureMultiStack", true);
     }
   });

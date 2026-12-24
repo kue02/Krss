@@ -172,27 +172,27 @@ describe("extract-images", () => {
       ).toEqual(["/images/photo.jpg"]);
     });
 
-    it("同一张图的缩放变体只算一张，并优先保留未缩放的原图", () => {
-      // 路径尺寸后缀：缩略图 -300x200 与正文原图视为同一张
+    it("同一张图的缩放变体只算一张，并保留最先出现的地址（缩略图优先，行为不变）", () => {
+      // 路径尺寸后缀：缩略图 -300x200 与正文原图视为同一张，保留排在前面的缩略图
       expect(
         getEntryImageSources(
           "https://example.com/photo-300x200.jpg",
           '<img src="https://example.com/photo.jpg">',
           "https://example.com/post",
         ),
-      ).toEqual(["https://example.com/photo.jpg"]);
-      // 缩放 query：?width= / ?name=small|large 都算同一张
+      ).toEqual(["https://example.com/photo-300x200.jpg"]);
+      // 缩放 query：?width= / ?name=small|large|orig 都算同一张
       expect(
         getEntryImageSources(
           "https://example.com/photo.jpg?width=300&quality=80",
           '<img src="https://example.com/photo.jpg">',
           "https://example.com/post",
         ),
-      ).toEqual(["https://example.com/photo.jpg"]);
+      ).toEqual(["https://example.com/photo.jpg?width=300&quality=80"]);
       expect(
         getEntryImageSources(
           "https://pbs.twimg.com/media/abc.jpg?name=small",
-          '<img src="https://pbs.twimg.com/media/abc.jpg?name=large">',
+          '<img src="https://pbs.twimg.com/media/abc.jpg?name=orig">',
           "https://x.com/u/status/1",
         ),
       ).toEqual(["https://pbs.twimg.com/media/abc.jpg?name=small"]);
@@ -267,6 +267,15 @@ describe("extract-images", () => {
         "https://example.com/article",
       );
       expect(result).toHaveLength(1);
+    });
+
+    it("同图变体合并后仍保留 thumbnailUrl 在第 0 位（文章行/悬停列表行为不变）", () => {
+      const result = getEntryImageSources(
+        "https://example.com/photo-300x200.jpg",
+        '<img src="https://example.com/photo.jpg">',
+        "https://example.com/article",
+      );
+      expect(result[0]).toBe("https://example.com/photo-300x200.jpg");
     });
 
     it("should return empty array when no images", () => {

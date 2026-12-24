@@ -208,6 +208,13 @@ describe("PictureItem 图片尺寸记录", () => {
       expect(screen.getByTestId("picture-stack-badge").textContent).toContain(
         "3",
       );
+      // 角标有无障碍文案（读屏 / 悬浮提示都能知道这是张数）
+      expect(
+        screen.getByTestId("picture-stack-badge").getAttribute("aria-label"),
+      ).toBe("entry.image_count_label");
+      expect(
+        screen.getByTestId("picture-stack-badge").getAttribute("title"),
+      ).toBe("entry.image_count_label");
       // 三张图 → 两张背层（第 2、3 张各露出一条边）
       expect(screen.getAllByTestId("picture-stack-layer")).toHaveLength(2);
 
@@ -264,10 +271,14 @@ describe("PictureItem 图片尺寸记录", () => {
     it("R18 命中时叠层不渲染真实图片（只留纯色卡边）", () => {
       r18State.value = true;
       render(<PictureItem entry={multiEntry} feed={feed} stackCount={3} />);
-      expect(screen.getAllByTestId("picture-stack-layer")).toHaveLength(2);
-      expect(screen.queryAllByTestId("picture-stack-layer-image")).toHaveLength(
-        0,
-      );
+      const layers = screen.getAllByTestId("picture-stack-layer");
+      expect(layers).toHaveLength(2);
+      // 背层是纯色卡边 div：内部不放 img，不额外拉整张图片
+      for (const layer of layers) {
+        expect(layer.tagName).toBe("DIV");
+        expect(layer.querySelector("img")).toBeNull();
+        expect(layer.children).toHaveLength(0);
+      }
     });
   });
 });

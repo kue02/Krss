@@ -98,6 +98,8 @@ export function Lightbox() {
   }
   prevIsOpenRef.current = isOpen;
   prevImagesRef.current = images;
+  const latestIndexRef = useRef(currentIndex);
+  latestIndexRef.current = currentIndex;
 
   // 用 ref 暴露放大 / 手势状态，供 embla 的 watchDrag 实时判断，无需 reInit。
   const isZoomedRef = useRef(false);
@@ -127,12 +129,31 @@ export function Lightbox() {
         (event?.touches?.length ?? 1) < 2 &&
         !isMultiTouchRef.current,
     }),
-    // Only recreate options when lightbox opens (images change)
+    // Only recreate options when lightbox opens or switches to another entry
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [images],
+    [images, isOpen],
   );
 
   const [emblaRef, emblaApi] = useEmblaCarousel(emblaOptions);
+
+  // 跨条目切换 / 退出动画期间立刻重开时，目标索引可能和旧 options.startIndex 数值相同，
+  // useEmblaCarousel 的 areOptionsEqual 会跳过 reInit；或 viewport 复用导致 embla 仍停在
+  // 旧条目的索引上（先闪错图再动画滑过去）。这里在「换 images / 重新打开」时
+  // 显式按目标张重建一次：reInit 传入的 startIndex 会覆盖 embla 内部的 selectedScrollSnap 兜底。
+  const emblaLifecycleRef = useRef<{
+    isOpen: boolean;
+    images: string[];
+  }>({ isOpen, images });
+  useEffect(() => {
+    const previous = emblaLifecycleRef.current;
+    emblaLifecycleRef.current = { isOpen, images };
+    if (!emblaApi || !isOpen) return;
+    const imagesChanged = previous.images !== images;
+    const reopened = !previous.isOpen;
+    if (imagesChanged || reopened) {
+      emblaApi.reInit({ startIndex: latestIndexRef.current });
+    }
+  }, [emblaApi, images, isOpen]);
 
   const [iconError, setIconError] = useState(false);
   const showIcon = feed?.iconPath && !iconError;

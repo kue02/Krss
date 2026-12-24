@@ -285,7 +285,11 @@ func (s *entryService) List(ctx context.Context, params EntryListParams) ([]mode
 	// 图片视图要完整正文里的全部图片（多图叠加张数 / 逐张展开 / 灯箱底部缩略图条），
 	// 截断到 2000 字符会让 2000 字之后的图片静默漏掉；与保存筛选视图路径
 	// （listByView 的 ContentTruncate=0）同口径。
-	if params.ContentType != nil && *params.ContentType == "picture" {
+	// 图片视图的列表请求总是带 hasThumbnail=true（PictureMasonry 的 useEntriesInfinite）：
+	// 选「全部 / 文件夹 / 星标（仅当前视图）」时有 contentType=picture，但点某个订阅时
+	// selectionToParams 只带 feedId、不带 contentType，必须靠 hasThumbnail 识别，
+	// 否则按订阅看图片视图仍会被截断。
+	if params.HasThumbnail || (params.ContentType != nil && *params.ContentType == "picture") {
 		contentTruncate = 0
 	}
 
