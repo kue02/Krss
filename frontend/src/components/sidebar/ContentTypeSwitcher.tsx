@@ -162,7 +162,7 @@ export function ContentTypeSwitcher({
       : (counts[contentType as ContentType] ?? 0);
   const contentActive = !pluginActive && !favoritesActive && !recommendedActive;
   const switchable = totalViewCount > 1 || pluginActive;
-  // 之前样式的分段胶囊：默认 6 个视图按原样等分撑满；> 6 个改固定 44px 宽单行横滑，
+  // 经典样式的分段胶囊：默认 6 个视图按原样等分撑满；> 6 个改固定 44px 宽单行横滑，
   // 推荐固定占一档，再加收藏也不会把胶囊撑爆或挤成看不清的小块。
   const classicScrollable = totalViewCount > 6;
   const triggerLabel = t("content_type.switch_view_label", {

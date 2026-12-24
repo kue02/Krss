@@ -29,7 +29,10 @@ export function useReadingStyleSheet(readingStyle: ReadingStyleSettings): void {
   ]);
 
   useLayoutEffect(() => {
-    const [style] = JSON.parse(key) as [ReadingStyleSettings, string[]];
+    const [style] = JSON.parse(key) as [
+      ReadingStyleSettings,
+      [string, string, string, string][],
+    ];
     const css = readingStyleToCss(style, {
       resolveFontStack: resolveReadingFontStack,
       resolveFontPair: resolveReadingFontPair,

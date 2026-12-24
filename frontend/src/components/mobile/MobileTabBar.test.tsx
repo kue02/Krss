@@ -343,7 +343,7 @@ describe("MobileTabBar 经典样式（贴底通栏，2026-12-24）", () => {
     setScrollY(0);
   });
 
-  it("切回之前样式：贴底通栏等分撑满，推荐 + 5 个内容类型共 6 个 tab 按原样排布", () => {
+  it("切回经典样式：贴底通栏等分撑满，推荐 + 5 个内容类型共 6 个 tab 按原样排布", () => {
     render(
       <MobileTabBar
         contentType="article"
@@ -367,7 +367,7 @@ describe("MobileTabBar 经典样式（贴底通栏，2026-12-24）", () => {
     }
   });
 
-  it("之前样式下视图特别多（>6）：固定宽度单行轨道，可左右滑动", () => {
+  it("经典样式下视图特别多（>6）：固定宽度单行轨道，可左右滑动", () => {
     render(
       <MobileTabBar
         contentType="article"
@@ -390,7 +390,7 @@ describe("MobileTabBar 经典样式（贴底通栏，2026-12-24）", () => {
     }
   });
 
-  it("之前样式下切换视图时仍把当前 tab 滚到可视区中央", () => {
+  it("经典样式下切换视图时仍把当前 tab 滚到可视区中央", () => {
     const { rerender } = render(
       <MobileTabBar
         contentType="article"
