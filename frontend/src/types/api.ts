@@ -268,7 +268,9 @@ export interface Entry {
   updatedAt: string;
   /** 搜索命中片段：纯文本上下文（约 140 字符）；标题命中或片段为空时可能没有 */
   snippet?: string;
-  /** 阅读反馈：不感兴趣（可撤销；仅从推荐候选剔除，普通视图仍显示） */
+  /** 阅读反馈：感兴趣（可撤销；置真同时标已读，正信号参与画像与来源分） */
+  interested?: boolean;
+  /** 阅读反馈：不感兴趣（可撤销；置真同时标已读，仅从推荐候选剔除，普通视图仍显示） */
   notInterested?: boolean;
   /** 阅读反馈：读完（滚动到 ≥90% / 播客播放 ≥90% 后落库） */
   readCompleted?: boolean;

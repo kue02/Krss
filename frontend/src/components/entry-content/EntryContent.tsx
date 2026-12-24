@@ -6,6 +6,7 @@ import {
   useEntry,
   useMarkAsRead,
   useMarkAsStarred,
+  useSetInterested,
   useSetNotInterested,
 } from "@/hooks/useEntries";
 import { useAISettings } from "@/hooks/useAISettings";
@@ -126,6 +127,7 @@ export function EntryContent({
   const { data: generalSettings } = useGeneralSettings();
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
+  const setInterested = useSetInterested();
   const setNotInterested = useSetNotInterested();
   const { scrollRef, isAtTop, scrollNode } = useEntryContentScroll(entryId);
   // #13 在阅读栏里直接加载原站
@@ -420,6 +422,15 @@ export function EntryContent({
     markAsRead({ id: entry.id, read: !entry.read });
   }, [entry, markAsRead]);
 
+  /** 感兴趣（可撤销）：乐观更新 + 失败回滚；置真同时标已读。 */
+  const handleToggleInterested = useCallback(() => {
+    if (!entry) return;
+    setInterested.mutate(
+      { id: entry.id, value: !entry.interested },
+      { onError: () => showToast(t("entry.interested_failed")) },
+    );
+  }, [entry, setInterested, t]);
+
   /** 不感兴趣（可撤销）：乐观更新 + 失败回滚；失败 toast 提示。 */
   const handleToggleNotInterested = useCallback(() => {
     if (!entry) return;
@@ -497,6 +508,7 @@ export function EntryContent({
         onToggleReadable={handleToggleReadable}
         onToggleStarred={handleToggleStarred}
         onToggleRead={handleToggleRead}
+        onToggleInterested={handleToggleInterested}
         onToggleNotInterested={handleToggleNotInterested}
         isLoadingSummary={isLoadingSummary}
         hasSummary={!!aiSummary}

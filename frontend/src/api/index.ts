@@ -1166,11 +1166,9 @@ export async function rescoreEntryQuality(id: string): Promise<void> {
 
 // ---------- 阅读判定层（阅读画像 + 值得读分组） ----------
 
-/** 阅读画像：两段自然语言（想看什么 / 不想看什么）；两段都空 = 不判定。 */
+/** 阅读画像：只读的自动画像（由阅读记录归纳，想看 / 不想看两面）；空 = 尚未学习（不判定）。 */
 export interface ReadingProfile {
-  interests: string;
-  skip: string;
-  /** 从阅读记录归纳出的行为画像（后端生成，可被清空）；空 = 尚未学习 */
+  /** 从阅读记录归纳出的行为画像（后端生成，可被重新生成 / 清空）；空 = 尚未学习 */
   learned?: string;
   /** 学习画像最近更新时间（RFC3339）；空 = 尚未学习 */
   learnedAt?: string;
@@ -1186,19 +1184,9 @@ export interface DecisionLabel {
   confidence: number;
 }
 
-/** 读取阅读画像（GET /api/ai/reading-profile）。两段都空表示尚未配置。 */
+/** 读取自动阅读画像（GET /api/ai/reading-profile）。learned 为空表示尚未学习。 */
 export async function getReadingProfile(): Promise<ReadingProfile> {
   return request<ReadingProfile>("/api/ai/reading-profile");
-}
-
-/** 保存阅读画像（PUT /api/ai/reading-profile）；每段 ≤4000 字由后端校验。 */
-export async function saveReadingProfile(
-  profile: ReadingProfile,
-): Promise<ReadingProfile> {
-  return request<ReadingProfile>("/api/ai/reading-profile", {
-    method: "PUT",
-    body: JSON.stringify(profile),
-  });
 }
 
 /**
@@ -1224,13 +1212,24 @@ export async function markEntryReadComplete(
   );
 }
 
-/** 不感兴趣（可撤销）：置/清 `not_interested`；不删条目、不标已读。 */
+/** 不感兴趣（可撤销）：置/清 `not_interested`；置真同时标已读，不删条目。 */
 export async function setEntryNotInterested(
   id: string,
   value: boolean,
 ): Promise<{ entryId: string; notInterested: boolean }> {
   return request<{ entryId: string; notInterested: boolean }>(
     `/api/entries/${id}/not-interested`,
+    { method: "POST", body: JSON.stringify({ value }) },
+  );
+}
+
+/** 感兴趣（可撤销）：置/清 `interested`；置真同时标已读，并与不感兴趣互斥。 */
+export async function setEntryInterested(
+  id: string,
+  value: boolean,
+): Promise<{ entryId: string; interested: boolean }> {
+  return request<{ entryId: string; interested: boolean }>(
+    `/api/entries/${id}/interested`,
     { method: "POST", body: JSON.stringify({ value }) },
   );
 }
@@ -1250,7 +1249,7 @@ export async function learnReadingProfile(): Promise<{
   }>("/api/ai/reading-profile/learn", { method: "POST" });
 }
 
-/** 清空学习画像（手写画像保留）。 */
+/** 清空自动画像（回到冷启动：learned 为空 = 无画像）。 */
 export async function clearReadingProfileLearned(): Promise<{
   learned: string;
   learnedAt: string;

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RecommendedBanner } from "./RecommendedBanner";
 import { rescoreDecisions } from "@/api";
 
@@ -17,6 +18,23 @@ vi.mock("@/stores/settings-modal-store", () => ({
     selector({ openWithTab }),
 }));
 
+function renderBanner(recommendation: {
+  decided: number;
+  candidateTotal: number;
+  total: number;
+  profileEmpty: boolean;
+  basic: boolean;
+}) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <RecommendedBanner recommendation={recommendation} />
+    </QueryClientProvider>,
+  );
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   try {
@@ -27,59 +45,72 @@ beforeEach(() => {
 });
 
 describe("RecommendedBanner", () => {
-  it("画像为空：冷启动引导 + 基础排序标注，链接打开 AI 设置页", () => {
-    render(
-      <RecommendedBanner
-        recommendation={{
-          decided: 0,
-          candidateTotal: 0,
-          total: 0,
-          profileEmpty: true,
-          basic: true,
-        }}
-      />,
-    );
+  it("画像为空：冷启动文案说明正在学习 + 基础排序标注，不再引导去设置填画像", () => {
+    renderBanner({
+      decided: 0,
+      candidateTotal: 0,
+      total: 0,
+      profileEmpty: true,
+      basic: true,
+    });
     expect(screen.getByText("recommended.banner_coldstart")).toBeTruthy();
     expect(screen.getByText("recommended.banner_basic")).toBeTruthy();
-
-    fireEvent.click(screen.getByText("recommended.banner_profile_link"));
-    expect(openWithTab).toHaveBeenCalledWith("ai");
+    expect(screen.queryByText("recommended.banner_profile_link")).toBeNull();
+    expect(openWithTab).not.toHaveBeenCalled();
   });
 
-  it("画像已配但尚未判定：显示正在判定，且本会话只自动重判一次", () => {
-    render(
-      <RecommendedBanner
-        recommendation={{
-          decided: 0,
-          candidateTotal: 10,
-          total: 10,
-          profileEmpty: false,
-          basic: false,
-        }}
-      />,
-    );
+  it("画像已配但尚未判定：显示正在判定，自动重判一次", async () => {
+    renderBanner({
+      decided: 0,
+      candidateTotal: 10,
+      total: 10,
+      profileEmpty: false,
+      basic: false,
+    });
     expect(screen.getByText("recommended.banner_judging")).toBeTruthy();
-    waitFor(() => expect(rescoreDecisions).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(rescoreDecisions).toHaveBeenCalledTimes(1));
   });
 
   it("已判定：展示已判定 decided/total，链接打开 AI 设置页", () => {
-    render(
-      <RecommendedBanner
-        recommendation={{
-          decided: 5,
-          candidateTotal: 10,
-          total: 10,
-          profileEmpty: false,
-          basic: false,
-        }}
-      />,
-    );
-    expect(
-      screen.getByText(
-        "recommended.banner_ranked",
-      ),
-    ).toBeTruthy();
+    renderBanner({
+      decided: 5,
+      candidateTotal: 10,
+      total: 10,
+      profileEmpty: false,
+      basic: false,
+    });
+    expect(screen.getByText("recommended.banner_ranked")).toBeTruthy();
     fireEvent.click(screen.getByText("recommended.banner_profile_link"));
     expect(openWithTab).toHaveBeenCalledWith("ai");
+  });
+
+  it("重新生成画像后判定数归零：去重复位后再触发一次重判", async () => {
+    const { rerender } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RecommendedBanner
+          recommendation={{
+            decided: 5,
+            candidateTotal: 10,
+            total: 10,
+            profileEmpty: false,
+            basic: false,
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <RecommendedBanner
+          recommendation={{
+            decided: 0,
+            candidateTotal: 10,
+            total: 10,
+            profileEmpty: false,
+            basic: false,
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(rescoreDecisions).toHaveBeenCalledTimes(1));
   });
 });

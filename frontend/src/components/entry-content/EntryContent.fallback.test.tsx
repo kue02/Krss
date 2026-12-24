@@ -54,6 +54,7 @@ vi.mock("@/lib/entry-cache", () => ({
 }));
 vi.mock("@/hooks/useEntries", () => ({
     useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useSetInterested: () => ({ mutate: vi.fn() }),
     useRecommendedCount: () => ({ data: { count: 0 } }),
   useEntry: () => ({
     data: state.queryEntry,

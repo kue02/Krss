@@ -38,6 +38,7 @@ vi.mock("@/plugins/useInvokePluginAction", () => ({
 
 vi.mock("@/hooks/useEntries", () => ({
     useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useSetInterested: () => ({ mutate: vi.fn() }),
     useRecommendedCount: () => ({ data: { count: 0 } }),
   useMarkAsRead: () => ({ mutate: vi.fn() }),
   useMarkAsStarred: () => ({ mutate: vi.fn() }),
@@ -107,7 +108,7 @@ describe("EntryContextMenuContent 的插件插槽（56-11）", () => {
     expect(screen.getByText("automation.rule_from_entry")).toBeTruthy();
     // 「已读/未读」下面新增的星标项（未加星时显示「加星标」）
     expect(screen.getByText("entry.star")).toBeTruthy();
-    expect(screen.getAllByRole("menuitem")).toHaveLength(6);
+    expect(screen.getAllByRole("menuitem")).toHaveLength(7);
   });
 
   it("② 挂点上没有贡献 → 菜单照常渲染，一个多余项都不加（不崩）", () => {
@@ -118,7 +119,7 @@ describe("EntryContextMenuContent 的插件插槽（56-11）", () => {
     expect(screen.getByText("automation.exception_entry")).toBeTruthy();
     expect(screen.getByText("automation.rule_from_entry")).toBeTruthy();
     expect(screen.getByText("entry.star")).toBeTruthy();
-    expect(screen.getAllByRole("menuitem")).toHaveLength(5);
+    expect(screen.getAllByRole("menuitem")).toHaveLength(6);
     expect(screen.queryByText("推送到手机（Bark）")).toBeNull();
   });
 });

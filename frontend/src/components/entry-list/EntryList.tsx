@@ -804,9 +804,13 @@ export function EntryList({
   const entries = useMemo(
     () => {
       const merged = mergeDeferredRemovals(flattenUniqueEntries(data?.pages));
-      // 推荐视图里被标「不感兴趣」的条目即时摘掉；普通视图仍显示该条。
+      // 推荐视图里点「感兴趣 / 不感兴趣」会同时标已读：已读、不感兴趣、感兴趣的都即时摘掉；
+      // 普通视图仍显示该条（已读态）。
       return isRecommendedView
-        ? merged.filter((entry) => !entry.notInterested)
+        ? merged.filter(
+            (entry) =>
+              !entry.read && !entry.notInterested && !entry.interested,
+          )
         : merged;
     },
     [data, deferredRemovalVersion, isRecommendedView],

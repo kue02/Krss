@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   ArrowDown,
@@ -26,7 +27,6 @@ import {
   scoreRecentQuality,
   getQualityHistory,
   getReadingProfile,
-  saveReadingProfile,
   learnReadingProfile,
   clearReadingProfileLearned,
   rescoreDecisions,
@@ -51,6 +51,7 @@ import type {
   EntryQualityItem,
   RequestOptions,
 } from "@/types/settings";
+import type { EntryListParams } from "@/types/api";
 import { showToast } from "@/stores/toast-store";
 import {
   canBeActiveProvider,
@@ -290,13 +291,11 @@ export function AISettings() {
   const behaviorBaselineRef = useRef<string | null>(null);
   const providerDirtyRef = useRef(false);
 
-  // 阅读画像（想看什么 / 不想看什么）+ 后台重判状态
+  // 自动阅读画像（只读展示 + 重新生成 / 清空）
+  const queryClient = useQueryClient();
   const [profile, setProfile] = useState<ReadingProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(true);
-  const [profileSaving, setProfileSaving] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
-  const [rescorePending, setRescorePending] = useState(false);
-  const [rescoreMessage, setRescoreMessage] = useState<string | null>(null);
   const [learnPending, setLearnPending] = useState(false);
   const [clearLearnedOpen, setClearLearnedOpen] = useState(false);
   const [clearPending, setClearPending] = useState(false);
@@ -407,7 +406,7 @@ export function AISettings() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 故意只在挂载时拉一次
   }, []);
 
-  // 阅读画像：挂载时拉一次；保存 / 重判后就地回写。两段都空 = 不判定。
+  // 自动阅读画像：挂载时拉一次；重新生成 / 清空后就地回写。learned 为空 = 无画像（冷启动）。
   useEffect(() => {
     let cancelled = false;
     const loadProfile = async () => {
@@ -418,7 +417,7 @@ export function AISettings() {
       } catch (err) {
         if (!cancelled) {
           setProfileError(
-            err instanceof ApiError ? err.message : t("ai_settings.profile_failed"),
+            err instanceof ApiError ? err.message : t("ai_settings.profile_load_failed"),
           );
         }
       } finally {
@@ -468,51 +467,24 @@ export function AISettings() {
     }
   };
 
-  /** 保存阅读画像；两段都允许为空（空 = 不判定）。 */
-  const handleSaveProfile = async () => {
-    if (!profile) return;
-    setProfileSaving(true);
-    setProfileError(null);
-    setRescoreMessage(null);
-    try {
-      const saved = await saveReadingProfile({
-        interests: profile.interests,
-        skip: profile.skip,
-      });
-      setProfile(saved);
-      showToast(t("ai_settings.profile_saved"));
-    } catch (err) {
-      setProfileError(
-        err instanceof ApiError ? err.message : t("ai_settings.profile_failed"),
-      );
-    } finally {
-      setProfileSaving(false);
-    }
+  /** 推荐视图列表缓存作废（重新生成 / 清空画像后让推荐按新画像重排）。 */
+  const invalidateRecommendedQueries = () => {
+    void queryClient.invalidateQueries({
+      predicate: (query) => {
+        if (query.queryKey[0] !== "entries") return false;
+        const params = query.queryKey[1];
+        return (
+          typeof params === "object" &&
+          params !== null &&
+          (params as EntryListParams).contentType === "recommended"
+        );
+      },
+    });
+    void queryClient.invalidateQueries({ queryKey: ["entries", "count"] });
   };
 
-  /** 后台重判：把没判定 / 画像过期的条目排队，结果随后由视图按标签拉取。 */
-  const handleRescoreProfile = async () => {
-    setRescorePending(true);
-    setProfileError(null);
-    setRescoreMessage(null);
-    try {
-      const result = await rescoreDecisions(200);
-      setRescoreMessage(
-        t("ai_settings.profile_rescore_queued", { count: result.queued }),
-      );
-    } catch (err) {
-      setProfileError(
-        err instanceof ApiError
-          ? err.message
-          : t("ai_settings.profile_rescore_failed"),
-      );
-    } finally {
-      setRescorePending(false);
-    }
-  };
-
-  /** 从阅读记录学习画像：成功后刷新画像并 toast；失败保留旧文本并 toast。 */
-  const handleLearnProfile = async () => {
+  /** 重新生成自动画像：立即从阅读记录归纳 → 更新展示 → 立即按新画像后台重判。 */
+  const handleRegenerateProfile = async () => {
     setLearnPending(true);
     setProfileError(null);
     try {
@@ -520,32 +492,46 @@ export function AISettings() {
       setProfile((prev) =>
         prev
           ? { ...prev, learned: learned.learned, learnedAt: learned.learnedAt }
-          : prev,
+          : { learned: learned.learned, learnedAt: learned.learnedAt },
       );
-      showToast(t("ai_settings.profile_learn_success"));
+      if (learned.learned) {
+        // 画像 hash 变了：排队重判，推荐列表随后拉取新判定。
+        await rescoreDecisions(200).catch(() => undefined);
+      }
+      invalidateRecommendedQueries();
+      showToast(
+        learned.learned
+          ? t("ai_settings.profile_regenerate_success")
+          : t("ai_settings.profile_learned_empty"),
+      );
     } catch (err) {
       setProfileError(
-        err instanceof ApiError ? err.message : t("ai_settings.profile_learn_failed"),
+        err instanceof ApiError
+          ? err.message
+          : t("ai_settings.profile_learn_failed"),
       );
     } finally {
       setLearnPending(false);
     }
   };
 
-  /** 清空学习所得画像（二次确认）：成功刷新并 toast。 */
+  /** 清空自动画像（二次确认）：回到冷启动（无画像 = 基础排序 + 自动重新学习）。 */
   const handleClearLearned = async () => {
     setClearPending(true);
     setProfileError(null);
     try {
       await clearReadingProfileLearned();
       setProfile((prev) =>
-        prev ? { ...prev, learned: "", learnedAt: "" } : prev,
+        prev ? { ...prev, learned: "", learnedAt: "" } : { learned: "" },
       );
       setClearLearnedOpen(false);
+      invalidateRecommendedQueries();
       showToast(t("ai_settings.profile_clear_success"));
     } catch (err) {
       setProfileError(
-        err instanceof ApiError ? err.message : t("ai_settings.profile_clear_failed"),
+        err instanceof ApiError
+          ? err.message
+          : t("ai_settings.profile_clear_failed"),
       );
     } finally {
       setClearPending(false);
@@ -1635,7 +1621,7 @@ export function AISettings() {
         </div>
       </SectionCard>
 
-      {/* 阅读画像：想看 / 不想看两段自然语言；两段都空 = 不判定 */}
+      {/* 自动阅读画像：只读展示（根据阅读记录自动生成）+ 重新生成 / 清空 */}
       <SectionCard
         icon={<BookOpen className="size-4" />}
         title={t("ai_settings.profile_section")}
@@ -1648,135 +1634,60 @@ export function AISettings() {
               {t("ai_settings.profile_loading")}
             </div>
           ) : (
-            <>
-              <div>
-                <label className="text-sm font-medium text-foreground">
-                  {t("ai_settings.profile_interests")}
-                </label>
-                <textarea
-                  value={profile?.interests ?? ""}
-                  onChange={(event) =>
-                    setProfile((prev) => ({
-                      interests: event.target.value,
-                      skip: prev?.skip ?? "",
-                    }))
-                  }
-                  rows={3}
-                  maxLength={4000}
-                  placeholder={t("ai_settings.profile_interests_placeholder")}
-                  className={cn(
-                    "mt-2 w-full rounded-field border border-border bg-background px-2 py-1.5 text-sm",
-                    "placeholder:text-muted-foreground/50",
-                    "focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20",
-                  )}
-                />
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {t("ai_settings.profile_interests_hint")}
-                </p>
-              </div>
-              <div>
-                <label className="text-sm font-medium text-foreground">
-                  {t("ai_settings.profile_skip")}
-                </label>
-                <textarea
-                  value={profile?.skip ?? ""}
-                  onChange={(event) =>
-                    setProfile((prev) => ({
-                      interests: prev?.interests ?? "",
-                      skip: event.target.value,
-                    }))
-                  }
-                  rows={3}
-                  maxLength={4000}
-                  placeholder={t("ai_settings.profile_skip_placeholder")}
-                  className={cn(
-                    "mt-2 w-full rounded-field border border-border bg-background px-2 py-1.5 text-sm",
-                    "placeholder:text-muted-foreground/50",
-                    "focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20",
-                  )}
-                />
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {t("ai_settings.profile_skip_hint")}
-                </p>
-              </div>
-              <div>
+            <div>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
                 <label className="text-sm font-medium text-foreground">
                   {t("ai_settings.profile_learned_label")}
                 </label>
-                {profile?.learned ? (
-                  <p className="mt-2 whitespace-pre-wrap break-words text-sm text-foreground/90">
-                    {profile.learned}
-                  </p>
-                ) : (
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    {t("ai_settings.profile_learned_empty")}
-                  </p>
+                {profile?.learnedAt && (
+                  <span className="text-xs text-muted-foreground">
+                    {t("ai_settings.profile_updated_at", {
+                      time: formatDateTime(profile.learnedAt),
+                    })}
+                  </span>
                 )}
               </div>
-              <p className="text-xs text-muted-foreground">
+              {profile?.learned ? (
+                <div
+                  data-testid="reading-profile-learned"
+                  className="mt-2 whitespace-pre-wrap break-words rounded-field border border-border/60 bg-secondary/30 px-3 py-2.5 text-sm leading-relaxed text-foreground/90"
+                >
+                  {profile.learned}
+                </div>
+              ) : (
+                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                  {t("ai_settings.profile_learned_empty")}
+                </p>
+              )}
+              <p className="mt-2 text-xs text-muted-foreground">
                 {t("ai_settings.profile_empty_hint")}
               </p>
-            </>
+            </div>
           )}
           {profileError && (
             <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
               {profileError}
             </p>
           )}
-          {rescoreMessage && (
-            <p className="text-xs text-green-600 dark:text-green-400">
-              {rescoreMessage}
-            </p>
-          )}
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
               variant="primary"
-              isDisabled={profileSaving || profileLoading}
-              onPress={() => void handleSaveProfile()}
-            >
-              {profileSaving ? (
-                <>
-                  <Spinner size="sm" />
-                  {t("ai_settings.profile_save_saving")}
-                </>
-              ) : (
-                t("ai_settings.profile_save")
-              )}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              isDisabled={rescorePending || profileLoading}
-              onPress={() => void handleRescoreProfile()}
-            >
-              {rescorePending ? (
-                <>
-                  <Spinner size="sm" />
-                  {t("ai_settings.profile_rescore_pending")}
-                </>
-              ) : (
-                t("ai_settings.profile_rescore")
-              )}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
               isDisabled={learnPending || profileLoading}
-              onPress={() => void handleLearnProfile()}
+              onPress={() => void handleRegenerateProfile()}
             >
               {learnPending ? (
                 <>
                   <Spinner size="sm" />
-                  {t("ai_settings.profile_learning")}
+                  {t("ai_settings.profile_regenerating")}
                 </>
               ) : (
-                t("ai_settings.profile_learn")
+                t("ai_settings.profile_regenerate")
               )}
             </Button>
             <Button
               size="sm"
-              variant="ghost"
+              variant="outline"
               isDisabled={!profile?.learned || clearPending || profileLoading}
               onPress={() => setClearLearnedOpen(true)}
             >

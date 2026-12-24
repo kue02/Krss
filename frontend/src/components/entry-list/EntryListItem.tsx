@@ -3,6 +3,10 @@ import { useTranslation } from "react-i18next";
 import { EntryRuleBadge } from "./EntryRuleBadge";
 import { EntryReasonChips } from "./EntryReasonChips";
 import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "./EntryFeedbackButtons";
+import {
   ChevronDown,
   ChevronsUp,
   Clock,
@@ -11,7 +15,7 @@ import {
   Link2,
   Star,
 } from "lucide-react";
-import { BellOff, ShieldOff, ThumbsDown, Wand2 } from "lucide-react";
+import { BellOff, ShieldOff, ThumbsDown, ThumbsUp, Wand2 } from "lucide-react";
 import { Ripple } from "m3-ripple";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
@@ -38,7 +42,12 @@ import {
   UnreadIndicator,
   unreadRowClass,
 } from "@/components/entry-list/unread-indicator";
-import { useMarkAsRead, useMarkAsStarred, useSetNotInterested } from "@/hooks/useEntries";
+import {
+  useMarkAsRead,
+  useMarkAsStarred,
+  useSetInterested,
+  useSetNotInterested,
+} from "@/hooks/useEntries";
 import { readToggleAction } from "@/components/entry-list/read-toggle-action";
 import {
   FeedContextMenuItems,
@@ -207,6 +216,7 @@ export function EntryContextMenuContent({
   const exception = useCreateFilterException();
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
+  const setInterested = useSetInterested();
   const setNotInterested = useSetNotInterested();
   const readAction = readToggleAction(!entry.read);
   /**
@@ -242,6 +252,26 @@ export function EntryContextMenuContent({
       </ContextMenuItem>
       <ContextMenuItem
         onClick={() =>
+          setInterested.mutate(
+            { id: entry.id, value: !entry.interested },
+            {
+              onError: () => showToast(t("entry.interested_failed")),
+            },
+          )
+        }
+      >
+        <ThumbsUp
+          className={cn(
+            "size-4 shrink-0",
+            entry.interested
+              ? "text-emerald-600 dark:text-emerald-400"
+              : "text-muted-foreground",
+          )}
+        />
+        {t(entry.interested ? "entry.interested_off" : "entry.interested")}
+      </ContextMenuItem>
+      <ContextMenuItem
+        onClick={() =>
           setNotInterested.mutate(
             { id: entry.id, value: !entry.notInterested },
             {
@@ -253,7 +283,7 @@ export function EntryContextMenuContent({
         <ThumbsDown
           className={cn(
             "size-4 shrink-0",
-            entry.notInterested ? "text-primary" : "text-muted-foreground",
+            entry.notInterested ? "text-destructive" : "text-muted-foreground",
           )}
         />
         {t(
@@ -1074,7 +1104,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                   )}
                 </div>
 
-                {/* 底部元信息 */}
+                {/* 底部元信息：阅读时长 + 感兴趣 / 不感兴趣（桌面悬停浮现、移动端常显）+ 原文/复制 */}
                 <div className="mt-2 flex items-center gap-3 text-[11px] text-muted-foreground">
                   {readingTime && (
                     <span className="flex items-center gap-1">
@@ -1082,29 +1112,35 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                       {readingTime}
                     </span>
                   )}
-                  {entry.url && (
-                    <span className="ml-auto flex items-center gap-2">
-                      <a
-                        href={entry.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="transition-colors duration-200 hover:text-foreground"
-                        onClick={(event) => event.stopPropagation()}
-                      >
-                        {t("entry.open_original")}
-                      </a>
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          void copyToClipboard(entry.url!, t("entry.copied_link"), t("actions.copy_failed"));
-                        }}
-                        className="transition-colors duration-200 hover:text-foreground"
-                      >
-                        {t("entry.copy_link")}
-                      </button>
-                    </span>
-                  )}
+                  <span className="ml-auto flex items-center gap-2">
+                    <EntryFeedbackButtons
+                      entry={entry}
+                      className={entryFeedbackHoverClass}
+                    />
+                    {entry.url && (
+                      <>
+                        <a
+                          href={entry.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="transition-colors duration-200 hover:text-foreground"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          {t("entry.open_original")}
+                        </a>
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void copyToClipboard(entry.url!, t("entry.copied_link"), t("actions.copy_failed"));
+                          }}
+                          className="transition-colors duration-200 hover:text-foreground"
+                        >
+                          {t("entry.copy_link")}
+                        </button>
+                      </>
+                    )}
+                  </span>
                 </div>
                 </R18Blur>
               </div>
@@ -1301,13 +1337,19 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                 </div>
               )}
 
-              {/* 阅读时长 */}
-              {readingTime && (
-                <div className="mt-1 flex items-center gap-1 pt-1 text-xs text-muted-foreground/80">
-                  <Clock className="size-3 shrink-0" />
-                  <span className="line-clamp-1">{readingTime}</span>
-                </div>
-              )}
+              {/* 阅读时长 + 感兴趣 / 不感兴趣（桌面悬停浮现、移动端常显） */}
+              <div className="mt-1 flex min-h-7 items-center gap-1 pt-1 text-xs text-muted-foreground/80">
+                {readingTime && (
+                  <>
+                    <Clock className="size-3 shrink-0" />
+                    <span className="line-clamp-1">{readingTime}</span>
+                  </>
+                )}
+                <EntryFeedbackButtons
+                  entry={entry}
+                  className={cn("ml-auto", entryFeedbackHoverClass)}
+                />
+              </div>
               {/* issue #12 阶段二：已打分才显示质量标记 */}
               <QualityBadges entryId={entry.id} className="mt-1" />
               </div>

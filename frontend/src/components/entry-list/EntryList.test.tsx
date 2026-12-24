@@ -39,6 +39,7 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("@/hooks/useEntries", () => ({
     useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useSetInterested: () => ({ mutate: vi.fn() }),
     useRecommendedCount: () => ({ data: { count: 0 } }),
   useEntriesInfinite: vi.fn(),
   useEntryCount: vi.fn(() => ({ data: undefined })),

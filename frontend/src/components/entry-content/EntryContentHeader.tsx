@@ -13,6 +13,7 @@ import {
   Star,
   Share2,
   ThumbsDown,
+  ThumbsUp,
   Type,
   Volume2,
   X,
@@ -70,7 +71,9 @@ interface EntryContentHeaderProps {
   onToggleStarred: () => void;
   /** 23-2：「标为已读 / 标为未读」（图标与右键菜单、社交悬停条共用一份定义） */
   onToggleRead?: () => void;
-  /** 不感兴趣（可撤销）：切换本条的 notInterested 状态。 */
+  /** 感兴趣（可撤销）：切换本条的 interested 状态（置真同时标已读）。 */
+  onToggleInterested?: () => void;
+  /** 不感兴趣（可撤销）：切换本条的 notInterested 状态（置真同时标已读）。 */
   onToggleNotInterested?: () => void;
   /** 56：文本朗读——切换播放 / 暂停。 */
   onToggleSpeak?: () => void;
@@ -180,6 +183,7 @@ export function EntryContentHeader({
   onForceRefreshReadable,
   onToggleStarred,
   onToggleRead,
+  onToggleInterested,
   onToggleNotInterested,
   onToggleSpeak,
   isSpeaking = false,
@@ -1059,6 +1063,25 @@ export function EntryContentHeader({
       .map((item) => ({ id: item.id, node: renderToolbarMenuItem(item.id) }))
       .filter((entry) => entry.node !== null)
       .map((entry) => <Fragment key={entry.id}>{entry.node}</Fragment>),
+    onToggleInterested ? (
+      <DropdownMenuItem
+        key="interested"
+        className="gap-2"
+        onSelect={onToggleInterested}
+      >
+        <ThumbsUp
+          className={cn(
+            "size-4 shrink-0",
+            entry.interested
+              ? "text-emerald-600 dark:text-emerald-400"
+              : "text-muted-foreground",
+          )}
+        />
+        <span>
+          {t(entry.interested ? "entry.interested_off" : "entry.interested")}
+        </span>
+      </DropdownMenuItem>
+    ) : null,
     onToggleNotInterested ? (
       <DropdownMenuItem
         key="not-interested"
@@ -1068,7 +1091,7 @@ export function EntryContentHeader({
         <ThumbsDown
           className={cn(
             "size-4 shrink-0",
-            entry.notInterested ? "text-primary" : "text-muted-foreground",
+            entry.notInterested ? "text-destructive" : "text-muted-foreground",
           )}
         />
         <span>

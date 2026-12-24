@@ -16,6 +16,10 @@ import { cn } from "@/lib/utils";
 import type { Entry, Feed } from "@/types/api";
 import { EntryContextMenuContent } from "./EntryListItem";
 import { RowQuickActions } from "./RowQuickActions";
+import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "./EntryFeedbackButtons";
 import { UnreadIndicator, unreadRowClass } from "./unread-indicator";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
 
@@ -185,6 +189,10 @@ export function ArticlePlainListRow({
               {meta}
             </span>
           )}
+          <EntryFeedbackButtons
+            entry={entry}
+            className={cn("self-center", entryFeedbackHoverClass)}
+          />
         </button>
       </ContextMenuTrigger>
       <EntryContextMenuContent

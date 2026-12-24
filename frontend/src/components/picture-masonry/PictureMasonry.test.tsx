@@ -56,6 +56,7 @@ vi.mock("@virtuoso.dev/masonry", () => ({
 
 vi.mock("@/hooks/useEntries", () => ({
     useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useSetInterested: () => ({ mutate: vi.fn() }),
     useRecommendedCount: () => ({ data: { count: 0 } }),
   useEntriesInfinite: vi.fn(),
   useUnreadCounts: vi.fn(() => ({ data: undefined })),
