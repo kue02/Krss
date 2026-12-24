@@ -2225,7 +2225,6 @@
     "transcript_translate_cancel_body": "Save the translated part so you can continue later?",
     "transcript_translate_cancel_continue": "Keep translating",
     "transcript_translate_cancel_discard": "Don’t save",
-    "transcript_translate_cancel_save": "Save & cancel",
-    "transcript_info": "Subtitle info"
+    "transcript_translate_cancel_save": "Save & cancel"
   }
 }

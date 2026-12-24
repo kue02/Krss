@@ -2222,7 +2222,6 @@
     "transcript_translate_cancel_body": "是否保存已翻译的内容？保存后下次可以继续翻译。",
     "transcript_translate_cancel_continue": "继续翻译",
     "transcript_translate_cancel_discard": "不保存",
-    "transcript_translate_cancel_save": "保存并取消",
-    "transcript_info": "字幕信息"
+    "transcript_translate_cancel_save": "保存并取消"
   }
 }

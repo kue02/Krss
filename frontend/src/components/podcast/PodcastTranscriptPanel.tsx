@@ -5,7 +5,6 @@ import {
   Captions,
   ChevronDown,
   ChevronUp,
-  CircleHelp,
   Cloud,
   HardDrive,
   Languages,
@@ -31,6 +30,7 @@ import {
 } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { Select, type SelectOption } from "@/components/ui/select";
+import { InfoHint } from "@/components/settings/settings-primitives";
 import {
   cancelPodcastTranscript,
   cancelPodcastTranscriptTranslation,
@@ -1476,6 +1476,10 @@ export function PodcastTranscriptPanel({
         <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
           <Languages className="size-4" aria-hidden="true" />
           {t("podcast.transcript_translate_title")}
+          <InfoHint
+            text={t("podcast.transcript_translate_diff_hint")}
+            className="-ml-0.5 align-middle"
+          />
         </span>
         {activeTranslation && (
           <Chip
@@ -1638,9 +1642,6 @@ export function PodcastTranscriptPanel({
         </Button>
       </div>
 
-      <p className="text-[11px] leading-relaxed text-muted-foreground">
-        {t("podcast.transcript_translate_diff_hint")}
-      </p>
       {!fastReady && (
         <p className="text-[11px] leading-relaxed text-warning">
           {t("podcast.transcript_translate_fast_unavailable")}
@@ -1685,27 +1686,11 @@ export function PodcastTranscriptPanel({
             >
               {variantControl}
               {metaParts.length > 0 && (
-                <Popover.Root>
-                  <Popover.Trigger>
-                    <Button
-                      isIconOnly
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`${t("podcast.transcript_info")}: ${metaParts.join(" · ")}`}
-                      className="size-7 min-w-7 rounded-full p-0 text-muted-foreground"
-                    >
-                      <CircleHelp className="size-3.5" aria-hidden="true" />
-                    </Button>
-                  </Popover.Trigger>
-                  <Popover.Content placement="bottom start" className="max-w-xs p-2.5">
-                    <p
-                      data-testid="podcast-transcript-meta"
-                      className="text-xs leading-relaxed text-muted-foreground"
-                    >
-                      {metaParts.join(" · ")}
-                    </p>
-                  </Popover.Content>
-                </Popover.Root>
+                <InfoHint
+                  text={metaParts.join(" · ")}
+                  contentTestId="podcast-transcript-meta"
+                  className="-ml-0.5 align-middle"
+                />
               )}
             </div>
           )}
@@ -1925,7 +1910,7 @@ export function PodcastTranscriptPanel({
                             <Play
                               aria-hidden="true"
                               className={cn(
-                                "mt-1 size-3 shrink-0 self-start transition-opacity",
+                                "size-3 shrink-0 self-center transition-opacity",
                                 isActive
                                   ? "text-primary opacity-70"
                                   : "text-muted-foreground opacity-0 group-hover:opacity-60 group-focus-visible:opacity-60",

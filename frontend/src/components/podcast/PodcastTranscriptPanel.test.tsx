@@ -790,28 +790,59 @@ describe("PodcastTranscriptPanel", () => {
       }),
     );
 
-    render(<PodcastTranscriptPanel entry={entry} feed={feed} />);
-    await waitFor(() => expect(screen.getByText("Hello.")).toBeTruthy());
-    // 头部默认只显示来源名称，点问号才展示格式/语言/句数/译文信息。
-    expect(screen.queryByTestId("podcast-transcript-meta")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /podcast.transcript_info/ }));
-    await waitFor(() => {
-      const meta = screen.getByTestId("podcast-transcript-meta");
-      expect(meta.textContent).toContain("VTT");
-      expect(meta.textContent).toContain("podcast.transcript_translated_to");
-      expect(meta.textContent).toContain("podcast.transcript_translate_incomplete");
-    });
-    const dismiss = screen.getAllByRole("button", { name: "Dismiss" })[0];
-    if (dismiss) fireEvent.click(dismiss);
-    await waitFor(() => {
+    // 触屏设备走 InfoHint 的点击 Popover 分支（桌面端 hover Tooltip 由 Ego 实测覆盖）。
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes("hover: none") || query.includes("pointer: coarse"),
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    try {
+      render(<PodcastTranscriptPanel entry={entry} feed={feed} />);
+      await waitFor(() => expect(screen.getByText("Hello.")).toBeTruthy());
+      // 头部默认只显示来源名称，问号沿用设置页 InfoHint：触屏点击 Popover 展示元信息。
       expect(screen.queryByTestId("podcast-transcript-meta")).toBeNull();
-    });
+      const metaHint = screen.getByRole("button", { name: "common.more_info" });
+      expect(metaHint.className).toContain("text-muted-foreground/50");
+      fireEvent.click(metaHint);
+      await waitFor(() => {
+        const meta = screen.getByTestId("podcast-transcript-meta");
+        expect(meta.textContent).toContain("VTT");
+        expect(meta.textContent).toContain("podcast.transcript_translated_to");
+        expect(meta.textContent).toContain("podcast.transcript_translate_incomplete");
+      });
+      fireEvent.click(metaHint);
+      await waitFor(() => {
+        expect(screen.queryByTestId("podcast-transcript-meta")).toBeNull();
+      });
 
-    fireEvent.click(screen.getByRole("button", { name: "podcast.transcript_translate_title" }));
-    await waitFor(() => {
-      expect(screen.getByTestId("podcast-translation-panel")).toBeTruthy();
-    });
-    expect(screen.getByText("podcast.transcript_translate_resume_fast")).toBeTruthy();
-    expect(screen.getByText("podcast.transcript_translate_partial_hint")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "podcast.transcript_translate_title" }));
+      await waitFor(() => {
+        expect(screen.getByTestId("podcast-translation-panel")).toBeTruthy();
+      });
+      expect(screen.getByText("podcast.transcript_translate_resume_fast")).toBeTruthy();
+      expect(screen.getByText("podcast.transcript_translate_partial_hint")).toBeTruthy();
+      // 长说明不再内联铺开，改为标题旁的小问号（与设置页一致）。
+      expect(screen.queryByText("podcast.transcript_translate_diff_hint")).toBeNull();
+      const translationHint = screen
+        .getByTestId("podcast-translation-panel")
+        .querySelector('button[aria-label="common.more_info"]') as HTMLElement;
+      expect(translationHint).toBeTruthy();
+      fireEvent.click(translationHint);
+      await waitFor(() => {
+        expect(screen.getByText("podcast.transcript_translate_diff_hint")).toBeTruthy();
+      });
+    } finally {
+      if (originalMatchMedia) {
+        window.matchMedia = originalMatchMedia;
+      } else {
+        delete (window as unknown as { matchMedia?: unknown }).matchMedia;
+      }
+    }
   });
 });
