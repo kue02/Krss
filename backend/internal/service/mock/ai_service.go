@@ -344,7 +344,7 @@ func (mr *MockAIServiceMockRecorder) TranslateBlocks(ctx, entryID, content, titl
 }
 
 // TranslatePodcastSubtitles mocks base method.
-func (m *MockAIService) TranslatePodcastSubtitles(ctx context.Context, req service.PodcastSubtitleTranslationRequest, onProgress func(string, int, int)) (*service.PodcastSubtitleTranslationResult, error) {
+func (m *MockAIService) TranslatePodcastSubtitles(ctx context.Context, req service.PodcastSubtitleTranslationRequest, onProgress func(service.PodcastSubtitleTranslationProgress)) (*service.PodcastSubtitleTranslationResult, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "TranslatePodcastSubtitles", ctx, req, onProgress)
 	ret0, _ := ret[0].(*service.PodcastSubtitleTranslationResult)

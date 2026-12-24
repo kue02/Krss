@@ -377,6 +377,8 @@ export interface PodcastTranscriptTranslation {
   text: string;
   provider?: string;
   model?: string;
+  /** false 表示取消时保存的部分译文，可继续翻译补齐；缺省视为完整 */
+  complete?: boolean;
   updatedAt: string;
 }
 
@@ -391,6 +393,8 @@ export interface PodcastTranscriptTranslationJob {
   error?: string;
   provider?: string;
   model?: string;
+  /** 已译出的逐句快照（未译为空串），与字幕 segments 下标对齐，用于翻译中实时显示 */
+  segments?: string[];
   startedAt: string;
   updatedAt: string;
 }

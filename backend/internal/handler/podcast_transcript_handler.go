@@ -77,22 +77,24 @@ type transcriptTranslationResponse struct {
 	Text       string    `json:"text"`
 	Provider   string    `json:"provider,omitempty"`
 	Model      string    `json:"model,omitempty"`
+	Complete   bool      `json:"complete"`
 	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
 type transcriptTranslationJobResponse struct {
-	EntryID    string `json:"entryId"`
-	Status     string `json:"status"`
-	Source     string `json:"source"`
-	TargetLang string `json:"targetLang"`
-	Mode       string `json:"mode"`
-	Step       string `json:"step"`
-	Progress   int    `json:"progress"`
-	Error      string `json:"error,omitempty"`
-	Provider   string `json:"provider,omitempty"`
-	Model      string `json:"model,omitempty"`
-	StartedAt  string `json:"startedAt"`
-	UpdatedAt  string `json:"updatedAt"`
+	EntryID    string   `json:"entryId"`
+	Status     string   `json:"status"`
+	Source     string   `json:"source"`
+	TargetLang string   `json:"targetLang"`
+	Mode       string   `json:"mode"`
+	Step       string   `json:"step"`
+	Progress   int      `json:"progress"`
+	Error      string   `json:"error,omitempty"`
+	Provider   string   `json:"provider,omitempty"`
+	Model      string   `json:"model,omitempty"`
+	Segments   []string `json:"segments"`
+	StartedAt  string   `json:"startedAt"`
+	UpdatedAt  string   `json:"updatedAt"`
 }
 
 type transcriptStatusResponse struct {
@@ -111,6 +113,10 @@ type transcriptFetchRequest struct {
 
 type transcriptSelectRequest struct {
 	Source string `json:"source"`
+}
+
+type transcriptCancelTranslationRequest struct {
+	Save bool `json:"save"`
 }
 
 func toTranscriptStatusResponse(status *service.PodcastTranscriptStatus) transcriptStatusResponse {
@@ -150,6 +156,7 @@ func toTranscriptStatusResponse(status *service.PodcastTranscriptStatus) transcr
 			Text:       item.Text,
 			Provider:   item.Provider,
 			Model:      item.Model,
+			Complete:   item.Complete,
 			UpdatedAt:  item.UpdatedAt.UTC(),
 		})
 	}
@@ -168,6 +175,10 @@ func toTranslationJobResponse(j *model.PodcastTranscriptTranslationJob) *transcr
 	if j == nil {
 		return nil
 	}
+	segments := j.Segments
+	if segments == nil {
+		segments = []string{}
+	}
 	return &transcriptTranslationJobResponse{
 		EntryID:    idToString(j.EntryID),
 		Status:     j.Status,
@@ -179,6 +190,7 @@ func toTranslationJobResponse(j *model.PodcastTranscriptTranslationJob) *transcr
 		Error:      j.Error,
 		Provider:   j.Provider,
 		Model:      j.Model,
+		Segments:   segments,
 		StartedAt:  j.StartedAt.UTC().Format(time.RFC3339),
 		UpdatedAt:  j.UpdatedAt.UTC().Format(time.RFC3339),
 	}
@@ -408,10 +420,12 @@ func (h *PodcastTranscriptHandler) Translate(c echo.Context) error {
 
 // CancelTranslation godoc
 // @Summary Cancel running podcast subtitle translation
-// @Description Cancel the processing subtitle translation job for an episode (idempotent).
+// @Description Cancel the processing subtitle translation job for an episode (idempotent); save=true keeps already translated segments as an incomplete saved translation for resuming.
 // @Tags podcast
+// @Accept json
 // @Produce json
 // @Param entryId path int true "Entry ID"
+// @Param body body transcriptCancelTranslationRequest false "Save partial translation"
 // @Success 200 {object} transcriptStatusResponse
 // @Router /podcast/entries/{entryId}/transcript/translate/cancel [post]
 func (h *PodcastTranscriptHandler) CancelTranslation(c echo.Context) error {
@@ -419,7 +433,13 @@ func (h *PodcastTranscriptHandler) CancelTranslation(c echo.Context) error {
 	if err != nil || entryID <= 0 {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid entryId"})
 	}
-	status, err := h.service.CancelTranslation(c.Request().Context(), entryID)
+	var req transcriptCancelTranslationRequest
+	if c.Request().ContentLength > 0 {
+		if err := c.Bind(&req); err != nil {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+		}
+	}
+	status, err := h.service.CancelTranslation(c.Request().Context(), entryID, req.Save)
 	if err != nil {
 		return writeTranscriptError(c, err, entryID)
 	}

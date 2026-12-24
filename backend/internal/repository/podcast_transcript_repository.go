@@ -45,7 +45,9 @@ type PodcastTranscriptRepository interface {
 	ListTranslations(ctx context.Context, entryID int64, source string) ([]model.PodcastTranscriptTranslation, error)
 	GetTranslationJob(ctx context.Context, entryID int64) (*model.PodcastTranscriptTranslationJob, error)
 	ClaimTranslationJob(ctx context.Context, job model.PodcastTranscriptTranslationJob) (bool, error)
-	UpdateTranslationJob(ctx context.Context, entryID int64, token, step string, progress int) error
+	UpdateTranslationJob(ctx context.Context, entryID int64, token, step string, progress int, segments []string) error
+	// SaveTranslation 保存一份（可能是未完成的）译文；用于取消时保存已译部分，不校验任务 token。
+	SaveTranslation(ctx context.Context, translation model.PodcastTranscriptTranslation) error
 	CompleteTranslationJob(ctx context.Context, translation model.PodcastTranscriptTranslation, token string) error
 	FailTranslationJob(ctx context.Context, entryID int64, token, errMsg string) error
 	CancelTranslationJob(ctx context.Context, entryID int64) (bool, error)
@@ -445,7 +447,7 @@ func (r *podcastTranscriptRepository) FailStaleTranscriptJobs(ctx context.Contex
 func (r *podcastTranscriptRepository) GetTranslation(ctx context.Context, entryID int64, source, targetLang, mode string) (*model.PodcastTranscriptTranslation, error) {
 	row := r.db.QueryRowContext(
 		ctx,
-		`SELECT entry_id, source, target_lang, mode, segments, text, provider, model, updated_at
+		`SELECT entry_id, source, target_lang, mode, segments, text, provider, model, complete, updated_at
 		 FROM podcast_transcript_translations WHERE entry_id = ? AND source = ? AND target_lang = ? AND mode = ?`,
 		entryID, source, targetLang, mode,
 	)
@@ -462,7 +464,7 @@ func (r *podcastTranscriptRepository) GetTranslation(ctx context.Context, entryI
 func (r *podcastTranscriptRepository) ListTranslations(ctx context.Context, entryID int64, source string) ([]model.PodcastTranscriptTranslation, error) {
 	rows, err := r.db.QueryContext(
 		ctx,
-		`SELECT entry_id, source, target_lang, mode, segments, text, provider, model, updated_at
+		`SELECT entry_id, source, target_lang, mode, segments, text, provider, model, complete, updated_at
 		 FROM podcast_transcript_translations WHERE entry_id = ? AND source = ?
 		 ORDER BY updated_at DESC`,
 		entryID, source,
@@ -490,12 +492,14 @@ func scanTranslation(s transcriptScanner) (*model.PodcastTranscriptTranslation, 
 		t           model.PodcastTranscriptTranslation
 		segmentsRaw string
 		updatedAt   string
+		complete    int
 	)
 	if err := s.Scan(
-		&t.EntryID, &t.Source, &t.TargetLang, &t.Mode, &segmentsRaw, &t.Text, &t.Provider, &t.Model, &updatedAt,
+		&t.EntryID, &t.Source, &t.TargetLang, &t.Mode, &segmentsRaw, &t.Text, &t.Provider, &t.Model, &complete, &updatedAt,
 	); err != nil {
 		return nil, err
 	}
+	t.Complete = complete != 0
 	if segmentsRaw != "" {
 		if err := json.Unmarshal([]byte(segmentsRaw), &t.Segments); err != nil {
 			t.Segments = nil
@@ -513,14 +517,15 @@ func (r *podcastTranscriptRepository) GetTranslationJob(ctx context.Context, ent
 		j                    model.PodcastTranscriptTranslationJob
 		startedAt, updatedAt string
 	)
+	var segmentsRaw string
 	err := r.db.QueryRowContext(
 		ctx,
-		`SELECT entry_id, status, source, target_lang, mode, step, progress, error, provider, model, token, started_at, updated_at
+		`SELECT entry_id, status, source, target_lang, mode, step, progress, error, provider, model, segments, token, started_at, updated_at
 		 FROM podcast_transcript_translation_jobs WHERE entry_id = ?`,
 		entryID,
 	).Scan(
 		&j.EntryID, &j.Status, &j.Source, &j.TargetLang, &j.Mode, &j.Step, &j.Progress,
-		&j.Error, &j.Provider, &j.Model, &j.Token, &startedAt, &updatedAt,
+		&j.Error, &j.Provider, &j.Model, &segmentsRaw, &j.Token, &startedAt, &updatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -530,6 +535,12 @@ func (r *podcastTranscriptRepository) GetTranslationJob(ctx context.Context, ent
 	}
 	if j.Status == "cancelled" {
 		return nil, nil
+	}
+	j.Segments = []string{}
+	if segmentsRaw != "" {
+		if err := json.Unmarshal([]byte(segmentsRaw), &j.Segments); err != nil {
+			j.Segments = []string{}
+		}
 	}
 	j.StartedAt, _ = parseTime(startedAt)
 	j.UpdatedAt, _ = parseTime(updatedAt)
@@ -542,11 +553,19 @@ func (r *podcastTranscriptRepository) ClaimTranslationJob(ctx context.Context, j
 	if started.IsZero() {
 		started = time.Now()
 	}
+	segments := job.Segments
+	if segments == nil {
+		segments = []string{}
+	}
+	segmentsRaw, err := json.Marshal(segments)
+	if err != nil {
+		return false, err
+	}
 	res, err := r.db.ExecContext(
 		ctx,
 		`INSERT INTO podcast_transcript_translation_jobs
-		   (entry_id, status, source, target_lang, mode, step, progress, error, provider, model, token, started_at, updated_at)
-		 VALUES (?, 'processing', ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)
+		   (entry_id, status, source, target_lang, mode, step, progress, error, provider, model, segments, token, started_at, updated_at)
+		 VALUES (?, 'processing', ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(entry_id) DO UPDATE SET
 		   status = 'processing',
 		   source = excluded.source,
@@ -557,12 +576,13 @@ func (r *podcastTranscriptRepository) ClaimTranslationJob(ctx context.Context, j
 		   error = '',
 		   provider = excluded.provider,
 		   model = excluded.model,
+		   segments = excluded.segments,
 		   token = excluded.token,
 		   started_at = excluded.started_at,
 		   updated_at = excluded.updated_at
 		 WHERE podcast_transcript_translation_jobs.status <> 'processing'`,
 		job.EntryID, job.Source, job.TargetLang, job.Mode, job.Step, job.Progress,
-		job.Provider, job.Model, job.Token, formatTime(started), now,
+		job.Provider, job.Model, string(segmentsRaw), job.Token, formatTime(started), now,
 	)
 	if err != nil {
 		return false, err
@@ -574,27 +594,70 @@ func (r *podcastTranscriptRepository) ClaimTranslationJob(ctx context.Context, j
 	return affected > 0, nil
 }
 
-func (r *podcastTranscriptRepository) UpdateTranslationJob(ctx context.Context, entryID int64, token, step string, progress int) error {
+func (r *podcastTranscriptRepository) UpdateTranslationJob(ctx context.Context, entryID int64, token, step string, progress int, segments []string) error {
 	if progress < 0 {
 		progress = 0
 	}
 	if progress > 100 {
 		progress = 100
 	}
-	_, err := r.db.ExecContext(
+	if segments == nil {
+		segments = []string{}
+	}
+	segmentsRaw, err := json.Marshal(segments)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.ExecContext(
 		ctx,
-		`UPDATE podcast_transcript_translation_jobs SET step = ?, progress = ?, updated_at = ?
+		`UPDATE podcast_transcript_translation_jobs SET step = ?, progress = ?, segments = ?, updated_at = ?
 		 WHERE entry_id = ? AND token = ? AND status = 'processing'`,
-		step, progress, formatTime(time.Now()), entryID, token,
+		step, progress, string(segmentsRaw), formatTime(time.Now()), entryID, token,
 	)
 	return err
 }
 
-func (r *podcastTranscriptRepository) CompleteTranslationJob(ctx context.Context, translation model.PodcastTranscriptTranslation, token string) error {
+// sqlExecer 同时兼容 *sql.DB 与 *sql.Tx。
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func upsertTranslation(ctx context.Context, exec sqlExecer, translation model.PodcastTranscriptTranslation, complete bool) error {
 	segments, err := json.Marshal(translation.Segments)
 	if err != nil {
 		return err
 	}
+	if translation.UpdatedAt.IsZero() {
+		translation.UpdatedAt = time.Now()
+	}
+	completeInt := 0
+	if complete {
+		completeInt = 1
+	}
+	_, err = exec.ExecContext(
+		ctx,
+		`INSERT INTO podcast_transcript_translations
+		   (entry_id, source, target_lang, mode, segments, text, provider, model, complete, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(entry_id, source, target_lang, mode) DO UPDATE SET
+		   segments = excluded.segments,
+		   text = excluded.text,
+		   provider = excluded.provider,
+		   model = excluded.model,
+		   complete = excluded.complete,
+		   updated_at = excluded.updated_at`,
+		translation.EntryID, translation.Source, translation.TargetLang, translation.Mode,
+		string(segments), translation.Text, translation.Provider, translation.Model,
+		completeInt, formatTime(translation.UpdatedAt),
+	)
+	return err
+}
+
+func (r *podcastTranscriptRepository) SaveTranslation(ctx context.Context, translation model.PodcastTranscriptTranslation) error {
+	return upsertTranslation(ctx, r.db, translation, translation.Complete)
+}
+
+func (r *podcastTranscriptRepository) CompleteTranslationJob(ctx context.Context, translation model.PodcastTranscriptTranslation, token string) error {
 	if translation.UpdatedAt.IsZero() {
 		translation.UpdatedAt = time.Now()
 	}
@@ -620,21 +683,7 @@ func (r *podcastTranscriptRepository) CompleteTranslationJob(ctx context.Context
 	if affected == 0 {
 		return ErrTranscriptJobNotActive
 	}
-	if _, err := tx.ExecContext(
-		ctx,
-		`INSERT INTO podcast_transcript_translations
-		   (entry_id, source, target_lang, mode, segments, text, provider, model, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(entry_id, source, target_lang, mode) DO UPDATE SET
-		   segments = excluded.segments,
-		   text = excluded.text,
-		   provider = excluded.provider,
-		   model = excluded.model,
-		   updated_at = excluded.updated_at`,
-		translation.EntryID, translation.Source, translation.TargetLang, translation.Mode,
-		string(segments), translation.Text, translation.Provider, translation.Model,
-		formatTime(translation.UpdatedAt),
-	); err != nil {
+	if err := upsertTranslation(ctx, tx, translation, true); err != nil {
 		return err
 	}
 	return tx.Commit()

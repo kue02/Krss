@@ -2193,10 +2193,10 @@
     "transcript_translate_mode_polished": "Polish",
     "transcript_translate_retry_fast": "Translate again",
     "transcript_translate_retry_polished": "Polish again",
-    "transcript_translate_fast_hint": "Fast & direct · free channels first",
+    "transcript_translate_fast_hint": "Fast & direct · batched free channels",
     "transcript_translate_polished_hint": "AI context · two-pass polish",
     "transcript_translate_polished_hint_model": "{{model}} · context + polish",
-    "transcript_translate_diff_hint": "Translate prefers free fast channels for line-by-line translation — quick and free — and falls back to a single AI pass when none is available. Polish first reads the episode title, notes and opening to build a glossary, then translates with context and does a second polish pass — more natural but slower.",
+    "transcript_translate_diff_hint": "Translate prefers free fast channels with batched requests — quick and free — and falls back to a single AI pass when none is available. Polish first reads the episode title, notes and opening to build a glossary, then translates with context and does a second polish pass — more natural but slower.",
     "transcript_translate_fast_unavailable": "No free translation channel or AI model is configured.",
     "transcript_translate_polished_unavailable": "Polish requires a translation model in AI settings.",
     "transcript_translate_running_hint": "Translating — check progress or cancel above the transcript.",
@@ -2215,6 +2215,17 @@
     "transcript_translate_step_prepare": "Preparing context & glossary",
     "transcript_translate_step_translate": "Translating subtitles",
     "transcript_translate_step_polish": "Polishing translation",
-    "transcript_translate_step_save": "Saving translation"
+    "transcript_translate_step_save": "Saving translation",
+    "transcript_translate_resume_fast": "Continue translation",
+    "transcript_translate_resume_polished": "Continue polish",
+    "transcript_translate_incomplete": "Incomplete",
+    "transcript_translate_in_progress": "Translating",
+    "transcript_translate_partial_hint": "Partial translation saved. Continue anytime to finish.",
+    "transcript_translate_cancel_title": "Cancel translation?",
+    "transcript_translate_cancel_body": "Save the translated part so you can continue later?",
+    "transcript_translate_cancel_continue": "Keep translating",
+    "transcript_translate_cancel_discard": "Don’t save",
+    "transcript_translate_cancel_save": "Save & cancel",
+    "transcript_info": "Subtitle info"
   }
 }

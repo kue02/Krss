@@ -4930,7 +4930,10 @@ const docTemplate = `{
         },
         "/podcast/entries/{entryId}/transcript/translate/cancel": {
             "post": {
-                "description": "Cancel the processing subtitle translation job for an episode (idempotent).",
+                "description": "Cancel the processing subtitle translation job for an episode (idempotent); save=true keeps already translated segments as an incomplete saved translation for resuming.",
+                "consumes": [
+                    "application/json"
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -4945,6 +4948,14 @@ const docTemplate = `{
                         "name": "entryId",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "Save partial translation",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptCancelTranslationRequest"
+                        }
                     }
                 ],
                 "responses": {
@@ -8494,6 +8505,14 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.transcriptCancelTranslationRequest": {
+            "type": "object",
+            "properties": {
+                "save": {
+                    "type": "boolean"
+                }
+            }
+        },
         "internal_handler.transcriptJobResponse": {
             "type": "object",
             "properties": {
@@ -8631,6 +8650,12 @@ const docTemplate = `{
                 "provider": {
                     "type": "string"
                 },
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "source": {
                     "type": "string"
                 },
@@ -8654,6 +8679,9 @@ const docTemplate = `{
         "internal_handler.transcriptTranslationResponse": {
             "type": "object",
             "properties": {
+                "complete": {
+                    "type": "boolean"
+                },
                 "entryId": {
                     "type": "string"
                 },

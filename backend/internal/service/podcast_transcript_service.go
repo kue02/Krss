@@ -136,8 +136,8 @@ type PodcastTranscriptService interface {
 	SelectTranscriptSource(ctx context.Context, entryID int64, source string) (*PodcastTranscriptStatus, error)
 	// StartTranslation 启动字幕翻译任务（fast=免费极速/单遍翻译，polished=AI 语境精翻）。
 	StartTranslation(ctx context.Context, entryID int64, req TranscriptTranslationRequest) (*model.PodcastTranscriptTranslationJob, error)
-	// CancelTranslation 取消当前运行中的字幕翻译任务（幂等）。
-	CancelTranslation(ctx context.Context, entryID int64) (*PodcastTranscriptStatus, error)
+	// CancelTranslation 取消当前运行中的字幕翻译任务（幂等）；save 为 true 时把已译部分保存为未完成译文，供之后续翻。
+	CancelTranslation(ctx context.Context, entryID int64, save bool) (*PodcastTranscriptStatus, error)
 	RecoverStaleJobs(ctx context.Context) error
 }
 

@@ -208,7 +208,7 @@ func TestPodcastTranscriptRepository_TranslationLifecycle(t *testing.T) {
 
 	job := model.PodcastTranscriptTranslationJob{
 		EntryID: entryID, Status: "processing", Source: "feed", TargetLang: "zh-CN",
-		Mode: "polished", Step: "prepare_context", Progress: 2, Token: "tr-1",
+		Mode: "polished", Step: "prepare_context", Progress: 2, Segments: []string{"已保存", ""}, Token: "tr-1",
 	}
 	claimed, err := repo.ClaimTranslationJob(ctx, job)
 	require.NoError(t, err)
@@ -219,13 +219,14 @@ func TestPodcastTranscriptRepository_TranslationLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, claimed)
 
-	require.NoError(t, repo.UpdateTranslationJob(ctx, entryID, "tr-1", "translate", 40))
-	require.NoError(t, repo.UpdateTranslationJob(ctx, entryID, "stale", "polish", 99))
+	require.NoError(t, repo.UpdateTranslationJob(ctx, entryID, "tr-1", "translate", 40, []string{"你好", ""}))
+	require.NoError(t, repo.UpdateTranslationJob(ctx, entryID, "stale", "polish", 99, nil))
 	running, err := repo.GetTranslationJob(ctx, entryID)
 	require.NoError(t, err)
 	require.NotNil(t, running)
 	require.Equal(t, "translate", running.Step)
 	require.Equal(t, 40, running.Progress)
+	require.Equal(t, []string{"你好", ""}, running.Segments)
 
 	cancelled, err := repo.CancelTranslationJob(ctx, entryID)
 	require.NoError(t, err)
@@ -256,7 +257,20 @@ func TestPodcastTranscriptRepository_TranslationLifecycle(t *testing.T) {
 	require.NotNil(t, got)
 	require.Equal(t, []string{"你好。", "世界。"}, got.Segments)
 	require.Equal(t, "DeepSeek", got.Provider)
+	require.True(t, got.Complete)
+
+	// 取消保存的未完成译文：complete=false，之后完成时同一主键覆盖为完整译文。
+	partial := model.PodcastTranscriptTranslation{
+		EntryID: entryID, Source: "feed", TargetLang: "zh-CN", Mode: "fast",
+		Segments: []string{"半句", ""}, Text: "半句\n", Complete: false, UpdatedAt: time.Now().UTC(),
+	}
+	require.NoError(t, repo.SaveTranslation(ctx, partial))
+	gotPartial, err := repo.GetTranslation(ctx, entryID, "feed", "zh-CN", "fast")
+	require.NoError(t, err)
+	require.NotNil(t, gotPartial)
+	require.False(t, gotPartial.Complete)
+	require.Equal(t, []string{"半句", ""}, gotPartial.Segments)
 	list, err := repo.ListTranslations(ctx, entryID, "feed")
 	require.NoError(t, err)
-	require.Len(t, list, 1)
+	require.Len(t, list, 2)
 }

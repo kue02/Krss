@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"unicode"
 
 	"krss/backend/internal/service/ai"
@@ -32,6 +32,17 @@ type PodcastSubtitleTranslationRequest struct {
 	TargetLang     string
 	Mode           string
 	Segments       []string
+	// Existing 是上一次取消保存/任务失败留下的逐句译文（未译为空串）；非空项会直接跳过续翻。
+	Existing []string
+}
+
+// PodcastSubtitleTranslationProgress 是翻译任务的进度回调：除步骤与计数外，
+// 还带上当前已译出的逐句快照（未译为空串，与入参下标对齐），用于前端实时显示译文。
+type PodcastSubtitleTranslationProgress struct {
+	Step     string
+	Done     int
+	Total    int
+	Segments []string
 }
 
 type PodcastSubtitleTranslationResult struct {
@@ -65,18 +76,32 @@ func (s *aiService) PodcastTranslationCapabilities(ctx context.Context) (fast bo
 func (s *aiService) TranslatePodcastSubtitles(
 	ctx context.Context,
 	req PodcastSubtitleTranslationRequest,
-	onProgress func(step string, done, total int),
+	onProgress func(PodcastSubtitleTranslationProgress),
 ) (*PodcastSubtitleTranslationResult, error) {
-	report := func(step string, done, total int) {
-		if onProgress != nil {
-			onProgress(step, done, total)
-		}
-	}
 	total := len(req.Segments)
 	out := make([]string, total)
+	report := func(step string, done, totalCount int) {
+		if onProgress == nil {
+			return
+		}
+		snapshot := make([]string, len(out))
+		copy(snapshot, out)
+		onProgress(PodcastSubtitleTranslationProgress{
+			Step:     step,
+			Done:     done,
+			Total:    totalCount,
+			Segments: snapshot,
+		})
+	}
 	todo := make([]int, 0, total)
 	for i, text := range req.Segments {
 		trimmed := strings.TrimSpace(text)
+		if i < len(req.Existing) {
+			if existing := strings.TrimSpace(req.Existing[i]); existing != "" {
+				out[i] = existing
+				continue
+			}
+		}
 		if trimmed == "" || subtitleAlreadyInTargetLanguage(trimmed, req.TargetLang) {
 			out[i] = trimmed
 			continue
@@ -210,71 +235,99 @@ func (s *aiService) translatePodcastSegmentsFree(
 ) (providerName string, usedChannel string, err error) {
 	client := s.httpClientForTranslate(ctx, req.EntryID)
 	target := normalizePodcastTargetLang(req.TargetLang)
-	concurrency := 3
-	if len(channels) > 0 && channels[0] == ai.FreeChannelYoudao {
-		concurrency = 1
-	}
 	if req.Mode == PodcastTranslationModePolished {
 		// 精翻不走免费通道（由调用方保证）；这里只服务 fast。
-		concurrency = 1
+		return s.translatePodcastSegmentsFreeSingle(ctx, client, channels, req, ids, out, target, report)
 	}
-	sem := make(chan struct{}, concurrency)
-	var (
-		wg         sync.WaitGroup
-		done       atomic.Int64
-		mu         sync.Mutex
-		firstErr   error
-		firstUsed  string
-		loopFailed bool
-	)
-	for _, idx := range ids {
-		if ctx.Err() != nil {
-			return "", "", ctx.Err()
-		}
-		select {
-		case sem <- struct{}{}:
-		case <-ctx.Done():
-			return "", "", ctx.Err()
-		}
+	if ai.HasFreeTranslateBatchChannel(channels) {
+		return s.translatePodcastSegmentsFreeBatch(ctx, client, channels, req, ids, out, target, report)
+	}
+	return s.translatePodcastSegmentsFreeSingle(ctx, client, channels, req, ids, out, target, report)
+}
+
+type freeTranslationChunk struct {
+	ids   []int
+	texts []string
+}
+
+// translatePodcastSegmentsFreeBatch 把待译句按 25 句 / 3500 字分批，每批一次免费通道请求。
+// 参考 SIP 的免费通道实现：大批量原生接口让千句字幕的请求数从上千次降到几十次。
+func (s *aiService) translatePodcastSegmentsFreeBatch(
+	ctx context.Context,
+	client *http.Client,
+	channels []string,
+	req PodcastSubtitleTranslationRequest,
+	ids []int,
+	out []string,
+	target string,
+	report func(step string, done, total int),
+) (string, string, error) {
+	chunks := buildFreeTranslationChunks(ids, req.Segments)
+	if len(chunks) == 0 {
+		return "free", "", nil
+	}
+	type chunkResult struct {
+		index      int
+		ids        []int
+		translated []string
+		channel    string
+		err        error
+	}
+	workCtx, cancelWork := context.WithCancel(ctx)
+	defer cancelWork()
+	// 固定 3 个 worker 消化批次；主协程边收结果边上报进度，
+	// 不会等所有批次都启动完才开始回调（否则前端实时字幕会延迟到批次全部发完才出现）。
+	jobs := make(chan int, len(chunks))
+	for i := range chunks {
+		jobs <- i
+	}
+	close(jobs)
+	results := make(chan chunkResult, len(chunks))
+	var wg sync.WaitGroup
+	for worker := 0; worker < 3; worker++ {
 		wg.Add(1)
-		go func(idx int) {
+		go func() {
 			defer wg.Done()
-			defer func() { <-sem }()
-			text := strings.TrimSpace(req.Segments[idx])
-			var (
-				translated string
-				channel    string
-				lastErr    error
-			)
-			for attempt := 0; attempt < 2; attempt++ {
-				translated, channel, lastErr = ai.TranslateFreeTextChannelsWithChannel(ctx, client, channels, text, target)
-				if lastErr == nil && strings.TrimSpace(translated) != "" {
-					break
+			for index := range jobs {
+				if workCtx.Err() != nil {
+					return
 				}
+				ck := chunks[index]
+				translated, channel, chunkErr := translateFreeTranslationChunk(workCtx, client, channels, ck.texts, target)
+				results <- chunkResult{index: index, ids: ck.ids, translated: translated, channel: channel, err: chunkErr}
 			}
-			if lastErr != nil || strings.TrimSpace(translated) == "" {
-				mu.Lock()
-				if firstErr == nil {
-					firstErr = lastErr
-					if firstErr == nil {
-						firstErr = fmt.Errorf("empty translation result")
-					}
-				}
-				loopFailed = true
-				mu.Unlock()
-			} else {
-				out[idx] = strings.TrimSpace(translated)
-				mu.Lock()
-				if firstUsed == "" {
-					firstUsed = channel
-				}
-				mu.Unlock()
-			}
-			current := int(done.Add(1))
-			report("translate", current, len(ids))
-		}(idx)
+		}()
 	}
-	wg.Wait()
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	done := 0
+	firstUsed := ""
+	var firstErr error
+	for res := range results {
+		if res.err != nil {
+			if firstErr == nil {
+				firstErr = res.err
+				cancelWork()
+			}
+			continue
+		}
+		if firstErr != nil {
+			continue
+		}
+		for i, id := range res.ids {
+			if i < len(res.translated) {
+				out[id] = strings.TrimSpace(res.translated[i])
+			}
+		}
+		done += len(res.ids)
+		if firstUsed == "" && res.channel != "" {
+			firstUsed = res.channel
+		}
+		report("translate", done, len(ids))
+	}
 	if firstErr != nil {
 		return "", "", firstErr
 	}
@@ -282,7 +335,138 @@ func (s *aiService) translatePodcastSegmentsFree(
 		serviceName, _ := channelDisplayName(firstUsed)
 		return serviceName, firstUsed, nil
 	}
-	_ = loopFailed
+	return "free", "", nil
+}
+
+func buildFreeTranslationChunks(ids []int, segments []string) []freeTranslationChunk {
+	const maxLines = 25
+	const maxChars = 3500
+	chunks := make([]freeTranslationChunk, 0, (len(ids)+maxLines-1)/maxLines)
+	var current freeTranslationChunk
+	chars := 0
+	flush := func() {
+		if len(current.ids) > 0 {
+			chunks = append(chunks, current)
+			current = freeTranslationChunk{}
+			chars = 0
+		}
+	}
+	for _, id := range ids {
+		text := strings.TrimSpace(segments[id])
+		lineChars := len([]rune(text))
+		if len(current.ids) > 0 && (len(current.ids) >= maxLines || chars+lineChars > maxChars) {
+			flush()
+		}
+		current.ids = append(current.ids, id)
+		current.texts = append(current.texts, text)
+		chars += lineChars
+	}
+	flush()
+	return chunks
+}
+
+func translateFreeTranslationChunk(
+	ctx context.Context,
+	client *http.Client,
+	channels []string,
+	texts []string,
+	target string,
+) ([]string, string, error) {
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		translated, channel, err := ai.TranslateFreeTextsChannelsWithChannel(ctx, client, channels, texts, target)
+		if err == nil && len(translated) == len(texts) {
+			ok := true
+			for _, item := range translated {
+				if strings.TrimSpace(item) == "" {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				return translated, channel, nil
+			}
+			err = fmt.Errorf("empty translation result")
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			return nil, "", ctx.Err()
+		}
+	}
+	// 整批失败时退回逐句单请求，尽量保住这一批；仍失败才让任务失败（已译部分会留在任务进度里）。
+	out := make([]string, len(texts))
+	used := ""
+	for i, text := range texts {
+		var itemErr error
+		for attempt := 0; attempt < 2; attempt++ {
+			value, channel, err := ai.TranslateFreeTextChannelsWithChannel(ctx, client, channels, text, target)
+			if err == nil && strings.TrimSpace(value) != "" {
+				out[i] = strings.TrimSpace(value)
+				if used == "" {
+					used = channel
+				}
+				itemErr = nil
+				break
+			}
+			if err == nil {
+				err = fmt.Errorf("empty translation result")
+			}
+			itemErr = err
+			if ctx.Err() != nil {
+				return nil, "", ctx.Err()
+			}
+		}
+		if itemErr != nil {
+			return nil, "", fmt.Errorf("free translate fallback failed: %w (batch error: %v)", itemErr, lastErr)
+		}
+	}
+	return out, used, nil
+}
+
+// translatePodcastSegmentsFreeSingle 是仅有不支持批量的通道（如有道）时的逐句兜底。
+func (s *aiService) translatePodcastSegmentsFreeSingle(
+	ctx context.Context,
+	client *http.Client,
+	channels []string,
+	req PodcastSubtitleTranslationRequest,
+	ids []int,
+	out []string,
+	target string,
+	report func(step string, done, total int),
+) (string, string, error) {
+	firstUsed := ""
+	for n, idx := range ids {
+		if ctx.Err() != nil {
+			return "", "", ctx.Err()
+		}
+		text := strings.TrimSpace(req.Segments[idx])
+		var (
+			translated string
+			channel    string
+			lastErr    error
+		)
+		for attempt := 0; attempt < 2; attempt++ {
+			translated, channel, lastErr = ai.TranslateFreeTextChannelsWithChannel(ctx, client, channels, text, target)
+			if lastErr == nil && strings.TrimSpace(translated) != "" {
+				break
+			}
+		}
+		if lastErr != nil || strings.TrimSpace(translated) == "" {
+			if lastErr == nil {
+				lastErr = fmt.Errorf("empty translation result")
+			}
+			return "", "", lastErr
+		}
+		out[idx] = strings.TrimSpace(translated)
+		if firstUsed == "" {
+			firstUsed = channel
+		}
+		report("translate", n+1, len(ids))
+	}
+	if firstUsed != "" {
+		serviceName, _ := channelDisplayName(firstUsed)
+		return serviceName, firstUsed, nil
+	}
 	return "free", "", nil
 }
 

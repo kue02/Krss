@@ -114,7 +114,7 @@ type AIService interface {
 	// PodcastTranslationCapabilities 报告字幕翻译可用能力（fast 免费通道 / ai 模型）。
 	PodcastTranslationCapabilities(ctx context.Context) (fast bool, aiReady bool, model string)
 	// TranslatePodcastSubtitles 翻译整份播客字幕（模式 fast=免费极速/单遍，polished=AI 语境精翻）。
-	TranslatePodcastSubtitles(ctx context.Context, req PodcastSubtitleTranslationRequest, onProgress func(step string, done, total int)) (*PodcastSubtitleTranslationResult, error)
+	TranslatePodcastSubtitles(ctx context.Context, req PodcastSubtitleTranslationRequest, onProgress func(PodcastSubtitleTranslationProgress)) (*PodcastSubtitleTranslationResult, error)
 
 	// GetTTSConfig 返回「语音合成代理」要用的配置。providerID 为空时用当前「使用中」
 	// 提供商的 baseURL/密钥；非空时用 ai.providers 中对应那条（云端 TTS 指定服务商）。

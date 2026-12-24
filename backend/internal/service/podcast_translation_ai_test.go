@@ -84,7 +84,7 @@ func TestTranslatePodcastSubtitles_PolishedUsesContextAndPolishPass(t *testing.T
 	result, err := aiSvc.TranslatePodcastSubtitles(ctx, PodcastSubtitleTranslationRequest{
 		EntryID: 1, Title: "EP1", Show: "Show", Description: "desc", TargetLang: "zh-CN", Mode: PodcastTranslationModePolished,
 		Segments: []string{"Hello", "World"},
-	}, func(step string, done, total int) { steps = append(steps, step) })
+	}, func(progress PodcastSubtitleTranslationProgress) { steps = append(steps, progress.Step) })
 	require.NoError(t, err)
 	require.Equal(t, []string{"你好（润色）", "世界（润色）"}, result.Segments)
 	require.Equal(t, "fake-model", result.Model)

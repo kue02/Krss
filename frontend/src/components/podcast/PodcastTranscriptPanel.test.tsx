@@ -709,5 +709,109 @@ describe("PodcastTranscriptPanel", () => {
     expect(screen.getByTestId("podcast-translation-progress").textContent).toContain(
       "podcast.transcript_translate_step_prepare",
     );
+
+    // 点取消先询问是否保存，确认保存后携带 save=true 调用后端。
+    fireEvent.click(screen.getByRole("button", { name: "podcast.transcript_cancel" }));
+    await waitFor(() => {
+      expect(screen.getByText("podcast.transcript_translate_cancel_title")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByText("podcast.transcript_translate_cancel_save"));
+    await waitFor(() => {
+      expect(api.cancelPodcastTranscriptTranslation).toHaveBeenCalledWith("ep1", true);
+    });
+  });
+
+  it("翻译过程中实时显示任务已译出的片段", async () => {
+    api.getPodcastTranscript.mockResolvedValue(
+      status({
+        transcript: {
+          entryId: "ep1",
+          source: "feed",
+          format: "vtt",
+          language: "en",
+          text: "Hello.\nWorld.",
+          segments: [
+            { start: 10, end: 20, text: "Hello." },
+            { start: 110, end: 130, text: "World." },
+          ],
+          updatedAt: "2026-12-23T00:00:00Z",
+        },
+        translationJob: {
+          entryId: "ep1",
+          status: "processing",
+          source: "feed",
+          targetLang: "zh-CN",
+          mode: "fast",
+          step: "translate",
+          progress: 45,
+          segments: ["你好。", ""],
+          startedAt: "2026-12-23T00:00:00Z",
+          updatedAt: "2026-12-23T00:00:00Z",
+        },
+      }),
+    );
+
+    render(<PodcastTranscriptPanel entry={entry} feed={feed} />);
+    await waitFor(() => {
+      expect(screen.getAllByTestId("podcast-transcript-translation")).toHaveLength(1);
+    });
+    expect(screen.getByText("你好。")).toBeTruthy();
+    expect(screen.getByText("World.")).toBeTruthy();
+  });
+
+  it("部分译文显示继续翻译与未完成信息，头部元信息收进问号弹层", async () => {
+    api.getPodcastTranscript.mockResolvedValue(
+      status({
+        transcript: {
+          entryId: "ep1",
+          source: "feed",
+          format: "vtt",
+          language: "en",
+          text: "Hello.\nWorld.",
+          segments: [
+            { start: 10, end: 20, text: "Hello." },
+            { start: 110, end: 130, text: "World." },
+          ],
+          updatedAt: "2026-12-23T00:00:00Z",
+        },
+        translations: [
+          {
+            entryId: "ep1",
+            source: "feed",
+            targetLang: "zh-CN",
+            mode: "fast",
+            segments: ["你好。", ""],
+            text: "你好。\n",
+            provider: "",
+            complete: false,
+            updatedAt: "2026-12-23T00:00:00Z",
+          },
+        ],
+      }),
+    );
+
+    render(<PodcastTranscriptPanel entry={entry} feed={feed} />);
+    await waitFor(() => expect(screen.getByText("Hello.")).toBeTruthy());
+    // 头部默认只显示来源名称，点问号才展示格式/语言/句数/译文信息。
+    expect(screen.queryByTestId("podcast-transcript-meta")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /podcast.transcript_info/ }));
+    await waitFor(() => {
+      const meta = screen.getByTestId("podcast-transcript-meta");
+      expect(meta.textContent).toContain("VTT");
+      expect(meta.textContent).toContain("podcast.transcript_translated_to");
+      expect(meta.textContent).toContain("podcast.transcript_translate_incomplete");
+    });
+    const dismiss = screen.getAllByRole("button", { name: "Dismiss" })[0];
+    if (dismiss) fireEvent.click(dismiss);
+    await waitFor(() => {
+      expect(screen.queryByTestId("podcast-transcript-meta")).toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "podcast.transcript_translate_title" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("podcast-translation-panel")).toBeTruthy();
+    });
+    expect(screen.getByText("podcast.transcript_translate_resume_fast")).toBeTruthy();
+    expect(screen.getByText("podcast.transcript_translate_partial_hint")).toBeTruthy();
   });
 });

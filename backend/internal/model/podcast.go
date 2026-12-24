@@ -71,22 +71,25 @@ type PodcastTranscriptTranslation struct {
 	Text       string    `json:"text"`
 	Provider   string    `json:"provider,omitempty"`
 	Model      string    `json:"model,omitempty"`
+	Complete   bool      `json:"complete"`
 	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
 // PodcastTranscriptTranslationJob 是一次尚未成功的字幕翻译任务。
 type PodcastTranscriptTranslationJob struct {
-	EntryID    int64     `json:"entryId"`
-	Status     string    `json:"status"` // processing / failed / cancelled
-	Source     string    `json:"source"`
-	TargetLang string    `json:"targetLang"`
-	Mode       string    `json:"mode"`
-	Step       string    `json:"step"`
-	Progress   int       `json:"progress"`
-	Error      string    `json:"error,omitempty"`
-	Provider   string    `json:"provider,omitempty"`
-	Model      string    `json:"model,omitempty"`
-	Token      string    `json:"-"`
-	StartedAt  time.Time `json:"startedAt"`
-	UpdatedAt  time.Time `json:"updatedAt"`
+	EntryID    int64  `json:"entryId"`
+	Status     string `json:"status"` // processing / failed / cancelled
+	Source     string `json:"source"`
+	TargetLang string `json:"targetLang"`
+	Mode       string `json:"mode"`
+	Step       string `json:"step"`
+	Progress   int    `json:"progress"`
+	Error      string `json:"error,omitempty"`
+	Provider   string `json:"provider,omitempty"`
+	Model      string `json:"model,omitempty"`
+	// Segments 是任务进行中/失败时已译出的逐句快照（未译为空串），与字幕句下标对齐。
+	Segments  []string  `json:"segments,omitempty"`
+	Token     string    `json:"-"`
+	StartedAt time.Time `json:"startedAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }

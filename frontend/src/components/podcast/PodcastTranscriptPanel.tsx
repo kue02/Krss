@@ -5,6 +5,7 @@ import {
   Captions,
   ChevronDown,
   ChevronUp,
+  CircleHelp,
   Cloud,
   HardDrive,
   Languages,
@@ -18,6 +19,7 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  AlertDialog,
   Button,
   Chip,
   Input,
@@ -112,7 +114,7 @@ function findActiveTranscriptIndex(
 }
 
 const PREFS_STORAGE_KEY = "krss.podcast.transcriptPrefs";
-const POLL_INTERVAL_MS = 1500;
+const POLL_INTERVAL_MS = 1000;
 const TRANSCRIPT_LANGUAGES = [
   "auto",
   "zh",
@@ -295,6 +297,7 @@ export function PodcastTranscriptPanel({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [translationOpen, setTranslationOpen] = useState(false);
   const [cancellingTranslation, setCancellingTranslation] = useState(false);
+  const [cancelTranslationDialogOpen, setCancelTranslationDialogOpen] = useState(false);
   const [selectedSourceUrl, setSelectedSourceUrl] = useState("");
   const [prefs, setPrefs] = useState<TranscriptPrefs>(readPrefs);
   const [cloudApiKey, setCloudApiKey] = useState("");
@@ -379,6 +382,7 @@ export function PodcastTranscriptPanel({
     setSettingsOpen(false);
     setTranslationOpen(false);
     setCancellingTranslation(false);
+    setCancelTranslationDialogOpen(false);
     setSelectedSourceUrl("");
     setCollapsed(false);
     setFollowPlayback(true);
@@ -479,18 +483,20 @@ export function PodcastTranscriptPanel({
     [cancellingTranslation, entryId, submitting, status?.translationJob?.status, updatePrefs],
   );
 
-  const handleCancelTranslation = useCallback(async () => {
+  const handleCancelTranslation = useCallback(async (save: boolean) => {
     if (cancellingTranslation) return;
     const targetEntryId = entryId;
     setActionError(null);
     setCancellingTranslation(true);
     try {
-      const next = await cancelPodcastTranscriptTranslation(targetEntryId);
+      const next = await cancelPodcastTranscriptTranslation(targetEntryId, save);
       if (entryIdRef.current !== targetEntryId) return;
       setStatus(next);
+      setCancelTranslationDialogOpen(false);
     } catch (error) {
       if (entryIdRef.current !== targetEntryId) return;
       setActionError(errorMessage(error));
+      setCancelTranslationDialogOpen(false);
       void loadStatus(true);
     } finally {
       if (entryIdRef.current === targetEntryId) setCancellingTranslation(false);
@@ -674,10 +680,34 @@ export function PodcastTranscriptPanel({
     if (prefs.translationMode === "polished") return polishedTranslation ?? fastTranslation;
     return polishedTranslation ?? fastTranslation;
   }, [fastTranslation, polishedTranslation, prefs.translationMode]);
-  const activeTranslationMode = activeTranslation?.mode ?? null;
-  const translationAligned = Boolean(
-    activeTranslation && activeTranslation.segments.length === segments.length,
-  );
+  // 翻译任务进行中/失败时，后端带回已译出的逐句快照：匹配当前来源/目标语言/模式时实时显示。
+  const liveTranslationJob = useMemo(() => {
+    if (!translationJob || !transcript || segments.length === 0) return null;
+    if (translationJob.status !== "processing" && translationJob.status !== "failed") return null;
+    if (translationJob.source !== transcript.source) return null;
+    if (translationJob.targetLang !== prefs.translationTarget) return null;
+    if (prefs.translationMode && translationJob.mode !== prefs.translationMode) return null;
+    if (activeTranslation && !prefs.translationMode && translationJob.mode !== activeTranslation.mode) return null;
+    if (!Array.isArray(translationJob.segments) || translationJob.segments.length !== segments.length) return null;
+    return translationJob;
+  }, [
+    translationJob,
+    transcript,
+    segments.length,
+    prefs.translationTarget,
+    prefs.translationMode,
+    activeTranslation,
+  ]);
+  const translationSegments = useMemo(() => {
+    if (liveTranslationJob?.segments) return liveTranslationJob.segments;
+    if (activeTranslation && activeTranslation.segments.length === segments.length) {
+      return activeTranslation.segments;
+    }
+    return [];
+  }, [liveTranslationJob, activeTranslation, segments.length]);
+  const activeTranslationMode =
+    activeTranslation?.mode ?? liveTranslationJob?.mode ?? null;
+  const translationAligned = translationSegments.length === segments.length && translationSegments.length > 0;
   const translationVisible =
     translationAligned && prefs.translationDisplay !== "original";
   const translationBilingual =
@@ -843,17 +873,31 @@ export function PodcastTranscriptPanel({
     if (segments.length > 0) {
       parts.push(t("podcast.transcript_segments_count", { count: segments.length }));
     }
-    if (activeTranslation) {
+    const translationInfo = activeTranslation ?? (
+      translationJob && translationJob.targetLang === prefs.translationTarget
+        ? {
+            targetLang: translationJob.targetLang,
+            mode: translationJob.mode,
+            complete: translationJob.status !== "processing",
+          }
+        : null
+    );
+    if (translationInfo) {
       const modeLabel =
-        activeTranslation.mode === "polished"
+        translationInfo.mode === "polished"
           ? t("podcast.transcript_translate_mode_polished")
           : t("podcast.transcript_translate_mode_fast");
       parts.push(
         t("podcast.transcript_translated_to", {
-          lang: translationLanguageLabel(activeTranslation.targetLang),
+          lang: translationLanguageLabel(translationInfo.targetLang),
           mode: modeLabel,
         }),
       );
+      if (translating && translationJob?.targetLang === prefs.translationTarget) {
+        parts.push(t("podcast.transcript_translate_in_progress"));
+      } else if (activeTranslation?.complete === false) {
+        parts.push(t("podcast.transcript_translate_incomplete"));
+      }
     }
     return parts;
   }, [
@@ -861,6 +905,9 @@ export function PodcastTranscriptPanel({
     segments.length,
     languageLabel,
     activeTranslation,
+    translationJob,
+    translating,
+    prefs.translationTarget,
     translationLanguageLabel,
     t,
   ]);
@@ -1014,7 +1061,7 @@ export function PodcastTranscriptPanel({
                 variant="ghost"
                 className="h-7 rounded-lg px-2 text-xs text-muted-foreground"
                 isDisabled={cancellingTranslation}
-                onPress={() => void handleCancelTranslation()}
+                onPress={() => setCancelTranslationDialogOpen(true)}
               >
                 {cancellingTranslation && <Spinner size="sm" className="size-3" />}
                 {t("podcast.transcript_cancel")}
@@ -1457,10 +1504,18 @@ export function PodcastTranscriptPanel({
 
       {activeTranslation && (
         <div className="flex flex-col gap-2.5 rounded-xl border border-border/60 bg-secondary/30 p-3">
-          <p className="text-[11px] leading-relaxed text-muted-foreground">
-            {activeTranslation.provider}
-            {activeTranslation.model ? ` · ${activeTranslation.model}` : ""}
-          </p>
+          {(activeTranslation.provider || activeTranslation.model) && (
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              {activeTranslation.provider}
+              {activeTranslation.provider && activeTranslation.model ? " · " : ""}
+              {activeTranslation.model}
+            </p>
+          )}
+          {activeTranslation.complete === false && (
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              {t("podcast.transcript_translate_partial_hint")}
+            </p>
+          )}
           {hasBothModes && (
             <div>
               <span className="mb-1 block text-[11px] font-medium text-muted-foreground">
@@ -1548,9 +1603,11 @@ export function PodcastTranscriptPanel({
         >
           <span className="flex items-center gap-1.5 text-xs font-semibold">
             <Zap className="size-3.5 shrink-0" aria-hidden="true" />
-            {fastTranslation
-              ? t("podcast.transcript_translate_retry_fast")
-              : t("podcast.transcript_translate_mode_fast")}
+            {fastTranslation?.complete === false
+              ? t("podcast.transcript_translate_resume_fast")
+              : fastTranslation
+                ? t("podcast.transcript_translate_retry_fast")
+                : t("podcast.transcript_translate_mode_fast")}
           </span>
           <span className="text-[11px] font-normal leading-snug text-muted-foreground">
             {t("podcast.transcript_translate_fast_hint")}
@@ -1565,9 +1622,11 @@ export function PodcastTranscriptPanel({
         >
           <span className="flex items-center gap-1.5 text-xs font-semibold">
             <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
-            {polishedTranslation
-              ? t("podcast.transcript_translate_retry_polished")
-              : t("podcast.transcript_translate_mode_polished")}
+            {polishedTranslation?.complete === false
+              ? t("podcast.transcript_translate_resume_polished")
+              : polishedTranslation
+                ? t("podcast.transcript_translate_retry_polished")
+                : t("podcast.transcript_translate_mode_polished")}
           </span>
           <span className="text-[11px] font-normal leading-snug text-muted-foreground">
             {options?.translationModel
@@ -1617,24 +1676,37 @@ export function PodcastTranscriptPanel({
               {t("podcast.transcript_title")}
             </h2>
           )}
-          {transcript && (metaParts.length > 0 || variantControl) && (
+          {transcript && (
             <div
               className={cn(
                 "flex flex-wrap items-center gap-x-2 gap-y-1.5",
                 !embedded && "mt-1",
               )}
             >
-              {metaParts.length > 0 && (
-                <p className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs text-muted-foreground">
-                  {metaParts.map((part, index) => (
-                    <span key={`${part}-${index}`} className="whitespace-nowrap">
-                      {part}
-                      {index < metaParts.length - 1 ? " ·" : ""}
-                    </span>
-                  ))}
-                </p>
-              )}
               {variantControl}
+              {metaParts.length > 0 && (
+                <Popover.Root>
+                  <Popover.Trigger>
+                    <Button
+                      isIconOnly
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`${t("podcast.transcript_info")}: ${metaParts.join(" · ")}`}
+                      className="size-7 min-w-7 rounded-full p-0 text-muted-foreground"
+                    >
+                      <CircleHelp className="size-3.5" aria-hidden="true" />
+                    </Button>
+                  </Popover.Trigger>
+                  <Popover.Content placement="bottom start" className="max-w-xs p-2.5">
+                    <p
+                      data-testid="podcast-transcript-meta"
+                      className="text-xs leading-relaxed text-muted-foreground"
+                    >
+                      {metaParts.join(" · ")}
+                    </p>
+                  </Popover.Content>
+                </Popover.Root>
+              )}
             </div>
           )}
         </div>
@@ -1832,10 +1904,10 @@ export function PodcastTranscriptPanel({
                             )}
                             {translationVisible &&
                             prefs.translationDisplay === "translated"
-                              ? activeTranslation?.segments[index] || seg.text
+                              ? translationSegments[index] || seg.text
                               : seg.text}
                             {translationBilingual &&
-                              activeTranslation?.segments[index] && (
+                              translationSegments[index] && (
                                 <span
                                   data-testid="podcast-transcript-translation"
                                   className={cn(
@@ -1845,7 +1917,7 @@ export function PodcastTranscriptPanel({
                                       : "text-muted-foreground",
                                   )}
                                 >
-                                  {activeTranslation.segments[index]}
+                                  {translationSegments[index]}
                                 </span>
                               )}
                           </span>
@@ -1946,6 +2018,57 @@ export function PodcastTranscriptPanel({
           ) : null}
         </>
       )}
+
+      <AlertDialog>
+        <Button className="hidden" aria-hidden />
+        <AlertDialog.Backdrop
+          isOpen={cancelTranslationDialogOpen}
+          onOpenChange={(open) => {
+            if (!open && !cancellingTranslation) setCancelTranslationDialogOpen(false);
+          }}
+        >
+          <AlertDialog.Container>
+            <AlertDialog.Dialog className="max-w-sm">
+              <AlertDialog.Header>
+                <AlertDialog.Heading>
+                  {t("podcast.transcript_translate_cancel_title")}
+                </AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  {t("podcast.transcript_translate_cancel_body")}
+                </p>
+              </AlertDialog.Body>
+              <AlertDialog.Footer>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  isDisabled={cancellingTranslation}
+                  onPress={() => setCancelTranslationDialogOpen(false)}
+                >
+                  {t("podcast.transcript_translate_cancel_continue")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  isDisabled={cancellingTranslation}
+                  onPress={() => void handleCancelTranslation(false)}
+                >
+                  {t("podcast.transcript_translate_cancel_discard")}
+                </Button>
+                <Button
+                  size="sm"
+                  isDisabled={cancellingTranslation}
+                  onPress={() => void handleCancelTranslation(true)}
+                >
+                  {cancellingTranslation && <Spinner size="sm" className="size-3" />}
+                  {t("podcast.transcript_translate_cancel_save")}
+                </Button>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      </AlertDialog>
     </section>
   );
 }

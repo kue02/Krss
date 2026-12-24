@@ -2190,10 +2190,10 @@
     "transcript_translate_mode_polished": "精翻",
     "transcript_translate_retry_fast": "重新翻译",
     "transcript_translate_retry_polished": "重新精翻",
-    "transcript_translate_fast_hint": "极速直译 · 优先免费通道",
+    "transcript_translate_fast_hint": "极速直译 · 免费通道批量翻译",
     "transcript_translate_polished_hint": "AI 语境 · 二遍润色",
     "transcript_translate_polished_hint_model": "{{model}} · 语境 + 润色",
-    "transcript_translate_diff_hint": "翻译优先走免费极速通道逐句直译，快且免费，无可用通道时退回 AI 单遍翻译；精翻先用 AI 读节目标题、简介和开头生成术语表，再分语境翻译并二遍润色，更自然但耗时更长。",
+    "transcript_translate_diff_hint": "翻译优先走免费极速通道批量直译，快且免费，无可用通道时退回 AI 单遍翻译；精翻先用 AI 读节目标题、简介和开头生成术语表，再分语境翻译并二遍润色，更自然但耗时更长。",
     "transcript_translate_fast_unavailable": "未配置免费翻译通道或 AI 模型，无法使用「翻译」。",
     "transcript_translate_polished_unavailable": "「精翻」需要先在 AI 设置里配置翻译模型。",
     "transcript_translate_running_hint": "正在翻译，可在字幕上方查看进度或取消。",
@@ -2212,6 +2212,17 @@
     "transcript_translate_step_prepare": "准备语境与术语",
     "transcript_translate_step_translate": "翻译字幕",
     "transcript_translate_step_polish": "润色译文",
-    "transcript_translate_step_save": "保存译文"
+    "transcript_translate_step_save": "保存译文",
+    "transcript_translate_resume_fast": "继续翻译",
+    "transcript_translate_resume_polished": "继续精翻",
+    "transcript_translate_incomplete": "未完成",
+    "transcript_translate_in_progress": "翻译中",
+    "transcript_translate_partial_hint": "已保存部分译文，可继续翻译补齐。",
+    "transcript_translate_cancel_title": "取消翻译？",
+    "transcript_translate_cancel_body": "是否保存已翻译的内容？保存后下次可以继续翻译。",
+    "transcript_translate_cancel_continue": "继续翻译",
+    "transcript_translate_cancel_discard": "不保存",
+    "transcript_translate_cancel_save": "保存并取消",
+    "transcript_info": "字幕信息"
   }
 }

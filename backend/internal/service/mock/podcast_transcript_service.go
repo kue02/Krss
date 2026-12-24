@@ -58,18 +58,18 @@ func (mr *MockPodcastTranscriptServiceMockRecorder) CancelJob(ctx, entryID any) 
 }
 
 // CancelTranslation mocks base method.
-func (m *MockPodcastTranscriptService) CancelTranslation(ctx context.Context, entryID int64) (*service.PodcastTranscriptStatus, error) {
+func (m *MockPodcastTranscriptService) CancelTranslation(ctx context.Context, entryID int64, save bool) (*service.PodcastTranscriptStatus, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CancelTranslation", ctx, entryID)
+	ret := m.ctrl.Call(m, "CancelTranslation", ctx, entryID, save)
 	ret0, _ := ret[0].(*service.PodcastTranscriptStatus)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // CancelTranslation indicates an expected call of CancelTranslation.
-func (mr *MockPodcastTranscriptServiceMockRecorder) CancelTranslation(ctx, entryID any) *gomock.Call {
+func (mr *MockPodcastTranscriptServiceMockRecorder) CancelTranslation(ctx, entryID, save any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CancelTranslation", reflect.TypeOf((*MockPodcastTranscriptService)(nil).CancelTranslation), ctx, entryID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CancelTranslation", reflect.TypeOf((*MockPodcastTranscriptService)(nil).CancelTranslation), ctx, entryID, save)
 }
 
 // GetOptions mocks base method.

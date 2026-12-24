@@ -986,6 +986,18 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create podcast_transcript_translation_jobs table: %w", err)
 	}
 
+	// Migration 53: 字幕翻译实时进度与断点续翻。
+	//   podcast_transcript_translations.complete —— 译文是否完整；取消时保存的部分译文标 0，
+	//     下次同语言同模式再翻译会跳过已译句续翻，完成后置 1；
+	//   podcast_transcript_translation_jobs.segments —— 任务进行中/失败时已译出的逐句快照，
+	//     前端轮询据此实时显示译文，取消保存时也以它为准落库。
+	if err := addColumnIfMissing(db, "podcast_transcript_translations", "complete", `ALTER TABLE podcast_transcript_translations ADD COLUMN complete INTEGER NOT NULL DEFAULT 1`); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(db, "podcast_transcript_translation_jobs", "segments", `ALTER TABLE podcast_transcript_translation_jobs ADD COLUMN segments TEXT NOT NULL DEFAULT '[]'`); err != nil {
+		return err
+	}
+
 	return nil
 }
 

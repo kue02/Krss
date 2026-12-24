@@ -120,6 +120,26 @@ func (s *podcastTranscriptService) StartTranslation(ctx context.Context, entryID
 		return nil, fmt.Errorf("%w: no free translate channel or AI model configured", ErrTranscriptUnavailable)
 	}
 
+	texts := make([]string, len(active.Segments))
+	for i, seg := range active.Segments {
+		texts[i] = strings.TrimSpace(seg.Text)
+	}
+	existing := make([]string, len(texts))
+	// 取消保存的未完成译文（以及上一次失败任务留下的进度）作为续翻起点：非空句跳过不重译。
+	if saved, serr := s.transcripts.GetTranslation(ctx, entryID, active.Source, targetLang, mode); serr == nil && saved != nil && !saved.Complete && len(saved.Segments) == len(texts) {
+		for i, line := range saved.Segments {
+			existing[i] = strings.TrimSpace(line)
+		}
+	}
+	if previous, perr := s.transcripts.GetTranslationJob(ctx, entryID); perr == nil && previous != nil && previous.Status == "failed" &&
+		previous.Source == active.Source && previous.TargetLang == targetLang && previous.Mode == mode && len(previous.Segments) == len(texts) {
+		for i, line := range previous.Segments {
+			if trimmed := strings.TrimSpace(line); trimmed != "" {
+				existing[i] = trimmed
+			}
+		}
+	}
+
 	initialStep := translationStepTranslate
 	if mode == PodcastTranslationModePolished {
 		initialStep = translationStepPrepare
@@ -133,6 +153,7 @@ func (s *podcastTranscriptService) StartTranslation(ctx context.Context, entryID
 		Step:       initialStep,
 		Progress:   1,
 		Model:      modelName,
+		Segments:   existing,
 		Token:      newTranscriptJobToken(),
 	}
 	claimed, err := s.transcripts.ClaimTranslationJob(ctx, job)
@@ -157,10 +178,6 @@ func (s *podcastTranscriptService) StartTranslation(ctx context.Context, entryID
 		title = *entry.Title
 	}
 	description := podcastEntryDescription(entry)
-	texts := make([]string, len(active.Segments))
-	for i, seg := range active.Segments {
-		texts[i] = strings.TrimSpace(seg.Text)
-	}
 	aiReq := PodcastSubtitleTranslationRequest{
 		EntryID:        entryID,
 		Title:          title,
@@ -170,6 +187,7 @@ func (s *podcastTranscriptService) StartTranslation(ctx context.Context, entryID
 		TargetLang:     targetLang,
 		Mode:           mode,
 		Segments:       texts,
+		Existing:       existing,
 	}
 
 	jobCtx, cancel := context.WithTimeout(context.Background(), transcriptJobTimeout)
@@ -196,14 +214,31 @@ func (s *podcastTranscriptService) runTranslation(
 ) {
 	lastStep := ""
 	lastProgress := -1
-	onProgress := func(step string, done, total int) {
-		progress := progressForTranslationStep(step, done, total)
-		if step == lastStep && progress <= lastProgress && progress < 100 {
+	lastWriteAt := time.Time{}
+	segments := make([]string, len(req.Segments))
+	for i := range req.Existing {
+		if i < len(segments) {
+			segments[i] = strings.TrimSpace(req.Existing[i])
+		}
+	}
+	onProgress := func(update PodcastSubtitleTranslationProgress) {
+		if len(update.Segments) > 0 {
+			segments = append(segments[:0], update.Segments...)
+		}
+		progress := progressForTranslationStep(update.Step, update.Done, update.Total)
+		now := time.Now()
+		changedStep := update.Step != lastStep
+		changedProgress := progress > lastProgress || progress >= 100
+		finishedStep := update.Total > 0 && update.Done >= update.Total
+		// 译文快照不需要每次逐句回调都写库：步骤/百分比变化、本步收尾或超过 500ms 才落一次。
+		if !changedStep && !changedProgress && !finishedStep && now.Sub(lastWriteAt) < 500*time.Millisecond {
 			return
 		}
-		lastStep = step
+		lastStep = update.Step
 		lastProgress = progress
-		_ = s.transcripts.UpdateTranslationJob(context.Background(), entryID, token, step, progress)
+		lastWriteAt = now
+		snapshot := append([]string(nil), segments...)
+		_ = s.transcripts.UpdateTranslationJob(context.Background(), entryID, token, update.Step, progress, snapshot)
 	}
 	result, err := s.ai.TranslatePodcastSubtitles(ctx, req, onProgress)
 	if err != nil {
@@ -224,7 +259,7 @@ func (s *podcastTranscriptService) runTranslation(
 			lines[i] = strings.TrimSpace(req.Segments[i])
 		}
 	}
-	_ = s.transcripts.UpdateTranslationJob(context.Background(), entryID, token, translationStepSave, 96)
+	_ = s.transcripts.UpdateTranslationJob(context.Background(), entryID, token, translationStepSave, 96, lines)
 	translation := model.PodcastTranscriptTranslation{
 		EntryID:    entryID,
 		Source:     source,
@@ -234,6 +269,7 @@ func (s *podcastTranscriptService) runTranslation(
 		Text:       strings.Join(lines, "\n"),
 		Provider:   result.Provider,
 		Model:      result.Model,
+		Complete:   true,
 		UpdatedAt:  time.Now(),
 	}
 	if err := s.transcripts.CompleteTranslationJob(context.Background(), translation, token); err != nil {
@@ -272,18 +308,60 @@ func progressForTranslationStep(step string, done, total int) int {
 	}
 }
 
-func (s *podcastTranscriptService) CancelTranslation(ctx context.Context, entryID int64) (*PodcastTranscriptStatus, error) {
+func (s *podcastTranscriptService) CancelTranslation(ctx context.Context, entryID int64, save bool) (*PodcastTranscriptStatus, error) {
 	if entryID <= 0 {
 		return nil, ErrInvalid
 	}
 	if _, err := s.getEntry(ctx, entryID); err != nil {
 		return nil, err
 	}
-	if _, err := s.transcripts.CancelTranslationJob(ctx, entryID); err != nil {
+	var snapshot *model.PodcastTranscriptTranslationJob
+	if save {
+		job, err := s.transcripts.GetTranslationJob(ctx, entryID)
+		if err != nil {
+			return nil, err
+		}
+		if job != nil && job.Status == "processing" && hasNonEmptyTranslationSegment(job.Segments) {
+			snapshot = job
+		}
+	}
+	// 先把任务行标 cancelled，确保运行中的协程无法再 CompleteTranslationJob 覆盖取消结果。
+	cancelled, err := s.transcripts.CancelTranslationJob(ctx, entryID)
+	if err != nil {
 		return nil, err
 	}
 	s.cancelRunningTranslation(entryID)
+	if save && cancelled && snapshot != nil {
+		lines := make([]string, len(snapshot.Segments))
+		for i, line := range snapshot.Segments {
+			lines[i] = strings.TrimSpace(line)
+		}
+		translation := model.PodcastTranscriptTranslation{
+			EntryID:    snapshot.EntryID,
+			Source:     snapshot.Source,
+			TargetLang: snapshot.TargetLang,
+			Mode:       snapshot.Mode,
+			Segments:   lines,
+			Text:       strings.Join(lines, "\n"),
+			Provider:   snapshot.Provider,
+			Model:      snapshot.Model,
+			Complete:   false,
+			UpdatedAt:  time.Now(),
+		}
+		if err := s.transcripts.SaveTranslation(ctx, translation); err != nil {
+			return nil, err
+		}
+	}
 	return s.GetStatus(ctx, entryID)
+}
+
+func hasNonEmptyTranslationSegment(segments []string) bool {
+	for _, line := range segments {
+		if strings.TrimSpace(line) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func podcastEntryDescription(entry model.Entry) string {

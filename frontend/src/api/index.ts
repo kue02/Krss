@@ -2245,13 +2245,17 @@ export async function translatePodcastTranscript(
   );
 }
 
-/** 取消运行中的字幕翻译任务；无任务时也返回最新状态（幂等）。 */
+/** 取消运行中的字幕翻译任务；save=true 时保存已译部分供之后续翻。无任务时也返回最新状态（幂等）。 */
 export async function cancelPodcastTranscriptTranslation(
   entryId: string,
+  save = false,
 ): Promise<PodcastTranscriptStatus> {
   return request<PodcastTranscriptStatus>(
     `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/translate/cancel`,
-    { method: "POST" },
+    {
+      method: "POST",
+      body: JSON.stringify({ save }),
+    },
   );
 }
 
