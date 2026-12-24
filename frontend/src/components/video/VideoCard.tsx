@@ -26,6 +26,8 @@ import {
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
 import { EntryReasonChips } from "@/components/entry-list/EntryReasonChips";
+import { ContentTypeBadge } from "@/components/ui/content-type-badge";
+import { useUISettingKey } from "@/hooks/useUISettings";
 import { canHoverPreview, HOVER_DELAY_MS, startMutedPreview } from "./hover-preview";
 import { formatDuration } from "./video-duration";
 import type { Entry, Feed } from "@/types/api";
@@ -53,6 +55,8 @@ interface VideoCardProps {
   targetLanguage?: string;
   /** 卡片布局：grid = 多列缩略图墙（上缩略图下标题）；list = 横向列表（左缩略图右标题，每行一个）。 */
   layout?: "grid" | "list";
+  /** 推荐视图：在来源行前显示所属视图/类型标签（普通视频视图不显示） */
+  showContentTypeBadge?: boolean;
 }
 
 /**
@@ -76,8 +80,10 @@ export const VideoCard = memo(function VideoCard({
   onLongPress,
   targetLanguage = "zh-CN",
   layout = "grid",
+  showContentTypeBadge = false,
 }: VideoCardProps) {
   const { t } = useTranslation();
+  const transparentEntryCards = useUISettingKey("transparentEntryCards");
   const isList = layout === "list";
   const feedMenu = useFeedMenuActions();
   const longPress = useMobileLongPress(
@@ -209,7 +215,10 @@ export const VideoCard = memo(function VideoCard({
           data-long-press-root
           data-layout={layout}
           className={cn(
-            "group flex cursor-pointer overflow-hidden rounded-xl border border-border/50 bg-card shadow-sm transition-shadow hover:shadow-md",
+            "group flex cursor-pointer overflow-hidden rounded-xl border transition-shadow",
+            transparentEntryCards
+              ? "border-transparent bg-transparent hover:bg-item-hover"
+              : "border-border/50 bg-card shadow-sm hover:shadow-md",
             isList ? "flex-row gap-3 p-2.5" : "flex-col",
           )}
           onClick={handleOpen}
@@ -329,6 +338,12 @@ export const VideoCard = memo(function VideoCard({
                   entry.read && "mr-0 w-0",
                 )}
               />
+              {showContentTypeBadge && (
+                <ContentTypeBadge
+                  type={feed?.type ?? "video"}
+                  className="mr-1.5"
+                />
+              )}
               {showIcon ? (
                 <img
                   src={apiUrl(`/icons/${iconPath}`)}

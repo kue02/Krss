@@ -26,6 +26,8 @@ import {
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
 import { EntryReasonChips } from "@/components/entry-list/EntryReasonChips";
+import { ContentTypeBadge } from "@/components/ui/content-type-badge";
+import { useUISettingKey } from "@/hooks/useUISettings";
 import { EntryContextMenuContent } from "@/components/entry-list/EntryListItem";
 import {
   ContextMenu,
@@ -79,6 +81,7 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
   onLongPress,
 }: RecommendedPictureCardProps) {
   const { t } = useTranslation();
+  const transparentEntryCards = useUISettingKey("transparentEntryCards");
   const openLightbox = useLightboxStore((state) => state.open);
   const setDimension = useImageDimensionsStore((state) => state.setDimension);
   const markFailed = useImageDimensionsStore((state) => state.markFailed);
@@ -197,10 +200,14 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
       data-selected={isSelected ? "true" : undefined}
       onClick={handleSelect}
       className={cn(
-        "group relative mx-auto w-full cursor-pointer overflow-hidden rounded-2xl border bg-card p-3.5 shadow-sm transition-[background-color,border-color,box-shadow] duration-200",
-        isSelected
-          ? "border-primary/40 shadow-nf"
-          : "border-border/50 hover:border-border hover:shadow-md",
+        "group relative mx-auto w-full cursor-pointer overflow-hidden rounded-2xl border p-3.5 transition-[background-color,border-color,box-shadow] duration-200",
+        transparentEntryCards
+          ? isSelected
+            ? "border-primary/40 bg-card shadow-nf"
+            : "border-transparent bg-transparent hover:bg-item-hover"
+          : isSelected
+            ? "border-primary/40 bg-card shadow-sm shadow-nf"
+            : "border-border/50 bg-card shadow-sm hover:border-border hover:shadow-md",
       )}
     >
       <R18Blur active={r18}>
@@ -349,6 +356,7 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
                 aria-hidden="true"
               />
             )}
+            <ContentTypeBadge type={feed?.type ?? "picture"} />
             <span
               {...sourceProps}
               className={cn("truncate", sourceProps?.className)}

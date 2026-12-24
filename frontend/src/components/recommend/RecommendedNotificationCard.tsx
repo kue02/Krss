@@ -14,6 +14,8 @@ import {
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
 import { EntryReasonChips } from "@/components/entry-list/EntryReasonChips";
+import { ContentTypeBadge } from "@/components/ui/content-type-badge";
+import { useUISettingKey } from "@/hooks/useUISettings";
 import { useEntrySourceJump } from "@/components/entry-list/entry-source-jump";
 import { EntryContextMenuContent } from "@/components/entry-list/EntryListItem";
 import {
@@ -55,6 +57,7 @@ export const RecommendedNotificationCard = memo(
     onLongPress,
   }: RecommendedNotificationCardProps) {
     const { t } = useTranslation();
+    const transparentEntryCards = useUISettingKey("transparentEntryCards");
     const r18 = useIsR18(entry.feedId);
     const feedMenu = useFeedMenuActions();
     const { sourceProps } = useEntrySourceJump(feed, onSelectFeedFromEntry);
@@ -121,10 +124,14 @@ export const RecommendedNotificationCard = memo(
         data-selected={isSelected ? "true" : undefined}
         onClick={handleSelect}
         className={cn(
-          "group relative mx-auto w-full cursor-pointer overflow-hidden rounded-2xl border bg-card p-3.5 shadow-sm transition-[background-color,border-color,box-shadow] duration-200",
-          isSelected
-            ? "border-primary/40 shadow-nf"
-            : "border-border/50 hover:border-border hover:shadow-md",
+          "group relative mx-auto w-full cursor-pointer overflow-hidden rounded-2xl border p-3.5 transition-[background-color,border-color,box-shadow] duration-200",
+          transparentEntryCards
+            ? isSelected
+              ? "border-primary/40 bg-card shadow-nf"
+              : "border-transparent bg-transparent hover:bg-item-hover"
+            : isSelected
+              ? "border-primary/40 bg-card shadow-sm shadow-nf"
+              : "border-border/50 bg-card shadow-sm hover:border-border hover:shadow-md",
         )}
       >
         <R18Blur active={r18}>
@@ -137,6 +144,7 @@ export const RecommendedNotificationCard = memo(
               )}
               aria-hidden="true"
             />
+            <ContentTypeBadge type={feed?.type ?? "notification"} />
             {showIcon ? (
               <img
                 src={apiUrl(`/icons/${feed?.iconPath}`)}

@@ -84,6 +84,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
           autoTranslate={autoTranslate}
           targetLanguage={targetLanguage}
           social
+          showContentTypeBadge
           fetchReadable={fetchReadable}
           autoExpandLong={socialExpandLong}
           isMobile={isMobile}
@@ -119,6 +120,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
           onLongPress={onLongPress}
           targetLanguage={targetLanguage}
           layout={videoLayout}
+          showContentTypeBadge
         />
       );
     case "notification":
@@ -148,6 +150,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
           onMarkAboveEntry={onMarkAboveEntry}
           onLongPress={onLongPress}
           compact
+          showContentTypeBadge
         />
       );
     case "article":
@@ -163,6 +166,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
           autoTranslate={autoTranslate}
           targetLanguage={targetLanguage}
           social={false}
+          showContentTypeBadge
           fetchReadable={fetchReadable}
           autoExpandLong={articleExpandLong}
           isMobile={isMobile}

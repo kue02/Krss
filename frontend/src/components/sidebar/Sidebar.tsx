@@ -1361,6 +1361,7 @@ function SidebarImpl({
                       node={node}
                       depth={0}
                       listBoxMode={listBoxMode}
+                      showTypeBadge={animatedContentType === "recommended"}
                       selectedFeedKeys={selectedFeedKeys}
                       folderUnreadCounts={folderUnreadCounts}
                       isFolderSelected={isFolderSelected}
@@ -1402,6 +1403,7 @@ function SidebarImpl({
                     asListBoxItem
                       key={feed.id}
                       feedId={feed.id}
+                      showTypeBadge={animatedContentType === "recommended"}
                       name={feed.title}
                       feedUrl={feed.url}
                               siteUrl={feed.siteUrl}
@@ -1429,6 +1431,7 @@ function SidebarImpl({
                     feedId={feed.id}
                     name={feed.title}
                     feedUrl={feed.url}
+                    showTypeBadge={animatedContentType === "recommended"}
                             siteUrl={feed.siteUrl}
                     onRefresh={handleRefreshFeed}
                     iconPath={feed.iconPath}
@@ -1569,6 +1572,7 @@ function FolderNode({
   depth,
   containerId,
   listBoxMode,
+  showTypeBadge,
   selectedFeedKeys,
   folderUnreadCounts,
   isFolderSelected,
@@ -1594,6 +1598,7 @@ function FolderNode({
   depth: number;
   containerId?: string;
   listBoxMode: boolean;
+  showTypeBadge: boolean;
   selectedFeedKeys: Set<string> | string[];
   folderUnreadCounts: Map<string, number>;
   isFolderSelected: (folderId: string) => boolean;
@@ -1619,6 +1624,7 @@ function FolderNode({
   const folderFeeds = sortFeeds(node.feeds);
   const childProps = {
     listBoxMode,
+    showTypeBadge,
     selectedFeedKeys,
     folderUnreadCounts,
     isFolderSelected,
@@ -1648,6 +1654,7 @@ function FolderNode({
       depth={depth}
       containerId={containerId}
       contentType={folder.type}
+      showTypeBadge={showTypeBadge}
       folderOptions={folders}
       unreadCount={folderUnreadCounts.get(folder.id) || 0}
       isSelected={isFolderSelected(folder.id)}
@@ -1682,6 +1689,7 @@ function FolderNode({
               key={feed.id}
               feedId={feed.id}
               name={feed.title}
+              showTypeBadge={showTypeBadge}
               feedUrl={feed.url}
               siteUrl={feed.siteUrl}
               onRefresh={handleRefreshFeed}
@@ -1708,6 +1716,7 @@ function FolderNode({
             feedId={feed.id}
             name={feed.title}
             feedUrl={feed.url}
+            showTypeBadge={showTypeBadge}
             siteUrl={feed.siteUrl}
             onRefresh={handleRefreshFeed}
             iconPath={feed.iconPath}

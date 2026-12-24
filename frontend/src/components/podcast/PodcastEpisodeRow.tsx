@@ -21,6 +21,8 @@ import {
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
 import { EntryReasonChips } from "@/components/entry-list/EntryReasonChips";
+import { ContentTypeBadge } from "@/components/ui/content-type-badge";
+import { useUISettingKey } from "@/hooks/useUISettings";
 import { useIsR18 } from "@/hooks/useIsR18";
 import { R18Blur } from "@/components/r18/R18Blur";
 import { useMobileLongPress } from "@/hooks/useMobileLongPress";
@@ -48,6 +50,8 @@ interface PodcastEpisodeRowProps {
   preview?: boolean;
   /** 窄栏紧凑态（推荐视图混排）：小封面 + 右侧竖排队列/播放，避免标题被挤成两三个字 */
   compact?: boolean;
+  /** 推荐视图：在元信息行显示所属视图/类型标签（普通播客视图不显示） */
+  showContentTypeBadge?: boolean;
 }
 
 function episodeDescription(entry: Entry): string {
@@ -74,8 +78,10 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
   onLongPress,
   preview = false,
   compact = false,
+  showContentTypeBadge = false,
 }: PodcastEpisodeRowProps) {
   const { t } = useTranslation();
+  const transparentEntryCards = useUISettingKey("transparentEntryCards");
   const [thumbError, setThumbError] = useState(false);
   const [iconError, setIconError] = useState(false);
   const r18 = useIsR18(entry.feedId);
@@ -123,7 +129,11 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
     ? formatRelativeTime(entry.publishedAt, t)
     : "";
   const hasMeta = Boolean(
-    feed?.title || relativeTime || durationLabel || entry.hasTranscript,
+    showContentTypeBadge ||
+      feed?.title ||
+      relativeTime ||
+      durationLabel ||
+      entry.hasTranscript,
   );
 
   const { position, total, completed } = useMemo(() => {
@@ -184,10 +194,16 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
       data-long-press-root
       data-testid="podcast-episode-row"
       className={cn(
-        "group flex cursor-pointer rounded-2xl border border-border/50 bg-card shadow-sm transition-shadow hover:shadow-md",
+        "group flex cursor-pointer rounded-2xl border transition-shadow",
+        transparentEntryCards
+          ? cn(
+              "border-transparent bg-transparent",
+              !isCurrent && "hover:bg-item-hover",
+            )
+          : "border-border/50 bg-card shadow-sm hover:shadow-md",
         compact ? "gap-2.5 p-2.5" : "gap-3.5 p-3 sm:gap-4 sm:p-3.5",
         // 选中态跟当前集走（暂停 / 刷新恢复后也保留），不只是正在播时
-        isCurrent && "border-primary/35",
+        isCurrent && "border-primary/35 bg-card shadow-nf",
       )}
       onClick={handleOpen}
     >
@@ -255,6 +271,9 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
 
           {hasMeta && (
             <div className="mt-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground sm:gap-1.5">
+              {showContentTypeBadge && (
+                <ContentTypeBadge type={feed?.type ?? "podcast"} />
+              )}
               {feed && !compact && (
                 <span className="hidden size-4 shrink-0 items-center justify-center rounded bg-secondary text-muted-foreground sm:flex">
                   <FeedIcon className="size-2.5" />

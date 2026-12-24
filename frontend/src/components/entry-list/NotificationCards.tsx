@@ -171,6 +171,7 @@ const TimelineCard = memo(function TimelineCard({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [isClipped, setIsClipped] = useState(false);
   const unreadStyle = useUISettingKey("unreadStyle");
+  const transparentEntryCards = useUISettingKey("transparentEntryCards");
   const r18 = useIsR18(entry.feedId);
   const showIcon = feed?.iconPath && !iconError;
   const isUnread = !entry.read;
@@ -303,11 +304,15 @@ const TimelineCard = memo(function TimelineCard({
           onMouseLeave={bodyOnHover ? () => onHoverLeave?.() : undefined}
           className={cn(
             "group relative cursor-pointer overflow-hidden rounded-[14px] border p-3 transition-[background-color,border-color,box-shadow] duration-200",
-            isSelected
-              ? "border-primary/40 bg-card shadow-nf"
-              : isUnread
-                ? "border-border/60 bg-card hover:border-border hover:shadow-nf"
-                : "border-border/40 bg-card/30 hover:border-border hover:bg-card hover:shadow-nf",
+            transparentEntryCards
+              ? isSelected
+                ? "border-primary/40 bg-card shadow-nf"
+                : "border-transparent bg-transparent hover:bg-item-hover"
+              : isSelected
+                ? "border-primary/40 bg-card shadow-nf"
+                : isUnread
+                  ? "border-border/60 bg-card hover:border-border hover:shadow-nf"
+                  : "border-border/40 bg-card/30 hover:border-border hover:bg-card hover:shadow-nf",
             unreadRowClass(isUnread, !!entry.starred, isSelected, unreadStyle),
           )}
         >

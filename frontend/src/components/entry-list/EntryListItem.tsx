@@ -82,6 +82,7 @@ import { useInView } from "@/hooks/useInView";
 import { ArticleContent } from "@/components/ui/article-content";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
 import { QualityBadges } from "./quality-badges";
+import { ContentTypeBadge } from "@/components/ui/content-type-badge";
 import { resolveReadingFontPair } from "@/lib/reading-fonts";
 import { useMobileLongPress } from "@/hooks/useMobileLongPress";
 import type { Entry, Feed, Folder } from "@/types/api";
@@ -137,6 +138,8 @@ interface EntryListItemProps {
   fetchReadable?: boolean;
   /** 社交媒体视图下：长贴默认展开（按视图设置） */
   autoExpandLong?: boolean;
+  /** 推荐视图：来源/作者行显示所属视图/类型标签（普通视图不显示） */
+  showContentTypeBadge?: boolean;
   /** 24-5：右键「标记上方为已读」（父级按当前列表顺序算上面有哪些） */
   onMarkAboveEntry?: (entryId: string) => void;
   /**
@@ -353,6 +356,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
       deferSocialOffscreen = true,
       fetchReadable = false,
       autoExpandLong = false,
+      showContentTypeBadge = false,
       isMobile = false,
       onLongPress,
       onMarkAboveEntry,
@@ -829,6 +833,9 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                 <R18Blur active={r18}>
                 {/* 作者行：源名 · @handle · 时间（Folo 这里 select-none，拖选只作用于正文） */}
                 <div className="flex select-none flex-wrap items-center gap-x-1 leading-6">
+                  {showContentTypeBadge && (
+                    <ContentTypeBadge type={feed?.type ?? "social"} />
+                  )}
                   <span
                     {...sourceProps}
                     className={cn(
@@ -1227,6 +1234,9 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                   </span>
                 )}
               </UnreadIndicator>
+              {showContentTypeBadge && (
+                <ContentTypeBadge type={feed?.type ?? "article"} />
+              )}
               <MarqueeText
                 text={displayFeedName}
                 // 52-4：点源名 = 跳去这个订阅（MarqueeText 已透传事件到外层容器）
