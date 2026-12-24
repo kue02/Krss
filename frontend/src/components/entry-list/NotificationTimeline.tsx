@@ -454,7 +454,7 @@ const TimelineCard = memo(function TimelineCard({
             "[content-visibility:auto] [contain-intrinsic-size:auto_140px]",
             "group relative cursor-pointer overflow-hidden rounded-[10px] border p-2.5 transition-[background-color,border-color,box-shadow,opacity] duration-200",
             isSelected
-              ? "border-border/60 bg-card shadow-nf"
+              ? "border-border/60"
               : "border-transparent hover:bg-item-hover",
             unreadRowClass(isUnread, !!entry.starred, isSelected, unreadStyle),
           )}

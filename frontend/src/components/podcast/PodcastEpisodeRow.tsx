@@ -202,8 +202,12 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
             )
           : "border-border/50 bg-card shadow-sm hover:shadow-md",
         compact ? "gap-2.5 p-2.5" : "gap-3.5 p-3 sm:gap-4 sm:p-3.5",
-        // 选中态跟当前集走（暂停 / 刷新恢复后也保留），不只是正在播时
-        isCurrent && "border-primary/35 bg-card shadow-nf",
+        // 选中态跟当前集走（暂停 / 刷新恢复后也保留），不只是正在播时；
+        // 透明样式下选中只保留边框，不铺白底与投影。
+        isCurrent &&
+          (transparentEntryCards
+            ? "border-primary/35"
+            : "border-primary/35 bg-card shadow-nf"),
       )}
       onClick={handleOpen}
     >

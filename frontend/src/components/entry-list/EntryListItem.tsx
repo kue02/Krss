@@ -721,7 +721,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
             }}
             className={cn(
               "group relative mx-auto mb-1 flex w-full max-w-[clamp(45ch,60vw,65ch)] cursor-pointer rounded-xl border border-transparent px-3 py-4 transition-colors duration-200",
-              isSelected ? "border-border/60 bg-card shadow-nf" : "hover:bg-item-hover",
+              isSelected ? "border-border/60" : "hover:bg-item-hover",
               unreadRowClass(isUnread, !!entry.starred, isSelected, unreadStyle),
             )}
             style={{ ...style, minHeight: SOCIAL_PLACEHOLDER_MIN_HEIGHT }}
@@ -752,7 +752,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                 // contain:layout 隔离内部布局（卡片自带绝对定位未读点/悬停操作条），
                 // 但不用 paint：paint 会裁掉卡片自绘阴影与 -left-0.5 溢出的未读圆点
                 "group relative mx-auto mb-1 flex w-full max-w-[clamp(45ch,60vw,65ch)] cursor-pointer rounded-xl border border-transparent px-3 py-4 transition-colors duration-200 [contain:layout]",
-                isSelected ? "border-border/60 bg-card shadow-nf" : "hover:bg-item-hover",
+                isSelected ? "border-border/60" : "hover:bg-item-hover",
                 unreadRowClass(isUnread, !!entry.starred, isSelected, unreadStyle),
               )}
               style={style}
@@ -1169,7 +1169,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
               // 24-7：上下结构（来源行顶满 + 标题摘要/右图行），大图档保持纵向
               isLargeImage ? "flex flex-col gap-3" : "block",
               isSelected
-                ? "bg-item-hover/60 sm:border-border/60 sm:bg-card sm:shadow-nf"
+                ? "bg-item-hover/60 sm:border-border/60 sm:bg-transparent"
                 : "hover:bg-item-hover/50 sm:border-transparent sm:hover:bg-item-hover",
               // 对齐 Nextflux：已读且未加星标的卡片整体降透明度（只在「变灰」样式下；其余样式由 UnreadIndicator 表达）
               unreadRowClass(isUnread, !!entry.starred, isSelected, unreadStyle),

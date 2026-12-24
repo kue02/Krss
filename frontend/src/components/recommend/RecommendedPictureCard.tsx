@@ -203,10 +203,10 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
         "group relative mx-auto w-full cursor-pointer overflow-hidden rounded-2xl border p-3.5 transition-[background-color,border-color,box-shadow] duration-200",
         transparentEntryCards
           ? isSelected
-            ? "border-primary/40 bg-card shadow-nf"
+            ? "border-primary/40"
             : "border-transparent bg-transparent hover:bg-item-hover"
           : isSelected
-            ? "border-primary/40 bg-card shadow-sm shadow-nf"
+            ? "border-primary/40"
             : "border-border/50 bg-card shadow-sm hover:border-border hover:shadow-md",
       )}
     >

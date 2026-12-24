@@ -1,5 +1,6 @@
 import { memo } from "react";
 import type { Entry, Feed } from "@/types/api";
+import type { TimelineTimeBasis } from "@/lib/timeline-model";
 import { EntryListItem } from "@/components/entry-list/EntryListItem";
 import { VideoCard } from "@/components/video/VideoCard";
 import { PodcastEpisodeRow } from "@/components/podcast/PodcastEpisodeRow";
@@ -20,6 +21,9 @@ interface RecommendEntryCardProps {
   articleExpandLong?: boolean;
   socialExpandLong?: boolean;
   notificationExpandLong?: boolean;
+  /** 通知视图排布档 / 时间基准：推荐流里的通知卡片跟随通知视图的原生样式。 */
+  notificationLayout?: "timeline" | "cards";
+  notificationTimeBasis?: TimelineTimeBasis;
   pictureMultiStack?: boolean;
   /** 推荐流已加载的图片条目画廊（与图片视图同一个灯箱，支持跨条目左右切图）。 */
   pictureGallery?: LightboxGalleryItem[];
@@ -59,6 +63,8 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
   articleExpandLong = false,
   socialExpandLong = false,
   notificationExpandLong = false,
+  notificationLayout = "timeline",
+  notificationTimeBasis = "published",
   pictureMultiStack = true,
   pictureGallery,
   videoLayout = "grid",
@@ -130,6 +136,11 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
           feed={feed}
           isSelected={isSelected}
           autoExpandLong={notificationExpandLong}
+          autoTranslate={autoTranslate}
+          targetLanguage={targetLanguage}
+          feedUnreadCount={feedUnreadCount}
+          notificationLayout={notificationLayout}
+          timeBasis={notificationTimeBasis}
           onSelect={onSelectEntry}
           onSelectFeedFromEntry={onSelectFeedFromEntry}
           isMobile={isMobile}

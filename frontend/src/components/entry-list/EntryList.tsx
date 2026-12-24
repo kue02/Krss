@@ -2149,6 +2149,8 @@ export function EntryList({
           targetLanguage={targetLanguage}
           fetchReadable={fetchReadableEnabled}
           feedUnreadCount={unreadCounts?.counts?.[entry.feedId]}
+          notificationLayout={notificationLayout === "cards" ? "cards" : "timeline"}
+          notificationTimeBasis={timelineTimeBasis}
           podcastProgress={
             savedProgress
               ? {
