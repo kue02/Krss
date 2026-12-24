@@ -213,6 +213,9 @@ export function MobileTabBar({
   const wrapTabs = viewSwitcherOverflow === "wrap";
   const dense = !wrapTabs && (isClassic ? tabs.length > 6 : tabs.length > 5);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  // 底栏实际内容高度（不含安全区）：经 CSS 变量同步给正文底部 padding，
+  // 折行多行变高时末尾卡片不再被底栏遮挡。
+  const barMeasureRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<
     Partial<Record<MobileTabType, HTMLButtonElement | null>>
   >({});
@@ -220,6 +223,31 @@ export function MobileTabBar({
     ? "favorites"
     : contentType;
   const centeredOnceRef = useRef(false);
+  useEffect(() => {
+    const el = barMeasureRef.current;
+    if (!el) return;
+    const update = () => {
+      document.documentElement.style.setProperty(
+        "--mobile-tab-bar-h",
+        `${el.offsetHeight}px`,
+      );
+    };
+    update();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(update);
+      ro.observe(el);
+    }
+    return () => {
+      ro?.disconnect();
+    };
+  }, [wrapTabs, isClassic, tabs.length]);
+  useEffect(
+    () => () => {
+      document.documentElement.style.removeProperty("--mobile-tab-bar-h");
+    },
+    [],
+  );
   useEffect(() => {
     const scroller = scrollerRef.current;
     const tab = tabRefs.current[activeTab];
@@ -400,7 +428,10 @@ export function MobileTabBar({
         )}
       >
         <div
-          ref={scrollerRef}
+          ref={(el) => {
+            scrollerRef.current = el;
+            barMeasureRef.current = el;
+          }}
           data-testid="mobile-tab-scroller"
           className={cn(
             "mx-auto w-full max-w-md",
@@ -439,13 +470,16 @@ export function MobileTabBar({
       data-style="panel"
       inert={hidden}
       className={cn(
-        "mobile-tab-bar pointer-events-none fixed inset-x-0 bottom-0 z-20 flex justify-center px-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-1 transition-transform duration-300 ease-out",
+        "mobile-tab-bar pointer-events-none fixed inset-x-0 bottom-0 z-20 flex justify-center px-3 pb-[env(safe-area-inset-bottom)] transition-transform duration-300 ease-out",
         hidden ? "translate-y-full" : "translate-y-0",
       )}
     >
       {/* 2026-12-23 重做：悬浮胶囊底栏（不再是贴底通栏）。宽度随视图数收放：
           1–2 个视图时是一颗小胶囊居中；6 个以上在胶囊内单行横滑，高度恒为 56px。 */}
-      <div className={cn("pointer-events-auto flex max-w-full min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-background/85 shadow-[0_8px_24px_rgba(0,0,0,0.10)] backdrop-blur-xl", wrapTabs && "flex-wrap")}>
+      <div ref={barMeasureRef} className="flex w-full justify-center pt-1 pb-2">
+        <div
+          className={cn("pointer-events-auto flex max-w-full min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-background/85 shadow-[0_8px_24px_rgba(0,0,0,0.10)] backdrop-blur-xl", wrapTabs && "flex-wrap")}
+        >
         <div
           ref={scrollerRef}
           data-testid="mobile-tab-scroller"
@@ -476,6 +510,7 @@ export function MobileTabBar({
               ),
             )}
           </div>
+        </div>
         </div>
       </div>
     </nav>

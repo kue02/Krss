@@ -245,7 +245,7 @@ export function FavoritesList({
         className={cn(
           "min-h-0 flex-1",
           !isMobile && "overflow-y-auto",
-          isMobile && "pb-[calc(4.5rem+env(safe-area-inset-bottom))]",
+          isMobile && "pb-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))]",
         )}
       >
         {isLoading ? (

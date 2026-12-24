@@ -111,7 +111,7 @@ export function MiniPodcastPlayer() {
 
   // 移动端详情页盖在底栏之上（z-30 > z-20），tab 栏实际不可见，但 store 里的
   // tabHidden 只记录滚动方向；这里把「有 entryId 的详情路由」也视为底栏已收起，
-  // 让迷你条滑到底部，而不是悬在 4.5rem 处压着正文。桌面端由 md:translate-y-0 抵消。
+  // 让迷你条滑到底部，而不是悬在底栏高度处压着正文。桌面端由 md:translate-y-0 抵消。
   const mobileDetailOpen = Boolean(parseRoute(location, search, false).entryId);
   const dockToBottom = tabHidden || mobileDetailOpen;
 
@@ -120,9 +120,9 @@ export function MiniPodcastPlayer() {
       data-testid="mini-podcast-player"
       data-tab-hidden={dockToBottom ? "true" : "false"}
       className={cn(
-        "pointer-events-none fixed left-0 right-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-40 px-2 pb-1 transition-transform duration-300 ease-out motion-reduce:transition-none",
-        // 移动端 tab 收起（或详情页盖住底栏）：整条往下滑 4.5rem 落到底部安全区上方；tab 回来再滑回去
-        dockToBottom && "translate-y-[4.5rem]",
+        "pointer-events-none fixed left-0 right-0 bottom-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))] z-40 px-2 pb-1 transition-transform duration-300 ease-out motion-reduce:transition-none",
+        // 移动端 tab 收起（或详情页盖住底栏）：整条往下滑一个底栏高度落到底部安全区上方；tab 回来再滑回去
+        dockToBottom && "translate-y-[var(--mobile-tab-bar-h)]",
         // 桌面端：收进正文栏（第三栏）里面，四周留 8px，跟正文面板同样的圆角卡片
         "md:bottom-2 md:left-[calc(var(--app-content-left,var(--app-sidebar-width,0px))+env(safe-area-inset-left,0px)+0.5rem)] md:right-2 md:translate-y-0 md:px-0 md:pb-0",
       )}

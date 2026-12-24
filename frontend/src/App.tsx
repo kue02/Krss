@@ -1000,7 +1000,7 @@ function AuthenticatedApp() {
               </button>
             </div>
           </header>
-          <div className="min-h-0 flex-1 overflow-hidden pb-[calc(4.5rem+env(safe-area-inset-bottom))]">{pluginOutlet}</div>
+          <div className="min-h-0 flex-1 overflow-hidden pb-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))]">{pluginOutlet}</div>
           <MobileTabBar
             contentType={contentType}
             visibleViewTypes={visibleViewTypes}
@@ -1116,7 +1116,7 @@ function AuthenticatedApp() {
       );
     } else if (contentType === "picture") {
       mobileContent = (
-        <div className="min-h-[var(--app-dvh)] bg-background pb-[calc(4.5rem+env(safe-area-inset-bottom))]">
+        <div className="min-h-[var(--app-dvh)] bg-background pb-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))]">
           <PictureMasonry
             selection={selection}
             contentType={contentType}
@@ -1137,7 +1137,7 @@ function AuthenticatedApp() {
         <div className="mobile-reading-stack relative min-h-[var(--app-dvh)] w-screen max-w-full bg-background">
           <section
             className={cn(
-              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(4.5rem+env(safe-area-inset-bottom))]",
+              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))]",
               mobileView === "detail" && "pointer-events-none select-none",
             )}
             aria-hidden={mobileView === "detail"}
@@ -1195,7 +1195,7 @@ function AuthenticatedApp() {
         <div className="mobile-reading-stack relative min-h-[var(--app-dvh)] w-screen max-w-full bg-background">
           <section
             className={cn(
-              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(4.5rem+env(safe-area-inset-bottom))]",
+              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))]",
               mobileView === "detail" && "pointer-events-none select-none",
             )}
             aria-hidden={mobileView === "detail"}
@@ -1254,7 +1254,7 @@ function AuthenticatedApp() {
           {/* The list stays mounted in normal document flow to preserve state. */}
           <section
             className={cn(
-              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(4.5rem+env(safe-area-inset-bottom))]",
+              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))]",
               mobileView === "detail" && "pointer-events-none select-none",
             )}
             aria-hidden={mobileView === "detail"}
