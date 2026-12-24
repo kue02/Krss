@@ -287,9 +287,11 @@ func (s *favoriteService) Status(ctx context.Context) ([]FavoriteSourceStatus, e
 		cookieCount := len(cookieAccounts)
 		publicCount := publicCounts[def.ID]
 		lastError := state.LastError
-		// 旧版本落盘的错误文案用了「Cookie 账号 1」序号且把 403 误报成登录失效；
-		// 这类历史记录直接丢弃，等下次同步按账号昵称与新分类重新生成。
-		if strings.Contains(lastError, "Cookie 账号") {
+		// 旧版本落盘的错误文案用了「Cookie 账号 1」序号且把 403 误报成登录失效，
+		// 或仍带已移除的「10 分钟冷却」提示；这类历史记录直接丢弃，等下次同步重算。
+		if strings.Contains(lastError, "Cookie 账号") ||
+			strings.Contains(lastError, "已暂停请求") ||
+			strings.Contains(lastError, "10 分钟后再试") {
 			lastError = ""
 		}
 		result = append(result, FavoriteSourceStatus{

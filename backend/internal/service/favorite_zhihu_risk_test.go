@@ -81,17 +81,23 @@ func TestFavoriteService_ZhihuRiskControlDoesNotPauseRequests(t *testing.T) {
 	require.Empty(t, results[0].Error)
 	require.Len(t, adapter.cookies, 2)
 
-	// 旧版本落盘的「Cookie 账号 1」错误（且把 403 误报成登录过期）在 Status 里直接清掉，等下次同步重算。
-	require.NoError(t, settingsRepo.Set(ctx, "favorites.sync.zhihu", `{"lastError":"Cookie 账号 1：未登录或登录已过期"}`))
-	statuses, err := favService.Status(ctx)
-	require.NoError(t, err)
-	found := false
-	for _, st := range statuses {
-		if st.Source == model.FavoriteSourceZhihu {
-			found = true
-			require.Empty(t, st.LastError)
-			require.NotContains(t, st.LastError, "Cookie 账号")
+	// 旧版本落盘的「Cookie 账号 1」或 10 分钟冷却错误在 Status 里直接清掉，等下次同步重算。
+	for _, legacy := range []string{
+		`{"lastError":"Cookie 账号 1：未登录或登录已过期"}`,
+		`{"lastError":"来源平台风控拦截：知乎因频繁请求触发风控，已暂停请求，约 10 分钟后再试"}`,
+	} {
+		require.NoError(t, settingsRepo.Set(ctx, "favorites.sync.zhihu", legacy))
+		statuses, err := favService.Status(ctx)
+		require.NoError(t, err)
+		found := false
+		for _, st := range statuses {
+			if st.Source == model.FavoriteSourceZhihu {
+				found = true
+				require.Empty(t, st.LastError)
+				require.NotContains(t, st.LastError, "Cookie 账号")
+				require.NotContains(t, st.LastError, "10 分钟")
+			}
 		}
+		require.True(t, found)
 	}
-	require.True(t, found)
 }
