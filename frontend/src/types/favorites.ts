@@ -1,7 +1,14 @@
 export type FavoriteSource = "bilibili" | "zhihu" | "x";
 
-/** 收藏内容形态：同步时自动识别，可手动标注改正；自动判断不出来就留 other。 */
-export type FavoriteKind = "video" | "article" | "music" | "other";
+/** 收藏内容形态：取值对齐已有视图形态（视频/文章/图片/播客/通知/社交媒体），自动判断不出来留 other 兜底。 */
+export type FavoriteKind =
+  | "video"
+  | "article"
+  | "picture"
+  | "podcast"
+  | "notification"
+  | "social"
+  | "other";
 export type FavoriteKindSource = "auto" | "manual";
 
 /** 收藏视图条目：自己在外部平台收藏的内容（不是订阅源抓来的条目，没有已读状态）。 */
@@ -22,7 +29,7 @@ export interface FavoriteItem {
   savedAt: string;
 }
 
-/** 收藏详情按形态解析出的内容：文章正文 HTML / 音乐音频地址。 */
+/** 收藏详情按形态解析出的内容：文章正文 HTML / 播客音频地址。 */
 export interface FavoriteContent {
   kind: FavoriteKind;
   content?: string;

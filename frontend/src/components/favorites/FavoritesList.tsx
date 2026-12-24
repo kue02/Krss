@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@heroui/react";
-import { FileText, LoaderCircle, Music2, Play, Settings2, X } from "lucide-react";
+import { LoaderCircle, Play, Settings2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useFavorites, useFavoriteStatus, useSyncFavorites } from "@/hooks/useFavorites";
 import { BookmarkIcon, MenuIcon, RefreshIcon, SearchIcon } from "@/components/ui/icons";
@@ -11,6 +11,7 @@ import {
   FAVORITE_SOURCE_ORDER,
   favoriteKindBadgeClass,
   favoriteKindGradient,
+  favoriteKindIcons,
   favoriteSourceGradient,
   favoriteSourceMeta,
   formatFavoriteDate,
@@ -373,14 +374,7 @@ function FavoriteCard({
   const savedLabel = formatFavoriteDate(item.savedAt);
   const kind = item.kind ?? "other";
   const kindLabel = t(`favorites.kind_${kind}`);
-  const KindIcon =
-    kind === "video"
-      ? Play
-      : kind === "article"
-        ? FileText
-        : kind === "music"
-          ? Music2
-          : BookmarkIcon;
+  const KindIcon = favoriteKindIcons[kind] ?? favoriteKindIcons.other;
   return (
     <button
       type="button"
@@ -420,9 +414,9 @@ function FavoriteCard({
             </span>
           </span>
         )}
-        {kind === "music" && (
+        {kind === "podcast" && (
           <span className="absolute right-1.5 bottom-1.5 flex size-5 items-center justify-center rounded-full bg-black/55 text-white">
-            <Music2 className="size-3" />
+            <KindIcon className="size-3" />
           </span>
         )}
       </div>

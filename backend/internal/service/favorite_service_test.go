@@ -490,10 +490,13 @@ func TestFavoriteService_KindClassificationAndManualOverride(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(4), list.Total)
 	require.Equal(t, map[string]int64{
-		model.FavoriteKindVideo:   1,
-		model.FavoriteKindArticle: 1,
-		model.FavoriteKindMusic:   1,
-		model.FavoriteKindOther:   1,
+		model.FavoriteKindVideo:        1,
+		model.FavoriteKindArticle:      1,
+		model.FavoriteKindPicture:      0,
+		model.FavoriteKindPodcast:      1,
+		model.FavoriteKindNotification: 0,
+		model.FavoriteKindSocial:       0,
+		model.FavoriteKindOther:        1,
 	}, list.KindCounts)
 	kinds := map[string]string{}
 	for _, it := range list.Items {
@@ -502,7 +505,7 @@ func TestFavoriteService_KindClassificationAndManualOverride(t *testing.T) {
 	}
 	require.Equal(t, model.FavoriteKindVideo, kinds["v1"])
 	require.Equal(t, model.FavoriteKindArticle, kinds["a1"])
-	require.Equal(t, model.FavoriteKindMusic, kinds["m1"])
+	require.Equal(t, model.FavoriteKindPodcast, kinds["m1"])
 	require.Equal(t, model.FavoriteKindOther, kinds["o1"])
 
 	// 按形态筛选
@@ -542,9 +545,21 @@ func TestFavoriteService_KindClassificationAndManualOverride(t *testing.T) {
 	require.Equal(t, model.FavoriteKindVideo, restored.Kind)
 	require.Equal(t, model.FavoriteKindSourceAuto, restored.KindSource)
 
-	// 非法形态报错
-	_, err = favService.SetKind(ctx, video.ID, "podcast")
+	// 已下线的「音乐」形态不再接受，未知形态报错
+	_, err = favService.SetKind(ctx, video.ID, "music")
 	require.ErrorIs(t, err, service.ErrFavoriteInvalidKind)
+
+	// 对齐现有视图形态的取值都可手动标注
+	for _, kind := range []string{
+		model.FavoriteKindVideo, model.FavoriteKindArticle, model.FavoriteKindPicture,
+		model.FavoriteKindPodcast, model.FavoriteKindNotification, model.FavoriteKindSocial,
+		model.FavoriteKindOther,
+	} {
+		got, err := favService.SetKind(ctx, video.ID, kind)
+		require.NoError(t, err, kind)
+		require.Equal(t, kind, got.Kind)
+		require.Equal(t, model.FavoriteKindSourceManual, got.KindSource)
+	}
 }
 
 type stubFavoriteReadability struct {
@@ -632,7 +647,7 @@ func TestFavoriteService_ResolveContentArticleAndMusic(t *testing.T) {
 	audioID := byItem["m1"].ID
 	require.Equal(t, model.FavoriteKindArticle, byItem["a1"].Kind)
 	// 知乎来源的条目默认归文章；手动标注音乐后按音乐形态解析
-	_, err = favService.SetKind(ctx, audioID, model.FavoriteKindMusic)
+	_, err = favService.SetKind(ctx, audioID, model.FavoriteKindPodcast)
 	require.NoError(t, err)
 
 	content, err := favService.ResolveContent(ctx, articleID)
@@ -663,12 +678,12 @@ func TestFavoriteService_ResolveContentArticleAndMusic(t *testing.T) {
 	// 直接音频链接无需抓页面
 	music, err := favService.ResolveContent(ctx, audioID)
 	require.NoError(t, err)
-	require.Equal(t, model.FavoriteKindMusic, music.Kind)
+	require.Equal(t, model.FavoriteKindPodcast, music.Kind)
 	require.Equal(t, "https://example.com/song.mp3", music.AudioURL)
 
 	// 手动把 B 站视频标成音乐 → 走 B 站音频解析
 	manualMusicID := byItem["v1"].ID
-	_, err = favService.SetKind(ctx, manualMusicID, model.FavoriteKindMusic)
+	_, err = favService.SetKind(ctx, manualMusicID, model.FavoriteKindPodcast)
 	require.NoError(t, err)
 	biliMusic, err := favService.ResolveContent(ctx, manualMusicID)
 	require.NoError(t, err)

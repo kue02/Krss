@@ -1,15 +1,10 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Bookmark,
-  FileText,
   Filter,
   Globe,
   Layers,
-  Music2,
-  Play,
   UserRound,
-  type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCategoryState } from "@/hooks/useCategoryState";
@@ -24,6 +19,7 @@ import type {
 import {
   FAVORITE_KIND_ORDER,
   FAVORITE_SOURCE_ORDER,
+  favoriteKindIcons,
   favoriteSourceMeta,
 } from "./favorites-meta";
 
@@ -33,13 +29,6 @@ interface FavoritesSidebarFiltersProps {
   /** 移动端选完筛选后收起侧栏 Sheet */
   onSelectDone?: () => void;
 }
-
-const KIND_ICONS: Record<FavoriteKind, LucideIcon> = {
-  video: Play,
-  article: FileText,
-  music: Music2,
-  other: Bookmark,
-};
 
 /** 账号头像：优先平台头像，失败/没有时用昵称首字或通用用户图标（对齐来源弹窗）。 */
 function FavoriteAccountAvatar({ account }: { account: FavoriteAccountInfo }) {
@@ -304,7 +293,7 @@ export function FavoritesSidebarFilters({
           {kinds.map((filter) => {
             const active = kind === filter.key;
             const Icon =
-              filter.key === null ? Layers : KIND_ICONS[filter.key];
+              filter.key === null ? Layers : favoriteKindIcons[filter.key];
             return (
               <button
                 key={filter.key ?? "all-kinds"}

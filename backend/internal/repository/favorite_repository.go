@@ -17,7 +17,7 @@ import (
 // FavoriteListParams 收藏列表查询参数。
 type FavoriteListParams struct {
 	Source  string // 空 = 全部来源
-	Kind    string // 空 = 全部类型（video / article / music / other）
+	Kind    string // 空 = 全部类型（video / article / picture / podcast / notification / social / other）
 	Account string // 空 = 全部账号；按 favorite_accounts 关联筛选某个来源账号
 	Query   string // 标题/作者/收藏夹模糊搜索
 	Limit   int

@@ -894,7 +894,7 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("migrate site credentials: %w", err)
 	}
 
-	// Migration 51: 收藏内容形态（video / article / music / other）+ 手动标注来源。
+	// Migration 51: 收藏内容形态（后续已扩展为 video / article / picture / podcast / notification / social / other）+ 手动标注来源。
 	//   kind/kind_source 都是可空默认列；已存在的 auto 行按链接自动回填一次，
 	//   手动标注（manual）的行不动。
 	if err := addColumnIfMissing(db, "favorites", "kind", `ALTER TABLE favorites ADD COLUMN kind TEXT NOT NULL DEFAULT 'other'`); err != nil {
@@ -949,6 +949,12 @@ func runMigrations(db *sql.DB) error {
 	// appearance.content_types 一次性补上；之后用户在设置里隐藏收藏不会被自动加回。
 	if err := migrateAppearanceAddFavorites(db); err != nil {
 		return err
+	}
+
+	// Migration 56: 收藏内容形态「音乐」并入「播客」——旧库 kind=music 的行迁成 podcast，
+	// 保留 kind_source（手动标注仍是 manual）。幂等。
+	if _, err := db.Exec(`UPDATE favorites SET kind = 'podcast' WHERE kind = 'music'`); err != nil {
+		return fmt.Errorf("migrate favorite kind music to podcast: %w", err)
 	}
 
 	return nil

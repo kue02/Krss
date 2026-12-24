@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@heroui/react";
-import { CalendarIcon, LoaderCircle, Music2, VideoIcon } from "lucide-react";
+import { CalendarIcon, LoaderCircle, VideoIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useFavoriteContent } from "@/hooks/useFavorites";
 import { useUISettingKey } from "@/hooks/useUISettings";
@@ -15,6 +15,7 @@ import { ArticleVideo } from "@/components/ui/article-video";
 import { BiliNativePlayer } from "@/components/video/BiliNativePlayer";
 import { ArticleProse } from "@/components/entry-content/ArticleProse";
 import { PodcastPlayerPanel } from "@/components/podcast/PodcastPlayerPanel";
+import { HeadphonesIcon } from "@/components/ui/icons";
 import { WideIcon } from "@/components/ui/video-control-extras";
 import { PluginPanel } from "@/plugins/PluginPanel";
 import type { Entry } from "@/types/api";
@@ -258,8 +259,8 @@ export function FavoriteVideoView({ item }: FavoriteViewProps) {
   );
 }
 
-/** 音乐详情：走播客视图（封面 + 节目信息 + 播客播放器面板 + 简介）。 */
-export function FavoriteMusicView({ item }: FavoriteViewProps) {
+/** 播客详情：走播客视图（封面 + 节目信息 + 播客播放器面板 + 简介）；原「音乐」形态已并入这里。 */
+export function FavoritePodcastView({ item }: FavoriteViewProps) {
   const { t } = useTranslation();
   const { data: content, isLoading, isError, error, refetch } =
     useFavoriteContent(item.id, true);
@@ -308,13 +309,13 @@ export function FavoriteMusicView({ item }: FavoriteViewProps) {
             />
           ) : (
             <div className="flex size-full items-center justify-center text-emerald-600 dark:text-emerald-300">
-              <Music2 className="size-12" />
+              <HeadphonesIcon className="size-12" />
             </div>
           )}
         </div>
         <div className="min-w-0 flex-1">
           <div className="text-xs font-medium text-muted-foreground">
-            {t("favorites.music_card_label")}
+            {t("favorites.podcast_card_label")}
           </div>
           <FavoriteHeading item={item} />
         </div>

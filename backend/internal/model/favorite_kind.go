@@ -8,7 +8,8 @@ import (
 // IsValidFavoriteKind 是否是已知的收藏内容形态。
 func IsValidFavoriteKind(kind string) bool {
 	switch kind {
-	case FavoriteKindVideo, FavoriteKindArticle, FavoriteKindMusic, FavoriteKindOther:
+	case FavoriteKindVideo, FavoriteKindArticle, FavoriteKindPicture,
+		FavoriteKindPodcast, FavoriteKindNotification, FavoriteKindSocial, FavoriteKindOther:
 		return true
 	default:
 		return false
@@ -59,17 +60,33 @@ func ClassifyFavoriteKind(source, rawURL, title, summary string) string {
 		}
 	}
 
-	// ---- 音乐 ----
+	// ---- 播客（原「音乐」形态并入播客） ----
 	switch {
 	case host == "bilibili.com" || strings.HasSuffix(host, ".bilibili.com"):
 		if strings.HasPrefix(path, "/audio/") {
-			return FavoriteKindMusic
+			return FavoriteKindPodcast
 		}
 	case host == "music.163.com" || host == "y.qq.com" || host == "spotify.com" ||
 		strings.HasSuffix(host, ".spotify.com") || host == "soundcloud.com" ||
 		strings.HasSuffix(host, ".soundcloud.com") || host == "music.apple.com" ||
+		host == "podcasts.apple.com" || host == "xiaoyuzhoufm.com" ||
 		host == "kuwo.cn" || host == "kugou.com":
-		return FavoriteKindMusic
+		return FavoriteKindPodcast
+	}
+
+	// ---- 图片 ----
+	if isFavoriteImageURL(host, path) {
+		return FavoriteKindPicture
+	}
+
+	// ---- 社交媒体 ----
+	switch {
+	case host == "x.com" || host == "twitter.com" || host == "mobile.twitter.com" ||
+		host == "m.weibo.cn" || host == "weibo.com" || strings.HasSuffix(host, ".weibo.com") ||
+		host == "okjike.com" || strings.HasSuffix(host, ".okjike.com"):
+		if path != "" && path != "/" {
+			return FavoriteKindSocial
+		}
 	}
 
 	// ---- 文章 ----
@@ -102,6 +119,34 @@ func ClassifyFavoriteKind(source, rawURL, title, summary string) string {
 		return FavoriteKindArticle
 	}
 	return FavoriteKindOther
+}
+
+func isFavoriteImageURL(host, path string) bool {
+	switch strings.ToLower(pathExt(path)) {
+	case ".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".bmp", ".svg":
+		return true
+	}
+	switch {
+	case host == "unsplash.com" || host == "images.unsplash.com",
+		host == "pinterest.com" || strings.HasSuffix(host, ".pinterest.com") || strings.HasSuffix(host, ".pinimg.com"),
+		host == "pixiv.net" || strings.HasSuffix(host, ".pixiv.net") || host == "i.pximg.net",
+		host == "huaban.com" || strings.HasSuffix(host, ".huaban.com") || host == "imgur.com" || strings.HasSuffix(host, ".imgur.com"):
+		return strings.Contains(path, "/pin/") || strings.Contains(path, "/photos/") ||
+			strings.Contains(path, "/artworks/") || strings.Contains(path, "/status/") ||
+			strings.HasPrefix(path, "/i/") || path == "/" || strings.Contains(path, "/gallery/")
+	}
+	return false
+}
+
+func pathExt(path string) string {
+	base := path
+	if i := strings.LastIndex(base, "/"); i >= 0 {
+		base = base[i+1:]
+	}
+	if i := strings.LastIndex(base, "."); i >= 0 {
+		return strings.ToLower(base[i:])
+	}
+	return ""
 }
 
 func looksLikeArticlePath(path string) bool {

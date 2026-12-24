@@ -14,7 +14,15 @@ beforeEach(() => {
     kind: null,
     accountsBySource: {},
     counts: { bilibili: 6, zhihu: 8, x: 5 },
-    kindCounts: { video: 7, article: 8, music: 1, other: 3 },
+    kindCounts: {
+      video: 7,
+      article: 8,
+      picture: 2,
+      podcast: 1,
+      notification: 0,
+      social: 4,
+      other: 3,
+    },
     total: 19,
     loaded: true,
   });
@@ -42,10 +50,18 @@ describe("FavoritesSidebarFilters 第一栏筛选", () => {
       "all",
       "video",
       "article",
-      "music",
+      "picture",
+      "podcast",
+      "notification",
+      "social",
       "other",
     ]);
     expect(kinds[1]!.textContent).toContain("7");
+    // 每个形态行都带对应视图图标（「全部形态」用 Layers，其余来自统一图标表），不再有音乐
+    for (const row of kinds) {
+      expect(row.querySelector("svg")).toBeTruthy();
+    }
+    expect(screen.queryByText("favorites.kind_music")).toBeNull();
   });
 
   it("点来源或形态会更新共享筛选状态，并通知移动端收起", () => {
@@ -70,7 +86,7 @@ describe("FavoritesSidebarFilters 第一栏筛选", () => {
   });
 
   it("有筛选条件时可一键重置", () => {
-    useFavoriteFilterStore.setState({ source: "x", kind: "music" });
+    useFavoriteFilterStore.setState({ source: "x", kind: "podcast" });
     render(<FavoritesSidebarFilters />);
     fireEvent.click(screen.getByTestId("favorites-sidebar-reset"));
     expect(useFavoriteFilterStore.getState().source).toBeNull();

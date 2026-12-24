@@ -19,7 +19,7 @@ import (
 )
 
 // FavoriteContent 收藏详情按内容形态按需解析出的可加载内容：
-// 文章 -> 可读正文 HTML；音乐 -> 可播放音频地址；视频/其他由前端现有视图直接渲染。
+// 文章 -> 可读正文 HTML；播客 -> 可播放音频地址；视频/图片/社交/通知/其他由前端现有视图直接渲染。
 type FavoriteContent struct {
 	Kind            string  `json:"kind"`
 	Content         string  `json:"content,omitempty"`
@@ -42,7 +42,7 @@ func (s *favoriteService) WithReadability(readability favoriteReadability) *favo
 	return s
 }
 
-// WithAudioResolver 注入 B 站音频直链解析（收藏音乐走播客播放器）。
+// WithAudioResolver 注入 B 站音频直链解析（收藏播客走播客播放器）。
 func (s *favoriteService) WithAudioResolver(resolver favoriteAudioResolver) *favoriteService {
 	s.audioResolver = resolver
 	return s
@@ -74,7 +74,7 @@ func (s *favoriteService) resolveContent(ctx context.Context, favoriteID int64) 
 			return FavoriteContent{}, err
 		}
 		result.Content = content
-	case model.FavoriteKindMusic:
+	case model.FavoriteKindPodcast:
 		audioURL, duration, referer := s.resolveFavoriteAudio(ctx, item)
 		result.AudioURL = audioURL
 		result.DurationSeconds = duration

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertDialog, Button } from "@heroui/react";
-import { ExternalLink, FileText, LoaderCircle, Music2, Play, Trash2 } from "lucide-react";
+import { ExternalLink, LoaderCircle, Sparkles, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useFavorite, useRemoveFavorite, useUpdateFavoriteKind } from "@/hooks/useFavorites";
 import { showToast } from "@/stores/toast-store";
@@ -11,13 +11,14 @@ import type { FavoriteKind } from "@/types/favorites";
 import {
   FAVORITE_KIND_ORDER,
   favoriteKindBadgeClass,
+  favoriteKindIcons,
   favoriteSourceMeta,
   formatFavoriteDate,
 } from "./favorites-meta";
 import {
   FavoriteArticleView,
-  FavoriteMusicView,
   FavoriteOtherView,
+  FavoritePodcastView,
   FavoriteVideoView,
 } from "./FavoriteViews";
 
@@ -29,7 +30,7 @@ interface FavoritesDetailProps {
 }
 
 function isFavoriteKind(value: string): value is FavoriteKind {
-  return value === "video" || value === "article" || value === "music" || value === "other";
+  return (FAVORITE_KIND_ORDER as string[]).includes(value);
 }
 
 /**
@@ -37,9 +38,9 @@ function isFavoriteKind(value: string): value is FavoriteKind {
  *
  * 按内容形态（kind）复用现有视图来加载内容本体，不再把用户赶去原站：
  * - 视频 → 视频视图（应用内 B站原生播放器 / 内嵌播放器 / 直链播放器）；
- * - 音乐 → 播客视图（封面 + 播客播放器面板）；
  * - 文章 → 正文阅读视图（按需抓取全文，ArticleProse 排版）；
- * - 其他 → 社交/图文卡片式展示。
+ * - 播客 → 播客视图（原「音乐」并入，封面 + 播客播放器面板）；
+ * - 图片 / 通知 / 社交媒体 / 其他 → 图文卡片式展示（其他兜底）。
  * 各视图底部统一挂 entry.detail.footer 插件面板，评论类插件按原站 URL 命中。
  */
 export function FavoritesDetail({
@@ -130,19 +131,28 @@ export function FavoritesDetail({
   const publishedLabel = formatFavoriteDate(item.publishedAt);
   const kind: FavoriteKind = item.kind ?? "other";
   const kindLabel = t(`favorites.kind_${kind}`);
+  const KindBadgeIcon = favoriteKindIcons[kind] ?? favoriteKindIcons.other;
   const kindOptions = [
-    { value: "auto", label: t("favorites.kind_auto") },
-    ...FAVORITE_KIND_ORDER.map((value) => ({
-      value,
-      label: t(`favorites.kind_${value}`),
-    })),
+    {
+      value: "auto",
+      label: t("favorites.kind_auto"),
+      icon: <Sparkles className="size-4" />,
+    },
+    ...FAVORITE_KIND_ORDER.map((value) => {
+      const OptionIcon = favoriteKindIcons[value];
+      return {
+        value,
+        label: t(`favorites.kind_${value}`),
+        icon: <OptionIcon className="size-4" />,
+      };
+    }),
   ];
 
   const kindView =
     kind === "video" ? (
       <FavoriteVideoView item={item} />
-    ) : kind === "music" ? (
-      <FavoriteMusicView item={item} />
+    ) : kind === "podcast" ? (
+      <FavoritePodcastView item={item} />
     ) : kind === "article" ? (
       <FavoriteArticleView item={item} />
     ) : (
@@ -174,24 +184,26 @@ export function FavoritesDetail({
           href={item.url}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-item-hover"
+          aria-label={t("favorites.open_original")}
+          title={t("favorites.open_original")}
+          className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-foreground transition-colors hover:bg-item-hover"
         >
-          <ExternalLink className="size-3.5" />
-          <span>{t("favorites.open_original")}</span>
+          <ExternalLink className="size-4" />
         </a>
         <Button
           size="sm"
           variant="danger-soft"
+          isIconOnly
           isDisabled={removeMutation.isPending}
+          aria-label={t("favorites.unbookmark")}
           onPress={() => setConfirmOpen(true)}
-          className="h-8 shrink-0 rounded-full px-2.5 text-xs"
+          className="size-8 shrink-0 rounded-full"
         >
           {removeMutation.isPending ? (
-            <LoaderCircle className="size-3.5 animate-spin" />
+            <LoaderCircle className="size-4 animate-spin" />
           ) : (
-            <Trash2 className="size-3.5" />
+            <Trash2 className="size-4" />
           )}
-          <span>{t("favorites.unbookmark")}</span>
         </Button>
       </div>
 
@@ -207,15 +219,7 @@ export function FavoritesDetail({
                 favoriteKindBadgeClass[kind],
               )}
             >
-              {kind === "video" ? (
-                <Play className="size-3 fill-current" />
-              ) : kind === "music" ? (
-                <Music2 className="size-3" />
-              ) : kind === "article" ? (
-                <FileText className="size-3" />
-              ) : (
-                <BookmarkIcon className="size-3" />
-              )}
+              <KindBadgeIcon className="size-3" />
               {kindLabel}
             </span>
             {item.folder && (
@@ -239,7 +243,7 @@ export function FavoritesDetail({
               options={kindOptions}
               disabled={kindMutation.isPending}
               ariaLabel={t("favorites.kind_label")}
-              className="w-28"
+              className="w-36"
             />
             <span className="text-[0.6875rem] text-muted-foreground/80">
               {item.kindSource === "manual"

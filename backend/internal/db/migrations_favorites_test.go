@@ -24,7 +24,8 @@ func TestMigrate_FavoriteAccountsCoverAndAppearance(t *testing.T) {
 			('site.bilibili.cookies', '[{"id":"ck_first","cookie":"SESSDATA=a"},{"id":"ck_second","cookie":"SESSDATA=b"}]', '2026-01-01T00:00:00Z'),
 			('appearance.content_types', '["article","social"]', '2026-01-01T00:00:00Z');
 		INSERT INTO favorites (id, source, source_item_id, title, url, cover_url, summary, content, folder, kind, kind_source, saved_at, source_meta, created_at, updated_at)
-		VALUES (101, 'bilibili', 'fav-1', '带图收藏', 'https://example.com/1', '', '', '<p>正文</p><img src="//pic.example.com/cover.jpg">', '', 'video', 'auto', '2026-01-01T00:00:00Z', '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+		VALUES (101, 'bilibili', 'fav-1', '带图收藏', 'https://example.com/1', '', '', '<p>正文</p><img src="//pic.example.com/cover.jpg">', '', 'video', 'auto', '2026-01-01T00:00:00Z', '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+		       (103, 'bilibili', 'fav-2', '旧音乐标注', 'https://www.bilibili.com/audio/au1', '', '', '', '', 'music', 'manual', '2026-01-01T00:00:00Z', '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
 	`)
 	require.NoError(t, err)
 
@@ -39,6 +40,12 @@ func TestMigrate_FavoriteAccountsCoverAndAppearance(t *testing.T) {
 	var cover string
 	require.NoError(t, database.QueryRow(`SELECT cover_url FROM favorites WHERE id = 101`).Scan(&cover))
 	require.Equal(t, "https://pic.example.com/cover.jpg", cover)
+
+	// 2.5) 旧「音乐」形态迁移为「播客」，手动标注来源保持不变
+	var migratedKind, migratedSource string
+	require.NoError(t, database.QueryRow(`SELECT kind, kind_source FROM favorites WHERE id = 103`).Scan(&migratedKind, &migratedSource))
+	require.Equal(t, "podcast", migratedKind)
+	require.Equal(t, "manual", migratedSource)
 
 	// 3) 外观分类视图一次性补上 favorites；用户之后隐藏收藏不会被再次加回
 	readTypes := func() []string {

@@ -58,7 +58,7 @@ type favoriteSyncRequest struct {
 }
 
 type favoriteKindRequest struct {
-	// Kind = auto/video/article/music/other；auto 恢复自动识别，其余记为手动标注。
+	// Kind = auto/video/article/picture/podcast/notification/social/other；auto 恢复自动识别，其余记为手动标注。
 	Kind string `json:"kind"`
 }
 

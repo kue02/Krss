@@ -9,14 +9,17 @@ const (
 	FavoriteSourceX        = "x"
 )
 
-// 收藏条目的内容形态：自动判断 + 允许手动标注（视频 / 文章 / 音乐 / 其他）。
-// 和订阅视图的 ContentType 不同，这里只负责决定「这条收藏长什么样、能用哪些插件」，
-// 不参与订阅/未读体系。
+// 收藏条目的内容形态：自动判断 + 允许手动标注，取值对齐订阅视图的现有内容形态
+// （视频 / 文章 / 图片 / 播客 / 通知 / 社交媒体）；判断不出来时落 other 兜底。
+// 这里只负责决定「这条收藏长什么样、能用哪些插件」，不参与订阅/未读体系。
 const (
-	FavoriteKindVideo   = "video"
-	FavoriteKindArticle = "article"
-	FavoriteKindMusic   = "music"
-	FavoriteKindOther   = "other"
+	FavoriteKindVideo        = "video"
+	FavoriteKindArticle      = "article"
+	FavoriteKindPicture      = "picture"
+	FavoriteKindPodcast      = "podcast"
+	FavoriteKindNotification = "notification"
+	FavoriteKindSocial       = "social"
+	FavoriteKindOther        = "other"
 )
 
 // 类型来源：auto = 内核按链接/来源自动判断；manual = 用户手动标注（同步时不覆盖）。
@@ -45,7 +48,7 @@ type Favorite struct {
 	// 订阅条目里已有同链接全文时，详情解析也会复用它，避免再打一次源站。
 	Content string
 	Folder  string
-	// Kind 内容形态（video / article / music / other）；KindSource 记录是自动识别还是手动标注。
+	// Kind 内容形态（video / article / picture / podcast / notification / social / other）；KindSource 记录是自动识别还是手动标注。
 	Kind        string
 	KindSource  string
 	PublishedAt *time.Time

@@ -72,7 +72,7 @@ type FavoriteService interface {
 	Sync(ctx context.Context, source string) ([]FavoriteSyncResult, error)
 	// Remove 取消收藏：先回原平台取消，成功了再删本地；平台失败时本地保留，避免「看着删了其实还在」。
 	Remove(ctx context.Context, favoriteID int64) error
-	// SetKind 手动标注内容形态（kind = auto/video/article/music/other）；
+	// SetKind 手动标注内容形态（kind = auto/video/article/picture/podcast/notification/social/other）；
 	// auto 会按链接重新自动识别，其它值记为手动标注、同步时不覆盖。
 	SetKind(ctx context.Context, favoriteID int64, kind string) (model.Favorite, error)
 	// ResolveContent 按当前内容形态解析详情页要加载的正文/音频等（文章抓全文、音乐解析音频）。
@@ -192,7 +192,7 @@ func (s *favoriteService) List(ctx context.Context, params repository.FavoriteLi
 	if err != nil {
 		return FavoriteListResult{}, err
 	}
-	for _, kind := range []string{model.FavoriteKindVideo, model.FavoriteKindArticle, model.FavoriteKindMusic, model.FavoriteKindOther} {
+	for _, kind := range []string{model.FavoriteKindVideo, model.FavoriteKindArticle, model.FavoriteKindPicture, model.FavoriteKindPodcast, model.FavoriteKindNotification, model.FavoriteKindSocial, model.FavoriteKindOther} {
 		if _, ok := kindCounts[kind]; !ok {
 			kindCounts[kind] = 0
 		}
