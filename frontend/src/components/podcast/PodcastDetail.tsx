@@ -32,6 +32,7 @@ import { FeedIcon } from "@/components/ui/feed-icon";
 import { CalendarIcon, ClockIcon, HeadphonesIcon } from "@/components/ui/icons";
 import { formatDuration } from "@/components/video/video-duration";
 import { PluginPanel } from "@/plugins/PluginPanel";
+import { useBottomScrollBlank } from "@/components/entry-list/useBottomScrollBlank";
 import { PodcastPlayerPanel } from "./PodcastPlayerPanel";
 import { PodcastTranscriptPanel } from "./PodcastTranscriptPanel";
 import type { Feed } from "@/types/api";
@@ -123,6 +124,7 @@ export function PodcastDetail({
 
   // 打开详情即标已读——仅在「播完再标已读」关闭时适用（原逻辑）。
   const autoReadRef = useRef<string | null>(null);
+  const detailScrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!entry) return;
     if (entry.read) return;
@@ -211,6 +213,11 @@ export function PodcastDetail({
     });
   }
 
+  const detailBottomBlank = useBottomScrollBlank({
+    scrollRef: detailScrollRef,
+    depsKey: `${entryId}:${showOriginalSite ? 1 : 0}:${bodyTab}`,
+  });
+
   return (
     <div
       className="flex h-full min-h-0 flex-col bg-background"
@@ -266,7 +273,7 @@ export function PodcastDetail({
         </header>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={detailScrollRef} className="min-h-0 flex-1 overflow-y-auto">
         {isLoading ? (
           <div className="flex h-full items-center justify-center py-16">
             <div className="size-6 animate-spin rounded-full border-2 border-muted-foreground/20 border-t-muted-foreground/60" />
@@ -387,6 +394,13 @@ export function PodcastDetail({
               />
             </div>
           </div>
+        )}
+        {detailBottomBlank > 0 && (
+          <div
+            aria-hidden="true"
+            data-testid="scroll-bottom-blank"
+            style={{ height: detailBottomBlank }}
+          />
         )}
       </div>
     </div>

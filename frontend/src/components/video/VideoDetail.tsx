@@ -37,6 +37,7 @@ import { cn } from "@/lib/utils";
 import { BiliNativePlayer } from "@/components/video/BiliNativePlayer";
 import { ArticleVideo } from "@/components/ui/article-video";
 import { PluginPanel } from "@/plugins/PluginPanel";
+import { useBottomScrollBlank } from "@/components/entry-list/useBottomScrollBlank";
 
 interface VideoDetailProps {
   entryId: string;
@@ -117,6 +118,7 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
   // 只对「每个条目首次进入」执行一次：用 ref 记住已处理过的 entryId，
   // 用户随后手动点「标为未读」（entry.read 变 false）时，此 effect 不会又把条目翻回已读。
   const autoReadEntryRef = useRef<string | null>(null);
+  const detailScrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!entry) return;
     if (autoReadEntryRef.current === entry.id) return;
@@ -249,6 +251,11 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
     });
   }
 
+  const detailBottomBlank = useBottomScrollBlank({
+    scrollRef: detailScrollRef,
+    depsKey: `${entryId}:${showOriginalSite ? 1 : 0}:${isWide ? 1 : 0}`,
+  });
+
   return (
     <div className="flex h-full flex-col bg-background">
       {entry ? (
@@ -283,7 +290,7 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
       />
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={detailScrollRef} className="min-h-0 flex-1 overflow-y-auto">
         {isLoading ? (
           <div className="flex h-full items-center justify-center py-16">
             <div className="size-6 animate-spin rounded-full border-2 border-muted-foreground/20 border-t-muted-foreground/60" />
@@ -446,6 +453,13 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
               }}
             />
           </div>
+        )}
+        {detailBottomBlank > 0 && (
+          <div
+            aria-hidden="true"
+            data-testid="scroll-bottom-blank"
+            style={{ height: detailBottomBlank }}
+          />
         )}
       </div>
     </div>
