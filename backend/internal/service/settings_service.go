@@ -204,9 +204,9 @@ const (
 	keyAISceneQuality = "ai.scene_quality"
 	// 获取全文后是否重打分（issue #12 阶段三）：默认 true。
 	keyAIQualityRescoreOnFullText = "ai.quality_rescore_on_full_text"
-	// 阅读画像（阅读判定层 v1 §1.1）：JSON {"interests","skip"}，两段自然语言。
+	// 旧手写画像键（阅读判定层 v1）：已废弃、不再读取/写入；仅保留在导入导出白名单里兼容旧备份。
 	readingProfileSettingKey = "ai.reading_profile"
-	// 行为学到的偏好（推荐视图 v1 · P）：归纳出的偏好短句与时间，与手写画像分开存。
+	// 自动生成的阅读画像（推荐视图 v1 · P）：从阅读记录归纳的「想看 / 不想看」文本与时间，唯一画像来源。
 	readingProfileLearnedKey   = "ai.reading_profile_learned"
 	readingProfileLearnedAtKey = "ai.reading_profile_learned_at"
 
@@ -332,11 +332,9 @@ type SettingsService interface {
 	ExportSettings(ctx context.Context) (*SettingsExport, error)
 	// ImportSettings 导入设置：只接受白名单键，整体覆盖；出现白名单外的键直接报错，不静默忽略。
 	ImportSettings(ctx context.Context, payload *SettingsExport) error
-	// GetReadingProfile 读阅读画像（阅读判定层 v1 §1.1）；未配置时两段都返回空串。
+	// GetReadingProfile 读自动生成的阅读画像；未配置时 learned / learnedAt 都为空串。
 	GetReadingProfile(ctx context.Context) (*ReadingProfile, error)
-	// SetReadingProfile 保存手写阅读画像：两段 trim 后落库；不动 learned 段。
-	SetReadingProfile(ctx context.Context, profile *ReadingProfile) error
-	// SetReadingProfileLearned 写入行为学到的偏好短句与时间戳（推荐视图 v1 · P）。
+	// SetReadingProfileLearned 写入自动生成的阅读画像与时间戳（推荐视图 v1 · P）。
 	SetReadingProfileLearned(ctx context.Context, learned, learnedAt string) error
 	// ClearReadingProfileLearned 清空行为学到的偏好与时间戳。
 	ClearReadingProfileLearned(ctx context.Context) error
@@ -1685,18 +1683,10 @@ func (s *settingsService) ImportSettings(ctx context.Context, payload *SettingsE
 	return nil
 }
 
-// GetReadingProfile 读阅读画像（阅读判定层 v1 §1.1）：手写两段在 ai.reading_profile，
-// 行为学到的偏好与时间戳在独立键；未配置 / 解析失败都返回空串，不报错。
+// GetReadingProfile 读自动生成的阅读画像：唯一来源是 ai.reading_profile_learned 与时间戳；
+// 旧手写键 ai.reading_profile 已废弃、不再读取；未配置时 learned / learnedAt 返回空串，不报错。
 func (s *settingsService) GetReadingProfile(ctx context.Context) (*ReadingProfile, error) {
 	profile := &ReadingProfile{}
-	if st, err := s.repo.Get(ctx, readingProfileSettingKey); err != nil {
-		return nil, err
-	} else if st != nil && strings.TrimSpace(st.Value) != "" {
-		_ = json.Unmarshal([]byte(st.Value), profile)
-	}
-	profile.Interests = strings.TrimSpace(profile.Interests)
-	profile.Skip = strings.TrimSpace(profile.Skip)
-
 	if st, err := s.repo.Get(ctx, readingProfileLearnedKey); err != nil {
 		return nil, err
 	} else if st != nil {
@@ -1710,27 +1700,7 @@ func (s *settingsService) GetReadingProfile(ctx context.Context) (*ReadingProfil
 	return profile, nil
 }
 
-// handReadingProfile 只序列化手写两段；learned 段存在独立键，不写进这份 JSON。
-type handReadingProfile struct {
-	Interests string `json:"interests"`
-	Skip      string `json:"skip"`
-}
-
-// SetReadingProfile 保存手写阅读画像：两段 trim 后以规范化 JSON 落库；不动 learned 段。
-func (s *settingsService) SetReadingProfile(ctx context.Context, profile *ReadingProfile) error {
-	normalized := handReadingProfile{}
-	if profile != nil {
-		normalized.Interests = strings.TrimSpace(profile.Interests)
-		normalized.Skip = strings.TrimSpace(profile.Skip)
-	}
-	raw, err := json.Marshal(normalized)
-	if err != nil {
-		return err
-	}
-	return s.repo.Set(ctx, readingProfileSettingKey, string(raw))
-}
-
-// SetReadingProfileLearned 写入行为学到的偏好短句与时间戳（推荐视图 v1 · P）。
+// SetReadingProfileLearned 写入自动生成的阅读画像与时间戳（推荐视图 v1 · P）。
 func (s *settingsService) SetReadingProfileLearned(ctx context.Context, learned, learnedAt string) error {
 	// 文本与时间戳同事务写入，避免中途失败留下「新文本 + 旧时间戳」的半写状态。
 	return s.repo.SetMany(ctx, map[string]string{

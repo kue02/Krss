@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/labstack/echo/v4"
 
@@ -20,7 +19,6 @@ import (
 // 阅读判定（阅读判定层 v1）handler 边界：画像读写、只读判定标签、后台异步重判。
 const (
 	decisionLabelBatchLimit = 200
-	decisionProfileMaxRunes = 4000
 	decisionRescoreDflt     = 200
 	decisionRescoreMax      = 2000
 	profileLearnBgTimeout   = 60 * time.Second
@@ -49,23 +47,14 @@ func (h *AIDecisionHandler) SetProfileLearner(learner service.ProfileLearner) *A
 // RegisterRoutes 注册阅读判定相关端点（挂在 /api 组下）。
 func (h *AIDecisionHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/ai/reading-profile", h.GetProfile)
-	g.PUT("/ai/reading-profile", h.PutProfile)
 	g.POST("/ai/reading-profile/learn", h.LearnProfile)
 	g.DELETE("/ai/reading-profile/learned", h.ClearLearned)
 	g.GET("/ai/decision/labels", h.GetLabels)
 	g.POST("/ai/decision/rescore", h.Rescore)
 }
 
-// readingProfileRequest 画像保存入参。
-type readingProfileRequest struct {
-	Interests string `json:"interests"`
-	Skip      string `json:"skip"`
-}
-
-// readingProfileResponse 画像返回结构。
+// readingProfileResponse 自动生成的阅读画像返回结构（唯一画像来源 = learned）。
 type readingProfileResponse struct {
-	Interests string `json:"interests"`
-	Skip      string `json:"skip"`
 	Learned   string `json:"learned,omitempty"`
 	LearnedAt string `json:"learnedAt,omitempty"`
 }
@@ -107,9 +96,9 @@ type decisionRescoreResponse struct {
 	Queued int `json:"queued"`
 }
 
-// GetProfile 读阅读画像；无记录时两段都返回空串。
+// GetProfile 读自动生成的阅读画像；未学习时 learned / learnedAt 为空。
 // @Summary Get reading profile
-// @Description Return the saved reading profile (interests / skip), empty strings when unset.
+// @Description Return the auto-generated reading profile (learned / learnedAt), empty when unset.
 // @Tags ai
 // @Produce json
 // @Success 200 {object} readingProfileResponse
@@ -122,50 +111,12 @@ func (h *AIDecisionHandler) GetProfile(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
 	}
 	return c.JSON(http.StatusOK, readingProfileResponse{
-		Interests: profile.Interests,
-		Skip:      profile.Skip,
 		Learned:   profile.Learned,
 		LearnedAt: profile.LearnedAt,
 	})
 }
 
-// PutProfile 保存阅读画像：两段 trim 后落库；任一段超过 4000 rune 返回 400。
-// @Summary Save reading profile
-// @Description Save the reading profile; both segments are trimmed before persistence. Each segment must be at most 4000 runes.
-// @Tags ai
-// @Accept json
-// @Produce json
-// @Param request body readingProfileRequest true "Reading profile"
-// @Success 200 {object} readingProfileResponse
-// @Failure 400 {object} errorResponse
-// @Failure 500 {object} errorResponse
-// @Router /ai/reading-profile [put]
-func (h *AIDecisionHandler) PutProfile(c echo.Context) error {
-	var req readingProfileRequest
-	if err := c.Bind(&req); err != nil {
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
-	}
-	if utf8.RuneCountInString(req.Interests) > decisionProfileMaxRunes || utf8.RuneCountInString(req.Skip) > decisionProfileMaxRunes {
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: "profile segment too long (max 4000 runes)"})
-	}
-	profile := &service.ReadingProfile{Interests: req.Interests, Skip: req.Skip}
-	if err := h.profiles.SetReadingProfile(c.Request().Context(), profile); err != nil {
-		logger.Warn("reading profile save failed", "module", "handler", "action", "save", "resource", "reading_profile", "result", "failed", "error", err)
-		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
-	}
-	saved, err := h.profiles.GetReadingProfile(c.Request().Context())
-	if err != nil {
-		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
-	}
-	return c.JSON(http.StatusOK, readingProfileResponse{
-		Interests: saved.Interests,
-		Skip:      saved.Skip,
-		Learned:   saved.Learned,
-		LearnedAt: saved.LearnedAt,
-	})
-}
-
-// LearnProfile 从最近阅读行为归纳偏好短句，写入 learned 段（失败不动旧值）。
+// LearnProfile 从最近阅读行为归纳「想看 / 不想看」两面画像，写入 learned 段（失败不动旧值）。
 // @Summary Learn reading profile from behavior
 // @Description Summarize preferences from recent feedback into the learned profile segment; failures leave the old value untouched.
 // @Tags ai

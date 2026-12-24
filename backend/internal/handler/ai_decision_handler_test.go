@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -36,6 +35,7 @@ type fakeProfileLearner struct {
 	err       error
 	called    bool
 	calledNow bool
+	triggered int
 	done      chan struct{}
 }
 
@@ -51,6 +51,8 @@ func (f *fakeProfileLearner) LearnReadingProfileNow(context.Context) (*service.L
 	f.calledNow = true
 	return f.result, f.err
 }
+
+func (f *fakeProfileLearner) TriggerLearnIfNeeded(context.Context) { f.triggered++ }
 
 // TestAIDecisionHandler_LearnProfile 归纳成功返回 learned/计数。
 func TestAIDecisionHandler_LearnProfile(t *testing.T) {
@@ -148,7 +150,7 @@ func TestAIDecisionHandler_GetProfile(t *testing.T) {
 	h := handler.NewAIDecisionHandler(mockSettings, mockRepo, scorer)
 
 	mockSettings.EXPECT().GetReadingProfile(gomock.Any()).Return(
-		&service.ReadingProfile{Interests: "编程", Skip: "广告", Learned: "喜欢深度长文", LearnedAt: "2026-12-23T01:00:00Z"}, nil)
+		&service.ReadingProfile{Learned: "想看：\n- 喜欢深度长文\n不想看：\n- 广告", LearnedAt: "2026-12-23T01:00:00Z"}, nil)
 
 	e := newTestEcho()
 	req := newJSONRequest(http.MethodGet, "/ai/reading-profile", nil)
@@ -157,59 +159,8 @@ func TestAIDecisionHandler_GetProfile(t *testing.T) {
 	require.NoError(t, h.GetProfile(c))
 	var resp readingProfileResponseJSON
 	assertJSONResponse(t, rec, http.StatusOK, &resp)
-	require.Equal(t, "编程", resp.Interests)
-	require.Equal(t, "广告", resp.Skip)
-	require.Equal(t, "喜欢深度长文", resp.Learned)
+	require.Equal(t, "想看：\n- 喜欢深度长文\n不想看：\n- 广告", resp.Learned)
 	require.Equal(t, "2026-12-23T01:00:00Z", resp.LearnedAt)
-}
-
-// TestAIDecisionHandler_PutProfile_OK 保存画像：两段传入 service 落库，返回保存后的结构。
-func TestAIDecisionHandler_PutProfile_OK(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSettings := svcmock.NewMockSettingsService(ctrl)
-	mockRepo := repomock.NewMockEntryAIDecisionRepository(ctrl)
-	scorer := &fakeDecisionScorer{}
-	h := handler.NewAIDecisionHandler(mockSettings, mockRepo, scorer)
-
-	mockSettings.EXPECT().SetReadingProfile(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, p *service.ReadingProfile) error {
-			require.True(t, strings.Contains(p.Interests, "编程"), "interests 原文传入，trim 由 service 层完成")
-			require.True(t, strings.Contains(p.Skip, "广告"), "skip 原文传入，trim 由 service 层完成")
-			return nil
-		})
-	mockSettings.EXPECT().GetReadingProfile(gomock.Any()).Return(
-		&service.ReadingProfile{Interests: "编程", Skip: "广告"}, nil)
-
-	e := newTestEcho()
-	req := newJSONRequest(http.MethodPut, "/ai/reading-profile",
-		map[string]string{"interests": "  编程  ", "skip": "  广告  "})
-	c, rec := newTestContext(e, req)
-
-	require.NoError(t, h.PutProfile(c))
-	var resp readingProfileResponseJSON
-	assertJSONResponse(t, rec, http.StatusOK, &resp)
-	require.Equal(t, "编程", resp.Interests)
-	require.Equal(t, "广告", resp.Skip)
-}
-
-// TestAIDecisionHandler_PutProfile_TooLong 任一段超 4000 rune → 400，不触达 service。
-func TestAIDecisionHandler_PutProfile_TooLong(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockSettings := svcmock.NewMockSettingsService(ctrl)
-	mockRepo := repomock.NewMockEntryAIDecisionRepository(ctrl)
-	h := handler.NewAIDecisionHandler(mockSettings, mockRepo, &fakeDecisionScorer{})
-
-	e := newTestEcho()
-	req := newJSONRequest(http.MethodPut, "/ai/reading-profile",
-		map[string]string{"interests": strings.Repeat("汉", 4001), "skip": ""})
-	c, rec := newTestContext(e, req)
-
-	require.NoError(t, h.PutProfile(c))
-	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
 // TestAIDecisionHandler_GetLabels 只读标签：未判定不返回；entryIds 缺失/非法 400。
@@ -288,8 +239,6 @@ func TestAIDecisionHandler_Rescore(t *testing.T) {
 }
 
 type readingProfileResponseJSON struct {
-	Interests string `json:"interests"`
-	Skip      string `json:"skip"`
 	Learned   string `json:"learned"`
 	LearnedAt string `json:"learnedAt"`
 }

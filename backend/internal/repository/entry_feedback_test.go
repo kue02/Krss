@@ -72,7 +72,7 @@ func TestEntryRepository_MarkReadComplete(t *testing.T) {
 	require.True(t, fetched.Read)
 }
 
-// TestEntryRepository_SetNotInterested 置/清不感兴趣；撤销不标已读、不删条目。
+// TestEntryRepository_SetNotInterested 置不感兴趣同时标已读；撤销只清标记、不删条目也不回退已读。
 func TestEntryRepository_SetNotInterested(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := repository.NewEntryRepository(db)
@@ -84,13 +84,54 @@ func TestEntryRepository_SetNotInterested(t *testing.T) {
 	fetched, err := repo.GetByID(ctx, entry.ID)
 	require.NoError(t, err)
 	require.True(t, fetched.NotInterested)
-	require.False(t, fetched.Read, "撤销前不应标已读")
+	require.True(t, fetched.Read, "点不感兴趣应同时标已读")
+	require.False(t, fetched.Interested)
 
 	require.NoError(t, repo.SetNotInterested(ctx, entry.ID, false))
 	fetched, err = repo.GetByID(ctx, entry.ID)
 	require.NoError(t, err)
 	require.False(t, fetched.NotInterested)
-	require.False(t, fetched.Read)
+	require.True(t, fetched.Read, "撤销不感兴趣保留已读")
+
+	// 条目仍存在（不删条目）。
+	require.NotZero(t, fetched.ID)
+}
+
+// TestEntryRepository_SetInterested 置感兴趣：标已读且清不感兴趣；撤销只清 interested；与不感兴趣互斥。
+func TestEntryRepository_SetInterested(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := repository.NewEntryRepository(db)
+	ctx := context.Background()
+	feedID := testutil.SeedFeed(t, db, model.Feed{Title: "F", URL: "u"})
+	entry := newFeedbackEntry(t, repo, feedID, "感兴趣", "https://example.com/like")
+
+	require.NoError(t, repo.SetInterested(ctx, entry.ID, true))
+	fetched, err := repo.GetByID(ctx, entry.ID)
+	require.NoError(t, err)
+	require.True(t, fetched.Interested)
+	require.True(t, fetched.Read, "点感兴趣应同时标已读")
+	require.False(t, fetched.NotInterested)
+
+	// 再点不感兴趣：两标记互斥。
+	require.NoError(t, repo.SetNotInterested(ctx, entry.ID, true))
+	fetched, err = repo.GetByID(ctx, entry.ID)
+	require.NoError(t, err)
+	require.True(t, fetched.NotInterested)
+	require.False(t, fetched.Interested)
+
+	// 再点感兴趣：清掉不感兴趣。
+	require.NoError(t, repo.SetInterested(ctx, entry.ID, true))
+	fetched, err = repo.GetByID(ctx, entry.ID)
+	require.NoError(t, err)
+	require.True(t, fetched.Interested)
+	require.False(t, fetched.NotInterested)
+
+	// 撤销感兴趣：只清 interested，已读保持。
+	require.NoError(t, repo.SetInterested(ctx, entry.ID, false))
+	fetched, err = repo.GetByID(ctx, entry.ID)
+	require.NoError(t, err)
+	require.False(t, fetched.Interested)
+	require.True(t, fetched.Read)
 }
 
 // TestEntryRepository_ReadStatusClearsReadCompleted 标回未读清 read_completed；标已读保留。
@@ -142,13 +183,14 @@ func TestEntryRepository_ListRecommendedCandidates(t *testing.T) {
 	muted := seed("muted", func(e *model.Entry) { e.Muted = true })
 	folded := seed("folded", func(e *model.Entry) { e.Folded = true })
 	meh := seed("meh", func(e *model.Entry) { e.NotInterested = true })
+	liked := seed("liked", func(e *model.Entry) { e.Interested = true })
 	stale := seed("stale", func(*model.Entry) {})
 
 	// 直接把标记写库（CreateOrUpdate 不接受这些反馈位）。
-	for _, e := range []model.Entry{read, muted, folded, meh} {
+	for _, e := range []model.Entry{read, muted, folded, meh, liked} {
 		_, err := db.ExecContext(ctx,
-			`UPDATE entries SET read = ?, muted = ?, folded = ?, not_interested = ? WHERE id = ?`,
-			boolToIntForTest(e.Read), boolToIntForTest(e.Muted), boolToIntForTest(e.Folded), boolToIntForTest(e.NotInterested), e.ID)
+			`UPDATE entries SET read = ?, muted = ?, folded = ?, interested = ?, not_interested = ? WHERE id = ?`,
+			boolToIntForTest(e.Read), boolToIntForTest(e.Muted), boolToIntForTest(e.Folded), boolToIntForTest(e.Interested), boolToIntForTest(e.NotInterested), e.ID)
 		require.NoError(t, err)
 	}
 
@@ -168,6 +210,7 @@ func TestEntryRepository_ListRecommendedCandidates(t *testing.T) {
 		require.NotEqual(t, muted.ID, c.Entry.ID, "静音不进候选")
 		require.NotEqual(t, folded.ID, c.Entry.ID, "折叠不进候选")
 		require.NotEqual(t, meh.ID, c.Entry.ID, "不感兴趣不进候选")
+		require.NotEqual(t, liked.ID, c.Entry.ID, "感兴趣不进候选")
 		require.NotEqual(t, stale.ID, c.Entry.ID, "超 7 天窗不进候选")
 	}
 	require.True(t, ids[clean.ID], "干净条目应进候选")
@@ -181,22 +224,23 @@ func TestEntryRepository_FeedFeedbackStats(t *testing.T) {
 	feedA := testutil.SeedFeed(t, db, model.Feed{Title: "A", URL: "a"})
 	feedB := testutil.SeedFeed(t, db, model.Feed{Title: "B", URL: "b"})
 
-	add := func(feedID int64, url string, starred, readCompleted, muted, folded, notInterested bool) {
+	add := func(feedID int64, url string, starred, readCompleted, muted, folded, interested, notInterested bool) {
 		e := newFeedbackEntry(t, repo, feedID, url, "https://example.com/"+url)
 		_, err := db.ExecContext(ctx,
-			`UPDATE entries SET starred = ?, read_completed = ?, muted = ?, folded = ?, not_interested = ? WHERE id = ?`,
-			boolToIntForTest(starred), boolToIntForTest(readCompleted), boolToIntForTest(muted), boolToIntForTest(folded), boolToIntForTest(notInterested), e.ID)
+			`UPDATE entries SET starred = ?, read_completed = ?, muted = ?, folded = ?, interested = ?, not_interested = ? WHERE id = ?`,
+			boolToIntForTest(starred), boolToIntForTest(readCompleted), boolToIntForTest(muted), boolToIntForTest(folded), boolToIntForTest(interested), boolToIntForTest(notInterested), e.ID)
 		require.NoError(t, err)
 	}
-	add(feedA, "s1", true, false, false, false, false)
-	add(feedA, "s2", true, true, false, false, false)
-	add(feedA, "m1", false, false, true, false, false)
-	add(feedB, "x1", false, false, false, false, true)
+	add(feedA, "s1", true, false, false, false, false, false)
+	add(feedA, "s2", true, true, false, false, false, false)
+	add(feedA, "m1", false, false, true, false, false, false)
+	add(feedB, "x1", false, false, false, false, false, true)
+	add(feedB, "like1", false, false, false, false, true, false)
 
 	stats, err := repo.FeedFeedbackStats(ctx, time.Now().Add(-30*24*time.Hour))
 	require.NoError(t, err)
-	require.Equal(t, repository.FeedFeedbackStat{Starred: 2, ReadCompleted: 1, Muted: 1, Folded: 0, NotInterested: 0}, stats[feedA])
-	require.Equal(t, repository.FeedFeedbackStat{Starred: 0, ReadCompleted: 0, Muted: 0, Folded: 0, NotInterested: 1}, stats[feedB])
+	require.Equal(t, repository.FeedFeedbackStat{Starred: 2, ReadCompleted: 1, Muted: 1, Folded: 0, Interested: 0, NotInterested: 0}, stats[feedA])
+	require.Equal(t, repository.FeedFeedbackStat{Starred: 0, ReadCompleted: 0, Muted: 0, Folded: 0, Interested: 1, NotInterested: 1}, stats[feedB])
 }
 
 // TestEntryRepository_LatestFeedbackSignalAt 最近反馈信号时间。

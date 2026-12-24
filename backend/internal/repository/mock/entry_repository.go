@@ -447,6 +447,20 @@ func (mr *MockEntryRepositoryMockRecorder) SearchEntries(ctx, p any) *gomock.Cal
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SearchEntries", reflect.TypeOf((*MockEntryRepository)(nil).SearchEntries), ctx, p)
 }
 
+// SetInterested mocks base method.
+func (m *MockEntryRepository) SetInterested(ctx context.Context, id int64, value bool) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetInterested", ctx, id, value)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetInterested indicates an expected call of SetInterested.
+func (mr *MockEntryRepositoryMockRecorder) SetInterested(ctx, id, value any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetInterested", reflect.TypeOf((*MockEntryRepository)(nil).SetInterested), ctx, id, value)
+}
+
 // SetNotInterested mocks base method.
 func (m *MockEntryRepository) SetNotInterested(ctx context.Context, id int64, value bool) error {
 	m.ctrl.T.Helper()

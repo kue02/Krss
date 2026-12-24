@@ -22,6 +22,8 @@ type EntryHandler struct {
 	readabilityService service.ReadabilityService
 	qualityScorer      service.QualityAutoScorer
 	recommend          service.RecommendService
+	// profileLearner 自动画像归纳器：进入推荐视图且无画像时后台触发一次；可空。
+	profileLearner service.ProfileLearner
 }
 
 func NewEntryHandler(service service.EntryService, readabilityService service.ReadabilityService, qualityScorer ...service.QualityAutoScorer) *EntryHandler {
@@ -38,6 +40,12 @@ func (h *EntryHandler) WithRecommend(recommend service.RecommendService) *EntryH
 	return h
 }
 
+// WithProfileLearner 装配自动画像归纳器（推荐视图无画像但有信号时后台触发一次）。
+func (h *EntryHandler) WithProfileLearner(learner service.ProfileLearner) *EntryHandler {
+	h.profileLearner = learner
+	return h
+}
+
 func (h *EntryHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/entries", h.List)
 	g.GET("/entries/count", h.Count)
@@ -48,9 +56,10 @@ func (h *EntryHandler) RegisterRoutes(g *echo.Group) {
 	g.PATCH("/entries/:id/read", h.UpdateReadStatus)
 	g.PATCH("/entries/:id/starred", h.UpdateStarredStatus)
 	g.POST("/entries/:id/unmute", h.Unmute)
-	// 推荐视图 v1 · 阅读反馈信号：打开 / 读完 / 不感兴趣（可撤销）。
+	// 推荐视图 v1 · 阅读反馈信号：打开 / 读完 / 感兴趣 / 不感兴趣（可撤销；后两者 true 时同时标已读）。
 	g.POST("/entries/:id/open", h.MarkOpened)
 	g.POST("/entries/:id/read-complete", h.MarkReadComplete)
+	g.POST("/entries/:id/interested", h.MarkInterested)
 	g.POST("/entries/:id/not-interested", h.MarkNotInterested)
 	g.POST("/entries/:id/fetch-readable", h.FetchReadable)
 	g.POST("/entries/:id/quality/rescore", h.RescoreQuality)
@@ -82,7 +91,8 @@ type entryResponse struct {
 	// Muted 条目是被过滤规则静音的（列表默认隐藏，可在「已静音」里回看）。
 	Muted  bool `json:"muted"`
 	Folded bool `json:"folded"`
-	// 阅读反馈信号（推荐视图 v1）：不感兴趣 / 读完 / 最近打开时间 / 累计打开次数。
+	// 阅读反馈信号（推荐视图 v1）：感兴趣 / 不感兴趣 / 读完 / 最近打开时间 / 累计打开次数。
+	Interested    bool    `json:"interested"`
 	NotInterested bool    `json:"notInterested"`
 	ReadCompleted bool    `json:"readCompleted"`
 	OpenedAt      *string `json:"openedAt,omitempty"`
@@ -173,6 +183,11 @@ type readCompleteResponse struct {
 type notInterestedResponse struct {
 	EntryID       string `json:"entryId"`
 	NotInterested bool   `json:"notInterested"`
+}
+
+type interestedResponse struct {
+	EntryID    string `json:"entryId"`
+	Interested bool   `json:"interested"`
 }
 
 type starredCountResponse struct {
@@ -466,6 +481,11 @@ func (h *EntryHandler) listRecommended(c echo.Context) error {
 			entryResponse: toEntryResponse(e),
 			Reasons:       result.Reasons[e.ID],
 		}
+	}
+
+	if h.profileLearner != nil {
+		// 进入推荐视图时做一次自动学习检查：无画像但有信号 / 超过 24h 且有新信号会自动重学（内部有 in-flight / 冷却去重）。
+		h.profileLearner.TriggerLearnIfNeeded(c.Request().Context())
 	}
 
 	return c.JSON(http.StatusOK, recommendListResponse{
@@ -952,9 +972,39 @@ func (h *EntryHandler) MarkReadComplete(c echo.Context) error {
 	})
 }
 
-// MarkNotInterested 置/清「不感兴趣」（false 撤销；不删条目不标已读）。
+// MarkInterested 置/清「感兴趣」（true 同时标已读、清不感兴趣；false 仅撤销）。
+// @Summary Toggle interested flag
+// @Description Set/clear the interested flag; true also marks the entry read and clears not-interested; false only clears the flag.
+// @Tags entries
+// @Accept json
+// @Produce json
+// @Param id path int true "Entry ID"
+// @Param request body notInterestedRequest true "Interested value"
+// @Success 200 {object} interestedResponse
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Router /entries/{id}/interested [post]
+func (h *EntryHandler) MarkInterested(c echo.Context) error {
+	id, err := parseIDParam(c, "id")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid id"})
+	}
+	var req notInterestedRequest
+	if err := c.Bind(&req); err != nil || req.Value == nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "value is required"})
+	}
+	if err := h.service.MarkInterested(c.Request().Context(), id, *req.Value); err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, interestedResponse{
+		EntryID:    strconv.FormatInt(id, 10),
+		Interested: *req.Value,
+	})
+}
+
+// MarkNotInterested 置/清「不感兴趣」（true 同时标已读、清感兴趣；false 仅撤销）。
 // @Summary Toggle not-interested flag
-// @Description Set/clear the not-interested flag (false reverses; entry is kept and left unread)
+// @Description Set/clear the not-interested flag; true also marks the entry read and clears interested; false only clears the flag.
 // @Tags entries
 // @Accept json
 // @Produce json
@@ -1094,6 +1144,7 @@ func toEntryResponse(e model.Entry) entryResponse {
 		Starred:         e.Starred,
 		Muted:           e.Muted,
 		Folded:          e.Folded,
+		Interested:      e.Interested,
 		NotInterested:   e.NotInterested,
 		ReadCompleted:   e.ReadCompleted,
 		OpenCount:       e.OpenCount,

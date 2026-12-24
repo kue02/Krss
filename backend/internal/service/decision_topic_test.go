@@ -36,6 +36,10 @@ func TestSplitInterestTopics(t *testing.T) {
 
 	parsedMany := SplitInterestTopics(many)
 	require.Len(t, parsedMany, 8)
+
+	// 自动画像「想看 / 不想看」分段：只拆想看部分，不想看不进主题。
+	learned := "想看：\n- 编程\n- 交易\n不想看：\n- 营销广告\n- 标题党\n"
+	require.Equal(t, []string{"编程", "交易"}, SplitInterestTopics(learned))
 }
 
 func TestParseTopicChoice(t *testing.T) {

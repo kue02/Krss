@@ -156,6 +156,60 @@ func TestEntryHandler_MarkNotInterested_MissingValue(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
+func TestEntryHandler_MarkInterested(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockService := mock.NewMockEntryService(ctrl)
+	h := handler.NewEntryHandlerHelper(mockService, nil)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodPost, "/entries/123/interested", map[string]bool{"value": true})
+	c, rec := newTestContext(e, req)
+	setPathParams(c, map[string]string{"id": "123"})
+
+	mockService.EXPECT().MarkInterested(gomock.Any(), int64(123), true).Return(nil)
+
+	require.NoError(t, h.MarkInterested(c))
+	var resp handler.InterestedResponse
+	assertJSONResponse(t, rec, http.StatusOK, &resp)
+	require.Equal(t, "123", resp.EntryID)
+	require.True(t, resp.Interested)
+}
+
+func TestEntryHandler_MarkInterested_FalseUndo(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockService := mock.NewMockEntryService(ctrl)
+	h := handler.NewEntryHandlerHelper(mockService, nil)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodPost, "/entries/123/interested", map[string]bool{"value": false})
+	c, rec := newTestContext(e, req)
+	setPathParams(c, map[string]string{"id": "123"})
+
+	mockService.EXPECT().MarkInterested(gomock.Any(), int64(123), false).Return(nil)
+	require.NoError(t, h.MarkInterested(c))
+	var resp handler.InterestedResponse
+	assertJSONResponse(t, rec, http.StatusOK, &resp)
+	require.Equal(t, "123", resp.EntryID)
+	require.False(t, resp.Interested)
+}
+
+func TestEntryHandler_MarkInterested_MissingValue(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockService := mock.NewMockEntryService(ctrl)
+	h := handler.NewEntryHandlerHelper(mockService, nil)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodPost, "/entries/123/interested", map[string]string{})
+	c, rec := newTestContext(e, req)
+	setPathParams(c, map[string]string{"id": "123"})
+
+	require.NoError(t, h.MarkInterested(c))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
 func TestEntryHandler_ListRecommended(t *testing.T) {
 	mockService := mock.NewMockEntryService(gomock.NewController(t))
 	title := "推荐文章"
@@ -184,6 +238,37 @@ func TestEntryHandler_ListRecommended(t *testing.T) {
 	require.Equal(t, 3, resp.Recommendation.CandidateTotal)
 	require.Equal(t, 1, resp.Recommendation.Decided)
 	require.False(t, resp.Recommendation.Basic)
+}
+
+func TestEntryHandler_ListRecommended_TriggersAutoLearnWhenProfileEmpty(t *testing.T) {
+	mockService := mock.NewMockEntryService(gomock.NewController(t))
+	recommend := &fakeRecommendService{result: &service.RecommendResult{ProfileEmpty: true, Basic: true}}
+	learner := &fakeProfileLearner{}
+	h := handler.NewEntryHandlerHelper(mockService, nil).WithRecommend(recommend).WithProfileLearner(learner)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodGet, "/entries?contentType=recommended&limit=10", nil)
+	c, rec := newTestContext(e, req)
+
+	require.NoError(t, h.List(c))
+	var resp handler.RecommendListResponse
+	assertJSONResponse(t, rec, http.StatusOK, &resp)
+	require.Equal(t, 1, learner.triggered, "无画像时进入推荐视图应触发一次自动学习")
+	require.True(t, resp.Recommendation.ProfileEmpty)
+}
+
+func TestEntryHandler_ListRecommended_TriggerLearnCheckWhenProfileReady(t *testing.T) {
+	mockService := mock.NewMockEntryService(gomock.NewController(t))
+	recommend := &fakeRecommendService{result: &service.RecommendResult{ProfileEmpty: false}}
+	learner := &fakeProfileLearner{}
+	h := handler.NewEntryHandlerHelper(mockService, nil).WithRecommend(recommend).WithProfileLearner(learner)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodGet, "/entries?contentType=recommended&limit=10", nil)
+	c, _ := newTestContext(e, req)
+
+	require.NoError(t, h.List(c))
+	require.Equal(t, 1, learner.triggered, "进入推荐视图总是做一次门槛检查，是否重学由 learner 判断")
 }
 
 func TestEntryHandler_CountRecommended(t *testing.T) {

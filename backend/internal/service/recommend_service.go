@@ -40,10 +40,11 @@ const (
 	recommendSourceNegThreshold  = -0.05
 )
 
-// 来源分每类反馈的系数（§2.2 来源分）。
+// 来源分每类反馈的系数（§2.2 来源分 + 感兴趣/不感兴趣变更）。
 const (
 	recommendPerStarred       = 6
 	recommendPerReadCompleted = 4
+	recommendPerInterested    = 4
 	recommendPerMuted         = -3.5
 	recommendPerNotInterested = -6
 	recommendPerFolded        = -1.5
@@ -131,6 +132,7 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 	profileEmpty := profile.IsEmpty()
 	// 画像为空且无 learned：强制基础排序公式（§2.2）。
 	basic := profileEmpty
+	profileHash := HashReadingProfile(profile)
 
 	candidates, err := s.entries.ListRecommendedCandidates(ctx, now.Add(-recommendCandidateWindow), recommendCandidateLimit)
 	if err != nil {
@@ -154,6 +156,10 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 	decided := 0
 	for _, cand := range candidates {
 		d, hasDecision := decisionMap[cand.Entry.ID]
+		// 自动画像重新生成后旧 hash 的判定视为过期：回退基础排序，并让 Decided 反映当前画像已判数。
+		if hasDecision && d.ProfileHash != profileHash {
+			hasDecision = false
+		}
 		if hasDecision {
 			decided++
 		}
@@ -237,15 +243,16 @@ func (s *recommendService) scoreEntry(entry model.Entry, d model.EntryAIDecision
 	return clamp01(recommendNoJudgmentFreshness*math.Exp(-ageHours/recommendFreshnessDecayHours) + source + state)
 }
 
-// sourceScore 来源分：raw_feed 按五类反馈加权，clear_signals 为五类计数之和。
+// sourceScore 来源分：raw_feed 按六类反馈加权（感兴趣 +4、不感兴趣 -6），clear_signals 为六类计数之和。
 func sourceScore(stat repository.FeedFeedbackStat) float64 {
-	// 系数本身带符号（静音/折叠/不interested 为负），直接乘计数即可。
+	// 系数本身带符号（静音/折叠/不感兴趣为负），直接乘计数即可。
 	raw := recommendPerStarred*float64(stat.Starred) +
 		recommendPerReadCompleted*float64(stat.ReadCompleted) +
+		recommendPerInterested*float64(stat.Interested) +
 		recommendPerMuted*float64(stat.Muted) +
 		recommendPerNotInterested*float64(stat.NotInterested) +
 		recommendPerFolded*float64(stat.Folded)
-	clear := stat.Starred + stat.ReadCompleted + stat.Muted + stat.Folded + stat.NotInterested
+	clear := stat.Starred + stat.ReadCompleted + stat.Interested + stat.Muted + stat.Folded + stat.NotInterested
 	clearFactor := clamp01(float64(clear) / recommendSourceClearDivisor)
 	return math.Tanh(raw/recommendSourceRawDivisor) * recommendSourceWeight * clearFactor
 }

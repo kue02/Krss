@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"strings"
 	"time"
 
@@ -25,24 +24,20 @@ const (
 	decisionRescoreMaxLimit      = 2000
 )
 
-// ReadingProfile 阅读画像：想看什么 / 不想看什么（阅读判定层 v1 §1.1）。
-// 两段都空 = 未配置，判定服务按 fail open 处理（不写表、不报错）。
-// Learned 是从阅读行为归纳出的偏好短句（推荐视图 v1 · P），与手写两段分开存；
-// 判定时作为补充信号，与手写冲突以手写为准。
+// ReadingProfile 阅读画像：唯一来源是从阅读记录自动归纳的 Learned（想看 / 不想看两面）。
+// Learned 为空 = 未配置，判定服务按 fail open 处理（不写表、不报错），推荐退回基础排序。
 type ReadingProfile struct {
-	Interests string `json:"interests"`
-	Skip      string `json:"skip"`
-	// Learned 行为学到的偏好短句（≤300 字）；LearnedAt 为归纳时间（RFC3339）。
+	// Learned 行为归纳画像（含「想看 / 不想看」两面，≤200 字）；LearnedAt 为归纳时间（RFC3339）。
 	Learned   string `json:"learned,omitempty"`
 	LearnedAt string `json:"learnedAt,omitempty"`
 }
 
-// IsEmpty 手写两段与 learned 是否都为空白。
+// IsEmpty learned 是否为空。
 func (p *ReadingProfile) IsEmpty() bool {
 	if p == nil {
 		return true
 	}
-	return strings.TrimSpace(p.Interests) == "" && strings.TrimSpace(p.Skip) == "" && strings.TrimSpace(p.Learned) == ""
+	return strings.TrimSpace(p.Learned) == ""
 }
 
 // IsWorthReading 是否「值得读」：want ≥ 0.5 且 skip_prob < 0.5。
@@ -57,23 +52,20 @@ func IsFolded(want, skipProb float64) bool {
 	return skipProb >= 0.7 || want < 0.25
 }
 
-// HashReadingProfile 画像 hash：规范化 JSON（手写两段 + learned 文本 trim、键序固定）的 SHA-256 前 16 位 hex。
-// 写进每条判定记录，用来判断画像（含行为学到的偏好）改了之后旧判定是否过期。
+// HashReadingProfile 画像 hash：自动画像 learned 文本 trim 后的 SHA-256 前 16 位 hex。
+// 写进每条判定记录，用来判断画像改了之后旧判定是否过期。
 func HashReadingProfile(p *ReadingProfile) string {
-	normalized := ReadingProfile{}
+	learned := ""
 	if p != nil {
-		normalized.Interests = strings.TrimSpace(p.Interests)
-		normalized.Skip = strings.TrimSpace(p.Skip)
-		normalized.Learned = strings.TrimSpace(p.Learned)
+		learned = strings.TrimSpace(p.Learned)
 	}
-	raw, _ := json.Marshal(normalized)
-	sum := sha256.Sum256(raw)
+	sum := sha256.Sum256([]byte(learned))
 	return hex.EncodeToString(sum[:])[:16]
 }
 
 // decisionJudgeAI 判定对 AI 服务的最小依赖（窄接口，便于黑盒测试替身）。
 type decisionJudgeAI interface {
-	JudgeReadingDecision(ctx context.Context, title, content, interests, skip, learned string) (*ReadingDecisionScore, error)
+	JudgeReadingDecision(ctx context.Context, title, content, learned string) (*ReadingDecisionScore, error)
 	ReadingDecisionSceneReady(ctx context.Context) bool
 }
 
@@ -300,7 +292,7 @@ func (s *readingDecisionScorer) judgeAndSave(ctx context.Context, entry model.En
 	if entry.Title != nil {
 		title = *entry.Title
 	}
-	score, err := s.ai.JudgeReadingDecision(ctx, title, scoringContent(entry), profile.Interests, profile.Skip, profile.Learned)
+	score, err := s.ai.JudgeReadingDecision(ctx, title, scoringContent(entry), profile.Learned)
 	if err != nil {
 		logger.Warn("reading decision judge failed", "module", "service", "action", "score", "resource", "entry_ai_decision", "result", "failed", "entry_id", entry.ID, "error", err)
 		return

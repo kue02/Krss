@@ -442,11 +442,13 @@ definitions:
         type: boolean
       id:
         type: string
+      interested:
+        description: 阅读反馈信号（推荐视图 v1）：感兴趣 / 不感兴趣 / 读完 / 最近打开时间 / 累计打开次数。
+        type: boolean
       muted:
         description: Muted 条目是被过滤规则静音的（列表默认隐藏，可在「已静音」里回看）。
         type: boolean
       notInterested:
-        description: 阅读反馈信号（推荐视图 v1）：不感兴趣 / 读完 / 最近打开时间 / 累计打开次数。
         type: boolean
       openCount:
         type: integer
@@ -1039,6 +1041,13 @@ definitions:
       status:
         type: string
     type: object
+  internal_handler.interestedResponse:
+    properties:
+      entryId:
+        type: string
+      interested:
+        type: boolean
+    type: object
   internal_handler.learnProfileResponse:
     properties:
       learned:
@@ -1608,22 +1617,11 @@ definitions:
       readableContent:
         type: string
     type: object
-  internal_handler.readingProfileRequest:
-    properties:
-      interests:
-        type: string
-      skip:
-        type: string
-    type: object
   internal_handler.readingProfileResponse:
     properties:
-      interests:
-        type: string
       learned:
         type: string
       learnedAt:
-        type: string
-      skip:
         type: string
     type: object
   internal_handler.refreshStatusResponse:
@@ -3144,8 +3142,8 @@ paths:
       - ai
   /ai/reading-profile:
     get:
-      description: Return the saved reading profile (interests / skip), empty strings
-        when unset.
+      description: Return the auto-generated reading profile (learned / learnedAt),
+        empty when unset.
       produces:
       - application/json
       responses:
@@ -3158,36 +3156,6 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: Get reading profile
-      tags:
-      - ai
-    put:
-      consumes:
-      - application/json
-      description: Save the reading profile; both segments are trimmed before persistence.
-        Each segment must be at most 4000 runes.
-      parameters:
-      - description: Reading profile
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/internal_handler.readingProfileRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/internal_handler.readingProfileResponse'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
-      summary: Save reading profile
       tags:
       - ai
   /ai/reading-profile/learn:
@@ -4794,12 +4762,48 @@ paths:
       summary: Fetch readable content
       tags:
       - entries
+  /entries/{id}/interested:
+    post:
+      consumes:
+      - application/json
+      description: Set/clear the interested flag; true also marks the entry read and
+        clears not-interested; false only clears the flag.
+      parameters:
+      - description: Entry ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Interested value
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.notInterestedRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.interestedResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Toggle interested flag
+      tags:
+      - entries
   /entries/{id}/not-interested:
     post:
       consumes:
       - application/json
-      description: Set/clear the not-interested flag (false reverses; entry is kept
-        and left unread)
+      description: Set/clear the not-interested flag; true also marks the entry read
+        and clears interested; false only clears the flag.
       parameters:
       - description: Entry ID
         in: path

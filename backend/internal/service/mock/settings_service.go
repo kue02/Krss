@@ -387,20 +387,6 @@ func (mr *MockSettingsServiceMockRecorder) SetNetworkSettings(ctx, settings any)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetNetworkSettings", reflect.TypeOf((*MockSettingsService)(nil).SetNetworkSettings), ctx, settings)
 }
 
-// SetReadingProfile mocks base method.
-func (m *MockSettingsService) SetReadingProfile(ctx context.Context, profile *service.ReadingProfile) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SetReadingProfile", ctx, profile)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// SetReadingProfile indicates an expected call of SetReadingProfile.
-func (mr *MockSettingsServiceMockRecorder) SetReadingProfile(ctx, profile any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetReadingProfile", reflect.TypeOf((*MockSettingsService)(nil).SetReadingProfile), ctx, profile)
-}
-
 // SetReadingProfileLearned mocks base method.
 func (m *MockSettingsService) SetReadingProfileLearned(ctx context.Context, learned, learnedAt string) error {
 	m.ctrl.T.Helper()

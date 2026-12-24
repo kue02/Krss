@@ -206,6 +206,7 @@ func main() {
 	aiQualityHandler := handler.NewAIQualityHandler(aiService, aiQualityRepo, entryRepo)
 	// 推荐视图 v1 · P：行为偏好归纳器（rescore 入队前 best-effort 调一次）。
 	profileLearner := service.NewProfileLearner(settingsService, entryRepo, aiService)
+	entryHandler.WithProfileLearner(profileLearner)
 	aiDecisionHandler := handler.NewAIDecisionHandler(settingsService, decisionRepo, decisionScorer)
 	aiDecisionHandler.SetProfileLearner(profileLearner)
 	authHandler := handler.NewAuthHandler(authService)

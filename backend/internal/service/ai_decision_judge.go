@@ -27,10 +27,11 @@ type ReadingDecisionScore struct {
 	Topic      string  `json:"topic"`
 }
 
-// JudgeReadingDecision 见接口注释。画像（手写两段 + learned）都空、场景非 TypeSafe 都按 fail open 返回 (nil, nil)，
+// JudgeReadingDecision 见接口注释。自动画像 learned 为空、场景非 TypeSafe 都按 fail open 返回 (nil, nil)，
 // 不写表、不报错；只有真正出请求 / 解析响应失败才返回 error。
-func (s *aiService) JudgeReadingDecision(ctx context.Context, title, content, interests, skip, learned string) (*ReadingDecisionScore, error) {
-	if strings.TrimSpace(interests) == "" && strings.TrimSpace(skip) == "" && strings.TrimSpace(learned) == "" {
+func (s *aiService) JudgeReadingDecision(ctx context.Context, title, content, learned string) (*ReadingDecisionScore, error) {
+	learned = strings.TrimSpace(learned)
+	if learned == "" {
 		return nil, nil
 	}
 	cfg, err := s.getAIConfigForScene(ctx, SceneQuality)
@@ -54,16 +55,14 @@ func (s *aiService) JudgeReadingDecision(ctx context.Context, title, content, in
 	}
 	provider.SetProxyLabel(s.aiProxyLabel(ctx, target, 0))
 
-	// 画像三段必须都在请求里：并入 state，问题 instructions 再带一遍兴趣、排除边界与行为学到的偏好。
+	// 唯一画像来源 = 自动生成的 learned（想看 / 不想看两面）：并入 state，问题 instructions 再带一遍。
 	state := map[string]any{
-		"title":     title,
-		"content":   trimmed,
-		"interests": interests,
-		"skip":      skip,
-		"learned":   learned,
+		"title":   title,
+		"content": trimmed,
+		"learned": learned,
 	}
-	topics := SplitInterestTopics(interests)
-	questions := buildDecisionTypeSafeQuestions(interests, skip, learned, topics)
+	topics := SplitInterestTopics(learned)
+	questions := buildDecisionTypeSafeQuestions(learned, topics)
 	resp, err := provider.Ask(reqCtx, state, questions)
 	if err != nil {
 		return nil, err
@@ -86,13 +85,14 @@ func (s *aiService) ReadingDecisionSceneReady(ctx context.Context) bool {
 // listPrefixRe 行首列表前缀：数字编号（1. / 12)）或项目符号（- / •）。
 var listPrefixRe = regexp.MustCompile(`^\d+\s*[.)]\s*`)
 
-// SplitInterestTopics 把手写 interests 段落拆成主题清单（判定多问一个 choice 用）。
+// SplitInterestTopics 从自动画像 learned 的「想看」部分拆主题清单（判定多问一个 choice 用）。
+// learned 含「想看 / 不想看」分段时只取想看部分；旧格式无分段头的纯文本按整段想看处理。
 // 按行拆：trim、去行首列表前缀（- / • / 数字编号）、每条 ≤40 字、最多 8 条、去空去重。
-func SplitInterestTopics(interests string) []string {
-	lines := strings.Split(interests, "\n")
+func SplitInterestTopics(learned string) []string {
+	positive, _ := parseLearnedSections(learned)
 	topics := make([]string, 0, 8)
 	seen := make(map[string]struct{})
-	for _, line := range lines {
+	for _, line := range positive {
 		t := strings.TrimSpace(line)
 		if t == "" {
 			continue
@@ -120,25 +120,22 @@ func SplitInterestTopics(interests string) []string {
 	return topics
 }
 
-// buildDecisionTypeSafeQuestions 阅读判定的类型化问题：
+// buildDecisionTypeSafeQuestions 阅读判定的类型化问题（唯一画像来源 = 自动画像 learned）：
 //   - want：score，4 档有序 criteria（不想看 / 可有可无 / 想读 / 必读）；
 //   - skip：noul，是否命中画像「不想看」里描述的内容；
-//   - topic：choice，仅当 interests 拆出 ≥2 条主题时多问一个，命中哪一条（none = 都不是）。
-func buildDecisionTypeSafeQuestions(interests, skip, learned string, topics []string) map[string]ai.SystemOneQuestion {
-	interestLine := "想看的内容：" + interests
-	if learned = strings.TrimSpace(learned); learned != "" {
-		interestLine += "。从行为学到的偏好：" + learned + "（可能有误，与手写画像冲突以手写为准）"
-	}
+//   - topic：choice，仅当「想看」部分拆出 ≥2 条主题时多问一个，命中哪一条（none = 都不是）。
+func buildDecisionTypeSafeQuestions(learned string, topics []string) map[string]ai.SystemOneQuestion {
+	profileBlock := strings.TrimSpace(learned)
 	questions := map[string]ai.SystemOneQuestion{
 		"want": {
 			Type: "score",
-			Instructions: "结合读者画像判断这篇文章的阅读价值。" + interestLine + "。不想看的内容：" + skip + "。" +
-				"criteria 从低到高：不想看 / 可有可无 / 想读 / 必读；命中「不想看」排除边界的内容判低，兴趣与排除边界以画像两段为准。",
+			Instructions: "结合读者画像判断这篇文章的阅读价值。读者画像（自动从阅读记录归纳，含想看 / 不想看两面）：\n" + profileBlock + "\n" +
+				"criteria 从低到高：不想看 / 可有可无 / 想读 / 必读；命中「不想看」部分的内容判低。",
 			Criteria: []string{"不想看", "可有可无", "想读", "必读"},
 		},
 		"skip": {
 			Type: "noul",
-			Instructions: "这篇内容是否命中画像『不想看』里描述的内容。电平越高=越命中；命中排除边界的内容判高。",
+			Instructions: "这篇内容是否命中读者画像『不想看』部分描述的内容。电平越高=越命中；命中「不想看」部分的内容判高。",
 		},
 	}
 	if len(topics) >= 2 {
@@ -149,7 +146,7 @@ func buildDecisionTypeSafeQuestions(interests, skip, learned string, topics []st
 		criteria["none"] = "以上都不是 / 主要是其他内容"
 		questions["topic"] = ai.SystemOneQuestion{
 			Type:         "choice",
-			Instructions: "这篇文章最贴合画像里的哪一条主题？都不贴合选 none。",
+			Instructions: "这篇文章最贴合画像「想看」里的哪一条主题？都不贴合选 none。",
 			Criteria:     criteria,
 		}
 	}

@@ -28,7 +28,7 @@ type fakeDecisionAI struct {
 
 func (f *fakeDecisionAI) ReadingDecisionSceneReady(context.Context) bool { return f.ready }
 
-func (f *fakeDecisionAI) JudgeReadingDecision(_ context.Context, _, _, _, _, _ string) (*service.ReadingDecisionScore, error) {
+func (f *fakeDecisionAI) JudgeReadingDecision(_ context.Context, _, _, _ string) (*service.ReadingDecisionScore, error) {
 	atomic.AddInt32(&f.calls, 1)
 	return f.score, nil
 }
@@ -89,7 +89,7 @@ func TestDecisionScorer_JudgesAfterEntrySave(t *testing.T) {
 	ctx := context.Background()
 	decisionRepo := repository.NewEntryAIDecisionRepository(fixture.db)
 
-	profile := &service.ReadingProfile{Interests: "编程", Skip: "广告"}
+	profile := &service.ReadingProfile{Learned: "想看：\n- 编程\n不想看：\n- 广告"}
 	ai := &fakeDecisionAI{ready: true, score: &service.ReadingDecisionScore{
 		Want: 0.8, SkipProb: 0.1, Confidence: 0.9, Model: "jev-latest",
 	}}
@@ -107,7 +107,7 @@ func TestDecisionScorer_JudgesAfterEntrySave(t *testing.T) {
 	require.Equal(t, service.HashReadingProfile(profile), d.ProfileHash)
 }
 
-// fail open：画像两段都空时不判定、不报错；场景未就绪时同样跳过。
+// fail open：自动画像为空时不判定、不报错；场景未就绪时同样跳过。
 func TestDecisionScorer_FailOpen(t *testing.T) {
 	fixture := newFilterFixture(t)
 	ctx := context.Background()
@@ -128,7 +128,7 @@ func TestDecisionScorer_FailOpen(t *testing.T) {
 
 	// 场景未就绪：画像非空也不调用。
 	ai2 := &fakeDecisionAI{ready: false, score: &service.ReadingDecisionScore{Want: 0.7}}
-	scorer2 := newDecisionScorer(ai2, decisionRepo, fakeDecisionProfile{profile: &service.ReadingProfile{Interests: "编程"}}, fixture.entries)
+	scorer2 := newDecisionScorer(ai2, decisionRepo, fakeDecisionProfile{profile: &service.ReadingProfile{Learned: "想看：\n- 编程"}}, fixture.entries)
 	scorer2.ScoreNewEntriesAsync(ctx, feed, []model.Entry{entry})
 	time.Sleep(150 * time.Millisecond)
 	require.Zero(t, atomic.LoadInt32(&ai2.calls), "场景未就绪不应调用判定")
@@ -140,7 +140,7 @@ func TestDecisionScorer_StaleProfileRejudged(t *testing.T) {
 	ctx := context.Background()
 	decisionRepo := repository.NewEntryAIDecisionRepository(fixture.db)
 
-	profile := &service.ReadingProfile{Interests: "编程", Skip: "广告"}
+	profile := &service.ReadingProfile{Learned: "想看：\n- 编程\n不想看：\n- 广告"}
 	ai := &fakeDecisionAI{ready: true, score: &service.ReadingDecisionScore{Want: 0.6, Model: "jev"}}
 	scorer := newDecisionScorer(ai, decisionRepo, fakeDecisionProfile{profile: profile}, fixture.entries)
 
@@ -164,7 +164,7 @@ func TestDecisionScorer_RescoreAsync(t *testing.T) {
 	ctx := context.Background()
 	decisionRepo := repository.NewEntryAIDecisionRepository(fixture.db)
 
-	profile := &service.ReadingProfile{Interests: "编程", Skip: "广告"}
+	profile := &service.ReadingProfile{Learned: "想看：\n- 编程\n不想看：\n- 广告"}
 	ai := &fakeDecisionAI{ready: true, score: &service.ReadingDecisionScore{Want: 0.55, Confidence: 0.8}}
 	scorer := newDecisionScorer(ai, decisionRepo, fakeDecisionProfile{profile: profile}, fixture.entries)
 
@@ -191,7 +191,7 @@ func TestDecisionScorer_TriggersOnFeedAdd(t *testing.T) {
 	ctx := context.Background()
 	decisionRepo := repository.NewEntryAIDecisionRepository(fixture.db)
 
-	profile := &service.ReadingProfile{Interests: "编程", Skip: "广告"}
+	profile := &service.ReadingProfile{Learned: "想看：\n- 编程\n不想看：\n- 广告"}
 	ai := &fakeDecisionAI{ready: true, score: &service.ReadingDecisionScore{Want: 0.7, Model: "jev"}}
 	scorer := newDecisionScorer(ai, decisionRepo, fakeDecisionProfile{profile: profile}, fixture.entries)
 
@@ -219,7 +219,7 @@ func TestDecisionScorer_TriggersOnRefresh(t *testing.T) {
 	ctx := context.Background()
 	decisionRepo := repository.NewEntryAIDecisionRepository(fixture.db)
 
-	profile := &service.ReadingProfile{Interests: "编程", Skip: "广告"}
+	profile := &service.ReadingProfile{Learned: "想看：\n- 编程\n不想看：\n- 广告"}
 	ai := &fakeDecisionAI{ready: true, score: &service.ReadingDecisionScore{Want: 0.65, Model: "jev"}}
 	scorer := newDecisionScorer(ai, decisionRepo, fakeDecisionProfile{profile: profile}, fixture.entries)
 
@@ -260,7 +260,7 @@ func TestDecisionScorer_TriggersOnMCPAdd(t *testing.T) {
 	ctx := context.Background()
 	decisionRepo := repository.NewEntryAIDecisionRepository(fixture.db)
 
-	profile := &service.ReadingProfile{Interests: "编程", Skip: "广告"}
+	profile := &service.ReadingProfile{Learned: "想看：\n- 编程\n不想看：\n- 广告"}
 	ai := &fakeDecisionAI{ready: true, score: &service.ReadingDecisionScore{Want: 0.7, Model: "jev"}}
 	scorer := newDecisionScorer(ai, decisionRepo, fakeDecisionProfile{profile: profile}, fixture.entries)
 

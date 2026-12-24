@@ -900,8 +900,14 @@ func runMigrations(db *sql.DB) error {
 	}
 
 	// Migration 54: 阅读判定主题名（推荐视图 v1 · T）—— entry_ai_decision.topic。
-	// 命中画像里的哪一条主题（画像 interests 拆条后多问一个 choice 落库）；none/越界存空串。
+	// 命中画像里的哪一条主题（自动画像想看部分拆条后多问一个 choice 落库）；none/越界存空串。
 	if err := addColumnIfMissing(db, "entry_ai_decision", "topic", `ALTER TABLE entry_ai_decision ADD COLUMN topic TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+
+	// Migration 55: 条目反馈「感兴趣」—— entries.interested。
+	// 用户明确表达感兴趣（正信号 raw +4、clear +1）；点感兴趣/不感兴趣都会把条目标已读（read=1）。
+	if err := addColumnIfMissing(db, "entries", "interested", `ALTER TABLE entries ADD COLUMN interested INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
 

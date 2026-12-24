@@ -225,18 +225,18 @@ func (mr *MockAIServiceMockRecorder) JudgeQuality(ctx, title, content any) *gomo
 }
 
 // JudgeReadingDecision mocks base method.
-func (m *MockAIService) JudgeReadingDecision(ctx context.Context, title, content, interests, skip, learned string) (*service.ReadingDecisionScore, error) {
+func (m *MockAIService) JudgeReadingDecision(ctx context.Context, title, content, learned string) (*service.ReadingDecisionScore, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "JudgeReadingDecision", ctx, title, content, interests, skip, learned)
+	ret := m.ctrl.Call(m, "JudgeReadingDecision", ctx, title, content, learned)
 	ret0, _ := ret[0].(*service.ReadingDecisionScore)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // JudgeReadingDecision indicates an expected call of JudgeReadingDecision.
-func (mr *MockAIServiceMockRecorder) JudgeReadingDecision(ctx, title, content, interests, skip, learned any) *gomock.Call {
+func (mr *MockAIServiceMockRecorder) JudgeReadingDecision(ctx, title, content, learned any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "JudgeReadingDecision", reflect.TypeOf((*MockAIService)(nil).JudgeReadingDecision), ctx, title, content, interests, skip, learned)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "JudgeReadingDecision", reflect.TypeOf((*MockAIService)(nil).JudgeReadingDecision), ctx, title, content, learned)
 }
 
 // ModelName mocks base method.

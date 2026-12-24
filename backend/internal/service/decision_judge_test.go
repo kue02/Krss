@@ -74,13 +74,13 @@ func TestComposeReadingDecision(t *testing.T) {
 	require.InDelta(t, 0.6, score2.Confidence, 1e-9)
 }
 
-// 画像 hash：规范化 JSON 的 SHA-256 前 16 位；同画像稳定，改一段即变。
+// 画像 hash：自动画像 learned 文本 trim 后的 SHA-256 前 16 位；同画像稳定，改内容即变。
 func TestHashReadingProfile(t *testing.T) {
-	a := &ReadingProfile{Interests: "  编程 ", Skip: "  广告  "}
-	b := &ReadingProfile{Interests: "编程", Skip: "广告"}
+	a := &ReadingProfile{Learned: "  想看：\n- 编程  "}
+	b := &ReadingProfile{Learned: "想看：\n- 编程"}
 	require.Equal(t, HashReadingProfile(a), HashReadingProfile(b), "trim 后同一画像 hash 一致")
 
-	c := &ReadingProfile{Interests: "编程", Skip: "娱乐"}
+	c := &ReadingProfile{Learned: "想看：\n- 交易"}
 	require.NotEqual(t, HashReadingProfile(a), HashReadingProfile(c), "画像不同 hash 不同")
 
 	hash := HashReadingProfile(a)

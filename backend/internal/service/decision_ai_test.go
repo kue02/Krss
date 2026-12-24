@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 阅读判定请求：state 带 title / HTML 清洗后的正文（≤4000 rune）/ 画像两段；
+// 阅读判定请求：state 带 title / HTML 清洗后的正文（≤4000 rune）/ 自动画像 learned；
 // 两个问题 want（score 4 档）与 skip（noul）；结果按概率加权归一。
 func TestJudgeReadingDecision_RequestAndScore(t *testing.T) {
 	var got map[string]any
@@ -39,7 +39,8 @@ func TestJudgeReadingDecision_RequestAndScore(t *testing.T) {
 	)
 
 	longHTML := "<p>" + strings.Repeat("长", 5000) + "</p><script>bad()</script>"
-	score, err := svc.JudgeReadingDecision(context.Background(), "标题", longHTML, "编程", "广告", "")
+	learned := "想看：\n- 编程\n不想看：\n- 广告"
+	score, err := svc.JudgeReadingDecision(context.Background(), "标题", longHTML, learned)
 	require.NoError(t, err)
 	require.NotNil(t, score)
 	require.InDelta(t, (0.4*2.0+0.6*3.0)/3.0, score.Want, 1e-9)
@@ -49,8 +50,7 @@ func TestJudgeReadingDecision_RequestAndScore(t *testing.T) {
 
 	state, _ := got["state"].(map[string]any)
 	require.Equal(t, "标题", state["title"])
-	require.Equal(t, "编程", state["interests"])
-	require.Equal(t, "广告", state["skip"])
+	require.Equal(t, learned, state["learned"])
 	content, _ := state["content"].(string)
 	require.NotContains(t, content, "<p>")
 	require.LessOrEqual(t, len([]rune(content)), 4000)
@@ -63,7 +63,7 @@ func TestJudgeReadingDecision_RequestAndScore(t *testing.T) {
 	require.Equal(t, "noul", skipQ["type"])
 }
 
-// 画像两段都空 / 场景非 TypeSafe（非质量场景聊天模型）→ fail open 返回 (nil, nil)，不发请求。
+// 自动画像为空 / 场景非 TypeSafe（非质量场景聊天模型）→ fail open 返回 (nil, nil)，不发请求。
 func TestJudgeReadingDecision_FailOpenNoRequest(t *testing.T) {
 	var hits int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -83,11 +83,11 @@ func TestJudgeReadingDecision_FailOpenNoRequest(t *testing.T) {
 		repo, ai.NewRateLimiter(100),
 	)
 
-	score, err := svc.JudgeReadingDecision(context.Background(), "标题", "正文", "", " ", "")
+	score, err := svc.JudgeReadingDecision(context.Background(), "标题", "正文", "  ")
 	require.NoError(t, err)
 	require.Nil(t, score)
 
-	score, err = svc.JudgeReadingDecision(context.Background(), "标题", "正文", "编程", "广告", "")
+	score, err = svc.JudgeReadingDecision(context.Background(), "标题", "正文", "想看：\n- 编程\n不想看：\n- 广告")
 	require.NoError(t, err)
 	require.Nil(t, score, "非 TypeSafe 场景不判定")
 	require.Zero(t, hits)

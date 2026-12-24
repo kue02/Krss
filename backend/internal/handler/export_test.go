@@ -19,6 +19,7 @@ type RecommendMeta = recommendMeta
 type OpenEntryResponse = openEntryResponse
 type ReadCompleteResponse = readCompleteResponse
 type NotInterestedResponse = notInterestedResponse
+type InterestedResponse = interestedResponse
 type StarredCountResponse = starredCountResponse
 type ViewMatchedFeedsResponse = viewMatchedFeedsResponse
 type ViewMatchedFeedItem = viewMatchedFeedItem

@@ -25,7 +25,7 @@ type capturingDecisionAI struct {
 
 func (c *capturingDecisionAI) ReadingDecisionSceneReady(context.Context) bool { return c.ready }
 
-func (c *capturingDecisionAI) JudgeReadingDecision(_ context.Context, title, content, _, _, _ string) (*service.ReadingDecisionScore, error) {
+func (c *capturingDecisionAI) JudgeReadingDecision(_ context.Context, title, content, _ string) (*service.ReadingDecisionScore, error) {
 	atomic.AddInt32(&c.calls, 1)
 	c.title = title
 	c.content = content
@@ -38,7 +38,7 @@ func TestDecisionScorer_ShortContentStillScored(t *testing.T) {
 	ctx := context.Background()
 	decisionRepo := repository.NewEntryAIDecisionRepository(fixture.db)
 
-	profile := &service.ReadingProfile{Interests: "AI、编程与独立开发", Skip: "广告、促销、标题党"}
+	profile := &service.ReadingProfile{Learned: "想看：\n- AI、编程与独立开发\n不想看：\n- 广告、促销、标题党"}
 	ai := &capturingDecisionAI{ready: true, score: &service.ReadingDecisionScore{
 		Want: 0.82, SkipProb: 0.12, Confidence: 0.9, Model: "jev-latest",
 	}}

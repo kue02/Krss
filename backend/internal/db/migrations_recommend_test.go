@@ -103,3 +103,41 @@ func TestMigrate_EntryDecisionTopicColumn(t *testing.T) {
 	require.NoError(t, database.QueryRow(`SELECT topic FROM entry_ai_decision WHERE entry_id = 42`).Scan(&topic))
 	require.Empty(t, topic)
 }
+
+// TestMigrate_EntryInterestedColumn 迁移 55：entries.interested（幂等 + 默认 0）。
+func TestMigrate_EntryInterestedColumn(t *testing.T) {
+	database, err := sql.Open("sqlite", "file:entriesinterested?mode=memory&cache=shared&_pragma=foreign_keys(1)")
+	require.NoError(t, err)
+	defer database.Close()
+
+	require.NoError(t, db.Migrate(database))
+	require.NoError(t, db.Migrate(database))
+
+	rows, err := database.Query(`PRAGMA table_info(entries)`)
+	require.NoError(t, err)
+	defer rows.Close()
+	found := map[string]string{}
+	for rows.Next() {
+		var (
+			cid       int
+			name      string
+			ctype     string
+			notnull   int
+			dfltValue sql.NullString
+			pk        int
+		)
+		require.NoError(t, rows.Scan(&cid, &name, &ctype, &notnull, &dfltValue, &pk))
+		found[name] = ctype
+	}
+	require.NoError(t, rows.Err())
+	require.Contains(t, found, "interested")
+	require.Equal(t, "INTEGER", found["interested"])
+
+	_, err = database.Exec(`INSERT INTO feeds (id, title, url, type, created_at, updated_at) VALUES (1, 'f', 'u', 'article', ?, ?)`, "2026-12-23T00:00:00Z", "2026-12-23T00:00:00Z")
+	require.NoError(t, err)
+	_, err = database.Exec(`INSERT INTO entries (feed_id, hash, title, url, created_at, updated_at) VALUES (1, 'h1', 't', 'u', ?, ?)`, "2026-12-23T00:00:00Z", "2026-12-23T00:00:00Z")
+	require.NoError(t, err)
+	var interested int
+	require.NoError(t, database.QueryRow(`SELECT interested FROM entries WHERE hash = 'h1'`).Scan(&interested))
+	require.Zero(t, interested)
+}

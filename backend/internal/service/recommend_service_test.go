@@ -65,6 +65,9 @@ func TestSourceScore(t *testing.T) {
 	// clear_signals 封顶 10：10 个星标与 20 个星标同样按 1.0 系数。
 	require.InDelta(t, math.Tanh(60.0/20.0)*0.18, sourceScore(repository.FeedFeedbackStat{Starred: 10}), 1e-12)
 	require.InDelta(t, math.Tanh(120.0/20.0)*0.18, sourceScore(repository.FeedFeedbackStat{Starred: 20}), 1e-12)
+
+	// 感兴趣：raw +4、clear +1（2 条感兴趣 → raw 8，clear 2）。
+	require.InDelta(t, math.Tanh(8.0/20.0)*0.18*0.2, sourceScore(repository.FeedFeedbackStat{Interested: 2}), 1e-12)
 }
 
 func TestScoreEntry_Judged(t *testing.T) {
@@ -208,12 +211,13 @@ func TestListRecommended_Integration(t *testing.T) {
 	entries[0].Entry.Starred = false
 	entries[1].Entry.Starred = true
 
+	profile := &ReadingProfile{Learned: "想看：\n- 编程\n不想看：\n- 广告"}
 	svc := NewRecommendService(
 		&fakeRecommendEntries{candidates: entries, stats: map[int64]repository.FeedFeedbackStat{}},
 		&fakeRecommendDecisions{byID: map[int64]model.EntryAIDecision{
-			1: {Want: 0.8, SkipProb: 0.1, Topic: "编程"},
+			1: {Want: 0.8, SkipProb: 0.1, Topic: "编程", ProfileHash: HashReadingProfile(profile)},
 		}},
-		&fakeProfileSource{profile: &ReadingProfile{Interests: "编程", Skip: "广告"}},
+		&fakeProfileSource{profile: profile},
 	)
 	result, err := svc.ListRecommended(context.Background(), 10, 0)
 	require.NoError(t, err)
@@ -223,6 +227,23 @@ func TestListRecommended_Integration(t *testing.T) {
 	require.False(t, result.ProfileEmpty)
 	require.False(t, result.Basic)
 	require.NotEmpty(t, result.Reasons[1])
+
+	// 画像自动重学后 hash 变了：旧判定视为过期，不计入 Decided、也不再用于理由。
+	staleSvc := NewRecommendService(
+		&fakeRecommendEntries{candidates: entries, stats: map[int64]repository.FeedFeedbackStat{}},
+		&fakeRecommendDecisions{byID: map[int64]model.EntryAIDecision{
+			1: {Want: 0.8, SkipProb: 0.1, Topic: "编程", ProfileHash: "old-hash"},
+		}},
+		&fakeProfileSource{profile: profile},
+	)
+	staleResult, err := staleSvc.ListRecommended(context.Background(), 10, 0)
+	require.NoError(t, err)
+	require.Equal(t, 0, staleResult.Decided, "过期 hash 的判定不算当前已判")
+	for _, reasons := range staleResult.Reasons {
+		for _, r := range reasons {
+			require.NotEqual(t, "画像", r.Label)
+		}
+	}
 
 	// 分页：offset 截断。
 	result, err = svc.ListRecommended(context.Background(), 1, 1)

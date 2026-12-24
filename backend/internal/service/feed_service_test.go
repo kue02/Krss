@@ -699,10 +699,6 @@ func (s *settingsServiceStub) GetReadingProfile(ctx context.Context) (*service.R
 	return &service.ReadingProfile{}, nil
 }
 
-func (s *settingsServiceStub) SetReadingProfile(ctx context.Context, profile *service.ReadingProfile) error {
-	return nil
-}
-
 func (s *settingsServiceStub) SetReadingProfileLearned(ctx context.Context, learned, learnedAt string) error {
 	return nil
 }

@@ -67,14 +67,14 @@ func TestProfileLearner_LearnSuccess(t *testing.T) {
 			{EntryID: 3, FeedID: 2, Title: "营销广告", FeedTitle: "广告号", FilterName: "广告规则", Positive: false},
 		},
 	}
-	completer := &fakeLearnerCompleter{out: "1. 喜欢编程\n2. 关注交易\n"}
+	completer := &fakeLearnerCompleter{out: "想看：\n- 喜欢编程\n- 关注交易\n不想看：\n- 营销广告\n"}
 	svc := NewProfileLearner(store, entries, completer)
 
 	result, err := svc.LearnReadingProfile(context.Background())
 	require.NoError(t, err)
 	require.True(t, completer.called)
 	require.True(t, store.setLearnedCalled)
-	require.Equal(t, "喜欢编程\n关注交易", result.Learned)
+	require.Equal(t, "想看：\n- 喜欢编程\n- 关注交易\n不想看：\n- 营销广告", result.Learned)
 	require.NotEmpty(t, result.LearnedAt)
 	require.Equal(t, 2, result.Positive)
 	require.Equal(t, 1, result.Negative)
@@ -165,15 +165,28 @@ func TestImportableSettingKeys_IncludesLearnedProfile(t *testing.T) {
 	require.Contains(t, keys, readingProfileLearnedAtKey)
 }
 
-func TestHashReadingProfile_IncludesLearned(t *testing.T) {
-	a := &ReadingProfile{Interests: "编程", Skip: "广告"}
-	b := &ReadingProfile{Interests: "编程", Skip: "广告", Learned: "喜欢交易"}
+func TestHashReadingProfile_LearnedOnly(t *testing.T) {
+	a := &ReadingProfile{}
+	b := &ReadingProfile{Learned: "想看：\n- 喜欢交易"}
 	require.NotEqual(t, HashReadingProfile(a), HashReadingProfile(b), "learned 变了 hash 要变")
 
-	c := &ReadingProfile{Interests: "编程", Skip: "广告", Learned: " 喜欢交易 "}
+	c := &ReadingProfile{Learned: " 想看：\n- 喜欢交易 "}
 	require.Equal(t, HashReadingProfile(b), HashReadingProfile(c), "learned trim 后同一 hash")
 
-	require.True(t, a.IsEmpty() == false)
-	require.True(t, (&ReadingProfile{}).IsEmpty())
+	require.True(t, a.IsEmpty())
 	require.False(t, (&ReadingProfile{Learned: "x"}).IsEmpty(), "learned 非空不算空画像")
+}
+
+func TestNormalizeLearned_TwoSides(t *testing.T) {
+	// 标准两段输出：保留分段、去编号、按两面上限裁剪。
+	out := normalizeLearned("想看：\n1. 编程\n2. 交易\n3. AI\n4. 播客\n5. 播客重复\n不想看：\n- 广告\n- 标题党\n")
+	require.Equal(t, "想看：\n- 编程\n- 交易\n- AI\n- 播客\n不想看：\n- 广告\n- 标题党", out)
+	require.LessOrEqual(t, len([]rune(out)), profileLearnMaxChars)
+
+	// 兼容旧模型无分段头的纯文本：归到想看。
+	legacy := normalizeLearned("1. 喜欢编程\n2. 关注交易")
+	require.Equal(t, "想看：\n- 喜欢编程\n- 关注交易", legacy)
+
+	// 空输出返回空串。
+	require.Empty(t, normalizeLearned("  \n "))
 }
