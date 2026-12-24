@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,6 +74,15 @@ func TestSourceScore(t *testing.T) {
 
 	// 感兴趣：raw +4、clear +1（2 条感兴趣 → raw 8，clear 2）。
 	require.InDelta(t, math.Tanh(8.0/20.0)*0.18*0.2, sourceScore(repository.FeedFeedbackStat{Interested: 2}), 1e-12)
+
+	// open 弱信号：没有明确反馈时置信度只有 0.1，raw 每打开 1 条 +0.5，单独出现也很小（不会单独越过来源阈值）。
+	openOnly := sourceScore(repository.FeedFeedbackStat{Opened: 4})
+	require.InDelta(t, math.Tanh(2.0/20.0)*0.18*0.1, openOnly, 1e-12)
+	require.Greater(t, openOnly, 0.0)
+	require.Less(t, openOnly, 0.05, "open-only 不足以单独形成来源理由")
+	require.InDelta(t, math.Tanh(-3.5/20.0)*0.18*0.1, sourceScore(repository.FeedFeedbackStat{Muted: 1}), 1e-12, "只有负向明确反馈时不走 open-only 分支")
+	// 有明确反馈时 open 只加 raw，不改变 clearFactor。
+	require.InDelta(t, math.Tanh(7.0/20.0)*0.18*0.1, sourceScore(repository.FeedFeedbackStat{Starred: 1, Opened: 2}), 1e-12)
 }
 
 func TestScoreEntry_Judged(t *testing.T) {
@@ -109,6 +119,32 @@ func TestScoreEntry_BasicWhenProfileEmpty(t *testing.T) {
 	age := now.Sub(publishedAt(entry)).Hours()
 	expected := recommendNoJudgmentFreshness*math.Exp(-age/recommendFreshnessDecayHours) + 0.1
 	require.InDelta(t, expected, basic, 1e-9)
+}
+
+func TestDiversifyRecommend_PerTopicLimit(t *testing.T) {
+	now := time.Now()
+	items := make([]scoredEntry, 0, 6)
+	for i := 1; i <= 6; i++ {
+		entry := testRecommendEntry(int64(i), int64(100+i), now.Add(-time.Hour), false)
+		topic := "编程"
+		if i == 6 {
+			topic = "设计"
+		}
+		items = append(items, scoredEntry{
+			cand:        repository.RecommendedCandidate{Entry: entry, FeedTitle: "不同订阅"},
+			hasDecision: true,
+			decision:    model.EntryAIDecision{Want: 0.9, SkipProb: 0.1, Topic: topic},
+			score:       float64(10 - i),
+		})
+	}
+	out := diversifyRecommend(items)
+	require.Len(t, out, 6)
+	// 前 20 名内同一主题最多 4 条：第 5 条（编程）顺延，第 6 条（设计）仍在原位，待定条目追加在末尾。
+	got := make([]int64, len(out))
+	for i, se := range out {
+		got[i] = se.cand.Entry.ID
+	}
+	require.Equal(t, []int64{1, 2, 3, 4, 6, 5}, got)
 }
 
 func TestDiversifyRecommend_PerFeedLimit(t *testing.T) {
@@ -178,7 +214,7 @@ func TestBuildRecommendReasons(t *testing.T) {
 	require.NotContains(t, reasonTypes(reasons), "freshness")
 	require.Len(t, reasons, 1)
 	require.Equal(t, "fallback", reasons[0].Type)
-	require.Equal(t, "还没判定 · 按新鲜度排序", reasons[0].Label)
+	require.Equal(t, "还没判定 · 按新鲜度与订阅分排序", reasons[0].Label)
 
 	// 无判定 + 1h 前：来源分 ≥0.05 给正向 source 理由，同样不出现时间理由。
 	seFresh := scoredEntry{cand: repository.RecommendedCandidate{Entry: testRecommendEntry(3, 3, now.Add(-1*time.Hour), false), FeedTitle: "周刊C"}, source: 0.06}
@@ -200,6 +236,60 @@ func TestBuildRecommendReasons(t *testing.T) {
 	reasons = buildRecommendReasons(seNeg, repository.FeedFeedbackStat{})
 	require.Contains(t, reasonTypes(reasons), "source")
 	require.Equal(t, "negative", reasons[0].Impact)
+
+	// hasDecision=true 但 want<0.5、skip<0.62、source 中性且无星标：不能为空，补「已判定中性」兜底。
+	neutralDecision := scoredEntry{
+		cand:        repository.RecommendedCandidate{Entry: testRecommendEntry(7, 7, now.Add(-3*time.Hour), false), FeedTitle: "中性订阅"},
+		hasDecision: true,
+		decision:    model.EntryAIDecision{Want: 0.3, SkipProb: 0.2},
+		source:      0.01,
+	}
+	reasons = buildRecommendReasons(neutralDecision, repository.FeedFeedbackStat{})
+	require.Len(t, reasons, 1)
+	require.Equal(t, "fallback", reasons[0].Type)
+	require.Equal(t, "已判定 · 综合画像、新鲜度与订阅分排序", reasons[0].Label)
+	require.NotEmpty(t, reasons[0].Label)
+
+	// 过期判定：fallback 明确提示旧判定过期，不输出时间 chip。
+	staleDecision := scoredEntry{
+		cand:          repository.RecommendedCandidate{Entry: testRecommendEntry(8, 8, now.Add(-3*time.Hour), false), FeedTitle: "旧判定"},
+		staleDecision: true,
+		source:        0,
+	}
+	reasons = buildRecommendReasons(staleDecision, repository.FeedFeedbackStat{})
+	require.NotEmpty(t, reasons)
+	require.Equal(t, "fallback", reasons[0].Type)
+	require.Contains(t, reasons[0].Label, "旧判定已过期")
+
+	// 画像为空 / 基础排序：即便有判定也不输出 interest，固定有基础排序兜底；来源正向时并存。
+	basicDecision := scoredEntry{
+		cand:        repository.RecommendedCandidate{Entry: testRecommendEntry(9, 9, now.Add(-3*time.Hour), false), FeedTitle: "学习中"},
+		hasDecision: true,
+		basic:       true,
+		decision:    model.EntryAIDecision{Want: 0.9, SkipProb: 0.1, Topic: "编程"},
+		source:      0.1,
+	}
+	reasons = buildRecommendReasons(basicDecision, repository.FeedFeedbackStat{})
+	require.NotContains(t, reasonTypes(reasons), "interest")
+	require.Contains(t, reasonTypes(reasons), "source")
+	require.Contains(t, reasonTypes(reasons), "fallback")
+	require.Equal(t, "画像学习中 · 按新鲜度与订阅分排序", reasons[len(reasons)-1].Label)
+
+	// 空 feed 标题与 want≥0.5 无 topic 也有非空文案。
+	noTopic := scoredEntry{
+		cand:        repository.RecommendedCandidate{Entry: testRecommendEntry(10, 10, now.Add(-3*time.Hour), false), FeedTitle: "  "},
+		hasDecision: true,
+		decision:    model.EntryAIDecision{Want: 0.8, SkipProb: 0.1},
+		source:      0.1,
+	}
+	reasons = buildRecommendReasons(noTopic, repository.FeedFeedbackStat{})
+	require.Equal(t, "interest", reasons[0].Type)
+	require.NotEmpty(t, reasons[0].Label)
+	for _, r := range reasons {
+		require.NotEmpty(t, r.Label)
+		require.NotContains(t, r.Label, "小时前")
+		require.NotContains(t, r.Label, "刚发布")
+	}
 }
 
 func reasonTypes(reasons []RecommendReason) []string {
@@ -248,10 +338,17 @@ func TestListRecommended_Integration(t *testing.T) {
 	staleResult, err := staleSvc.ListRecommended(context.Background(), 10, 0, true)
 	require.NoError(t, err)
 	require.Equal(t, 0, staleResult.Decided, "过期 hash 的判定不算当前已判")
-	for _, reasons := range staleResult.Reasons {
+	for _, entry := range staleResult.Entries {
+		reasons := staleResult.Reasons[entry.ID]
+		require.NotEmpty(t, reasons, "stale 条目也必须有理由: %d", entry.ID)
 		for _, r := range reasons {
-			require.NotEqual(t, "画像", r.Label)
+			require.NotEmpty(t, r.Label)
+			require.NotContains(t, r.Label, "小时前")
 		}
+	}
+	staleReasons := staleResult.Reasons[staleResult.Entries[0].ID]
+	if staleReasons[0].Type == "fallback" {
+		require.Contains(t, staleReasons[0].Label, "旧判定已过期")
 	}
 
 	// 分页：offset 截断。
@@ -274,6 +371,96 @@ func TestListRecommended_Integration(t *testing.T) {
 	count, err := emptySvc.CountRecommended(context.Background(), true)
 	require.NoError(t, err)
 	require.Equal(t, 3, count)
+}
+
+func TestListRecommended_EveryEntryHasReason(t *testing.T) {
+	now := time.Now()
+	entries := make([]repository.RecommendedCandidate, 0, 8)
+	for i := 1; i <= 8; i++ {
+		entries = append(entries, repository.RecommendedCandidate{
+			Entry:     testRecommendEntry(int64(i), int64(i), now.Add(-time.Duration(i)*time.Hour), false),
+			FeedTitle: "订阅" + string(rune('A'+i)),
+		})
+	}
+	profile := &ReadingProfile{Learned: "想看：\n- 编程"}
+	hash := HashReadingProfile(profile)
+	decisions := map[int64]model.EntryAIDecision{
+		1: {Want: 0.9, SkipProb: 0.1, Topic: "编程", ProfileHash: hash},
+		2: {Want: 0.8, SkipProb: 0.1, ProfileHash: hash},
+		3: {Want: 0.2, SkipProb: 0.8, ProfileHash: hash},
+		4: {Want: 0.3, SkipProb: 0.2, ProfileHash: hash},                    // 判定中性
+		5: {Want: 0.9, SkipProb: 0.1, Topic: "编程", ProfileHash: "old-hash"}, // 过期判定
+		// 6/7/8 无判定
+	}
+	stats := map[int64]repository.FeedFeedbackStat{}
+	checkAll := func(t *testing.T, result *RecommendResult) {
+		t.Helper()
+		require.NotEmpty(t, result.Entries)
+		allowedTypes := map[string]bool{"interest": true, "interest_negative": true, "source": true, "feedback": true, "fallback": true}
+		for _, entry := range result.Entries {
+			reasons := result.Reasons[entry.ID]
+			require.NotEmpty(t, reasons, "条目 %d 必须有至少 1 条理由", entry.ID)
+			require.LessOrEqual(t, len(reasons), 3)
+			for _, r := range reasons {
+				require.True(t, allowedTypes[r.Type], "未知理由类型: %s", r.Type)
+				require.NotEmpty(t, strings.TrimSpace(r.Label), "理由 label 不能为空")
+				require.NotContains(t, r.Label, "小时前")
+				require.NotContains(t, r.Label, "刚发布")
+				require.Contains(t, []string{"positive", "negative", "neutral"}, r.Impact)
+			}
+		}
+	}
+
+	svc := NewRecommendService(
+		&fakeRecommendEntries{candidates: entries, stats: stats},
+		&fakeRecommendDecisions{byID: decisions},
+		&fakeProfileSource{profile: profile},
+	)
+	result, err := svc.ListRecommended(context.Background(), 20, 0, true)
+	require.NoError(t, err)
+	checkAll(t, result)
+	// 中性判定条目走「已判定中性」兜底。
+	require.Equal(t, "fallback", result.Reasons[4][0].Type)
+	require.Contains(t, result.Reasons[4][0].Label, "已判定")
+	// 过期判定条目走「旧判定过期」兜底。
+	require.Equal(t, "fallback", result.Reasons[5][0].Type)
+	require.Contains(t, result.Reasons[5][0].Label, "旧判定已过期")
+	// 无判定条目走未判定兜底。
+	require.Equal(t, "fallback", result.Reasons[6][0].Type)
+	require.Contains(t, result.Reasons[6][0].Label, "还没判定")
+
+	// 画像为空 / 基础排序：全部条目仍有 ≥1 条理由，且不出现 interest。
+	emptySvc := NewRecommendService(
+		&fakeRecommendEntries{candidates: entries, stats: stats},
+		&fakeRecommendDecisions{byID: decisions},
+		&fakeProfileSource{profile: &ReadingProfile{}},
+	)
+	emptyResult, err := emptySvc.ListRecommended(context.Background(), 20, 0, true)
+	require.NoError(t, err)
+	checkAll(t, emptyResult)
+	for _, entry := range emptyResult.Entries {
+		for _, r := range emptyResult.Reasons[entry.ID] {
+			require.NotEqual(t, "interest", r.Type, "基础排序不应输出判定命中理由")
+			require.NotEqual(t, "interest_negative", r.Type)
+		}
+	}
+	require.Contains(t, emptyResult.Reasons[emptyResult.Entries[0].ID][len(emptyResult.Reasons[emptyResult.Entries[0].ID])-1].Label, "画像学习中")
+
+	// 全部（unreadOnly=false）同样保证每条都有理由。
+	allEntries := make([]repository.RecommendedCandidate, 0, len(entries))
+	for _, c := range entries {
+		e := c.Entry
+		e.Read = true
+		allEntries = append(allEntries, repository.RecommendedCandidate{Entry: e, FeedTitle: c.FeedTitle})
+	}
+	allSvc := NewRecommendService(
+		&fakeRecommendEntries{candidates: entries, allEntries: allEntries, stats: stats},
+		&fakeRecommendDecisions{byID: decisions},
+		&fakeProfileSource{profile: profile},
+	)
+	allResult, err := allSvc.ListRecommended(context.Background(), 20, 0, false)
+	require.NoError(t, err)
+	checkAll(t, allResult)
 }
 
 func TestListRecommended_UnreadOnlyToggle(t *testing.T) {

@@ -133,6 +133,9 @@ type FeedFeedbackStat struct {
 	Folded        int
 	Interested    int
 	NotInterested int
+	// Opened 近窗内打开过的条目数（opened_at 非空或 open_count > 0）；弱正信号，仅参与来源分，
+	// 单独出现时只给很低置信度（借鉴 Dibao：open 不单独形成强偏好）。
+	Opened int
 }
 
 // FeedbackSample 画像学习用的一条阅读样本：标题 + 订阅名（负例附命中规则名）。
@@ -1404,7 +1407,8 @@ func (r *entryRepository) FeedFeedbackStats(ctx context.Context, since time.Time
 		        SUM(CASE WHEN muted = 1 THEN 1 ELSE 0 END),
 		        SUM(CASE WHEN folded = 1 THEN 1 ELSE 0 END),
 		        SUM(CASE WHEN interested = 1 THEN 1 ELSE 0 END),
-		        SUM(CASE WHEN not_interested = 1 THEN 1 ELSE 0 END)
+		        SUM(CASE WHEN not_interested = 1 THEN 1 ELSE 0 END),
+		        SUM(CASE WHEN opened_at IS NOT NULL OR open_count > 0 THEN 1 ELSE 0 END)
 		   FROM entries
 		  WHERE COALESCE(published_at, created_at) >= ?
 		  GROUP BY feed_id`,
@@ -1418,10 +1422,10 @@ func (r *entryRepository) FeedFeedbackStats(ctx context.Context, since time.Time
 	stats := make(map[int64]FeedFeedbackStat)
 	for rows.Next() {
 		var (
-			feedID                                                           int64
-			starred, readCompleted, muted, folded, interested, notInterested int
+			feedID                                                                   int64
+			starred, readCompleted, muted, folded, interested, notInterested, opened int
 		)
-		if err := rows.Scan(&feedID, &starred, &readCompleted, &muted, &folded, &interested, &notInterested); err != nil {
+		if err := rows.Scan(&feedID, &starred, &readCompleted, &muted, &folded, &interested, &notInterested, &opened); err != nil {
 			return nil, err
 		}
 		stats[feedID] = FeedFeedbackStat{
@@ -1431,6 +1435,7 @@ func (r *entryRepository) FeedFeedbackStats(ctx context.Context, since time.Time
 			Folded:        folded,
 			Interested:    interested,
 			NotInterested: notInterested,
+			Opened:        opened,
 		}
 	}
 	return stats, rows.Err()

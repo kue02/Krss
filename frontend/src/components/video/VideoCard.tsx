@@ -342,9 +342,11 @@ export const VideoCard = memo(function VideoCard({
               ) : (
                 <FeedIcon className="mr-1.5 size-4 shrink-0 text-muted-foreground/50" />
               )}
+              {/* 源名缩短时不抢占整行：紧跟图标/作者，时间紧随其后贴在一起；
+                  反馈按钮 shrink-0 排在时间之后。不要改回 flex-1，否则时间会被顶到行尾。 */}
               <span
                 {...sourceProps}
-                className={cn("min-w-0 flex-1 truncate", sourceProps?.className)}
+                className={cn("truncate", sourceProps?.className)}
               >
                 {feed?.title || t("entry.unknown_feed")}
               </span>

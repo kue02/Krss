@@ -242,9 +242,11 @@ export const PictureItem = memo(function PictureItem({
               <FeedIcon className="size-4 text-muted-foreground/50" />
             </span>
           )}
+          {/* 源名不抢整行：时间紧跟源名贴在一起，反馈按钮 shrink-0 排在时间之后；
+              不要改回 flex-1，否则时间会被顶到行尾。 */}
           <span
             {...sourceProps}
-            className={cn("min-w-0 flex-1 truncate", sourceProps?.className)}
+            className={cn("truncate", sourceProps?.className)}
           >
             {feed?.title || t("entry.unknown_feed")}
           </span>

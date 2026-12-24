@@ -14,13 +14,14 @@ import (
 
 // 推荐视图 v1 · 候选与多样性边界（设计稿 §2.1 / §2.3）。
 const (
-	recommendCandidateWindow  = 7 * 24 * time.Hour
-	recommendStatsWindow      = 30 * 24 * time.Hour
-	recommendCandidateLimit   = 500
-	recommendDiversityTopN    = 20
-	recommendDiversityPerFeed = 5
-	recommendListDfltLimit    = 50
-	recommendListMaxLimit     = 100
+	recommendCandidateWindow   = 7 * 24 * time.Hour
+	recommendStatsWindow       = 30 * 24 * time.Hour
+	recommendCandidateLimit    = 500
+	recommendDiversityTopN     = 20
+	recommendDiversityPerFeed  = 5
+	recommendDiversityPerTopic = 4
+	recommendListDfltLimit     = 50
+	recommendListMaxLimit      = 100
 )
 
 // 打分权重（设计稿 §2.2）：集中一处，前后端不要另造数字。
@@ -38,6 +39,8 @@ const (
 	recommendSourceClearDivisor  = 10
 	recommendSourcePosThreshold  = 0.05
 	recommendSourceNegThreshold  = -0.05
+	// open 是弱行为：只给来源分加一点 raw，且没有明确反馈时置信度仅 0.1（借鉴 Dibao 的 open-only 处理）。
+	recommendOpenOnlyConfidence = 0.1
 )
 
 // 来源分每类反馈的系数（§2.2 来源分 + 感兴趣/不感兴趣变更）。
@@ -48,6 +51,8 @@ const (
 	recommendPerMuted         = -3.5
 	recommendPerNotInterested = -6
 	recommendPerFolded        = -1.5
+	// 打开过只算很弱的正信号，避免「点开又关」被当成强喜欢。
+	recommendPerOpened = 0.5
 )
 
 // RecommendReason 单条推荐理由：type 取 interest/interest_negative/source/feedback/fallback；
@@ -108,11 +113,13 @@ func NewRecommendService(entries recommendEntryRepository, decisions recommendDe
 
 // scoredEntry 打分过程中的中间结构。
 type scoredEntry struct {
-	cand        repository.RecommendedCandidate
-	score       float64
-	source      float64
-	hasDecision bool
-	decision    model.EntryAIDecision
+	cand          repository.RecommendedCandidate
+	score         float64
+	source        float64
+	hasDecision   bool
+	staleDecision bool
+	basic         bool
+	decision      model.EntryAIDecision
 }
 
 // ListRecommended 取条目（unreadOnly=true 未读候选；false 返回 7 天窗内未读+已读全部）→ 打分 → 排序 → 多样性 rerank → 分页。
@@ -174,8 +181,10 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 	for _, cand := range listed {
 		d, hasDecision := decisionMap[cand.Entry.ID]
 		// 自动画像重新生成后旧 hash 的判定视为过期：回退基础排序，并让 Decided 反映当前画像已判数。
+		staleDecision := false
 		if hasDecision && d.ProfileHash != profileHash {
 			hasDecision = false
+			staleDecision = true
 		}
 		if hasDecision {
 			decided++
@@ -184,11 +193,13 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 		source := sourceScore(stat)
 		score := s.scoreEntry(cand.Entry, d, hasDecision, source, now, basic)
 		scored = append(scored, scoredEntry{
-			cand:        cand,
-			score:       score,
-			source:      source,
-			hasDecision: hasDecision,
-			decision:    d,
+			cand:          cand,
+			score:         score,
+			source:        source,
+			hasDecision:   hasDecision,
+			staleDecision: staleDecision,
+			basic:         basic,
+			decision:      d,
 		})
 	}
 
@@ -269,7 +280,9 @@ func (s *recommendService) scoreEntry(entry model.Entry, d model.EntryAIDecision
 	return clamp01(recommendNoJudgmentFreshness*math.Exp(-ageHours/recommendFreshnessDecayHours) + source + state)
 }
 
-// sourceScore 来源分：raw_feed 按六类反馈加权（感兴趣 +4、不感兴趣 -6），clear_signals 为六类计数之和。
+// sourceScore 来源分：raw_feed 按明确反馈加权（星标 +6、读完 +4、感兴趣 +4、静音 -3.5、不感兴趣 -6、折叠 -1.5），
+// 打开过的条目只给很弱的正权（+0.5），不进入 clear_signals 置信度；
+// 没有任何明确反馈、只有打开记录时置信度固定 0.1，避免偶然点开被误判成强来源偏好（借鉴 Dibao 的来源分置信度）。
 func sourceScore(stat repository.FeedFeedbackStat) float64 {
 	// 系数本身带符号（静音/折叠/不感兴趣为负），直接乘计数即可。
 	raw := recommendPerStarred*float64(stat.Starred) +
@@ -277,42 +290,69 @@ func sourceScore(stat repository.FeedFeedbackStat) float64 {
 		recommendPerInterested*float64(stat.Interested) +
 		recommendPerMuted*float64(stat.Muted) +
 		recommendPerNotInterested*float64(stat.NotInterested) +
-		recommendPerFolded*float64(stat.Folded)
+		recommendPerFolded*float64(stat.Folded) +
+		recommendPerOpened*float64(stat.Opened)
 	clear := stat.Starred + stat.ReadCompleted + stat.Interested + stat.Muted + stat.Folded + stat.NotInterested
 	clearFactor := clamp01(float64(clear) / recommendSourceClearDivisor)
+	if clear == 0 && stat.Opened > 0 {
+		clearFactor = recommendOpenOnlyConfidence
+	}
 	return math.Tanh(raw/recommendSourceRawDivisor) * recommendSourceWeight * clearFactor
 }
 
-// diversifyRecommend 同 feed 前 20 名最多 5 条；超额条目顺延到后面，不删条目，保留原有相对顺序。
+// recommendTopic 取判定命中的主题（仅当前画像有效判定且非基础排序时参与多样性；没有则为空串）。
+func recommendTopic(item scoredEntry) string {
+	if item.basic || !item.hasDecision {
+		return ""
+	}
+	return strings.TrimSpace(item.decision.Topic)
+}
+
+// diversifyRecommend 前 20 名内：同 feed 最多 5 条、同一判定主题最多 4 条；超额条目顺延到后面，
+// 不删条目，保留原有相对顺序（主题多样性借鉴 Dibao 的 cluster diversity，只有带主题的判定参与）。
 func diversifyRecommend(items []scoredEntry) []scoredEntry {
-	counts := make(map[int64]int)
+	feedCounts := make(map[int64]int)
+	topicCounts := make(map[string]int)
 	out := make([]scoredEntry, 0, len(items))
 	pending := make([]scoredEntry, 0)
 	for i, item := range items {
-		if i < recommendDiversityTopN && counts[item.cand.Entry.FeedID] >= recommendDiversityPerFeed {
-			pending = append(pending, item)
-			continue
+		topic := recommendTopic(item)
+		if i < recommendDiversityTopN {
+			feedOver := feedCounts[item.cand.Entry.FeedID] >= recommendDiversityPerFeed
+			topicOver := topic != "" && topicCounts[topic] >= recommendDiversityPerTopic
+			if feedOver || topicOver {
+				pending = append(pending, item)
+				continue
+			}
 		}
 		out = append(out, item)
-		counts[item.cand.Entry.FeedID]++
+		feedCounts[item.cand.Entry.FeedID]++
+		if topic != "" {
+			topicCounts[topic]++
+		}
 	}
 	return append(out, pending...)
 }
 
 // buildRecommendReasons 按 §3 优先级生成理由：interest → source → feedback → fallback；
-// 同类型不重复，最终 ≤3 条。新鲜度只参与打分，不再生成「N 小时前」时间 chip。
+// 同类型不重复，最终 ≤3 条。硬要求：返回至少 1 条非空理由，且每条都对应真实打分依据：
+//   - interest / interest_negative ↔ want / skip 判定分；basic（画像为空）时不输出判定理由；
+//   - source ↔ sourceScore 阈值（来源分由六类反馈 + open 弱信号计算）；
+//   - feedback ↔ 该订阅有星标（仅无 source 理由时补位）；
+//   - fallback ↔ 其余分支的真实排序依据（基础排序 / 未判定 / 旧判定过期 / 已判定中性），
+//     新鲜度只参与打分，不再生成「N 小时前」「刚发布」时间 chip。
 func buildRecommendReasons(se scoredEntry, stat repository.FeedFeedbackStat) []RecommendReason {
 	var reasons []RecommendReason
 	seen := make(map[string]bool)
 	add := func(typ, label, impact string) {
-		if seen[typ] {
+		if seen[typ] || strings.TrimSpace(label) == "" {
 			return
 		}
 		seen[typ] = true
 		reasons = append(reasons, RecommendReason{Type: typ, Label: label, Impact: impact})
 	}
 
-	if se.hasDecision {
+	if !se.basic && se.hasDecision {
 		d := se.decision
 		if d.Want >= 0.5 {
 			if topic := strings.TrimSpace(d.Topic); topic != "" {
@@ -326,12 +366,16 @@ func buildRecommendReasons(se scoredEntry, stat repository.FeedFeedbackStat) []R
 		}
 	}
 
+	feedTitle := strings.TrimSpace(se.cand.FeedTitle)
+	if feedTitle == "" {
+		feedTitle = "该订阅"
+	}
 	sourceAdded := false
 	if se.source >= recommendSourcePosThreshold {
-		add("source", "来自「"+se.cand.FeedTitle+"」（你常读）", "positive")
+		add("source", "来自「"+feedTitle+"」（你常读）", "positive")
 		sourceAdded = true
 	} else if se.source <= recommendSourceNegThreshold {
-		add("source", "来自「"+se.cand.FeedTitle+"」· 互动偏少", "negative")
+		add("source", "来自「"+feedTitle+"」· 互动偏少", "negative")
 		sourceAdded = true
 	}
 
@@ -340,8 +384,23 @@ func buildRecommendReasons(se scoredEntry, stat repository.FeedFeedbackStat) []R
 		add("feedback", fmt.Sprintf("你星标过该订阅 %d 篇文章", stat.Starred), "positive")
 	}
 
-	if !se.hasDecision {
-		add("fallback", "还没判定 · 按新鲜度排序", "neutral")
+	// 兜底理由必须覆盖所有分支：基础排序 / 未判定 / 旧判定过期 / 已判定中性。
+	switch {
+	case se.basic:
+		add("fallback", "画像学习中 · 按新鲜度与订阅分排序", "neutral")
+	case !se.hasDecision:
+		if se.staleDecision {
+			add("fallback", "画像已更新 · 旧判定已过期，按新鲜度与订阅分排序", "neutral")
+		} else {
+			add("fallback", "还没判定 · 按新鲜度与订阅分排序", "neutral")
+		}
+	case len(reasons) == 0:
+		add("fallback", "已判定 · 综合画像、新鲜度与订阅分排序", "neutral")
+	}
+
+	// 防御性保证：任何条目都至少有一条非空理由。
+	if len(reasons) == 0 {
+		add("fallback", "综合推荐分排序", "neutral")
 	}
 
 	if len(reasons) > 3 {

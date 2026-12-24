@@ -226,7 +226,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
             </h3>
             <EntryFeedbackButtons
               entry={entry}
-              className={cn("-mt-0.5 ml-auto", entryFeedbackHoverClass)}
+              className={cn("-mt-0.5 shrink-0", entryFeedbackHoverClass)}
             />
           </div>
 

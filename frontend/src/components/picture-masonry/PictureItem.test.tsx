@@ -195,3 +195,45 @@ describe("PictureItem 图片尺寸记录", () => {
     });
   });
 });
+
+describe("PictureItem 页脚元信息顺序（反馈按钮布局回归）", () => {
+  beforeEach(() => {
+    setDimension.mockClear();
+    dims.clear();
+    r18State.value = false;
+    useTranslationStore.setState({ data: {}, statuses: {} });
+    pretendCached(600, 600);
+    dims.set("https://example.com/a.jpg", { ratio: 1 });
+  });
+  afterEach(() => {
+    restoreImageProto();
+  });
+
+  it("源名不 flex-1，时间紧跟源名，反馈按钮排在时间之后", () => {
+    render(
+      <PictureItem
+        entry={{ ...entry, publishedAt: "2026-12-16T00:00:00Z" }}
+        feed={feed}
+      />,
+    );
+    const feedName = screen.getByText("F");
+    expect(feedName.className).not.toMatch(/\bflex-1\b/);
+    const dot = screen.getByText("·");
+    const feedback = screen.getByTestId("entry-feedback-actions");
+    const time = feedback.previousElementSibling as HTMLElement | null;
+    expect(time).toBeTruthy();
+    expect(time?.textContent).not.toBe("·");
+    expect(
+      feedName.compareDocumentPosition(dot) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      dot.compareDocumentPosition(time as HTMLElement) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      (time as HTMLElement).compareDocumentPosition(feedback) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(feedback.className).toContain("shrink-0");
+  });
+});

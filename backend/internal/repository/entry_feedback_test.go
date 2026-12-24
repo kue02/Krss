@@ -268,23 +268,31 @@ func TestEntryRepository_FeedFeedbackStats(t *testing.T) {
 	feedA := testutil.SeedFeed(t, db, model.Feed{Title: "A", URL: "a"})
 	feedB := testutil.SeedFeed(t, db, model.Feed{Title: "B", URL: "b"})
 
-	add := func(feedID int64, url string, starred, readCompleted, muted, folded, interested, notInterested bool) {
+	add := func(feedID int64, url string, starred, readCompleted, muted, folded, interested, notInterested bool) int64 {
 		e := newFeedbackEntry(t, repo, feedID, url, "https://example.com/"+url)
 		_, err := db.ExecContext(ctx,
 			`UPDATE entries SET starred = ?, read_completed = ?, muted = ?, folded = ?, interested = ?, not_interested = ? WHERE id = ?`,
 			boolToIntForTest(starred), boolToIntForTest(readCompleted), boolToIntForTest(muted), boolToIntForTest(folded), boolToIntForTest(interested), boolToIntForTest(notInterested), e.ID)
 		require.NoError(t, err)
+		return e.ID
 	}
-	add(feedA, "s1", true, false, false, false, false, false)
-	add(feedA, "s2", true, true, false, false, false, false)
+	s1 := add(feedA, "s1", true, false, false, false, false, false)
+	s2 := add(feedA, "s2", true, true, false, false, false, false)
 	add(feedA, "m1", false, false, true, false, false, false)
-	add(feedB, "x1", false, false, false, false, false, true)
+	x1 := add(feedB, "x1", false, false, false, false, false, true)
 	add(feedB, "like1", false, false, false, false, true, false)
+	// opened_at 非空 或 open_count > 0 都计入 Opened（近 30 天弱正信号）。
+	_, err := db.ExecContext(ctx, `UPDATE entries SET opened_at = ? WHERE id = ?`, time.Now().Format("2006-01-02 15:04:05"), s1)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE entries SET open_count = 1 WHERE id = ?`, s2)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE entries SET open_count = 2 WHERE id = ?`, x1)
+	require.NoError(t, err)
 
 	stats, err := repo.FeedFeedbackStats(ctx, time.Now().Add(-30*24*time.Hour))
 	require.NoError(t, err)
-	require.Equal(t, repository.FeedFeedbackStat{Starred: 2, ReadCompleted: 1, Muted: 1, Folded: 0, Interested: 0, NotInterested: 0}, stats[feedA])
-	require.Equal(t, repository.FeedFeedbackStat{Starred: 0, ReadCompleted: 0, Muted: 0, Folded: 0, Interested: 1, NotInterested: 1}, stats[feedB])
+	require.Equal(t, repository.FeedFeedbackStat{Starred: 2, ReadCompleted: 1, Muted: 1, Folded: 0, Interested: 0, NotInterested: 0, Opened: 2}, stats[feedA])
+	require.Equal(t, repository.FeedFeedbackStat{Starred: 0, ReadCompleted: 0, Muted: 0, Folded: 0, Interested: 1, NotInterested: 1, Opened: 1}, stats[feedB])
 }
 
 // TestEntryRepository_LatestFeedbackSignalAt 最近反馈信号时间。
