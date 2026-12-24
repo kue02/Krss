@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setUISetting } from "@/hooks/useUISettings";
 import type { ComponentProps } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThreeColumnLayout } from "./three-column-layout";
@@ -159,5 +160,74 @@ describe("ThreeColumnLayout 第一栏分界限按布局自动联动（2026-11-25
     const second = list[list.length - 1];
     expect(second).toBeDefined();
     expect(second?.className).toContain("bg-transparent");
+  });
+});
+
+
+/**
+ * 2026-12-23 用户需求：外观设置新增「第三栏白色背景」开关（contentPanelBackground，默认开 = 现状）。
+ * 关闭时正文栏透明、去掉阴影，透出页面底色。
+ */
+describe("ThreeColumnLayout 第三栏白色背景设置（contentPanelBackground）", () => {
+  function renderLayout(props: Partial<ComponentProps<typeof ThreeColumnLayout>> = {}) {
+    const queryClient = new QueryClient();
+    return render(
+      <QueryClientProvider client={queryClient}>
+        <ThreeColumnLayout
+          sidebar={<div>sidebar</div>}
+          list={<div>list</div>}
+          content={<div>content</div>}
+          {...props}
+        />
+      </QueryClientProvider>,
+    );
+  }
+
+  afterEach(() => {
+    setUISetting("contentPanelBackground", true);
+  });
+
+  it("默认开：第三栏是 bg-card 白色卡片 + shadow-nf", () => {
+    const { container } = renderLayout();
+    const panel = container.querySelector("main > div");
+    expect(panel).toBeTruthy();
+    expect(panel?.className).toContain("bg-card");
+    expect(panel?.className).toContain("sm:shadow-nf");
+  });
+
+  it("关闭：经典三栏第三栏透明、无阴影", () => {
+    setUISetting("contentPanelBackground", false);
+    const { container } = renderLayout();
+    const panel = container.querySelector("main > div");
+    expect(panel?.className).toContain("bg-transparent");
+    expect(panel?.className).not.toContain("bg-card");
+    expect(panel?.className).not.toContain("sm:shadow-nf");
+  });
+
+  it("关闭：覆盖模式（coverList）正文卡片同样透明", () => {
+    setUISetting("contentPanelBackground", false);
+    const { container } = renderLayout({ coverList: true });
+    const panel = container.querySelector("main > div");
+    expect(panel?.className).toContain("bg-transparent");
+    expect(panel?.className).not.toContain("bg-card");
+  });
+
+  it("关闭时第三栏外层 <main> 仍保留 bg-background，只卡片本体透明", () => {
+    setUISetting("contentPanelBackground", false);
+    const { container } = renderLayout();
+    const main = container.querySelector("main");
+    expect(main?.className).toContain("bg-background");
+    expect(container.querySelector("main > div")?.className).toContain(
+      "bg-transparent",
+    );
+  });
+
+  it("关闭：两栏页（hideList，如社交/图片/通知/播客/添加订阅）的主内容面板仍保留白色卡片", () => {
+    setUISetting("contentPanelBackground", false);
+    const { container } = renderLayout({ hideList: true });
+    const panel = container.querySelector("main > div");
+    expect(panel?.className).toContain("bg-card");
+    expect(panel?.className).toContain("sm:shadow-nf");
+    expect(panel?.className).not.toContain("bg-transparent");
   });
 });

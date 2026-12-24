@@ -41,6 +41,8 @@
     "dialog_label": "侧栏"
   },
   "content_type": {
+    "switch_view_label": "切换视图：{{name}}",
+    "switch_view": "切换视图",
     "article": "文章",
     "picture": "图片",
     "notification": "通知",
@@ -1333,6 +1335,12 @@
     "sidebar_feed_appearance": "第一栏订阅外观",
     "sidebar_feed_default": "默认（只有名称）",
     "sidebar_feed_name_and_site": "名称 + @源站",
+    "view_switcher_style": "视图切换样式",
+    "view_switcher_style_hint": "桌面侧栏与移动端底栏同时生效；移动端视图特别多时可左右滑动",
+    "view_switcher_style_classic": "之前样式",
+    "view_switcher_style_panel": "目前样式",
+    "content_panel_background": "第三栏白色背景",
+    "content_panel_background_hint": "关闭后正文栏透明，透出页面底色",
     "unread_badge_customize": "自定义未读角标",
     "unread_badge_customize_short": "自定义",
     "unread_badge_title": "未读角标 · 自定义",

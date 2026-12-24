@@ -31,6 +31,7 @@ import {
   type QuoteStyle,
   type SidebarFeedAppearance,
   type UnreadStyle,
+  type ViewSwitcherStyle,
   type RadiusPreset,
 } from "@/hooks/useUISettings";
 import { useScrollReadSetting, type ScrollReadPerViewChoice } from "@/hooks/useScrollReadSetting";
@@ -712,6 +713,9 @@ export function AppearanceSettings() {
   const iconRadius = useUISettingKey("iconRadius");
   const unreadStyle = useUISettingKey("unreadStyle");
   const sidebarFeedAppearance = useUISettingKey("sidebarFeedAppearance");
+  const viewSwitcherStyle = useUISettingKey("viewSwitcherStyle");
+  // 第三栏（正文栏）白色卡片底：默认开 = 现状；关掉透明、透出页面底色
+  const contentPanelBackground = useUISettingKey("contentPanelBackground");
   // 头部「已读」按钮左键执行哪个动作：all=全部标记已读（默认）/ above=可视区域以上标为已读
   const markReadAction = useUISettingKey("markReadAction");
   // 2026-10-09 改法 A：按视图「滚动标已读」合并成一行四档 —— 四档的读写都收在 hook 里
@@ -1181,6 +1185,44 @@ export function AppearanceSettings() {
                   value: "name_and_site",
                   label: t("appearance_reading.sidebar_feed_name_and_site"),
                 },
+              ]}
+            />
+          </SettingRow>
+          <SettingRow
+            label={t("appearance_reading.view_switcher_style")}
+            hint={t("appearance_reading.view_switcher_style_hint")}
+          >
+            <SegmentedControl
+              className="shrink-0 max-sm:h-12 max-sm:p-0.5 max-sm:[&>button]:h-11 max-sm:[&>button]:px-3"
+              value={viewSwitcherStyle === "classic" ? "classic" : "panel"}
+              onValueChange={(value) =>
+                setUISetting("viewSwitcherStyle", value as ViewSwitcherStyle)
+              }
+              options={[
+                {
+                  value: "classic",
+                  label: t("appearance_reading.view_switcher_style_classic"),
+                },
+                {
+                  value: "panel",
+                  label: t("appearance_reading.view_switcher_style_panel"),
+                },
+              ]}
+            />
+          </SettingRow>
+          <SettingRow
+            label={t("appearance_reading.content_panel_background")}
+            hint={t("appearance_reading.content_panel_background_hint")}
+          >
+            <SegmentedControl
+              className="shrink-0"
+              value={contentPanelBackground ? "on" : "off"}
+              onValueChange={(value) =>
+                setUISetting("contentPanelBackground", value === "on")
+              }
+              options={[
+                { value: "off", label: t("appearance_view.off") },
+                { value: "on", label: t("appearance_view.on") },
               ]}
             />
           </SettingRow>

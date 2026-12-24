@@ -181,6 +181,8 @@ export function ThreeColumnLayout({
 
   // Get stored feed column width for dynamic max calculation
   const storedFeedColWidth = useUISettingKey("feedColWidth");
+  // 第三栏（正文栏）是否显示白色卡片底（2026-12-23 设置项，默认开 = 现状）
+  const contentPanelBackground = useUISettingKey("contentPanelBackground");
   // 第一栏分界限的显示方式随布局自动判断（用户 2026-11-25：双栏就隐藏、三栏就显示，
   // 跟布局联动、不再手调）：
   //   三栏（订阅栏 + 条目栏 + 正文）= 常显（always）；
@@ -367,7 +369,14 @@ export function ThreeColumnLayout({
                 "sm:pt-2 sm:pr-2 sm:pb-2 sm:pl-2",
               )}
             >
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-0 bg-card sm:rounded-[12.8px] sm:shadow-nf">
+              <div
+                className={cn(
+                  "flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-0 sm:rounded-[12.8px]",
+                  contentPanelBackground
+                    ? "bg-card sm:shadow-nf"
+                    : "bg-transparent",
+                )}
+              >
                 {content}
               </div>
             </main>
@@ -424,8 +433,13 @@ export function ThreeColumnLayout({
           >
             <div
               className={cn(
-                "flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-0 bg-card sm:rounded-[12.8px]",
-                "sm:shadow-nf",
+                "flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-0 sm:rounded-[12.8px]",
+                // 只有经典三栏（hideList=false）才把这里当「第三栏」；
+                // hideList 的两栏页（社交 / 图片 / 视频 / 通知 / 播客 / 添加订阅 / 插件视图）
+                // 只有这一个主内容面板，不受「第三栏白色背景」开关影响。
+                hideList || contentPanelBackground
+                  ? "bg-card sm:shadow-nf"
+                  : "bg-transparent",
               )}
             >
               {content}

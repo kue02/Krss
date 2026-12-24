@@ -169,6 +169,8 @@ vi.mock("@/hooks/useUISettings", async () => {
     experimentalArticleHover: false,
     videoColumns: 4,
     videoLayout: "grid",
+    contentPanelBackground: true,
+    viewSwitcherStyle: "panel",
   };
   return {
     ...actual,
@@ -619,5 +621,30 @@ describe("AppearanceSettings 按视图设置", () => {
     ]) {
       expect(screen.queryAllByText(key)).toHaveLength(0);
     }
+  });
+
+  it("新增「第三栏白色背景」设置：默认开，切到关写入 contentPanelBackground=false", () => {
+    render(<AppearanceSettings />);
+
+    const row = rowOf("appearance_reading.content_panel_background");
+    expect(within(row).getByText("on")).toBeTruthy();
+    fireEvent.click(within(row).getByText("off"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith(
+      "contentPanelBackground",
+      false,
+    );
+  });
+
+  it("新增「视图切换样式」设置：默认目前样式，可切回之前样式（桌面与移动共用）", () => {
+    render(<AppearanceSettings />);
+
+    const row = rowOf("appearance_reading.view_switcher_style");
+    expect(within(row).getByText("panel")).toBeTruthy();
+    expect(within(row).getByText("classic")).toBeTruthy();
+    fireEvent.click(within(row).getByText("classic"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith(
+      "viewSwitcherStyle",
+      "classic",
+    );
   });
 });

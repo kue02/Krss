@@ -1,6 +1,39 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MobileTabBar } from "./MobileTabBar";
+import type { ContentType } from "@/types/api";
+
+const uiState = vi.hoisted(() => ({
+  viewSwitcherStyle: "panel" as "panel" | "classic",
+}));
+
+vi.mock("@/hooks/useUISettings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useUISettings")>()),
+  useUISettingKey: (key: string) =>
+    key === "viewSwitcherStyle" ? uiState.viewSwitcherStyle : undefined,
+}));
+
+/** 允许测试塞进未来新增的视图（推荐 / 收藏），验证「视图特别多」时的横滑轨道 */
+vi.mock("@/lib/content-type-meta", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/content-type-meta")>();
+  const fallbackIcon = () => null;
+  return {
+    ...actual,
+    CONTENT_TYPE_ORDER: [
+      ...actual.CONTENT_TYPE_ORDER,
+      "recommend",
+      "favorites",
+    ],
+    contentTypeMeta: new Proxy(actual.contentTypeMeta, {
+      get(target, prop) {
+        if (typeof prop === "string" && !(prop in target)) {
+          return { icon: fallbackIcon, labelKey: "content_type.article" };
+        }
+        return target[prop as keyof typeof target];
+      },
+    }),
+  };
+});
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -15,6 +48,22 @@ vi.mock("@/hooks/useEntries", () => ({
 }));
 
 const ALL_TYPES = ["article", "picture", "notification", "social"] as const;
+const SIX_TYPES = [
+  "article",
+  "social",
+  "picture",
+  "video",
+  "podcast",
+  "notification",
+] as const;
+const SEVEN_TYPES = [
+  ...SIX_TYPES,
+  "recommend",
+] as unknown as ContentType[];
+
+afterEach(() => {
+  uiState.viewSwitcherStyle = "panel";
+});
 
 function setScrollY(value: number) {
   Object.defineProperty(window, "scrollY", {
@@ -204,6 +253,79 @@ describe("MobileTabBar 收起逻辑", () => {
     expectVisible();
   });
 
+  it("≤5 个视图用居中收拢布局（fit），1–2 个也不拉成整条巨块，且仍可横滑兜底", () => {
+    render(
+      <MobileTabBar
+        contentType="article"
+        visibleContentTypes={["article", "video"]}
+        onSelect={() => {}}
+      />,
+    );
+    const tablist = screen.getByRole("tablist");
+    const scroller = screen.getByTestId("mobile-tab-scroller");
+    expect(tablist.getAttribute("data-layout")).toBe("fit");
+    expect(tablist.className).toContain("justify-center");
+    expect(tablist.className).toContain("w-max");
+    expect(tablist.className).toContain("min-w-full");
+    // 界面字号放大 / 超窄屏导致溢出时，fit 模式也能横向滑动，不被胶囊裁切
+    expect(scroller.className).toContain("overflow-x-auto");
+    expect(scroller.className).toContain("overscroll-x-contain");
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(tab.className).toContain("w-[clamp(44px,18vw,5.5rem)]");
+      expect(tab.className).toContain("shrink-0");
+    }
+  });
+
+  it("≥6 个视图切到单行横滑轨道（rail：固定宽度），不再越挤越扁", () => {
+    render(
+      <MobileTabBar
+        contentType="article"
+        visibleContentTypes={[...SIX_TYPES]}
+        onSelect={() => {}}
+      />,
+    );
+    const tablist = screen.getByRole("tablist");
+    const scroller = screen.getByTestId("mobile-tab-scroller");
+    expect(tablist.getAttribute("data-layout")).toBe("rail");
+    expect(tablist.className).toContain("w-max");
+    expect(scroller.className).toContain("overflow-x-auto");
+    // 不再用 CSS scroll-snap，避免与「当前 tab 自动居中」互相拉扯
+    expect(tablist.className).not.toContain("snap-x");
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(tab.className).toContain("w-14");
+      expect(tab.className).toContain("shrink-0");
+      expect(tab.className).not.toContain("snap-start");
+    }
+  });
+
+  it("切换视图时把当前 tab 滚到可视区中央（首次瞬时、之后平滑）", () => {
+    const { rerender } = render(
+      <MobileTabBar
+        contentType="article"
+        visibleContentTypes={[...SIX_TYPES]}
+        onSelect={() => {}}
+      />,
+    );
+    const scroller = screen.getByTestId("mobile-tab-scroller");
+    const scrollTo = vi.fn();
+    (scroller as HTMLElement & { scrollTo: typeof scrollTo }).scrollTo = scrollTo;
+
+    rerender(
+      <MobileTabBar
+        contentType="video"
+        visibleContentTypes={[...SIX_TYPES]}
+        onSelect={() => {}}
+      />,
+    );
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    const arg = scrollTo.mock.calls[0]![0] as {
+      left: number;
+      behavior: string;
+    };
+    expect(arg.left).toBeGreaterThanOrEqual(0);
+    expect(arg.behavior).toBe("smooth");
+  });
+
   it("点击 tab 回调内容类型", () => {
     const onSelect = vi.fn();
     render(
@@ -217,5 +339,90 @@ describe("MobileTabBar 收起逻辑", () => {
     const tabs = screen.getAllByRole("tab");
     fireEvent.click(tabs[2]!);
     expect(onSelect).toHaveBeenCalledWith("picture");
+  });
+});
+
+describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
+  beforeEach(() => {
+    uiState.viewSwitcherStyle = "classic";
+    setScrollY(0);
+  });
+
+  afterEach(() => {
+    uiState.viewSwitcherStyle = "panel";
+    cleanup();
+    setScrollY(0);
+  });
+
+  it("切回之前样式：贴底通栏等分撑满，6 个默认视图按原样排布", () => {
+    render(
+      <MobileTabBar
+        contentType="article"
+        visibleContentTypes={[...SIX_TYPES]}
+        onSelect={() => {}}
+      />,
+    );
+    const nav = getNav();
+    expect(nav.getAttribute("data-style")).toBe("classic");
+    expect(nav.className).toContain("border-t");
+    expect(nav.className).not.toContain("rounded-2xl");
+    const tablist = screen.getByRole("tablist");
+    const scroller = screen.getByTestId("mobile-tab-scroller");
+    expect(tablist.getAttribute("data-layout")).toBe("fit");
+    expect(tablist.className).toContain("w-full");
+    expect(scroller.className).toContain("overflow-hidden");
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(tab.className).toContain("min-w-0");
+      expect(tab.className).toContain("flex-1");
+    }
+  });
+
+  it("之前样式下视图特别多（>6）：固定宽度单行轨道，可左右滑动", () => {
+    render(
+      <MobileTabBar
+        contentType="article"
+        visibleContentTypes={SEVEN_TYPES}
+        onSelect={() => {}}
+      />,
+    );
+    const tablist = screen.getByRole("tablist");
+    const scroller = screen.getByTestId("mobile-tab-scroller");
+    expect(tablist.getAttribute("data-layout")).toBe("rail");
+    expect(tablist.className).toContain("w-max");
+    expect(tablist.className).toContain("min-w-full");
+    expect(scroller.className).toContain("overflow-x-auto");
+    expect(scroller.className).toContain("overscroll-x-contain");
+    expect(screen.getAllByRole("tab")).toHaveLength(7);
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(tab.className).toContain("w-14");
+      expect(tab.className).toContain("shrink-0");
+    }
+  });
+
+  it("之前样式下切换视图时仍把当前 tab 滚到可视区中央", () => {
+    const { rerender } = render(
+      <MobileTabBar
+        contentType="article"
+        visibleContentTypes={SEVEN_TYPES}
+        onSelect={() => {}}
+      />,
+    );
+    const scroller = screen.getByTestId("mobile-tab-scroller");
+    const scrollTo = vi.fn();
+    (scroller as HTMLElement & { scrollTo: typeof scrollTo }).scrollTo = scrollTo;
+    rerender(
+      <MobileTabBar
+        contentType="video"
+        visibleContentTypes={SEVEN_TYPES}
+        onSelect={() => {}}
+      />,
+    );
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    const arg = scrollTo.mock.calls[0]![0] as {
+      left: number;
+      behavior: string;
+    };
+    expect(arg.left).toBeGreaterThanOrEqual(0);
+    expect(arg.behavior).toBe("smooth");
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { useFeeds } from "@/hooks/useFeeds";
@@ -7,6 +7,7 @@ import {
   CONTENT_TYPE_ORDER,
   contentTypeMeta,
 } from "@/lib/content-type-meta";
+import { useUISettingKey } from "@/hooks/useUISettings";
 import { setMobileTabBarHidden } from "@/stores/mobile-tab-bar-store";
 import type { ContentType } from "@/types/api";
 
@@ -181,64 +182,168 @@ export function MobileTabBar({
   const tabs = CONTENT_TYPE_ORDER.filter((type) =>
     visibleContentTypes.includes(type),
   );
+  // 2026-12-24：设置里可选「之前样式 / 目前样式」（viewSwitcherStyle），桌面侧栏与移动底栏共用。
+  // - 之前样式（classic）：恢复原贴底通栏，≤6 个视图按原样等分撑满；> 6 个改固定 56px
+  //   宽的单行横滑轨道，视图特别多时可左右滑动，不会把每个 tab 挤成看不清的小块。
+  // - 目前样式（panel）：悬浮胶囊，≤5 个 fit 居中、≥6 个固定宽度横滑 rail。
+  // 两种样式都用同一个横向滚动层 + 当前 tab 居中定位；界面字号放大 / 超窄屏导致溢出
+  // 时也能横滑，不会被裁掉首尾 tab。
+  const viewSwitcherStyle = useUISettingKey("viewSwitcherStyle");
+  const isClassic = viewSwitcherStyle === "classic";
+  const dense = isClassic ? tabs.length > 6 : tabs.length > 5;
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const tabRefs = useRef<Partial<Record<ContentType, HTMLButtonElement | null>>>(
+    {},
+  );
+  const centeredOnceRef = useRef(false);
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    const tab = tabRefs.current[contentType];
+    if (!scroller || !tab) return;
+    // fit 模式只有内容确实溢出（大字号 / 超窄屏）时才需要滚动定位
+    if (!dense && scroller.scrollWidth <= scroller.clientWidth) return;
+    const reduceMotion =
+      document.documentElement.dataset.reduceMotion === "true" ||
+      window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+    const animate = centeredOnceRef.current && !reduceMotion;
+    centeredOnceRef.current = true;
+    const scrollerRect = scroller.getBoundingClientRect();
+    const tabRect = tab.getBoundingClientRect();
+    const left =
+      scroller.scrollLeft +
+      (tabRect.left - scrollerRect.left) -
+      (scrollerRect.width - tabRect.width) / 2;
+    scroller.scrollTo?.({
+      left: Math.max(0, left),
+      behavior: animate ? "smooth" : "auto",
+    });
+  }, [contentType, dense, isClassic]);
 
   if (tabs.length === 0) return null;
+
+  const renderTab = (type: ContentType, widthClass: string) => {
+    const meta = contentTypeMeta[type];
+    const Icon = meta.icon;
+    const active = contentType === type;
+    const count = counts[type] ?? 0;
+    return (
+      <button
+        key={type}
+        ref={(el) => {
+          tabRefs.current[type] = el;
+        }}
+        type="button"
+        role="tab"
+        aria-selected={active}
+        aria-current={active ? "page" : undefined}
+        onClick={() => onSelect(type)}
+        className={cn(
+          "relative flex h-full flex-col items-center justify-center gap-0.5 outline-none transition-colors duration-200 active:scale-[0.96]",
+          widthClass,
+          active ? "text-accent" : "text-muted-foreground",
+        )}
+      >
+        <span
+          className={cn(
+            "relative flex h-8 w-12 items-center justify-center rounded-full transition-colors duration-200",
+            active && "bg-accent/12",
+          )}
+        >
+          <Icon className="size-[21px]" />
+          {count > 0 ? (
+            <span
+              className={cn(
+                "absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
+                active
+                  ? "bg-accent text-accent-foreground"
+                  : "bg-default text-muted-foreground",
+              )}
+            >
+              {count}
+            </span>
+          ) : null}
+        </span>
+        <span className="max-w-full truncate px-1 text-[10px] font-semibold leading-3">
+          {t(meta.labelKey)}
+        </span>
+      </button>
+    );
+  };
+
+  if (isClassic) {
+    return (
+      <nav
+        aria-label={t("content_type.nav_label")}
+        data-state={hidden ? "hidden" : "open"}
+        data-style="classic"
+        inert={hidden}
+        className={cn(
+          "mobile-tab-bar fixed inset-x-0 bottom-0 z-20 border-t border-border/50 bg-background/75 pb-[env(safe-area-inset-bottom)] shadow-[0_-1px_0_rgba(0,0,0,0.03)] backdrop-blur-xl transition-transform duration-300 ease-out",
+          hidden ? "translate-y-full" : "translate-y-0",
+        )}
+      >
+        <div
+          ref={scrollerRef}
+          data-testid="mobile-tab-scroller"
+          className={cn(
+            "mx-auto w-full max-w-md",
+            dense
+              ? "overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              : "overflow-hidden",
+          )}
+        >
+          <div
+            role="tablist"
+            data-layout={dense ? "rail" : "fit"}
+            className={cn(
+              "flex h-14 items-stretch",
+              dense ? "w-max min-w-full justify-center" : "w-full",
+            )}
+          >
+            {tabs.map((type) =>
+              renderTab(type, dense ? "w-14 shrink-0" : "min-w-0 flex-1"),
+            )}
+          </div>
+        </div>
+      </nav>
+    );
+  }
 
   return (
     <nav
       aria-label={t("content_type.nav_label")}
       data-state={hidden ? "hidden" : "open"}
+      data-style="panel"
       inert={hidden}
       className={cn(
-        "mobile-tab-bar fixed inset-x-0 bottom-0 z-20 border-t border-border/50 bg-background/75 pb-[env(safe-area-inset-bottom)] shadow-[0_-1px_0_rgba(0,0,0,0.03)] backdrop-blur-xl transition-transform duration-300 ease-out",
+        "mobile-tab-bar pointer-events-none fixed inset-x-0 bottom-0 z-20 flex justify-center px-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-1 transition-transform duration-300 ease-out",
         hidden ? "translate-y-full" : "translate-y-0",
       )}
     >
-      <div role="tablist" className="mx-auto flex h-14 w-full max-w-md items-stretch">
-        {tabs.map((type) => {
-          const meta = contentTypeMeta[type];
-          const Icon = meta.icon;
-          const active = contentType === type;
-          const count = counts[type] ?? 0;
-          return (
-            <button
-              key={type}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              aria-current={active ? "page" : undefined}
-              onClick={() => onSelect(type)}
-              className={cn(
-                "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 outline-none transition-colors duration-200 active:scale-[0.96]",
-                active ? "text-accent" : "text-muted-foreground",
-              )}
-            >
-              <span
-                className={cn(
-                  "relative flex h-8 w-12 items-center justify-center rounded-full transition-colors duration-200",
-                  active && "bg-accent/12",
-                )}
-              >
-                <Icon className="size-[21px]" />
-                {count > 0 ? (
-                  <span
-                    className={cn(
-                      "absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
-                      active
-                        ? "bg-accent text-accent-foreground"
-                        : "bg-default text-muted-foreground",
-                    )}
-                  >
-                    {count}
-                  </span>
-                ) : null}
-              </span>
-              <span className="max-w-full truncate px-1 text-[10px] font-semibold leading-3">
-                {t(meta.labelKey)}
-              </span>
-            </button>
-          );
-        })}
+      {/* 2026-12-23 重做：悬浮胶囊底栏（不再是贴底通栏）。宽度随视图数收放：
+          1–2 个视图时是一颗小胶囊居中；6 个以上在胶囊内单行横滑，高度恒为 56px。 */}
+      <div className="pointer-events-auto flex max-w-full min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-background/85 shadow-[0_8px_24px_rgba(0,0,0,0.10)] backdrop-blur-xl">
+        <div
+          ref={scrollerRef}
+          data-testid="mobile-tab-scroller"
+          className="min-w-0 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          <div
+            role="tablist"
+            data-layout={dense ? "rail" : "fit"}
+            className={cn(
+              "mx-auto flex h-14 w-max min-w-full items-stretch justify-center",
+              dense && "px-0.5",
+            )}
+          >
+            {tabs.map((type) =>
+              renderTab(
+                type,
+                dense ? "w-14 shrink-0" : "w-[clamp(44px,18vw,5.5rem)] shrink-0",
+              ),
+            )}
+          </div>
+        </div>
       </div>
     </nav>
   );
