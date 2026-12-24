@@ -19,6 +19,7 @@ import {
   type ImportedTheme,
 } from "./imported-themes";
 import { isThemeWritten } from "./theme-write-effect";
+import { spyOnStorageReads } from "@/test/storage-write-spy";
 
 const theme = (id: string, source: string, over: Partial<ImportedTheme> = {}): ImportedTheme => ({
   id,
@@ -171,7 +172,11 @@ describe("跨标签页：storageArea 过滤（同源 iframe 的 sessionStorage �
     expect(importedThemeSources().has("acme.a")).toBe(true);
 
     const broadcasts = countBroadcasts();
-    const getItem = vi.spyOn(Storage.prototype, "getItem");
+    // 判别性：换掉 window.localStorage 这个对象本身来数读取次数。不能用
+    // vi.spyOn(Storage.prototype / window.localStorage, "getItem")：setup-dom 在 jsdom 没提供
+    // localStorage 时装的是不继承 Storage 原型的 MemoryStorage（原型 spy 抓不到调用），jsdom 的
+    // Storage 又是 Proxy（实例 spy 永远不被调用），两种写法都会让下面那条断言恒真。
+    const reads = spyOnStorageReads();
     try {
       window.dispatchEvent(
         new StorageEvent("storage", {
@@ -182,12 +187,10 @@ describe("跨标签页：storageArea 过滤（同源 iframe 的 sessionStorage �
 
       expect(broadcasts.count()).toBe(0);
       // 整库一次都没读（过滤发生在读库之前）
-      expect(
-        getItem.mock.calls.filter(([key]) => key === LS_KEYS.importedThemes.key),
-      ).toHaveLength(0);
+      expect(reads.countOf(LS_KEYS.importedThemes.key)).toBe(0);
       expect(importedThemeSources().has("acme.a")).toBe(true);
     } finally {
-      getItem.mockRestore();
+      reads.restore();
       broadcasts.stop();
     }
   });
@@ -223,15 +226,52 @@ describe("跨标签页：storageArea 过滤（同源 iframe 的 sessionStorage �
     upsertImportedTheme(theme("vsc-a", "acme.a"));
 
     const broadcasts = countBroadcasts();
+    const reads = spyOnStorageReads();
     try {
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: LS_KEYS.importedThemes.key,
-          storageArea: window.localStorage,
-        }),
-      );
+      const event = new StorageEvent("storage", { key: LS_KEYS.importedThemes.key });
+      // jsdom 的 StorageEvent 构造器只收真 Storage 实例当 storageArea（计数包装是普通对象，
+      // 传进去会 TypeError），所以在**换掉 window.localStorage 之后**用 defineProperty 指过去 ——
+      // 生产代码是收到事件时才读 window.localStorage，正好比到这份计数包装上。
+      Object.defineProperty(event, "storageArea", {
+        value: window.localStorage,
+        configurable: true,
+      });
+      window.dispatchEvent(event);
+      expect(broadcasts.count()).toBe(1);
+      // 正向对照：计数包装确实接得到调用（否则上面那条「整库一次都没读」就是恒真）
+      expect(reads.countOf(LS_KEYS.importedThemes.key)).toBeGreaterThan(0);
+    } finally {
+      reads.restore();
+      broadcasts.stop();
+    }
+  });
+
+  it("拿不到 localStorage（隐私模式 / 存储被禁用）→ 不误杀合法事件，照旧广播", () => {
+    upsertImportedTheme(theme("vsc-a", "acme.a"));
+
+    const real = window.localStorage;
+    const broadcasts = countBroadcasts();
+    // 隐私模式 / 存储被禁用：读 window.localStorage 直接抛异常
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("The operation is insecure.", "SecurityError");
+      },
+      configurable: true,
+    });
+    try {
+      const event = new StorageEvent("storage", { key: LS_KEYS.importedThemes.key });
+      // 不用构造器传 storageArea：jsdom 只收真 Storage 实例（setup-dom 的 MemoryStorage / 计数包装
+      // 都会 TypeError），这里统一用 defineProperty 指过去。
+      Object.defineProperty(event, "storageArea", { value: real, configurable: true });
+      window.dispatchEvent(event);
+      // 拿不到本地存储时无从比对 storageArea：不能把它当成「不是 localStorage」而把事件丢掉
       expect(broadcasts.count()).toBe(1);
     } finally {
+      Object.defineProperty(window, "localStorage", {
+        value: real,
+        configurable: true,
+        writable: true,
+      });
       broadcasts.stop();
     }
   });

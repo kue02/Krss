@@ -16,10 +16,9 @@ import { spyOnStorageWrites } from "@/test/storage-write-spy";
  * - 别的标签页改库 → `storage` 事件 → imported-themes 补发 IMPORTED_THEMES_CHANGED_EVENT；
  * - 远端覆盖整库 / 别的模块手动广播 → 直接派发 IMPORTED_THEMES_CHANGED_EVENT。
  *
- * 每个用例各自 `vi.resetModules()` 重新导入模块，而模块级监听**注销不掉**，旧实例的 handler
- * 仍挂在 window 上。为了让旧实例在本用例里必然「无变化、什么都不做」：
- * - 被删的主题 id 每个用例各不相同（删完即回退成内置，旧实例不再引用它）；
- * - `vsc-keep` 在**每个**用例的库里都在（旧实例若仍选中它，校验必然通过）。
+ * 每个用例各自 `vi.resetModules()` 重新导入模块；模块级监听**可注销**（重新注册前先摘掉上一份
+ * handler），所以重评后只剩当前实例这一份监听。即便如此，被删的主题 id 每个用例仍各不相同、
+ * `vsc-keep` 在**每个**用例的库里都在 —— 旧实例万一还挂着，也必然「无变化、什么都不做」。
  */
 function mountMetas(): void {
   document.head.innerHTML = [
@@ -223,6 +222,37 @@ describe("别的标签页删掉当前选中的导入主题 → 本窗口自愈",
       expect(broadcasts).toBe(1);
     } finally {
       window.removeEventListener(library.IMPORTED_THEMES_CHANGED_EVENT, bump);
+    }
+  });
+
+  it("模块被重评（HMR / resetModules）后只剩一份监听：一次库变更只回退、只落盘一次", async () => {
+    const keep = imported("vsc-keep");
+    const gone = imported("vsc-gone-reload");
+    seedLibrary([keep, gone]);
+    seedSelection("dark", "light", gone.id);
+
+    // 先导入一次（模拟重评前的旧模块实例：它的 handler 同样指向即将被删的主题）
+    await freshModules();
+    // 再重评一次：旧实例那份监听必须被摘掉，只剩新实例这一份
+    const { theme, library } = await freshModules();
+    const { result } = renderHook(() => theme.useTheme());
+
+    expect(result.current.darkTheme).toBe(gone.id);
+
+    const writes = spyOnStorageWrites();
+    try {
+      seedLibrary([keep]);
+      act(() => {
+        window.dispatchEvent(new Event(library.IMPORTED_THEMES_CHANGED_EVENT));
+      });
+
+      expect(result.current.darkTheme).toBe("dark");
+      // 两份监听都在的话，旧实例那份也会回退 + 落盘 ⇒ 这里会数出 2
+      expect(writes.countOf(LS_KEYS.theme.key)).toBe(1);
+      expect(writes.countOf(LS_KEYS.lightTheme.key)).toBe(1);
+      expect(writes.countOf(LS_KEYS.darkTheme.key)).toBe(1);
+    } finally {
+      writes.restore();
     }
   });
 });
