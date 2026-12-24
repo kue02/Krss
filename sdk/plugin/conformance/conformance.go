@@ -333,7 +333,8 @@ func (c *checker) checkCapabilities(ctx context.Context, p plugin.Plugin, meta p
 func (c *checker) checkNetwork(meta plugin.Meta, hosts []string) {
 	declaresNetwork := false
 	for _, perm := range meta.Permissions {
-		if perm == plugin.PermissionNetwork {
+		// 与宿主同一口径：声明词先裁空白再认（宿主 DeclaresPermission / 授权链路都按裁过的词判）。
+		if strings.TrimSpace(perm) == plugin.PermissionNetwork {
 			declaresNetwork = true
 		}
 	}

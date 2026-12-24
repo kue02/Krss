@@ -169,3 +169,53 @@ func TestRegistry_Contributions_PanelNeedsUICustom(t *testing.T) {
 	}}))
 	require.Empty(t, r.AllContributions()[plugin.SurfaceSettingsSection])
 }
+
+// paddedPanelPlugin 声明带前后空白的权限词（manifest 手写常见），用来验宿主注入的是规范词。
+type paddedPanelPlugin struct {
+	id    string
+	items []plugin.Contribution
+}
+
+func (p paddedPanelPlugin) Meta() plugin.Meta {
+	return plugin.Meta{ID: p.id, Name: p.id, Builtin: true, Permissions: []string{
+		" " + plugin.PermissionUICustom + " ",
+		" " + plugin.PermissionNetwork + "\t",
+		plugin.PermissionNetwork,
+		"  ",
+	}}
+}
+func (p paddedPanelPlugin) Actions() []plugin.Action                   { return nil }
+func (p paddedPanelPlugin) SettingsSections() []plugin.SettingsSection { return nil }
+func (p paddedPanelPlugin) EntryProcessors() []plugin.EntryProcessor   { return nil }
+func (p paddedPanelPlugin) FetchClassifiers() []plugin.FetchClassifier { return nil }
+func (p paddedPanelPlugin) Contributions() []plugin.Contribution       { return p.items }
+
+// TestRegistry_Contributions_空白权限词规范化 manifest 权限词带前后空白时：带 Page 的沙箱面板仍被认到
+// （" ui:custom "），注入给 bridge 的 Permissions 是裁空白 + 去重 + 丢空串的规范词。
+//
+// 修复前：DeclaresPermission 精确比对 ⇒ 面板被 sanitizeContributions 整条丢弃；
+// 按钮类贡献即使留下，注入的也是带空白的原样词（bridge 用 new Set(permissions) 精确匹配）。
+func TestRegistry_Contributions_空白权限词规范化(t *testing.T) {
+	want := []string{plugin.PermissionUICustom, plugin.PermissionNetwork}
+	r := plugin.NewRegistry()
+	require.NoError(t, r.Register(paddedPanelPlugin{id: "padded-demo", items: []plugin.Contribution{
+		{ID: "settings", Surface: plugin.SurfaceSettingsSection, Page: "settings/index.html", Label: "设置"},
+		{ID: "open", Surface: plugin.SurfaceEntryContextMenu, Action: "open", Label: "打开"},
+	}}))
+
+	surfaces := r.AllContributions()
+	panel := surfaces[plugin.SurfaceSettingsSection]
+	require.Len(t, panel, 1, "带空白的 \" ui:custom \" 必须被宿主认到（修复前整条面板被丢）")
+	require.Equal(t, want, panel[0].Permissions, "注入给 bridge 的必须是规范词")
+
+	button := surfaces[plugin.SurfaceEntryContextMenu]
+	require.Len(t, button, 1)
+	require.Equal(t, want, button[0].Permissions, "按钮类贡献同样注入规范词")
+
+	// 单插件取用走同一条口径。
+	single := r.PluginContributions("padded-demo")
+	require.Len(t, single, 2)
+	for _, item := range single {
+		require.Equal(t, want, item.Permissions, "PluginContributions 也必须是规范词：%s", item.ID)
+	}
+}

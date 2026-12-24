@@ -3,6 +3,7 @@ package plugin
 import (
 	"errors"
 	"io/fs"
+	"strings"
 )
 
 // 56-24 沙箱 UI 资源通道。
@@ -75,12 +76,17 @@ type UIAssetFile struct {
 // DeclaresPermission 插件是否声明了某个权限。
 // 内置插件同样按「声明」判定：自定义界面这等要开浏览器执行入口的能力，一律显式申请，
 // 不因为是内置插件就默认放行（口径统一，外部/内置只有取资源的方式不同）。
+//
+// 两侧都先裁空白再比：契约自检（conformance）按裁过的词放行，宿主授权链路
+// （declaredPluginGrants / effectivePermissions）存的又全是裁过的词 —— 这里不裁的话，
+// manifest 写 " ui:custom " 的插件会「自检全绿、宿主 /ui/ 却 403」。裁完是空串一律不认（不放宽）。
 func DeclaresPermission(meta Meta, permission string) bool {
-	if permission == "" {
+	want := strings.TrimSpace(permission)
+	if want == "" {
 		return false
 	}
 	for _, item := range meta.Permissions {
-		if item == permission {
+		if strings.TrimSpace(item) == want {
 			return true
 		}
 	}

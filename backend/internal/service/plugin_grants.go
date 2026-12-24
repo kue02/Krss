@@ -630,6 +630,25 @@ func (s *pluginService) AreaContributions(ctx context.Context) PluginAreasResult
 		if !meta.Builtin && s.grants != nil && !s.areaPermitted(ctx, meta, item) {
 			continue
 		}
+		// 注入给前端的权限词必须是「声明 ∩ 已授权」的规范词：裁空白、去重、丢空串，
+		// 蕴含按 permissionAllowed 判（entries:full ⇒ entries:read），不用裸 effective[word]。
+		// 前端 bridge 用 new Set(permissions) 精确匹配：带空白或没授权的词会让沙箱面板静默 permission denied。
+		effective := s.effectivePermissions(ctx, meta)
+		kept := make([]string, 0, len(item.Permissions))
+		seen := make(map[string]bool, len(item.Permissions))
+		for _, perm := range item.Permissions {
+			word := strings.TrimSpace(perm)
+			if word == "" || seen[word] || !permissionAllowed(effective, word) {
+				continue
+			}
+			seen[word] = true
+			kept = append(kept, word)
+		}
+		if len(kept) == 0 {
+			item.Permissions = nil
+		} else {
+			item.Permissions = kept
+		}
 		out = append(out, item)
 	}
 	return PluginAreasResult{
