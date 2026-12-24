@@ -146,13 +146,20 @@ export function useMasonryScrollMarkRead({
       ),
     [entries, shouldSkipEntry],
   );
-  const endPaddingHeight =
+  const scrollReadEndPadding =
     enabled &&
     hasUnreadEntries &&
     !hasNextPage &&
     scrollLayout.naturalContentOverflows
       ? scrollLayout.viewportHeight
       : 0;
+  // 与列表页一致：内容自然超出一屏且无下一页时，滑到底还能再露出约 40% 视口留白。
+  const BOTTOM_BLANK_RATIO = 0.4;
+  const bottomBlank =
+    !hasNextPage && scrollLayout.naturalContentOverflows
+      ? Math.round(scrollLayout.viewportHeight * BOTTOM_BLANK_RATIO)
+      : 0;
+  const endPaddingHeight = Math.max(scrollReadEndPadding, bottomBlank);
 
   useEffect(() => {
     scrollElementRef.current = scrollElement;

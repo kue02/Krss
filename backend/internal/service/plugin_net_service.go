@@ -295,11 +295,12 @@ func (s *PluginNetService) Fetch(ctx context.Context, pluginID string, req Plugi
 		"module", "service", "action", "fetch", "resource", "plugin-net",
 		"plugin", pluginID, "host", parsed.Hostname(), "status", resp.StatusCode,
 		"elapsed_ms", time.Since(start).Milliseconds())
-	return PluginNetResponse{
+	response := PluginNetResponse{
 		Status:  resp.StatusCode,
 		Headers: map[string]string{"content-type": contentType},
 		Body:    string(body),
-	}, nil
+	}
+	return response, nil
 }
 
 // checkTarget 校验目标 URL：scheme 仅 http/https、host 过白名单、解析 IP 不是私网 / loopback 等。

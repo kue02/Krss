@@ -99,6 +99,21 @@ func (mr *MockReadabilityServiceMockRecorder) FetchReadableContentForce(ctx, ent
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchReadableContentForce", reflect.TypeOf((*MockReadabilityService)(nil).FetchReadableContentForce), ctx, entryID)
 }
 
+// FetchReadableFromURL mocks base method.
+func (m *MockReadabilityService) FetchReadableFromURL(ctx context.Context, rawURL, cookie string) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FetchReadableFromURL", ctx, rawURL, cookie)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FetchReadableFromURL indicates an expected call of FetchReadableFromURL.
+func (mr *MockReadabilityServiceMockRecorder) FetchReadableFromURL(ctx, rawURL, cookie any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FetchReadableFromURL", reflect.TypeOf((*MockReadabilityService)(nil).FetchReadableFromURL), ctx, rawURL, cookie)
+}
+
 // WithPlugins mocks base method.
 func (m *MockReadabilityService) WithPlugins(registry *plugin.Registry) service.ReadabilityService {
 	m.ctrl.T.Helper()

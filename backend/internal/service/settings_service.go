@@ -206,10 +206,13 @@ const (
 	keyAISceneQuality = "ai.scene_quality"
 	// 获取全文后是否重打分（issue #12 阶段三）：默认 true。
 	keyAIQualityRescoreOnFullText = "ai.quality_rescore_on_full_text"
-	// 阅读画像（阅读判定层 v1 §1.1）：JSON {"interests","skip"}，两段自然语言。
+	// 旧手写画像键（阅读判定层 v1）：已废弃、不再读取/写入；仅保留在导入导出白名单里兼容旧备份。
 	readingProfileSettingKey = "ai.reading_profile"
 	// 条目页「一句话摘要」开关（默认开）。
 	keyAIEntryBriefEnabled = "ai.entry_brief_enabled"
+	// 自动生成的阅读画像（推荐视图 v1 · P）：从阅读记录归纳的「想看 / 不想看」文本与时间，唯一画像来源。
+	readingProfileLearnedKey   = "ai.reading_profile_learned"
+	readingProfileLearnedAtKey = "ai.reading_profile_learned_at"
 
 	keyFallbackUserAgent = "general.fallback_user_agent"
 	keyExportDir         = "general.export_dir"
@@ -333,10 +336,12 @@ type SettingsService interface {
 	ExportSettings(ctx context.Context) (*SettingsExport, error)
 	// ImportSettings 导入设置：只接受白名单键，整体覆盖；出现白名单外的键直接报错，不静默忽略。
 	ImportSettings(ctx context.Context, payload *SettingsExport) error
-	// GetReadingProfile 读阅读画像（阅读判定层 v1 §1.1）；未配置时两段都返回空串。
+	// GetReadingProfile 读自动生成的阅读画像；未配置时 learned / learnedAt 都为空串。
 	GetReadingProfile(ctx context.Context) (*ReadingProfile, error)
-	// SetReadingProfile 保存阅读画像：两段 trim 后落库。
-	SetReadingProfile(ctx context.Context, profile *ReadingProfile) error
+	// SetReadingProfileLearned 写入自动生成的阅读画像与时间戳（推荐视图 v1 · P）。
+	SetReadingProfileLearned(ctx context.Context, learned, learnedAt string) error
+	// ClearReadingProfileLearned 清空行为学到的偏好与时间戳。
+	ClearReadingProfileLearned(ctx context.Context) error
 }
 
 type settingsService struct {
@@ -1494,11 +1499,11 @@ func normalizeContentTypes(values []string) []string {
 	return ordered
 }
 
-var defaultAppearanceContentTypes = []string{"article", "social", "picture", "video", "podcast", "notification"}
+var defaultAppearanceContentTypes = []string{"article", "social", "picture", "video", "podcast", "notification", "favorites"}
 
 func isValidAppearanceContentType(value string) bool {
 	switch value {
-	case "article", "picture", "notification", "social", "video", "podcast":
+	case "article", "picture", "notification", "social", "video", "podcast", "favorites":
 		return true
 	default:
 		return false
@@ -1691,35 +1696,38 @@ func (s *settingsService) ImportSettings(ctx context.Context, payload *SettingsE
 	return nil
 }
 
-// GetReadingProfile 读阅读画像（阅读判定层 v1 §1.1）：键 ai.reading_profile，JSON {"interests","skip"}。
-// 未配置 / 解析失败都返回两段空串，不报错。
+// GetReadingProfile 读自动生成的阅读画像：唯一来源是 ai.reading_profile_learned 与时间戳；
+// 旧手写键 ai.reading_profile 已废弃、不再读取；未配置时 learned / learnedAt 返回空串，不报错。
 func (s *settingsService) GetReadingProfile(ctx context.Context) (*ReadingProfile, error) {
 	profile := &ReadingProfile{}
-	st, err := s.repo.Get(ctx, readingProfileSettingKey)
-	if err != nil {
+	if st, err := s.repo.Get(ctx, readingProfileLearnedKey); err != nil {
 		return nil, err
+	} else if st != nil {
+		profile.Learned = strings.TrimSpace(st.Value)
 	}
-	if st == nil || strings.TrimSpace(st.Value) == "" {
-		return profile, nil
+	if st, err := s.repo.Get(ctx, readingProfileLearnedAtKey); err != nil {
+		return nil, err
+	} else if st != nil {
+		profile.LearnedAt = strings.TrimSpace(st.Value)
 	}
-	_ = json.Unmarshal([]byte(st.Value), profile)
-	profile.Interests = strings.TrimSpace(profile.Interests)
-	profile.Skip = strings.TrimSpace(profile.Skip)
 	return profile, nil
 }
 
-// SetReadingProfile 保存阅读画像：两段 trim 后以规范化 JSON 落库。
-func (s *settingsService) SetReadingProfile(ctx context.Context, profile *ReadingProfile) error {
-	normalized := ReadingProfile{}
-	if profile != nil {
-		normalized.Interests = strings.TrimSpace(profile.Interests)
-		normalized.Skip = strings.TrimSpace(profile.Skip)
-	}
-	raw, err := json.Marshal(normalized)
-	if err != nil {
+// SetReadingProfileLearned 写入自动生成的阅读画像与时间戳（推荐视图 v1 · P）。
+func (s *settingsService) SetReadingProfileLearned(ctx context.Context, learned, learnedAt string) error {
+	// 文本与时间戳同事务写入，避免中途失败留下「新文本 + 旧时间戳」的半写状态。
+	return s.repo.SetMany(ctx, map[string]string{
+		readingProfileLearnedKey:   strings.TrimSpace(learned),
+		readingProfileLearnedAtKey: strings.TrimSpace(learnedAt),
+	})
+}
+
+// ClearReadingProfileLearned 清空行为学到的偏好与时间戳。
+func (s *settingsService) ClearReadingProfileLearned(ctx context.Context) error {
+	if err := s.repo.Delete(ctx, readingProfileLearnedKey); err != nil {
 		return err
 	}
-	return s.repo.Set(ctx, readingProfileSettingKey, string(raw))
+	return s.repo.Delete(ctx, readingProfileLearnedAtKey)
 }
 
 // importableSettingKeys 可导出/可导入的键白名单。
@@ -1748,6 +1756,8 @@ func importableSettingKeys() []string {
 		keyAISceneQuality,
 		keyAIQualityRescoreOnFullText,
 		readingProfileSettingKey,
+		readingProfileLearnedKey,
+		readingProfileLearnedAtKey,
 		// 通用与拉取
 		keyFallbackUserAgent,
 		keyAutoReadability,

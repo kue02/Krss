@@ -1,6 +1,6 @@
 import { memo, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ListChecks, ListPlus, Pause, Play } from "lucide-react";
+import { Captions, Check, ListChecks, ListPlus, Pause, Play } from "lucide-react";
 import { Button, Slider } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
@@ -16,6 +16,10 @@ import {
 } from "@/components/ui/context-menu";
 import { useFeedMenuActions } from "@/hooks/useFeedMenuActions";
 import { EntryContextMenuContent } from "@/components/entry-list/EntryListItem";
+import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "@/components/entry-list/EntryFeedbackButtons";
 import { useIsR18 } from "@/hooks/useIsR18";
 import { R18Blur } from "@/components/r18/R18Blur";
 import { useMobileLongPress } from "@/hooks/useMobileLongPress";
@@ -114,7 +118,9 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
   const relativeTime = entry.publishedAt
     ? formatRelativeTime(entry.publishedAt, t)
     : "";
-  const hasMeta = Boolean(feed?.title || relativeTime || durationLabel);
+  const hasMeta = Boolean(
+    feed?.title || relativeTime || durationLabel || entry.hasTranscript,
+  );
 
   const { position, total, completed } = useMemo(() => {
     const savedDuration = progress?.duration ?? 0;
@@ -217,9 +223,13 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
                 aria-hidden="true"
               />
             )}
-            <h3 className="line-clamp-2 text-[15px] font-semibold leading-snug text-foreground transition-colors group-hover:text-primary">
+            <h3 className="line-clamp-2 min-w-0 flex-1 text-[15px] font-semibold leading-snug text-foreground transition-colors group-hover:text-primary">
               {title}
             </h3>
+            <EntryFeedbackButtons
+              entry={entry}
+              className={cn("-mt-0.5 shrink-0", entryFeedbackHoverClass)}
+            />
           </div>
 
           {hasMeta && (
@@ -252,6 +262,19 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
               )}
               {durationLabel && (
                 <span className="shrink-0 tabular-nums">{durationLabel}</span>
+              )}
+              {(feed?.title || relativeTime || durationLabel) &&
+                entry.hasTranscript && <span aria-hidden="true">·</span>}
+              {entry.hasTranscript && (
+                <span
+                  role="img"
+                  aria-label={t("podcast.has_transcript")}
+                  title={t("podcast.has_transcript")}
+                  className="inline-flex shrink-0 items-center text-primary/80"
+                  data-testid="podcast-transcript-badge"
+                >
+                  <Captions className="size-3.5" aria-hidden="true" />
+                </span>
               )}
             </div>
           )}

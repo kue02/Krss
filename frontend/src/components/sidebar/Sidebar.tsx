@@ -34,6 +34,7 @@ import { useFilterEditorStore } from "@/stores/filter-editor-store";
 import { FeedItem } from "./FeedItem";
 import { SmartViewFolder } from "./SmartViewFolder";
 import { ContentTypeSwitcher } from "./ContentTypeSwitcher";
+import { FavoritesSidebarFilters } from "@/components/favorites/FavoritesSidebarFilters";
 import {
   useFilterMutations,
   useFilters,
@@ -53,7 +54,12 @@ import {
 } from "@/hooks/useFolders";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useFeedMenuActions } from "@/hooks/useFeedMenuActions";
-import { useUnreadCounts, useStarredCount } from "@/hooks/useEntries";
+import {
+  useUnreadCounts,
+  useStarredCount,
+  useRecommendedCount,
+} from "@/hooks/useEntries";
+import { useFavoriteCount } from "@/hooks/useFavorites";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import {
   useAllCategoriesOpen,
@@ -61,7 +67,7 @@ import {
 } from "@/hooks/useCategoryState";
 import { useAuth } from "@/hooks/useAuth";
 import type { SelectionType } from "@/hooks/useSelection";
-import type { Folder, Feed, ContentType } from "@/types/api";
+import type { Folder, Feed, ContentType, ListViewType } from "@/types/api";
 import type { PluginView } from "@/plugins/types";
 import {
   useSidebarHotkeys,
@@ -73,21 +79,16 @@ import { queryClient } from "@/lib/queryClient";
 import { requestEntriesHeadSync } from "@/lib/entries-head-sync";
 import type { AppearanceSettings } from "@/types/settings";
 import {
+  contentTypesFromViewTypes,
+  normalizeAppearanceViewTypes,
+} from "@/lib/appearance-view-types";
+import {
   SidebarDndProvider,
   type DragEntity,
   type DropPosition,
   type DropTarget,
   type SidebarDndValue,
 } from "./sidebar-dnd";
-
-const defaultContentTypes: ContentType[] = [
-  "article",
-  "picture",
-  "notification",
-  "social",
-  "video",
-  "podcast",
-];
 
 // Per-contentType scroll position cache (module-level to survive unmount/remount)
 const sidebarScrollPositions = new Map<string, number>();
@@ -117,8 +118,8 @@ interface SidebarProps {
   onSelectFeed: (feedId: string) => void;
   onSelectFolder: (folderId: string, contentType?: ContentType) => void;
   onSelectStarred: () => void;
-  onSelectAll?: (contentType?: ContentType) => void;
-  contentType: ContentType;
+  onSelectAll?: (contentType?: ListViewType) => void;
+  contentType: ListViewType;
   appearanceSettings?: AppearanceSettings;
   /**
    * 56-28：插件注册的视图（`GET /api/plugins/views`）。缺省空数组 = 切换器上没有「插件」分组，
@@ -133,6 +134,9 @@ interface SidebarProps {
    * 手机默认关掉：底部内容轨已经是主入口，侧栏再放一份只会重复。
    */
   showContentTypeSwitcher?: boolean;
+  /** 收藏视图：当前是否停在收藏、以及切回收藏的回调（数量由本组件自己取） */
+  favoritesActive?: boolean;
+  onSelectFavorites?: () => void;
   /**
    * 移动端侧栏 Sheet 关掉自己（App 传下来的 closeSidebar）。
    * 设置/资料弹窗是从侧栏里打开的：不先关 Sheet，它的 touchmove/wheel 锁
@@ -184,6 +188,8 @@ function SidebarImpl({
   activePluginView,
   onSelectPluginView,
   showContentTypeSwitcher = true,
+  favoritesActive = false,
+  onSelectFavorites,
   onRequestClose,
 }: SidebarProps) {
   const { t } = useTranslation();
@@ -232,25 +238,24 @@ function SidebarImpl({
     }
   }, [unreadOnly]);
 
-  const visibleContentTypes = useMemo(() => {
-    const current = appearanceSettings?.contentTypes;
-    if (!current || current.length === 0) return defaultContentTypes;
-    return current.filter(
-      (type) =>
-        type === "article" ||
-        type === "picture" ||
-        type === "notification" ||
-        type === "social" ||
-        type === "video" ||
-        type === "podcast",
-    );
-  }, [appearanceSettings]);
+  const visibleViewTypes = useMemo(
+    () => normalizeAppearanceViewTypes(appearanceSettings?.contentTypes),
+    [appearanceSettings],
+  );
+  const visibleContentTypes = useMemo(
+    () => contentTypesFromViewTypes(visibleViewTypes),
+    [visibleViewTypes],
+  );
+
+  // 订阅/文件夹侧的操作只认真实类型；推荐视图回落 article（新增/归类/保存视图过滤）。
+  const feedContentType: ContentType =
+    contentType === "recommended" ? "article" : contentType;
 
   // Animation direction tracking:
   // 1. direction is a state (set synchronously in effect, BEFORE setTimeout)
   // 2. prevOrderIndexRef tracks contentType's orderIndex (not animatedContentType)
   // 3. animatedContentType update is delayed via setTimeout
-  const orderIndex = visibleContentTypes.indexOf(contentType);
+  const orderIndex = visibleContentTypes.indexOf(feedContentType);
   const prevOrderIndexRef = useRef(-1);
   const [isAnimationReady, setIsAnimationReady] = useState(false);
   const [direction, setDirection] = useState<1 | -1>(1);
@@ -288,16 +293,24 @@ function SidebarImpl({
   } = useFeedMenuActions();
 
   // Filter by content type - use animatedContentType to keep content in sync with animation
+  // 推荐视图是混排，不按类型筛订阅/文件夹。
   const folders = useMemo(
-    () => allFolders.filter((f) => f.type === animatedContentType),
+    () =>
+      animatedContentType === "recommended"
+        ? allFolders
+        : allFolders.filter((f) => f.type === animatedContentType),
     [allFolders, animatedContentType],
   );
   const feeds = useMemo(
-    () => allFeeds.filter((f) => f.type === animatedContentType),
+    () =>
+      animatedContentType === "recommended"
+        ? allFeeds
+        : allFeeds.filter((f) => f.type === animatedContentType),
     [allFeeds, animatedContentType],
   );
 
   const { data: unreadCountsData } = useUnreadCounts();
+  const recommendedCount = useRecommendedCount().data?.count ?? 0;
 
   const handleDeleteFolder = useCallback(
     (folderId: string) => {
@@ -949,7 +962,7 @@ function SidebarImpl({
     selection,
     onSelectFeed,
     onSelectFolder,
-    onAddFeed: onAddClick ? () => onAddClick(contentType) : undefined,
+    onAddFeed: onAddClick ? () => onAddClick(feedContentType) : undefined,
   });
 
   /**
@@ -1051,6 +1064,7 @@ function SidebarImpl({
 
   // 数量角标（用户 11-15）：星标只显示「当前内容类型」下的星标数（不再显示全部）
   const starredCountView = useStarredCount(contentType).data?.count ?? 0;
+  const favoritesCount = useFavoriteCount().data?.total ?? 0;
   const viewCounts = useViewCounts(contentType).data?.counts;
   // 视图可以固定只在某些内容类型下显示（用户 11-5）：没设 = 都显示（老行为）
   const savedViews = useMemo(
@@ -1058,7 +1072,7 @@ function SidebarImpl({
       (filterList ?? []).filter(
         (item) =>
           item.kind === "view" &&
-          (!item.contentTypes?.length || item.contentTypes.includes(contentType)),
+          (!item.contentTypes?.length || item.contentTypes.includes(feedContentType)),
       ),
     [filterList, contentType],
   );
@@ -1185,7 +1199,7 @@ function SidebarImpl({
       )}
     >
       <SidebarHeader
-        onAddClick={() => onAddClick?.(contentType)}
+        onAddClick={() => onAddClick?.(feedContentType)}
         onCreateFolder={() => setIsCreateFolderOpen(true)}
         mobile={isMobile}
       />
@@ -1194,16 +1208,28 @@ function SidebarImpl({
         <ContentTypeSwitcher
           contentType={contentType}
           counts={contentTypeCounts}
+          recommendedCount={recommendedCount}
           onSelect={(type) => onSelectAll?.(type)}
-          visibleContentTypes={visibleContentTypes}
+          visibleViewTypes={visibleViewTypes}
           pluginViews={pluginViews}
           activePluginView={activePluginView}
           onSelectPluginView={onSelectPluginView}
+          favoritesCount={favoritesCount}
+          favoritesActive={favoritesActive}
+          onSelectFavorites={onSelectFavorites}
         />
       ) : null}
 
       {/* Content */}
       <div className="relative flex-1 overflow-hidden">
+        {favoritesActive ? (
+          <SidebarScrollArea scrollKey="favorites-filters">
+            <FavoritesSidebarFilters
+              fallbackTotal={favoritesCount}
+              onSelectDone={isMobile ? onRequestClose : undefined}
+            />
+          </SidebarScrollArea>
+        ) : (
         <AnimatePresence initial={false} mode="popLayout">
           <motion.div
             key={animatedContentType}
@@ -1252,7 +1278,7 @@ function SidebarImpl({
                         count={viewCountOf(viewCounts, view.id)}
                         isActive={activeViewId === view.id}
                         isMobile={isMobile}
-                        contentType={contentType}
+                        contentType={feedContentType}
                         feeds={feeds}
                         folders={folders}
                         isFeedSelected={isFeedSelected}
@@ -1388,6 +1414,8 @@ function SidebarImpl({
             </SidebarScrollArea>
           </motion.div>
         </AnimatePresence>
+      
+        )}
       </div>
 
       <SidebarAccountBar
@@ -1423,7 +1451,7 @@ function SidebarImpl({
       <CreateFolderDialog
         open={isCreateFolderOpen}
         onOpenChange={setIsCreateFolderOpen}
-        contentType={contentType}
+        contentType={feedContentType}
       />
 
       <FolderOverridesDialog

@@ -57,6 +57,20 @@ func (mr *MockSettingsServiceMockRecorder) ClearAnubisCookies(ctx any) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClearAnubisCookies", reflect.TypeOf((*MockSettingsService)(nil).ClearAnubisCookies), ctx)
 }
 
+// ClearReadingProfileLearned mocks base method.
+func (m *MockSettingsService) ClearReadingProfileLearned(ctx context.Context) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClearReadingProfileLearned", ctx)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ClearReadingProfileLearned indicates an expected call of ClearReadingProfileLearned.
+func (mr *MockSettingsServiceMockRecorder) ClearReadingProfileLearned(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClearReadingProfileLearned", reflect.TypeOf((*MockSettingsService)(nil).ClearReadingProfileLearned), ctx)
+}
+
 // ExportSettings mocks base method.
 func (m *MockSettingsService) ExportSettings(ctx context.Context) (*service.SettingsExport, error) {
 	m.ctrl.T.Helper()
@@ -373,18 +387,18 @@ func (mr *MockSettingsServiceMockRecorder) SetNetworkSettings(ctx, settings any)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetNetworkSettings", reflect.TypeOf((*MockSettingsService)(nil).SetNetworkSettings), ctx, settings)
 }
 
-// SetReadingProfile mocks base method.
-func (m *MockSettingsService) SetReadingProfile(ctx context.Context, profile *service.ReadingProfile) error {
+// SetReadingProfileLearned mocks base method.
+func (m *MockSettingsService) SetReadingProfileLearned(ctx context.Context, learned, learnedAt string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SetReadingProfile", ctx, profile)
+	ret := m.ctrl.Call(m, "SetReadingProfileLearned", ctx, learned, learnedAt)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// SetReadingProfile indicates an expected call of SetReadingProfile.
-func (mr *MockSettingsServiceMockRecorder) SetReadingProfile(ctx, profile any) *gomock.Call {
+// SetReadingProfileLearned indicates an expected call of SetReadingProfileLearned.
+func (mr *MockSettingsServiceMockRecorder) SetReadingProfileLearned(ctx, learned, learnedAt any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetReadingProfile", reflect.TypeOf((*MockSettingsService)(nil).SetReadingProfile), ctx, profile)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetReadingProfileLearned", reflect.TypeOf((*MockSettingsService)(nil).SetReadingProfileLearned), ctx, learned, learnedAt)
 }
 
 // SetUISettings mocks base method.

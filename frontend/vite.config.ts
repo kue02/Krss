@@ -83,7 +83,7 @@ export default defineConfig({
           "*.svg",
         ],
         navigateFallback: "index.html",
-        navigateFallbackDenylist: [/^\/api/],
+        navigateFallbackDenylist: [/^\/api/, /^\/account\/unhuman/, /^\/zhihu-verify-proxy/],
         cleanupOutdatedCaches: true,
         // Workaround for Chrome 143+ ServiceWorkerAutoPreload regression (chromium #466790291)
         // Opt out of auto-preload by routing all requests through fetch-event
@@ -172,6 +172,9 @@ export default defineConfig({
     allowedHosts: true,
     proxy: {
       "/api": backendOrigin,
+      // 知乎安全验证同源内嵌代理：iframe 走 /account/unhuman，页面内接口走 /zhihu-verify-proxy
+      "/account/unhuman": backendOrigin,
+      "/zhihu-verify-proxy": backendOrigin,
       // MCP 出向端点在**后端**同源（生产就是同一个 origin）；dev 下不代理的话，
       // 界面里那份「客户端配置示例」给出的 http://localhost:5174/mcp 是个打不通的地址。
       "/mcp": backendOrigin,
@@ -190,6 +193,8 @@ export default defineConfig({
     port: 5188,
     proxy: {
       "/api": backendOrigin,
+      "/account/unhuman": backendOrigin,
+      "/zhihu-verify-proxy": backendOrigin,
       "/mcp": backendOrigin,
       "/icons": backendOrigin,
       // 自托管字体由后端 /fonts 提供；不代理会落到 SPA 兜底（返回 HTML），@font-face 加载失败

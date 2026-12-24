@@ -56,6 +56,10 @@ import { useRefreshReportWatcher } from "@/hooks/useRefreshReportWatcher";
 import { FilterEditorDialog } from "@/components/automation/FilterEditorDialog";
 import { FilterEntrySelectionBar } from "@/components/automation/FilterEntrySelectionBar";
 import { useFilterEntrySelectionStore } from "@/stores/filter-entry-selection-store";
+import { OpmlImportDialog } from "@/components/sidebar/OpmlImportDialog";
+import { FavoritesList } from "@/components/favorites/FavoritesList";
+import { FavoritesDetail } from "@/components/favorites/FavoritesDetail";
+import { FavoritesSourcesDialog } from "@/components/favorites/FavoritesSourcesDialog";
 import { PluginActionDialog } from "@/plugins/PluginSlot";
 import { PluginViewOutlet } from "@/plugins/PluginViewPane";
 import { usePluginViewRoute } from "@/plugins/usePluginViewRoute";
@@ -70,6 +74,7 @@ import {
   useSettingsModalStore,
   useProfileModalStore,
 } from "@/stores/settings-modal-store";
+import { useOpmlImportStore } from "@/stores/opml-import-store";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { refreshAllFeeds } from "@/api";
 import { ShortcutsHelpDialog } from "@/components/shortcuts/ShortcutsHelpDialog";
@@ -80,6 +85,7 @@ import {
   useShortcutsHelpOpen,
 } from "@/stores/shortcuts-store";
 import { useSelection, selectionToParams } from "@/hooks/useSelection";
+import { useFavoriteCount } from "@/hooks/useFavorites";
 import { useMarkAllAsRead, useEntry } from "@/hooks/useEntries";
 import { useMobileLayout } from "@/hooks/useMobileLayout";
 import { useMobileDocumentScrollMode } from "@/hooks/useMobileDocumentScrollMode";
@@ -100,6 +106,7 @@ import {
   applyIconRadiusToDocument,
   applyReduceMotionToDocument,
   applyUiScaleToDocument,
+  applyUiFontToDocument,
   refreshDeviceScopedSettings,
 } from "@/hooks/useUISettings";
 import { useRefreshStatus } from "@/hooks/useRefreshStatus";
@@ -111,16 +118,11 @@ import {
   headerBackgroundRoundedTopFor,
 } from "@/lib/article-pane-style";
 import { cn } from "@/lib/utils";
-import type { ContentType, Feed, Folder } from "@/types/api";
-
-const defaultContentTypes: ContentType[] = [
-  "article",
-  "picture",
-  "notification",
-  "social",
-  "video",
-  "podcast",
-];
+import type { ContentType, Feed, Folder, ListViewType } from "@/types/api";
+import {
+  contentTypesFromViewTypes,
+  normalizeAppearanceViewTypes,
+} from "@/lib/appearance-view-types";
 const LazyEntryContent = lazy(async () => {
   const module = await import("@/components/entry-content");
   return { default: module.EntryContent };
@@ -241,6 +243,8 @@ function AuthenticatedApp() {
     selectFeed,
     selectFolder,
     selectStarred,
+    selectFavorites,
+    selectFavorite,
     selectedEntryId,
     selectEntry,
     unreadOnly,
@@ -286,6 +290,8 @@ function AuthenticatedApp() {
   const { mutate: markAllAsRead } = useMarkAllAsRead();
   const [addFeedContentType, setAddFeedContentType] =
     useState<ContentType>("article");
+  const [favoritesSourcesOpen, setFavoritesSourcesOpen] = useState(false);
+  const favoriteCount = useFavoriteCount().data?.total ?? 0;
 
   // Poll refresh status and auto-invalidate entries when scheduled refresh completes
   useRefreshStatus();
@@ -473,6 +479,17 @@ function AuthenticatedApp() {
     selectStarred({ replace: true }, true);
   }, [selectStarred, closeSidebar]);
 
+  const handleSelectFavorites = useCallback(() => {
+    closeSidebar();
+    // 收藏视图没有未读筛选，也不属于当前内容类型；切过去直接清掉 entryId
+    selectFavorites({ replace: true });
+  }, [selectFavorites, closeSidebar]);
+
+  const handleOpenFavoriteSources = useCallback(
+    () => setFavoritesSourcesOpen(true),
+    [],
+  );
+
   const handleAddClick = useCallback(
     (ct: ContentType) => {
       setAddFeedContentType(ct);
@@ -491,7 +508,7 @@ function AuthenticatedApp() {
   }, [markAllAsRead, selection, contentType]);
 
   const handleSelectAll = useCallback(
-    (type?: ContentType) => {
+    (type?: ListViewType) => {
       jumpToTopOnWeb(
         selectionScrollKey({ type: "all" }, type ?? contentType),
       );
@@ -502,7 +519,7 @@ function AuthenticatedApp() {
   );
 
   const handleMobileTabSelect = useCallback(
-    (type: ContentType) => {
+    (type: ListViewType) => {
       // 用户 2026-11-22：第一次点当前 tab 回顶部，第二次才切到该类的「全部」。
       // 插件视图是路由上的一层覆盖；走「切全部」分支前先退出，否则 ?view= 会把新列表挡住。
       applyMobileTabTap({
@@ -557,6 +574,15 @@ function AuthenticatedApp() {
   useEffect(() => {
     applyUiScaleToDocument(uiScale);
   }, [uiScale]);
+
+  // 「界面字体」：中英可同一/分开，落到 <html> 的 --krss-ui-font-family；
+  // 依赖自托管字体列表，字体加载完后分体中文别名 @font-face 才能生成。
+  const uiFontFamily = useUISettingKey("uiFontFamily");
+  const uiFontFamilyCjk = useUISettingKey("uiFontFamilyCjk");
+  const localFonts = useLocalFonts();
+  useEffect(() => {
+    applyUiFontToDocument(uiFontFamily, uiFontFamilyCjk);
+  }, [uiFontFamily, uiFontFamilyCjk, localFonts]);
 
   // 悬浮目录（桌面第三栏）：位置/垂直比例/固定 —— 全部走 shared，跨设备同步。
   // 「进场默认展开」（tocDefaultExpanded）的设置项已随「文章目录」分组一起删掉，
@@ -626,26 +652,41 @@ function AuthenticatedApp() {
     };
   }, [t]);
 
-  const visibleContentTypes = useMemo(() => {
-    const current = appearanceSettings?.contentTypes;
-    if (!current || current.length === 0) return defaultContentTypes;
-    return current.filter(
-      (item) =>
-        item === "article" ||
-        item === "picture" ||
-        item === "notification" ||
-        item === "social" ||
-        item === "video" ||
-        item === "podcast",
-    );
-  }, [appearanceSettings]);
+  const visibleViewTypes = useMemo(
+    () => normalizeAppearanceViewTypes(appearanceSettings?.contentTypes),
+    [appearanceSettings],
+  );
+  const visibleContentTypes = useMemo(
+    () => contentTypesFromViewTypes(visibleViewTypes),
+    [visibleViewTypes],
+  );
+  const favoritesVisible = visibleViewTypes.includes("favorites");
 
   useEffect(() => {
-    if (!visibleContentTypes.includes(contentType)) {
-      const next = visibleContentTypes[0] ?? "article";
-      selectAll(next, { replace: true });
+    // 推荐视图始终可用，不受「隐藏内容类型」清单影响，也不回退到首档。
+    if (contentType === "recommended") return;
+    if (selection.type === "favorites") {
+      if (favoritesVisible) return;
+      const next = visibleContentTypes[0];
+      if (next) selectAll(next, { replace: true });
+      return;
     }
-  }, [visibleContentTypes, contentType, selectAll]);
+    if (!visibleContentTypes.includes(contentType)) {
+      const next = visibleContentTypes[0];
+      if (next) {
+        selectAll(next, { replace: true });
+      } else if (favoritesVisible) {
+        selectFavorites({ replace: true });
+      }
+    }
+  }, [
+    visibleContentTypes,
+    favoritesVisible,
+    contentType,
+    selection.type,
+    selectAll,
+    selectFavorites,
+  ]);
 
   const usesMobileDocumentScroll = isMobile && !isAddFeedPath(location);
   useMobileDocumentScrollMode({
@@ -874,8 +915,11 @@ function AuthenticatedApp() {
     if (isAppearanceLoading) {
       return <div className="h-full bg-background" />;
     }
-    const defaultType = visibleContentTypes[0] ?? "article";
-    return <Redirect to={`/all?type=${defaultType}`} replace />;
+    const defaultView = visibleViewTypes[0] ?? "article";
+    if (defaultView === "favorites") {
+      return <Redirect to="/favorites" replace />;
+    }
+    return <Redirect to={`/all?type=${defaultView}`} replace />;
   }
 
   // 等待 appearanceSettings 加载完成，避免显示默认三视图的闪烁
@@ -892,6 +936,8 @@ function AuthenticatedApp() {
       onSelectFolder={handleSelectFolder}
       onSelectStarred={handleSelectStarred}
       onSelectAll={handleSelectAll}
+      favoritesActive={selection.type === "favorites"}
+      onSelectFavorites={handleSelectFavorites}
       contentType={contentType}
       appearanceSettings={appearanceSettings}
       // 56-28：视图切换器里的「插件」分组（清单 / 当前选中 / 点击切换）
@@ -970,8 +1016,11 @@ function AuthenticatedApp() {
           <div className="min-h-0 flex-1 overflow-hidden pb-[calc(4.5rem+env(safe-area-inset-bottom))]">{pluginOutlet}</div>
           <MobileTabBar
             contentType={contentType}
-            visibleContentTypes={visibleContentTypes}
+            visibleViewTypes={visibleViewTypes}
             onSelect={handleMobileTabSelect}
+            favoritesActive={selection.type === "favorites"}
+            onSelectFavorites={handleSelectFavorites}
+            favoritesCount={favoriteCount}
           />
           <ScrollToTopZone />
           {contentType === "picture" && <Lightbox />}
@@ -1021,6 +1070,60 @@ function AuthenticatedApp() {
           <AddFeedPage
             onClose={handleCloseAddFeed}
             contentType={addFeedContentType}
+          />
+        </div>
+      );
+    } else if (selection.type === "favorites") {
+      mobileContent = (
+        <div className="mobile-reading-stack relative min-h-[var(--app-dvh)] w-screen max-w-full bg-background">
+          <section
+            className={cn(
+              "mobile-list-page min-h-[var(--app-dvh)] bg-background",
+              mobileView === "detail" && "pointer-events-none select-none",
+            )}
+            aria-hidden={mobileView === "detail"}
+            inert={mobileView === "detail" ? true : undefined}
+          >
+            <FavoritesList
+              selectedFavoriteId={selectedEntryId}
+              onSelectFavorite={(id) => selectFavorite(id)}
+              onOpenSources={handleOpenFavoriteSources}
+              isMobile
+              onMenuClick={openSidebar}
+            />
+          </section>
+          <section
+            className={cn(
+              "mobile-detail-page fixed inset-0 z-30 h-[100dvh] overflow-hidden bg-background",
+              isDetailInstantClose || mobileDetailNoMotion
+                ? "transition-none"
+                : "transition-transform duration-300 ease-out",
+              mobileView === "detail"
+                ? mobileDetailVertical
+                  ? "translate-y-0"
+                  : "translate-x-0"
+                : mobileDetailVertical
+                  ? "pointer-events-none translate-y-full"
+                  : "pointer-events-none translate-x-full",
+            )}
+            aria-hidden={mobileView !== "detail"}
+            inert={mobileView !== "detail" ? true : undefined}
+            onTransitionEnd={handleDetailTransitionEnd}
+          >
+            {retainedDetailEntryId ? (
+              <FavoritesDetail
+                favoriteId={retainedDetailEntryId}
+                onClose={handleMobileBack}
+                onBack={handleMobileBack}
+                isMobile
+              />
+            ) : (
+              <EntryContentPlaceholder message={t("favorites.select_item")} />
+            )}
+          </section>
+          <FavoritesSourcesDialog
+            open={favoritesSourcesOpen}
+            onOpenChange={setFavoritesSourcesOpen}
           />
         </div>
       );
@@ -1262,8 +1365,11 @@ function AuthenticatedApp() {
         {!isAddFeedPath(location) ? (
           <MobileTabBar
             contentType={contentType}
-            visibleContentTypes={visibleContentTypes}
+            visibleViewTypes={visibleViewTypes}
             onSelect={handleMobileTabSelect}
+            favoritesActive={selection.type === "favorites"}
+            onSelectFavorites={handleSelectFavorites}
+            favoritesCount={favoriteCount}
           />
         ) : null}
         <ScrollToTopZone />
@@ -1302,6 +1408,43 @@ function AuthenticatedApp() {
         hideList
         showSidebar={showSidebar}
       />
+    );
+  }
+
+  // Desktop favorites mode —— 三栏：收藏列表 + 收藏详情（数据不是 entries，单独一条分支）
+  if (selection.type === "favorites") {
+    return (
+      <>
+        <ThreeColumnLayout
+          sidebar={sidebarContent}
+          list={
+            <FavoritesList
+              selectedFavoriteId={selectedEntryId}
+              onSelectFavorite={(id) => selectFavorite(id)}
+              onOpenSources={handleOpenFavoriteSources}
+              isTablet={isTablet}
+              onToggleSidebar={toggleSidebarVisible}
+              sidebarVisible={sidebarVisible}
+            />
+          }
+          content={
+            <FavoritesDetail
+              favoriteId={selectedEntryId}
+              onClose={() => selectFavorite(null)}
+            />
+          }
+          showSidebar={showSidebar}
+        />
+        <FavoritesSourcesDialog
+          open={favoritesSourcesOpen}
+          onOpenChange={setFavoritesSourcesOpen}
+        />
+        <ShortcutsHelpDialog
+          open={isShortcutsOpen}
+          onOpenChange={(open) => shortcutsHelp.set(open)}
+        />
+        <SearchModal open={isSearchOpen} onOpenChange={setIsSearchOpen} />
+      </>
     );
   }
 
@@ -1667,6 +1810,8 @@ function App() {
   const setSettingsOpen = useSettingsModalStore((state) => state.setOpen);
   const isProfileOpen = useProfileModalStore((state) => state.open);
   const setProfileOpen = useProfileModalStore((state) => state.setOpen);
+  const isOpmlImportOpen = useOpmlImportStore((state) => state.open);
+  const setOpmlImportOpen = useOpmlImportStore((state) => state.setOpen);
   // 订阅「编辑」弹窗：挂在这里（与设置弹窗平级），不挂 Sidebar 里 ——
   // 弹窗要能从第一栏、第二栏、插件视图任一处唤起，挂在 Sidebar 里就到不了别处
   //（侧栏 2026-11-25 起改为常驻挂载、不再随开关卸载，但桌面端 Sidebar 只存在于第一栏，
@@ -1696,6 +1841,10 @@ function App() {
              */}
             <SettingsModal open={isSettingsOpen} onOpenChange={setSettingsOpen} />
             <ProfileModal open={isProfileOpen} onOpenChange={setProfileOpen} />
+            <OpmlImportDialog
+              open={isOpmlImportOpen}
+              onOpenChange={setOpmlImportOpen}
+            />
             <EditFeedDialog
               feed={editingFeed}
               open={editingFeed !== null}

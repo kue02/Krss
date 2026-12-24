@@ -21,6 +21,10 @@ import {
 } from "@/stores/image-dimensions-store";
 import { useEntrySourceJump } from "@/components/entry-list/entry-source-jump";
 import { MachineTranslatedBadge } from "@/components/entry-list/machine-translated-badge";
+import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "@/components/entry-list/EntryFeedbackButtons";
 import { useTranslationStore } from "@/stores/translation-store";
 import { useAISettings } from "@/hooks/useAISettings";
 import type { Entry, Feed } from "@/types/api";
@@ -264,7 +268,7 @@ export const PictureItem = memo(function PictureItem({
   );
 
   return (
-    <div className="p-1 sm:p-1.5">
+    <div className="group p-1 sm:p-1.5">
       <div
         className="group relative cursor-pointer"
         onClick={handleClick}
@@ -399,6 +403,11 @@ export const PictureItem = memo(function PictureItem({
                     <span className="shrink-0 tabular-nums">{publishedAt}</span>
                   </>
                 )}
+                {/* main 已在全视图露出反馈按钮：图片视图跟源名时间排在同一行 */}
+                <EntryFeedbackButtons
+                  entry={entry}
+                  className={cn("ml-1 self-center", entryFeedbackHoverClass)}
+                />
               </div>
             </div>
           </R18Blur>

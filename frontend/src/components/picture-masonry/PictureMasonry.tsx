@@ -157,6 +157,7 @@ function getSelectionKey(selection: SelectionType): string {
       return selection.folderId;
     case "all":
     case "starred":
+    case "favorites":
       return selection.type;
   }
 }
@@ -644,6 +645,8 @@ export function PictureMasonry({
         );
       case "starred":
         return t("entry_list.starred");
+      case "favorites":
+        return t("favorites.title");
     }
   }, [selection, feedsMap, foldersMap, t]);
 
@@ -664,6 +667,8 @@ export function PictureMasonry({
           )
           .reduce((sum, f) => sum + (counts[f.id] ?? 0), 0);
       case "starred":
+        return 0;
+      case "favorites":
         return 0;
     }
   }, [unreadCounts, selection, feeds, contentType]);

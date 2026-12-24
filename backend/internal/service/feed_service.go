@@ -1179,6 +1179,7 @@ func itemToEntry(feedID int64, item *gofeed.Item, ignoreDynamicTime bool) model.
 		}
 	}
 	entry.DurationSeconds = extractDurationSeconds(item)
+	entry.TranscriptSources = extractTranscriptSources(item)
 
 	content := item.Content
 	if content == "" {
@@ -1387,6 +1388,90 @@ func guessAudioMime(rawURL string) string {
 		return "audio/flac"
 	default:
 		return "audio/mpeg"
+	}
+}
+
+// extractTranscriptSources 提取 RSS <podcast:transcript>（Podcasting 2.0）声明的字幕来源。
+// gofeed 把带命名空间的标签放进 Extensions：前缀可能是 podcast，也可能是完整命名空间 URI；
+// 只要包含 podcastindex / podcast 就收，避免不同解析器前缀差异。支持 VTT/SRT/JSON，
+// 同一条目多格式/多语言全部保留（顺序保持 XML 出现顺序，拉取时再按优先级选）。
+func extractTranscriptSources(item *gofeed.Item) []model.PodcastTranscriptSource {
+	if item == nil || len(item.Extensions) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	out := make([]model.PodcastTranscriptSource, 0, 2)
+	add := func(attrs map[string]string) {
+		rawURL := strings.TrimSpace(attrs["url"])
+		if rawURL == "" {
+			return
+		}
+		typ := strings.ToLower(strings.TrimSpace(attrs["type"]))
+		if typ == "" {
+			typ = inferTranscriptTypeFromURL(rawURL)
+		}
+		if !isSupportedTranscriptType(typ) {
+			return
+		}
+		if _, ok := seen[rawURL]; ok {
+			return
+		}
+		seen[rawURL] = struct{}{}
+		out = append(out, model.PodcastTranscriptSource{
+			URL:      rawURL,
+			Type:     typ,
+			Language: strings.TrimSpace(attrs["language"]),
+			Rel:      strings.ToLower(strings.TrimSpace(attrs["rel"])),
+		})
+	}
+	for ns, children := range item.Extensions {
+		lns := strings.ToLower(ns)
+		if !strings.Contains(lns, "podcast") {
+			continue
+		}
+		for name, exts := range children {
+			if strings.ToLower(name) != "transcript" {
+				continue
+			}
+			for _, ext := range exts {
+				add(ext.Attrs)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func inferTranscriptTypeFromURL(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	path := strings.ToLower(u.Path)
+	switch {
+	case strings.HasSuffix(path, ".vtt"):
+		return "text/vtt"
+	case strings.HasSuffix(path, ".srt"):
+		return "application/srt"
+	case strings.HasSuffix(path, ".json"):
+		return "application/json"
+	default:
+		return ""
+	}
+}
+
+func isSupportedTranscriptType(typ string) bool {
+	typ = strings.ToLower(strings.TrimSpace(typ))
+	switch {
+	case strings.Contains(typ, "vtt"),
+		strings.Contains(typ, "srt"),
+		strings.Contains(typ, "subrip"),
+		strings.Contains(typ, "json"):
+		return true
+	default:
+		return false
 	}
 }
 

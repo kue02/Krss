@@ -44,6 +44,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { RefreshCw } from "lucide-react";
+import { useBottomScrollBlank } from "@/components/entry-list/useBottomScrollBlank";
 
 interface VideoDetailProps {
   entryId: string;
@@ -66,6 +67,8 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
   const extraHosts = useUISettingKey("iframeVideoHosts") ?? [];
+  // 默认「播完再标已读」：打开详情先不标；播放结束才标。关闭时恢复「打开即读」。
+  const markReadOnFinish = useUISettingKey("videoMarkReadOnFinish") !== false;
 
   const feed = useMemo(
     () => (entry ? feeds.find((item) => item.id === entry.feedId) : undefined),
@@ -131,18 +134,26 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
     isTranslating,
   });
 
-  // 打开详情即标已读（视频视图没有正文滚动标已读，进入即读）。
+  // 打开详情标已读（视频视图没有正文滚动标已读）——仅在「播完再标已读」关闭时适用。
   // 只对「每个条目首次进入」执行一次：用 ref 记住已处理过的 entryId，
   // 用户随后手动点「标为未读」（entry.read 变 false）时，此 effect 不会又把条目翻回已读。
   const autoReadEntryRef = useRef<string | null>(null);
+  const detailScrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!entry) return;
     if (autoReadEntryRef.current === entry.id) return;
     autoReadEntryRef.current = entry.id;
+    if (markReadOnFinish) return;
     if (!entry.read) {
       markAsRead({ id: entry.id, read: true, skipInvalidate: true });
     }
-  }, [entry, markAsRead]);
+  }, [entry, markAsRead, markReadOnFinish]);
+
+  // 播完自动标已读（仅「播完再标已读」开启时；默认开）
+  const handleVideoEnded = () => {
+    if (!markReadOnFinish || !entry || entry.read) return;
+    markAsRead({ id: entry.id, read: true, skipInvalidate: true });
+  };
 
   const authedThumbnail = useAuthedImageUrl(
     entry?.thumbnailUrl
@@ -260,6 +271,11 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
     });
   }
 
+  const detailBottomBlank = useBottomScrollBlank({
+    scrollRef: detailScrollRef,
+    depsKey: `${entryId}:${showOriginalSite ? 1 : 0}:${isWide ? 1 : 0}`,
+  });
+
   return (
     <div className="flex h-full flex-col bg-background">
       {entry ? (
@@ -295,7 +311,7 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
       />
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={detailScrollRef} className="min-h-0 flex-1 overflow-y-auto">
         {isLoading ? (
           <div className="flex h-full items-center justify-center py-16">
             <div className="size-6 animate-spin rounded-full border-2 border-muted-foreground/20 border-t-muted-foreground/60" />
@@ -343,6 +359,7 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
                 onToggleWide={() => setIsWide((value) => !value)}
                 wideLabel={t("video.wide")}
                 exitWideLabel={t("video.exit_wide")}
+                onEnded={handleVideoEnded}
                 className="my-0"
               />
             ) : isBilibili && biliPlayer === "native" && entry.url ? (
@@ -352,6 +369,7 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
                 poster={authedThumbnail}
                 wide={isWide}
                 onToggleWide={() => setIsWide((value) => !value)}
+                onEnded={handleVideoEnded}
                 className="my-0"
               />
             ) : iframeSrc ? (
@@ -466,6 +484,13 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
               }}
             />
           </div>
+        )}
+        {detailBottomBlank > 0 && (
+          <div
+            aria-hidden="true"
+            data-testid="scroll-bottom-blank"
+            style={{ height: detailBottomBlank }}
+          />
         )}
       </div>
     </div>

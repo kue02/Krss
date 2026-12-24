@@ -429,6 +429,20 @@ body {
   word-break: break-all;
 }
 
+button.zh-qr-link {
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+button.zh-qr-link:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
 .zh-qr-close {
   font: inherit;
   font-size: 12px;

@@ -4,6 +4,9 @@ import {
   AlertCircle,
   Check,
   ChevronDown,
+  Download,
+  ListChecks,
+  ListPlus,
   Timer,
   Volume1,
   Volume2,
@@ -11,9 +14,10 @@ import {
 } from "lucide-react";
 import { Button, Popover, Slider } from "@heroui/react";
 import { cn } from "@/lib/utils";
-import { HeadphonesIcon } from "@/components/ui/icons";
+import { downloadPodcastEpisode } from "@/lib/podcast-download";
 import { formatDuration } from "@/components/video/video-duration";
 import { usePodcastProgress } from "@/hooks/usePodcastProgress";
+import { showToast } from "@/stores/toast-store";
 import {
   PODCAST_RATES,
   PODCAST_SLEEP_OPTIONS,
@@ -224,7 +228,7 @@ function PodcastVolumeControl() {
   const VolumeIcon = silent ? VolumeX : volume < 0.5 ? Volume1 : Volume2;
 
   return (
-    <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
+    <div className="order-4 ml-auto hidden shrink-0 items-center gap-0.5 sm:order-none sm:flex sm:gap-1">
       <Button
         isIconOnly
         size="sm"
@@ -263,8 +267,8 @@ function PodcastVolumeControl() {
 
 /**
  * 播客详情页的播放器面板（issue #13）：
- * 快退 / 播放 / 快进固定一组（桌面靠左、移动居中），细线进度占满宽度、时间放在进度条下方两端；
- * 倍速、自动续播、定时关闭、音量统一收在底部同一行（移动端自动把队列标签收成图标）。
+ * 快退 / 播放 / 快进固定一组（桌面靠左、移动居中置顶），细线进度占满宽度、时间放在进度条下方两端；
+ * 底部一行：倍速、自动续播、定时、队列、下载、音量（移动端隐藏音量，五项按钮沿用同一 ghost 风格）。
  * 播放状态由全局 store 驱动。
  */
 export function PodcastPlayerPanel({
@@ -284,6 +288,10 @@ export function PodcastPlayerPanel({
   const seek = usePodcastPlayerStore((s) => s.seek);
   const seekBy = usePodcastPlayerStore((s) => s.seekBy);
   const retry = usePodcastPlayerStore((s) => s.retry);
+  const toggleQueue = usePodcastPlayerStore((s) => s.toggleQueue);
+  const inQueue = usePodcastPlayerStore((s) =>
+    s.queue.some((item) => item.entryId === entry.id),
+  );
 
   const { data: progressData } = usePodcastProgress();
   const saved = progressData?.progress?.[entry.id];
@@ -313,16 +321,6 @@ export function PodcastPlayerPanel({
     return playing ? t("podcast.pause_episode") : t("podcast.resume");
   }, [isCurrent, playing, saved, completed, t]);
 
-  const statusLabel = isCurrent && playing
-    ? t("podcast.now_playing")
-    : completed
-      ? t("podcast.completed")
-      : saved && saved.position > 1
-        ? t("podcast.progress", {
-            time: formatDuration(saved.position) ?? "0:00",
-          })
-        : null;
-
   const handleMainAction = () => {
     if (!canPlay) return;
     if (isCurrent) {
@@ -340,21 +338,6 @@ export function PodcastPlayerPanel({
         className,
       )}
     >
-      {/* 播放器抬头：节目图标 + 节目名 + 当前状态 */}
-      <div className="flex min-w-0 items-center gap-2.5">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-secondary text-foreground">
-          <HeadphonesIcon className="size-[18px]" />
-        </span>
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
-          {feed?.title?.trim() || t("podcast.title")}
-        </span>
-        {statusLabel && (
-          <span className="shrink-0 truncate text-xs tabular-nums text-muted-foreground">
-            {statusLabel}
-          </span>
-        )}
-      </div>
-
       <PodcastAudioPlayer
         playing={isCurrent && playing}
         buffering={buffering}
@@ -372,11 +355,57 @@ export function PodcastPlayerPanel({
         onSkipForward={() => seekBy(15)}
       />
 
-      {/* 次级操作一行：倍速、自动续播、定时关闭、音量 */}
-      <div className="flex min-w-0 items-center gap-1 sm:gap-1.5">
+      {/* 次级操作：倍速、自动续播、定时关闭、队列/下载、音量；移动端放不下时自动折成两行 */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-2 sm:flex-nowrap sm:gap-1.5">
         <PodcastRatePopover />
         <PodcastAutoPlayPopover compact className="h-8" />
         <PodcastSleepTimerPopover />
+        {entry.enclosureUrl && (
+          <div className="order-5 flex shrink-0 items-center gap-1 sm:order-none sm:gap-1.5">
+            <Button
+              size="sm"
+              variant={inQueue ? "secondary" : "ghost"}
+              aria-label={
+                inQueue
+                  ? t("podcast.remove_from_queue")
+                  : t("podcast.add_to_queue")
+              }
+              className={cn(
+                "h-8 shrink-0 gap-1.5 rounded-full px-2.5 text-xs font-medium",
+                !inQueue && "text-muted-foreground",
+              )}
+              onPress={() => {
+                const result = toggleQueue(entry, feed);
+                if (result === "added") showToast(t("podcast.added_to_queue"));
+                else if (result === "removed")
+                  showToast(t("podcast.removed_from_queue"));
+              }}
+            >
+              {inQueue ? (
+                <ListChecks className="size-4 shrink-0" />
+              ) : (
+                <ListPlus className="size-4 shrink-0" />
+              )}
+              <span>
+                {inQueue ? t("podcast.in_queue") : t("podcast.add_to_queue")}
+              </span>
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={t("podcast.download")}
+              className="h-8 shrink-0 gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground"
+              onPress={() => {
+                if (downloadPodcastEpisode(entry)) {
+                  showToast(t("podcast.download_started"));
+                }
+              }}
+            >
+              <Download className="size-4 shrink-0" />
+              <span>{t("podcast.download")}</span>
+            </Button>
+          </div>
+        )}
         <PodcastVolumeControl />
       </div>
 

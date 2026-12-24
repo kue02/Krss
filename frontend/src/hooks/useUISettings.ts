@@ -32,6 +32,7 @@ import {
   sanitizeReadingStyle,
   type ReadingStyleSettings,
 } from "@/lib/reading-style";
+import { resolveReadingFontPair } from "@/lib/reading-fonts";
 
 export type CardImageSize = "none" | "small" | "large";
 export type ScrollReadOverride = "inherit" | "on" | "off";
@@ -177,9 +178,9 @@ export type UnreadStyle = "badge" | "dot" | "dim";
  */
 export type SidebarFeedAppearance = "default" | "name_and_site";
 /**
- * 视图切换器样式（2026-12-24 用户需求，默认 panel = 当前新版）：
- *   classic = 之前样式：桌面侧栏分段胶囊 + 移动端贴底通栏
- *   panel   = 目前样式：桌面「当前视图条 + 视图面板」+ 移动端悬浮胶囊
+ * 视图切换器样式（2026-12-24 用户需求，默认 classic = 经典）：
+ *   classic = 经典：桌面侧栏分段胶囊 + 移动端贴底通栏
+ *   panel   = 面板：桌面「当前视图条 + 视图面板」+ 移动端悬浮胶囊
  * 桌面与移动端共用这一个共享设置。
  */
 export type ViewSwitcherStyle = "classic" | "panel";
@@ -191,7 +192,7 @@ interface UISettings {
   /**
    * 第三栏（正文栏）白色背景（2026-12-23 用户需求，默认开 = 现状）：
    * 开 = 正文栏是一张 bg-card 白色圆角卡片（带阴影，浮在页面底色上）；
-   * 关 = 正文栏透明、去阴影，只透出页面底色。作用于桌面三栏/覆盖模式的正文卡片。
+   * 关 = 正文栏背景透明，阴影保留，透出页面底色。作用于桌面三栏/覆盖模式的正文卡片。
    */
   contentPanelBackground: boolean;
   /** 视图切换器样式（见 ViewSwitcherStyle）：桌面侧栏与移动端底栏共用。 */
@@ -228,6 +229,16 @@ interface UISettings {
   videoColumns: VideoColumns;
   /** 视频视图布局形态：grid（多列缩略图墙） / list（横向列表，每行一个）。 */
   videoLayout: VideoLayout;
+  /**
+   * 视频「播完再标已读」（默认开）：开启时打开详情不立刻标已读，视频播放结束才标；
+   * 关闭则回到原逻辑（打开详情即标已读）。
+   */
+  videoMarkReadOnFinish: boolean;
+  /**
+   * 播客「播完再标已读」（默认开）：开启时打开详情不立刻标已读，单集播完才标；
+   * 关闭则回到原逻辑（打开详情即标已读）。
+   */
+  podcastMarkReadOnFinish: boolean;
   /**
    * 28-7a：图片视图「悬停大图」档的尺寸自定义（用户 2026-09-25）。
    * 两个维度各自二选一，互不绑定，可混搭：
@@ -417,6 +428,13 @@ interface UISettings {
   showLineNumbers: boolean;
   /** 界面整体缩放：改的是 rem 基准字号，1 = 标准（对应 16px） */
   uiScale: number;
+  /** 界面字体（英文/主字体 token）："" = 跟随系统主题；作用于侧栏、按钮、设置等 UI 文字 */
+  uiFontFamily: string;
+  /**
+   * 界面中文字体 token：undefined = 与英文字体同一字体；"" = 中文跟随系统主题（显式值，
+   * 不能当未设置丢弃）；其它取值同 uiFontFamily。
+   */
+  uiFontFamilyCjk?: string;
   /** 56：文本朗读语速倍率（0.5–2，默认 1） */
   ttsRate: number;
   /** 56：文本朗读首选语音（SpeechSynthesisVoice.voiceURI；空 = 跟随系统默认） */
@@ -576,6 +594,8 @@ export const DEVICE_SCOPED_UI_KEYS = [
   "feedColWidth",
   "entryColWidth",
   "uiScale",
+  "uiFontFamily",
+  "uiFontFamilyCjk",
   "sidebarVisible",
   "ttsRate",
   "ttsVoiceURI",
@@ -600,6 +620,9 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "feedColWidth",
   "entryColWidth",
   "uiScale",
+  // 界面字体：改完整个界面当场换字，不弹「已保存」
+  "uiFontFamily",
+  "uiFontFamilyCjk",
   // 切档位 / 切样式类
   "pictureLayout",
   "articleLayout",
@@ -645,7 +668,7 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "tocPinned",
   // 第三栏白色背景：开关一按正文栏马上去掉/恢复白底，效果当场可见
   "contentPanelBackground",
-  // 视图切换器样式：切「之前 / 目前」时侧栏与移动底栏当场换样，不必弹保存提示
+  // 视图切换器样式：切「经典 / 面板」时侧栏与移动底栏当场换样，不必弹保存提示
   "viewSwitcherStyle",
 ]);
 
@@ -662,7 +685,10 @@ export interface UISettingsPackageShape {
  * 不在 defaultUISettings 里、默认值是 `undefined` 的键 —— 类型不可能从默认值推出来，
  * 必须在这里显式放行，否则会被下面的类型闸门当成「脏值」丢掉。
  */
-const OPTIONAL_UI_KEYS = new Set<string>(["scrollReadMode"]);
+const OPTIONAL_UI_KEYS = new Set<string>([
+  "scrollReadMode",
+  "uiFontFamilyCjk",
+]);
 
 /**
  * 默认值是字符串、但**允许显式 `null`** 的键。
@@ -777,6 +803,12 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
       out.readingStyle = sanitizeReadingStyle(value);
       continue;
     }
+    // 界面中英文字体：默认 undefined 的可选键，且 "" 是「中文跟随系统」的显式值，
+    // 必须在类型闸门前特判放行、按字符串截断保留空串。
+    if (key === "uiFontFamily" || key === "uiFontFamilyCjk") {
+      if (typeof value === "string") out[key] = value.trim().slice(0, 200);
+      continue;
+    }
     // 视频列数默认是字符串 "auto"，但历史/跨设备值可能是数字 2–6：类型闸门会按
     // fallback 的 string 把数字全丢掉，所以这里先特判放行，再由 sanitizeVideoLayoutBag 校验。
     if (key === "videoColumns") {
@@ -805,7 +837,7 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
       if (value === "all" || value === "above") out[key] = value;
       continue;
     }
-    // 视图切换器样式：只认 classic / panel，脏值丢弃回落默认 panel。
+    // 视图切换器样式：只认 classic / panel，脏值丢弃回落默认 classic。
     if (key === "viewSwitcherStyle") {
       if (value === "classic" || value === "panel") out[key] = value;
       continue;
@@ -959,10 +991,10 @@ export const defaultUISettings: UISettings = {
   feedColWidth: 256,
   entryColWidth: 336,
   sidebarVisible: true,
-  // 第三栏（正文栏）白色卡片底：默认开 = 现状；关掉透出页面底色
+  // 第三栏（正文栏）白色卡片底：默认开 = 现状；关掉只把背景改透明，阴影保留
   contentPanelBackground: true,
-  // 视图切换器：默认目前样式（当前视图条 + 视图面板 / 悬浮胶囊）
-  viewSwitcherStyle: "panel",
+  // 视图切换器：默认经典（分段胶囊 / 贴底通栏）
+  viewSwitcherStyle: "classic",
   pictureLayout: "grid",
   // 多图叠加：默认开（保持一条目一格，多图叠成一摞）；关掉则每条图片单独占一格
   pictureMultiStack: true,
@@ -970,6 +1002,9 @@ export const defaultUISettings: UISettings = {
   videoColumns: "auto",
   // 视频视图布局：默认网格（原版观感），可切「横向列表（每行一个）」。
   videoLayout: "grid",
+  // 视频 / 播客：默认「播完再标已读」（用户 2026-12-23 要求，置为默认）
+  videoMarkReadOnFinish: true,
+  podcastMarkReadOnFinish: true,
   hoverRowHeight: "compact",
   articleListRowHeight: "compact",
   articleQuickActionMode: "expand",
@@ -1047,6 +1082,7 @@ export const defaultUISettings: UISettings = {
   accentColor: "#000000",
   showLineNumbers: false,
   uiScale: 1,
+  uiFontFamily: "",
   ttsRate: 1,
   ttsVoiceURI: "",
   ttsEngine: "browser",
@@ -1765,6 +1801,42 @@ export function applyUiScaleToDocument(scale: number): void {
   if (typeof document === "undefined") return;
   const safe = Number.isFinite(scale) && scale > 0.5 && scale < 2 ? scale : 1;
   document.documentElement.style.fontSize = `${16 * safe}px`;
+}
+
+/** 界面分体中文字体别名 @font-face 的 <style> 节点 id（单例，便于更新/移除）。 */
+const UI_FONT_FACE_STYLE_ID = "krss-ui-font-face";
+
+/**
+ * 把「界面字体」落到 <html> 的 `--krss-ui-font-family` 内联变量上（index.css 的 body
+ * 字体读取它）；默认值移除变量回到系统字体栈。分体中文别名 @font-face 注入独立 <style>。
+ */
+export function applyUiFontToDocument(latin: unknown, cjk?: unknown): void {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  const pair = resolveReadingFontPair(latin, cjk);
+  let faceNode = document.getElementById(UI_FONT_FACE_STYLE_ID) as
+    | HTMLStyleElement
+    | null;
+
+  if (!pair?.fontFamily) {
+    root.style.removeProperty("--krss-ui-font-family");
+    faceNode?.remove();
+    return;
+  }
+
+  if (pair.fontFaceCss) {
+    if (!faceNode) {
+      faceNode = document.createElement("style");
+      faceNode.id = UI_FONT_FACE_STYLE_ID;
+      document.head.appendChild(faceNode);
+    }
+    if (faceNode.textContent !== pair.fontFaceCss) {
+      faceNode.textContent = pair.fontFaceCss;
+    }
+  } else {
+    faceNode?.remove();
+  }
+  root.style.setProperty("--krss-ui-font-family", pair.fontFamily);
 }
 
 /** 把「引文样式」落到 <html data-quote-style> 上，供 CSS 统一处理（正文与时间线卡片共用） */

@@ -9,7 +9,8 @@ import "time"
 // Confidence：两次答案里有值的那个置信度；
 // Model：判定所用模型；
 // ProfileHash：画像 SHA-256 前 16 位，用于判断判定是否过期；
-// DecidedAt：判定时间。
+// DecidedAt：判定时间；
+// Topic：命中画像 interests 拆出的主题原文（迁移 54；none/越界/仅 0–1 条时为空串）。
 type EntryAIDecision struct {
 	EntryID     int64
 	Want        float64
@@ -17,5 +18,6 @@ type EntryAIDecision struct {
 	Confidence  float64
 	Model       string
 	ProfileHash string
+	Topic       string
 	DecidedAt   time.Time
 }

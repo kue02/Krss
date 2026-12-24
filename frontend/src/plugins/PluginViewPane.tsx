@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Button, Chip } from "@heroui/react";
@@ -6,6 +6,7 @@ import { X } from "lucide-react";
 import { listEntries, searchEntries } from "@/api";
 import { useFeeds } from "@/hooks/useFeeds";
 import { EntryListItem } from "@/components/entry-list/EntryListItem";
+import { useBottomScrollBlank } from "@/components/entry-list/useBottomScrollBlank";
 import { NotificationTimeline } from "@/components/entry-list/NotificationTimeline";
 import {
   DEFAULT_TIMELINE_COLLAPSE,
@@ -163,6 +164,21 @@ function DeclarativePluginView({
 
   const isLoading = search ? searchQuery.isLoading : listQuery.isLoading;
 
+  const timelineScrollRef = useRef<HTMLDivElement | null>(null);
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const entriesKey = entries.map((item) => item.id).join(",");
+  const scrollDepsKey = `${layout}:${search}:${isLoading}:${entriesKey}`;
+  const timelineBlank = useBottomScrollBlank({
+    scrollRef: timelineScrollRef,
+    depsKey: scrollDepsKey,
+    enabled: layout === "timeline" && !isLoading && entries.length > 0,
+  });
+  const listBlank = useBottomScrollBlank({
+    scrollRef: listScrollRef,
+    depsKey: scrollDepsKey,
+    enabled: layout !== "timeline" && !isLoading && entries.length > 0,
+  });
+
   const handleSelect = useCallback(
     (entryId: string) => {
       onSelectEntry?.(entryId);
@@ -188,7 +204,7 @@ function DeclarativePluginView({
 
   if (layout === "timeline") {
     return (
-      <div className="h-full overflow-y-auto px-3 py-2">
+      <div ref={timelineScrollRef} className="h-full overflow-y-auto px-3 py-2">
         <NotificationTimeline
           entries={entries}
           feeds={feedsById}
@@ -199,12 +215,19 @@ function DeclarativePluginView({
           autoTranslate={false}
           targetLanguage="zh-CN"
         />
+        {timelineBlank > 0 && (
+          <div
+            data-testid="scroll-bottom-blank"
+            aria-hidden="true"
+            style={{ height: timelineBlank }}
+          />
+        )}
       </div>
     );
   }
 
   return (
-    <div className="h-full overflow-y-auto p-2">
+    <div ref={listScrollRef} className="h-full overflow-y-auto p-2">
       <div
         className={cn(
           layout === "grid"
@@ -222,6 +245,13 @@ function DeclarativePluginView({
           />
         ))}
       </div>
+      {listBlank > 0 && (
+        <div
+          data-testid="scroll-bottom-blank"
+          aria-hidden="true"
+          style={{ height: listBlank }}
+        />
+      )}
     </div>
   );
 }

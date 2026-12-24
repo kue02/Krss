@@ -95,6 +95,30 @@ describe("Select", () => {
     expect(screen.getByTestId("value").textContent).toBe("<empty>");
   });
 
+  it("选项带 icon 时，触发器当前值和下拉项都显示图标", async () => {
+    render(
+      <Select
+        ariaLabel="内容形态"
+        value="video"
+        options={[
+          {
+            value: "video",
+            label: "视频",
+            icon: <svg data-testid="kind-icon" />,
+          },
+          { value: "article", label: "文章", icon: <svg data-testid="kind-icon" /> },
+        ]}
+        onChange={() => {}}
+      />,
+    );
+    // 触发器上的当前值带图标
+    expect(screen.getAllByTestId("kind-icon")).toHaveLength(1);
+    await open("内容形态");
+    // 展开后两个选项各有一个图标
+    expect(await screen.findAllByTestId("kind-icon")).toHaveLength(3);
+    expect(screen.getByRole("option", { name: "文章" })).toBeTruthy();
+  });
+
   it("平铺 options 照旧可用（老调用方不回归）", async () => {
     const seen: string[] = [];
     render(

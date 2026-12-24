@@ -38,6 +38,9 @@ vi.mock("react-i18next", () => ({
 }));
 
 vi.mock("@/hooks/useEntries", () => ({
+    useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useSetInterested: () => ({ mutate: vi.fn() }),
+    useRecommendedCount: () => ({ data: { count: 0 } }),
   useEntriesInfinite: vi.fn(),
   useEntryCount: vi.fn(() => ({ data: undefined })),
   useUnreadCounts: vi.fn(() => ({ data: undefined })),
@@ -125,9 +128,31 @@ vi.mock("./EntryListItem", async () => {
 });
 
 vi.mock("./EntryListHeader", () => ({
-  // 把头部未读数摊到 DOM 上，便于断言「文件夹子树」的计数口径。
-  EntryListHeader: ({ unreadCount }: { unreadCount: number }) => (
-    <div data-testid="header-unread">{unreadCount}</div>
+  // 把头部未读数摊到 DOM 上，便于断言「文件夹子树」的计数口径；
+  // titleHint / unreadOnly 摊到 data-*，供推荐视图测试断言。
+  EntryListHeader: ({
+    unreadCount,
+    titleHint,
+    unreadOnly,
+    onToggleUnreadOnly,
+  }: {
+    unreadCount: number;
+    titleHint?: string;
+    unreadOnly?: boolean;
+    onToggleUnreadOnly?: () => void;
+  }) => (
+    <div>
+      <div data-testid="header-unread">{unreadCount}</div>
+      <div
+        data-testid="header-props"
+        data-hint={titleHint ?? ""}
+        data-unread-only={String(Boolean(unreadOnly))}
+      />
+      <button
+        data-testid="toggle-unread-only"
+        onClick={() => onToggleUnreadOnly?.()}
+      />
+    </div>
   ),
 }));
 
@@ -196,7 +221,7 @@ vi.mock("./NotificationCards", () => ({
 import { EntryList } from "./EntryList";
 import { setUISetting } from "@/hooks/useUISettings";
 import { entryListScrollPositions } from "./scroll-key";
-import { useEntriesInfinite, useUnreadCounts } from "@/hooks/useEntries";
+import { useEntriesInfinite, useEntryCount, useUnreadCounts } from "@/hooks/useEntries";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useFolders } from "@/hooks/useFolders";
 import { selectionToParams } from "@/hooks/useSelection";
@@ -1827,5 +1852,232 @@ describe("文件夹子树未读数（用户 2026-11-24 bug1）", () => {
 
     // 根 1 + 孙级 2 = 3；social 的 5 不算，且不能因为只查直接子级漏掉孙级。
     expect(screen.getByTestId("header-unread").textContent).toBe("3");
+  });
+});
+
+
+describe("EntryList 推荐视图回归普通未读两态（v3 验收返工）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    entryListScrollPositions.clear();
+    useFilterViewStore.getState().setMutedOnly(false);
+    vi.mocked(useAISettings).mockReturnValue({
+      data: { autoTranslate: false, summaryLanguage: "zh-CN" },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+  });
+
+  function mockRecommended(entries: Entry[], recommendation: {
+    decided: number;
+    total: number;
+    candidateTotal: number;
+    profileEmpty: boolean;
+    basic: boolean;
+  }) {
+    vi.mocked(useEntriesInfinite).mockReturnValue({
+      data: { pages: [{ entries, hasMore: false, recommendation }] },
+      fetchNextPage: vi.fn(),
+      hasNextPage: false,
+      isFetchingNextPage: false,
+      isLoading: false,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+  }
+
+  function headerProps() {
+    return screen.getByTestId("header-props").dataset;
+  }
+
+  it("只看未读（unreadOnly=true）：只传 unreadOnly、不传 readFilter；已读/感兴趣/不感兴趣条目都留原位不即时摘出", () => {
+    const unread = makeEntry("u1");
+    const justRead = { ...makeEntry("r1"), read: true };
+    const interested = {
+      ...makeEntry("i1"),
+      read: true,
+      interested: true,
+    };
+    const notInterested = {
+      ...makeEntry("n1"),
+      read: true,
+      notInterested: true,
+    };
+    mockRecommended([unread, justRead, interested, notInterested], {
+      decided: 2,
+      total: 4,
+      candidateTotal: 4,
+      profileEmpty: false,
+      basic: false,
+    });
+
+    render(
+      <EntryList
+        {...defaultProps}
+        unreadOnly
+        contentType="recommended"
+        selectedEntryId="r1"
+      />,
+    );
+
+    const params = vi.mocked(useEntriesInfinite).mock.calls.at(-1)?.[0];
+    expect(params?.unreadOnly).toBe(true);
+    expect(params).not.toHaveProperty("readFilter");
+    expect(headerProps().unreadOnly).toBe("true");
+
+    const ids = mockRenderedEntryListItem.mock.calls.map((c) => c[0]);
+    expect(ids).toContain("u1");
+    // 点开/标已读后只变已读态，不因 read=true 立刻消失
+    expect(ids).toContain("r1");
+    // 感兴趣 / 不感兴趣只打标 + 标已读，不即时摘出列表（走 22-3 deferred-removal）
+    expect(ids).toContain("i1");
+    expect(ids).toContain("n1");
+
+    // 顶栏复用普通视图两态未读切换
+    fireEvent.click(screen.getByTestId("toggle-unread-only"));
+    expect(defaultProps.onToggleUnreadOnly).toHaveBeenCalledTimes(1);
+  });
+
+  it("全部（unreadOnly=false）：请求 unreadOnly=false、不传 readFilter；已读/感兴趣/不感兴趣全部保留展示", () => {
+    const read = { ...makeEntry("r1"), read: true };
+    const interested = {
+      ...makeEntry("i1"),
+      read: true,
+      interested: true,
+    };
+    const notInterested = {
+      ...makeEntry("n1"),
+      read: true,
+      notInterested: true,
+    };
+    mockRecommended([read, interested, notInterested], {
+      decided: 2,
+      total: 3,
+      candidateTotal: 1,
+      profileEmpty: false,
+      basic: false,
+    });
+
+    render(<EntryList {...defaultProps} contentType="recommended" />);
+
+    const params = vi.mocked(useEntriesInfinite).mock.calls.at(-1)?.[0];
+    expect(params?.unreadOnly).toBe(false);
+    expect(params).not.toHaveProperty("readFilter");
+    expect(headerProps().unreadOnly).toBe("false");
+
+    const ids = mockRenderedEntryListItem.mock.calls.map((c) => c[0]);
+    expect(ids).toContain("r1");
+    expect(ids).toContain("i1");
+    expect(ids).toContain("n1");
+  });
+
+  it("折叠页脚在推荐视图走推荐折叠专用查询：带 contentType=recommended + foldedOnly，不叠订阅/保存视图筛选", () => {
+    mockRecommended([], {
+      decided: 0,
+      total: 0,
+      candidateTotal: 0,
+      profileEmpty: false,
+      basic: false,
+    });
+    vi.mocked(useEntryCount).mockClear();
+    vi.mocked(useEntriesInfinite).mockClear();
+    const selectionParamsMock = vi.mocked(selectionToParams);
+    selectionParamsMock.mockReturnValue({
+      contentType: "recommended",
+      feedId: "feed-1",
+      starredOnly: true,
+    });
+
+    try {
+      render(<EntryList {...defaultProps} contentType="recommended" />);
+
+      // 折叠计数（useEntryCount 第一次调用）与折叠展开列表（useEntriesInfinite 第一次调用）
+      // 都必须走 contentType=recommended + foldedOnly=true 的推荐折叠专用查询；
+      // 推荐覆盖全部来源，不应带订阅/文件夹/保存视图筛选（即使 selectionToParams 返回了 feedId/starredOnly）。
+      const expectedFoldedParams = {
+        contentType: "recommended",
+        unreadOnly: false,
+        foldedOnly: true,
+      };
+      const foldedCountParams = vi.mocked(useEntryCount).mock.calls[0]?.[0];
+      expect(foldedCountParams).toEqual(expectedFoldedParams);
+      expect(foldedCountParams).not.toHaveProperty("feedId");
+      expect(foldedCountParams).not.toHaveProperty("starredOnly");
+
+      const foldedListParams = vi.mocked(useEntriesInfinite).mock.calls[0]?.[0];
+      expect(foldedListParams).toEqual(expectedFoldedParams);
+      expect(foldedListParams).not.toHaveProperty("feedId");
+
+      // 主列表仍是推荐查询（带 contentType=recommended），不受折叠查询影响。
+      const mainParams = vi.mocked(useEntriesInfinite).mock.calls.at(-1)?.[0];
+      expect(mainParams?.contentType).toBe("recommended");
+    } finally {
+      selectionParamsMock.mockImplementation(() => ({}));
+    }
+  });
+
+  it("普通视图折叠页脚继续保持原作用域：带当前 contentType，不叠加只看未读", () => {
+    mockRecommended([], {
+      decided: 0,
+      total: 0,
+      candidateTotal: 0,
+      profileEmpty: false,
+      basic: false,
+    });
+    vi.mocked(useEntryCount).mockClear();
+    vi.mocked(useEntriesInfinite).mockClear();
+    const selectionParamsMock = vi.mocked(selectionToParams);
+    selectionParamsMock.mockReturnValue({ contentType: "article" });
+
+    try {
+      render(<EntryList {...defaultProps} contentType="article" unreadOnly />);
+
+      const foldedCountParams = vi.mocked(useEntryCount).mock.calls[0]?.[0];
+      expect(foldedCountParams).toEqual({
+        contentType: "article",
+        unreadOnly: false,
+        foldedOnly: true,
+      });
+      const foldedListParams = vi.mocked(useEntriesInfinite).mock.calls[0]?.[0];
+      expect(foldedListParams).toEqual({
+        contentType: "article",
+        unreadOnly: false,
+        foldedOnly: true,
+      });
+    } finally {
+      selectionParamsMock.mockImplementation(() => ({}));
+    }
+  });
+
+  it("标题旁的动态说明：画像为空→学习中；已配但未判定→判定中；已判定→已判定 x/y", () => {
+    mockRecommended([], {
+      decided: 0,
+      total: 0,
+      candidateTotal: 0,
+      profileEmpty: true,
+      basic: true,
+    });
+    const view = render(
+      <EntryList {...defaultProps} contentType="recommended" />,
+    );
+    expect(headerProps().hint).toBe("recommended.hint_learning");
+
+    mockRecommended([], {
+      decided: 0,
+      total: 5,
+      candidateTotal: 5,
+      profileEmpty: false,
+      basic: false,
+    });
+    view.rerender(<EntryList {...defaultProps} contentType="recommended" />);
+    expect(headerProps().hint).toBe("recommended.hint_judging");
+
+    mockRecommended([], {
+      decided: 3,
+      total: 5,
+      candidateTotal: 9,
+      profileEmpty: false,
+      basic: false,
+    });
+    view.rerender(<EntryList {...defaultProps} contentType="recommended" />);
+    expect(headerProps().hint).toBe("recommended.hint_ranked");
   });
 });

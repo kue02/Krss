@@ -30,6 +30,9 @@ vi.mock("@/plugins/useInvokePluginAction", () => ({
 }));
 
 vi.mock("@/hooks/useEntries", () => ({
+    useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useSetInterested: () => ({ mutate: vi.fn() }),
+    useRecommendedCount: () => ({ data: { count: 0 } }),
   useMarkAsRead: () => ({ mutate: vi.fn() }),
   useMarkAsStarred: () => ({ mutate: vi.fn() }),
 }));
@@ -97,6 +100,8 @@ describe("条目右键菜单的受控 patch（56-16）", () => {
     expect(screen.getByText("automation.rule_from_entry")).toBeTruthy();
     // hide 项本身不该变成菜单里的一项（它没有 label 可言）
     expect(screen.getAllByRole("menuitem")).toHaveLength(3);
+    expect(screen.queryByText("entry.interested")).toBeNull();
+    expect(screen.queryByText("entry.not_interested")).toBeNull();
   });
 
   it("② op:\"hide\" 指向未登记的目标 → 什么都没被藏（菜单项数不变）", () => {

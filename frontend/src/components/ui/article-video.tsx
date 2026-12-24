@@ -95,6 +95,7 @@ export function ArticleVideo({
   onTimeUpdate,
   onPlay,
   onPause,
+  onEnded,
 }: ArticleVideoProps) {
   const articleUrl = useContext(ArticleLinkContext);
   const { i18n } = useTranslation();
@@ -173,6 +174,7 @@ export function ArticleVideo({
             onTimeUpdate={onTimeUpdate}
             onPlay={onPlay}
             onPause={onPause}
+            onEnded={onEnded}
             qualityOptions={qualityOptions}
             qualityValue={qualityValue}
             onSelectQuality={onSelectQuality}

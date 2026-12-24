@@ -4,14 +4,16 @@ import { useLocation, useSearch } from "wouter";
 import { parseRoute, buildPath } from "@/lib/router";
 import { useUISettingKey, setUISetting } from "@/hooks/useUISettings";
 import { getEntry } from "@/api";
-import type { ContentType } from "@/types/api";
+import type { ListViewType } from "@/types/api";
 
 export type SelectionType =
   | { type: "all" }
   | { type: "feed"; feedId: string }
   | { type: "folder"; folderId: string }
   // viewOnly = 只显示当前内容类型（视图）下的星标条目
-  | { type: "starred"; viewOnly?: boolean };
+  | { type: "starred"; viewOnly?: boolean }
+  // favorites = 收藏视图（外部平台「我的收藏」聚合，没有已读状态）
+  | { type: "favorites" };
 
 interface NavigateOptions {
   replace?: boolean;
@@ -19,24 +21,26 @@ interface NavigateOptions {
 
 interface UseSelectionReturn {
   selection: SelectionType;
-  selectAll: (contentType?: ContentType, options?: NavigateOptions) => void;
+  selectAll: (contentType?: ListViewType, options?: NavigateOptions) => void;
   selectFeed: (
     feedId: string,
     options?: NavigateOptions,
-    contentType?: ContentType,
+    contentType?: ListViewType,
   ) => void;
   selectFolder: (
     folderId: string,
     options?: NavigateOptions,
-    contentType?: ContentType,
+    contentType?: ListViewType,
   ) => void;
   selectStarred: (options?: NavigateOptions, viewOnly?: boolean) => void;
+  selectFavorites: (options?: NavigateOptions) => void;
+  selectFavorite: (favoriteId: string | null, options?: NavigateOptions) => void;
   selectedEntryId: string | null;
   selectEntry: (entryId: string | null, options?: NavigateOptions) => void;
   unreadOnly: boolean;
   toggleUnreadOnly: () => void;
-  contentType: ContentType;
-  setContentType: (contentType: ContentType) => void;
+  contentType: ListViewType;
+  setContentType: (contentType: ListViewType) => void;
 }
 
 export function useSelection(): UseSelectionReturn {
@@ -56,7 +60,7 @@ export function useSelection(): UseSelectionReturn {
   );
 
   const selectAll = useCallback(
-    (contentType?: ContentType, options?: NavigateOptions) => {
+    (contentType?: ListViewType, options?: NavigateOptions) => {
       navigate(
         buildPath(
           { type: "all" },
@@ -71,7 +75,7 @@ export function useSelection(): UseSelectionReturn {
   );
 
   const selectFeed = useCallback(
-    (feedId: string, options?: NavigateOptions, contentType?: ContentType) => {
+    (feedId: string, options?: NavigateOptions, contentType?: ListViewType) => {
       navigate(
         buildPath(
           { type: "feed", feedId },
@@ -91,7 +95,7 @@ export function useSelection(): UseSelectionReturn {
     (
       folderId: string,
       options?: NavigateOptions,
-      contentType?: ContentType,
+      contentType?: ListViewType,
     ) => {
       navigate(
         buildPath(
@@ -136,9 +140,41 @@ export function useSelection(): UseSelectionReturn {
     [navigate, routeState.contentType],
   );
 
+  const selectFavorites = useCallback(
+    (options?: NavigateOptions) => {
+      navigate(
+        buildPath(
+          { type: "favorites" },
+          null,
+          // 收藏视图不受未读筛选影响
+          false,
+          routeState.contentType,
+        ),
+        options,
+      );
+    },
+    [navigate, routeState.contentType],
+  );
+
+  // 在收藏视图里选/取消选中一条收藏：不预取条目（收藏不是 Entry），只改地址栏第二段。
+  const selectFavorite = useCallback(
+    (favoriteId: string | null, options?: NavigateOptions) => {
+      navigate(
+        buildPath(
+          { type: "favorites" },
+          favoriteId,
+          false,
+          routeState.contentType,
+        ),
+        options,
+      );
+    },
+    [navigate, routeState.contentType],
+  );
+
   const selectEntry = useCallback(
     (entryId: string | null, options?: NavigateOptions) => {
-      if (entryId !== null) {
+      if (entryId !== null && routeState.selection.type !== "favorites") {
         queryClient
           .prefetchQuery({
             queryKey: ["entry", entryId],
@@ -188,7 +224,7 @@ export function useSelection(): UseSelectionReturn {
   ]);
 
   const setContentType = useCallback(
-    (contentType: ContentType) => {
+    (contentType: ListViewType) => {
       navigate(
         buildPath(
           routeState.selection,
@@ -207,6 +243,8 @@ export function useSelection(): UseSelectionReturn {
     selectFeed,
     selectFolder,
     selectStarred,
+    selectFavorites,
+    selectFavorite,
     selectedEntryId: routeState.entryId,
     selectEntry,
     unreadOnly: routeState.unreadOnly,
@@ -218,18 +256,18 @@ export function useSelection(): UseSelectionReturn {
 
 export function selectionToParams(
   selection: SelectionType,
-  contentType?: ContentType,
+  contentType?: ListViewType,
 ): {
   feedId?: string;
   folderId?: string;
   starredOnly?: boolean;
-  contentType?: ContentType;
+  contentType?: ListViewType;
 } {
   const base: {
     feedId?: string;
     folderId?: string;
     starredOnly?: boolean;
-    contentType?: ContentType;
+    contentType?: ListViewType;
   } = {};
 
   // all 用内容类型来筛；folder 也要带上：文件夹子树里可能有不同内容类型的订阅
@@ -254,5 +292,7 @@ export function selectionToParams(
       return { ...base, folderId: selection.folderId };
     case "starred":
       return { ...base, starredOnly: true };
+    case "favorites":
+      return base;
   }
 }

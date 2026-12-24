@@ -475,3 +475,33 @@ describe("EntryListHeader 已读按钮（可配置，默认全部已读）", () 
     expect(onMarkAllRead).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("EntryListHeader 推荐视图（v3 验收返工：回归普通未读切换）", () => {
+  it("标题旁的问号说明（titleHint）渲染 InfoHint", () => {
+    render(
+      <EntryListHeader
+        {...baseProps}
+        title="推荐"
+        titleHint="按你的阅读画像 + 阅读反馈排序 · 已判定 3 / 5"
+      />,
+    );
+    expect(screen.getByLabelText("common.more_info")).toBeTruthy();
+  });
+
+  it("推荐视图复用普通两态未读切换，不再渲染三态阅读过滤下拉", () => {
+    const onToggleUnreadOnly = vi.fn();
+    render(
+      <EntryListHeader
+        {...baseProps}
+        title="推荐"
+        unreadOnly
+        onToggleUnreadOnly={onToggleUnreadOnly}
+      />,
+    );
+    expect(screen.queryByTestId("recommended-read-filter")).toBeNull();
+    const toggles = screen.getAllByTitle("entry.show_all");
+    expect(toggles.length).toBeGreaterThan(0);
+    fireEvent.click(toggles[0]!);
+    expect(onToggleUnreadOnly).toHaveBeenCalledTimes(1);
+  });
+});

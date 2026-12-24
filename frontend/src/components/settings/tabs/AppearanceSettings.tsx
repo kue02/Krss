@@ -38,6 +38,7 @@ import { AccentColorPicker } from "@/components/settings/tabs/AccentColorPicker"
 import { UnreadBadgeCustomizer } from "@/components/settings/tabs/UnreadBadgeCustomizer";
 import { EntryToolbarSettings } from "@/components/settings/tabs/EntryToolbarSettings";
 import { FontManagerDialog } from "@/components/settings/FontManagerDialog";
+import { FontPairSelector } from "@/components/settings/FontPairSelector";
 import { ReadingAppearancePreviewCard } from "@/components/settings/ReadingAppearancePreviewCard";
 import { InfoHint, isLongHint } from "@/components/settings/settings-primitives";
 import type {
@@ -90,17 +91,16 @@ import {
   SocialIcon,
   VideoIcon,
   HeadphonesIcon,
+  BookmarkIcon,
 } from "@/components/ui/icons";
 import type { ContentType } from "@/types/api";
+import type { AppearanceViewType } from "@/types/settings";
+import {
+  DEFAULT_APPEARANCE_VIEW_TYPES,
+  normalizeAppearanceViewTypes,
+} from "@/lib/appearance-view-types";
 
-const defaultContentTypes: ContentType[] = [
-  "article",
-  "picture",
-  "notification",
-  "social",
-  "video",
-  "podcast",
-];
+const defaultContentTypes: AppearanceViewType[] = [...DEFAULT_APPEARANCE_VIEW_TYPES];
 
 /** 色块上的骨架条该用深色还是浅色（按底色亮度判断） */
 function swatchInk(color?: string) {
@@ -706,6 +706,10 @@ export function AppearanceSettings() {
   const mobileSwipeActionStyle = useUISettingKey("mobileSwipeActionStyle");
   const showLineNumbers = useUISettingKey("showLineNumbers");
   const uiScale = useUISettingKey("uiScale");
+  const uiFontFamily = (useUISettingKey("uiFontFamily") as string) ?? "";
+  const uiFontFamilyCjk = useUISettingKey("uiFontFamilyCjk") as
+    | string
+    | undefined;
   const quoteStyle = useUISettingKey("quoteStyle");
   const componentRadius = useUISettingKey("componentRadius");
   const fieldRadius = useUISettingKey("fieldRadius");
@@ -717,6 +721,11 @@ export function AppearanceSettings() {
   const contentPanelBackground = useUISettingKey("contentPanelBackground");
   // 头部「已读」按钮左键执行哪个动作：all=全部标记已读（默认）/ above=可视区域以上标为已读
   const markReadAction = useUISettingKey("markReadAction");
+  // 视频 / 播客：播完再标已读（默认开）
+  const videoMarkReadOnFinish =
+    useUISettingKey("videoMarkReadOnFinish") !== false;
+  const podcastMarkReadOnFinish =
+    useUISettingKey("podcastMarkReadOnFinish") !== false;
   // 2026-10-09 改法 A：按视图「滚动标已读」合并成一行四档 —— 四档的读写都收在 hook 里
   const { perViewChoice: scrollReadPerViewChoice, setPerViewChoice } =
     useScrollReadSetting();
@@ -868,17 +877,7 @@ export function AppearanceSettings() {
   );
 
   const enabledContentTypes = useMemo(() => {
-    const current = appearanceSettings?.contentTypes;
-    if (!current || current.length === 0) return defaultContentTypes;
-    return current.filter(
-      (item) =>
-        item === "article" ||
-        item === "picture" ||
-        item === "notification" ||
-        item === "social" ||
-        item === "video" ||
-        item === "podcast",
-    );
+    return normalizeAppearanceViewTypes(appearanceSettings?.contentTypes);
   }, [appearanceSettings]);
 
   const disabledContentTypes = useMemo(() => {
@@ -888,7 +887,7 @@ export function AppearanceSettings() {
   }, [enabledContentTypes]);
 
   const [orderedTypes, setOrderedTypes] =
-    useState<ContentType[]>(enabledContentTypes);
+    useState<AppearanceViewType[]>(enabledContentTypes);
 
   useEffect(() => {
     setOrderedTypes(enabledContentTypes);
@@ -897,7 +896,7 @@ export function AppearanceSettings() {
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const saveContentTypes = useCallback(
-    (nextTypes: ContentType[]) => {
+    (nextTypes: AppearanceViewType[]) => {
       if (nextTypes.length === 0) return;
       if (saveTimeoutRef.current) {
         clearTimeout(saveTimeoutRef.current);
@@ -923,7 +922,7 @@ export function AppearanceSettings() {
   }, []);
 
   const handleRemoveType = useCallback(
-    (type: ContentType) => {
+    (type: AppearanceViewType) => {
       if (orderedTypes.length <= 1) return;
       const nextTypes = orderedTypes.filter((item) => item !== type);
       setOrderedTypes(nextTypes);
@@ -933,7 +932,7 @@ export function AppearanceSettings() {
   );
 
   const handleAddType = useCallback(
-    (type: ContentType) => {
+    (type: AppearanceViewType) => {
       const nextTypes = [...orderedTypes, type];
       setOrderedTypes(nextTypes);
       saveContentTypes(nextTypes);
@@ -942,7 +941,7 @@ export function AppearanceSettings() {
   );
 
   const handleReorder = useCallback(
-    (nextTypes: ContentType[]) => {
+    (nextTypes: AppearanceViewType[]) => {
       setOrderedTypes(nextTypes);
       saveContentTypes(nextTypes);
     },
@@ -950,7 +949,7 @@ export function AppearanceSettings() {
   );
 
   const contentTypeMeta: Record<
-    ContentType,
+    AppearanceViewType,
     { label: string; icon: ReactNode }
   > = useMemo(
     () => ({
@@ -977,6 +976,10 @@ export function AppearanceSettings() {
       podcast: {
         label: t("content_type.podcast"),
         icon: <HeadphonesIcon className="size-4" />,
+      },
+      favorites: {
+        label: t("content_type.favorites"),
+        icon: <BookmarkIcon className="size-4" />,
       },
     }),
     [t],
@@ -1164,6 +1167,23 @@ export function AppearanceSettings() {
               ]}
             />
           </SettingRow>
+          <SettingRow
+            label={t("appearance_reading.ui_font")}
+            hint={t("appearance_reading.ui_font_hint")}
+          >
+            <div className="flex w-full min-w-0 flex-col gap-1 sm:w-72">
+              <FontPairSelector
+                value={{
+                  fontFamily: uiFontFamily,
+                  fontFamilyCjk: uiFontFamilyCjk,
+                }}
+                onChange={(next) => {
+                  setUISetting("uiFontFamily", next.fontFamily);
+                  setUISetting("uiFontFamilyCjk", next.fontFamilyCjk);
+                }}
+              />
+            </div>
+          </SettingRow>
         </div>
 
         <GroupLabel>{t("appearance_reading.group_cards")}</GroupLabel>
@@ -1193,7 +1213,7 @@ export function AppearanceSettings() {
           >
             <SegmentedControl
               className="shrink-0 max-sm:h-12 max-sm:p-0.5 max-sm:[&>button]:h-11 max-sm:[&>button]:px-3"
-              value={viewSwitcherStyle === "classic" ? "classic" : "panel"}
+              value={viewSwitcherStyle === "panel" ? "panel" : "classic"}
               onValueChange={(value) =>
                 setUISetting("viewSwitcherStyle", value as ViewSwitcherStyle)
               }
@@ -2219,7 +2239,41 @@ export function AppearanceSettings() {
                       />
                     </SettingRow>
                     )}
+                    <SettingRow
+                      label={t("appearance_view.mark_read_on_finish")}
+                      hint={t("appearance_view.mark_read_on_finish_hint")}
+                    >
+                      <SegmentedControl
+                        className="shrink-0"
+                        value={videoMarkReadOnFinish ? "on" : "off"}
+                        onValueChange={(value) =>
+                          setUISetting("videoMarkReadOnFinish", value === "on")
+                        }
+                        options={[
+                          { value: "on", label: t("appearance_view.on") },
+                          { value: "off", label: t("appearance_view.off") },
+                        ]}
+                      />
+                    </SettingRow>
                   </>
+                )}
+                {view === "podcast" && (
+                  <SettingRow
+                    label={t("appearance_view.mark_read_on_finish")}
+                    hint={t("appearance_view.mark_read_on_finish_hint")}
+                  >
+                    <SegmentedControl
+                      className="shrink-0"
+                      value={podcastMarkReadOnFinish ? "on" : "off"}
+                      onValueChange={(value) =>
+                        setUISetting("podcastMarkReadOnFinish", value === "on")
+                      }
+                      options={[
+                        { value: "on", label: t("appearance_view.on") },
+                        { value: "off", label: t("appearance_view.off") },
+                      ]}
+                    />
+                  </SettingRow>
                 )}
                 {/* 2026-10-09 改法 A（用户拍板）：原来两行（滚动标已读 / 已读判定）合并成一行四档 ——
                     ① 不再要求先去通用选「按视图单独设」才显示（那一道强制取消了）；

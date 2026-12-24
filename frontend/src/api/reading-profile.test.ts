@@ -4,7 +4,8 @@ import {
   getDecisionLabels,
   getReadingProfile,
   rescoreDecisions,
-  saveReadingProfile,
+  setEntryInterested,
+  setEntryNotInterested,
 } from "@/api";
 
 const storage = (() => {
@@ -36,38 +37,59 @@ describe("阅读判定层 API", () => {
     localStorage.clear();
   });
 
-  it("getReadingProfile 读取两段画像", async () => {
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        jsonResponse({ interests: "AI 编程", skip: "营销推广" }),
-      );
+  it("getReadingProfile 只读取自动画像 learned", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      jsonResponse({
+        learned: "想看：\n- AI 编程\n不想看：\n- 营销推广",
+        learnedAt: "2026-12-24T00:00:00Z",
+      }),
+    );
 
     const profile = await getReadingProfile();
 
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe("/api/ai/reading-profile");
     expect(init?.method ?? "GET").toBe("GET");
-    expect(profile).toEqual({ interests: "AI 编程", skip: "营销推广" });
+    expect(profile).toEqual({
+      learned: "想看：\n- AI 编程\n不想看：\n- 营销推广",
+      learnedAt: "2026-12-24T00:00:00Z",
+    });
   });
 
-  it("saveReadingProfile 以 PUT 提交两段画像", async () => {
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        jsonResponse({ interests: "设计", skip: "八卦" }),
-      );
+  it("setEntryInterested 以 POST 提交 value", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      jsonResponse({ entryId: "7", interested: true }),
+    );
 
-    await saveReadingProfile({ interests: "设计", skip: "八卦" });
+    const result = await setEntryInterested("7", true);
 
     const [url, init] = fetchMock.mock.calls[0]!;
-    expect(url).toBe("/api/ai/reading-profile");
+    expect(url).toBe("/api/entries/7/interested");
     expect(init).toEqual(
       expect.objectContaining({
-        method: "PUT",
-        body: JSON.stringify({ interests: "设计", skip: "八卦" }),
+        method: "POST",
+        body: JSON.stringify({ value: true }),
       }),
     );
+    expect(result).toEqual({ entryId: "7", interested: true });
+  });
+
+  it("setEntryNotInterested 以 POST 提交 value", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      jsonResponse({ entryId: "7", notInterested: true }),
+    );
+
+    const result = await setEntryNotInterested("7", true);
+
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("/api/entries/7/not-interested");
+    expect(init).toEqual(
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ value: true }),
+      }),
+    );
+    expect(result).toEqual({ entryId: "7", notInterested: true });
   });
 
   it("getDecisionLabels 拼接入参并只返回已判定条目", async () => {

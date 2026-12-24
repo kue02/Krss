@@ -1,10 +1,9 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MobileTabBar } from "./MobileTabBar";
-import type { ContentType } from "@/types/api";
 
 const uiState = vi.hoisted(() => ({
-  viewSwitcherStyle: "panel" as "panel" | "classic",
+  viewSwitcherStyle: "panel" as "panel" | "classic" | undefined,
 }));
 
 vi.mock("@/hooks/useUISettings", async (importOriginal) => ({
@@ -12,28 +11,6 @@ vi.mock("@/hooks/useUISettings", async (importOriginal) => ({
   useUISettingKey: (key: string) =>
     key === "viewSwitcherStyle" ? uiState.viewSwitcherStyle : undefined,
 }));
-
-/** 允许测试塞进未来新增的视图（推荐 / 收藏），验证「视图特别多」时的横滑轨道 */
-vi.mock("@/lib/content-type-meta", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/content-type-meta")>();
-  const fallbackIcon = () => null;
-  return {
-    ...actual,
-    CONTENT_TYPE_ORDER: [
-      ...actual.CONTENT_TYPE_ORDER,
-      "recommend",
-      "favorites",
-    ],
-    contentTypeMeta: new Proxy(actual.contentTypeMeta, {
-      get(target, prop) {
-        if (typeof prop === "string" && !(prop in target)) {
-          return { icon: fallbackIcon, labelKey: "content_type.article" };
-        }
-        return target[prop as keyof typeof target];
-      },
-    }),
-  };
-});
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -44,6 +21,9 @@ vi.mock("@/hooks/useFeeds", () => ({
 }));
 
 vi.mock("@/hooks/useEntries", () => ({
+    useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useSetInterested: () => ({ mutate: vi.fn() }),
+    useRecommendedCount: () => ({ data: { count: 0 } }),
   useUnreadCounts: () => ({ data: undefined }),
 }));
 
@@ -56,10 +36,6 @@ const SIX_TYPES = [
   "podcast",
   "notification",
 ] as const;
-const SEVEN_TYPES = [
-  ...SIX_TYPES,
-  "recommend",
-] as unknown as ContentType[];
 
 afterEach(() => {
   uiState.viewSwitcherStyle = "panel";
@@ -77,7 +53,7 @@ function renderTabBar() {
   return render(
     <MobileTabBar
       contentType="article"
-      visibleContentTypes={[...ALL_TYPES]}
+      visibleViewTypes={[...ALL_TYPES]}
       onSelect={() => {}}
     />,
   );
@@ -236,7 +212,7 @@ describe("MobileTabBar 收起逻辑", () => {
     rerender(
       <MobileTabBar
         contentType="picture"
-        visibleContentTypes={[...ALL_TYPES]}
+        visibleViewTypes={[...ALL_TYPES]}
         onSelect={() => {}}
       />,
     );
@@ -257,7 +233,7 @@ describe("MobileTabBar 收起逻辑", () => {
     render(
       <MobileTabBar
         contentType="article"
-        visibleContentTypes={["article", "video"]}
+        visibleViewTypes={["article", "video"]}
         onSelect={() => {}}
       />,
     );
@@ -280,7 +256,7 @@ describe("MobileTabBar 收起逻辑", () => {
     render(
       <MobileTabBar
         contentType="article"
-        visibleContentTypes={[...SIX_TYPES]}
+        visibleViewTypes={[...SIX_TYPES]}
         onSelect={() => {}}
       />,
     );
@@ -302,7 +278,7 @@ describe("MobileTabBar 收起逻辑", () => {
     const { rerender } = render(
       <MobileTabBar
         contentType="article"
-        visibleContentTypes={[...SIX_TYPES]}
+        visibleViewTypes={[...SIX_TYPES]}
         onSelect={() => {}}
       />,
     );
@@ -313,7 +289,7 @@ describe("MobileTabBar 收起逻辑", () => {
     rerender(
       <MobileTabBar
         contentType="video"
-        visibleContentTypes={[...SIX_TYPES]}
+        visibleViewTypes={[...SIX_TYPES]}
         onSelect={() => {}}
       />,
     );
@@ -331,18 +307,31 @@ describe("MobileTabBar 收起逻辑", () => {
     render(
       <MobileTabBar
         contentType="article"
-        visibleContentTypes={[...ALL_TYPES]}
+        visibleViewTypes={[...ALL_TYPES]}
         onSelect={onSelect}
       />,
     );
-    // CONTENT_TYPE_ORDER 是 article / social / picture / notification
+    // 推荐视图固定最前；其后跟外观设置里的「分类视图」顺序：article / picture / notification / social
     const tabs = screen.getAllByRole("tab");
+    expect(tabs[0]!.getAttribute("data-testid")).toBe("mobile-tab-recommended");
     fireEvent.click(tabs[2]!);
     expect(onSelect).toHaveBeenCalledWith("picture");
   });
 });
 
-describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
+describe("MobileTabBar 经典样式（贴底通栏，2026-12-24）", () => {
+  it("未设置/默认时按经典（贴底通栏）渲染，不是面板", () => {
+    uiState.viewSwitcherStyle = undefined;
+    setScrollY(0);
+    renderTabBar();
+    const nav = getNav();
+    expect(nav.getAttribute("data-style")).toBe("classic");
+    expect(nav.className).toContain("border-t");
+    expect(nav.className).not.toContain("rounded-2xl");
+    cleanup();
+    setScrollY(0);
+  });
+
   beforeEach(() => {
     uiState.viewSwitcherStyle = "classic";
     setScrollY(0);
@@ -354,11 +343,11 @@ describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
     setScrollY(0);
   });
 
-  it("切回之前样式：贴底通栏等分撑满，6 个默认视图按原样排布", () => {
+  it("切回经典样式：贴底通栏等分撑满，推荐 + 5 个内容类型共 6 个 tab 按原样排布", () => {
     render(
       <MobileTabBar
         contentType="article"
-        visibleContentTypes={[...SIX_TYPES]}
+        visibleViewTypes={["article", "picture", "notification", "social", "video"]}
         onSelect={() => {}}
       />,
     );
@@ -371,22 +360,24 @@ describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
     expect(tablist.getAttribute("data-layout")).toBe("fit");
     expect(tablist.className).toContain("w-full");
     expect(scroller.className).toContain("overflow-hidden");
+    expect(screen.getAllByRole("tab")).toHaveLength(6);
     for (const tab of screen.getAllByRole("tab")) {
       expect(tab.className).toContain("min-w-0");
       expect(tab.className).toContain("flex-1");
     }
   });
 
-  it("之前样式下视图特别多（>6）：固定宽度单行轨道，可左右滑动", () => {
+  it("经典样式下视图特别多（>6）：固定宽度单行轨道，可左右滑动", () => {
     render(
       <MobileTabBar
         contentType="article"
-        visibleContentTypes={SEVEN_TYPES}
+        visibleViewTypes={[...SIX_TYPES]}
         onSelect={() => {}}
       />,
     );
     const tablist = screen.getByRole("tablist");
     const scroller = screen.getByTestId("mobile-tab-scroller");
+    // 推荐固定占一档：6 个内容类型 + 推荐 = 7 个 tab，超过 6 档走 rail
     expect(tablist.getAttribute("data-layout")).toBe("rail");
     expect(tablist.className).toContain("w-max");
     expect(tablist.className).toContain("min-w-full");
@@ -399,11 +390,11 @@ describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
     }
   });
 
-  it("之前样式下切换视图时仍把当前 tab 滚到可视区中央", () => {
+  it("经典样式下切换视图时仍把当前 tab 滚到可视区中央", () => {
     const { rerender } = render(
       <MobileTabBar
         contentType="article"
-        visibleContentTypes={SEVEN_TYPES}
+        visibleViewTypes={[...SIX_TYPES]}
         onSelect={() => {}}
       />,
     );
@@ -413,7 +404,7 @@ describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
     rerender(
       <MobileTabBar
         contentType="video"
-        visibleContentTypes={SEVEN_TYPES}
+        visibleViewTypes={[...SIX_TYPES]}
         onSelect={() => {}}
       />,
     );
@@ -424,5 +415,52 @@ describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
     };
     expect(arg.left).toBeGreaterThanOrEqual(0);
     expect(arg.behavior).toBe("smooth");
+  });
+});
+
+describe("MobileTabBar 收藏入口（合入主树）", () => {
+  afterEach(() => {
+    cleanup();
+    setScrollY(0);
+  });
+
+  it("收藏按分类视图配置顺序排在底栏里，选中时高亮并可切换", () => {
+    const onSelectFavorites = vi.fn();
+    render(
+      <MobileTabBar
+        contentType="article"
+        visibleViewTypes={["article", "favorites", "video"]}
+        onSelect={() => {}}
+        favoritesActive
+        favoritesCount={19}
+        onSelectFavorites={onSelectFavorites}
+      />,
+    );
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((el) => el.getAttribute("data-testid") ?? el.textContent)).toEqual([
+      "mobile-tab-recommended",
+      expect.stringContaining("content_type.article"),
+      "mobile-tab-favorites",
+      expect.stringContaining("content_type.video"),
+    ]);
+    const favorite = screen.getByTestId("mobile-tab-favorites");
+    expect(favorite.getAttribute("aria-selected")).toBe("true");
+    expect(favorite.textContent).toContain("19");
+    expect(screen.getAllByRole("tab")[0]!.getAttribute("aria-selected")).toBe("false");
+    fireEvent.click(favorite);
+    expect(onSelectFavorites).toHaveBeenCalledTimes(1);
+  });
+
+  it("隐藏收藏（不含 favorites）时不渲染收藏 tab", () => {
+    render(
+      <MobileTabBar
+        contentType="article"
+        visibleViewTypes={["article", "video"]}
+        onSelect={() => {}}
+        onSelectFavorites={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId("mobile-tab-favorites")).toBeNull();
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
   });
 });

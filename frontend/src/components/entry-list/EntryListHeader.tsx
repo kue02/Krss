@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { RefreshStatus } from "@/api";
+import { InfoHint } from "@/components/settings/settings-primitives";
 import { RefreshTooltip } from "./RefreshTooltip";
 import {
   BackIcon,
@@ -56,6 +57,8 @@ const StarredViewIcon = Filter;
 
 interface EntryListHeaderProps {
   title: string;
+  /** 标题旁的问号说明（推荐视图：画像/判定状态动态文案；空字符串时不渲染） */
+  titleHint?: string;
   /** 标题下的一行说明（如「已静音」视图的解释）；有它时不再显示未读计数 */
   subtitle?: string;
   unreadCount: number;
@@ -162,6 +165,7 @@ interface EntryListHeaderProps {
 
 export function EntryListHeader({
   title,
+  titleHint,
   subtitle,
   onBackFromFeedJump,
   unreadCount,
@@ -297,6 +301,7 @@ export function EntryListHeader({
               >
                 {title}
               </h1>
+              {titleHint ? <InfoHint text={titleHint} /> : null}
               {unreadCount > 0 ? (
                 <span
                   aria-label={t("entry.unread_count", { count: unreadCount })}
@@ -334,8 +339,7 @@ export function EntryListHeader({
                 <RefreshIcon className="size-4" />
               )}
             </button>
-          ) : null}
-          {showUnreadToggle ? (
+          ) : null} {showUnreadToggle ? (
             <button
               type="button"
               onClick={onToggleUnreadOnly}
@@ -567,12 +571,15 @@ export function EntryListHeader({
           </button>
         )}
         <div className="min-w-0">
-          <h2
-            className="truncate text-[0.9375rem] font-bold leading-tight cursor-pointer active:opacity-70 transition-opacity"
-            onClick={() => dispatchScrollToTop(scrollToTopScope)}
-          >
-            {title}
-          </h2>
+          <div className="flex items-center gap-1">
+            <h2
+              className="truncate text-[0.9375rem] font-bold leading-tight cursor-pointer active:opacity-70 transition-opacity"
+              onClick={() => dispatchScrollToTop(scrollToTopScope)}
+            >
+              {title}
+            </h2>
+            {titleHint ? <InfoHint text={titleHint} /> : null}
+          </div>
           {subtitle ? (
             <span className="block truncate text-xs text-muted-foreground">
               {subtitle}
@@ -710,8 +717,7 @@ export function EntryListHeader({
             </ContextMenuContent>
           </ContextMenu>
           </RefreshTooltip>
-        )}
-        {showUnreadToggle && (
+        )} {showUnreadToggle ? (
           <button
             type="button"
             onClick={onToggleUnreadOnly}
@@ -724,7 +730,7 @@ export function EntryListHeader({
               <CircleOutlineIcon className="size-5" />
             )}
           </button>
-        )}
+        ) : null}
         {onToggleStarredViewOnly && (
           /* 20-2（用户：「把这个当前视图也改成图标的那种形式，然后默认选中」）：
              与相邻的刷新/未读/全读按钮同款 —— 32px 圆形图标按钮，选中态用组件库自带的

@@ -738,20 +738,31 @@
   function handleError(err, append) {
     var code = err && err.code;
     var msg = err && err.message ? String(err.message) : "加载失败";
-    var auth =
+    var risk =
+      code === 40352 ||
       code === 40362 ||
-      code === 100 ||
-      code === 401 ||
-      /40362|风控|未登录|登录|失效|401|unauthor/.test(msg);
+      /40352|40362|网络环境存在异常|安全验证/.test(msg);
+    var auth =
+      !risk &&
+      (code === 100 ||
+        code === 401 ||
+        /未登录|登录|失效|401|unauthor/.test(msg));
     if (!append && state.count === 0) {
-      if (auth) {
-        renderLoginPanel("Cookie 失效或触发知乎风控，请重新登录或粘贴完整 Cookie。");
+      if (risk) {
+        renderFallback(
+          state.entryUrl,
+          "知乎风控拦截：当前网络需要安全验证，请完成验证后重试。",
+        );
+      } else if (auth) {
+        renderLoginPanel("Cookie 失效，请重新登录或粘贴完整 Cookie。");
       } else {
         renderFallback(state.entryUrl, msg);
       }
       return;
     }
-    setStatus(auth ? "Cookie 失效，无法加载更多" : "加载失败：" + msg);
+    setStatus(
+      risk ? "知乎风控拦截，完成安全验证后可重试" : auth ? "Cookie 失效，无法加载更多" : "加载失败：" + msg,
+    );
     renderFooter(true);
   }
 
@@ -1014,17 +1025,45 @@
             statusText.textContent =
               res.message ||
               (status === "risk_control"
-                ? "知乎风控拦截：当前网络环境需要安全验证，请改用「粘贴 Cookie」登录。"
+                ? "知乎要求完成安全验证，请点击验证后继续扫码。"
                 : "扫码登录失败，请重试。");
-            if (res.redirect) {
-              var secLink = document.createElement("a");
-              secLink.href = String(res.redirect);
-              secLink.target = "_blank";
-              secLink.rel = "noopener noreferrer";
-              secLink.textContent = "打开安全验证";
-              secLink.className = "zh-qr-link";
+            if (
+              status === "risk_control" &&
+              res.redirect &&
+              krss.zhihuLogin &&
+              typeof krss.zhihuLogin.verify === "function"
+            ) {
+              var verifyBtn = document.createElement("button");
+              verifyBtn.type = "button";
+              verifyBtn.textContent = "点击验证";
+              verifyBtn.className = "zh-qr-link";
+              verifyBtn.addEventListener("click", function () {
+                if (stopped) return;
+                verifyBtn.disabled = true;
+                statusText.textContent = "正在打开安全验证…";
+                krss.zhihuLogin
+                  .verify(qrKey, res.redirect)
+                  .then(function (newQr) {
+                    if (stopped) return;
+                    if (!newQr || !newQr.qrcodeKey || !newQr.image) {
+                      statusText.textContent = "安全验证未完成，请重试。";
+                      return;
+                    }
+                    qrKey = newQr.qrcodeKey;
+                    img.src = newQr.image;
+                    statusText.textContent = "等待扫码…";
+                    schedule();
+                  })
+                  .catch(function (err) {
+                    if (stopped) return;
+                    verifyBtn.disabled = false;
+                    statusText.textContent =
+                      "安全验证后重新获取二维码失败：" +
+                      (err && err.message ? err.message : "请重试");
+                  });
+              });
               statusText.appendChild(document.createTextNode(" "));
-              statusText.appendChild(secLink);
+              statusText.appendChild(verifyBtn);
             }
             return;
           }

@@ -28,7 +28,7 @@ import (
 // x-zse-96 签名（发评论等）必须的，所以一个二维码对应一份独立的 cookie jar，need 全程复用。
 const (
 	zhihuBaseURL   = "https://www.zhihu.com"
-	zhihuDesktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+	zhihuDesktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"
 
 	// zhihuSessionTTL 是一个二维码会话（cookie jar）在内存里的保留时长。
 	// 知乎二维码一般是几分钟内有效，给到 5 分钟足够轮询，过期就回收避免内存泄漏。
@@ -169,8 +169,39 @@ func (s *ZhihuLoginService) prefetchZhihuSession(ctx context.Context, client *ht
 // link 是要渲染成二维码的字符串，token 是轮询 key（也是 Handler 里 JSON 的 qrcodeKey）。
 func (s *ZhihuLoginService) CreateQRCode(ctx context.Context) (url string, key string, imageDataURL string, err error) {
 	client := s.newSessionClient(ctx)
+	link, token, imageDataURL, err := s.createQRCodeWithClient(ctx, client)
+	if err != nil {
+		return "", "", "", err
+	}
+	// 会话入库：token -> 带 jar 的 client，供 PollQRCode 复用同一会话
+	s.storeSession(token, client)
+	return link, token, imageDataURL, nil
+}
 
-	// 1) 预取会话 cookie / _xsrf（尽力而为）
+// ResumeQRCode 在用户完成知乎安全验证后，复用同一个会话 cookie jar 重新拉起二维码。
+//
+// 与 CreateQRCode 的区别只在客户端：这里沿用旧会话的 client（验证通过后的 cookie 都在 jar 里），
+// 重新走一遍预取 + 拉码，再把新 token 指向同一个 client；旧 token 随即失效。
+func (s *ZhihuLoginService) ResumeQRCode(ctx context.Context, key string) (url string, newKey string, imageDataURL string, err error) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return "", "", "", fmt.Errorf("%w: empty qrcode key", ErrZhihuLoginFailed)
+	}
+	session := s.getSession(key)
+	if session == nil {
+		return "", "", "", fmt.Errorf("%w: qrcode session not found or expired", ErrZhihuLoginFailed)
+	}
+	link, token, imageDataURL, err := s.createQRCodeWithClient(ctx, session.client)
+	if err != nil {
+		return "", "", "", err
+	}
+	s.storeSession(token, session.client)
+	s.deleteSession(key)
+	return link, token, imageDataURL, nil
+}
+
+func (s *ZhihuLoginService) createQRCodeWithClient(ctx context.Context, client *http.Client) (link, token, imageDataURL string, err error) {
+	// 1) 预取会话 cookie / _xsrf（尽力而为；复用会话时也能刷新验证后的 cookie）
 	s.prefetchZhihuSession(ctx, client)
 
 	// 2) 拉起二维码
@@ -183,7 +214,7 @@ func (s *ZhihuLoginService) CreateQRCode(ctx context.Context) (url string, key s
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", "", "", fmt.Errorf("%w: login qrcode http status %d", ErrZhihuLoginFailed, resp.StatusCode)
 	}
-	link, token := parseZhihuQRCode(data)
+	link, token = parseZhihuQRCode(data)
 	if link == "" || token == "" {
 		return "", "", "", fmt.Errorf("%w: missing link/token (body=%s)", ErrZhihuLoginFailed, truncateBody(data, 200))
 	}
@@ -192,10 +223,6 @@ func (s *ZhihuLoginService) CreateQRCode(ctx context.Context) (url string, key s
 	if err != nil {
 		return "", "", "", fmt.Errorf("%w: qr encode: %v", ErrZhihuLoginFailed, err)
 	}
-
-	// 3) 会话入库：token -> 带 jar 的 client，供 PollQRCode 复用同一会话
-	s.storeSession(token, client)
-
 	return link, token, "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), nil
 }
 
@@ -233,7 +260,10 @@ func (s *ZhihuLoginService) PollQRCode(ctx context.Context, key string) (string,
 	if resp.StatusCode == http.StatusForbidden {
 		msg, redirectURL := parseZhihuRiskControl(data)
 		if msg == "" {
-			msg = "知乎风控：当前网络环境需要安全验证，请改用「粘贴 Cookie」登录，或给知乎配置干净的代理后重试。"
+			msg = "知乎要求完成安全验证，请在弹窗内验证后继续扫码。"
+		}
+		if redirectURL == "" {
+			redirectURL = s.base + "/account/unhuman?type=S6E3V1&need_login=true&from=anticrawl"
 		}
 		return "risk_control", "", msg, redirectURL, nil
 	}
@@ -253,6 +283,125 @@ func (s *ZhihuLoginService) PollQRCode(ctx context.Context, key string) (string,
 	finalCookie := s.finalizeZhihuCookie(ctx, client, jsonCookie)
 	s.deleteSession(key)
 	return "success", finalCookie, "", "", nil
+}
+
+// ZhihuVerifyProxyResponse 是内嵌安全验证代理返回给 handler 的响应。
+type ZhihuVerifyProxyResponse struct {
+	Status      int
+	ContentType string
+	Location    string
+	Body        []byte
+}
+
+// ProxyVerify 用指定二维码会话的 cookie jar 代理知乎安全验证页及其接口调用。
+//
+// 只允许访问 zhihuBaseURL 下的同源路径；浏览器 iframe 经 Krss 同源反代加载，
+// 页面里的 fetch/XHR 由注入脚本改写后也走这里，于是验证产生的 cookie 全部落在
+// 该二维码会话的 jar 里，验证完成后再用 ResumeQRCode 续扫就能直接通过。
+func (s *ZhihuLoginService) ProxyVerify(ctx context.Context, key, method, pathAndQuery string, body []byte, header http.Header) (*ZhihuVerifyProxyResponse, error) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return nil, fmt.Errorf("%w: empty qrcode key", ErrZhihuLoginFailed)
+	}
+	session := s.getSession(key)
+	if session == nil {
+		return nil, fmt.Errorf("%w: qrcode session not found or expired", ErrZhihuLoginFailed)
+	}
+	if !zhihuVerifyPathAllowed(pathAndQuery) {
+		return nil, fmt.Errorf("%w: path not allowed", ErrZhihuLoginFailed)
+	}
+	var reader io.Reader
+	if len(body) > 0 {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, s.base+pathAndQuery, reader)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrZhihuLoginFailed, err)
+	}
+	setZhihuHeaders(req, s.jarCookie(session.client, "/", "_xsrf"))
+	req.Header.Set("Referer", s.base+"/account/unhuman")
+	if ct := header.Get("Content-Type"); ct != "" {
+		req.Header.Set("Content-Type", ct)
+	}
+	if accept := header.Get("Accept"); accept != "" {
+		req.Header.Set("Accept", accept)
+	}
+	// 透传浏览器页面生成/携带的知乎请求头（x-zse-96 签名、x-zse-93、xsrf、fetch 元信息等）。
+	for name, values := range header {
+		lower := strings.ToLower(name)
+		if strings.HasPrefix(lower, "x-") || strings.HasPrefix(lower, "sec-") || lower == "accept-language" {
+			if lower == "x-forwarded-for" || lower == "x-real-ip" {
+				continue
+			}
+			for _, v := range values {
+				req.Header.Set(lower, v)
+			}
+		}
+	}
+	resp, err := session.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrZhihuLoginFailed, err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrZhihuLoginFailed, err)
+	}
+	return &ZhihuVerifyProxyResponse{
+		Status:      resp.StatusCode,
+		ContentType: resp.Header.Get("Content-Type"),
+		Location:    resp.Header.Get("Location"),
+		Body:        data,
+	}, nil
+}
+
+// zhihuVerifyPathAllowed 约束代理只能访问知乎站内页面与接口，避免变成任意 URL 代理。
+func zhihuVerifyPathAllowed(pathAndQuery string) bool {
+	if !strings.HasPrefix(pathAndQuery, "/") || strings.HasPrefix(pathAndQuery, "//") {
+		return false
+	}
+	path := pathAndQuery
+	if i := strings.IndexByte(path, '?'); i >= 0 {
+		path = path[:i]
+	}
+	if strings.Contains(path, "..") || strings.Contains(path, "\\") {
+		return false
+	}
+	allowedPrefixes := []string{"/account/", "/api/", "/antispam/", "/zbst/", "/udid"}
+	for _, prefix := range allowedPrefixes {
+		if path == strings.TrimSuffix(prefix, "/") || strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return path == "/sc-profiler" || path == "/favicon.ico"
+}
+
+// InjectZhihuVerifyPage 给代理回来的知乎验证页注入路径改写与验证成功通知脚本。
+//
+// 页面里的脚本按 zhihu.com 写死了接口地址，直接放进同源 iframe 会打到 Krss 自己的 /api；
+// 注入脚本把 www.zhihu.com 与根路径请求统一改写到 /zhihu-verify-proxy/<key>，并监听
+// 「验证成功」文案，用 postMessage 通知宿主弹窗续扫。
+func InjectZhihuVerifyPage(body []byte, key string) []byte {
+	keyLiteral, _ := json.Marshal(strings.TrimPrefix("/zhihu-verify-proxy/"+url.PathEscape(key), "/zhihu-verify-proxy/"))
+	prefixLiteral, _ := json.Marshal("/zhihu-verify-proxy/" + url.PathEscape(key))
+	script := `<script>(function(){var P=` + string(prefixLiteral) + `;var K=` + string(keyLiteral) + `;function M(u){if(typeof u!=="string")return u;try{if(u.indexOf("https://www.zhihu.com/")===0)return P+u.slice(21);if(u.indexOf("http://www.zhihu.com/")===0)return P+u.slice(20);if(u.indexOf("//www.zhihu.com/")===0)return P+u.slice(18);if(u[0]==="/"&&u.indexOf("//")!==0&&u.indexOf(P+"/")!==0)return P+u;}catch(e){}return u}function keepZk(u){try{if(typeof u!=="string"||u.indexOf("/account/unhuman")!==0)return u;if(/[?&]zk=/.test(u))return u;return u+(u.indexOf("?")>=0?"&":"?")+"zk="+encodeURIComponent(K)}catch(e){return u}}var OF=window.fetch;if(OF){window.fetch=function(input,init){try{if(typeof input==="string"){var ni=M(input);if(ni!==input){input=ni;init=init||{};init.credentials="include"}}else if(input&&input.url){var nu=M(input.url);if(nu!==input.url){init=init||{};init.method=init.method||input.method;if(!init.headers)init.headers=input.headers;if(!init.body&&input.body)init.body=input.body;init.credentials="include";input=nu}}}catch(e){}return OF.call(this,input,init)}}var OO=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(method,url){arguments[1]=M(url);return OO.apply(this,arguments)};if(navigator.sendBeacon){var OS=navigator.sendBeacon.bind(navigator);navigator.sendBeacon=function(u,d){return OS(M(u),d)}}var HP=history.pushState;if(HP){history.pushState=function(state,title,url){return HP.call(this,state,title,keepZk(url))}}var HR=history.replaceState;if(HR){history.replaceState=function(state,title,url){return HR.call(this,state,title,keepZk(url))}}var sent=false;function check(){if(sent)return;var t=(document.body&&document.body.innerText)||"";if(t.indexOf("验证成功")>=0){sent=true;try{parent.postMessage({type:"krss-zhihu-verified"},"*")}catch(e){}}}setInterval(check,400)})();</script>`
+	out := make([]byte, 0, len(body)+len(script)+256)
+	inserted := false
+	lower := strings.ToLower(string(body))
+	if i := strings.Index(lower, "<head"); i >= 0 {
+		if j := strings.IndexByte(string(body)[i:], '>'); j >= 0 {
+			pos := i + j + 1
+			out = append(out, body[:pos]...)
+			out = append(out, []byte(script)...)
+			out = append(out, body[pos:]...)
+			inserted = true
+		}
+	}
+	if !inserted {
+		out = append(out, []byte(script)...)
+		out = append(out, body...)
+	}
+	return out
 }
 
 // parseZhihuRiskControl 从 403 风控响应里抽 message 与安全验证跳转地址。

@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { EntryListHeader } from "@/components/entry-list/EntryListHeader";
 import { MobileDocumentHeader } from "@/components/layout/MobileDocumentHeader";
 import { useEntryListScrollSurface } from "@/components/entry-list/scroll-surface";
+import { useBottomScrollBlank } from "@/components/entry-list/useBottomScrollBlank";
 import { selectionScrollKey } from "@/components/entry-list/scroll-key";
 import { useAISettings } from "@/hooks/useAISettings";
 import { useListTitleTranslations } from "@/hooks/useListTitleTranslations";
@@ -106,6 +107,16 @@ export function VideoGrid({
   }, [isListLayout]);
 
   const entries = useMemo(() => flattenUniqueEntries(data?.pages), [data]);
+  const entriesKey = useMemo(
+    () => entries.map((entry) => entry.id).join("\u0000"),
+    [entries],
+  );
+  const bottomBlank = useBottomScrollBlank({
+    scrollRef: scrollContainerRef,
+    documentScroll: usesDocumentScroll,
+    hasNextPage: Boolean(hasNextPage),
+    depsKey: entriesKey,
+  });
 
   // issue #11：auto = 原版 sm 2 / lg 3 / xl 4 的响应式布局；
   // 固定 2–6 列时由字面量类给出 sm/lg 列模板（单卡封顶 360px、少列居中）。
@@ -157,6 +168,8 @@ export function VideoGrid({
         return foldersMap.get(selection.folderId)?.name || t("entry_list.folder");
       case "starred":
         return t("entry_list.starred");
+      case "favorites":
+        return t("favorites.title");
     }
   }, [selection, feedsMap, foldersMap, t]);
 
@@ -178,6 +191,8 @@ export function VideoGrid({
           )
           .reduce((sum, feed) => sum + (counts[feed.id] ?? 0), 0);
       case "starred":
+        return 0;
+      case "favorites":
         return 0;
     }
   }, [unreadCounts, selection, feeds, contentType]);
@@ -306,6 +321,13 @@ export function VideoGrid({
           <div className="flex items-center justify-center py-6">
             <div className="size-6 animate-spin rounded-full border-2 border-muted-foreground/20 border-t-muted-foreground/60" />
           </div>
+        )}
+        {bottomBlank > 0 && (
+          <div
+            aria-hidden="true"
+            data-testid="scroll-bottom-blank"
+            style={{ height: bottomBlank }}
+          />
         )}
       </div>
 

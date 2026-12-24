@@ -14,7 +14,7 @@ import {
   unmuteEntry,
   updateFilter,
 } from "@/api";
-import type { ContentType } from "@/types/api";
+import type { ListViewType } from "@/types/api";
 import type { FilterWritePayload } from "@/types/filters";
 
 function filtersQueryKey() {
@@ -178,7 +178,7 @@ export function useCreateFilterException() {
  * 所以缓存键带上 contentType。条目的已读/星标、视图本身的增删改都会改变这个数，
  * 相关 mutation 里会 invalidate 这个键（见 markAsRead / useCreateFilter 等）。
  */
-export function useViewCounts(contentType?: ContentType) {
+export function useViewCounts(contentType?: ListViewType) {
   return useQuery({
     queryKey: viewCountsQueryKey(contentType),
     queryFn: () => getViewCounts(contentType),
@@ -187,6 +187,6 @@ export function useViewCounts(contentType?: ContentType) {
   });
 }
 
-export function viewCountsQueryKey(contentType?: ContentType) {
+export function viewCountsQueryKey(contentType?: ListViewType) {
   return ["viewCounts", contentType ?? "all"] as const;
 }

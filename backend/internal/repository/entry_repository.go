@@ -34,8 +34,8 @@ type EntryListFilter struct {
 	// 默认（两个都为 false）= 隐藏被规则折叠的条目；FoldedOnly 只取折叠条目（默认列表底部展开用）。
 	IncludeFolded bool
 	FoldedOnly    bool
-	Limit        int
-	Offset       int
+	Limit         int
+	Offset        int
 	// ContentTruncate 列表 content 截断字符数：0 = 全文；>0 则 SELECT 里 content 取 substr(content,1,N)。
 	// readable_content 在 List/Search 里一律不传（规则/视图求值只用 content，见 buildEntryContext；全文细读走 GetByID）。
 	ContentTruncate int
@@ -119,6 +119,35 @@ type UnreadCount struct {
 	Count  int
 }
 
+// RecommendedCandidate 推荐候选：条目本体 + 所属订阅标题（打分/理由生成用）。
+type RecommendedCandidate struct {
+	Entry     model.Entry
+	FeedTitle string
+}
+
+// FeedFeedbackStat 近一段时间某订阅的阅读反馈聚合（推荐来源分与「你星标过该订阅」理由用）。
+type FeedFeedbackStat struct {
+	Starred       int
+	ReadCompleted int
+	Muted         int
+	Folded        int
+	Interested    int
+	NotInterested int
+	// Opened 近窗内打开过的条目数（opened_at 非空或 open_count > 0）；弱正信号，仅参与来源分，
+	// 单独出现时只给很低置信度（借鉴 Dibao：open 不单独形成强偏好）。
+	Opened int
+}
+
+// FeedbackSample 画像学习用的一条阅读样本：标题 + 订阅名（负例附命中规则名）。
+type FeedbackSample struct {
+	EntryID    int64
+	FeedID     int64
+	Title      string
+	FeedTitle  string
+	FilterName string
+	Positive   bool
+}
+
 type EntryRepository interface {
 	GetByID(ctx context.Context, id int64) (model.Entry, error)
 	List(ctx context.Context, filter EntryListFilter) ([]model.Entry, error)
@@ -132,6 +161,14 @@ type EntryRepository interface {
 	UpdateReadStatus(ctx context.Context, id int64, read bool) error
 	UpdateManyReadStatus(ctx context.Context, ids []int64, read bool) error
 	UpdateStarredStatus(ctx context.Context, id int64, starred bool) error
+	// MarkOpened 累加打开次数并刷新最近打开时间；返回更新后的 open_count 与 opened_at（幂等语义：每次调用累加）。
+	MarkOpened(ctx context.Context, id int64) (openCount int, openedAt time.Time, err error)
+	// MarkReadComplete 置读完标记（同时标已读，幂等）。
+	MarkReadComplete(ctx context.Context, id int64) error
+	// SetInterested 置/清「感兴趣」：true 同时标已读并清不感兴趣；false 仅撤销。
+	SetInterested(ctx context.Context, id int64, value bool) error
+	// SetNotInterested 置/清「不感兴趣」：true 同时标已读并清感兴趣；false 仅撤销。
+	SetNotInterested(ctx context.Context, id int64, value bool) error
 	UpdateReadableContent(ctx context.Context, id int64, content string) error
 	MarkAllAsRead(ctx context.Context, feedID *int64, folderID *int64, contentType *string) error
 	GetAllUnreadCounts(ctx context.Context) ([]UnreadCount, error)
@@ -171,6 +208,23 @@ type EntryRepository interface {
 	ListPodcastProgress(ctx context.Context) ([]model.PodcastProgress, error)
 	// UpsertPodcastProgress 写入/覆盖单集的收听进度（entry_id 唯一）。
 	UpsertPodcastProgress(ctx context.Context, progress model.PodcastProgress) error
+
+	// ListRecommendedCandidates 推荐视图候选：未读 / 未静音 / 未折叠 / 未标不感兴趣，发布时间 ≥ since；
+	// 按时间倒序取 limit 条进内存打分。
+	ListRecommendedCandidates(ctx context.Context, since time.Time, limit int) ([]RecommendedCandidate, error)
+	// ListRecommendedAll 推荐视图「全部」（unreadOnly=false）：7 天窗内未读+已读全部条目，仅排除 muted/folded；
+	// interested / not_interested 只是标记仍保留，按时间倒序取 limit 条进内存按同一公式打分。
+	ListRecommendedAll(ctx context.Context, since time.Time, limit int) ([]RecommendedCandidate, error)
+	// ListRecommendedFoldedCandidates 推荐视图折叠页脚：按推荐候选口径被规则折叠的条目——
+	// 7 天窗内、未静音、未标 interested / not_interested、folded=1；fold 动作会把 read 置 1，故不要求 read=0。
+	ListRecommendedFoldedCandidates(ctx context.Context, since time.Time, limit int) ([]RecommendedCandidate, error)
+	// FeedFeedbackStats 近一段时间按订阅聚合反馈计数；key = feed_id。
+	FeedFeedbackStats(ctx context.Context, since time.Time) (map[int64]FeedFeedbackStat, error)
+	// ListRecentFeedbackSamples 最近的正例（星标/读完）与负例（静音/折叠/不感兴趣）样本；
+	// 两类各自封顶 positiveLimit / negativeLimit。
+	ListRecentFeedbackSamples(ctx context.Context, positiveLimit, negativeLimit int) ([]FeedbackSample, error)
+	// LatestFeedbackSignalAt 最近一条反馈信号（星标/读完/感兴趣/静音/折叠/不感兴趣）的更新时间；无信号返回 nil。
+	LatestFeedbackSignalAt(ctx context.Context) (*time.Time, error)
 }
 
 type entryRepository struct {
@@ -184,7 +238,7 @@ func NewEntryRepository(db dbtx) EntryRepository {
 func (r *entryRepository) GetByID(ctx context.Context, id int64) (model.Entry, error) {
 	row := r.db.QueryRowContext(
 		ctx,
-		`SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, folded, filter_id, auto_translate, auto_summary, created_at, updated_at, enclosure_url, enclosure_type, duration_seconds
+		`SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, folded, filter_id, auto_translate, auto_summary, created_at, updated_at, enclosure_url, enclosure_type, duration_seconds, interested, not_interested, read_completed, opened_at, open_count
 		 FROM entries WHERE id = ?`,
 		id,
 	)
@@ -261,11 +315,12 @@ func (r *entryRepository) SearchEntries(ctx context.Context, p SearchParams) (Se
 		orderBy = `CASE WHEN e.title LIKE ? ESCAPE '\' THEN 0 ELSE 1 END, e.published_at DESC, e.id DESC`
 	}
 
-	// SELECT 列与 scanEntry 对齐（22 列，content 截断、readable_content 用 NULL 占位），
+	// SELECT 列与 scanEntry 对齐（27 列，content 截断、readable_content 用 NULL 占位），
 	// 末尾再追加一列 snippet。snippet 的 instr 参数用原词（字面匹配），不是 LIKE 的转义模式。
 	query := `
 		SELECT e.id, e.feed_id, e.hash, e.title, e.url, ` + listContentExpr(ListContentTruncate) + `, NULL, e.thumbnail_url, e.author,
 		       e.published_at, e.read, e.starred, e.muted, e.folded, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at, e.enclosure_url, e.enclosure_type, e.duration_seconds,
+		       e.interested, e.not_interested, e.read_completed, e.opened_at, e.open_count,
 		       CASE WHEN e.search_text <> ''
 		            THEN substr(e.search_text, max(instr(lower(e.search_text), lower(?)) - 40, 1), 140)
 		            ELSE '' END
@@ -319,7 +374,9 @@ func (r *entryRepository) List(ctx context.Context, filter EntryListFilter) ([]m
 	// content 按 filter.ContentTruncate 截断（0=全文）；readable_content 一律不选（NULL 占位保 scan 列数）。
 	query := `
 		SELECT e.id, e.feed_id, e.hash, e.title, e.url, ` + listContentExpr(filter.ContentTruncate) + `, NULL, e.thumbnail_url, e.author,
-		       e.published_at, e.read, e.starred, e.muted, e.folded, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at, e.enclosure_url, e.enclosure_type, e.duration_seconds
+		       e.published_at, e.read, e.starred, e.muted, e.folded, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at, e.enclosure_url, e.enclosure_type, e.duration_seconds,
+		       e.interested, e.not_interested, e.read_completed, e.opened_at, e.open_count,
+		       EXISTS(SELECT 1 FROM podcast_transcript_sources ts WHERE ts.entry_id = e.id) AS has_transcript
 		FROM entries e
 	`
 
@@ -422,10 +479,12 @@ func (r *entryRepository) List(ctx context.Context, filter EntryListFilter) ([]m
 
 	var entries []model.Entry
 	for rows.Next() {
-		entry, err := scanEntry(rows)
+		var hasTranscript int
+		entry, err := scanEntry(scanWithExtra{s: rows, extra: []interface{}{&hasTranscript}})
 		if err != nil {
 			return nil, err
 		}
+		entry.HasTranscript = hasTranscript == 1
 		entries = append(entries, entry)
 	}
 
@@ -584,6 +643,10 @@ func (r *entryRepository) ApplyFilterState(ctx context.Context, id int64, state 
 	if state.Read != nil {
 		sets = append(sets, "read = ?")
 		args = append(args, boolToInt(*state.Read))
+		// 规则把条目退回未读时，同样撤销读完信号。
+		if !*state.Read {
+			sets = append(sets, "read_completed = 0")
+		}
 	}
 	if state.Starred != nil {
 		sets = append(sets, "starred = ?")
@@ -613,7 +676,8 @@ func (r *entryRepository) ResetFilterState(ctx context.Context, ids []int64, res
 
 	sets := "muted = 0, folded = 0, filter_id = NULL, auto_translate = 0, auto_summary = 0"
 	if restoreUnread {
-		sets += ", read = 0"
+		// 退回未读同时撤销读完信号（与单条/批量标回未读同口径）。
+		sets += ", read = 0, read_completed = 0"
 	}
 	sets += ", updated_at = ?"
 	stamp := formatTime(time.Now())
@@ -654,13 +718,18 @@ func boolToInt(value bool) int {
 
 func (r *entryRepository) UpdateReadStatus(ctx context.Context, id int64, read bool) error {
 	readInt := boolToInt(read)
+	// 标回未读 = 撤销读完信号（read_completed 清零）；标已读保留 read_completed（不抹掉读完记录）。
+	sets := "read = ?"
+	args := []interface{}{readInt}
+	if !read {
+		sets += ", read_completed = 0"
+	}
+	sets += ", updated_at = ?"
+	args = append(args, formatTime(time.Now()), id)
 
-	_, err := r.db.ExecContext(
-		ctx,
-		`UPDATE entries SET read = ?, updated_at = ? WHERE id = ?`,
-		readInt,
-		formatTime(time.Now()),
-		id,
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE entries SET `+sets+` WHERE id = ?`,
+		args...,
 	)
 	return err
 }
@@ -672,6 +741,12 @@ func (r *entryRepository) UpdateManyReadStatus(ctx context.Context, ids []int64,
 
 	readInt := boolToInt(read)
 
+	sets := "read = ?"
+	if !read {
+		sets += ", read_completed = 0"
+	}
+	sets += ", updated_at = ?"
+
 	args := make([]interface{}, 0, len(ids)+2)
 	args = append(args, readInt, formatTime(time.Now()))
 	placeholders := make([]string, len(ids))
@@ -682,7 +757,7 @@ func (r *entryRepository) UpdateManyReadStatus(ctx context.Context, ids []int64,
 
 	_, err := r.db.ExecContext(
 		ctx,
-		`UPDATE entries SET read = ?, updated_at = ? WHERE id IN (`+strings.Join(placeholders, ",")+")",
+		`UPDATE entries SET `+sets+` WHERE id IN (`+strings.Join(placeholders, ",")+")",
 		args...,
 	)
 	return err
@@ -690,6 +765,19 @@ func (r *entryRepository) UpdateManyReadStatus(ctx context.Context, ids []int64,
 
 func (r *entryRepository) MarkAllAsRead(ctx context.Context, feedID *int64, folderID *int64, contentType *string) error {
 	now := formatTime(time.Now())
+
+	// 推荐视图「全部标为已读」：只标当前推荐候选（未读/未静音/未折叠/未不感兴趣，7 天内），
+	// 与 GET /api/entries?contentType=recommended 的候选口径一致。
+	if contentType != nil && *contentType == "recommended" {
+		since := time.Now().Add(-7 * 24 * time.Hour)
+		_, err := r.db.ExecContext(ctx,
+			`UPDATE entries SET read = 1, updated_at = ?
+			  WHERE read = 0 AND muted = 0 AND folded = 0 AND interested = 0 AND not_interested = 0
+			    AND COALESCE(published_at, created_at) >= ?`,
+			now, formatTime(since),
+		)
+		return err
+	}
 
 	if folderID != nil {
 		// 与列表口径一致：选中文件夹「全部标为已读」要覆盖整棵子树，而不只是直接子文件夹；
@@ -768,8 +856,8 @@ type entryScanner interface {
 	Scan(dest ...interface{}) error
 }
 
-// scanWithExtra 在底层行扫描时，为 scanEntry 的 18 个目标之后追加额外列的目标。
-// SearchEntries 的 SELECT 在 18 个条目列之后多一列 snippet，用它在不复制 scanEntry 逻辑的前提下取到。
+// scanWithExtra 在底层行扫描时，为 scanEntry 的 27 个目标之后追加额外列的目标。
+// SearchEntries 的 SELECT 在 27 个条目列之后多一列 snippet，用它在不复制 scanEntry 逻辑的前提下取到。
 type scanWithExtra struct {
 	s     entryScanner
 	extra []interface{}
@@ -784,13 +872,16 @@ func scanEntry(s entryScanner) (model.Entry, error) {
 	var publishedAt sql.NullString
 	var createdAt, updatedAt string
 	var readInt, starredInt, mutedInt, foldedInt, autoTranslateInt, autoSummaryInt int
+	var interestedInt, notInterestedInt, readCompletedInt, openCountInt int
 	var filterID sql.NullInt64
 	var durationSeconds sql.NullInt64
+	var openedAt sql.NullString
 
 	err := s.Scan(
 		&e.ID, &e.FeedID, &e.Hash, &e.Title, &e.URL, &e.Content, &e.ReadableContent, &e.ThumbnailURL, &e.Author,
 		&publishedAt, &readInt, &starredInt, &mutedInt, &foldedInt, &filterID, &autoTranslateInt, &autoSummaryInt, &createdAt, &updatedAt,
 		&e.EnclosureURL, &e.EnclosureType, &durationSeconds,
+		&interestedInt, &notInterestedInt, &readCompletedInt, &openedAt, &openCountInt,
 	)
 	if err != nil {
 		return model.Entry{}, err
@@ -802,6 +893,13 @@ func scanEntry(s entryScanner) (model.Entry, error) {
 	e.Folded = foldedInt == 1
 	e.AutoTranslate = autoTranslateInt == 1
 	e.AutoSummary = autoSummaryInt == 1
+	e.Interested = interestedInt == 1
+	e.NotInterested = notInterestedInt == 1
+	e.ReadCompleted = readCompletedInt == 1
+	e.OpenCount = openCountInt
+	if openedAt.Valid {
+		e.OpenedAt = parseTimePtr(openedAt.String)
+	}
 	if filterID.Valid {
 		value := filterID.Int64
 		e.FilterID = &value
@@ -836,15 +934,78 @@ func derefString(p *string) string {
 }
 
 func (r *entryRepository) CreateOrUpdate(ctx context.Context, entry model.Entry) error {
-	_, err := r.createOrUpdate(ctx, entry, false)
-	return err
+	written, err := r.createOrUpdate(ctx, entry, false)
+	if err != nil || !written {
+		return err
+	}
+	if !mayHaveTranscriptSources(entry) {
+		return nil
+	}
+	return r.replaceTranscriptSources(ctx, entry)
 }
 
 // CreateOrUpdateSkippingTombstones 与 CreateOrUpdate 相同，但写入前先查 entry_tombstones：
 // 若 (feed_id, hash) 或 (feed_id, 规范化 url) 命中墓碑，就直接跳过、不写库并返回 false。
 // 这是「清理文章缓存」后防止被删文章在下次刷新时重新入库变回未读的关键闸门。
 func (r *entryRepository) CreateOrUpdateSkippingTombstones(ctx context.Context, entry model.Entry) (bool, error) {
-	return r.createOrUpdate(ctx, entry, true)
+	written, err := r.createOrUpdate(ctx, entry, true)
+	if err != nil || !written {
+		return written, err
+	}
+	if mayHaveTranscriptSources(entry) {
+		if err := r.replaceTranscriptSources(ctx, entry); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
+}
+
+// mayHaveTranscriptSources 非播客文章（无 enclosure 且无字幕来源）跳过字幕来源表查询与清理，
+// 避免每次刷新普通订阅都为每条文章多打 SELECT + DELETE。
+func mayHaveTranscriptSources(entry model.Entry) bool {
+	return len(entry.TranscriptSources) > 0 || entry.EnclosureURL != nil || entry.EnclosureType != nil
+}
+
+// replaceTranscriptSources 把 RSS <podcast:transcript> 解析出的来源替换成最新一份（迁移 50）。
+// 两条入库路径最终都会走 CreateOrUpdate*，因此播客首次建源与后续刷新都不会漏。
+// TranscriptSources 为空时也会清空旧来源（订阅源删掉 transcript 标签后不留下过期地址）。
+func (r *entryRepository) replaceTranscriptSources(ctx context.Context, entry model.Entry) error {
+	if entry.Hash == "" {
+		return nil
+	}
+	var entryID int64
+	err := r.db.QueryRowContext(
+		ctx,
+		`SELECT id FROM entries WHERE feed_id = ? AND hash = ? LIMIT 1`,
+		entry.FeedID,
+		entry.Hash,
+	).Scan(&entryID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	if _, err := r.db.ExecContext(ctx, `DELETE FROM podcast_transcript_sources WHERE entry_id = ?`, entryID); err != nil {
+		return err
+	}
+	for i, source := range entry.TranscriptSources {
+		_, err := r.db.ExecContext(
+			ctx,
+			`INSERT OR REPLACE INTO podcast_transcript_sources (entry_id, url, type, language, rel, position)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			entryID,
+			source.URL,
+			source.Type,
+			source.Language,
+			source.Rel,
+			i,
+		)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *entryRepository) createOrUpdate(ctx context.Context, entry model.Entry, respectTombstones bool) (bool, error) {
@@ -1037,7 +1198,7 @@ func (r *entryRepository) ExistsByHash(ctx context.Context, feedID int64, hash s
 }
 
 func (r *entryRepository) GetExistingEntry(ctx context.Context, feedID int64, hash string, rawURL string) (*model.Entry, error) {
-	const columns = `SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, folded, filter_id, auto_translate, auto_summary, created_at, updated_at, enclosure_url, enclosure_type, duration_seconds
+	const columns = `SELECT id, feed_id, hash, title, url, content, readable_content, thumbnail_url, author, published_at, read, starred, muted, folded, filter_id, auto_translate, auto_summary, created_at, updated_at, enclosure_url, enclosure_type, duration_seconds, interested, not_interested, read_completed, opened_at, open_count
 	 FROM entries`
 
 	if hash != "" {
@@ -1049,6 +1210,9 @@ func (r *entryRepository) GetExistingEntry(ctx context.Context, feedID int64, ha
 		)
 		entry, err := scanEntry(row)
 		if err == nil {
+			if err := r.attachTranscriptSources(ctx, &entry); err != nil {
+				return nil, err
+			}
 			return &entry, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -1083,7 +1247,24 @@ func (r *entryRepository) GetExistingEntry(ctx context.Context, feedID int64, ha
 		}
 		return nil, err
 	}
+	if err := r.attachTranscriptSources(ctx, &entry); err != nil {
+		return nil, err
+	}
 	return &entry, nil
+}
+
+// attachTranscriptSources 给刷新比较用的旧条目补上字幕来源；仅当条目带音频字段时查一次，
+// 避免给纯文章刷新增加逐条查询。不补的话 entryContentEqual 永远判不等，每次刷新都会虚增 updated 数。
+func (r *entryRepository) attachTranscriptSources(ctx context.Context, entry *model.Entry) error {
+	if entry == nil || (entry.EnclosureURL == nil && entry.EnclosureType == nil) {
+		return nil
+	}
+	sources, err := queryTranscriptSources(ctx, r.db, entry.ID)
+	if err != nil {
+		return err
+	}
+	entry.TranscriptSources = sources
+	return nil
 }
 
 func (r *entryRepository) ExistsByLegacyURL(ctx context.Context, feedID int64, rawURL string, hash string) (bool, error) {
@@ -1155,6 +1336,301 @@ func (r *entryRepository) UpdateStarredStatus(ctx context.Context, id int64, sta
 		id,
 	)
 	return err
+}
+
+// MarkOpened 累加打开次数并刷新最近打开时间；随后回读返回最新 open_count / opened_at。
+func (r *entryRepository) MarkOpened(ctx context.Context, id int64) (int, time.Time, error) {
+	now := formatTime(time.Now())
+	_, err := r.db.ExecContext(
+		ctx,
+		`UPDATE entries SET open_count = open_count + 1, opened_at = ?, updated_at = ? WHERE id = ?`,
+		now, now, id,
+	)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	entry, err := r.GetByID(ctx, id)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	openedAt := time.Time{}
+	if entry.OpenedAt != nil {
+		openedAt = *entry.OpenedAt
+	}
+	return entry.OpenCount, openedAt, nil
+}
+
+// MarkReadComplete 置读完标记并标已读（幂等）；不覆盖其它反馈位。
+func (r *entryRepository) MarkReadComplete(ctx context.Context, id int64) error {
+	_, err := r.db.ExecContext(
+		ctx,
+		`UPDATE entries SET read_completed = 1, read = 1, updated_at = ? WHERE id = ?`,
+		formatTime(time.Now()), id,
+	)
+	return err
+}
+
+// SetInterested 置/清「感兴趣」：true 同时标已读并清不感兴趣；false 只撤销 interested（read 保持）。
+func (r *entryRepository) SetInterested(ctx context.Context, id int64, value bool) error {
+	now := formatTime(time.Now())
+	if value {
+		_, err := r.db.ExecContext(
+			ctx,
+			`UPDATE entries SET interested = 1, read = 1, not_interested = 0, updated_at = ? WHERE id = ?`,
+			now, id,
+		)
+		return err
+	}
+	_, err := r.db.ExecContext(
+		ctx,
+		`UPDATE entries SET interested = 0, updated_at = ? WHERE id = ?`,
+		now, id,
+	)
+	return err
+}
+
+// SetNotInterested 置/清「不感兴趣」：true 同时标已读并清感兴趣；false 只撤销 not_interested（read 保持）。
+func (r *entryRepository) SetNotInterested(ctx context.Context, id int64, value bool) error {
+	now := formatTime(time.Now())
+	if value {
+		_, err := r.db.ExecContext(
+			ctx,
+			`UPDATE entries SET not_interested = 1, read = 1, interested = 0, updated_at = ? WHERE id = ?`,
+			now, id,
+		)
+		return err
+	}
+	_, err := r.db.ExecContext(
+		ctx,
+		`UPDATE entries SET not_interested = 0, updated_at = ? WHERE id = ?`,
+		now, id,
+	)
+	return err
+}
+
+// recommendCandidateColumns 推荐候选 SELECT 的条目列（与 scanEntry 对齐，末尾再追加订阅标题一列）。
+func recommendCandidateColumns() string {
+	return `e.id, e.feed_id, e.hash, e.title, e.url, ` + listContentExpr(0) + `, e.readable_content, e.thumbnail_url, e.author,
+       e.published_at, e.read, e.starred, e.muted, e.folded, e.filter_id, e.auto_translate, e.auto_summary, e.created_at, e.updated_at, e.enclosure_url, e.enclosure_type, e.duration_seconds,
+       e.interested, e.not_interested, e.read_completed, e.opened_at, e.open_count`
+}
+
+// ListRecommendedCandidates 推荐视图候选：未读 / 未静音 / 未折叠 / 未标不感兴趣，发布时间 ≥ since；
+// 按时间倒序取 limit 条（进内存打分）。
+func (r *entryRepository) ListRecommendedCandidates(ctx context.Context, since time.Time, limit int) ([]RecommendedCandidate, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT `+recommendCandidateColumns()+`, f.title
+		   FROM entries e
+		   INNER JOIN feeds f ON e.feed_id = f.id
+		  WHERE e.read = 0 AND e.muted = 0 AND e.folded = 0 AND e.interested = 0 AND e.not_interested = 0
+		    AND COALESCE(e.published_at, e.created_at) >= ?
+		  ORDER BY COALESCE(e.published_at, e.created_at) DESC, e.id DESC
+		  LIMIT ?`,
+		formatTime(since), limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list recommended candidates: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]RecommendedCandidate, 0, limit)
+	for rows.Next() {
+		var feedTitle string
+		entry, scanErr := scanEntry(scanWithExtra{s: rows, extra: []interface{}{&feedTitle}})
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan recommended candidate: %w", scanErr)
+		}
+		out = append(out, RecommendedCandidate{Entry: entry, FeedTitle: feedTitle})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListRecommendedAll 推荐视图「全部」（unreadOnly=false）：7 天窗内未读+已读全部条目，仅排除 muted/folded；
+// interested / not_interested 只是标记仍保留，按时间倒序取 limit 条（进内存按同一推荐公式打分）。
+func (r *entryRepository) ListRecommendedAll(ctx context.Context, since time.Time, limit int) ([]RecommendedCandidate, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT `+recommendCandidateColumns()+`, f.title
+		   FROM entries e
+		   INNER JOIN feeds f ON e.feed_id = f.id
+		  WHERE e.muted = 0 AND e.folded = 0
+		    AND COALESCE(e.published_at, e.created_at) >= ?
+		  ORDER BY COALESCE(e.published_at, e.created_at) DESC, e.id DESC
+		  LIMIT ?`,
+		formatTime(since), limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list recommended all entries: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]RecommendedCandidate, 0, limit)
+	for rows.Next() {
+		var feedTitle string
+		entry, scanErr := scanEntry(scanWithExtra{s: rows, extra: []interface{}{&feedTitle}})
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan recommended all entry: %w", scanErr)
+		}
+		out = append(out, RecommendedCandidate{Entry: entry, FeedTitle: feedTitle})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListRecommendedFoldedCandidates 推荐视图折叠页脚：7 天窗内、未静音、未标 interested/not_interested、
+// folded=1 的条目（fold 动作会把 read 置 1，所以不要求 read=0）；按发布时间倒序取 limit 条。
+// 与 ListRecommendedCandidates 的区别只有 folded=1（候选是 folded=0）且不筛 read。
+func (r *entryRepository) ListRecommendedFoldedCandidates(ctx context.Context, since time.Time, limit int) ([]RecommendedCandidate, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT `+recommendCandidateColumns()+`, f.title
+		   FROM entries e
+		   INNER JOIN feeds f ON e.feed_id = f.id
+		  WHERE e.folded = 1 AND e.muted = 0 AND e.interested = 0 AND e.not_interested = 0
+		    AND COALESCE(e.published_at, e.created_at) >= ?
+		  ORDER BY COALESCE(e.published_at, e.created_at) DESC, e.id DESC
+		  LIMIT ?`,
+		formatTime(since), limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list recommended folded candidates: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]RecommendedCandidate, 0, limit)
+	for rows.Next() {
+		var feedTitle string
+		entry, scanErr := scanEntry(scanWithExtra{s: rows, extra: []interface{}{&feedTitle}})
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan recommended folded candidate: %w", scanErr)
+		}
+		out = append(out, RecommendedCandidate{Entry: entry, FeedTitle: feedTitle})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// FeedFeedbackStats 近一段时间按订阅聚合六类反馈计数（来源分与「星标过该订阅」理由用）。
+func (r *entryRepository) FeedFeedbackStats(ctx context.Context, since time.Time) (map[int64]FeedFeedbackStat, error) {
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT feed_id,
+		        SUM(CASE WHEN starred = 1 THEN 1 ELSE 0 END),
+		        SUM(CASE WHEN read_completed = 1 THEN 1 ELSE 0 END),
+		        SUM(CASE WHEN muted = 1 THEN 1 ELSE 0 END),
+		        SUM(CASE WHEN folded = 1 THEN 1 ELSE 0 END),
+		        SUM(CASE WHEN interested = 1 THEN 1 ELSE 0 END),
+		        SUM(CASE WHEN not_interested = 1 THEN 1 ELSE 0 END),
+		        SUM(CASE WHEN opened_at IS NOT NULL OR open_count > 0 THEN 1 ELSE 0 END)
+		   FROM entries
+		  WHERE COALESCE(published_at, created_at) >= ?
+		  GROUP BY feed_id`,
+		formatTime(since),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list feed feedback stats: %w", err)
+	}
+	defer rows.Close()
+
+	stats := make(map[int64]FeedFeedbackStat)
+	for rows.Next() {
+		var (
+			feedID                                                                   int64
+			starred, readCompleted, muted, folded, interested, notInterested, opened int
+		)
+		if err := rows.Scan(&feedID, &starred, &readCompleted, &muted, &folded, &interested, &notInterested, &opened); err != nil {
+			return nil, err
+		}
+		stats[feedID] = FeedFeedbackStat{
+			Starred:       starred,
+			ReadCompleted: readCompleted,
+			Muted:         muted,
+			Folded:        folded,
+			Interested:    interested,
+			NotInterested: notInterested,
+			Opened:        opened,
+		}
+	}
+	return stats, rows.Err()
+}
+
+// feedbackSampleRows 取一类样本（positive=true 正例，false 负例），left join 规则名。
+func (r *entryRepository) feedbackSampleRows(ctx context.Context, positive bool, limit int) ([]FeedbackSample, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	where := `(e.starred = 1 OR e.read_completed = 1 OR e.interested = 1)`
+	if !positive {
+		where = `(e.muted = 1 OR e.folded = 1 OR e.not_interested = 1)`
+	}
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT e.id, e.feed_id, COALESCE(e.title, ''), f.title, COALESCE(fl.name, '')
+		   FROM entries e
+		   INNER JOIN feeds f ON e.feed_id = f.id
+		   LEFT JOIN filters fl ON fl.id = e.filter_id
+		  WHERE `+where+`
+		  ORDER BY COALESCE(e.updated_at, e.created_at) DESC, e.id DESC
+		  LIMIT ?`,
+		limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list feedback samples: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]FeedbackSample, 0, limit)
+	for rows.Next() {
+		var sample FeedbackSample
+		if err := rows.Scan(&sample.EntryID, &sample.FeedID, &sample.Title, &sample.FeedTitle, &sample.FilterName); err != nil {
+			return nil, err
+		}
+		sample.Positive = positive
+		out = append(out, sample)
+	}
+	return out, rows.Err()
+}
+
+// ListRecentFeedbackSamples 最近的正例（星标/读完/感兴趣）与负例（静音/折叠/不感兴趣）样本，两类各自封顶。
+func (r *entryRepository) ListRecentFeedbackSamples(ctx context.Context, positiveLimit, negativeLimit int) ([]FeedbackSample, error) {
+	positive, err := r.feedbackSampleRows(ctx, true, positiveLimit)
+	if err != nil {
+		return nil, err
+	}
+	negative, err := r.feedbackSampleRows(ctx, false, negativeLimit)
+	if err != nil {
+		return nil, err
+	}
+	return append(positive, negative...), nil
+}
+
+// LatestFeedbackSignalAt 最近一条反馈信号（星标/读完/感兴趣/静音/折叠/不感兴趣）的更新时间；无信号返回 nil。
+func (r *entryRepository) LatestFeedbackSignalAt(ctx context.Context) (*time.Time, error) {
+	var raw sql.NullString
+	err := r.db.QueryRowContext(ctx,
+		`SELECT MAX(COALESCE(updated_at, created_at)) FROM entries
+		  WHERE starred = 1 OR read_completed = 1 OR interested = 1 OR muted = 1 OR folded = 1 OR not_interested = 1`,
+	).Scan(&raw)
+	if err != nil {
+		return nil, err
+	}
+	if !raw.Valid || raw.String == "" {
+		return nil, nil
+	}
+	t, _ := parseTime(raw.String)
+	return &t, nil
 }
 
 func (r *entryRepository) GetStarredCount(ctx context.Context, contentType *string) (int, error) {

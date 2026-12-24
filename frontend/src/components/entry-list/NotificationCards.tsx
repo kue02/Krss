@@ -10,6 +10,10 @@ import { stripHtml } from "@/lib/html-utils";
 import { FeedIcon } from "@/components/ui/feed-icon";
 import { useEntrySourceJump } from "./entry-source-jump";
 import { EntryToc } from "@/components/entry-content/EntryToc";
+import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "@/components/entry-list/EntryFeedbackButtons";
 import { NotificationBodyPreview } from "./NotificationBodyPreview";
 import { SelectableEntryRow } from "./SelectableEntryRow";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
@@ -356,6 +360,10 @@ const TimelineCard = memo(function TimelineCard({
               </Chip>
             )}
             <span className="ml-auto flex shrink-0 items-center gap-1.5">
+              <EntryFeedbackButtons
+                entry={entry}
+                className={entryFeedbackHoverClass}
+              />
               {/* issue #12：通知视图卡片也显示质量标签，已打分才占位 */}
               <QualityBadges entryId={entry.id} />
               {/* 54-5：预览文字显示的是译文时挂语言图标（判据 = store 里真有译文） */}
@@ -452,6 +460,7 @@ const TimelineCard = memo(function TimelineCard({
                 </div>
                 <button
                   type="button"
+                  data-timeline-collapse={entry.id}
                   onClick={(event) => {
                     event.stopPropagation();
                     onCollapse(entry.id);

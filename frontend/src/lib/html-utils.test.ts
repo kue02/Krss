@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { stripHtml } from "./html-utils";
+import { htmlToReadableText, stripHtml } from "./html-utils";
 
 describe("html-utils", () => {
   describe("stripHtml", () => {
@@ -92,6 +92,43 @@ describe("html-utils", () => {
       } finally {
         parseSpy.mockRestore();
       }
+    });
+  });
+
+
+  describe("htmlToReadableText", () => {
+    it("保留段落间隔与列表项目符号", () => {
+      const html = [
+        "<p>We get together to remember our favorite moments.</p>",
+        "<p>Sponsored By:</p>",
+        "<ul>",
+        "<li><a href='https://a.example'>Managed Nebula</a>: A decentralized VPN.</li>",
+        "<li><a href='https://b.example'>Quince</a>: Quality essentials.</li>",
+        "</ul>",
+        "<p><a href='https://c.example'>Support LINUX Unplugged</a></p>",
+        "<p>Links:</p>",
+        "<ul><li>PlanetNix 2027 — April 1–2, 2027.</li></ul>",
+      ].join("");
+      expect(htmlToReadableText(html)).toBe(
+        "We get together to remember our favorite moments.\n\n" +
+          "Sponsored By:\n" +
+          "• Managed Nebula: A decentralized VPN.\n" +
+          "• Quince: Quality essentials.\n\n" +
+          "Support LINUX Unplugged\n\n" +
+          "Links:\n" +
+          "• PlanetNix 2027 — April 1–2, 2027.",
+      );
+    });
+
+    it("br 换行、嵌套标签与空段落收拢", () => {
+      expect(
+        htmlToReadableText("<p>Line one<br/>Line two</p><p>  </p><p><strong>Next</strong> block</p>"),
+      ).toBe("Line one\n\nLine two\n\nNext block");
+    });
+
+    it("纯文本保留原有换行，空串返回空串", () => {
+      expect(htmlToReadableText("第一行\n第二行")).toBe("第一行\n第二行");
+      expect(htmlToReadableText("")).toBe("");
     });
   });
 });

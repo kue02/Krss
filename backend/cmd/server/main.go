@@ -161,6 +161,8 @@ func main() {
 		WithReadingDecisionScorer(decisionScorer)
 	// 条目列表要能按「保存筛选视图」（filters.kind = view）筛，所以 entryService 也拿到 filterRepo；
 	// 55-21：条目详情读取走插件阅读期处理（注册表没接上 = 老行为，原样返回）。
+	// 推荐视图 v1：候选过滤 + 打分 + 多样性 rerank + 理由生成。
+	recommendService := service.NewRecommendService(entryRepo, decisionRepo, settingsService)
 	entryService := service.NewEntryService(entryRepo, feedRepo, folderRepo, filterRepo).
 		WithPlugins(pluginRegistry).
 		// 1123：清理缓存时按可配置的保留期决定删哪些、墓碑留多久。
@@ -188,7 +190,8 @@ func main() {
 
 	folderHandler := handler.NewFolderHandler(folderService, proxySourceService)
 	feedHandler := handler.NewFeedHandler(feedService, refreshService, proxySourceService)
-	entryHandler := handler.NewEntryHandler(entryService, readabilityService, qualityAutoScorer)
+	entryHandler := handler.NewEntryHandler(entryService, readabilityService, qualityAutoScorer).
+		WithRecommend(recommendService)
 	importTaskService := service.NewImportTaskService()
 	opmlHandler := handler.NewOPMLHandler(opmlService, importTaskService)
 	iconHandler := handler.NewIconHandler(iconService)
@@ -203,7 +206,11 @@ func main() {
 	proxyRuleHandler := handler.NewProxyRuleHandler(proxyRuleService)
 	aiHandler := handler.NewAIHandler(aiService)
 	aiQualityHandler := handler.NewAIQualityHandler(aiService, aiQualityRepo, entryRepo)
+	// 推荐视图 v1 · P：行为偏好归纳器（rescore 入队前 best-effort 调一次）。
+	profileLearner := service.NewProfileLearner(settingsService, entryRepo, aiService)
+	entryHandler.WithProfileLearner(profileLearner)
 	aiDecisionHandler := handler.NewAIDecisionHandler(settingsService, decisionRepo, decisionScorer)
+	aiDecisionHandler.SetProfileLearner(profileLearner)
 	authHandler := handler.NewAuthHandler(authService)
 	domainRateLimitHandler := handler.NewDomainRateLimitHandler(domainRateLimitService)
 	filterHandler := handler.NewFilterHandler(filterService)
@@ -255,8 +262,29 @@ func main() {
 	// 主题商店：VS Code Marketplace 主题搜索 + 导入（只取配色）。出网走统一 ClientFactory（继承代理，国内访问 marketplace 需要代理）。
 	themeMarketplaceService := service.NewThemeMarketplaceService(clientFactory)
 	themeMarketplaceHandler := handler.NewThemeMarketplaceHandler(themeMarketplaceService)
+	// 播客字幕（issue #13）：RSS 内嵌 <podcast:transcript> 解析 + 云端/本地 ASR 生成。
+	transcriptRepo := repository.NewPodcastTranscriptRepository(dbConn)
+	transcriptService := service.NewPodcastTranscriptService(transcriptRepo, entryRepo, feedRepo, settingsRepo, clientFactory, cfg.DataDir, aiService)
+	if err := transcriptService.RecoverStaleJobs(context.Background()); err != nil {
+		logger.Warn("recover stale transcript jobs", "error", err)
+	}
+	podcastTranscriptHandler := handler.NewPodcastTranscriptHandler(transcriptService)
 
-	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, aiDecisionHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, themeMarketplaceHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
+	// 站点凭证（B站/知乎/X 共享 Cookie）+ 收藏视图：三个平台各自的「我的收藏」聚合到一处
+	siteCredentialService := service.NewSiteCredentialService(settingsRepo,
+		service.WithSiteCredentialPluginHost(pluginHost),
+		service.WithSiteCredentialPluginWriter(pluginService),
+		service.WithSiteProfileResolver(service.NewHTTPSiteProfileResolver(clientFactory)),
+	)
+	siteCredentialHandler := handler.NewSiteCredentialHandler(siteCredentialService)
+	bilibiliPlayService.SetSiteCredential(siteCredentialService)
+	favoriteRepo := repository.NewFavoriteRepository(dbConn)
+	favoriteService := service.NewFavoriteService(favoriteRepo, settingsRepo, siteCredentialService, clientFactory).
+		WithReadability(readabilityService).
+		WithAudioResolver(bilibiliPlayService)
+	favoriteHandler := handler.NewFavoriteHandler(favoriteService)
+
+	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, aiDecisionHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, themeMarketplaceHandler, podcastTranscriptHandler, siteCredentialHandler, favoriteHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
 	pprofServer := startPprofServer(cfg.PprofAddr)
 
 	// 定时刷新：间隔来自设置（设置 → 高级 → 拉取），每轮重新读一次 —— 改完下一轮生效，不用重启

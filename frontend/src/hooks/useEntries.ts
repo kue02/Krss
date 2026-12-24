@@ -16,6 +16,8 @@ import {
   markAllAsRead,
   getUnreadCounts,
   getStarredCount,
+  setEntryNotInterested,
+  setEntryInterested,
 } from "@/api";
 import { countLoadedEntries } from "@/lib/entry-pagination";
 import {
@@ -25,10 +27,12 @@ import {
   removeUnstarredFromStarredList,
 } from "@/components/entry-list/deferred-removal";
 import type {
-  ContentType,
   Entry,
   EntryListParams,
+  ListViewType,
   MarkAllReadParams,
+  RecommendationMeta,
+  UnreadCountsResponse,
 } from "@/types/api";
 
 function entriesQueryKey(params: EntryListParams) {
@@ -37,6 +41,7 @@ function entriesQueryKey(params: EntryListParams) {
 
 interface EntriesPages {
   pages: { entries: Entry[] }[];
+  recommendation?: RecommendationMeta;
 }
 
 /**
@@ -48,7 +53,7 @@ interface EntriesPages {
  * 新条目永远不出现（2026-11-30 用户报的「点进文件夹有、点根视图没有」）。
  * 保留 `updatedAt` 后，这些视图该 stale 还是 stale，挂载/激活时才会去同步。
  */
-function patchEntriesReadStatus(
+export function patchEntriesReadStatus(
   queryClient: QueryClient,
   ids: ReadonlySet<string>,
   read: boolean,
@@ -82,10 +87,142 @@ function patchEntriesReadStatus(
   }
 }
 
+/** 是否推荐视图的列表 query（params.contentType === "recommended"）。 */
+function isRecommendedListKey(queryKey: readonly unknown[]): boolean {
+  const params = queryKey[1];
+  return (
+    typeof params === "object" &&
+    params !== null &&
+    (params as EntryListParams).contentType === "recommended"
+  );
+}
+
 /**
- * 乐观改星标：同样只碰真的含该 id 的 entries 查询，并保留各查询原来的 `dataUpdatedAt`。
- * 否则在文件夹里点一次星，就会把社媒根视图的缓存刷成「刚更新」，P1 的激活补同步会被跳过。
+ * 乐观改阅读反馈（感兴趣 / 不感兴趣）：只碰真的含该 id 的 entries 查询，保留各查询原来的
+ * `dataUpdatedAt`；推荐视图同步按当前 unreadOnly 口径修正计数（列表本身不移出条目，
+ * 与普通视图一致走 22-3 deferred-removal）：
+ * - candidateTotal 是未读候选数：任何推荐查询下条目由未读变已读都 −1；
+ * - total 是当前列表条数：未读列表（unreadOnly=true）条目由未读变已读即 −1；
+ *   「全部」列表（unreadOnly=false）只是打标，条数不变。
  */
+function patchEntryFeedback(
+  queryClient: QueryClient,
+  id: string,
+  patch: Partial<Entry>,
+  becomesRead: boolean,
+): void {
+  for (const query of queryClient.getQueryCache().findAll({
+    queryKey: ["entries"],
+  })) {
+    const data = query.state.data as EntriesPages | undefined;
+    if (!data?.pages) continue;
+    const hit = data.pages.some((page) =>
+      page.entries.some((entry) => entry.id === id),
+    );
+    if (!hit) continue;
+    const updatedAt = query.state.dataUpdatedAt;
+    const recommended = isRecommendedListKey(query.queryKey);
+    const params = recommended
+      ? (query.queryKey[1] as EntryListParams | undefined)
+      : undefined;
+    queryClient.setQueryData<EntriesPages>(
+      query.queryKey,
+      (old) => {
+        if (!old) return old;
+        const next: EntriesPages = {
+          ...old,
+          pages: old.pages.map((page) => ({
+            ...page,
+            entries: page.entries.map((entry) =>
+              entry.id === id ? { ...entry, ...patch } : entry,
+            ),
+          })),
+        };
+        if (recommended && old.recommendation && becomesRead) {
+          next.recommendation = {
+            ...old.recommendation,
+            candidateTotal: Math.max(
+              0,
+              old.recommendation.candidateTotal - 1,
+            ),
+            ...(params?.unreadOnly === true
+              ? { total: Math.max(0, old.recommendation.total - 1) }
+              : {}),
+          };
+        }
+        return next;
+      },
+      { updatedAt },
+    );
+  }
+}
+
+/** 在已缓存的条目列表里找某条（单条缓存不一定在，比如从推荐切换过来没打开过详情）。 */
+function findListedEntry(
+  queryClient: QueryClient,
+  id: string,
+): Entry | undefined {
+  for (const [, data] of queryClient.getQueriesData<EntriesPages>({
+    queryKey: ["entries"],
+  })) {
+    for (const page of data?.pages ?? []) {
+      const hit = page.entries.find((entry) => entry.id === id);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
+/** 未读数就地 −1（仅原先未读的条目被标已读时）。 */
+function decrementFeedUnread(
+  queryClient: QueryClient,
+  feedId: string | undefined,
+): void {
+  if (!feedId) return;
+  const data = queryClient.getQueryData<UnreadCountsResponse>([
+    "unreadCounts",
+  ]);
+  if (!data) return;
+  const current = data.counts[feedId] ?? 0;
+  if (current <= 0) return;
+  queryClient.setQueryData<UnreadCountsResponse>(["unreadCounts"], {
+    ...data,
+    counts: { ...data.counts, [feedId]: current - 1 },
+  });
+}
+
+/** 推荐计数缓存（切换器角标 / 计数 hook）就地 −1。 */
+function decrementRecommendedCounts(queryClient: QueryClient): void {
+  for (const query of queryClient.getQueryCache().findAll({
+    queryKey: ["entries", "count"],
+  })) {
+    const key = query.queryKey;
+    if (key.length < 3) continue;
+    const third = key[2];
+    const params =
+      typeof third === "object" && third !== null
+        ? (third as EntryListParams)
+        : undefined;
+    const recommended =
+      third === "recommended" ||
+      (params !== undefined && params.contentType === "recommended");
+    if (!recommended) continue;
+    // 只扣未读候选口径的计数缓存（推荐「全部」unreadOnly=false 的条数只是打标，不 −1）。
+    if (
+      params?.contentType === "recommended" &&
+      params.unreadOnly !== true
+    ) {
+      continue;
+    }
+    const data = query.state.data as { count?: number } | undefined;
+    if (!data || typeof data.count !== "number") continue;
+    queryClient.setQueryData(query.queryKey, {
+      ...data,
+      count: Math.max(0, data.count - 1),
+    });
+  }
+}
+
 function patchEntriesStarredStatus(
   queryClient: QueryClient,
   id: string,
@@ -220,6 +357,16 @@ export function useEntryCount(params: EntryListParams, enabled = true) {
     queryFn: () => countEntries(countParams),
     staleTime: 30_000,
     enabled,
+  });
+}
+
+/** 推荐未读候选数（GET /api/entries/count?contentType=recommended&unreadOnly=true），供切换器角标。 */
+export function useRecommendedCount() {
+  return useQuery({
+    queryKey: ["entries", "count", "recommended"],
+    queryFn: () =>
+      countEntries({ contentType: "recommended", unreadOnly: true }),
+    staleTime: 30_000,
   });
 }
 
@@ -497,7 +644,7 @@ export function useMarkAllAsRead() {
   });
 }
 
-export function useStarredCount(contentType?: ContentType) {
+export function useStarredCount(contentType?: ListViewType) {
   return useQuery({
     // 两档星标各一个数（全部 / 只当前内容类型），缓存键要带内容类型
     queryKey: ["starredCount", contentType ?? "all"],
@@ -572,4 +719,119 @@ export function useMarkAsStarred() {
       }
     },
   });
+}
+
+/**
+ * 阅读反馈（感兴趣 / 不感兴趣，可撤销）：乐观更新单条与所有含该条目的列表缓存，失败回滚。
+ * 置真时同时标已读（与另一项互斥）：所有列表里该条即显示已读，未读数与推荐计数就地 −1；
+ * 条目本身不移出列表（推荐视图与普通视图一致走 22-3 deferred-removal，留在原位显示已读/标记态），
+ * 切视图或刷新后再按 unreadOnly 过滤消失。
+ * 撤销时只清反馈标记，已读状态不回退。
+ */
+function useEntryFeedbackMutation(field: "interested" | "notInterested") {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ id, value }: { id: string; value: boolean }) => {
+      if (field === "interested") {
+        await setEntryInterested(id, value);
+      } else {
+        await setEntryNotInterested(id, value);
+      }
+    },
+
+    onMutate: async ({ id, value }) => {
+      await queryClient.cancelQueries({ queryKey: ["entry", id] });
+      await queryClient.cancelQueries({ queryKey: ["entries"] });
+
+      const previousEntry = queryClient.getQueryData<Entry>(["entry", id]);
+      const previousEntries = queryClient.getQueriesData<EntriesPages>({
+        queryKey: ["entries"],
+      });
+      const previousUnreadCounts =
+        queryClient.getQueryData<UnreadCountsResponse>(["unreadCounts"]);
+      const previousCounts = queryClient.getQueriesData({
+        queryKey: ["entries", "count"],
+      });
+
+      const base = previousEntry ?? findListedEntry(queryClient, id);
+      const wasRead = base?.read ?? false;
+      const becomesRead = value && !wasRead;
+
+      const patch: Partial<Entry> =
+        field === "interested"
+          ? value
+            ? { interested: true, notInterested: false, read: true }
+            : { interested: false }
+          : value
+            ? { notInterested: true, interested: false, read: true }
+            : { notInterested: false };
+
+      queryClient.setQueryData(["entry", id], (old: Entry | undefined) => {
+        if (!old) return old;
+        return { ...old, ...patch };
+      });
+      patchEntryFeedback(queryClient, id, patch, becomesRead);
+      if (becomesRead) {
+        // 与普通视图 22-3 一致：反馈置真同时标已读，先把该条记入「先别摘」，
+        // 之后推荐列表重拉丢掉它时按原位插回；切视图 / 刷新后再按 unreadOnly 消失。
+        deferUnreadRemovals(queryClient, new Set([id]));
+        // 已记下「先别摘」的条目同步更新快照，避免重拉时用旧反馈态插回。
+        patchDeferredEntry(id, patch);
+        decrementFeedUnread(queryClient, base?.feedId);
+        decrementRecommendedCounts(queryClient);
+      }
+
+      return {
+        previousEntry,
+        previousEntries,
+        previousUnreadCounts,
+        previousCounts,
+      };
+    },
+
+    onSuccess: (_, { value }) => {
+      if (!value) return;
+      queryClient.invalidateQueries({ queryKey: ["unreadCounts"] });
+      queryClient.invalidateQueries({ queryKey: ["entries", "count"] });
+      // 推荐视图服务端口径（候选数 / 已判定数）随已读变化：只重拉推荐列表，其它列表保留该条已读。
+      queryClient.invalidateQueries({
+        predicate: (query) =>
+          query.queryKey[0] === "entries" && isRecommendedListKey(query.queryKey),
+      });
+    },
+
+    onError: (_, { id }, context) => {
+      if (context?.previousEntry) {
+        queryClient.setQueryData(["entry", id], context.previousEntry);
+        patchDeferredEntry(id, {
+          read: context.previousEntry.read,
+          interested: context.previousEntry.interested,
+          notInterested: context.previousEntry.notInterested,
+        });
+      }
+      if (context?.previousEntries) {
+        restoreEntriesSnapshot(queryClient, context.previousEntries);
+      }
+      if (context?.previousUnreadCounts) {
+        queryClient.setQueryData(
+          ["unreadCounts"],
+          context.previousUnreadCounts,
+        );
+      }
+      if (context?.previousCounts) {
+        restoreEntriesSnapshot(queryClient, context.previousCounts);
+      }
+    },
+  });
+}
+
+/** 感兴趣（可撤销）：置真同时标已读（正信号）；只打标不移出列表，留原位显示已读态。 */
+export function useSetInterested() {
+  return useEntryFeedbackMutation("interested");
+}
+
+/** 不感兴趣（可撤销）：置真同时标已读（负信号）；推荐视图即时摘掉，其它列表保留为已读。 */
+export function useSetNotInterested() {
+  return useEntryFeedbackMutation("notInterested");
 }

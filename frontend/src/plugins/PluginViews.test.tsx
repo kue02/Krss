@@ -73,6 +73,19 @@ vi.mock("@/hooks/useFeeds", () => ({
   useFeeds: () => ({ data: [] }),
 }));
 
+// 默认视图切换样式已改为经典；本文件验证的是「当前视图条 + 视图面板」那套面板样式，
+// 所以显式让 viewSwitcherStyle 返回 panel。
+vi.mock("@/hooks/useUISettings", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/useUISettings")>();
+  return {
+    ...actual,
+    useUISettingKey: (key: keyof typeof actual.defaultUISettings) =>
+      key === "viewSwitcherStyle"
+        ? "panel"
+        : actual.defaultUISettings[key],
+  };
+});
+
 vi.mock("@/components/entry-list/EntryListItem", () => ({
   EntryListItem: ({ entry }: { entry: { id: string; title: string } }) => (
     <div data-testid="entry-row">{entry.title}</div>
@@ -129,8 +142,9 @@ describe("56-28 插件视图", () => {
       <ContentTypeSwitcher
         contentType="article"
         counts={counts}
+        recommendedCount={0}
         onSelect={() => undefined}
-        visibleContentTypes={[...builtinTypes]}
+        visibleViewTypes={[...builtinTypes]}
         pluginViews={twoViews}
         activePluginView={null}
         onSelectPluginView={() => undefined}
@@ -141,15 +155,21 @@ describe("56-28 插件视图", () => {
     const pluginGroup = screen.getByTestId("view-switcher-plugin");
 
     // 2026-12-23 重做后内置视图收进「当前视图条 + 视图面板」：触发条一个按钮，
-    // 点开面板四个内置视图都在（文章/图片/通知/社交），且整组排在插件组之前
+    // 点开面板推荐固定最前 + 四个内置视图都在（文章/图片/通知/社交），且整组排在插件组之前
     expect(within(builtin).getAllByRole("button")).toHaveLength(1);
     fireEvent.click(within(builtin).getByTestId("view-switcher-trigger"));
     const board = await screen.findByTestId("view-switcher-board");
-    expect(
-      within(board)
-        .getAllByTestId("view-switcher-board-item")
-        .map((item) => item.getAttribute("data-type")),
-    ).toEqual(["article", "picture", "notification", "social"]);
+    const boardItems = within(board).getAllByTestId(
+      "view-switcher-board-item",
+    );
+    expect(boardItems.map((item) => item.getAttribute("data-type"))).toEqual([
+      "recommended",
+      "article",
+      "picture",
+      "notification",
+      "social",
+    ]);
+    expect(boardItems[0]!.textContent).toContain("content_type.recommended");
     expect(
       builtin.compareDocumentPosition(pluginGroup) &
         Node.DOCUMENT_POSITION_FOLLOWING,
@@ -175,7 +195,7 @@ describe("56-28 插件视图", () => {
         contentType="article"
         counts={counts}
         onSelect={() => undefined}
-        visibleContentTypes={[...builtinTypes]}
+        visibleViewTypes={[...builtinTypes]}
         pluginViews={twoViews}
         activePluginView="alpha:picks"
         onSelectPluginView={() => undefined}
@@ -194,7 +214,7 @@ describe("56-28 插件视图", () => {
       within(board)
         .getAllByTestId("view-switcher-board-item")
         .map((item) => item.getAttribute("aria-pressed")),
-    ).toEqual(["false", "false", "false", "false"]);
+    ).toEqual(["false", "false", "false", "false", "false"]);
   });
 
   it("② 声明式视图把 query 翻成条目接口参数（真的是这么请求的）", async () => {

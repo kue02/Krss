@@ -446,6 +446,8 @@ func (s *pluginService) PutSettings(ctx context.Context, id string, values map[s
 		if _, err := s.host.PutSettings(ctx, id, merged); err != nil {
 			return PluginSettingsResult{}, err
 		}
+		// 插件里扫码/保存 Cookie → 同步到系统级站点凭证（收藏视图/播放器共用）。
+		syncSiteCredentialFromPluginValues(ctx, s.settings, id, values)
 		return s.GetSettings(ctx, id)
 	}
 	secrets := s.secretFieldKeys(id)
@@ -461,8 +463,30 @@ func (s *pluginService) PutSettings(ctx context.Context, id string, values map[s
 		if err := s.settings.Set(ctx, full, value); err != nil {
 			return PluginSettingsResult{}, err
 		}
+		// 内置插件的 Cookie 也同步到系统级站点凭证（空值 = 清掉）。
+		syncSiteCredentialFromPluginValues(ctx, s.settings, id, map[string]string{key: value})
 	}
 	return s.GetSettings(ctx, id)
+}
+
+// syncSiteCredentialFromPluginValues 把评论插件设置里的 Cookie 同步到 site.<site>.cookie。
+// 只处理已知站点键；掩码回传不动（用户没改这一项）；空串 = 清除。
+func syncSiteCredentialFromPluginValues(ctx context.Context, settings repository.SettingsRepository, pluginID string, values map[string]string) {
+	if settings == nil {
+		return
+	}
+	for key, value := range values {
+		site := siteForPluginSetting(pluginID, key)
+		if site == "" || IsMaskedPluginValue(value) {
+			continue
+		}
+		cookie := normalizeCookie(value)
+		if cookie == "" {
+			// 插件清空自己的 Cookie 只清插件自己；系统级凭证是一对多共享的，不能被插件清空带走。
+			continue
+		}
+		_ = settings.Set(ctx, siteCredentialKey(site), cookie)
+	}
 }
 
 func (s *pluginService) TestAction(ctx context.Context, id, actionID string) error {

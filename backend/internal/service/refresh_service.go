@@ -424,7 +424,20 @@ func entryContentEqual(oldEntry, newEntry model.Entry) bool {
 		strPtrEq(oldEntry.Author, newEntry.Author) &&
 		strPtrEq(oldEntry.EnclosureURL, newEntry.EnclosureURL) &&
 		strPtrEq(oldEntry.EnclosureType, newEntry.EnclosureType) &&
-		intPtrEq(oldEntry.DurationSeconds, newEntry.DurationSeconds)
+		intPtrEq(oldEntry.DurationSeconds, newEntry.DurationSeconds) &&
+		transcriptSourcesEqual(oldEntry.TranscriptSources, newEntry.TranscriptSources)
+}
+
+func transcriptSourcesEqual(a, b []model.PodcastTranscriptSource) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func strPtrEq(a, b *string) bool {

@@ -16,6 +16,10 @@ import { SearchIcon } from "@/components/ui/icons";
 import { formatRelativeTime } from "@/lib/date-utils";
 import { FeedAvatar } from "@/components/ui/feed-avatar";
 import { SelectableEntryRow } from "@/components/entry-list/SelectableEntryRow";
+import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "@/components/entry-list/EntryFeedbackButtons";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import {
   ENTRY_SELECTION_LIMIT,
@@ -396,11 +400,18 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                       entry={entry}
                       checkboxClassName="ml-0.5 self-center"
                     >
-                    <button
-                      type="button"
+                    <div
+                      role="button"
+                      tabIndex={0}
                       onClick={() => handleSelect(index)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          handleSelect(index);
+                        }
+                      }}
                       className={cn(
-                        "flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm transition-colors duration-150",
+                        "group flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                         isMobile && "min-h-11",
                         index === selectedIndex ? "bg-item-hover" : "hover:bg-item-hover/60",
                       )}
@@ -444,7 +455,18 @@ export function SearchModal({ open, onOpenChange }: SearchModalProps) {
                           ? formatRelativeTime(entry.publishedAt, t)
                           : ""}
                       </span>
-                    </button>
+                      <EntryFeedbackButtons
+                        entry={entry}
+                        className={entryFeedbackHoverClass}
+                        onOptimisticUpdate={(id, patch) =>
+                          setEntries((prev) =>
+                            prev.map((item) =>
+                              item.id === id ? { ...item, ...patch } : item,
+                            ),
+                          )
+                        }
+                      />
+                    </div>
                     </SelectableEntryRow>
                   ))}
                   {hasMore ? (

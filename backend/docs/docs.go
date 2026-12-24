@@ -400,7 +400,7 @@ const docTemplate = `{
         },
         "/ai/reading-profile": {
             "get": {
-                "description": "Return the saved reading profile (interests / skip), empty strings when unset.",
+                "description": "Return the auto-generated reading profile (learned / learnedAt), empty when unset.",
                 "produces": [
                     "application/json"
                 ],
@@ -422,41 +422,55 @@ const docTemplate = `{
                         }
                     }
                 }
-            },
-            "put": {
-                "description": "Save the reading profile; both segments are trimmed before persistence. Each segment must be at most 4000 runes.",
-                "consumes": [
-                    "application/json"
-                ],
+            }
+        },
+        "/ai/reading-profile/learn": {
+            "post": {
+                "description": "Summarize preferences from recent feedback into the learned profile segment; failures leave the old value untouched.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "ai"
                 ],
-                "summary": "Save reading profile",
-                "parameters": [
-                    {
-                        "description": "Reading profile",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.readingProfileRequest"
-                        }
-                    }
-                ],
+                "summary": "Learn reading profile from behavior",
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.readingProfileResponse"
+                            "$ref": "#/definitions/internal_handler.learnProfileResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/reading-profile/learned": {
+            "delete": {
+                "description": "Remove the behavior-learned preference segment and its timestamp.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Clear learned profile",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.clearLearnedResponse"
                         }
                     },
                     "500": {
@@ -2319,6 +2333,43 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/video/zhihu/login/qrcode/resume": {
+            "post": {
+                "tags": [
+                    "proxy"
+                ],
+                "summary": "Resume Zhihu web login QR code after security verification",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "previous qrcode key",
+                        "name": "key",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.zhihuLoginQRCodeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/auth/login": {
             "post": {
                 "description": "Authenticate a user with username or email and get a JWT token",
@@ -2652,13 +2703,13 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filter by content type (article, picture, video, notification, social)",
+                        "description": "Filter by content type (article, picture, video, notification, social, podcast)",
                         "name": "contentType",
                         "in": "query"
                     },
                     {
                         "type": "boolean",
-                        "description": "Only return unread entries",
+                        "description": "Only return unread entries (for recommended: false returns all 7-day entries)",
                         "name": "unreadOnly",
                         "in": "query"
                     },
@@ -2682,7 +2733,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
-                        "description": "Only return entries folded by filter rules",
+                        "description": "Only return entries folded by filter rules (for recommended: 7-day recommended-scope folded entries)",
                         "name": "foldedOnly",
                         "in": "query"
                     },
@@ -2778,7 +2829,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
-                        "description": "Unread only",
+                        "description": "Unread only (for recommended: false returns all 7-day entries)",
                         "name": "unreadOnly",
                         "in": "query"
                     },
@@ -2808,7 +2859,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
-                        "description": "Folded only",
+                        "description": "Folded only (for recommended: 7-day recommended-scope folded entries)",
                         "name": "foldedOnly",
                         "in": "query"
                     }
@@ -3017,6 +3068,153 @@ const docTemplate = `{
                 }
             }
         },
+        "/entries/{id}/interested": {
+            "post": {
+                "description": "Set/clear the interested flag; true also marks the entry read and clears not-interested; false only clears the flag.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Toggle interested flag",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Interested value",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.notInterestedRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.interestedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/entries/{id}/not-interested": {
+            "post": {
+                "description": "Set/clear the not-interested flag; true also marks the entry read and clears interested; false only clears the flag.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Toggle not-interested flag",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Not-interested value",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.notInterestedRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.notInterestedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/entries/{id}/open": {
+            "post": {
+                "description": "Record an entry detail open (increments open_count, refreshes opened_at)",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Mark entry opened",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.openEntryResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/entries/{id}/original-site": {
             "get": {
                 "description": "Render original site HTML for iframe embedding (plugin-backed hosts only)",
@@ -3130,6 +3328,47 @@ const docTemplate = `{
                 "responses": {
                     "204": {
                         "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/entries/{id}/read-complete": {
+            "post": {
+                "description": "Mark an entry as read-completed (also marks it read; idempotent)",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Mark entry read completed",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.readCompleteResponse"
+                        }
                     },
                     "400": {
                         "description": "Bad Request",
@@ -5009,6 +5248,352 @@ const docTemplate = `{
                 }
             }
         },
+        "/podcast/entries/{entryId}/transcript": {
+            "get": {
+                "description": "Get cached transcript, RSS transcript sources and current async job state.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Get podcast transcript status",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptStatusResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/entries/{entryId}/transcript/cancel": {
+            "post": {
+                "description": "Cancel the processing download/ASR job for an episode (idempotent).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Cancel running podcast transcript job",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptStatusResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/entries/{entryId}/transcript/fetch": {
+            "post": {
+                "description": "Start async download/parse of the episode's \u003cpodcast:transcript\u003e source.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Fetch podcast transcript from RSS",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptJobResponse"
+                        }
+                    },
+                    "204": {
+                        "description": "Episode has no feed transcript; UI keeps empty state"
+                    }
+                }
+            }
+        },
+        "/podcast/entries/{entryId}/transcript/generate": {
+            "post": {
+                "description": "Start async cloud (OpenAI-compatible /audio/transcriptions) or local whisper.cpp transcription.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Generate podcast transcript with ASR",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "ASR options",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.TranscriptGenerationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptJobResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/entries/{entryId}/transcript/select": {
+            "post": {
+                "description": "Switch between stored feed and generated transcripts for an episode.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Select active podcast transcript variant",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Target source",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptSelectRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptStatusResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/entries/{entryId}/transcript/translate": {
+            "post": {
+                "description": "Start async subtitle translation: mode=fast uses free fast channels (or single-pass AI), mode=polished uses AI context preparation + translation + polish.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Start podcast subtitle translation",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Translation options",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.TranscriptTranslationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptTranslationJobResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/entries/{entryId}/transcript/translate/cancel": {
+            "post": {
+                "description": "Cancel the processing subtitle translation job for an episode (idempotent); save=true keeps already translated segments as an incomplete saved translation for resuming.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Cancel running podcast subtitle translation",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Save partial translation",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptCancelTranslationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptStatusResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/progress": {
+            "get": {
+                "description": "Get playback progress for all podcast episodes (seconds)",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "List podcast playback progress",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.podcastProgressResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/progress/{entryId}": {
+            "put": {
+                "description": "Upsert playback progress for a podcast episode (seconds)",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Save podcast playback progress",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Playback position and duration",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.savePodcastProgressRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/transcript/options": {
+            "get": {
+                "description": "Detected cloud AI providers and local ffmpeg / whisper.cpp availability.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Get podcast transcript generation options",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.PodcastTranscriptOptions"
+                        }
+                    }
+                }
+            }
+        },
         "/proxy/memory": {
             "get": {
                 "description": "智能代理按域记下的结论（direct/proxy），供网络页展示",
@@ -6587,6 +7172,17 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.clearLearnedResponse": {
+            "type": "object",
+            "properties": {
+                "learned": {
+                    "type": "string"
+                },
+                "learnedAt": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.createFeedRequest": {
             "type": "object",
             "properties": {
@@ -6789,6 +7385,16 @@ const docTemplate = `{
                 "createdAt": {
                     "type": "string"
                 },
+                "durationSeconds": {
+                    "type": "integer"
+                },
+                "enclosureType": {
+                    "type": "string"
+                },
+                "enclosureUrl": {
+                    "description": "播客/音频媒体（issue #13）：RSS enclosure 与时长，普通文章条目为空。",
+                    "type": "string"
+                },
                 "feedId": {
                     "type": "string"
                 },
@@ -6798,17 +7404,37 @@ const docTemplate = `{
                 "folded": {
                     "type": "boolean"
                 },
+                "hasTranscript": {
+                    "description": "HasTranscript：该播客单集在 RSS 里声明了 \u003cpodcast:transcript\u003e（列表字幕角标）。",
+                    "type": "boolean"
+                },
                 "id": {
                     "type": "string"
+                },
+                "interested": {
+                    "description": "阅读反馈信号（推荐视图 v1）：感兴趣 / 不感兴趣 / 读完 / 最近打开时间 / 累计打开次数。",
+                    "type": "boolean"
                 },
                 "muted": {
                     "description": "Muted 条目是被过滤规则静音的（列表默认隐藏，可在「已静音」里回看）。",
                     "type": "boolean"
                 },
+                "notInterested": {
+                    "type": "boolean"
+                },
+                "openCount": {
+                    "type": "integer"
+                },
+                "openedAt": {
+                    "type": "string"
+                },
                 "publishedAt": {
                     "type": "string"
                 },
                 "read": {
+                    "type": "boolean"
+                },
+                "readCompleted": {
                     "type": "boolean"
                 },
                 "readableContent": {
@@ -6928,6 +7554,16 @@ const docTemplate = `{
                 "content": {
                     "type": "string"
                 },
+                "durationSeconds": {
+                    "type": "integer"
+                },
+                "enclosureType": {
+                    "type": "string"
+                },
+                "enclosureUrl": {
+                    "description": "播客媒体（issue #13）",
+                    "type": "string"
+                },
                 "publishedAt": {
                     "type": "string"
                 },
@@ -6965,6 +7601,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "siteUrl": {
+                    "type": "string"
+                },
+                "suggestedType": {
+                    "description": "SuggestedType 建议的内容类型（如 \"podcast\"）；空 = 无建议",
                     "type": "string"
                 },
                 "title": {
@@ -7675,6 +8315,34 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.interestedResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "interested": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "internal_handler.learnProfileResponse": {
+            "type": "object",
+            "properties": {
+                "learned": {
+                    "type": "string"
+                },
+                "learnedAt": {
+                    "type": "string"
+                },
+                "negative": {
+                    "type": "integer"
+                },
+                "positive": {
+                    "type": "integer"
+                }
+            }
+        },
         "internal_handler.loginRequest": {
             "type": "object",
             "properties": {
@@ -8123,6 +8791,39 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.notInterestedRequest": {
+            "type": "object",
+            "properties": {
+                "value": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "internal_handler.notInterestedResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "notInterested": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "internal_handler.openEntryResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "openCount": {
+                    "type": "integer"
+                },
+                "openedAt": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.pluginCatalogItem": {
             "type": "object",
             "properties": {
@@ -8264,6 +8965,34 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/krss_backend_internal_plugin.View"
+                    }
+                }
+            }
+        },
+        "internal_handler.podcastProgressItem": {
+            "type": "object",
+            "properties": {
+                "duration": {
+                    "type": "number"
+                },
+                "entryId": {
+                    "type": "string"
+                },
+                "position": {
+                    "type": "number"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.podcastProgressResponse": {
+            "type": "object",
+            "properties": {
+                "progress": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/internal_handler.podcastProgressItem"
                     }
                 }
             }
@@ -8428,6 +9157,20 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.readCompleteResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "read": {
+                    "type": "boolean"
+                },
+                "readCompleted": {
+                    "type": "boolean"
+                }
+            }
+        },
         "internal_handler.readableContentResponse": {
             "type": "object",
             "properties": {
@@ -8436,24 +9179,13 @@ const docTemplate = `{
                 }
             }
         },
-        "internal_handler.readingProfileRequest": {
-            "type": "object",
-            "properties": {
-                "interests": {
-                    "type": "string"
-                },
-                "skip": {
-                    "type": "string"
-                }
-            }
-        },
         "internal_handler.readingProfileResponse": {
             "type": "object",
             "properties": {
-                "interests": {
+                "learned": {
                     "type": "string"
                 },
-                "skip": {
+                "learnedAt": {
                     "type": "string"
                 }
             }
@@ -8508,6 +9240,17 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.savePodcastProgressRequest": {
+            "type": "object",
+            "properties": {
+                "duration": {
+                    "type": "number"
+                },
+                "position": {
+                    "type": "number"
+                }
+            }
+        },
         "internal_handler.settingsImportResponse": {
             "type": "object",
             "properties": {
@@ -8532,6 +9275,10 @@ const docTemplate = `{
                 },
                 "entryId": {
                     "type": "string"
+                },
+                "force": {
+                    "description": "Force 跳过缓存强制重新生成（正文栏顶部摘要右键「重新摘要」）。",
+                    "type": "boolean"
                 },
                 "isReadability": {
                     "type": "boolean"
@@ -8568,6 +9315,235 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/krss_backend_internal_service.ThemeSearchItem"
                     }
+                }
+            }
+        },
+        "internal_handler.transcriptCancelTranslationRequest": {
+            "type": "object",
+            "properties": {
+                "save": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "internal_handler.transcriptJobResponse": {
+            "type": "object",
+            "properties": {
+                "engine": {
+                    "type": "string"
+                },
+                "entryId": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "language": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "progress": {
+                    "type": "integer"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "startedAt": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "step": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.transcriptResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "format": {
+                    "type": "string"
+                },
+                "language": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_model.PodcastTranscriptSegment"
+                    }
+                },
+                "source": {
+                    "type": "string"
+                },
+                "text": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.transcriptSelectRequest": {
+            "type": "object",
+            "properties": {
+                "source": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.transcriptStatusResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "job": {
+                    "$ref": "#/definitions/internal_handler.transcriptJobResponse"
+                },
+                "sources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_model.PodcastTranscriptSource"
+                    }
+                },
+                "transcript": {
+                    "$ref": "#/definitions/internal_handler.transcriptResponse"
+                },
+                "translationJob": {
+                    "$ref": "#/definitions/internal_handler.transcriptTranslationJobResponse"
+                },
+                "translations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_handler.transcriptTranslationResponse"
+                    }
+                },
+                "variants": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_handler.transcriptVariantResponse"
+                    }
+                }
+            }
+        },
+        "internal_handler.transcriptTranslationJobResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "progress": {
+                    "type": "integer"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "source": {
+                    "type": "string"
+                },
+                "startedAt": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "step": {
+                    "type": "string"
+                },
+                "targetLang": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.transcriptTranslationResponse": {
+            "type": "object",
+            "properties": {
+                "complete": {
+                    "type": "boolean"
+                },
+                "entryId": {
+                    "type": "string"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "source": {
+                    "type": "string"
+                },
+                "targetLang": {
+                    "type": "string"
+                },
+                "text": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.transcriptVariantResponse": {
+            "type": "object",
+            "properties": {
+                "format": {
+                    "type": "string"
+                },
+                "language": {
+                    "type": "string"
+                },
+                "segmentCount": {
+                    "type": "integer"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
                 }
             }
         },
@@ -9093,6 +10069,40 @@ const docTemplate = `{
                     }
                 },
                 "plugin": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_model.PodcastTranscriptSegment": {
+            "type": "object",
+            "properties": {
+                "end": {
+                    "type": "number"
+                },
+                "speaker": {
+                    "type": "string"
+                },
+                "start": {
+                    "type": "number"
+                },
+                "text": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_model.PodcastTranscriptSource": {
+            "type": "object",
+            "properties": {
+                "language": {
+                    "type": "string"
+                },
+                "rel": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                },
+                "url": {
                     "type": "string"
                 }
             }
@@ -10107,6 +11117,129 @@ const docTemplate = `{
                 }
             }
         },
+        "krss_backend_internal_service.PodcastTranscriptASRPreset": {
+            "type": "object",
+            "properties": {
+                "baseUrl": {
+                    "type": "string"
+                },
+                "chunkSeconds": {
+                    "type": "integer"
+                },
+                "defaultModel": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "needsKey": {
+                    "type": "boolean"
+                },
+                "protocol": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.PodcastTranscriptCloudConfig": {
+            "type": "object",
+            "properties": {
+                "baseUrl": {
+                    "type": "string"
+                },
+                "hasApiKey": {
+                    "type": "boolean"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "protocol": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.PodcastTranscriptOptions": {
+            "type": "object",
+            "properties": {
+                "activeProviderId": {
+                    "type": "string"
+                },
+                "cloudConfig": {
+                    "$ref": "#/definitions/krss_backend_internal_service.PodcastTranscriptCloudConfig"
+                },
+                "cloudReady": {
+                    "type": "boolean"
+                },
+                "defaultCloudModel": {
+                    "type": "string"
+                },
+                "ffmpegAvailable": {
+                    "type": "boolean"
+                },
+                "localBinary": {
+                    "type": "string"
+                },
+                "localModel": {
+                    "type": "string"
+                },
+                "localReady": {
+                    "type": "boolean"
+                },
+                "localReason": {
+                    "type": "string"
+                },
+                "presets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.PodcastTranscriptASRPreset"
+                    }
+                },
+                "providers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.PodcastTranscriptProviderOption"
+                    }
+                },
+                "translationAIReady": {
+                    "type": "boolean"
+                },
+                "translationFastReady": {
+                    "description": "字幕翻译能力：「翻译」优先免费极速通道；「精翻」需要 AI 模型。",
+                    "type": "boolean"
+                },
+                "translationModel": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.PodcastTranscriptProviderOption": {
+            "type": "object",
+            "properties": {
+                "baseUrl": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "krss_backend_internal_service.ProxyEffective": {
             "type": "object",
             "properties": {
@@ -10317,6 +11450,53 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "publisher": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.TranscriptGenerationRequest": {
+            "type": "object",
+            "properties": {
+                "cloudApiKey": {
+                    "type": "string"
+                },
+                "cloudBaseUrl": {
+                    "type": "string"
+                },
+                "cloudModel": {
+                    "type": "string"
+                },
+                "cloudProvider": {
+                    "description": "CloudProvider 为空表示沿用旧逻辑（可选 providerId）；\"follow\" 强制跟随当前 AI 服务商；\n其余值为独立云端识别预设（doubao / deepseek / openai / custom ...），生成前保存到设置表。",
+                    "type": "string"
+                },
+                "engine": {
+                    "description": "cloud / local",
+                    "type": "string"
+                },
+                "language": {
+                    "type": "string"
+                },
+                "localBinary": {
+                    "type": "string"
+                },
+                "localModel": {
+                    "type": "string"
+                },
+                "providerId": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.TranscriptTranslationRequest": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "description": "fast（翻译 / 免费极速或单遍）或 polished（AI 语境精翻）",
+                    "type": "string"
+                },
+                "targetLang": {
+                    "description": "目标语言，默认 zh-CN",
                     "type": "string"
                 }
             }

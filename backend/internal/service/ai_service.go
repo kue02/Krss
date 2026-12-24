@@ -123,7 +123,8 @@ type AIService interface {
 
 	// JudgeReadingDecision 对一篇文章做阅读判定（阅读判定层 v1 §1.3）：按「质量打分」场景解析
 	// TypeSafe 提供商；只计算、不落库。场景未就绪或画像为空时返回 (nil, nil)（fail open）。
-	JudgeReadingDecision(ctx context.Context, title, content, interests, skip string) (*ReadingDecisionScore, error)
+	// learned 为行为学到的偏好短句（推荐视图 v1 · P），作为补充信号传入。
+	JudgeReadingDecision(ctx context.Context, title, content, learned string) (*ReadingDecisionScore, error)
 	// ReadingDecisionSceneReady 报告阅读判定场景是否就绪（TypeSafe 提供商可解析；画像非空由触发侧再判）。
 	ReadingDecisionSceneReady(ctx context.Context) bool
 	// JudgeIntent 判定「这篇内容是否符合这段意图描述（含排除边界）」：场景 quality 配 TypeSafe 时
@@ -134,6 +135,11 @@ type AIService interface {
 	// Complete 与 ModelName 让过滤规则侧复用同一套 AI 配置（AI 条件判定、自然语言建规则）。
 	Complete(ctx context.Context, systemPrompt, content string) (string, error)
 	ModelName(ctx context.Context) string
+
+	// PodcastTranslationCapabilities 报告字幕翻译可用能力（fast 免费通道 / ai 模型）。
+	PodcastTranslationCapabilities(ctx context.Context) (fast bool, aiReady bool, model string)
+	// TranslatePodcastSubtitles 翻译整份播客字幕（模式 fast=免费极速/单遍，polished=AI 语境精翻）。
+	TranslatePodcastSubtitles(ctx context.Context, req PodcastSubtitleTranslationRequest, onProgress func(PodcastSubtitleTranslationProgress)) (*PodcastSubtitleTranslationResult, error)
 
 	// GetTTSConfig 返回「语音合成代理」要用的配置。providerID 为空时用当前「使用中」
 	// 提供商的 baseURL/密钥；非空时用 ai.providers 中对应那条（云端 TTS 指定服务商）。

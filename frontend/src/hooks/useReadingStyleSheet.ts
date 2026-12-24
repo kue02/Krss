@@ -3,7 +3,11 @@ import {
   readingStyleToCss,
   type ReadingStyleSettings,
 } from "@/lib/reading-style";
-import { resolveReadingFontStack } from "@/lib/reading-fonts";
+import {
+  resolveReadingFontPair,
+  resolveReadingFontStack,
+} from "@/lib/reading-fonts";
+import { useLocalFonts } from "@/hooks/useLocalFonts";
 
 /** 注入到 <head> 的按角色样式表节点 id（单例，重复调用就地更新）。 */
 const STYLE_ID = "krss-reading-style-overrides";
@@ -17,11 +21,21 @@ const STYLE_ID = "krss-reading-style-overrides";
  * 依赖用 JSON 串比较，避免调用方每次渲染新建对象导致无谓重写。
  */
 export function useReadingStyleSheet(readingStyle: ReadingStyleSettings): void {
-  const key = JSON.stringify(readingStyle);
+  // 订阅自托管字体列表：字体加载完成后，分体中文字体的别名 @font-face 才能生成出来。
+  const localFonts = useLocalFonts();
+  const key = JSON.stringify([
+    readingStyle,
+    localFonts.map((font) => [font.id, font.name, font.url, font.format]),
+  ]);
 
   useLayoutEffect(() => {
-    const css = readingStyleToCss(JSON.parse(key) as ReadingStyleSettings, {
+    const [style] = JSON.parse(key) as [
+      ReadingStyleSettings,
+      [string, string, string, string][],
+    ];
+    const css = readingStyleToCss(style, {
       resolveFontStack: resolveReadingFontStack,
+      resolveFontPair: resolveReadingFontPair,
     });
 
     let node = document.getElementById(STYLE_ID) as HTMLStyleElement | null;

@@ -8,7 +8,14 @@ import type {
   Feed,
   FeedPreview,
   Folder,
+  ListViewType,
   PodcastProgressResponse,
+  PodcastTranscriptGenerationRequest,
+  PodcastTranscriptJob,
+  PodcastTranscriptOptions,
+  PodcastTranscriptStatus,
+  PodcastTranscriptTranslationJob,
+  PodcastTranscriptTranslationRequest,
   ImportTask,
   MarkAllReadParams,
   StarredCountResponse,
@@ -76,6 +83,19 @@ import type {
   MCPTestResult,
   MCPToolsResponse,
 } from "@/types/mcp";
+import type {
+  FavoriteContent,
+  FavoriteCountResponse,
+  FavoriteItem,
+  FavoriteKind,
+  FavoriteListResponse,
+  FavoritePublicAccount,
+  FavoritePublicAccountsResponse,
+  FavoriteSource,
+  FavoriteStatusResponse,
+  FavoriteSyncResponse,
+  SiteCredential,
+} from "@/types/favorites";
 import type {
   ThemeMarketplaceItem,
   ThemeMarketplaceSearchResponse,
@@ -938,7 +958,7 @@ export async function updateEntryStarred(
 }
 
 export async function getStarredCount(
-  contentType?: ContentType,
+  contentType?: ListViewType,
 ): Promise<StarredCountResponse> {
   // contentType：侧栏「只显示当前内容类型的星标」那一档的数
   const query = contentType ? `?contentType=${encodeURIComponent(contentType)}` : "";
@@ -950,7 +970,7 @@ export async function getStarredCount(
  * 后端一次扫描算出全部视图的数，所以侧栏只发一个请求。
  */
 export async function getViewCounts(
-  contentType?: ContentType,
+  contentType?: ListViewType,
 ): Promise<ViewCountsResponse> {
   const query = contentType ? `?contentType=${encodeURIComponent(contentType)}` : "";
   return request<ViewCountsResponse>(`/api/filters/view-counts${query}`);
@@ -1165,10 +1185,12 @@ export async function rescoreEntryQuality(id: string): Promise<void> {
 
 // ---------- 阅读判定层（阅读画像 + 值得读分组） ----------
 
-/** 阅读画像：两段自然语言（想看什么 / 不想看什么）；两段都空 = 不判定。 */
+/** 阅读画像：只读的自动画像（由阅读记录归纳，想看 / 不想看两面）；空 = 尚未学习（不判定）。 */
 export interface ReadingProfile {
-  interests: string;
-  skip: string;
+  /** 从阅读记录归纳出的行为画像（后端生成，可被重新生成 / 清空）；空 = 尚未学习 */
+  learned?: string;
+  /** 学习画像最近更新时间（RFC3339）；空 = 尚未学习 */
+  learnedAt?: string;
 }
 
 /** 单条条目的阅读判定结果（只读；未判定的条目不出现在返回里）。 */
@@ -1181,19 +1203,80 @@ export interface DecisionLabel {
   confidence: number;
 }
 
-/** 读取阅读画像（GET /api/ai/reading-profile）。两段都空表示尚未配置。 */
+/** 读取自动阅读画像（GET /api/ai/reading-profile）。learned 为空表示尚未学习。 */
 export async function getReadingProfile(): Promise<ReadingProfile> {
   return request<ReadingProfile>("/api/ai/reading-profile");
 }
 
-/** 保存阅读画像（PUT /api/ai/reading-profile）；每段 ≤4000 字由后端校验。 */
-export async function saveReadingProfile(
-  profile: ReadingProfile,
-): Promise<ReadingProfile> {
-  return request<ReadingProfile>("/api/ai/reading-profile", {
-    method: "PUT",
-    body: JSON.stringify(profile),
-  });
+/**
+ * 打开条目详情埋点：`open_count++`、`opened_at=now`（幂等）。
+ * 失败静默不打断阅读；每会话每条只调一次由调用方去重。
+ */
+export async function openEntry(
+  id: string,
+): Promise<{ entryId: string; openCount: number; openedAt: string }> {
+  return request<{ entryId: string; openCount: number; openedAt: string }>(
+    `/api/entries/${id}/open`,
+    { method: "POST" },
+  );
+}
+
+/** 读完埋点：`read_completed=1` 且 `read=1`（幂等）；失败静默。 */
+export async function markEntryReadComplete(
+  id: string,
+): Promise<{ entryId: string; readCompleted: boolean; read: boolean }> {
+  return request<{ entryId: string; readCompleted: boolean; read: boolean }>(
+    `/api/entries/${id}/read-complete`,
+    { method: "POST" },
+  );
+}
+
+/** 不感兴趣（可撤销）：置/清 `not_interested`；置真同时标已读，不删条目。 */
+export async function setEntryNotInterested(
+  id: string,
+  value: boolean,
+): Promise<{ entryId: string; notInterested: boolean }> {
+  return request<{ entryId: string; notInterested: boolean }>(
+    `/api/entries/${id}/not-interested`,
+    { method: "POST", body: JSON.stringify({ value }) },
+  );
+}
+
+/** 感兴趣（可撤销）：置/清 `interested`；置真同时标已读，并与不感兴趣互斥。 */
+export async function setEntryInterested(
+  id: string,
+  value: boolean,
+): Promise<{ entryId: string; interested: boolean }> {
+  return request<{ entryId: string; interested: boolean }>(
+    `/api/entries/${id}/interested`,
+    { method: "POST", body: JSON.stringify({ value }) },
+  );
+}
+
+/** 从阅读记录学习画像（手动重学）；失败后端不动旧值，前端保留旧文本并报错。 */
+export async function learnReadingProfile(): Promise<{
+  learned: string;
+  learnedAt: string;
+  positive: number;
+  negative: number;
+}> {
+  return request<{
+    learned: string;
+    learnedAt: string;
+    positive: number;
+    negative: number;
+  }>("/api/ai/reading-profile/learn", { method: "POST" });
+}
+
+/** 清空自动画像（回到冷启动：learned 为空 = 无画像）。 */
+export async function clearReadingProfileLearned(): Promise<{
+  learned: string;
+  learnedAt: string;
+}> {
+  return request<{ learned: string; learnedAt: string }>(
+    "/api/ai/reading-profile/learned",
+    { method: "DELETE" },
+  );
 }
 
 /**
@@ -2303,4 +2386,227 @@ export async function savePodcastProgress(
     method: "PUT",
     body: JSON.stringify({ position, duration }),
   });
+}
+
+/** 单集播客字幕状态：已缓存字幕、RSS 声明来源、当前任务（issue #13）。 */
+export async function getPodcastTranscript(
+  entryId: string,
+): Promise<PodcastTranscriptStatus> {
+  return request<PodcastTranscriptStatus>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript`,
+  );
+}
+
+/** 拉取 RSS <podcast:transcript> 声明的字幕（不传 sourceUrl 时后端按 VTT > SRT > JSON 选）；没有声明时返回 null。 */
+export async function fetchPodcastTranscript(
+  entryId: string,
+  sourceUrl?: string,
+): Promise<PodcastTranscriptJob | null> {
+  const job = await request<PodcastTranscriptJob | undefined>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/fetch`,
+    {
+      method: "POST",
+      body: JSON.stringify(sourceUrl ? { sourceUrl } : {}),
+    },
+  );
+  return job ?? null;
+}
+
+/** 启动云端 / 本地 whisper.cpp 语音识别生成字幕。 */
+export async function generatePodcastTranscript(
+  entryId: string,
+  payload: PodcastTranscriptGenerationRequest,
+): Promise<PodcastTranscriptJob> {
+  return request<PodcastTranscriptJob>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/generate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+/** 取消运行中的字幕任务；无任务时也返回最新状态（幂等）。 */
+export async function cancelPodcastTranscript(
+  entryId: string,
+): Promise<PodcastTranscriptStatus> {
+  return request<PodcastTranscriptStatus>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/cancel`,
+    { method: "POST" },
+  );
+}
+
+/** 在订阅源字幕（feed）与语音识别字幕（generated）之间切换当前版本。 */
+export async function selectPodcastTranscriptSource(
+  entryId: string,
+  source: "feed" | "generated",
+): Promise<PodcastTranscriptStatus> {
+  return request<PodcastTranscriptStatus>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/select`,
+    {
+      method: "POST",
+      body: JSON.stringify({ source }),
+    },
+  );
+}
+
+/** 启动字幕翻译：fast=翻译（免费极速/单遍），polished=AI 语境精翻。 */
+export async function translatePodcastTranscript(
+  entryId: string,
+  payload: PodcastTranscriptTranslationRequest,
+): Promise<PodcastTranscriptTranslationJob> {
+  return request<PodcastTranscriptTranslationJob>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/translate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+/** 取消运行中的字幕翻译任务；save=true 时保存已译部分供之后续翻。无任务时也返回最新状态（幂等）。 */
+export async function cancelPodcastTranscriptTranslation(
+  entryId: string,
+  save = false,
+): Promise<PodcastTranscriptStatus> {
+  return request<PodcastTranscriptStatus>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/translate/cancel`,
+    {
+      method: "POST",
+      body: JSON.stringify({ save }),
+    },
+  );
+}
+
+/** 生成字幕设置弹层用：探测云端提供商与本地 ffmpeg / whisper.cpp 是否就绪。 */
+export async function getPodcastTranscriptOptions(): Promise<PodcastTranscriptOptions> {
+  return request<PodcastTranscriptOptions>("/api/podcast/transcript/options");
+}
+/* ------------------------------ 收藏视图 ------------------------------ */
+
+/** 分页列出收藏（source 为空 = 全部来源；q 搜标题/作者/收藏夹/摘要）。 */
+export async function listFavorites(params: {
+  source?: FavoriteSource | null;
+  kind?: FavoriteKind | null;
+  account?: string | null;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<FavoriteListResponse> {
+  const query = new URLSearchParams();
+  if (params.source) query.set("source", params.source);
+  if (params.kind) query.set("kind", params.kind);
+  if (params.account) query.set("account", params.account);
+  if (params.q?.trim()) query.set("q", params.q.trim());
+  if (params.limit != null) query.set("limit", String(params.limit));
+  if (params.offset != null) query.set("offset", String(params.offset));
+  const qs = query.toString();
+  return request<FavoriteListResponse>(`/api/favorites${qs ? `?${qs}` : ""}`);
+}
+
+/** 单条收藏详情（刷新 / 直接打开 /favorites/:id 时用）。 */
+export async function getFavorite(id: string): Promise<FavoriteItem> {
+  return request<FavoriteItem>(`/api/favorites/${encodeURIComponent(id)}`);
+}
+
+/** 收藏详情按内容形态解析出的内容（文章正文 / 音乐音频）。 */
+export async function getFavoriteContent(
+  id: string,
+): Promise<FavoriteContent> {
+  return request<FavoriteContent>(
+    `/api/favorites/${encodeURIComponent(id)}/content`,
+  );
+}
+
+/** 侧栏收藏图标角标用的总数。 */
+export async function getFavoriteCount(): Promise<FavoriteCountResponse> {
+  return request<FavoriteCountResponse>("/api/favorites/count");
+}
+
+/** 各来源的登录 / 上次同步 / 错误状态。 */
+export async function getFavoriteStatus(): Promise<FavoriteStatusResponse> {
+  return request<FavoriteStatusResponse>("/api/favorites/status");
+}
+
+/** 同步收藏：source 不传 = 同步全部已登录来源。 */
+export async function syncFavorites(
+  source?: FavoriteSource,
+): Promise<FavoriteSyncResponse> {
+  return request<FavoriteSyncResponse>("/api/favorites/sync", {
+    method: "POST",
+    body: JSON.stringify(source ? { source } : {}),
+  });
+}
+
+/** 手动标注收藏的内容形态（传 "auto" 恢复自动识别）。 */
+export async function updateFavoriteKind(
+  id: string,
+  kind: FavoriteKind | "auto",
+): Promise<FavoriteItem> {
+  return request<FavoriteItem>(`/api/favorites/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ kind }),
+  });
+}
+
+/** 取消收藏：先回原平台取消，成功后本地删除。 */
+export async function removeFavorite(id: string): Promise<void> {
+  return request<void>(`/api/favorites/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+/** 读取站点共享 Cookie（B站 / 知乎 / X）。 */
+export async function getSiteCredential(
+  site: FavoriteSource,
+): Promise<SiteCredential> {
+  return request<SiteCredential>(`/api/site-credentials/${site}`);
+}
+
+/** 保存站点 Cookie：非空 cookie 追加/更新账号并设为主账号；空串 = 退出全部登录。 */
+export async function saveSiteCredential(
+  site: FavoriteSource,
+  cookie: string,
+  label?: string,
+): Promise<SiteCredential> {
+  return request<SiteCredential>(`/api/site-credentials/${site}`, {
+    method: "PUT",
+    body: JSON.stringify({ cookie, label: label ?? "" }),
+  });
+}
+
+/** 删除站点下一个 Cookie 账号（删主账号时自动顺延）。 */
+export async function deleteSiteCredentialAccount(
+  site: FavoriteSource,
+  accountId: string,
+): Promise<SiteCredential> {
+  return request<SiteCredential>(
+    `/api/site-credentials/${site}/accounts/${encodeURIComponent(accountId)}`,
+    { method: "DELETE" },
+  );
+}
+
+/** 列出 RSSHub 公开主页 / 收藏夹来源。 */
+export async function listFavoritePublicAccounts(): Promise<FavoritePublicAccountsResponse> {
+  return request<FavoritePublicAccountsResponse>("/api/favorites/public-accounts");
+}
+
+/** 添加公开主页来源（B站/知乎主页链接或 RSSHub 路由）。 */
+export async function addFavoritePublicAccount(payload: {
+  source: FavoriteSource;
+  input: string;
+  label?: string;
+}): Promise<FavoritePublicAccount> {
+  return request<FavoritePublicAccount>("/api/favorites/public-accounts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 删除公开主页来源。 */
+export async function deleteFavoritePublicAccount(accountId: string): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/api/favorites/public-accounts/${encodeURIComponent(accountId)}`,
+    { method: "DELETE" },
+  );
 }
