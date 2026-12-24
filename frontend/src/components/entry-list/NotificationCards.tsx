@@ -19,7 +19,9 @@ import { SelectableEntryRow } from "./SelectableEntryRow";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
 import { EntryBriefLine } from "./EntryBriefLine";
 import { QualityBadges } from "./quality-badges";
+import { EntryReasonChips } from "./EntryReasonChips";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { ContentTypeBadge } from "@/components/ui/content-type-badge";
 import {
   EntryContextMenuContent,
   SOCIAL_CLIPPED_SLACK_PX,
@@ -27,6 +29,7 @@ import {
 } from "./EntryListItem";
 import { useFeedMenuActions } from "@/hooks/useFeedMenuActions";
 import { useFolders } from "@/hooks/useFolders";
+import { useMobileLongPress } from "@/hooks/useMobileLongPress";
 import { UnreadIndicator, unreadRowClass } from "./unread-indicator";
 import { useMarkAsRead } from "@/hooks/useEntries";
 import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
@@ -119,6 +122,14 @@ interface TimelineCardProps {
   onCollapse: (entryId: string) => void;
   autoTranslate: boolean;
   targetLanguage: string;
+  /** 推荐视图内嵌复用：来源行挂内容类型徽标 */
+  showContentTypeBadge?: boolean;
+  /** 推荐视图内嵌复用：渲染推荐理由行 */
+  showReasonChips?: boolean;
+  /** 移动端（长按操作面板与右键菜单禁用态口径同 EntryListItem） */
+  isMobile?: boolean;
+  /** 移动端长按回调（推荐视图共用操作面板） */
+  onLongPress?: (entry: Entry, point: { x: number; y: number }) => void;
 }
 
 /** 24-8：时间线内展开的正文容器默认高度 */
@@ -154,6 +165,10 @@ const TimelineCard = memo(function TimelineCard({
   onCollapse,
   autoTranslate,
   targetLanguage,
+  showContentTypeBadge = false,
+  showReasonChips = false,
+  isMobile = false,
+  onLongPress,
 }: TimelineCardProps) {
   const { t } = useTranslation();
   const [iconError, setIconError] = useState(false);
@@ -167,6 +182,11 @@ const TimelineCard = memo(function TimelineCard({
     () =>
       feed ? allFolders.filter((folder) => folder.type === feed.type) : [],
     [feed, allFolders],
+  );
+  const longPress = useMobileLongPress(
+    isMobile,
+    onLongPress ? (point) => onLongPress(entry, point) : undefined,
+    { allowButtonRoot: true },
   );
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [isClipped, setIsClipped] = useState(false);
@@ -280,12 +300,17 @@ const TimelineCard = memo(function TimelineCard({
 
   return (
     <ContextMenu>
-      <ContextMenuTrigger asChild>
+      <ContextMenuTrigger asChild disabled={isMobile}>
         <div
           data-entry-id={entry.id}
           data-timeline-card={node}
           data-body-on-hover={bodyOnHover ? "true" : undefined}
-          onClick={() => onSelect(entry.id)}
+          data-long-press-root=""
+          {...longPress.touchHandlers}
+          onClick={() => {
+            if (longPress.consumeClick()) return;
+            onSelect(entry.id);
+          }}
           onMouseEnter={
             bodyOnHover
               ? (event) => {
@@ -304,15 +329,19 @@ const TimelineCard = memo(function TimelineCard({
           onMouseLeave={bodyOnHover ? () => onHoverLeave?.() : undefined}
           className={cn(
             "group relative cursor-pointer overflow-hidden rounded-[14px] border p-3 transition-[background-color,border-color,box-shadow] duration-200",
-            transparentEntryCards
-              ? isSelected
-                ? "border-primary/40"
-                : "border-transparent bg-transparent hover:bg-item-hover"
-              : isSelected
-                ? "border-primary/40"
-                : isUnread
-                  ? "border-border/60 bg-card hover:border-border hover:shadow-nf"
-                  : "border-border/40 bg-card/30 hover:border-border hover:bg-card hover:shadow-nf",
+            // 展开态（直点 / 「展开全文」/ 长贴自动展开任一来源）外层统一：
+            // 无边框、无背景、无阴影，只留内嵌 reader 自己的描边；收起态维持原样。
+            expanded
+              ? "border-transparent bg-transparent shadow-none"
+              : transparentEntryCards
+                ? isSelected
+                  ? "border-primary/40"
+                  : "border-transparent bg-transparent hover:bg-item-hover"
+                : isSelected
+                  ? "border-primary/40"
+                  : isUnread
+                    ? "border-border/60 bg-card hover:border-border hover:shadow-nf"
+                    : "border-border/40 bg-card/30 hover:border-border hover:bg-card hover:shadow-nf",
             unreadRowClass(isUnread, !!entry.starred, isSelected, unreadStyle),
           )}
         >
@@ -358,6 +387,9 @@ const TimelineCard = memo(function TimelineCard({
             >
               {feedName}
             </span>
+            {showContentTypeBadge && (
+              <ContentTypeBadge type={feed?.type ?? "notification"} />
+            )}
             {bucketCount > 1 && node === "major" && (
               <Chip size="sm" variant="soft" color="accent" className="shrink-0">
                 <Chip.Label className="text-[10.5px] leading-none">
@@ -393,6 +425,12 @@ const TimelineCard = memo(function TimelineCard({
               </span>
             </span>
           </div>
+
+          {showReasonChips && entry.reasons && entry.reasons.length > 0 && (
+            <div className="mt-1.5">
+              <EntryReasonChips reasons={entry.reasons} />
+            </div>
+          )}
 
           {/* 标题（时间戳在轴上、紧贴节点，所以卡片里不再重复时间）
               40-1：展开态下**隐藏卡片标题** —— 展开容器里那个完整正文页自带 h1，
@@ -610,6 +648,16 @@ export interface NotificationCardsProps {
    * 键盘 j/k、↑/↓ 就在这些节点之间吸附，不会选到看不见的条目。
    */
   onSelectableEntriesChange?: (entries: Entry[]) => void;
+  /** 推荐流内嵌复用：单条卡片直接渲染，不带日期分段 / 外层居中容器 / 选择框包裹 */
+  embedded?: boolean;
+  /** 内嵌复用：来源行挂内容类型徽标 */
+  showContentTypeBadge?: boolean;
+  /** 内嵌复用：渲染推荐理由行 */
+  showReasonChips?: boolean;
+  /** 移动端（长按 / 右键菜单禁用态口径同 EntryListItem） */
+  isMobile?: boolean;
+  /** 移动端长按回调（推荐视图共用操作面板） */
+  onLongPress?: (entry: Entry, point: { x: number; y: number }) => void;
 }
 
 export function NotificationCards({
@@ -630,6 +678,11 @@ export function NotificationCards({
   bodyOnHover = false,
   onSelectableEntriesChange,
   onSelectFeedFromEntry,
+  embedded = false,
+  showContentTypeBadge = false,
+  showReasonChips = false,
+  isMobile = false,
+  onLongPress,
 }: NotificationCardsProps) {
   const { t, i18n } = useTranslation();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -736,7 +789,7 @@ export function NotificationCards({
     query.addEventListener("change", onChange);
     return () => query.removeEventListener("change", onChange);
   }, []);
-  const hoverMode = bodyOnHover && !coarsePointer;
+  const hoverMode = !embedded && bodyOnHover && !coarsePointer;
 
   /**
    * 悬停浮块状态 —— 卡片 enter 立开（锚点取 mouseenter 事件自带的坐标：
@@ -1115,6 +1168,73 @@ export function NotificationCards({
     });
   }, []);
 
+  /** 单条卡片渲染（日期分段 / 居中容器 / 选择框包裹在调用方处理），普通视图与内嵌模式共用。 */
+  const renderEntryCard = (row: Extract<TimelineRow, { kind: "entry" }>) => {
+    const entry = row.entry;
+    return (
+      <TimelineCard
+        entry={entry}
+        feed={feeds.get(entry.feedId)}
+        feedUnreadCount={unreadCounts?.[entry.feedId]}
+        isSelected={entry.id === selectedEntryId}
+        timeLabel={row.shortLabel}
+        node={row.node}
+        bucketCount={row.bucketCount}
+        clampLines={clampLines}
+        autoExpandLongEntry={hoverMode ? false : isAutoExpanded(entry.id)}
+        onNaturalHeightChange={hoverMode ? undefined : handleNaturalHeightChange}
+        expanded={
+          hoverMode
+            ? false
+            : expandedEntries.has(entry.id) ||
+              entry.id === selectedEntryId ||
+              isAutoExpanded(entry.id)
+        }
+        onToggleExpand={toggleEntry}
+        onSelect={handleSelect}
+        onSelectFeedFromEntry={onSelectFeedFromEntry}
+        bodyOnHover={hoverMode}
+        onHoverEnter={hoverMode ? openHover : undefined}
+        onHoverLeave={hoverMode ? scheduleHoverClose : undefined}
+        onMarkAbove={
+          onMarkAboveEntry ? () => onMarkAboveEntry(entry.id) : undefined
+        }
+        fullHeight={
+          fullHeights[entry.id] ?? TIMELINE_FULL_DEFAULT_HEIGHT
+        }
+        onFullHeightChange={handleFullHeightChange}
+        onCollapse={handleCollapse}
+        autoTranslate={autoTranslate}
+        targetLanguage={targetLanguage}
+        showContentTypeBadge={showContentTypeBadge}
+        showReasonChips={showReasonChips}
+        isMobile={isMobile}
+        onLongPress={onLongPress}
+      />
+    );
+  };
+
+  // 推荐流内嵌复用：单条卡片直接渲染 —— 不带日期分段、外层居中容器与选择框包裹，
+  // 也不挂悬停正文浮块；展开 / 收起 / 长贴自动展开 / 已读 / 右键菜单 / 来源跳转走同一套。
+  if (embedded) {
+    return (
+      <div
+        ref={containerRef}
+        data-testid="notification-timeline"
+        data-timeline-layout="cards"
+        data-embedded="true"
+      >
+        {displayRows.map((row) =>
+          row.kind === "entry" ? (
+            <div key={row.key} data-timeline-row={row.node} className="min-w-0">
+              {renderEntryCard(row)}
+            </div>
+          ) : null,
+        )}
+      </div>
+    );
+  }
+
   return (
     <div
       ref={containerRef}
@@ -1211,43 +1331,7 @@ export function NotificationCards({
         const entry = row.entry;
         const card = (
           <SelectableEntryRow entry={entry} checkboxClassName="ml-1 mt-3">
-          <TimelineCard
-            entry={entry}
-            feed={feeds.get(entry.feedId)}
-            feedUnreadCount={unreadCounts?.[entry.feedId]}
-            isSelected={entry.id === selectedEntryId}
-            timeLabel={row.shortLabel}
-            node={row.node}
-            bucketCount={row.bucketCount}
-            clampLines={clampLines}
-            autoExpandLongEntry={hoverMode ? false : isAutoExpanded(entry.id)}
-            onNaturalHeightChange={hoverMode ? undefined : handleNaturalHeightChange}
-            expanded={
-              hoverMode
-                ? false
-                : expandedEntries.has(entry.id) ||
-                  entry.id === selectedEntryId ||
-                  isAutoExpanded(entry.id)
-            }
-            onToggleExpand={toggleEntry}
-            onSelect={handleSelect}
-            onSelectFeedFromEntry={onSelectFeedFromEntry}
-            bodyOnHover={hoverMode}
-            onHoverEnter={hoverMode ? openHover : undefined}
-            onHoverLeave={hoverMode ? scheduleHoverClose : undefined}
-            onMarkAbove={
-              onMarkAboveEntry
-                ? () => onMarkAboveEntry(entry.id)
-                : undefined
-            }
-            fullHeight={
-              fullHeights[entry.id] ?? TIMELINE_FULL_DEFAULT_HEIGHT
-            }
-            onFullHeightChange={handleFullHeightChange}
-            onCollapse={handleCollapse}
-            autoTranslate={autoTranslate}
-            targetLanguage={targetLanguage}
-          />
+            {renderEntryCard(row)}
           </SelectableEntryRow>
         );
 

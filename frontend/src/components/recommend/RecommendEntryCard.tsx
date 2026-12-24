@@ -22,7 +22,6 @@ interface RecommendEntryCardProps {
   socialExpandLong?: boolean;
   notificationExpandLong?: boolean;
   /** 通知视图排布档 / 时间基准：推荐流里的通知卡片跟随通知视图的原生样式。 */
-  notificationLayout?: "timeline" | "cards";
   notificationTimeBasis?: TimelineTimeBasis;
   notificationCollapse?: TimelineCollapse;
   pictureMultiStack?: boolean;
@@ -49,7 +48,7 @@ export function recommendEntryKind(feed?: Feed): Feed["type"] {
  * - 社交 / 文章 → EntryListItem（社媒态 / 普通文章卡，自带理由标签与反馈按钮）
  * - 图片 → 照片叠卡（原图比例、限宽限高居中、多图叠层与张数角标、点图开灯箱）
  * - 视频 → VideoCard（布局继承视频视图的网格 / 列表设置）
- * - 通知 → 紧凑通知卡（正文展开继承通知视图「长内容自动展开」）
+ * - 通知 → 复用通知视图原生卡片的 embedded 模式（原地展开完整 reader，不打开推荐详情栏）
  * - 播客 → PodcastEpisodeRow（封面 + 标题 + 播放 / 加入队列）
  */
 export const RecommendEntryCard = memo(function RecommendEntryCard({
@@ -64,7 +63,6 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
   articleExpandLong = false,
   socialExpandLong = false,
   notificationExpandLong = false,
-  notificationLayout = "timeline",
   notificationTimeBasis = "published",
   notificationCollapse = "2",
   pictureMultiStack = true,
@@ -136,15 +134,12 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
         <RecommendedNotificationCard
           entry={entry}
           feed={feed}
-          isSelected={isSelected}
           autoExpandLong={notificationExpandLong}
           autoTranslate={autoTranslate}
           targetLanguage={targetLanguage}
           feedUnreadCount={feedUnreadCount}
-          notificationLayout={notificationLayout}
           timeBasis={notificationTimeBasis}
           collapse={notificationCollapse}
-          onSelect={onSelectEntry}
           onSelectFeedFromEntry={onSelectFeedFromEntry}
           isMobile={isMobile}
           onMarkAboveEntry={onMarkAboveEntry}

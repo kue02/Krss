@@ -1,8 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry, Feed } from "@/types/api";
-
-const mockState = vi.hoisted(() => ({ transparent: false }));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -23,6 +22,10 @@ vi.mock("@/hooks/useFeedMenuActions", () => ({
   useFeedMenuActions: () => ({ folders: [] }),
 }));
 
+vi.mock("@/hooks/useFolders", () => ({
+  useFolders: () => ({ data: [] }),
+}));
+
 vi.mock("@/hooks/useMobileLongPress", () => ({
   useMobileLongPress: () => ({
     touchHandlers: {},
@@ -32,8 +35,19 @@ vi.mock("@/hooks/useMobileLongPress", () => ({
 
 vi.mock("@/hooks/useUISettings", () => ({
   useUISettingKey: (key: string) => {
-    if (key === "transparentEntryCards") return mockState.transparent;
     if (key === "unreadStyle") return "badge";
+    if (key === "unreadBadge") {
+      return {
+        content: "dot",
+        placement: "top-left",
+        size: 8,
+        followAccent: true,
+        color: "accent",
+        customColor: null,
+        variant: "primary",
+        offset: 2,
+      };
+    }
     return undefined;
   },
 }));
@@ -46,6 +60,7 @@ vi.mock("@/components/entry-list/EntryListItem", () => ({
   EntryContextMenuContent: () => null,
   SOCIAL_COLLAPSED_PX: 300,
   SOCIAL_CLIPPED_SLACK_PX: 8,
+  EntryListItem: () => null,
 }));
 
 vi.mock("@/components/entry-list/unread-indicator", () => ({
@@ -64,10 +79,6 @@ vi.mock("@/components/entry-list/EntryFeedbackButtons", () => ({
   entryFeedbackHoverClass: "",
 }));
 
-vi.mock("@/components/entry-list/EntryReasonChips", () => ({
-  EntryReasonChips: () => null,
-}));
-
 vi.mock("@/components/entry-list/EntryRuleBadge", () => ({
   EntryRuleBadge: () => null,
 }));
@@ -81,9 +92,7 @@ vi.mock("@/components/entry-list/machine-translated-badge", () => ({
 }));
 
 vi.mock("@/components/r18/R18Blur", () => ({
-  R18Blur: ({ children }: { children?: React.ReactNode }) => (
-    <>{children}</>
-  ),
+  R18Blur: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
 }));
 
 vi.mock("@/stores/translation-store", () => ({
@@ -95,7 +104,21 @@ vi.mock("@/lib/auto-translate", () => ({
   resolveEntryAutoTranslate: () => false,
 }));
 
+// 边界测试（RecommendEntryCard）用的其它类型卡片桩，避免把视频 / 播客 / 图片依赖拉进来
+vi.mock("@/components/video/VideoCard", () => ({
+  VideoCard: () => null,
+}));
+
+vi.mock("@/components/podcast/PodcastEpisodeRow", () => ({
+  PodcastEpisodeRow: () => null,
+}));
+
+vi.mock("./RecommendedPictureCard", () => ({
+  RecommendedPictureCard: () => null,
+}));
+
 import { RecommendedNotificationCard } from "./RecommendedNotificationCard";
+import { RecommendEntryCard } from "./RecommendEntryCard";
 
 function makeEntry(extra: Partial<Entry> = {}): Entry {
   return {
@@ -103,13 +126,14 @@ function makeEntry(extra: Partial<Entry> = {}): Entry {
     feedId: "f1",
     title: "MrRSS v1.4.6",
     url: "https://example.com/n1",
-    content: "<p>notification body</p>",
+    content: "<p>notification body with some clipped text</p>",
     publishedAt: new Date(2026, 11, 24, 10, 5).toISOString(),
     read: false,
     starred: false,
     muted: false,
     createdAt: new Date(2026, 11, 24, 10, 5).toISOString(),
     updatedAt: new Date(2026, 11, 24, 10, 5).toISOString(),
+    reasons: [{ type: "keyword", label: "AI", impact: "positive" }],
     ...extra,
   } as Entry;
 }
@@ -126,73 +150,165 @@ function makeFeed(): Feed {
 function renderCard(
   props: Partial<React.ComponentProps<typeof RecommendedNotificationCard>> = {},
 ) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
   return render(
-    <RecommendedNotificationCard
-      entry={makeEntry()}
-      feed={makeFeed()}
-      onSelect={() => undefined}
-      {...props}
-    />,
+    <QueryClientProvider client={client}>
+      <RecommendedNotificationCard
+        entry={makeEntry()}
+        feed={makeFeed()}
+        {...props}
+      />
+    </QueryClientProvider>,
   );
 }
 
-describe("RecommendedNotificationCard —— 对齐通知视图原生样式", () => {
+/** jsdom 不做布局：把预览正文桩成被截断，「展开全文」按钮才会出现。 */
+function stubClippedBody() {
+  const scrollHeightDescriptor = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "scrollHeight",
+  );
+  const clientHeightDescriptor = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "clientHeight",
+  );
+  Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+    configurable: true,
+    get: () => 200,
+  });
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+    configurable: true,
+    get: () => 40,
+  });
+  return () => {
+    if (scrollHeightDescriptor) {
+      Object.defineProperty(
+        HTMLElement.prototype,
+        "scrollHeight",
+        scrollHeightDescriptor,
+      );
+    }
+    if (clientHeightDescriptor) {
+      Object.defineProperty(
+        HTMLElement.prototype,
+        "clientHeight",
+        clientHeightDescriptor,
+      );
+    }
+  };
+}
+
+/** 展开态外框必须是中性（无边框 / 背景 / 阴影），只留内嵌 reader 自己的描边。 */
+function expectNeutralExpanded(card: HTMLElement) {
+  expect(card.className).toContain("border-transparent");
+  expect(card.className).toContain("bg-transparent");
+  expect(card.className).toContain("shadow-none");
+  expect(card.className).not.toContain("border-primary/40");
+  expect(card.className).not.toContain("border-border/60");
+  expect(card.className).not.toContain("bg-card");
+  expect(card.className).not.toContain("shadow-nf");
+}
+
+describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded 原地展开", () => {
   beforeEach(() => {
-    mockState.transparent = false;
+    vi.clearAllMocks();
   });
 
-  it("卡片流排布沿用通知视图圆角卡片、UnreadIndicator 与 HH:MM 时刻", () => {
-    renderCard({ notificationLayout: "cards" });
-    const card = screen.getByTestId("recommend-notification-card");
-    expect(card.getAttribute("data-notification-layout")).toBe("cards");
-    expect(card.className).toContain("rounded-[14px]");
-    expect(card.className).toContain("p-3");
+  it("embedded 渲染：不带日期分段 / 外层居中容器 / 选择框，挂类型徽标与理由", () => {
+    renderCard();
+    const root = screen.getByTestId("notification-timeline");
+    expect(root.dataset.embedded).toBe("true");
+    expect(root.querySelector("[data-timeline-section]")).toBeNull();
+    expect(root.querySelector("[data-timeline-date]")).toBeNull();
+    expect(root.querySelector("[data-entry-selection-row]")).toBeNull();
+    expect(
+      root.querySelector("[data-content-type-badge='notification']"),
+    ).not.toBeNull();
+    expect(screen.getByTestId("entry-reason-chips")).not.toBeNull();
+  });
+
+  it("直接点卡片：原地展开内嵌 reader，不回传 App 选择", () => {
+    const restore = stubClippedBody();
+    try {
+      const onSelectEntry = vi.fn();
+      render(
+        <QueryClientProvider
+          client={
+            new QueryClient({
+              defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+            })
+          }
+        >
+          <RecommendEntryCard
+            entry={makeEntry()}
+            feed={makeFeed()}
+            isSelected={false}
+            onSelectEntry={onSelectEntry}
+            autoTranslate={false}
+            targetLanguage="zh-CN"
+          />
+        </QueryClientProvider>,
+      );
+
+      // 展开前：只有预览，没有内嵌正文容器
+      expect(screen.queryByTestId("notification-timeline")).not.toBeNull();
+      expect(document.querySelector("[data-timeline-full='n1']")).toBeNull();
+
+      fireEvent.click(document.querySelector("[data-entry-id='n1']")!);
+
+      // 原地展开：内嵌完整正文 reader 挂在条目下方
+      const full = document.querySelector<HTMLElement>("[data-timeline-full='n1']");
+      expect(full).not.toBeNull();
+      expect(full?.dataset.timelineReader).toBe("n1");
+      // 外层无选中描边 / 卡片背景 / 投影
+      const card = document.querySelector<HTMLElement>("[data-entry-id='n1']")!;
+      expectNeutralExpanded(card);
+      // 不触发 App 的条目选择（不打开推荐详情栏）
+      expect(onSelectEntry).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+
+  it("「展开全文」展开态与直点一致：同一套中性外框", () => {
+    const restore = stubClippedBody();
+    try {
+      renderCard();
+      const toggle = document.querySelector<HTMLButtonElement>(
+        "[data-timeline-expand='n1']",
+      );
+      expect(toggle).not.toBeNull();
+
+      fireEvent.click(toggle!);
+
+      const full = document.querySelector("[data-timeline-full='n1']");
+      expect(full).not.toBeNull();
+      const card = document.querySelector<HTMLElement>("[data-entry-id='n1']")!;
+      expectNeutralExpanded(card);
+
+      // 收起回到预览钳制态
+      const collapse = document.querySelector<HTMLButtonElement>(
+        "[data-timeline-collapse='n1']",
+      );
+      fireEvent.click(collapse!);
+      expect(document.querySelector("[data-timeline-full='n1']")).toBeNull();
+      expect(
+        document.querySelector<HTMLElement>("[data-timeline-body]")?.style
+          .webkitLineClamp,
+      ).toBe("2");
+    } finally {
+      restore();
+    }
+  });
+
+  it("收起态保留原生卡片描边 / 背景（不回归）", () => {
+    renderCard();
+    const card = document.querySelector<HTMLElement>("[data-entry-id='n1']")!;
+    // 未读 + 非透明条目档：卡片有描边与底色（展开态才摘成中性）
     expect(card.className).toContain("border-border/60");
     expect(card.className).toContain("bg-card");
-    expect(screen.getByTestId("unread-indicator")).toBeTruthy();
-    expect(card.querySelector("[data-timeline-time]")?.textContent).toBe("10:05");
-    expect(card.querySelector('[data-content-type-badge="notification"]')).toBeTruthy();
-  });
-
-  it("时间轴排布沿用通知时间轴行样式", () => {
-    renderCard({ notificationLayout: "timeline" });
-    const card = screen.getByTestId("recommend-notification-card");
-    expect(card.className).toContain("rounded-[10px]");
-    expect(card.className).toContain("p-2.5");
-    expect(card.className).toContain("border-transparent");
-    expect(card.className).not.toContain("rounded-[14px]");
-    expect(card.className).not.toContain("bg-card");
-  });
-
-  it("透明条目下选中态只保留边框，不铺白色背景和投影", () => {
-    mockState.transparent = true;
-    renderCard({ notificationLayout: "cards", isSelected: true });
-    const card = screen.getByTestId("recommend-notification-card");
-    expect(card.className).toContain("border-primary/40");
-    expect(card.className).not.toContain("bg-card");
-    expect(card.className).not.toContain("shadow-nf");
-  });
-
-  it("时间轴排布选中态同样只保留边框", () => {
-    renderCard({ notificationLayout: "timeline", isSelected: true });
-    const card = screen.getByTestId("recommend-notification-card");
-    expect(card.className).toContain("border-border/60");
-    expect(card.className).not.toContain("bg-card");
-    expect(card.className).not.toContain("shadow-nf");
-  });
-
-  it("正文预览沿用通知视图的折叠行数与默认折叠态", () => {
-    renderCard({ collapse: "2" });
-    const body = screen.getByTestId("recommend-notification-body");
-    expect(body.getAttribute("data-expanded")).toBe("false");
-    expect(body.getAttribute("style")).toContain("-webkit-line-clamp: 2");
-  });
-
-  it("collapse=full 时不钳制也不显示展开按钮", () => {
-    renderCard({ collapse: "full" });
-    const body = screen.getByTestId("recommend-notification-body");
-    expect(body.getAttribute("data-expanded")).toBe("false");
-    expect(body.getAttribute("style")).toBeNull();
-    expect(screen.queryByTestId("recommend-notification-toggle")).toBeNull();
+    expect(document.querySelector("[data-timeline-full='n1']")).toBeNull();
   });
 });
