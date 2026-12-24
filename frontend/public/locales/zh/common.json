@@ -1507,8 +1507,7 @@
     "font_mode_same": "同一字体",
     "font_mode_split": "分别设置",
     "role_font_chinese": "中文字体",
-    "role_font_english": "英文字体",
-    "role_prop_fontFamilyCjk": "中文字体"
+    "role_font_english": "英文字体"
   },
   "reading_font": {
     "theme_default": "跟随主题",

@@ -56,7 +56,7 @@ export function RoleStyleControls({
   value: RoleStyle;
   onSetProp: (prop: RoleStyleKey, value: unknown) => void;
   /** 原子批量写入（字体模式 + 中/英字体需要同时改多个属性时用）。 */
-  onSetProps?: (updates: Partial<Record<RoleStyleKey, unknown>>) => void;
+  onSetProps: (updates: Partial<Record<RoleStyleKey, unknown>>) => void;
   /** 随全局字号变化的动态默认值（覆盖 ROLE_DEFAULTS 中同类项）。 */
   defaultOverrides?: Partial<Record<RoleStyleKey, RoleDefaultValue>>;
 }) {
@@ -167,12 +167,7 @@ export function RoleStyleControls({
               fontFamily: next.fontFamily || undefined,
               fontFamilyCjk: next.fontFamilyCjk,
             };
-            if (onSetProps) {
-              onSetProps(updates);
-            } else {
-              onSetProp("fontFamily", updates.fontFamily);
-              onSetProp("fontFamilyCjk", updates.fontFamilyCjk);
-            }
+            onSetProps(updates);
           };
           return (
             <div key={prop} className="px-1 py-2.5">
@@ -193,12 +188,17 @@ export function RoleStyleControls({
         const current = (value as Record<string, unknown>)[prop];
         // 只有真正改过（值存在且不同于该属性当前真实默认）才显示单独的重置按钮：
         // 正文的字号/行高/字重等会由旧扁平键回填进 effectiveStyle，未修改时不能误判为已覆盖。
-        const hasDefault = defaults[prop] !== undefined;
+        // 正文的字号/行高/字重走旧扁平键，resolveRoleDefaults 为了控件显示会跟随当前
+        // 正文字号返回「当前基准」，不能拿它判断是否改过；这里以 ROLE_DEFAULTS 的
+        // 初始默认（16 / 1.8 / 400）为准。其余角色仍按动态默认比较。
+        const compareDefault =
+          role === "body" ? (ROLE_DEFAULTS.body?.[prop] ?? defaults[prop]) : defaults[prop];
+        const hasDefault = compareDefault !== undefined;
         const isSet =
           current !== undefined &&
           current !== null &&
           current !== "" &&
-          (!hasDefault || current !== defaults[prop]);
+          (!hasDefault || current !== compareDefault);
         return (
           <RolePropRow
             key={prop}

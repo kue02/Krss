@@ -629,6 +629,8 @@ export function readingStyleToCssVars(style: ReadingStyleSettings): Record<strin
     const allowed = new Set<RoleStyleKey>(ROLE_DEFS[role].props);
     for (const [prop, value] of Object.entries(roleStyle) as [RoleStyleKey, RoleStyle[RoleStyleKey]][]) {
       if (!allowed.has(prop)) continue;
+      // 中文分体字体只参与字体组合解析与 @font-face，没有可独立下发的 CSS 变量。
+      if (prop === "fontFamilyCjk") continue;
       const css = cssValue(prop, value);
       if (css === undefined) continue;
       vars[readingStyleVarName(role, prop)] = css;

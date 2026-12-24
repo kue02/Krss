@@ -100,6 +100,8 @@ describe("resolveReadingFontPair（中英分体）", () => {
     const out = resolveReadingFontPair("serif", "mono");
     expect(out?.fontFaceCss).toContain("@font-face");
     expect(out?.fontFaceCss).toContain("unicode-range:");
+    expect(out?.fontFaceCss).toContain("font-weight:400");
+    expect(out?.fontFaceCss).toContain("font-weight:700");
     expect(out?.fontFamily).toContain("Charter");
     expect(out?.fontFamily).toMatch(/^"__krss_cjk_/);
   });

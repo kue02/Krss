@@ -198,6 +198,43 @@ const CJK_LOCAL_SOURCES: Record<string, readonly string[]> = {
   ],
 };
 
+/** 中文粗体候选：分别设置中英字体时，标题/加粗中文尽量命中真实粗体而不是浏览器合成。 */
+const CJK_SANS_BOLD_SOURCES = [
+  "PingFangSC-Semibold",
+  "PingFang SC Semibold",
+  "PingFangSC-Medium",
+  "PingFang SC Medium",
+  "HiraginoSansGB-W6",
+  "Hiragino Sans GB W6",
+  "MicrosoftYaHei-Bold",
+  "Microsoft YaHei Bold",
+  "NotoSansCJKsc-Bold",
+  "Noto Sans CJK SC Bold",
+  "SourceHanSansSC-Bold",
+  "Source Han Sans SC Bold",
+];
+
+const CJK_SERIF_BOLD_SOURCES = [
+  "STSongti-SC-Bold",
+  "Songti SC Bold",
+  "STSongti-SC-Black",
+  "Songti SC Black",
+  "STSongti-SC-Regular",
+  "Songti SC Regular",
+  "NotoSerifCJKsc-Bold",
+  "Noto Serif CJK SC Bold",
+  "SourceHanSerifSC-Bold",
+  "Source Han Serif SC Bold",
+  "SimSun",
+];
+
+const CJK_BOLD_LOCAL_SOURCES: Record<string, readonly string[]> = {
+  "": CJK_SANS_BOLD_SOURCES,
+  sans: CJK_SANS_BOLD_SOURCES,
+  mono: CJK_SANS_BOLD_SOURCES,
+  serif: CJK_SERIF_BOLD_SOURCES,
+};
+
 function tokenHash(value: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < value.length; i++) {
@@ -222,14 +259,21 @@ function cjkFallbackStack(token: string): string {
 /** 生成中文字体别名 @font-face；无法解析（如自托管字体已删）返回 undefined。 */
 function buildCjkAliasFace(token: string): { alias: string; css: string } | undefined {
   const alias = cjkFontAliasName(token);
-  const prefix = `@font-face{font-family:${cssQuote(alias)};`;
+  const face = (src: string, weight?: number) =>
+    `@font-face{font-family:${cssQuote(alias)};src:${src};${
+      weight ? `font-weight:${weight};` : ""
+    }unicode-range:${CJK_UNICODE_RANGE};font-display:swap;}`;
   if (token === "" || token === "sans" || token === "serif" || token === "mono") {
     const sources = CJK_LOCAL_SOURCES[token] ?? CJK_LOCAL_SOURCES[""];
     if (!sources?.length) return undefined;
-    const src = sources.map((name) => `local(${cssQuote(name)})`).join(", ");
+    const regularSrc = sources.map((name) => `local(${cssQuote(name)})`).join(", ");
+    const boldSources = CJK_BOLD_LOCAL_SOURCES[token] ?? CJK_BOLD_LOCAL_SOURCES[""];
+    const boldSrc = boldSources?.length
+      ? boldSources.map((name) => `local(${cssQuote(name)})`).join(", ")
+      : "";
     return {
       alias,
-      css: `${prefix}src:${src};unicode-range:${CJK_UNICODE_RANGE};font-display:swap;}`,
+      css: face(regularSrc, 400) + (boldSrc ? face(boldSrc, 700) : ""),
     };
   }
   if (token.startsWith(LOCAL_FONT_PREFIX)) {
@@ -238,7 +282,9 @@ function buildCjkAliasFace(token: string): { alias: string; css: string } | unde
     if (!font) return undefined;
     return {
       alias,
-      css: `${prefix}src:url(${cssQuote(font.url)}) format(${cssQuote(font.format)});unicode-range:${CJK_UNICODE_RANGE};font-display:swap;}`,
+      css: face(
+        `url(${cssQuote(font.url)}) format(${cssQuote(font.format)})`,
+      ),
     };
   }
   if (token.startsWith("manual:")) {
@@ -246,7 +292,7 @@ function buildCjkAliasFace(token: string): { alias: string; css: string } | unde
     if (!name) return undefined;
     return {
       alias,
-      css: `${prefix}src:local(${cssQuote(name)});unicode-range:${CJK_UNICODE_RANGE};font-display:swap;}`,
+      css: face(`local(${cssQuote(name)})`),
     };
   }
   return undefined;

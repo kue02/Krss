@@ -1510,8 +1510,7 @@
     "font_mode_same": "Same font",
     "font_mode_split": "Separate",
     "role_font_chinese": "Chinese font",
-    "role_font_english": "English font",
-    "role_prop_fontFamilyCjk": "Chinese font"
+    "role_font_english": "English font"
   },
   "reading_font": {
     "theme_default": "Theme default",

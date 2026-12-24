@@ -319,3 +319,12 @@ describe("中英分体字体（fontFamilyCjk）", () => {
     expect(css).toContain("unicode-range:");
   });
 });
+
+describe("fontFamilyCjk 不进入 CSS 变量表", () => {
+  it("单独设置中文字体时只留在规则/face，不产出 --reading-*-font-family-cjk", () => {
+    expect(readingStyleToCssVars({ title: { fontFamilyCjk: "serif" } })).toEqual({});
+    const vars = readingStyleToCssVars({ title: { fontFamily: "serif", fontFamilyCjk: "mono" } });
+    expect(Object.keys(vars)).not.toContain("--reading-title-font-family-cjk");
+    expect(vars["--reading-title-font-family"]).toBeTruthy();
+  });
+});

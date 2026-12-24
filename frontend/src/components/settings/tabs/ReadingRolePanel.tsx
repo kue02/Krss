@@ -22,7 +22,7 @@ export function ReadingRolePanel({
   role: ReadingRole;
   value: RoleStyle;
   onSetProp: (prop: RoleStyleKey, value: unknown) => void;
-  onSetProps?: (updates: Partial<Record<RoleStyleKey, unknown>>) => void;
+  onSetProps: (updates: Partial<Record<RoleStyleKey, unknown>>) => void;
   onReset: () => void;
   canReset: boolean;
   /** 随全局字号变化的动态默认值。 */

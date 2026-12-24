@@ -108,7 +108,7 @@ export function ReadingAppearanceEditor({
   ];
 
   // 角色下拉 + 「全部恢复默认」：两个入口共用同一行，把竖向空间留给控件。
-  // 重置不可用时置灰常驻，不用先切到某个角色再一个个清。
+  // 只有存在修改过的值时才显示「全部恢复默认」，未修改不渲染禁用占位。
   const roleRow = (
     <div className="flex shrink-0 items-center gap-2">
       <Select

@@ -32,6 +32,10 @@ vi.mock("@/hooks/useUISettings", async () => {
       store = initial();
       listeners.forEach((fn) => fn());
     },
+    __setUIKey: (key: string, value: unknown) => {
+      store = { ...store, [key]: value };
+      listeners.forEach((fn) => fn());
+    },
     useUISettingKey: (key: string) =>
       useSyncExternalStore(
         subscribe,
@@ -127,8 +131,9 @@ import { ReadingAppearanceEditor } from "@/components/settings/ReadingAppearance
 import * as uiSettingsModule from "@/hooks/useUISettings";
 
 // 这个导出只存在于上面的 vi.mock 工厂里，真实模块没有，所以按测试专用形状断言一下。
-const { __resetUIStore } = uiSettingsModule as unknown as {
+const { __resetUIStore, __setUIKey } = uiSettingsModule as unknown as {
   __resetUIStore: () => void;
+  __setUIKey: (key: string, value: unknown) => void;
 };
 
 describe("ReadingAppearanceEditor", () => {
@@ -288,5 +293,17 @@ describe("ReadingAppearanceEditor", () => {
     expect(setUISetting).toHaveBeenCalledWith("entryFontFamily", "");
     expect(setUISetting).toHaveBeenCalledWith("entryFontColor", "");
     expect(setUISetting).toHaveBeenCalledWith("entryBoldFontColor", "");
+  });
+
+  it("正文修改字号后只显示字号的重置按钮，点击写回默认 16", () => {
+    __setUIKey("entryFontSize", 18);
+    render(<ReadingAppearanceEditor showSample />);
+
+    const resets = screen.getAllByLabelText("appearance_reading.role_reset");
+    expect(resets).toHaveLength(1);
+    const reset = resets[0];
+    if (!reset) throw new Error("未找到正文字号重置按钮");
+    fireEvent.click(reset);
+    expect(setUISetting).toHaveBeenCalledWith("entryFontSize", 16);
   });
 });

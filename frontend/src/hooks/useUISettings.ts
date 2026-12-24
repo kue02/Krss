@@ -674,7 +674,7 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "tocPinned",
   // 第三栏白色背景：开关一按正文栏马上去掉/恢复白底，效果当场可见
   "contentPanelBackground",
-  // 视图切换器样式：切「之前 / 目前」时侧栏与移动底栏当场换样，不必弹保存提示
+  // 视图切换器样式：切「经典 / 面板」时侧栏与移动底栏当场换样，不必弹保存提示
   "viewSwitcherStyle",
 ]);
 

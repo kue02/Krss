@@ -36,6 +36,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { useUISettingKey } from "@/hooks/useUISettings";
+import { useReadingFontFace } from "@/hooks/useReadingFontFace";
 import { useIsR18 } from "@/hooks/useIsR18";
 import { R18Blur } from "@/components/r18/R18Blur";
 import {
@@ -551,9 +552,12 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
         node.removeEventListener("load", measure, true);
       };
     }, [inView, entry.id, cardImageSize]);
+    const readingFontLatin = readingStyleBody?.fontFamily ?? entryFontFamily;
+    const readingFontCjk = readingStyleBody?.fontFamilyCjk;
+    useReadingFontFace(readingFontLatin, readingFontCjk);
     const readingFontStack = resolveReadingFontPair(
-      readingStyleBody?.fontFamily ?? entryFontFamily,
-      readingStyleBody?.fontFamilyCjk,
+      readingFontLatin,
+      readingFontCjk,
     )?.fontFamily;
     const expandedContent = autoReadable ?? entry.content ?? null;
     /**

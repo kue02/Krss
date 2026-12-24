@@ -23,7 +23,10 @@ const STYLE_ID = "krss-reading-style-overrides";
 export function useReadingStyleSheet(readingStyle: ReadingStyleSettings): void {
   // 订阅自托管字体列表：字体加载完成后，分体中文字体的别名 @font-face 才能生成出来。
   const localFonts = useLocalFonts();
-  const key = JSON.stringify([readingStyle, localFonts.map((font) => font.id)]);
+  const key = JSON.stringify([
+    readingStyle,
+    localFonts.map((font) => [font.id, font.name, font.url, font.format]),
+  ]);
 
   useLayoutEffect(() => {
     const [style] = JSON.parse(key) as [ReadingStyleSettings, string[]];
