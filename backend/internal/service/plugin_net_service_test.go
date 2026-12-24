@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -277,4 +278,46 @@ func TestPluginNet_Fetch_UsesClientFactory(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 200, resp.Status)
 	require.Contains(t, resp.Body, "factory")
+}
+
+func TestPluginNet_Fetch_RiskControlCooldown(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"error":{"code":40352,"message":"系统监测到您的网络环境存在异常","need_login":false}}`)
+	}))
+	defer srv.Close()
+
+	r := newNetRegistry(t, "comments", []string{plugin.PermissionNetwork}, true)
+	svc := service.NewPluginNetService(r,
+		service.WithPluginNetAllowPrivate(true), service.WithPluginNetHosts([]string{"127.0.0.1"}))
+	req := service.PluginNetRequest{
+		URL:     srv.URL + "/api/v4/comments",
+		Headers: map[string]string{"Cookie": "z_c0=one"},
+	}
+	first, err := svc.Fetch(context.Background(), "comments", req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, first.Status)
+
+	// 同 host + 同 Cookie 在冷却期内复用上次 403，不再打上游。
+	second, err := svc.Fetch(context.Background(), "comments", req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, second.Status)
+	require.Equal(t, first.Body, second.Body)
+	mu.Lock()
+	require.Equal(t, 1, calls)
+	mu.Unlock()
+
+	// 换了 Cookie（重新登录）则允许重新探一次上游。
+	req.Headers["Cookie"] = "z_c0=two"
+	_, err = svc.Fetch(context.Background(), "comments", req)
+	require.NoError(t, err)
+	mu.Lock()
+	require.Equal(t, 2, calls)
+	mu.Unlock()
 }

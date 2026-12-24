@@ -247,6 +247,8 @@ func writeFavoriteError(c echo.Context, err error) error {
 		return Error(c, http.StatusNotFound, err.Error())
 	case errors.Is(err, service.ErrFavoriteLoginRequired):
 		return Error(c, http.StatusBadRequest, err.Error())
+	case errors.Is(err, service.ErrFavoriteRiskControl):
+		return Error(c, http.StatusTooManyRequests, err.Error())
 	default:
 		// 适配器返回的错误消息（平台报错 / 网络失败）直接透给前端 toast
 		return Error(c, http.StatusBadGateway, err.Error())

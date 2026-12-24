@@ -1,6 +1,7 @@
 package service
 
 import (
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -14,6 +15,25 @@ func TestZhihuContentAPIPath(t *testing.T) {
 	require.Equal(t, "/api/v4/pins/321", zhihuContentAPIPath("https://www.zhihu.com/pin/321"))
 	require.Equal(t, "/api/v4/answers/555", zhihuContentAPIPath("https://api.zhihu.com/answers/555"))
 	require.Equal(t, "", zhihuContentAPIPath("https://example.com/question/1/answer/2"))
+}
+
+func TestZhihuCheckAuthClassifiesRiskControl(t *testing.T) {
+	risk := zhihuCheckAuth(http.StatusForbidden, []byte(`{"error":{"code":40352,"message":"系统监测到您的网络环境存在异常","need_login":false}}`))
+	require.ErrorIs(t, risk, ErrFavoriteRiskControl)
+	require.NotErrorIs(t, risk, ErrFavoriteLoginRequired)
+	require.Contains(t, risk.Error(), "40352")
+
+	riskBody := zhihuCheckAuth(http.StatusForbidden, []byte(`{"error":{"code":40362,"message":"请求参数异常","need_login":false}}`))
+	require.ErrorIs(t, riskBody, ErrFavoriteRiskControl)
+
+	require.ErrorIs(t, zhihuCheckAuth(http.StatusForbidden, []byte(`<html>zh-zse-ck challenge</html>`)), ErrFavoriteRiskControl)
+
+	login := zhihuCheckAuth(http.StatusForbidden, []byte(`{"error":{"code":40353,"message":"当前请求需要登录","need_login":true}}`))
+	require.ErrorIs(t, login, ErrFavoriteLoginRequired)
+	require.NotErrorIs(t, login, ErrFavoriteRiskControl)
+
+	require.ErrorIs(t, zhihuCheckAuth(http.StatusUnauthorized, nil), ErrFavoriteLoginRequired)
+	require.NoError(t, zhihuCheckAuth(http.StatusOK, []byte(`{"id":"1"}`)))
 }
 
 func TestLooksLikeStructuredJSONContent(t *testing.T) {

@@ -738,20 +738,31 @@
   function handleError(err, append) {
     var code = err && err.code;
     var msg = err && err.message ? String(err.message) : "加载失败";
-    var auth =
+    var risk =
+      code === 40352 ||
       code === 40362 ||
-      code === 100 ||
-      code === 401 ||
-      /40362|风控|未登录|登录|失效|401|unauthor/.test(msg);
+      /40352|40362|网络环境存在异常|安全验证/.test(msg);
+    var auth =
+      !risk &&
+      (code === 100 ||
+        code === 401 ||
+        /未登录|登录|失效|401|unauthor/.test(msg));
     if (!append && state.count === 0) {
-      if (auth) {
-        renderLoginPanel("Cookie 失效或触发知乎风控，请重新登录或粘贴完整 Cookie。");
+      if (risk) {
+        renderFallback(
+          state.entryUrl,
+          "知乎风控拦截：当前网络环境需要安全验证，已暂停请求 10 分钟，请稍后再试。",
+        );
+      } else if (auth) {
+        renderLoginPanel("Cookie 失效，请重新登录或粘贴完整 Cookie。");
       } else {
         renderFallback(state.entryUrl, msg);
       }
       return;
     }
-    setStatus(auth ? "Cookie 失效，无法加载更多" : "加载失败：" + msg);
+    setStatus(
+      risk ? "知乎风控冷却中，已暂停加载" : auth ? "Cookie 失效，无法加载更多" : "加载失败：" + msg,
+    );
     renderFooter(true);
   }
 

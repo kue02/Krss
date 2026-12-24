@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"krss/backend/internal/plugin"
@@ -31,7 +32,15 @@ const (
 	pluginNetMaxBytes = 2 << 20
 	// pluginNetMaxRedirects 最多跟随 3 次重定向，每次重定向目标都重新校验。
 	pluginNetMaxRedirects = 3
+	// pluginNetRiskCooldown 上游返回风控（如知乎 40352/40362）后，同 host + 同 Cookie 短暂复用该 403，
+	// 不再继续发请求，避免插件每次挂载都去撞风控。
+	pluginNetRiskCooldown = 10 * time.Minute
 )
+
+type pluginNetRiskEntry struct {
+	expires  time.Time
+	response PluginNetResponse
+}
 
 // defaultPluginNetHostWhitelist 首版主机白名单（评论只用这几个站点）。
 // 命中规则：host == suffix 或 host 以 "."+suffix 结尾（见 hostAllowed）。
@@ -103,6 +112,9 @@ type PluginNetService struct {
 	// clientFactory 统一出网客户端工厂（与 RSS 抓取同一套代理配置，含智能档域记忆）。
 	// 装上之后优先用它按订阅解析代理；env / WithPluginNetProxy 仅作无工厂时的兜底（单测/运维）。
 	clientFactory *network.ClientFactory
+
+	riskMu      sync.Mutex
+	riskEntries map[string]pluginNetRiskEntry
 }
 
 // PluginNetOption 可选装配（便于单测注入白名单 / 超时 / 大小 / 允许私网）。
@@ -170,11 +182,12 @@ func WithPluginNetMaxBytes(n int64) PluginNetOption {
 // NewPluginNetService 构造代抓服务；缺省拒绝私网、用内置白名单 / 15s 超时 / 2 MiB 上限。
 func NewPluginNetService(registry *plugin.Registry, opts ...PluginNetOption) *PluginNetService {
 	s := &PluginNetService{
-		registry:   registry,
-		hosts:      defaultPluginNetHostWhitelist,
-		timeout:    pluginNetTimeout,
-		maxBytes:   pluginNetMaxBytes,
-		proxyHosts: defaultPluginNetProxyHosts,
+		registry:    registry,
+		hosts:       defaultPluginNetHostWhitelist,
+		timeout:     pluginNetTimeout,
+		maxBytes:    pluginNetMaxBytes,
+		proxyHosts:  defaultPluginNetProxyHosts,
+		riskEntries: make(map[string]pluginNetRiskEntry),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -261,6 +274,14 @@ func (s *PluginNetService) Fetch(ctx context.Context, pluginID string, req Plugi
 		httpReq.Header.Set(lower, value)
 	}
 
+	riskKey := strings.ToLower(parsed.Hostname()) + "\x00" + httpReq.Header.Get("cookie")
+	if cached, ok := s.pluginNetRiskCached(riskKey); ok {
+		logger.Info("plugin net risk cooldown hit",
+			"module", "service", "action", "fetch", "resource", "plugin-net",
+			"plugin", pluginID, "host", parsed.Hostname(), "status", cached.Status)
+		return cached, nil
+	}
+
 	callCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	httpReq = httpReq.WithContext(callCtx)
@@ -295,11 +316,61 @@ func (s *PluginNetService) Fetch(ctx context.Context, pluginID string, req Plugi
 		"module", "service", "action", "fetch", "resource", "plugin-net",
 		"plugin", pluginID, "host", parsed.Hostname(), "status", resp.StatusCode,
 		"elapsed_ms", time.Since(start).Milliseconds())
-	return PluginNetResponse{
+	response := PluginNetResponse{
 		Status:  resp.StatusCode,
 		Headers: map[string]string{"content-type": contentType},
 		Body:    string(body),
-	}, nil
+	}
+	if pluginNetRiskControlResponse(resp.StatusCode, body) {
+		s.rememberPluginNetRisk(riskKey, response)
+		logger.Warn("plugin net risk control detected, cooling down",
+			"module", "service", "action", "fetch", "resource", "plugin-net",
+			"plugin", pluginID, "host", parsed.Hostname(), "status", resp.StatusCode)
+	}
+	return response, nil
+}
+
+// pluginNetRiskControlResponse 识别知乎风控响应（40352 网络环境异常 / 40362 风控）。
+func pluginNetRiskControlResponse(status int, body []byte) bool {
+	if status != http.StatusForbidden {
+		return false
+	}
+	risk, _ := zhihuRiskControlMessage(body)
+	return risk
+}
+
+func (s *PluginNetService) pluginNetRiskCached(key string) (PluginNetResponse, bool) {
+	s.riskMu.Lock()
+	defer s.riskMu.Unlock()
+	entry, ok := s.riskEntries[key]
+	if !ok {
+		return PluginNetResponse{}, false
+	}
+	if time.Now().After(entry.expires) {
+		delete(s.riskEntries, key)
+		return PluginNetResponse{}, false
+	}
+	return entry.response, true
+}
+
+func (s *PluginNetService) rememberPluginNetRisk(key string, response PluginNetResponse) {
+	s.riskMu.Lock()
+	defer s.riskMu.Unlock()
+	if s.riskEntries == nil {
+		s.riskEntries = make(map[string]pluginNetRiskEntry)
+	}
+	now := time.Now()
+	for k, entry := range s.riskEntries {
+		if now.After(entry.expires) {
+			delete(s.riskEntries, k)
+		}
+	}
+	copied := response
+	copied.Headers = make(map[string]string, len(response.Headers))
+	for k, v := range response.Headers {
+		copied.Headers[k] = v
+	}
+	s.riskEntries[key] = pluginNetRiskEntry{expires: now.Add(pluginNetRiskCooldown), response: copied}
 }
 
 // checkTarget 校验目标 URL：scheme 仅 http/https、host 过白名单、解析 IP 不是私网 / loopback 等。

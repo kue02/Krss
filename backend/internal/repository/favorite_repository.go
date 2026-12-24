@@ -41,6 +41,8 @@ type FavoriteRepository interface {
 	CountByKind(ctx context.Context) (map[string]int64, error)
 	// UpdateKind 手动标注 / 重置单条收藏的内容形态与来源（manual / auto）。
 	UpdateKind(ctx context.Context, id int64, kind, kindSource string) error
+	// UpdateContent 回写详情按需抓到的正文 HTML，避免下次打开重复请求源站。
+	UpdateContent(ctx context.Context, id int64, content string) error
 	// FindCachedEntryContent 在订阅条目里按链接（或 LIKE 模式）找已入库的正文 HTML，
 	// 让收藏详情复用同一篇文章的订阅源全文，不再重复抓源站。
 	FindCachedEntryContent(ctx context.Context, rawURL string, patterns []string) (string, error)
@@ -285,6 +287,17 @@ func (r *favoriteRepository) UpdateKind(ctx context.Context, id int64, kind, kin
 	)
 	if err != nil {
 		return fmt.Errorf("update favorite kind: %w", err)
+	}
+	return nil
+}
+
+func (r *favoriteRepository) UpdateContent(ctx context.Context, id int64, content string) error {
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE favorites SET content = ?, updated_at = ? WHERE id = ?`,
+		content, formatTime(time.Now().UTC()), id,
+	)
+	if err != nil {
+		return fmt.Errorf("update favorite content: %w", err)
 	}
 	return nil
 }

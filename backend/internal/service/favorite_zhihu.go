@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -11,15 +12,24 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"krss/backend/internal/model"
 )
 
+// defaultZhihuRequestDelay 知乎接口请求最小间隔：同步翻页/连续取正文时放慢节奏，
+// 避免短时间连发触发知乎反爬（40352/40362）。单测可用 WithRequestDelay(0) 关掉。
+const defaultZhihuRequestDelay = 300 * time.Millisecond
+
 type zhihuFavoriteAdapter struct {
 	baseURL        string
 	collectionsCap int
 	pagesPerCap    int
+	requestDelay   time.Duration
+
+	paceMu      sync.Mutex
+	lastRequest time.Time
 }
 
 func NewZhihuFavoriteAdapter(baseURL string) *zhihuFavoriteAdapter {
@@ -30,24 +40,66 @@ func NewZhihuFavoriteAdapter(baseURL string) *zhihuFavoriteAdapter {
 		baseURL:        strings.TrimRight(baseURL, "/"),
 		collectionsCap: 100,
 		pagesPerCap:    25, // 每个收藏夹最多 500 条
+		requestDelay:   defaultZhihuRequestDelay,
 	}
+}
+
+// WithRequestDelay 覆盖请求间隔（单测传 0 直接关闭）。
+func (a *zhihuFavoriteAdapter) WithRequestDelay(delay time.Duration) *zhihuFavoriteAdapter {
+	a.requestDelay = delay
+	return a
 }
 
 func (a *zhihuFavoriteAdapter) ID() string   { return model.FavoriteSourceZhihu }
 func (a *zhihuFavoriteAdapter) Name() string { return "知乎" }
 
+func (a *zhihuFavoriteAdapter) pace(ctx context.Context) error {
+	if a.requestDelay <= 0 {
+		return nil
+	}
+	a.paceMu.Lock()
+	now := time.Now()
+	wait := a.requestDelay - now.Sub(a.lastRequest)
+	if wait < 0 {
+		wait = 0
+	}
+	a.lastRequest = now.Add(wait)
+	a.paceMu.Unlock()
+	if wait <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 func (a *zhihuFavoriteAdapter) do(ctx context.Context, client *http.Client, method, fullURL, cookie string, body io.Reader) ([]byte, int, error) {
+	if err := a.pace(ctx); err != nil {
+		return nil, 0, err
+	}
 	req, err := http.NewRequestWithContext(ctx, method, fullURL, body)
 	if err != nil {
 		return nil, 0, err
 	}
-	req.Header.Set("User-Agent", favoriteUserAgent)
+	req.Header.Set("User-Agent", zhihuDesktopUA)
+	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
 	req.Header.Set("Referer", "https://www.zhihu.com/")
 	req.Header.Set("Origin", "https://www.zhihu.com")
 	req.Header.Set("Accept", "application/json, text/plain, */*")
 	req.Header.Set("x-requested-with", "fetch")
 	req.Header.Set("x-zse-93", zhihuZSE93)
 	req.Header.Set("x-zse-96", zhihuCreateZSE96(fullURL, extractCookieValue(cookie, "d_c0")))
+	req.Header.Set("sec-ch-ua", `"Chromium";v="122", "Not(A:Brand";v="24", "Google Chrome";v="122"`)
+	req.Header.Set("sec-ch-ua-mobile", "?0")
+	req.Header.Set("sec-ch-ua-platform", `"Windows"`)
+	req.Header.Set("sec-fetch-dest", "empty")
+	req.Header.Set("sec-fetch-mode", "cors")
+	req.Header.Set("sec-fetch-site", "same-origin")
 	if xsrf := extractCookieValue(cookie, "_xsrf"); xsrf != "" {
 		req.Header.Set("x-xsrftoken", xsrf)
 	}
@@ -68,9 +120,73 @@ func (a *zhihuFavoriteAdapter) do(ctx context.Context, client *http.Client, meth
 	return data, resp.StatusCode, nil
 }
 
+// zhihuErrorBody 解析知乎错误 JSON：常见形态 {"error":{"code":40352,"message":"...","need_login":false}}。
+func zhihuErrorBody(body []byte) (code int, message string, needLogin bool) {
+	var payload struct {
+		Error *struct {
+			Code      int    `json:"code"`
+			Message   string `json:"message"`
+			Msg       string `json:"msg"`
+			NeedLogin bool   `json:"need_login"`
+		} `json:"error"`
+		Code      int    `json:"code"`
+		Message   string `json:"message"`
+		NeedLogin bool   `json:"need_login"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return 0, "", false
+	}
+	if payload.Error != nil {
+		message = strings.TrimSpace(payload.Error.Message)
+		if message == "" {
+			message = strings.TrimSpace(payload.Error.Msg)
+		}
+		return payload.Error.Code, message, payload.Error.NeedLogin
+	}
+	return payload.Code, strings.TrimSpace(payload.Message), payload.NeedLogin
+}
+
+func zhihuRiskControlMessage(body []byte) (bool, string) {
+	code, message, _ := zhihuErrorBody(body)
+	if code == 40352 || code == 40362 {
+		return true, message
+	}
+	if message != "" && (strings.Contains(message, "网络环境") || strings.Contains(message, "安全验证") ||
+		strings.Contains(message, "风控") || strings.Contains(message, "异常")) {
+		return true, message
+	}
+	return false, message
+}
+
+func zhihuLoginRequiredError() error {
+	return fmt.Errorf("%w: 知乎 Cookie 未登录或已过期", ErrFavoriteLoginRequired)
+}
+
+// zhihuCheckAuth 区分真正的登录失效（401/40353/need_login）与知乎反爬风控（40352/40362 等 403）。
+// 以前把所有 403 都报成「未登录或登录已过期」，既误导用户反复重登，也掩盖了请求过密的根因。
 func zhihuCheckAuth(status int, body []byte) error {
-	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		return fmt.Errorf("%w: 知乎 Cookie 未登录或已过期", ErrFavoriteLoginRequired)
+	if status == http.StatusUnauthorized {
+		return zhihuLoginRequiredError()
+	}
+	if status == http.StatusForbidden {
+		code, _, needLogin := zhihuErrorBody(body)
+		if needLogin || code == 40353 || code == 10001 {
+			return zhihuLoginRequiredError()
+		}
+		if risk, msg := zhihuRiskControlMessage(body); risk {
+			if msg == "" {
+				msg = "当前网络环境需要安全验证"
+			}
+			runes := []rune(msg)
+			if len(runes) > 100 {
+				msg = string(runes[:100]) + "…"
+			}
+			if code != 0 {
+				return fmt.Errorf("%w: 知乎风控拦截（%d）：%s", ErrFavoriteRiskControl, code, msg)
+			}
+			return fmt.Errorf("%w: 知乎风控拦截：%s", ErrFavoriteRiskControl, msg)
+		}
+		return fmt.Errorf("%w: 知乎返回 403，可能触发风控，请稍后再试", ErrFavoriteRiskControl)
 	}
 	if status < 200 || status >= 300 {
 		return fmt.Errorf("知乎接口返回 HTTP %d: %s", status, strings.TrimSpace(string(body[:minInt(len(body), 160)])))
@@ -153,8 +269,8 @@ func (a *zhihuFavoriteAdapter) fetchCollections(ctx context.Context, client *htt
 				return nil, false, fmt.Errorf("获取知乎收藏夹失败: %w", err)
 			}
 			if err := zhihuCheckAuth(status, body); err != nil {
-				// 401/403 直接冒泡；其它状态码换下一个端点试一次
-				if strings.Contains(err.Error(), ErrFavoriteLoginRequired.Error()) {
+				// 登录失效/风控直接冒泡，不再换端点重试；其它状态码换下一个端点试一次
+				if errors.Is(err, ErrFavoriteLoginRequired) || errors.Is(err, ErrFavoriteRiskControl) {
 					return nil, false, err
 				}
 				lastErr = err
@@ -583,11 +699,11 @@ func (a *zhihuFavoriteAdapter) fetchVoted(ctx context.Context, client *http.Clie
 				ok = false
 				break
 			}
-			if status == http.StatusUnauthorized || status == http.StatusForbidden {
-				return nil, false, fmt.Errorf("%w: 知乎 Cookie 未登录或已过期", ErrFavoriteLoginRequired)
-			}
-			if status < 200 || status >= 300 {
-				lastErr = fmt.Errorf("知乎赞同内容接口返回 HTTP %d: %s", status, strings.TrimSpace(string(body[:minInt(len(body), 160)])))
+			if err := zhihuCheckAuth(status, body); err != nil {
+				if errors.Is(err, ErrFavoriteLoginRequired) || errors.Is(err, ErrFavoriteRiskControl) {
+					return nil, false, err
+				}
+				lastErr = fmt.Errorf("知乎赞同内容接口 %w", err)
 				if status != http.StatusNotFound {
 					allNotFound = false
 				}
@@ -674,15 +790,12 @@ func (a *zhihuFavoriteAdapter) Remove(ctx context.Context, client *http.Client, 
 	if err != nil {
 		return fmt.Errorf("知乎取消收藏失败: %w", err)
 	}
-	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		return fmt.Errorf("%w: 知乎 Cookie 未登录或已过期", ErrFavoriteLoginRequired)
-	}
 	if status == http.StatusNotFound {
 		// 平台侧已经不存在（可能手动取消过）—— 视为成功，本地跟着删
 		return nil
 	}
-	if status < 200 || status >= 300 {
-		return fmt.Errorf("知乎取消收藏失败: HTTP %d %s", status, strings.TrimSpace(string(body[:minInt(len(body), 120)])))
+	if err := zhihuCheckAuth(status, body); err != nil {
+		return fmt.Errorf("知乎取消收藏失败: %w", err)
 	}
 	return nil
 }
@@ -707,14 +820,11 @@ func (a *zhihuFavoriteAdapter) removeVoted(ctx context.Context, client *http.Cli
 	if err != nil {
 		return fmt.Errorf("知乎取消赞同失败: %w", err)
 	}
-	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		return fmt.Errorf("%w: 知乎 Cookie 未登录或已过期", ErrFavoriteLoginRequired)
-	}
 	if status == http.StatusNotFound {
 		return nil
 	}
-	if status < 200 || status >= 300 {
-		return fmt.Errorf("知乎取消赞同失败: HTTP %d %s", status, strings.TrimSpace(string(body[:minInt(len(body), 120)])))
+	if err := zhihuCheckAuth(status, body); err != nil {
+		return fmt.Errorf("知乎取消赞同失败: %w", err)
 	}
 	return nil
 }

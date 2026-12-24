@@ -261,10 +261,12 @@ export function FavoriteVideoView({ item }: FavoriteViewProps) {
 /** 音乐详情：走播客视图（封面 + 节目信息 + 播客播放器面板 + 简介）。 */
 export function FavoriteMusicView({ item }: FavoriteViewProps) {
   const { t } = useTranslation();
-  const { data: content, isLoading, isError, refetch } = useFavoriteContent(
-    item.id,
-    true,
-  );
+  const { data: content, isLoading, isError, error, refetch } =
+    useFavoriteContent(item.id, true);
+  const contentErrorText =
+    error instanceof Error && error.message.trim()
+      ? error.message.trim()
+      : t("favorites.content_load_failed");
   const cover = useAuthedImageUrl(
     item.coverUrl ? getProxiedImageUrl(item.coverUrl, item.url) : undefined,
   );
@@ -328,9 +330,9 @@ export function FavoriteMusicView({ item }: FavoriteViewProps) {
           <>
             {!audioUrl ? (
               <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-secondary/30 px-3 py-2 text-xs text-muted-foreground">
-                <span>
+                <span className="min-w-0 flex-1 break-words">
                   {isError
-                    ? t("favorites.content_load_failed")
+                    ? contentErrorText
                     : t("favorites.audio_unavailable")}
                 </span>
                 <Button
@@ -371,10 +373,12 @@ export function FavoriteMusicView({ item }: FavoriteViewProps) {
 /** 文章详情：按需抓取原文，复用正文阅读排版（ArticleProse）加载全文。 */
 export function FavoriteArticleView({ item }: FavoriteViewProps) {
   const { t } = useTranslation();
-  const { data: content, isLoading, isError, refetch } = useFavoriteContent(
-    item.id,
-    true,
-  );
+  const { data: content, isLoading, isError, error, refetch } =
+    useFavoriteContent(item.id, true);
+  const contentErrorText =
+    error instanceof Error && error.message.trim()
+      ? error.message.trim()
+      : t("favorites.content_load_failed");
   const html = content?.content?.trim() ?? "";
 
   return (
@@ -393,9 +397,9 @@ export function FavoriteArticleView({ item }: FavoriteViewProps) {
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-secondary/30 px-3 py-2 text-xs text-muted-foreground">
-            <span>
+            <span className="min-w-0 flex-1 break-words">
               {isError
-                ? t("favorites.content_load_failed")
+                ? contentErrorText
                 : t("favorites.article_load_failed")}
             </span>
             <Button

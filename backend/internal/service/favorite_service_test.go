@@ -53,7 +53,7 @@ func TestZhihuAdapter_FetchAndRemove(t *testing.T) {
 	}))
 	defer server.Close()
 
-	adapter := service.NewZhihuFavoriteAdapter(server.URL)
+	adapter := service.NewZhihuFavoriteAdapter(server.URL).WithRequestDelay(0)
 	// 不带 d_c0 时签名与已知固定向量一致（算法与 zhihucomments 插件同一套）
 	items, truncated, err := adapter.Fetch(context.Background(), server.Client(), "z_c0=zzz")
 	require.NoError(t, err)
@@ -120,7 +120,7 @@ func TestZhihuAdapter_StringIDsAndVotedActivities(t *testing.T) {
 	}))
 	defer server.Close()
 
-	adapter := service.NewZhihuFavoriteAdapter(server.URL)
+	adapter := service.NewZhihuFavoriteAdapter(server.URL).WithRequestDelay(0)
 	items, truncated, err := adapter.Fetch(context.Background(), server.Client(), "z_c0=zzz")
 	require.NoError(t, err)
 	require.False(t, truncated)
@@ -173,7 +173,7 @@ func TestZhihuAdapter_VotedFallbackToV4Activities(t *testing.T) {
 	}))
 	defer server.Close()
 
-	adapter := service.NewZhihuFavoriteAdapter(server.URL)
+	adapter := service.NewZhihuFavoriteAdapter(server.URL).WithRequestDelay(0)
 	items, truncated, err := adapter.Fetch(context.Background(), server.Client(), "z_c0=zzz")
 	require.NoError(t, err)
 	require.False(t, truncated)
@@ -196,7 +196,7 @@ func TestZhihuAdapter_VotedEndpointsNotFoundDoesNotBreakCollections(t *testing.T
 	}))
 	defer server.Close()
 
-	adapter := service.NewZhihuFavoriteAdapter(server.URL)
+	adapter := service.NewZhihuFavoriteAdapter(server.URL).WithRequestDelay(0)
 	items, _, err := adapter.Fetch(context.Background(), server.Client(), "z_c0=zzz")
 	require.NoError(t, err)
 	require.Empty(t, items)
@@ -552,9 +552,11 @@ type stubFavoriteReadability struct {
 	err       error
 	gotURL    string
 	gotCookie string
+	calls     int
 }
 
 func (s *stubFavoriteReadability) FetchReadableFromURL(_ context.Context, rawURL, cookie string) (string, error) {
+	s.calls++
 	s.gotURL = rawURL
 	s.gotCookie = cookie
 	return s.content, s.err
@@ -579,11 +581,24 @@ func TestFavoriteService_ResolveContentArticleAndMusic(t *testing.T) {
 	credService := service.NewSiteCredentialService(settingsRepo)
 	require.NoError(t, credService.SetCookie(ctx, "zhihu", "z_c0=test-cookie"))
 
+	zhihuCalls := 0
+	zhihuAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v4/answers/2" {
+			zhihuCalls++
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			_, _ = w.Write([]byte(`{"content":"<article><p>知乎接口正文</p></article>","content_html":"<p>ignored</p>"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer zhihuAPI.Close()
+
 	adapter := &stubFavoriteAdapter{id: model.FavoriteSourceZhihu}
 	readability := &stubFavoriteReadability{content: "<article><p>完整正文</p></article>"}
 	audio := &stubFavoriteAudioResolver{result: &service.BilibiliAudioResult{URL: "https://cdn.example.com/audio.m4s", DurationSeconds: 123.4}}
 	favService := service.NewFavoriteService(favRepo, settingsRepo, credService, nil).
 		WithAdapter(adapter).
+		WithZhihuContentBaseURL(zhihuAPI.URL).
 		WithReadability(readability).
 		WithAudioResolver(audio)
 
@@ -623,21 +638,27 @@ func TestFavoriteService_ResolveContentArticleAndMusic(t *testing.T) {
 	content, err := favService.ResolveContent(ctx, articleID)
 	require.NoError(t, err)
 	require.Equal(t, model.FavoriteKindArticle, content.Kind)
-	require.Equal(t, "<article><p>完整正文</p></article>", content.Content)
-	require.Equal(t, "https://www.zhihu.com/question/1/answer/2", readability.gotURL)
-	require.Equal(t, "z_c0=test-cookie", readability.gotCookie)
+	require.Equal(t, "<article><p>知乎接口正文</p></article>", content.Content)
+	require.Equal(t, 1, zhihuCalls)
+	require.Zero(t, readability.calls, "知乎正文只走 v4 接口，不应再抓 HTML")
+
+	// 正文抓取成功已回写 favorites.content：再次打开直接读本地，不再请求知乎
+	again, err := favService.ResolveContent(ctx, articleID)
+	require.NoError(t, err)
+	require.Equal(t, "<article><p>知乎接口正文</p></article>", again.Content)
+	require.Equal(t, 1, zhihuCalls)
 
 	// 收藏接口同步时带回来的正文优先直接返回，不再抓源站
 	stored, err := favService.ResolveContent(ctx, contentID)
 	require.NoError(t, err)
 	require.Equal(t, "<article><p>收藏接口正文</p></article>", stored.Content)
-	require.Equal(t, "https://www.zhihu.com/question/1/answer/2", readability.gotURL)
+	require.Zero(t, readability.calls)
 
 	// 旧收藏没有正文时，复用订阅源里同一条回答已入库的全文（api.zhihu.com URL 通过 meta id 匹配）
 	cached, err := favService.ResolveContent(ctx, entryCachedID)
 	require.NoError(t, err)
 	require.Equal(t, "<p>订阅源全文</p>", cached.Content)
-	require.Equal(t, "https://www.zhihu.com/question/1/answer/2", readability.gotURL)
+	require.Zero(t, readability.calls)
 
 	// 直接音频链接无需抓页面
 	music, err := favService.ResolveContent(ctx, audioID)
@@ -655,9 +676,22 @@ func TestFavoriteService_ResolveContentArticleAndMusic(t *testing.T) {
 	require.InDelta(t, 123.4, biliMusic.DurationSeconds, 0.001)
 	require.Equal(t, "https://www.bilibili.com/", biliMusic.AudioReferer)
 
-	// 文章抓取失败返回错误（前端会退回摘要展示）
+	// 非知乎外站文章抓取失败返回错误（前端会退回摘要展示）
+	require.NoError(t, favRepo.UpsertMany(ctx, []model.Favorite{{
+		Source:       model.FavoriteSourceX,
+		SourceItemID: "x-web-1",
+		Title:        "外站文章",
+		URL:          "https://example.com/news/1",
+		Kind:         model.FavoriteKindArticle,
+		KindSource:   model.FavoriteKindSourceAuto,
+		SavedAt:      time.Unix(1700000400, 0).UTC(),
+	}}))
+	xList, err := favService.List(ctx, repository.FavoriteListParams{Source: model.FavoriteSourceX})
+	require.NoError(t, err)
+	require.Len(t, xList.Items, 1)
 	readability.err = errors.New("HTTP 403")
-	_, err = favService.ResolveContent(ctx, articleID)
+	_, err = favService.ResolveContent(ctx, xList.Items[0].ID)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "加载原文失败")
+	require.Equal(t, "https://example.com/news/1", readability.gotURL)
 }

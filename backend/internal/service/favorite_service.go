@@ -6,9 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	"krss/backend/internal/model"
 	"krss/backend/internal/repository"
@@ -99,6 +103,11 @@ type favoriteService struct {
 	readability   favoriteReadability
 	audioResolver favoriteAudioResolver
 	now           func() time.Time
+
+	syncMu          sync.Mutex
+	contentGroup    singleflight.Group
+	zhihuContentMu  sync.Mutex
+	zhihuContentAPI string
 }
 
 func NewFavoriteService(
@@ -108,12 +117,13 @@ func NewFavoriteService(
 	clientFactory *network.ClientFactory,
 ) *favoriteService {
 	s := &favoriteService{
-		repo:          repo,
-		settings:      settings,
-		creds:         creds,
-		clientFactory: clientFactory,
-		adapters:      make(map[string]FavoriteSourceAdapter),
-		now:           func() time.Time { return time.Now().UTC() },
+		repo:            repo,
+		settings:        settings,
+		creds:           creds,
+		clientFactory:   clientFactory,
+		adapters:        make(map[string]FavoriteSourceAdapter),
+		now:             func() time.Time { return time.Now().UTC() },
+		zhihuContentAPI: "https://www.zhihu.com",
 	}
 	for _, adapter := range []FavoriteSourceAdapter{
 		NewBilibiliFavoriteAdapter(""),
@@ -134,6 +144,12 @@ func (s *favoriteService) WithHTTPClient(client *http.Client) *favoriteService {
 // WithAdapter 测试/扩展用：按 ID 替换某个来源适配器。
 func (s *favoriteService) WithAdapter(adapter FavoriteSourceAdapter) *favoriteService {
 	s.adapters[adapter.ID()] = adapter
+	return s
+}
+
+// WithZhihuContentBaseURL 测试用：替换知乎正文接口域名（配合 httptest.Server，避免单测出网）。
+func (s *favoriteService) WithZhihuContentBaseURL(base string) *favoriteService {
+	s.zhihuContentAPI = strings.TrimRight(strings.TrimSpace(base), "/")
 	return s
 }
 
@@ -226,6 +242,88 @@ func (s *favoriteService) saveSyncState(ctx context.Context, source string, stat
 	_ = s.settings.Set(ctx, s.syncStateKey(source), string(data))
 }
 
+// favoriteRiskCooldown 触发平台风控后暂停直连时长；期间不再向该平台发请求（同步与正文共用）。
+const favoriteRiskCooldown = 10 * time.Minute
+
+type favoriteRiskState struct {
+	Until   time.Time `json:"until"`
+	Message string    `json:"message,omitempty"`
+	Source  string    `json:"source,omitempty"`
+}
+
+func favoriteRiskKey(source string) string { return "favorites.risk." + source }
+
+func (s *favoriteService) riskControlActive(ctx context.Context, source string) (time.Duration, bool) {
+	if s.settings == nil {
+		return 0, false
+	}
+	setting, err := s.settings.Get(ctx, favoriteRiskKey(source))
+	if err != nil || setting == nil || strings.TrimSpace(setting.Value) == "" {
+		return 0, false
+	}
+	var state favoriteRiskState
+	if err := json.Unmarshal([]byte(setting.Value), &state); err != nil {
+		return 0, false
+	}
+	if state.Until.IsZero() || !s.now().Before(state.Until) {
+		return 0, false
+	}
+	return state.Until.Sub(s.now()), true
+}
+
+func (s *favoriteService) markRiskControl(ctx context.Context, source string, err error) {
+	if s.settings == nil {
+		return
+	}
+	state := favoriteRiskState{Until: s.now().Add(favoriteRiskCooldown), Source: source}
+	if err != nil {
+		state.Message = err.Error()
+	}
+	data, marshalErr := json.Marshal(state)
+	if marshalErr != nil {
+		return
+	}
+	_ = s.settings.Set(ctx, favoriteRiskKey(source), string(data))
+}
+
+func favoriteRiskCooldownError(source string, wait time.Duration) error {
+	name := favoriteSourceDisplayName(source)
+	minutes := int(math.Ceil(wait.Minutes()))
+	if minutes < 1 {
+		minutes = 1
+	}
+	return fmt.Errorf("%w：%s因频繁请求触发风控，已暂停请求，约 %d 分钟后再试", ErrFavoriteRiskControl, name, minutes)
+}
+
+func favoriteSourceDisplayName(source string) string {
+	for _, def := range favoriteSourceDefs {
+		if def.ID == source {
+			return def.Name
+		}
+	}
+	return source
+}
+
+// favoriteAccountDisplayName 错误提示里的账号名：优先平台昵称，其次标签，最后「来源账号 · 尾号」，
+// 不再出现「Cookie 账号 1 / 账号二」这类无意义序号。
+func favoriteAccountDisplayName(source string, account SiteCookieAccount) string {
+	if name := strings.TrimSpace(account.Name); name != "" {
+		return name
+	}
+	if label := strings.TrimSpace(account.Label); label != "" {
+		return label
+	}
+	return favoriteSourceDisplayName(source) + "账号 · " + favoriteCookieTail(account.Cookie)
+}
+
+func favoriteCookieTail(cookie string) string {
+	runes := []rune(strings.TrimSpace(cookie))
+	if len(runes) <= 6 {
+		return "••••••"
+	}
+	return string(runes[len(runes)-6:])
+}
+
 func (s *favoriteService) Status(ctx context.Context) ([]FavoriteSourceStatus, error) {
 	counts, err := s.repo.CountBySource(ctx)
 	if err != nil {
@@ -239,15 +337,22 @@ func (s *favoriteService) Status(ctx context.Context) ([]FavoriteSourceStatus, e
 	result := make([]FavoriteSourceStatus, 0, len(favoriteSourceDefs))
 	for _, def := range favoriteSourceDefs {
 		state := s.getSyncState(ctx, def.ID)
-		cookieCount := len(s.creds.GetCookieAccounts(ctx, def.ID))
+		cookieAccounts := s.creds.GetCookieAccounts(ctx, def.ID)
+		cookieCount := len(cookieAccounts)
 		publicCount := publicCounts[def.ID]
+		lastError := state.LastError
+		// 旧版本落盘的错误文案用了「Cookie 账号 1」序号且把 403 误报成登录失效；
+		// 这类历史记录直接丢弃，等下次同步按账号昵称与新分类重新生成。
+		if strings.Contains(lastError, "Cookie 账号") {
+			lastError = ""
+		}
 		result = append(result, FavoriteSourceStatus{
 			Source:          def.ID,
 			Name:            def.Name,
 			Configured:      cookieCount > 0 || publicCount > 0,
 			Count:           counts[def.ID],
 			LastSyncAt:      state.LastSyncAt,
-			LastError:       state.LastError,
+			LastError:       lastError,
 			SupportsQRLogin: def.SupportsQRLogin,
 			SupportsPublic:  supportedPublicFavoriteSource(def.ID),
 			CookieCount:     cookieCount,
@@ -259,6 +364,8 @@ func (s *favoriteService) Status(ctx context.Context) ([]FavoriteSourceStatus, e
 }
 
 func (s *favoriteService) Sync(ctx context.Context, source string) ([]FavoriteSyncResult, error) {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
 	if source != "" {
 		if _, ok := s.adapters[source]; !ok {
 			return nil, ErrFavoriteSourceUnknown
@@ -344,15 +451,23 @@ func (s *favoriteService) syncOne(ctx context.Context, source string) FavoriteSy
 		merged = append(merged, item)
 	}
 
-	for i, account := range cookieAccounts {
+	riskWait, riskActive := s.riskControlActive(ctx, source)
+	for _, account := range cookieAccounts {
+		label := favoriteAccountDisplayName(source, account)
+		if riskActive {
+			warnings = append(warnings, label+"："+favoriteRiskCooldownError(source, riskWait).Error())
+			allClean = false
+			continue
+		}
 		items, truncated, err := adapter.Fetch(ctx, s.httpClient(ctx), account.Cookie)
 		if err != nil {
-			label := account.Label
-			if label == "" {
-				label = fmt.Sprintf("Cookie 账号 %d", i+1)
-			}
 			warnings = append(warnings, label+"："+err.Error())
 			allClean = false
+			if errors.Is(err, ErrFavoriteRiskControl) {
+				s.markRiskControl(ctx, source, err)
+				riskActive = true
+				riskWait = favoriteRiskCooldown
+			}
 			continue
 		}
 		successCount++

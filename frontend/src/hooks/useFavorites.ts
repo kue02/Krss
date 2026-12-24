@@ -94,6 +94,10 @@ export function useFavoriteContent(id: string | null, enabled: boolean) {
     enabled: id !== null && enabled,
     staleTime: 5 * 60_000,
     retry: false,
+    // 失败时不要每次切回窗口/重连就自动重打源站（知乎等平台风控会因重复请求加重）；
+    // 成功内容已由后端落库，只有用户主动点「重试」才重新请求。
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 }
 

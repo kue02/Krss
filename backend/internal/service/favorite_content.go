@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -47,7 +49,19 @@ func (s *favoriteService) WithAudioResolver(resolver favoriteAudioResolver) *fav
 }
 
 // ResolveContent 按收藏当前内容形态解析详情页要加载的内容。
+// 同一条收藏的并发请求（双击/多标签）用 singleflight 合并，只向上游取一次。
 func (s *favoriteService) ResolveContent(ctx context.Context, favoriteID int64) (FavoriteContent, error) {
+	value, err, _ := s.contentGroup.Do(strconv.FormatInt(favoriteID, 10), func() (any, error) {
+		return s.resolveContent(ctx, favoriteID)
+	})
+	if err != nil {
+		return FavoriteContent{}, err
+	}
+	content, _ := value.(FavoriteContent)
+	return content, nil
+}
+
+func (s *favoriteService) resolveContent(ctx context.Context, favoriteID int64) (FavoriteContent, error) {
 	item, err := s.Get(ctx, favoriteID)
 	if err != nil {
 		return FavoriteContent{}, err
@@ -86,19 +100,38 @@ func (s *favoriteService) fetchFavoriteArticle(ctx context.Context, item model.F
 	}
 	// 2) 复用订阅条目里已入库的同链接全文（如 RSSHub 的知乎动态），不必再打一次源站。
 	if content := s.findCachedEntryContent(ctx, item); content != "" && !looksLikeStructuredJSONContent(content) {
+		s.saveFavoriteContent(ctx, item.ID, content)
 		return content, nil
 	}
 	if strings.TrimSpace(item.URL) == "" {
 		return "", errors.New("这条收藏没有原文链接，无法加载正文")
 	}
-	// 3) 知乎优先走 v4 内容接口（带系统 Cookie + 签名，比抓 HTML 稳，回答/文章/想法都能拿到正文 HTML）。
-	if content, ok := s.fetchZhihuArticleAPI(ctx, item); ok {
+	// 3) 知乎：只走 v4 内容接口，不再回退抓 zhuanlan/www 的 HTML。
+	//    知乎网页未带浏览器生成的 zse_ck 时几乎必 403（反爬挑战页），既拿不到正文又白白加深 IP 风控；
+	//    接口若返回 40352/40362 风控，记录 10 分钟冷却，期间不再向知乎发请求。
+	if item.Source == model.FavoriteSourceZhihu || isZhihuHostURL(item.URL) {
+		// 串行化知乎正文请求：多条收藏同时打开时也只有一个在途请求；
+		// 拿到锁后重新检查冷却，前一个请求触发风控时后面的直接返回冷却提示，不再补发。
+		s.zhihuContentMu.Lock()
+		defer s.zhihuContentMu.Unlock()
+		if wait, active := s.riskControlActive(ctx, model.FavoriteSourceZhihu); active {
+			return "", favoriteRiskCooldownError(model.FavoriteSourceZhihu, wait)
+		}
+		if zhihuContentAPIPath(item.URL) == "" {
+			return "", errors.New("这条知乎内容暂不支持自动加载正文，请稍后重试或前往原站查看")
+		}
+		content, err := s.fetchZhihuArticleAPI(ctx, item)
+		if err != nil {
+			if errors.Is(err, ErrFavoriteRiskControl) {
+				s.markRiskControl(ctx, model.FavoriteSourceZhihu, err)
+			}
+			return "", err
+		}
+		// 抓取成功立刻回写，之后打开/换设备都直接读本地，不再重复请求知乎。
+		s.saveFavoriteContent(ctx, item.ID, content)
 		return content, nil
 	}
-	// api.zhihu.com 本身是 JSON 接口，抓 HTML 只会把 JSON 当正文渲染，失败就直接走摘要兜底。
-	if parsed, parseErr := url.Parse(item.URL); parseErr == nil && strings.EqualFold(parsed.Hostname(), "api.zhihu.com") {
-		return "", errors.New("知乎接口未返回正文，请检查登录状态")
-	}
+	// 4) 其它站点：复用可读正文抓取（Chrome 指纹 + 系统 Cookie）。
 	if s.readability == nil {
 		return "", errors.New("正文抓取服务不可用")
 	}
@@ -109,7 +142,24 @@ func (s *favoriteService) fetchFavoriteArticle(ctx context.Context, item model.F
 	if strings.TrimSpace(content) == "" || looksLikeStructuredJSONContent(content) {
 		return "", errors.New("没有提取到可读正文")
 	}
+	s.saveFavoriteContent(ctx, item.ID, content)
 	return content, nil
+}
+
+func (s *favoriteService) saveFavoriteContent(ctx context.Context, favoriteID int64, content string) {
+	if s.repo == nil || favoriteID <= 0 || strings.TrimSpace(content) == "" {
+		return
+	}
+	_ = s.repo.UpdateContent(ctx, favoriteID, content)
+}
+
+func isZhihuHostURL(rawURL string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimPrefix(parsed.Hostname(), "www."))
+	return host == "zhihu.com" || strings.HasSuffix(host, ".zhihu.com")
 }
 
 // looksLikeStructuredJSONContent 有些 JSON 接口地址会被 readability 当成网页，
@@ -198,32 +248,39 @@ func zhihuContentAPIPath(rawURL string) string {
 	return ""
 }
 
-func (s *favoriteService) fetchZhihuArticleAPI(ctx context.Context, item model.Favorite) (string, bool) {
+func (s *favoriteService) fetchZhihuArticleAPI(ctx context.Context, item model.Favorite) (string, error) {
 	apiPath := zhihuContentAPIPath(item.URL)
 	if apiPath == "" {
-		return "", false
+		return "", errors.New("这条知乎内容暂不支持自动加载正文，请稍后重试或前往原站查看")
 	}
-	adapter := NewZhihuFavoriteAdapter("")
+	baseURL := s.zhihuContentAPI
+	if strings.TrimSpace(baseURL) == "" {
+		baseURL = "https://www.zhihu.com"
+	}
+	adapter := NewZhihuFavoriteAdapter(baseURL)
 	fullURL := adapter.baseURL + apiPath + "?include=content,content_html,excerpt"
 	body, status, err := adapter.do(ctx, s.httpClient(ctx), http.MethodGet, fullURL, s.favoriteCookie(ctx, item), nil)
-	if err != nil || status < 200 || status >= 300 {
-		return "", false
+	if err != nil {
+		return "", fmt.Errorf("加载知乎正文失败: %w", err)
+	}
+	if err := zhihuCheckAuth(status, body); err != nil {
+		return "", err
 	}
 	var resp struct {
 		Content     string `json:"content"`
 		ContentHTML string `json:"content_html"`
 	}
 	if err := json.Unmarshal(body, &resp); err != nil {
-		return "", false
+		return "", errors.New("知乎正文接口返回格式无法解析")
 	}
 	content := strings.TrimSpace(resp.Content)
 	if content == "" {
 		content = strings.TrimSpace(resp.ContentHTML)
 	}
-	if content == "" {
-		return "", false
+	if content == "" || looksLikeStructuredJSONContent(content) {
+		return "", errors.New("知乎接口未返回正文，请检查登录状态或稍后重试")
 	}
-	return content, true
+	return content, nil
 }
 
 // resolveFavoriteAudio 找到可直接播放的音频地址：
