@@ -361,11 +361,11 @@ export function useEntryCount(params: EntryListParams, enabled = true) {
 }
 
 /** 推荐未读候选数（GET /api/entries/count?contentType=recommended&unreadOnly=true），供切换器角标。 */
-export function useRecommendedCount() {
+export function useRecommendedCount(unreadOnly = true) {
   return useQuery({
-    queryKey: ["entries", "count", "recommended"],
+    queryKey: ["entries", "count", "recommended", unreadOnly],
     queryFn: () =>
-      countEntries({ contentType: "recommended", unreadOnly: true }),
+      countEntries({ contentType: "recommended", unreadOnly }),
     staleTime: 30_000,
   });
 }
@@ -772,12 +772,14 @@ function useEntryFeedbackMutation(field: "interested" | "notInterested") {
         return { ...old, ...patch };
       });
       patchEntryFeedback(queryClient, id, patch, becomesRead);
+      // 与普通视图 22-3 一致：反馈会同时标已读，先把该条记入「先别摘」，
+      // 之后推荐列表重拉丢掉它时按原位插回；切视图 / 刷新后再按 unreadOnly 消失。
+      // 即使这条已经是已读（点开看过、靠上一轮 deferred 留在列表里）也要记：
+      // 推荐列表的 onSuccess 重拉会把它带走，不记的话点个赞卡片就当场消失。
+      deferUnreadRemovals(queryClient, new Set([id]));
+      // 已记下「先别摘」的条目同步更新快照，避免重拉时用旧反馈态插回。
+      patchDeferredEntry(id, patch);
       if (becomesRead) {
-        // 与普通视图 22-3 一致：反馈置真同时标已读，先把该条记入「先别摘」，
-        // 之后推荐列表重拉丢掉它时按原位插回；切视图 / 刷新后再按 unreadOnly 消失。
-        deferUnreadRemovals(queryClient, new Set([id]));
-        // 已记下「先别摘」的条目同步更新快照，避免重拉时用旧反馈态插回。
-        patchDeferredEntry(id, patch);
         decrementFeedUnread(queryClient, base?.feedId);
         decrementRecommendedCounts(queryClient);
       }

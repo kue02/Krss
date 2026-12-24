@@ -109,6 +109,15 @@ import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { useFilterViewStore } from "@/stores/filter-view-store";
 import { useFilterEntrySelectionStore } from "@/stores/filter-entry-selection-store";
 import { MobilePullToRefresh } from "@/components/mobile/MobilePullToRefresh";
+import { RecommendEntryCard } from "@/components/recommend/RecommendEntryCard";
+import { usePodcastProgressSnapshot } from "@/hooks/usePodcastProgress";
+import { getPodcastProgress } from "@/api";
+import {
+  buildPodcastTrack,
+  usePodcastPlayerStore,
+  type PodcastTrack,
+} from "@/stores/podcast-player-store";
+import { normalizeVideoLayout } from "@/lib/video-grid-layout";
 import { MobileEntryActions } from "@/components/mobile/MobileEntryActions";
 import { ArrowUp, Check, Inbox } from "lucide-react";
 import type {
@@ -654,6 +663,12 @@ export function EntryList({
   >(null);
   const fetchReadableByView = useUISettingKey("fetchReadableByView");
   const expandLongByView = useUISettingKey("expandLongByView");
+  // 推荐视图混排：设置一律继承条目所属类型对应视图的开关，推荐视图自己不加新开关。
+  const recommendPictureMultiStack =
+    useUISettingKey("pictureMultiStack") !== false;
+  const recommendVideoLayout = normalizeVideoLayout(
+    useUISettingKey("videoLayout"),
+  );
   /**
    * 进视口预载恒开（设置项已移除）：订阅配了阅读模式 / 摘要 / 翻译的条目
    * 一出现在列表视口内就后台跑，点开时命中后端缓存 ⇒ 打开即出。
@@ -836,6 +851,36 @@ export function EntryList({
     () => mergeDeferredRemovals(flattenUniqueEntries(data?.pages)),
     [data, deferredRemovalVersion],
   );
+
+  // 推荐视图混排里的播客单集：进度条 / 播放按钮与播客视图同口径，播放上下文限定为推荐流里的播客条目。
+  const podcastProgressMap = usePodcastProgressSnapshot();
+  const playPodcastEntry = usePodcastPlayerStore((state) => state.playEntry);
+  const setPodcastPlayContext = usePodcastPlayerStore(
+    (state) => state.setPlayContext,
+  );
+  const hasRecommendedPodcast = entries.some(
+    (entry) => feedsMap.get(entry.feedId)?.type === "podcast",
+  );
+  useEffect(() => {
+    if (!isRecommendedView) return;
+    const tracks: PodcastTrack[] = [];
+    for (const entry of entries) {
+      const feed = feedsMap.get(entry.feedId);
+      if (feed?.type !== "podcast") continue;
+      const track = buildPodcastTrack(entry, feed);
+      if (track) tracks.push(track);
+    }
+    setPodcastPlayContext(tracks);
+  }, [isRecommendedView, entries, feedsMap, setPodcastPlayContext]);
+  useEffect(() => {
+    if (!isRecommendedView || !hasRecommendedPodcast) return;
+    if (queryClient.getQueryData(["podcastProgress"])) return;
+    void queryClient.prefetchQuery({
+      queryKey: ["podcastProgress"],
+      queryFn: getPodcastProgress,
+      staleTime: 30_000,
+    });
+  }, [isRecommendedView, hasRecommendedPodcast]);
 
   /**
    * 「正文推入方向 = 向下」合列（方案 2 · 整列一起滚）的两件事：
@@ -1985,15 +2030,18 @@ export function EntryList({
 
   // Calculate unread count from API data (not from loaded entries)
   const unreadCount = useMemo(() => {
+    // 推荐视图：列表头数字跟当前推荐范围同口径（总览 / 单个订阅 / 文件夹），
+    // 直接取推荐计数接口的 count；普通未读数会把订阅里不在推荐窗内的条目也算进来。
+    if (contentType === "recommended") {
+      if (selection.type === "starred" || selection.type === "favorites") {
+        return 0;
+      }
+      return entryCount?.count ?? 0;
+    }
     if (!unreadCounts) return 0;
     const counts = unreadCounts.counts;
     switch (selection.type) {
       case "all":
-        // 推荐视图是混排全类型：未读数用候选总数（与推荐列表同口径），缺失时汇总全部订阅。
-        if (contentType === "recommended") {
-          if (recommendation) return recommendation.candidateTotal;
-          return feeds.reduce((sum, f) => sum + (counts[f.id] ?? 0), 0);
-        }
         // Sum all feeds' unread counts, filtered by contentType
         return feeds
           .filter((f) => f.type === contentType)
@@ -2014,7 +2062,7 @@ export function EntryList({
       case "favorites":
         return 0;
     }
-  }, [unreadCounts, selection, feeds, folders, contentType, recommendation]);
+  }, [unreadCounts, selection, feeds, folders, contentType, entryCount]);
 
   // filterValue 见文件上方，用于请求参数与标题判断
   // 「已静音」是回看视图：标题跟着变，并给一行说明（这条视图里看到的不是新内容，而是被规则收起来的）
@@ -2048,6 +2096,83 @@ export function EntryList({
       {node}
     </SelectableEntryRow>
   );
+
+  /** 推荐视图混排行：单条 ErrorBoundary 兜底 + 选择态 / 移动端滑动包裹。 */
+  const renderRecommendRow = (entry: Entry, index: number, isVirtual: boolean) => {
+    const feed = feedsMap.get(entry.feedId);
+    const savedProgress = podcastProgressMap?.[entry.id];
+    const card = (
+      <ErrorBoundary
+        resetKey={entry.id}
+        context={`entry:${entry.id}`}
+        fallback={(error, reset) => (
+          <EntryRowErrorFallback error={error} onRetry={reset} />
+        )}
+      >
+        <RecommendEntryCard
+          entry={entry}
+          feed={feed}
+          isSelected={entry.id === selectedEntryId}
+          onSelectEntry={handleSelectEntry}
+          onSelectFeedFromEntry={onSelectFeedFromEntry}
+          onMarkAboveEntry={handleMarkAboveEntry}
+          onLongPress={handleEntryLongPress}
+          isMobile={isMobile}
+          articleExpandLong={expandLongByView?.article ?? false}
+          socialExpandLong={expandLongByView?.social ?? false}
+          notificationExpandLong={expandLongByView?.notification ?? false}
+          pictureMultiStack={recommendPictureMultiStack}
+          videoLayout={recommendVideoLayout}
+          autoTranslate={autoTranslate}
+          targetLanguage={targetLanguage}
+          fetchReadable={fetchReadableEnabled}
+          feedUnreadCount={unreadCounts?.counts?.[entry.feedId]}
+          podcastProgress={
+            savedProgress
+              ? {
+                  position: savedProgress.position,
+                  duration: savedProgress.duration,
+                  completed:
+                    savedProgress.duration > 0 &&
+                    (savedProgress.position >= savedProgress.duration - 5 ||
+                      savedProgress.position / savedProgress.duration >= 0.98),
+                }
+              : undefined
+          }
+          onPodcastPlay={(podcastEntry, podcastFeed) => {
+            playPodcastEntry(podcastEntry, podcastFeed ?? feed ?? null);
+          }}
+        />
+      </ErrorBoundary>
+    );
+    const wrapped =
+      isMobile && (isSocialView || (feed?.type ?? "article") !== "picture")
+        ? withEntrySelection(
+            entry,
+            <MobileSwipeEntryRow entry={entry}>{card}</MobileSwipeEntryRow>,
+          )
+        : withEntrySelection(entry, card);
+    if (isVirtual) {
+      return (
+        <Fragment key={entry.id}>
+          {wrapped}
+          {inlinePaneFor(entry.id)}
+        </Fragment>
+      );
+    }
+    return (
+      <Fragment key={entry.id}>
+        <div
+          data-index={index}
+          data-recommend-kind={feed?.type ?? "article"}
+          className="mx-auto w-full max-w-[clamp(45ch,60vw,65ch)]"
+        >
+          {wrapped}
+        </div>
+        {inlinePaneFor(entry.id)}
+      </Fragment>
+    );
+  };
 
   return (
     <div
@@ -2338,6 +2463,28 @@ export function EntryList({
                     onSelectFeedFromEntry={onSelectFeedFromEntry}
                     handleRef={notificationTimelineRef}
                   />
+                )
+              ) : isRecommendedView ? (
+                /* 推荐视图混排：第一栏参与订阅 + 第二栏按条目所属类型用各自视图的原生卡片
+                   （社媒/文章卡、照片叠卡、视频、紧凑通知、播客行），第三栏仍走普通阅读区。 */
+                useVirtualList ? (
+                  <VirtualizedArticleList
+                    virtualList={virtualList}
+                    entries={entries}
+                    disableTransform={inlineActive}
+                    renderItem={(entry, index) =>
+                      renderRecommendRow(entry, index, true)
+                    }
+                  />
+                ) : (
+                  <div
+                    className="w-full py-1"
+                    data-testid="recommend-mixed-stream"
+                  >
+                    {entries.map((entry, index) =>
+                      renderRecommendRow(entry, index, false),
+                    )}
+                  </div>
                 )
               ) : isArticlePlain ? (
                 /* 常规「Inoreader列表」—— 来源图标 + 加粗标题 + 右侧来源·时间，

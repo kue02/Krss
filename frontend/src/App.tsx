@@ -460,7 +460,7 @@ function AuthenticatedApp() {
   }, [selection, jumpBackFromFeedId]);
 
   const handleSelectFolder = useCallback(
-    (folderId: string, folderType?: ContentType) => {
+    (folderId: string, folderType?: ListViewType) => {
       const type = folderType ?? contentType;
       jumpToTopOnWeb(selectionScrollKey({ type: "folder", folderId }, type));
       closeSidebar();
@@ -936,6 +936,7 @@ function AuthenticatedApp() {
       favoritesActive={selection.type === "favorites"}
       onSelectFavorites={handleSelectFavorites}
       contentType={contentType}
+      listUnreadOnly={unreadOnly}
       appearanceSettings={appearanceSettings}
       // 56-28：视图切换器里的「插件」分组（清单 / 当前选中 / 点击切换）
       pluginViews={pluginViewRoute.views}
@@ -1372,8 +1373,9 @@ function AuthenticatedApp() {
           />
         ) : null}
         <ScrollToTopZone />
-        {/* Lightbox for picture mode */}
+        {/* Lightbox for picture mode（推荐视图混排里的照片叠卡也用同一个灯箱） */}
         {contentType === "picture" && <Lightbox />}
+        {contentType === "recommended" && <Lightbox />}
         {/* ImagePreview for article/notification mode */}
         {contentType !== "picture" && (
           <>
@@ -1724,6 +1726,7 @@ function AuthenticatedApp() {
         /* 「向下」合列：没有第三栏，正文由列表自己接在末尾（共用一条滚动条） */
         inlineContent={isArticleInlineLayout}
       />
+      {contentType === "recommended" && <Lightbox />}
       <ImagePreview />
       <ShortcutsHelpDialog
         open={isShortcutsOpen}
