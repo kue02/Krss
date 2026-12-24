@@ -22,6 +22,10 @@ import {
 import { FeedIcon } from "@/components/ui/feed-icon";
 import { useEntrySourceJump } from "@/components/entry-list/entry-source-jump";
 import { MachineTranslatedBadge } from "@/components/entry-list/machine-translated-badge";
+import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "@/components/entry-list/EntryFeedbackButtons";
 import { useTranslationStore } from "@/stores/translation-store";
 import { useAISettings } from "@/hooks/useAISettings";
 import type { Entry, Feed } from "@/types/api";
@@ -140,7 +144,7 @@ export const PictureItem = memo(function PictureItem({
   }
 
   return (
-    <div className="p-1 sm:p-1.5">
+    <div className="group p-1 sm:p-1.5">
       <div
         className="cursor-pointer overflow-hidden bg-card shadow-sm transition-shadow hover:shadow-md"
         onClick={handleClick}
@@ -238,6 +242,8 @@ export const PictureItem = memo(function PictureItem({
               <FeedIcon className="size-4 text-muted-foreground/50" />
             </span>
           )}
+          {/* 源名不抢整行：时间紧跟源名贴在一起，反馈按钮 shrink-0 排在时间之后；
+              不要改回 flex-1，否则时间会被顶到行尾。 */}
           <span
             {...sourceProps}
             className={cn("truncate", sourceProps?.className)}
@@ -246,10 +252,14 @@ export const PictureItem = memo(function PictureItem({
           </span>
           {publishedAt && (
             <>
-              <span className="mx-1.5 text-muted-foreground/50">·</span>
+              <span className="mx-1.5 shrink-0 text-muted-foreground/50">·</span>
               <span className="shrink-0">{publishedAt}</span>
             </>
           )}
+          <EntryFeedbackButtons
+            entry={entry}
+            className={cn("ml-1 self-center", entryFeedbackHoverClass)}
+          />
         </div>
         </R18Blur>
       </div>

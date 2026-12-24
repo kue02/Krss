@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ContentTypeSwitcher } from "./ContentTypeSwitcher";
-import type { ContentType } from "@/types/api";
+import type { ContentType, ListViewType } from "@/types/api";
 import type { AppearanceViewType } from "@/types/settings";
 
 const uiState = vi.hoisted(() => ({
@@ -70,14 +70,14 @@ afterEach(() => {
 function renderSwitcher(
   types: AppearanceViewType[],
   {
-    active = (types.find((type) => type !== "favorites") as ContentType | undefined) ?? "article",
+    active = (types.find((type) => type !== "favorites") as ListViewType | undefined) ?? "article",
     onSelect = vi.fn(),
     favoritesActive = false,
     favoritesCount = 19,
     onSelectFavorites = vi.fn(),
   }: {
-    active?: ContentType;
-    onSelect?: (type: ContentType) => void;
+    active?: ListViewType;
+    onSelect?: (type: ListViewType) => void;
     favoritesActive?: boolean;
     favoritesCount?: number;
     onSelectFavorites?: () => void;
@@ -125,19 +125,23 @@ describe("ContentTypeSwitcher「当前视图条 + 视图面板」重做（2026-1
     expect(screen.queryByTestId("view-switcher-board")).toBeNull();
   });
 
-  it("只有 1 个视图 → 静态条，不显示展开入口（点开只有自己的多余交互）", () => {
+  it("只有 1 个可见内容类型 + 固定推荐 → 视图条可展开，面板 2 项", async () => {
     const { builtin } = renderSwitcher(["article"]);
-    expect(screen.queryByTestId("view-switcher-trigger")).toBeNull();
-    expect(builtin.textContent).toContain("content_type.article");
-    expect(builtin.textContent).toContain("238");
-    expect(within(builtin).queryAllByRole("button")).toHaveLength(0);
+    expect(within(builtin).getByTestId("view-switcher-trigger")).toBeTruthy();
+    const { board } = await openBoard();
+    const items = within(board).getAllByTestId("view-switcher-board-item");
+    expect(items.map((el) => el.getAttribute("data-type"))).toEqual([
+      "recommended",
+      "article",
+    ]);
   });
 
-  it("2 个视图（以前被拉伸变形的极端情况）：视图条 + 面板恰好 2 项", async () => {
+  it("2 个可见视图 + 推荐：视图条 + 面板恰好 3 项（推荐固定最前）", async () => {
     renderSwitcher(["article", "video"]);
     const { board } = await openBoard();
     const items = within(board).getAllByTestId("view-switcher-board-item");
     expect(items.map((el) => el.getAttribute("data-type"))).toEqual([
+      "recommended",
       "article",
       "video",
     ]);
@@ -156,12 +160,13 @@ describe("ContentTypeSwitcher「当前视图条 + 视图面板」重做（2026-1
     expect(grid.className).toContain("grid-cols-2");
     expect(grid.className).toContain("overflow-y-auto");
     expect(grid.className).toContain("max-h-[min(60vh,18rem)]");
+    // 6 个内容类型 + 固定推荐 = 7 项
     expect(within(board).getAllByTestId("view-switcher-board-item")).toHaveLength(
-      6,
+      7,
     );
   });
 
-  it("后续加入推荐/收藏（8 个视图）：面板 8 项全在、网格不增高外部", async () => {
+  it("推荐/收藏共 8 个视图：面板 8 项全在、网格不增高外部", async () => {
     const eight = [
       "article",
       "social",
@@ -169,14 +174,16 @@ describe("ContentTypeSwitcher「当前视图条 + 视图面板」重做（2026-1
       "video",
       "podcast",
       "notification",
-      "recommend",
       "favorites",
     ] as unknown as AppearanceViewType[];
     renderSwitcher(eight);
     const { board } = await openBoard();
     const items = within(board).getAllByTestId("view-switcher-board-item");
     expect(items).toHaveLength(8);
-    expect(items.map((el) => el.getAttribute("data-type"))).toEqual(eight);
+    expect(items.map((el) => el.getAttribute("data-type"))).toEqual([
+      "recommended",
+      ...eight,
+    ]);
     // 触发条仍是同一行 h-11，不随视图数变高
     expect(screen.getByTestId("view-switcher-trigger").className).toContain(
       "h-11",
@@ -203,10 +210,11 @@ describe("ContentTypeSwitcher「当前视图条 + 视图面板」重做（2026-1
     renderSwitcher(ALL_TYPES);
     const { board } = await openBoard();
     const items = within(board).getAllByTestId("view-switcher-board-item");
-    expect(items[0]!.textContent).toContain("content_type.article");
-    expect(items[0]!.textContent).toContain("238");
-    expect(items[5]!.textContent).toContain("content_type.notification");
-    expect(items[5]!.textContent).toContain("1123");
+    expect(items[0]!.textContent).toContain("content_type.recommended");
+    expect(items[1]!.textContent).toContain("content_type.article");
+    expect(items[1]!.textContent).toContain("238");
+    expect(items[6]!.textContent).toContain("content_type.notification");
+    expect(items[6]!.textContent).toContain("1123");
   });
 
   it("选中 tile 不再显示右上角勾选图标，只靠底色表示当前", async () => {
@@ -225,7 +233,8 @@ describe("ContentTypeSwitcher 之前样式（分段胶囊，2026-12-24）", () =
   it("切回之前样式：渲染分段胶囊而不是当前视图条，选中项只保留原样高亮", () => {
     uiState.viewSwitcherStyle = "classic";
     const onSelect = vi.fn();
-    renderSwitcher(ALL_TYPES, { active: "video", onSelect });
+    // 推荐固定占一档：5 个可见内容类型 + 推荐 = 6 档，仍走 fit 等分撑满
+    renderSwitcher(ALL_TYPES.slice(0, 5), { active: "video", onSelect });
     const classic = screen.getByTestId("view-switcher-classic");
     const items = within(classic).getAllByTestId("view-switcher-classic-item");
     expect(items).toHaveLength(6);
@@ -252,7 +261,6 @@ describe("ContentTypeSwitcher 之前样式（分段胶囊，2026-12-24）", () =
       "video",
       "podcast",
       "notification",
-      "recommend",
       "favorites",
     ] as unknown as AppearanceViewType[];
     renderSwitcher(eight);
@@ -291,6 +299,7 @@ describe("ContentTypeSwitcher 之前样式（分段胶囊，2026-12-24）", () =
     );
     const items = screen.getAllByTestId("view-switcher-classic-item");
     expect(items.map((el) => el.getAttribute("aria-pressed"))).toEqual([
+      "false",
       "false",
       "false",
     ]);
@@ -344,6 +353,7 @@ describe("ContentTypeSwitcher 插件视图激活态（2026-12-23 审查修复）
     expect(items.map((el) => el.getAttribute("aria-pressed"))).toEqual([
       "false",
       "false",
+      "false",
     ]);
   });
 
@@ -353,8 +363,8 @@ describe("ContentTypeSwitcher 插件视图激活态（2026-12-23 审查修复）
     fireEvent.click(trigger);
     const board = await screen.findByTestId("view-switcher-board");
     const items = within(board).getAllByTestId("view-switcher-board-item");
-    expect(items).toHaveLength(1);
-    fireEvent.click(items[0]!);
+    expect(items).toHaveLength(2);
+    fireEvent.click(items[1]!);
     expect(onSelect).toHaveBeenCalledWith("article");
     expect(screen.queryByTestId("view-switcher-board")).toBeNull();
   });
@@ -389,11 +399,12 @@ describe("ContentTypeSwitcher 收藏入口（合入主树）", () => {
     const board = await screen.findByTestId("view-switcher-board");
     const items = within(board).getAllByTestId("view-switcher-board-item");
     expect(items.map((el) => el.getAttribute("data-type"))).toEqual([
+      "recommended",
       "video",
       "favorites",
       "article",
     ]);
-    const favorite = items[1]!;
+    const favorite = items[2]!;
     expect(favorite.textContent).toContain("favorites.title");
     expect(favorite.textContent).toContain("19");
     fireEvent.click(favorite);
@@ -413,7 +424,8 @@ describe("ContentTypeSwitcher 收藏入口（合入主树）", () => {
     const board = await screen.findByTestId("view-switcher-board");
     const items = within(board).getAllByTestId("view-switcher-board-item");
     expect(items[0]!.getAttribute("aria-pressed")).toBe("false");
-    expect(items[1]!.getAttribute("aria-pressed")).toBe("true");
+    expect(items[1]!.getAttribute("aria-pressed")).toBe("false");
+    expect(items[2]!.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("隐藏收藏（visibleViewTypes 不含 favorites）后面板和之前样式都不渲染收藏入口", async () => {
@@ -422,7 +434,7 @@ describe("ContentTypeSwitcher 收藏入口（合入主树）", () => {
     const board = await screen.findByTestId("view-switcher-board");
     expect(
       within(board).getAllByTestId("view-switcher-board-item").map((el) => el.getAttribute("data-type")),
-    ).toEqual(["article", "social"]);
+    ).toEqual(["recommended", "article", "social"]);
 
     cleanup();
     uiState.viewSwitcherStyle = "classic";
@@ -438,12 +450,13 @@ describe("ContentTypeSwitcher 收藏入口（合入主树）", () => {
     );
     const classic = screen.getByTestId("view-switcher-classic");
     const buttons = within(classic).getAllByRole("button");
-    expect(buttons).toHaveLength(3);
+    expect(buttons).toHaveLength(4);
     const favorite = within(classic).getByTestId("view-switcher-favorites");
     expect(favorite.getAttribute("data-active")).toBe("true");
     expect(favorite.className).toContain("bg-card");
     expect(buttons[0]!.className).not.toContain("bg-card");
-    expect(buttons[2]!.className).not.toContain("bg-card");
+    expect(buttons[1]!.className).not.toContain("bg-card");
+    expect(buttons[3]!.className).not.toContain("bg-card");
     fireEvent.click(favorite);
     expect(onSelectFavorites).toHaveBeenCalledTimes(1);
   });

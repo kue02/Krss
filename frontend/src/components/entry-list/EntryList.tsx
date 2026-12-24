@@ -57,6 +57,7 @@ import {
   EntryRowErrorFallback,
 } from "@/components/error-boundary";
 import { EntryListHeader } from "./EntryListHeader";
+import { useRecommendationAuto } from "./useRecommendationAuto";
 import { needsListTranslation as needsListTranslationAsync } from "@/lib/language-detect-async";
 import {
   translateArticlesBatch,
@@ -110,7 +111,14 @@ import { useFilterEntrySelectionStore } from "@/stores/filter-entry-selection-st
 import { MobilePullToRefresh } from "@/components/mobile/MobilePullToRefresh";
 import { MobileEntryActions } from "@/components/mobile/MobileEntryActions";
 import { ArrowUp, Check, Inbox } from "lucide-react";
-import type { Entry, Feed, Folder, ContentType } from "@/types/api";
+import type {
+  Entry,
+  Feed,
+  Folder,
+  ContentType,
+  EntryListParams,
+  ListViewType,
+} from "@/types/api";
 
 /** 刚点刷新时后端可能还没开始跑，这段宽限期内先别宣布「刷完了」（毫秒） */
 const REFRESH_START_GRACE_MS = 1500;
@@ -140,7 +148,7 @@ interface EntryListProps {
   onToggleUnreadOnly: () => void;
   /** 12-6：星标视图下的「只查看当前视图」开关（与侧栏那个是同一个语义） */
   onToggleStarredViewOnly?: () => void;
-  contentType: ContentType;
+  contentType: ListViewType;
   isMobile?: boolean;
   onMenuClick?: () => void;
   isTablet?: boolean;
@@ -194,6 +202,9 @@ export function EntryList({
   "use no memo";
 
   const { t } = useTranslation();
+  /** 推荐视图是混排，不参与「按视图」的设置表；退回 article 默认档。 */
+  const recordKey: ContentType =
+    contentType === "recommended" ? "article" : contentType;
   /**
    * 「已静音」是独立的回看态（2026-09-17 起入口在 设置 → 自动化）。
    *
@@ -260,6 +271,7 @@ export function EntryList({
         : "all";
   // 「已静音」是独立的回看视图，不叠加「只看未读」——否则规则静音前已读的条目就回看不到了
   const effectiveUnreadOnly = mutedOnly ? false : unreadOnly;
+  const isRecommendedView = contentType === "recommended";
 
   const containerRef = useRef<HTMLDivElement>(null);
   /** 「向下」合列模式下接在「被点那一行」后面的正文块（点条目后要滚到它） */
@@ -350,14 +362,18 @@ export function EntryList({
   };
   // 折叠条目：作用域跟当前视图一致（订阅/文件夹/内容类型/保存筛选视图），
   // 但不叠加「只看未读」（折叠条目会标已读，叠加未读永远看不到）。
+  // 推荐视图例外：折叠页脚显示「推荐候选口径下被自动化规则折叠」的条目（7 天窗、排除静音/已反馈），
+  // 走 contentType=recommended + foldedOnly=true 专用查询，不叠加订阅/文件夹/保存视图筛选，也不叠未读。
   // 注意：先调折叠查询、再调主列表查询（让 useEntriesInfinite 最后一次调用始终是主列表，
   // 既有单测据此断言主列表参数）。
-  const foldedParams = {
-    ...params,
-    unreadOnly: false,
-    ...(activeViewId ? { viewId: activeViewId } : {}),
-    foldedOnly: true,
-  };
+  const foldedParams: EntryListParams = isRecommendedView
+    ? { contentType: "recommended", unreadOnly: false, foldedOnly: true }
+    : {
+        ...params,
+        unreadOnly: false,
+        ...(activeViewId ? { viewId: activeViewId } : {}),
+        foldedOnly: true,
+      };
   const [foldedOpen, setFoldedOpen] = useState(false);
   const { data: foldedCountData } = useEntryCount(
     foldedParams,
@@ -375,11 +391,29 @@ export function EntryList({
 
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
     useEntriesInfinite(entriesListParams);
+  // 推荐视图元信息（已判定 / 候选总数 / 画像是否为空等）；普通视图没有这个字段。
+  const recommendation = data?.pages[0]?.recommendation;
+  useRecommendationAuto(recommendation, isRecommendedView && isActive);
+  const recommendedHint = useMemo(() => {
+    if (!isRecommendedView || !recommendation) return undefined;
+    if (recommendation.profileEmpty) return t("recommended.hint_learning");
+    if (recommendation.decided === 0) return t("recommended.hint_judging");
+    return t("recommended.hint_ranked", {
+      decided: recommendation.decided,
+      total: recommendation.total,
+    });
+  }, [isRecommendedView, recommendation, t]);
   // 右上角浮标的「共 N 条」：与列表同口径，分页参数在 hook 内剥掉。
   const { data: entryCount } = useEntryCount(entriesListParams, isActive);
   useEffect(() => {
     setFoldedOpen(false);
-  }, [selectionScopeKey, contentType, activeViewId, unreadOnly, mutedOnly]);
+  }, [
+    selectionScopeKey,
+    contentType,
+    activeViewId,
+    unreadOnly,
+    mutedOnly,
+  ]);
 
   // Swipe gesture: Right swipe opens sidebar (only on mobile)
   useSwipeGesture(listWrapperRef, {
@@ -593,18 +627,18 @@ export function EntryList({
   const articlePaneStyle = articlePaneStyleForFrame(articlePaneFrame);
 
   const timelineGranularity = resolveTimelineGranularity(
-    useUISettingKey("timelineGranularityByView")?.[contentType],
+    useUISettingKey("timelineGranularityByView")?.[recordKey],
   );
   const timelineCollapse = resolveTimelineCollapse(
-    useUISettingKey("timelineCollapseByView")?.[contentType],
+    useUISettingKey("timelineCollapseByView")?.[recordKey],
   );
   /** 26-2：时间基准（发布时间默认 = 现状；抓取时间 = 刷新批次） */
   const timelineTimeBasis = resolveTimelineTimeBasis(
-    useUISettingKey("timelineTimeBasisByView")?.[contentType],
+    useUISettingKey("timelineTimeBasisByView")?.[recordKey],
   );
   /** 窄栏自动合一栏（默认开；关掉则始终左右交替） */
   const timelineAutoSingleSide =
-    useUISettingKey("timelineSingleSideByView")?.[contentType] !== false;
+    useUISettingKey("timelineSingleSideByView")?.[recordKey] !== false;
   /** 29-1：正文悬停档（默认 false = 现状一字不改） */
   const notificationBodyOnHover =
     useUISettingKey("notificationBodyOnHover") ?? false;
@@ -629,7 +663,7 @@ export function EntryList({
   // 实测对社交链接抓回的是 X 未登录落地页，比源内容还差。
   // 这里同时挡住存量设置里可能残留的 social=true。
   const fetchReadableEnabled =
-    contentType === "article" && (fetchReadableByView?.[contentType] ?? false);
+    contentType === "article" && (fetchReadableByView?.[recordKey] ?? false);
   const scrollReadEnabled = resolveScrollRead(contentType);
 
   // Save/restore scroll position per selection+contentType
@@ -795,9 +829,10 @@ export function EntryList({
     getDeferredRemovalsVersion,
     () => 0,
   );
+  // 22-3 deferred-removal 对推荐视图与普通视图一视同仁：「感兴趣 / 不感兴趣」只打标 + 标已读，
+  // 条目留在原位显示已读/标记态，切视图或刷新后再按过滤消失，不即时摘出。
   const entries = useMemo(
-    () =>
-      mergeDeferredRemovals(flattenUniqueEntries(data?.pages)),
+    () => mergeDeferredRemovals(flattenUniqueEntries(data?.pages)),
     [data, deferredRemovalVersion],
   );
 
@@ -1393,9 +1428,13 @@ export function EntryList({
         .filter((feed) => feed.folderId && folderIds.has(feed.folderId))
         .map((feed) => feed.id);
     } else if (selection.type === "all") {
-      ids = feeds
-        .filter((feed) => (feed.type ?? "article") === contentType)
-        .map((feed) => feed.id);
+      // 推荐视图是混排全类型的全局视图：刷新范围就是全部订阅（不能按 feeds.type 过滤成空集）。
+      ids =
+        contentType === "recommended"
+          ? feeds.map((feed) => feed.id)
+          : feeds
+              .filter((feed) => (feed.type ?? "article") === contentType)
+              .map((feed) => feed.id);
     }
     // 星标视图或算不出范围时刷新全部（ids 为空即刷新全部）
 
@@ -1705,7 +1744,7 @@ export function EntryList({
     // （叠加 QueryClient staleTime 30s 不重拉，切回来还在）。把 activeViewId 并入 resetKey，
     // 切视图即 flush：把本段记的待摘 id 从 unreadOnly 缓存里摘掉，回来就看不到了。
     resetKey: `${scrollKey}\u0000${effectiveUnreadOnly}\u0000${scrollReadEnabled}\u0000${activeViewId ?? ""}`,
-    timing: scrollReadTimingByView?.[contentType] ?? "scrollPast",
+    timing: scrollReadTimingByView?.[recordKey] ?? "scrollPast",
     deferRemoval: scrollReadDeferRemoval !== false,
     shouldSkipEntry: shouldSkipScrollRead,
   });
@@ -1924,6 +1963,8 @@ export function EntryList({
             return t("entry_list.all_notifications");
           case "social":
             return t("entry_list.all_social");
+          case "recommended":
+            return t("content_type.recommended");
           default:
             return t("entry_list.all_articles");
         }
@@ -1946,6 +1987,11 @@ export function EntryList({
     const counts = unreadCounts.counts;
     switch (selection.type) {
       case "all":
+        // 推荐视图是混排全类型：未读数用候选总数（与推荐列表同口径），缺失时汇总全部订阅。
+        if (contentType === "recommended") {
+          if (recommendation) return recommendation.candidateTotal;
+          return feeds.reduce((sum, f) => sum + (counts[f.id] ?? 0), 0);
+        }
         // Sum all feeds' unread counts, filtered by contentType
         return feeds
           .filter((f) => f.type === contentType)
@@ -1966,7 +2012,7 @@ export function EntryList({
       case "favorites":
         return 0;
     }
-  }, [unreadCounts, selection, feeds, folders, contentType]);
+  }, [unreadCounts, selection, feeds, folders, contentType, recommendation]);
 
   // filterValue 见文件上方，用于请求参数与标题判断
   // 「已静音」是回看视图：标题跟着变，并给一行说明（这条视图里看到的不是新内容，而是被规则收起来的）
@@ -2032,6 +2078,7 @@ export function EntryList({
             Boolean(selectedEntryId)
           }
           title={headerTitle}
+          titleHint={recommendedHint}
           subtitle={headerSubtitle}
           onBackFromFeedJump={feedJumpBackHref ? onBackFromFeedJump : undefined}
           unreadCount={
@@ -2220,7 +2267,10 @@ export function EntryList({
           ) : entries.length === 0 ? (
             <div className="flex h-full w-full flex-col">
               <div className="min-h-0 flex-1">
-                <EntryListEmpty documentScroll={usesDocumentScroll} />
+                <EntryListEmpty
+                  documentScroll={usesDocumentScroll}
+                  message={isRecommendedView ? t("recommended.empty") : undefined}
+                />
               </div>
               {!mutedOnly && (
                 <FoldedEntriesFooter
@@ -2256,7 +2306,7 @@ export function EntryList({
                     onCloseEntry={onCloseEntry}
                     granularity={timelineGranularity}
                     collapse={timelineCollapse}
-                    autoExpandLong={expandLongByView?.[contentType] ?? false}
+                    autoExpandLong={expandLongByView?.[recordKey] ?? false}
                     timeBasis={timelineTimeBasis}
                     autoSingleSide={timelineAutoSingleSide}
                     bodyOnHover={notificationBodyOnHover}
@@ -2276,7 +2326,7 @@ export function EntryList({
                     onCloseEntry={onCloseEntry}
                     granularity={timelineGranularity}
                     collapse={timelineCollapse}
-                    autoExpandLong={expandLongByView?.[contentType] ?? false}
+                    autoExpandLong={expandLongByView?.[recordKey] ?? false}
                     timeBasis={timelineTimeBasis}
                     autoSingleSide={timelineAutoSingleSide}
                     bodyOnHover={notificationBodyOnHover}
@@ -2452,7 +2502,7 @@ export function EntryList({
                         social={isSocialView}
                         deferSocialOffscreen={false}
                         fetchReadable={fetchReadableEnabled}
-                        autoExpandLong={expandLongByView?.[contentType] ?? false}
+                        autoExpandLong={expandLongByView?.[recordKey] ?? false}
                         isMobile={isMobile}
                         onLongPress={handleEntryLongPress}
                         onSelectFeedFromEntry={onSelectFeedFromEntry}
@@ -2504,7 +2554,7 @@ export function EntryList({
                       targetLanguage={targetLanguage}
                       social={isSocialView}
                       fetchReadable={fetchReadableEnabled}
-                      autoExpandLong={expandLongByView?.[contentType] ?? false}
+                      autoExpandLong={expandLongByView?.[recordKey] ?? false}
                       isMobile={isMobile}
                       onLongPress={handleEntryLongPress}
                       onSelectFeedFromEntry={onSelectFeedFromEntry}
@@ -2715,7 +2765,13 @@ function EntryListSkeleton() {
   );
 }
 
-function EntryListEmpty({ documentScroll = false }: { documentScroll?: boolean }) {
+function EntryListEmpty({
+  documentScroll = false,
+  message,
+}: {
+  documentScroll?: boolean;
+  message?: string;
+}) {
   const { t } = useTranslation();
   // 对齐 Nextflux 的 EmptyPlaceholder：图标 + 文案，整体压暗到 60%。
   // 只有移动端（document 滚动）需要兜一条 min-h：那时外层只有 min-height、没有确定高度，
@@ -2729,7 +2785,7 @@ function EntryListEmpty({ documentScroll = false }: { documentScroll?: boolean }
       )}
     >
       <Inbox className="size-16" strokeWidth={1.5} />
-      <p className="text-sm">{t("entry_list.no_articles")}</p>
+      <p className="text-sm">{message ?? t("entry_list.no_articles")}</p>
     </div>
   );
 }

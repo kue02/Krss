@@ -123,7 +123,8 @@ type AIService interface {
 
 	// JudgeReadingDecision 对一篇文章做阅读判定（阅读判定层 v1 §1.3）：按「质量打分」场景解析
 	// TypeSafe 提供商；只计算、不落库。场景未就绪或画像为空时返回 (nil, nil)（fail open）。
-	JudgeReadingDecision(ctx context.Context, title, content, interests, skip string) (*ReadingDecisionScore, error)
+	// learned 为行为学到的偏好短句（推荐视图 v1 · P），作为补充信号传入。
+	JudgeReadingDecision(ctx context.Context, title, content, learned string) (*ReadingDecisionScore, error)
 	// ReadingDecisionSceneReady 报告阅读判定场景是否就绪（TypeSafe 提供商可解析；画像非空由触发侧再判）。
 	ReadingDecisionSceneReady(ctx context.Context) bool
 	// JudgeIntent 判定「这篇内容是否符合这段意图描述（含排除边界）」：场景 quality 配 TypeSafe 时

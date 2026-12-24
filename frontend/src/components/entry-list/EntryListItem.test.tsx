@@ -71,6 +71,9 @@ vi.mock("@/plugins/useContributions", () => ({
 }));
 
 vi.mock("@/hooks/useEntries", () => ({
+    useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useSetInterested: () => ({ mutate: vi.fn() }),
+    useRecommendedCount: () => ({ data: { count: 0 } }),
   useMarkAsRead: () => ({ mutate: markAsRead }),
   useMarkAsStarred: () => ({ mutate: markAsStarred }),
 }));
@@ -171,6 +174,29 @@ describe("EntryListItem", () => {
     );
     expect(container.querySelector('[style*="blur(20px)"]')).not.toBeNull();
     expect(screen.queryByText("entry.r18_badge")).toBeNull();
+  });
+
+  it("非社交视图也渲染推荐理由 chip", () => {
+    render(
+      <EntryListItem
+        entry={{
+          ...entry,
+          reasons: [
+            {
+              type: "interest",
+              label: "符合画像「关注 AI、编程」",
+              impact: "positive",
+            },
+          ],
+        }}
+        feed={feed}
+        isSelected={false}
+        onClick={vi.fn()}
+      />,
+    );
+
+    const chips = screen.getByTestId("entry-reason-chips");
+    expect(chips.textContent).toContain("符合画像「关注 AI、编程」");
   });
 
   it("keeps published time outside the truncated feed title", () => {

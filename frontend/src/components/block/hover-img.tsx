@@ -17,6 +17,7 @@
  */
 
 import { useRef, useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import gsap from "gsap";
 import "@/components/block/hover-img.css";
 import { AuthedImage } from "@/components/ui/authed-image";
@@ -95,6 +96,8 @@ interface HoverImgProps {
     compact?: boolean; // New prop for compact layout
     /** 29-4：多图切换触发开关（不传 = 默认只开行上滚轮） */
     multiImageConfig?: HoverMultiImageTriggers;
+    /** 条目行右侧附加操作（krss：感兴趣 / 不感兴趣按钮） */
+    renderProjectActions?: (index: number) => ReactNode;
 }
 
 /** 生效的图片列表：imageSrcs 有东西就用它，否则退回单张 imageSrc（= 原来行为） */
@@ -103,7 +106,7 @@ function effectiveImages(project: ProjectItem): string[] {
     return [project.imageSrc];
 }
 
-export function HoverImg({ projects = defaultProjects, className, isContained = false, compact = false, multiImageConfig }: HoverImgProps) {
+export function HoverImg({ projects = defaultProjects, className, isContained = false, compact = false, multiImageConfig, renderProjectActions }: HoverImgProps) {
     const triggers = multiImageConfig ?? DEFAULT_TRIGGERS;
     const containerRef = useRef<HTMLDivElement>(null);
     const thumbnailRef = useRef<HTMLDivElement>(null);
@@ -419,6 +422,11 @@ export function HoverImg({ projects = defaultProjects, className, isContained = 
                             <span className="hover-img-title">{project.title}</span>
                         </h2>
                         <p>{project.label}</p>
+                        {renderProjectActions ? (
+                            <span className="hover-img-project-actions">
+                                {renderProjectActions(index)}
+                            </span>
+                        ) : null}
                     </div>
                 ))}
             </div>

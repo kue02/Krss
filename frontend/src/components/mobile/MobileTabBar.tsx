@@ -2,22 +2,25 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { useFeeds } from "@/hooks/useFeeds";
-import { useUnreadCounts } from "@/hooks/useEntries";
+import { useRecommendedCount, useUnreadCounts } from "@/hooks/useEntries";
 import { BookmarkIcon } from "@/components/ui/icons";
 import {
   CONTENT_TYPE_ORDER,
   contentTypeMeta,
+  recommendedMeta,
 } from "@/lib/content-type-meta";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { setMobileTabBarHidden } from "@/stores/mobile-tab-bar-store";
-import type { ContentType } from "@/types/api";
+import type { ContentType, ListViewType } from "@/types/api";
 import type { AppearanceViewType } from "@/types/settings";
 
+type MobileTabType = AppearanceViewType | "recommended";
+
 interface MobileTabBarProps {
-  contentType: ContentType;
-  /** 按外观设置顺序排列的一级视图（六种内容类型 + 收藏） */
+  contentType: ListViewType;
+  /** 按外观设置顺序排列的一级视图（六种内容类型 + 收藏）；推荐视图固定排在最前 */
   visibleViewTypes: AppearanceViewType[];
-  onSelect: (type: ContentType) => void;
+  onSelect: (type: ListViewType) => void;
   /** 收藏视图（与内容类型平级，可在外观「分类视图」里排序/隐藏） */
   favoritesActive?: boolean;
   onSelectFavorites?: () => void;
@@ -172,6 +175,7 @@ export function MobileTabBar({
 
   const { data: feeds } = useFeeds();
   const { data: unreadCountsData } = useUnreadCounts();
+  const recommendedCount = useRecommendedCount().data?.count ?? 0;
 
   const counts = useMemo(() => {
     const total: Record<ContentType, number> = {
@@ -189,11 +193,13 @@ export function MobileTabBar({
     return total;
   }, [feeds, unreadCountsData]);
 
-  const tabs: AppearanceViewType[] = visibleViewTypes.filter((type) =>
+  const visibleTabs: AppearanceViewType[] = visibleViewTypes.filter((type) =>
     type === "favorites"
       ? Boolean(onSelectFavorites)
       : CONTENT_TYPE_ORDER.includes(type),
   );
+  // 推荐视图是内置混排视图，固定排在最前，不受「隐藏内容类型」/收藏显隐影响。
+  const tabs: MobileTabType[] = ["recommended", ...visibleTabs];
   // 2026-12-24：设置里可选「之前样式 / 目前样式」（viewSwitcherStyle），桌面侧栏与移动底栏共用。
   // - 之前样式（classic）：恢复原贴底通栏，≤6 个视图按原样等分撑满；> 6 个改固定 56px
   //   宽的单行横滑轨道，视图特别多时可左右滑动，不会把每个 tab 挤成看不清的小块。
@@ -205,9 +211,9 @@ export function MobileTabBar({
   const dense = isClassic ? tabs.length > 6 : tabs.length > 5;
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<
-    Partial<Record<AppearanceViewType, HTMLButtonElement | null>>
+    Partial<Record<MobileTabType, HTMLButtonElement | null>>
   >({});
-  const activeTab: AppearanceViewType = favoritesActive
+  const activeTab: MobileTabType = favoritesActive
     ? "favorites"
     : contentType;
   const centeredOnceRef = useRef(false);
@@ -236,7 +242,54 @@ export function MobileTabBar({
 
   if (tabs.length === 0) return null;
 
-  const renderTab = (type: AppearanceViewType, widthClass: string) => {
+  const renderTab = (type: MobileTabType, widthClass: string) => {
+    if (type === "recommended") {
+      const active = !favoritesActive && contentType === "recommended";
+      const Icon = recommendedMeta.icon;
+      return (
+        <button
+          key="recommended"
+          ref={(el) => {
+            tabRefs.current.recommended = el;
+          }}
+          type="button"
+          role="tab"
+          data-testid="mobile-tab-recommended"
+          aria-selected={active}
+          aria-current={active ? "page" : undefined}
+          onClick={() => onSelect("recommended")}
+          className={cn(
+            "relative flex h-full flex-col items-center justify-center gap-0.5 outline-none transition-colors duration-200 active:scale-[0.96]",
+            widthClass,
+            active ? "text-accent" : "text-muted-foreground",
+          )}
+        >
+          <span
+            className={cn(
+              "relative flex h-8 w-12 items-center justify-center rounded-full transition-colors duration-200",
+              active && "bg-accent/12",
+            )}
+          >
+            <Icon className="size-[21px]" />
+            {recommendedCount > 0 ? (
+              <span
+                className={cn(
+                  "absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
+                  active
+                    ? "bg-accent text-accent-foreground"
+                    : "bg-default text-muted-foreground",
+                )}
+              >
+                {recommendedCount}
+              </span>
+            ) : null}
+          </span>
+          <span className="max-w-full truncate px-1 text-[10px] font-semibold leading-3">
+            {t(recommendedMeta.labelKey)}
+          </span>
+        </button>
+      );
+    }
     if (type === "favorites") {
       const active = favoritesActive;
       return (

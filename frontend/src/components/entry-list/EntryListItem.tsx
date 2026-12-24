@@ -1,6 +1,11 @@
 import { forwardRef, memo, useEffect, useRef, useState, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { EntryRuleBadge } from "./EntryRuleBadge";
+import { EntryReasonChips } from "./EntryReasonChips";
+import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "./EntryFeedbackButtons";
 import {
   ChevronDown,
   ChevronsUp,
@@ -37,7 +42,10 @@ import {
   UnreadIndicator,
   unreadRowClass,
 } from "@/components/entry-list/unread-indicator";
-import { useMarkAsRead, useMarkAsStarred } from "@/hooks/useEntries";
+import {
+  useMarkAsRead,
+  useMarkAsStarred,
+} from "@/hooks/useEntries";
 import { readToggleAction } from "@/components/entry-list/read-toggle-action";
 import {
   FeedContextMenuItems,
@@ -885,6 +893,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
 
                 {/* 条目页「一句话摘要」：只在列表卡片出现，正文页不挂 */}
                 <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
+                <EntryReasonChips reasons={entry.reasons} />
 
                 {/* 正文：纯文字 + 300px 折叠（Folo 的 CollapsedSocialMediaItem）。
                     47-5：这里只放「正文段」，引文段在下面的图片画廊之后再渲染。 */}
@@ -1067,7 +1076,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                   )}
                 </div>
 
-                {/* 底部元信息 */}
+                {/* 底部元信息：阅读时长 + 感兴趣 / 不感兴趣（桌面悬停浮现、移动端常显）+ 原文/复制 */}
                 <div className="mt-2 flex items-center gap-3 text-[11px] text-muted-foreground">
                   {readingTime && (
                     <span className="flex items-center gap-1">
@@ -1075,29 +1084,35 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                       {readingTime}
                     </span>
                   )}
-                  {entry.url && (
-                    <span className="ml-auto flex items-center gap-2">
-                      <a
-                        href={entry.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="transition-colors duration-200 hover:text-foreground"
-                        onClick={(event) => event.stopPropagation()}
-                      >
-                        {t("entry.open_original")}
-                      </a>
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          void copyToClipboard(entry.url!, t("entry.copied_link"), t("actions.copy_failed"));
-                        }}
-                        className="transition-colors duration-200 hover:text-foreground"
-                      >
-                        {t("entry.copy_link")}
-                      </button>
-                    </span>
-                  )}
+                  <span className="ml-auto flex items-center gap-2">
+                    <EntryFeedbackButtons
+                      entry={entry}
+                      className={entryFeedbackHoverClass}
+                    />
+                    {entry.url && (
+                      <>
+                        <a
+                          href={entry.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="transition-colors duration-200 hover:text-foreground"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          {t("entry.open_original")}
+                        </a>
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void copyToClipboard(entry.url!, t("entry.copied_link"), t("actions.copy_failed"));
+                          }}
+                          className="transition-colors duration-200 hover:text-foreground"
+                        >
+                          {t("entry.copy_link")}
+                        </button>
+                      </>
+                    )}
+                  </span>
                 </div>
                 </R18Blur>
               </div>
@@ -1268,6 +1283,12 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
 
               {/* 条目页「一句话摘要」：标题下、正文摘要上，只在列表卡片出现 */}
               <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
+              {/* 推荐理由标签：非社媒卡片同样要显示（推荐视图混排文章/播客等） */}
+              {entry.reasons && entry.reasons.length > 0 && (
+                <div className="mt-1">
+                  <EntryReasonChips reasons={entry.reasons} />
+                </div>
+              )}
 
               {/* 摘要（行数可在 设置 → 外观 里调，0 = 不显示） */}
               {displaySummary && cardPreviewLines > 0 && !isExpanded && (
@@ -1290,13 +1311,19 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                 </div>
               )}
 
-              {/* 阅读时长 */}
-              {readingTime && (
-                <div className="mt-1 flex items-center gap-1 pt-1 text-xs text-muted-foreground/80">
-                  <Clock className="size-3 shrink-0" />
-                  <span className="line-clamp-1">{readingTime}</span>
-                </div>
-              )}
+              {/* 阅读时长 + 感兴趣 / 不感兴趣（桌面悬停浮现、移动端常显） */}
+              <div className="mt-1 flex min-h-7 items-center gap-1 pt-1 text-xs text-muted-foreground/80">
+                {readingTime && (
+                  <>
+                    <Clock className="size-3 shrink-0" />
+                    <span className="line-clamp-1">{readingTime}</span>
+                  </>
+                )}
+                <EntryFeedbackButtons
+                  entry={entry}
+                  className={cn("ml-auto", entryFeedbackHoverClass)}
+                />
+              </div>
               {/* issue #12 阶段二：已打分才显示质量标记 */}
               <QualityBadges entryId={entry.id} className="mt-1" />
               </div>

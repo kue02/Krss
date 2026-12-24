@@ -287,7 +287,7 @@ describe("NotificationCards · 折叠 / 展开（15-3）", () => {
       // 收起回到预览态
       const collapse = full!
         .closest("[data-timeline-row]")!
-        .querySelector<HTMLButtonElement>("button");
+        .querySelector<HTMLButtonElement>("[data-timeline-collapse]");
       fireEvent.click(collapse!);
       expect(
         container.querySelector("[data-timeline-full='a']"),
@@ -395,7 +395,7 @@ describe("NotificationCards · 长贴自动展开（与社交视图同语义）"
       const collapse = container
         .querySelector("[data-timeline-full='long']")!
         .closest("[data-timeline-row]")!
-        .querySelector<HTMLButtonElement>("button")!;
+        .querySelector<HTMLButtonElement>("[data-timeline-collapse]")!;
       fireEvent.click(collapse);
       // 回到预览态：按档位钳制（自动展开的记忆只管「不再自动弹开」，
       // 用户点「展开全文」仍可手动再展开）
@@ -478,7 +478,7 @@ describe("NotificationCards · 与列表的契约", () => {
     const collapse = container
       .querySelector("[data-timeline-full='a']")!
       .closest("[data-timeline-row]")!
-      .querySelector<HTMLButtonElement>("button")!;
+      .querySelector<HTMLButtonElement>("[data-timeline-collapse]")!;
     fireEvent.click(collapse);
     expect(onCloseEntry).toHaveBeenCalledTimes(1);
   });

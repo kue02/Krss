@@ -21,6 +21,10 @@ import { R18Blur } from "@/components/r18/R18Blur";
 import { useMobileLongPress } from "@/hooks/useMobileLongPress";
 import { useTranslationStore } from "@/stores/translation-store";
 import { MachineTranslatedBadge } from "@/components/entry-list/machine-translated-badge";
+import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "@/components/entry-list/EntryFeedbackButtons";
 import { canHoverPreview, HOVER_DELAY_MS, startMutedPreview } from "./hover-preview";
 import { formatDuration } from "./video-duration";
 import type { Entry, Feed } from "@/types/api";
@@ -338,6 +342,8 @@ export const VideoCard = memo(function VideoCard({
               ) : (
                 <FeedIcon className="mr-1.5 size-4 shrink-0 text-muted-foreground/50" />
               )}
+              {/* 源名缩短时不抢占整行：紧跟图标/作者，时间紧随其后贴在一起；
+                  反馈按钮 shrink-0 排在时间之后。不要改回 flex-1，否则时间会被顶到行尾。 */}
               <span
                 {...sourceProps}
                 className={cn("truncate", sourceProps?.className)}
@@ -346,10 +352,16 @@ export const VideoCard = memo(function VideoCard({
               </span>
               {publishedAt && (
                 <>
-                  <span className="mx-1.5 text-muted-foreground/50">·</span>
+                  <span className="mx-1.5 shrink-0 text-muted-foreground/50">
+                    ·
+                  </span>
                   <span className="shrink-0">{publishedAt}</span>
                 </>
               )}
+              <EntryFeedbackButtons
+                entry={entry}
+                className={cn("ml-1", entryFeedbackHoverClass)}
+              />
             </div>
           </div>
           </R18Blur>

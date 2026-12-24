@@ -40,16 +40,17 @@ func (r *entryAIDecisionRepository) Save(ctx context.Context, d model.EntryAIDec
 	_, err := r.db.ExecContext(
 		ctx,
 		`INSERT INTO entry_ai_decision
-			(entry_id, want, skip_prob, confidence, model, profile_hash, decided_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)
+			(entry_id, want, skip_prob, confidence, model, profile_hash, topic, decided_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(entry_id) DO UPDATE SET
 		   want = excluded.want,
 		   skip_prob = excluded.skip_prob,
 		   confidence = excluded.confidence,
 		   model = excluded.model,
 		   profile_hash = excluded.profile_hash,
+		   topic = excluded.topic,
 		   decided_at = excluded.decided_at`,
-		d.EntryID, d.Want, d.SkipProb, d.Confidence, d.Model, d.ProfileHash, now,
+		d.EntryID, d.Want, d.SkipProb, d.Confidence, d.Model, d.ProfileHash, d.Topic, now,
 	)
 	return err
 }
@@ -72,7 +73,7 @@ func (r *entryAIDecisionRepository) GetByEntryIDs(ctx context.Context, entryIDs 
 		}
 	}
 
-	query := `SELECT entry_id, want, skip_prob, confidence, model, profile_hash, decided_at
+	query := `SELECT entry_id, want, skip_prob, confidence, model, profile_hash, topic, decided_at
 		          FROM entry_ai_decision WHERE entry_id IN (`
 	args := make([]interface{}, 0, len(ids))
 	for i, id := range ids {
@@ -97,7 +98,7 @@ func (r *entryAIDecisionRepository) GetByEntryIDs(ctx context.Context, entryIDs 
 		)
 		if err := rows.Scan(
 			&d.EntryID, &d.Want, &d.SkipProb, &d.Confidence,
-			&d.Model, &d.ProfileHash, &decidedAtStr,
+			&d.Model, &d.ProfileHash, &d.Topic, &decidedAtStr,
 		); err != nil {
 			return nil, err
 		}

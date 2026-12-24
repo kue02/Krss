@@ -327,6 +327,13 @@ definitions:
       translations:
         type: integer
     type: object
+  internal_handler.clearLearnedResponse:
+    properties:
+      learned:
+        type: string
+      learnedAt:
+        type: string
+    type: object
   internal_handler.createFeedRequest:
     properties:
       folderId:
@@ -478,12 +485,23 @@ definitions:
         type: boolean
       id:
         type: string
+      interested:
+        description: 阅读反馈信号（推荐视图 v1）：感兴趣 / 不感兴趣 / 读完 / 最近打开时间 / 累计打开次数。
+        type: boolean
       muted:
         description: Muted 条目是被过滤规则静音的（列表默认隐藏，可在「已静音」里回看）。
         type: boolean
+      notInterested:
+        type: boolean
+      openCount:
+        type: integer
+      openedAt:
+        type: string
       publishedAt:
         type: string
       read:
+        type: boolean
+      readCompleted:
         type: boolean
       readableContent:
         type: string
@@ -1066,6 +1084,24 @@ definitions:
       status:
         type: string
     type: object
+  internal_handler.interestedResponse:
+    properties:
+      entryId:
+        type: string
+      interested:
+        type: boolean
+    type: object
+  internal_handler.learnProfileResponse:
+    properties:
+      learned:
+        type: string
+      learnedAt:
+        type: string
+      negative:
+        type: integer
+      positive:
+        type: integer
+    type: object
   internal_handler.loginRequest:
     properties:
       identifier:
@@ -1370,6 +1406,27 @@ definitions:
       success:
         type: boolean
     type: object
+  internal_handler.notInterestedRequest:
+    properties:
+      value:
+        type: boolean
+    type: object
+  internal_handler.notInterestedResponse:
+    properties:
+      entryId:
+        type: string
+      notInterested:
+        type: boolean
+    type: object
+  internal_handler.openEntryResponse:
+    properties:
+      entryId:
+        type: string
+      openCount:
+        type: integer
+      openedAt:
+        type: string
+    type: object
   internal_handler.pluginCatalogItem:
     properties:
       actions:
@@ -1589,23 +1646,25 @@ definitions:
       limit:
         type: integer
     type: object
+  internal_handler.readCompleteResponse:
+    properties:
+      entryId:
+        type: string
+      read:
+        type: boolean
+      readCompleted:
+        type: boolean
+    type: object
   internal_handler.readableContentResponse:
     properties:
       readableContent:
         type: string
     type: object
-  internal_handler.readingProfileRequest:
-    properties:
-      interests:
-        type: string
-      skip:
-        type: string
-    type: object
   internal_handler.readingProfileResponse:
     properties:
-      interests:
+      learned:
         type: string
-      skip:
+      learnedAt:
         type: string
     type: object
   internal_handler.refreshStatusResponse:
@@ -3497,8 +3556,8 @@ paths:
       - ai
   /ai/reading-profile:
     get:
-      description: Return the saved reading profile (interests / skip), empty strings
-        when unset.
+      description: Return the auto-generated reading profile (learned / learnedAt),
+        empty when unset.
       produces:
       - application/json
       responses:
@@ -3513,25 +3572,17 @@ paths:
       summary: Get reading profile
       tags:
       - ai
-    put:
-      consumes:
-      - application/json
-      description: Save the reading profile; both segments are trimmed before persistence.
-        Each segment must be at most 4000 runes.
-      parameters:
-      - description: Reading profile
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/internal_handler.readingProfileRequest'
+  /ai/reading-profile/learn:
+    post:
+      description: Summarize preferences from recent feedback into the learned profile
+        segment; failures leave the old value untouched.
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.readingProfileResponse'
+            $ref: '#/definitions/internal_handler.learnProfileResponse'
         "400":
           description: Bad Request
           schema:
@@ -3540,7 +3591,24 @@ paths:
           description: Internal Server Error
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
-      summary: Save reading profile
+      summary: Learn reading profile from behavior
+      tags:
+      - ai
+  /ai/reading-profile/learned:
+    delete:
+      description: Remove the behavior-learned preference segment and its timestamp.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.clearLearnedResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Clear learned profile
       tags:
       - ai
   /ai/summaries/{entryId}:
@@ -4795,6 +4863,30 @@ paths:
       summary: Create a Zhihu web login QR code
       tags:
       - proxy
+  /api/video/zhihu/login/qrcode/resume:
+    post:
+      parameters:
+      - description: previous qrcode key
+        in: query
+        name: key
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.zhihuLoginQRCodeResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Resume Zhihu web login QR code after security verification
+      tags:
+      - proxy
   /auth/login:
     post:
       consumes:
@@ -5012,7 +5104,8 @@ paths:
         in: query
         name: contentType
         type: string
-      - description: Only return unread entries
+      - description: 'Only return unread entries (for recommended: false returns all
+          7-day entries)'
         in: query
         name: unreadOnly
         type: boolean
@@ -5028,7 +5121,8 @@ paths:
         in: query
         name: mutedOnly
         type: boolean
-      - description: Only return entries folded by filter rules
+      - description: 'Only return entries folded by filter rules (for recommended:
+          7-day recommended-scope folded entries)'
         in: query
         name: foldedOnly
         type: boolean
@@ -5106,6 +5200,105 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: Fetch readable content
+      tags:
+      - entries
+  /entries/{id}/interested:
+    post:
+      consumes:
+      - application/json
+      description: Set/clear the interested flag; true also marks the entry read and
+        clears not-interested; false only clears the flag.
+      parameters:
+      - description: Entry ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Interested value
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.notInterestedRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.interestedResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Toggle interested flag
+      tags:
+      - entries
+  /entries/{id}/not-interested:
+    post:
+      consumes:
+      - application/json
+      description: Set/clear the not-interested flag; true also marks the entry read
+        and clears interested; false only clears the flag.
+      parameters:
+      - description: Entry ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Not-interested value
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.notInterestedRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.notInterestedResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Toggle not-interested flag
+      tags:
+      - entries
+  /entries/{id}/open:
+    post:
+      description: Record an entry detail open (increments open_count, refreshes opened_at)
+      parameters:
+      - description: Entry ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.openEntryResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Mark entry opened
       tags:
       - entries
   /entries/{id}/original-site:
@@ -5193,6 +5386,33 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: Update read status
+      tags:
+      - entries
+  /entries/{id}/read-complete:
+    post:
+      description: Mark an entry as read-completed (also marks it read; idempotent)
+      parameters:
+      - description: Entry ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.readCompleteResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Mark entry read completed
       tags:
       - entries
   /entries/{id}/starred:
@@ -5292,7 +5512,7 @@ paths:
         in: query
         name: contentType
         type: string
-      - description: Unread only
+      - description: 'Unread only (for recommended: false returns all 7-day entries)'
         in: query
         name: unreadOnly
         type: boolean
@@ -5312,7 +5532,8 @@ paths:
         in: query
         name: mutedOnly
         type: boolean
-      - description: Folded only
+      - description: 'Folded only (for recommended: 7-day recommended-scope folded
+          entries)'
         in: query
         name: foldedOnly
         type: boolean

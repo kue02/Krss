@@ -1071,11 +1071,13 @@ export function EntryContentHeader({
   };
 
   // 「更多」菜单的内容：按配置顺序，过滤掉当前不可用的项。
-  const moreMenuItems = toolbarItems
-    .filter((item) => item.placement === "more")
-    .map((item) => ({ id: item.id, node: renderToolbarMenuItem(item.id) }))
-    .filter((entry) => entry.node !== null)
-    .map((entry) => <Fragment key={entry.id}>{entry.node}</Fragment>);
+  const moreMenuItems = [
+    ...toolbarItems
+      .filter((item) => item.placement === "more")
+      .map((item) => ({ id: item.id, node: renderToolbarMenuItem(item.id) }))
+      .filter((entry) => entry.node !== null)
+      .map((entry) => <Fragment key={entry.id}>{entry.node}</Fragment>),
+  ];
 
   return (
     <div

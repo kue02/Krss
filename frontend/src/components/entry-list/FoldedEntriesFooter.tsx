@@ -3,6 +3,10 @@ import { ChevronDown, ChevronUp, LoaderCircle } from "lucide-react";
 import type { Entry, Feed } from "@/types/api";
 import { cn } from "@/lib/utils";
 import { EntryRuleBadge } from "./EntryRuleBadge";
+import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "./EntryFeedbackButtons";
 
 interface FoldedEntriesFooterProps {
   count: number;
@@ -75,16 +79,19 @@ export function FoldedEntriesFooter({
                 const feed = feeds.get(entry.feedId);
                 const active = entry.id === selectedEntryId;
                 return (
-                  <li key={entry.id}>
+                  <li
+                    key={entry.id}
+                    className={cn(
+                      "group flex items-start gap-1 transition-colors duration-150 hover:bg-item-hover",
+                      active && "bg-item-hover",
+                    )}
+                  >
                     <button
                       type="button"
                       data-testid="folded-entry-row"
                       data-entry-id={entry.id}
                       onClick={() => onSelectEntry(entry.id)}
-                      className={cn(
-                        "flex w-full flex-col gap-1 px-3 py-2.5 text-left transition-colors duration-150 hover:bg-item-hover",
-                        active && "bg-item-hover",
-                      )}
+                      className="flex min-w-0 flex-1 flex-col gap-1 px-3 py-2.5 text-left"
                     >
                       <span
                         className={cn(
@@ -106,6 +113,13 @@ export function FoldedEntriesFooter({
                         )}
                       </span>
                     </button>
+                    <EntryFeedbackButtons
+                      entry={entry}
+                      className={cn(
+                        "mr-2 mt-2.5 self-start",
+                        entryFeedbackHoverClass,
+                      )}
+                    />
                   </li>
                 );
               })}

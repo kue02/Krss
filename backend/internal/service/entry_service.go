@@ -78,6 +78,14 @@ type EntryService interface {
 	MarkAsRead(ctx context.Context, id int64, read bool) error
 	MarkManyAsRead(ctx context.Context, ids []int64, read bool) error
 	MarkAsStarred(ctx context.Context, id int64, starred bool) error
+	// MarkOpened 记录一次详情打开：open_count 累加、opened_at 刷新；返回最新计数与时间。
+	MarkOpened(ctx context.Context, id int64) (openCount int, openedAt time.Time, err error)
+	// MarkReadComplete 标记读完（同时标已读，幂等）。
+	MarkReadComplete(ctx context.Context, id int64) error
+	// MarkInterested 置/清「感兴趣」（true 同时标已读、清不感兴趣；false 仅撤销）。
+	MarkInterested(ctx context.Context, id int64, value bool) error
+	// MarkNotInterested 置/清「不感兴趣」（true 同时标已读、清感兴趣；false 仅撤销）。
+	MarkNotInterested(ctx context.Context, id int64, value bool) error
 	// Unmute 取消单条条目的静音（规则写上去的标记由用户手动反悔）：清 muted/filter_id 并退回未读。
 	Unmute(ctx context.Context, id int64) error
 	MarkAllAsRead(ctx context.Context, feedID *int64, folderID *int64, contentType *string) error
@@ -659,6 +667,67 @@ func (s *entryService) MarkAsStarred(ctx context.Context, id int64, starred bool
 		return err
 	}
 	logger.Info("entry starred updated", "module", "service", "action", "update", "resource", "entry", "result", "ok", "entry_id", id, "starred", starred)
+	return nil
+}
+
+// MarkOpened 记录一次详情打开（幂等语义：每次调用累加计数）。
+func (s *entryService) MarkOpened(ctx context.Context, id int64) (int, time.Time, error) {
+	if _, err := s.entries.GetByID(ctx, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, time.Time{}, ErrNotFound
+		}
+		return 0, time.Time{}, err
+	}
+	openCount, openedAt, err := s.entries.MarkOpened(ctx, id)
+	if err != nil {
+		logger.Error("entry mark opened failed", "module", "service", "action", "update", "resource", "entry", "result", "failed", "entry_id", id, "error", err)
+		return 0, time.Time{}, err
+	}
+	return openCount, openedAt, nil
+}
+
+// MarkReadComplete 标记读完（同时标已读，幂等）。
+func (s *entryService) MarkReadComplete(ctx context.Context, id int64) error {
+	if _, err := s.entries.GetByID(ctx, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if err := s.entries.MarkReadComplete(ctx, id); err != nil {
+		logger.Error("entry mark read-completed failed", "module", "service", "action", "update", "resource", "entry", "result", "failed", "entry_id", id, "error", err)
+		return err
+	}
+	return nil
+}
+
+// MarkInterested 置/清「感兴趣」：true 同时标已读并清不感兴趣；false 仅撤销。
+func (s *entryService) MarkInterested(ctx context.Context, id int64, value bool) error {
+	if _, err := s.entries.GetByID(ctx, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if err := s.entries.SetInterested(ctx, id, value); err != nil {
+		logger.Error("entry mark interested failed", "module", "service", "action", "update", "resource", "entry", "result", "failed", "entry_id", id, "value", value, "error", err)
+		return err
+	}
+	return nil
+}
+
+// MarkNotInterested 置/清「不感兴趣」：true 同时标已读并清感兴趣；false 仅撤销。
+func (s *entryService) MarkNotInterested(ctx context.Context, id int64, value bool) error {
+	if _, err := s.entries.GetByID(ctx, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if err := s.entries.SetNotInterested(ctx, id, value); err != nil {
+		logger.Error("entry mark not-interested failed", "module", "service", "action", "update", "resource", "entry", "result", "failed", "entry_id", id, "value", value, "error", err)
+		return err
+	}
 	return nil
 }
 

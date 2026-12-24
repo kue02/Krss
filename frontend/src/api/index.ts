@@ -8,6 +8,7 @@ import type {
   Feed,
   FeedPreview,
   Folder,
+  ListViewType,
   PodcastProgressResponse,
   PodcastTranscriptGenerationRequest,
   PodcastTranscriptJob,
@@ -957,7 +958,7 @@ export async function updateEntryStarred(
 }
 
 export async function getStarredCount(
-  contentType?: ContentType,
+  contentType?: ListViewType,
 ): Promise<StarredCountResponse> {
   // contentType：侧栏「只显示当前内容类型的星标」那一档的数
   const query = contentType ? `?contentType=${encodeURIComponent(contentType)}` : "";
@@ -969,7 +970,7 @@ export async function getStarredCount(
  * 后端一次扫描算出全部视图的数，所以侧栏只发一个请求。
  */
 export async function getViewCounts(
-  contentType?: ContentType,
+  contentType?: ListViewType,
 ): Promise<ViewCountsResponse> {
   const query = contentType ? `?contentType=${encodeURIComponent(contentType)}` : "";
   return request<ViewCountsResponse>(`/api/filters/view-counts${query}`);
@@ -1184,10 +1185,12 @@ export async function rescoreEntryQuality(id: string): Promise<void> {
 
 // ---------- 阅读判定层（阅读画像 + 值得读分组） ----------
 
-/** 阅读画像：两段自然语言（想看什么 / 不想看什么）；两段都空 = 不判定。 */
+/** 阅读画像：只读的自动画像（由阅读记录归纳，想看 / 不想看两面）；空 = 尚未学习（不判定）。 */
 export interface ReadingProfile {
-  interests: string;
-  skip: string;
+  /** 从阅读记录归纳出的行为画像（后端生成，可被重新生成 / 清空）；空 = 尚未学习 */
+  learned?: string;
+  /** 学习画像最近更新时间（RFC3339）；空 = 尚未学习 */
+  learnedAt?: string;
 }
 
 /** 单条条目的阅读判定结果（只读；未判定的条目不出现在返回里）。 */
@@ -1200,19 +1203,80 @@ export interface DecisionLabel {
   confidence: number;
 }
 
-/** 读取阅读画像（GET /api/ai/reading-profile）。两段都空表示尚未配置。 */
+/** 读取自动阅读画像（GET /api/ai/reading-profile）。learned 为空表示尚未学习。 */
 export async function getReadingProfile(): Promise<ReadingProfile> {
   return request<ReadingProfile>("/api/ai/reading-profile");
 }
 
-/** 保存阅读画像（PUT /api/ai/reading-profile）；每段 ≤4000 字由后端校验。 */
-export async function saveReadingProfile(
-  profile: ReadingProfile,
-): Promise<ReadingProfile> {
-  return request<ReadingProfile>("/api/ai/reading-profile", {
-    method: "PUT",
-    body: JSON.stringify(profile),
-  });
+/**
+ * 打开条目详情埋点：`open_count++`、`opened_at=now`（幂等）。
+ * 失败静默不打断阅读；每会话每条只调一次由调用方去重。
+ */
+export async function openEntry(
+  id: string,
+): Promise<{ entryId: string; openCount: number; openedAt: string }> {
+  return request<{ entryId: string; openCount: number; openedAt: string }>(
+    `/api/entries/${id}/open`,
+    { method: "POST" },
+  );
+}
+
+/** 读完埋点：`read_completed=1` 且 `read=1`（幂等）；失败静默。 */
+export async function markEntryReadComplete(
+  id: string,
+): Promise<{ entryId: string; readCompleted: boolean; read: boolean }> {
+  return request<{ entryId: string; readCompleted: boolean; read: boolean }>(
+    `/api/entries/${id}/read-complete`,
+    { method: "POST" },
+  );
+}
+
+/** 不感兴趣（可撤销）：置/清 `not_interested`；置真同时标已读，不删条目。 */
+export async function setEntryNotInterested(
+  id: string,
+  value: boolean,
+): Promise<{ entryId: string; notInterested: boolean }> {
+  return request<{ entryId: string; notInterested: boolean }>(
+    `/api/entries/${id}/not-interested`,
+    { method: "POST", body: JSON.stringify({ value }) },
+  );
+}
+
+/** 感兴趣（可撤销）：置/清 `interested`；置真同时标已读，并与不感兴趣互斥。 */
+export async function setEntryInterested(
+  id: string,
+  value: boolean,
+): Promise<{ entryId: string; interested: boolean }> {
+  return request<{ entryId: string; interested: boolean }>(
+    `/api/entries/${id}/interested`,
+    { method: "POST", body: JSON.stringify({ value }) },
+  );
+}
+
+/** 从阅读记录学习画像（手动重学）；失败后端不动旧值，前端保留旧文本并报错。 */
+export async function learnReadingProfile(): Promise<{
+  learned: string;
+  learnedAt: string;
+  positive: number;
+  negative: number;
+}> {
+  return request<{
+    learned: string;
+    learnedAt: string;
+    positive: number;
+    negative: number;
+  }>("/api/ai/reading-profile/learn", { method: "POST" });
+}
+
+/** 清空自动画像（回到冷启动：learned 为空 = 无画像）。 */
+export async function clearReadingProfileLearned(): Promise<{
+  learned: string;
+  learnedAt: string;
+}> {
+  return request<{ learned: string; learnedAt: string }>(
+    "/api/ai/reading-profile/learned",
+    { method: "DELETE" },
+  );
 }
 
 /**

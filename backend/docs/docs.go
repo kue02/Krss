@@ -400,7 +400,7 @@ const docTemplate = `{
         },
         "/ai/reading-profile": {
             "get": {
-                "description": "Return the saved reading profile (interests / skip), empty strings when unset.",
+                "description": "Return the auto-generated reading profile (learned / learnedAt), empty when unset.",
                 "produces": [
                     "application/json"
                 ],
@@ -422,41 +422,55 @@ const docTemplate = `{
                         }
                     }
                 }
-            },
-            "put": {
-                "description": "Save the reading profile; both segments are trimmed before persistence. Each segment must be at most 4000 runes.",
-                "consumes": [
-                    "application/json"
-                ],
+            }
+        },
+        "/ai/reading-profile/learn": {
+            "post": {
+                "description": "Summarize preferences from recent feedback into the learned profile segment; failures leave the old value untouched.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "ai"
                 ],
-                "summary": "Save reading profile",
-                "parameters": [
-                    {
-                        "description": "Reading profile",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.readingProfileRequest"
-                        }
-                    }
-                ],
+                "summary": "Learn reading profile from behavior",
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/internal_handler.readingProfileResponse"
+                            "$ref": "#/definitions/internal_handler.learnProfileResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/reading-profile/learned": {
+            "delete": {
+                "description": "Remove the behavior-learned preference segment and its timestamp.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Clear learned profile",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.clearLearnedResponse"
                         }
                     },
                     "500": {
@@ -2319,6 +2333,43 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/video/zhihu/login/qrcode/resume": {
+            "post": {
+                "tags": [
+                    "proxy"
+                ],
+                "summary": "Resume Zhihu web login QR code after security verification",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "previous qrcode key",
+                        "name": "key",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.zhihuLoginQRCodeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/auth/login": {
             "post": {
                 "description": "Authenticate a user with username or email and get a JWT token",
@@ -2658,7 +2709,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
-                        "description": "Only return unread entries",
+                        "description": "Only return unread entries (for recommended: false returns all 7-day entries)",
                         "name": "unreadOnly",
                         "in": "query"
                     },
@@ -2682,7 +2733,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
-                        "description": "Only return entries folded by filter rules",
+                        "description": "Only return entries folded by filter rules (for recommended: 7-day recommended-scope folded entries)",
                         "name": "foldedOnly",
                         "in": "query"
                     },
@@ -2778,7 +2829,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
-                        "description": "Unread only",
+                        "description": "Unread only (for recommended: false returns all 7-day entries)",
                         "name": "unreadOnly",
                         "in": "query"
                     },
@@ -2808,7 +2859,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
-                        "description": "Folded only",
+                        "description": "Folded only (for recommended: 7-day recommended-scope folded entries)",
                         "name": "foldedOnly",
                         "in": "query"
                     }
@@ -3017,6 +3068,153 @@ const docTemplate = `{
                 }
             }
         },
+        "/entries/{id}/interested": {
+            "post": {
+                "description": "Set/clear the interested flag; true also marks the entry read and clears not-interested; false only clears the flag.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Toggle interested flag",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Interested value",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.notInterestedRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.interestedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/entries/{id}/not-interested": {
+            "post": {
+                "description": "Set/clear the not-interested flag; true also marks the entry read and clears interested; false only clears the flag.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Toggle not-interested flag",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Not-interested value",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.notInterestedRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.notInterestedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/entries/{id}/open": {
+            "post": {
+                "description": "Record an entry detail open (increments open_count, refreshes opened_at)",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Mark entry opened",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.openEntryResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/entries/{id}/original-site": {
             "get": {
                 "description": "Render original site HTML for iframe embedding (plugin-backed hosts only)",
@@ -3130,6 +3328,47 @@ const docTemplate = `{
                 "responses": {
                     "204": {
                         "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/entries/{id}/read-complete": {
+            "post": {
+                "description": "Mark an entry as read-completed (also marks it read; idempotent)",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Mark entry read completed",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.readCompleteResponse"
+                        }
                     },
                     "400": {
                         "description": "Bad Request",
@@ -6933,6 +7172,17 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.clearLearnedResponse": {
+            "type": "object",
+            "properties": {
+                "learned": {
+                    "type": "string"
+                },
+                "learnedAt": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.createFeedRequest": {
             "type": "object",
             "properties": {
@@ -7161,14 +7411,30 @@ const docTemplate = `{
                 "id": {
                     "type": "string"
                 },
+                "interested": {
+                    "description": "阅读反馈信号（推荐视图 v1）：感兴趣 / 不感兴趣 / 读完 / 最近打开时间 / 累计打开次数。",
+                    "type": "boolean"
+                },
                 "muted": {
                     "description": "Muted 条目是被过滤规则静音的（列表默认隐藏，可在「已静音」里回看）。",
                     "type": "boolean"
+                },
+                "notInterested": {
+                    "type": "boolean"
+                },
+                "openCount": {
+                    "type": "integer"
+                },
+                "openedAt": {
+                    "type": "string"
                 },
                 "publishedAt": {
                     "type": "string"
                 },
                 "read": {
+                    "type": "boolean"
+                },
+                "readCompleted": {
                     "type": "boolean"
                 },
                 "readableContent": {
@@ -8049,6 +8315,34 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.interestedResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "interested": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "internal_handler.learnProfileResponse": {
+            "type": "object",
+            "properties": {
+                "learned": {
+                    "type": "string"
+                },
+                "learnedAt": {
+                    "type": "string"
+                },
+                "negative": {
+                    "type": "integer"
+                },
+                "positive": {
+                    "type": "integer"
+                }
+            }
+        },
         "internal_handler.loginRequest": {
             "type": "object",
             "properties": {
@@ -8497,6 +8791,39 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.notInterestedRequest": {
+            "type": "object",
+            "properties": {
+                "value": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "internal_handler.notInterestedResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "notInterested": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "internal_handler.openEntryResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "openCount": {
+                    "type": "integer"
+                },
+                "openedAt": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.pluginCatalogItem": {
             "type": "object",
             "properties": {
@@ -8830,6 +9157,20 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.readCompleteResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "read": {
+                    "type": "boolean"
+                },
+                "readCompleted": {
+                    "type": "boolean"
+                }
+            }
+        },
         "internal_handler.readableContentResponse": {
             "type": "object",
             "properties": {
@@ -8838,24 +9179,13 @@ const docTemplate = `{
                 }
             }
         },
-        "internal_handler.readingProfileRequest": {
-            "type": "object",
-            "properties": {
-                "interests": {
-                    "type": "string"
-                },
-                "skip": {
-                    "type": "string"
-                }
-            }
-        },
         "internal_handler.readingProfileResponse": {
             "type": "object",
             "properties": {
-                "interests": {
+                "learned": {
                     "type": "string"
                 },
-                "skip": {
+                "learnedAt": {
                     "type": "string"
                 }
             }

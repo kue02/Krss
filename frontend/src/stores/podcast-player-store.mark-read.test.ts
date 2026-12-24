@@ -4,6 +4,7 @@ const apiMocks = vi.hoisted(() => ({
   updateEntryReadStatus: vi.fn().mockResolvedValue(undefined),
   savePodcastProgress: vi.fn().mockResolvedValue(undefined),
   getPodcastProgress: vi.fn().mockResolvedValue({ progress: {} }),
+  markEntryReadComplete: vi.fn().mockResolvedValue(undefined),
 }));
 
 const settingsMock = vi.hoisted(() => ({
@@ -14,6 +15,7 @@ vi.mock("@/api", () => ({
   updateEntryReadStatus: apiMocks.updateEntryReadStatus,
   savePodcastProgress: apiMocks.savePodcastProgress,
   getPodcastProgress: apiMocks.getPodcastProgress,
+  markEntryReadComplete: apiMocks.markEntryReadComplete,
 }));
 
 vi.mock("@/hooks/useUISettings", () => ({

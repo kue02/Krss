@@ -36,6 +36,14 @@ type Entry struct {
 	// HasTranscript 列表查询时由 EXISTS 子查询带出：该集是否自带 feed 字幕来源。
 	// 只用于列表上的字幕角标，不落库；详情/刷新路径不填。
 	HasTranscript bool
+	// 阅读反馈信号（迁移 53，推荐视图 v1）：
+	// Interested 用户标「感兴趣」（正信号）；NotInterested 用户标「不感兴趣」（负信号，只从推荐候选剔除）；
+	// ReadCompleted 读完信号；OpenedAt 最近一次打开详情时间；OpenCount 累计打开次数。
+	Interested    bool
+	NotInterested bool
+	ReadCompleted bool
+	OpenedAt      *time.Time
+	OpenCount     int
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }

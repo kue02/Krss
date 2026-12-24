@@ -5,17 +5,17 @@ import { ChevronsUpDown } from "lucide-react";
 import { Ripple } from "m3-ripple";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { cn } from "@/lib/utils";
-import { contentTypeMeta } from "@/lib/content-type-meta";
+import { contentTypeMeta, recommendedMeta } from "@/lib/content-type-meta";
 import { ViewIcon } from "@/components/automation/ViewIcon";
 import { BookmarkIcon } from "@/components/ui/icons";
 import { pluginViewKey, sortPluginViews } from "@/plugins/usePluginViews";
 import type { PluginView } from "@/plugins/types";
-import type { ContentType } from "@/types/api";
+import type { ContentType, ListViewType } from "@/types/api";
 import type { AppearanceViewType } from "@/types/settings";
 import { feedItemStyles, sidebarItemIconStyles } from "./styles";
 
 interface ContentTypeSwitcherProps {
-  contentType: ContentType;
+  contentType: ListViewType;
   counts: {
     article: number;
     picture: number;
@@ -24,7 +24,9 @@ interface ContentTypeSwitcherProps {
     video: number;
     podcast: number;
   };
-  onSelect: (type: ContentType) => void;
+  /** 推荐视图候选数（GET /api/entries/count?contentType=recommended）；固定排在最前，不受隐藏内容类型影响 */
+  recommendedCount?: number;
+  onSelect: (type: ListViewType) => void;
   /** 按外观设置顺序排列的一级视图（六种内容类型 + 收藏；收藏可排序/隐藏） */
   visibleViewTypes: AppearanceViewType[];
   /**
@@ -104,6 +106,7 @@ const TRIGGER_CLASS =
 export function ContentTypeSwitcher({
   contentType,
   counts,
+  recommendedCount = 0,
   onSelect,
   visibleViewTypes,
   pluginViews = [],
@@ -136,8 +139,13 @@ export function ContentTypeSwitcher({
     (type) => type !== "favorites" || onSelectFavorites !== undefined,
   );
   const visibleCount = visibleItems.length;
+  const totalViewCount = visibleCount + 1; // 固定内置推荐视图 + 可见内容类型/收藏
   const favoriteLabel = t("favorites.title");
-  const activeMeta = contentTypeMeta[contentType];
+  const recommendedActive = contentType === "recommended";
+  const RecommendedIcon = recommendedMeta.icon;
+  const activeMeta = recommendedActive
+    ? recommendedMeta
+    : contentTypeMeta[contentType as ContentType];
   const ActiveTypeIcon = activeMeta.icon;
   const activeIcon = favoritesActive ? (
     <BookmarkIcon className="size-[1.125rem]" />
@@ -149,19 +157,20 @@ export function ContentTypeSwitcher({
     : t(activeMeta.labelKey);
   const activeCount = favoritesActive
     ? favoritesCount
-    : (counts[contentType] ?? 0);
-  const contentActive = !pluginActive && !favoritesActive;
-  const switchable =
-    visibleCount > 1 || (visibleCount > 0 && pluginActive);
+    : recommendedActive
+      ? recommendedCount
+      : (counts[contentType as ContentType] ?? 0);
+  const contentActive = !pluginActive && !favoritesActive && !recommendedActive;
+  const switchable = totalViewCount > 1 || pluginActive;
   // 之前样式的分段胶囊：默认 6 个视图按原样等分撑满；> 6 个改固定 44px 宽单行横滑，
-  // 后续再加推荐 / 收藏也不会把胶囊撑爆或挤成看不清的小块。
-  const classicScrollable = visibleCount > 6;
+  // 推荐固定占一档，再加收藏也不会把胶囊撑爆或挤成看不清的小块。
+  const classicScrollable = totalViewCount > 6;
   const triggerLabel = t("content_type.switch_view_label", {
     // 名称里带上笔数，读屏聚焦触发条时不会漏掉未读计数
     name: pluginActive ? activePlugin.label : `${activeLabel} ${activeCount}`,
   });
 
-  const handlePick = (type: ContentType) => {
+  const handlePick = (type: ListViewType) => {
     setOpen(false);
     onSelect(type);
   };
@@ -174,7 +183,7 @@ export function ContentTypeSwitcher({
   return (
     <div className="relative mb-1 mt-2 px-1">
       <div data-testid="view-switcher-builtin">
-        {isClassic && visibleCount > 0 ? (
+        {isClassic ? (
           <div
             data-testid="view-switcher-classic"
             data-layout={classicScrollable ? "rail" : "fit"}
@@ -185,6 +194,34 @@ export function ContentTypeSwitcher({
                 : "overflow-hidden",
             )}
           >
+            <button
+              key="recommended"
+              type="button"
+              data-testid="view-switcher-classic-item"
+              data-type="recommended"
+              aria-label={`${t(recommendedMeta.labelKey)} ${recommendedCount}`}
+              aria-pressed={!pluginActive && recommendedActive}
+              title={t(recommendedMeta.labelKey)}
+              onClick={() => handlePick("recommended")}
+              className={cn(
+                "relative flex h-full flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg outline-none transition-all duration-200 focus-visible:ring-2 focus-visible:ring-ring",
+                classicScrollable ? "w-11 shrink-0" : "shrink-0 grow",
+                !pluginActive && recommendedActive
+                  ? "bg-card text-foreground shadow-nf"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Ripple hoverOpacity={0} pressedOpacity={0.05} duration={100} />
+              <RecommendedIcon
+                className={cn(
+                  "size-[1.125rem]",
+                  !pluginActive && recommendedActive && "text-primary",
+                )}
+              />
+              <div className="text-[0.625rem] font-medium leading-none tabular-nums">
+                {recommendedCount}
+              </div>
+            </button>
             {visibleItems.map((type) => {
               if (type === "favorites") {
                 if (!onSelectFavorites) return null;
@@ -256,7 +293,7 @@ export function ContentTypeSwitcher({
           </div>
         ) : null}
 
-        {!isClassic && visibleCount > 0 && !switchable ? (
+        {!isClassic && !switchable ? (
           <div className={cn(TRIGGER_CLASS, "cursor-default")}>
             <ViewTriggerContent
               icon={activeIcon}
@@ -325,6 +362,38 @@ export function ContentTypeSwitcher({
                   aria-labelledby={boardTitleId}
                   className="grid max-h-[min(60vh,18rem)] grid-cols-2 gap-1 overflow-y-auto overscroll-contain"
                 >
+                  <button
+                    type="button"
+                    data-testid="view-switcher-board-item"
+                    data-type="recommended"
+                    aria-pressed={!pluginActive && recommendedActive}
+                    onClick={() => handlePick("recommended")}
+                    className={cn(
+                      "relative flex min-w-0 items-center gap-2 rounded-xl px-2 py-2 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
+                      !pluginActive && recommendedActive
+                        ? "bg-secondary/70"
+                        : "hover:bg-item-hover",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "flex size-8 shrink-0 items-center justify-center rounded-[10px] transition-colors",
+                        !pluginActive && recommendedActive
+                          ? "bg-card text-primary shadow-nf"
+                          : "bg-secondary/60 text-muted-foreground",
+                      )}
+                    >
+                      <RecommendedIcon className="size-[1.125rem]" />
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col gap-1">
+                      <span className="truncate text-[0.8125rem] font-medium leading-none text-foreground">
+                        {t(recommendedMeta.labelKey)}
+                      </span>
+                      <span className="text-[0.625rem] leading-none tabular-nums text-muted-foreground">
+                        {recommendedCount}
+                      </span>
+                    </span>
+                  </button>
                   {visibleItems.map((type) => {
                     if (type === "favorites") {
                       if (!onSelectFavorites) return null;

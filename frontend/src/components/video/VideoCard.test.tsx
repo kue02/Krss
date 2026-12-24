@@ -46,6 +46,12 @@ vi.mock("@/hooks/useFeedMenuActions", () => ({
 vi.mock("@/components/entry-list/EntryListItem", () => ({
   EntryContextMenuContent: () => null,
 }));
+// 条目行直接反馈按钮的变更钩子：单测不引入 QueryClient，打桩为空操作。
+vi.mock("@/hooks/useEntries", () => ({
+  useSetInterested: () => ({ mutate: vi.fn() }),
+  useSetNotInterested: () => ({ mutate: vi.fn() }),
+}));
+
 
 // 悬停判定与起播被 mock：测试只需关心「是否挂载 <video> / <iframe>」。
 vi.mock("./hover-preview", () => ({
@@ -91,6 +97,32 @@ describe("VideoCard", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("元信息行：源名不占满整行，时间紧跟源名，反馈按钮排在时间之后", () => {
+    render(
+      <VideoCard
+        entry={makeEntry({ publishedAt: "2026-12-16T00:00:00Z" })}
+        feed={feed}
+        onOpen={() => undefined}
+      />,
+    );
+    const feedName = screen.getByText("频道名");
+    // 回归：b067001b 曾把源名改成 min-w-0 flex-1 truncate，把时间顶到行尾。
+    expect(feedName.className).not.toMatch(/\bflex-1\b/);
+    const dot = screen.getByText("·");
+    const time = screen.getByText("2 天前");
+    const feedback = screen.getByTestId("entry-feedback-actions");
+    expect(
+      feedName.compareDocumentPosition(dot) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      dot.compareDocumentPosition(time) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      time.compareDocumentPosition(feedback) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(feedback.className).toContain("shrink-0");
   });
 
   it("渲染标题与频道，并在有 durationSeconds 时显示时长角标", () => {
