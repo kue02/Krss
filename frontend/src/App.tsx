@@ -711,6 +711,11 @@ function AuthenticatedApp() {
    * 三栏布局让出第三栏；移动端同样走这份内联合列（不再用详情页盖上来）。
    */
   const articlePushDirection = useUISettingKey("articlePushDirection");
+  /** 内容区白色背景：两栏视图的详情浮层要跟主内容面板同底色，开关关闭时透出页面底色。 */
+  const contentPanelBackground = useUISettingKey("contentPanelBackground") ?? true;
+  const detailPaneBackgroundClass = contentPanelBackground
+    ? "bg-card"
+    : "bg-background";
   const isArticleInlineLayout =
     contentType === "article" && articlePushDirection === "down" && !isMobile;
   /** 移动端详情页的推入方向：从右（水平）或 从下/向下（垂直上推，覆盖列表） */
@@ -1507,7 +1512,7 @@ function AuthenticatedApp() {
               </section>
 
               {selectedEntryId && (
-                <section className="absolute inset-0 z-10 overflow-hidden bg-background">
+                <section className={cn("absolute inset-0 z-10 overflow-hidden", detailPaneBackgroundClass)}>
                   <Suspense fallback={<EntryContentFallback />}>
                     <LazyEntryContent
                       key={selectedEntryId}
@@ -1579,7 +1584,7 @@ function AuthenticatedApp() {
               {selectedEntryId && (
                 <section
                   data-testid="recommended-detail-pane"
-                  className="absolute inset-0 z-10 overflow-hidden bg-background"
+                  className={cn("absolute inset-0 z-10 overflow-hidden", detailPaneBackgroundClass)}
                 >
                   <RecommendedDetail
                     key={selectedEntryId}
@@ -1677,7 +1682,7 @@ function AuthenticatedApp() {
               </section>
 
               {selectedEntryId && (
-                <section className="absolute inset-0 z-10 overflow-hidden bg-background">
+                <section className={cn("absolute inset-0 z-10 overflow-hidden", detailPaneBackgroundClass)}>
                   <PodcastDetail
                     entryId={selectedEntryId}
                     onBack={() => selectEntry(null)}
@@ -1737,7 +1742,7 @@ function AuthenticatedApp() {
               </section>
 
               {selectedEntryId && (
-                <section className="absolute inset-0 z-10 overflow-hidden bg-background">
+                <section className={cn("absolute inset-0 z-10 overflow-hidden", detailPaneBackgroundClass)}>
                   <VideoDetail
                     entryId={selectedEntryId}
                     onBack={() => selectEntry(null)}

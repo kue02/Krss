@@ -27,9 +27,11 @@ func TestFavoritePublicAccount_Parse(t *testing.T) {
 		wantErr    bool
 	}{
 		{name: "bilibili home", source: "bilibili", input: "https://space.bilibili.com/12345", wantSource: "bilibili", wantUID: "12345", wantRoutes: []string{"/bilibili/user/like/12345", "/bilibili/user/fav/12345"}},
+		{name: "bilibili home auto detect", source: "", input: "https://space.bilibili.com/238280295", wantSource: "bilibili", wantUID: "238280295", wantRoutes: []string{"/bilibili/user/like/238280295", "/bilibili/user/fav/238280295"}},
 		{name: "bilibili favlist", source: "bilibili", input: "space.bilibili.com/12345/favlist?fid=999", wantSource: "bilibili", wantUID: "12345", wantRoutes: []string{"/bilibili/user/like/12345", "/bilibili/fav/12345/999"}},
 		{name: "bilibili rsshub route", source: "bilibili", input: "/bilibili/user/like/12345", wantSource: "bilibili", wantUID: "12345", wantRoutes: []string{"/bilibili/user/like/12345"}},
 		{name: "zhihu home", source: "zhihu", input: "https://www.zhihu.com/people/luo-re", wantSource: "zhihu", wantUID: "luo-re", wantRoutes: []string{"/zhihu/people/activities/luo-re"}},
+		{name: "zhihu home auto detect", source: "", input: "https://www.zhihu.com/people/luo-re", wantSource: "zhihu", wantUID: "luo-re", wantRoutes: []string{"/zhihu/people/activities/luo-re"}},
 		{name: "zhihu collection", source: "zhihu", input: "https://www.zhihu.com/collection/26444956", wantSource: "zhihu", wantUID: "26444956", wantRoutes: []string{"/zhihu/collection/26444956"}},
 		{name: "zhihu rsshub route", source: "zhihu", input: "https://rsshub.example.com/zhihu/people/activities/luo-re?key=x", wantSource: "zhihu", wantUID: "luo-re", wantRoutes: []string{"/zhihu/people/activities/luo-re"}},
 		{name: "x unsupported", source: "x", input: "https://x.com/foo", wantErr: true},
@@ -239,4 +241,73 @@ func TestFavoriteService_PublicAccountPartialFailureKeepsLocal(t *testing.T) {
 			require.False(t, status.SupportsPublic)
 		}
 	}
+}
+
+func TestFavoriteService_PublicAccountUsesFallbackRoute(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+	rssServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		switch r.URL.Path {
+		case "/bilibili/user/like/238280295":
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`<!doctype html><html><body><h1>Welcome to RSSHub!</h1><p>Error Message: Error: 用户隐私设置未公开 Route: /bilibili/user/like/:uid/:embed</p></body></html>`))
+		case "/bilibili/user/fav/238280295":
+			w.Header().Set("Content-Type", "application/rss+xml")
+			_, _ = w.Write([]byte(bilibiliFavRSS))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer rssServer.Close()
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.rsshub.base_url", rssServer.URL))
+	svc := service.NewFavoriteService(favRepo, settingsRepo, credService, nil)
+
+	// 单入口：source 留空，从主页 URL 自动识别 B 站。
+	account, err := svc.AddPublicAccount(ctx, "", "https://space.bilibili.com/238280295", "")
+	require.NoError(t, err)
+	require.Equal(t, model.FavoriteSourceBilibili, account.Source)
+	require.Equal(t, "B站 UID 238280295", account.Label)
+
+	results, err := svc.Sync(ctx, model.FavoriteSourceBilibili)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Empty(t, results[0].Error)
+	require.Equal(t, 1, results[0].Added)
+}
+
+func TestFavoriteService_PublicAccountErrorExtractsRSSHubReason(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+	rssServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		switch r.URL.Path {
+		case "/bilibili/user/like/238280295":
+			_, _ = w.Write([]byte(`<!doctype html><html><body><h1>Welcome to RSSHub!</h1><p>Helpful Information</p><p>Error Message: Error: 用户隐私设置未公开 Route: /bilibili/user/like/:uid/:embed? Full Route: /bilibili/user/like/238280295 Node Version: v26</p></body></html>`))
+		case "/bilibili/user/fav/238280295":
+			_, _ = w.Write([]byte(`<!doctype html><html><body><h1>Welcome to RSSHub!</h1><p>Error Message: Error: this route is empty, please check the original site or <a href="https://github.com/DIYgod/RSSHub/issues/new/choose">create an issue</a> Route: /bilibili/user/fav/:uid</p></body></html>`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer rssServer.Close()
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.rsshub.base_url", rssServer.URL))
+	svc := service.NewFavoriteService(favRepo, settingsRepo, credService, nil)
+	_, err := svc.AddPublicAccount(ctx, "", "https://space.bilibili.com/238280295", "")
+	require.NoError(t, err)
+
+	results, err := svc.Sync(ctx, model.FavoriteSourceBilibili)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Contains(t, results[0].Error, "HTTP 503")
+	require.Contains(t, results[0].Error, "未公开点赞")
+	require.Contains(t, results[0].Error, "没有公开收藏数据")
+	require.NotContains(t, results[0].Error, "Welcome to RSSHub")
 }

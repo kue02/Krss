@@ -2593,7 +2593,7 @@ export async function listFavoritePublicAccounts(): Promise<FavoritePublicAccoun
 
 /** 添加公开主页来源（B站/知乎主页链接或 RSSHub 路由）。 */
 export async function addFavoritePublicAccount(payload: {
-  source: FavoriteSource;
+  source?: FavoriteSource;
   input: string;
   label?: string;
 }): Promise<FavoritePublicAccount> {

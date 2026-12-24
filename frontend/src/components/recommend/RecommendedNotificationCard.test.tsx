@@ -44,6 +44,8 @@ vi.mock("@/components/entry-list/entry-source-jump", () => ({
 
 vi.mock("@/components/entry-list/EntryListItem", () => ({
   EntryContextMenuContent: () => null,
+  SOCIAL_COLLAPSED_PX: 300,
+  SOCIAL_CLIPPED_SLACK_PX: 8,
 }));
 
 vi.mock("@/components/entry-list/unread-indicator", () => ({
@@ -177,5 +179,20 @@ describe("RecommendedNotificationCard —— 对齐通知视图原生样式", ()
     expect(card.className).toContain("border-border/60");
     expect(card.className).not.toContain("bg-card");
     expect(card.className).not.toContain("shadow-nf");
+  });
+
+  it("正文预览沿用通知视图的折叠行数与默认折叠态", () => {
+    renderCard({ collapse: "2" });
+    const body = screen.getByTestId("recommend-notification-body");
+    expect(body.getAttribute("data-expanded")).toBe("false");
+    expect(body.getAttribute("style")).toContain("-webkit-line-clamp: 2");
+  });
+
+  it("collapse=full 时不钳制也不显示展开按钮", () => {
+    renderCard({ collapse: "full" });
+    const body = screen.getByTestId("recommend-notification-body");
+    expect(body.getAttribute("data-expanded")).toBe("false");
+    expect(body.getAttribute("style")).toBeNull();
+    expect(screen.queryByTestId("recommend-notification-toggle")).toBeNull();
   });
 });

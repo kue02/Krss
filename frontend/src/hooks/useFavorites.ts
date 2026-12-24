@@ -216,7 +216,7 @@ export function useFavoritePublicAccounts(enabled = true) {
 export function useAddFavoritePublicAccount() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { source: FavoriteSource; input: string; label?: string }) =>
+    mutationFn: (payload: { source?: FavoriteSource; input: string; label?: string }) =>
       addFavoritePublicAccount(payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["favorites", "public-accounts"] });

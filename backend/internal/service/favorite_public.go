@@ -334,6 +334,8 @@ func (s *favoriteService) fetchPublicAccount(ctx context.Context, account Favori
 	items := make([]model.Favorite, 0, 64)
 	client := s.httpClient(ctx)
 	parser := gofeed.NewParser()
+	routeErrors := make([]string, 0, len(account.Routes))
+	succeeded := 0
 	for _, route := range account.Routes {
 		feedURL, err := buildRSSHubURL(baseURL, accessKey, route)
 		if err != nil {
@@ -347,44 +349,100 @@ func (s *favoriteService) fetchPublicAccount(ctx context.Context, account Favori
 		req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml, */*")
 		resp, err := client.Do(req)
 		if err != nil {
-			return nil, false, fmt.Errorf("RSSHub 拉取失败: %w", err)
+			routeErrors = append(routeErrors, fmt.Sprintf("RSSHub 路由 %s 拉取失败: %v", route, err))
+			continue
 		}
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		resp.Body.Close()
 		if readErr != nil {
-			return nil, false, fmt.Errorf("读取 RSSHub 响应失败: %w", readErr)
+			routeErrors = append(routeErrors, fmt.Sprintf("读取 RSSHub 路由 %s 响应失败: %v", route, readErr))
+			continue
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			snippet := strings.TrimSpace(string(body[:minInt(len(body), 140)]))
-			return nil, false, fmt.Errorf("RSSHub 路由 %s 返回 HTTP %d%s", route, resp.StatusCode, rssHubErrorSuffix(snippet))
+			routeErrors = append(routeErrors, fmt.Sprintf(
+				"RSSHub 路由 %s 返回 HTTP %d%s",
+				route, resp.StatusCode, rssHubErrorSuffix(route, body),
+			))
+			continue
 		}
-		feed, err := parser.Parse(bytes.NewReader(body))
-		if err != nil {
-			return nil, false, fmt.Errorf("解析 RSSHub 输出失败: %w", err)
+		feed, parseErr := parser.Parse(bytes.NewReader(body))
+		if parseErr != nil {
+			routeErrors = append(routeErrors, fmt.Sprintf("解析 RSSHub 路由 %s 输出失败: %v", route, parseErr))
+			continue
 		}
+		succeeded++
 		for _, item := range feed.Items {
 			if fav, ok := favoriteFromRSSItem(account, route, item); ok {
 				items = append(items, fav)
 			}
 		}
 	}
+	if succeeded == 0 {
+		// 所有路由都失败：把每条路由的真实失败原因合并返回，避免只暴露首页 HTML 片段。
+		if len(routeErrors) == 0 {
+			return nil, false, fmt.Errorf("RSSHub 未返回可用内容")
+		}
+		return nil, false, errors.New(strings.Join(routeErrors, "；"))
+	}
+	// 至少一条路由成功（例如公开点赞私有、公开收藏为空时只取到可用那部分）。
 	return items, false, nil
 }
 
-func rssHubErrorSuffix(snippet string) string {
-	if snippet == "" {
+func rssHubErrorSuffix(route string, body []byte) string {
+	if len(body) == 0 {
 		return ""
 	}
-	// RSSHub 错误页是 HTML，截取纯文本开头帮助定位路由/上游问题。
-	text := strings.Join(strings.Fields(stripHTMLTags(snippet)), " ")
-	if text == "" {
+	raw := string(body)
+	if len(raw) > 64<<10 {
+		raw = raw[:64<<10]
+	}
+	text := stripHTMLTags(raw)
+	detail := ""
+	if idx := strings.Index(text, "Error Message:"); idx >= 0 {
+		detail = strings.TrimSpace(text[idx+len("Error Message:"):])
+		for _, marker := range []string{" Route:", " Full Route:", " Node Version:", " Git Hash:", " Helpful Information"} {
+			if end := strings.Index(detail, marker); end >= 0 {
+				detail = detail[:end]
+			}
+		}
+		detail = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(detail), "Error:"))
+	}
+	if friendly := rssHubFriendlyError(route, detail); friendly != "" {
+		return "：" + friendly
+	}
+	if detail == "" {
+		// 没找到标准错误区块时，去掉 RSSHub 首页标题再取正文开头。
+		detail = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "Welcome to RSSHub!"))
+	}
+	runes := []rune(strings.TrimSpace(detail))
+	if len(runes) == 0 {
 		return ""
 	}
-	runes := []rune(text)
 	if len(runes) > 80 {
 		runes = runes[:80]
 	}
 	return "：" + string(runes)
+}
+
+func rssHubFriendlyError(route, detail string) string {
+	if detail == "" {
+		return ""
+	}
+	lower := strings.ToLower(detail)
+	switch {
+	case strings.Contains(detail, "用户隐私设置未公开"):
+		if strings.Contains(route, "/like/") {
+			return "该用户未公开点赞（B 站隐私设置未公开）"
+		}
+		return "该用户未公开收藏（B 站隐私设置未公开）"
+	case strings.Contains(lower, "this route is empty"):
+		if strings.Contains(route, "/like/") {
+			return "该用户没有公开点赞数据（内容为空或未公开）"
+		}
+		return "该用户没有公开收藏数据（内容为空或未公开）"
+	default:
+		return ""
+	}
 }
 
 var (

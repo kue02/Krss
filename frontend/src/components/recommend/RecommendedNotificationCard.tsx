@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronUp, Star } from "lucide-react";
 import { Ripple } from "m3-ripple";
@@ -24,7 +24,11 @@ import {
 import { ContentTypeBadge } from "@/components/ui/content-type-badge";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { useEntrySourceJump } from "@/components/entry-list/entry-source-jump";
-import { EntryContextMenuContent } from "@/components/entry-list/EntryListItem";
+import {
+  EntryContextMenuContent,
+  SOCIAL_CLIPPED_SLACK_PX,
+  SOCIAL_COLLAPSED_PX,
+} from "@/components/entry-list/EntryListItem";
 import {
   ContextMenu,
   ContextMenuTrigger,
@@ -36,18 +40,19 @@ import { resolveEntryAutoTranslate } from "@/lib/auto-translate";
 import {
   entryTimestampByBasis,
   formatClockTime,
+  timelineCollapseClampLines,
+  type TimelineCollapse,
   type TimelineTimeBasis,
 } from "@/lib/timeline-model";
 import type { Entry, Feed } from "@/types/api";
 
 const NOTIFICATION_PREVIEW_CHARS = 200;
-const CLAMP_LINES = 3;
 
 interface RecommendedNotificationCardProps {
   entry: Entry;
   feed?: Feed;
   isSelected?: boolean;
-  /** 继承通知视图「长内容自动展开」：开 = 正文预览不折叠；关 = 默认 3 行，可就地展开。 */
+  /** 继承通知视图「长内容自动展开」：与通知卡片同一口径，自然高度超过阈值才展开。 */
   autoExpandLong?: boolean;
   /** 继承通知视图的自动翻译配置，译文优先展示，与通知卡片一致。 */
   autoTranslate?: boolean;
@@ -58,6 +63,8 @@ interface RecommendedNotificationCardProps {
   notificationLayout?: "timeline" | "cards";
   /** 继承通知视图的时间基准（发布时间 / 抓取时间）。 */
   timeBasis?: TimelineTimeBasis;
+  /** 继承通知视图的折叠行数（2 行 / 更少 / 全部），与通知原生卡片一致。 */
+  collapse?: TimelineCollapse;
   onSelect: (entryId: string) => void;
   onSelectFeedFromEntry?: (feedId: string) => void;
   isMobile?: boolean;
@@ -81,6 +88,7 @@ export const RecommendedNotificationCard = memo(
     feedUnreadCount,
     notificationLayout = "timeline",
     timeBasis = "published",
+    collapse = "2",
     onSelect,
     onSelectFeedFromEntry,
     isMobile = false,
@@ -101,6 +109,9 @@ export const RecommendedNotificationCard = memo(
     const [thumbError, setThumbError] = useState(false);
     const [expanded, setExpanded] = useState(false);
     const [manuallyCollapsed, setManuallyCollapsed] = useState(false);
+    const [naturalHeight, setNaturalHeight] = useState(0);
+    const [isClipped, setIsClipped] = useState(false);
+    const previewRef = useRef<HTMLDivElement | null>(null);
 
     const isTimelineLayout = notificationLayout === "timeline";
     const isUnread = !entry.read;
@@ -127,14 +138,34 @@ export const RecommendedNotificationCard = memo(
         ? `${text.slice(0, NOTIFICATION_PREVIEW_CHARS).trimEnd()}…`
         : text;
     }, [displayTitle, entry.content, translation?.content]);
-    const isLongBody =
-      previewText.length >= 90 ||
-      stripHtml(entry.content ?? entry.readableContent ?? "").length >
-        NOTIFICATION_PREVIEW_CHARS;
-    // autoExpandLong 是通知视图的长内容自动展开：开了就不钳制；用户仍可手动收起单条。
-    const effectiveExpanded = autoExpandLong ? !manuallyCollapsed : expanded;
-    // 短正文不需要「收起 / 展开全文」（autoExpandLong 只是长内容不默认折叠，不能给短句凭空加按钮）。
-    const showToggle = isLongBody;
+    const clampLines = timelineCollapseClampLines(collapse);
+    // 与通知视图 NotificationCards 同一口径：自然高度超过 300px 阈值才算长贴自动展开。
+    const autoExpanded =
+      autoExpandLong &&
+      naturalHeight > SOCIAL_COLLAPSED_PX + SOCIAL_CLIPPED_SLACK_PX &&
+      !manuallyCollapsed;
+    const effectiveExpanded = expanded || autoExpanded;
+
+    useEffect(() => {
+      const node = previewRef.current;
+      if (!node) return;
+      const measure = () => {
+        if (!effectiveExpanded) {
+          const clipped = node.scrollHeight > node.clientHeight + 1;
+          setIsClipped((current) => (current === clipped ? current : clipped));
+        }
+        const height = node.scrollHeight;
+        setNaturalHeight((current) => (current === height ? current : height));
+      };
+      measure();
+      const timer = window.setTimeout(measure, 400);
+      return () => window.clearTimeout(timer);
+    }, [previewText, clampLines, effectiveExpanded, autoExpandLong]);
+
+    const showToggle =
+      clampLines !== null &&
+      Boolean(previewText) &&
+      (isClipped || effectiveExpanded);
 
     const handleSelect = useCallback(() => {
       if (longPress.consumeClick()) return;
@@ -144,14 +175,15 @@ export const RecommendedNotificationCard = memo(
     const handleToggleExpand = useCallback(
       (event: React.MouseEvent) => {
         event.stopPropagation();
-        if (autoExpandLong) {
-          setManuallyCollapsed((value) => !value);
-          if (expanded) setExpanded(false);
+        if (effectiveExpanded) {
+          if (autoExpanded) setManuallyCollapsed(true);
+          setExpanded(false);
           return;
         }
-        setExpanded((value) => !value);
+        if (autoExpandLong) setManuallyCollapsed(false);
+        setExpanded(true);
       },
-      [autoExpandLong, expanded],
+      [autoExpanded, autoExpandLong, effectiveExpanded],
     );
 
     const feedMenuFolders = feed
@@ -291,18 +323,19 @@ export const RecommendedNotificationCard = memo(
 
           {previewText && (
             <div
+              ref={previewRef}
               data-testid="recommend-notification-body"
               data-expanded={effectiveExpanded ? "true" : "false"}
               className="mt-1.5 text-[13px] leading-[1.6] text-foreground/80 wrap-anywhere"
               style={
-                effectiveExpanded
-                  ? undefined
-                  : {
+                clampLines !== null && !effectiveExpanded
+                  ? {
                       display: "-webkit-box",
                       WebkitBoxOrient: "vertical",
-                      WebkitLineClamp: CLAMP_LINES,
+                      WebkitLineClamp: clampLines,
                       overflow: "hidden",
                     }
+                  : undefined
               }
             >
               {previewText}

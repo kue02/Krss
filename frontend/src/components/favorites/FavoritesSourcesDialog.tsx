@@ -76,9 +76,15 @@ export function FavoritesSourcesDialog({
   const { data: statusData, isLoading } = useFavoriteStatus(open);
   const saveMutation = useSaveSiteCredential();
   const syncMutation = useSyncFavorites();
+  const { data: publicData } = useFavoritePublicAccounts(open);
+  const addPublicMutation = useAddFavoritePublicAccount();
+  const deletePublicMutation = useDeleteFavoritePublicAccount();
+  const publicAccounts = publicData?.accounts ?? [];
 
   // 每个来源的 Cookie 草稿（不预填已保存的值，避免把敏感串铺在界面上）
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [publicDraft, setPublicDraft] = useState("");
+  const [syncingSource, setSyncingSource] = useState<FavoriteSource | null>(null);
   const [qrSource, setQrSource] = useState<"bilibili" | "zhihu" | null>(null);
   const [qrLogin, setQrLogin] = useState<
     BilibiliLoginQRCode | ZhihuLoginQRCode | null
@@ -94,6 +100,8 @@ export function FavoritesSourcesDialog({
   useEffect(() => {
     if (!open) {
       setDrafts({});
+      setPublicDraft("");
+      setSyncingSource(null);
       setQrSource(null);
       setQrPolling(false);
       setQrVerifyOpen(false);
@@ -235,6 +243,46 @@ export function FavoritesSourcesDialog({
     }
   };
 
+  const handleSync = async (source: FavoriteSource) => {
+    if (syncingSource) return;
+    setSyncingSource(source);
+    try {
+      // 点哪个站点的「立即同步」就只同步那个站点（后端按 source 过滤）。
+      await syncMutation.mutateAsync(source);
+    } catch (error) {
+      showToast(
+        error instanceof Error ? error.message : t("favorites.sync_failed"),
+      );
+    } finally {
+      setSyncingSource(null);
+    }
+  };
+
+  const handleAddPublic = async () => {
+    const input = publicDraft.trim();
+    if (!input) return;
+    try {
+      const account = await addPublicMutation.mutateAsync({ input });
+      setPublicDraft("");
+      showToast(t("favorites.public_added", { label: account.label }));
+    } catch (error) {
+      showToast(
+        error instanceof Error ? error.message : t("favorites.public_add_failed"),
+      );
+    }
+  };
+
+  const handleDeletePublic = async (account: FavoritePublicAccount) => {
+    try {
+      await deletePublicMutation.mutateAsync(account.id);
+      showToast(t("favorites.public_deleted"));
+    } catch (error) {
+      showToast(
+        error instanceof Error ? error.message : t("favorites.public_delete_failed"),
+      );
+    }
+  };
+
   const isZhihu = qrSource === "zhihu";
   const qrPrefix = isZhihu ? "plugins.zhihu_comments" : "plugins.bili_comments";
   const qrVerifyUrl =
@@ -264,28 +312,118 @@ export function FavoritesSourcesDialog({
                   </div>
                 )}
                 {(statusData?.sources ?? []).length > 0 ? (
-                  (statusData?.sources ?? []).map((status) => (
-                    <SourceCard
-                      key={status.source}
-                      status={status}
-                      active={open}
-                      draft={drafts[status.source] ?? ""}
-                      onDraftChange={(value) =>
-                        setDrafts((prev) => ({ ...prev, [status.source]: value }))
-                      }
-                      onSaveCookie={() => void handleSaveCookie(status.source)}
-                      onLogout={() => void handleLogout(status.source)}
-                      onQrLogin={
-                        status.supportsQrLogin &&
-                        (status.source === "bilibili" || status.source === "zhihu")
-                          ? () => void startQrLogin(status.source as "bilibili" | "zhihu")
-                          : undefined
-                      }
-                      onSync={() => syncMutation.mutate(status.source)}
-                      isSaving={saveMutation.isPending}
-                      isSyncing={syncMutation.isPending}
-                    />
-                  ))
+                  <>
+                    {(statusData?.sources ?? []).map((status) => (
+                      <SourceCard
+                        key={status.source}
+                        status={status}
+                        active={open}
+                        draft={drafts[status.source] ?? ""}
+                        onDraftChange={(value) =>
+                          setDrafts((prev) => ({ ...prev, [status.source]: value }))
+                        }
+                        onSaveCookie={() => void handleSaveCookie(status.source)}
+                        onLogout={() => void handleLogout(status.source)}
+                        onQrLogin={
+                          status.supportsQrLogin &&
+                          (status.source === "bilibili" || status.source === "zhihu")
+                            ? () => void startQrLogin(status.source as "bilibili" | "zhihu")
+                            : undefined
+                        }
+                        onSync={() => void handleSync(status.source)}
+                        isSaving={saveMutation.isPending}
+                        isSyncing={syncingSource === status.source}
+                        syncDisabled={
+                          syncingSource !== null && syncingSource !== status.source
+                        }
+                      />
+                    ))}
+                    <div
+                      className="space-y-1.5 rounded-xl border border-border/60 p-3"
+                      data-testid="favorite-public-sources"
+                    >
+                      <div className="flex items-center gap-1.5 text-sm font-semibold">
+                        <Link2 className="size-4 text-muted-foreground" />
+                        {t("favorites.public_section_label")}
+                      </div>
+                      <div className="text-[11px] leading-relaxed text-muted-foreground">
+                        {t("favorites.public_section_hint")}
+                      </div>
+                      {publicAccounts.length > 0 ? (
+                        <div className="space-y-1">
+                          {publicAccounts.map((account) => (
+                            <div
+                              key={account.id}
+                              className="flex items-center gap-2 rounded-lg border border-border/50 bg-muted/25 px-2.5 py-1.5"
+                              data-testid={`public-account-${account.id}`}
+                            >
+                              <span
+                                className={cn(
+                                  "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium",
+                                  favoriteSourceMeta[account.source].badgeClass,
+                                )}
+                              >
+                                {favoriteSourceMeta[account.source].label}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-xs font-medium">
+                                  {account.label}
+                                </div>
+                                <div className="truncate text-[11px] text-muted-foreground">
+                                  {account.input}
+                                </div>
+                              </div>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                isIconOnly
+                                aria-label={t("favorites.public_delete_aria")}
+                                isDisabled={deletePublicMutation.isPending}
+                                onPress={() => void handleDeletePublic(account)}
+                                className="size-7 min-w-7 text-muted-foreground hover:text-red-500"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div
+                          className="rounded-lg border border-dashed border-border/60 px-2.5 py-1.5 text-[11px] text-muted-foreground"
+                          data-testid="public-account-empty"
+                        >
+                          {t("favorites.public_empty")}
+                        </div>
+                      )}
+                      <div className="flex items-center gap-1.5 pt-1">
+                        <Input
+                          aria-label={t("favorites.public_input_label")}
+                          value={publicDraft}
+                          onChange={(event) => setPublicDraft(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              void handleAddPublic();
+                            }
+                          }}
+                          className="h-8 flex-1 text-xs"
+                          placeholder={t("favorites.public_input_placeholder")}
+                        />
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          isDisabled={
+                            addPublicMutation.isPending || !publicDraft.trim()
+                          }
+                          onPress={() => void handleAddPublic()}
+                          className="h-8 shrink-0"
+                        >
+                          <Plus className="size-3.5" />
+                          {t("favorites.public_add")}
+                        </Button>
+                      </div>
+                    </div>
+                  </>
                 ) : !isLoading ? (
                   FAVORITE_SOURCE_ORDER.map((source) => (
                     <div
@@ -411,6 +549,7 @@ function SourceCard({
   onSync,
   isSaving,
   isSyncing,
+  syncDisabled = false,
 }: {
   status: FavoriteSourceStatus;
   active: boolean;
@@ -422,6 +561,7 @@ function SourceCard({
   onSync: () => void;
   isSaving: boolean;
   isSyncing: boolean;
+  syncDisabled?: boolean;
 }) {
   const { t } = useTranslation();
   const meta = favoriteSourceMeta[status.source];
@@ -437,28 +577,15 @@ function SourceCard({
       : placeholder;
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [avatarFailed, setAvatarFailed] = useState<Record<string, boolean>>({});
-  const [publicDraft, setPublicDraft] = useState("");
 
   const { data: credential, isLoading: accountsLoading } = useSiteCredential(
     status.source,
     active,
   );
-  const { data: publicData } = useFavoritePublicAccounts(
-    active && status.supportsPublic,
-  );
   const deleteAccountMutation = useDeleteSiteCredentialAccount();
-  const addPublicMutation = useAddFavoritePublicAccount();
-  const deletePublicMutation = useDeleteFavoritePublicAccount();
 
   const accounts = credential?.accounts ?? [];
-  const publicAccounts = (publicData?.accounts ?? []).filter(
-    (account) => account.source === status.source,
-  );
-  const busy =
-    isSaving ||
-    deleteAccountMutation.isPending ||
-    addPublicMutation.isPending ||
-    deletePublicMutation.isPending;
+  const busy = isSaving || deleteAccountMutation.isPending;
 
   const flashCopied = (key: string) => {
     setCopiedKey(key);
@@ -516,42 +643,12 @@ function SourceCard({
     }
   };
 
-  const handleAddPublic = async () => {
-    const input = publicDraft.trim();
-    if (!input) return;
-    try {
-      await addPublicMutation.mutateAsync({ source: status.source, input });
-      setPublicDraft("");
-      showToast(t("favorites.public_added"));
-    } catch (error) {
-      showToast(
-        error instanceof Error ? error.message : t("favorites.public_add_failed"),
-      );
-    }
-  };
-
-  const handleDeletePublic = async (account: FavoritePublicAccount) => {
-    try {
-      await deletePublicMutation.mutateAsync(account.id);
-      showToast(t("favorites.public_deleted"));
-    } catch (error) {
-      showToast(
-        error instanceof Error ? error.message : t("favorites.public_delete_failed"),
-      );
-    }
-  };
-
   const statusLabel =
     status.cookieCount > 0
       ? t("favorites.status_cookie_accounts", { count: status.cookieCount })
       : status.publicCount > 0
         ? t("favorites.status_public_accounts", { count: status.publicCount })
         : t("favorites.status_unconfigured");
-
-  const publicPlaceholder =
-    status.source === "bilibili"
-      ? t("favorites.public_input_placeholder_bilibili")
-      : t("favorites.public_input_placeholder_zhihu");
 
   return (
     <div
@@ -765,7 +862,7 @@ function SourceCard({
         <Button
           size="sm"
           variant="secondary"
-          isDisabled={busy || isSyncing || !status.configured}
+          isDisabled={busy || isSyncing || syncDisabled || !status.configured}
           onPress={onSync}
           className="h-8"
         >
@@ -786,78 +883,6 @@ function SourceCard({
         )}
       </div>
 
-      {status.supportsPublic && (
-        <div className="mt-3 space-y-1.5 border-t border-border/50 pt-2.5">
-          <div className="text-[11px] font-medium text-muted-foreground">
-            {t("favorites.public_section_label")}
-          </div>
-          <div className="text-[11px] leading-relaxed text-muted-foreground">
-            {t("favorites.public_section_hint")}
-          </div>
-          {publicAccounts.length > 0 ? (
-            <div className="space-y-1">
-              {publicAccounts.map((account) => (
-                <div
-                  key={account.id}
-                  className="flex items-center gap-2 rounded-lg border border-border/50 bg-muted/25 px-2.5 py-1.5"
-                  data-testid={`public-account-${account.id}`}
-                >
-                  <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-medium">{account.label}</div>
-                    <div className="truncate text-[11px] text-muted-foreground">
-                      {account.input}
-                    </div>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    isIconOnly
-                    aria-label={t("favorites.public_delete_aria")}
-                    isDisabled={busy}
-                    onPress={() => void handleDeletePublic(account)}
-                    className="size-7 min-w-7 text-muted-foreground hover:text-red-500"
-                  >
-                    <Trash2 className="size-3.5" />
-                  </Button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div
-              className="rounded-lg border border-dashed border-border/60 px-2.5 py-1.5 text-[11px] text-muted-foreground"
-              data-testid="public-account-empty"
-            >
-              {t("favorites.public_empty")}
-            </div>
-          )}
-          <div className="flex items-center gap-1.5">
-            <Input
-              aria-label={t("favorites.public_input_label", { source: status.name })}
-              value={publicDraft}
-              onChange={(event) => setPublicDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  void handleAddPublic();
-                }
-              }}
-              className="h-8 flex-1 text-xs"
-              placeholder={publicPlaceholder}
-            />
-            <Button
-              size="sm"
-              variant="secondary"
-              isDisabled={busy || !publicDraft.trim()}
-              onPress={() => void handleAddPublic()}
-              className="h-8 shrink-0"
-            >
-              <Plus className="size-3.5" />
-              {t("favorites.public_add")}
-            </Button>
-          </div>
-        </div>
-      )}
-    </div>
+      </div>
   );
 }

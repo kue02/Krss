@@ -69,6 +69,7 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
   const extraHosts = useUISettingKey("iframeVideoHosts") ?? [];
+  const contentPanelBackground = useUISettingKey("contentPanelBackground") ?? true;
   // 按视图「已读判定」（外观 → 按视图设置 → 视频）：默认「播完自动标已读」，
   // 也可选点开才标已读 / 滚出顶部 / 看到即已读 / 手动标记已读。
   // 滚动两项在列表层判定，这里按「打开详情是否标已读」统一收口。
@@ -284,7 +285,12 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
   });
 
   return (
-    <div className="flex h-full flex-col bg-background">
+    <div
+      className={cn(
+        "flex h-full flex-col",
+        contentPanelBackground ? "bg-card" : "bg-background",
+      )}
+    >
       {entry ? (
       <EntryContentHeader
         entry={entry}
