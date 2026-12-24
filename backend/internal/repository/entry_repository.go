@@ -209,9 +209,9 @@ type EntryRepository interface {
 	// ListRecommendedCandidates 推荐视图候选：未读 / 未静音 / 未折叠 / 未标不感兴趣，发布时间 ≥ since；
 	// 按时间倒序取 limit 条进内存打分。
 	ListRecommendedCandidates(ctx context.Context, since time.Time, limit int) ([]RecommendedCandidate, error)
-	// ListRecommendedReadEntries 推荐视图「已读」过滤：已读 / 未静音 / 未折叠 / 未标不感兴趣，发布时间 ≥ since；
-	// 按时间倒序取 limit 条进内存打分（感兴趣条目保留，属于已读历史）。
-	ListRecommendedReadEntries(ctx context.Context, since time.Time, limit int) ([]RecommendedCandidate, error)
+	// ListRecommendedAll 推荐视图「全部」（unreadOnly=false）：7 天窗内未读+已读全部条目，仅排除 muted/folded；
+	// interested / not_interested 只是标记仍保留，按时间倒序取 limit 条进内存按同一公式打分。
+	ListRecommendedAll(ctx context.Context, since time.Time, limit int) ([]RecommendedCandidate, error)
 	// FeedFeedbackStats 近一段时间按订阅聚合反馈计数；key = feed_id。
 	FeedFeedbackStats(ctx context.Context, since time.Time) (map[int64]FeedFeedbackStat, error)
 	// ListRecentFeedbackSamples 最近的正例（星标/读完）与负例（静音/折叠/不感兴趣）样本；
@@ -1359,9 +1359,9 @@ func (r *entryRepository) ListRecommendedCandidates(ctx context.Context, since t
 	return out, nil
 }
 
-// ListRecommendedReadEntries 推荐视图「已读」过滤：已读 / 未静音 / 未折叠 / 未标不感兴趣，发布时间 ≥ since；
-// 按时间倒序取 limit 条（进内存按同一推荐公式打分）。感兴趣条目保留，属于已读历史。
-func (r *entryRepository) ListRecommendedReadEntries(ctx context.Context, since time.Time, limit int) ([]RecommendedCandidate, error) {
+// ListRecommendedAll 推荐视图「全部」（unreadOnly=false）：7 天窗内未读+已读全部条目，仅排除 muted/folded；
+// interested / not_interested 只是标记仍保留，按时间倒序取 limit 条（进内存按同一推荐公式打分）。
+func (r *entryRepository) ListRecommendedAll(ctx context.Context, since time.Time, limit int) ([]RecommendedCandidate, error) {
 	if limit <= 0 {
 		limit = 500
 	}
@@ -1369,14 +1369,14 @@ func (r *entryRepository) ListRecommendedReadEntries(ctx context.Context, since 
 		`SELECT `+recommendCandidateColumns()+`, f.title
 		   FROM entries e
 		   INNER JOIN feeds f ON e.feed_id = f.id
-		  WHERE e.read = 1 AND e.muted = 0 AND e.folded = 0 AND e.not_interested = 0
+		  WHERE e.muted = 0 AND e.folded = 0
 		    AND COALESCE(e.published_at, e.created_at) >= ?
 		  ORDER BY COALESCE(e.published_at, e.created_at) DESC, e.id DESC
 		  LIMIT ?`,
 		formatTime(since), limit,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("list recommended read entries: %w", err)
+		return nil, fmt.Errorf("list recommended all entries: %w", err)
 	}
 	defer rows.Close()
 
@@ -1385,7 +1385,7 @@ func (r *entryRepository) ListRecommendedReadEntries(ctx context.Context, since 
 		var feedTitle string
 		entry, scanErr := scanEntry(scanWithExtra{s: rows, extra: []interface{}{&feedTitle}})
 		if scanErr != nil {
-			return nil, fmt.Errorf("scan recommended read entry: %w", scanErr)
+			return nil, fmt.Errorf("scan recommended all entry: %w", scanErr)
 		}
 		out = append(out, RecommendedCandidate{Entry: entry, FeedTitle: feedTitle})
 	}
@@ -1418,7 +1418,7 @@ func (r *entryRepository) FeedFeedbackStats(ctx context.Context, since time.Time
 	stats := make(map[int64]FeedFeedbackStat)
 	for rows.Next() {
 		var (
-			feedID                                                            int64
+			feedID                                                           int64
 			starred, readCompleted, muted, folded, interested, notInterested int
 		)
 		if err := rows.Scan(&feedID, &starred, &readCompleted, &muted, &folded, &interested, &notInterested); err != nil {

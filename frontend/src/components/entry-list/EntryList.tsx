@@ -116,7 +116,6 @@ import type {
   Folder,
   ContentType,
   ListViewType,
-  RecommendReadFilter,
 } from "@/types/api";
 
 /** 刚点刷新时后端可能还没开始跑，这段宽限期内先别宣布「刷完了」（毫秒） */
@@ -270,12 +269,6 @@ export function EntryList({
         : "all";
   // 「已静音」是独立的回看视图，不叠加「只看未读」——否则规则静音前已读的条目就回看不到了
   const effectiveUnreadOnly = mutedOnly ? false : unreadOnly;
-  /**
-   * 推荐视图专用阅读状态过滤：未读候选（默认）/ 全部（未读+已读）/ 已读历史。
-   * 其它视图继续走路由上的 unreadOnly 两态。
-   */
-  const [recommendedReadFilter, setRecommendedReadFilter] =
-    useState<RecommendReadFilter>("unread");
   const isRecommendedView = contentType === "recommended";
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -352,13 +345,9 @@ export function EntryList({
   const { data: folders = [] } = useFolders();
   const { data: aiSettings } = useAISettings();
   const { data: unreadCounts } = useUnreadCounts();
-  const listUnreadOnly = isRecommendedView
-    ? recommendedReadFilter === "unread"
-    : effectiveUnreadOnly;
   const entriesListParams = {
     ...params,
-    unreadOnly: listUnreadOnly,
-    ...(isRecommendedView ? { readFilter: recommendedReadFilter } : {}),
+    unreadOnly: effectiveUnreadOnly,
     // 选中的筛选视图：作用域与条件都由视图携带（后端按视图取数）
     ...(activeViewId ? { viewId: activeViewId } : {}),
     // 「已静音」才传 mutedOnly；星标视图带上静音条目（用户显式收藏的内容不该被规则藏起来）；
@@ -418,7 +407,6 @@ export function EntryList({
     activeViewId,
     unreadOnly,
     mutedOnly,
-    recommendedReadFilter,
   ]);
 
   // Swipe gesture: Right swipe opens sidebar (only on mobile)
@@ -673,9 +661,7 @@ export function EntryList({
   const scrollReadEnabled = resolveScrollRead(contentType);
 
   // Save/restore scroll position per selection+contentType
-  const scrollKey = `${selectionScrollKey(selection, contentType)}${
-    isRecommendedView ? `:${recommendedReadFilter}` : ""
-  }`;
+  const scrollKey = selectionScrollKey(selection, contentType);
 
   // Restore scroll position on same-mount key change (e.g., article -> notification)
   // and remount (e.g., returning from picture mode).
@@ -837,21 +823,11 @@ export function EntryList({
     getDeferredRemovalsVersion,
     () => 0,
   );
+  // 22-3 deferred-removal 对推荐视图与普通视图一视同仁：「感兴趣 / 不感兴趣」只打标 + 标已读，
+  // 条目留在原位显示已读/标记态，切视图或刷新后再按过滤消失，不即时摘出。
   const entries = useMemo(
-    () => {
-      const merged = mergeDeferredRemovals(flattenUniqueEntries(data?.pages));
-      if (!isRecommendedView) return merged;
-      // 22-3 deferred-removal：点条目只是变已读态、留在原位，切视图 / 刷新后再消失；
-      // 只有「感兴趣 / 不感兴趣」按下即时摘出推荐候选（未读列表两种都摘；
-      // 全部 / 已读列表只摘不感兴趣——感兴趣属于已读历史，仍保留可撤销）。
-      if (recommendedReadFilter === "unread") {
-        return merged.filter(
-          (entry) => !entry.interested && !entry.notInterested,
-        );
-      }
-      return merged.filter((entry) => !entry.notInterested);
-    },
-    [data, deferredRemovalVersion, isRecommendedView, recommendedReadFilter],
+    () => mergeDeferredRemovals(flattenUniqueEntries(data?.pages)),
+    [data, deferredRemovalVersion],
   );
 
   /**
@@ -1736,13 +1712,13 @@ export function EntryList({
     contentRootRef: containerRef,
     entries,
     enabled: scrollReadEnabled && isActive,
-    unreadOnly: listUnreadOnly,
+    unreadOnly: effectiveUnreadOnly,
     hasNextPage: Boolean(hasNextPage),
     // 5a：保存筛选视图（activeViewId）切换不改变 selection/contentType/scrollKey，
     // 之前 resetKey 不含它 ⇒ 切视图不触发 flush，滚动标掉的已读条目留在旧视图缓存里
     // （叠加 QueryClient staleTime 30s 不重拉，切回来还在）。把 activeViewId 并入 resetKey，
     // 切视图即 flush：把本段记的待摘 id 从 unreadOnly 缓存里摘掉，回来就看不到了。
-    resetKey: `${scrollKey}\u0000${listUnreadOnly}\u0000${scrollReadEnabled}\u0000${activeViewId ?? ""}`,
+    resetKey: `${scrollKey}\u0000${effectiveUnreadOnly}\u0000${scrollReadEnabled}\u0000${activeViewId ?? ""}`,
     timing: scrollReadTimingByView?.[recordKey] ?? "scrollPast",
     deferRemoval: scrollReadDeferRemoval !== false,
     shouldSkipEntry: shouldSkipScrollRead,
@@ -2075,12 +2051,6 @@ export function EntryList({
           title={headerTitle}
           titleHint={recommendedHint}
           subtitle={headerSubtitle}
-          recommendedReadFilter={
-            isRecommendedView ? recommendedReadFilter : undefined
-          }
-          onChangeRecommendedReadFilter={
-            isRecommendedView ? setRecommendedReadFilter : undefined
-          }
           onBackFromFeedJump={feedJumpBackHref ? onBackFromFeedJump : undefined}
           unreadCount={
             activeViewId ? (viewUnreadCount ?? unreadCount) : unreadCount
@@ -2270,15 +2240,7 @@ export function EntryList({
               <div className="min-h-0 flex-1">
                 <EntryListEmpty
                   documentScroll={usesDocumentScroll}
-                  message={
-                    isRecommendedView
-                      ? recommendedReadFilter === "read"
-                        ? t("recommended.empty_read")
-                        : recommendedReadFilter === "all"
-                          ? t("recommended.empty_all")
-                          : t("recommended.empty")
-                      : undefined
-                  }
+                  message={isRecommendedView ? t("recommended.empty") : undefined}
                 />
               </div>
               {!mutedOnly && (

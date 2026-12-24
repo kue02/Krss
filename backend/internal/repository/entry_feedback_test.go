@@ -216,9 +216,9 @@ func TestEntryRepository_ListRecommendedCandidates(t *testing.T) {
 	require.True(t, ids[clean.ID], "干净条目应进候选")
 }
 
-// TestEntryRepository_ListRecommendedReadEntries 已读过滤：已读/未静音/未折叠/未不感兴趣 + 7 天内；
-// 感兴趣条目仍保留（属于已读历史），未读条目不进。
-func TestEntryRepository_ListRecommendedReadEntries(t *testing.T) {
+// TestEntryRepository_ListRecommendedAll 全部过滤（unreadOnly=false）：7 天窗内未读+已读全部条目，
+// 仅排除 muted/folded；interested / not_interested 只是标记仍保留，与列表「全部」语义一致。
+func TestEntryRepository_ListRecommendedAll(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := repository.NewEntryRepository(db)
 	ctx := context.Background()
@@ -236,28 +236,28 @@ func TestEntryRepository_ListRecommendedReadEntries(t *testing.T) {
 	unread := seed("unread", func(*model.Entry) {})
 	read := seed("read", func(e *model.Entry) { e.Read = true })
 	interested := seed("interested", func(e *model.Entry) { e.Read = true; e.Interested = true })
+	meh := seed("meh", func(e *model.Entry) { e.Read = true; e.NotInterested = true })
 	muted := seed("muted", func(e *model.Entry) { e.Read = true; e.Muted = true })
 	folded := seed("folded", func(e *model.Entry) { e.Read = true; e.Folded = true })
-	meh := seed("meh", func(e *model.Entry) { e.Read = true; e.NotInterested = true })
 	stale := seed("stale", func(e *model.Entry) { e.Read = true })
 	_, err := db.ExecContext(ctx,
 		`UPDATE entries SET published_at = ? WHERE id = ?`,
 		time.Now().Add(-10*24*time.Hour).Format("2006-01-02 15:04:05"), stale.ID)
 	require.NoError(t, err)
 
-	entries, err := repo.ListRecommendedReadEntries(ctx, time.Now().Add(-7*24*time.Hour), 500)
+	entries, err := repo.ListRecommendedAll(ctx, time.Now().Add(-7*24*time.Hour), 500)
 	require.NoError(t, err)
 	ids := make(map[int64]bool, len(entries))
 	for _, c := range entries {
 		ids[c.Entry.ID] = true
 	}
+	require.True(t, ids[unread.ID], "未读条目应返回")
 	require.True(t, ids[read.ID], "已读条目应返回")
-	require.True(t, ids[interested.ID], "感兴趣条目保留在已读列表")
-	require.False(t, ids[unread.ID], "未读不进已读列表")
-	require.False(t, ids[muted.ID], "静音不进已读列表")
-	require.False(t, ids[folded.ID], "折叠不进已读列表")
-	require.False(t, ids[meh.ID], "不感兴趣不进已读列表")
-	require.False(t, ids[stale.ID], "超 7 天窗不进已读列表")
+	require.True(t, ids[interested.ID], "感兴趣只是标记，应保留")
+	require.True(t, ids[meh.ID], "不感兴趣只是标记，应保留")
+	require.False(t, ids[muted.ID], "静音不返回")
+	require.False(t, ids[folded.ID], "折叠不返回")
+	require.False(t, ids[stale.ID], "超 7 天窗不返回")
 }
 
 // TestEntryRepository_FeedFeedbackStats 近 30 天订阅反馈聚合。

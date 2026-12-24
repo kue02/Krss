@@ -54,9 +54,7 @@
     "empty": "No recommended unread entries (within 7 days)",
     "hint_learning": "Reading profile not configured yet — learning from your reading history (basic ranking for now)",
     "hint_judging": "Judging with your profile — recommendations appear shortly",
-    "hint_ranked": "Ranked by your reading profile and feedback · {{decided}} / {{total}} judged",
-    "empty_read": "No recommended read entries in the last 7 days",
-    "empty_all": "No recommended entries in the last 7 days"
+    "hint_ranked": "Ranked by your reading profile and feedback · {{decided}} / {{total}} judged"
   },
   "video": {
     "select_video": "Select a video to start watching",
@@ -575,11 +573,7 @@
     "tts_error": "Playback failed: allow sound on mobile, or switch to cloud TTS in Settings → AI → Text-to-speech",
     "interested": "Interested",
     "interested_off": "Undo interested",
-    "interested_failed": "Failed to update, please retry",
-    "read_filter_label": "Read status: {{value}}",
-    "read_filter_unread": "Unread",
-    "read_filter_all": "All",
-    "read_filter_read": "Read"
+    "interested_failed": "Failed to update, please retry"
   },
   "ai_settings": {
     "translate_channel": "Free translation channels",

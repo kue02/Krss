@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import { ToggleButton } from "@heroui/react";
 import {
   AlignJustify,
-  Check,
   Filter,
   GalleryHorizontalEnd,
   Images,
@@ -13,14 +12,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { RefreshStatus } from "@/api";
-import type { RecommendReadFilter } from "@/types/api";
 import { InfoHint } from "@/components/settings/settings-primitives";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { RefreshTooltip } from "./RefreshTooltip";
 import {
   BackIcon,
@@ -72,12 +64,6 @@ interface EntryListHeaderProps {
   unreadCount: number;
   unreadOnly: boolean;
   onToggleUnreadOnly: () => void;
-  /**
-   * 推荐视图专用阅读状态过滤（未读 / 全部 / 已读）。传入后顶栏那颗未读切换
-   * 换成三态下拉，切换时回调 onChangeRecommendedReadFilter。
-   */
-  recommendedReadFilter?: RecommendReadFilter;
-  onChangeRecommendedReadFilter?: (value: RecommendReadFilter) => void;
   /**
    * 58-1（用户 2026-10-29）：「星标视图里别显示这颗已读/未读切换」——
    * 星标本来就是看过了才收藏的，切「只看未读」没有意义。
@@ -184,8 +170,6 @@ export function EntryListHeader({
   onBackFromFeedJump,
   unreadCount,
   unreadOnly,
-  recommendedReadFilter,
-  onChangeRecommendedReadFilter,
   showUnreadToggle = true,
   onToggleUnreadOnly,
   onMarkAllRead,
@@ -222,20 +206,6 @@ export function EntryListHeader({
 }: EntryListHeaderProps) {
   const { t } = useTranslation();
   const [moreOpen, setMoreOpen] = useState(false);
-  const recommendedFilterOptions: Array<{
-    value: RecommendReadFilter;
-    label: string;
-  }> = [
-    { value: "unread", label: t("entry.read_filter_unread") },
-    { value: "all", label: t("entry.read_filter_all") },
-    { value: "read", label: t("entry.read_filter_read") },
-  ];
-  const currentRecommendedFilterLabel =
-    recommendedFilterOptions.find((o) => o.value === recommendedReadFilter)
-      ?.label ?? t("entry.read_filter_unread");
-  const showRecommendedReadFilter = Boolean(
-    recommendedReadFilter && onChangeRecommendedReadFilter,
-  );
   /* 实验布局批：图片可切换档位顺序（已过滤）；只有 ≥2 档才在顶栏给按钮 */
   const pictureOrder: Array<"grid" | "hover" | "wall"> =
     pictureLayoutOrder && pictureLayoutOrder.length > 0
@@ -369,45 +339,7 @@ export function EntryListHeader({
                 <RefreshIcon className="size-4" />
               )}
             </button>
-          ) : null}
-          {showRecommendedReadFilter ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  data-testid="recommended-read-filter"
-                  aria-label={t("entry.read_filter_label", {
-                    value: currentRecommendedFilterLabel,
-                  })}
-                  className={cn(
-                    "flex h-8 shrink-0 items-center gap-0.5 rounded-full px-2 text-xs font-medium transition-colors active:bg-item-hover",
-                    recommendedReadFilter === "unread"
-                      ? "text-accent"
-                      : "text-muted-foreground",
-                  )}
-                >
-                  {currentRecommendedFilterLabel}
-                  <CircleOutlineIcon className="size-3.5 opacity-70" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {recommendedFilterOptions.map((option) => (
-                  <DropdownMenuItem
-                    key={option.value}
-                    data-testid={`recommended-read-filter-${option.value}`}
-                    onClick={() =>
-                      onChangeRecommendedReadFilter?.(option.value)
-                    }
-                  >
-                    <span className="flex-1">{option.label}</span>
-                    {recommendedReadFilter === option.value ? (
-                      <Check className="size-4" />
-                    ) : null}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : showUnreadToggle ? (
+          ) : null} {showUnreadToggle ? (
             <button
               type="button"
               onClick={onToggleUnreadOnly}
@@ -785,43 +717,7 @@ export function EntryListHeader({
             </ContextMenuContent>
           </ContextMenu>
           </RefreshTooltip>
-        )}
-        {showRecommendedReadFilter ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                data-testid="recommended-read-filter"
-                aria-label={t("entry.read_filter_label", {
-                  value: currentRecommendedFilterLabel,
-                })}
-                className={cn(
-                  "flex h-8 items-center gap-0.5 rounded-full px-2.5 text-xs font-medium transition-colors duration-200 hover:bg-item-hover active:scale-95",
-                  recommendedReadFilter === "unread"
-                    ? "text-accent"
-                    : "text-muted-foreground",
-                )}
-              >
-                {currentRecommendedFilterLabel}
-                <CircleOutlineIcon className="size-3.5 opacity-70" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {recommendedFilterOptions.map((option) => (
-                <DropdownMenuItem
-                  key={option.value}
-                  data-testid={`recommended-read-filter-${option.value}`}
-                  onClick={() => onChangeRecommendedReadFilter?.(option.value)}
-                >
-                  <span className="flex-1">{option.label}</span>
-                  {recommendedReadFilter === option.value ? (
-                    <Check className="size-4" />
-                  ) : null}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : showUnreadToggle ? (
+        )} {showUnreadToggle ? (
           <button
             type="button"
             onClick={onToggleUnreadOnly}

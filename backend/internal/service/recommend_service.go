@@ -50,39 +50,16 @@ const (
 	recommendPerFolded        = -1.5
 )
 
-// RecommendReason 单条推荐理由：type 取 interest/source/freshness/feedback/fallback；
-// impact 取 positive/negative/neutral。
+// RecommendReason 单条推荐理由：type 取 interest/interest_negative/source/feedback/fallback；
+// impact 取 positive/negative/neutral。时间（新鲜度）只参与打分，不生成理由 chip。
 type RecommendReason struct {
 	Type   string `json:"type"`
 	Label  string `json:"label"`
 	Impact string `json:"impact"`
 }
 
-// RecommendReadFilter 推荐视图阅读状态过滤：未读候选 / 已读历史 / 未读+已读合并。
-type RecommendReadFilter string
-
-const (
-	RecommendReadFilterUnread RecommendReadFilter = "unread"
-	RecommendReadFilterRead   RecommendReadFilter = "read"
-	RecommendReadFilterAll    RecommendReadFilter = "all"
-)
-
-// ParseRecommendReadFilter 解析 query 参数 readFilter；空值按未读处理。
-func ParseRecommendReadFilter(raw string) (RecommendReadFilter, bool) {
-	switch strings.TrimSpace(raw) {
-	case "", string(RecommendReadFilterUnread):
-		return RecommendReadFilterUnread, true
-	case string(RecommendReadFilterRead):
-		return RecommendReadFilterRead, true
-	case string(RecommendReadFilterAll):
-		return RecommendReadFilterAll, true
-	default:
-		return RecommendReadFilterUnread, false
-	}
-}
-
 // RecommendResult 推荐列表结果：entries 已分页，reasons 按 entryID 挂载；
-// Total 为当前过滤下的条目总数，CandidateTotal 为未读候选总数（切换器角标 / 未读数口径）；
+// Total 为当前列表（未读 / 全部）的条目总数，CandidateTotal 为未读候选总数（侧栏角标 / 未读数口径）；
 // ProfileEmpty/Basic 为画像空时的基础排序标记。
 type RecommendResult struct {
 	Entries        []model.Entry
@@ -97,7 +74,7 @@ type RecommendResult struct {
 // recommendEntryRepository 推荐服务对条目仓储的窄接口。
 type recommendEntryRepository interface {
 	ListRecommendedCandidates(ctx context.Context, since time.Time, limit int) ([]repository.RecommendedCandidate, error)
-	ListRecommendedReadEntries(ctx context.Context, since time.Time, limit int) ([]repository.RecommendedCandidate, error)
+	ListRecommendedAll(ctx context.Context, since time.Time, limit int) ([]repository.RecommendedCandidate, error)
 	FeedFeedbackStats(ctx context.Context, since time.Time) (map[int64]repository.FeedFeedbackStat, error)
 }
 
@@ -113,8 +90,8 @@ type recommendProfileSource interface {
 
 // RecommendService 推荐视图 v1：候选过滤 → 打分 → 多样性 rerank → 理由生成。
 type RecommendService interface {
-	ListRecommended(ctx context.Context, limit, offset int, filter RecommendReadFilter) (*RecommendResult, error)
-	CountRecommended(ctx context.Context, filter RecommendReadFilter) (int, error)
+	ListRecommended(ctx context.Context, limit, offset int, unreadOnly bool) (*RecommendResult, error)
+	CountRecommended(ctx context.Context, unreadOnly bool) (int, error)
 }
 
 type recommendService struct {
@@ -138,8 +115,8 @@ type scoredEntry struct {
 	decision    model.EntryAIDecision
 }
 
-// ListRecommended 按阅读状态过滤取条目 → 打分 → 排序 → 多样性 rerank → 分页。
-func (s *recommendService) ListRecommended(ctx context.Context, limit, offset int, filter RecommendReadFilter) (*RecommendResult, error) {
+// ListRecommended 取条目（unreadOnly=true 未读候选；false 返回 7 天窗内未读+已读全部）→ 打分 → 排序 → 多样性 rerank → 分页。
+func (s *recommendService) ListRecommended(ctx context.Context, limit, offset int, unreadOnly bool) (*RecommendResult, error) {
 	if limit <= 0 {
 		limit = recommendListDfltLimit
 	}
@@ -167,22 +144,15 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 	}
 	candidateTotal := len(candidates)
 
-	var listed []repository.RecommendedCandidate
-	switch filter {
-	case RecommendReadFilterRead:
-		readEntries, readErr := s.entries.ListRecommendedReadEntries(ctx, since, recommendCandidateLimit)
-		if readErr != nil {
-			return nil, readErr
+	listed := candidates
+	if !unreadOnly {
+		// 对齐普通视图「全部」语义：7 天窗内未读+已读全部（仅排除 muted/folded；
+		// interested / not_interested 只是标记，保留在列表里）。
+		allEntries, allErr := s.entries.ListRecommendedAll(ctx, since, recommendCandidateLimit)
+		if allErr != nil {
+			return nil, allErr
 		}
-		listed = readEntries
-	case RecommendReadFilterAll:
-		readEntries, readErr := s.entries.ListRecommendedReadEntries(ctx, since, recommendCandidateLimit)
-		if readErr != nil {
-			return nil, readErr
-		}
-		listed = mergeRecommendCandidates(candidates, readEntries)
-	default:
-		listed = candidates
+		listed = allEntries
 	}
 
 	stats, err := s.entries.FeedFeedbackStats(ctx, now.Add(-recommendStatsWindow))
@@ -244,7 +214,7 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 	reasons := make(map[int64][]RecommendReason, len(page))
 	for i, se := range page {
 		entries[i] = se.cand.Entry
-		reasons[se.cand.Entry.ID] = buildRecommendReasons(se, stats[se.cand.Entry.FeedID], now)
+		reasons[se.cand.Entry.ID] = buildRecommendReasons(se, stats[se.cand.Entry.FeedID])
 	}
 
 	return &RecommendResult{
@@ -258,41 +228,22 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 	}, nil
 }
 
-// CountRecommended 返回当前过滤下的条目总数（切换器角标用；不传过滤=未读候选）；不打分、不 rerank。
-func (s *recommendService) CountRecommended(ctx context.Context, filter RecommendReadFilter) (int, error) {
+// CountRecommended 返回与列表同口径的条目总数（unreadOnly=true 未读候选；false 7 天窗全部）；不打分、不 rerank。
+func (s *recommendService) CountRecommended(ctx context.Context, unreadOnly bool) (int, error) {
 	now := s.now()
 	since := now.Add(-recommendCandidateWindow)
-	candidates, err := s.entries.ListRecommendedCandidates(ctx, since, recommendCandidateLimit)
-	if err != nil {
-		return 0, err
-	}
-	if filter == RecommendReadFilterUnread || filter == "" {
+	if unreadOnly {
+		candidates, err := s.entries.ListRecommendedCandidates(ctx, since, recommendCandidateLimit)
+		if err != nil {
+			return 0, err
+		}
 		return len(candidates), nil
 	}
-	readEntries, err := s.entries.ListRecommendedReadEntries(ctx, since, recommendCandidateLimit)
+	allEntries, err := s.entries.ListRecommendedAll(ctx, since, recommendCandidateLimit)
 	if err != nil {
 		return 0, err
 	}
-	if filter == RecommendReadFilterRead {
-		return len(readEntries), nil
-	}
-	return len(mergeRecommendCandidates(candidates, readEntries)), nil
-}
-
-// mergeRecommendCandidates 合并未读候选与已读条目，按条目 ID 去重并保持输入顺序。
-func mergeRecommendCandidates(unread, read []repository.RecommendedCandidate) []repository.RecommendedCandidate {
-	out := make([]repository.RecommendedCandidate, 0, len(unread)+len(read))
-	seen := make(map[int64]struct{}, len(unread)+len(read))
-	for _, group := range [][]repository.RecommendedCandidate{unread, read} {
-		for _, cand := range group {
-			if _, ok := seen[cand.Entry.ID]; ok {
-				continue
-			}
-			seen[cand.Entry.ID] = struct{}{}
-			out = append(out, cand)
-		}
-	}
-	return out
+	return len(allEntries), nil
 }
 
 // scoreEntry 单条打分（§2.2）：画像空走基础公式；有判定走判定公式；无判定走无判定公式。
@@ -348,9 +299,9 @@ func diversifyRecommend(items []scoredEntry) []scoredEntry {
 	return append(out, pending...)
 }
 
-// buildRecommendReasons 按 §3 优先级生成理由：interest → source → freshness → feedback → fallback；
-// 同类型不重复，最终 ≤3 条。
-func buildRecommendReasons(se scoredEntry, stat repository.FeedFeedbackStat, now time.Time) []RecommendReason {
+// buildRecommendReasons 按 §3 优先级生成理由：interest → source → feedback → fallback；
+// 同类型不重复，最终 ≤3 条。新鲜度只参与打分，不再生成「N 小时前」时间 chip。
+func buildRecommendReasons(se scoredEntry, stat repository.FeedFeedbackStat) []RecommendReason {
 	var reasons []RecommendReason
 	seen := make(map[string]bool)
 	add := func(typ, label, impact string) {
@@ -382,17 +333,6 @@ func buildRecommendReasons(se scoredEntry, stat repository.FeedFeedbackStat, now
 	} else if se.source <= recommendSourceNegThreshold {
 		add("source", "来自「"+se.cand.FeedTitle+"」· 互动偏少", "negative")
 		sourceAdded = true
-	}
-
-	ageHours := recommendAgeHours(se.cand.Entry, now)
-	hours := int(math.Round(ageHours))
-	if hours < 0 {
-		hours = 0
-	}
-	if ageHours < 12 {
-		add("freshness", fmt.Sprintf("刚发布 · %d 小时前", hours), "neutral")
-	} else if ageHours < 48 {
-		add("freshness", fmt.Sprintf("%d 小时前", hours), "neutral")
 	}
 
 	// feed 无 source 理由时补位（设计 §3 第 4 条），不挤占已有来源理由的名额。

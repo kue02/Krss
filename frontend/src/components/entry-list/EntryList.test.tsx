@@ -129,39 +129,28 @@ vi.mock("./EntryListItem", async () => {
 
 vi.mock("./EntryListHeader", () => ({
   // 把头部未读数摊到 DOM 上，便于断言「文件夹子树」的计数口径；
-  // titleHint / recommendedReadFilter 摊到 data-*，供推荐视图测试断言。
+  // titleHint / unreadOnly 摊到 data-*，供推荐视图测试断言。
   EntryListHeader: ({
     unreadCount,
     titleHint,
-    recommendedReadFilter,
     unreadOnly,
-    onChangeRecommendedReadFilter,
+    onToggleUnreadOnly,
   }: {
     unreadCount: number;
     titleHint?: string;
-    recommendedReadFilter?: "unread" | "read" | "all";
     unreadOnly?: boolean;
-    onChangeRecommendedReadFilter?: (value: "unread" | "read" | "all") => void;
+    onToggleUnreadOnly?: () => void;
   }) => (
     <div>
       <div data-testid="header-unread">{unreadCount}</div>
       <div
         data-testid="header-props"
         data-hint={titleHint ?? ""}
-        data-read-filter={recommendedReadFilter ?? ""}
         data-unread-only={String(Boolean(unreadOnly))}
       />
       <button
-        data-testid="set-read-filter-read"
-        onClick={() => onChangeRecommendedReadFilter?.("read")}
-      />
-      <button
-        data-testid="set-read-filter-all"
-        onClick={() => onChangeRecommendedReadFilter?.("all")}
-      />
-      <button
-        data-testid="set-read-filter-unread"
-        onClick={() => onChangeRecommendedReadFilter?.("unread")}
+        data-testid="toggle-unread-only"
+        onClick={() => onToggleUnreadOnly?.()}
       />
     </div>
   ),
@@ -1867,7 +1856,7 @@ describe("文件夹子树未读数（用户 2026-11-24 bug1）", () => {
 });
 
 
-describe("EntryList 推荐视图阅读过滤（v2 验收修复 3a/3b/5）", () => {
+describe("EntryList 推荐视图回归普通未读两态（v3 验收返工）", () => {
   function mockRecommended(entries: Entry[], recommendation: {
     decided: number;
     total: number;
@@ -1889,7 +1878,7 @@ describe("EntryList 推荐视图阅读过滤（v2 验收修复 3a/3b/5）", () =
     return screen.getByTestId("header-props").dataset;
   }
 
-  it("默认未读过滤：请求 readFilter=unread + unreadOnly=true；刚标已读的条目留在原位（22-3 deferred），感兴趣/不感兴趣即时摘出", () => {
+  it("只看未读（unreadOnly=true）：只传 unreadOnly、不传 readFilter；已读/感兴趣/不感兴趣条目都留原位不即时摘出", () => {
     const unread = makeEntry("u1");
     const justRead = { ...makeEntry("r1"), read: true };
     const interested = {
@@ -1913,26 +1902,31 @@ describe("EntryList 推荐视图阅读过滤（v2 验收修复 3a/3b/5）", () =
     render(
       <EntryList
         {...defaultProps}
+        unreadOnly
         contentType="recommended"
         selectedEntryId="r1"
       />,
     );
 
     const params = vi.mocked(useEntriesInfinite).mock.calls.at(-1)?.[0];
-    expect(params?.readFilter).toBe("unread");
     expect(params?.unreadOnly).toBe(true);
-    expect(headerProps().readFilter).toBe("unread");
+    expect(params).not.toHaveProperty("readFilter");
+    expect(headerProps().unreadOnly).toBe("true");
 
     const ids = mockRenderedEntryListItem.mock.calls.map((c) => c[0]);
     expect(ids).toContain("u1");
     // 点开/标已读后只变已读态，不因 read=true 立刻消失
     expect(ids).toContain("r1");
-    // 反馈按钮按下后的条目按语义即时摘出
-    expect(ids).not.toContain("i1");
-    expect(ids).not.toContain("n1");
+    // 感兴趣 / 不感兴趣只打标 + 标已读，不即时摘出列表（走 22-3 deferred-removal）
+    expect(ids).toContain("i1");
+    expect(ids).toContain("n1");
+
+    // 顶栏复用普通视图两态未读切换
+    fireEvent.click(screen.getByTestId("toggle-unread-only"));
+    expect(defaultProps.onToggleUnreadOnly).toHaveBeenCalledTimes(1);
   });
 
-  it("切「已读 / 全部」：请求带对应 readFilter 且 unreadOnly=false，不感兴趣摘出、感兴趣保留", () => {
+  it("全部（unreadOnly=false）：请求 unreadOnly=false、不传 readFilter；已读/感兴趣/不感兴趣全部保留展示", () => {
     const read = { ...makeEntry("r1"), read: true };
     const interested = {
       ...makeEntry("i1"),
@@ -1954,26 +1948,15 @@ describe("EntryList 推荐视图阅读过滤（v2 验收修复 3a/3b/5）", () =
 
     render(<EntryList {...defaultProps} contentType="recommended" />);
 
-    fireEvent.click(screen.getByTestId("set-read-filter-read"));
-    let params = vi.mocked(useEntriesInfinite).mock.calls.at(-1)?.[0];
-    expect(params?.readFilter).toBe("read");
+    const params = vi.mocked(useEntriesInfinite).mock.calls.at(-1)?.[0];
     expect(params?.unreadOnly).toBe(false);
-    expect(headerProps().readFilter).toBe("read");
-    let ids = mockRenderedEntryListItem.mock.calls.map((c) => c[0]);
-    expect(ids).toContain("r1");
-    expect(ids).toContain("i1");
-    expect(ids).not.toContain("n1");
+    expect(params).not.toHaveProperty("readFilter");
+    expect(headerProps().unreadOnly).toBe("false");
 
-    mockRenderedEntryListItem.mockReset();
-    fireEvent.click(screen.getByTestId("set-read-filter-all"));
-    params = vi.mocked(useEntriesInfinite).mock.calls.at(-1)?.[0];
-    expect(params?.readFilter).toBe("all");
-    expect(params?.unreadOnly).toBe(false);
-    expect(headerProps().readFilter).toBe("all");
-    ids = mockRenderedEntryListItem.mock.calls.map((c) => c[0]);
+    const ids = mockRenderedEntryListItem.mock.calls.map((c) => c[0]);
     expect(ids).toContain("r1");
     expect(ids).toContain("i1");
-    expect(ids).not.toContain("n1");
+    expect(ids).toContain("n1");
   });
 
   it("标题旁的动态说明：画像为空→学习中；已配但未判定→判定中；已判定→已判定 x/y", () => {

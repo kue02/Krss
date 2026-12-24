@@ -5,7 +5,7 @@ import { EntryReasonChips } from "./EntryReasonChips";
 const reasons = [
   { type: "interest", label: "常读话题", impact: "positive" as const },
   { type: "source", label: "同类来源", impact: "neutral" as const },
-  { type: "freshness", label: "近期更新", impact: "neutral" as const },
+  { type: "fallback", label: "按新鲜度排序", impact: "neutral" as const },
   { type: "feedback", label: "反馈相关", impact: "negative" as const },
 ];
 
@@ -16,7 +16,7 @@ describe("EntryReasonChips", () => {
     expect(chips).toHaveLength(1);
     expect(screen.getByText("常读话题")).toBeTruthy();
     expect(screen.getByText("同类来源")).toBeTruthy();
-    expect(screen.getByText("近期更新")).toBeTruthy();
+    expect(screen.getByText("按新鲜度排序")).toBeTruthy();
     // 第 4 条被截断
     expect(screen.queryByText("反馈相关")).toBeNull();
   });

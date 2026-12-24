@@ -4,6 +4,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useSetInterested, useSetNotInterested } from "./useEntries";
 import { setEntryInterested, setEntryNotInterested } from "@/api";
 import type { Entry, RecommendationMeta } from "@/types/api";
+import {
+  deferredRemovalIds,
+  mergeDeferredRemovals,
+  resetDeferredRemovals,
+} from "@/components/entry-list/deferred-removal";
 
 vi.mock("@/api", () => ({
   setEntryNotInterested: vi.fn(async (id: string, value: boolean) => ({
@@ -53,7 +58,7 @@ function createWrapper() {
     pages: [{ entries: [entry, other] }],
   });
   queryClient.setQueryData<Pages>(
-    ["entries", { contentType: "recommended" }],
+    ["entries", { contentType: "recommended", unreadOnly: true }],
     {
       pages: [{ entries: [entry, other] }],
       recommendation: recMeta(),
@@ -61,8 +66,12 @@ function createWrapper() {
   );
   queryClient.setQueryData(["entries", "count", "recommended"], { count: 3 });
   queryClient.setQueryData(
-    ["entries", "count", { contentType: "recommended" }],
+    ["entries", "count", { contentType: "recommended", unreadOnly: true }],
     { count: 3 },
+  );
+  queryClient.setQueryData(
+    ["entries", "count", { contentType: "recommended", unreadOnly: false }],
+    { count: 6 },
   );
   queryClient.setQueryData(["unreadCounts"], { counts: { f1: 5, f2: 1 } });
   const Wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -73,6 +82,7 @@ function createWrapper() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetDeferredRemovals();
 });
 
 describe("useSetInterested", () => {
@@ -99,11 +109,14 @@ describe("useSetInterested", () => {
 
     const recList = queryClient.getQueryData<Pages>([
       "entries",
-      { contentType: "recommended" },
+      { contentType: "recommended", unreadOnly: true },
     ]);
     expect(recList?.pages[0]?.entries[0]?.read).toBe(true);
     expect(recList?.recommendation?.candidateTotal).toBe(2);
     expect(recList?.recommendation?.total).toBe(2);
+    // 22-3 deferred：条目记入「先别摘」，重拉丢掉后仍按原位插回，不即时移出
+    expect(deferredRemovalIds()).toContain("e1");
+    expect(mergeDeferredRemovals([other]).map((e) => e.id)).toContain("e1");
 
     expect(
       queryClient.getQueryData<{ count: number }>([
@@ -112,6 +125,21 @@ describe("useSetInterested", () => {
         "recommended",
       ])?.count,
     ).toBe(2);
+    expect(
+      queryClient.getQueryData<{ count: number }>([
+        "entries",
+        "count",
+        { contentType: "recommended", unreadOnly: true },
+      ])?.count,
+    ).toBe(2);
+    // 推荐「全部」口径的计数不受反馈影响
+    expect(
+      queryClient.getQueryData<{ count: number }>([
+        "entries",
+        "count",
+        { contentType: "recommended", unreadOnly: false },
+      ])?.count,
+    ).toBe(6);
     expect(
       queryClient.getQueryData<{ counts: Record<string, number> }>([
         "unreadCounts",
@@ -165,7 +193,7 @@ describe("useSetInterested", () => {
     expect(feedList?.pages[0]?.entries[0]?.read).toBe(false);
     const recList = queryClient.getQueryData<Pages>([
       "entries",
-      { contentType: "recommended" },
+      { contentType: "recommended", unreadOnly: true },
     ]);
     expect(recList?.recommendation?.candidateTotal).toBe(3);
     expect(
@@ -236,9 +264,10 @@ describe("useSetNotInterested", () => {
   });
 
 
-  it("推荐已读 / 全部过滤缓存：感兴趣保留在列表里（已读不再扣候选），不感兴趣才扣当前列表条数", async () => {
+  it("推荐「全部」(unreadOnly=false)：只打标不移出列表，total 与计数不变；未读候选口径才 −1", async () => {
     const { queryClient, Wrapper } = createWrapper();
     const readEntry = { ...entry, read: true };
+    const unreadOther = { ...other, read: false };
     const meta = (total: number): RecommendationMeta => ({
       decided: 2,
       candidateTotal: 3,
@@ -247,21 +276,21 @@ describe("useSetNotInterested", () => {
       basic: false,
     });
     queryClient.setQueryData<Pages>(
-      ["entries", { contentType: "recommended", readFilter: "read" }],
-      { pages: [{ entries: [readEntry, other] }], recommendation: meta(5) },
-    );
-    queryClient.setQueryData<Pages>(
-      ["entries", { contentType: "recommended", readFilter: "all" }],
-      { pages: [{ entries: [readEntry, other] }], recommendation: meta(6) },
+      ["entries", { contentType: "recommended", unreadOnly: false }],
+      {
+        pages: [{ entries: [readEntry, unreadOther] }],
+        recommendation: meta(6),
+      },
     );
     queryClient.setQueryData<Entry>(["entry", "e1"], readEntry);
     queryClient.setQueryData(
-      ["entries", "count", { contentType: "recommended", readFilter: "read" }],
-      { count: 5 },
-    );
-    queryClient.setQueryData(
-      ["entries", "count", { contentType: "recommended", readFilter: "all" }],
+      ["entries", "count", { contentType: "recommended", unreadOnly: false }],
       { count: 6 },
+    );
+    queryClient.setQueryData(["entries", "count", "recommended"], { count: 4 });
+    queryClient.setQueryData(
+      ["entries", "count", { contentType: "recommended", unreadOnly: true }],
+      { count: 4 },
     );
 
     const { result } = renderHook(() => useSetInterested(), {
@@ -269,46 +298,63 @@ describe("useSetNotInterested", () => {
     });
     await result.current.mutateAsync({ id: "e1", value: true });
 
-    // 已读条目点感兴趣：留在已读 / 全部列表里，候选数与当前列表条数都不变
-    const readList = queryClient.getQueryData<Pages>([
-      "entries",
-      { contentType: "recommended", readFilter: "read" },
-    ]);
-    expect(readList?.recommendation?.total).toBe(5);
-    expect(readList?.recommendation?.candidateTotal).toBe(3);
+    // 已读条目点感兴趣：全部列表保留原位，候选数与当前列表条数都不变
     const allList = queryClient.getQueryData<Pages>([
       "entries",
-      { contentType: "recommended", readFilter: "all" },
+      { contentType: "recommended", unreadOnly: false },
     ]);
+    expect(allList?.pages[0]?.entries.map((e) => e.id)).toContain("e1");
+    expect(allList?.pages[0]?.entries[0]?.interested).toBe(true);
     expect(allList?.recommendation?.total).toBe(6);
     expect(allList?.recommendation?.candidateTotal).toBe(3);
-
-    const { result: notInterestedResult } = renderHook(
-      () => useSetNotInterested(),
-      { wrapper: Wrapper },
-    );
-    await notInterestedResult.current.mutateAsync({ id: "e1", value: true });
-
-    // 再点不感兴趣：已读 / 全部列表都要摘出，条数 −1；候选数不受已读条目反馈影响
-    const readListAfter = queryClient.getQueryData<Pages>([
-      "entries",
-      { contentType: "recommended", readFilter: "read" },
-    ]);
-    expect(readListAfter?.recommendation?.total).toBe(4);
-    expect(readListAfter?.recommendation?.candidateTotal).toBe(3);
-    const allListAfter = queryClient.getQueryData<Pages>([
-      "entries",
-      { contentType: "recommended", readFilter: "all" },
-    ]);
-    expect(allListAfter?.recommendation?.total).toBe(5);
-    expect(allListAfter?.recommendation?.candidateTotal).toBe(3);
     expect(
       queryClient.getQueryData<{ count: number }>([
         "entries",
         "count",
-        { contentType: "recommended", readFilter: "read" },
+        "recommended",
       ])?.count,
-    ).toBe(5);
+    ).toBe(4);
+
+    // 未读条目点不感兴趣：全部列表仍保留条目（只打标 + 已读），total 不变；候选口径 −1
+    const { result: notInterestedResult } = renderHook(
+      () => useSetNotInterested(),
+      { wrapper: Wrapper },
+    );
+    await notInterestedResult.current.mutateAsync({ id: "e2", value: true });
+
+    const allListAfter = queryClient.getQueryData<Pages>([
+      "entries",
+      { contentType: "recommended", unreadOnly: false },
+    ]);
+    expect(allListAfter?.pages[0]?.entries.map((e) => e.id)).toEqual([
+      "e1",
+      "e2",
+    ]);
+    expect(allListAfter?.pages[0]?.entries[1]?.notInterested).toBe(true);
+    expect(allListAfter?.pages[0]?.entries[1]?.read).toBe(true);
+    expect(allListAfter?.recommendation?.total).toBe(6);
+    expect(allListAfter?.recommendation?.candidateTotal).toBe(2);
+    expect(
+      queryClient.getQueryData<{ count: number }>([
+        "entries",
+        "count",
+        { contentType: "recommended", unreadOnly: false },
+      ])?.count,
+    ).toBe(6);
+    expect(
+      queryClient.getQueryData<{ count: number }>([
+        "entries",
+        "count",
+        "recommended",
+      ])?.count,
+    ).toBe(3);
+    expect(
+      queryClient.getQueryData<{ count: number }>([
+        "entries",
+        "count",
+        { contentType: "recommended", unreadOnly: true },
+      ])?.count,
+    ).toBe(3);
   });
 
   it("失败：回滚条目状态", async () => {
