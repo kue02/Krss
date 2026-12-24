@@ -147,6 +147,34 @@ describe("PictureItem 图片尺寸记录", () => {
     expect(containerRatio(container)).toBe(1);
   });
 
+  it("无固有尺寸（如无尺寸 SVG）加载成功时也要显示，不能一直透明停在 loading", () => {
+    // 挂载即 complete 且 naturalWidth/Height=0：不记尺寸，但必须标记为已加载
+    pretendCached(0, 0);
+    const { container } = render(<PictureItem entry={entry} feed={feed} />);
+    const img = container.querySelector("img") as HTMLImageElement;
+    expect(img.className).toContain("opacity-100");
+    expect(setDimension).not.toHaveBeenCalled();
+    // 仍按默认 3:4 排版
+    expect(containerRatio(container)).toBeCloseTo(0.75, 2);
+  });
+
+  it("onLoad 触发但 naturalWidth=0 时同样结束 loading 显示图片", () => {
+    const { container } = render(<PictureItem entry={entry} feed={feed} />);
+    const img = container.querySelector("img") as HTMLImageElement;
+    expect(img.className).toContain("opacity-0");
+    Object.defineProperty(img, "naturalWidth", {
+      value: 0,
+      configurable: true,
+    });
+    Object.defineProperty(img, "naturalHeight", {
+      value: 0,
+      configurable: true,
+    });
+    fireEvent.load(img);
+    expect(img.className).toContain("opacity-100");
+    expect(setDimension).not.toHaveBeenCalled();
+  });
+
   it("R18 订阅命中时整卡模糊且不显示文字标识", () => {
     r18State.value = true;
     const { container } = render(<PictureItem entry={entry} feed={feed} />);

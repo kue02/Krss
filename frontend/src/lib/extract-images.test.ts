@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   extractImagesFromHtml,
+  getEntryImageSourceVariants,
   getEntryImageSources,
   getEntryImages,
 } from "./extract-images";
@@ -206,6 +207,60 @@ describe("extract-images", () => {
           "https://example.com/post",
         ),
       ).toEqual(["https://example.com/view?id=1", "https://example.com/view?id=2"]);
+    });
+
+    it("preferOriginal：同图有原图变体时灯箱/画廊取原图，张数与顺序不变", () => {
+      // 路径尺寸后缀：缩略图 -300x200 + 正文原图 → 原图
+      expect(
+        getEntryImageSources(
+          "https://example.com/photo-300x200.jpg",
+          '<img src="https://example.com/photo.jpg">',
+          "https://example.com/post",
+          { preferOriginal: true },
+        ),
+      ).toEqual(["https://example.com/photo.jpg"]);
+      // 缩放 query：width 参数去掉换原图
+      expect(
+        getEntryImageSources(
+          "https://example.com/photo.jpg?width=300&quality=80",
+          '<img src="https://example.com/photo.jpg">',
+          "https://example.com/post",
+          { preferOriginal: true },
+        ),
+      ).toEqual(["https://example.com/photo.jpg"]);
+      // Twitter 图床：?name=small 与 ?name=orig 视为同图，原图标记 vs 缩放变体
+      expect(
+        getEntryImageSources(
+          "https://pbs.twimg.com/media/abc.jpg?format=jpg&name=small",
+          '<img src="https://pbs.twimg.com/media/abc.jpg?format=jpg&name=orig">',
+          "https://x.com/u/status/1",
+          { preferOriginal: true },
+        ),
+      ).toEqual(["https://pbs.twimg.com/media/abc.jpg?format=jpg&name=orig"]);
+    });
+
+    it("preferOriginal：没有原图变体时保留第一张；与原图混合时只替换同图位置", () => {
+      expect(
+        getEntryImageSources(
+          "https://example.com/photo-300x200.jpg",
+          undefined,
+          "https://example.com/post",
+          { preferOriginal: true },
+        ),
+      ).toEqual(["https://example.com/photo-300x200.jpg"]);
+      const variants = getEntryImageSourceVariants(
+        "https://example.com/photo-300x200.jpg",
+        '<img src="https://example.com/other.jpg"><img src="https://example.com/photo.jpg">',
+        "https://example.com/post",
+      );
+      expect(variants.thumbnailFirst).toEqual([
+        "https://example.com/photo-300x200.jpg",
+        "https://example.com/other.jpg",
+      ]);
+      expect(variants.preferOriginal).toEqual([
+        "https://example.com/photo.jpg",
+        "https://example.com/other.jpg",
+      ]);
     });
   });
 

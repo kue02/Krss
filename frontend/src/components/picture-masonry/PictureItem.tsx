@@ -134,24 +134,29 @@ export const PictureItem = memo(function PictureItem({
    * 缓存命中的图片不会再触发 onLoad（浏览器直接给 complete=true），
    * 于是真实宽高永远没被记录 → 所有格子都退回默认 3:4 → 瀑布流看着「一样高」。
    * 挂载时补记一次，保证「缓存图」也参与不规则排布（2026-09-17 用户反馈）。
+   * 注意 loadedSrc 不依赖宽高：无固有尺寸的 SVG 等 naturalWidth=0 但加载成功，
+   * 只按宽高记加载态会让图片永远透明停在 spinner。
    */
   useEffect(() => {
     const img = imgRef.current;
     if (!img || !imageSrc) return;
-    if (img.complete && img.naturalWidth && img.naturalHeight) {
+    if (!img.complete) return;
+    if (img.naturalWidth && img.naturalHeight) {
       setDimension(imageSrc, img.naturalWidth, img.naturalHeight);
-      setLoadedSrc(imageSrc);
     }
+    setLoadedSrc(imageSrc);
   }, [setDimension, imageSrc]);
 
   const handleImageLoad = useCallback(
     (e: React.SyntheticEvent<HTMLImageElement>) => {
       const img = e.currentTarget;
-      if (img.naturalWidth && img.naturalHeight && imageSrc) {
+      if (!imageSrc) return;
+      if (img.naturalWidth && img.naturalHeight) {
         // Save dimensions to store (which also persists to IndexedDB)
         setDimension(imageSrc, img.naturalWidth, img.naturalHeight);
-        setLoadedSrc(imageSrc);
       }
+      // 加载成功就显示，哪怕没有固有宽高（如无尺寸 SVG）
+      setLoadedSrc(imageSrc);
     },
     [imageSrc, setDimension],
   );

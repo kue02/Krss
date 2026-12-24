@@ -34,7 +34,10 @@ import {
   resolveGridStyle,
   resolveExperimentalLayoutVisibility,
 } from "@/hooks/useUISettings";
-import { getEntryImageSources } from "@/lib/extract-images";
+import {
+  getEntryImageSourceVariants,
+  type EntryImageSourceVariants,
+} from "@/lib/extract-images";
 import { getProxiedImageUrl } from "@/lib/image-proxy";
 import { EntryListHeader } from "@/components/entry-list/EntryListHeader";
 import { MobileDocumentHeader } from "@/components/layout/MobileDocumentHeader";
@@ -82,45 +85,58 @@ interface MasonryItem {
 interface EntrySourceCacheEntry {
   thumbnailUrl?: string;
   articleUrl?: string;
-  content?: string;
-  sources: string[];
+  /** 正文摘要（长度+首尾片段）：不常驻全文，又能识别正文变化 */
+  contentKey: string;
+  variants: EntryImageSourceVariants;
 }
 
 /**
  * 单条目图片解析缓存（模块级，按条目字段比对）：
  * 标已读等乐观更新会换 entries 数组/条目对象，但正文没变时不用重新 DOMParser
- * （图片视图列表返回全文，逐条解析成本不低）。字段一变自动重算，缓存设上限防无限增长。
+ * （图片视图列表返回全文，逐条解析成本不低）。字段一变自动重算；
+ * 只存解析出的图片地址、不存正文全文，并设上限防长时间浏览常驻内存。
  */
 const entrySourceCache = new Map<string, EntrySourceCacheEntry>();
-const ENTRY_SOURCE_CACHE_LIMIT = 2000;
+const ENTRY_SOURCE_CACHE_LIMIT = 500;
 
-function getCachedEntryImageSources(entry: Entry): string[] {
+function getEntryContentKey(content?: string): string {
+  if (!content) return "";
+  if (content.length <= 160) return content;
+  return `${content.length}:${content.slice(0, 80)}:${content.slice(-80)}`;
+}
+
+function getCachedEntryImageSources(entry: Entry): EntryImageSourceVariants {
   const thumbnailUrl = entry.thumbnailUrl ?? undefined;
   const articleUrl = entry.url ?? undefined;
   const content = entry.content ?? undefined;
+  const contentKey = getEntryContentKey(content);
   const cached = entrySourceCache.get(entry.id);
   if (
     cached &&
     cached.thumbnailUrl === thumbnailUrl &&
     cached.articleUrl === articleUrl &&
-    cached.content === content
+    cached.contentKey === contentKey
   ) {
-    return cached.sources;
+    return cached.variants;
   }
-  const sources = getEntryImageSources(thumbnailUrl, content, articleUrl);
+  const variants = getEntryImageSourceVariants(
+    thumbnailUrl,
+    content,
+    articleUrl,
+  );
   if (cached) entrySourceCache.delete(entry.id);
   entrySourceCache.set(entry.id, {
     thumbnailUrl,
     articleUrl,
-    content,
-    sources,
+    contentKey,
+    variants,
   });
   while (entrySourceCache.size > ENTRY_SOURCE_CACHE_LIMIT) {
     const oldest = entrySourceCache.keys().next().value;
     if (oldest === undefined) break;
     entrySourceCache.delete(oldest);
   }
-  return sources;
+  return variants;
 }
 
 function getSelectionKey(selection: SelectionType): string {
@@ -307,35 +323,41 @@ export function PictureMasonry({
     resolvedLayout === "grid" && pictureMultiStack !== false;
 
   /**
-   * 每个条目的原始图片列表（缩略图第一，其后正文图去重）：
-   * 解析一次，供「叠加 / 逐张铺开」与灯箱画廊共用，避免同一条目反复 DOMParser。
-   * 按条目缓存：标已读等乐观更新会换 entries 数组/条目对象，但正文没变时直接复用上次解析结果
-   * （图片视图正文是全文下发，重复解析所有已加载条目代价不小）。
+   * 每个条目的两套原始图片地址（缩略图优先 / 原图优先）：只在网格档算，
+   * hover / 照片墙档由各自组件自己铺图，这里不白解析正文。
+   * - sources.thumbnailFirst：叠加卡封面用（保留缩略图，不放大格子里的小图流量）；
+   * - sources.preferOriginal：逐张展开与灯箱画廊用（同图有原图变体时取原图）。
+   * 按条目缓存：标已读等乐观更新换了条目对象、正文没变时直接复用上次解析结果。
    */
   const entrySources = useMemo(() => {
-    const map = new Map<string, string[]>();
+    const map = new Map<string, EntryImageSourceVariants>();
+    if (resolvedLayout !== "grid") return map;
     for (const entry of entries) {
       map.set(entry.id, getCachedEntryImageSources(entry));
     }
     return map;
-  }, [entries]);
+  }, [entries, resolvedLayout]);
 
   /**
-   * 每个条目的全部图片（代理后 URL，顺序与灯箱一致）：
+   * 每个条目的全部图片（代理后 URL，顺序与灯箱一致，原图优先）：
    * 与 entrySources 同源只算一次，供瀑布流格子（多图叠加关闭时每格复用同一份）
    * 与灯箱画廊共用。
    */
   const entryImages = useMemo(() => {
     const map = new Map<string, string[]>();
+    if (resolvedLayout !== "grid") return map;
     for (const entry of entries) {
-      const sources = entrySources.get(entry.id) ?? [];
+      const variants = entrySources.get(entry.id);
+      if (!variants) continue;
       map.set(
         entry.id,
-        sources.map((src) => getProxiedImageUrl(src, entry.url ?? undefined)),
+        variants.preferOriginal.map((src) =>
+          getProxiedImageUrl(src, entry.url ?? undefined),
+        ),
       );
     }
     return map;
-  }, [entries, entrySources]);
+  }, [entries, entrySources, resolvedLayout]);
 
   const filterKey = useMemo(
     () => `${getSelectionKey(selection)}-${unreadOnly}`,
@@ -371,7 +393,6 @@ export function PictureMasonry({
     const next: MasonryItem[] = [];
     for (const entry of entries) {
       const feed = feedsMap.get(entry.feedId);
-      const sources = entrySources.get(entry.id) ?? [];
       // hover / 照片墙：保持一条目一项（各自内部自己铺全部图片）
       if (resolvedLayout !== "grid") {
         next.push({
@@ -383,22 +404,25 @@ export function PictureMasonry({
         });
         continue;
       }
+      const variants = entrySources.get(entry.id);
+      const coverSources = variants?.thumbnailFirst ?? [];
+      const tileSources = variants?.preferOriginal ?? [];
       if (stackMultiImage) {
-        // 多图叠加开：一条目一格，多图叠成一摞
+        // 多图叠加开：一条目一格，多图叠成一摞（封面保留缩略图）
         next.push({
           entry,
           feed,
-          imageUrl: sources[0],
+          imageUrl: coverSources[0],
           imageIndex: 0,
-          stackCount: sources.length > 1 ? sources.length : undefined,
+          stackCount: coverSources.length > 1 ? coverSources.length : undefined,
           images: entryImages.get(entry.id) ?? [],
           tileIndex: 0,
           tileCount: 1,
         });
         continue;
       }
-      // 多图叠加关：条目的每张图片单独占一格
-      if (sources.length === 0) {
+      // 多图叠加关：条目的每张图片单独占一格（与灯箱同序、原图优先）
+      if (tileSources.length === 0) {
         next.push({
           entry,
           feed,
@@ -410,7 +434,7 @@ export function PictureMasonry({
         continue;
       }
       const images = entryImages.get(entry.id) ?? [];
-      sources.forEach((src, index) => {
+      tileSources.forEach((src, index) => {
         next.push({
           entry,
           feed,
@@ -418,7 +442,7 @@ export function PictureMasonry({
           imageIndex: index,
           images,
           tileIndex: index,
-          tileCount: sources.length,
+          tileCount: tileSources.length,
         });
       });
     }

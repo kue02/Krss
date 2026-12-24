@@ -725,6 +725,35 @@ func TestEntryService_List_PictureByFeed_NoTruncate(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// 图片视图选「全部 / 文件夹 / 星标」：请求带 contentType=picture，即使没带
+// hasThumbnail（如无缩略图筛选开关的场景）同样不能截断正文。
+func TestEntryService_List_PictureContentType_NoTruncate(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockEntries := mock.NewMockEntryRepository(ctrl)
+	mockFeeds := mock.NewMockFeedRepository(ctrl)
+	mockFolders := mock.NewMockFolderRepository(ctrl)
+	svc := service.NewEntryService(mockEntries, mockFeeds, mockFolders, nil)
+	ctx := context.Background()
+
+	contentType := "picture"
+	mockEntries.EXPECT().
+		List(ctx, repository.EntryListFilter{
+			ContentType:     &contentType,
+			HasThumbnail:    false,
+			Limit:           20,
+			ContentTruncate: 0,
+		}).
+		Return([]model.Entry{}, nil)
+
+	_, err := svc.List(ctx, service.EntryListParams{
+		ContentType: &contentType,
+		Limit:       20,
+	})
+	require.NoError(t, err)
+}
+
 // 非图片列表保持 2000 字符截断（改动只影响图片视图）。
 func TestEntryService_List_NonPictureKeepsTruncate(t *testing.T) {
 	ctrl := gomock.NewController(t)

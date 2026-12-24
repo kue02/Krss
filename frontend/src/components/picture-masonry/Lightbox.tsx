@@ -666,8 +666,8 @@ export function Lightbox() {
               </button>
             </div>
 
-            {/* Image carousel */}
-            <div className="flex min-h-0 flex-1 items-center justify-center safe-area-x">
+            {/* Image carousel：relative 让左右箭头的 top-1/2 按图片区（不含底部信息栏）居中 */}
+            <div className="relative flex min-h-0 flex-1 items-center justify-center safe-area-x">
               {images.length === 1 ? (
                 <motion.div
                   initial={{ scale: 0.9, opacity: 0 }}
