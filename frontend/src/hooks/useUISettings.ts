@@ -11,6 +11,7 @@ import {
 } from "@/lib/settings-sync";
 import type { ContentType } from "@/types/api";
 import type { ScrollMarkReadTiming } from "@/components/entry-list/useScrollMarkRead";
+import type { ReadDecision } from "@/lib/read-decision";
 import type {
   TimelineCollapse,
   TimelineGranularity,
@@ -187,10 +188,12 @@ export type ViewSwitcherStyle = "classic" | "panel";
 
 /**
  * 视图切换放不下时的排布方式（2026-12-24）：
- *   scroll = 单行横向滑动（两侧有非交互箭头提示）
- *   wrap   = 自动换行多行，所有可见项完整显示
+ *   scroll  = 单行横向滑动（两侧有非交互箭头提示；桌面端可按住鼠标左右拖动）
+ *   squeeze = 挤压：不滑动、不换行，全部视图挤在同一行内按宽度等分（原经典样式）
+ *   wrap    = 自动换行多行，所有可见项完整显示
+ * 仅作用于桌面侧栏的经典样式；移动端底栏始终横向滑动。
  */
-export type ViewSwitcherOverflow = "scroll" | "wrap";
+export type ViewSwitcherOverflow = "scroll" | "squeeze" | "wrap";
 
 interface UISettings {
   feedColWidth: number;
@@ -204,7 +207,7 @@ interface UISettings {
   contentPanelBackground: boolean;
   /** 视图切换器样式（见 ViewSwitcherStyle）：桌面侧栏与移动端底栏共用。 */
   viewSwitcherStyle: ViewSwitcherStyle;
-  /** 视图切换放不下时的排布方式（见 ViewSwitcherOverflow）：横滑或换行。 */
+  /** 视图切换放不下时的排布方式（见 ViewSwitcherOverflow）：横滑、挤压或换行（仅桌面经典样式）。 */
   viewSwitcherOverflow: ViewSwitcherOverflow;
   /**
    * R18 保护（跨设备同步的全局开关，默认开）：
@@ -238,15 +241,9 @@ interface UISettings {
   videoColumns: VideoColumns;
   /** 视频视图布局形态：grid（多列缩略图墙） / list（横向列表，每行一个）。 */
   videoLayout: VideoLayout;
-  /**
-   * 视频「播完再标已读」（默认开）：开启时打开详情不立刻标已读，视频播放结束才标；
-   * 关闭则回到原逻辑（打开详情即标已读）。
-   */
+  /** @deprecated 旧键，仅用于迁移读取（视频默认「播完自动标已读」） */
   videoMarkReadOnFinish: boolean;
-  /**
-   * 播客「播完再标已读」（默认开）：开启时打开详情不立刻标已读，单集播完才标；
-   * 关闭则回到原逻辑（打开详情即标已读）。
-   */
+  /** @deprecated 旧键，仅用于迁移读取（播客默认「播完自动标已读」） */
   podcastMarkReadOnFinish: boolean;
   /**
    * 28-7a：图片视图「悬停大图」档的尺寸自定义（用户 2026-09-25）。
@@ -365,8 +362,7 @@ interface UISettings {
   /** 社交媒体视图里，条目正文过短（只给摘要）时是否自动抓正文 */
   fetchReadableByView: ViewFlags;
   /**
-   * 条目进列表视口就后台预载（阅读模式正文 / 摘要 / 翻译）—— 相当于打开路径的提前量。
-   * 关掉 = 回到「点开才发起请求」的行为。默认开。
+   * @deprecated 2026-12-24 设置项已移除：进视口预载恒开。保留键仅用于旧包同步兼容。
    */
   entryPrefetch: boolean;
   /** 预载并发上限（1–5，默认 3）；一屏几十条不能同时打出去 */
@@ -459,20 +455,17 @@ interface UISettings {
   /** PART 3：云端 TTS 指定服务商 id（空 = 跟随当前使用中的 AI 服务商） */
   ttsProviderId: string;
   /**
-   * 「滚动标已读」的总开关形态（2026-09-17 收口，用户要求）：
-   * off = 全关（各视图的「已读判定」不再生效）；on = 全开；perView = 允许下面按视图覆盖。
-   * 未设置时按既有数据推导（见 hooks/useScrollReadSetting.ts），老用户行为不变。
+   * 按视图的「已读判定」（2026-12-24）：只记录显式改动过的视图，未设置的按旧键迁移 /
+   * 默认档解析（滚动类默认 clickOnly，视频 / 播客默认 onFinish）。解析见 lib/read-decision.ts。
    */
+  readDecisionByView: Partial<Record<ContentType, ReadDecision>>;
+  /** @deprecated 旧键，仅用于迁移读取（原「滚动标已读」总开关形态） */
   scrollReadMode?: ScrollReadMode;
-  /** 按视图覆盖「滚动标已读」；inherit = 跟随通用设置（仅 perView 模式下生效） */
+  /** @deprecated 旧键，仅用于迁移读取（原按视图滚动标已读覆盖） */
   scrollReadByView: ViewScrollRead;
-  /** 已读判定时机：scrollPast = 滚出顶部（默认）；onVisible = 看到即已读（Folo 语义） */
+  /** @deprecated 旧键，仅用于迁移读取（原已读判定时机） */
   scrollReadTimingByView: Record<ContentType, ScrollMarkReadTiming>;
-  /**
-   * 20-3（用户 2026-09-18）：滚动标已读后，这些条目**不立刻**从「只看未读」列表里消失 ——
-   * 边滚边消失会把下面的条目往上顶（往回滚时体验尤其差）。
-   * 默认 true：推迟到「离开这个视图 / 换订阅再回来」时才摘掉；关掉就是原来的即时消失。
-   */
+  /** @deprecated 2026-12-24 设置项已移除：已读条目先别消失恒开。保留键仅用于同步兼容。 */
   scrollReadDeferRemoval: boolean;
   /**
    * 头部「已读」按钮左键执行的动作：`all` = 全部标记已读（默认）；`above` = 可视区域以上标为已读。
@@ -853,9 +846,11 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
       if (value === "classic" || value === "panel") out[key] = value;
       continue;
     }
-    // 视图切换排布：只认 scroll / wrap，脏值丢弃回落默认 scroll。
+    // 视图切换排布：只认 scroll / squeeze / wrap，脏值丢弃回落默认 scroll。
     if (key === "viewSwitcherOverflow") {
-      if (value === "scroll" || value === "wrap") out[key] = value;
+      if (value === "scroll" || value === "squeeze" || value === "wrap") {
+        out[key] = value;
+      }
       continue;
     }
     if (fallback !== undefined && fallback !== null) {
@@ -1013,6 +1008,8 @@ export const defaultUISettings: UISettings = {
   viewSwitcherStyle: "classic",
   // 视图切换放不下：默认横滑（可左右滑动 + 两侧箭头提示）
   viewSwitcherOverflow: "scroll",
+  // 按视图已读判定：默认空 = 走默认档（滚动类 pointOpen / 点开才标已读；视频播客播完自动）
+  readDecisionByView: {},
   pictureLayout: "grid",
   // 多图叠加：默认开（保持一条目一格，多图叠成一摞）；关掉则每条图片单独占一格
   pictureMultiStack: true,
@@ -1575,7 +1572,7 @@ export function useUISettingActions() {
   }, []);
 
   const setUiScale = useCallback((scale: number) => {
-    setUISetting("uiScale", scale);
+    setUISetting("uiScale", normalizeUiScale(scale));
   }, []);
 
   const setExpandLongForView = useCallback(
@@ -1814,10 +1811,21 @@ export function useUISettingActions() {
   };
 }
 
+/** 界面字号（比例）：90%–150% 预设之外可手动输入，范围 50%–200% */
+export const UI_SCALE_MIN = 0.5;
+export const UI_SCALE_MAX = 2;
+export const UI_SCALE_PRESETS = [0.9, 1, 1.1, 1.25, 1.5] as const;
+
+export function normalizeUiScale(scale: number): number {
+  if (!Number.isFinite(scale)) return 1;
+  const clamped = Math.min(UI_SCALE_MAX, Math.max(UI_SCALE_MIN, scale));
+  return Math.round(clamped * 100) / 100;
+}
+
 /** 把「界面字号」落到 <html> 的基准字号上（页面全是 rem，一改就整体缩放） */
 export function applyUiScaleToDocument(scale: number): void {
   if (typeof document === "undefined") return;
-  const safe = Number.isFinite(scale) && scale > 0.5 && scale < 2 ? scale : 1;
+  const safe = normalizeUiScale(scale);
   document.documentElement.style.fontSize = `${16 * safe}px`;
 }
 

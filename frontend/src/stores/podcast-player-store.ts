@@ -10,6 +10,7 @@ import { getProxiedAudioUrl, getProxiedImageUrl } from "@/lib/image-proxy";
 import { apiUrl } from "@/lib/server-url";
 import { patchEntriesReadStatus } from "@/hooks/useEntries";
 import { getUISettings } from "@/hooks/useUISettings";
+import { resolveReadDecision } from "@/lib/read-decision";
 import {
   deferUnreadRemovals,
   patchDeferredEntry,
@@ -223,13 +224,13 @@ export function isPodcastCompleted(
 }
 
 /**
- * 播客播完自动标已读（默认开，设置项 podcastMarkReadOnFinish）。
+ * 播客播完自动标已读（按视图「已读判定」里播客的默认档：onFinish）。
  * store 没有 React 上下文：同步更新 entry / entries / deferred 缓存与未读计数，
  * 再调接口落盘（失败不打断播放，下次刷新会以服务端为准）。
  */
 function markFinishedTrackRead(entryId: string | null): void {
   if (!entryId) return;
-  if (getUISettings().podcastMarkReadOnFinish === false) return;
+  if (resolveReadDecision(getUISettings(), "podcast") !== "onFinish") return;
   queryClient.setQueryData<Entry>(["entry", entryId], (old) =>
     old && !old.read ? { ...old, read: true } : old,
   );

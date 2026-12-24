@@ -29,6 +29,7 @@ import { useFeedMenuActions } from "@/hooks/useFeedMenuActions";
 import { useFolders } from "@/hooks/useFolders";
 import { UnreadIndicator, unreadRowClass } from "./unread-indicator";
 import { useMarkAsRead } from "@/hooks/useEntries";
+import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { deferEntryRemoval } from "./deferred-removal";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { useIsR18 } from "@/hooks/useIsR18";
@@ -822,6 +823,9 @@ export function NotificationCards({
   // 24-8：每条展开容器的高度（默认 380，右下角手柄可拖）
   const [fullHeights, setFullHeights] = useState<Record<string, number>>({});
   const { mutate: markAsRead } = useMarkAsRead();
+  // 按视图「已读判定」：手动标记已读档下，展开卡片不自动标已读
+  const { marksReadOnOpenFor } = useReadDecisionSetting();
+  const autoMarkOnOpen = marksReadOnOpenFor("notification");
 
   const handleFullHeightChange = useCallback(
     (entryId: string, height: number) => {
@@ -841,13 +845,13 @@ export function NotificationCards({
     (entryId: string) => {
       const index = entries.findIndex((item) => item.id === entryId);
       const target = index >= 0 ? entries[index] : undefined;
-      if (target && !target.read) {
+      if (autoMarkOnOpen && target && !target.read) {
         markAsRead({ id: entryId, read: true, skipInvalidate: true });
         deferEntryRemoval(entryId, { ...target, read: true }, index);
       }
       onSelectEntry(entryId);
     },
-    [entries, markAsRead, onSelectEntry],
+    [entries, markAsRead, onSelectEntry, autoMarkOnOpen],
   );
 
   // 24-8：收起 —— 手动展开的摘掉展开态；选中展开的把选中交回列表。

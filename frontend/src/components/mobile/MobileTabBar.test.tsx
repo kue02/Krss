@@ -4,7 +4,7 @@ import { MobileTabBar } from "./MobileTabBar";
 
 const uiState = vi.hoisted(() => ({
   viewSwitcherStyle: "panel" as "panel" | "classic" | undefined,
-  viewSwitcherOverflow: "scroll" as "scroll" | "wrap",
+  viewSwitcherOverflow: "scroll" as "scroll" | "squeeze" | "wrap",
 }));
 
 vi.mock("@/hooks/useUISettings", async (importOriginal) => ({
@@ -411,7 +411,8 @@ describe("MobileTabBar 经典样式（贴底通栏，2026-12-24）", () => {
     const scroller = screen.getByTestId("mobile-tab-scroller");
     expect(tablist.getAttribute("data-layout")).toBe("fit");
     expect(tablist.className).toContain("w-full");
-    expect(scroller.className).toContain("overflow-hidden");
+    // 移动端始终可横滑（溢出时滑动，不裁掉首尾）
+    expect(scroller.className).toContain("overflow-x-auto");
     expect(screen.getAllByRole("tab")).toHaveLength(5);
     for (const tab of screen.getAllByRole("tab")) {
       expect(tab.className).toContain("min-w-0");
@@ -473,15 +474,17 @@ describe("MobileTabBar 经典样式（贴底通栏，2026-12-24）", () => {
   });
 });
 
-describe("MobileTabBar 换行模式（viewSwitcherOverflow=wrap）", () => {
+describe("MobileTabBar 移动端仅滑动（不跟随桌面挤压 / 换行）", () => {
   const EIGHT = [...SIX_TYPES, "recommended", "favorites"] as const;
 
   afterEach(() => {
+    uiState.viewSwitcherStyle = "panel";
+    uiState.viewSwitcherOverflow = "scroll";
     cleanup();
     setScrollY(0);
   });
 
-  it("panel 底栏：8 项自动折行多行全部可见，不再横滑", () => {
+  it("panel 底栏：桌面设为换行时仍走单行横滑轨道", () => {
     uiState.viewSwitcherOverflow = "wrap";
     render(
       <MobileTabBar
@@ -493,23 +496,23 @@ describe("MobileTabBar 换行模式（viewSwitcherOverflow=wrap）", () => {
     );
     const tablist = screen.getByRole("tablist");
     const scroller = screen.getByTestId("mobile-tab-scroller");
-    expect(tablist.getAttribute("data-layout")).toBe("wrap");
-    expect(tablist.className).toContain("flex-wrap");
-    expect(scroller.className).not.toContain("overflow-x-auto");
+    expect(tablist.getAttribute("data-layout")).toBe("rail");
+    expect(tablist.className).not.toContain("flex-wrap");
+    expect(scroller.className).toContain("overflow-x-auto");
+    expect(scroller.className).toContain("overscroll-x-contain");
     expect(screen.getAllByRole("tab")).toHaveLength(8);
     for (const tab of screen.getAllByRole("tab")) {
       expect(tab.className).toContain("w-14");
       expect(tab.className).toContain("shrink-0");
     }
-    // 折行变高后，底栏高度仍经 CSS 变量同步给正文底部留白
     expect(
       document.documentElement.style.getPropertyValue("--mobile-tab-bar-h"),
     ).toMatch(/px$/);
   });
 
-  it("classic 底栏：8 项自动折行多行全部可见，不再横滑", () => {
+  it("classic 底栏：桌面设为挤压时仍走单行横滑轨道", () => {
     uiState.viewSwitcherStyle = "classic";
-    uiState.viewSwitcherOverflow = "wrap";
+    uiState.viewSwitcherOverflow = "squeeze";
     render(
       <MobileTabBar
         contentType="article"
@@ -520,16 +523,16 @@ describe("MobileTabBar 换行模式（viewSwitcherOverflow=wrap）", () => {
     );
     const tablist = screen.getByRole("tablist");
     const scroller = screen.getByTestId("mobile-tab-scroller");
-    expect(tablist.getAttribute("data-layout")).toBe("wrap");
-    expect(tablist.className).toContain("flex-wrap");
-    expect(scroller.className).not.toContain("overflow-x-auto");
+    expect(tablist.getAttribute("data-layout")).toBe("rail");
+    expect(tablist.className).not.toContain("flex-wrap");
+    expect(scroller.className).toContain("overflow-x-auto");
     expect(screen.getAllByRole("tab")).toHaveLength(8);
     expect(
       document.documentElement.style.getPropertyValue("--mobile-tab-bar-h"),
     ).toMatch(/px$/);
   });
 
-  it("换行模式下隐藏项不渲染，剩余顺序跟随配置", () => {
+  it("滑动模式下隐藏项不渲染，剩余顺序跟随配置", () => {
     uiState.viewSwitcherOverflow = "wrap";
     render(
       <MobileTabBar

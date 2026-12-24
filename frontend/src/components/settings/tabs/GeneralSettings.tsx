@@ -4,7 +4,7 @@ import { useSettingsDirty } from "@/stores/settings-dirty-store";
 import { useQueryClient } from "@tanstack/react-query";
 import { updateGeneralSettings } from "@/api";
 import { cn } from "@/lib/utils";
-import { BookOpenText, Languages, ScrollText, ShieldAlert, Wrench } from "lucide-react";
+import { BookOpenText, Languages, ShieldAlert, Wrench } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
@@ -12,9 +12,8 @@ import {
   SettingRow,
 } from "@/components/settings/settings-primitives";
 import { useGeneralSettings } from "@/hooks/useGeneralSettings";
-import { useScrollReadSetting } from "@/hooks/useScrollReadSetting";
 import { VideoEmbedSettings } from "@/components/settings/tabs/VideoEmbedSettings";
-import { setUISetting, useUISettingKey, type ScrollReadMode } from "@/hooks/useUISettings";
+import { setUISetting, useUISettingKey } from "@/hooks/useUISettings";
 import { setUILang } from "@/lib/ui-lang";
 
 type Language = "zh" | "en";
@@ -28,7 +27,6 @@ export function GeneralSettings() {
   /** 插件导出的落盘目录（空 = 走浏览器下载）；与 UA 同属「点保存」这一档 */
   const [exportDir, setExportDir] = useState("");
   const [autoReadability, setAutoReadability] = useState(false);
-  const [markReadOnScroll, setMarkReadOnScroll] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "success" | "error">(
     "idle",
@@ -40,23 +38,10 @@ export function GeneralSettings() {
     setFallbackUA(generalSettings.fallbackUserAgent || "");
     setExportDir(generalSettings.exportDir || "");
     setAutoReadability(generalSettings.autoReadability || false);
-    setMarkReadOnScroll(generalSettings.markReadOnScroll || false);
   }, [generalSettings]);
 
   const settingsDisabled = isGeneralSettingsLoading || !generalSettings;
 
-  /**
-   * 「滚动标已读」的口径（2026-10-09 用户拍板改法 A）：
-   * 通用这一档只是**默认值**（后端 `markReadOnScroll`），按视图覆盖永远优先。
-   * 所以这里只需要三件事：默认是否开着 / 有几个视图被单独设过 / 还有没有任何视图会滚动标已读。
-   */
-  const {
-    globalOn: scrollReadGlobalOn,
-    overrideCount: scrollReadOverrideCount,
-    anyViewEnabled: scrollReadAnyEnabled,
-  } = useScrollReadSetting();
-  /** 20-3：滚过的条目先别消失（默认开，见 useScrollMarkRead 的 deferRemoval） */
-  const scrollReadDeferRemoval = useUISettingKey("scrollReadDeferRemoval");
   /** R18 保护（默认开）：开启后 R18 订阅条目在列表/预览里整卡模糊，详情清晰 */
   const r18Protection = useUISettingKey("r18Protection");
 
@@ -83,7 +68,6 @@ export function GeneralSettings() {
         fallbackUserAgent: fallbackUA,
         exportDir,
         autoReadability,
-        markReadOnScroll,
       });
       queryClient.invalidateQueries({ queryKey: ["generalSettings"] });
       setSaveStatus("success");
@@ -106,7 +90,6 @@ export function GeneralSettings() {
           fallbackUserAgent: generalSettings.fallbackUserAgent,
           exportDir: generalSettings.exportDir ?? "",
           autoReadability: checked,
-          markReadOnScroll,
         });
         queryClient.invalidateQueries({ queryKey: ["generalSettings"] });
       } catch {
@@ -114,37 +97,7 @@ export function GeneralSettings() {
         setAutoReadability(!checked);
       }
     },
-    [generalSettings, markReadOnScroll, queryClient],
-  );
-
-  /**
-   * 「滚动标已读」的默认档（2026-10-09 改法 A）：只有 关 / 开 两档 ——
-   * 它写的是**默认值**（后端那个布尔，没单独设置过的视图跟它走）；
-   * 单个视图的覆盖在 外观 → 按视图设置 里，改那边不会再动这个默认值。
-   */
-  const handleScrollReadModeChange = useCallback(
-    async (mode: ScrollReadMode) => {
-      setUISetting("scrollReadMode", mode);
-      if (!generalSettings) return;
-
-      const nextBool = mode === "on";
-      if (nextBool === markReadOnScroll) return;
-
-      setMarkReadOnScroll(nextBool);
-      try {
-        await updateGeneralSettings({
-          ...generalSettings,
-          fallbackUserAgent: generalSettings.fallbackUserAgent,
-          exportDir: generalSettings.exportDir ?? "",
-          autoReadability,
-          markReadOnScroll: nextBool,
-        });
-        queryClient.invalidateQueries({ queryKey: ["generalSettings"] });
-      } catch {
-        setMarkReadOnScroll(!nextBool);
-      }
-    },
-    [autoReadability, generalSettings, markReadOnScroll, queryClient],
+    [generalSettings, queryClient],
   );
 
   const languageOptions = useMemo(
@@ -197,57 +150,6 @@ export function GeneralSettings() {
         }
       >
         {null}
-      </SectionCard>
-
-      {/* 滚动标已读（默认档） */}
-      <SectionCard
-        icon={<ScrollText className="size-4" strokeWidth={1.75} />}
-        title={t("settings.mark_read_on_scroll")}
-        description={t("settings.mark_read_on_scroll_description")}
-        action={
-          <SegmentedControl
-            className="shrink-0"
-            value={scrollReadGlobalOn ? "on" : "off"}
-            onValueChange={(value) =>
-              void handleScrollReadModeChange(value as ScrollReadMode)
-            }
-            disabledValues={settingsDisabled ? ["off", "on"] : undefined}
-            options={[
-              { value: "off", label: t("settings.scroll_read_off") },
-              { value: "on", label: t("settings.scroll_read_on") },
-            ]}
-          />
-        }
-      >
-        <div className="divide-y divide-border/50">
-          {/* 2026-10-09 改法 A：这一档不再有「按视图单独设」——单个视图在外观里直接改，
-              改了就自动生效，不用先来这里开门。有几个视图被单独设过就在下面说一句。 */}
-          {scrollReadOverrideCount > 0 && (
-            <div className="px-1 py-2.5 text-xs text-muted-foreground">
-              {t("settings.scroll_read_per_view_count", {
-                count: scrollReadOverrideCount,
-              })}
-            </div>
-          )}
-          {/* 20-3（用户 2026-09-18）：滚过的条目先别消失 —— 边滚边消失会把下面的条目往上顶 */}
-          <SettingRow
-            label={t("settings.scroll_read_keep_visible")}
-            hint={
-              scrollReadAnyEnabled
-                ? t("settings.scroll_read_keep_visible_description")
-                : t("settings.scroll_read_keep_visible_disabled")
-            }
-            disabled={!scrollReadAnyEnabled}
-          >
-            <Switch
-              checked={scrollReadDeferRemoval}
-              onCheckedChange={(checked) =>
-                setUISetting("scrollReadDeferRemoval", checked)
-              }
-              disabled={settingsDisabled || !scrollReadAnyEnabled}
-            />
-          </SettingRow>
-        </div>
       </SectionCard>
 
       {/* R18 保护：开启后属于 R18 订阅的条目在列表/预览里整卡模糊，详情与灯箱仍清晰 */}

@@ -18,6 +18,7 @@ import { EntryContentHeader } from "@/components/entry-content/EntryContentHeade
 import { OriginalSiteView } from "@/components/entry-content/OriginalSiteView";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useUISettingKey } from "@/hooks/useUISettings";
+import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { useAuthedImageUrl } from "@/lib/use-authed-image";
 import { getProxiedImageUrl, toAbsoluteUrl } from "@/lib/image-proxy";
 import { apiUrl } from "@/lib/server-url";
@@ -67,8 +68,12 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
   const extraHosts = useUISettingKey("iframeVideoHosts") ?? [];
-  // 默认「播完再标已读」：打开详情先不标；播放结束才标。关闭时恢复「打开即读」。
-  const markReadOnFinish = useUISettingKey("videoMarkReadOnFinish") !== false;
+  // 按视图「已读判定」（外观 → 按视图设置 → 视频）：默认「播完自动标已读」，
+  // 可选「点开才标已读」或「手动标记已读」。
+  const { getDecision } = useReadDecisionSetting();
+  const readDecision = getDecision("video");
+  const markReadOnOpen = readDecision === "clickOnly";
+  const markReadOnFinish = readDecision === "onFinish";
 
   const feed = useMemo(
     () => (entry ? feeds.find((item) => item.id === entry.feedId) : undefined),
@@ -143,13 +148,13 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
     if (!entry) return;
     if (autoReadEntryRef.current === entry.id) return;
     autoReadEntryRef.current = entry.id;
-    if (markReadOnFinish) return;
+    if (!markReadOnOpen) return;
     if (!entry.read) {
       markAsRead({ id: entry.id, read: true, skipInvalidate: true });
     }
-  }, [entry, markAsRead, markReadOnFinish]);
+  }, [entry, markAsRead, markReadOnOpen]);
 
-  // 播完自动标已读（仅「播完再标已读」开启时；默认开）
+  // 播完自动标已读（仅「播完自动标已读」档）
   const handleVideoEnded = () => {
     if (!markReadOnFinish || !entry || entry.read) return;
     markAsRead({ id: entry.id, read: true, skipInvalidate: true });

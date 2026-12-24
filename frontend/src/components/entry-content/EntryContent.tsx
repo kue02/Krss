@@ -36,6 +36,7 @@ import { isPlainKey, isTypingTarget } from "@/lib/keyboard";
 import { findCachedListEntry } from "@/lib/entry-cache";
 import { isWeChatArticleUrl } from "@/lib/wechat";
 import { resolveEntryAutoTranslate } from "@/lib/auto-translate";
+import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { cn } from "@/lib/utils";
 import type { ListViewType } from "@/types/api";
 
@@ -125,6 +126,8 @@ export function EntryContent({
   const { data: generalSettings } = useGeneralSettings();
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
+  const { marksReadOnOpenFor } = useReadDecisionSetting();
+  const autoMarkOnOpen = marksReadOnOpenFor(contentType);
   const { scrollRef, isAtTop, scrollNode } = useEntryContentScroll(entryId);
   // #13 在阅读栏里直接加载原站
   const [showOriginalSite, setShowOriginalSite] = useState(false);
@@ -380,6 +383,8 @@ export function EntryContent({
   // 这里再标一次会走两遍写库 + 两条 deferred 记录，所以整段跳过。
   useEffect(() => {
     if (embedded) return;
+    // 「手动标记已读」档：打开正文不自动标已读
+    if (!autoMarkOnOpen) return;
     // 只有真实详情加载成功才自动标已读；错误降级预览（queryEntry 为空）不能触发，
     // 否则 PATCH 失败后 markedAsReadRef 仍会把它从未读列表摘掉（表现为「打开即消失」）。
     if (!queryEntry || autoMarkedEntryRef.current === queryEntry.id) return;
@@ -388,7 +393,7 @@ export function EntryContent({
       markedAsReadRef.current.add(queryEntry.id);
       markAsRead({ id: queryEntry.id, read: true, skipInvalidate: true });
     }
-  }, [queryEntry, markAsRead, embedded]);
+  }, [queryEntry, markAsRead, embedded, autoMarkOnOpen]);
 
   // 快捷键 g：切换阅读模式（原文 / Readability）
   useEffect(() => {

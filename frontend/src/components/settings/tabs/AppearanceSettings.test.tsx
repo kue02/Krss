@@ -12,6 +12,8 @@ const setTimelineTimeBasisForView = vi.fn();
 const setEntryFontSize = vi.fn();
 const setEntryLineHeight = vi.fn();
 const setArticlePaneFrame = vi.fn();
+const setUiScale = vi.fn();
+const setEntryPrefetchConcurrency = vi.fn();
 const uiMocks = vi.hoisted(() => ({ setUISetting: vi.fn() }));
 const appearanceState = vi.hoisted(() => ({
   data: undefined as { contentTypes?: string[] } | undefined,
@@ -68,13 +70,16 @@ vi.mock("@/hooks/useAppearanceSettings", () => ({
 }));
 
 /**
- * 2026-10-09 改法 A：按视图「滚动标已读」合并成一行四档，
- * 读写都走 useScrollReadSetting 的 perViewChoice / setPerViewChoice（不再是两个 useUISettingActions 的 setter）。
+ * 2026-12-24：按视图「已读判定」统一走 useReadDecisionSetting：
+ * 滚动类默认 clickOnly，视频 / 播客默认 onFinish。
  */
-const scrollReadState = vi.hoisted(() => ({
-  mode: "perView" as "off" | "on" | "perView",
-  perViewChoice: vi.fn(() => "inherit" as const),
-  setPerViewChoice: vi.fn(),
+const readDecisionState = vi.hoisted(() => ({
+  getDecision: vi.fn((view: string) =>
+    view === "video" || view === "podcast"
+      ? ("onFinish" as const)
+      : ("clickOnly" as const),
+  ),
+  setDecision: vi.fn(),
 }));
 
 /** 单测可临时改写某个 UI 设置键（用于模拟「当前正用着某实验布局」） */
@@ -89,17 +94,16 @@ const uiOverride = vi.hoisted(() => ({
   videoLayout: undefined as unknown,
   uiFontFamily: undefined as unknown,
   uiFontFamilyCjk: undefined as unknown,
+  uiScale: undefined as unknown,
 }));
 
-vi.mock("@/hooks/useScrollReadSetting", () => ({
-  useScrollReadSetting: () => ({
-    mode: scrollReadState.mode,
-    resolveFor: () => true,
-    globalOn: true,
-    perViewChoice: scrollReadState.perViewChoice,
-    setPerViewChoice: scrollReadState.setPerViewChoice,
-    overrideCount: 0,
-    anyViewEnabled: true,
+vi.mock("@/hooks/useReadDecisionSetting", () => ({
+  useReadDecisionSetting: () => ({
+    getDecision: readDecisionState.getDecision,
+    setDecision: readDecisionState.setDecision,
+    resolveFor: () => false,
+    timingFor: () => "scrollPast",
+    marksReadOnOpenFor: () => true,
   }),
 }));
 
@@ -183,8 +187,9 @@ vi.mock("@/hooks/useUISettings", async () => {
     videoLayout: "grid",
     contentPanelBackground: true,
     viewSwitcherStyle: "classic",
-    videoMarkReadOnFinish: true,
-    podcastMarkReadOnFinish: true,
+    viewSwitcherOverflow: "scroll",
+    uiScale: 1,
+    readDecisionByView: {},
   };
   return {
     ...actual,
@@ -192,6 +197,8 @@ vi.mock("@/hooks/useUISettings", async () => {
     useUISettingKey: (key: string) =>
       uiOverride[key as keyof typeof uiOverride] ?? values[key],
     useUISettingActions: () => ({
+      setUiScale,
+      setEntryPrefetchConcurrency,
       setCardImageSize: vi.fn(),
       setCardPreviewLines: vi.fn(),
       setEntryFont: vi.fn(),
@@ -259,8 +266,15 @@ describe("AppearanceSettings 按视图设置", () => {
     setFetchReadableForView.mockClear();
     setExpandLongForView.mockClear();
     setReduceMotion.mockClear();
-    scrollReadState.perViewChoice.mockClear();
-    scrollReadState.setPerViewChoice.mockClear();
+    readDecisionState.getDecision.mockClear();
+    readDecisionState.setDecision.mockClear();
+    readDecisionState.getDecision.mockImplementation((view: string) =>
+      view === "video" || view === "podcast"
+        ? ("onFinish" as const)
+        : ("clickOnly" as const),
+    );
+    setUiScale.mockClear();
+    setEntryPrefetchConcurrency.mockClear();
     setTimelineGranularityForView.mockClear();
     setTimelineCollapseForView.mockClear();
     setTimelineTimeBasisForView.mockClear();
@@ -269,7 +283,7 @@ describe("AppearanceSettings 按视图设置", () => {
     updateAppearanceSettings.mockClear();
     appearanceState.data = undefined;
     segmentedControls.handlers.length = 0;
-    scrollReadState.mode = "perView";
+    uiOverride.uiScale = undefined;
     uiOverride.videoLayout = undefined;
     uiOverride.uiFontFamily = undefined;
     uiOverride.uiFontFamilyCjk = undefined;
@@ -278,8 +292,8 @@ describe("AppearanceSettings 按视图设置", () => {
   it("六个内容类型（含社交媒体、视频与播客）各有一组按视图设置", () => {
     render(<AppearanceSettings />);
 
-    const scrollRows = screen.getAllByText("appearance_view.scroll_read");
-    expect(scrollRows).toHaveLength(6);
+    const readRows = screen.getAllByText("appearance_view.read_decision");
+    expect(readRows).toHaveLength(6);
   });
 
   it("视频视图有「每行视频数」设置（issue #11）", () => {
@@ -333,20 +347,26 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoLayout", "list");
   });
 
-  it("视频与播客各有「播完自动标已读」，默认开，切换分别写入对应设置", () => {
+  it("视频与播客的「已读判定」含手动/点开/播完三档，默认播完自动标已读", () => {
     render(<AppearanceSettings />);
 
-    const rows = screen.getAllByText("appearance_view.mark_read_on_finish");
-    expect(rows).toHaveLength(2);
-    const videoRow = rowOf("appearance_view.mark_read_on_finish", 0);
-    const podcastRow = rowOf("appearance_view.mark_read_on_finish", 1);
-    expect(videoRow.querySelector("[data-value]")?.getAttribute("data-value")).toBe("on");
-    expect(podcastRow.querySelector("[data-value]")?.getAttribute("data-value")).toBe("on");
+    // 独立的「播完自动标已读」开关行已并入「已读判定」
+    expect(screen.queryByText("appearance_view.mark_read_on_finish")).toBeNull();
+    const videoRow = rowOf("appearance_view.read_decision", 4);
+    const podcastRow = rowOf("appearance_view.read_decision", 5);
+    for (const optionValue of ["manual", "clickOnly", "onFinish"]) {
+      expect(within(videoRow).getAllByText(optionValue).length).toBeGreaterThan(0);
+      expect(within(podcastRow).getAllByText(optionValue).length).toBeGreaterThan(0);
+    }
+    expect(within(videoRow).queryByText("scrollPast")).toBeNull();
+    expect(within(videoRow).queryByText("inherit")).toBeNull();
+    expect(videoRow.querySelector("[data-value]")?.getAttribute("data-value")).toBe("onFinish");
+    expect(podcastRow.querySelector("[data-value]")?.getAttribute("data-value")).toBe("onFinish");
 
-    fireEvent.click(within(videoRow).getByText("off"));
-    expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoMarkReadOnFinish", false);
-    fireEvent.click(within(podcastRow).getByText("off"));
-    expect(uiMocks.setUISetting).toHaveBeenCalledWith("podcastMarkReadOnFinish", false);
+    fireEvent.click(within(videoRow).getByText("manual"));
+    expect(readDecisionState.setDecision).toHaveBeenCalledWith("video", "manual");
+    fireEvent.click(within(podcastRow).getByText("clickOnly"));
+    expect(readDecisionState.setDecision).toHaveBeenCalledWith("podcast", "clickOnly");
   });
 
   it("横向列表布局下隐藏「每行视频数」，布局切换仍在", () => {
@@ -525,21 +545,25 @@ describe("AppearanceSettings 按视图设置", () => {
     }
   });
 
-  it("按视图「滚动标已读」一行四档，选「滚出顶部」写的是 perViewChoice", () => {
+  it("按视图「已读判定」一行四档（无「跟随通用」），选「滚出顶部」写入该视图", () => {
     render(<AppearanceSettings />);
 
-    // 一行四档：跟随通用 / 点开才标已读 / 滚出顶部 / 看到即已读
-    // （SegmentedControl 在这个测试里被 mock 成渲染 option.value，所以断言的是四档取值）
-    const firstRow = rowOf("appearance_view.scroll_read");
-    for (const optionValue of ["inherit", "clickOnly", "scrollPast", "onVisible"]) {
+    // 滚动类视图四档：手动标记已读 / 点开才标已读（默认）/ 滚出顶部 / 看到即已读
+    const firstRow = rowOf("appearance_view.read_decision");
+    for (const optionValue of ["manual", "clickOnly", "scrollPast", "onVisible"]) {
       expect(within(firstRow).getAllByText(optionValue).length).toBeGreaterThan(0);
     }
+    expect(within(firstRow).queryByText("inherit")).toBeNull();
+    expect(firstRow.querySelector("[data-value]")?.getAttribute("data-value")).toBe("clickOnly");
 
     fireEvent.click(within(firstRow).getByText("scrollPast"));
-    expect(scrollReadState.setPerViewChoice).toHaveBeenCalledWith(
+    expect(readDecisionState.setDecision).toHaveBeenCalledWith(
       "article",
       "scrollPast",
     );
+
+    fireEvent.click(within(firstRow).getByText("manual"));
+    expect(readDecisionState.setDecision).toHaveBeenCalledWith("article", "manual");
   });
 
 
@@ -635,12 +659,10 @@ describe("AppearanceSettings 按视图设置", () => {
     }
   });
 
-  it("改法 A：总开关是「关」时按视图那一行照样在（不再被门控）", () => {
-    scrollReadState.mode = "off";
+  it("按视图「已读判定」常显，不受已移除的通用总开关门控", () => {
     render(<AppearanceSettings />);
 
-    // 旧版要先去通用选「按视图单独设」才出现，现在四个视图的行常显
-    expect(screen.getAllByText("appearance_view.scroll_read")).toHaveLength(6);
+    expect(screen.getAllByText("appearance_view.read_decision")).toHaveLength(6);
   });
 
   it("分界限改为随布局自动联动：外观设置不再暴露任何分界限开关或说明（2026-11-25）", () => {
@@ -923,15 +945,45 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(screen.queryByTestId("appearance-category-arrow-right")).toBeNull();
   });
 
-  it("「视图切换滑动方式」默认滑动，可切到换行并写入 viewSwitcherOverflow", () => {
+  it("「视图切换滑动方式」默认滑动，有滑动/挤压/换行三档，可切挤压与换行", () => {
     render(<AppearanceSettings />);
     const row = rowOf("appearance_reading.view_switcher_overflow");
-    expect(within(row).getByText("scroll")).toBeTruthy();
-    expect(within(row).getByText("wrap")).toBeTruthy();
+    for (const optionValue of ["scroll", "squeeze", "wrap"]) {
+      expect(within(row).getByText(optionValue)).toBeTruthy();
+    }
+    expect(row.querySelector("[data-value]")?.getAttribute("data-value")).toBe("scroll");
+    fireEvent.click(within(row).getByText("squeeze"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith(
+      "viewSwitcherOverflow",
+      "squeeze",
+    );
     fireEvent.click(within(row).getByText("wrap"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith(
       "viewSwitcherOverflow",
       "wrap",
     );
   });
-});
+  it("界面字号改为比例预设（90%–150%）+ 可手动输入百分比", () => {
+    render(<AppearanceSettings />);
+    const row = rowOf("appearance_reading.ui_scale");
+    for (const preset of ["0.9", "1", "1.1", "1.25", "1.5"]) {
+      expect(within(row).getByText(preset)).toBeTruthy();
+    }
+    // 右侧是 HeroUI NumberField（百分比格式），可手动输入
+    const input = within(row).getByRole("textbox");
+    expect(input.getAttribute("value") ?? (input as HTMLInputElement).value).toContain(
+      "100",
+    );
+    fireEvent.click(within(row).getByText("1.25"));
+    expect(setUiScale).toHaveBeenCalledWith(1.25);
+  });
+
+  it("「进视口预载」设置项已移除，预载并发数仍保留且始终可见", () => {
+    render(<AppearanceSettings />);
+    expect(screen.queryByText("appearance_reading.entry_prefetch")).toBeNull();
+    const row = rowOf("appearance_reading.entry_prefetch_concurrency");
+    expect(within(row).getByText("3")).toBeTruthy();
+    fireEvent.click(within(row).getByText("5"));
+    expect(setEntryPrefetchConcurrency).toHaveBeenCalledWith(5);
+  });
+});;

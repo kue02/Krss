@@ -1,4 +1,14 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Popover, type ButtonProps } from "@heroui/react";
 import { ChevronLeft, ChevronRight, ChevronsUpDown } from "lucide-react";
@@ -64,8 +74,11 @@ interface ContentTypeSwitcherProps {
  *
  * 2026-12-24：设置里可选「经典 / 面板」（viewSwitcherStyle，默认经典）。
  * 经典回退到原 Nextflux 分段胶囊；放不下时按「视图切换滑动方式」
- * （viewSwitcherOverflow）：scroll = 单行横滑，>6 项走固定宽轨道 + 两侧非交互箭头提示；
- * wrap = 自动换行多行，全部可见。面板是当前视图条 + 视图面板。
+ * （viewSwitcherOverflow）：
+ * - scroll  = 单行横滑，>6 项走固定宽轨道 + 两侧非交互箭头提示；桌面端可按住鼠标左右拖；
+ * - squeeze = 挤压（原经典样式）：不滑动、不换行，全部视图挤在同一行等宽排布；
+ * - wrap    = 自动换行多行，全部可见。
+ * 面板是当前视图条 + 视图面板；移动端底栏不读这一项，始终横向滑动。
  */
 
 function ViewTriggerContent({
@@ -162,9 +175,12 @@ export function ContentTypeSwitcher({
   const contentActive = !pluginActive && !favoritesActive && !recommendedActive;
   const switchable = visibleCount > 1 || pluginActive;
   // 经典样式的分段胶囊：排布方式取「视图切换滑动方式」设置。
-  // wrap = 自动换行多行；scroll = 单行横滑，>6 项走固定宽轨道 + 两侧箭头提示。
+  // wrap = 自动换行多行；squeeze = 挤压（单行等分、不滑动不换行）；
+  // scroll = 单行横滑，>6 项走固定宽轨道 + 两侧箭头提示（桌面端可按住鼠标拖）。
   const classicWrap = viewSwitcherOverflow === "wrap";
-  const classicRail = !classicWrap && visibleCount > 6;
+  const classicSqueeze = viewSwitcherOverflow === "squeeze";
+  const classicScrollable = !classicWrap && !classicSqueeze;
+  const classicRail = classicScrollable && visibleCount > 6;
 
   const classicScrollerRef = useRef<HTMLDivElement | null>(null);
   const [classicScroll, setClassicScroll] = useState({
@@ -173,7 +189,7 @@ export function ContentTypeSwitcher({
   });
   useEffect(() => {
     const el = classicScrollerRef.current;
-    if (!el || classicWrap) return;
+    if (!el || !classicScrollable) return;
     const update = () => {
       const max = el.scrollWidth - el.clientWidth;
       setClassicScroll({
@@ -192,7 +208,86 @@ export function ContentTypeSwitcher({
       el.removeEventListener("scroll", update);
       ro?.disconnect();
     };
-  }, [classicWrap, classicRail, isClassic, visibleCount]);
+  }, [classicScrollable, classicRail, isClassic, visibleCount]);
+
+  // 桌面端鼠标按住拖动横滑（触屏走原生滚动，不拦截）：
+  // 移动超过 4px 才算拖动，松手后吞掉这一下 click，避免拖完误切视图。
+  const dragRef = useRef<{
+    startX: number;
+    startLeft: number;
+    moved: boolean;
+    pointerId: number;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+  const suppressResetTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (suppressResetTimerRef.current !== null) {
+        window.clearTimeout(suppressResetTimerRef.current);
+      }
+    },
+    [],
+  );
+  const handleScrollerPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.pointerType !== "mouse" || event.button !== 0) return;
+      const el = classicScrollerRef.current;
+      if (!el || el.scrollWidth <= el.clientWidth + 1) return;
+      dragRef.current = {
+        startX: event.clientX,
+        startLeft: el.scrollLeft,
+        moved: false,
+        pointerId: event.pointerId,
+      };
+    },
+    [],
+  );
+  const handleScrollerPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = dragRef.current;
+      const el = classicScrollerRef.current;
+      if (!drag || !el || drag.pointerId !== event.pointerId) return;
+      const dx = event.clientX - drag.startX;
+      if (!drag.moved) {
+        if (Math.abs(dx) <= 4) return;
+        drag.moved = true;
+        el.setPointerCapture?.(event.pointerId);
+      }
+      event.preventDefault();
+      el.scrollLeft = drag.startLeft - dx;
+    },
+    [],
+  );
+  const finishScrollerDrag = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = dragRef.current;
+      const el = classicScrollerRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      dragRef.current = null;
+      if (el?.hasPointerCapture?.(drag.pointerId)) {
+        el.releasePointerCapture(drag.pointerId);
+      }
+      if (!drag.moved) return;
+      suppressClickRef.current = true;
+      if (suppressResetTimerRef.current !== null) {
+        window.clearTimeout(suppressResetTimerRef.current);
+      }
+      suppressResetTimerRef.current = window.setTimeout(() => {
+        suppressClickRef.current = false;
+        suppressResetTimerRef.current = null;
+      }, 0);
+    },
+    [],
+  );
+  const handleScrollerClickCapture = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (!suppressClickRef.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    [],
+  );
+  const classicCanScroll = classicScroll.left || classicScroll.right;
   const triggerLabel = t("content_type.switch_view_label", {
     // 名称里带上笔数，读屏聚焦触发条时不会漏掉未读计数
     name: pluginActive ? activePlugin.label : `${activeLabel} ${activeCount}`,
@@ -253,14 +348,40 @@ export function ContentTypeSwitcher({
             <div
               ref={classicScrollerRef}
               data-testid="view-switcher-classic"
-              data-layout={classicWrap ? "wrap" : classicRail ? "rail" : "fit"}
+              data-layout={
+                classicWrap
+                  ? "wrap"
+                  : classicSqueeze
+                    ? "squeeze"
+                    : classicRail
+                      ? "rail"
+                      : "fit"
+              }
+              onPointerDown={
+                classicScrollable ? handleScrollerPointerDown : undefined
+              }
+              onPointerMove={
+                classicScrollable ? handleScrollerPointerMove : undefined
+              }
+              onPointerUp={classicScrollable ? finishScrollerDrag : undefined}
+              onPointerCancel={
+                classicScrollable ? finishScrollerDrag : undefined
+              }
+              onClickCapture={
+                classicScrollable ? handleScrollerClickCapture : undefined
+              }
               className={cn(
                 "flex gap-1 rounded-xl bg-secondary/50 p-1",
                 classicWrap
                   ? "flex-wrap"
-                  : classicRail
-                    ? "h-12 items-center overflow-x-auto overscroll-x-contain px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                    : "h-12 items-center overflow-hidden",
+                  : classicSqueeze
+                    ? "h-12 items-center overflow-hidden"
+                    : cn(
+                        "h-12 items-center overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+                        classicRail && "px-3",
+                        classicCanScroll &&
+                          "cursor-grab select-none active:cursor-grabbing",
+                      ),
               )}
             >
               {visibleItems.map((type) => {
@@ -280,9 +401,11 @@ export function ContentTypeSwitcher({
                       "relative flex flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg outline-none transition-all duration-200 focus-visible:ring-2 focus-visible:ring-ring",
                       classicWrap
                         ? "h-11 w-11 shrink-0"
-                        : classicRail
-                          ? "h-full w-11 shrink-0"
-                          : "h-full min-w-0 shrink-0 grow",
+                        : classicSqueeze
+                          ? "h-full min-w-0 flex-1 basis-0"
+                          : classicRail
+                            ? "h-full w-11 shrink-0"
+                            : "h-full min-w-0 shrink-0 grow",
                       item.active
                         ? "bg-card text-foreground shadow-nf"
                         : "text-muted-foreground hover:text-foreground",
@@ -291,18 +414,18 @@ export function ContentTypeSwitcher({
                     <Ripple hoverOpacity={0} pressedOpacity={0.05} duration={100} />
                     <item.Icon
                       className={cn(
-                        "size-[1.125rem]",
+                        "size-[1.125rem] shrink-0",
                         item.active && "text-primary",
                       )}
                     />
-                    <div className="text-[0.625rem] font-medium leading-none tabular-nums">
+                    <div className="max-w-full truncate text-[0.625rem] font-medium leading-none tabular-nums">
                       {item.count}
                     </div>
                   </button>
                 );
               })}
             </div>
-            {!classicWrap && classicScroll.left ? (
+            {classicScrollable && classicScroll.left ? (
               <span
                 aria-hidden="true"
                 data-testid="view-switcher-arrow-left"
@@ -311,7 +434,7 @@ export function ContentTypeSwitcher({
                 <ChevronLeft className="size-3.5" />
               </span>
             ) : null}
-            {!classicWrap && classicScroll.right ? (
+            {classicScrollable && classicScroll.right ? (
               <span
                 aria-hidden="true"
                 data-testid="view-switcher-arrow-right"

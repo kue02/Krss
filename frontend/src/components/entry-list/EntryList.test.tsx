@@ -401,7 +401,27 @@ describe("EntryList translation scheduling", () => {
     vi.useFakeTimers();
     vi.clearAllMocks();
     entryListScrollPositions.clear();
+    resetDeferredRemovals();
     useFilterViewStore.getState().setMutedOnly(false);
+    // 2026-12-24：已读判定改为按视图存 readDecisionByView；默认滚动类为 clickOnly
+    setUISetting("readDecisionByView", {});
+    setUISetting("scrollReadByView", {
+      article: "inherit",
+      picture: "inherit",
+      notification: "inherit",
+      social: "inherit",
+      video: "inherit",
+      podcast: "inherit",
+    });
+    setUISetting("scrollReadTimingByView", {
+      article: "scrollPast",
+      picture: "scrollPast",
+      notification: "scrollPast",
+      social: "scrollPast",
+      video: "scrollPast",
+      podcast: "scrollPast",
+    });
+    setUISetting("scrollReadDeferRemoval", true);
 
     mockRenderedEntryListItem.mockReset();
     mockNeedsTranslation.mockResolvedValue(true);
@@ -724,10 +744,7 @@ describe("EntryList translation scheduling", () => {
   });
 
   it("开启滚动标已读后，条目滚出顶部时批量标为已读", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installScrollMarkObserver();
 
     render(<EntryList {...defaultProps} unreadOnly />);
@@ -743,16 +760,12 @@ describe("EntryList translation scheduling", () => {
     );
   });
 
-  it("按视图覆盖为「开」时，通用开关虽关也会滚动标已读", async () => {
+  it("按视图已读判定为「滚出顶部」时滚动标已读", async () => {
     vi.mocked(useGeneralSettings).mockReturnValue({
       data: { markReadOnScroll: false },
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any);
-    setUISetting("scrollReadByView", {
-      article: "on",
-      picture: "inherit",
-      notification: "inherit",
-    });
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installScrollMarkObserver();
     mockMarkManyAsRead.mockClear();
 
@@ -765,24 +778,13 @@ describe("EntryList translation scheduling", () => {
         expect.objectContaining({ onSuccess: expect.any(Function) }),
       );
     } finally {
-      setUISetting("scrollReadByView", {
-        article: "inherit",
-        picture: "inherit",
-        notification: "inherit",
-      });
+      setUISetting("readDecisionByView", {});
     }
   });
 
-  it("按视图覆盖为「关」时，通用开关虽开也不标已读", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
-    setUISetting("scrollReadByView", {
-      article: "off",
-      picture: "inherit",
-      notification: "inherit",
-    });
+  it("按视图已读判定为「点开才标已读」时不随滚动标已读", async () => {
+    setUISetting("readDecisionByView", { article: "scrollPast" });
+    setUISetting("readDecisionByView", { article: "clickOnly" });
     installScrollMarkObserver();
     mockMarkManyAsRead.mockClear();
 
@@ -792,19 +794,12 @@ describe("EntryList translation scheduling", () => {
 
       expect(mockMarkManyAsRead).not.toHaveBeenCalled();
     } finally {
-      setUISetting("scrollReadByView", {
-        article: "inherit",
-        picture: "inherit",
-        notification: "inherit",
-      });
+      setUISetting("readDecisionByView", {});
     }
   });
 
   it("滚动标已读底部填充只在自然内容溢出时使用滚动容器高度", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     const previousClientHeight = Object.getOwnPropertyDescriptor(
       HTMLElement.prototype,
       "clientHeight",
@@ -871,10 +866,7 @@ describe("EntryList translation scheduling", () => {
   });
 
   it("滚动标已读不会给短列表额外制造滚动条", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     vi.mocked(useEntriesInfinite).mockReturnValue({
       data: {
         pages: [{ entries: [makeEntry("1"), makeEntry("2")], hasMore: false }],
@@ -950,10 +942,7 @@ describe("EntryList translation scheduling", () => {
   });
 
   it("移动端短列表不会因页面最小高度追加底部空白", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     vi.mocked(useEntriesInfinite).mockReturnValue({
       data: {
         pages: [{ entries: [makeEntry("1"), makeEntry("2")], hasMore: false }],
@@ -1021,10 +1010,7 @@ describe("EntryList translation scheduling", () => {
   });
 
   it("列表数据变化后的静默窗口内不会滚动标已读", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installScrollMarkObserver();
 
     render(<EntryList {...defaultProps} unreadOnly />);
@@ -1048,10 +1034,7 @@ describe("EntryList translation scheduling", () => {
   });
 
   it("静默窗口内发生的首次滚动会在窗口结束后标已读", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installGraceOnlyScrollMarkObserver();
 
     render(<EntryList {...defaultProps} unreadOnly />);
@@ -1075,10 +1058,7 @@ describe("EntryList translation scheduling", () => {
   });
 
   it("已读条目不会被滚动标记", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     vi.mocked(useEntriesInfinite).mockReturnValue({
       data: {
         pages: [
@@ -1343,10 +1323,7 @@ describe("EntryList translation scheduling", () => {
   });
 
   it("条目从底部离开可视区时不会标为已读", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installScrollMarkObserver({ leaveFromTop: false });
 
     render(<EntryList {...defaultProps} unreadOnly />);
@@ -1356,13 +1333,10 @@ describe("EntryList translation scheduling", () => {
     expect(mockMarkManyAsRead).not.toHaveBeenCalled();
   });
 
-  it("unreadOnly 移除已读项后会补偿 scrollTop（关掉 20-3 的延迟摘除 = 旧行为）", async () => {
-    // 20-3 起默认「不实时摘掉」；这条测的是关掉之后的旧路径，所以要显式关掉
+  it("已读条目先别消失恒开：旧设置 scrollReadDeferRemoval=false 仍不实时摘除", async () => {
+    // 2026-12-24：「已读条目先别消失」设置项已移除，默认（且恒为）打开
     setUISetting("scrollReadDeferRemoval", false);
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installScrollMarkObserver({ entryHeight: 40 });
     const requestAnimationFrameMock = vi
       .spyOn(globalThis, "requestAnimationFrame")
@@ -1386,19 +1360,14 @@ describe("EntryList translation scheduling", () => {
       | undefined;
     firstCallOptions?.onSuccess?.();
 
-    expect(mockRemoveFromUnreadList).toHaveBeenCalledWith(
-      new Set(["1", "2", "3", "4", "5"]),
-    );
-    expect(viewport.scrollTop).toBe(0);
+    expect(mockRemoveFromUnreadList).not.toHaveBeenCalled();
+    expect(viewport.scrollTop).toBe(200);
     requestAnimationFrameMock.mockRestore();
     setUISetting("scrollReadDeferRemoval", true);
   });
 
   it("20-3 默认档：滚动标已读后不实时摘掉，也不补偿滚动（列表不往上顶）", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installScrollMarkObserver({ entryHeight: 40 });
 
     render(<EntryList {...defaultProps} unreadOnly />);
@@ -1426,10 +1395,7 @@ describe("EntryList translation scheduling", () => {
     // 保存筛选视图切换不改变这些 ⇒ 不触发 flush，滚动标掉的已读条目留在旧视图缓存里
     // （叠加 staleTime 不重拉，切回来还在）。把 activeViewId 并进 resetKey 后，
     // 切视图即 flush：本段记的待摘 id 从 unreadOnly 缓存里摘掉。
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installScrollMarkObserver({ entryHeight: 40 });
     resetDeferredRemovals();
     useFilterViewStore.getState().clearView();
@@ -1468,10 +1434,7 @@ describe("EntryList translation scheduling", () => {
   });
 
   it("批量标记失败后允许后续重试", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installScrollMarkObserver();
 
     const { rerender } = render(<EntryList {...defaultProps} unreadOnly />);
