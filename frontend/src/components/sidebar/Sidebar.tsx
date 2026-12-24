@@ -34,6 +34,7 @@ import { useFilterEditorStore } from "@/stores/filter-editor-store";
 import { FeedItem } from "./FeedItem";
 import { SmartViewFolder } from "./SmartViewFolder";
 import { ContentTypeSwitcher } from "./ContentTypeSwitcher";
+import { FavoritesSidebarFilters } from "@/components/favorites/FavoritesSidebarFilters";
 import {
   useFilterMutations,
   useFilters,
@@ -1214,6 +1215,14 @@ function SidebarImpl({
 
       {/* Content */}
       <div className="relative flex-1 overflow-hidden">
+        {favoritesActive ? (
+          <SidebarScrollArea scrollKey="favorites-filters">
+            <FavoritesSidebarFilters
+              fallbackTotal={favoritesCount}
+              onSelectDone={isMobile ? onRequestClose : undefined}
+            />
+          </SidebarScrollArea>
+        ) : (
         <AnimatePresence initial={false} mode="popLayout">
           <motion.div
             key={animatedContentType}
@@ -1398,6 +1407,8 @@ function SidebarImpl({
             </SidebarScrollArea>
           </motion.div>
         </AnimatePresence>
+      
+        )}
       </div>
 
       <SidebarAccountBar

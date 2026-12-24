@@ -31,8 +31,8 @@ interface ContentTypeSwitcherProps {
   activePluginView?: string | null;
   onSelectPluginView?: (key: string) => void;
   /**
-   * 收藏视图：数据来自「自己的账号」而非订阅源，和上面这些内容类型不是一类，
-   * 所以单独一条入口，不混进分段胶囊里。不传回调就不渲染。
+   * 收藏视图：虽然数据来自「自己的账号」而非订阅源，但用户要求它和内容类型
+   * 是平等的一级视图，所以作为最后一项放进同一个分段胶囊。不传回调就不渲染。
    */
   favoritesCount?: number;
   favoritesActive?: boolean;
@@ -74,7 +74,7 @@ export function ContentTypeSwitcher({
       >
         {visibleContentTypes.map((type) => {
           const { icon: Icon, labelKey } = contentTypeMeta[type];
-          const isActive = contentType === type;
+          const isActive = !favoritesActive && contentType === type;
           return (
             <button
               key={type}
@@ -97,37 +97,33 @@ export function ContentTypeSwitcher({
             </button>
           );
         })}
-      </div>
-
-      {onSelectFavorites && (
-        <button
-          type="button"
-          data-testid="view-switcher-favorites"
-          data-active={favoritesActive}
-          onClick={onSelectFavorites}
-          title={t("favorites.title")}
-          className={cn(
-            "relative mt-1.5 flex h-10 w-full items-center gap-2 overflow-hidden rounded-xl border px-2.5 text-sm transition-all duration-200",
-            favoritesActive
-              ? "border-border/60 bg-card text-foreground shadow-nf"
-              : "border-transparent bg-secondary/30 text-muted-foreground hover:bg-secondary/50 hover:text-foreground",
-          )}
-        >
-          <Ripple hoverOpacity={0} pressedOpacity={0.05} duration={100} />
-          <BookmarkIcon
+        {onSelectFavorites && (
+          <button
+            type="button"
+            data-testid="view-switcher-favorites"
+            data-active={favoritesActive}
+            onClick={onSelectFavorites}
+            title={t("favorites.title")}
             className={cn(
-              "size-[1.125rem] shrink-0",
-              favoritesActive && "text-primary",
+              "relative flex h-full min-w-0 shrink-0 grow flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg transition-all duration-200",
+              favoritesActive
+                ? "bg-card text-foreground shadow-nf"
+                : "text-muted-foreground hover:text-foreground",
             )}
-          />
-          <span className="flex-1 truncate text-left text-[0.8125rem] font-medium">
-            {t("content_type.favorites")}
-          </span>
-          <span className="shrink-0 text-[0.6875rem] font-medium tabular-nums text-muted-foreground">
-            {favoritesCount}
-          </span>
-        </button>
-      )}
+          >
+            <Ripple hoverOpacity={0} pressedOpacity={0.05} duration={100} />
+            <BookmarkIcon
+              className={cn(
+                "size-[1.125rem] shrink-0",
+                favoritesActive && "text-primary",
+              )}
+            />
+            <div className="max-w-full truncate px-0.5 text-[0.625rem] font-medium leading-none tabular-nums">
+              {favoritesCount}
+            </div>
+          </button>
+        )}
+      </div>
 
       {sortedPluginViews.length > 0 && (
         <div

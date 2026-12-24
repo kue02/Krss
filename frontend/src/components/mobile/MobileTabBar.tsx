@@ -206,7 +206,7 @@ export function MobileTabBar({
         {tabs.map((type) => {
           const meta = contentTypeMeta[type];
           const Icon = meta.icon;
-          const active = contentType === type;
+          const active = !favoritesActive && contentType === type;
           const count = counts[type] ?? 0;
           return (
             <button

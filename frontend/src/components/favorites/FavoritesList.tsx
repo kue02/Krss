@@ -5,9 +5,9 @@ import { FileText, LoaderCircle, Music2, Play, Settings2, X } from "lucide-react
 import { cn } from "@/lib/utils";
 import { useFavorites, useFavoriteStatus, useSyncFavorites } from "@/hooks/useFavorites";
 import { BookmarkIcon, MenuIcon, RefreshIcon, SearchIcon } from "@/components/ui/icons";
-import type { FavoriteItem, FavoriteKind, FavoriteSource } from "@/types/favorites";
+import { useFavoriteFilterStore } from "@/stores/favorite-filter-store";
+import type { FavoriteItem } from "@/types/favorites";
 import {
-  FAVORITE_KIND_ORDER,
   FAVORITE_SOURCE_ORDER,
   favoriteKindBadgeClass,
   favoriteKindGradient,
@@ -44,8 +44,10 @@ export function FavoritesList({
   sidebarVisible,
 }: FavoritesListProps) {
   const { t } = useTranslation();
-  const [source, setSource] = useState<FavoriteSource | null>(null);
-  const [kind, setKind] = useState<FavoriteKind | null>(null);
+  const source = useFavoriteFilterStore((state) => state.source);
+  const kind = useFavoriteFilterStore((state) => state.kind);
+  const clearFilters = useFavoriteFilterStore((state) => state.clearFilters);
+  const setFavoriteCounts = useFavoriteFilterStore((state) => state.setCounts);
   const [searchInput, setSearchInput] = useState("");
   const [query, setQuery] = useState("");
   const loadMoreRef = useRef<HTMLDivElement>(null);
@@ -81,13 +83,25 @@ export function FavoritesList({
     return result;
   }, [data]);
 
-  const counts = data?.pages[0]?.counts ?? {};
+  const counts = useMemo<Record<string, number>>(
+    () => data?.pages[0]?.counts ?? {},
+    [data],
+  );
   const totalAll = FAVORITE_SOURCE_ORDER.reduce(
     (sum, key) => sum + (counts[key] ?? 0),
     0,
   );
-  const kindCounts = data?.pages[0]?.kindCounts ?? {};
+  const kindCounts = useMemo<Record<string, number>>(
+    () => data?.pages[0]?.kindCounts ?? {},
+    [data],
+  );
   const totalMatched = data?.pages[0]?.total ?? 0;
+
+  // 第一栏的筛选计数来自同一份列表响应（counts / kindCounts 是全局计数，不随筛选变化）。
+  useEffect(() => {
+    if (!data) return;
+    setFavoriteCounts({ counts, kindCounts, total: totalAll });
+  }, [data, counts, kindCounts, totalAll, setFavoriteCounts]);
   const configuredCount = (statusData?.sources ?? []).filter(
     (s) => s.configured,
   ).length;
@@ -117,22 +131,6 @@ export function FavoritesList({
     syncMutation.mutate(undefined);
   };
 
-  const filters: { key: FavoriteSource | null; label: string; count: number }[] = [
-    { key: null, label: t("favorites.all"), count: totalAll },
-    ...FAVORITE_SOURCE_ORDER.map((key) => ({
-      key,
-      label: favoriteSourceMeta[key].label,
-      count: counts[key] ?? 0,
-    })),
-  ];
-  const kindFilters: { key: FavoriteKind | null; label: string; count: number }[] = [
-    { key: null, label: t("favorites.kind_all"), count: totalAll },
-    ...FAVORITE_KIND_ORDER.map((key) => ({
-      key,
-      label: t(`favorites.kind_${key}`),
-      count: kindCounts[key] ?? 0,
-    })),
-  ];
   const hasActiveFilter = source !== null || kind !== null || query !== "";
 
   return (
@@ -204,54 +202,7 @@ export function FavoritesList({
           </button>
         </div>
 
-        <div className="space-y-2 px-3 pb-3">
-          <div className="flex items-center gap-1 overflow-x-auto">
-            {filters.map((filter) => {
-              const active = source === filter.key;
-              return (
-                <Button
-                  key={filter.key ?? "all"}
-                  size="sm"
-                  variant={active ? "secondary" : "ghost"}
-                  onPress={() => setSource(filter.key)}
-                  className={cn(
-                    "h-7 min-w-0 shrink-0 rounded-full px-2.5 text-xs",
-                    active && "font-semibold",
-                  )}
-                >
-                  {filter.label}
-                  <span className="ml-1 tabular-nums text-muted-foreground">
-                    {filter.count}
-                  </span>
-                </Button>
-              );
-            })}
-          </div>
-          <div
-            className="flex items-center gap-1 overflow-x-auto"
-            data-testid="favorites-kind-filter"
-          >
-            {kindFilters.map((filter) => {
-              const active = kind === filter.key;
-              return (
-                <Button
-                  key={filter.key ?? "all-kind"}
-                  size="sm"
-                  variant={active ? "secondary" : "ghost"}
-                  onPress={() => setKind(filter.key)}
-                  className={cn(
-                    "h-6 min-w-0 shrink-0 rounded-full px-2 text-[0.6875rem]",
-                    active && "font-semibold",
-                  )}
-                >
-                  {filter.label}
-                  <span className="ml-1 tabular-nums text-muted-foreground">
-                    {filter.count}
-                  </span>
-                </Button>
-              );
-            })}
-          </div>
+        <div className="px-3 pb-3">
           <div className="flex h-8 items-center gap-2 rounded-full bg-secondary/50 px-3">
             <SearchIcon className="size-4 shrink-0 text-muted-foreground/70" />
             <input
@@ -324,8 +275,7 @@ export function FavoritesList({
                   size="sm"
                   variant="secondary"
                   onPress={() => {
-                    setSource(null);
-                    setKind(null);
+                    clearFilters();
                     setSearchInput("");
                   }}
                 >
