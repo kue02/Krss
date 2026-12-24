@@ -21,7 +21,6 @@ import {
   useImageFailed,
 } from "@/stores/image-dimensions-store";
 import { FeedIcon } from "@/components/ui/feed-icon";
-import { AuthedImage } from "@/components/ui/authed-image";
 import { useEntrySourceJump } from "@/components/entry-list/entry-source-jump";
 import { MachineTranslatedBadge } from "@/components/entry-list/machine-translated-badge";
 import { useTranslationStore } from "@/stores/translation-store";
@@ -49,6 +48,12 @@ interface PictureItemProps {
    * 卡片渲染成照片一摞的叠层效果 + 右上角张数角标。
    */
   stackCount?: number;
+  /**
+   * 条目的全部图片（代理后的 URL，顺序与灯箱一致）。
+   * 父级 PictureMasonry 已按条目算好并透传，避免「多图叠加关闭」时同一段正文
+   * 被每个格子各解析一遍（20 图条目 = 20 次 DOMParser）；缺省时自己算（预览等入口）。
+   */
+  images?: string[];
 }
 
 // Default 3:4 vertical aspect ratio for uncached images
@@ -62,6 +67,7 @@ export const PictureItem = memo(function PictureItem({
   imageUrl,
   imageIndex = 0,
   stackCount,
+  images: imagesProp,
 }: PictureItemProps) {
   const { t } = useTranslation();
   const openLightbox = useLightboxStore((state) => state.open);
@@ -92,23 +98,17 @@ export const PictureItem = memo(function PictureItem({
   const r18 = useIsR18(entry.feedId);
 
   /**
-   * 条目的全部图片（代理后的 URL，顺序与灯箱一致）。
-   * 点击开灯箱、多图叠加的背面叠层都从这里取。
+   * 条目的全部图片（代理后的 URL，顺序与灯箱一致），点击开灯箱时交给灯箱。
+   * 优先用父级透传好的列表；独立使用时（预览等）才自己从正文里解析。
    */
   const entryImages = useMemo(
     () =>
+      imagesProp ??
       getEntryImages(entry.thumbnailUrl, entry.content, entry.url ?? undefined),
-    [entry.thumbnailUrl, entry.content, entry.url],
+    [imagesProp, entry.thumbnailUrl, entry.content, entry.url],
   );
   const stacked = Boolean(stackCount && stackCount > 1);
   const stackTotal = stacked ? (stackCount ?? 0) : 0;
-  /**
-   * 背面叠层最多露两张（第 2、3 张图）。
-   * R18 保护时不放真实图片（避免未模糊的图层泄漏内容），只露纯色卡边。
-   */
-  const stackLayerImages = stacked
-    ? [entryImages[1], entryImages[2]].map((src) => (r18 ? undefined : src))
-    : [];
 
   /**
    * 标题译文：与列表卡片同一套读法（`EntryListItem.tsx:417` 范式）：
@@ -191,40 +191,18 @@ export const PictureItem = memo(function PictureItem({
             aria-hidden
             className="pointer-events-none absolute inset-0 z-0"
           >
-            {/* 第 3 张起的最底层：更窄、探得更低 */}
+            {/* 最底层（第 3 张起）：更窄、探得更低。纯色卡边，不为露 8px 额外拉图 */}
             {stackTotal >= 3 && (
               <div
                 data-testid="picture-stack-layer"
-                className="absolute inset-x-4 bottom-0 top-4 overflow-hidden bg-secondary shadow-sm transition-transform duration-200 ease-out group-hover:translate-y-1 motion-reduce:transition-none"
-              >
-                {stackLayerImages[1] && (
-                  <AuthedImage
-                    src={stackLayerImages[1]}
-                    alt=""
-                    draggable={false}
-                    loading="lazy"
-                    data-testid="picture-stack-layer-image"
-                    className="size-full object-cover opacity-80"
-                  />
-                )}
-              </div>
+                className="absolute inset-x-4 bottom-0 top-4 border border-border/70 bg-card shadow-sm transition-transform duration-200 ease-out group-hover:translate-y-1 motion-reduce:transition-none"
+              />
             )}
             {/* 第 2 张的背层：紧贴主卡片下方 */}
             <div
               data-testid="picture-stack-layer"
-              className="absolute inset-x-2 bottom-1 top-2 overflow-hidden bg-secondary shadow-sm transition-transform duration-200 ease-out group-hover:translate-y-0.5 motion-reduce:transition-none"
-            >
-              {stackLayerImages[0] && (
-                <AuthedImage
-                  src={stackLayerImages[0]}
-                  alt=""
-                  draggable={false}
-                  loading="lazy"
-                  data-testid="picture-stack-layer-image"
-                  className="size-full object-cover opacity-90"
-                />
-              )}
-            </div>
+              className="absolute inset-x-2 bottom-1 top-2 border border-border/70 bg-card shadow-sm transition-transform duration-200 ease-out group-hover:translate-y-0.5 motion-reduce:transition-none"
+            />
           </div>
         )}
         <div className="relative z-10 overflow-hidden bg-card shadow-sm transition-shadow hover:shadow-md">
@@ -257,6 +235,10 @@ export const PictureItem = memo(function PictureItem({
                 size="sm"
                 variant="tertiary"
                 data-testid="picture-stack-badge"
+                aria-label={t("entry.image_count_label", {
+                  count: stackTotal,
+                })}
+                title={t("entry.image_count_label", { count: stackTotal })}
                 className="pointer-events-none absolute right-2 top-2 z-10 gap-1 text-[11px] font-medium leading-none text-white backdrop-blur-sm [--chip-bg:rgba(0,0,0,0.6)]"
               >
                 <Images className="size-3" aria-hidden />

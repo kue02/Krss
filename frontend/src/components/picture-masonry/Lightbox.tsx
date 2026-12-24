@@ -84,11 +84,20 @@ export function Lightbox() {
   // Track if index change is from embla interaction (to avoid scrollTo interrupting animation)
   const isEmblaNavigatingRef = useRef(false);
 
-  // Capture initial index when lightbox opens to avoid reInit on every currentIndex change
+  // Capture initial index when lightbox opens to avoid reInit on every currentIndex change.
+  // 打开瞬间（以及画廊切到另一条目、images 换了）也要按本次的 currentIndex 捕捉：
+  // 「多图叠加」关闭后点第 N 格是以 startIndex=N 打开的，若沿用关闭时的 0，
+  // embla 会先显示第 1 张再动画滑到目标张。
+  const prevIsOpenRef = useRef(isOpen);
+  const prevImagesRef = useRef(images);
   const initialIndexRef = useRef(currentIndex);
   if (!isOpen) {
     initialIndexRef.current = currentIndex;
+  } else if (!prevIsOpenRef.current || prevImagesRef.current !== images) {
+    initialIndexRef.current = currentIndex;
   }
+  prevIsOpenRef.current = isOpen;
+  prevImagesRef.current = images;
 
   // 用 ref 暴露放大 / 手势状态，供 embla 的 watchDrag 实时判断，无需 reInit。
   const isZoomedRef = useRef(false);
@@ -819,9 +828,10 @@ export function Lightbox() {
               )}
             </AnimatePresence>
 
-            {/* Bottom info bar */}
+            {/* Bottom info bar：参与 flex 布局（不再 absolute 盖在图片上），
+                多图缩略图条加进来后短屏也不会挡住主图底部/吞掉点击 */}
             <div
-              className="absolute bottom-0 left-0 right-0 z-10 bg-gradient-to-t from-black/80 via-black/50 to-black/0 px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] backdrop-blur-sm sm:bg-black/50 sm:px-6"
+              className="relative z-10 shrink-0 border-t border-white/10 bg-black/55 px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] backdrop-blur-sm sm:px-6"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="mx-auto max-w-3xl">

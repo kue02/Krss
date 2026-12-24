@@ -946,6 +946,100 @@ describe("PictureMasonry scroll mark read", () => {
     }
   });
 
+  it("多图叠加关：同一条目还有格子没滚出顶部时不标读，全部滚出后才标读", async () => {
+    setUISetting("pictureMultiStack", false);
+    vi.mocked(useGeneralSettings).mockReturnValue({
+      data: { markReadOnScroll: true },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+
+    let observerCallback: IntersectionObserverCallback | undefined;
+    globalThis.IntersectionObserver = class {
+      constructor(callback: IntersectionObserverCallback) {
+        observerCallback = callback;
+      }
+      observe = vi.fn();
+      disconnect = vi.fn();
+      unobserve = vi.fn();
+      takeRecords = () => [];
+      root = null;
+      rootMargin = "";
+      thresholds = [];
+    } as unknown as typeof IntersectionObserver;
+
+    try {
+      const multi = {
+        ...makeEntry("m"),
+        content:
+          '<img src="https://example.com/m-2.jpg"><img src="https://example.com/m-3.jpg">',
+      };
+      mockEntries([multi]);
+
+      render(<PictureMasonry {...defaultProps} unreadOnly />);
+
+      const tiles = screen
+        .getAllByTestId("picture-item-m")
+        .map((el) => el.closest("[data-entry-id]") as HTMLElement);
+      expect(tiles).toHaveLength(3);
+      const tile0 = tiles[0]!;
+      const tile1 = tiles[1]!;
+      const tile2 = tiles[2]!;
+      const rect = (bottom: number) => () => ({
+        x: 0,
+        y: bottom - 40,
+        width: 160,
+        height: 40,
+        top: bottom - 40,
+        bottom,
+        left: 0,
+        right: 160,
+        toJSON: () => ({}),
+      });
+      tile0.getBoundingClientRect = rect(0);
+      tile1.getBoundingClientRect = rect(300);
+      tile2.getBoundingClientRect = rect(600);
+
+      const fire = (target: HTMLElement) => {
+        act(() => {
+          observerCallback!(
+            [
+              {
+                isIntersecting: true,
+                target,
+              } as unknown as IntersectionObserverEntry,
+              {
+                isIntersecting: false,
+                target,
+                boundingClientRect: {
+                  bottom: target.getBoundingClientRect().bottom,
+                },
+                rootBounds: { top: 10 },
+              } as unknown as IntersectionObserverEntry,
+            ],
+            {} as IntersectionObserver,
+          );
+        });
+      };
+
+      // 第一格滚出顶部，但第 2、3 格还在视口里：先不标读
+      fire(tile0);
+      await flushMarkReadBatch();
+      expect(mockMarkManyAsRead).not.toHaveBeenCalled();
+
+      // 三格都滚出顶部后再离开：整条标读
+      tile1.getBoundingClientRect = rect(0);
+      tile2.getBoundingClientRect = rect(0);
+      fire(tile2);
+      await flushMarkReadBatch();
+      expect(mockMarkManyAsRead).toHaveBeenCalledWith(
+        { ids: ["m"], read: true, skipInvalidate: true },
+        expect.objectContaining({ onSuccess: expect.any(Function) }),
+      );
+    } finally {
+      setUISetting("pictureMultiStack", true);
+    }
+  });
+
   it("多图叠加关也不影响悬停大图档：仍一条目一项", () => {
     setUISetting("pictureMultiStack", false);
     setUISetting("pictureLayout", "hover");

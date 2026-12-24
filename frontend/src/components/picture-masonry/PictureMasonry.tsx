@@ -71,6 +71,8 @@ interface MasonryItem {
   imageIndex: number;
   /** 多图叠加开启且条目多图时 = 图片张数（渲染叠层 + 张数角标） */
   stackCount?: number;
+  /** 条目的全部图片（代理后，顺序与灯箱一致）：透传给 PictureItem，避免逐格重复解析正文 */
+  images?: string[];
 }
 
 function getSelectionKey(selection: SelectionType): string {
@@ -263,10 +265,30 @@ export function PictureMasonry({
   const entrySources = useMemo(() => {
     const map = new Map<string, string[]>();
     for (const entry of entries) {
-      map.set(entry.id, getEntryImageSources(entry.thumbnailUrl, entry.content));
+      map.set(
+        entry.id,
+        getEntryImageSources(entry.thumbnailUrl, entry.content, entry.url ?? undefined),
+      );
     }
     return map;
   }, [entries]);
+
+  /**
+   * 每个条目的全部图片（代理后 URL，顺序与灯箱一致）：
+   * 与 entrySources 同源只算一次，供瀑布流格子（多图叠加关闭时每格复用同一份）
+   * 与灯箱画廊共用。
+   */
+  const entryImages = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const entry of entries) {
+      const sources = entrySources.get(entry.id) ?? [];
+      map.set(
+        entry.id,
+        sources.map((src) => getProxiedImageUrl(src, entry.url ?? undefined)),
+      );
+    }
+    return map;
+  }, [entries, entrySources]);
 
   const filterKey = useMemo(
     () => `${getSelectionKey(selection)}-${unreadOnly}`,
@@ -316,20 +338,22 @@ export function PictureMasonry({
           imageUrl: sources[0],
           imageIndex: 0,
           stackCount: sources.length > 1 ? sources.length : undefined,
+          images: entryImages.get(entry.id) ?? [],
         });
         continue;
       }
       // 多图叠加关：条目的每张图片单独占一格
       if (sources.length === 0) {
-        next.push({ entry, feed, imageIndex: 0 });
+        next.push({ entry, feed, imageIndex: 0, images: [] });
         continue;
       }
+      const images = entryImages.get(entry.id) ?? [];
       sources.forEach((src, index) => {
-        next.push({ entry, feed, imageUrl: src, imageIndex: index });
+        next.push({ entry, feed, imageUrl: src, imageIndex: index, images });
       });
     }
     return next;
-  }, [entries, feedsMap, entrySources, resolvedLayout, stackMultiImage]);
+  }, [entries, feedsMap, entrySources, entryImages, resolvedLayout, stackMultiImage]);
 
   // Load cached dimensions from IndexedDB（包含多图展开后的正文图片）
   useEffect(() => {
@@ -375,13 +399,11 @@ export function PictureMasonry({
       entries
         .map((entry) => {
           const feed = feedsMap.get(entry.feedId);
-          const images = (entrySources.get(entry.id) ?? []).map((src) =>
-            getProxiedImageUrl(src, entry.url ?? undefined),
-          );
+          const images = entryImages.get(entry.id) ?? [];
           return { entry, feed, images };
         })
         .filter((item) => item.images.length > 0),
-    [entries, feedsMap, entrySources],
+    [entries, feedsMap, entryImages],
   );
 
   const MasonryItemContent = useCallback(
@@ -396,6 +418,7 @@ export function PictureMasonry({
               imageUrl={item.imageUrl}
               imageIndex={item.imageIndex}
               stackCount={item.stackCount}
+              images={item.images}
               square={isGrid}
               gallery={gallery}
               onSelectFeedFromEntry={onSelectFeedFromEntry}

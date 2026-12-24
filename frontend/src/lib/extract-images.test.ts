@@ -151,6 +151,62 @@ describe("extract-images", () => {
       ).toEqual(["https://example.com/a.jpg"]);
       expect(getEntryImageSources(undefined, "<p>No images</p>")).toEqual([]);
     });
+
+    it("协议相对 / 绝对地址的同一张图只算一张（与基线代理后去重一致）", () => {
+      expect(
+        getEntryImageSources(
+          "//example.com/a.jpg",
+          '<img src="https://example.com/a.jpg">',
+          "https://example.com/post",
+        ),
+      ).toEqual(["//example.com/a.jpg"]);
+    });
+
+    it("相对路径与绝对地址指向同一张图时只算一张", () => {
+      expect(
+        getEntryImageSources(
+          "/images/photo.jpg",
+          '<img src="https://example.com/images/photo.jpg">',
+          "https://example.com/post",
+        ),
+      ).toEqual(["/images/photo.jpg"]);
+    });
+
+    it("同一张图的缩放变体只算一张，并优先保留未缩放的原图", () => {
+      // 路径尺寸后缀：缩略图 -300x200 与正文原图视为同一张
+      expect(
+        getEntryImageSources(
+          "https://example.com/photo-300x200.jpg",
+          '<img src="https://example.com/photo.jpg">',
+          "https://example.com/post",
+        ),
+      ).toEqual(["https://example.com/photo.jpg"]);
+      // 缩放 query：?width= / ?name=small|large 都算同一张
+      expect(
+        getEntryImageSources(
+          "https://example.com/photo.jpg?width=300&quality=80",
+          '<img src="https://example.com/photo.jpg">',
+          "https://example.com/post",
+        ),
+      ).toEqual(["https://example.com/photo.jpg"]);
+      expect(
+        getEntryImageSources(
+          "https://pbs.twimg.com/media/abc.jpg?name=small",
+          '<img src="https://pbs.twimg.com/media/abc.jpg?name=large">',
+          "https://x.com/u/status/1",
+        ),
+      ).toEqual(["https://pbs.twimg.com/media/abc.jpg?name=small"]);
+    });
+
+    it("不同图片（带不同业务 query / 不同文件名）不会被误合并", () => {
+      expect(
+        getEntryImageSources(
+          "https://example.com/view?id=1",
+          '<img src="https://example.com/view?id=2">',
+          "https://example.com/post",
+        ),
+      ).toEqual(["https://example.com/view?id=1", "https://example.com/view?id=2"]);
+    });
   });
 
   describe("getEntryImages", () => {
@@ -189,6 +245,25 @@ describe("extract-images", () => {
       const result = getEntryImages(
         "https://example.com/thumb.jpg",
         html,
+        "https://example.com/article",
+      );
+      expect(result).toHaveLength(1);
+    });
+
+    it("代理后等价的协议相对 / 绝对地址只留一条", () => {
+      const result = getEntryImages(
+        "//example.com/thumb.jpg",
+        '<img src="https://example.com/thumb.jpg">',
+        "https://example.com/article",
+      );
+      expect(result).toHaveLength(1);
+      expect(result[0]).toContain("/api/proxy/image/");
+    });
+
+    it("缩略图与正文同图的尺寸变体只留一条（单图条目不被误判多图）", () => {
+      const result = getEntryImages(
+        "https://example.com/photo-300x200.jpg",
+        '<img src="https://example.com/photo.jpg">',
         "https://example.com/article",
       );
       expect(result).toHaveLength(1);

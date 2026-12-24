@@ -676,7 +676,8 @@ func TestEntryService_List_WithFilters(t *testing.T) {
 			HasThumbnail:    true,
 			Limit:           20,
 			Offset:          10,
-			ContentTruncate: repository.ListContentTruncate,
+			// 图片视图不截断正文：要拿到 2000 字之后的全部图片
+			ContentTruncate: 0,
 		}).
 		Return([]model.Entry{}, nil)
 

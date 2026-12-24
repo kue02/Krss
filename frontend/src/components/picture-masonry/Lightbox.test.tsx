@@ -929,4 +929,30 @@ describe("Lightbox 底部缩略图画廊", () => {
 
     expect(screen.queryByTestId("lightbox-thumb-strip")).toBeNull();
   });
+
+  it("以 startIndex 打开时，Embla 初始化就落在点击的那张（关闭叠加点第 2 格）", () => {
+    capturedEmblaOptions = {};
+    useLightboxStore
+      .getState()
+      .open(mockImageEntry, mockFeed, mockMultipleImages, 1);
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+
+    expect(capturedEmblaOptions.startIndex).toBe(1);
+  });
+
+  it("组件常驻（先关闭后点开）时，打开瞬间也按新的 currentIndex 初始化 Embla", () => {
+    capturedEmblaOptions = {};
+    useLightboxStore.getState().reset();
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+
+    act(() => {
+      useLightboxStore
+        .getState()
+        .open(mockImageEntry, mockFeed, mockMultipleImages, 2);
+    });
+
+    expect(capturedEmblaOptions.startIndex).toBe(2);
+  });
 });

@@ -61,6 +61,23 @@ function findEntryElement(
   return null;
 }
 
+/**
+ * 同一条目可能占多个格子（图片视图「多图叠加」关闭时一张图一格）：
+ * 只要还有任一格子没滚出顶部（底边仍在视口顶之下），就不算看完，先不标已读。
+ * 等最后一个格子也滚出顶部时，那次 IntersectionObserver 回调再放行。
+ */
+function hasEntryNodeNotScrolledPastTop(
+  root: HTMLElement,
+  entryId: string,
+  rootTop: number,
+): boolean {
+  for (const item of root.querySelectorAll<HTMLElement>("[data-entry-id]")) {
+    if (item.dataset.entryId !== entryId) continue;
+    if (item.getBoundingClientRect().bottom > rootTop) return true;
+  }
+  return false;
+}
+
 export function useMasonryScrollMarkRead({
   scrollElement,
   scrollSurface,
@@ -333,6 +350,11 @@ export function useMasonryScrollMarkRead({
             !seenEntryIds.current.has(entryId) ||
             item.boundingClientRect.bottom > rootTop
           ) {
+            continue;
+          }
+
+          // 展开成多格的同一条目：还有格子没滚出顶部就再等等
+          if (hasEntryNodeNotScrolledPastTop(scrollElement, entryId, rootTop)) {
             continue;
           }
 

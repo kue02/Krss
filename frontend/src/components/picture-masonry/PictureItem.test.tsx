@@ -43,9 +43,13 @@ vi.mock("@/stores/lightbox-store", () => ({
     selector({ open: openLightboxMock }),
 }));
 
-vi.mock("@/lib/image-proxy", () => ({
-  getProxiedImageUrl: (url: string) => url,
-}));
+vi.mock("@/lib/image-proxy", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/image-proxy")>();
+  return {
+    ...actual,
+    getProxiedImageUrl: (url: string) => url,
+  };
+});
 
 import { PictureItem } from "./PictureItem";
 import { useTranslationStore } from "@/stores/translation-store";
