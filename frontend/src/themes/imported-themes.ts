@@ -191,9 +191,13 @@ if (typeof window !== "undefined") {
 // 这里在本窗口补发一次事件：缓存失效 + 注入的样式跟齐 + 监听者（行态 / 外观页主题列表）刷新。
 // `event.key === null`（整库 clear，如清站点数据）同样要覆盖；与本模块无关的键直接忽略。
 // 本窗口自己写库不会触发 `storage`，所以不会与写路径重复派发，也不存在死循环。
+// 同源 iframe 写 sessionStorage 也会往 window 冒 `storage`（同名键甚至 `key === null`），
+// `storageArea` 不是 localStorage 就与本库无关：直接忽略，免得白读一次整库 + 重写样式 + 广播。
+// `storageArea` 为 null（手工构造的事件）时照旧处理。
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
     if (event.key !== null && event.key !== LS_KEYS.importedThemes.key) return;
+    if (event.storageArea && event.storageArea !== window.localStorage) return;
     syncImportedThemeStyles();
     notifyImportedThemesChanged();
   });

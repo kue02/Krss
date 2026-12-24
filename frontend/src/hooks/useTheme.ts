@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { LS_KEYS, readLocalValue, writeLocalValue } from "@/lib/settings-storage";
 import { registerSettingsGroup, scheduleSettingsFlush } from "@/lib/settings-sync";
-import { getImportedTheme, themeOptionsFromImported } from "@/themes/imported-themes";
+import {
+  IMPORTED_THEMES_CHANGED_EVENT,
+  getImportedTheme,
+  themeOptionsFromImported,
+} from "@/themes/imported-themes";
 import { THEME_COLORS } from "@/styles/theme-colors";
 
 /**
@@ -338,6 +342,33 @@ export function useTheme() {
 // Initialize theme on load
 if (typeof window !== "undefined") {
   applyTheme(cached);
+}
+
+// ---------- 主题库被别处改动时的自愈（别的标签页删除 / 远端覆盖整库） ----------
+//
+// 本窗口以外的改动不会走 useTheme 的写路径，也收不到 imported-themes 写路径的广播 ——
+// 只能靠 imported-themes 补发的 IMPORTED_THEMES_CHANGED_EVENT 得知「库变了」。
+// 此时 cached.lightTheme / cached.darkTheme 可能仍指向**已被删除**的导入主题 id，
+// data-theme 指向一条没有任何 CSS 规则的主题，页面静默掉回默认配色直到刷新
+// （AppearanceSettings 里那段回退只覆盖**本窗口**删除）。
+// 这里在模块级只注册一次：重新校验两个选中值，只有真的有值失效时才回退到内置默认并
+// 写盘 / 重绘 / 通知订阅者；没有变化就**什么都不做**（不写盘、不重绘、不广播）。
+//
+// 故意**不**调 scheduleSettingsFlush("ui.theme")：这是别的标签页删除主题导致的本地回退，
+// 不是用户操作；本标签页的 cached 可能比服务端旧，回推会覆盖别的设备 / 标签页更新过的选择。
+// 这里也不碰主题库（persist 只写 krss-theme / krss-light-theme / krss-dark-theme），
+// 所以不会再派发 IMPORTED_THEMES_CHANGED_EVENT 或 storage，不存在循环。
+if (typeof window !== "undefined") {
+  window.addEventListener(IMPORTED_THEMES_CHANGED_EVENT, () => {
+    const lightTheme = isLightTheme(cached.lightTheme) ? cached.lightTheme : "light";
+    const darkTheme = isDarkTheme(cached.darkTheme) ? cached.darkTheme : "dark";
+    if (lightTheme === cached.lightTheme && darkTheme === cached.darkTheme) return;
+
+    cached = { ...cached, lightTheme, darkTheme };
+    persist(cached);
+    applyTheme(cached);
+    emitChange();
+  });
 }
 
 // ---------- 21 批：注册「主题」同步组 ----------
