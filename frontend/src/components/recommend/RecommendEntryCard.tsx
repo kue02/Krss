@@ -5,6 +5,7 @@ import { VideoCard } from "@/components/video/VideoCard";
 import { PodcastEpisodeRow } from "@/components/podcast/PodcastEpisodeRow";
 import { RecommendedPictureCard } from "./RecommendedPictureCard";
 import { RecommendedNotificationCard } from "./RecommendedNotificationCard";
+import type { LightboxGalleryItem } from "@/stores/lightbox-store";
 
 interface RecommendEntryCardProps {
   entry: Entry;
@@ -20,6 +21,8 @@ interface RecommendEntryCardProps {
   socialExpandLong?: boolean;
   notificationExpandLong?: boolean;
   pictureMultiStack?: boolean;
+  /** 推荐流已加载的图片条目画廊（与图片视图同一个灯箱，支持跨条目左右切图）。 */
+  pictureGallery?: LightboxGalleryItem[];
   videoLayout?: "grid" | "list";
   autoTranslate?: boolean;
   targetLanguage?: string;
@@ -57,6 +60,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
   socialExpandLong = false,
   notificationExpandLong = false,
   pictureMultiStack = true,
+  pictureGallery,
   videoLayout = "grid",
   autoTranslate = false,
   targetLanguage = "zh-CN",
@@ -95,6 +99,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
           feed={feed}
           isSelected={isSelected}
           multiStack={pictureMultiStack}
+          pictureGallery={pictureGallery}
           onSelect={onSelectEntry}
           onSelectFeedFromEntry={onSelectFeedFromEntry}
           isMobile={isMobile}

@@ -10,7 +10,10 @@ import { getEntryImages } from "@/lib/extract-images";
 import { getProxiedImageUrl } from "@/lib/image-proxy";
 import { isVideoThumbnail } from "@/lib/media-utils";
 import { formatRelativeTime } from "@/lib/date-utils";
-import { useLightboxStore } from "@/stores/lightbox-store";
+import {
+  useLightboxStore,
+  type LightboxGalleryItem,
+} from "@/stores/lightbox-store";
 import {
   useImageDimension,
   useImageDimensionsStore,
@@ -47,6 +50,8 @@ interface RecommendedPictureCardProps {
   isSelected?: boolean;
   /** 继承图片视图「多图叠加」：开 = 多图向上叠纸片 + 张数角标；关 = 只显示封面。 */
   multiStack?: boolean;
+  /** 推荐流已加载的图片条目画廊：传给灯箱以支持跨条目左右切图（同图片视图）。 */
+  pictureGallery?: LightboxGalleryItem[];
   onSelect: (entryId: string) => void;
   onSelectFeedFromEntry?: (feedId: string) => void;
   isMobile?: boolean;
@@ -66,6 +71,7 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
   feed,
   isSelected = false,
   multiStack = true,
+  pictureGallery,
   onSelect,
   onSelectFeedFromEntry,
   isMobile = false,
@@ -149,8 +155,8 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
   const openPicture = useCallback(() => {
     if (longPress.consumeClick()) return;
     if (entryImages.length === 0) return;
-    openLightbox(entry, feed, entryImages, 0);
-  }, [entry, feed, entryImages, longPress, openLightbox]);
+    openLightbox(entry, feed, entryImages, 0, pictureGallery);
+  }, [entry, feed, entryImages, longPress, openLightbox, pictureGallery]);
 
   const handleOpenLightbox = useCallback(
     (event: React.MouseEvent) => {

@@ -118,6 +118,8 @@ import {
   type PodcastTrack,
 } from "@/stores/podcast-player-store";
 import { normalizeVideoLayout } from "@/lib/video-grid-layout";
+import { getEntryImages } from "@/lib/extract-images";
+import type { LightboxGalleryItem } from "@/stores/lightbox-store";
 import { MobileEntryActions } from "@/components/mobile/MobileEntryActions";
 import { ArrowUp, Check, Inbox } from "lucide-react";
 import type {
@@ -851,6 +853,25 @@ export function EntryList({
     () => mergeDeferredRemovals(flattenUniqueEntries(data?.pages)),
     [data, deferredRemovalVersion],
   );
+
+  /**
+   * 推荐流照片灯箱画廊：与图片视图同口径，把当前已加载的图片条目按流内顺序交给灯箱，
+   * 这样同条目内切到最后一张后，左右箭头能继续切到下一条图片条目。
+   */
+  const recommendPictureGallery = useMemo<LightboxGalleryItem[]>(() => {
+    if (!isRecommendedView) return [];
+    return entries
+      .filter((entry) => feedsMap.get(entry.feedId)?.type === "picture")
+      .map((entry) => {
+        const images = getEntryImages(
+          entry.thumbnailUrl ?? undefined,
+          entry.content ?? undefined,
+          entry.url ?? undefined,
+        );
+        return { entry, feed: feedsMap.get(entry.feedId), images };
+      })
+      .filter((item) => item.images.length > 0);
+  }, [isRecommendedView, entries, feedsMap]);
 
   // 推荐视图混排里的播客单集：进度条 / 播放按钮与播客视图同口径，播放上下文限定为推荐流里的播客条目。
   const podcastProgressMap = usePodcastProgressSnapshot();
@@ -2122,6 +2143,7 @@ export function EntryList({
           socialExpandLong={expandLongByView?.social ?? false}
           notificationExpandLong={expandLongByView?.notification ?? false}
           pictureMultiStack={recommendPictureMultiStack}
+          pictureGallery={recommendPictureGallery}
           videoLayout={recommendVideoLayout}
           autoTranslate={autoTranslate}
           targetLanguage={targetLanguage}

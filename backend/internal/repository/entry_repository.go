@@ -767,15 +767,22 @@ func (r *entryRepository) MarkAllAsRead(ctx context.Context, feedID *int64, fold
 	now := formatTime(time.Now())
 
 	// 推荐视图「全部标为已读」：只标当前推荐候选（未读/未静音/未折叠/未不感兴趣，7 天内），
-	// 与 GET /api/entries?contentType=recommended 的候选口径一致。
+	// 与 GET /api/entries?contentType=recommended 的候选口径一致；选中订阅/文件夹时只清该范围，
+	// 不能把其它订阅的推荐候选一起标掉。
 	if contentType != nil && *contentType == "recommended" {
 		since := time.Now().Add(-7 * 24 * time.Hour)
-		_, err := r.db.ExecContext(ctx,
-			`UPDATE entries SET read = 1, updated_at = ?
-			  WHERE read = 0 AND muted = 0 AND folded = 0 AND interested = 0 AND not_interested = 0
-			    AND COALESCE(published_at, created_at) >= ?`,
-			now, formatTime(since),
-		)
+		query := `UPDATE entries SET read = 1, updated_at = ?
+			 WHERE read = 0 AND muted = 0 AND folded = 0 AND interested = 0 AND not_interested = 0
+			   AND COALESCE(published_at, created_at) >= ?`
+		args := []interface{}{now, formatTime(since)}
+		if folderID != nil {
+			query += " AND feed_id IN (SELECT id FROM feeds WHERE folder_id IN (" + folderSubtreeSQLFor(1) + "))"
+			args = append(args, *folderID)
+		} else if feedID != nil {
+			query += " AND feed_id = ?"
+			args = append(args, *feedID)
+		}
+		_, err := r.db.ExecContext(ctx, query, args...)
 		return err
 	}
 
