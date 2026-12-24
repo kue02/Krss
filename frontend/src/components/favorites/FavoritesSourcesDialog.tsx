@@ -91,8 +91,9 @@ export function FavoritesSourcesDialog({
   const [refreshingAccounts, setRefreshingAccounts] = useState<
     Record<string, boolean>
   >({});
+  // 记录每个公开账号加载失败的头像 URL：头像 URL 刷新变化后自动重试，不等重开弹窗。
   const [publicAvatarFailed, setPublicAvatarFailed] = useState<
-    Record<string, boolean>
+    Record<string, string>
   >({});
   const [qrSource, setQrSource] = useState<"bilibili" | "zhihu" | null>(null);
   const [qrLogin, setQrLogin] = useState<
@@ -112,6 +113,7 @@ export function FavoritesSourcesDialog({
       setPublicDraft("");
       setSyncingSource(null);
       setRefreshingAccounts({});
+      setPublicAvatarFailed({});
       setQrSource(null);
       setQrPolling(false);
       setQrVerifyOpen(false);
@@ -431,7 +433,7 @@ export function FavoritesSourcesDialog({
                               account.input;
                             const showAvatar =
                               Boolean(account.avatar) &&
-                              !publicAvatarFailed[account.id];
+                              publicAvatarFailed[account.id] !== account.avatar;
                             const refreshKey = `${account.source}:${account.id}`;
                             const refreshing = Boolean(
                               refreshingAccounts[refreshKey],
@@ -466,12 +468,17 @@ export function FavoritesSourcesDialog({
                                       referrerPolicy="no-referrer"
                                       loading="lazy"
                                       className="absolute inset-0 size-full object-cover"
-                                      onError={() =>
-                                        setPublicAvatarFailed((prev) => ({
-                                          ...prev,
-                                          [account.id]: true,
-                                        }))
-                                      }
+                                      onError={() => {
+                                        const failedURL = account.avatar;
+                                        if (!failedURL) return;
+                                        setPublicAvatarFailed((prev) => {
+                                          const next: Record<string, string> = {
+                                            ...prev,
+                                          };
+                                          next[account.id] = failedURL;
+                                          return next;
+                                        });
+                                      }}
                                     />
                                   )}
                                 </div>

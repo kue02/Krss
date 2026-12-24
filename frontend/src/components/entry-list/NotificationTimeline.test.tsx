@@ -1045,5 +1045,22 @@ describe("NotificationTimeline · 离屏卡片正文预览门控（第四十三�
           .IntersectionObserver;
     }
   });
+});
 
+describe("NotificationTimeline · 展开态外框", () => {
+  it("选中展开态外层无边框 / 背景 / 阴影，只留内嵌 reader 描边", () => {
+    const { container } = renderTimeline([entry("a", localIso(18, 14, 10))], {
+      selectedEntryId: "a",
+    });
+    expect(container.querySelector("[data-timeline-full='a']")).not.toBeNull();
+    const card = container.querySelector<HTMLElement>(
+      "[data-timeline-card][data-entry-id='a']",
+    )!;
+    expect(card.className).toContain("border-transparent");
+    expect(card.className).toContain("bg-transparent");
+    expect(card.className).toContain("shadow-none");
+    expect(card.className).not.toContain("border-border/60");
+    expect(card.className).not.toContain("bg-card");
+    expect(card.className).not.toContain("shadow-nf");
+  });
 });

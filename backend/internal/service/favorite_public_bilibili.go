@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"krss/backend/internal/model"
@@ -17,9 +18,13 @@ import (
 
 // B站公开收藏夹直连上限：公开收藏夹接口不带登录态也能拉，但个人收藏可能上千条，
 // 这里设个硬上限并标记 truncated，避免一次刷新打爆上游和本地库。
+// 每个收藏夹最多 5 页（100 条）、全部最多 500 条，最多 4 个收藏夹并发拉取，
+// 最坏 50 夹约 250 次分页请求，配合前端单独放宽的刷新超时，避免默认 30s 直接超时。
 const (
 	publicBilibiliFoldersCap     = 50
-	publicBilibiliPagesPerFolder = 25 // 每个收藏夹最多 500 条（ps=20）
+	publicBilibiliPagesPerFolder = 5 // 每个收藏夹最多 100 条（ps=20）
+	publicBilibiliTotalItemsCap  = 500
+	publicBilibiliFolderWorkers  = 4
 	publicBilibiliProfileTimeout = 7 * time.Second
 )
 
@@ -82,9 +87,10 @@ func (s *favoriteService) bilibiliPublicJSON(ctx context.Context, rawURL string,
 }
 
 // fetchBilibiliPublicFolders 直连 B站公开接口拉取某 UID 的全部公开收藏夹（含真实收藏夹标题）。
-func (s *favoriteService) fetchBilibiliPublicFolders(ctx context.Context, account FavoritePublicAccount, uid string) ([]model.Favorite, bool, error) {
+// 单个空收藏夹算成功 0 条，不算失败；部分收藏夹失败会返回 warning 并标记 truncated。
+func (s *favoriteService) fetchBilibiliPublicFolders(ctx context.Context, account FavoritePublicAccount, uid string) ([]model.Favorite, bool, string, error) {
 	if !favoriteDigitsPattern.MatchString(uid) {
-		return nil, false, ErrFavoritePublicInvalidInput
+		return nil, false, "", ErrFavoritePublicInvalidInput
 	}
 	endpoint := s.bilibiliAPIBase + "/x/v3/fav/folder/created/list-all?up_mid=" + url.QueryEscape(uid) + "&type=0"
 	var payload struct {
@@ -95,46 +101,88 @@ func (s *favoriteService) fetchBilibiliPublicFolders(ctx context.Context, accoun
 		} `json:"data"`
 	}
 	if err := s.bilibiliPublicJSON(ctx, endpoint, &payload); err != nil {
-		return nil, false, fmt.Errorf("获取 B站公开收藏夹失败: %v", err)
+		return nil, false, "", fmt.Errorf("获取 B站公开收藏夹失败: %v", err)
 	}
 	if payload.Code != 0 {
-		return nil, false, fmt.Errorf("获取 B站公开收藏夹失败（%d）：%s", payload.Code, strings.TrimSpace(payload.Message))
+		return nil, false, "", fmt.Errorf("获取 B站公开收藏夹失败（%d）：%s", payload.Code, strings.TrimSpace(payload.Message))
 	}
 	folders := payload.Data.List
 	if len(folders) == 0 {
-		return nil, false, errors.New("该用户没有公开收藏夹（可能未公开或未创建）")
+		return nil, false, "", errors.New("该用户没有公开收藏夹（可能未公开或未创建）")
 	}
 	truncated := false
 	if len(folders) > publicBilibiliFoldersCap {
 		folders = folders[:publicBilibiliFoldersCap]
 		truncated = true
 	}
+
+	type folderResult struct {
+		items     []model.Favorite
+		truncated bool
+		skipped   bool
+		err       error
+	}
+	results := make([]folderResult, len(folders))
+	sem := make(chan struct{}, publicBilibiliFolderWorkers)
+	var wg sync.WaitGroup
+	for i, folder := range folders {
+		// 明确没有公开内容（media_count=0）的收藏夹直接算成功空夹，省一次请求也避免误判失败。
+		if folder.MediaCount == 0 {
+			results[i] = folderResult{skipped: true}
+			continue
+		}
+		wg.Add(1)
+		go func(idx int, f bilibiliFavFolder) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				results[idx] = folderResult{err: ctx.Err()}
+				return
+			}
+			defer func() { <-sem }()
+			items, trunc, err := s.fetchBilibiliPublicFolder(ctx, account, f, "")
+			results[idx] = folderResult{items: items, truncated: trunc, err: err}
+		}(i, folder)
+	}
+	wg.Wait()
+
 	items := make([]model.Favorite, 0, 64)
 	folderErrors := make([]string, 0)
 	succeeded := 0
-	for _, folder := range folders {
-		folderItems, folderTruncated, err := s.fetchBilibiliPublicFolder(ctx, account, folder, "")
-		if err != nil {
-			folderErrors = append(folderErrors, fmt.Sprintf("收藏夹「%s」：%v", folder.Title, err))
+	for i, folder := range folders {
+		res := results[i]
+		if res.skipped {
+			succeeded++
+			continue
+		}
+		if res.err != nil {
+			folderErrors = append(folderErrors, fmt.Sprintf("收藏夹「%s」：%v", folder.Title, res.err))
 			continue
 		}
 		succeeded++
-		if folderTruncated {
+		if res.truncated {
 			truncated = true
 		}
-		items = append(items, folderItems...)
+		items = append(items, res.items...)
 	}
 	if succeeded == 0 {
 		if len(folderErrors) == 0 {
-			return nil, false, errors.New("获取 B站公开收藏夹内容失败")
+			return nil, false, "", errors.New("获取 B站公开收藏夹内容失败")
 		}
-		return nil, false, errors.New(strings.Join(folderErrors, "；"))
+		return nil, false, "", errors.New(strings.Join(folderErrors, "；"))
 	}
+	warning := ""
 	if len(folderErrors) > 0 {
 		// 部分收藏夹没拉到：按截断处理，避免同步清理误删本地已有条目。
 		truncated = true
+		warning = "部分收藏夹拉取失败：" + strings.Join(folderErrors, "；")
 	}
-	return items, truncated, nil
+	if len(items) > publicBilibiliTotalItemsCap {
+		items = items[:publicBilibiliTotalItemsCap]
+		truncated = true
+	}
+	return items, truncated, warning, nil
 }
 
 // fetchBilibiliPublicFolder 直连拉取单个公开收藏夹条目，返回真实收藏夹标题写入 Folder。
@@ -177,8 +225,10 @@ func (s *favoriteService) fetchBilibiliPublicFolder(ctx context.Context, account
 			if title := strings.TrimSpace(pageData.Data.Info.Title); title != "" {
 				folderTitle = title
 			}
+			// 空收藏夹（code=0、无条目、无下一页）是合法状态：返回 0 条成功，
+			// 不要当失败，否则同步会一直 truncated 而无法清理已被移空的收藏夹。
 			if len(pageData.Data.Medias) == 0 && !pageData.Data.HasMore {
-				return nil, false, errors.New("该收藏夹为空或未公开")
+				return items, false, nil
 			}
 		}
 		if folderTitle == "" {

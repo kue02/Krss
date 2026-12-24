@@ -105,6 +105,9 @@ var favoriteSourceDefs = []favoriteSourceDef{
 type favoriteSyncState struct {
 	LastSyncAt *time.Time `json:"lastSyncAt,omitempty"`
 	LastError  string     `json:"lastError,omitempty"`
+	// LinksAuthoritative 表示账号-收藏关联已由整来源同步重建过（而不是升级迁移把全部历史收藏
+	// 粗略回填给第一个账号）。单账号刷新只在为 true 时才按旧关联清理缺失项，避免升级后误删。
+	LinksAuthoritative bool `json:"linksAuthoritative,omitempty"`
 }
 
 type favoriteService struct {
@@ -118,7 +121,9 @@ type favoriteService struct {
 	audioResolver favoriteAudioResolver
 	now           func() time.Time
 
-	syncMu          sync.Mutex
+	syncLocksMu     sync.Mutex
+	syncLocks       map[string]*sync.Mutex
+	publicMu        sync.Mutex
 	contentGroup    singleflight.Group
 	zhihuContentMu  sync.Mutex
 	zhihuContentAPI string
@@ -395,8 +400,7 @@ func (s *favoriteService) Status(ctx context.Context) ([]FavoriteSourceStatus, e
 }
 
 func (s *favoriteService) Sync(ctx context.Context, source string) ([]FavoriteSyncResult, error) {
-	s.syncMu.Lock()
-	defer s.syncMu.Unlock()
+	source = strings.TrimSpace(source)
 	if source != "" {
 		if _, ok := s.adapters[source]; !ok {
 			return nil, ErrFavoriteSourceUnknown
@@ -427,7 +431,26 @@ func (s *favoriteService) Sync(ctx context.Context, source string) ([]FavoriteSy
 	return results, nil
 }
 
+// sourceSyncMutex 返回按来源粒度的同步锁：同一来源的整来源同步与账号刷新必须串行，
+// 不同来源之间互不阻塞（B站公开收藏夹拉取较慢时，知乎/X 的刷新与同步照常进行）。
+func (s *favoriteService) sourceSyncMutex(source string) *sync.Mutex {
+	s.syncLocksMu.Lock()
+	defer s.syncLocksMu.Unlock()
+	if s.syncLocks == nil {
+		s.syncLocks = make(map[string]*sync.Mutex)
+	}
+	mu := s.syncLocks[source]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		s.syncLocks[source] = mu
+	}
+	return mu
+}
+
 func (s *favoriteService) syncOne(ctx context.Context, source string) FavoriteSyncResult {
+	mu := s.sourceSyncMutex(source)
+	mu.Lock()
+	defer mu.Unlock()
 	cookieAccounts := s.creds.GetCookieAccounts(ctx, source)
 	publicAccounts, _ := s.loadPublicAccounts(ctx)
 	publicForSource := make([]FavoritePublicAccount, 0)
@@ -456,8 +479,6 @@ func (s *favoriteService) failSync(ctx context.Context, source string, cause err
 // SyncAccount 只同步指定账号（Cookie 账号或公开主页来源）自己的收藏。
 // 只替换该账号的收藏归属并清理它名下已取消的条目，不会误删同来源其他账号的收藏。
 func (s *favoriteService) SyncAccount(ctx context.Context, source, accountID string) (FavoriteSyncResult, error) {
-	s.syncMu.Lock()
-	defer s.syncMu.Unlock()
 	source = strings.TrimSpace(source)
 	accountID = strings.TrimSpace(accountID)
 	if _, ok := s.adapters[source]; !ok {
@@ -466,6 +487,9 @@ func (s *favoriteService) SyncAccount(ctx context.Context, source, accountID str
 	if accountID == "" {
 		return FavoriteSyncResult{}, ErrFavoriteAccountNotFound
 	}
+	mu := s.sourceSyncMutex(source)
+	mu.Lock()
+	defer mu.Unlock()
 	for _, account := range s.creds.GetCookieAccounts(ctx, source) {
 		if account.ID == accountID {
 			return s.syncAccounts(ctx, source, accountID, []SiteCookieAccount{account}, nil), nil
@@ -492,10 +516,16 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 	result := FavoriteSyncResult{Source: source}
 	adapter := s.adapters[source]
 	state := s.getSyncState(ctx, source)
+	// 单账号刷新不改写来源级状态（LastSyncAt / LastError），免得一个账号成功把另一个账号的失败覆盖掉；
+	// 来源级状态只在整来源同步时维护。
+	persistState := targetAccountID == ""
+	isPublicTarget := targetAccountID != "" && len(cookieAccounts) == 0 && len(publicForSource) > 0
 	fail := func(err error) FavoriteSyncResult {
 		result.Error = err.Error()
-		state.LastError = err.Error()
-		s.saveSyncState(ctx, source, state)
+		if persistState {
+			state.LastError = err.Error()
+			s.saveSyncState(ctx, source, state)
+		}
 		return result
 	}
 	if len(cookieAccounts) == 0 && len(publicForSource) == 0 {
@@ -506,6 +536,10 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 	if err != nil {
 		return fail(fmt.Errorf("读取本收藏失败: %w", err))
 	}
+	existingURLIndex, err := s.repo.ListURLIndex(ctx, source)
+	if err != nil {
+		return fail(fmt.Errorf("读取本收藏链接索引失败: %w", err))
+	}
 
 	warnings := make([]string, 0)
 	allClean := true
@@ -514,6 +548,10 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 	seenIDs := make(map[string]bool)
 	seenCookieURLs := make(map[string]bool)
 	seenPublicURLs := make(map[string]bool)
+	urlToID := make(map[string]string, len(existingURLIndex))
+	for rawURL, itemID := range existingURLIndex {
+		urlToID[rawURL] = itemID
+	}
 	syncedAccountKeys := make([]string, 0, len(cookieAccounts)+len(publicForSource))
 	itemAccounts := make(map[string][]string)
 	addAccountLink := func(itemID, accountKey string) {
@@ -528,6 +566,23 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 			}
 		}
 		itemAccounts[itemID] = append(itemAccounts[itemID], accountKey)
+	}
+	// 跨账号 URL 去重：同来源下 Cookie 与公开主页可能用不同 SourceItemID 指向同一个视频；
+	// 统一落到已有条目的 SourceItemID，再按该 ID 建立本次账号关联，避免重复入库与全量同步抖动。
+	canonicalizeItem := func(item *model.Favorite) {
+		if item == nil || strings.TrimSpace(item.SourceItemID) == "" {
+			return
+		}
+		item.SourceItemID = strings.TrimSpace(item.SourceItemID)
+		rawURL := strings.TrimSpace(item.URL)
+		if rawURL == "" {
+			return
+		}
+		if existingID, ok := urlToID[rawURL]; ok && existingID != "" {
+			item.SourceItemID = existingID
+			return
+		}
+		urlToID[rawURL] = item.SourceItemID
 	}
 	appendItem := func(item model.Favorite, public bool) {
 		if item.SourceItemID == "" {
@@ -565,12 +620,13 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 			allClean = false
 		}
 		for _, item := range items {
+			canonicalizeItem(&item)
 			addAccountLink(item.SourceItemID, account.ID)
 			appendItem(item, false)
 		}
 	}
 	for _, account := range publicForSource {
-		items, truncated, err := s.fetchPublicAccount(ctx, account)
+		items, truncated, publicWarnings, err := s.fetchPublicAccount(ctx, account)
 		if err != nil {
 			warnings = append(warnings, "公开来源「"+account.Label+"」："+err.Error())
 			allClean = false
@@ -578,11 +634,16 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 		}
 		successCount++
 		syncedAccountKeys = append(syncedAccountKeys, account.ID)
+		if len(publicWarnings) > 0 {
+			warnings = append(warnings, publicWarnings...)
+			truncated = true
+		}
 		if truncated {
 			result.Truncated = true
 			allClean = false
 		}
 		for _, item := range items {
+			canonicalizeItem(&item)
 			addAccountLink(item.SourceItemID, account.ID)
 			appendItem(item, true)
 		}
@@ -592,10 +653,28 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 		if message == "" {
 			message = "同步失败"
 		}
-		result.Error = message
-		state.LastError = message
-		s.saveSyncState(ctx, source, state)
-		return result
+		return fail(errors.New(message))
+	}
+
+	// 公开来源单账号刷新：落库前再确认账号仍存在，避免用户刚删除该公开来源、在跑刷新又把归属写回去。
+	if isPublicTarget {
+		s.publicMu.Lock()
+		defer s.publicMu.Unlock()
+		accounts, loadErr := s.loadPublicAccounts(ctx)
+		if loadErr != nil {
+			return fail(fmt.Errorf("读取公开来源失败: %w", loadErr))
+		}
+		stillExists := false
+		for _, account := range accounts {
+			if account.ID == targetAccountID && account.Source == source {
+				stillExists = true
+				break
+			}
+		}
+		if !stillExists {
+			result.Error = ErrFavoritePublicAccountNotFound.Error()
+			return result
+		}
 	}
 
 	now := s.now()
@@ -629,9 +708,6 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 	if err := s.repo.UpsertMany(ctx, cleaned); err != nil {
 		return fail(fmt.Errorf("保存收藏失败: %w", err))
 	}
-	if err := s.repo.SyncAccountLinks(ctx, source, syncedAccountKeys, itemAccounts); err != nil {
-		return fail(fmt.Errorf("保存收藏账号归属失败: %w", err))
-	}
 	removed := int64(0)
 	if allClean && !result.Truncated {
 		keep := make([]string, 0, len(seenIDs))
@@ -639,15 +715,27 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 			keep = append(keep, id)
 		}
 		if targetAccountID != "" {
-			removed, err = s.repo.DeleteMissingForAccount(ctx, source, targetAccountID, keep)
-			if err != nil {
-				return fail(fmt.Errorf("清理已取消的收藏失败: %w", err))
+			// 必须在 SyncAccountLinks 之前按旧关联清理（之后目标账号的旧关联已被清空，就判不出归属了）；
+			// 且只在整来源同步建立过可信关联后才清理，保护升级迁移回填的历史收藏。
+			if state.LinksAuthoritative {
+				removed, err = s.repo.DeleteMissingForAccount(ctx, source, targetAccountID, keep)
+				if err != nil {
+					return fail(fmt.Errorf("清理已取消的收藏失败: %w", err))
+				}
 			}
-		} else {
-			removed, err = s.repo.DeleteMissing(ctx, source, keep)
-			if err != nil {
-				return fail(fmt.Errorf("清理已取消的收藏失败: %w", err))
-			}
+		}
+	}
+	if err := s.repo.SyncAccountLinks(ctx, source, syncedAccountKeys, itemAccounts); err != nil {
+		return fail(fmt.Errorf("保存收藏账号归属失败: %w", err))
+	}
+	if targetAccountID == "" && allClean && !result.Truncated {
+		keep := make([]string, 0, len(seenIDs))
+		for id := range seenIDs {
+			keep = append(keep, id)
+		}
+		removed, err = s.repo.DeleteMissing(ctx, source, keep)
+		if err != nil {
+			return fail(fmt.Errorf("清理已取消的收藏失败: %w", err))
 		}
 	}
 	result.Added = added
@@ -656,12 +744,17 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 	result.Total = len(cleaned)
 	if len(warnings) > 0 {
 		result.Warnings = warnings
-		state.LastError = strings.Join(warnings, "；")
-	} else {
-		state.LastError = ""
 	}
-	state.LastSyncAt = &now
-	s.saveSyncState(ctx, source, state)
+	if persistState {
+		if len(warnings) > 0 {
+			state.LastError = strings.Join(warnings, "；")
+		} else {
+			state.LastError = ""
+		}
+		state.LastSyncAt = &now
+		state.LinksAuthoritative = true
+		s.saveSyncState(ctx, source, state)
+	}
 	return result
 }
 func (s *favoriteService) Remove(ctx context.Context, favoriteID int64) error {

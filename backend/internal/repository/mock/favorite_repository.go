@@ -193,6 +193,21 @@ func (mr *MockFavoriteRepositoryMockRecorder) ListSavedAt(ctx, source any) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListSavedAt", reflect.TypeOf((*MockFavoriteRepository)(nil).ListSavedAt), ctx, source)
 }
 
+// ListURLIndex mocks base method.
+func (m *MockFavoriteRepository) ListURLIndex(ctx context.Context, source string) (map[string]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListURLIndex", ctx, source)
+	ret0, _ := ret[0].(map[string]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListURLIndex indicates an expected call of ListURLIndex.
+func (mr *MockFavoriteRepositoryMockRecorder) ListURLIndex(ctx, source any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListURLIndex", reflect.TypeOf((*MockFavoriteRepository)(nil).ListURLIndex), ctx, source)
+}
+
 // SyncAccountLinks mocks base method.
 func (m *MockFavoriteRepository) SyncAccountLinks(ctx context.Context, source string, syncedAccountKeys []string, itemAccounts map[string][]string) error {
 	m.ctrl.T.Helper()

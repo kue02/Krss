@@ -155,10 +155,10 @@ describe("useReadDecisionSetting（按视图已读判定）", () => {
     });
   });
 
-  it("推荐视图永远不随滚动标已读；未知 contentType 按默认点开才标已读", () => {
+  it("推荐视图不映射到文章档的滚动 / 打开判定（逐条按自身类型走详情）；未知 contentType 按默认点开才标已读", () => {
     const { result } = renderHook(() => useReadDecisionSetting());
     expect(result.current.resolveFor("recommended")).toBe(false);
-    expect(result.current.marksReadOnOpenFor("recommended")).toBe(true);
+    expect(result.current.marksReadOnOpenFor("recommended")).toBe(false);
     expect(result.current.marksReadOnOpenFor(undefined)).toBe(true);
   });
 });

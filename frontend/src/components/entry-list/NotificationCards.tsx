@@ -41,7 +41,9 @@ import { useTranslationStore } from "@/stores/translation-store";
 import { resolveEntryAutoTranslate } from "@/lib/auto-translate";
 import {
   buildTimelineRows,
+  entryTimestampByBasis,
   expandTimelineRows,
+  formatClockTime,
   pickStuckDateKeys,
   resolveTimelineTimeBasis,
   splitTimelineSections,
@@ -230,15 +232,21 @@ const TimelineCard = memo(function TimelineCard({
   useEffect(() => {
     // 29-1：悬停档下卡片里没有正文预览，不量自然高度、不判截断（不生效且不报错）
     if (bodyOnHover) return undefined;
+    // 展开态挂的是内嵌完整 reader（固定高度），不能拿它的 scrollHeight 冒充自然高度；
+    // 更关键的是：自动展开会立刻拆掉折叠预览 DOM，若 400ms 复测继续读旧引用会得到 0，
+    // 把刚测出的长贴高度覆盖回 0 → 卡片闪开又塌。展开时直接结束测量（cleanup 会清掉复测）。
+    if (expanded) return undefined;
     const node2 = bodyRef.current;
-    if (onNaturalHeightChange) {
-      const report = () => onNaturalHeightChange(entry.id, node2?.scrollHeight ?? 0);
-      report();
-      const retry = setTimeout(report, 400);
-      return () => clearTimeout(retry);
-    }
-    return undefined;
-  }, [entry.id, previewText, clampLines, onNaturalHeightChange, bodyOnHover]);
+    if (!node2 || !onNaturalHeightChange) return undefined;
+    const report = () => {
+      // 仅上报仍挂在文档里的预览节点：卸载/换分支后的旧节点 scrollHeight 恒为 0
+      if (!node2.isConnected) return;
+      onNaturalHeightChange(entry.id, node2.scrollHeight);
+    };
+    report();
+    const retry = setTimeout(report, 400);
+    return () => clearTimeout(retry);
+  }, [entry.id, previewText, clampLines, onNaturalHeightChange, bodyOnHover, expanded]);
   useEffect(() => {
     // 29-1：悬停档下卡片里没有正文预览，不判截断
     if (bodyOnHover) return undefined;
@@ -905,11 +913,15 @@ export function NotificationCards({
       const target = index >= 0 ? entries[index] : undefined;
       if (autoMarkOnOpen && target && !target.read) {
         markAsRead({ id: entryId, read: true, skipInvalidate: true });
-        deferEntryRemoval(entryId, { ...target, read: true }, index);
+        // embedded 单条在推荐流里 index 恒为 0，deferred-removal 会按 index=0 插回列表顶部；
+        // 推荐查询自己会刷新，不需要这条「离列表才摘」的延迟移除，直接跳过。
+        if (!embedded) {
+          deferEntryRemoval(entryId, { ...target, read: true }, index);
+        }
       }
       onSelectEntry(entryId);
     },
-    [entries, markAsRead, onSelectEntry, autoMarkOnOpen],
+    [entries, embedded, markAsRead, onSelectEntry, autoMarkOnOpen],
   );
 
   // 24-8：收起 —— 手动展开的摘掉展开态；选中展开的把选中交回列表。
@@ -1012,18 +1024,31 @@ export function NotificationCards({
   useEffect(() => {
     setExpandedClusters(new Set());
   }, [granularity, timeBasis, entries]);
-  // 换一批条目时上一批的自然高度作废（id → 高度是按条目记的，不清会串）；
-  // 跳过首轮挂载 —— 挂载时子卡片的上报 effect 先跑，父级清零后跑会把刚上报的盖掉
-  const prevEntriesRef = useRef(entries);
+  // 换一批条目时只丢弃已不在列表里的自然高度；同 id 的条目不因数组引用变化被清空
+  // （否则父级每次重渲染都会把长贴自动展开打回折叠态，且子卡片 effect 不会重跑）。
+  // 跳过首轮挂载 —— 挂载时子卡片的上报 effect 先跑，父级清零后跑会把刚上报的盖掉。
+  const entryIdsSignature = useMemo(
+    () => entries.map((item) => item.id).join("\u0000"),
+    [entries],
+  );
+  const prevEntryIdsSignatureRef = useRef(entryIdsSignature);
   useEffect(() => {
-    if (prevEntriesRef.current === entries) return;
-    prevEntriesRef.current = entries;
-    setNaturalHeights({});
+    if (prevEntryIdsSignatureRef.current === entryIdsSignature) return;
+    prevEntryIdsSignatureRef.current = entryIdsSignature;
+    const alive = new Set(entries.map((item) => item.id));
+    setNaturalHeights((current) => {
+      let dropped = false;
+      const next: Record<string, number> = {};
+      for (const [id, height] of Object.entries(current)) {
+        if (alive.has(id)) next[id] = height;
+        else dropped = true;
+      }
+      return dropped ? next : current;
+    });
     // 「显式收起」记忆只清掉已不在列表里的 id：同 id 还在（后台刷新同数据）时
     // 保留记忆，用户收起的卡片不会因为换一批数组引用又弹开
     setManuallyCollapsed((current) => {
       if (current.size === 0) return current;
-      const alive = new Set(entries.map((item) => item.id));
       let dropped = false;
       const next = new Set<string>();
       current.forEach((id) => {
@@ -1032,7 +1057,7 @@ export function NotificationCards({
       });
       return dropped ? next : current;
     });
-  }, [entries]);
+  }, [entries, entryIdsSignature]);
 
   const rows = useMemo(
     () =>
@@ -1177,7 +1202,12 @@ export function NotificationCards({
         feed={feeds.get(entry.feedId)}
         feedUnreadCount={unreadCounts?.[entry.feedId]}
         isSelected={entry.id === selectedEntryId}
-        timeLabel={row.shortLabel}
+        // embedded 单条不做时间桶合并，直接展示精确到分的 HH:MM（10:05 不能显示成 10:00）。
+        timeLabel={
+          embedded
+            ? formatClockTime(entryTimestampByBasis(entry, basis))
+            : row.shortLabel
+        }
         node={row.node}
         bucketCount={row.bucketCount}
         clampLines={clampLines}

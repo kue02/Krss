@@ -2549,6 +2549,8 @@ export async function syncFavoriteAccount(
     {
       method: "POST",
       body: JSON.stringify({ source }),
+      // 公开主页刷新可能串行/并发拉多个平台收藏夹（B站等），单独放宽超时，避免 30s 被前端先掐断。
+      timeoutMs: 180_000,
     },
   );
 }

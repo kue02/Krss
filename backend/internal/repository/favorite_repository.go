@@ -33,6 +33,9 @@ type FavoriteRepository interface {
 	// ListSavedAt 返回某来源已有的 source_item_id -> saved_at，供适配器在平台不提供
 	// 收藏时间（X 书签）时保留首次同步时间，避免排序每次刷新被打乱。
 	ListSavedAt(ctx context.Context, source string) (map[string]time.Time, error)
+	// ListURLIndex 返回某来源已有收藏的 URL -> source_item_id，供同步时做跨账号 URL 去重，
+	// 避免 Cookie 账号与公开主页收藏同一视频时重复入库 / 反复抖动。
+	ListURLIndex(ctx context.Context, source string) (map[string]string, error)
 	Delete(ctx context.Context, id int64) error
 	// DeleteMissing 删除该来源中不在 keepIDs 里的条目（平台侧已取消收藏），返回删除条数。
 	DeleteMissing(ctx context.Context, source string, keepIDs []string) (int64, error)
@@ -248,6 +251,35 @@ func (r *favoriteRepository) ListSavedAt(ctx context.Context, source string) (ma
 	return result, rows.Err()
 }
 
+func (r *favoriteRepository) ListURLIndex(ctx context.Context, source string) (map[string]string, error) {
+	// 优先保留 Cookie 来源的 source_item_id（非 public: 前缀），已有历史重复时以它作为规范条目。
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT url, source_item_id FROM favorites
+		WHERE source = ? AND TRIM(url) <> ''
+		ORDER BY CASE WHEN source_item_id LIKE 'public:%' THEN 1 ELSE 0 END, id ASC
+	`, source)
+	if err != nil {
+		return nil, fmt.Errorf("list favorite url index: %w", err)
+	}
+	defer rows.Close()
+	result := make(map[string]string)
+	for rows.Next() {
+		var rawURL, itemID string
+		if err := rows.Scan(&rawURL, &itemID); err != nil {
+			return nil, fmt.Errorf("scan favorite url index: %w", err)
+		}
+		rawURL = strings.TrimSpace(rawURL)
+		itemID = strings.TrimSpace(itemID)
+		if rawURL == "" || itemID == "" {
+			continue
+		}
+		if _, exists := result[rawURL]; !exists {
+			result[rawURL] = itemID
+		}
+	}
+	return result, rows.Err()
+}
+
 func (r *favoriteRepository) Delete(ctx context.Context, id int64) error {
 	_, err := r.db.ExecContext(ctx, `DELETE FROM favorites WHERE id = ?`, id)
 	if err != nil {
@@ -283,15 +315,26 @@ func (r *favoriteRepository) DeleteMissingForAccount(ctx context.Context, source
 	if err != nil {
 		return 0, fmt.Errorf("encode favorite keep ids: %w", err)
 	}
+	// 只清理目标账号自己名下（有目标账号关联）、且未被其他账号关联、且本次未抓到的条目；
+	// 未关联任何账号的历史/遗留条目不动，避免升级迁移刚回填后误删其他账号旧收藏。
+	// 调用方必须在本方法之后再执行 SyncAccountLinks（本方法依赖旧的账号关联判断归属）。
 	res, err := r.db.ExecContext(ctx, `
 		DELETE FROM favorites
 		WHERE source = ?
 		  AND source_item_id NOT IN (SELECT value FROM json_each(?))
-		  AND NOT EXISTS (
-			SELECT 1 FROM favorite_accounts fa
-			WHERE fa.favorite_id = favorites.id AND fa.account_key <> ?
+		  AND EXISTS (
+			SELECT 1 FROM favorite_accounts own
+			WHERE own.favorite_id = favorites.id
+			  AND own.source = favorites.source
+			  AND own.account_key = ?
 		  )
-	`, source, string(payload), accountKey)
+		  AND NOT EXISTS (
+			SELECT 1 FROM favorite_accounts other
+			WHERE other.favorite_id = favorites.id
+			  AND other.source = favorites.source
+			  AND other.account_key <> ?
+		  )
+	`, source, string(payload), accountKey, accountKey)
 	if err != nil {
 		return 0, fmt.Errorf("delete missing favorites for account: %w", err)
 	}

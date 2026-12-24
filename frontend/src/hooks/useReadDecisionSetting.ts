@@ -75,12 +75,14 @@ export function useReadDecisionSetting() {
 
   /**
    * 打开条目（正文 / 详情 / 灯箱 / 时间线展开）时是否自动标已读。
+   * 推荐视图是混排，不映射到文章档：各条目由自身类型对应的详情 / 卡片判定。
    * 未知视图（未传 contentType）按默认「点开才标已读」处理。
    */
   const marksReadOnOpenFor = useCallback(
     (contentType?: ListViewType): boolean => {
+      if (contentType === "recommended") return false;
       const view: ContentType =
-        contentType && contentType !== "recommended" && contentType in DEFAULT_READ_DECISIONS
+        contentType && contentType in DEFAULT_READ_DECISIONS
           ? (contentType as ContentType)
           : "article";
       return marksReadOnOpen(getDecision(view));

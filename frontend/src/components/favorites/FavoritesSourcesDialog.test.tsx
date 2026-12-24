@@ -248,4 +248,31 @@ describe("FavoritesSourcesDialog 账号独立刷新", () => {
       (screen.getByTestId("refresh-public-account-pub_2") as HTMLButtonElement).disabled,
     ).toBe(false);
   });
+
+  it("公开头像加载失败后，头像 URL 刷新为新的地址会重新显示", () => {
+    const { rerender } = render(
+      <FavoritesSourcesDialog open onOpenChange={() => {}} />,
+    );
+    const row = screen.getByTestId("public-account-pub_1");
+    const broken = row.querySelector("img");
+    expect(broken).not.toBeNull();
+    fireEvent.error(broken!);
+    expect(row.querySelector("img")).toBeNull();
+
+    const [first, ...rest] = mockState.publicAccounts;
+    mockState.publicAccounts = [
+      {
+        ...first!,
+        avatar: "https://example.com/up-new.jpg",
+      },
+      ...rest,
+    ];
+    rerender(<FavoritesSourcesDialog open onOpenChange={() => {}} />);
+    const recovered = screen
+      .getByTestId("public-account-pub_1")
+      .querySelector("img");
+    expect(recovered?.getAttribute("src")).toBe(
+      "https://example.com/up-new.jpg",
+    );
+  });
 });

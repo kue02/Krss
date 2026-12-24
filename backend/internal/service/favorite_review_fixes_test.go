@@ -1,0 +1,483 @@
+package service_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"krss/backend/internal/model"
+	"krss/backend/internal/repository"
+	"krss/backend/internal/repository/testutil"
+	"krss/backend/internal/service"
+	"krss/backend/pkg/network"
+)
+
+func findFavoriteByTitle(items []model.Favorite, title string) bool {
+	for _, item := range items {
+		if item.Title == title {
+			return true
+		}
+	}
+	return false
+}
+
+func TestFavoriteService_PublicPartialRouteFailurePreventsCleanupAndKeepsSourceError(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+
+	var likeFail atomic.Bool
+	var favCount atomic.Int32
+	favCount.Store(2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/x/web-interface/card":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":0,"data":{"card":{"name":"测试UP","face":"https://i0.hdslb.com/face.jpg"}}}`))
+		case "/x/v3/fav/folder/created/list-all":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{"list": []map[string]any{
+					{"id": 101, "title": "大AI", "media_count": 2},
+				}},
+			})
+		case "/x/v3/fav/resource/list":
+			w.Header().Set("Content-Type", "application/json")
+			medias := []map[string]any{bilibiliMediaJSON(1001, "BV1aa411c7mA", "收藏夹视频1", 1700000100)}
+			if favCount.Load() > 1 {
+				medias = append(medias, bilibiliMediaJSON(1002, "BV1aa411c7mB", "收藏夹视频2", 1700000200))
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"info":     map[string]any{"title": "大AI"},
+					"medias":   medias,
+					"has_more": false,
+				},
+			})
+		case "/bilibili/user/like/12345":
+			if likeFail.Load() {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`<html><body>Welcome to RSSHub! Error Message: Error: 用户隐私设置未公开 Route: /bilibili/user/like/:uid</body></html>`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/rss+xml")
+			_, _ = w.Write([]byte(bilibiliLikeRSS))
+		case "/bilibili/user/fav/12345":
+			http.Error(w, "should not be requested", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.rsshub.base_url", server.URL))
+
+	svc := service.NewFavoriteService(
+		favRepo, settingsRepo, credService,
+		network.NewClientFactoryForTest(server.Client()),
+	).WithBilibiliAPIBase(server.URL)
+
+	account, err := svc.AddPublicAccount(ctx, "", "https://space.bilibili.com/12345", "")
+	require.NoError(t, err)
+
+	first, err := svc.Sync(ctx, "bilibili")
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	require.Empty(t, first[0].Error)
+	require.False(t, first[0].Truncated)
+	require.Equal(t, 3, first[0].Added)
+
+	// 点赞路由失败 + 收藏夹少了一条：部分路由失败必须阻止清理，不能删掉本地点赞收藏。
+	likeFail.Store(true)
+	favCount.Store(1)
+	second, err := svc.Sync(ctx, "bilibili")
+	require.NoError(t, err)
+	require.Len(t, second, 1)
+	require.Empty(t, second[0].Error)
+	require.True(t, second[0].Truncated)
+	require.NotEmpty(t, second[0].Warnings)
+	require.Contains(t, strings.Join(second[0].Warnings, "；"), "部分内容拉取失败")
+	require.Equal(t, 0, second[0].Removed)
+
+	items, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(3), total)
+	require.True(t, findFavoriteByTitle(items, "公开点赞的视频"), "失败路由对应的本地收藏应保留")
+
+	statuses, err := svc.Status(ctx)
+	require.NoError(t, err)
+	sourceError := ""
+	for _, status := range statuses {
+		if status.Source == "bilibili" {
+			sourceError = status.LastError
+		}
+	}
+	require.Contains(t, sourceError, "部分内容拉取失败")
+
+	// 单账号刷新成功不能清掉来源级 LastError（另一个路由/账号的失败还没解决）。
+	likeFail.Store(false)
+	result, err := svc.SyncAccount(ctx, "bilibili", account.ID)
+	require.NoError(t, err)
+	require.Empty(t, result.Error)
+	require.Empty(t, result.Warnings)
+	statuses, err = svc.Status(ctx)
+	require.NoError(t, err)
+	sourceError = ""
+	for _, status := range statuses {
+		if status.Source == "bilibili" {
+			sourceError = status.LastError
+		}
+	}
+	require.Contains(t, sourceError, "部分内容拉取失败")
+
+	// 整来源同步成功后才清空来源级 LastError。
+	third, err := svc.Sync(ctx, "bilibili")
+	require.NoError(t, err)
+	require.Len(t, third, 1)
+	require.Empty(t, third[0].Error)
+	require.Empty(t, third[0].Warnings)
+	statuses, err = svc.Status(ctx)
+	require.NoError(t, err)
+	for _, status := range statuses {
+		if status.Source == "bilibili" {
+			require.Empty(t, status.LastError)
+		}
+	}
+}
+
+func TestFavoriteService_PublicBilibiliEmptyFolderSuccessAndCleanup(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+
+	var empty atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/x/web-interface/card":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"card":{"name":"空夹UP","face":"https://i0.hdslb.com/face.jpg"}}}`))
+		case "/x/v3/fav/folder/created/list-all":
+			count := 1
+			if empty.Load() {
+				count = 0
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{"list": []map[string]any{
+					{"id": 101, "title": "会被清空的收藏夹", "media_count": count},
+				}},
+			})
+		case "/x/v3/fav/resource/list":
+			if empty.Load() {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"code": 0,
+					"data": map[string]any{
+						"info":     map[string]any{"title": "会被清空的收藏夹"},
+						"medias":   []map[string]any{},
+						"has_more": false,
+					},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"info":     map[string]any{"title": "会被清空的收藏夹"},
+					"medias":   []map[string]any{bilibiliMediaJSON(1001, "BV1aa411c7mA", "唯一视频", 1700000100)},
+					"has_more": false,
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.rsshub.base_url", server.URL))
+
+	svc := service.NewFavoriteService(
+		favRepo, settingsRepo, credService,
+		network.NewClientFactoryForTest(server.Client()),
+	).WithBilibiliAPIBase(server.URL)
+
+	_, err := svc.AddPublicAccount(ctx, "bilibili", "/bilibili/user/fav/12345", "")
+	require.NoError(t, err)
+	first, err := svc.Sync(ctx, "bilibili")
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	require.Empty(t, first[0].Error)
+	require.Equal(t, 1, first[0].Added)
+
+	// 收藏夹被清空：应成功同步 0 条并清理旧条目，而不是报「收藏夹为空」或一直 truncated。
+	empty.Store(true)
+	second, err := svc.Sync(ctx, "bilibili")
+	require.NoError(t, err)
+	require.Len(t, second, 1)
+	require.Empty(t, second[0].Error)
+	require.False(t, second[0].Truncated)
+	require.Empty(t, second[0].Warnings)
+	require.Equal(t, 0, second[0].Added)
+	require.Equal(t, 1, second[0].Removed)
+
+	_, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(0), total)
+}
+
+func TestFavoriteService_PublicBilibiliSingleEmptyFolderSucceeds(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/x/web-interface/card":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"card":{"name":"单夹UP","face":"https://i0.hdslb.com/face.jpg"}}}`))
+		case "/x/v3/fav/resource/list":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"info":{"title":"空收藏夹"},"medias":[],"has_more":false}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.rsshub.base_url", server.URL))
+
+	svc := service.NewFavoriteService(
+		favRepo, settingsRepo, credService,
+		network.NewClientFactoryForTest(server.Client()),
+	).WithBilibiliAPIBase(server.URL)
+
+	_, err := svc.AddPublicAccount(ctx, "bilibili", "/bilibili/fav/12345/999", "")
+	require.NoError(t, err)
+	results, err := svc.Sync(ctx, "bilibili")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Empty(t, results[0].Error)
+	require.False(t, results[0].Truncated)
+	require.Equal(t, 0, results[0].Added)
+	require.Equal(t, 0, results[0].Removed)
+}
+
+func TestFavoriteService_CookieAndPublicDuplicateURLDedup(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+
+	cookieAccount, err := credService.AddCookie(ctx, "bilibili", "主号", "SESSDATA=first")
+	require.NoError(t, err)
+	adapter := &stubFavoriteAdapter{
+		id: "bilibili",
+		fetchByCookie: map[string][]model.Favorite{
+			"SESSDATA=first": {
+				{
+					SourceItemID: "123:2:1001",
+					Title:        "同一个视频（Cookie）",
+					URL:          "https://www.bilibili.com/video/BV1aa411c7mA",
+					SavedAt:      time.Now().UTC(),
+				},
+			},
+		},
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/x/web-interface/card":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"card":{"name":"公共同源UP","face":"https://i0.hdslb.com/face.jpg"}}}`))
+		case "/x/v3/fav/resource/list":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"info":     map[string]any{"title": "公开收藏夹"},
+					"medias":   []map[string]any{bilibiliMediaJSON(1001, "BV1aa411c7mA", "同一个视频（公开）", 1700000100)},
+					"has_more": false,
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.rsshub.base_url", server.URL))
+
+	svc := service.NewFavoriteService(
+		favRepo, settingsRepo, credService,
+		network.NewClientFactoryForTest(server.Client()),
+	).WithBilibiliAPIBase(server.URL).WithAdapter(adapter)
+
+	publicAccount, err := svc.AddPublicAccount(ctx, "bilibili", "/bilibili/fav/12345/999", "")
+	require.NoError(t, err)
+
+	results, err := svc.Sync(ctx, "bilibili")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Empty(t, results[0].Error)
+	require.Equal(t, 1, results[0].Added, "同 URL 只能入库一条")
+
+	items, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), total)
+	require.Equal(t, "123:2:1001", items[0].SourceItemID, "统一落到 Cookie 规范条目")
+
+	statuses, err := svc.Status(ctx)
+	require.NoError(t, err)
+	for _, status := range statuses {
+		if status.Source != "bilibili" {
+			continue
+		}
+		counts := map[string]int64{}
+		for _, account := range status.Accounts {
+			counts[account.ID] = account.Count
+		}
+		require.Equal(t, int64(1), counts[cookieAccount.ID])
+		require.Equal(t, int64(1), counts[publicAccount.ID], "公开账号也应关联到同一条收藏，计数不丢")
+	}
+
+	// 单账号刷新公开主页：不能再造一条重复条目，也不能把共享条目清理掉。
+	result, err := svc.SyncAccount(ctx, "bilibili", publicAccount.ID)
+	require.NoError(t, err)
+	require.Empty(t, result.Error)
+	require.Equal(t, 0, result.Added)
+	require.Equal(t, 0, result.Removed)
+	require.Equal(t, 1, result.Total)
+
+	_, total, err = favRepo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), total)
+
+	statuses, err = svc.Status(ctx)
+	require.NoError(t, err)
+	for _, status := range statuses {
+		if status.Source != "bilibili" {
+			continue
+		}
+		counts := map[string]int64{}
+		for _, account := range status.Accounts {
+			counts[account.ID] = account.Count
+		}
+		require.Equal(t, int64(1), counts[cookieAccount.ID])
+		require.Equal(t, int64(1), counts[publicAccount.ID])
+	}
+}
+
+func TestFavoriteService_SingleAccountRefreshSkipsCleanupBeforeLinksAuthoritative(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+
+	first, err := credService.AddCookie(ctx, "bilibili", "主号", "SESSDATA=first")
+	require.NoError(t, err)
+	_, err = credService.AddCookie(ctx, "bilibili", "小号", "SESSDATA=second")
+	require.NoError(t, err)
+
+	now := time.Now().UTC()
+	require.NoError(t, favRepo.UpsertMany(ctx, []model.Favorite{
+		{Source: "bilibili", SourceItemID: "bv1", Title: "主号 A", URL: "https://example.com/a", SavedAt: now},
+		{Source: "bilibili", SourceItemID: "bv2", Title: "可能属于小号 B", URL: "https://example.com/b", SavedAt: now},
+		{Source: "bilibili", SourceItemID: "bv3", Title: "可能属于小号 C", URL: "https://example.com/c", SavedAt: now},
+	}))
+	// 模拟升级迁移 61：所有历史收藏都回填给了第一个账号，此时关联并不可信。
+	require.NoError(t, favRepo.SyncAccountLinks(ctx, "bilibili", []string{first.ID}, map[string][]string{
+		"bv1": {first.ID},
+		"bv2": {first.ID},
+		"bv3": {first.ID},
+	}))
+
+	adapter := &stubFavoriteAdapter{
+		id: "bilibili",
+		fetchByCookie: map[string][]model.Favorite{
+			"SESSDATA=first": {
+				{SourceItemID: "bv1", Title: "主号 A", URL: "https://example.com/a", SavedAt: now},
+			},
+		},
+	}
+	svc := service.NewFavoriteService(favRepo, settingsRepo, credService, nil).WithAdapter(adapter)
+
+	result, err := svc.SyncAccount(ctx, "bilibili", first.ID)
+	require.NoError(t, err)
+	require.Empty(t, result.Error)
+	require.Equal(t, 0, result.Removed, "未经过整来源同步重建关联前，单账号刷新不得清理历史收藏")
+
+	items, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(3), total)
+	require.True(t, findFavoriteByTitle(items, "可能属于小号 B"))
+	require.True(t, findFavoriteByTitle(items, "可能属于小号 C"))
+	require.Equal(t, 0, len(result.Warnings))
+}
+
+func TestFavoriteService_PublicZhihuProfileFromFeedFallback(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v4/members/luo-re":
+			// 未登录风控：直连成员接口拿不到资料
+			http.Error(w, `{"error":{"code":40352,"message":"need_login"}}`, http.StatusForbidden)
+		case "/zhihu/people/activities/luo-re":
+			w.Header().Set("Content-Type", "application/rss+xml")
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+<title>洛惹的知乎动态</title>
+<link>https://www.zhihu.com/people/luo-re</link>
+<description>动态</description>
+<image><url>https://pic.example.com/zhihu-avatar.jpg</url><title>洛惹</title><link>https://www.zhihu.com/people/luo-re</link></image>
+<item>
+  <title>洛惹赞同了文章: 赞同的文章标题</title>
+  <link>https://zhuanlan.zhihu.com/p/303</link>
+  <description><![CDATA[<p>赞同文章的完整正文</p>]]></description>
+  <pubDate>Tue, 01 Dec 2026 08:00:00 GMT</pubDate>
+</item>
+</channel></rss>`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.rsshub.base_url", server.URL))
+
+	svc := service.NewFavoriteService(
+		favRepo, settingsRepo, credService,
+		network.NewClientFactoryForTest(server.Client()),
+	).WithZhihuAPIBase(server.URL)
+
+	account, err := svc.AddPublicAccount(ctx, "zhihu", "https://www.zhihu.com/people/luo-re", "")
+	require.NoError(t, err)
+	require.Empty(t, account.Name, "直连成员接口 403 时添加阶段先用 label 兜底")
+	require.Empty(t, account.Avatar)
+
+	results, err := svc.Sync(ctx, "zhihu")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Empty(t, results[0].Error)
+	require.Equal(t, 1, results[0].Added)
+
+	accounts, err := svc.ListPublicAccounts(ctx)
+	require.NoError(t, err)
+	require.Len(t, accounts, 1)
+	require.Equal(t, "洛惹", accounts[0].Name, "RSSHub feed channel title 应兜底昵称")
+	require.Equal(t, "https://pic.example.com/zhihu-avatar.jpg", accounts[0].Avatar, "RSSHub feed image 应兜底头像")
+}

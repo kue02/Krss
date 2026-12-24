@@ -69,16 +69,22 @@ export const RecommendedNotificationCard = memo(
       [entry.feedId, feedUnreadCount],
     );
 
+    // 单条 entries 保持稳定引用：否则父级每次重渲染都让 NotificationCards 误判「换了一批条目」，
+    // 把长贴自然高度清空，自动展开在下一帧就失效。
+    const entries = useMemo(() => [entry], [entry]);
+
     return (
       <NotificationCards
-        entries={[entry]}
+        entries={entries}
         feeds={feeds}
         unreadCounts={unreadCounts}
         selectedEntryId={selectedEntryId}
         onSelectEntry={handleSelect}
         onMarkAboveEntry={onMarkAboveEntry}
         onCloseEntry={handleCloseEntry}
-        granularity="hour"
+        // 内嵌单条不分桶，展示时间在 NotificationCards 的 embedded 分支按精确时间计算；
+        // 这里给 minute 粒度只为避免把条目归到整点桶。
+        granularity="minute"
         collapse={collapse}
         autoExpandLong={autoExpandLong}
         timeBasis={timeBasis}

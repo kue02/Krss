@@ -106,7 +106,21 @@ vi.mock("@/lib/auto-translate", () => ({
 
 // 边界测试（RecommendEntryCard）用的其它类型卡片桩，避免把视频 / 播客 / 图片依赖拉进来
 vi.mock("@/components/video/VideoCard", () => ({
-  VideoCard: () => null,
+  VideoCard: ({
+    entry,
+    onOpen,
+  }: {
+    entry: { id: string };
+    onOpen: (id: string) => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="video-card-stub"
+      onClick={() => onOpen(entry.id)}
+    >
+      {entry.id}
+    </button>
+  ),
 }));
 
 vi.mock("@/components/podcast/PodcastEpisodeRow", () => ({
@@ -310,5 +324,82 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
     expect(card.className).toContain("border-border/60");
     expect(card.className).toContain("bg-card");
     expect(document.querySelector("[data-timeline-full='n1']")).toBeNull();
+  });
+
+  it("embedded 单条显示精确时间 10:05，而不是整点桶 10:00", () => {
+    renderCard();
+    const time = document.querySelector<HTMLElement>("[data-timeline-time]");
+    expect(time?.textContent).toBe("10:05");
+  });
+
+  it("推荐流非通知条目仍把 onSelectEntry 交给原生卡片（打开右侧详情栏）", () => {
+    const onSelectEntry = vi.fn();
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({
+            defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+          })
+        }
+      >
+        <RecommendEntryCard
+          entry={makeEntry()}
+          feed={{ ...makeFeed(), type: "video" } as Feed}
+          isSelected={false}
+          onSelectEntry={onSelectEntry}
+          autoTranslate={false}
+          targetLanguage="zh-CN"
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByTestId("video-card-stub"));
+    expect(onSelectEntry).toHaveBeenCalledWith("n1");
+  });
+
+  it("长贴自动展开后父级重渲染（entry / feed 换新引用）仍保持展开", () => {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "scrollHeight",
+    );
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+      configurable: true,
+      get: () => 800,
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    try {
+      const entry = makeEntry();
+      const feed = makeFeed();
+      const { rerender } = render(
+        <QueryClientProvider client={client}>
+          <RecommendedNotificationCard
+            entry={entry}
+            feed={feed}
+            autoExpandLong
+          />
+        </QueryClientProvider>,
+      );
+      expect(document.querySelector("[data-timeline-full='n1']")).not.toBeNull();
+
+      rerender(
+        <QueryClientProvider client={client}>
+          <RecommendedNotificationCard
+            entry={{ ...entry }}
+            feed={{ ...feed }}
+            autoExpandLong
+          />
+        </QueryClientProvider>,
+      );
+      expect(document.querySelector("[data-timeline-full='n1']")).not.toBeNull();
+    } finally {
+      if (descriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "scrollHeight",
+          descriptor,
+        );
+      }
+    }
   });
 });

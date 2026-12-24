@@ -247,6 +247,8 @@ func (s *favoriteService) savePublicAccounts(ctx context.Context, accounts []Fav
 }
 
 func (s *favoriteService) ListPublicAccounts(ctx context.Context) ([]FavoritePublicAccount, error) {
+	s.publicMu.Lock()
+	defer s.publicMu.Unlock()
 	accounts, err := s.loadPublicAccounts(ctx)
 	if err != nil {
 		return nil, err
@@ -262,13 +264,15 @@ func (s *favoriteService) AddPublicAccount(ctx context.Context, source, input, l
 	if err != nil {
 		return FavoritePublicAccount{}, err
 	}
-	accounts, err := s.loadPublicAccounts(ctx)
-	if err != nil {
-		return FavoritePublicAccount{}, err
-	}
 	// 添加时顺手解析站点头像/昵称（只在启用直连时；失败不影响添加，后续刷新可补齐）。
 	if profile, ok := s.fetchPublicProfile(ctx, account); ok {
 		applyPublicProfile(&account, profile)
+	}
+	s.publicMu.Lock()
+	defer s.publicMu.Unlock()
+	accounts, err := s.loadPublicAccounts(ctx)
+	if err != nil {
+		return FavoritePublicAccount{}, err
 	}
 	for i := range accounts {
 		if accounts[i].ID == account.ID {
@@ -332,6 +336,8 @@ func (s *favoriteService) refreshPublicAccountProfile(ctx context.Context, accou
 	if updated.Name == account.Name && updated.Avatar == account.Avatar {
 		return account
 	}
+	s.publicMu.Lock()
+	defer s.publicMu.Unlock()
 	accounts, err := s.loadPublicAccounts(ctx)
 	if err != nil {
 		return updated
@@ -351,7 +357,62 @@ func (s *favoriteService) refreshPublicAccountProfile(ctx context.Context, accou
 	return updated
 }
 
+// updatePublicAccountProfileFromFeed 用 RSSHub feed 里的标题/图标兜底刷新公开账号资料
+// （典型：知乎未登录时 members 接口 403，但 /zhihu/people/activities/:token 的 channel
+// title 带「某某的知乎动态」、image 带头像）。只更新仍存在的账号，不复活已删除账号。
+func (s *favoriteService) updatePublicAccountProfileFromFeed(ctx context.Context, account FavoritePublicAccount, route string, feed *gofeed.Feed) {
+	profile, ok := publicProfileFromFeed(account.Source, route, feed)
+	if !ok {
+		return
+	}
+	s.publicMu.Lock()
+	defer s.publicMu.Unlock()
+	accounts, err := s.loadPublicAccounts(ctx)
+	if err != nil {
+		return
+	}
+	for i := range accounts {
+		if accounts[i].ID == account.ID && accounts[i].Source == account.Source {
+			fresh := FavoritePublicAccount{Name: profile.Name, Avatar: profile.Avatar}
+			if !backfillPublicProfile(&accounts[i], fresh) {
+				return
+			}
+			_ = s.savePublicAccounts(ctx, accounts)
+			return
+		}
+	}
+}
+
+func publicProfileFromFeed(source, route string, feed *gofeed.Feed) (SiteProfile, bool) {
+	if source != model.FavoriteSourceZhihu || feed == nil {
+		return SiteProfile{}, false
+	}
+	parts := splitURLPath(route)
+	// 只有主页动态路由能确定 feed 属于某个知乎用户；收藏夹/专栏等路由的标题不是用户名。
+	if len(parts) < 4 || parts[0] != model.FavoriteSourceZhihu || parts[1] != "people" || parts[2] != "activities" {
+		return SiteProfile{}, false
+	}
+	name := ""
+	title := strings.TrimSpace(feed.Title)
+	for _, suffix := range []string{"的知乎动态", "的知乎想法", "的知乎回答", "的知乎文章"} {
+		if strings.HasSuffix(title, suffix) && len(title) > len(suffix) {
+			name = strings.TrimSpace(strings.TrimSuffix(title, suffix))
+			break
+		}
+	}
+	avatar := ""
+	if feed.Image != nil {
+		avatar = cleanProfileAvatar(feed.Image.URL)
+	}
+	if name == "" && avatar == "" {
+		return SiteProfile{}, false
+	}
+	return SiteProfile{Name: name, Avatar: avatar}, true
+}
+
 func (s *favoriteService) DeletePublicAccount(ctx context.Context, accountID string) error {
+	s.publicMu.Lock()
+	defer s.publicMu.Unlock()
 	accounts, err := s.loadPublicAccounts(ctx)
 	if err != nil {
 		return err
@@ -402,29 +463,37 @@ func buildRSSHubURL(baseURL, accessKey, route string) (string, error) {
 	return base.String(), nil
 }
 
-func (s *favoriteService) fetchPublicAccount(ctx context.Context, account FavoritePublicAccount) ([]model.Favorite, bool, error) {
+func (s *favoriteService) fetchPublicAccount(ctx context.Context, account FavoritePublicAccount) ([]model.Favorite, bool, []string, error) {
 	if !supportedPublicFavoriteSource(account.Source) {
-		return nil, false, ErrFavoritePublicUnsupported
+		return nil, false, nil, ErrFavoritePublicUnsupported
 	}
 	baseURL, accessKey := s.rssHubConfig(ctx)
 	items := make([]model.Favorite, 0, 64)
 	client := s.httpClient(ctx)
 	parser := gofeed.NewParser()
 	routeErrors := make([]string, 0, len(account.Routes))
+	warnings := make([]string, 0)
 	succeeded := 0
 	truncated := false
 	directEnabled := s.directPublicFetchEnabled() && account.Source == model.FavoriteSourceBilibili
+	accountLabel := strings.TrimSpace(account.Label)
+	if accountLabel == "" {
+		accountLabel = strings.TrimSpace(account.Input)
+	}
 	for _, route := range account.Routes {
 		var directErr error
 		// B站收藏夹（整主页收藏 / 单个收藏夹）优先直连公开 API：RSSHub 旧接口常返回空或 503，
 		// 直连还能拿到真实收藏夹标题；直连失败再退回 RSSHub 路由。
 		if directEnabled {
 			if uid, ok := bilibiliPublicAllFavUID(route); ok {
-				fetched, directTruncated, err := s.fetchBilibiliPublicFolders(ctx, account, uid)
+				fetched, directTruncated, directWarning, err := s.fetchBilibiliPublicFolders(ctx, account, uid)
 				if err == nil {
 					succeeded++
 					if directTruncated {
 						truncated = true
+					}
+					if directWarning != "" {
+						warnings = append(warnings, "公开来源「"+accountLabel+"」："+directWarning)
 					}
 					items = append(items, fetched...)
 					continue
@@ -452,11 +521,11 @@ func (s *favoriteService) fetchPublicAccount(ctx context.Context, account Favori
 		}
 		feedURL, err := buildRSSHubURL(baseURL, accessKey, route)
 		if err != nil {
-			return nil, false, err
+			return nil, false, nil, err
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, feedURL, nil)
 		if err != nil {
-			return nil, false, err
+			return nil, false, nil, err
 		}
 		req.Header.Set("User-Agent", favoriteUserAgent)
 		req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml, */*")
@@ -483,6 +552,8 @@ func (s *favoriteService) fetchPublicAccount(ctx context.Context, account Favori
 			recordRouteError(fmt.Sprintf("解析 RSSHub 路由 %s 输出失败: %v", route, parseErr))
 			continue
 		}
+		// 知乎公开成员接口匿名常被 403；feed 的 channel title/image 带昵称头像，顺手兜底落盘。
+		s.updatePublicAccountProfileFromFeed(ctx, account, route, feed)
 		routeItems := make([]model.Favorite, 0, len(feed.Items))
 		for _, item := range feed.Items {
 			if fav, ok := favoriteFromRSSItem(account, route, item); ok {
@@ -500,12 +571,18 @@ func (s *favoriteService) fetchPublicAccount(ctx context.Context, account Favori
 	if succeeded == 0 {
 		// 所有路由都失败：把每条路由的真实失败原因合并返回，避免只暴露首页 HTML 片段。
 		if len(routeErrors) == 0 {
-			return nil, false, fmt.Errorf("RSSHub 未返回可用内容")
+			return nil, false, nil, fmt.Errorf("RSSHub 未返回可用内容")
 		}
-		return nil, false, errors.New(strings.Join(routeErrors, "；"))
+		return nil, false, nil, errors.New(strings.Join(routeErrors, "；"))
+	}
+	if len(routeErrors) > 0 {
+		// 部分路由失败（如 B站点赞未公开但收藏夹直连成功）：必须标记 truncated 阻止清理，
+		// 否则会把失败路由对应的本地收藏误删；同时把原因写进 warnings 让前端可见。
+		truncated = true
+		warnings = append(warnings, "公开来源「"+accountLabel+"」部分内容拉取失败："+strings.Join(routeErrors, "；"))
 	}
 	// 至少一条路由成功（例如公开点赞私有、公开收藏为空时只取到可用那部分）。
-	return items, truncated, nil
+	return items, truncated, warnings, nil
 }
 
 func rssHubErrorSuffix(route string, body []byte) string {
