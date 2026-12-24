@@ -246,6 +246,17 @@
       },
       poll: function (key) {
         return zhihuLoginRequest("poll", { key: requireText("key", key) });
+      },
+      /** 打开宿主内嵌的知乎安全验证弹窗；验证完成后返回新的二维码（取消则 reject） */
+      verify: function (key, redirect) {
+        return zhihuLoginRequest(
+          "verify",
+          {
+            key: requireText("key", key),
+            redirect: redirect ? String(redirect) : ""
+          },
+          300000
+        );
       }
     },
 

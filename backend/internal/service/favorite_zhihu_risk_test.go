@@ -16,7 +16,7 @@ import (
 	"krss/backend/internal/service"
 )
 
-func TestFavoriteService_ZhihuRiskControlCooldown(t *testing.T) {
+func TestFavoriteService_ZhihuRiskControlDoesNotPauseRequests(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := context.Background()
 	favRepo := repository.NewFavoriteRepository(db)
@@ -60,7 +60,7 @@ func TestFavoriteService_ZhihuRiskControlCooldown(t *testing.T) {
 	require.Len(t, list.Items, 1)
 	articleID := list.Items[0].ID
 
-	// 首次遇到 40352：明确报风控（不是登录过期），不抓 HTML，并写入 10 分钟冷却。
+	// 首次遇到 40352：明确报风控（不是登录过期），不抓 HTML。
 	_, err = favService.ResolveContent(ctx, articleID)
 	require.ErrorIs(t, err, service.ErrFavoriteRiskControl)
 	require.Contains(t, err.Error(), "40352")
@@ -68,20 +68,18 @@ func TestFavoriteService_ZhihuRiskControlCooldown(t *testing.T) {
 	require.Equal(t, 1, riskCalls)
 	require.Zero(t, readability.calls, "知乎正文失败后不应再抓 zhuanlan/www HTML")
 
-	// 冷却期内再次打开：直接返回冷却提示，不再请求知乎。
+	// 再次打开：不再有 10 分钟冷却，重新请求知乎并如实返回风控原因（方便验证后立刻重试）。
 	_, err = favService.ResolveContent(ctx, articleID)
 	require.ErrorIs(t, err, service.ErrFavoriteRiskControl)
-	require.Contains(t, err.Error(), "已暂停请求")
-	require.Equal(t, 1, riskCalls)
+	require.NotContains(t, err.Error(), "已暂停请求")
+	require.Equal(t, 2, riskCalls)
 	require.Zero(t, readability.calls)
 
-	// 冷却期内同步：同样跳过直连适配器，错误文案用账号昵称而非「Cookie 账号 1」。
+	// 同步同样不跳过账号：重新打适配器，不被历史风控冷却拦住。
 	results, err = favService.Sync(ctx, model.FavoriteSourceZhihu)
 	require.NoError(t, err)
-	require.NotEmpty(t, results[0].Error)
-	require.Contains(t, results[0].Error, "专治拉黑dog")
-	require.NotContains(t, results[0].Error, "Cookie 账号")
-	require.Len(t, adapter.cookies, 1)
+	require.Empty(t, results[0].Error)
+	require.Len(t, adapter.cookies, 2)
 
 	// 旧版本落盘的「Cookie 账号 1」错误（且把 403 误报成登录过期）在 Status 里直接清掉，等下次同步重算。
 	require.NoError(t, settingsRepo.Set(ctx, "favorites.sync.zhihu", `{"lastError":"Cookie 账号 1：未登录或登录已过期"}`))

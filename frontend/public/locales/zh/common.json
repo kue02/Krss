@@ -1667,8 +1667,13 @@
       "qr_success": "扫码登录成功，Cookie 已保存",
       "qr_failed": "二维码生成失败，请重试",
       "qr_refresh": "刷新二维码",
-      "qr_risk_control": "知乎风控拦截了当前网络（服务器 IP 被判定异常），扫码登录无法完成。请改用「粘贴 Cookie」，或给知乎配置干净的代理后重试。",
-      "open_verify": "打开安全验证"
+      "qr_risk_control": "知乎要求先完成一次安全验证，验证通过后会自动重新生成二维码，继续扫码登录即可。",
+      "open_verify": "点击验证",
+      "qr_verify_title": "知乎安全验证",
+      "qr_verify_hint": "请在下方完成知乎安全验证，验证成功后会自动继续生成二维码。",
+      "qr_verify_continue": "我已验证，继续扫码",
+      "qr_verify_continuing": "正在生成新二维码…",
+      "qr_resume_failed": "重新生成二维码失败，请刷新重试"
     }
   },
   "automation": {

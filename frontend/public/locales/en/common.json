@@ -1670,8 +1670,13 @@
       "qr_success": "Login successful, cookie saved",
       "qr_failed": "Failed to create QR code, please retry",
       "qr_refresh": "Refresh QR code",
-      "qr_risk_control": "Zhihu's anti-crawl flagged the current network (server IP looks abnormal), so QR login cannot complete. Use 'Paste cookie' instead, or set a clean proxy for Zhihu and retry.",
-      "open_verify": "Open verification"
+      "qr_risk_control": "Zhihu asks for a quick security verification. Once verified, a new QR code will be generated automatically so you can continue scanning.",
+      "open_verify": "Verify now",
+      "qr_verify_title": "Zhihu security verification",
+      "qr_verify_hint": "Complete Zhihu security verification below. A new QR code will be generated automatically once verified.",
+      "qr_verify_continue": "I have verified, continue",
+      "qr_verify_continuing": "Generating a new QR code…",
+      "qr_resume_failed": "Failed to generate a new QR code. Please refresh and try again."
     }
   },
   "automation": {

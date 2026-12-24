@@ -186,7 +186,7 @@ func zhihuCheckAuth(status int, body []byte) error {
 			}
 			return fmt.Errorf("%w: 知乎风控拦截：%s", ErrFavoriteRiskControl, msg)
 		}
-		return fmt.Errorf("%w: 知乎返回 403，可能触发风控，请稍后再试", ErrFavoriteRiskControl)
+		return fmt.Errorf("%w: 知乎返回 403，可能触发风控，请在知乎完成安全验证后重试", ErrFavoriteRiskControl)
 	}
 	if status < 200 || status >= 300 {
 		return fmt.Errorf("知乎接口返回 HTTP %d: %s", status, strings.TrimSpace(string(body[:minInt(len(body), 160)])))

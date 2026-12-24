@@ -354,6 +354,16 @@ export function createZhihuLoginQRCode(): Promise<ZhihuLoginQRCode> {
   });
 }
 
+/** 安全验证完成后复用同一会话重新拉起二维码。 */
+export function resumeZhihuLoginQRCode(
+  key: string,
+): Promise<ZhihuLoginQRCode> {
+  return request<ZhihuLoginQRCode>(
+    `/api/video/zhihu/login/qrcode/resume?key=${encodeURIComponent(key)}`,
+    { method: "POST" },
+  );
+}
+
 /** 轮询知乎扫码状态；success 时带可用 Cookie。 */
 export function pollZhihuLoginStatus(
   key: string,

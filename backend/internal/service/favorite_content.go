@@ -108,23 +108,16 @@ func (s *favoriteService) fetchFavoriteArticle(ctx context.Context, item model.F
 	}
 	// 3) 知乎：只走 v4 内容接口，不再回退抓 zhuanlan/www 的 HTML。
 	//    知乎网页未带浏览器生成的 zse_ck 时几乎必 403（反爬挑战页），既拿不到正文又白白加深 IP 风控；
-	//    接口若返回 40352/40362 风控，记录 10 分钟冷却，期间不再向知乎发请求。
+	//    接口若返回 40352/40362 风控，直接把原因交给前端，由用户在知乎完成安全验证后重试。
 	if item.Source == model.FavoriteSourceZhihu || isZhihuHostURL(item.URL) {
-		// 串行化知乎正文请求：多条收藏同时打开时也只有一个在途请求；
-		// 拿到锁后重新检查冷却，前一个请求触发风控时后面的直接返回冷却提示，不再补发。
+		// 串行化知乎正文请求：多条收藏同时打开时也只有一个在途请求，避免并发撞风控。
 		s.zhihuContentMu.Lock()
 		defer s.zhihuContentMu.Unlock()
-		if wait, active := s.riskControlActive(ctx, model.FavoriteSourceZhihu); active {
-			return "", favoriteRiskCooldownError(model.FavoriteSourceZhihu, wait)
-		}
 		if zhihuContentAPIPath(item.URL) == "" {
 			return "", errors.New("这条知乎内容暂不支持自动加载正文，请稍后重试或前往原站查看")
 		}
 		content, err := s.fetchZhihuArticleAPI(ctx, item)
 		if err != nil {
-			if errors.Is(err, ErrFavoriteRiskControl) {
-				s.markRiskControl(ctx, model.FavoriteSourceZhihu, err)
-			}
 			return "", err
 		}
 		// 抓取成功立刻回写，之后打开/换设备都直接读本地，不再重复请求知乎。

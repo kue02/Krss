@@ -280,7 +280,7 @@ func TestPluginNet_Fetch_UsesClientFactory(t *testing.T) {
 	require.Contains(t, resp.Body, "factory")
 }
 
-func TestPluginNet_Fetch_RiskControlCooldown(t *testing.T) {
+func TestPluginNet_Fetch_RiskControlDoesNotPauseRequests(t *testing.T) {
 	var mu sync.Mutex
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -300,24 +300,14 @@ func TestPluginNet_Fetch_RiskControlCooldown(t *testing.T) {
 		URL:     srv.URL + "/api/v4/comments",
 		Headers: map[string]string{"Cookie": "z_c0=one"},
 	}
-	first, err := svc.Fetch(context.Background(), "comments", req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusForbidden, first.Status)
-
-	// 同 host + 同 Cookie 在冷却期内复用上次 403，不再打上游。
-	second, err := svc.Fetch(context.Background(), "comments", req)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusForbidden, second.Status)
-	require.Equal(t, first.Body, second.Body)
-	mu.Lock()
-	require.Equal(t, 1, calls)
-	mu.Unlock()
-
-	// 换了 Cookie（重新登录）则允许重新探一次上游。
-	req.Headers["Cookie"] = "z_c0=two"
-	_, err = svc.Fetch(context.Background(), "comments", req)
-	require.NoError(t, err)
-	mu.Lock()
-	require.Equal(t, 2, calls)
-	mu.Unlock()
+	// 风控响应原样返回给插件判断，但不在宿主缓存/暂停请求：用户完成知乎安全验证后重试可立即生效。
+	for i := 1; i <= 2; i++ {
+		resp, err := svc.Fetch(context.Background(), "comments", req)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusForbidden, resp.Status)
+		require.Contains(t, resp.Body, "40352")
+		mu.Lock()
+		require.Equal(t, i, calls)
+		mu.Unlock()
+	}
 }

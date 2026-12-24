@@ -6,9 +6,12 @@ import {
   createZhihuLoginQRCode,
   fetchPluginSettings,
   pollZhihuLoginStatus,
+  resumeZhihuLoginQRCode,
   savePluginSettings,
   type ZhihuLoginQRCode,
 } from "@/plugins/api";
+import { ZhihuVerifyPanel } from "@/components/zhihu/ZhihuVerifyPanel";
+import { buildZhihuVerifyUrl } from "@/components/zhihu/zhihu-verify";
 import { useSettingsDirty } from "@/stores/settings-dirty-store";
 
 /**
@@ -47,6 +50,9 @@ export function ZhihuCommentsSettingsSection() {
     message: string;
     redirect?: string;
   } | null>(null);
+  const [qrPolling, setQrPolling] = useState(false);
+  const [qrVerifyOpen, setQrVerifyOpen] = useState(false);
+  const [qrResuming, setQrResuming] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -71,10 +77,14 @@ export function ZhihuCommentsSettingsSection() {
     setQrStatus("loading");
     setQrRisk(null);
     setQrLogin(null);
+    setQrPolling(false);
+    setQrVerifyOpen(false);
+    setQrResuming(false);
     try {
       const result = await createZhihuLoginQRCode();
       setQrLogin(result);
       setQrStatus("not_scanned");
+      setQrPolling(true);
     } catch {
       setQrStatus("error");
     } finally {
@@ -83,7 +93,7 @@ export function ZhihuCommentsSettingsSection() {
   }, []);
 
   useEffect(() => {
-    if (!qrOpen || !qrLogin) return;
+    if (!qrOpen || !qrLogin || !qrPolling) return;
     let alive = true;
     let busy = false;
     let failCount = 0;
@@ -103,11 +113,13 @@ export function ZhihuCommentsSettingsSection() {
           setCookie(stored);
           setSavedCookie(stored);
           setStatus({ kind: "ok", text: t("plugins.zhihu_comments.qr_success") });
+          setQrPolling(false);
           setQrOpen(false);
           setQrLogin(null);
           return;
         }
         if (result.status === "expired") {
+          setQrPolling(false);
           setQrStatus("expired");
           return;
         }
@@ -117,12 +129,17 @@ export function ZhihuCommentsSettingsSection() {
             redirect: result.redirect,
           });
           setQrStatus(result.status);
+          setQrPolling(false);
+          if (result.status === "error") setQrVerifyOpen(false);
           return;
         }
         setQrStatus(result.status === "scanned" ? "scanned" : "not_scanned");
       } catch {
         failCount += 1;
-        if (alive && failCount >= 5) setQrStatus("error");
+        if (alive && failCount >= 5) {
+          setQrPolling(false);
+          setQrStatus("error");
+        }
       } finally {
         busy = false;
       }
@@ -131,7 +148,31 @@ export function ZhihuCommentsSettingsSection() {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [qrOpen, qrLogin, t]);
+  }, [qrOpen, qrLogin, qrPolling, t]);
+
+  const handleResumeZhihu = useCallback(async () => {
+    if (!qrLogin || qrResuming) return;
+    setQrResuming(true);
+    try {
+      const result = await resumeZhihuLoginQRCode(qrLogin.qrcodeKey);
+      setQrLogin(result);
+      setQrStatus("not_scanned");
+      setQrRisk(null);
+      setQrVerifyOpen(false);
+      setQrPolling(true);
+    } catch {
+      setQrStatus("error");
+      setQrRisk({ message: t("plugins.zhihu_comments.qr_resume_failed") });
+      setQrVerifyOpen(false);
+      setQrPolling(false);
+    } finally {
+      setQrResuming(false);
+    }
+  }, [qrLogin, qrResuming, t]);
+
+  const qrVerifyUrl = qrLogin
+    ? buildZhihuVerifyUrl(qrLogin.qrcodeKey, qrRisk?.redirect)
+    : null;
 
   const isDirty = cookie.trim() !== savedCookie;
 
@@ -217,62 +258,88 @@ export function ZhihuCommentsSettingsSection() {
       </div>
 
       <Modal>
-        <Modal.Backdrop isOpen={qrOpen} onOpenChange={(open) => !open && setQrOpen(false)}>
+        <Modal.Backdrop
+          isOpen={qrOpen}
+          onOpenChange={(open) => {
+            if (!open) {
+              setQrOpen(false);
+              setQrPolling(false);
+              setQrVerifyOpen(false);
+              setQrResuming(false);
+            }
+          }}
+        >
           <Modal.Container>
-            <Modal.Dialog className="max-w-md">
+            <Modal.Dialog className={qrVerifyOpen ? "max-w-lg" : "max-w-md"}>
               <Modal.CloseTrigger />
               <div className="text-sm font-medium">
                 {t("plugins.zhihu_comments.qr_title")}
               </div>
               <div className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                {t("plugins.zhihu_comments.qr_hint")}
+                {qrVerifyOpen
+                  ? t("plugins.zhihu_comments.qr_verify_hint")
+                  : t("plugins.zhihu_comments.qr_hint")}
               </div>
               <div className="mt-4 flex flex-col items-center gap-3">
-                {qrLogin ? (
-                  <img
-                    src={qrLogin.image}
-                    alt={t("plugins.zhihu_comments.qr_title")}
-                    className="size-56 rounded-lg bg-white p-2"
+                {qrVerifyOpen && qrVerifyUrl ? (
+                  <ZhihuVerifyPanel
+                    src={qrVerifyUrl}
+                    busy={qrResuming}
+                    onVerified={() => void handleResumeZhihu()}
+                    onContinue={() => void handleResumeZhihu()}
                   />
                 ) : (
-                  <div className="flex size-56 items-center justify-center rounded-lg bg-muted text-xs text-muted-foreground">
-                    {t("video.bili_play_loading")}
-                  </div>
+                  <>
+                    {qrLogin ? (
+                      <img
+                        src={qrLogin.image}
+                        alt={t("plugins.zhihu_comments.qr_title")}
+                        className="size-56 rounded-lg bg-white p-2"
+                      />
+                    ) : (
+                      <div className="flex size-56 items-center justify-center rounded-lg bg-muted text-xs text-muted-foreground">
+                        {t("video.bili_play_loading")}
+                      </div>
+                    )}
+                    <div className="text-xs text-muted-foreground">
+                      {qrLoading || qrStatus === "loading"
+                        ? t("video.bili_play_loading")
+                        : qrStatus === "scanned"
+                          ? t("plugins.zhihu_comments.qr_scanned")
+                          : qrStatus === "expired"
+                            ? t("plugins.zhihu_comments.qr_expired")
+                            : qrStatus === "risk_control"
+                              ? t("plugins.zhihu_comments.qr_risk_control")
+                              : qrStatus === "error"
+                                ? (qrRisk?.message ||
+                                  t("plugins.zhihu_comments.qr_failed"))
+                                : t("plugins.zhihu_comments.qr_not_scanned")}
+                    </div>
+                    {qrStatus === "risk_control" && qrVerifyUrl ? (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onPress={() => setQrVerifyOpen(true)}
+                      >
+                        {t("plugins.zhihu_comments.open_verify")}
+                      </Button>
+                    ) : null}
+                    <div className="text-center text-[11px] leading-relaxed text-muted-foreground">
+                      {t("plugins.zhihu_comments.qr_mobile_hint")}
+                    </div>
+                    {qrStatus === "expired" ||
+                    qrStatus === "error" ||
+                    qrStatus === "risk_control" ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onPress={() => void startQrLogin()}
+                      >
+                        {t("plugins.zhihu_comments.qr_refresh")}
+                      </Button>
+                    ) : null}
+                  </>
                 )}
-                <div className="text-xs text-muted-foreground">
-                  {qrLoading || qrStatus === "loading"
-                    ? t("video.bili_play_loading")
-                    : qrStatus === "scanned"
-                      ? t("plugins.zhihu_comments.qr_scanned")
-                      : qrStatus === "expired"
-                        ? t("plugins.zhihu_comments.qr_expired")
-                        : qrStatus === "risk_control"
-                          ? t("plugins.zhihu_comments.qr_risk_control")
-                          : qrStatus === "error"
-                            ? (qrRisk?.message ||
-                              t("plugins.zhihu_comments.qr_failed"))
-                            : t("plugins.zhihu_comments.qr_not_scanned")}
-                </div>
-                {qrStatus === "risk_control" && qrRisk?.redirect ? (
-                  <a
-                    href={qrRisk.redirect}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-xs text-primary underline"
-                  >
-                    {t("plugins.zhihu_comments.open_verify")}
-                  </a>
-                ) : null}
-                <div className="text-center text-[11px] leading-relaxed text-muted-foreground">
-                  {t("plugins.zhihu_comments.qr_mobile_hint")}
-                </div>
-                {qrStatus === "expired" ||
-                qrStatus === "error" ||
-                qrStatus === "risk_control" ? (
-                  <Button size="sm" variant="secondary" onPress={() => void startQrLogin()}>
-                    {t("plugins.zhihu_comments.qr_refresh")}
-                  </Button>
-                ) : null}
               </div>
             </Modal.Dialog>
           </Modal.Container>

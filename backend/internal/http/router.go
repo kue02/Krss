@@ -102,6 +102,9 @@ func NewRouter(
 	// 自托管字体：公开只读静态资源（@font-face 不带 Authorization），须在 registerStatic 兜底之前注册
 	fontHandler.RegisterRoutes(e)
 
+	// 知乎安全验证同源内嵌代理：iframe 不带 JWT，靠一次性二维码 key 授权，须在静态兜底之前注册
+	proxyHandler.RegisterZhihuVerifyPublicRoutes(e)
+
 	registerStatic(e, staticDir)
 
 	return e

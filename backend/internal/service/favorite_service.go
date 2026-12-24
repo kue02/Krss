@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -242,59 +241,6 @@ func (s *favoriteService) saveSyncState(ctx context.Context, source string, stat
 	_ = s.settings.Set(ctx, s.syncStateKey(source), string(data))
 }
 
-// favoriteRiskCooldown 触发平台风控后暂停直连时长；期间不再向该平台发请求（同步与正文共用）。
-const favoriteRiskCooldown = 10 * time.Minute
-
-type favoriteRiskState struct {
-	Until   time.Time `json:"until"`
-	Message string    `json:"message,omitempty"`
-	Source  string    `json:"source,omitempty"`
-}
-
-func favoriteRiskKey(source string) string { return "favorites.risk." + source }
-
-func (s *favoriteService) riskControlActive(ctx context.Context, source string) (time.Duration, bool) {
-	if s.settings == nil {
-		return 0, false
-	}
-	setting, err := s.settings.Get(ctx, favoriteRiskKey(source))
-	if err != nil || setting == nil || strings.TrimSpace(setting.Value) == "" {
-		return 0, false
-	}
-	var state favoriteRiskState
-	if err := json.Unmarshal([]byte(setting.Value), &state); err != nil {
-		return 0, false
-	}
-	if state.Until.IsZero() || !s.now().Before(state.Until) {
-		return 0, false
-	}
-	return state.Until.Sub(s.now()), true
-}
-
-func (s *favoriteService) markRiskControl(ctx context.Context, source string, err error) {
-	if s.settings == nil {
-		return
-	}
-	state := favoriteRiskState{Until: s.now().Add(favoriteRiskCooldown), Source: source}
-	if err != nil {
-		state.Message = err.Error()
-	}
-	data, marshalErr := json.Marshal(state)
-	if marshalErr != nil {
-		return
-	}
-	_ = s.settings.Set(ctx, favoriteRiskKey(source), string(data))
-}
-
-func favoriteRiskCooldownError(source string, wait time.Duration) error {
-	name := favoriteSourceDisplayName(source)
-	minutes := int(math.Ceil(wait.Minutes()))
-	if minutes < 1 {
-		minutes = 1
-	}
-	return fmt.Errorf("%w：%s因频繁请求触发风控，已暂停请求，约 %d 分钟后再试", ErrFavoriteRiskControl, name, minutes)
-}
-
 func favoriteSourceDisplayName(source string) string {
 	for _, def := range favoriteSourceDefs {
 		if def.ID == source {
@@ -451,23 +397,12 @@ func (s *favoriteService) syncOne(ctx context.Context, source string) FavoriteSy
 		merged = append(merged, item)
 	}
 
-	riskWait, riskActive := s.riskControlActive(ctx, source)
 	for _, account := range cookieAccounts {
 		label := favoriteAccountDisplayName(source, account)
-		if riskActive {
-			warnings = append(warnings, label+"："+favoriteRiskCooldownError(source, riskWait).Error())
-			allClean = false
-			continue
-		}
 		items, truncated, err := adapter.Fetch(ctx, s.httpClient(ctx), account.Cookie)
 		if err != nil {
 			warnings = append(warnings, label+"："+err.Error())
 			allClean = false
-			if errors.Is(err, ErrFavoriteRiskControl) {
-				s.markRiskControl(ctx, source, err)
-				riskActive = true
-				riskWait = favoriteRiskCooldown
-			}
 			continue
 		}
 		successCount++
