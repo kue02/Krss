@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useSelection } from "@/hooks/useSelection";
 import { useFeeds } from "@/hooks/useFeeds";
 import { cn } from "@/lib/utils";
+import { setMobileEntrySwitchDirection } from "./mobile-entry-switch";
 import type { Entry, EntryListResponse } from "@/types/api";
 
 type PeekSide = "previous" | "next";
@@ -123,6 +124,14 @@ export function MobileEntryEdgePeek({
       setPeek(side, 0);
     };
 
+    /** 松手切换时瞬时收起预览条，避免它跟着旧文章一起被推走（松手后的位移交给切换转场） */
+    const hidePanel = (side: PeekSide) => {
+      const panel = panelFor(side);
+      if (!panel) return;
+      panel.dataset.dragging = "true";
+      setPeek(side, 0);
+    };
+
     const settleTimers = new Set<number>();
     const after = (fn: () => void, ms: number) => {
       const id = window.setTimeout(() => {
@@ -191,8 +200,10 @@ export function MobileEntryEdgePeek({
           const navNow = latestRef.current.nav;
           const target = side === "previous" ? navNow?.previous : navNow?.next;
           if (target) {
-            // 松手即切换：新文章直接接替，保留预览到卸载为止，不再做回弹。
+            // 松手切换：先收起预览条并记下方向，新文章由 App 的切换层按同方向推入。
+            hidePanel(side);
             setArmedSide(null);
+            setMobileEntrySwitchDirection(side);
             latestRef.current.selectEntry(target.id);
             return;
           }

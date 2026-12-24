@@ -30,6 +30,10 @@ vi.mock("react-i18next", () => ({
 }));
 
 import { MobileEntryEdgePeek } from "./MobileEntryEdgePeek";
+import {
+  getMobileEntrySwitchDirection,
+  setMobileEntrySwitchDirection,
+} from "./mobile-entry-switch";
 
 function makeEntry(id: string, title: string, feedId = "feed-1"): Entry {
   return {
@@ -125,6 +129,7 @@ function touch(
 
 beforeEach(() => {
   now = 1000;
+  setMobileEntrySwitchDirection("next");
   mocks.selectEntry.mockReset();
   mocks.pages = [
     {
@@ -185,6 +190,10 @@ describe("MobileEntryEdgePeek", () => {
     touch(root, "touchend", 160, 100, 30);
     expect(mocks.selectEntry).toHaveBeenCalledTimes(1);
     expect(mocks.selectEntry).toHaveBeenCalledWith("a");
+    expect(getMobileEntrySwitchDirection()).toBe("previous");
+    // 预览条瞬时收起，不再跟着旧文章被推走
+    expect(previous.style.getPropertyValue("--peek-offset")).toBe("0px");
+    expect(previous.dataset.dragging).toBe("true");
   });
 
   it("底部继续上滑：过阈值松手切到下一篇", () => {
@@ -200,6 +209,7 @@ describe("MobileEntryEdgePeek", () => {
 
     touch(root, "touchend", 440, 100, 30);
     expect(mocks.selectEntry).toHaveBeenCalledWith("c");
+    expect(getMobileEntrySwitchDirection()).toBe("next");
   });
 
   it("快速轻扫：位移未满阈值但速度够快也能切换", () => {
