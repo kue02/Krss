@@ -55,6 +55,8 @@
   text-autospace: normal;
   --app-dvh: 100dvh;
   --radius: 0.5rem;
+  /* 移动端底栏实际高度（由 MobileTabBar 实测写入）；默认保留旧的单行档位。 */
+  --mobile-tab-bar-h: 4.5rem;
 
   --item-active: color-mix(in oklch, var(--foreground) 12%, transparent);
   --item-hover: color-mix(in oklch, var(--foreground) 8%, transparent);

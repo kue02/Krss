@@ -1183,6 +1183,18 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
+	// Migration 68: 外观「分类视图」加入播客（podcast）—— 老库已保存的
+	// appearance.content_types 一次性补上；之后用户在设置里隐藏播客不会被自动加回。
+	if err := migrateAppearanceAddPodcast(db); err != nil {
+		return err
+	}
+
+	// Migration 69: 外观「分类视图」加入推荐（recommended）—— 老库已保存的
+	// appearance.content_types 一次性补到最前；之后用户在设置里隐藏推荐不会被自动加回。
+	if err := migrateAppearanceAddRecommended(db); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -2262,6 +2274,75 @@ func migrateAppearanceAddFavorites(db *sql.DB) error {
 					now := time.Now().UTC().Format(time.RFC3339)
 					if _, err := db.Exec(`UPDATE settings SET value = ?, updated_at = ? WHERE key = 'appearance.content_types'`, string(payload), now); err != nil {
 						return fmt.Errorf("add favorites to appearance content types: %w", err)
+					}
+				}
+			}
+		}
+	} else if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	return setMigrationMarker(db, marker)
+}
+
+func migrateAppearanceAddPodcast(db *sql.DB) error {
+	const marker = "migration.appearance_add_podcast"
+	if migrationMarkerSet(db, marker) {
+		return nil
+	}
+	var raw string
+	err := db.QueryRow(`SELECT value FROM settings WHERE key = 'appearance.content_types'`).Scan(&raw)
+	if err == nil && strings.TrimSpace(raw) != "" {
+		var contentTypes []string
+		if json.Unmarshal([]byte(raw), &contentTypes) == nil {
+			found := false
+			for _, item := range contentTypes {
+				if item == "podcast" {
+					found = true
+					break
+				}
+			}
+			if !found && len(contentTypes) > 0 {
+				contentTypes = append(contentTypes, "podcast")
+				if payload, err := json.Marshal(contentTypes); err == nil {
+					now := time.Now().UTC().Format(time.RFC3339)
+					if _, err := db.Exec(`UPDATE settings SET value = ?, updated_at = ? WHERE key = 'appearance.content_types'`, string(payload), now); err != nil {
+						return fmt.Errorf("add podcast to appearance content types: %w", err)
+					}
+				}
+			}
+		}
+	} else if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	return setMigrationMarker(db, marker)
+}
+
+func migrateAppearanceAddRecommended(db *sql.DB) error {
+	const marker = "migration.appearance_add_recommended"
+	if migrationMarkerSet(db, marker) {
+		return nil
+	}
+	var raw string
+	err := db.QueryRow(`SELECT value FROM settings WHERE key = 'appearance.content_types'`).Scan(&raw)
+	if err == nil && strings.TrimSpace(raw) != "" {
+		var contentTypes []string
+		if json.Unmarshal([]byte(raw), &contentTypes) == nil {
+			found := false
+			for _, item := range contentTypes {
+				if item == "recommended" {
+					found = true
+					break
+				}
+			}
+			if !found && len(contentTypes) > 0 {
+				// 推荐保持现状放在最前，其余项相对顺序不变。
+				updated := make([]string, 0, len(contentTypes)+1)
+				updated = append(updated, "recommended")
+				updated = append(updated, contentTypes...)
+				if payload, err := json.Marshal(updated); err == nil {
+					now := time.Now().UTC().Format(time.RFC3339)
+					if _, err := db.Exec(`UPDATE settings SET value = ?, updated_at = ? WHERE key = 'appearance.content_types'`, string(payload), now); err != nil {
+						return fmt.Errorf("add recommended to appearance content types: %w", err)
 					}
 				}
 			}

@@ -8,7 +8,6 @@ import {
 } from "react";
 import { Reorder } from "framer-motion";
 import { useTranslation } from "react-i18next";
-import { useQueryClient } from "@tanstack/react-query";
 import {
   useTheme,
   getThemeOptions,
@@ -31,6 +30,7 @@ import {
   type SidebarFeedAppearance,
   type UnreadStyle,
   type ViewSwitcherStyle,
+  type ViewSwitcherOverflow,
   type RadiusPreset,
 } from "@/hooks/useUISettings";
 import { useScrollReadSetting, type ScrollReadPerViewChoice } from "@/hooks/useScrollReadSetting";
@@ -46,7 +46,7 @@ import type {
   TimelineGranularity,
   TimelineTimeBasis,
 } from "@/lib/timeline-model";
-import { importThemeMarketplace, searchThemeMarketplace, updateAppearanceSettings } from "@/api";
+import { importThemeMarketplace, searchThemeMarketplace } from "@/api";
 import { convertVscodeTheme, parseVscodeThemeJson, vscodeThemeSlug } from "@/themes/vscode-theme";
 import {
   listImportedThemes,
@@ -72,6 +72,8 @@ import {
   ArrowRight,
   ArrowUpDown,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Globe,
   LayoutGrid,
   Palette,
@@ -95,12 +97,8 @@ import {
 } from "@/components/ui/icons";
 import type { ContentType } from "@/types/api";
 import type { AppearanceViewType } from "@/types/settings";
-import {
-  DEFAULT_APPEARANCE_VIEW_TYPES,
-  normalizeAppearanceViewTypes,
-} from "@/lib/appearance-view-types";
-
-const defaultContentTypes: AppearanceViewType[] = [...DEFAULT_APPEARANCE_VIEW_TYPES];
+import { recommendedMeta } from "@/lib/content-type-meta";
+import { useAppearanceViewOrder } from "./useAppearanceViewOrder";
 
 /** 色块上的骨架条该用深色还是浅色（按底色亮度判断） */
 function swatchInk(color?: string) {
@@ -690,7 +688,6 @@ export function AppearanceSettings() {
     },
     [darkTheme, lightTheme, setDarkTheme, setLightTheme],
   );
-  const queryClient = useQueryClient();
   const cardImageSize = useUISettingKey("cardImageSize");
   const cardPreviewLines = useUISettingKey("cardPreviewLines");
   const [fontManagerOpen, setFontManagerOpen] = useState(false);
@@ -717,6 +714,7 @@ export function AppearanceSettings() {
   const unreadStyle = useUISettingKey("unreadStyle");
   const sidebarFeedAppearance = useUISettingKey("sidebarFeedAppearance");
   const viewSwitcherStyle = useUISettingKey("viewSwitcherStyle");
+  const viewSwitcherOverflow = useUISettingKey("viewSwitcherOverflow");
   // 第三栏（正文栏）白色卡片底：默认开 = 现状；关掉透明、透出页面底色
   const contentPanelBackground = useUISettingKey("contentPanelBackground");
   // 头部「已读」按钮左键执行哪个动作：all=全部标记已读（默认）/ above=可视区域以上标为已读
@@ -876,77 +874,45 @@ export function AppearanceSettings() {
     [t],
   );
 
-  const enabledContentTypes = useMemo(() => {
-    return normalizeAppearanceViewTypes(appearanceSettings?.contentTypes);
-  }, [appearanceSettings]);
+  const {
+    orderedTypes,
+    disabledContentTypes,
+    handleReorder,
+    handleRemoveType,
+    handleAddType,
+  } = useAppearanceViewOrder(appearanceSettings);
 
-  const disabledContentTypes = useMemo(() => {
-    return defaultContentTypes.filter(
-      (type) => !enabledContentTypes.includes(type),
-    );
-  }, [enabledContentTypes]);
-
-  const [orderedTypes, setOrderedTypes] =
-    useState<AppearanceViewType[]>(enabledContentTypes);
-
+  // 分类 chips 单行横滑轨道：非交互方向箭头（仅可滚动方向显示，滚动 / 尺寸变化实时更新）。
+  const categoryListRef = useRef<HTMLDivElement | null>(null);
+  const [categoryScroll, setCategoryScroll] = useState({
+    left: false,
+    right: false,
+  });
   useEffect(() => {
-    setOrderedTypes(enabledContentTypes);
-  }, [enabledContentTypes]);
-
-  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const saveContentTypes = useCallback(
-    (nextTypes: AppearanceViewType[]) => {
-      if (nextTypes.length === 0) return;
-      if (saveTimeoutRef.current) {
-        clearTimeout(saveTimeoutRef.current);
-      }
-      saveTimeoutRef.current = setTimeout(async () => {
-        try {
-          await updateAppearanceSettings({ contentTypes: nextTypes });
-          queryClient.invalidateQueries({ queryKey: ["appearanceSettings"] });
-        } catch {
-          // ignore
-        }
-      }, 150);
-    },
-    [queryClient],
-  );
-
-  useEffect(() => {
-    return () => {
-      if (saveTimeoutRef.current) {
-        clearTimeout(saveTimeoutRef.current);
-      }
+    const el = categoryListRef.current;
+    if (!el) return;
+    const update = () => {
+      const max = el.scrollWidth - el.clientWidth;
+      setCategoryScroll({
+        left: el.scrollLeft > 1,
+        right: el.scrollLeft < max - 1,
+      });
     };
-  }, []);
+    update();
+    el.addEventListener("scroll", update);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(update);
+      ro.observe(el);
+    }
+    return () => {
+      el.removeEventListener("scroll", update);
+      ro?.disconnect();
+    };
+  }, [orderedTypes.length]);
 
-  const handleRemoveType = useCallback(
-    (type: AppearanceViewType) => {
-      if (orderedTypes.length <= 1) return;
-      const nextTypes = orderedTypes.filter((item) => item !== type);
-      setOrderedTypes(nextTypes);
-      saveContentTypes(nextTypes);
-    },
-    [orderedTypes, saveContentTypes],
-  );
 
-  const handleAddType = useCallback(
-    (type: AppearanceViewType) => {
-      const nextTypes = [...orderedTypes, type];
-      setOrderedTypes(nextTypes);
-      saveContentTypes(nextTypes);
-    },
-    [orderedTypes, saveContentTypes],
-  );
-
-  const handleReorder = useCallback(
-    (nextTypes: AppearanceViewType[]) => {
-      setOrderedTypes(nextTypes);
-      saveContentTypes(nextTypes);
-    },
-    [saveContentTypes],
-  );
+  const RecommendedIcon = recommendedMeta.icon;
 
   const contentTypeMeta: Record<
     AppearanceViewType,
@@ -981,8 +947,12 @@ export function AppearanceSettings() {
         label: t("content_type.favorites"),
         icon: <BookmarkIcon className="size-4" />,
       },
+      recommended: {
+        label: t(recommendedMeta.labelKey),
+        icon: <RecommendedIcon className="size-4" />,
+      },
     }),
-    [t],
+    [t, RecommendedIcon],
   );
 
   /**
@@ -1225,6 +1195,31 @@ export function AppearanceSettings() {
                 {
                   value: "panel",
                   label: t("appearance_reading.view_switcher_style_panel"),
+                },
+              ]}
+            />
+          </SettingRow>
+          <SettingRow
+            label={t("appearance_reading.view_switcher_overflow")}
+            hint={t("appearance_reading.view_switcher_overflow_hint")}
+          >
+            <SegmentedControl
+              className="shrink-0 max-sm:h-12 max-sm:p-0.5 max-sm:[&>button]:h-11 max-sm:[&>button]:px-3"
+              value={viewSwitcherOverflow === "wrap" ? "wrap" : "scroll"}
+              onValueChange={(value) =>
+                setUISetting(
+                  "viewSwitcherOverflow",
+                  value as ViewSwitcherOverflow,
+                )
+              }
+              options={[
+                {
+                  value: "scroll",
+                  label: t("appearance_reading.view_switcher_overflow_scroll"),
+                },
+                {
+                  value: "wrap",
+                  label: t("appearance_reading.view_switcher_overflow_wrap"),
                 },
               ]}
             />
@@ -2314,15 +2309,21 @@ export function AppearanceSettings() {
         description={t("settings.appearance_categories_description")}
       >
         <div className="space-y-3">
-          {/* Horizontal draggable chips */}
-          <div className="flex flex-wrap gap-2">
-            <Reorder.Group
-              axis="x"
-              values={orderedTypes}
-              onReorder={handleReorder}
-              className="flex flex-wrap gap-2"
-              aria-label={t("settings.appearance_categories")}
+          {/* 可拖拽排序的 chips：单行横滑（不换行），避免 framer-motion `axis="x"`
+              跨行只按 x 比对导致的重排错位；chips `shrink-0` 不被压缩。 */}
+          <div className="relative">
+            <div
+              ref={categoryListRef}
+              data-testid="appearance-category-list"
+              className="flex gap-2 overflow-x-auto overscroll-x-contain px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
+              <Reorder.Group
+                axis="x"
+                values={orderedTypes}
+                onReorder={handleReorder}
+                className="flex gap-2"
+                aria-label={t("settings.appearance_categories")}
+              >
               {orderedTypes.map((type) => {
                 const meta = contentTypeMeta[type];
                 const isOnlyOne = orderedTypes.length <= 1;
@@ -2330,12 +2331,13 @@ export function AppearanceSettings() {
                   <Reorder.Item
                     key={type}
                     value={type}
+                    data-type={type}
                     drag="x"
                     dragElastic={0}
                     dragTransition={{ bounceStiffness: 600, bounceDamping: 50 }}
                     transition={{ duration: 0.15 }}
                     className={cn(
-                      "flex cursor-grab items-center gap-2 rounded-[var(--radius)] border border-border/60 bg-card/60 px-3 py-2 shadow-nf-sm",
+                      "flex shrink-0 cursor-grab items-center gap-2 rounded-[var(--radius)] border border-border/60 bg-card/60 px-3 py-2 shadow-nf-sm",
                       "hover:border-border hover:bg-card",
                       "active:cursor-grabbing active:shadow-md active:z-10",
                     )}
@@ -2367,6 +2369,25 @@ export function AppearanceSettings() {
                 );
               })}
             </Reorder.Group>
+            </div>
+            {categoryScroll.left ? (
+              <span
+                aria-hidden="true"
+                data-testid="appearance-category-arrow-left"
+                className="pointer-events-none absolute left-0.5 top-1/2 -translate-y-1/2 text-muted-foreground/70"
+              >
+                <ChevronLeft className="size-3.5" />
+              </span>
+            ) : null}
+            {categoryScroll.right ? (
+              <span
+                aria-hidden="true"
+                data-testid="appearance-category-arrow-right"
+                className="pointer-events-none absolute right-0.5 top-1/2 -translate-y-1/2 text-muted-foreground/70"
+              >
+                <ChevronRight className="size-3.5" />
+              </span>
+            ) : null}
           </div>
 
           {/* Hidden types */}
@@ -2375,13 +2396,17 @@ export function AppearanceSettings() {
               <div className="mb-2 text-xs text-muted-foreground">
                 {t("settings.appearance_hidden")}
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div
+                data-testid="appearance-category-hidden"
+                className="flex flex-wrap gap-2"
+              >
                 {disabledContentTypes.map((type) => {
                   const meta = contentTypeMeta[type];
                   return (
                     <button
                       key={type}
                       type="button"
+                      data-type={type}
                       onClick={() => handleAddType(type)}
                       className={cn(
                         "flex items-center gap-2 rounded-[var(--radius)] border border-dashed border-border/50 px-3 py-2",

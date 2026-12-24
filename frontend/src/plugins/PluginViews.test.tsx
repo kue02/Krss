@@ -155,7 +155,7 @@ describe("56-28 插件视图", () => {
     const pluginGroup = screen.getByTestId("view-switcher-plugin");
 
     // 2026-12-23 重做后内置视图收进「当前视图条 + 视图面板」：触发条一个按钮，
-    // 点开面板推荐固定最前 + 四个内置视图都在（文章/图片/通知/社交），且整组排在插件组之前
+    // 点开面板内置视图按配置顺序排列（文章/图片/通知/社交），整组排在插件组之前
     expect(within(builtin).getAllByRole("button")).toHaveLength(1);
     fireEvent.click(within(builtin).getByTestId("view-switcher-trigger"));
     const board = await screen.findByTestId("view-switcher-board");
@@ -163,13 +163,12 @@ describe("56-28 插件视图", () => {
       "view-switcher-board-item",
     );
     expect(boardItems.map((item) => item.getAttribute("data-type"))).toEqual([
-      "recommended",
       "article",
       "picture",
       "notification",
       "social",
     ]);
-    expect(boardItems[0]!.textContent).toContain("content_type.recommended");
+    expect(boardItems[0]!.textContent).toContain("content_type.article");
     expect(
       builtin.compareDocumentPosition(pluginGroup) &
         Node.DOCUMENT_POSITION_FOLLOWING,
@@ -214,7 +213,7 @@ describe("56-28 插件视图", () => {
       within(board)
         .getAllByTestId("view-switcher-board-item")
         .map((item) => item.getAttribute("aria-pressed")),
-    ).toEqual(["false", "false", "false", "false", "false"]);
+    ).toEqual(["false", "false", "false", "false"]);
   });
 
   it("② 声明式视图把 query 翻成条目接口参数（真的是这么请求的）", async () => {

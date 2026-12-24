@@ -51,7 +51,7 @@ export function FilterEntrySelectionBar() {
 
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom)+0.5rem)] z-[60] flex justify-center px-3 md:bottom-4"
+      className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom)+0.5rem)] z-[60] flex justify-center px-3 md:bottom-4"
       data-testid="entry-selection-bar"
     >
       <div

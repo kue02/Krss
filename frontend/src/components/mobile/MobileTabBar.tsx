@@ -14,11 +14,11 @@ import { setMobileTabBarHidden } from "@/stores/mobile-tab-bar-store";
 import type { ContentType, ListViewType } from "@/types/api";
 import type { AppearanceViewType } from "@/types/settings";
 
-type MobileTabType = AppearanceViewType | "recommended";
+type MobileTabType = AppearanceViewType;
 
 interface MobileTabBarProps {
   contentType: ListViewType;
-  /** 按外观设置顺序排列的一级视图（六种内容类型 + 收藏）；推荐视图固定排在最前 */
+  /** 按外观设置顺序排列的一级视图（内容类型 + 收藏 + 推荐，均可排序/隐藏） */
   visibleViewTypes: AppearanceViewType[];
   onSelect: (type: ListViewType) => void;
   /** 收藏视图（与内容类型平级，可在外观「分类视图」里排序/隐藏） */
@@ -193,23 +193,29 @@ export function MobileTabBar({
     return total;
   }, [feeds, unreadCountsData]);
 
-  const visibleTabs: AppearanceViewType[] = visibleViewTypes.filter((type) =>
-    type === "favorites"
-      ? Boolean(onSelectFavorites)
-      : CONTENT_TYPE_ORDER.includes(type),
-  );
-  // 推荐视图是内置混排视图，固定排在最前，不受「隐藏内容类型」/收藏显隐影响。
-  const tabs: MobileTabType[] = ["recommended", ...visibleTabs];
-  // 2026-12-24：设置里可选「经典 / 面板」（viewSwitcherStyle，默认经典），桌面侧栏与移动底栏共用。
+  const visibleTabs = visibleViewTypes.filter((type) => {
+    if (type === "favorites") return Boolean(onSelectFavorites);
+    if (type === "recommended") return true;
+    return CONTENT_TYPE_ORDER.includes(type);
+  });
+  // 顺序与显隐完全跟随分类视图配置；推荐不再固定置顶。
+  const tabs: MobileTabType[] = visibleTabs;
+  // 2026-12-24：设置里可选「经典 / 面板」（viewSwitcherStyle），桌面侧栏与移动底栏共用。
   // - 经典（classic）：恢复原贴底通栏，≤6 个视图按原样等分撑满；> 6 个改固定 56px
   //   宽的单行横滑轨道，视图特别多时可左右滑动，不会把每个 tab 挤成看不清的小块。
   // - 面板（panel）：悬浮胶囊，≤5 个 fit 居中、≥6 个固定宽度横滑 rail。
   // 两种样式都用同一个横向滚动层 + 当前 tab 居中定位；界面字号放大 / 超窄屏导致溢出
   // 时也能横滑，不会被裁掉首尾 tab。
   const viewSwitcherStyle = useUISettingKey("viewSwitcherStyle");
+  const viewSwitcherOverflow = useUISettingKey("viewSwitcherOverflow");
   const isClassic = viewSwitcherStyle !== "panel";
-  const dense = isClassic ? tabs.length > 6 : tabs.length > 5;
+  // 「换行」模式：底栏按配置顺序自动折行多行，全部 tab 可见，不再横滑；其余保持现有横滑形态。
+  const wrapTabs = viewSwitcherOverflow === "wrap";
+  const dense = !wrapTabs && (isClassic ? tabs.length > 6 : tabs.length > 5);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  // 底栏实际内容高度（不含安全区）：经 CSS 变量同步给正文底部 padding，
+  // 折行多行变高时末尾卡片不再被底栏遮挡。
+  const barMeasureRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<
     Partial<Record<MobileTabType, HTMLButtonElement | null>>
   >({});
@@ -217,6 +223,31 @@ export function MobileTabBar({
     ? "favorites"
     : contentType;
   const centeredOnceRef = useRef(false);
+  useEffect(() => {
+    const el = barMeasureRef.current;
+    if (!el) return;
+    const update = () => {
+      document.documentElement.style.setProperty(
+        "--mobile-tab-bar-h",
+        `${el.offsetHeight}px`,
+      );
+    };
+    update();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(update);
+      ro.observe(el);
+    }
+    return () => {
+      ro?.disconnect();
+    };
+  }, [wrapTabs, isClassic, tabs.length]);
+  useEffect(
+    () => () => {
+      document.documentElement.style.removeProperty("--mobile-tab-bar-h");
+    },
+    [],
+  );
   useEffect(() => {
     const scroller = scrollerRef.current;
     const tab = tabRefs.current[activeTab];
@@ -397,25 +428,34 @@ export function MobileTabBar({
         )}
       >
         <div
-          ref={scrollerRef}
+          ref={(el) => {
+            scrollerRef.current = el;
+            barMeasureRef.current = el;
+          }}
           data-testid="mobile-tab-scroller"
           className={cn(
             "mx-auto w-full max-w-md",
-            dense
-              ? "overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-              : "overflow-hidden",
+            wrapTabs
+              ? "overflow-hidden"
+              : dense
+                ? "overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                : "overflow-hidden",
           )}
         >
           <div
             role="tablist"
-            data-layout={dense ? "rail" : "fit"}
+            data-layout={wrapTabs ? "wrap" : dense ? "rail" : "fit"}
             className={cn(
-              "flex h-14 items-stretch",
-              dense ? "w-max min-w-full justify-center" : "w-full",
+              "flex items-stretch",
+              wrapTabs
+                ? "flex-wrap justify-center gap-y-1 py-1"
+                : dense
+                  ? "h-14 w-max min-w-full justify-center"
+                  : "h-14 w-full",
             )}
           >
             {tabs.map((type) =>
-              renderTab(type, dense ? "w-14 shrink-0" : "min-w-0 flex-1"),
+              renderTab(type, wrapTabs ? "w-14 shrink-0" : dense ? "w-14 shrink-0" : "min-w-0 flex-1"),
             )}
           </div>
         </div>
@@ -430,33 +470,47 @@ export function MobileTabBar({
       data-style="panel"
       inert={hidden}
       className={cn(
-        "mobile-tab-bar pointer-events-none fixed inset-x-0 bottom-0 z-20 flex justify-center px-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-1 transition-transform duration-300 ease-out",
+        "mobile-tab-bar pointer-events-none fixed inset-x-0 bottom-0 z-20 flex justify-center px-3 pb-[env(safe-area-inset-bottom)] transition-transform duration-300 ease-out",
         hidden ? "translate-y-full" : "translate-y-0",
       )}
     >
       {/* 2026-12-23 重做：悬浮胶囊底栏（不再是贴底通栏）。宽度随视图数收放：
           1–2 个视图时是一颗小胶囊居中；6 个以上在胶囊内单行横滑，高度恒为 56px。 */}
-      <div className="pointer-events-auto flex max-w-full min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-background/85 shadow-[0_8px_24px_rgba(0,0,0,0.10)] backdrop-blur-xl">
+      <div ref={barMeasureRef} className="flex w-full justify-center pt-1 pb-2">
+        <div
+          className={cn("pointer-events-auto flex max-w-full min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-background/85 shadow-[0_8px_24px_rgba(0,0,0,0.10)] backdrop-blur-xl", wrapTabs && "flex-wrap")}
+        >
         <div
           ref={scrollerRef}
           data-testid="mobile-tab-scroller"
-          className="min-w-0 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className={cn(
+            "min-w-0",
+            wrapTabs
+              ? "overflow-hidden"
+              : "overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+          )}
         >
           <div
             role="tablist"
-            data-layout={dense ? "rail" : "fit"}
+            data-layout={wrapTabs ? "wrap" : dense ? "rail" : "fit"}
             className={cn(
-              "mx-auto flex h-14 w-max min-w-full items-stretch justify-center",
-              dense && "px-0.5",
+              "mx-auto flex items-stretch justify-center",
+              wrapTabs ? "flex-wrap gap-y-1 p-1" : "h-14 w-max min-w-full",
+              dense && !wrapTabs && "px-0.5",
             )}
           >
             {tabs.map((type) =>
               renderTab(
                 type,
-                dense ? "w-14 shrink-0" : "w-[clamp(44px,18vw,5.5rem)] shrink-0",
+                wrapTabs
+                  ? "w-14 shrink-0"
+                  : dense
+                    ? "w-14 shrink-0"
+                    : "w-[clamp(44px,18vw,5.5rem)] shrink-0",
               ),
             )}
           </div>
+        </div>
         </div>
       </div>
     </nav>

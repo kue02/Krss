@@ -120,7 +120,6 @@ import {
 import { cn } from "@/lib/utils";
 import type { ContentType, Feed, Folder, ListViewType } from "@/types/api";
 import {
-  contentTypesFromViewTypes,
   normalizeAppearanceViewTypes,
 } from "@/lib/appearance-view-types";
 const LazyEntryContent = lazy(async () => {
@@ -656,36 +655,34 @@ function AuthenticatedApp() {
     () => normalizeAppearanceViewTypes(appearanceSettings?.contentTypes),
     [appearanceSettings],
   );
-  const visibleContentTypes = useMemo(
-    () => contentTypesFromViewTypes(visibleViewTypes),
-    [visibleViewTypes],
-  );
   const favoritesVisible = visibleViewTypes.includes("favorites");
 
+  const goToFirstVisible = useCallback(() => {
+    const next = visibleViewTypes[0];
+    if (!next) return;
+    if (next === "favorites") {
+      selectFavorites({ replace: true });
+    } else {
+      selectAll(next, { replace: true });
+    }
+  }, [visibleViewTypes, selectAll, selectFavorites]);
+
   useEffect(() => {
-    // 推荐视图始终可用，不受「隐藏内容类型」清单影响，也不回退到首档。
-    if (contentType === "recommended") return;
+    // 当前选中的是收藏：被隐藏就回退到配置里第一个可见视图。
     if (selection.type === "favorites") {
       if (favoritesVisible) return;
-      const next = visibleContentTypes[0];
-      if (next) selectAll(next, { replace: true });
+      goToFirstVisible();
       return;
     }
-    if (!visibleContentTypes.includes(contentType)) {
-      const next = visibleContentTypes[0];
-      if (next) {
-        selectAll(next, { replace: true });
-      } else if (favoritesVisible) {
-        selectFavorites({ replace: true });
-      }
-    }
+    // 当前内容/推荐视图已被隐藏：回退到配置里第一个可见视图（与其它视图一致，推荐不再特殊保留）。
+    if (visibleViewTypes.includes(contentType)) return;
+    goToFirstVisible();
   }, [
-    visibleContentTypes,
+    visibleViewTypes,
     favoritesVisible,
     contentType,
     selection.type,
-    selectAll,
-    selectFavorites,
+    goToFirstVisible,
   ]);
 
   const usesMobileDocumentScroll = isMobile && !isAddFeedPath(location);
@@ -1013,7 +1010,7 @@ function AuthenticatedApp() {
               </button>
             </div>
           </header>
-          <div className="min-h-0 flex-1 overflow-hidden pb-[calc(4.5rem+env(safe-area-inset-bottom))]">{pluginOutlet}</div>
+          <div className="min-h-0 flex-1 overflow-hidden pb-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))]">{pluginOutlet}</div>
           <MobileTabBar
             contentType={contentType}
             visibleViewTypes={visibleViewTypes}
@@ -1129,7 +1126,7 @@ function AuthenticatedApp() {
       );
     } else if (contentType === "picture") {
       mobileContent = (
-        <div className="min-h-[var(--app-dvh)] bg-background pb-[calc(4.5rem+env(safe-area-inset-bottom))]">
+        <div className="min-h-[var(--app-dvh)] bg-background pb-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))]">
           <PictureMasonry
             selection={selection}
             contentType={contentType}
@@ -1150,7 +1147,7 @@ function AuthenticatedApp() {
         <div className="mobile-reading-stack relative min-h-[var(--app-dvh)] w-screen max-w-full bg-background">
           <section
             className={cn(
-              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(4.5rem+env(safe-area-inset-bottom))]",
+              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))]",
               mobileView === "detail" && "pointer-events-none select-none",
             )}
             aria-hidden={mobileView === "detail"}
@@ -1208,7 +1205,7 @@ function AuthenticatedApp() {
         <div className="mobile-reading-stack relative min-h-[var(--app-dvh)] w-screen max-w-full bg-background">
           <section
             className={cn(
-              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(4.5rem+env(safe-area-inset-bottom))]",
+              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))]",
               mobileView === "detail" && "pointer-events-none select-none",
             )}
             aria-hidden={mobileView === "detail"}
@@ -1267,7 +1264,7 @@ function AuthenticatedApp() {
           {/* The list stays mounted in normal document flow to preserve state. */}
           <section
             className={cn(
-              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(4.5rem+env(safe-area-inset-bottom))]",
+              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))]",
               mobileView === "detail" && "pointer-events-none select-none",
             )}
             aria-hidden={mobileView === "detail"}
