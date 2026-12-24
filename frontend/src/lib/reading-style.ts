@@ -39,8 +39,13 @@ export type ReadingRole = (typeof READING_ROLES)[number];
 
 /** 一个角色的样式覆盖。所有字段可选；缺省 = 沿用默认渲染。 */
 export interface RoleStyle {
-  /** 字体族标识：""|"sans"|"serif"|"mono"|"local:<id>"|"manual:<name>"（语义同 entryFontFamily） */
+  /** 英文字体族标识：""|"sans"|"serif"|"mono"|"local:<id>"|"manual:<name>"（语义同 entryFontFamily） */
   fontFamily?: string;
+  /**
+   * 中文字体族标识：undefined = 与英文字体同一个字体（旧数据语义）；"" = 中文跟随主题；
+   * 其它取值同 fontFamily。显式空串有意义，sanitize 时必须保留。
+   */
+  fontFamilyCjk?: string;
   /** 字号，px */
   fontSize?: number;
   /** 字重 100–900（吸附到 100 的整数倍） */
@@ -105,6 +110,7 @@ interface PropDef {
  */
 const PROP_DEFS: Record<RoleStyleKey, PropDef> = {
   fontFamily: { type: "fontFamily" },
+  fontFamilyCjk: { type: "fontFamily" },
   fontSize: { type: "number", min: 8, max: 72, step: 1, integer: true },
   fontWeight: { type: "number", min: 100, max: 900, step: 100 },
   lineHeight: { type: "number", min: 1.0, max: 3.0, step: 0.01 },
@@ -140,6 +146,7 @@ interface RoleDef {
 /** 四级标题共用的可编辑属性（各级只是默认值不同）。 */
 const HEADING_PROPS: readonly RoleStyleKey[] = [
   "fontFamily",
+  "fontFamilyCjk",
   "fontSize",
   "fontWeight",
   "lineHeight",
@@ -154,6 +161,7 @@ const ROLE_DEFS: Record<ReadingRole, RoleDef> = {
   title: {
     props: [
       "fontFamily",
+      "fontFamilyCjk",
       "fontSize",
       "fontWeight",
       "lineHeight",
@@ -171,6 +179,7 @@ const ROLE_DEFS: Record<ReadingRole, RoleDef> = {
   body: {
     props: [
       "fontFamily",
+      "fontFamilyCjk",
       "fontSize",
       "fontWeight",
       "lineHeight",
@@ -191,6 +200,7 @@ const ROLE_DEFS: Record<ReadingRole, RoleDef> = {
   quote: {
     props: [
       "fontFamily",
+      "fontFamilyCjk",
       "fontSize",
       "fontWeight",
       "lineHeight",
@@ -204,6 +214,7 @@ const ROLE_DEFS: Record<ReadingRole, RoleDef> = {
   code: {
     props: [
       "fontFamily",
+      "fontFamilyCjk",
       "fontSize",
       "lineHeight",
       "color",
@@ -460,6 +471,10 @@ function sanitizeProp(
     case "fontFamily": {
       if (typeof raw !== "string") return undefined;
       const trimmed = raw.trim();
+      // 中文字体：undefined = 与英文同一字体；"" = 显式「中文跟随主题」，必须保留空串。
+      if (prop === "fontFamilyCjk") {
+        return trimmed.slice(0, 200);
+      }
       // 空串 = 跟随主题默认，等同于「未设置」，丢弃以保持存储精简
       if (!trimmed) return undefined;
       // 长度上限：字体名 / local:<id> 不会太长，防呆
@@ -614,6 +629,8 @@ export function readingStyleToCssVars(style: ReadingStyleSettings): Record<strin
     const allowed = new Set<RoleStyleKey>(ROLE_DEFS[role].props);
     for (const [prop, value] of Object.entries(roleStyle) as [RoleStyleKey, RoleStyle[RoleStyleKey]][]) {
       if (!allowed.has(prop)) continue;
+      // 中文分体字体只参与字体组合解析与 @font-face，没有可独立下发的 CSS 变量。
+      if (prop === "fontFamilyCjk") continue;
       const css = cssValue(prop, value);
       if (css === undefined) continue;
       vars[readingStyleVarName(role, prop)] = css;
@@ -638,6 +655,14 @@ export function readingStyleToCssVars(style: ReadingStyleSettings): Record<strin
  */
 export interface CssBuildOptions {
   resolveFontStack?: (token: string) => string | undefined;
+  /**
+   * 解析中英字体组合（由 reading-fonts 的 resolveReadingFontPair 提供）。
+   * 未提供时退回旧的单字体栈逻辑，保证既有调用/单测兼容。
+   */
+  resolveFontPair?: (
+    latin: string | undefined,
+    cjk: string | undefined,
+  ) => { fontFamily?: string; fontFaceCss?: string } | undefined;
   /** 作用域前缀（如设置页预览）。给定时每条规则前加 `<scope> `，避免全局误伤。 */
   scope?: string;
 }
@@ -653,7 +678,16 @@ export function readingStyleToCss(
     const scoped = options.scope ? `${options.scope} ${selector}` : selector;
     rules.push(`${scoped} {\n  ${decls.join(";\n  ")};\n}`);
   };
-  const family = (token: string | undefined): string | undefined => {
+  const fontFaces = new Set<string>();
+  const family = (
+    token: string | undefined,
+    cjk?: string,
+  ): string | undefined => {
+    if (options.resolveFontPair) {
+      const pair = options.resolveFontPair(token, cjk);
+      if (pair?.fontFaceCss) fontFaces.add(pair.fontFaceCss);
+      return pair?.fontFamily;
+    }
     if (!token) return undefined;
     return options.resolveFontStack?.(token);
   };
@@ -662,7 +696,7 @@ export function readingStyleToCss(
   if (s.title) {
     const t = s.title;
     const d: string[] = [];
-    const ff = family(t.fontFamily);
+    const ff = family(t.fontFamily, t.fontFamilyCjk);
     if (ff) d.push(`font-family: ${ff}`);
     if (t.fontSize !== undefined) d.push(`font-size: ${t.fontSize}px`);
     if (t.fontWeight !== undefined) d.push(`font-weight: ${t.fontWeight}`);
@@ -687,10 +721,16 @@ export function readingStyleToCss(
 
   // 正文基础样式（字号/行高/字重/颜色/字距/对齐/字体）走 ArticleProse 根节点 inline，
   // 这里只补「段落下间距」这一项（作用于 p，inline 覆盖不到）。
-  if (s.body && s.body.marginBottom !== undefined) {
-    add(".reading-prose.reading-prose :where(p)", [
-      `margin-bottom: ${s.body.marginBottom}px`,
-    ]);
+  // 但正文分体中文字体的别名 @font-face 必须在这里一起收集，否则 inline 引用的
+  // 别名 family 没有定义。
+  if (s.body) {
+    const bodyPair = options.resolveFontPair?.(s.body.fontFamily, s.body.fontFamilyCjk);
+    if (bodyPair?.fontFaceCss) fontFaces.add(bodyPair.fontFaceCss);
+    if (s.body.marginBottom !== undefined) {
+      add(".reading-prose.reading-prose :where(p)", [
+        `margin-bottom: ${s.body.marginBottom}px`,
+      ]);
+    }
   }
 
   // 小标题四档：每档只输出自己那一级的规则（h5/h6 合并为 headingSmall），
@@ -699,7 +739,7 @@ export function readingStyleToCss(
   const addHeading = (tags: string, h: RoleStyle | undefined) => {
     if (!h) return;
     const d: string[] = [];
-    const ff = family(h.fontFamily);
+    const ff = family(h.fontFamily, h.fontFamilyCjk);
     if (ff) d.push(`font-family: ${ff}`);
     if (h.fontSize !== undefined) d.push(`font-size: ${h.fontSize}px`);
     if (h.fontWeight !== undefined) d.push(`font-weight: ${h.fontWeight}`);
@@ -728,7 +768,7 @@ export function readingStyleToCss(
   if (s.quote) {
     const q = s.quote;
     const d: string[] = [];
-    const ff = family(q.fontFamily);
+    const ff = family(q.fontFamily, q.fontFamilyCjk);
     if (ff) d.push(`font-family: ${ff}`);
     if (q.fontSize !== undefined) d.push(`font-size: ${q.fontSize}px`);
     if (q.fontWeight !== undefined) d.push(`font-weight: ${q.fontWeight}`);
@@ -744,7 +784,7 @@ export function readingStyleToCss(
   if (s.code) {
     const c = s.code;
     const dCode: string[] = [];
-    const ff = family(c.fontFamily);
+    const ff = family(c.fontFamily, c.fontFamilyCjk);
     if (ff) dCode.push(`font-family: ${ff}`);
     if (c.fontSize !== undefined) dCode.push(`font-size: ${c.fontSize}px`);
     if (c.lineHeight !== undefined) dCode.push(`line-height: ${c.lineHeight}`);
@@ -854,5 +894,8 @@ export function readingStyleToCss(
     add(".reading-prose.reading-prose :where(strong, b)", d);
   }
 
-  return rules.join("\n");
+  const css = rules.join("\n");
+  const faces = [...fontFaces].join("\n");
+  if (faces && css) return `${faces}\n${css}`;
+  return faces || css;
 }

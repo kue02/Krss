@@ -10,7 +10,7 @@ import { useCodeHighlight } from "@/hooks/useCodeHighlight";
 import { removeContentSeparators } from "@/lib/social-content";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { useReadingStyleSheet } from "@/hooks/useReadingStyleSheet";
-import { resolveReadingFontStack } from "@/lib/reading-fonts";
+import { resolveReadingFontPair } from "@/lib/reading-fonts";
 import { resolveReadingStyle } from "@/lib/reading-style";
 import { ArticleContent } from "@/components/ui/article-content";
 import type { ArticleContentBlock } from "@/components/ui/article-content";
@@ -92,9 +92,10 @@ export function ArticleProse({
     entryBoldFontColor,
   });
   const bodyStyle = readingStyle.body ?? {};
-  const bodyFontFamily = resolveReadingFontStack(
+  const bodyFontFamily = resolveReadingFontPair(
     bodyStyle.fontFamily ?? entryFontFamily,
-  );
+    bodyStyle.fontFamilyCjk,
+  )?.fontFamily;
   const bodyFontSize = bodyStyle.fontSize ?? entryFontSize;
   const bodyLineHeight = bodyStyle.lineHeight ?? entryLineHeight;
   const bodyFontColor = bodyStyle.color ?? entryFontColor;

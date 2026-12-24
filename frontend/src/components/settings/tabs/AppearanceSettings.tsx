@@ -39,6 +39,7 @@ import { AccentColorPicker } from "@/components/settings/tabs/AccentColorPicker"
 import { UnreadBadgeCustomizer } from "@/components/settings/tabs/UnreadBadgeCustomizer";
 import { EntryToolbarSettings } from "@/components/settings/tabs/EntryToolbarSettings";
 import { FontManagerDialog } from "@/components/settings/FontManagerDialog";
+import { FontPairSelector } from "@/components/settings/FontPairSelector";
 import { ReadingAppearancePreviewCard } from "@/components/settings/ReadingAppearancePreviewCard";
 import { InfoHint, isLongHint } from "@/components/settings/settings-primitives";
 import type {
@@ -706,6 +707,10 @@ export function AppearanceSettings() {
   const mobileSwipeActionStyle = useUISettingKey("mobileSwipeActionStyle");
   const showLineNumbers = useUISettingKey("showLineNumbers");
   const uiScale = useUISettingKey("uiScale");
+  const uiFontFamily = (useUISettingKey("uiFontFamily") as string) ?? "";
+  const uiFontFamilyCjk = useUISettingKey("uiFontFamilyCjk") as
+    | string
+    | undefined;
   const quoteStyle = useUISettingKey("quoteStyle");
   const componentRadius = useUISettingKey("componentRadius");
   const fieldRadius = useUISettingKey("fieldRadius");
@@ -1163,6 +1168,23 @@ export function AppearanceSettings() {
               ]}
             />
           </SettingRow>
+          <SettingRow
+            label={t("appearance_reading.ui_font")}
+            hint={t("appearance_reading.ui_font_hint")}
+          >
+            <div className="flex w-full min-w-0 flex-col gap-1 sm:w-72">
+              <FontPairSelector
+                value={{
+                  fontFamily: uiFontFamily,
+                  fontFamilyCjk: uiFontFamilyCjk,
+                }}
+                onChange={(next) => {
+                  setUISetting("uiFontFamily", next.fontFamily);
+                  setUISetting("uiFontFamilyCjk", next.fontFamilyCjk);
+                }}
+              />
+            </div>
+          </SettingRow>
         </div>
 
         <GroupLabel>{t("appearance_reading.group_cards")}</GroupLabel>
@@ -1192,7 +1214,7 @@ export function AppearanceSettings() {
           >
             <SegmentedControl
               className="shrink-0 max-sm:h-12 max-sm:p-0.5 max-sm:[&>button]:h-11 max-sm:[&>button]:px-3"
-              value={viewSwitcherStyle === "classic" ? "classic" : "panel"}
+              value={viewSwitcherStyle === "panel" ? "panel" : "classic"}
               onValueChange={(value) =>
                 setUISetting("viewSwitcherStyle", value as ViewSwitcherStyle)
               }

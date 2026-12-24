@@ -11,7 +11,7 @@ import type { ContentType, ListViewType } from "@/types/api";
 import type { AppearanceViewType } from "@/types/settings";
 
 const uiState = vi.hoisted(() => ({
-  viewSwitcherStyle: "panel" as "panel" | "classic",
+  viewSwitcherStyle: "panel" as "panel" | "classic" | undefined,
 }));
 
 vi.mock("@/hooks/useUISettings", async (importOriginal) => ({
@@ -229,8 +229,16 @@ describe("ContentTypeSwitcher「当前视图条 + 视图面板」重做（2026-1
   });
 });
 
-describe("ContentTypeSwitcher 之前样式（分段胶囊，2026-12-24）", () => {
-  it("切回之前样式：渲染分段胶囊而不是当前视图条，选中项只保留原样高亮", () => {
+describe("ContentTypeSwitcher 经典样式（分段胶囊，2026-12-24）", () => {
+  it("未设置/默认时按经典渲染（不是面板）", () => {
+    uiState.viewSwitcherStyle = undefined;
+    renderSwitcher(ALL_TYPES.slice(0, 5));
+    expect(screen.getByTestId("view-switcher-classic")).toBeTruthy();
+    expect(screen.queryByTestId("view-switcher-trigger")).toBeNull();
+    expect(screen.queryByTestId("view-switcher-board")).toBeNull();
+  });
+
+  it("切回经典样式：渲染分段胶囊而不是当前视图条，选中项只保留原样高亮", () => {
     uiState.viewSwitcherStyle = "classic";
     const onSelect = vi.fn();
     // 推荐固定占一档：5 个可见内容类型 + 推荐 = 6 档，仍走 fit 等分撑满
@@ -252,7 +260,7 @@ describe("ContentTypeSwitcher 之前样式（分段胶囊，2026-12-24）", () =
     expect(onSelect).toHaveBeenCalledWith("article");
   });
 
-  it("之前样式下视图超过 6 个：固定 44px 宽单行横滑，不撑爆侧栏", () => {
+  it("经典样式下视图超过 6 个：固定 44px 宽单行横滑，不撑爆侧栏", () => {
     uiState.viewSwitcherStyle = "classic";
     const eight = [
       "article",
@@ -274,7 +282,7 @@ describe("ContentTypeSwitcher 之前样式（分段胶囊，2026-12-24）", () =
     }
   });
 
-  it("之前样式下插件视图激活时内置项不标当前，插件分组仍保留", () => {
+  it("经典样式下插件视图激活时内置项不标当前，插件分组仍保留", () => {
     uiState.viewSwitcherStyle = "classic";
     const pluginViews = [
       {
@@ -428,7 +436,7 @@ describe("ContentTypeSwitcher 收藏入口（合入主树）", () => {
     expect(items[2]!.getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("隐藏收藏（visibleViewTypes 不含 favorites）后面板和之前样式都不渲染收藏入口", async () => {
+  it("隐藏收藏（visibleViewTypes 不含 favorites）后面板和经典样式都不渲染收藏入口", async () => {
     renderSwitcher(["article", "social"]);
     fireEvent.click(screen.getByTestId("view-switcher-trigger"));
     const board = await screen.findByTestId("view-switcher-board");
@@ -442,7 +450,7 @@ describe("ContentTypeSwitcher 收藏入口（合入主树）", () => {
     expect(screen.queryByTestId("view-switcher-favorites")).toBeNull();
   });
 
-  it("之前样式（分段胶囊）：收藏和内容类型同排，选中收藏时高亮且不点亮内容类型", () => {
+  it("经典样式（分段胶囊）：收藏和内容类型同排，选中收藏时高亮且不点亮内容类型", () => {
     uiState.viewSwitcherStyle = "classic";
     const { onSelectFavorites } = renderSwitcher(
       ["video", "favorites", "article"],

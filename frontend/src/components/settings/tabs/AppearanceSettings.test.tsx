@@ -77,6 +77,8 @@ const uiOverride = vi.hoisted(() => ({
   experimentalPictureHover: undefined as unknown,
   experimentalPictureWall: undefined as unknown,
   videoLayout: undefined as unknown,
+  uiFontFamily: undefined as unknown,
+  uiFontFamilyCjk: undefined as unknown,
 }));
 
 vi.mock("@/hooks/useScrollReadSetting", () => ({
@@ -170,7 +172,7 @@ vi.mock("@/hooks/useUISettings", async () => {
     videoColumns: 4,
     videoLayout: "grid",
     contentPanelBackground: true,
-    viewSwitcherStyle: "panel",
+    viewSwitcherStyle: "classic",
     videoMarkReadOnFinish: true,
     podcastMarkReadOnFinish: true,
   };
@@ -257,6 +259,8 @@ describe("AppearanceSettings 按视图设置", () => {
     segmentedControls.handlers.length = 0;
     scrollReadState.mode = "perView";
     uiOverride.videoLayout = undefined;
+    uiOverride.uiFontFamily = undefined;
+    uiOverride.uiFontFamilyCjk = undefined;
   });
 
   it("六个内容类型（含社交媒体、视频与播客）各有一组按视图设置", () => {
@@ -653,16 +657,43 @@ describe("AppearanceSettings 按视图设置", () => {
     );
   });
 
-  it("新增「视图切换样式」设置：默认目前样式，可切回之前样式（桌面与移动共用）", () => {
+  it("「视图切换样式」设置：经典/面板两档，默认选中经典，可切到面板（桌面与移动共用）", () => {
     render(<AppearanceSettings />);
 
     const row = rowOf("appearance_reading.view_switcher_style");
-    expect(within(row).getByText("panel")).toBeTruthy();
     expect(within(row).getByText("classic")).toBeTruthy();
-    fireEvent.click(within(row).getByText("classic"));
-    expect(uiMocks.setUISetting).toHaveBeenCalledWith(
-      "viewSwitcherStyle",
+    expect(within(row).getByText("panel")).toBeTruthy();
+    expect(row.querySelector("[data-value]")?.getAttribute("data-value")).toBe(
       "classic",
     );
+    fireEvent.click(within(row).getByText("panel"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith(
+      "viewSwitcherStyle",
+      "panel",
+    );
+  });
+
+  it("新增「界面字体」设置：默认不显示恢复默认按钮，可切分别设置并写入界面字体键", () => {
+    render(<AppearanceSettings />);
+
+    const row = rowOf("appearance_reading.ui_font");
+    expect(within(row).getByText("same")).toBeTruthy();
+    expect(within(row).getByText("split")).toBeTruthy();
+    expect(within(row).queryByLabelText("appearance_reading.role_reset")).toBeNull();
+
+    fireEvent.click(within(row).getByText("split"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("uiFontFamily", "");
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("uiFontFamilyCjk", "");
+  });
+
+  it("界面字体修改过后才显示恢复默认按钮，点击写回默认", () => {
+    uiOverride.uiFontFamily = "serif";
+    render(<AppearanceSettings />);
+
+    const row = rowOf("appearance_reading.ui_font");
+    const reset = within(row).getByLabelText("appearance_reading.role_reset");
+    fireEvent.click(reset);
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("uiFontFamily", "");
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith("uiFontFamilyCjk", undefined);
   });
 });

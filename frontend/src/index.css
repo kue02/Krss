@@ -132,6 +132,10 @@
 }
 
 html {
+  /* 主题默认字体栈（正文阅读区固定用它，不受「界面字体」影响；body 在未设置界面
+     字体时也回落到它）。值与 reading-fonts.ts 的 THEME_READING_FONT_STACK 一致。 */
+  --krss-theme-font-family: system-ui, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", Roboto, sans-serif;
   /* Prevent pinch-to-zoom and browser default swipe navigation */
   touch-action: pan-x pan-y;
   overscroll-behavior: none;
@@ -144,13 +148,8 @@ html {
 body {
   background-color: theme(colors.background);
   color: theme(colors.foreground);
-  font-family:
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    Roboto,
-    sans-serif;
+  /* 界面字体（设置 → 外观 → 界面字体）通过 --krss-ui-font-family 下发；未设置回落主题栈 */
+  font-family: var(--krss-ui-font-family, var(--krss-theme-font-family));
   width: 100%;
   height: var(--app-dvh);
   margin: 0;
@@ -501,6 +500,8 @@ body.mobile-document-scroll-locked {
 }
 
 .entry-content {
+  /* 正文阅读区默认字族独立于界面字体：UI 换字不改变正文「跟随主题」的外观 */
+  font-family: var(--krss-theme-font-family);
   /* 正文外观自定义体系 · L0 令牌（--reading-*）。
      每个令牌的默认值 = 改造前该属性实际渲染的值；改这里必须同步核对外观。
      旧的一组 --entry-* 变量（--entry-border/--entry-muted/--entry-link/
@@ -1060,6 +1061,8 @@ body.mobile-document-scroll-locked {
  *     切了 divider / card 就听他的，那两档一行不动。
  * ------------------------------------------------------------------------ */
 .reading-prose {
+  /* 正文角色字族由 inline style / 按角色规则覆盖；默认仍用主题正文栈，不继承界面字体 */
+  font-family: var(--krss-theme-font-family);
   color: var(--reading-body-color, color-mix(in srgb, var(--foreground) 68%, transparent));
 }
 

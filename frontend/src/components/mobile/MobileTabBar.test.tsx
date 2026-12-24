@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { MobileTabBar } from "./MobileTabBar";
 
 const uiState = vi.hoisted(() => ({
-  viewSwitcherStyle: "panel" as "panel" | "classic",
+  viewSwitcherStyle: "panel" as "panel" | "classic" | undefined,
 }));
 
 vi.mock("@/hooks/useUISettings", async (importOriginal) => ({
@@ -319,7 +319,19 @@ describe("MobileTabBar 收起逻辑", () => {
   });
 });
 
-describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
+describe("MobileTabBar 经典样式（贴底通栏，2026-12-24）", () => {
+  it("未设置/默认时按经典（贴底通栏）渲染，不是面板", () => {
+    uiState.viewSwitcherStyle = undefined;
+    setScrollY(0);
+    renderTabBar();
+    const nav = getNav();
+    expect(nav.getAttribute("data-style")).toBe("classic");
+    expect(nav.className).toContain("border-t");
+    expect(nav.className).not.toContain("rounded-2xl");
+    cleanup();
+    setScrollY(0);
+  });
+
   beforeEach(() => {
     uiState.viewSwitcherStyle = "classic";
     setScrollY(0);
@@ -331,7 +343,7 @@ describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
     setScrollY(0);
   });
 
-  it("切回之前样式：贴底通栏等分撑满，推荐 + 5 个内容类型共 6 个 tab 按原样排布", () => {
+  it("切回经典样式：贴底通栏等分撑满，推荐 + 5 个内容类型共 6 个 tab 按原样排布", () => {
     render(
       <MobileTabBar
         contentType="article"
@@ -355,7 +367,7 @@ describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
     }
   });
 
-  it("之前样式下视图特别多（>6）：固定宽度单行轨道，可左右滑动", () => {
+  it("经典样式下视图特别多（>6）：固定宽度单行轨道，可左右滑动", () => {
     render(
       <MobileTabBar
         contentType="article"
@@ -378,7 +390,7 @@ describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
     }
   });
 
-  it("之前样式下切换视图时仍把当前 tab 滚到可视区中央", () => {
+  it("经典样式下切换视图时仍把当前 tab 滚到可视区中央", () => {
     const { rerender } = render(
       <MobileTabBar
         contentType="article"

@@ -200,14 +200,14 @@ export function MobileTabBar({
   );
   // 推荐视图是内置混排视图，固定排在最前，不受「隐藏内容类型」/收藏显隐影响。
   const tabs: MobileTabType[] = ["recommended", ...visibleTabs];
-  // 2026-12-24：设置里可选「之前样式 / 目前样式」（viewSwitcherStyle），桌面侧栏与移动底栏共用。
-  // - 之前样式（classic）：恢复原贴底通栏，≤6 个视图按原样等分撑满；> 6 个改固定 56px
+  // 2026-12-24：设置里可选「经典 / 面板」（viewSwitcherStyle，默认经典），桌面侧栏与移动底栏共用。
+  // - 经典（classic）：恢复原贴底通栏，≤6 个视图按原样等分撑满；> 6 个改固定 56px
   //   宽的单行横滑轨道，视图特别多时可左右滑动，不会把每个 tab 挤成看不清的小块。
-  // - 目前样式（panel）：悬浮胶囊，≤5 个 fit 居中、≥6 个固定宽度横滑 rail。
+  // - 面板（panel）：悬浮胶囊，≤5 个 fit 居中、≥6 个固定宽度横滑 rail。
   // 两种样式都用同一个横向滚动层 + 当前 tab 居中定位；界面字号放大 / 超窄屏导致溢出
   // 时也能横滑，不会被裁掉首尾 tab。
   const viewSwitcherStyle = useUISettingKey("viewSwitcherStyle");
-  const isClassic = viewSwitcherStyle === "classic";
+  const isClassic = viewSwitcherStyle !== "panel";
   const dense = isClassic ? tabs.length > 6 : tabs.length > 5;
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<
