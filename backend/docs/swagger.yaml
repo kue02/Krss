@@ -4683,7 +4683,8 @@ paths:
         in: query
         name: mutedOnly
         type: boolean
-      - description: Only return entries folded by filter rules
+      - description: 'Only return entries folded by filter rules (for recommended:
+          7-day recommended-scope folded entries)'
         in: query
         name: foldedOnly
         type: boolean
@@ -5093,7 +5094,8 @@ paths:
         in: query
         name: mutedOnly
         type: boolean
-      - description: Folded only
+      - description: 'Folded only (for recommended: 7-day recommended-scope folded
+          entries)'
         in: query
         name: foldedOnly
         type: boolean

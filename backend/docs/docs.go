@@ -2575,7 +2575,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
-                        "description": "Only return entries folded by filter rules",
+                        "description": "Only return entries folded by filter rules (for recommended: 7-day recommended-scope folded entries)",
                         "name": "foldedOnly",
                         "in": "query"
                     },
@@ -2701,7 +2701,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
-                        "description": "Folded only",
+                        "description": "Folded only (for recommended: 7-day recommended-scope folded entries)",
                         "name": "foldedOnly",
                         "in": "query"
                     }

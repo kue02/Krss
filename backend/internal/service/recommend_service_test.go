@@ -14,9 +14,13 @@ import (
 )
 
 type fakeRecommendEntries struct {
-	candidates []repository.RecommendedCandidate
-	allEntries []repository.RecommendedCandidate
-	stats      map[int64]repository.FeedFeedbackStat
+	candidates       []repository.RecommendedCandidate
+	allEntries       []repository.RecommendedCandidate
+	foldedCandidates []repository.RecommendedCandidate
+	stats            map[int64]repository.FeedFeedbackStat
+	lastFoldedSince  time.Time
+	lastFoldedLimit  int
+	foldedCalls      int
 }
 
 func (f *fakeRecommendEntries) ListRecommendedCandidates(_ context.Context, _ time.Time, _ int) ([]repository.RecommendedCandidate, error) {
@@ -25,6 +29,13 @@ func (f *fakeRecommendEntries) ListRecommendedCandidates(_ context.Context, _ ti
 
 func (f *fakeRecommendEntries) ListRecommendedAll(_ context.Context, _ time.Time, _ int) ([]repository.RecommendedCandidate, error) {
 	return f.allEntries, nil
+}
+
+func (f *fakeRecommendEntries) ListRecommendedFoldedCandidates(_ context.Context, since time.Time, limit int) ([]repository.RecommendedCandidate, error) {
+	f.lastFoldedSince = since
+	f.lastFoldedLimit = limit
+	f.foldedCalls++
+	return f.foldedCandidates, nil
 }
 
 func (f *fakeRecommendEntries) FeedFeedbackStats(_ context.Context, _ time.Time) (map[int64]repository.FeedFeedbackStat, error) {
@@ -523,4 +534,53 @@ func TestListRecommended_UnreadOnlyToggle(t *testing.T) {
 	cnt, err = svc.CountRecommended(context.Background(), false)
 	require.NoError(t, err)
 	require.Equal(t, 5, cnt)
+}
+
+// TestListRecommendedFolded 推荐折叠页脚：与推荐候选同 7 天窗、limit 500 上限取数，分页与 Count 同口径。
+func TestListRecommendedFolded(t *testing.T) {
+	fixedNow := time.Date(2026, 12, 24, 10, 30, 0, 0, time.UTC)
+	entries := []repository.RecommendedCandidate{
+		{Entry: testRecommendEntry(1, 1, fixedNow.Add(-1*time.Hour), false), FeedTitle: "A"},
+		{Entry: testRecommendEntry(2, 2, fixedNow.Add(-2*time.Hour), false), FeedTitle: "B"},
+		{Entry: testRecommendEntry(3, 3, fixedNow.Add(-3*time.Hour), false), FeedTitle: "C"},
+	}
+	entries[0].Entry.Folded = true
+	entries[0].Entry.Read = true
+	entries[1].Entry.Folded = true
+	entries[1].Entry.Read = true
+	entries[2].Entry.Folded = true
+	entries[2].Entry.Read = true
+	fake := &fakeRecommendEntries{foldedCandidates: entries, stats: map[int64]repository.FeedFeedbackStat{}}
+	svc := NewRecommendService(fake, &fakeRecommendDecisions{byID: map[int64]model.EntryAIDecision{}}, &fakeProfileSource{profile: &ReadingProfile{}})
+	svc.(*recommendService).now = func() time.Time { return fixedNow }
+
+	// 第一页 + 分页 offset；Total 恒为同口径总数。
+	result, err := svc.ListRecommendedFolded(context.Background(), 2, 0)
+	require.NoError(t, err)
+	require.Equal(t, 3, result.Total)
+	require.Len(t, result.Entries, 2)
+	require.Equal(t, int64(1), result.Entries[0].ID)
+	require.Equal(t, int64(2), result.Entries[1].ID)
+	require.Equal(t, fixedNow.Add(-7*24*time.Hour), fake.lastFoldedSince, "7 天窗动态计算应与推荐候选一致")
+	require.Equal(t, 500, fake.lastFoldedLimit, "候选上限沿用推荐上限 500")
+	require.True(t, result.Entries[0].Folded, "folded 且 read=1 的条目应保留")
+	require.True(t, result.Entries[0].Read)
+
+	result, err = svc.ListRecommendedFolded(context.Background(), 2, 2)
+	require.NoError(t, err)
+	require.Equal(t, 3, result.Total)
+	require.Len(t, result.Entries, 1)
+	require.Equal(t, int64(3), result.Entries[0].ID)
+
+	// 超出 offset 返回空列表但总数不变。
+	result, err = svc.ListRecommendedFolded(context.Background(), 10, 10)
+	require.NoError(t, err)
+	require.Equal(t, 3, result.Total)
+	require.Empty(t, result.Entries)
+
+	// Count 与列表同口径。
+	count, err := svc.CountRecommendedFolded(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, result.Total, count)
+	require.Equal(t, 3, count)
 }

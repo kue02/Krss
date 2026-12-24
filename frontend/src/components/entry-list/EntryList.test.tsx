@@ -1969,7 +1969,7 @@ describe("EntryList 推荐视图回归普通未读两态（v3 验收返工）", 
     expect(ids).toContain("n1");
   });
 
-  it("折叠页脚在推荐视图走通用 all 折叠查询：foldedParams 不带 contentType=recommended 与其它筛选，主列表仍走推荐", () => {
+  it("折叠页脚在推荐视图走推荐折叠专用查询：带 contentType=recommended + foldedOnly，不叠订阅/保存视图筛选", () => {
     mockRecommended([], {
       decided: 0,
       total: 0,
@@ -1990,21 +1990,21 @@ describe("EntryList 推荐视图回归普通未读两态（v3 验收返工）", 
       render(<EntryList {...defaultProps} contentType="recommended" />);
 
       // 折叠计数（useEntryCount 第一次调用）与折叠展开列表（useEntriesInfinite 第一次调用）
-      // 都必须是不带 contentType 的通用折叠查询，覆盖全部来源。
-      const foldedCountParams = vi.mocked(useEntryCount).mock.calls[0]?.[0];
-      expect(foldedCountParams).toEqual({
+      // 都必须走 contentType=recommended + foldedOnly=true 的推荐折叠专用查询；
+      // 推荐覆盖全部来源，不应带订阅/文件夹/保存视图筛选（即使 selectionToParams 返回了 feedId/starredOnly）。
+      const expectedFoldedParams = {
+        contentType: "recommended",
         unreadOnly: false,
         foldedOnly: true,
-      });
-      expect(foldedCountParams).not.toHaveProperty("contentType");
+      };
+      const foldedCountParams = vi.mocked(useEntryCount).mock.calls[0]?.[0];
+      expect(foldedCountParams).toEqual(expectedFoldedParams);
       expect(foldedCountParams).not.toHaveProperty("feedId");
+      expect(foldedCountParams).not.toHaveProperty("starredOnly");
 
       const foldedListParams = vi.mocked(useEntriesInfinite).mock.calls[0]?.[0];
-      expect(foldedListParams).toEqual({
-        unreadOnly: false,
-        foldedOnly: true,
-      });
-      expect(foldedListParams).not.toHaveProperty("contentType");
+      expect(foldedListParams).toEqual(expectedFoldedParams);
+      expect(foldedListParams).not.toHaveProperty("feedId");
 
       // 主列表仍是推荐查询（带 contentType=recommended），不受折叠查询影响。
       const mainParams = vi.mocked(useEntriesInfinite).mock.calls.at(-1)?.[0];

@@ -215,6 +215,9 @@ type EntryRepository interface {
 	// ListRecommendedAll 推荐视图「全部」（unreadOnly=false）：7 天窗内未读+已读全部条目，仅排除 muted/folded；
 	// interested / not_interested 只是标记仍保留，按时间倒序取 limit 条进内存按同一公式打分。
 	ListRecommendedAll(ctx context.Context, since time.Time, limit int) ([]RecommendedCandidate, error)
+	// ListRecommendedFoldedCandidates 推荐视图折叠页脚：按推荐候选口径被规则折叠的条目——
+	// 7 天窗内、未静音、未标 interested / not_interested、folded=1；fold 动作会把 read 置 1，故不要求 read=0。
+	ListRecommendedFoldedCandidates(ctx context.Context, since time.Time, limit int) ([]RecommendedCandidate, error)
 	// FeedFeedbackStats 近一段时间按订阅聚合反馈计数；key = feed_id。
 	FeedFeedbackStats(ctx context.Context, since time.Time) (map[int64]FeedFeedbackStat, error)
 	// ListRecentFeedbackSamples 最近的正例（星标/读完）与负例（静音/折叠/不感兴趣）样本；
@@ -1389,6 +1392,43 @@ func (r *entryRepository) ListRecommendedAll(ctx context.Context, since time.Tim
 		entry, scanErr := scanEntry(scanWithExtra{s: rows, extra: []interface{}{&feedTitle}})
 		if scanErr != nil {
 			return nil, fmt.Errorf("scan recommended all entry: %w", scanErr)
+		}
+		out = append(out, RecommendedCandidate{Entry: entry, FeedTitle: feedTitle})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListRecommendedFoldedCandidates 推荐视图折叠页脚：7 天窗内、未静音、未标 interested/not_interested、
+// folded=1 的条目（fold 动作会把 read 置 1，所以不要求 read=0）；按发布时间倒序取 limit 条。
+// 与 ListRecommendedCandidates 的区别只有 folded=1（候选是 folded=0）且不筛 read。
+func (r *entryRepository) ListRecommendedFoldedCandidates(ctx context.Context, since time.Time, limit int) ([]RecommendedCandidate, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT `+recommendCandidateColumns()+`, f.title
+		   FROM entries e
+		   INNER JOIN feeds f ON e.feed_id = f.id
+		  WHERE e.folded = 1 AND e.muted = 0 AND e.interested = 0 AND e.not_interested = 0
+		    AND COALESCE(e.published_at, e.created_at) >= ?
+		  ORDER BY COALESCE(e.published_at, e.created_at) DESC, e.id DESC
+		  LIMIT ?`,
+		formatTime(since), limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list recommended folded candidates: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]RecommendedCandidate, 0, limit)
+	for rows.Next() {
+		var feedTitle string
+		entry, scanErr := scanEntry(scanWithExtra{s: rows, extra: []interface{}{&feedTitle}})
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan recommended folded candidate: %w", scanErr)
 		}
 		out = append(out, RecommendedCandidate{Entry: entry, FeedTitle: feedTitle})
 	}

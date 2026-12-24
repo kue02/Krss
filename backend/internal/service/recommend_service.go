@@ -76,10 +76,17 @@ type RecommendResult struct {
 	Basic          bool
 }
 
+// RecommendFoldedResult 推荐折叠页脚结果：Entries 已分页；Total 为同口径总数（最多 500 条候选）。
+type RecommendFoldedResult struct {
+	Entries []model.Entry
+	Total   int
+}
+
 // recommendEntryRepository 推荐服务对条目仓储的窄接口。
 type recommendEntryRepository interface {
 	ListRecommendedCandidates(ctx context.Context, since time.Time, limit int) ([]repository.RecommendedCandidate, error)
 	ListRecommendedAll(ctx context.Context, since time.Time, limit int) ([]repository.RecommendedCandidate, error)
+	ListRecommendedFoldedCandidates(ctx context.Context, since time.Time, limit int) ([]repository.RecommendedCandidate, error)
 	FeedFeedbackStats(ctx context.Context, since time.Time) (map[int64]repository.FeedFeedbackStat, error)
 }
 
@@ -97,6 +104,9 @@ type recommendProfileSource interface {
 type RecommendService interface {
 	ListRecommended(ctx context.Context, limit, offset int, unreadOnly bool) (*RecommendResult, error)
 	CountRecommended(ctx context.Context, unreadOnly bool) (int, error)
+	// ListRecommendedFolded / CountRecommendedFolded：推荐折叠页脚（与推荐候选同 7 天窗、排除静音/已反馈）。
+	ListRecommendedFolded(ctx context.Context, limit, offset int) (*RecommendFoldedResult, error)
+	CountRecommendedFolded(ctx context.Context) (int, error)
 }
 
 type recommendService struct {
@@ -255,6 +265,50 @@ func (s *recommendService) CountRecommended(ctx context.Context, unreadOnly bool
 		return 0, err
 	}
 	return len(allEntries), nil
+}
+
+// ListRecommendedFolded 返回推荐折叠页脚：推荐候选口径（7 天窗、未静音、未标 interested/not_interested）
+// 下被自动化规则折叠的条目（folded=1，不要求 read=0），按发布时间倒序分页；limit 沿用推荐列表上限（默认 50、最多 100），
+// 候选上限与推荐候选一致取 500。
+func (s *recommendService) ListRecommendedFolded(ctx context.Context, limit, offset int) (*RecommendFoldedResult, error) {
+	if limit <= 0 {
+		limit = recommendListDfltLimit
+	}
+	if limit > recommendListMaxLimit {
+		limit = recommendListMaxLimit
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	now := s.now()
+	since := now.Add(-recommendCandidateWindow)
+	candidates, err := s.entries.ListRecommendedFoldedCandidates(ctx, since, recommendCandidateLimit)
+	if err != nil {
+		return nil, err
+	}
+	total := len(candidates)
+	entries := make([]model.Entry, 0)
+	if offset < total {
+		end := offset + limit
+		if end > total {
+			end = total
+		}
+		for _, c := range candidates[offset:end] {
+			entries = append(entries, c.Entry)
+		}
+	}
+	return &RecommendFoldedResult{Entries: entries, Total: total}, nil
+}
+
+// CountRecommendedFolded 与 ListRecommendedFolded 同口径：同样取 500 条候选后计数，避免 SQL 与列表口径漂移。
+func (s *recommendService) CountRecommendedFolded(ctx context.Context) (int, error) {
+	now := s.now()
+	since := now.Add(-recommendCandidateWindow)
+	candidates, err := s.entries.ListRecommendedFoldedCandidates(ctx, since, recommendCandidateLimit)
+	if err != nil {
+		return 0, err
+	}
+	return len(candidates), nil
 }
 
 // scoreEntry 单条打分（§2.2）：画像空走基础公式；有判定走判定公式；无判定走无判定公式。

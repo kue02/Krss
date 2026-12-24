@@ -216,6 +216,64 @@ func TestEntryRepository_ListRecommendedCandidates(t *testing.T) {
 	require.True(t, ids[clean.ID], "干净条目应进候选")
 }
 
+// TestEntryRepository_ListRecommendedFoldedCandidates 推荐折叠页脚：7 天窗内、未静音、未标 interested/not_interested、
+// 且 folded=1 的条目（fold 会把 read 置 1，不能要求 read=0）。
+func TestEntryRepository_ListRecommendedFoldedCandidates(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := repository.NewEntryRepository(db)
+	ctx := context.Background()
+	feedID := testutil.SeedFeed(t, db, model.Feed{Title: "F", URL: "u"})
+
+	seed := func(url string, mutate func(*model.Entry)) model.Entry {
+		e := newFeedbackEntry(t, repo, feedID, url, "https://example.com/"+url)
+		mutate(&e)
+		_, err := db.ExecContext(ctx,
+			`UPDATE entries SET read = ?, muted = ?, folded = ?, interested = ?, not_interested = ? WHERE id = ?`,
+			boolToIntForTest(e.Read), boolToIntForTest(e.Muted), boolToIntForTest(e.Folded),
+			boolToIntForTest(e.Interested), boolToIntForTest(e.NotInterested), e.ID)
+		require.NoError(t, err)
+		return e
+	}
+	validRead1 := seed("valid-read1", func(e *model.Entry) { e.Read = true; e.Folded = true })
+	validRead0 := seed("valid-read0", func(e *model.Entry) { e.Folded = true })
+	muted := seed("muted", func(e *model.Entry) { e.Read = true; e.Folded = true; e.Muted = true })
+	interested := seed("interested", func(e *model.Entry) { e.Read = true; e.Folded = true; e.Interested = true })
+	notInterested := seed("not-interested", func(e *model.Entry) { e.Read = true; e.Folded = true; e.NotInterested = true })
+	unfolded := seed("unfolded", func(e *model.Entry) { e.Read = true })
+	stale := seed("stale", func(e *model.Entry) { e.Read = true; e.Folded = true })
+
+	// 显式写发布时间：validRead1 最新、validRead0 第二新，stale 超出 7 天窗。
+	now := time.Now()
+	for id, ts := range map[int64]time.Time{
+		validRead1.ID:    now.Add(-1 * time.Hour),
+		validRead0.ID:    now.Add(-2 * time.Hour),
+		muted.ID:         now.Add(-3 * time.Hour),
+		interested.ID:    now.Add(-4 * time.Hour),
+		notInterested.ID: now.Add(-5 * time.Hour),
+		unfolded.ID:      now.Add(-6 * time.Hour),
+		stale.ID:         now.Add(-10 * 24 * time.Hour),
+	} {
+		_, err := db.ExecContext(ctx, `UPDATE entries SET published_at = ? WHERE id = ?`, ts.Format("2006-01-02 15:04:05"), id)
+		require.NoError(t, err)
+	}
+
+	since := now.Add(-7 * 24 * time.Hour)
+	candidates, err := repo.ListRecommendedFoldedCandidates(ctx, since, 500)
+	require.NoError(t, err)
+	require.Len(t, candidates, 2, "只应包含 7 天窗内未静音/未反馈的折叠条目")
+	require.Equal(t, validRead1.ID, candidates[0].Entry.ID, "应按发布时间倒序")
+	require.Equal(t, validRead0.ID, candidates[1].Entry.ID)
+	require.True(t, candidates[0].Entry.Folded)
+	require.True(t, candidates[0].Entry.Read, "fold 动作已把 read 置 1，仍应计入")
+	require.Equal(t, "F", candidates[0].FeedTitle)
+
+	// limit 生效。
+	limited, err := repo.ListRecommendedFoldedCandidates(ctx, since, 1)
+	require.NoError(t, err)
+	require.Len(t, limited, 1)
+	require.Equal(t, validRead1.ID, limited[0].Entry.ID)
+}
+
 // TestEntryRepository_ListRecommendedAll 全部过滤（unreadOnly=false）：7 天窗内未读+已读全部条目，
 // 仅排除 muted/folded；interested / not_interested 只是标记仍保留，与列表「全部」语义一致。
 func TestEntryRepository_ListRecommendedAll(t *testing.T) {

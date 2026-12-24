@@ -343,7 +343,7 @@ func isFoldedOnlyQuery(c echo.Context) bool {
 // @Param starredOnly query bool false "Only return starred entries"
 // @Param includeMuted query bool false "Include entries muted by filter rules"
 // @Param mutedOnly query bool false "Only return entries muted by filter rules"
-// @Param foldedOnly query bool false "Only return entries folded by filter rules"
+// @Param foldedOnly query bool false "Only return entries folded by filter rules (for recommended: 7-day recommended-scope folded entries)"
 // @Param limit query int false "Limit the number of entries (default 50)"
 // @Param offset query int false "Offset for pagination"
 // @Success 200 {object} entryListResponse
@@ -351,9 +351,11 @@ func isFoldedOnlyQuery(c echo.Context) bool {
 // @Router /entries [get]
 func (h *EntryHandler) List(c echo.Context) error {
 	// 推荐视图 v1：contentType=recommended 走独立推荐服务，忽略 feedId/folderId 等其它筛选。
-	// 例外：foldedOnly 是「查看规则折叠条目」的回看查询，折叠条目本就不在推荐候选里，
-	// 走通用 all 折叠查询（推荐视图覆盖全部来源），不能拿推荐列表冒充折叠列表。
-	if strings.TrimSpace(c.QueryParam("contentType")) == "recommended" && !isFoldedOnlyQuery(c) {
+	// 折叠页脚（foldedOnly=true）走「推荐候选被规则折叠」专用查询（7 天窗、排除静音/已反馈）。
+	if strings.TrimSpace(c.QueryParam("contentType")) == "recommended" {
+		if isFoldedOnlyQuery(c) {
+			return h.listRecommendedFolded(c)
+		}
 		return h.listRecommended(c)
 	}
 
@@ -388,13 +390,10 @@ func (h *EntryHandler) List(c echo.Context) error {
 	}
 
 	if raw := c.QueryParam("contentType"); raw != "" {
-		// recommended + foldedOnly：推荐覆盖全部来源，折叠查询不按 contentType 过滤。
-		if raw != "recommended" {
-			if !isValidContentType(raw) {
-				return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
-			}
-			params.ContentType = &raw
+		if !isValidContentType(raw) {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
 		}
+		params.ContentType = &raw
 	}
 
 	if c.QueryParam("unreadOnly") == "true" {
@@ -463,24 +462,30 @@ func (h *EntryHandler) List(c echo.Context) error {
 	return c.JSON(http.StatusOK, response)
 }
 
+// parseRecommendPaging 解析推荐列表分页参数：limit 默认 50、最多 100；offset >= 0。
+func parseRecommendPaging(c echo.Context) (limit, offset int) {
+	limit = 50
+	if raw := c.QueryParam("limit"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 && parsed <= 100 {
+			limit = parsed
+		}
+	}
+	offset = 0
+	if raw := c.QueryParam("offset"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 {
+			offset = parsed
+		}
+	}
+	return limit, offset
+}
+
 // listRecommended 推荐视图列表：limit 默认 50、最多 100；返回挂载理由的条目 + 顶层推荐元信息。
 func (h *EntryHandler) listRecommended(c echo.Context) error {
 	if h.recommend == nil {
 		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend service unavailable"})
 	}
 	unreadOnly := parseBoolQuery(c.QueryParam("unreadOnly"))
-	limit := 50
-	if raw := c.QueryParam("limit"); raw != "" {
-		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 && parsed <= 100 {
-			limit = parsed
-		}
-	}
-	offset := 0
-	if raw := c.QueryParam("offset"); raw != "" {
-		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 {
-			offset = parsed
-		}
-	}
+	limit, offset := parseRecommendPaging(c)
 
 	result, err := h.recommend.ListRecommended(c.Request().Context(), limit, offset, unreadOnly)
 	if err != nil {
@@ -515,6 +520,29 @@ func (h *EntryHandler) listRecommended(c echo.Context) error {
 	})
 }
 
+// listRecommendedFolded 推荐视图折叠页脚：只返回推荐候选口径（7 天窗、未静音、未标 interested/not_interested）
+// 下被自动化规则折叠的条目（folded=1，不要求 read=0）；普通 entryListResponse，不分页上限与推荐列表一致。
+func (h *EntryHandler) listRecommendedFolded(c echo.Context) error {
+	if h.recommend == nil {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend service unavailable"})
+	}
+	limit, offset := parseRecommendPaging(c)
+	result, err := h.recommend.ListRecommendedFolded(c.Request().Context(), limit, offset)
+	if err != nil {
+		logger.Error("recommend folded list failed", "module", "handler", "action", "list", "resource", "entry", "result", "failed", "error", err)
+		return writeServiceError(c, err)
+	}
+	entries := make([]entryResponse, len(result.Entries))
+	for i, e := range result.Entries {
+		entries[i] = toEntryResponse(e)
+	}
+	return c.JSON(http.StatusOK, entryListResponse{
+		Entries: entries,
+		HasMore: offset+len(result.Entries) < result.Total,
+		Total:   result.Total,
+	})
+}
+
 // Count returns the total number of entries matching the same filters as List.
 // @Summary Count entries
 // @Description Get the total number of entries matching the list filters (no pagination).
@@ -529,17 +557,25 @@ func (h *EntryHandler) listRecommended(c echo.Context) error {
 // @Param hasThumbnail query bool false "Has thumbnail"
 // @Param includeMuted query bool false "Include muted"
 // @Param mutedOnly query bool false "Muted only"
-// @Param foldedOnly query bool false "Folded only"
+// @Param foldedOnly query bool false "Folded only (for recommended: 7-day recommended-scope folded entries)"
 // @Success 200 {object} entryCountResponse
 // @Failure 400 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Router /entries/count [get]
 func (h *EntryHandler) Count(c echo.Context) error {
 	// 推荐视图 v1：候选总数走独立推荐服务（切换器角标用）。
-	// 例外：foldedOnly 走通用 all 折叠查询，统计真实规则折叠条目。
-	if strings.TrimSpace(c.QueryParam("contentType")) == "recommended" && !isFoldedOnlyQuery(c) {
+	// 折叠页脚（foldedOnly=true）走「推荐候选被规则折叠」专用计数，与列表同口径。
+	if strings.TrimSpace(c.QueryParam("contentType")) == "recommended" {
 		if h.recommend == nil {
 			return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend service unavailable"})
+		}
+		if isFoldedOnlyQuery(c) {
+			total, err := h.recommend.CountRecommendedFolded(c.Request().Context())
+			if err != nil {
+				logger.Error("recommend folded count failed", "module", "handler", "action", "count", "resource", "entry", "result", "failed", "error", err)
+				return writeServiceError(c, err)
+			}
+			return c.JSON(http.StatusOK, entryCountResponse{Count: total})
 		}
 		unreadOnly := parseBoolQuery(c.QueryParam("unreadOnly"))
 		total, err := h.recommend.CountRecommended(c.Request().Context(), unreadOnly)
@@ -573,13 +609,10 @@ func (h *EntryHandler) Count(c echo.Context) error {
 		params.ViewID = &id
 	}
 	if raw := c.QueryParam("contentType"); raw != "" {
-		// recommended + foldedOnly：推荐覆盖全部来源，折叠查询不按 contentType 过滤。
-		if raw != "recommended" {
-			if !isValidContentType(raw) {
-				return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
-			}
-			params.ContentType = &raw
+		if !isValidContentType(raw) {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
 		}
+		params.ContentType = &raw
 	}
 	if c.QueryParam("unreadOnly") == "true" {
 		params.UnreadOnly = true
