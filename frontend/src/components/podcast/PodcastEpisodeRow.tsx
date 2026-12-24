@@ -21,6 +21,7 @@ import {
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
 import { EntryReasonChips } from "@/components/entry-list/EntryReasonChips";
+import { EntryBriefLine } from "@/components/entry-list/EntryBriefLine";
 import { ContentTypeBadge } from "@/components/ui/content-type-badge";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { useIsR18 } from "@/hooks/useIsR18";
@@ -129,8 +130,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
     ? formatRelativeTime(entry.publishedAt, t)
     : "";
   const hasMeta = Boolean(
-    showContentTypeBadge ||
-      feed?.title ||
+    feed?.title ||
       relativeTime ||
       durationLabel ||
       entry.hasTranscript,
@@ -200,14 +200,11 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
               "border-transparent bg-transparent",
               !isCurrent && "hover:bg-item-hover",
             )
-          : "border-border/50 bg-card shadow-sm hover:shadow-md",
+          : "border-border/60 bg-card hover:border-border hover:shadow-nf",
         compact ? "gap-2.5 p-2.5" : "gap-3.5 p-3 sm:gap-4 sm:p-3.5",
         // 选中态跟当前集走（暂停 / 刷新恢复后也保留），不只是正在播时；
         // 透明样式下选中只保留边框，不铺白底与投影。
-        isCurrent &&
-          (transparentEntryCards
-            ? "border-primary/35"
-            : "border-primary/35 bg-card shadow-nf"),
+        isCurrent && "border-primary/35",
       )}
       onClick={handleOpen}
     >
@@ -275,9 +272,6 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
 
           {hasMeta && (
             <div className="mt-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground sm:gap-1.5">
-              {showContentTypeBadge && (
-                <ContentTypeBadge type={feed?.type ?? "podcast"} />
-              )}
               {feed && !compact && (
                 <span className="hidden size-4 shrink-0 items-center justify-center rounded bg-secondary text-muted-foreground sm:flex">
                   <FeedIcon className="size-2.5" />
@@ -323,9 +317,14 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
             </div>
           )}
 
-          {/* 推荐视图混排：播客行也带推荐理由标签（普通视图 reasons 为空、不渲染） */}
-          {entry.reasons && entry.reasons.length > 0 && (
-            <div className="mt-1">
+          <EntryBriefLine entryId={entry.id} dimmed={entry.read} />
+          {/* 推荐视图混排：视图标签 + 推荐理由标签（画像行）；普通视图 reasons 为空、不渲染 */}
+          {(showContentTypeBadge ||
+            (entry.reasons && entry.reasons.length > 0)) && (
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              {showContentTypeBadge && (
+                <ContentTypeBadge type={feed?.type ?? "podcast"} />
+              )}
               <EntryReasonChips reasons={entry.reasons} />
             </div>
           )}

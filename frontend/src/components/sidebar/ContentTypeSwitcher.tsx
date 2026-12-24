@@ -154,11 +154,14 @@ export function ContentTypeSwitcher({
   );
   const visibleCount = visibleItems.length;
   const favoriteLabel = t("favorites.title");
-  const recommendedActive = contentType === "recommended";
+  // 收藏是独立一级视图：选中收藏时即使路由仍保留上次的内容类型（可能是 recommended），
+  // 推荐也不能再算「当前」，否则推荐 + 收藏会同时高亮。
+  const recommendedActive = !favoritesActive && contentType === "recommended";
   const RecommendedIcon = recommendedMeta.icon;
-  const activeMeta = recommendedActive
-    ? recommendedMeta
-    : contentTypeMeta[contentType as ContentType];
+  const activeMeta =
+    !favoritesActive && recommendedActive
+      ? recommendedMeta
+      : (contentTypeMeta[contentType as ContentType] ?? contentTypeMeta.article);
   const ActiveTypeIcon = activeMeta.icon;
   const activeIcon = favoritesActive ? (
     <BookmarkIcon className="size-[1.125rem]" />
@@ -311,7 +314,7 @@ export function ContentTypeSwitcher({
         Icon: RecommendedIcon,
         label: t(recommendedMeta.labelKey),
         count: recommendedCount,
-        active: !pluginActive && recommendedActive,
+        active: !pluginActive && !favoritesActive && recommendedActive,
         onPick: () => handlePick("recommended"),
         testId: "view-switcher-classic-item",
         dataActive: undefined as boolean | undefined,

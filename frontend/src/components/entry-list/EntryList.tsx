@@ -503,6 +503,10 @@ export function EntryList({
     "timeline",
     "cards",
   ];
+  /** 通知卡片样式：classic（目前样式，默认）/ modern（新样式：只显示标题） */
+  const notificationCardStyle =
+    useUISettingKey("notificationCardStyle") ?? "classic";
+  const notificationModern = notificationCardStyle === "modern";
   const isArticleHover = contentType === "article" && articleLayout === "hover";
   /**
    * 实验布局批：文章「缩略图列表」档（带 64×64 缩略图的紧凑行，无悬停浮层）。
@@ -637,6 +641,13 @@ export function EntryList({
       "cards";
     setUISetting("notificationLayout", next);
   }, [notificationLayout, notificationLayoutOrder]);
+  /** 通知视图顶栏：经典样式 ⇄ 新样式（只显示标题） */
+  const handleToggleNotificationCardStyle = useCallback(() => {
+    setUISetting(
+      "notificationCardStyle",
+      notificationCardStyle === "modern" ? "classic" : "modern",
+    );
+  }, [notificationCardStyle]);
   const articlePaneFrame = useUISettingKey("articlePaneFrame");
   const articlePaneStyle = articlePaneStyleForFrame(articlePaneFrame);
 
@@ -1256,6 +1267,7 @@ export function EntryList({
       (aiSettings?.entryBriefEnabled ?? true) &&
       (isSocialView ||
         isNotificationTimeline ||
+        isRecommendedView ||
         (contentType === "article" && !isArticlePlain)),
     targetLanguage,
     feedsById: feedsMap,
@@ -2151,6 +2163,7 @@ export function EntryList({
           feedUnreadCount={unreadCounts?.counts?.[entry.feedId]}
           notificationTimeBasis={timelineTimeBasis}
           notificationCollapse={timelineCollapse}
+          notificationModernStyle={notificationModern}
           podcastProgress={
             savedProgress
               ? {
@@ -2275,6 +2288,14 @@ export function EntryList({
           onToggleNotificationLayout={
             contentType === "notification"
               ? handleToggleNotificationLayout
+              : undefined
+          }
+          notificationCardStyle={
+            contentType === "notification" ? notificationCardStyle : undefined
+          }
+          onToggleNotificationCardStyle={
+            contentType === "notification"
+              ? handleToggleNotificationCardStyle
               : undefined
           }
           onToggleSidebar={onToggleSidebar}
@@ -2461,6 +2482,7 @@ export function EntryList({
                     timeBasis={timelineTimeBasis}
                     autoSingleSide={timelineAutoSingleSide}
                     bodyOnHover={notificationBodyOnHover}
+                    modernStyle={notificationModern}
                     autoTranslate={autoTranslate}
                     targetLanguage={targetLanguage}
                     onSelectableEntriesChange={setTimelineSelectableEntries}
@@ -2481,6 +2503,7 @@ export function EntryList({
                     timeBasis={timelineTimeBasis}
                     autoSingleSide={timelineAutoSingleSide}
                     bodyOnHover={notificationBodyOnHover}
+                    modernStyle={notificationModern}
                     autoTranslate={autoTranslate}
                     targetLanguage={targetLanguage}
                     onSelectableEntriesChange={setTimelineSelectableEntries}

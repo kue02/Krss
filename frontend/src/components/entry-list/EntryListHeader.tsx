@@ -9,6 +9,8 @@ import {
   LayoutGrid,
   LayoutList,
   MoreHorizontal,
+  Rows3,
+  TextQuote,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { RefreshStatus } from "@/api";
@@ -127,6 +129,9 @@ interface EntryListHeaderProps {
   onToggleNotificationLayout?: () => void;
   /** 顶栏按钮据此算「下一档」；长度 ≤1 时不渲染。 */
   notificationLayoutOrder?: Array<"timeline" | "cards">;
+  /** 通知视图卡片样式：classic（目前样式，默认）/ modern（新样式：只显示标题） */
+  notificationCardStyle?: "classic" | "modern";
+  onToggleNotificationCardStyle?: () => void;
   /**
    * 28-7：图片视图的「展示方式」切换（网格 ⇄ 悬停大图，两档循环）。
    * 同上，不传则不渲染。
@@ -195,6 +200,8 @@ export function EntryListHeader({
   notificationLayout,
   onToggleNotificationLayout,
   notificationLayoutOrder,
+  notificationCardStyle,
+  onToggleNotificationCardStyle,
   pictureLayout,
   onTogglePictureLayout,
   pictureLayoutOrder,
@@ -242,6 +249,10 @@ export function EntryListHeader({
   const nextNotificationLayoutKey: "timeline" | "cards" =
     notificationOrder[(currentNotificationIdx + 1) % notificationOrder.length] ??
     "cards";
+  /* 通知卡片样式：经典 ⇄ 新样式（新样式只显示标题） */
+  const showNotificationStyleToggle = Boolean(onToggleNotificationCardStyle);
+  const nextNotificationCardStyle =
+    notificationCardStyle === "modern" ? "classic" : "modern";
   /* 视频视图：网格 ⇄ 横向列表 两档切换 */
   const videoOrder: Array<"grid" | "list"> = ["grid", "list"];
   const showVideoToggle = Boolean(onToggleVideoLayout);
@@ -471,6 +482,24 @@ export function EntryListHeader({
               }}
             />
           ) : null}
+          {showNotificationStyleToggle ? (
+            <MobileActionSheetItem
+              icon={
+                nextNotificationCardStyle === "modern" ? (
+                  <Rows3 className="size-5" />
+                ) : (
+                  <TextQuote className="size-5" />
+                )
+              }
+              label={t(
+                `appearance_view.notification_card_style_to_${nextNotificationCardStyle}`,
+              )}
+              onClick={() => {
+                setMoreOpen(false);
+                onToggleNotificationCardStyle?.();
+              }}
+            />
+          ) : null}
           {showPictureToggle ? (
             <MobileActionSheetItem
               icon={
@@ -638,6 +667,28 @@ export function EntryListHeader({
               <LayoutGrid className="size-4" />
             ) : (
               <LayoutList className="size-4" />
+            )}
+          </button>
+        )}
+        {showNotificationStyleToggle && (
+          <button
+            type="button"
+            data-testid="notification-style-toggle"
+            onClick={onToggleNotificationCardStyle}
+            aria-label={t(
+              `appearance_view.notification_card_style_to_${nextNotificationCardStyle}`,
+            )}
+            {...{
+              title: t(
+                `appearance_view.notification_card_style_to_${nextNotificationCardStyle}`,
+              ),
+            }}
+            className="flex size-8 shrink-0 items-center justify-center rounded-full transition-colors duration-200 hover:bg-item-hover active:scale-95"
+          >
+            {nextNotificationCardStyle === "modern" ? (
+              <Rows3 className="size-4" />
+            ) : (
+              <TextQuote className="size-4" />
             )}
           </button>
         )}

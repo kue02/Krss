@@ -630,4 +630,35 @@ describe("ContentTypeSwitcher 收藏入口（合入主树）", () => {
     fireEvent.click(favorite);
     expect(onSelectFavorites).toHaveBeenCalledTimes(1);
   });
+
+  it("推荐选中的路由下切到收藏时只高亮收藏，不再同时点亮推荐（面板 + 经典）", async () => {
+    uiState.viewSwitcherStyle = "panel";
+    renderSwitcher(["recommended", "article", "favorites"], {
+      active: "recommended",
+      favoritesActive: true,
+    });
+    const trigger = screen.getByTestId("view-switcher-trigger");
+    expect(trigger.textContent).toContain("favorites.title");
+    fireEvent.click(trigger);
+    const board = await screen.findByTestId("view-switcher-board");
+    const items = within(board).getAllByTestId("view-switcher-board-item");
+    expect(items.map((el) => el.getAttribute("aria-pressed"))).toEqual([
+      "false",
+      "false",
+      "true",
+    ]);
+
+    cleanup();
+    uiState.viewSwitcherStyle = "classic";
+    renderSwitcher(["recommended", "article", "favorites"], {
+      active: "recommended",
+      favoritesActive: true,
+    });
+    const classic = screen.getByTestId("view-switcher-classic");
+    expect(
+      within(classic)
+        .getAllByRole("button")
+        .map((el) => el.getAttribute("aria-pressed")),
+    ).toEqual(["false", "false", "true"]);
+  });
 });

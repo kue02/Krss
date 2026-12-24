@@ -186,7 +186,7 @@ vi.mock("@/hooks/useUISettings", async () => {
     videoColumns: 4,
     videoLayout: "grid",
     contentPanelBackground: true,
-    transparentEntryCards: false,
+    transparentEntryCards: true,
     viewSwitcherStyle: "classic",
     viewSwitcherOverflow: "squeeze",
     uiScale: 1,
@@ -701,17 +701,17 @@ describe("AppearanceSettings 按视图设置", () => {
     );
   });
 
-  it("「条目透明悬浮样式（对比用）」：默认关，切到开写入 transparentEntryCards=true", () => {
+  it("「条目透明悬浮样式（对比用）」：默认开，切到关写入 transparentEntryCards=false", () => {
     render(<AppearanceSettings />);
 
     const row = rowOf("appearance_reading.transparent_entry_cards");
     expect(row.querySelector("[data-value]")?.getAttribute("data-value")).toBe(
-      "off",
+      "on",
     );
-    fireEvent.click(within(row).getByText("on"));
+    fireEvent.click(within(row).getByText("off"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith(
       "transparentEntryCards",
-      true,
+      false,
     );
   });
 

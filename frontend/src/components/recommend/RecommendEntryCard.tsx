@@ -24,6 +24,8 @@ interface RecommendEntryCardProps {
   /** 通知视图排布档 / 时间基准：推荐流里的通知卡片跟随通知视图的原生样式。 */
   notificationTimeBasis?: TimelineTimeBasis;
   notificationCollapse?: TimelineCollapse;
+  /** 通知新样式开关（跟随通知视图顶栏按钮） */
+  notificationModernStyle?: boolean;
   pictureMultiStack?: boolean;
   /** 推荐流已加载的图片条目画廊（与图片视图同一个灯箱，支持跨条目左右切图）。 */
   pictureGallery?: LightboxGalleryItem[];
@@ -65,6 +67,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
   notificationExpandLong = false,
   notificationTimeBasis = "published",
   notificationCollapse = "2",
+  notificationModernStyle = false,
   pictureMultiStack = true,
   pictureGallery,
   videoLayout = "grid",
@@ -140,6 +143,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
           feedUnreadCount={feedUnreadCount}
           timeBasis={notificationTimeBasis}
           collapse={notificationCollapse}
+          modernStyle={notificationModernStyle}
           onSelectFeedFromEntry={onSelectFeedFromEntry}
           isMobile={isMobile}
           onMarkAboveEntry={onMarkAboveEntry}

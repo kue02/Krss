@@ -63,6 +63,8 @@ export type ArticleLayout = "list" | "inoreader" | "rows" | "hover";
  *   cards    = 卡片流（日期分组 + 单列/宽屏两列轻卡片）
  */
 export type NotificationLayout = "timeline" | "cards";
+/** 通知卡片样式：classic = 目前的摘要 + 展开全文；modern = 只显示标题 + 一句话摘要 + 居中「展开 ▾」 */
+export type NotificationCardStyle = "classic" | "modern";
 
 /**
  * 文章视图正文面板的推入方向（对所有文章布局生效，含 hover）：
@@ -207,9 +209,9 @@ interface UISettings {
    */
   contentPanelBackground: boolean;
   /**
-   * 条目透明悬浮样式（2026-12-24 临时对比设置，默认关 = 现状）：
+   * 条目透明悬浮样式（2026-12-24 临时对比设置，默认开）：
    * 开 = 视频 / 播客 / 通知 / 推荐视图的卡片也像社交媒体条目一样默认透明、悬浮才显示背景；
-   * 关 = 各视图保持原有卡片样式（视频/播客/通知/推荐多为 bg-card 卡片）。
+   * 关 = 视频 / 播客回到「只留一条边框」的轻卡片（对齐通知视图关闭态），其余保持原有卡片样式。
    * 仅用于对比两种视觉方向，之后可能删除。
    */
   transparentEntryCards: boolean;
@@ -291,6 +293,8 @@ interface UISettings {
   notificationBodyOnHover: boolean;
   /** 通知视图排布：timeline = 时间轴（默认）；cards = 卡片流。 */
   notificationLayout: NotificationLayout;
+  /** 通知卡片样式：classic = 目前的样式（默认）；modern = 新样式（只显示标题） */
+  notificationCardStyle: NotificationCardStyle;
   /**
    * 文章视图第二栏的排布：
    *  list = 传统三栏（默认）；inoreader = 列表（图片悬停大图去掉悬停，静态行）；
@@ -637,6 +641,7 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "pictureLayout",
   "articleLayout",
   "notificationLayout",
+  "notificationCardStyle",
   "articlePushDirection",
   "articleCoverList",
   // 正文字体颜色 / 加粗色 / 字重：改动在阅读区当场可见，不必弹「已保存」
@@ -1014,8 +1019,8 @@ export const defaultUISettings: UISettings = {
   sidebarVisible: true,
   // 内容区白色卡片底：默认开 = 现状；关掉只把背景改透明，阴影保留
   contentPanelBackground: true,
-  // 条目透明悬浮样式（对比用）：默认关 = 各视图保持现有卡片样式
-  transparentEntryCards: false,
+  // 条目透明悬浮样式（对比用）：默认开 = 透明悬浮；关闭时视频 / 播客只留边框
+  transparentEntryCards: true,
   // 视图切换器：默认经典（分段胶囊 / 贴底通栏）
   viewSwitcherStyle: "classic",
   // 视图切换放不下：默认挤压（全部挤在一行等分，不滑动不换行；即原经典默认样式）
@@ -1043,6 +1048,7 @@ export const defaultUISettings: UISettings = {
   hoverMultiImage: { rowWheel: true, floatWheel: false, hSwipe: false },
   notificationBodyOnHover: false,
   notificationLayout: "timeline",
+  notificationCardStyle: "classic",
   articleLayout: "list",
   articlePushDirection: "right",
   articleCoverList: false,

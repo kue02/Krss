@@ -14,6 +14,7 @@ import { NotificationBodyPreview } from "./NotificationBodyPreview";
 import { SelectableEntryRow } from "./SelectableEntryRow";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
 import { EntryBriefLine } from "./EntryBriefLine";
+import { NotificationModernExpandButton } from "./NotificationModernExpandButton";
 import { QualityBadges } from "./quality-badges";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
@@ -202,6 +203,8 @@ interface TimelineCardProps {
   onCollapse: (entryId: string) => void;
   autoTranslate: boolean;
   targetLanguage: string;
+  /** 通知新样式：只显示标题 + 一句话摘要 + 居中的「展开 ▾」，展开后正文不设固定高度 */
+  modernStyle?: boolean;
 }
 
 /** 24-8：时间线内展开的正文容器默认高度 */
@@ -290,6 +293,7 @@ const TimelineCard = memo(function TimelineCard({
   onCollapse,
   autoTranslate,
   targetLanguage,
+  modernStyle = false,
 }: TimelineCardProps) {
   const { t } = useTranslation();
   const [iconError, setIconError] = useState(false);
@@ -355,8 +359,8 @@ const TimelineCard = memo(function TimelineCard({
   // 口径与社交视图的 scrollHeight > 300 + 8 等价 —— 读的是同一段预览 DOM 的 scrollHeight，
   // 不摘 clamp、不改视觉、不挂常驻 observer（只量两次）。
   useEffect(() => {
-    // 29-1：悬停档下卡片里没有正文预览，不量自然高度、不判截断（不生效且不报错）
-    if (bodyOnHover) return undefined;
+    // 29-1：悬停档 / 新样式下卡片里没有正文预览，不量自然高度、不判截断（不生效且不报错）
+    if (bodyOnHover || modernStyle) return undefined;
     const node2 = bodyRef.current;
     if (onNaturalHeightChange) {
       const report = () => onNaturalHeightChange(entry.id, node2?.scrollHeight ?? 0);
@@ -364,10 +368,13 @@ const TimelineCard = memo(function TimelineCard({
       return observeMeasureWhenVisible(node2, report);
     }
     return undefined;
-  }, [entry.id, previewText, clampLines, onNaturalHeightChange, bodyOnHover]);
+  }, [entry.id, previewText, clampLines, onNaturalHeightChange, bodyOnHover, modernStyle]);
   useEffect(() => {
-    // 29-1：悬停档下卡片里没有正文预览，不判截断
-    if (bodyOnHover) return undefined;
+    // 29-1：悬停档 / 新样式下卡片里没有正文预览，不判截断
+    if (bodyOnHover || modernStyle) {
+      setIsClipped(false);
+      return undefined;
+    }
     const node2 = bodyRef.current;
     // 「长贴自动展开」命中的条目不再钳制：截断判定直接回短贴，展开按钮也不出
     if (!node2 || clampLines === null || autoExpandLongEntry) {
@@ -377,16 +384,16 @@ const TimelineCard = memo(function TimelineCard({
     const measure = () => setIsClipped(node2.scrollHeight > node2.clientHeight + 1);
     // 第四十三批：只在卡片接近视口时测量，离屏卡不再强制布局
     return observeMeasureWhenVisible(node2, measure);
-  }, [previewText, clampLines, autoExpandLongEntry, bodyOnHover]);
+  }, [previewText, clampLines, autoExpandLongEntry, bodyOnHover, modernStyle]);
 
   const effectiveClampLines = autoExpandLongEntry ? null : clampLines;
   const canExpand = effectiveClampLines !== null;
-  const showToggle = canExpand && (isClipped || expanded);
+  // 新样式：只显示标题，只要有正文就常驻「展开」；经典样式维持截断才出。
+  const hasFullContent = !!entry.content?.trim();
+  const showToggle = modernStyle ? hasFullContent : canExpand && (isClipped || expanded);
   const feedName = feed?.title || t("entry.unknown_feed");
   /* 52-4：点卡片的「源名 / 图标」→ 第一栏选中该订阅（与条目列表同一份行为） */
   const { sourceProps } = useEntrySourceJump(feed, onSelectFeedFromEntry);
-  // 24-8：展开态是「正文级完整渲染」而不是去掉 clamp —— 有全文才进展开容器
-  const hasFullContent = !!entry.content?.trim();
 
   // 24-8：右下角手柄拖高度（钳制 200 ~ 70vh），每条记自己的高度
   const handleResizeStart = useCallback(
@@ -429,6 +436,7 @@ const TimelineCard = memo(function TimelineCard({
         <div
           data-entry-id={entry.id}
           data-timeline-card={node}
+          data-notification-style={modernStyle ? "modern" : undefined}
           data-timeline-side={side}
           data-body-on-hover={bodyOnHover ? "true" : undefined}
           onClick={() => onSelect(entry.id)}
@@ -559,11 +567,15 @@ const TimelineCard = memo(function TimelineCard({
                   <div
                     ref={bodyRef}
                     data-timeline-full={entry.id}
-                    data-timeline-full-height={fullHeight}
+                    data-timeline-full-height={modernStyle ? undefined : fullHeight}
+                    data-notification-modern-full={modernStyle ? "true" : undefined}
                     onClick={(event) => event.stopPropagation()}
-                    className="relative overflow-y-auto rounded-lg border border-border/60"
+                    className={cn(
+                      "relative rounded-lg border border-border/60",
+                      !modernStyle && "overflow-y-auto",
+                    )}
                     data-timeline-reader={entry.id}
-                    style={{ height: fullHeight }}
+                    style={modernStyle ? undefined : { height: fullHeight }}
                   >
                     {/* 39-1：这里挂的是**完整的正文页**（`EntryContent` 内嵌模式）——
                         工具栏（星标/已读/AI摘要/翻译/原网站/阅读模式/打开原文）、AI 摘要框、
@@ -590,83 +602,103 @@ const TimelineCard = memo(function TimelineCard({
                         containerRef={bodyRef}
                       />
                     </Suspense>
-                    <EntryToc scrollNode={bodyRef.current} entryId={entry.id} />
+                    {/* 新样式展开正文无固定高度/无内部滚动容器，目录无法作为滚动节点定位；隐藏避免点目录无反应 */}
+                    {!modernStyle && <EntryToc scrollNode={bodyRef.current} entryId={entry.id} />}
                   </div>
-                  <span
-                    data-timeline-resize={entry.id}
-                    title={t("timeline.resize_hint")}
-                    onPointerDown={handleResizeStart}
-                    onClick={(event) => event.stopPropagation()}
-                    className="absolute bottom-1.5 right-1.5 cursor-ns-resize select-none text-[12px] tracking-[-2px] text-muted-foreground transition-colors duration-200 hover:text-foreground"
-                  >
-                    ⋰
-                  </span>
+                  {!modernStyle && (
+                    <span
+                      data-timeline-resize={entry.id}
+                      title={t("timeline.resize_hint")}
+                      onPointerDown={handleResizeStart}
+                      onClick={(event) => event.stopPropagation()}
+                      className="absolute bottom-1.5 right-1.5 cursor-ns-resize select-none text-[12px] tracking-[-2px] text-muted-foreground transition-colors duration-200 hover:text-foreground"
+                    >
+                      ⋰
+                    </span>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  data-timeline-collapse={entry.id}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onCollapse(entry.id);
-                  }}
-                  className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground transition-colors duration-200 hover:text-foreground"
-                >
-                  <ChevronUp className="size-3.5" />
-                  {t("timeline.collapse")}
-                </button>
+                {modernStyle ? (
+                  <NotificationModernExpandButton
+                    entryId={entry.id}
+                    expanded
+                    onToggle={() => onCollapse(entry.id)}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    data-timeline-collapse={entry.id}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onCollapse(entry.id);
+                    }}
+                    className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground transition-colors duration-200 hover:text-foreground"
+                  >
+                    <ChevronUp className="size-3.5" />
+                    {t("timeline.collapse")}
+                  </button>
+                )}
               </div>
             </div>
           ) : (
             <>
-              {/* 正文预览：折叠态 clamp 到设置的行数。
+              {/* 正文预览：折叠态 clamp 到设置的行数（新样式只显示标题，不渲染摘要）。
                   容器**常驻**（即使 previewText 为空串）—— 否则离屏卡
                   `previewText=""` 时容器不挂，`useInView` 的 ref 永远观察不到，
                   视口内也永远不会补算正文。离屏卡靠 content-visibility 按 140px 估算。 */}
-              <div
-                ref={(node) => {
-                  bodyRef.current = node;
-                  previewInViewRef.current = node;
-                }}
-                data-timeline-body={
-                  effectiveClampLines === null ? "full" : String(effectiveClampLines)
-                }
-                className={cn(
-                  "mt-1 text-[12.5px] leading-5 text-muted-foreground wrap-anywhere",
-                  !isUnread && "text-muted-foreground/70",
-                )}
-                style={
-                  effectiveClampLines !== null && !expanded
-                    ? {
-                        display: "-webkit-box",
-                        WebkitBoxOrient: "vertical",
-                        WebkitLineClamp: effectiveClampLines,
-                        overflow: "hidden",
-                      }
-                    : undefined
-                }
-              >
-                {previewText}
-              </div>
+              {!modernStyle && (
+                <div
+                  ref={(node) => {
+                    bodyRef.current = node;
+                    previewInViewRef.current = node;
+                  }}
+                  data-timeline-body={
+                    effectiveClampLines === null ? "full" : String(effectiveClampLines)
+                  }
+                  className={cn(
+                    "mt-1 text-[12.5px] leading-5 text-muted-foreground wrap-anywhere",
+                    !isUnread && "text-muted-foreground/70",
+                  )}
+                  style={
+                    effectiveClampLines !== null && !expanded
+                      ? {
+                          display: "-webkit-box",
+                          WebkitBoxOrient: "vertical",
+                          WebkitLineClamp: effectiveClampLines,
+                          overflow: "hidden",
+                        }
+                      : undefined
+                  }
+                >
+                  {previewText}
+                </div>
+              )}
 
               {/* 展开/收起：就地展开，不跳轴（节点钉在卡片顶部，长的部分往下长） */}
-              {showToggle && (
-                <button
-                  type="button"
-                  data-timeline-expand={entry.id}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onToggleExpand(entry.id);
-                  }}
-                  className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground transition-colors duration-200 hover:text-foreground"
-                >
-                  {expanded ? (
-                    <ChevronUp className="size-3.5" />
-                  ) : (
-                    <ChevronDown className="size-3.5" />
-                  )}
-                  {expanded ? t("timeline.collapse") : t("timeline.expand")}
-                </button>
-              )}
+              {showToggle &&
+                (modernStyle ? (
+                  <NotificationModernExpandButton
+                    entryId={entry.id}
+                    expanded={false}
+                    onToggle={() => onToggleExpand(entry.id)}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    data-timeline-expand={entry.id}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onToggleExpand(entry.id);
+                    }}
+                    className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground transition-colors duration-200 hover:text-foreground"
+                  >
+                    {expanded ? (
+                      <ChevronUp className="size-3.5" />
+                    ) : (
+                      <ChevronDown className="size-3.5" />
+                    )}
+                    {expanded ? t("timeline.collapse") : t("timeline.expand")}
+                  </button>
+                ))}
             </>
           )}
           </R18Blur>
@@ -760,6 +792,8 @@ export interface NotificationTimelineProps {
   onSelectableEntriesChange?: (entries: Entry[]) => void;
   /** 暴露命令式句柄：通知视图本身不虚拟整列，j/k 跨段时要先挂载目标段 */
   handleRef?: React.MutableRefObject<NotificationTimelineHandle | null>;
+  /** 通知新样式：只显示标题 + 一句话摘要 + 居中的「展开 ▾」，展开后正文不设固定高度 */
+  modernStyle?: boolean;
 }
 
 
@@ -862,7 +896,7 @@ export function NotificationTimeline({
   onCloseEntry,
   granularity,
   collapse,
-  autoExpandLong = false,
+  autoExpandLong: autoExpandLongRaw = false,
   timeBasis,
   autoSingleSide = true,
   autoTranslate,
@@ -871,8 +905,11 @@ export function NotificationTimeline({
   onSelectableEntriesChange,
   onSelectFeedFromEntry,
   handleRef,
+  modernStyle = false,
 }: NotificationTimelineProps) {
   const { t, i18n } = useTranslation();
+  // 新样式不做「长贴自动展开」：否则长通知一进列表就整篇撑开，与只显示标题的初衷相悖
+  const autoExpandLong = autoExpandLongRaw && !modernStyle;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const width = useContainerWidth(containerRef);
   const singleSide = autoSingleSide && isSingleSideWidth(width);
@@ -979,7 +1016,7 @@ export function NotificationTimeline({
     query.addEventListener("change", onChange);
     return () => query.removeEventListener("change", onChange);
   }, []);
-  const hoverMode = bodyOnHover && !coarsePointer;
+  const hoverMode = bodyOnHover && !coarsePointer && !modernStyle;
 
   /**
    * 悬停浮块状态 —— 卡片 enter 立开（锚点取 mouseenter 事件自带的坐标：
@@ -1579,15 +1616,22 @@ export function NotificationTimeline({
             node={row.node}
             bucketCount={row.bucketCount}
             clampLines={clampLines}
-            autoExpandLongEntry={hoverMode ? false : isAutoExpanded(entry.id)}
-            onNaturalHeightChange={hoverMode ? undefined : handleNaturalHeightChange}
-            expanded={
-              hoverMode
-                ? false
-                : expandedEntries.has(entry.id) ||
-                  entry.id === selectedEntryId ||
-                  isAutoExpanded(entry.id)
+            autoExpandLongEntry={
+              hoverMode || modernStyle ? false : isAutoExpanded(entry.id)
             }
+            onNaturalHeightChange={
+              hoverMode || modernStyle ? undefined : handleNaturalHeightChange
+            }
+            expanded={
+              modernStyle
+                ? expandedEntries.has(entry.id)
+                : hoverMode
+                  ? false
+                  : expandedEntries.has(entry.id) ||
+                    entry.id === selectedEntryId ||
+                    isAutoExpanded(entry.id)
+            }
+            modernStyle={modernStyle}
             onToggleExpand={toggleEntry}
             onSelect={handleSelect}
             onSelectFeedFromEntry={onSelectFeedFromEntry}
