@@ -39,10 +39,10 @@ function FavoriteAccountAvatar({ account }: { account: FavoriteAccountInfo }) {
       className="relative flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-full bg-secondary text-[9px] font-semibold text-muted-foreground"
       aria-hidden="true"
     >
-      {account.kind === "public" ? (
-        <Globe className="size-3" />
-      ) : account.name.trim() ? (
+      {account.name.trim() ? (
         account.name.trim().slice(0, 1).toUpperCase()
+      ) : account.kind === "public" ? (
+        <Globe className="size-3" />
       ) : (
         <UserRound className="size-3" />
       )}

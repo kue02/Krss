@@ -186,6 +186,7 @@ vi.mock("@/hooks/useUISettings", async () => {
     videoColumns: 4,
     videoLayout: "grid",
     contentPanelBackground: true,
+    transparentEntryCards: false,
     viewSwitcherStyle: "classic",
     viewSwitcherOverflow: "squeeze",
     uiScale: 1,
@@ -688,7 +689,7 @@ describe("AppearanceSettings 按视图设置", () => {
     }
   });
 
-  it("新增「第三栏白色背景」设置：默认开，切到关写入 contentPanelBackground=false", () => {
+  it("「内容区白色背景」设置：默认开，切到关写入 contentPanelBackground=false", () => {
     render(<AppearanceSettings />);
 
     const row = rowOf("appearance_reading.content_panel_background");
@@ -697,6 +698,20 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(uiMocks.setUISetting).toHaveBeenCalledWith(
       "contentPanelBackground",
       false,
+    );
+  });
+
+  it("「条目透明悬浮样式（对比用）」：默认关，切到开写入 transparentEntryCards=true", () => {
+    render(<AppearanceSettings />);
+
+    const row = rowOf("appearance_reading.transparent_entry_cards");
+    expect(row.querySelector("[data-value]")?.getAttribute("data-value")).toBe(
+      "off",
+    );
+    fireEvent.click(within(row).getByText("on"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith(
+      "transparentEntryCards",
+      true,
     );
   });
 

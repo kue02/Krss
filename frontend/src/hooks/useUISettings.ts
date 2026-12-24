@@ -200,11 +200,19 @@ interface UISettings {
   entryColWidth: number;
   sidebarVisible: boolean;
   /**
-   * 第三栏（正文栏）白色背景（2026-12-23 用户需求，默认开 = 现状）：
-   * 开 = 正文栏是一张 bg-card 白色圆角卡片（带阴影，浮在页面底色上）；
-   * 关 = 正文栏背景透明，阴影保留，透出页面底色。作用于桌面三栏/覆盖模式的正文卡片。
+   * 内容区白色背景（2026-12-23 用户需求，默认开 = 现状）：
+   * 开 = 内容面板是一张 bg-card 白色圆角卡片（带阴影，浮在页面底色上）；
+   * 关 = 内容面板背景透明，阴影保留，透出页面底色。
+   * 对所有桌面视图生效：经典三栏、两栏（hideList）、覆盖（coverList）与内联（inlineContent）。
    */
   contentPanelBackground: boolean;
+  /**
+   * 条目透明悬浮样式（2026-12-24 临时对比设置，默认关 = 现状）：
+   * 开 = 视频 / 播客 / 通知 / 推荐视图的卡片也像社交媒体条目一样默认透明、悬浮才显示背景；
+   * 关 = 各视图保持原有卡片样式（视频/播客/通知/推荐多为 bg-card 卡片）。
+   * 仅用于对比两种视觉方向，之后可能删除。
+   */
+  transparentEntryCards: boolean;
   /** 视图切换器样式（见 ViewSwitcherStyle）：桌面侧栏与移动端底栏共用。 */
   viewSwitcherStyle: ViewSwitcherStyle;
   /** 视图切换放不下时的排布方式（见 ViewSwitcherOverflow）：横滑、挤压或换行（仅桌面经典样式）。 */
@@ -668,8 +676,10 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "tocSide",
   "tocOffsetY",
   "tocPinned",
-  // 第三栏白色背景：开关一按正文栏马上去掉/恢复白底，效果当场可见
+  // 内容区白色背景：开关一按所有视图的内容面板马上去掉/恢复白底，效果当场可见
   "contentPanelBackground",
+  // 条目透明悬浮样式（对比用）：切换后视频/播客/通知/推荐卡片立即换样
+  "transparentEntryCards",
   // 视图切换器样式：切「经典 / 面板」时侧栏与移动底栏当场换样，不必弹保存提示
   "viewSwitcherStyle",
   // 视图切换排布：横滑 / 换行当场生效，不必弹保存提示
@@ -1002,8 +1012,10 @@ export const defaultUISettings: UISettings = {
   feedColWidth: 256,
   entryColWidth: 336,
   sidebarVisible: true,
-  // 第三栏（正文栏）白色卡片底：默认开 = 现状；关掉只把背景改透明，阴影保留
+  // 内容区白色卡片底：默认开 = 现状；关掉只把背景改透明，阴影保留
   contentPanelBackground: true,
+  // 条目透明悬浮样式（对比用）：默认关 = 各视图保持现有卡片样式
+  transparentEntryCards: false,
   // 视图切换器：默认经典（分段胶囊 / 贴底通栏）
   viewSwitcherStyle: "classic",
   // 视图切换放不下：默认挤压（全部挤在一行等分，不滑动不换行；即原经典默认样式）

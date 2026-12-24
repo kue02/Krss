@@ -22,6 +22,7 @@ import { useEntry, useMarkAsRead, useMarkAsStarred } from "@/hooks/useEntries";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useEntryMeta } from "@/hooks/useEntryMeta";
 import { useAISettings } from "@/hooks/useAISettings";
+import { useUISettingKey } from "@/hooks/useUISettings";
 import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { marksReadOnOpen } from "@/lib/read-decision";
 import { useReadability } from "@/hooks/useReadability";
@@ -65,6 +66,7 @@ export function PodcastDetail({
   );
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
+  const contentPanelBackground = useUISettingKey("contentPanelBackground") ?? true;
   const { publishedLong } = useEntryMeta(entry);
   const [iconError, setIconError] = useState(false);
   const [showOriginalSite, setShowOriginalSite] = useState(false);
@@ -223,7 +225,10 @@ export function PodcastDetail({
 
   return (
     <div
-      className="flex h-full min-h-0 flex-col bg-background"
+      className={cn(
+        "flex h-full min-h-0 flex-col",
+        contentPanelBackground ? "bg-card" : "bg-background",
+      )}
       data-testid="podcast-detail"
     >
       {entry ? (

@@ -119,6 +119,10 @@ export interface FavoritePublicAccount {
   source: FavoriteSource;
   input: string;
   label: string;
+  /** 公开主页在平台上的真实昵称（添加/刷新时解析，失败时用 label 兜底） */
+  name?: string;
+  /** 公开主页在平台上的头像地址 */
+  avatar?: string;
   uid?: string;
   routes: string[];
   createdAt: string;

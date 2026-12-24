@@ -82,6 +82,7 @@ import { useInView } from "@/hooks/useInView";
 import { ArticleContent } from "@/components/ui/article-content";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
 import { QualityBadges } from "./quality-badges";
+import { ContentTypeBadge } from "@/components/ui/content-type-badge";
 import { resolveReadingFontPair } from "@/lib/reading-fonts";
 import { useMobileLongPress } from "@/hooks/useMobileLongPress";
 import type { Entry, Feed, Folder } from "@/types/api";
@@ -137,6 +138,8 @@ interface EntryListItemProps {
   fetchReadable?: boolean;
   /** 社交媒体视图下：长贴默认展开（按视图设置） */
   autoExpandLong?: boolean;
+  /** 推荐视图：来源/作者行显示所属视图/类型标签（普通视图不显示） */
+  showContentTypeBadge?: boolean;
   /** 24-5：右键「标记上方为已读」（父级按当前列表顺序算上面有哪些） */
   onMarkAboveEntry?: (entryId: string) => void;
   /**
@@ -353,6 +356,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
       deferSocialOffscreen = true,
       fetchReadable = false,
       autoExpandLong = false,
+      showContentTypeBadge = false,
       isMobile = false,
       onLongPress,
       onMarkAboveEntry,
@@ -717,7 +721,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
             }}
             className={cn(
               "group relative mx-auto mb-1 flex w-full max-w-[clamp(45ch,60vw,65ch)] cursor-pointer rounded-xl border border-transparent px-3 py-4 transition-colors duration-200",
-              isSelected ? "border-border/60 bg-card shadow-nf" : "hover:bg-item-hover",
+              isSelected ? "border-border/60" : "hover:bg-item-hover",
               unreadRowClass(isUnread, !!entry.starred, isSelected, unreadStyle),
             )}
             style={{ ...style, minHeight: SOCIAL_PLACEHOLDER_MIN_HEIGHT }}
@@ -748,7 +752,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                 // contain:layout 隔离内部布局（卡片自带绝对定位未读点/悬停操作条），
                 // 但不用 paint：paint 会裁掉卡片自绘阴影与 -left-0.5 溢出的未读圆点
                 "group relative mx-auto mb-1 flex w-full max-w-[clamp(45ch,60vw,65ch)] cursor-pointer rounded-xl border border-transparent px-3 py-4 transition-colors duration-200 [contain:layout]",
-                isSelected ? "border-border/60 bg-card shadow-nf" : "hover:bg-item-hover",
+                isSelected ? "border-border/60" : "hover:bg-item-hover",
                 unreadRowClass(isUnread, !!entry.starred, isSelected, unreadStyle),
               )}
               style={style}
@@ -829,6 +833,9 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                 <R18Blur active={r18}>
                 {/* 作者行：源名 · @handle · 时间（Folo 这里 select-none，拖选只作用于正文） */}
                 <div className="flex select-none flex-wrap items-center gap-x-1 leading-6">
+                  {showContentTypeBadge && (
+                    <ContentTypeBadge type={feed?.type ?? "social"} />
+                  )}
                   <span
                     {...sourceProps}
                     className={cn(
@@ -1162,7 +1169,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
               // 24-7：上下结构（来源行顶满 + 标题摘要/右图行），大图档保持纵向
               isLargeImage ? "flex flex-col gap-3" : "block",
               isSelected
-                ? "bg-item-hover/60 sm:border-border/60 sm:bg-card sm:shadow-nf"
+                ? "bg-item-hover/60 sm:border-border/60 sm:bg-transparent"
                 : "hover:bg-item-hover/50 sm:border-transparent sm:hover:bg-item-hover",
               // 对齐 Nextflux：已读且未加星标的卡片整体降透明度（只在「变灰」样式下；其余样式由 UnreadIndicator 表达）
               unreadRowClass(isUnread, !!entry.starred, isSelected, unreadStyle),
@@ -1227,6 +1234,9 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                   </span>
                 )}
               </UnreadIndicator>
+              {showContentTypeBadge && (
+                <ContentTypeBadge type={feed?.type ?? "article"} />
+              )}
               <MarqueeText
                 text={displayFeedName}
                 // 52-4：点源名 = 跳去这个订阅（MarqueeText 已透传事件到外层容器）

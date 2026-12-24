@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -57,6 +58,10 @@ type favoriteSyncRequest struct {
 	Source string `json:"source"`
 }
 
+type favoriteAccountRefreshRequest struct {
+	Source string `json:"source"`
+}
+
 type favoriteKindRequest struct {
 	// Kind = auto/video/article/picture/podcast/notification/social/other；auto 恢复自动识别，其余记为手动标注。
 	Kind string `json:"kind"`
@@ -83,6 +88,7 @@ func (h *FavoriteHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/favorites/status", h.Status)
 	g.GET("/favorites/count", h.Count)
 	g.POST("/favorites/sync", h.Sync)
+	g.POST("/favorites/accounts/:accountId/refresh", h.RefreshAccount)
 	g.GET("/favorites/public-accounts", h.PublicAccounts)
 	g.POST("/favorites/public-accounts", h.AddPublicAccount)
 	g.DELETE("/favorites/public-accounts/:accountId", h.DeletePublicAccount)
@@ -172,6 +178,24 @@ func (h *FavoriteHandler) Sync(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]any{"results": results})
 }
 
+// RefreshAccount 只刷新指定账号（Cookie 账号或公开主页来源）自己的收藏；
+// 公开主页账号会顺带刷新昵称/头像。不影响同来源其他账号的收藏。
+func (h *FavoriteHandler) RefreshAccount(c echo.Context) error {
+	var req favoriteAccountRefreshRequest
+	if err := c.Bind(&req); err != nil {
+		return Error(c, http.StatusBadRequest, "请求格式不正确")
+	}
+	accountID := strings.TrimSpace(c.Param("accountId"))
+	if accountID == "" {
+		return Error(c, http.StatusBadRequest, "账号 id 不合法")
+	}
+	result, err := h.service.SyncAccount(c.Request().Context(), req.Source, accountID)
+	if err != nil {
+		return writeFavoriteError(c, err)
+	}
+	return c.JSON(http.StatusOK, result)
+}
+
 // PublicAccounts 列出已配置的 RSSHub 公开主页/收藏夹来源。
 func (h *FavoriteHandler) PublicAccounts(c echo.Context) error {
 	accounts, err := h.service.ListPublicAccounts(c.Request().Context())
@@ -244,7 +268,7 @@ func writeFavoriteError(c echo.Context, err error) error {
 		return Error(c, http.StatusBadRequest, err.Error())
 	case errors.Is(err, service.ErrFavoritePublicInvalidInput), errors.Is(err, service.ErrFavoritePublicUnsupported):
 		return Error(c, http.StatusBadRequest, err.Error())
-	case errors.Is(err, service.ErrFavoritePublicAccountNotFound):
+	case errors.Is(err, service.ErrFavoritePublicAccountNotFound), errors.Is(err, service.ErrFavoriteAccountNotFound):
 		return Error(c, http.StatusNotFound, err.Error())
 	case errors.Is(err, service.ErrFavoriteLoginRequired):
 		return Error(c, http.StatusBadRequest, err.Error())

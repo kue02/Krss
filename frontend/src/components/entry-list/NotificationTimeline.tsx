@@ -453,9 +453,13 @@ const TimelineCard = memo(function TimelineCard({
             // 估算跳过布局/绘制；进入视口再由浏览器收敛到真实高度。
             "[content-visibility:auto] [contain-intrinsic-size:auto_140px]",
             "group relative cursor-pointer overflow-hidden rounded-[10px] border p-2.5 transition-[background-color,border-color,box-shadow,opacity] duration-200",
-            isSelected
-              ? "border-border/60 bg-card shadow-nf"
-              : "border-transparent hover:bg-item-hover",
+            // 展开态（直点 / 「展开全文」/ 长贴自动展开任一来源）外层统一：
+            // 无边框、无背景、无阴影，只留内嵌 reader 自己的描边；收起态维持原样。
+            expanded
+              ? "border-transparent bg-transparent shadow-none"
+              : isSelected
+                ? "border-border/60"
+                : "border-transparent hover:bg-item-hover",
             unreadRowClass(isUnread, !!entry.starred, isSelected, unreadStyle),
           )}
         >

@@ -93,6 +93,7 @@ import type {
   FavoritePublicAccountsResponse,
   FavoriteSource,
   FavoriteStatusResponse,
+  FavoriteSyncResult,
   FavoriteSyncResponse,
   SiteCredential,
 } from "@/types/favorites";
@@ -2538,6 +2539,22 @@ export async function syncFavorites(
   });
 }
 
+/** 只刷新一个收藏账号（Cookie 账号或公开主页来源）自己的收藏；公开主页会顺带刷新昵称头像。 */
+export async function syncFavoriteAccount(
+  source: FavoriteSource,
+  accountId: string,
+): Promise<FavoriteSyncResult> {
+  return request<FavoriteSyncResult>(
+    `/api/favorites/accounts/${encodeURIComponent(accountId)}/refresh`,
+    {
+      method: "POST",
+      body: JSON.stringify({ source }),
+      // 公开主页刷新可能串行/并发拉多个平台收藏夹（B站等），单独放宽超时，避免 30s 被前端先掐断。
+      timeoutMs: 180_000,
+    },
+  );
+}
+
 /** 手动标注收藏的内容形态（传 "auto" 恢复自动识别）。 */
 export async function updateFavoriteKind(
   id: string,
@@ -2593,7 +2610,7 @@ export async function listFavoritePublicAccounts(): Promise<FavoritePublicAccoun
 
 /** 添加公开主页来源（B站/知乎主页链接或 RSSHub 路由）。 */
 export async function addFavoritePublicAccount(payload: {
-  source: FavoriteSource;
+  source?: FavoriteSource;
   input: string;
   label?: string;
 }): Promise<FavoritePublicAccount> {

@@ -17,6 +17,7 @@ import {
   listFavorites,
   removeFavorite,
   saveSiteCredential,
+  syncFavoriteAccount,
   syncFavorites,
   updateFavoriteKind,
 } from "@/api";
@@ -131,6 +132,23 @@ export function useSyncFavorites() {
   });
 }
 
+/** 只刷新单个账号的收藏（独立 loading / 错误 toast 由调用方按账号维护）。 */
+export function useSyncFavoriteAccount() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      source,
+      accountId,
+    }: {
+      source: FavoriteSource;
+      accountId: string;
+    }) => syncFavoriteAccount(source, accountId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["favorites"] });
+    },
+  });
+}
+
 /** 手动标注收藏的内容形态（"auto" = 恢复自动识别）。 */
 export function useUpdateFavoriteKind() {
   const queryClient = useQueryClient();
@@ -216,7 +234,7 @@ export function useFavoritePublicAccounts(enabled = true) {
 export function useAddFavoritePublicAccount() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { source: FavoriteSource; input: string; label?: string }) =>
+    mutationFn: (payload: { source?: FavoriteSource; input: string; label?: string }) =>
       addFavoritePublicAccount(payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["favorites", "public-accounts"] });
