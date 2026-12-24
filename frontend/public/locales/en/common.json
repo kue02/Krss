@@ -1449,7 +1449,7 @@
     "inline_editing": "Editing:",
     "inline_close": "Close",
     "inline_hint": "Tap a heading, paragraph, quote, code block or table in the article to adjust it in place; turn the switch off to read normally.",
-    "role_default_hint": "Unset properties keep the default style; Reset restores this role's default style.",
+    "role_default_hint": "Unset properties keep the default style; reset buttons appear only for changed values.",
     "role_title": "Title",
     "role_meta": "Meta",
     "role_h2": "H2 headings",
@@ -1504,7 +1504,14 @@
     "role_reset_all": "Reset all",
     "role_reset_all_title": "Reset everything?",
     "role_reset_all_description": "Clears custom styles for every role (title, body, quote, code, table, image, link, bold and the rest) and restores the default appearance.",
-    "role_reset_all_confirm": "Reset all"
+    "role_reset_all_confirm": "Reset all",
+    "ui_font": "UI font",
+    "ui_font_hint": "Applies to sidebars, buttons, settings and other UI text; article appearance is set separately",
+    "font_mode_same": "Same font",
+    "font_mode_split": "Separate",
+    "role_font_chinese": "Chinese font",
+    "role_font_english": "English font",
+    "role_prop_fontFamilyCjk": "Chinese font"
   },
   "reading_font": {
     "theme_default": "Theme default",

@@ -14,6 +14,7 @@ export function ReadingRolePanel({
   role,
   value,
   onSetProp,
+  onSetProps,
   onReset,
   canReset,
   defaultOverrides,
@@ -21,6 +22,7 @@ export function ReadingRolePanel({
   role: ReadingRole;
   value: RoleStyle;
   onSetProp: (prop: RoleStyleKey, value: unknown) => void;
+  onSetProps?: (updates: Partial<Record<RoleStyleKey, unknown>>) => void;
   onReset: () => void;
   canReset: boolean;
   /** 随全局字号变化的动态默认值。 */
@@ -33,20 +35,19 @@ export function ReadingRolePanel({
         role={role}
         value={value}
         onSetProp={onSetProp}
+        onSetProps={onSetProps}
         defaultOverrides={defaultOverrides}
       />
       <div className="flex items-center justify-between gap-2 px-1">
         <p className="text-xs text-muted-foreground">
           {t("appearance_reading.role_default_hint")}
         </p>
-        <Button
-          size="sm"
-          variant="tertiary"
-          isDisabled={!canReset}
-          onPress={onReset}
-        >
-          {t("appearance_reading.role_reset")}
-        </Button>
+        {/* 只有该角色有修改过的值时才出现「恢复默认」；未修改不渲染禁用占位。 */}
+        {canReset ? (
+          <Button size="sm" variant="tertiary" onPress={onReset}>
+            {t("appearance_reading.role_reset")}
+          </Button>
+        ) : null}
       </div>
     </div>
   );

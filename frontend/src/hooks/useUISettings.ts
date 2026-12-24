@@ -32,6 +32,7 @@ import {
   sanitizeReadingStyle,
   type ReadingStyleSettings,
 } from "@/lib/reading-style";
+import { resolveReadingFontPair } from "@/lib/reading-fonts";
 
 export type CardImageSize = "none" | "small" | "large";
 export type ScrollReadOverride = "inherit" | "on" | "off";
@@ -426,6 +427,13 @@ interface UISettings {
   showLineNumbers: boolean;
   /** 界面整体缩放：改的是 rem 基准字号，1 = 标准（对应 16px） */
   uiScale: number;
+  /** 界面字体（英文/主字体 token）："" = 跟随系统主题；作用于侧栏、按钮、设置等 UI 文字 */
+  uiFontFamily: string;
+  /**
+   * 界面中文字体 token：undefined = 与英文字体同一字体；"" = 中文跟随系统主题（显式值，
+   * 不能当未设置丢弃）；其它取值同 uiFontFamily。
+   */
+  uiFontFamilyCjk?: string;
   /** 56：文本朗读语速倍率（0.5–2，默认 1） */
   ttsRate: number;
   /** 56：文本朗读首选语音（SpeechSynthesisVoice.voiceURI；空 = 跟随系统默认） */
@@ -593,6 +601,8 @@ export const DEVICE_SCOPED_UI_KEYS = [
   "feedColWidth",
   "entryColWidth",
   "uiScale",
+  "uiFontFamily",
+  "uiFontFamilyCjk",
   "sidebarVisible",
   "ttsRate",
   "ttsVoiceURI",
@@ -617,6 +627,9 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "feedColWidth",
   "entryColWidth",
   "uiScale",
+  // 界面字体：改完整个界面当场换字，不弹「已保存」
+  "uiFontFamily",
+  "uiFontFamilyCjk",
   // 切档位 / 切样式类
   "pictureLayout",
   "articleLayout",
@@ -678,7 +691,10 @@ export interface UISettingsPackageShape {
  * 不在 defaultUISettings 里、默认值是 `undefined` 的键 —— 类型不可能从默认值推出来，
  * 必须在这里显式放行，否则会被下面的类型闸门当成「脏值」丢掉。
  */
-const OPTIONAL_UI_KEYS = new Set<string>(["scrollReadMode"]);
+const OPTIONAL_UI_KEYS = new Set<string>([
+  "scrollReadMode",
+  "uiFontFamilyCjk",
+]);
 
 /**
  * 默认值是字符串、但**允许显式 `null`** 的键。
@@ -791,6 +807,12 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
     // 否则脏角色/脏属性会被原样带进来）。
     if (key === "readingStyle") {
       out.readingStyle = sanitizeReadingStyle(value);
+      continue;
+    }
+    // 界面中英文字体：默认 undefined 的可选键，且 "" 是「中文跟随系统」的显式值，
+    // 必须在类型闸门前特判放行、按字符串截断保留空串。
+    if (key === "uiFontFamily" || key === "uiFontFamilyCjk") {
+      if (typeof value === "string") out[key] = value.trim().slice(0, 200);
       continue;
     }
     // 视频列数默认是字符串 "auto"，但历史/跨设备值可能是数字 2–6：类型闸门会按
@@ -1065,6 +1087,7 @@ export const defaultUISettings: UISettings = {
   accentColor: "#000000",
   showLineNumbers: false,
   uiScale: 1,
+  uiFontFamily: "",
   ttsRate: 1,
   ttsVoiceURI: "",
   ttsEngine: "browser",
@@ -1789,6 +1812,42 @@ export function applyUiScaleToDocument(scale: number): void {
   if (typeof document === "undefined") return;
   const safe = Number.isFinite(scale) && scale > 0.5 && scale < 2 ? scale : 1;
   document.documentElement.style.fontSize = `${16 * safe}px`;
+}
+
+/** 界面分体中文字体别名 @font-face 的 <style> 节点 id（单例，便于更新/移除）。 */
+const UI_FONT_FACE_STYLE_ID = "krss-ui-font-face";
+
+/**
+ * 把「界面字体」落到 <html> 的 `--krss-ui-font-family` 内联变量上（index.css 的 body
+ * 字体读取它）；默认值移除变量回到系统字体栈。分体中文别名 @font-face 注入独立 <style>。
+ */
+export function applyUiFontToDocument(latin: unknown, cjk?: unknown): void {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  const pair = resolveReadingFontPair(latin, cjk);
+  let faceNode = document.getElementById(UI_FONT_FACE_STYLE_ID) as
+    | HTMLStyleElement
+    | null;
+
+  if (!pair?.fontFamily) {
+    root.style.removeProperty("--krss-ui-font-family");
+    faceNode?.remove();
+    return;
+  }
+
+  if (pair.fontFaceCss) {
+    if (!faceNode) {
+      faceNode = document.createElement("style");
+      faceNode.id = UI_FONT_FACE_STYLE_ID;
+      document.head.appendChild(faceNode);
+    }
+    if (faceNode.textContent !== pair.fontFaceCss) {
+      faceNode.textContent = pair.fontFaceCss;
+    }
+  } else {
+    faceNode?.remove();
+  }
+  root.style.setProperty("--krss-ui-font-family", pair.fontFamily);
 }
 
 /** 把「引文样式」落到 <html data-quote-style> 上，供 CSS 统一处理（正文与时间线卡片共用） */

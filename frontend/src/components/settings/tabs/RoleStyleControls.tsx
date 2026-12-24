@@ -3,12 +3,10 @@ import { useTranslation } from "react-i18next";
 import { Button, Label, NumberField } from "@heroui/react";
 import { RotateCcw } from "lucide-react";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { Select } from "@/components/ui/select";
 import { EntryColorPicker } from "@/components/settings/tabs/EntryColorPicker";
-import { useLocalFonts } from "@/hooks/useLocalFonts";
+import { FontPairSelector } from "@/components/settings/FontPairSelector";
 import { getRoleDef, ROLE_DEFAULTS, type ReadingRole, type RoleStyle } from "@/lib/reading-style";
 import type { RoleDefaultValue, RoleStyleKey } from "@/lib/reading-style";
-import { localFontValue, readingFonts } from "@/lib/reading-fonts";
 
 /**
  * 「某个角色 × 精选属性」的控件组，设置页「按角色精修」与正文就地编辑的悬浮检查器
@@ -51,29 +49,20 @@ export function RoleStyleControls({
   role,
   value,
   onSetProp,
+  onSetProps,
   defaultOverrides,
 }: {
   role: ReadingRole;
   value: RoleStyle;
   onSetProp: (prop: RoleStyleKey, value: unknown) => void;
+  /** 原子批量写入（字体模式 + 中/英字体需要同时改多个属性时用）。 */
+  onSetProps?: (updates: Partial<Record<RoleStyleKey, unknown>>) => void;
   /** 随全局字号变化的动态默认值（覆盖 ROLE_DEFAULTS 中同类项）。 */
   defaultOverrides?: Partial<Record<RoleStyleKey, RoleDefaultValue>>;
 }) {
   const { t } = useTranslation();
-  const localFonts = useLocalFonts();
   const { props, defs } = getRoleDef(role);
   const defaults = { ...(ROLE_DEFAULTS[role] ?? {}), ...(defaultOverrides ?? {}) };
-
-  const fontFamilyOptions = [
-    // 空值项写「跟随主题」而不是「跟随默认」：字体没有独立的默认值，未设置时就是继承主题正文栈
-    //（index.css 里 body 的 system-ui 一族）。它必须是选项里真实存在的一项，
-    // 否则 Select 会退回 placeholder「选择字体」，用户看不出当前用的是哪套字体。
-    { value: "", label: t("reading_font.theme_default") },
-    ...readingFonts
-      .filter((font) => font.value !== "")
-      .map((font) => ({ value: font.value, label: t(`reading_font.${font.labelKey}`) })),
-    ...localFonts.map((font) => ({ value: localFontValue(font.id), label: font.name })),
-  ];
 
   const renderControl = (prop: RoleStyleKey) => {
     const def = defs[prop];
@@ -131,25 +120,6 @@ export function RoleStyleControls({
       );
     }
 
-    if (def.type === "fontFamily") {
-      return (
-        <Select
-          className="w-44"
-          ariaLabel={propLabel}
-          placeholder={t("appearance_reading.role_select_font")}
-          value={
-            typeof current === "string"
-              ? current
-              : typeof defaults[prop] === "string"
-                ? (defaults[prop] as string)
-                : ""
-          }
-          onChange={(next) => onSetProp(prop, next)}
-          options={fontFamilyOptions}
-        />
-      );
-    }
-
     const digits = fractionDigits(def.step);
     // 未显式设置时，控件直接显示该属性的默认数值（而不是留空）；
     // 这样 + / - 从默认值起算（如圆角默认 4，点 + 变 5），「恢复默认」也只是清掉覆盖、回到这里。
@@ -187,8 +157,48 @@ export function RoleStyleControls({
   return (
     <div className="divide-y divide-border/50 rounded-xl border border-border/60 px-2">
       {props.map((prop) => {
+        if (prop === "fontFamilyCjk") return null;
+        if (prop === "fontFamily") {
+          const applyFontPair = (next: {
+            fontFamily: string;
+            fontFamilyCjk?: string;
+          }) => {
+            const updates: Partial<Record<RoleStyleKey, unknown>> = {
+              fontFamily: next.fontFamily || undefined,
+              fontFamilyCjk: next.fontFamilyCjk,
+            };
+            if (onSetProps) {
+              onSetProps(updates);
+            } else {
+              onSetProp("fontFamily", updates.fontFamily);
+              onSetProp("fontFamilyCjk", updates.fontFamilyCjk);
+            }
+          };
+          return (
+            <div key={prop} className="px-1 py-2.5">
+              <FontPairSelector
+                label={t("appearance_reading.role_prop_fontFamily")}
+                value={{
+                  fontFamily:
+                    typeof value.fontFamily === "string"
+                      ? value.fontFamily
+                      : undefined,
+                  fontFamilyCjk: value.fontFamilyCjk,
+                }}
+                onChange={applyFontPair}
+              />
+            </div>
+          );
+        }
         const current = (value as Record<string, unknown>)[prop];
-        const isSet = current !== undefined && current !== null && current !== "";
+        // 只有真正改过（值存在且不同于该属性当前真实默认）才显示单独的重置按钮：
+        // 正文的字号/行高/字重等会由旧扁平键回填进 effectiveStyle，未修改时不能误判为已覆盖。
+        const hasDefault = defaults[prop] !== undefined;
+        const isSet =
+          current !== undefined &&
+          current !== null &&
+          current !== "" &&
+          (!hasDefault || current !== defaults[prop]);
         return (
           <RolePropRow
             key={prop}

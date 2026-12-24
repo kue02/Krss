@@ -81,11 +81,13 @@ vi.mock("@/components/ui/select", () => ({
     onChange,
     options,
     sections,
+    ariaLabel,
   }: {
     value: string;
     onChange: (v: string) => void;
     options?: { value: string; label: string }[];
     sections?: { label: string; options: { value: string; label: string }[] }[];
+    ariaLabel?: string;
   }) => {
     // 分组按原结构渲染（不拍平），这样用例才能断言「某个角色确实落在它那一组里」。
     const renderOption = (option: { value: string; label: string }) => (
@@ -95,7 +97,7 @@ vi.mock("@/components/ui/select", () => ({
     );
     if (sections) {
       return (
-        <div data-value={value}>
+        <div data-value={value} data-label={ariaLabel}>
           {sections.map((section) => (
             <div key={section.label} data-testid={`select-group-${section.label}`}>
               <span>{section.label}</span>
@@ -105,7 +107,11 @@ vi.mock("@/components/ui/select", () => ({
         </div>
       );
     }
-    return <div data-value={value}>{(options ?? []).map(renderOption)}</div>;
+    return (
+      <div data-value={value} data-label={ariaLabel}>
+        {(options ?? []).map(renderOption)}
+      </div>
+    );
   },
 }));
 
@@ -188,12 +194,75 @@ describe("ReadingAppearanceEditor", () => {
     expect(rendered).toHaveLength(13);
   });
 
-  it("没有任何覆盖时「全部恢复默认」不可点", () => {
+  it("没有任何覆盖时不显示任何恢复默认按钮", () => {
     render(<ReadingAppearanceEditor showSample />);
-    const button = screen
-      .getByLabelText("appearance_reading.role_reset_all")
-      .closest("button");
-    expect(button?.disabled).toBe(true);
+    expect(screen.queryByLabelText("appearance_reading.role_reset_all")).toBeNull();
+    expect(screen.queryByText("appearance_reading.role_reset")).toBeNull();
+    expect(screen.queryByLabelText("appearance_reading.role_reset")).toBeNull();
+  });
+
+  it("修改后才出现对应重置按钮；未改的字体子值不显示重置", () => {
+    render(<ReadingAppearanceEditor showSample />);
+    // 默认同一字体模式：字体下拉 + 「分别设置」切换可控
+    expect(screen.getByTestId("seg-same")).toBeTruthy();
+    expect(screen.getByTestId("seg-split")).toBeTruthy();
+    // 切到分别设置：中文/英文两个字体下拉出现，均未修改时不显示重置 icon
+    fireEvent.click(screen.getByTestId("seg-split"));
+    expect(setUISetting).toHaveBeenCalledWith("readingStyle", {
+      body: { fontFamilyCjk: "" },
+    });
+    expect(screen.getByText("appearance_reading.role_font_chinese")).toBeTruthy();
+    expect(screen.getByText("appearance_reading.role_font_english")).toBeTruthy();
+    expect(screen.queryByLabelText("appearance_reading.role_reset")).toBeNull();
+    // 底部角色级「恢复默认」只在有覆盖后出现
+    expect(screen.getByText("appearance_reading.role_reset")).toBeTruthy();
+
+    // 只改中文字体：只有中文那项出现单独重置 icon
+    const zhSelect = document.querySelector(
+      '[data-label="appearance_reading.role_font_chinese"]',
+    ) as HTMLElement;
+    fireEvent.click(within(zhSelect).getByText("reading_font.serif"));
+    expect(setUISetting).toHaveBeenCalledWith("readingStyle", {
+      body: { fontFamilyCjk: "serif" },
+    });
+    expect(screen.getAllByLabelText("appearance_reading.role_reset")).toHaveLength(1);
+  });
+
+  it("同一字体模式选择一个字体写入英文主字体，重置只在修改后出现", () => {
+    render(<ReadingAppearanceEditor showSample />);
+    const fontSelect = document.querySelector(
+      '[data-value=""][data-label="appearance_reading.role_prop_fontFamily"]',
+    ) as HTMLElement;
+    fireEvent.click(within(fontSelect).getByText("reading_font.serif"));
+    expect(setUISetting).toHaveBeenCalledWith("entryFontFamily", "serif");
+    expect(screen.getAllByLabelText("appearance_reading.role_reset")).toHaveLength(1);
+    fireEvent.click(screen.getByLabelText("appearance_reading.role_reset"));
+    expect(setUISetting).toHaveBeenCalledWith("entryFontFamily", "");
+  });
+
+  it("标题角色分别设置中英字体时原子写入两个字段", () => {
+    render(<ReadingAppearanceEditor showSample />);
+    fireEvent.click(screen.getByText("appearance_reading.role_title"));
+    fireEvent.click(screen.getByTestId("seg-split"));
+    expect(setUISetting).toHaveBeenCalledWith("readingStyle", {
+      title: { fontFamilyCjk: "" },
+    });
+    // 中文字体选衬线
+    const zhSelect = document.querySelector(
+      '[data-label="appearance_reading.role_font_chinese"]',
+    ) as HTMLElement;
+    fireEvent.click(within(zhSelect).getByText("reading_font.serif"));
+    expect(setUISetting).toHaveBeenLastCalledWith("readingStyle", {
+      title: { fontFamilyCjk: "serif" },
+    });
+    // 英文字体也选衬线：两个字段同时保留
+    const enSelect = document.querySelector(
+      '[data-label="appearance_reading.role_font_english"]',
+    ) as HTMLElement;
+    fireEvent.click(within(enSelect).getByText("reading_font.serif"));
+    expect(setUISetting).toHaveBeenLastCalledWith("readingStyle", {
+      title: { fontFamily: "serif", fontFamilyCjk: "serif" },
+    });
   });
 
   it("「全部恢复默认」确认后清空 readingStyle 并把旧扁平键写回默认", async () => {
@@ -207,7 +276,6 @@ describe("ReadingAppearanceEditor", () => {
     const button = screen
       .getByLabelText("appearance_reading.role_reset_all")
       .closest("button") as HTMLButtonElement;
-    expect(button.disabled).toBe(false);
     fireEvent.click(button);
 
     // 确认弹窗出现后点确认

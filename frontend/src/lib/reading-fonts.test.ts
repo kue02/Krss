@@ -5,6 +5,7 @@ import {
   getLocalFonts,
   localFontValue,
   resolveLocalFontStack,
+  resolveReadingFontPair,
   resolveReadingFontStack,
   setLocalFonts,
   subscribeLocalFonts,
@@ -79,5 +80,35 @@ describe("自托管字体", () => {
     unsubscribe();
     setLocalFonts([]);
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("resolveReadingFontPair（中英分体）", () => {
+  it("未单独设置中文时沿用原字体栈且不注入别名 face", () => {
+    const out = resolveReadingFontPair("serif", undefined);
+    expect(out?.fontFamily).toBe(resolveReadingFontStack("serif"));
+    expect(out?.fontFaceCss).toBeUndefined();
+  });
+
+  it("中英相同时沿用原字体栈", () => {
+    const out = resolveReadingFontPair("serif", "serif");
+    expect(out?.fontFamily).toBe(resolveReadingFontStack("serif"));
+    expect(out?.fontFaceCss).toBeUndefined();
+  });
+
+  it("分别设置时生成仅覆盖 CJK 的别名 face，并置前、保留英文字体兜底", () => {
+    const out = resolveReadingFontPair("serif", "mono");
+    expect(out?.fontFaceCss).toContain("@font-face");
+    expect(out?.fontFaceCss).toContain("unicode-range:");
+    expect(out?.fontFamily).toContain("Charter");
+    expect(out?.fontFamily).toMatch(/^"__krss_cjk_/);
+  });
+
+  it("中文跟随主题（空串）时仍单独生成主题中文别名，英文走英文栈", () => {
+    const out = resolveReadingFontPair("serif", "");
+    expect(out?.fontFaceCss).toContain("@font-face");
+    expect(out?.fontFaceCss).toContain("unicode-range:");
+    expect(out?.fontFamily).toContain("__krss_cjk_preset_theme");
+    expect(out?.fontFamily).toContain("Charter");
   });
 });

@@ -1,5 +1,5 @@
 import { useRef, type MouseEvent as ReactMouseEvent } from "react";
-import { resolveReadingFontStack } from "@/lib/reading-fonts";
+import { resolveReadingFontPair, resolveReadingFontStack } from "@/lib/reading-fonts";
 import { findInlineRole } from "@/lib/inline-role";
 import { ARTICLE_PROSE_CLASS } from "@/lib/prose-classes";
 import type { ReadingRole } from "@/lib/reading-style";
@@ -37,7 +37,7 @@ const SAMPLE_IMAGE =
 /** 把 body 角色覆盖转成正文根节点的 inline style（与 ArticleProse 的行为保持一致）。 */
 function bodyInlineStyle(body: RoleStyle | undefined) {
   if (!body) return undefined;
-  const stack = body.fontFamily ? resolveReadingFontStack(body.fontFamily) : undefined;
+  const stack = resolveReadingFontPair(body.fontFamily, body.fontFamilyCjk)?.fontFamily;
   const style: Record<string, string | number> = {};
   if (stack) style.fontFamily = stack;
   if (typeof body.fontSize === "number") style.fontSize = `${body.fontSize}px`;
@@ -81,6 +81,7 @@ export function ReadingStylePreview({
   const resolved = resolveReadingStyle(style, legacy);
   const css = readingStyleToCss(resolved, {
     resolveFontStack: resolveReadingFontStack,
+    resolveFontPair: resolveReadingFontPair,
     scope: ".reading-role-preview",
   });
   const bodyStyle = bodyInlineStyle(resolved.body);
