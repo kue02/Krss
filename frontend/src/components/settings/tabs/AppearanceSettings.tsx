@@ -22,7 +22,6 @@ import {
   setUISetting,
   useUISettingActions,
   useUISettingKey,
-  resolveGridStyle,
   resolvePictureLayout,
   resolveExperimentalLayoutVisibility,
   type ArticleLayout,
@@ -757,7 +756,6 @@ export function AppearanceSettings() {
     setArticleQuickActionMode,
     setArticleMobileFullTitle,
     setHoverImageSize,
-    setGridStyle,
   } = useUISettingActions();
   const { data: appearanceSettings } = useAppearanceSettings();
   const pictureLayout = useUISettingKey("pictureLayout");
@@ -794,7 +792,6 @@ export function AppearanceSettings() {
     hSwipe: hoverMultiImageSetting?.hSwipe ?? false,
   };
   const resolvedPictureLayout = resolvePictureLayout(pictureLayout);
-  const gridStyle = resolveGridStyle(pictureLayout, useUISettingKey("gridStyle"));
   /** 图片视图「多图叠加」：开 = 多图条目叠成一摞；关 = 每条图片逐张铺进瀑布流 */
   const pictureMultiStack = useUISettingKey("pictureMultiStack");
   /** 29-1：通知视图正文放哪儿（false = 卡片内现状 / true = 悬停浮块） */
@@ -2017,7 +2014,7 @@ export function AppearanceSettings() {
                   </>
                 )}
                 {/* 图片视图档位（28-7 收敛为两档：网格 / 悬停大图；31-1 增第三档「照片墙」）。
-                    原先的「瀑布流」与「网格」合并成一档「网格」，两者的差别降为下面那条「样式」。 */}
+                    原先的「瀑布流」与「网格」合并成一档「网格」，一律按原图比例排。 */}
                 {view === "picture" && (
                   <SettingRow
                     label={t("appearance_view.picture_layout")}
@@ -2062,30 +2059,7 @@ export function AppearanceSettings() {
                     />
                   </SettingRow>
                 )}
-                {/* 28-7：网格档下的样式（用户「合并网格应该只有两个选项：默认的是之前瀑布流
-                    的效果，另一个可选的是之前网格的效果」）。只在网格档显示。 */}
-                {view === "picture" && resolvedPictureLayout === "grid" && (
-                  <SettingRow label={t("appearance_view.grid_style")}>
-                    <SegmentedControl
-                      className="shrink-0"
-                      value={gridStyle}
-                      onValueChange={(value) =>
-                        setGridStyle(value as "masonry" | "square")
-                      }
-                      options={[
-                        {
-                          value: "masonry",
-                          label: t("appearance_view.grid_style_masonry"),
-                        },
-                        {
-                          value: "square",
-                          label: t("appearance_view.grid_style_square"),
-                        },
-                      ]}
-                    />
-                  </SettingRow>
-                )}
-                {/* 图片视图 · 多图叠加：只作用于网格档（瀑布流 / 正方格都走 VirtuosoMasonry）。
+                {/* 图片视图 · 多图叠加：只作用于网格档（按原图比例的瀑布流）。
                     开 = 多图条目叠成一摞 + 张数角标，点击进灯箱左右切图；
                     关 = 条目的每张图片单独占一格铺进瀑布流。 */}
                 {view === "picture" && resolvedPictureLayout === "grid" && (

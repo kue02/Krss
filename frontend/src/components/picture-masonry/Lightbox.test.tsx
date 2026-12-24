@@ -1087,3 +1087,29 @@ describe("Lightbox 底部缩略图画廊", () => {
     expect(mockReInit).toHaveBeenCalledWith({ startIndex: 1 });
   });
 });
+
+describe("Lightbox 顶部安全区", () => {
+  beforeEach(() => {
+    useLightboxStore.getState().reset();
+  });
+
+  it("图片舞台上方留出按钮位，图片再高也不压右上角按钮、不顶到视口顶", () => {
+    useLightboxStore
+      .getState()
+      .open(mockImageEntry, mockFeed, mockMultipleImages);
+
+    const { container } = render(<Lightbox />, { wrapper: createWrapper() });
+
+    const spacer = container.querySelector(
+      "div[aria-hidden].shrink-0",
+    ) as HTMLElement | null;
+    expect(spacer).not.toBeNull();
+    expect(spacer?.className).toContain(
+      "h-[calc(4rem+env(safe-area-inset-top,0px))]",
+    );
+    // 占位紧挨在舞台前面（同一个纵向 flex 容器里）
+    expect(spacer?.nextElementSibling).toBe(
+      container.querySelector(".safe-area-x"),
+    );
+  });
+});

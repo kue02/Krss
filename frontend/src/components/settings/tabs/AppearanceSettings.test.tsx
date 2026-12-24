@@ -160,7 +160,6 @@ vi.mock("@/hooks/useUISettings", async () => {
     tocSide: "right",
     tocDefaultExpanded: false,
     pictureLayout: "grid",
-    gridStyle: "masonry",
     pictureMultiStack: true,
     hoverRowHeight: "compact",
     hoverImageSize: "small",

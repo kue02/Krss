@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Images, Play } from "lucide-react";
+import { Layers, Play } from "lucide-react";
 import { Chip } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { useIsR18 } from "@/hooks/useIsR18";
@@ -28,8 +28,6 @@ import type { Entry, Feed } from "@/types/api";
 interface PictureItemProps {
   entry: Entry;
   feed?: Feed;
-  /** 网格模式：强制 1:1 正方格（图片视图设置里的「网格」） */
-  square?: boolean;
   /** 图片视图里已加载的整条画廊：交给灯箱做「同条目内切图 → 切到头跳下一条目」 */
   gallery?: LightboxGalleryItem[];
   /** 52-4：点格子底部的「源名 / 图标」→ 第一栏选中该订阅（与文章卡片同一行为） */
@@ -139,7 +137,6 @@ const STACK_LAYERS: Record<
 export const PictureItem = memo(function PictureItem({
   entry,
   feed,
-  square = false,
   gallery,
   onSelectFeedFromEntry,
   imageUrl,
@@ -157,8 +154,8 @@ export const PictureItem = memo(function PictureItem({
   // Get cached dimension from store
   const cachedDimension = useImageDimension(imageSrc);
   const isFailed = useImageFailed(imageSrc);
-  // 网格模式一律 1:1（等高正方格），瀑布流模式用缓存的真实比例
-  const aspectRatio = square ? 1 : (cachedDimension?.ratio ?? DEFAULT_RATIO);
+  // 一律按原图比例：用缓存的真实宽高比（没量到时退回默认 3:4）
+  const aspectRatio = cachedDimension?.ratio ?? DEFAULT_RATIO;
   const isVideo = isVideoThumbnail(imageSrc);
   const authedThumbnail = useAuthedImageUrl(
     imageSrc ? getProxiedImageUrl(imageSrc, entry.url ?? undefined) : undefined,
@@ -341,9 +338,9 @@ export const PictureItem = memo(function PictureItem({
                       count: stackTotal,
                     })}
                     title={t("entry.image_count_label", { count: stackTotal })}
-                    className="pointer-events-none absolute right-2 top-2 z-10 gap-1 text-[11px] font-medium leading-none text-white backdrop-blur-sm [--chip-bg:rgba(0,0,0,0.6)]"
+                    className="pointer-events-none absolute right-2 top-2 z-10 h-6 gap-1 px-2 text-xs font-medium leading-none text-white ring-1 ring-inset ring-white/15 backdrop-blur-[10px] backdrop-saturate-150 [--chip-bg:rgba(9,9,11,0.6)]"
                   >
-                    <Images className="size-3" aria-hidden />
+                    <Layers className="size-3.5 shrink-0" aria-hidden />
                     <Chip.Label className="px-0 tabular-nums">
                       {stackTotal}
                     </Chip.Label>

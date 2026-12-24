@@ -128,7 +128,6 @@ vi.mock("./PictureItem", () => ({
     imageIndex,
     stackCount,
     images,
-    square,
     gallery,
   }: {
     entry: Entry;
@@ -136,7 +135,6 @@ vi.mock("./PictureItem", () => ({
     imageIndex?: number;
     stackCount?: number;
     images?: string[];
-    square?: boolean;
     gallery?: Array<{ entry: Entry }>;
   }) => (
     <div
@@ -145,7 +143,6 @@ vi.mock("./PictureItem", () => ({
       data-image-index={imageIndex}
       data-stack-count={stackCount}
       data-images={images?.join(",") ?? ""}
-      data-square={square ? "true" : undefined}
       data-gallery-ids={gallery?.map((item) => item.entry.id).join(",") ?? ""}
     >
       {entry.title}
@@ -986,35 +983,6 @@ describe("PictureMasonry scroll mark read", () => {
         expect(tile.getAttribute("data-images")?.split(",")).toHaveLength(3);
       }
     } finally {
-      setUISetting("pictureMultiStack", true);
-    }
-  });
-
-  it("多图叠加关 + 网格（square）：逐张展开到方形网格，每张独立一格", () => {
-    setUISetting("gridStyle", "square");
-    setUISetting("pictureMultiStack", false);
-    try {
-      const multi = {
-        ...makeEntry("m"),
-        content:
-          '<img src="https://example.com/m-2.jpg"><img src="https://example.com/m-3.jpg">',
-      };
-      mockEntries([multi]);
-
-      render(<PictureMasonry {...defaultProps} />);
-
-      const tiles = screen.getAllByTestId("picture-item-m");
-      expect(tiles).toHaveLength(3);
-      expect(tiles.map((tile) => tile.getAttribute("data-image-url"))).toEqual([
-        "https://example.com/m.jpg",
-        "https://example.com/m-2.jpg",
-        "https://example.com/m-3.jpg",
-      ]);
-      for (const tile of tiles) {
-        expect(tile.getAttribute("data-square")).toBe("true");
-      }
-    } finally {
-      setUISetting("gridStyle", "masonry");
       setUISetting("pictureMultiStack", true);
     }
   });

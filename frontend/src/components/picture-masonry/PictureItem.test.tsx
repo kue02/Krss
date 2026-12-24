@@ -139,14 +139,6 @@ describe("PictureItem 图片尺寸记录", () => {
     expect(containerRatio(container)).toBeCloseTo(3, 2);
   });
 
-  it("网格模式强制 1:1（与真实比例无关）", () => {
-    pretendCached(1200, 400);
-    const { container } = render(
-      <PictureItem entry={entry} feed={feed} square />,
-    );
-    expect(containerRatio(container)).toBe(1);
-  });
-
   it("无固有尺寸（如无尺寸 SVG）加载成功时也要显示，不能一直透明停在 loading", () => {
     // 挂载即 complete 且 naturalWidth/Height=0：不记尺寸，但必须标记为已加载
     pretendCached(0, 0);
@@ -365,6 +357,17 @@ describe("PictureItem 图片尺寸记录", () => {
         expect(sheet.className).toContain("group-hover:delay-100");
         expect(sheet.className).not.toContain("transition-all");
       }
+    });
+
+    it("张数角标留出内边距：胶囊固定 24px 高、图标 14px，不贴着边缘", () => {
+      render(<PictureItem entry={multiEntry} feed={feed} stackCount={3} />);
+      const badge = screen.getByTestId("picture-stack-badge");
+      // HeroUI Chip 的 sm 档上下内边距是 0，不显式给高度的话图标会顶满胶囊
+      expect(badge.className).toContain("h-6");
+      expect(badge.className).toContain("px-2");
+      expect(badge.querySelector("svg")?.getAttribute("class")).toContain(
+        "size-3.5",
+      );
     });
 
     it("三层叠：最远与最近两层向两侧倾斜、中间层端正；纸片只有细边不加投影", () => {

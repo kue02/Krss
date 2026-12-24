@@ -31,7 +31,6 @@ import {
   useUISettingKey,
   useUISettingActions,
   resolvePictureLayout,
-  resolveGridStyle,
   resolveExperimentalLayoutVisibility,
 } from "@/hooks/useUISettings";
 import {
@@ -90,7 +89,6 @@ interface MasonryItem {
  */
 interface MasonryItemContext {
   gallery: LightboxGalleryItem[];
-  isGrid: boolean;
   onSelectFeedFromEntry?: (feedId: string) => void;
 }
 
@@ -228,15 +226,13 @@ export function PictureMasonry({
     enabled: Boolean(isMobile && onMenuClick),
   });
 
-  // 图片视图排布：瀑布流（默认）或等高正方格（用户 2026-09-17 要求可切）
+  // 图片视图排布：网格档一律按原图比例（原先的「正方格」样式已按用户要求删除）
   const pictureLayout = useUISettingKey("pictureLayout");
-  // 28-7：档位收敛为两档（grid / hover），「正方格 vs 原图比例」降为 grid 档下的样式
+  // 28-7：档位收敛为两档（grid / hover），31-1 又增「照片墙」
   const resolvedLayout: "grid" | "hover" | "wall" =
     resolvePictureLayout(pictureLayout);
-  const gridStyle = resolveGridStyle(pictureLayout, useUISettingKey("gridStyle"));
   /** 多图叠加（默认开）：网格档下 开 = 多图条目叠成一摞；关 = 每条图片逐张铺开 */
   const pictureMultiStack = useUISettingKey("pictureMultiStack");
-  const isGrid = resolvedLayout === "grid" && gridStyle === "square";
   /** 第三档：hover-img（复用 obsidianui 组件），走普通列表而不是瀑布流虚拟滚动 */
   const isHover = resolvedLayout === "hover";
   /** 第四档（31-1）：照片墙（obsidianui art-gallery，three.js）——铺照片本身、不按条目分组 */
@@ -376,7 +372,7 @@ export function PictureMasonry({
     [selection, unreadOnly],
   );
   /** VirtuosoMasonry 重建键：这些输入变化必须整体重挂载，见渲染处注释 */
-  const virtuosoKey = `${filterKey}-${resolvedLayout}-${gridStyle}-${stackMultiImage ? "stack" : "flat"}`;
+  const virtuosoKey = `${filterKey}-${resolvedLayout}-${stackMultiImage ? "stack" : "flat"}`;
 
   /**
    * 图片视图标题翻译：挂上列表标题批量翻译钩子。
@@ -515,8 +511,8 @@ export function PictureMasonry({
   );
 
   const masonryContext = useMemo<MasonryItemContext>(
-    () => ({ gallery, isGrid, onSelectFeedFromEntry }),
-    [gallery, isGrid, onSelectFeedFromEntry],
+    () => ({ gallery, onSelectFeedFromEntry }),
+    [gallery, onSelectFeedFromEntry],
   );
 
   const MasonryItemContent = useCallback(
@@ -542,7 +538,6 @@ export function PictureMasonry({
               imageIndex={item.imageIndex}
               stackCount={item.stackCount}
               images={item.images}
-              square={context?.isGrid}
               gallery={context?.gallery}
               onSelectFeedFromEntry={context?.onSelectFeedFromEntry}
             />
@@ -775,9 +770,9 @@ export function PictureMasonry({
             />
           </div>
         ) : isReady ? (
-          /* key 里必须带上 gridStyle：VirtuosoMasonry 只在 data / columnCount 这类输入变化时
-             重建内部项，换 ItemContent（新的 useCallback）它不理会 —— 表现为改了「网格 · 样式」
-             后已挂载的卡片不变，必须刷新整页才生效。带上样式即强制重建。 */
+          /* key 里必须带上布局与叠加开关：VirtuosoMasonry 只在 data / columnCount 这类输入变化时
+             重建内部项，换 ItemContent（新的 useCallback）它不理会 —— 表现为改了开关后
+             已挂载的卡片不变，必须刷新整页才生效。带上即强制重建。 */
           <VirtuosoMasonry
             key={virtuosoKey}
             data={items}

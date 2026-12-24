@@ -655,6 +655,12 @@ export function Lightbox() {
               </button>
             </div>
 
+            {/* 顶部安全区：右上角按钮占 16–56px，再留 8px；图片再高再宽也不压按钮、不顶到视口顶 */}
+            <div
+              aria-hidden
+              className="h-[calc(4rem+env(safe-area-inset-top,0px))] shrink-0"
+            />
+
             {/* Image carousel：relative 让左右箭头的 top-1/2 按图片区（不含底部信息栏）居中 */}
             <div className="relative flex min-h-0 flex-1 items-center justify-center safe-area-x">
               {images.length === 1 ? (
