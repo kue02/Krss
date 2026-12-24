@@ -188,4 +188,82 @@ describe("PictureItem 图片尺寸记录", () => {
       expect(openLightboxMock).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe("多图叠加", () => {
+    const multiEntry = {
+      ...entry,
+      content:
+        '<img src="https://example.com/b.jpg"><img src="https://example.com/c.jpg">',
+    } as unknown as Entry;
+
+    it("叠加开且多图：渲染叠层与张数角标，点击从第一张打开灯箱", () => {
+      render(<PictureItem entry={multiEntry} feed={feed} stackCount={3} />);
+
+      const card = screen.getByTestId("picture-item");
+      expect(card.dataset.stackCount).toBe("3");
+      expect(screen.getByTestId("picture-stack-badge").textContent).toContain(
+        "3",
+      );
+      // 三张图 → 两张背层（第 2、3 张各露出一条边）
+      expect(screen.getAllByTestId("picture-stack-layer")).toHaveLength(2);
+
+      fireEvent.click(card);
+      expect(openLightboxMock).toHaveBeenCalledTimes(1);
+      const call = openLightboxMock.mock.calls[0] as unknown[];
+      expect((call[0] as Entry).id).toBe("1");
+      expect(call[2]).toEqual([
+        "https://example.com/a.jpg",
+        "https://example.com/b.jpg",
+        "https://example.com/c.jpg",
+      ]);
+      expect(call[3]).toBe(0);
+    });
+
+    it("两张图只露一层背层；单图或不叠加不渲染任何叠层", () => {
+      const { rerender } = render(
+        <PictureItem entry={multiEntry} feed={feed} stackCount={2} />,
+      );
+      expect(screen.getAllByTestId("picture-stack-layer")).toHaveLength(1);
+      expect(screen.getByTestId("picture-stack-badge").textContent).toContain(
+        "2",
+      );
+
+      rerender(<PictureItem entry={multiEntry} feed={feed} stackCount={1} />);
+      expect(screen.queryByTestId("picture-stack-badge")).toBeNull();
+      expect(screen.queryByTestId("picture-stack-layer")).toBeNull();
+      expect(screen.getByTestId("picture-item").dataset.stackCount).toBe(
+        undefined,
+      );
+    });
+
+    it("叠加关：按格传入 imageUrl/imageIndex，展示该张图并从该张打开灯箱", () => {
+      const { container } = render(
+        <PictureItem
+          entry={multiEntry}
+          feed={feed}
+          imageUrl="https://example.com/b.jpg"
+          imageIndex={1}
+        />,
+      );
+
+      expect(screen.queryByTestId("picture-stack-badge")).toBeNull();
+      expect(screen.queryByTestId("picture-stack-layer")).toBeNull();
+      const img = container.querySelector("img") as HTMLImageElement;
+      expect(img.getAttribute("src")).toBe("https://example.com/b.jpg");
+
+      fireEvent.click(screen.getByTestId("picture-item"));
+      const call = openLightboxMock.mock.calls[0] as unknown[];
+      expect(call[2]).toHaveLength(3);
+      expect(call[3]).toBe(1);
+    });
+
+    it("R18 命中时叠层不渲染真实图片（只留纯色卡边）", () => {
+      r18State.value = true;
+      render(<PictureItem entry={multiEntry} feed={feed} stackCount={3} />);
+      expect(screen.getAllByTestId("picture-stack-layer")).toHaveLength(2);
+      expect(screen.queryAllByTestId("picture-stack-layer-image")).toHaveLength(
+        0,
+      );
+    });
+  });
 });

@@ -888,3 +888,45 @@ describe("Lightbox 标题译文", () => {
     expect(screen.getByText("Image Entry")).toBeDefined();
   });
 });
+
+describe("Lightbox 底部缩略图画廊", () => {
+  beforeEach(() => {
+    mockScrollTo.mockClear();
+    useLightboxStore.getState().reset();
+  });
+
+  it("多图条目底部显示全部图片缩略图，当前张高亮，点击任意一张直达", () => {
+    useLightboxStore
+      .getState()
+      .open(mockImageEntry, mockFeed, mockMultipleImages, 1);
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+
+    const strip = screen.getByTestId("lightbox-thumb-strip");
+    expect(strip.querySelectorAll("button")).toHaveLength(3);
+    expect(
+      screen.getByTestId("lightbox-thumb-1").getAttribute("aria-current"),
+    ).toBe("true");
+    expect(
+      screen.getByTestId("lightbox-thumb-0").getAttribute("aria-current"),
+    ).toBeNull();
+
+    fireEvent.click(screen.getByTestId("lightbox-thumb-2"));
+
+    expect(useLightboxStore.getState().currentIndex).toBe(2);
+    expect(mockScrollTo).toHaveBeenCalledWith(2);
+    expect(
+      screen.getByTestId("lightbox-thumb-2").getAttribute("aria-current"),
+    ).toBe("true");
+  });
+
+  it("单图条目不显示底部缩略图条", () => {
+    useLightboxStore
+      .getState()
+      .open(mockImageEntry, mockFeed, [mockImageEntry.thumbnailUrl!]);
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+
+    expect(screen.queryByTestId("lightbox-thumb-strip")).toBeNull();
+  });
+});
