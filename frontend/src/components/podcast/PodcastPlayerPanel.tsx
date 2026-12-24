@@ -228,7 +228,7 @@ function PodcastVolumeControl() {
   const VolumeIcon = silent ? VolumeX : volume < 0.5 ? Volume1 : Volume2;
 
   return (
-    <div className="order-4 ml-auto flex shrink-0 items-center gap-0.5 sm:order-none sm:gap-1">
+    <div className="order-4 ml-auto hidden shrink-0 items-center gap-0.5 sm:order-none sm:flex sm:gap-1">
       <Button
         isIconOnly
         size="sm"
@@ -267,8 +267,8 @@ function PodcastVolumeControl() {
 
 /**
  * 播客详情页的播放器面板（issue #13）：
- * 快退 / 播放 / 快进固定一组（桌面靠左、移动居中），细线进度占满宽度、时间放在进度条下方两端；
- * 底部一行：倍速、自动续播、定时关闭、加入队列 / 下载、音量（移动端放不下时自动折行）。
+ * 快退 / 播放 / 快进固定一组（桌面靠左、移动居中置顶），细线进度占满宽度、时间放在进度条下方两端；
+ * 底部一行：倍速、自动续播、定时、队列、下载、音量（移动端隐藏音量，五项按钮沿用同一 ghost 风格）。
  * 播放状态由全局 store 驱动。
  */
 export function PodcastPlayerPanel({
@@ -364,15 +364,15 @@ export function PodcastPlayerPanel({
           <div className="order-5 flex shrink-0 items-center gap-1 sm:order-none sm:gap-1.5">
             <Button
               size="sm"
-              variant="ghost"
+              variant={inQueue ? "secondary" : "ghost"}
               aria-label={
                 inQueue
                   ? t("podcast.remove_from_queue")
                   : t("podcast.add_to_queue")
               }
               className={cn(
-                "h-8 gap-1 rounded-full border border-border/60 px-2.5 text-xs sm:px-3",
-                inQueue && "bg-primary/10 text-primary",
+                "h-8 shrink-0 gap-1.5 rounded-full px-2.5 text-xs font-medium",
+                !inQueue && "text-muted-foreground",
               )}
               onPress={() => {
                 const result = toggleQueue(entry, feed);
@@ -382,9 +382,9 @@ export function PodcastPlayerPanel({
               }}
             >
               {inQueue ? (
-                <ListChecks className="size-3.5" />
+                <ListChecks className="size-4 shrink-0" />
               ) : (
-                <ListPlus className="size-3.5" />
+                <ListPlus className="size-4 shrink-0" />
               )}
               <span>
                 {inQueue ? t("podcast.in_queue") : t("podcast.add_to_queue")}
@@ -394,14 +394,14 @@ export function PodcastPlayerPanel({
               size="sm"
               variant="ghost"
               aria-label={t("podcast.download")}
-              className="h-8 gap-1 rounded-full border border-border/60 px-2.5 text-xs sm:px-3"
+              className="h-8 shrink-0 gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground"
               onPress={() => {
                 if (downloadPodcastEpisode(entry)) {
                   showToast(t("podcast.download_started"));
                 }
               }}
             >
-              <Download className="size-3.5" />
+              <Download className="size-4 shrink-0" />
               <span>{t("podcast.download")}</span>
             </Button>
           </div>

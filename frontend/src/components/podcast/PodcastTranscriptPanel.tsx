@@ -1161,20 +1161,27 @@ export function PodcastTranscriptPanel({
       aria-label={t("podcast.transcript_title")}
     >
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            {!embedded && (
-              <h2 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-                <Captions className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                {t("podcast.transcript_title")}
-              </h2>
-            )}
-            {variantControl}
-          </div>
-          {transcript && metaParts.length > 0 && (
-            <p className="mt-1 break-words text-xs text-muted-foreground">
-              {metaParts.join(" · ")}
-            </p>
+        <div className="min-w-0 flex-1">
+          {!embedded && (
+            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+              <Captions className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              {t("podcast.transcript_title")}
+            </h2>
+          )}
+          {transcript && (metaParts.length > 0 || variantControl) && (
+            <div
+              className={cn(
+                "flex flex-wrap items-center gap-x-2 gap-y-1.5",
+                !embedded && "mt-1",
+              )}
+            >
+              {metaParts.length > 0 && (
+                <p className="break-words text-xs text-muted-foreground">
+                  {metaParts.join(" · ")}
+                </p>
+              )}
+              {variantControl}
+            </div>
           )}
         </div>
 

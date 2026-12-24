@@ -61,23 +61,23 @@ export function PodcastAudioPlayer({
     <div
       data-testid="podcast-audio-player"
       className={cn(
-        // 所有宽度都保持一行：三键在左、进度+时间占满剩余宽度（移动端也不换行）。
-        "grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 sm:gap-x-4",
+        // 移动端按草图上下叠放：三键居中在上，进度条占满宽度在下；桌面端恢复一行。
+        "grid w-full min-w-0 grid-cols-1 gap-y-2 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-x-4 sm:gap-y-0",
         className,
       )}
     >
-      {/* 快退 15s / 播放 / 快进 15s */}
-      <div className="col-start-1 row-start-1 flex shrink-0 items-center justify-start gap-1.5 sm:gap-2">
+      {/* 快退 15s / 播放 / 快进 15s：移动端居中一行在上，桌面端靠左 */}
+      <div className="col-start-1 row-start-1 flex shrink-0 items-center justify-center gap-4 sm:justify-start sm:gap-2">
         <Button
           isIconOnly
           size="sm"
           variant="ghost"
           aria-label={skipBackLabel}
           isDisabled={seekDisabled}
-          className="size-9 shrink-0 rounded-full text-foreground/80"
+          className="size-10 shrink-0 rounded-full text-foreground/80 sm:size-9"
           onPress={onSkipBack}
         >
-          <RotateCcw className="size-[18px] sm:size-5" strokeWidth={1.9} />
+          <RotateCcw className="size-5 sm:size-5" strokeWidth={1.9} />
         </Button>
         <Button
           isIconOnly
@@ -85,15 +85,15 @@ export function PodcastAudioPlayer({
           variant="primary"
           aria-label={playLabel}
           isDisabled={playDisabled}
-          className="size-12 shrink-0 rounded-full shadow-sm"
+          className="size-14 shrink-0 rounded-full shadow-sm sm:size-12"
           onPress={onTogglePlay}
         >
           {buffering && playing ? (
-            <Loader2 className="size-5 animate-spin motion-reduce:animate-none" />
+            <Loader2 className="size-6 animate-spin motion-reduce:animate-none sm:size-5" />
           ) : playing ? (
-            <Pause className="size-5 fill-current" />
+            <Pause className="size-6 fill-current sm:size-5" />
           ) : (
-            <Play className="size-5 fill-current" />
+            <Play className="size-6 fill-current sm:size-5" />
           )}
         </Button>
         <Button
@@ -102,15 +102,15 @@ export function PodcastAudioPlayer({
           variant="ghost"
           aria-label={skipForwardLabel}
           isDisabled={seekDisabled}
-          className="size-9 shrink-0 rounded-full text-foreground/80"
+          className="size-10 shrink-0 rounded-full text-foreground/80 sm:size-9"
           onPress={onSkipForward}
         >
-          <RotateCw className="size-[18px] sm:size-5" strokeWidth={1.9} />
+          <RotateCw className="size-5 sm:size-5" strokeWidth={1.9} />
         </Button>
       </div>
 
-      {/* 细线进度 + 下方起止时间 */}
-      <div className="col-start-2 row-start-1 min-w-0">
+      {/* 细线进度 + 下方起止时间：移动端占满下一行，桌面端回到右侧 */}
+      <div className="col-start-1 row-start-2 min-w-0 sm:col-start-2 sm:row-start-1">
         <Slider
           className="min-w-0 gap-0"
           style={{ gridTemplateRows: "0 auto" }}

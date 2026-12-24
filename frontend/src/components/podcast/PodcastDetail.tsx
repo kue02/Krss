@@ -355,7 +355,7 @@ export function PodcastDetail({
                   </Tabs.Tab>
                 </Tabs.List>
               </Tabs.ListContainer>
-              <Tabs.Panel id="description" className="p-0">
+              <Tabs.Panel id="description" className="p-4 sm:p-5">
                 {description ? (
                   <p className="whitespace-pre-line text-sm leading-relaxed text-foreground/80">
                     {description}
