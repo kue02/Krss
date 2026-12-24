@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 
 	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/pkg/logger"
@@ -38,10 +39,14 @@ func (s *pluginService) Views(ctx context.Context) []plugin.View {
 		}
 		effective := s.effectivePermissions(ctx, meta)
 		kept := views[i].Permissions[:0]
+		seen := make(map[string]bool, len(views[i].Permissions))
 		for _, perm := range views[i].Permissions {
-			if effective[perm] {
-				kept = append(kept, perm)
+			word := strings.TrimSpace(perm)
+			if word == "" || seen[word] || !effective[word] {
+				continue
 			}
+			seen[word] = true
+			kept = append(kept, word)
 		}
 		if len(kept) == 0 {
 			views[i].Permissions = nil
