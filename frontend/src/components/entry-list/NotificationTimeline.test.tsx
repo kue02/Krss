@@ -28,8 +28,6 @@ vi.mock("@/stores/translation-store", () => ({
     selector({ getTranslation: () => undefined }),
 }));
 
-const uiMock = vi.hoisted(() => ({ transparentEntryCards: false }));
-
 vi.mock("@/hooks/useUISettings", () => ({
   // 未读标记走真实的 HeroUI Badge 路径（只把设置项喂成默认值）
   useUISettingKey: (key: string) =>
@@ -46,9 +44,7 @@ vi.mock("@/hooks/useUISettings", () => ({
             variant: "primary",
             offset: 2,
           }
-        : key === "transparentEntryCards"
-          ? uiMock.transparentEntryCards
-          : undefined,
+        : undefined,
   DEFAULT_UNREAD_BADGE: {},
 }));
 
@@ -86,7 +82,6 @@ function localIso(day: number, hour: number, minute: number) {
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date(2026, 8, 18, 12, 0, 0), toFake: ["Date"] });
   resetDeferredRemovals();
-  uiMock.transparentEntryCards = false;
 });
 
 afterEach(() => {
@@ -1053,27 +1048,25 @@ describe("NotificationTimeline · 离屏卡片正文预览门控（第四十三�
 });
 
 describe("NotificationTimeline · 展开态外框", () => {
-  it("选中展开态外层无边框 / 背景 / 阴影（透明条目档开/关一致）", () => {
-    for (const transparent of [false, true]) {
-      uiMock.transparentEntryCards = transparent;
-      const id = `a-${transparent}`;
-      const { container, unmount } = renderTimeline(
-        [entry(id, localIso(18, 14, 10))],
-        { selectedEntryId: id },
-      );
-      expect(
-        container.querySelector(`[data-timeline-full='${id}']`),
-      ).not.toBeNull();
-      const card = container.querySelector<HTMLElement>(
-        `[data-timeline-card][data-entry-id='${id}']`,
-      )!;
-      expect(card.className).toContain("border-transparent");
-      expect(card.className).toContain("bg-transparent");
-      expect(card.className).toContain("shadow-none");
-      expect(card.className).not.toContain("border-border/60");
-      expect(card.className).not.toContain("bg-card");
-      expect(card.className).not.toContain("shadow-nf");
-      unmount();
-    }
+  it("选中展开态外层无边框 / 背景 / 阴影", () => {
+    // NotificationTimeline 本身不消费 transparentEntryCards；真实透明开/关档由 NotificationCards.test.tsx 覆盖。
+    const id = "a";
+    const { container, unmount } = renderTimeline(
+      [entry(id, localIso(18, 14, 10))],
+      { selectedEntryId: id },
+    );
+    expect(
+      container.querySelector(`[data-timeline-full='${id}']`),
+    ).not.toBeNull();
+    const card = container.querySelector<HTMLElement>(
+      `[data-timeline-card][data-entry-id='${id}']`,
+    )!;
+    expect(card.className).toContain("border-transparent");
+    expect(card.className).toContain("bg-transparent");
+    expect(card.className).toContain("shadow-none");
+    expect(card.className).not.toContain("border-border/60");
+    expect(card.className).not.toContain("bg-card");
+    expect(card.className).not.toContain("shadow-nf");
+    unmount();
   });
 });

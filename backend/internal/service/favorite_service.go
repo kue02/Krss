@@ -665,7 +665,7 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 		syncedAccountKeys = append(syncedAccountKeys, account.ID)
 		if len(publicWarnings) > 0 {
 			warnings = append(warnings, publicWarnings...)
-			truncated = true
+			// 提示性 warning（如无公开数据引导）不阻止清理；是否截断由 fetchPublicAccount 的 truncated 决定。
 		}
 		if truncated {
 			result.Truncated = true
@@ -751,6 +751,21 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 				if successCount == 0 {
 					return fail(ErrFavoritePublicAccountNotFound)
 				}
+				deletedLabels := make([]string, 0, len(deletedPublic))
+				for _, account := range publicForSource {
+					if !deletedPublic[account.ID] {
+						continue
+					}
+					label := strings.TrimSpace(account.Label)
+					if label == "" {
+						label = strings.TrimSpace(account.Input)
+					}
+					if label == "" {
+						label = account.ID
+					}
+					deletedLabels = append(deletedLabels, label)
+				}
+				warnings = append(warnings, "公开来源「"+strings.Join(deletedLabels, "、")+"」在同步期间被删除，本次已跳过清理")
 			}
 		}
 	}

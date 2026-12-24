@@ -111,7 +111,7 @@ func (s *favoriteService) fetchBilibiliPublicFolders(ctx context.Context, accoun
 	}
 	folders := payload.Data.List
 	if len(folders) == 0 {
-		return nil, false, "", errors.New("该用户没有公开收藏夹（可能未公开或未创建）")
+		return nil, false, "", errors.New("该用户没有公开收藏夹（无公开数据，可能未公开或未创建）；请在 B站空间「收藏」中将收藏夹设为公开后再刷新")
 	}
 	truncated := false
 	warnings := make([]string, 0)
@@ -193,6 +193,10 @@ func (s *favoriteService) fetchBilibiliPublicFolders(ctx context.Context, accoun
 			"公开收藏超过 %d 条，仅同步前 %d 条",
 			publicBilibiliTotalItemsCap, publicBilibiliTotalItemsCap,
 		))
+	}
+	if len(items) == 0 && len(folderErrors) == 0 {
+		// 收藏夹存在但全部为空：仍算成功同步 0 条（允许清理取消的收藏），同时明确告诉用户无公开数据并给出开启公开的引导。
+		warnings = append(warnings, "该用户暂无公开收藏数据；请在 B站空间「收藏」中添加或公开收藏夹后再刷新")
 	}
 	return items, truncated, strings.Join(warnings, "；"), nil
 }

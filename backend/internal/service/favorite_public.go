@@ -509,6 +509,8 @@ func (s *favoriteService) fetchPublicAccount(ctx context.Context, account Favori
 							"公开来源「%s」：收藏夹超过 %d 条，仅同步前 %d 条",
 							accountLabel, publicBilibiliItemsPerFolderCap, publicBilibiliItemsPerFolderCap,
 						))
+					} else if len(fetched) == 0 {
+						warnings = append(warnings, "公开来源「"+accountLabel+"」：该收藏夹暂无公开收藏数据；请在 B站空间「收藏」中确认收藏夹已公开或添加内容后再刷新")
 					}
 					items = append(items, fetched...)
 					continue
@@ -585,6 +587,13 @@ func (s *favoriteService) fetchPublicAccount(ctx context.Context, account Favori
 		truncated = true
 		warnings = append(warnings, "公开来源「"+accountLabel+"」部分内容拉取失败："+strings.Join(routeErrors, "；"))
 	}
+	if account.Source == model.FavoriteSourceBilibili && len(items) == 0 && len(routeErrors) == 0 {
+		// RSSHub/直连都成功但确实为空：明确提示无公开数据并给出开启公开的引导。
+		combined := strings.Join(warnings, "；")
+		if !strings.Contains(combined, "暂无公开收藏数据") {
+			warnings = append(warnings, "公开来源「"+accountLabel+"」：该用户暂无公开数据；请在 B站空间设置中将点赞或收藏设为公开后再刷新")
+		}
+	}
 	// 至少一条路由成功（例如公开点赞私有、公开收藏为空时只取到可用那部分）。
 	return items, truncated, warnings, nil
 }
@@ -633,14 +642,14 @@ func rssHubFriendlyError(route, detail string) string {
 	switch {
 	case strings.Contains(detail, "用户隐私设置未公开"):
 		if strings.Contains(route, "/like/") {
-			return "该用户未公开点赞（B 站隐私设置未公开）"
+			return "该用户未公开点赞（B 站隐私设置未公开，无公开数据）；请在 B站空间设置中将点赞设为公开后再刷新"
 		}
-		return "该用户未公开收藏（B 站隐私设置未公开）"
+		return "该用户未公开收藏（B 站隐私设置未公开，无公开数据）；请在 B站空间「收藏」中将收藏夹设为公开后再刷新"
 	case strings.Contains(lower, "this route is empty"):
 		if strings.Contains(route, "/like/") {
-			return "该用户没有公开点赞数据（内容为空或未公开）"
+			return "该用户没有公开点赞数据（无公开数据，内容为空或未公开）；请在 B站空间设置中将点赞设为公开后再刷新"
 		}
-		return "该用户没有公开收藏数据（内容为空或未公开）"
+		return "该用户没有公开收藏数据（无公开数据，内容为空或未公开）；请在 B站空间「收藏」中将收藏夹设为公开后再刷新"
 	default:
 		return ""
 	}

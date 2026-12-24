@@ -301,6 +301,8 @@ func TestFavoriteService_PublicBilibiliNoFoldersReadableError(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	require.Contains(t, results[0].Error, "该用户没有公开收藏夹")
+	require.Contains(t, results[0].Error, "无公开数据")
+	require.Contains(t, results[0].Error, "请在 B站空间「收藏」")
 	require.NotContains(t, results[0].Error, "Welcome to RSSHub")
 	require.NotContains(t, results[0].Error, "<html")
 }

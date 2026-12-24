@@ -230,7 +230,9 @@ func TestFavoriteService_PublicBilibiliEmptyFolderSuccessAndCleanup(t *testing.T
 	require.Len(t, second, 1)
 	require.Empty(t, second[0].Error)
 	require.False(t, second[0].Truncated)
-	require.Empty(t, second[0].Warnings)
+	emptyWarning := strings.Join(second[0].Warnings, "；")
+	require.Contains(t, emptyWarning, "暂无公开收藏数据")
+	require.Contains(t, emptyWarning, "请在 B站空间「收藏」")
 	require.Equal(t, 0, second[0].Added)
 	require.Equal(t, 1, second[0].Removed)
 
@@ -274,6 +276,9 @@ func TestFavoriteService_PublicBilibiliSingleEmptyFolderSucceeds(t *testing.T) {
 	require.False(t, results[0].Truncated)
 	require.Equal(t, 0, results[0].Added)
 	require.Equal(t, 0, results[0].Removed)
+	emptyWarning := strings.Join(results[0].Warnings, "；")
+	require.Contains(t, emptyWarning, "该收藏夹暂无公开收藏数据")
+	require.Contains(t, emptyWarning, "请在 B站空间「收藏」")
 }
 
 func TestFavoriteService_CookieAndPublicDuplicateURLDedup(t *testing.T) {
@@ -722,4 +727,132 @@ func TestFavoriteService_PublicBilibiliPageCapReturnsWarning(t *testing.T) {
 	combined := strings.Join(results[0].Warnings, "；")
 	require.Contains(t, combined, "超过 100 条")
 	require.Contains(t, combined, "仅同步前 100 条")
+}
+
+func TestFavoriteService_SourceSyncDeletedPublicAccountWithSurvivorWarns(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+
+	_, err := credService.AddCookie(ctx, "bilibili", "主号", "SESSDATA=first")
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	adapter := &stubFavoriteAdapter{
+		id: "bilibili",
+		fetchByCookie: map[string][]model.Favorite{
+			"SESSDATA=first": {
+				{
+					SourceItemID: "123:2:2001",
+					Title:        "主号收藏",
+					URL:          "https://www.bilibili.com/video/BV1aa411c7mZ",
+					SavedAt:      now,
+				},
+			},
+		},
+	}
+
+	var deleteAccount func() error
+	var deleteOnce sync.Once
+	var deleteErr error
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/x/web-interface/card":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"card":{"name":"会删的UP","face":"https://i0.hdslb.com/face.jpg"}}}`))
+		case "/x/v3/fav/resource/list":
+			deleteOnce.Do(func() {
+				if deleteAccount != nil {
+					deleteErr = deleteAccount()
+				}
+			})
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"info":     map[string]any{"title": "公开收藏夹"},
+					"medias":   []map[string]any{bilibiliMediaJSON(1001, "BV1aa411c7mA", "删除竞态视频", 1700000100)},
+					"has_more": false,
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.rsshub.base_url", server.URL))
+
+	realSvc := service.NewFavoriteService(
+		favRepo, settingsRepo, credService,
+		network.NewClientFactoryForTest(server.Client()),
+	).WithBilibiliAPIBase(server.URL).WithAdapter(adapter)
+	deleteAccount = func() error {
+		accounts, listErr := realSvc.ListPublicAccounts(context.Background())
+		if listErr != nil {
+			return listErr
+		}
+		if len(accounts) > 0 {
+			return realSvc.DeletePublicAccount(context.Background(), accounts[0].ID)
+		}
+		return nil
+	}
+
+	_, err = realSvc.AddPublicAccount(ctx, "bilibili", "/bilibili/fav/12345/999", "")
+	require.NoError(t, err)
+
+	results, err := realSvc.Sync(ctx, "bilibili")
+	require.NoError(t, err)
+	require.NoError(t, deleteErr)
+	require.Len(t, results, 1)
+	require.Empty(t, results[0].Error)
+	combined := strings.Join(results[0].Warnings, "；")
+	require.Contains(t, combined, "同步期间被删除")
+	require.Contains(t, combined, "本次已跳过清理")
+	require.Equal(t, 1, results[0].Added)
+
+	items, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), total)
+	require.True(t, findFavoriteByTitle(items, "主号收藏"))
+	require.False(t, findFavoriteByTitle(items, "删除竞态视频"), "已删除公开账号本次抓到的条目不应入库")
+
+	accounts, err := realSvc.ListPublicAccounts(ctx)
+	require.NoError(t, err)
+	require.Empty(t, accounts)
+}
+
+func TestFavoriteService_PublicBilibiliEmptyFeedReturnsGuidance(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/bilibili/user/like/12345" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/rss+xml")
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>点赞</title><link>https://space.bilibili.com/12345</link><description>empty</description></channel></rss>`))
+	}))
+	defer server.Close()
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.rsshub.base_url", server.URL))
+
+	svc := service.NewFavoriteService(
+		favRepo, settingsRepo, credService,
+		network.NewClientFactoryForTest(server.Client()),
+	).WithBilibiliAPIBase(server.URL)
+
+	_, err := svc.AddPublicAccount(ctx, "bilibili", "/bilibili/user/like/12345", "")
+	require.NoError(t, err)
+	results, err := svc.Sync(ctx, "bilibili")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Empty(t, results[0].Error)
+	require.False(t, results[0].Truncated)
+	combined := strings.Join(results[0].Warnings, "；")
+	require.Contains(t, combined, "该用户暂无公开数据")
+	require.Contains(t, combined, "请在 B站空间设置中")
 }

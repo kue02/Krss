@@ -309,5 +309,7 @@ func TestFavoriteService_PublicAccountErrorExtractsRSSHubReason(t *testing.T) {
 	require.Contains(t, results[0].Error, "HTTP 503")
 	require.Contains(t, results[0].Error, "未公开点赞")
 	require.Contains(t, results[0].Error, "没有公开收藏数据")
+	require.Contains(t, results[0].Error, "请在 B站空间设置中将点赞设为公开")
+	require.Contains(t, results[0].Error, "请在 B站空间「收藏」中将收藏夹设为公开")
 	require.NotContains(t, results[0].Error, "Welcome to RSSHub")
 }
