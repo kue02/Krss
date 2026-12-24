@@ -229,13 +229,43 @@ func (s *pluginService) permissionsSatisfied(ctx context.Context, meta plugin.Me
 	if len(required) == 0 {
 		return true
 	}
-	effective := s.effectivePermissions(ctx, meta)
+	return permissionsSatisfiedBy(s.effectivePermissions(ctx, meta), required)
+}
+
+// permissionsSatisfiedBy permissionsSatisfied 的纯函数变体：按调用方已经算好的 effective 判。
+// 聚合接口（Contributions）里一个插件有多条贡献，逐条各查一次授权仓储是白花的 —— 调用方按插件 id
+// 缓存一次 effective 再逐条用它判（签名与语义都不变，见 permissionsSatisfied）。
+func permissionsSatisfiedBy(effective map[string]bool, required []string) bool {
 	for _, perm := range required {
 		if !permissionAllowed(effective, strings.TrimSpace(perm)) {
 			return false
 		}
 	}
 	return true
+}
+
+// grantedPermissionWords 把宿主注入给前端的权限词裁成「声明 ∩ 已授权」的规范词：
+// 裁空白、丢空串、按声明顺序去重、蕴含按 permissionAllowed 判（entries:full ⇒ entries:read）；
+// 一个词都不剩时返回 nil（不写进 JSON）。
+//
+// 前端 bridge（frontend/src/plugins/bridge.ts）用 new Set(permissions) 精确匹配：
+// 带空白的原样词或没授权的词会让沙箱面板静默 permission denied / 越权。
+// Views / AreaContributions / Contributions 三条下发路径共用这一份口径，不再各抄一遍。
+func grantedPermissionWords(effective map[string]bool, permissions []string) []string {
+	kept := make([]string, 0, len(permissions))
+	seen := make(map[string]bool, len(permissions))
+	for _, perm := range permissions {
+		word := strings.TrimSpace(perm)
+		if word == "" || seen[word] || !permissionAllowed(effective, word) {
+			continue
+		}
+		seen[word] = true
+		kept = append(kept, word)
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return kept
 }
 
 // findAreaContribution 统一形状的区域贡献里有没有声明这个动作（K0 · F1）。
@@ -622,33 +652,32 @@ func (s *pluginService) AreaContributions(ctx context.Context) PluginAreasResult
 	s.ensureGrantsReady(ctx)
 	items := s.registry.AllAreaContributions()
 	out := make([]plugin.AreaContribution, 0, len(items))
+	// 一次聚合里每个插件只查一次授权仓储：effectivePermissions 每调一次就是一次 s.grants.List，
+	// 逐条贡献各算一次（门禁一次 + 裁词一次）等于把同一个插件的授权读 N 遍。
+	effectives := make(map[string]map[string]bool, len(items))
 	for _, item := range items {
 		meta, ok := s.registry.Meta(item.Plugin)
 		if !ok {
 			continue
 		}
-		if !meta.Builtin && s.grants != nil && !s.areaPermitted(ctx, meta, item) {
+		if meta.Builtin {
+			// 内置插件随二进制分发：贡献原样下发（注册表已归一化）。
+			// 不能拿 builtin 的 effective 去裁：它只有词表里的词，声明了内部权限
+			// （sdk/plugin/ui.go 的 PermissionSettings，故意不在词表里）的内置插件会被误裁掉，
+			// 沙箱面板静默 permission denied。
+			out = append(out, item)
 			continue
 		}
-		// 注入给前端的权限词必须是「声明 ∩ 已授权」的规范词：裁空白、去重、丢空串，
-		// 蕴含按 permissionAllowed 判（entries:full ⇒ entries:read），不用裸 effective[word]。
-		// 前端 bridge 用 new Set(permissions) 精确匹配：带空白或没授权的词会让沙箱面板静默 permission denied。
-		effective := s.effectivePermissions(ctx, meta)
-		kept := make([]string, 0, len(item.Permissions))
-		seen := make(map[string]bool, len(item.Permissions))
-		for _, perm := range item.Permissions {
-			word := strings.TrimSpace(perm)
-			if word == "" || seen[word] || !permissionAllowed(effective, word) {
-				continue
-			}
-			seen[word] = true
-			kept = append(kept, word)
+		effective, cached := effectives[meta.ID]
+		if !cached {
+			effective = s.effectivePermissions(ctx, meta)
+			effectives[meta.ID] = effective
 		}
-		if len(kept) == 0 {
-			item.Permissions = nil
-		} else {
-			item.Permissions = kept
+		if s.grants != nil && !areaPermittedBy(effective, item) {
+			continue
 		}
+		// 注入给前端的权限词必须是「声明 ∩ 已授权」的规范词（见 grantedPermissionWords）。
+		item.Permissions = grantedPermissionWords(effective, item.Permissions)
 		out = append(out, item)
 	}
 	return PluginAreasResult{
@@ -665,7 +694,12 @@ func (s *pluginService) AreaContributions(ctx context.Context) PluginAreasResult
 // 的贡献会「授权页显示正常、用户勾了也永远不渲染」，且没有任何提示。
 // 裁完是空串的词仍然按「没授权」处理（permissionAllowed 对空词返回 false），不放宽。
 func (s *pluginService) areaPermitted(ctx context.Context, meta plugin.Meta, item plugin.AreaContribution) bool {
-	effective := s.effectivePermissions(ctx, meta)
+	return areaPermittedBy(s.effectivePermissions(ctx, meta), item)
+}
+
+// areaPermittedBy areaPermitted 的纯函数变体：按调用方已经算好的 effective 判
+// （聚合接口按插件 id 缓存一次 effective，见 AreaContributions）。
+func areaPermittedBy(effective map[string]bool, item plugin.AreaContribution) bool {
 	for _, perm := range item.RequirePermissions {
 		if !permissionAllowed(effective, strings.TrimSpace(perm)) {
 			return false
