@@ -29,6 +29,8 @@ func (h *PodcastTranscriptHandler) RegisterRoutes(g *echo.Group) {
 	g.POST("/podcast/entries/:entryId/transcript/generate", h.Generate)
 	g.POST("/podcast/entries/:entryId/transcript/cancel", h.Cancel)
 	g.POST("/podcast/entries/:entryId/transcript/select", h.Select)
+	g.POST("/podcast/entries/:entryId/transcript/translate", h.Translate)
+	g.POST("/podcast/entries/:entryId/transcript/translate/cancel", h.CancelTranslation)
 	g.GET("/podcast/transcript/options", h.GetOptions)
 }
 
@@ -66,12 +68,41 @@ type transcriptVariantResponse struct {
 	UpdatedAt    string `json:"updatedAt"`
 }
 
+type transcriptTranslationResponse struct {
+	EntryID    string    `json:"entryId"`
+	Source     string    `json:"source"`
+	TargetLang string    `json:"targetLang"`
+	Mode       string    `json:"mode"`
+	Segments   []string  `json:"segments"`
+	Text       string    `json:"text"`
+	Provider   string    `json:"provider,omitempty"`
+	Model      string    `json:"model,omitempty"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
+type transcriptTranslationJobResponse struct {
+	EntryID    string `json:"entryId"`
+	Status     string `json:"status"`
+	Source     string `json:"source"`
+	TargetLang string `json:"targetLang"`
+	Mode       string `json:"mode"`
+	Step       string `json:"step"`
+	Progress   int    `json:"progress"`
+	Error      string `json:"error,omitempty"`
+	Provider   string `json:"provider,omitempty"`
+	Model      string `json:"model,omitempty"`
+	StartedAt  string `json:"startedAt"`
+	UpdatedAt  string `json:"updatedAt"`
+}
+
 type transcriptStatusResponse struct {
-	EntryID    string                          `json:"entryId"`
-	Transcript *transcriptResponse             `json:"transcript"`
-	Variants   []transcriptVariantResponse     `json:"variants"`
-	Sources    []model.PodcastTranscriptSource `json:"sources"`
-	Job        *transcriptJobResponse          `json:"job"`
+	EntryID        string                            `json:"entryId"`
+	Transcript     *transcriptResponse               `json:"transcript"`
+	Variants       []transcriptVariantResponse       `json:"variants"`
+	Sources        []model.PodcastTranscriptSource   `json:"sources"`
+	Job            *transcriptJobResponse            `json:"job"`
+	Translations   []transcriptTranslationResponse   `json:"translations"`
+	TranslationJob *transcriptTranslationJobResponse `json:"translationJob"`
 }
 
 type transcriptFetchRequest struct {
@@ -85,8 +116,9 @@ type transcriptSelectRequest struct {
 func toTranscriptStatusResponse(status *service.PodcastTranscriptStatus) transcriptStatusResponse {
 	if status == nil {
 		return transcriptStatusResponse{
-			Variants: []transcriptVariantResponse{},
-			Sources:  []model.PodcastTranscriptSource{},
+			Variants:     []transcriptVariantResponse{},
+			Sources:      []model.PodcastTranscriptSource{},
+			Translations: []transcriptTranslationResponse{},
 		}
 	}
 	sources := status.Sources
@@ -103,12 +135,52 @@ func toTranscriptStatusResponse(status *service.PodcastTranscriptStatus) transcr
 			UpdatedAt:    variant.UpdatedAt.UTC().Format(time.RFC3339),
 		})
 	}
+	translations := make([]transcriptTranslationResponse, 0, len(status.Translations))
+	for _, item := range status.Translations {
+		segments := item.Segments
+		if segments == nil {
+			segments = []string{}
+		}
+		translations = append(translations, transcriptTranslationResponse{
+			EntryID:    idToString(item.EntryID),
+			Source:     item.Source,
+			TargetLang: item.TargetLang,
+			Mode:       item.Mode,
+			Segments:   segments,
+			Text:       item.Text,
+			Provider:   item.Provider,
+			Model:      item.Model,
+			UpdatedAt:  item.UpdatedAt.UTC(),
+		})
+	}
 	return transcriptStatusResponse{
-		EntryID:    idToString(status.EntryID),
-		Transcript: toTranscriptResponse(status.Transcript),
-		Variants:   variants,
-		Sources:    sources,
-		Job:        toTranscriptJobResponse(status.Job),
+		EntryID:        idToString(status.EntryID),
+		Transcript:     toTranscriptResponse(status.Transcript),
+		Variants:       variants,
+		Sources:        sources,
+		Job:            toTranscriptJobResponse(status.Job),
+		Translations:   translations,
+		TranslationJob: toTranslationJobResponse(status.TranslationJob),
+	}
+}
+
+func toTranslationJobResponse(j *model.PodcastTranscriptTranslationJob) *transcriptTranslationJobResponse {
+	if j == nil {
+		return nil
+	}
+	return &transcriptTranslationJobResponse{
+		EntryID:    idToString(j.EntryID),
+		Status:     j.Status,
+		Source:     j.Source,
+		TargetLang: j.TargetLang,
+		Mode:       j.Mode,
+		Step:       j.Step,
+		Progress:   j.Progress,
+		Error:      j.Error,
+		Provider:   j.Provider,
+		Model:      j.Model,
+		StartedAt:  j.StartedAt.UTC().Format(time.RFC3339),
+		UpdatedAt:  j.UpdatedAt.UTC().Format(time.RFC3339),
 	}
 }
 
@@ -306,4 +378,50 @@ func (h *PodcastTranscriptHandler) GetOptions(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
 	}
 	return c.JSON(http.StatusOK, opts)
+}
+
+// Translate godoc
+// @Summary Start podcast subtitle translation
+// @Description Start async subtitle translation: mode=fast uses free fast channels (or single-pass AI), mode=polished uses AI context preparation + translation + polish.
+// @Tags podcast
+// @Accept json
+// @Produce json
+// @Param entryId path int true "Entry ID"
+// @Param body body service.TranscriptTranslationRequest true "Translation options"
+// @Success 202 {object} transcriptTranslationJobResponse
+// @Router /podcast/entries/{entryId}/transcript/translate [post]
+func (h *PodcastTranscriptHandler) Translate(c echo.Context) error {
+	entryID, err := parseIDParam(c, "entryId")
+	if err != nil || entryID <= 0 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid entryId"})
+	}
+	var req service.TranscriptTranslationRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+	job, err := h.service.StartTranslation(c.Request().Context(), entryID, req)
+	if err != nil {
+		return writeTranscriptError(c, err, entryID)
+	}
+	return c.JSON(http.StatusAccepted, toTranslationJobResponse(job))
+}
+
+// CancelTranslation godoc
+// @Summary Cancel running podcast subtitle translation
+// @Description Cancel the processing subtitle translation job for an episode (idempotent).
+// @Tags podcast
+// @Produce json
+// @Param entryId path int true "Entry ID"
+// @Success 200 {object} transcriptStatusResponse
+// @Router /podcast/entries/{entryId}/transcript/translate/cancel [post]
+func (h *PodcastTranscriptHandler) CancelTranslation(c echo.Context) error {
+	entryID, err := parseIDParam(c, "entryId")
+	if err != nil || entryID <= 0 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid entryId"})
+	}
+	status, err := h.service.CancelTranslation(c.Request().Context(), entryID)
+	if err != nil {
+		return writeTranscriptError(c, err, entryID)
+	}
+	return c.JSON(http.StatusOK, toTranscriptStatusResponse(status))
 }

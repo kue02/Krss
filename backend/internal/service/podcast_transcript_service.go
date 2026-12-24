@@ -62,6 +62,9 @@ type PodcastTranscriptStatus struct {
 	Variants   []PodcastTranscriptVariant      `json:"variants"`
 	Sources    []model.PodcastTranscriptSource `json:"sources"`
 	Job        *model.PodcastTranscriptJob     `json:"job"`
+	// Translations 当前字幕来源下已保存的译文（不同目标语言/模式）；TranslationJob 翻译任务状态。
+	Translations   []model.PodcastTranscriptTranslation   `json:"translations"`
+	TranslationJob *model.PodcastTranscriptTranslationJob `json:"translationJob"`
 }
 
 // PodcastTranscriptProviderOption 是生成字幕时可选的已保存 AI 提供商（密钥不下发）。
@@ -85,6 +88,10 @@ type PodcastTranscriptOptions struct {
 	LocalModel        string                            `json:"localModel"`
 	LocalReady        bool                              `json:"localReady"`
 	LocalReason       string                            `json:"localReason,omitempty"`
+	// 字幕翻译能力：「翻译」优先免费极速通道；「精翻」需要 AI 模型。
+	TranslationFastReady bool   `json:"translationFastReady"`
+	TranslationAIReady   bool   `json:"translationAIReady"`
+	TranslationModel     string `json:"translationModel,omitempty"`
 }
 
 // TranscriptGenerationRequest 生成字幕的参数（前端按本机/云端选择传入）。
@@ -127,6 +134,10 @@ type PodcastTranscriptService interface {
 	CancelJob(ctx context.Context, entryID int64) (*PodcastTranscriptStatus, error)
 	// SelectTranscriptSource 在已有的 feed / generated 两版字幕间切换当前展示版本。
 	SelectTranscriptSource(ctx context.Context, entryID int64, source string) (*PodcastTranscriptStatus, error)
+	// StartTranslation 启动字幕翻译任务（fast=免费极速/单遍翻译，polished=AI 语境精翻）。
+	StartTranslation(ctx context.Context, entryID int64, req TranscriptTranslationRequest) (*model.PodcastTranscriptTranslationJob, error)
+	// CancelTranslation 取消当前运行中的字幕翻译任务（幂等）。
+	CancelTranslation(ctx context.Context, entryID int64) (*PodcastTranscriptStatus, error)
 	RecoverStaleJobs(ctx context.Context) error
 }
 
@@ -143,8 +154,10 @@ type podcastTranscriptService struct {
 	clients     *network.ClientFactory
 	dataDir     string
 
-	runningMu sync.Mutex
-	running   map[int64]runningTranscriptJob
+	runningMu           sync.Mutex
+	running             map[int64]runningTranscriptJob
+	runningTranslations map[int64]runningTranscriptJob
+	ai                  AIService
 }
 
 func NewPodcastTranscriptService(
@@ -154,16 +167,22 @@ func NewPodcastTranscriptService(
 	settings repository.SettingsRepository,
 	clients *network.ClientFactory,
 	dataDir string,
+	aiServices ...AIService,
 ) PodcastTranscriptService {
-	return &podcastTranscriptService{
-		transcripts: transcripts,
-		entries:     entries,
-		feeds:       feeds,
-		settings:    settings,
-		clients:     clients,
-		dataDir:     dataDir,
-		running:     make(map[int64]runningTranscriptJob),
+	svc := &podcastTranscriptService{
+		transcripts:         transcripts,
+		entries:             entries,
+		feeds:               feeds,
+		settings:            settings,
+		clients:             clients,
+		dataDir:             dataDir,
+		running:             make(map[int64]runningTranscriptJob),
+		runningTranslations: make(map[int64]runningTranscriptJob),
 	}
+	if len(aiServices) > 0 {
+		svc.ai = aiServices[0]
+	}
+	return svc
 }
 
 func newTranscriptJobToken() string {
@@ -201,7 +220,10 @@ func (s *podcastTranscriptService) cancelRunningJob(entryID int64) bool {
 }
 
 func (s *podcastTranscriptService) RecoverStaleJobs(ctx context.Context) error {
-	return s.transcripts.FailStaleTranscriptJobs(ctx)
+	if err := s.transcripts.FailStaleTranscriptJobs(ctx); err != nil {
+		return err
+	}
+	return s.transcripts.FailStaleTranslationJobs(ctx)
 }
 
 func (s *podcastTranscriptService) GetStatus(ctx context.Context, entryID int64) (*PodcastTranscriptStatus, error) {
@@ -234,12 +256,26 @@ func (s *podcastTranscriptService) GetStatus(ctx context.Context, entryID int64)
 		sources = []model.PodcastTranscriptSource{}
 	}
 	active, variants := selectActiveTranscript(ctx, s.transcripts, entryID, transcripts)
+	translations := []model.PodcastTranscriptTranslation{}
+	if active != nil {
+		items, terr := s.transcripts.ListTranslations(ctx, entryID, active.Source)
+		if terr != nil {
+			return nil, terr
+		}
+		translations = items
+	}
+	translationJob, err := s.transcripts.GetTranslationJob(ctx, entryID)
+	if err != nil {
+		return nil, err
+	}
 	return &PodcastTranscriptStatus{
-		EntryID:    entryID,
-		Transcript: active,
-		Variants:   variants,
-		Sources:    sources,
-		Job:        job,
+		EntryID:        entryID,
+		Transcript:     active,
+		Variants:       variants,
+		Sources:        sources,
+		Job:            job,
+		Translations:   translations,
+		TranslationJob: translationJob,
 	}, nil
 }
 
@@ -1289,6 +1325,9 @@ func (s *podcastTranscriptService) GetOptions(ctx context.Context) (PodcastTrans
 		opts.LocalReason = "model_missing"
 	default:
 		opts.LocalReady = true
+	}
+	if s.ai != nil {
+		opts.TranslationFastReady, opts.TranslationAIReady, opts.TranslationModel = s.ai.PodcastTranslationCapabilities(ctx)
 	}
 	return opts, nil
 }

@@ -943,6 +943,49 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create podcast_transcript_source_checks table: %w", err)
 	}
 
+	// Migration 52: 播客字幕翻译。
+	//   podcast_transcript_translations —— 按 (字幕来源 feed/generated, 目标语言, 模式 fast/polished)
+	//     保存逐句译文（segments JSON 与字幕句下标一一对齐），可同时保留「翻译」「精翻」两份结果；
+	//   podcast_transcript_translation_jobs —— 翻译任务状态（progress/step/error/token），
+	//     完成后删除行，失败保留供前端展示与重试；与字幕识别任务分表，互不占用。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS podcast_transcript_translations (
+			entry_id INTEGER NOT NULL,
+			source TEXT NOT NULL,
+			target_lang TEXT NOT NULL,
+			mode TEXT NOT NULL,
+			segments TEXT NOT NULL DEFAULT '[]',
+			text TEXT NOT NULL DEFAULT '',
+			provider TEXT NOT NULL DEFAULT '',
+			model TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY (entry_id, source, target_lang, mode),
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_transcript_translations table: %w", err)
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS podcast_transcript_translation_jobs (
+			entry_id INTEGER PRIMARY KEY,
+			status TEXT NOT NULL DEFAULT 'processing',
+			source TEXT NOT NULL DEFAULT '',
+			target_lang TEXT NOT NULL DEFAULT '',
+			mode TEXT NOT NULL DEFAULT '',
+			step TEXT NOT NULL DEFAULT '',
+			progress INTEGER NOT NULL DEFAULT 0,
+			error TEXT NOT NULL DEFAULT '',
+			provider TEXT NOT NULL DEFAULT '',
+			model TEXT NOT NULL DEFAULT '',
+			token TEXT NOT NULL DEFAULT '',
+			started_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_transcript_translation_jobs table: %w", err)
+	}
+
 	return nil
 }
 

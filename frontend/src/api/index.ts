@@ -13,6 +13,8 @@ import type {
   PodcastTranscriptJob,
   PodcastTranscriptOptions,
   PodcastTranscriptStatus,
+  PodcastTranscriptTranslationJob,
+  PodcastTranscriptTranslationRequest,
   ImportTask,
   MarkAllReadParams,
   StarredCountResponse,
@@ -2226,6 +2228,30 @@ export async function selectPodcastTranscriptSource(
       method: "POST",
       body: JSON.stringify({ source }),
     },
+  );
+}
+
+/** 启动字幕翻译：fast=翻译（免费极速/单遍），polished=AI 语境精翻。 */
+export async function translatePodcastTranscript(
+  entryId: string,
+  payload: PodcastTranscriptTranslationRequest,
+): Promise<PodcastTranscriptTranslationJob> {
+  return request<PodcastTranscriptTranslationJob>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/translate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+/** 取消运行中的字幕翻译任务；无任务时也返回最新状态（幂等）。 */
+export async function cancelPodcastTranscriptTranslation(
+  entryId: string,
+): Promise<PodcastTranscriptStatus> {
+  return request<PodcastTranscriptStatus>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/translate/cancel`,
+    { method: "POST" },
   );
 }
 

@@ -15,6 +15,8 @@ const api = vi.hoisted(() => ({
   generatePodcastTranscript: vi.fn(),
   cancelPodcastTranscript: vi.fn(),
   selectPodcastTranscriptSource: vi.fn(),
+  translatePodcastTranscript: vi.fn(),
+  cancelPodcastTranscriptTranslation: vi.fn(),
 }));
 
 const player = vi.hoisted(() => ({
@@ -594,6 +596,118 @@ describe("PodcastTranscriptPanel", () => {
     );
     await waitFor(() =>
       expect(screen.queryByTestId("podcast-transcript-progress")).toBeNull(),
+    );
+  });
+
+  it("展示已保存译文并支持在翻译/精翻与双语/译文之间切换", async () => {
+    api.getPodcastTranscript.mockResolvedValue(
+      status({
+        transcript: {
+          entryId: "ep1",
+          source: "feed",
+          format: "vtt",
+          language: "en",
+          text: "Hello.\nWorld.",
+          segments: [
+            { start: 10, end: 20, text: "Hello." },
+            { start: 110, end: 130, text: "World." },
+          ],
+          updatedAt: "2026-12-23T00:00:00Z",
+        },
+        translations: [
+          {
+            entryId: "ep1",
+            source: "feed",
+            targetLang: "zh-CN",
+            mode: "fast",
+            segments: ["你好。", "世界。"],
+            text: "你好。\n世界。",
+            provider: "Google 翻译",
+            updatedAt: "2026-12-23T00:00:00Z",
+          },
+          {
+            entryId: "ep1",
+            source: "feed",
+            targetLang: "zh-CN",
+            mode: "polished",
+            segments: ["你好呀。", "世界啊。"],
+            text: "你好呀。\n世界啊。",
+            provider: "DeepSeek",
+            model: "deepseek-chat",
+            updatedAt: "2026-12-23T00:00:00Z",
+          },
+        ],
+      }),
+    );
+
+    render(<PodcastTranscriptPanel entry={entry} feed={feed} />);
+    await waitFor(() => {
+      expect(screen.getAllByTestId("podcast-transcript-translation")).toHaveLength(2);
+    });
+    // 默认有精翻优先精翻，双语显示
+    expect(screen.getByText("你好呀。")).toBeTruthy();
+    expect(screen.getByText("Hello.")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "podcast.transcript_translate_title" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("podcast-translation-panel")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByText("podcast.transcript_translate_display_translated"));
+    await waitFor(() => {
+      expect(screen.queryByText("Hello.")).toBeNull();
+      expect(screen.getByText("你好呀。")).toBeTruthy();
+    });
+  });
+
+  it("点精翻发起翻译任务并显示进度、支持取消", async () => {
+    api.getPodcastTranscript.mockResolvedValue(
+      status({
+        transcript: {
+          entryId: "ep1",
+          source: "feed",
+          format: "vtt",
+          language: "en",
+          text: "Hello.",
+          segments: [{ start: 10, end: 20, text: "Hello." }],
+          updatedAt: "2026-12-23T00:00:00Z",
+        },
+      }),
+    );
+    api.getPodcastTranscriptOptions.mockResolvedValue({
+      ...options,
+      translationFastReady: true,
+      translationAIReady: true,
+      translationModel: "deepseek-chat",
+    });
+    api.translatePodcastTranscript.mockResolvedValue({
+      entryId: "ep1",
+      status: "processing",
+      source: "feed",
+      targetLang: "zh-CN",
+      mode: "polished",
+      step: "prepare_context",
+      progress: 5,
+      startedAt: "2026-12-23T00:00:00Z",
+      updatedAt: "2026-12-23T00:00:00Z",
+    });
+    api.cancelPodcastTranscriptTranslation.mockResolvedValue(status());
+
+    render(<PodcastTranscriptPanel entry={entry} feed={feed} />);
+    await waitFor(() => expect(screen.getByText("Hello.")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "podcast.transcript_translate_title" }));
+    await waitFor(() => expect(screen.getByTestId("podcast-translation-panel")).toBeTruthy());
+    fireEvent.click(screen.getByText("podcast.transcript_translate_mode_polished"));
+    await waitFor(() => {
+      expect(api.translatePodcastTranscript).toHaveBeenCalledWith("ep1", {
+        targetLang: "zh-CN",
+        mode: "polished",
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("podcast-translation-progress")).toBeTruthy();
+    });
+    expect(screen.getByTestId("podcast-translation-progress").textContent).toContain(
+      "podcast.transcript_translate_step_prepare",
     );
   });
 });

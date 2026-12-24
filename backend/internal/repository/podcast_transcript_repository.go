@@ -38,6 +38,18 @@ type PodcastTranscriptRepository interface {
 	CancelTranscriptJob(ctx context.Context, entryID int64) (bool, error)
 	// FailStaleTranscriptJobs 服务启动时把重启前遗留的 processing 任务标为失败。
 	FailStaleTranscriptJobs(ctx context.Context) error
+
+	// —— 字幕翻译（迁移 52）——
+	GetTranslation(ctx context.Context, entryID int64, source, targetLang, mode string) (*model.PodcastTranscriptTranslation, error)
+	// ListTranslations 返回某集某字幕来源下全部已保存译文（不同目标语言 / 模式）。
+	ListTranslations(ctx context.Context, entryID int64, source string) ([]model.PodcastTranscriptTranslation, error)
+	GetTranslationJob(ctx context.Context, entryID int64) (*model.PodcastTranscriptTranslationJob, error)
+	ClaimTranslationJob(ctx context.Context, job model.PodcastTranscriptTranslationJob) (bool, error)
+	UpdateTranslationJob(ctx context.Context, entryID int64, token, step string, progress int) error
+	CompleteTranslationJob(ctx context.Context, translation model.PodcastTranscriptTranslation, token string) error
+	FailTranslationJob(ctx context.Context, entryID int64, token, errMsg string) error
+	CancelTranslationJob(ctx context.Context, entryID int64) (bool, error)
+	FailStaleTranslationJobs(ctx context.Context) error
 }
 
 type podcastTranscriptRepository struct {
@@ -423,6 +435,242 @@ func (r *podcastTranscriptRepository) FailStaleTranscriptJobs(ctx context.Contex
 	_, err := r.db.ExecContext(
 		ctx,
 		`UPDATE podcast_transcript_jobs
+		 SET status = 'failed', error = 'Interrupted by service restart. Please retry.', updated_at = ?
+		 WHERE status = 'processing'`,
+		formatTime(time.Now()),
+	)
+	return err
+}
+
+func (r *podcastTranscriptRepository) GetTranslation(ctx context.Context, entryID int64, source, targetLang, mode string) (*model.PodcastTranscriptTranslation, error) {
+	row := r.db.QueryRowContext(
+		ctx,
+		`SELECT entry_id, source, target_lang, mode, segments, text, provider, model, updated_at
+		 FROM podcast_transcript_translations WHERE entry_id = ? AND source = ? AND target_lang = ? AND mode = ?`,
+		entryID, source, targetLang, mode,
+	)
+	t, err := scanTranslation(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return t, nil
+}
+
+func (r *podcastTranscriptRepository) ListTranslations(ctx context.Context, entryID int64, source string) ([]model.PodcastTranscriptTranslation, error) {
+	rows, err := r.db.QueryContext(
+		ctx,
+		`SELECT entry_id, source, target_lang, mode, segments, text, provider, model, updated_at
+		 FROM podcast_transcript_translations WHERE entry_id = ? AND source = ?
+		 ORDER BY updated_at DESC`,
+		entryID, source,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]model.PodcastTranscriptTranslation, 0, 2)
+	for rows.Next() {
+		item, err := scanTranslation(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func scanTranslation(s transcriptScanner) (*model.PodcastTranscriptTranslation, error) {
+	var (
+		t           model.PodcastTranscriptTranslation
+		segmentsRaw string
+		updatedAt   string
+	)
+	if err := s.Scan(
+		&t.EntryID, &t.Source, &t.TargetLang, &t.Mode, &segmentsRaw, &t.Text, &t.Provider, &t.Model, &updatedAt,
+	); err != nil {
+		return nil, err
+	}
+	if segmentsRaw != "" {
+		if err := json.Unmarshal([]byte(segmentsRaw), &t.Segments); err != nil {
+			t.Segments = nil
+		}
+	}
+	if t.Segments == nil {
+		t.Segments = []string{}
+	}
+	t.UpdatedAt, _ = parseTime(updatedAt)
+	return &t, nil
+}
+
+func (r *podcastTranscriptRepository) GetTranslationJob(ctx context.Context, entryID int64) (*model.PodcastTranscriptTranslationJob, error) {
+	var (
+		j                    model.PodcastTranscriptTranslationJob
+		startedAt, updatedAt string
+	)
+	err := r.db.QueryRowContext(
+		ctx,
+		`SELECT entry_id, status, source, target_lang, mode, step, progress, error, provider, model, token, started_at, updated_at
+		 FROM podcast_transcript_translation_jobs WHERE entry_id = ?`,
+		entryID,
+	).Scan(
+		&j.EntryID, &j.Status, &j.Source, &j.TargetLang, &j.Mode, &j.Step, &j.Progress,
+		&j.Error, &j.Provider, &j.Model, &j.Token, &startedAt, &updatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if j.Status == "cancelled" {
+		return nil, nil
+	}
+	j.StartedAt, _ = parseTime(startedAt)
+	j.UpdatedAt, _ = parseTime(updatedAt)
+	return &j, nil
+}
+
+func (r *podcastTranscriptRepository) ClaimTranslationJob(ctx context.Context, job model.PodcastTranscriptTranslationJob) (bool, error) {
+	now := formatTime(time.Now())
+	started := job.StartedAt
+	if started.IsZero() {
+		started = time.Now()
+	}
+	res, err := r.db.ExecContext(
+		ctx,
+		`INSERT INTO podcast_transcript_translation_jobs
+		   (entry_id, status, source, target_lang, mode, step, progress, error, provider, model, token, started_at, updated_at)
+		 VALUES (?, 'processing', ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)
+		 ON CONFLICT(entry_id) DO UPDATE SET
+		   status = 'processing',
+		   source = excluded.source,
+		   target_lang = excluded.target_lang,
+		   mode = excluded.mode,
+		   step = excluded.step,
+		   progress = excluded.progress,
+		   error = '',
+		   provider = excluded.provider,
+		   model = excluded.model,
+		   token = excluded.token,
+		   started_at = excluded.started_at,
+		   updated_at = excluded.updated_at
+		 WHERE podcast_transcript_translation_jobs.status <> 'processing'`,
+		job.EntryID, job.Source, job.TargetLang, job.Mode, job.Step, job.Progress,
+		job.Provider, job.Model, job.Token, formatTime(started), now,
+	)
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return affected > 0, nil
+}
+
+func (r *podcastTranscriptRepository) UpdateTranslationJob(ctx context.Context, entryID int64, token, step string, progress int) error {
+	if progress < 0 {
+		progress = 0
+	}
+	if progress > 100 {
+		progress = 100
+	}
+	_, err := r.db.ExecContext(
+		ctx,
+		`UPDATE podcast_transcript_translation_jobs SET step = ?, progress = ?, updated_at = ?
+		 WHERE entry_id = ? AND token = ? AND status = 'processing'`,
+		step, progress, formatTime(time.Now()), entryID, token,
+	)
+	return err
+}
+
+func (r *podcastTranscriptRepository) CompleteTranslationJob(ctx context.Context, translation model.PodcastTranscriptTranslation, token string) error {
+	segments, err := json.Marshal(translation.Segments)
+	if err != nil {
+		return err
+	}
+	if translation.UpdatedAt.IsZero() {
+		translation.UpdatedAt = time.Now()
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(
+		ctx,
+		`DELETE FROM podcast_transcript_translation_jobs
+		 WHERE entry_id = ? AND token = ? AND status = 'processing'`,
+		translation.EntryID, token,
+	)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrTranscriptJobNotActive
+	}
+	if _, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO podcast_transcript_translations
+		   (entry_id, source, target_lang, mode, segments, text, provider, model, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(entry_id, source, target_lang, mode) DO UPDATE SET
+		   segments = excluded.segments,
+		   text = excluded.text,
+		   provider = excluded.provider,
+		   model = excluded.model,
+		   updated_at = excluded.updated_at`,
+		translation.EntryID, translation.Source, translation.TargetLang, translation.Mode,
+		string(segments), translation.Text, translation.Provider, translation.Model,
+		formatTime(translation.UpdatedAt),
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *podcastTranscriptRepository) FailTranslationJob(ctx context.Context, entryID int64, token, errMsg string) error {
+	_, err := r.db.ExecContext(
+		ctx,
+		`UPDATE podcast_transcript_translation_jobs SET status = 'failed', error = ?, updated_at = ?
+		 WHERE entry_id = ? AND token = ? AND status = 'processing'`,
+		errMsg, formatTime(time.Now()), entryID, token,
+	)
+	return err
+}
+
+func (r *podcastTranscriptRepository) CancelTranslationJob(ctx context.Context, entryID int64) (bool, error) {
+	res, err := r.db.ExecContext(
+		ctx,
+		`UPDATE podcast_transcript_translation_jobs SET status = 'cancelled', error = '', updated_at = ?
+		 WHERE entry_id = ? AND status = 'processing'`,
+		formatTime(time.Now()), entryID,
+	)
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return affected > 0, nil
+}
+
+func (r *podcastTranscriptRepository) FailStaleTranslationJobs(ctx context.Context) error {
+	_, err := r.db.ExecContext(
+		ctx,
+		`UPDATE podcast_transcript_translation_jobs
 		 SET status = 'failed', error = 'Interrupted by service restart. Please retry.', updated_at = ?
 		 WHERE status = 'processing'`,
 		formatTime(time.Now()),

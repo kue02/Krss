@@ -59,3 +59,34 @@ type PodcastTranscriptJob struct {
 	StartedAt time.Time `json:"startedAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
+
+// PodcastTranscriptTranslation 是一版已保存的逐句字幕译文。
+// Segments 与对应字幕的 Segments 下标一一对齐；Mode 为 fast（翻译/快速）或 polished（精翻）。
+type PodcastTranscriptTranslation struct {
+	EntryID    int64     `json:"entryId"`
+	Source     string    `json:"source"`
+	TargetLang string    `json:"targetLang"`
+	Mode       string    `json:"mode"`
+	Segments   []string  `json:"segments"`
+	Text       string    `json:"text"`
+	Provider   string    `json:"provider,omitempty"`
+	Model      string    `json:"model,omitempty"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
+// PodcastTranscriptTranslationJob 是一次尚未成功的字幕翻译任务。
+type PodcastTranscriptTranslationJob struct {
+	EntryID    int64     `json:"entryId"`
+	Status     string    `json:"status"` // processing / failed / cancelled
+	Source     string    `json:"source"`
+	TargetLang string    `json:"targetLang"`
+	Mode       string    `json:"mode"`
+	Step       string    `json:"step"`
+	Progress   int       `json:"progress"`
+	Error      string    `json:"error,omitempty"`
+	Provider   string    `json:"provider,omitempty"`
+	Model      string    `json:"model,omitempty"`
+	Token      string    `json:"-"`
+	StartedAt  time.Time `json:"startedAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}

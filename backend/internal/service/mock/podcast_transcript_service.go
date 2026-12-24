@@ -57,6 +57,21 @@ func (mr *MockPodcastTranscriptServiceMockRecorder) CancelJob(ctx, entryID any) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CancelJob", reflect.TypeOf((*MockPodcastTranscriptService)(nil).CancelJob), ctx, entryID)
 }
 
+// CancelTranslation mocks base method.
+func (m *MockPodcastTranscriptService) CancelTranslation(ctx context.Context, entryID int64) (*service.PodcastTranscriptStatus, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CancelTranslation", ctx, entryID)
+	ret0, _ := ret[0].(*service.PodcastTranscriptStatus)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CancelTranslation indicates an expected call of CancelTranslation.
+func (mr *MockPodcastTranscriptServiceMockRecorder) CancelTranslation(ctx, entryID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CancelTranslation", reflect.TypeOf((*MockPodcastTranscriptService)(nil).CancelTranslation), ctx, entryID)
+}
+
 // GetOptions mocks base method.
 func (m *MockPodcastTranscriptService) GetOptions(ctx context.Context) (service.PodcastTranscriptOptions, error) {
 	m.ctrl.T.Helper()
@@ -144,4 +159,19 @@ func (m *MockPodcastTranscriptService) StartGeneration(ctx context.Context, entr
 func (mr *MockPodcastTranscriptServiceMockRecorder) StartGeneration(ctx, entryID, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StartGeneration", reflect.TypeOf((*MockPodcastTranscriptService)(nil).StartGeneration), ctx, entryID, req)
+}
+
+// StartTranslation mocks base method.
+func (m *MockPodcastTranscriptService) StartTranslation(ctx context.Context, entryID int64, req service.TranscriptTranslationRequest) (*model.PodcastTranscriptTranslationJob, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "StartTranslation", ctx, entryID, req)
+	ret0, _ := ret[0].(*model.PodcastTranscriptTranslationJob)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// StartTranslation indicates an expected call of StartTranslation.
+func (mr *MockPodcastTranscriptServiceMockRecorder) StartTranslation(ctx, entryID, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StartTranslation", reflect.TypeOf((*MockPodcastTranscriptService)(nil).StartTranslation), ctx, entryID, req)
 }

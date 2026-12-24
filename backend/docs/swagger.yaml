@@ -1636,10 +1636,66 @@ definitions:
         type: array
       transcript:
         $ref: '#/definitions/internal_handler.transcriptResponse'
+      translationJob:
+        $ref: '#/definitions/internal_handler.transcriptTranslationJobResponse'
+      translations:
+        items:
+          $ref: '#/definitions/internal_handler.transcriptTranslationResponse'
+        type: array
       variants:
         items:
           $ref: '#/definitions/internal_handler.transcriptVariantResponse'
         type: array
+    type: object
+  internal_handler.transcriptTranslationJobResponse:
+    properties:
+      entryId:
+        type: string
+      error:
+        type: string
+      mode:
+        type: string
+      model:
+        type: string
+      progress:
+        type: integer
+      provider:
+        type: string
+      source:
+        type: string
+      startedAt:
+        type: string
+      status:
+        type: string
+      step:
+        type: string
+      targetLang:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  internal_handler.transcriptTranslationResponse:
+    properties:
+      entryId:
+        type: string
+      mode:
+        type: string
+      model:
+        type: string
+      provider:
+        type: string
+      segments:
+        items:
+          type: string
+        type: array
+      source:
+        type: string
+      targetLang:
+        type: string
+      text:
+        type: string
+      updatedAt:
+        type: string
     type: object
   internal_handler.transcriptVariantResponse:
     properties:
@@ -2772,6 +2828,13 @@ definitions:
         items:
           $ref: '#/definitions/krss_backend_internal_service.PodcastTranscriptProviderOption'
         type: array
+      translationAIReady:
+        type: boolean
+      translationFastReady:
+        description: 字幕翻译能力：「翻译」优先免费极速通道；「精翻」需要 AI 模型。
+        type: boolean
+      translationModel:
+        type: string
     type: object
   krss_backend_internal_service.PodcastTranscriptProviderOption:
     properties:
@@ -2948,6 +3011,15 @@ definitions:
       localModel:
         type: string
       providerId:
+        type: string
+    type: object
+  krss_backend_internal_service.TranscriptTranslationRequest:
+    properties:
+      mode:
+        description: fast（翻译 / 免费极速或单遍）或 polished（AI 语境精翻）
+        type: string
+      targetLang:
+        description: 目标语言，默认 zh-CN
         type: string
     type: object
   krss_backend_internal_service.UpdateAsset:
@@ -6266,6 +6338,54 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.transcriptStatusResponse'
       summary: Select active podcast transcript variant
+      tags:
+      - podcast
+  /podcast/entries/{entryId}/transcript/translate:
+    post:
+      consumes:
+      - application/json
+      description: 'Start async subtitle translation: mode=fast uses free fast channels
+        (or single-pass AI), mode=polished uses AI context preparation + translation
+        + polish.'
+      parameters:
+      - description: Entry ID
+        in: path
+        name: entryId
+        required: true
+        type: integer
+      - description: Translation options
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/krss_backend_internal_service.TranscriptTranslationRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/internal_handler.transcriptTranslationJobResponse'
+      summary: Start podcast subtitle translation
+      tags:
+      - podcast
+  /podcast/entries/{entryId}/transcript/translate/cancel:
+    post:
+      description: Cancel the processing subtitle translation job for an episode (idempotent).
+      parameters:
+      - description: Entry ID
+        in: path
+        name: entryId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.transcriptStatusResponse'
+      summary: Cancel running podcast subtitle translation
       tags:
       - podcast
   /podcast/progress:

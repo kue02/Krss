@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Cloud,
   HardDrive,
+  Languages,
   LocateFixed,
   Play,
   RefreshCw,
@@ -14,6 +15,7 @@ import {
   Settings,
   SlidersHorizontal,
   Sparkles,
+  Zap,
 } from "lucide-react";
 import {
   Button,
@@ -29,11 +31,13 @@ import { cn } from "@/lib/utils";
 import { Select, type SelectOption } from "@/components/ui/select";
 import {
   cancelPodcastTranscript,
+  cancelPodcastTranscriptTranslation,
   fetchPodcastTranscript,
   generatePodcastTranscript,
   getPodcastTranscript,
   getPodcastTranscriptOptions,
   selectPodcastTranscriptSource,
+  translatePodcastTranscript,
 } from "@/api";
 import type {
   Entry,
@@ -43,6 +47,7 @@ import type {
   PodcastTranscriptOptions,
   PodcastTranscriptSegment,
   PodcastTranscriptStatus,
+  PodcastTranscriptTranslation,
 } from "@/types/api";
 import {
   usePodcastPlayerStore,
@@ -68,6 +73,12 @@ interface TranscriptPrefs {
   cloudModel: string;
   localBinary: string;
   localModel: string;
+  /** 字幕翻译目标语言 */
+  translationTarget: string;
+  /** 当前查看的译文模式（空 = 有精翻优先精翻，否则翻译） */
+  translationMode: "" | "fast" | "polished";
+  /** 译文显示方式：双语 / 原文 / 译文 */
+  translationDisplay: "bilingual" | "original" | "translated";
 }
 
 function looksLikeASRModel(model?: string): boolean {
@@ -124,6 +135,9 @@ const DEFAULT_PREFS: TranscriptPrefs = {
   cloudModel: "",
   localBinary: "",
   localModel: "",
+  translationTarget: "zh-CN",
+  translationMode: "",
+  translationDisplay: "bilingual",
 };
 
 const STEP_KEYS: Record<string, string> = {
@@ -134,7 +148,18 @@ const STEP_KEYS: Record<string, string> = {
   prepare_audio: "podcast.transcript_step_prepare_audio",
   transcribe: "podcast.transcript_step_transcribe",
   postprocess: "podcast.transcript_step_postprocess",
+  prepare_context: "podcast.transcript_translate_step_prepare",
+  translate: "podcast.transcript_translate_step_translate",
+  polish: "podcast.transcript_translate_step_polish",
 };
+
+const TRANSLATION_TARGETS = [
+  "zh-CN",
+  "zh-TW",
+  "en",
+  "ja",
+  "ko",
+] as const;
 
 
 function readPrefs(): TranscriptPrefs {
@@ -161,6 +186,19 @@ function readPrefs(): TranscriptPrefs {
         typeof parsed.localBinary === "string" ? parsed.localBinary : "",
       localModel:
         typeof parsed.localModel === "string" ? parsed.localModel : "",
+      translationTarget:
+        typeof parsed.translationTarget === "string" && parsed.translationTarget
+          ? parsed.translationTarget
+          : DEFAULT_PREFS.translationTarget,
+      translationMode:
+        parsed.translationMode === "fast" || parsed.translationMode === "polished"
+          ? parsed.translationMode
+          : "",
+      translationDisplay:
+        parsed.translationDisplay === "original" ||
+        parsed.translationDisplay === "translated"
+          ? parsed.translationDisplay
+          : "bilingual",
     };
   } catch {
     return DEFAULT_PREFS;
@@ -255,6 +293,8 @@ export function PodcastTranscriptPanel({
   const [options, setOptions] = useState<PodcastTranscriptOptions | null>(null);
   const [optionsError, setOptionsError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [translationOpen, setTranslationOpen] = useState(false);
+  const [cancellingTranslation, setCancellingTranslation] = useState(false);
   const [selectedSourceUrl, setSelectedSourceUrl] = useState("");
   const [prefs, setPrefs] = useState<TranscriptPrefs>(readPrefs);
   const [cloudApiKey, setCloudApiKey] = useState("");
@@ -337,6 +377,8 @@ export function PodcastTranscriptPanel({
     setCancelling(false);
     setSwitchingSource(null);
     setSettingsOpen(false);
+    setTranslationOpen(false);
+    setCancellingTranslation(false);
     setSelectedSourceUrl("");
     setCollapsed(false);
     setFollowPlayback(true);
@@ -351,15 +393,16 @@ export function PodcastTranscriptPanel({
     if (settingsOpen) void loadOptions();
   }, [settingsOpen, loadOptions]);
 
-  // 有 processing 任务时轮询状态（完成后后端会删掉任务行并带回 transcript）。
+  // 有 processing 任务时轮询状态（完成后后端会删掉任务行并带回 transcript / 译文）。
   const processing = status?.job?.status === "processing";
+  const translatedProcessing = status?.translationJob?.status === "processing";
   useEffect(() => {
-    if (!processing) return;
+    if (!processing && !translatedProcessing) return;
     const timer = window.setInterval(() => {
       void loadStatus(true);
     }, POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [processing, loadStatus]);
+  }, [processing, translatedProcessing, loadStatus]);
 
   const applyJob = useCallback((job: PodcastTranscriptJob) => {
     setStatus((prev) =>
@@ -406,6 +449,53 @@ export function PodcastTranscriptPanel({
     },
     [entryId, switchingSource],
   );
+
+  const handleTranslate = useCallback(
+    async (mode: "fast" | "polished") => {
+      if (submitting || cancellingTranslation || status?.translationJob?.status === "processing") return;
+      const targetEntryId = entryId;
+      const targetLang = prefsRef.current.translationTarget || "zh-CN";
+      setActionError(null);
+      setSubmitting(true);
+      try {
+        const job = await translatePodcastTranscript(targetEntryId, {
+          targetLang,
+          mode,
+        });
+        if (entryIdRef.current !== targetEntryId) return;
+        updatePrefs({ translationMode: mode });
+        setStatus((prev) =>
+          prev ? { ...prev, translationJob: job } : prev,
+        );
+        setTranslationOpen(false);
+      } catch (error) {
+        if (entryIdRef.current !== targetEntryId) return;
+        setActionError(errorMessage(error));
+        setTranslationOpen(false);
+      } finally {
+        if (entryIdRef.current === targetEntryId) setSubmitting(false);
+      }
+    },
+    [cancellingTranslation, entryId, submitting, status?.translationJob?.status, updatePrefs],
+  );
+
+  const handleCancelTranslation = useCallback(async () => {
+    if (cancellingTranslation) return;
+    const targetEntryId = entryId;
+    setActionError(null);
+    setCancellingTranslation(true);
+    try {
+      const next = await cancelPodcastTranscriptTranslation(targetEntryId);
+      if (entryIdRef.current !== targetEntryId) return;
+      setStatus(next);
+    } catch (error) {
+      if (entryIdRef.current !== targetEntryId) return;
+      setActionError(errorMessage(error));
+      void loadStatus(true);
+    } finally {
+      if (entryIdRef.current === targetEntryId) setCancellingTranslation(false);
+    }
+  }, [cancellingTranslation, entryId, loadStatus]);
 
   const handleFetch = useCallback(
     async (automatic = false) => {
@@ -558,6 +648,41 @@ export function PodcastTranscriptPanel({
       : -1,
   );
 
+  const translations = useMemo<PodcastTranscriptTranslation[]>(
+    () => status?.translations ?? [],
+    [status],
+  );
+  const translationJob = status?.translationJob ?? null;
+  const translating = translationJob?.status === "processing";
+  const targetTranslations = useMemo(
+    () =>
+      translations.filter(
+        (item) => item.targetLang === prefs.translationTarget,
+      ),
+    [prefs.translationTarget, translations],
+  );
+  const fastTranslation = useMemo(
+    () => targetTranslations.find((item) => item.mode === "fast") ?? null,
+    [targetTranslations],
+  );
+  const polishedTranslation = useMemo(
+    () => targetTranslations.find((item) => item.mode === "polished") ?? null,
+    [targetTranslations],
+  );
+  const activeTranslation = useMemo(() => {
+    if (prefs.translationMode === "fast") return fastTranslation ?? polishedTranslation;
+    if (prefs.translationMode === "polished") return polishedTranslation ?? fastTranslation;
+    return polishedTranslation ?? fastTranslation;
+  }, [fastTranslation, polishedTranslation, prefs.translationMode]);
+  const activeTranslationMode = activeTranslation?.mode ?? null;
+  const translationAligned = Boolean(
+    activeTranslation && activeTranslation.segments.length === segments.length,
+  );
+  const translationVisible =
+    translationAligned && prefs.translationDisplay !== "original";
+  const translationBilingual =
+    translationAligned && prefs.translationDisplay === "bilingual";
+
   // 跟随播放：只滚字幕列表自身，不带动整页；尊重减少动效偏好。
   useEffect(() => {
     if (collapsed || !followPlayback || activeIndex < 0) return;
@@ -609,6 +734,34 @@ export function PodcastTranscriptPanel({
         label: languageLabel(code),
       })),
     [languageLabel],
+  );
+
+  const translationLanguageLabel = useCallback(
+    (code: string) => {
+      switch (code) {
+        case "zh-CN":
+          return t("podcast.transcript_translate_lang_zh_cn");
+        case "zh-TW":
+          return t("podcast.transcript_translate_lang_zh_tw");
+        case "en":
+          return t("podcast.transcript_translate_lang_en");
+        case "ja":
+          return t("podcast.transcript_translate_lang_ja");
+        case "ko":
+          return t("podcast.transcript_translate_lang_ko");
+        default:
+          return code;
+      }
+    },
+    [t],
+  );
+  const translationTargetOptions = useMemo<SelectOption[]>(
+    () =>
+      TRANSLATION_TARGETS.map((code) => ({
+        value: code,
+        label: translationLanguageLabel(code),
+      })),
+    [translationLanguageLabel],
   );
 
   const providerOptions = useMemo<SelectOption[]>(
@@ -690,8 +843,27 @@ export function PodcastTranscriptPanel({
     if (segments.length > 0) {
       parts.push(t("podcast.transcript_segments_count", { count: segments.length }));
     }
+    if (activeTranslation) {
+      const modeLabel =
+        activeTranslation.mode === "polished"
+          ? t("podcast.transcript_translate_mode_polished")
+          : t("podcast.transcript_translate_mode_fast");
+      parts.push(
+        t("podcast.transcript_translated_to", {
+          lang: translationLanguageLabel(activeTranslation.targetLang),
+          mode: modeLabel,
+        }),
+      );
+    }
     return parts;
-  }, [transcript, segments.length, languageLabel, t]);
+  }, [
+    transcript,
+    segments.length,
+    languageLabel,
+    activeTranslation,
+    translationLanguageLabel,
+    t,
+  ]);
 
   let localStatusText = t("podcast.transcript_local_hint");
   let localStatusWarning = false;
@@ -797,6 +969,98 @@ export function PodcastTranscriptPanel({
                 });
               }
             }}
+          >
+            {t("podcast.retry")}
+          </Button>
+        </div>
+      );
+    }
+    return null;
+  };
+
+  const translationStepLabel = (step: string) =>
+    step === "save"
+      ? t("podcast.transcript_translate_step_save")
+      : stepLabel(step);
+
+  const renderTranslationJob = () => {
+    if (!translationJob) return null;
+    if (translationJob.status === "processing") {
+      const progress = Math.max(0, Math.min(100, translationJob.progress || 0));
+      const modeLabel =
+        translationJob.mode === "polished"
+          ? t("podcast.transcript_translate_mode_polished")
+          : t("podcast.transcript_translate_mode_fast");
+      return (
+        <div
+          className="mt-3 rounded-xl border border-border/60 bg-secondary/40 px-3.5 py-3"
+          data-testid="podcast-translation-progress"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="flex items-center justify-between gap-3 text-xs">
+            <span className="flex min-w-0 items-center gap-2 font-medium text-foreground">
+              <Spinner size="sm" className="shrink-0" />
+              <span className="truncate">
+                {modeLabel} · {translationStepLabel(translationJob.step)}
+              </span>
+            </span>
+            <span className="flex shrink-0 items-center gap-1.5">
+              <span className="tabular-nums text-muted-foreground">
+                {progress}%
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 rounded-lg px-2 text-xs text-muted-foreground"
+                isDisabled={cancellingTranslation}
+                onPress={() => void handleCancelTranslation()}
+              >
+                {cancellingTranslation && <Spinner size="sm" className="size-3" />}
+                {t("podcast.transcript_cancel")}
+              </Button>
+            </span>
+          </div>
+          <ProgressBar
+            value={progress}
+            minValue={0}
+            maxValue={100}
+            aria-label={translationStepLabel(translationJob.step)}
+            className="mt-2 block w-full"
+          >
+            <ProgressBar.Track className="h-1 bg-foreground/10">
+              <ProgressBar.Fill className="rounded-full" />
+            </ProgressBar.Track>
+          </ProgressBar>
+        </div>
+      );
+    }
+    if (translationJob.status === "failed") {
+      return (
+        <div
+          className="mt-3 flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/8 px-3 py-2.5 text-xs text-destructive"
+          role="alert"
+          data-testid="podcast-translation-failed"
+        >
+          <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">{t("podcast.transcript_translate_failed")}</p>
+            {translationJob.error && (
+              <p className="mt-0.5 break-words leading-relaxed opacity-85">
+                {translationJob.error}
+              </p>
+            )}
+          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 shrink-0 rounded-lg px-2 text-xs"
+            isDisabled={submitting || translating}
+            onPress={() =>
+              void handleTranslate(
+                translationJob.mode === "polished" ? "polished" : "fast",
+              )
+            }
           >
             {t("podcast.retry")}
           </Button>
@@ -1152,6 +1416,191 @@ export function PodcastTranscriptPanel({
     </div>
   );
 
+  const fastReady = options
+    ? Boolean(options.translationFastReady || options.translationAIReady)
+    : true;
+  const polishedReady = options ? Boolean(options.translationAIReady) : true;
+  const translateBusy = translating || submitting || processing;
+  const hasBothModes = Boolean(fastTranslation && polishedTranslation);
+
+  const translationPanel = (
+    <div className="flex flex-col gap-3" data-testid="podcast-translation-panel">
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+          <Languages className="size-4" aria-hidden="true" />
+          {t("podcast.transcript_translate_title")}
+        </span>
+        {activeTranslation && (
+          <Chip
+            variant="tertiary"
+            className="inline-flex items-center gap-1 text-[11px] whitespace-nowrap"
+          >
+            {activeTranslationMode === "polished"
+              ? t("podcast.transcript_translate_mode_polished")
+              : t("podcast.transcript_translate_mode_fast")}
+          </Chip>
+        )}
+      </div>
+
+      <div>
+        <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+          {t("podcast.transcript_translate_target")}
+        </span>
+        <Select
+          className="w-full"
+          ariaLabel={t("podcast.transcript_translate_target")}
+          value={prefs.translationTarget}
+          onChange={(value) => updatePrefs({ translationTarget: value })}
+          options={translationTargetOptions}
+        />
+      </div>
+
+      {activeTranslation && (
+        <div className="flex flex-col gap-2.5 rounded-xl border border-border/60 bg-secondary/30 p-3">
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            {activeTranslation.provider}
+            {activeTranslation.model ? ` · ${activeTranslation.model}` : ""}
+          </p>
+          {hasBothModes && (
+            <div>
+              <span className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                {t("podcast.transcript_translate_saved_mode")}
+              </span>
+              <ToggleButtonGroup
+                selectionMode="single"
+                size="sm"
+                className="grid w-full grid-cols-2 gap-1.5"
+                selectedKeys={[activeTranslationMode ?? "fast"]}
+                onSelectionChange={(keys) => {
+                  const next = [...keys][0];
+                  if (next === "fast" || next === "polished") {
+                    updatePrefs({ translationMode: next });
+                  }
+                }}
+              >
+                <ToggleButton
+                  id="fast"
+                  className="h-7 w-full gap-1 text-[11px]"
+                >
+                  <Zap className="size-3 shrink-0" aria-hidden="true" />
+                  {t("podcast.transcript_translate_mode_fast")}
+                </ToggleButton>
+                <ToggleButton
+                  id="polished"
+                  className="h-7 w-full gap-1 text-[11px]"
+                >
+                  <Sparkles className="size-3 shrink-0" aria-hidden="true" />
+                  {t("podcast.transcript_translate_mode_polished")}
+                </ToggleButton>
+              </ToggleButtonGroup>
+            </div>
+          )}
+          <div>
+            <span className="mb-1 block text-[11px] font-medium text-muted-foreground">
+              {t("podcast.transcript_translate_display")}
+            </span>
+            <ToggleButtonGroup
+              selectionMode="single"
+              size="sm"
+              className="grid w-full grid-cols-3 gap-1.5"
+              selectedKeys={[prefs.translationDisplay]}
+              onSelectionChange={(keys) => {
+                const next = [...keys][0];
+                if (
+                  next === "original" ||
+                  next === "bilingual" ||
+                  next === "translated"
+                ) {
+                  updatePrefs({ translationDisplay: next });
+                }
+              }}
+            >
+              <ToggleButton
+                id="original"
+                className="h-7 w-full text-[11px]"
+              >
+                {t("podcast.transcript_translate_display_original")}
+              </ToggleButton>
+              <ToggleButton
+                id="bilingual"
+                className="h-7 w-full text-[11px]"
+              >
+                {t("podcast.transcript_translate_display_bilingual")}
+              </ToggleButton>
+              <ToggleButton
+                id="translated"
+                className="h-7 w-full text-[11px]"
+              >
+                {t("podcast.transcript_translate_display_translated")}
+              </ToggleButton>
+            </ToggleButtonGroup>
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-2">
+        <Button
+          size="sm"
+          variant="secondary"
+          className="h-auto min-h-[4.5rem] w-full flex-col items-start gap-1 whitespace-normal rounded-xl px-3 py-2.5 text-left"
+          isDisabled={!fastReady || translateBusy}
+          onPress={() => void handleTranslate("fast")}
+        >
+          <span className="flex items-center gap-1.5 text-xs font-semibold">
+            <Zap className="size-3.5 shrink-0" aria-hidden="true" />
+            {fastTranslation
+              ? t("podcast.transcript_translate_retry_fast")
+              : t("podcast.transcript_translate_mode_fast")}
+          </span>
+          <span className="text-[11px] font-normal leading-snug text-muted-foreground">
+            {t("podcast.transcript_translate_fast_hint")}
+          </span>
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          className="h-auto min-h-[4.5rem] w-full flex-col items-start gap-1 whitespace-normal rounded-xl px-3 py-2.5 text-left"
+          isDisabled={!polishedReady || translateBusy}
+          onPress={() => void handleTranslate("polished")}
+        >
+          <span className="flex items-center gap-1.5 text-xs font-semibold">
+            <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
+            {polishedTranslation
+              ? t("podcast.transcript_translate_retry_polished")
+              : t("podcast.transcript_translate_mode_polished")}
+          </span>
+          <span className="text-[11px] font-normal leading-snug text-muted-foreground">
+            {options?.translationModel
+              ? t("podcast.transcript_translate_polished_hint_model", {
+                  model: options.translationModel,
+                })
+              : t("podcast.transcript_translate_polished_hint")}
+          </span>
+        </Button>
+      </div>
+
+      <p className="text-[11px] leading-relaxed text-muted-foreground">
+        {t("podcast.transcript_translate_diff_hint")}
+      </p>
+      {!fastReady && (
+        <p className="text-[11px] leading-relaxed text-warning">
+          {t("podcast.transcript_translate_fast_unavailable")}
+        </p>
+      )}
+      {!polishedReady && (
+        <p className="text-[11px] leading-relaxed text-warning">
+          {t("podcast.transcript_translate_polished_unavailable")}
+        </p>
+      )}
+      {translating && (
+        <p className="flex items-center gap-1.5 text-[11px] leading-relaxed text-muted-foreground">
+          <Spinner size="sm" className="size-3" />
+          {t("podcast.transcript_translate_running_hint")}
+        </p>
+      )}
+    </div>
+  );
+
   return (
     <section
       className={cn(
@@ -1176,8 +1625,13 @@ export function PodcastTranscriptPanel({
               )}
             >
               {metaParts.length > 0 && (
-                <p className="break-words text-xs text-muted-foreground">
-                  {metaParts.join(" · ")}
+                <p className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs text-muted-foreground">
+                  {metaParts.map((part, index) => (
+                    <span key={`${part}-${index}`} className="whitespace-nowrap">
+                      {part}
+                      {index < metaParts.length - 1 ? " ·" : ""}
+                    </span>
+                  ))}
                 </p>
               )}
               {variantControl}
@@ -1188,6 +1642,32 @@ export function PodcastTranscriptPanel({
         <div className="flex shrink-0 items-center gap-0.5">
           {transcript && (
             <>
+              <Popover.Root
+                isOpen={translationOpen}
+                onOpenChange={setTranslationOpen}
+              >
+                <Popover.Trigger>
+                  <Button
+                    isIconOnly
+                    size="sm"
+                    variant={translationVisible ? "secondary" : "ghost"}
+                    aria-label={t("podcast.transcript_translate_title")}
+                    aria-pressed={translationVisible}
+                    className={cn(
+                      "size-8 rounded-full",
+                      !translationVisible && "text-muted-foreground",
+                    )}
+                  >
+                    <Languages className="size-4" />
+                  </Button>
+                </Popover.Trigger>
+                <Popover.Content
+                  placement="bottom end"
+                  className="max-h-[calc(100vh-6rem)] w-[24rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto p-3"
+                >
+                  {translationPanel}
+                </Popover.Content>
+              </Popover.Root>
               <Button
                 isIconOnly
                 size="sm"
@@ -1301,6 +1781,7 @@ export function PodcastTranscriptPanel({
           )}
 
           {renderJob()}
+          {renderTranslationJob()}
 
           {transcript ? (
             !collapsed && (
@@ -1349,7 +1830,24 @@ export function PodcastTranscriptPanel({
                                 {seg.speaker}
                               </span>
                             )}
-                            {seg.text}
+                            {translationVisible &&
+                            prefs.translationDisplay === "translated"
+                              ? activeTranslation?.segments[index] || seg.text
+                              : seg.text}
+                            {translationBilingual &&
+                              activeTranslation?.segments[index] && (
+                                <span
+                                  data-testid="podcast-transcript-translation"
+                                  className={cn(
+                                    "mt-0.5 block text-[13px] leading-5",
+                                    isActive
+                                      ? "text-foreground/75"
+                                      : "text-muted-foreground",
+                                  )}
+                                >
+                                  {activeTranslation.segments[index]}
+                                </span>
+                              )}
                           </span>
                           {entry.enclosureUrl && (
                             <Play

@@ -198,3 +198,65 @@ func TestPodcastTranscriptRepository_JobLifecycle(t *testing.T) {
 	require.Equal(t, "failed", failed.Status)
 	require.Equal(t, "upstream status 401", failed.Error)
 }
+
+func TestPodcastTranscriptRepository_TranslationLifecycle(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := repository.NewPodcastTranscriptRepository(db)
+	ctx := context.Background()
+	feedID := testutil.SeedFeed(t, db, model.Feed{Title: "播客", URL: "https://example.com/tr-feed", Type: "podcast"})
+	entryID := testutil.SeedEntry(t, db, model.Entry{FeedID: feedID, Title: ptr("ep1"), URL: ptr("https://example.com/tr-ep1")})
+
+	job := model.PodcastTranscriptTranslationJob{
+		EntryID: entryID, Status: "processing", Source: "feed", TargetLang: "zh-CN",
+		Mode: "polished", Step: "prepare_context", Progress: 2, Token: "tr-1",
+	}
+	claimed, err := repo.ClaimTranslationJob(ctx, job)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	second := job
+	second.Token = "tr-2"
+	claimed, err = repo.ClaimTranslationJob(ctx, second)
+	require.NoError(t, err)
+	require.False(t, claimed)
+
+	require.NoError(t, repo.UpdateTranslationJob(ctx, entryID, "tr-1", "translate", 40))
+	require.NoError(t, repo.UpdateTranslationJob(ctx, entryID, "stale", "polish", 99))
+	running, err := repo.GetTranslationJob(ctx, entryID)
+	require.NoError(t, err)
+	require.NotNil(t, running)
+	require.Equal(t, "translate", running.Step)
+	require.Equal(t, 40, running.Progress)
+
+	cancelled, err := repo.CancelTranslationJob(ctx, entryID)
+	require.NoError(t, err)
+	require.True(t, cancelled)
+	hidden, err := repo.GetTranslationJob(ctx, entryID)
+	require.NoError(t, err)
+	require.Nil(t, hidden)
+	stale := model.PodcastTranscriptTranslation{
+		EntryID: entryID, Source: "feed", TargetLang: "zh-CN", Mode: "polished",
+		Segments: []string{"旧"}, Text: "旧", UpdatedAt: time.Now().UTC(),
+	}
+	require.ErrorIs(t, repo.CompleteTranslationJob(ctx, stale, "tr-1"), repository.ErrTranscriptJobNotActive)
+
+	claimed, err = repo.ClaimTranslationJob(ctx, second)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	done := model.PodcastTranscriptTranslation{
+		EntryID: entryID, Source: "feed", TargetLang: "zh-CN", Mode: "polished",
+		Segments: []string{"你好。", "世界。"}, Text: "你好。\n世界。", Provider: "DeepSeek", Model: "deepseek-chat",
+		UpdatedAt: time.Now().UTC(),
+	}
+	require.NoError(t, repo.CompleteTranslationJob(ctx, done, "tr-2"))
+	gotJob, err := repo.GetTranslationJob(ctx, entryID)
+	require.NoError(t, err)
+	require.Nil(t, gotJob)
+	got, err := repo.GetTranslation(ctx, entryID, "feed", "zh-CN", "polished")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, []string{"你好。", "世界。"}, got.Segments)
+	require.Equal(t, "DeepSeek", got.Provider)
+	list, err := repo.ListTranslations(ctx, entryID, "feed")
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+}

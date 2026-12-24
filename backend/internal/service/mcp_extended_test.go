@@ -648,6 +648,12 @@ func (s *stubAIService) JudgeQuality(ctx context.Context, title, content string)
 }
 func (s *stubAIService) QualitySceneReady(ctx context.Context) bool { return false }
 func (s *stubAIService) ModelName(ctx context.Context) string       { return s.model }
+func (s *stubAIService) PodcastTranslationCapabilities(ctx context.Context) (bool, bool, string) {
+	return true, false, ""
+}
+func (s *stubAIService) TranslatePodcastSubtitles(ctx context.Context, req service.PodcastSubtitleTranslationRequest, onProgress func(step string, done, total int)) (*service.PodcastSubtitleTranslationResult, error) {
+	return &service.PodcastSubtitleTranslationResult{Segments: req.Segments}, nil
+}
 func (s *stubAIService) GetTTSConfig(ctx context.Context, providerID string) (service.TTSConfig, error) {
 	return service.TTSConfig{}, nil
 }

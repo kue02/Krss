@@ -366,6 +366,35 @@ export interface PodcastTranscriptVariant {
   updatedAt: string;
 }
 
+export interface PodcastTranscriptTranslation {
+  entryId: string;
+  source: string;
+  targetLang: string;
+  /** fast = 翻译（免费极速 / 单遍），polished = AI 语境精翻 */
+  mode: "fast" | "polished" | string;
+  /** 与字幕 segments 下标一一对齐 */
+  segments: string[];
+  text: string;
+  provider?: string;
+  model?: string;
+  updatedAt: string;
+}
+
+export interface PodcastTranscriptTranslationJob {
+  entryId: string;
+  status: "processing" | "failed" | string;
+  source: string;
+  targetLang: string;
+  mode: "fast" | "polished" | string;
+  step: string;
+  progress: number;
+  error?: string;
+  provider?: string;
+  model?: string;
+  startedAt: string;
+  updatedAt: string;
+}
+
 export interface PodcastTranscriptStatus {
   entryId: string;
   transcript: PodcastTranscript | null;
@@ -373,6 +402,9 @@ export interface PodcastTranscriptStatus {
   variants: PodcastTranscriptVariant[];
   sources: PodcastTranscriptSource[];
   job: PodcastTranscriptJob | null;
+  /** 当前字幕来源下已保存的译文（不同目标语言 / 模式） */
+  translations?: PodcastTranscriptTranslation[];
+  translationJob?: PodcastTranscriptTranslationJob | null;
 }
 
 export interface PodcastTranscriptProviderOption {
@@ -413,6 +445,15 @@ export interface PodcastTranscriptOptions {
   localModel?: string;
   localReady: boolean;
   localReason?: string;
+  /** 字幕翻译能力：「翻译」优先免费极速通道；「精翻」需要 AI 模型 */
+  translationFastReady?: boolean;
+  translationAIReady?: boolean;
+  translationModel?: string;
+}
+
+export interface PodcastTranscriptTranslationRequest {
+  targetLang: string;
+  mode: "fast" | "polished";
 }
 
 export interface PodcastTranscriptGenerationRequest {

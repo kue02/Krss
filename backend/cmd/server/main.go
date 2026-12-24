@@ -247,7 +247,7 @@ func main() {
 	themeMarketplaceHandler := handler.NewThemeMarketplaceHandler(themeMarketplaceService)
 	// 播客字幕（issue #13）：RSS 内嵌 <podcast:transcript> 解析 + 云端/本地 ASR 生成。
 	transcriptRepo := repository.NewPodcastTranscriptRepository(dbConn)
-	transcriptService := service.NewPodcastTranscriptService(transcriptRepo, entryRepo, feedRepo, settingsRepo, clientFactory, cfg.DataDir)
+	transcriptService := service.NewPodcastTranscriptService(transcriptRepo, entryRepo, feedRepo, settingsRepo, clientFactory, cfg.DataDir, aiService)
 	if err := transcriptService.RecoverStaleJobs(context.Background()); err != nil {
 		logger.Warn("recover stale transcript jobs", "error", err)
 	}

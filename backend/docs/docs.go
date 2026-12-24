@@ -4887,6 +4887,76 @@ const docTemplate = `{
                 }
             }
         },
+        "/podcast/entries/{entryId}/transcript/translate": {
+            "post": {
+                "description": "Start async subtitle translation: mode=fast uses free fast channels (or single-pass AI), mode=polished uses AI context preparation + translation + polish.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Start podcast subtitle translation",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Translation options",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.TranscriptTranslationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptTranslationJobResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/entries/{entryId}/transcript/translate/cancel": {
+            "post": {
+                "description": "Cancel the processing subtitle translation job for an episode (idempotent).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Cancel running podcast subtitle translation",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptStatusResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/podcast/progress": {
             "get": {
                 "description": "Get playback progress for all podcast episodes (seconds)",
@@ -8523,11 +8593,96 @@ const docTemplate = `{
                 "transcript": {
                     "$ref": "#/definitions/internal_handler.transcriptResponse"
                 },
+                "translationJob": {
+                    "$ref": "#/definitions/internal_handler.transcriptTranslationJobResponse"
+                },
+                "translations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_handler.transcriptTranslationResponse"
+                    }
+                },
                 "variants": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/internal_handler.transcriptVariantResponse"
                     }
+                }
+            }
+        },
+        "internal_handler.transcriptTranslationJobResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "progress": {
+                    "type": "integer"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "startedAt": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "step": {
+                    "type": "string"
+                },
+                "targetLang": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.transcriptTranslationResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "source": {
+                    "type": "string"
+                },
+                "targetLang": {
+                    "type": "string"
+                },
+                "text": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
                 }
             }
         },
@@ -10194,6 +10349,16 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/krss_backend_internal_service.PodcastTranscriptProviderOption"
                     }
+                },
+                "translationAIReady": {
+                    "type": "boolean"
+                },
+                "translationFastReady": {
+                    "description": "字幕翻译能力：「翻译」优先免费极速通道；「精翻」需要 AI 模型。",
+                    "type": "boolean"
+                },
+                "translationModel": {
+                    "type": "string"
                 }
             }
         },
@@ -10458,6 +10623,19 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "providerId": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.TranscriptTranslationRequest": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "description": "fast（翻译 / 免费极速或单遍）或 polished（AI 语境精翻）",
+                    "type": "string"
+                },
+                "targetLang": {
+                    "description": "目标语言，默认 zh-CN",
                     "type": "string"
                 }
             }
