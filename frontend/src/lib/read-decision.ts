@@ -4,10 +4,10 @@ import type { ScrollMarkReadTiming } from "@/components/entry-list/useScrollMark
 /**
  * 按视图的「已读判定」（2026-12-24 用户需求）：
  * - manual      手动标记已读：不自动标，只在用户手动点「标为已读」时生效
- * - clickOnly   点开才标已读（滚动类视图 / 视频 / 播客的默认档）
- * - scrollPast  滚出顶部后标已读（滚动类视图）
- * - onVisible   看到即已读 / 进入视口就标已读（滚动类视图）
- * - onFinish    播完自动标已读（仅视频 / 播客，视频 / 播客的默认档）
+ * - clickOnly   点开才标已读（滚动类视图的默认档）
+ * - scrollPast  滚出顶部后标已读（所有视图可选）
+ * - onVisible   看到即已读 / 进入视口就标已读（所有视图可选）
+ * - onFinish    播完自动标已读（仅视频 / 播客，二者默认档）
  */
 export type ReadDecision =
   | "manual"
@@ -24,8 +24,8 @@ export const READ_DECISION_OPTIONS: Record<
   picture: ["manual", "clickOnly", "scrollPast", "onVisible"],
   notification: ["manual", "clickOnly", "scrollPast", "onVisible"],
   social: ["manual", "clickOnly", "scrollPast", "onVisible"],
-  video: ["manual", "clickOnly", "onFinish"],
-  podcast: ["manual", "clickOnly", "onFinish"],
+  video: ["manual", "clickOnly", "scrollPast", "onVisible", "onFinish"],
+  podcast: ["manual", "clickOnly", "scrollPast", "onVisible", "onFinish"],
 };
 
 /** 各视图默认的已读判定：滚动类默认「点开才标已读」，视频 / 播客默认「播完自动标已读」 */

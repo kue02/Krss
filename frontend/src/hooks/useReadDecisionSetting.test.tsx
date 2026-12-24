@@ -119,6 +119,26 @@ describe("useReadDecisionSetting（按视图已读判定）", () => {
     expect(result.current.resolveFor("article")).toBe(false);
   });
 
+  it("视频 / 播客同样可选滚出顶部 / 看到即已读，并启用对应滚动判定", () => {
+    state.ui = {
+      ...state.ui,
+      readDecisionByView: {
+        video: "scrollPast",
+        podcast: "onVisible",
+      },
+    };
+    const { result } = renderHook(() => useReadDecisionSetting());
+
+    expect(result.current.getDecision("video")).toBe("scrollPast");
+    expect(result.current.resolveFor("video")).toBe(true);
+    expect(result.current.timingFor("video")).toBe("scrollPast");
+    expect(result.current.marksReadOnOpenFor("video")).toBe(true);
+    expect(result.current.getDecision("podcast")).toBe("onVisible");
+    expect(result.current.resolveFor("podcast")).toBe(true);
+    expect(result.current.timingFor("podcast")).toBe("onVisible");
+    expect(result.current.marksReadOnOpenFor("podcast")).toBe(true);
+  });
+
   it("setDecision 只写显式改动的视图（合并既有映射）", () => {
     state.ui = { ...state.ui, readDecisionByView: { article: "manual" } };
     const { result } = renderHook(() => useReadDecisionSetting());

@@ -23,6 +23,7 @@ import { useFeeds } from "@/hooks/useFeeds";
 import { useEntryMeta } from "@/hooks/useEntryMeta";
 import { useAISettings } from "@/hooks/useAISettings";
 import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
+import { marksReadOnOpen } from "@/lib/read-decision";
 import { useReadability } from "@/hooks/useReadability";
 import { useAISummary } from "@/hooks/useAISummary";
 import { useAITranslation } from "@/hooks/useAITranslation";
@@ -70,9 +71,10 @@ export function PodcastDetail({
   const [bodyTab, setBodyTab] = useState<"description" | "transcript">("description");
 
   // 按视图「已读判定」（外观 → 按视图设置 → 播客）：默认「播完自动标已读」，
-  // 播完由全局播放器 store 标已读；也支持「点开才标已读」与「手动标记已读」。
+  // 播完由全局播放器 store 标已读；也支持点开才标已读 / 滚出顶部 / 看到即已读 / 手动标记已读。
+  // 滚动两项在列表层判定，这里按「打开详情是否标已读」统一收口。
   const { getDecision } = useReadDecisionSetting();
-  const markReadOnOpen = getDecision("podcast") === "clickOnly";
+  const markReadOnOpen = marksReadOnOpen(getDecision("podcast"));
 
   // 与正文栏 / 视频详情一致的工具栏状态：阅读模式、AI 摘要、AI 翻译。
   const { data: aiSettings } = useAISettings();

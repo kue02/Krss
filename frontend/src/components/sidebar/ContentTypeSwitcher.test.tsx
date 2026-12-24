@@ -12,7 +12,7 @@ import type { AppearanceViewType } from "@/types/settings";
 
 const uiState = vi.hoisted(() => ({
   viewSwitcherStyle: "panel" as "panel" | "classic" | undefined,
-  viewSwitcherOverflow: "scroll" as "scroll" | "squeeze" | "wrap",
+  viewSwitcherOverflow: "squeeze" as "scroll" | "squeeze" | "wrap",
 }));
 
 vi.mock("@/hooks/useUISettings", async (importOriginal) => ({
@@ -81,7 +81,7 @@ const DEFAULT_EIGHT: AppearanceViewType[] = [
 
 afterEach(() => {
   uiState.viewSwitcherStyle = "panel";
-  uiState.viewSwitcherOverflow = "scroll";
+  uiState.viewSwitcherOverflow = "squeeze";
   cleanup();
 });
 
@@ -237,16 +237,18 @@ describe("ContentTypeSwitcher「当前视图条 + 视图面板」重做（2026-1
 });
 
 describe("ContentTypeSwitcher 经典样式（分段胶囊，2026-12-24）", () => {
-  it("未设置/默认时按经典渲染（不是面板）", () => {
+  it("未设置/默认时按经典渲染（不是面板），排布默认挤压", () => {
     uiState.viewSwitcherStyle = undefined;
     renderSwitcher(ALL_TYPES.slice(0, 5));
-    expect(screen.getByTestId("view-switcher-classic")).toBeTruthy();
+    const classic = screen.getByTestId("view-switcher-classic");
+    expect(classic.getAttribute("data-layout")).toBe("squeeze");
     expect(screen.queryByTestId("view-switcher-trigger")).toBeNull();
     expect(screen.queryByTestId("view-switcher-board")).toBeNull();
   });
 
-  it("切回经典样式：≤6 项单行 fit 等分撑满，选中项只保留原样高亮", () => {
+  it("切回经典样式：滑动下 ≤6 项单行 fit 等分撑满，选中项只保留原样高亮", () => {
     uiState.viewSwitcherStyle = "classic";
+    uiState.viewSwitcherOverflow = "scroll";
     const onSelect = vi.fn();
     renderSwitcher(ALL_TYPES.slice(0, 5), { active: "video", onSelect });
     const classic = screen.getByTestId("view-switcher-classic");

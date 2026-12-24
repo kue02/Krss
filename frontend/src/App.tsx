@@ -1162,6 +1162,7 @@ function AuthenticatedApp() {
               selectedEntryId={selectedEntryId}
               onSelectEntry={selectEntry}
               isMobile
+              isActive={mobileView !== "detail"}
               onMenuClick={openSidebar}
               onSelectFeedFromEntry={handleJumpToFeed}
               feedJumpBackHref={jumpBackHref}
@@ -1220,6 +1221,7 @@ function AuthenticatedApp() {
               selectedEntryId={selectedEntryId}
               onSelectEntry={selectEntry}
               isMobile
+              isActive={mobileView !== "detail"}
               onMenuClick={openSidebar}
               onSelectFeedFromEntry={handleJumpToFeed}
               feedJumpBackHref={jumpBackHref}
@@ -1575,6 +1577,7 @@ function AuthenticatedApp() {
                   onMarkAllRead={handleMarkAllRead}
                   selectedEntryId={selectedEntryId}
                   onSelectEntry={selectEntry}
+                  isActive={!selectedEntryId}
                   isTablet={isTablet}
                   onToggleSidebar={toggleSidebarVisible}
                   sidebarVisible={sidebarVisible}
@@ -1634,6 +1637,7 @@ function AuthenticatedApp() {
                   onMarkAllRead={handleMarkAllRead}
                   selectedEntryId={selectedEntryId}
                   onSelectEntry={selectEntry}
+                  isActive={!selectedEntryId}
                   isTablet={isTablet}
                   onToggleSidebar={toggleSidebarVisible}
                   sidebarVisible={sidebarVisible}

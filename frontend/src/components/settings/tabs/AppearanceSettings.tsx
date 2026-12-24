@@ -1241,11 +1241,11 @@ export function AppearanceSettings() {
             <SegmentedControl
               className="shrink-0"
               value={
-                viewSwitcherOverflow === "wrap"
-                  ? "wrap"
-                  : viewSwitcherOverflow === "squeeze"
-                    ? "squeeze"
-                    : "scroll"
+                viewSwitcherOverflow === "scroll"
+                  ? "scroll"
+                  : viewSwitcherOverflow === "wrap"
+                    ? "wrap"
+                    : "squeeze"
               }
               onValueChange={(value) =>
                 setUISetting(
@@ -2266,8 +2266,8 @@ export function AppearanceSettings() {
                   </>
                 )}
                 {/* 2026-12-24：按视图「已读判定」—— 通用「滚动时自动标为已读」与「跟随通用」已移除。
-                    滚动类视图：手动标记已读 / 点开才标已读（默认）/ 滚出顶部 / 看到即已读；
-                    视频与播客：手动标记已读 / 点开才标已读 / 播完自动标已读（默认）。 */}
+                    各视图独立选择：手动标记已读 / 点开才标已读 / 滚出顶部 / 看到即已读；
+                    视频与播客额外提供「播完自动标已读」（二者默认档）。 */}
                 <SettingRow
                   label={t("appearance_view.read_decision")}
                   hint={

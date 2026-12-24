@@ -130,7 +130,8 @@ export function ContentTypeSwitcher({
 }: ContentTypeSwitcherProps) {
   const { t } = useTranslation();
   const viewSwitcherStyle = useUISettingKey("viewSwitcherStyle");
-  const viewSwitcherOverflow = useUISettingKey("viewSwitcherOverflow");
+  const viewSwitcherOverflow =
+    useUISettingKey("viewSwitcherOverflow") ?? "squeeze";
   const isClassic = viewSwitcherStyle !== "panel";
   const [open, setOpen] = useState(false);
   const boardTitleId = useId();
@@ -175,7 +176,7 @@ export function ContentTypeSwitcher({
   const contentActive = !pluginActive && !favoritesActive && !recommendedActive;
   const switchable = visibleCount > 1 || pluginActive;
   // 经典样式的分段胶囊：排布方式取「视图切换滑动方式」设置。
-  // wrap = 自动换行多行；squeeze = 挤压（单行等分、不滑动不换行）；
+  // squeeze（默认）= 挤压（单行等分、不滑动不换行）；wrap = 自动换行多行；
   // scroll = 单行横滑，>6 项走固定宽轨道 + 两侧箭头提示（桌面端可按住鼠标拖）。
   const classicWrap = viewSwitcherOverflow === "wrap";
   const classicSqueeze = viewSwitcherOverflow === "squeeze";

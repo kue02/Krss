@@ -4,7 +4,7 @@ import { MobileTabBar } from "./MobileTabBar";
 
 const uiState = vi.hoisted(() => ({
   viewSwitcherStyle: "panel" as "panel" | "classic" | undefined,
-  viewSwitcherOverflow: "scroll" as "scroll" | "squeeze" | "wrap",
+  viewSwitcherOverflow: "squeeze" as "scroll" | "squeeze" | "wrap",
 }));
 
 vi.mock("@/hooks/useUISettings", async (importOriginal) => ({
@@ -44,7 +44,7 @@ const SIX_TYPES = [
 
 afterEach(() => {
   uiState.viewSwitcherStyle = "panel";
-  uiState.viewSwitcherOverflow = "scroll";
+  uiState.viewSwitcherOverflow = "squeeze";
 });
 
 function setScrollY(value: number) {
@@ -390,7 +390,7 @@ describe("MobileTabBar 经典样式（贴底通栏，2026-12-24）", () => {
 
   afterEach(() => {
     uiState.viewSwitcherStyle = "panel";
-    uiState.viewSwitcherOverflow = "scroll";
+    uiState.viewSwitcherOverflow = "squeeze";
     cleanup();
     setScrollY(0);
   });
@@ -479,7 +479,7 @@ describe("MobileTabBar 移动端仅滑动（不跟随桌面挤压 / 换行）", 
 
   afterEach(() => {
     uiState.viewSwitcherStyle = "panel";
-    uiState.viewSwitcherOverflow = "scroll";
+    uiState.viewSwitcherOverflow = "squeeze";
     cleanup();
     setScrollY(0);
   });

@@ -19,6 +19,7 @@ import { OriginalSiteView } from "@/components/entry-content/OriginalSiteView";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
+import { marksReadOnOpen } from "@/lib/read-decision";
 import { useAuthedImageUrl } from "@/lib/use-authed-image";
 import { getProxiedImageUrl, toAbsoluteUrl } from "@/lib/image-proxy";
 import { apiUrl } from "@/lib/server-url";
@@ -69,10 +70,11 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
   const { mutate: markAsStarred } = useMarkAsStarred();
   const extraHosts = useUISettingKey("iframeVideoHosts") ?? [];
   // 按视图「已读判定」（外观 → 按视图设置 → 视频）：默认「播完自动标已读」，
-  // 可选「点开才标已读」或「手动标记已读」。
+  // 也可选点开才标已读 / 滚出顶部 / 看到即已读 / 手动标记已读。
+  // 滚动两项在列表层判定，这里按「打开详情是否标已读」统一收口。
   const { getDecision } = useReadDecisionSetting();
   const readDecision = getDecision("video");
-  const markReadOnOpen = readDecision === "clickOnly";
+  const markReadOnOpen = marksReadOnOpen(readDecision);
   const markReadOnFinish = readDecision === "onFinish";
 
   const feed = useMemo(

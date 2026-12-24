@@ -846,7 +846,7 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
       if (value === "classic" || value === "panel") out[key] = value;
       continue;
     }
-    // 视图切换排布：只认 scroll / squeeze / wrap，脏值丢弃回落默认 scroll。
+    // 视图切换排布：只认 scroll / squeeze / wrap，脏值丢弃回落默认 squeeze。
     if (key === "viewSwitcherOverflow") {
       if (value === "scroll" || value === "squeeze" || value === "wrap") {
         out[key] = value;
@@ -1006,8 +1006,8 @@ export const defaultUISettings: UISettings = {
   contentPanelBackground: true,
   // 视图切换器：默认经典（分段胶囊 / 贴底通栏）
   viewSwitcherStyle: "classic",
-  // 视图切换放不下：默认横滑（可左右滑动 + 两侧箭头提示）
-  viewSwitcherOverflow: "scroll",
+  // 视图切换放不下：默认挤压（全部挤在一行等分，不滑动不换行；即原经典默认样式）
+  viewSwitcherOverflow: "squeeze",
   // 按视图已读判定：默认空 = 走默认档（滚动类 pointOpen / 点开才标已读；视频播客播完自动）
   readDecisionByView: {},
   pictureLayout: "grid",

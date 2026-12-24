@@ -187,7 +187,7 @@ vi.mock("@/hooks/useUISettings", async () => {
     videoLayout: "grid",
     contentPanelBackground: true,
     viewSwitcherStyle: "classic",
-    viewSwitcherOverflow: "scroll",
+    viewSwitcherOverflow: "squeeze",
     uiScale: 1,
     readDecisionByView: {},
   };
@@ -347,22 +347,31 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("videoLayout", "list");
   });
 
-  it("视频与播客的「已读判定」含手动/点开/播完三档，默认播完自动标已读", () => {
+  it("视频与播客的「已读判定」含手动/点开/滚出顶部/看到即已读/播完五档，默认播完自动标已读", () => {
     render(<AppearanceSettings />);
 
     // 独立的「播完自动标已读」开关行已并入「已读判定」
     expect(screen.queryByText("appearance_view.mark_read_on_finish")).toBeNull();
     const videoRow = rowOf("appearance_view.read_decision", 4);
     const podcastRow = rowOf("appearance_view.read_decision", 5);
-    for (const optionValue of ["manual", "clickOnly", "onFinish"]) {
+    for (const optionValue of [
+      "manual",
+      "clickOnly",
+      "scrollPast",
+      "onVisible",
+      "onFinish",
+    ]) {
       expect(within(videoRow).getAllByText(optionValue).length).toBeGreaterThan(0);
       expect(within(podcastRow).getAllByText(optionValue).length).toBeGreaterThan(0);
     }
-    expect(within(videoRow).queryByText("scrollPast")).toBeNull();
     expect(within(videoRow).queryByText("inherit")).toBeNull();
     expect(videoRow.querySelector("[data-value]")?.getAttribute("data-value")).toBe("onFinish");
     expect(podcastRow.querySelector("[data-value]")?.getAttribute("data-value")).toBe("onFinish");
 
+    fireEvent.click(within(videoRow).getByText("scrollPast"));
+    expect(readDecisionState.setDecision).toHaveBeenCalledWith("video", "scrollPast");
+    fireEvent.click(within(podcastRow).getByText("onVisible"));
+    expect(readDecisionState.setDecision).toHaveBeenCalledWith("podcast", "onVisible");
     fireEvent.click(within(videoRow).getByText("manual"));
     expect(readDecisionState.setDecision).toHaveBeenCalledWith("video", "manual");
     fireEvent.click(within(podcastRow).getByText("clickOnly"));
@@ -945,17 +954,17 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(screen.queryByTestId("appearance-category-arrow-right")).toBeNull();
   });
 
-  it("「视图切换滑动方式」默认滑动，有滑动/挤压/换行三档，可切挤压与换行", () => {
+  it("「视图切换滑动方式」默认挤压，有滑动/挤压/换行三档，可切滑动与换行", () => {
     render(<AppearanceSettings />);
     const row = rowOf("appearance_reading.view_switcher_overflow");
     for (const optionValue of ["scroll", "squeeze", "wrap"]) {
       expect(within(row).getByText(optionValue)).toBeTruthy();
     }
-    expect(row.querySelector("[data-value]")?.getAttribute("data-value")).toBe("scroll");
-    fireEvent.click(within(row).getByText("squeeze"));
+    expect(row.querySelector("[data-value]")?.getAttribute("data-value")).toBe("squeeze");
+    fireEvent.click(within(row).getByText("scroll"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith(
       "viewSwitcherOverflow",
-      "squeeze",
+      "scroll",
     );
     fireEvent.click(within(row).getByText("wrap"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith(

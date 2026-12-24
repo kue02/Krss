@@ -20,6 +20,9 @@ const summaryCalls = vi.hoisted(
 const markReadMock = vi.hoisted(() => ({
   mutate: vi.fn(),
   markReadOnFinish: true as boolean,
+  readDecisionByView: undefined as
+    | Partial<Record<"video", "manual" | "clickOnly" | "scrollPast" | "onVisible" | "onFinish">>
+    | undefined,
 }));
 
 const state = vi.hoisted(() => ({
@@ -104,6 +107,7 @@ vi.mock("@/hooks/useAITranslation", () => ({
 vi.mock("@/hooks/useUISettings", () => ({
   useUISettingKey: (key: string) => {
     if (key === "videoMarkReadOnFinish") return markReadMock.markReadOnFinish;
+    if (key === "readDecisionByView") return markReadMock.readDecisionByView;
     if (key === "iframeVideoHosts") return [];
     return undefined;
   },
@@ -184,6 +188,7 @@ describe("VideoDetail 自动翻译 / 自动摘要接线", () => {
     summaryCalls.length = 0;
     markReadMock.mutate.mockClear();
     markReadMock.markReadOnFinish = true;
+    markReadMock.readDecisionByView = undefined;
     state.entry = makeEntry();
     state.feeds = [feed];
     state.aiSettings = {
@@ -276,6 +281,29 @@ describe("VideoDetail 自动翻译 / 自动摘要接线", () => {
   it("关闭「播完再标已读」：恢复打开详情即标已读", () => {
     markReadMock.markReadOnFinish = false;
     state.entry = makeEntry({ read: false, url: "https://example.com/a.mp4" });
+    render(<VideoDetail entryId="1" onBack={() => undefined} />);
+    expect(markReadMock.mutate).toHaveBeenCalledWith({
+      id: "1",
+      read: true,
+      skipInvalidate: true,
+    });
+  });
+
+  it("已读判定为滚出顶部 / 看到即已读：打开详情也标已读", () => {
+    markReadMock.readDecisionByView = { video: "scrollPast" };
+    state.entry = makeEntry({ read: false, url: "https://example.com/a.mp4" });
+    const { unmount } = render(
+      <VideoDetail entryId="1" onBack={() => undefined} />,
+    );
+    expect(markReadMock.mutate).toHaveBeenCalledWith({
+      id: "1",
+      read: true,
+      skipInvalidate: true,
+    });
+    unmount();
+
+    markReadMock.mutate.mockClear();
+    markReadMock.readDecisionByView = { video: "onVisible" };
     render(<VideoDetail entryId="1" onBack={() => undefined} />);
     expect(markReadMock.mutate).toHaveBeenCalledWith({
       id: "1",
