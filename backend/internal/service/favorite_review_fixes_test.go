@@ -3,9 +3,12 @@ package service_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -480,4 +483,243 @@ func TestFavoriteService_PublicZhihuProfileFromFeedFallback(t *testing.T) {
 	require.Len(t, accounts, 1)
 	require.Equal(t, "洛惹", accounts[0].Name, "RSSHub feed channel title 应兜底昵称")
 	require.Equal(t, "https://pic.example.com/zhihu-avatar.jpg", accounts[0].Avatar, "RSSHub feed image 应兜底头像")
+}
+
+func TestFavoriteService_PartialSourceSyncDoesNotMarkLinksAuthoritative(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+
+	first, err := credService.AddCookie(ctx, "bilibili", "主号", "SESSDATA=first")
+	require.NoError(t, err)
+	_, err = credService.AddCookie(ctx, "bilibili", "小号", "SESSDATA=second")
+	require.NoError(t, err)
+
+	now := time.Now().UTC()
+	require.NoError(t, favRepo.UpsertMany(ctx, []model.Favorite{
+		{Source: "bilibili", SourceItemID: "bv1", Title: "主号 A", URL: "https://example.com/a", SavedAt: now},
+		{Source: "bilibili", SourceItemID: "bv2", Title: "小号旧收藏 B", URL: "https://example.com/b", SavedAt: now},
+		{Source: "bilibili", SourceItemID: "bv3", Title: "小号旧收藏 C", URL: "https://example.com/c", SavedAt: now},
+	}))
+	// 模拟升级迁移 61：全部历史收藏都回填给第一个账号。
+	require.NoError(t, favRepo.SyncAccountLinks(ctx, "bilibili", []string{first.ID}, map[string][]string{
+		"bv1": {first.ID},
+		"bv2": {first.ID},
+		"bv3": {first.ID},
+	}))
+
+	adapter := &stubFavoriteAdapter{
+		id: "bilibili",
+		fetchByCookie: map[string][]model.Favorite{
+			"SESSDATA=first": {
+				{SourceItemID: "bv1", Title: "主号 A", URL: "https://example.com/a", SavedAt: now},
+			},
+			"SESSDATA=second": {
+				{SourceItemID: "bv3", Title: "小号旧收藏 C", URL: "https://example.com/c", SavedAt: now},
+			},
+		},
+		fetchErrByCookie:  map[string]error{"SESSDATA=first": errors.New("主号登录失效")},
+		truncatedByCookie: map[string]bool{"SESSDATA=second": true},
+	}
+	svc := service.NewFavoriteService(favRepo, settingsRepo, credService, nil).WithAdapter(adapter)
+
+	// 整来源同步：主号失败、小号成功但截断，不能把整来源关联标成可信。
+	results, err := svc.Sync(ctx, "bilibili")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Empty(t, results[0].Error)
+	require.True(t, results[0].Truncated)
+	require.Contains(t, strings.Join(results[0].Warnings, "；"), "主号登录失效")
+	setting, err := settingsRepo.Get(ctx, "favorites.sync.bilibili")
+	require.NoError(t, err)
+	require.NotNil(t, setting)
+	require.NotContains(t, setting.Value, `"linksAuthoritative":true`)
+
+	// 主号恢复后单独刷新：仍必须跳过清理，保护小号被截断/尚未同步的旧收藏。
+	delete(adapter.fetchErrByCookie, "SESSDATA=first")
+	result, err := svc.SyncAccount(ctx, "bilibili", first.ID)
+	require.NoError(t, err)
+	require.Empty(t, result.Error)
+	require.Equal(t, 0, result.Removed, "部分失败/截断的整来源同步不得使单账号清理生效")
+
+	items, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(3), total)
+	require.True(t, findFavoriteByTitle(items, "主号 A"))
+	require.True(t, findFavoriteByTitle(items, "小号旧收藏 B"))
+	require.True(t, findFavoriteByTitle(items, "小号旧收藏 C"))
+}
+
+func TestFavoriteService_NewAccountSingleRefreshCleanupWorks(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+
+	first, err := credService.AddCookie(ctx, "bilibili", "主号", "SESSDATA=first")
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	adapter := &stubFavoriteAdapter{
+		id: "bilibili",
+		fetchByCookie: map[string][]model.Favorite{
+			"SESSDATA=first": {
+				{SourceItemID: "bv1", Title: "收藏 A", URL: "https://example.com/a", SavedAt: now},
+				{SourceItemID: "bv2", Title: "收藏 B", URL: "https://example.com/b", SavedAt: now},
+			},
+		},
+	}
+	svc := service.NewFavoriteService(favRepo, settingsRepo, credService, nil).WithAdapter(adapter)
+
+	// 全新账号只点行内刷新：第一次建立该账号自己的关联并跳过清理。
+	firstResult, err := svc.SyncAccount(ctx, "bilibili", first.ID)
+	require.NoError(t, err)
+	require.Empty(t, firstResult.Error)
+	require.Equal(t, 0, firstResult.Removed)
+	require.Equal(t, 2, firstResult.Added)
+
+	// 平台取消一条后再次只点行内刷新：无需整来源同步也能清理自己的缺失项。
+	adapter.fetchByCookie["SESSDATA=first"] = []model.Favorite{
+		{SourceItemID: "bv1", Title: "收藏 A", URL: "https://example.com/a", SavedAt: now},
+	}
+	secondResult, err := svc.SyncAccount(ctx, "bilibili", first.ID)
+	require.NoError(t, err)
+	require.Empty(t, secondResult.Error)
+	require.Equal(t, 1, secondResult.Removed)
+	require.Equal(t, 1, secondResult.Total)
+
+	_, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), total)
+}
+
+func TestFavoriteService_SourceSyncDoesNotWriteDeletedPublicAccount(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+
+	var deleteAccount func() error
+	var deleteOnce sync.Once
+	var deleteErr error
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/x/web-interface/card":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"card":{"name":"会删的UP","face":"https://i0.hdslb.com/face.jpg"}}}`))
+		case "/x/v3/fav/resource/list":
+			deleteOnce.Do(func() {
+				if deleteAccount != nil {
+					deleteErr = deleteAccount()
+				}
+			})
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"info":     map[string]any{"title": "公开收藏夹"},
+					"medias":   []map[string]any{bilibiliMediaJSON(1001, "BV1aa411c7mA", "删除竞态视频", 1700000100)},
+					"has_more": false,
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.rsshub.base_url", server.URL))
+
+	realSvc := service.NewFavoriteService(
+		favRepo, settingsRepo, credService,
+		network.NewClientFactoryForTest(server.Client()),
+	).WithBilibiliAPIBase(server.URL)
+	deleteAccount = func() error {
+		accounts, err := realSvc.ListPublicAccounts(context.Background())
+		if err != nil {
+			return err
+		}
+		if len(accounts) > 0 {
+			return realSvc.DeletePublicAccount(context.Background(), accounts[0].ID)
+		}
+		return nil
+	}
+
+	_, err := realSvc.AddPublicAccount(ctx, "bilibili", "/bilibili/fav/12345/999", "")
+	require.NoError(t, err)
+
+	results, err := realSvc.Sync(ctx, "bilibili")
+	require.NoError(t, err)
+	require.NoError(t, deleteErr)
+	require.Len(t, results, 1)
+	require.NotEmpty(t, results[0].Error, "同步期间公开账号被删除，不能写回已删除账号的收藏与归属")
+
+	_, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(0), total)
+
+	accounts, err := realSvc.ListPublicAccounts(ctx)
+	require.NoError(t, err)
+	require.Empty(t, accounts)
+	accountCounts, err := favRepo.CountByAccount(ctx)
+	require.NoError(t, err)
+	require.Empty(t, accountCounts)
+}
+
+func TestFavoriteService_PublicBilibiliPageCapReturnsWarning(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/x/web-interface/card":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"card":{"name":"大收藏夹UP","face":"https://i0.hdslb.com/face.jpg"}}}`))
+		case "/x/v3/fav/resource/list":
+			page, _ := strconv.Atoi(r.URL.Query().Get("pn"))
+			medias := make([]map[string]any, 0, 20)
+			for i := 0; i < 20; i++ {
+				id := int64((page-1)*20 + i + 1)
+				medias = append(medias, bilibiliMediaJSON(
+					id,
+					"BV1aa411c7m"+strconv.FormatInt(id, 10),
+					"视频"+strconv.FormatInt(id, 10),
+					1700000000+id,
+				))
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"info":     map[string]any{"title": "超大收藏夹"},
+					"medias":   medias,
+					"has_more": true,
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.rsshub.base_url", server.URL))
+
+	svc := service.NewFavoriteService(
+		favRepo, settingsRepo, credService,
+		network.NewClientFactoryForTest(server.Client()),
+	).WithBilibiliAPIBase(server.URL)
+	_, err := svc.AddPublicAccount(ctx, "bilibili", "/bilibili/fav/12345/999", "")
+	require.NoError(t, err)
+
+	results, err := svc.Sync(ctx, "bilibili")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Empty(t, results[0].Error)
+	require.True(t, results[0].Truncated)
+	require.Equal(t, 100, results[0].Added)
+	combined := strings.Join(results[0].Warnings, "；")
+	require.Contains(t, combined, "超过 100 条")
+	require.Contains(t, combined, "仅同步前 100 条")
 }

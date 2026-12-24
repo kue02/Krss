@@ -105,9 +105,38 @@ var favoriteSourceDefs = []favoriteSourceDef{
 type favoriteSyncState struct {
 	LastSyncAt *time.Time `json:"lastSyncAt,omitempty"`
 	LastError  string     `json:"lastError,omitempty"`
-	// LinksAuthoritative 表示账号-收藏关联已由整来源同步重建过（而不是升级迁移把全部历史收藏
-	// 粗略回填给第一个账号）。单账号刷新只在为 true 时才按旧关联清理缺失项，避免升级后误删。
+	// LinksAuthoritative 表示账号-收藏关联已经由一次完整成功的整来源同步重建过
+	// （所有账号成功且未截断）。部分失败/截断时不得置真，否则后续单账号刷新可能按
+	// 升级迁移回填的粗略关联误删其它账号历史收藏。
 	LinksAuthoritative bool `json:"linksAuthoritative,omitempty"`
+	// AuthoritativeAccounts 记录已经靠自己完整成功的单账号刷新重建过关联的账号：
+	// 新装或新添加账号只点行内刷新、从不点整来源同步时，后续同账号刷新也能正常清理。
+	// 升级迁移回填的账号不在此列，首次单账号刷新先跳过清理。
+	AuthoritativeAccounts []string `json:"authoritativeAccounts,omitempty"`
+}
+
+func (s favoriteSyncState) accountLinksAuthoritative(accountID string) bool {
+	if s.LinksAuthoritative {
+		return true
+	}
+	if accountID == "" {
+		return false
+	}
+	for _, id := range s.AuthoritativeAccounts {
+		if id == accountID {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *favoriteSyncState) markAccountAuthoritative(accountID string) bool {
+	accountID = strings.TrimSpace(accountID)
+	if accountID == "" || s.accountLinksAuthoritative(accountID) {
+		return false
+	}
+	s.AuthoritativeAccounts = append(s.AuthoritativeAccounts, accountID)
+	return true
 }
 
 type favoriteService struct {
@@ -656,24 +685,73 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 		return fail(errors.New(message))
 	}
 
-	// 公开来源单账号刷新：落库前再确认账号仍存在，避免用户刚删除该公开来源、在跑刷新又把归属写回去。
-	if isPublicTarget {
+	// 落库前复查公开账号仍存在（覆盖单账号刷新与整来源同步）：
+	// 抓取期间用户可能刚删掉公开来源，不能再把收藏条目/账号归属写回已删除账号。
+	if isPublicTarget || len(publicForSource) > 0 {
 		s.publicMu.Lock()
 		defer s.publicMu.Unlock()
 		accounts, loadErr := s.loadPublicAccounts(ctx)
 		if loadErr != nil {
 			return fail(fmt.Errorf("读取公开来源失败: %w", loadErr))
 		}
-		stillExists := false
+		livePublic := make(map[string]bool, len(accounts))
 		for _, account := range accounts {
-			if account.ID == targetAccountID && account.Source == source {
-				stillExists = true
-				break
+			if account.Source == source {
+				livePublic[account.ID] = true
 			}
 		}
-		if !stillExists {
-			result.Error = ErrFavoritePublicAccountNotFound.Error()
-			return result
+		if isPublicTarget {
+			if !livePublic[targetAccountID] {
+				result.Error = ErrFavoritePublicAccountNotFound.Error()
+				return result
+			}
+		} else {
+			deletedPublic := make(map[string]bool)
+			for _, account := range publicForSource {
+				if account.ID != "" && !livePublic[account.ID] {
+					deletedPublic[account.ID] = true
+				}
+			}
+			if len(deletedPublic) > 0 {
+				// 已删除公开账号本次抓到的条目不再入库，也不为它建立归属；
+				// 仅由这些账号贡献的条目从本次写入集合里剔除（本地旧条目保留，下轮正常清理）。
+				filteredKeys := make([]string, 0, len(syncedAccountKeys))
+				for _, key := range syncedAccountKeys {
+					if !deletedPublic[key] {
+						filteredKeys = append(filteredKeys, key)
+					}
+				}
+				syncedAccountKeys = filteredKeys
+				for itemID, keys := range itemAccounts {
+					keptKeys := make([]string, 0, len(keys))
+					for _, key := range keys {
+						if !deletedPublic[key] {
+							keptKeys = append(keptKeys, key)
+						}
+					}
+					if len(keptKeys) == 0 {
+						delete(itemAccounts, itemID)
+					} else {
+						itemAccounts[itemID] = keptKeys
+					}
+				}
+				keptMerged := make([]model.Favorite, 0, len(merged))
+				for _, item := range merged {
+					if len(itemAccounts[item.SourceItemID]) > 0 {
+						keptMerged = append(keptMerged, item)
+					}
+				}
+				merged = keptMerged
+				seenIDs = make(map[string]bool, len(merged))
+				for _, item := range merged {
+					seenIDs[item.SourceItemID] = true
+				}
+				allClean = false
+				successCount = len(syncedAccountKeys)
+				if successCount == 0 {
+					return fail(ErrFavoritePublicAccountNotFound)
+				}
+			}
 		}
 	}
 
@@ -716,8 +794,9 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 		}
 		if targetAccountID != "" {
 			// 必须在 SyncAccountLinks 之前按旧关联清理（之后目标账号的旧关联已被清空，就判不出归属了）；
-			// 且只在整来源同步建立过可信关联后才清理，保护升级迁移回填的历史收藏。
-			if state.LinksAuthoritative {
+			// 只在整来源曾完整成功、或该账号已靠自己完整成功的刷新重建过关联后才清理，
+			// 保护升级迁移回填的历史收藏。
+			if state.accountLinksAuthoritative(targetAccountID) {
 				removed, err = s.repo.DeleteMissingForAccount(ctx, source, targetAccountID, keep)
 				if err != nil {
 					return fail(fmt.Errorf("清理已取消的收藏失败: %w", err))
@@ -745,6 +824,7 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 	if len(warnings) > 0 {
 		result.Warnings = warnings
 	}
+	linksComplete := allClean && !result.Truncated
 	if persistState {
 		if len(warnings) > 0 {
 			state.LastError = strings.Join(warnings, "；")
@@ -752,8 +832,18 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 			state.LastError = ""
 		}
 		state.LastSyncAt = &now
-		state.LinksAuthoritative = true
+		// 只有整来源所有账号都完整成功才把全来源关联标记为可信；
+		// 部分失败/截断时保留原值（已为 true 的保持 true，false 的不升级）。
+		if linksComplete {
+			state.LinksAuthoritative = true
+		}
 		s.saveSyncState(ctx, source, state)
+	} else if linksComplete && targetAccountID != "" && !state.LinksAuthoritative {
+		// 单账号刷新不改 LastSyncAt/LastError，只把该账号自己的关联可信标记落盘；
+		// 新装/新加账号只点行内刷新时，下一次刷新即可按已验证的关联清理。
+		if state.markAccountAuthoritative(targetAccountID) {
+			s.saveSyncState(ctx, source, state)
+		}
 	}
 	return result
 }

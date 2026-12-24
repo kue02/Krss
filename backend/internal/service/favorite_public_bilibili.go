@@ -21,11 +21,13 @@ import (
 // 每个收藏夹最多 5 页（100 条）、全部最多 500 条，最多 4 个收藏夹并发拉取，
 // 最坏 50 夹约 250 次分页请求，配合前端单独放宽的刷新超时，避免默认 30s 直接超时。
 const (
-	publicBilibiliFoldersCap     = 50
-	publicBilibiliPagesPerFolder = 5 // 每个收藏夹最多 100 条（ps=20）
-	publicBilibiliTotalItemsCap  = 500
-	publicBilibiliFolderWorkers  = 4
-	publicBilibiliProfileTimeout = 7 * time.Second
+	publicBilibiliFoldersCap        = 50
+	publicBilibiliPagesPerFolder    = 5
+	publicBilibiliPageSize          = 20
+	publicBilibiliItemsPerFolderCap = publicBilibiliPagesPerFolder * publicBilibiliPageSize // 每个收藏夹最多 100 条（ps=20）
+	publicBilibiliTotalItemsCap     = 500
+	publicBilibiliFolderWorkers     = 4
+	publicBilibiliProfileTimeout    = 7 * time.Second
 )
 
 // bilibiliPublicAllFavUID 识别整主页收藏路由 /bilibili/user/fav/:uid。
@@ -87,7 +89,8 @@ func (s *favoriteService) bilibiliPublicJSON(ctx context.Context, rawURL string,
 }
 
 // fetchBilibiliPublicFolders 直连 B站公开接口拉取某 UID 的全部公开收藏夹（含真实收藏夹标题）。
-// 单个空收藏夹算成功 0 条，不算失败；部分收藏夹失败会返回 warning 并标记 truncated。
+// 单个空收藏夹算成功 0 条，不算失败；部分收藏夹失败、或命中收藏夹数/单夹页数/总量上限时
+// 返回 warning 并标记 truncated，让前端能看到「仅同步了一部分」。
 func (s *favoriteService) fetchBilibiliPublicFolders(ctx context.Context, account FavoritePublicAccount, uid string) ([]model.Favorite, bool, string, error) {
 	if !favoriteDigitsPattern.MatchString(uid) {
 		return nil, false, "", ErrFavoritePublicInvalidInput
@@ -111,9 +114,11 @@ func (s *favoriteService) fetchBilibiliPublicFolders(ctx context.Context, accoun
 		return nil, false, "", errors.New("该用户没有公开收藏夹（可能未公开或未创建）")
 	}
 	truncated := false
+	warnings := make([]string, 0)
 	if len(folders) > publicBilibiliFoldersCap {
 		folders = folders[:publicBilibiliFoldersCap]
 		truncated = true
+		warnings = append(warnings, fmt.Sprintf("公开收藏夹共 %d 个，超过上限，仅同步前 %d 个", len(payload.Data.List), publicBilibiliFoldersCap))
 	}
 
 	type folderResult struct {
@@ -163,6 +168,10 @@ func (s *favoriteService) fetchBilibiliPublicFolders(ctx context.Context, accoun
 		succeeded++
 		if res.truncated {
 			truncated = true
+			warnings = append(warnings, fmt.Sprintf(
+				"收藏夹「%s」超过 %d 条，仅同步前 %d 条",
+				folder.Title, publicBilibiliItemsPerFolderCap, publicBilibiliItemsPerFolderCap,
+			))
 		}
 		items = append(items, res.items...)
 	}
@@ -172,17 +181,20 @@ func (s *favoriteService) fetchBilibiliPublicFolders(ctx context.Context, accoun
 		}
 		return nil, false, "", errors.New(strings.Join(folderErrors, "；"))
 	}
-	warning := ""
 	if len(folderErrors) > 0 {
 		// 部分收藏夹没拉到：按截断处理，避免同步清理误删本地已有条目。
 		truncated = true
-		warning = "部分收藏夹拉取失败：" + strings.Join(folderErrors, "；")
+		warnings = append(warnings, "部分收藏夹拉取失败："+strings.Join(folderErrors, "；"))
 	}
 	if len(items) > publicBilibiliTotalItemsCap {
 		items = items[:publicBilibiliTotalItemsCap]
 		truncated = true
+		warnings = append(warnings, fmt.Sprintf(
+			"公开收藏超过 %d 条，仅同步前 %d 条",
+			publicBilibiliTotalItemsCap, publicBilibiliTotalItemsCap,
+		))
 	}
-	return items, truncated, warning, nil
+	return items, truncated, strings.Join(warnings, "；"), nil
 }
 
 // fetchBilibiliPublicFolder 直连拉取单个公开收藏夹条目，返回真实收藏夹标题写入 Folder。
@@ -198,7 +210,7 @@ func (s *favoriteService) fetchBilibiliPublicFolder(ctx context.Context, account
 		query := url.Values{}
 		query.Set("media_id", strconv.FormatInt(folderID, 10))
 		query.Set("pn", strconv.Itoa(page))
-		query.Set("ps", "20")
+		query.Set("ps", strconv.Itoa(publicBilibiliPageSize))
 		query.Set("platform", "web")
 		query.Set("order", "mtime")
 		query.Set("type", "0")

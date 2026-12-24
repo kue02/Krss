@@ -2,6 +2,16 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry, Feed } from "@/types/api";
+import {
+  deferredRemovalIds,
+  resetDeferredRemovals,
+} from "@/components/entry-list/deferred-removal";
+
+const markAsReadMutate = vi.hoisted(() => vi.fn());
+
+vi.mock("@/hooks/useEntries", () => ({
+  useMarkAsRead: () => ({ mutate: markAsReadMutate }),
+}));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -56,12 +66,33 @@ vi.mock("@/components/entry-list/entry-source-jump", () => ({
   useEntrySourceJump: () => ({ sourceProps: {} }),
 }));
 
-vi.mock("@/components/entry-list/EntryListItem", () => ({
-  EntryContextMenuContent: () => null,
-  SOCIAL_COLLAPSED_PX: 300,
-  SOCIAL_CLIPPED_SLACK_PX: 8,
-  EntryListItem: () => null,
-}));
+vi.mock("@/components/entry-list/EntryListItem", async () => {
+  const React = await import("react");
+  const { ContextMenuContent, ContextMenuItem } = await import(
+    "@/components/ui/context-menu"
+  );
+  return {
+    EntryContextMenuContent: ({
+      entry,
+      feed,
+    }: {
+      entry: { id: string };
+      feed?: { id: string };
+    }) =>
+      React.createElement(
+        ContextMenuContent,
+        null,
+        React.createElement(
+          ContextMenuItem,
+          null,
+          `menu:${entry.id}:${feed?.id ?? ""}`,
+        ),
+      ),
+    SOCIAL_COLLAPSED_PX: 300,
+    SOCIAL_CLIPPED_SLACK_PX: 8,
+    EntryListItem: () => null,
+  };
+});
 
 vi.mock("@/components/entry-list/unread-indicator", () => ({
   UnreadIndicator: ({ children }: { children?: React.ReactNode }) => (
@@ -124,11 +155,39 @@ vi.mock("@/components/video/VideoCard", () => ({
 }));
 
 vi.mock("@/components/podcast/PodcastEpisodeRow", () => ({
-  PodcastEpisodeRow: () => null,
+  PodcastEpisodeRow: ({
+    entry,
+    onOpen,
+  }: {
+    entry: { id: string };
+    onOpen: (id: string) => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="podcast-row-stub"
+      onClick={() => onOpen(entry.id)}
+    >
+      {entry.id}
+    </button>
+  ),
 }));
 
 vi.mock("./RecommendedPictureCard", () => ({
-  RecommendedPictureCard: () => null,
+  RecommendedPictureCard: ({
+    entry,
+    onSelect,
+  }: {
+    entry: { id: string };
+    onSelect: (id: string) => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="picture-card-stub"
+      onClick={() => onSelect(entry.id)}
+    >
+      {entry.id}
+    </button>
+  ),
 }));
 
 import { RecommendedNotificationCard } from "./RecommendedNotificationCard";
@@ -228,6 +287,7 @@ function expectNeutralExpanded(card: HTMLElement) {
 describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded 原地展开", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetDeferredRemovals();
   });
 
   it("embedded 渲染：不带日期分段 / 外层居中容器 / 选择框，挂类型徽标与理由", () => {
@@ -354,6 +414,88 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
     );
     fireEvent.click(screen.getByTestId("video-card-stub"));
     expect(onSelectEntry).toHaveBeenCalledWith("n1");
+  });
+
+  it("推荐流播客 / 图片条目也交给 onSelectEntry（打开右侧详情栏）", () => {
+    for (const [type, stubId] of [
+      ["podcast", "podcast-row-stub"],
+      ["picture", "picture-card-stub"],
+    ] as const) {
+      const onSelectEntry = vi.fn();
+      const { unmount } = render(
+        <QueryClientProvider
+          client={
+            new QueryClient({
+              defaultOptions: {
+                queries: { retry: false },
+                mutations: { retry: false },
+              },
+            })
+          }
+        >
+          <RecommendEntryCard
+            entry={makeEntry({ id: `n-${type}` })}
+            feed={{ ...makeFeed(), type } as Feed}
+            isSelected={false}
+            onSelectEntry={onSelectEntry}
+            autoTranslate={false}
+            targetLanguage="zh-CN"
+          />
+        </QueryClientProvider>,
+      );
+      fireEvent.click(screen.getByTestId(stubId));
+      expect(onSelectEntry).toHaveBeenCalledWith(`n-${type}`);
+      unmount();
+    }
+  });
+
+  it("右键卡片弹出条目菜单，且不触发原地展开", async () => {
+    renderCard();
+    const card = document.querySelector<HTMLElement>("[data-entry-id='n1']")!;
+    fireEvent.contextMenu(card);
+    expect(await screen.findByText("menu:n1:f1")).not.toBeNull();
+    expect(document.querySelector("[data-timeline-full='n1']")).toBeNull();
+  });
+
+  it("未读通知点开自动标已读；embedded 单条不记 deferred", () => {
+    const restore = stubClippedBody();
+    try {
+      renderCard();
+      fireEvent.click(document.querySelector("[data-entry-id='n1']")!);
+      expect(markAsReadMutate).toHaveBeenCalledWith({
+        id: "n1",
+        read: true,
+        skipInvalidate: true,
+      });
+      expect(deferredRemovalIds()).not.toContain("n1");
+      expect(document.querySelector("[data-timeline-full='n1']")).not.toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  it("展开后拖动右下角手柄可调整正文高度", () => {
+    const restore = stubClippedBody();
+    try {
+      renderCard();
+      fireEvent.click(document.querySelector("[data-entry-id='n1']")!);
+      const full = document.querySelector<HTMLElement>(
+        "[data-timeline-full='n1']",
+      )!;
+      const initialHeight = Number.parseInt(full.style.height, 10);
+      expect(initialHeight).toBeGreaterThan(0);
+      const handle = document.querySelector<HTMLElement>(
+        "[data-timeline-resize='n1']",
+      )!;
+      fireEvent.pointerDown(handle, { pointerId: 1, clientY: 100 });
+      fireEvent.pointerMove(handle, { pointerId: 1, clientY: 160 });
+      fireEvent.pointerUp(handle, { pointerId: 1, clientY: 160 });
+      expect(Number.parseInt(full.style.height, 10)).toBeGreaterThan(
+        initialHeight,
+      );
+    } finally {
+      restore();
+    }
   });
 
   it("长贴自动展开后父级重渲染（entry / feed 换新引用）仍保持展开", () => {

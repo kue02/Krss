@@ -505,6 +505,10 @@ func (s *favoriteService) fetchPublicAccount(ctx context.Context, account Favori
 					succeeded++
 					if directTruncated {
 						truncated = true
+						warnings = append(warnings, fmt.Sprintf(
+							"公开来源「%s」：收藏夹超过 %d 条，仅同步前 %d 条",
+							accountLabel, publicBilibiliItemsPerFolderCap, publicBilibiliItemsPerFolderCap,
+						))
 					}
 					items = append(items, fetched...)
 					continue
