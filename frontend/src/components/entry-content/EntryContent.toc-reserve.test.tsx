@@ -24,7 +24,7 @@ vi.mock("./EntryContentBody", () => ({
 }));
 vi.mock("./ReadingProgressBar", () => ({ ReadingProgressBar: () => null }));
 vi.mock("./OriginalSiteView", () => ({ OriginalSiteView: () => null }));
-vi.mock("@/components/mobile/MobileEntryNav", () => ({ MobileEntryNav: () => null }));
+vi.mock("@/components/mobile/MobileEntryEdgePeek", () => ({ MobileEntryEdgePeek: () => null }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));

@@ -34,7 +34,7 @@ vi.mock("./EntryContentBody", () => ({
 vi.mock("./EntryToc", () => ({ EntryToc: () => null }));
 vi.mock("./ReadingProgressBar", () => ({ ReadingProgressBar: () => null }));
 vi.mock("./OriginalSiteView", () => ({ OriginalSiteView: () => null }));
-vi.mock("@/components/mobile/MobileEntryNav", () => ({ MobileEntryNav: () => null }));
+vi.mock("@/components/mobile/MobileEntryEdgePeek", () => ({ MobileEntryEdgePeek: () => null }));
 vi.mock("@heroui/react", () => ({
   Button: (props: { children?: React.ReactNode; onPress?: () => void }) => (
     <button onClick={props.onPress}>{props.children}</button>
