@@ -7,7 +7,14 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, Download, ListChecks, ListPlus } from "lucide-react";
+import {
+  BookOpen,
+  Captions,
+  ChevronLeft,
+  Download,
+  ListChecks,
+  ListPlus,
+} from "lucide-react";
 import { Button, Tabs } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
@@ -33,7 +40,10 @@ import { formatDuration } from "@/components/video/video-duration";
 import { PluginPanel } from "@/plugins/PluginPanel";
 import { showToast } from "@/stores/toast-store";
 import { usePodcastPlayerStore } from "@/stores/podcast-player-store";
-import { PodcastPlayerPanel } from "./PodcastPlayerPanel";
+import {
+  PodcastPlaybackControls,
+  PodcastPlayerPanel,
+} from "./PodcastPlayerPanel";
 import { PodcastTranscriptPanel } from "./PodcastTranscriptPanel";
 import type { Feed } from "@/types/api";
 
@@ -293,17 +303,13 @@ export function PodcastDetail({
         ) : showOriginalSite && entry.url ? (
           <OriginalSiteView url={entry.url} reserveHeaderSpace={false} />
         ) : (
-          <div
-            className={cn(
-              "mx-auto w-full max-w-3xl px-4 py-4 sm:px-6",
-              isMobile && "pb-24",
-            )}
-          >
+          <div className="mx-auto w-full max-w-3xl px-4 py-4 pb-24 sm:px-6">
             <PodcastPlayerPanel
               entry={entry}
               feed={feed}
               coverUrl={coverUrl}
               className="my-0"
+              showControls={false}
             />
 
             <header className="mt-5">
@@ -408,12 +414,20 @@ export function PodcastDetail({
               }
               className="mt-5"
             >
-              <Tabs.ListContainer className="w-fit">
-                <Tabs.List>
-                  <Tabs.Tab id="description">
+              <Tabs.ListContainer className="w-full">
+                <Tabs.List className="w-full">
+                  <Tabs.Tab
+                    id="description"
+                    className="h-9 flex-1 gap-1.5 text-[13px] data-[selected=true]:bg-card data-[selected=true]:font-semibold data-[selected=true]:text-foreground data-[selected=true]:shadow-sm"
+                  >
+                    <BookOpen className="size-4 shrink-0" aria-hidden="true" />
                     {t("podcast.body_tab_description")}
                   </Tabs.Tab>
-                  <Tabs.Tab id="transcript">
+                  <Tabs.Tab
+                    id="transcript"
+                    className="h-9 flex-1 gap-1.5 text-[13px] data-[selected=true]:bg-card data-[selected=true]:font-semibold data-[selected=true]:text-foreground data-[selected=true]:shadow-sm"
+                  >
+                    <Captions className="size-4 shrink-0" aria-hidden="true" />
                     {t("podcast.body_tab_transcript")}
                   </Tabs.Tab>
                 </Tabs.List>
@@ -437,6 +451,8 @@ export function PodcastDetail({
                 <PodcastTranscriptPanel entry={entry} feed={feed} embedded />
               </Tabs.Panel>
             </Tabs.Root>
+
+            <PodcastPlaybackControls className="mt-6 border-t border-border/40 pt-4" />
 
             <div className="mt-4">
               <PluginPanel

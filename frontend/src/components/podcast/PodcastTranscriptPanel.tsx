@@ -10,6 +10,7 @@ import {
   LocateFixed,
   Play,
   RefreshCw,
+  Settings,
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
@@ -842,6 +843,304 @@ export function PodcastTranscriptPanel({
       </Chip>
     ) : null;
 
+  const showEmptyActions =
+    Boolean(status) && !loadError && !transcript && !job && !submitting;
+
+  const settingsPanel = (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-sm font-semibold text-foreground">
+          {t("podcast.transcript_settings")}
+        </span>
+        {optionsError && (
+          <span
+            className="truncate text-[11px] text-destructive"
+            title={optionsError}
+          >
+            {optionsError}
+          </span>
+        )}
+      </div>
+
+      {sources.length > 1 && (
+        <div>
+          <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+            {t("podcast.transcript_source")}
+          </span>
+          <Select
+            className="w-full"
+            ariaLabel={t("podcast.transcript_source")}
+            value={selectedSourceUrl}
+            onChange={(value) => setSelectedSourceUrl(value)}
+            options={sourceOptions}
+          />
+        </div>
+      )}
+
+      <div>
+        <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+          {t("podcast.transcript_engine")}
+        </span>
+        <ToggleButtonGroup
+          selectionMode="single"
+          size="sm"
+          className="grid w-full grid-cols-2 gap-1.5"
+          selectedKeys={[prefs.engine]}
+          onSelectionChange={(keys) => {
+            const next = [...keys][0];
+            if (next === "cloud" || next === "local") {
+              updatePrefs({ engine: next });
+            }
+          }}
+        >
+          <ToggleButton
+            id="cloud"
+            aria-label={t("podcast.transcript_engine_cloud")}
+            className="h-8 w-full gap-1.5 text-xs"
+          >
+            <Cloud className="size-3.5" aria-hidden="true" />
+            {t("podcast.transcript_engine_cloud")}
+          </ToggleButton>
+          <ToggleButton
+            id="local"
+            aria-label={t("podcast.transcript_engine_local")}
+            className="h-8 w-full gap-1.5 text-xs"
+          >
+            <HardDrive className="size-3.5" aria-hidden="true" />
+            {t("podcast.transcript_engine_local")}
+          </ToggleButton>
+        </ToggleButtonGroup>
+      </div>
+
+      <div>
+        <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+          {t("podcast.transcript_language")}
+        </span>
+        <Select
+          className="w-full"
+          ariaLabel={t("podcast.transcript_language")}
+          value={prefs.language}
+          onChange={(value) => updatePrefs({ language: value })}
+          options={languageOptions}
+        />
+      </div>
+
+      {prefs.engine === "cloud" ? (
+        <div className="flex flex-col gap-2.5">
+          <div>
+            <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+              {t("podcast.transcript_provider_mode")}
+            </span>
+            <Select
+              className="w-full"
+              ariaLabel={t("podcast.transcript_provider_mode")}
+              value={prefs.cloudProvider || "follow"}
+              onChange={(value) => {
+                const preset = cloudPresets.find((item) => item.id === value);
+                setCloudApiKey("");
+                updatePrefs({
+                  cloudProvider: value,
+                  cloudBaseUrl:
+                    value === "follow" ? "" : (preset?.baseUrl ?? ""),
+                  cloudModel:
+                    value === "follow" ? "" : (preset?.defaultModel ?? ""),
+                  providerId: value === "follow" ? prefs.providerId : "",
+                });
+              }}
+              options={cloudPresetOptions}
+            />
+          </div>
+
+          {prefs.cloudProvider === "follow" ? (
+            <>
+              {options && options.providers.length > 0 && (
+                <div>
+                  <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                    {t("podcast.transcript_provider")}
+                  </span>
+                  <Select
+                    className="w-full"
+                    ariaLabel={t("podcast.transcript_provider")}
+                    value={prefs.providerId}
+                    onChange={(value) => updatePrefs({ providerId: value })}
+                    options={providerOptions}
+                  />
+                </div>
+              )}
+              <div>
+                <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                  {t("podcast.transcript_cloud_model")}
+                </span>
+                <Input
+                  type="text"
+                  aria-label={t("podcast.transcript_cloud_model")}
+                  value={prefs.cloudModel}
+                  onChange={(event) =>
+                    updatePrefs({ cloudModel: event.target.value })
+                  }
+                  placeholder={t(
+                    "podcast.transcript_cloud_model_placeholder",
+                    {
+                      model: effectiveDefaultCloudModel,
+                    },
+                  )}
+                  className="w-full"
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                  {t("podcast.transcript_cloud_base_url")}
+                </span>
+                <Input
+                  type="text"
+                  aria-label={t("podcast.transcript_cloud_base_url")}
+                  value={prefs.cloudBaseUrl}
+                  onChange={(event) =>
+                    updatePrefs({ cloudBaseUrl: event.target.value })
+                  }
+                  placeholder={selectedCloudPreset?.baseUrl || "https://"}
+                  className="w-full"
+                />
+              </div>
+              <div>
+                <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                  {t("podcast.transcript_cloud_api_key")}
+                </span>
+                <Input
+                  type="password"
+                  aria-label={t("podcast.transcript_cloud_api_key")}
+                  value={cloudApiKey}
+                  onChange={(event) => setCloudApiKey(event.target.value)}
+                  autoComplete="off"
+                  placeholder={
+                    savedCloudKeyAvailable
+                      ? t("podcast.transcript_cloud_api_key_saved_placeholder")
+                      : selectedCloudPreset?.needsKey === false
+                        ? t("podcast.transcript_cloud_api_key_optional_placeholder")
+                        : t("podcast.transcript_cloud_api_key_placeholder")
+                  }
+                  className="w-full"
+                />
+              </div>
+              <div>
+                <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                  {t("podcast.transcript_cloud_model")}
+                </span>
+                <Input
+                  type="text"
+                  aria-label={t("podcast.transcript_cloud_model")}
+                  value={prefs.cloudModel}
+                  onChange={(event) =>
+                    updatePrefs({ cloudModel: event.target.value })
+                  }
+                  placeholder={
+                    selectedCloudPreset?.defaultModel
+                      ? t("podcast.transcript_cloud_model_placeholder", {
+                          model: selectedCloudPreset.defaultModel,
+                        })
+                      : t("podcast.transcript_cloud_model_required_placeholder")
+                  }
+                  className="w-full"
+                />
+              </div>
+            </>
+          )}
+
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            {t("podcast.transcript_cloud_hint")}
+          </p>
+          {prefs.cloudProvider === "custom" && (
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              {t("podcast.transcript_cloud_custom_hint")}
+            </p>
+          )}
+          {options && !cloudAvailable && (
+            <p className="text-[11px] leading-relaxed text-warning">
+              {t("podcast.transcript_cloud_missing")}
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2.5">
+          <div>
+            <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+              {t("podcast.transcript_local_binary")}
+            </span>
+            <Input
+              type="text"
+              aria-label={t("podcast.transcript_local_binary")}
+              value={prefs.localBinary}
+              onChange={(event) =>
+                updatePrefs({ localBinary: event.target.value })
+              }
+              placeholder={
+                options?.localBinary ||
+                t("podcast.transcript_local_binary_placeholder")
+              }
+              className="w-full"
+            />
+          </div>
+          <div>
+            <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+              {t("podcast.transcript_local_model")}
+            </span>
+            <Input
+              type="text"
+              aria-label={t("podcast.transcript_local_model")}
+              value={prefs.localModel}
+              onChange={(event) =>
+                updatePrefs({ localModel: event.target.value })
+              }
+              placeholder={
+                options?.localModel ||
+                t("podcast.transcript_local_model_placeholder")
+              }
+              className="w-full"
+            />
+          </div>
+          <p
+            className={cn(
+              "text-[11px] leading-relaxed",
+              localStatusWarning
+                ? "text-warning"
+                : "text-muted-foreground",
+            )}
+          >
+            {localStatusText}
+          </p>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            {t("podcast.transcript_local_hint")}
+          </p>
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2 border-t border-border/50 pt-3">
+        <p className="text-[11px] leading-relaxed text-muted-foreground">
+          {t("podcast.transcript_generate_hint")}
+        </p>
+        <Button
+          size="sm"
+          variant="primary"
+          className="h-8 w-full rounded-lg text-xs"
+          isDisabled={!canGenerate || submitting || processing}
+          onPress={() => void handleGenerate()}
+        >
+          {submitting ? (
+            <Spinner size="sm" />
+          ) : (
+            <Sparkles className="size-3.5" aria-hidden="true" />
+          )}
+          {transcript
+            ? t("podcast.transcript_regenerate")
+            : t("podcast.transcript_generate")}
+        </Button>
+      </div>
+    </div>
+  );
+
   return (
     <section
       className={cn(
@@ -922,318 +1221,29 @@ export function PodcastTranscriptPanel({
             </>
           )}
 
-          <Popover.Root isOpen={settingsOpen} onOpenChange={setSettingsOpen}>
-            <Popover.Trigger>
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label={t("podcast.transcript_settings")}
-                className="h-8 gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground"
-              >
-                <SlidersHorizontal className="size-3.5 shrink-0" />
-                <span className="hidden sm:inline">
-                  {t("podcast.transcript_settings")}
-                </span>
-              </Button>
-            </Popover.Trigger>
-            <Popover.Content
-              placement="bottom end"
-              className="max-h-[calc(100vh-6rem)] w-[24rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto p-3"
-            >
-              <div className="flex flex-col gap-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-foreground">
+          {!showEmptyActions && (
+            <Popover.Root isOpen={settingsOpen} onOpenChange={setSettingsOpen}>
+              <Popover.Trigger>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t("podcast.transcript_settings")}
+                  className="h-8 gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground"
+                >
+                  <SlidersHorizontal className="size-3.5 shrink-0" />
+                  <span className="hidden sm:inline">
                     {t("podcast.transcript_settings")}
                   </span>
-                  {optionsError && (
-                    <span
-                      className="truncate text-[11px] text-destructive"
-                      title={optionsError}
-                    >
-                      {optionsError}
-                    </span>
-                  )}
-                </div>
-
-                {sources.length > 1 && (
-                  <div>
-                    <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                      {t("podcast.transcript_source")}
-                    </span>
-                    <Select
-                      className="w-full"
-                      ariaLabel={t("podcast.transcript_source")}
-                      value={selectedSourceUrl}
-                      onChange={(value) => setSelectedSourceUrl(value)}
-                      options={sourceOptions}
-                    />
-                  </div>
-                )}
-
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                    {t("podcast.transcript_engine")}
-                  </span>
-                  <ToggleButtonGroup
-                    selectionMode="single"
-                    size="sm"
-                    className="grid w-full grid-cols-2 gap-1.5"
-                    selectedKeys={[prefs.engine]}
-                    onSelectionChange={(keys) => {
-                      const next = [...keys][0];
-                      if (next === "cloud" || next === "local") {
-                        updatePrefs({ engine: next });
-                      }
-                    }}
-                  >
-                    <ToggleButton
-                      id="cloud"
-                      aria-label={t("podcast.transcript_engine_cloud")}
-                      className="h-8 w-full gap-1.5 text-xs"
-                    >
-                      <Cloud className="size-3.5" aria-hidden="true" />
-                      {t("podcast.transcript_engine_cloud")}
-                    </ToggleButton>
-                    <ToggleButton
-                      id="local"
-                      aria-label={t("podcast.transcript_engine_local")}
-                      className="h-8 w-full gap-1.5 text-xs"
-                    >
-                      <HardDrive className="size-3.5" aria-hidden="true" />
-                      {t("podcast.transcript_engine_local")}
-                    </ToggleButton>
-                  </ToggleButtonGroup>
-                </div>
-
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                    {t("podcast.transcript_language")}
-                  </span>
-                  <Select
-                    className="w-full"
-                    ariaLabel={t("podcast.transcript_language")}
-                    value={prefs.language}
-                    onChange={(value) => updatePrefs({ language: value })}
-                    options={languageOptions}
-                  />
-                </div>
-
-                {prefs.engine === "cloud" ? (
-                  <div className="flex flex-col gap-2.5">
-                    <div>
-                      <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                        {t("podcast.transcript_provider_mode")}
-                      </span>
-                      <Select
-                        className="w-full"
-                        ariaLabel={t("podcast.transcript_provider_mode")}
-                        value={prefs.cloudProvider || "follow"}
-                        onChange={(value) => {
-                          const preset = cloudPresets.find((item) => item.id === value);
-                          setCloudApiKey("");
-                          updatePrefs({
-                            cloudProvider: value,
-                            cloudBaseUrl:
-                              value === "follow" ? "" : (preset?.baseUrl ?? ""),
-                            cloudModel:
-                              value === "follow" ? "" : (preset?.defaultModel ?? ""),
-                            providerId: value === "follow" ? prefs.providerId : "",
-                          });
-                        }}
-                        options={cloudPresetOptions}
-                      />
-                    </div>
-
-                    {prefs.cloudProvider === "follow" ? (
-                      <>
-                        {options && options.providers.length > 0 && (
-                          <div>
-                            <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                              {t("podcast.transcript_provider")}
-                            </span>
-                            <Select
-                              className="w-full"
-                              ariaLabel={t("podcast.transcript_provider")}
-                              value={prefs.providerId}
-                              onChange={(value) => updatePrefs({ providerId: value })}
-                              options={providerOptions}
-                            />
-                          </div>
-                        )}
-                        <div>
-                          <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                            {t("podcast.transcript_cloud_model")}
-                          </span>
-                          <Input
-                            type="text"
-                            aria-label={t("podcast.transcript_cloud_model")}
-                            value={prefs.cloudModel}
-                            onChange={(event) =>
-                              updatePrefs({ cloudModel: event.target.value })
-                            }
-                            placeholder={t(
-                              "podcast.transcript_cloud_model_placeholder",
-                              {
-                                model: effectiveDefaultCloudModel,
-                              },
-                            )}
-                            className="w-full"
-                          />
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div>
-                          <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                            {t("podcast.transcript_cloud_base_url")}
-                          </span>
-                          <Input
-                            type="text"
-                            aria-label={t("podcast.transcript_cloud_base_url")}
-                            value={prefs.cloudBaseUrl}
-                            onChange={(event) =>
-                              updatePrefs({ cloudBaseUrl: event.target.value })
-                            }
-                            placeholder={selectedCloudPreset?.baseUrl || "https://"}
-                            className="w-full"
-                          />
-                        </div>
-                        <div>
-                          <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                            {t("podcast.transcript_cloud_api_key")}
-                          </span>
-                          <Input
-                            type="password"
-                            aria-label={t("podcast.transcript_cloud_api_key")}
-                            value={cloudApiKey}
-                            onChange={(event) => setCloudApiKey(event.target.value)}
-                            autoComplete="off"
-                            placeholder={
-                              savedCloudKeyAvailable
-                                ? t("podcast.transcript_cloud_api_key_saved_placeholder")
-                                : selectedCloudPreset?.needsKey === false
-                                  ? t("podcast.transcript_cloud_api_key_optional_placeholder")
-                                  : t("podcast.transcript_cloud_api_key_placeholder")
-                            }
-                            className="w-full"
-                          />
-                        </div>
-                        <div>
-                          <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                            {t("podcast.transcript_cloud_model")}
-                          </span>
-                          <Input
-                            type="text"
-                            aria-label={t("podcast.transcript_cloud_model")}
-                            value={prefs.cloudModel}
-                            onChange={(event) =>
-                              updatePrefs({ cloudModel: event.target.value })
-                            }
-                            placeholder={
-                              selectedCloudPreset?.defaultModel
-                                ? t("podcast.transcript_cloud_model_placeholder", {
-                                    model: selectedCloudPreset.defaultModel,
-                                  })
-                                : t("podcast.transcript_cloud_model_required_placeholder")
-                            }
-                            className="w-full"
-                          />
-                        </div>
-                      </>
-                    )}
-
-                    <p className="text-[11px] leading-relaxed text-muted-foreground">
-                      {t("podcast.transcript_cloud_hint")}
-                    </p>
-                    {prefs.cloudProvider === "custom" && (
-                      <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        {t("podcast.transcript_cloud_custom_hint")}
-                      </p>
-                    )}
-                    {options && !cloudAvailable && (
-                      <p className="text-[11px] leading-relaxed text-warning">
-                        {t("podcast.transcript_cloud_missing")}
-                      </p>
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-2.5">
-                    <div>
-                      <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                        {t("podcast.transcript_local_binary")}
-                      </span>
-                      <Input
-                        type="text"
-                        aria-label={t("podcast.transcript_local_binary")}
-                        value={prefs.localBinary}
-                        onChange={(event) =>
-                          updatePrefs({ localBinary: event.target.value })
-                        }
-                        placeholder={
-                          options?.localBinary ||
-                          t("podcast.transcript_local_binary_placeholder")
-                        }
-                        className="w-full"
-                      />
-                    </div>
-                    <div>
-                      <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                        {t("podcast.transcript_local_model")}
-                      </span>
-                      <Input
-                        type="text"
-                        aria-label={t("podcast.transcript_local_model")}
-                        value={prefs.localModel}
-                        onChange={(event) =>
-                          updatePrefs({ localModel: event.target.value })
-                        }
-                        placeholder={
-                          options?.localModel ||
-                          t("podcast.transcript_local_model_placeholder")
-                        }
-                        className="w-full"
-                      />
-                    </div>
-                    <p
-                      className={cn(
-                        "text-[11px] leading-relaxed",
-                        localStatusWarning
-                          ? "text-warning"
-                          : "text-muted-foreground",
-                      )}
-                    >
-                      {localStatusText}
-                    </p>
-                    <p className="text-[11px] leading-relaxed text-muted-foreground">
-                      {t("podcast.transcript_local_hint")}
-                    </p>
-                  </div>
-                )}
-
-                <div className="flex flex-col gap-2 border-t border-border/50 pt-3">
-                  <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    {t("podcast.transcript_generate_hint")}
-                  </p>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    className="h-8 w-full rounded-lg text-xs"
-                    isDisabled={!canGenerate || submitting || processing}
-                    onPress={() => void handleGenerate()}
-                  >
-                    {submitting ? (
-                      <Spinner size="sm" />
-                    ) : (
-                      <Sparkles className="size-3.5" aria-hidden="true" />
-                    )}
-                    {transcript
-                      ? t("podcast.transcript_regenerate")
-                      : t("podcast.transcript_generate")}
-                  </Button>
-                </div>
-              </div>
-            </Popover.Content>
-          </Popover.Root>
+                </Button>
+              </Popover.Trigger>
+              <Popover.Content
+                placement="bottom end"
+                className="max-h-[calc(100vh-6rem)] w-[24rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto p-3"
+              >
+                {settingsPanel}
+              </Popover.Content>
+            </Popover.Root>
+          )}
         </div>
       </div>
 
@@ -1355,7 +1365,7 @@ export function PodcastTranscriptPanel({
                 ? t("podcast.transcript_auto_fetching")
                 : t("podcast.transcript_loading")}
             </div>
-          ) : (
+          ) : showEmptyActions ? (
             <div className="mt-3 flex flex-col gap-3 rounded-xl border border-dashed border-border/70 bg-secondary/25 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex min-w-0 items-start gap-2.5">
                 <Captions
@@ -1379,19 +1389,45 @@ export function PodcastTranscriptPanel({
                     ? t("podcast.transcript_fetch")
                     : t("podcast.transcript_fetch_feed")}
                 </Button>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  className="h-8 gap-1.5 rounded-lg px-3 text-xs"
-                  isDisabled={submitting || processing}
-                  onPress={() => setSettingsOpen(true)}
-                >
-                  <Sparkles className="size-3.5" aria-hidden="true" />
-                  {t("podcast.transcript_generate")}
-                </Button>
+                <div className="inline-flex items-stretch overflow-hidden rounded-lg">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    className="h-8 min-w-0 gap-1.5 rounded-none px-3 text-xs"
+                    isDisabled={!canGenerate || submitting || processing}
+                    onPress={() => void handleGenerate()}
+                  >
+                    {submitting ? (
+                      <Spinner size="sm" />
+                    ) : (
+                      <Sparkles className="size-3.5" aria-hidden="true" />
+                    )}
+                    {t("podcast.transcript_generate")}
+                  </Button>
+                  <Popover.Root isOpen={settingsOpen} onOpenChange={setSettingsOpen}>
+                    <Popover.Trigger>
+                      <Button
+                        isIconOnly
+                        size="sm"
+                        variant="primary"
+                        aria-label={t("podcast.transcript_settings")}
+                        className="h-8 w-8 min-w-0 rounded-none border-l border-primary-foreground/25 px-0"
+                        isDisabled={submitting || processing}
+                      >
+                        <Settings className="size-3.5" aria-hidden="true" />
+                      </Button>
+                    </Popover.Trigger>
+                    <Popover.Content
+                      placement="bottom end"
+                      className="max-h-[calc(100vh-6rem)] w-[24rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto p-3"
+                    >
+                      {settingsPanel}
+                    </Popover.Content>
+                  </Popover.Root>
+                </div>
               </div>
             </div>
-          )}
+          ) : null}
         </>
       )}
     </section>

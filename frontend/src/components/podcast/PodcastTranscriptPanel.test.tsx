@@ -143,6 +143,50 @@ describe("PodcastTranscriptPanel", () => {
     ).toBeNull();
   });
 
+  it("空态顶部不重复显示字幕设置，按钮上的齿轮打开字幕设置", async () => {
+    api.getPodcastTranscript.mockResolvedValue(status());
+
+    render(<PodcastTranscriptPanel entry={entry} feed={feed} />);
+    await screen.findByText("podcast.transcript_empty");
+
+    const settingsButtons = screen
+      .getAllByRole("button", { name: "podcast.transcript_settings" })
+      .filter((el) => el.tagName === "BUTTON");
+    expect(settingsButtons).toHaveLength(1);
+
+    fireEvent.click(settingsButtons[0]!);
+    expect(await screen.findByText("podcast.transcript_engine")).toBeTruthy();
+  });
+
+  it("空态「生成字幕」按钮直接开始生成", async () => {
+    api.getPodcastTranscript.mockResolvedValue(status());
+    api.generatePodcastTranscript.mockResolvedValue({
+      entryId: "ep1",
+      status: "processing",
+      engine: "cloud",
+      step: "download_audio",
+      progress: 2,
+      startedAt: "2026-12-23T00:00:00Z",
+      updatedAt: "2026-12-23T00:00:00Z",
+    });
+
+    render(<PodcastTranscriptPanel entry={entry} feed={feed} />);
+    await screen.findByText("podcast.transcript_empty");
+    const generate = screen.getByRole("button", {
+      name: "podcast.transcript_generate",
+    });
+    await waitFor(() => expect(generate.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(generate);
+
+    await waitFor(() =>
+      expect(api.generatePodcastTranscript).toHaveBeenCalledWith("ep1", {
+        engine: "cloud",
+        language: "auto",
+        cloudProvider: "follow",
+      }),
+    );
+  });
+
   it("没有字幕但有 RSS 字幕来源时自动拉取一次", async () => {
     api.getPodcastTranscript.mockResolvedValue(
       status({
