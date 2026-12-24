@@ -22,8 +22,8 @@ import { SelectableEntryRow } from "@/components/entry-list/SelectableEntryRow";
 import { PictureItem } from "./PictureItem";
 import { PictureHoverList } from "@/components/picture-hover/PictureHoverList";
 import { PictureWall } from "@/components/picture-wall/PictureWall";
-import { useGeneralSettings } from "@/hooks/useGeneralSettings";
 import { useAISettings } from "@/hooks/useAISettings";
+import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { useListTitleTranslations } from "@/hooks/useListTitleTranslations";
 import { useScrollToTop } from "@/hooks/useScrollToTop";
 import { useMasonryScrollMarkRead } from "./useMasonryScrollMarkRead";
@@ -296,18 +296,12 @@ export function PictureMasonry({
       unreadOnly,
       hasThumbnail: true,
     });
-  const { data: generalSettings } = useGeneralSettings();
-  const markReadOnScroll = generalSettings?.markReadOnScroll ?? false;
   // 标题译文：目标语言取 AI 设置的摘要语言，自动翻译开关取全局 AI 设置
   const { data: aiSettings } = useAISettings();
   const targetLanguage = aiSettings?.summaryLanguage ?? "zh-CN";
-  // 图片视图也可单独覆盖「滚动标已读」（设置 → 外观 → 按视图）
-  const scrollReadByView = useUISettingKey("scrollReadByView");
-  const scrollReadOverride = scrollReadByView?.picture ?? "inherit";
-  const scrollReadEnabled =
-    scrollReadOverride === "inherit"
-      ? markReadOnScroll
-      : scrollReadOverride === "on";
+  // 图片视图的「已读判定」（设置 → 外观 → 按视图 → 图片）
+  const { resolveFor: resolveScrollRead } = useReadDecisionSetting();
+  const scrollReadEnabled = resolveScrollRead("picture");
 
   const feedsMap = useMemo(() => {
     const map = new Map<string, Feed>();

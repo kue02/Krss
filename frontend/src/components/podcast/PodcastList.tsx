@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   useEntriesInfinite,
@@ -15,8 +22,16 @@ import { cn } from "@/lib/utils";
 import { EntryListHeader } from "@/components/entry-list/EntryListHeader";
 import { MobileDocumentHeader } from "@/components/layout/MobileDocumentHeader";
 import { useEntryListScrollSurface } from "@/components/entry-list/scroll-surface";
-import { useBottomScrollBlank } from "@/components/entry-list/useBottomScrollBlank";
+import { useScrollMarkRead } from "@/components/entry-list/useScrollMarkRead";
+import {
+  getDeferredRemovalsVersion,
+  mergeDeferredRemovals,
+  subscribeDeferredRemovals,
+} from "@/components/entry-list/deferred-removal";
+import { selectionScrollKey } from "@/components/entry-list/scroll-key";
 import { useViewRefresh } from "@/hooks/useViewRefresh";
+import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
+import { useUISettingKey } from "@/hooks/useUISettings";
 import { HeadphonesIcon } from "@/components/ui/icons";
 import { MobileEntryActions } from "@/components/mobile/MobileEntryActions";
 import {
@@ -59,6 +74,7 @@ export function PodcastList({
   onMarkAllRead,
   onSelectEntry,
   isMobile,
+  isActive = true,
   onMenuClick,
   isTablet,
   onToggleSidebar,
@@ -103,17 +119,16 @@ export function PodcastList({
   );
   const lastLocateSeqRef = useRef(0);
 
-  const entries = useMemo(() => flattenUniqueEntries(data?.pages), [data]);
-  const entriesKey = useMemo(
-    () => entries.map((entry) => entry.id).join("\u0000"),
-    [entries],
+  // 「已读条目先别消失」恒开：重拉丢掉的已读条目按原位插回，离开列表时再摘掉。
+  const deferredRemovalVersion = useSyncExternalStore(
+    subscribeDeferredRemovals,
+    getDeferredRemovalsVersion,
+    () => 0,
   );
-  const bottomBlank = useBottomScrollBlank({
-    scrollRef: scrollContainerRef,
-    documentScroll: usesDocumentScroll,
-    hasNextPage: Boolean(hasNextPage),
-    depsKey: entriesKey,
-  });
+  const entries = useMemo(
+    () => mergeDeferredRemovals(flattenUniqueEntries(data?.pages)),
+    [data, deferredRemovalVersion],
+  );
   const feedsMap = useMemo(() => {
     const map = new Map<string, Feed>();
     for (const feed of feeds) map.set(feed.id, feed);
@@ -125,6 +140,39 @@ export function PodcastList({
     return map;
   }, [folders]);
   const progressMap = progressData?.progress;
+  const scrollKey = selectionScrollKey(selection, contentType);
+
+  // 按视图「已读判定」：播客可选滚出顶部 / 看到即已读，列表层由 useScrollMarkRead 判定；
+  // 默认「播完自动标已读」不启用滚动判定（播完由 podcast-player-store 统一收口）。
+  const { resolveFor: resolveScrollRead, timingFor: scrollReadTimingFor } =
+    useReadDecisionSetting();
+  const scrollReadEnabled = resolveScrollRead(contentType);
+  const r18Protection = useUISettingKey("r18Protection");
+  const r18ProtectedFeedIds = useMemo(
+    () =>
+      new Set(
+        (r18Protection ? feeds.filter((feed) => feed.isR18) : []).map(
+          (feed) => feed.id,
+        ),
+      ),
+    [feeds, r18Protection],
+  );
+  const shouldSkipScrollRead = useCallback(
+    (entry: Entry) => r18ProtectedFeedIds.has(entry.feedId),
+    [r18ProtectedFeedIds],
+  );
+  const { endPaddingHeight: scrollReadEndPaddingHeight } = useScrollMarkRead({
+    surface: scrollSurface,
+    contentRootRef: scrollContainerRef,
+    entries,
+    enabled: scrollReadEnabled && isActive,
+    unreadOnly,
+    hasNextPage: Boolean(hasNextPage),
+    resetKey: `${scrollKey}\u0000${unreadOnly ? "unread" : "all"}\u0000${scrollReadEnabled}`,
+    timing: scrollReadTimingFor(contentType),
+    deferRemoval: true,
+    shouldSkipEntry: shouldSkipScrollRead,
+  });
 
   // 顺序 / 随机自动续播的候选范围：当前播客列表（含已加载的下一页）
   useEffect(() => {
@@ -332,11 +380,11 @@ export function PodcastList({
             <div className="size-6 animate-spin rounded-full border-2 border-muted-foreground/20 border-t-muted-foreground/60" />
           </div>
         )}
-        {bottomBlank > 0 && (
+        {scrollReadEndPaddingHeight > 0 && (
           <div
             aria-hidden="true"
             data-testid="scroll-bottom-blank"
-            style={{ height: bottomBlank }}
+            style={{ height: scrollReadEndPaddingHeight }}
           />
         )}
       </div>

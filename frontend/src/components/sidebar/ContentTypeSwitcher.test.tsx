@@ -12,7 +12,7 @@ import type { AppearanceViewType } from "@/types/settings";
 
 const uiState = vi.hoisted(() => ({
   viewSwitcherStyle: "panel" as "panel" | "classic" | undefined,
-  viewSwitcherOverflow: "scroll" as "scroll" | "wrap",
+  viewSwitcherOverflow: "squeeze" as "scroll" | "squeeze" | "wrap",
 }));
 
 vi.mock("@/hooks/useUISettings", async (importOriginal) => ({
@@ -81,7 +81,7 @@ const DEFAULT_EIGHT: AppearanceViewType[] = [
 
 afterEach(() => {
   uiState.viewSwitcherStyle = "panel";
-  uiState.viewSwitcherOverflow = "scroll";
+  uiState.viewSwitcherOverflow = "squeeze";
   cleanup();
 });
 
@@ -237,16 +237,18 @@ describe("ContentTypeSwitcher「当前视图条 + 视图面板」重做（2026-1
 });
 
 describe("ContentTypeSwitcher 经典样式（分段胶囊，2026-12-24）", () => {
-  it("未设置/默认时按经典渲染（不是面板）", () => {
+  it("未设置/默认时按经典渲染（不是面板），排布默认挤压", () => {
     uiState.viewSwitcherStyle = undefined;
     renderSwitcher(ALL_TYPES.slice(0, 5));
-    expect(screen.getByTestId("view-switcher-classic")).toBeTruthy();
+    const classic = screen.getByTestId("view-switcher-classic");
+    expect(classic.getAttribute("data-layout")).toBe("squeeze");
     expect(screen.queryByTestId("view-switcher-trigger")).toBeNull();
     expect(screen.queryByTestId("view-switcher-board")).toBeNull();
   });
 
-  it("切回经典样式：≤6 项单行 fit 等分撑满，选中项只保留原样高亮", () => {
+  it("切回经典样式：滑动下 ≤6 项单行 fit 等分撑满，选中项只保留原样高亮", () => {
     uiState.viewSwitcherStyle = "classic";
+    uiState.viewSwitcherOverflow = "scroll";
     const onSelect = vi.fn();
     renderSwitcher(ALL_TYPES.slice(0, 5), { active: "video", onSelect });
     const classic = screen.getByTestId("view-switcher-classic");
@@ -386,6 +388,64 @@ describe("ContentTypeSwitcher 经典样式（分段胶囊，2026-12-24）", () =
     }
     expect(screen.queryByTestId("view-switcher-arrow-left")).toBeNull();
     expect(screen.queryByTestId("view-switcher-arrow-right")).toBeNull();
+  });
+
+  it("squeeze 模式：不滑动、不换行，全部视图挤在同一行等分（原经典样式）", () => {
+    uiState.viewSwitcherStyle = "classic";
+    uiState.viewSwitcherOverflow = "squeeze";
+    renderSwitcher(DEFAULT_EIGHT);
+    const classic = screen.getByTestId("view-switcher-classic");
+    expect(classic.getAttribute("data-layout")).toBe("squeeze");
+    expect(classic.className).toContain("overflow-hidden");
+    expect(classic.className).not.toContain("overflow-x-auto");
+    expect(classic.className).not.toContain("flex-wrap");
+    const items = within(classic).getAllByRole("button");
+    expect(items).toHaveLength(8);
+    for (const item of items) {
+      expect(item.className).toContain("flex-1");
+      expect(item.className).toContain("basis-0");
+      expect(item.className).toContain("min-w-0");
+    }
+    expect(screen.queryByTestId("view-switcher-arrow-left")).toBeNull();
+    expect(screen.queryByTestId("view-switcher-arrow-right")).toBeNull();
+  });
+
+  it("scroll 模式桌面端可按住鼠标左右拖动横滑，拖完不误触切换", async () => {
+    uiState.viewSwitcherStyle = "classic";
+    uiState.viewSwitcherOverflow = "scroll";
+    const onSelect = vi.fn();
+    renderSwitcher(DEFAULT_EIGHT, { onSelect });
+    const classic = screen.getByTestId("view-switcher-classic");
+    Object.defineProperties(classic, {
+      scrollWidth: { value: 1000, configurable: true },
+      clientWidth: { value: 400, configurable: true },
+      scrollLeft: { value: 100, writable: true, configurable: true },
+    });
+    fireEvent.scroll(classic);
+
+    fireEvent.pointerDown(classic, {
+      pointerId: 1,
+      pointerType: "mouse",
+      button: 0,
+      clientX: 300,
+    });
+    fireEvent.pointerMove(classic, {
+      pointerId: 1,
+      pointerType: "mouse",
+      clientX: 180,
+    });
+    expect(classic.scrollLeft).toBe(220);
+
+    // 拖完松手的那一下 click 被吞掉，不会误切视图
+    fireEvent.pointerUp(classic, { pointerId: 1, pointerType: "mouse" });
+    const firstItem = within(classic).getAllByTestId("view-switcher-classic-item")[0]!;
+    fireEvent.click(firstItem);
+    expect(onSelect).not.toHaveBeenCalled();
+
+    // 下一次正常点击仍可切换
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fireEvent.click(firstItem);
+    expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
   it("经典样式下插件视图激活时内置项不标当前，插件分组仍保留", () => {

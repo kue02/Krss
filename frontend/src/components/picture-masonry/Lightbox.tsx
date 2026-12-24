@@ -17,6 +17,7 @@ import {
 import { useLightboxStore } from "@/stores/lightbox-store";
 import { useTranslationStore } from "@/stores/translation-store";
 import { useAISettings } from "@/hooks/useAISettings";
+import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 
 export function Lightbox() {
   const { t } = useTranslation();
@@ -36,6 +37,9 @@ export function Lightbox() {
     updateEntryStarred,
   } = useLightboxStore();
   const { mutate: markAsRead } = useMarkAsRead();
+  const { getDecision } = useReadDecisionSetting();
+  // 「手动标记已读」档：打开灯箱不自动标已读
+  const autoMarkOnOpen = getDecision("picture") !== "manual";
   const { mutate: markAsStarred } = useMarkAsStarred();
   const removeFromUnreadList = useRemoveFromUnreadList();
 
@@ -171,6 +175,7 @@ export function Lightbox() {
   useEffect(() => {
     if (
       isOpen &&
+      autoMarkOnOpen &&
       entry &&
       !entry.read &&
       !markedAsReadRef.current.has(entry.id)
@@ -178,7 +183,7 @@ export function Lightbox() {
       markedAsReadRef.current.add(entry.id);
       markAsRead({ id: entry.id, read: true, skipInvalidate: true });
     }
-  }, [isOpen, entry, markAsRead]);
+  }, [isOpen, entry, markAsRead, autoMarkOnOpen]);
 
   // When lightbox closes, remove read entries from unreadOnly list
   // This deferred removal prevents white screen on mobile when unreadOnly is enabled

@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   useEntriesInfinite,
@@ -14,10 +21,16 @@ import { cn } from "@/lib/utils";
 import { EntryListHeader } from "@/components/entry-list/EntryListHeader";
 import { MobileDocumentHeader } from "@/components/layout/MobileDocumentHeader";
 import { useEntryListScrollSurface } from "@/components/entry-list/scroll-surface";
-import { useBottomScrollBlank } from "@/components/entry-list/useBottomScrollBlank";
+import { useScrollMarkRead } from "@/components/entry-list/useScrollMarkRead";
+import {
+  getDeferredRemovalsVersion,
+  mergeDeferredRemovals,
+  subscribeDeferredRemovals,
+} from "@/components/entry-list/deferred-removal";
 import { selectionScrollKey } from "@/components/entry-list/scroll-key";
 import { useAISettings } from "@/hooks/useAISettings";
 import { useListTitleTranslations } from "@/hooks/useListTitleTranslations";
+import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { useViewRefresh } from "@/hooks/useViewRefresh";
 import { setUISetting, useUISettingKey } from "@/hooks/useUISettings";
 import {
@@ -39,6 +52,8 @@ interface VideoGridProps {
   selectedEntryId?: string | null;
   onSelectEntry: (entryId: string | null) => void;
   isMobile?: boolean;
+  /** 当前是否处于可见的列表态（移动端打开详情时列表被盖住，暂停滚动已读判定） */
+  isActive?: boolean;
   onMenuClick?: () => void;
   isTablet?: boolean;
   onToggleSidebar?: () => void;
@@ -58,6 +73,7 @@ export function VideoGrid({
   onMarkAllRead,
   onSelectEntry,
   isMobile,
+  isActive = true,
   onMenuClick,
   isTablet,
   onToggleSidebar,
@@ -106,17 +122,16 @@ export function VideoGrid({
     setUISetting("videoLayout", isListLayout ? "grid" : "list");
   }, [isListLayout]);
 
-  const entries = useMemo(() => flattenUniqueEntries(data?.pages), [data]);
-  const entriesKey = useMemo(
-    () => entries.map((entry) => entry.id).join("\u0000"),
-    [entries],
+  // 「已读条目先别消失」恒开：重拉丢掉的已读条目按原位插回，离开列表时再摘掉。
+  const deferredRemovalVersion = useSyncExternalStore(
+    subscribeDeferredRemovals,
+    getDeferredRemovalsVersion,
+    () => 0,
   );
-  const bottomBlank = useBottomScrollBlank({
-    scrollRef: scrollContainerRef,
-    documentScroll: usesDocumentScroll,
-    hasNextPage: Boolean(hasNextPage),
-    depsKey: entriesKey,
-  });
+  const entries = useMemo(
+    () => mergeDeferredRemovals(flattenUniqueEntries(data?.pages)),
+    [data, deferredRemovalVersion],
+  );
 
   // issue #11：auto = 原版 sm 2 / lg 3 / xl 4 的响应式布局；
   // 固定 2–6 列时由字面量类给出 sm/lg 列模板（单卡封顶 360px、少列居中）。
@@ -140,9 +155,42 @@ export function VideoGrid({
     return map;
   }, [folders]);
 
+  const scrollKey = selectionScrollKey(selection, contentType);
   // 换筛选 / 换未读范围 / 换语言都要让上一轮列表翻译作废，否则会把新列表的
   // 译文错配到同 id 之外的条目上（resetKey 同时被钩子用来清「已发过」的账本）。
-  const listResetKey = `${selectionScrollKey(selection, contentType)}:${unreadOnly ? "unread" : "all"}`;
+  const listResetKey = `${scrollKey}:${unreadOnly ? "unread" : "all"}`;
+
+  // 按视图「已读判定」：视频可选滚出顶部 / 看到即已读，列表层由 useScrollMarkRead 判定；
+  // 默认「播完自动标已读」不启用滚动判定（同其余视图的「打开详情」逻辑在 VideoDetail）。
+  const { resolveFor: resolveScrollRead, timingFor: scrollReadTimingFor } =
+    useReadDecisionSetting();
+  const scrollReadEnabled = resolveScrollRead(contentType);
+  const r18Protection = useUISettingKey("r18Protection");
+  const r18ProtectedFeedIds = useMemo(
+    () =>
+      new Set(
+        (r18Protection ? feeds.filter((feed) => feed.isR18) : []).map(
+          (feed) => feed.id,
+        ),
+      ),
+    [feeds, r18Protection],
+  );
+  const shouldSkipScrollRead = useCallback(
+    (entry: Entry) => r18ProtectedFeedIds.has(entry.feedId),
+    [r18ProtectedFeedIds],
+  );
+  const { endPaddingHeight: scrollReadEndPaddingHeight } = useScrollMarkRead({
+    surface: scrollSurface,
+    contentRootRef: scrollContainerRef,
+    entries,
+    enabled: scrollReadEnabled && isActive,
+    unreadOnly,
+    hasNextPage: Boolean(hasNextPage),
+    resetKey: `${scrollKey}\u0000${unreadOnly ? "unread" : "all"}\u0000${scrollReadEnabled}`,
+    timing: scrollReadTimingFor(contentType),
+    deferRemoval: true,
+    shouldSkipEntry: shouldSkipScrollRead,
+  });
 
   useListTitleTranslations({
     entries,
@@ -322,11 +370,11 @@ export function VideoGrid({
             <div className="size-6 animate-spin rounded-full border-2 border-muted-foreground/20 border-t-muted-foreground/60" />
           </div>
         )}
-        {bottomBlank > 0 && (
+        {scrollReadEndPaddingHeight > 0 && (
           <div
             aria-hidden="true"
             data-testid="scroll-bottom-blank"
-            style={{ height: bottomBlank }}
+            style={{ height: scrollReadEndPaddingHeight }}
           />
         )}
       </div>

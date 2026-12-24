@@ -32,8 +32,13 @@ import {
   type ViewSwitcherStyle,
   type ViewSwitcherOverflow,
   type RadiusPreset,
+  UI_SCALE_MIN,
+  UI_SCALE_MAX,
+  UI_SCALE_PRESETS,
+  normalizeUiScale,
 } from "@/hooks/useUISettings";
-import { useScrollReadSetting, type ScrollReadPerViewChoice } from "@/hooks/useScrollReadSetting";
+import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
+import { READ_DECISION_OPTIONS, type ReadDecision } from "@/lib/read-decision";
 import { AccentColorPicker } from "@/components/settings/tabs/AccentColorPicker";
 import { UnreadBadgeCustomizer } from "@/components/settings/tabs/UnreadBadgeCustomizer";
 import { EntryToolbarSettings } from "@/components/settings/tabs/EntryToolbarSettings";
@@ -56,7 +61,16 @@ import {
 import { showToast } from "@/stores/toast-store";
 import type { ThemeMarketplaceItem } from "@/types/theme-marketplace";
 import { cn } from "@/lib/utils";
-import { AlertDialog, Button, Chip, Input, Skeleton, Spinner } from "@heroui/react";
+import {
+  AlertDialog,
+  Button,
+  Chip,
+  Input,
+  Label,
+  NumberField,
+  Skeleton,
+  Spinner,
+} from "@heroui/react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { FeedAvatar } from "@/components/ui/feed-avatar";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -607,6 +621,7 @@ function SettingRow({
   disabled = false,
   hint,
   hintMode = "auto",
+  controlClassName,
 }: {
   label: string;
   children: ReactNode;
@@ -615,6 +630,8 @@ function SettingRow({
   hint?: string;
   /** hint 呈现方式：auto=按长度（长说明转问号 Tooltip），inline=始终内联，tooltip=始终问号 */
   hintMode?: "auto" | "inline" | "tooltip";
+  /** 右侧控件包裹层附加类名（如窄屏时允许换行/收缩） */
+  controlClassName?: string;
 }) {
   const showHintTooltip =
     !!hint &&
@@ -643,6 +660,7 @@ function SettingRow({
         className={cn(
           "flex items-center gap-2",
           disabled && "pointer-events-none",
+          controlClassName,
         )}
       >
         {children}
@@ -692,8 +710,7 @@ export function AppearanceSettings() {
   const cardPreviewLines = useUISettingKey("cardPreviewLines");
   const [fontManagerOpen, setFontManagerOpen] = useState(false);
   const fetchReadableByView = useUISettingKey("fetchReadableByView");
-  // 进视口预载（用户 2026-10-10 原话）：条目进列表视口就后台预载正文 / 摘要 / 翻译
-  const entryPrefetch = useUISettingKey("entryPrefetch") !== false;
+  // 进视口预载恒开（设置项已移除，仅保留预载并发数可调）
   const entryPrefetchConcurrency =
     useUISettingKey("entryPrefetchConcurrency") ?? 3;
   const expandLongByView = useUISettingKey("expandLongByView");
@@ -719,14 +736,9 @@ export function AppearanceSettings() {
   const contentPanelBackground = useUISettingKey("contentPanelBackground");
   // 头部「已读」按钮左键执行哪个动作：all=全部标记已读（默认）/ above=可视区域以上标为已读
   const markReadAction = useUISettingKey("markReadAction");
-  // 视频 / 播客：播完再标已读（默认开）
-  const videoMarkReadOnFinish =
-    useUISettingKey("videoMarkReadOnFinish") !== false;
-  const podcastMarkReadOnFinish =
-    useUISettingKey("podcastMarkReadOnFinish") !== false;
-  // 2026-10-09 改法 A：按视图「滚动标已读」合并成一行四档 —— 四档的读写都收在 hook 里
-  const { perViewChoice: scrollReadPerViewChoice, setPerViewChoice } =
-    useScrollReadSetting();
+  // 按视图「已读判定」：每个视图单独选择，通用开关与「跟随通用」已移除
+  const { getDecision: readDecisionFor, setDecision: setReadDecision } =
+    useReadDecisionSetting();
   // 第十五批：通知视图时间线的两个按视图设置（粒度 / 折叠行数）+ 窄栏合一栏
   const timelineGranularityByView = useUISettingKey("timelineGranularityByView");
   const timelineCollapseByView = useUISettingKey("timelineCollapseByView");
@@ -736,7 +748,6 @@ export function AppearanceSettings() {
   const notificationLayout = useUISettingKey("notificationLayout");
   const {
     setFetchReadableForView,
-    setEntryPrefetch,
     setEntryPrefetchConcurrency,
     setExpandLongForView,
     setReduceMotion,
@@ -1124,18 +1135,42 @@ export function AppearanceSettings() {
           >
             <ReadingAppearancePreviewCard />
           </SettingRow>
-          <SettingRow label={t("appearance_reading.ui_scale")}>
-            <SegmentedControl
-              className="shrink-0"
-              value={String(uiScale)}
-              onValueChange={(value) => setUiScale(Number(value))}
-              options={[
-                { value: "0.9", label: t("appearance_reading.ui_scale_small") },
-                { value: "1", label: t("appearance_reading.ui_scale_default") },
-                { value: "1.1", label: t("appearance_reading.ui_scale_large") },
-                { value: "1.25", label: t("appearance_reading.ui_scale_xl") },
-              ]}
-            />
+          <SettingRow
+            label={t("appearance_reading.ui_scale")}
+            hint={t("appearance_reading.ui_scale_hint")}
+            controlClassName="min-w-0 max-w-full"
+          >
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <SegmentedControl
+                className="shrink-0"
+                value={String(uiScale)}
+                onValueChange={(value) => setUiScale(Number(value))}
+                options={UI_SCALE_PRESETS.map((scale) => ({
+                  value: String(scale),
+                  label: `${Math.round(scale * 100)}%`,
+                }))}
+              />
+              <NumberField
+                className="w-40 shrink-0"
+                value={normalizeUiScale(uiScale)}
+                minValue={UI_SCALE_MIN}
+                maxValue={UI_SCALE_MAX}
+                step={0.05}
+                formatOptions={{ style: "percent" }}
+                onChange={(value) => {
+                  if (Number.isFinite(value)) setUiScale(value);
+                }}
+              >
+                <Label className="sr-only">
+                  {t("appearance_reading.ui_scale_custom")}
+                </Label>
+                <NumberField.Group>
+                  <NumberField.DecrementButton />
+                  <NumberField.Input />
+                  <NumberField.IncrementButton />
+                </NumberField.Group>
+              </NumberField>
+            </div>
           </SettingRow>
           <SettingRow
             label={t("appearance_reading.ui_font")}
@@ -1204,8 +1239,14 @@ export function AppearanceSettings() {
             hint={t("appearance_reading.view_switcher_overflow_hint")}
           >
             <SegmentedControl
-              className="shrink-0 max-sm:h-12 max-sm:p-0.5 max-sm:[&>button]:h-11 max-sm:[&>button]:px-3"
-              value={viewSwitcherOverflow === "wrap" ? "wrap" : "scroll"}
+              className="shrink-0"
+              value={
+                viewSwitcherOverflow === "scroll"
+                  ? "scroll"
+                  : viewSwitcherOverflow === "wrap"
+                    ? "wrap"
+                    : "squeeze"
+              }
               onValueChange={(value) =>
                 setUISetting(
                   "viewSwitcherOverflow",
@@ -1216,6 +1257,10 @@ export function AppearanceSettings() {
                 {
                   value: "scroll",
                   label: t("appearance_reading.view_switcher_overflow_scroll"),
+                },
+                {
+                  value: "squeeze",
+                  label: t("appearance_reading.view_switcher_overflow_squeeze"),
                 },
                 {
                   value: "wrap",
@@ -1293,41 +1338,25 @@ export function AppearanceSettings() {
 
         <GroupLabel>{t("appearance_reading.group_performance")}</GroupLabel>
         <div className="divide-y divide-border/50">
-          {/* 进视口预载：默认开。关掉 = 回到「点开才发起请求」 */}
+          {/* 进视口预载已常开（设置项已移除），只保留预载并发数可调 */}
           <SettingRow
-            label={t("appearance_reading.entry_prefetch")}
-            hint={t("appearance_reading.entry_prefetch_hint")}
+            label={t("appearance_reading.entry_prefetch_concurrency")}
+            hint={t("appearance_reading.entry_prefetch_concurrency_hint")}
           >
             <SegmentedControl
               className="shrink-0"
-              value={entryPrefetch ? "on" : "off"}
-              onValueChange={(value) => setEntryPrefetch(value === "on")}
+              value={String(entryPrefetchConcurrency)}
+              onValueChange={(value) =>
+                setEntryPrefetchConcurrency(Number(value))
+              }
               options={[
-                { value: "off", label: t("appearance_view.off") },
-                { value: "on", label: t("appearance_view.on") },
+                { value: "1", label: "1" },
+                { value: "2", label: "2" },
+                { value: "3", label: "3" },
+                { value: "5", label: "5" },
               ]}
             />
           </SettingRow>
-          {entryPrefetch && (
-            <SettingRow
-              label={t("appearance_reading.entry_prefetch_concurrency")}
-              hint={t("appearance_reading.entry_prefetch_concurrency_hint")}
-            >
-              <SegmentedControl
-                className="shrink-0"
-                value={String(entryPrefetchConcurrency)}
-                onValueChange={(value) =>
-                  setEntryPrefetchConcurrency(Number(value))
-                }
-                options={[
-                  { value: "1", label: "1" },
-                  { value: "2", label: "2" },
-                  { value: "3", label: "3" },
-                  { value: "5", label: "5" },
-                ]}
-              />
-            </SettingRow>
-          )}
           <SettingRow label={t("appearance_reading.reduce_motion")}>
             <SegmentedControl
               className="shrink-0"
@@ -2234,66 +2263,30 @@ export function AppearanceSettings() {
                       />
                     </SettingRow>
                     )}
-                    <SettingRow
-                      label={t("appearance_view.mark_read_on_finish")}
-                      hint={t("appearance_view.mark_read_on_finish_hint")}
-                    >
-                      <SegmentedControl
-                        className="shrink-0"
-                        value={videoMarkReadOnFinish ? "on" : "off"}
-                        onValueChange={(value) =>
-                          setUISetting("videoMarkReadOnFinish", value === "on")
-                        }
-                        options={[
-                          { value: "on", label: t("appearance_view.on") },
-                          { value: "off", label: t("appearance_view.off") },
-                        ]}
-                      />
-                    </SettingRow>
                   </>
                 )}
-                {view === "podcast" && (
-                  <SettingRow
-                    label={t("appearance_view.mark_read_on_finish")}
-                    hint={t("appearance_view.mark_read_on_finish_hint")}
-                  >
-                    <SegmentedControl
-                      className="shrink-0"
-                      value={podcastMarkReadOnFinish ? "on" : "off"}
-                      onValueChange={(value) =>
-                        setUISetting("podcastMarkReadOnFinish", value === "on")
-                      }
-                      options={[
-                        { value: "on", label: t("appearance_view.on") },
-                        { value: "off", label: t("appearance_view.off") },
-                      ]}
-                    />
-                  </SettingRow>
-                )}
-                {/* 2026-10-09 改法 A（用户拍板）：原来两行（滚动标已读 / 已读判定）合并成一行四档 ——
-                    ① 不再要求先去通用选「按视图单独设」才显示（那一道强制取消了）；
-                    ② 不再逼用户在两个滚动时机里二选一 ——「点开才标已读」= 这个视图完全不随滚动标，
-                       只在你点开正文时标（正文一打开就会标，与这个设置无关，见 EntryContent.tsx）。
-                    四档的读写与「自动进 perView 形态」都收在 useScrollReadSetting 里。 */}
+                {/* 2026-12-24：按视图「已读判定」—— 通用「滚动时自动标为已读」与「跟随通用」已移除。
+                    各视图独立选择：手动标记已读 / 点开才标已读 / 滚出顶部 / 看到即已读；
+                    视频与播客额外提供「播完自动标已读」（二者默认档）。 */}
                 <SettingRow
-                  label={t("appearance_view.scroll_read")}
-                  hint={t("appearance_view.scroll_read_hint")}
+                  label={t("appearance_view.read_decision")}
+                  hint={
+                    view === "video" || view === "podcast"
+                      ? t("appearance_view.read_decision_hint_media")
+                      : t("appearance_view.read_decision_hint")
+                  }
+                  controlClassName="min-w-0 max-w-full"
                 >
                   <SegmentedControl
-                    className="shrink-0"
-                    value={scrollReadPerViewChoice(view)}
+                    className="max-w-full shrink-0 max-sm:h-auto max-sm:flex-wrap max-sm:justify-end max-sm:rounded-2xl max-sm:[&>button]:h-7"
+                    value={readDecisionFor(view)}
                     onValueChange={(value) =>
-                      setPerViewChoice(view, value as ScrollReadPerViewChoice)
+                      setReadDecision(view, value as ReadDecision)
                     }
-                    options={[
-                      { value: "inherit", label: t("appearance_view.inherit") },
-                      {
-                        value: "clickOnly",
-                        label: t("appearance_view.scroll_read_click_only"),
-                      },
-                      { value: "scrollPast", label: t("appearance_view.timing_scroll_past") },
-                      { value: "onVisible", label: t("appearance_view.timing_on_visible") },
-                    ]}
+                    options={READ_DECISION_OPTIONS[view].map((decision) => ({
+                      value: decision,
+                      label: t(`appearance_view.read_decision_${decision}`),
+                    }))}
                   />
                 </SettingRow>
               </div>

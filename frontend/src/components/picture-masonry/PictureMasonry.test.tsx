@@ -350,6 +350,8 @@ describe("PictureMasonry scroll mark read", () => {
     vi.clearAllMocks();
     // 本文件的用例针对的是「网格/瀑布流」这套图片墙实现，固定 layout 为 grid（默认已改成 grid）
     setUISetting("pictureLayout", "grid");
+    // 2026-12-24：已读判定改为按视图存 readDecisionByView；默认 clickOnly
+    setUISetting("readDecisionByView", {});
     originalIntersectionObserver = globalThis.IntersectionObserver;
     originalResizeObserver = globalThis.ResizeObserver;
     globalThis.ResizeObserver = undefined as unknown as typeof ResizeObserver;
@@ -507,10 +509,7 @@ describe("PictureMasonry scroll mark read", () => {
   });
 
   it("移动端文档滚动保持滚动标已读", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { picture: "scrollPast" });
     installScrollMarkObserver();
 
     render(<PictureMasonry {...defaultProps} isMobile />);
@@ -523,10 +522,7 @@ describe("PictureMasonry scroll mark read", () => {
   });
 
   it("开启滚动标已读后，图片项滚出顶部时批量标为已读", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { picture: "scrollPast" });
     installScrollMarkObserver();
 
     render(<PictureMasonry {...defaultProps} unreadOnly />);
@@ -553,10 +549,7 @@ describe("PictureMasonry scroll mark read", () => {
   });
 
   it("已读图片项不会被滚动标记", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { picture: "scrollPast" });
     mockEntries([makeEntry("1", true)]);
     installScrollMarkObserver();
 
@@ -568,10 +561,7 @@ describe("PictureMasonry scroll mark read", () => {
   });
 
   it("图片项从底部离开可视区时不会标为已读", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { picture: "scrollPast" });
     installScrollMarkObserver({ leaveFromTop: false });
 
     render(<PictureMasonry {...defaultProps} unreadOnly />);
@@ -582,10 +572,7 @@ describe("PictureMasonry scroll mark read", () => {
   });
 
   it("图片项只进入可视区但未滚出时不会标为已读", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { picture: "scrollPast" });
     installScrollMarkObserver({ enterOnly: true });
 
     render(<PictureMasonry {...defaultProps} unreadOnly />);
@@ -596,10 +583,7 @@ describe("PictureMasonry scroll mark read", () => {
   });
 
   it("会通过 MutationObserver 观察虚拟列表后续挂载的图片项", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { picture: "scrollPast" });
     let mutationCallback: MutationCallback | undefined;
     globalThis.MutationObserver = class {
       constructor(callback: MutationCallback) {
@@ -637,10 +621,7 @@ describe("PictureMasonry scroll mark read", () => {
   });
 
   it("列表数据变化后的静默窗口内不会滚动标已读", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { picture: "scrollPast" });
     installScrollMarkObserver();
 
     render(<PictureMasonry {...defaultProps} unreadOnly />);
@@ -664,10 +645,7 @@ describe("PictureMasonry scroll mark read", () => {
   });
 
   it("静默窗口内发生的首次滚动会在窗口结束后标已读", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { picture: "scrollPast" });
     installGraceOnlyScrollMarkObserver();
 
     render(<PictureMasonry {...defaultProps} unreadOnly />);
@@ -681,10 +659,7 @@ describe("PictureMasonry scroll mark read", () => {
   });
 
   it("unreadOnly 移除已读图片项", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { picture: "scrollPast" });
     installScrollMarkObserver();
 
     render(<PictureMasonry {...defaultProps} unreadOnly />);
@@ -701,10 +676,7 @@ describe("PictureMasonry scroll mark read", () => {
   });
 
   it("unreadOnly 移除已读图片项后会按可视 anchor 补偿 scrollTop", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { picture: "scrollPast" });
     let secondTop = 80;
     globalThis.IntersectionObserver = class {
       private callback: IntersectionObserverCallback;
@@ -795,10 +767,7 @@ describe("PictureMasonry scroll mark read", () => {
   });
 
   it("滚动标已读底部填充只在自然内容溢出时使用图片墙滚动容器高度", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { picture: "scrollPast" });
     const previousClientHeight = Object.getOwnPropertyDescriptor(
       HTMLElement.prototype,
       "clientHeight",
@@ -863,10 +832,7 @@ describe("PictureMasonry scroll mark read", () => {
   });
 
   it("滚动标已读不会给短图片列表额外制造滚动条", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { picture: "scrollPast" });
     mockEntries([makeEntry("1"), makeEntry("2")]);
     const previousClientHeight = Object.getOwnPropertyDescriptor(
       HTMLElement.prototype,
@@ -1054,10 +1020,7 @@ describe("PictureMasonry scroll mark read", () => {
 
   it("多图叠加关：同一条目还有格子没滚出顶部时不标读，全部滚出后才标读", async () => {
     setUISetting("pictureMultiStack", false);
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { picture: "scrollPast" });
 
     let observerCallback: IntersectionObserverCallback | undefined;
     globalThis.IntersectionObserver = class {
@@ -1153,10 +1116,7 @@ describe("PictureMasonry scroll mark read", () => {
 
   it("多图叠加关 + 虚拟化：同条目还有未挂载格子时不会提前整条标读", async () => {
     setUISetting("pictureMultiStack", false);
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { picture: "scrollPast" });
 
     let observerCallback: IntersectionObserverCallback | undefined;
     globalThis.IntersectionObserver = class {

@@ -11,13 +11,20 @@ const transcriptProps = vi.hoisted(() => ({
   calls: [] as Array<{ entryId: string; embedded?: boolean }>,
 }));
 
+const markReadMock = vi.hoisted(() => ({
+  mutate: vi.fn(),
+  readDecisionByView: undefined as
+    | Partial<Record<"podcast", "manual" | "clickOnly" | "scrollPast" | "onVisible" | "onFinish">>
+    | undefined,
+}));
+
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh" } }),
 }));
 
 vi.mock("@/hooks/useEntries", () => ({
   useEntry: () => ({ data: state.entry, isLoading: false }),
-  useMarkAsRead: () => ({ mutate: vi.fn() }),
+  useMarkAsRead: () => ({ mutate: markReadMock.mutate }),
   useMarkAsStarred: () => ({ mutate: vi.fn() }),
 }));
 
@@ -68,7 +75,10 @@ vi.mock("@/hooks/useAITranslation", () => ({
 }));
 
 vi.mock("@/hooks/useUISettings", () => ({
-  useUISettingKey: () => undefined,
+  useUISettingKey: (key: string) => {
+    if (key === "readDecisionByView") return markReadMock.readDecisionByView;
+    return undefined;
+  },
 }));
 
 vi.mock("@/lib/use-authed-image", () => ({
@@ -137,6 +147,8 @@ function makeEntry(overrides: Partial<Entry> = {}): Entry {
 describe("PodcastDetail 简介 / 字幕切换", () => {
   beforeEach(() => {
     transcriptProps.calls.length = 0;
+    markReadMock.mutate.mockClear();
+    markReadMock.readDecisionByView = undefined;
     state.entry = makeEntry();
     state.feeds = [feed];
   });
@@ -183,6 +195,29 @@ describe("PodcastDetail 简介 / 字幕切换", () => {
     render(<PodcastDetail entryId="ep1" onBack={() => undefined} />);
 
     expect(screen.getByText("podcast.no_notes")).toBeTruthy();
+  });
+
+  it("已读判定为滚出顶部 / 看到即已读：打开详情也标已读", () => {
+    markReadMock.readDecisionByView = { podcast: "scrollPast" };
+    state.entry = makeEntry({ read: false });
+    const { unmount } = render(
+      <PodcastDetail entryId="ep1" onBack={() => undefined} />,
+    );
+    expect(markReadMock.mutate).toHaveBeenCalledWith({
+      id: "ep1",
+      read: true,
+      skipInvalidate: true,
+    });
+    unmount();
+
+    markReadMock.mutate.mockClear();
+    markReadMock.readDecisionByView = { podcast: "onVisible" };
+    render(<PodcastDetail entryId="ep1" onBack={() => undefined} />);
+    expect(markReadMock.mutate).toHaveBeenCalledWith({
+      id: "ep1",
+      read: true,
+      skipInvalidate: true,
+    });
   });
 
   it("切换到另一集时重置回简介", () => {

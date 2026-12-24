@@ -22,10 +22,11 @@ import { useEntry, useMarkAsRead, useMarkAsStarred } from "@/hooks/useEntries";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useEntryMeta } from "@/hooks/useEntryMeta";
 import { useAISettings } from "@/hooks/useAISettings";
+import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
+import { marksReadOnOpen } from "@/lib/read-decision";
 import { useReadability } from "@/hooks/useReadability";
 import { useAISummary } from "@/hooks/useAISummary";
 import { useAITranslation } from "@/hooks/useAITranslation";
-import { useUISettingKey } from "@/hooks/useUISettings";
 import { EntryContentHeader } from "@/components/entry-content/EntryContentHeader";
 import { OriginalSiteView } from "@/components/entry-content/OriginalSiteView";
 import { FeedIcon } from "@/components/ui/feed-icon";
@@ -69,9 +70,11 @@ export function PodcastDetail({
   const [showOriginalSite, setShowOriginalSite] = useState(false);
   const [bodyTab, setBodyTab] = useState<"description" | "transcript">("description");
 
-  // 默认「播完再标已读」：打开详情先不标；播完由全局播放器 store 标已读。
-  const markReadOnFinish =
-    useUISettingKey("podcastMarkReadOnFinish") !== false;
+  // 按视图「已读判定」（外观 → 按视图设置 → 播客）：默认「播完自动标已读」，
+  // 播完由全局播放器 store 标已读；也支持点开才标已读 / 滚出顶部 / 看到即已读 / 手动标记已读。
+  // 滚动两项在列表层判定，这里按「打开详情是否标已读」统一收口。
+  const { getDecision } = useReadDecisionSetting();
+  const markReadOnOpen = marksReadOnOpen(getDecision("podcast"));
 
   // 与正文栏 / 视频详情一致的工具栏状态：阅读模式、AI 摘要、AI 翻译。
   const { data: aiSettings } = useAISettings();
@@ -122,7 +125,7 @@ export function PodcastDetail({
     setBodyTab("description");
   }, [entryId]);
 
-  // 打开详情即标已读——仅在「播完再标已读」关闭时适用（原逻辑）。
+  // 打开详情即标已读——仅在「点开才标已读」档适用。
   const autoReadRef = useRef<string | null>(null);
   const detailScrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -130,9 +133,9 @@ export function PodcastDetail({
     if (entry.read) return;
     if (autoReadRef.current === entry.id) return;
     autoReadRef.current = entry.id;
-    if (markReadOnFinish) return;
+    if (!markReadOnOpen) return;
     markAsRead({ id: entry.id, read: true, skipInvalidate: true });
-  }, [entry, markAsRead, markReadOnFinish]);
+  }, [entry, markAsRead, markReadOnOpen]);
 
   const description = useMemo(() => {
     const raw = combinedTranslatedContent || baseContent || entry?.content || "";

@@ -105,7 +105,7 @@ import {
 import { NotificationCards } from "./NotificationCards";
 import { FoldedEntriesFooter } from "./FoldedEntriesFooter";
 import { NotificationBodyPreview } from "./NotificationBodyPreview";
-import { useScrollReadSetting } from "@/hooks/useScrollReadSetting";
+import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { useFilterViewStore } from "@/stores/filter-view-store";
 import { useFilterEntrySelectionStore } from "@/stores/filter-entry-selection-store";
 import { MobilePullToRefresh } from "@/components/mobile/MobilePullToRefresh";
@@ -452,11 +452,14 @@ export function EntryList({
   const targetLanguage = aiSettings?.summaryLanguage ?? "zh-CN";
   // 按视图（文章 / 图片 / 通知）的独立开关：自动展开正文、覆盖滚动标已读
 
-  // 「滚动标已读」的开关解析已收口到 useScrollReadSetting（总开关三态 + 按视图覆盖 + 判定联动）
-  const { resolveFor: resolveScrollRead } = useScrollReadSetting();
-  const scrollReadTimingByView = useUISettingKey("scrollReadTimingByView");
-  /** 20-3：滚动标已读后「不实时摘掉」（默认开）——摘除推迟到离开这个列表时 */
-  const scrollReadDeferRemoval = useUISettingKey("scrollReadDeferRemoval");
+  // 按视图「已读判定」：滚动标已读开关 / 时机 / 点开是否自动标已读都收口在 hook 里
+  const {
+    resolveFor: resolveScrollRead,
+    timingFor: scrollReadTimingFor,
+    marksReadOnOpenFor,
+  } = useReadDecisionSetting();
+  /** 已读条目先别消失（设置项已移除，恒开）：摘除推迟到离开这个列表时 */
+  const autoMarkOnOpen = marksReadOnOpenFor(contentType);
   // 已读按钮左键动作（全局设置「外观 → 视图 → 已读按钮」）：all=全部已读（默认）/ above=可视区域以上
   const markReadAction = useUISettingKey("markReadAction");
   // 社交媒体是第四类内容（与文章 / 图片 / 通知并列），不是文章视图的另一种排布
@@ -652,11 +655,9 @@ export function EntryList({
   const fetchReadableByView = useUISettingKey("fetchReadableByView");
   const expandLongByView = useUISettingKey("expandLongByView");
   /**
-   * 进视口预载（用户 2026-10-10 原话）：订阅配了阅读模式 / 摘要 / 翻译的条目
+   * 进视口预载恒开（设置项已移除）：订阅配了阅读模式 / 摘要 / 翻译的条目
    * 一出现在列表视口内就后台跑，点开时命中后端缓存 ⇒ 打开即出。
-   * 关掉 = 回到今天「点开才发起请求」的行为。
    */
-  const entryPrefetchEnabled = useUISettingKey("entryPrefetch") !== false;
   const entryPrefetchConcurrency =
     useUISettingKey("entryPrefetchConcurrency") ?? 3;
   // 「缺全文时自动抓取」只在文章类开放（设置里也只为文章渲染这一行）：
@@ -1088,6 +1089,7 @@ export function EntryList({
 
   useEffect(() => {
     if (!inlineActive || !selectedEntryId) return;
+    if (!autoMarkOnOpen) return;
     if (inlineMarkedRef.current === selectedEntryId) return;
     const index = entries.findIndex((item) => item.id === selectedEntryId);
     const target = index >= 0 ? entries[index] : undefined;
@@ -1098,7 +1100,7 @@ export function EntryList({
       markAsRead({ id: selectedEntryId, read: true, skipInvalidate: true });
       deferEntryRemoval(selectedEntryId, { ...target, read: true }, index);
     }
-  }, [inlineActive, selectedEntryId, entries, markAsRead]);
+  }, [inlineActive, selectedEntryId, entries, markAsRead, autoMarkOnOpen]);
   /* 打开合列正文期间暂停「内容位移兜底」：pane 插在被点行下会把下方行整体推高，
      兜底拿到的是点击前的锚点，会按旧坐标 scrollBy 把视口甩到正文底部
      （2026-11-24 用户实测）。这里暂停兜底，初始对齐交给上面的 pin-align effect，
@@ -1132,7 +1134,7 @@ export function EntryList({
     },
     intersectionRoot: scrollSurface.getIntersectionRoot(),
     contentRootRef: containerRef,
-    enabled: entryPrefetchEnabled && isActive,
+    enabled: isActive,
     resetKey: scrollKey,
     concurrency: entryPrefetchConcurrency,
   });
@@ -1744,8 +1746,8 @@ export function EntryList({
     // （叠加 QueryClient staleTime 30s 不重拉，切回来还在）。把 activeViewId 并入 resetKey，
     // 切视图即 flush：把本段记的待摘 id 从 unreadOnly 缓存里摘掉，回来就看不到了。
     resetKey: `${scrollKey}\u0000${effectiveUnreadOnly}\u0000${scrollReadEnabled}\u0000${activeViewId ?? ""}`,
-    timing: scrollReadTimingByView?.[recordKey] ?? "scrollPast",
-    deferRemoval: scrollReadDeferRemoval !== false,
+    timing: scrollReadTimingFor(recordKey),
+    deferRemoval: true,
     shouldSkipEntry: shouldSkipScrollRead,
   });
 
