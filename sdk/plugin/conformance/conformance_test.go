@@ -333,3 +333,97 @@ func TestRun_modal没有body也没有query要报(t *testing.T) {
 	require.False(t, report.OK())
 	require.Contains(t, report.Error(), "modal without body")
 }
+
+// TestRun_带空白的能力key与声明词按裁后词判 宿主 capabilityPermission 先裁空白再认能力 key，
+// 契约自检同一口径：登记带空白的能力 key、Meta.Permissions 声明带空白的同一个词 ⇒ 合规。
+func TestRun_带空白的能力key与声明词按裁后词判(t *testing.T) {
+	p := goodFixture()
+	padded := "  " + plugin.PermissionThemeWrite + "\t"
+	p.meta.Permissions = append(p.meta.Permissions, padded)
+	p.capKey = padded
+	report := conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+	require.True(t, report.OK(), "%s", report.Error())
+}
+
+// TestRun_带空白的声明词与requirePermissions按裁后词判 宿主 area 归一与 areaPermitted 都先裁空白：
+// 声明词与 requirePermissions 两侧带空白 ⇒ 合规。
+func TestRun_带空白的声明词与requirePermissions按裁后词判(t *testing.T) {
+	p := goodFixture()
+	p.meta.Permissions = []string{"  " + plugin.PermissionFeedsRead + "\t", plugin.PermissionNetwork}
+	areas := goodAreas()
+	areas[0].RequirePermissions = []string{" " + plugin.PermissionFeedsRead + " "}
+	areas[0].Query.Actions[0].RequirePermissions = []string{"\t" + plugin.PermissionFeedsRead + "  "}
+	report := conformance.Run(context.Background(), p, conformance.Options{Areas: areas, I18n: goodI18n()})
+	require.True(t, report.OK(), "%s", report.Error())
+}
+
+// TestRun_裁空白不放宽 裁完是空串 / 自造词 / 含非法字符 / 裁后没声明的，契约自检照旧报。
+func TestRun_裁空白不放宽(t *testing.T) {
+	t.Run("能力key裁完是空串", func(t *testing.T) {
+		p := goodFixture()
+		p.capKey = "  \t "
+		report := conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+		require.False(t, report.OK())
+		require.Contains(t, report.Error(), "登记了一个空的能力 key")
+	})
+
+	t.Run("能力key裁完是自造词", func(t *testing.T) {
+		p := goodFixture()
+		p.meta.Permissions = append(p.meta.Permissions, "  comments.read ")
+		p.capKey = "  comments.read "
+		report := conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+		require.False(t, report.OK())
+		require.Contains(t, report.Error(), "不是宿主能力词")
+		require.Contains(t, report.Error(), `能力 key "  comments.read " 宿主不认识`)
+	})
+
+	t.Run("能力key裁完含非法字符", func(t *testing.T) {
+		p := goodFixture()
+		p.meta.Permissions = append(p.meta.Permissions, " theme.write! ")
+		p.capKey = " theme.write! "
+		report := conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+		require.False(t, report.OK())
+		require.Contains(t, report.Error(), "不是宿主能力词")
+		require.Contains(t, report.Error(), `能力 key " theme.write! " 宿主不认识`)
+	})
+
+	t.Run("能力key裁后没在Meta声明", func(t *testing.T) {
+		p := goodFixture()
+		p.capKey = "  " + plugin.PermissionThemeWrite + "\t"
+		report := conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+		require.False(t, report.OK())
+		require.Contains(t, report.Error(), "但 Meta.Permissions 没声明它")
+	})
+
+	t.Run("声明词裁完是空串", func(t *testing.T) {
+		p := goodFixture()
+		p.meta.Permissions = append(p.meta.Permissions, "   ")
+		report := conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+		require.False(t, report.OK())
+		require.Contains(t, report.Error(), "不是宿主能力词")
+	})
+
+	t.Run("area要求裁后没在Meta声明", func(t *testing.T) {
+		areas := goodAreas()
+		areas[0].RequirePermissions = []string{" " + plugin.PermissionThemeWrite + " "}
+		report := conformance.Run(context.Background(), goodFixture(), conformance.Options{Areas: areas, I18n: goodI18n()})
+		require.False(t, report.OK())
+		require.Contains(t, report.Error(), "但 Meta.Permissions 没声明它")
+	})
+
+	t.Run("行内动作要求裁后没在Meta声明", func(t *testing.T) {
+		areas := goodAreas()
+		areas[0].Query.Actions[0].RequirePermissions = []string{" " + plugin.PermissionThemeWrite + " "}
+		report := conformance.Run(context.Background(), goodFixture(), conformance.Options{Areas: areas, I18n: goodI18n()})
+		require.False(t, report.OK())
+		require.Contains(t, report.Error(), "但它不是该插件声明的能力词")
+	})
+
+	t.Run("area要求裁完是自造词", func(t *testing.T) {
+		areas := goodAreas()
+		areas[0].RequirePermissions = []string{" comments.read "}
+		report := conformance.Run(context.Background(), goodFixture(), conformance.Options{Areas: areas, I18n: goodI18n()})
+		require.False(t, report.OK())
+		require.Contains(t, report.Error(), "会被宿主丢弃")
+	})
+}
