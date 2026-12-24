@@ -1,0 +1,170 @@
+import { memo } from "react";
+import type { Entry, Feed } from "@/types/api";
+import { EntryListItem } from "@/components/entry-list/EntryListItem";
+import { VideoCard } from "@/components/video/VideoCard";
+import { PodcastEpisodeRow } from "@/components/podcast/PodcastEpisodeRow";
+import { RecommendedPictureCard } from "./RecommendedPictureCard";
+import { RecommendedNotificationCard } from "./RecommendedNotificationCard";
+
+interface RecommendEntryCardProps {
+  entry: Entry;
+  feed?: Feed;
+  isSelected: boolean;
+  onSelectEntry: (entryId: string) => void;
+  onSelectFeedFromEntry?: (feedId: string) => void;
+  onMarkAboveEntry?: (entryId: string) => void;
+  onLongPress?: (entry: Entry, point: { x: number; y: number }) => void;
+  isMobile?: boolean;
+  /** 以下设置都继承自条目所属订阅类型对应的原视图（推荐视图不新增开关）。 */
+  articleExpandLong?: boolean;
+  socialExpandLong?: boolean;
+  notificationExpandLong?: boolean;
+  pictureMultiStack?: boolean;
+  videoLayout?: "grid" | "list";
+  autoTranslate?: boolean;
+  targetLanguage?: string;
+  fetchReadable?: boolean;
+  feedUnreadCount?: number;
+  podcastProgress?: { position: number; duration: number; completed?: boolean };
+  onPodcastPlay?: (entry: Entry, feed?: Feed) => void;
+}
+
+/** 按条目所属订阅的内容类型，选用该类型在各自视图里的原生条目样式。 */
+export function recommendEntryKind(feed?: Feed): Feed["type"] {
+  return feed?.type ?? "article";
+}
+
+/**
+ * 推荐视图 · 单条混排卡片。
+ *
+ * 第二栏以社媒单列形态为底稿，每条按所属订阅类型渲染原生卡片：
+ * - 社交 / 文章 → EntryListItem（社媒态 / 普通文章卡，自带理由标签与反馈按钮）
+ * - 图片 → 照片叠卡（原图比例、限宽限高居中、多图叠层与张数角标、点图开灯箱）
+ * - 视频 → VideoCard（布局继承视频视图的网格 / 列表设置）
+ * - 通知 → 紧凑通知卡（正文展开继承通知视图「长内容自动展开」）
+ * - 播客 → PodcastEpisodeRow（封面 + 标题 + 播放 / 加入队列）
+ */
+export const RecommendEntryCard = memo(function RecommendEntryCard({
+  entry,
+  feed,
+  isSelected,
+  onSelectEntry,
+  onSelectFeedFromEntry,
+  onMarkAboveEntry,
+  onLongPress,
+  isMobile = false,
+  articleExpandLong = false,
+  socialExpandLong = false,
+  notificationExpandLong = false,
+  pictureMultiStack = true,
+  videoLayout = "grid",
+  autoTranslate = false,
+  targetLanguage = "zh-CN",
+  fetchReadable = false,
+  feedUnreadCount,
+  podcastProgress,
+  onPodcastPlay,
+}: RecommendEntryCardProps) {
+  const kind = recommendEntryKind(feed);
+
+  switch (kind) {
+    case "social":
+      return (
+        <EntryListItem
+          data-entry-id={entry.id}
+          entry={entry}
+          feed={feed}
+          isSelected={isSelected}
+          onClick={onSelectEntry}
+          onMarkAboveEntry={onMarkAboveEntry}
+          autoTranslate={autoTranslate}
+          targetLanguage={targetLanguage}
+          social
+          fetchReadable={fetchReadable}
+          autoExpandLong={socialExpandLong}
+          isMobile={isMobile}
+          onLongPress={onLongPress}
+          onSelectFeedFromEntry={onSelectFeedFromEntry}
+          feedUnreadCount={feedUnreadCount}
+        />
+      );
+    case "picture":
+      return (
+        <RecommendedPictureCard
+          entry={entry}
+          feed={feed}
+          isSelected={isSelected}
+          multiStack={pictureMultiStack}
+          onSelect={onSelectEntry}
+          onSelectFeedFromEntry={onSelectFeedFromEntry}
+          isMobile={isMobile}
+          onMarkAboveEntry={onMarkAboveEntry}
+          onLongPress={onLongPress}
+        />
+      );
+    case "video":
+      return (
+        <VideoCard
+          entry={entry}
+          feed={feed}
+          onOpen={onSelectEntry}
+          onSelectFeedFromEntry={onSelectFeedFromEntry}
+          isMobile={isMobile}
+          onMarkAboveEntry={onMarkAboveEntry}
+          onLongPress={onLongPress}
+          targetLanguage={targetLanguage}
+          layout={videoLayout}
+        />
+      );
+    case "notification":
+      return (
+        <RecommendedNotificationCard
+          entry={entry}
+          feed={feed}
+          isSelected={isSelected}
+          autoExpandLong={notificationExpandLong}
+          onSelect={onSelectEntry}
+          onSelectFeedFromEntry={onSelectFeedFromEntry}
+          isMobile={isMobile}
+          onMarkAboveEntry={onMarkAboveEntry}
+          onLongPress={onLongPress}
+        />
+      );
+    case "podcast":
+      return (
+        <PodcastEpisodeRow
+          entry={entry}
+          feed={feed}
+          progress={podcastProgress}
+          onOpen={onSelectEntry}
+          onPlay={onPodcastPlay}
+          onSelectFeedFromEntry={onSelectFeedFromEntry}
+          isMobile={isMobile}
+          onMarkAboveEntry={onMarkAboveEntry}
+          onLongPress={onLongPress}
+          compact
+        />
+      );
+    case "article":
+    default:
+      return (
+        <EntryListItem
+          data-entry-id={entry.id}
+          entry={entry}
+          feed={feed}
+          isSelected={isSelected}
+          onClick={onSelectEntry}
+          onMarkAboveEntry={onMarkAboveEntry}
+          autoTranslate={autoTranslate}
+          targetLanguage={targetLanguage}
+          social={false}
+          fetchReadable={fetchReadable}
+          autoExpandLong={articleExpandLong}
+          isMobile={isMobile}
+          onLongPress={onLongPress}
+          onSelectFeedFromEntry={onSelectFeedFromEntry}
+          feedUnreadCount={feedUnreadCount}
+        />
+      );
+  }
+});

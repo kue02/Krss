@@ -25,6 +25,7 @@ import {
   EntryFeedbackButtons,
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
+import { EntryReasonChips } from "@/components/entry-list/EntryReasonChips";
 import { canHoverPreview, HOVER_DELAY_MS, startMutedPreview } from "./hover-preview";
 import { formatDuration } from "./video-duration";
 import type { Entry, Feed } from "@/types/api";
@@ -363,6 +364,12 @@ export const VideoCard = memo(function VideoCard({
                 className={cn("ml-1", entryFeedbackHoverClass)}
               />
             </div>
+            {/* 推荐视图混排：视频条目也带推荐理由标签（普通视图 reasons 为空、不渲染） */}
+            {entry.reasons && entry.reasons.length > 0 && (
+              <div className={cn(!isList && "px-2.5 pb-2")}>
+                <EntryReasonChips reasons={entry.reasons} />
+              </div>
+            )}
           </div>
           </R18Blur>
         </div>

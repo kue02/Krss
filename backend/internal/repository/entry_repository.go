@@ -1451,6 +1451,31 @@ func (r *entryRepository) ListRecommendedCandidates(ctx context.Context, since t
 	return out, nil
 }
 
+// ListFeedIDsByFolderSubtree 取某文件夹整棵子树（含自身与子/孙级）下的订阅 id。
+// 推荐视图第一栏选中文件夹时，推荐服务用它把候选过滤到该文件夹范围内。
+func (r *entryRepository) ListFeedIDsByFolderSubtree(ctx context.Context, folderID int64) ([]int64, error) {
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT id FROM feeds WHERE folder_id IN (`+folderSubtreeSQLFor(1)+`)`,
+		folderID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list feed ids by folder subtree: %w", err)
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if scanErr := rows.Scan(&id); scanErr != nil {
+			return nil, fmt.Errorf("scan feed id: %w", scanErr)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
 // ListRecommendedAll 推荐视图「全部」（unreadOnly=false）：7 天窗内未读+已读全部条目，仅排除 muted/folded；
 // interested / not_interested 只是标记仍保留，按时间倒序取 limit 条（进内存按同一推荐公式打分）。
 func (r *entryRepository) ListRecommendedAll(ctx context.Context, since time.Time, limit int) ([]RecommendedCandidate, error) {
