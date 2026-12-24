@@ -20,7 +20,7 @@ interface SpeechPlayerBarProps {
   progress: number;
   rate: number;
   supported: boolean;
-  /** 移动端：抬高到「上一条/下一条」胶囊之上，并收窄信息区避免溢出。 */
+  /** 移动端：避让底部安全区，并收窄信息区避免溢出。 */
   mobile?: boolean;
   /** 播放（已暂停时恢复）。 */
   onPlay: () => void;
@@ -59,9 +59,8 @@ export function SpeechPlayerBar({
       )}
       style={
         mobile
-          ? // MobileEntryNav 在 bottom: max(2.75rem, safe+0.75rem)、高 2.75rem；
-            // 播放条再上移 3.25rem，两者之间留 0.25rem 间隙。
-            { bottom: "calc(max(2.75rem, calc(env(safe-area-inset-bottom) + 0.75rem)) + 3.25rem)" }
+          ? // 正文底部已无常驻前后文章胶囊，播放条直接落在安全区上方即可。
+            { bottom: "calc(env(safe-area-inset-bottom) + 0.75rem)" }
           : undefined
       }
     >

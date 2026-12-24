@@ -266,7 +266,7 @@ export function EntryContentBody({
       className={
         embedded
           ? "entry-content-viewport [overflow-anchor:none]"
-          : "entry-content-viewport flex-1 overflow-y-auto [overflow-anchor:none]"
+          : "entry-content-viewport flex-1 overflow-y-auto overscroll-y-none [overflow-anchor:none]"
       }
     >
       {/**

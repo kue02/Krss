@@ -39,6 +39,7 @@ import { VideoGrid, VideoDetail } from "@/components/video";
 import { PodcastList, PodcastDetail, MiniPodcastPlayer } from "@/components/podcast";
 import { RecommendedDetail } from "@/components/recommend/RecommendedDetail";
 import { MobileTabBar } from "@/components/mobile/MobileTabBar";
+import { MobileEntryContentSwitch } from "@/components/mobile/MobileEntryContentSwitch";
 import {
   applyMobileTabTap,
   getMobileListScrollTop,
@@ -841,35 +842,37 @@ function AuthenticatedApp() {
   );
 
   const mobileEntryContent = retainedDetailEntryId ? (
-    contentType === "recommended" ? (
-      <RecommendedDetail
-        key={retainedDetailEntryId}
-        entryId={retainedDetailEntryId}
-        isMobile
-        onBack={handleMobileBack}
-        onSelectFeedFromEntry={handleJumpToFeed}
-        tocSide={tocSide}
-        tocDefaultExpanded={tocDefaultExpanded}
-        tocOffsetY={tocOffsetY}
-        tocPinned={tocPinned}
-        onTocChange={handleTocChange}
-      />
-    ) : (
-      <Suspense fallback={<EntryContentFallback />}>
-        <LazyEntryContent
+    <MobileEntryContentSwitch entryId={retainedDetailEntryId}>
+      {contentType === "recommended" ? (
+        <RecommendedDetail
           key={retainedDetailEntryId}
           entryId={retainedDetailEntryId}
-          contentType={contentType}
           isMobile
+          onBack={handleMobileBack}
+          onSelectFeedFromEntry={handleJumpToFeed}
           tocSide={tocSide}
           tocDefaultExpanded={tocDefaultExpanded}
           tocOffsetY={tocOffsetY}
           tocPinned={tocPinned}
           onTocChange={handleTocChange}
-          onBack={handleMobileBack}
         />
-      </Suspense>
-    )
+      ) : (
+        <Suspense fallback={<EntryContentFallback />}>
+          <LazyEntryContent
+            key={retainedDetailEntryId}
+            entryId={retainedDetailEntryId}
+            contentType={contentType}
+            isMobile
+            tocSide={tocSide}
+            tocDefaultExpanded={tocDefaultExpanded}
+            tocOffsetY={tocOffsetY}
+            tocPinned={tocPinned}
+            onTocChange={handleTocChange}
+            onBack={handleMobileBack}
+          />
+        </Suspense>
+      )}
+    </MobileEntryContentSwitch>
   ) : (
     <EntryContentPlaceholder message={t("entry.select_article")} />
   );

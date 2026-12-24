@@ -30,7 +30,7 @@ import { OriginalSiteView } from "./OriginalSiteView";
 import { ReadingProgressBar } from "./ReadingProgressBar";
 import { SpeechPlayerBar } from "./SpeechPlayerBar";
 import { segmentArticle, type SpeechSegment } from "@/lib/speech/segment";
-import { MobileEntryNav } from "@/components/mobile/MobileEntryNav";
+import { MobileEntryEdgePeek } from "@/components/mobile/MobileEntryEdgePeek";
 import { deferUnreadRemovals } from "@/components/entry-list/deferred-removal";
 import { isPlainKey, isTypingTarget } from "@/lib/keyboard";
 import { findCachedListEntry } from "@/lib/entry-cache";
@@ -589,7 +589,11 @@ export function EntryContent({
         />
       )}
       {isMobile && !embedded && !showOriginalSite && (
-        <MobileEntryNav entryId={entryId} />
+        <MobileEntryEdgePeek
+          entryId={entryId}
+          scrollNode={scrollNode}
+          rootRef={contentRootRef}
+        />
       )}
       {speechBarVisible && (
         <SpeechPlayerBar
