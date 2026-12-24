@@ -626,7 +626,6 @@ const NIGHT_OWL_LIGHT = JSON.stringify({
 /** 一份只授 / 不授 `theme.write` 的授权。 */
 function k1Grants(granted: boolean) {
   const grants = emptyGrants(K1_PLUGIN);
-  grants.seeded = true;
   grants.capabilities = ["theme.write"];
   grants.capabilityEntries = [{ value: "theme.write", granted, source: granted ? "user" : null }];
   return grants;

@@ -1,166 +1,213 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { HeroSwitch } from "@/components/ui/hero-switch";
+import { Disclosure } from "@heroui/react";
 import { showToast } from "@/stores/toast-store";
-import { fetchPluginGrants, savePluginGrants } from "./api";
-import { toGrantsInput, type GrantEntry, type PluginGrants } from "./grants";
-import { refreshPluginAreas } from "./useAreas";
+import { HeroSwitch } from "@/components/ui/hero-switch";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+import { fetchPluginAreas, fetchPluginGrants, savePluginGrants } from "./api";
+import {
+  emptyGrants,
+  type GrantEntry,
+  type PluginGrants,
+} from "./grants";
 
 /**
- * K0 · F3 插件页的授权开关（「声明 ≠ 授权」）。
+ * 插件授权面板（已安装卡片内）。
  *
- * 插件在 manifest 里**声明**它要什么能力 / 出网域名；用户在这里逐条决定**给不给**。
- * 开关状态一变，`areas` 贡献表就会变（贡献级 `requirePermissions` 没授权的贡献宿主不下发），
- * 所以保存成功后要 `refreshPluginAreas()`，挂点才会立刻零残留。
- *
- * 零残留：读不到授权（老后端没这个接口 / 503）就整块不渲染 —— 宿主退回「声明即放行」的旧行为，
- * 这时给用户看一组点不动的开关只会误导。
- *
- * 不依赖 react-query：插件页的既有单测没有包 `QueryClientProvider`，这里只是一次读 + 一次写，
- * 自带状态机足够（与 `useAreas` 同一取舍）。
+ * 默认折起：标题行带「已授权 n / 共 m」摘要，展开后每条单行（说明 + 原始词 + 开关），
+ * 收进 tooltip 的只有授权来源。读不到授权时整块不渲染（不给用户一组点不动的开关）。
  */
-
-interface GrantGroupProps {
-  title: string;
-  entries: GrantEntry[];
-  disabled: boolean;
-  onToggle: (value: string, granted: boolean) => void;
-}
-
-function GrantGroup({ title, entries, disabled, onToggle }: GrantGroupProps) {
-  const { t } = useTranslation();
-  if (entries.length === 0) return null;
-  return (
-    <div className="space-y-1.5">
-      <div className="text-xs font-medium text-muted-foreground">{title}</div>
-      {entries.map((entry) => (
-        <div
-          key={entry.value}
-          className="flex items-center justify-between gap-3"
-          data-slot="plugin-grant-row"
-          data-grant={entry.value}
-        >
-          <div className="min-w-0">
-            <p className="truncate text-sm text-foreground">{entry.value}</p>
-            {/* 这条授权是谁写的：升级播种（老库带过来的）还是用户手动开的 */}
-            <p className="text-[11px] text-muted-foreground/70">
-              {entry.granted
-                ? t(`plugin_grants.source.${entry.source ?? "user"}`)
-                : t("plugin_grants.ungranted")}
-            </p>
-          </div>
-          <HeroSwitch
-            aria-label={entry.value}
-            isSelected={entry.granted}
-            isDisabled={disabled}
-            onChange={(checked: boolean) => onToggle(entry.value, checked)}
-          />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-export interface PluginGrantsPanelProps {
-  pluginId: string;
-}
-
-export function PluginGrantsPanel({ pluginId }: PluginGrantsPanelProps) {
-  const { t } = useTranslation();
-  const [data, setData] = useState<PluginGrants | null>(null);
-  const [loading, setLoading] = useState(true);
+export function PluginGrantsPanel({ pluginId }: { pluginId: string }) {
+  const { t, i18n } = useTranslation();
+  const [grants, setGrants] = useState<PluginGrants>(() => emptyGrants(pluginId));
+  const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
-  // 开关先动（乐观），后端回执回来再对齐；失败回滚
-  const [draft, setDraft] = useState<PluginGrants | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    let alive = true;
-    Promise.resolve()
-      .then(() => fetchPluginGrants(pluginId))
-      .then((grants) => {
-        if (!alive) return;
-        setData(grants);
-        setDraft(grants);
-        setLoading(false);
+    let cancelled = false;
+    fetchPluginGrants(pluginId)
+      .then((result) => {
+        if (cancelled) return;
+        setGrants(result);
+        setLoaded(true);
       })
       .catch(() => {
-        if (!alive) return;
+        if (cancelled) return;
         setFailed(true);
-        setLoading(false);
       });
     return () => {
-      alive = false;
+      cancelled = true;
     };
   }, [pluginId]);
 
-  if (loading) {
-    return (
-      <p className="border-t border-border/50 px-3.5 py-2 text-xs text-muted-foreground">
-        {t("plugin_grants.loading")}
-      </p>
-    );
-  }
-  if (failed || !draft) return null;
+  if (failed) return null;
+  if (!loaded) return null;
 
-  const empty = draft.capabilityEntries.length === 0 && draft.hostEntries.length === 0;
-  const locked = draft.builtin || saving;
+  const total = grants.capabilityEntries.length + grants.hostEntries.length;
+  const grantedCount = [
+    ...grants.capabilityEntries,
+    ...grants.hostEntries,
+  ].filter((row) => row.granted).length;
 
-  const toggle = (group: "capability" | "host", value: string, granted: boolean) => {
-    const patch = (entries: GrantEntry[]) =>
-      entries.map((entry) =>
-        entry.value === value
-          ? { ...entry, granted, source: granted ? ("user" as const) : null }
-          : entry,
-      );
-    const next: PluginGrants =
-      group === "capability"
-        ? { ...draft, capabilityEntries: patch(draft.capabilityEntries) }
-        : { ...draft, hostEntries: patch(draft.hostEntries) };
-    setDraft(next);
+  const persist = async (old: PluginGrants, next: PluginGrants) => {
     setSaving(true);
-    Promise.resolve()
-      .then(() => savePluginGrants(pluginId, toGrantsInput(next)))
-      .then(async (saved) => {
-        setData(saved);
-        setDraft(saved);
-        // 授权变了 ⇒ 哪些贡献该下发也变了
-        await refreshPluginAreas();
-      })
-      .catch((error: unknown) => {
-        const reason = error instanceof Error ? error.message : String(error);
-        showToast(`${t("plugin_grants.save_failed")}：${reason}`);
-        setDraft(data);
-      })
-      .finally(() => setSaving(false));
+    try {
+      const saved = await savePluginGrants(pluginId, {
+        capabilities: next.capabilityEntries
+          .filter((row) => row.granted && !row.unknown)
+          .map((row) => row.value),
+        hosts: next.hostEntries.filter((row) => row.granted).map((row) => row.value),
+      });
+      setGrants(saved);
+      // 授权变了 ⇒ 贡献级 requirePermissions 的下发结果也变了：重新拉一次 areas 贡献表。
+      await fetchPluginAreas();
+    } catch (error) {
+      showToast(
+        `${t("plugin_grants.save_failed")}：${error instanceof Error ? error.message : ""}`,
+      );
+      // 失败回滚到保存前的状态，不保留乐观翻转。
+      setGrants(old);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleEntry = (kind: "capability" | "host", value: string) => {
+    if (grants.builtin || saving) return;
+    const patch = (rows: GrantEntry[]): GrantEntry[] =>
+      rows.map((row) =>
+        row.value === value ? { ...row, granted: !row.granted } : row,
+      );
+    const old = grants;
+    const next: PluginGrants = {
+      ...grants,
+      capabilityEntries:
+        kind === "capability" ? patch(grants.capabilityEntries) : grants.capabilityEntries,
+      hostEntries: kind === "host" ? patch(grants.hostEntries) : grants.hostEntries,
+    };
+    void persist(old, next);
+  };
+
+  const describe = (entry: GrantEntry): string => {
+    const lang = i18n.language?.startsWith("en") ? "en" : "zh";
+    if (entry.description) {
+      return lang === "en"
+        ? entry.description.en || entry.description.zh
+        : entry.description.zh || entry.description.en;
+    }
+    const i18nKey = `plugins.permission_${entry.value}`;
+    const translated = t(i18nKey);
+    return translated === i18nKey ? entry.value : translated;
+  };
+
+  const renderRow = (kind: "capability" | "host", entry: GrantEntry) => {
+    const disabled = grants.builtin || entry.unknown;
+    const sourceLabel = entry.source ? t(`plugin_grants.source.${entry.source}`) : t("plugin_grants.ungranted");
+    const label = entry.unknown ? t("plugin_grants.unknown") : describe(entry);
+    const isWildcard = kind === "host" && entry.value === "*";
+    return (
+      <div
+        key={`${kind}:${entry.value}`}
+        data-slot="plugin-grant-row"
+        data-grant={entry.value}
+        className={cn(
+          "flex h-8 items-center gap-2 rounded-md px-2",
+          disabled ? "opacity-70" : "",
+        )}
+      >
+        <TooltipProvider delayDuration={200}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span
+                tabIndex={0}
+                aria-label={sourceLabel}
+                className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+              >
+                <span className="truncate text-xs text-foreground">{label}</span>
+                <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+                  {entry.value}
+                </span>
+                {isWildcard && (
+                  <span className="shrink-0 text-[10.5px] text-muted-foreground">
+                    {t("plugin_grants.wildcard_host")}
+                  </span>
+                )}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>{sourceLabel}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+        <HeroSwitch
+          isSelected={entry.granted}
+          isDisabled={disabled}
+          onChange={() => toggleEntry(kind, entry.value)}
+          aria-label={label}
+        />
+      </div>
+    );
   };
 
   return (
-    <div className="space-y-3 border-t border-border/50 px-3.5 py-3" data-slot="plugin-grants">
-      <div>
-        <div className="text-sm font-medium">{t("plugin_grants.title")}</div>
-        <p className="mt-0.5 text-[11px] text-muted-foreground/70">
-          {draft.builtin ? t("plugin_grants.builtin") : t("plugin_grants.hint")}
-        </p>
-      </div>
-      {empty ? (
-        <p className="text-xs text-muted-foreground">{t("plugin_grants.empty")}</p>
-      ) : (
-        <>
-          <GrantGroup
-            title={t("plugin_grants.capabilities")}
-            entries={draft.capabilityEntries}
-            disabled={locked}
-            onToggle={(value, granted) => toggle("capability", value, granted)}
-          />
-          <GrantGroup
-            title={t("plugin_grants.hosts")}
-            entries={draft.hostEntries}
-            disabled={locked}
-            onToggle={(value, granted) => toggle("host", value, granted)}
-          />
-        </>
-      )}
+    <div data-slot="plugin-grants" className="mt-2">
+      <Disclosure className="rounded-xl border border-border bg-card">
+        <Disclosure.Heading>
+          <Disclosure.Trigger
+            className="flex w-full items-center gap-2 px-3 py-2.5 text-left"
+            aria-label={t("plugin_grants.title")}
+          >
+            <span className="text-xs font-medium">{t("plugin_grants.title")}</span>
+            <span className="text-[10.5px] tabular-nums text-muted-foreground">
+              {t("plugin_grants.summary", { granted: grantedCount, total })}
+            </span>
+            <Disclosure.Indicator className="ml-auto size-4 text-muted-foreground" />
+          </Disclosure.Trigger>
+        </Disclosure.Heading>
+        <Disclosure.Content>
+          <Disclosure.Body className="px-3 pb-3">
+            <p className="mb-2 text-[10.5px] text-muted-foreground">
+              {t("plugin_grants.hint")}
+            </p>
+            {grants.builtin && (
+              <p className="mb-2 text-[10.5px] text-muted-foreground">
+                {t("plugin_grants.builtin")}
+              </p>
+            )}
+            {total === 0 ? (
+              <p className="text-xs text-muted-foreground">{t("plugin_grants.empty")}</p>
+            ) : (
+              <div className="space-y-2">
+                {grants.capabilityEntries.length > 0 && (
+                  <section>
+                    <h4 className="mb-1 text-[10.5px] font-medium text-muted-foreground">
+                      {t("plugin_grants.capabilities")}
+                    </h4>
+                    <div className="space-y-0.5">
+                      {grants.capabilityEntries.map((entry) => renderRow("capability", entry))}
+                    </div>
+                  </section>
+                )}
+                {grants.hostEntries.length > 0 && (
+                  <section>
+                    <h4 className="mb-1 text-[10.5px] font-medium text-muted-foreground">
+                      {t("plugin_grants.hosts")}
+                    </h4>
+                    <div className="max-h-40 space-y-0.5 overflow-y-auto">
+                      {grants.hostEntries.map((entry) => renderRow("host", entry))}
+                    </div>
+                  </section>
+                )}
+              </div>
+            )}
+          </Disclosure.Body>
+        </Disclosure.Content>
+      </Disclosure>
     </div>
   );
 }

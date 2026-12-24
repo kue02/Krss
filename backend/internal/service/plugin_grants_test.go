@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -16,28 +15,20 @@ import (
 	"krss/backend/internal/service"
 )
 
-// K0 · F3「升级播种（grandfather）」黑盒测试。
+// 插件授权（K0 · F3，迁移 51/52）服务层黑盒用例。
 //
-// 口径：默认关只针对标记之后新装/新发现的插件；老库第一次跑 K0 时照抄 manifest 当时声明的
-// 内容播种一次（source=migration），存量插件行为不回退。播种严格等于声明：能力词逐个照抄、
-// 域名逐条照抄（manifest 自己声明的 "*" 也照抄，不归并、不补 manifest 里没有的能力），
-// 幂等、可延后、只做一次。
-//
-// 「存量」以 DB plugins 表的行为准（K0 首跑时快照进 plugin_grant_state），与磁盘上有没有包无关：
-// legacy 迁移会在启动过程中才把插件装下来，快照之后才出现的行一律算「新装」，默认全关。
+// 口径：
+//   - 新装插件默认无授权、ConsentRequired=true；未同意时 SetEnabled(true) 回 ErrPluginConsentRequired（409）；
+//   - SetPluginGrants 把 manifest 声明的全部能力词与域名一次性授权后，ConsentRequired=false，可启用；
+//   - 停用再启用保留已有授权、不重复弹；用户面板关掉某项后，同意快照仍覆盖当前声明，也不重复弹；
+//   - 市场更新新增声明权限后 ConsentRequired=true（旧授权行保留）；
+//   - 未知能力词 / 未声明的能力词 / 未声明的域名一律 400；manifest 声明的 "*" 通配主机可随同意全量授予；
+//   - 内部词 settings 不进授权清单；卸载清掉授权行与同意态。
 
-// pluginNetRequester handler 用类型断言取的那两条能力（不往 PluginService 接口上挂）。
-type pluginNetRequester interface {
-	PluginNet(ctx context.Context, pluginID string, req service.PluginNetRequest) (service.PluginNetResponse, error)
-	PluginNetAudit(pluginID string, limit int) []service.PluginNetAuditEntry
-}
-
-// legacySpec 一个装在磁盘上的外部插件声明。
-type legacySpec struct {
+type grantsSpec struct {
 	id          string
 	permissions []string
 	hosts       []string
-	autostart   bool
 }
 
 type grantsFixture struct {
@@ -46,7 +37,7 @@ type grantsFixture struct {
 	reg      *plugin.Registry
 	repo     *fakePluginRepo
 	settings *settingsStub
-	grants   repository.PluginGrantRepository
+	grantRepo repository.PluginGrantRepository
 	host     *service.PluginHost
 	svc      service.PluginService
 }
@@ -54,14 +45,13 @@ type grantsFixture struct {
 func newGrantsFixture(t *testing.T) *grantsFixture {
 	t.Helper()
 	db := testutil.NewTestDB(t)
-	t.Cleanup(func() { _ = db.Close() })
 	return &grantsFixture{
 		dir:      shortTempDir(t),
 		bin:      pluginsrvBinary(t),
 		reg:      plugin.NewRegistry(),
 		repo:     newFakePluginRepo(),
 		settings: newSettingsStub(),
-		grants:   repository.NewPluginGrantRepository(db),
+		grantRepo: repository.NewPluginGrantRepository(db),
 	}
 }
 
@@ -71,10 +61,11 @@ func (f *grantsFixture) boot(t *testing.T) {
 	f.host = newTestHost(t, f.dir, f.reg, f.repo)
 	f.svc = service.NewPluginService(f.reg, f.repo, f.settings,
 		service.WithPluginHost(f.host),
-		service.WithPluginGrantRepo(f.grants))
+		service.WithPluginGrantRepo(f.grantRepo))
 }
 
-func (f *grantsFixture) install(t *testing.T, spec legacySpec) {
+// install 把插件包写到磁盘（manifest + 可执行入口），等 boot + Catalog 由宿主发现。
+func (f *grantsFixture) install(t *testing.T, spec grantsSpec) {
 	t.Helper()
 	dir := filepath.Join(f.dir, spec.id)
 	require.NoError(t, os.MkdirAll(dir, 0o755))
@@ -83,7 +74,7 @@ func (f *grantsFixture) install(t *testing.T, spec legacySpec) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, spec.id), raw, 0o755))
 	manifest := map[string]any{
 		"id": spec.id, "name": spec.id, "version": "0.0.1", "transport": "http",
-		"entrypoint": "./" + spec.id, "autostart": spec.autostart,
+		"entrypoint": "./" + spec.id,
 	}
 	if len(spec.permissions) > 0 {
 		manifest["permissions"] = spec.permissions
@@ -96,16 +87,30 @@ func (f *grantsFixture) install(t *testing.T, spec legacySpec) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "plugin.json"), body, 0o644))
 }
 
-// preExisting 模拟「升级前就装着」：K0 之前的宿主在第一次发现插件时就把它的启停位落库了，
-// 所以老库里一定有这些行。必须在 boot 之前调用 —— 快照在构造函数里落下（见 snapshotLegacyPlugins）。
-func (f *grantsFixture) preExisting(t *testing.T, ids ...string) {
+// rewriteManifest 把磁盘上的 manifest 换成另一版（模拟市场更新后的包）。
+func (f *grantsFixture) rewriteManifest(t *testing.T, spec grantsSpec) {
 	t.Helper()
-	for _, id := range ids {
-		require.NoError(t, f.repo.Upsert(context.Background(), id, false))
+	manifest := map[string]any{
+		"id": spec.id, "name": spec.id, "version": "0.0.2", "transport": "http",
+		"entrypoint": "./" + spec.id,
 	}
+	if len(spec.permissions) > 0 {
+		manifest["permissions"] = spec.permissions
+	}
+	if len(spec.hosts) > 0 {
+		manifest["network"] = map[string]any{"hosts": spec.hosts}
+	}
+	body, err := json.Marshal(manifest)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, spec.id, "plugin.json"), body, 0o644))
 }
 
-// grantsSvc 授权与能力的可选接口（handler 也是这样用类型断言取的）。
+func (f *grantsFixture) catalog(t *testing.T) {
+	t.Helper()
+	_, err := f.svc.Catalog(context.Background())
+	require.NoError(t, err)
+}
+
 func (f *grantsFixture) grantsSvc(t *testing.T) service.PluginGrantsService {
 	t.Helper()
 	svc, ok := f.svc.(service.PluginGrantsService)
@@ -113,352 +118,225 @@ func (f *grantsFixture) grantsSvc(t *testing.T) service.PluginGrantsService {
 	return svc
 }
 
-// enable 用户在插件页把插件打开（外部插件被发现时默认是关着的，等用户启用）。
-func (f *grantsFixture) enable(t *testing.T, id string) {
+func (f *grantsFixture) getGrants(t *testing.T, id string) service.PluginGrants {
 	t.Helper()
-	_, err := f.svc.SetEnabled(context.Background(), id, true)
-	require.NoError(t, err)
-	waitUntil(t, 5*time.Second, "插件进程就绪并注册："+id, func() bool {
-		_, ok := f.reg.Meta(id)
-		return ok
-	})
+	result, err := f.grantsSvc(t).PluginGrants(context.Background(), id)
+	require.NoError(t, err, id)
+	return result
 }
 
-// net 代抓一次 http://127.0.0.1/x。授权门在 SSRF 检查**之前**：
-// 拿到 ErrPluginNetBlocked = 过了门（下一步才轮到私网地址被拒）；拿到授权类错误 = 被门挡住。
-// 这样离线、确定性地就能判「门过没过」。
-func (f *grantsFixture) net(t *testing.T, id string) error {
-	t.Helper()
-	requester, ok := f.svc.(pluginNetRequester)
-	require.True(t, ok)
-	_, err := requester.PluginNet(context.Background(), id, service.PluginNetRequest{URL: "http://127.0.0.1/x"})
-	return err
-}
-
-func sourceKey(kind, value string) string { return kind + ":" + value }
-
-func hasHost(hosts []string, want string) bool {
-	for _, host := range hosts {
-		if host == want {
-			return true
-		}
-	}
-	return false
-}
-
-// sevenLegacy 模拟升级前就装着的 7 个插件（与官方市场那 7 个包同量级），各自声明不同的能力与域名。
-// 其中 legacy-bark 的实例地址由用户填（manifest 只能声明 "*"），照抄 "*" 才能保证行为零变化。
-func sevenLegacy() []legacySpec {
-	return []legacySpec{
-		{id: "legacy-comments", permissions: []string{"entries:read", "network", "data"}, hosts: []string{"127.0.0.1", "api.example.org"}, autostart: true},
-		{id: "legacy-bark", permissions: []string{"entries:read", "network"}, hosts: []string{"*"}},
-		{id: "legacy-read", permissions: []string{"entries:read"}},
-		{id: "legacy-feeds", permissions: []string{"feeds:read", "feeds:write"}},
-		{id: "legacy-ui", permissions: []string{"ui:custom"}},
-		{id: "legacy-export", permissions: []string{"export", "entries:full"}},
-		{id: "legacy-filters", permissions: []string{"filters:read", "network"}, hosts: []string{"127.0.0.1", "127.0.0.2"}},
-	}
-}
-
-// ① 未播种的库（模拟升级）→ 首次 Catalog 后 7 个存量插件能力齐备，行为与播种前一致。
-func TestPluginGrants_升级播种后存量插件能力齐备(t *testing.T) {
-	ctx := context.Background()
+// ① 新装插件默认无授权、ConsentRequired=true；描述字段中英齐全；内部词 settings 不进清单。
+func TestPluginGrants_新装默认未授权且需要确认(t *testing.T) {
 	f := newGrantsFixture(t)
-	specs := sevenLegacy()
-	for _, spec := range specs {
-		f.install(t, spec)
-		f.preExisting(t, spec.id)
-	}
+	f.install(t, grantsSpec{id: "demo", permissions: []string{"feeds:read", "network"}, hosts: []string{"example.com"}})
 	f.boot(t)
+	f.catalog(t)
 
-	_, err := f.svc.Catalog(ctx)
-	require.NoError(t, err)
+	grants := f.getGrants(t, "demo")
+	require.False(t, grants.Builtin)
+	require.Empty(t, grants.Granted)
+	require.Empty(t, grants.HostsGranted)
+	require.Equal(t, []string{"feeds:read", "network"}, grants.Declared)
+	require.Equal(t, []string{"example.com"}, grants.HostsDeclared)
+	require.True(t, grants.ConsentRequired)
+	require.Empty(t, grants.UnknownCapabilities)
 
-	for _, spec := range specs {
-		grants, err := f.grantsSvc(t).PluginGrants(ctx, spec.id)
-		require.NoError(t, err, spec.id)
-		require.True(t, grants.Seeded, spec.id)
-		require.False(t, grants.Builtin, spec.id)
-		// 播种范围严格等于 manifest 当时声明的：不多不少。
-		require.ElementsMatch(t, spec.permissions, grants.Declared, spec.id)
-		require.ElementsMatch(t, spec.permissions, grants.Granted, spec.id)
-		require.ElementsMatch(t, spec.hosts, grants.HostsGranted, spec.id)
-		for _, perm := range spec.permissions {
-			require.Equal(t, repository.PluginGrantSourceMigration, grants.Sources[sourceKey(repository.PluginGrantKindCapability, perm)], spec.id)
-		}
-		for _, host := range spec.hosts {
-			require.Equal(t, repository.PluginGrantSourceMigration, grants.Sources[sourceKey(repository.PluginGrantKindHost, host)], spec.id)
-		}
-		// 没声明通配的插件：不因为「同插件别的域名授权了」而被顺带放行（不归并成通配）；
-		// 声明了 "*" 的存量插件照抄 "*"（它自己声明的，不算放大）。
-		for _, host := range grants.HostsGranted {
-			if !hasHost(spec.hosts, "*") {
-				require.NotContains(t, host, "*", spec.id)
-			}
-		}
+	// 全量词表的中英人话说明都下发，插件不可覆盖。
+	require.Len(t, grants.Descriptions, len(plugin.PermissionWords()))
+	for word, desc := range grants.Descriptions {
+		require.NotEmpty(t, desc.Zh, "%s 缺中文说明", word)
+		require.NotEmpty(t, desc.En, "%s 缺英文说明", word)
 	}
-
-	// 行为与播种前一致：代抓过了授权门（普通域名与通配各验一个）。
-	f.enable(t, "legacy-comments")
-	err = f.net(t, "legacy-comments")
-	require.ErrorIs(t, err, service.ErrPluginNetBlocked)
-	require.NotErrorIs(t, err, service.ErrPluginHostNotGranted)
-	require.NotErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
-	f.enable(t, "legacy-bark")
-	err = f.net(t, "legacy-bark")
-	require.ErrorIs(t, err, service.ErrPluginNetBlocked)
-	require.NotErrorIs(t, err, service.ErrPluginHostNotGranted)
+	require.Equal(t, "读取订阅列表", grants.Descriptions["feeds:read"].Zh)
+	require.Equal(t, "Read feed list", grants.Descriptions["feeds:read"].En)
 }
 
-// ② 已播种的库 → 新装/新发现的插件默认全关，能力词与域名都要在插件页逐条启用。
-func TestPluginGrants_播种后新装的插件默认全关(t *testing.T) {
-	ctx := context.Background()
+// ② 未同意时启用被门禁挡住（ErrPluginConsentRequired），插件仍处于停用。
+func TestPluginGrants_未同意启用回ConsentRequired(t *testing.T) {
 	f := newGrantsFixture(t)
-	f.install(t, legacySpec{id: "legacy-read", permissions: []string{"entries:read"}})
-	f.preExisting(t, "legacy-read")
+	f.install(t, grantsSpec{id: "demo", permissions: []string{"feeds:read", "network"}, hosts: []string{"example.com"}})
 	f.boot(t)
-	_, err := f.svc.Catalog(ctx)
+	f.catalog(t)
+
+	_, err := f.svc.SetEnabled(context.Background(), "demo", true)
+	require.ErrorIs(t, err, service.ErrPluginConsentRequired)
+	require.False(t, f.reg.Enabled("demo"))
+}
+
+// ③ 全量授权后 ConsentRequired=false，可以启用。
+func TestPluginGrants_全量授权后可启用(t *testing.T) {
+	f := newGrantsFixture(t)
+	f.install(t, grantsSpec{id: "demo", permissions: []string{"feeds:read", "network"}, hosts: []string{"example.com"}})
+	f.boot(t)
+	f.catalog(t)
+
+	grants, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "demo",
+		[]string{"feeds:read", "network"}, []string{"example.com"}, "user")
+	require.NoError(t, err)
+	require.False(t, grants.ConsentRequired)
+	require.ElementsMatch(t, []string{"feeds:read", "network"}, grants.Granted)
+	require.Equal(t, []string{"example.com"}, grants.HostsGranted)
+
+	_, err = f.svc.SetEnabled(context.Background(), "demo", true)
+	require.NoError(t, err)
+	require.True(t, f.reg.Enabled("demo"))
+}
+
+// ④ 停用再启用：保留已有授权，同意快照仍覆盖声明，不再要求确认。
+func TestPluginGrants_停用再启用不重复弹(t *testing.T) {
+	f := newGrantsFixture(t)
+	f.install(t, grantsSpec{id: "demo", permissions: []string{"feeds:read", "network"}, hosts: []string{"example.com"}})
+	f.boot(t)
+	f.catalog(t)
+
+	_, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "demo",
+		[]string{"feeds:read", "network"}, []string{"example.com"}, "user")
+	require.NoError(t, err)
+	_, err = f.svc.SetEnabled(context.Background(), "demo", true)
 	require.NoError(t, err)
 
-	// 标记之后才装进来的。
-	f.install(t, legacySpec{id: "fresh", permissions: []string{"entries:read", "network"}, hosts: []string{"127.0.0.1"}, autostart: true})
-	_, err = f.svc.Catalog(ctx)
+	_, err = f.svc.SetEnabled(context.Background(), "demo", false)
+	require.NoError(t, err)
+	require.False(t, f.getGrants(t, "demo").ConsentRequired)
+
+	_, err = f.svc.SetEnabled(context.Background(), "demo", true)
+	require.NoError(t, err)
+	require.True(t, f.reg.Enabled("demo"))
+}
+
+// ⑤ 用户面板关掉某项后保存：同意快照仍覆盖当前声明，停用再启用不重复弹。
+func TestPluginGrants_关掉单项后停用再启用不重复弹(t *testing.T) {
+	f := newGrantsFixture(t)
+	f.install(t, grantsSpec{id: "demo", permissions: []string{"feeds:read", "network"}, hosts: []string{"example.com"}})
+	f.boot(t)
+	f.catalog(t)
+
+	_, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "demo",
+		[]string{"feeds:read", "network"}, []string{"example.com"}, "user")
 	require.NoError(t, err)
 
-	grants, err := f.grantsSvc(t).PluginGrants(ctx, "fresh")
+	// 用户在面板把 network 关掉（feeds:read 保留）。
+	grants, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "demo",
+		[]string{"feeds:read"}, []string{"example.com"}, "user")
 	require.NoError(t, err)
-	require.True(t, grants.Seeded)
-	require.ElementsMatch(t, []string{"entries:read", "network"}, grants.Declared)
-	require.Empty(t, grants.Granted, "新装插件默认一个能力都不给")
-	require.Empty(t, grants.HostsGranted, "新装插件默认一个域名都不给")
-	require.Empty(t, grants.Sources)
+	require.Equal(t, []string{"feeds:read"}, grants.Granted)
+	require.False(t, grants.ConsentRequired, "保存过当前声明，快照覆盖声明，不重复弹")
 
-	// 没授权：代抓被门挡住（能力词没授）。
-	f.enable(t, "fresh")
-	err = f.net(t, "fresh")
-	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
-
-	// 只授能力词、不授域名：仍然被挡（逐域名授权）。
-	_, err = f.grantsSvc(t).SetPluginGrants(ctx, "fresh", []string{"network"}, nil, "dev")
+	_, err = f.svc.SetEnabled(context.Background(), "demo", false)
 	require.NoError(t, err)
-	err = f.net(t, "fresh")
-	require.ErrorIs(t, err, service.ErrPluginHostNotGranted)
+	require.False(t, f.getGrants(t, "demo").ConsentRequired)
+	_, err = f.svc.SetEnabled(context.Background(), "demo", true)
+	require.NoError(t, err)
+}
 
-	// 声明之外的域名 / 能力词：不许放大（400）。
-	_, err = f.grantsSvc(t).SetPluginGrants(ctx, "fresh", []string{"network"}, []string{"evil.example"}, "dev")
-	require.ErrorIs(t, err, service.ErrInvalid)
-	_, err = f.grantsSvc(t).SetPluginGrants(ctx, "fresh", []string{"export"}, nil, "dev")
+// ⑥ 未知能力词标进 UnknownCapabilities、不进 Declared；授权请求遇未知词 / 未声明词 / 未声明域名一律 400。
+func TestPluginGrants_未知词与未声明项400(t *testing.T) {
+	f := newGrantsFixture(t)
+	f.install(t, grantsSpec{id: "odd", permissions: []string{"feeds:read", "comments.read"}, hosts: []string{"x.com"}})
+	f.boot(t)
+	f.catalog(t)
+
+	grants := f.getGrants(t, "odd")
+	require.Equal(t, []string{"feeds:read"}, grants.Declared)
+	require.Equal(t, []string{"comments.read"}, grants.UnknownCapabilities)
+
+	_, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "odd", []string{"comments.read"}, nil, "user")
 	require.ErrorIs(t, err, service.ErrInvalid)
 
-	// 逐条启用之后：过门。
-	grants, err = f.grantsSvc(t).SetPluginGrants(ctx, "fresh", []string{"entries:read", "network"}, []string{"127.0.0.1"}, "dev")
-	require.NoError(t, err)
-	require.ElementsMatch(t, []string{"entries:read", "network"}, grants.Granted)
-	require.Equal(t, []string{"127.0.0.1"}, grants.HostsGranted)
-	require.Equal(t, repository.PluginGrantSourceUser, grants.Sources[sourceKey(repository.PluginGrantKindCapability, "network")])
-	require.Equal(t, repository.PluginGrantSourceUser, grants.Sources[sourceKey(repository.PluginGrantKindHost, "127.0.0.1")])
-	err = f.net(t, "fresh")
-	require.ErrorIs(t, err, service.ErrPluginNetBlocked)
+	_, err = f.grantsSvc(t).SetPluginGrants(context.Background(), "odd", []string{"entries:full"}, nil, "user")
+	require.ErrorIs(t, err, service.ErrInvalid)
+
+	_, err = f.grantsSvc(t).SetPluginGrants(context.Background(), "odd", []string{"feeds:read"}, []string{"evil.com"}, "user")
+	require.ErrorIs(t, err, service.ErrInvalid)
 }
 
-// ③ 用户关掉某存量插件的一个能力后重启 → 仍是关的（播种只做一次，不覆盖用户后来的改动）。
-func TestPluginGrants_用户关掉能力后重启仍关着(t *testing.T) {
-	ctx := context.Background()
+// ⑦ manifest 声明的 "*" 通配主机可以随同意全量授予。
+func TestPluginGrants_通配主机可全量授予(t *testing.T) {
 	f := newGrantsFixture(t)
-	f.install(t, legacySpec{id: "legacy-comments", permissions: []string{"entries:read", "network"}, hosts: []string{"127.0.0.1"}, autostart: true})
-	f.preExisting(t, "legacy-comments")
+	f.install(t, grantsSpec{id: "wild", permissions: []string{"network"}, hosts: []string{"*"}})
 	f.boot(t)
-	_, err := f.svc.Catalog(ctx)
-	require.NoError(t, err)
+	f.catalog(t)
 
-	grants, err := f.grantsSvc(t).PluginGrants(ctx, "legacy-comments")
-	require.NoError(t, err)
-	require.ElementsMatch(t, []string{"entries:read", "network"}, grants.Granted)
-	f.enable(t, "legacy-comments")
-
-	// 用户在插件页关掉 network。
-	grants, err = f.grantsSvc(t).SetPluginGrants(ctx, "legacy-comments", []string{"entries:read"}, []string{"127.0.0.1"}, "dev")
-	require.NoError(t, err)
-	require.Equal(t, []string{"entries:read"}, grants.Granted)
-	require.Equal(t, []string{"127.0.0.1"}, grants.HostsGranted)
-	require.NotContains(t, grants.Sources, sourceKey(repository.PluginGrantKindCapability, "network"))
-	// 剩下的行记成 user：「用户明确管过」，将来才分得清从没管过和明确授过权。
-	require.Equal(t, repository.PluginGrantSourceUser, grants.Sources[sourceKey(repository.PluginGrantKindCapability, "entries:read")])
-	require.Equal(t, repository.PluginGrantSourceUser, grants.Sources[sourceKey(repository.PluginGrantKindHost, "127.0.0.1")])
-
-	// 重启：新的宿主 + 新的 service，同一份库（启用位也在库里，所以进程会被重新拉起）。
-	f.host.Stop()
-	f.boot(t)
-	_, err = f.svc.Catalog(ctx)
-	require.NoError(t, err)
-	waitUntil(t, 5*time.Second, "重启后插件进程就绪", func() bool {
-		_, ok := f.reg.Meta("legacy-comments")
-		return ok
-	})
-
-	grants, err = f.grantsSvc(t).PluginGrants(ctx, "legacy-comments")
-	require.NoError(t, err)
-	require.Equal(t, []string{"entries:read"}, grants.Granted, "重启不能把用户关掉的能力重新播种打开")
-	require.Equal(t, []string{"127.0.0.1"}, grants.HostsGranted)
-	require.NotContains(t, grants.Sources, sourceKey(repository.PluginGrantKindCapability, "network"))
-
-	err = f.net(t, "legacy-comments")
-	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
-
-	// 再重启一次也一样（幂等）。
-	f.host.Stop()
-	f.boot(t)
-	_, err = f.svc.Catalog(ctx)
-	require.NoError(t, err)
-	grants, err = f.grantsSvc(t).PluginGrants(ctx, "legacy-comments")
-	require.NoError(t, err)
-	require.Equal(t, []string{"entries:read"}, grants.Granted)
-	rows, err := f.grants.ListAll(ctx)
-	require.NoError(t, err)
-	require.Len(t, rows, 2, "重复启动不重复播种")
-}
-
-// ④ 播种只授 manifest 声明的：没声明的能力词一个都不给（不放大）。
-func TestPluginGrants_播种不补声明之外的能力(t *testing.T) {
-	ctx := context.Background()
-	f := newGrantsFixture(t)
-	f.install(t, legacySpec{id: "legacy-net", permissions: []string{"network"}, hosts: []string{"127.0.0.1"}})
-	f.preExisting(t, "legacy-net")
-	f.boot(t)
-	_, err := f.svc.Catalog(ctx)
-	require.NoError(t, err)
-
-	grants, err := f.grantsSvc(t).PluginGrants(ctx, "legacy-net")
-	require.NoError(t, err)
-	require.Equal(t, []string{"network"}, grants.Granted)
-	require.Equal(t, []string{"127.0.0.1"}, grants.HostsGranted)
-	require.Len(t, grants.Sources, 2)
-	require.ElementsMatch(t, plugin.PermissionWords(), grants.Capabilities, "插件页要能逐条列出宿主能力词表")
-}
-
-// ⑤ 没接授权仓储（老测试 / 纯内置部署）：退回「声明即放行」，行为零变化。
-func TestPluginGrants_没接授权仓储时声明即放行(t *testing.T) {
-	ctx := context.Background()
-	f := newGrantsFixture(t)
-	f.install(t, legacySpec{id: "legacy-net", permissions: []string{"network"}, hosts: []string{"127.0.0.1"}, autostart: true})
-	f.host = newTestHost(t, f.dir, f.reg, f.repo)
-	f.svc = service.NewPluginService(f.reg, f.repo, f.settings, service.WithPluginHost(f.host))
-	_, err := f.svc.Catalog(ctx)
-	require.NoError(t, err)
-
-	f.enable(t, "legacy-net")
-	requester, ok := f.svc.(pluginNetRequester)
-	require.True(t, ok)
-	_, err = requester.PluginNet(ctx, "legacy-net", service.PluginNetRequest{URL: "http://127.0.0.1/x"})
-	require.ErrorIs(t, err, service.ErrPluginNetBlocked)
-}
-
-// ⑥ 升级时目录里多出来的新插件（库里没有行）：和存量插件同一次启动被发现，也不播种。
-// 它与「标记之后新装」是同一侧，默认全关 —— 示例插件「订阅源健康检查」在真机上就是这个情形。
-func TestPluginGrants_升级同一次启动里新发现的插件不播种(t *testing.T) {
-	ctx := context.Background()
-	f := newGrantsFixture(t)
-	f.install(t, legacySpec{id: "legacy-read", permissions: []string{"entries:read", "network"}, hosts: []string{"127.0.0.1"}})
-	f.preExisting(t, "legacy-read")
-	// 目录里有、库里没有：升级过程中刚丢进来的新插件。
-	f.install(t, legacySpec{id: "fresh", permissions: []string{"entries:read", "network"}, hosts: []string{"127.0.0.1"}, autostart: true})
-	f.boot(t)
-	_, err := f.svc.Catalog(ctx)
-	require.NoError(t, err)
-
-	legacy, err := f.grantsSvc(t).PluginGrants(ctx, "legacy-read")
-	require.NoError(t, err)
-	require.True(t, legacy.Seeded)
-	require.ElementsMatch(t, []string{"entries:read", "network"}, legacy.Granted, "存量插件照抄声明")
-	require.Equal(t, []string{"127.0.0.1"}, legacy.HostsGranted)
-
-	fresh, err := f.grantsSvc(t).PluginGrants(ctx, "fresh")
-	require.NoError(t, err)
-	require.True(t, fresh.Seeded, "标记键已经写了（这一批里它不算存量）")
-	require.ElementsMatch(t, []string{"entries:read", "network"}, fresh.Declared, "声明照常列出来，等用户逐条启用")
-	require.Empty(t, fresh.Granted, "同一次启动里新发现的插件不播种")
-	require.Empty(t, fresh.HostsGranted)
-	require.Empty(t, fresh.Sources)
-
-	// 没授权就是没授权：代抓被门挡住（这是「未授权 → error 三态」的接口侧证据）。
-	f.enable(t, "fresh")
-	err = f.net(t, "fresh")
-	require.ErrorIs(t, err, service.ErrPluginCapabilityNotGranted)
-}
-
-// ⑦ 存量插件的包晚于首次检查才落盘（legacy 迁移在启动过程中才把它装下来）→ 下一次检查补播种；
-// 用户在插件页保存过一次（哪怕保存成空集）→ 永不再播种。
-func TestPluginGrants_存量插件的包晚落盘时补播种(t *testing.T) {
-	ctx := context.Background()
-	f := newGrantsFixture(t)
-	f.preExisting(t, "late-landing", "user-handled")
-	f.boot(t)
-
-	// 第一次检查：库里是存量行，但包还没落盘 —— 一个都播不了，继续挂起。
-	_, err := f.svc.Catalog(ctx)
-	require.NoError(t, err)
-	rows, err := f.grants.ListAll(ctx)
-	require.NoError(t, err)
-	require.Empty(t, rows, "manifest 还没出现，无从照抄")
-
-	// 用户先在插件页把 user-handled 的授权保存成空集（一条都不给）。
-	f.install(t, legacySpec{id: "user-handled", permissions: []string{"entries:read", "network"}, hosts: []string{"127.0.0.1"}})
-	_, err = f.grantsSvc(t).SetPluginGrants(ctx, "user-handled", nil, nil, "dev")
-	require.NoError(t, err)
-
-	// 包落盘了。
-	f.install(t, legacySpec{id: "late-landing", permissions: []string{"entries:read", "network"}, hosts: []string{"127.0.0.1"}, autostart: true})
-	time.Sleep(600 * time.Millisecond) // 挂起重试有限频（500ms）
-	_, err = f.svc.Catalog(ctx)
-	require.NoError(t, err)
-
-	late, err := f.grantsSvc(t).PluginGrants(ctx, "late-landing")
-	require.NoError(t, err)
-	require.ElementsMatch(t, []string{"entries:read", "network"}, late.Granted, "包落盘后的下一次检查补播种")
-	require.Equal(t, []string{"127.0.0.1"}, late.HostsGranted)
-	require.Equal(t, repository.PluginGrantSourceMigration, late.Sources[sourceKey(repository.PluginGrantKindCapability, "network")])
-
-	handled, err := f.grantsSvc(t).PluginGrants(ctx, "user-handled")
-	require.NoError(t, err)
-	require.Empty(t, handled.Granted, "用户保存过（哪怕空集）就永不再播种")
-	require.Empty(t, handled.HostsGranted)
-}
-
-// ⑧ 通配域名的口径：存量插件声明的 "*" 播种后原样保留（保存时带着它不算新放行）；
-// 标记之后新装的插件声明 "*" 也不给一键放行通配，只能逐个具体域名授权。
-func TestPluginGrants_通配域名不许一键放行(t *testing.T) {
-	ctx := context.Background()
-	f := newGrantsFixture(t)
-	f.install(t, legacySpec{id: "legacy-bark", permissions: []string{"network"}, hosts: []string{"*"}})
-	f.preExisting(t, "legacy-bark")
-	f.boot(t)
-	_, err := f.svc.Catalog(ctx)
-	require.NoError(t, err)
-
-	// 存量：播种了 "*"，用户在插件页保存时原样留着不算新放行。
-	grants, err := f.grantsSvc(t).SetPluginGrants(ctx, "legacy-bark", []string{"network"}, []string{"*"}, "dev")
+	grants, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "wild",
+		[]string{"network"}, []string{"*"}, "user")
 	require.NoError(t, err)
 	require.Equal(t, []string{"*"}, grants.HostsGranted)
+	require.False(t, grants.ConsentRequired)
+}
 
-	// 新装：同样声明 "*"，但一条都没授。
-	f.install(t, legacySpec{id: "fresh", permissions: []string{"network"}, hosts: []string{"*"}, autostart: true})
-	_, err = f.svc.Catalog(ctx)
-	require.NoError(t, err)
-	grants, err = f.grantsSvc(t).PluginGrants(ctx, "fresh")
-	require.NoError(t, err)
-	require.Empty(t, grants.HostsGranted)
+// ⑧ 内部词 settings 是读写自身设置用的，不进授权清单（既不在 Declared，也不算未知词）。
+func TestPluginGrants_settings不进授权清单(t *testing.T) {
+	f := newGrantsFixture(t)
+	f.install(t, grantsSpec{id: "settings", permissions: []string{"feeds:read", plugin.PermissionSettings}})
+	f.boot(t)
+	f.catalog(t)
 
-	// 一键放行通配：400。
-	_, err = f.grantsSvc(t).SetPluginGrants(ctx, "fresh", []string{"network"}, []string{"*"}, "dev")
-	require.ErrorIs(t, err, service.ErrInvalid)
-	_, err = f.grantsSvc(t).SetPluginGrants(ctx, "fresh", []string{"network"}, []string{"*.example.org"}, "dev")
-	require.ErrorIs(t, err, service.ErrInvalid)
+	grants := f.getGrants(t, "settings")
+	require.Equal(t, []string{"feeds:read"}, grants.Declared)
+	require.Empty(t, grants.UnknownCapabilities)
+}
 
-	// 逐个具体域名：可以。
-	grants, err = f.grantsSvc(t).SetPluginGrants(ctx, "fresh", []string{"network"}, []string{"api.example.org"}, "dev")
+// ⑨ 卸载清掉授权行与同意态：重装 = 首次启用，重新确认。
+func TestPluginGrants_卸载清授权与同意态(t *testing.T) {
+	f := newGrantsFixture(t)
+	f.install(t, grantsSpec{id: "demo", permissions: []string{"feeds:read", "network"}, hosts: []string{"example.com"}})
+	f.boot(t)
+	f.catalog(t)
+
+	_, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "demo",
+		[]string{"feeds:read", "network"}, []string{"example.com"}, "user")
 	require.NoError(t, err)
-	require.Equal(t, []string{"api.example.org"}, grants.HostsGranted)
-	f.enable(t, "fresh")
-	err = f.net(t, "fresh")
-	require.ErrorIs(t, err, service.ErrPluginHostNotGranted, "授了 api.example.org 不等于放行 127.0.0.1")
+
+	_, err = f.svc.Uninstall(context.Background(), "demo")
+	require.NoError(t, err)
+
+	rows, err := f.grantRepo.List(context.Background(), "demo")
+	require.NoError(t, err)
+	require.Empty(t, rows)
+	consent, err := f.grantRepo.GetConsent(context.Background(), "demo")
+	require.NoError(t, err)
+	require.Empty(t, consent)
+}
+
+// ⑩ 市场更新新增声明权限：旧授权行保留，ConsentRequired=true（留待前端弹确认）。
+func TestPluginGrants_更新新增权限后需要重新确认(t *testing.T) {
+	f := newGrantsFixture(t)
+	f.install(t, grantsSpec{id: "evolve", permissions: []string{"feeds:read"}, hosts: []string{"example.com"}})
+	f.boot(t)
+	f.catalog(t)
+
+	_, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "evolve",
+		[]string{"feeds:read"}, []string{"example.com"}, "user")
+	require.NoError(t, err)
+	_, err = f.svc.SetEnabled(context.Background(), "evolve", true)
+	require.NoError(t, err)
+
+	// 新版包多声明了 network 能力与一个新域名。
+	f.rewriteManifest(t, grantsSpec{id: "evolve", permissions: []string{"feeds:read", "network"}, hosts: []string{"example.com", "api.example.org"}})
+	f.catalog(t)
+
+	grants := f.getGrants(t, "evolve")
+	require.True(t, grants.ConsentRequired, "新增了声明权限，要重新确认")
+	require.Equal(t, []string{"feeds:read"}, grants.Granted, "旧授权行保留")
+	require.ElementsMatch(t, []string{"feeds:read", "network"}, grants.Declared)
+	require.ElementsMatch(t, []string{"example.com", "api.example.org"}, grants.HostsDeclared)
+}
+
+// ⑪ 内置插件恒 ConsentRequired=false，不走进出授权门禁。
+func TestPluginGrants_内置插件不需要确认(t *testing.T) {
+	reg := plugin.NewRegistry()
+	p := fakePluginWithAction{
+		meta:   plugin.Meta{ID: "builtin-demo", Name: "Builtin", Builtin: true, Permissions: []string{"feeds:read"}},
+		action: fakeAction{id: "log"},
+	}
+	require.NoError(t, reg.Register(p))
+	svc := service.NewPluginService(reg, newFakePluginRepo(), newSettingsStub(),
+		service.WithPluginGrantRepo(repository.NewPluginGrantRepository(testutil.NewTestDB(t))))
+	grants, ok := svc.(service.PluginGrantsService)
+	require.True(t, ok)
+
+	result, err := grants.PluginGrants(context.Background(), "builtin-demo")
+	require.NoError(t, err)
+	require.True(t, result.Builtin)
+	require.False(t, result.ConsentRequired)
 }

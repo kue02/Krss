@@ -30,6 +30,8 @@ func idPtrToString(id *int64) *string {
 
 type errorResponse struct {
 	Error string `json:"error"`
+	// Code 机器可识别的错误标识（可选；前端优先按 code 判断，不匹配文案）。
+	Code string `json:"code,omitempty"`
 }
 
 type importStartedResponse struct {
@@ -69,6 +71,10 @@ func writeServiceError(c echo.Context, err error) error {
 		return c.JSON(http.StatusNotFound, errorResponse{Error: "plugin not found"})
 	case errors.Is(err, service.ErrPluginDisabled):
 		return c.JSON(http.StatusConflict, errorResponse{Error: "plugin disabled"})
+	// 启用门禁：非内置插件还没确认当前声明的权限（首次启用 / 市场更新新增权限）→ 409，
+	// code=plugin_consent_required，前端据此弹权限确认。
+	case errors.Is(err, service.ErrPluginConsentRequired):
+		return c.JSON(http.StatusConflict, errorResponse{Error: "plugin consent required", Code: "plugin_consent_required"})
 	// 卸载内置插件：409 + 一句能给用户看的中文口径（只能停用）。
 	case errors.Is(err, service.ErrPluginBuiltinCannotUninstall):
 		return c.JSON(http.StatusConflict, errorResponse{Error: err.Error()})

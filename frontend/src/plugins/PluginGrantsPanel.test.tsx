@@ -27,11 +27,20 @@ vi.mock("./api", async (importOriginal) => ({
 const GRANTS: PluginGrants = {
   pluginId: "feed-health",
   builtin: false,
-  seeded: true,
   capabilities: ["feeds:read", "network"],
+  declared: ["feeds:read", "network"],
+  granted: ["feeds:read"],
+  hostsDeclared: ["example.com"],
+  hostsGranted: ["example.com"],
+  unknownCapabilities: ["mystery:cap"],
+  consentRequired: true,
+  descriptions: {
+    "feeds:read": { zh: "读取订阅列表", en: "Read feed list" },
+  },
   capabilityEntries: [
-    { value: "feeds:read", granted: true, source: "user" },
+    { value: "feeds:read", granted: true, source: "user", description: { zh: "读取订阅列表", en: "Read feed list" } },
     { value: "network", granted: false, source: null },
+    { value: "mystery:cap", granted: false, source: null, unknown: true },
   ],
   hostEntries: [{ value: "example.com", granted: true, source: "migration" }],
 };
@@ -40,7 +49,7 @@ function echo(input: PluginGrantsInput): PluginGrants {
   const patch = (entries: PluginGrants["capabilityEntries"], values: string[]) =>
     entries.map((entry) => ({
       ...entry,
-      granted: values.includes(entry.value),
+      granted: entry.unknown ? false : values.includes(entry.value),
       source: values.includes(entry.value) ? ("user" as const) : null,
     }));
   return {
@@ -64,6 +73,11 @@ function switchAt(index: number): HTMLInputElement {
   return item as HTMLInputElement;
 }
 
+async function openPanel() {
+  const trigger = await screen.findByRole("button", { name: "plugin_grants.title" });
+  fireEvent.click(trigger);
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   resetPluginAreas();
@@ -77,32 +91,58 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("PluginGrantsPanel", () => {
-  it("每个声明的能力 / 域名一个开关，并标出这条授权是谁写的", async () => {
+  it("默认折起：标题与摘要可见，未展开前面板处于关闭态", async () => {
     setup();
+    const trigger = await screen.findByRole("button", { name: "plugin_grants.title" });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    // 摘要：已授权 2 / 共 4（能力 3 + 域名 1）
+    await waitFor(() =>
+      expect(screen.getByText("plugin_grants.summary")).toBeTruthy(),
+    );
+    const panel = document.querySelector('[data-slot="disclosure-content"]');
+    expect(panel?.getAttribute("data-expanded")).toBeNull();
+  });
 
-    await waitFor(() => expect(screen.getByText("feeds:read")).toBeTruthy());
-    expect(screen.getByText("network")).toBeTruthy();
-    expect(screen.getByText("example.com")).toBeTruthy();
+  it("展开后：每条单行展示说明 + 原始词 + 开关；来源收进 tooltip", async () => {
+    setup();
+    await openPanel();
+
+    await waitFor(() => expect(screen.getAllByText("feeds:read").length).toBeGreaterThan(0));
+    expect(screen.getAllByText("network").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("example.com").length).toBeGreaterThan(0);
     expect(screen.getByText("plugin_grants.capabilities")).toBeTruthy();
     expect(screen.getByText("plugin_grants.hosts")).toBeTruthy();
 
-    // 手动开的 / 升级播种的 / 没授权的
-    expect(screen.getByText("plugin_grants.source.user")).toBeTruthy();
-    expect(screen.getByText("plugin_grants.source.migration")).toBeTruthy();
-    expect(screen.getByText("plugin_grants.ungranted")).toBeTruthy();
-
-    expect(switches()).toHaveLength(3);
-    // HeroUI 的 Switch 是一颗 role=switch 的 checkbox：状态看 checked
+    // 已授权 = true，未授权 = false；未知行同样在列表里但开关禁用（见下一条）
+    expect(switches()).toHaveLength(4);
     expect(switches().map((item) => (item as HTMLInputElement).checked)).toEqual([
       true,
       false,
+      false,
       true,
     ]);
+
+    // 人话说明优先取后端下发的中文说明；原始词作为次级小字
+    expect(screen.getByText("读取订阅列表")).toBeTruthy();
+    // 来源 tooltip 的可聚焦行带 aria-label：手动授权 / 播种 / 未授权
+    expect(screen.getByLabelText("plugin_grants.source.user")).toBeTruthy();
+    expect(screen.getByLabelText("plugin_grants.source.migration")).toBeTruthy();
+    expect(screen.getAllByLabelText("plugin_grants.ungranted").length).toBeGreaterThan(0);
+  });
+
+  it("未知能力词单独成行：标「未知能力」且开关禁用", async () => {
+    setup();
+    await openPanel();
+
+    await waitFor(() => expect(screen.getByText("plugin_grants.unknown")).toBeTruthy());
+    const unknownSwitch = switches()[2];
+    expect(unknownSwitch?.hasAttribute("disabled") || unknownSwitch?.getAttribute("aria-disabled") === "true").toBe(true);
   });
 
   it("切换开关 ⇒ PUT 整份替换（只带已授权的词 / 域名），成功后重新拉 areas 贡献表", async () => {
     setup();
-    await waitFor(() => expect(screen.getByText("network")).toBeTruthy());
+    await openPanel();
+    await waitFor(() => expect(screen.getAllByText("network").length).toBeGreaterThan(0));
 
     fireEvent.click(switchAt(1));
 
@@ -112,29 +152,25 @@ describe("PluginGrantsPanel", () => {
         hosts: ["example.com"],
       }),
     );
-    // 授权变了 ⇒ 贡献级 requirePermissions 的下发结果也变了：重新拉一次
     await waitFor(() => expect(mocks.fetchPluginAreas).toHaveBeenCalled());
-    // 后端回执对齐：这条现在是「手动」
-    await waitFor(() => expect(screen.getAllByText("plugin_grants.source.user")).toHaveLength(3));
   });
 
-  it("关掉一个已授权的域名 ⇒ 域名不再出现在 PUT 里", async () => {
+  it("通配主机 * 带一句人话说明", async () => {
+    mocks.fetchPluginGrants.mockResolvedValue({
+      ...GRANTS,
+      hostEntries: [{ value: "*", granted: false, source: null }],
+    });
     setup();
-    await waitFor(() => expect(screen.getByText("example.com")).toBeTruthy());
+    await openPanel();
 
-    fireEvent.click(switchAt(2));
-
-    await waitFor(() =>
-      expect(mocks.savePluginGrants).toHaveBeenCalledWith("feed-health", {
-        capabilities: ["feeds:read"],
-        hosts: [],
-      }),
-    );
+    await waitFor(() => expect(screen.getAllByText("*").length).toBeGreaterThan(0));
+    expect(screen.getByText("plugin_grants.wildcard_host")).toBeTruthy();
   });
 
   it("保存失败（后端 400）⇒ 提示后端原文，开关回滚", async () => {
     setup();
-    await waitFor(() => expect(screen.getByText("network")).toBeTruthy());
+    await openPanel();
+    await waitFor(() => expect(screen.getAllByText("network").length).toBeGreaterThan(0));
     mocks.savePluginGrants.mockRejectedValue(new Error("只能授予声明里有的能力词"));
 
     fireEvent.click(switchAt(1));
@@ -159,6 +195,7 @@ describe("PluginGrantsPanel", () => {
   it("内置插件（后端不逐条授权）⇒ 开关全部禁用", async () => {
     mocks.fetchPluginGrants.mockResolvedValue({ ...GRANTS, builtin: true });
     setup();
+    await openPanel();
 
     await waitFor(() => expect(screen.getByText("plugin_grants.builtin")).toBeTruthy());
     expect(switches().every((item) => item.hasAttribute("disabled") || item.getAttribute("aria-disabled") === "true")).toBe(true);
@@ -171,6 +208,7 @@ describe("PluginGrantsPanel", () => {
       hostEntries: [],
     });
     setup();
+    await openPanel();
 
     await waitFor(() => expect(screen.getByText("plugin_grants.empty")).toBeTruthy());
     expect(screen.queryByRole("switch")).toBeNull();

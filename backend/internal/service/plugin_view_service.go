@@ -24,7 +24,6 @@ func (s *pluginService) Views(ctx context.Context) []plugin.View {
 		}
 	}
 	s.ensureExternal(ctx)
-	s.ensurePluginGrantsSeeded(ctx)
 	views := s.registry.AllViews()
 	if s.grants == nil {
 		return views

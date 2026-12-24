@@ -996,6 +996,17 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	if manifest.Transport != plugin.TransportHTTP {
 		return "", fmt.Errorf("%w：transport=%q 不支持（v1 只有 http）", ErrPluginPackageInvalid, manifest.Transport)
 	}
+	// 权限词校验：内部词 settings 允许（插件读写自身设置用，不是可授予能力）；其余必须在 SDK 词表内，
+	// 未知词直接拒收。磁盘上已有的存量插件走 readManifestLocked，不在这里拦，保持存量不动。
+	for _, perm := range manifest.Permissions {
+		perm = strings.TrimSpace(perm)
+		if perm == "" || perm == plugin.PermissionSettings {
+			continue
+		}
+		if !plugin.IsValidPermission(perm) {
+			return "", fmt.Errorf("%w：未知权限词 %q", ErrPluginPackageInvalid, perm)
+		}
+	}
 	if meta, ok := h.registry.Meta(manifest.ID); ok && meta.Builtin {
 		return "", fmt.Errorf("%w：id %s 是内置插件，不能覆盖", ErrPluginPackageExists, manifest.ID)
 	}

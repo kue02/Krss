@@ -11,8 +11,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync/atomic"
-	"time"
 
 	"github.com/kue02/krss/sdk/model"
 	"github.com/kue02/krss/sdk/plugin"
@@ -108,10 +106,6 @@ type pluginService struct {
 	sites *SiteCredentialService
 	// grants 插件授权（K0 · F3，迁移 51 的 plugin_grants 表）。nil = 退回「声明即放行」的旧行为。
 	grants repository.PluginGrantRepository
-	// grantsChecked 进程内不再需要播种（没有挂起的存量插件）之后置位，省掉每次调用的查询。
-	grantsChecked atomic.Bool
-	// grantsLastTry 上一次给「挂起的存量插件」找 manifest 的时刻（限频，别让每次调用都扫盘）。
-	grantsLastTry atomic.Int64
 }
 
 // InvokeEntryReader / InvokeFeedReader / InvokeFilterReader 是界面直调需要的只读能力。
@@ -206,13 +200,6 @@ func NewPluginService(registry *plugin.Registry, plugins repository.PluginReposi
 		opt(svc)
 	}
 	svc.net = svc.newPluginNetService()
-	// K0 · F3：「存量」快照必须在任何同步之前落下 —— 同步会把新发现的插件落库，
-	// 晚一步就会把新插件误当成存量（见 snapshotLegacyPlugins）。
-	if svc.grants != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		svc.snapshotLegacyPlugins(ctx)
-		cancel()
-	}
 	return svc
 }
 
@@ -228,7 +215,6 @@ func (s *pluginService) PluginNetAudit(pluginID string, limit int) []PluginNetAu
 // （与 DataTokenResolver 同一套做法）：只有真实现有它，不往 PluginService 接口上加方法，
 // 免得逼所有 mock 跟着改（本批在多棵树上并行，少动接口少冲突）。
 func (s *pluginService) PluginNet(ctx context.Context, pluginID string, req PluginNetRequest) (PluginNetResponse, error) {
-	s.ensurePluginGrantsSeeded(ctx)
 	if s.net == nil {
 		s.net = s.newPluginNetService()
 	}
@@ -447,7 +433,6 @@ func (s *pluginService) Catalog(ctx context.Context) ([]plugin.CatalogItem, erro
 		return nil, err
 	}
 	s.ensureExternal(ctx)
-	s.ensurePluginGrantsSeeded(ctx)
 	items := s.registry.Catalog()
 	if s.host != nil {
 		s.host.Decorate(items)
@@ -483,6 +468,15 @@ func (s *pluginService) ensureExternal(ctx context.Context) {
 	}
 }
 
+// ensureGrantsReady 读授权前把内置 / 外部清单对齐（幂等；失败不挡读，退化成注册表默认值并留日志）。
+func (s *pluginService) ensureGrantsReady(ctx context.Context) {
+	if err := s.ensureBuiltin(ctx); err != nil {
+		logger.Warn("plugin grants ensure builtin failed",
+			"module", "service", "action", "grants", "resource", "plugin", "result", "degraded", "error", err)
+	}
+	s.ensureExternal(ctx)
+}
+
 // isExternal 这个 id 是不是外部插件（磁盘上有 manifest，或宿主正看护它）。
 func (s *pluginService) isExternal(id string) bool {
 	return s.host != nil && s.host.Has(id)
@@ -495,6 +489,18 @@ func (s *pluginService) SetEnabled(ctx context.Context, id string, enabled bool)
 	s.ensureExternal(ctx)
 	external := s.isExternal(id)
 	if enabled {
+		// 启用门禁（迁移 52）：外部插件还有未确认过的声明权限时不许直接启用 ——
+		// 返回 ErrPluginConsentRequired（409），前端先弹权限确认，全量授权后再回来启用。
+		// 没接授权仓储的旧路径不做门禁。
+		if external && s.grants != nil {
+			grants, err := s.PluginGrants(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if grants.ConsentRequired {
+				return nil, ErrPluginConsentRequired
+			}
+		}
 		// 外部插件停用时是「进程不在 + 注册表摘除」，所以先把它拉起来再改启停位。
 		if external {
 			if err := s.host.Start(ctx, id); err != nil {
@@ -776,7 +782,6 @@ func (s *pluginService) Contributions(ctx context.Context) map[plugin.Surface][]
 		}
 	}
 	s.ensureExternal(ctx)
-	s.ensurePluginGrantsSeeded(ctx)
 	all := s.registry.AllContributions()
 	if s.grants == nil {
 		return all
@@ -856,7 +861,6 @@ func (s *pluginService) Invoke(ctx context.Context, pluginID, actionID string, r
 	if !ok {
 		return plugin.InvokeResult{}, ErrPluginActionNotFound
 	}
-	s.ensurePluginGrantsSeeded(ctx)
 	contribution, found := findContribution(s.registry.PluginContributions(pluginID), req.Surface, actionID)
 	if !found {
 		// K0 · F1：统一形状的区域贡献（宿主渲染）走同一条路，surface = area。

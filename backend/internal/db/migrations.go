@@ -881,6 +881,16 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create plugin_grant_state table: %w", err)
 	}
 
+	// Migration 52: 插件权限同意态快照（consent）。
+	// 记录「用户已确认过的声明快照」规范化 JSON：{"capabilities":[...],"hosts":[...]}。
+	// 首次安装无快照 → 启用前要弹权限确认；市场更新新增声明权限 → 再确认；
+	// 声明未变的停用再启用 → 不再重复弹。旧的 legacy/seeded_at/user_saved_at 列随表保留，
+	// 新代码不再读写。
+	if err := addColumnIfMissing(db, "plugin_grant_state", "consent",
+		`ALTER TABLE plugin_grant_state ADD COLUMN consent TEXT NOT NULL DEFAULT ''`); err != nil {
+		return fmt.Errorf("add plugin_grant_state.consent column: %w", err)
+	}
+
 	return nil
 }
 

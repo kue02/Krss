@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   fetchPluginMarket: vi.fn(),
   searchPluginMarket: vi.fn(),
   installFromMarket: vi.fn(),
+  fetchPluginGrants: vi.fn(),
+  savePluginGrants: vi.fn(),
   fetchPluginSettings: vi.fn(),
   savePluginSettings: vi.fn(),
   fetchPluginMirrors: vi.fn(() => Promise.resolve({ enabled: true, prefixes: ["https://gh-proxy.com"] })),
@@ -57,6 +59,8 @@ vi.mock("@/plugins/api", () => ({
   fetchPluginMarket: mocks.fetchPluginMarket,
   searchPluginMarket: mocks.searchPluginMarket,
   installFromMarket: mocks.installFromMarket,
+  fetchPluginGrants: mocks.fetchPluginGrants,
+  savePluginGrants: mocks.savePluginGrants,
   fetchPluginSettings: mocks.fetchPluginSettings,
   savePluginSettings: mocks.savePluginSettings,
   fetchPluginMirrors: mocks.fetchPluginMirrors,
@@ -123,8 +127,42 @@ beforeEach(() => {
   mocks.installFromMarket.mockResolvedValue([]);
   mocks.fetchPluginSettings.mockResolvedValue({});
   mocks.savePluginSettings.mockResolvedValue({});
+  mocks.fetchPluginGrants.mockResolvedValue({
+    pluginId: "demo",
+    builtin: false,
+    declared: [],
+    granted: [],
+    hostsDeclared: [],
+    hostsGranted: [],
+    unknownCapabilities: [],
+    consentRequired: false,
+    descriptions: {},
+    capabilityEntries: [],
+    hostEntries: [],
+  });
+  mocks.savePluginGrants.mockResolvedValue({});
   mocks.useContributions.mockImplementation(() => []);
 });
+
+/** 一份「需要确认」的授权声明：两项能力 + 一个域名，均未授权。 */
+function consentGrants(id: string) {
+  return {
+    pluginId: id,
+    builtin: false,
+    declared: ["feeds:read", "network"],
+    granted: [],
+    hostsDeclared: ["example.com"],
+    hostsGranted: [],
+    unknownCapabilities: [],
+    consentRequired: true,
+    descriptions: {},
+    capabilityEntries: [
+      { value: "feeds:read", granted: false, source: null },
+      { value: "network", granted: false, source: null },
+    ],
+    hostEntries: [{ value: "example.com", granted: false, source: null }],
+  };
+}
 
 describe("设置 → 插件（55-8）", () => {
   it("卡片标题走插件字典：title 是 {$t} 引用时按当前语言解析，缺省回落 name（审查 P2-10）", async () => {
@@ -179,6 +217,107 @@ describe("设置 → 插件（55-8）", () => {
       expect(mocks.setPluginEnabled).toHaveBeenCalledWith("demo", true),
     );
     expect(await screen.findByText("plugins.enabled")).toBeTruthy();
+  });
+
+  it("外部插件首次启用：先弹权限确认，取消则保持停用且不写授权", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({ id: "demo-ext", name: "Demo Ext", builtin: false, transport: "http", enabled: false }),
+    ]);
+    mocks.fetchPluginGrants.mockResolvedValue(consentGrants("demo-ext"));
+    render(<PluginsSettings />);
+    await screen.findByText("Demo Ext");
+
+    fireEvent.click(screen.getByRole("switch"));
+
+    await screen.findByText("plugins.consent_title");
+    expect(screen.getAllByText("feeds:read").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("network").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("example.com").length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByText("plugins.consent_cancel"));
+
+    await waitFor(() => expect(mocks.setPluginEnabled).not.toHaveBeenCalled());
+    expect(mocks.savePluginGrants).not.toHaveBeenCalled();
+  });
+
+  it("确认弹窗点「允许并启用」：先全量保存声明授权，再启用", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({ id: "demo-ext", name: "Demo Ext", builtin: false, transport: "http", enabled: false }),
+    ]);
+    mocks.fetchPluginGrants.mockResolvedValue(consentGrants("demo-ext"));
+    mocks.savePluginGrants.mockResolvedValue(consentGrants("demo-ext"));
+    render(<PluginsSettings />);
+    await screen.findByText("Demo Ext");
+
+    fireEvent.click(screen.getByRole("switch"));
+    await screen.findByText("plugins.consent_title");
+    fireEvent.click(screen.getByText("plugins.consent_confirm"));
+
+    await waitFor(() =>
+      expect(mocks.savePluginGrants).toHaveBeenCalledWith("demo-ext", {
+        capabilities: ["feeds:read", "network"],
+        hosts: ["example.com"],
+      }),
+    );
+    await waitFor(() => expect(mocks.setPluginEnabled).toHaveBeenCalledWith("demo-ext", true));
+  });
+
+  it("停用后再启用（声明未变）：不弹窗，直接启用", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({ id: "demo-ext", name: "Demo Ext", builtin: false, transport: "http", enabled: false }),
+    ]);
+    mocks.fetchPluginGrants.mockResolvedValue({ ...consentGrants("demo-ext"), consentRequired: false });
+    render(<PluginsSettings />);
+    await screen.findByText("Demo Ext");
+
+    fireEvent.click(screen.getByRole("switch"));
+
+    await waitFor(() => expect(mocks.setPluginEnabled).toHaveBeenCalledWith("demo-ext", true));
+    expect(mocks.savePluginGrants).not.toHaveBeenCalled();
+  });
+
+  it("市场安装后插件仍停用且需要确认：自动打开确认弹窗", async () => {
+    mocks.fetchPlugins.mockResolvedValue([]);
+    mocks.fetchPluginMarket.mockResolvedValue([
+      {
+        id: "bark",
+        name: "Bark 推送",
+        description: "",
+        version: "0.0.1",
+        tier: "official",
+        permissions: ["network"],
+        hosts: ["bilibili.com"],
+        platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 1 } },
+        installed: false,
+        updateAvailable: false,
+      },
+    ]);
+    mocks.installFromMarket.mockResolvedValue([
+      plugin({ id: "bark", name: "Bark 推送", builtin: false, transport: "http", enabled: false }),
+    ]);
+    mocks.fetchPluginGrants.mockResolvedValue({
+      pluginId: "bark",
+      builtin: false,
+      declared: ["network"],
+      granted: [],
+      hostsDeclared: ["bilibili.com"],
+      hostsGranted: [],
+      unknownCapabilities: [],
+      consentRequired: true,
+      descriptions: {},
+      capabilityEntries: [{ value: "network", granted: false, source: null }],
+      hostEntries: [{ value: "bilibili.com", granted: false, source: null }],
+    });
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("Bark 推送");
+    fireEvent.click(screen.getByText("plugins.market_install"));
+    await screen.findByText("plugins.install_permissions");
+    fireEvent.click(screen.getByText("actions.confirm"));
+
+    await waitFor(() => expect(mocks.installFromMarket).toHaveBeenCalledWith("bark", "0.0.1"));
+    await waitFor(() => expect(screen.getByText("plugins.consent_title")).toBeTruthy());
   });
 
   it("添加插件：选 zip 后调用上传并用返回清单刷新", async () => {
@@ -450,8 +589,8 @@ describe("设置 → 插件（55-8）", () => {
 
     // 先弹安装确认：亮出权限与代抓主机，点「确认」才真正安装
     await screen.findByText("plugins.install_permissions");
-    expect(screen.getByText("network")).toBeTruthy();
-    expect(screen.getByText("bilibili.com")).toBeTruthy();
+    expect(screen.getAllByText("network").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("bilibili.com").length).toBeGreaterThan(0);
     fireEvent.click(screen.getByText("actions.confirm"));
 
     await waitFor(() =>

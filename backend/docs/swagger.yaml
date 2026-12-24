@@ -418,6 +418,9 @@ definitions:
     type: object
   internal_handler.errorResponse:
     properties:
+      code:
+        description: Code 机器可识别的错误标识（可选；前端优先按 code 判断，不匹配文案）。
+        type: string
       error:
         type: string
     type: object
@@ -2332,15 +2335,23 @@ definitions:
         description: Builtin 内置插件随二进制分发，视为已授予其声明的全部能力（不做逐条授权）。
         type: boolean
       capabilities:
-        description: Capabilities 宿主能力词表（可授予的词，按宿主设施命名）。
+        description: Capabilities 宿主能力词表（可授予的词，全量，供展示）。
         items:
           type: string
         type: array
+      consentRequired:
+        description: ConsentRequired 当前声明还有未被已确认快照覆盖的项（内置插件恒 false）。
+        type: boolean
       declared:
-        description: Declared 插件 manifest 声明的能力词（申请）。
+        description: Declared 插件 manifest 声明的已知能力词（申请；不含内部词 settings 与未知词）。
         items:
           type: string
         type: array
+      descriptions:
+        additionalProperties:
+          $ref: '#/definitions/plugin.PermissionText'
+        description: Descriptions 全量宿主词表的中英人话说明（词 → {zh, en}），由宿主下发，插件不可覆盖。
+        type: object
       granted:
         description: Granted 已授权的能力词。
         items:
@@ -2358,15 +2369,17 @@ definitions:
         type: array
       pluginId:
         type: string
-      seeded:
-        description: Seeded 这个库是否已经做过升级播种（没做过 = 全新库 / 播种失败，全部按默认关）。
-        type: boolean
       sources:
         additionalProperties:
           type: string
         description: Sources 每条授权的来源：key = "capability:<词>" / "host:<域名>"，值 = migration
           | user。
         type: object
+      unknownCapabilities:
+        description: UnknownCapabilities 声明里既不在宿主词表内、也不是内部词 settings 的能力词（面板标「未知能力」，禁授权）。
+        items:
+          type: string
+        type: array
     type: object
   krss_backend_internal_service.PluginNetAuditEntry:
     properties:
@@ -3190,6 +3203,13 @@ definitions:
       label:
         type: string
       value:
+        type: string
+    type: object
+  plugin.PermissionText:
+    properties:
+      en:
+        type: string
+      zh:
         type: string
     type: object
   plugin.RowAction:
@@ -4260,6 +4280,10 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/internal_handler.pluginCatalogResponse'
+        "409":
+          description: 需要先确认插件权限（code=plugin_consent_required，前端弹权限确认）
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
       summary: 启用 / 停用一个插件
       tags:
       - plugins
