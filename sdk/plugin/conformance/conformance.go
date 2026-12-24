@@ -108,7 +108,9 @@ func (c *checker) checkMeta(meta plugin.Meta) {
 	seen := make(map[string]bool, len(meta.Permissions))
 	for _, perm := range meta.Permissions {
 		c.check()
-		if !plugin.IsValidPermission(perm) {
+		// 宿主把声明词裁空白后才进授权链路（declaredPluginGrants / effectivePermissions），契约自检同一口径；
+		// 裁完是空串 / 仍不是能力词的照旧报，重复声明仍按原样词判。
+		if !plugin.IsValidPermission(strings.TrimSpace(perm)) {
 			c.fail("Meta.Permissions 里的 %q 不是宿主能力词（词表：%s）", perm, strings.Join(plugin.PermissionWords(), " / "))
 			continue
 		}
@@ -147,7 +149,7 @@ func (c *checker) checkAreas(meta plugin.Meta, areas []plugin.AreaContribution, 
 	}
 	declared := make(map[string]bool, len(meta.Permissions))
 	for _, perm := range meta.Permissions {
-		declared[perm] = true
+		declared[strings.TrimSpace(perm)] = true
 	}
 	normalized := plugin.NormalizeAreaContributions(meta.ID, areas, meta.Permissions)
 	kept := make(map[string]bool, len(normalized))
@@ -175,9 +177,10 @@ func (c *checker) checkAreas(meta plugin.Meta, areas []plugin.AreaContribution, 
 		}
 		for _, perm := range item.RequirePermissions {
 			c.check()
-			if !plugin.IsValidPermission(perm) {
+			word := strings.TrimSpace(perm)
+			if !plugin.IsValidPermission(word) {
 				c.fail("area 贡献 %q 的 requirePermissions %q 不是宿主能力词", item.ID, perm)
-			} else if !declared[perm] {
+			} else if !declared[word] {
 				c.fail("area 贡献 %q 要求 %q，但 Meta.Permissions 没声明它", item.ID, perm)
 			}
 		}
@@ -202,7 +205,8 @@ func (c *checker) checkAreas(meta plugin.Meta, areas []plugin.AreaContribution, 
 			}
 			for _, perm := range row.RequirePermissions {
 				c.check()
-				if !plugin.IsValidPermission(perm) || !declared[perm] {
+				word := strings.TrimSpace(perm)
+				if !plugin.IsValidPermission(word) || !declared[word] {
 					c.fail("area 贡献 %q 的行内动作 %q 要求 %q，但它不是该插件声明的能力词", item.ID, row.ID, perm)
 				}
 			}
@@ -295,12 +299,15 @@ func (c *checker) checkCapabilities(ctx context.Context, p plugin.Plugin, meta p
 	}
 	declared := make(map[string]bool, len(meta.Permissions))
 	for _, perm := range meta.Permissions {
-		declared[perm] = true
+		declared[strings.TrimSpace(perm)] = true
 	}
 	seen := make(map[string]bool)
 	for _, key := range host.Keys() {
 		c.check()
-		if strings.TrimSpace(key) == "" {
+		// 宿主 capabilityPermission 先裁空白再认 key，契约自检同一口径；裁完是空串 / 仍不是能力词 /
+		// 裁后没在 Meta.Permissions 里声明的照旧报（不放宽），重复登记仍按原样 key 判。
+		word := strings.TrimSpace(key)
+		if word == "" {
 			c.fail("登记了一个空的能力 key")
 			continue
 		}
@@ -308,16 +315,16 @@ func (c *checker) checkCapabilities(ctx context.Context, p plugin.Plugin, meta p
 			c.fail("能力 key %q 重复登记", key)
 		}
 		seen[key] = true
-		switch key {
+		switch word {
 		case plugin.CapabilityKeyEntryProcess, plugin.CapabilityKeyRenderDecorate:
 			// 宿主在固定时机调用的内部能力：由宿主包成注册表项，不走插件页授权。
 			continue
 		}
-		if !plugin.IsValidPermission(key) {
+		if !plugin.IsValidPermission(word) {
 			c.fail("能力 key %q 宿主不认识（可派发的能力词：%s）", key, strings.Join(plugin.CapabilityWords(), " / "))
 			continue
 		}
-		if !declared[key] {
+		if !declared[word] {
 			c.fail("登记了能力 %q，但 Meta.Permissions 没声明它", key)
 		}
 	}
