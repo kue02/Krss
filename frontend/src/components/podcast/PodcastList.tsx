@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { EntryListHeader } from "@/components/entry-list/EntryListHeader";
 import { MobileDocumentHeader } from "@/components/layout/MobileDocumentHeader";
 import { useEntryListScrollSurface } from "@/components/entry-list/scroll-surface";
+import { useBottomScrollBlank } from "@/components/entry-list/useBottomScrollBlank";
 import { useViewRefresh } from "@/hooks/useViewRefresh";
 import { HeadphonesIcon } from "@/components/ui/icons";
 import { MobileEntryActions } from "@/components/mobile/MobileEntryActions";
@@ -103,6 +104,16 @@ export function PodcastList({
   const lastLocateSeqRef = useRef(0);
 
   const entries = useMemo(() => flattenUniqueEntries(data?.pages), [data]);
+  const entriesKey = useMemo(
+    () => entries.map((entry) => entry.id).join("\u0000"),
+    [entries],
+  );
+  const bottomBlank = useBottomScrollBlank({
+    scrollRef: scrollContainerRef,
+    documentScroll: usesDocumentScroll,
+    hasNextPage: Boolean(hasNextPage),
+    depsKey: entriesKey,
+  });
   const feedsMap = useMemo(() => {
     const map = new Map<string, Feed>();
     for (const feed of feeds) map.set(feed.id, feed);
@@ -316,6 +327,13 @@ export function PodcastList({
           <div className="flex items-center justify-center py-6">
             <div className="size-6 animate-spin rounded-full border-2 border-muted-foreground/20 border-t-muted-foreground/60" />
           </div>
+        )}
+        {bottomBlank > 0 && (
+          <div
+            aria-hidden="true"
+            data-testid="scroll-bottom-blank"
+            style={{ height: bottomBlank }}
+          />
         )}
       </div>
 

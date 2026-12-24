@@ -136,6 +136,13 @@ func (s *freeChannelScheduler) tryReserve(channel string, now time.Time) bool {
 	return true
 }
 
+// coolingDown 判断通道是否处于失败冷却期（不是短时限速/并发占用）。
+func (s *freeChannelScheduler) coolingDown(channel string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return now.Before(s.stateFor(channel).cooldownUntil)
+}
+
 // release 释放一次尝试占用的并发槽。
 func (s *freeChannelScheduler) release(channel string) {
 	s.mu.Lock()

@@ -718,6 +718,11 @@ export function AppearanceSettings() {
   const contentPanelBackground = useUISettingKey("contentPanelBackground");
   // 头部「已读」按钮左键执行哪个动作：all=全部标记已读（默认）/ above=可视区域以上标为已读
   const markReadAction = useUISettingKey("markReadAction");
+  // 视频 / 播客：播完再标已读（默认开）
+  const videoMarkReadOnFinish =
+    useUISettingKey("videoMarkReadOnFinish") !== false;
+  const podcastMarkReadOnFinish =
+    useUISettingKey("podcastMarkReadOnFinish") !== false;
   // 2026-10-09 改法 A：按视图「滚动标已读」合并成一行四档 —— 四档的读写都收在 hook 里
   const { perViewChoice: scrollReadPerViewChoice, setPerViewChoice } =
     useScrollReadSetting();
@@ -2222,7 +2227,41 @@ export function AppearanceSettings() {
                       />
                     </SettingRow>
                     )}
+                    <SettingRow
+                      label={t("appearance_view.mark_read_on_finish")}
+                      hint={t("appearance_view.mark_read_on_finish_hint")}
+                    >
+                      <SegmentedControl
+                        className="shrink-0"
+                        value={videoMarkReadOnFinish ? "on" : "off"}
+                        onValueChange={(value) =>
+                          setUISetting("videoMarkReadOnFinish", value === "on")
+                        }
+                        options={[
+                          { value: "on", label: t("appearance_view.on") },
+                          { value: "off", label: t("appearance_view.off") },
+                        ]}
+                      />
+                    </SettingRow>
                   </>
+                )}
+                {view === "podcast" && (
+                  <SettingRow
+                    label={t("appearance_view.mark_read_on_finish")}
+                    hint={t("appearance_view.mark_read_on_finish_hint")}
+                  >
+                    <SegmentedControl
+                      className="shrink-0"
+                      value={podcastMarkReadOnFinish ? "on" : "off"}
+                      onValueChange={(value) =>
+                        setUISetting("podcastMarkReadOnFinish", value === "on")
+                      }
+                      options={[
+                        { value: "on", label: t("appearance_view.on") },
+                        { value: "off", label: t("appearance_view.off") },
+                      ]}
+                    />
+                  </SettingRow>
                 )}
                 {/* 2026-10-09 改法 A（用户拍板）：原来两行（滚动标已读 / 已读判定）合并成一行四档 ——
                     ① 不再要求先去通用选「按视图单独设」才显示（那一道强制取消了）；

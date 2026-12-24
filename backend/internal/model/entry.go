@@ -30,6 +30,12 @@ type Entry struct {
 	EnclosureURL    *string
 	EnclosureType   *string
 	DurationSeconds *int
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	// TranscriptSources 是单集 RSS <podcast:transcript> 声明的字幕来源（迁移 50）。
+	// 只在入库时写入 podcast_transcript_sources 表，不参与列表 SELECT 扫描。
+	TranscriptSources []PodcastTranscriptSource
+	// HasTranscript 列表查询时由 EXISTS 子查询带出：该集是否自带 feed 字幕来源。
+	// 只用于列表上的字幕角标，不落库；详情/刷新路径不填。
+	HasTranscript bool
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }

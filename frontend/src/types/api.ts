@@ -218,6 +218,8 @@ export interface Entry {
   /** 播客音频地址（issue #13）；普通条目为空 */
   enclosureUrl?: string;
   enclosureType?: string;
+  /** RSS 里自带 <podcast:transcript> 字幕来源（列表字幕角标） */
+  hasTranscript?: boolean;
   author?: string;
   publishedAt?: string;
   read: boolean;
@@ -318,4 +320,158 @@ export interface PodcastProgressItem {
 
 export interface PodcastProgressResponse {
   progress: Record<string, PodcastProgressItem>;
+}
+
+export interface PodcastTranscriptSource {
+  url: string;
+  type: string;
+  language?: string;
+  rel?: string;
+}
+
+export interface PodcastTranscriptSegment {
+  start: number;
+  end: number;
+  text: string;
+  speaker?: string;
+}
+
+export interface PodcastTranscript {
+  entryId: string;
+  source: "feed" | "generated" | string;
+  format: string;
+  language: string;
+  text: string;
+  segments: PodcastTranscriptSegment[];
+  model?: string;
+  provider?: string;
+  updatedAt: string;
+}
+
+export interface PodcastTranscriptJob {
+  entryId: string;
+  status: "processing" | "failed" | string;
+  engine: string;
+  step: string;
+  progress: number;
+  error?: string;
+  language?: string;
+  model?: string;
+  provider?: string;
+  startedAt: string;
+  updatedAt: string;
+}
+
+export interface PodcastTranscriptVariant {
+  source: "feed" | "generated" | string;
+  format: string;
+  language: string;
+  segmentCount: number;
+  updatedAt: string;
+}
+
+export interface PodcastTranscriptTranslation {
+  entryId: string;
+  source: string;
+  targetLang: string;
+  /** fast = 翻译（免费极速 / 单遍），polished = AI 语境精翻 */
+  mode: "fast" | "polished" | string;
+  /** 与字幕 segments 下标一一对齐 */
+  segments: string[];
+  text: string;
+  provider?: string;
+  model?: string;
+  /** false 表示取消时保存的部分译文，可继续翻译补齐；缺省视为完整 */
+  complete?: boolean;
+  updatedAt: string;
+}
+
+export interface PodcastTranscriptTranslationJob {
+  entryId: string;
+  status: "processing" | "failed" | string;
+  source: string;
+  targetLang: string;
+  mode: "fast" | "polished" | string;
+  step: string;
+  progress: number;
+  error?: string;
+  provider?: string;
+  model?: string;
+  /** 已译出的逐句快照（未译为空串），与字幕 segments 下标对齐，用于翻译中实时显示 */
+  segments?: string[];
+  startedAt: string;
+  updatedAt: string;
+}
+
+export interface PodcastTranscriptStatus {
+  entryId: string;
+  transcript: PodcastTranscript | null;
+  /** 已保存的字幕版本；feed 与 generated 同时存在时可切换 */
+  variants: PodcastTranscriptVariant[];
+  sources: PodcastTranscriptSource[];
+  job: PodcastTranscriptJob | null;
+  /** 当前字幕来源下已保存的译文（不同目标语言 / 模式） */
+  translations?: PodcastTranscriptTranslation[];
+  translationJob?: PodcastTranscriptTranslationJob | null;
+}
+
+export interface PodcastTranscriptProviderOption {
+  id: string;
+  name: string;
+  baseUrl?: string;
+  model?: string;
+}
+
+export interface PodcastTranscriptASRPreset {
+  id: string;
+  name: string;
+  protocol: string;
+  baseUrl: string;
+  defaultModel: string;
+  models: string[];
+  chunkSeconds?: number;
+  needsKey: boolean;
+}
+
+export interface PodcastTranscriptCloudConfig {
+  provider: string;
+  protocol: string;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+}
+
+export interface PodcastTranscriptOptions {
+  cloudReady: boolean;
+  activeProviderId?: string;
+  defaultCloudModel: string;
+  providers: PodcastTranscriptProviderOption[];
+  presets?: PodcastTranscriptASRPreset[];
+  cloudConfig?: PodcastTranscriptCloudConfig;
+  ffmpegAvailable: boolean;
+  localBinary?: string;
+  localModel?: string;
+  localReady: boolean;
+  localReason?: string;
+  /** 字幕翻译能力：「翻译」优先免费极速通道；「精翻」需要 AI 模型 */
+  translationFastReady?: boolean;
+  translationAIReady?: boolean;
+  translationModel?: string;
+}
+
+export interface PodcastTranscriptTranslationRequest {
+  targetLang: string;
+  mode: "fast" | "polished";
+}
+
+export interface PodcastTranscriptGenerationRequest {
+  engine: "cloud" | "local";
+  language?: string;
+  providerId?: string;
+  cloudModel?: string;
+  cloudProvider?: string;
+  cloudBaseUrl?: string;
+  cloudApiKey?: string;
+  localBinary?: string;
+  localModel?: string;
 }

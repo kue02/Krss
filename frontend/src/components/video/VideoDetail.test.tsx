@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry, Feed } from "@/types/api";
 
@@ -17,6 +17,11 @@ const summaryCalls = vi.hoisted(
   () => [] as Array<{ autoSummary: boolean; targetLanguage: string }>,
 );
 
+const markReadMock = vi.hoisted(() => ({
+  mutate: vi.fn(),
+  markReadOnFinish: true as boolean,
+}));
+
 const state = vi.hoisted(() => ({
   entry: null as Entry | null,
   feeds: [] as Feed[],
@@ -33,7 +38,7 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("@/hooks/useEntries", () => ({
   useEntry: () => ({ data: state.entry, isLoading: false }),
-  useMarkAsRead: () => ({ mutate: vi.fn() }),
+  useMarkAsRead: () => ({ mutate: markReadMock.mutate }),
   useMarkAsStarred: () => ({ mutate: vi.fn() }),
 }));
 
@@ -94,7 +99,11 @@ vi.mock("@/hooks/useAITranslation", () => ({
 }));
 
 vi.mock("@/hooks/useUISettings", () => ({
-  useUISettingKey: () => [],
+  useUISettingKey: (key: string) => {
+    if (key === "videoMarkReadOnFinish") return markReadMock.markReadOnFinish;
+    if (key === "iframeVideoHosts") return [];
+    return undefined;
+  },
 }));
 
 vi.mock("@/lib/use-authed-image", () => ({
@@ -115,7 +124,9 @@ vi.mock("@/components/ui/article-iframe", () => ({
 }));
 
 vi.mock("@/components/ui/article-video", () => ({
-  ArticleVideo: () => null,
+  ArticleVideo: ({ onEnded }: { onEnded?: () => void }) => (
+    <button data-testid="article-video-ended" onClick={() => onEnded?.()} />
+  ),
 }));
 
 vi.mock("@/components/video/BiliNativePlayer", () => ({
@@ -168,6 +179,8 @@ describe("VideoDetail 自动翻译 / 自动摘要接线", () => {
   beforeEach(() => {
     translateCalls.length = 0;
     summaryCalls.length = 0;
+    markReadMock.mutate.mockClear();
+    markReadMock.markReadOnFinish = true;
     state.entry = makeEntry();
     state.feeds = [feed];
     state.aiSettings = {
@@ -242,5 +255,29 @@ describe("VideoDetail 自动翻译 / 自动摘要接线", () => {
     render(<VideoDetail entryId="1" onBack={() => undefined} />);
     expect(screen.getByText("video.select_video")).toBeTruthy();
     expect(lastTranslateCall().autoTranslate).toBe(true);
+  });
+
+  it("默认「播完再标已读」：打开未读视频详情不标已读，播放结束才标", () => {
+    markReadMock.markReadOnFinish = true;
+    state.entry = makeEntry({ read: false, url: "https://example.com/a.mp4" });
+    render(<VideoDetail entryId="1" onBack={() => undefined} />);
+    expect(markReadMock.mutate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("article-video-ended"));
+    expect(markReadMock.mutate).toHaveBeenCalledWith({
+      id: "1",
+      read: true,
+      skipInvalidate: true,
+    });
+  });
+
+  it("关闭「播完再标已读」：恢复打开详情即标已读", () => {
+    markReadMock.markReadOnFinish = false;
+    state.entry = makeEntry({ read: false, url: "https://example.com/a.mp4" });
+    render(<VideoDetail entryId="1" onBack={() => undefined} />);
+    expect(markReadMock.mutate).toHaveBeenCalledWith({
+      id: "1",
+      read: true,
+      skipInvalidate: true,
+    });
   });
 });

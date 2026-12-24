@@ -35,6 +35,7 @@ func NewRouter(
 	backupHandler *handler.BackupHandler,
 	updateHandler *handler.UpdateHandler,
 	themeMarketplaceHandler *handler.ThemeMarketplaceHandler,
+	podcastTranscriptHandler *handler.PodcastTranscriptHandler,
 	authService service.AuthService,
 	staticDir string,
 	enableSwagger bool,
@@ -87,6 +88,10 @@ func NewRouter(
 	updateHandler.RegisterRoutes(api)
 	// 主题商店（VS Code Marketplace 主题搜索 + 导入，只取配色）
 	themeMarketplaceHandler.RegisterRoutes(api)
+	// 播客字幕（issue #13）：读取/拉取来源字幕 + 云端或本地 whisper.cpp 生成。
+	if podcastTranscriptHandler != nil {
+		podcastTranscriptHandler.RegisterRoutes(api)
+	}
 
 	// MCP 出向端点 /mcp：**不走 JWT** —— 它用长期 token（MCP 客户端只会带这个）
 	mcpEndpointHandler.RegisterRoutes(e)

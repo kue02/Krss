@@ -51,6 +51,7 @@ export interface ArticleVideoPlayerProps {
   onTimeUpdate?: ReactEventHandler<HTMLVideoElement>;
   onPlay?: ReactEventHandler<HTMLVideoElement>;
   onPause?: ReactEventHandler<HTMLVideoElement>;
+  onEnded?: ReactEventHandler<HTMLVideoElement>;
   qualityOptions?: VideoQualityOption[];
   qualityValue?: number;
   onSelectQuality?: (qn: number) => void;
@@ -196,6 +197,7 @@ export function ArticleVideoPlayer({
   onTimeUpdate,
   onPlay,
   onPause,
+  onEnded,
   dash,
 }: ArticleVideoPlayerProps) {
   const { ref: containerRef, inView } = useInViewNow<HTMLDivElement>(
@@ -554,6 +556,7 @@ export function ArticleVideoPlayer({
                   onTimeUpdate={onTimeUpdate}
                   onPlay={onPlay}
                   onPause={onPause}
+                  onEnded={onEnded}
                 />
               </Suspense>
             ) : (
@@ -566,6 +569,7 @@ export function ArticleVideoPlayer({
                 onTimeUpdate={onTimeUpdate}
                 onPlay={onPlay}
                 onPause={onPause}
+                onEnded={onEnded}
                 // 与 NextFlux 一致：不显示原生控件，用皮肤自带控制条
               />
             )}

@@ -1,8 +1,18 @@
 import { create } from "zustand";
-import { getPodcastProgress, savePodcastProgress } from "@/api";
+import {
+  getPodcastProgress,
+  savePodcastProgress,
+  updateEntryReadStatus,
+} from "@/api";
 import { queryClient } from "@/lib/queryClient";
 import { getProxiedAudioUrl, getProxiedImageUrl } from "@/lib/image-proxy";
 import { apiUrl } from "@/lib/server-url";
+import { patchEntriesReadStatus } from "@/hooks/useEntries";
+import { getUISettings } from "@/hooks/useUISettings";
+import {
+  deferUnreadRemovals,
+  patchDeferredEntry,
+} from "@/components/entry-list/deferred-removal";
 import type {
   Entry,
   Feed,
@@ -89,6 +99,8 @@ interface PodcastPlayerState {
   init: () => void;
   /** 播放某一集；同一集时等价于继续播放 */
   playEntry: (entry: Entry, feed?: Feed | null) => void;
+  /** 从指定秒数开始播放某一集（字幕点句跳转用）：同一集会 seek 并继续播放 */
+  playEntryAt: (entry: Entry, feed: Feed | null | undefined, seconds: number) => void;
   toggle: () => void;
   pause: () => void;
   seek: (seconds: number) => void;
@@ -207,6 +219,26 @@ export function isPodcastCompleted(
   if (!Number.isFinite(duration) || duration <= 0) return false;
   if (position <= 0) return false;
   return position >= duration - 5 || position / duration >= 0.98;
+}
+
+/**
+ * 播客播完自动标已读（默认开，设置项 podcastMarkReadOnFinish）。
+ * store 没有 React 上下文：同步更新 entry / entries / deferred 缓存与未读计数，
+ * 再调接口落盘（失败不打断播放，下次刷新会以服务端为准）。
+ */
+function markFinishedTrackRead(entryId: string | null): void {
+  if (!entryId) return;
+  if (getUISettings().podcastMarkReadOnFinish === false) return;
+  queryClient.setQueryData<Entry>(["entry", entryId], (old) =>
+    old && !old.read ? { ...old, read: true } : old,
+  );
+  patchEntriesReadStatus(queryClient, new Set([entryId]), true);
+  deferUnreadRemovals(queryClient, new Set([entryId]));
+  patchDeferredEntry(entryId, { read: true });
+  void queryClient.invalidateQueries({ queryKey: ["unreadCounts"] });
+  void updateEntryReadStatus(entryId, true).catch(() => {
+    // 标已读失败不打断播放
+  });
 }
 
 /** 列表 / 详情用的展示进度：正在播的那集用实时位置覆盖服务端进度 */
@@ -456,6 +488,8 @@ function ensureAudio(): HTMLAudioElement | null {
     });
     lastSavedAt = 0;
     saveProgress(true);
+    // 听完自动标已读（默认开；关闭则沿用详情页打开即读的旧逻辑）
+    markFinishedTrackRead(state.track?.entryId ?? null);
     // 自动续播：按当前模式挑下一集（定时关闭继续计时，到点会暂停下一集）
     const currentId = state.track?.entryId ?? null;
     const next = pickNextPodcastTrack({
@@ -521,19 +555,25 @@ function attachTrack(track: PodcastTrack, startAt: number): HTMLAudioElement | n
  * 开始播放一个已构建的 track（切换单集 / 自动续播 / 队列共用）。
  * 调用前会确保用当前 token 重算代理地址。
  */
-function startTrack(input: PodcastTrack): void {
+function startTrack(input: PodcastTrack, startAtOverride?: number): void {
   const track = refreshTrackUrls(input);
   const state = usePodcastPlayerStore.getState();
+  const override =
+    startAtOverride !== undefined && Number.isFinite(startAtOverride)
+      ? Math.max(0, startAtOverride)
+      : undefined;
   if (state.track?.entryId === track.entryId) {
-    // 同一集：等价于继续播放
+    // 同一集：等价于继续播放；给了起播点（字幕后跳转）则先 seek 再播
     const el = ensureAudio();
     if (!el) return;
     if (sourceTrackId !== track.entryId || !el.src) {
       const saved = loadCachedProgress()[track.entryId];
       const resume =
-        saved && !isPodcastCompleted(saved.position, saved.duration)
-          ? saved.position
-          : 0;
+        override !== undefined
+          ? override
+          : saved && !isPodcastCompleted(saved.position, saved.duration)
+            ? saved.position
+            : 0;
       usePodcastPlayerStore.setState({ error: null, buffering: true });
       const attached = attachTrack(track, resume);
       if (!attached) {
@@ -543,6 +583,21 @@ function startTrack(input: PodcastTrack): void {
         });
         return;
       }
+    } else if (override !== undefined) {
+      let target = override;
+      if (Number.isFinite(el.duration) && el.duration > 0) {
+        target = Math.min(target, Math.max(0, el.duration - 0.1));
+      }
+      try {
+        if (el.readyState >= 1) {
+          el.currentTime = target;
+        } else {
+          resumeAt = target;
+        }
+      } catch {
+        resumeAt = target;
+      }
+      usePodcastPlayerStore.setState({ currentTime: target, error: null });
     }
     usePodcastPlayerStore.setState({ error: null });
     el.play().catch(() => {
@@ -555,9 +610,11 @@ function startTrack(input: PodcastTrack): void {
   saveProgress(true);
   const saved = loadCachedProgress()[track.entryId];
   const resume =
-    saved && !isPodcastCompleted(saved.position, saved.duration)
-      ? saved.position
-      : 0;
+    override !== undefined
+      ? override
+      : saved && !isPodcastCompleted(saved.position, saved.duration)
+        ? saved.position
+        : 0;
   usePodcastPlayerStore.setState({
     track,
     playing: false,
@@ -689,6 +746,12 @@ export const usePodcastPlayerStore = create<PodcastPlayerState>((set, get) => ({
     const track = buildPodcastTrack(entry, feed);
     if (!track) return;
     startTrack(track);
+  },
+
+  playEntryAt: (entry, feed, seconds) => {
+    const track = buildPodcastTrack(entry, feed);
+    if (!track) return;
+    startTrack(track, seconds);
   },
 
   toggle: () => {

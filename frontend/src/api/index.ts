@@ -9,6 +9,12 @@ import type {
   FeedPreview,
   Folder,
   PodcastProgressResponse,
+  PodcastTranscriptGenerationRequest,
+  PodcastTranscriptJob,
+  PodcastTranscriptOptions,
+  PodcastTranscriptStatus,
+  PodcastTranscriptTranslationJob,
+  PodcastTranscriptTranslationRequest,
   ImportTask,
   MarkAllReadParams,
   StarredCountResponse,
@@ -2303,4 +2309,99 @@ export async function savePodcastProgress(
     method: "PUT",
     body: JSON.stringify({ position, duration }),
   });
+}
+
+/** 单集播客字幕状态：已缓存字幕、RSS 声明来源、当前任务（issue #13）。 */
+export async function getPodcastTranscript(
+  entryId: string,
+): Promise<PodcastTranscriptStatus> {
+  return request<PodcastTranscriptStatus>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript`,
+  );
+}
+
+/** 拉取 RSS <podcast:transcript> 声明的字幕（不传 sourceUrl 时后端按 VTT > SRT > JSON 选）；没有声明时返回 null。 */
+export async function fetchPodcastTranscript(
+  entryId: string,
+  sourceUrl?: string,
+): Promise<PodcastTranscriptJob | null> {
+  const job = await request<PodcastTranscriptJob | undefined>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/fetch`,
+    {
+      method: "POST",
+      body: JSON.stringify(sourceUrl ? { sourceUrl } : {}),
+    },
+  );
+  return job ?? null;
+}
+
+/** 启动云端 / 本地 whisper.cpp 语音识别生成字幕。 */
+export async function generatePodcastTranscript(
+  entryId: string,
+  payload: PodcastTranscriptGenerationRequest,
+): Promise<PodcastTranscriptJob> {
+  return request<PodcastTranscriptJob>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/generate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+/** 取消运行中的字幕任务；无任务时也返回最新状态（幂等）。 */
+export async function cancelPodcastTranscript(
+  entryId: string,
+): Promise<PodcastTranscriptStatus> {
+  return request<PodcastTranscriptStatus>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/cancel`,
+    { method: "POST" },
+  );
+}
+
+/** 在订阅源字幕（feed）与语音识别字幕（generated）之间切换当前版本。 */
+export async function selectPodcastTranscriptSource(
+  entryId: string,
+  source: "feed" | "generated",
+): Promise<PodcastTranscriptStatus> {
+  return request<PodcastTranscriptStatus>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/select`,
+    {
+      method: "POST",
+      body: JSON.stringify({ source }),
+    },
+  );
+}
+
+/** 启动字幕翻译：fast=翻译（免费极速/单遍），polished=AI 语境精翻。 */
+export async function translatePodcastTranscript(
+  entryId: string,
+  payload: PodcastTranscriptTranslationRequest,
+): Promise<PodcastTranscriptTranslationJob> {
+  return request<PodcastTranscriptTranslationJob>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/translate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+/** 取消运行中的字幕翻译任务；save=true 时保存已译部分供之后续翻。无任务时也返回最新状态（幂等）。 */
+export async function cancelPodcastTranscriptTranslation(
+  entryId: string,
+  save = false,
+): Promise<PodcastTranscriptStatus> {
+  return request<PodcastTranscriptStatus>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/translate/cancel`,
+    {
+      method: "POST",
+      body: JSON.stringify({ save }),
+    },
+  );
+}
+
+/** 生成字幕设置弹层用：探测云端提供商与本地 ffmpeg / whisper.cpp 是否就绪。 */
+export async function getPodcastTranscriptOptions(): Promise<PodcastTranscriptOptions> {
+  return request<PodcastTranscriptOptions>("/api/podcast/transcript/options");
 }

@@ -85,13 +85,20 @@ const infoHintButtonClass =
 export function InfoHint({
   text,
   className,
+  contentTestId,
 }: {
   text: string;
   className?: string;
+  contentTestId?: string;
 }) {
   const { t } = useTranslation();
   const coarse = useCoarsePointer();
   const label = t("common.more_info");
+  const content = contentTestId ? (
+    <span data-testid={contentTestId}>{text}</span>
+  ) : (
+    text
+  );
 
   if (coarse) {
     return (
@@ -111,7 +118,7 @@ export function InfoHint({
           </Button>
         </Popover.Trigger>
         <Popover.Content className="max-w-[16rem] whitespace-normal break-words rounded-lg px-3 py-2 text-left text-xs leading-relaxed">
-          {text}
+          {content}
         </Popover.Content>
       </Popover.Root>
     );
@@ -135,7 +142,7 @@ export function InfoHint({
         offset={4}
         className="max-w-[16rem] overflow-hidden rounded-lg border border-border/60 bg-popover/95 px-3 py-1 text-left text-xs leading-relaxed whitespace-normal break-words break-normal text-popover-foreground backdrop-blur-xl shadow-nf-md"
       >
-        {text}
+        {content}
       </TooltipContent>
     </Tooltip>
   );

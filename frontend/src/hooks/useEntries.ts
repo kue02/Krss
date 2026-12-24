@@ -48,7 +48,7 @@ interface EntriesPages {
  * 新条目永远不出现（2026-11-30 用户报的「点进文件夹有、点根视图没有」）。
  * 保留 `updatedAt` 后，这些视图该 stale 还是 stale，挂载/激活时才会去同步。
  */
-function patchEntriesReadStatus(
+export function patchEntriesReadStatus(
   queryClient: QueryClient,
   ids: ReadonlySet<string>,
   read: boolean,
