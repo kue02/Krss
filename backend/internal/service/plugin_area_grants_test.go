@@ -439,19 +439,21 @@ func TestPluginService_AreaContributions_WhitespacePermissionTrimmed(t *testing.
 			"授权后带空白的行内动作词不再被误杀")
 	})
 
-	t.Run("裁完是空串的词仍然剔除", func(t *testing.T) {
-		item := actionArea("open", plugin.AreaEntryContextMenu, "open", "   ")
-		// 纯空白词过不了宿主归一化（IsValidPermission("") == false），贡献到不了授权门；
-		// 这条钉的是端到端「裁剪不会把空串变成放行」。
-		require.NotEmpty(t, plugin.AreaContributionProblem(item))
-		p := &areaGatePlugin{
-			meta: plugin.Meta{ID: "ext-blank", Name: "外部纯空白词",
-				Permissions: []string{plugin.PermissionThemeWrite}},
-			areas: []plugin.AreaContribution{item},
-		}
-		f := newAreaGateFixtureUnchecked(t, true, p)
-		f.grant(t, "ext-blank", plugin.PermissionThemeWrite)
+	// 层级说明：这条**不是** areaPermitted 的用例。纯空白的能力词在宿主归一阶段
+	// （sdk/plugin/area.go 的 validateAreaContribution）就被判非法并整条丢弃，
+	// 贡献永远到不了 service 的授权门 —— 这里只钉归一层的丢弃行为。
+	// areaPermitted 自己的空串防线由白盒用例 plugin_area_permitted_blank_internal_test.go 覆盖。
+	t.Run("纯空白词在宿主归一阶段就被丢弃（到不了授权门）", func(t *testing.T) {
+		blank := actionArea("open", plugin.AreaEntryContextMenu, "open", "   ")
+		require.Contains(t, plugin.AreaContributionProblem(blank), "unknown requirePermissions",
+			"纯空白词在归一校验里就是非法的")
+		require.Empty(t, plugin.NormalizeAreaContributions("ext-blank", []plugin.AreaContribution{blank}, nil),
+			"归一阶段就把这条贡献丢了：授权门根本没被问到")
 
-		require.Empty(t, areaIDs(f.svc.AreaContributions(ctx)), "裁完是空串的词仍然不算已授权")
+		// 对照组：带空白的**合法**词能过归一 —— 证明上面丢的是「空串」而不是「带空白」。
+		kept := plugin.NormalizeAreaContributions("ext-blank", []plugin.AreaContribution{
+			actionArea("ok", plugin.AreaEntryContextMenu, "open", "  "+plugin.PermissionThemeWrite+" "),
+		}, nil)
+		require.Len(t, kept, 1, "带空白的合法词必须活到授权门")
 	})
 }
