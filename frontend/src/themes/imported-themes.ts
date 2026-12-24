@@ -146,6 +146,11 @@ function localStorageOrNull(): Storage | null {
  *
  * 用来发现「整库被别处清掉」这种绕开本模块的改动（清站点数据 / `localStorage.clear()`）——
  * 它既不经过写路径也不发事件，光靠版本号发现不了。
+ *
+ * 只覆盖「键有 ↔ 键无」。**键还在、内容被别处换掉**（另一个标签页导入 / 删除主题）光扫键名
+ * 发现不了，靠下面跨标签页的 `storage` 监听兜住；同一标签页内不经写路径的改动（只有手动改
+ * DevTools / 控制台）不会发 `storage`，只能靠本模块广播的事件。故意不在这里按内容比对：
+ * 那会给每一行的行态推导都加一次整库读取，缓存就白做了。
  */
 function libraryKeyPresent(): boolean {
   const store = localStorageOrNull();
@@ -178,6 +183,20 @@ function notifyImportedThemesChanged(): void {
 // 别的模块手动广播（不经本模块的写路径）时，同样让派生缓存失效。
 if (typeof window !== "undefined") {
   window.addEventListener(IMPORTED_THEMES_CHANGED_EVENT, invalidateImportedThemeCaches);
+}
+
+// 跨标签页：`storage` 事件只发给**其它**标签页，本窗口收不到 `IMPORTED_THEMES_CHANGED_EVENT`，
+// 派生缓存也就不会失效 —— A 页导入 / 删除主题（或 DevTools 直接改 `krss-imported-themes`）后，
+// B 页的插件行态会永久停在旧值（A 已导入、B 仍显示未导入；A 已删除、B 仍显示已完成）。
+// 这里在本窗口补发一次事件：缓存失效 + 注入的样式跟齐 + 监听者（行态 / 外观页主题列表）刷新。
+// `event.key === null`（整库 clear，如清站点数据）同样要覆盖；与本模块无关的键直接忽略。
+// 本窗口自己写库不会触发 `storage`，所以不会与写路径重复派发，也不存在死循环。
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key !== null && event.key !== LS_KEYS.importedThemes.key) return;
+    syncImportedThemeStyles();
+    notifyImportedThemesChanged();
+  });
 }
 
 /**
