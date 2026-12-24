@@ -868,6 +868,16 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
       }
       continue;
     }
+    // 通知样式：只认 classic / modern，脏值丢弃回落默认 classic。
+    if (key === "notificationCardStyle") {
+      if (value === "classic" || value === "modern") out[key] = value;
+      continue;
+    }
+    // 通知排布：只认 timeline / cards，脏值丢弃回落默认 timeline。
+    if (key === "notificationLayout") {
+      if (value === "timeline" || value === "cards") out[key] = value;
+      continue;
+    }
     if (fallback !== undefined && fallback !== null) {
       if (typeof value !== typeof fallback) continue;
       if (isPlainObject(fallback) && isPlainObject(value)) {

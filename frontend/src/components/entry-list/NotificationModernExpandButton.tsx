@@ -33,7 +33,7 @@ export function NotificationModernExpandButton({
         "mx-auto mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg",
         "border border-border/50 bg-card/85 py-1.5",
         "text-[12px] font-medium leading-none text-foreground/75",
-        "shadow-[0_1px_4px_rgba(15,23,42,0.08)]",
+        "shadow-nf-sm",
         "transition-colors duration-200 hover:bg-card hover:text-foreground",
         "active:scale-[0.995]",
       )}

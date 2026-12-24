@@ -205,7 +205,10 @@ type bilibiliCollectedFolder struct {
 	MediaCount int    `json:"media_count"`
 	Mid        int64  `json:"mid"`
 	State      int    `json:"state"`
-	Upper      struct {
+	// 收藏/关注该收藏夹（合集）的时间，作为展开后单集缺失收藏时间时的兜底。
+	Ctime int64 `json:"ctime"`
+	Mtime int64 `json:"mtime"`
+	Upper struct {
 		Mid  int64  `json:"mid"`
 		Name string `json:"name"`
 	} `json:"upper"`
@@ -233,6 +236,13 @@ func (f bilibiliCollectedFolder) ownerMid() int64 {
 		return f.Mid
 	}
 	return f.Upper.Mid
+}
+
+func (f bilibiliCollectedFolder) savedAt() int64 {
+	if f.Mtime > 0 {
+		return f.Mtime
+	}
+	return f.Ctime
 }
 
 type bilibiliSeasonArchive struct {
@@ -340,7 +350,7 @@ func (a *bilibiliFavoriteAdapter) Fetch(ctx context.Context, client *http.Client
 			if ownerMid <= 0 {
 				continue
 			}
-			seasonItems, seasonTruncated, err := a.fetchSeasonItems(ctx, client, cookie, mixinKey, ownerMid, refID, title, strings.TrimSpace(entry.Upper.Name), 0, "", "season")
+			seasonItems, seasonTruncated, err := a.fetchSeasonItems(ctx, client, cookie, mixinKey, ownerMid, refID, title, strings.TrimSpace(entry.Upper.Name), entry.savedAt(), 0, "", "season")
 			if err != nil {
 				if errors.Is(err, ErrFavoriteLoginRequired) || errors.Is(err, ErrFavoriteRiskControl) {
 					return nil, false, err
@@ -545,7 +555,7 @@ func (a *bilibiliFavoriteAdapter) fetchFolderItems(ctx context.Context, client *
 				if seasonTitle == "" {
 					seasonTitle = folderTitle
 				}
-				seasonItems, seasonTruncated, err := a.fetchSeasonItems(ctx, client, cookie, mixinKey, ownerMid, seasonID, seasonTitle, strings.TrimSpace(media.Upper.Name), folder.ID, folderTitle, "season_in_folder")
+				seasonItems, seasonTruncated, err := a.fetchSeasonItems(ctx, client, cookie, mixinKey, ownerMid, seasonID, seasonTitle, strings.TrimSpace(media.Upper.Name), media.FavTime, folder.ID, folderTitle, "season_in_folder")
 				if err != nil {
 					return nil, false, err
 				}
@@ -610,7 +620,7 @@ func bilibiliFolderMediaFavorite(folderID int64, folderTitle, kind string, media
 
 // fetchSeasonItems 展开一个 UGC 合集（/x/polymer/web-space/seasons_archives_list）。
 // parentFolderID > 0 表示该合集是从某个收藏夹里收藏的合集条目展开的；否则是 collected/list 直接关注的合集。
-func (a *bilibiliFavoriteAdapter) fetchSeasonItems(ctx context.Context, client *http.Client, cookie, mixinKey string, ownerMid, seasonID int64, seasonTitle, ownerName string, parentFolderID int64, parentFolderTitle, kind string) ([]model.Favorite, bool, error) {
+func (a *bilibiliFavoriteAdapter) fetchSeasonItems(ctx context.Context, client *http.Client, cookie, mixinKey string, ownerMid, seasonID int64, seasonTitle, ownerName string, savedAt, parentFolderID int64, parentFolderTitle, kind string) ([]model.Favorite, bool, error) {
 	const pageSize = 30
 	items := make([]model.Favorite, 0, pageSize)
 	truncated := false
@@ -728,6 +738,10 @@ func (a *bilibiliFavoriteAdapter) fetchSeasonItems(ctx context.Context, client *
 				Folder:       folderTitle,
 				PublishedAt:  unixTimePtr(published),
 				SourceMeta:   string(meta),
+			}
+			// 合集接口不返回单集收藏时间：用收藏/关注该合集的时间兜底，避免全部落成零值。
+			if savedAt > 0 {
+				item.SavedAt = time.Unix(savedAt, 0).UTC()
 			}
 			items = append(items, item)
 		}

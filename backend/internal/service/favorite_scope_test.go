@@ -152,7 +152,7 @@ func TestBilibiliAdapter_FetchOwnCollectedFoldersAndSeasons(t *testing.T) {
 			require.NotEmpty(t, r.URL.Query().Get("wts"))
 			_, _ = w.Write([]byte(`{"code":0,"data":{"count":2,"has_more":false,"list":[
 				{"id":200,"title":"别人收藏夹","type":11,"upper":{"mid":88,"name":"大佬"}},
-				{"id":300,"title":"关注合集","type":21,"mid":55,"upper":{"mid":55,"name":"合集UP"}}
+				{"id":300,"title":"关注合集","type":21,"mid":55,"mtime":1700000900,"upper":{"mid":55,"name":"合集UP"}}
 			]}}`))
 		case "/x/v3/fav/resource/list":
 			require.NotEmpty(t, r.URL.Query().Get("w_rid"))
@@ -160,7 +160,7 @@ func TestBilibiliAdapter_FetchOwnCollectedFoldersAndSeasons(t *testing.T) {
 			case "100":
 				_, _ = w.Write([]byte(`{"code":0,"data":{"info":{"title":"学习"},"has_more":false,"medias":[
 					{"id":555,"bvid":"BV1xx411c7mD","title":"学习视频","cover":"http://i0.hdslb.com/a.jpg","intro":"视频简介","upper":{"mid":7,"name":"UP主"},"ctime":1690000000,"pubtime":1690000001,"fav_time":1700000000,"type":2},
-					{"id":301,"bvid":"","title":"夹里的合集","type":21,"upper":{"mid":66,"name":"夹合集UP"}}
+					{"id":301,"bvid":"","title":"夹里的合集","type":21,"fav_time":1700000555,"upper":{"mid":66,"name":"夹合集UP"}}
 				]}}`))
 			case "200":
 				_, _ = w.Write([]byte(`{"code":0,"data":{"info":{"title":"别人收藏夹"},"has_more":false,"medias":[
@@ -227,6 +227,7 @@ func TestBilibiliAdapter_FetchOwnCollectedFoldersAndSeasons(t *testing.T) {
 	require.Equal(t, "夹合集UP", nestedSeason.Author)
 	require.Equal(t, "https://space.bilibili.com/66", nestedSeason.AuthorURL)
 	require.Equal(t, int64(1700000700), nestedSeason.PublishedAt.Unix())
+	require.Equal(t, int64(1700000555), nestedSeason.SavedAt.Unix())
 	var nestedMeta struct {
 		FolderID int64  `json:"folderId"`
 		Aid      int64  `json:"aid"`
@@ -258,6 +259,7 @@ func TestBilibiliAdapter_FetchOwnCollectedFoldersAndSeasons(t *testing.T) {
 	require.Equal(t, "合集UP", collectedSeason.Author)
 	require.Equal(t, "https://space.bilibili.com/55", collectedSeason.AuthorURL)
 	require.Equal(t, int64(1700000800), collectedSeason.PublishedAt.Unix())
+	require.Equal(t, int64(1700000900), collectedSeason.SavedAt.Unix())
 
 	// 自己的收藏夹视频仍可取消收藏。
 	require.NoError(t, adapter.Remove(context.Background(), server.Client(), "SESSDATA=sess; bili_jct=csrf123", owned))
