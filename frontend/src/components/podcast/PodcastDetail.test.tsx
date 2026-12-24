@@ -98,15 +98,7 @@ vi.mock("@/plugins/PluginPanel", () => ({
 }));
 
 vi.mock("./PodcastPlayerPanel", () => ({
-  PodcastPlayerPanel: (props: { showControls?: boolean }) => (
-    <div
-      data-testid="podcast-player-panel"
-      data-show-controls={String(props.showControls)}
-    />
-  ),
-  PodcastPlaybackControls: ({ className }: { className?: string }) => (
-    <div data-testid="podcast-playback-controls" className={className} />
-  ),
+  PodcastPlayerPanel: () => <div data-testid="podcast-player-panel" />,
 }));
 
 vi.mock("./PodcastTranscriptPanel", () => ({
@@ -160,13 +152,14 @@ describe("PodcastDetail 简介 / 字幕切换", () => {
     expect(descriptionTab?.getAttribute("aria-selected")).toBe("true");
     expect(screen.getByText("本期简介正文")).toBeTruthy();
     expect(transcriptProps.calls.at(-1)?.embedded).toBe(true);
-    expect(
-      screen.getByTestId("podcast-player-panel").getAttribute("data-show-controls"),
-    ).toBe("false");
-    const controls = screen.getByTestId("podcast-playback-controls");
+    const heading = screen.getByRole("heading", { level: 1 });
+    const player = screen.getByTestId("podcast-player-panel");
     const tabs = screen.getByRole("tablist");
     expect(
-      tabs.compareDocumentPosition(controls) & Node.DOCUMENT_POSITION_FOLLOWING,
+      heading.compareDocumentPosition(player) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      player.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
     const transcriptPanel = screen

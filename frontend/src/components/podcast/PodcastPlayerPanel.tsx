@@ -30,8 +30,6 @@ interface PodcastPlayerPanelProps {
   /** 单集封面（已过代理/鉴权）；无封面时回落到耳机图标 */
   coverUrl?: string;
   className?: string;
-  /** 是否把倍速/续播/定时/音量这一行收在播放器卡片底部（详情页会挪到正文下方单独渲染） */
-  showControls?: boolean;
 }
 
 /** 倍速手动选择（HeroUI Popover）：点当前倍速弹出 0.8×–2× 列表 */
@@ -265,28 +263,6 @@ function PodcastVolumeControl() {
   );
 }
 
-/** 倍速 / 自动续播 / 定时关闭 / 音量：详情页放在正文下方，其他复用场景默认收在播放器卡片内 */
-export function PodcastPlaybackControls({
-  className,
-}: {
-  className?: string;
-}) {
-  return (
-    <div
-      data-testid="podcast-playback-controls"
-      className={cn(
-        "flex min-w-0 items-center gap-1 sm:gap-1.5",
-        className,
-      )}
-    >
-      <PodcastRatePopover />
-      <PodcastAutoPlayPopover compact className="h-8" />
-      <PodcastSleepTimerPopover />
-      <PodcastVolumeControl />
-    </div>
-  );
-}
-
 /**
  * 播客详情页的播放器面板（issue #13）：
  * 快退 / 播放 / 快进固定一组（桌面靠左、移动居中），细线进度占满宽度、时间放在进度条下方两端；
@@ -298,7 +274,6 @@ export function PodcastPlayerPanel({
   feed,
   coverUrl,
   className,
-  showControls = true,
 }: PodcastPlayerPanelProps) {
   const { t } = useTranslation();
   // 封面加载失败时回落到耳机图标，不把浏览器的裂图占位留在播放器抬头里。
@@ -416,7 +391,12 @@ export function PodcastPlayerPanel({
       />
 
       {/* 次级操作一行：倍速、自动续播、定时关闭、音量 */}
-      {showControls && <PodcastPlaybackControls />}
+      <div className="flex min-w-0 items-center gap-1 sm:gap-1.5">
+        <PodcastRatePopover />
+        <PodcastAutoPlayPopover compact className="h-8" />
+        <PodcastSleepTimerPopover />
+        <PodcastVolumeControl />
+      </div>
 
       {error && (
         <div className="flex items-center gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">

@@ -40,10 +40,7 @@ import { formatDuration } from "@/components/video/video-duration";
 import { PluginPanel } from "@/plugins/PluginPanel";
 import { showToast } from "@/stores/toast-store";
 import { usePodcastPlayerStore } from "@/stores/podcast-player-store";
-import {
-  PodcastPlaybackControls,
-  PodcastPlayerPanel,
-} from "./PodcastPlayerPanel";
+import { PodcastPlayerPanel } from "./PodcastPlayerPanel";
 import { PodcastTranscriptPanel } from "./PodcastTranscriptPanel";
 import type { Feed } from "@/types/api";
 
@@ -303,16 +300,13 @@ export function PodcastDetail({
         ) : showOriginalSite && entry.url ? (
           <OriginalSiteView url={entry.url} reserveHeaderSpace={false} />
         ) : (
-          <div className="mx-auto w-full max-w-3xl px-4 py-4 pb-24 sm:px-6">
-            <PodcastPlayerPanel
-              entry={entry}
-              feed={feed}
-              coverUrl={coverUrl}
-              className="my-0"
-              showControls={false}
-            />
-
-            <header className="mt-5">
+          <div
+            className={cn(
+              "mx-auto w-full max-w-3xl px-4 py-4 sm:px-6",
+              isMobile && "pb-24",
+            )}
+          >
+            <header>
               <h1 className="text-[24px] font-semibold leading-[1.22] tracking-[-0.02em] text-foreground wrap-anywhere sm:text-[28px] sm:leading-[1.2]">
                 {entry.url && isSafeUrl(entry.url) ? (
                   <a
@@ -348,6 +342,13 @@ export function PodcastDetail({
                 <span className="absolute left-0 top-1/2 h-[2px] w-10 -translate-y-1/2 rounded-full bg-primary" />
               </div>
             </header>
+
+            <PodcastPlayerPanel
+              entry={entry}
+              feed={feed}
+              coverUrl={coverUrl}
+              className="mt-5"
+            />
 
             {aiSummary && (
               <div className="mt-3 rounded-xl border border-border/60 bg-card/50 p-3 text-sm leading-relaxed text-foreground/80 whitespace-pre-line">
@@ -451,8 +452,6 @@ export function PodcastDetail({
                 <PodcastTranscriptPanel entry={entry} feed={feed} embedded />
               </Tabs.Panel>
             </Tabs.Root>
-
-            <PodcastPlaybackControls className="mt-6 border-t border-border/40 pt-4" />
 
             <div className="mt-4">
               <PluginPanel
