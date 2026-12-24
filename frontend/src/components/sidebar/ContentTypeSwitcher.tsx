@@ -62,10 +62,10 @@ interface ContentTypeSwitcherProps {
  *   图标与名称，面板里的内置 tile 不再标成当前，避免同时出现两个选中态。
  * - 这里只放内置内容类型 / 收藏 / 推荐；插件视图仍归分隔线之后的「插件」分组。
  *
- * 2026-12-24：设置里可选「之前样式 / 目前样式」（viewSwitcherStyle）。
- * 之前样式回退到原 Nextflux 分段胶囊；放不下时按「视图切换滑动方式」
+ * 2026-12-24：设置里可选「经典 / 面板」（viewSwitcherStyle，默认经典）。
+ * 经典回退到原 Nextflux 分段胶囊；放不下时按「视图切换滑动方式」
  * （viewSwitcherOverflow）：scroll = 单行横滑，>6 项走固定宽轨道 + 两侧非交互箭头提示；
- * wrap = 自动换行多行，全部可见。目前样式是当前视图条 + 视图面板。
+ * wrap = 自动换行多行，全部可见。面板是当前视图条 + 视图面板。
  */
 
 function ViewTriggerContent({
@@ -118,7 +118,7 @@ export function ContentTypeSwitcher({
   const { t } = useTranslation();
   const viewSwitcherStyle = useUISettingKey("viewSwitcherStyle");
   const viewSwitcherOverflow = useUISettingKey("viewSwitcherOverflow");
-  const isClassic = viewSwitcherStyle === "classic";
+  const isClassic = viewSwitcherStyle !== "panel";
   const [open, setOpen] = useState(false);
   const boardTitleId = useId();
 
@@ -161,7 +161,7 @@ export function ContentTypeSwitcher({
       : (counts[contentType as ContentType] ?? 0);
   const contentActive = !pluginActive && !favoritesActive && !recommendedActive;
   const switchable = visibleCount > 1 || pluginActive;
-  // 之前样式的分段胶囊：排布方式取「视图切换滑动方式」设置。
+  // 经典样式的分段胶囊：排布方式取「视图切换滑动方式」设置。
   // wrap = 自动换行多行；scroll = 单行横滑，>6 项走固定宽轨道 + 两侧箭头提示。
   const classicWrap = viewSwitcherOverflow === "wrap";
   const classicRail = !classicWrap && visibleCount > 6;

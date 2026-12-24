@@ -198,20 +198,20 @@ describe("设备档（尺寸类按设备分套）", () => {
    * （单设备永远碰不到，多设备就是丢改动）。
    */
   it("shared：只盖本机动过的键，别的键保留服务端的（28-9）", () => {
-    // 服务端有 cardPreviewLines=9（另一台设备改的），本机只动过 gridStyle
+    // 服务端有 cardPreviewLines=9（另一台设备改的），本机只动过 pictureMultiStack
     const remote = {
-      shared: { cardPreviewLines: 9, gridStyle: "square" as const },
+      shared: { cardPreviewLines: 9, pictureMultiStack: false },
       device: {},
     };
     const merged = mergeUiPackage(
       remote,
-      { shared: { cardPreviewLines: 3, gridStyle: "masonry" }, device: {} },
+      { shared: { cardPreviewLines: 3, pictureMultiStack: true }, device: {} },
       "desktop",
-      ["gridStyle"],
+      ["pictureMultiStack"],
     );
 
     // 本机动过的键盖上去
-    expect(merged.shared?.gridStyle).toBe("masonry");
+    expect(merged.shared?.pictureMultiStack).toBe(true);
     // 本机没动过的键保留服务端那份 —— 修复前这里会是 3（把对方的值盖掉）
     expect(merged.shared?.cardPreviewLines).toBe(9);
   });

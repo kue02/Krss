@@ -82,39 +82,70 @@ export function useReadingStyleEditor() {
     return false;
   };
 
-  const setProp = useCallback(
-    (role: ReadingRole, prop: RoleStyleKey, value: unknown) => {
-      if (legacyCovered(role, prop)) {
-        const key = (role === "body" ? BODY_LEGACY_KEYS : STRONG_LEGACY_KEYS)[
-          prop
-        ] as keyof LegacyEntryFlat;
-        const empty = value === undefined || value === null || value === "";
-        // 旧键已接管该属性；若历史数据里 readingStyle 还残留同名字段（resolve 会优先它），
-        // 顺手清掉，避免它盖住刚写入的旧键。
-        const own = readingStyle[role];
-        if (own && prop in own) {
-          const cleaned = { ...own };
-          delete cleaned[prop];
-          const nextStyle: ReadingStyleSettings = { ...readingStyle };
-          if (Object.keys(cleaned).length > 0) nextStyle[role] = cleaned;
-          else delete nextStyle[role];
-          setUISetting("readingStyle", nextStyle);
+  /** 批量写多个属性（同一事件里改字体模式+中/英字体时必须原子更新，避免闭包互相覆盖）。 */
+  const setProps = useCallback(
+    (role: ReadingRole, updates: Partial<Record<RoleStyleKey, unknown>>) => {
+      const entries = Object.entries(updates) as [RoleStyleKey, unknown][];
+      if (entries.length === 0) return;
+
+      let nextStyle: ReadingStyleSettings = readingStyle;
+      let styleChanged = false;
+      const legacyUpdates: Partial<Record<keyof LegacyEntryFlat, string | number>> = {};
+
+      const updateRole = (mutator: (current: RoleStyle) => void) => {
+        const current: RoleStyle = { ...(nextStyle[role] ?? {}) };
+        mutator(current);
+        nextStyle = { ...nextStyle };
+        if (Object.keys(current).length > 0) nextStyle[role] = current;
+        else delete nextStyle[role];
+        styleChanged = true;
+      };
+
+      for (const [prop, value] of entries) {
+        if (legacyCovered(role, prop)) {
+          const key = (role === "body" ? BODY_LEGACY_KEYS : STRONG_LEGACY_KEYS)[
+            prop
+          ] as keyof LegacyEntryFlat;
+          const empty = value === undefined || value === null || value === "";
+          // 旧键已接管该属性；若历史数据里 readingStyle 还残留同名字段（resolve 会优先它），
+          // 顺手清掉，避免它盖住刚写入的旧键。
+          const own = nextStyle[role];
+          if (own && prop in own) {
+            updateRole((current) => {
+              delete current[prop];
+            });
+          }
+          legacyUpdates[key] = (empty ? legacyDefault(key) : value) as string | number;
+          continue;
         }
-        setUISetting(key, (empty ? legacyDefault(key) : value) as string | number);
-        return;
+        // fontFamilyCjk 的 "" 是显式语义「中文跟随主题」，不能当未设置删掉；
+        // undefined 才是「与英文字体同一字体」（删除该字段）。
+        const isDelete =
+          value === undefined ||
+          value === null ||
+          (value === "" && prop !== "fontFamilyCjk");
+        updateRole((current) => {
+          if (isDelete) {
+            delete current[prop];
+          } else {
+            (current as Record<string, unknown>)[prop] = value;
+          }
+        });
       }
-      const next: ReadingStyleSettings = { ...readingStyle };
-      const current: RoleStyle = { ...(next[role] ?? {}) };
-      if (value === undefined || value === null || value === "") {
-        delete current[prop];
-      } else {
-        (current as Record<string, unknown>)[prop] = value;
+
+      if (styleChanged) setUISetting("readingStyle", nextStyle);
+      for (const [key, value] of Object.entries(legacyUpdates)) {
+        setUISetting(key as keyof LegacyEntryFlat, value);
       }
-      if (Object.keys(current).length > 0) next[role] = current;
-      else delete next[role];
-      setUISetting("readingStyle", next);
     },
     [readingStyle],
+  );
+
+  const setProp = useCallback(
+    (role: ReadingRole, prop: RoleStyleKey, value: unknown) => {
+      setProps(role, { [prop]: value } as Partial<Record<RoleStyleKey, unknown>>);
+    },
+    [setProps],
   );
 
   const resetRole = useCallback(
@@ -186,6 +217,7 @@ export function useReadingStyleEditor() {
     readingStyle,
     effectiveStyle,
     setProp,
+    setProps,
     resetRole,
     hasRoleOverride,
     hasAnyOverride,

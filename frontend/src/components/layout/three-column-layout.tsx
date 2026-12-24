@@ -374,7 +374,7 @@ export function ThreeColumnLayout({
                   "flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-0 sm:rounded-[12.8px]",
                   contentPanelBackground
                     ? "bg-card sm:shadow-nf"
-                    : "bg-transparent",
+                    : "bg-transparent sm:shadow-nf",
                 )}
               >
                 {content}
@@ -437,9 +437,10 @@ export function ThreeColumnLayout({
                 // 只有经典三栏（hideList=false）才把这里当「第三栏」；
                 // hideList 的两栏页（社交 / 图片 / 视频 / 通知 / 播客 / 添加订阅 / 插件视图）
                 // 只有这一个主内容面板，不受「第三栏白色背景」开关影响。
+                // 关闭只把背景改透明，阴影保留（sm:shadow-nf 始终在）。
                 hideList || contentPanelBackground
                   ? "bg-card sm:shadow-nf"
-                  : "bg-transparent",
+                  : "bg-transparent sm:shadow-nf",
               )}
             >
               {content}

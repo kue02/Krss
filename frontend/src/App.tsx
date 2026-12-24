@@ -106,6 +106,7 @@ import {
   applyIconRadiusToDocument,
   applyReduceMotionToDocument,
   applyUiScaleToDocument,
+  applyUiFontToDocument,
   refreshDeviceScopedSettings,
 } from "@/hooks/useUISettings";
 import { useRefreshStatus } from "@/hooks/useRefreshStatus";
@@ -572,6 +573,15 @@ function AuthenticatedApp() {
   useEffect(() => {
     applyUiScaleToDocument(uiScale);
   }, [uiScale]);
+
+  // 「界面字体」：中英可同一/分开，落到 <html> 的 --krss-ui-font-family；
+  // 依赖自托管字体列表，字体加载完后分体中文别名 @font-face 才能生成。
+  const uiFontFamily = useUISettingKey("uiFontFamily");
+  const uiFontFamilyCjk = useUISettingKey("uiFontFamilyCjk");
+  const localFonts = useLocalFonts();
+  useEffect(() => {
+    applyUiFontToDocument(uiFontFamily, uiFontFamilyCjk);
+  }, [uiFontFamily, uiFontFamilyCjk, localFonts]);
 
   // 悬浮目录（桌面第三栏）：位置/垂直比例/固定 —— 全部走 shared，跨设备同步。
   // 「进场默认展开」（tocDefaultExpanded）的设置项已随「文章目录」分组一起删掉，

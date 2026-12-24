@@ -32,6 +32,7 @@ import {
   sanitizeReadingStyle,
   type ReadingStyleSettings,
 } from "@/lib/reading-style";
+import { resolveReadingFontPair } from "@/lib/reading-fonts";
 
 export type CardImageSize = "none" | "small" | "large";
 export type ScrollReadOverride = "inherit" | "on" | "off";
@@ -177,9 +178,9 @@ export type UnreadStyle = "badge" | "dot" | "dim";
  */
 export type SidebarFeedAppearance = "default" | "name_and_site";
 /**
- * 视图切换器样式（2026-12-24 用户需求，默认 panel = 当前新版）：
- *   classic = 之前样式：桌面侧栏分段胶囊 + 移动端贴底通栏
- *   panel   = 目前样式：桌面「当前视图条 + 视图面板」+ 移动端悬浮胶囊
+ * 视图切换器样式（2026-12-24 用户需求，默认 classic = 经典）：
+ *   classic = 经典：桌面侧栏分段胶囊 + 移动端贴底通栏
+ *   panel   = 面板：桌面「当前视图条 + 视图面板」+ 移动端悬浮胶囊
  * 桌面与移动端共用这一个共享设置。
  */
 export type ViewSwitcherStyle = "classic" | "panel";
@@ -198,7 +199,7 @@ interface UISettings {
   /**
    * 第三栏（正文栏）白色背景（2026-12-23 用户需求，默认开 = 现状）：
    * 开 = 正文栏是一张 bg-card 白色圆角卡片（带阴影，浮在页面底色上）；
-   * 关 = 正文栏透明、去阴影，只透出页面底色。作用于桌面三栏/覆盖模式的正文卡片。
+   * 关 = 正文栏背景透明，阴影保留，透出页面底色。作用于桌面三栏/覆盖模式的正文卡片。
    */
   contentPanelBackground: boolean;
   /** 视图切换器样式（见 ViewSwitcherStyle）：桌面侧栏与移动端底栏共用。 */
@@ -214,7 +215,7 @@ interface UISettings {
   r18Protection: boolean;
   /**
    * 图片视图的排布（28-7 收敛为两档；31-1 增「照片墙」一档）：
-   *  - grid = 网格（合并了原先的「瀑布流」与「网格」，具体样式看 gridStyle）
+   *  - grid = 网格（按原图比例排；原先的「正方格」样式已按用户要求删除）
    *  - hover = 悬停大图
    *  - wall = 照片墙（obsidianui art-gallery 原件：three.js 透镜网格，可拖拽平移；
    *    铺的是照片本身、不按条目分组，见 components/picture-wall/）
@@ -222,12 +223,13 @@ interface UISettings {
    */
   pictureLayout: "grid" | "hover" | "wall" | "masonry";
   /**
-   * 28-7：网格档下的样式（用户：「合并网格应该只有两个选项」）：
-   *  - "masonry"（默认）= 之前「瀑布流」的效果，按原图比例排
-   *  - "square" = 之前「网格」的效果，裁成等高正方格
-   * 注意：界面上那一档叫「瀑布流」时指的其实是前者；真正的 Pinterest 式瀑布流尚未实现。
+   * 图片视图「多图叠加」（默认开）：
+   *  - true：多条图片的条目在瀑布流里叠成一摞（照片叠层 + 张数角标），
+   *    点击进灯箱左右切换查看该条目的全部图片；
+   *  - false：条目的所有图片逐张单独占一个格子铺进瀑布流。
+   * 只作用于图片视图的网格档（按原图比例的瀑布流）。
    */
-  gridStyle: "masonry" | "square";
+  pictureMultiStack: boolean;
   /**
    * 视频视图（issue #11）：每行显示几列。
    * - auto（默认）= 原版按宽度断点自适应（sm 2 / lg 3 / xl 4），卡片铺满列宽；
@@ -435,6 +437,13 @@ interface UISettings {
   showLineNumbers: boolean;
   /** 界面整体缩放：改的是 rem 基准字号，1 = 标准（对应 16px） */
   uiScale: number;
+  /** 界面字体（英文/主字体 token）："" = 跟随系统主题；作用于侧栏、按钮、设置等 UI 文字 */
+  uiFontFamily: string;
+  /**
+   * 界面中文字体 token：undefined = 与英文字体同一字体；"" = 中文跟随系统主题（显式值，
+   * 不能当未设置丢弃）；其它取值同 uiFontFamily。
+   */
+  uiFontFamilyCjk?: string;
   /** 56：文本朗读语速倍率（0.5–2，默认 1） */
   ttsRate: number;
   /** 56：文本朗读首选语音（SpeechSynthesisVoice.voiceURI；空 = 跟随系统默认） */
@@ -530,7 +539,7 @@ const STORAGE_SPEC = LS_KEYS.uiSettings;
  */
 /**
  * 28-7：把历史遗留的 pictureLayout 归一。
- * 老数据里 "masonry" 表示「按原图比例那一档」，合并后它 = 网格档 + 样式 masonry。
+ * 老数据里 "masonry" 表示「按原图比例那一档」，合并后它 = 网格档（按原图比例）。
  */
 export function resolvePictureLayout(layout: string): "grid" | "hover" | "wall" {
   if (layout === "hover") return "hover";
@@ -538,14 +547,6 @@ export function resolvePictureLayout(layout: string): "grid" | "hover" | "wall" 
   return "grid";
 }
 
-/** 28-7：老数据里 "masonry" 对应网格档的 masonry 样式；"grid" 则看用户选的样式。 */
-export function resolveGridStyle(
-  layout: string,
-  style: "masonry" | "square" | undefined,
-): "masonry" | "square" {
-  if (style === "square" || style === "masonry") return style;
-  return layout === "grid" ? "square" : "masonry";
-}
 
 /**
  * 实验布局批：某一档文章布局的「自动预设」——切换布局时由 setArticleLayout 统一套用。
@@ -602,6 +603,8 @@ export const DEVICE_SCOPED_UI_KEYS = [
   "feedColWidth",
   "entryColWidth",
   "uiScale",
+  "uiFontFamily",
+  "uiFontFamilyCjk",
   "sidebarVisible",
   "ttsRate",
   "ttsVoiceURI",
@@ -626,6 +629,9 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "feedColWidth",
   "entryColWidth",
   "uiScale",
+  // 界面字体：改完整个界面当场换字，不弹「已保存」
+  "uiFontFamily",
+  "uiFontFamilyCjk",
   // 切档位 / 切样式类
   "pictureLayout",
   "articleLayout",
@@ -642,7 +648,8 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "experimentalPictureWall",
   "experimentalArticleHover",
   "experimentalArticleRows",
-  "gridStyle",
+  // 图片视图「多图叠加」：开关一按瀑布流当场在「叠成一摞 / 逐张铺开」之间切换，不必弹「已保存」
+  "pictureMultiStack",
   "videoColumns",
   "videoLayout",
   "hoverRowHeight",
@@ -670,7 +677,7 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "tocPinned",
   // 第三栏白色背景：开关一按正文栏马上去掉/恢复白底，效果当场可见
   "contentPanelBackground",
-  // 视图切换器样式：切「之前 / 目前」时侧栏与移动底栏当场换样，不必弹保存提示
+  // 视图切换器样式：切「经典 / 面板」时侧栏与移动底栏当场换样，不必弹保存提示
   "viewSwitcherStyle",
   // 视图切换排布：横滑 / 换行当场生效，不必弹保存提示
   "viewSwitcherOverflow",
@@ -689,7 +696,10 @@ export interface UISettingsPackageShape {
  * 不在 defaultUISettings 里、默认值是 `undefined` 的键 —— 类型不可能从默认值推出来，
  * 必须在这里显式放行，否则会被下面的类型闸门当成「脏值」丢掉。
  */
-const OPTIONAL_UI_KEYS = new Set<string>(["scrollReadMode"]);
+const OPTIONAL_UI_KEYS = new Set<string>([
+  "scrollReadMode",
+  "uiFontFamilyCjk",
+]);
 
 /**
  * 默认值是字符串、但**允许显式 `null`** 的键。
@@ -804,6 +814,12 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
       out.readingStyle = sanitizeReadingStyle(value);
       continue;
     }
+    // 界面中英文字体：默认 undefined 的可选键，且 "" 是「中文跟随系统」的显式值，
+    // 必须在类型闸门前特判放行、按字符串截断保留空串。
+    if (key === "uiFontFamily" || key === "uiFontFamilyCjk") {
+      if (typeof value === "string") out[key] = value.trim().slice(0, 200);
+      continue;
+    }
     // 视频列数默认是字符串 "auto"，但历史/跨设备值可能是数字 2–6：类型闸门会按
     // fallback 的 string 把数字全丢掉，所以这里先特判放行，再由 sanitizeVideoLayoutBag 校验。
     if (key === "videoColumns") {
@@ -832,7 +848,7 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
       if (value === "all" || value === "above") out[key] = value;
       continue;
     }
-    // 视图切换器样式：只认 classic / panel，脏值丢弃回落默认 panel。
+    // 视图切换器样式：只认 classic / panel，脏值丢弃回落默认 classic。
     if (key === "viewSwitcherStyle") {
       if (value === "classic" || value === "panel") out[key] = value;
       continue;
@@ -991,14 +1007,15 @@ export const defaultUISettings: UISettings = {
   feedColWidth: 256,
   entryColWidth: 336,
   sidebarVisible: true,
-  // 第三栏（正文栏）白色卡片底：默认开 = 现状；关掉透出页面底色
+  // 第三栏（正文栏）白色卡片底：默认开 = 现状；关掉只把背景改透明，阴影保留
   contentPanelBackground: true,
-  // 视图切换器：默认目前样式（当前视图条 + 视图面板 / 悬浮胶囊）
-  viewSwitcherStyle: "panel",
+  // 视图切换器：默认经典（分段胶囊 / 贴底通栏）
+  viewSwitcherStyle: "classic",
   // 视图切换放不下：默认横滑（可左右滑动 + 两侧箭头提示）
   viewSwitcherOverflow: "scroll",
   pictureLayout: "grid",
-  gridStyle: "masonry",
+  // 多图叠加：默认开（保持一条目一格，多图叠成一摞）；关掉则每条图片单独占一格
+  pictureMultiStack: true,
   // 视频视图（issue #11）：默认 auto（原版按宽度自适应），不额外限宽
   videoColumns: "auto",
   // 视频视图布局：默认网格（原版观感），可切「横向列表（每行一个）」。
@@ -1083,6 +1100,7 @@ export const defaultUISettings: UISettings = {
   accentColor: "#000000",
   showLineNumbers: false,
   uiScale: 1,
+  uiFontFamily: "",
   ttsRate: 1,
   ttsVoiceURI: "",
   ttsEngine: "browser",
@@ -1386,11 +1404,6 @@ export function useUISettingActions() {
     },
     [],
   );
-
-  /** 28-7：网格档下的样式（masonry = 之前瀑布流的效果 / square = 之前网格的效果） */
-  const setGridStyle = useCallback((style: "masonry" | "square") => {
-    setUISetting("gridStyle", style);
-  }, []);
 
   /** 28-7a：悬停大图档的行高尺度（compact = 5179 默认 / comfortable = 5175 那套） */
   const setHoverRowHeight = useCallback((value: "compact" | "comfortable") => {
@@ -1750,7 +1763,6 @@ export function useUISettingActions() {
     toggleSidebarVisible,
     setCardImageSize,
     setPictureLayout,
-    setGridStyle,
     setHoverRowHeight,
     setArticleListRowHeight,
     setArticleQuickActionMode,
@@ -1807,6 +1819,42 @@ export function applyUiScaleToDocument(scale: number): void {
   if (typeof document === "undefined") return;
   const safe = Number.isFinite(scale) && scale > 0.5 && scale < 2 ? scale : 1;
   document.documentElement.style.fontSize = `${16 * safe}px`;
+}
+
+/** 界面分体中文字体别名 @font-face 的 <style> 节点 id（单例，便于更新/移除）。 */
+const UI_FONT_FACE_STYLE_ID = "krss-ui-font-face";
+
+/**
+ * 把「界面字体」落到 <html> 的 `--krss-ui-font-family` 内联变量上（index.css 的 body
+ * 字体读取它）；默认值移除变量回到系统字体栈。分体中文别名 @font-face 注入独立 <style>。
+ */
+export function applyUiFontToDocument(latin: unknown, cjk?: unknown): void {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  const pair = resolveReadingFontPair(latin, cjk);
+  let faceNode = document.getElementById(UI_FONT_FACE_STYLE_ID) as
+    | HTMLStyleElement
+    | null;
+
+  if (!pair?.fontFamily) {
+    root.style.removeProperty("--krss-ui-font-family");
+    faceNode?.remove();
+    return;
+  }
+
+  if (pair.fontFaceCss) {
+    if (!faceNode) {
+      faceNode = document.createElement("style");
+      faceNode.id = UI_FONT_FACE_STYLE_ID;
+      document.head.appendChild(faceNode);
+    }
+    if (faceNode.textContent !== pair.fontFaceCss) {
+      faceNode.textContent = pair.fontFaceCss;
+    }
+  } else {
+    faceNode?.remove();
+  }
+  root.style.setProperty("--krss-ui-font-family", pair.fontFamily);
 }
 
 /** 把「引文样式」落到 <html data-quote-style> 上，供 CSS 统一处理（正文与时间线卡片共用） */
