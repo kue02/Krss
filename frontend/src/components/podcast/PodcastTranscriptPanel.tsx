@@ -1473,8 +1473,8 @@ export function PodcastTranscriptPanel({
   const translationPanel = (
     <div className="flex flex-col gap-3" data-testid="podcast-translation-panel">
       <div className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-          <Languages className="size-4" aria-hidden="true" />
+        <span className="flex items-center text-sm font-semibold text-foreground">
+          <Languages className="mr-1.5 size-4" aria-hidden="true" />
           {t("podcast.transcript_translate_title")}
           <InfoHint
             text={t("podcast.transcript_translate_diff_hint")}
@@ -1680,7 +1680,7 @@ export function PodcastTranscriptPanel({
           {transcript && (
             <div
               className={cn(
-                "flex flex-wrap items-center gap-x-2 gap-y-1.5",
+                "flex flex-wrap items-center gap-y-1.5",
                 !embedded && "mt-1",
               )}
             >
