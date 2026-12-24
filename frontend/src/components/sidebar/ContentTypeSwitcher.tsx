@@ -259,7 +259,7 @@ export function ContentTypeSwitcher({
                 classicWrap
                   ? "flex-wrap"
                   : classicRail
-                    ? "h-12 items-center overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    ? "h-12 items-center overflow-x-auto overscroll-x-contain px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                     : "h-12 items-center overflow-hidden",
               )}
             >
@@ -306,7 +306,7 @@ export function ContentTypeSwitcher({
               <span
                 aria-hidden="true"
                 data-testid="view-switcher-arrow-left"
-                className="pointer-events-none absolute left-1 top-1/2 -translate-y-1/2 text-muted-foreground/70"
+                className="pointer-events-none absolute left-0.5 top-1/2 -translate-y-1/2 text-muted-foreground/70"
               >
                 <ChevronLeft className="size-3.5" />
               </span>
@@ -315,7 +315,7 @@ export function ContentTypeSwitcher({
               <span
                 aria-hidden="true"
                 data-testid="view-switcher-arrow-right"
-                className="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground/70"
+                className="pointer-events-none absolute right-0.5 top-1/2 -translate-y-1/2 text-muted-foreground/70"
               >
                 <ChevronRight className="size-3.5" />
               </span>

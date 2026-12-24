@@ -207,8 +207,11 @@ export function MobileTabBar({
   // 两种样式都用同一个横向滚动层 + 当前 tab 居中定位；界面字号放大 / 超窄屏导致溢出
   // 时也能横滑，不会被裁掉首尾 tab。
   const viewSwitcherStyle = useUISettingKey("viewSwitcherStyle");
+  const viewSwitcherOverflow = useUISettingKey("viewSwitcherOverflow");
   const isClassic = viewSwitcherStyle === "classic";
-  const dense = isClassic ? tabs.length > 6 : tabs.length > 5;
+  // 「换行」模式：底栏按配置顺序自动折行多行，全部 tab 可见，不再横滑；其余保持现有横滑形态。
+  const wrapTabs = viewSwitcherOverflow === "wrap";
+  const dense = !wrapTabs && (isClassic ? tabs.length > 6 : tabs.length > 5);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<
     Partial<Record<MobileTabType, HTMLButtonElement | null>>
@@ -401,21 +404,27 @@ export function MobileTabBar({
           data-testid="mobile-tab-scroller"
           className={cn(
             "mx-auto w-full max-w-md",
-            dense
-              ? "overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-              : "overflow-hidden",
+            wrapTabs
+              ? "overflow-hidden"
+              : dense
+                ? "overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                : "overflow-hidden",
           )}
         >
           <div
             role="tablist"
-            data-layout={dense ? "rail" : "fit"}
+            data-layout={wrapTabs ? "wrap" : dense ? "rail" : "fit"}
             className={cn(
-              "flex h-14 items-stretch",
-              dense ? "w-max min-w-full justify-center" : "w-full",
+              "flex items-stretch",
+              wrapTabs
+                ? "flex-wrap justify-center gap-y-1 py-1"
+                : dense
+                  ? "h-14 w-max min-w-full justify-center"
+                  : "h-14 w-full",
             )}
           >
             {tabs.map((type) =>
-              renderTab(type, dense ? "w-14 shrink-0" : "min-w-0 flex-1"),
+              renderTab(type, wrapTabs ? "w-14 shrink-0" : dense ? "w-14 shrink-0" : "min-w-0 flex-1"),
             )}
           </div>
         </div>
@@ -436,24 +445,34 @@ export function MobileTabBar({
     >
       {/* 2026-12-23 重做：悬浮胶囊底栏（不再是贴底通栏）。宽度随视图数收放：
           1–2 个视图时是一颗小胶囊居中；6 个以上在胶囊内单行横滑，高度恒为 56px。 */}
-      <div className="pointer-events-auto flex max-w-full min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-background/85 shadow-[0_8px_24px_rgba(0,0,0,0.10)] backdrop-blur-xl">
+      <div className={cn("pointer-events-auto flex max-w-full min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-background/85 shadow-[0_8px_24px_rgba(0,0,0,0.10)] backdrop-blur-xl", wrapTabs && "flex-wrap")}>
         <div
           ref={scrollerRef}
           data-testid="mobile-tab-scroller"
-          className="min-w-0 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className={cn(
+            "min-w-0",
+            wrapTabs
+              ? "overflow-hidden"
+              : "overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+          )}
         >
           <div
             role="tablist"
-            data-layout={dense ? "rail" : "fit"}
+            data-layout={wrapTabs ? "wrap" : dense ? "rail" : "fit"}
             className={cn(
-              "mx-auto flex h-14 w-max min-w-full items-stretch justify-center",
-              dense && "px-0.5",
+              "mx-auto flex items-stretch justify-center",
+              wrapTabs ? "flex-wrap gap-y-1 p-1" : "h-14 w-max min-w-full",
+              dense && !wrapTabs && "px-0.5",
             )}
           >
             {tabs.map((type) =>
               renderTab(
                 type,
-                dense ? "w-14 shrink-0" : "w-[clamp(44px,18vw,5.5rem)] shrink-0",
+                wrapTabs
+                  ? "w-14 shrink-0"
+                  : dense
+                    ? "w-14 shrink-0"
+                    : "w-[clamp(44px,18vw,5.5rem)] shrink-0",
               ),
             )}
           </div>
