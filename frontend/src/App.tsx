@@ -119,7 +119,6 @@ import {
 import { cn } from "@/lib/utils";
 import type { ContentType, Feed, Folder, ListViewType } from "@/types/api";
 import {
-  contentTypesFromViewTypes,
   normalizeAppearanceViewTypes,
 } from "@/lib/appearance-view-types";
 const LazyEntryContent = lazy(async () => {
@@ -646,36 +645,34 @@ function AuthenticatedApp() {
     () => normalizeAppearanceViewTypes(appearanceSettings?.contentTypes),
     [appearanceSettings],
   );
-  const visibleContentTypes = useMemo(
-    () => contentTypesFromViewTypes(visibleViewTypes),
-    [visibleViewTypes],
-  );
   const favoritesVisible = visibleViewTypes.includes("favorites");
 
+  const goToFirstVisible = useCallback(() => {
+    const next = visibleViewTypes[0];
+    if (!next) return;
+    if (next === "favorites") {
+      selectFavorites({ replace: true });
+    } else {
+      selectAll(next, { replace: true });
+    }
+  }, [visibleViewTypes, selectAll, selectFavorites]);
+
   useEffect(() => {
-    // 推荐视图始终可用，不受「隐藏内容类型」清单影响，也不回退到首档。
-    if (contentType === "recommended") return;
+    // 当前选中的是收藏：被隐藏就回退到配置里第一个可见视图。
     if (selection.type === "favorites") {
       if (favoritesVisible) return;
-      const next = visibleContentTypes[0];
-      if (next) selectAll(next, { replace: true });
+      goToFirstVisible();
       return;
     }
-    if (!visibleContentTypes.includes(contentType)) {
-      const next = visibleContentTypes[0];
-      if (next) {
-        selectAll(next, { replace: true });
-      } else if (favoritesVisible) {
-        selectFavorites({ replace: true });
-      }
-    }
+    // 当前内容/推荐视图已被隐藏：回退到配置里第一个可见视图（与其它视图一致，推荐不再特殊保留）。
+    if (visibleViewTypes.includes(contentType)) return;
+    goToFirstVisible();
   }, [
-    visibleContentTypes,
+    visibleViewTypes,
     favoritesVisible,
     contentType,
     selection.type,
-    selectAll,
-    selectFavorites,
+    goToFirstVisible,
   ]);
 
   const usesMobileDocumentScroll = isMobile && !isAddFeedPath(location);
