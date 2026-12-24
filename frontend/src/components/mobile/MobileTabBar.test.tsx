@@ -256,7 +256,7 @@ describe("MobileTabBar 收起逻辑", () => {
     render(
       <MobileTabBar
         contentType="article"
-        visibleViewTypes={[...SIX_TYPES]}
+        visibleViewTypes={[...SIX_TYPES, "recommended"]}
         onSelect={() => {}}
       />,
     );
@@ -267,6 +267,7 @@ describe("MobileTabBar 收起逻辑", () => {
     expect(scroller.className).toContain("overflow-x-auto");
     // 不再用 CSS scroll-snap，避免与「当前 tab 自动居中」互相拉扯
     expect(tablist.className).not.toContain("snap-x");
+    expect(screen.getAllByRole("tab")).toHaveLength(7);
     for (const tab of screen.getAllByRole("tab")) {
       expect(tab.className).toContain("w-14");
       expect(tab.className).toContain("shrink-0");
@@ -278,7 +279,7 @@ describe("MobileTabBar 收起逻辑", () => {
     const { rerender } = render(
       <MobileTabBar
         contentType="article"
-        visibleViewTypes={[...SIX_TYPES]}
+        visibleViewTypes={[...SIX_TYPES, "recommended"]}
         onSelect={() => {}}
       />,
     );
@@ -289,7 +290,7 @@ describe("MobileTabBar 收起逻辑", () => {
     rerender(
       <MobileTabBar
         contentType="video"
-        visibleViewTypes={[...SIX_TYPES]}
+        visibleViewTypes={[...SIX_TYPES, "recommended"]}
         onSelect={() => {}}
       />,
     );
@@ -311,11 +312,38 @@ describe("MobileTabBar 收起逻辑", () => {
         onSelect={onSelect}
       />,
     );
-    // 推荐视图固定最前；其后跟外观设置里的「分类视图」顺序：article / picture / notification / social
+    // 顺序跟随外观配置：article / picture / notification / social（推荐不再固定置顶）
     const tabs = screen.getAllByRole("tab");
-    expect(tabs[0]!.getAttribute("data-testid")).toBe("mobile-tab-recommended");
-    fireEvent.click(tabs[2]!);
+    expect(tabs[0]!.getAttribute("data-testid")).toBeNull();
+    fireEvent.click(tabs[1]!);
     expect(onSelect).toHaveBeenCalledWith("picture");
+  });
+
+  it("推荐按配置顺序出现；推荐被隐藏时不渲染推荐 tab", () => {
+    render(
+      <MobileTabBar
+        contentType="recommended"
+        visibleViewTypes={["recommended", "article", "video"]}
+        onSelect={() => {}}
+      />,
+    );
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((el) => el.getAttribute("data-testid"))).toEqual([
+      "mobile-tab-recommended",
+      null,
+      null,
+    ]);
+
+    cleanup();
+    render(
+      <MobileTabBar
+        contentType="article"
+        visibleViewTypes={["article", "video"]}
+        onSelect={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId("mobile-tab-recommended")).toBeNull();
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
   });
 });
 
@@ -331,7 +359,7 @@ describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
     setScrollY(0);
   });
 
-  it("切回之前样式：贴底通栏等分撑满，推荐 + 5 个内容类型共 6 个 tab 按原样排布", () => {
+  it("切回之前样式：贴底通栏等分撑满，≤6 个 tab 按原样排布", () => {
     render(
       <MobileTabBar
         contentType="article"
@@ -348,7 +376,7 @@ describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
     expect(tablist.getAttribute("data-layout")).toBe("fit");
     expect(tablist.className).toContain("w-full");
     expect(scroller.className).toContain("overflow-hidden");
-    expect(screen.getAllByRole("tab")).toHaveLength(6);
+    expect(screen.getAllByRole("tab")).toHaveLength(5);
     for (const tab of screen.getAllByRole("tab")) {
       expect(tab.className).toContain("min-w-0");
       expect(tab.className).toContain("flex-1");
@@ -359,19 +387,20 @@ describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
     render(
       <MobileTabBar
         contentType="article"
-        visibleViewTypes={[...SIX_TYPES]}
+        visibleViewTypes={[...SIX_TYPES, "recommended", "favorites"]}
         onSelect={() => {}}
+        onSelectFavorites={() => {}}
       />,
     );
     const tablist = screen.getByRole("tablist");
     const scroller = screen.getByTestId("mobile-tab-scroller");
-    // 推荐固定占一档：6 个内容类型 + 推荐 = 7 个 tab，超过 6 档走 rail
+    // 7 个以上 tab 超过 6 档走 rail
     expect(tablist.getAttribute("data-layout")).toBe("rail");
     expect(tablist.className).toContain("w-max");
     expect(tablist.className).toContain("min-w-full");
     expect(scroller.className).toContain("overflow-x-auto");
     expect(scroller.className).toContain("overscroll-x-contain");
-    expect(screen.getAllByRole("tab")).toHaveLength(7);
+    expect(screen.getAllByRole("tab")).toHaveLength(8);
     for (const tab of screen.getAllByRole("tab")) {
       expect(tab.className).toContain("w-14");
       expect(tab.className).toContain("shrink-0");
@@ -382,8 +411,9 @@ describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
     const { rerender } = render(
       <MobileTabBar
         contentType="article"
-        visibleViewTypes={[...SIX_TYPES]}
+        visibleViewTypes={[...SIX_TYPES, "recommended", "favorites"]}
         onSelect={() => {}}
+        onSelectFavorites={() => {}}
       />,
     );
     const scroller = screen.getByTestId("mobile-tab-scroller");
@@ -392,8 +422,9 @@ describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
     rerender(
       <MobileTabBar
         contentType="video"
-        visibleViewTypes={[...SIX_TYPES]}
+        visibleViewTypes={[...SIX_TYPES, "recommended", "favorites"]}
         onSelect={() => {}}
+        onSelectFavorites={() => {}}
       />,
     );
     expect(scrollTo).toHaveBeenCalledTimes(1);
@@ -426,7 +457,6 @@ describe("MobileTabBar 收藏入口（合入主树）", () => {
     );
     const tabs = screen.getAllByRole("tab");
     expect(tabs.map((el) => el.getAttribute("data-testid") ?? el.textContent)).toEqual([
-      "mobile-tab-recommended",
       expect.stringContaining("content_type.article"),
       "mobile-tab-favorites",
       expect.stringContaining("content_type.video"),
@@ -449,6 +479,6 @@ describe("MobileTabBar 收藏入口（合入主树）", () => {
       />,
     );
     expect(screen.queryByTestId("mobile-tab-favorites")).toBeNull();
-    expect(screen.getAllByRole("tab")).toHaveLength(3);
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
   });
 });

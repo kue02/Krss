@@ -32,6 +32,7 @@ import {
   type SidebarFeedAppearance,
   type UnreadStyle,
   type ViewSwitcherStyle,
+  type ViewSwitcherOverflow,
   type RadiusPreset,
 } from "@/hooks/useUISettings";
 import { useScrollReadSetting, type ScrollReadPerViewChoice } from "@/hooks/useScrollReadSetting";
@@ -95,6 +96,7 @@ import {
 } from "@/components/ui/icons";
 import type { ContentType } from "@/types/api";
 import type { AppearanceViewType } from "@/types/settings";
+import { recommendedMeta } from "@/lib/content-type-meta";
 import {
   DEFAULT_APPEARANCE_VIEW_TYPES,
   normalizeAppearanceViewTypes,
@@ -713,6 +715,7 @@ export function AppearanceSettings() {
   const unreadStyle = useUISettingKey("unreadStyle");
   const sidebarFeedAppearance = useUISettingKey("sidebarFeedAppearance");
   const viewSwitcherStyle = useUISettingKey("viewSwitcherStyle");
+  const viewSwitcherOverflow = useUISettingKey("viewSwitcherOverflow");
   // 第三栏（正文栏）白色卡片底：默认开 = 现状；关掉透明、透出页面底色
   const contentPanelBackground = useUISettingKey("contentPanelBackground");
   // 头部「已读」按钮左键执行哪个动作：all=全部标记已读（默认）/ above=可视区域以上标为已读
@@ -944,6 +947,8 @@ export function AppearanceSettings() {
     [saveContentTypes],
   );
 
+  const RecommendedIcon = recommendedMeta.icon;
+
   const contentTypeMeta: Record<
     AppearanceViewType,
     { label: string; icon: ReactNode }
@@ -977,8 +982,12 @@ export function AppearanceSettings() {
         label: t("content_type.favorites"),
         icon: <BookmarkIcon className="size-4" />,
       },
+      recommended: {
+        label: t(recommendedMeta.labelKey),
+        icon: <RecommendedIcon className="size-4" />,
+      },
     }),
-    [t],
+    [t, RecommendedIcon],
   );
 
   /**
@@ -1204,6 +1213,31 @@ export function AppearanceSettings() {
                 {
                   value: "panel",
                   label: t("appearance_reading.view_switcher_style_panel"),
+                },
+              ]}
+            />
+          </SettingRow>
+          <SettingRow
+            label={t("appearance_reading.view_switcher_overflow")}
+            hint={t("appearance_reading.view_switcher_overflow_hint")}
+          >
+            <SegmentedControl
+              className="shrink-0 max-sm:h-12 max-sm:p-0.5 max-sm:[&>button]:h-11 max-sm:[&>button]:px-3"
+              value={viewSwitcherOverflow === "wrap" ? "wrap" : "scroll"}
+              onValueChange={(value) =>
+                setUISetting(
+                  "viewSwitcherOverflow",
+                  value as ViewSwitcherOverflow,
+                )
+              }
+              options={[
+                {
+                  value: "scroll",
+                  label: t("appearance_reading.view_switcher_overflow_scroll"),
+                },
+                {
+                  value: "wrap",
+                  label: t("appearance_reading.view_switcher_overflow_wrap"),
                 },
               ]}
             />
@@ -2295,13 +2329,17 @@ export function AppearanceSettings() {
         description={t("settings.appearance_categories_description")}
       >
         <div className="space-y-3">
-          {/* Horizontal draggable chips */}
-          <div className="flex flex-wrap gap-2">
+          {/* 可拖拽排序的 chips：单行横滑（不换行），避免 framer-motion `axis="x"`
+              跨行只按 x 比对导致的重排错位；chips `shrink-0` 不被压缩。 */}
+          <div
+            data-testid="appearance-category-list"
+            className="flex gap-2 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
             <Reorder.Group
               axis="x"
               values={orderedTypes}
               onReorder={handleReorder}
-              className="flex flex-wrap gap-2"
+              className="flex gap-2"
               aria-label={t("settings.appearance_categories")}
             >
               {orderedTypes.map((type) => {
@@ -2311,12 +2349,13 @@ export function AppearanceSettings() {
                   <Reorder.Item
                     key={type}
                     value={type}
+                    data-type={type}
                     drag="x"
                     dragElastic={0}
                     dragTransition={{ bounceStiffness: 600, bounceDamping: 50 }}
                     transition={{ duration: 0.15 }}
                     className={cn(
-                      "flex cursor-grab items-center gap-2 rounded-[var(--radius)] border border-border/60 bg-card/60 px-3 py-2 shadow-nf-sm",
+                      "flex shrink-0 cursor-grab items-center gap-2 rounded-[var(--radius)] border border-border/60 bg-card/60 px-3 py-2 shadow-nf-sm",
                       "hover:border-border hover:bg-card",
                       "active:cursor-grabbing active:shadow-md active:z-10",
                     )}
@@ -2356,13 +2395,17 @@ export function AppearanceSettings() {
               <div className="mb-2 text-xs text-muted-foreground">
                 {t("settings.appearance_hidden")}
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div
+                data-testid="appearance-category-hidden"
+                className="flex flex-wrap gap-2"
+              >
                 {disabledContentTypes.map((type) => {
                   const meta = contentTypeMeta[type];
                   return (
                     <button
                       key={type}
                       type="button"
+                      data-type={type}
                       onClick={() => handleAddType(type)}
                       className={cn(
                         "flex items-center gap-2 rounded-[var(--radius)] border border-dashed border-border/50 px-3 py-2",

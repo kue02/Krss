@@ -184,6 +184,13 @@ export type SidebarFeedAppearance = "default" | "name_and_site";
  */
 export type ViewSwitcherStyle = "classic" | "panel";
 
+/**
+ * 视图切换放不下时的排布方式（2026-12-24）：
+ *   scroll = 单行横向滑动（两侧有非交互箭头提示）
+ *   wrap   = 自动换行多行，所有可见项完整显示
+ */
+export type ViewSwitcherOverflow = "scroll" | "wrap";
+
 interface UISettings {
   feedColWidth: number;
   entryColWidth: number;
@@ -196,6 +203,8 @@ interface UISettings {
   contentPanelBackground: boolean;
   /** 视图切换器样式（见 ViewSwitcherStyle）：桌面侧栏与移动端底栏共用。 */
   viewSwitcherStyle: ViewSwitcherStyle;
+  /** 视图切换放不下时的排布方式（见 ViewSwitcherOverflow）：横滑或换行。 */
+  viewSwitcherOverflow: ViewSwitcherOverflow;
   /**
    * R18 保护（跨设备同步的全局开关，默认开）：
    * 开启时，属于 R18 订阅的条目在【所有列表视图 + 悬停/长按预览】里整卡模糊
@@ -663,6 +672,8 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "contentPanelBackground",
   // 视图切换器样式：切「之前 / 目前」时侧栏与移动底栏当场换样，不必弹保存提示
   "viewSwitcherStyle",
+  // 视图切换排布：横滑 / 换行当场生效，不必弹保存提示
+  "viewSwitcherOverflow",
 ]);
 
 /** 存储/同步的整包形状（与 `types/settings.ts` 的 UISettingsPackage 同形） */
@@ -826,6 +837,11 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
       if (value === "classic" || value === "panel") out[key] = value;
       continue;
     }
+    // 视图切换排布：只认 scroll / wrap，脏值丢弃回落默认 scroll。
+    if (key === "viewSwitcherOverflow") {
+      if (value === "scroll" || value === "wrap") out[key] = value;
+      continue;
+    }
     if (fallback !== undefined && fallback !== null) {
       if (typeof value !== typeof fallback) continue;
       if (isPlainObject(fallback) && isPlainObject(value)) {
@@ -979,6 +995,8 @@ export const defaultUISettings: UISettings = {
   contentPanelBackground: true,
   // 视图切换器：默认目前样式（当前视图条 + 视图面板 / 悬浮胶囊）
   viewSwitcherStyle: "panel",
+  // 视图切换放不下：默认横滑（可左右滑动 + 两侧箭头提示）
+  viewSwitcherOverflow: "scroll",
   pictureLayout: "grid",
   gridStyle: "masonry",
   // 视频视图（issue #11）：默认 auto（原版按宽度自适应），不额外限宽

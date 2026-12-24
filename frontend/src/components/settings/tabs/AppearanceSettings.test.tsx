@@ -11,6 +11,10 @@ const setEntryFontSize = vi.fn();
 const setEntryLineHeight = vi.fn();
 const setArticlePaneFrame = vi.fn();
 const uiMocks = vi.hoisted(() => ({ setUISetting: vi.fn() }));
+const appearanceState = vi.hoisted(() => ({
+  data: undefined as { contentTypes?: string[] } | undefined,
+}));
+const updateAppearanceSettings = vi.hoisted(() => vi.fn());
 /** 记录每个 SegmentedControl 的 onChange，便于按 option 集合找到「每行视频数」那一组并模拟非法输入 */
 const segmentedControls = vi.hoisted(() => ({
   handlers: [] as { values: string[]; onChange: (value: string) => void }[],
@@ -21,12 +25,15 @@ vi.mock("react-i18next", () => ({
 }));
 
 vi.mock("@tanstack/react-query", () => ({
-  useQueryClient: () => ({ setQueryData: vi.fn() }),
+  useQueryClient: () => ({
+    setQueryData: vi.fn(),
+    invalidateQueries: vi.fn(),
+  }),
 }));
 
 vi.mock("@/api", () => ({
   getAISettings: vi.fn().mockResolvedValue({ providers: [] }),
-  updateAppearanceSettings: vi.fn(),
+  updateAppearanceSettings,
   searchThemeMarketplace: vi.fn(),
   importThemeMarketplace: vi.fn(),
 }));
@@ -55,7 +62,7 @@ vi.mock("@/hooks/useTheme", () => ({
 }));
 
 vi.mock("@/hooks/useAppearanceSettings", () => ({
-  useAppearanceSettings: () => ({ data: undefined, isLoading: false }),
+  useAppearanceSettings: () => ({ data: appearanceState.data, isLoading: false }),
 }));
 
 /**
@@ -254,6 +261,8 @@ describe("AppearanceSettings 按视图设置", () => {
     setTimelineTimeBasisForView.mockClear();
     setArticlePaneFrame.mockClear();
     uiMocks.setUISetting.mockClear();
+    updateAppearanceSettings.mockClear();
+    appearanceState.data = undefined;
     segmentedControls.handlers.length = 0;
     scrollReadState.mode = "perView";
     uiOverride.videoLayout = undefined;
@@ -663,6 +672,109 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(uiMocks.setUISetting).toHaveBeenCalledWith(
       "viewSwitcherStyle",
       "classic",
+    );
+  });
+
+  function categoryTypes(): string[] {
+    const list = screen.getByTestId("appearance-category-list");
+    return Array.from(list.querySelectorAll("[data-type]")).map((el) =>
+      el.getAttribute("data-type"),
+    ) as string[];
+  }
+
+  it("分类视图默认 8 项：推荐最前、收藏最后，顺序与默认配置一致", () => {
+    render(<AppearanceSettings />);
+    expect(categoryTypes()).toEqual([
+      "recommended",
+      "article",
+      "social",
+      "picture",
+      "video",
+      "podcast",
+      "notification",
+      "favorites",
+    ]);
+  });
+
+  it("按配置顺序渲染分类视图，被隐藏项进入隐藏区", () => {
+    appearanceState.data = {
+      contentTypes: ["video", "recommended", "favorites", "article"],
+    };
+    render(<AppearanceSettings />);
+    expect(categoryTypes()).toEqual([
+      "video",
+      "recommended",
+      "favorites",
+      "article",
+    ]);
+    const hidden = screen.getByTestId("appearance-category-hidden");
+    expect(
+      Array.from(hidden.querySelectorAll("[data-type]")).map((el) =>
+        el.getAttribute("data-type"),
+      ) as string[],
+    ).toEqual(["social", "picture", "podcast", "notification"]);
+  });
+
+  it("隐藏某一项后剩余顺序不乱，保存时携带剩余顺序", () => {
+    vi.useFakeTimers();
+    try {
+      appearanceState.data = {
+        contentTypes: [
+          "recommended",
+          "article",
+          "social",
+          "picture",
+          "video",
+          "podcast",
+          "notification",
+          "favorites",
+        ],
+      };
+      render(<AppearanceSettings />);
+      const list = screen.getByTestId("appearance-category-list");
+      fireEvent.click(list.querySelector('[data-type="podcast"] button')!);
+      vi.advanceTimersByTime(200);
+      expect(updateAppearanceSettings).toHaveBeenCalledWith({
+        contentTypes: [
+          "recommended",
+          "article",
+          "social",
+          "picture",
+          "video",
+          "notification",
+          "favorites",
+        ],
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("从隐藏区重新添加某一项，追加到末尾并保存", () => {
+    vi.useFakeTimers();
+    try {
+      appearanceState.data = { contentTypes: ["article", "social"] };
+      render(<AppearanceSettings />);
+      const hidden = screen.getByTestId("appearance-category-hidden");
+      fireEvent.click(hidden.querySelector('[data-type="podcast"]')!);
+      vi.advanceTimersByTime(200);
+      expect(updateAppearanceSettings).toHaveBeenCalledWith({
+        contentTypes: ["article", "social", "podcast"],
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("「视图切换滑动方式」默认滑动，可切到换行并写入 viewSwitcherOverflow", () => {
+    render(<AppearanceSettings />);
+    const row = rowOf("appearance_reading.view_switcher_overflow");
+    expect(within(row).getByText("scroll")).toBeTruthy();
+    expect(within(row).getByText("wrap")).toBeTruthy();
+    fireEvent.click(within(row).getByText("wrap"));
+    expect(uiMocks.setUISetting).toHaveBeenCalledWith(
+      "viewSwitcherOverflow",
+      "wrap",
     );
   });
 });
