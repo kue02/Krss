@@ -322,7 +322,7 @@ describe("设置 → 插件（55-8）", () => {
     expect(mocks.savePluginGrants).not.toHaveBeenCalled();
   });
 
-  it("市场安装后插件仍停用且需要确认：自动打开确认弹窗", async () => {
+  it("市场新装后保持停用且不主动弹窗：去已安装页点「启用」才弹权限确认", async () => {
     mocks.fetchPlugins.mockResolvedValue([]);
     mocks.fetchPluginMarket.mockResolvedValue([
       {
@@ -363,7 +363,63 @@ describe("设置 → 插件（55-8）", () => {
     fireEvent.click(screen.getByText("actions.confirm"));
 
     await waitFor(() => expect(mocks.installFromMarket).toHaveBeenCalledWith("bark", "0.0.1"));
-    await waitFor(() => expect(screen.getByText("plugins.consent_title")).toBeTruthy());
+    // 新装不自动弹权限确认：停用态先落在已安装列表里
+    expect(screen.queryByText("plugins.consent_title")).toBeNull();
+
+    fireEvent.click(screen.getByText("plugins.tab_installed"));
+    await screen.findByText("Bark 推送");
+    fireEvent.click(screen.getByRole("switch"));
+    await screen.findByText("plugins.consent_title");
+  });
+
+  it("市场更新新增声明权限：更新后插件停用并自动弹确认弹窗", async () => {
+    mocks.fetchPlugins.mockResolvedValue([
+      plugin({ id: "bark", name: "Bark 推送", builtin: false, transport: "http", enabled: true }),
+    ]);
+    mocks.fetchPluginMarket.mockResolvedValue([
+      {
+        id: "bark",
+        name: "Bark 推送",
+        description: "",
+        version: "0.0.2",
+        tier: "official",
+        permissions: ["network", "feeds:read"],
+        hosts: ["bilibili.com"],
+        platforms: { "darwin-arm64": { url: "https://x", sha256: "a", size: 1 } },
+        installed: true,
+        installedVersion: "0.0.1",
+        updateAvailable: true,
+      },
+    ]);
+    mocks.installFromMarket.mockResolvedValue([
+      plugin({ id: "bark", name: "Bark 推送", builtin: false, transport: "http", enabled: false }),
+    ]);
+    mocks.fetchPluginGrants.mockResolvedValue({
+      pluginId: "bark",
+      builtin: false,
+      declared: ["network", "feeds:read"],
+      granted: ["network"],
+      hostsDeclared: ["bilibili.com"],
+      hostsGranted: ["bilibili.com"],
+      unknownCapabilities: [],
+      consentRequired: true,
+      descriptions: {},
+      capabilityEntries: [
+        { value: "network", granted: true, source: "user" },
+        { value: "feeds:read", granted: false, source: null },
+      ],
+      hostEntries: [{ value: "bilibili.com", granted: true, source: "user" }],
+    });
+
+    render(<PluginsSettings />);
+    fireEvent.click(screen.getByText("plugins.tab_discover"));
+    await screen.findByText("Bark 推送");
+    fireEvent.click(screen.getByText("plugins.market_update"));
+    await screen.findByText("plugins.install_permissions");
+    fireEvent.click(screen.getByText("actions.confirm"));
+
+    await waitFor(() => expect(mocks.installFromMarket).toHaveBeenCalledWith("bark", "0.0.2"));
+    await screen.findByText("plugins.consent_title");
   });
 
   it("添加插件：选 zip 后调用上传并用返回清单刷新", async () => {

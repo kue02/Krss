@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { fetchPluginGrants, savePluginGrants } from "./api";
 import { refreshPluginAreas } from "./useAreas";
 import {
+  describePluginPermission,
   emptyGrants,
   type GrantEntry,
   type PluginGrants,
@@ -99,14 +100,7 @@ export function PluginGrantsPanel({ pluginId }: { pluginId: string }) {
 
   const describe = (entry: GrantEntry): string => {
     const lang = i18n.language?.startsWith("en") ? "en" : "zh";
-    if (entry.description) {
-      return lang === "en"
-        ? entry.description.en || entry.description.zh
-        : entry.description.zh || entry.description.en;
-    }
-    const i18nKey = `plugins.permission_${entry.value}`;
-    const translated = t(i18nKey);
-    return translated === i18nKey ? entry.value : translated;
+    return describePluginPermission(entry.value, entry.description, lang, t);
   };
 
   const renderRow = (kind: "capability" | "host", entry: GrantEntry) => {

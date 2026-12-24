@@ -7,6 +7,7 @@
  * 早期 brief 里还出现过一份「嵌套」形状（`declared.permissions` / `granted.capabilities[].{value,source}`），
  * 这里两种都认，渲染侧只吃归一后的 {@link PluginGrants} —— 后端换形状不用改组件。
  */
+import type { TFunction } from "i18next";
 import { asRecord, asString, asStringArray } from "./areas";
 
 export type GrantSource = "migration" | "user";
@@ -257,4 +258,28 @@ export function toGrantsInput(grants: PluginGrants): PluginGrantsInput {
       .map((row) => row.value),
     hosts: grants.hostEntries.filter((row) => row.granted).map((row) => row.value),
   };
+}
+
+/**
+ * 权限词的人话说明：优先用宿主下发的中英 descriptions，缺省回落 i18n 文案，再回落原始词。
+ *
+ * 权限词里带冒号（entries:read / feeds:read / filters:read / feeds:write / ui:custom /
+ * entries:full），而 i18next 默认把 ":" 当命名空间分隔符 —— 不关掉 nsSeparator 时
+ * `plugins.permission_entries:read` 会被切成 ns=plugins.permission_entries、key=read，
+ * 界面上就只剩「read」。所以这里显式传 `{ nsSeparator: false }`。
+ */
+export function describePluginPermission(
+  word: string,
+  description: GrantDescription | undefined,
+  lang: string,
+  t: TFunction,
+): string {
+  if (description) {
+    return lang.startsWith("en")
+      ? description.en || description.zh
+      : description.zh || description.en;
+  }
+  const key = `plugins.permission_${word}`;
+  const translated = t(key, { nsSeparator: false });
+  return translated === key ? word : translated;
 }

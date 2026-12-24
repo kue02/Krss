@@ -40,7 +40,11 @@ import {
   uploadPlugin,
 } from "@/plugins/api";
 import type { MarketPlugin } from "@/plugins/api";
-import { emptyGrants, type PluginGrants } from "@/plugins/grants";
+import {
+  describePluginPermission,
+  emptyGrants,
+  type PluginGrants,
+} from "@/plugins/grants";
 import type { PluginMeta, PluginSection } from "@/plugins/types";
 import { PluginFieldControl } from "@/plugins/fields";
 import { SettingsSchemaForm } from "@/plugins/SettingsSchemaForm";
@@ -705,11 +709,7 @@ export function PluginsSettings() {
     descriptions?: PluginGrants["descriptions"],
   ): string => {
     const lang = i18n.language?.startsWith("en") ? "en" : "zh";
-    const d = descriptions?.[word];
-    if (d) return lang === "en" ? d.en || d.zh : d.zh || d.en;
-    const key = `plugins.permission_${word}`;
-    const translated = t(key);
-    return translated === key ? word : translated;
+    return describePluginPermission(word, descriptions?.[word], lang, t);
   };
 
   const openDetail = (item: MarketPlugin) => {
@@ -834,8 +834,10 @@ export function PluginsSettings() {
         });
         // 重新拉市场，更新「已安装 / 可更新」标记
         await refreshMarket();
+        // 更新后若新增了声明权限：插件保持停用，直接弹同一确认弹窗。
+        // 新装不弹：下载完保持停用，用户去已安装页点「启用」时再弹权限确认（计划里的目标流程）。
         const installedItem = list.find((p) => p.id === item.id);
-        if (installedItem && !installedItem.enabled) {
+        if (item.installed && installedItem && !installedItem.enabled) {
           try {
             const grants = await fetchPluginGrants(item.id);
             if (grants.consentRequired) {

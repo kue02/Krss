@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyGrants, normalizeGrants, toGrantsInput } from "./grants";
+import { describePluginPermission, emptyGrants, normalizeGrants, toGrantsInput } from "./grants";
 
 describe("normalizeGrants", () => {
   it("后端扁平形状：declared + granted + sources", () => {
@@ -98,5 +98,27 @@ describe("toGrantsInput", () => {
 
   it("全关 = 两个空数组", () => {
     expect(toGrantsInput(emptyGrants("p"))).toEqual({ capabilities: [], hosts: [] });
+  });
+});
+
+describe("describePluginPermission", () => {
+  it("无后端描述时回落 i18n：含冒号的权限词不会被 i18next 当命名空间切碎", async () => {
+    const { default: i18n } = await import("@/i18n");
+    await i18n.changeLanguage("zh");
+    for (const word of ["entries:read", "entries:full", "feeds:read", "feeds:write", "filters:read", "ui:custom", "theme.write", "network"]) {
+      const text = describePluginPermission(word, undefined, "zh", i18n.t);
+      expect(text).not.toBe(word);
+      expect(text).not.toBe(word.split(":").pop());
+      expect(text.trim().length).toBeGreaterThan(1);
+    }
+    expect(describePluginPermission("entries:read", undefined, "zh", i18n.t)).toBe("读取条目（标题与摘要）");
+    expect(describePluginPermission("feeds:write", undefined, "zh", i18n.t)).toBe("修改订阅（合并 / 改地址）");
+  });
+
+  it("有宿主描述时按语言取，不回退 i18n", () => {
+    const t = ((key: string) => key) as unknown as Parameters<typeof describePluginPermission>[3];
+    const desc = { zh: "读取订阅列表", en: "Read feed list" };
+    expect(describePluginPermission("feeds:read", desc, "zh", t)).toBe("读取订阅列表");
+    expect(describePluginPermission("feeds:read", desc, "en", t)).toBe("Read feed list");
   });
 });
