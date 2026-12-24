@@ -81,10 +81,13 @@ const TOKEN_SPEC = LS_KEYS.authToken;
 
 export class ApiError extends Error {
   status: number;
+  /** 机器可识别的错误标识（如 plugin_consent_required）；缺省为 undefined。 */
+  code?: string;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -92,6 +95,11 @@ function isErrorResponse(value: unknown): value is ApiErrorResponse {
   if (typeof value !== "object" || value === null) return false;
   if (!("error" in value)) return false;
   return typeof (value as { error: unknown }).error === "string";
+}
+
+function errorCodeOf(data: unknown): string | undefined {
+  if (!isErrorResponse(data)) return undefined;
+  return typeof data.code === "string" && data.code ? data.code : undefined;
 }
 
 /**
@@ -156,6 +164,7 @@ async function fetchWithAuth(
     throw new ApiError(
       extractErrorMessage(data, response.statusText) || "Request failed",
       response.status,
+      errorCodeOf(data),
     );
   }
 

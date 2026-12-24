@@ -80,41 +80,9 @@ const (
 	PermissionExport      = "export"
 )
 
-// IsValidPermission 判断一个权限串是否在契约 v2 §3.4 的词表内。
-//
-// settings.schema 动作声明的 RequirePermissions 必须逐条通过这里（且 ⊆ 插件 Meta.Permissions），
-// 否则该动作在归一时被丢弃、在 Invoke 时被拒绝——插件不能自造权限名绕过宿主的能力模型。
-// data / network / ui:custom（以及内部的 settings）常量见 ui.go。
-// theme.write（K0 · F3 的第一个「按宿主设施命名」的能力词）见 capability.go。
-func IsValidPermission(perm string) bool {
-	switch perm {
-	case PermissionEntriesRead, PermissionEntriesFull,
-		PermissionFeedsRead, PermissionFeedsWrite,
-		PermissionFiltersRead, PermissionExport,
-		PermissionData, PermissionNetwork, PermissionUICustom,
-		PermissionThemeWrite:
-		return true
-	default:
-		return false
-	}
-}
-
-// PermissionWords 权限词表里的全部词（排序）。插件页、契约测试、宿主授权存储都用这一份，
-// 词表只有这一个出处 —— 加词只在 IsValidPermission 里加一行。
-func PermissionWords() []string {
-	return []string{
-		PermissionData,
-		PermissionEntriesFull,
-		PermissionEntriesRead,
-		PermissionExport,
-		PermissionFeedsRead,
-		PermissionFeedsWrite,
-		PermissionFiltersRead,
-		PermissionNetwork,
-		PermissionThemeWrite,
-		PermissionUICustom,
-	}
-}
+// IsValidPermission / PermissionWords / PermissionDescription 的词表与中英说明
+// 单一出处见 permissions.go（data / network / ui:custom 常量见 ui.go，
+// theme.write 常量见 capability.go；内部词 settings 不在词表内）。
 
 // NormalizeNetworkConfig 把 manifest 里写的 network 段归一化；未知值按 inherit 处理。
 func NormalizeNetworkConfig(c *NetworkConfig) *NetworkConfig {

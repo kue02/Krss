@@ -6,19 +6,27 @@ describe("normalizeGrants", () => {
     const grants = normalizeGrants({
       pluginId: "feed-health",
       builtin: false,
-      seeded: true,
       capabilities: ["feeds:read", "network"],
       declared: ["feeds:read", "network"],
       granted: ["feeds:read"],
       hostsDeclared: ["example.com"],
       hostsGranted: ["example.com"],
+      consentRequired: true,
+      descriptions: {
+        "feeds:read": { zh: "读取订阅列表", en: "Read feed list" },
+      },
       sources: { "capability:feeds:read": "user", "host:example.com": "migration" },
     });
     expect(grants.pluginId).toBe("feed-health");
-    expect(grants.seeded).toBe(true);
+    expect(grants.consentRequired).toBe(true);
     expect(grants.capabilityEntries).toEqual([
-      { value: "feeds:read", granted: true, source: "user" },
-      { value: "network", granted: false, source: null },
+      {
+        value: "feeds:read",
+        granted: true,
+        source: "user",
+        description: { zh: "读取订阅列表", en: "Read feed list" },
+      },
+      { value: "network", granted: false, source: null, description: undefined },
     ]);
     expect(grants.hostEntries).toEqual([
       { value: "example.com", granted: true, source: "migration" },
@@ -37,11 +45,23 @@ describe("normalizeGrants", () => {
       },
     });
     expect(grants.capabilityEntries).toEqual([
-      { value: "feeds:read", granted: true, source: "user" },
-      { value: "network", granted: false, source: null },
+      { value: "feeds:read", granted: true, source: "user", description: undefined },
+      { value: "network", granted: false, source: null, description: undefined },
     ]);
     expect(grants.hostEntries).toEqual([
       { value: "example.com", granted: true, source: "migration" },
+    ]);
+  });
+
+  it("未知能力词单独成条并标 unknown", () => {
+    const grants = normalizeGrants({
+      declared: ["feeds:read"],
+      granted: [],
+      unknownCapabilities: ["mystery:cap"],
+    });
+    expect(grants.capabilityEntries).toEqual([
+      { value: "feeds:read", granted: false, source: null, description: undefined },
+      { value: "mystery:cap", granted: false, source: null, unknown: true, description: undefined },
     ]);
   });
 
@@ -63,12 +83,13 @@ describe("normalizeGrants", () => {
 });
 
 describe("toGrantsInput", () => {
-  it("整份替换：只送当前开着的词与域名", () => {
+  it("整份替换：只送当前开着的词与域名；unknown 行不送", () => {
     const input = toGrantsInput({
       ...emptyGrants("feed-health"),
       capabilityEntries: [
         { value: "feeds:read", granted: true, source: "user" },
         { value: "network", granted: false, source: null },
+        { value: "mystery:cap", granted: false, source: null, unknown: true },
       ],
       hostEntries: [{ value: "example.com", granted: true, source: "migration" }],
     });

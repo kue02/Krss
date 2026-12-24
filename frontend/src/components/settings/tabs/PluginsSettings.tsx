@@ -21,11 +21,13 @@ import {
   MonitorPlay,
 } from "lucide-react";
 import {
+  fetchPluginGrants,
   fetchPluginMarket,
   fetchPluginSettings,
   fetchPlugins,
   installFromMarket,
   rescanPlugins,
+  savePluginGrants,
   savePluginSettings,
   searchPluginMarket,
   fetchPluginReadme,
@@ -38,6 +40,7 @@ import {
   uploadPlugin,
 } from "@/plugins/api";
 import type { MarketPlugin } from "@/plugins/api";
+import { emptyGrants, type PluginGrants } from "@/plugins/grants";
 import type { PluginMeta, PluginSection } from "@/plugins/types";
 import { PluginFieldControl } from "@/plugins/fields";
 import { SettingsSchemaForm } from "@/plugins/SettingsSchemaForm";
@@ -54,6 +57,7 @@ import { PLUGIN_VIEWS_QUERY_KEY } from "@/plugins/usePluginViews";
 import { queryClient } from "@/lib/queryClient";
 import { parseHtml } from "@/lib/parse-html";
 import { HeroSwitch } from "@/components/ui/hero-switch";
+import { ApiError } from "@/api";
 
 /**
  * 插件图标按 manifest 声明的 icon **名字**映射（不再按插件 id 硬编码）：
@@ -679,6 +683,12 @@ export function PluginsSettings() {
   const [installingId, setInstallingId] = useState<string | null>(null);
   // 安装前先确认：把插件申请的权限与代抓主机亮出来，用户点头再装（对应契约 v2 §1.1）。
   const [pendingInstall, setPendingInstall] = useState<MarketPlugin | null>(null);
+  // 启用前权限确认：需要确认的插件点启用时先落这里，允许后全量授权再启用。
+  const [pendingConsent, setPendingConsent] = useState<{
+    pluginId: string;
+    name: string;
+    grants: PluginGrants;
+  } | null>(null);
   // 详情弹窗：存整条市场项而不是 id —— 弹窗要读 readmeHtml / homepage，
   // 只存 id 的话市场清单刷新一次（如安装完重拉）弹窗内容就跟着变空了。
   const [detailItem, setDetailItem] = useState<MarketPlugin | null>(null);
@@ -686,6 +696,19 @@ export function PluginsSettings() {
   const [detailHtml, setDetailHtml] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailFailed, setDetailFailed] = useState(false);
+
+  // 权限词人话说明：优先用后端下发的中英说明，缺省回落 i18n 文案，再回落原始词。
+  const describePermission = (
+    word: string,
+    descriptions?: PluginGrants["descriptions"],
+  ): string => {
+    const lang = i18n.language?.startsWith("en") ? "en" : "zh";
+    const d = descriptions?.[word];
+    if (d) return lang === "en" ? d.en || d.zh : d.zh || d.en;
+    const key = `plugins.permission_${word}`;
+    const translated = t(key);
+    return translated === key ? word : translated;
+  };
 
   const openDetail = (item: MarketPlugin) => {
     setDetailItem(item);
@@ -793,12 +816,14 @@ export function PluginsSettings() {
   }, [refreshMarket, t]);
 
   // 安装 / 更新一个市场插件：后端下载→校验→安装；完成后刷新本地清单与市场状态。
+  // 新装保持停用；更新若新增了声明权限也保持停用 —— 这里看它是否需要权限确认，需要就弹同一确认弹窗。
   const installFromMarketItem = useCallback(
     async (item: MarketPlugin) => {
       setInstallingId(item.id);
       setMarketError(null);
       try {
-        setPlugins(await installFromMarket(item.id, item.version));
+        const list = await installFromMarket(item.id, item.version);
+        setPlugins(list);
         void queryClient.invalidateQueries({
           queryKey: PLUGIN_CONTRIBUTIONS_QUERY_KEY,
         });
@@ -807,6 +832,17 @@ export function PluginsSettings() {
         });
         // 重新拉市场，更新「已安装 / 可更新」标记
         await refreshMarket();
+        const installedItem = list.find((p) => p.id === item.id);
+        if (installedItem && !installedItem.enabled) {
+          try {
+            const grants = await fetchPluginGrants(item.id);
+            if (grants.consentRequired) {
+              setPendingConsent({ pluginId: item.id, name: item.name, grants });
+            }
+          } catch {
+            // 读不到授权不阻塞：用户稍后在已安装页手动启用时还会再走确认。
+          }
+        }
       } catch (e: unknown) {
         setMarketError(
           t("plugins.install_failed", {
@@ -833,29 +869,90 @@ export function PluginsSettings() {
     }
   }, [refreshMarket, t]);
 
-  const toggle = useCallback(async (plugin: PluginMeta, next: boolean) => {
-    setBusyId(plugin.id);
-    setListError(null);
+  // 启停后统一失效贡献表 / 视图清单 / 区域仓。
+  const invalidateAfterChange = useCallback(() => {
+    void queryClient.invalidateQueries({
+      queryKey: PLUGIN_CONTRIBUTIONS_QUERY_KEY,
+    });
+    void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
+    void refreshPluginAreas();
+  }, []);
+
+  const setEnabled = useCallback(
+    async (id: string, enabled: boolean) => {
+      setPlugins(await setPluginEnabled(id, enabled));
+      invalidateAfterChange();
+    },
+    [invalidateAfterChange],
+  );
+
+  const openConsentFor = useCallback(async (pluginId: string, name: string) => {
     try {
-      // PATCH 直接回整份清单：启停后不用再补一次 GET，也不会出现「勾了但卡片还是旧的」
-      setPlugins(await setPluginEnabled(plugin.id, next));
-      // 56-4：启停改的正是「哪些插件在生效」，所以界面贡献跟着变 —— 不失效的话
-      // 停用插件后它的右键菜单项会挂在那儿，点了才发现后端已经拒绝。
-      void queryClient.invalidateQueries({
-        queryKey: PLUGIN_CONTRIBUTIONS_QUERY_KEY,
-      });
-      // 56-28：停用插件的视图立刻从切换器消失；若正开着它的视图，路由钩子会把
-      // `?view=` 摘掉并回落内置视图（不会白屏）。
-      void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
-      // K0：区域贡献走的是独立的区域仓（不在 react-query 里），启停后必须自己重拉一次：
-      // 停用后不重拉，入口会一直挂在那儿，点开才发现后端已经拒绝；启用后不重拉，入口不出现。
-      void refreshPluginAreas();
+      const grants = await fetchPluginGrants(pluginId);
+      setPendingConsent({ pluginId, name, grants });
     } catch (e: unknown) {
       setListError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+
+  const toggle = useCallback(
+    async (plugin: PluginMeta, next: boolean) => {
+      setBusyId(plugin.id);
+      setListError(null);
+      try {
+        if (next) {
+          let grants: PluginGrants;
+          try {
+            grants = await fetchPluginGrants(plugin.id);
+          } catch {
+            grants = emptyGrants(plugin.id);
+          }
+          // 需要先确认当前声明的权限：不直接启用，弹权限确认弹窗。
+          if (grants.consentRequired) {
+            setPendingConsent({ pluginId: plugin.id, name: plugin.name, grants });
+            return;
+          }
+        }
+        await setEnabled(plugin.id, next);
+      } catch (e: unknown) {
+        // 竞态 / 旧数据：后端仍回 consentRequired（409）→ 同样转入确认弹窗。
+        if (e instanceof ApiError && e.code === "plugin_consent_required") {
+          await openConsentFor(plugin.id, plugin.name);
+          return;
+        }
+        setListError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [openConsentFor, setEnabled],
+  );
+
+  // 确认权限：先全量保存当前声明的能力词与域名，成功后再启用；任一步失败保持停用。
+  const confirmConsent = useCallback(async () => {
+    const pending = pendingConsent;
+    if (!pending) return;
+    setBusyId(pending.pluginId);
+    setListError(null);
+    try {
+      await savePluginGrants(pending.pluginId, {
+        capabilities: pending.grants.capabilityEntries
+          .filter((entry) => !entry.unknown)
+          .map((entry) => entry.value),
+        hosts: pending.grants.hostEntries.map((entry) => entry.value),
+      });
+      await setEnabled(pending.pluginId, true);
+      setPendingConsent(null);
+    } catch (e: unknown) {
+      setListError(
+        t("plugins.consent_failed", {
+          reason: e instanceof Error ? e.message : String(e),
+        }),
+      );
     } finally {
       setBusyId(null);
     }
-  }, []);
+  }, [pendingConsent, setEnabled, t]);
 
   // 确认卸载：DELETE 回整份清单，页面直接用它刷新；贡献表 / 视图清单跟着失效。
   const confirmUninstall = useCallback(async () => {
@@ -1341,13 +1438,21 @@ export function PluginsSettings() {
                       {t("plugins.install_permissions")}
                     </div>
                     {pendingInstall && pendingInstall.permissions && pendingInstall.permissions.length > 0 ? (
-                      <div className="flex flex-wrap gap-1.5">
+                      <ul className="space-y-1">
                         {pendingInstall.permissions.map((perm) => (
-                          <Chip key={perm} size="sm" variant="tertiary">
-                            {perm}
-                          </Chip>
+                          <li
+                            key={perm}
+                            className="flex items-baseline justify-between gap-2"
+                          >
+                            <span className="text-foreground">
+                              {describePermission(perm)}
+                            </span>
+                            <code className="text-[11px] text-muted-foreground">
+                              {perm}
+                            </code>
+                          </li>
                         ))}
-                      </div>
+                      </ul>
                     ) : (
                       <span className="text-xs">{t("plugins.install_none")}</span>
                     )}
@@ -1357,13 +1462,21 @@ export function PluginsSettings() {
                       {t("plugins.install_hosts")}
                     </div>
                     {pendingInstall && pendingInstall.hosts && pendingInstall.hosts.length > 0 ? (
-                      <div className="flex flex-wrap gap-1.5">
+                      <ul className="space-y-1">
                         {pendingInstall.hosts.map((host) => (
-                          <Chip key={host} size="sm" variant="tertiary">
-                            {host}
-                          </Chip>
+                          <li
+                            key={host}
+                            className="flex items-baseline justify-between gap-2"
+                          >
+                            <span className="text-foreground">
+                              {host === "*" ? t("plugin_grants.wildcard_host") : host}
+                            </span>
+                            <code className="text-[11px] text-muted-foreground">
+                              {host}
+                            </code>
+                          </li>
                         ))}
-                      </div>
+                      </ul>
                     ) : (
                       <span className="text-xs">{t("plugins.install_none")}</span>
                     )}
@@ -1392,6 +1505,103 @@ export function PluginsSettings() {
                   }}
                 >
                   {t("actions.confirm")}
+                </Button>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      </AlertDialog>
+
+      {/* 启用前权限确认：首次启用 / 更新新增声明权限时弹出；允许后按声明全量授权并启用。 */}
+      <AlertDialog>
+        <Button className="hidden" aria-hidden />
+        <AlertDialog.Backdrop
+          isOpen={pendingConsent !== null}
+          onOpenChange={(open) => {
+            if (!open) setPendingConsent(null);
+          }}
+        >
+          <AlertDialog.Container>
+            <AlertDialog.Dialog className="max-w-lg">
+              <AlertDialog.Header>
+                <AlertDialog.Heading>
+                  {t("plugins.consent_title")}
+                </AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                {pendingConsent && (
+                  <div className="space-y-3 text-sm text-muted-foreground">
+                    <p>
+                      {t("plugins.consent_name", { name: pendingConsent.name })}
+                    </p>
+                    {pendingConsent.grants.capabilityEntries.length > 0 && (
+                      <div>
+                        <div className="mb-1.5 text-xs font-medium text-foreground">
+                          {t("plugins.install_permissions")}
+                        </div>
+                        <ul className="space-y-1">
+                          {pendingConsent.grants.capabilityEntries.map((entry) => (
+                            <li
+                              key={entry.value}
+                              className="flex items-baseline justify-between gap-2"
+                            >
+                              <span className="text-foreground">
+                                {describePermission(
+                                  entry.value,
+                                  pendingConsent.grants.descriptions,
+                                )}
+                              </span>
+                              <code className="text-[11px] text-muted-foreground">
+                                {entry.value}
+                              </code>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {pendingConsent.grants.hostEntries.length > 0 && (
+                      <div>
+                        <div className="mb-1.5 text-xs font-medium text-foreground">
+                          {t("plugins.install_hosts")}
+                        </div>
+                        <ul className="space-y-1">
+                          {pendingConsent.grants.hostEntries.map((entry) => (
+                            <li
+                              key={entry.value}
+                              className="flex items-baseline justify-between gap-2"
+                            >
+                              <span className="text-foreground">
+                                {entry.value === "*"
+                                  ? t("plugin_grants.wildcard_host")
+                                  : entry.value}
+                              </span>
+                              <code className="text-[11px] text-muted-foreground">
+                                {entry.value}
+                              </code>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    <p className="text-xs leading-relaxed">{t("plugins.consent_body")}</p>
+                  </div>
+                )}
+              </AlertDialog.Body>
+              <AlertDialog.Footer>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => setPendingConsent(null)}
+                >
+                  {t("plugins.consent_cancel")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  isDisabled={busyId !== null}
+                  onPress={() => void confirmConsent()}
+                >
+                  {t("plugins.consent_confirm")}
                 </Button>
               </AlertDialog.Footer>
             </AlertDialog.Dialog>

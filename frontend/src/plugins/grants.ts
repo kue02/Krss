@@ -11,22 +11,44 @@ import { asRecord, asString, asStringArray } from "./areas";
 
 export type GrantSource = "migration" | "user";
 
+/** 一条权限词的中英人话说明（宿主下发，插件不可覆盖）。 */
+export interface GrantDescription {
+  zh: string;
+  en: string;
+}
+
 /** 一条可切换的授权项：声明了、当前是否授予、这条授权是谁写的。 */
 export interface GrantEntry {
   value: string;
   granted: boolean;
   /** 没授权就没有来源（null）；授权了才可能是升级播种 / 用户手动。 */
   source: GrantSource | null;
+  /** 宿主下发的人话说明（中英）；缺省为空，组件回落 i18n 文案。 */
+  description?: GrantDescription;
+  /** 声明里出现的未知能力词（不在宿主词表内）：禁用开关，面板标「未知能力」。 */
+  unknown?: boolean;
 }
 
 export interface PluginGrants {
   pluginId: string;
   /** 内置插件随二进制分发，视为已授予其声明的全部能力（后端不做逐条授权）。 */
   builtin: boolean;
-  /** 这个库是否做过升级播种（没做过 = 全新库，全部按默认关）。 */
-  seeded: boolean;
   /** 宿主能力词表（可授予的词），只用于展示，不参与开关。 */
   capabilities: string[];
+  /** 插件声明的已知能力词（原始词，顺序同后端）。 */
+  declared: string[];
+  /** 已授权的能力词。 */
+  granted: string[];
+  /** 插件声明的出网域名（原始，顺序同后端）。 */
+  hostsDeclared: string[];
+  /** 已授权的域名。 */
+  hostsGranted: string[];
+  /** 声明里的未知能力词（不在宿主词表内，也不是内部词 settings）。 */
+  unknownCapabilities: string[];
+  /** 当前声明还有未被已确认快照覆盖的项（首次启用 / 更新新增权限 = true；内置插件恒 false）。 */
+  consentRequired: boolean;
+  /** 全量词表的中英人话说明（词 → {zh, en}），插件不可覆盖。 */
+  descriptions: Record<string, GrantDescription>;
   /** 插件声明的能力词，每条一个开关。 */
   capabilityEntries: GrantEntry[];
   /** 插件声明的出网域名，每条一个开关。 */
@@ -37,8 +59,14 @@ export function emptyGrants(pluginId = ""): PluginGrants {
   return {
     pluginId,
     builtin: false,
-    seeded: false,
     capabilities: [],
+    declared: [],
+    granted: [],
+    hostsDeclared: [],
+    hostsGranted: [],
+    unknownCapabilities: [],
+    consentRequired: false,
+    descriptions: {},
     capabilityEntries: [],
     hostEntries: [],
   };
@@ -52,31 +80,89 @@ function asBoolean(value: unknown): boolean {
   return value === true;
 }
 
+function asDescriptions(record: Record<string, unknown>): Record<string, GrantDescription> {
+  const raw = asRecord(record.descriptions);
+  if (!raw) return {};
+  const out: Record<string, GrantDescription> = {};
+  for (const [word, value] of Object.entries(raw)) {
+    const item = asRecord(value);
+    if (!item) continue;
+    out[word] = { zh: asString(item.zh) ?? "", en: asString(item.en) ?? "" };
+  }
+  return out;
+}
+
+interface FlatInput {
+  declared: string[];
+  granted: Set<string>;
+  hostsDeclared: string[];
+  hostsGranted: Set<string>;
+  sources: Record<string, unknown>;
+  unknown: string[];
+  descriptions: Record<string, GrantDescription>;
+}
+
+function toEntries(input: FlatInput): Pick<
+  PluginGrants,
+  "capabilityEntries" | "hostEntries"
+> {
+  const sourceOf = (kind: "capability" | "host", value: string): GrantSource | null =>
+    asSource(input.sources[`${kind}:${value}`]);
+
+  const capabilityEntries: GrantEntry[] = [
+    ...input.declared.map((value) => ({
+      value,
+      granted: input.granted.has(value),
+      source: input.granted.has(value) ? sourceOf("capability", value) : null,
+      description: input.descriptions[value],
+    })),
+    ...input.unknown.map((value) => ({
+      value,
+      granted: false,
+      source: null,
+      description: input.descriptions[value],
+      unknown: true,
+    })),
+  ];
+  const hostEntries = input.hostsDeclared.map((value) => ({
+    value,
+    granted: input.hostsGranted.has(value),
+    source: input.hostsGranted.has(value) ? sourceOf("host", value) : null,
+    description: undefined,
+  }));
+  return { capabilityEntries, hostEntries };
+}
+
 /** 扁平形状：`declared` + `granted` + `sources` 映射。 */
 function fromFlat(record: Record<string, unknown>): PluginGrants {
   const declared = asStringArray(record.declared) ?? [];
   const granted = new Set(asStringArray(record.granted) ?? []);
   const hostsDeclared = asStringArray(record.hostsDeclared) ?? [];
   const hostsGranted = new Set(asStringArray(record.hostsGranted) ?? []);
-  const sources = asRecord(record.sources) ?? {};
-  const sourceOf = (kind: "capability" | "host", value: string): GrantSource | null =>
-    asSource(sources[`${kind}:${value}`]);
+  const unknown = asStringArray(record.unknownCapabilities) ?? [];
+  const descriptions = asDescriptions(record);
+  const entries = toEntries({
+    declared,
+    granted,
+    hostsDeclared,
+    hostsGranted,
+    sources: asRecord(record.sources) ?? {},
+    unknown,
+    descriptions,
+  });
 
   return {
     pluginId: asString(record.pluginId) ?? "",
     builtin: asBoolean(record.builtin),
-    seeded: asBoolean(record.seeded),
     capabilities: asStringArray(record.capabilities) ?? [],
-    capabilityEntries: declared.map((value) => ({
-      value,
-      granted: granted.has(value),
-      source: granted.has(value) ? sourceOf("capability", value) : null,
-    })),
-    hostEntries: hostsDeclared.map((value) => ({
-      value,
-      granted: hostsGranted.has(value),
-      source: hostsGranted.has(value) ? sourceOf("host", value) : null,
-    })),
+    declared,
+    granted: [...granted],
+    hostsDeclared,
+    hostsGranted: [...hostsGranted],
+    unknownCapabilities: unknown,
+    consentRequired: asBoolean(record.consentRequired),
+    descriptions,
+    ...entries,
   };
 }
 
@@ -110,23 +196,33 @@ function fromNested(record: Record<string, unknown>): PluginGrants | null {
     return null;
   }
 
+  const descriptions = asDescriptions(record);
+  const capabilityEntries = declaredCaps.map((value) => {
+    const hit = capMap.get(value);
+    return hit
+      ? { value, granted: true, source: hit.source, description: descriptions[value] }
+      : { value, granted: false, source: null, description: descriptions[value] };
+  });
+  const hostEntries = declaredHosts.map((value) => {
+    const hit = hostMap.get(value);
+    return hit
+      ? { value, granted: true, source: hit.source }
+      : { value, granted: false, source: null };
+  });
+
   return {
     pluginId: asString(record.pluginId) ?? "",
     builtin: asBoolean(record.builtin),
-    seeded: asBoolean(record.seeded),
     capabilities: asStringArray(record.capabilities) ?? [],
-    capabilityEntries: declaredCaps.map((value) => {
-      const hit = capMap.get(value);
-      return hit
-        ? { value, granted: true, source: hit.source }
-        : { value, granted: false, source: null };
-    }),
-    hostEntries: declaredHosts.map((value) => {
-      const hit = hostMap.get(value);
-      return hit
-        ? { value, granted: true, source: hit.source }
-        : { value, granted: false, source: null };
-    }),
+    declared: declaredCaps,
+    granted: grantedCaps.map((row) => row.value),
+    hostsDeclared: declaredHosts,
+    hostsGranted: grantedHosts.map((row) => row.value),
+    unknownCapabilities: asStringArray(record.unknownCapabilities) ?? [],
+    consentRequired: asBoolean(record.consentRequired),
+    descriptions,
+    capabilityEntries,
+    hostEntries,
   };
 }
 
@@ -146,7 +242,9 @@ export interface PluginGrantsInput {
 /** 把开关状态收成 PUT 的入参（未授权的不传）。 */
 export function toGrantsInput(grants: PluginGrants): PluginGrantsInput {
   return {
-    capabilities: grants.capabilityEntries.filter((row) => row.granted).map((row) => row.value),
+    capabilities: grants.capabilityEntries
+      .filter((row) => row.granted && !row.unknown)
+      .map((row) => row.value),
     hosts: grants.hostEntries.filter((row) => row.granted).map((row) => row.value),
   };
 }

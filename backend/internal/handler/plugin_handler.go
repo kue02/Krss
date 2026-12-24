@@ -301,6 +301,7 @@ func (h *PluginHandler) List(c echo.Context) error {
 // @Param id path string true "插件 id"
 // @Param body body pluginEnabledRequest true "启停"
 // @Success 200 {object} pluginCatalogResponse
+// @Failure 409 {object} errorResponse "需要先确认插件权限（code=plugin_consent_required，前端弹权限确认）"
 // @Router /api/plugins/{id} [patch]
 func (h *PluginHandler) SetEnabled(c echo.Context) error {
 	var req pluginEnabledRequest

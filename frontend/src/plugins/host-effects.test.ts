@@ -52,7 +52,6 @@ const LIGHT = JSON.stringify({
 function grantsFor(capability: string, granted: boolean, builtin = false) {
   const grants = emptyGrants("vscode-theme-store");
   grants.builtin = builtin;
-  grants.seeded = true;
   grants.capabilities = [capability];
   grants.capabilityEntries = [{ value: capability, granted, source: granted ? "user" : null }];
   return grants;

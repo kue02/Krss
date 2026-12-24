@@ -13,11 +13,10 @@ import (
 // 声明 ≠ 授权：manifest 里写的 permissions / network.hosts 只是**申请**，能不能用看这张表。
 // 两条维度：
 //   - kind = capability：能力词（entries:read / theme.write / network …），按宿主设施命名；
-//   - kind = host：逐域名授权（network.hosts 里的具体域名，不许归并成通配）。
+//   - kind = host：逐域名授权（network.hosts 里的具体域名，含 manifest 声明的 "*"）。
 //
-// source 记来源：migration = 升级播种（老库第一次跑 K0 时照抄 manifest 当时声明的内容），
-// user = 用户在插件页明确开/关过。granted_at / granted_by 给「谁在什么时候授的」留痕，
-// 将来做「恢复默认」时能分清「用户从没管过」与「用户明确授过权」。
+// source 记来源：migration = 旧版本升级播种留下的历史行（只读，不再新写）；
+// user = 用户在插件页明确开/关过（新写入一律 user）。granted_at / granted_by 留痕。
 type PluginGrant struct {
 	PluginID  string
 	Kind      string
@@ -33,23 +32,19 @@ const (
 	// PluginGrantKindHost 逐域名出网授权。
 	PluginGrantKindHost = "host"
 
-	// PluginGrantSourceMigration 升级播种写入。
+	// PluginGrantSourceMigration 旧版本升级播种写入（历史只读：新写入一律 user）。
 	PluginGrantSourceMigration = "migration"
 	// PluginGrantSourceUser 用户在插件页明确写入。
 	PluginGrantSourceUser = "user"
 )
 
-// PluginGrantState 一个插件的「播种 / 用户保存」状态（迁移 51 的 plugin_grant_state 表）。
+// PluginGrantState 一个插件的权限同意态（plugin_grant_state 表，迁移 52 加 consent 列）。
 //
-//   - Legacy：K0 首跑时库里就已经有这一行 ⇒ 存量插件，升级后行为不回退；
-//     标记之后新装 / 新发现的行不在其中 ⇒ 默认全关，必须在插件页逐条启用。
-//   - SeededAt：已按 manifest 声明播种过（空 = 还没播种：包可能还没落盘，等它落盘再补）。
-//   - UserSavedAt：用户在插件页保存过一次（哪怕保存成空集）⇒ 永不再播种。
+// Consent 是「用户已确认过的声明快照」规范化 JSON：`{"capabilities":[...],"hosts":[...]}`。
+// 空串 = 还没确认过（首次启用要弹权限确认）。
 type PluginGrantState struct {
-	PluginID    string
-	Legacy      bool
-	SeededAt    string
-	UserSavedAt string
+	PluginID string
+	Consent  string
 }
 
 // ErrPluginGrantInvalid 授权项不合规（kind / source 不在词表里，或值为空）。
@@ -59,28 +54,18 @@ var ErrPluginGrantInvalid = errors.New("plugin grant: invalid")
 type PluginGrantRepository interface {
 	// List 某个插件的全部授权行（按 kind、value 升序；插件没有授权返回空切片）。
 	List(ctx context.Context, pluginID string) ([]PluginGrant, error)
-	// ListAll 全部授权行（迁移播种 / 诊断用）。
+	// ListAll 全部授权行（诊断用）。
 	ListAll(ctx context.Context) ([]PluginGrant, error)
-	// InsertIfAbsent 幂等插入：已存在的 (plugin_id, kind, value) 一律不动（返回实际插入的行数）。
-	// 播种靠它「只做一次、不覆盖用户后来改过的授权」——用户关掉的能力行已经不在表里，
-	// 但播种只会在标记键写下之前跑（见 service.ensurePluginGrantsSeeded），不会把它重新打开。
-	InsertIfAbsent(ctx context.Context, grants []PluginGrant) (int64, error)
 	// Sync 把某个插件的授权同步成 grants 这一份：
-	// 不在 grants 里的行删掉（用户关掉的）；在 grants 里的行按调用方给的 source / granted_by 落库
-	// —— 用户在插件页保存一次，留下的行就都记成 user（「用户明确管过」），播种来的 migration
-	// 只在用户从没碰过这个插件时保留。这样将来才分得清「从没管过」和「明确授过权」，也才能做「恢复默认」。
+	// 不在 grants 里的行删掉（用户关掉的）；在 grants 里的行按调用方给的 source / granted_by 落库。
 	Sync(ctx context.Context, pluginID string, grants []PluginGrant) error
-	// DeleteAll 删掉某个插件的全部授权行（卸载清残留；幂等，返回删了多少行）。
+	// DeleteAll 删掉某个插件的全部授权行与同意态（卸载清残留；幂等，返回删了多少授权行）。
 	DeleteAll(ctx context.Context, pluginID string) (int64, error)
-	// MarkLegacy 把这些 id 记成存量（K0 首跑时库里已有的行）。已存在的行不动（幂等）。
-	MarkLegacy(ctx context.Context, ids []string) error
-	// PendingLegacy 存量、还没播种、用户也没管过的插件 id（按 id 升序）。
-	PendingLegacy(ctx context.Context) ([]string, error)
-	// MarkSeeded 记下「已按 manifest 声明播种」。
-	MarkSeeded(ctx context.Context, pluginID, at string) error
-	// MarkUserSaved 记下「用户在插件页保存过授权」——保存成空集也算，从此不再播种。
-	MarkUserSaved(ctx context.Context, pluginID, at string) error
-	// States 全部状态行（诊断 / 测试用）。
+	// SetConsent 写入「已确认声明快照」（规范化 JSON，空串表示清空）。
+	SetConsent(ctx context.Context, pluginID, consentJSON string) error
+	// GetConsent 读「已确认声明快照」；没有状态行返回空串（不报错）。
+	GetConsent(ctx context.Context, pluginID string) (string, error)
+	// States 全部同意态行（诊断 / 测试用）。
 	States(ctx context.Context) ([]PluginGrantState, error)
 }
 
@@ -144,38 +129,6 @@ func scanPluginGrants(rows *sql.Rows) ([]PluginGrant, error) {
 		out = append(out, g)
 	}
 	return out, rows.Err()
-}
-
-func (r *pluginGrantRepository) InsertIfAbsent(ctx context.Context, grants []PluginGrant) (int64, error) {
-	for _, g := range grants {
-		if err := validatePluginGrant(g); err != nil {
-			return 0, err
-		}
-	}
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	var inserted int64
-	for _, g := range grants {
-		result, err := tx.ExecContext(ctx, `
-			INSERT INTO plugin_grants (plugin_id, kind, value, source, granted_at, granted_by)
-			VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(plugin_id, kind, value) DO NOTHING
-		`, g.PluginID, g.Kind, g.Value, g.Source, g.GrantedAt, g.GrantedBy)
-		if err != nil {
-			return 0, err
-		}
-		affected, err := result.RowsAffected()
-		if err != nil {
-			return 0, err
-		}
-		inserted += affected
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	return inserted, nil
 }
 
 func (r *pluginGrantRepository) Sync(ctx context.Context, pluginID string, grants []PluginGrant) error {
@@ -257,7 +210,7 @@ func (r *pluginGrantRepository) DeleteAll(ctx context.Context, pluginID string) 
 	if err != nil {
 		return 0, err
 	}
-	// 状态行一起清：卸载后不留任何痕迹（重新安装 = 标记之后新装，默认全关）。
+	// 同意态一起清：卸载后不留任何痕迹（重新安装 = 首次启用，要重新确认）。
 	if _, err := tx.ExecContext(ctx, `DELETE FROM plugin_grant_state WHERE plugin_id = ?`, pluginID); err != nil {
 		return 0, err
 	}
@@ -267,75 +220,34 @@ func (r *pluginGrantRepository) DeleteAll(ctx context.Context, pluginID string) 
 	return affected, nil
 }
 
-func (r *pluginGrantRepository) MarkLegacy(ctx context.Context, ids []string) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	for _, id := range ids {
-		if strings.TrimSpace(id) == "" {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO plugin_grant_state (plugin_id, legacy) VALUES (?, 1)
-			ON CONFLICT(plugin_id) DO NOTHING
-		`, id); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
-func (r *pluginGrantRepository) PendingLegacy(ctx context.Context) ([]string, error) {
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT plugin_id FROM plugin_grant_state
-		WHERE legacy = 1 AND seeded_at = '' AND user_saved_at = ''
-		ORDER BY plugin_id
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]string, 0, 8)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
-}
-
-func (r *pluginGrantRepository) MarkSeeded(ctx context.Context, pluginID, at string) error {
+func (r *pluginGrantRepository) SetConsent(ctx context.Context, pluginID, consentJSON string) error {
 	if strings.TrimSpace(pluginID) == "" {
 		return ErrPluginGrantInvalid
 	}
 	_, err := r.db.ExecContext(ctx, `
-		INSERT INTO plugin_grant_state (plugin_id, legacy, seeded_at) VALUES (?, 1, ?)
-		ON CONFLICT(plugin_id) DO UPDATE SET seeded_at = excluded.seeded_at
-	`, pluginID, at)
+		INSERT INTO plugin_grant_state (plugin_id, consent) VALUES (?, ?)
+		ON CONFLICT(plugin_id) DO UPDATE SET consent = excluded.consent
+	`, pluginID, consentJSON)
 	return err
 }
 
-func (r *pluginGrantRepository) MarkUserSaved(ctx context.Context, pluginID, at string) error {
-	if strings.TrimSpace(pluginID) == "" {
-		return ErrPluginGrantInvalid
+func (r *pluginGrantRepository) GetConsent(ctx context.Context, pluginID string) (string, error) {
+	var consent string
+	err := r.db.QueryRowContext(ctx, `
+		SELECT consent FROM plugin_grant_state WHERE plugin_id = ?
+	`, pluginID).Scan(&consent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
 	}
-	_, err := r.db.ExecContext(ctx, `
-		INSERT INTO plugin_grant_state (plugin_id, legacy, user_saved_at) VALUES (?, 0, ?)
-		ON CONFLICT(plugin_id) DO UPDATE SET user_saved_at = excluded.user_saved_at
-	`, pluginID, at)
-	return err
+	if err != nil {
+		return "", err
+	}
+	return consent, nil
 }
 
 func (r *pluginGrantRepository) States(ctx context.Context) ([]PluginGrantState, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT plugin_id, legacy, seeded_at, user_saved_at FROM plugin_grant_state ORDER BY plugin_id
+		SELECT plugin_id, consent FROM plugin_grant_state ORDER BY plugin_id
 	`)
 	if err != nil {
 		return nil, err
@@ -344,11 +256,9 @@ func (r *pluginGrantRepository) States(ctx context.Context) ([]PluginGrantState,
 	out := make([]PluginGrantState, 0, 8)
 	for rows.Next() {
 		var st PluginGrantState
-		var legacy int
-		if err := rows.Scan(&st.PluginID, &legacy, &st.SeededAt, &st.UserSavedAt); err != nil {
+		if err := rows.Scan(&st.PluginID, &st.Consent); err != nil {
 			return nil, err
 		}
-		st.Legacy = legacy != 0
 		out = append(out, st)
 	}
 	return out, rows.Err()

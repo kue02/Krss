@@ -744,12 +744,34 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 			slog.Warn("plugin market: 记录安装来源失败", "plugin", id, "err", serr)
 		}
 	}
-	// 从商店装的插件直接启用：用户点「安装」的意图就是「用起来」，再让他去拨一次开关不友好。
+	// 启用策略（迁移 52）：
+	//   - 新装：保持停用，用户点「启用」时走权限确认弹窗（确认后全量授权再启用）；
+	//   - 更新：保留已有授权行与设置；声明未变（不需要再确认）时沿用原行为自动启用；
+	//     新增了声明权限则不自动启用，留给前端按 grants.consentRequired 弹确认。
 	// 启用失败（比如宿主起不来）不算安装失败——包已经落地，返回清单让界面显示「已停用」。
-	if enabled, eerr := s.SetEnabled(ctx, id, true); eerr == nil {
-		catalog = enabled
-	} else {
-		slog.Warn("plugin market: 安装成功但启用失败", "plugin", id, "err", eerr)
+	switch {
+	case !target.Installed:
+		// 新装保持停用，不写任何隐式授权行。
+	case s.grants == nil:
+		// 没接授权仓储的旧路径：沿用原行为自动启用。
+		if enabled, eerr := s.SetEnabled(ctx, id, true); eerr == nil {
+			catalog = enabled
+		} else {
+			slog.Warn("plugin market: 安装成功但启用失败", "plugin", id, "err", eerr)
+		}
+	default:
+		grants, gerr := s.PluginGrants(ctx, id)
+		switch {
+		case gerr != nil:
+			slog.Warn("plugin market: 读取授权失败，保持停用", "plugin", id, "err", gerr)
+		case !grants.ConsentRequired:
+			if enabled, eerr := s.SetEnabled(ctx, id, true); eerr == nil {
+				catalog = enabled
+			} else {
+				slog.Warn("plugin market: 更新成功但启用失败", "plugin", id, "err", eerr)
+			}
+		}
+		// ConsentRequired=true：声明新增了权限，保持停用，前端弹确认。
 	}
 	// 新版本已落位：清掉这个插件自己的旧归档，只留最近 1 份（本次更新刚归档的那份）作回滚余量。
 	// 否则反复更新会在 plugins/ 下越攒越多完整旧目录（scanLocked 会跳过它们，功能无碍但一直占盘）。

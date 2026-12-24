@@ -50,6 +50,15 @@ var (
 	ErrPluginUIUnavailable = errors.New("plugin ui assets unavailable")
 	// ErrPluginBuiltinCannotUninstall 内置插件不可卸载（只能停用）—— 卸载走 409。
 	ErrPluginBuiltinCannotUninstall = errors.New("内置插件不可卸载，只能停用")
+	// ErrPluginConsentRequired 非内置插件还没确认过当前声明的权限（首次启用 / 市场更新新增权限）——
+	// 启用门禁回 409；前端据此先弹权限确认，允许后全量授权再启用。
+	ErrPluginConsentRequired = errors.New("需要先确认插件权限")
+	// ErrPluginCapabilityNotGranted 插件声明了这个能力，但用户没授权（403）。
+	ErrPluginCapabilityNotGranted = errors.New("插件未获授权该能力")
+	// ErrPluginHostNotGranted 插件声明了这个域名，但用户没授权（403）。
+	ErrPluginHostNotGranted = errors.New("插件未获授权访问该域名")
+	// ErrPluginCapabilityUnknown 插件没有注册这个能力（404）。
+	ErrPluginCapabilityUnknown = errors.New("插件没有这个能力")
 	// 插件包上传（56-36）：zip 结构 / manifest / entrypoint 不合法、目标 id 已存在。
 	ErrPluginPackageInvalid = errors.New("插件包不合法")
 	ErrPluginPackageExists  = errors.New("插件已存在")

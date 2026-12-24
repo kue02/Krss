@@ -279,6 +279,8 @@ export interface MarkAllReadParams {
 
 export interface ApiErrorResponse {
   error: string;
+  /** 机器可识别的错误标识（可选；前端优先按 code 判断，不匹配文案）。 */
+  code?: string;
 }
 
 export interface ImportResult {

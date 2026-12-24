@@ -118,6 +118,36 @@ func goodI18n() map[string]map[string]string {
 
 func boolPtr(value bool) *bool { return &value }
 
+// TestPermissionTable_词与说明一一对应 权限词表的单一出处（sdk/plugin/permissions.go）：
+// 每个词都必须有非空中英说明，说明表的键集合必须与 PermissionWords() 完全一致 ——
+// 防止以后加词只加常量、漏了人话说明（多词 / 缺说明 / 空串都失败）。
+func TestPermissionTable_词与说明一一对应(t *testing.T) {
+	words := plugin.PermissionWords()
+	require.Len(t, words, 10, "词表数量与既有契约一致；新增词需同步补中英说明")
+
+	zh := plugin.PermissionDescriptions("zh")
+	en := plugin.PermissionDescriptions("en")
+
+	require.Equal(t, len(words), len(zh), "说明表键集合必须覆盖全部词")
+	require.Equal(t, len(words), len(en), "说明表键集合必须覆盖全部词")
+
+	for _, word := range words {
+		require.True(t, plugin.IsValidPermission(word), "词表里的词必须通过 IsValidPermission")
+		require.NotEmpty(t, zh[word], "%s 缺中文说明", word)
+		require.NotEmpty(t, en[word], "%s 缺英文说明", word)
+
+		text := plugin.PermissionDescription(word)
+		require.Equal(t, zh[word], text.Zh)
+		require.Equal(t, en[word], text.En)
+		require.NotEmpty(t, text.Zh, "%s PermissionText 中文为空", word)
+		require.NotEmpty(t, text.En, "%s PermissionText 英文为空", word)
+	}
+
+	// 内部词 settings 与自造词都不在词表内。
+	require.False(t, plugin.IsValidPermission(plugin.PermissionSettings))
+	require.False(t, plugin.IsValidPermission("comments.read"))
+}
+
 func TestRun_合规插件全过(t *testing.T) {
 	report := conformance.Run(context.Background(), goodFixture(), conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
 	require.True(t, report.OK(), "%s", report.Error())

@@ -35,6 +35,7 @@ type marketTestEnv struct {
 	settings   *settingsStub
 	repo       repository.PluginRepository
 	data       repository.PluginDataRepository
+	grantRepo  repository.PluginGrantRepository
 }
 
 // newMarketTestEnv 起真宿主（快退避），市场地址指向 ts。
@@ -49,6 +50,7 @@ func newMarketTestEnvWithTopic(t *testing.T, ts *httptest.Server, topicURL strin
 	db := testutil.NewTestDB(t)
 	pluginRepo := repository.NewPluginRepository(db)
 	dataRepo := repository.NewPluginDataRepository(db)
+	grantRepo := repository.NewPluginGrantRepository(db)
 	settingsRepo := newSettingsStub()
 	reg := plugin.NewRegistry()
 	// 用短路径临时目录：Unix socket 路径有 104 字节上限，t.TempDir() 在 macOS 上容易超。
@@ -64,8 +66,9 @@ func newMarketTestEnvWithTopic(t *testing.T, ts *httptest.Server, topicURL strin
 		service.WithPluginMarket(ts.URL+"/registry.json", ts.Client()),
 		service.WithPluginTopic(topicURL),
 		service.WithPluginDataRepo(dataRepo),
+		service.WithPluginGrantRepo(grantRepo),
 	)
-	return &marketTestEnv{svc: svc, reg: reg, pluginsDir: pluginsDir, settings: settingsRepo, repo: pluginRepo, data: dataRepo}
+	return &marketTestEnv{svc: svc, reg: reg, pluginsDir: pluginsDir, settings: settingsRepo, repo: pluginRepo, data: dataRepo, grantRepo: grantRepo}
 }
 
 // marketServer 造一个市场源：pkg 是插件包，entry 是该插件在 registry 里的条目（platforms 由本函数补 URL/sha256）。
@@ -215,10 +218,9 @@ func asMarket(t *testing.T, svc service.PluginService) marketInstaller {
 	return m
 }
 
-// TestInstallFromMarket_InstallsAndEnables 官方源装一个插件：包落盘、清单里有、默认已启用。
-func TestInstallFromMarket_InstallsAndEnables(t *testing.T) {
-	// 用真的 pluginsrv 二进制（它托管的是 demo 插件）：只有插件能真起来，
-	// 「装完即启用」才可验证；起不来的壳会让 SetEnabled 失败，测不到启用这条路。
+// TestInstallFromMarket_InstallsButKeepsDisabled 官方源装一个插件：包落盘、清单里有，
+// 但新装保持停用 —— 用户点「启用」时再走权限确认（迁移 52 的启用门禁）。
+func TestInstallFromMarket_InstallsButKeepsDisabled(t *testing.T) {
 	bin, err := os.ReadFile(pluginsrvBinary(t))
 	require.NoError(t, err)
 	pkg := pluginZipWithBinary(t, "demo", "1.2.0", bin)
@@ -231,7 +233,7 @@ func TestInstallFromMarket_InstallsAndEnables(t *testing.T) {
 	require.True(t, catalogHas(items, "demo"), "装完清单里应有它")
 	_, statErr := os.Stat(filepath.Join(env.pluginsDir, "demo", "plugin.json"))
 	require.NoError(t, statErr, "插件包应落盘")
-	require.True(t, env.reg.Enabled("demo"), "从市场装的插件直接启用")
+	require.False(t, env.reg.Enabled("demo"), "新装插件保持停用，由用户启用时弹权限确认")
 }
 
 // TestInstallFromMarket_RejectsIDMismatch 包内 manifest.ID 与索引声明不一致时必须失败，
