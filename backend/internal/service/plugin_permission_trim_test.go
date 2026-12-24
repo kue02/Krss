@@ -29,6 +29,7 @@ type permTrimPlugin struct {
 	meta          plugin.Meta
 	contributions []plugin.Contribution
 	areas         []plugin.AreaContribution
+	views         []plugin.View
 }
 
 func (p *permTrimPlugin) Meta() plugin.Meta                            { return p.meta }
@@ -38,6 +39,7 @@ func (p *permTrimPlugin) EntryProcessors() []plugin.EntryProcessor     { return 
 func (p *permTrimPlugin) FetchClassifiers() []plugin.FetchClassifier   { return nil }
 func (p *permTrimPlugin) Contributions() []plugin.Contribution         { return p.contributions }
 func (p *permTrimPlugin) AreaContributions() []plugin.AreaContribution { return p.areas }
+func (p *permTrimPlugin) Views() []plugin.View                         { return p.views }
 
 // countingGrantRepo 内嵌真仓储 + 覆写 List 计数：一次聚合调用里同一个插件查了几次授权。
 // effectivePermissions 每调一次就是一次 List —— 逐条贡献各算一次 effective 等于把同一个插件
@@ -279,4 +281,50 @@ func TestPluginService_Aggregate_GrantsQueriedOncePerPlugin(t *testing.T) {
 	require.Len(t, all[plugin.SurfaceEntryContextMenu], 2)
 	require.Len(t, all[plugin.SurfaceEntryListToolbar], 1)
 	require.Equal(t, 1, f.repo.listCalls, "同一插件的多条贡献只查一次授权")
+}
+
+// TestPluginService_Views_MultipleViewsPerPlugin 视图轨：同一插件的多个视图。
+//
+// 第一个子用例钉「一次 Views 调用里每个插件只查一次授权仓储」—— 改动前每个视图各查一次
+// （实测 2 次），缓存被误删就会红。
+// 第二个子用例是形状网：Views 的既有用例全是单视图，这里补上「同一插件两个视图」，两个视图都要
+// 拿到裁剪后的权限词、且互不共享底层数组。实测这一条在改动前的实现上也通过（注册表给每个视图
+// 各自新建切片，不存在共享数组），所以它不是回归证据，而是防止以后有人把 Permissions 改成共享切片。
+func TestPluginService_Views_MultipleViewsPerPlugin(t *testing.T) {
+	ctx := context.Background()
+	newFixture := func(t *testing.T) *permTrimFixture {
+		t.Helper()
+		p := &permTrimPlugin{
+			meta: plugin.Meta{ID: "ext-views", Name: "外部多视图",
+				Permissions: []string{plugin.PermissionEntriesRead, plugin.PermissionThemeWrite}},
+			views: []plugin.View{
+				{ID: "v1", Label: "视图一", Kind: plugin.ViewKindDeclarative},
+				{ID: "v2", Label: "视图二", Kind: plugin.ViewKindDeclarative},
+			},
+		}
+		f := newPermTrimFixture(t, p)
+		f.grant(t, "ext-views", plugin.PermissionEntriesRead, plugin.PermissionThemeWrite)
+		require.Equal(t, 0, f.repo.listCalls, "授权后计数已归零")
+		return f
+	}
+	want := []string{plugin.PermissionEntriesRead, plugin.PermissionThemeWrite}
+
+	t.Run("同一插件的多个视图只查一次授权", func(t *testing.T) {
+		f := newFixture(t)
+		views := f.plugins.Views(ctx)
+		require.Len(t, views, 2, "两个视图都要下发（缓存不能少发）")
+		require.Equal(t, 1, f.repo.listCalls, "同一插件的多个视图只查一次授权")
+	})
+
+	t.Run("两个视图各自拿到裁剪后的权限词，互不串", func(t *testing.T) {
+		f := newFixture(t)
+		views := f.plugins.Views(ctx)
+		require.Len(t, views, 2)
+		require.Equal(t, want, views[0].Permissions)
+		require.Equal(t, want, views[1].Permissions)
+
+		// 改一个视图的权限词不能串到另一个视图上（不共享底层数组）。
+		views[0].Permissions[0] = "mutated"
+		require.Equal(t, want, views[1].Permissions, "两个视图的权限词切片不能共享底层数组")
+	})
 }
