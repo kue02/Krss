@@ -1,5 +1,7 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useAppearanceViewOrder } from "./useAppearanceViewOrder";
+import type { AppearanceViewType } from "@/types/settings";
 
 const setFetchReadableForView = vi.fn();
 const setExpandLongForView = vi.fn();
@@ -764,6 +766,108 @@ describe("AppearanceSettings 按视图设置", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("重排链路 hook：保存顺序=界面顺序，隐藏剩余顺序不乱，重新添加追加末尾", () => {
+    vi.useFakeTimers();
+    try {
+      const initial: AppearanceViewType[] = [
+        "recommended",
+        "article",
+        "social",
+        "picture",
+        "video",
+        "podcast",
+        "notification",
+        "favorites",
+      ];
+      const settings = { contentTypes: initial };
+      const { result } = renderHook(() => useAppearanceViewOrder(settings));
+
+      // 拖拽重排：把 video 挪到最前，保存收到的就是重排后的界面顺序
+      const reordered: AppearanceViewType[] = [
+        "video",
+        "recommended",
+        "article",
+        "social",
+        "picture",
+        "podcast",
+        "notification",
+        "favorites",
+      ];
+      act(() => result.current.handleReorder(reordered));
+      vi.advanceTimersByTime(200);
+      expect(updateAppearanceSettings).toHaveBeenLastCalledWith({
+        contentTypes: reordered,
+      });
+      expect(result.current.orderedTypes).toEqual(reordered);
+
+      // 隐藏 podcast：剩余保持当前界面顺序
+      act(() => result.current.handleRemoveType("podcast"));
+      vi.advanceTimersByTime(200);
+      expect(updateAppearanceSettings).toHaveBeenLastCalledWith({
+        contentTypes: [
+          "video",
+          "recommended",
+          "article",
+          "social",
+          "picture",
+          "notification",
+          "favorites",
+        ],
+      });
+      expect(result.current.orderedTypes).toEqual([
+        "video",
+        "recommended",
+        "article",
+        "social",
+        "picture",
+        "notification",
+        "favorites",
+      ]);
+
+      // 从隐藏区重新添加：追加到末尾并保存
+      act(() => result.current.handleAddType("podcast"));
+      vi.advanceTimersByTime(200);
+      expect(updateAppearanceSettings).toHaveBeenLastCalledWith({
+        contentTypes: [
+          "video",
+          "recommended",
+          "article",
+          "social",
+          "picture",
+          "notification",
+          "favorites",
+          "podcast",
+        ],
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("分类 chips 轨道：箭头按可滚动方向显示、不拦截事件", () => {
+    render(<AppearanceSettings />);
+    const list = screen.getByTestId("appearance-category-list");
+    // 模拟轨道可向右滚动：初始只出现右箭头
+    Object.defineProperty(list, "scrollWidth", { value: 1000, configurable: true });
+    Object.defineProperty(list, "clientWidth", { value: 400, configurable: true });
+    fireEvent.scroll(list);
+    const rightArrow = screen.getByTestId("appearance-category-arrow-right");
+    expect(rightArrow.className).toContain("pointer-events-none");
+    expect(screen.queryByTestId("appearance-category-arrow-left")).toBeNull();
+
+    // 滚到中间：左右箭头都出现
+    Object.defineProperty(list, "scrollLeft", { value: 300, configurable: true });
+    fireEvent.scroll(list);
+    expect(screen.getByTestId("appearance-category-arrow-left")).toBeTruthy();
+    expect(screen.getByTestId("appearance-category-arrow-right")).toBeTruthy();
+
+    // 滚到最右：左箭头保留、右箭头消失
+    Object.defineProperty(list, "scrollLeft", { value: 600, configurable: true });
+    fireEvent.scroll(list);
+    expect(screen.getByTestId("appearance-category-arrow-left")).toBeTruthy();
+    expect(screen.queryByTestId("appearance-category-arrow-right")).toBeNull();
   });
 
   it("「视图切换滑动方式」默认滑动，可切到换行并写入 viewSwitcherOverflow", () => {

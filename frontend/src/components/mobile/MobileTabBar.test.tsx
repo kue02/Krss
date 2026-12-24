@@ -4,12 +4,17 @@ import { MobileTabBar } from "./MobileTabBar";
 
 const uiState = vi.hoisted(() => ({
   viewSwitcherStyle: "panel" as "panel" | "classic",
+  viewSwitcherOverflow: "scroll" as "scroll" | "wrap",
 }));
 
 vi.mock("@/hooks/useUISettings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/useUISettings")>()),
   useUISettingKey: (key: string) =>
-    key === "viewSwitcherStyle" ? uiState.viewSwitcherStyle : undefined,
+    key === "viewSwitcherStyle"
+      ? uiState.viewSwitcherStyle
+      : key === "viewSwitcherOverflow"
+        ? uiState.viewSwitcherOverflow
+        : undefined,
 }));
 
 vi.mock("react-i18next", () => ({
@@ -39,6 +44,7 @@ const SIX_TYPES = [
 
 afterEach(() => {
   uiState.viewSwitcherStyle = "panel";
+  uiState.viewSwitcherOverflow = "scroll";
 });
 
 function setScrollY(value: number) {
@@ -355,6 +361,7 @@ describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
 
   afterEach(() => {
     uiState.viewSwitcherStyle = "panel";
+    uiState.viewSwitcherOverflow = "scroll";
     cleanup();
     setScrollY(0);
   });
@@ -434,6 +441,73 @@ describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
     };
     expect(arg.left).toBeGreaterThanOrEqual(0);
     expect(arg.behavior).toBe("smooth");
+  });
+});
+
+describe("MobileTabBar 换行模式（viewSwitcherOverflow=wrap）", () => {
+  const EIGHT = [...SIX_TYPES, "recommended", "favorites"] as const;
+
+  afterEach(() => {
+    cleanup();
+    setScrollY(0);
+  });
+
+  it("panel 底栏：8 项自动折行多行全部可见，不再横滑", () => {
+    uiState.viewSwitcherOverflow = "wrap";
+    render(
+      <MobileTabBar
+        contentType="article"
+        visibleViewTypes={[...EIGHT]}
+        onSelect={() => {}}
+        onSelectFavorites={() => {}}
+      />,
+    );
+    const tablist = screen.getByRole("tablist");
+    const scroller = screen.getByTestId("mobile-tab-scroller");
+    expect(tablist.getAttribute("data-layout")).toBe("wrap");
+    expect(tablist.className).toContain("flex-wrap");
+    expect(scroller.className).not.toContain("overflow-x-auto");
+    expect(screen.getAllByRole("tab")).toHaveLength(8);
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(tab.className).toContain("w-14");
+      expect(tab.className).toContain("shrink-0");
+    }
+  });
+
+  it("classic 底栏：8 项自动折行多行全部可见，不再横滑", () => {
+    uiState.viewSwitcherStyle = "classic";
+    uiState.viewSwitcherOverflow = "wrap";
+    render(
+      <MobileTabBar
+        contentType="article"
+        visibleViewTypes={[...EIGHT]}
+        onSelect={() => {}}
+        onSelectFavorites={() => {}}
+      />,
+    );
+    const tablist = screen.getByRole("tablist");
+    const scroller = screen.getByTestId("mobile-tab-scroller");
+    expect(tablist.getAttribute("data-layout")).toBe("wrap");
+    expect(tablist.className).toContain("flex-wrap");
+    expect(scroller.className).not.toContain("overflow-x-auto");
+    expect(screen.getAllByRole("tab")).toHaveLength(8);
+  });
+
+  it("换行模式下隐藏项不渲染，剩余顺序跟随配置", () => {
+    uiState.viewSwitcherOverflow = "wrap";
+    render(
+      <MobileTabBar
+        contentType="article"
+        visibleViewTypes={["article", "video", "recommended"]}
+        onSelect={() => {}}
+      />,
+    );
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((el) => el.getAttribute("data-testid"))).toEqual([
+      null,
+      null,
+      "mobile-tab-recommended",
+    ]);
   });
 });
 
