@@ -781,7 +781,12 @@ func (s *pluginService) Contributions(ctx context.Context) map[plugin.Surface][]
 	if s.grants == nil {
 		return all
 	}
-	// 声明 ≠ 授权：动作级 RequirePermissions 没授权的贡献不渲染（界面能点的才算数）。
+	// 声明 ≠ 授权：动作级 RequirePermissions 没授权的贡献不渲染（界面能点的才算数）；
+	// 注入给前端的 item.Permissions 换成「声明 ∩ 已授权」的规范词（与 Views / AreaContributions 同一口径：
+	// 裁空白、丢空、去重、蕴含按 permissionAllowed 判，空则 nil）—— 前端 bridge 用 new Set(permissions)
+	// 精确匹配，带空白或没授权的词会让沙箱面板静默 permission denied / 越权。
+	// 一次聚合里每个插件只查一次授权仓储：effectivePermissions 每调一次就是一次 s.grants.List。
+	effectives := make(map[string]map[string]bool, len(all))
 	for surface, items := range all {
 		kept := items[:0]
 		for _, item := range items {
@@ -789,9 +794,22 @@ func (s *pluginService) Contributions(ctx context.Context) map[plugin.Surface][]
 			if !ok {
 				continue
 			}
-			if meta.Builtin || s.permissionsSatisfied(ctx, meta, item.RequirePermissions) {
+			if meta.Builtin {
+				// 内置插件随二进制分发：不做逐条授权，贡献原样下发（注册表已归一化）。
 				kept = append(kept, item)
+				continue
 			}
+			effective, cached := effectives[meta.ID]
+			if !cached {
+				effective = s.effectivePermissions(ctx, meta)
+				effectives[meta.ID] = effective
+			}
+			if !permissionsSatisfiedBy(effective, item.RequirePermissions) {
+				continue
+			}
+			// item 是值拷贝：改它的 Permissions 只影响这一条，不会串到注册表那份上。
+			item.Permissions = grantedPermissionWords(effective, item.Permissions)
+			kept = append(kept, item)
 		}
 		if len(kept) == 0 {
 			delete(all, surface)
