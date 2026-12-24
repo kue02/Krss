@@ -73,6 +73,19 @@ vi.mock("@/hooks/useFeeds", () => ({
   useFeeds: () => ({ data: [] }),
 }));
 
+// 默认视图切换样式已改为经典；本文件验证的是「当前视图条 + 视图面板」那套面板样式，
+// 所以显式让 viewSwitcherStyle 返回 panel。
+vi.mock("@/hooks/useUISettings", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/useUISettings")>();
+  return {
+    ...actual,
+    useUISettingKey: (key: keyof typeof actual.defaultUISettings) =>
+      key === "viewSwitcherStyle"
+        ? "panel"
+        : actual.defaultUISettings[key],
+  };
+});
+
 vi.mock("@/components/entry-list/EntryListItem", () => ({
   EntryListItem: ({ entry }: { entry: { id: string; title: string } }) => (
     <div data-testid="entry-row">{entry.title}</div>

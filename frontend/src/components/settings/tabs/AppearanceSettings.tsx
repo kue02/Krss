@@ -1192,7 +1192,7 @@ export function AppearanceSettings() {
           >
             <SegmentedControl
               className="shrink-0 max-sm:h-12 max-sm:p-0.5 max-sm:[&>button]:h-11 max-sm:[&>button]:px-3"
-              value={viewSwitcherStyle === "classic" ? "classic" : "panel"}
+              value={viewSwitcherStyle === "panel" ? "panel" : "classic"}
               onValueChange={(value) =>
                 setUISetting("viewSwitcherStyle", value as ViewSwitcherStyle)
               }

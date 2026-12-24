@@ -170,7 +170,7 @@ vi.mock("@/hooks/useUISettings", async () => {
     videoColumns: 4,
     videoLayout: "grid",
     contentPanelBackground: true,
-    viewSwitcherStyle: "panel",
+    viewSwitcherStyle: "classic",
     videoMarkReadOnFinish: true,
     podcastMarkReadOnFinish: true,
   };
@@ -653,16 +653,19 @@ describe("AppearanceSettings 按视图设置", () => {
     );
   });
 
-  it("新增「视图切换样式」设置：默认目前样式，可切回之前样式（桌面与移动共用）", () => {
+  it("「视图切换样式」设置：经典/面板两档，默认选中经典，可切到面板（桌面与移动共用）", () => {
     render(<AppearanceSettings />);
 
     const row = rowOf("appearance_reading.view_switcher_style");
-    expect(within(row).getByText("panel")).toBeTruthy();
     expect(within(row).getByText("classic")).toBeTruthy();
-    fireEvent.click(within(row).getByText("classic"));
+    expect(within(row).getByText("panel")).toBeTruthy();
+    expect(row.querySelector("[data-value]")?.getAttribute("data-value")).toBe(
+      "classic",
+    );
+    fireEvent.click(within(row).getByText("panel"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith(
       "viewSwitcherStyle",
-      "classic",
+      "panel",
     );
   });
 });
