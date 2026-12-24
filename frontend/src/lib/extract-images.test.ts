@@ -239,6 +239,57 @@ describe("extract-images", () => {
       ).toEqual(["https://pbs.twimg.com/media/abc.jpg?format=jpg&name=orig"]);
     });
 
+    it("preferOriginal：同组全是缩放变体时选质量更高的一档", () => {
+      // WordPress 路径尺寸：-300x200（缩略图） vs -1024x683（正文另一档缩放）
+      expect(
+        getEntryImageSources(
+          "https://example.com/photo-300x200.jpg",
+          '<img src="https://example.com/photo-1024x683.jpg">',
+          "https://example.com/post",
+          { preferOriginal: true },
+        ),
+      ).toEqual(["https://example.com/photo-1024x683.jpg"]);
+      // ?name=small vs ?name=large
+      expect(
+        getEntryImageSources(
+          "https://pbs.twimg.com/media/abc.jpg?format=jpg&name=small",
+          '<img src="https://pbs.twimg.com/media/abc.jpg?format=jpg&name=large">',
+          "https://x.com/u/status/1",
+          { preferOriginal: true },
+        ),
+      ).toEqual(["https://pbs.twimg.com/media/abc.jpg?format=jpg&name=large"]);
+      // width=300 vs width=1200
+      expect(
+        getEntryImageSources(
+          "https://example.com/photo.jpg?width=300",
+          '<img src="https://example.com/photo.jpg?width=1200">',
+          "https://example.com/post",
+          { preferOriginal: true },
+        ),
+      ).toEqual(["https://example.com/photo.jpg?width=1200"]);
+      // 显式 name=orig 优先级高于未缩放地址
+      expect(
+        getEntryImageSources(
+          "https://pbs.twimg.com/media/abc.jpg?name=orig",
+          '<img src="https://pbs.twimg.com/media/abc.jpg">',
+          "https://x.com/u/status/1",
+          { preferOriginal: true },
+        ),
+      ).toEqual(["https://pbs.twimg.com/media/abc.jpg?name=orig"]);
+      // thumbnailFirst 仍保留最先出现的缩略图
+      const variants = getEntryImageSourceVariants(
+        "https://example.com/photo-300x200.jpg",
+        '<img src="https://example.com/photo-1024x683.jpg">',
+        "https://example.com/post",
+      );
+      expect(variants.thumbnailFirst).toEqual([
+        "https://example.com/photo-300x200.jpg",
+      ]);
+      expect(variants.preferOriginal).toEqual([
+        "https://example.com/photo-1024x683.jpg",
+      ]);
+    });
+
     it("preferOriginal：没有原图变体时保留第一张；与原图混合时只替换同图位置", () => {
       expect(
         getEntryImageSources(

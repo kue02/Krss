@@ -63,11 +63,46 @@ interface ImageIdentity {
   key: string;
   /** 这个地址是否带缩放标记（尺寸参数 / 路径后缀） */
   resized: boolean;
+  /** 显式原图标记（?name=orig|original） */
+  explicitOriginal: boolean;
+  /** 缩放变体之间的质量分：能读到的最大边长（路径 -WxH / w|width / name=small|large 等） */
+  quality: number;
+}
+
+/** 图床 name= 档位对应的近似边长（按质量从大到小选同组最优） */
+const NAME_SIZE_SCORE: Record<string, number> = {
+  large: 4096,
+  medium: 1200,
+  normal: 640,
+  small: 680,
+  thumb: 150,
+  thumbnail: 150,
+  tiny: 16,
+  mini: 16,
+};
+
+function parseNameScore(value: string): number {
+  const dims = value.match(/^(\d{1,4})x(\d{1,4})$/);
+  if (dims) return Math.max(Number(dims[1]), Number(dims[2]));
+  return NAME_SIZE_SCORE[value.toLowerCase()] ?? 0;
+}
+
+/** 从 x-oss-process / imageview2 这类复合参数里抠出 w_300 / w/300 等尺寸 */
+function parseCompositeSize(value: string): number {
+  let best = 0;
+  const re = /(?:^|[^\d])(?:w|width|h|height)[_/:=]?(\d{1,5})/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(value)) !== null) {
+    const size = Number(match[1]);
+    if (Number.isFinite(size) && size > best) best = size;
+  }
+  return best;
 }
 
 /**
  * 给图片算一个「身份」：忽略协议、缩放查询参数、`-300x200` 这类路径尺寸后缀；
- * 同时标出它是不是缩放变体（原图优先逻辑用）。
+ * 同时标出它是不是缩放变体（原图优先逻辑用），并给缩放变体打质量分
+ * （同组没有未缩放原图时，灯箱优先选较大的那一档）。
  */
 function analyzeImageIdentity(
   rawUrl: string,
@@ -77,15 +112,19 @@ function analyzeImageIdentity(
   try {
     const parsed = new URL(absolute);
     let resized = false;
+    let explicitOriginal = false;
+    let quality = 0;
 
     let pathname = parsed.pathname;
-    const strippedPath = pathname.replace(
-      /[-_]\d{1,4}x\d{1,4}(\.[A-Za-z0-9]+)$/,
-      "$1",
-    );
-    if (strippedPath !== pathname) {
-      pathname = strippedPath;
+    const pathSize = pathname.match(/[-_](\d{1,4})x(\d{1,4})(\.[A-Za-z0-9]+)$/);
+    if (pathSize) {
+      pathname = `${pathname.slice(0, pathSize.index)}${pathSize[3]}`;
       resized = true;
+      quality = Math.max(
+        quality,
+        Number(pathSize[1]),
+        Number(pathSize[2]),
+      );
     }
 
     const keptParams: [string, string][] = [];
@@ -95,12 +134,35 @@ function analyzeImageIdentity(
         if (!FORMAT_ONLY_QUERY_KEYS.has(lowerKey)) {
           resized = true;
         }
+        if (
+          lowerKey === "w" ||
+          lowerKey === "width" ||
+          lowerKey === "h" ||
+          lowerKey === "height" ||
+          lowerKey === "imwidth" ||
+          lowerKey === "imheight" ||
+          lowerKey === "size"
+        ) {
+          const size = Number.parseFloat(value);
+          if (Number.isFinite(size) && size > quality) quality = size;
+        } else if (
+          lowerKey === "x-oss-process" ||
+          lowerKey === "imageview2"
+        ) {
+          const size = parseCompositeSize(value);
+          if (size > quality) quality = size;
+        }
         return;
       }
       if (lowerKey === "name") {
-        if (ORIGINAL_NAME_VALUES.test(value)) return;
+        if (ORIGINAL_NAME_VALUES.test(value)) {
+          explicitOriginal = true;
+          return;
+        }
         if (SIZE_NAME_VALUES.test(value)) {
           resized = true;
+          const size = parseNameScore(value);
+          if (size > quality) quality = size;
           return;
         }
       }
@@ -115,9 +177,16 @@ function analyzeImageIdentity(
     return {
       key: `${parsed.hostname.toLowerCase()}${port}${pathname}${query}`,
       resized,
+      explicitOriginal,
+      quality,
     };
   } catch {
-    return { key: `raw:${absolute}`, resized: false };
+    return {
+      key: `raw:${absolute}`,
+      resized: false,
+      explicitOriginal: false,
+      quality: 0,
+    };
   }
 }
 
@@ -151,21 +220,44 @@ export function getEntryImageSourceVariants(
   if (content) candidates.push(...extractImagesFromHtml(content));
 
   const order: string[] = [];
-  const groups = new Map<string, { first: string; original?: string }>();
+  const groups = new Map<
+    string,
+    {
+      first: string;
+      best: string;
+      bestCategory: number;
+      bestQuality: number;
+    }
+  >();
 
   for (const candidate of candidates) {
-    const { key, resized } = analyzeImageIdentity(candidate, articleUrl);
-    const existing = groups.get(key);
+    const identity = analyzeImageIdentity(candidate, articleUrl);
+    // 显式原图 > 未缩放原图 > 较大的缩放变体
+    const category = identity.explicitOriginal
+      ? 2
+      : identity.resized
+        ? 0
+        : 1;
+    const existing = groups.get(identity.key);
     if (!existing) {
-      order.push(key);
-      groups.set(key, {
+      order.push(identity.key);
+      groups.set(identity.key, {
         first: candidate,
-        original: resized ? undefined : candidate,
+        best: candidate,
+        bestCategory: category,
+        bestQuality: identity.quality,
       });
       continue;
     }
-    if (!resized && existing.original === undefined) {
-      existing.original = candidate;
+    if (
+      category > existing.bestCategory ||
+      (category === existing.bestCategory &&
+        category === 0 &&
+        identity.quality > existing.bestQuality)
+    ) {
+      existing.best = candidate;
+      existing.bestCategory = category;
+      existing.bestQuality = identity.quality;
     }
   }
 
@@ -175,7 +267,7 @@ export function getEntryImageSourceVariants(
     const group = groups.get(key);
     if (!group) continue;
     thumbnailFirst.push(group.first);
-    preferOriginal.push(group.original ?? group.first);
+    preferOriginal.push(group.best);
   }
   return { thumbnailFirst, preferOriginal };
 }

@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, cleanup, act, screen } from "@testing-library/react";
 import type { Entry } from "@/types/api";
@@ -27,6 +28,7 @@ vi.mock("@virtuoso.dev/masonry", () => ({
   VirtuosoMasonry: ({
     data,
     ItemContent,
+    context,
     className,
     style,
     useWindowScroll,
@@ -37,21 +39,32 @@ vi.mock("@virtuoso.dev/masonry", () => ({
       index: number;
       context?: unknown;
     }>;
+    context?: unknown;
     className?: string;
     style?: React.CSSProperties;
     useWindowScroll?: boolean;
-  }) => (
-    <div
-      data-testid="picture-masonry-scroll"
-      data-window-scroll={useWindowScroll ? "true" : "false"}
-      className={className}
-      style={{ overflowY: "auto", height: 400, ...style }}
-    >
-      {data.slice(0, mockVisibleEntryCount.value).map((item, index) => (
-        <ItemContent key={`${item.entry.id}-${index}`} data={item} index={index} />
-      ))}
-    </div>
-  ),
+  }) => {
+    // 模拟真实 VirtuosoMasonry：只在首次挂载时记住 ItemContent 闭包，
+    // 后续更新只传新的 data / context（防止再退化回首屏快照）。
+    const FirstItemContent = useRef(ItemContent).current;
+    return (
+      <div
+        data-testid="picture-masonry-scroll"
+        data-window-scroll={useWindowScroll ? "true" : "false"}
+        className={className}
+        style={{ overflowY: "auto", height: 400, ...style }}
+      >
+        {data.slice(0, mockVisibleEntryCount.value).map((item, index) => (
+          <FirstItemContent
+            key={`${item.entry.id}-${index}`}
+            data={item}
+            index={index}
+            context={context}
+          />
+        ))}
+      </div>
+    );
+  },
 }));
 
 vi.mock("@/hooks/useEntries", () => ({
@@ -116,6 +129,7 @@ vi.mock("./PictureItem", () => ({
     stackCount,
     images,
     square,
+    gallery,
   }: {
     entry: Entry;
     imageUrl?: string;
@@ -123,6 +137,7 @@ vi.mock("./PictureItem", () => ({
     stackCount?: number;
     images?: string[];
     square?: boolean;
+    gallery?: Array<{ entry: Entry }>;
   }) => (
     <div
       data-testid={`picture-item-${entry.id}`}
@@ -131,6 +146,7 @@ vi.mock("./PictureItem", () => ({
       data-stack-count={stackCount}
       data-images={images?.join(",") ?? ""}
       data-square={square ? "true" : undefined}
+      data-gallery-ids={gallery?.map((item) => item.entry.id).join(",") ?? ""}
     >
       {entry.title}
     </div>
@@ -183,6 +199,22 @@ const defaultProps = {
 function mockEntries(nextEntries: Entry[] = entries, hasNextPage = false) {
   vi.mocked(useEntriesInfinite).mockReturnValue({
     data: { pages: [{ entries: nextEntries, hasMore: hasNextPage }] },
+    fetchNextPage: mockFetchNextPage,
+    hasNextPage,
+    isFetchingNextPage: false,
+    isLoading: false,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any);
+}
+
+function mockEntryPages(pageLists: Entry[][], hasNextPage = false) {
+  vi.mocked(useEntriesInfinite).mockReturnValue({
+    data: {
+      pages: pageLists.map((pageEntries) => ({
+        entries: pageEntries,
+        hasMore: false,
+      })),
+    },
     fetchNextPage: mockFetchNextPage,
     hasNextPage,
     isFetchingNextPage: false,
@@ -985,6 +1017,68 @@ describe("PictureMasonry scroll mark read", () => {
       setUISetting("gridStyle", "masonry");
       setUISetting("pictureMultiStack", true);
     }
+  });
+
+  it("切换多图叠加后重建 Virtuoso：新滚动容器接管触底翻页，旧容器监听已移除", async () => {
+    mockEntries(entries, true);
+    mockFetchNextPage.mockClear();
+    render(<PictureMasonry {...defaultProps} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const oldScroller = screen.getByTestId("picture-masonry-scroll");
+
+    act(() => {
+      setUISetting("pictureMultiStack", false);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    try {
+      const newScroller = screen.getByTestId("picture-masonry-scroll");
+      expect(newScroller).not.toBe(oldScroller);
+
+      act(() => {
+        newScroller.dispatchEvent(new Event("scroll"));
+      });
+      expect(mockFetchNextPage).toHaveBeenCalledTimes(1);
+
+      // 旧节点已卸载，不应再触发翻页
+      act(() => {
+        oldScroller.dispatchEvent(new Event("scroll"));
+      });
+      expect(mockFetchNextPage).toHaveBeenCalledTimes(1);
+    } finally {
+      setUISetting("pictureMultiStack", true);
+    }
+  });
+
+  it("分页加载第 2 页后，已挂载格子拿到的灯箱 gallery 包含后续页条目", async () => {
+    const first = makeEntry("p1");
+    const second = makeEntry("p2");
+    mockEntryPages([[first]]);
+    const { rerender } = render(<PictureMasonry {...defaultProps} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(
+      screen.getByTestId("picture-item-p1").getAttribute("data-gallery-ids"),
+    ).toBe("p1");
+
+    mockEntryPages([[first], [second]]);
+    rerender(<PictureMasonry {...defaultProps} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // 首屏挂载的 ItemContent 闭包仍在使用，但 gallery 必须来自最新 context
+    expect(
+      screen.getByTestId("picture-item-p1").getAttribute("data-gallery-ids"),
+    ).toBe("p1,p2");
+    expect(
+      screen.getByTestId("picture-item-p2").getAttribute("data-gallery-ids"),
+    ).toBe("p1,p2");
   });
 
   it("多图叠加关：同一条目还有格子没滚出顶部时不标读，全部滚出后才标读", async () => {

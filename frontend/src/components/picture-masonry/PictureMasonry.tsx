@@ -43,6 +43,7 @@ import { EntryListHeader } from "@/components/entry-list/EntryListHeader";
 import { MobileDocumentHeader } from "@/components/layout/MobileDocumentHeader";
 import { useEntryListScrollSurface } from "@/components/entry-list/scroll-surface";
 import { useViewRefresh } from "@/hooks/useViewRefresh";
+import type { LightboxGalleryItem } from "@/stores/lightbox-store";
 import type { ContentType, Entry, Feed } from "@/types/api";
 
 interface PictureMasonryProps {
@@ -80,6 +81,17 @@ interface MasonryItem {
   tileIndex: number;
   /** 条目的总格数（多图叠加开启/单图为 1，关闭时为图片张数） */
   tileCount: number;
+}
+
+/**
+ * VirtuosoMasonry 只在首次挂载时发布 ItemContent 闭包，之后只更新 data / context。
+ * 会随分页、订阅数据变化的渲染参数必须走 context（或 data），不能从 ItemContent
+ * 闭包里直接读，否则翻页后挂载的格子仍用首屏快照（灯箱 gallery 缺后续页）。
+ */
+interface MasonryItemContext {
+  gallery: LightboxGalleryItem[];
+  isGrid: boolean;
+  onSelectFeedFromEntry?: (feedId: string) => void;
 }
 
 interface EntrySourceCacheEntry {
@@ -363,6 +375,8 @@ export function PictureMasonry({
     () => `${getSelectionKey(selection)}-${unreadOnly}`,
     [selection, unreadOnly],
   );
+  /** VirtuosoMasonry 重建键：这些输入变化必须整体重挂载，见渲染处注释 */
+  const virtuosoKey = `${filterKey}-${resolvedLayout}-${gridStyle}-${stackMultiImage ? "stack" : "flat"}`;
 
   /**
    * 图片视图标题翻译：挂上列表标题批量翻译钩子。
@@ -500,8 +514,19 @@ export function PictureMasonry({
     [entries, feedsMap, entryImages],
   );
 
+  const masonryContext = useMemo<MasonryItemContext>(
+    () => ({ gallery, isGrid, onSelectFeedFromEntry }),
+    [gallery, isGrid, onSelectFeedFromEntry],
+  );
+
   const MasonryItemContent = useCallback(
-    ({ data: item }: { data: MasonryItem }) => {
+    ({
+      data: item,
+      context,
+    }: {
+      data: MasonryItem;
+      context: MasonryItemContext;
+    }) => {
       if (!item?.entry) return null;
       return (
         <div
@@ -517,15 +542,15 @@ export function PictureMasonry({
               imageIndex={item.imageIndex}
               stackCount={item.stackCount}
               images={item.images}
-              square={isGrid}
-              gallery={gallery}
-              onSelectFeedFromEntry={onSelectFeedFromEntry}
+              square={context?.isGrid}
+              gallery={context?.gallery}
+              onSelectFeedFromEntry={context?.onSelectFeedFromEntry}
             />
           </SelectableEntryRow>
         </div>
       );
     },
-    [isGrid, gallery, onSelectFeedFromEntry],
+    [],
   );
 
   // Reset before passive scroll effects can inspect a previous view's position.
@@ -598,6 +623,7 @@ export function PictureMasonry({
     isReady,
     scrollSurface,
     usesDocumentScroll,
+    virtuosoKey,
   ]);
 
   const { endPaddingHeight: scrollReadEndPaddingHeight } =
@@ -753,8 +779,9 @@ export function PictureMasonry({
              重建内部项，换 ItemContent（新的 useCallback）它不理会 —— 表现为改了「网格 · 样式」
              后已挂载的卡片不变，必须刷新整页才生效。带上样式即强制重建。 */
           <VirtuosoMasonry
-            key={`${filterKey}-${resolvedLayout}-${gridStyle}-${stackMultiImage ? "stack" : "flat"}`}
+            key={virtuosoKey}
             data={items}
+            context={masonryContext}
             columnCount={currentColumn}
             ItemContent={MasonryItemContent}
             useWindowScroll={usesDocumentScroll}
