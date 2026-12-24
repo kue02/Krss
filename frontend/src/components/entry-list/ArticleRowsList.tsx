@@ -101,12 +101,20 @@ export function ArticleRowsListRow({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild disabled={isMobile}>
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           data-entry-id={entry.id}
           data-selected={selected ? "true" : undefined}
           aria-current={selected ? "true" : undefined}
           onClick={() => onSelectEntry?.(entry.id)}
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              onSelectEntry?.(entry.id);
+            }
+          }}
           className={cn(
             "group mx-2 my-0.5 flex w-[calc(100%-1rem)] items-stretch gap-3 rounded-[10px] border border-transparent px-2 py-2.5 text-left transition-[background-color,border-color,box-shadow] duration-150 hover:bg-item-hover [contain:layout]",
             selected && "bg-item-hover",
@@ -163,7 +171,7 @@ export function ArticleRowsListRow({
           entry={entry}
           className={cn("self-center", entryFeedbackHoverClass)}
         />
-        </button>
+        </div>
       </ContextMenuTrigger>
       <EntryContextMenuContent
         entry={entry}

@@ -16,6 +16,10 @@ import {
 } from "@/components/ui/context-menu";
 import { useFeedMenuActions } from "@/hooks/useFeedMenuActions";
 import { EntryContextMenuContent } from "@/components/entry-list/EntryListItem";
+import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "@/components/entry-list/EntryFeedbackButtons";
 import { useIsR18 } from "@/hooks/useIsR18";
 import { R18Blur } from "@/components/r18/R18Blur";
 import { useMobileLongPress } from "@/hooks/useMobileLongPress";
@@ -217,9 +221,13 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
                 aria-hidden="true"
               />
             )}
-            <h3 className="line-clamp-2 text-[15px] font-semibold leading-snug text-foreground transition-colors group-hover:text-primary">
+            <h3 className="line-clamp-2 min-w-0 flex-1 text-[15px] font-semibold leading-snug text-foreground transition-colors group-hover:text-primary">
               {title}
             </h3>
+            <EntryFeedbackButtons
+              entry={entry}
+              className={cn("-mt-0.5 ml-auto", entryFeedbackHoverClass)}
+            />
           </div>
 
           {hasMeta && (

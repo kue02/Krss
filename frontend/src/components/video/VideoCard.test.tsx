@@ -46,6 +46,12 @@ vi.mock("@/hooks/useFeedMenuActions", () => ({
 vi.mock("@/components/entry-list/EntryListItem", () => ({
   EntryContextMenuContent: () => null,
 }));
+// 条目行直接反馈按钮的变更钩子：单测不引入 QueryClient，打桩为空操作。
+vi.mock("@/hooks/useEntries", () => ({
+  useSetInterested: () => ({ mutate: vi.fn() }),
+  useSetNotInterested: () => ({ mutate: vi.fn() }),
+}));
+
 
 // 悬停判定与起播被 mock：测试只需关心「是否挂载 <video> / <iframe>」。
 vi.mock("./hover-preview", () => ({

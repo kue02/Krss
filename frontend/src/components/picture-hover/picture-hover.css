@@ -122,3 +122,18 @@
 .krss-hover-img .hover-img-project:hover p {
   transform: translateX(6px);
 }
+
+/* 条目行右侧反馈按钮：整行 hover 只淡化标题/副标题，按钮保持正常对比度 */
+.krss-hover-img .hover-img-project:hover {
+  opacity: 1;
+}
+.krss-hover-img .hover-img-project:hover h2,
+.krss-hover-img .hover-img-project:hover p {
+  opacity: 0.5;
+}
+.krss-hover-img .hover-img-project-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin-left: 12px;
+}

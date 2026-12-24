@@ -32,6 +32,7 @@ import type {
   ListViewType,
   MarkAllReadParams,
   RecommendationMeta,
+  RecommendReadFilter,
   UnreadCountsResponse,
 } from "@/types/api";
 
@@ -97,15 +98,25 @@ function isRecommendedListKey(queryKey: readonly unknown[]): boolean {
   );
 }
 
+/** 推荐列表 query 的阅读状态过滤；旧缓存没有 readFilter 时按未读处理。 */
+function recommendedReadFilterOf(queryKey: readonly unknown[]): RecommendReadFilter {
+  const params = queryKey[1] as EntryListParams | undefined;
+  return params?.readFilter === "read" || params?.readFilter === "all"
+    ? params.readFilter
+    : "unread";
+}
+
 /**
  * 乐观改阅读反馈（感兴趣 / 不感兴趣）：只碰真的含该 id 的 entries 查询，保留各查询原来的
- * `dataUpdatedAt`；推荐视图同步把 candidateTotal/total 各减 1（条目已读后离开候选）。
+ * `dataUpdatedAt`；推荐视图同步按当前过滤修正 candidateTotal / total：
+ * - candidateTotal 是未读候选数：任何推荐查询下条目由未读变已读都 −1；
+ * - total 是当前列表条数：未读列表点反馈即移出（−1）；已读/全部列表只有「不感兴趣」会移出。
  */
 function patchEntryFeedback(
   queryClient: QueryClient,
   id: string,
   patch: Partial<Entry>,
-  removeFromRecommended: boolean,
+  becomesRead: boolean,
 ): void {
   for (const query of queryClient.getQueryCache().findAll({
     queryKey: ["entries"],
@@ -118,6 +129,7 @@ function patchEntryFeedback(
     if (!hit) continue;
     const updatedAt = query.state.dataUpdatedAt;
     const recommended = isRecommendedListKey(query.queryKey);
+    const readFilter = recommended ? recommendedReadFilterOf(query.queryKey) : null;
     queryClient.setQueryData<EntriesPages>(
       query.queryKey,
       (old) => {
@@ -131,11 +143,26 @@ function patchEntryFeedback(
             ),
           })),
         };
-        if (recommended && removeFromRecommended && old.recommendation) {
+        if (recommended && old.recommendation) {
+          const removedFromView =
+            readFilter === "unread"
+              ? patch.read === true ||
+                patch.interested === true ||
+                patch.notInterested === true
+              : patch.notInterested === true;
           next.recommendation = {
             ...old.recommendation,
-            candidateTotal: Math.max(0, old.recommendation.candidateTotal - 1),
-            total: Math.max(0, old.recommendation.total - 1),
+            ...(becomesRead
+              ? {
+                  candidateTotal: Math.max(
+                    0,
+                    old.recommendation.candidateTotal - 1,
+                  ),
+                }
+              : {}),
+            ...(removedFromView
+              ? { total: Math.max(0, old.recommendation.total - 1) }
+              : {}),
           };
         }
         return next;
@@ -187,12 +214,21 @@ function decrementRecommendedCounts(queryClient: QueryClient): void {
     const key = query.queryKey;
     if (key.length < 3) continue;
     const third = key[2];
+    const params =
+      typeof third === "object" && third !== null
+        ? (third as EntryListParams)
+        : undefined;
     const recommended =
       third === "recommended" ||
-      (typeof third === "object" &&
-        third !== null &&
-        (third as EntryListParams).contentType === "recommended");
+      (params !== undefined && params.contentType === "recommended");
     if (!recommended) continue;
+    // 只扣未读候选口径的计数缓存（「全部 / 已读」过滤下的条数不因反馈归零口径而 -1）。
+    if (
+      params?.contentType === "recommended" &&
+      (params.readFilter === "read" || params.readFilter === "all")
+    ) {
+      continue;
+    }
     const data = query.state.data as { count?: number } | undefined;
     if (!data || typeof data.count !== "number") continue;
     queryClient.setQueryData(query.queryKey, {
@@ -325,6 +361,7 @@ export function useEntryCount(params: EntryListParams, enabled = true) {
     viewId: params.viewId,
     contentType: params.contentType,
     unreadOnly: params.unreadOnly,
+    readFilter: params.readFilter,
     starredOnly: params.starredOnly,
     hasThumbnail: params.hasThumbnail,
     includeMuted: params.includeMuted,
@@ -749,6 +786,8 @@ function useEntryFeedbackMutation(field: "interested" | "notInterested") {
         return { ...old, ...patch };
       });
       patchEntryFeedback(queryClient, id, patch, becomesRead);
+      // 已记下「先别摘」的条目同步更新快照，避免重拉时用旧反馈态插回。
+      patchDeferredEntry(id, patch);
       if (becomesRead) {
         decrementFeedUnread(queryClient, base?.feedId);
         decrementRecommendedCounts(queryClient);
@@ -776,6 +815,11 @@ function useEntryFeedbackMutation(field: "interested" | "notInterested") {
     onError: (_, { id }, context) => {
       if (context?.previousEntry) {
         queryClient.setQueryData(["entry", id], context.previousEntry);
+        patchDeferredEntry(id, {
+          read: context.previousEntry.read,
+          interested: context.previousEntry.interested,
+          notInterested: context.previousEntry.notInterested,
+        });
       }
       if (context?.previousEntries) {
         restoreEntriesSnapshot(queryClient, context.previousEntries);

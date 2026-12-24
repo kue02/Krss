@@ -13,12 +13,17 @@ import (
 )
 
 type fakeRecommendEntries struct {
-	candidates []repository.RecommendedCandidate
-	stats      map[int64]repository.FeedFeedbackStat
+	candidates  []repository.RecommendedCandidate
+	readEntries []repository.RecommendedCandidate
+	stats       map[int64]repository.FeedFeedbackStat
 }
 
 func (f *fakeRecommendEntries) ListRecommendedCandidates(_ context.Context, _ time.Time, _ int) ([]repository.RecommendedCandidate, error) {
 	return f.candidates, nil
+}
+
+func (f *fakeRecommendEntries) ListRecommendedReadEntries(_ context.Context, _ time.Time, _ int) ([]repository.RecommendedCandidate, error) {
+	return f.readEntries, nil
 }
 
 func (f *fakeRecommendEntries) FeedFeedbackStats(_ context.Context, _ time.Time) (map[int64]repository.FeedFeedbackStat, error) {
@@ -219,7 +224,7 @@ func TestListRecommended_Integration(t *testing.T) {
 		}},
 		&fakeProfileSource{profile: profile},
 	)
-	result, err := svc.ListRecommended(context.Background(), 10, 0)
+	result, err := svc.ListRecommended(context.Background(), 10, 0, RecommendReadFilterUnread)
 	require.NoError(t, err)
 	require.Len(t, result.Entries, 3)
 	require.Equal(t, 3, result.Total)
@@ -236,7 +241,7 @@ func TestListRecommended_Integration(t *testing.T) {
 		}},
 		&fakeProfileSource{profile: profile},
 	)
-	staleResult, err := staleSvc.ListRecommended(context.Background(), 10, 0)
+	staleResult, err := staleSvc.ListRecommended(context.Background(), 10, 0, RecommendReadFilterUnread)
 	require.NoError(t, err)
 	require.Equal(t, 0, staleResult.Decided, "过期 hash 的判定不算当前已判")
 	for _, reasons := range staleResult.Reasons {
@@ -246,7 +251,7 @@ func TestListRecommended_Integration(t *testing.T) {
 	}
 
 	// 分页：offset 截断。
-	result, err = svc.ListRecommended(context.Background(), 1, 1)
+	result, err = svc.ListRecommended(context.Background(), 1, 1, RecommendReadFilterUnread)
 	require.NoError(t, err)
 	require.Len(t, result.Entries, 1)
 	require.Equal(t, 3, result.Total)
@@ -257,12 +262,83 @@ func TestListRecommended_Integration(t *testing.T) {
 		&fakeRecommendDecisions{byID: map[int64]model.EntryAIDecision{}},
 		&fakeProfileSource{profile: &ReadingProfile{}},
 	)
-	result, err = emptySvc.ListRecommended(context.Background(), 10, 0)
+	result, err = emptySvc.ListRecommended(context.Background(), 10, 0, RecommendReadFilterUnread)
 	require.NoError(t, err)
 	require.True(t, result.ProfileEmpty)
 	require.True(t, result.Basic)
 
-	count, err := emptySvc.CountRecommended(context.Background())
+	count, err := emptySvc.CountRecommended(context.Background(), RecommendReadFilterUnread)
 	require.NoError(t, err)
 	require.Equal(t, 3, count)
+}
+
+func TestListRecommended_ReadFilters(t *testing.T) {
+	now := time.Now()
+	unread := []repository.RecommendedCandidate{
+		{Entry: testRecommendEntry(1, 1, now.Add(-1*time.Hour), false), FeedTitle: "A"},
+		{Entry: testRecommendEntry(2, 2, now.Add(-2*time.Hour), false), FeedTitle: "B"},
+	}
+	read1 := func(id int64) model.Entry {
+		e := testRecommendEntry(id, id, now.Add(-3*time.Hour), false)
+		e.Read = true
+		return e
+	}
+	readEntries := []repository.RecommendedCandidate{
+		{Entry: read1(10), FeedTitle: "R1"},
+		// 与未读候选重复的 id 只保留一条（防御性去重）
+		{Entry: unread[1].Entry, FeedTitle: "dup"},
+	}
+	profile := &ReadingProfile{Learned: "想看：\n- 编程"}
+	decision := model.EntryAIDecision{Want: 0.9, SkipProb: 0.1, ProfileHash: HashReadingProfile(profile)}
+	svc := NewRecommendService(
+		&fakeRecommendEntries{candidates: unread, readEntries: readEntries, stats: map[int64]repository.FeedFeedbackStat{}},
+		&fakeRecommendDecisions{byID: map[int64]model.EntryAIDecision{1: decision, 10: decision, 2: {Want: 0.1, ProfileHash: "old"}}},
+		&fakeProfileSource{profile: profile},
+	)
+
+	// 已读：只返回已读条目，CandidateTotal 仍是未读候选数，Decided 只统计当前列表。
+	readResult, err := svc.ListRecommended(context.Background(), 10, 0, RecommendReadFilterRead)
+	require.NoError(t, err)
+	require.Len(t, readResult.Entries, 2)
+	require.Equal(t, 2, readResult.Total)
+	require.Equal(t, 2, readResult.CandidateTotal)
+	require.Equal(t, 1, readResult.Decided)
+
+	// 全部：未读 + 已读合并去重，按同一推荐分排；total 为合并后条目数。
+	allResult, err := svc.ListRecommended(context.Background(), 10, 0, RecommendReadFilterAll)
+	require.NoError(t, err)
+	require.Len(t, allResult.Entries, 3)
+	require.Equal(t, 3, allResult.Total)
+	require.Equal(t, 2, allResult.CandidateTotal)
+	require.Equal(t, 2, allResult.Decided)
+	seen := map[int64]bool{}
+	for _, e := range allResult.Entries {
+		require.False(t, seen[e.ID], "条目不应重复: %d", e.ID)
+		seen[e.ID] = true
+	}
+
+	// count 按过滤口径统计。
+	cnt, err := svc.CountRecommended(context.Background(), RecommendReadFilterUnread)
+	require.NoError(t, err)
+	require.Equal(t, 2, cnt)
+	cnt, err = svc.CountRecommended(context.Background(), RecommendReadFilterRead)
+	require.NoError(t, err)
+	require.Equal(t, 2, cnt)
+	cnt, err = svc.CountRecommended(context.Background(), RecommendReadFilterAll)
+	require.NoError(t, err)
+	require.Equal(t, 3, cnt)
+}
+
+func TestParseRecommendReadFilter(t *testing.T) {
+	f, ok := ParseRecommendReadFilter("")
+	require.True(t, ok)
+	require.Equal(t, RecommendReadFilterUnread, f)
+	f, ok = ParseRecommendReadFilter("read")
+	require.True(t, ok)
+	require.Equal(t, RecommendReadFilterRead, f)
+	f, ok = ParseRecommendReadFilter(" all ")
+	require.True(t, ok)
+	require.Equal(t, RecommendReadFilterAll, f)
+	_, ok = ParseRecommendReadFilter("wat")
+	require.False(t, ok)
 }

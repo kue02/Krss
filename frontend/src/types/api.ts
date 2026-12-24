@@ -27,17 +27,19 @@ export interface RecommendationReason {
   impact: "positive" | "negative" | "neutral";
 }
 
+export type RecommendReadFilter = "unread" | "read" | "all";
+
 /** 推荐视图元信息（列表响应 `recommendation` 字段） */
 export interface RecommendationMeta {
-  /** 已出判定的条目数 */
+  /** 当前过滤列表里已出判定的条目数 */
   decided: number;
-  /** 候选总数（7 天窗、未读、未静音、未折叠、未不感兴趣） */
+  /** 未读候选总数（7 天窗、未读、未静音、未折叠、未不感兴趣；侧栏角标 / 未读数口径） */
   candidateTotal: number;
-  /** 本次返回条目数 */
+  /** 当前过滤列表的条目总数（unread=候选数；read=已读数；all=合并去重后总数） */
   total: number;
-  /** 手写画像 + 学习画像都为空（冷启动） */
+  /** 自动学习画像为空（冷启动） */
   profileEmpty: boolean;
-  /** 画像未配置，走基础排序 */
+  /** 画像为空，走基础排序 */
   basic: boolean;
 }
 
@@ -302,6 +304,8 @@ export interface EntryListParams {
   /** 按「保存筛选视图」取条目（作用域与条件都在视图里） */
   viewId?: string;
   unreadOnly?: boolean;
+  /** 推荐视图专用阅读状态过滤；不传由 unreadOnly 推导（推荐默认未读） */
+  readFilter?: RecommendReadFilter;
   starredOnly?: boolean;
   hasThumbnail?: boolean;
   /** 连被规则静音的条目一起列出（默认隐藏） */

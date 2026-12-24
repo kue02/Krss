@@ -110,8 +110,9 @@ export function ArticlePlainListRow({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild disabled={isMobile}>
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           data-entry-id={entry.id}
           data-entry-card
           data-long-press-root
@@ -121,6 +122,13 @@ export function ArticlePlainListRow({
           onClick={() => {
             if (longPress.consumeClick()) return;
             onSelectEntry?.(entry.id);
+          }}
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              if (!longPress.consumeClick()) onSelectEntry?.(entry.id);
+            }
           }}
           /* 尺度照图片「悬停大图」的行实测值：padding 10px 16px、标题 14.5px/500、
              行高 1.45、图标 16px、右侧元信息 12px 且距标题 12px（gap 8 + ml 4） */
@@ -193,7 +201,7 @@ export function ArticlePlainListRow({
             entry={entry}
             className={cn("self-center", entryFeedbackHoverClass)}
           />
-        </button>
+        </div>
       </ContextMenuTrigger>
       <EntryContextMenuContent
         entry={entry}

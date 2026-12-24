@@ -16,15 +16,18 @@ import (
 )
 
 type fakeRecommendService struct {
-	result *service.RecommendResult
-	count  int
+	result     *service.RecommendResult
+	count      int
+	lastFilter service.RecommendReadFilter
 }
 
-func (f *fakeRecommendService) ListRecommended(_ context.Context, _, _ int) (*service.RecommendResult, error) {
+func (f *fakeRecommendService) ListRecommended(_ context.Context, _, _ int, filter service.RecommendReadFilter) (*service.RecommendResult, error) {
+	f.lastFilter = filter
 	return f.result, nil
 }
 
-func (f *fakeRecommendService) CountRecommended(_ context.Context) (int, error) {
+func (f *fakeRecommendService) CountRecommended(_ context.Context, filter service.RecommendReadFilter) (int, error) {
+	f.lastFilter = filter
 	return f.count, nil
 }
 
@@ -217,9 +220,10 @@ func TestEntryHandler_ListRecommended(t *testing.T) {
 	recommend := &fakeRecommendService{result: &service.RecommendResult{
 		Entries:      entries,
 		Reasons:      map[int64][]service.RecommendReason{1: {{Type: "interest", Label: "符合画像「编程」", Impact: "positive"}}},
-		Decided:      1,
-		Total:        3,
-		ProfileEmpty: false,
+		Decided:        1,
+		Total:          3,
+		CandidateTotal: 3,
+		ProfileEmpty:   false,
 		Basic:        false,
 	}}
 	h := handler.NewEntryHandlerHelper(mockService, nil).WithRecommend(recommend)
@@ -284,4 +288,57 @@ func TestEntryHandler_CountRecommended(t *testing.T) {
 	var resp handler.EntryCountResponse
 	assertJSONResponse(t, rec, http.StatusOK, &resp)
 	require.Equal(t, 5, resp.Count)
+}
+
+func TestEntryHandler_ListRecommended_ReadFilter(t *testing.T) {
+	mockService := mock.NewMockEntryService(gomock.NewController(t))
+	recommend := &fakeRecommendService{result: &service.RecommendResult{
+		Entries:        []model.Entry{{ID: 1, FeedID: 1}},
+		Reasons:        map[int64][]service.RecommendReason{},
+		Decided:        2,
+		Total:          4,
+		CandidateTotal: 7,
+	}}
+	h := handler.NewEntryHandlerHelper(mockService, nil).WithRecommend(recommend)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodGet, "/entries?contentType=recommended&readFilter=read", nil)
+	c, rec := newTestContext(e, req)
+	require.NoError(t, h.List(c))
+	var resp handler.RecommendListResponse
+	assertJSONResponse(t, rec, http.StatusOK, &resp)
+	require.Equal(t, service.RecommendReadFilterRead, recommend.lastFilter)
+	require.NotNil(t, resp.Recommendation)
+	require.Equal(t, 4, resp.Recommendation.Total, "total 跟随当前过滤")
+	require.Equal(t, 7, resp.Recommendation.CandidateTotal, "candidateTotal 仍是未读候选数")
+	require.Equal(t, 2, resp.Recommendation.Decided)
+	require.Equal(t, 4, resp.Total)
+
+	// readFilter 非法 → 400。
+	req = newJSONRequest(http.MethodGet, "/entries?contentType=recommended&readFilter=wat", nil)
+	c, rec = newTestContext(e, req)
+	require.NoError(t, h.List(c))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// 未传 readFilter、unreadOnly=false → all。
+	req = newJSONRequest(http.MethodGet, "/entries?contentType=recommended&unreadOnly=false", nil)
+	c, rec = newTestContext(e, req)
+	require.NoError(t, h.List(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, service.RecommendReadFilterAll, recommend.lastFilter)
+}
+
+func TestEntryHandler_CountRecommended_ReadFilter(t *testing.T) {
+	mockService := mock.NewMockEntryService(gomock.NewController(t))
+	recommend := &fakeRecommendService{count: 9}
+	h := handler.NewEntryHandlerHelper(mockService, nil).WithRecommend(recommend)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodGet, "/entries/count?contentType=recommended&readFilter=read", nil)
+	c, rec := newTestContext(e, req)
+	require.NoError(t, h.Count(c))
+	require.Equal(t, service.RecommendReadFilterRead, recommend.lastFilter)
+	var resp handler.EntryCountResponse
+	assertJSONResponse(t, rec, http.StatusOK, &resp)
+	require.Equal(t, 9, resp.Count)
 }

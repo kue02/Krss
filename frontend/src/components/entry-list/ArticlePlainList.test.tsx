@@ -84,7 +84,7 @@ describe("ArticlePlainListRow（文章「Inoreader列表」= inoreader）", () =
     );
 
     const button = container.querySelector(
-      "button[data-long-press-root]",
+      "[data-long-press-root]",
     ) as HTMLElement;
     expect(button).not.toBeNull();
     expect(button.hasAttribute("data-entry-card")).toBe(true);
@@ -115,7 +115,7 @@ describe("ArticlePlainListRow（文章「Inoreader列表」= inoreader）", () =
       />,
     );
     const button = container.querySelector(
-      "button[data-long-press-root]",
+      "[data-long-press-root]",
     ) as HTMLElement;
     fireEvent.touchStart(button, { touches: [{ clientX: 12, clientY: 34 }] });
     act(() => {

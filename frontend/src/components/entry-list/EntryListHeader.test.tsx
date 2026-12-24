@@ -475,3 +475,33 @@ describe("EntryListHeader 已读按钮（可配置，默认全部已读）", () 
     expect(onMarkAllRead).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("EntryListHeader 推荐视图（v2 验收修复 5）", () => {
+  it("标题旁的问号说明（titleHint）渲染 InfoHint", () => {
+    render(
+      <EntryListHeader
+        {...baseProps}
+        title="推荐"
+        titleHint="按你的阅读画像 + 阅读反馈排序 · 已判定 3 / 5"
+      />,
+    );
+    expect(screen.getByLabelText("common.more_info")).toBeTruthy();
+  });
+
+  it("推荐视图用三态阅读过滤按钮替代原来的未读切换", () => {
+    render(
+      <EntryListHeader
+        {...baseProps}
+        title="推荐"
+        recommendedReadFilter="unread"
+        onChangeRecommendedReadFilter={vi.fn()}
+      />,
+    );
+    const trigger = screen.getByTestId("recommended-read-filter");
+    expect(trigger.getAttribute("aria-label")).toBe("entry.read_filter_label");
+    expect(trigger.textContent).toContain("entry.read_filter_unread");
+    // 原来的双态未读切换按钮（title 为显示全部/只看未读）不再渲染
+    expect(screen.queryByTitle("entry.show_all")).toBeNull();
+    expect(screen.queryByTitle("entry.show_unread_only")).toBeNull();
+  });
+});

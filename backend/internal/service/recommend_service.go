@@ -58,20 +58,46 @@ type RecommendReason struct {
 	Impact string `json:"impact"`
 }
 
+// RecommendReadFilter 推荐视图阅读状态过滤：未读候选 / 已读历史 / 未读+已读合并。
+type RecommendReadFilter string
+
+const (
+	RecommendReadFilterUnread RecommendReadFilter = "unread"
+	RecommendReadFilterRead   RecommendReadFilter = "read"
+	RecommendReadFilterAll    RecommendReadFilter = "all"
+)
+
+// ParseRecommendReadFilter 解析 query 参数 readFilter；空值按未读处理。
+func ParseRecommendReadFilter(raw string) (RecommendReadFilter, bool) {
+	switch strings.TrimSpace(raw) {
+	case "", string(RecommendReadFilterUnread):
+		return RecommendReadFilterUnread, true
+	case string(RecommendReadFilterRead):
+		return RecommendReadFilterRead, true
+	case string(RecommendReadFilterAll):
+		return RecommendReadFilterAll, true
+	default:
+		return RecommendReadFilterUnread, false
+	}
+}
+
 // RecommendResult 推荐列表结果：entries 已分页，reasons 按 entryID 挂载；
-// Total 为候选总数（rerank 不删条目）；ProfileEmpty/Basic 为画像空时的基础排序标记。
+// Total 为当前过滤下的条目总数，CandidateTotal 为未读候选总数（切换器角标 / 未读数口径）；
+// ProfileEmpty/Basic 为画像空时的基础排序标记。
 type RecommendResult struct {
-	Entries      []model.Entry
-	Reasons      map[int64][]RecommendReason
-	Decided      int
-	Total        int
-	ProfileEmpty bool
-	Basic        bool
+	Entries        []model.Entry
+	Reasons        map[int64][]RecommendReason
+	Decided        int
+	Total          int
+	CandidateTotal int
+	ProfileEmpty   bool
+	Basic          bool
 }
 
 // recommendEntryRepository 推荐服务对条目仓储的窄接口。
 type recommendEntryRepository interface {
 	ListRecommendedCandidates(ctx context.Context, since time.Time, limit int) ([]repository.RecommendedCandidate, error)
+	ListRecommendedReadEntries(ctx context.Context, since time.Time, limit int) ([]repository.RecommendedCandidate, error)
 	FeedFeedbackStats(ctx context.Context, since time.Time) (map[int64]repository.FeedFeedbackStat, error)
 }
 
@@ -87,8 +113,8 @@ type recommendProfileSource interface {
 
 // RecommendService 推荐视图 v1：候选过滤 → 打分 → 多样性 rerank → 理由生成。
 type RecommendService interface {
-	ListRecommended(ctx context.Context, limit, offset int) (*RecommendResult, error)
-	CountRecommended(ctx context.Context) (int, error)
+	ListRecommended(ctx context.Context, limit, offset int, filter RecommendReadFilter) (*RecommendResult, error)
+	CountRecommended(ctx context.Context, filter RecommendReadFilter) (int, error)
 }
 
 type recommendService struct {
@@ -112,8 +138,8 @@ type scoredEntry struct {
 	decision    model.EntryAIDecision
 }
 
-// ListRecommended 取候选 → 打分 → 排序 → 多样性 rerank → 分页。
-func (s *recommendService) ListRecommended(ctx context.Context, limit, offset int) (*RecommendResult, error) {
+// ListRecommended 按阅读状态过滤取条目 → 打分 → 排序 → 多样性 rerank → 分页。
+func (s *recommendService) ListRecommended(ctx context.Context, limit, offset int, filter RecommendReadFilter) (*RecommendResult, error) {
 	if limit <= 0 {
 		limit = recommendListDfltLimit
 	}
@@ -124,6 +150,7 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 		offset = 0
 	}
 	now := s.now()
+	since := now.Add(-recommendCandidateWindow)
 
 	profile, err := s.profiles.GetReadingProfile(ctx)
 	if err != nil {
@@ -134,17 +161,37 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 	basic := profileEmpty
 	profileHash := HashReadingProfile(profile)
 
-	candidates, err := s.entries.ListRecommendedCandidates(ctx, now.Add(-recommendCandidateWindow), recommendCandidateLimit)
+	candidates, err := s.entries.ListRecommendedCandidates(ctx, since, recommendCandidateLimit)
 	if err != nil {
 		return nil, err
 	}
+	candidateTotal := len(candidates)
+
+	var listed []repository.RecommendedCandidate
+	switch filter {
+	case RecommendReadFilterRead:
+		readEntries, readErr := s.entries.ListRecommendedReadEntries(ctx, since, recommendCandidateLimit)
+		if readErr != nil {
+			return nil, readErr
+		}
+		listed = readEntries
+	case RecommendReadFilterAll:
+		readEntries, readErr := s.entries.ListRecommendedReadEntries(ctx, since, recommendCandidateLimit)
+		if readErr != nil {
+			return nil, readErr
+		}
+		listed = mergeRecommendCandidates(candidates, readEntries)
+	default:
+		listed = candidates
+	}
+
 	stats, err := s.entries.FeedFeedbackStats(ctx, now.Add(-recommendStatsWindow))
 	if err != nil {
 		return nil, err
 	}
 
-	ids := make([]int64, len(candidates))
-	for i, cand := range candidates {
+	ids := make([]int64, len(listed))
+	for i, cand := range listed {
 		ids[i] = cand.Entry.ID
 	}
 	decisionMap, err := s.decisions.GetByEntryIDs(ctx, ids)
@@ -152,9 +199,9 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 		return nil, err
 	}
 
-	scored := make([]scoredEntry, 0, len(candidates))
+	scored := make([]scoredEntry, 0, len(listed))
 	decided := 0
-	for _, cand := range candidates {
+	for _, cand := range listed {
 		d, hasDecision := decisionMap[cand.Entry.ID]
 		// 自动画像重新生成后旧 hash 的判定视为过期：回退基础排序，并让 Decided 反映当前画像已判数。
 		if hasDecision && d.ProfileHash != profileHash {
@@ -201,23 +248,51 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 	}
 
 	return &RecommendResult{
-		Entries:      entries,
-		Reasons:      reasons,
-		Decided:      decided,
-		Total:        total,
-		ProfileEmpty: profileEmpty,
-		Basic:        basic,
+		Entries:        entries,
+		Reasons:        reasons,
+		Decided:        decided,
+		Total:          total,
+		CandidateTotal: candidateTotal,
+		ProfileEmpty:   profileEmpty,
+		Basic:          basic,
 	}, nil
 }
 
-// CountRecommended 返回候选总数（供切换器角标）；不打分、不 rerank。
-func (s *recommendService) CountRecommended(ctx context.Context) (int, error) {
+// CountRecommended 返回当前过滤下的条目总数（切换器角标用；不传过滤=未读候选）；不打分、不 rerank。
+func (s *recommendService) CountRecommended(ctx context.Context, filter RecommendReadFilter) (int, error) {
 	now := s.now()
-	candidates, err := s.entries.ListRecommendedCandidates(ctx, now.Add(-recommendCandidateWindow), recommendCandidateLimit)
+	since := now.Add(-recommendCandidateWindow)
+	candidates, err := s.entries.ListRecommendedCandidates(ctx, since, recommendCandidateLimit)
 	if err != nil {
 		return 0, err
 	}
-	return len(candidates), nil
+	if filter == RecommendReadFilterUnread || filter == "" {
+		return len(candidates), nil
+	}
+	readEntries, err := s.entries.ListRecommendedReadEntries(ctx, since, recommendCandidateLimit)
+	if err != nil {
+		return 0, err
+	}
+	if filter == RecommendReadFilterRead {
+		return len(readEntries), nil
+	}
+	return len(mergeRecommendCandidates(candidates, readEntries)), nil
+}
+
+// mergeRecommendCandidates 合并未读候选与已读条目，按条目 ID 去重并保持输入顺序。
+func mergeRecommendCandidates(unread, read []repository.RecommendedCandidate) []repository.RecommendedCandidate {
+	out := make([]repository.RecommendedCandidate, 0, len(unread)+len(read))
+	seen := make(map[int64]struct{}, len(unread)+len(read))
+	for _, group := range [][]repository.RecommendedCandidate{unread, read} {
+		for _, cand := range group {
+			if _, ok := seen[cand.Entry.ID]; ok {
+				continue
+			}
+			seen[cand.Entry.ID] = struct{}{}
+			out = append(out, cand)
+		}
+	}
+	return out
 }
 
 // scoreEntry 单条打分（§2.2）：画像空走基础公式；有判定走判定公式；无判定走无判定公式。

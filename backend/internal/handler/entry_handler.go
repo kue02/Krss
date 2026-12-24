@@ -332,7 +332,8 @@ func parseBoolQuery(raw string) bool {
 // @Param feedId query int false "Filter by feed ID"
 // @Param folderId query int false "Filter by folder ID"
 // @Param contentType query string false "Filter by content type (article, picture, video, notification, social, podcast)"
-// @Param unreadOnly query bool false "Only return unread entries"
+// @Param unreadOnly query bool false "Only return unread entries (for recommended: false means all)"
+// @Param readFilter query string false "Recommended view read filter: unread (default), read, all"
 // @Param starredOnly query bool false "Only return starred entries"
 // @Param includeMuted query bool false "Include entries muted by filter rules"
 // @Param mutedOnly query bool false "Only return entries muted by filter rules"
@@ -451,10 +452,26 @@ func (h *EntryHandler) List(c echo.Context) error {
 	return c.JSON(http.StatusOK, response)
 }
 
+// parseRecommendReadFilter 解析推荐视图阅读状态过滤：readFilter 优先，其次 unreadOnly；
+// 未传时保持既有口径（未读候选）。
+func parseRecommendReadFilter(c echo.Context) (service.RecommendReadFilter, bool) {
+	if raw := strings.TrimSpace(c.QueryParam("readFilter")); raw != "" {
+		return service.ParseRecommendReadFilter(raw)
+	}
+	if c.QueryParam("unreadOnly") == "false" {
+		return service.RecommendReadFilterAll, true
+	}
+	return service.RecommendReadFilterUnread, true
+}
+
 // listRecommended 推荐视图列表：limit 默认 50、最多 100；返回挂载理由的条目 + 顶层推荐元信息。
 func (h *EntryHandler) listRecommended(c echo.Context) error {
 	if h.recommend == nil {
 		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend service unavailable"})
+	}
+	readFilter, ok := parseRecommendReadFilter(c)
+	if !ok {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid readFilter"})
 	}
 	limit := 50
 	if raw := c.QueryParam("limit"); raw != "" {
@@ -469,7 +486,7 @@ func (h *EntryHandler) listRecommended(c echo.Context) error {
 		}
 	}
 
-	result, err := h.recommend.ListRecommended(c.Request().Context(), limit, offset)
+	result, err := h.recommend.ListRecommended(c.Request().Context(), limit, offset, readFilter)
 	if err != nil {
 		logger.Error("recommend list failed", "module", "handler", "action", "list", "resource", "entry", "result", "failed", "error", err)
 		return writeServiceError(c, err)
@@ -494,7 +511,7 @@ func (h *EntryHandler) listRecommended(c echo.Context) error {
 		Total:   result.Total,
 		Recommendation: &recommendMeta{
 			Decided:        result.Decided,
-			CandidateTotal: result.Total,
+			CandidateTotal: result.CandidateTotal,
 			Total:          result.Total,
 			ProfileEmpty:   result.ProfileEmpty,
 			Basic:          result.Basic,
@@ -511,7 +528,8 @@ func (h *EntryHandler) listRecommended(c echo.Context) error {
 // @Param folderId query int false "Folder ID"
 // @Param viewId query int false "Saved view ID"
 // @Param contentType query string false "Content type"
-// @Param unreadOnly query bool false "Unread only"
+// @Param unreadOnly query bool false "Unread only (for recommended: false means all)"
+// @Param readFilter query string false "Recommended view read filter: unread (default), read, all"
 // @Param starredOnly query bool false "Starred only"
 // @Param hasThumbnail query bool false "Has thumbnail"
 // @Param includeMuted query bool false "Include muted"
@@ -527,7 +545,11 @@ func (h *EntryHandler) Count(c echo.Context) error {
 		if h.recommend == nil {
 			return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend service unavailable"})
 		}
-		total, err := h.recommend.CountRecommended(c.Request().Context())
+		readFilter, ok := parseRecommendReadFilter(c)
+		if !ok {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid readFilter"})
+		}
+		total, err := h.recommend.CountRecommended(c.Request().Context(), readFilter)
 		if err != nil {
 			logger.Error("recommend count failed", "module", "handler", "action", "count", "resource", "entry", "result", "failed", "error", err)
 			return writeServiceError(c, err)

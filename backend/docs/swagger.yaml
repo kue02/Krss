@@ -4666,10 +4666,14 @@ paths:
         in: query
         name: contentType
         type: string
-      - description: Only return unread entries
+      - description: 'Only return unread entries (for recommended: false means all)'
         in: query
         name: unreadOnly
         type: boolean
+      - description: 'Recommended view read filter: unread (default), read, all'
+        in: query
+        name: readFilter
+        type: string
       - description: Only return starred entries
         in: query
         name: starredOnly
@@ -5072,10 +5076,14 @@ paths:
         in: query
         name: contentType
         type: string
-      - description: Unread only
+      - description: 'Unread only (for recommended: false means all)'
         in: query
         name: unreadOnly
         type: boolean
+      - description: 'Recommended view read filter: unread (default), read, all'
+        in: query
+        name: readFilter
+        type: string
       - description: Starred only
         in: query
         name: starredOnly

@@ -21,6 +21,10 @@ import { R18Blur } from "@/components/r18/R18Blur";
 import { useMobileLongPress } from "@/hooks/useMobileLongPress";
 import { useTranslationStore } from "@/stores/translation-store";
 import { MachineTranslatedBadge } from "@/components/entry-list/machine-translated-badge";
+import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "@/components/entry-list/EntryFeedbackButtons";
 import { canHoverPreview, HOVER_DELAY_MS, startMutedPreview } from "./hover-preview";
 import { formatDuration } from "./video-duration";
 import type { Entry, Feed } from "@/types/api";
@@ -340,16 +344,22 @@ export const VideoCard = memo(function VideoCard({
               )}
               <span
                 {...sourceProps}
-                className={cn("truncate", sourceProps?.className)}
+                className={cn("min-w-0 flex-1 truncate", sourceProps?.className)}
               >
                 {feed?.title || t("entry.unknown_feed")}
               </span>
               {publishedAt && (
                 <>
-                  <span className="mx-1.5 text-muted-foreground/50">·</span>
+                  <span className="mx-1.5 shrink-0 text-muted-foreground/50">
+                    ·
+                  </span>
                   <span className="shrink-0">{publishedAt}</span>
                 </>
               )}
+              <EntryFeedbackButtons
+                entry={entry}
+                className={cn("ml-1", entryFeedbackHoverClass)}
+              />
             </div>
           </div>
           </R18Blur>

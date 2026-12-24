@@ -14,17 +14,10 @@ import {
   ShieldOff,
   Star,
   Tags,
-  ThumbsDown,
-  ThumbsUp,
   Trash2,
   Wand2,
 } from "lucide-react";
-import {
-  useMarkAsRead,
-  useMarkAsStarred,
-  useSetInterested,
-  useSetNotInterested,
-} from "@/hooks/useEntries";
+import { useMarkAsRead, useMarkAsStarred } from "@/hooks/useEntries";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useIsR18 } from "@/hooks/useIsR18";
 import { useFeedMenuActions } from "@/hooks/useFeedMenuActions";
@@ -72,8 +65,6 @@ export function MobileEntryActions({
   const exception = useCreateFilterException();
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
-  const setInterested = useSetInterested();
-  const setNotInterested = useSetNotInterested();
   const { data: feeds = [] } = useFeeds();
   const feedMenu = useFeedMenuActions();
   const placement = useUISettingKey("mobileEntryMenuPlacement");
@@ -216,57 +207,6 @@ export function MobileEntryActions({
             onClick={() => {
               close();
               markAsStarred({ id: entry.id, starred: !entry.starred });
-            }}
-          />
-          <MobileActionSheetItem
-            icon={
-              <ThumbsUp
-                className={
-                  entry.interested
-                    ? "size-5 text-emerald-600 dark:text-emerald-400"
-                    : "size-5 text-muted-foreground"
-                }
-              />
-            }
-            label={t(
-              entry.interested ? "entry.interested_off" : "entry.interested",
-            )}
-            selected={entry.interested}
-            onClick={() => {
-              close();
-              setInterested.mutate(
-                { id: entry.id, value: !entry.interested },
-                {
-                  onError: () => showToast(t("entry.interested_failed")),
-                },
-              );
-            }}
-          />
-          <MobileActionSheetItem
-            icon={
-              <ThumbsDown
-                className={
-                  entry.notInterested
-                    ? "size-5 text-destructive"
-                    : "size-5 text-muted-foreground"
-                }
-              />
-            }
-            label={t(
-              entry.notInterested
-                ? "entry.not_interested_off"
-                : "entry.not_interested",
-            )}
-            selected={entry.notInterested}
-            onClick={() => {
-              close();
-              setNotInterested.mutate(
-                { id: entry.id, value: !entry.notInterested },
-                {
-                  onError: () =>
-                    showToast(t("entry.not_interested_failed")),
-                },
-              );
             }}
           />
           {onMarkAbove && (

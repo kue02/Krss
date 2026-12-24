@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { HoverImg } from "@/components/block/hover-img";
 import { getEntryImages } from "@/lib/extract-images";
@@ -7,6 +7,10 @@ import { useUISettingKey } from "@/hooks/useUISettings";
 import { useAISettings } from "@/hooks/useAISettings";
 import { useTranslationStore } from "@/stores/translation-store";
 import { apiUrl } from "@/lib/server-url";
+import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "@/components/entry-list/EntryFeedbackButtons";
 import type { Entry, Feed } from "@/types/api";
 import "./picture-hover.css";
 
@@ -65,6 +69,20 @@ export function PictureHoverList({
     "data-image-size": imageSize,
   } as const;
 
+  const renderProjectActions = useCallback(
+    (index: number) => {
+      const entry = items[index]?.entry;
+      if (!entry) return null;
+      return (
+        <EntryFeedbackButtons
+          entry={entry}
+          className={entryFeedbackHoverClass}
+        />
+      );
+    },
+    [items],
+  );
+
   const projects = useMemo(
     () =>
       items.map(({ entry, feed }) => {
@@ -121,7 +139,12 @@ export function PictureHoverList({
   if (!onSelectEntry) {
     return (
       <div {...sizeAttrs}>
-        <HoverImg projects={projects} className="krss-hover-img" multiImageConfig={multiImageConfig} />
+        <HoverImg
+          projects={projects}
+          className="krss-hover-img"
+          multiImageConfig={multiImageConfig}
+          renderProjectActions={renderProjectActions}
+        />
       </div>
     );
   }
@@ -145,7 +168,12 @@ export function PictureHoverList({
       data-testid="hover-entry-list"
       {...sizeAttrs}
     >
-      <HoverImg projects={projects} className="krss-hover-img" multiImageConfig={multiImageConfig} />
+      <HoverImg
+        projects={projects}
+        className="krss-hover-img"
+        multiImageConfig={multiImageConfig}
+        renderProjectActions={renderProjectActions}
+      />
     </div>
   );
 }

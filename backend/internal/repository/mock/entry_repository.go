@@ -342,6 +342,21 @@ func (mr *MockEntryRepositoryMockRecorder) ListRecommendedCandidates(ctx, since,
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListRecommendedCandidates", reflect.TypeOf((*MockEntryRepository)(nil).ListRecommendedCandidates), ctx, since, limit)
 }
 
+// ListRecommendedReadEntries mocks base method.
+func (m *MockEntryRepository) ListRecommendedReadEntries(ctx context.Context, since time.Time, limit int) ([]repository.RecommendedCandidate, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListRecommendedReadEntries", ctx, since, limit)
+	ret0, _ := ret[0].([]repository.RecommendedCandidate)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListRecommendedReadEntries indicates an expected call of ListRecommendedReadEntries.
+func (mr *MockEntryRepositoryMockRecorder) ListRecommendedReadEntries(ctx, since, limit any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListRecommendedReadEntries", reflect.TypeOf((*MockEntryRepository)(nil).ListRecommendedReadEntries), ctx, since, limit)
+}
+
 // MarkAllAsRead mocks base method.
 func (m *MockEntryRepository) MarkAllAsRead(ctx context.Context, feedID, folderID *int64, contentType *string) error {
 	m.ctrl.T.Helper()

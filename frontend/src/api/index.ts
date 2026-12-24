@@ -816,6 +816,9 @@ export async function listEntries(
   if (params.unreadOnly) {
     searchParams.set("unreadOnly", "true");
   }
+  if (params.readFilter !== undefined) {
+    searchParams.set("readFilter", params.readFilter);
+  }
   if (params.starredOnly) {
     searchParams.set("starredOnly", "true");
   }
@@ -853,6 +856,7 @@ export async function countEntries(
   if (params.viewId !== undefined) searchParams.set("viewId", String(params.viewId));
   if (params.contentType !== undefined) searchParams.set("contentType", params.contentType);
   if (params.unreadOnly) searchParams.set("unreadOnly", "true");
+  if (params.readFilter !== undefined) searchParams.set("readFilter", params.readFilter);
   if (params.starredOnly) searchParams.set("starredOnly", "true");
   if (params.hasThumbnail) searchParams.set("hasThumbnail", "true");
   if (params.includeMuted) searchParams.set("includeMuted", "true");

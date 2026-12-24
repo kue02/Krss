@@ -22,6 +22,10 @@ import {
 import { FeedIcon } from "@/components/ui/feed-icon";
 import { useEntrySourceJump } from "@/components/entry-list/entry-source-jump";
 import { MachineTranslatedBadge } from "@/components/entry-list/machine-translated-badge";
+import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "@/components/entry-list/EntryFeedbackButtons";
 import { useTranslationStore } from "@/stores/translation-store";
 import { useAISettings } from "@/hooks/useAISettings";
 import type { Entry, Feed } from "@/types/api";
@@ -140,7 +144,7 @@ export const PictureItem = memo(function PictureItem({
   }
 
   return (
-    <div className="p-1 sm:p-1.5">
+    <div className="group p-1 sm:p-1.5">
       <div
         className="cursor-pointer overflow-hidden bg-card shadow-sm transition-shadow hover:shadow-md"
         onClick={handleClick}
@@ -240,16 +244,20 @@ export const PictureItem = memo(function PictureItem({
           )}
           <span
             {...sourceProps}
-            className={cn("truncate", sourceProps?.className)}
+            className={cn("min-w-0 flex-1 truncate", sourceProps?.className)}
           >
             {feed?.title || t("entry.unknown_feed")}
           </span>
           {publishedAt && (
             <>
-              <span className="mx-1.5 text-muted-foreground/50">·</span>
+              <span className="mx-1.5 shrink-0 text-muted-foreground/50">·</span>
               <span className="shrink-0">{publishedAt}</span>
             </>
           )}
+          <EntryFeedbackButtons
+            entry={entry}
+            className={cn("ml-1 self-center", entryFeedbackHoverClass)}
+          />
         </div>
         </R18Blur>
       </div>

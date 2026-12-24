@@ -51,12 +51,12 @@
     "recommended": "推荐"
   },
   "recommended": {
-    "banner_ranked": "按你的阅读画像 + 阅读反馈排序 · 已判定 {{decided}} / {{total}}",
-    "banner_profile_link": "阅读画像",
-    "banner_coldstart": "还在学习你的偏好：先按基础排序，对条目点星标、读完、感兴趣或不感兴趣会加速学习。",
-    "banner_basic": "基础排序（画像学习中）",
-    "banner_judging": "正在按画像判定，稍后出现",
-    "empty": "没有可推荐的未读条目（7 天内）"
+    "empty": "没有可推荐的未读条目（7 天内）",
+    "hint_learning": "阅读画像未配置，正在根据阅读记录自动学习（先按基础排序）",
+    "hint_judging": "正在按画像判定，稍后出现",
+    "hint_ranked": "按你的阅读画像 + 阅读反馈排序 · 已判定 {{decided}} / {{total}}",
+    "empty_read": "7 天内没有可推荐的已读条目",
+    "empty_all": "7 天内没有可推荐的条目"
   },
   "video": {
     "select_video": "选择一个视频开始观看",
@@ -572,7 +572,11 @@
     "tts_error": "朗读失败：移动端请确认已允许声音，或到「设置 → AI → 文本朗读」改用云端朗读",
     "interested": "感兴趣",
     "interested_off": "取消感兴趣",
-    "interested_failed": "操作失败，请重试"
+    "interested_failed": "操作失败，请重试",
+    "read_filter_label": "阅读状态：{{value}}",
+    "read_filter_unread": "未读",
+    "read_filter_all": "全部",
+    "read_filter_read": "已读"
   },
   "ai_settings": {
     "translate_channel": "免费翻译通道",

@@ -2551,8 +2551,14 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
-                        "description": "Only return unread entries",
+                        "description": "Only return unread entries (for recommended: false means all)",
                         "name": "unreadOnly",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Recommended view read filter: unread (default), read, all",
+                        "name": "readFilter",
                         "in": "query"
                     },
                     {
@@ -2671,8 +2677,14 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
-                        "description": "Unread only",
+                        "description": "Unread only (for recommended: false means all)",
                         "name": "unreadOnly",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Recommended view read filter: unread (default), read, all",
+                        "name": "readFilter",
                         "in": "query"
                     },
                     {

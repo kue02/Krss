@@ -235,6 +235,82 @@ describe("useSetNotInterested", () => {
     ).toBe(3);
   });
 
+
+  it("推荐已读 / 全部过滤缓存：感兴趣保留在列表里（已读不再扣候选），不感兴趣才扣当前列表条数", async () => {
+    const { queryClient, Wrapper } = createWrapper();
+    const readEntry = { ...entry, read: true };
+    const meta = (total: number): RecommendationMeta => ({
+      decided: 2,
+      candidateTotal: 3,
+      total,
+      profileEmpty: false,
+      basic: false,
+    });
+    queryClient.setQueryData<Pages>(
+      ["entries", { contentType: "recommended", readFilter: "read" }],
+      { pages: [{ entries: [readEntry, other] }], recommendation: meta(5) },
+    );
+    queryClient.setQueryData<Pages>(
+      ["entries", { contentType: "recommended", readFilter: "all" }],
+      { pages: [{ entries: [readEntry, other] }], recommendation: meta(6) },
+    );
+    queryClient.setQueryData<Entry>(["entry", "e1"], readEntry);
+    queryClient.setQueryData(
+      ["entries", "count", { contentType: "recommended", readFilter: "read" }],
+      { count: 5 },
+    );
+    queryClient.setQueryData(
+      ["entries", "count", { contentType: "recommended", readFilter: "all" }],
+      { count: 6 },
+    );
+
+    const { result } = renderHook(() => useSetInterested(), {
+      wrapper: Wrapper,
+    });
+    await result.current.mutateAsync({ id: "e1", value: true });
+
+    // 已读条目点感兴趣：留在已读 / 全部列表里，候选数与当前列表条数都不变
+    const readList = queryClient.getQueryData<Pages>([
+      "entries",
+      { contentType: "recommended", readFilter: "read" },
+    ]);
+    expect(readList?.recommendation?.total).toBe(5);
+    expect(readList?.recommendation?.candidateTotal).toBe(3);
+    const allList = queryClient.getQueryData<Pages>([
+      "entries",
+      { contentType: "recommended", readFilter: "all" },
+    ]);
+    expect(allList?.recommendation?.total).toBe(6);
+    expect(allList?.recommendation?.candidateTotal).toBe(3);
+
+    const { result: notInterestedResult } = renderHook(
+      () => useSetNotInterested(),
+      { wrapper: Wrapper },
+    );
+    await notInterestedResult.current.mutateAsync({ id: "e1", value: true });
+
+    // 再点不感兴趣：已读 / 全部列表都要摘出，条数 −1；候选数不受已读条目反馈影响
+    const readListAfter = queryClient.getQueryData<Pages>([
+      "entries",
+      { contentType: "recommended", readFilter: "read" },
+    ]);
+    expect(readListAfter?.recommendation?.total).toBe(4);
+    expect(readListAfter?.recommendation?.candidateTotal).toBe(3);
+    const allListAfter = queryClient.getQueryData<Pages>([
+      "entries",
+      { contentType: "recommended", readFilter: "all" },
+    ]);
+    expect(allListAfter?.recommendation?.total).toBe(5);
+    expect(allListAfter?.recommendation?.candidateTotal).toBe(3);
+    expect(
+      queryClient.getQueryData<{ count: number }>([
+        "entries",
+        "count",
+        { contentType: "recommended", readFilter: "read" },
+      ])?.count,
+    ).toBe(5);
+  });
+
   it("失败：回滚条目状态", async () => {
     vi.mocked(setEntryNotInterested).mockRejectedValueOnce(new Error("boom"));
     const { queryClient, Wrapper } = createWrapper();

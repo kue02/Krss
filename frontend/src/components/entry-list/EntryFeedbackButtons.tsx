@@ -18,11 +18,14 @@ const buttonClass =
 interface EntryFeedbackButtonsProps {
   entry: Entry;
   className?: string;
+  /** 乐观更新回调：给本地状态列表（如搜索结果）就地同步；失败时回滚为原状态。 */
+  onOptimisticUpdate?: (id: string, patch: Partial<Entry>) => void;
 }
 
 export function EntryFeedbackButtons({
   entry,
   className,
+  onOptimisticUpdate,
 }: EntryFeedbackButtonsProps) {
   const { t } = useTranslation();
   const setInterested = useSetInterested();
@@ -44,9 +47,25 @@ export function EntryFeedbackButtons({
         title={entry.interested ? t("entry.interested_off") : t("entry.interested")}
         onClick={(event) => {
           event.stopPropagation();
+          const value = !entry.interested;
+          onOptimisticUpdate?.(
+            entry.id,
+            value
+              ? { interested: true, notInterested: false, read: true }
+              : { interested: false },
+          );
           setInterested.mutate(
-            { id: entry.id, value: !entry.interested },
-            { onError: () => showToast(t("entry.interested_failed")) },
+            { id: entry.id, value },
+            {
+              onError: () => {
+                onOptimisticUpdate?.(entry.id, {
+                  read: Boolean(entry.read),
+                  interested: Boolean(entry.interested),
+                  notInterested: Boolean(entry.notInterested),
+                });
+                showToast(t("entry.interested_failed"));
+              },
+            },
           );
         }}
         className={cn(
@@ -74,9 +93,25 @@ export function EntryFeedbackButtons({
         }
         onClick={(event) => {
           event.stopPropagation();
+          const value = !entry.notInterested;
+          onOptimisticUpdate?.(
+            entry.id,
+            value
+              ? { notInterested: true, interested: false, read: true }
+              : { notInterested: false },
+          );
           setNotInterested.mutate(
-            { id: entry.id, value: !entry.notInterested },
-            { onError: () => showToast(t("entry.not_interested_failed")) },
+            { id: entry.id, value },
+            {
+              onError: () => {
+                onOptimisticUpdate?.(entry.id, {
+                  read: Boolean(entry.read),
+                  interested: Boolean(entry.interested),
+                  notInterested: Boolean(entry.notInterested),
+                });
+                showToast(t("entry.not_interested_failed"));
+              },
+            },
           );
         }}
         className={cn(

@@ -46,6 +46,12 @@ vi.mock("@/stores/lightbox-store", () => ({
 vi.mock("@/lib/image-proxy", () => ({
   getProxiedImageUrl: (url: string) => url,
 }));
+// 条目行直接反馈按钮的变更钩子：单测不引入 QueryClient，打桩为空操作。
+vi.mock("@/hooks/useEntries", () => ({
+  useSetInterested: () => ({ mutate: vi.fn() }),
+  useSetNotInterested: () => ({ mutate: vi.fn() }),
+}));
+
 
 import { PictureItem } from "./PictureItem";
 import { useTranslationStore } from "@/stores/translation-store";

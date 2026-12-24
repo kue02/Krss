@@ -15,7 +15,7 @@ import {
   Link2,
   Star,
 } from "lucide-react";
-import { BellOff, ShieldOff, ThumbsDown, ThumbsUp, Wand2 } from "lucide-react";
+import { BellOff, ShieldOff, Wand2 } from "lucide-react";
 import { Ripple } from "m3-ripple";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
@@ -45,8 +45,6 @@ import {
 import {
   useMarkAsRead,
   useMarkAsStarred,
-  useSetInterested,
-  useSetNotInterested,
 } from "@/hooks/useEntries";
 import { readToggleAction } from "@/components/entry-list/read-toggle-action";
 import {
@@ -216,8 +214,6 @@ export function EntryContextMenuContent({
   const exception = useCreateFilterException();
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
-  const setInterested = useSetInterested();
-  const setNotInterested = useSetNotInterested();
   const readAction = readToggleAction(!entry.read);
   /**
    * 56-16：这个菜单上的可改控件。宿主登记了 `entry.mark_read` 允许**隐藏**
@@ -249,48 +245,6 @@ export function EntryContextMenuContent({
           )}
         />
         {t(entry.starred ? "entry.unstar" : "entry.star")}
-      </ContextMenuItem>
-      <ContextMenuItem
-        onClick={() =>
-          setInterested.mutate(
-            { id: entry.id, value: !entry.interested },
-            {
-              onError: () => showToast(t("entry.interested_failed")),
-            },
-          )
-        }
-      >
-        <ThumbsUp
-          className={cn(
-            "size-4 shrink-0",
-            entry.interested
-              ? "text-emerald-600 dark:text-emerald-400"
-              : "text-muted-foreground",
-          )}
-        />
-        {t(entry.interested ? "entry.interested_off" : "entry.interested")}
-      </ContextMenuItem>
-      <ContextMenuItem
-        onClick={() =>
-          setNotInterested.mutate(
-            { id: entry.id, value: !entry.notInterested },
-            {
-              onError: () => showToast(t("entry.not_interested_failed")),
-            },
-          )
-        }
-      >
-        <ThumbsDown
-          className={cn(
-            "size-4 shrink-0",
-            entry.notInterested ? "text-destructive" : "text-muted-foreground",
-          )}
-        />
-        {t(
-          entry.notInterested
-            ? "entry.not_interested_off"
-            : "entry.not_interested",
-        )}
       </ContextMenuItem>
       {onMarkAbove && (
         <ContextMenuItem onClick={onMarkAbove}>

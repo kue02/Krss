@@ -45,6 +45,10 @@ import {
   type TimelineSide,
   type TimelineTimeBasis,
 } from "@/lib/timeline-model";
+import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "@/components/entry-list/EntryFeedbackButtons";
 import type { Entry, Feed } from "@/types/api";
 
 /**
@@ -503,6 +507,10 @@ const TimelineCard = memo(function TimelineCard({
               </Chip>
             )}
             <span className="ml-auto flex shrink-0 items-center gap-1">
+              <EntryFeedbackButtons
+                entry={entry}
+                className={entryFeedbackHoverClass}
+              />
               {/* issue #12：通知视图卡片也显示质量标签，已打分才占位 */}
               <QualityBadges entryId={entry.id} />
               {/* 54-5：预览文字显示的是译文时挂语言图标（判据 = store 里真有译文） */}
@@ -587,6 +595,7 @@ const TimelineCard = memo(function TimelineCard({
                 </div>
                 <button
                   type="button"
+                  data-timeline-collapse={entry.id}
                   onClick={(event) => {
                     event.stopPropagation();
                     onCollapse(entry.id);
