@@ -26,6 +26,7 @@ import (
 // 目前取的是 fnval=1 的渐进式 MP4：匿名最多 720P，登录/VIP 能拿到更高档（以接口返回为准）。
 type BilibiliPlayService struct {
 	settings repository.SettingsRepository
+	creds    SiteCredentialService
 	client   *network.ClientFactory
 	// 仅测试用：默认 https://api.bilibili.com
 	apiBase string
@@ -33,6 +34,13 @@ type BilibiliPlayService struct {
 
 func NewBilibiliPlayService(settings repository.SettingsRepository, client *network.ClientFactory) *BilibiliPlayService {
 	return &BilibiliPlayService{settings: settings, client: client, apiBase: "https://api.bilibili.com"}
+}
+
+// SetSiteCredential 让播放器直链与收藏同步/评论插件共用系统级 B 站凭证。
+// 系统级凭证独立于评论插件：插件清空自己的 Cookie 不会影响这里。
+func (s *BilibiliPlayService) SetSiteCredential(creds SiteCredentialService) *BilibiliPlayService {
+	s.creds = creds
+	return s
 }
 
 // WithAPIBase 只给单测用：把 api.bilibili.com 换成本地 httptest 服务。
@@ -74,8 +82,13 @@ func (s *BilibiliPlayService) clientFor(ctx context.Context, feedID int64) *http
 	return &http.Client{Timeout: 20 * time.Second}
 }
 
-// savedCookie 读评论插件设置里的 bili_cookie（settings 键 plugin.bilicomments.bili_cookie）。
+// savedCookie 优先读系统级 B 站凭证；兼容老的评论插件键兜底。
 func (s *BilibiliPlayService) savedCookie(ctx context.Context) string {
+	if s.creds != nil {
+		if cookie := s.creds.GetCookie(ctx, "bilibili"); cookie != "" {
+			return cookie
+		}
+	}
 	if s.settings == nil {
 		return ""
 	}
@@ -463,3 +476,68 @@ func (s *BilibiliPlayService) ResolveDash(ctx context.Context, feedID int64, raw
 
 // 编译期确认 repository.SettingsRepository 的形状没跑偏（GetByPrefix 返回 []model.Setting）。
 var _ = func(items []model.Setting) []model.Setting { return items }
+
+type BilibiliAudioResult struct {
+	URL             string  `json:"url"`
+	DurationSeconds float64 `json:"durationSeconds"`
+	CookieUsed      bool    `json:"cookieUsed"`
+}
+
+// ResolveAudio 取 B 站视频的最高码率 DASH 音频直链（给收藏里标成「音乐」的内容走播客播放器）。
+func (s *BilibiliPlayService) ResolveAudio(ctx context.Context, feedID int64, rawURL string) (*BilibiliAudioResult, error) {
+	bvid := ExtractBVID(rawURL)
+	if bvid == "" {
+		return nil, ErrBilibiliBadURL
+	}
+	client := s.clientFor(ctx, feedID)
+	cookie := s.savedCookie(ctx)
+
+	var view struct {
+		Code int `json:"code"`
+		Data struct {
+			CID int64 `json:"cid"`
+		} `json:"data"`
+	}
+	if err := s.getJSON(ctx, client, s.apiBase+"/x/web-interface/view?bvid="+url.QueryEscape(bvid), cookie, &view); err != nil {
+		return nil, err
+	}
+	if view.Code != 0 || view.Data.CID == 0 {
+		return nil, ErrBilibiliPlayFailed
+	}
+	playEndpoint := fmt.Sprintf("%s/x/player/playurl?bvid=%s&cid=%d&fnval=16&fnver=0&fourk=1&qn=112&platform=pc&high_quality=1",
+		s.apiBase, url.QueryEscape(bvid), view.Data.CID)
+	var play struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+		Data    struct {
+			Timelength int64 `json:"timelength"`
+			Dash       struct {
+				Audio []dashAudioRep `json:"audio"`
+			} `json:"dash"`
+		} `json:"data"`
+	}
+	if err := s.getJSON(ctx, client, playEndpoint, cookie, &play); err != nil {
+		return nil, err
+	}
+	if play.Code != 0 || len(play.Data.Dash.Audio) == 0 {
+		return nil, ErrBilibiliPlayFailed
+	}
+	audio := dashAudioRep{}
+	for _, rep := range play.Data.Dash.Audio {
+		if rep.BaseURL == "" {
+			continue
+		}
+		if audio.BaseURL == "" || rep.Bandwidth > audio.Bandwidth ||
+			(rep.Bandwidth == audio.Bandwidth && rep.ID == 30280 && audio.ID != 30280) {
+			audio = rep
+		}
+	}
+	if audio.BaseURL == "" {
+		return nil, ErrBilibiliPlayFailed
+	}
+	return &BilibiliAudioResult{
+		URL:             audio.BaseURL,
+		DurationSeconds: float64(play.Data.Timelength) / 1000.0,
+		CookieUsed:      cookie != "",
+	}, nil
+}

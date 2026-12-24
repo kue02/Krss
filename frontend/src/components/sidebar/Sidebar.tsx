@@ -34,6 +34,7 @@ import { useFilterEditorStore } from "@/stores/filter-editor-store";
 import { FeedItem } from "./FeedItem";
 import { SmartViewFolder } from "./SmartViewFolder";
 import { ContentTypeSwitcher } from "./ContentTypeSwitcher";
+import { FavoritesSidebarFilters } from "@/components/favorites/FavoritesSidebarFilters";
 import {
   useFilterMutations,
   useFilters,
@@ -54,6 +55,7 @@ import {
 import { useFeeds } from "@/hooks/useFeeds";
 import { useFeedMenuActions } from "@/hooks/useFeedMenuActions";
 import { useUnreadCounts, useStarredCount } from "@/hooks/useEntries";
+import { useFavoriteCount } from "@/hooks/useFavorites";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import {
   useAllCategoriesOpen,
@@ -73,21 +75,16 @@ import { queryClient } from "@/lib/queryClient";
 import { requestEntriesHeadSync } from "@/lib/entries-head-sync";
 import type { AppearanceSettings } from "@/types/settings";
 import {
+  contentTypesFromViewTypes,
+  normalizeAppearanceViewTypes,
+} from "@/lib/appearance-view-types";
+import {
   SidebarDndProvider,
   type DragEntity,
   type DropPosition,
   type DropTarget,
   type SidebarDndValue,
 } from "./sidebar-dnd";
-
-const defaultContentTypes: ContentType[] = [
-  "article",
-  "picture",
-  "notification",
-  "social",
-  "video",
-  "podcast",
-];
 
 // Per-contentType scroll position cache (module-level to survive unmount/remount)
 const sidebarScrollPositions = new Map<string, number>();
@@ -133,6 +130,9 @@ interface SidebarProps {
    * 手机默认关掉：底部内容轨已经是主入口，侧栏再放一份只会重复。
    */
   showContentTypeSwitcher?: boolean;
+  /** 收藏视图：当前是否停在收藏、以及切回收藏的回调（数量由本组件自己取） */
+  favoritesActive?: boolean;
+  onSelectFavorites?: () => void;
   /**
    * 移动端侧栏 Sheet 关掉自己（App 传下来的 closeSidebar）。
    * 设置/资料弹窗是从侧栏里打开的：不先关 Sheet，它的 touchmove/wheel 锁
@@ -184,6 +184,8 @@ function SidebarImpl({
   activePluginView,
   onSelectPluginView,
   showContentTypeSwitcher = true,
+  favoritesActive = false,
+  onSelectFavorites,
   onRequestClose,
 }: SidebarProps) {
   const { t } = useTranslation();
@@ -232,19 +234,14 @@ function SidebarImpl({
     }
   }, [unreadOnly]);
 
-  const visibleContentTypes = useMemo(() => {
-    const current = appearanceSettings?.contentTypes;
-    if (!current || current.length === 0) return defaultContentTypes;
-    return current.filter(
-      (type) =>
-        type === "article" ||
-        type === "picture" ||
-        type === "notification" ||
-        type === "social" ||
-        type === "video" ||
-        type === "podcast",
-    );
-  }, [appearanceSettings]);
+  const visibleViewTypes = useMemo(
+    () => normalizeAppearanceViewTypes(appearanceSettings?.contentTypes),
+    [appearanceSettings],
+  );
+  const visibleContentTypes = useMemo(
+    () => contentTypesFromViewTypes(visibleViewTypes),
+    [visibleViewTypes],
+  );
 
   // Animation direction tracking:
   // 1. direction is a state (set synchronously in effect, BEFORE setTimeout)
@@ -1051,6 +1048,7 @@ function SidebarImpl({
 
   // 数量角标（用户 11-15）：星标只显示「当前内容类型」下的星标数（不再显示全部）
   const starredCountView = useStarredCount(contentType).data?.count ?? 0;
+  const favoritesCount = useFavoriteCount().data?.total ?? 0;
   const viewCounts = useViewCounts(contentType).data?.counts;
   // 视图可以固定只在某些内容类型下显示（用户 11-5）：没设 = 都显示（老行为）
   const savedViews = useMemo(
@@ -1195,15 +1193,26 @@ function SidebarImpl({
           contentType={contentType}
           counts={contentTypeCounts}
           onSelect={(type) => onSelectAll?.(type)}
-          visibleContentTypes={visibleContentTypes}
+          visibleViewTypes={visibleViewTypes}
           pluginViews={pluginViews}
           activePluginView={activePluginView}
           onSelectPluginView={onSelectPluginView}
+          favoritesCount={favoritesCount}
+          favoritesActive={favoritesActive}
+          onSelectFavorites={onSelectFavorites}
         />
       ) : null}
 
       {/* Content */}
       <div className="relative flex-1 overflow-hidden">
+        {favoritesActive ? (
+          <SidebarScrollArea scrollKey="favorites-filters">
+            <FavoritesSidebarFilters
+              fallbackTotal={favoritesCount}
+              onSelectDone={isMobile ? onRequestClose : undefined}
+            />
+          </SidebarScrollArea>
+        ) : (
         <AnimatePresence initial={false} mode="popLayout">
           <motion.div
             key={animatedContentType}
@@ -1388,6 +1397,8 @@ function SidebarImpl({
             </SidebarScrollArea>
           </motion.div>
         </AnimatePresence>
+      
+        )}
       </div>
 
       <SidebarAccountBar

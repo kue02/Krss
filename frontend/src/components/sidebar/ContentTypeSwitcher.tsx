@@ -7,9 +7,11 @@ import { useUISettingKey } from "@/hooks/useUISettings";
 import { cn } from "@/lib/utils";
 import { contentTypeMeta } from "@/lib/content-type-meta";
 import { ViewIcon } from "@/components/automation/ViewIcon";
+import { BookmarkIcon } from "@/components/ui/icons";
 import { pluginViewKey, sortPluginViews } from "@/plugins/usePluginViews";
 import type { PluginView } from "@/plugins/types";
 import type { ContentType } from "@/types/api";
+import type { AppearanceViewType } from "@/types/settings";
 import { feedItemStyles, sidebarItemIconStyles } from "./styles";
 
 interface ContentTypeSwitcherProps {
@@ -23,7 +25,8 @@ interface ContentTypeSwitcherProps {
     podcast: number;
   };
   onSelect: (type: ContentType) => void;
-  visibleContentTypes: ContentType[];
+  /** 按外观设置顺序排列的一级视图（六种内容类型 + 收藏；收藏可排序/隐藏） */
+  visibleViewTypes: AppearanceViewType[];
   /**
    * 56-28：插件注册的视图（`GET /api/plugins/views`，已停用的插件不在里面）。
    * 缺省空数组 —— 一个插件视图都没有时这一段整个不渲染，只保留内置视图入口。
@@ -32,6 +35,14 @@ interface ContentTypeSwitcherProps {
   /** 正在显示的插件视图 key（`插件id:视图id`），用于高亮 */
   activePluginView?: string | null;
   onSelectPluginView?: (key: string) => void;
+  /**
+   * 收藏视图：虽然数据来自「自己的账号」而非订阅源，但用户要求它和内容类型
+   * 是平等的一级视图，所以和内容类型共用同一份顺序 / 图标 / 高亮逻辑。
+   * 不传回调就不渲染。
+   */
+  favoritesCount?: number;
+  favoritesActive?: boolean;
+  onSelectFavorites?: () => void;
 }
 
 /**
@@ -48,7 +59,7 @@ interface ContentTypeSwitcherProps {
  *   激活时保留可点击入口，方便切回内置视图。
  * - 插件视图（activePluginView 命中时）是当前的「实际视图」：触发条显示它的
  *   图标与名称，面板里的内置 tile 不再标成当前，避免同时出现两个选中态。
- * - 这里只放内置内容类型；插件视图仍归分隔线之后的「插件」分组（行样式与
+ * - 这里只放内置内容类型 / 收藏；插件视图仍归分隔线之后的「插件」分组（行样式与
  *   侧栏「保存的筛选视图」同一套 `feedItemStyles`）。
  *
  * 2026-12-24：设置里可选「之前样式 / 目前样式」（viewSwitcherStyle）。
@@ -94,10 +105,13 @@ export function ContentTypeSwitcher({
   contentType,
   counts,
   onSelect,
-  visibleContentTypes,
+  visibleViewTypes,
   pluginViews = [],
   activePluginView = null,
   onSelectPluginView,
+  favoritesCount = 0,
+  favoritesActive = false,
+  onSelectFavorites,
 }: ContentTypeSwitcherProps) {
   const { t } = useTranslation();
   const viewSwitcherStyle = useUISettingKey("viewSwitcherStyle");
@@ -117,15 +131,31 @@ export function ContentTypeSwitcher({
   );
   const pluginActive = activePlugin !== undefined;
 
-  const visible = visibleContentTypes;
+  // 收藏未接入（没有回调）时不占位；接入后跟内容类型一起按配置顺序渲染。
+  const visibleItems = visibleViewTypes.filter(
+    (type) => type !== "favorites" || onSelectFavorites !== undefined,
+  );
+  const visibleCount = visibleItems.length;
+  const favoriteLabel = t("favorites.title");
   const activeMeta = contentTypeMeta[contentType];
-  const ActiveIcon = activeMeta.icon;
-  const activeLabel = t(activeMeta.labelKey);
-  const activeCount = counts[contentType] ?? 0;
-  const switchable = visible.length > 1 || (visible.length > 0 && pluginActive);
+  const ActiveTypeIcon = activeMeta.icon;
+  const activeIcon = favoritesActive ? (
+    <BookmarkIcon className="size-[1.125rem]" />
+  ) : (
+    <ActiveTypeIcon className="size-[1.125rem]" />
+  );
+  const activeLabel = favoritesActive
+    ? favoriteLabel
+    : t(activeMeta.labelKey);
+  const activeCount = favoritesActive
+    ? favoritesCount
+    : (counts[contentType] ?? 0);
+  const contentActive = !pluginActive && !favoritesActive;
+  const switchable =
+    visibleCount > 1 || (visibleCount > 0 && pluginActive);
   // 之前样式的分段胶囊：默认 6 个视图按原样等分撑满；> 6 个改固定 44px 宽单行横滑，
   // 后续再加推荐 / 收藏也不会把胶囊撑爆或挤成看不清的小块。
-  const classicScrollable = visible.length > 6;
+  const classicScrollable = visibleCount > 6;
   const triggerLabel = t("content_type.switch_view_label", {
     // 名称里带上笔数，读屏聚焦触发条时不会漏掉未读计数
     name: pluginActive ? activePlugin.label : `${activeLabel} ${activeCount}`,
@@ -136,10 +166,15 @@ export function ContentTypeSwitcher({
     onSelect(type);
   };
 
+  const handlePickFavorites = () => {
+    setOpen(false);
+    onSelectFavorites?.();
+  };
+
   return (
     <div className="relative mb-1 mt-2 px-1">
       <div data-testid="view-switcher-builtin">
-        {isClassic && visible.length > 0 ? (
+        {isClassic && visibleCount > 0 ? (
           <div
             data-testid="view-switcher-classic"
             data-layout={classicScrollable ? "rail" : "fit"}
@@ -150,9 +185,44 @@ export function ContentTypeSwitcher({
                 : "overflow-hidden",
             )}
           >
-            {visible.map((type) => {
+            {visibleItems.map((type) => {
+              if (type === "favorites") {
+                if (!onSelectFavorites) return null;
+                const isActive = !pluginActive && favoritesActive;
+                return (
+                  <button
+                    key="favorites"
+                    type="button"
+                    data-testid="view-switcher-favorites"
+                    data-type="favorites"
+                    data-active={favoritesActive}
+                    aria-label={`${favoriteLabel} ${favoritesCount}`}
+                    aria-pressed={isActive}
+                    title={favoriteLabel}
+                    onClick={handlePickFavorites}
+                    className={cn(
+                      "relative flex h-full min-w-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg outline-none transition-all duration-200 focus-visible:ring-2 focus-visible:ring-ring",
+                      classicScrollable ? "w-11 shrink-0" : "shrink-0 grow",
+                      isActive
+                        ? "bg-card text-foreground shadow-nf"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <Ripple hoverOpacity={0} pressedOpacity={0.05} duration={100} />
+                    <BookmarkIcon
+                      className={cn(
+                        "size-[1.125rem] shrink-0",
+                        isActive && "text-primary",
+                      )}
+                    />
+                    <div className="text-[0.625rem] font-medium leading-none tabular-nums">
+                      {favoritesCount}
+                    </div>
+                  </button>
+                );
+              }
               const { icon: Icon, labelKey } = contentTypeMeta[type];
-              const isActive = !pluginActive && contentType === type;
+              const isActive = contentActive && contentType === type;
               const label = t(labelKey);
               const count = counts[type] ?? 0;
               return (
@@ -186,10 +256,10 @@ export function ContentTypeSwitcher({
           </div>
         ) : null}
 
-        {!isClassic && visible.length > 0 && !switchable ? (
+        {!isClassic && visibleCount > 0 && !switchable ? (
           <div className={cn(TRIGGER_CLASS, "cursor-default")}>
             <ViewTriggerContent
-              icon={<ActiveIcon className="size-[1.125rem]" />}
+              icon={activeIcon}
               label={activeLabel}
               count={activeCount}
               withChevron={false}
@@ -225,7 +295,7 @@ export function ContentTypeSwitcher({
                             className="size-[1.125rem] -translate-y-0 text-primary"
                           />
                         ) : (
-                          <ActiveIcon className="size-[1.125rem]" />
+                          activeIcon
                         )
                       }
                       label={pluginActive ? activePlugin.label : activeLabel}
@@ -255,10 +325,49 @@ export function ContentTypeSwitcher({
                   aria-labelledby={boardTitleId}
                   className="grid max-h-[min(60vh,18rem)] grid-cols-2 gap-1 overflow-y-auto overscroll-contain"
                 >
-                  {visible.map((type) => {
+                  {visibleItems.map((type) => {
+                    if (type === "favorites") {
+                      if (!onSelectFavorites) return null;
+                      const isActive = !pluginActive && favoritesActive;
+                      return (
+                        <button
+                          key="favorites"
+                          type="button"
+                          data-testid="view-switcher-board-item"
+                          data-type="favorites"
+                          aria-pressed={isActive}
+                          onClick={handlePickFavorites}
+                          className={cn(
+                            "relative flex min-w-0 items-center gap-2 rounded-xl px-2 py-2 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
+                            isActive
+                              ? "bg-secondary/70"
+                              : "hover:bg-item-hover",
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "flex size-8 shrink-0 items-center justify-center rounded-[10px] transition-colors",
+                              isActive
+                                ? "bg-card text-primary shadow-nf"
+                                : "bg-secondary/60 text-muted-foreground",
+                            )}
+                          >
+                            <BookmarkIcon className="size-[1.125rem]" />
+                          </span>
+                          <span className="flex min-w-0 flex-1 flex-col gap-1">
+                            <span className="truncate text-[0.8125rem] font-medium leading-none text-foreground">
+                              {favoriteLabel}
+                            </span>
+                            <span className="text-[0.625rem] leading-none tabular-nums text-muted-foreground">
+                              {favoritesCount}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    }
                     const meta = contentTypeMeta[type];
                     const Icon = meta.icon;
-                    const isActive = !pluginActive && contentType === type;
+                    const isActive = contentActive && contentType === type;
                     return (
                       <button
                         key={type}

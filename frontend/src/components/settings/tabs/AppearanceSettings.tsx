@@ -91,17 +91,16 @@ import {
   SocialIcon,
   VideoIcon,
   HeadphonesIcon,
+  BookmarkIcon,
 } from "@/components/ui/icons";
 import type { ContentType } from "@/types/api";
+import type { AppearanceViewType } from "@/types/settings";
+import {
+  DEFAULT_APPEARANCE_VIEW_TYPES,
+  normalizeAppearanceViewTypes,
+} from "@/lib/appearance-view-types";
 
-const defaultContentTypes: ContentType[] = [
-  "article",
-  "picture",
-  "notification",
-  "social",
-  "video",
-  "podcast",
-];
+const defaultContentTypes: AppearanceViewType[] = [...DEFAULT_APPEARANCE_VIEW_TYPES];
 
 /** 色块上的骨架条该用深色还是浅色（按底色亮度判断） */
 function swatchInk(color?: string) {
@@ -874,17 +873,7 @@ export function AppearanceSettings() {
   );
 
   const enabledContentTypes = useMemo(() => {
-    const current = appearanceSettings?.contentTypes;
-    if (!current || current.length === 0) return defaultContentTypes;
-    return current.filter(
-      (item) =>
-        item === "article" ||
-        item === "picture" ||
-        item === "notification" ||
-        item === "social" ||
-        item === "video" ||
-        item === "podcast",
-    );
+    return normalizeAppearanceViewTypes(appearanceSettings?.contentTypes);
   }, [appearanceSettings]);
 
   const disabledContentTypes = useMemo(() => {
@@ -894,7 +883,7 @@ export function AppearanceSettings() {
   }, [enabledContentTypes]);
 
   const [orderedTypes, setOrderedTypes] =
-    useState<ContentType[]>(enabledContentTypes);
+    useState<AppearanceViewType[]>(enabledContentTypes);
 
   useEffect(() => {
     setOrderedTypes(enabledContentTypes);
@@ -903,7 +892,7 @@ export function AppearanceSettings() {
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const saveContentTypes = useCallback(
-    (nextTypes: ContentType[]) => {
+    (nextTypes: AppearanceViewType[]) => {
       if (nextTypes.length === 0) return;
       if (saveTimeoutRef.current) {
         clearTimeout(saveTimeoutRef.current);
@@ -929,7 +918,7 @@ export function AppearanceSettings() {
   }, []);
 
   const handleRemoveType = useCallback(
-    (type: ContentType) => {
+    (type: AppearanceViewType) => {
       if (orderedTypes.length <= 1) return;
       const nextTypes = orderedTypes.filter((item) => item !== type);
       setOrderedTypes(nextTypes);
@@ -939,7 +928,7 @@ export function AppearanceSettings() {
   );
 
   const handleAddType = useCallback(
-    (type: ContentType) => {
+    (type: AppearanceViewType) => {
       const nextTypes = [...orderedTypes, type];
       setOrderedTypes(nextTypes);
       saveContentTypes(nextTypes);
@@ -948,7 +937,7 @@ export function AppearanceSettings() {
   );
 
   const handleReorder = useCallback(
-    (nextTypes: ContentType[]) => {
+    (nextTypes: AppearanceViewType[]) => {
       setOrderedTypes(nextTypes);
       saveContentTypes(nextTypes);
     },
@@ -956,7 +945,7 @@ export function AppearanceSettings() {
   );
 
   const contentTypeMeta: Record<
-    ContentType,
+    AppearanceViewType,
     { label: string; icon: ReactNode }
   > = useMemo(
     () => ({
@@ -983,6 +972,10 @@ export function AppearanceSettings() {
       podcast: {
         label: t("content_type.podcast"),
         icon: <HeadphonesIcon className="size-4" />,
+      },
+      favorites: {
+        label: t("content_type.favorites"),
+        icon: <BookmarkIcon className="size-4" />,
       },
     }),
     [t],

@@ -83,6 +83,19 @@ import type {
   MCPToolsResponse,
 } from "@/types/mcp";
 import type {
+  FavoriteContent,
+  FavoriteCountResponse,
+  FavoriteItem,
+  FavoriteKind,
+  FavoriteListResponse,
+  FavoritePublicAccount,
+  FavoritePublicAccountsResponse,
+  FavoriteSource,
+  FavoriteStatusResponse,
+  FavoriteSyncResponse,
+  SiteCredential,
+} from "@/types/favorites";
+import type {
   ThemeMarketplaceItem,
   ThemeMarketplaceSearchResponse,
   ImportedVscodeTheme,
@@ -2404,4 +2417,132 @@ export async function cancelPodcastTranscriptTranslation(
 /** 生成字幕设置弹层用：探测云端提供商与本地 ffmpeg / whisper.cpp 是否就绪。 */
 export async function getPodcastTranscriptOptions(): Promise<PodcastTranscriptOptions> {
   return request<PodcastTranscriptOptions>("/api/podcast/transcript/options");
+}
+/* ------------------------------ 收藏视图 ------------------------------ */
+
+/** 分页列出收藏（source 为空 = 全部来源；q 搜标题/作者/收藏夹/摘要）。 */
+export async function listFavorites(params: {
+  source?: FavoriteSource | null;
+  kind?: FavoriteKind | null;
+  account?: string | null;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<FavoriteListResponse> {
+  const query = new URLSearchParams();
+  if (params.source) query.set("source", params.source);
+  if (params.kind) query.set("kind", params.kind);
+  if (params.account) query.set("account", params.account);
+  if (params.q?.trim()) query.set("q", params.q.trim());
+  if (params.limit != null) query.set("limit", String(params.limit));
+  if (params.offset != null) query.set("offset", String(params.offset));
+  const qs = query.toString();
+  return request<FavoriteListResponse>(`/api/favorites${qs ? `?${qs}` : ""}`);
+}
+
+/** 单条收藏详情（刷新 / 直接打开 /favorites/:id 时用）。 */
+export async function getFavorite(id: string): Promise<FavoriteItem> {
+  return request<FavoriteItem>(`/api/favorites/${encodeURIComponent(id)}`);
+}
+
+/** 收藏详情按内容形态解析出的内容（文章正文 / 音乐音频）。 */
+export async function getFavoriteContent(
+  id: string,
+): Promise<FavoriteContent> {
+  return request<FavoriteContent>(
+    `/api/favorites/${encodeURIComponent(id)}/content`,
+  );
+}
+
+/** 侧栏收藏图标角标用的总数。 */
+export async function getFavoriteCount(): Promise<FavoriteCountResponse> {
+  return request<FavoriteCountResponse>("/api/favorites/count");
+}
+
+/** 各来源的登录 / 上次同步 / 错误状态。 */
+export async function getFavoriteStatus(): Promise<FavoriteStatusResponse> {
+  return request<FavoriteStatusResponse>("/api/favorites/status");
+}
+
+/** 同步收藏：source 不传 = 同步全部已登录来源。 */
+export async function syncFavorites(
+  source?: FavoriteSource,
+): Promise<FavoriteSyncResponse> {
+  return request<FavoriteSyncResponse>("/api/favorites/sync", {
+    method: "POST",
+    body: JSON.stringify(source ? { source } : {}),
+  });
+}
+
+/** 手动标注收藏的内容形态（传 "auto" 恢复自动识别）。 */
+export async function updateFavoriteKind(
+  id: string,
+  kind: FavoriteKind | "auto",
+): Promise<FavoriteItem> {
+  return request<FavoriteItem>(`/api/favorites/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ kind }),
+  });
+}
+
+/** 取消收藏：先回原平台取消，成功后本地删除。 */
+export async function removeFavorite(id: string): Promise<void> {
+  return request<void>(`/api/favorites/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+/** 读取站点共享 Cookie（B站 / 知乎 / X）。 */
+export async function getSiteCredential(
+  site: FavoriteSource,
+): Promise<SiteCredential> {
+  return request<SiteCredential>(`/api/site-credentials/${site}`);
+}
+
+/** 保存站点 Cookie：非空 cookie 追加/更新账号并设为主账号；空串 = 退出全部登录。 */
+export async function saveSiteCredential(
+  site: FavoriteSource,
+  cookie: string,
+  label?: string,
+): Promise<SiteCredential> {
+  return request<SiteCredential>(`/api/site-credentials/${site}`, {
+    method: "PUT",
+    body: JSON.stringify({ cookie, label: label ?? "" }),
+  });
+}
+
+/** 删除站点下一个 Cookie 账号（删主账号时自动顺延）。 */
+export async function deleteSiteCredentialAccount(
+  site: FavoriteSource,
+  accountId: string,
+): Promise<SiteCredential> {
+  return request<SiteCredential>(
+    `/api/site-credentials/${site}/accounts/${encodeURIComponent(accountId)}`,
+    { method: "DELETE" },
+  );
+}
+
+/** 列出 RSSHub 公开主页 / 收藏夹来源。 */
+export async function listFavoritePublicAccounts(): Promise<FavoritePublicAccountsResponse> {
+  return request<FavoritePublicAccountsResponse>("/api/favorites/public-accounts");
+}
+
+/** 添加公开主页来源（B站/知乎主页链接或 RSSHub 路由）。 */
+export async function addFavoritePublicAccount(payload: {
+  source: FavoriteSource;
+  input: string;
+  label?: string;
+}): Promise<FavoritePublicAccount> {
+  return request<FavoritePublicAccount>("/api/favorites/public-accounts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 删除公开主页来源。 */
+export async function deleteFavoritePublicAccount(accountId: string): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/api/favorites/public-accounts/${encodeURIComponent(accountId)}`,
+    { method: "DELETE" },
+  );
 }

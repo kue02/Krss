@@ -35,6 +35,9 @@ type ReadabilityService interface {
 	FetchReadableContentForce(ctx context.Context, entryID int64) (string, error)
 	// FetchOriginalSite 返回一份可由 Krss 同源托管的原站 HTML（仅当有插件接管该站点）。
 	FetchOriginalSite(ctx context.Context, entryID int64) (string, error)
+	// FetchReadableFromURL 直接按 URL + Cookie 抓取并抽正文 HTML（不读写条目缓存），
+	// 供收藏视图按需把收藏的原文加载成阅读视图。
+	FetchReadableFromURL(ctx context.Context, rawURL, cookie string) (string, error)
 	// WithPlugins 装上插件注册表：正文抽取前后先问插件（特化站点优化）。
 	WithPlugins(registry *plugin.Registry) ReadabilityService
 	Close()
@@ -105,9 +108,31 @@ func (s *readabilityService) fetchReadable(ctx context.Context, entryID int64, f
 		return "", fmt.Errorf("parse URL failed: %w", err)
 	}
 
-	// 插件优先：特化站点（如微信公众号）由插件抽取正文；未命中/返回空/报错就回退通用 readability。
+	content, err := s.extractReadableHTML(ctx, parsedURL, body, entryID)
+	if err != nil {
+		return "", err
+	}
+	return s.cacheReadable(ctx, entryID, content)
+}
+
+// FetchReadableFromURL 按给定 URL 与 Cookie 抓页面并抽正文（不读写条目缓存）。
+func (s *readabilityService) FetchReadableFromURL(ctx context.Context, rawURL, cookie string) (string, error) {
+	rawURL = strings.TrimSpace(rawURL)
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil || parsedURL.Host == "" || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
+		return "", ErrInvalid
+	}
+	body, err := s.fetchWithChrome(ctx, rawURL, cookie, 0, 0)
+	if err != nil {
+		return "", err
+	}
+	return s.extractReadableHTML(ctx, parsedURL, body, 0)
+}
+
+// extractReadableHTML 插件优先（特化站点如微信公众号），未命中/为空/报错回退 go-readability。
+func (s *readabilityService) extractReadableHTML(ctx context.Context, parsedURL *url.URL, body []byte, entryID int64) (string, error) {
 	if content, ok := s.extractWithPlugins(ctx, parsedURL, body, entryID); ok {
-		return s.cacheReadable(ctx, entryID, content)
+		return content, nil
 	}
 
 	// Parse with readability
@@ -116,7 +141,7 @@ func (s *readabilityService) fetchReadable(ctx context.Context, entryID int64, f
 	parser.KeepClasses = true // Preserve class attributes (e.g., language-python on code blocks)
 	article, err := parser.Parse(bytes.NewReader(body), parsedURL)
 	if err != nil {
-		logger.Error("readability parse failed", "module", "service", "action", "fetch", "resource", "entry", "result", "failed", "entry_id", entryID, "host", network.ExtractHost(*entry.URL), "error", err)
+		logger.Error("readability parse failed", "module", "service", "action", "fetch", "resource", "entry", "result", "failed", "entry_id", entryID, "host", network.ExtractHost(parsedURL.String()), "error", err)
 		return "", fmt.Errorf("parse content failed: %w", err)
 	}
 
@@ -137,8 +162,7 @@ func (s *readabilityService) fetchReadable(ctx context.Context, entryID int64, f
 	if content == "" {
 		return "", ErrInvalid
 	}
-
-	return s.cacheReadable(ctx, entryID, content)
+	return content, nil
 }
 
 // extractWithPlugins 依次询问已启用的正文抽取插件。

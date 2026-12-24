@@ -399,6 +399,8 @@ function saveProgress(force: boolean): void {
     state.duration > 0 ? state.duration : Math.max(track.duration, 0);
   lastSavedAt = now;
   patchProgressCache(track.entryId, position, duration);
+  // 收藏里的「音乐」复用播客播放器，entryId 是 synthetic 的 favorite:<id>，服务端不存这类进度
+  if (track.entryId.startsWith("favorite:")) return;
   void savePodcastProgress(track.entryId, position, duration).catch(() => {
     // 进度保存失败不打断播放；下一次 timeupdate/pause 会重试
   });

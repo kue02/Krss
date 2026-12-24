@@ -36,6 +36,8 @@ func NewRouter(
 	updateHandler *handler.UpdateHandler,
 	themeMarketplaceHandler *handler.ThemeMarketplaceHandler,
 	podcastTranscriptHandler *handler.PodcastTranscriptHandler,
+	siteCredentialHandler *handler.SiteCredentialHandler,
+	favoriteHandler *handler.FavoriteHandler,
 	authService service.AuthService,
 	staticDir string,
 	enableSwagger bool,
@@ -92,6 +94,9 @@ func NewRouter(
 	if podcastTranscriptHandler != nil {
 		podcastTranscriptHandler.RegisterRoutes(api)
 	}
+	// 站点凭证（B站/知乎/X 共享 Cookie）+ 收藏视图（自建收藏聚合）
+	siteCredentialHandler.RegisterRoutes(api)
+	favoriteHandler.RegisterRoutes(api)
 
 	// MCP 出向端点 /mcp：**不走 JWT** —— 它用长期 token（MCP 客户端只会带这个）
 	mcpEndpointHandler.RegisterRoutes(e)
@@ -104,6 +109,9 @@ func NewRouter(
 	iconHandler.RegisterRoutes(e)
 	// 自托管字体：公开只读静态资源（@font-face 不带 Authorization），须在 registerStatic 兜底之前注册
 	fontHandler.RegisterRoutes(e)
+
+	// 知乎安全验证同源内嵌代理：iframe 不带 JWT，靠一次性二维码 key 授权，须在静态兜底之前注册
+	proxyHandler.RegisterZhihuVerifyPublicRoutes(e)
 
 	registerStatic(e, staticDir)
 

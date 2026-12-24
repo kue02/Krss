@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useUnreadCounts } from "@/hooks/useEntries";
+import { BookmarkIcon } from "@/components/ui/icons";
 import {
   CONTENT_TYPE_ORDER,
   contentTypeMeta,
@@ -10,11 +11,17 @@ import {
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { setMobileTabBarHidden } from "@/stores/mobile-tab-bar-store";
 import type { ContentType } from "@/types/api";
+import type { AppearanceViewType } from "@/types/settings";
 
 interface MobileTabBarProps {
   contentType: ContentType;
-  visibleContentTypes: ContentType[];
+  /** 按外观设置顺序排列的一级视图（六种内容类型 + 收藏） */
+  visibleViewTypes: AppearanceViewType[];
   onSelect: (type: ContentType) => void;
+  /** 收藏视图（与内容类型平级，可在外观「分类视图」里排序/隐藏） */
+  favoritesActive?: boolean;
+  onSelectFavorites?: () => void;
+  favoritesCount?: number;
 }
 
 /** 低于这个滚动位置一律算「在顶部」，此时底栏必须可见。 */
@@ -32,7 +39,7 @@ const FALLBACK_CHECK_MS = 600;
  * 移动端底部内容类型导航。
  *
  * 当前移动端没有任何常驻导航：切换内容类型必须先进侧栏，搜索要从桌面快捷键进，
- * 详情页一开就只剩返回。这个底栏把四个内容类型做成常驻一级入口，
+ * 详情页一开就只剩返回。这个底栏把内容类型与收藏做成常驻一级入口，
  * 44×44 以上点击区域、56px 栏高 + 底部安全区，正文区对应留出底部 padding。
  *
  * 收起逻辑有两处必须守住，否则会出现「已经在顶部、底栏还是不见」：
@@ -43,8 +50,11 @@ const FALLBACK_CHECK_MS = 600;
  */
 export function MobileTabBar({
   contentType,
-  visibleContentTypes,
+  visibleViewTypes,
   onSelect,
+  favoritesActive = false,
+  onSelectFavorites,
+  favoritesCount = 0,
 }: MobileTabBarProps) {
   const { t } = useTranslation();
   const [hidden, setHidden] = useState(false);
@@ -136,7 +146,7 @@ export function MobileTabBar({
       window.removeEventListener("orientationchange", resyncAll);
     };
     // 内容类型换了就是另一份列表，沿用上一份的收起状态只会让底栏凭空消失。
-  }, [contentType]);
+  }, [contentType, favoritesActive]);
 
   // 兜底：有些回到顶部的路径根本不派发 scroll（详情页返回时恢复滚动位置、
   // 列表重挂载、iOS 惯性滚动被系统接管），只靠事件会把底栏永远留在屏幕外。
@@ -179,8 +189,10 @@ export function MobileTabBar({
     return total;
   }, [feeds, unreadCountsData]);
 
-  const tabs = CONTENT_TYPE_ORDER.filter((type) =>
-    visibleContentTypes.includes(type),
+  const tabs: AppearanceViewType[] = visibleViewTypes.filter((type) =>
+    type === "favorites"
+      ? Boolean(onSelectFavorites)
+      : CONTENT_TYPE_ORDER.includes(type),
   );
   // 2026-12-24：设置里可选「之前样式 / 目前样式」（viewSwitcherStyle），桌面侧栏与移动底栏共用。
   // - 之前样式（classic）：恢复原贴底通栏，≤6 个视图按原样等分撑满；> 6 个改固定 56px
@@ -192,13 +204,16 @@ export function MobileTabBar({
   const isClassic = viewSwitcherStyle === "classic";
   const dense = isClassic ? tabs.length > 6 : tabs.length > 5;
   const scrollerRef = useRef<HTMLDivElement | null>(null);
-  const tabRefs = useRef<Partial<Record<ContentType, HTMLButtonElement | null>>>(
-    {},
-  );
+  const tabRefs = useRef<
+    Partial<Record<AppearanceViewType, HTMLButtonElement | null>>
+  >({});
+  const activeTab: AppearanceViewType = favoritesActive
+    ? "favorites"
+    : contentType;
   const centeredOnceRef = useRef(false);
   useEffect(() => {
     const scroller = scrollerRef.current;
-    const tab = tabRefs.current[contentType];
+    const tab = tabRefs.current[activeTab];
     if (!scroller || !tab) return;
     // fit 模式只有内容确实溢出（大字号 / 超窄屏）时才需要滚动定位
     if (!dense && scroller.scrollWidth <= scroller.clientWidth) return;
@@ -217,14 +232,60 @@ export function MobileTabBar({
       left: Math.max(0, left),
       behavior: animate ? "smooth" : "auto",
     });
-  }, [contentType, dense, isClassic]);
+  }, [activeTab, dense, isClassic]);
 
   if (tabs.length === 0) return null;
 
-  const renderTab = (type: ContentType, widthClass: string) => {
+  const renderTab = (type: AppearanceViewType, widthClass: string) => {
+    if (type === "favorites") {
+      const active = favoritesActive;
+      return (
+        <button
+          key="favorites"
+          ref={(el) => {
+            tabRefs.current.favorites = el;
+          }}
+          type="button"
+          role="tab"
+          data-testid="mobile-tab-favorites"
+          aria-selected={active}
+          aria-current={active ? "page" : undefined}
+          onClick={onSelectFavorites}
+          className={cn(
+            "relative flex h-full flex-col items-center justify-center gap-0.5 outline-none transition-colors duration-200 active:scale-[0.96]",
+            widthClass,
+            active ? "text-accent" : "text-muted-foreground",
+          )}
+        >
+          <span
+            className={cn(
+              "relative flex h-8 w-12 items-center justify-center rounded-full transition-colors duration-200",
+              active && "bg-accent/12",
+            )}
+          >
+            <BookmarkIcon className="size-[21px]" />
+            {favoritesCount > 0 ? (
+              <span
+                className={cn(
+                  "absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
+                  active
+                    ? "bg-accent text-accent-foreground"
+                    : "bg-default text-muted-foreground",
+                )}
+              >
+                {favoritesCount}
+              </span>
+            ) : null}
+          </span>
+          <span className="max-w-full truncate px-1 text-[10px] font-semibold leading-3">
+            {t("content_type.favorites")}
+          </span>
+        </button>
+      );
+    }
     const meta = contentTypeMeta[type];
     const Icon = meta.icon;
-    const active = contentType === type;
+    const active = !favoritesActive && contentType === type;
     const count = counts[type] ?? 0;
     return (
       <button

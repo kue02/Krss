@@ -1935,6 +1935,8 @@ export function EntryList({
         );
       case "starred":
         return t("entry_list.starred");
+      case "favorites":
+        return t("favorites.title");
     }
   }, [selection, contentType, feedsMap, foldersMap, t]);
 
@@ -1961,6 +1963,8 @@ export function EntryList({
         );
       case "starred":
         return 0; // Starred view doesn't show unread count
+      case "favorites":
+        return 0;
     }
   }, [unreadCounts, selection, feeds, folders, contentType]);
 

@@ -41,6 +41,7 @@ import {
   pollZhihuLoginStatus,
   putPluginData,
   savePluginSettings,
+  type ZhihuLoginQRCode,
 } from "./api";
 
 /** 协议版本：宿主与插件对齐用，插件可以据此提示「你的 SDK 太旧」 */
@@ -181,6 +182,11 @@ export type PluginBridgeOptions = {
    * 不传 = 没有确认能力，一律回 false。
    */
   confirm?: (request: { title: string; body?: string }) => Promise<boolean>;
+  /** 知乎安全验证弹窗：用户完成验证后返回新的二维码；取消返回 null。 */
+  zhihuVerify?: (request: {
+    key: string;
+    redirect?: string;
+  }) => Promise<ZhihuLoginQRCode | null>;
   /** 切视图 / 打开条目；不传 = 忽略（沙箱不能自己改宿主路由） */
   navigate?: (target: { viewId?: string; entryId?: string }) => void;
   /** 请求超时（毫秒），缺省 10s */
@@ -608,7 +614,7 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
    * 与轮询结果原样回给插件。只认 `network` 权限（与评论代抓同一档），没有就不打接口。
    */
   async function handleZhihuLogin(
-    action: "start" | "poll",
+    action: "start" | "poll" | "verify",
     payload: Record<string, unknown>,
     id: string,
   ): Promise<void> {
@@ -620,6 +626,31 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
       return;
     }
     try {
+      if (action === "verify") {
+        const key = str(payload.key);
+        const redirect = str(payload.redirect) || undefined;
+        if (!key) {
+          post("host:zhihu.login.result", { id, error: "key is required" });
+          return;
+        }
+        if (!options.zhihuVerify) {
+          post("host:zhihu.login.result", {
+            id,
+            error: "zhihu verification is not available",
+          });
+          return;
+        }
+        const result = await options.zhihuVerify({ key, redirect });
+        if (!result) {
+          post("host:zhihu.login.result", {
+            id,
+            error: "已取消安全验证",
+          });
+          return;
+        }
+        post("host:zhihu.login.result", { id, result });
+        return;
+      }
       const outcome =
         action === "start"
           ? await withTimeout(createZhihuLoginQRCode(), timeoutMs)
@@ -687,6 +718,9 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
         return;
       case "plugin:zhihu.login.poll":
         void handleZhihuLogin("poll", payload, id);
+        return;
+      case "plugin:zhihu.login.verify":
+        void handleZhihuLogin("verify", payload, id);
         return;
       case "plugin:ui.toast":
         toast(str(payload.message));

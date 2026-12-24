@@ -187,8 +187,11 @@ export interface DomainRateLimitListResponse {
   items: DomainRateLimit[];
 }
 
+/** 设置 → 外观「分类视图」里可排序/隐藏的一级视图：六种内容类型 + 收藏。 */
+export type AppearanceViewType = ContentType | "favorites";
+
 export interface AppearanceSettings {
-  contentTypes: ContentType[];
+  contentTypes: AppearanceViewType[];
 }
 
 /** 拉取设置（11-20）：定时频率 / 全局并发 / 同主机并发 / 单源超时 */

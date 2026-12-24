@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -74,6 +75,7 @@ func (h *ProxyHandler) RegisterRoutes(g *echo.Group) {
 	if h.zhihuLogin != nil {
 		g.POST("/video/zhihu/login/qrcode", h.ZhihuLoginQRCode)
 		g.GET("/video/zhihu/login/qrcode", h.ZhihuLoginPoll)
+		g.POST("/video/zhihu/login/qrcode/resume", h.ZhihuLoginResumeQRCode)
 	}
 }
 
@@ -374,4 +376,112 @@ func (h *ProxyHandler) ZhihuLoginPoll(c echo.Context) error {
 		return Error(c, http.StatusBadGateway, "failed to poll zhihu qrcode")
 	}
 	return c.JSON(http.StatusOK, zhihuLoginStatusResponse{Status: status, Cookie: cookie, Message: message, Redirect: redirect})
+}
+
+// ZhihuLoginResumeQRCode godoc
+// @Summary Resume Zhihu web login QR code after security verification
+// @Tags proxy
+// @Param key query string true "previous qrcode key"
+// @Success 200 {object} zhihuLoginQRCodeResponse
+// @Failure 400 {object} errorResponse
+// @Failure 502 {object} errorResponse
+// @Router /api/video/zhihu/login/qrcode/resume [post]
+func (h *ProxyHandler) ZhihuLoginResumeQRCode(c echo.Context) error {
+	if h.zhihuLogin == nil {
+		return Error(c, http.StatusNotImplemented, "zhihu login is not enabled")
+	}
+	key := c.QueryParam("key")
+	if strings.TrimSpace(key) == "" {
+		return Error(c, http.StatusBadRequest, "key is required")
+	}
+	url, newKey, image, err := h.zhihuLogin.ResumeQRCode(c.Request().Context(), key)
+	if err != nil {
+		logger.Warn("zhihu qrcode resume failed", "module", "handler", "action", "request", "resource", "zhihu", "result", "failed", "error", err)
+		return Error(c, http.StatusBadGateway, "failed to resume zhihu qrcode")
+	}
+	return c.JSON(http.StatusOK, zhihuLoginQRCodeResponse{URL: url, Key: newKey, Image: image})
+}
+
+// RegisterZhihuVerifyPublicRoutes 注册知乎安全验证的同源内嵌代理（不走 JWT，靠一次性二维码 key 授权）。
+//
+// 知乎验证页禁止被 localhost iframe 直接嵌入（X-Frame-Options / CSP），所以由后端同源反代：
+// 页面路径保持 /account/unhuman（知乎前端路由会匹配），页面内请求经注入脚本改写到
+// /zhihu-verify-proxy/:key/*，统一复用该二维码会话的 cookie jar。
+func (h *ProxyHandler) RegisterZhihuVerifyPublicRoutes(e *echo.Echo) {
+	if h.zhihuLogin == nil {
+		return
+	}
+	e.GET("/account/unhuman", h.ZhihuVerifyPage)
+	e.Any("/zhihu-verify-proxy/:key/*", h.ZhihuVerifyProxy)
+}
+
+// ZhihuVerifyPage 代理知乎安全验证页 HTML，并注入路径改写脚本。
+func (h *ProxyHandler) ZhihuVerifyPage(c echo.Context) error {
+	key := strings.TrimSpace(c.QueryParam("zk"))
+	if key == "" {
+		return zhihuVerifyErrorPage(c, http.StatusBadRequest, "验证会话缺少标识，请关闭弹窗后重新扫码。")
+	}
+	query := c.QueryParams()
+	query.Del("zk")
+	path := "/account/unhuman"
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	resp, err := h.zhihuLogin.ProxyVerify(c.Request().Context(), key, http.MethodGet, path, nil, c.Request().Header)
+	if err != nil {
+		return zhihuVerifyErrorPage(c, http.StatusGone, "验证会话已过期，请关闭弹窗后重新扫码。")
+	}
+	if strings.Contains(strings.ToLower(resp.ContentType), "text/html") {
+		resp.Body = service.InjectZhihuVerifyPage(resp.Body, key)
+	}
+	c.Response().Header().Set("Cache-Control", "no-store")
+	c.Response().Header().Set("X-Frame-Options", "SAMEORIGIN")
+	c.Response().Header().Set("Content-Type", resp.ContentType)
+	return c.Blob(resp.Status, resp.ContentType, resp.Body)
+}
+
+func zhihuVerifyErrorPage(c echo.Context, status int, message string) error {
+	html := `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#fff;color:#52525b;font:13px/1.7 system-ui,-apple-system,sans-serif;padding:24px;text-align:center}</style><body><div>` + message + `</div></body></html>`
+	c.Response().Header().Set("Cache-Control", "no-store")
+	return c.HTML(status, html)
+}
+
+// ZhihuVerifyProxy 代理验证页里的接口调用；响应头里的 Set-Cookie 由会话 jar 吸收，不回写给浏览器。
+func (h *ProxyHandler) ZhihuVerifyProxy(c echo.Context) error {
+	key := strings.TrimSpace(c.Param("key"))
+	if key == "" {
+		return zhihuVerifyErrorPage(c, http.StatusBadRequest, "验证会话缺少标识。")
+	}
+	body, err := io.ReadAll(io.LimitReader(c.Request().Body, 4<<20))
+	if err != nil {
+		return zhihuVerifyErrorPage(c, http.StatusBadRequest, "请求读取失败。")
+	}
+	path := "/" + c.Param("*")
+	if raw := c.QueryString(); raw != "" {
+		path += "?" + raw
+	}
+	resp, err := h.zhihuLogin.ProxyVerify(c.Request().Context(), key, c.Request().Method, path, body, c.Request().Header)
+	if err != nil {
+		return c.JSON(http.StatusGone, map[string]string{"error": "验证会话已过期，请关闭弹窗后重新扫码"})
+	}
+	if resp.Location != "" {
+		loc := resp.Location
+		switch {
+		case strings.HasPrefix(loc, "https://www.zhihu.com"):
+			loc = "/zhihu-verify-proxy/" + url.PathEscape(key) + strings.TrimPrefix(loc, "https://www.zhihu.com")
+		case strings.HasPrefix(loc, "//www.zhihu.com"):
+			loc = "/zhihu-verify-proxy/" + url.PathEscape(key) + strings.TrimPrefix(loc, "//www.zhihu.com")
+		case strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//"):
+			loc = "/zhihu-verify-proxy/" + url.PathEscape(key) + loc
+		}
+		c.Response().Header().Set("Location", loc)
+	}
+	c.Response().Header().Set("Cache-Control", "no-store")
+	if strings.Contains(strings.ToLower(resp.ContentType), "text/html") {
+		resp.Body = service.InjectZhihuVerifyPage(resp.Body, key)
+	}
+	if resp.ContentType != "" {
+		c.Response().Header().Set("Content-Type", resp.ContentType)
+	}
+	return c.Blob(resp.Status, resp.ContentType, resp.Body)
 }
