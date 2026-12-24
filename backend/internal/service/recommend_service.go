@@ -115,10 +115,18 @@ type recommendProfileSource interface {
 	GetReadingProfile(ctx context.Context) (*ReadingProfile, error)
 }
 
-// recommendFolderFeedLister 可选能力：按文件夹子树取订阅 id（用于推荐列表按文件夹筛选）。
+// recommendFolderFeedLister 可选能力：按文件夹子树取订阅 id（用于推荐列表按文件夹筛选的
+// 内存回退路径；具体仓储实现了 SQL 下推时不会再走这里）。
 // 不放进 recommendEntryRepository 主接口，避免只为推荐视图改动仓储接口与既有替身。
 type recommendFolderFeedLister interface {
 	ListFeedIDsByFolderSubtree(ctx context.Context, folderID int64) ([]int64, error)
+}
+
+// recommendScopedCandidateRepository 可选能力：在 SQL 层先按订阅/文件夹过滤再 LIMIT 取候选，
+// 避免全站前 500 条截断把目标订阅挤出推荐列表；未实现的替身仍走 filterCandidates 内存过滤回退。
+type recommendScopedCandidateRepository interface {
+	ListRecommendedCandidatesScoped(ctx context.Context, since time.Time, limit int, feedID, folderID *int64) ([]repository.RecommendedCandidate, error)
+	ListRecommendedAllScoped(ctx context.Context, since time.Time, limit int, feedID, folderID *int64) ([]repository.RecommendedCandidate, error)
 }
 
 // RecommendService 推荐视图 v1：候选过滤 → 打分 → 多样性 rerank → 理由生成。
@@ -176,13 +184,15 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 	basic := profileEmpty
 	profileHash := HashReadingProfile(profile)
 
-	candidates, err := s.entries.ListRecommendedCandidates(ctx, since, recommendCandidateLimit)
+	candidates, preFiltered, err := s.loadRecommendedCandidates(ctx, since, recommendCandidateLimit, query, false)
 	if err != nil {
 		return nil, err
 	}
-	candidates, err = s.filterCandidates(ctx, candidates, query)
-	if err != nil {
-		return nil, err
+	if !preFiltered {
+		candidates, err = s.filterCandidates(ctx, candidates, query)
+		if err != nil {
+			return nil, err
+		}
 	}
 	candidateTotal := len(candidates)
 
@@ -190,13 +200,15 @@ func (s *recommendService) ListRecommended(ctx context.Context, limit, offset in
 	if !query.UnreadOnly {
 		// 对齐普通视图「全部」语义：7 天窗内未读+已读全部（仅排除 muted/folded；
 		// interested / not_interested 只是标记，保留在列表里）。
-		allEntries, allErr := s.entries.ListRecommendedAll(ctx, since, recommendCandidateLimit)
+		allEntries, allPreFiltered, allErr := s.loadRecommendedCandidates(ctx, since, recommendCandidateLimit, query, true)
 		if allErr != nil {
 			return nil, allErr
 		}
-		allEntries, allErr = s.filterCandidates(ctx, allEntries, query)
-		if allErr != nil {
-			return nil, allErr
+		if !allPreFiltered {
+			allEntries, allErr = s.filterCandidates(ctx, allEntries, query)
+			if allErr != nil {
+				return nil, allErr
+			}
 		}
 		listed = allEntries
 	}
@@ -297,11 +309,50 @@ func (s *recommendService) CountRecommended(ctx context.Context, query Recommend
 	for _, cand := range source {
 		feedCounts[cand.Entry.FeedID]++
 	}
-	filtered, err := s.filterCandidates(ctx, source, query)
-	if err != nil {
-		return nil, err
+	filtered := source
+	if query.FeedID != nil || query.FolderID != nil {
+		var preFiltered bool
+		filtered, preFiltered, err = s.loadRecommendedCandidates(ctx, since, recommendCandidateLimit, query, !query.UnreadOnly)
+		if err != nil {
+			return nil, err
+		}
+		if !preFiltered {
+			filtered, err = s.filterCandidates(ctx, source, query)
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	return &RecommendCountResult{Total: len(filtered), FeedCounts: feedCounts}, nil
+}
+
+// loadRecommendedCandidates 取推荐候选；选中订阅/文件夹且仓储支持下推时在 SQL 里过滤后再 LIMIT
+// （preFiltered=true，调用方无需再做内存过滤），否则返回全站候选由调用方 filterCandidates。
+func (s *recommendService) loadRecommendedCandidates(ctx context.Context, since time.Time, limit int, query RecommendQuery, all bool) ([]repository.RecommendedCandidate, bool, error) {
+	if query.FeedID != nil || query.FolderID != nil {
+		if scoped, ok := s.entries.(recommendScopedCandidateRepository); ok {
+			var (
+				out []repository.RecommendedCandidate
+				err error
+			)
+			if all {
+				out, err = scoped.ListRecommendedAllScoped(ctx, since, limit, query.FeedID, query.FolderID)
+			} else {
+				out, err = scoped.ListRecommendedCandidatesScoped(ctx, since, limit, query.FeedID, query.FolderID)
+			}
+			return out, true, err
+		}
+	}
+	var (
+		out []repository.RecommendedCandidate
+		err error
+	)
+	if all {
+		out, err = s.entries.ListRecommendedAll(ctx, since, limit)
+	} else {
+		out, err = s.entries.ListRecommendedCandidates(ctx, since, limit)
+	}
+	return out, false, err
 }
 
 // filterCandidates 按第一栏选中的订阅/文件夹过滤推荐候选；文件夹展开为整棵子树内的订阅 id。

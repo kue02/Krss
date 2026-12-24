@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Layers, Play } from "lucide-react";
+import { Layers, Play, ZoomIn } from "lucide-react";
 import { Chip } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { useIsR18 } from "@/hooks/useIsR18";
@@ -174,7 +174,11 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
   const publishedAt = entry.publishedAt
     ? formatRelativeTime(entry.publishedAt, t)
     : null;
-  const printWidth = Math.min(MAX_PRINT_WIDTH, MAX_PRINT_HEIGHT * ratio);
+  // 桌面相纸宽 ≤360；移动端按草图收窄到 ≤240，卡片内左对齐。
+  const printWidth = isMobile
+    ? Math.min(240, MAX_PRINT_HEIGHT * ratio)
+    : Math.min(MAX_PRINT_WIDTH, MAX_PRINT_HEIGHT * ratio);
+  const captionWidth = isMobile ? Math.min(240, MAX_PRINT_WIDTH) : MAX_PRINT_WIDTH;
 
   if (!imageSrc || isFailed) return null;
 
@@ -206,7 +210,10 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
           tabIndex={0}
           aria-label={entry.title ?? t("entry.untitled")}
           data-testid="recommend-picture-print"
-          className="flex cursor-zoom-in justify-center pt-1 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-xl"
+          className={cn(
+            "flex cursor-zoom-in pt-1 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-xl",
+            isMobile ? "justify-start" : "justify-center",
+          )}
           onClick={handleOpenLightbox}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ") {
@@ -293,13 +300,22 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
                     <Play className="size-12 fill-white text-white drop-shadow-lg" />
                   </div>
                 )}
+                {!isMobile && (
+                  <span className="pointer-events-none absolute bottom-2 left-2 z-10 flex h-6 items-center gap-1 rounded-full bg-black/55 px-2.5 text-[11px] leading-none text-white opacity-0 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.16)] backdrop-blur-[10px] transition-opacity duration-150 group-hover:opacity-100 motion-reduce:transition-none">
+                    <ZoomIn className="size-3" aria-hidden />
+                    {t("entry.open_lightbox")}
+                  </span>
+                )}
               </div>
             </div>
           </div>
         </div>
 
         {/* 图下说明：标题 + 来源 · 时间 + 推荐理由 + 反馈按钮 */}
-        <div className="mx-auto mt-3" style={{ width: `min(100%, ${MAX_PRINT_WIDTH}px)` }}>
+        <div
+          className={cn("mt-3", isMobile ? "mr-auto" : "mx-auto")}
+          style={{ width: `min(100%, ${captionWidth}px)` }}
+        >
           {displayTitle && (
             <div className="flex items-center gap-1.5">
               {!entry.read && (

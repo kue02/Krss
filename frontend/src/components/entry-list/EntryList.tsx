@@ -2051,13 +2051,13 @@ export function EntryList({
 
   // Calculate unread count from API data (not from loaded entries)
   const unreadCount = useMemo(() => {
-    // 推荐视图：列表头数字跟当前推荐范围同口径（总览 / 单个订阅 / 文件夹），
-    // 直接取推荐计数接口的 count；普通未读数会把订阅里不在推荐窗内的条目也算进来。
+    // 推荐视图：列表头上的「未读数」恒取未读候选口径（candidateTotal，已按当前订阅/文件夹过滤），
+    // 不能拿 entryCount.count —— 关闭「只看未读」时它是 7 天窗未读+已读总数。
     if (contentType === "recommended") {
       if (selection.type === "starred" || selection.type === "favorites") {
         return 0;
       }
-      return entryCount?.count ?? 0;
+      return recommendation?.candidateTotal ?? 0;
     }
     if (!unreadCounts) return 0;
     const counts = unreadCounts.counts;
@@ -2083,7 +2083,7 @@ export function EntryList({
       case "favorites":
         return 0;
     }
-  }, [unreadCounts, selection, feeds, folders, contentType, entryCount]);
+  }, [unreadCounts, selection, feeds, folders, contentType, recommendation]);
 
   // filterValue 见文件上方，用于请求参数与标题判断
   // 「已静音」是回看视图：标题跟着变，并给一行说明（这条视图里看到的不是新内容，而是被规则收起来的）
@@ -2487,27 +2487,16 @@ export function EntryList({
                   />
                 )
               ) : isRecommendedView ? (
-                /* 推荐视图混排：第一栏参与订阅 + 第二栏按条目所属类型用各自视图的原生卡片
-                   （社媒/文章卡、照片叠卡、视频、紧凑通知、播客行），第三栏仍走普通阅读区。 */
-                useVirtualList ? (
-                  <VirtualizedArticleList
-                    virtualList={virtualList}
-                    entries={entries}
-                    disableTransform={inlineActive}
-                    renderItem={(entry, index) =>
-                      renderRecommendRow(entry, index, true)
-                    }
-                  />
-                ) : (
-                  <div
-                    className="w-full py-1"
-                    data-testid="recommend-mixed-stream"
-                  >
-                    {entries.map((entry, index) =>
-                      renderRecommendRow(entry, index, false),
-                    )}
-                  </div>
-                )
+                /* 推荐视图混排：第一栏参与订阅 + 主区按条目所属类型用各自视图的原生卡片
+                   （社媒/文章卡、照片叠卡、视频、紧凑通知、播客行），点击条目再按所属类型打开详情。 */
+                <div
+                  className="w-full py-1"
+                  data-testid="recommend-mixed-stream"
+                >
+                  {entries.map((entry, index) =>
+                    renderRecommendRow(entry, index, false),
+                  )}
+                </div>
               ) : isArticlePlain ? (
                 /* 常规「Inoreader列表」—— 来源图标 + 加粗标题 + 右侧来源·时间，
                    没有缩略图、没有摘要、没有悬停浮层（就是图片视图「悬停大图」去掉悬停）。 */

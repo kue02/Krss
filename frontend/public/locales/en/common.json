@@ -494,6 +494,7 @@
     "image_next": "Next image",
     "image_thumb_index": "View image {{index}} of {{total}}",
     "image_count_label": "{{count}} images",
+    "open_lightbox": "Open lightbox",
     "open_in_new_tab": "Open in new tab",
     "original_site_loading": "Loading original site…",
     "auto_readability_on": "Switched to reader mode automatically",

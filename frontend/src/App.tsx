@@ -37,6 +37,7 @@ import {
 import { PictureMasonry, Lightbox } from "@/components/picture-masonry";
 import { VideoGrid, VideoDetail } from "@/components/video";
 import { PodcastList, PodcastDetail, MiniPodcastPlayer } from "@/components/podcast";
+import { RecommendedDetail } from "@/components/recommend/RecommendedDetail";
 import { MobileTabBar } from "@/components/mobile/MobileTabBar";
 import {
   applyMobileTabTap,
@@ -835,20 +836,35 @@ function AuthenticatedApp() {
   );
 
   const mobileEntryContent = retainedDetailEntryId ? (
-    <Suspense fallback={<EntryContentFallback />}>
-      <LazyEntryContent
+    contentType === "recommended" ? (
+      <RecommendedDetail
         key={retainedDetailEntryId}
         entryId={retainedDetailEntryId}
-        contentType={contentType}
         isMobile
+        onBack={handleMobileBack}
+        onSelectFeedFromEntry={handleJumpToFeed}
         tocSide={tocSide}
         tocDefaultExpanded={tocDefaultExpanded}
         tocOffsetY={tocOffsetY}
         tocPinned={tocPinned}
         onTocChange={handleTocChange}
-        onBack={handleMobileBack}
       />
-    </Suspense>
+    ) : (
+      <Suspense fallback={<EntryContentFallback />}>
+        <LazyEntryContent
+          key={retainedDetailEntryId}
+          entryId={retainedDetailEntryId}
+          contentType={contentType}
+          isMobile
+          tocSide={tocSide}
+          tocDefaultExpanded={tocDefaultExpanded}
+          tocOffsetY={tocOffsetY}
+          tocPinned={tocPinned}
+          onTocChange={handleTocChange}
+          onBack={handleMobileBack}
+        />
+      </Suspense>
+    )
   ) : (
     <EntryContentPlaceholder message={t("entry.select_article")} />
   );
@@ -936,7 +952,6 @@ function AuthenticatedApp() {
       favoritesActive={selection.type === "favorites"}
       onSelectFavorites={handleSelectFavorites}
       contentType={contentType}
-      listUnreadOnly={unreadOnly}
       appearanceSettings={appearanceSettings}
       // 56-28：视图切换器里的「插件」分组（清单 / 当前选中 / 点击切换）
       pluginViews={pluginViewRoute.views}
@@ -1523,6 +1538,78 @@ function AuthenticatedApp() {
     );
   }
 
+  // Desktop recommended mode —— 两栏（侧栏 + 混排流），没有常驻第三栏；
+  // 列表常驻不卸载，点某条只在流上盖一层详情，并按被点条目所属类型复用对应详情样式。
+  if (contentType === "recommended") {
+    return (
+      <>
+        <ThreeColumnLayout
+          sidebar={sidebarContent}
+          list={null}
+          content={
+            <div className="relative h-full min-h-0">
+              <section
+                className={cn(
+                  "h-full min-h-0",
+                  selectedEntryId && "pointer-events-none select-none",
+                )}
+                aria-hidden={selectedEntryId ? true : undefined}
+                inert={selectedEntryId ? true : undefined}
+              >
+                <EntryList
+                  selection={selection}
+                  selectedEntryId={selectedEntryId}
+                  onSelectEntry={selectEntry}
+                  onMarkAllRead={handleMarkAllRead}
+                  unreadOnly={unreadOnly}
+                  onToggleUnreadOnly={toggleUnreadOnly}
+                  onToggleStarredViewOnly={handleToggleStarredViewOnly}
+                  onCloseEntry={() => selectEntry(null)}
+                  contentType={contentType}
+                  isActive={!selectedEntryId}
+                  isTablet={isTablet}
+                  onToggleSidebar={toggleSidebarVisible}
+                  sidebarVisible={sidebarVisible}
+                  onSelectFeedFromEntry={handleJumpToFeed}
+                  feedJumpBackHref={jumpBackHref}
+                  onBackFromFeedJump={handleBackFromFeedJump}
+                />
+              </section>
+
+              {selectedEntryId && (
+                <section
+                  data-testid="recommended-detail-pane"
+                  className="absolute inset-0 z-10 overflow-hidden bg-background"
+                >
+                  <RecommendedDetail
+                    key={selectedEntryId}
+                    entryId={selectedEntryId}
+                    onBack={() => selectEntry(null)}
+                    onSelectFeedFromEntry={handleJumpToFeed}
+                    tocSide={tocSide}
+                    tocDefaultExpanded={tocDefaultExpanded}
+                    tocOffsetY={tocOffsetY}
+                    tocPinned={tocPinned}
+                    onTocChange={handleTocChange}
+                  />
+                </section>
+              )}
+            </div>
+          }
+          hideList
+          showSidebar={showSidebar}
+        />
+        <ImagePreview />
+        <ShortcutsHelpDialog
+          open={isShortcutsOpen}
+          onOpenChange={(open) => shortcutsHelp.set(open)}
+        />
+        <SearchModal open={isSearchOpen} onOpenChange={setIsSearchOpen} />
+        <Lightbox />
+      </>
+    );
+  }
+
   // Desktop picture mode - two column layout
   if (contentType === "picture") {
     return (
@@ -1726,7 +1813,6 @@ function AuthenticatedApp() {
         /* 「向下」合列：没有第三栏，正文由列表自己接在末尾（共用一条滚动条） */
         inlineContent={isArticleInlineLayout}
       />
-      {contentType === "recommended" && <Lightbox />}
       <ImagePreview />
       <ShortcutsHelpDialog
         open={isShortcutsOpen}

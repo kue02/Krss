@@ -19,6 +19,11 @@ type fakeRecommendEntries struct {
 	foldedCandidates []repository.RecommendedCandidate
 	stats            map[int64]repository.FeedFeedbackStat
 	folderFeedIDs    map[int64][]int64
+	// scopedCandidates / scopedAllEntries 非 nil 时模拟「SQL 下推后再 LIMIT」的返回值，
+	// 与全站列表（前 500 条）不同；nil 时从全站列表按范围过滤，保持既有用例语义。
+	scopedCandidates []repository.RecommendedCandidate
+	scopedAllEntries []repository.RecommendedCandidate
+	scopedCalls      int
 	lastFoldedSince  time.Time
 	lastFoldedLimit  int
 	foldedCalls      int
@@ -34,6 +39,46 @@ func (f *fakeRecommendEntries) ListRecommendedCandidates(_ context.Context, _ ti
 
 func (f *fakeRecommendEntries) ListRecommendedAll(_ context.Context, _ time.Time, _ int) ([]repository.RecommendedCandidate, error) {
 	return f.allEntries, nil
+}
+
+func filterFakeRecommended(candidates []repository.RecommendedCandidate, feedID, folderID *int64, folderFeedIDs map[int64][]int64) []repository.RecommendedCandidate {
+	if feedID == nil && folderID == nil {
+		return candidates
+	}
+	var allowed map[int64]bool
+	if folderID != nil {
+		allowed = make(map[int64]bool)
+		for _, id := range folderFeedIDs[*folderID] {
+			allowed[id] = true
+		}
+	}
+	out := make([]repository.RecommendedCandidate, 0, len(candidates))
+	for _, cand := range candidates {
+		if feedID != nil && cand.Entry.FeedID != *feedID {
+			continue
+		}
+		if allowed != nil && !allowed[cand.Entry.FeedID] {
+			continue
+		}
+		out = append(out, cand)
+	}
+	return out
+}
+
+func (f *fakeRecommendEntries) ListRecommendedCandidatesScoped(_ context.Context, _ time.Time, _ int, feedID, folderID *int64) ([]repository.RecommendedCandidate, error) {
+	f.scopedCalls++
+	if f.scopedCandidates != nil {
+		return f.scopedCandidates, nil
+	}
+	return filterFakeRecommended(f.candidates, feedID, folderID, f.folderFeedIDs), nil
+}
+
+func (f *fakeRecommendEntries) ListRecommendedAllScoped(_ context.Context, _ time.Time, _ int, feedID, folderID *int64) ([]repository.RecommendedCandidate, error) {
+	f.scopedCalls++
+	if f.scopedAllEntries != nil {
+		return f.scopedAllEntries, nil
+	}
+	return filterFakeRecommended(f.allEntries, feedID, folderID, f.folderFeedIDs), nil
 }
 
 func (f *fakeRecommendEntries) ListRecommendedFoldedCandidates(_ context.Context, since time.Time, limit int) ([]repository.RecommendedCandidate, error) {
@@ -588,6 +633,53 @@ func TestListRecommendedFolded(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, result.Total, count)
 	require.Equal(t, 3, count)
+}
+
+// TestRecommendFilter_PushdownBeforeLimit 全站前 500 条被其它订阅占满时，选中订阅仍应通过 SQL 下推拿到自己的候选与计数。
+func TestRecommendFilter_PushdownBeforeLimit(t *testing.T) {
+	now := time.Now()
+	global := make([]repository.RecommendedCandidate, 0, 500)
+	for i := 0; i < 500; i++ {
+		global = append(global, repository.RecommendedCandidate{
+			Entry:     testRecommendEntry(int64(i+1), 1, now.Add(-time.Duration(i)*time.Minute), false),
+			FeedTitle: "A",
+		})
+	}
+	feedID := int64(9)
+	scoped := []repository.RecommendedCandidate{
+		{Entry: testRecommendEntry(1001, feedID, now.Add(-5*time.Hour), false), FeedTitle: "Target"},
+		{Entry: testRecommendEntry(1002, feedID, now.Add(-6*time.Hour), false), FeedTitle: "Target"},
+	}
+	fake := &fakeRecommendEntries{
+		candidates:       global,
+		allEntries:       global,
+		scopedCandidates: scoped,
+		scopedAllEntries: scoped,
+		stats:            map[int64]repository.FeedFeedbackStat{},
+	}
+	svc := NewRecommendService(
+		fake,
+		&fakeRecommendDecisions{byID: map[int64]model.EntryAIDecision{}},
+		&fakeProfileSource{profile: &ReadingProfile{}},
+	).(*recommendService)
+
+	res, err := svc.ListRecommended(context.Background(), 10, 0, RecommendQuery{UnreadOnly: true, FeedID: &feedID})
+	require.NoError(t, err)
+	require.Equal(t, 2, res.Total, "目标订阅候选不应因全站 LIMIT 500 被截掉")
+	require.Equal(t, 2, res.CandidateTotal)
+	for _, e := range res.Entries {
+		require.Equal(t, feedID, e.FeedID)
+	}
+	require.GreaterOrEqual(t, fake.scopedCalls, 1, "选中订阅应走 SQL 下推取候选")
+
+	all, err := svc.ListRecommended(context.Background(), 10, 0, RecommendQuery{UnreadOnly: false, FeedID: &feedID})
+	require.NoError(t, err)
+	require.Equal(t, 2, all.Total)
+
+	counts, err := svc.CountRecommended(context.Background(), RecommendQuery{UnreadOnly: true, FeedID: &feedID})
+	require.NoError(t, err)
+	require.Equal(t, 2, counts.Total, "计数也应走同一范围下推口径")
+	require.GreaterOrEqual(t, fake.scopedCalls, 3)
 }
 
 // TestRecommendFilter_FeedAndFolder 推荐视图第一栏选中订阅/文件夹时，候选与计数按范围过滤；

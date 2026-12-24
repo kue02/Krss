@@ -86,7 +86,8 @@ export const RecommendedNotificationCard = memo(
     // autoExpandLong 是通知视图的长内容自动展开：开了就不钳制；用户仍可手动收起单条。
     const [manuallyCollapsed, setManuallyCollapsed] = useState(false);
     const effectiveExpanded = autoExpandLong ? !manuallyCollapsed : expanded;
-    const showToggle = isLongBody || autoExpandLong;
+    // 短正文不需要「收起 / 展开全文」（autoExpandLong 只是长内容不默认折叠，不能给短句凭空加按钮）。
+    const showToggle = isLongBody;
 
     const handleSelect = useCallback(() => {
       if (longPress.consumeClick()) return;

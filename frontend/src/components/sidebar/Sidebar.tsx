@@ -121,7 +121,6 @@ interface SidebarProps {
   onSelectAll?: (contentType?: ListViewType) => void;
   contentType: ListViewType;
   /** 第二栏当前的「只看未读」档（推荐视图第一栏的参与订阅条数跟它一致）。 */
-  listUnreadOnly?: boolean;
   appearanceSettings?: AppearanceSettings;
   /**
    * 56-28：插件注册的视图（`GET /api/plugins/views`）。缺省空数组 = 切换器上没有「插件」分组，
@@ -185,7 +184,6 @@ function SidebarImpl({
   onSelectStarred,
   onSelectAll,
   contentType,
-  listUnreadOnly = true,
   appearanceSettings,
   pluginViews,
   activePluginView,
@@ -296,10 +294,9 @@ function SidebarImpl({
   } = useFeedMenuActions();
 
   const { data: unreadCountsData } = useUnreadCounts();
-  // 推荐视图第一栏：只列「当前推荐范围内有参与」的订阅（计数按第二栏同一未读档取）。
-  const recommendedCountData = useRecommendedCount(
-    contentType === "recommended" ? listUnreadOnly : true,
-  ).data;
+  // 推荐视图第一栏：只列「当前推荐范围内有参与」的订阅；计数恒走未读候选口径
+  // （与其它视图行尾未读数一致，不随第二栏「只看未读」开关变成 7 天全部条数）。
+  const recommendedCountData = useRecommendedCount(true).data;
   const recommendedCount = recommendedCountData?.count ?? 0;
   const recommendedFeedCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -310,13 +307,19 @@ function SidebarImpl({
   }, [recommendedCountData]);
 
   // Filter by content type - use animatedContentType to keep content in sync with animation
-  // 推荐视图是混排：订阅只留当前推荐到的那些，文件夹只留它们所在的目录及祖先。
+  // 推荐视图是混排：订阅只留当前推荐到的那些，文件夹只留它们所在的目录及祖先；
+  // 当前选中的订阅 / 文件夹即使推荐数归零（例如刚全部标已读）也保留，避免选中的第一栏项凭空消失。
+  const selectedFeedId = selection.type === "feed" ? selection.feedId : null;
+  const selectedFolderId =
+    selection.type === "folder" ? selection.folderId : null;
   const feeds = useMemo(
     () =>
       animatedContentType === "recommended"
-        ? allFeeds.filter((f) => recommendedFeedCounts.has(f.id))
+        ? allFeeds.filter(
+            (f) => recommendedFeedCounts.has(f.id) || f.id === selectedFeedId,
+          )
         : allFeeds.filter((f) => f.type === animatedContentType),
-    [allFeeds, animatedContentType, recommendedFeedCounts],
+    [allFeeds, animatedContentType, recommendedFeedCounts, selectedFeedId],
   );
   const folders = useMemo(() => {
     if (animatedContentType !== "recommended") {
@@ -324,6 +327,13 @@ function SidebarImpl({
     }
     const folderById = new Map(allFolders.map((f) => [f.id, f]));
     const keep = new Set<string>();
+    if (selectedFolderId) {
+      let folderId: string | undefined = selectedFolderId;
+      while (folderId && !keep.has(folderId)) {
+        keep.add(folderId);
+        folderId = folderById.get(folderId)?.parentId ?? undefined;
+      }
+    }
     for (const feed of feeds) {
       let folderId = feed.folderId ?? undefined;
       while (folderId && !keep.has(folderId)) {
@@ -332,7 +342,7 @@ function SidebarImpl({
       }
     }
     return allFolders.filter((f) => keep.has(f.id));
-  }, [allFolders, animatedContentType, feeds]);
+  }, [allFolders, animatedContentType, feeds, selectedFolderId]);
 
   const handleDeleteFolder = useCallback(
     (folderId: string) => {
@@ -391,10 +401,10 @@ function SidebarImpl({
   // 订阅按自身未读过滤。后续建树 / 排序 / 展开收起 / 键盘导航都基于这份可见集合。
   const displaySource = useMemo(
     () =>
-      unreadOnly
+      unreadOnly && animatedContentType !== "recommended"
         ? filterUnreadSubtree(folders, feeds, displayCounts)
         : { folders, feeds },
-    [unreadOnly, folders, feeds, displayCounts],
+    [unreadOnly, animatedContentType, folders, feeds, displayCounts],
   );
 
   // Group feeds by folder (uses animatedContentType for content sync with animation)
