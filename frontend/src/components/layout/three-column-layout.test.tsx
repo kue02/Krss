@@ -166,7 +166,7 @@ describe("ThreeColumnLayout 第一栏分界限按布局自动联动（2026-11-25
 
 /**
  * 2026-12-23 用户需求：外观设置新增「第三栏白色背景」开关（contentPanelBackground，默认开 = 现状）。
- * 关闭时正文栏透明、去掉阴影，透出页面底色。
+ * 关闭时只把正文栏背景改透明，阴影保留，透出页面底色。
  */
 describe("ThreeColumnLayout 第三栏白色背景设置（contentPanelBackground）", () => {
   function renderLayout(props: Partial<ComponentProps<typeof ThreeColumnLayout>> = {}) {
@@ -195,21 +195,24 @@ describe("ThreeColumnLayout 第三栏白色背景设置（contentPanelBackground
     expect(panel?.className).toContain("sm:shadow-nf");
   });
 
-  it("关闭：经典三栏第三栏透明、无阴影", () => {
+  it("关闭：经典三栏第三栏透明，但保留圆角与 sm:shadow-nf 阴影", () => {
     setUISetting("contentPanelBackground", false);
     const { container } = renderLayout();
     const panel = container.querySelector("main > div");
     expect(panel?.className).toContain("bg-transparent");
     expect(panel?.className).not.toContain("bg-card");
-    expect(panel?.className).not.toContain("sm:shadow-nf");
+    expect(panel?.className).toContain("sm:shadow-nf");
+    expect(panel?.className).toContain("sm:rounded-[12.8px]");
   });
 
-  it("关闭：覆盖模式（coverList）正文卡片同样透明", () => {
+  it("关闭：覆盖模式（coverList）正文卡片同样透明并保留阴影", () => {
     setUISetting("contentPanelBackground", false);
     const { container } = renderLayout({ coverList: true });
     const panel = container.querySelector("main > div");
     expect(panel?.className).toContain("bg-transparent");
     expect(panel?.className).not.toContain("bg-card");
+    expect(panel?.className).toContain("sm:shadow-nf");
+    expect(panel?.className).toContain("sm:rounded-[12.8px]");
   });
 
   it("关闭时第三栏外层 <main> 仍保留 bg-background，只卡片本体透明", () => {

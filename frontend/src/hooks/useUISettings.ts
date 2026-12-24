@@ -177,9 +177,9 @@ export type UnreadStyle = "badge" | "dot" | "dim";
  */
 export type SidebarFeedAppearance = "default" | "name_and_site";
 /**
- * 视图切换器样式（2026-12-24 用户需求，默认 panel = 当前新版）：
- *   classic = 之前样式：桌面侧栏分段胶囊 + 移动端贴底通栏
- *   panel   = 目前样式：桌面「当前视图条 + 视图面板」+ 移动端悬浮胶囊
+ * 视图切换器样式（2026-12-24 用户需求，默认 classic = 经典）：
+ *   classic = 经典：桌面侧栏分段胶囊 + 移动端贴底通栏
+ *   panel   = 面板：桌面「当前视图条 + 视图面板」+ 移动端悬浮胶囊
  * 桌面与移动端共用这一个共享设置。
  */
 export type ViewSwitcherStyle = "classic" | "panel";
@@ -191,7 +191,7 @@ interface UISettings {
   /**
    * 第三栏（正文栏）白色背景（2026-12-23 用户需求，默认开 = 现状）：
    * 开 = 正文栏是一张 bg-card 白色圆角卡片（带阴影，浮在页面底色上）；
-   * 关 = 正文栏透明、去阴影，只透出页面底色。作用于桌面三栏/覆盖模式的正文卡片。
+   * 关 = 正文栏背景透明，阴影保留，透出页面底色。作用于桌面三栏/覆盖模式的正文卡片。
    */
   contentPanelBackground: boolean;
   /** 视图切换器样式（见 ViewSwitcherStyle）：桌面侧栏与移动端底栏共用。 */
@@ -821,7 +821,7 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
       if (value === "all" || value === "above") out[key] = value;
       continue;
     }
-    // 视图切换器样式：只认 classic / panel，脏值丢弃回落默认 panel。
+    // 视图切换器样式：只认 classic / panel，脏值丢弃回落默认 classic。
     if (key === "viewSwitcherStyle") {
       if (value === "classic" || value === "panel") out[key] = value;
       continue;
@@ -975,10 +975,10 @@ export const defaultUISettings: UISettings = {
   feedColWidth: 256,
   entryColWidth: 336,
   sidebarVisible: true,
-  // 第三栏（正文栏）白色卡片底：默认开 = 现状；关掉透出页面底色
+  // 第三栏（正文栏）白色卡片底：默认开 = 现状；关掉只把背景改透明，阴影保留
   contentPanelBackground: true,
-  // 视图切换器：默认目前样式（当前视图条 + 视图面板 / 悬浮胶囊）
-  viewSwitcherStyle: "panel",
+  // 视图切换器：默认经典（分段胶囊 / 贴底通栏）
+  viewSwitcherStyle: "classic",
   pictureLayout: "grid",
   gridStyle: "masonry",
   // 视频视图（issue #11）：默认 auto（原版按宽度自适应），不额外限宽

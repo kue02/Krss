@@ -11,7 +11,7 @@ import type { ContentType, ListViewType } from "@/types/api";
 import type { AppearanceViewType } from "@/types/settings";
 
 const uiState = vi.hoisted(() => ({
-  viewSwitcherStyle: "panel" as "panel" | "classic",
+  viewSwitcherStyle: "panel" as "panel" | "classic" | undefined,
 }));
 
 vi.mock("@/hooks/useUISettings", async (importOriginal) => ({
@@ -229,7 +229,15 @@ describe("ContentTypeSwitcher「当前视图条 + 视图面板」重做（2026-1
   });
 });
 
-describe("ContentTypeSwitcher 之前样式（分段胶囊，2026-12-24）", () => {
+describe("ContentTypeSwitcher 经典样式（分段胶囊，2026-12-24）", () => {
+  it("未设置/默认时按经典渲染（不是面板）", () => {
+    uiState.viewSwitcherStyle = undefined;
+    renderSwitcher(ALL_TYPES.slice(0, 5));
+    expect(screen.getByTestId("view-switcher-classic")).toBeTruthy();
+    expect(screen.queryByTestId("view-switcher-trigger")).toBeNull();
+    expect(screen.queryByTestId("view-switcher-board")).toBeNull();
+  });
+
   it("切回之前样式：渲染分段胶囊而不是当前视图条，选中项只保留原样高亮", () => {
     uiState.viewSwitcherStyle = "classic";
     const onSelect = vi.fn();

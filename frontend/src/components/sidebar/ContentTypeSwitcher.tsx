@@ -64,9 +64,9 @@ interface ContentTypeSwitcherProps {
  * - 这里只放内置内容类型 / 收藏；插件视图仍归分隔线之后的「插件」分组（行样式与
  *   侧栏「保存的筛选视图」同一套 `feedItemStyles`）。
  *
- * 2026-12-24：设置里可选「之前样式 / 目前样式」（viewSwitcherStyle）。
- * 之前样式回退到原 Nextflux 分段胶囊（窄屏/视图特别多时单行横滑），
- * 目前样式就是上面的当前视图条 + 视图面板；两种样式共用同一套插件分组。
+ * 2026-12-24：设置里可选「经典 / 面板」（viewSwitcherStyle，默认经典）。
+ * 经典回退到原 Nextflux 分段胶囊（窄屏/视图特别多时单行横滑），
+ * 面板就是上面的当前视图条 + 视图面板；两种样式共用同一套插件分组。
  */
 
 function ViewTriggerContent({
@@ -118,7 +118,7 @@ export function ContentTypeSwitcher({
 }: ContentTypeSwitcherProps) {
   const { t } = useTranslation();
   const viewSwitcherStyle = useUISettingKey("viewSwitcherStyle");
-  const isClassic = viewSwitcherStyle === "classic";
+  const isClassic = viewSwitcherStyle !== "panel";
   const [open, setOpen] = useState(false);
   const boardTitleId = useId();
 

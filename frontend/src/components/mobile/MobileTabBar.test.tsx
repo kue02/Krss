@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { MobileTabBar } from "./MobileTabBar";
 
 const uiState = vi.hoisted(() => ({
-  viewSwitcherStyle: "panel" as "panel" | "classic",
+  viewSwitcherStyle: "panel" as "panel" | "classic" | undefined,
 }));
 
 vi.mock("@/hooks/useUISettings", async (importOriginal) => ({
@@ -319,7 +319,19 @@ describe("MobileTabBar 收起逻辑", () => {
   });
 });
 
-describe("MobileTabBar 之前样式（贴底通栏，2026-12-24）", () => {
+describe("MobileTabBar 经典样式（贴底通栏，2026-12-24）", () => {
+  it("未设置/默认时按经典（贴底通栏）渲染，不是面板", () => {
+    uiState.viewSwitcherStyle = undefined;
+    setScrollY(0);
+    renderTabBar();
+    const nav = getNav();
+    expect(nav.getAttribute("data-style")).toBe("classic");
+    expect(nav.className).toContain("border-t");
+    expect(nav.className).not.toContain("rounded-2xl");
+    cleanup();
+    setScrollY(0);
+  });
+
   beforeEach(() => {
     uiState.viewSwitcherStyle = "classic";
     setScrollY(0);
