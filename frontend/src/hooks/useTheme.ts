@@ -358,8 +358,25 @@ if (typeof window !== "undefined") {
 // 不是用户操作；本标签页的 cached 可能比服务端旧，回推会覆盖别的设备 / 标签页更新过的选择。
 // 这里也不碰主题库（persist 只写 krss-theme / krss-light-theme / krss-dark-theme），
 // 所以不会再派发 IMPORTED_THEMES_CHANGED_EVENT 或 storage，不存在循环。
-if (typeof window !== "undefined") {
-  window.addEventListener(IMPORTED_THEMES_CHANGED_EVENT, () => {
+//
+// 这份监听**必须保证任何时刻只有一份**：Vite HMR（或测试里的 vi.resetModules()）重评本模块时，
+// 旧模块实例的闭包已经没了，光靠模块内变量摘不掉上一份 handler —— 两份监听各自校验各自的
+// cached，一次库变更就会回退两次、落盘两次、广播两次。这里把注销口挂在 window 上（跨模块实例
+// 可见），注册前先摘掉上一份。
+declare global {
+  interface Window {
+    /** useTheme 模块级自愈监听的单例注销口（模块被重评时先摘掉上一份）。 */
+    __krssUseThemeSelfHealDispose?: () => void;
+  }
+}
+
+function registerSelfHealListener(): void {
+  if (typeof window === "undefined") return;
+
+  // 重评本模块时上一份监听还挂在 window 上：先摘掉，保证只剩当前实例这一份。
+  window.__krssUseThemeSelfHealDispose?.();
+
+  const handler = () => {
     const lightTheme = isLightTheme(cached.lightTheme) ? cached.lightTheme : "light";
     const darkTheme = isDarkTheme(cached.darkTheme) ? cached.darkTheme : "dark";
     if (lightTheme === cached.lightTheme && darkTheme === cached.darkTheme) return;
@@ -368,6 +385,24 @@ if (typeof window !== "undefined") {
     persist(cached);
     applyTheme(cached);
     emitChange();
+  };
+
+  window.addEventListener(IMPORTED_THEMES_CHANGED_EVENT, handler);
+  const dispose = () => {
+    window.removeEventListener(IMPORTED_THEMES_CHANGED_EVENT, handler);
+    if (window.__krssUseThemeSelfHealDispose === dispose) {
+      delete window.__krssUseThemeSelfHealDispose;
+    }
+  };
+  window.__krssUseThemeSelfHealDispose = dispose;
+}
+
+registerSelfHealListener();
+
+// Vite HMR：模块被替换前先摘掉这份监听（新实例注册时还会再摘一次，双保险）。
+if (typeof window !== "undefined") {
+  import.meta.hot?.dispose(() => {
+    window.__krssUseThemeSelfHealDispose?.();
   });
 }
 

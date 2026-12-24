@@ -197,7 +197,11 @@ if (typeof window !== "undefined") {
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
     if (event.key !== null && event.key !== LS_KEYS.importedThemes.key) return;
-    if (event.storageArea && event.storageArea !== window.localStorage) return;
+    // 裸读 `window.localStorage` 在隐私模式 / 存储被禁用时会抛异常（与 libraryKeyPresent 同款风险），
+    // 改走 localStorageOrNull()。拿不到本地存储时**无从比对** storageArea：不能把它误判成
+    // 「不是 localStorage」而把合法事件丢掉 —— 照旧处理（与 storageArea 为 null 同一条分支）。
+    const store = localStorageOrNull();
+    if (store && event.storageArea && event.storageArea !== store) return;
     syncImportedThemeStyles();
     notifyImportedThemesChanged();
   });
