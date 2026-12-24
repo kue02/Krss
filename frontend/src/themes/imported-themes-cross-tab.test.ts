@@ -164,3 +164,75 @@ describe("远端覆盖整库", () => {
     }
   });
 });
+
+describe("跨标签页：storageArea 过滤（同源 iframe 的 sessionStorage 与本库无关）", () => {
+  it("同源 iframe 写 sessionStorage（同名键）→ 不读整库、不广播", () => {
+    upsertImportedTheme(theme("vsc-a", "acme.a"));
+    expect(importedThemeSources().has("acme.a")).toBe(true);
+
+    const broadcasts = countBroadcasts();
+    const getItem = vi.spyOn(Storage.prototype, "getItem");
+    try {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: LS_KEYS.importedThemes.key,
+          storageArea: window.sessionStorage,
+        }),
+      );
+
+      expect(broadcasts.count()).toBe(0);
+      // 整库一次都没读（过滤发生在读库之前）
+      expect(
+        getItem.mock.calls.filter(([key]) => key === LS_KEYS.importedThemes.key),
+      ).toHaveLength(0);
+      expect(importedThemeSources().has("acme.a")).toBe(true);
+    } finally {
+      getItem.mockRestore();
+      broadcasts.stop();
+    }
+  });
+
+  it("同源 iframe 清空 sessionStorage（`event.key === null`）→ 同样不广播", () => {
+    upsertImportedTheme(theme("vsc-a", "acme.a"));
+
+    const broadcasts = countBroadcasts();
+    try {
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: null, storageArea: window.sessionStorage }),
+      );
+      expect(broadcasts.count()).toBe(0);
+      expect(importedThemeSources().has("acme.a")).toBe(true);
+    } finally {
+      broadcasts.stop();
+    }
+  });
+
+  it("storageArea 为 null（手工构造的事件）→ 照旧广播", () => {
+    upsertImportedTheme(theme("vsc-a", "acme.a"));
+
+    const broadcasts = countBroadcasts();
+    try {
+      storageEventFromOtherTab(LS_KEYS.importedThemes.key);
+      expect(broadcasts.count()).toBe(1);
+    } finally {
+      broadcasts.stop();
+    }
+  });
+
+  it("storageArea 是 localStorage → 照旧广播（不能误伤真跨标签页）", () => {
+    upsertImportedTheme(theme("vsc-a", "acme.a"));
+
+    const broadcasts = countBroadcasts();
+    try {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: LS_KEYS.importedThemes.key,
+          storageArea: window.localStorage,
+        }),
+      );
+      expect(broadcasts.count()).toBe(1);
+    } finally {
+      broadcasts.stop();
+    }
+  });
+});
