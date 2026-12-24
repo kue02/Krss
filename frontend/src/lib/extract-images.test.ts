@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { extractImagesFromHtml, getEntryImages } from "./extract-images";
+import {
+  extractImagesFromHtml,
+  getEntryImageSources,
+  getEntryImages,
+} from "./extract-images";
 
 describe("extract-images", () => {
   describe("extractImagesFromHtml", () => {
@@ -110,6 +114,42 @@ describe("extract-images", () => {
       const result = extractImagesFromHtml(html);
       expect(result).toHaveLength(1);
       expect(result[0]).toBe("https://example.com/valid.jpg");
+    });
+  });
+
+  describe("getEntryImageSources", () => {
+    it("缩略图排第一，正文图按出现顺序去重（不套代理）", () => {
+      const html =
+        '<img src="https://example.com/a.jpg"><img src="https://example.com/b.jpg"><img src="https://example.com/a.jpg">';
+      expect(
+        getEntryImageSources("https://example.com/thumb.jpg", html),
+      ).toEqual([
+        "https://example.com/thumb.jpg",
+        "https://example.com/a.jpg",
+        "https://example.com/b.jpg",
+      ]);
+    });
+
+    it("与 getEntryImages 的顺序一一对应（展开成多格时下标对得上灯箱）", () => {
+      const html = '<img src="https://example.com/b.jpg">';
+      const sources = getEntryImageSources(
+        "https://example.com/thumb.jpg",
+        html,
+      );
+      const proxied = getEntryImages(
+        "https://example.com/thumb.jpg",
+        html,
+        "https://example.com/post",
+      );
+      expect(proxied).toHaveLength(sources.length);
+      expect(proxied[0]).toContain("/api/proxy/image/");
+    });
+
+    it("没有缩略图只返回正文图；没有图返回空数组", () => {
+      expect(
+        getEntryImageSources(undefined, '<img src="https://example.com/a.jpg">'),
+      ).toEqual(["https://example.com/a.jpg"]);
+      expect(getEntryImageSources(undefined, "<p>No images</p>")).toEqual([]);
     });
   });
 

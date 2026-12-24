@@ -48,7 +48,7 @@ vi.mock("@virtuoso.dev/masonry", () => ({
       style={{ overflowY: "auto", height: 400, ...style }}
     >
       {data.slice(0, mockVisibleEntryCount.value).map((item, index) => (
-        <ItemContent key={item.entry.id} data={item} index={index} />
+        <ItemContent key={`${item.entry.id}-${index}`} data={item} index={index} />
       ))}
     </div>
   ),
@@ -109,8 +109,35 @@ vi.mock("@/stores/image-dimensions-store", () => ({
 }));
 
 vi.mock("./PictureItem", () => ({
-  PictureItem: ({ entry }: { entry: Entry }) => (
-    <div data-testid={`picture-item-${entry.id}`}>{entry.title}</div>
+  PictureItem: ({
+    entry,
+    imageUrl,
+    imageIndex,
+    stackCount,
+  }: {
+    entry: Entry;
+    imageUrl?: string;
+    imageIndex?: number;
+    stackCount?: number;
+  }) => (
+    <div
+      data-testid={`picture-item-${entry.id}`}
+      data-image-url={imageUrl}
+      data-image-index={imageIndex}
+      data-stack-count={stackCount}
+    >
+      {entry.title}
+    </div>
+  ),
+}));
+
+vi.mock("@/components/picture-hover/PictureHoverList", () => ({
+  PictureHoverList: ({ items }: { items: Array<{ entry: Entry }> }) => (
+    <div data-testid="picture-hover-list">
+      {items.map((item) => (
+        <div key={item.entry.id} data-testid={`hover-item-${item.entry.id}`} />
+      ))}
+    </div>
   ),
 }));
 
@@ -863,6 +890,85 @@ describe("PictureMasonry scroll mark read", () => {
         delete (HTMLElement.prototype as { scrollHeight?: number })
           .scrollHeight;
       }
+    }
+  });
+
+  it("多图叠加开（默认）：多图条目只占一格并带 stackCount；单图条目不带", () => {
+    const single = makeEntry("s");
+    const multi = {
+      ...makeEntry("m"),
+      content:
+        '<img src="https://example.com/m-2.jpg"><img src="https://example.com/m-3.jpg">',
+    };
+    mockEntries([single, multi]);
+
+    render(<PictureMasonry {...defaultProps} />);
+
+    expect(screen.getAllByTestId("picture-item-s")).toHaveLength(1);
+    expect(screen.getAllByTestId("picture-item-m")).toHaveLength(1);
+    const singleItem = screen.getByTestId("picture-item-s");
+    expect(singleItem.getAttribute("data-stack-count")).toBeNull();
+    const multiItem = screen.getByTestId("picture-item-m");
+    expect(multiItem.getAttribute("data-stack-count")).toBe("3");
+    expect(multiItem.getAttribute("data-image-url")).toBe(
+      "https://example.com/m.jpg",
+    );
+    expect(multiItem.getAttribute("data-image-index")).toBe("0");
+  });
+
+  it("多图叠加关：条目的每张图片逐张单独占一格，下标与灯箱顺序一致", () => {
+    setUISetting("pictureMultiStack", false);
+    try {
+      const multi = {
+        ...makeEntry("m"),
+        content:
+          '<img src="https://example.com/m-2.jpg"><img src="https://example.com/m-3.jpg">',
+      };
+      mockEntries([multi]);
+
+      render(<PictureMasonry {...defaultProps} />);
+
+      const tiles = screen.getAllByTestId("picture-item-m");
+      expect(tiles).toHaveLength(3);
+      expect(tiles.map((tile) => tile.getAttribute("data-image-url"))).toEqual([
+        "https://example.com/m.jpg",
+        "https://example.com/m-2.jpg",
+        "https://example.com/m-3.jpg",
+      ]);
+      expect(
+        tiles.map((tile) => tile.getAttribute("data-image-index")),
+      ).toEqual(["0", "1", "2"]);
+      for (const tile of tiles) {
+        expect(tile.getAttribute("data-stack-count")).toBeNull();
+      }
+    } finally {
+      setUISetting("pictureMultiStack", true);
+    }
+  });
+
+  it("多图叠加关也不影响悬停大图档：仍一条目一项", () => {
+    setUISetting("pictureMultiStack", false);
+    setUISetting("pictureLayout", "hover");
+    setUISetting("experimentalFeaturesEnabled", true);
+    setUISetting("experimentalPictureHover", true);
+    try {
+      const multi = {
+        ...makeEntry("m"),
+        content:
+          '<img src="https://example.com/m-2.jpg"><img src="https://example.com/m-3.jpg">',
+      };
+      mockEntries([multi]);
+
+      render(<PictureMasonry {...defaultProps} />);
+
+      // hover 档不渲染 PictureItem 格子（走 PictureHoverList），仍按「一条目一项」传
+      expect(screen.queryAllByTestId("picture-item-m")).toHaveLength(0);
+      expect(screen.getAllByTestId("hover-item-m")).toHaveLength(1);
+    } finally {
+      setUISetting("pictureMultiStack", true);
+      setUISetting("pictureLayout", "grid");
+      setUISetting("experimentalFeaturesEnabled", false);
+      setUISetting("experimentalPictureHover", false);
     }
   });
 });

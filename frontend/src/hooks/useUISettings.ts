@@ -220,6 +220,14 @@ interface UISettings {
    */
   gridStyle: "masonry" | "square";
   /**
+   * 图片视图「多图叠加」（默认开）：
+   *  - true：多条图片的条目在瀑布流/网格里叠成一摞（照片叠层 + 张数角标），
+   *    点击进灯箱左右切换查看该条目的全部图片；
+   *  - false：条目的所有图片逐张单独占一个格子铺进瀑布流。
+   * 只作用于图片视图的网格档（masonry / square 两种样式都走 VirtuosoMasonry）。
+   */
+  pictureMultiStack: boolean;
+  /**
    * 视频视图（issue #11）：每行显示几列。
    * - auto（默认）= 原版按宽度断点自适应（sm 2 / lg 3 / xl 4），卡片铺满列宽；
    * - 2/3/4/5/6 = 直选固定列数，单卡最大 360px、少列居中，避免两张巨卡。
@@ -624,6 +632,8 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "experimentalArticleHover",
   "experimentalArticleRows",
   "gridStyle",
+  // 图片视图「多图叠加」：开关一按瀑布流当场在「叠成一摞 / 逐张铺开」之间切换，不必弹「已保存」
+  "pictureMultiStack",
   "videoColumns",
   "videoLayout",
   "hoverRowHeight",
@@ -971,6 +981,8 @@ export const defaultUISettings: UISettings = {
   viewSwitcherStyle: "panel",
   pictureLayout: "grid",
   gridStyle: "masonry",
+  // 多图叠加：默认开（保持一条目一格，多图叠成一摞）；关掉则每条图片单独占一格
+  pictureMultiStack: true,
   // 视频视图（issue #11）：默认 auto（原版按宽度自适应），不额外限宽
   videoColumns: "auto",
   // 视频视图布局：默认网格（原版观感），可切「横向列表（每行一个）」。

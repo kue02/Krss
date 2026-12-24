@@ -128,6 +128,18 @@ export function Lightbox() {
   const [iconError, setIconError] = useState(false);
   const showIcon = feed?.iconPath && !iconError;
 
+  /**
+   * 底部缩略图画廊：多图条目在底部显示全部图片，当前张高亮。
+   * 切图（箭头 / 滑动 / 点缩略图）时把当前缩略图滚进可视区居中。
+   */
+  const activeThumbRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!isOpen || images.length <= 1) return;
+    const node = activeThumbRef.current;
+    if (!node || typeof node.scrollIntoView !== "function") return;
+    node.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [isOpen, images, currentIndex, entry?.id]);
+
   // Mark entry as read when lightbox opens
   // This is done here instead of in PictureItem to avoid race condition
   // when unreadOnly filter is enabled (list item would disappear before lightbox opens)
@@ -813,6 +825,51 @@ export function Lightbox() {
               onClick={(e) => e.stopPropagation()}
             >
               <div className="mx-auto max-w-3xl">
+                {/* 多图条目：底部缩略图画廊（全部图片一排，当前张高亮，点任意一张直达） */}
+                {images.length > 1 && (
+                  <div
+                    data-testid="lightbox-thumb-strip"
+                    className="mb-3 flex gap-1.5 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  >
+                    {images.map((src, index) => {
+                      const active = index === currentIndex;
+                      return (
+                        <button
+                          key={`${src}-${index}`}
+                          type="button"
+                          ref={active ? activeThumbRef : undefined}
+                          data-testid={`lightbox-thumb-${index}`}
+                          data-active={active ? "true" : undefined}
+                          aria-label={t("entry.image_thumb_index", {
+                            index: index + 1,
+                            total: images.length,
+                          })}
+                          aria-current={active ? "true" : undefined}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setIndex(index);
+                            emblaApi?.scrollTo(index);
+                          }}
+                          className={cn(
+                            "relative h-11 w-11 shrink-0 overflow-hidden bg-white/10 transition-opacity duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:h-12 sm:w-12",
+                            active
+                              ? "ring-2 ring-white"
+                              : "opacity-55 hover:opacity-100",
+                          )}
+                        >
+                          <AuthedImage
+                            src={src}
+                            alt=""
+                            draggable={false}
+                            loading="lazy"
+                            className="size-full object-cover"
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {/* Source and time */}
                 <div className="mb-2 flex items-center gap-2 text-sm text-white/60">
                   {showIcon ? (

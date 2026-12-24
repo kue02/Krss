@@ -34,7 +34,8 @@ import {
   resolveGridStyle,
   resolveExperimentalLayoutVisibility,
 } from "@/hooks/useUISettings";
-import { getEntryImages } from "@/lib/extract-images";
+import { getEntryImageSources } from "@/lib/extract-images";
+import { getProxiedImageUrl } from "@/lib/image-proxy";
 import { EntryListHeader } from "@/components/entry-list/EntryListHeader";
 import { MobileDocumentHeader } from "@/components/layout/MobileDocumentHeader";
 import { useEntryListScrollSurface } from "@/components/entry-list/scroll-surface";
@@ -64,6 +65,12 @@ interface PictureMasonryProps {
 interface MasonryItem {
   entry: Entry;
   feed?: Feed;
+  /** 这一格展示的原图（未代理，交给 PictureItem 再拼代理地址）；缺省 = entry.thumbnailUrl */
+  imageUrl?: string;
+  /** 这一格对应条目图集里的下标（点击开灯箱从这张开始） */
+  imageIndex: number;
+  /** 多图叠加开启且条目多图时 = 图片张数（渲染叠层 + 张数角标） */
+  stackCount?: number;
 }
 
 function getSelectionKey(selection: SelectionType): string {
@@ -149,6 +156,8 @@ export function PictureMasonry({
   const resolvedLayout: "grid" | "hover" | "wall" =
     resolvePictureLayout(pictureLayout);
   const gridStyle = resolveGridStyle(pictureLayout, useUISettingKey("gridStyle"));
+  /** 多图叠加（默认开）：网格档下 开 = 多图条目叠成一摞；关 = 每条图片逐张铺开 */
+  const pictureMultiStack = useUISettingKey("pictureMultiStack");
   const isGrid = resolvedLayout === "grid" && gridStyle === "square";
   /** 第三档：hover-img（复用 obsidianui 组件），走普通列表而不是瀑布流虚拟滚动 */
   const isHover = resolvedLayout === "hover";
@@ -243,6 +252,22 @@ export function PictureMasonry({
 
   const entries = useMemo(() => flattenUniqueEntries(data?.pages), [data]);
 
+  /** 只对网格档（VirtuosoMasonry）生效：hover / 照片墙仍按「一条目一项」 */
+  const stackMultiImage =
+    resolvedLayout === "grid" && pictureMultiStack !== false;
+
+  /**
+   * 每个条目的原始图片列表（缩略图第一，其后正文图去重）：
+   * 解析一次，供「叠加 / 逐张铺开」与灯箱画廊共用，避免同一条目反复 DOMParser。
+   */
+  const entrySources = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const entry of entries) {
+      map.set(entry.id, getEntryImageSources(entry.thumbnailUrl, entry.content));
+    }
+    return map;
+  }, [entries]);
+
   const filterKey = useMemo(
     () => `${getSelectionKey(selection)}-${unreadOnly}`,
     [selection, unreadOnly],
@@ -273,24 +298,48 @@ export function PictureMasonry({
     clearFailed();
   }, [filterKey, clearFailed]);
 
-  // Load cached dimensions from IndexedDB
+  const items: MasonryItem[] = useMemo(() => {
+    const next: MasonryItem[] = [];
+    for (const entry of entries) {
+      const feed = feedsMap.get(entry.feedId);
+      const sources = entrySources.get(entry.id) ?? [];
+      // hover / 照片墙：保持一条目一项（各自内部自己铺全部图片）
+      if (resolvedLayout !== "grid") {
+        next.push({ entry, feed, imageIndex: 0 });
+        continue;
+      }
+      if (stackMultiImage) {
+        // 多图叠加开：一条目一格，多图叠成一摞
+        next.push({
+          entry,
+          feed,
+          imageUrl: sources[0],
+          imageIndex: 0,
+          stackCount: sources.length > 1 ? sources.length : undefined,
+        });
+        continue;
+      }
+      // 多图叠加关：条目的每张图片单独占一格
+      if (sources.length === 0) {
+        next.push({ entry, feed, imageIndex: 0 });
+        continue;
+      }
+      sources.forEach((src, index) => {
+        next.push({ entry, feed, imageUrl: src, imageIndex: index });
+      });
+    }
+    return next;
+  }, [entries, feedsMap, entrySources, resolvedLayout, stackMultiImage]);
+
+  // Load cached dimensions from IndexedDB（包含多图展开后的正文图片）
   useEffect(() => {
-    const srcs = entries
-      .map((entry) => entry.thumbnailUrl)
+    const srcs = items
+      .map((item) => item.imageUrl)
       .filter((url): url is string => !!url);
     if (srcs.length > 0) {
       loadFromDB(srcs);
     }
-  }, [entries, loadFromDB]);
-
-  const items: MasonryItem[] = useMemo(
-    () =>
-      entries.map((entry) => ({
-        entry,
-        feed: feedsMap.get(entry.feedId),
-      })),
-    [entries, feedsMap],
-  );
+  }, [items, loadFromDB]);
 
   /**
    * hover 档的 R18 保护：这一档直接把条目标题与正文原图铺出来（PictureHoverList
@@ -323,18 +372,16 @@ export function PictureMasonry({
    */
   const gallery = useMemo(
     () =>
-      items
-        .map(({ entry, feed }) => ({
-          entry,
-          feed,
-          images: getEntryImages(
-            entry.thumbnailUrl,
-            entry.content,
-            entry.url ?? undefined,
-          ),
-        }))
+      entries
+        .map((entry) => {
+          const feed = feedsMap.get(entry.feedId);
+          const images = (entrySources.get(entry.id) ?? []).map((src) =>
+            getProxiedImageUrl(src, entry.url ?? undefined),
+          );
+          return { entry, feed, images };
+        })
         .filter((item) => item.images.length > 0),
-    [items],
+    [entries, feedsMap, entrySources],
   );
 
   const MasonryItemContent = useCallback(
@@ -346,6 +393,9 @@ export function PictureMasonry({
             <PictureItem
               entry={item.entry}
               feed={item.feed}
+              imageUrl={item.imageUrl}
+              imageIndex={item.imageIndex}
+              stackCount={item.stackCount}
               square={isGrid}
               gallery={gallery}
               onSelectFeedFromEntry={onSelectFeedFromEntry}
@@ -582,7 +632,7 @@ export function PictureMasonry({
              重建内部项，换 ItemContent（新的 useCallback）它不理会 —— 表现为改了「网格 · 样式」
              后已挂载的卡片不变，必须刷新整页才生效。带上样式即强制重建。 */
           <VirtuosoMasonry
-            key={`${filterKey}-${resolvedLayout}-${gridStyle}`}
+            key={`${filterKey}-${resolvedLayout}-${gridStyle}-${stackMultiImage ? "stack" : "flat"}`}
             data={items}
             columnCount={currentColumn}
             ItemContent={MasonryItemContent}

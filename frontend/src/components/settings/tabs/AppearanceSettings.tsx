@@ -795,6 +795,8 @@ export function AppearanceSettings() {
   };
   const resolvedPictureLayout = resolvePictureLayout(pictureLayout);
   const gridStyle = resolveGridStyle(pictureLayout, useUISettingKey("gridStyle"));
+  /** 图片视图「多图叠加」：开 = 多图条目叠成一摞；关 = 每条图片逐张铺进瀑布流 */
+  const pictureMultiStack = useUISettingKey("pictureMultiStack");
   /** 29-1：通知视图正文放哪儿（false = 卡片内现状 / true = 悬停浮块） */
   const notificationBodyOnHoverRaw = useUISettingKey("notificationBodyOnHover");
   const notificationBodyOnHover = notificationBodyOnHoverRaw ?? false;
@@ -2079,6 +2081,27 @@ export function AppearanceSettings() {
                           value: "square",
                           label: t("appearance_view.grid_style_square"),
                         },
+                      ]}
+                    />
+                  </SettingRow>
+                )}
+                {/* 图片视图 · 多图叠加：只作用于网格档（瀑布流 / 正方格都走 VirtuosoMasonry）。
+                    开 = 多图条目叠成一摞 + 张数角标，点击进灯箱左右切图；
+                    关 = 条目的每张图片单独占一格铺进瀑布流。 */}
+                {view === "picture" && resolvedPictureLayout === "grid" && (
+                  <SettingRow
+                    label={t("appearance_view.picture_multi_stack")}
+                    hint={t("appearance_view.picture_multi_stack_hint")}
+                  >
+                    <SegmentedControl
+                      className="shrink-0"
+                      value={pictureMultiStack ? "on" : "off"}
+                      onValueChange={(value) =>
+                        setUISetting("pictureMultiStack", value === "on")
+                      }
+                      options={[
+                        { value: "off", label: t("appearance_view.off") },
+                        { value: "on", label: t("appearance_view.on") },
                       ]}
                     />
                   </SettingRow>
