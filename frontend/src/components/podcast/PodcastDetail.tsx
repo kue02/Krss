@@ -15,7 +15,7 @@ import {
 import { Tabs } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
-import { stripHtml } from "@/lib/html-utils";
+import { htmlToReadableText } from "@/lib/html-utils";
 import { isSafeUrl } from "@/lib/url";
 import { resolveEntryAutoTranslate } from "@/lib/auto-translate";
 import { useEntry, useMarkAsRead, useMarkAsStarred } from "@/hooks/useEntries";
@@ -134,7 +134,7 @@ export function PodcastDetail({
 
   const description = useMemo(() => {
     const raw = combinedTranslatedContent || baseContent || entry?.content || "";
-    return stripHtml(raw).trim();
+    return htmlToReadableText(raw);
   }, [combinedTranslatedContent, baseContent, entry?.content]);
 
   const title =

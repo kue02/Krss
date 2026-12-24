@@ -10,6 +10,7 @@ import {
   LocateFixed,
   Play,
   RefreshCw,
+  Rss,
   Settings,
   SlidersHorizontal,
   Sparkles,
@@ -826,19 +827,29 @@ export function PodcastTranscriptPanel({
       >
         <ToggleButton
           id="feed"
-          className="h-7 rounded-full px-2 text-[11px] whitespace-nowrap"
+          className="h-7 gap-1 rounded-full px-2 text-[11px] whitespace-nowrap"
         >
+          <Rss className="size-3.5 shrink-0" aria-hidden="true" />
           {t("podcast.transcript_source_feed")}
         </ToggleButton>
         <ToggleButton
           id="generated"
-          className="h-7 rounded-full px-2 text-[11px] whitespace-nowrap"
+          className="h-7 gap-1 rounded-full px-2 text-[11px] whitespace-nowrap"
         >
+          <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
           {t("podcast.transcript_source_generated")}
         </ToggleButton>
       </ToggleButtonGroup>
     ) : transcript ? (
-      <Chip variant="tertiary" className="text-[11px] whitespace-nowrap">
+      <Chip
+        variant="tertiary"
+        className="inline-flex items-center gap-1 text-[11px] whitespace-nowrap"
+      >
+        {transcript.source === "feed" ? (
+          <Rss className="size-3.5 shrink-0" aria-hidden="true" />
+        ) : (
+          <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
+        )}
         {sourceLabel}
       </Chip>
     ) : null;

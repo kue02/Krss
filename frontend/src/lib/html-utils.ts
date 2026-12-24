@@ -64,3 +64,107 @@ export function stripHtml(html: string): string {
   stripCacheChars += html.length;
   return result;
 }
+
+type ReadableBlock = { kind: "paragraph" | "list-item"; text: string };
+
+function collectReadableBlocks(node: Node, blocks: ReadableBlock[]) {
+  if (node.nodeType === Node.TEXT_NODE) {
+    const text = (node.textContent ?? "").replace(/\s+/g, " ");
+    if (!text) return;
+    const last = blocks[blocks.length - 1];
+    if (last) {
+      last.text += text;
+    } else {
+      blocks.push({ kind: "paragraph", text });
+    }
+    return;
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return;
+
+  const element = node as Element;
+  const tag = element.tagName.toUpperCase();
+
+  if (tag === "BR") {
+    blocks.push({ kind: "paragraph", text: "" });
+    return;
+  }
+  if (tag === "LI") {
+    const before = blocks.length;
+    blocks.push({ kind: "list-item", text: "" });
+    element.childNodes.forEach((child) => collectReadableBlocks(child, blocks));
+    const created = blocks[before];
+    if (blocks.length === before + 1 && created && created.text.trim() === "") {
+      blocks.pop();
+    }
+    return;
+  }
+  if (
+    tag === "P" ||
+    tag === "DIV" ||
+    tag === "SECTION" ||
+    tag === "ARTICLE" ||
+    tag === "BLOCKQUOTE" ||
+    tag === "PRE" ||
+    tag === "UL" ||
+    tag === "OL" ||
+    tag === "H1" ||
+    tag === "H2" ||
+    tag === "H3" ||
+    tag === "H4" ||
+    tag === "H5" ||
+    tag === "H6" ||
+    tag === "TABLE" ||
+    tag === "TR"
+  ) {
+    blocks.push({ kind: "paragraph", text: "" });
+    element.childNodes.forEach((child) => collectReadableBlocks(child, blocks));
+    return;
+  }
+  element.childNodes.forEach((child) => collectReadableBlocks(child, blocks));
+}
+
+/**
+ * 把订阅源正文 HTML 转成可读纯文本：保留段落空行、列表项换行与 `•` 前缀。
+ * 和 `stripHtml` 的区别：`stripHtml` 把所有节点拼成连续文本，适合摘要/搜索；
+ * 这里用于正文/播客简介展示，不能把整篇内容压成一堵墙。
+ */
+export function htmlToReadableText(html: string): string {
+  if (!html) return "";
+  if (!html.includes("<")) {
+    return html.replace(/\r\n?/g, "\n").trim();
+  }
+
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc
+    .querySelectorAll(NON_CONTENT_TAG_SELECTOR)
+    .forEach((element) => element.remove());
+
+  const blocks: ReadableBlock[] = [];
+  doc.body.childNodes.forEach((child) => collectReadableBlocks(child, blocks));
+
+  const cleaned: ReadableBlock[] = [];
+  for (const block of blocks) {
+    const text = block.text.replace(/[ \t]+/g, " ").trim();
+    if (!text) continue;
+    if (block.kind === "list-item") {
+      cleaned.push({ kind: "list-item", text: `• ${text}` });
+    } else {
+      cleaned.push({ kind: "paragraph", text });
+    }
+  }
+
+  let result = "";
+  cleaned.forEach((block, index) => {
+    if (index === 0) {
+      result = block.text;
+      return;
+    }
+    const prev = cleaned[index - 1];
+    const tightJoin =
+      prev !== undefined &&
+      block.kind === "list-item" &&
+      (prev.kind === "list-item" || prev.text.endsWith(":"));
+    result += `${tightJoin ? "\n" : "\n\n"}${block.text}`;
+  });
+  return result;
+}
