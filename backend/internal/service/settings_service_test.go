@@ -203,12 +203,31 @@ func TestSettingsService_AppearanceSettings_Validate(t *testing.T) {
 
 	settings, err := svc.GetAppearanceSettings(context.Background())
 	require.NoError(t, err)
-	// issue #13：老库已保存的列表没有 podcast，读取时补在末尾。
-	require.Len(t, settings.ContentTypes, 4)
+	// GET 不再自动补回 podcast / recommended：按 PUT 的去重顺序原样返回。
+	require.Len(t, settings.ContentTypes, 3)
 	require.Equal(t, "picture", settings.ContentTypes[0])
 	require.Equal(t, "article", settings.ContentTypes[1])
 	require.Equal(t, "video", settings.ContentTypes[2])
-	require.Equal(t, "podcast", settings.ContentTypes[3])
+}
+
+func TestSettingsService_AppearanceSettings_PreservesOrder(t *testing.T) {
+	repo := newSettingsRepoStub()
+	svc := service.NewSettingsService(repo, ai.NewRateLimiter(0))
+
+	// 含 podcast / recommended 时保持用户保存的顺序，不被重排；隐藏后 GET 也不会补回。
+	require.NoError(t, svc.SetAppearanceSettings(context.Background(), &service.AppearanceSettings{
+		ContentTypes: []string{"recommended", "video", "podcast", "article"},
+	}))
+	settings, err := svc.GetAppearanceSettings(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, []string{"recommended", "video", "podcast", "article"}, settings.ContentTypes)
+
+	require.NoError(t, svc.SetAppearanceSettings(context.Background(), &service.AppearanceSettings{
+		ContentTypes: []string{"video", "article"},
+	}))
+	settings, err = svc.GetAppearanceSettings(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, []string{"video", "article"}, settings.ContentTypes)
 }
 
 func TestSettingsService_GetNetworkSettings_StoredValues(t *testing.T) {
