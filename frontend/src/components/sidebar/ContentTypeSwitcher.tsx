@@ -192,7 +192,7 @@ export function ContentTypeSwitcher({
       el.removeEventListener("scroll", update);
       ro?.disconnect();
     };
-  }, [classicWrap, visibleCount]);
+  }, [classicWrap, classicRail, isClassic, visibleCount]);
   const triggerLabel = t("content_type.switch_view_label", {
     // 名称里带上笔数，读屏聚焦触发条时不会漏掉未读计数
     name: pluginActive ? activePlugin.label : `${activeLabel} ${activeCount}`,

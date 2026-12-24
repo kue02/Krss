@@ -296,6 +296,72 @@ describe("ContentTypeSwitcher 之前样式（分段胶囊，2026-12-24）", () =
     expect(screen.queryByTestId("view-switcher-arrow-right")).toBeNull();
   });
 
+  it("设置从 panel 异步加载切到 classic：8 项 rail 右侧箭头立即显示（回归：effect 漏依赖 isClassic）", () => {
+    uiState.viewSwitcherStyle = "panel";
+    uiState.viewSwitcherOverflow = "scroll";
+
+    // jsdom 下 scrollWidth/clientWidth 恒为 0；临时在原型上给固定溢出尺寸，
+    // 让 classic 挂载时 effect 的首次计算就能读到真实宽度。
+    const proto = HTMLDivElement.prototype;
+    Object.defineProperty(proto, "scrollWidth", {
+      configurable: true,
+      get: () => 404,
+    });
+    Object.defineProperty(proto, "clientWidth", {
+      configurable: true,
+      get: () => 248,
+    });
+    try {
+      const { rerender } = render(
+        <ContentTypeSwitcher
+          contentType="article"
+          counts={counts}
+          recommendedCount={77}
+          onSelect={() => {}}
+          visibleViewTypes={DEFAULT_EIGHT}
+          favoritesActive={false}
+          favoritesCount={19}
+          onSelectFavorites={() => {}}
+        />,
+      );
+      // 初始 panel：无 classic 轨道与箭头
+      expect(screen.queryByTestId("view-switcher-classic")).toBeNull();
+
+      // 设置异步加载完成：从 panel 切到 classic
+      uiState.viewSwitcherStyle = "classic";
+      rerender(
+        <ContentTypeSwitcher
+          contentType="article"
+          counts={counts}
+          recommendedCount={77}
+          onSelect={() => {}}
+          visibleViewTypes={DEFAULT_EIGHT}
+          favoritesActive={false}
+          favoritesCount={19}
+          onSelectFavorites={() => {}}
+        />,
+      );
+      const classic = screen.getByTestId("view-switcher-classic");
+      expect(classic.getAttribute("data-layout")).toBe("rail");
+      // 进入 classic 即按真实宽度计算，无需手动滚动：右侧箭头立即出现
+      const rightArrow = screen.getByTestId("view-switcher-arrow-right");
+      expect(rightArrow.className).toContain("pointer-events-none");
+      expect(screen.queryByTestId("view-switcher-arrow-left")).toBeNull();
+
+      // 滚动后方向更新仍正常（max = 404 - 248 = 156，中间位置 78）
+      Object.defineProperty(classic, "scrollLeft", {
+        value: 78,
+        configurable: true,
+      });
+      fireEvent.scroll(classic);
+      expect(screen.getByTestId("view-switcher-arrow-left")).toBeTruthy();
+      expect(screen.getByTestId("view-switcher-arrow-right")).toBeTruthy();
+    } finally {
+      delete (proto as unknown as Record<string, unknown>).scrollWidth;
+      delete (proto as unknown as Record<string, unknown>).clientWidth;
+    }
+  });
+
   it("wrap 模式下 >6 项：自动换行多行，全部显示、不出横滑箭头", () => {
     uiState.viewSwitcherStyle = "classic";
     uiState.viewSwitcherOverflow = "wrap";

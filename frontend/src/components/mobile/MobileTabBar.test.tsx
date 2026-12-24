@@ -325,6 +325,23 @@ describe("MobileTabBar 收起逻辑", () => {
     expect(onSelect).toHaveBeenCalledWith("picture");
   });
 
+  it("挂载时把底栏实际高度写入 CSS 变量供正文底部留白，卸载后清除", () => {
+    const { unmount } = render(
+      <MobileTabBar
+        contentType="article"
+        visibleViewTypes={["article", "video"]}
+        onSelect={() => {}}
+      />,
+    );
+    expect(
+      document.documentElement.style.getPropertyValue("--mobile-tab-bar-h"),
+    ).toMatch(/px$/);
+    unmount();
+    expect(
+      document.documentElement.style.getPropertyValue("--mobile-tab-bar-h"),
+    ).toBe("");
+  });
+
   it("推荐按配置顺序出现；推荐被隐藏时不渲染推荐 tab", () => {
     render(
       <MobileTabBar
@@ -472,6 +489,10 @@ describe("MobileTabBar 换行模式（viewSwitcherOverflow=wrap）", () => {
       expect(tab.className).toContain("w-14");
       expect(tab.className).toContain("shrink-0");
     }
+    // 折行变高后，底栏高度仍经 CSS 变量同步给正文底部留白
+    expect(
+      document.documentElement.style.getPropertyValue("--mobile-tab-bar-h"),
+    ).toMatch(/px$/);
   });
 
   it("classic 底栏：8 项自动折行多行全部可见，不再横滑", () => {
@@ -491,6 +512,9 @@ describe("MobileTabBar 换行模式（viewSwitcherOverflow=wrap）", () => {
     expect(tablist.className).toContain("flex-wrap");
     expect(scroller.className).not.toContain("overflow-x-auto");
     expect(screen.getAllByRole("tab")).toHaveLength(8);
+    expect(
+      document.documentElement.style.getPropertyValue("--mobile-tab-bar-h"),
+    ).toMatch(/px$/);
   });
 
   it("换行模式下隐藏项不渲染，剩余顺序跟随配置", () => {
