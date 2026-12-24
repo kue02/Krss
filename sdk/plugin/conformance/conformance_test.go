@@ -427,3 +427,22 @@ func TestRun_裁空白不放宽(t *testing.T) {
 		require.Contains(t, report.Error(), "会被宿主丢弃")
 	})
 }
+
+// TestRun_带空白的network声明按裁后词判 宿主按裁过的词认 network（DeclaresPermission / 授权链路），
+// 契约自检同一口径：声明 " network " 却没有任何可代抓域名 ⇒ 照旧报。
+//
+// 修复前 checkNetwork 拿原样的词去比 ⇒ 认不到声明 ⇒ 整条检查被跳过（假绿）。
+func TestRun_带空白的network声明按裁后词判(t *testing.T) {
+	p := goodFixture()
+	p.meta.Permissions = []string{plugin.PermissionFeedsRead, "  " + plugin.PermissionNetwork + "\t"}
+	p.meta.Network = nil
+
+	report := conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+	require.False(t, report.OK(), "声明了带空白的 network 却没声明域名，必须报（修复前静默放过）")
+	require.Contains(t, report.Error(), "network.hosts")
+
+	// 对照组：补上域名就合规（裁空白不放宽、也不误报）。
+	p.meta.Network = &plugin.NetworkConfig{Hosts: []string{"example.com"}}
+	report = conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+	require.True(t, report.OK(), "%s", report.Error())
+}

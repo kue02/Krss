@@ -312,3 +312,22 @@ func TestNormalizeAreaContributions_不改插件传进来的对象(t *testing.T)
 	require.NotContains(t, out[0].Query.Item.Props, "variant")
 	require.Empty(t, out[0].Query.Actions[0].States.Pending.Icon)
 }
+
+// TestNormalizeAreaContributions_权限词规范化 注入给前端的权限词必须是规范词
+// （裁空白 + 去重 + 丢空串）：前端 bridge 用 new Set(permissions) 精确匹配，带空白的原样词等于不给权限。
+func TestNormalizeAreaContributions_权限词规范化(t *testing.T) {
+	out := plugin.NormalizeAreaContributions("demo", []plugin.AreaContribution{queryOnly()}, []string{
+		" " + plugin.PermissionNetwork + " ",
+		plugin.PermissionNetwork,
+		"   ",
+		"\t" + plugin.PermissionData + " ",
+	})
+	require.Len(t, out, 1)
+	require.Equal(t, []string{plugin.PermissionNetwork, plugin.PermissionData}, out[0].Permissions,
+		"裁空白 + 按声明顺序去重 + 丢空串")
+
+	// 裁完全是空串 ⇒ 一个词都不下发（不写进 JSON）。
+	blank := plugin.NormalizeAreaContributions("demo", []plugin.AreaContribution{queryOnly()}, []string{"  ", "\t"})
+	require.Len(t, blank, 1)
+	require.Nil(t, blank[0].Permissions, "全是空串 ⇒ nil")
+}

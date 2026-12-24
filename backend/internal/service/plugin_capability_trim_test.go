@@ -267,10 +267,11 @@ func TestPluginService_InvokeCapability_KnownKeysUnchanged(t *testing.T) {
 
 // TestPluginService_Views_WhitespacePermissionsMatchGrantGate 视图下发与授权门禁同一裁空白口径。
 //
-// 注册表注入给沙箱 bridge 的 permissions 是 manifest 声明的**原样**词（sdk/plugin/registry.go 的
-// sanitizeViews 照抄 meta.Permissions），而 effectivePermissions 的键是裁过空白的声明词 ——
-// 两边口径不一致时，manifest 写 " theme.write " 的插件即使已授权，下发给 bridge 的 permissions
-// 也会被整条过滤成 nil（前端 bridge.ts 用 new Set(permissions) 精确匹配，注入带空白的原样词等于不给权限）。
+// 注册表注入给沙箱 bridge 的 permissions 现在是规范词（sdk/plugin/registry.go 的 AllViews /
+// sanitizeViews 走 normalizeRequirePermissions：裁空白 + 去重 + 丢空串），service 这层再按
+// permissionAllowed 过滤成「声明 ∩ 已授权」—— 任何一侧不裁，manifest 写 " theme.write " 的插件
+// 即使已授权，下发给 bridge 的 permissions 也会被整条过滤成 nil（前端 bridge.ts 用
+// new Set(permissions) 精确匹配，注入带空白的原样词等于不给权限）。
 func TestPluginService_Views_WhitespacePermissionsMatchGrantGate(t *testing.T) {
 	padded := "  " + plugin.PermissionThemeWrite + "\t"
 	selfMade := " theme.apply "
@@ -309,4 +310,23 @@ func TestPluginService_Views_WhitespacePermissionsMatchGrantGate(t *testing.T) {
 		require.Len(t, views, 1)
 		require.Equal(t, []string{plugin.PermissionThemeWrite}, views[0].Permissions)
 	})
+}
+
+// TestPluginService_Views_EntriesFullImpliesEntriesRead 只授 entries:full 时视图仍要下发 entries:read。
+//
+// 修复前 Views 用裸 !effective[word] 过滤，丢了 entries:full ⇒ entries:read 这条蕴含 ——
+// 沙箱 bridge 拿不到 entries:read，视图能打开但读不到条目。
+func TestPluginService_Views_EntriesFullImpliesEntriesRead(t *testing.T) {
+	p := &capTrimPlugin{
+		meta: plugin.Meta{ID: "ext-view-full", Name: "外部全文视图",
+			Permissions: []string{plugin.PermissionEntriesRead, plugin.PermissionEntriesFull}},
+		views: []plugin.View{{ID: "full", Label: "全文视图", Kind: plugin.ViewKindDeclarative}},
+	}
+	f := newCapTrimFixture(t, true, p)
+	f.grant(t, "ext-view-full", plugin.PermissionEntriesFull) // 只授 full
+
+	views := f.views(t)
+	require.Len(t, views, 1)
+	require.Equal(t, []string{plugin.PermissionEntriesRead, plugin.PermissionEntriesFull}, views[0].Permissions,
+		"只授 entries:full 时 entries:read 仍要下发（蕴含）")
 }

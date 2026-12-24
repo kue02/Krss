@@ -467,7 +467,7 @@ func (r *Registry) AllViews() []View {
 		raw[id] = pluginViews{
 			items:         provider.Views(),
 			customAllowed: DeclaresPermission(meta, PermissionUICustom),
-			permissions:   append([]string(nil), meta.Permissions...),
+			permissions:   normalizeRequirePermissions(meta.Permissions),
 		}
 	}
 	r.mu.RUnlock()
@@ -518,7 +518,9 @@ func sanitizeViews(pluginID string, items []View, customAllowed bool, permission
 		seen[key] = true
 		// 归属插件与权限都由宿主注入，插件声明时不必（也不该）自己填。
 		item.Plugin = pluginID
-		item.Permissions = append([]string(nil), permissions...)
+		// 注入的权限词必须是规范词（裁空白 + 去重 + 丢空串）：前端 bridge 用 new Set(permissions)
+		// 精确匹配，带空白的原样词会让沙箱界面静默 permission denied。
+		item.Permissions = normalizeRequirePermissions(permissions)
 		out = append(out, item)
 	}
 	return out
@@ -558,7 +560,7 @@ func (r *Registry) PluginContributions(pluginID string) []Contribution {
 	}
 	items = append(items, schemaContributions(pluginID, meta)...)
 	return sanitizeContributions(pluginID, items,
-		append([]string(nil), meta.Permissions...), DeclaresPermission(meta, PermissionUICustom))
+		normalizeRequirePermissions(meta.Permissions), DeclaresPermission(meta, PermissionUICustom))
 }
 
 // schemaContributions 把插件 Meta.Settings 的 groups[].actions[] 归一成 settings.section 的
@@ -629,7 +631,7 @@ func (r *Registry) AllContributions() map[Surface][]Contribution {
 		ids = append(ids, id)
 		raw[id] = pluginContribs{
 			items:         items,
-			permissions:   append([]string(nil), meta.Permissions...),
+			permissions:   normalizeRequirePermissions(meta.Permissions),
 			customAllowed: DeclaresPermission(meta, PermissionUICustom),
 		}
 	}
@@ -726,7 +728,9 @@ func sanitizeContributions(pluginID string, items []Contribution, permissions []
 		}
 		// 归属插件与权限都由宿主注入，插件声明时不必（也不该）自己填。
 		item.Plugin = pluginID
-		item.Permissions = append([]string(nil), permissions...)
+		// 注入的权限词必须是规范词（裁空白 + 去重 + 丢空串）：前端 bridge 用 new Set(permissions)
+		// 精确匹配，带空白的原样词会让沙箱面板静默 permission denied。
+		item.Permissions = normalizeRequirePermissions(permissions)
 		out = append(out, item)
 	}
 	return out

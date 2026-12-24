@@ -457,3 +457,62 @@ func TestPluginService_AreaContributions_WhitespacePermissionTrimmed(t *testing.
 		require.Len(t, kept, 1, "带空白的合法词必须活到授权门")
 	})
 }
+
+// TestPluginService_AreaContributions_PermissionsFilteredToGranted 下发给前端的 Permissions
+// 必须是「声明 ∩ 已授权」的规范词：裁空白 + 去重 + 丢空串，蕴含按 permissionAllowed 判。
+//
+// 修复前 AreaContributions 只按 areaPermitted 丢整条贡献，Permissions 原样下发 ——
+// 没授权的词也给了前端（bridge 用 new Set(permissions) 精确匹配，等于越权），
+// 带空白的原样词则会让沙箱面板静默 permission denied。
+func TestPluginService_AreaContributions_PermissionsFilteredToGranted(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("只留已授权的规范词", func(t *testing.T) {
+		p := &areaGatePlugin{
+			meta: plugin.Meta{ID: "ext-perm", Name: "外部权限词",
+				Permissions: []string{plugin.PermissionEntriesRead, "  " + plugin.PermissionThemeWrite + "\t"}},
+			areas: []plugin.AreaContribution{
+				actionArea("open", plugin.AreaEntryContextMenu, "open"),
+			},
+		}
+		f := newAreaGateFixture(t, true, p)
+		f.grant(t, "ext-perm", plugin.PermissionEntriesRead) // theme.write 没授
+
+		res := f.svc.AreaContributions(ctx)
+		require.Equal(t, []string{"ext-perm:open"}, areaIDs(res), "贡献自身没声明所需能力 ⇒ 不受授权门影响")
+		require.Equal(t, []string{plugin.PermissionEntriesRead}, res.Areas[0].Permissions,
+			"没授权的 theme.write 不许下发；带空白的原样词也不许下发")
+	})
+
+	t.Run("entries:full 蕴含 entries:read", func(t *testing.T) {
+		p := &areaGatePlugin{
+			meta: plugin.Meta{ID: "ext-full-perm", Name: "外部全文权限词",
+				Permissions: []string{plugin.PermissionEntriesRead, plugin.PermissionEntriesFull}},
+			areas: []plugin.AreaContribution{
+				actionArea("open", plugin.AreaEntryContextMenu, "open"),
+			},
+		}
+		f := newAreaGateFixture(t, true, p)
+		f.grant(t, "ext-full-perm", plugin.PermissionEntriesFull) // 只授 full
+
+		res := f.svc.AreaContributions(ctx)
+		require.Equal(t, []string{"ext-full-perm:open"}, areaIDs(res))
+		require.Equal(t, []string{plugin.PermissionEntriesRead, plugin.PermissionEntriesFull}, res.Areas[0].Permissions,
+			"只授 entries:full 时 entries:read 仍要下发（蕴含）；用裸 effective[word] 会把它丢掉")
+	})
+
+	t.Run("一条都没授权 ⇒ 不下发任何权限词", func(t *testing.T) {
+		p := &areaGatePlugin{
+			meta: plugin.Meta{ID: "ext-none-perm", Name: "外部无授权",
+				Permissions: []string{plugin.PermissionEntriesRead}},
+			areas: []plugin.AreaContribution{
+				actionArea("open", plugin.AreaEntryContextMenu, "open"),
+			},
+		}
+		f := newAreaGateFixture(t, true, p)
+
+		res := f.svc.AreaContributions(ctx)
+		require.Equal(t, []string{"ext-none-perm:open"}, areaIDs(res))
+		require.Nil(t, res.Areas[0].Permissions, "没授权 ⇒ 一个词都不给")
+	})
+}

@@ -379,7 +379,9 @@ func NormalizeAreaContributions(pluginID string, items []AreaContribution, permi
 		normalized.ID = AreaContributionID(pluginID, localID)
 		normalized.Plugin = pluginID
 		normalized.Source = "plugin:" + pluginID
-		normalized.Permissions = append([]string(nil), permissions...)
+		// 注入的权限词必须是规范词（裁空白 + 去重 + 丢空串）：前端 bridge 用 new Set(permissions)
+		// 精确匹配，带空白的原样词会让沙箱面板静默 permission denied。
+		normalized.Permissions = normalizeRequirePermissions(permissions)
 		normalized.Title = fallbackText(item.Title, localID)
 		normalized.Visible = boolPtr(item.Visible == nil || *item.Visible)
 		normalized.Selection = selectionOrNone(item.Selection)

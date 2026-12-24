@@ -42,7 +42,7 @@ func (s *pluginService) Views(ctx context.Context) []plugin.View {
 		seen := make(map[string]bool, len(views[i].Permissions))
 		for _, perm := range views[i].Permissions {
 			word := strings.TrimSpace(perm)
-			if word == "" || seen[word] || !effective[word] {
+			if word == "" || seen[word] || !permissionAllowed(effective, word) {
 				continue
 			}
 			seen[word] = true
