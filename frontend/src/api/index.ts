@@ -93,6 +93,7 @@ import type {
   FavoritePublicAccountsResponse,
   FavoriteSource,
   FavoriteStatusResponse,
+  FavoriteSyncResult,
   FavoriteSyncResponse,
   SiteCredential,
 } from "@/types/favorites";
@@ -2536,6 +2537,20 @@ export async function syncFavorites(
     method: "POST",
     body: JSON.stringify(source ? { source } : {}),
   });
+}
+
+/** 只刷新一个收藏账号（Cookie 账号或公开主页来源）自己的收藏；公开主页会顺带刷新昵称头像。 */
+export async function syncFavoriteAccount(
+  source: FavoriteSource,
+  accountId: string,
+): Promise<FavoriteSyncResult> {
+  return request<FavoriteSyncResult>(
+    `/api/favorites/accounts/${encodeURIComponent(accountId)}/refresh`,
+    {
+      method: "POST",
+      body: JSON.stringify({ source }),
+    },
+  );
 }
 
 /** 手动标注收藏的内容形态（传 "auto" 恢复自动识别）。 */

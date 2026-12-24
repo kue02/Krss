@@ -70,6 +70,9 @@ type FavoriteService interface {
 	// Sync 同步一个来源（source 为空 = 所有已配置来源）。单个来源失败写在对应结果的 Error 里，
 	// 不让一个平台的登录失效挡住另外两个平台。
 	Sync(ctx context.Context, source string) ([]FavoriteSyncResult, error)
+	// SyncAccount 只同步指定账号（Cookie 账号或公开主页来源）自己的收藏，不影响同来源的其它账号；
+	// 公开主页账号还会顺带刷新一次昵称/头像。
+	SyncAccount(ctx context.Context, source, accountID string) (FavoriteSyncResult, error)
 	// Remove 取消收藏：先回原平台取消，成功了再删本地；平台失败时本地保留，避免「看着删了其实还在」。
 	Remove(ctx context.Context, favoriteID int64) error
 	// SetKind 手动标注内容形态（kind = auto/video/article/picture/podcast/notification/social/other）；
@@ -119,6 +122,10 @@ type favoriteService struct {
 	contentGroup    singleflight.Group
 	zhihuContentMu  sync.Mutex
 	zhihuContentAPI string
+
+	// 公开主页资料 / B站公开收藏夹直连 API 的域名（测试可替换）。
+	bilibiliAPIBase string
+	zhihuAPIBase    string
 }
 
 func NewFavoriteService(
@@ -135,6 +142,8 @@ func NewFavoriteService(
 		adapters:        make(map[string]FavoriteSourceAdapter),
 		now:             func() time.Time { return time.Now().UTC() },
 		zhihuContentAPI: "https://www.zhihu.com",
+		bilibiliAPIBase: "https://api.bilibili.com",
+		zhihuAPIBase:    "https://www.zhihu.com",
 	}
 	for _, adapter := range []FavoriteSourceAdapter{
 		NewBilibiliFavoriteAdapter(""),
@@ -162,6 +171,29 @@ func (s *favoriteService) WithAdapter(adapter FavoriteSourceAdapter) *favoriteSe
 func (s *favoriteService) WithZhihuContentBaseURL(base string) *favoriteService {
 	s.zhihuContentAPI = strings.TrimRight(strings.TrimSpace(base), "/")
 	return s
+}
+
+// WithBilibiliAPIBase 测试用：替换 B站公开接口域名（收藏夹直连 / 公开主页资料）。
+func (s *favoriteService) WithBilibiliAPIBase(base string) *favoriteService {
+	if b := strings.TrimRight(strings.TrimSpace(base), "/"); b != "" {
+		s.bilibiliAPIBase = b
+	}
+	return s
+}
+
+// WithZhihuAPIBase 测试用：替换知乎公开接口域名（公开主页资料）。
+func (s *favoriteService) WithZhihuAPIBase(base string) *favoriteService {
+	if b := strings.TrimRight(strings.TrimSpace(base), "/"); b != "" {
+		s.zhihuAPIBase = b
+	}
+	return s
+}
+
+// directPublicFetchEnabled 是否启用直连平台公开 API / 公开资料解析。
+// 生产只在配置了统一 ClientFactory（继承代理设置）时启用；单测未显式开启时保持纯 RSSHub 行为，
+// 避免既有用例意外出网。
+func (s *favoriteService) directPublicFetchEnabled() bool {
+	return s.clientFactory != nil
 }
 
 func (s *favoriteService) httpClient(ctx context.Context) *http.Client {
@@ -328,15 +360,20 @@ func (s *favoriteService) Status(ctx context.Context) ([]FavoriteSourceStatus, e
 			if account.Source != def.ID || strings.TrimSpace(account.ID) == "" {
 				continue
 			}
-			name := strings.TrimSpace(account.Label)
+			// 优先真实昵称/头像，没有时用 label / input 兜底。
+			name := strings.TrimSpace(account.Name)
+			if name == "" {
+				name = strings.TrimSpace(account.Label)
+			}
 			if name == "" {
 				name = account.Input
 			}
 			accounts = append(accounts, FavoriteAccountInfo{
-				ID:    account.ID,
-				Name:  name,
-				Kind:  "public",
-				Count: accountCounts[account.ID],
+				ID:     account.ID,
+				Name:   name,
+				Avatar: account.Avatar,
+				Kind:   "public",
+				Count:  accountCounts[account.ID],
 			})
 		}
 		result = append(result, FavoriteSourceStatus{
@@ -391,6 +428,67 @@ func (s *favoriteService) Sync(ctx context.Context, source string) ([]FavoriteSy
 }
 
 func (s *favoriteService) syncOne(ctx context.Context, source string) FavoriteSyncResult {
+	cookieAccounts := s.creds.GetCookieAccounts(ctx, source)
+	publicAccounts, _ := s.loadPublicAccounts(ctx)
+	publicForSource := make([]FavoritePublicAccount, 0)
+	for _, account := range publicAccounts {
+		if account.Source == source {
+			publicForSource = append(publicForSource, account)
+		}
+	}
+	if len(cookieAccounts) == 0 && len(publicForSource) == 0 {
+		return s.failSync(ctx, source, fmt.Errorf("%w: 请先登录 / 配置 %s Cookie 或添加公开主页", ErrFavoriteLoginRequired, source))
+	}
+	return s.syncAccounts(ctx, source, "", cookieAccounts, publicForSource)
+}
+
+func (s *favoriteService) failSync(ctx context.Context, source string, cause error) FavoriteSyncResult {
+	result := FavoriteSyncResult{Source: source}
+	if cause != nil {
+		result.Error = cause.Error()
+		state := s.getSyncState(ctx, source)
+		state.LastError = cause.Error()
+		s.saveSyncState(ctx, source, state)
+	}
+	return result
+}
+
+// SyncAccount 只同步指定账号（Cookie 账号或公开主页来源）自己的收藏。
+// 只替换该账号的收藏归属并清理它名下已取消的条目，不会误删同来源其他账号的收藏。
+func (s *favoriteService) SyncAccount(ctx context.Context, source, accountID string) (FavoriteSyncResult, error) {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	source = strings.TrimSpace(source)
+	accountID = strings.TrimSpace(accountID)
+	if _, ok := s.adapters[source]; !ok {
+		return FavoriteSyncResult{}, ErrFavoriteSourceUnknown
+	}
+	if accountID == "" {
+		return FavoriteSyncResult{}, ErrFavoriteAccountNotFound
+	}
+	for _, account := range s.creds.GetCookieAccounts(ctx, source) {
+		if account.ID == accountID {
+			return s.syncAccounts(ctx, source, accountID, []SiteCookieAccount{account}, nil), nil
+		}
+	}
+	publicAccounts, err := s.loadPublicAccounts(ctx)
+	if err != nil {
+		return FavoriteSyncResult{}, err
+	}
+	for _, account := range publicAccounts {
+		if account.ID == accountID && account.Source == source {
+			// 公开主页刷新：顺带补一次昵称/头像。
+			refreshed := s.refreshPublicAccountProfile(ctx, account)
+			return s.syncAccounts(ctx, source, accountID, nil, []FavoritePublicAccount{refreshed}), nil
+		}
+	}
+	return FavoriteSyncResult{}, ErrFavoriteAccountNotFound
+}
+
+// syncAccounts 是 Sync / SyncAccount 共用的抓取与落库逻辑：
+// targetAccountID 为空 = 同步该来源全部账号（按整来源清理缺失项）；
+// 非空 = 只同步该账号（只清理它名下且未被其他账号收藏的缺失项）。
+func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccountID string, cookieAccounts []SiteCookieAccount, publicForSource []FavoritePublicAccount) FavoriteSyncResult {
 	result := FavoriteSyncResult{Source: source}
 	adapter := s.adapters[source]
 	state := s.getSyncState(ctx, source)
@@ -399,14 +497,6 @@ func (s *favoriteService) syncOne(ctx context.Context, source string) FavoriteSy
 		state.LastError = err.Error()
 		s.saveSyncState(ctx, source, state)
 		return result
-	}
-	cookieAccounts := s.creds.GetCookieAccounts(ctx, source)
-	publicAccounts, _ := s.loadPublicAccounts(ctx)
-	publicForSource := make([]FavoritePublicAccount, 0)
-	for _, account := range publicAccounts {
-		if account.Source == source {
-			publicForSource = append(publicForSource, account)
-		}
 	}
 	if len(cookieAccounts) == 0 && len(publicForSource) == 0 {
 		return fail(fmt.Errorf("%w: 请先登录 / 配置 %s Cookie 或添加公开主页", ErrFavoriteLoginRequired, source))
@@ -548,9 +638,16 @@ func (s *favoriteService) syncOne(ctx context.Context, source string) FavoriteSy
 		for id := range seenIDs {
 			keep = append(keep, id)
 		}
-		removed, err = s.repo.DeleteMissing(ctx, source, keep)
-		if err != nil {
-			return fail(fmt.Errorf("清理已取消的收藏失败: %w", err))
+		if targetAccountID != "" {
+			removed, err = s.repo.DeleteMissingForAccount(ctx, source, targetAccountID, keep)
+			if err != nil {
+				return fail(fmt.Errorf("清理已取消的收藏失败: %w", err))
+			}
+		} else {
+			removed, err = s.repo.DeleteMissing(ctx, source, keep)
+			if err != nil {
+				return fail(fmt.Errorf("清理已取消的收藏失败: %w", err))
+			}
 		}
 	}
 	result.Added = added

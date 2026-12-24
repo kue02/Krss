@@ -23,6 +23,7 @@ import {
   useFavoriteStatus,
   useSaveSiteCredential,
   useSiteCredential,
+  useSyncFavoriteAccount,
   useSyncFavorites,
 } from "@/hooks/useFavorites";
 import {
@@ -76,6 +77,7 @@ export function FavoritesSourcesDialog({
   const { data: statusData, isLoading } = useFavoriteStatus(open);
   const saveMutation = useSaveSiteCredential();
   const syncMutation = useSyncFavorites();
+  const refreshAccountMutation = useSyncFavoriteAccount();
   const { data: publicData } = useFavoritePublicAccounts(open);
   const addPublicMutation = useAddFavoritePublicAccount();
   const deletePublicMutation = useDeleteFavoritePublicAccount();
@@ -85,6 +87,13 @@ export function FavoritesSourcesDialog({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [publicDraft, setPublicDraft] = useState("");
   const [syncingSource, setSyncingSource] = useState<FavoriteSource | null>(null);
+  // 按账号独立的刷新 loading：key = `${source}:${accountId}`，互不阻塞。
+  const [refreshingAccounts, setRefreshingAccounts] = useState<
+    Record<string, boolean>
+  >({});
+  const [publicAvatarFailed, setPublicAvatarFailed] = useState<
+    Record<string, boolean>
+  >({});
   const [qrSource, setQrSource] = useState<"bilibili" | "zhihu" | null>(null);
   const [qrLogin, setQrLogin] = useState<
     BilibiliLoginQRCode | ZhihuLoginQRCode | null
@@ -102,6 +111,7 @@ export function FavoritesSourcesDialog({
       setDrafts({});
       setPublicDraft("");
       setSyncingSource(null);
+      setRefreshingAccounts({});
       setQrSource(null);
       setQrPolling(false);
       setQrVerifyOpen(false);
@@ -258,6 +268,57 @@ export function FavoritesSourcesDialog({
     }
   };
 
+  const handleRefreshAccount = async (
+    source: FavoriteSource,
+    accountId: string,
+    displayName: string,
+  ) => {
+    const key = `${source}:${accountId}`;
+    if (refreshingAccounts[key]) return;
+    setRefreshingAccounts((prev) => ({ ...prev, [key]: true }));
+    try {
+      const result = await refreshAccountMutation.mutateAsync({
+        source,
+        accountId,
+      });
+      if (result.error) {
+        showToast(
+          t("favorites.account_refresh_failed", {
+            name: displayName,
+            error: result.error,
+          }),
+        );
+        return;
+      }
+      const removed = result.removed > 0
+        ? t("favorites.account_refreshed_removed", { count: result.removed })
+        : "";
+      showToast(
+        t("favorites.account_refreshed", {
+          name: displayName,
+          added: result.added,
+          removed,
+        }),
+      );
+      const warning = result.warnings?.[0];
+      if (warning) showToast(warning);
+    } catch (error) {
+      showToast(
+        t("favorites.account_refresh_failed", {
+          name: displayName,
+          error:
+            error instanceof Error ? error.message : t("favorites.sync_failed"),
+        }),
+      );
+    } finally {
+      setRefreshingAccounts((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+  };
+
   const handleAddPublic = async () => {
     const input = publicDraft.trim();
     if (!input) return;
@@ -331,6 +392,18 @@ export function FavoritesSourcesDialog({
                             : undefined
                         }
                         onSync={() => void handleSync(status.source)}
+                        onRefreshAccount={(accountId, displayName) =>
+                          void handleRefreshAccount(
+                            status.source,
+                            accountId,
+                            displayName,
+                          )
+                        }
+                        isAccountRefreshing={(accountId) =>
+                          Boolean(
+                            refreshingAccounts[`${status.source}:${accountId}`],
+                          )
+                        }
                         isSaving={saveMutation.isPending}
                         isSyncing={syncingSource === status.source}
                         syncDisabled={
@@ -351,41 +424,102 @@ export function FavoritesSourcesDialog({
                       </div>
                       {publicAccounts.length > 0 ? (
                         <div className="space-y-1">
-                          {publicAccounts.map((account) => (
-                            <div
-                              key={account.id}
-                              className="flex items-center gap-2 rounded-lg border border-border/50 bg-muted/25 px-2.5 py-1.5"
-                              data-testid={`public-account-${account.id}`}
-                            >
-                              <span
-                                className={cn(
-                                  "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium",
-                                  favoriteSourceMeta[account.source].badgeClass,
-                                )}
+                          {publicAccounts.map((account) => {
+                            const displayName =
+                              account.name?.trim() ||
+                              account.label?.trim() ||
+                              account.input;
+                            const showAvatar =
+                              Boolean(account.avatar) &&
+                              !publicAvatarFailed[account.id];
+                            const refreshKey = `${account.source}:${account.id}`;
+                            const refreshing = Boolean(
+                              refreshingAccounts[refreshKey],
+                            );
+                            return (
+                              <div
+                                key={account.id}
+                                className="flex items-center gap-2 rounded-lg border border-border/50 bg-muted/25 px-2.5 py-1.5"
+                                data-testid={`public-account-${account.id}`}
                               >
-                                {favoriteSourceMeta[account.source].label}
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="truncate text-xs font-medium">
-                                  {account.label}
+                                <span
+                                  className={cn(
+                                    "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium",
+                                    favoriteSourceMeta[account.source].badgeClass,
+                                  )}
+                                >
+                                  {favoriteSourceMeta[account.source].label}
+                                </span>
+                                <div
+                                  className="relative flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-secondary text-[11px] font-semibold text-muted-foreground"
+                                  aria-hidden="true"
+                                >
+                                  {account.name?.trim() ? (
+                                    account.name.trim().slice(0, 1).toUpperCase()
+                                  ) : (
+                                    <UserRound className="size-3.5" />
+                                  )}
+                                  {showAvatar && (
+                                    <img
+                                      src={account.avatar}
+                                      alt=""
+                                      referrerPolicy="no-referrer"
+                                      loading="lazy"
+                                      className="absolute inset-0 size-full object-cover"
+                                      onError={() =>
+                                        setPublicAvatarFailed((prev) => ({
+                                          ...prev,
+                                          [account.id]: true,
+                                        }))
+                                      }
+                                    />
+                                  )}
                                 </div>
-                                <div className="truncate text-[11px] text-muted-foreground">
-                                  {account.input}
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-xs font-medium">
+                                    {displayName}
+                                  </div>
+                                  <div className="truncate text-[11px] text-muted-foreground">
+                                    {account.input}
+                                  </div>
                                 </div>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  isIconOnly
+                                  aria-label={t("favorites.refresh_account")}
+                                  data-testid={`refresh-public-account-${account.id}`}
+                                  isDisabled={refreshing}
+                                  onPress={() =>
+                                    void handleRefreshAccount(
+                                      account.source,
+                                      account.id,
+                                      displayName,
+                                    )
+                                  }
+                                  className="size-7 min-w-7 text-muted-foreground hover:text-foreground"
+                                >
+                                  <RefreshCw
+                                    className={cn(
+                                      "size-3.5",
+                                      refreshing && "animate-spin",
+                                    )}
+                                  />
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  isIconOnly
+                                  aria-label={t("favorites.public_delete_aria")}
+                                  isDisabled={deletePublicMutation.isPending}
+                                  onPress={() => void handleDeletePublic(account)}
+                                  className="size-7 min-w-7 text-muted-foreground hover:text-red-500"
+                                >
+                                  <Trash2 className="size-3.5" />
+                                </Button>
                               </div>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                isIconOnly
-                                aria-label={t("favorites.public_delete_aria")}
-                                isDisabled={deletePublicMutation.isPending}
-                                onPress={() => void handleDeletePublic(account)}
-                                className="size-7 min-w-7 text-muted-foreground hover:text-red-500"
-                              >
-                                <Trash2 className="size-3.5" />
-                              </Button>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       ) : (
                         <div
@@ -547,6 +681,8 @@ function SourceCard({
   onLogout,
   onQrLogin,
   onSync,
+  onRefreshAccount,
+  isAccountRefreshing,
   isSaving,
   isSyncing,
   syncDisabled = false,
@@ -559,6 +695,8 @@ function SourceCard({
   onLogout: () => void;
   onQrLogin?: () => void;
   onSync: () => void;
+  onRefreshAccount: (accountId: string, displayName: string) => void;
+  isAccountRefreshing: (accountId: string) => boolean;
   isSaving: boolean;
   isSyncing: boolean;
   syncDisabled?: boolean;
@@ -793,6 +931,23 @@ function SourceCard({
                     ) : (
                       <Copy className="size-3.5" />
                     )}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    isIconOnly
+                    aria-label={t("favorites.refresh_account")}
+                    data-testid={`refresh-cookie-account-${account.id}`}
+                    isDisabled={isAccountRefreshing(account.id)}
+                    onPress={() => onRefreshAccount(account.id, displayName)}
+                    className="size-7 min-w-7 text-muted-foreground hover:text-foreground"
+                  >
+                    <RefreshCw
+                      className={cn(
+                        "size-3.5",
+                        isAccountRefreshing(account.id) && "animate-spin",
+                      )}
+                    />
                   </Button>
                   <Button
                     size="sm"

@@ -117,6 +117,21 @@ func (mr *MockFavoriteRepositoryMockRecorder) DeleteMissing(ctx, source, keepIDs
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteMissing", reflect.TypeOf((*MockFavoriteRepository)(nil).DeleteMissing), ctx, source, keepIDs)
 }
 
+// DeleteMissingForAccount mocks base method.
+func (m *MockFavoriteRepository) DeleteMissingForAccount(ctx context.Context, source, accountKey string, keepIDs []string) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteMissingForAccount", ctx, source, accountKey, keepIDs)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteMissingForAccount indicates an expected call of DeleteMissingForAccount.
+func (mr *MockFavoriteRepositoryMockRecorder) DeleteMissingForAccount(ctx, source, accountKey, keepIDs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteMissingForAccount", reflect.TypeOf((*MockFavoriteRepository)(nil).DeleteMissingForAccount), ctx, source, accountKey, keepIDs)
+}
+
 // FindCachedEntryContent mocks base method.
 func (m *MockFavoriteRepository) FindCachedEntryContent(ctx context.Context, rawURL string, patterns []string) (string, error) {
 	m.ctrl.T.Helper()
