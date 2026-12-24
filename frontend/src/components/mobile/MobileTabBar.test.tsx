@@ -28,7 +28,7 @@ function renderTabBar() {
   return render(
     <MobileTabBar
       contentType="article"
-      visibleContentTypes={[...ALL_TYPES]}
+      visibleViewTypes={[...ALL_TYPES]}
       onSelect={() => {}}
     />,
   );
@@ -187,7 +187,7 @@ describe("MobileTabBar 收起逻辑", () => {
     rerender(
       <MobileTabBar
         contentType="picture"
-        visibleContentTypes={[...ALL_TYPES]}
+        visibleViewTypes={[...ALL_TYPES]}
         onSelect={() => {}}
       />,
     );
@@ -209,13 +209,13 @@ describe("MobileTabBar 收起逻辑", () => {
     render(
       <MobileTabBar
         contentType="article"
-        visibleContentTypes={[...ALL_TYPES]}
+        visibleViewTypes={[...ALL_TYPES]}
         onSelect={onSelect}
       />,
     );
-    // CONTENT_TYPE_ORDER 是 article / social / picture / notification
+    // 顺序跟外观设置里的「分类视图」顺序一致（article / picture / notification / social）
     const tabs = screen.getAllByRole("tab");
-    fireEvent.click(tabs[2]!);
+    fireEvent.click(tabs[1]!);
     expect(onSelect).toHaveBeenCalledWith("picture");
   });
 });

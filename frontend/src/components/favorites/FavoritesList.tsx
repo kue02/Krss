@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { useFavorites, useFavoriteStatus, useSyncFavorites } from "@/hooks/useFavorites";
 import { BookmarkIcon, MenuIcon, RefreshIcon, SearchIcon } from "@/components/ui/icons";
 import { useFavoriteFilterStore } from "@/stores/favorite-filter-store";
-import type { FavoriteItem } from "@/types/favorites";
+import type { FavoriteAccountInfo, FavoriteItem } from "@/types/favorites";
 import {
   FAVORITE_SOURCE_ORDER,
   favoriteKindBadgeClass,
@@ -45,9 +45,13 @@ export function FavoritesList({
 }: FavoritesListProps) {
   const { t } = useTranslation();
   const source = useFavoriteFilterStore((state) => state.source);
+  const account = useFavoriteFilterStore((state) => state.account);
   const kind = useFavoriteFilterStore((state) => state.kind);
   const clearFilters = useFavoriteFilterStore((state) => state.clearFilters);
   const setFavoriteCounts = useFavoriteFilterStore((state) => state.setCounts);
+  const setAccountsBySource = useFavoriteFilterStore(
+    (state) => state.setAccountsBySource,
+  );
   const [searchInput, setSearchInput] = useState("");
   const [query, setQuery] = useState("");
   const loadMoreRef = useRef<HTMLDivElement>(null);
@@ -66,7 +70,7 @@ export function FavoritesList({
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
-  } = useFavorites({ source, kind, query });
+  } = useFavorites({ source, account, kind, query });
   const { data: statusData } = useFavoriteStatus();
   const syncMutation = useSyncFavorites();
 
@@ -102,6 +106,16 @@ export function FavoritesList({
     if (!data) return;
     setFavoriteCounts({ counts, kindCounts, total: totalAll });
   }, [data, counts, kindCounts, totalAll, setFavoriteCounts]);
+
+  // 第一栏来源下拉用的账号列表（昵称/头像/每个账号的条目数）来自状态接口。
+  useEffect(() => {
+    if (!statusData) return;
+    const next: Record<string, FavoriteAccountInfo[]> = {};
+    for (const item of statusData.sources) {
+      next[item.source] = item.accounts ?? [];
+    }
+    setAccountsBySource(next);
+  }, [statusData, setAccountsBySource]);
   const configuredCount = (statusData?.sources ?? []).filter(
     (s) => s.configured,
   ).length;

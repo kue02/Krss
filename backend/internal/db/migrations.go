@@ -1,9 +1,13 @@
 package db
 
 import (
+	"crypto/sha1"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"html"
+	"regexp"
 	"strings"
 	"time"
 
@@ -912,6 +916,41 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
+	// Migration 53: 收藏条目的来源账号归属（favorite_accounts）。
+	//   favorites 的唯一键是 (source, source_item_id)，同一个收藏被同站多个账号同时收藏时
+	//   仍只存一条，但通过关联表记到每个账号名下：第一栏「来源」下按账号筛选/计数。
+	//   老库升级时按该来源当前第一个账号回填一次（之后每次同步会按实际抓取账号精确刷新）。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS favorite_accounts (
+			favorite_id INTEGER NOT NULL,
+			account_key TEXT NOT NULL,
+			source      TEXT NOT NULL,
+			created_at  TEXT NOT NULL,
+			PRIMARY KEY (favorite_id, account_key),
+			FOREIGN KEY (favorite_id) REFERENCES favorites(id) ON DELETE CASCADE
+		);
+		CREATE INDEX IF NOT EXISTS idx_favorite_accounts_account ON favorite_accounts(account_key, favorite_id);
+		CREATE INDEX IF NOT EXISTS idx_favorite_accounts_source ON favorite_accounts(source);
+	`); err != nil {
+		return fmt.Errorf("create favorite_accounts table: %w", err)
+	}
+	if err := migrateBackfillFavoriteAccounts(db); err != nil {
+		return err
+	}
+
+	// Migration 54: 收藏封面回填 —— 知乎收藏列表接口不返回 thumbnail/image_url 时
+	// cover_url 为空，列表卡片就只剩占位图标；从随条目落库的正文 HTML 里取首图补上。
+	// 幂等：只处理 cover_url 仍为空且正文里带 <img> 的行。
+	if err := backfillFavoriteCovers(db); err != nil {
+		return err
+	}
+
+	// Migration 55: 外观「分类视图」加入收藏（favorites）—— 老库已保存的
+	// appearance.content_types 一次性补上；之后用户在设置里隐藏收藏不会被自动加回。
+	if err := migrateAppearanceAddFavorites(db); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -1716,4 +1755,215 @@ func chooseAsKeep(candidate dedupeEntry, current dedupeEntry) bool {
 
 func hashHex(input string) string {
 	return hashutil.SHA256Hex(input)
+}
+
+func migrationMarkerSet(db *sql.DB, key string) bool {
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM settings WHERE key = ?`, key).Scan(&count); err != nil {
+		return false
+	}
+	return count > 0
+}
+
+func setMigrationMarker(db *sql.DB, key string) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err := db.Exec(`INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)`, key, "1", now)
+	return err
+}
+
+func backfillCookieAccountID(cookie string) string {
+	sum := sha1.Sum([]byte(cookie))
+	return "ck_" + hex.EncodeToString(sum[:6])
+}
+
+// migrateBackfillFavoriteAccounts 给升级前的收藏补账号归属：按该来源当前配置的
+// 第一个 Cookie 账号（或公开主页来源）建关联；只跑一次，后续由收藏同步精确刷新。
+func migrateBackfillFavoriteAccounts(db *sql.DB) error {
+	const marker = "migration.favorite_accounts_backfill"
+	if migrationMarkerSet(db, marker) {
+		return nil
+	}
+	settings := make(map[string]string)
+	rows, err := db.Query(`SELECT key, value FROM settings WHERE key LIKE 'site.%' OR key IN ('favorites.public_accounts', 'plugin.bilicomments.bili_cookie', 'plugin.zhihucomments.zhihu_cookie')`)
+	if err != nil {
+		return fmt.Errorf("read settings for favorite account backfill: %w", err)
+	}
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan setting for favorite account backfill: %w", err)
+		}
+		settings[key] = value
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	sourceRows, err := db.Query(`SELECT DISTINCT source FROM favorites`)
+	if err != nil {
+		return fmt.Errorf("query favorite sources for account backfill: %w", err)
+	}
+	var sources []string
+	for sourceRows.Next() {
+		var source string
+		if err := sourceRows.Scan(&source); err != nil {
+			sourceRows.Close()
+			return err
+		}
+		sources = append(sources, source)
+	}
+	if err := sourceRows.Err(); err != nil {
+		sourceRows.Close()
+		return err
+	}
+	sourceRows.Close()
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, source := range sources {
+		accountKey := backfillFavoriteAccountKey(source, settings)
+		if accountKey == "" {
+			continue
+		}
+		if _, err := db.Exec(`
+			INSERT OR IGNORE INTO favorite_accounts (favorite_id, account_key, source, created_at)
+			SELECT id, ?, source, ? FROM favorites WHERE source = ?
+		`, accountKey, now, source); err != nil {
+			return fmt.Errorf("backfill favorite account links for %s: %w", source, err)
+		}
+	}
+	return setMigrationMarker(db, marker)
+}
+
+func backfillFavoriteAccountKey(source string, settings map[string]string) string {
+	type storedAccount struct {
+		ID     string `json:"id"`
+		Cookie string `json:"cookie"`
+	}
+	if raw := strings.TrimSpace(settings["site."+source+".cookies"]); raw != "" {
+		var accounts []storedAccount
+		if json.Unmarshal([]byte(raw), &accounts) == nil {
+			for _, account := range accounts {
+				if strings.TrimSpace(account.Cookie) == "" {
+					continue
+				}
+				if id := strings.TrimSpace(account.ID); id != "" {
+					return id
+				}
+				return backfillCookieAccountID(account.Cookie)
+			}
+		}
+	}
+	if raw := strings.TrimSpace(settings["site."+source+".cookie"]); raw != "" {
+		return backfillCookieAccountID(raw)
+	}
+	legacyKeys := map[string]string{
+		"bilibili": "plugin.bilicomments.bili_cookie",
+		"zhihu":    "plugin.zhihucomments.zhihu_cookie",
+	}
+	if key := legacyKeys[source]; key != "" {
+		if raw := strings.TrimSpace(settings[key]); raw != "" {
+			return backfillCookieAccountID(raw)
+		}
+	}
+	if raw := strings.TrimSpace(settings["favorites.public_accounts"]); raw != "" {
+		var accounts []struct {
+			ID     string `json:"id"`
+			Source string `json:"source"`
+		}
+		if json.Unmarshal([]byte(raw), &accounts) == nil {
+			for _, account := range accounts {
+				if account.Source == source && strings.TrimSpace(account.ID) != "" {
+					return account.ID
+				}
+			}
+		}
+	}
+	return ""
+}
+
+var favoriteHTMLImagePattern = regexp.MustCompile(`(?i)<img[^>]+src=["']([^"']+)["']`)
+
+func favoriteCoverFromHTML(content string) string {
+	match := favoriteHTMLImagePattern.FindStringSubmatch(content)
+	if len(match) < 2 {
+		return ""
+	}
+	cover := html.UnescapeString(strings.TrimSpace(match[1]))
+	if strings.HasPrefix(cover, "//") {
+		cover = "https:" + cover
+	}
+	if strings.HasPrefix(cover, "http://") {
+		cover = "https://" + strings.TrimPrefix(cover, "http://")
+	}
+	return cover
+}
+
+func backfillFavoriteCovers(db *sql.DB) error {
+	rows, err := db.Query(`SELECT id, content FROM favorites WHERE TRIM(cover_url) = '' AND content LIKE '%<img%'`)
+	if err != nil {
+		return fmt.Errorf("query favorites for cover backfill: %w", err)
+	}
+	type pendingCover struct {
+		id    int64
+		cover string
+	}
+	var pending []pendingCover
+	for rows.Next() {
+		var id int64
+		var content string
+		if err := rows.Scan(&id, &content); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan favorite for cover backfill: %w", err)
+		}
+		if cover := favoriteCoverFromHTML(content); cover != "" {
+			pending = append(pending, pendingCover{id: id, cover: cover})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, item := range pending {
+		if _, err := db.Exec(`UPDATE favorites SET cover_url = ? WHERE id = ? AND TRIM(cover_url) = ''`, item.cover, item.id); err != nil {
+			return fmt.Errorf("backfill favorite %d cover: %w", item.id, err)
+		}
+	}
+	return nil
+}
+
+func migrateAppearanceAddFavorites(db *sql.DB) error {
+	const marker = "migration.appearance_add_favorites"
+	if migrationMarkerSet(db, marker) {
+		return nil
+	}
+	var raw string
+	err := db.QueryRow(`SELECT value FROM settings WHERE key = 'appearance.content_types'`).Scan(&raw)
+	if err == nil && strings.TrimSpace(raw) != "" {
+		var contentTypes []string
+		if json.Unmarshal([]byte(raw), &contentTypes) == nil {
+			found := false
+			for _, item := range contentTypes {
+				if item == "favorites" {
+					found = true
+					break
+				}
+			}
+			if !found && len(contentTypes) > 0 {
+				contentTypes = append(contentTypes, "favorites")
+				if payload, err := json.Marshal(contentTypes); err == nil {
+					now := time.Now().UTC().Format(time.RFC3339)
+					if _, err := db.Exec(`UPDATE settings SET value = ?, updated_at = ? WHERE key = 'appearance.content_types'`, string(payload), now); err != nil {
+						return fmt.Errorf("add favorites to appearance content types: %w", err)
+					}
+				}
+			}
+		}
+	} else if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	return setMigrationMarker(db, marker)
 }

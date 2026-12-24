@@ -16,11 +16,12 @@ import (
 
 // FavoriteListParams 收藏列表查询参数。
 type FavoriteListParams struct {
-	Source string // 空 = 全部来源
-	Kind   string // 空 = 全部类型（video / article / music / other）
-	Query  string // 标题/作者/收藏夹模糊搜索
-	Limit  int
-	Offset int
+	Source  string // 空 = 全部来源
+	Kind    string // 空 = 全部类型（video / article / music / other）
+	Account string // 空 = 全部账号；按 favorite_accounts 关联筛选某个来源账号
+	Query   string // 标题/作者/收藏夹模糊搜索
+	Limit   int
+	Offset  int
 }
 
 type FavoriteRepository interface {
@@ -39,6 +40,11 @@ type FavoriteRepository interface {
 	CountBySource(ctx context.Context) (map[string]int64, error)
 	// CountByKind 每个内容形态的条目数（含 0 条来源不返回，由调用方补 0）。
 	CountByKind(ctx context.Context) (map[string]int64, error)
+	// CountByAccount 每个来源账号名下的条目数（同一个收藏被多个账号同时收藏只计入各自账号，按 favorited 去重）。
+	CountByAccount(ctx context.Context) (map[string]int64, error)
+	// SyncAccountLinks 按本次成功同步的账号刷新收藏-账号关联：只替换 syncedAccountKeys
+	// 对应的关联（失败账号保留旧关联），itemAccounts 是 source_item_id -> 账号 key 列表。
+	SyncAccountLinks(ctx context.Context, source string, syncedAccountKeys []string, itemAccounts map[string][]string) error
 	// UpdateKind 手动标注 / 重置单条收藏的内容形态与来源（manual / auto）。
 	UpdateKind(ctx context.Context, id int64, kind, kindSource string) error
 	// UpdateContent 回写详情按需抓到的正文 HTML，避免下次打开重复请求源站。
@@ -145,6 +151,10 @@ func favoriteWhere(params FavoriteListParams) (string, []interface{}) {
 	if params.Kind != "" {
 		clauses = append(clauses, "kind = ?")
 		args = append(args, params.Kind)
+	}
+	if params.Account != "" {
+		clauses = append(clauses, "EXISTS (SELECT 1 FROM favorite_accounts fa WHERE fa.favorite_id = favorites.id AND fa.account_key = ?)")
+		args = append(args, params.Account)
 	}
 	if q := strings.TrimSpace(params.Query); q != "" {
 		like := "%" + escapeLikePattern(q) + "%"
@@ -278,6 +288,73 @@ func (r *favoriteRepository) CountByKind(ctx context.Context) (map[string]int64,
 		result[kind] = count
 	}
 	return result, rows.Err()
+}
+
+func (r *favoriteRepository) CountByAccount(ctx context.Context) (map[string]int64, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT fa.account_key, COUNT(DISTINCT fa.favorite_id)
+		FROM favorite_accounts fa
+		JOIN favorites f ON f.id = fa.favorite_id
+		GROUP BY fa.account_key
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("count favorites by account: %w", err)
+	}
+	defer rows.Close()
+	result := make(map[string]int64)
+	for rows.Next() {
+		var key string
+		var count int64
+		if err := rows.Scan(&key, &count); err != nil {
+			return nil, fmt.Errorf("scan favorite account count: %w", err)
+		}
+		result[key] = count
+	}
+	return result, rows.Err()
+}
+
+func (r *favoriteRepository) SyncAccountLinks(ctx context.Context, source string, syncedAccountKeys []string, itemAccounts map[string][]string) error {
+	if source == "" || len(syncedAccountKeys) == 0 {
+		return nil
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin favorite account links sync: %w", err)
+	}
+	defer tx.Rollback()
+	for _, key := range syncedAccountKeys {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM favorite_accounts WHERE source = ? AND account_key = ?`, source, key); err != nil {
+			return fmt.Errorf("clear favorite account links: %w", err)
+		}
+	}
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT OR IGNORE INTO favorite_accounts (favorite_id, account_key, source, created_at)
+		SELECT id, ?, ?, ? FROM favorites WHERE source = ? AND source_item_id = ?
+	`)
+	if err != nil {
+		return fmt.Errorf("prepare favorite account link insert: %w", err)
+	}
+	defer stmt.Close()
+	now := formatTime(time.Now().UTC())
+	for itemID, keys := range itemAccounts {
+		for _, key := range keys {
+			key = strings.TrimSpace(key)
+			if key == "" {
+				continue
+			}
+			if _, err := stmt.ExecContext(ctx, key, source, now, source, itemID); err != nil {
+				return fmt.Errorf("insert favorite account link %s/%s: %w", itemID, key, err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit favorite account links sync: %w", err)
+	}
+	return nil
 }
 
 func (r *favoriteRepository) UpdateKind(ctx context.Context, id int64, kind, kindSource string) error {

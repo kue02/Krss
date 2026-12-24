@@ -2182,6 +2182,7 @@ export async function savePodcastProgress(
 export async function listFavorites(params: {
   source?: FavoriteSource | null;
   kind?: FavoriteKind | null;
+  account?: string | null;
   q?: string;
   limit?: number;
   offset?: number;
@@ -2189,6 +2190,7 @@ export async function listFavorites(params: {
   const query = new URLSearchParams();
   if (params.source) query.set("source", params.source);
   if (params.kind) query.set("kind", params.kind);
+  if (params.account) query.set("account", params.account);
   if (params.q?.trim()) query.set("q", params.q.trim());
   if (params.limit != null) query.set("limit", String(params.limit));
   if (params.offset != null) query.set("offset", String(params.offset));

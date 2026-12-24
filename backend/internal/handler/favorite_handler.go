@@ -97,11 +97,12 @@ func (h *FavoriteHandler) List(c echo.Context) error {
 	limit, _ := strconv.Atoi(c.QueryParam("limit"))
 	offset, _ := strconv.Atoi(c.QueryParam("offset"))
 	result, err := h.service.List(c.Request().Context(), repository.FavoriteListParams{
-		Source: c.QueryParam("source"),
-		Kind:   c.QueryParam("kind"),
-		Query:  c.QueryParam("q"),
-		Limit:  limit,
-		Offset: offset,
+		Source:  c.QueryParam("source"),
+		Kind:    c.QueryParam("kind"),
+		Account: c.QueryParam("account"),
+		Query:   c.QueryParam("q"),
+		Limit:   limit,
+		Offset:  offset,
 	})
 	if err != nil {
 		return writeFavoriteError(c, err)

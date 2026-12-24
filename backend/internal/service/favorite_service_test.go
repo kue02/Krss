@@ -695,3 +695,87 @@ func TestFavoriteService_ResolveContentArticleAndMusic(t *testing.T) {
 	require.Contains(t, err.Error(), "加载原文失败")
 	require.Equal(t, "https://example.com/news/1", readability.gotURL)
 }
+
+func TestFavoriteService_MultiAccountLinksAndStatus(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+
+	first, err := credService.AddCookie(ctx, "bilibili", "主号", "SESSDATA=first")
+	require.NoError(t, err)
+	second, err := credService.AddCookie(ctx, "bilibili", "小号", "SESSDATA=second")
+	require.NoError(t, err)
+	require.NotEqual(t, first.ID, second.ID)
+
+	adapter := &stubFavoriteAdapter{
+		id: "bilibili",
+		fetchByCookie: map[string][]model.Favorite{
+			"SESSDATA=first": {
+				{SourceItemID: "bv1", Title: "一号收藏 A", URL: "https://www.bilibili.com/video/BV1", Kind: "video", SavedAt: time.Now()},
+				{SourceItemID: "bv2", Title: "共同收藏 B", URL: "https://www.bilibili.com/video/BV2", Kind: "video", SavedAt: time.Now()},
+			},
+			"SESSDATA=second": {
+				{SourceItemID: "bv2", Title: "共同收藏 B", URL: "https://www.bilibili.com/video/BV2", Kind: "video", SavedAt: time.Now()},
+				{SourceItemID: "bv3", Title: "二号收藏 C", URL: "https://www.bilibili.com/video/BV3", Kind: "video", SavedAt: time.Now()},
+			},
+		},
+	}
+	svc := service.NewFavoriteService(favRepo, settingsRepo, credService, nil).WithAdapter(adapter)
+
+	results, err := svc.Sync(ctx, "bilibili")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Equal(t, 3, results[0].Total)
+
+	// 同一网站多个账号全部同步并去重：总 3 条；按账号各自筛出 2 条（共同收藏 B 两边都能看到）。
+	all, err := svc.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(3), all.Total)
+
+	firstList, err := svc.List(ctx, repository.FavoriteListParams{Source: "bilibili", Account: first.ID, Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), firstList.Total)
+	ids := make([]string, 0, len(firstList.Items))
+	for _, item := range firstList.Items {
+		ids = append(ids, item.SourceItemID)
+	}
+	require.ElementsMatch(t, []string{"bv1", "bv2"}, ids)
+
+	secondList, err := svc.List(ctx, repository.FavoriteListParams{Source: "bilibili", Account: second.ID, Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), secondList.Total)
+	ids = ids[:0]
+	for _, item := range secondList.Items {
+		ids = append(ids, item.SourceItemID)
+	}
+	require.ElementsMatch(t, []string{"bv2", "bv3"}, ids)
+
+	otherSource, err := svc.List(ctx, repository.FavoriteListParams{Source: "zhihu", Account: first.ID, Limit: 20})
+	require.NoError(t, err)
+	require.Zero(t, otherSource.Total)
+
+	statuses, err := svc.Status(ctx)
+	require.NoError(t, err)
+	var bili *service.FavoriteSourceStatus
+	for i := range statuses {
+		if statuses[i].Source == "bilibili" {
+			bili = &statuses[i]
+			break
+		}
+	}
+	require.NotNil(t, bili)
+	require.Len(t, bili.Accounts, 2)
+	countsByID := map[string]int64{}
+	namesByID := map[string]string{}
+	for _, account := range bili.Accounts {
+		countsByID[account.ID] = account.Count
+		namesByID[account.ID] = account.Name
+	}
+	require.Equal(t, int64(2), countsByID[first.ID])
+	require.Equal(t, int64(2), countsByID[second.ID])
+	require.Equal(t, "主号", namesByID[first.ID])
+	require.Equal(t, "小号", namesByID[second.ID])
+	require.Equal(t, "cookie", bili.Accounts[0].Kind)
+}

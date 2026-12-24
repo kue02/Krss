@@ -10,7 +10,9 @@ vi.mock("react-i18next", () => ({
 beforeEach(() => {
   useFavoriteFilterStore.setState({
     source: null,
+    account: null,
     kind: null,
+    accountsBySource: {},
     counts: { bilibili: 6, zhihu: 8, x: 5 },
     kindCounts: { video: 7, article: 8, music: 1, other: 3 },
     total: 19,
@@ -72,6 +74,54 @@ describe("FavoritesSidebarFilters 第一栏筛选", () => {
     render(<FavoritesSidebarFilters />);
     fireEvent.click(screen.getByTestId("favorites-sidebar-reset"));
     expect(useFavoriteFilterStore.getState().source).toBeNull();
+    expect(useFavoriteFilterStore.getState().account).toBeNull();
     expect(useFavoriteFilterStore.getState().kind).toBeNull();
+  });
+
+  it("来源只有一个账号时不下拉，点击直接按来源筛选", () => {
+    useFavoriteFilterStore.setState({
+      accountsBySource: {
+        bilibili: [{ id: "ck_b1", name: "主号", kind: "cookie", count: 6 }],
+        zhihu: [{ id: "ck_z1", name: "知乎号", kind: "cookie", count: 8 }],
+        x: [{ id: "ck_x1", name: "X 号", kind: "cookie", count: 5 }],
+      },
+    });
+    render(<FavoritesSidebarFilters />);
+    expect(screen.queryByTestId("favorites-sidebar-source-toggle")).toBeNull();
+    fireEvent.click(screen.getAllByTestId("favorites-sidebar-source")[1]!);
+    expect(useFavoriteFilterStore.getState().source).toBe("bilibili");
+    expect(useFavoriteFilterStore.getState().account).toBeNull();
+  });
+
+  it("同一来源多个账号时可展开下拉，点账号按账号筛选并显示昵称头像", () => {
+    useFavoriteFilterStore.setState({
+      accountsBySource: {
+        bilibili: [
+          { id: "ck_b1", name: "主号", avatar: "https://example.com/a.jpg", kind: "cookie", primary: true, count: 6 },
+          { id: "ck_b2", name: "小号", kind: "cookie", count: 2 },
+        ],
+      },
+    });
+    render(<FavoritesSidebarFilters />);
+    const toggles = screen.getAllByTestId("favorites-sidebar-source-toggle");
+    expect(toggles).toHaveLength(1);
+    expect(screen.queryByTestId("favorites-sidebar-account")).toBeNull();
+
+    fireEvent.click(toggles[0]!);
+    const accounts = screen.getAllByTestId("favorites-sidebar-account");
+    expect(accounts.map((el) => el.getAttribute("data-account"))).toEqual(["ck_b1", "ck_b2"]);
+    expect(accounts[0]!.textContent).toContain("主号");
+    expect(accounts[0]!.textContent).toContain("6");
+    expect(accounts[0]!.querySelector("img")?.getAttribute("src")).toBe("https://example.com/a.jpg");
+
+    fireEvent.click(accounts[1]!);
+    expect(useFavoriteFilterStore.getState().source).toBe("bilibili");
+    expect(useFavoriteFilterStore.getState().account).toBe("ck_b2");
+    expect(accounts[1]!.getAttribute("data-active")).toBe("true");
+
+    // 切到别的来源会清掉账号条件
+    fireEvent.click(screen.getAllByTestId("favorites-sidebar-source")[2]!);
+    expect(useFavoriteFilterStore.getState().source).toBe("zhihu");
+    expect(useFavoriteFilterStore.getState().account).toBeNull();
   });
 });

@@ -48,21 +48,24 @@ export function useFavoriteStatus(enabled = true) {
   });
 }
 
-/** 收藏列表（分页加载；source / kind 为空 = 全部）。 */
+/** 收藏列表（分页加载；source / kind / account 为空 = 全部）。 */
 export function useFavorites(params: {
   source?: FavoriteSource | null;
   kind?: FavoriteKind | null;
+  account?: string | null;
   query?: string;
 }) {
   const source = params.source ?? null;
   const kind = params.kind ?? null;
+  const account = params.account ?? null;
   const query = params.query?.trim() ?? "";
   return useInfiniteQuery({
-    queryKey: ["favorites", "list", source ?? "all", kind ?? "all", query],
+    queryKey: ["favorites", "list", source ?? "all", kind ?? "all", account ?? "all", query],
     queryFn: ({ pageParam }) =>
       listFavorites({
         source,
         kind,
+        account,
         q: query,
         limit: FAVORITE_PAGE_SIZE,
         offset: pageParam,

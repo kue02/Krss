@@ -40,7 +40,7 @@ func TestMigrate_AppearanceAddVideo(t *testing.T) {
 		return list
 	}
 
-	require.Equal(t, []string{"article", "picture", "social", "video", "notification"}, readTypes())
+	require.Equal(t, []string{"article", "picture", "social", "video", "notification", "favorites"}, readTypes())
 
 	// 用户把视频关掉，再次启动（迁移已记录）不能被重新加回来。
 	_, err = database.Exec(

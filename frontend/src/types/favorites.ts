@@ -38,6 +38,15 @@ export interface FavoriteListResponse {
   kindCounts?: Record<string, number>;
 }
 
+export interface FavoriteAccountInfo {
+  id: string;
+  name: string;
+  avatar?: string;
+  kind: "cookie" | "public";
+  primary?: boolean;
+  count: number;
+}
+
 export interface FavoriteSourceStatus {
   source: FavoriteSource;
   name: string;
@@ -50,6 +59,7 @@ export interface FavoriteSourceStatus {
   cookieCount: number;
   publicCount: number;
   cookieHint?: string;
+  accounts?: FavoriteAccountInfo[];
 }
 
 export interface FavoriteSyncResult {

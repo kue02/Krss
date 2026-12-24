@@ -25,18 +25,30 @@ type FavoriteListResult struct {
 	KindCounts map[string]int64 `json:"kindCounts"`
 }
 
+// FavoriteAccountInfo 来源下的一个账号（系统 Cookie 账号或 RSSHub 公开主页），
+// 第一栏「来源」下做账号下拉与计数用。
+type FavoriteAccountInfo struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Avatar  string `json:"avatar,omitempty"`
+	Kind    string `json:"kind"` // cookie / public
+	Primary bool   `json:"primary,omitempty"`
+	Count   int64  `json:"count"`
+}
+
 type FavoriteSourceStatus struct {
-	Source          string     `json:"source"`
-	Name            string     `json:"name"`
-	Configured      bool       `json:"configured"`
-	Count           int64      `json:"count"`
-	LastSyncAt      *time.Time `json:"lastSyncAt,omitempty"`
-	LastError       string     `json:"lastError,omitempty"`
-	SupportsQRLogin bool       `json:"supportsQrLogin"`
-	SupportsPublic  bool       `json:"supportsPublic"`
-	CookieCount     int        `json:"cookieCount"`
-	PublicCount     int        `json:"publicCount"`
-	CookieHint      string     `json:"cookieHint,omitempty"`
+	Source          string                `json:"source"`
+	Name            string                `json:"name"`
+	Configured      bool                  `json:"configured"`
+	Count           int64                 `json:"count"`
+	LastSyncAt      *time.Time            `json:"lastSyncAt,omitempty"`
+	LastError       string                `json:"lastError,omitempty"`
+	SupportsQRLogin bool                  `json:"supportsQrLogin"`
+	SupportsPublic  bool                  `json:"supportsPublic"`
+	CookieCount     int                   `json:"cookieCount"`
+	PublicCount     int                   `json:"publicCount"`
+	CookieHint      string                `json:"cookieHint,omitempty"`
+	Accounts        []FavoriteAccountInfo `json:"accounts,omitempty"`
 }
 
 type FavoriteSyncResult struct {
@@ -275,6 +287,10 @@ func (s *favoriteService) Status(ctx context.Context) ([]FavoriteSourceStatus, e
 	if err != nil {
 		return nil, err
 	}
+	accountCounts, err := s.repo.CountByAccount(ctx)
+	if err != nil {
+		return nil, err
+	}
 	publicAccounts, _ := s.loadPublicAccounts(ctx)
 	publicCounts := make(map[string]int, len(favoriteSourceDefs))
 	for _, account := range publicAccounts {
@@ -294,6 +310,35 @@ func (s *favoriteService) Status(ctx context.Context) ([]FavoriteSourceStatus, e
 			strings.Contains(lastError, "10 分钟后再试") {
 			lastError = ""
 		}
+		accounts := make([]FavoriteAccountInfo, 0, cookieCount+publicCount)
+		for _, account := range cookieAccounts {
+			if strings.TrimSpace(account.ID) == "" {
+				continue
+			}
+			accounts = append(accounts, FavoriteAccountInfo{
+				ID:      account.ID,
+				Name:    favoriteAccountDisplayName(def.ID, account),
+				Avatar:  account.Avatar,
+				Kind:    "cookie",
+				Primary: account.Primary,
+				Count:   accountCounts[account.ID],
+			})
+		}
+		for _, account := range publicAccounts {
+			if account.Source != def.ID || strings.TrimSpace(account.ID) == "" {
+				continue
+			}
+			name := strings.TrimSpace(account.Label)
+			if name == "" {
+				name = account.Input
+			}
+			accounts = append(accounts, FavoriteAccountInfo{
+				ID:    account.ID,
+				Name:  name,
+				Kind:  "public",
+				Count: accountCounts[account.ID],
+			})
+		}
 		result = append(result, FavoriteSourceStatus{
 			Source:          def.ID,
 			Name:            def.Name,
@@ -306,6 +351,7 @@ func (s *favoriteService) Status(ctx context.Context) ([]FavoriteSourceStatus, e
 			CookieCount:     cookieCount,
 			PublicCount:     publicCount,
 			CookieHint:      def.CookieHint,
+			Accounts:        accounts,
 		})
 	}
 	return result, nil
@@ -378,6 +424,21 @@ func (s *favoriteService) syncOne(ctx context.Context, source string) FavoriteSy
 	seenIDs := make(map[string]bool)
 	seenCookieURLs := make(map[string]bool)
 	seenPublicURLs := make(map[string]bool)
+	syncedAccountKeys := make([]string, 0, len(cookieAccounts)+len(publicForSource))
+	itemAccounts := make(map[string][]string)
+	addAccountLink := func(itemID, accountKey string) {
+		itemID = strings.TrimSpace(itemID)
+		accountKey = strings.TrimSpace(accountKey)
+		if itemID == "" || accountKey == "" {
+			return
+		}
+		for _, existing := range itemAccounts[itemID] {
+			if existing == accountKey {
+				return
+			}
+		}
+		itemAccounts[itemID] = append(itemAccounts[itemID], accountKey)
+	}
 	appendItem := func(item model.Favorite, public bool) {
 		if item.SourceItemID == "" {
 			return
@@ -408,11 +469,13 @@ func (s *favoriteService) syncOne(ctx context.Context, source string) FavoriteSy
 			continue
 		}
 		successCount++
+		syncedAccountKeys = append(syncedAccountKeys, account.ID)
 		if truncated {
 			result.Truncated = true
 			allClean = false
 		}
 		for _, item := range items {
+			addAccountLink(item.SourceItemID, account.ID)
 			appendItem(item, false)
 		}
 	}
@@ -424,11 +487,13 @@ func (s *favoriteService) syncOne(ctx context.Context, source string) FavoriteSy
 			continue
 		}
 		successCount++
+		syncedAccountKeys = append(syncedAccountKeys, account.ID)
 		if truncated {
 			result.Truncated = true
 			allClean = false
 		}
 		for _, item := range items {
+			addAccountLink(item.SourceItemID, account.ID)
 			appendItem(item, true)
 		}
 	}
@@ -473,6 +538,9 @@ func (s *favoriteService) syncOne(ctx context.Context, source string) FavoriteSy
 	}
 	if err := s.repo.UpsertMany(ctx, cleaned); err != nil {
 		return fail(fmt.Errorf("保存收藏失败: %w", err))
+	}
+	if err := s.repo.SyncAccountLinks(ctx, source, syncedAccountKeys, itemAccounts); err != nil {
+		return fail(fmt.Errorf("保存收藏账号归属失败: %w", err))
 	}
 	removed := int64(0)
 	if allClean && !result.Truncated {

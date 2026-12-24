@@ -116,15 +116,10 @@ import {
 } from "@/lib/article-pane-style";
 import { cn } from "@/lib/utils";
 import type { ContentType, Feed, Folder } from "@/types/api";
-
-const defaultContentTypes: ContentType[] = [
-  "article",
-  "picture",
-  "notification",
-  "social",
-  "video",
-  "podcast",
-];
+import {
+  contentTypesFromViewTypes,
+  normalizeAppearanceViewTypes,
+} from "@/lib/appearance-view-types";
 const LazyEntryContent = lazy(async () => {
   const module = await import("@/components/entry-content");
   return { default: module.EntryContent };
@@ -616,26 +611,39 @@ function AuthenticatedApp() {
     };
   }, [t]);
 
-  const visibleContentTypes = useMemo(() => {
-    const current = appearanceSettings?.contentTypes;
-    if (!current || current.length === 0) return defaultContentTypes;
-    return current.filter(
-      (item) =>
-        item === "article" ||
-        item === "picture" ||
-        item === "notification" ||
-        item === "social" ||
-        item === "video" ||
-        item === "podcast",
-    );
-  }, [appearanceSettings]);
+  const visibleViewTypes = useMemo(
+    () => normalizeAppearanceViewTypes(appearanceSettings?.contentTypes),
+    [appearanceSettings],
+  );
+  const visibleContentTypes = useMemo(
+    () => contentTypesFromViewTypes(visibleViewTypes),
+    [visibleViewTypes],
+  );
+  const favoritesVisible = visibleViewTypes.includes("favorites");
 
   useEffect(() => {
-    if (!visibleContentTypes.includes(contentType)) {
-      const next = visibleContentTypes[0] ?? "article";
-      selectAll(next, { replace: true });
+    if (selection.type === "favorites") {
+      if (favoritesVisible) return;
+      const next = visibleContentTypes[0];
+      if (next) selectAll(next, { replace: true });
+      return;
     }
-  }, [visibleContentTypes, contentType, selectAll]);
+    if (!visibleContentTypes.includes(contentType)) {
+      const next = visibleContentTypes[0];
+      if (next) {
+        selectAll(next, { replace: true });
+      } else if (favoritesVisible) {
+        selectFavorites({ replace: true });
+      }
+    }
+  }, [
+    visibleContentTypes,
+    favoritesVisible,
+    contentType,
+    selection.type,
+    selectAll,
+    selectFavorites,
+  ]);
 
   const usesMobileDocumentScroll = isMobile && !isAddFeedPath(location);
   useMobileDocumentScrollMode({
@@ -864,8 +872,11 @@ function AuthenticatedApp() {
     if (isAppearanceLoading) {
       return <div className="h-full bg-background" />;
     }
-    const defaultType = visibleContentTypes[0] ?? "article";
-    return <Redirect to={`/all?type=${defaultType}`} replace />;
+    const defaultView = visibleViewTypes[0] ?? "article";
+    if (defaultView === "favorites") {
+      return <Redirect to="/favorites" replace />;
+    }
+    return <Redirect to={`/all?type=${defaultView}`} replace />;
   }
 
   // 等待 appearanceSettings 加载完成，避免显示默认三视图的闪烁
@@ -962,7 +973,7 @@ function AuthenticatedApp() {
           <div className="min-h-0 flex-1 overflow-hidden pb-[calc(4.5rem+env(safe-area-inset-bottom))]">{pluginOutlet}</div>
           <MobileTabBar
             contentType={contentType}
-            visibleContentTypes={visibleContentTypes}
+            visibleViewTypes={visibleViewTypes}
             onSelect={handleMobileTabSelect}
             favoritesActive={selection.type === "favorites"}
             onSelectFavorites={handleSelectFavorites}
@@ -1311,7 +1322,7 @@ function AuthenticatedApp() {
         {!isAddFeedPath(location) ? (
           <MobileTabBar
             contentType={contentType}
-            visibleContentTypes={visibleContentTypes}
+            visibleViewTypes={visibleViewTypes}
             onSelect={handleMobileTabSelect}
             favoritesActive={selection.type === "favorites"}
             onSelectFavorites={handleSelectFavorites}

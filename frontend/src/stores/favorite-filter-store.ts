@@ -1,5 +1,9 @@
 import { create } from "zustand";
-import type { FavoriteKind, FavoriteSource } from "@/types/favorites";
+import type {
+  FavoriteAccountInfo,
+  FavoriteKind,
+  FavoriteSource,
+} from "@/types/favorites";
 
 /**
  * 收藏视图的筛选状态。
@@ -10,7 +14,11 @@ import type { FavoriteKind, FavoriteSource } from "@/types/favorites";
  */
 interface FavoriteFilterStore {
   source: FavoriteSource | null;
+  /** 来源下的账号筛选（空 = 该来源全部账号）；切换来源时自动清空 */
+  account: string | null;
   kind: FavoriteKind | null;
+  /** 每个来源下的账号（含头像/名称/计数），来自收藏状态接口 */
+  accountsBySource: Record<string, FavoriteAccountInfo[]>;
   /** 全局来源计数（后端返回的 counts，不受当前筛选影响） */
   counts: Record<string, number>;
   /** 全局内容形态计数（后端返回的 kindCounts，不受当前筛选影响） */
@@ -18,6 +26,8 @@ interface FavoriteFilterStore {
   total: number;
   loaded: boolean;
   setSource: (source: FavoriteSource | null) => void;
+  setAccount: (account: string | null) => void;
+  setAccountsBySource: (accounts: Record<string, FavoriteAccountInfo[]>) => void;
   setKind: (kind: FavoriteKind | null) => void;
   setCounts: (payload: {
     counts?: Record<string, number>;
@@ -39,12 +49,17 @@ function sameCounts(
 
 export const useFavoriteFilterStore = create<FavoriteFilterStore>((set) => ({
   source: null,
+  account: null,
   kind: null,
+  accountsBySource: {},
   counts: {},
   kindCounts: {},
   total: 0,
   loaded: false,
-  setSource: (source) => set({ source }),
+  // 切来源时清掉账号条件：避免带着 A 站账号去筛 B 站（结果必然为空）
+  setSource: (source) => set({ source, account: null }),
+  setAccount: (account) => set({ account }),
+  setAccountsBySource: (accountsBySource) => set({ accountsBySource }),
   setKind: (kind) => set({ kind }),
   setCounts: ({ counts, kindCounts, total }) =>
     set((state) => {
@@ -65,5 +80,5 @@ export const useFavoriteFilterStore = create<FavoriteFilterStore>((set) => ({
         loaded: true,
       };
     }),
-  clearFilters: () => set({ source: null, kind: null }),
+  clearFilters: () => set({ source: null, account: null, kind: null }),
 }));

@@ -544,13 +544,7 @@ func (a *zhihuFavoriteAdapter) Fetch(ctx context.Context, client *http.Client, c
 				}
 				excerpt := zhihuExcerpt(content)
 				seenContent[content.Type+":"+content.ID.String()] = true
-				cover := strings.TrimSpace(content.Thumbnail)
-				if cover == "" {
-					cover = strings.TrimSpace(content.ImageURL)
-				}
-				if strings.HasPrefix(cover, "//") {
-					cover = "https:" + cover
-				}
+				cover := zhihuFavoriteCover(content)
 				authorURL := ""
 				if content.Author.URLToken != "" {
 					authorURL = "https://www.zhihu.com/people/" + content.Author.URLToken
@@ -621,13 +615,7 @@ func (a *zhihuFavoriteAdapter) Fetch(ctx context.Context, client *http.Client, c
 		}
 		seenContent[key] = true
 		excerpt := zhihuExcerpt(content)
-		cover := strings.TrimSpace(content.Thumbnail)
-		if cover == "" {
-			cover = strings.TrimSpace(content.ImageURL)
-		}
-		if strings.HasPrefix(cover, "//") {
-			cover = "https:" + cover
-		}
+		cover := zhihuFavoriteCover(content)
 		authorURL := ""
 		if content.Author.URLToken != "" {
 			authorURL = "https://www.zhihu.com/people/" + content.Author.URLToken
@@ -668,6 +656,26 @@ func (a *zhihuFavoriteAdapter) Fetch(ctx context.Context, client *http.Client, c
 		items = append(items, item)
 	}
 	return items, truncated, nil
+}
+
+// zhihuFavoriteCover 收藏封面：优先接口自带的 thumbnail / image_url；
+// 知乎收藏夹接口很多条目这两个字段为空，但正文 HTML 里有图，取首图当封面，
+// 否则列表卡片永远只有占位图标（用户反馈「有图的要显示图片」）。
+func zhihuFavoriteCover(content zhihuContent) string {
+	cover := strings.TrimSpace(content.Thumbnail)
+	if cover == "" {
+		cover = strings.TrimSpace(content.ImageURL)
+	}
+	if cover == "" {
+		cover = extractFirstImage(content.Content)
+	}
+	if strings.HasPrefix(cover, "//") {
+		cover = "https:" + cover
+	}
+	if strings.HasPrefix(cover, "http://") {
+		cover = "https://" + strings.TrimPrefix(cover, "http://")
+	}
+	return cover
 }
 
 // fetchVoted 拉取「我赞同的内容」。知乎没有单独的赞同列表接口，赞同记录混在个人动态里：

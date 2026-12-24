@@ -19,7 +19,12 @@ const COUNTS = {
   notification: 1114,
 };
 
-function renderSwitcher(overrides: { favoritesActive?: boolean } = {}) {
+function renderSwitcher(
+  overrides: {
+    favoritesActive?: boolean;
+    visibleViewTypes?: ("article" | "social" | "picture" | "video" | "podcast" | "notification" | "favorites")[];
+  } = {},
+) {
   const onSelect = vi.fn();
   const onSelectFavorites = vi.fn();
   render(
@@ -27,7 +32,7 @@ function renderSwitcher(overrides: { favoritesActive?: boolean } = {}) {
       contentType="article"
       counts={COUNTS}
       onSelect={onSelect}
-      visibleContentTypes={["article", "social"]}
+      visibleViewTypes={overrides.visibleViewTypes ?? ["article", "social", "favorites"]}
       favoritesCount={19}
       favoritesActive={overrides.favoritesActive ?? false}
       onSelectFavorites={onSelectFavorites}
@@ -58,6 +63,25 @@ describe("ContentTypeSwitcher 收藏入口", () => {
     const buttons = within(builtin).getAllByRole("button");
     const article = buttons[0]!;
     expect(article.className).not.toContain("bg-card");
+  });
+
+  it("按外观「分类视图」配置的顺序渲染；隐藏收藏后收藏入口消失", () => {
+    renderSwitcher({
+      visibleViewTypes: ["video", "favorites", "article"],
+    });
+    const builtin = screen.getByTestId("view-switcher-builtin");
+    const buttons = within(builtin).getAllByRole("button");
+    expect(buttons.map((button) => button.getAttribute("data-testid") ?? button.getAttribute("title"))).toEqual([
+      "content_type.video",
+      "view-switcher-favorites",
+      "content_type.article",
+    ]);
+
+    cleanup();
+    renderSwitcher({ visibleViewTypes: ["article", "social"] });
+    const hiddenBuiltin = screen.getByTestId("view-switcher-builtin");
+    expect(within(hiddenBuiltin).queryByTestId("view-switcher-favorites")).toBeNull();
+    expect(within(hiddenBuiltin).getAllByRole("button")).toHaveLength(2);
   });
 
   it("不在收藏时仍正常高亮内容类型", () => {

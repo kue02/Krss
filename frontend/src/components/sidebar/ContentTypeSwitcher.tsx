@@ -8,6 +8,7 @@ import { BookmarkIcon } from "@/components/ui/icons";
 import { pluginViewKey, sortPluginViews } from "@/plugins/usePluginViews";
 import type { PluginView } from "@/plugins/types";
 import type { ContentType } from "@/types/api";
+import type { AppearanceViewType } from "@/types/settings";
 import { feedItemStyles, sidebarItemIconStyles } from "./styles";
 
 interface ContentTypeSwitcherProps {
@@ -21,7 +22,8 @@ interface ContentTypeSwitcherProps {
     podcast: number;
   };
   onSelect: (type: ContentType) => void;
-  visibleContentTypes: ContentType[];
+  /** 按外观设置顺序排列的一级视图（六种内容类型 + 收藏；收藏可排序/隐藏） */
+  visibleViewTypes: AppearanceViewType[];
   /**
    * 56-28：插件注册的视图（`GET /api/plugins/views`，已停用的插件不在里面）。
    * 缺省空数组 —— 一个插件视图都没有时这一段整个不渲染，切换器与 56 批之前逐像素一致。
@@ -51,7 +53,7 @@ export function ContentTypeSwitcher({
   contentType,
   counts,
   onSelect,
-  visibleContentTypes,
+  visibleViewTypes,
   pluginViews = [],
   activePluginView = null,
   onSelectPluginView,
@@ -72,7 +74,37 @@ export function ContentTypeSwitcher({
         data-testid="view-switcher-builtin"
         className="flex h-12 items-center gap-1 rounded-xl bg-secondary/50 p-1"
       >
-        {visibleContentTypes.map((type) => {
+        {visibleViewTypes.map((type) => {
+          if (type === "favorites") {
+            if (!onSelectFavorites) return null;
+            return (
+              <button
+                key="favorites"
+                type="button"
+                data-testid="view-switcher-favorites"
+                data-active={favoritesActive}
+                onClick={onSelectFavorites}
+                title={t("favorites.title")}
+                className={cn(
+                  "relative flex h-full min-w-0 shrink-0 grow flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg transition-all duration-200",
+                  favoritesActive
+                    ? "bg-card text-foreground shadow-nf"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Ripple hoverOpacity={0} pressedOpacity={0.05} duration={100} />
+                <BookmarkIcon
+                  className={cn(
+                    "size-[1.125rem] shrink-0",
+                    favoritesActive && "text-primary",
+                  )}
+                />
+                <div className="max-w-full truncate px-0.5 text-[0.625rem] font-medium leading-none tabular-nums">
+                  {favoritesCount}
+                </div>
+              </button>
+            );
+          }
           const { icon: Icon, labelKey } = contentTypeMeta[type];
           const isActive = !favoritesActive && contentType === type;
           return (
@@ -97,32 +129,6 @@ export function ContentTypeSwitcher({
             </button>
           );
         })}
-        {onSelectFavorites && (
-          <button
-            type="button"
-            data-testid="view-switcher-favorites"
-            data-active={favoritesActive}
-            onClick={onSelectFavorites}
-            title={t("favorites.title")}
-            className={cn(
-              "relative flex h-full min-w-0 shrink-0 grow flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg transition-all duration-200",
-              favoritesActive
-                ? "bg-card text-foreground shadow-nf"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Ripple hoverOpacity={0} pressedOpacity={0.05} duration={100} />
-            <BookmarkIcon
-              className={cn(
-                "size-[1.125rem] shrink-0",
-                favoritesActive && "text-primary",
-              )}
-            />
-            <div className="max-w-full truncate px-0.5 text-[0.625rem] font-medium leading-none tabular-nums">
-              {favoritesCount}
-            </div>
-          </button>
-        )}
       </div>
 
       {sortedPluginViews.length > 0 && (

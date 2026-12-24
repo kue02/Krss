@@ -75,21 +75,16 @@ import { queryClient } from "@/lib/queryClient";
 import { requestEntriesHeadSync } from "@/lib/entries-head-sync";
 import type { AppearanceSettings } from "@/types/settings";
 import {
+  contentTypesFromViewTypes,
+  normalizeAppearanceViewTypes,
+} from "@/lib/appearance-view-types";
+import {
   SidebarDndProvider,
   type DragEntity,
   type DropPosition,
   type DropTarget,
   type SidebarDndValue,
 } from "./sidebar-dnd";
-
-const defaultContentTypes: ContentType[] = [
-  "article",
-  "picture",
-  "notification",
-  "social",
-  "video",
-  "podcast",
-];
 
 // Per-contentType scroll position cache (module-level to survive unmount/remount)
 const sidebarScrollPositions = new Map<string, number>();
@@ -239,19 +234,14 @@ function SidebarImpl({
     }
   }, [unreadOnly]);
 
-  const visibleContentTypes = useMemo(() => {
-    const current = appearanceSettings?.contentTypes;
-    if (!current || current.length === 0) return defaultContentTypes;
-    return current.filter(
-      (type) =>
-        type === "article" ||
-        type === "picture" ||
-        type === "notification" ||
-        type === "social" ||
-        type === "video" ||
-        type === "podcast",
-    );
-  }, [appearanceSettings]);
+  const visibleViewTypes = useMemo(
+    () => normalizeAppearanceViewTypes(appearanceSettings?.contentTypes),
+    [appearanceSettings],
+  );
+  const visibleContentTypes = useMemo(
+    () => contentTypesFromViewTypes(visibleViewTypes),
+    [visibleViewTypes],
+  );
 
   // Animation direction tracking:
   // 1. direction is a state (set synchronously in effect, BEFORE setTimeout)
@@ -1203,7 +1193,7 @@ function SidebarImpl({
           contentType={contentType}
           counts={contentTypeCounts}
           onSelect={(type) => onSelectAll?.(type)}
-          visibleContentTypes={visibleContentTypes}
+          visibleViewTypes={visibleViewTypes}
           pluginViews={pluginViews}
           activePluginView={activePluginView}
           onSelectPluginView={onSelectPluginView}

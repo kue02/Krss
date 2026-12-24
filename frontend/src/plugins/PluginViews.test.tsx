@@ -130,7 +130,7 @@ describe("56-28 插件视图", () => {
         contentType="article"
         counts={counts}
         onSelect={() => undefined}
-        visibleContentTypes={[...builtinTypes]}
+        visibleViewTypes={[...builtinTypes]}
         pluginViews={twoViews}
         activePluginView={null}
         onSelectPluginView={() => undefined}

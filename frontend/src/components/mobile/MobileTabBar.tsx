@@ -10,12 +10,14 @@ import {
 } from "@/lib/content-type-meta";
 import { setMobileTabBarHidden } from "@/stores/mobile-tab-bar-store";
 import type { ContentType } from "@/types/api";
+import type { AppearanceViewType } from "@/types/settings";
 
 interface MobileTabBarProps {
   contentType: ContentType;
-  visibleContentTypes: ContentType[];
+  /** 按外观设置顺序排列的一级视图（六种内容类型 + 收藏） */
+  visibleViewTypes: AppearanceViewType[];
   onSelect: (type: ContentType) => void;
-  /** 收藏视图（独立于内容类型，不参与 visibleContentTypes 过滤） */
+  /** 收藏视图（与内容类型平级，可在外观「分类视图」里排序/隐藏） */
   favoritesActive?: boolean;
   onSelectFavorites?: () => void;
   favoritesCount?: number;
@@ -47,7 +49,7 @@ const FALLBACK_CHECK_MS = 600;
  */
 export function MobileTabBar({
   contentType,
-  visibleContentTypes,
+  visibleViewTypes,
   onSelect,
   favoritesActive = false,
   onSelectFavorites,
@@ -186,11 +188,11 @@ export function MobileTabBar({
     return total;
   }, [feeds, unreadCountsData]);
 
-  const tabs = CONTENT_TYPE_ORDER.filter((type) =>
-    visibleContentTypes.includes(type),
+  const tabs: AppearanceViewType[] = visibleViewTypes.filter((type) =>
+    type === "favorites" ? Boolean(onSelectFavorites) : CONTENT_TYPE_ORDER.includes(type),
   );
 
-  if (tabs.length === 0 && !onSelectFavorites) return null;
+  if (tabs.length === 0) return null;
 
   return (
     <nav
@@ -204,6 +206,47 @@ export function MobileTabBar({
     >
       <div role="tablist" className="mx-auto flex h-14 w-full max-w-md items-stretch">
         {tabs.map((type) => {
+          if (type === "favorites") {
+            return (
+              <button
+                key="favorites"
+                type="button"
+                role="tab"
+                aria-selected={favoritesActive}
+                aria-current={favoritesActive ? "page" : undefined}
+                data-testid="mobile-tab-favorites"
+                onClick={onSelectFavorites}
+                className={cn(
+                  "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 outline-none transition-colors duration-200 active:scale-[0.96]",
+                  favoritesActive ? "text-accent" : "text-muted-foreground",
+                )}
+              >
+                <span
+                  className={cn(
+                    "relative flex h-8 w-12 items-center justify-center rounded-full transition-colors duration-200",
+                    favoritesActive && "bg-accent/12",
+                  )}
+                >
+                  <BookmarkIcon className="size-[21px]" />
+                  {favoritesCount > 0 ? (
+                    <span
+                      className={cn(
+                        "absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
+                        favoritesActive
+                          ? "bg-accent text-accent-foreground"
+                          : "bg-default text-muted-foreground",
+                      )}
+                    >
+                      {favoritesCount}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="max-w-full truncate px-1 text-[10px] font-semibold leading-3">
+                  {t("content_type.favorites")}
+                </span>
+              </button>
+            );
+          }
           const meta = contentTypeMeta[type];
           const Icon = meta.icon;
           const active = !favoritesActive && contentType === type;
@@ -247,44 +290,6 @@ export function MobileTabBar({
             </button>
           );
         })}
-        {onSelectFavorites && (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={favoritesActive}
-            aria-current={favoritesActive ? "page" : undefined}
-            data-testid="mobile-tab-favorites"
-            onClick={onSelectFavorites}
-            className={cn(
-              "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 outline-none transition-colors duration-200 active:scale-[0.96]",
-              favoritesActive ? "text-accent" : "text-muted-foreground",
-            )}
-          >
-            <span
-              className={cn(
-                "relative flex h-8 w-12 items-center justify-center rounded-full transition-colors duration-200",
-                favoritesActive && "bg-accent/12",
-              )}
-            >
-              <BookmarkIcon className="size-[21px]" />
-              {favoritesCount > 0 ? (
-                <span
-                  className={cn(
-                    "absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
-                    favoritesActive
-                      ? "bg-accent text-accent-foreground"
-                      : "bg-default text-muted-foreground",
-                  )}
-                >
-                  {favoritesCount}
-                </span>
-              ) : null}
-            </span>
-            <span className="max-w-full truncate px-1 text-[10px] font-semibold leading-3">
-              {t("content_type.favorites")}
-            </span>
-          </button>
-        )}
       </div>
     </nav>
   );
