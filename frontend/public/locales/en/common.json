@@ -2093,7 +2093,6 @@
     "total_episodes": "{{count}} episodes",
     "unknown_show": "Podcast",
     "now_playing": "Now playing",
-    "episode_duration": "{{time}} long",
     "autoplay": "Auto-play",
     "autoplay_off": "Off",
     "autoplay_off_desc": "Stop after this episode",

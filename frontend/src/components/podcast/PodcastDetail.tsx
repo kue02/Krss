@@ -11,16 +11,10 @@ import {
   BookOpen,
   Captions,
   ChevronLeft,
-  Download,
-  ListChecks,
-  ListPlus,
 } from "lucide-react";
-import { Button, Tabs } from "@heroui/react";
+import { Tabs } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
-import { downloadPodcastEpisode } from "@/lib/podcast-download";
-import { useAuthedImageUrl } from "@/lib/use-authed-image";
-import { getProxiedImageUrl } from "@/lib/image-proxy";
 import { stripHtml } from "@/lib/html-utils";
 import { isSafeUrl } from "@/lib/url";
 import { resolveEntryAutoTranslate } from "@/lib/auto-translate";
@@ -35,11 +29,9 @@ import { useUISettingKey } from "@/hooks/useUISettings";
 import { EntryContentHeader } from "@/components/entry-content/EntryContentHeader";
 import { OriginalSiteView } from "@/components/entry-content/OriginalSiteView";
 import { FeedIcon } from "@/components/ui/feed-icon";
-import { CalendarIcon, HeadphonesIcon } from "@/components/ui/icons";
+import { CalendarIcon, ClockIcon, HeadphonesIcon } from "@/components/ui/icons";
 import { formatDuration } from "@/components/video/video-duration";
 import { PluginPanel } from "@/plugins/PluginPanel";
-import { showToast } from "@/stores/toast-store";
-import { usePodcastPlayerStore } from "@/stores/podcast-player-store";
 import { PodcastPlayerPanel } from "./PodcastPlayerPanel";
 import { PodcastTranscriptPanel } from "./PodcastTranscriptPanel";
 import type { Feed } from "@/types/api";
@@ -71,13 +63,8 @@ export function PodcastDetail({
   );
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
-  const toggleQueue = usePodcastPlayerStore((s) => s.toggleQueue);
-  const inQueue = usePodcastPlayerStore((s) =>
-    entry ? s.queue.some((item) => item.entryId === entry.id) : false,
-  );
   const { publishedLong } = useEntryMeta(entry);
   const [iconError, setIconError] = useState(false);
-  const [coverError, setCoverError] = useState(false);
   const [showOriginalSite, setShowOriginalSite] = useState(false);
   const [bodyTab, setBodyTab] = useState<"description" | "transcript">("description");
 
@@ -130,7 +117,6 @@ export function PodcastDetail({
 
   useEffect(() => {
     setIconError(false);
-    setCoverError(false);
     setShowOriginalSite(false);
     setBodyTab("description");
   }, [entryId]);
@@ -145,14 +131,6 @@ export function PodcastDetail({
     if (markReadOnFinish) return;
     markAsRead({ id: entry.id, read: true, skipInvalidate: true });
   }, [entry, markAsRead, markReadOnFinish]);
-
-  const coverSource = entry?.thumbnailUrl
-    ? getProxiedImageUrl(entry.thumbnailUrl, entry.url ?? undefined)
-    : feed?.iconPath
-      ? apiUrl(`/icons/${feed.iconPath}`)
-      : undefined;
-  const authedCover = useAuthedImageUrl(coverSource);
-  const coverUrl = authedCover && !coverError ? authedCover : undefined;
 
   const description = useMemo(() => {
     const raw = combinedTranslatedContent || baseContent || entry?.content || "";
@@ -225,8 +203,9 @@ export function PodcastDetail({
     byline.push({
       key: "duration",
       node: (
-        <span className="tabular-nums">
-          {t("podcast.episode_duration", { time: durationLabel })}
+        <span className="inline-flex items-center gap-1 tabular-nums">
+          <ClockIcon className="size-3.5 shrink-0 opacity-60" />
+          <span>{durationLabel}</span>
         </span>
       ),
     });
@@ -343,70 +322,13 @@ export function PodcastDetail({
               </div>
             </header>
 
-            <PodcastPlayerPanel
-              entry={entry}
-              feed={feed}
-              coverUrl={coverUrl}
-              className="mt-5"
-            />
+            <PodcastPlayerPanel entry={entry} feed={feed} className="mt-5" />
 
             {aiSummary && (
               <div className="mt-3 rounded-xl border border-border/60 bg-card/50 p-3 text-sm leading-relaxed text-foreground/80 whitespace-pre-line">
                 {aiSummary}
               </div>
             )}
-
-            <div className="mt-4 flex flex-wrap items-center gap-2">
-              {entry.enclosureUrl && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={
-                    inQueue
-                      ? t("podcast.remove_from_queue")
-                      : t("podcast.add_to_queue")
-                  }
-                  className={cn(
-                    "h-8 gap-1 rounded-full border border-border/60 px-3 text-xs",
-                    inQueue && "bg-primary/10 text-primary",
-                  )}
-                  onPress={() => {
-                    const result = toggleQueue(entry, feed);
-                    if (result === "added")
-                      showToast(t("podcast.added_to_queue"));
-                    else if (result === "removed")
-                      showToast(t("podcast.removed_from_queue"));
-                  }}
-                >
-                  {inQueue ? (
-                    <ListChecks className="size-3.5" />
-                  ) : (
-                    <ListPlus className="size-3.5" />
-                  )}
-                  <span>
-                    {inQueue
-                      ? t("podcast.in_queue")
-                      : t("podcast.add_to_queue")}
-                  </span>
-                </Button>
-              )}
-              {entry.enclosureUrl && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={t("podcast.download")}
-                  className="h-8 gap-1 rounded-full border border-border/60 px-3 text-xs"
-                  onPress={() => {
-                    if (downloadPodcastEpisode(entry)) {
-                      showToast(t("podcast.download_started"));
-                    }
-                  }}
-                >
-                  <Download className="size-3.5" />
-                  <span>{t("podcast.download")}</span>
-                </Button>
-              )}
-            </div>
 
             <Tabs.Root
               selectedKey={bodyTab}

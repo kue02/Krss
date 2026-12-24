@@ -2090,7 +2090,6 @@
     "total_episodes": "{{count}} 期节目",
     "unknown_show": "播客",
     "now_playing": "正在播放",
-    "episode_duration": "时长 {{time}}",
     "autoplay": "自动续播",
     "autoplay_off": "不续播",
     "autoplay_off_desc": "本集播完后暂停",
