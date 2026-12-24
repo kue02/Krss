@@ -25,6 +25,7 @@ type capTrimPlugin struct {
 	meta  plugin.Meta
 	keys  []string
 	areas []plugin.AreaContribution
+	views []plugin.View
 	calls []plugin.CapabilityRequest
 }
 
@@ -34,6 +35,7 @@ func (p *capTrimPlugin) SettingsSections() []plugin.SettingsSection   { return n
 func (p *capTrimPlugin) EntryProcessors() []plugin.EntryProcessor     { return nil }
 func (p *capTrimPlugin) FetchClassifiers() []plugin.FetchClassifier   { return nil }
 func (p *capTrimPlugin) AreaContributions() []plugin.AreaContribution { return p.areas }
+func (p *capTrimPlugin) Views() []plugin.View                         { return p.views }
 
 func (p *capTrimPlugin) RegisterCapabilities(_ context.Context, r *plugin.CapabilityRegistrar) error {
 	for _, key := range p.keys {
@@ -50,7 +52,6 @@ func (p *capTrimPlugin) RegisterCapabilities(_ context.Context, r *plugin.Capabi
 
 // capTrimFixture 真注册表 + 真 service + 真授权仓储（内存 SQLite），插件是进程内假插件。
 type capTrimFixture struct {
-	reg *plugin.Registry
 	svc service.PluginGrantsService
 }
 
@@ -71,7 +72,7 @@ func newCapTrimFixture(t *testing.T, withGrants bool, plugins ...*capTrimPlugin)
 	}
 	svc, ok := service.NewPluginService(reg, newFakePluginRepo(), newSettingsStub(), opts...).(service.PluginGrantsService)
 	require.True(t, ok, "service 必须实现 PluginGrantsService")
-	return &capTrimFixture{reg: reg, svc: svc}
+	return &capTrimFixture{svc: svc}
 }
 
 // grant 走用户在插件页保存授权的那条真路径（只能授 manifest 声明过的词）。
@@ -79,6 +80,14 @@ func (f *capTrimFixture) grant(t *testing.T, pluginID string, capabilities ...st
 	t.Helper()
 	_, err := f.svc.SetPluginGrants(context.Background(), pluginID, capabilities, nil, "user")
 	require.NoError(t, err)
+}
+
+// views 走视图下发的那条真路径（service.Views，不直连注册表）。
+func (f *capTrimFixture) views(t *testing.T) []plugin.View {
+	t.Helper()
+	svc, ok := f.svc.(service.PluginService)
+	require.True(t, ok, "service 必须实现 PluginService")
+	return svc.Views(context.Background())
 }
 
 // capTrimActionArea 入口动作型贡献：所需能力词写在贡献自身。
@@ -253,5 +262,51 @@ func TestPluginService_InvokeCapability_KnownKeysUnchanged(t *testing.T) {
 		_, err = f.svc.InvokeCapability(ctx, "ext-internal-ws", padded, nil)
 		require.NoError(t, err, "授了 entries:read 就放行（裁空白口径与 area 门禁一致）")
 		require.Len(t, p.calls, 1)
+	})
+}
+
+// TestPluginService_Views_WhitespacePermissionsMatchGrantGate 视图下发与授权门禁同一裁空白口径。
+//
+// 注册表注入给沙箱 bridge 的 permissions 是 manifest 声明的**原样**词（sdk/plugin/registry.go 的
+// sanitizeViews 照抄 meta.Permissions），而 effectivePermissions 的键是裁过空白的声明词 ——
+// 两边口径不一致时，manifest 写 " theme.write " 的插件即使已授权，下发给 bridge 的 permissions
+// 也会被整条过滤成 nil（前端 bridge.ts 用 new Set(permissions) 精确匹配，注入带空白的原样词等于不给权限）。
+func TestPluginService_Views_WhitespacePermissionsMatchGrantGate(t *testing.T) {
+	padded := "  " + plugin.PermissionThemeWrite + "\t"
+	selfMade := " theme.apply "
+
+	newPlugin := func(perms ...string) *capTrimPlugin {
+		return &capTrimPlugin{
+			meta:  plugin.Meta{ID: "ext-view-ws", Name: "外部空白视图", Permissions: perms},
+			views: []plugin.View{{ID: "ws", Label: "空白视图", Kind: plugin.ViewKindDeclarative}},
+		}
+	}
+
+	t.Run("已授权：下发裁后的规范词，不含带空白的原样词", func(t *testing.T) {
+		f := newCapTrimFixture(t, true, newPlugin(padded))
+		f.grant(t, "ext-view-ws", plugin.PermissionThemeWrite)
+
+		views := f.views(t)
+		require.Len(t, views, 1)
+		require.Equal(t, []string{plugin.PermissionThemeWrite}, views[0].Permissions,
+			"必须下发裁后的规范词（bridge 用 Set 精确匹配，注入带空白的原样词等于不给权限）")
+		require.NotContains(t, views[0].Permissions, padded, "带空白的原样词不能下发")
+	})
+
+	t.Run("没授权：permissions 为 nil", func(t *testing.T) {
+		f := newCapTrimFixture(t, true, newPlugin(padded))
+
+		views := f.views(t)
+		require.Len(t, views, 1)
+		require.Nil(t, views[0].Permissions, "没授权 ⇒ 一个词都不给")
+	})
+
+	t.Run("裁后为空串 / 未授权的自造词不放行；同裁后词只留一次", func(t *testing.T) {
+		f := newCapTrimFixture(t, true, newPlugin(padded, plugin.PermissionThemeWrite, "   ", selfMade))
+		f.grant(t, "ext-view-ws", plugin.PermissionThemeWrite)
+
+		views := f.views(t)
+		require.Len(t, views, 1)
+		require.Equal(t, []string{plugin.PermissionThemeWrite}, views[0].Permissions)
 	})
 }
