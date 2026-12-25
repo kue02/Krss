@@ -1100,18 +1100,20 @@ export function DataControl() {
                             isSelected={selectedCacheKeys.has(key)}
                             onChange={(next) => toggleCacheKey(key, next)}
                             isDisabled={isClearingCache}
-                            className="flex flex-row items-start gap-2"
+                            className="flex w-full flex-row items-start gap-2"
                           >
                             <Checkbox.Control className="mt-0.5 shrink-0">
                               <Checkbox.Indicator />
                             </Checkbox.Control>
-                            <Checkbox.Content className="min-w-0">
-                              <div className="text-sm">
-                                {t(`data_control.cache_item_${key}_title`)}
+                            <Checkbox.Content className="min-w-0 flex-1">
+                              <div className="flex min-w-0 flex-col gap-0.5">
+                                <div className="text-sm">
+                                  {t(`data_control.cache_item_${key}_title`)}
+                                </div>
+                                <Description className="text-xs">
+                                  {t(`data_control.cache_item_${key}_desc`)}
+                                </Description>
                               </div>
-                              <Description className="text-xs">
-                                {t(`data_control.cache_item_${key}_desc`)}
-                              </Description>
                             </Checkbox.Content>
                           </Checkbox>
                         </li>
