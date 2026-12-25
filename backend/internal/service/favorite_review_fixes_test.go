@@ -38,9 +38,7 @@ func TestFavoriteService_PublicPartialRouteFailurePreventsCleanupAndKeepsSourceE
 	settingsRepo := repository.NewSettingsRepository(db)
 	credService := service.NewSiteCredentialService(settingsRepo)
 
-	var likeFail atomic.Bool
-	var favCount atomic.Int32
-	favCount.Store(2)
+	var folderFail atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/x/web-interface/card":
@@ -52,13 +50,30 @@ func TestFavoriteService_PublicPartialRouteFailurePreventsCleanupAndKeepsSourceE
 				"code": 0,
 				"data": map[string]any{"list": []map[string]any{
 					{"id": 101, "title": "大AI", "media_count": 2},
+					{"id": 102, "title": "会失败的收藏夹", "media_count": 1},
 				}},
 			})
 		case "/x/v3/fav/resource/list":
+			if r.URL.Query().Get("media_id") == "102" {
+				if folderFail.Load() {
+					http.Error(w, "upstream fail", http.StatusServiceUnavailable)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"code": 0,
+					"data": map[string]any{
+						"info":     map[string]any{"title": "会失败的收藏夹"},
+						"medias":   []map[string]any{bilibiliMediaJSON(1003, "BV1aa411c7mC", "第二个收藏夹视频", 1700000300)},
+						"has_more": false,
+					},
+				})
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
-			medias := []map[string]any{bilibiliMediaJSON(1001, "BV1aa411c7mA", "收藏夹视频1", 1700000100)}
-			if favCount.Load() > 1 {
-				medias = append(medias, bilibiliMediaJSON(1002, "BV1aa411c7mB", "收藏夹视频2", 1700000200))
+			medias := []map[string]any{
+				bilibiliMediaJSON(1001, "BV1aa411c7mA", "收藏夹视频1", 1700000100),
+				bilibiliMediaJSON(1002, "BV1aa411c7mB", "收藏夹视频2", 1700000200),
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 0,
@@ -69,14 +84,7 @@ func TestFavoriteService_PublicPartialRouteFailurePreventsCleanupAndKeepsSourceE
 				},
 			})
 		case "/bilibili/user/like/12345":
-			if likeFail.Load() {
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				w.WriteHeader(http.StatusServiceUnavailable)
-				_, _ = w.Write([]byte(`<html><body>Welcome to RSSHub! Error Message: Error: 用户隐私设置未公开 Route: /bilibili/user/like/:uid</body></html>`))
-				return
-			}
-			w.Header().Set("Content-Type", "application/rss+xml")
-			_, _ = w.Write([]byte(bilibiliLikeRSS))
+			http.Error(w, "like route must not be requested", http.StatusInternalServerError)
 		case "/bilibili/user/fav/12345":
 			http.Error(w, "should not be requested", http.StatusInternalServerError)
 		default:
@@ -101,22 +109,21 @@ func TestFavoriteService_PublicPartialRouteFailurePreventsCleanupAndKeepsSourceE
 	require.False(t, first[0].Truncated)
 	require.Equal(t, 3, first[0].Added)
 
-	// 点赞路由失败 + 收藏夹少了一条：部分路由失败必须阻止清理，不能删掉本地点赞收藏。
-	likeFail.Store(true)
-	favCount.Store(1)
+	// 两个收藏夹里有一个失败：部分拉取失败必须阻止清理，不能删掉本地已有收藏。
+	folderFail.Store(true)
 	second, err := svc.Sync(ctx, "bilibili")
 	require.NoError(t, err)
 	require.Len(t, second, 1)
 	require.Empty(t, second[0].Error)
 	require.True(t, second[0].Truncated)
 	require.NotEmpty(t, second[0].Warnings)
-	require.Contains(t, strings.Join(second[0].Warnings, "；"), "部分内容拉取失败")
+	require.Contains(t, strings.Join(second[0].Warnings, "；"), "部分收藏夹拉取失败")
 	require.Equal(t, 0, second[0].Removed)
 
 	items, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
 	require.NoError(t, err)
 	require.Equal(t, int64(3), total)
-	require.True(t, findFavoriteByTitle(items, "公开点赞的视频"), "失败路由对应的本地收藏应保留")
+	require.True(t, findFavoriteByTitle(items, "第二个收藏夹视频"), "失败收藏夹对应的本地收藏应保留")
 
 	statuses, err := svc.Status(ctx)
 	require.NoError(t, err)
@@ -126,10 +133,10 @@ func TestFavoriteService_PublicPartialRouteFailurePreventsCleanupAndKeepsSourceE
 			sourceError = status.LastError
 		}
 	}
-	require.Contains(t, sourceError, "部分内容拉取失败")
+	require.Contains(t, sourceError, "部分收藏夹拉取失败")
 
-	// 单账号刷新成功不能清掉来源级 LastError（另一个路由/账号的失败还没解决）。
-	likeFail.Store(false)
+	// 单账号刷新成功不能清掉来源级 LastError（另一个收藏夹的失败还没解决）。
+	folderFail.Store(false)
 	result, err := svc.SyncAccount(ctx, "bilibili", account.ID)
 	require.NoError(t, err)
 	require.Empty(t, result.Error)
@@ -142,7 +149,7 @@ func TestFavoriteService_PublicPartialRouteFailurePreventsCleanupAndKeepsSourceE
 			sourceError = status.LastError
 		}
 	}
-	require.Contains(t, sourceError, "部分内容拉取失败")
+	require.Contains(t, sourceError, "部分收藏夹拉取失败")
 
 	// 整来源同步成功后才清空来源级 LastError。
 	third, err := svc.Sync(ctx, "bilibili")
@@ -829,23 +836,20 @@ func TestFavoriteService_PublicBilibiliEmptyFeedReturnsGuidance(t *testing.T) {
 	credService := service.NewSiteCredentialService(settingsRepo)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/bilibili/user/like/12345" {
+		if r.URL.Path != "/bilibili/user/fav/12345" {
 			http.NotFound(w, r)
 			return
 		}
 		w.Header().Set("Content-Type", "application/rss+xml")
 		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0"><channel><title>点赞</title><link>https://space.bilibili.com/12345</link><description>empty</description></channel></rss>`))
+<rss version="2.0"><channel><title>收藏</title><link>https://space.bilibili.com/12345</link><description>empty</description></channel></rss>`))
 	}))
 	defer server.Close()
 	require.NoError(t, settingsRepo.Set(ctx, "plugin.rsshub.base_url", server.URL))
 
-	svc := service.NewFavoriteService(
-		favRepo, settingsRepo, credService,
-		network.NewClientFactoryForTest(server.Client()),
-	).WithBilibiliAPIBase(server.URL)
+	svc := service.NewFavoriteService(favRepo, settingsRepo, credService, nil)
 
-	_, err := svc.AddPublicAccount(ctx, "bilibili", "/bilibili/user/like/12345", "")
+	_, err := svc.AddPublicAccount(ctx, "bilibili", "/bilibili/user/fav/12345", "")
 	require.NoError(t, err)
 	results, err := svc.Sync(ctx, "bilibili")
 	require.NoError(t, err)
@@ -853,6 +857,7 @@ func TestFavoriteService_PublicBilibiliEmptyFeedReturnsGuidance(t *testing.T) {
 	require.Empty(t, results[0].Error)
 	require.False(t, results[0].Truncated)
 	combined := strings.Join(results[0].Warnings, "；")
-	require.Contains(t, combined, "该用户暂无公开数据")
-	require.Contains(t, combined, "请在 B站空间设置中")
+	require.Contains(t, combined, "该用户暂无公开收藏数据")
+	require.Contains(t, combined, "请在 B站空间「收藏」中将收藏夹设为公开")
+	require.NotContains(t, combined, "点赞")
 }

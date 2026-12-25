@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"krss/backend/internal/repository"
 	"krss/backend/internal/repository/testutil"
 	"krss/backend/internal/service"
+	"krss/backend/pkg/network"
 )
 
 func TestFavoritePublicAccount_Parse(t *testing.T) {
@@ -26,10 +28,11 @@ func TestFavoritePublicAccount_Parse(t *testing.T) {
 		wantUID    string
 		wantErr    bool
 	}{
-		{name: "bilibili home", source: "bilibili", input: "https://space.bilibili.com/12345", wantSource: "bilibili", wantUID: "12345", wantRoutes: []string{"/bilibili/user/like/12345", "/bilibili/user/fav/12345"}},
-		{name: "bilibili home auto detect", source: "", input: "https://space.bilibili.com/238280295", wantSource: "bilibili", wantUID: "238280295", wantRoutes: []string{"/bilibili/user/like/238280295", "/bilibili/user/fav/238280295"}},
-		{name: "bilibili favlist", source: "bilibili", input: "space.bilibili.com/12345/favlist?fid=999", wantSource: "bilibili", wantUID: "12345", wantRoutes: []string{"/bilibili/user/like/12345", "/bilibili/fav/12345/999"}},
-		{name: "bilibili rsshub route", source: "bilibili", input: "/bilibili/user/like/12345", wantSource: "bilibili", wantUID: "12345", wantRoutes: []string{"/bilibili/user/like/12345"}},
+		{name: "bilibili home", source: "bilibili", input: "https://space.bilibili.com/12345", wantSource: "bilibili", wantUID: "12345", wantRoutes: []string{"/bilibili/user/fav/12345"}},
+		{name: "bilibili home auto detect", source: "", input: "https://space.bilibili.com/238280295", wantSource: "bilibili", wantUID: "238280295", wantRoutes: []string{"/bilibili/user/fav/238280295"}},
+		{name: "bilibili favlist", source: "bilibili", input: "space.bilibili.com/12345/favlist?fid=999", wantSource: "bilibili", wantUID: "12345", wantRoutes: []string{"/bilibili/fav/12345/999"}},
+		{name: "bilibili fav rsshub route", source: "bilibili", input: "/bilibili/user/fav/12345", wantSource: "bilibili", wantUID: "12345", wantRoutes: []string{"/bilibili/user/fav/12345"}},
+		{name: "bilibili like route rejected", source: "bilibili", input: "/bilibili/user/like/12345", wantErr: true},
 		{name: "zhihu home", source: "zhihu", input: "https://www.zhihu.com/people/luo-re", wantSource: "zhihu", wantUID: "luo-re", wantRoutes: []string{"/zhihu/people/activities/luo-re"}},
 		{name: "zhihu home auto detect", source: "", input: "https://www.zhihu.com/people/luo-re", wantSource: "zhihu", wantUID: "luo-re", wantRoutes: []string{"/zhihu/people/activities/luo-re"}},
 		{name: "zhihu collection", source: "zhihu", input: "https://www.zhihu.com/collection/26444956", wantSource: "zhihu", wantUID: "26444956", wantRoutes: []string{"/zhihu/collection/26444956"}},
@@ -60,17 +63,6 @@ func TestFavoritePublicAccount_Parse(t *testing.T) {
 		})
 	}
 }
-
-const bilibiliLikeRSS = `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0"><channel><title>点赞</title><link>https://space.bilibili.com/12345</link><description>点赞</description>
-<item>
-  <title>公开点赞的视频</title>
-  <link>https://www.bilibili.com/video/BV1xx411c7mD?spm=1</link>
-  <description><![CDATA[<p><img src="https://i0.hdslb.com/cover.jpg"/>视频简介</p>]]></description>
-  <author>UP主甲</author>
-  <pubDate>Tue, 01 Dec 2026 10:00:00 GMT</pubDate>
-</item>
-</channel></rss>`
 
 const bilibiliFavRSS = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>收藏</title><link>https://space.bilibili.com/12345</link><description>收藏</description>
@@ -122,10 +114,9 @@ func TestFavoriteService_SyncMultiAccountsAndPublicRSSHub(t *testing.T) {
 			http.Error(w, "missing key", http.StatusForbidden)
 			return
 		}
+		w.WriteHeader(http.StatusOK)
 		w.Header().Set("Content-Type", "application/rss+xml")
 		switch r.URL.Path {
-		case "/bilibili/user/like/12345":
-			_, _ = w.Write([]byte(bilibiliLikeRSS))
 		case "/bilibili/user/fav/12345":
 			_, _ = w.Write([]byte(bilibiliFavRSS))
 		case "/zhihu/people/activities/luo-re":
@@ -153,7 +144,7 @@ func TestFavoriteService_SyncMultiAccountsAndPublicRSSHub(t *testing.T) {
 
 	publicBili, err := svc.AddPublicAccount(ctx, "bilibili", "https://space.bilibili.com/12345", "")
 	require.NoError(t, err)
-	require.Len(t, publicBili.Routes, 2)
+	require.Equal(t, []string{"/bilibili/user/fav/12345"}, publicBili.Routes, "B站公开主页只拉收藏，不再挂点赞路由")
 	_, err = svc.AddPublicAccount(ctx, "zhihu", "https://www.zhihu.com/people/luo-re", "")
 	require.NoError(t, err)
 
@@ -162,23 +153,23 @@ func TestFavoriteService_SyncMultiAccountsAndPublicRSSHub(t *testing.T) {
 	require.Len(t, results, 1)
 	require.Empty(t, results[0].Error)
 	require.Empty(t, results[0].Warnings)
-	require.Equal(t, 4, results[0].Added)
+	require.Equal(t, 3, results[0].Added)
 
 	// 两个 Cookie 账号都参与了同步
 	require.ElementsMatch(t, []string{"SESSDATA=one", "SESSDATA=two"}, adapter.cookies)
-	require.Contains(t, strings.Join(requested, "\n"), "/bilibili/user/like/12345?key=secret")
 	require.Contains(t, strings.Join(requested, "\n"), "/bilibili/user/fav/12345?key=secret")
+	require.NotContains(t, strings.Join(requested, "\n"), "/bilibili/user/like/")
 
 	allItems, allTotal, err := favRepo.List(ctx, repository.FavoriteListParams{Source: model.FavoriteSourceBilibili, Limit: 20})
 	require.NoError(t, err)
-	require.Equal(t, int64(4), allTotal)
+	require.Equal(t, int64(3), allTotal)
 	titles := make([]string, 0, len(allItems))
 	for _, item := range allItems {
 		titles = append(titles, item.Title)
 	}
-	require.ElementsMatch(t, []string{"账号一收藏", "账号二收藏", "公开点赞的视频", "公开收藏的视频"}, titles)
+	require.ElementsMatch(t, []string{"账号一收藏", "账号二收藏", "公开收藏的视频"}, titles)
 
-	// Zhihu 公开动态：只保留赞同/收藏，评论/关注类动态被过滤；正文与目录信息入库
+	// Zhihu 公开动态：只保留赞同/收藏，关注/评论等非收藏动态被过滤；正文与目录信息入库
 	zhihuResults, err := svc.Sync(ctx, model.FavoriteSourceZhihu)
 	require.NoError(t, err)
 	require.Len(t, zhihuResults, 1)
@@ -209,15 +200,27 @@ func TestFavoriteService_SyncMultiAccountsAndPublicRSSHub(t *testing.T) {
 const zhihuContentActivitiesRSS = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>龙虎山·三奇的知乎动态</title><link>https://www.zhihu.com/people/sanqidaozhang</link><description>动态</description>
 <item>
-  <title><![CDATA[龙虎山·三奇发布了视频: 居民区蛇频繁出没怎么办？<br /><p><a href="https://www.zhihu.com/topic/1">#蛇</a> <a href="https://www.zhihu.com/pin/2047273333562126434">查看视频</a></p>]]></title>
+  <title><![CDATA[龙虎山·三奇赞同了文章: 赞同的文章标题<br /><p><a href="https://zhuanlan.zhihu.com/p/303">查看</a></p>]]></title>
+  <link>https://zhuanlan.zhihu.com/p/303</link>
+  <description><![CDATA[<p>赞同文章正文</p>]]></description>
+  <pubDate>Fri, 25 Dec 2026 08:00:00 GMT</pubDate>
+</item>
+<item>
+  <title><![CDATA[龙虎山·三奇收藏了回答: 收藏的回答标题]]></title>
+  <link>https://www.zhihu.com/question/2103463869909944111/answer/2119426812996605255</link>
+  <description><![CDATA[<p>回答正文</p>]]></description>
+  <pubDate>Thu, 24 Dec 2026 08:00:00 GMT</pubDate>
+</item>
+<item>
+  <title><![CDATA[龙虎山·三奇发布了视频: 居民区蛇频繁出没怎么办？<br /><p><a href="https://www.zhihu.com/topic/1">#蛇</a></p>]]></title>
   <link>https://www.zhihu.com/pin/2047273333562126434</link>
   <description><![CDATA[<p>视频正文</p><img src="https://picx.zhimg.com/video.jpg"/>]]></description>
   <pubDate>Fri, 25 Dec 2026 08:00:00 GMT</pubDate>
 </item>
 <item>
   <title><![CDATA[龙虎山·三奇回答了问题: 数学退出主科地位，你赞同吗？]]></title>
-  <link>https://www.zhihu.com/question/2103463869909944111/answer/2119426812996605255</link>
-  <description><![CDATA[<p>回答正文</p>]]></description>
+  <link>https://www.zhihu.com/question/2103463869909944111/answer/2119426812996605256</link>
+  <description><![CDATA[<p>回答正文2</p>]]></description>
   <pubDate>Thu, 24 Dec 2026 08:00:00 GMT</pubDate>
 </item>
 <item>
@@ -227,7 +230,7 @@ const zhihuContentActivitiesRSS = `<?xml version="1.0" encoding="UTF-8"?>
 </item>
 </channel></rss>`
 
-func TestFavoriteService_ZhihuPublicActivitiesIncludesPublishedAndAnswered(t *testing.T) {
+func TestFavoriteService_ZhihuPublicActivitiesOnlyKeepsVotedAndCollected(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := context.Background()
 	favRepo := repository.NewFavoriteRepository(db)
@@ -252,7 +255,7 @@ func TestFavoriteService_ZhihuPublicActivitiesIncludesPublishedAndAnswered(t *te
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	require.Empty(t, results[0].Error)
-	require.Equal(t, 2, results[0].Added)
+	require.Equal(t, 2, results[0].Added, "发布了视频 / 回答了问题 / 关注了问题等动态都不属于点赞/收藏范围")
 
 	items, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: model.FavoriteSourceZhihu, Limit: 20})
 	require.NoError(t, err)
@@ -261,16 +264,17 @@ func TestFavoriteService_ZhihuPublicActivitiesIncludesPublishedAndAnswered(t *te
 	for _, item := range items {
 		byURL[item.URL] = item
 	}
-	video, ok := byURL["https://www.zhihu.com/pin/2047273333562126434"]
+	article, ok := byURL["https://zhuanlan.zhihu.com/p/303"]
 	require.True(t, ok)
-	require.Equal(t, "居民区蛇频繁出没怎么办？", video.Title)
-	require.Equal(t, "龙虎山·三奇", video.Author)
-	require.Equal(t, "公开动态", video.Folder)
-	require.Equal(t, "https://picx.zhimg.com/video.jpg", video.CoverURL)
+	require.Equal(t, "赞同的文章标题", article.Title)
+	require.Equal(t, "龙虎山·三奇", article.Author)
+	require.Equal(t, "公开赞同", article.Folder)
 	answer, ok := byURL["https://www.zhihu.com/question/2103463869909944111/answer/2119426812996605255"]
 	require.True(t, ok)
-	require.Equal(t, "数学退出主科地位，你赞同吗？", answer.Title)
-	require.Equal(t, "公开动态", answer.Folder)
+	require.Equal(t, "收藏的回答标题", answer.Title)
+	require.Equal(t, "公开收藏", answer.Folder)
+	require.NotContains(t, byURL, "https://www.zhihu.com/pin/2047273333562126434")
+	require.NotContains(t, byURL, "https://www.zhihu.com/question/2103463869909944111/answer/2119426812996605256")
 }
 
 func TestFavoriteService_PublicAccountPartialFailureKeepsLocal(t *testing.T) {
@@ -317,13 +321,9 @@ func TestFavoriteService_PublicAccountUsesFallbackRoute(t *testing.T) {
 	settingsRepo := repository.NewSettingsRepository(db)
 	credService := service.NewSiteCredentialService(settingsRepo)
 	rssServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Type", "application/rss+xml")
 		switch r.URL.Path {
-		case "/bilibili/user/like/238280295":
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = w.Write([]byte(`<!doctype html><html><body><h1>Welcome to RSSHub!</h1><p>Error Message: Error: 用户隐私设置未公开 Route: /bilibili/user/like/:uid/:embed</p></body></html>`))
 		case "/bilibili/user/fav/238280295":
-			w.Header().Set("Content-Type", "application/rss+xml")
 			_, _ = w.Write([]byte(bilibiliFavRSS))
 		default:
 			http.NotFound(w, r)
@@ -338,6 +338,7 @@ func TestFavoriteService_PublicAccountUsesFallbackRoute(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, model.FavoriteSourceBilibili, account.Source)
 	require.Equal(t, "B站 UID 238280295", account.Label)
+	require.Equal(t, []string{"/bilibili/user/fav/238280295"}, account.Routes)
 
 	results, err := svc.Sync(ctx, model.FavoriteSourceBilibili)
 	require.NoError(t, err)
@@ -356,8 +357,6 @@ func TestFavoriteService_PublicAccountErrorExtractsRSSHubReason(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		switch r.URL.Path {
-		case "/bilibili/user/like/238280295":
-			_, _ = w.Write([]byte(`<!doctype html><html><body><h1>Welcome to RSSHub!</h1><p>Helpful Information</p><p>Error Message: Error: 用户隐私设置未公开 Route: /bilibili/user/like/:uid/:embed? Full Route: /bilibili/user/like/238280295 Node Version: v26</p></body></html>`))
 		case "/bilibili/user/fav/238280295":
 			_, _ = w.Write([]byte(`<!doctype html><html><body><h1>Welcome to RSSHub!</h1><p>Error Message: Error: this route is empty, please check the original site or <a href="https://github.com/DIYgod/RSSHub/issues/new/choose">create an issue</a> Route: /bilibili/user/fav/:uid</p></body></html>`))
 		default:
@@ -374,9 +373,70 @@ func TestFavoriteService_PublicAccountErrorExtractsRSSHubReason(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	require.Contains(t, results[0].Error, "HTTP 503")
-	require.Contains(t, results[0].Error, "未公开点赞")
 	require.Contains(t, results[0].Error, "没有公开收藏数据")
-	require.Contains(t, results[0].Error, "请在 B站空间设置中将点赞设为公开")
 	require.Contains(t, results[0].Error, "请在 B站空间「收藏」中将收藏夹设为公开")
+	require.NotContains(t, results[0].Error, "未公开点赞")
 	require.NotContains(t, results[0].Error, "Welcome to RSSHub")
+}
+
+func TestFavoriteService_PublicBilibiliLikeRouteIsNotPulled(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+
+	var requested []string
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requested = append(requested, r.URL.Path)
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/x/web-interface/card":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":0,"data":{"card":{"name":"测试UP","face":""}}}`))
+		case "/x/v3/fav/folder/created/list-all":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":0,"data":{"list":[{"id":101,"title":"收藏夹A","media_count":1}]}}`))
+		case "/x/v3/fav/resource/list":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"info":     map[string]any{"title": "收藏夹A"},
+					"medias":   []map[string]any{bilibiliMediaJSON(1001, "BV1aa411c7mA", "收藏夹视频", 1700000100)},
+					"has_more": false,
+				},
+			})
+		case "/bilibili/user/like/12345":
+			http.Error(w, "like route must not be requested", http.StatusInternalServerError)
+		case "/bilibili/user/fav/12345":
+			http.Error(w, "direct fav should handle this without RSSHub", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.rsshub.base_url", server.URL))
+	// 模拟旧版本保存的公开来源：routes 里同时有 like 和 fav。
+	legacy := `[{"id":"pub_legacy","source":"bilibili","input":"https://space.bilibili.com/12345","label":"旧公开来源","uid":"12345","routes":["/bilibili/user/like/12345","/bilibili/user/fav/12345"],"createdAt":"2026-12-25T00:00:00Z"}]`
+	require.NoError(t, settingsRepo.Set(ctx, "favorites.public_accounts", legacy))
+
+	svc := service.NewFavoriteService(
+		favRepo, settingsRepo, credService,
+		network.NewClientFactoryForTest(server.Client()),
+	).WithBilibiliAPIBase(server.URL)
+
+	results, err := svc.Sync(ctx, model.FavoriteSourceBilibili)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Empty(t, results[0].Error)
+	require.Equal(t, 1, results[0].Added)
+	mu.Lock()
+	joined := strings.Join(requested, "\n")
+	mu.Unlock()
+	require.Contains(t, joined, "/x/v3/fav/folder/created/list-all")
+	require.NotContains(t, joined, "/bilibili/user/like/")
+	require.NotContains(t, joined, "/bilibili/user/fav/")
 }

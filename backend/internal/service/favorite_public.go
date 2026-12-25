@@ -111,12 +111,10 @@ func parseFavoritePublicAccount(source, input, label string) (FavoritePublicAcco
 		if uid == "" {
 			return FavoritePublicAccount{}, ErrFavoritePublicInvalidInput
 		}
-		routes := []string{"/bilibili/user/like/" + uid}
+		routes := []string{"/bilibili/user/fav/" + uid}
 		fid := strings.TrimSpace(u.Query().Get("fid"))
 		if favoriteDigitsPattern.MatchString(fid) {
-			routes = append(routes, "/bilibili/fav/"+uid+"/"+fid)
-		} else {
-			routes = append(routes, "/bilibili/user/fav/"+uid)
+			routes = []string{"/bilibili/fav/" + uid + "/" + fid}
 		}
 		return buildPublicAccount(model.FavoriteSourceBilibili, input, label, uid, routes), nil
 	case host == "zhihu.com" || strings.HasSuffix(host, ".zhihu.com"):
@@ -152,7 +150,7 @@ func parseFavoritePublicRoute(source, rawRoute, input, label string) (FavoritePu
 	switch inferred {
 	case model.FavoriteSourceBilibili:
 		switch {
-		case len(segments) >= 4 && segments[1] == "user" && (segments[2] == "like" || segments[2] == "fav") && favoriteDigitsPattern.MatchString(segments[3]):
+		case len(segments) >= 4 && segments[1] == "user" && segments[2] == "fav" && favoriteDigitsPattern.MatchString(segments[3]):
 			uid := segments[3]
 			return buildPublicAccount(model.FavoriteSourceBilibili, input, label, uid, []string{path}), nil
 		case len(segments) >= 4 && segments[1] == "fav" && favoriteDigitsPattern.MatchString(segments[2]) && favoriteDigitsPattern.MatchString(segments[3]):
@@ -177,8 +175,8 @@ func buildPublicAccount(source, input, label, uid string, routes []string) Favor
 	if label == "" {
 		switch source {
 		case model.FavoriteSourceBilibili:
-			if len(routes) > 1 && strings.HasPrefix(routes[1], "/bilibili/fav/") {
-				parts := splitURLPath(routes[1])
+			if strings.HasPrefix(routes[0], "/bilibili/fav/") {
+				parts := splitURLPath(routes[0])
 				if len(parts) >= 4 && favoriteDigitsPattern.MatchString(parts[3]) {
 					label = "B站 UID " + uid + " · 收藏夹 " + parts[3]
 				} else {
@@ -480,7 +478,19 @@ func (s *favoriteService) fetchPublicAccount(ctx context.Context, account Favori
 	if accountLabel == "" {
 		accountLabel = strings.TrimSpace(account.Input)
 	}
+	// 收藏范围口径：B站只拉收藏，不拉点赞。旧版本保存的公开来源会带 /bilibili/user/like/ 路由，
+	// 这里直接剪掉，避免升级后继续把点赞视频拉进收藏视图。
+	routes := make([]string, 0, len(account.Routes))
 	for _, route := range account.Routes {
+		if account.Source == model.FavoriteSourceBilibili && bilibiliPublicLikeRoute(route) {
+			continue
+		}
+		routes = append(routes, route)
+	}
+	if len(routes) == 0 {
+		return nil, false, nil, errors.New("该公开来源只配置了 B站点赞范围，收藏视图不拉点赞；请改为 B站主页或收藏夹链接")
+	}
+	for _, route := range routes {
 		var directErr error
 		// B站收藏夹（整主页收藏 / 单个收藏夹）优先直连公开 API：RSSHub 旧接口常返回空或 503，
 		// 直连还能拿到真实收藏夹标题；直连失败再退回 RSSHub 路由。
@@ -582,7 +592,7 @@ func (s *favoriteService) fetchPublicAccount(ctx context.Context, account Favori
 		return nil, false, nil, errors.New(strings.Join(routeErrors, "；"))
 	}
 	if len(routeErrors) > 0 {
-		// 部分路由失败（如 B站点赞未公开但收藏夹直连成功）：必须标记 truncated 阻止清理，
+		// 部分路由失败（如收藏夹直连失败或回退 RSSHub 失败）：必须标记 truncated 阻止清理，
 		// 否则会把失败路由对应的本地收藏误删；同时把原因写进 warnings 让前端可见。
 		truncated = true
 		warnings = append(warnings, "公开来源「"+accountLabel+"」部分内容拉取失败："+strings.Join(routeErrors, "；"))
@@ -591,10 +601,10 @@ func (s *favoriteService) fetchPublicAccount(ctx context.Context, account Favori
 		// RSSHub/直连都成功但确实为空：明确提示无公开数据并给出开启公开的引导。
 		combined := strings.Join(warnings, "；")
 		if !strings.Contains(combined, "暂无公开收藏数据") {
-			warnings = append(warnings, "公开来源「"+accountLabel+"」：该用户暂无公开数据；请在 B站空间设置中将点赞或收藏设为公开后再刷新")
+			warnings = append(warnings, "公开来源「"+accountLabel+"」：该用户暂无公开收藏数据；请在 B站空间「收藏」中将收藏夹设为公开后再刷新")
 		}
 	}
-	// 至少一条路由成功（例如公开点赞私有、公开收藏为空时只取到可用那部分）。
+	// 至少一条路由成功（例如某个公开收藏夹为空时只取到可用那部分）。
 	return items, truncated, warnings, nil
 }
 
@@ -641,14 +651,8 @@ func rssHubFriendlyError(route, detail string) string {
 	lower := strings.ToLower(detail)
 	switch {
 	case strings.Contains(detail, "用户隐私设置未公开"):
-		if strings.Contains(route, "/like/") {
-			return "该用户未公开点赞（B 站隐私设置未公开，无公开数据）；请在 B站空间设置中将点赞设为公开后再刷新"
-		}
 		return "该用户未公开收藏（B 站隐私设置未公开，无公开数据）；请在 B站空间「收藏」中将收藏夹设为公开后再刷新"
 	case strings.Contains(lower, "this route is empty"):
-		if strings.Contains(route, "/like/") {
-			return "该用户没有公开点赞数据（无公开数据，内容为空或未公开）；请在 B站空间设置中将点赞设为公开后再刷新"
-		}
 		return "该用户没有公开收藏数据（无公开数据，内容为空或未公开）；请在 B站空间「收藏」中将收藏夹设为公开后再刷新"
 	default:
 		return ""
@@ -772,8 +776,8 @@ func parseZhihuContentLink(raw string) (contentType, contentID, canonical string
 }
 
 // parseZhihuActivityTitle 解析 RSSHub 知乎动态标题「<用户><动作>: <内容标题>」。
-// 动态标题常混入 HTML（<br />、<a ...>），先截掉标签部分再匹配；支持
-// 回答、发布视频/想法/文章等全部内容动作，而不再只认赞同/收藏。
+// 动态标题常混入 HTML（<br />、<a ...>），先截掉标签部分再匹配；
+// 支持全部动作词识别，最终由 zhihuActivityFolder 只保留点赞/收藏。
 func parseZhihuActivityTitle(raw string) (actor, action, title string, ok bool) {
 	plain := strings.TrimSpace(raw)
 	if idx := strings.IndexByte(plain, '<'); idx >= 0 {
@@ -793,15 +797,14 @@ func parseZhihuActivityTitle(raw string) (actor, action, title string, ok bool) 
 	return actor, action, title, true
 }
 
-// zhihuActivityFolder 把知乎动态动作映射到收藏夹；关注/评论等非内容动态返回 false。
+// zhihuActivityFolder 把知乎公开动态动作映射到收藏夹。
+// 收藏视图的知乎范围只有点赞（赞同）与收藏（含喜欢）；回答、发布、关注、评论等动态一律跳过。
 func zhihuActivityFolder(action string) (folder string, ok bool) {
 	switch {
 	case strings.Contains(action, "赞同"):
 		return "公开赞同", true
 	case strings.Contains(action, "收藏"), strings.Contains(action, "喜欢"):
 		return "公开收藏", true
-	case strings.Contains(action, "回答"), strings.Contains(action, "发布"):
-		return "公开动态", true
 	default:
 		return "", false
 	}
@@ -839,14 +842,13 @@ func favoriteFromRSSItem(account FavoritePublicAccount, route string, item *gofe
 	}
 	switch account.Source {
 	case model.FavoriteSourceBilibili:
+		if bilibiliPublicLikeRoute(route) {
+			// 收藏视图只拉收藏；即使旧配置或路由里夹带点赞，也不入库。
+			return model.Favorite{}, false
+		}
 		bvid, aid, canonical := parseBilibiliVideoLink(link)
 		fav.URL = canonical
-		folderKey := "fav"
 		fav.Folder = "公开收藏"
-		if strings.Contains(route, "/like/") {
-			folderKey = "like"
-			fav.Folder = "公开点赞"
-		}
 		idPart := bvid
 		if idPart == "" && aid > 0 {
 			idPart = "av" + strconv.FormatInt(aid, 10)
@@ -854,7 +856,7 @@ func favoriteFromRSSItem(account FavoritePublicAccount, route string, item *gofe
 		if idPart == "" {
 			idPart = fmt.Sprintf("%x", sha1.Sum([]byte(canonical)))[:12]
 		}
-		fav.SourceItemID = "public:bilibili:" + folderKey + ":" + idPart
+		fav.SourceItemID = "public:bilibili:fav:" + idPart
 		meta, _ := json.Marshal(map[string]any{
 			"origin":    "rsshub",
 			"accountId": account.ID,

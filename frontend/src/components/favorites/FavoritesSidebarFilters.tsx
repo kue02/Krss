@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Filter,
+  Folder,
+  FolderOpen,
   Globe,
   Layers,
   UserRound,
@@ -191,12 +193,16 @@ function FavoriteSourceRow({
 }
 
 /**
- * 收藏模式下的第一栏：不再展示订阅源，改为「来源 + 内容形态」筛选。
+ * 收藏模式下的第一栏：不再展示订阅源，改为「来源 + 收藏夹 + 内容形态」筛选。
  *
  * 与中栏共用 favorite-filter-store：点这里的任一行，中栏列表立即按同一条件
  * 重新请求；计数来自列表接口返回的全局 counts / kindCounts（不随筛选变化）。
  * 同一来源（B站/知乎/X）有多个账号时，来源行变成可展开的下拉（同订阅文件夹），
  * 展开后按账号（昵称 + 头像）筛选；只有一个账号时不显示下拉，直接点来源即可。
+ *
+ * 收藏夹名称绑定站点：列表接口只返回当前「来源 + 账号」范围内的收藏夹分组，
+ * 选全部来源时按站点分组展示（B站和知乎的同名收藏夹互不影响）；选收藏夹时
+ * 来源自动对齐到所属站点，切来源/账号时收藏夹条件自动清掉。
  */
 export function FavoritesSidebarFilters({
   fallbackTotal = 0,
@@ -205,6 +211,8 @@ export function FavoritesSidebarFilters({
   const { t } = useTranslation();
   const source = useFavoriteFilterStore((state) => state.source);
   const account = useFavoriteFilterStore((state) => state.account);
+  const folder = useFavoriteFilterStore((state) => state.folder);
+  const folders = useFavoriteFilterStore((state) => state.folders);
   const kind = useFavoriteFilterStore((state) => state.kind);
   const counts = useFavoriteFilterStore((state) => state.counts);
   const kindCounts = useFavoriteFilterStore((state) => state.kindCounts);
@@ -215,11 +223,25 @@ export function FavoritesSidebarFilters({
   const loaded = useFavoriteFilterStore((state) => state.loaded);
   const setSource = useFavoriteFilterStore((state) => state.setSource);
   const setAccount = useFavoriteFilterStore((state) => state.setAccount);
+  const setFolder = useFavoriteFilterStore((state) => state.setFolder);
   const setKind = useFavoriteFilterStore((state) => state.setKind);
   const clearFilters = useFavoriteFilterStore((state) => state.clearFilters);
+  const [foldersOpen, , toggleFolders] = useCategoryState(
+    "favorites-folders-open",
+    true,
+  );
 
   const totalAll = loaded ? total : fallbackTotal;
-  const hasActiveFilter = source !== null || account !== null || kind !== null;
+  const hasActiveFilter =
+    source !== null || account !== null || folder !== null || kind !== null;
+  const scopedFolders = source
+    ? folders.filter((item) => item.source === source)
+    : folders;
+  const folderGroups = FAVORITE_SOURCE_ORDER.map((key) => ({
+    source: key,
+    items: scopedFolders.filter((item) => item.source === key),
+  })).filter((group) => group.items.length > 0);
+  const folderTotal = scopedFolders.reduce((sum, item) => sum + item.count, 0);
   const sources: { key: FavoriteSource | null; label: string; count: number }[] = [
     { key: null, label: t("favorites.all"), count: totalAll },
     ...FAVORITE_SOURCE_ORDER.map((key) => ({
@@ -284,6 +306,100 @@ export function FavoritesSidebarFilters({
           ))}
         </div>
       </div>
+
+      {scopedFolders.length > 0 && (
+        <div
+          className="border-t border-border/50 pt-2"
+          data-testid="favorites-sidebar-folder-group"
+        >
+          <button
+            type="button"
+            data-testid="favorites-sidebar-folder-toggle"
+            aria-expanded={foldersOpen}
+            onClick={toggleFolders}
+            className="flex w-full items-center gap-1 px-2.5 text-left text-[0.6875rem] font-medium uppercase tracking-wider text-muted-foreground/70 transition-colors hover:text-foreground"
+          >
+            {t("favorites.folders_label")}
+            <ChevronIcon
+              className={cn(
+                "size-3 transition-transform duration-200",
+                foldersOpen && "rotate-90",
+              )}
+            />
+          </button>
+          {foldersOpen && (
+            <div className="mt-0.5 space-y-px">
+              <button
+                type="button"
+                data-testid="favorites-sidebar-folder"
+                data-source="all"
+                data-folder="all"
+                data-active={folder === null}
+                aria-pressed={folder === null}
+                onClick={() => select(() => setFolder(null))}
+                className={cn(feedItemStyles, "pl-2.5 text-left")}
+              >
+                <span className={sidebarItemIconStyles}>
+                  <FolderOpen className="size-4" />
+                </span>
+                <span className="grow truncate">{t("favorites.folder_all")}</span>
+                <span className="shrink-0 text-[0.6875rem] tabular-nums text-muted-foreground">
+                  {folderTotal}
+                </span>
+              </button>
+              {folderGroups.map((group) => (
+                <div key={group.source}>
+                  {source === null && (
+                    <div
+                      className="flex items-center gap-1.5 px-2.5 pb-0.5 pt-1.5 text-[10px] font-medium text-muted-foreground/60"
+                      data-testid="favorites-sidebar-folder-site"
+                    >
+                      <span
+                        className={cn(
+                          "size-1.5 rounded-full",
+                          favoriteSourceMeta[group.source].dotClass,
+                        )}
+                      />
+                      {favoriteSourceMeta[group.source].label}
+                    </div>
+                  )}
+                  {group.items.map((item) => {
+                    const active =
+                      folder?.source === item.source &&
+                      folder.folder === item.folder;
+                    return (
+                      <button
+                        key={`${item.source}:${item.folder}`}
+                        type="button"
+                        data-testid="favorites-sidebar-folder"
+                        data-source={item.source}
+                        data-folder={item.folder}
+                        data-active={active}
+                        aria-pressed={active}
+                        title={item.folder}
+                        onClick={() =>
+                          select(() =>
+                            setFolder({ source: item.source, folder: item.folder }),
+                          )
+                        }
+                        className={cn(feedItemStyles, "pl-2.5 text-left")}
+                      >
+                        <span className={sidebarItemIconStyles}>
+                          <Folder className="size-4" />
+                        </span>
+                        <span className="min-w-0 grow truncate">{item.folder}</span>
+                        <span className="shrink-0 text-[0.6875rem] tabular-nums text-muted-foreground">
+                          {item.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="border-t border-border/50 pt-2">
         <div className="px-2.5 text-[0.6875rem] font-medium uppercase tracking-wider text-muted-foreground/70">

@@ -11,6 +11,8 @@ beforeEach(() => {
   useFavoriteFilterStore.setState({
     source: null,
     account: null,
+    folder: null,
+    folders: [],
     kind: null,
     accountsBySource: {},
     counts: { bilibili: 6, zhihu: 8, x: 5 },
@@ -86,12 +88,78 @@ describe("FavoritesSidebarFilters 第一栏筛选", () => {
   });
 
   it("有筛选条件时可一键重置", () => {
-    useFavoriteFilterStore.setState({ source: "x", kind: "podcast" });
+    useFavoriteFilterStore.setState({
+      source: "x",
+      kind: "podcast",
+      folder: { source: "x", folder: "书签" },
+    });
     render(<FavoritesSidebarFilters />);
     fireEvent.click(screen.getByTestId("favorites-sidebar-reset"));
     expect(useFavoriteFilterStore.getState().source).toBeNull();
     expect(useFavoriteFilterStore.getState().account).toBeNull();
     expect(useFavoriteFilterStore.getState().kind).toBeNull();
+    expect(useFavoriteFilterStore.getState().folder).toBeNull();
+  });
+
+  it("收藏夹按站点分组展示，点收藏夹会自动对齐来源", () => {
+    useFavoriteFilterStore.setState({
+      folders: [
+        { source: "bilibili", folder: "猫猫", count: 12 },
+        { source: "bilibili", folder: "F1", count: 3 },
+        { source: "zhihu", folder: "赞同的回答", count: 5 },
+      ],
+    });
+    render(<FavoritesSidebarFilters />);
+    const siteLabels = screen
+      .getAllByTestId("favorites-sidebar-folder-site")
+      .map((el) => el.textContent);
+    expect(siteLabels).toEqual(["B站", "知乎"]);
+
+    const rows = screen.getAllByTestId("favorites-sidebar-folder");
+    expect(rows.map((el) => `${el.getAttribute("data-source")}:${el.getAttribute("data-folder")}`)).toEqual([
+      "all:all",
+      "bilibili:猫猫",
+      "bilibili:F1",
+      "zhihu:赞同的回答",
+    ]);
+    expect(rows[0]!.textContent).toContain("20");
+
+    fireEvent.click(rows[3]!);
+    expect(useFavoriteFilterStore.getState().source).toBe("zhihu");
+    expect(useFavoriteFilterStore.getState().folder).toEqual({
+      source: "zhihu",
+      folder: "赞同的回答",
+    });
+  });
+
+  it("选了来源/账号后只展示该范围的收藏夹，切换来源会清掉收藏夹", () => {
+    useFavoriteFilterStore.setState({
+      source: "bilibili",
+      folders: [
+        { source: "bilibili", folder: "猫猫", count: 12 },
+        { source: "zhihu", folder: "赞同的回答", count: 5 },
+      ],
+    });
+    const { rerender } = render(<FavoritesSidebarFilters />);
+    const rows = screen.getAllByTestId("favorites-sidebar-folder");
+    expect(rows.map((el) => el.getAttribute("data-source"))).toEqual(["all", "bilibili"]);
+    expect(screen.queryByTestId("favorites-sidebar-folder-site")).toBeNull();
+
+    fireEvent.click(rows[1]!);
+    expect(useFavoriteFilterStore.getState().folder).toEqual({
+      source: "bilibili",
+      folder: "猫猫",
+    });
+
+    useFavoriteFilterStore.getState().setSource("zhihu");
+    rerender(<FavoritesSidebarFilters />);
+    expect(useFavoriteFilterStore.getState().folder).toBeNull();
+  });
+
+  it("当前范围没有收藏夹时不显示收藏夹分组", () => {
+    useFavoriteFilterStore.setState({ source: "x", folders: [] });
+    render(<FavoritesSidebarFilters />);
+    expect(screen.queryByTestId("favorites-sidebar-folder-group")).toBeNull();
   });
 
   it("来源只有一个账号时不下拉，点击直接按来源筛选", () => {

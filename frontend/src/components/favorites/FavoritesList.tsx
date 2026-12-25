@@ -32,7 +32,7 @@ interface FavoritesListProps {
  * 收藏视图的中栏列表（桌面）/ 列表页（移动端）。
  *
  * 数据来自 /api/favorites，不是 entries：没有已读/未读、没有未读筛选，
- * 只有「来源筛选 + 搜索 + 同步 + 管理登录」。
+ * 只有「来源 / 账号 + 收藏夹 + 内容形态筛选 + 搜索 + 同步 + 管理登录」。
  */
 export function FavoritesList({
   selectedFavoriteId,
@@ -47,6 +47,7 @@ export function FavoritesList({
   const { t } = useTranslation();
   const source = useFavoriteFilterStore((state) => state.source);
   const account = useFavoriteFilterStore((state) => state.account);
+  const folder = useFavoriteFilterStore((state) => state.folder);
   const kind = useFavoriteFilterStore((state) => state.kind);
   const clearFilters = useFavoriteFilterStore((state) => state.clearFilters);
   const setFavoriteCounts = useFavoriteFilterStore((state) => state.setCounts);
@@ -71,7 +72,13 @@ export function FavoritesList({
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
-  } = useFavorites({ source, account, kind, query });
+  } = useFavorites({
+    source,
+    account,
+    folder: folder?.folder ?? null,
+    kind,
+    query,
+  });
   const { data: statusData } = useFavoriteStatus();
   const syncMutation = useSyncFavorites();
 
@@ -100,13 +107,18 @@ export function FavoritesList({
     () => data?.pages[0]?.kindCounts ?? {},
     [data],
   );
+  const folders = useMemo(
+    () => data?.pages[0]?.folders ?? [],
+    [data],
+  );
   const totalMatched = data?.pages[0]?.total ?? 0;
 
-  // 第一栏的筛选计数来自同一份列表响应（counts / kindCounts 是全局计数，不随筛选变化）。
+  // 第一栏的筛选计数来自同一份列表响应（counts / kindCounts 是全局计数，不随筛选变化；
+  // folders 只随来源/账号范围变化，不受收藏夹自身筛选影响）。
   useEffect(() => {
     if (!data) return;
-    setFavoriteCounts({ counts, kindCounts, total: totalAll });
-  }, [data, counts, kindCounts, totalAll, setFavoriteCounts]);
+    setFavoriteCounts({ counts, kindCounts, folders, total: totalAll });
+  }, [data, counts, kindCounts, folders, totalAll, setFavoriteCounts]);
 
   // 第一栏来源下拉用的账号列表（昵称/头像/每个账号的条目数）来自状态接口。
   useEffect(() => {
@@ -146,7 +158,8 @@ export function FavoritesList({
     syncMutation.mutate(undefined);
   };
 
-  const hasActiveFilter = source !== null || kind !== null || query !== "";
+  const hasActiveFilter =
+    source !== null || folder !== null || kind !== null || query !== "";
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">

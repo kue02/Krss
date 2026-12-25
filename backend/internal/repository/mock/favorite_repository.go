@@ -178,6 +178,21 @@ func (mr *MockFavoriteRepositoryMockRecorder) List(ctx, params any) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*MockFavoriteRepository)(nil).List), ctx, params)
 }
 
+// ListFolders mocks base method.
+func (m *MockFavoriteRepository) ListFolders(ctx context.Context, source, account string) ([]repository.FavoriteFolderCount, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListFolders", ctx, source, account)
+	ret0, _ := ret[0].([]repository.FavoriteFolderCount)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListFolders indicates an expected call of ListFolders.
+func (mr *MockFavoriteRepositoryMockRecorder) ListFolders(ctx, source, account any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListFolders", reflect.TypeOf((*MockFavoriteRepository)(nil).ListFolders), ctx, source, account)
+}
+
 // ListSavedAt mocks base method.
 func (m *MockFavoriteRepository) ListSavedAt(ctx context.Context, source string) (map[string]time.Time, error) {
 	m.ctrl.T.Helper()

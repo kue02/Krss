@@ -11,16 +11,54 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/stretchr/testify/require"
 
+	"krss/backend/internal/model"
+	"krss/backend/internal/repository"
 	"krss/backend/internal/service"
 )
 
 type stubFavoriteService struct {
 	service.FavoriteService
+	list        func(ctx context.Context, params repository.FavoriteListParams) (service.FavoriteListResult, error)
 	syncAccount func(ctx context.Context, source, accountID string) (service.FavoriteSyncResult, error)
+}
+
+func (s *stubFavoriteService) List(ctx context.Context, params repository.FavoriteListParams) (service.FavoriteListResult, error) {
+	if s.list != nil {
+		return s.list(ctx, params)
+	}
+	return service.FavoriteListResult{}, nil
 }
 
 func (s *stubFavoriteService) SyncAccount(ctx context.Context, source, accountID string) (service.FavoriteSyncResult, error) {
 	return s.syncAccount(ctx, source, accountID)
+}
+
+func TestFavoriteHandler_ListPassesFolderAndReturnsFolderFacets(t *testing.T) {
+	var got repository.FavoriteListParams
+	svc := &stubFavoriteService{
+		list: func(ctx context.Context, params repository.FavoriteListParams) (service.FavoriteListResult, error) {
+			got = params
+			return service.FavoriteListResult{
+				Items:      []model.Favorite{},
+				Total:      0,
+				Counts:     map[string]int64{},
+				KindCounts: map[string]int64{},
+				Folders:    []repository.FavoriteFolderCount{{Source: "bilibili", Folder: "猫猫", Count: 2}},
+			}, nil
+		},
+	}
+	e := echo.New()
+	NewFavoriteHandler(svc).RegisterRoutes(e.Group("/api"))
+	req := httptest.NewRequest(http.MethodGet, "/api/favorites?source=bilibili&account=acc1&folder=%E7%8C%AB%E7%8C%AB", nil)
+	rec := httptest.NewRecorder()
+
+	e.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "bilibili", got.Source)
+	require.Equal(t, "acc1", got.Account)
+	require.Equal(t, "猫猫", got.Folder)
+	require.Contains(t, rec.Body.String(), `"folders":[{"source":"bilibili","folder":"猫猫","count":2}]`)
 }
 
 func TestFavoriteHandler_RefreshAccount(t *testing.T) {

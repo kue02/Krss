@@ -106,6 +106,7 @@ func (h *FavoriteHandler) List(c echo.Context) error {
 		Source:  c.QueryParam("source"),
 		Kind:    c.QueryParam("kind"),
 		Account: c.QueryParam("account"),
+		Folder:  c.QueryParam("folder"),
 		Query:   c.QueryParam("q"),
 		Limit:   limit,
 		Offset:  offset,
@@ -122,6 +123,7 @@ func (h *FavoriteHandler) List(c echo.Context) error {
 		"total":      result.Total,
 		"counts":     result.Counts,
 		"kindCounts": result.KindCounts,
+		"folders":    result.Folders,
 	})
 }
 
