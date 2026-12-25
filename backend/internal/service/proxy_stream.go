@@ -270,8 +270,10 @@ func (b *cacheWritingBody) Read(p []byte) (int, error) {
 		b.count += int64(n)
 		if b.writer != nil {
 			if _, werr := b.writer.Write(p[:n]); werr != nil {
-				// 写盘失败：放弃缓存，但这一段的字节照旧回给客户端
-				// （writer 内部已经 Abort 掉未写满的分片）。
+				// 写盘失败：放弃缓存，但这一段的字节照旧回给客户端。
+				// 必须显式 Abort：它会释放 beginFill 的填充标记（onDone），
+				// 否则该 URL 在进程重启前再也抢不到写盘方、永远不落缓存。
+				b.writer.Abort()
 				b.writer = nil
 			}
 		}

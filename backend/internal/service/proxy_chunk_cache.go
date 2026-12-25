@@ -395,10 +395,26 @@ func (w *chunkWriter) Write(p []byte) (int, error) {
 	return written, nil
 }
 
+// chunkExpectedSize 分片应有的字节数：普通块 chunkSize，末块 = 总长 − 起始偏移。
+func (w *chunkWriter) chunkExpectedSize(idx int64) int64 {
+	if w.total > 0 {
+		if remain := w.total - idx*chunkSize; remain < chunkSize {
+			if remain < 0 {
+				return 0
+			}
+			return remain
+		}
+	}
+	return chunkSize
+}
+
 func (w *chunkWriter) writeChunk(p []byte) (int, error) {
+	if w.total > 0 && w.pos >= w.total {
+		return 0, errChunkWriterClosed
+	}
 	idx := w.pos / chunkSize
 	if w.cur == nil && w.skip == 0 {
-		w.switchChunk(idx)
+		w.beginChunk(idx)
 		if w.cur == nil && w.skip == 0 {
 			return 0, errChunkWriterClosed
 		}
@@ -409,16 +425,20 @@ func (w *chunkWriter) writeChunk(p []byte) (int, error) {
 		w.pos += n
 		return int(n), nil
 	}
-	remain := chunkSize - w.curSize
+	boundary := (idx + 1) * chunkSize
+	if w.total > 0 && boundary > w.total {
+		boundary = w.total
+	}
+	remain := boundary - w.pos
 	n := minInt64(remain, int64(len(p)))
 	if _, err := w.cur.Write(p[:n]); err != nil {
-		w.closeCurrentLocked(0)
+		w.closeCurrentLocked()
 		return 0, err
 	}
 	w.curSize += n
 	w.pos += n
-	if w.curSize >= chunkSize {
-		// 分片写满：立刻关闭持久化。
+	if w.pos >= boundary {
+		// 分片写满（或末块写到总长末尾）：立刻关闭持久化。
 		_ = w.cur.Close()
 		w.cur = nil
 		w.curSize = 0
@@ -426,17 +446,32 @@ func (w *chunkWriter) writeChunk(p []byte) (int, error) {
 	return int(n), nil
 }
 
-func (w *chunkWriter) switchChunk(idx int64) {
+// beginChunk 从分片内偏移 pos 开始写第 idx 块：
+//   - 已有完整旧片：跳过本片剩余字节（expected − 块内偏移），不重写；
+//   - 起点在分片中间且无完整旧片：本片缺前缀，不能落出「大小看似完整但内容错位」的
+//     分片（读取端只按大小校验完整性），因此丢弃本片剩余字节，等下一个分片边界再正常落盘，
+//     顺手清掉可能残留的残缺旧片；
+//   - 起点在块首：截断旧片重写。
+func (w *chunkWriter) beginChunk(idx int64) {
 	if w.cur != nil {
 		_ = w.cur.Close()
 		w.cur = nil
 		w.curSize = 0
 	}
 	w.curIdx = idx
+	expected := w.chunkExpectedSize(idx)
+	off := w.pos - idx*chunkSize
+	if expected <= 0 || off < 0 || off >= expected {
+		return
+	}
 	path := w.cache.chunkPathV2(w.dir, idx)
-	if info, err := os.Stat(path); err == nil && info.Size() == chunkSize {
-		// 上一轮填充已写满该分片：直接复用，跳过。
-		w.skip = chunkSize
+	if info, err := os.Stat(path); err == nil && info.Size() == expected {
+		w.skip = expected - off
+		return
+	}
+	if off > 0 {
+		_ = os.Remove(path)
+		w.skip = expected - off
 		return
 	}
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
@@ -464,7 +499,7 @@ func (w *chunkWriter) Commit(total int64) {
 		w.total = total
 		w.meta.Total = total
 	}
-	w.closeCurrentLocked(w.total)
+	w.closeCurrentLocked()
 	w.persistMetaLocked()
 	w.cache.pruneIfNeeded()
 }
@@ -481,7 +516,7 @@ func (w *chunkWriter) Abort() {
 	if w.onDone != nil {
 		w.onDone()
 	}
-	w.closeCurrentLocked(w.total)
+	w.closeCurrentLocked()
 	w.persistMetaLocked()
 }
 
@@ -499,21 +534,14 @@ func (w *chunkWriter) persistMetaLocked() {
 	}
 }
 
-// closeCurrentLocked 关闭当前分片；未写满且不是可信末块就删掉。
-func (w *chunkWriter) closeCurrentLocked(total int64) {
+// closeCurrentLocked 关闭当前分片；大小不等于应有大小（未写满 / 超出）就删掉。
+func (w *chunkWriter) closeCurrentLocked() {
 	if w.cur == nil {
 		return
 	}
 	_ = w.cur.Close()
 	w.cur = nil
-	incomplete := w.curSize < chunkSize
-	if total > 0 {
-		expected := total - w.curIdx*chunkSize
-		if expected > 0 && w.curSize == expected {
-			incomplete = false
-		}
-	}
-	if incomplete {
+	if w.curSize != w.chunkExpectedSize(w.curIdx) {
 		_ = os.Remove(w.cache.chunkPathV2(w.dir, w.curIdx))
 	}
 	w.curSize = 0

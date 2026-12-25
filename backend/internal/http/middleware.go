@@ -116,9 +116,19 @@ func JWTAuthMiddleware(authService service.AuthService, opts ...AuthOption) echo
 
 			path := c.Request().URL.Path
 
+			// Authorization: Bearer 头里的 token（有则优先作为第一候选）。
+			var headerToken string
+			if authHeader := c.Request().Header.Get("Authorization"); authHeader != "" {
+				parts := strings.SplitN(authHeader, " ", 2)
+				if len(parts) == 2 && strings.ToLower(parts[0]) == "bearer" && parts[1] != "" {
+					headerToken = parts[1]
+				}
+			}
+
 			// 插件进程的数据通道：带 X-Krss-Plugin-Token 且路径是 /api/plugins/<id>/data/…
 			// token 换回的 id 必须与路径一致（一枚 token 只能碰自己那一行）。
-			if options.plugintTokens != nil {
+			// 沿用原语义：只在没有 Authorization bearer token 时走插件分支。
+			if headerToken == "" && options.plugintTokens != nil {
 				if pluginToken := strings.TrimSpace(c.Request().Header.Get("X-Krss-Plugin-Token")); pluginToken != "" {
 					if pathID, ok := pluginDataPathID(path); ok {
 						if id, valid := options.plugintTokens(pluginToken); valid && id == pathID {
@@ -141,11 +151,8 @@ func JWTAuthMiddleware(authService service.AuthService, opts ...AuthOption) echo
 			// 按顺序取第一个能通过校验的；任一来源有效即放行，且**不清 cookie**（cookie 失效
 			// 只是被其它来源替代，不该把浏览器里的登录态抹掉）；全部无效才 401 并清 cookie。
 			var candidates []string
-			if authHeader := c.Request().Header.Get("Authorization"); authHeader != "" {
-				parts := strings.SplitN(authHeader, " ", 2)
-				if len(parts) == 2 && strings.ToLower(parts[0]) == "bearer" && parts[1] != "" {
-					candidates = append(candidates, parts[1])
-				}
+			if headerToken != "" {
+				candidates = append(candidates, headerToken)
 			}
 			if cookie, err := c.Cookie(AuthCookieName); err == nil && cookie.Value != "" {
 				candidates = append(candidates, cookie.Value)

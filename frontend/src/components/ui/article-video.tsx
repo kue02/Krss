@@ -117,15 +117,12 @@ export function ArticleVideo({
   const primarySrc = src || sourceChildren[0]?.src;
 
   const proxyRef = referer ?? articleUrl;
-  const proxiedSrc = useMemo(
-    () =>
-      primarySrc
-        ? dash
-          ? primarySrc
-          : getProxiedVideoUrl(primarySrc, proxyRef)
-        : undefined,
-    [primarySrc, proxyRef, dash],
-  );
+  // 不 useMemo：getProxiedVideoUrl 每次都读当前登录 token，登录态轮换后重渲染即拿到新 URL。
+  const proxiedSrc = primarySrc
+    ? dash
+      ? primarySrc
+      : getProxiedVideoUrl(primarySrc, proxyRef)
+    : undefined;
   const proxiedPoster = useMemo(
     () => (poster ? getProxiedImageUrl(poster, proxyRef) : undefined),
     [poster, proxyRef],

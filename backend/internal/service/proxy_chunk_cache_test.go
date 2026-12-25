@@ -3,10 +3,13 @@ package service_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -33,6 +36,21 @@ func readAllStream(t *testing.T, stream *service.MediaStream) []byte {
 	require.NoError(t, err)
 	require.NoError(t, stream.Body.Close())
 	return data
+}
+
+func cacheFileNames(t *testing.T, dir string) []string {
+	t.Helper()
+	var files []string
+	require.NoError(t, filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			files = append(files, d.Name())
+		}
+		return nil
+	}))
+	return files
 }
 
 // 开放式 bytes=0- 边收边写分块；之后中间片段与整段都从磁盘命中，上游只被调一次。
@@ -223,4 +241,91 @@ func TestChunkCache_PruneRemovesWholeV2Dir(t *testing.T) {
 	files, bytesCached := svc.MediaCacheStats()
 	require.LessOrEqual(t, bytesCached, int64(2<<20), "裁剪后总量必须回到上限之内（实际 %d）", bytesCached)
 	require.Positive(t, files)
+}
+
+// 非对齐起点的填充/续填：首块缺前缀不能落成「大小完整但内容错位」的分片；
+// 已有完整旧片时按块内偏移折算跳过量，后续分片仍按绝对偏移对齐。
+func TestChunkCache_MidChunkResumeKeepsChunksAligned(t *testing.T) {
+	const total = 4 << 20
+	up := newMediaUpstream(t, total)
+	cacheDir := t.TempDir()
+	svc := newProxy(t, cacheDir)
+	url := up.server.URL + "/v.mp4"
+
+	// 1) 从块 1 中间开始拉到块 2 末尾：块 1 缺前缀不落盘，块 2 必须完整对齐。
+	s1, err := svc.FetchMediaStream(context.Background(), url, "", "bytes=1500000-3145727")
+	require.NoError(t, err)
+	require.Equal(t, up.body[1500000:3145728], readAllStream(t, s1))
+	require.NotContains(t, cacheFileNames(t, cacheDir), "1.bin", "缺前缀的块 1 不得落盘")
+
+	// 块 2 已完整落盘：单独取块 2 应磁盘命中、不出网。
+	hits := up.hitCount()
+	s2, err := svc.FetchMediaStream(context.Background(), url, "", "bytes=2097152-3145727")
+	require.NoError(t, err)
+	require.Equal(t, up.body[2097152:3145728], readAllStream(t, s2))
+	require.Equal(t, hits, up.hitCount(), "对齐落盘的块 2 应直接被复用")
+
+	// 2) 补齐块 0，再从块 1 中间开始续填：块 1 仍丢弃，跨过已完整块 2，块 3 对齐落盘。
+	s3, err := svc.FetchMediaStream(context.Background(), url, "", "bytes=0-1048575")
+	require.NoError(t, err)
+	require.Equal(t, up.body[:1048576], readAllStream(t, s3))
+
+	s4, err := svc.FetchMediaStream(context.Background(), url, "", "bytes=1500000-")
+	require.NoError(t, err)
+	require.Equal(t, up.body[1500000:], readAllStream(t, s4))
+	require.Contains(t, cacheFileNames(t, cacheDir), "3.bin", "块 3 应按绝对偏移对齐落盘")
+	require.NotContains(t, cacheFileNames(t, cacheDir), "1.bin")
+
+	// 3) 已落盘块直接复用，内容不串位。
+	hitsBefore := up.hitCount()
+	s5, err := svc.FetchMediaStream(context.Background(), url, "", "bytes=0-1048575")
+	require.NoError(t, err)
+	require.Equal(t, up.body[:1048576], readAllStream(t, s5))
+	require.Equal(t, hitsBefore, up.hitCount())
+	s6, err := svc.FetchMediaStream(context.Background(), url, "", "bytes=3145728-4194303")
+	require.NoError(t, err)
+	require.Equal(t, up.body[3145728:4194304], readAllStream(t, s6))
+	require.Equal(t, hitsBefore, up.hitCount(), "块 3 复用不应出网")
+
+	// 4) 全量补齐后，整段重放逐字节一致。
+	s7, err := svc.FetchMediaStream(context.Background(), url, "", "")
+	require.NoError(t, err)
+	require.Equal(t, up.body, readAllStream(t, s7))
+	hitsAfter := up.hitCount()
+	s8, err := svc.FetchMediaStream(context.Background(), url, "", "")
+	require.NoError(t, err)
+	require.Equal(t, up.body, readAllStream(t, s8))
+	require.Equal(t, hitsAfter, up.hitCount(), "补齐全部分片后整段应磁盘命中")
+}
+
+// 写盘失败（分片路径不可写）必须释放填充标记：修好后重新请求仍能成为写盘方并落盘。
+func TestChunkCache_WriteFailureReleasesFillMarker(t *testing.T) {
+	const total = 2 << 20
+	up := newMediaUpstream(t, total)
+	cacheDir := t.TempDir()
+	svc := newProxy(t, cacheDir)
+	url := up.server.URL + "/v.mp4"
+
+	// 预先在 0.bin 位置放一个目录，让分片打开失败（模拟磁盘异常）。
+	sum := sha256.Sum256([]byte(url))
+	name := hex.EncodeToString(sum[:])
+	entryDir := filepath.Join(cacheDir, name[:2], name)
+	require.NoError(t, os.MkdirAll(filepath.Join(entryDir, "0.bin"), 0o755))
+
+	first, err := svc.FetchMediaStream(context.Background(), url, "", "bytes=0-")
+	require.NoError(t, err)
+	require.Equal(t, up.body, readAllStream(t, first), "写盘失败不影响把字节回给客户端")
+
+	// 清掉阻塞目录后再次请求：标记已释放，这次必须能抢到写盘方并把分片落盘。
+	require.NoError(t, os.RemoveAll(filepath.Join(entryDir, "0.bin")))
+	second, err := svc.FetchMediaStream(context.Background(), url, "", "bytes=0-")
+	require.NoError(t, err)
+	require.Equal(t, up.body, readAllStream(t, second))
+	require.Contains(t, cacheFileNames(t, cacheDir), "0.bin")
+
+	hits := up.hitCount()
+	third, err := svc.FetchMediaStream(context.Background(), url, "", "bytes=0-1023")
+	require.NoError(t, err)
+	require.Equal(t, up.body[:1024], readAllStream(t, third))
+	require.Equal(t, hits, up.hitCount(), "写盘恢复后应命中磁盘")
 }
