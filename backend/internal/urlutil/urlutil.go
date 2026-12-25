@@ -8,9 +8,16 @@ import (
 	"strings"
 )
 
-// entryImagePattern 匹配正文 HTML 里 <img> 标签的 src / data-src / data-lazy-src 属性。
-// 按 HTML 出现顺序取第一个命中的属性；懒加载属性只作为 src 缺失时的候选。
-var entryImagePattern = regexp.MustCompile(`(?is)<img\b[^>]*?\b(?:src|data-src|data-lazy-src)\s*=\s*["']([^"']+)["']`)
+// entryImageTagPattern 匹配正文 HTML 里的 <img> 标签；标签内属性按 imageSourceAttrs 的顺序解析。
+var entryImageTagPattern = regexp.MustCompile(`(?is)<img\b[^>]*>`)
+
+// imageSourceAttrs 是 <img> 上图片地址属性的优先级：src 优先，
+// 仅当 src 缺失/为空/非法时才回退到同标签的 data-src、data-lazy-src（懒加载常见写法）。
+var imageSourceAttrs = []*regexp.Regexp{
+	regexp.MustCompile("(?is)\\ssrc\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))"),
+	regexp.MustCompile("(?is)\\sdata-src\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))"),
+	regexp.MustCompile("(?is)\\sdata-lazy-src\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))"),
+}
 
 // nonImageMediaExts 是明确不属于图片的媒体扩展名（视频/音频/播放列表等），命中即跳过，
 // 避免把正文里的视频封面 <img>… 对应的媒体地址误收进缩略图（路径无扩展名的 CDN 地址不在此列）。
@@ -39,23 +46,33 @@ func StripFragment(raw string) string {
 }
 
 // ExtractFirstImageHTML 从正文 HTML 里提取第一张有效图片地址，规范化后返回；取不到返回空串。
-// baseURL 是条目链接，用于解析相对路径（可为空）。按 HTML 出现顺序逐个尝试；src 为空/非法时
-// 继续兜底到同标签或后续标签的 data-src / data-lazy-src。
+// baseURL 是条目链接，用于解析相对路径（可为空）。按 HTML 中 <img> 出现顺序逐个尝试；
+// 同一标签内先看 src，src 缺失/为空/非法时再兜底到 data-src、data-lazy-src。
 func ExtractFirstImageHTML(raw, baseURL string) string {
-	matches := entryImagePattern.FindAllStringSubmatch(raw, -1)
-	for _, match := range matches {
-		if len(match) < 2 {
-			continue
-		}
-		if img := NormalizeImageURL(match[1], baseURL); img != "" {
-			return img
+	for _, tag := range entryImageTagPattern.FindAllString(raw, -1) {
+		for _, attr := range imageSourceAttrs {
+			match := attr.FindStringSubmatch(tag)
+			if len(match) < 4 {
+				continue
+			}
+			value := match[1]
+			if value == "" {
+				value = match[2]
+			}
+			if value == "" {
+				value = match[3]
+			}
+			if img := NormalizeImageURL(value, baseURL); img != "" {
+				return img
+			}
 		}
 	}
 	return ""
 }
 
 // NormalizeImageURL 规范化图片地址：HTML 实体解码、协议相对 //→https:、http://→https://、
-// 相对路径按 baseURL 解析；非法地址（空、data:/javascript: 等、非图片媒体扩展名）返回空串。
+// 相对路径（含无前导 / 的 cover.jpg、../a.png）按 baseURL 解析；非法地址（空、data:/javascript: 等、
+// 非 http(s) 协议、非图片媒体扩展名）返回空串。
 func NormalizeImageURL(raw, baseURL string) string {
 	raw = strings.TrimSpace(html.UnescapeString(strings.TrimSpace(raw)))
 	if raw == "" {
@@ -69,16 +86,21 @@ func NormalizeImageURL(raw, baseURL string) string {
 	switch {
 	case strings.HasPrefix(raw, "//"):
 		raw = "https:" + raw
-	case strings.HasPrefix(raw, "http://"):
-		raw = "https://" + strings.TrimPrefix(raw, "http://")
-	case strings.HasPrefix(raw, "https://"):
-		// 已是 https，保持原样
-	case strings.HasPrefix(raw, "/"):
-		if baseURL == "" {
+	case strings.HasPrefix(lower, "https://"):
+		// scheme 大小写归一
+		raw = "https://" + raw[len("https://"):]
+	case strings.HasPrefix(lower, "http://"):
+		raw = "https://" + raw[len("http://"):]
+	}
+
+	if !strings.HasPrefix(strings.ToLower(raw), "https://") {
+		// 其余按相对地址用条目链接解析；#锚点 / ?查询不是图片地址，直接跳过，
+		// 其它协议（ftp:、自定义 scheme 等）会在下面的 scheme 校验被拒。
+		if strings.HasPrefix(raw, "#") || strings.HasPrefix(raw, "?") || baseURL == "" {
 			return ""
 		}
-		base, err := url.Parse(baseURL)
-		if err != nil || base.Scheme == "" || base.Host == "" {
+		base, err := url.Parse(strings.TrimSpace(baseURL))
+		if err != nil || base.Host == "" {
 			return ""
 		}
 		rel, err := base.Parse(raw)
@@ -86,19 +108,20 @@ func NormalizeImageURL(raw, baseURL string) string {
 			return ""
 		}
 		raw = rel.String()
-	default:
-		// 其它 scheme（ftp:、自定义协议等）一律不收
-		if !strings.HasPrefix(lower, "https://") {
-			return ""
-		}
 	}
 
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Host == "" {
 		return ""
 	}
+	if parsed.Scheme == "http" {
+		parsed.Scheme = "https"
+	}
+	if parsed.Scheme != "https" {
+		return ""
+	}
 	if _, ok := nonImageMediaExts[path.Ext(strings.ToLower(parsed.Path))]; ok {
 		return ""
 	}
-	return raw
+	return parsed.String()
 }
