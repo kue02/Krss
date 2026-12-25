@@ -1243,9 +1243,9 @@ export function AppearanceSettings() {
               value={
                 viewSwitcherOverflow === "scroll"
                   ? "scroll"
-                  : viewSwitcherOverflow === "wrap"
-                    ? "wrap"
-                    : "squeeze"
+                  : viewSwitcherOverflow === "squeeze"
+                    ? "squeeze"
+                    : "wrap"
               }
               onValueChange={(value) =>
                 setUISetting(

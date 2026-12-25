@@ -1350,7 +1350,7 @@
     "view_switcher_style_classic": "经典",
     "view_switcher_style_panel": "面板",
     "view_switcher_overflow": "视图切换滑动方式",
-    "view_switcher_overflow_hint": "经典样式放不下时：挤压（默认）为全部挤在一行内等分（不滑动不换行），滑动为单行横滑（两侧有箭头提示，桌面端可按住鼠标左右拖），换行为自动换行多行。仅桌面侧栏生效，移动端始终滑动",
+    "view_switcher_overflow_hint": "经典样式放不下时：换行（默认）为自动换行多行，滑动为单行横滑（两侧有箭头提示，桌面端可按住鼠标左右拖），挤压为全部挤在一行内等分（不滑动不换行）。仅桌面侧栏生效，移动端始终滑动",
     "view_switcher_overflow_scroll": "滑动",
     "view_switcher_overflow_squeeze": "挤压",
     "view_switcher_overflow_wrap": "换行",
