@@ -42,6 +42,10 @@ function progressVisible() {
   return progress().classList.contains("opacity-100");
 }
 
+function progressFill() {
+  return progress().querySelector("[data-slot='progress-bar-fill']") as HTMLElement;
+}
+
 function makeWrapper(attribute: string, value: string): HTMLDivElement {
   const wrapper = document.createElement("div");
   wrapper.setAttribute(attribute, value);
@@ -284,5 +288,111 @@ describe("MobilePullToRefresh", () => {
 
     fire("touchend", 100, 240);
     expect(onRefresh).not.toHaveBeenCalled();
+  });
+
+  it("刷新中再次下拉：进度条保持停靠位置与进度、不重复触发，结束后隐藏", async () => {
+    const onRefreshSpy = vi.fn(async () => {});
+    const { rerender } = render(
+      <MobilePullToRefresh
+        enabled
+        isRefreshing
+        onRefresh={onRefreshSpy}
+        progressTotal={100}
+        progressCompleted={50}
+      />,
+    );
+
+    // 刷新中：进度条可见、仍停靠在列表头下方（fixed + 顶部内联定位），单实例。
+    expect(progressVisible()).toBe(true);
+    expect(progress().classList.contains("fixed")).toBe(true);
+    expect(progress().style.top).toBe(
+      "calc(2.75rem + env(safe-area-inset-top))",
+    );
+    expect(screen.queryAllByTestId("pull-refresh-progress")).toHaveLength(1);
+    expect(progressFill().style.width).toBe("50%");
+
+    // 刷新进行中再次向下拖拽 / 下拉。
+    fire("touchstart", 100, 120);
+    const move = touch("touchmove", 100, 200);
+    expect(fireEvent(document.body, move)).toBe(true);
+    expect(move.defaultPrevented).toBe(false);
+    fire("touchmove", 100, 280);
+    fire("touchend", 100, 280);
+
+    // 不重复触发刷新、不出现第二条进度条。
+    expect(onRefreshSpy).not.toHaveBeenCalled();
+    expect(screen.queryAllByTestId("pull-refresh-progress")).toHaveLength(1);
+    // 进度不被下拉手势覆盖、也不回退。
+    expect(progressVisible()).toBe(true);
+    expect(progressFill().style.width).toBe("50%");
+
+    // 刷新结束：进度条隐藏。
+    rerender(
+      <MobilePullToRefresh
+        enabled
+        isRefreshing={false}
+        onRefresh={onRefreshSpy}
+        progressTotal={0}
+        progressCompleted={0}
+      />,
+    );
+    await waitFor(() => expect(progressVisible()).toBe(false));
+  });
+
+  it("刷新进度随已完成数推进，不会回退到中间值", () => {
+    const { rerender } = render(
+      <MobilePullToRefresh
+        enabled
+        isRefreshing
+        onRefresh={onRefresh}
+        progressTotal={100}
+        progressCompleted={25}
+      />,
+    );
+    expect(progressFill().style.width).toBe("25%");
+
+    rerender(
+      <MobilePullToRefresh
+        enabled
+        isRefreshing
+        onRefresh={onRefresh}
+        progressTotal={100}
+        progressCompleted={75}
+      />,
+    );
+    expect(progressFill().style.width).toBe("75%");
+  });
+
+  it("手势进行中进入刷新态：在途手势不再触发第二轮刷新、不留下拉残留", () => {
+    const onRefreshSpy = vi.fn(async () => {});
+    const { rerender } = render(
+      <MobilePullToRefresh
+        enabled
+        isRefreshing={false}
+        onRefresh={onRefreshSpy}
+        progressTotal={100}
+        progressCompleted={50}
+      />,
+    );
+
+    // 先起手纵向下拉，随后本轮刷新进入活动态。
+    fire("touchstart", 100, 100);
+    fire("touchmove", 100, 200);
+    rerender(
+      <MobilePullToRefresh
+        enabled
+        isRefreshing
+        onRefresh={onRefreshSpy}
+        progressTotal={100}
+        progressCompleted={50}
+      />,
+    );
+    fire("touchmove", 100, 280);
+    fire("touchend", 100, 280);
+
+    // 在途手势被忽略：不二次触发刷新，进度仍按刷新态 50% 展示，不残留下拉进度。
+    expect(onRefreshSpy).not.toHaveBeenCalled();
+    expect(progressVisible()).toBe(true);
+    expect(progressFill().style.width).toBe("50%");
   });
 });
