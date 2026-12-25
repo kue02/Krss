@@ -406,8 +406,12 @@ export function EntryList({
   useRecommendationAuto(recommendation, isRecommendedView && isActive);
   const recommendedHint = useMemo(() => {
     if (!isRecommendedView || !recommendation) return undefined;
-    if (recommendation.profileEmpty) return t("recommended.hint_learning");
-    if (recommendation.decided === 0) return t("recommended.hint_judging");
+    if (recommendation.profileEmpty) {
+      return t("recommended.hint_learning");
+    }
+    if (recommendation.decided === 0) {
+      return t("recommended.hint_judging");
+    }
     return t("recommended.hint_ranked", {
       decided: recommendation.decided,
       total: recommendation.total,
@@ -1806,7 +1810,9 @@ export function EntryList({
     // （叠加 QueryClient staleTime 30s 不重拉，切回来还在）。把 activeViewId 并入 resetKey，
     // 切视图即 flush：把本段记的待摘 id 从 unreadOnly 缓存里摘掉，回来就看不到了。
     resetKey: `${scrollKey}\u0000${effectiveUnreadOnly}\u0000${scrollReadEnabled}\u0000${activeViewId ?? ""}`,
-    timing: scrollReadTimingFor(recordKey),
+    // 已读判定按当前视图本身解析（推荐视图有自己的 readDecisionByView.recommended，
+    // 不能走 recordKey=article 的继承口径）
+    timing: scrollReadTimingFor(contentType),
     deferRemoval: true,
     shouldSkipEntry: shouldSkipScrollRead,
   });

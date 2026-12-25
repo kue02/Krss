@@ -50,7 +50,7 @@ import {
   type TimelineRow,
   type TimelineTimeBasis,
 } from "@/lib/timeline-model";
-import type { Entry, Feed } from "@/types/api";
+import type { Entry, Feed, ListViewType } from "@/types/api";
 
 /**
  * 通知视图 · 卡片流（2026-12-25 起只保留新样式）。
@@ -119,6 +119,8 @@ interface TimelineCardProps {
   isMobile?: boolean;
   /** 移动端长按回调（推荐视图共用操作面板） */
   onLongPress?: (entry: Entry, point: { x: number; y: number }) => void;
+  /** 已读判定解析视图（默认 notification；推荐流内嵌时传 recommended） */
+  readDecisionView?: ListViewType;
 }
 
 const TimelineCard = memo(function TimelineCard({
@@ -144,6 +146,7 @@ const TimelineCard = memo(function TimelineCard({
   showReasonChips = false,
   isMobile = false,
   onLongPress,
+  readDecisionView,
 }: TimelineCardProps) {
   const { t } = useTranslation();
   const [iconError, setIconError] = useState(false);
@@ -366,6 +369,7 @@ const TimelineCard = memo(function TimelineCard({
                         key={entry.id}
                         entryId={entry.id}
                         contentType="notification"
+                        readDecisionView={readDecisionView}
                         embedded
                         containerRef={bodyRef}
                       />
@@ -483,6 +487,8 @@ export interface NotificationCardsProps {
   isMobile?: boolean;
   /** 移动端长按回调（推荐视图共用操作面板） */
   onLongPress?: (entry: Entry, point: { x: number; y: number }) => void;
+  /** 已读判定解析视图（默认 notification；推荐流内嵌时传 recommended） */
+  readDecisionView?: ListViewType;
 }
 
 export function NotificationCards({
@@ -506,6 +512,7 @@ export function NotificationCards({
   showReasonChips = false,
   isMobile = false,
   onLongPress,
+  readDecisionView,
 }: NotificationCardsProps) {
   const { t, i18n } = useTranslation();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -586,7 +593,9 @@ export function NotificationCards({
   const { mutate: markAsRead } = useMarkAsRead();
   // 按视图「已读判定」：手动标记已读档下，展开卡片不自动标已读
   const { marksReadOnOpenFor } = useReadDecisionSetting();
-  const autoMarkOnOpen = marksReadOnOpenFor("notification");
+  const autoMarkOnOpen = marksReadOnOpenFor(
+    readDecisionView ?? "notification",
+  );
   // 24-8：桌面端通知视图没有第三栏了，点条目 = 时间线内展开。
   // 顺手标已读（原来是第三栏的 EntryContent 干这事）：skipInvalidate + 记 deferred，
   // 离列表才摘（24-1 同语义），滚动标已读一行不动。
@@ -860,6 +869,7 @@ export function NotificationCards({
         onToggleExpand={toggleEntry}
         onSelect={handleSelect}
         onSelectFeedFromEntry={onSelectFeedFromEntry}
+        readDecisionView={readDecisionView}
         bodyOnHover={hoverMode}
         onHoverEnter={hoverMode ? openHover : undefined}
         onHoverLeave={hoverMode ? scheduleHoverClose : undefined}

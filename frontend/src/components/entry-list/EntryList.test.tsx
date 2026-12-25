@@ -34,7 +34,9 @@ const {
 }));
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string) => key,
+  }),
 }));
 
 vi.mock("@/hooks/useEntries", () => ({
@@ -1812,7 +1814,34 @@ describe("EntryList 推荐视图回归普通未读两态（v3 验收返工）", 
     entryListScrollPositions.clear();
     useFilterViewStore.getState().setMutedOnly(false);
     vi.mocked(useAISettings).mockReturnValue({
-      data: { autoTranslate: false, summaryLanguage: "zh-CN" },
+      data: {
+        autoTranslate: false,
+        summaryLanguage: "zh-CN",
+        provider: "compatible",
+        apiKey: "sk-main-masked",
+        model: "deepseek-chat",
+        activeProviderId: "chat",
+        providers: [
+          {
+            id: "chat",
+            name: "DeepSeek",
+            provider: "compatible",
+            baseUrl: "",
+            model: "deepseek-chat",
+            apiKey: "sk-chat-masked",
+          },
+          {
+            id: "ts",
+            name: "TypeSafe",
+            provider: "typesafe",
+            baseUrl: "",
+            model: "jev-latest",
+            apiKey: "sk-ts-masked",
+          },
+        ],
+        sceneRecommendProfile: "provider:chat#deepseek-chat",
+        sceneRecommendJudge: "provider:ts",
+      },
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any);
   });

@@ -11,23 +11,36 @@ vi.mock("@/hooks/useFeeds", () => ({
 }));
 
 vi.mock("@/components/video", () => ({
-  VideoDetail: (props: { entryId: string }) => (
-    <div data-testid="video-detail" data-entry-id={props.entryId} />
+  VideoDetail: (props: { entryId: string; readDecisionView?: string }) => (
+    <div
+      data-testid="video-detail"
+      data-entry-id={props.entryId}
+      data-read-decision-view={props.readDecisionView}
+    />
   ),
 }));
 
 vi.mock("@/components/podcast", () => ({
-  PodcastDetail: (props: { entryId: string }) => (
-    <div data-testid="podcast-detail" data-entry-id={props.entryId} />
+  PodcastDetail: (props: { entryId: string; readDecisionView?: string }) => (
+    <div
+      data-testid="podcast-detail"
+      data-entry-id={props.entryId}
+      data-read-decision-view={props.readDecisionView}
+    />
   ),
 }));
 
 vi.mock("@/components/entry-content/EntryContent", () => ({
-  EntryContent: (props: { entryId: string; contentType?: string }) => (
+  EntryContent: (props: {
+    entryId: string;
+    contentType?: string;
+    readDecisionView?: string;
+  }) => (
     <div
       data-testid="entry-content-detail"
       data-entry-id={props.entryId}
       data-content-type={props.contentType}
+      data-read-decision-view={props.readDecisionView}
     />
   ),
 }));
@@ -80,6 +93,7 @@ describe("RecommendedDetail —— 按条目所属订阅类型复用对应视图
     render(<RecommendedDetail entryId="e1" onBack={() => undefined} />);
     const detail = await screen.findByTestId("video-detail");
     expect(detail.getAttribute("data-entry-id")).toBe("e1");
+    expect(detail.getAttribute("data-read-decision-view")).toBe("recommended");
     expect(screen.queryByTestId("entry-content-detail")).toBeNull();
   });
 
@@ -88,6 +102,7 @@ describe("RecommendedDetail —— 按条目所属订阅类型复用对应视图
     render(<RecommendedDetail entryId="e1" onBack={() => undefined} />);
     const detail = await screen.findByTestId("podcast-detail");
     expect(detail.getAttribute("data-entry-id")).toBe("e1");
+    expect(detail.getAttribute("data-read-decision-view")).toBe("recommended");
   });
 
   it("社媒条目走 EntryContent 且 contentType 跟随条目自身类型", async () => {
@@ -95,6 +110,7 @@ describe("RecommendedDetail —— 按条目所属订阅类型复用对应视图
     render(<RecommendedDetail entryId="e1" onBack={() => undefined} />);
     const detail = await screen.findByTestId("entry-content-detail");
     expect(detail.getAttribute("data-content-type")).toBe("social");
+    expect(detail.getAttribute("data-read-decision-view")).toBe("recommended");
   });
 
   it("文章条目走 EntryContent contentType=article", async () => {
@@ -102,5 +118,6 @@ describe("RecommendedDetail —— 按条目所属订阅类型复用对应视图
     render(<RecommendedDetail entryId="e1" onBack={() => undefined} />);
     const detail = await screen.findByTestId("entry-content-detail");
     expect(detail.getAttribute("data-content-type")).toBe("article");
+    expect(detail.getAttribute("data-read-decision-view")).toBe("recommended");
   });
 });
