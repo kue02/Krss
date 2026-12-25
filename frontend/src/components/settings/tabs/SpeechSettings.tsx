@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Input } from "@heroui/react";
 import { Select } from "@/components/ui/select";
+import { InfoHint } from "@/components/settings/settings-primitives";
 import { setUISetting, useUISettingKey } from "@/hooks/useUISettings";
 import { getAISettings } from "@/api";
 import type { AIProviderConfig } from "@/types/settings";
@@ -146,7 +147,15 @@ export function SpeechSettings() {
       {/* 引擎 */}
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-3">
-          <span className="text-sm font-medium">{t("settings.tts_engine")}</span>
+          <span className="text-sm font-medium">
+            {t("settings.tts_engine")}
+            {isCloud && (
+              <InfoHint
+                className="-ml-0.5 align-middle"
+                text={t("settings.tts_engine_cloud_hint")}
+              />
+            )}
+          </span>
           <Select
             className="w-56"
             ariaLabel={t("settings.tts_engine")}
@@ -157,11 +166,6 @@ export function SpeechSettings() {
             options={engineOptions}
           />
         </div>
-        {isCloud ? (
-          <span className="text-xs text-muted-foreground">
-            {t("settings.tts_engine_cloud_hint")}
-          </span>
-        ) : null}
       </div>
 
       {isCloud ? (
@@ -171,6 +175,10 @@ export function SpeechSettings() {
             <div className="flex items-center justify-between gap-3">
               <span className="text-sm font-medium">
                 {t("settings.tts_provider")}
+                <InfoHint
+                  className="-ml-0.5 align-middle"
+                  text={t("settings.tts_provider_hint")}
+                />
               </span>
               <Select
                 className="w-56"
@@ -180,9 +188,6 @@ export function SpeechSettings() {
                 options={providerOptions}
               />
             </div>
-            <span className="text-xs text-muted-foreground">
-              {t("settings.tts_provider_hint")}
-            </span>
           </div>
 
           {/* 云端模型 */}
@@ -190,6 +195,10 @@ export function SpeechSettings() {
             <div className="flex items-center justify-between gap-3">
               <span className="text-sm font-medium">
                 {t("settings.tts_cloud_model")}
+                <InfoHint
+                  className="-ml-0.5 align-middle"
+                  text={t("settings.tts_cloud_model_hint")}
+                />
               </span>
               <Input
                 className="w-56"
@@ -199,9 +208,6 @@ export function SpeechSettings() {
                 onChange={(e) => setUISetting("ttsCloudModel", e.target.value)}
               />
             </div>
-            <span className="text-xs text-muted-foreground">
-              {t("settings.tts_cloud_model_hint")}
-            </span>
           </div>
 
           {/* 云端音色 */}
@@ -209,6 +215,12 @@ export function SpeechSettings() {
             <div className="flex items-center justify-between gap-3">
               <span className="text-sm font-medium">
                 {t("settings.tts_cloud_voice")}
+                <InfoHint
+                  className="-ml-0.5 align-middle"
+                  text={t("settings.tts_cloud_voice_hint", {
+                    voices: REALTIME_VOICES.join(", "),
+                  })}
+                />
               </span>
               <Input
                 className="w-56"
@@ -218,11 +230,6 @@ export function SpeechSettings() {
                 onChange={(e) => setUISetting("ttsCloudVoice", e.target.value)}
               />
             </div>
-            <span className="text-xs text-muted-foreground">
-              {t("settings.tts_cloud_voice_hint", {
-                voices: REALTIME_VOICES.join(", "),
-              })}
-            </span>
           </div>
         </>
       ) : (
@@ -230,6 +237,10 @@ export function SpeechSettings() {
           <div className="flex items-center justify-between gap-3">
             <span className="text-sm font-medium">
               {t("settings.tts_voice")}
+              <InfoHint
+                className="-ml-0.5 align-middle"
+                text={t("settings.tts_voice_hint")}
+              />
             </span>
             <Select
               className="w-56"
@@ -240,16 +251,21 @@ export function SpeechSettings() {
               disabled={!supported}
             />
           </div>
-          <span className="text-xs text-muted-foreground">
-            {t("settings.tts_voice_hint")}
-          </span>
         </div>
       )}
 
       {/* 语速（两种引擎通用） */}
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-3">
-          <span className="text-sm font-medium">{t("settings.tts_rate")}</span>
+          <span className="text-sm font-medium">
+            {t("settings.tts_rate")}
+            {usesRealtime && (
+              <InfoHint
+                className="-ml-0.5 align-middle"
+                text={t("settings.tts_cloud_realtime_rate_hint")}
+              />
+            )}
+          </span>
           <Select
             className="w-32"
             ariaLabel={t("settings.tts_rate")}
@@ -259,11 +275,6 @@ export function SpeechSettings() {
             disabled={!isCloud && !supported}
           />
         </div>
-        {usesRealtime ? (
-          <span className="text-xs text-muted-foreground">
-            {t("settings.tts_cloud_realtime_rate_hint")}
-          </span>
-        ) : null}
       </div>
 
       {!isCloud && !supported ? (
