@@ -174,6 +174,23 @@ describe("AI 子标签结构", () => {
     expect(collapsibleExpanded("ai-speech-collapsible")).toBe("false");
     expect(collapsibleExpanded("ai-profile-collapsible")).toBe("false");
     expect(collapsibleExpanded("ai-quality-collapsible")).toBe("false");
+
+    // 折叠卡顺序按草图 B：高级选项 → 文本朗读 → 阅读画像 → 质量打分预览
+    const order = [
+      "ai-advanced-collapsible",
+      "ai-speech-collapsible",
+      "ai-profile-collapsible",
+      "ai-quality-collapsible",
+    ].map((testId) => screen.getByTestId(testId));
+    for (let i = 0; i < order.length - 1; i++) {
+      const current = order[i];
+      const next = order[i + 1];
+      if (!current || !next) throw new Error("折叠卡缺失");
+      expect(
+        current.compareDocumentPosition(next) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
   });
 
   it("展开高级选项可见原有 4 项控件", async () => {

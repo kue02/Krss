@@ -1854,6 +1854,19 @@ export function AISettings() {
         </SettingRow>
       </SettingsCollapsible>
 
+      {/* 文本朗读：引擎 / 语音 / 语速，默认收起 */}
+      <SettingsCollapsible
+        title={t("settings.tts_title")}
+        summary={ttsSummary}
+        count={t("ai_settings.item_count", { count: 3 })}
+        expanded={speechOpen}
+        onToggle={() => setSpeechOpen((open) => !open)}
+        bodyId="ai-speech-body"
+        testId="ai-speech-collapsible"
+      >
+        <SpeechSettings />
+      </SettingsCollapsible>
+
       {/* 阅读画像：根据阅读记录自动生成 + 重新生成 / 清空，默认收起 */}
       <SettingsCollapsible
         title={t("ai_settings.profile_section")}
@@ -1982,19 +1995,6 @@ export function AISettings() {
           </AlertDialog.Container>
         </AlertDialog.Backdrop>
       </AlertDialog>
-
-      {/* 文本朗读：引擎 / 语音 / 语速，默认收起 */}
-      <SettingsCollapsible
-        title={t("settings.tts_title")}
-        summary={ttsSummary}
-        count={t("ai_settings.item_count", { count: 3 })}
-        expanded={speechOpen}
-        onToggle={() => setSpeechOpen((open) => !open)}
-        bodyId="ai-speech-body"
-        testId="ai-speech-collapsible"
-      >
-        <SpeechSettings />
-      </SettingsCollapsible>
 
       {/* 质量打分预览：给最近 5 条打分 + 历史记录，默认收起 */}
       <SettingsCollapsible

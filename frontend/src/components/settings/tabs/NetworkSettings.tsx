@@ -302,7 +302,7 @@ export function NetworkSettings() {
                     <div className="text-sm text-foreground">
                       {t("settings.proxy_memory_title")}
                     </div>
-                    <div className="truncate text-xs text-muted-foreground">
+                    <div className="whitespace-normal break-words text-xs leading-snug text-muted-foreground">
                       {memorySummary}
                     </div>
                   </div>
