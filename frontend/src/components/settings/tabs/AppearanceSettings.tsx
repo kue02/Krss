@@ -1650,7 +1650,7 @@ export function AppearanceSettings() {
 
       {subTab === "views" && (
         <>
-      {/* 视图切换（第二批：从「阅读」子标签挪到「视图」；样式与滑动方式仍分两行，不做合并） */}
+      {/* 视图切换：样式（经典/面板）与滑动方式在同一张卡；滑动方式仅经典样式渲染，面板时整行隐藏，切回经典沿用上次选择 */}
       <SectionCard
         icon={<LayoutGrid className="size-4" strokeWidth={1.75} />}
         title={t("appearance_view.view_switcher_title")}
@@ -1679,41 +1679,47 @@ export function AppearanceSettings() {
               ]}
             />
           </SettingRow>
-          <SettingRow
-            label={t("appearance_reading.view_switcher_overflow")}
-            hint={t("appearance_reading.view_switcher_overflow_hint")}
-          >
-            <SegmentedControl
-              className="shrink-0"
-              value={
-                viewSwitcherOverflow === "scroll"
-                  ? "scroll"
-                  : viewSwitcherOverflow === "squeeze"
-                    ? "squeeze"
-                    : "wrap"
-              }
-              onValueChange={(value) =>
-                setUISetting(
-                  "viewSwitcherOverflow",
-                  value as ViewSwitcherOverflow,
-                )
-              }
-              options={[
-                {
-                  value: "scroll",
-                  label: t("appearance_reading.view_switcher_overflow_scroll"),
-                },
-                {
-                  value: "squeeze",
-                  label: t("appearance_reading.view_switcher_overflow_squeeze"),
-                },
-                {
-                  value: "wrap",
-                  label: t("appearance_reading.view_switcher_overflow_wrap"),
-                },
-              ]}
-            />
-          </SettingRow>
+          {viewSwitcherStyle !== "panel" && (
+            <SettingRow
+              label={t("appearance_reading.view_switcher_overflow")}
+              hint={t("appearance_reading.view_switcher_overflow_hint")}
+            >
+              <SegmentedControl
+                className="shrink-0"
+                value={
+                  viewSwitcherOverflow === "scroll"
+                    ? "scroll"
+                    : viewSwitcherOverflow === "squeeze"
+                      ? "squeeze"
+                      : "wrap"
+                }
+                onValueChange={(value) =>
+                  setUISetting(
+                    "viewSwitcherOverflow",
+                    value as ViewSwitcherOverflow,
+                  )
+                }
+                options={[
+                  {
+                    value: "scroll",
+                    label: t(
+                      "appearance_reading.view_switcher_overflow_scroll",
+                    ),
+                  },
+                  {
+                    value: "squeeze",
+                    label: t(
+                      "appearance_reading.view_switcher_overflow_squeeze",
+                    ),
+                  },
+                  {
+                    value: "wrap",
+                    label: t("appearance_reading.view_switcher_overflow_wrap"),
+                  },
+                ]}
+              />
+            </SettingRow>
+          )}
         </div>
       </SectionCard>
 
