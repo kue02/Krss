@@ -1,5 +1,17 @@
 basePath: /api
 definitions:
+  internal_handler.UpdateApplyRequest:
+    properties:
+      version:
+        example: 1.4.6
+        type: string
+    type: object
+  internal_handler.UpdateChannelRequest:
+    properties:
+      channel:
+        example: dev
+        type: string
+    type: object
   internal_handler.aiJudgementsClearResponse:
     properties:
       deleted:
@@ -3235,7 +3247,11 @@ definitions:
     type: object
   krss_backend_internal_service.UpdateAsset:
     properties:
+      arch:
+        type: string
       name:
+        type: string
+      sha256:
         type: string
       size:
         type: integer
@@ -3244,10 +3260,35 @@ definitions:
     type: object
   krss_backend_internal_service.UpdateInfo:
     properties:
+      assetAvailable:
+        description: AssetAvailable 当前架构有没有对应的运行包资产。
+        type: boolean
       assets:
         items:
           $ref: '#/definitions/krss_backend_internal_service.UpdateAsset'
         type: array
+      blockedReason:
+        description: |-
+          BlockedReason 不能自更新的原因码：not_managed / no_manifest / no_asset / schema_too_new / channel_mismatch；
+          空串表示可更新。
+        type: string
+      canSelfUpdate:
+        description: CanSelfUpdate 现在能否软件内安装（容器引导器托管 + manifest 齐全 + 架构有包 + schema
+          允许）。
+        type: boolean
+      channel:
+        description: |-
+          ── 更新通道 / 容器内自更新（设计稿 docs/dev/design-更新通道-v1.md §3.1 / §7）──
+          Channel 用户选择的更新通道（stable | dev，settings 键 update.channel，未设置取构建通道）。
+        type: string
+      currentBuiltAt:
+        type: string
+      currentChannel:
+        description: CurrentChannel 当前运行二进制自身的构建通道（ldflags 注入的 AppChannel）。
+        type: string
+      currentCommit:
+        description: CurrentCommit / CurrentBuiltAt 当前运行二进制的提交与构建时间（ldflags 注入）。
+        type: string
       currentRelease:
         allOf:
         - $ref: '#/definitions/krss_backend_internal_service.UpdateRelease'
@@ -3258,6 +3299,15 @@ definitions:
         type: string
       hasUpdate:
         type: boolean
+      lastResult:
+        allOf:
+        - $ref: '#/definitions/krss_backend_internal_service.UpdateResult'
+        description: LastResult 上次更新/回滚结果（data/update-result.env），没有则为 nil。
+      latestBuiltAt:
+        type: string
+      latestCommit:
+        description: LatestCommit / LatestBuiltAt 目标版本 manifest 里的提交与构建时间。
+        type: string
       latestVersion:
         type: string
       publishedAt:
@@ -3275,6 +3325,19 @@ definitions:
         items:
           $ref: '#/definitions/krss_backend_internal_service.UpdateRelease'
         type: array
+      targetIsDowngrade:
+        description: TargetIsDowngrade 目标版本比当前版本旧（典型：稳定通道下当前跑的是开发版 → 切换回稳定版）。
+        type: boolean
+      targetSchemaVersion:
+        description: TargetSchemaVersion 目标版本 manifest 声明的 schema 版本（没有 manifest 时为
+          0）。
+        type: integer
+      targetVersion:
+        description: TargetVersion 点「立即更新 / 切换」会安装的版本（去掉 v 前缀）。
+        type: string
+      versionSource:
+        description: VersionSource 当前运行版本的来源：seed（镜像种子）| self（软件内更新）| local（非容器）。
+        type: string
     type: object
   krss_backend_internal_service.UpdateRelease:
     properties:
@@ -3291,6 +3354,40 @@ definitions:
       url:
         type: string
       version:
+        type: string
+    type: object
+  krss_backend_internal_service.UpdateResult:
+    properties:
+      backup:
+        type: string
+      from:
+        type: string
+      reason:
+        type: string
+      result:
+        type: string
+      to:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  krss_backend_internal_service.UpdateStatus:
+    properties:
+      downloadedBytes:
+        type: integer
+      error:
+        type: string
+      lastResult:
+        $ref: '#/definitions/krss_backend_internal_service.UpdateResult'
+      progress:
+        type: integer
+      state:
+        type: string
+      targetVersion:
+        type: string
+      totalBytes:
+        type: integer
+      updatedAt:
         type: string
     type: object
 info:
@@ -4701,10 +4798,72 @@ paths:
       summary: Proxy external image
       tags:
       - proxy
+  /api/update/apply:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        开始安装当前通道最新版本（可选 version 用于切回稳定版）：下载 → 校验 → 解包 → 自检 → 备份 → 切换 → 重启。异步执行，进度查 GET /api/update/status。
+        非容器托管模式返回 409 update not managed；已有更新进行中返回 409；被 schema/资产拦截返回 409 原因码。
+      parameters:
+      - description: 目标版本（省略=当前通道最新）
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/internal_handler.UpdateApplyRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Apply an update
+      tags:
+      - update
+  /api/update/channel:
+    put:
+      consumes:
+      - application/json
+      description: 切换更新通道：stable（稳定版）或 dev（开发版 = 每次推 main 的最新构建）。写入 settings 的 update.channel
+        并清空检查缓存。
+      parameters:
+      - description: 通道
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.UpdateChannelRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Set update channel
+      tags:
+      - update
   /api/update/check:
     get:
       description: |-
-        请求 GitHub 最新 Release，返回运行版本、最新版本、是否有更新，以及渲染好的发布说明 HTML 和可下载附件。
+        按当前更新通道（稳定版 / 开发版，见 settings 的 update.channel）返回运行版本、最新版本、是否有更新、发布说明与附件，以及自更新能力与拦截原因。
         限流时返回 429，仓库或 Release 不存在时返回 404，其余失败返回 502。
       produces:
       - application/json
@@ -4726,6 +4885,39 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: Check for Krss updates
+      tags:
+      - update
+  /api/update/rollback:
+    post:
+      description: '手动切回数据卷里的上一个版本；数据库 schema 比目标版本新时返回 409 update blocked: schema_too_new（需靠更新前备份恢复）。'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Roll back to the previous version
+      tags:
+      - update
+  /api/update/status:
+    get:
+      description: 返回更新器当前阶段（idle/downloading/verifying/extracting/backing_up/switching/restarting/failed）、进度、错误与上次更新结果（ok
+        / rolled_back）。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.UpdateStatus'
+      summary: Get update status
       tags:
       - update
   /api/video/bilibili/dash:
