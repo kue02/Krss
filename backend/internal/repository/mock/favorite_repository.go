@@ -223,6 +223,21 @@ func (mr *MockFavoriteRepositoryMockRecorder) ListURLIndex(ctx, source any) *gom
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListURLIndex", reflect.TypeOf((*MockFavoriteRepository)(nil).ListURLIndex), ctx, source)
 }
 
+// PruneLegacyPublicOutOfScope mocks base method.
+func (m *MockFavoriteRepository) PruneLegacyPublicOutOfScope(ctx context.Context, source, accountKey string, legacyFolders []string, legacyIDPrefix string) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PruneLegacyPublicOutOfScope", ctx, source, accountKey, legacyFolders, legacyIDPrefix)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PruneLegacyPublicOutOfScope indicates an expected call of PruneLegacyPublicOutOfScope.
+func (mr *MockFavoriteRepositoryMockRecorder) PruneLegacyPublicOutOfScope(ctx, source, accountKey, legacyFolders, legacyIDPrefix any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PruneLegacyPublicOutOfScope", reflect.TypeOf((*MockFavoriteRepository)(nil).PruneLegacyPublicOutOfScope), ctx, source, accountKey, legacyFolders, legacyIDPrefix)
+}
+
 // SyncAccountLinks mocks base method.
 func (m *MockFavoriteRepository) SyncAccountLinks(ctx context.Context, source string, syncedAccountKeys []string, itemAccounts map[string][]string) error {
 	m.ctrl.T.Helper()

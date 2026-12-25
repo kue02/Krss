@@ -590,6 +590,7 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 		urlToID[rawURL] = itemID
 	}
 	syncedAccountKeys := make([]string, 0, len(cookieAccounts)+len(publicForSource))
+	syncedPublicKeys := make([]string, 0, len(publicForSource))
 	itemAccounts := make(map[string][]string)
 	addAccountLink := func(itemID, accountKey string) {
 		itemID = strings.TrimSpace(itemID)
@@ -671,6 +672,7 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 		}
 		successCount++
 		syncedAccountKeys = append(syncedAccountKeys, account.ID)
+		syncedPublicKeys = append(syncedPublicKeys, account.ID)
 		if len(publicWarnings) > 0 {
 			warnings = append(warnings, publicWarnings...)
 			// 提示性 warning（如无公开数据引导）不阻止清理；是否截断由 fetchPublicAccount 的 truncated 决定。
@@ -730,6 +732,13 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 					}
 				}
 				syncedAccountKeys = filteredKeys
+				keptPublicKeys := make([]string, 0, len(syncedPublicKeys))
+				for _, key := range syncedPublicKeys {
+					if !deletedPublic[key] {
+						keptPublicKeys = append(keptPublicKeys, key)
+					}
+				}
+				syncedPublicKeys = keptPublicKeys
 				for itemID, keys := range itemAccounts {
 					keptKeys := make([]string, 0, len(keys))
 					for _, key := range keys {
@@ -827,6 +836,19 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 			}
 		}
 	}
+	// 公开账号刷新后清掉旧的越界条目（如 B站公开点赞、知乎公开动态）：即使本次被截断，
+	// 这些旧口径产物也已明确不属于收藏范围，不能留在收藏视图里；只清理该公开账号独有条目。
+	// 必须在 SyncAccountLinks 之前执行：之后该账号的旧关联已被替换，就判不出归属了。
+	if len(syncedPublicKeys) > 0 {
+		legacyFolders, legacyIDPrefix := legacyPublicOutOfScope(source)
+		for _, accountKey := range syncedPublicKeys {
+			pruned, err := s.repo.PruneLegacyPublicOutOfScope(ctx, source, accountKey, legacyFolders, legacyIDPrefix)
+			if err != nil {
+				return fail(fmt.Errorf("清理旧公开范围收藏失败: %w", err))
+			}
+			removed += pruned
+		}
+	}
 	if err := s.repo.SyncAccountLinks(ctx, source, syncedAccountKeys, itemAccounts); err != nil {
 		return fail(fmt.Errorf("保存收藏账号归属失败: %w", err))
 	}
@@ -835,10 +857,11 @@ func (s *favoriteService) syncAccounts(ctx context.Context, source, targetAccoun
 		for id := range seenIDs {
 			keep = append(keep, id)
 		}
-		removed, err = s.repo.DeleteMissing(ctx, source, keep)
+		missing, err := s.repo.DeleteMissing(ctx, source, keep)
 		if err != nil {
 			return fail(fmt.Errorf("清理已取消的收藏失败: %w", err))
 		}
+		removed += missing
 	}
 	result.Added = added
 	result.Updated = updated

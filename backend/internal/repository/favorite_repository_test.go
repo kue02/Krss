@@ -53,6 +53,58 @@ func TestFavoriteRepository_DeleteMissingForAccountOnlyDeletesTargetOwned(t *tes
 	require.True(t, got["kept_acc1"])
 }
 
+func TestFavoriteRepository_PruneLegacyPublicOutOfScope(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := repository.NewFavoriteRepository(db)
+	now := time.Now().UTC()
+
+	require.NoError(t, repo.UpsertMany(ctx, []model.Favorite{
+		{Source: "bilibili", SourceItemID: "public:bilibili:like:BV1", Folder: "公开点赞", Title: "旧点赞", URL: "https://example.com/like1", SavedAt: now},
+		{Source: "bilibili", SourceItemID: "public:bilibili:fav:BV2", Folder: "猫猫", Title: "正常收藏", URL: "https://example.com/fav", SavedAt: now},
+		{Source: "bilibili", SourceItemID: "legacy-id-without-prefix", Folder: "公开点赞", Title: "旧文件夹", URL: "https://example.com/like2", SavedAt: now},
+		{Source: "bilibili", SourceItemID: "public:bilibili:like:shared", Folder: "公开点赞", Title: "与登录账号共享", URL: "https://example.com/shared", SavedAt: now},
+		{Source: "zhihu", SourceItemID: "public:zhihu:answer:1", Folder: "公开动态", Title: "旧知乎动态", URL: "https://example.com/zhihu", SavedAt: now},
+	}))
+	require.NoError(t, repo.SyncAccountLinks(ctx, "bilibili", []string{"pub1", "cookie1"}, map[string][]string{
+		"public:bilibili:like:BV1":    {"pub1"},
+		"public:bilibili:fav:BV2":     {"pub1"},
+		"legacy-id-without-prefix":    {"pub1"},
+		"public:bilibili:like:shared": {"pub1", "cookie1"},
+	}))
+	require.NoError(t, repo.SyncAccountLinks(ctx, "zhihu", []string{"pubz"}, map[string][]string{
+		"public:zhihu:answer:1": {"pubz"},
+	}))
+
+	removed, err := repo.PruneLegacyPublicOutOfScope(ctx, "bilibili", "pub1", []string{"公开点赞"}, "public:bilibili:like:")
+	require.NoError(t, err)
+	require.Equal(t, int64(2), removed, "只删公开账号独有的旧公开点赞（含旧 ID 前缀兜底），共享与正常收藏不动")
+
+	removed, err = repo.PruneLegacyPublicOutOfScope(ctx, "bilibili", "pub1", []string{"公开点赞"}, "public:bilibili:like:")
+	require.NoError(t, err)
+	require.Zero(t, removed, "重复清理应幂等")
+
+	removed, err = repo.PruneLegacyPublicOutOfScope(ctx, "zhihu", "pubz", []string{"公开动态"}, "")
+	require.NoError(t, err)
+	require.Equal(t, int64(1), removed)
+
+	items, total, err := repo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), total)
+	got := map[string]bool{}
+	for _, item := range items {
+		got[item.SourceItemID] = true
+	}
+	require.True(t, got["public:bilibili:fav:BV2"])
+	require.True(t, got["public:bilibili:like:shared"], "与其他账号共享的条目不能删")
+	require.False(t, got["public:bilibili:like:BV1"])
+	require.False(t, got["legacy-id-without-prefix"])
+
+	_, zhihuTotal, err := repo.List(ctx, repository.FavoriteListParams{Source: "zhihu", Limit: 20})
+	require.NoError(t, err)
+	require.Zero(t, zhihuTotal)
+}
+
 func TestFavoriteRepository_ListURLIndexPrefersCookieItem(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := context.Background()

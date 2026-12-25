@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -114,8 +115,8 @@ func TestFavoriteService_SyncMultiAccountsAndPublicRSSHub(t *testing.T) {
 			http.Error(w, "missing key", http.StatusForbidden)
 			return
 		}
-		w.WriteHeader(http.StatusOK)
 		w.Header().Set("Content-Type", "application/rss+xml")
+		w.WriteHeader(http.StatusOK)
 		switch r.URL.Path {
 		case "/bilibili/user/fav/12345":
 			_, _ = w.Write([]byte(bilibiliFavRSS))
@@ -439,4 +440,75 @@ func TestFavoriteService_PublicBilibiliLikeRouteIsNotPulled(t *testing.T) {
 	require.Contains(t, joined, "/x/v3/fav/folder/created/list-all")
 	require.NotContains(t, joined, "/bilibili/user/like/")
 	require.NotContains(t, joined, "/bilibili/user/fav/")
+}
+
+func TestFavoriteService_TruncatedPublicRefreshStillPrunesLegacyLike(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+
+	// 旧版本遗留：公开点赞条目 + 归属到旧公开账号。
+	require.NoError(t, favRepo.UpsertMany(ctx, []model.Favorite{{
+		Source:       model.FavoriteSourceBilibili,
+		SourceItemID: "public:bilibili:like:BV1legacy",
+		Title:        "旧公开点赞",
+		URL:          "https://www.bilibili.com/video/BV1legacy",
+		Folder:       "公开点赞",
+		SavedAt:      time.Now().UTC(),
+	}}))
+	require.NoError(t, favRepo.SyncAccountLinks(ctx, model.FavoriteSourceBilibili, []string{"pub_legacy"}, map[string][]string{
+		"public:bilibili:like:BV1legacy": {"pub_legacy"},
+	}))
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/x/web-interface/card":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":0,"data":{"card":{"name":"测试UP","face":""}}}`))
+		case "/x/v3/fav/folder/created/list-all":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":0,"data":{"list":[{"id":101,"title":"收藏夹A","media_count":1},{"id":102,"title":"失败收藏夹","media_count":1}]}}`))
+		case "/x/v3/fav/resource/list":
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Query().Get("media_id") == "102" {
+				http.Error(w, "folder failed", http.StatusInternalServerError)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"info":     map[string]any{"title": "收藏夹A"},
+					"medias":   []map[string]any{bilibiliMediaJSON(1001, "BV1aa411c7mA", "收藏夹视频", 1700000100)},
+					"has_more": false,
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.rsshub.base_url", server.URL))
+	legacy := `[{"id":"pub_legacy","source":"bilibili","input":"https://space.bilibili.com/12345","label":"旧公开来源","uid":"12345","routes":["/bilibili/user/like/12345","/bilibili/user/fav/12345"],"createdAt":"2026-12-25T00:00:00Z"}]`
+	require.NoError(t, settingsRepo.Set(ctx, "favorites.public_accounts", legacy))
+
+	svc := service.NewFavoriteService(
+		favRepo, settingsRepo, credService,
+		network.NewClientFactoryForTest(server.Client()),
+	).WithBilibiliAPIBase(server.URL)
+
+	results, err := svc.Sync(ctx, model.FavoriteSourceBilibili)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Empty(t, results[0].Error)
+	require.True(t, results[0].Truncated, "有收藏夹失败应按截断处理，保留未拉到的正常收藏")
+	require.Equal(t, 1, results[0].Removed, "即使截断，也要清掉旧版公开点赞")
+
+	items, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: model.FavoriteSourceBilibili, Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), total)
+	require.Len(t, items, 1)
+	require.NotEqual(t, "公开点赞", items[0].Folder)
+	require.Equal(t, "收藏夹A", items[0].Folder)
 }

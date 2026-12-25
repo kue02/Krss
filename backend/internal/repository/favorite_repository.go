@@ -53,6 +53,10 @@ type FavoriteRepository interface {
 	// DeleteMissingForAccount 只清理「该账号已取消」的条目：source 内不在 keepIDs 且
 	// 没有关联到其他账号的条目才删除，避免单个账号刷新误删其他账号的收藏。
 	DeleteMissingForAccount(ctx context.Context, source, accountKey string, keepIDs []string) (int64, error)
+	// PruneLegacyPublicOutOfScope 清理公开账号名下已不属于收藏范围的历史条目（如 B站「公开点赞」、
+	// 知乎「公开动态」）：即使本次刷新被截断也能按明确的范围口径清掉旧数据；只删仅关联该公开账号
+	// 的条目，与其他账号（如登录态）共享的条目不动，避免误删登录收藏。
+	PruneLegacyPublicOutOfScope(ctx context.Context, source, accountKey string, legacyFolders []string, legacyIDPrefix string) (int64, error)
 	// CountBySource 每个来源的条目数（含 0 条来源不返回，由调用方补 0）。
 	CountBySource(ctx context.Context) (map[string]int64, error)
 	// CountByKind 每个内容形态的条目数（含 0 条来源不返回，由调用方补 0）。
@@ -385,6 +389,52 @@ func (r *favoriteRepository) DeleteMissingForAccount(ctx context.Context, source
 	`, source, string(payload), accountKey, accountKey)
 	if err != nil {
 		return 0, fmt.Errorf("delete missing favorites for account: %w", err)
+	}
+	deleted, _ := res.RowsAffected()
+	return deleted, nil
+}
+
+func (r *favoriteRepository) PruneLegacyPublicOutOfScope(ctx context.Context, source, accountKey string, legacyFolders []string, legacyIDPrefix string) (int64, error) {
+	folders := make([]string, 0, len(legacyFolders))
+	for _, folder := range legacyFolders {
+		if trimmed := strings.TrimSpace(folder); trimmed != "" {
+			folders = append(folders, trimmed)
+		}
+	}
+	legacyIDPrefix = strings.TrimSpace(legacyIDPrefix)
+	if len(folders) == 0 && legacyIDPrefix == "" {
+		return 0, nil
+	}
+	payload, err := json.Marshal(folders)
+	if err != nil {
+		return 0, fmt.Errorf("encode legacy favorite folders: %w", err)
+	}
+	scope := "TRIM(folder) IN (SELECT value FROM json_each(?))"
+	args := []interface{}{source, string(payload)}
+	if legacyIDPrefix != "" {
+		scope = "(" + scope + " OR source_item_id LIKE ? ESCAPE '\\')"
+		args = append(args, escapeLikePattern(legacyIDPrefix)+"%")
+	}
+	args = append(args, accountKey, accountKey)
+	res, err := r.db.ExecContext(ctx, `
+		DELETE FROM favorites
+		WHERE source = ?
+		  AND `+scope+`
+		  AND EXISTS (
+			SELECT 1 FROM favorite_accounts own
+			WHERE own.favorite_id = favorites.id
+			  AND own.source = favorites.source
+			  AND own.account_key = ?
+		  )
+		  AND NOT EXISTS (
+			SELECT 1 FROM favorite_accounts other
+			WHERE other.favorite_id = favorites.id
+			  AND other.source = favorites.source
+			  AND other.account_key <> ?
+		  )
+	`, args...)
+	if err != nil {
+		return 0, fmt.Errorf("prune legacy public favorites: %w", err)
 	}
 	deleted, _ := res.RowsAffected()
 	return deleted, nil

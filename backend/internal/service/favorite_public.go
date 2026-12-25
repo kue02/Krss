@@ -799,6 +799,19 @@ func parseZhihuActivityTitle(raw string) (actor, action, title string, ok bool) 
 
 // zhihuActivityFolder 把知乎公开动态动作映射到收藏夹。
 // 收藏视图的知乎范围只有点赞（赞同）与收藏（含喜欢）；回答、发布、关注、评论等动态一律跳过。
+// legacyPublicOutOfScope 返回旧版本公开账号会拉取、现在已不属于收藏范围的文件夹与条目 ID 前缀。
+// 用于刷新公开账号时清掉遗留的「公开点赞」「公开动态」，即使本次拉取被截断或部分失败也能按口径清理。
+func legacyPublicOutOfScope(source string) (folders []string, idPrefix string) {
+	switch source {
+	case model.FavoriteSourceBilibili:
+		return []string{"公开点赞"}, "public:bilibili:like:"
+	case model.FavoriteSourceZhihu:
+		return []string{"公开动态"}, ""
+	default:
+		return nil, ""
+	}
+}
+
 func zhihuActivityFolder(action string) (folder string, ok bool) {
 	switch {
 	case strings.Contains(action, "赞同"):
