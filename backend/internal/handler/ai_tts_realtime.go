@@ -81,22 +81,33 @@ type realtimePCMFormat struct {
 	Rate int    `json:"rate"`
 }
 
+// realtimeResponseAudioCfg 是 response.create 的 response.audio.output：
+// 官方 schema 这里只接受 format 与 voice（speed 只属于 session.audio.output），不能复用带 speed 的 session 配置。
+type realtimeResponseAudioCfg struct {
+	Output realtimeResponseOutputCfg `json:"output"`
+}
+
+type realtimeResponseOutputCfg struct {
+	Format realtimePCMFormat `json:"format"`
+	Voice  string            `json:"voice"`
+}
+
 type realtimeResponseMessage struct {
-	Type     string              `json:"type"`
+	Type     string               `json:"type"`
 	Response realtimeResponseBody `json:"response"`
 }
 
 type realtimeResponseBody struct {
-	Input            []any             `json:"input"`
-	OutputModalities []string         `json:"output_modalities"`
-	Audio            realtimeAudioCfg  `json:"audio"`
-	Instructions     string            `json:"instructions"`
+	Input            []any                    `json:"input"`
+	OutputModalities []string                 `json:"output_modalities"`
+	Audio            realtimeResponseAudioCfg `json:"audio"`
+	Instructions     string                   `json:"instructions"`
 }
 
 // realtimeEvent 是服务端推回的事件；只取需要的字段，其余忽略。
 type realtimeEvent struct {
-	Type     string `json:"type"`
-	Error    *struct {
+	Type  string `json:"type"`
+	Error *struct {
 		Message string `json:"message"`
 	} `json:"error,omitempty"`
 	Delta    string `json:"delta,omitempty"`
@@ -178,8 +189,11 @@ func synthesizeRealtime(ctx context.Context, cfg service.TTSConfig, model, voice
 		Response: realtimeResponseBody{
 			Input:            []any{},
 			OutputModalities: []string{"audio"},
-			Audio:            audioCfg,
-			Instructions:     "Say exactly the following:\n" + text,
+			Audio: realtimeResponseAudioCfg{Output: realtimeResponseOutputCfg{
+				Format: realtimePCMFormat{Type: "audio/pcm", Rate: ttsRealtimePCMRate},
+				Voice:  voice,
+			}},
+			Instructions: "Say exactly the following:\n" + text,
 		},
 	}
 	if err := writeRealtimeMessage(dialCtx, conn, responseCreate); err != nil {

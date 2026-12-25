@@ -17,6 +17,7 @@ func TestDefaultTTSModel(t *testing.T) {
 	}{
 		{"官方端点用 Realtime 模型", "https://api.openai.com/v1", service.RealtimeDefaultModel},
 		{"官方端点无路径", "https://api.openai.com", service.RealtimeDefaultModel},
+		{"官方端点 host 大小写不敏感", "https://API.OPENAI.COM/v1", service.RealtimeDefaultModel},
 		{"兼容服务用 tts-1", "https://api.example.com/v1", "tts-1"},
 		{"空地址回落 tts-1", "", "tts-1"},
 	}
@@ -29,11 +30,11 @@ func TestDefaultTTSModel(t *testing.T) {
 
 func TestRouteTTS(t *testing.T) {
 	cases := []struct {
-		name        string
-		baseURL     string
-		model       string
-		wantReal    bool
-		wantModel   string
+		name      string
+		baseURL   string
+		model     string
+		wantReal  bool
+		wantModel string
 	}{
 		{"显式 gpt-realtime 模型走 Realtime", "https://api.example.com/v1", "gpt-realtime-2.1-mini", true, "gpt-realtime-2.1-mini"},
 		{"显式 Realtime 模型大小写不敏感", "https://api.example.com/v1", "GPT-REALTIME-2.1-mini", true, "GPT-REALTIME-2.1-mini"},

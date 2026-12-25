@@ -106,7 +106,7 @@ export function SpeechSettings() {
 
   const selectedProvider = providers.find((item) => item.id === ttsProviderId);
   // 实际生效的上游 baseURL：指定了 TTS 服务商用它，否则跟随当前 AI 服务商。
-  const effectiveBaseUrl = selectedProvider?.baseUrl ?? currentBaseUrl;
+  const effectiveBaseUrl = selectedProvider?.baseUrl || currentBaseUrl;
 
   const voiceOptions = useMemo(
     () => [

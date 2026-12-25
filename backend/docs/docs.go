@@ -35,7 +35,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.batchEntryBriefRequest"
+                            "$ref": "#/definitions/internal_handler.batchEntryBriefRequest"
                         }
                     }
                 ],
@@ -43,13 +43,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.batchEntryBriefResponse"
+                            "$ref": "#/definitions/internal_handler.batchEntryBriefResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -75,7 +75,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.batchEntryBriefRequest"
+                            "$ref": "#/definitions/internal_handler.batchEntryBriefRequest"
                         }
                     }
                 ],
@@ -83,13 +83,13 @@ const docTemplate = `{
                     "202": {
                         "description": "Accepted",
                         "schema": {
-                            "$ref": "#/definitions/handler.briefWarmResponse"
+                            "$ref": "#/definitions/internal_handler.briefWarmResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -118,19 +118,19 @@ const docTemplate = `{
                     "202": {
                         "description": "Accepted",
                         "schema": {
-                            "$ref": "#/definitions/handler.briefWarmResponse"
+                            "$ref": "#/definitions/internal_handler.briefWarmResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -150,13 +150,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.clearCacheResponse"
+                            "$ref": "#/definitions/internal_handler.clearCacheResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -185,13 +185,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.decisionLabelsResponse"
+                            "$ref": "#/definitions/internal_handler.decisionLabelsResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -216,7 +216,7 @@ const docTemplate = `{
                         "name": "request",
                         "in": "body",
                         "schema": {
-                            "$ref": "#/definitions/handler.decisionRescoreRequest"
+                            "$ref": "#/definitions/internal_handler.decisionRescoreRequest"
                         }
                     }
                 ],
@@ -224,13 +224,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.decisionRescoreResponse"
+                            "$ref": "#/definitions/internal_handler.decisionRescoreResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -250,7 +250,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.aiJudgementsClearResponse"
+                            "$ref": "#/definitions/internal_handler.aiJudgementsClearResponse"
                         }
                     }
                 }
@@ -276,7 +276,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.qualityBatchRequest"
+                            "$ref": "#/definitions/internal_handler.qualityBatchRequest"
                         }
                     }
                 ],
@@ -284,13 +284,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.qualityItemsResponse"
+                            "$ref": "#/definitions/internal_handler.qualityItemsResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -318,7 +318,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.qualityHistoryResponse"
+                            "$ref": "#/definitions/internal_handler.qualityHistoryResponse"
                         }
                     }
                 }
@@ -347,13 +347,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.qualityItemsResponse"
+                            "$ref": "#/definitions/internal_handler.qualityItemsResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -378,7 +378,7 @@ const docTemplate = `{
                         "name": "request",
                         "in": "body",
                         "schema": {
-                            "$ref": "#/definitions/handler.qualityRecentRequest"
+                            "$ref": "#/definitions/internal_handler.qualityRecentRequest"
                         }
                     }
                 ],
@@ -386,13 +386,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.qualityItemsResponse"
+                            "$ref": "#/definitions/internal_handler.qualityItemsResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -412,13 +412,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.readingProfileResponse"
+                            "$ref": "#/definitions/internal_handler.readingProfileResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -438,19 +438,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.learnProfileResponse"
+                            "$ref": "#/definitions/internal_handler.learnProfileResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -470,13 +470,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.clearLearnedResponse"
+                            "$ref": "#/definitions/internal_handler.clearLearnedResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -511,7 +511,7 @@ const docTemplate = `{
                     "200": {
                         "description": "Cached summary",
                         "schema": {
-                            "$ref": "#/definitions/handler.summarizeResponse"
+                            "$ref": "#/definitions/internal_handler.summarizeResponse"
                         }
                     },
                     "204": {
@@ -520,13 +520,13 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -553,7 +553,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.summarizeRequest"
+                            "$ref": "#/definitions/internal_handler.summarizeRequest"
                         }
                     }
                 ],
@@ -561,19 +561,19 @@ const docTemplate = `{
                     "200": {
                         "description": "Cached summary",
                         "schema": {
-                            "$ref": "#/definitions/handler.summarizeResponse"
+                            "$ref": "#/definitions/internal_handler.summarizeResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -600,7 +600,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.translateRequest"
+                            "$ref": "#/definitions/internal_handler.translateRequest"
                         }
                     }
                 ],
@@ -608,19 +608,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.translateResponse"
+                            "$ref": "#/definitions/internal_handler.translateResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -646,7 +646,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.batchTranslateRequest"
+                            "$ref": "#/definitions/internal_handler.batchTranslateRequest"
                         }
                     }
                 ],
@@ -654,19 +654,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.BatchTranslateResult"
+                            "$ref": "#/definitions/krss_backend_internal_service.BatchTranslateResult"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -692,7 +692,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.translateRequest"
+                            "$ref": "#/definitions/internal_handler.translateRequest"
                         }
                     }
                 ],
@@ -700,25 +700,25 @@ const docTemplate = `{
                     "200": {
                         "description": "Already cached",
                         "schema": {
-                            "$ref": "#/definitions/handler.translateResponse"
+                            "$ref": "#/definitions/internal_handler.translateResponse"
                         }
                     },
                     "202": {
                         "description": "Warming started",
                         "schema": {
-                            "$ref": "#/definitions/handler.translateResponse"
+                            "$ref": "#/definitions/internal_handler.translateResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -744,7 +744,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.batchCachedTranslationRequest"
+                            "$ref": "#/definitions/internal_handler.batchCachedTranslationRequest"
                         }
                     }
                 ],
@@ -752,13 +752,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.batchCachedTranslationResponse"
+                            "$ref": "#/definitions/internal_handler.batchCachedTranslationResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -777,7 +777,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.domainRateLimitListResponse"
+                            "$ref": "#/definitions/internal_handler.domainRateLimitListResponse"
                         }
                     }
                 }
@@ -800,7 +800,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.domainRateLimitRequest"
+                            "$ref": "#/definitions/internal_handler.domainRateLimitRequest"
                         }
                     }
                 ],
@@ -808,7 +808,7 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/handler.domainRateLimitResponse"
+                            "$ref": "#/definitions/internal_handler.domainRateLimitResponse"
                         }
                     }
                 }
@@ -840,7 +840,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.domainRateLimitRequest"
+                            "$ref": "#/definitions/internal_handler.domainRateLimitRequest"
                         }
                     }
                 ],
@@ -848,7 +848,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.domainRateLimitResponse"
+                            "$ref": "#/definitions/internal_handler.domainRateLimitResponse"
                         }
                     }
                 }
@@ -927,13 +927,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.entryListResponse"
+                            "$ref": "#/definitions/internal_handler.entryListResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -962,13 +962,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.entryDecorationsResponse"
+                            "$ref": "#/definitions/internal_handler.entryDecorationsResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -1004,7 +1004,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.feedMergePreviewResponse"
+                            "$ref": "#/definitions/internal_handler.feedMergePreviewResponse"
                         }
                     }
                 }
@@ -1034,7 +1034,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.updateFeedAIRequest"
+                            "$ref": "#/definitions/internal_handler.updateFeedAIRequest"
                         }
                     }
                 ],
@@ -1042,7 +1042,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.feedResponse"
+                            "$ref": "#/definitions/internal_handler.feedResponse"
                         }
                     }
                 }
@@ -1072,7 +1072,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.updateMCPConfigRequest"
+                            "$ref": "#/definitions/internal_handler.updateMCPConfigRequest"
                         }
                     }
                 ],
@@ -1080,19 +1080,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.feedResponse"
+                            "$ref": "#/definitions/internal_handler.feedResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -1122,7 +1122,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.mergeIntoRequest"
+                            "$ref": "#/definitions/internal_handler.mergeIntoRequest"
                         }
                     }
                 ],
@@ -1130,7 +1130,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.feedMergeResultResponse"
+                            "$ref": "#/definitions/internal_handler.feedMergeResultResponse"
                         }
                     }
                 }
@@ -1160,7 +1160,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.proxyOverrideRequest"
+                            "$ref": "#/definitions/internal_handler.proxyOverrideRequest"
                         }
                     }
                 ],
@@ -1168,19 +1168,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.feedProxyResponse"
+                            "$ref": "#/definitions/internal_handler.feedProxyResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -1210,7 +1210,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.updateFeedURLRequest"
+                            "$ref": "#/definitions/internal_handler.updateFeedURLRequest"
                         }
                     }
                 ],
@@ -1218,7 +1218,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.feedResponse"
+                            "$ref": "#/definitions/internal_handler.feedResponse"
                         }
                     }
                 }
@@ -1248,7 +1248,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.proxyOverrideRequest"
+                            "$ref": "#/definitions/internal_handler.proxyOverrideRequest"
                         }
                     }
                 ],
@@ -1256,19 +1256,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.folderProxyResponse"
+                            "$ref": "#/definitions/internal_handler.folderProxyResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -1287,7 +1287,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.pluginCatalogResponse"
+                            "$ref": "#/definitions/internal_handler.pluginCatalogResponse"
                         }
                     }
                 }
@@ -1306,7 +1306,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.pluginContributionsResponse"
+                            "$ref": "#/definitions/internal_handler.pluginContributionsResponse"
                         }
                     }
                 }
@@ -1338,19 +1338,19 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/handler.pluginCatalogResponse"
+                            "$ref": "#/definitions/internal_handler.pluginCatalogResponse"
                         }
                     },
                     "400": {
                         "description": "插件包不合法",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "409": {
                         "description": "插件已存在",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -1370,7 +1370,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.pluginViewsResponse"
+                            "$ref": "#/definitions/internal_handler.pluginViewsResponse"
                         }
                     }
                 }
@@ -1399,19 +1399,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.pluginCatalogResponse"
+                            "$ref": "#/definitions/internal_handler.pluginCatalogResponse"
                         }
                     },
                     "404": {
                         "description": "插件不存在",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "409": {
                         "description": "内置插件不可卸载，只能停用",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -1441,7 +1441,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.pluginEnabledRequest"
+                            "$ref": "#/definitions/internal_handler.pluginEnabledRequest"
                         }
                     }
                 ],
@@ -1449,7 +1449,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.pluginCatalogResponse"
+                            "$ref": "#/definitions/internal_handler.pluginCatalogResponse"
                         }
                     }
                 }
@@ -1488,7 +1488,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.pluginInvokeRequest"
+                            "$ref": "#/definitions/internal_handler.pluginInvokeRequest"
                         }
                     }
                 ],
@@ -1496,25 +1496,25 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/plugin.InvokeResult"
+                            "$ref": "#/definitions/krss_backend_internal_plugin.InvokeResult"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "502": {
                         "description": "插件执行失败，error 里是插件给的可见原因",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -1539,19 +1539,19 @@ const docTemplate = `{
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "502": {
                         "description": "投递失败，error 里是插件给的可见原因（地址已打码）",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -1598,25 +1598,25 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.pluginDataListResponse"
+                            "$ref": "#/definitions/internal_handler.pluginDataListResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "409": {
                         "description": "插件已停用",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -1652,19 +1652,19 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "409": {
                         "description": "插件已停用",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -1706,25 +1706,25 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.pluginDataValueResponse"
+                            "$ref": "#/definitions/internal_handler.pluginDataValueResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "键不存在（或插件不存在）",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "409": {
                         "description": "插件已停用",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -1768,7 +1768,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.pluginDataPutRequest"
+                            "$ref": "#/definitions/internal_handler.pluginDataPutRequest"
                         }
                     }
                 ],
@@ -1776,25 +1776,25 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.pluginDataValueResponse"
+                            "$ref": "#/definitions/internal_handler.pluginDataValueResponse"
                         }
                     },
                     "400": {
                         "description": "collection / 键名不合规，或值超 256KB",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "409": {
                         "description": "插件已停用",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -1837,19 +1837,19 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "409": {
                         "description": "插件已停用",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -1882,7 +1882,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/service.PluginNetRequest"
+                            "$ref": "#/definitions/krss_backend_internal_service.PluginNetRequest"
                         }
                     }
                 ],
@@ -1890,37 +1890,37 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.PluginNetResponse"
+                            "$ref": "#/definitions/krss_backend_internal_service.PluginNetResponse"
                         }
                     },
                     "400": {
                         "description": "参数不合法 / 白名单外 host / 私网地址 / 非文本内容",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "403": {
                         "description": "插件没有 network 权限",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "409": {
                         "description": "插件已停用",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "502": {
                         "description": "联系不上目标 / 超时",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -1939,7 +1939,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.pluginSettingsResponse"
+                            "$ref": "#/definitions/internal_handler.pluginSettingsResponse"
                         }
                     }
                 }
@@ -1959,7 +1959,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.pluginSettingsResponse"
+                            "$ref": "#/definitions/internal_handler.pluginSettingsResponse"
                         }
                     }
                 }
@@ -2000,31 +2000,31 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "403": {
                         "description": "插件没有声明 ui:custom",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "409": {
                         "description": "插件已停用",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "502": {
                         "description": "外部插件取资源失败",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2065,25 +2065,25 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "502": {
                         "description": "Bad Gateway",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "504": {
                         "description": "Gateway Timeout",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2103,25 +2103,25 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.UpdateInfo"
+                            "$ref": "#/definitions/krss_backend_internal_service.UpdateInfo"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "429": {
                         "description": "Too Many Requests",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "502": {
                         "description": "Bad Gateway",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2147,7 +2147,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.bilibiliPlayRequest"
+                            "$ref": "#/definitions/internal_handler.bilibiliPlayRequest"
                         }
                     }
                 ],
@@ -2155,19 +2155,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.BilibiliDashResult"
+                            "$ref": "#/definitions/krss_backend_internal_service.BilibiliDashResult"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "502": {
                         "description": "Bad Gateway",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2192,19 +2192,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.BilibiliLoginStatus"
+                            "$ref": "#/definitions/krss_backend_internal_service.BilibiliLoginStatus"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "502": {
                         "description": "Bad Gateway",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2218,13 +2218,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.BilibiliLoginQRCode"
+                            "$ref": "#/definitions/krss_backend_internal_service.BilibiliLoginQRCode"
                         }
                     },
                     "502": {
                         "description": "Bad Gateway",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2250,7 +2250,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.bilibiliPlayRequest"
+                            "$ref": "#/definitions/internal_handler.bilibiliPlayRequest"
                         }
                     }
                 ],
@@ -2258,19 +2258,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.BilibiliPlayResult"
+                            "$ref": "#/definitions/krss_backend_internal_service.BilibiliPlayResult"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "502": {
                         "description": "Bad Gateway",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2295,19 +2295,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.zhihuLoginStatusResponse"
+                            "$ref": "#/definitions/internal_handler.zhihuLoginStatusResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "502": {
                         "description": "Bad Gateway",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2321,13 +2321,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.zhihuLoginQRCodeResponse"
+                            "$ref": "#/definitions/internal_handler.zhihuLoginQRCodeResponse"
                         }
                     },
                     "502": {
                         "description": "Bad Gateway",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2352,19 +2352,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.zhihuLoginQRCodeResponse"
+                            "$ref": "#/definitions/internal_handler.zhihuLoginQRCodeResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "502": {
                         "description": "Bad Gateway",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2390,7 +2390,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.loginRequest"
+                            "$ref": "#/definitions/internal_handler.loginRequest"
                         }
                     }
                 ],
@@ -2398,25 +2398,25 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.authResponse"
+                            "$ref": "#/definitions/internal_handler.authResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2464,19 +2464,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.userResponse"
+                            "$ref": "#/definitions/internal_handler.userResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2507,7 +2507,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.updateProfileRequest"
+                            "$ref": "#/definitions/internal_handler.updateProfileRequest"
                         }
                     }
                 ],
@@ -2515,25 +2515,25 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.updateProfileResponse"
+                            "$ref": "#/definitions/internal_handler.updateProfileResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2559,7 +2559,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.registerRequest"
+                            "$ref": "#/definitions/internal_handler.registerRequest"
                         }
                     }
                 ],
@@ -2567,25 +2567,25 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.authResponse"
+                            "$ref": "#/definitions/internal_handler.authResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2605,13 +2605,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.authStatusResponse"
+                            "$ref": "#/definitions/internal_handler.authStatusResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2637,7 +2637,7 @@ const docTemplate = `{
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2660,19 +2660,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.BackupImportResult"
+                            "$ref": "#/definitions/krss_backend_internal_service.BackupImportResult"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2754,13 +2754,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.entryListResponse"
+                            "$ref": "#/definitions/internal_handler.entryListResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2780,13 +2780,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.entryClearResponse"
+                            "$ref": "#/definitions/internal_handler.entryClearResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2868,19 +2868,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.entryCountResponse"
+                            "$ref": "#/definitions/internal_handler.entryCountResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2906,7 +2906,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.markAllReadRequest"
+                            "$ref": "#/definitions/internal_handler.markAllReadRequest"
                         }
                     }
                 ],
@@ -2917,7 +2917,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2943,7 +2943,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.updateManyReadRequest"
+                            "$ref": "#/definitions/internal_handler.updateManyReadRequest"
                         }
                     }
                 ],
@@ -2954,7 +2954,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -2974,13 +2974,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.entryClearResponse"
+                            "$ref": "#/definitions/internal_handler.entryClearResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3009,19 +3009,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.entryResponse"
+                            "$ref": "#/definitions/internal_handler.entryResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3050,19 +3050,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.readableContentResponse"
+                            "$ref": "#/definitions/internal_handler.readableContentResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3095,7 +3095,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.notInterestedRequest"
+                            "$ref": "#/definitions/internal_handler.notInterestedRequest"
                         }
                     }
                 ],
@@ -3103,19 +3103,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.interestedResponse"
+                            "$ref": "#/definitions/internal_handler.interestedResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3148,7 +3148,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.notInterestedRequest"
+                            "$ref": "#/definitions/internal_handler.notInterestedRequest"
                         }
                     }
                 ],
@@ -3156,19 +3156,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.notInterestedResponse"
+                            "$ref": "#/definitions/internal_handler.notInterestedResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3197,19 +3197,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.openEntryResponse"
+                            "$ref": "#/definitions/internal_handler.openEntryResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3244,13 +3244,13 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3288,7 +3288,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3321,7 +3321,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.updateReadRequest"
+                            "$ref": "#/definitions/internal_handler.updateReadRequest"
                         }
                     }
                 ],
@@ -3332,13 +3332,13 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3367,19 +3367,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.readCompleteResponse"
+                            "$ref": "#/definitions/internal_handler.readCompleteResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3412,7 +3412,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.updateStarredRequest"
+                            "$ref": "#/definitions/internal_handler.updateStarredRequest"
                         }
                     }
                 ],
@@ -3423,13 +3423,13 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3461,13 +3461,13 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3498,7 +3498,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.exportFilesRequest"
+                            "$ref": "#/definitions/internal_handler.exportFilesRequest"
                         }
                     }
                 ],
@@ -3506,7 +3506,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.exportFilesResponse"
+                            "$ref": "#/definitions/internal_handler.exportFilesResponse"
                         }
                     },
                     "400": {
@@ -3545,7 +3545,7 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/handler.feedResponse"
+                                "$ref": "#/definitions/internal_handler.feedResponse"
                             }
                         }
                     }
@@ -3570,7 +3570,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.createFeedRequest"
+                            "$ref": "#/definitions/internal_handler.createFeedRequest"
                         }
                     }
                 ],
@@ -3578,19 +3578,19 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/handler.feedResponse"
+                            "$ref": "#/definitions/internal_handler.feedResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "409": {
                         "description": "Feed URL already exists",
                         "schema": {
-                            "$ref": "#/definitions/handler.feedConflictResponse"
+                            "$ref": "#/definitions/internal_handler.feedConflictResponse"
                         }
                     }
                 }
@@ -3611,7 +3611,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.deleteFeedsRequest"
+                            "$ref": "#/definitions/internal_handler.deleteFeedsRequest"
                         }
                     }
                 ],
@@ -3622,7 +3622,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3651,13 +3651,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.feedPreviewResponse"
+                            "$ref": "#/definitions/internal_handler.feedPreviewResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3677,7 +3677,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.refreshStatusResponse"
+                            "$ref": "#/definitions/internal_handler.refreshStatusResponse"
                         }
                     }
                 }
@@ -3710,7 +3710,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.updateFeedRequest"
+                            "$ref": "#/definitions/internal_handler.updateFeedRequest"
                         }
                     }
                 ],
@@ -3718,19 +3718,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.feedResponse"
+                            "$ref": "#/definitions/internal_handler.feedResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3757,13 +3757,13 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3796,7 +3796,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.updateFeedFolderRequest"
+                            "$ref": "#/definitions/internal_handler.updateFeedFolderRequest"
                         }
                     }
                 ],
@@ -3804,7 +3804,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.feedResponse"
+                            "$ref": "#/definitions/internal_handler.feedResponse"
                         }
                     }
                 }
@@ -3834,7 +3834,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.updateTypeRequest"
+                            "$ref": "#/definitions/internal_handler.updateTypeRequest"
                         }
                     }
                 ],
@@ -3845,13 +3845,13 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3871,7 +3871,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.filterListResponse"
+                            "$ref": "#/definitions/internal_handler.filterListResponse"
                         }
                     }
                 }
@@ -3895,7 +3895,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.filterWriteRequest"
+                            "$ref": "#/definitions/internal_handler.filterWriteRequest"
                         }
                     }
                 ],
@@ -3903,13 +3903,13 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/handler.filterResponse"
+                            "$ref": "#/definitions/internal_handler.filterResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3935,7 +3935,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.filterExceptionRequest"
+                            "$ref": "#/definitions/internal_handler.filterExceptionRequest"
                         }
                     }
                 ],
@@ -3943,19 +3943,19 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/handler.filterResponse"
+                            "$ref": "#/definitions/internal_handler.filterResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -3981,7 +3981,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.filterDraftRequest"
+                            "$ref": "#/definitions/internal_handler.filterDraftRequest"
                         }
                     }
                 ],
@@ -3989,19 +3989,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.filterDraftResponse"
+                            "$ref": "#/definitions/internal_handler.filterDraftResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "422": {
                         "description": "Unprocessable Entity",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -4033,7 +4033,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.filterWriteRequest"
+                            "$ref": "#/definitions/internal_handler.filterWriteRequest"
                         }
                     }
                 ],
@@ -4041,13 +4041,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.filterPreviewResponse"
+                            "$ref": "#/definitions/internal_handler.filterPreviewResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -4074,13 +4074,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.viewCountsResponse"
+                            "$ref": "#/definitions/internal_handler.viewCountsResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -4115,19 +4115,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.filterRevertResponse"
+                            "$ref": "#/definitions/internal_handler.filterRevertResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -4158,7 +4158,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.filterWriteRequest"
+                            "$ref": "#/definitions/internal_handler.filterWriteRequest"
                         }
                     }
                 ],
@@ -4166,19 +4166,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.filterResponse"
+                            "$ref": "#/definitions/internal_handler.filterResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -4213,19 +4213,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.filterApplyHistoryResponse"
+                            "$ref": "#/definitions/internal_handler.filterApplyHistoryResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -4260,13 +4260,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.filterImpactResponse"
+                            "$ref": "#/definitions/internal_handler.filterImpactResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -4301,13 +4301,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.filterMatchesResponse"
+                            "$ref": "#/definitions/internal_handler.filterMatchesResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -4336,19 +4336,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.filterRevertResponse"
+                            "$ref": "#/definitions/internal_handler.filterRevertResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -4370,7 +4370,7 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/handler.folderResponse"
+                                "$ref": "#/definitions/internal_handler.folderResponse"
                             }
                         }
                     }
@@ -4395,7 +4395,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.folderRequest"
+                            "$ref": "#/definitions/internal_handler.folderRequest"
                         }
                     }
                 ],
@@ -4409,7 +4409,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -4430,7 +4430,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.deleteFoldersRequest"
+                            "$ref": "#/definitions/internal_handler.deleteFoldersRequest"
                         }
                     }
                 ],
@@ -4441,7 +4441,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -4474,7 +4474,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.folderRequest"
+                            "$ref": "#/definitions/internal_handler.folderRequest"
                         }
                     }
                 ],
@@ -4482,19 +4482,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.folderResponse"
+                            "$ref": "#/definitions/internal_handler.folderResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -4521,13 +4521,13 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -4557,7 +4557,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.updateFolderTypeRequest"
+                            "$ref": "#/definitions/internal_handler.updateFolderTypeRequest"
                         }
                     }
                 ],
@@ -4568,13 +4568,13 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -4593,7 +4593,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.fontListResponse"
+                            "$ref": "#/definitions/internal_handler.fontListResponse"
                         }
                     }
                 }
@@ -4613,7 +4613,7 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/service.LocalFont"
+                            "$ref": "#/definitions/krss_backend_internal_service.LocalFont"
                         }
                     }
                 }
@@ -4649,13 +4649,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.iconClearResponse"
+                            "$ref": "#/definitions/internal_handler.iconClearResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -4706,7 +4706,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.MCPOutboundStatus"
+                            "$ref": "#/definitions/krss_backend_internal_service.MCPOutboundStatus"
                         }
                     }
                 }
@@ -4729,7 +4729,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.mcpOutboundOptionsRequest"
+                            "$ref": "#/definitions/internal_handler.mcpOutboundOptionsRequest"
                         }
                     }
                 ],
@@ -4737,7 +4737,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.MCPOutboundStatus"
+                            "$ref": "#/definitions/krss_backend_internal_service.MCPOutboundStatus"
                         }
                     }
                 }
@@ -4756,7 +4756,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.mcpTokenResponse"
+                            "$ref": "#/definitions/internal_handler.mcpTokenResponse"
                         }
                     }
                 }
@@ -4788,7 +4788,7 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/handler.mcpServerResponse"
+                                "$ref": "#/definitions/internal_handler.mcpServerResponse"
                             }
                         }
                     }
@@ -4812,7 +4812,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.mcpServerRequest"
+                            "$ref": "#/definitions/internal_handler.mcpServerRequest"
                         }
                     }
                 ],
@@ -4820,13 +4820,13 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/handler.mcpServerResponse"
+                            "$ref": "#/definitions/internal_handler.mcpServerResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -4878,7 +4878,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.mcpServerRequest"
+                            "$ref": "#/definitions/internal_handler.mcpServerRequest"
                         }
                     }
                 ],
@@ -4886,7 +4886,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.mcpServerResponse"
+                            "$ref": "#/definitions/internal_handler.mcpServerResponse"
                         }
                     }
                 }
@@ -4918,7 +4918,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.mcpInspectRequest"
+                            "$ref": "#/definitions/internal_handler.mcpInspectRequest"
                         }
                     }
                 ],
@@ -4926,7 +4926,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.MCPInspectResult"
+                            "$ref": "#/definitions/krss_backend_internal_service.MCPInspectResult"
                         }
                     }
                 }
@@ -4954,7 +4954,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.OAuthDiscoveryResult"
+                            "$ref": "#/definitions/krss_backend_internal_service.OAuthDiscoveryResult"
                         }
                     }
                 }
@@ -5008,7 +5008,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.mcpOAuthStartRequest"
+                            "$ref": "#/definitions/internal_handler.mcpOAuthStartRequest"
                         }
                     }
                 ],
@@ -5016,7 +5016,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.OAuthStartResult"
+                            "$ref": "#/definitions/krss_backend_internal_service.OAuthStartResult"
                         }
                     }
                 }
@@ -5044,7 +5044,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.MCPTestResult"
+                            "$ref": "#/definitions/krss_backend_internal_service.MCPTestResult"
                         }
                     }
                 }
@@ -5076,7 +5076,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.mcpSuggestRequest"
+                            "$ref": "#/definitions/internal_handler.mcpSuggestRequest"
                         }
                     }
                 ],
@@ -5084,7 +5084,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.MCPSuggestResult"
+                            "$ref": "#/definitions/krss_backend_internal_service.MCPSuggestResult"
                         }
                     }
                 }
@@ -5112,7 +5112,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.MCPTestResult"
+                            "$ref": "#/definitions/krss_backend_internal_service.MCPTestResult"
                         }
                     }
                 }
@@ -5140,7 +5140,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.MCPToolListResult"
+                            "$ref": "#/definitions/krss_backend_internal_service.MCPToolListResult"
                         }
                     }
                 }
@@ -5192,19 +5192,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.importStartedResponse"
+                            "$ref": "#/definitions/internal_handler.importStartedResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "413": {
                         "description": "Request Entity Too Large",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -5222,7 +5222,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.importCancelledResponse"
+                            "$ref": "#/definitions/internal_handler.importCancelledResponse"
                         }
                     }
                 }
@@ -5242,7 +5242,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.ImportTask"
+                            "$ref": "#/definitions/krss_backend_internal_service.ImportTask"
                         }
                     }
                 }
@@ -5271,7 +5271,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.transcriptStatusResponse"
+                            "$ref": "#/definitions/internal_handler.transcriptStatusResponse"
                         }
                     }
                 }
@@ -5300,7 +5300,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.transcriptStatusResponse"
+                            "$ref": "#/definitions/internal_handler.transcriptStatusResponse"
                         }
                     }
                 }
@@ -5332,7 +5332,7 @@ const docTemplate = `{
                     "202": {
                         "description": "Accepted",
                         "schema": {
-                            "$ref": "#/definitions/handler.transcriptJobResponse"
+                            "$ref": "#/definitions/internal_handler.transcriptJobResponse"
                         }
                     },
                     "204": {
@@ -5368,7 +5368,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/service.TranscriptGenerationRequest"
+                            "$ref": "#/definitions/krss_backend_internal_service.TranscriptGenerationRequest"
                         }
                     }
                 ],
@@ -5376,7 +5376,7 @@ const docTemplate = `{
                     "202": {
                         "description": "Accepted",
                         "schema": {
-                            "$ref": "#/definitions/handler.transcriptJobResponse"
+                            "$ref": "#/definitions/internal_handler.transcriptJobResponse"
                         }
                     }
                 }
@@ -5409,7 +5409,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.transcriptSelectRequest"
+                            "$ref": "#/definitions/internal_handler.transcriptSelectRequest"
                         }
                     }
                 ],
@@ -5417,7 +5417,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.transcriptStatusResponse"
+                            "$ref": "#/definitions/internal_handler.transcriptStatusResponse"
                         }
                     }
                 }
@@ -5450,7 +5450,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/service.TranscriptTranslationRequest"
+                            "$ref": "#/definitions/krss_backend_internal_service.TranscriptTranslationRequest"
                         }
                     }
                 ],
@@ -5458,7 +5458,7 @@ const docTemplate = `{
                     "202": {
                         "description": "Accepted",
                         "schema": {
-                            "$ref": "#/definitions/handler.transcriptTranslationJobResponse"
+                            "$ref": "#/definitions/internal_handler.transcriptTranslationJobResponse"
                         }
                     }
                 }
@@ -5490,7 +5490,7 @@ const docTemplate = `{
                         "name": "body",
                         "in": "body",
                         "schema": {
-                            "$ref": "#/definitions/handler.transcriptCancelTranslationRequest"
+                            "$ref": "#/definitions/internal_handler.transcriptCancelTranslationRequest"
                         }
                     }
                 ],
@@ -5498,7 +5498,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.transcriptStatusResponse"
+                            "$ref": "#/definitions/internal_handler.transcriptStatusResponse"
                         }
                     }
                 }
@@ -5518,13 +5518,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.podcastProgressResponse"
+                            "$ref": "#/definitions/internal_handler.podcastProgressResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -5557,7 +5557,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.savePodcastProgressRequest"
+                            "$ref": "#/definitions/internal_handler.savePodcastProgressRequest"
                         }
                     }
                 ],
@@ -5568,7 +5568,7 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -5588,7 +5588,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.PodcastTranscriptOptions"
+                            "$ref": "#/definitions/krss_backend_internal_service.PodcastTranscriptOptions"
                         }
                     }
                 }
@@ -5610,7 +5610,7 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/handler.proxyMemoryItem"
+                                "$ref": "#/definitions/internal_handler.proxyMemoryItem"
                             }
                         }
                     }
@@ -5639,7 +5639,7 @@ const docTemplate = `{
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -5660,7 +5660,7 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/handler.proxyRuleResponse"
+                                "$ref": "#/definitions/internal_handler.proxyRuleResponse"
                             }
                         }
                     }
@@ -5681,7 +5681,7 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/handler.proxyRuleResponse"
+                            "$ref": "#/definitions/internal_handler.proxyRuleResponse"
                         }
                     }
                 }
@@ -5703,7 +5703,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.proxyRuleResponse"
+                            "$ref": "#/definitions/internal_handler.proxyRuleResponse"
                         }
                     }
                 }
@@ -5737,13 +5737,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.ProxySourceOverview"
+                            "$ref": "#/definitions/krss_backend_internal_service.ProxySourceOverview"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -5763,13 +5763,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.aiSettingsResponse"
+                            "$ref": "#/definitions/internal_handler.aiSettingsResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -5793,7 +5793,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.aiSettingsRequest"
+                            "$ref": "#/definitions/internal_handler.aiSettingsRequest"
                         }
                     }
                 ],
@@ -5801,19 +5801,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.aiSettingsResponse"
+                            "$ref": "#/definitions/internal_handler.aiSettingsResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -5839,7 +5839,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.aiModelsRequest"
+                            "$ref": "#/definitions/internal_handler.aiModelsRequest"
                         }
                     }
                 ],
@@ -5847,13 +5847,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.aiModelsResponse"
+                            "$ref": "#/definitions/internal_handler.aiModelsResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -5879,7 +5879,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.aiTestRequest"
+                            "$ref": "#/definitions/internal_handler.aiTestRequest"
                         }
                     }
                 ],
@@ -5887,13 +5887,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.aiTestResponse"
+                            "$ref": "#/definitions/internal_handler.aiTestResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -5913,13 +5913,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.deletedCountResponse"
+                            "$ref": "#/definitions/internal_handler.deletedCountResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -5939,13 +5939,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.appearanceSettingsResponse"
+                            "$ref": "#/definitions/internal_handler.appearanceSettingsResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -5969,7 +5969,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.appearanceSettingsRequest"
+                            "$ref": "#/definitions/internal_handler.appearanceSettingsRequest"
                         }
                     }
                 ],
@@ -5977,19 +5977,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.appearanceSettingsResponse"
+                            "$ref": "#/definitions/internal_handler.appearanceSettingsResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6009,13 +6009,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.cacheSettingsResponse"
+                            "$ref": "#/definitions/internal_handler.cacheSettingsResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6039,7 +6039,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.cacheSettingsRequest"
+                            "$ref": "#/definitions/internal_handler.cacheSettingsRequest"
                         }
                     }
                 ],
@@ -6047,13 +6047,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.cacheSettingsResponse"
+                            "$ref": "#/definitions/internal_handler.cacheSettingsResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6073,13 +6073,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.SettingsExport"
+                            "$ref": "#/definitions/krss_backend_internal_service.SettingsExport"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6099,13 +6099,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.fetchSettingsResponse"
+                            "$ref": "#/definitions/internal_handler.fetchSettingsResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6129,7 +6129,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.fetchSettingsResponse"
+                            "$ref": "#/definitions/internal_handler.fetchSettingsResponse"
                         }
                     }
                 ],
@@ -6137,13 +6137,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.fetchSettingsResponse"
+                            "$ref": "#/definitions/internal_handler.fetchSettingsResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6163,13 +6163,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.generalSettingsResponse"
+                            "$ref": "#/definitions/internal_handler.generalSettingsResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6193,7 +6193,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.generalSettingsRequest"
+                            "$ref": "#/definitions/internal_handler.generalSettingsRequest"
                         }
                     }
                 ],
@@ -6201,19 +6201,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.generalSettingsResponse"
+                            "$ref": "#/definitions/internal_handler.generalSettingsResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6239,7 +6239,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/service.SettingsExport"
+                            "$ref": "#/definitions/krss_backend_internal_service.SettingsExport"
                         }
                     }
                 ],
@@ -6247,19 +6247,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.settingsImportResponse"
+                            "$ref": "#/definitions/internal_handler.settingsImportResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6279,13 +6279,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.networkSettingsResponse"
+                            "$ref": "#/definitions/internal_handler.networkSettingsResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6309,7 +6309,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.networkSettingsRequest"
+                            "$ref": "#/definitions/internal_handler.networkSettingsRequest"
                         }
                     }
                 ],
@@ -6317,19 +6317,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.networkSettingsResponse"
+                            "$ref": "#/definitions/internal_handler.networkSettingsResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6355,7 +6355,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.networkTestRequest"
+                            "$ref": "#/definitions/internal_handler.networkTestRequest"
                         }
                     }
                 ],
@@ -6363,13 +6363,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.networkTestResponse"
+                            "$ref": "#/definitions/internal_handler.networkTestResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6389,13 +6389,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.uiSettingsResponse"
+                            "$ref": "#/definitions/internal_handler.uiSettingsResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6419,7 +6419,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.uiSettingsRequest"
+                            "$ref": "#/definitions/internal_handler.uiSettingsRequest"
                         }
                     }
                 ],
@@ -6427,19 +6427,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.uiSettingsResponse"
+                            "$ref": "#/definitions/internal_handler.uiSettingsResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6459,7 +6459,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.starredCountResponse"
+                            "$ref": "#/definitions/internal_handler.starredCountResponse"
                         }
                     }
                 }
@@ -6485,7 +6485,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.themeImportRequest"
+                            "$ref": "#/definitions/internal_handler.themeImportRequest"
                         }
                     }
                 ],
@@ -6493,25 +6493,25 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/service.ThemeImportResult"
+                            "$ref": "#/definitions/krss_backend_internal_service.ThemeImportResult"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "502": {
                         "description": "Bad Gateway",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6545,13 +6545,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.themeSearchResponse"
+                            "$ref": "#/definitions/internal_handler.themeSearchResponse"
                         }
                     },
                     "502": {
                         "description": "Bad Gateway",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6559,12 +6559,11 @@ const docTemplate = `{
         },
         "/tts": {
             "post": {
-                "description": "Proxy text to speech: Realtime API when the upstream is OpenAI official or a gpt-realtime model, otherwise the OpenAI-compatible /audio/speech endpoint.",
+                "description": "Proxy text to the configured OpenAI-compatible /audio/speech upstream and stream the audio back.",
                 "consumes": [
                     "application/json"
                 ],
                 "produces": [
-                    "audio/wav",
                     "audio/mpeg",
                     "audio/ogg",
                     "audio/aac",
@@ -6582,7 +6581,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/handler.ttsRequest"
+                            "$ref": "#/definitions/internal_handler.ttsRequest"
                         }
                     }
                 ],
@@ -6596,19 +6595,19 @@ const docTemplate = `{
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "501": {
                         "description": "Not Implemented",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "502": {
                         "description": "Bad Gateway",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6628,7 +6627,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.unreadCountsResponse"
+                            "$ref": "#/definitions/internal_handler.unreadCountsResponse"
                         }
                     }
                 }
@@ -6663,19 +6662,19 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handler.viewMatchedFeedsResponse"
+                            "$ref": "#/definitions/internal_handler.viewMatchedFeedsResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     },
                     "404": {
                         "description": "Not Found",
                         "schema": {
-                            "$ref": "#/definitions/handler.errorResponse"
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -6683,7 +6682,7 @@ const docTemplate = `{
         }
     },
     "definitions": {
-        "handler.aiJudgementsClearResponse": {
+        "internal_handler.aiJudgementsClearResponse": {
             "type": "object",
             "properties": {
                 "deleted": {
@@ -6691,7 +6690,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.aiModelsRequest": {
+        "internal_handler.aiModelsRequest": {
             "type": "object",
             "properties": {
                 "apiKey": {
@@ -6705,7 +6704,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.aiModelsResponse": {
+        "internal_handler.aiModelsResponse": {
             "type": "object",
             "properties": {
                 "models": {
@@ -6716,7 +6715,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.aiSettingsRequest": {
+        "internal_handler.aiSettingsRequest": {
             "type": "object",
             "properties": {
                 "activeProviderId": {
@@ -6750,7 +6749,7 @@ const docTemplate = `{
                 "providers": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.AIProviderConfig"
+                        "$ref": "#/definitions/krss_backend_internal_service.AIProviderConfig"
                     }
                 },
                 "qualityRescoreOnFullText": {
@@ -6798,7 +6797,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.aiSettingsResponse": {
+        "internal_handler.aiSettingsResponse": {
             "type": "object",
             "properties": {
                 "activeProviderId": {
@@ -6832,7 +6831,7 @@ const docTemplate = `{
                 "providers": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.AIProviderConfig"
+                        "$ref": "#/definitions/krss_backend_internal_service.AIProviderConfig"
                     }
                 },
                 "qualityRescoreOnFullText": {
@@ -6880,7 +6879,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.aiTestRequest": {
+        "internal_handler.aiTestRequest": {
             "type": "object",
             "properties": {
                 "apiKey": {
@@ -6901,7 +6900,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.aiTestResponse": {
+        "internal_handler.aiTestResponse": {
             "type": "object",
             "properties": {
                 "error": {
@@ -6915,7 +6914,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.appearanceSettingsRequest": {
+        "internal_handler.appearanceSettingsRequest": {
             "type": "object",
             "properties": {
                 "contentTypes": {
@@ -6926,7 +6925,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.appearanceSettingsResponse": {
+        "internal_handler.appearanceSettingsResponse": {
             "type": "object",
             "properties": {
                 "contentTypes": {
@@ -6937,18 +6936,18 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.authResponse": {
+        "internal_handler.authResponse": {
             "type": "object",
             "properties": {
                 "token": {
                     "type": "string"
                 },
                 "user": {
-                    "$ref": "#/definitions/handler.userResponse"
+                    "$ref": "#/definitions/internal_handler.userResponse"
                 }
             }
         },
-        "handler.authStatusResponse": {
+        "internal_handler.authStatusResponse": {
             "type": "object",
             "properties": {
                 "exists": {
@@ -6956,7 +6955,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.batchCachedSummaryStatus": {
+        "internal_handler.batchCachedSummaryStatus": {
             "type": "object",
             "properties": {
                 "error": {
@@ -6973,7 +6972,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.batchCachedTranslationItem": {
+        "internal_handler.batchCachedTranslationItem": {
             "type": "object",
             "properties": {
                 "content": {
@@ -6981,7 +6980,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.batchCachedTranslationRequest": {
+        "internal_handler.batchCachedTranslationRequest": {
             "type": "object",
             "properties": {
                 "entryIds": {
@@ -6995,7 +6994,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.batchCachedTranslationResponse": {
+        "internal_handler.batchCachedTranslationResponse": {
             "type": "object",
             "properties": {
                 "language": {
@@ -7006,26 +7005,26 @@ const docTemplate = `{
                     "description": "Statuses 逐条翻译状态（translating/done/failed + 失败原因），供列表显示\n「翻译中 / 已完成 / 失败」并在失败时悬浮看原因。只含有状态行的条目（子集 OK）。",
                     "type": "object",
                     "additionalProperties": {
-                        "$ref": "#/definitions/handler.batchCachedTranslationStatus"
+                        "$ref": "#/definitions/internal_handler.batchCachedTranslationStatus"
                     }
                 },
                 "summaryStatuses": {
                     "description": "SummaryStatuses 逐条 AI 摘要状态；供列表显示摘要徽章与所用模型提供商。",
                     "type": "object",
                     "additionalProperties": {
-                        "$ref": "#/definitions/handler.batchCachedSummaryStatus"
+                        "$ref": "#/definitions/internal_handler.batchCachedSummaryStatus"
                     }
                 },
                 "translations": {
                     "description": "Translations 只含**已翻好**的条目；没缓存的条目不出现在这里（前端按原文处理）",
                     "type": "object",
                     "additionalProperties": {
-                        "$ref": "#/definitions/handler.batchCachedTranslationItem"
+                        "$ref": "#/definitions/internal_handler.batchCachedTranslationItem"
                     }
                 }
             }
         },
-        "handler.batchCachedTranslationStatus": {
+        "internal_handler.batchCachedTranslationStatus": {
             "type": "object",
             "properties": {
                 "error": {
@@ -7045,7 +7044,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.batchEntryBriefItem": {
+        "internal_handler.batchEntryBriefItem": {
             "type": "object",
             "properties": {
                 "brief": {
@@ -7065,7 +7064,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.batchEntryBriefRequest": {
+        "internal_handler.batchEntryBriefRequest": {
             "type": "object",
             "properties": {
                 "entryIds": {
@@ -7076,13 +7075,13 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.batchEntryBriefResponse": {
+        "internal_handler.batchEntryBriefResponse": {
             "type": "object",
             "properties": {
                 "briefs": {
                     "type": "object",
                     "additionalProperties": {
-                        "$ref": "#/definitions/handler.batchEntryBriefItem"
+                        "$ref": "#/definitions/internal_handler.batchEntryBriefItem"
                     }
                 },
                 "language": {
@@ -7090,7 +7089,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.batchTranslateRequest": {
+        "internal_handler.batchTranslateRequest": {
             "type": "object",
             "properties": {
                 "articles": {
@@ -7112,7 +7111,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.bilibiliPlayRequest": {
+        "internal_handler.bilibiliPlayRequest": {
             "type": "object",
             "properties": {
                 "feedId": {
@@ -7126,7 +7125,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.briefWarmResponse": {
+        "internal_handler.briefWarmResponse": {
             "type": "object",
             "properties": {
                 "queued": {
@@ -7134,7 +7133,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.cacheSettingsRequest": {
+        "internal_handler.cacheSettingsRequest": {
             "type": "object",
             "properties": {
                 "entryRetentionDays": {
@@ -7145,7 +7144,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.cacheSettingsResponse": {
+        "internal_handler.cacheSettingsResponse": {
             "type": "object",
             "properties": {
                 "entryRetentionDays": {
@@ -7156,7 +7155,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.clearCacheResponse": {
+        "internal_handler.clearCacheResponse": {
             "type": "object",
             "properties": {
                 "entryBriefs": {
@@ -7173,7 +7172,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.clearLearnedResponse": {
+        "internal_handler.clearLearnedResponse": {
             "type": "object",
             "properties": {
                 "learned": {
@@ -7184,7 +7183,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.createFeedRequest": {
+        "internal_handler.createFeedRequest": {
             "type": "object",
             "properties": {
                 "folderId": {
@@ -7195,7 +7194,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "mcpConfig": {
-                    "$ref": "#/definitions/handler.mcpFeedConfigReq"
+                    "$ref": "#/definitions/internal_handler.mcpFeedConfigReq"
                 },
                 "sourceType": {
                     "description": "16 批：sourceType=mcp 时走 MCP 建源（url 可空，改由 mcpConfig 描述怎么取数）。",
@@ -7212,7 +7211,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.decisionLabelItem": {
+        "internal_handler.decisionLabelItem": {
             "type": "object",
             "properties": {
                 "confidence": {
@@ -7229,18 +7228,18 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.decisionLabelsResponse": {
+        "internal_handler.decisionLabelsResponse": {
             "type": "object",
             "properties": {
                 "items": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/handler.decisionLabelItem"
+                        "$ref": "#/definitions/internal_handler.decisionLabelItem"
                     }
                 }
             }
         },
-        "handler.decisionRescoreRequest": {
+        "internal_handler.decisionRescoreRequest": {
             "type": "object",
             "properties": {
                 "limit": {
@@ -7248,7 +7247,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.decisionRescoreResponse": {
+        "internal_handler.decisionRescoreResponse": {
             "type": "object",
             "properties": {
                 "queued": {
@@ -7256,7 +7255,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.deleteFeedsRequest": {
+        "internal_handler.deleteFeedsRequest": {
             "type": "object",
             "properties": {
                 "ids": {
@@ -7267,7 +7266,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.deleteFoldersRequest": {
+        "internal_handler.deleteFoldersRequest": {
             "type": "object",
             "properties": {
                 "ids": {
@@ -7278,7 +7277,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.deletedCountResponse": {
+        "internal_handler.deletedCountResponse": {
             "type": "object",
             "properties": {
                 "deleted": {
@@ -7286,18 +7285,18 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.domainRateLimitListResponse": {
+        "internal_handler.domainRateLimitListResponse": {
             "type": "object",
             "properties": {
                 "items": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/handler.domainRateLimitResponse"
+                        "$ref": "#/definitions/internal_handler.domainRateLimitResponse"
                     }
                 }
             }
         },
-        "handler.domainRateLimitRequest": {
+        "internal_handler.domainRateLimitRequest": {
             "type": "object",
             "properties": {
                 "host": {
@@ -7308,7 +7307,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.domainRateLimitResponse": {
+        "internal_handler.domainRateLimitResponse": {
             "type": "object",
             "properties": {
                 "host": {
@@ -7322,7 +7321,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.entryClearResponse": {
+        "internal_handler.entryClearResponse": {
             "type": "object",
             "properties": {
                 "deleted": {
@@ -7330,7 +7329,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.entryCountResponse": {
+        "internal_handler.entryCountResponse": {
             "type": "object",
             "properties": {
                 "count": {
@@ -7345,24 +7344,24 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.entryDecorationsResponse": {
+        "internal_handler.entryDecorationsResponse": {
             "type": "object",
             "properties": {
                 "decorations": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/plugin.Decoration"
+                        "$ref": "#/definitions/krss_backend_internal_plugin.Decoration"
                     }
                 }
             }
         },
-        "handler.entryListResponse": {
+        "internal_handler.entryListResponse": {
             "type": "object",
             "properties": {
                 "entries": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/handler.entryResponse"
+                        "$ref": "#/definitions/internal_handler.entryResponse"
                     }
                 },
                 "hasMore": {
@@ -7374,7 +7373,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.entryResponse": {
+        "internal_handler.entryResponse": {
             "type": "object",
             "properties": {
                 "author": {
@@ -7469,7 +7468,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.errorResponse": {
+        "internal_handler.errorResponse": {
             "type": "object",
             "properties": {
                 "error": {
@@ -7477,18 +7476,18 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.exportFilesRequest": {
+        "internal_handler.exportFilesRequest": {
             "type": "object",
             "properties": {
                 "files": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.ExportFile"
+                        "$ref": "#/definitions/krss_backend_internal_service.ExportFile"
                     }
                 }
             }
         },
-        "handler.exportFilesResponse": {
+        "internal_handler.exportFilesResponse": {
             "type": "object",
             "properties": {
                 "paths": {
@@ -7499,7 +7498,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.feedConflictResponse": {
+        "internal_handler.feedConflictResponse": {
             "type": "object",
             "properties": {
                 "error": {
@@ -7507,22 +7506,22 @@ const docTemplate = `{
                     "example": "feed_exists"
                 },
                 "existingFeed": {
-                    "$ref": "#/definitions/handler.feedResponse"
+                    "$ref": "#/definitions/internal_handler.feedResponse"
                 }
             }
         },
-        "handler.feedMergePreviewResponse": {
+        "internal_handler.feedMergePreviewResponse": {
             "type": "object",
             "properties": {
                 "source": {
-                    "$ref": "#/definitions/handler.feedMergeSideResponse"
+                    "$ref": "#/definitions/internal_handler.feedMergeSideResponse"
                 },
                 "target": {
-                    "$ref": "#/definitions/handler.feedMergeSideResponse"
+                    "$ref": "#/definitions/internal_handler.feedMergeSideResponse"
                 }
             }
         },
-        "handler.feedMergeResultResponse": {
+        "internal_handler.feedMergeResultResponse": {
             "type": "object",
             "properties": {
                 "dedupedEntries": {
@@ -7536,7 +7535,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.feedMergeSideResponse": {
+        "internal_handler.feedMergeSideResponse": {
             "type": "object",
             "properties": {
                 "entries": {
@@ -7553,7 +7552,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.feedPreviewEntryResponse": {
+        "internal_handler.feedPreviewEntryResponse": {
             "type": "object",
             "properties": {
                 "author": {
@@ -7586,7 +7585,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.feedPreviewResponse": {
+        "internal_handler.feedPreviewResponse": {
             "type": "object",
             "properties": {
                 "description": {
@@ -7596,7 +7595,7 @@ const docTemplate = `{
                     "description": "Entries 订阅前试看的前几条条目（不落库），供「添加订阅」按视图预览真实效果",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/handler.feedPreviewEntryResponse"
+                        "$ref": "#/definitions/internal_handler.feedPreviewEntryResponse"
                     }
                 },
                 "imageUrl": {
@@ -7623,18 +7622,18 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.feedProxyResponse": {
+        "internal_handler.feedProxyResponse": {
             "type": "object",
             "properties": {
                 "effective": {
-                    "$ref": "#/definitions/service.ProxyEffective"
+                    "$ref": "#/definitions/krss_backend_internal_service.ProxyEffective"
                 },
                 "feed": {
-                    "$ref": "#/definitions/handler.feedResponse"
+                    "$ref": "#/definitions/internal_handler.feedResponse"
                 }
             }
         },
-        "handler.feedResponse": {
+        "internal_handler.feedResponse": {
             "type": "object",
             "properties": {
                 "autoSummary": {
@@ -7672,13 +7671,16 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "mcpConfig": {
-                    "type": "object"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "proxyConfig": {
                     "description": "ProxyConfig：本条单独指定的一套代理（密码已掩码）；缺省 = 用全局那套",
                     "allOf": [
                         {
-                            "$ref": "#/definitions/model.ProxyOverrideConfig"
+                            "$ref": "#/definitions/krss_backend_internal_model.ProxyOverrideConfig"
                         }
                     ]
                 },
@@ -7720,7 +7722,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.fetchSettingsResponse": {
+        "internal_handler.fetchSettingsResponse": {
             "type": "object",
             "properties": {
                 "concurrency": {
@@ -7737,7 +7739,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.filterActionsPayload": {
+        "internal_handler.filterActionsPayload": {
             "type": "object",
             "properties": {
                 "fold": {
@@ -7759,7 +7761,7 @@ const docTemplate = `{
                     "description": "PluginActions 插件贡献的动作（55 批；bark 的「推送到手机」等）。\n必须在这层出/入都带上，否则编辑器改一条规则再保存会把推送动作悄悄丢掉。",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.PluginActionRef"
+                        "$ref": "#/definitions/krss_backend_internal_model.PluginActionRef"
                     }
                 },
                 "star": {
@@ -7786,7 +7788,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.filterApplyHistoryResponse": {
+        "internal_handler.filterApplyHistoryResponse": {
             "type": "object",
             "properties": {
                 "applied": {
@@ -7797,7 +7799,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.filterConditionRequest": {
+        "internal_handler.filterConditionRequest": {
             "type": "object",
             "properties": {
                 "field": {
@@ -7817,7 +7819,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.filterDraftRequest": {
+        "internal_handler.filterDraftRequest": {
             "type": "object",
             "properties": {
                 "text": {
@@ -7826,16 +7828,16 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.filterDraftResponse": {
+        "internal_handler.filterDraftResponse": {
             "type": "object",
             "properties": {
                 "actions": {
-                    "$ref": "#/definitions/handler.filterActionsPayload"
+                    "$ref": "#/definitions/internal_handler.filterActionsPayload"
                 },
                 "conditions": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/handler.filterConditionRequest"
+                        "$ref": "#/definitions/internal_handler.filterConditionRequest"
                     }
                 },
                 "name": {
@@ -7859,7 +7861,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.filterExceptionRequest": {
+        "internal_handler.filterExceptionRequest": {
             "type": "object",
             "properties": {
                 "entryId": {
@@ -7867,11 +7869,11 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.filterImpactItem": {
+        "internal_handler.filterImpactItem": {
             "type": "object",
             "properties": {
                 "actions": {
-                    "$ref": "#/definitions/handler.filterActionsPayload"
+                    "$ref": "#/definitions/internal_handler.filterActionsPayload"
                 },
                 "entryId": {
                     "type": "string"
@@ -7899,13 +7901,13 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.filterImpactResponse": {
+        "internal_handler.filterImpactResponse": {
             "type": "object",
             "properties": {
                 "items": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/handler.filterImpactItem"
+                        "$ref": "#/definitions/internal_handler.filterImpactItem"
                     }
                 },
                 "total": {
@@ -7913,22 +7915,22 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.filterListResponse": {
+        "internal_handler.filterListResponse": {
             "type": "object",
             "properties": {
                 "filters": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/handler.filterResponse"
+                        "$ref": "#/definitions/internal_handler.filterResponse"
                     }
                 }
             }
         },
-        "handler.filterMatchItem": {
+        "internal_handler.filterMatchItem": {
             "type": "object",
             "properties": {
                 "actions": {
-                    "$ref": "#/definitions/handler.filterActionsPayload"
+                    "$ref": "#/definitions/internal_handler.filterActionsPayload"
                 },
                 "createdAt": {
                     "type": "string"
@@ -7950,22 +7952,22 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.filterMatchesResponse": {
+        "internal_handler.filterMatchesResponse": {
             "type": "object",
             "properties": {
                 "matches": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/handler.filterMatchItem"
+                        "$ref": "#/definitions/internal_handler.filterMatchItem"
                     }
                 }
             }
         },
-        "handler.filterPreviewItem": {
+        "internal_handler.filterPreviewItem": {
             "type": "object",
             "properties": {
                 "actions": {
-                    "$ref": "#/definitions/handler.filterActionsPayload"
+                    "$ref": "#/definitions/internal_handler.filterActionsPayload"
                 },
                 "feedTitle": {
                     "type": "string"
@@ -7982,7 +7984,7 @@ const docTemplate = `{
                 "matchedConditions": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.FilterCondition"
+                        "$ref": "#/definitions/krss_backend_internal_model.FilterCondition"
                     }
                 },
                 "publishedAt": {
@@ -7993,7 +7995,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.filterPreviewResponse": {
+        "internal_handler.filterPreviewResponse": {
             "type": "object",
             "properties": {
                 "aiCached": {
@@ -8027,7 +8029,7 @@ const docTemplate = `{
                 "matched": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/handler.filterPreviewItem"
+                        "$ref": "#/definitions/internal_handler.filterPreviewItem"
                     }
                 },
                 "matchedCount": {
@@ -8039,7 +8041,7 @@ const docTemplate = `{
                 "results": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/handler.filterPreviewItem"
+                        "$ref": "#/definitions/internal_handler.filterPreviewItem"
                     }
                 },
                 "scanned": {
@@ -8050,16 +8052,16 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.filterResponse": {
+        "internal_handler.filterResponse": {
             "type": "object",
             "properties": {
                 "actions": {
-                    "$ref": "#/definitions/handler.filterActionsPayload"
+                    "$ref": "#/definitions/internal_handler.filterActionsPayload"
                 },
                 "conditions": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/handler.filterConditionRequest"
+                        "$ref": "#/definitions/internal_handler.filterConditionRequest"
                     }
                 },
                 "contentTypes": {
@@ -8119,7 +8121,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.filterRevertResponse": {
+        "internal_handler.filterRevertResponse": {
             "type": "object",
             "properties": {
                 "reverted": {
@@ -8127,16 +8129,16 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.filterWriteRequest": {
+        "internal_handler.filterWriteRequest": {
             "type": "object",
             "properties": {
                 "actions": {
-                    "$ref": "#/definitions/handler.filterActionsPayload"
+                    "$ref": "#/definitions/internal_handler.filterActionsPayload"
                 },
                 "conditions": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/handler.filterConditionRequest"
+                        "$ref": "#/definitions/internal_handler.filterConditionRequest"
                     }
                 },
                 "contentTypes": {
@@ -8182,18 +8184,18 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.folderProxyResponse": {
+        "internal_handler.folderProxyResponse": {
             "type": "object",
             "properties": {
                 "effective": {
-                    "$ref": "#/definitions/service.ProxyEffective"
+                    "$ref": "#/definitions/krss_backend_internal_service.ProxyEffective"
                 },
                 "folder": {
-                    "$ref": "#/definitions/handler.folderResponse"
+                    "$ref": "#/definitions/internal_handler.folderResponse"
                 }
             }
         },
-        "handler.folderRequest": {
+        "internal_handler.folderRequest": {
             "type": "object",
             "properties": {
                 "name": {
@@ -8211,7 +8213,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.folderResponse": {
+        "internal_handler.folderResponse": {
             "type": "object",
             "properties": {
                 "createdAt": {
@@ -8230,7 +8232,7 @@ const docTemplate = `{
                     "description": "ProxyConfig：本层单独指定的一套代理（密码已掩码）；缺省 = 用全局那套",
                     "allOf": [
                         {
-                            "$ref": "#/definitions/model.ProxyOverrideConfig"
+                            "$ref": "#/definitions/krss_backend_internal_model.ProxyOverrideConfig"
                         }
                     ]
                 },
@@ -8249,18 +8251,18 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.fontListResponse": {
+        "internal_handler.fontListResponse": {
             "type": "object",
             "properties": {
                 "fonts": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.LocalFont"
+                        "$ref": "#/definitions/krss_backend_internal_service.LocalFont"
                     }
                 }
             }
         },
-        "handler.generalSettingsRequest": {
+        "internal_handler.generalSettingsRequest": {
             "type": "object",
             "properties": {
                 "autoReadability": {
@@ -8278,7 +8280,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.generalSettingsResponse": {
+        "internal_handler.generalSettingsResponse": {
             "type": "object",
             "properties": {
                 "autoReadability": {
@@ -8296,7 +8298,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.iconClearResponse": {
+        "internal_handler.iconClearResponse": {
             "type": "object",
             "properties": {
                 "deleted": {
@@ -8304,7 +8306,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.importCancelledResponse": {
+        "internal_handler.importCancelledResponse": {
             "type": "object",
             "properties": {
                 "cancelled": {
@@ -8312,7 +8314,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.importStartedResponse": {
+        "internal_handler.importStartedResponse": {
             "type": "object",
             "properties": {
                 "status": {
@@ -8320,7 +8322,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.interestedResponse": {
+        "internal_handler.interestedResponse": {
             "type": "object",
             "properties": {
                 "entryId": {
@@ -8331,7 +8333,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.learnProfileResponse": {
+        "internal_handler.learnProfileResponse": {
             "type": "object",
             "properties": {
                 "learned": {
@@ -8348,7 +8350,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.loginRequest": {
+        "internal_handler.loginRequest": {
             "type": "object",
             "properties": {
                 "identifier": {
@@ -8359,7 +8361,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.markAllReadRequest": {
+        "internal_handler.markAllReadRequest": {
             "type": "object",
             "properties": {
                 "contentType": {
@@ -8373,7 +8375,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.mcpFeedConfigReq": {
+        "internal_handler.mcpFeedConfigReq": {
             "type": "object",
             "properties": {
                 "arguments": {
@@ -8390,10 +8392,10 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "mapping": {
-                    "$ref": "#/definitions/model.MCPFieldMapping"
+                    "$ref": "#/definitions/krss_backend_internal_model.MCPFieldMapping"
                 },
                 "pagination": {
-                    "$ref": "#/definitions/model.MCPPagination"
+                    "$ref": "#/definitions/krss_backend_internal_model.MCPPagination"
                 },
                 "resourceUri": {
                     "type": "string"
@@ -8409,7 +8411,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.mcpInspectRequest": {
+        "internal_handler.mcpInspectRequest": {
             "type": "object",
             "properties": {
                 "arguments": {
@@ -8423,7 +8425,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "mapping": {
-                    "$ref": "#/definitions/model.MCPFieldMapping"
+                    "$ref": "#/definitions/krss_backend_internal_model.MCPFieldMapping"
                 },
                 "resourceUri": {
                     "type": "string"
@@ -8436,7 +8438,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.mcpOAuthStartRequest": {
+        "internal_handler.mcpOAuthStartRequest": {
             "type": "object",
             "properties": {
                 "clientId": {
@@ -8454,7 +8456,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.mcpOutboundOptionsRequest": {
+        "internal_handler.mcpOutboundOptionsRequest": {
             "type": "object",
             "properties": {
                 "baseUrl": {
@@ -8469,7 +8471,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.mcpServerRequest": {
+        "internal_handler.mcpServerRequest": {
             "type": "object",
             "required": [
                 "name",
@@ -8525,7 +8527,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.mcpServerResponse": {
+        "internal_handler.mcpServerResponse": {
             "type": "object",
             "properties": {
                 "authType": {
@@ -8562,7 +8564,7 @@ const docTemplate = `{
                     "description": "LastFailure 结构化失败（16-12：列表行/测试/预览三处共用）",
                     "allOf": [
                         {
-                            "$ref": "#/definitions/model.MCPFailure"
+                            "$ref": "#/definitions/krss_backend_internal_model.MCPFailure"
                         }
                     ]
                 },
@@ -8621,7 +8623,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.mcpSuggestRequest": {
+        "internal_handler.mcpSuggestRequest": {
             "type": "object",
             "properties": {
                 "arguments": {
@@ -8642,7 +8644,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.mcpTokenResponse": {
+        "internal_handler.mcpTokenResponse": {
             "type": "object",
             "properties": {
                 "baseUrl": {
@@ -8684,7 +8686,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.mergeIntoRequest": {
+        "internal_handler.mergeIntoRequest": {
             "type": "object",
             "properties": {
                 "targetId": {
@@ -8692,7 +8694,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.networkSettingsRequest": {
+        "internal_handler.networkSettingsRequest": {
             "type": "object",
             "properties": {
                 "enabled": {
@@ -8722,7 +8724,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.networkSettingsResponse": {
+        "internal_handler.networkSettingsResponse": {
             "type": "object",
             "properties": {
                 "enabled": {
@@ -8752,7 +8754,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.networkTestRequest": {
+        "internal_handler.networkTestRequest": {
             "type": "object",
             "properties": {
                 "enabled": {
@@ -8782,7 +8784,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.networkTestResponse": {
+        "internal_handler.networkTestResponse": {
             "type": "object",
             "properties": {
                 "error": {
@@ -8796,7 +8798,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.notInterestedRequest": {
+        "internal_handler.notInterestedRequest": {
             "type": "object",
             "properties": {
                 "value": {
@@ -8804,7 +8806,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.notInterestedResponse": {
+        "internal_handler.notInterestedResponse": {
             "type": "object",
             "properties": {
                 "entryId": {
@@ -8815,7 +8817,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.openEntryResponse": {
+        "internal_handler.openEntryResponse": {
             "type": "object",
             "properties": {
                 "entryId": {
@@ -8829,13 +8831,13 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.pluginCatalogItem": {
+        "internal_handler.pluginCatalogItem": {
             "type": "object",
             "properties": {
                 "actions": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/plugin.ActionMeta"
+                        "$ref": "#/definitions/krss_backend_internal_plugin.ActionMeta"
                     }
                 },
                 "builtin": {
@@ -8860,7 +8862,7 @@ const docTemplate = `{
                 "sections": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/plugin.SettingsSection"
+                        "$ref": "#/definitions/krss_backend_internal_plugin.SettingsSection"
                     }
                 },
                 "transport": {
@@ -8872,18 +8874,18 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.pluginCatalogResponse": {
+        "internal_handler.pluginCatalogResponse": {
             "type": "object",
             "properties": {
                 "plugins": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/handler.pluginCatalogItem"
+                        "$ref": "#/definitions/internal_handler.pluginCatalogItem"
                     }
                 }
             }
         },
-        "handler.pluginContributionsResponse": {
+        "internal_handler.pluginContributionsResponse": {
             "type": "object",
             "properties": {
                 "surfaces": {
@@ -8891,13 +8893,13 @@ const docTemplate = `{
                     "additionalProperties": {
                         "type": "array",
                         "items": {
-                            "$ref": "#/definitions/plugin.Contribution"
+                            "$ref": "#/definitions/krss_backend_internal_plugin.Contribution"
                         }
                     }
                 }
             }
         },
-        "handler.pluginDataListResponse": {
+        "internal_handler.pluginDataListResponse": {
             "type": "object",
             "properties": {
                 "values": {
@@ -8908,7 +8910,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.pluginDataPutRequest": {
+        "internal_handler.pluginDataPutRequest": {
             "type": "object",
             "properties": {
                 "value": {
@@ -8916,7 +8918,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.pluginDataValueResponse": {
+        "internal_handler.pluginDataValueResponse": {
             "type": "object",
             "properties": {
                 "key": {
@@ -8927,7 +8929,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.pluginEnabledRequest": {
+        "internal_handler.pluginEnabledRequest": {
             "type": "object",
             "properties": {
                 "enabled": {
@@ -8935,7 +8937,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.pluginInvokeRequest": {
+        "internal_handler.pluginInvokeRequest": {
             "type": "object",
             "properties": {
                 "config": {
@@ -8945,14 +8947,14 @@ const docTemplate = `{
                     }
                 },
                 "selection": {
-                    "$ref": "#/definitions/plugin.Selection"
+                    "$ref": "#/definitions/krss_backend_internal_plugin.Selection"
                 },
                 "surface": {
                     "type": "string"
                 }
             }
         },
-        "handler.pluginSettingsResponse": {
+        "internal_handler.pluginSettingsResponse": {
             "type": "object",
             "properties": {
                 "values": {
@@ -8963,18 +8965,18 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.pluginViewsResponse": {
+        "internal_handler.pluginViewsResponse": {
             "type": "object",
             "properties": {
                 "views": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/plugin.View"
+                        "$ref": "#/definitions/krss_backend_internal_plugin.View"
                     }
                 }
             }
         },
-        "handler.podcastProgressItem": {
+        "internal_handler.podcastProgressItem": {
             "type": "object",
             "properties": {
                 "duration": {
@@ -8991,18 +8993,18 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.podcastProgressResponse": {
+        "internal_handler.podcastProgressResponse": {
             "type": "object",
             "properties": {
                 "progress": {
                     "type": "object",
                     "additionalProperties": {
-                        "$ref": "#/definitions/handler.podcastProgressItem"
+                        "$ref": "#/definitions/internal_handler.podcastProgressItem"
                     }
                 }
             }
         },
-        "handler.proxyMemoryItem": {
+        "internal_handler.proxyMemoryItem": {
             "type": "object",
             "properties": {
                 "host": {
@@ -9014,22 +9016,25 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.proxyOverrideRequest": {
+        "internal_handler.proxyOverrideRequest": {
             "type": "object",
             "properties": {
                 "config": {
-                    "type": "object"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "mode": {
                     "type": "string"
                 }
             }
         },
-        "handler.proxyRuleResponse": {
+        "internal_handler.proxyRuleResponse": {
             "type": "object",
             "properties": {
                 "config": {
-                    "$ref": "#/definitions/model.ProxyOverrideConfig"
+                    "$ref": "#/definitions/krss_backend_internal_model.ProxyOverrideConfig"
                 },
                 "createdAt": {
                     "type": "string"
@@ -9055,7 +9060,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.qualityBatchRequest": {
+        "internal_handler.qualityBatchRequest": {
             "type": "object",
             "properties": {
                 "entryIds": {
@@ -9066,11 +9071,11 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.qualityHistoryEntry": {
+        "internal_handler.qualityHistoryEntry": {
             "type": "object",
             "properties": {
                 "entry": {
-                    "$ref": "#/definitions/handler.qualityItem"
+                    "$ref": "#/definitions/internal_handler.qualityItem"
                 },
                 "entryId": {
                     "type": "string"
@@ -9086,18 +9091,18 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.qualityHistoryResponse": {
+        "internal_handler.qualityHistoryResponse": {
             "type": "object",
             "properties": {
                 "scored": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/handler.qualityHistoryEntry"
+                        "$ref": "#/definitions/internal_handler.qualityHistoryEntry"
                     }
                 }
             }
         },
-        "handler.qualityItem": {
+        "internal_handler.qualityItem": {
             "type": "object",
             "properties": {
                 "adProb": {
@@ -9140,18 +9145,18 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.qualityItemsResponse": {
+        "internal_handler.qualityItemsResponse": {
             "type": "object",
             "properties": {
                 "items": {
                     "type": "object",
                     "additionalProperties": {
-                        "$ref": "#/definitions/handler.qualityItem"
+                        "$ref": "#/definitions/internal_handler.qualityItem"
                     }
                 }
             }
         },
-        "handler.qualityRecentRequest": {
+        "internal_handler.qualityRecentRequest": {
             "type": "object",
             "properties": {
                 "limit": {
@@ -9159,7 +9164,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.readCompleteResponse": {
+        "internal_handler.readCompleteResponse": {
             "type": "object",
             "properties": {
                 "entryId": {
@@ -9173,7 +9178,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.readableContentResponse": {
+        "internal_handler.readableContentResponse": {
             "type": "object",
             "properties": {
                 "readableContent": {
@@ -9181,7 +9186,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.readingProfileResponse": {
+        "internal_handler.readingProfileResponse": {
             "type": "object",
             "properties": {
                 "learned": {
@@ -9192,7 +9197,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.refreshStatusResponse": {
+        "internal_handler.refreshStatusResponse": {
             "type": "object",
             "properties": {
                 "completed": {
@@ -9208,7 +9213,7 @@ const docTemplate = `{
                     "description": "Results 最近一轮刷新里每个订阅的结果（新/更新条数、失败原因）—— 刷新结果弹框用（用户 11-8）\n刷新中也带上**已完成部分**（前端悬浮浮层逐源显示用；轮询 2s 一次、只读小 JSON，重渲染成本可控）",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.RefreshFeedResult"
+                        "$ref": "#/definitions/krss_backend_internal_service.RefreshFeedResult"
                     }
                 },
                 "startedAt": {
@@ -9225,7 +9230,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.registerRequest": {
+        "internal_handler.registerRequest": {
             "type": "object",
             "properties": {
                 "email": {
@@ -9242,7 +9247,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.savePodcastProgressRequest": {
+        "internal_handler.savePodcastProgressRequest": {
             "type": "object",
             "properties": {
                 "duration": {
@@ -9253,7 +9258,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.settingsImportResponse": {
+        "internal_handler.settingsImportResponse": {
             "type": "object",
             "properties": {
                 "imported": {
@@ -9261,7 +9266,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.starredCountResponse": {
+        "internal_handler.starredCountResponse": {
             "type": "object",
             "properties": {
                 "count": {
@@ -9269,7 +9274,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.summarizeRequest": {
+        "internal_handler.summarizeRequest": {
             "type": "object",
             "properties": {
                 "content": {
@@ -9290,7 +9295,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.summarizeResponse": {
+        "internal_handler.summarizeResponse": {
             "type": "object",
             "properties": {
                 "cached": {
@@ -9301,7 +9306,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.themeImportRequest": {
+        "internal_handler.themeImportRequest": {
             "type": "object",
             "properties": {
                 "id": {
@@ -9309,18 +9314,18 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.themeSearchResponse": {
+        "internal_handler.themeSearchResponse": {
             "type": "object",
             "properties": {
                 "themes": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.ThemeSearchItem"
+                        "$ref": "#/definitions/krss_backend_internal_service.ThemeSearchItem"
                     }
                 }
             }
         },
-        "handler.transcriptCancelTranslationRequest": {
+        "internal_handler.transcriptCancelTranslationRequest": {
             "type": "object",
             "properties": {
                 "save": {
@@ -9328,7 +9333,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.transcriptJobResponse": {
+        "internal_handler.transcriptJobResponse": {
             "type": "object",
             "properties": {
                 "engine": {
@@ -9366,7 +9371,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.transcriptResponse": {
+        "internal_handler.transcriptResponse": {
             "type": "object",
             "properties": {
                 "entryId": {
@@ -9387,7 +9392,7 @@ const docTemplate = `{
                 "segments": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.PodcastTranscriptSegment"
+                        "$ref": "#/definitions/krss_backend_internal_model.PodcastTranscriptSegment"
                     }
                 },
                 "source": {
@@ -9401,7 +9406,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.transcriptSelectRequest": {
+        "internal_handler.transcriptSelectRequest": {
             "type": "object",
             "properties": {
                 "source": {
@@ -9409,42 +9414,42 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.transcriptStatusResponse": {
+        "internal_handler.transcriptStatusResponse": {
             "type": "object",
             "properties": {
                 "entryId": {
                     "type": "string"
                 },
                 "job": {
-                    "$ref": "#/definitions/handler.transcriptJobResponse"
+                    "$ref": "#/definitions/internal_handler.transcriptJobResponse"
                 },
                 "sources": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.PodcastTranscriptSource"
+                        "$ref": "#/definitions/krss_backend_internal_model.PodcastTranscriptSource"
                     }
                 },
                 "transcript": {
-                    "$ref": "#/definitions/handler.transcriptResponse"
+                    "$ref": "#/definitions/internal_handler.transcriptResponse"
                 },
                 "translationJob": {
-                    "$ref": "#/definitions/handler.transcriptTranslationJobResponse"
+                    "$ref": "#/definitions/internal_handler.transcriptTranslationJobResponse"
                 },
                 "translations": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/handler.transcriptTranslationResponse"
+                        "$ref": "#/definitions/internal_handler.transcriptTranslationResponse"
                     }
                 },
                 "variants": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/handler.transcriptVariantResponse"
+                        "$ref": "#/definitions/internal_handler.transcriptVariantResponse"
                     }
                 }
             }
         },
-        "handler.transcriptTranslationJobResponse": {
+        "internal_handler.transcriptTranslationJobResponse": {
             "type": "object",
             "properties": {
                 "entryId": {
@@ -9491,7 +9496,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.transcriptTranslationResponse": {
+        "internal_handler.transcriptTranslationResponse": {
             "type": "object",
             "properties": {
                 "complete": {
@@ -9529,7 +9534,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.transcriptVariantResponse": {
+        "internal_handler.transcriptVariantResponse": {
             "type": "object",
             "properties": {
                 "format": {
@@ -9549,7 +9554,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.translateRequest": {
+        "internal_handler.translateRequest": {
             "type": "object",
             "properties": {
                 "content": {
@@ -9566,7 +9571,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.translateResponse": {
+        "internal_handler.translateResponse": {
             "type": "object",
             "properties": {
                 "cached": {
@@ -9577,7 +9582,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.ttsRequest": {
+        "internal_handler.ttsRequest": {
             "type": "object",
             "properties": {
                 "format": {
@@ -9600,27 +9605,36 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.uiSettingsRequest": {
+        "internal_handler.uiSettingsRequest": {
             "type": "object",
             "properties": {
                 "lang": {
                     "type": "string"
                 },
                 "sidebarState": {
-                    "type": "object"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "theme": {
-                    "$ref": "#/definitions/handler.uiThemePayload"
+                    "$ref": "#/definitions/internal_handler.uiThemePayload"
                 },
                 "themeLibrary": {
-                    "type": "object"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "ui": {
-                    "type": "object"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 }
             }
         },
-        "handler.uiSettingsResponse": {
+        "internal_handler.uiSettingsResponse": {
             "type": "object",
             "properties": {
                 "empty": {
@@ -9631,23 +9645,32 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "sidebarState": {
-                    "type": "object"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "theme": {
-                    "$ref": "#/definitions/handler.uiThemePayload"
+                    "$ref": "#/definitions/internal_handler.uiThemePayload"
                 },
                 "themeLibrary": {
-                    "type": "object"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "ui": {
-                    "type": "object"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "updatedAt": {
                     "type": "string"
                 }
             }
         },
-        "handler.uiThemePayload": {
+        "internal_handler.uiThemePayload": {
             "type": "object",
             "properties": {
                 "darkTheme": {
@@ -9661,7 +9684,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.unreadCountsResponse": {
+        "internal_handler.unreadCountsResponse": {
             "type": "object",
             "properties": {
                 "counts": {
@@ -9672,27 +9695,42 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.updateFeedAIRequest": {
+        "internal_handler.updateFeedAIRequest": {
             "type": "object",
             "properties": {
                 "autoSummary": {
-                    "type": "object"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "autoTranslate": {
-                    "type": "object"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "isR18": {
-                    "type": "object"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "qualityAutoScore": {
-                    "type": "object"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "readerMode": {
-                    "type": "object"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 }
             }
         },
-        "handler.updateFeedFolderRequest": {
+        "internal_handler.updateFeedFolderRequest": {
             "type": "object",
             "properties": {
                 "folderId": {
@@ -9700,7 +9738,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.updateFeedRequest": {
+        "internal_handler.updateFeedRequest": {
             "type": "object",
             "properties": {
                 "folderId": {
@@ -9719,7 +9757,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.updateFeedURLRequest": {
+        "internal_handler.updateFeedURLRequest": {
             "type": "object",
             "properties": {
                 "url": {
@@ -9727,7 +9765,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.updateFolderTypeRequest": {
+        "internal_handler.updateFolderTypeRequest": {
             "type": "object",
             "properties": {
                 "type": {
@@ -9735,7 +9773,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.updateMCPConfigRequest": {
+        "internal_handler.updateMCPConfigRequest": {
             "type": "object",
             "properties": {
                 "arguments": {
@@ -9755,10 +9793,10 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "mapping": {
-                    "$ref": "#/definitions/model.MCPFieldMapping"
+                    "$ref": "#/definitions/krss_backend_internal_model.MCPFieldMapping"
                 },
                 "pagination": {
-                    "$ref": "#/definitions/model.MCPPagination"
+                    "$ref": "#/definitions/krss_backend_internal_model.MCPPagination"
                 },
                 "resourceUri": {
                     "type": "string"
@@ -9777,7 +9815,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.updateManyReadRequest": {
+        "internal_handler.updateManyReadRequest": {
             "type": "object",
             "properties": {
                 "ids": {
@@ -9791,7 +9829,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.updateProfileRequest": {
+        "internal_handler.updateProfileRequest": {
             "type": "object",
             "properties": {
                 "avatarUrl": {
@@ -9812,18 +9850,18 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.updateProfileResponse": {
+        "internal_handler.updateProfileResponse": {
             "type": "object",
             "properties": {
                 "token": {
                     "type": "string"
                 },
                 "user": {
-                    "$ref": "#/definitions/handler.userResponse"
+                    "$ref": "#/definitions/internal_handler.userResponse"
                 }
             }
         },
-        "handler.updateReadRequest": {
+        "internal_handler.updateReadRequest": {
             "type": "object",
             "properties": {
                 "read": {
@@ -9831,7 +9869,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.updateStarredRequest": {
+        "internal_handler.updateStarredRequest": {
             "type": "object",
             "properties": {
                 "starred": {
@@ -9839,7 +9877,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.updateTypeRequest": {
+        "internal_handler.updateTypeRequest": {
             "type": "object",
             "properties": {
                 "type": {
@@ -9847,7 +9885,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.userResponse": {
+        "internal_handler.userResponse": {
             "type": "object",
             "properties": {
                 "avatarUrl": {
@@ -9864,7 +9902,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.viewCountsResponse": {
+        "internal_handler.viewCountsResponse": {
             "type": "object",
             "properties": {
                 "counts": {
@@ -9875,7 +9913,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.viewMatchedFeedItem": {
+        "internal_handler.viewMatchedFeedItem": {
             "type": "object",
             "properties": {
                 "count": {
@@ -9889,18 +9927,18 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.viewMatchedFeedsResponse": {
+        "internal_handler.viewMatchedFeedsResponse": {
             "type": "object",
             "properties": {
                 "feeds": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/handler.viewMatchedFeedItem"
+                        "$ref": "#/definitions/internal_handler.viewMatchedFeedItem"
                     }
                 }
             }
         },
-        "handler.zhihuLoginQRCodeResponse": {
+        "internal_handler.zhihuLoginQRCodeResponse": {
             "type": "object",
             "properties": {
                 "image": {
@@ -9914,7 +9952,7 @@ const docTemplate = `{
                 }
             }
         },
-        "handler.zhihuLoginStatusResponse": {
+        "internal_handler.zhihuLoginStatusResponse": {
             "type": "object",
             "properties": {
                 "cookie": {
@@ -9932,7 +9970,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.FilterCondition": {
+        "krss_backend_internal_model.FilterCondition": {
             "type": "object",
             "properties": {
                 "field": {
@@ -9952,7 +9990,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.MCPFailure": {
+        "krss_backend_internal_model.MCPFailure": {
             "type": "object",
             "properties": {
                 "bucket": {
@@ -9972,7 +10010,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.MCPFieldMapping": {
+        "krss_backend_internal_model.MCPFieldMapping": {
             "type": "object",
             "properties": {
                 "author": {
@@ -10003,7 +10041,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.MCPPagination": {
+        "krss_backend_internal_model.MCPPagination": {
             "type": "object",
             "properties": {
                 "cursorParam": {
@@ -10025,7 +10063,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.PluginActionRef": {
+        "krss_backend_internal_model.PluginActionRef": {
             "type": "object",
             "properties": {
                 "action": {
@@ -10042,7 +10080,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.PodcastTranscriptSegment": {
+        "krss_backend_internal_model.PodcastTranscriptSegment": {
             "type": "object",
             "properties": {
                 "end": {
@@ -10059,7 +10097,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.PodcastTranscriptSource": {
+        "krss_backend_internal_model.PodcastTranscriptSource": {
             "type": "object",
             "properties": {
                 "language": {
@@ -10076,7 +10114,7 @@ const docTemplate = `{
                 }
             }
         },
-        "model.ProxyOverrideConfig": {
+        "krss_backend_internal_model.ProxyOverrideConfig": {
             "type": "object",
             "properties": {
                 "host": {
@@ -10096,7 +10134,7 @@ const docTemplate = `{
                 }
             }
         },
-        "plugin.ActionMeta": {
+        "krss_backend_internal_plugin.ActionMeta": {
             "type": "object",
             "properties": {
                 "actionId": {
@@ -10108,7 +10146,7 @@ const docTemplate = `{
                 "fields": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/plugin.Field"
+                        "$ref": "#/definitions/krss_backend_internal_plugin.Field"
                     }
                 },
                 "label": {
@@ -10122,7 +10160,7 @@ const docTemplate = `{
                 }
             }
         },
-        "plugin.Contribution": {
+        "krss_backend_internal_plugin.Contribution": {
             "type": "object",
             "properties": {
                 "action": {
@@ -10134,7 +10172,7 @@ const docTemplate = `{
                 "fields": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/plugin.Field"
+                        "$ref": "#/definitions/krss_backend_internal_plugin.Field"
                     }
                 },
                 "group": {
@@ -10181,14 +10219,14 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "surface": {
-                    "$ref": "#/definitions/plugin.Surface"
+                    "$ref": "#/definitions/krss_backend_internal_plugin.Surface"
                 },
                 "target": {
                     "type": "string"
                 }
             }
         },
-        "plugin.Decoration": {
+        "krss_backend_internal_plugin.Decoration": {
             "type": "object",
             "properties": {
                 "color": {
@@ -10219,7 +10257,7 @@ const docTemplate = `{
                 }
             }
         },
-        "plugin.ExportFile": {
+        "krss_backend_internal_plugin.ExportFile": {
             "type": "object",
             "properties": {
                 "content": {
@@ -10233,7 +10271,7 @@ const docTemplate = `{
                 }
             }
         },
-        "plugin.Field": {
+        "krss_backend_internal_plugin.Field": {
             "type": "object",
             "properties": {
                 "help": {
@@ -10248,7 +10286,7 @@ const docTemplate = `{
                 "options": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/plugin.Option"
+                        "$ref": "#/definitions/krss_backend_internal_plugin.Option"
                     }
                 },
                 "placeholder": {
@@ -10263,13 +10301,13 @@ const docTemplate = `{
                 }
             }
         },
-        "plugin.InvokeResult": {
+        "krss_backend_internal_plugin.InvokeResult": {
             "type": "object",
             "properties": {
                 "files": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/plugin.ExportFile"
+                        "$ref": "#/definitions/krss_backend_internal_plugin.ExportFile"
                     }
                 },
                 "level": {
@@ -10286,7 +10324,7 @@ const docTemplate = `{
                 }
             }
         },
-        "plugin.Option": {
+        "krss_backend_internal_plugin.Option": {
             "type": "object",
             "properties": {
                 "label": {
@@ -10297,7 +10335,7 @@ const docTemplate = `{
                 }
             }
         },
-        "plugin.Selection": {
+        "krss_backend_internal_plugin.Selection": {
             "type": "object",
             "properties": {
                 "entryIds": {
@@ -10316,20 +10354,20 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "textRange": {
-                    "$ref": "#/definitions/plugin.TextRange"
+                    "$ref": "#/definitions/krss_backend_internal_plugin.TextRange"
                 },
                 "viewId": {
                     "type": "integer"
                 }
             }
         },
-        "plugin.SettingsSection": {
+        "krss_backend_internal_plugin.SettingsSection": {
             "type": "object",
             "properties": {
                 "fields": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/plugin.Field"
+                        "$ref": "#/definitions/krss_backend_internal_plugin.Field"
                     }
                 },
                 "id": {
@@ -10340,7 +10378,7 @@ const docTemplate = `{
                 }
             }
         },
-        "plugin.Surface": {
+        "krss_backend_internal_plugin.Surface": {
             "type": "string",
             "enum": [
                 "entry.contextmenu",
@@ -10367,7 +10405,7 @@ const docTemplate = `{
                 "SurfaceEntryDetailFooter"
             ]
         },
-        "plugin.TextRange": {
+        "krss_backend_internal_plugin.TextRange": {
             "type": "object",
             "properties": {
                 "end": {
@@ -10381,7 +10419,7 @@ const docTemplate = `{
                 }
             }
         },
-        "plugin.View": {
+        "krss_backend_internal_plugin.View": {
             "type": "object",
             "properties": {
                 "entry": {
@@ -10421,11 +10459,11 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "query": {
-                    "$ref": "#/definitions/plugin.ViewQuery"
+                    "$ref": "#/definitions/krss_backend_internal_plugin.ViewQuery"
                 }
             }
         },
-        "plugin.ViewQuery": {
+        "krss_backend_internal_plugin.ViewQuery": {
             "type": "object",
             "properties": {
                 "feedIds": {
@@ -10454,7 +10492,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.AIProviderConfig": {
+        "krss_backend_internal_service.AIProviderConfig": {
             "type": "object",
             "properties": {
                 "apiKey": {
@@ -10493,7 +10531,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.BackupImportResult": {
+        "krss_backend_internal_service.BackupImportResult": {
             "type": "object",
             "properties": {
                 "feedsCreated": {
@@ -10522,7 +10560,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.BatchTranslateResult": {
+        "krss_backend_internal_service.BatchTranslateResult": {
             "type": "object",
             "properties": {
                 "cached": {
@@ -10546,7 +10584,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.BilibiliDashResult": {
+        "krss_backend_internal_service.BilibiliDashResult": {
             "type": "object",
             "properties": {
                 "cid": {
@@ -10564,7 +10602,7 @@ const docTemplate = `{
                 "options": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.BilibiliQualityOption"
+                        "$ref": "#/definitions/krss_backend_internal_service.BilibiliQualityOption"
                     }
                 },
                 "quality": {
@@ -10575,7 +10613,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.BilibiliLoginQRCode": {
+        "krss_backend_internal_service.BilibiliLoginQRCode": {
             "type": "object",
             "properties": {
                 "image": {
@@ -10589,7 +10627,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.BilibiliLoginStatus": {
+        "krss_backend_internal_service.BilibiliLoginStatus": {
             "type": "object",
             "properties": {
                 "cookie": {
@@ -10604,7 +10642,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.BilibiliPlayResult": {
+        "krss_backend_internal_service.BilibiliPlayResult": {
             "type": "object",
             "properties": {
                 "cid": {
@@ -10616,7 +10654,7 @@ const docTemplate = `{
                 "options": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.BilibiliQualityOption"
+                        "$ref": "#/definitions/krss_backend_internal_service.BilibiliQualityOption"
                     }
                 },
                 "quality": {
@@ -10630,7 +10668,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.BilibiliQualityOption": {
+        "krss_backend_internal_service.BilibiliQualityOption": {
             "type": "object",
             "properties": {
                 "label": {
@@ -10641,7 +10679,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.ExportFile": {
+        "krss_backend_internal_service.ExportFile": {
             "type": "object",
             "properties": {
                 "content": {
@@ -10652,7 +10690,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.ImportResult": {
+        "krss_backend_internal_service.ImportResult": {
             "type": "object",
             "properties": {
                 "feedsCreated": {
@@ -10669,7 +10707,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.ImportTask": {
+        "krss_backend_internal_service.ImportTask": {
             "type": "object",
             "properties": {
                 "createdAt": {
@@ -10688,7 +10726,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "result": {
-                    "$ref": "#/definitions/service.ImportResult"
+                    "$ref": "#/definitions/krss_backend_internal_service.ImportResult"
                 },
                 "status": {
                     "description": "\"running\", \"done\", \"error\", \"cancelled\"",
@@ -10699,7 +10737,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.ImportedTheme": {
+        "krss_backend_internal_service.ImportedTheme": {
             "type": "object",
             "properties": {
                 "contents": {
@@ -10716,7 +10754,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.LocalFont": {
+        "krss_backend_internal_service.LocalFont": {
             "type": "object",
             "properties": {
                 "file": {
@@ -10745,7 +10783,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.MCPInspectResult": {
+        "krss_backend_internal_service.MCPInspectResult": {
             "type": "object",
             "properties": {
                 "cursorParam": {
@@ -10759,7 +10797,7 @@ const docTemplate = `{
                     "description": "Failure 结构化失败（16-12：向导预览与测试按钮共用同一套文案）。",
                     "allOf": [
                         {
-                            "$ref": "#/definitions/model.MCPFailure"
+                            "$ref": "#/definitions/krss_backend_internal_model.MCPFailure"
                         }
                     ]
                 },
@@ -10767,7 +10805,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "mapping": {
-                    "$ref": "#/definitions/model.MCPFieldMapping"
+                    "$ref": "#/definitions/krss_backend_internal_model.MCPFieldMapping"
                 },
                 "nextCursor": {
                     "description": "NextCursor 第一页之后还有页时回传（向导「拉更多」把游标塞进 arguments 再 inspect）。",
@@ -10782,7 +10820,7 @@ const docTemplate = `{
                 "preview": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.MCPPreviewItem"
+                        "$ref": "#/definitions/krss_backend_internal_service.MCPPreviewItem"
                     }
                 },
                 "tier": {
@@ -10796,7 +10834,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.MCPOutboundStatus": {
+        "krss_backend_internal_service.MCPOutboundStatus": {
             "type": "object",
             "properties": {
                 "baseUrl": {
@@ -10837,7 +10875,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.MCPPreviewItem": {
+        "krss_backend_internal_service.MCPPreviewItem": {
             "type": "object",
             "properties": {
                 "author": {
@@ -10863,7 +10901,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.MCPResourceItem": {
+        "krss_backend_internal_service.MCPResourceItem": {
             "type": "object",
             "properties": {
                 "description": {
@@ -10880,7 +10918,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.MCPSuggestResult": {
+        "krss_backend_internal_service.MCPSuggestResult": {
             "type": "object",
             "properties": {
                 "estimatedTokens": {
@@ -10888,7 +10926,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "mapping": {
-                    "$ref": "#/definitions/model.MCPFieldMapping"
+                    "$ref": "#/definitions/krss_backend_internal_model.MCPFieldMapping"
                 },
                 "model": {
                     "type": "string"
@@ -10901,7 +10939,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.MCPTestResult": {
+        "krss_backend_internal_service.MCPTestResult": {
             "type": "object",
             "properties": {
                 "connected": {
@@ -10914,7 +10952,7 @@ const docTemplate = `{
                     "description": "Failure 结构化失败（16-12：三处共用；成功时为 nil）。",
                     "allOf": [
                         {
-                            "$ref": "#/definitions/model.MCPFailure"
+                            "$ref": "#/definitions/krss_backend_internal_model.MCPFailure"
                         }
                     ]
                 },
@@ -10939,44 +10977,50 @@ const docTemplate = `{
                 }
             }
         },
-        "service.MCPToolItem": {
+        "krss_backend_internal_service.MCPToolItem": {
             "type": "object",
             "properties": {
                 "description": {
                     "type": "string"
                 },
                 "inputSchema": {
-                    "type": "object"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "name": {
                     "type": "string"
                 },
                 "outputSchema": {
-                    "type": "object"
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "title": {
                     "type": "string"
                 }
             }
         },
-        "service.MCPToolListResult": {
+        "krss_backend_internal_service.MCPToolListResult": {
             "type": "object",
             "properties": {
                 "resources": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.MCPResourceItem"
+                        "$ref": "#/definitions/krss_backend_internal_service.MCPResourceItem"
                     }
                 },
                 "tools": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.MCPToolItem"
+                        "$ref": "#/definitions/krss_backend_internal_service.MCPToolItem"
                     }
                 }
             }
         },
-        "service.NetworkSettings": {
+        "krss_backend_internal_service.NetworkSettings": {
             "type": "object",
             "properties": {
                 "enabled": {
@@ -11008,7 +11052,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.OAuthDiscoveryResult": {
+        "krss_backend_internal_service.OAuthDiscoveryResult": {
             "type": "object",
             "properties": {
                 "authServer": {
@@ -11028,7 +11072,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.OAuthStartResult": {
+        "krss_backend_internal_service.OAuthStartResult": {
             "type": "object",
             "properties": {
                 "authURL": {
@@ -11039,7 +11083,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.PluginNetRequest": {
+        "krss_backend_internal_service.PluginNetRequest": {
             "type": "object",
             "properties": {
                 "body": {
@@ -11063,7 +11107,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.PluginNetResponse": {
+        "krss_backend_internal_service.PluginNetResponse": {
             "type": "object",
             "properties": {
                 "body": {
@@ -11080,7 +11124,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.PodcastTranscriptASRPreset": {
+        "krss_backend_internal_service.PodcastTranscriptASRPreset": {
             "type": "object",
             "properties": {
                 "baseUrl": {
@@ -11112,7 +11156,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.PodcastTranscriptCloudConfig": {
+        "krss_backend_internal_service.PodcastTranscriptCloudConfig": {
             "type": "object",
             "properties": {
                 "baseUrl": {
@@ -11132,14 +11176,14 @@ const docTemplate = `{
                 }
             }
         },
-        "service.PodcastTranscriptOptions": {
+        "krss_backend_internal_service.PodcastTranscriptOptions": {
             "type": "object",
             "properties": {
                 "activeProviderId": {
                     "type": "string"
                 },
                 "cloudConfig": {
-                    "$ref": "#/definitions/service.PodcastTranscriptCloudConfig"
+                    "$ref": "#/definitions/krss_backend_internal_service.PodcastTranscriptCloudConfig"
                 },
                 "cloudReady": {
                     "type": "boolean"
@@ -11165,13 +11209,13 @@ const docTemplate = `{
                 "presets": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.PodcastTranscriptASRPreset"
+                        "$ref": "#/definitions/krss_backend_internal_service.PodcastTranscriptASRPreset"
                     }
                 },
                 "providers": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.PodcastTranscriptProviderOption"
+                        "$ref": "#/definitions/krss_backend_internal_service.PodcastTranscriptProviderOption"
                     }
                 },
                 "translationAIReady": {
@@ -11186,7 +11230,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.PodcastTranscriptProviderOption": {
+        "krss_backend_internal_service.PodcastTranscriptProviderOption": {
             "type": "object",
             "properties": {
                 "baseUrl": {
@@ -11203,7 +11247,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.ProxyEffective": {
+        "krss_backend_internal_service.ProxyEffective": {
             "type": "object",
             "properties": {
                 "missing": {
@@ -11227,11 +11271,11 @@ const docTemplate = `{
                 }
             }
         },
-        "service.ProxyFeedView": {
+        "krss_backend_internal_service.ProxyFeedView": {
             "type": "object",
             "properties": {
                 "effective": {
-                    "$ref": "#/definitions/service.ProxyEffective"
+                    "$ref": "#/definitions/krss_backend_internal_service.ProxyEffective"
                 },
                 "folderId": {
                     "type": "string"
@@ -11243,7 +11287,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "override": {
-                    "$ref": "#/definitions/service.ProxyOverrideView"
+                    "$ref": "#/definitions/krss_backend_internal_service.ProxyOverrideView"
                 },
                 "title": {
                     "type": "string"
@@ -11253,11 +11297,11 @@ const docTemplate = `{
                 }
             }
         },
-        "service.ProxyFolderView": {
+        "krss_backend_internal_service.ProxyFolderView": {
             "type": "object",
             "properties": {
                 "effective": {
-                    "$ref": "#/definitions/service.ProxyEffective"
+                    "$ref": "#/definitions/krss_backend_internal_service.ProxyEffective"
                 },
                 "feedCount": {
                     "type": "integer"
@@ -11269,7 +11313,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "override": {
-                    "$ref": "#/definitions/service.ProxyOverrideView"
+                    "$ref": "#/definitions/krss_backend_internal_service.ProxyOverrideView"
                 },
                 "parentId": {
                     "type": "string"
@@ -11279,7 +11323,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.ProxyOverrideCount": {
+        "krss_backend_internal_service.ProxyOverrideCount": {
             "type": "object",
             "properties": {
                 "feeds": {
@@ -11296,41 +11340,41 @@ const docTemplate = `{
                 }
             }
         },
-        "service.ProxyOverrideView": {
+        "krss_backend_internal_service.ProxyOverrideView": {
             "type": "object",
             "properties": {
                 "config": {
-                    "$ref": "#/definitions/model.ProxyOverrideConfig"
+                    "$ref": "#/definitions/krss_backend_internal_model.ProxyOverrideConfig"
                 },
                 "mode": {
                     "type": "string"
                 }
             }
         },
-        "service.ProxySourceOverview": {
+        "krss_backend_internal_service.ProxySourceOverview": {
             "type": "object",
             "properties": {
                 "counts": {
-                    "$ref": "#/definitions/service.ProxyOverrideCount"
+                    "$ref": "#/definitions/krss_backend_internal_service.ProxyOverrideCount"
                 },
                 "feeds": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.ProxyFeedView"
+                        "$ref": "#/definitions/krss_backend_internal_service.ProxyFeedView"
                     }
                 },
                 "folders": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.ProxyFolderView"
+                        "$ref": "#/definitions/krss_backend_internal_service.ProxyFolderView"
                     }
                 },
                 "global": {
-                    "$ref": "#/definitions/service.NetworkSettings"
+                    "$ref": "#/definitions/krss_backend_internal_service.NetworkSettings"
                 }
             }
         },
-        "service.RefreshFeedResult": {
+        "krss_backend_internal_service.RefreshFeedResult": {
             "type": "object",
             "properties": {
                 "error": {
@@ -11356,7 +11400,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.SettingsExport": {
+        "krss_backend_internal_service.SettingsExport": {
             "type": "object",
             "properties": {
                 "excludedKeys": {
@@ -11372,7 +11416,10 @@ const docTemplate = `{
                 "settings": {
                     "type": "object",
                     "additionalProperties": {
-                        "type": "object"
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
                     }
                 },
                 "version": {
@@ -11380,7 +11427,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.ThemeImportResult": {
+        "krss_backend_internal_service.ThemeImportResult": {
             "type": "object",
             "properties": {
                 "extensionId": {
@@ -11389,12 +11436,12 @@ const docTemplate = `{
                 "themes": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.ImportedTheme"
+                        "$ref": "#/definitions/krss_backend_internal_service.ImportedTheme"
                     }
                 }
             }
         },
-        "service.ThemeSearchItem": {
+        "krss_backend_internal_service.ThemeSearchItem": {
             "type": "object",
             "properties": {
                 "description": {
@@ -11414,7 +11461,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.TranscriptGenerationRequest": {
+        "krss_backend_internal_service.TranscriptGenerationRequest": {
             "type": "object",
             "properties": {
                 "cloudApiKey": {
@@ -11448,7 +11495,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.TranscriptTranslationRequest": {
+        "krss_backend_internal_service.TranscriptTranslationRequest": {
             "type": "object",
             "properties": {
                 "mode": {
@@ -11461,7 +11508,7 @@ const docTemplate = `{
                 }
             }
         },
-        "service.UpdateAsset": {
+        "krss_backend_internal_service.UpdateAsset": {
             "type": "object",
             "properties": {
                 "name": {
@@ -11475,20 +11522,20 @@ const docTemplate = `{
                 }
             }
         },
-        "service.UpdateInfo": {
+        "krss_backend_internal_service.UpdateInfo": {
             "type": "object",
             "properties": {
                 "assets": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.UpdateAsset"
+                        "$ref": "#/definitions/krss_backend_internal_service.UpdateAsset"
                     }
                 },
                 "currentRelease": {
                     "description": "CurrentRelease 与当前运行版本完全对应的那个 Release（找不到为 nil）。\n用于「已是最新版也想看看这版更新了什么」：更新详情弹窗在无新版本时展示它。",
                     "allOf": [
                         {
-                            "$ref": "#/definitions/service.UpdateRelease"
+                            "$ref": "#/definitions/krss_backend_internal_service.UpdateRelease"
                         }
                     ]
                 },
@@ -11517,18 +11564,18 @@ const docTemplate = `{
                     "description": "Releases 当前版本之后的全部 Release，按版本从新到旧。\n顶上的 Release* 字段是最新那一版，保留给只关心「有没有更新」的调用方。",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.UpdateRelease"
+                        "$ref": "#/definitions/krss_backend_internal_service.UpdateRelease"
                     }
                 }
             }
         },
-        "service.UpdateRelease": {
+        "krss_backend_internal_service.UpdateRelease": {
             "type": "object",
             "properties": {
                 "assets": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/service.UpdateAsset"
+                        "$ref": "#/definitions/krss_backend_internal_service.UpdateAsset"
                     }
                 },
                 "name": {

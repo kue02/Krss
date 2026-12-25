@@ -20,11 +20,11 @@ const RealtimeDefaultModel = "gpt-realtime-2.1-mini"
 // legacySpeechModels 是 2027-01-06 从 OpenAI 标准 API 下线的 /audio/speech 模型清单。
 // 命中清单且上游为官方端点时，平滑改写为 RealtimeDefaultModel 走 Realtime API。
 var legacySpeechModels = map[string]struct{}{
-	"tts-1":                                   {},
-	"tts-1-hd":                                {},
-	"gpt-4o-mini-tts":                         {},
-	"gpt-4o-mini-tts-2025-03-20":              {},
-	"gpt-4o-mini-tts-2025-12-15":              {},
+	"tts-1":                      {},
+	"tts-1-hd":                   {},
+	"gpt-4o-mini-tts":            {},
+	"gpt-4o-mini-tts-2025-03-20": {},
+	"gpt-4o-mini-tts-2025-12-15": {},
 }
 
 // IsRealtimeModel 判断模型名是否显式指向 Realtime API 模型（gpt-realtime 前缀，大小写不敏感）。
@@ -38,7 +38,7 @@ func IsOpenAIOfficialHost(baseURL string) bool {
 	if err != nil || u.Hostname() == "" {
 		return false
 	}
-	return u.Hostname() == "api.openai.com"
+	return strings.ToLower(u.Hostname()) == "api.openai.com"
 }
 
 // DefaultTTSModel 按上游 baseURL 决定缺省模型：官方端点 → Realtime 模型；其余兼容服务 → tts-1。

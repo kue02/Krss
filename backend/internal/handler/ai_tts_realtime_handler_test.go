@@ -23,7 +23,7 @@ import (
 
 // rtTestMessage 解码服务端事件与上行消息，便于在假上游里断言字段。
 type rtTestMessage struct {
-	Type string `json:"type"`
+	Type    string `json:"type"`
 	Session struct {
 		OutputModalities []string `json:"output_modalities"`
 		Audio            struct {
@@ -49,6 +49,8 @@ type rtTestMessage struct {
 	Error *struct {
 		Message string `json:"message"`
 	} `json:"error,omitempty"`
+	// Raw 是原始 JSON，便于断言某个嵌套字段「没有出现」。
+	Raw map[string]any `json:"-"`
 }
 
 // realtimeUpstream 在 httptest 上起一个假 Realtime 上游。serve 在 WebSocket 连接内串行处理事件。
@@ -70,6 +72,8 @@ func readRtMessage(t *testing.T, ctx context.Context, conn *websocket.Conn) rtTe
 	require.NoError(t, err)
 	var msg rtTestMessage
 	require.NoError(t, json.Unmarshal(body, &msg))
+	msg.Raw = map[string]any{}
+	require.NoError(t, json.Unmarshal(body, &msg.Raw))
 	return msg
 }
 
@@ -131,6 +135,15 @@ func TestAIHandler_SynthesizeSpeech_RealtimeFullFlowAndCache(t *testing.T) {
 		require.Equal(t, "response.create", resp.Type)
 		require.Contains(t, resp.Response.Instructions, "hello realtime")
 		require.Equal(t, "alloy", resp.Response.Audio.Output.Voice)
+		// response.audio.output 的官方 schema 只有 format/voice，speed 只属于 session.audio.output。
+		respObj, ok := resp.Raw["response"].(map[string]any)
+		require.True(t, ok)
+		respAudio, ok := respObj["audio"].(map[string]any)
+		require.True(t, ok)
+		respAudioOutput, ok := respAudio["output"].(map[string]any)
+		require.True(t, ok)
+		_, respHasSpeed := respAudioOutput["speed"]
+		require.False(t, respHasSpeed, "response.create 的 audio.output 不应带 speed")
 
 		writeRtMessage(t, ctx, conn, map[string]any{
 			"type":  "response.output_audio.delta",
@@ -141,7 +154,7 @@ func TestAIHandler_SynthesizeSpeech_RealtimeFullFlowAndCache(t *testing.T) {
 			"delta": base64.StdEncoding.EncodeToString(chunk2),
 		})
 		writeRtMessage(t, ctx, conn, map[string]any{
-			"type":    "response.done",
+			"type":     "response.done",
 			"response": map[string]string{"status": "completed"},
 		})
 	})
@@ -199,13 +212,20 @@ func TestAIHandler_SynthesizeSpeech_RealtimeSpeedClamped(t *testing.T) {
 		gotSpeed = session.Session.Audio.Output.Speed
 		writeRtMessage(t, ctx, conn, map[string]string{"type": "session.updated"})
 		resp := readRtMessage(t, ctx, conn)
-		_ = resp
+		respObj, ok := resp.Raw["response"].(map[string]any)
+		require.True(t, ok)
+		respAudio, ok := respObj["audio"].(map[string]any)
+		require.True(t, ok)
+		respAudioOutput, ok := respAudio["output"].(map[string]any)
+		require.True(t, ok)
+		_, respHasSpeed := respAudioOutput["speed"]
+		require.False(t, respHasSpeed, "给语速时 response.create 的 audio.output 也不应带 speed")
 		writeRtMessage(t, ctx, conn, map[string]any{
 			"type":  "response.output_audio.delta",
 			"delta": base64.StdEncoding.EncodeToString([]byte{0x01, 0x02}),
 		})
 		writeRtMessage(t, ctx, conn, map[string]any{
-			"type":    "response.done",
+			"type":     "response.done",
 			"response": map[string]string{"status": "completed"},
 		})
 	})
@@ -266,7 +286,7 @@ func TestAIHandler_SynthesizeSpeech_RealtimeDoneNotCompleted(t *testing.T) {
 		writeRtMessage(t, ctx, conn, map[string]string{"type": "session.updated"})
 		_ = readRtMessage(t, ctx, conn)
 		writeRtMessage(t, ctx, conn, map[string]any{
-			"type":    "response.done",
+			"type":     "response.done",
 			"response": map[string]string{"status": "failed"},
 		})
 	})
@@ -296,7 +316,7 @@ func TestAIHandler_SynthesizeSpeech_RealtimeEmptyAudio(t *testing.T) {
 		writeRtMessage(t, ctx, conn, map[string]string{"type": "session.updated"})
 		_ = readRtMessage(t, ctx, conn)
 		writeRtMessage(t, ctx, conn, map[string]any{
-			"type":    "response.done",
+			"type":     "response.done",
 			"response": map[string]string{"status": "completed"},
 		})
 	})

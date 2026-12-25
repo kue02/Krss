@@ -128,10 +128,10 @@ var ttsAudioFormats = map[string]struct{}{
 // 成功时复制上游的 Content-Type 与字节；上游非 2xx / Realtime 错误一律映射为 502（绝不 200 空音频）。
 //
 // @Summary Synthesize speech
-// @Description Proxy text to speech: Realtime API when the upstream is OpenAI official or a gpt-realtime model, otherwise the OpenAI-compatible /audio/speech endpoint.
+// @Description Proxy text to the configured OpenAI-compatible /audio/speech upstream and stream the audio back.
 // @Tags ai
 // @Accept json
-// @Produce audio/wav,audio/mpeg,audio/ogg,audio/aac,audio/flac,application/json
+// @Produce audio/mpeg,audio/ogg,audio/aac,audio/flac,application/json
 // @Param request body ttsRequest true "Speech request"
 // @Success 200 {file} binary "Audio bytes"
 // @Failure 400 {object} errorResponse
@@ -150,6 +150,14 @@ func (h *AIHandler) SynthesizeSpeech(c echo.Context) error {
 	}
 	if utf8.RuneCountInString(req.Text) > ttsMaxTextChars {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "text exceeds 4096 characters"})
+	}
+
+	format := strings.ToLower(strings.TrimSpace(req.Format))
+	if format == "" {
+		format = ttsDefaultFormat
+	}
+	if _, ok := ttsAudioFormats[format]; !ok {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "unsupported format, want one of mp3/opus/aac/flac"})
 	}
 
 	ctx := c.Request().Context()
@@ -172,19 +180,9 @@ func (h *AIHandler) SynthesizeSpeech(c echo.Context) error {
 	}
 
 	useRealtime, upstreamModel := service.RouteTTS(cfg.BaseURL, model)
-
-	var format string
 	if useRealtime {
-		// Realtime 只输出 PCM，后端封装 WAV；请求 format 在此路径忽略。
+		// Realtime 只输出 PCM，后端封装 WAV；请求 format 在此路径忽略（仍先按原规则校验合法性）。
 		format = "wav"
-	} else {
-		format = strings.ToLower(strings.TrimSpace(req.Format))
-		if format == "" {
-			format = ttsDefaultFormat
-		}
-		if _, ok := ttsAudioFormats[format]; !ok {
-			return c.JSON(http.StatusBadRequest, errorResponse{Error: "unsupported format, want one of mp3/opus/aac/flac"})
-		}
 	}
 
 	cache := h.ttsCacheStore()
