@@ -29,14 +29,10 @@ export function AdvancedSettings() {
   /* 实验布局批：实验性设置集（默认全关；只控制实验布局「入口」可见性） */
   const experimentalMaster = useUISettingKey("experimentalFeaturesEnabled");
   const experimentalPictureHover = useUISettingKey("experimentalPictureHover");
-  const experimentalPictureWall = useUISettingKey("experimentalPictureWall");
-  const experimentalArticleHover = useUISettingKey("experimentalArticleHover");
   const experimentalArticleRows = useUISettingKey("experimentalArticleRows");
   const {
     setExperimentalFeaturesEnabled,
     setExperimentalPictureHover,
-    setExperimentalPictureWall,
-    setExperimentalArticleHover,
     setExperimentalArticleRows,
   } = useUISettingActions();
   const [items, setItems] = useState<DomainRateLimit[]>([]);
@@ -434,7 +430,7 @@ export function AdvancedSettings() {
 
       {/* 实验性设置（实验布局批）：这些尚未定型、可能被移除或破坏性更新。
           开关只控制「实验布局入口」在选择器/顶栏的可见性 —— 关闭仅隐藏入口，
-          已选中的实验布局仍照常渲染。总开关关 = 下面四项全隐藏。 */}
+          已选中的实验布局仍照常渲染。总开关关 = 下面两项全隐藏。 */}
       <SectionCard
         icon={<FlaskConical className="size-5" />}
         title={t("settings.experimental_title")}
@@ -461,30 +457,6 @@ export function AdvancedSettings() {
               onCheckedChange={setExperimentalPictureHover}
               disabled={!experimentalMaster}
               aria-label={t("settings.experimental_picture_hover")}
-            />
-          </SettingRow>
-          <SettingRow
-            label={t("settings.experimental_picture_wall")}
-            hint={t("settings.experimental_picture_wall_hint")}
-            disabled={!experimentalMaster}
-          >
-            <Switch
-              checked={experimentalPictureWall}
-              onCheckedChange={setExperimentalPictureWall}
-              disabled={!experimentalMaster}
-              aria-label={t("settings.experimental_picture_wall")}
-            />
-          </SettingRow>
-          <SettingRow
-            label={t("settings.experimental_article_hover")}
-            hint={t("settings.experimental_article_hover_hint")}
-            disabled={!experimentalMaster}
-          >
-            <Switch
-              checked={experimentalArticleHover}
-              onCheckedChange={setExperimentalArticleHover}
-              disabled={!experimentalMaster}
-              aria-label={t("settings.experimental_article_hover")}
             />
           </SettingRow>
           <SettingRow

@@ -46,14 +46,12 @@ export type ViewTimelineTimeBasis = Record<ContentType, TimelineTimeBasis>;
 export type QuoteStyle = "block" | "divider" | "card";
 /**
  * 文章视图第二栏的排布（reader-transition 批新增；实验布局批增 rows）：
- *   list  = 传统三栏（原「卡片列表」，默认，行为零变化）
- *   rows  = 列表：第二栏渲染为紧凑行列表（缩略图 + 标题 + 元信息，无悬停浮层大图），
- *           默认从底部推入正文并覆盖第二栏（仿 Inoreader 列表模式）
- *   hover = 与图片视图第三档同形态：列表行 + 鼠标跟随大图预览
- *           （复用 picture-hover/PictureHoverList + obsidianui hover-img 原件），
- *           差别只在点击：用 Nextflux 式推进转场把正文推进第三栏。
+ *   list      = 传统三栏（原「卡片列表」，默认，行为零变化）
+ *   inoreader = 列表（图片悬停大图去掉悬停，静态行）
+ *   rows      = 缩略图列表：第二栏渲染为紧凑行列表（缩略图 + 标题 + 元信息，无悬停浮层大图），
+ *               默认从底部推入正文并覆盖第二栏（仿 Inoreader 列表模式，实验）
  */
-export type ArticleLayout = "list" | "inoreader" | "rows" | "hover";
+export type ArticleLayout = "list" | "inoreader" | "rows";
 
 /**
  * 通知视图的排布档：
@@ -63,7 +61,7 @@ export type ArticleLayout = "list" | "inoreader" | "rows" | "hover";
 export type NotificationLayout = "timeline" | "cards";
 
 /**
- * 文章视图正文面板的推入方向（对所有文章布局生效，含 hover）：
+ * 文章视图正文面板的推入方向（对所有文章布局生效）：
  *   right  = 从右往左推入（默认，= 原 Nextflux 式 x:'100vw'→0）
  *   bottom = 从下往上推入（translateY 100%→0，列表行模式默认）
  */
@@ -216,14 +214,12 @@ interface UISettings {
    */
   r18Protection: boolean;
   /**
-   * 图片视图的排布（28-7 收敛为两档；31-1 增「照片墙」一档）：
+   * 图片视图的排布：
    *  - grid = 网格（按原图比例排；原先的「正方格」样式已按用户要求删除）
-   *  - hover = 悬停大图
-   *  - wall = 照片墙（obsidianui art-gallery 原件：three.js 透镜网格，可拖拽平移；
-   *    铺的是照片本身、不按条目分组，见 components/picture-wall/）
-   * 历史遗留值 "masonry" 仍可能出现（老数据），读取时按 `resolvePictureLayout()` 归一为 grid。
+   *  - hover = 悬停大图（实验）
+   * 历史遗留值（老数据里的 "wall" / "masonry" 等）读取时按 `resolvePictureLayout()` 归一为 grid。
    */
-  pictureLayout: "grid" | "hover" | "wall" | "masonry";
+  pictureLayout: "grid" | "hover";
   /**
    * 图片视图「多图叠加」（默认开）：
    *  - true：多条图片的条目在瀑布流里叠成一摞（照片叠层 + 张数角标），
@@ -286,12 +282,12 @@ interface UISettings {
   /**
    * 文章视图第二栏的排布：
    *  list = 传统三栏（默认）；inoreader = 列表（图片悬停大图去掉悬停，静态行）；
-   *  rows = 缩略图列表（实验）；hover = 悬停正文（实验）。
-   * reader-transition 批新增（用户 2026-09-25）；实验布局批增 rows/hover；m00883 批增 inoreader。
+   *  rows = 缩略图列表（实验）。
+   * reader-transition 批新增（用户 2026-09-25）；实验布局批增 rows；m00883 批增 inoreader。
    */
   articleLayout: ArticleLayout;
   /**
-   * 文章视图正文面板的推入方向（对所有文章布局生效，含 hover）。
+   * 文章视图正文面板的推入方向（对所有文章布局生效）。
    * 预设随 articleLayout 切换自动套（setArticleLayout 内统一处理，之后可手改）。
    */
   articlePushDirection: ArticlePushDirection;
@@ -302,17 +298,13 @@ interface UISettings {
   articleCoverList: boolean;
   /**
    * 实验性/不稳定设置（默认全关）：
-   *  - experimentalFeaturesEnabled 总开关：关闭 = 下列四项实验布局入口全部隐藏
+   *  - experimentalFeaturesEnabled 总开关：关闭 = 下列两项实验布局入口全部隐藏
    *  - experimentalPictureHover  图片视图 · 悬停大图布局入口
-   *  - experimentalPictureWall   图片视图 · 照片墙布局入口
-   *  - experimentalArticleHover  文章视图 · 悬停正文布局入口
    *  - experimentalArticleRows   文章视图 · 缩略图列表入口
    * 语义：只控制这些实验布局在「选择器 / 顶栏」里的可见性，不影响已选中布局的渲染。
    */
   experimentalFeaturesEnabled: boolean;
   experimentalPictureHover: boolean;
-  experimentalPictureWall: boolean;
-  experimentalArticleHover: boolean;
   experimentalArticleRows: boolean;
   /** 列表卡片的缩略图档位（对齐 Nextflux 的卡片图尺寸） */
   cardImageSize: CardImageSize;
@@ -525,21 +517,19 @@ const STORAGE_SPEC = LS_KEYS.uiSettings;
  */
 /**
  * 28-7：把历史遗留的 pictureLayout 归一。
- * 老数据里 "masonry" 表示「按原图比例那一档」，合并后它 = 网格档（按原图比例）。
+ * 老数据里的 "masonry" 表示「按原图比例那一档」，合并后它 = 网格档；
+ * 已下线的 "wall"（照片墙）以及其它认不得的值一律回落 grid。
  */
-export function resolvePictureLayout(layout: string): "grid" | "hover" | "wall" {
+export function resolvePictureLayout(layout: string): "grid" | "hover" {
   if (layout === "hover") return "hover";
-  if (layout === "wall") return "wall";
   return "grid";
 }
-
 
 /**
  * 实验布局批：某一档文章布局的「自动预设」——切换布局时由 setArticleLayout 统一套用。
  *   list      → right + cover=false
  *   inoreader → down  + cover=false（整列一条滚动流，正文接在列表末尾）
  *   rows      → bottom + cover=true
- *   hover     → right + cover=false
  */
 export function articleLayoutPreset(layout: ArticleLayout): {
   articlePushDirection: ArticlePushDirection;
@@ -557,12 +547,10 @@ export function articleLayoutPreset(layout: ArticleLayout): {
 /**
  * 实验布局批：当前哪些实验布局入口应当可见。
  * 只看「入口可见性」——关闭不等于让已选中的实验布局失效（那个照常渲染）。
- * 总开关关 = 三项全不可见。
+ * 总开关关 = 两项全不可见。
  */
 export interface ExperimentalLayoutVisibility {
   pictureHover: boolean;
-  pictureWall: boolean;
-  articleHover: boolean;
   articleRows: boolean;
 }
 
@@ -571,16 +559,12 @@ export function resolveExperimentalLayoutVisibility(
     UISettings,
     | "experimentalFeaturesEnabled"
     | "experimentalPictureHover"
-    | "experimentalPictureWall"
-    | "experimentalArticleHover"
     | "experimentalArticleRows"
   >,
 ): ExperimentalLayoutVisibility {
   const master = settings.experimentalFeaturesEnabled === true;
   return {
     pictureHover: master && settings.experimentalPictureHover === true,
-    pictureWall: master && settings.experimentalPictureWall === true,
-    articleHover: master && settings.experimentalArticleHover === true,
     articleRows: master && settings.experimentalArticleRows === true,
   };
 }
@@ -628,11 +612,9 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "entryFontColor",
   "entryBoldFontColor",
   "entryFontWeight",
-  // 实验布局批：实验开关与三个入口开关，勾选后子项禁用态/入口立即变化，不必再弹「已保存」
+  // 实验布局批：实验开关与两个入口开关，勾选后子项禁用态/入口立即变化，不必再弹「已保存」
   "experimentalFeaturesEnabled",
   "experimentalPictureHover",
-  "experimentalPictureWall",
-  "experimentalArticleHover",
   "experimentalArticleRows",
   // 图片视图「多图叠加」：开关一按瀑布流当场在「叠成一摞 / 逐张铺开」之间切换，不必弹「已保存」
   "pictureMultiStack",
@@ -851,6 +833,18 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
       if (value === "timeline" || value === "cards") out[key] = value;
       continue;
     }
+    // 图片排布：只认 grid / hover；已下线的 wall、历史 masonry 等脏值丢弃回落 grid。
+    if (key === "pictureLayout") {
+      if (value === "grid" || value === "hover") out[key] = value;
+      continue;
+    }
+    // 文章排布：只认 list / inoreader / rows；已下线的 hover 等脏值丢弃回落 list。
+    if (key === "articleLayout") {
+      if (value === "list" || value === "inoreader" || value === "rows") {
+        out[key] = value;
+      }
+      continue;
+    }
     if (fallback !== undefined && fallback !== null) {
       if (typeof value !== typeof fallback) continue;
       if (isPlainObject(fallback) && isPlainObject(value)) {
@@ -1037,8 +1031,6 @@ export const defaultUISettings: UISettings = {
   articleCoverList: false,
   experimentalFeaturesEnabled: false,
   experimentalPictureHover: false,
-  experimentalPictureWall: false,
-  experimentalArticleHover: false,
   experimentalArticleRows: false,
   cardImageSize: "small",
   cardPreviewLines: 2,
@@ -1387,7 +1379,7 @@ export function useUISettingActions() {
   }, []);
 
   const setPictureLayout = useCallback(
-    (layout: "grid" | "hover" | "wall") => {
+    (layout: "grid" | "hover") => {
       setUISetting("pictureLayout", layout);
     },
     [],
@@ -1501,7 +1493,7 @@ export function useUISettingActions() {
     setUISetting("articleCoverList", cover);
   }, []);
 
-  /** 实验性设置总开关（关 = 四项实验布局入口全隐藏） */
+  /** 实验性设置总开关（关 = 两项实验布局入口全隐藏） */
   const setExperimentalFeaturesEnabled = useCallback((enabled: boolean) => {
     setUISetting("experimentalFeaturesEnabled", enabled);
   }, []);
@@ -1509,16 +1501,6 @@ export function useUISettingActions() {
   /** 实验布局入口：图片 · 悬停大图 */
   const setExperimentalPictureHover = useCallback((enabled: boolean) => {
     setUISetting("experimentalPictureHover", enabled);
-  }, []);
-
-  /** 实验布局入口：图片 · 照片墙 */
-  const setExperimentalPictureWall = useCallback((enabled: boolean) => {
-    setUISetting("experimentalPictureWall", enabled);
-  }, []);
-
-  /** 实验布局入口：文章 · 悬停正文 */
-  const setExperimentalArticleHover = useCallback((enabled: boolean) => {
-    setUISetting("experimentalArticleHover", enabled);
   }, []);
 
   /** 实验布局入口：文章 · 缩略图列表 */
@@ -1746,8 +1728,6 @@ export function useUISettingActions() {
     setArticleCoverList,
     setExperimentalFeaturesEnabled,
     setExperimentalPictureHover,
-    setExperimentalPictureWall,
-    setExperimentalArticleHover,
     setExperimentalArticleRows,
     setCardPreviewLines,
     setEntryFontFamily,

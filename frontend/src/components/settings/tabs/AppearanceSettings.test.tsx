@@ -86,9 +86,8 @@ const uiOverride = vi.hoisted(() => ({
   pictureLayout: undefined as unknown,
   pictureMultiStack: undefined as unknown,
   experimentalFeaturesEnabled: undefined as unknown,
-  experimentalArticleHover: undefined as unknown,
+  experimentalArticleRows: undefined as unknown,
   experimentalPictureHover: undefined as unknown,
-  experimentalPictureWall: undefined as unknown,
   videoLayout: undefined as unknown,
   uiFontFamily: undefined as unknown,
   uiFontFamilyCjk: undefined as unknown,
@@ -172,8 +171,7 @@ vi.mock("@/hooks/useUISettings", async () => {
     notificationBodyOnHover: false,
     experimentalFeaturesEnabled: false,
     experimentalPictureHover: false,
-    experimentalPictureWall: false,
-    experimentalArticleHover: false,
+    experimentalArticleRows: false,
     videoColumns: 4,
     videoLayout: "grid",
     contentPanelBackground: true,
@@ -300,9 +298,8 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     uiOverride.pictureLayout = undefined;
     uiOverride.pictureMultiStack = undefined;
     uiOverride.experimentalFeaturesEnabled = undefined;
-    uiOverride.experimentalArticleHover = undefined;
+    uiOverride.experimentalArticleRows = undefined;
     uiOverride.experimentalPictureHover = undefined;
-    uiOverride.experimentalPictureWall = undefined;
   });
 
   it("外观顶部有「主题 / 阅读 / 视图」三个子标签，默认只显示主题", () => {
@@ -621,7 +618,6 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     const pictureRow = rowOf("appearance_view.picture_layout");
     expect(within(pictureRow).getByText("grid")).toBeTruthy();
     expect(within(pictureRow).queryByText("hover")).toBeNull();
-    expect(within(pictureRow).queryByText("wall")).toBeNull();
     expect(screen.queryByText("appearance_reading.card_image")).toBeNull();
     const row = rowOf("appearance_view.picture_multi_stack");
     expect(row.querySelector('[data-value="on"]')).not.toBeNull();
@@ -655,17 +651,6 @@ describe("AppearanceSettings 设置页精简第二批", () => {
       floatWheel: false,
       hSwipe: false,
     });
-  });
-
-  it("图片 · 照片墙档不显示「多图叠加」，也没有更多细节", () => {
-    uiOverride.pictureLayout = "wall";
-    render(<AppearanceSettings />);
-    clickSubTab("views");
-    clickViewTab("picture");
-    expect(screen.queryByText("appearance_view.picture_multi_stack")).toBeNull();
-    expect(
-      screen.queryByTestId("appearance-view-details-toggle-picture"),
-    ).toBeNull();
   });
 
   it("视频面板：布局常驻；每行视频数在更多细节里；横向列表时隐藏", () => {
@@ -783,46 +768,42 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(within(articleRow).getByText("list")).toBeTruthy();
     expect(within(articleRow).getByText("inoreader")).toBeTruthy();
     expect(within(articleRow).queryByText("rows")).toBeNull();
-    expect(within(articleRow).queryByText("hover")).toBeNull();
     clickViewTab("picture");
     const pictureRow = rowOf("appearance_view.picture_layout");
     expect(within(pictureRow).getByText("grid")).toBeTruthy();
     expect(within(pictureRow).queryByText("hover")).toBeNull();
-    expect(within(pictureRow).queryByText("wall")).toBeNull();
   });
 
-  it("M1 回归：实验关闭时，即使当前正用着 hover/wall，选择器也不泄漏这两个实验入口", () => {
-    uiOverride.articleLayout = "hover";
-    uiOverride.pictureLayout = "wall";
+  it("M1 回归：实验关闭时，即使当前正用着实验档，选择器也不泄漏入口", () => {
+    uiOverride.articleLayout = "rows";
+    uiOverride.pictureLayout = "hover";
     render(<AppearanceSettings />);
     clickSubTab("views");
     const articleRow = rowOf("appearance_view.article_layout");
-    expect(within(articleRow).queryByText("hover")).toBeNull();
+    expect(within(articleRow).queryByText("rows")).toBeNull();
     expect(
       within(articleRow).getByRole("button", { name: "common.more_info" }),
     ).toBeTruthy();
     clickViewTab("picture");
     const pictureRow = rowOf("appearance_view.picture_layout");
+    // 旧实验档关闭后入口仍隐藏；已停用的旧 wall 档由 resolvePictureLayout 归一为 grid
     expect(within(pictureRow).queryByText("hover")).toBeNull();
-    expect(within(pictureRow).queryByText("wall")).toBeNull();
     expect(
       within(pictureRow).getByRole("button", { name: "common.more_info" }),
     ).toBeTruthy();
   });
 
-  it("实验布局批（正向）：总开关与对应子项都打开时，选择器出现 hover/wall 入口", () => {
+  it("实验布局批（正向）：总开关与对应子项都打开时，选择器出现悬停大图 / 缩略图列表入口", () => {
     uiOverride.experimentalFeaturesEnabled = true;
-    uiOverride.experimentalArticleHover = true;
+    uiOverride.experimentalArticleRows = true;
     uiOverride.experimentalPictureHover = true;
-    uiOverride.experimentalPictureWall = true;
     render(<AppearanceSettings />);
     clickSubTab("views");
     const articleRow = rowOf("appearance_view.article_layout");
-    expect(within(articleRow).getByText("hover")).toBeTruthy();
+    expect(within(articleRow).getByText("rows")).toBeTruthy();
     clickViewTab("picture");
     const pictureRow = rowOf("appearance_view.picture_layout");
     expect(within(pictureRow).getByText("hover")).toBeTruthy();
-    expect(within(pictureRow).getByText("wall")).toBeTruthy();
   });
 
   it("分界限随机布局自动联动：外观设置不再暴露任何分界限开关或说明", () => {

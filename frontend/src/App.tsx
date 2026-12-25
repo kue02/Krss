@@ -695,15 +695,9 @@ function AuthenticatedApp() {
     locked: usesMobileDocumentScroll && mobileView === "detail",
   });
 
-  // 28-3：文章视图的「悬停大图」档 —— 未选中条目时整块收起第三栏（用户：
-  // 「默认是不显示第三栏的，我们点击条目之后，第三栏才像 Nextflux 一样推进来」）。
-  // 只作用于 article + hover，其它视图/档位不受影响。
-  const articleLayout = useUISettingKey("articleLayout");
-  const isArticleHoverLayout =
-    contentType === "article" && articleLayout === "hover";
-  /* 实验布局批：正文覆盖第二栏（articleCoverList）+ rows 列表布局。
-     覆盖模式下未选中时第三栏不占位（条目栏吃满，仿 Inoreader 列表模式），
-     选中后正文浮层从方向侧盖住条目栏。 */
+  // 实验布局批：正文覆盖第二栏（articleCoverList）+ rows 列表布局。
+  // 覆盖模式下未选中时第三栏不占位（条目栏吃满，仿 Inoreader 列表模式），
+  // 选中后正文浮层从方向侧盖住条目栏。
   const articleCoverList = useUISettingKey("articleCoverList");
   const isArticleCoverLayout = contentType === "article" && articleCoverList;
   /**
@@ -1814,9 +1808,7 @@ function AuthenticatedApp() {
         list={desktopEntryList}
         content={entryContent}
         showSidebar={showSidebar}
-        hideContent={
-          (isArticleHoverLayout || isArticleCoverLayout) && !selectedEntryId
-        }
+        hideContent={isArticleCoverLayout && !selectedEntryId}
         coverList={isArticleCoverLayout}
         /* 「向下」合列：没有第三栏，正文由列表自己接在末尾（共用一条滚动条） */
         inlineContent={isArticleInlineLayout}
