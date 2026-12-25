@@ -1,0 +1,299 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  buildVideoSession,
+  isMiniSupportedKind,
+  shouldFloatOnDetach,
+  useVideoPlayerStore,
+  type VideoSession,
+} from "./video-player-store";
+
+vi.mock("@/api", () => ({
+  updateEntryReadStatus: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@/hooks/useEntries", () => ({
+  patchEntriesReadStatus: vi.fn(),
+}));
+
+vi.mock("@/components/entry-list/deferred-removal", () => ({
+  deferUnreadRemovals: vi.fn(),
+  patchDeferredEntry: vi.fn(),
+}));
+
+vi.mock("@/hooks/useEntryFeedback", () => ({
+  markReadCompleteOnce: vi.fn(),
+}));
+
+vi.mock("@/hooks/useUISettings", () => ({
+  getUISettings: () => ({}),
+}));
+
+function makeSession(overrides: Partial<VideoSession> = {}): VideoSession {
+  return {
+    entryId: "e1",
+    feedId: "f1",
+    title: "一个视频",
+    feedTitle: "频道",
+    kind: "direct",
+    src: "/api/video/e1",
+    resumeAt: 0,
+    ...overrides,
+  };
+}
+
+describe("纯函数：源类型判定", () => {
+  it("直链、B 站渐进式与 DASH 支持小窗；iframe 不支持", () => {
+    expect(isMiniSupportedKind("direct")).toBe(true);
+    expect(isMiniSupportedKind("bili-progressive")).toBe(true);
+    expect(isMiniSupportedKind("bili-dash")).toBe(true);
+    expect(isMiniSupportedKind("iframe")).toBe(false);
+  });
+
+  it("只有手动点播 + 正在播放 + 源类型支持才在离开时升起小窗", () => {
+    expect(
+      shouldFloatOnDetach({ manual: true, playing: true, kind: "direct" }),
+    ).toBe(true);
+    // 悬停预览：未标记手动 → 不升起
+    expect(
+      shouldFloatOnDetach({ manual: false, playing: true, kind: "direct" }),
+    ).toBe(false);
+    // 手动暂停后离开 → 不升起
+    expect(
+      shouldFloatOnDetach({ manual: true, playing: false, kind: "direct" }),
+    ).toBe(false);
+    // DASH 现在也支持跟随；iframe 即使手动在播也不接管
+    expect(
+      shouldFloatOnDetach({ manual: true, playing: true, kind: "bili-dash" }),
+    ).toBe(true);
+    expect(
+      shouldFloatOnDetach({ manual: true, playing: true, kind: "iframe" }),
+    ).toBe(false);
+  });
+});
+
+describe("视频小窗 store 状态机", () => {
+  beforeEach(() => {
+    useVideoPlayerStore.getState().close();
+  });
+
+  it("挂载新会话：详情打开、未升起小窗，返回续播位置 0", () => {
+    const resumeAt = useVideoPlayerStore
+      .getState()
+      .attachDetail(makeSession(), "video");
+    expect(resumeAt).toBe(0);
+    const state = useVideoPlayerStore.getState();
+    expect(state.detailOpen).toBe(true);
+    expect(state.floating).toBe(false);
+    expect(state.session?.entryId).toBe("e1");
+  });
+
+  it("手动点播后正在播放再离开：升起小窗并保留当前进度", () => {
+    useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportTimeUpdate(12.5, 120);
+
+    useVideoPlayerStore.getState().detachDetail();
+
+    const state = useVideoPlayerStore.getState();
+    expect(state.floating).toBe(true);
+    expect(state.detailOpen).toBe(false);
+    expect(state.session?.entryId).toBe("e1");
+    expect(state.session?.resumeAt).toBeCloseTo(12.5);
+    expect(state.currentTime).toBeCloseTo(12.5);
+  });
+
+  it("悬停静音预览（未手动点播）离开：不升起小窗并清空会话", () => {
+    useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
+    // 预览自动起播，但没有 markManual
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportTimeUpdate(3, 120);
+
+    useVideoPlayerStore.getState().detachDetail();
+
+    const state = useVideoPlayerStore.getState();
+    expect(state.floating).toBe(false);
+    expect(state.session).toBeNull();
+  });
+
+  it("手动点播但已暂停再离开：不升起无播放的小窗", () => {
+    useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportPause();
+
+    useVideoPlayerStore.getState().detachDetail();
+
+    expect(useVideoPlayerStore.getState().floating).toBe(false);
+    expect(useVideoPlayerStore.getState().session).toBeNull();
+  });
+
+  it("iframe 源即使手动在播也不升起小窗；DASH 可以跟随", () => {
+    // iframe：不升起
+    useVideoPlayerStore.getState().close();
+    useVideoPlayerStore
+      .getState()
+      .attachDetail(makeSession({ kind: "iframe" }), "video");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().detachDetail();
+    expect(useVideoPlayerStore.getState().floating).toBe(false);
+    expect(useVideoPlayerStore.getState().session).toBeNull();
+
+    // DASH：手动在播可以升起，并把 MPD 带到小窗会话
+    useVideoPlayerStore.getState().close();
+    useVideoPlayerStore
+      .getState()
+      .attachDetail(makeSession({ kind: "bili-dash", mpd: '<MPD/>' }), "video");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().detachDetail();
+    const dashState = useVideoPlayerStore.getState();
+    expect(dashState.floating).toBe(true);
+    expect(dashState.session?.mpd).toBe('<MPD/>');
+  });
+
+  it("悬停预览开始清掉手动标记：之后自动起播切走不会误升起小窗", () => {
+    useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
+    // 先手动点播、暂停，再触发悬停静音预览（清 manual），预览自动起播
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPause();
+    useVideoPlayerStore.getState().clearManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportTimeUpdate(4, 120);
+
+    useVideoPlayerStore.getState().detachDetail();
+
+    const state = useVideoPlayerStore.getState();
+    expect(state.floating).toBe(false);
+    expect(state.session).toBeNull();
+  });
+
+  it("切清晰度自动续播不清手动标记：再次切走仍能升起小窗", () => {
+    useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    // 切清晰度 reload：播放状态上报保持，manual 不被清
+    useVideoPlayerStore.getState().reportPause();
+    useVideoPlayerStore.getState().reportPlay();
+
+    useVideoPlayerStore.getState().detachDetail();
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+  });
+
+  it("小窗接管时打开另一条视频：旧会话被替换", () => {
+    useVideoPlayerStore.getState().attachDetail(makeSession({ entryId: "e1" }), "video");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().detachDetail();
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    const resumeAt = useVideoPlayerStore
+      .getState()
+      .attachDetail(makeSession({ entryId: "e2" }), "video");
+    expect(resumeAt).toBe(0);
+    const state = useVideoPlayerStore.getState();
+    expect(state.session?.entryId).toBe("e2");
+    expect(state.floating).toBe(false);
+    expect(state.detailOpen).toBe(true);
+  });
+
+  it("回到同一视频详情：小窗让位合并，返回记录的续播位置", () => {
+    useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportTimeUpdate(20, 120);
+    useVideoPlayerStore.getState().detachDetail();
+
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    const resumeAt = useVideoPlayerStore
+      .getState()
+      .attachDetail(makeSession(), "video");
+    expect(resumeAt).toBeCloseTo(20);
+    const state = useVideoPlayerStore.getState();
+    expect(state.floating).toBe(false);
+    expect(state.detailOpen).toBe(true);
+  });
+
+  it("resumeFor 仅对同一正在接管的条目返回续播位置", () => {
+    useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportTimeUpdate(15, 120);
+    useVideoPlayerStore.getState().detachDetail();
+
+    expect(useVideoPlayerStore.getState().resumeFor("e1")).toBeCloseTo(15);
+    expect(useVideoPlayerStore.getState().resumeFor("e2")).toBeNull();
+
+    // 合并回详情后不再提供续播位置
+    useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
+    expect(useVideoPlayerStore.getState().resumeFor("e1")).toBeNull();
+  });
+
+  it("setSource / setDash / reportKind 回填媒体地址、MPD 与源类型", () => {
+    useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
+    useVideoPlayerStore.getState().setSource("/api/video/e1?token=abc");
+    expect(useVideoPlayerStore.getState().session?.src).toBe(
+      "/api/video/e1?token=abc",
+    );
+    useVideoPlayerStore.getState().setDash("<MPD/>");
+    expect(useVideoPlayerStore.getState().session?.mpd).toBe("<MPD/>");
+    useVideoPlayerStore.getState().reportKind("bili-dash");
+    expect(useVideoPlayerStore.getState().session?.kind).toBe("bili-dash");
+  });
+
+  it("播完 reportEnded：清空会话并上报读完", () => {
+    useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportEnded();
+
+    const state = useVideoPlayerStore.getState();
+    expect(state.session).toBeNull();
+    expect(state.floating).toBe(false);
+    expect(state.playing).toBe(false);
+  });
+
+  it("close 清空会话并停止接管", () => {
+    useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().detachDetail();
+    useVideoPlayerStore.getState().close();
+
+    const state = useVideoPlayerStore.getState();
+    expect(state.session).toBeNull();
+    expect(state.floating).toBe(false);
+    expect(state.manual).toBe(false);
+  });
+});
+
+describe("buildVideoSession", () => {
+  it("从 Entry / Feed 构造会话描述", () => {
+    const entry = {
+      id: "e9",
+      feedId: "f9",
+      title: "  标题  ",
+      url: "https://x.com/a.mp4",
+    } as never;
+    const feed = { title: "  频道  " } as never;
+    const session = buildVideoSession({
+      entry,
+      feed,
+      kind: "direct",
+      src: "/v/e9",
+      poster: "/p.jpg",
+    });
+    expect(session).toMatchObject({
+      entryId: "e9",
+      feedId: "f9",
+      title: "标题",
+      feedTitle: "频道",
+      kind: "direct",
+      src: "/v/e9",
+      poster: "/p.jpg",
+      resumeAt: 0,
+    });
+  });
+});
