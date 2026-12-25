@@ -377,6 +377,12 @@ var (
 // reserveFreeTranslateSlot 抢占一个全局免费翻译并发槽：ctx 取消或等待超时都会放弃，
 // 保证后台预载（context.Background）也不会无限排队。
 func reserveFreeTranslateSlot(ctx context.Context) error {
+	// 先非阻塞抢一次，避免槽位与超时定时器同时就绪时 select 随机选到 timer.C 的伪 busy。
+	select {
+	case freeTranslateSlots <- struct{}{}:
+		return nil
+	default:
+	}
 	timer := time.NewTimer(freeTranslateGateWaitTimeout)
 	defer timer.Stop()
 	select {

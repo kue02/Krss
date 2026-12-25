@@ -1027,8 +1027,6 @@ func TestTranslateFreeTextGated_SharedGlobalLimit(t *testing.T) {
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
-	// 断言失败提前退出时也必须释放额度，避免毒化后续测试。
-	t.Cleanup(releaseAll)
 	restore := service.SetFreeTranslateTextFuncForTest(func(ctx context.Context, _ *http.Client, _ []string, _, _ string) (string, string, error) {
 		cur := active.Add(1)
 		for {
@@ -1045,6 +1043,9 @@ func TestTranslateFreeTextGated_SharedGlobalLimit(t *testing.T) {
 		return "译文", "google", nil
 	})
 	t.Cleanup(restore)
+	// 断言失败提前退出时也必须释放额度，避免毒化后续测试。
+	// 注册顺序在 restore 之后：LIFO 先 releaseAll 再恢复真实翻译函数，阻塞中的 goroutine 不会调到真实调度器。
+	t.Cleanup(releaseAll)
 
 	const callers = 6
 	errCh := make(chan error, callers)
