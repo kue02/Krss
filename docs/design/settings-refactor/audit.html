@@ -174,18 +174,18 @@
     <span class="dot"></span>
     <span>草图 A · 筛选清单</span>
     <span class="spacer"></span>
-    <span class="tnum">2026-12-25 · 第一 / 二 / 三批已拍板 · 子树实施</span>
+    <span class="tnum">2026-12-25 · 第一 / 二 / 三 / 四批已拍板 · 子树实施</span>
   </div>
 
   <h1>先筛选：哪些删、哪些并、哪些收起来</h1>
   <p class="lead">
     目标只有一个：<b>让设置页更少、更短、更直白</b>。这一页只回答“留下什么、去掉什么、挪到哪里”，
     不写最终视觉。筛选确认后，再看草图 B（最终样式）。所有「现在」的数字来自 main（<code>e58607d7</code>，初版草图基线）
-    在 1440×900 下的实测滚动高度；第三批基于 main <code>40184291</code>（第二批及验收修复已合入）。
+    在 1440×900 下的实测滚动高度；第三批基于 main <code>40184291</code>（第二批及验收修复已合入）；第四批接在第三批集合树 <code>87fb07b8</code> 上继续，仍未合 main。
   </p>
 
   <div class="decision" id="decision">
-    <div class="dh"><span class="tag ok">k 已拍板</span><b>第一 / 二 / 三批 · 已实施（2026-12-25）</b><span>第一批基线 <code>c74d9faf</code> · 第二批基线 <code>de91e9b5</code> · 第三批基线 <code>40184291</code> · 隔离子树</span></div>
+    <div class="dh"><span class="tag ok">k 已拍板</span><b>第一 / 二 / 三 / 四批 · 已实施（2026-12-25）</b><span>第一批基线 <code>c74d9faf</code> · 第二批基线 <code>de91e9b5</code> · 第三批基线 <code>40184291</code> · 第四批基线 <code>87fb07b8</code> · 隔离子树</span></div>
     <ul>
       <li><span class="strike">通知视图只留新样式：删旧样式全套、顶栏 / 移动端切换入口、<code>notificationCardStyle</code>、通知「长贴自动展开」与「折叠行数」；<b>正文显示位置保留并并入新样式</b>（时间轴与卡片流都支持卡片内 / 悬停浮块两档）</span></li>
       <li><span class="strike">「预载并发数」统一固定为 <b>5</b> 后删除设置项（默认值 / 回退值 / 预载与列表翻译并发全部统一为 5）</span></li>
@@ -196,13 +196,16 @@
       <li><span class="strike"><b>第三批</b> · 清理缓存 5 个独立按钮 → 1 个「清理缓存…」按钮 + 弹层（5 项复选 + 一次确认，未选禁用确认；逐接口成功 / 失败 / loading；两个保留期天数仍留外层）</span></li>
       <li><span class="strike"><b>第三批</b> · 「视图切换样式」+「滑动方式」合到同一张「视图切换」卡；滑动方式仅经典样式显示（面板隐藏非禁用），切回经典恢复上次选项；设置键与语义不变</span></li>
       <li><span class="strike"><b>第三批</b> · 侧栏 9 标签按用途分 3 组 + 11px 灰字组标题：<b>偏好</b>（外观 / 通用 / AI）· <b>内容</b>（订阅与文件夹 / 自动化 / 插件）· <b>系统</b>（网络 / 高级 / 关于与数据）；<code>SETTINGS_TAB_ORDER</code>、切换顺序、页面标题、深链解析与视觉顺序一致</span></li>
+      <li><span class="strike"><b>第四批</b> · 通用页「高级」默认折叠为一行摘要「高级：导出目录 / 备用 User-Agent」（整行可点、aria-expanded、右侧 chevron），展开保留原输入 / 保存 / 脏检测，折叠不丢未保存输入</span></li>
+      <li><span class="strike"><b>第四批</b> · AI 设置页顶部通栏子标签「模型 / 行为」（固定头区 + 独立滚动正文）；「模型」页保留提供商 + 分场景模型归位；「行为」页保留 5 行核心，<b>高级选项 / 文本朗读 / 阅读画像 / 质量打分预览</b> 4 组默认折叠为摘要卡，保存 / 自动保存 / 脏检测全部保留</span></li>
+      <li><span class="strike"><b>第四批</b> · 网络页：智能代理记忆改为摘要行「已记住 N 个域名 · 按域记住直连 / 代理结论」+「查看」弹层 +「清空记忆」；代理配置无论启用与否默认摘要折叠（类型 · 主机:端口 · 已保存 / 未保存），展开保留原编辑 / 测试 / 保存与收起按钮；代理规则组不动（第一批）</span></li>
       <li><span class="strike">合并「订阅」+「文件夹」为「订阅与文件夹」标签，顶部分段切换「订阅源 / 文件夹」；旧 <code>feeds</code> / <code>folders</code> 深链落到对应分段</span></li>
       <li><span class="strike">合并「按来源覆盖」+「域名代理规则」为同一张「代理规则」卡（按来源覆盖入口 + 域名规则列表 + 添加规则）</span></li>
       <li><span class="strike"><b>第二批</b> · 外观 5188px 单页 → 3 个子标签「主题 / 阅读 / 视图」，顶部全宽分段切换</span></li>
       <li><span class="strike"><b>第二批</b> · 按视图设置：6 张堆叠卡 → 视图分段条 + 单面板 +「更多细节」折叠（默认收起）；通知「正文显示位置」放在常驻行，不埋进细节</span></li>
       <li><span class="strike"><b>第二批</b> · 分类视图 / 文章工具栏 → 一行入口弹层编辑；移动端样式 → 阅读子标签内折叠卡（默认收起）</span></li>
       <li><span class="strike"><b>第二批</b> · 图二 4 个保留项落位：代码块行号 / 引文样式 / 第一栏订阅外观 → 外观 · 阅读；实验性设置（原 ×5，第三批精简为 ×3：总开关 + 悬停大图 + 缩略图列表）→ 高级原位（减少动态效果也留在阅读）</span></li>
-      <li><span class="tag pending">未做 · 待拍板</span> 通用 · 高级 / AI / 网络 / 高级 / 数据 MCP 摘要收拢；圆角三合一；其余死键清理（实验性设置仅保留总开关 + 悬停大图 + 缩略图列表；圆角仍待拍板）</li>
+      <li><span class="tag pending">未做 · 待拍板</span> 高级（刷新历史 / 拉取折叠） / 数据 MCP 摘要收拢；圆角三合一；其余死键清理（实验性设置仅保留总开关 + 悬停大图 + 缩略图列表；圆角与数据 MCP 摘要仍待拍板）</li>
     </ul>
     <div class="legend">
       <span class="lg"><span class="tag del">删除 · 已确认</span> 已拍板删除 / 已实施，原文画删除线</span>
@@ -220,7 +223,7 @@
     </div>
     <div class="stat">
       <div class="num tnum">5188<small>px → 3 子标签</small></div>
-      <div class="lbl">第二批已实施：外观拆成「主题 / 阅读 / 视图」；按视图设置 6 卡 → 视图分段条 + 单面板 +「更多细节」折叠</div>
+      <div class="lbl">第二批已实施：外观拆成「主题 / 阅读 / 视图」；按视图设置 6 卡 → 视图分段条 + 单面板 +「更多细节」折叠；第四批已实施：AI 3060px 单页 → 「模型 / 行为」2 子标签 + 行为页 4 组折叠</div>
     </div>
     <div class="stat">
       <div class="num tnum">6<small>项删除（已拍板）</small></div>
@@ -228,7 +231,7 @@
     </div>
     <div class="stat">
       <div class="num tnum">6 → 5<small>组已确认合并</small></div>
-      <div class="lbl">已实施：订阅 + 文件夹、代理规则（第一批）；数据控制 + 关于 →「关于与数据」、清理缓存 5 → 1、视图切换样式 + 滑动方式同卡（第三批）；仅圆角三合一待拍板；收拢已实施外观三子标签、按视图单面板、分类视图 / 文章工具栏 / 移动端样式 3 处及侧栏 3 组</div>
+      <div class="lbl">已实施：订阅 + 文件夹、代理规则（第一批）；数据控制 + 关于 →「关于与数据」、清理缓存 5 → 1、视图切换样式 + 滑动方式同卡（第三批）；仅圆角三合一待拍板；收拢已实施外观三子标签、按视图单面板、分类视图 / 文章工具栏 / 移动端样式 3 处、侧栏 3 组（第二 / 三批）及通用 · 高级、AI 子标签与 4 组折叠、网络记忆摘要弹层 / 代理配置摘要折叠 3 处（第四批）</div>
     </div>
   </div>
 
@@ -395,9 +398,9 @@
         <tr><td><span class="strike">分类视图</span> <span class="tag ok">已实施</span></td><td class="dim"><span class="strike">外观页底部整块拖拽 chips</span></td><td><span class="strike">一行「N 个分类 · 拖拽排序 / 隐藏」（默认 8 个）→ 点开弹层编辑</span></td><td><span class="tag ok">已实施</span></td></tr>
         <tr><td><span class="strike">文章工具栏</span> <span class="tag ok">已实施</span></td><td class="dim"><span class="strike">外观页底部 11 项 × 3 档的拖拽清单</span></td><td><span class="strike">一行「拖拽排序 · 11 项」→ 点开弹层编辑</span></td><td><span class="tag ok">已实施</span></td></tr>
         <tr><td><span class="strike">移动端样式</span> <span class="tag ok">已实施</span></td><td class="dim"><span class="strike">外观页一整张卡（3 行）</span></td><td><span class="strike">阅读子标签内折叠卡，默认收起（桌面端不占视线）</span></td><td><span class="tag ok">已实施</span></td></tr>
-        <tr><td>通用 · 高级</td><td class="dim">导出目录 + 备用 UA 直接铺开</td><td>默认折叠为一行「高级：导出目录 / 备用 User-Agent」<span class="sub"><span class="tag pending">待拍板</span> 本轮不做，保持原样</span></td><td><span class="tag pending">待拍板</span> <span class="tag fold">收拢</span></td></tr>
-        <tr><td>AI</td><td class="dim">3060px 单页：提供商、行为、画像、分场景、朗读、打分预览全堆一起</td><td>子标签「模型 / 行为」；行为页保留 5 行核心，<b>高级 4 项、文本朗读、阅读画像、质量打分预览</b>折叠；分场景模型归「模型」<span class="sub"><span class="tag pending">待拍板</span> 本轮不做，保持原样</span></td><td><span class="tag pending">待拍板</span> <span class="tag fold">收拢</span></td></tr>
-        <tr><td>网络</td><td class="dim">1703px；智能代理记忆直接列出 77 个域名</td><td>一行「已记住 77 个域名 · 查看 / 清空」→ 弹层；代理配置沿用摘要折叠；代理规则合并成一组<b>（第一批已实施）</b><span class="sub"><span class="tag pending">待拍板</span> 记忆摘要 / 配置折叠本轮不做，保持原样</span></td><td><span class="tag pending">待拍板</span> <span class="tag fold">收拢</span></td></tr>
+        <tr><td><span class="strike">通用 · 高级</span> <span class="tag ok">已实施</span></td><td class="dim"><span class="strike">导出目录 + 备用 UA 直接铺开</span></td><td><span class="strike">默认折叠为一行「高级：导出目录 / 备用 User-Agent」，展开保留输入 / 保存 / 脏检测，折叠不丢未保存草稿</span><span class="sub"><span class="tag ok">已实施 · 第四批</span></span></td><td><span class="tag ok">已实施</span> <span class="tag fold">收拢</span></td></tr>
+        <tr><td><span class="strike">AI</span> <span class="tag ok">已实施</span></td><td class="dim"><span class="strike">3060px 单页：提供商、行为、画像、分场景、朗读、打分预览全堆一起</span></td><td><span class="strike">子标签「模型 / 行为」；行为页保留 5 行核心，<b>高级 4 项、文本朗读、阅读画像、质量打分预览</b>折叠；分场景模型归「模型」</span><span class="sub"><span class="tag ok">已实施 · 第四批</span> 固定头区 + 独立滚动正文；4 组折叠默认收起并带摘要；自动保存 / 脏检测保留</span></td><td><span class="tag ok">已实施</span> <span class="tag fold">收拢</span></td></tr>
+        <tr><td><span class="strike">网络</span> <span class="tag ok">已实施</span></td><td class="dim"><span class="strike">1703px；智能代理记忆直接列出 77 个域名</span></td><td><span class="strike">一行「已记住 N 个域名 · 按域记住直连 / 代理结论」+「清空记忆 / 查看」→ 弹层列出域名与直连 / 代理；代理配置无论启用与否默认摘要折叠（类型 · 主机:端口 · 已保存 / 未保存），展开保留编辑 / 测试 / 保存</span><span class="sub"><span class="tag ok">已实施 · 第四批</span> 记忆摘要弹层 + 代理配置摘要折叠已实施；代理规则组第一批已实施</span></td><td><span class="tag ok">已实施</span> <span class="tag fold">收拢</span></td></tr>
         <tr><td>高级</td><td class="dim">自动刷新历史 20 条直接铺开 + 拉取 4 个字段</td><td>历史收成「最近一次 今天 15:19 · 新增 2 / 失败 9 · 查看」；拉取 4 项折叠；域名限速保留<span class="sub"><span class="tag pending">待拍板</span> 本轮不做，保持原样</span></td><td><span class="tag pending">待拍板</span> <span class="tag fold">收拢</span></td></tr>
         <tr><td>数据 → 关于与数据 <span class="sub"><span class="tag ok">第三批部分实施</span></span></td><td class="dim">1992px；MCP 长表单直接铺开</td><td><span class="strike">合并为「关于与数据」标签 + 清理缓存 5 → 1 个「清理缓存…」按钮 + 弹层</span>（均已实施：数据控制 + 关于合并为「关于与数据」、旧深链兼容、清理缓存弹层改完）；<b>MCP 摘要待拍板</b>，本轮保持原样直接铺开（MCP 区随备份原样保留）<span class="sub"><span class="tag pending">MCP 摘要待拍板</span> 不画整体删除线</span></td><td><span class="tag ok">已实施</span> <span class="tag pending">MCP 摘要待拍板</span></td></tr>
       </tbody>
@@ -406,6 +409,7 @@
     <p class="note">
       <span class="strike"><span class="tag ok">已实施 · 第三批</span> 侧栏 9 个标签按用途分 3 组：组标题用 11px 灰字：<b>偏好</b>（外观 / 通用 / AI）· <b>内容</b>（订阅与文件夹 / 自动化 / 插件）· <b>系统</b>（网络 / 高级 / 关于与数据）。</span>
       组标题不可点选；<code>SETTINGS_TAB_ORDER</code>、tab 切换顺序、页面标题与深链解析均与视觉顺序一致；桌面侧栏与移动端选择器同序验证。
+      第四批已实施：通用 · 高级默认折叠；AI「模型 / 行为」子标签 + 行为页 4 组默认折叠；网络智能代理记忆摘要行 + 查看弹层、代理配置摘要折叠。未拍板的圆角三合一、数据 MCP 摘要保持原样。
     </p>
   </section>
 
@@ -423,8 +427,8 @@
         </ul>
       </div>
       <div>
-        <div class="k">调整后 · 已实施三批 + 后续待拍板</div>
-        <div class="h">已实施三批 · 其余子页约 1 屏待拍板</div>
+        <div class="k">调整后 · 已实施四批 + 后续待拍板</div>
+        <div class="h">已实施四批 · 剩余高级 / MCP 摘要与圆角待拍板</div>
         <ul>
           <li>外观 <b>3 个子标签</b>：主题 / 阅读 / 视图 — <b>已实施（第二批）</b>；按视图设置改分段条 + 单面板 +「更多细节」 — <b>已实施（第二批）</b></li>
           <li>分类视图 / 文章工具栏 → 一行入口弹层；移动端样式 → 折叠卡 — <b>已实施（第二批）</b></li>
@@ -432,7 +436,8 @@
           <li>图二保留项已落位：代码块行号 / 引文样式 / 第一栏订阅外观 → 外观 · 阅读；实验性设置（原 <b>×5 → ×3</b>：总开关 + 悬停大图 + 缩略图列表；照片墙布局 / 悬停正文已移除）留高级原位 — <b>已实施（第三批）</b></li>
           <li>标签 <b>11 → 9</b>：订阅 + 文件夹（第一批）；数据控制 + 关于 →「关于与数据」、侧栏 3 组（偏好 / 内容 / 系统）+ 11px 灰字组标题（第三批）</li>
           <li>清理缓存 <b>5 → 1 个按钮 + 弹层</b>（5 复选一次确认）；视图切换样式 + 滑动方式合到同卡、滑动方式仅经典显示 — <b>已实施（第三批）</b></li>
-          <li>待拍板：AI 模型 / 行为拆分与折叠、网络记忆摘要 / 配置折叠、高级历史与拉取折叠、数据 MCP 摘要、通用 · 高级折叠、圆角三合一；其余死键清理</li>
+          <li>通用 · 高级 → 默认折叠一行摘要，展开保留输入 / 保存；AI <b>3060px 单页 → 「模型 / 行为」2 子标签</b> + 行为页 4 组默认折叠；网络智能代理记忆 → 摘要行 + 查看弹层，代理配置默认摘要折叠（已保存 / 未保存） — <b>已实施（第四批）</b></li>
+          <li>待拍板：高级历史与拉取折叠、数据 MCP 摘要、圆角三合一；其余死键清理</li>
           <li>第一批已落地：标签 11 → 10（订阅 + 文件夹）；代理规则合并成 1 张卡；通知只留新样式 + 预载并发固定 5</li>
         </ul>
       </div>
@@ -452,14 +457,14 @@
         <span class="resolved"><b>已拍板并实施：</b>订阅 + 文件夹合并为「订阅与文件夹」（第一批，11 → 10）；数据控制 + 关于合并为「关于与数据」（第三批，10 → 9），旧 <code>data</code> / <code>about</code> 深链落到这一页；侧栏 9 标签按 3 组重排并加 11px 灰字组标题（偏好 / 内容 / 系统），<code>SETTINGS_TAB_ORDER</code> 与视觉顺序一致。<b>最终 11 → 9 已达成。</b></span>
       </li>
       <li><span class="strike"><b>按视图设置换形态</b>：6 张卡全铺开改成「视图分段条 + 单面板 + 更多细节折叠」</span> <span class="tag ok">已解决 · 第二批已实施</span>
-        <span class="resolved"><b>已拍板并实施：</b>6 视图分段条 + 单面板 +「更多细节」折叠（默认收起、切换视图自动收起）；通知「正文显示位置」放常驻行；分类视图 / 文章工具栏收成入口弹层，移动端样式收成默认收起折叠卡。第三批已实施：数据控制 + 关于合并为「关于与数据」、清理缓存 5 → 1 个按钮 + 弹层、视图切换同卡（滑动方式仅经典显示）、侧栏 3 组；实验性设置 ×5 → ×3（移除照片墙 / 悬停正文）。未做待拍板：通用 · 高级 / AI / 网络 / 高级 / 数据 MCP 摘要收拢、圆角三合一、其余死键清理。</span>
+        <span class="resolved"><b>已拍板并实施：</b>6 视图分段条 + 单面板 +「更多细节」折叠（默认收起、切换视图自动收起）；通知「正文显示位置」放常驻行；分类视图 / 文章工具栏收成入口弹层，移动端样式收成默认收起折叠卡。第三批已实施：数据控制 + 关于合并为「关于与数据」、清理缓存 5 → 1 个按钮 + 弹层、视图切换同卡（滑动方式仅经典显示）、侧栏 3 组；实验性设置 ×5 → ×3（移除照片墙 / 悬停正文）。第四批已实施：通用 · 高级折叠、AI 模型 / 行为子标签与 4 组折叠、网络智能代理记忆摘要弹层 + 代理配置摘要折叠。未做待拍板：高级刷新历史 / 拉取折叠、数据 MCP 摘要收拢、圆角三合一、其余死键清理。</span>
       </li>
     </ol>
   </section>
 
   <footer>
-    <span>草图 A · 2026-12-25 更新：第一批（基线 c74d9faf）、第二批（基线 de91e9b5）与第三批（基线 40184291，集合树 integration/settings-batch3-20261225）已拍板项在隔离子树实施并标删除线 / 已实施；未拍板项保持原样等待决定。草图 B 为最终样式参考（ToneNote / Tone UI 风格）。</span>
-    <span class="tnum">原始高度基于 main e58607d7 · ego-browser 1440×900 实测 · 第一批基线 c74d9faf · 第二批基线 de91e9b5 · 第三批基线 40184291</span>
+    <span>草图 A · 2026-12-25 更新：第一批（基线 c74d9faf）、第二批（基线 de91e9b5）已合 main；第三批（基线 40184291）与第四批（基线 87fb07b8）仍在集合树 integration/settings-batch3-20261225，未合 main。已拍板项在隔离子树实施并标删除线 / 已实施；未拍板项保持原样等待决定。草图 B 为最终样式参考（ToneNote / Tone UI 风格）。</span>
+    <span class="tnum">原始高度基于 main e58607d7 · ego-browser 1440×900 实测 · 第一批基线 c74d9faf · 第二批基线 de91e9b5 · 第三批基线 40184291 · 第四批基线 87fb07b8</span>
   </footer>
 </main>
 </body>
