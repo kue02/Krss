@@ -13,7 +13,6 @@ import type { ContentType } from "@/types/api";
 import type { ScrollMarkReadTiming } from "@/components/entry-list/useScrollMarkRead";
 import type { ReadDecision } from "@/lib/read-decision";
 import type {
-  TimelineCollapse,
   TimelineGranularity,
   TimelineTimeBasis,
 } from "@/lib/timeline-model";
@@ -40,9 +39,8 @@ export type ScrollReadOverride = "inherit" | "on" | "off";
 export type ScrollReadMode = "off" | "on" | "perView";
 export type ViewFlags = Record<ContentType, boolean>;
 export type ViewScrollRead = Record<ContentType, ScrollReadOverride>;
-/** 第十五批：通知视图时间线的两个按视图设置（粒度 / 折叠行数） */
+/** 第十五批：通知视图时间线的按视图设置（粒度） */
 export type ViewTimelineGranularity = Record<ContentType, TimelineGranularity>;
-export type ViewTimelineCollapse = Record<ContentType, TimelineCollapse>;
 /** 26-2：通知视图时间线的时间基准（发布时间 / 抓取时间），默认发布时间 = 现状 */
 export type ViewTimelineTimeBasis = Record<ContentType, TimelineTimeBasis>;
 export type QuoteStyle = "block" | "divider" | "card";
@@ -63,8 +61,6 @@ export type ArticleLayout = "list" | "inoreader" | "rows" | "hover";
  *   cards    = 卡片流（日期分组 + 单列/宽屏两列轻卡片）
  */
 export type NotificationLayout = "timeline" | "cards";
-/** 通知卡片样式：classic = 目前的摘要 + 展开全文；modern = 只显示标题 + 一句话摘要 + 居中「展开 ▾」 */
-export type NotificationCardStyle = "classic" | "modern";
 
 /**
  * 文章视图正文面板的推入方向（对所有文章布局生效，含 hover）：
@@ -278,16 +274,15 @@ interface UISettings {
   /** 29-4：悬停大图档「多图切换」的三个触发开关（默认只开行上滚轮） */
   hoverMultiImage: HoverMultiImageConfig;
   /**
-   * 29-1（用户 2026-09-25）：通知视图的正文放哪儿。
-   *  false（默认）= 现在这样：卡片里带正文预览 + 展开/收起；
-   *  true = 卡片只留「来源行 + 标题」，正文改成鼠标悬浮时弹浮块显示。
-   * 两种档的时间线骨架（中轴、时间戳、节点、日期分段、单栏/交替）完全一致。
+   * 29-1（用户 2026-09-25，2026-12-25 并入新样式）：通知视图的正文放哪儿。
+   *  false（默认）= 卡片内：点展开箭头就地展开正文；
+   *  true = 悬停浮块：卡片只留「来源行 + 标题」，正文改成鼠标悬浮时弹浮块显示
+   *  （触屏 / coarse pointer 仍按卡片内展开兜底）。
+   * 两种档的时间线/卡片流骨架完全相同。
    */
   notificationBodyOnHover: boolean;
   /** 通知视图排布：timeline = 时间轴（默认）；cards = 卡片流。 */
   notificationLayout: NotificationLayout;
-  /** 通知卡片样式：classic = 目前的样式（默认）；modern = 新样式（只显示标题） */
-  notificationCardStyle: NotificationCardStyle;
   /**
    * 文章视图第二栏的排布：
    *  list = 传统三栏（默认）；inoreader = 列表（图片悬停大图去掉悬停，静态行）；
@@ -370,8 +365,6 @@ interface UISettings {
    * @deprecated 2026-12-24 设置项已移除：进视口预载恒开。保留键仅用于旧包同步兼容。
    */
   entryPrefetch: boolean;
-  /** 预载并发上限（1–5，默认 3）；一屏几十条不能同时打出去 */
-  entryPrefetchConcurrency: number;
   /**
    * 正文 iframe 视频的额外白名单站点（域名或完整 URL）。
    * 内置 bilibili / YouTube / Wistia 已在代码里，这里只放用户自己加的小站。
@@ -382,8 +375,8 @@ interface UISettings {
    * 关掉 = 回到「域名 + ↗」外链药丸，完全不加载第三方 iframe。
    */
   iframeUnknownClickToLoad: boolean;
-  /** 社交媒体视图里，长贴是否默认展开（不折叠） */
-  expandLongByView: ViewFlags;
+  /** 社交媒体视图里，长贴是否默认展开（不折叠）；通知视图已固定为新样式（无长贴自动展开） */
+  expandLongByView: Partial<ViewFlags>;
   /**
    * 第一栏（订阅栏）与第二栏之间那条分界限，在哪些视图里显示。
    * 用户 2026-09-18 要求：可以按视图关掉（例如图片/社交媒体视图里不显示）。
@@ -482,11 +475,6 @@ interface UISettings {
    * 放在 ByView 家族里是为了和「按视图设置」其他项同一套存储（只有 notification 会用到）。
    */
   timelineGranularityByView: ViewTimelineGranularity;
-  /**
-   * 第十五批（15-3/15-5）：通知视图卡片的**折叠行数**（1/2/3/全文），默认 2 行。
-   * 注意：**没有「切回列表」这一项** —— 通知视图只有时间线这一种形态（用户定案）。
-   */
-  timelineCollapseByView: ViewTimelineCollapse;
   /**
    * 26-2：通知视图时间线的**时间基准**（发布时间 / 抓取时间），默认发布时间。
    * 放在 ByView 家族里是为了和「按视图设置」其他项同一套存储（只有 notification 会用到）。
@@ -634,7 +622,6 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "pictureLayout",
   "articleLayout",
   "notificationLayout",
-  "notificationCardStyle",
   "articlePushDirection",
   "articleCoverList",
   // 正文字体颜色 / 加粗色 / 字重：改动在阅读区当场可见，不必弹「已保存」
@@ -859,11 +846,6 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
       }
       continue;
     }
-    // 通知样式：只认 classic / modern，脏值丢弃回落默认 classic。
-    if (key === "notificationCardStyle") {
-      if (value === "classic" || value === "modern") out[key] = value;
-      continue;
-    }
     // 通知排布：只认 timeline / cards，脏值丢弃回落默认 timeline。
     if (key === "notificationLayout") {
       if (value === "timeline" || value === "cards") out[key] = value;
@@ -872,7 +854,10 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
     if (fallback !== undefined && fallback !== null) {
       if (typeof value !== typeof fallback) continue;
       if (isPlainObject(fallback) && isPlainObject(value)) {
-        out[key] = { ...fallback, ...value };
+        const merged = { ...fallback, ...value };
+        // 通知视图的长贴自动展开已删除（固定为新样式）；旧包里的 notification 值丢弃。
+        if (key === "expandLongByView") delete merged.notification;
+        out[key] = merged;
         continue;
       }
       out[key] = value;
@@ -1047,7 +1032,6 @@ export const defaultUISettings: UISettings = {
   hoverMultiImage: { rowWheel: true, floatWheel: false, hSwipe: false },
   notificationBodyOnHover: false,
   notificationLayout: "timeline",
-  notificationCardStyle: "classic",
   articleLayout: "list",
   articlePushDirection: "right",
   articleCoverList: false,
@@ -1081,14 +1065,12 @@ export const defaultUISettings: UISettings = {
   },
   // 进视口预载：默认开（用户 2026-10-10 原话「订阅条目出现在视口内时后台批量执行」）
   entryPrefetch: true,
-  entryPrefetchConcurrency: 3,
   // 正文视频：内置站点以外的 iframe 默认点一下再加载；用户可追加站点白名单。
   iframeVideoHosts: [],
   iframeUnknownClickToLoad: true,
   expandLongByView: {
     article: false,
     picture: false,
-    notification: false,
     social: true,
     video: false,
     podcast: false,
@@ -1150,14 +1132,6 @@ export const defaultUISettings: UISettings = {
     social: "hour",
     video: "hour",
     podcast: "hour",
-  },
-  timelineCollapseByView: {
-    article: "2",
-    picture: "2",
-    notification: "2",
-    social: "2",
-    video: "2",
-    podcast: "2",
   },
   // 26-2：通知视图时间线的时间基准 —— 默认「发布时间」（= 现状，升级零变化）
   timelineTimeBasisByView: {
@@ -1689,14 +1663,6 @@ export function useUISettingActions() {
     setUISetting("entryPrefetch", enabled);
   }, []);
 
-  /** 预载并发上限（1–5）；面板上只给固定几档，不做自由输入 */
-  const setEntryPrefetchConcurrency = useCallback((value: number) => {
-    setUISetting(
-      "entryPrefetchConcurrency",
-      Math.min(5, Math.max(1, Math.round(value))),
-    );
-  }, []);
-
   const setScrollReadForView = useCallback(
     (view: ContentType, value: ScrollReadOverride) => {
       setUISetting("scrollReadByView", {
@@ -1723,17 +1689,6 @@ export function useUISettingActions() {
       setUISetting("timelineGranularityByView", {
         ...getUISettings().timelineGranularityByView,
         [view]: granularity,
-      });
-    },
-    [],
-  );
-
-  /** 第十五批：通知视图卡片的折叠行数（1/2/3/全文） */
-  const setTimelineCollapseForView = useCallback(
-    (view: ContentType, collapse: TimelineCollapse) => {
-      setUISetting("timelineCollapseByView", {
-        ...getUISettings().timelineCollapseByView,
-        [view]: collapse,
       });
     },
     [],
@@ -1803,7 +1758,6 @@ export function useUISettingActions() {
     setEntryFontWeight,
     setFetchReadableForView,
     setEntryPrefetch,
-    setEntryPrefetchConcurrency,
     setExpandLongForView,
     setSplitterVisibleForView,
     setReduceMotion,
@@ -1821,7 +1775,6 @@ export function useUISettingActions() {
     setScrollReadForView,
     setScrollReadTimingForView,
     setTimelineGranularityForView,
-    setTimelineCollapseForView,
     setTimelineTimeBasisForView,
     setTimelineSingleSideForView,
     resetToDefaults,

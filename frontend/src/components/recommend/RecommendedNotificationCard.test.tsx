@@ -305,7 +305,7 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
     expect(badge!.parentElement!.className).toContain("flex-wrap");
   });
 
-  it("直接点卡片：原地展开内嵌 reader，不回传 App 选择", () => {
+  it("点展开箭头：原地展开内嵌 reader，不回传 App 选择", () => {
     const restore = stubClippedBody();
     try {
       const onSelectEntry = vi.fn();
@@ -332,7 +332,7 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
       expect(screen.queryByTestId("notification-timeline")).not.toBeNull();
       expect(document.querySelector("[data-timeline-full='n1']")).toBeNull();
 
-      fireEvent.click(document.querySelector("[data-entry-id='n1']")!);
+      fireEvent.click(document.querySelector("[data-notification-expand='n1']")!);
 
       // 原地展开：内嵌完整正文 reader 挂在条目下方
       const full = document.querySelector<HTMLElement>("[data-timeline-full='n1']");
@@ -353,7 +353,7 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
     try {
       renderCard();
       const toggle = document.querySelector<HTMLButtonElement>(
-        "[data-timeline-expand='n1']",
+        "[data-notification-expand='n1']",
       );
       expect(toggle).not.toBeNull();
 
@@ -364,16 +364,12 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
       const card = document.querySelector<HTMLElement>("[data-entry-id='n1']")!;
       expectNeutralExpanded(card);
 
-      // 收起回到预览钳制态
+      // 收起回到新样式折叠态（标题 + 摘要 + 展开箭头）
       const collapse = document.querySelector<HTMLButtonElement>(
-        "[data-timeline-collapse='n1']",
+        "[data-notification-expand='n1']",
       );
       fireEvent.click(collapse!);
       expect(document.querySelector("[data-timeline-full='n1']")).toBeNull();
-      expect(
-        document.querySelector<HTMLElement>("[data-timeline-body]")?.style
-          .webkitLineClamp,
-      ).toBe("2");
     } finally {
       restore();
     }
@@ -462,7 +458,7 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
     expect(document.querySelector("[data-timeline-full='n1']")).toBeNull();
   });
 
-  it("未读通知点开自动标已读；embedded 单条不记 deferred", () => {
+  it("未读通知点开自动标已读；点展开箭头才展开；embedded 单条不记 deferred", () => {
     const restore = stubClippedBody();
     try {
       renderCard();
@@ -473,80 +469,14 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
         skipInvalidate: true,
       });
       expect(deferredRemovalIds()).not.toContain("n1");
+      // 新样式：点卡片不展开，点展开箭头才展开
+      expect(document.querySelector("[data-timeline-full='n1']")).toBeNull();
+      fireEvent.click(document.querySelector("[data-notification-expand='n1']")!);
       expect(document.querySelector("[data-timeline-full='n1']")).not.toBeNull();
     } finally {
       restore();
-    }
-  });
-
-  it("展开后拖动右下角手柄可调整正文高度", () => {
-    const restore = stubClippedBody();
-    try {
-      renderCard();
-      fireEvent.click(document.querySelector("[data-entry-id='n1']")!);
-      const full = document.querySelector<HTMLElement>(
-        "[data-timeline-full='n1']",
-      )!;
-      const initialHeight = Number.parseInt(full.style.height, 10);
-      expect(initialHeight).toBeGreaterThan(0);
-      const handle = document.querySelector<HTMLElement>(
-        "[data-timeline-resize='n1']",
-      )!;
-      fireEvent.pointerDown(handle, { pointerId: 1, clientY: 100 });
-      fireEvent.pointerMove(handle, { pointerId: 1, clientY: 160 });
-      fireEvent.pointerUp(handle, { pointerId: 1, clientY: 160 });
-      expect(Number.parseInt(full.style.height, 10)).toBeGreaterThan(
-        initialHeight,
-      );
-    } finally {
-      restore();
-    }
-  });
-
-  it("长贴自动展开后父级重渲染（entry / feed 换新引用）仍保持展开", () => {
-    const descriptor = Object.getOwnPropertyDescriptor(
-      HTMLElement.prototype,
-      "scrollHeight",
-    );
-    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
-      configurable: true,
-      get: () => 800,
-    });
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    try {
-      const entry = makeEntry();
-      const feed = makeFeed();
-      const { rerender } = render(
-        <QueryClientProvider client={client}>
-          <RecommendedNotificationCard
-            entry={entry}
-            feed={feed}
-            autoExpandLong
-          />
-        </QueryClientProvider>,
-      );
-      expect(document.querySelector("[data-timeline-full='n1']")).not.toBeNull();
-
-      rerender(
-        <QueryClientProvider client={client}>
-          <RecommendedNotificationCard
-            entry={{ ...entry }}
-            feed={{ ...feed }}
-            autoExpandLong
-          />
-        </QueryClientProvider>,
-      );
-      expect(document.querySelector("[data-timeline-full='n1']")).not.toBeNull();
-    } finally {
-      if (descriptor) {
-        Object.defineProperty(
-          HTMLElement.prototype,
-          "scrollHeight",
-          descriptor,
-        );
-      }
     }
   });
 });
+
+// 以下旧用例（拖高手柄 / 长贴自动展开）随旧样式一起移除：新样式展开正文无固定高度，也没有「长贴自动展开」。
