@@ -153,4 +153,32 @@ describe("MiniVideoPlayer", () => {
     unmount();
     expect(mocks.revokeObjectURL).toHaveBeenCalled();
   });
+
+  it("接管小窗时继承详情播放器的静音态与音量", async () => {
+    seedFloatingSession();
+    useVideoPlayerStore.getState().reportVolume(true, 0.3);
+    render(<MiniVideoPlayer />);
+
+    const video = screen
+      .getByTestId("mini-video-player")
+      .querySelector("video") as HTMLVideoElement;
+    await waitFor(() => expect(video.muted).toBe(true));
+    expect(video.volume).toBeCloseTo(0.3);
+  });
+
+  it("小窗自身 volumechange 把静音态 / 音量回写 store", () => {
+    seedFloatingSession();
+    render(<MiniVideoPlayer />);
+
+    const video = screen
+      .getByTestId("mini-video-player")
+      .querySelector("video") as HTMLVideoElement;
+    Object.defineProperty(video, "volume", { configurable: true, get: () => 0.5 });
+    Object.defineProperty(video, "muted", { configurable: true, get: () => false });
+    fireEvent(video, new Event("volumechange"));
+
+    const state = useVideoPlayerStore.getState();
+    expect(state.muted).toBe(false);
+    expect(state.volume).toBeCloseTo(0.5);
+  });
 });

@@ -437,6 +437,14 @@ export function VideoDetail({
                 }
                 onPlay={() => useVideoPlayerStore.getState().reportPlay()}
                 onPause={() => useVideoPlayerStore.getState().reportPause()}
+                onVolumeChange={(event) =>
+                  useVideoPlayerStore
+                    .getState()
+                    .reportVolume(
+                      event.currentTarget.muted,
+                      event.currentTarget.volume,
+                    )
+                }
                 onEnded={() => {
                   handleVideoEnded();
                   useVideoPlayerStore.getState().reportEnded();
@@ -467,6 +475,14 @@ export function VideoDetail({
                 }
                 onPlay={() => useVideoPlayerStore.getState().reportPlay()}
                 onPause={() => useVideoPlayerStore.getState().reportPause()}
+                onVolumeChange={(event) =>
+                  useVideoPlayerStore
+                    .getState()
+                    .reportVolume(
+                      event.currentTarget.muted,
+                      event.currentTarget.volume,
+                    )
+                }
                 onEnded={() => {
                   handleVideoEnded();
                   useVideoPlayerStore.getState().reportEnded();

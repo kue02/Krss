@@ -646,4 +646,152 @@ describe("ArticleVideo · Video.js 播放器（NextFlux 同款）", () => {
     },
     VIDEO_TEST_TIMEOUT,
   );
+
+  it(
+    "暂停态点播放键（鼠标点击）触发 onUserTakeover 标记手动点播",
+    async () => {
+      const onUserTakeover = vi.fn();
+      vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+      const { container } = render(
+        <ArticleVideo
+          src="https://example.com/v.mp4"
+          onUserTakeover={onUserTakeover}
+        />,
+      );
+      await waitForVideo(container);
+      const playBtn = container.querySelector(".media-play-button");
+      expect(playBtn).not.toBeNull();
+
+      // jsdom 里 video.paused 恒为 true，正是「暂停态点播放」的场景
+      fireEvent.click(playBtn as Element);
+      expect(onUserTakeover).toHaveBeenCalledTimes(1);
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+
+  it(
+    "键盘激活：Enter 在 keydown、Space 在 keyup 命中播放键时标记手动；其它键不触发",
+    async () => {
+      const onUserTakeover = vi.fn();
+      vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+      const { container } = render(
+        <ArticleVideo
+          src="https://example.com/v.mp4"
+          onUserTakeover={onUserTakeover}
+        />,
+      );
+      await waitForVideo(container);
+      const playBtn = container.querySelector(".media-play-button");
+      expect(playBtn).not.toBeNull();
+
+      // 先按一个无关方向键：不算点播
+      fireEvent.keyDown(playBtn as Element, { key: "ArrowRight" });
+      expect(onUserTakeover).not.toHaveBeenCalled();
+
+      // Enter：keydown 激活
+      fireEvent.keyDown(playBtn as Element, { key: "Enter" });
+      expect(onUserTakeover).toHaveBeenCalledTimes(1);
+
+      // Space：keyup 激活（keydown 不触发）
+      fireEvent.keyUp(playBtn as Element, { key: " " });
+      expect(onUserTakeover).toHaveBeenCalledTimes(2);
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+
+  it(
+    "loadedmetadata / play 后把 currentSrc 回填给 onSourceResolved",
+    async () => {
+      const onSourceResolved = vi.fn();
+      vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+      const { container } = render(
+        <ArticleVideo
+          src="https://example.com/v.mp4"
+          onSourceResolved={onSourceResolved}
+        />,
+      );
+      const video = await waitForVideo(container);
+
+      Object.defineProperty(video, "currentSrc", {
+        configurable: true,
+        get: () => "http://localhost/api/proxy/image/abc",
+      });
+      act(() => {
+        video.dispatchEvent(new Event("loadedmetadata"));
+      });
+
+      expect(onSourceResolved).toHaveBeenCalledWith(
+        "http://localhost/api/proxy/image/abc",
+      );
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+
+  it(
+    "volumechange 把当前静音态 / 音量透传给 onVolumeChange",
+    async () => {
+      const captured = { muted: false, volume: 1 };
+      const onVolumeChange = vi.fn(
+        (event: { currentTarget: HTMLVideoElement }) => {
+          // 必须在派发期内同步读取：派发结束后 React 会把 synthetic event 的
+          // currentTarget 置空，事后再读会是 null。
+          captured.muted = event.currentTarget.muted;
+          captured.volume = event.currentTarget.volume;
+        },
+      );
+      vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+      const { container } = render(
+        <ArticleVideo
+          src="https://example.com/v.mp4"
+          onVolumeChange={onVolumeChange}
+        />,
+      );
+      const video = await waitForVideo(container);
+
+      Object.defineProperty(video, "volume", { configurable: true, get: () => 0.6 });
+      Object.defineProperty(video, "muted", { configurable: true, get: () => true });
+      act(() => {
+        video.dispatchEvent(new Event("volumechange"));
+      });
+
+      expect(onVolumeChange).toHaveBeenCalledTimes(1);
+      expect(captured.muted).toBe(true);
+      expect(captured.volume).toBeCloseTo(0.6);
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+
+  it(
+    "悬停预览起播只回调 onPreviewStart，不触发 onUserTakeover",
+    async () => {
+      const onPreviewStart = vi.fn();
+      const onUserTakeover = vi.fn();
+      vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+      const { container } = render(
+        <ArticleVideo
+          src="https://example.com/v.mp4"
+          onPreviewStart={onPreviewStart}
+          onUserTakeover={onUserTakeover}
+        />,
+      );
+      await waitForVideo(container);
+
+      fireEvent.pointerEnter(getSurface(container), { pointerType: "mouse" });
+      await waitHoverStart();
+
+      expect(onPreviewStart).toHaveBeenCalled();
+      expect(onUserTakeover).not.toHaveBeenCalled();
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
 });
