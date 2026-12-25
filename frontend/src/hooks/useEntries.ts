@@ -19,7 +19,7 @@ import {
   setEntryNotInterested,
   setEntryInterested,
 } from "@/api";
-import { countLoadedEntries } from "@/lib/entry-pagination";
+import { countLoadedEntriesMatchingFilter } from "@/lib/entry-pagination";
 import {
   deferUnreadRemovals,
   deferStarredRemovals,
@@ -327,7 +327,10 @@ export function useEntriesInfinite(
       listEntries({ ...params, limit: pageSize, offset: pageParam }, signal),
     getNextPageParam: (lastPage, allPages) => {
       if (!lastPage.hasMore) return undefined;
-      return countLoadedEntries(allPages);
+      return countLoadedEntriesMatchingFilter(allPages, {
+        unreadOnly: params.unreadOnly,
+        starredOnly: params.starredOnly,
+      });
     },
     initialPageParam: 0,
   });
