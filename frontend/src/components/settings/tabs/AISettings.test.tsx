@@ -211,19 +211,78 @@ describe("AISettings 自动阅读画像卡片", () => {
   });
 });
 
-describe("AISettings 翻译通道说明收进问号", () => {
+describe("AISettings 翻译通道 / 文本朗读说明收进问号", () => {
   it("「免费翻译通道」标签旁挂问号，说明文字不再内联铺开", async () => {
     renderSettings();
     await waitFor(() => screen.getByText("ai_settings.translate_channel"));
 
+    // 问号触发器就在标签元素内（桌面分支 role=button、aria-label 为 common.more_info）
     const label = screen.getByText("ai_settings.translate_channel");
-    const row = label.parentElement!;
     expect(
-      within(row).getByRole("button", { name: "common.more_info" }),
+      within(label).getByRole("button", { name: "common.more_info" }),
     ).toBeTruthy();
 
     // 说明文案不作为内联文本直接展示（只由问号触发器承载）
     expect(screen.queryByText("ai_settings.translate_channel_hint")).toBeNull();
+  });
+
+  it("「免费翻译通道」触屏分支：点击问号后在 Popover 里展示说明", async () => {
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes("hover: none") || query.includes("pointer: coarse"),
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    try {
+      renderSettings();
+      await waitFor(() => screen.getByText("ai_settings.translate_channel"));
+
+      const trigger = within(
+        screen.getByText("ai_settings.translate_channel"),
+      ).getByRole("button", { name: "common.more_info" });
+      expect(screen.queryByText("ai_settings.translate_channel_hint")).toBeNull();
+      fireEvent.click(trigger);
+      await waitFor(() => {
+        expect(
+          screen.getByText("ai_settings.translate_channel_hint"),
+        ).toBeTruthy();
+      });
+      // 关掉当前 Popover（模态弹层会把外部内容移出无障碍树）再验证下一个
+      fireEvent.click(trigger);
+      await waitFor(() => {
+        expect(
+          screen.queryByText("ai_settings.translate_channel_hint"),
+        ).toBeNull();
+      });
+
+      // 「文本朗读」标题的问号点击后同样展示说明
+      const ttsTrigger = within(
+        screen.getByText("settings.tts_title"),
+      ).getByRole("button", { name: "common.more_info" });
+      expect(screen.queryByText("settings.tts_description")).toBeNull();
+      fireEvent.click(ttsTrigger);
+      await waitFor(() => {
+        expect(screen.getByText("settings.tts_description")).toBeTruthy();
+      });
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it("「文本朗读」分区卡的说明收进标题旁问号，不再内联", async () => {
+    renderSettings();
+    await waitFor(() => screen.getByText("settings.tts_title"));
+
+    const title = screen.getByText("settings.tts_title");
+    expect(
+      within(title).getByRole("button", { name: "common.more_info" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("settings.tts_description")).toBeNull();
   });
 
   it("未启用免费通道时，空态提示仍保持内联展示", async () => {
