@@ -84,9 +84,9 @@ func TestFavoriteRepository_PruneLegacyPublicOutOfScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, removed, "重复清理应幂等")
 
-	removed, err = repo.PruneLegacyPublicOutOfScope(ctx, "zhihu", "pubz", nil, "")
+	removed, err = repo.PruneLegacyPublicOutOfScope(ctx, "zhihu", "pubz", []string{"公开动态"}, "")
 	require.NoError(t, err)
-	require.Zero(t, removed, "知乎公开动态重新属于公开主页内容，调用方不再传入越界文件夹")
+	require.Equal(t, int64(1), removed, "知乎公开动态不再属于收藏范围，应清掉该公开账号独有的旧动态")
 
 	items, total, err := repo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
 	require.NoError(t, err)
@@ -102,7 +102,7 @@ func TestFavoriteRepository_PruneLegacyPublicOutOfScope(t *testing.T) {
 
 	_, zhihuTotal, err := repo.List(ctx, repository.FavoriteListParams{Source: "zhihu", Limit: 20})
 	require.NoError(t, err)
-	require.Equal(t, int64(1), zhihuTotal)
+	require.Zero(t, zhihuTotal)
 }
 
 func TestFavoriteRepository_ListURLIndexPrefersCookieItem(t *testing.T) {

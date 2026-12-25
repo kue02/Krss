@@ -831,23 +831,24 @@ func legacyPublicOutOfScope(source string) (folders []string, idPrefix string) {
 	switch source {
 	case model.FavoriteSourceBilibili:
 		return []string{"公开点赞"}, "public:bilibili:like:"
+	case model.FavoriteSourceZhihu:
+		// 公开主页只保留动态流里的「赞同 / 收藏」；回答、发布（公开动态）不再入库并清掉旧数据。
+		return []string{"公开动态"}, ""
 	default:
 		return nil, ""
 	}
 }
 
 // zhihuActivityFolder 把知乎公开动态动作映射到收藏夹。
-// 收藏视图的知乎范围是赞同 / 收藏 / 划线；但公开主页只有 RSSHub 动态 feed，
-// 拿不到独立的赞同/收藏列表，因此公开主页仍需保留回答与发布为「公开动态」，
-// 否则大多数公开账号会完全拉不到数据（与主树一致）。关注/评论等非内容动态跳过。
+// 收藏视图的知乎范围是赞同 / 收藏 / 划线；公开主页只有 RSSHub 动态 feed，
+// 没有独立的赞同/收藏列表，因此只从动态动作里筛选「赞同 / 收藏」，
+// 回答、发布（公开动态）与关注、评论等一律跳过。
 func zhihuActivityFolder(action string) (folder string, ok bool) {
 	switch {
 	case strings.Contains(action, "赞同"):
 		return "公开赞同", true
 	case strings.Contains(action, "收藏"), strings.Contains(action, "喜欢"):
 		return "公开收藏", true
-	case strings.Contains(action, "回答"), strings.Contains(action, "发布"):
-		return "公开动态", true
 	default:
 		return "", false
 	}

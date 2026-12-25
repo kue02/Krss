@@ -170,7 +170,7 @@ func TestFavoriteService_SyncMultiAccountsAndPublicRSSHub(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{"账号一收藏", "账号二收藏", "公开收藏的视频"}, titles)
 
-	// Zhihu 公开动态：保留赞同/收藏/回答/发布，关注/评论等非内容动态被过滤；正文与目录信息入库
+	// Zhihu 公开动态：只保留动态流里的赞同/收藏，回答/发布（公开动态）与关注等被过滤；正文与目录信息入库
 	zhihuResults, err := svc.Sync(ctx, model.FavoriteSourceZhihu)
 	require.NoError(t, err)
 	require.Len(t, zhihuResults, 1)
@@ -256,11 +256,11 @@ func TestFavoriteService_ZhihuPublicActivitiesKeepsContentActions(t *testing.T) 
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	require.Empty(t, results[0].Error)
-	require.Equal(t, 4, results[0].Added, "赞同/收藏/回答/发布保留，关注问题被过滤")
+	require.Equal(t, 2, results[0].Added, "只保留动态流里的赞同/收藏，回答/发布/关注均被过滤")
 
 	items, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: model.FavoriteSourceZhihu, Limit: 20})
 	require.NoError(t, err)
-	require.Equal(t, int64(4), total)
+	require.Equal(t, int64(2), total)
 	byURL := map[string]model.Favorite{}
 	for _, item := range items {
 		byURL[item.URL] = item
@@ -274,12 +274,50 @@ func TestFavoriteService_ZhihuPublicActivitiesKeepsContentActions(t *testing.T) 
 	require.True(t, ok)
 	require.Equal(t, "收藏的回答标题", answer.Title)
 	require.Equal(t, "公开收藏", answer.Folder)
-	video, ok := byURL["https://www.zhihu.com/pin/2047273333562126434"]
-	require.True(t, ok, "公开主页的动态 feed 只有混合内容，发布视频保留为公开动态")
-	require.Equal(t, "公开动态", video.Folder)
-	answered, ok := byURL["https://www.zhihu.com/question/2103463869909944111/answer/2119426812996605256"]
-	require.True(t, ok)
-	require.Equal(t, "公开动态", answered.Folder)
+	_, ok = byURL["https://www.zhihu.com/pin/2047273333562126434"]
+	require.False(t, ok, "发布视频属于公开动态，不再入库")
+	_, ok = byURL["https://www.zhihu.com/question/2103463869909944111/answer/2119426812996605256"]
+	require.False(t, ok, "回答属于公开动态，不再入库")
+}
+
+func TestFavoriteService_ZhihuPublicSyncPrunesLegacyActivityItems(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+	now := time.Now().UTC()
+	rssServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/zhihu/people/activities/sanqidaozhang" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/rss+xml")
+		_, _ = w.Write([]byte(zhihuContentActivitiesRSS))
+	}))
+	defer rssServer.Close()
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.rsshub.base_url", rssServer.URL))
+
+	svc := service.NewFavoriteService(favRepo, settingsRepo, credService, nil)
+	account, err := svc.AddPublicAccount(ctx, "zhihu", "https://www.zhihu.com/people/sanqidaozhang", "")
+	require.NoError(t, err)
+	err = favRepo.UpsertMany(ctx, []model.Favorite{
+		{Source: model.FavoriteSourceZhihu, SourceItemID: "public:zhihu:pin:legacy", Folder: "公开动态", Title: "旧公开动态", URL: "https://www.zhihu.com/pin/1", SavedAt: now},
+	})
+	require.NoError(t, err)
+	require.NoError(t, favRepo.SyncAccountLinks(ctx, model.FavoriteSourceZhihu, []string{account.ID}, map[string][]string{
+		"public:zhihu:pin:legacy": {account.ID},
+	}))
+
+	_, err = svc.Sync(ctx, model.FavoriteSourceZhihu)
+	require.NoError(t, err)
+	items, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: model.FavoriteSourceZhihu, Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), total)
+	for _, item := range items {
+		require.NotEqual(t, "公开动态", item.Folder)
+		require.NotEqual(t, "public:zhihu:pin:legacy", item.SourceItemID)
+	}
 }
 
 func TestFavoriteService_PublicAccountPartialFailureKeepsLocal(t *testing.T) {
