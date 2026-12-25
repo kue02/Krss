@@ -11,6 +11,7 @@ beforeEach(() => {
     source: null,
     account: null,
     folder: null,
+    scopeAutoLoadKey: null,
     kind: null,
     accountsBySource: {},
     folders: [],
@@ -40,6 +41,26 @@ describe("useFavoriteFilterStore 收藏夹筛选", () => {
     useFavoriteFilterStore.getState().setSource("bilibili");
     expect(useFavoriteFilterStore.getState().folder).toBeNull();
     expect(useFavoriteFilterStore.getState().account).toBeNull();
+  });
+
+  it("用户主动选中的收藏夹只记录一次自动续拉标记，重选同一收藏夹不会重新触发", () => {
+    useFavoriteFilterStore.getState().setFolder({ source: "bilibili", folder: "猫猫" });
+    expect(useFavoriteFilterStore.getState().scopeAutoLoadKey).toBe("bilibili:猫猫");
+
+    useFavoriteFilterStore.getState().consumeScopeAutoLoad("bilibili:猫猫");
+    expect(useFavoriteFilterStore.getState().scopeAutoLoadKey).toBeNull();
+
+    // 列表重挂载/重复点击同一收藏夹不会再产生新的自动续拉标记
+    useFavoriteFilterStore.getState().setFolder({ source: "bilibili", folder: "猫猫" });
+    expect(useFavoriteFilterStore.getState().scopeAutoLoadKey).toBeNull();
+
+    useFavoriteFilterStore.getState().setFolder({ source: "bilibili", folder: "三角洲" });
+    expect(useFavoriteFilterStore.getState().scopeAutoLoadKey).toBe("bilibili:三角洲");
+    useFavoriteFilterStore.getState().consumeScopeAutoLoad("bilibili:猫猫");
+    expect(useFavoriteFilterStore.getState().scopeAutoLoadKey).toBe("bilibili:三角洲");
+
+    useFavoriteFilterStore.getState().setFolder(null);
+    expect(useFavoriteFilterStore.getState().scopeAutoLoadKey).toBeNull();
   });
 
   it("列表响应写回收藏夹分组与全局计数", () => {

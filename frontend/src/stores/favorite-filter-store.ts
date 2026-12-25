@@ -27,6 +27,8 @@ interface FavoriteFilterStore {
   account: string | null;
   /** 收藏夹筛选（空 = 全部收藏夹）；选中收藏夹时来源自动对齐到所属站点 */
   folder: FavoriteFolderSelection | null;
+  /** 最近一次由用户主动选中的收藏夹（`source:folder`）：列表自动续拉只消费一次，重挂载不重复拉取 */
+  scopeAutoLoadKey: string | null;
   kind: FavoriteKind | null;
   /** 每个来源下的账号（含头像/名称/计数），来自收藏状态接口 */
   accountsBySource: Record<string, FavoriteAccountInfo[]>;
@@ -43,6 +45,7 @@ interface FavoriteFilterStore {
   setSource: (source: FavoriteSource | null) => void;
   setAccount: (account: string | null) => void;
   setFolder: (folder: FavoriteFolderSelection | null) => void;
+  consumeScopeAutoLoad: (key: string) => void;
   setAccountsBySource: (accounts: Record<string, FavoriteAccountInfo[]>) => void;
   setKind: (kind: FavoriteKind | null) => void;
   setCounts: (payload: {
@@ -109,6 +112,7 @@ export const useFavoriteFilterStore = create<FavoriteFilterStore>((set) => ({
   source: null,
   account: null,
   folder: null,
+  scopeAutoLoadKey: null,
   kind: null,
   accountsBySource: {},
   folders: [],
@@ -118,20 +122,33 @@ export const useFavoriteFilterStore = create<FavoriteFilterStore>((set) => ({
   total: 0,
   loaded: false,
   // 切来源/账号时清掉收藏夹与账号条件：收藏夹名称绑定站点，避免带着 B站收藏夹去筛知乎。
-  setSource: (source) => set({ source, account: null, folder: null }),
-  setAccount: (account) => set({ account, folder: null }),
+  setSource: (source) =>
+    set({ source, account: null, folder: null, scopeAutoLoadKey: null }),
+  setAccount: (account) =>
+    set({ account, folder: null, scopeAutoLoadKey: null }),
   setFolder: (folder) =>
     set((state) => {
-      if (!folder) return { folder: null };
+      if (!folder) return { folder: null, scopeAutoLoadKey: null };
+      const nextKey = `${folder.source}:${folder.folder}`;
+      const currentKey = state.folder
+        ? `${state.folder.source}:${state.folder.folder}`
+        : null;
+      const scopeAutoLoadKey =
+        nextKey !== currentKey ? nextKey : state.scopeAutoLoadKey;
       if (state.source === folder.source && state.account === null) {
-        return { folder };
+        return { folder, scopeAutoLoadKey };
       }
       return {
         folder,
         source: folder.source,
         account: state.source === folder.source ? state.account : null,
+        scopeAutoLoadKey,
       };
     }),
+  consumeScopeAutoLoad: (key) =>
+    set((state) =>
+      state.scopeAutoLoadKey === key ? { scopeAutoLoadKey: null } : {},
+    ),
   setAccountsBySource: (accountsBySource) => set({ accountsBySource }),
   setKind: (kind) => set({ kind }),
   setCounts: ({ counts, kindCounts, folders, scopes, total }) =>
@@ -160,5 +177,11 @@ export const useFavoriteFilterStore = create<FavoriteFilterStore>((set) => ({
       };
     }),
   clearFilters: () =>
-    set({ source: null, account: null, folder: null, kind: null }),
+    set({
+      source: null,
+      account: null,
+      folder: null,
+      scopeAutoLoadKey: null,
+      kind: null,
+    }),
 }));

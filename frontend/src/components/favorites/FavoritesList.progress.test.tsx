@@ -163,6 +163,7 @@ beforeEach(() => {
     source: "bilibili",
     account: null,
     folder: { source: "bilibili", folder: "猫猫" },
+    scopeAutoLoadKey: "bilibili:猫猫",
     kind: null,
     folders: [],
     scopes: [],
@@ -203,6 +204,31 @@ describe("FavoritesList 渐进式加载", () => {
     await waitFor(() => {
       expect(mockState.loadMoreScope).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it("列表重挂载（如移动/桌面断点切换）不会对同一收藏夹再次自动续拉", async () => {
+    setQuery(makeScope());
+    const first = render(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(mockState.loadMoreScope).toHaveBeenCalledTimes(1));
+    expect(useFavoriteFilterStore.getState().scopeAutoLoadKey).toBeNull();
+    first.unmount();
+
+    render(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+        isMobile
+      />,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mockState.loadMoreScope).toHaveBeenCalledTimes(1);
   });
 
   it("列表底部显示 已加载/共 条数与继续加载按钮", () => {
@@ -421,9 +447,7 @@ describe("FavoritesList 渐进式加载", () => {
     expect(mockState.loadMoreScope).toHaveBeenCalledTimes(1);
 
     setQuery(makeScope({ id: "202", folder: "F1", title: "F1" }));
-    useFavoriteFilterStore.setState({
-      folder: { source: "bilibili", folder: "F1" },
-    });
+    useFavoriteFilterStore.getState().setFolder({ source: "bilibili", folder: "F1" });
     view.rerender(
       <FavoritesList
         selectedFavoriteId={null}
@@ -447,9 +471,9 @@ describe("FavoritesList 渐进式加载", () => {
   });
 
   it("知乎赞同的子类型行显示范围已加载条数而不是子类型本地条数配跨类型分母", () => {
-    useFavoriteFilterStore.setState({
+    useFavoriteFilterStore.getState().setFolder({
       source: "zhihu",
-      folder: { source: "zhihu", folder: "赞同的回答" },
+      folder: "赞同的回答",
     });
     setQuery(
       makeScope({
@@ -476,10 +500,7 @@ describe("FavoritesList 渐进式加载", () => {
   });
 
   it("未选具体收藏夹时底部提示去左侧收藏夹继续加载，不显示操作按钮", () => {
-    useFavoriteFilterStore.setState({
-      source: "bilibili",
-      folder: null,
-    });
+    useFavoriteFilterStore.getState().setFolder(null);
     setQuery(makeScope());
     render(
       <FavoritesList

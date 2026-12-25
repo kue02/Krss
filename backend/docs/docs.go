@@ -10754,6 +10754,12 @@ const docTemplate = `{
                 },
                 "updated": {
                     "type": "integer"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },

@@ -2694,6 +2694,10 @@ definitions:
         $ref: '#/definitions/krss_backend_internal_service.FavoriteScopeProgress'
       updated:
         type: integer
+      warnings:
+        items:
+          type: string
+        type: array
     type: object
   krss_backend_internal_service.FavoriteScopeProgress:
     properties:

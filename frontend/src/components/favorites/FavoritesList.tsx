@@ -69,6 +69,12 @@ export function FavoritesList({
   const kind = useFavoriteFilterStore((state) => state.kind);
   const clearFilters = useFavoriteFilterStore((state) => state.clearFilters);
   const setFavoriteCounts = useFavoriteFilterStore((state) => state.setCounts);
+  const scopeAutoLoadKey = useFavoriteFilterStore(
+    (state) => state.scopeAutoLoadKey,
+  );
+  const consumeScopeAutoLoad = useFavoriteFilterStore(
+    (state) => state.consumeScopeAutoLoad,
+  );
   const setAccountsBySource = useFavoriteFilterStore(
     (state) => state.setAccountsBySource,
   );
@@ -77,8 +83,6 @@ export function FavoritesList({
   const [, setClockTick] = useState(0);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const scopeCtaRef = useRef<HTMLDivElement>(null);
-  const lastSelectionRef = useRef("");
-  const autoLoadedRef = useRef("");
   const userScrolledRef = useRef(false);
   const scopeLoadingRef = useRef(false);
 
@@ -236,15 +240,13 @@ export function FavoritesList({
     [loadMoreScope, scopeLoading, t],
   );
 
-  // 每次重新选中一个收藏夹，最多自动续拉一页（防连点/反复自动拉取）。
+  // 切换收藏夹后重置滚动意图，避免上一个收藏夹的滚动状态误触发新收藏夹的自动续拉。
   useEffect(() => {
-    if (lastSelectionRef.current !== selectionKey) {
-      lastSelectionRef.current = selectionKey;
-      autoLoadedRef.current = "";
-      userScrolledRef.current = false;
-    }
+    userScrolledRef.current = false;
   }, [selectionKey]);
 
+  // 每次用户主动选中收藏夹后最多自动续拉一页；状态放在筛选 store 里，
+  // 列表因移动/桌面断点切换或路由切换重挂载时不会把同一收藏夹再自动拉一次。
   useEffect(() => {
     if (
       !selectionKey ||
@@ -252,13 +254,13 @@ export function FavoritesList({
       !pendingScope ||
       scopeCooling ||
       scopeLoading ||
-      isLoading
+      scopeLoadingRef.current ||
+      isLoading ||
+      scopeAutoLoadKey !== selectionKey
     ) {
       return;
     }
-    if (lastSelectionRef.current !== selectionKey) return;
-    if (autoLoadedRef.current === selectionKey) return;
-    autoLoadedRef.current = selectionKey;
+    consumeScopeAutoLoad(selectionKey);
     void handleLoadScope(pendingScope);
   }, [
     selectionKey,
@@ -267,6 +269,8 @@ export function FavoritesList({
     scopeCooling,
     scopeLoading,
     isLoading,
+    scopeAutoLoadKey,
+    consumeScopeAutoLoad,
     handleLoadScope,
   ]);
 
