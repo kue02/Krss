@@ -179,8 +179,7 @@ func TestFavoriteService_PublicBilibiliDirectFavAndProfile(t *testing.T) {
 				http.NotFound(w, r)
 			}
 		case "/bilibili/user/like/12345":
-			w.Header().Set("Content-Type", "application/rss+xml")
-			_, _ = w.Write([]byte(bilibiliLikeRSS))
+			http.Error(w, "like route must not be requested", http.StatusInternalServerError)
 		case "/bilibili/user/fav/12345":
 			// 直连可用时不应再走 RSSHub 收藏路由。
 			http.Error(w, "should not be requested", http.StatusInternalServerError)
@@ -205,11 +204,11 @@ func TestFavoriteService_PublicBilibiliDirectFavAndProfile(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	require.Empty(t, results[0].Error)
-	require.Equal(t, 4, results[0].Added)
+	require.Equal(t, 3, results[0].Added)
 
 	items, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
 	require.NoError(t, err)
-	require.Equal(t, int64(4), total)
+	require.Equal(t, int64(3), total)
 	folders := map[string]string{}
 	for _, item := range items {
 		folders[item.SourceItemID] = item.Folder
@@ -228,6 +227,7 @@ func TestFavoriteService_PublicBilibiliDirectFavAndProfile(t *testing.T) {
 	mu.Unlock()
 	require.Contains(t, joined, "/x/v3/fav/folder/created/list-all")
 	require.Contains(t, joined, "/x/v3/fav/resource/list")
+	require.NotContains(t, joined, "/bilibili/user/like/")
 	require.NotContains(t, joined, "/bilibili/user/fav/12345")
 
 	// 状态里公开账号展示真实昵称和头像（侧栏账号列表用）
@@ -256,7 +256,7 @@ func TestFavoriteService_PublicBilibiliDirectFavAndProfile(t *testing.T) {
 	result, err := svc.SyncAccount(ctx, "bilibili", account.ID)
 	require.NoError(t, err)
 	require.Empty(t, result.Error)
-	require.Equal(t, 4, result.Total)
+	require.Equal(t, 3, result.Total)
 	publicAccounts, err := svc.ListPublicAccounts(ctx)
 	require.NoError(t, err)
 	require.Len(t, publicAccounts, 1)

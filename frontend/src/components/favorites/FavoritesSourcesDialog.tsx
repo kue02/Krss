@@ -39,6 +39,7 @@ import { ZhihuVerifyPanel } from "@/components/zhihu/ZhihuVerifyPanel";
 import { buildZhihuVerifyUrl } from "@/components/zhihu/zhihu-verify";
 import { getSiteCredential } from "@/api";
 import { showToast } from "@/stores/toast-store";
+import { useFavoriteFilterStore } from "@/stores/favorite-filter-store";
 import {
   FAVORITE_SOURCE_ORDER,
   favoriteSourceMeta,
@@ -295,11 +296,17 @@ export function FavoritesSourcesDialog({
       const removed = result.removed > 0
         ? t("favorites.account_refreshed_removed", { count: result.removed })
         : "";
+      const remaining = (result.remaining ?? 0) > 0
+        ? t("favorites.account_refreshed_remaining", {
+            count: result.remaining,
+          })
+        : "";
       showToast(
         t("favorites.account_refreshed", {
           name: displayName,
           added: result.added,
           removed,
+          remaining,
         }),
       );
       const warning = result.warnings?.[0];
@@ -344,6 +351,12 @@ export function FavoritesSourcesDialog({
   const handleDeletePublic = async (account: FavoritePublicAccount) => {
     try {
       await deletePublicMutation.mutateAsync(account.id);
+      const filters = useFavoriteFilterStore.getState();
+      if (filters.account === account.id) {
+        filters.setAccount(null);
+      } else if (filters.folder?.source === account.source) {
+        filters.setFolder(null);
+      }
       showToast(t("favorites.public_deleted"));
     } catch (error) {
       showToast(
@@ -786,6 +799,12 @@ function SourceCard({
         site: status.source,
         accountId: account.id,
       });
+      const filters = useFavoriteFilterStore.getState();
+      if (filters.account === account.id) {
+        filters.setAccount(null);
+      } else if (filters.folder?.source === status.source) {
+        filters.setFolder(null);
+      }
       showToast(t("favorites.account_deleted"));
     } catch (error) {
       showToast(

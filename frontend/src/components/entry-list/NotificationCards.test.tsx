@@ -882,27 +882,45 @@ describe("NotificationCards · 时间基准两档（26-2 重做）", () => {
   });
 });
 
-describe("NotificationCards · 新样式（只显示标题 + 居中展开条）", () => {
-  it("折叠态：不渲染正文预览，标题下有「展开」+ 下拉三角形，按钮撑满卡片宽度并居中带阴影", () => {
+describe("NotificationCards · 新样式（只显示标题 + 透明三角箭头）", () => {
+  it("折叠态：不渲染正文预览，保留鼠标悬浮底色，标题下只留整宽三角渐变 + 渐隐大箭头", () => {
     const { container } = renderTimeline(
       [entry("modern-collapsed", localIso(18, 14, 10))],
       { modernStyle: true },
     );
-    expect(container.querySelector('[data-notification-style="modern"]')).not.toBeNull();
+    const card = container.querySelector<HTMLElement>(
+      '[data-notification-style="modern"]',
+    )!;
+    expect(card).not.toBeNull();
+    expect(card.className).toContain("hover:bg-item-hover");
+    expect(card.className).not.toContain("bg-card");
     expect(container.querySelector("[data-timeline-body]")).toBeNull();
     const toggle = container.querySelector<HTMLButtonElement>(
       "[data-notification-expand][data-notification-expand-variant='modern']",
     );
     expect(toggle).not.toBeNull();
     expect(toggle!.getAttribute("aria-expanded")).toBe("false");
-    expect(toggle!.textContent?.trim()).toBe("timeline.expand_short");
-    expect(toggle!.querySelector("svg")).toBeTruthy();
+    expect(toggle!.getAttribute("aria-label")).toBe("timeline.expand_short");
+    expect(toggle!.textContent?.trim()).toBe("");
     expect(toggle!.className).toContain("w-full");
     expect(toggle!.className).toContain("justify-center");
-    expect(toggle!.className).toContain("shadow-");
+    expect(toggle!.className).not.toContain("shadow-");
+    expect(toggle!.className).not.toContain("bg-card");
+    expect(toggle!.className).not.toContain("border-border");
+    const veil = toggle!.querySelector<HTMLElement>(
+      "[data-notification-expand-veil]",
+    );
+    expect(veil).not.toBeNull();
+    expect(veil!.style.clipPath).toContain("polygon");
+    expect(veil!.style.background).toContain("linear-gradient");
+    expect(veil!.style.background).toContain("var(--surface)");
+    const svg = toggle!.querySelector("svg");
+    expect(svg).toBeTruthy();
+    expect(svg!.getAttribute("class")).toContain("size-6");
+    expect(svg!.parentElement?.style.maskImage).toContain("linear-gradient");
   });
 
-  it("点击展开：正文容器不设固定高度、不内部滚动，按钮变为「收起」", () => {
+  it("点击展开：正文容器不设固定高度、不内部滚动，收起只留无遮罩的上箭头", () => {
     const { container } = renderTimeline(
       [entry("modern-expand", localIso(18, 14, 10))],
       { modernStyle: true },
@@ -923,7 +941,9 @@ describe("NotificationCards · 新样式（只显示标题 + 居中展开条）"
       "[data-notification-expand]",
     )!;
     expect(collapse.getAttribute("aria-expanded")).toBe("true");
-    expect(collapse.textContent).toContain("timeline.collapse");
+    expect(collapse.getAttribute("aria-label")).toBe("timeline.collapse");
+    expect(collapse.textContent?.trim()).toBe("");
+    expect(collapse.querySelector("[data-notification-expand-veil]")).toBeNull();
     fireEvent.click(collapse);
     expect(
       container.querySelector('[data-notification-modern-full="true"]'),

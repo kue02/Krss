@@ -93,6 +93,7 @@ import type {
   FavoriteListResponse,
   FavoritePublicAccount,
   FavoritePublicAccountsResponse,
+  FavoriteScopeLoadResult,
   FavoriteSource,
   FavoriteStatusResponse,
   FavoriteSyncResult,
@@ -2514,6 +2515,7 @@ export async function listFavorites(params: {
   source?: FavoriteSource | null;
   kind?: FavoriteKind | null;
   account?: string | null;
+  folder?: string | null;
   q?: string;
   limit?: number;
   offset?: number;
@@ -2522,6 +2524,7 @@ export async function listFavorites(params: {
   if (params.source) query.set("source", params.source);
   if (params.kind) query.set("kind", params.kind);
   if (params.account) query.set("account", params.account);
+  if (params.folder?.trim()) query.set("folder", params.folder.trim());
   if (params.q?.trim()) query.set("q", params.q.trim());
   if (params.limit != null) query.set("limit", String(params.limit));
   if (params.offset != null) query.set("offset", String(params.offset));
@@ -2532,6 +2535,20 @@ export async function listFavorites(params: {
 /** 单条收藏详情（刷新 / 直接打开 /favorites/:id 时用）。 */
 export async function getFavorite(id: string): Promise<FavoriteItem> {
   return request<FavoriteItem>(`/api/favorites/${encodeURIComponent(id)}`);
+}
+
+/** 按持久化游标继续加载某个收藏夹/列表的下一页（按需从平台拉取，不重拉旧页）。 */
+export async function loadMoreFavoriteScope(
+  scopeId: string,
+): Promise<FavoriteScopeLoadResult> {
+  return request<FavoriteScopeLoadResult>(
+    `/api/favorites/scopes/${encodeURIComponent(scopeId)}/load-more`,
+    {
+      method: "POST",
+      // 会真实访问平台分页接口并串行节流，给足超时避免前端先掐断。
+      timeoutMs: 120_000,
+    },
+  );
 }
 
 /** 收藏详情按内容形态解析出的内容（文章正文 / 音乐音频）。 */
