@@ -924,9 +924,10 @@ describe("NotificationCards · 新样式（只显示标题 + 透明三角箭头�
     expect(veil).not.toBeNull();
     expect(veil!.style.clipPath).toContain("polygon");
     expect(veil!.style.background).toContain("linear-gradient");
+    expect(veil!.style.background).toContain("var(--surface)");
     const svg = toggle!.querySelector("svg");
     expect(svg).toBeTruthy();
-    expect(svg!.getAttribute("class")).toContain("size-5");
+    expect(svg!.getAttribute("class")).toContain("size-6");
     expect(svg!.parentElement?.style.maskImage).toContain("linear-gradient");
   });
 
