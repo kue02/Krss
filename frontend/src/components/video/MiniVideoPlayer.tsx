@@ -5,6 +5,7 @@ import { useLocation } from "wouter";
 import { Loader2, Pause, Play, X } from "lucide-react";
 import { Button } from "@heroui/react";
 import { cn } from "@/lib/utils";
+import { resolveMpdBaseUrls } from "@/lib/mpd-base-url";
 import { formatDuration } from "@/components/video/video-duration";
 import { useVideoPlayerStore } from "@/stores/video-player-store";
 import { usePodcastPlayerStore } from "@/stores/podcast-player-store";
@@ -41,6 +42,9 @@ export function MiniVideoPlayer() {
   const reportPlay = useVideoPlayerStore((s) => s.reportPlay);
   const reportPause = useVideoPlayerStore((s) => s.reportPause);
   const reportBuffering = useVideoPlayerStore((s) => s.reportBuffering);
+  const reportVolume = useVideoPlayerStore((s) => s.reportVolume);
+  const muted = useVideoPlayerStore((s) => s.muted);
+  const volume = useVideoPlayerStore((s) => s.volume);
   const reportTimeUpdate = useVideoPlayerStore((s) => s.reportTimeUpdate);
   const reportEnded = useVideoPlayerStore((s) => s.reportEnded);
   const close = useVideoPlayerStore((s) => s.close);
@@ -68,7 +72,7 @@ export function MiniVideoPlayer() {
   const mpd = session?.mpd;
   useEffect(() => {
     if (!isDash || !mpd) return;
-    const xml = mpd.replaceAll("<BaseURL>", `<BaseURL>${window.location.origin}`);
+    const xml = resolveMpdBaseUrls(mpd, window.location.origin);
     const url = URL.createObjectURL(
       new Blob([xml], { type: "application/dash+xml" }),
     );
@@ -110,6 +114,19 @@ export function MiniVideoPlayer() {
       video.removeEventListener("loadedmetadata", start);
     };
   }, [floating, sessionId, resumeAt, videoEl]);
+
+  // 继承详情播放器的静音态 / 音量：节点挂上或切换会话后应用一次；小窗自身改动由
+  // onVolumeChange 回写 store，避免接管后音量 / 静音与详情不一致。
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    try {
+      video.muted = muted;
+      video.volume = volume;
+    } catch {
+      // 元素状态暂不可写时静默忽略
+    }
+  }, [videoEl, sessionId, muted, volume]);
 
   if (!session || !floating) return null;
 
@@ -167,6 +184,8 @@ export function MiniVideoPlayer() {
         event.currentTarget.currentTime,
         event.currentTarget.duration,
       ),
+    onVolumeChange: (event: { currentTarget: HTMLVideoElement }) =>
+      reportVolume(event.currentTarget.muted, event.currentTarget.volume),
     onEnded: reportEnded,
   };
 

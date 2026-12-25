@@ -73,6 +73,10 @@ interface VideoPlayerState {
   manual: boolean;
   playing: boolean;
   buffering: boolean;
+  /** 详情播放器当前静音态（小窗接管时继承，避免有声视频突然静音或反之） */
+  muted: boolean;
+  /** 详情播放器当前音量（0~1，小窗接管时继承） */
+  volume: number;
   currentTime: number;
   duration: number;
   /** 详情页当前是否正打开着这条会话 */
@@ -91,6 +95,7 @@ interface VideoPlayerState {
   reportPlay: () => void;
   reportPause: () => void;
   reportBuffering: (buffering: boolean) => void;
+  reportVolume: (muted: boolean, volume: number) => void;
   reportTimeUpdate: (currentTime: number, duration: number) => void;
   reportEnded: () => void;
   /** 补充可重载的媒体地址（播放器解析出 currentSrc 后回填） */
@@ -142,6 +147,8 @@ function clearSession(set: (partial: Partial<VideoPlayerState>) => void): void {
     manual: false,
     playing: false,
     buffering: false,
+    muted: false,
+    volume: 1,
     currentTime: 0,
     duration: 0,
     detailOpen: false,
@@ -154,6 +161,8 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
   manual: false,
   playing: false,
   buffering: false,
+  muted: false,
+  volume: 1,
   currentTime: 0,
   duration: 0,
   detailOpen: false,
@@ -174,8 +183,10 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
         detailOpen: true,
         floating: false,
         readDecisionView: view,
-        // 回到详情后小窗让位；是否在播由详情播放器接管事件重新上报
-        playing: get().playing,
+        // 回到详情后小窗让位；是否在播由详情播放器真实 onPlay 再上报。
+        // 合并瞬间不沿用旧的 playing：若自动续播被浏览器策略拦截，旧的 true 会
+        // 残留成「正在播放」，再切走可能误升起无播小窗。
+        playing: false,
       });
       return resumeAt;
     }
@@ -233,6 +244,13 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
 
   reportBuffering: (buffering) => {
     set({ buffering });
+  },
+
+  reportVolume: (muted, volume) => {
+    set({
+      muted,
+      volume: Number.isFinite(volume) && volume > 0 ? Math.min(1, volume) : 1,
+    });
   },
 
   reportTimeUpdate: (currentTime, duration) => {

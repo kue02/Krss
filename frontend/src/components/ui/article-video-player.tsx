@@ -52,6 +52,8 @@ export interface ArticleVideoPlayerProps {
   onPlay?: ReactEventHandler<HTMLVideoElement>;
   onPause?: ReactEventHandler<HTMLVideoElement>;
   onEnded?: ReactEventHandler<HTMLVideoElement>;
+  /** 静音态 / 音量变化时上报（供小窗接管时继承） */
+  onVolumeChange?: ReactEventHandler<HTMLVideoElement>;
   /** 用户在播放器内手动点播（含从悬停预览点播放键接管）；悬停静音预览不触发 */
   onUserTakeover?: () => void;
   /** 悬停静音预览真正开始起播时回调（用于清掉手动标记，避免预览被当成手动点播） */
@@ -204,6 +206,7 @@ export function ArticleVideoPlayer({
   onPlay,
   onPause,
   onEnded,
+  onVolumeChange,
   onUserTakeover,
   onPreviewStart,
   onSourceResolved,
@@ -350,7 +353,7 @@ export function ArticleVideoPlayer({
       video.removeEventListener("loadedmetadata", report);
       video.removeEventListener("play", report);
     };
-  }, [src]);
+  }, [src, videoEl]);
 
   // 预载分级：悬停 auto → 进视口 metadata → 离屏 none。鼠标不动就不会下载。
   const preload = hovering ? "auto" : inView ? "metadata" : "none";
@@ -458,13 +461,38 @@ export function ArticleVideoPlayer({
     const onPointerCancel = () => {
       suppressPlayClickRef.current = false;
     };
+    // 键盘激活：@videojs/react 的 PlayButton 是原生 <button>，Enter 在 keydown、
+    // Space 在 keyup 触发 onActivate，都不会产生 click / pointerdown 事件。这里在
+    // 捕获阶段补判：仅暂停态按播放键算手动点播（在播按是暂停，不记 manual），
+    // 别的按键 / 非播放键一律不碰。
+    const markKeyboardTakeover = (event: Event): boolean => {
+      if (!isPlayButton(event)) return false;
+      const session = sessionRef.current;
+      const video = videoRef.current;
+      if (!video?.paused) return false;
+      if (session) session.userTookOver = true;
+      callbacksRef.current.onUserTakeover?.();
+      return true;
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Enter") return;
+      markKeyboardTakeover(event);
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key !== " ") return;
+      markKeyboardTakeover(event);
+    };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("click", onClick, true);
     document.addEventListener("pointercancel", onPointerCancel, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("keyup", onKeyUp, true);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("click", onClick, true);
       document.removeEventListener("pointercancel", onPointerCancel, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("keyup", onKeyUp, true);
     };
   }, []);
 
@@ -612,6 +640,7 @@ export function ArticleVideoPlayer({
                   onPlay={onPlay}
                   onPause={onPause}
                   onEnded={onEnded}
+                  onVolumeChange={onVolumeChange}
                 />
               </Suspense>
             ) : (
@@ -625,6 +654,7 @@ export function ArticleVideoPlayer({
                 onPlay={onPlay}
                 onPause={onPause}
                 onEnded={onEnded}
+                onVolumeChange={onVolumeChange}
                 // 与 NextFlux 一致：不显示原生控件，用皮肤自带控制条
               />
             )}

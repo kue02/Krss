@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { request } from "@/api";
 import { ArticleVideo } from "@/components/ui/article-video";
 import { cn } from "@/lib/utils";
+import { resolveMpdBaseUrls } from "@/lib/mpd-base-url";
 import { useVideoPlayerStore } from "@/stores/video-player-store";
 
 interface BilibiliQualityOption {
@@ -39,6 +40,8 @@ interface BiliNativePlayerProps {
   onTimeUpdate?: (event: SyntheticEvent<HTMLVideoElement>) => void;
   onPlay?: () => void;
   onPause?: () => void;
+  /** 静音态 / 音量变化时上报 */
+  onVolumeChange?: (event: SyntheticEvent<HTMLVideoElement>) => void;
   /** 用户手动点播（含从悬停预览接管）；悬停静音预览不触发 */
   onUserTakeover?: () => void;
   /** 悬停静音预览开始起播时回调（清手动标记，避免误升起小窗） */
@@ -95,6 +98,7 @@ export function BiliNativePlayer({
   onTimeUpdate,
   onPlay,
   onPause,
+  onVolumeChange,
   onUserTakeover,
   onPreviewStart,
   onDashResolved,
@@ -112,7 +116,8 @@ export function BiliNativePlayer({
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const dashUrlRef = useRef<string | undefined>(undefined);
 
-  // 把后端合成的 MPD 文本转成 blob URL 交给 dash-video；BaseURL 补上当前 origin 使其绝对化。
+  // 把后端合成的 MPD 文本转成 blob URL 交给 dash-video；仅相对 BaseURL 补 origin，
+  // 已是绝对地址的保持原样。
   const applyDashMpd = useCallback((mpd?: string) => {
     if (dashUrlRef.current) {
       URL.revokeObjectURL(dashUrlRef.current);
@@ -122,7 +127,7 @@ export function BiliNativePlayer({
       setDashSrc(undefined);
       return;
     }
-    const xml = mpd.replaceAll("<BaseURL>", `<BaseURL>${window.location.origin}`);
+    const xml = resolveMpdBaseUrls(mpd, window.location.origin);
     const url = URL.createObjectURL(new Blob([xml], { type: "application/dash+xml" }));
     dashUrlRef.current = url;
     setDashSrc(url);
@@ -278,6 +283,7 @@ export function BiliNativePlayer({
             playingRef.current = false;
             onPause?.();
           }}
+          onVolumeChange={onVolumeChange}
           onUserTakeover={onUserTakeover}
           onPreviewStart={onPreviewStart}
           onSourceResolved={onSourceResolved}

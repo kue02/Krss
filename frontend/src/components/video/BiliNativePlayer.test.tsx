@@ -177,6 +177,20 @@ describe("BiliNativePlayer", () => {
     expect(articleVideoProps.autoPlay).toBe(true);
   });
 
+  it("onVolumeChange 透传给底层 ArticleVideo（静音态 / 音量上报链路）", async () => {
+    const onVolumeChange = vi.fn();
+    requestMock.mockResolvedValue({ ...baseResponse });
+    render(
+      <BiliNativePlayer
+        entryUrl="https://www.bilibili.com/video/BVVOL/"
+        feedId="2"
+        onVolumeChange={onVolumeChange}
+      />,
+    );
+    await waitFor(() => expect(screen.findByTestId("article-video")).toBeTruthy());
+    expect(articleVideoProps.onVolumeChange).toBe(onVolumeChange);
+  });
+
   it("同一实例切换到新视频地址后，新视频也能各自闪一次", async () => {
     requestMock.mockResolvedValue({ ...baseResponse });
     const { rerender } = render(

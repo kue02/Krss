@@ -6,6 +6,7 @@ import {
   useVideoPlayerStore,
   type VideoSession,
 } from "./video-player-store";
+import type { Entry, Feed } from "@/types/api";
 
 vi.mock("@/api", () => ({
   updateEntryReadStatus: vi.fn().mockResolvedValue(undefined),
@@ -214,6 +215,38 @@ describe("视频小窗 store 状态机", () => {
     const state = useVideoPlayerStore.getState();
     expect(state.floating).toBe(false);
     expect(state.detailOpen).toBe(true);
+    // 合并瞬间不沿用旧 playing：自动续播被拦截也不误报在播
+    expect(state.playing).toBe(false);
+  });
+
+  it("合并回详情后真实 onPlay 上报在播，再次切走仍能升起小窗", () => {
+    useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportTimeUpdate(20, 120);
+    useVideoPlayerStore.getState().detachDetail();
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
+    // 详情播放器真实起播后才上报在播
+    useVideoPlayerStore.getState().reportPlay();
+    expect(useVideoPlayerStore.getState().playing).toBe(true);
+
+    useVideoPlayerStore.getState().detachDetail();
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+  });
+
+  it("reportVolume 记录静音态与音量；清空会话时复位为有声、满音量", () => {
+    useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
+    useVideoPlayerStore.getState().reportVolume(true, 0.4);
+    let state = useVideoPlayerStore.getState();
+    expect(state.muted).toBe(true);
+    expect(state.volume).toBeCloseTo(0.4);
+
+    useVideoPlayerStore.getState().close();
+    state = useVideoPlayerStore.getState();
+    expect(state.muted).toBe(false);
+    expect(state.volume).toBe(1);
   });
 
   it("resumeFor 仅对同一正在接管的条目返回续播位置", () => {
@@ -269,15 +302,37 @@ describe("视频小窗 store 状态机", () => {
   });
 });
 
+function makeEntry(overrides: Partial<Entry> = {}): Entry {
+  return {
+    id: "e9",
+    feedId: "f9",
+    title: "  标题  ",
+    url: "https://x.com/a.mp4",
+    read: true,
+    starred: false,
+    muted: false,
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
+function makeFeed(overrides: Partial<Feed> = {}): Feed {
+  return {
+    id: "f9",
+    title: "  频道  ",
+    url: "https://x.com",
+    type: "video",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
 describe("buildVideoSession", () => {
   it("从 Entry / Feed 构造会话描述", () => {
-    const entry = {
-      id: "e9",
-      feedId: "f9",
-      title: "  标题  ",
-      url: "https://x.com/a.mp4",
-    } as never;
-    const feed = { title: "  频道  " } as never;
+    const entry = makeEntry();
+    const feed = makeFeed();
     const session = buildVideoSession({
       entry,
       feed,
