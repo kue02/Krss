@@ -264,7 +264,14 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
     const entryId = state.session?.entryId;
     if (entryId) markFinishedVideoRead(entryId, state.readDecisionView);
     if (entryId) markReadCompleteOnce(entryId);
-    clearSession(set);
+    // 小窗内播完：关闭小窗并清理会话。
+    if (state.floating) {
+      clearSession(set);
+      return;
+    }
+    // 详情内播完：保留会话（供重播后再次跟随），仅标记为不在播；
+    // 不重播直接离开时，detachDetail 因 playing=false 会清空会话。
+    set({ playing: false, buffering: false });
   },
 
   setSource: (src) => {

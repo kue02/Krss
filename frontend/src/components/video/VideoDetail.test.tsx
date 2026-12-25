@@ -415,4 +415,28 @@ describe("VideoDetail · 播放器 store 接线（小窗跟随）", () => {
     expect(storeState.muted).toBe(true);
     expect(storeState.volume).toBeCloseTo(0.3);
   });
+
+  it("详情内 ended 后重播并播放中，切走照常升起小窗（续播位置为重播位置）", () => {
+    state.entry = makeEntry({ url: "https://example.com/a.mp4" });
+    render(<VideoDetail entryId="1" onBack={() => undefined} />);
+
+    // 播完：详情内 ended 保留会话，仅标记不在播
+    articleVideoCalls.onEnded?.();
+    let storeState = useVideoPlayerStore.getState();
+    expect(storeState.session?.entryId).toBe("1");
+    expect(storeState.playing).toBe(false);
+
+    // 重播：接管手势 + 起播，进度回到接近 0
+    useVideoPlayerStore.getState().markManual();
+    articleVideoCalls.onPlay?.();
+    articleVideoCalls.onTimeUpdate?.({
+      currentTarget: { currentTime: 0.9, duration: 120 } as HTMLVideoElement,
+    });
+
+    // 切到别的视图
+    useVideoPlayerStore.getState().detachDetail();
+    storeState = useVideoPlayerStore.getState();
+    expect(storeState.floating).toBe(true);
+    expect(storeState.session?.resumeAt).toBeCloseTo(0.9, 1);
+  });
 });
