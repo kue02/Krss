@@ -332,10 +332,12 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
     })),
   }));
 
-  // 外观 / 订阅与文件夹自带「固定子标签条 + 独立滚动正文」两段结构：
+  // 外观 / 订阅与文件夹 / AI 自带「固定子标签条 + 独立滚动正文」两段结构：
   // 不再塞进全局滚动容器，否则子标签条只能 sticky 贴在滚动区里、滚动时会盖住首屏内容。
   const usesSplitContentLayout =
-    activeTab === "appearance" || activeTab === "feeds-folders";
+    activeTab === "appearance" ||
+    activeTab === "feeds-folders" ||
+    activeTab === "ai";
 
   // Mobile layout
   if (isMobile) {

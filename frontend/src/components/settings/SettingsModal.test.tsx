@@ -155,13 +155,20 @@ describe("SettingsModal 打开时落在哪个 tab", () => {
     ).toBe("active");
   });
 
-  it("外观 / 订阅与文件夹用分栏内容区，其余页签仍走整页滚动", async () => {
+  it("外观 / 订阅与文件夹 / AI 用分栏内容区，其余页签仍走整页滚动", async () => {
     useSettingsModalStore.getState().openWithTab("appearance");
     const view = render(<SettingsModal open onOpenChange={() => {}} />);
     expect(await screen.findByText("tab-appearance")).toBeTruthy();
     expect(screen.getByTestId("settings-content").getAttribute("data-layout")).toBe("split");
 
     view.unmount();
+    useSettingsModalStore.setState({ open: false, initialTab: null });
+    useSettingsModalStore.getState().openWithTab("ai");
+    const aiView = render(<SettingsModal open onOpenChange={() => {}} />);
+    expect(await screen.findByText("tab-ai")).toBeTruthy();
+    expect(screen.getByTestId("settings-content").getAttribute("data-layout")).toBe("split");
+    aiView.unmount();
+
     useSettingsModalStore.setState({ open: false, initialTab: null });
     useSettingsModalStore.getState().openWithTab("general");
     render(<SettingsModal open onOpenChange={() => {}} />);
