@@ -30,6 +30,11 @@ import { OriginalSiteView } from "./OriginalSiteView";
 import { ReadingProgressBar } from "./ReadingProgressBar";
 import { SpeechPlayerBar } from "./SpeechPlayerBar";
 import { segmentArticle, type SpeechSegment } from "@/lib/speech/segment";
+import {
+  normalizeSpeechRateForRoute,
+  speechRatesForRoute,
+} from "@/lib/speech/rate";
+import { usesRealtimeTTS } from "@/lib/speech/tts-defaults";
 import { MobileEntryEdgePeek } from "@/components/mobile/MobileEntryEdgePeek";
 import { deferUnreadRemovals } from "@/components/entry-list/deferred-removal";
 import { isPlainKey, isTypingTarget } from "@/lib/keyboard";
@@ -291,12 +296,25 @@ export function EntryContent({
   const ttsCloudVoice = useUISettingKey("ttsCloudVoice");
   const ttsCloudModel = useUISettingKey("ttsCloudModel");
   const ttsProviderId = useUISettingKey("ttsProviderId");
+  // 与后端路由同口径：云端且实际走 Realtime 时，语速可选项上限收紧到 1.5×。
+  const ttsProviderBaseUrl =
+    aiSettings?.providers?.find((item) => item.id === ttsProviderId)?.baseUrl ||
+    aiSettings?.baseUrl ||
+    "";
+  const ttsUsesRealtime =
+    (ttsEngine ?? "browser") === "cloud" &&
+    usesRealtimeTTS(ttsProviderBaseUrl, ttsCloudModel);
+  const ttsRateOptions = speechRatesForRoute(ttsUsesRealtime);
+  const effectiveTtsRate = normalizeSpeechRateForRoute(
+    ttsRate,
+    ttsUsesRealtime,
+  );
   // 稳定的空初始分段：真正的片段由 segmentNow() 通过 reloadSegments 灌入，
   // 避免每次渲染传新数组导致 hook 误判「外部 segments 变更」而停掉播放。
   const emptySpeechSegments = useMemo<SpeechSegment[]>(() => [], []);
   const tts = useTextToSpeech({
     segments: emptySpeechSegments,
-    rate: ttsRate,
+    rate: effectiveTtsRate,
     engine: ttsEngine ?? "browser",
     voiceURI: ttsEngine === "cloud" ? undefined : ttsVoiceURI,
     cloudProvider: ttsProviderId || undefined,
@@ -602,6 +620,7 @@ export function EntryContent({
           total={tts.total}
           progress={tts.progress}
           rate={tts.rate}
+          rates={ttsRateOptions}
           supported={tts.supported}
           mobile={Boolean(isMobile)}
           onPlay={() => {

@@ -9,7 +9,16 @@ import {
   isSpeechSupported,
   listVoices,
 } from "@/lib/speech/browser-speech-engine";
-import { SPEECH_RATES as RATE_VALUES } from "@/lib/speech/rate";
+import {
+  normalizeSpeechRateForRoute,
+  speechRatesForRoute,
+} from "@/lib/speech/rate";
+import {
+  DEFAULT_TTS_VOICE,
+  REALTIME_VOICES,
+  defaultTTSModelForBaseUrl,
+  usesRealtimeTTS,
+} from "@/lib/speech/tts-defaults";
 
 
 /**
@@ -35,6 +44,8 @@ export function SpeechSettings() {
 
   const [voices, setVoices] = useState(() => listVoices());
   const [providers, setProviders] = useState<AIProviderConfig[]>([]);
+  // 当前使用中 AI 服务商的 baseUrl；未指定 TTS 服务商时按它推断缺省模型。
+  const [currentBaseUrl, setCurrentBaseUrl] = useState("");
 
   // 拉 AI 服务商列表，供云端 TTS 选择（不阻塞设置页渲染，失败就只留「跟随」）。
   useEffect(() => {
@@ -42,6 +53,7 @@ export function SpeechSettings() {
     getAISettings()
       .then((data) => {
         if (!alive) return;
+        setCurrentBaseUrl(data.baseUrl);
         const list =
           data.providers && data.providers.length > 0
             ? data.providers
@@ -101,6 +113,12 @@ export function SpeechSettings() {
   );
 
   const selectedProvider = providers.find((item) => item.id === ttsProviderId);
+  // 实际生效的上游 baseURL：指定了 TTS 服务商用它，否则跟随当前 AI 服务商。
+  const effectiveBaseUrl = selectedProvider?.baseUrl || currentBaseUrl;
+  // 与后端 RouteTTS 同口径判断是否走 Realtime：是则语速可选上限收紧到 1.5×。
+  const usesRealtime = isCloud && usesRealtimeTTS(effectiveBaseUrl, ttsCloudModel);
+  const rateValues = speechRatesForRoute(usesRealtime);
+  const effectiveTtsRate = normalizeSpeechRateForRoute(ttsRate, usesRealtime);
 
   const voiceOptions = useMemo(
     () => [
@@ -116,11 +134,11 @@ export function SpeechSettings() {
 
   const rateOptions = useMemo(
     () =>
-      RATE_VALUES.map((value) => ({
+      rateValues.map((value) => ({
         value: String(value),
         label: `${value}×`,
       })),
-    [],
+    [rateValues],
   );
 
   return (
@@ -177,7 +195,7 @@ export function SpeechSettings() {
                 className="w-56"
                 aria-label={t("settings.tts_cloud_model")}
                 value={ttsCloudModel}
-                placeholder={selectedProvider?.model || "tts-1"}
+                placeholder={defaultTTSModelForBaseUrl(effectiveBaseUrl)}
                 onChange={(e) => setUISetting("ttsCloudModel", e.target.value)}
               />
             </div>
@@ -196,12 +214,14 @@ export function SpeechSettings() {
                 className="w-56"
                 aria-label={t("settings.tts_cloud_voice")}
                 value={ttsCloudVoice}
-                placeholder="alloy"
+                placeholder={DEFAULT_TTS_VOICE}
                 onChange={(e) => setUISetting("ttsCloudVoice", e.target.value)}
               />
             </div>
             <span className="text-xs text-muted-foreground">
-              {t("settings.tts_cloud_voice_hint")}
+              {t("settings.tts_cloud_voice_hint", {
+                voices: REALTIME_VOICES.join(", "),
+              })}
             </span>
           </div>
         </>
@@ -233,12 +253,17 @@ export function SpeechSettings() {
           <Select
             className="w-32"
             ariaLabel={t("settings.tts_rate")}
-            value={String(ttsRate)}
+            value={String(effectiveTtsRate)}
             onChange={(value) => setUISetting("ttsRate", Number(value))}
             options={rateOptions}
             disabled={!isCloud && !supported}
           />
         </div>
+        {usesRealtime ? (
+          <span className="text-xs text-muted-foreground">
+            {t("settings.tts_cloud_realtime_rate_hint")}
+          </span>
+        ) : null}
       </div>
 
       {!isCloud && !supported ? (
