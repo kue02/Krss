@@ -52,7 +52,9 @@ import type {
   UISettingsPayload,
   SettingsExportPayload,
   SettingsImportResponse,
+  UpdateChannel,
   UpdateCheckResult,
+  UpdateStatus,
   EntryQualityItemsResponse,
   QualityHistoryResponse,
 } from "@/types/settings";
@@ -1306,9 +1308,31 @@ export async function rescoreDecisions(limit = 200): Promise<{ queued: number }>
   });
 }
 
-/** 检查 Krss 自身是否有新版本（后端请求 GitHub Release 列表并缓存 10 分钟） */
+/** 检查 Krss 自身是否有新版本（后端按当前更新通道请求源并缓存 10 分钟） */
 export async function checkForUpdate(): Promise<UpdateCheckResult> {
   return request<UpdateCheckResult>("/api/update/check");
+}
+
+/** 切换更新通道（stable | dev）；后端写 settings 并清空检查缓存 */
+export async function setUpdateChannel(
+  channel: UpdateChannel,
+): Promise<{ channel: UpdateChannel }> {
+  return request<{ channel: UpdateChannel }>("/api/update/channel", {
+    method: "PUT",
+    body: JSON.stringify({ channel }),
+  });
+}
+
+/** 开始安装当前通道的最新版本（后端只允许比当前新，不提供降级）；异步，进度看状态接口 */
+export async function applyUpdate(): Promise<{ status: string }> {
+  return request<{ status: string }>("/api/update/apply", {
+    method: "POST",
+  });
+}
+
+/** 更新器当前阶段 / 进度 / 错误 / 上次结果；服务重启期间请求会失败，需重试 */
+export async function getUpdateStatus(): Promise<UpdateStatus> {
+  return request<UpdateStatus>("/api/update/status");
 }
 
 export async function updateGeneralSettings(
