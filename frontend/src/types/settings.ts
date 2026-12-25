@@ -56,7 +56,8 @@ export interface AISettings {
   providers?: AIProviderConfig[];
   activeProviderId?: string;
   /** 分场景模型覆盖：空 = 跟随当前使用；provider:<id>#<model> = 用该提供商下的指定模型；
-   *  provider:<id>（旧）= 用该提供商的默认模型；free = 免费通道（仅翻译） */
+   *  provider:<id>（旧）= 用该提供商的默认模型。
+   *  翻译：free = 只用免费翻译通道；摘要：free = 免费翻译 + 本地规则，local = 只用本地规则 */
   sceneTranslate?: string;
   sceneSummary?: string;
   sceneAutomation?: string;

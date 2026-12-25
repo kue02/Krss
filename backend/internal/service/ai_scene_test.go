@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -292,7 +293,7 @@ func TestSetAISettings_SceneKeys(t *testing.T) {
 	require.Equal(t, "provider:chat#m2", got.SceneRecommendProfile)
 	require.Equal(t, "provider:ts", got.SceneRecommendJudge)
 
-	// free 只对翻译合法：摘要/自动化给 free 要 400（50 批接口实测带出来的缺口）
+	// 摘要场景接受 free（免费翻译 + 本地规则）与 local（只用本地规则）。
 	err = svc.SetAISettings(context.Background(), &AISettings{
 		Provider:       "openai",
 		APIKey:         "{{SECRET_eyv549m1}}",
@@ -300,5 +301,83 @@ func TestSetAISettings_SceneKeys(t *testing.T) {
 		SceneTranslate: "provider:p1",
 		SceneSummary:   "free",
 	})
-	require.Error(t, err, "summary scene must not accept free")
+	require.NoError(t, err)
+	require.Equal(t, "free", repo.data["ai.scene_summary"])
+
+	err = svc.SetAISettings(context.Background(), &AISettings{
+		Provider:       "openai",
+		APIKey:         "{{SECRET_eyv549m1}}",
+		Model:          "main-model",
+		SceneTranslate: "provider:p1",
+		SceneSummary:   "local",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "local", repo.data["ai.scene_summary"])
+
+	// local 只对摘要合法；free 对自动化/质量打分等其它场景仍要拒绝。
+	err = svc.SetAISettings(context.Background(), &AISettings{
+		Provider:        "openai",
+		APIKey:          "{{SECRET_eyv549m1}}",
+		Model:           "main-model",
+		SceneTranslate:  "local",
+		SceneAutomation: "",
+	})
+	require.Error(t, err, "translate scene must not accept local")
+	err = svc.SetAISettings(context.Background(), &AISettings{
+		Provider:        "openai",
+		APIKey:          "{{SECRET_eyv549m1}}",
+		Model:           "main-model",
+		SceneTranslate:  "provider:p1",
+		SceneSummary:    "provider:p1",
+		SceneAutomation: "free",
+	})
+	require.Error(t, err, "automation scene must not accept free")
+	err = svc.SetAISettings(context.Background(), &AISettings{
+		Provider:     "openai",
+		APIKey:       "{{SECRET_eyv549m1}}",
+		Model:        "main-model",
+		SceneQuality: "local",
+		SceneSummary: "provider:p1",
+	})
+	require.Error(t, err, "quality scene must not accept local")
+}
+
+// 翻译场景 free：即使没配 API key / model 也要返回空配置而不是报错（真正是否可翻由免费通道决定）。
+func TestGetAIConfigForScene_TranslateFreeReturnsEmptyConfig(t *testing.T) {
+	repo := newSceneSettingsStub()
+	repo.data["ai.scene_translate"] = "free"
+	svc := &aiService{settingsRepo: repo}
+
+	cfg, err := svc.getAIConfigForScene(context.Background(), SceneTranslate)
+	require.NoError(t, err)
+	require.Empty(t, cfg.Provider)
+	require.Empty(t, cfg.APIKey)
+	require.Empty(t, cfg.Model)
+}
+
+// 摘要场景 free/local 不走模型配置解析：getAIConfigForScene 返回错误，避免被误当成模型调用。
+func TestGetAIConfigForScene_SummaryLocalModesDoNotReturnModel(t *testing.T) {
+	for _, mode := range []string{"free", "local"} {
+		repo := newSceneSettingsStub()
+		repo.data["ai.scene_summary"] = mode
+		repo.data["ai.api_key"] = "{{SECRET_eyv549m1}}"
+		repo.data["ai.model"] = "main-model"
+		svc := &aiService{settingsRepo: repo}
+
+		_, err := svc.getAIConfigForScene(context.Background(), SceneSummary)
+		require.Error(t, err, "summary mode %q should not resolve a model", mode)
+	}
+}
+
+func TestSplitFreeTranslateChunks(t *testing.T) {
+	long := strings.Repeat("汉", 3500)
+	chunks := splitFreeTranslateChunks("第一段\n\n"+long+"\n第二段", 1600)
+	require.GreaterOrEqual(t, len(chunks), 3)
+	for _, chunk := range chunks {
+		require.LessOrEqual(t, len([]rune(chunk)), 1600)
+		require.NotEmpty(t, chunk)
+	}
+	require.Contains(t, chunks[0], "第一段")
+	require.Contains(t, chunks[len(chunks)-1], "第二段")
+	require.Empty(t, splitFreeTranslateChunks("   \n  ", 1600))
 }

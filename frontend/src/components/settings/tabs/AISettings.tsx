@@ -960,6 +960,17 @@ export function AISettings() {
       }),
   ];
   const sceneOptions = buildSceneOptions(false);
+  // 翻译：可只用免费翻译通道（不调用 AI 模型，也不做模型兜底）。
+  const translateSceneOptions: SelectOption[] = [
+    { value: "free", label: t("ai_settings.scene_translate_free") },
+    ...sceneOptions,
+  ];
+  // 摘要：可只用免费（免费翻译 + 本地规则）或只用本地规则，两者都不调用 AI 模型。
+  const summarySceneOptions: SelectOption[] = [
+    { value: "free", label: t("ai_settings.scene_summary_free") },
+    { value: "local", label: t("ai_settings.scene_summary_local") },
+    ...sceneOptions,
+  ];
   const qualitySceneOptions = buildSceneOptions(true);
   const judgeSceneOptions = buildSceneOptions(true, {
     onlyTypeSafe: true,
@@ -1885,7 +1896,10 @@ export function AISettings() {
                 value={settings.sceneTranslate ?? ""}
                 placeholder={t("ai_settings.scene_follow")}
                 onChange={(value) => handleChange("sceneTranslate", value)}
-                options={sceneValueOptions(settings.sceneTranslate)}
+                options={sceneValueOptions(
+                  settings.sceneTranslate,
+                  translateSceneOptions,
+                )}
                 className="w-64 shrink-0"
               />
             </SettingRow>
@@ -1893,15 +1907,16 @@ export function AISettings() {
               label={t("ai_settings.scene_summary")}
               hint={sceneEffectiveText("summary")}
               hintMode="inline"
-              disabled={!hasUsableModel}
             >
               <Select
                 ariaLabel={t("ai_settings.scene_summary")}
                 value={settings.sceneSummary ?? ""}
                 placeholder={t("ai_settings.scene_follow")}
                 onChange={(value) => handleChange("sceneSummary", value)}
-                options={sceneValueOptions(settings.sceneSummary)}
-                disabled={!hasUsableModel}
+                options={sceneValueOptions(
+                  settings.sceneSummary,
+                  summarySceneOptions,
+                )}
                 className="w-64 shrink-0"
               />
             </SettingRow>

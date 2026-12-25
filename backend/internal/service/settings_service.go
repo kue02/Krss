@@ -660,25 +660,27 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 	}
 	// 分场景模型覆盖（50 批 1.2）：值形如 provider:<id> / free / 空；写之前核一遍 id 在不在已保存清单里，
 	// 不在（提供商被删、导入串进来）就落回空 = 跟随，别留一个永远解析不出的值。
-	// free（免 key 通道）只对翻译场景合法 —— 摘要/自动化给 free 直接 400。
+	// free（只用免费翻译通道）：翻译 / 摘要合法（摘要 = 免费翻译 + 本地规则）；
+	// local（只用本地规则）：仅摘要合法；其它场景给这些值直接 400。
 	sceneValues := []struct {
 		key             string
 		val             string
 		freeAllowed     bool
+		localAllowed    bool
 		allowTypeSafe   bool
 		requireTypeSafe bool
 	}{
-		{keyAISceneTranslate, settings.SceneTranslate, true, false, false},
-		{keyAISceneSummary, settings.SceneSummary, false, false, false},
-		{keyAISceneAutomation, settings.SceneAutomation, false, false, false},
-		{keyAISceneQuality, settings.SceneQuality, false, true, false},
+		{keyAISceneTranslate, settings.SceneTranslate, true, false, false, false},
+		{keyAISceneSummary, settings.SceneSummary, true, true, false, false},
+		{keyAISceneAutomation, settings.SceneAutomation, false, false, false, false},
+		{keyAISceneQuality, settings.SceneQuality, false, false, true, false},
 		// 推荐 · 画像生成：只走聊天补全，禁 typesafe。
-		{keyAISceneRecommendProfile, settings.SceneRecommendProfile, false, false, false},
+		{keyAISceneRecommendProfile, settings.SceneRecommendProfile, false, false, false, false},
 		// 推荐 · 阅读判定：只接受 TypeSafe（jev）；空 = 不判定。
-		{keyAISceneRecommendJudge, settings.SceneRecommendJudge, false, true, true},
+		{keyAISceneRecommendJudge, settings.SceneRecommendJudge, false, false, true, true},
 	}
 	for _, scene := range sceneValues {
-		stored, err := s.resolveSceneSetting(ctx, scene.val, scene.freeAllowed, scene.allowTypeSafe, scene.requireTypeSafe)
+		stored, err := s.resolveSceneSetting(ctx, scene.val, scene.freeAllowed, scene.localAllowed, scene.allowTypeSafe, scene.requireTypeSafe)
 		if err != nil {
 			return fmt.Errorf("set %s: %w", scene.key, err)
 		}
@@ -701,20 +703,27 @@ func splitSceneProvider(after string) (id, model string) {
 }
 
 // resolveSceneSetting 校验并归一化场景覆盖值：空/跟随 → ""；free → "free"（仅 freeAllowed）；
+// local → "local"（仅 localAllowed，摘要 = 只用本地规则）；
 // provider:<id> → id 在已保存清单里才原样返回，否则给空（按跟随处理）。
 // allowTypeSafe 为 false 的场景（翻译/摘要/自动化/推荐画像生成）拒绝引用 typesafe 提供商：
 // TypeSafe 只做 System One 判定，不支持 Complete/SummarizeStream，指过去会让这些场景直接失败。
 // requireTypeSafe 为 true 的场景（推荐阅读判定）反过来只接受 typesafe 提供商。
-func (s *settingsService) resolveSceneSetting(ctx context.Context, val string, freeAllowed, allowTypeSafe, requireTypeSafe bool) (string, error) {
+func (s *settingsService) resolveSceneSetting(ctx context.Context, val string, freeAllowed, localAllowed, allowTypeSafe, requireTypeSafe bool) (string, error) {
 	val = strings.TrimSpace(val)
 	if val == "" {
 		return "", nil
 	}
 	if val == "free" {
 		if !freeAllowed {
-			return "", fmt.Errorf("%w: free channel is only valid for the translate scene", ErrInvalid)
+			return "", fmt.Errorf("%w: free channel is only valid for the translate and summary scenes", ErrInvalid)
 		}
 		return "free", nil
+	}
+	if val == "local" {
+		if !localAllowed {
+			return "", fmt.Errorf("%w: local rules is only valid for the summary scene", ErrInvalid)
+		}
+		return "local", nil
 	}
 	if after, ok := strings.CutPrefix(val, "provider:"); ok {
 		// provider:<id> 用该提供商的默认模型；provider:<id>#<model> 用指定模型

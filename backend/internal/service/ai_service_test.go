@@ -96,6 +96,77 @@ func TestAIService_SummarizeLocal_SavesCacheAndStatus(t *testing.T) {
 	require.Equal(t, "done", summaryRepo.lastStatus)
 }
 
+func TestAIService_Summarize_SummaryLocalModeSkipsModel(t *testing.T) {
+	repo := newSettingsRepoStub()
+	repo.data["ai.scene_summary"] = "local"
+	repo.data["ai.api_key"] = "sk-test"
+	repo.data["ai.model"] = "gpt-test"
+	repo.data["ai.translate_channels"] = "[]"
+	summaryRepo := &summaryRepoStub{}
+	svc := service.NewAIService(summaryRepo, &translationRepoStub{}, &listTranslationRepoStub{}, repo, ai.NewRateLimiter(100))
+
+	_, _, err := svc.Summarize(context.Background(), 9, "<p>正文内容</p>", "标题", false)
+	require.Error(t, err, "local summary mode must not call the AI model")
+	require.Contains(t, err.Error(), "local")
+
+	got, err := svc.SummarizeLocal(context.Background(), 9, "<p>正文内容</p>", "标题", false)
+	require.NoError(t, err)
+	require.NotEmpty(t, got)
+	require.Equal(t, service.LocalSummaryProvider, summaryRepo.lastProvider)
+	require.Equal(t, service.LocalSummaryModel, summaryRepo.lastModel)
+	require.Equal(t, "done", summaryRepo.lastStatus)
+}
+
+func TestAIService_SummarizeLocal_FreeModeUsesCachedTranslation(t *testing.T) {
+	repo := newSettingsRepoStub()
+	repo.data["ai.scene_summary"] = "free"
+	repo.data["ai.translate_channels"] = "[]"
+	translationRepo := &translationRepoStub{getResult: &model.AITranslation{
+		Content: "<p>免费翻译后的中文正文：这款开源阅读器支持离线摘要与本地规则整理。</p>",
+	}}
+	listRepo := &listTranslationRepoStub{getResult: &model.AIListTranslation{Title: "开源阅读器"}}
+	summaryRepo := &summaryRepoStub{}
+	svc := service.NewAIService(summaryRepo, translationRepo, listRepo, repo, ai.NewRateLimiter(100))
+
+	got, err := svc.SummarizeLocal(context.Background(), 9, "<p>Original English body about a reader app with offline summaries.</p>", "Reader App", false)
+	require.NoError(t, err)
+	require.NotEmpty(t, got)
+	require.NotContains(t, got, "Original English")
+	require.Equal(t, service.LocalSummaryProvider, summaryRepo.lastProvider)
+	require.Equal(t, "done", summaryRepo.lastStatus)
+}
+
+func TestAIService_SummarizeLocal_FreeModeFallsBackToOriginalWithoutChannels(t *testing.T) {
+	repo := newSettingsRepoStub()
+	repo.data["ai.scene_summary"] = "free"
+	repo.data["ai.translate_channels"] = "[]"
+	summaryRepo := &summaryRepoStub{}
+	svc := service.NewAIService(summaryRepo, &translationRepoStub{}, &listTranslationRepoStub{}, repo, ai.NewRateLimiter(100))
+
+	got, err := svc.SummarizeLocal(context.Background(), 9, "<p>苹果开源的 Docker 替代品 container 1.8.0：一年半过去，终于堪用了？</p>", "container 1.8.0", false)
+	require.NoError(t, err)
+	require.NotEmpty(t, got)
+	require.Equal(t, service.LocalSummaryProvider, summaryRepo.lastProvider)
+	require.Equal(t, "done", summaryRepo.lastStatus)
+}
+
+func TestAIService_TranslateFreeOnlyWithoutFreeChannelsErrors(t *testing.T) {
+	repo := newSettingsRepoStub()
+	repo.data["ai.scene_translate"] = "free"
+	repo.data["ai.translate_channels"] = "[]"
+	repo.data["ai.api_key"] = "sk-test"
+	repo.data["ai.model"] = "gpt-test"
+	svc := service.NewAIService(&summaryRepoStub{}, &translationRepoStub{}, &listTranslationRepoStub{}, repo, ai.NewRateLimiter(100))
+
+	_, _, _, err := svc.TranslateBlocks(context.Background(), 9, "<p>Hello world</p>", "title", false)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no free translate channel")
+
+	_, _, err = svc.TranslateBatch(context.Background(), []service.BatchArticleInput{{ID: "9", Title: "Hello", Summary: "World"}})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no free translate channel")
+}
+
 func TestAIService_TranslateBlocks_EmptyContent(t *testing.T) {
 	svc := service.NewAIService(&summaryRepoStub{}, &translationRepoStub{}, &listTranslationRepoStub{}, newSettingsRepoStub(), ai.NewRateLimiter(100))
 

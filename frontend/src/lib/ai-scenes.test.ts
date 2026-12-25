@@ -86,12 +86,21 @@ describe("resolveEffectiveAIScene", () => {
     expect(effective.model).toBe("deepseek-chat");
   });
 
-  it("翻译场景 free 显示为免费翻译通道", () => {
+  it("翻译场景 free 显示为只用免费翻译通道", () => {
     const settings = makeSettings({ sceneTranslate: "free" });
     expect(resolveEffectiveAIScene(settings, "translate")).toEqual({
       ready: true,
       source: "free",
     });
+  });
+
+  it("摘要场景 free / local 分别显示为免费翻译 + 本地规则、只用本地规则", () => {
+    expect(
+      resolveEffectiveAIScene(makeSettings({ sceneSummary: "free" }), "summary"),
+    ).toEqual({ ready: true, source: "free-summary" });
+    expect(
+      resolveEffectiveAIScene(makeSettings({ sceneSummary: "local" }), "summary"),
+    ).toEqual({ ready: true, source: "local" });
   });
 
   it("当前使用没配模型/密钥时视为未配置", () => {
@@ -220,7 +229,13 @@ describe("describeEffectiveAIScene", () => {
     ).toBe("DeepSeek · deepseek-chat");
     expect(
       describeEffectiveAIScene({ ready: true, source: "free" }, t),
-    ).toBe("ai_settings.scene_free");
+    ).toBe("ai_settings.scene_translate_free");
+    expect(
+      describeEffectiveAIScene({ ready: true, source: "free-summary" }, t),
+    ).toBe("ai_settings.scene_summary_free");
+    expect(
+      describeEffectiveAIScene({ ready: true, source: "local" }, t),
+    ).toBe("ai_settings.scene_summary_local");
     expect(
       describeEffectiveAIScene(
         { ready: false, source: "none", reason: "unconfigured" },

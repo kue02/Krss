@@ -525,4 +525,52 @@ describe("AISettings 推荐场景与生效提供商提示", () => {
       screen.queryByRole("option", { name: "DeepSeek · deepseek-chat" }),
     ).toBeNull();
   });
+
+  it("翻译下拉可选用只用免费翻译通道", async () => {
+    getAISettings.mockResolvedValueOnce(recommendSceneSettings() as never);
+    renderSettings();
+    await waitFor(() =>
+      expect(screen.getByText("ai_settings.scene_translate")).toBeTruthy(),
+    );
+    await openSelect("ai_settings.scene_translate");
+    expect(
+      await screen.findByRole("option", {
+        name: "ai_settings.scene_translate_free",
+      }),
+    ).toBeTruthy();
+  });
+
+  it("摘要下拉提供只用免费与只用本地规则，且未配模型时也可打开", async () => {
+    getAISettings.mockResolvedValueOnce({
+      provider: "openai",
+      apiKey: "",
+      baseUrl: "",
+      model: "",
+      requestOptions: {},
+      summaryLanguage: "zh-CN",
+      translateChannel: "",
+      translateChannels: [],
+      fallbackToModel: true,
+      useProxy: false,
+      autoTranslate: false,
+      autoSummary: false,
+      qualityRescoreOnFullText: true,
+      rateLimit: 0,
+      providers: [],
+      activeProviderId: "",
+    });
+    renderSettings();
+    await waitFor(() =>
+      expect(screen.getByText("ai_settings.scene_summary")).toBeTruthy(),
+    );
+    await openSelect("ai_settings.scene_summary");
+    expect(
+      await screen.findByRole("option", {
+        name: "ai_settings.scene_summary_free",
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("option", { name: "ai_settings.scene_summary_local" }),
+    ).toBeTruthy();
+  });
 });
