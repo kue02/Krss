@@ -56,7 +56,7 @@
     "recommended": "Recommended"
   },
   "recommended": {
-    "empty": "No recommended unread entries (within 7 days)",
+    "empty": "No recommendations",
     "hint_learning": "Reading profile not configured yet — learning from your reading history (basic ranking for now)",
     "hint_judging": "Judging with your profile — recommendations appear shortly",
     "hint_ranked": "Ranked by your reading profile and feedback · {{decided}} / {{total}} judged"
@@ -1236,6 +1236,9 @@
     "folder": "Folder",
     "no_articles": "No articles",
     "no_videos": "No videos",
+    "no_pictures": "No pictures",
+    "no_notifications": "No notifications",
+    "no_social": "No posts",
     "back_to_top": "Back to top",
     "all_podcasts": "All Podcasts",
     "no_podcasts": "No podcasts"

@@ -375,6 +375,14 @@ describe("PictureMasonry scroll mark read", () => {
     vi.useRealTimers();
   });
 
+  it("空列表时显示图片视图空态文案", () => {
+    mockEntries([]);
+
+    render(<PictureMasonry {...defaultProps} />);
+
+    expect(screen.getByText("entry_list.no_pictures")).toBeDefined();
+  });
+
   it("挂载列表标题翻译钩子（poolKey=picture，resetKey=筛选键）", () => {
     render(<PictureMasonry {...defaultProps} />);
 
