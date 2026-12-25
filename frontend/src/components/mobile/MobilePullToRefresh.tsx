@@ -191,7 +191,7 @@ export function MobilePullToRefresh({
       window.removeEventListener("touchend", onTouchEnd);
       window.removeEventListener("touchcancel", onTouchCancel);
     };
-  }, [active, enabled, reset]);
+  }, [enabled, reset]);
 
   // 只在 enabled 变化（含卸载）时复位；父级重渲染不重置进行中的下拉。
   useEffect(() => {
