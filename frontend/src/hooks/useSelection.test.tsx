@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   location: "/all",
   search: "?type=social&unread=true",
+  rememberedUnreadOnly: true,
 }));
 
 vi.mock("wouter", () => ({
@@ -21,7 +22,8 @@ vi.mock("wouter", () => ({
 }));
 
 vi.mock("@/hooks/useUISettings", () => ({
-  useUISettingKey: (key: string) => (key === "unreadOnly" ? true : undefined),
+  useUISettingKey: (key: string) =>
+    key === "unreadOnly" ? mocks.rememberedUnreadOnly : undefined,
   setUISetting: vi.fn(),
   getUISettings: () => ({}),
 }));
@@ -141,5 +143,123 @@ describe("selectionToParams 内容类型口径", () => {
     expect(
       selectionToParams({ type: "starred", viewOnly: true }, "social"),
     ).toEqual({ starredOnly: true, contentType: "social" });
+  });
+});
+
+/**
+ * 回归（2026-12-25 用户原话：「切换到收藏视图后，再切换到其他视图时，
+ * 已读/未读切换会变成『显示全部』」）：
+ *
+ * 收藏 / 星标这类不参与未读筛选的视图，路由里被写死 `unread=false`；
+ * 离开它们切回普通视图（全部 / 订阅 / 文件夹）时，若把这个 false 原样拼进新地址，
+ * 新地址上显式的 `unread=false` 会压过「记住的那档」兜底，普通视图就被卡成全部。
+ * 这里锁死：从收藏 / 星标切走时，未读档位一律回到 UI 设置里记住的 `unreadOnly`。
+ */
+describe("离开收藏 / 星标视图后未读档位回归", () => {
+  beforeEach(() => {
+    mocks.navigate.mockClear();
+    mocks.rememberedUnreadOnly = true;
+  });
+
+  it("从收藏视图切到「全部」：地址栏未读档位是记住的 true，不带 unread=false", () => {
+    mocks.location = "/favorites";
+    mocks.search = "?type=social&unread=false";
+
+    const { result } = renderHook(() => useSelection(), { wrapper });
+    act(() => {
+      result.current.selectAll();
+    });
+
+    const url = mocks.navigate.mock.calls[0]?.[0] as string;
+    expect(url).toContain("unread=true");
+    expect(url).not.toContain("unread=false");
+    expect(url).toContain("type=social");
+  });
+
+  it("从收藏视图点订阅：未读档位是记住的 true，不带 unread=false", () => {
+    mocks.location = "/favorites";
+    mocks.search = "?type=social&unread=false";
+
+    const { result } = renderHook(() => useSelection(), { wrapper });
+    act(() => {
+      result.current.selectFeed("feed-1", { replace: true });
+    });
+
+    const url = mocks.navigate.mock.calls[0]?.[0] as string;
+    expect(url).toContain("feed/feed-1");
+    expect(url).toContain("unread=true");
+    expect(url).not.toContain("unread=false");
+  });
+
+  it("从收藏视图点文件夹：未读档位是记住的 true，不带 unread=false", () => {
+    mocks.location = "/favorites";
+    mocks.search = "?type=social&unread=false";
+
+    const { result } = renderHook(() => useSelection(), { wrapper });
+    act(() => {
+      result.current.selectFolder("folder-1", { replace: true });
+    });
+
+    const url = mocks.navigate.mock.calls[0]?.[0] as string;
+    expect(url).toContain("folder/folder-1");
+    expect(url).toContain("unread=true");
+    expect(url).not.toContain("unread=false");
+  });
+
+  it("从星标视图切到「全部」：未读档位同样回到记住的 true，不带 unread=false", () => {
+    mocks.location = "/starred";
+    mocks.search = "?scope=view&type=social&unread=false";
+
+    const { result } = renderHook(() => useSelection(), { wrapper });
+    act(() => {
+      result.current.selectAll();
+    });
+
+    const url = mocks.navigate.mock.calls[0]?.[0] as string;
+    expect(url).toContain("unread=true");
+    expect(url).not.toContain("unread=false");
+  });
+
+  it("记住的档位为 false 时，从收藏切回普通视图保持 unread=false（不误翻成未读）", () => {
+    mocks.rememberedUnreadOnly = false;
+    mocks.location = "/favorites";
+    mocks.search = "?type=social&unread=false";
+
+    const { result } = renderHook(() => useSelection(), { wrapper });
+    act(() => {
+      result.current.selectAll();
+    });
+
+    const url = mocks.navigate.mock.calls[0]?.[0] as string;
+    expect(url).toContain("unread=false");
+    expect(url).not.toContain("unread=true");
+  });
+
+  it("普通视图内部切换订阅仍沿用当前未读档位（既有行为不变）", () => {
+    mocks.location = "/all";
+    mocks.search = "?type=social&unread=true";
+
+    const { result } = renderHook(() => useSelection(), { wrapper });
+    act(() => {
+      result.current.selectFeed("feed-1", { replace: true });
+    });
+
+    const url = mocks.navigate.mock.calls[0]?.[0] as string;
+    expect(url).toContain("unread=true");
+    expect(url).not.toContain("unread=false");
+  });
+
+  it("进入收藏视图仍显式写 unread=false（收藏列表自身不被未读筛选）", () => {
+    mocks.location = "/all";
+    mocks.search = "?type=social&unread=true";
+
+    const { result } = renderHook(() => useSelection(), { wrapper });
+    act(() => {
+      result.current.selectFavorites({ replace: true });
+    });
+
+    const url = mocks.navigate.mock.calls[0]?.[0] as string;
+    expect(url).toContain("/favorites");
+    expect(url).toContain("unread=false");
   });
 });
