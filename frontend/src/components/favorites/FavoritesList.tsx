@@ -271,6 +271,9 @@ export function FavoritesList({
   }, []);
 
   useEffect(() => {
+    // 本地列表还有下一页时底部渲染的是本地「加载更多」，收藏夹续拉 CTA 尚未挂载；
+    // hasNextPage 翻转为 false 后 CTA 才出现，所以必须把它放进依赖里重新挂观察器。
+    if (hasNextPage) return;
     const node = scopeCtaRef.current;
     if (
       !node ||
@@ -291,7 +294,14 @@ export function FavoritesList({
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [pendingScope, canLoadScope, scopeCooling, scopeLoading, handleLoadScope]);
+  }, [
+    hasNextPage,
+    pendingScope,
+    canLoadScope,
+    scopeCooling,
+    scopeLoading,
+    handleLoadScope,
+  ]);
 
   const handleSync = () => {
     if (configuredCount === 0) {

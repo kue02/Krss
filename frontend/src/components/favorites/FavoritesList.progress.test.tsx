@@ -7,6 +7,8 @@ const mockState = vi.hoisted(() => ({
   loadMoreScope: vi.fn(),
   loading: false,
   showToast: vi.fn(),
+  hasNextPage: false,
+  fetchNextPage: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -27,8 +29,8 @@ vi.mock("@/hooks/useFavorites", () => ({
     isError: false,
     error: null,
     refetch: vi.fn(),
-    fetchNextPage: vi.fn(),
-    hasNextPage: false,
+    fetchNextPage: mockState.fetchNextPage,
+    hasNextPage: mockState.hasNextPage,
     isFetchingNextPage: false,
   }),
   useFavoriteStatus: () => ({
@@ -104,13 +106,45 @@ function setQuery(scope: FavoriteScopeProgress | undefined, items = makeItems(20
   };
 }
 
+type ObserverEntry = { callback: IntersectionObserverCallback; targets: Element[] };
+const scrollObservers: ObserverEntry[] = [];
+
+function triggerIntersection(target: Element, isIntersecting: boolean) {
+  for (const observer of scrollObservers) {
+    if (!observer.targets.includes(target)) continue;
+    observer.callback(
+      [
+        {
+          target,
+          isIntersecting,
+          intersectionRatio: isIntersecting ? 1 : 0,
+        } as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    );
+  }
+}
+
 beforeEach(() => {
+  scrollObservers.length = 0;
   vi.stubGlobal(
     "IntersectionObserver",
     class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
+      callback: IntersectionObserverCallback;
+      targets: Element[] = [];
+      constructor(callback: IntersectionObserverCallback) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        this.targets.push(target);
+        scrollObservers.push({ callback: this.callback, targets: this.targets });
+      }
+      unobserve(target: Element) {
+        this.targets = this.targets.filter((item) => item !== target);
+      }
+      disconnect() {
+        this.targets = [];
+      }
     },
   );
   mockState.loadMoreScope.mockReset();
@@ -122,6 +156,9 @@ beforeEach(() => {
   });
   mockState.loading = false;
   mockState.showToast.mockReset();
+  mockState.hasNextPage = false;
+  mockState.fetchNextPage.mockReset();
+  scrollObservers.length = 0;
   useFavoriteFilterStore.setState({
     source: "bilibili",
     account: null,
@@ -205,6 +242,37 @@ describe("FavoritesList 渐进式加载", () => {
     );
     expect(screen.queryByTestId("favorites-scope-load-button")).toBeNull();
     expect(mockState.loadMoreScope).not.toHaveBeenCalled();
+  });
+
+  it("本地列表还有下一页时加载更多 CTA 未挂载，本地翻完出现后滚到底应自动续拉一页", async () => {
+    mockState.hasNextPage = true;
+    setQuery(makeScope());
+    const view = render(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("favorites-scope-loader")).toBeNull();
+    mockState.hasNextPage = false;
+    view.rerender(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    const loader = screen.getByTestId("favorites-scope-loader");
+    // 选择收藏夹时已经自动拉过一页（20→40），这里验证滚动触发的是再次续拉。
+    await waitFor(() => expect(mockState.loadMoreScope).toHaveBeenCalledTimes(1));
+    expect(scrollObservers.some((item) => item.targets.includes(loader))).toBe(true);
+    fireEvent.scroll(window);
+    triggerIntersection(loader, true);
+    await waitFor(() => expect(mockState.loadMoreScope).toHaveBeenCalledTimes(2));
+    // 未发生新的用户滚动时即使 CTA 仍然可见也不重复自动拉取。
+    triggerIntersection(loader, true);
+    expect(mockState.loadMoreScope).toHaveBeenCalledTimes(2);
   });
 
   it("未选具体收藏夹时底部提示去左侧收藏夹继续加载，不显示操作按钮", () => {

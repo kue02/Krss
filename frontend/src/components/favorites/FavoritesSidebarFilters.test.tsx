@@ -271,8 +271,12 @@ describe("FavoritesSidebarFilters 第一栏筛选", () => {
   });
 
   it("收藏夹冷却中行尾标记冷却状态，过冷却后不再标记", () => {
+    const coolingUntil = new Date(Date.now() + 5 * 60_000).toISOString();
     useFavoriteFilterStore.setState({
-      folders: [{ source: "bilibili", folder: "猫猫", count: 20 }],
+      folders: [
+        { source: "bilibili", folder: "猫猫", count: 20 },
+        { source: "bilibili", folder: "已拉完", count: 12 },
+      ],
       scopes: [
         {
           id: "1",
@@ -284,13 +288,29 @@ describe("FavoritesSidebarFilters 第一栏筛选", () => {
           loaded: 20,
           total: 45,
           hasMore: true,
-          cooldownUntil: new Date(Date.now() + 5 * 60_000).toISOString(),
+          cooldownUntil: coolingUntil,
+        },
+        {
+          id: "2",
+          source: "bilibili",
+          account: "ck_b1",
+          kind: "bilibili_folder",
+          folder: "已拉完",
+          title: "已拉完",
+          loaded: 12,
+          total: 12,
+          hasMore: false,
+          cooldownUntil: coolingUntil,
         },
       ],
     });
     const { rerender } = render(<FavoritesSidebarFilters />);
     const row = screen.getAllByTestId("favorites-sidebar-folder")[1]!;
     expect(row.querySelector("[data-cooldown='true']")).toBeTruthy();
+    // 已经加载完的收藏夹不需要继续拉，不跟着来源冷却变成琥珀色。
+    const doneRow = screen.getAllByTestId("favorites-sidebar-folder")[2]!;
+    expect(doneRow.textContent).toContain("12");
+    expect(doneRow.querySelector("[data-cooldown='true']")).toBeNull();
 
     useFavoriteFilterStore.setState({
       scopes: [

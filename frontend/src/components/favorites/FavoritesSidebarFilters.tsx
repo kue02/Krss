@@ -393,7 +393,9 @@ export function FavoritesSidebarFilters({
                     const summary = summarizeScopes(
                       scopesForFolder(scopes, item.source, item.folder),
                     );
+                    // 冷却只标记还有更多可拉的收藏夹；已加载完的收藏夹不变成琥珀色。
                     const cooling =
+                      summary.hasMore &&
                       cooldownMinutes(summary.cooldownUntil) > 0;
                     const progressLabel = folderProgressLabel(
                       item.count,
