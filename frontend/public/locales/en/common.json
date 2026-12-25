@@ -983,7 +983,7 @@
     "cache_item_icon_title": "Icon cache",
     "cache_item_icon_desc": "Delete all feed icon files (will re-fetch on next refresh)",
     "cache_item_ai_title": "AI cache",
-    "cache_item_ai_desc": "Delete all AI-generated summaries and translations cache",
+    "cache_item_ai_desc": "Delete all cached AI summaries and translations",
     "cache_item_anubis_title": "Anubis cookies",
     "cache_item_anubis_desc": "Delete all website access credentials (for bypassing protection)",
     "cache_entry_retention_label": "Keep recent read articles",

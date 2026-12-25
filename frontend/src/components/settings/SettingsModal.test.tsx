@@ -21,13 +21,11 @@ vi.mock("react-i18next", () => ({
  * 所有 tab 组件都打桩成带 id 的空节点，避免把整个设置面板的依赖拖进来。
  */
 vi.mock("./tabs/GeneralSettings", () => ({ GeneralSettings: () => <div>tab-general</div> }));
-vi.mock("./tabs/AboutSettings", () => ({ AboutSettings: () => <div>tab-about</div> }));
 vi.mock("./tabs/AboutDataSettings", () => ({ AboutDataSettings: () => <div>tab-about-data</div> }));
 vi.mock("./tabs/AppearanceSettings", () => ({ AppearanceSettings: () => <div>tab-appearance</div> }));
 vi.mock("./tabs/NetworkSettings", () => ({ NetworkSettings: () => <div>tab-network</div> }));
 vi.mock("./tabs/AISettings", () => ({ AISettings: () => <div>tab-ai</div> }));
 vi.mock("./tabs/PluginsSettings", () => ({ PluginsSettings: () => <div>tab-plugins</div> }));
-vi.mock("./tabs/DataSettings", () => ({ DataSettings: () => <div>tab-data</div> }));
 vi.mock("./tabs/FeedsSettings", () => ({ FeedsSettings: () => <div>tab-feeds</div> }));
 vi.mock("./tabs/FoldersSettings", () => ({ FoldersSettings: () => <div>tab-folders</div> }));
 vi.mock("./tabs/AutomationSettings", () => ({ AutomationSettings: () => <div>tab-automation</div> }));

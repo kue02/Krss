@@ -270,6 +270,25 @@ describe("DataControl 清理缓存弹层", () => {
     expect(unchecked).toHaveLength(0);
   });
 
+  it("打开时焦点进入弹层，关闭后回到触发按钮", async () => {
+    render(<DataControl />);
+    const trigger = screen
+      .getByText("data_control.cache_open_dialog")
+      .closest("button");
+    expect(trigger).not.toBeNull();
+    trigger!.focus();
+    fireEvent.click(trigger!);
+
+    const dialog = await screen.findByRole("alertdialog");
+    await waitFor(() =>
+      expect(dialog.contains(document.activeElement)).toBe(true),
+    );
+
+    fireEvent.click(cancelButton());
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
   it("390px 窄屏下可打开并操作弹层", async () => {
     const originalWidth = window.innerWidth;
     Object.defineProperty(window, "innerWidth", {

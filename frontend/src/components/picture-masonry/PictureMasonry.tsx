@@ -314,13 +314,13 @@ export function PictureMasonry({
 
   const entries = useMemo(() => flattenUniqueEntries(data?.pages), [data]);
 
-  /** 只对网格档（VirtuosoMasonry）生效：hover / 照片墙仍按「一条目一项」 */
+  /** 只对网格档（VirtuosoMasonry）生效：悬停大图档仍按「一条目一项」 */
   const stackMultiImage =
     resolvedLayout === "grid" && pictureMultiStack !== false;
 
   /**
    * 每个条目的两套原始图片地址（缩略图优先 / 原图优先）：只在网格档算，
-   * hover / 照片墙档由各自组件自己铺图，这里不白解析正文。
+   * 悬停大图档由对应组件自己铺图，这里不白解析正文。
    * - sources.thumbnailFirst：叠加卡封面用（保留缩略图，不放大格子里的小图流量）；
    * - sources.preferOriginal：逐张展开与灯箱画廊用（同图有原图变体时取原图）。
    * 按条目缓存：标已读等乐观更新换了条目对象、正文没变时直接复用上次解析结果。
@@ -391,7 +391,7 @@ export function PictureMasonry({
     const next: MasonryItem[] = [];
     for (const entry of entries) {
       const feed = feedsMap.get(entry.feedId);
-      // hover / 照片墙：保持一条目一项（各自内部自己铺全部图片）
+      // 悬停大图：保持一条目一项（由对应组件自己铺全部图片）
       if (resolvedLayout !== "grid") {
         next.push({
           entry,
