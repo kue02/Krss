@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 
 import { SpeechSettings } from "./SpeechSettings";
+import { REALTIME_VOICES } from "@/lib/speech/tts-defaults";
 
 /** t：回显 key；带 voices 插值参数时一并回显，便于断言 {{voices}} 链路 */
 vi.mock("react-i18next", () => ({
@@ -53,9 +54,8 @@ vi.mock("@/lib/speech/browser-speech-engine", () => ({
   listVoices: () => [],
 }));
 
-/** Realtime API 可用音色（与 tts-defaults.ts 的 REALTIME_VOICES 同序） */
-const VOICES_TEXT =
-  "alloy, ash, ballad, coral, echo, sage, shimmer, verse, marin, cedar";
+/** Realtime API 可用音色（直接取源常量，数组调整时断言自动跟随） */
+const VOICES_TEXT = REALTIME_VOICES.join(", ");
 
 /** 问号触发器（桌面分支 role=button、aria-label 为 common.more_info）挂在标签内 */
 function hintTriggerOf(labelKey: string): HTMLElement | null {
