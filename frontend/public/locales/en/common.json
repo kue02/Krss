@@ -167,6 +167,8 @@
     "folders": "Folders",
     "ai": "AI",
     "advanced": "Advanced",
+    "advanced_summary": "Export folder · Fallback User-Agent",
+    "advanced_count": "{{count}}",
     "nav_group_preferences": "Preferences",
     "nav_group_content": "Content",
     "nav_group_system": "System",
