@@ -9,6 +9,8 @@ interface SegmentedControlProps<T extends string> {
   className?: string;
   /** 个别选项禁用（如「只保留匹配」开着时不能选「静音」——那等于全静音） */
   disabledValues?: T[];
+  /** 撑满容器宽度，各选项等分（设置页子标签 / 视图分段条） */
+  fullWidth?: boolean;
 }
 
 export function SegmentedControl<T extends string>({
@@ -17,6 +19,7 @@ export function SegmentedControl<T extends string>({
   options,
   className,
   disabledValues,
+  fullWidth = false,
 }: SegmentedControlProps<T>) {
   const id = React.useId();
 
@@ -26,6 +29,7 @@ export function SegmentedControl<T extends string>({
       className={cn(
         // 容器与滑块的取值对齐 Nextflux 的 segment 令牌（亮色为白、暗色为其指定的蓝灰）
         "flex h-8 items-center rounded-full border border-border/60 bg-secondary/40 p-1",
+        fullWidth && "h-10 w-full",
         className,
       )}
     >
@@ -50,6 +54,7 @@ export function SegmentedControl<T extends string>({
                 : "text-muted-foreground hover:text-foreground",
               isDisabled &&
                 "cursor-not-allowed text-muted-foreground/50 hover:text-muted-foreground/50",
+              fullWidth && "h-8 min-w-0 flex-1 justify-center px-2",
             )}
             data-state={isActive ? "active" : "inactive"}
           >
