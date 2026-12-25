@@ -22,6 +22,46 @@ export function SegmentedControl<T extends string>({
   fullWidth = false,
 }: SegmentedControlProps<T>) {
   const id = React.useId();
+  const buttonRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+  const isDisabledOption = (optionValue: T) =>
+    Boolean(disabledValues?.includes(optionValue));
+  const activeIndex = options.findIndex((option) => option.value === value);
+  const firstEnabledIndex = options.findIndex(
+    (option) => !isDisabledOption(option.value),
+  );
+
+  const focusOption = (index: number) => {
+    const target = options[index];
+    if (!target || isDisabledOption(target.value)) return;
+    onValueChange(target.value);
+    buttonRefs.current[index]?.focus();
+  };
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex: number | null = null;
+    if (event.key === "Home") {
+      nextIndex = options.findIndex((option) => !isDisabledOption(option.value));
+    } else if (event.key === "End") {
+      for (let i = options.length - 1; i >= 0; i -= 1) {
+        if (!isDisabledOption(options[i]!.value)) {
+          nextIndex = i;
+          break;
+        }
+      }
+    } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      const step = event.key === "ArrowRight" ? 1 : -1;
+      for (let offset = 1; offset <= options.length; offset += 1) {
+        const candidate = (index + step * offset + options.length) % options.length;
+        if (!isDisabledOption(options[candidate]!.value)) {
+          nextIndex = candidate;
+          break;
+        }
+      }
+    }
+    if (nextIndex === null || nextIndex < 0) return;
+    event.preventDefault();
+    focusOption(nextIndex);
+  };
 
   return (
     <div
@@ -33,16 +73,27 @@ export function SegmentedControl<T extends string>({
         className,
       )}
     >
-      {options.map((option) => {
+      {options.map((option, index) => {
         const isActive = value === option.value;
-        const isDisabled = Boolean(disabledValues?.includes(option.value));
+        const isDisabled = isDisabledOption(option.value);
         return (
           <button
             key={option.value}
+            ref={(node) => {
+              buttonRefs.current[index] = node;
+            }}
             type="button"
             role="tab"
+            aria-selected={isActive}
             aria-disabled={isDisabled || undefined}
+            tabIndex={
+              index === activeIndex ||
+              (activeIndex < 0 && index === firstEnabledIndex)
+                ? 0
+                : -1
+            }
             disabled={isDisabled}
+            onKeyDown={(event) => handleKeyDown(event, index)}
             onClick={() => {
               if (isDisabled) return;
               onValueChange(option.value);
