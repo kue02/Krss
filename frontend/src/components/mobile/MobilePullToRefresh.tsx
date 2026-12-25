@@ -51,6 +51,8 @@ export function MobilePullToRefresh({
   // 用 ref 稳定父级回调身份：onRefresh 变化不应重启监听、打断进行中的下拉。
   const onRefreshRef = useRef(onRefresh);
 
+  const active = busy || isRefreshing;
+
   useEffect(() => {
     onRefreshRef.current = onRefresh;
   }, [onRefresh]);
@@ -63,13 +65,19 @@ export function MobilePullToRefresh({
     setPull(0);
   }, []);
 
+  // 用 ref 镜像「刷新中」状态：事件回调闭包读到的始终是最新值，
+  // 避免在 busy/父级 isRefreshing 切换的空档里把旧状态当成空闲。
+  const activeRef = useRef(active);
+  useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
+
   useEffect(() => {
     if (!enabled) return;
 
     const onTouchStart = (event: TouchEvent) => {
       if (
-        busy ||
-        isRefreshing ||
+        activeRef.current ||
         window.scrollY > 0 ||
         event.touches.length !== 1
       ) {
@@ -97,6 +105,11 @@ export function MobilePullToRefresh({
         startYRef.current === null ||
         event.touches.length !== 1
       ) {
+        return;
+      }
+      // 已在刷新中：本次手势彻底忽略，不拉进度、不阻断、不触发刷新。
+      if (activeRef.current) {
+        reset();
         return;
       }
       const dx = (event.touches[0]?.clientX ?? 0) - startXRef.current;
@@ -143,6 +156,11 @@ export function MobilePullToRefresh({
 
     const onTouchEnd = () => {
       if (startYRef.current === null) return;
+      // 已在刷新中：在途手势不再触发第二轮刷新，复位即可。
+      if (activeRef.current) {
+        reset();
+        return;
+      }
       const shouldRefresh =
         directionRef.current === "vertical" && pullRef.current >= PULL_THRESHOLD;
       startYRef.current = null;
@@ -173,7 +191,7 @@ export function MobilePullToRefresh({
       window.removeEventListener("touchend", onTouchEnd);
       window.removeEventListener("touchcancel", onTouchCancel);
     };
-  }, [busy, enabled, isRefreshing, reset]);
+  }, [active, enabled, reset]);
 
   // 只在 enabled 变化（含卸载）时复位；父级重渲染不重置进行中的下拉。
   useEffect(() => {
@@ -184,7 +202,6 @@ export function MobilePullToRefresh({
   }, [enabled, reset]);
 
   if (!enabled) return null;
-  const active = busy || isRefreshing;
   const visible = active || pull > 0;
   const percent = active
     ? progressTotal > 0
