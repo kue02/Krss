@@ -2091,10 +2091,7 @@ const docTemplate = `{
         },
         "/api/update/apply": {
             "post": {
-                "description": "开始安装当前通道最新版本（可选 version 用于切回稳定版）：下载 → 校验 → 解包 → 自检 → 备份 → 切换 → 重启。异步执行，进度查 GET /api/update/status。\n非容器托管模式返回 409 update not managed；已有更新进行中返回 409；被 schema/资产拦截返回 409 原因码。",
-                "consumes": [
-                    "application/json"
-                ],
+                "description": "开始安装当前通道的最新版本（只允许比当前更新，不提供降级）：下载 → 校验 → 解包 → 自检 → 备份 → 切换 → 重启。异步执行，进度查 GET /api/update/status。\n非容器托管模式返回 409 update not managed；已有更新进行中返回 409；已是最新或目标更旧返回 409 up_to_date；被 schema/资产拦截返回 409 原因码。",
                 "produces": [
                     "application/json"
                 ],
@@ -2102,16 +2099,6 @@ const docTemplate = `{
                     "update"
                 ],
                 "summary": "Apply an update",
-                "parameters": [
-                    {
-                        "description": "目标版本（省略=当前通道最新）",
-                        "name": "request",
-                        "in": "body",
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.UpdateApplyRequest"
-                        }
-                    }
-                ],
                 "responses": {
                     "202": {
                         "description": "Accepted",
@@ -6822,15 +6809,6 @@ const docTemplate = `{
         }
     },
     "definitions": {
-        "internal_handler.UpdateApplyRequest": {
-            "type": "object",
-            "properties": {
-                "version": {
-                    "type": "string",
-                    "example": "1.4.6"
-                }
-            }
-        },
         "internal_handler.UpdateChannelRequest": {
             "type": "object",
             "properties": {
@@ -11772,10 +11750,6 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/krss_backend_internal_service.UpdateRelease"
                     }
-                },
-                "targetIsDowngrade": {
-                    "description": "TargetIsDowngrade 目标版本比当前版本旧（典型：稳定通道下当前跑的是开发版 → 切换回稳定版）。",
-                    "type": "boolean"
                 },
                 "targetSchemaVersion": {
                     "description": "TargetSchemaVersion 目标版本 manifest 声明的 schema 版本（没有 manifest 时为 0）。",

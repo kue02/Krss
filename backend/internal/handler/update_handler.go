@@ -1,8 +1,6 @@
 package handler
 
 import (
-	"errors"
-	"io"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
@@ -22,11 +20,6 @@ func NewUpdateHandler(svc service.UpdateService) *UpdateHandler {
 // UpdateChannelRequest PUT /api/update/channel 请求体。
 type UpdateChannelRequest struct {
 	Channel string `json:"channel" example:"dev"`
-}
-
-// UpdateApplyRequest POST /api/update/apply 请求体（version 可省略：省略=当前通道最新）。
-type UpdateApplyRequest struct {
-	Version string `json:"version,omitempty" example:"1.4.6"`
 }
 
 func (h *UpdateHandler) RegisterRoutes(g *echo.Group) {
@@ -83,24 +76,16 @@ func (h *UpdateHandler) SetChannel(c echo.Context) error {
 
 // Apply godoc
 // @Summary Apply an update
-// @Description 开始安装当前通道最新版本（可选 version 用于切回稳定版）：下载 → 校验 → 解包 → 自检 → 备份 → 切换 → 重启。异步执行，进度查 GET /api/update/status。
-// @Description 非容器托管模式返回 409 update not managed；已有更新进行中返回 409；被 schema/资产拦截返回 409 原因码。
+// @Description 开始安装当前通道的最新版本（只允许比当前更新，不提供降级）：下载 → 校验 → 解包 → 自检 → 备份 → 切换 → 重启。异步执行，进度查 GET /api/update/status。
+// @Description 非容器托管模式返回 409 update not managed；已有更新进行中返回 409；已是最新或目标更旧返回 409 up_to_date；被 schema/资产拦截返回 409 原因码。
 // @Tags update
-// @Accept json
 // @Produce json
-// @Param request body UpdateApplyRequest false "目标版本（省略=当前通道最新）"
 // @Success 202 {object} map[string]string
 // @Failure 409 {object} errorResponse
 // @Failure 502 {object} errorResponse
 // @Router /api/update/apply [post]
 func (h *UpdateHandler) Apply(c echo.Context) error {
-	var req UpdateApplyRequest
-	if c.Request().ContentLength > 0 {
-		if err := c.Bind(&req); err != nil && !errors.Is(err, io.EOF) {
-			return Error(c, http.StatusBadRequest, "invalid request")
-		}
-	}
-	if err := h.service.Apply(c.Request().Context(), req.Version); err != nil {
+	if err := h.service.Apply(c.Request().Context()); err != nil {
 		return writeServiceError(c, err)
 	}
 	return c.JSON(http.StatusAccepted, map[string]string{"status": "started"})

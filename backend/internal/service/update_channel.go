@@ -380,9 +380,13 @@ func (s *updateService) candidateFromGitHubRelease(ctx context.Context, rel gith
 	return &updateCandidate{manifest: m, assetURLs: assetURLs}, nil
 }
 
-// devHasUpdate 开发通道的更新判定：commit 不同且 manifest 构建时间比当前运行二进制新。
+// devHasUpdate 开发通道的更新判定：版本号必须比当前新，且 commit 不同、manifest 构建时间更晚。
+// 版本号守卫保证不会把开发通道切到比当前稳定版更旧的构建（不提供降级）。
 func (s *updateService) devHasUpdate(m *selfupdate.Manifest) bool {
 	if m == nil || m.Commit == "" || m.Commit == s.currentCommit {
+		return false
+	}
+	if selfupdate.CompareVersions(m.Version, s.currentVersion) <= 0 {
 		return false
 	}
 	latest, err := time.Parse(time.RFC3339, m.BuiltAt)
@@ -418,7 +422,7 @@ func (s *updateService) decorateInfo(ctx context.Context, info *UpdateInfo, chan
 		target = selfupdate.NormalizeVersion(info.LatestVersion)
 	}
 	info.TargetVersion = target
-	info.TargetIsDowngrade = target != "" && selfupdate.CompareVersions(target, s.currentVersion) < 0
+	// 不提供降级：目标版本旧于当前版本时不算更新，Apply 会返回 up_to_date。
 
 	switch {
 	case s.updateMode != "managed":
@@ -478,8 +482,8 @@ func (s *updateService) lastResult() *UpdateResult {
 	}
 }
 
-// Apply 开始安装当前通道最新版本（或指定的当前通道最新候选，用于切回稳定版）。
-func (s *updateService) Apply(ctx context.Context, version string) error {
+// Apply 开始安装当前通道的最新版本（不提供降级）。
+func (s *updateService) Apply(ctx context.Context) error {
 	if s.updateMode != "managed" {
 		return ErrUpdateNotManaged
 	}
@@ -493,7 +497,7 @@ func (s *updateService) Apply(ctx context.Context, version string) error {
 	if err != nil {
 		return err
 	}
-	if !info.HasUpdate && !info.TargetIsDowngrade {
+	if !info.HasUpdate {
 		return fmt.Errorf("%w: up_to_date", ErrUpdateBlocked)
 	}
 	cand := s.candidateSnapshot()
@@ -505,9 +509,9 @@ func (s *updateService) Apply(ctx context.Context, version string) error {
 		return fmt.Errorf("%w: %s", ErrUpdateBlocked, reason)
 	}
 	target := selfupdate.NormalizeVersion(cand.manifest.Version)
-	if requested := selfupdate.NormalizeVersion(version); requested != "" && requested != target {
-		// 只允许安装当前通道最新候选，避免把任意版本号注入成版本目录。
-		return fmt.Errorf("%w: version_not_latest", ErrUpdateBlocked)
+	if selfupdate.CompareVersions(target, s.currentVersion) <= 0 {
+		// 只安装比当前更新的版本，任何降级请求都拒绝。
+		return fmt.Errorf("%w: up_to_date", ErrUpdateBlocked)
 	}
 	if info.BlockedReason != "" {
 		return fmt.Errorf("%w: %s", ErrUpdateBlocked, info.BlockedReason)

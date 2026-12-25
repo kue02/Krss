@@ -206,7 +206,6 @@ func TestUpdateService_StaticSource_DevCheckApplyFlow(t *testing.T) {
 	require.Equal(t, "2026-12-25T10:00:00Z", info.LatestBuiltAt)
 	require.Equal(t, version, info.TargetVersion)
 	require.Equal(t, db.SchemaVersion, info.TargetSchemaVersion)
-	require.False(t, info.TargetIsDowngrade)
 	require.True(t, info.AssetAvailable)
 	require.True(t, info.CanSelfUpdate)
 	require.Empty(t, info.BlockedReason)
@@ -218,7 +217,7 @@ func TestUpdateService_StaticSource_DevCheckApplyFlow(t *testing.T) {
 	require.NotContains(t, info.Releases[0].NotesHTML, "<script")
 
 	// 开始安装：202 返回后异步下载/校验/解包/备份/切换，最后触发重启
-	require.NoError(t, svc.Apply(context.Background(), ""))
+	require.NoError(t, svc.Apply(context.Background()))
 	select {
 	case <-restarted:
 	case <-time.After(15 * time.Second):
@@ -272,7 +271,7 @@ func TestUpdateService_StaticSource_DevCheckApplyFlow(t *testing.T) {
 	require.Equal(t, selfupdate.ResultOK, info.LastResult.Result)
 }
 
-func TestUpdateService_Check_StaticStable_DowngradeAndSchemaBlock(t *testing.T) {
+func TestUpdateService_Check_StaticStable_SchemaBlock(t *testing.T) {
 	dataDir := t.TempDir()
 	conn := openUpdateTestDB(t, dataDir) // user_version = 69
 
@@ -301,15 +300,14 @@ func TestUpdateService_Check_StaticStable_DowngradeAndSchemaBlock(t *testing.T) 
 		service.WithUpdateDB(conn),
 		service.WithUpdateMode("managed"),
 		service.WithUpdateArch(runtime.GOARCH),
-		service.WithUpdateCurrentVersion("1.4.7-dev.9+abc1234"),
-		service.WithUpdateCurrentBuild("dev0001", "2026-12-20T00:00:00Z", "dev"),
+		service.WithUpdateCurrentVersion("1.4.5"),
+		service.WithUpdateCurrentBuild("stable0", "2026-11-20T00:00:00Z", "stable"),
 	)
 
 	info, err := svc.Check(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, "stable", info.Channel)
-	require.False(t, info.HasUpdate, "稳定版 1.4.6 不比开发版 1.4.7-dev 新")
-	require.True(t, info.TargetIsDowngrade)
+	require.True(t, info.HasUpdate)
 	require.Equal(t, "1.4.6", info.TargetVersion)
 	require.Equal(t, db.SchemaVersion-1, info.TargetSchemaVersion)
 	require.True(t, info.AssetAvailable)
@@ -317,13 +315,109 @@ func TestUpdateService_Check_StaticStable_DowngradeAndSchemaBlock(t *testing.T) 
 	require.Equal(t, "schema_too_new", info.BlockedReason)
 
 	// Apply 被拦下，且错误信息带原因码；不能启动安装
-	err = svc.Apply(context.Background(), "")
+	err = svc.Apply(context.Background())
 	require.Error(t, err)
 	require.True(t, errors.Is(err, service.ErrUpdateBlocked), "got %v", err)
 	require.Contains(t, err.Error(), "schema_too_new")
 	require.Empty(t, selfupdate.ReadCurrentVersion(dataDir))
 	_, ok, _ := selfupdate.ReadPending(dataDir)
 	require.False(t, ok)
+}
+
+func TestUpdateService_Check_NoDowngrade(t *testing.T) {
+	dataDir := t.TempDir()
+	conn := openUpdateTestDB(t, dataDir)
+
+	// 当前跑开发版 1.4.7-dev.9，稳定通道最新只有 1.4.6：不允许降级，也不算有更新，等下一个稳定版发布
+	version := "1.4.6"
+	assetName := "krss-1.4.6-linux-" + runtime.GOARCH + ".tar.gz"
+	pkg := buildUpdateTarball(t, fakeUpdateBinary(version, "stable1", "2026-12-01T00:00:00Z", "stable", db.SchemaVersion))
+	manifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: version, commit: "stable1",
+		builtAt: "2026-12-01T00:00:00Z", schema: db.SchemaVersion,
+		assetName: assetName, pkg: pkg,
+	})
+	srv, _ := newStaticUpdateServer(t,
+		map[string][]byte{"/stable/manifest.json": manifest},
+		map[string][]byte{"/stable/" + assetName: pkg},
+	)
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "stable"))
+
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateBaseURL(srv.URL),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateDataDir(dataDir),
+		service.WithUpdateDB(conn),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion("1.4.7-dev.9+abc1234"),
+		service.WithUpdateCurrentBuild("dev0001", "2026-12-20T00:00:00Z", "dev"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "stable", info.Channel)
+	require.False(t, info.HasUpdate, "稳定版 1.4.6 比当前开发版旧，只能等下一个稳定版")
+	require.Equal(t, "1.4.6", info.TargetVersion)
+
+	err = svc.Apply(context.Background())
+	require.Error(t, err)
+	require.True(t, errors.Is(err, service.ErrUpdateBlocked), "got %v", err)
+	require.Contains(t, err.Error(), "up_to_date")
+	require.Empty(t, selfupdate.ReadCurrentVersion(dataDir))
+}
+
+func TestUpdateService_Check_StaticDev_OlderThanStableIsNotUpdate(t *testing.T) {
+	dataDir := t.TempDir()
+	conn := openUpdateTestDB(t, dataDir)
+
+	version := "1.4.7-dev.5+old555"
+	assetName := "krss-" + version + "-linux-" + runtime.GOARCH + ".tar.gz"
+	pkg := buildUpdateTarball(t, fakeUpdateBinary(version, "old555", "2026-12-25T10:00:00Z", "dev", db.SchemaVersion))
+	manifest := staticManifest(t, staticManifestOpts{
+		channel: "dev", version: version, commit: "old555",
+		builtAt: "2026-12-25T10:00:00Z", schema: db.SchemaVersion,
+		assetName: assetName, pkg: pkg,
+	})
+	srv, _ := newStaticUpdateServer(t,
+		map[string][]byte{"/dev/manifest.json": manifest},
+		map[string][]byte{"/dev/" + assetName: pkg},
+	)
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+
+	newSvc := func(builtAt string) service.UpdateService {
+		return service.NewUpdateService(
+			network.NewClientFactoryForTest(srv.Client()),
+			service.WithUpdateBaseURL(srv.URL),
+			service.WithUpdateSettingsRepo(settings),
+			service.WithUpdateDataDir(dataDir),
+			service.WithUpdateDB(conn),
+			service.WithUpdateMode("managed"),
+			service.WithUpdateArch(runtime.GOARCH),
+			service.WithUpdateCurrentVersion("1.4.8"),
+			service.WithUpdateCurrentBuild("stable8", builtAt, "stable"),
+		)
+	}
+
+	// 当前稳定版 1.4.8 比开发通道的 1.4.7-dev.5 新：不算更新，也不允许 apply 降级。
+	info, err := newSvc("2026-12-25T12:30:00Z").Check(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "dev", info.Channel)
+	require.Equal(t, version, info.TargetVersion)
+	require.False(t, info.HasUpdate)
+
+	err = newSvc("2026-12-25T12:30:00Z").Apply(context.Background())
+	require.Error(t, err)
+	require.True(t, errors.Is(err, service.ErrUpdateBlocked), "got %v", err)
+	require.Contains(t, err.Error(), "up_to_date")
+
+	// 即使开发版构建时间更新，只要版本号仍低于当前稳定版，也不允许降级。
+	info, err = newSvc("2026-12-25T09:00:00Z").Check(context.Background())
+	require.NoError(t, err)
+	require.False(t, info.HasUpdate)
 }
 
 func TestUpdateService_Check_StaticDev_Rules(t *testing.T) {
@@ -492,29 +586,11 @@ func TestUpdateService_Apply_Guards(t *testing.T) {
 		service.WithUpdateDB(conn),
 		service.WithUpdateCurrentVersion("1.4.6"),
 	)
-	err := unmanaged.Apply(context.Background(), "")
+	err := unmanaged.Apply(context.Background())
 	require.ErrorIs(t, err, service.ErrUpdateNotManaged)
 	require.Equal(t, int32(0), atomic.LoadInt32(hits))
 
-	// 2) 指定了非当前通道最新的版本 → version_not_latest
-	managed := service.NewUpdateService(
-		network.NewClientFactoryForTest(srv.Client()),
-		service.WithUpdateBaseURL(srv.URL),
-		service.WithUpdateSettingsRepo(settings),
-		service.WithUpdateDataDir(dataDir),
-		service.WithUpdateDB(conn),
-		service.WithUpdateDBPath(filepath.Join(dataDir, "krss.db")),
-		service.WithUpdateMode("managed"),
-		service.WithUpdateArch(runtime.GOARCH),
-		service.WithUpdateCurrentVersion("1.4.6"),
-		service.WithUpdateCurrentBuild("old0001", "2026-12-01T00:00:00Z", "stable"),
-		service.WithUpdateRestart(func() {}),
-	)
-	err = managed.Apply(context.Background(), "1.4.5")
-	require.ErrorIs(t, err, service.ErrUpdateBlocked)
-	require.Contains(t, err.Error(), "version_not_latest")
-
-	// 3) 已是最新（静态源版本 == 当前版本）→ up_to_date
+	// 2) 已是最新（静态源版本 == 当前版本）→ up_to_date
 	sameManifest := staticManifest(t, staticManifestOpts{
 		channel: "stable", version: "1.4.6", commit: "old0001",
 		builtAt: "2026-12-01T00:00:00Z", schema: db.SchemaVersion,
@@ -535,7 +611,7 @@ func TestUpdateService_Apply_Guards(t *testing.T) {
 		service.WithUpdateCurrentVersion("1.4.6"),
 		service.WithUpdateCurrentBuild("old0001", "2026-12-01T00:00:00Z", "stable"),
 	)
-	err = upToDate.Apply(context.Background(), "")
+	err = upToDate.Apply(context.Background())
 	require.ErrorIs(t, err, service.ErrUpdateBlocked)
 	require.Contains(t, err.Error(), "up_to_date")
 }

@@ -1323,13 +1323,10 @@ export async function setUpdateChannel(
   });
 }
 
-/** 开始安装当前通道的最新版本（可选指定版本，用于切回稳定版的降级）；异步，进度看状态接口 */
-export async function applyUpdate(
-  version?: string,
-): Promise<{ status: string }> {
+/** 开始安装当前通道的最新版本（后端只允许比当前新，不提供降级）；异步，进度看状态接口 */
+export async function applyUpdate(): Promise<{ status: string }> {
   return request<{ status: string }>("/api/update/apply", {
     method: "POST",
-    body: JSON.stringify(version ? { version } : {}),
   });
 }
 

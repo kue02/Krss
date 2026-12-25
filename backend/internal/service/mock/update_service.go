@@ -42,17 +42,17 @@ func (m *MockUpdateService) EXPECT() *MockUpdateServiceMockRecorder {
 }
 
 // Apply mocks base method.
-func (m *MockUpdateService) Apply(ctx context.Context, version string) error {
+func (m *MockUpdateService) Apply(ctx context.Context) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Apply", ctx, version)
+	ret := m.ctrl.Call(m, "Apply", ctx)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // Apply indicates an expected call of Apply.
-func (mr *MockUpdateServiceMockRecorder) Apply(ctx, version any) *gomock.Call {
+func (mr *MockUpdateServiceMockRecorder) Apply(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Apply", reflect.TypeOf((*MockUpdateService)(nil).Apply), ctx, version)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Apply", reflect.TypeOf((*MockUpdateService)(nil).Apply), ctx)
 }
 
 // Check mocks base method.

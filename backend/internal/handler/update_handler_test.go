@@ -21,8 +21,7 @@ type stubUpdateService struct {
 	channelSet    string
 	errSetChannel error
 
-	applyVersion string
-	errApply     error
+	errApply error
 
 	status    *service.UpdateStatus
 	statusErr error
@@ -39,8 +38,7 @@ func (s *stubUpdateService) SetChannel(ctx context.Context, channel string) erro
 	return s.errSetChannel
 }
 
-func (s *stubUpdateService) Apply(ctx context.Context, version string) error {
-	s.applyVersion = version
+func (s *stubUpdateService) Apply(ctx context.Context) error {
 	return s.errApply
 }
 
@@ -152,27 +150,19 @@ func TestUpdateHandler_SetChannel_InvalidMapsTo400(t *testing.T) {
 	require.Equal(t, "invalid request", body["error"])
 }
 
-func TestUpdateHandler_Apply_SuccessAndBody(t *testing.T) {
+func TestUpdateHandler_Apply_Success(t *testing.T) {
 	e := newTestEcho()
 	svc := &stubUpdateService{}
 	handler.NewUpdateHandler(svc).RegisterRoutes(e.Group(""))
 
-	req := newJSONRequest(http.MethodPost, "/update/apply", map[string]string{"version": "1.4.6"})
+	req := newJSONRequest(http.MethodPost, "/update/apply", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusAccepted, rec.Code)
-	require.Equal(t, "1.4.6", svc.applyVersion)
 	var body map[string]string
 	parseJSONResponse(t, rec, &body)
 	require.Equal(t, "started", body["status"])
-
-	// 不带请求体也可以（省略 version = 当前通道最新）
-	req = newJSONRequest(http.MethodPost, "/update/apply", nil)
-	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	require.Equal(t, http.StatusAccepted, rec.Code)
-	require.Empty(t, svc.applyVersion)
 }
 
 func TestUpdateHandler_Apply_ErrorMappings(t *testing.T) {

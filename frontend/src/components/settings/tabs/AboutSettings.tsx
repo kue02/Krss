@@ -286,7 +286,7 @@ export function AboutSettings() {
     setActionBusy("apply");
     setActionError(null);
     try {
-      await applyUpdate(targetVersion || undefined);
+      await applyUpdate();
       // 后端在返回 202 前已同步写下 downloading 状态；读取失败时先乐观进入下载态。
       const next = await refreshStatus();
       if (!next) setUpdateStatus(emptyStatus("downloading", targetVersion));
@@ -333,8 +333,9 @@ export function AboutSettings() {
   const currentVersion = result?.currentVersion ?? version;
 
   const canSelfUpdate = !!result?.canSelfUpdate;
-  const showInstall =
-    !!result && (result.hasUpdate || result.targetIsDowngrade === true);
+  // 不提供降级：只有当前通道存在比当前更新的版本时才出现安装入口；
+  // 切回稳定版而稳定版更旧时只显示「已是最新」，等下一个稳定版发布。
+  const showInstall = !!result && result.hasUpdate;
   const blockedReason = result?.blockedReason ?? "";
   const blockedText = blockedReason
     ? t(BLOCKED_KEYS[blockedReason] ?? "update.blocked_generic")
@@ -351,9 +352,7 @@ export function AboutSettings() {
   const installLabel =
     actionBusy === "apply"
       ? t("update.starting_update")
-      : result?.targetIsDowngrade
-        ? t("update.switch_to_stable")
-        : t("update.install_now");
+      : t("update.install_now");
 
   return (
     <div className="space-y-5">
@@ -544,7 +543,7 @@ export function AboutSettings() {
               <span
                 className={cn(
                   "flex items-center gap-1.5 text-sm",
-                  result.hasUpdate || result.targetIsDowngrade
+                  result.hasUpdate
                     ? "font-medium text-warning-soft-foreground"
                     : "font-medium text-success-soft-foreground",
                 )}
@@ -557,16 +556,6 @@ export function AboutSettings() {
                     </span>
                     <span className="text-muted-foreground">
                       {t("update.has_update_short")}
-                    </span>
-                  </>
-                ) : result.targetIsDowngrade && result.targetVersion ? (
-                  <>
-                    <ArrowUpCircle className="size-4 rotate-180" />
-                    <span className="font-mono text-[13px]">
-                      {result.latestVersion || result.targetVersion}
-                    </span>
-                    <span className="text-muted-foreground">
-                      {t("update.downgrade_short")}
                     </span>
                   </>
                 ) : (

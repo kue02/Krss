@@ -426,7 +426,7 @@ describe("AboutSettings", () => {
     fireEvent.click(screen.getByText("update.install_now"));
 
     await waitFor(() =>
-      expect(mocks.applyUpdate).toHaveBeenCalledWith("1.5.0"),
+      expect(mocks.applyUpdate).toHaveBeenCalledWith(),
     );
     expect(await screen.findByText("update.progress_downloading")).toBeTruthy();
     expect(screen.getByText("update.progress_percent(percent=40)")).toBeTruthy();
@@ -456,27 +456,26 @@ describe("AboutSettings", () => {
     expect(screen.queryByText("update.install_now")).toBeNull();
   });
 
-  it("稳定通道下当前是开发版：显示切回稳定版入口并带上目标版本 apply", async () => {
+  it("稳定通道下当前是开发版且稳定版更旧：按已是最新处理，不提供切回稳定版/降级入口", async () => {
     mocks.checkForUpdate.mockResolvedValue(
       result({
         hasUpdate: false,
         channel: "stable",
-        latestVersion: "v1.5.0",
-        targetVersion: "1.5.0",
-        targetIsDowngrade: true,
+        latestVersion: "v1.4.6",
+        targetVersion: "1.4.6",
         canSelfUpdate: true,
         versionSource: "self",
+        currentVersion: "1.4.7-dev.9+abc1234",
       }),
     );
 
     render(<AboutSettings />);
 
-    expect(await screen.findByText("update.downgrade_short")).toBeTruthy();
-    fireEvent.click(screen.getByText("update.switch_to_stable"));
-
-    await waitFor(() =>
-      expect(mocks.applyUpdate).toHaveBeenCalledWith("1.5.0"),
-    );
+    expect(await screen.findByText("update.up_to_date_short")).toBeTruthy();
+    expect(screen.queryByText("update.install_now")).toBeNull();
+    expect(screen.queryByText("update.switch_to_stable")).toBeNull();
+    expect(screen.queryByText("update.downgrade_short")).toBeNull();
+    expect(mocks.applyUpdate).not.toHaveBeenCalled();
   });
 
   it("上次自动回滚结果显示原因与备份路径", async () => {

@@ -365,12 +365,10 @@ export interface UpdateCheckResult {
   /** 目标版本的提交号 / 构建时间 */
   latestCommit?: string;
   latestBuiltAt?: string;
-  /** 点「立即更新 / 切换回稳定版」会安装的版本（去掉 v 前缀） */
+  /** 当前通道的最新版本（去掉 v 前缀）；只有比当前新时才可安装 */
   targetVersion?: string;
   /** 目标版本 manifest 声明的数据库 schema 版本（无 manifest 为 0） */
   targetSchemaVersion?: number;
-  /** 目标版本比当前旧（稳定通道下当前跑的是开发版） */
-  targetIsDowngrade?: boolean;
   /** 当前架构是否有对应运行包 */
   assetAvailable?: boolean;
   /** 是否可在软件内安装（容器引导器托管 + manifest 齐全 + 架构有包 + schema 允许） */

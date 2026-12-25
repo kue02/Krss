@@ -91,8 +91,6 @@ type UpdateInfo struct {
 	TargetVersion string `json:"targetVersion"`
 	// TargetSchemaVersion 目标版本 manifest 声明的 schema 版本（没有 manifest 时为 0）。
 	TargetSchemaVersion int `json:"targetSchemaVersion"`
-	// TargetIsDowngrade 目标版本比当前版本旧（典型：稳定通道下当前跑的是开发版 → 切换回稳定版）。
-	TargetIsDowngrade bool `json:"targetIsDowngrade"`
 	// AssetAvailable 当前架构有没有对应的运行包资产。
 	AssetAvailable bool `json:"assetAvailable"`
 	// CanSelfUpdate 现在能否软件内安装（容器引导器托管 + manifest 齐全 + 架构有包 + schema 允许）。
@@ -136,9 +134,9 @@ type UpdateService interface {
 	Check(ctx context.Context) (*UpdateInfo, error)
 	// SetChannel 切换更新通道（stable | dev），写 settings 并清空检查缓存。
 	SetChannel(ctx context.Context, channel string) error
-	// Apply 按当前通道最新版本开始安装（可选指定版本，仅允许当前通道最新候选，用于切回稳定版）；
+	// Apply 按当前通道最新版本开始安装（只允许新版本，不提供降级）；
 	// 异步执行：下载 → 校验 → 解包 → 自检 → 备份 → 切换 → 重启，进度见 Status。
-	Apply(ctx context.Context, version string) error
+	Apply(ctx context.Context) error
 	// Status 返回更新器当前阶段、进度与上次结果。
 	Status(ctx context.Context) (*UpdateStatus, error)
 	// Rollback 手动切回数据卷里的上一个版本（schema 不允许时拒绝并返回 ErrUpdateBlocked）。

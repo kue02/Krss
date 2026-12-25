@@ -1264,7 +1264,6 @@
     "version_source_self": "In-app update",
     "version_source_local": "Local run",
     "install_now": "Update now",
-    "switch_to_stable": "Switch back to Stable",
     "install_start_failed": "Failed to start update",
     "starting_update": "Starting update…",
     "rollback": "Roll back last version",
@@ -1274,7 +1273,7 @@
     "blocked_not_managed": "In-app updates are not supported in the current run mode (requires the Docker entrypoint).",
     "blocked_no_manifest": "This release has no update manifest (manifest.json); download it from GitHub manually.",
     "blocked_no_asset": "No update package is available for the current architecture.",
-    "blocked_schema_too_new": "The target version's database schema is older than the current one, so automatic downgrade is not allowed; restore from backup or handle it manually.",
+    "blocked_schema_too_new": "The target version's database schema is older than the current one and cannot be installed; wait for a version that supports this data.",
     "blocked_channel_mismatch": "The version provided by the update source does not belong to the current channel.",
     "blocked_generic": "Updates cannot be applied automatically in this environment.",
     "progress_label": "Update progress",
@@ -1292,8 +1291,7 @@
     "result_rolled_back": "Update to {{to}} failed; rolled back to {{from}} automatically",
     "result_failed": "Update failed",
     "result_backup": "Database backup: {{path}}",
-    "rollback_row": "Rollback",
-    "downgrade_short": "Stable available"
+    "rollback_row": "Rollback"
   },
   "entry_filter": {
     "muted": "Muted"

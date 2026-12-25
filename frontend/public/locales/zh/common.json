@@ -1261,7 +1261,6 @@
     "version_source_self": "软件内更新",
     "version_source_local": "本地运行",
     "install_now": "立即更新",
-    "switch_to_stable": "切换回稳定版",
     "install_start_failed": "启动更新失败",
     "starting_update": "正在启动更新…",
     "rollback": "回滚上一版",
@@ -1271,7 +1270,7 @@
     "blocked_not_managed": "当前运行方式不支持应用内更新（需要 Docker 引导器托管）。",
     "blocked_no_manifest": "这个版本没有随附更新清单（manifest.json），请到 GitHub 手动下载。",
     "blocked_no_asset": "当前架构没有对应的更新包。",
-    "blocked_schema_too_new": "目标版本的数据库结构比当前旧，不能自动降级；请先用备份恢复或手动处理。",
+    "blocked_schema_too_new": "目标版本的数据库结构比当前旧，无法安装；请等待适配当前数据的版本。",
     "blocked_channel_mismatch": "更新源提供的版本不属于当前通道。",
     "blocked_generic": "当前环境不能自动更新。",
     "progress_label": "更新进度",
@@ -1289,8 +1288,7 @@
     "result_rolled_back": "更新到 {{to}} 失败，已自动回滚到 {{from}}",
     "result_failed": "更新失败",
     "result_backup": "数据库备份：{{path}}",
-    "rollback_row": "回滚",
-    "downgrade_short": "可切回稳定版"
+    "rollback_row": "回滚"
   },
   "entry_filter": {
     "muted": "已静音"

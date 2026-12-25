@@ -1,11 +1,5 @@
 basePath: /api
 definitions:
-  internal_handler.UpdateApplyRequest:
-    properties:
-      version:
-        example: 1.4.6
-        type: string
-    type: object
   internal_handler.UpdateChannelRequest:
     properties:
       channel:
@@ -3325,9 +3319,6 @@ definitions:
         items:
           $ref: '#/definitions/krss_backend_internal_service.UpdateRelease'
         type: array
-      targetIsDowngrade:
-        description: TargetIsDowngrade 目标版本比当前版本旧（典型：稳定通道下当前跑的是开发版 → 切换回稳定版）。
-        type: boolean
       targetSchemaVersion:
         description: TargetSchemaVersion 目标版本 manifest 声明的 schema 版本（没有 manifest 时为
           0）。
@@ -4800,17 +4791,9 @@ paths:
       - proxy
   /api/update/apply:
     post:
-      consumes:
-      - application/json
       description: |-
-        开始安装当前通道最新版本（可选 version 用于切回稳定版）：下载 → 校验 → 解包 → 自检 → 备份 → 切换 → 重启。异步执行，进度查 GET /api/update/status。
-        非容器托管模式返回 409 update not managed；已有更新进行中返回 409；被 schema/资产拦截返回 409 原因码。
-      parameters:
-      - description: 目标版本（省略=当前通道最新）
-        in: body
-        name: request
-        schema:
-          $ref: '#/definitions/internal_handler.UpdateApplyRequest'
+        开始安装当前通道的最新版本（只允许比当前更新，不提供降级）：下载 → 校验 → 解包 → 自检 → 备份 → 切换 → 重启。异步执行，进度查 GET /api/update/status。
+        非容器托管模式返回 409 update not managed；已有更新进行中返回 409；已是最新或目标更旧返回 409 up_to_date；被 schema/资产拦截返回 409 原因码。
       produces:
       - application/json
       responses:
