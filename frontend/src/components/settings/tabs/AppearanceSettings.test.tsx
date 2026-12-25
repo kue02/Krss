@@ -186,7 +186,6 @@ vi.mock("@/hooks/useUISettings", async () => {
     videoColumns: 4,
     videoLayout: "grid",
     contentPanelBackground: true,
-    transparentEntryCards: true,
     viewSwitcherStyle: "classic",
     viewSwitcherOverflow: "squeeze",
     uiScale: 1,
@@ -701,18 +700,12 @@ describe("AppearanceSettings 按视图设置", () => {
     );
   });
 
-  it("「条目透明悬浮样式（对比用）」：默认开，切到关写入 transparentEntryCards=false", () => {
+  it("「条目透明悬浮样式（对比用）」设置项已删除（透明悬浮为固定样式）", () => {
     render(<AppearanceSettings />);
 
-    const row = rowOf("appearance_reading.transparent_entry_cards");
-    expect(row.querySelector("[data-value]")?.getAttribute("data-value")).toBe(
-      "on",
-    );
-    fireEvent.click(within(row).getByText("off"));
-    expect(uiMocks.setUISetting).toHaveBeenCalledWith(
-      "transparentEntryCards",
-      false,
-    );
+    expect(
+      screen.queryByText("appearance_reading.transparent_entry_cards"),
+    ).toBeNull();
   });
 
   it("「视图切换样式」设置：经典/面板两档，默认选中经典，可切到面板（桌面与移动共用）", () => {

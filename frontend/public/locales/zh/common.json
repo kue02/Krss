@@ -1356,8 +1356,6 @@
     "view_switcher_overflow_wrap": "换行",
     "content_panel_background": "内容区白色背景",
     "content_panel_background_hint": "作用于三栏的第三栏（正文栏）和两栏的第二栏（含正文）；关闭后这些内容面板背景透明，阴影保留，透出页面底色",
-    "transparent_entry_cards": "条目透明悬浮样式（对比用）",
-    "transparent_entry_cards_hint": "开启后，视频、播客、通知及推荐视图的卡片也像社交媒体条目一样默认透明、悬浮才显示背景；关闭恢复现有卡片样式。临时设置，仅用于对比两种效果",
     "unread_badge_customize": "自定义未读角标",
     "unread_badge_customize_short": "自定义",
     "unread_badge_title": "未读角标 · 自定义",

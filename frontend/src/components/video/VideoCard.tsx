@@ -28,7 +28,6 @@ import {
 import { EntryReasonChips } from "@/components/entry-list/EntryReasonChips";
 import { EntryBriefLine } from "@/components/entry-list/EntryBriefLine";
 import { ContentTypeBadge } from "@/components/ui/content-type-badge";
-import { useUISettingKey } from "@/hooks/useUISettings";
 import { canHoverPreview, HOVER_DELAY_MS, startMutedPreview } from "./hover-preview";
 import { formatDuration } from "./video-duration";
 import type { Entry, Feed } from "@/types/api";
@@ -84,7 +83,6 @@ export const VideoCard = memo(function VideoCard({
   showContentTypeBadge = false,
 }: VideoCardProps) {
   const { t } = useTranslation();
-  const transparentEntryCards = useUISettingKey("transparentEntryCards");
   const isList = layout === "list";
   const feedMenu = useFeedMenuActions();
   const longPress = useMobileLongPress(
@@ -217,9 +215,7 @@ export const VideoCard = memo(function VideoCard({
           data-layout={layout}
           className={cn(
             "group flex cursor-pointer overflow-hidden rounded-xl border transition-shadow",
-            transparentEntryCards
-              ? "border-transparent bg-transparent hover:bg-item-hover"
-              : "border-border/60 bg-card hover:border-border hover:shadow-nf",
+            "border-transparent bg-transparent hover:bg-item-hover",
             isList ? "flex-row gap-3 p-2.5" : "flex-col",
           )}
           onClick={handleOpen}

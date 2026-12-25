@@ -201,7 +201,6 @@ const TimelineCard = memo(function TimelineCard({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [isClipped, setIsClipped] = useState(false);
   const unreadStyle = useUISettingKey("unreadStyle");
-  const transparentEntryCards = useUISettingKey("transparentEntryCards");
   const r18 = useIsR18(entry.feedId);
   const showIcon = feed?.iconPath && !iconError;
   const isUnread = !entry.read;
@@ -350,18 +349,12 @@ const TimelineCard = memo(function TimelineCard({
           className={cn(
             "group relative cursor-pointer overflow-hidden rounded-[14px] border p-3 transition-[background-color,border-color,box-shadow] duration-200",
             // 展开态（直点 / 「展开全文」/ 长贴自动展开任一来源）外层统一：
-            // 无边框、无背景、无阴影，只留内嵌 reader 自己的描边；收起态维持原样。
+            // 无边框、无背景、无阴影，只留内嵌 reader 自己的描边；收起态为透明悬浮样式。
             expanded
               ? "border-transparent bg-transparent shadow-none"
-              : transparentEntryCards
-                ? isSelected
-                  ? "border-primary/40"
-                  : "border-transparent bg-transparent hover:bg-item-hover"
-                : isSelected
-                  ? "border-primary/40"
-                  : isUnread
-                    ? "border-border/60 bg-card hover:border-border hover:shadow-nf"
-                    : "border-border/40 bg-card/30 hover:border-border hover:bg-card hover:shadow-nf",
+              : isSelected
+                ? "border-primary/40"
+                : "border-transparent bg-transparent hover:bg-item-hover",
             unreadRowClass(isUnread, !!entry.starred, isSelected, unreadStyle),
           )}
         >
