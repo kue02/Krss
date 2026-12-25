@@ -40,6 +40,7 @@ import { Select } from "@/components/ui/select";
 import type { SelectOption } from "@/components/ui/select";
 import {
   GroupLabel,
+  InfoHint,
   SectionCard,
   SettingRow,
 } from "@/components/settings/settings-primitives";
@@ -1473,10 +1474,11 @@ export function AISettings() {
             <div className="min-w-0">
               <span className="text-sm font-medium">
                 {t("ai_settings.translate_channel")}
+                <InfoHint
+                  className="-ml-0.5 align-middle"
+                  text={t("ai_settings.translate_channel_hint")}
+                />
               </span>
-              <p className="text-xs text-muted-foreground">
-                {t("ai_settings.translate_channel_hint")}
-              </p>
             </div>
             <div className="mt-2 space-y-1.5">
               {translateChannels.length === 0 ? (
@@ -1843,6 +1845,7 @@ export function AISettings() {
         icon={<Volume2 className="size-4" strokeWidth={1.75} />}
         title={t("settings.tts_title")}
         description={t("settings.tts_description")}
+        descriptionMode="tooltip"
       >
         <SpeechSettings />
       </SectionCard>

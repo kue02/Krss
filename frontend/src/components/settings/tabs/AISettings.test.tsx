@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, cleanup, fireEvent, waitFor, screen } from "@testing-library/react";
+import { render, cleanup, fireEvent, waitFor, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { AISettings } from "./AISettings";
@@ -208,5 +208,50 @@ describe("AISettings 自动阅读画像卡片", () => {
     expect(
       screen.getByTestId("reading-profile-learned").textContent,
     ).toContain("想看：\n- 独立游戏\n不想看：\n- 营销广告");
+  });
+});
+
+describe("AISettings 翻译通道说明收进问号", () => {
+  it("「免费翻译通道」标签旁挂问号，说明文字不再内联铺开", async () => {
+    renderSettings();
+    await waitFor(() => screen.getByText("ai_settings.translate_channel"));
+
+    const label = screen.getByText("ai_settings.translate_channel");
+    const row = label.parentElement!;
+    expect(
+      within(row).getByRole("button", { name: "common.more_info" }),
+    ).toBeTruthy();
+
+    // 说明文案不作为内联文本直接展示（只由问号触发器承载）
+    expect(screen.queryByText("ai_settings.translate_channel_hint")).toBeNull();
+  });
+
+  it("未启用免费通道时，空态提示仍保持内联展示", async () => {
+    getAISettings.mockResolvedValueOnce({
+      provider: "openai",
+      apiKey: "",
+      baseUrl: "",
+      model: "gpt-4o-mini",
+      requestOptions: {},
+      summaryLanguage: "zh-CN",
+      translateChannel: "",
+      translateChannels: [],
+      fallbackToModel: true,
+      useProxy: false,
+      autoTranslate: false,
+      autoSummary: false,
+      qualityRescoreOnFullText: true,
+      rateLimit: 0,
+      providers: [],
+      activeProviderId: "",
+    });
+    renderSettings();
+    await waitFor(() => screen.getByText("ai_settings.translate_channel"));
+
+    // 空态是状态提示，不收进问号，照常内联
+    expect(
+      screen.getByText("ai_settings.translate_channels_empty"),
+    ).toBeTruthy();
+    expect(screen.queryByText("ai_settings.translate_channel_hint")).toBeNull();
   });
 });
