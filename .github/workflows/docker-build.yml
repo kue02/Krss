@@ -25,12 +25,16 @@ concurrency:
 jobs:
   # 计算开发版版本号：<最近稳定 tag 的 PATCH+1>-dev.<run_number>+<短 sha>
   # 例：最近 tag v1.4.6 → 1.4.7-dev.1234+abc1234
+  # 发版提交（package.json 版本已高于最新稳定 tag、但 tag 还没打）不构建开发版：
+  # 只跑测试门，等打 tag 后由 release.yml 出稳定版，避免发版时多出一个 <旧版 PATCH+1>-dev 中间构建。
   prepare:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.version }}
       commit: ${{ steps.ver.outputs.commit }}
       build_time: ${{ steps.ver.outputs.build_time }}
+      skip_dev: ${{ steps.ver.outputs.skip_dev }}
+      notes_file: ${{ steps.ver.outputs.notes_file }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -42,6 +46,7 @@ jobs:
         run: |
           set -euo pipefail
           LATEST=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+          PKG_VERSION=$(grep -m1 '"version"' frontend/package.json | sed -E 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')
           if [ -n "$LATEST" ]; then
             BASE=${LATEST#v}
             MAJOR=$(echo "$BASE" | cut -d. -f1)
@@ -51,9 +56,17 @@ jobs:
           else
             NEXT="0.0.1"
           fi
+          SKIP_DEV=false
+          if [ -n "$LATEST" ] && [ "$PKG_VERSION" != "$BASE" ] && \
+             [ "$(printf '%s\n%s\n' "$BASE" "$PKG_VERSION" | sort -V | tail -n 1)" = "$PKG_VERSION" ]; then
+            SKIP_DEV=true
+          fi
           echo "version=${NEXT}-dev.${{ github.run_number }}+${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
           echo "commit=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
           echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          echo "skip_dev=${SKIP_DEV}" >> "$GITHUB_OUTPUT"
+          # 开发版更新说明取「即将发布的下一版」日志（docs/releases/v<NEXT>.md），存在才写入 manifest.notes。
+          echo "notes_file=docs/releases/v${NEXT}.md" >> "$GITHUB_OUTPUT"
 
   # 开发版是「有就装」的自更新通道，挂测试门：测试不过不构建、不发资产。
   test-backend:
@@ -110,6 +123,7 @@ jobs:
 
   build:
     needs: [prepare, test-backend, test-frontend]
+    if: needs.prepare.outputs.skip_dev != 'true'
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -224,6 +238,7 @@ jobs:
   package:
     name: Package dev runtime assets
     needs: [prepare, test-backend, test-frontend]
+    if: needs.prepare.outputs.skip_dev != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -245,13 +260,19 @@ jobs:
           KRSS_VERSION: ${{ needs.prepare.outputs.version }}
           KRSS_COMMIT: ${{ needs.prepare.outputs.commit }}
           KRSS_BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
+          KRSS_NOTES_FILE: ${{ needs.prepare.outputs.notes_file }}
         run: |
-          bash scripts/package-release.sh \
-            --version "$KRSS_VERSION" \
-            --commit "$KRSS_COMMIT" \
-            --built-at "$KRSS_BUILD_TIME" \
-            --channel dev \
+          ARGS=(
+            --version "$KRSS_VERSION"
+            --commit "$KRSS_COMMIT"
+            --built-at "$KRSS_BUILD_TIME"
+            --channel dev
             --out dist-release
+          )
+          if [ -n "$KRSS_NOTES_FILE" ] && [ -s "$KRSS_NOTES_FILE" ]; then
+            ARGS+=(--notes-file "$KRSS_NOTES_FILE")
+          fi
+          bash scripts/package-release.sh "${ARGS[@]}"
 
       - name: Upload dev runtime assets
         uses: actions/upload-artifact@v7
@@ -265,6 +286,7 @@ jobs:
   publish-develop:
     name: Publish develop prerelease
     needs: [prepare, package]
+    if: needs.prepare.outputs.skip_dev != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
