@@ -53,11 +53,6 @@ type rtTestMessage struct {
 				Text string `json:"text"`
 			} `json:"content"`
 		} `json:"input"`
-		Audio struct {
-			Output struct {
-				Voice string `json:"voice"`
-			} `json:"output"`
-		} `json:"audio"`
 	} `json:"response"`
 	Error *struct {
 		Message string `json:"message"`
@@ -200,8 +195,9 @@ func decodeWAV(t *testing.T, raw []byte) (pcm []byte, sampleRate uint32, channel
 }
 
 // requireRealtimeResponseCreate 断言 response.create 对齐 OpenAI 参考实现：
-// 文本放在 input 的 user message 里，instructions 只是护栏且不包含正文。
-func requireRealtimeResponseCreate(t *testing.T, resp rtTestMessage, wantVoice, wantText string) {
+// 文本放在 input 的 user message 里，instructions 只是护栏且不包含正文；
+// 音频输出配置（format/voice）只在 session.update 下发，response 侧不重复携带。
+func requireRealtimeResponseCreate(t *testing.T, resp rtTestMessage, wantText string) {
 	t.Helper()
 	require.Equal(t, "response.create", resp.Type)
 	require.Equal(t, wantRealtimeInstructions, resp.Response.Instructions)
@@ -213,17 +209,11 @@ func requireRealtimeResponseCreate(t *testing.T, resp rtTestMessage, wantVoice, 
 	require.Len(t, item.Content, 1)
 	require.Equal(t, "input_text", item.Content[0].Type)
 	require.Equal(t, wantText, item.Content[0].Text)
-	require.Equal(t, wantVoice, resp.Response.Audio.Output.Voice)
 
-	// response.audio.output 的官方 schema 只有 format/voice，speed 只属于 session.audio.output。
 	respObj, ok := resp.Raw["response"].(map[string]any)
 	require.True(t, ok)
-	respAudio, ok := respObj["audio"].(map[string]any)
-	require.True(t, ok)
-	respAudioOutput, ok := respAudio["output"].(map[string]any)
-	require.True(t, ok)
-	_, respHasSpeed := respAudioOutput["speed"]
-	require.False(t, respHasSpeed, "response.create 的 audio.output 不应带 speed")
+	_, hasAudio := respObj["audio"]
+	require.False(t, hasAudio, "response.create 不应重复携带 audio 输出配置，voice/format 已在 session.update 设置")
 }
 
 func realtimeMockService(ctrl *gomock.Controller, cfg service.TTSConfig) *mock.MockAIService {
@@ -343,7 +333,7 @@ func TestAIHandler_SynthesizeSpeech_RealtimeFullFlowAndCache(t *testing.T) {
 	require.Equal(t, "alloy", session.Session.Audio.Output.Voice)
 	require.Nil(t, session.Session.Audio.Output.Speed, "未给语速时 session.update 不应带 speed")
 	require.True(t, gotResponse)
-	requireRealtimeResponseCreate(t, resp, "alloy", "hello realtime")
+	requireRealtimeResponseCreate(t, resp, "hello realtime")
 
 	// 第二次：命中缓存，不再开新 WebSocket 连接。
 	req2 := newJSONRequest(http.MethodPost, "/tts", map[string]any{"text": "hello realtime"})
@@ -393,7 +383,7 @@ func TestAIHandler_SynthesizeSpeech_RealtimeSpeedClamp(t *testing.T) {
 			require.NotNil(t, session.Session.Audio.Output.Speed)
 			require.Equal(t, tc.want, *session.Session.Audio.Output.Speed)
 			require.True(t, gotResponse)
-			requireRealtimeResponseCreate(t, resp, "alloy", tc.text)
+			requireRealtimeResponseCreate(t, resp, tc.text)
 		})
 	}
 }
