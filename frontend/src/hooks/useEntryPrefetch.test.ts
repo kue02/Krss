@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderHook } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
 import {
   DEFAULT_PREFETCH_CONCURRENCY,
   useEntryPrefetch,
@@ -454,5 +454,98 @@ describe("useEntryPrefetch 视口触发", () => {
 describe("预载并发固定值（2026-12-25 设置项移除后统一为 5）", () => {
   it("DEFAULT_PREFETCH_CONCURRENCY 固定为 5", () => {
     expect(DEFAULT_PREFETCH_CONCURRENCY).toBe(5);
+  });
+
+  it("hook 不传 concurrency 时按默认 5 限流：12 条同时进视口最多 5 条在跑", async () => {
+    const instances: {
+      cb: IntersectionObserverCallback;
+    }[] = [];
+    const OrigIO = globalThis.IntersectionObserver;
+    globalThis.IntersectionObserver = class {
+      targets = new Set<Element>();
+      constructor(cb: IntersectionObserverCallback) {
+        instances.push({ cb });
+      }
+      observe(el: Element) {
+        this.targets.add(el);
+      }
+      unobserve() {}
+      disconnect() {
+        this.targets.clear();
+      }
+      takeRecords() {
+        return [];
+      }
+    } as unknown as typeof IntersectionObserver;
+
+    const pending: Array<() => void> = [];
+    let active = 0;
+    let maxActive = 0;
+    mockWarmTranslate.mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          active += 1;
+          maxActive = Math.max(maxActive, active);
+          pending.push(() => {
+            active -= 1;
+            resolve(true);
+          });
+        }),
+    );
+
+    const root = document.createElement("div");
+    document.body.append(root);
+    const items = Array.from({ length: 12 }, (_, i) =>
+      entry({ id: `p${i}`, content: "<p>这是需要翻译的正文内容</p>" }),
+    );
+    root.innerHTML = items
+      .map((e) => `<div data-entry-id="${e.id}"></div>`)
+      .join("");
+
+    const view = renderHook(() =>
+      useEntryPrefetch({
+        entries: items,
+        feedsById: new Map([["f1", feed({ autoTranslate: true })]]),
+        context: { ...context, autoTranslate: true },
+        intersectionRoot: null,
+        contentRootRef: { current: root },
+        enabled: true,
+        resetKey: "all",
+      }),
+    );
+
+    try {
+      const entries = items.map((e) => {
+        const el = document.createElement("div");
+        el.dataset.entryId = e.id;
+        return {
+          target: el,
+          isIntersecting: true,
+          intersectionRatio: 1,
+          boundingClientRect: {} as DOMRectReadOnly,
+          intersectionRect: {} as DOMRectReadOnly,
+          rootBounds: null,
+          time: 0,
+        } as unknown as IntersectionObserverEntry;
+      });
+      instances[0]!.cb(entries, {} as IntersectionObserver);
+
+      await waitFor(() => expect(mockWarmTranslate).toHaveBeenCalledTimes(5));
+      // 再多等一会也不能冒出第 6 条
+      await new Promise((r) => setTimeout(r, 30));
+      expect(mockWarmTranslate).toHaveBeenCalledTimes(5);
+      expect(maxActive).toBe(5);
+
+      for (let i = 0; i < 12; i += 1) {
+        await waitFor(() => expect(pending.length).toBeGreaterThan(0));
+        pending.shift()!();
+        await Promise.resolve();
+      }
+      await waitFor(() => expect(mockWarmTranslate).toHaveBeenCalledTimes(12));
+      expect(maxActive).toBe(5);
+    } finally {
+      view.unmount();
+      globalThis.IntersectionObserver = OrigIO;
+    }
   });
 });
