@@ -809,8 +809,6 @@ export function AppearanceSettings() {
   const expVisibility = resolveExperimentalLayoutVisibility({
     experimentalFeaturesEnabled: useUISettingKey("experimentalFeaturesEnabled"),
     experimentalPictureHover: useUISettingKey("experimentalPictureHover"),
-    experimentalPictureWall: useUISettingKey("experimentalPictureWall"),
-    experimentalArticleHover: useUISettingKey("experimentalArticleHover"),
     experimentalArticleRows: useUISettingKey("experimentalArticleRows"),
   });
   const hoverRowHeight = useUISettingKey("hoverRowHeight");
@@ -1857,13 +1855,9 @@ export function AppearanceSettings() {
                   <SettingRow
                     label={t("appearance_view.article_layout")}
                     hint={
-                      articleLayout === "hover" && !expVisibility.articleHover
+                      articleLayout === "rows" && !expVisibility.articleRows
                         ? t("appearance_view.experimental_disabled_hint")
-                        : articleLayout === "rows" && !expVisibility.articleRows
-                          ? t("appearance_view.experimental_disabled_hint")
-                          : expVisibility.articleHover && articleLayout === "hover"
-                            ? t("appearance_view.article_layout_hover_hint")
-                            : undefined
+                        : undefined
                     }
                   >
                     <SegmentedControl
@@ -1881,20 +1875,12 @@ export function AppearanceSettings() {
                           value: "inoreader",
                           label: t("appearance_view.article_layout_inoreader"),
                         },
-                        // 实验布局批：缩略图列表 / 悬停正文入口仅在实验开关打开时出现；关闭即隐藏，不因当前正选中而泄漏
+                        // 实验布局批：缩略图列表入口仅在实验开关打开时出现；关闭即隐藏，不因当前正选中而泄漏
                         ...(expVisibility.articleRows
                           ? [
                               {
                                 value: "rows",
                                 label: t("appearance_view.article_layout_rows"),
-                              },
-                            ]
-                          : []),
-                        ...(expVisibility.articleHover
-                          ? [
-                              {
-                                value: "hover",
-                                label: t("appearance_view.article_layout_hover"),
                               },
                             ]
                           : []),
@@ -1922,10 +1908,8 @@ export function AppearanceSettings() {
                   <SettingRow
                     label={t("appearance_view.picture_layout")}
                     hint={
-                      (resolvedPictureLayout === "hover" &&
-                        !expVisibility.pictureHover) ||
-                      (resolvedPictureLayout === "wall" &&
-                        !expVisibility.pictureWall)
+                      resolvedPictureLayout === "hover" &&
+                      !expVisibility.pictureHover
                         ? t("appearance_view.experimental_disabled_hint")
                         : undefined
                     }
@@ -1934,27 +1918,19 @@ export function AppearanceSettings() {
                       className="shrink-0"
                       value={resolvedPictureLayout}
                       onValueChange={(value) =>
-                        setPictureLayout(value as "grid" | "hover" | "wall")
+                        setPictureLayout(value as "grid" | "hover")
                       }
                       options={[
                         {
                           value: "grid",
                           label: t("appearance_view.picture_layout_grid"),
                         },
-                        // 实验布局批：hover/wall 入口仅在实验开关打开时出现；关闭即隐藏，不因当前正选中而泄漏
+                        // 实验布局批：hover 入口仅在实验开关打开时出现；关闭即隐藏，不因当前正选中而泄漏
                         ...(expVisibility.pictureHover
                           ? [
                               {
                                 value: "hover",
                                 label: t("appearance_view.picture_layout_hover"),
-                              },
-                            ]
-                          : []),
-                        ...(expVisibility.pictureWall
-                          ? [
-                              {
-                                value: "wall",
-                                label: t("appearance_view.picture_layout_wall"),
                               },
                             ]
                           : []),
