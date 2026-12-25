@@ -39,6 +39,10 @@ import { useSwipeGesture } from "@/hooks/useSwipeGesture";
 import { selectionToParams, type SelectionType } from "@/hooks/useSelection";
 import { flattenUniqueEntries } from "@/lib/entry-pagination";
 import {
+  describeEffectiveAIScene,
+  resolveEffectiveAIScene,
+} from "@/lib/ai-scenes";
+import {
   collectDescendantFolderIds,
   computeFolderSubtreeUnread,
 } from "@/lib/folder-tree";
@@ -407,13 +411,33 @@ export function EntryList({
   useRecommendationAuto(recommendation, isRecommendedView && isActive);
   const recommendedHint = useMemo(() => {
     if (!isRecommendedView || !recommendation) return undefined;
-    if (recommendation.profileEmpty) return t("recommended.hint_learning");
-    if (recommendation.decided === 0) return t("recommended.hint_judging");
-    return t("recommended.hint_ranked", {
-      decided: recommendation.decided,
-      total: recommendation.total,
-    });
-  }, [isRecommendedView, recommendation, t]);
+    let status: string;
+    if (recommendation.profileEmpty) {
+      status = t("recommended.hint_learning");
+    } else if (recommendation.decided === 0) {
+      status = t("recommended.hint_judging");
+    } else {
+      status = t("recommended.hint_ranked", {
+        decided: recommendation.decided,
+        total: recommendation.total,
+      });
+    }
+    if (!aiSettings) return status;
+    // 顺带标出画像生成与阅读判定当前实际用的提供商 · 模型（AI 设置 → 分场景模型的两个推荐场景）。
+    const profileText = describeEffectiveAIScene(
+      resolveEffectiveAIScene(aiSettings, "recommendProfile"),
+      t,
+    );
+    const judgeText = describeEffectiveAIScene(
+      resolveEffectiveAIScene(aiSettings, "recommendJudge"),
+      t,
+    );
+    return [
+      status,
+      t("recommended.hint_profile_provider", { value: profileText }),
+      t("recommended.hint_judge_provider", { value: judgeText }),
+    ].join("\n");
+  }, [isRecommendedView, recommendation, aiSettings, t]);
   // 右上角浮标的「共 N 条」：与列表同口径，分页参数在 hook 内剥掉。
   const { data: entryCount } = useEntryCount(entriesListParams, isActive);
   useEffect(() => {

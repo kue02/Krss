@@ -35,6 +35,11 @@ import {
 } from "@/api";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "@/lib/table-utils";
+import {
+  describeEffectiveAIScene,
+  resolveEffectiveAIScene,
+  type AISceneKey,
+} from "@/lib/ai-scenes";
 import { Switch } from "@/components/ui/switch";
 import { Select } from "@/components/ui/select";
 import type { SelectOption } from "@/components/ui/select";
@@ -216,6 +221,8 @@ function behaviorSnapshotOf(settings: AISettingsType): string {
     settings.sceneSummary ?? "",
     settings.sceneAutomation ?? "",
     settings.sceneQuality ?? "",
+    settings.sceneRecommendProfile ?? "",
+    settings.sceneRecommendJudge ?? "",
   ]);
 }
 
@@ -294,6 +301,8 @@ export function AISettings() {
   >("idle");
   const behaviorBaselineRef = useRef<string | null>(null);
   const providerDirtyRef = useRef(false);
+  /** 分场景模型区块：阅读画像卡片里的「去设置场景」滚动定位用 */
+  const sceneSectionRef = useRef<HTMLDivElement | null>(null);
 
   // 自动阅读画像（只读展示 + 重新生成 / 清空）
   const [profile, setProfile] = useState<ReadingProfile | null>(null);
@@ -788,7 +797,7 @@ export function AISettings() {
   };
 
   const handleSetActiveProvider = async (id: string) => {
-    // typesafe 只能作质量打分场景的来源，不能作「当前使用」，这里再兜底拦一次
+    // typesafe 只能作质量打分 / 推荐阅读判定场景的来源，不能作「当前使用」，这里再兜底拦一次
     const target = realProviders.find((item) => item.id === id);
     if (target?.provider === "typesafe") return;
     const saved = await persistProviders(realProviders, id);
@@ -929,12 +938,19 @@ export function AISettings() {
     "h-9 w-full min-w-0 rounded-md border border-border bg-background px-3 text-sm focus:border-primary focus:outline-none";
 
   /** 分场景下拉：跟随当前使用 + 每家提供商库里的每个模型。
-   *  allowTypeSafe=false 时过滤掉 typesafe —— 翻译/摘要/自动化只走 chat 补全，
-   *  typesafe 只有 System One 打分接口，只在「质量打分」场景可选。 */
-  const buildSceneOptions = (allowTypeSafe: boolean): SelectOption[] => [
-    { value: "", label: t("ai_settings.scene_follow") },
+   *  allowTypeSafe=false 时过滤掉 typesafe —— 翻译/摘要/自动化/推荐画像生成只走 chat 补全，
+   *  typesafe 只有 System One 判定接口，只在「质量打分」「推荐 · 阅读判定」场景可选。 */
+  const buildSceneOptions = (
+    allowTypeSafe: boolean,
+    options?: { onlyTypeSafe?: boolean; emptyLabel?: string },
+  ): SelectOption[] => [
+    { value: "", label: options?.emptyLabel ?? t("ai_settings.scene_follow") },
     ...realProviders
-      .filter((item) => allowTypeSafe || item.provider !== "typesafe")
+      .filter((item) =>
+        options?.onlyTypeSafe
+          ? item.provider === "typesafe"
+          : allowTypeSafe || item.provider !== "typesafe",
+      )
       .flatMap((item) => {
         const models = providerModels(item);
         return models.map((model) => ({
@@ -945,9 +961,44 @@ export function AISettings() {
   ];
   const sceneOptions = buildSceneOptions(false);
   const qualitySceneOptions = buildSceneOptions(true);
+  const judgeSceneOptions = buildSceneOptions(true, {
+    onlyTypeSafe: true,
+    emptyLabel: t("ai_settings.scene_judge_unset"),
+  });
+  /** 某场景当前实际生效的提供商 · 模型（给行内文本提示用） */
+  const sceneEffectiveText = (scene: AISceneKey): string =>
+    t("ai_settings.scene_effective", {
+      value: describeEffectiveAIScene(resolveEffectiveAIScene(settings, scene), t),
+    });
+  // 阅读画像卡片里的生效文本：未配置/不生效时换成专门说明（不会生成画像 / 不会判定），
+  // 其余（未就绪但有具体原因，比如所选提供商没模型、类型不兼容）直接复用同一套原因文案。
+  const profileOrJudgeEffectiveText = (
+    scene: "recommendProfile" | "recommendJudge",
+    unsetKey: string,
+  ): string => {
+    const effective = resolveEffectiveAIScene(settings, scene);
+    if (effective.ready || effective.reason !== "unconfigured") {
+      return describeEffectiveAIScene(effective, t);
+    }
+    return t(unsetKey);
+  };
+  const profileEffectiveText = (): string =>
+    profileOrJudgeEffectiveText(
+      "recommendProfile",
+      "ai_settings.profile_effective_generate_unset",
+    );
+  const judgeEffectiveText = (): string =>
+    profileOrJudgeEffectiveText(
+      "recommendJudge",
+      "ai_settings.profile_effective_judge_unset",
+    );
+  const scrollToSceneSection = () => {
+    sceneSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
   const sceneValueOptions = (
     current?: string,
     options: SelectOption[] = sceneOptions,
+    goneLabel?: string,
   ): SelectOption[] => {
     if (!current) return options;
     if (options.some((option) => option.value === current)) {
@@ -965,7 +1016,8 @@ export function AISettings() {
           model || found.model || t("ai_settings.scene_default_model")
         }`;
       } else {
-        label = t("ai_settings.scene_provider_gone");
+        // 普通场景删卡后按「跟随当前使用」处理；阅读判定删卡反而是不判定，文案分开。
+        label = goneLabel ?? t("ai_settings.scene_provider_gone");
       }
     }
     return [{ value: current, label }, ...options];
@@ -1657,6 +1709,45 @@ export function AISettings() {
         description={t("ai_settings.profile_hint")}
       >
         <div className="space-y-3 px-1 py-2.5">
+          {/* 画像生成 / 阅读判定各自实际生效的提供商 · 模型（与下方分场景模型的两个推荐场景一致） */}
+          <div
+            data-testid="reading-profile-scenes"
+            className="rounded-field border border-border/60 bg-secondary/20 px-3 py-2.5 text-xs leading-relaxed"
+          >
+            <div className="flex flex-wrap items-baseline gap-x-1.5">
+              <span className="text-muted-foreground">
+                {t("ai_settings.profile_effective_generate")}
+              </span>
+              <span
+                data-testid="reading-profile-generate-provider"
+                className="font-medium text-foreground"
+              >
+                {profileEffectiveText()}
+              </span>
+            </div>
+            <div className="mt-1 flex flex-wrap items-baseline gap-x-1.5">
+              <span className="text-muted-foreground">
+                {t("ai_settings.profile_effective_judge")}
+              </span>
+              <span
+                data-testid="reading-profile-judge-provider"
+                className="font-medium text-foreground"
+              >
+                {judgeEffectiveText()}
+              </span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+              <span>{t("ai_settings.profile_effective_hint")}</span>
+              <button
+                type="button"
+                data-testid="reading-profile-go-scenes"
+                className="cursor-pointer text-primary underline-offset-2 hover:underline"
+                onClick={scrollToSceneSection}
+              >
+                {t("ai_settings.profile_effective_go_scenes")}
+              </button>
+            </div>
+          </div>
           {profileLoading ? (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <Spinner size="sm" />
@@ -1776,69 +1867,117 @@ export function AISettings() {
         </AlertDialog.Backdrop>
       </AlertDialog>
 
-      {/* 分场景模型：翻译 / 摘要 / 自动化各可用不同提供商的某个模型 */}
-      <SectionCard
-        icon={<Layers className="size-4" />}
-        title={t("ai_settings.scene_section")}
-        description={t("ai_settings.scene_hint")}
-      >
-        <div className="divide-y divide-border/50">
-          <SettingRow label={t("ai_settings.scene_translate")}>
-            <Select
-              ariaLabel={t("ai_settings.scene_translate")}
-              value={settings.sceneTranslate ?? ""}
-              placeholder={t("ai_settings.scene_follow")}
-              onChange={(value) => handleChange("sceneTranslate", value)}
-              options={sceneValueOptions(settings.sceneTranslate)}
-              className="w-64 shrink-0"
-            />
-          </SettingRow>
-          <SettingRow
-            label={t("ai_settings.scene_summary")}
-            disabled={!hasUsableModel}
-          >
-            <Select
-              ariaLabel={t("ai_settings.scene_summary")}
-              value={settings.sceneSummary ?? ""}
-              placeholder={t("ai_settings.scene_follow")}
-              onChange={(value) => handleChange("sceneSummary", value)}
-              options={sceneValueOptions(settings.sceneSummary)}
+      {/* 分场景模型：翻译 / 摘要 / 自动化 / 质量打分 / 推荐画像生成 / 推荐阅读判定各可用不同提供商的某个模型 */}
+      <div ref={sceneSectionRef} data-testid="scene-section">
+        <SectionCard
+          icon={<Layers className="size-4" />}
+          title={t("ai_settings.scene_section")}
+          description={t("ai_settings.scene_hint")}
+        >
+          <div className="divide-y divide-border/50">
+            <SettingRow
+              label={t("ai_settings.scene_translate")}
+              hint={sceneEffectiveText("translate")}
+              hintMode="inline"
+            >
+              <Select
+                ariaLabel={t("ai_settings.scene_translate")}
+                value={settings.sceneTranslate ?? ""}
+                placeholder={t("ai_settings.scene_follow")}
+                onChange={(value) => handleChange("sceneTranslate", value)}
+                options={sceneValueOptions(settings.sceneTranslate)}
+                className="w-64 shrink-0"
+              />
+            </SettingRow>
+            <SettingRow
+              label={t("ai_settings.scene_summary")}
+              hint={sceneEffectiveText("summary")}
+              hintMode="inline"
               disabled={!hasUsableModel}
-              className="w-64 shrink-0"
-            />
-          </SettingRow>
-          <SettingRow
-            label={t("ai_settings.scene_automation")}
-            disabled={!hasUsableModel}
-          >
-            <Select
-              ariaLabel={t("ai_settings.scene_automation")}
-              value={settings.sceneAutomation ?? ""}
-              placeholder={t("ai_settings.scene_follow")}
-              onChange={(value) => handleChange("sceneAutomation", value)}
-              options={sceneValueOptions(settings.sceneAutomation)}
+            >
+              <Select
+                ariaLabel={t("ai_settings.scene_summary")}
+                value={settings.sceneSummary ?? ""}
+                placeholder={t("ai_settings.scene_follow")}
+                onChange={(value) => handleChange("sceneSummary", value)}
+                options={sceneValueOptions(settings.sceneSummary)}
+                disabled={!hasUsableModel}
+                className="w-64 shrink-0"
+              />
+            </SettingRow>
+            <SettingRow
+              label={t("ai_settings.scene_automation")}
+              hint={sceneEffectiveText("automation")}
+              hintMode="inline"
               disabled={!hasUsableModel}
-              className="w-64 shrink-0"
-            />
-          </SettingRow>
-          <SettingRow
-            label={t("ai_settings.scene_quality")}
-            hint={t("ai_settings.scene_quality_hint")}
-          >
-            <Select
-              ariaLabel={t("ai_settings.scene_quality")}
-              value={settings.sceneQuality ?? ""}
-              placeholder={t("ai_settings.scene_follow")}
-              onChange={(value) => handleChange("sceneQuality", value)}
-              options={sceneValueOptions(
-                settings.sceneQuality,
-                qualitySceneOptions,
-              )}
-              className="w-64 shrink-0"
-            />
-          </SettingRow>
-        </div>
-      </SectionCard>
+            >
+              <Select
+                ariaLabel={t("ai_settings.scene_automation")}
+                value={settings.sceneAutomation ?? ""}
+                placeholder={t("ai_settings.scene_follow")}
+                onChange={(value) => handleChange("sceneAutomation", value)}
+                options={sceneValueOptions(settings.sceneAutomation)}
+                disabled={!hasUsableModel}
+                className="w-64 shrink-0"
+              />
+            </SettingRow>
+            <SettingRow
+              label={t("ai_settings.scene_quality")}
+              hint={sceneEffectiveText("quality")}
+              hintMode="inline"
+              info={t("ai_settings.scene_quality_hint")}
+            >
+              <Select
+                ariaLabel={t("ai_settings.scene_quality")}
+                value={settings.sceneQuality ?? ""}
+                placeholder={t("ai_settings.scene_follow")}
+                onChange={(value) => handleChange("sceneQuality", value)}
+                options={sceneValueOptions(
+                  settings.sceneQuality,
+                  qualitySceneOptions,
+                )}
+                className="w-64 shrink-0"
+              />
+            </SettingRow>
+            <SettingRow
+              label={t("ai_settings.scene_recommend_profile")}
+              hint={sceneEffectiveText("recommendProfile")}
+              hintMode="inline"
+            >
+              <Select
+                ariaLabel={t("ai_settings.scene_recommend_profile")}
+                value={settings.sceneRecommendProfile ?? ""}
+                placeholder={t("ai_settings.scene_follow")}
+                onChange={(value) =>
+                  handleChange("sceneRecommendProfile", value)
+                }
+                options={sceneValueOptions(settings.sceneRecommendProfile)}
+                className="w-64 shrink-0"
+              />
+            </SettingRow>
+            <SettingRow
+              label={t("ai_settings.scene_recommend_judge")}
+              hint={sceneEffectiveText("recommendJudge")}
+              hintMode="inline"
+            >
+              <Select
+                ariaLabel={t("ai_settings.scene_recommend_judge")}
+                value={settings.sceneRecommendJudge ?? ""}
+                placeholder={t("ai_settings.scene_judge_unset")}
+                onChange={(value) =>
+                  handleChange("sceneRecommendJudge", value)
+                }
+                options={sceneValueOptions(
+                  settings.sceneRecommendJudge,
+                  judgeSceneOptions,
+                  t("ai_settings.scene_provider_gone_judge"),
+                )}
+                className="w-64 shrink-0"
+              />
+            </SettingRow>
+          </div>
+        </SectionCard>
+      </div>
 
       {/* 文本朗读：引擎 / 音色 / 语速；云端服务商与模型用上面的「朗读」场景 */}
       <SectionCard

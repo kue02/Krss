@@ -34,7 +34,20 @@ const {
 }));
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, opts?: Record<string, unknown>) => {
+      if (key === "ai_settings.scene_effective_value") {
+        return `${opts?.name} · ${opts?.model}`;
+      }
+      if (
+        key === "recommended.hint_profile_provider" ||
+        key === "recommended.hint_judge_provider"
+      ) {
+        return `${key}:${String(opts?.value ?? "")}`;
+      }
+      return key;
+    },
+  }),
 }));
 
 vi.mock("@/hooks/useEntries", () => ({
@@ -1825,10 +1838,44 @@ describe("EntryList 推荐视图回归普通未读两态（v3 验收返工）", 
     entryListScrollPositions.clear();
     useFilterViewStore.getState().setMutedOnly(false);
     vi.mocked(useAISettings).mockReturnValue({
-      data: { autoTranslate: false, summaryLanguage: "zh-CN" },
+      data: {
+        autoTranslate: false,
+        summaryLanguage: "zh-CN",
+        provider: "compatible",
+        apiKey: "sk-main-masked",
+        model: "deepseek-chat",
+        activeProviderId: "chat",
+        providers: [
+          {
+            id: "chat",
+            name: "DeepSeek",
+            provider: "compatible",
+            baseUrl: "",
+            model: "deepseek-chat",
+            apiKey: "sk-chat-masked",
+          },
+          {
+            id: "ts",
+            name: "TypeSafe",
+            provider: "typesafe",
+            baseUrl: "",
+            model: "jev-latest",
+            apiKey: "sk-ts-masked",
+          },
+        ],
+        sceneRecommendProfile: "provider:chat#deepseek-chat",
+        sceneRecommendJudge: "provider:ts",
+      },
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any);
   });
+
+  const hintLines = (status: string) =>
+    [
+      status,
+      "recommended.hint_profile_provider:DeepSeek · deepseek-chat",
+      "recommended.hint_judge_provider:TypeSafe · jev-latest",
+    ].join("\n");
 
   function mockRecommended(entries: Entry[], recommendation: {
     decided: number;
@@ -2010,7 +2057,7 @@ describe("EntryList 推荐视图回归普通未读两态（v3 验收返工）", 
     }
   });
 
-  it("标题旁的动态说明：画像为空→学习中；已配但未判定→判定中；已判定→已判定 x/y", () => {
+  it("标题旁的动态说明：画像为空→学习中；已配但未判定→判定中；已判定→已判定 x/y；并标出生效提供商", () => {
     mockRecommended([], {
       decided: 0,
       total: 0,
@@ -2021,7 +2068,7 @@ describe("EntryList 推荐视图回归普通未读两态（v3 验收返工）", 
     const view = render(
       <EntryList {...defaultProps} contentType="recommended" />,
     );
-    expect(headerProps().hint).toBe("recommended.hint_learning");
+    expect(headerProps().hint).toBe(hintLines("recommended.hint_learning"));
 
     mockRecommended([], {
       decided: 0,
@@ -2031,7 +2078,7 @@ describe("EntryList 推荐视图回归普通未读两态（v3 验收返工）", 
       basic: false,
     });
     view.rerender(<EntryList {...defaultProps} contentType="recommended" />);
-    expect(headerProps().hint).toBe("recommended.hint_judging");
+    expect(headerProps().hint).toBe(hintLines("recommended.hint_judging"));
 
     mockRecommended([], {
       decided: 3,
@@ -2041,6 +2088,61 @@ describe("EntryList 推荐视图回归普通未读两态（v3 验收返工）", 
       basic: false,
     });
     view.rerender(<EntryList {...defaultProps} contentType="recommended" />);
-    expect(headerProps().hint).toBe("recommended.hint_ranked");
+    expect(headerProps().hint).toBe(hintLines("recommended.hint_ranked"));
+  });
+
+  it("AI 设置尚未加载时不追加提供商行，只保留状态说明", () => {
+    vi.mocked(useAISettings).mockReturnValue({
+      data: undefined,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    mockRecommended([], {
+      decided: 0,
+      total: 0,
+      candidateTotal: 0,
+      profileEmpty: true,
+      basic: true,
+    });
+    render(<EntryList {...defaultProps} contentType="recommended" />);
+    expect(headerProps().hint).toBe("recommended.hint_learning");
+  });
+
+  it("阅读判定未配置时，标题说明里的判定行显示「未配置」", () => {
+    vi.mocked(useAISettings).mockReturnValue({
+      data: {
+        autoTranslate: false,
+        summaryLanguage: "zh-CN",
+        provider: "compatible",
+        apiKey: "sk-main-masked",
+        model: "deepseek-chat",
+        activeProviderId: "chat",
+        providers: [
+          {
+            id: "chat",
+            name: "DeepSeek",
+            provider: "compatible",
+            baseUrl: "",
+            model: "deepseek-chat",
+            apiKey: "sk-chat-masked",
+          },
+        ],
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    mockRecommended([], {
+      decided: 0,
+      total: 0,
+      candidateTotal: 0,
+      profileEmpty: true,
+      basic: true,
+    });
+    render(<EntryList {...defaultProps} contentType="recommended" />);
+    expect(headerProps().hint).toBe(
+      [
+        "recommended.hint_learning",
+        "recommended.hint_profile_provider:DeepSeek · deepseek-chat",
+        "recommended.hint_judge_provider:ai_settings.effective_unconfigured",
+      ].join("\n"),
+    );
   });
 });

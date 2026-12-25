@@ -60,8 +60,12 @@ export interface AISettings {
   sceneTranslate?: string;
   sceneSummary?: string;
   sceneAutomation?: string;
-  /** 质量打分场景（issue #12）；仅此场景允许选 typesafe 提供商 */
+  /** 质量打分场景（issue #12）；仅此场景与「推荐 · 阅读判定」允许选 typesafe 提供商 */
   sceneQuality?: string;
+  /** 推荐 · 画像生成场景：只走聊天补全（普通提供商）；空 = 跟随当前使用 */
+  sceneRecommendProfile?: string;
+  /** 推荐 · 阅读判定场景：只接受 typesafe（jev）提供商；空 = 不判定（不跟随当前使用） */
+  sceneRecommendJudge?: string;
 }
 
 /** 单条条目的 AI 质量打分结果（issue #12） */
