@@ -94,6 +94,7 @@ describe("出向：Krss 作为 MCP 服务器（设置 → 数据控制）", () =
     render(<MCPOutboundSection />);
     const head = await expandSection();
     expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(document.getElementById("mcp-outbound-body")).not.toBeNull();
 
     fireEvent.click(head);
     expect(head.getAttribute("aria-expanded")).toBe("false");

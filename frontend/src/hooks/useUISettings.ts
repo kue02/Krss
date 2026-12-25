@@ -1845,12 +1845,13 @@ export function applyQuoteStyleToDocument(style: QuoteStyle): void {
 export function applyComponentRadiusToDocument(preset: RadiusPreset): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
-  const map = RADIUS_PRESET_MAP[preset] ?? RADIUS_PRESET_MAP.default;
+  const safePreset: RadiusPreset = RADIUS_PRESET_MAP[preset] ? preset : "default";
+  const map = RADIUS_PRESET_MAP[safePreset];
   root.style.setProperty("--radius", map.component);
   root.style.setProperty("--field-radius", map.field);
   root.style.setProperty("--ui-icon-radius", map.icon);
-  root.setAttribute("data-component-radius", preset);
-  root.setAttribute("data-icon-radius", preset);
+  root.setAttribute("data-component-radius", safePreset);
+  root.setAttribute("data-icon-radius", safePreset);
 }
 
 /** 把「减少动态效果」开关落到 <html data-reduce-motion> 上，供 CSS 统一处理 */

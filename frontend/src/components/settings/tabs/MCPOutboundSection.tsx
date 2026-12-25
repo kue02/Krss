@@ -195,7 +195,7 @@ export function MCPOutboundSection() {
       </button>
 
       {expanded && (
-        <div className="space-y-3 py-1">
+        <div id="mcp-outbound-body" className="space-y-3 py-1">
           {isLoading && (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <RefreshCw className="size-3.5 animate-spin" />
