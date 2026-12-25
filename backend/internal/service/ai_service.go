@@ -434,12 +434,12 @@ func (s *aiService) translateSummaryFreeFields(ctx context.Context, entryID int6
 	bodyForTranslation, truncated := truncateFreeSummaryBody(strings.TrimSpace(body))
 	if bodyForTranslation != "" && !subtitleAlreadyInTargetLanguage(bodyForTranslation, targetLang) {
 		chunks := len(splitFreeTranslateChunks(bodyForTranslation, summaryFreeTranslateChunkRunes))
-		logger.Info("free translating summary body", "module", "service", "action", "summarize", "resource", "ai", "result", "ok", "entry_id", entryID, "chunks", chunks, "runes", len([]rune(bodyForTranslation)), "truncated", truncated)
 		if translated, err := translatePlainTextFree(ctx, client, channels, bodyForTranslation, targetLang); err == nil && strings.TrimSpace(translated) != "" {
 			newBody = strings.TrimSpace(translated)
 			changed = true
+			logger.Info("free translated summary body", "module", "service", "action", "summarize", "resource", "ai", "result", "ok", "entry_id", entryID, "chunks", chunks, "runes", len([]rune(bodyForTranslation)), "truncated", truncated)
 		} else if err != nil {
-			logger.Warn("free translate summary body failed, falling back to original text", "module", "service", "action", "summarize", "resource", "ai", "result", "degraded", "entry_id", entryID, "chunks", chunks, "error", err)
+			logger.Warn("free translate summary body failed, falling back to original text", "module", "service", "action", "summarize", "resource", "ai", "result", "degraded", "entry_id", entryID, "chunks", chunks, "runes", len([]rune(bodyForTranslation)), "truncated", truncated, "error", err)
 		}
 	}
 	return newTitle, newBody, changed
@@ -2194,7 +2194,7 @@ func (s *aiService) TranslateBlocks(ctx context.Context, entryID int64, content,
 
 	// Get language setting
 	language := s.GetSummaryLanguage(ctx)
-	// 翻译通道：空 = 用配置的模型；google/youdao = 免 key 通道（摘要仍走模型）
+	// 翻译通道：空 = 用配置的模型；google/youdao = 免 key 通道（场景选 free 时只用免 key 通道、不回退模型）
 	freeChannels := s.getFreeTranslateChannels(ctx)
 	translateFreeOnly := s.sceneSettingValue(ctx, keyAISceneTranslate) == "free"
 	// 「只用免费」：没有任何免费通道时明确报错，不能悄悄落回模型或空配置。

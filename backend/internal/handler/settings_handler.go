@@ -38,7 +38,7 @@ type aiSettingsResponse struct {
 	UseProxy         bool                       `json:"useProxy"`
 	Providers        []service.AIProviderConfig `json:"providers"`
 	ActiveProviderID string                     `json:"activeProviderId"`
-	// 分场景模型覆盖（50 批 1.2）：空 = 跟随当前使用；provider:<id> / free（仅翻译）
+	// 分场景模型覆盖（50 批 1.2）：空 = 跟随当前使用；provider:<id> / free（翻译/摘要）/ local（仅摘要）
 	SceneTranslate  string `json:"sceneTranslate"`
 	SceneSummary    string `json:"sceneSummary"`
 	SceneAutomation string `json:"sceneAutomation"`
@@ -73,7 +73,7 @@ type aiSettingsRequest struct {
 	UseProxy         *bool                      `json:"useProxy"`
 	Providers        []service.AIProviderConfig `json:"providers"`
 	ActiveProviderID string                     `json:"activeProviderId"`
-	// 分场景模型覆盖（50 批 1.2）：空 = 跟随当前使用；provider:<id> / free（仅翻译）
+	// 分场景模型覆盖（50 批 1.2）：空 = 跟随当前使用；provider:<id> / free（翻译/摘要）/ local（仅摘要）
 	SceneTranslate  string `json:"sceneTranslate"`
 	SceneSummary    string `json:"sceneSummary"`
 	SceneAutomation string `json:"sceneAutomation"`

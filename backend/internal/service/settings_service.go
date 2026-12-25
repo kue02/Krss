@@ -68,7 +68,7 @@ type AISettings struct {
 	Providers        []AIProviderConfig `json:"providers"`
 	ActiveProviderID string             `json:"activeProviderId"`
 	// 分场景模型覆盖（50 批 1.2）：空串 = 跟随当前提供商的模型（默认，行为与原来一致）。
-	// 值形如 provider:<id>（用 providers 里那一份的 key/model）或 free（仅翻译场景 = 免费通道）。
+	// 值形如 provider:<id>（用 providers 里那一份的 key/model）、free（翻译/摘要 = 只用免费通道）、local（仅摘要 = 只用本地规则）。
 	SceneTranslate  string `json:"sceneTranslate"`
 	SceneSummary    string `json:"sceneSummary"`
 	SceneAutomation string `json:"sceneAutomation"`
@@ -202,7 +202,7 @@ const (
 	keyAIUseProxy          = "ai.use_proxy"
 	keyAIProviders         = "ai.providers"
 	keyAIActiveProvider    = "ai.active_provider_id"
-	// 分场景模型覆盖（50 批 1.2）：空 = 跟随当前提供商；provider:<id> = 用已保存的那份；free = 免费通道（仅翻译）
+	// 分场景模型覆盖（50 批 1.2）：空 = 跟随当前提供商；provider:<id> = 用已保存的那份；free = 免费通道（翻译/摘要合法）；local = 本地规则（仅摘要合法）
 	keyAISceneTranslate  = "ai.scene_translate"
 	keyAISceneSummary    = "ai.scene_summary"
 	keyAISceneAutomation = "ai.scene_automation"
