@@ -273,7 +273,7 @@ export function AdvancedSettings() {
             <span className="text-sm font-semibold text-foreground">
               {t("settings.fetch_title")}
             </span>
-            <span className="truncate text-xs text-muted-foreground">
+            <span className="break-words text-xs text-muted-foreground">
               {fetchSummaryText}
             </span>
           </span>

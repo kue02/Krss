@@ -1266,6 +1266,24 @@ html[data-quote-style="block"] .reading-prose blockquote {
  * 所以这两条规则在默认档也生效。未分层书写是故意的：HeroUI 的组件样式在
  * @layer components 里，未分层优先级更高。
  * ------------------------------------------------------------------ */
+/*
+ * 全圆档 `--radius: 9999px` 交给 Button / 输入框 / 下拉 / 图标与预览卡片，
+ * 但 HeroUI 的 `--radius-2xl/3xl` 由 `--radius` 派生，若不封顶会把设置分区、
+ * 弹窗、预览容器（rounded-2xl / 3xl + overflow-hidden）裁成巨型椭圆。
+ * 全圆档把这两个大容器档封顶在 32px（与 HeroUI 卡片 min(32px, --radius-3xl) 口径一致）。
+ */
+html[data-component-radius="full"] {
+  --radius-xl: 20px;
+  --radius-2xl: 32px;
+  --radius-3xl: 32px;
+}
+
+/* Tailwind v4 把 rounded-2xl 直接编成 calc(var(--radius) * 2)，不读 --radius-2xl，
+   全圆档需要显式封顶，避免大分区 / 弹窗 / 预览容器被裁成巨型椭圆。 */
+html[data-component-radius="full"] .rounded-2xl {
+  border-radius: 32px;
+}
+
 html[data-component-radius] [data-slot="button"] {
   border-radius: var(--radius);
 }

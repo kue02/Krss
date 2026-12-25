@@ -264,7 +264,7 @@ export function AutoRefreshHistorySection() {
           <span className="text-sm font-semibold text-foreground">
             {t("settings.auto_refresh_history")}
           </span>
-          <span className="truncate text-xs text-muted-foreground">
+          <span className="break-words text-xs text-muted-foreground">
             {summaryText}
           </span>
         </span>

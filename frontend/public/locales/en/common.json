@@ -245,7 +245,7 @@
     "rsshub_merge_also": "Another {{count}} subscription(s) only change URL and are unaffected.",
     "rsshub_merge_confirm": "Merge",
     "rsshub_merge_merged": "Merged {{merged}} duplicate subscription(s); {{changed}} changed URL",
-    "fetch_title": "Fetching",
+    "fetch_title": "Fetch parameters",
     "fetch_description": "Scheduled refresh frequency and concurrency. Changes take effect from the next round — no restart needed.",
     "fetch_interval": "Refresh interval (minutes)",
     "fetch_interval_hint": "Default 15 minutes",
