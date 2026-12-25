@@ -189,6 +189,9 @@ func (h *AIHandler) SynthesizeSpeech(c echo.Context) error {
 		if !service.IsRealtimeVoice(voice) {
 			return c.JSON(http.StatusBadRequest, errorResponse{Error: "unsupported voice for OpenAI Realtime API, want one of " + strings.Join(service.RealtimeVoices, "/")})
 		}
+		if err := validateRealtimeSpeed(req.Speed); err != nil {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
+		}
 		format = "wav"
 	} else if format == "wav" {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "unsupported format, want one of mp3/opus/aac/flac"})

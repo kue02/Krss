@@ -38,6 +38,39 @@ export function isOpenAIOfficialHost(
 	}
 }
 
+/** 2027-01-06 从 OpenAI 标准 API 下线的 /audio/speech 模型（与后端 legacySpeechModels 一致）。 */
+export const LEGACY_SPEECH_MODELS = [
+	"tts-1",
+	"tts-1-hd",
+	"gpt-4o-mini-tts",
+	"gpt-4o-mini-tts-2025-03-20",
+	"gpt-4o-mini-tts-2025-12-15",
+] as const;
+
+/** 判断模型名是否显式指向 Realtime API 模型（gpt-realtime 前缀，大小写不敏感）。 */
+export function isRealtimeModel(model: string | null | undefined): boolean {
+	return (model ?? "").trim().toLowerCase().startsWith("gpt-realtime");
+}
+
+/**
+ * 判断一次云端朗读实际是否会走 Realtime 路径（与后端 service.RouteTTS 同口径）：
+ * - 模型显式以 gpt-realtime 开头 → Realtime；
+ * - 官方端点 + 下线清单旧模型（或模型留空，此时缺省即 Realtime 模型）→ Realtime；
+ * - 其余（兼容服务默认 tts-1、官方端点显式自定义模型）→ /audio/speech。
+ */
+export function usesRealtimeTTS(
+	baseUrl: string | null | undefined,
+	model: string | null | undefined,
+): boolean {
+	const trimmedModel = (model ?? "").trim();
+	if (isRealtimeModel(trimmedModel)) return true;
+	if (!isOpenAIOfficialHost(baseUrl)) return false;
+	const effectiveModel = trimmedModel || defaultTTSModelForBaseUrl(baseUrl);
+	if (isRealtimeModel(effectiveModel)) return true;
+	const lower = effectiveModel.toLowerCase();
+	return (LEGACY_SPEECH_MODELS as readonly string[]).includes(lower);
+}
+
 /** 按上游 baseURL 返回缺省 TTS 模型：官方端点 → Realtime 模型，其余 → tts-1。 */
 export function defaultTTSModelForBaseUrl(
 	baseUrl: string | null | undefined,

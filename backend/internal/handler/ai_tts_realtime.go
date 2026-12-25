@@ -130,16 +130,22 @@ type realtimeEvent struct {
 	} `json:"response,omitempty"`
 }
 
-// clampRealtimeSpeed 把请求语速夹到 Realtime 允许区间；未给语速（<=0）返回 nil。
-func clampRealtimeSpeed(speed float64) *float64 {
-	if speed <= 0 {
+// validateRealtimeSpeed 校验 Realtime 语速是否落在允许区间；0 表示未指定语速。
+// 超出区间直接报错（由 handler 映射 400），不再静默夹值。
+func validateRealtimeSpeed(speed float64) error {
+	if speed == 0 {
 		return nil
 	}
-	if speed < ttsRealtimeMinSpeed {
-		speed = ttsRealtimeMinSpeed
+	if speed < 0 || speed < ttsRealtimeMinSpeed || speed > ttsRealtimeMaxSpeed {
+		return fmt.Errorf("speed %g out of range for OpenAI Realtime API, want %g-%g", speed, ttsRealtimeMinSpeed, ttsRealtimeMaxSpeed)
 	}
-	if speed > ttsRealtimeMaxSpeed {
-		speed = ttsRealtimeMaxSpeed
+	return nil
+}
+
+// realtimeSpeedPtr 把已校验的语速转成 session.update 的指针字段；未指定（0）返回 nil。
+func realtimeSpeedPtr(speed float64) *float64 {
+	if speed == 0 {
+		return nil
 	}
 	return &speed
 }
@@ -174,7 +180,7 @@ func synthesizeRealtime(ctx context.Context, cfg service.TTSConfig, model, voice
 	defer conn.CloseNow()
 	conn.SetReadLimit(ttsRealtimeReadLimit)
 
-	speedPtr := clampRealtimeSpeed(speed)
+	speedPtr := realtimeSpeedPtr(speed)
 	audioCfg := realtimeAudioCfg{Output: realtimeOutputCfg{
 		Format: realtimePCMFormat{Type: "audio/pcm", Rate: ttsRealtimePCMRate},
 		Voice:  voice,

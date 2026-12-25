@@ -161,6 +161,7 @@
     "tts_cloud_model": "模型",
     "tts_cloud_voice_hint": "留空则使用后端默认 alloy；OpenAI 官方（Realtime API）可用音色：{{voices}}；其他兼容服务沿用各自的 /audio/speech 音色",
     "tts_cloud_model_hint": "留空则使用后端默认：OpenAI 官方为 gpt-realtime-2.1-mini（Realtime API），其他兼容服务为 tts-1",
+    "tts_cloud_realtime_rate_hint": "当前走 OpenAI Realtime API，语速可选 0.5–1.5×（接口允许 0.25–1.5），超出会被后端拒绝",
     "subscriptions": "订阅",
     "folders": "文件夹",
     "ai": "AI",

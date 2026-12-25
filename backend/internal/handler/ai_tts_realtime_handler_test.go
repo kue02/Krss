@@ -346,15 +346,15 @@ func TestAIHandler_SynthesizeSpeech_RealtimeFullFlowAndCache(t *testing.T) {
 	require.Equal(t, 1, acceptedAfter, "缓存命中时不应再连接上游")
 }
 
-func TestAIHandler_SynthesizeSpeech_RealtimeSpeedClamp(t *testing.T) {
+func TestAIHandler_SynthesizeSpeech_RealtimeSpeedAccepted(t *testing.T) {
 	cases := []struct {
 		name  string
 		speed float64
-		want  float64
 		text  string
 	}{
-		{name: "超过上限夹到 1.5", speed: 2.0, want: 1.5, text: "speed-high"},
-		{name: "低于下限夹到 0.25", speed: 0.1, want: 0.25, text: "speed-low"},
+		{name: "上限 1.5", speed: 1.5, text: "speed-max"},
+		{name: "下限 0.25", speed: 0.25, text: "speed-min"},
+		{name: "区间内 0.75", speed: 0.75, text: "speed-mid"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -381,9 +381,48 @@ func TestAIHandler_SynthesizeSpeech_RealtimeSpeedClamp(t *testing.T) {
 			_, _, _, session, gotSession, resp, gotResponse := cap.snapshot()
 			require.True(t, gotSession)
 			require.NotNil(t, session.Session.Audio.Output.Speed)
-			require.Equal(t, tc.want, *session.Session.Audio.Output.Speed)
+			require.Equal(t, tc.speed, *session.Session.Audio.Output.Speed)
 			require.True(t, gotResponse)
 			requireRealtimeResponseCreate(t, resp, tc.text)
+		})
+	}
+}
+
+func TestAIHandler_SynthesizeSpeech_RealtimeSpeedOutOfRangeRejected(t *testing.T) {
+	cases := []struct {
+		name  string
+		speed float64
+	}{
+		{name: "超过上限 2.0", speed: 2.0},
+		{name: "超过上限 1.75", speed: 1.75},
+		{name: "低于下限 0.1", speed: 0.1},
+		{name: "负数", speed: -1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+
+			cap := &rtCapture{}
+			upstream := standardRealtimeUpstream(t, cap)
+			defer upstream.Close()
+
+			svc := realtimeMockService(ctrl, service.TTSConfig{
+				BaseURL: upstream.URL,
+				APIKey:  "sk-test",
+				Model:   "gpt-realtime-2.1-mini",
+				Voice:   "alloy",
+			})
+			h := handler.NewAIHandlerHelper(svc)
+			e := newTestEcho()
+			req := newJSONRequest(http.MethodPost, "/tts", map[string]any{"text": tc.name, "speed": tc.speed})
+			c, rec := newTestContext(e, req)
+			require.NoError(t, h.SynthesizeSpeech(c))
+			require.Equal(t, http.StatusBadRequest, rec.Code)
+			require.Contains(t, rec.Body.String(), "out of range for OpenAI Realtime API")
+			require.Contains(t, rec.Body.String(), "0.25-1.5")
+			accepted, _, _, _, _, _, _ := cap.snapshot()
+			require.Equal(t, 0, accepted, "越界语速不应连接上游")
 		})
 	}
 }
