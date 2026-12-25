@@ -206,6 +206,73 @@ func TestFavoriteService_SyncMultiAccountsAndPublicRSSHub(t *testing.T) {
 	require.Equal(t, "收藏回答正文", saved.Summary)
 }
 
+const zhihuContentActivitiesRSS = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>龙虎山·三奇的知乎动态</title><link>https://www.zhihu.com/people/sanqidaozhang</link><description>动态</description>
+<item>
+  <title><![CDATA[龙虎山·三奇发布了视频: 居民区蛇频繁出没怎么办？<br /><p><a href="https://www.zhihu.com/topic/1">#蛇</a> <a href="https://www.zhihu.com/pin/2047273333562126434">查看视频</a></p>]]></title>
+  <link>https://www.zhihu.com/pin/2047273333562126434</link>
+  <description><![CDATA[<p>视频正文</p><img src="https://picx.zhimg.com/video.jpg"/>]]></description>
+  <pubDate>Fri, 25 Dec 2026 08:00:00 GMT</pubDate>
+</item>
+<item>
+  <title><![CDATA[龙虎山·三奇回答了问题: 数学退出主科地位，你赞同吗？]]></title>
+  <link>https://www.zhihu.com/question/2103463869909944111/answer/2119426812996605255</link>
+  <description><![CDATA[<p>回答正文</p>]]></description>
+  <pubDate>Thu, 24 Dec 2026 08:00:00 GMT</pubDate>
+</item>
+<item>
+  <title><![CDATA[龙虎山·三奇关注了问题: 非内容动态]]></title>
+  <link>https://www.zhihu.com/question/99</link>
+  <description><![CDATA[<p>不该进入收藏</p>]]></description>
+</item>
+</channel></rss>`
+
+func TestFavoriteService_ZhihuPublicActivitiesIncludesPublishedAndAnswered(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+	rssServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/zhihu/people/activities/sanqidaozhang" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/rss+xml")
+		_, _ = w.Write([]byte(zhihuContentActivitiesRSS))
+	}))
+	defer rssServer.Close()
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.rsshub.base_url", rssServer.URL))
+
+	svc := service.NewFavoriteService(favRepo, settingsRepo, credService, nil)
+	_, err := svc.AddPublicAccount(ctx, "zhihu", "https://www.zhihu.com/people/sanqidaozhang", "")
+	require.NoError(t, err)
+
+	results, err := svc.Sync(ctx, model.FavoriteSourceZhihu)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Empty(t, results[0].Error)
+	require.Equal(t, 2, results[0].Added)
+
+	items, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: model.FavoriteSourceZhihu, Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), total)
+	byURL := map[string]model.Favorite{}
+	for _, item := range items {
+		byURL[item.URL] = item
+	}
+	video, ok := byURL["https://www.zhihu.com/pin/2047273333562126434"]
+	require.True(t, ok)
+	require.Equal(t, "居民区蛇频繁出没怎么办？", video.Title)
+	require.Equal(t, "龙虎山·三奇", video.Author)
+	require.Equal(t, "公开动态", video.Folder)
+	require.Equal(t, "https://picx.zhimg.com/video.jpg", video.CoverURL)
+	answer, ok := byURL["https://www.zhihu.com/question/2103463869909944111/answer/2119426812996605255"]
+	require.True(t, ok)
+	require.Equal(t, "数学退出主科地位，你赞同吗？", answer.Title)
+	require.Equal(t, "公开动态", answer.Folder)
+}
+
 func TestFavoriteService_PublicAccountPartialFailureKeepsLocal(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := context.Background()
