@@ -109,7 +109,7 @@ import {
   HeadphonesIcon,
   BookmarkIcon,
 } from "@/components/ui/icons";
-import type { ContentType } from "@/types/api";
+import type { ListViewType } from "@/types/api";
 import type { AppearanceViewType } from "@/types/settings";
 import { recommendedMeta } from "@/lib/content-type-meta";
 import { useAppearanceViewOrder } from "./useAppearanceViewOrder";
@@ -1545,7 +1545,7 @@ export function AppearanceSettings() {
         </div>
       </SectionCard>
 
-      {/* 按视图设置 —— 每个视图（文章 / 图片 / 通知 / 社交 / 视频）独立控制 */}
+      {/* 按视图设置 —— 每个视图（推荐 / 文章 / 图片 / 通知 / 社交 / 视频 / 播客）独立控制 */}
       <SectionCard
         icon={<LayoutGrid className="size-4" strokeWidth={1.75} />}
         title={t("appearance_view.title")}
@@ -1579,7 +1579,15 @@ export function AppearanceSettings() {
             </SettingRow>
           </div>
           {(
-            ["article", "picture", "notification", "social", "video", "podcast"] as ContentType[]
+            [
+              "recommended",
+              "article",
+              "picture",
+              "notification",
+              "social",
+              "video",
+              "podcast",
+            ] as ListViewType[]
           ).map(
             (view) => (
               <div

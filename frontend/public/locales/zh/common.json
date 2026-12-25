@@ -59,9 +59,7 @@
     "empty": "没有可推荐的未读条目（7 天内）",
     "hint_learning": "阅读画像未配置，正在根据阅读记录自动学习（先按基础排序）",
     "hint_judging": "正在按画像判定，稍后出现",
-    "hint_ranked": "按你的阅读画像 + 阅读反馈排序 · 已判定 {{decided}} / {{total}}",
-    "hint_profile_provider": "画像生成：{{value}}",
-    "hint_judge_provider": "阅读判定：{{value}}"
+    "hint_ranked": "按你的阅读画像 + 阅读反馈排序 · 已判定 {{decided}} / {{total}}"
   },
   "video": {
     "select_video": "选择一个视频开始观看",
@@ -1585,7 +1583,7 @@
   },
   "appearance_view": {
     "title": "按视图设置",
-    "description": "文章 / 图片 / 通知 / 社交媒体四个视图各自独立",
+    "description": "推荐 / 文章 / 图片 / 通知 / 社交媒体 / 视频 / 播客各视图独立",
     "global": "全局",
     "mark_read_action": "已读按钮",
     "mark_read_action_hint": "左键执行的动作；右键菜单始终提供另一个动作。全部视图通用",

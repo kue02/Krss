@@ -47,11 +47,14 @@ import {
 } from "@/components/ui/context-menu";
 import { RefreshCw } from "lucide-react";
 import { useBottomScrollBlank } from "@/components/entry-list/useBottomScrollBlank";
+import type { ListViewType } from "@/types/api";
 
 interface VideoDetailProps {
   entryId: string;
   onBack: () => void;
   isMobile?: boolean;
+  /** 已读判定解析视图（默认 video；推荐流打开时传 recommended） */
+  readDecisionView?: ListViewType;
 }
 
 /**
@@ -62,7 +65,12 @@ interface VideoDetailProps {
  * - bilibili / youtube 等 → 复用 article-iframe 的 resolveIframeSrc + ArticleIframe（既有内嵌逻辑，别重造）；
  * - 都没有 → 缩略图占位 + 提示。
  */
-export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
+export function VideoDetail({
+  entryId,
+  onBack,
+  isMobile,
+  readDecisionView,
+}: VideoDetailProps) {
   const { t } = useTranslation();
   const { data: entry, isLoading } = useEntry(entryId);
   const { data: feeds = [] } = useFeeds();
@@ -74,7 +82,7 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
   // 也可选点开才标已读 / 滚出顶部 / 看到即已读 / 手动标记已读。
   // 滚动两项在列表层判定，这里按「打开详情是否标已读」统一收口。
   const { getDecision } = useReadDecisionSetting();
-  const readDecision = getDecision("video");
+  const readDecision = getDecision(readDecisionView ?? "video");
   const markReadOnOpen = marksReadOnOpen(readDecision);
   const markReadOnFinish = readDecision === "onFinish";
 

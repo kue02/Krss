@@ -58,7 +58,7 @@ import {
   type TimelineRow,
   type TimelineTimeBasis,
 } from "@/lib/timeline-model";
-import type { Entry, Feed } from "@/types/api";
+import type { Entry, Feed, ListViewType } from "@/types/api";
 
 /**
  * 通知视图 · 卡片流（重新设计）。
@@ -133,6 +133,8 @@ interface TimelineCardProps {
   showContentTypeBadge?: boolean;
   /** 推荐视图内嵌复用：渲染推荐理由行 */
   showReasonChips?: boolean;
+  /** 已读判定解析视图（默认 notification；推荐流内嵌时传 recommended） */
+  readDecisionView?: ListViewType;
   /** 移动端（长按操作面板与右键菜单禁用态口径同 EntryListItem） */
   isMobile?: boolean;
   /** 移动端长按回调（推荐视图共用操作面板） */
@@ -179,6 +181,7 @@ const TimelineCard = memo(function TimelineCard({
   isMobile = false,
   onLongPress,
   modernStyle = false,
+  readDecisionView,
 }: TimelineCardProps) {
   const { t } = useTranslation();
   const [iconError, setIconError] = useState(false);
@@ -504,6 +507,7 @@ const TimelineCard = memo(function TimelineCard({
                         key={entry.id}
                         entryId={entry.id}
                         contentType="notification"
+                        readDecisionView={readDecisionView}
                         embedded
                         containerRef={bodyRef}
                       />
@@ -696,6 +700,8 @@ export interface NotificationCardsProps {
   onLongPress?: (entry: Entry, point: { x: number; y: number }) => void;
   /** 通知新样式：只显示标题 + 一句话摘要 + 居中的「展开 ▾」，展开后正文不设固定高度 */
   modernStyle?: boolean;
+  /** 已读判定解析视图（默认 notification；推荐流内嵌时传 recommended） */
+  readDecisionView?: ListViewType;
 }
 
 export function NotificationCards({
@@ -722,6 +728,7 @@ export function NotificationCards({
   isMobile = false,
   onLongPress,
   modernStyle = false,
+  readDecisionView,
 }: NotificationCardsProps) {
   const { t, i18n } = useTranslation();
   // 新样式不做「长贴自动展开」：否则长通知一进列表就整篇撑开，与只显示标题的初衷相悖
@@ -936,7 +943,9 @@ export function NotificationCards({
   const { mutate: markAsRead } = useMarkAsRead();
   // 按视图「已读判定」：手动标记已读档下，展开卡片不自动标已读
   const { marksReadOnOpenFor } = useReadDecisionSetting();
-  const autoMarkOnOpen = marksReadOnOpenFor("notification");
+  const autoMarkOnOpen = marksReadOnOpenFor(
+    readDecisionView ?? "notification",
+  );
 
   const handleFullHeightChange = useCallback(
     (entryId: string, height: number) => {
@@ -1307,6 +1316,7 @@ export function NotificationCards({
                 isAutoExpanded(entry.id)
         }
         modernStyle={modernStyle}
+        readDecisionView={readDecisionView}
         onToggleExpand={toggleEntry}
         onSelect={handleSelect}
         onSelectFeedFromEntry={onSelectFeedFromEntry}

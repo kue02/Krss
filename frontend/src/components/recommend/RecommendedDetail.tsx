@@ -44,7 +44,8 @@ function RecommendedDetailFallback() {
 /**
  * 推荐视图点击条目后的详情：按被点条目所属订阅类型，复用该类型视图的详情样式——
  * 视频 → VideoDetail；播客 → PodcastDetail；文章 / 社媒 / 通知 / 图片 → EntryContent
- * （contentType 传条目自身类型，页头、排版与已读判定都按该视图口径）。
+ * （contentType 传条目自身类型决定页头与排版；已读判定通过 readDecisionView="recommended"
+ *  按推荐视图自己的「已读判定」解析，不受条目所属类型视图的设置影响）。
  */
 export function RecommendedDetail({
   entryId,
@@ -71,6 +72,7 @@ export function RecommendedDetail({
           <LazyEntryContent
             entryId={entryId}
             contentType="article"
+            readDecisionView="recommended"
             isMobile={isMobile}
             onBack={onBack}
             tocSide={tocSide}
@@ -87,7 +89,14 @@ export function RecommendedDetail({
 
   const kind = recommendEntryKind(feed);
   if (kind === "video") {
-    return <VideoDetail entryId={entryId} onBack={onBack} isMobile={isMobile} />;
+    return (
+      <VideoDetail
+        entryId={entryId}
+        onBack={onBack}
+        isMobile={isMobile}
+        readDecisionView="recommended"
+      />
+    );
   }
   if (kind === "podcast") {
     return (
@@ -96,6 +105,7 @@ export function RecommendedDetail({
         onBack={onBack}
         isMobile={isMobile}
         onSelectFeedFromEntry={onSelectFeedFromEntry}
+        readDecisionView="recommended"
       />
     );
   }
@@ -106,6 +116,7 @@ export function RecommendedDetail({
         key={kind}
         entryId={entryId}
         contentType={kind}
+        readDecisionView="recommended"
         isMobile={isMobile}
         onBack={onBack}
         tocSide={tocSide}

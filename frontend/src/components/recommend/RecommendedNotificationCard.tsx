@@ -98,6 +98,7 @@ export const RecommendedNotificationCard = memo(
         showContentTypeBadge
         showReasonChips
         modernStyle={modernStyle}
+        readDecisionView="recommended"
         isMobile={isMobile}
         onLongPress={onLongPress}
       />

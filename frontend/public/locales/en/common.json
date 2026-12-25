@@ -59,9 +59,7 @@
     "empty": "No recommended unread entries (within 7 days)",
     "hint_learning": "Reading profile not configured yet — learning from your reading history (basic ranking for now)",
     "hint_judging": "Judging with your profile — recommendations appear shortly",
-    "hint_ranked": "Ranked by your reading profile and feedback · {{decided}} / {{total}} judged",
-    "hint_profile_provider": "Profile generation: {{value}}",
-    "hint_judge_provider": "Reading judge: {{value}}"
+    "hint_ranked": "Ranked by your reading profile and feedback · {{decided}} / {{total}} judged"
   },
   "video": {
     "select_video": "Select a video to start watching",
@@ -1588,7 +1586,7 @@
   },
   "appearance_view": {
     "title": "Per-view settings",
-    "description": "Article / image / notification / social are four separate views",
+    "description": "Recommended / article / image / notification / social / video / podcast are separate views",
     "global": "Global",
     "mark_read_action": "Mark-read button",
     "mark_read_action_hint": "Action on left click; the right-click menu always offers the other action. Applies to all views.",

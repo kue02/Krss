@@ -157,7 +157,7 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
   const openPicture = useCallback(() => {
     if (longPress.consumeClick()) return;
     if (entryImages.length === 0) return;
-    openLightbox(entry, feed, entryImages, 0, pictureGallery);
+    openLightbox(entry, feed, entryImages, 0, pictureGallery, "recommended");
   }, [entry, feed, entryImages, longPress, openLightbox, pictureGallery]);
 
   const handleOpenLightbox = useCallback(

@@ -289,11 +289,11 @@ describe("AppearanceSettings 按视图设置", () => {
     uiOverride.uiFontFamilyCjk = undefined;
   });
 
-  it("六个内容类型（含社交媒体、视频与播客）各有一组按视图设置", () => {
+  it("七个视图（推荐 + 六个内容类型）各有一组按视图设置", () => {
     render(<AppearanceSettings />);
 
     const readRows = screen.getAllByText("appearance_view.read_decision");
-    expect(readRows).toHaveLength(6);
+    expect(readRows).toHaveLength(7);
   });
 
   it("视频视图有「每行视频数」设置（issue #11）", () => {
@@ -352,8 +352,8 @@ describe("AppearanceSettings 按视图设置", () => {
 
     // 独立的「播完自动标已读」开关行已并入「已读判定」
     expect(screen.queryByText("appearance_view.mark_read_on_finish")).toBeNull();
-    const videoRow = rowOf("appearance_view.read_decision", 4);
-    const podcastRow = rowOf("appearance_view.read_decision", 5);
+    const videoRow = rowOf("appearance_view.read_decision", 5);
+    const podcastRow = rowOf("appearance_view.read_decision", 6);
     for (const optionValue of [
       "manual",
       "clickOnly",
@@ -565,14 +565,26 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(within(firstRow).queryByText("inherit")).toBeNull();
     expect(firstRow.querySelector("[data-value]")?.getAttribute("data-value")).toBe("clickOnly");
 
+    // 推荐视图排在最前，第一行是「推荐」的已读判定：改动写入 recommended 而不是文章档
     fireEvent.click(within(firstRow).getByText("scrollPast"));
     expect(readDecisionState.setDecision).toHaveBeenCalledWith(
-      "article",
+      "recommended",
       "scrollPast",
     );
 
     fireEvent.click(within(firstRow).getByText("manual"));
-    expect(readDecisionState.setDecision).toHaveBeenCalledWith("article", "manual");
+    expect(readDecisionState.setDecision).toHaveBeenCalledWith(
+      "recommended",
+      "manual",
+    );
+
+    // 第二个才是文章视图（仍各自独立写入）
+    const articleRow = rowOf("appearance_view.read_decision", 1);
+    fireEvent.click(within(articleRow).getByText("scrollPast"));
+    expect(readDecisionState.setDecision).toHaveBeenLastCalledWith(
+      "article",
+      "scrollPast",
+    );
   });
 
 
@@ -671,7 +683,7 @@ describe("AppearanceSettings 按视图设置", () => {
   it("按视图「已读判定」常显，不受已移除的通用总开关门控", () => {
     render(<AppearanceSettings />);
 
-    expect(screen.getAllByText("appearance_view.read_decision")).toHaveLength(6);
+    expect(screen.getAllByText("appearance_view.read_decision")).toHaveLength(7);
   });
 
   it("分界限改为随布局自动联动：外观设置不再暴露任何分界限开关或说明（2026-11-25）", () => {
