@@ -52,6 +52,12 @@ export interface ArticleVideoPlayerProps {
   onPlay?: ReactEventHandler<HTMLVideoElement>;
   onPause?: ReactEventHandler<HTMLVideoElement>;
   onEnded?: ReactEventHandler<HTMLVideoElement>;
+  /** 用户在播放器内手动点播（含从悬停预览点播放键接管）；悬停静音预览不触发 */
+  onUserTakeover?: () => void;
+  /** 悬停静音预览真正开始起播时回调（用于清掉手动标记，避免预览被当成手动点播） */
+  onPreviewStart?: () => void;
+  /** 解析出可重载的媒体地址（currentSrc）后回填 */
+  onSourceResolved?: (src: string) => void;
   qualityOptions?: VideoQualityOption[];
   qualityValue?: number;
   onSelectQuality?: (qn: number) => void;
@@ -198,12 +204,23 @@ export function ArticleVideoPlayer({
   onPlay,
   onPause,
   onEnded,
+  onUserTakeover,
+  onPreviewStart,
+  onSourceResolved,
   dash,
 }: ArticleVideoPlayerProps) {
   const { ref: containerRef, inView } = useInViewNow<HTMLDivElement>(
     PRELOAD_ROOT_MARGIN,
   );
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  // 元素挂载时机：plain <Video> 提交后 ref 即挂上；DASH 走 React.lazy Suspense，
+  // chunk 加载完才挂载。用回调 ref 把当前节点同步成 state，让续播 / 起播 effect
+  // 在节点首次挂上时重跑一次，闭合「effect 当次 videoRef 为空、之后不再重试」的缺口。
+  const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
+  const setVideoRef = useCallback((node: HTMLVideoElement | null) => {
+    videoRef.current = node;
+    setVideoEl(node);
+  }, []);
 
   // 切清晰度后视频源会换，给播放器一个续播起点（只在有值时设置一次）。
   useEffect(() => {
@@ -217,7 +234,7 @@ export function ArticleVideoPlayer({
     if (video.readyState >= 1) seek();
     video.addEventListener("loadedmetadata", seek);
     return () => video.removeEventListener("loadedmetadata", seek);
-  }, [src, startTime]);
+  }, [src, startTime, videoEl]);
 
   // 换源后续播：浏览器会拦截无手势的非静音自动播放。
   // 先按原静音状态尝试起播；被拒就静音起播（保证不暂停），
@@ -306,12 +323,34 @@ export function ArticleVideoPlayer({
       video.removeEventListener("canplay", start);
       video.removeEventListener("loadeddata", start);
     };
-  }, [src, autoPlay, dashReady]);
+  }, [src, autoPlay, dashReady, videoEl]);
 
   const sessionRef = useRef<PreviewSession | null>(null);
   // 预览转有声的 pointerdown 已接管；紧随其后的 click 要拦掉 Video.js 的 toggle。
   const suppressPlayClickRef = useRef(false);
   const [hovering, setHovering] = useState(false);
+
+  // 最新回调镜像：document 级捕获监听用 [] 依赖闭包，读 ref 避免拿到旧 props。
+  const callbacksRef = useRef({ onUserTakeover, onPreviewStart, onSourceResolved });
+  useEffect(() => {
+    callbacksRef.current = { onUserTakeover, onPreviewStart, onSourceResolved };
+  });
+
+  // 解析出 currentSrc 后回填给上层（小窗续播需要可重载的地址）。
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const report = () => {
+      const src = video.currentSrc;
+      if (src) callbacksRef.current.onSourceResolved?.(src);
+    };
+    video.addEventListener("loadedmetadata", report);
+    video.addEventListener("play", report);
+    return () => {
+      video.removeEventListener("loadedmetadata", report);
+      video.removeEventListener("play", report);
+    };
+  }, [src]);
 
   // 预载分级：悬停 auto → 进视口 metadata → 离屏 none。鼠标不动就不会下载。
   const preload = hovering ? "auto" : inView ? "metadata" : "none";
@@ -354,11 +393,15 @@ export function ArticleVideoPlayer({
         delayTimer = null;
         // 这 120ms 内已经移开（或换了别的会话）就什么都不做
         if (sessionRef.current !== session) return;
+        // 延迟窗口内用户已经点播放键接管（手动点播）：取消悬停预览，不能把这次接管当成预览清掉手动标记。
+        if (session.userTookOver) return;
         const target = videoRef.current;
         if (!target) return;
         // 先静音再 play：不静音的自动播放会被浏览器策略直接拒掉
         target.muted = true;
         setHovering(true);
+        // 静音预览开始：清掉之前的手动标记，避免这段预览在切走时被当成手动点播升起小窗。
+        callbacksRef.current.onPreviewStart?.();
         cancelPreview = startMutedPreview(target, session);
       }, HOVER_DELAY_MS);
     },
@@ -384,6 +427,11 @@ export function ArticleVideoPlayer({
       if (!isPlayButton(event)) return;
       const session = sessionRef.current;
       const video = videoRef.current;
+      // 暂停态按播放键 = 真·用户点播，记为手动点播（交给 Video.js 默认起播）。
+      if (video?.paused) {
+        if (session) session.userTookOver = true;
+        callbacksRef.current.onUserTakeover?.();
+      }
       if (!session || !video || video.paused || !video.muted) return;
       event.preventDefault();
       event.stopPropagation();
@@ -392,6 +440,7 @@ export function ArticleVideoPlayer({
       session.userTookOver = true;
       session.wasMuted = false;
       video.muted = false;
+      callbacksRef.current.onUserTakeover?.();
       const result = video.play();
       if (result && typeof result.catch === "function") result.catch(() => {});
     };
@@ -438,6 +487,7 @@ export function ArticleVideoPlayer({
       session.userTookOver = true;
       session.wasMuted = false;
       video.muted = false;
+      callbacksRef.current.onUserTakeover?.();
       const result = video.play();
       if (result && typeof result.catch === "function") result.catch(() => {});
     },
@@ -459,7 +509,9 @@ export function ArticleVideoPlayer({
       if (!target || !target.closest(".media-play-button")) return;
       const session = sessionRef.current;
       const video = videoRef.current;
-      if (!session || !video) return;
+      if (!video) return;
+      // 暂停态点播放键 = 真·用户点播（封面起播 / 暂停后恢复），记为手动点播；在播时点是暂停，不记。
+      if (video.paused) callbacksRef.current.onUserTakeover?.();
       if (suppressPlayClickRef.current) {
         // pointerdown 已完成预览转有声接管，这里只负责拦掉 PlayButton 的 toggle。
         suppressPlayClickRef.current = false;
@@ -471,6 +523,7 @@ export function ArticleVideoPlayer({
         native.stopImmediatePropagation?.();
         return;
       }
+      if (!session) return;
       const wasPreviewPlaying = !video.paused && video.muted;
       session.userTookOver = true;
       if (wasPreviewPlaying) {
@@ -486,6 +539,7 @@ export function ArticleVideoPlayer({
         video.muted = false;
         // 用户接管后别再按「预览前是否静音」还原，否则移开又被静音。
         session.wasMuted = false;
+        callbacksRef.current.onUserTakeover?.();
         const result = video.play();
         if (result && typeof result.catch === "function") result.catch(() => {});
         return;
@@ -493,6 +547,7 @@ export function ArticleVideoPlayer({
       if (video.muted) {
         video.muted = false;
         session.wasMuted = false;
+        if (video.paused) callbacksRef.current.onUserTakeover?.();
       }
     },
     [],
@@ -548,7 +603,7 @@ export function ArticleVideoPlayer({
             {dash ? (
               <Suspense fallback={null}>
                 <LazyDashVideo
-                  ref={videoRef}
+                  ref={setVideoRef}
                   src={src}
                   poster={poster}
                   playsInline
@@ -561,7 +616,7 @@ export function ArticleVideoPlayer({
               </Suspense>
             ) : (
               <Video
-                ref={videoRef}
+                ref={setVideoRef}
                 src={src}
                 poster={poster}
                 playsInline
