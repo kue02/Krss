@@ -315,7 +315,9 @@
     "proxy_memory_empty": "No memory yet: it learns per domain on the next fetch",
     "export_dir": "Export folder",
     "export_dir_description": "Plugin exports are written here; leave empty to download in the browser.",
-    "export_dir_placeholder": "/Users/you/Obsidian/Vault/Inbox"
+    "export_dir_placeholder": "/Users/you/Obsidian/Vault/Inbox",
+    "appearance_categories_summary": "{{count}} categories · Drag to reorder / hide",
+    "appearance_categories_manage": "Manage category views…"
   },
   "theme": {
     "system": "Follow System",
@@ -1548,7 +1550,10 @@
     "font_mode_same": "Same font",
     "font_mode_split": "Separate",
     "role_font_chinese": "Chinese font",
-    "role_font_english": "English font"
+    "role_font_english": "English font",
+    "entry_toolbar_summary": "Drag to reorder · {{count}} items",
+    "entry_toolbar_row_hint": "The back button and title on the left are not included",
+    "entry_toolbar_manage": "Manage toolbar…"
   },
   "reading_font": {
     "theme_default": "Theme default",
@@ -1558,7 +1563,6 @@
   },
   "appearance_mobile": {
     "title": "Mobile style",
-    "description": "Affects phone layouts only; desktop stays unchanged",
     "sidebar_views": "Show view switcher in sidebar",
     "sidebar_views_hint": "The bottom bar already lists views on phones. Turn this off to avoid a duplicate switcher in the sidebar; the bottom bar is unaffected.",
     "entry_menu": "Long-press menu position",
@@ -1568,14 +1572,13 @@
     "swipe_action_style": "Swipe action button style",
     "swipe_action_style_hint": "Choose the look of the two quick actions revealed when swiping an entry",
     "swipe_action_flat": "Flat",
-    "swipe_action_circle": "Circle"
+    "swipe_action_circle": "Circle",
+    "collapsed_summary": "Sidebar views · Long-press menu · Swipe buttons"
   },
   "appearance_view": {
     "title": "Per-view settings",
-    "description": "Article / image / notification / social are four separate views",
-    "global": "Global",
-    "mark_read_action": "Mark-read button",
-    "mark_read_action_hint": "Action on left click; the right-click menu always offers the other action. Applies to all views.",
+    "description": "Independent settings for article / picture / notification / social / video / podcast",
+    "mark_read_action_hint": "The right-click menu always offers the other action. Applies to all views.",
     "fetch_readable": "Fetch full text when missing",
     "expand_long": "Auto-expand long posts",
     "read_decision": "Mark as read",
@@ -1616,7 +1619,7 @@
     "article_layout_rows": "Thumbnail list",
     "article_layout_hover": "Hover body",
     "article_layout_hover_hint": "Cards stay as usual; hovering a row shows the full article body in a floating panel (scrollable, selectable). Clicking a row opens it in the reading pane.",
-    "notification_layout": "Notification layout",
+    "notification_layout": "Layout",
     "notification_layout_timeline": "Timeline",
     "notification_layout_cards": "Card feed",
     "notification_layout_hint": "Timeline keeps the original axis; Card feed groups entries by date into light cards",
@@ -1679,7 +1682,23 @@
     "article_pane_frame_hint": "Frame and width of the reading pane. “Subtle” is almost invisible (default); “None” removes the card border and shadow; “Full width” is the original plain layout that fills the whole pane.",
     "article_pane_frame_subtle": "Subtle",
     "article_pane_frame_none": "None",
-    "article_pane_frame_full": "Full width"
+    "article_pane_frame_full": "Full width",
+    "more_details": "More details",
+    "details_count": "{{count}}",
+    "details_summary_notification": "Granularity · Time basis",
+    "details_summary_article": "Push direction · Thumbnails · Row height · Pane frame…",
+    "details_summary_picture": "Hover preview · Multi-image switching",
+    "details_summary_video": "Videos per row",
+    "view_switcher_title": "View switcher",
+    "view_switcher_description": "How views switch in the sidebar and mobile bar; overflow only applies to the classic style",
+    "mark_read_section": "Mark-read button",
+    "mark_read_action_row": "Action on left click",
+    "view_tab_article": "Articles",
+    "view_tab_picture": "Pictures",
+    "view_tab_notification": "Notifications",
+    "view_tab_social": "Social",
+    "view_tab_video": "Videos",
+    "view_tab_podcast": "Podcasts"
   },
   "folder": {
     "create": "New folder",
@@ -2526,5 +2545,10 @@
     "scope_error_login": "Your login has expired. Sign in or reconfigure the account and try again.",
     "scope_partial_warning": "Some collections could not be synced. Try again later.",
     "scope_error_generic": "Failed to load more. Please try again later."
+  },
+  "appearance_tabs": {
+    "theme": "Theme",
+    "reading": "Reading",
+    "views": "Views"
   }
 }

@@ -305,6 +305,11 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
     (id) => ({ id, label: t(SETTINGS_TAB_LABEL_KEYS[id]) }),
   );
 
+  // 外观 / 订阅与文件夹自带「固定子标签条 + 独立滚动正文」两段结构：
+  // 不再塞进全局滚动容器，否则子标签条只能 sticky 贴在滚动区里、滚动时会盖住首屏内容。
+  const usesSplitContentLayout =
+    activeTab === "appearance" || activeTab === "feeds-folders";
+
   // Mobile layout
   if (isMobile) {
     return (
@@ -359,7 +364,16 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
             </div>
 
             {/* Content */}
-            <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+            <div
+              data-testid="settings-content"
+              data-layout={usesSplitContentLayout ? "split" : "scroll"}
+              className={cn(
+                "min-h-0 flex-1",
+                usesSplitContentLayout
+                  ? "flex flex-col overflow-hidden"
+                  : "overflow-auto px-4 py-4",
+              )}
+            >
               {renderContent()}
             </div>
             {unsavedDialog}
@@ -428,7 +442,16 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
             </div>
 
             {/* Content */}
-            <div className="flex-1 overflow-auto px-6 py-4">
+            <div
+              data-testid="settings-content"
+              data-layout={usesSplitContentLayout ? "split" : "scroll"}
+              className={cn(
+                "min-h-0 flex-1",
+                usesSplitContentLayout
+                  ? "flex flex-col overflow-hidden"
+                  : "overflow-auto px-6 py-4",
+              )}
+            >
               {renderContent()}
             </div>
             {unsavedDialog}
