@@ -506,40 +506,8 @@ describe("EntryListHeader 推荐视图（v3 验收返工：回归普通未读切
   });
 });
 
-describe("EntryListHeader 通知卡片样式切换", () => {
-  it("通知视图显示新/旧样式切换按钮：按下一档给文案，点击触发回调", () => {
-    const onToggle = vi.fn();
-    const { rerender } = render(
-      <EntryListHeader
-        {...baseProps}
-        notificationCardStyle="classic"
-        onToggleNotificationCardStyle={onToggle}
-      />,
-    );
-    const btn = screen.getByTestId("notification-style-toggle");
-    expect(btn.getAttribute("aria-label")).toBe(
-      "appearance_view.notification_card_style_to_modern",
-    );
-    expect(btn.getAttribute("title")).toBe(
-      "appearance_view.notification_card_style_to_modern",
-    );
-    expect(btn.querySelector("svg")).toBeTruthy();
-    fireEvent.click(btn);
-    expect(onToggle).toHaveBeenCalledTimes(1);
-
-    rerender(
-      <EntryListHeader
-        {...baseProps}
-        notificationCardStyle="modern"
-        onToggleNotificationCardStyle={onToggle}
-      />,
-    );
-    expect(
-      screen.getByTestId("notification-style-toggle").getAttribute("aria-label"),
-    ).toBe("appearance_view.notification_card_style_to_classic");
-  });
-
-  it("非通知视图不传回调时不渲染样式切换按钮", () => {
+describe("EntryListHeader 通知卡片样式切换已移除", () => {
+  it("通知视图不再渲染新/旧样式切换按钮（只保留新样式）", () => {
     render(<EntryListHeader {...baseProps} />);
     expect(screen.queryByTestId("notification-style-toggle")).toBeNull();
   });

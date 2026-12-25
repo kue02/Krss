@@ -86,6 +86,42 @@ describe("SettingsModal 打开时落在哪个 tab", () => {
     await waitFor(() => expect(useUpdateCheckStore.getState().detailOpen).toBe(false));
   });
 
+  it("「订阅与文件夹」合并页：侧栏一个入口，顶部两分段切换", async () => {
+    render(<SettingsModal open onOpenChange={() => {}} />);
+    await screen.findByText("tab-general");
+
+    // 侧栏只剩合并后的一个入口
+    expect(screen.queryByText("settings.subscriptions")).toBeNull();
+    expect(screen.queryByText("settings.folders")).toBeNull();
+    const mergedTab = screen.getByText("settings.subscriptions_and_folders");
+    fireEvent.click(mergedTab);
+    expect(await screen.findByText("tab-feeds")).toBeTruthy();
+
+    // 切到文件夹分段
+    fireEvent.click(screen.getByRole("tab", { name: "settings.folders" }));
+    expect(await screen.findByText("tab-folders")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "settings.subscriptions" }));
+    expect(await screen.findByText("tab-feeds")).toBeTruthy();
+  });
+
+  it("旧深链 feeds / folders 落到合并页并切到对应分段", async () => {
+    useSettingsModalStore.getState().openWithTab("folders");
+    const view = render(<SettingsModal open onOpenChange={() => {}} />);
+    expect(await screen.findByText("tab-folders")).toBeTruthy();
+    expect(
+      screen.getByRole("tab", { name: "settings.folders" }).getAttribute("data-state"),
+    ).toBe("active");
+
+    view.unmount();
+    useSettingsModalStore.setState({ open: false, initialTab: null });
+    useSettingsModalStore.getState().openWithTab("feeds");
+    render(<SettingsModal open onOpenChange={() => {}} />);
+    expect(await screen.findByText("tab-feeds")).toBeTruthy();
+    expect(
+      screen.getByRole("tab", { name: "settings.subscriptions" }).getAttribute("data-state"),
+    ).toBe("active");
+  });
+
   it("点侧栏切页仍然有效（预置逻辑不能盖掉手动切换）", async () => {
     render(<SettingsModal open onOpenChange={() => {}} />);
     await screen.findByText("tab-general");

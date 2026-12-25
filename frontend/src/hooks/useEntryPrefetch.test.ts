@@ -5,7 +5,11 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook } from "@testing-library/react";
-import { useEntryPrefetch, runEntryPrefetch } from "@/hooks/useEntryPrefetch";
+import {
+  DEFAULT_PREFETCH_CONCURRENCY,
+  useEntryPrefetch,
+  runEntryPrefetch,
+} from "@/hooks/useEntryPrefetch";
 import type { PrefetchContext, PrefetchPlan } from "@/services/entry-prefetch-plan";
 import type { Entry, Feed } from "@/types/api";
 
@@ -445,5 +449,10 @@ describe("useEntryPrefetch 视口触发", () => {
     } finally {
       io.restore();
     }
+  });
+});
+describe("预载并发固定值（2026-12-25 设置项移除后统一为 5）", () => {
+  it("DEFAULT_PREFETCH_CONCURRENCY 固定为 5", () => {
+    expect(DEFAULT_PREFETCH_CONCURRENCY).toBe(5);
   });
 });

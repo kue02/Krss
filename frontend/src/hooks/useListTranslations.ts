@@ -41,7 +41,7 @@ import type { Entry, Feed } from "@/types/api";
 /** 单批读上限：与后端 `aiTranslationBatchLimit`（200）对齐，列表一屏 50 够用 */
 const BATCH_SIZE = 50;
 /** 默认并发档位（沿用设置里的「预载并发」） */
-export const DEFAULT_LIST_TRANSLATE_CONCURRENCY = 3;
+export const DEFAULT_LIST_TRANSLATE_CONCURRENCY = 5;
 export const MAX_LIST_TRANSLATE_CONCURRENCY = 5;
 /** 每个并发档位允许几条同时在飞（warm 是 fire-and-forget，必须自己卡住后端压力） */
 const INFLIGHT_PER_WORKER = 2;
