@@ -133,9 +133,28 @@ export function DataControl() {
     () => new Set<CacheKey>(),
   );
   const [isClearingCache, setIsClearingCache] = useState(false);
+  const cancelCacheButtonRef = useRef<HTMLButtonElement>(null);
+  const wasClearingCacheRef = useRef(false);
   const [cacheItemResults, setCacheItemResults] = useState<
     Partial<Record<CacheKey, CacheItemResult>>
   >({});
+
+  // 清理期间确认按钮被禁用会让焦点掉到 body；结束后把焦点拉回弹层，
+  // 否则按 Esc 因事件目标在弹层外而关不掉。
+  useEffect(() => {
+    if (isClearingCache) {
+      wasClearingCacheRef.current = true;
+      return;
+    }
+    if (!cacheDialogOpen) {
+      wasClearingCacheRef.current = false;
+      return;
+    }
+    if (wasClearingCacheRef.current) {
+      wasClearingCacheRef.current = false;
+      cancelCacheButtonRef.current?.focus();
+    }
+  }, [isClearingCache, cacheDialogOpen]);
 
   // 缓存保留设置：清理文章保留天数 / 已清理文章保留期
   // 用户要求：两项都是「改动即保存」，不再单独放保存按钮。
@@ -1150,6 +1169,7 @@ export function DataControl() {
                 </AlertDialog.Body>
                 <AlertDialog.Footer>
                   <Button
+                    ref={cancelCacheButtonRef}
                     size="sm"
                     variant="ghost"
                     isDisabled={isClearingCache}
