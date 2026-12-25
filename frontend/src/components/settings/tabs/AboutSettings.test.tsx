@@ -434,6 +434,28 @@ describe("AboutSettings", () => {
     expect(mocks.checkForUpdate).toHaveBeenCalledTimes(2);
   });
 
+  it("当前版本、提交、构建时间、版本来源合并在一行里展示", async () => {
+    mocks.checkForUpdate.mockResolvedValue(
+      result({
+        hasUpdate: false,
+        currentVersion: "1.4.11",
+        currentCommit: "9940320b1234567",
+        currentBuiltAt: "2026-12-25T05:30:00Z",
+        versionSource: "self",
+      }),
+    );
+
+    render(<AboutSettings />);
+
+    expect(await screen.findByText("v1.4.11")).toBeTruthy();
+    expect(screen.getByText("9940320")).toBeTruthy();
+    expect(screen.getByText("update.version_source_self")).toBeTruthy();
+    expect(screen.getByText("update.current_version")).toBeTruthy();
+    expect(screen.queryByText("update.current_commit")).toBeNull();
+    expect(screen.queryByText("update.current_built_at")).toBeNull();
+    expect(screen.queryByText("update.version_source")).toBeNull();
+  });
+
   it("不能自更新时显示被拦原因，不给立即更新按钮", async () => {
     mocks.checkForUpdate.mockResolvedValue(
       result({

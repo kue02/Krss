@@ -471,37 +471,46 @@ export function AboutSettings() {
             />
           </SettingRow>
           <SettingRow label={t("update.current_version")}>
-            <span className="font-mono text-[13px] text-muted-foreground">
-              v{currentVersion}
-            </span>
+            <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-sm text-muted-foreground">
+              <span className="font-mono text-[13px] text-foreground">
+                v{currentVersion}
+              </span>
+              {result?.currentCommit && (
+                <>
+                  <span aria-hidden className="text-border">
+                    ·
+                  </span>
+                  <span
+                    className="font-mono text-[13px]"
+                    title={result.currentCommit}
+                  >
+                    {result.currentCommit.slice(0, 7)}
+                  </span>
+                </>
+              )}
+              {result?.currentBuiltAt && (
+                <>
+                  <span aria-hidden className="text-border">
+                    ·
+                  </span>
+                  <span>{formatDateTime(result.currentBuiltAt)}</span>
+                </>
+              )}
+              {result?.versionSource && (
+                <>
+                  <span aria-hidden className="text-border">
+                    ·
+                  </span>
+                  <span>
+                    {t(
+                      SOURCE_KEYS[result.versionSource] ??
+                        "update.version_source_local",
+                    )}
+                  </span>
+                </>
+              )}
+            </div>
           </SettingRow>
-          {result?.currentCommit && (
-            <SettingRow label={t("update.current_commit")}>
-              <span
-                className="font-mono text-[13px] text-muted-foreground"
-                title={result.currentCommit}
-              >
-                {result.currentCommit.slice(0, 7)}
-              </span>
-            </SettingRow>
-          )}
-          {result?.currentBuiltAt && (
-            <SettingRow label={t("update.current_built_at")}>
-              <span className="text-sm text-muted-foreground">
-                {formatDateTime(result.currentBuiltAt)}
-              </span>
-            </SettingRow>
-          )}
-          {result?.versionSource && (
-            <SettingRow label={t("update.version_source")}>
-              <span className="text-sm text-muted-foreground">
-                {t(
-                  SOURCE_KEYS[result.versionSource] ??
-                    "update.version_source_local",
-                )}
-              </span>
-            </SettingRow>
-          )}
           <SettingRow
             label={t("update.latest_version")}
             hint={
