@@ -187,7 +187,7 @@ vi.mock("@/hooks/useUISettings", async () => {
     videoLayout: "grid",
     contentPanelBackground: true,
     viewSwitcherStyle: "classic",
-    viewSwitcherOverflow: "squeeze",
+    viewSwitcherOverflow: "wrap",
     uiScale: 1,
     readDecisionByView: {},
   };
@@ -962,22 +962,22 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(screen.queryByTestId("appearance-category-arrow-right")).toBeNull();
   });
 
-  it("「视图切换滑动方式」默认挤压，有滑动/挤压/换行三档，可切滑动与换行", () => {
+  it("「视图切换滑动方式」默认换行，有滑动/挤压/换行三档，可切滑动与挤压", () => {
     render(<AppearanceSettings />);
     const row = rowOf("appearance_reading.view_switcher_overflow");
     for (const optionValue of ["scroll", "squeeze", "wrap"]) {
       expect(within(row).getByText(optionValue)).toBeTruthy();
     }
-    expect(row.querySelector("[data-value]")?.getAttribute("data-value")).toBe("squeeze");
+    expect(row.querySelector("[data-value]")?.getAttribute("data-value")).toBe("wrap");
     fireEvent.click(within(row).getByText("scroll"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith(
       "viewSwitcherOverflow",
       "scroll",
     );
-    fireEvent.click(within(row).getByText("wrap"));
+    fireEvent.click(within(row).getByText("squeeze"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith(
       "viewSwitcherOverflow",
-      "wrap",
+      "squeeze",
     );
   });
   it("界面字号改为比例预设（90%–150%）+ 可手动输入百分比", () => {
