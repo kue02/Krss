@@ -161,6 +161,56 @@ describe("离开收藏 / 星标视图后未读档位回归", () => {
     mocks.rememberedUnreadOnly = true;
   });
 
+  /** 收藏 / 星标两类「不参与未读筛选」的视图及其进入时的路由 */
+  const UNREAD_FREE_SOURCES = [
+    { name: "收藏", location: "/favorites", search: "?type=social&unread=false" },
+    { name: "星标", location: "/starred", search: "?scope=view&type=social&unread=false" },
+  ] as const;
+
+  /** 离开后要落到的普通视图入口及其调用 */
+  const NORMAL_TARGETS = [
+    { name: "全部", call: (r: ReturnType<typeof useSelection>) => r.selectAll() },
+    { name: "订阅", call: (r: ReturnType<typeof useSelection>) => r.selectFeed("feed-1", { replace: true }) },
+    { name: "文件夹", call: (r: ReturnType<typeof useSelection>) => r.selectFolder("folder-1", { replace: true }) },
+  ] as const;
+
+  for (const source of UNREAD_FREE_SOURCES) {
+    for (const target of NORMAL_TARGETS) {
+      it(`从${source.name}切到${target.name}：记住的档位为 true 时，地址栏是 unread=true、不带 unread=false`, () => {
+        mocks.location = source.location;
+        mocks.search = source.search;
+
+        const { result } = renderHook(() => useSelection(), { wrapper });
+        act(() => {
+          target.call(result.current);
+        });
+
+        const url = mocks.navigate.mock.calls[0]?.[0] as string;
+        expect(url).toContain("unread=true");
+        expect(url).not.toContain("unread=false");
+      });
+    }
+  }
+
+  for (const source of UNREAD_FREE_SOURCES) {
+    for (const target of NORMAL_TARGETS) {
+      it(`从${source.name}切到${target.name}：记住的档位为 false（显示全部）时，保持 unread=false、不误翻成 unread=true`, () => {
+        mocks.rememberedUnreadOnly = false;
+        mocks.location = source.location;
+        mocks.search = source.search;
+
+        const { result } = renderHook(() => useSelection(), { wrapper });
+        act(() => {
+          target.call(result.current);
+        });
+
+        const url = mocks.navigate.mock.calls[0]?.[0] as string;
+        expect(url).toContain("unread=false");
+        expect(url).not.toContain("unread=true");
+      });
+    }
+  }
+
   it("从收藏视图切到「全部」：地址栏未读档位是记住的 true，不带 unread=false", () => {
     mocks.location = "/favorites";
     mocks.search = "?type=social&unread=false";
@@ -174,50 +224,6 @@ describe("离开收藏 / 星标视图后未读档位回归", () => {
     expect(url).toContain("unread=true");
     expect(url).not.toContain("unread=false");
     expect(url).toContain("type=social");
-  });
-
-  it("从收藏视图点订阅：未读档位是记住的 true，不带 unread=false", () => {
-    mocks.location = "/favorites";
-    mocks.search = "?type=social&unread=false";
-
-    const { result } = renderHook(() => useSelection(), { wrapper });
-    act(() => {
-      result.current.selectFeed("feed-1", { replace: true });
-    });
-
-    const url = mocks.navigate.mock.calls[0]?.[0] as string;
-    expect(url).toContain("feed/feed-1");
-    expect(url).toContain("unread=true");
-    expect(url).not.toContain("unread=false");
-  });
-
-  it("从收藏视图点文件夹：未读档位是记住的 true，不带 unread=false", () => {
-    mocks.location = "/favorites";
-    mocks.search = "?type=social&unread=false";
-
-    const { result } = renderHook(() => useSelection(), { wrapper });
-    act(() => {
-      result.current.selectFolder("folder-1", { replace: true });
-    });
-
-    const url = mocks.navigate.mock.calls[0]?.[0] as string;
-    expect(url).toContain("folder/folder-1");
-    expect(url).toContain("unread=true");
-    expect(url).not.toContain("unread=false");
-  });
-
-  it("从星标视图切到「全部」：未读档位同样回到记住的 true，不带 unread=false", () => {
-    mocks.location = "/starred";
-    mocks.search = "?scope=view&type=social&unread=false";
-
-    const { result } = renderHook(() => useSelection(), { wrapper });
-    act(() => {
-      result.current.selectAll();
-    });
-
-    const url = mocks.navigate.mock.calls[0]?.[0] as string;
-    expect(url).toContain("unread=true");
-    expect(url).not.toContain("unread=false");
   });
 
   it("记住的档位为 false 时，从收藏切回普通视图保持 unread=false（不误翻成未读）", () => {
