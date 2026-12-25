@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { Reorder } from "framer-motion";
@@ -45,7 +46,11 @@ import { normalizeEntryToolbar } from "@/lib/entry-toolbar";
 import { FontManagerDialog } from "@/components/settings/FontManagerDialog";
 import { FontPairSelector } from "@/components/settings/FontPairSelector";
 import { ReadingAppearancePreviewCard } from "@/components/settings/ReadingAppearancePreviewCard";
-import { InfoHint, isLongHint } from "@/components/settings/settings-primitives";
+import {
+  InfoHint,
+  isLongHint,
+  SettingsSubTabsLayout,
+} from "@/components/settings/settings-primitives";
 import type {
   TimelineGranularity,
   TimelineTimeBasis,
@@ -1070,24 +1075,34 @@ export function AppearanceSettings() {
     ...radiusScale,
   ];
 
+  const subtabsBodyRef = useRef<HTMLDivElement>(null);
+
   return (
-    <div className="space-y-4">
-      {/* 第二批：外观拆成 主题 / 阅读 / 视图 三个子标签，顶部全宽分段切换 */}
-      <div
-        className="sticky top-0 z-20 -mx-6 -mt-4 -mb-1 border-b border-border/50 bg-overlay px-6 pb-3 pt-3 before:pointer-events-none before:absolute before:inset-x-0 before:-top-4 before:h-4 before:bg-overlay before:content-[''] max-sm:-mx-4 max-sm:px-4 max-sm:bg-background max-sm:before:bg-background"
-        data-testid="appearance-subtabs"
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* 第二批：外观拆成 主题 / 阅读 / 视图 三个子标签，顶部全宽分段切换。
+          子标签条固定在滚动区外（草图 B：subtabs-wrap + s-body），绝不覆盖下面的设置卡。 */}
+      <SettingsSubTabsLayout
+        tabsTestId="appearance-subtabs"
+        bodyTestId="appearance-subtabs-body"
+        bodyClassName="space-y-4"
+        bodyRef={subtabsBodyRef}
+        tabs={
+          <SegmentedControl
+            fullWidth
+            value={subTab}
+            onValueChange={(value) => {
+              setSubTab(value as AppearanceSubTab);
+              // 换子标签回到顶部，避免停在上一个子页的滚动位置。
+              if (subtabsBodyRef.current) subtabsBodyRef.current.scrollTop = 0;
+            }}
+            options={[
+              { value: "theme", label: t("appearance_tabs.theme") },
+              { value: "reading", label: t("appearance_tabs.reading") },
+              { value: "views", label: t("appearance_tabs.views") },
+            ]}
+          />
+        }
       >
-        <SegmentedControl
-          fullWidth
-          value={subTab}
-          onValueChange={(value) => setSubTab(value as AppearanceSubTab)}
-          options={[
-            { value: "theme", label: t("appearance_tabs.theme") },
-            { value: "reading", label: t("appearance_tabs.reading") },
-            { value: "views", label: t("appearance_tabs.views") },
-          ]}
-        />
-      </div>
 
       {subTab === "theme" && (
         <>
@@ -2646,6 +2661,7 @@ export function AppearanceSettings() {
 
         </>
       )}
+      </SettingsSubTabsLayout>
 
       <VSCodeThemeImportModal
         isOpen={importModalOpen}

@@ -332,7 +332,7 @@
         <tr>
           <td><span class="strike">「订阅」标签 + 「文件夹」标签</span><span class="sub"><span class="tag ok">已确认 · 本轮实施</span> 侧栏合为一个「订阅与文件夹」入口</span></td>
           <td><span class="tag merge">2 → 1</span></td>
-          <td>一个<b>「订阅与文件夹」</b>标签，顶部分段切换「订阅源 / 文件夹」（参考草图 B）。<code>FeedsSettings</code> 与 <code>FoldersSettings</code> 原功能全部保留；旧 <code>feeds</code> / <code>folders</code> 深链落到合并页并切到对应分段。</td>
+          <td>一个<b>「订阅与文件夹」</b>标签，顶部按草图 B 做通栏胶囊分段「订阅源 / 文件夹」，标签带真实数量（如 <code>订阅源 76</code> / <code>文件夹 12</code>；加载中显示省略号，失败且无缓存时只显示名称）。<code>FeedsSettings</code> 与 <code>FoldersSettings</code> 原功能全部保留；旧 <code>feeds</code> / <code>folders</code> 深链落到合并页并切到对应分段。</td>
         </tr>
         <tr>
           <td>「数据控制」标签 + 「关于」标签<span class="sub"><span class="tag pending">待拍板</span> 本轮不做</span></td>
@@ -364,7 +364,7 @@
       <span class="chip"><span class="strike"><b>阅读</b> 自托管字体 · 正文外观 · 界面字号 · 界面字体 · 未读标记 · 内容区背景 · 文章工具栏（入口）· 移动端（折叠）</span></span>
       <span class="chip"><span class="strike"><b>视图</b> 视图切换 · 已读按钮 · 按视图设置 · 分类视图（入口）</span></span>
     </div>
-    <p class="note">已实施（第二批，子树基线 <code>de91e9b5</code>）：三个子标签在顶部用全宽分段胶囊切换（沿用 ToneNote「简介 / 字幕」那种分段栏），默认落在「主题」；「阅读」保留代码块行号 / 引文样式 / 第一栏订阅外观 / 减少动态效果（见保留并落位块），移动端样式为默认收起的折叠卡；「阅读」的视图切换两行与全局已读按钮挪到「视图」；圆角三项未合并、视图切换两项未合并。</p>
+    <p class="note">已实施（第二批，子树基线 <code>de91e9b5</code>）：三个子标签在顶部用全宽分段胶囊切换（沿用 ToneNote「简介 / 字幕」那种分段栏），默认落在「主题」；「阅读」保留代码块行号 / 引文样式 / 第一栏订阅外观 / 减少动态效果（见保留并落位块），移动端样式为默认收起的折叠卡；「阅读」的视图切换两行与全局已读按钮挪到「视图」；圆角三项未合并、视图切换两项未合并。验收修复：子标签条按草图 B 的 <code>subtabs-wrap</code>（固定头区）+ <code>s-body</code>（独立滚动正文）分离，不再 sticky 贴进滚动区，任意滚动位置都不遮挡首屏卡片。</p>
 
     <h3><span class="strike">2 · 按视图设置：6 张堆叠卡 → 一条视图分段条 + 单面板</span> <span class="tag ok">已实施 · 第二批</span> <span class="count">常驻 30 行 → 每次 2–3 行</span></h3>
     <div class="table-scroll">

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, type Ref } from "react";
 import { CircleHelp } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, Popover, Tooltip, TooltipContent, TooltipTrigger } from "@heroui/react";
@@ -280,6 +280,50 @@ export function SettingRow({
           "flex items-center gap-2",
           disabled && "pointer-events-none",
         )}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 带子标签的设置页骨架（草图 B：`.subtabs-wrap` + `.s-body`）。
+ *
+ * 子标签条固定在内容区顶部、不参与滚动；下面独立滚动，避免 sticky 条压住首张设置卡，
+ * 也避免滚动时内容从条底下透出来。`SettingsModal` 会给这类页签一个 `overflow-hidden`
+ * 的满高容器，让本组件自己分配「固定子标签 / 滚动正文」两段高度。
+ */
+export function SettingsSubTabsLayout({
+  tabs,
+  children,
+  tabsTestId,
+  bodyTestId,
+  bodyClassName,
+  bodyRef,
+}: {
+  tabs: ReactNode;
+  children: ReactNode;
+  tabsTestId?: string;
+  bodyTestId?: string;
+  bodyClassName?: string;
+  bodyRef?: Ref<HTMLDivElement>;
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div
+        className="shrink-0 px-6 pt-4 max-sm:px-4 max-sm:pt-3"
+        data-testid={tabsTestId}
+      >
+        {tabs}
+      </div>
+      <div
+        ref={bodyRef}
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto px-6 pb-4 pt-5 max-sm:px-4 max-sm:pb-4 max-sm:pt-3",
+          bodyClassName,
+        )}
+        data-testid={bodyTestId}
       >
         {children}
       </div>

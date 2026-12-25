@@ -316,6 +316,24 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(screen.queryByText("appearance_view.title")).toBeNull();
   });
 
+  it("子标签条固定在独立头区（非 sticky），正文在下方独立滚动，不压住首张卡", () => {
+    render(<AppearanceSettings />);
+    const bar = screen.getByTestId("appearance-subtabs");
+    const body = screen.getByTestId("appearance-subtabs-body");
+    // 不再用 sticky + 负边距贴进滚动内容里
+    expect(bar.className).not.toContain("sticky");
+    expect(bar.className).not.toContain("-mt-");
+    // 头区与正文是兄弟节点；主题卡只属于正文
+    expect(bar.nextElementSibling).toBe(body);
+    expect(bar.contains(screen.getByText("theme.label"))).toBe(false);
+    expect(body.contains(screen.getByText("theme.label"))).toBe(true);
+    // 各子标签内容都留在正文滚动区里
+    clickSubTab("reading");
+    expect(body.contains(screen.getByText("appearance_reading.title"))).toBe(true);
+    clickSubTab("views");
+    expect(body.contains(screen.getByText("appearance_view.title"))).toBe(true);
+  });
+
   it("阅读子标签：阅读与列表 + 文章工具栏入口 + 移动端折叠卡（默认收起）", () => {
     render(<AppearanceSettings />);
     clickSubTab("reading");
