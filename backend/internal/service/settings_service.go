@@ -538,24 +538,24 @@ func (s *settingsService) usableActiveProviderID(providers []AIProviderConfig, a
 }
 
 // SetAISettings updates the AI configuration.
+// 所有字段（含提供商列表与分场景覆盖）先完整校验、构造待写入键值，最后用 SetMany 一次性事务落库：
+// 任一校验或写入失败时不会留下前面字段已经部分保存的状态。
 func (s *settingsService) SetAISettings(ctx context.Context, settings *AISettings) error {
+	values := make(map[string]string, 24)
+
 	if settings.Provider != "" {
-		if err := s.repo.Set(ctx, keyAIProvider, settings.Provider); err != nil {
-			return fmt.Errorf("set provider: %w", err)
-		}
+		values[keyAIProvider] = settings.Provider
 	}
-	if err := s.setAPIKey(ctx, keyAIAPIKey, settings.APIKey); err != nil {
-		logger.Warn("ai settings update api key failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
-		return fmt.Errorf("set api key: %w", err)
+	// 空值 / 掩码 key 表示保持原值；真实新 key 写入，提供商列表同步时可能覆盖为当前使用的 key。
+	flatAPIKey := ""
+	if settings.APIKey != "" && !isMaskedKey(settings.APIKey) {
+		flatAPIKey = settings.APIKey
+		values[keyAIAPIKey] = settings.APIKey
+	} else if storedKey, err := s.getString(ctx, keyAIAPIKey); err == nil {
+		flatAPIKey = storedKey
 	}
-	if err := s.repo.Set(ctx, keyAIBaseURL, settings.BaseURL); err != nil {
-		logger.Warn("ai settings update base url failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
-		return fmt.Errorf("set base url: %w", err)
-	}
-	if err := s.repo.Set(ctx, keyAIModel, settings.Model); err != nil {
-		logger.Warn("ai settings update model failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "model", settings.Model, "error", err)
-		return fmt.Errorf("set model: %w", err)
-	}
+	values[keyAIBaseURL] = settings.BaseURL
+	values[keyAIModel] = settings.Model
 	requestOptions, err := json.Marshal(settings.RequestOptions)
 	if err != nil {
 		logger.Warn("ai settings marshal request options failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
@@ -564,71 +564,21 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 	if string(requestOptions) == "null" {
 		requestOptions = []byte("{}")
 	}
-	if err := s.repo.Set(ctx, keyAIRequestOptions, string(requestOptions)); err != nil {
-		logger.Warn("ai settings update request options failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
-		return fmt.Errorf("set request options: %w", err)
-	}
-	if err := s.repo.Set(ctx, keyAISummaryLanguage, settings.SummaryLanguage); err != nil {
-		logger.Warn("ai settings update summary language failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
-		return fmt.Errorf("set summary language: %w", err)
-	}
-	autoTranslateVal := "false"
-	if settings.AutoTranslate {
-		autoTranslateVal = "true"
-	}
-	if err := s.repo.Set(ctx, keyAIAutoTranslate, autoTranslateVal); err != nil {
-		logger.Warn("ai settings update auto translate failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
-		return fmt.Errorf("set auto translate: %w", err)
-	}
-	autoSummaryVal := "false"
-	if settings.AutoSummary {
-		autoSummaryVal = "true"
-	}
-	if err := s.repo.Set(ctx, keyAIAutoSummary, autoSummaryVal); err != nil {
-		logger.Warn("ai settings update auto summary failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
-		return fmt.Errorf("set auto summary: %w", err)
-	}
-	entryBriefVal := "false"
-	if settings.EntryBriefEnabled {
-		entryBriefVal = "true"
-	}
-	if err := s.repo.Set(ctx, keyAIEntryBriefEnabled, entryBriefVal); err != nil {
-		logger.Warn("ai settings update entry brief flag failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
-		return fmt.Errorf("set entry brief flag: %w", err)
-	}
-	rescoreVal := "false"
-	if settings.QualityRescoreOnFullText {
-		rescoreVal = "true"
-	}
-	if err := s.repo.Set(ctx, keyAIQualityRescoreOnFullText, rescoreVal); err != nil {
-		logger.Warn("ai settings update quality rescore flag failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
-		return fmt.Errorf("set quality rescore flag: %w", err)
-	}
-	// Set rate limit and update limiter
+	values[keyAIRequestOptions] = string(requestOptions)
+	values[keyAISummaryLanguage] = settings.SummaryLanguage
+	values[keyAIAutoTranslate] = strconv.FormatBool(settings.AutoTranslate)
+	values[keyAIAutoSummary] = strconv.FormatBool(settings.AutoSummary)
+	values[keyAIEntryBriefEnabled] = strconv.FormatBool(settings.EntryBriefEnabled)
+	values[keyAIQualityRescoreOnFullText] = strconv.FormatBool(settings.QualityRescoreOnFullText)
+
 	rateLimit := settings.RateLimit
 	if rateLimit <= 0 {
 		rateLimit = ai.DefaultRateLimit
 	}
-	if err := s.repo.Set(ctx, keyAIRateLimit, fmt.Sprintf("%d", rateLimit)); err != nil {
-		logger.Warn("ai settings update rate limit failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
-		return fmt.Errorf("set rate limit: %w", err)
-	}
-	fallbackVal := "false"
-	if settings.FallbackToModel {
-		fallbackVal = "true"
-	}
-	if err := s.repo.Set(ctx, keyAIFallbackToModel, fallbackVal); err != nil {
-		logger.Warn("ai settings update fallback flag failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
-		return fmt.Errorf("set fallback flag: %w", err)
-	}
-	useProxyVal := "false"
-	if settings.UseProxy {
-		useProxyVal = "true"
-	}
-	if err := s.repo.Set(ctx, keyAIUseProxy, useProxyVal); err != nil {
-		logger.Warn("ai settings update use proxy flag failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
-		return fmt.Errorf("set use proxy flag: %w", err)
-	}
+	values[keyAIRateLimit] = fmt.Sprintf("%d", rateLimit)
+	values[keyAIFallbackToModel] = strconv.FormatBool(settings.FallbackToModel)
+	values[keyAIUseProxy] = strconv.FormatBool(settings.UseProxy)
+
 	channels := ai.NormalizeFreeTranslateChannels(settings.TranslateChannels)
 	if len(channels) == 0 && ai.IsFreeTranslateChannel(settings.TranslateChannel) {
 		// 老调用方只给了单值：按旧值推导（仅保留该单值）
@@ -637,27 +587,37 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 	if channels == nil {
 		channels = []string{}
 	}
-	channelsJSON, _ := json.Marshal(channels)
-	if err := s.repo.Set(ctx, keyAITranslateChannels, string(channelsJSON)); err != nil {
-		logger.Warn("ai settings update translate channels failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
-		return fmt.Errorf("set translate channels: %w", err)
+	channelsJSON, err := json.Marshal(channels)
+	if err != nil {
+		return fmt.Errorf("marshal translate channels: %w", err)
 	}
+	values[keyAITranslateChannels] = string(channelsJSON)
 	// 旧键保持为第一个通道，供仍读旧键的路径兼容；空列表写空串（= 走模型）
 	legacyChannel := ""
 	if len(channels) > 0 {
 		legacyChannel = channels[0]
 	}
-	if err := s.repo.Set(ctx, keyAITranslateChannel, legacyChannel); err != nil {
-		logger.Warn("ai settings update translate channel failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
-		return fmt.Errorf("set translate channel: %w", err)
+	values[keyAITranslateChannel] = legacyChannel
+
+	sceneProviders := s.getAIProvidersRaw(ctx)
+	if settings.Providers != nil {
+		providerValues, list, err := s.planAIProviders(ctx, settings, flatAPIKey)
+		if err != nil {
+			logger.Warn("ai settings resolve providers failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
+			return err
+		}
+		for key, value := range providerValues {
+			values[key] = value
+		}
+		// 场景里的 provider:<id> 按本次即将保存的新列表校验（与旧行为一致）；
+		// 空列表落库后 getAIProvidersRaw 会回退合成 default，这里保持同样口径。
+		if len(list) == 0 {
+			sceneProviders = []AIProviderConfig{{ID: "default"}}
+		} else {
+			sceneProviders = list
+		}
 	}
-	if s.rateLimiter != nil {
-		s.rateLimiter.SetLimit(rateLimit)
-	}
-	if err := s.setAIProviders(ctx, settings); err != nil {
-		logger.Warn("ai settings update providers failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
-		return err
-	}
+
 	// 分场景模型覆盖（50 批 1.2）：值形如 provider:<id> / free / 空；写之前核一遍 id 在不在已保存清单里，
 	// 不在（提供商被删、导入串进来）就落回空 = 跟随，别留一个永远解析不出的值。
 	// free（只用免费翻译通道）：翻译 / 摘要合法（摘要 = 免费翻译 + 本地规则）；
@@ -679,17 +639,20 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 		// 推荐 · 阅读判定：只接受 TypeSafe（jev）；空 = 不判定。
 		{keyAISceneRecommendJudge, settings.SceneRecommendJudge, false, false, true, true},
 	}
-	// 先全部校验完再一次性写入（SetMany 走事务）：后面的场景非法时，前面已合法的场景也不会被部分落库。
-	resolvedScenes := make(map[string]string, len(sceneValues))
 	for _, scene := range sceneValues {
-		stored, err := s.resolveSceneSetting(ctx, scene.val, scene.freeAllowed, scene.localAllowed, scene.allowTypeSafe, scene.requireTypeSafe)
+		stored, err := s.resolveSceneSetting(sceneProviders, scene.val, scene.freeAllowed, scene.localAllowed, scene.allowTypeSafe, scene.requireTypeSafe)
 		if err != nil {
 			return fmt.Errorf("set %s: %w", scene.key, err)
 		}
-		resolvedScenes[scene.key] = stored
+		values[scene.key] = stored
 	}
-	if err := s.repo.SetMany(ctx, resolvedScenes); err != nil {
-		return fmt.Errorf("set scene settings: %w", err)
+
+	if err := s.repo.SetMany(ctx, values); err != nil {
+		logger.Warn("ai settings save failed", "module", "service", "action", "update", "resource", "settings", "result", "failed", "error", err)
+		return fmt.Errorf("save ai settings: %w", err)
+	}
+	if s.rateLimiter != nil {
+		s.rateLimiter.SetLimit(rateLimit)
 	}
 	logger.Info("ai settings updated", "module", "service", "action", "update", "resource", "settings", "result", "ok", "provider", settings.Provider, "model", settings.Model, "rate_limit", rateLimit)
 	return nil
@@ -711,7 +674,7 @@ func splitSceneProvider(after string) (id, model string) {
 // allowTypeSafe 为 false 的场景（翻译/摘要/自动化/推荐画像生成）拒绝引用 typesafe 提供商：
 // TypeSafe 只做 System One 判定，不支持 Complete/SummarizeStream，指过去会让这些场景直接失败。
 // requireTypeSafe 为 true 的场景（推荐阅读判定）反过来只接受 typesafe 提供商。
-func (s *settingsService) resolveSceneSetting(ctx context.Context, val string, freeAllowed, localAllowed, allowTypeSafe, requireTypeSafe bool) (string, error) {
+func (s *settingsService) resolveSceneSetting(providers []AIProviderConfig, val string, freeAllowed, localAllowed, allowTypeSafe, requireTypeSafe bool) (string, error) {
 	val = strings.TrimSpace(val)
 	if val == "" {
 		return "", nil
@@ -735,7 +698,7 @@ func (s *settingsService) resolveSceneSetting(ctx context.Context, val string, f
 		if id == "" {
 			return "", nil
 		}
-		for _, item := range s.getAIProvidersRaw(ctx) {
+		for _, item := range providers {
 			if item.ID == id {
 				if item.Provider == ai.ProviderTypeSafe && !allowTypeSafe {
 					return "", fmt.Errorf("%w: TypeSafe 仅支持质量打分 / 推荐阅读判定场景，不能用于翻译/摘要/自动化/推荐画像生成", ErrInvalid)
@@ -755,12 +718,9 @@ func (s *settingsService) resolveSceneSetting(ctx context.Context, val string, f
 	return "", fmt.Errorf("%w: invalid scene setting %q", ErrInvalid, val)
 }
 
-// setAIProviders 保存提供商列表：打码的密钥沿用库里已存的值，当前使用的那个始终同步到 ai.api_key。
-func (s *settingsService) setAIProviders(ctx context.Context, settings *AISettings) error {
-	if settings.Providers == nil {
-		return nil
-	}
-
+// planAIProviders 计算提供商列表要写入的键值（不落库）：打码的密钥沿用库里已存的值，
+// 当前使用的那个始终同步到 ai.api_key；返回合并后的提供商列表供分场景校验使用。
+func (s *settingsService) planAIProviders(ctx context.Context, settings *AISettings, flatKey string) (map[string]string, []AIProviderConfig, error) {
 	storedKeys := map[string]string{}
 	if raw, err := s.getString(ctx, keyAIProviders); err == nil && raw != "" {
 		var saved []AIProviderConfig
@@ -776,10 +736,6 @@ func (s *settingsService) setAIProviders(ctx context.Context, settings *AISettin
 	prevActiveID := ""
 	if v, err := s.getString(ctx, keyAIActiveProvider); err == nil {
 		prevActiveID = v
-	}
-	flatKey := ""
-	if v, err := s.getString(ctx, keyAIAPIKey); err == nil {
-		flatKey = v
 	}
 
 	activeID := settings.ActiveProviderID
@@ -819,29 +775,25 @@ func (s *settingsService) setAIProviders(ctx context.Context, settings *AISettin
 		}
 	}
 	if activeProviderType == ai.ProviderTypeSafe {
-		return fmt.Errorf("%w: TypeSafe 仅支持质量打分 / 推荐阅读判定场景，不能设为「当前使用」（其不支持翻译/摘要/自动化）", ErrInvalid)
+		return nil, nil, fmt.Errorf("%w: TypeSafe 仅支持质量打分 / 推荐阅读判定场景，不能设为「当前使用」（其不支持翻译/摘要/自动化）", ErrInvalid)
 	}
 
 	encoded, err := json.Marshal(list)
 	if err != nil {
-		return fmt.Errorf("marshal providers: %w", err)
+		return nil, nil, fmt.Errorf("marshal providers: %w", err)
 	}
-	if err := s.repo.Set(ctx, keyAIProviders, string(encoded)); err != nil {
-		return fmt.Errorf("set providers: %w", err)
-	}
-	if err := s.repo.Set(ctx, keyAIActiveProvider, activeID); err != nil {
-		return fmt.Errorf("set active provider: %w", err)
+	values := map[string]string{
+		keyAIProviders:      string(encoded),
+		keyAIActiveProvider: activeID,
 	}
 	// 当前使用的提供商的真实密钥同步到平铺 ai.api_key，保证仍读平铺字段的路径拿到的是当前那家。
 	for _, item := range list {
 		if item.ID == activeID && item.APIKey != "" {
-			if err := s.repo.Set(ctx, keyAIAPIKey, item.APIKey); err != nil {
-				return fmt.Errorf("sync api key: %w", err)
-			}
+			values[keyAIAPIKey] = item.APIKey
 			break
 		}
 	}
-	return nil
+	return values, list, nil
 }
 
 // resolveProviderTestKey 为「测试连接」按掩码 key 取真实密钥：优先已保存清单里同一个

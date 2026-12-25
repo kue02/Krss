@@ -931,6 +931,7 @@ func TestAIService_SummarizeLocal_FreeModeFallsBackWhenChannelsFail(t *testing.T
 	got, err := svc.SummarizeLocal(context.Background(), 9, "<p>Self hosted RSS reader adds offline summaries and local rules.</p>", "Reader update", false)
 	require.NoError(t, err, "free channel failure must fall back to original text + local rules")
 	require.NotEmpty(t, got)
+	require.Contains(t, got, "Self hosted RSS reader", "fallback summary must be generated from the original English text, not a translation")
 	require.Equal(t, int32(0), modelCalls.Load(), "summary free mode must never fall back to the AI model")
 }
 
@@ -1019,4 +1020,41 @@ func TestTruncateFreeSummaryBody(t *testing.T) {
 	got, truncated = service.TruncateFreeSummaryBodyForTest(long)
 	require.True(t, truncated)
 	require.Equal(t, 4000, len([]rune(got)))
+}
+
+func TestTranslateFreeTextGated_SharedGlobalLimit(t *testing.T) {
+	var active, maxActive atomic.Int32
+	release := make(chan struct{})
+	restore := service.SetFreeTranslateTextFuncForTest(func(ctx context.Context, _ *http.Client, _ []string, _, _ string) (string, string, error) {
+		cur := active.Add(1)
+		for {
+			prev := maxActive.Load()
+			if cur <= prev || maxActive.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		active.Add(-1)
+		return "译文", "google", nil
+	})
+	t.Cleanup(restore)
+
+	const callers = 6
+	errCh := make(chan error, callers)
+	for i := 0; i < callers; i++ {
+		go func() {
+			_, err := service.TranslatePlainTextFreeForTest(context.Background(), http.DefaultClient, []string{"google"}, "同一段文本", "zh-CN")
+			errCh <- err
+		}()
+	}
+	require.Eventually(t, func() bool { return active.Load() == 3 }, time.Second, 10*time.Millisecond)
+	require.Equal(t, int32(3), maxActive.Load(), "summary / translate / batch free calls must share one global limit of 3")
+	close(release)
+	for i := 0; i < callers; i++ {
+		require.NoError(t, <-errCh)
+	}
+	require.Equal(t, int32(3), maxActive.Load(), "global concurrency must never exceed the shared quota")
 }

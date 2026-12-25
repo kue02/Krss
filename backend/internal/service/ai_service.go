@@ -357,11 +357,48 @@ const (
 	summaryFreeTranslateMaxRunes    = 4000
 	summaryFreeTranslateTimeout     = 15 * time.Second
 	summaryFreeTranslateConcurrency = 2
+	// freeTranslateGlobalConcurrency：摘要「只用免费」、正文翻译、列表批量翻译共享的进程级免费通道并发额度
+	// （与 ai 包每通道在飞上限 3 对齐），避免各路径各自限额在极端情况下叠加打满免费通道。
+	freeTranslateGlobalConcurrency = 3
 )
 
 // translateFreeTextChannelsWithChannel 抽成变量：生产走 ai 包的免费通道调度器，
-// service 层单测可替换成桩，验证成功/失败/分块拼接与不回落模型。
-var translateFreeTextChannelsWithChannel = ai.TranslateFreeTextChannelsWithChannel
+// service 层单测可替换成桩，验证成功/失败/分块拼接与不回落模型；读写由 freeTranslateStubMu 保护。
+var (
+	translateFreeTextChannelsWithChannel  = ai.TranslateFreeTextChannelsWithChannel
+	translateFreeTextsChannelsWithChannel = ai.TranslateFreeTextsChannelsWithChannel
+	freeTranslateStubMu                   sync.RWMutex
+	freeTranslateSlots                    = make(chan struct{}, freeTranslateGlobalConcurrency)
+)
+
+// translateFreeTextGated 是 service 层所有免费翻译调用的统一入口：先抢占全局并发额度，
+// 再调用免费通道调度器；摘要、正文块、列表批量共用同一份额度，失败/取消时立刻释放。
+func translateFreeTextGated(ctx context.Context, client *http.Client, channels []string, text, targetLang string) (string, string, error) {
+	select {
+	case freeTranslateSlots <- struct{}{}:
+	case <-ctx.Done():
+		return "", "", ctx.Err()
+	}
+	defer func() { <-freeTranslateSlots }()
+	freeTranslateStubMu.RLock()
+	fn := translateFreeTextChannelsWithChannel
+	freeTranslateStubMu.RUnlock()
+	return fn(ctx, client, channels, text, targetLang)
+}
+
+// translateFreeTextsGated 批量版入口：与单段翻译共用同一份全局并发额度与测试桩。
+func translateFreeTextsGated(ctx context.Context, client *http.Client, channels []string, texts []string, targetLang string) ([]string, string, error) {
+	select {
+	case freeTranslateSlots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, "", ctx.Err()
+	}
+	defer func() { <-freeTranslateSlots }()
+	freeTranslateStubMu.RLock()
+	fn := translateFreeTextsChannelsWithChannel
+	freeTranslateStubMu.RUnlock()
+	return fn(ctx, client, channels, texts, targetLang)
+}
 
 func (s *aiService) SummarizeLocal(ctx context.Context, entryID int64, content, title string, isReadability bool) (string, error) {
 	language := s.GetSummaryLanguage(ctx)
@@ -467,7 +504,7 @@ func translatePlainTextFree(ctx context.Context, client *http.Client, channels [
 	for i, chunk := range chunks {
 		i, chunk := i, chunk
 		g.Go(func() error {
-			translated, _, err := translateFreeTextChannelsWithChannel(gctx, client, channels, chunk, targetLang)
+			translated, _, err := translateFreeTextGated(gctx, client, channels, chunk, targetLang)
 			if err != nil {
 				return err
 			}
@@ -2293,7 +2330,7 @@ func (s *aiService) TranslateBlocks(ctx context.Context, entryID int64, content,
 						return
 					}
 
-					translatedText, usedChannel, freeErr := translateFreeTextChannelsWithChannel(ctx, freeClient, freeChannels, payload, language)
+					translatedText, usedChannel, freeErr := translateFreeTextGated(ctx, freeClient, freeChannels, payload, language)
 					if freeErr == nil {
 						var html string
 						if segments != nil {
@@ -2643,7 +2680,7 @@ func (s *aiService) TranslateBatch(ctx context.Context, articles []BatchArticleI
 						return "", nil
 					}
 					if len(freeChannels) > 0 {
-						translated, usedChannel, freeErr := translateFreeTextChannelsWithChannel(ctx, freeClient, freeChannels, text, language)
+						translated, usedChannel, freeErr := translateFreeTextGated(ctx, freeClient, freeChannels, text, language)
 						if freeErr == nil {
 							// 通道会按顺序回退（google → youdao），必须用实际命中的通道，
 							// 不能用 freeChannels[0]，否则 Google 失败时会把有道误标成 Google。

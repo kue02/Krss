@@ -171,10 +171,14 @@ func CleanEntryBriefForTest(raw, language string) string {
 // SetFreeTranslateTextFuncForTest 让外部测试包（service_test）替换摘要免费翻译用的通道翻译函数。
 // 返回的 restore 必须在测试结束时调用。
 func SetFreeTranslateTextFuncForTest(fn func(context.Context, *http.Client, []string, string, string) (string, string, error)) func() {
+	freeTranslateStubMu.Lock()
 	previous := translateFreeTextChannelsWithChannel
 	translateFreeTextChannelsWithChannel = fn
+	freeTranslateStubMu.Unlock()
 	return func() {
+		freeTranslateStubMu.Lock()
 		translateFreeTextChannelsWithChannel = previous
+		freeTranslateStubMu.Unlock()
 	}
 }
 
@@ -186,4 +190,18 @@ func TranslatePlainTextFreeForTest(ctx context.Context, client *http.Client, cha
 // TruncateFreeSummaryBodyForTest 暴露摘要免费翻译正文截断逻辑供外部测试包验证。
 func TruncateFreeSummaryBodyForTest(text string) (string, bool) {
 	return truncateFreeSummaryBody(text)
+}
+
+// SetFreeTranslateTextsFuncForTest 替换批量免费翻译函数（播客 fast 批量路径用）。
+// 返回的 restore 必须在测试结束时调用。
+func SetFreeTranslateTextsFuncForTest(fn func(context.Context, *http.Client, []string, []string, string) ([]string, string, error)) func() {
+	freeTranslateStubMu.Lock()
+	previous := translateFreeTextsChannelsWithChannel
+	translateFreeTextsChannelsWithChannel = fn
+	freeTranslateStubMu.Unlock()
+	return func() {
+		freeTranslateStubMu.Lock()
+		translateFreeTextsChannelsWithChannel = previous
+		freeTranslateStubMu.Unlock()
+	}
 }

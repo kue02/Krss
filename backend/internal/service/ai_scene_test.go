@@ -2,20 +2,26 @@ package service
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"krss/backend/internal/model"
+	"krss/backend/internal/service/ai"
 )
 
 // 本文件专用的最小 settings 仓储桩（settings_repo_stub_test.go 在 service_test 包，内部测试够不着）。
 type sceneSettingsStub struct {
-	mu   sync.Mutex
-	data map[string]string
+	mu         sync.Mutex
+	data       map[string]string
+	setManyErr error
 }
 
 func newSceneSettingsStub() *sceneSettingsStub {
@@ -42,6 +48,9 @@ func (s *sceneSettingsStub) Set(_ context.Context, key, value string) error {
 func (s *sceneSettingsStub) SetMany(_ context.Context, values map[string]string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.setManyErr != nil {
+		return s.setManyErr
+	}
 	for k, v := range values {
 		s.data[k] = v
 	}
@@ -384,24 +393,77 @@ func TestSplitFreeTranslateChunks(t *testing.T) {
 
 func TestSetAISettings_SceneValidationIsAtomic(t *testing.T) {
 	repo := newSceneSettingsStub()
+	repo.data["ai.provider"] = "openai"
+	repo.data["ai.api_key"] = "sk-old"
+	repo.data["ai.base_url"] = "https://old.example/v1"
+	repo.data["ai.model"] = "old-model"
+	repo.data["ai.translate_channels"] = `["youdao"]`
+	repo.data["ai.rate_limit"] = "11"
 	repo.data["ai.providers"] = `[{"id":"p1","name":"P1","provider":"compatible","model":"m1"}]`
+	repo.data["ai.active_provider_id"] = "p1"
 	repo.data["ai.scene_translate"] = "provider:p1"
 	repo.data["ai.scene_summary"] = "provider:p1"
 	svc := NewSettingsService(repo, nil).(*settingsService)
 
-	// 前面场景合法（translate=free、summary=local），靠后的自动化场景非法：
-	// 必须整体报错，且已合法的场景键不得被部分落库。
+	// 前面的普通字段与场景都合法（translate=free、summary=local），靠后的自动化场景非法：
+	// 必须整体报错且任何 key 都不得被部分落库（含 provider/key/channels/rate_limit/providers）。
 	err := svc.SetAISettings(context.Background(), &AISettings{
-		Provider:        "openai",
-		APIKey:          "{{SECRET_eyv549m1}}",
-		Model:           "main-model",
-		SceneTranslate:  "free",
-		SceneSummary:    "local",
-		SceneAutomation: "free",
+		Provider:          "openai",
+		APIKey:            "sk-new",
+		BaseURL:           "https://new.example/v1",
+		Model:             "main-model",
+		SummaryLanguage:   "en-US",
+		AutoTranslate:     true,
+		RateLimit:         99,
+		TranslateChannels: []string{"google"},
+		Providers:         []AIProviderConfig{{ID: "p2", Name: "P2", Provider: "compatible", Model: "m2", APIKey: "sk-p2"}},
+		ActiveProviderID:  "p2",
+		SceneTranslate:    "free",
+		SceneSummary:      "local",
+		SceneAutomation:   "free",
 	})
 	require.Error(t, err)
 	require.Equal(t, "provider:p1", repo.data["ai.scene_translate"], "translate scene must not be partially saved")
 	require.Equal(t, "provider:p1", repo.data["ai.scene_summary"], "summary scene must not be partially saved")
+	require.Equal(t, "openai", repo.data["ai.provider"], "provider must not be partially saved")
+	require.Equal(t, "sk-old", repo.data["ai.api_key"], "api key must not be partially saved")
+	require.Equal(t, "https://old.example/v1", repo.data["ai.base_url"], "base url must not be partially saved")
+	require.Equal(t, "old-model", repo.data["ai.model"], "model must not be partially saved")
+	require.Equal(t, `["youdao"]`, repo.data["ai.translate_channels"], "translate channels must not be partially saved")
+	require.Equal(t, "11", repo.data["ai.rate_limit"], "rate limit must not be partially saved")
+	require.Empty(t, repo.data["ai.auto_translate"], "boolean flags must not be partially saved")
+	require.Equal(t, `[{"id":"p1","name":"P1","provider":"compatible","model":"m1"}]`, repo.data["ai.providers"], "providers must not be partially saved")
+	require.Equal(t, "p1", repo.data["ai.active_provider_id"], "active provider must not be partially saved")
+}
+
+func TestSetAISettings_SetManyErrorIsAtomic(t *testing.T) {
+	repo := newSceneSettingsStub()
+	repo.data["ai.provider"] = "openai"
+	repo.data["ai.api_key"] = "sk-old"
+	repo.data["ai.base_url"] = "https://old.example/v1"
+	repo.data["ai.model"] = "old-model"
+	repo.data["ai.scene_translate"] = "provider:p1"
+	repo.data["ai.scene_summary"] = "provider:p1"
+	repo.setManyErr = errors.New("db down")
+	limiter := ai.NewRateLimiter(1)
+	svc := NewSettingsService(repo, limiter).(*settingsService)
+
+	err := svc.SetAISettings(context.Background(), &AISettings{
+		Provider:        "openai",
+		APIKey:          "sk-new",
+		BaseURL:         "https://new.example/v1",
+		Model:           "main-model",
+		RateLimit:       20,
+		SceneTranslate:  "free",
+		SceneSummary:    "local",
+		SceneAutomation: "",
+	})
+	require.ErrorContains(t, err, "db down")
+	require.Equal(t, "sk-old", repo.data["ai.api_key"])
+	require.Equal(t, "https://old.example/v1", repo.data["ai.base_url"])
+	require.Equal(t, "provider:p1", repo.data["ai.scene_translate"])
+	require.Equal(t, "provider:p1", repo.data["ai.scene_summary"])
+	require.Equal(t, 1, limiter.GetLimit(), "rate limiter must only update after the transaction succeeds")
 }
 
 func TestTranslatePodcastSubtitles_FreeOnlyErrorsAreSpecific(t *testing.T) {
@@ -431,4 +493,41 @@ func TestTranslatePodcastSubtitles_FreeOnlyErrorsAreSpecific(t *testing.T) {
 
 	_, aiReady, _ := svc.PodcastTranslationCapabilities(context.Background())
 	require.False(t, aiReady, "free-only translate scene must report AI subtitles unavailable even when a model is configured")
+}
+
+func TestTranslatePodcastSubtitles_FreeOnlyFastFailureNeverFallsBackToModel(t *testing.T) {
+	var modelCalls atomic.Int32
+	modelServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		modelCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"MODEL SHOULD NOT BE CALLED"}}]}`))
+	}))
+	t.Cleanup(modelServer.Close)
+
+	restoreSingle := SetFreeTranslateTextFuncForTest(func(_ context.Context, _ *http.Client, _ []string, _, _ string) (string, string, error) {
+		return "", "", errors.New("free channel down")
+	})
+	restoreBatch := SetFreeTranslateTextsFuncForTest(func(_ context.Context, _ *http.Client, _ []string, _ []string, _ string) ([]string, string, error) {
+		return nil, "", errors.New("free batch down")
+	})
+	t.Cleanup(restoreSingle)
+	t.Cleanup(restoreBatch)
+
+	repo := newSceneSettingsStub()
+	repo.data["ai.scene_translate"] = "free"
+	repo.data["ai.translate_channels"] = `["google"]`
+	repo.data["ai.fallback_to_model"] = "true"
+	repo.data["ai.provider"] = "openai"
+	repo.data["ai.api_key"] = "sk-model"
+	repo.data["ai.base_url"] = modelServer.URL
+	repo.data["ai.model"] = "gpt-test"
+	svc := NewAIService(nil, nil, nil, repo, ai.NewRateLimiter(100))
+
+	_, err := svc.TranslatePodcastSubtitles(context.Background(), PodcastSubtitleTranslationRequest{
+		Title: "EP1", TargetLang: "zh-CN", Mode: PodcastTranslationModeFast,
+		Segments: []string{"Hello"},
+	}, nil)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "free translate channels failed")
+	require.Equal(t, int32(0), modelCalls.Load(), "free-only podcast fast failure must never fall back to the AI model")
 }
