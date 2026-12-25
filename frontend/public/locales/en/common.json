@@ -84,7 +84,12 @@
     "player_mode_mobile": "Mobile player",
     "wide": "Wide screen",
     "exit_wide": "Exit wide screen",
-    "quality": "Quality"
+    "quality": "Quality",
+    "mini_open_detail": "Back to video",
+    "mini_play": "Play",
+    "mini_pause": "Pause",
+    "mini_close": "Close mini player",
+    "mini_progress": "Progress"
   },
   "actions": {
     "expand": "Expand",

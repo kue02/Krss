@@ -46,6 +46,16 @@ vi.mock("@/hooks/useEntries", () => ({
   useEntry: () => ({ data: state.entry, isLoading: false }),
   useMarkAsRead: () => ({ mutate: markReadMock.mutate }),
   useMarkAsStarred: () => ({ mutate: vi.fn() }),
+  patchEntriesReadStatus: vi.fn(),
+}));
+
+vi.mock("@/components/entry-list/deferred-removal", () => ({
+  deferUnreadRemovals: vi.fn(),
+  patchDeferredEntry: vi.fn(),
+}));
+
+vi.mock("@/hooks/useEntryFeedback", () => ({
+  markReadCompleteOnce: vi.fn(),
 }));
 
 vi.mock("@/hooks/useFeeds", () => ({
@@ -104,6 +114,10 @@ vi.mock("@/hooks/useAITranslation", () => ({
   },
 }));
 
+vi.mock("@/api", () => ({
+  updateEntryReadStatus: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock("@/hooks/useUISettings", () => ({
   useUISettingKey: (key: string) => {
     if (key === "videoMarkReadOnFinish") return markReadMock.markReadOnFinish;
@@ -111,6 +125,10 @@ vi.mock("@/hooks/useUISettings", () => ({
     if (key === "iframeVideoHosts") return [];
     return undefined;
   },
+  getUISettings: () => ({
+    videoMarkReadOnFinish: markReadMock.markReadOnFinish,
+    readDecisionByView: markReadMock.readDecisionByView,
+  }),
 }));
 
 vi.mock("@/lib/use-authed-image", () => ({

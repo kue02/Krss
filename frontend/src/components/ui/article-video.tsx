@@ -51,6 +51,12 @@ interface ArticleVideoProps extends React.VideoHTMLAttributes<HTMLVideoElement> 
   exitWideLabel?: string;
   /** 用 DASH（MPD）播放：src 已是 MPD 的 blob URL，跳过图片代理与鉴权 blob 包装。 */
   dash?: boolean;
+  /** 用户手动点播（含从悬停预览接管）；悬停静音预览不触发 */
+  onUserTakeover?: () => void;
+  /** 悬停静音预览开始起播时回调（清手动标记，避免误升起小窗） */
+  onPreviewStart?: () => void;
+  /** 解析出可重载的媒体地址后回填 */
+  onSourceResolved?: (src: string) => void;
 }
 
 const LazyArticleVideoPlayer = lazy(() =>
@@ -89,6 +95,9 @@ export function ArticleVideo({
   wideLabel,
   exitWideLabel,
   dash,
+  onUserTakeover,
+  onPreviewStart,
+  onSourceResolved,
   className,
   children,
   onTimeUpdate,
@@ -176,6 +185,9 @@ export function ArticleVideo({
             wideLabel={wideLabel}
             exitWideLabel={exitWideLabel}
             dash={dash}
+            onUserTakeover={onUserTakeover}
+            onPreviewStart={onPreviewStart}
+            onSourceResolved={onSourceResolved}
           />
         ) : (
           <div

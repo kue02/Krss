@@ -111,6 +111,76 @@ describe("ArticleVideo · Video.js 播放器（NextFlux 同款）", () => {
   );
 
   it(
+    "fresh mount：startTime>0 + autoPlay 时挂载后自动起播并续播到指定位置",
+    async () => {
+      const play = vi
+        .spyOn(HTMLMediaElement.prototype, "play")
+        .mockResolvedValue(undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+      const { container } = render(
+        <ArticleVideo src="https://example.com/v.mp4" startTime={12} autoPlay />,
+      );
+      const video = await waitForVideo(container);
+
+      // 挂载后自动起播（fresh mount 下 ref 挂上后 effect 必须重跑一次）
+      await waitFor(() => expect(play).toHaveBeenCalled());
+
+      // 元数据到达后续播到 startTime
+      Object.defineProperty(video, "duration", { configurable: true, get: () => 120 });
+      act(() => {
+        video.dispatchEvent(new Event("loadedmetadata"));
+      });
+      expect(video.currentTime).toBeCloseTo(12, 1);
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+
+  it(
+    "fresh mount：无续播位置（startTime=0）且未要求自动起播时，挂载不自动播放",
+    async () => {
+      const play = vi
+        .spyOn(HTMLMediaElement.prototype, "play")
+        .mockResolvedValue(undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+      const { container } = render(
+        <ArticleVideo src="https://example.com/v.mp4" />,
+      );
+      await waitForVideo(container);
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      });
+      expect(play).not.toHaveBeenCalled();
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+
+  it(
+    "悬停静音预览开始时回调 onPreviewStart（清手动标记，避免误升起小窗）",
+    async () => {
+      const onPreviewStart = vi.fn();
+      vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+      const { container } = render(
+        <ArticleVideo
+          src="https://example.com/v.mp4"
+          onPreviewStart={onPreviewStart}
+        />,
+      );
+      await waitForVideo(container);
+
+      fireEvent.pointerEnter(getSurface(container), { pointerType: "mouse" });
+      await waitHoverStart();
+
+      expect(onPreviewStart).toHaveBeenCalled();
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+
+  it(
     "有 poster 时 poster 也走代理并交给 video",
     async () => {
       const { container } = render(
