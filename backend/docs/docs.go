@@ -2089,9 +2089,87 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/update/apply": {
+            "post": {
+                "description": "开始安装当前通道的最新版本（只允许比当前更新，不提供降级）：下载 → 校验 → 解包 → 自检 → 备份 → 切换 → 重启。异步执行，进度查 GET /api/update/status。\n非容器托管模式返回 409 update not managed；已有更新进行中返回 409；已是最新或目标更旧返回 409 up_to_date；被 schema/资产拦截返回 409 原因码。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "update"
+                ],
+                "summary": "Apply an update",
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/update/channel": {
+            "put": {
+                "description": "切换更新通道：stable（稳定版）或 dev（开发版 = 每次推 main 的最新构建）。写入 settings 的 update.channel 并清空检查缓存。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "update"
+                ],
+                "summary": "Set update channel",
+                "parameters": [
+                    {
+                        "description": "通道",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.UpdateChannelRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/update/check": {
             "get": {
-                "description": "请求 GitHub 最新 Release，返回运行版本、最新版本、是否有更新，以及渲染好的发布说明 HTML 和可下载附件。\n限流时返回 429，仓库或 Release 不存在时返回 404，其余失败返回 502。",
+                "description": "按当前更新通道（稳定版 / 开发版，见 settings 的 update.channel）返回运行版本、最新版本、是否有更新、发布说明与附件，以及自更新能力与拦截原因。\n限流时返回 429，仓库或 Release 不存在时返回 404，其余失败返回 502。",
                 "produces": [
                     "application/json"
                 ],
@@ -2122,6 +2200,26 @@ const docTemplate = `{
                         "description": "Bad Gateway",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/update/status": {
+            "get": {
+                "description": "返回更新器当前阶段（idle/downloading/verifying/extracting/backing_up/switching/restarting/failed）、进度、错误与上次更新结果（ok / rolled_back）。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "update"
+                ],
+                "summary": "Get update status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.UpdateStatus"
                         }
                     }
                 }
@@ -6683,6 +6781,15 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "internal_handler.UpdateChannelRequest": {
+            "type": "object",
+            "properties": {
+                "channel": {
+                    "type": "string",
+                    "example": "dev"
+                }
+            }
+        },
         "internal_handler.aiJudgementsClearResponse": {
             "type": "object",
             "properties": {
@@ -11512,7 +11619,13 @@ const docTemplate = `{
         "krss_backend_internal_service.UpdateAsset": {
             "type": "object",
             "properties": {
+                "arch": {
+                    "type": "string"
+                },
                 "name": {
+                    "type": "string"
+                },
+                "sha256": {
                     "type": "string"
                 },
                 "size": {
@@ -11526,11 +11639,42 @@ const docTemplate = `{
         "krss_backend_internal_service.UpdateInfo": {
             "type": "object",
             "properties": {
+                "assetAvailable": {
+                    "description": "AssetAvailable 当前架构有没有对应的运行包资产。",
+                    "type": "boolean"
+                },
                 "assets": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/krss_backend_internal_service.UpdateAsset"
                     }
+                },
+                "blockedReason": {
+                    "description": "BlockedReason 不能自更新的原因码：not_managed / no_manifest / no_asset / schema_too_new / channel_mismatch；\n空串表示可更新。",
+                    "type": "string"
+                },
+                "canSelfUpdate": {
+                    "description": "CanSelfUpdate 现在能否软件内安装（容器引导器托管 + manifest 齐全 + 架构有包 + schema 允许）。",
+                    "type": "boolean"
+                },
+                "channel": {
+                    "description": "── 更新通道 / 容器内自更新（设计稿 docs/dev/design-更新通道-v1.md §3.1 / §7）──\nChannel 用户选择的更新通道（stable | dev，settings 键 update.channel，未设置取构建通道）。",
+                    "type": "string"
+                },
+                "currentAheadOfChannel": {
+                    "description": "CurrentAheadOfChannel 当前运行版本比当前通道最新版本更新（如开发版切回稳定版、稳定版尚未发新版）；\n只用于界面提示等待下一个稳定版，不代表可降级。",
+                    "type": "boolean"
+                },
+                "currentBuiltAt": {
+                    "type": "string"
+                },
+                "currentChannel": {
+                    "description": "CurrentChannel 当前运行二进制自身的构建通道（ldflags 注入的 AppChannel）。",
+                    "type": "string"
+                },
+                "currentCommit": {
+                    "description": "CurrentCommit / CurrentBuiltAt 当前运行二进制的提交与构建时间（ldflags 注入）。",
+                    "type": "string"
                 },
                 "currentRelease": {
                     "description": "CurrentRelease 与当前运行版本完全对应的那个 Release（找不到为 nil）。\n用于「已是最新版也想看看这版更新了什么」：更新详情弹窗在无新版本时展示它。",
@@ -11545,6 +11689,21 @@ const docTemplate = `{
                 },
                 "hasUpdate": {
                     "type": "boolean"
+                },
+                "lastResult": {
+                    "description": "LastResult 上次更新/回滚结果（data/update-result.env），没有则为 nil。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/krss_backend_internal_service.UpdateResult"
+                        }
+                    ]
+                },
+                "latestBuiltAt": {
+                    "type": "string"
+                },
+                "latestCommit": {
+                    "description": "LatestCommit / LatestBuiltAt 目标版本 manifest 里的提交与构建时间。",
+                    "type": "string"
                 },
                 "latestVersion": {
                     "type": "string"
@@ -11567,6 +11726,18 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/krss_backend_internal_service.UpdateRelease"
                     }
+                },
+                "targetSchemaVersion": {
+                    "description": "TargetSchemaVersion 目标版本 manifest 声明的 schema 版本（没有 manifest 时为 0）。",
+                    "type": "integer"
+                },
+                "targetVersion": {
+                    "description": "TargetVersion 当前通道的最新版本（去掉 v 前缀）；只有比当前新时才可安装。",
+                    "type": "string"
+                },
+                "versionSource": {
+                    "description": "VersionSource 当前运行版本的来源：seed（镜像种子）| self（软件内更新）| local（非容器）。",
+                    "type": "string"
                 }
             }
         },
@@ -11592,6 +11763,58 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.UpdateResult": {
+            "type": "object",
+            "properties": {
+                "backup": {
+                    "type": "string"
+                },
+                "from": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "result": {
+                    "type": "string"
+                },
+                "to": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.UpdateStatus": {
+            "type": "object",
+            "properties": {
+                "downloadedBytes": {
+                    "type": "integer"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "lastResult": {
+                    "$ref": "#/definitions/krss_backend_internal_service.UpdateResult"
+                },
+                "progress": {
+                    "type": "integer"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "targetVersion": {
+                    "type": "string"
+                },
+                "totalBytes": {
+                    "type": "integer"
+                },
+                "updatedAt": {
                     "type": "string"
                 }
             }
