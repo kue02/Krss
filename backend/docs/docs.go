@@ -6559,11 +6559,12 @@ const docTemplate = `{
         },
         "/tts": {
             "post": {
-                "description": "Proxy text to the configured OpenAI-compatible /audio/speech upstream and stream the audio back.",
+                "description": "Synthesize speech: OpenAI official / gpt-realtime models use the Realtime API (returns audio/wav); other OpenAI-compatible upstreams proxy /audio/speech and stream the audio back.",
                 "consumes": [
                     "application/json"
                 ],
                 "produces": [
+                    "audio/wav",
                     "audio/mpeg",
                     "audio/ogg",
                     "audio/aac",
