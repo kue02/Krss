@@ -371,6 +371,47 @@ describe("AboutSettings", () => {
     expect(screen.getByText("update.install_now")).toBeTruthy();
   });
 
+  it("检查失败时按后端已保存通道显示选中态，并展示开发通道专门提示", async () => {
+    mocks.getUpdateStatus
+      .mockResolvedValueOnce(idleStatus({ channel: "dev" }))
+      .mockResolvedValue(idleStatus({ channel: "stable" }));
+    mocks.checkForUpdate
+      .mockRejectedValueOnce(new ApiError("release not found", 404))
+      .mockResolvedValueOnce(result({ hasUpdate: false, channel: "stable" }));
+    useUpdateCheckStore.setState({ result: null });
+
+    render(<AboutSettings />);
+
+    const radio = (label: string) =>
+      screen.getByText(label).closest('[role="radio"]') as HTMLElement;
+
+    await waitFor(() =>
+      expect(radio("update.channel_dev").getAttribute("data-selected")).toBe(
+        "true",
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByText("update.check_not_found_dev")).toBeTruthy(),
+    );
+    expect(radio("update.channel_stable").getAttribute("data-selected")).not.toBe(
+      "true",
+    );
+    expect(screen.queryByText("update.check_not_found")).toBeNull();
+
+    // 之前 result 为空会把通道回落成 stable，导致点「稳定版」被当成已选中而忽略。
+    fireEvent.click(radio("update.channel_stable"));
+
+    await waitFor(() =>
+      expect(mocks.setUpdateChannel).toHaveBeenCalledWith("stable"),
+    );
+    await waitFor(() => expect(mocks.checkForUpdate).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(radio("update.channel_stable").getAttribute("data-selected")).toBe(
+        "true",
+      ),
+    );
+  });
+
   it("可自更新时点立即更新：调用 apply、显示进度，轮询回来后刷新版本与结果", async () => {
     mocks.checkForUpdate
       .mockResolvedValueOnce(

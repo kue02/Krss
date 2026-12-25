@@ -11793,6 +11793,10 @@ const docTemplate = `{
         "krss_backend_internal_service.UpdateStatus": {
             "type": "object",
             "properties": {
+                "channel": {
+                    "description": "Channel 当前选择且已持久化的更新通道（stable | dev），与检查是否成功无关。",
+                    "type": "string"
+                },
                 "downloadedBytes": {
                     "type": "integer"
                 },

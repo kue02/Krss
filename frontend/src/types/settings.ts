@@ -307,6 +307,8 @@ export interface UpdateResult {
 
 /** 更新器当前阶段（GET /api/update/status） */
 export interface UpdateStatus {
+  /** 当前保存的更新通道（stable | dev），不依赖检查是否成功 */
+  channel?: "stable" | "dev";
   /** idle | downloading | verifying | extracting | backing_up | switching | restarting | failed */
   state: string;
   /** 0-100 */
