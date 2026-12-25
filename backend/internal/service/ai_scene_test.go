@@ -88,7 +88,7 @@ func TestGetAIConfigForScene_FollowByDefault(t *testing.T) {
 	repo.data["ai.model"] = "main-model"
 	svc := &aiService{settingsRepo: repo}
 
-	for _, scene := range []AIScene{SceneDefault, SceneTranslate, SceneSummary, SceneAutomation} {
+	for _, scene := range []AIScene{SceneDefault, SceneTranslate, SceneSummary, SceneAutomation, SceneRecommendProfile, SceneRecommendJudge} {
 		cfg, err := svc.getAIConfigForScene(context.Background(), scene)
 		require.NoError(t, err)
 		require.Equal(t, "main-model", cfg.Model, "scene %q", scene)
@@ -199,6 +199,49 @@ func TestSetAISettings_SceneModelKey(t *testing.T) {
 	require.Equal(t, "", repo.data["ai.scene_summary"])
 }
 
+// 推荐两个场景与「自动化 / 质量打分」解耦：各自解析自己的键，互不借用。
+func TestGetAIConfigForScene_RecommendScenesDecoupled(t *testing.T) {
+	repo := newSceneSettingsStub()
+	repo.data["ai.provider"] = "openai"
+	repo.data["ai.api_key"] = "{{SECRET_eyv549m1}}"
+	repo.data["ai.model"] = "main-model"
+	repo.data["ai.providers"] = `[
+		{"id":"chat","name":"Chat","provider":"compatible","baseUrl":"https://chat.example.com/v1","model":"chat-model","apiKey":"sk-chat-abcdef123456"},
+		{"id":"auto","name":"Auto","provider":"compatible","baseUrl":"https://auto.example.com/v1","model":"auto-model","apiKey":"sk-auto-abcdef123456"},
+		{"id":"ts","name":"TS","provider":"typesafe","baseUrl":"https://api.typesafe.ai","model":"jev-latest","apiKey":"k"}
+	]`
+	repo.data["ai.scene_automation"] = "provider:auto"
+	repo.data["ai.scene_quality"] = "provider:ts"
+	svc := &aiService{settingsRepo: repo}
+
+	// 画像生成未单独配置 → 跟随当前使用，不跟随自动化场景。
+	cfg, err := svc.getAIConfigForScene(context.Background(), SceneRecommendProfile)
+	require.NoError(t, err)
+	require.Equal(t, "main-model", cfg.Model)
+	require.Equal(t, "{{SECRET_eyv549m1}}", cfg.APIKey)
+
+	// 单独配置后按画像场景解析，自动化/质量打分保持不变。
+	repo.data["ai.scene_recommend_profile"] = "provider:chat#chat-model-2"
+	repo.data["ai.scene_recommend_judge"] = "provider:ts"
+	cfg, err = svc.getAIConfigForScene(context.Background(), SceneRecommendProfile)
+	require.NoError(t, err)
+	require.Equal(t, "chat-model-2", cfg.Model)
+	require.Equal(t, "sk-chat-abcdef123456", cfg.APIKey)
+
+	cfg, err = svc.getAIConfigForScene(context.Background(), SceneRecommendJudge)
+	require.NoError(t, err)
+	require.Equal(t, "jev-latest", cfg.Model)
+	require.Equal(t, "typesafe", cfg.Provider)
+
+	cfg, err = svc.getAIConfigForScene(context.Background(), SceneAutomation)
+	require.NoError(t, err)
+	require.Equal(t, "auto-model", cfg.Model)
+
+	cfg, err = svc.getAIConfigForScene(context.Background(), SceneQuality)
+	require.NoError(t, err)
+	require.Equal(t, "typesafe", cfg.Provider)
+}
+
 // 场景键写入：未知值拒绝；free 归一化；provider id 校验（不在清单里归空）。
 func TestSetAISettings_SceneKeys(t *testing.T) {
 	repo := newSceneSettingsStub()
@@ -227,6 +270,27 @@ func TestSetAISettings_SceneKeys(t *testing.T) {
 	require.Equal(t, "free", repo.data["ai.scene_translate"])
 	require.Equal(t, "provider:p1", repo.data["ai.scene_summary"])
 	require.Equal(t, "", repo.data["ai.scene_automation"])
+
+	// 推荐两个新场景：画像生成可写 provider:<id>#<model>，阅读判定写 typesafe 提供商。
+	repo.data["ai.providers"] = `[
+		{"id":"chat","name":"Chat","provider":"compatible","model":"m1","models":["m1","m2"]},
+		{"id":"ts","name":"TS","provider":"typesafe","model":"jev-latest"}
+	]`
+	err = svc.SetAISettings(context.Background(), &AISettings{
+		Provider:              "openai",
+		APIKey:                "{{SECRET_eyv549m1}}",
+		Model:                 "main-model",
+		SceneRecommendProfile: "provider:chat#m2",
+		SceneRecommendJudge:   "provider:ts",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "provider:chat#m2", repo.data["ai.scene_recommend_profile"])
+	require.Equal(t, "provider:ts", repo.data["ai.scene_recommend_judge"])
+	// 写入后通过 GetAISettings 能原样读回两个新场景键。
+	got, err := svc.GetAISettings(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "provider:chat#m2", got.SceneRecommendProfile)
+	require.Equal(t, "provider:ts", got.SceneRecommendJudge)
 
 	// free 只对翻译合法：摘要/自动化给 free 要 400（50 批接口实测带出来的缺口）
 	err = svc.SetAISettings(context.Background(), &AISettings{

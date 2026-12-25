@@ -121,11 +121,11 @@ type AIService interface {
 	// EntryAIQualityRepository 完成，因为这里拿不到 entryID。
 	JudgeQuality(ctx context.Context, title, content string) (*QualityScore, error)
 
-	// JudgeReadingDecision 对一篇文章做阅读判定（阅读判定层 v1 §1.3）：按「质量打分」场景解析
-	// TypeSafe 提供商；只计算、不落库。场景未就绪或画像为空时返回 (nil, nil)（fail open）。
-	// learned 为行为学到的偏好短句（推荐视图 v1 · P），作为补充信号传入。
+	// JudgeReadingDecision 对一篇文章做阅读判定（阅读判定层 v1 §1.3）：按「推荐 · 阅读判定」场景
+	// 解析 TypeSafe 提供商；场景未配置（空）或非 TypeSafe 时返回 (nil, nil)（fail open，不判定）。
+	// 只计算、不落库。learned 为行为学到的偏好短句（推荐视图 v1 · P），作为补充信号传入。
 	JudgeReadingDecision(ctx context.Context, title, content, learned string) (*ReadingDecisionScore, error)
-	// ReadingDecisionSceneReady 报告阅读判定场景是否就绪（TypeSafe 提供商可解析；画像非空由触发侧再判）。
+	// ReadingDecisionSceneReady 报告阅读判定场景是否就绪（「推荐 · 阅读判定」场景配了 TypeSafe 提供商；画像非空由触发侧再判）。
 	ReadingDecisionSceneReady(ctx context.Context) bool
 	// JudgeIntent 判定「这篇内容是否符合这段意图描述（含排除边界）」：场景 quality 配 TypeSafe 时
 	// 走 Jev noul 问题（≥0.6 命中），否则回退普通聊天模型 Complete + YES/NO 解析。失败/超时 = err，
@@ -134,6 +134,9 @@ type AIService interface {
 
 	// Complete 与 ModelName 让过滤规则侧复用同一套 AI 配置（AI 条件判定、自然语言建规则）。
 	Complete(ctx context.Context, systemPrompt, content string) (string, error)
+	// CompleteRecommendProfile 用「推荐 · 画像生成」场景的聊天模型做阅读画像归纳；
+	// 场景为空时跟随当前使用（与其它聊天场景一致）。
+	CompleteRecommendProfile(ctx context.Context, systemPrompt, content string) (string, error)
 	ModelName(ctx context.Context) string
 
 	// PodcastTranslationCapabilities 报告字幕翻译可用能力（fast 免费通道 / ai 模型）。
@@ -957,6 +960,11 @@ const (
 	SceneAutomation AIScene = "automation"
 	// SceneQuality 文章质量打分（issue #12）：只能选普通模型提供商或 TypeSafe（typesafe）。
 	SceneQuality AIScene = "quality"
+	// SceneRecommendProfile 推荐 · 画像生成：从阅读记录归纳画像，只走聊天补全（禁 typesafe）。
+	SceneRecommendProfile AIScene = "recommend_profile"
+	// SceneRecommendJudge 推荐 · 阅读判定：按画像给条目判 want/skip，只接受 TypeSafe（jev）。
+	// 与「质量打分」彻底解耦，空 = 不判定（不跟随当前使用）。
+	SceneRecommendJudge AIScene = "recommend_judge"
 )
 
 // sceneSettingKey 场景 → settings KV 键。
@@ -970,6 +978,10 @@ func sceneSettingKey(scene AIScene) string {
 		return "ai.scene_automation"
 	case SceneQuality:
 		return "ai.scene_quality"
+	case SceneRecommendProfile:
+		return "ai.scene_recommend_profile"
+	case SceneRecommendJudge:
+		return "ai.scene_recommend_judge"
 	default:
 		return ""
 	}
@@ -983,19 +995,21 @@ func sceneSettingKey(scene AIScene) string {
 //
 // 实现上只是把平铺字段换掉，`ai.request_options` 等读取逻辑保持一份。
 func (s *aiService) getAIConfigForScene(ctx context.Context, scene AIScene) (ai.Config, error) {
-	var cfg ai.Config
-
-	// Batch fetch all ai.* settings in a single query
 	settings, err := s.settingsRepo.GetByPrefix(ctx, "ai.")
 	if err != nil {
-		return cfg, fmt.Errorf("get AI settings: %w", err)
+		return ai.Config{}, fmt.Errorf("get AI settings: %w", err)
 	}
-
-	// Build a map for quick lookup
 	settingsMap := make(map[string]string, len(settings))
-	for _, s := range settings {
-		settingsMap[s.Key] = s.Value
+	for _, item := range settings {
+		settingsMap[item.Key] = item.Value
 	}
+	return getAIConfigForSceneFromMap(settingsMap, scene)
+}
+
+// getAIConfigForSceneFromMap 是 getAIConfigForScene 的纯解析部分：同一份 ai.* 设置映射可复用
+// （阅读判定一次读取后直接解析，避免重复查库）。
+func getAIConfigForSceneFromMap(settingsMap map[string]string, scene AIScene) (ai.Config, error) {
+	var cfg ai.Config
 
 	// P2-A：场景 provider:<id> 覆盖优先于扁平配置。指定了已保存的提供商时以它为准，
 	// 不再要求扁平 ai.api_key / ai.model 非空——质量打分常只配一张 typesafe 场景卡，
@@ -1557,6 +1571,20 @@ func clampQuality(v int) int {
 // 不流式、不进摘要/翻译缓存 —— 调用方自己管结果。
 func (s *aiService) Complete(ctx context.Context, systemPrompt, content string) (string, error) {
 	cfg, err := s.getAIConfigForScene(ctx, SceneAutomation)
+	if err != nil {
+		return "", err
+	}
+	provider, err := s.newAIProvider(ctx, 0, cfg)
+	if err != nil {
+		return "", err
+	}
+	return provider.Complete(ctx, systemPrompt, content)
+}
+
+// CompleteRecommendProfile 用「推荐 · 画像生成」场景的聊天模型归纳阅读画像（推荐视图 · 自动画像）。
+// 该场景只能选普通聊天补全提供商（typesafe 会在保存侧被拦），场景为空时跟随当前使用。
+func (s *aiService) CompleteRecommendProfile(ctx context.Context, systemPrompt, content string) (string, error) {
+	cfg, err := s.getAIConfigForScene(ctx, SceneRecommendProfile)
 	if err != nil {
 		return "", err
 	}

@@ -44,6 +44,10 @@ type aiSettingsResponse struct {
 	SceneAutomation string `json:"sceneAutomation"`
 	// SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。
 	SceneQuality string `json:"sceneQuality"`
+	// SceneRecommendProfile：推荐 · 画像生成场景。普通聊天补全提供商；空 = 跟随当前使用。
+	SceneRecommendProfile string `json:"sceneRecommendProfile"`
+	// SceneRecommendJudge：推荐 · 阅读判定场景。仅 TypeSafe（jev）；空 = 不判定。
+	SceneRecommendJudge string `json:"sceneRecommendJudge"`
 	// QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。
 	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
@@ -75,6 +79,10 @@ type aiSettingsRequest struct {
 	SceneAutomation string `json:"sceneAutomation"`
 	// SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。
 	SceneQuality string `json:"sceneQuality"`
+	// SceneRecommendProfile：推荐 · 画像生成场景（普通聊天补全）；空 = 跟随当前使用。
+	SceneRecommendProfile string `json:"sceneRecommendProfile"`
+	// SceneRecommendJudge：推荐 · 阅读判定场景（仅 TypeSafe）；空 = 不判定。
+	SceneRecommendJudge string `json:"sceneRecommendJudge"`
 	// QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。
 	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
@@ -301,10 +309,12 @@ func (h *SettingsHandler) GetAISettings(c echo.Context) error {
 		Providers:        settings.Providers,
 		ActiveProviderID: settings.ActiveProviderID,
 
-		SceneTranslate:  settings.SceneTranslate,
-		SceneSummary:    settings.SceneSummary,
-		SceneAutomation: settings.SceneAutomation,
-		SceneQuality:    settings.SceneQuality,
+		SceneTranslate:        settings.SceneTranslate,
+		SceneSummary:          settings.SceneSummary,
+		SceneAutomation:       settings.SceneAutomation,
+		SceneQuality:          settings.SceneQuality,
+		SceneRecommendProfile: settings.SceneRecommendProfile,
+		SceneRecommendJudge:   settings.SceneRecommendJudge,
 
 		QualityRescoreOnFullText: settings.QualityRescoreOnFullText,
 	})
@@ -382,6 +392,8 @@ func (h *SettingsHandler) UpdateAISettings(c echo.Context) error {
 		SceneSummary:             req.SceneSummary,
 		SceneAutomation:          req.SceneAutomation,
 		SceneQuality:             req.SceneQuality,
+		SceneRecommendProfile:    req.SceneRecommendProfile,
+		SceneRecommendJudge:      req.SceneRecommendJudge,
 		QualityRescoreOnFullText: req.QualityRescoreOnFullText,
 		FallbackToModel:          req.FallbackToModel,
 		UseProxy:                 useProxy,

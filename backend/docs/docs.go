@@ -6928,6 +6928,14 @@ const docTemplate = `{
                     "description": "SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。",
                     "type": "string"
                 },
+                "sceneRecommendJudge": {
+                    "description": "SceneRecommendJudge：推荐 · 阅读判定场景（仅 TypeSafe）；空 = 不判定。",
+                    "type": "string"
+                },
+                "sceneRecommendProfile": {
+                    "description": "SceneRecommendProfile：推荐 · 画像生成场景（普通聊天补全）；空 = 跟随当前使用。",
+                    "type": "string"
+                },
                 "sceneSummary": {
                     "type": "string"
                 },
@@ -7008,6 +7016,14 @@ const docTemplate = `{
                 },
                 "sceneQuality": {
                     "description": "SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。",
+                    "type": "string"
+                },
+                "sceneRecommendJudge": {
+                    "description": "SceneRecommendJudge：推荐 · 阅读判定场景。仅 TypeSafe（jev）；空 = 不判定。",
+                    "type": "string"
+                },
+                "sceneRecommendProfile": {
+                    "description": "SceneRecommendProfile：推荐 · 画像生成场景。普通聊天补全提供商；空 = 跟随当前使用。",
                     "type": "string"
                 },
                 "sceneSummary": {

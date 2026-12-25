@@ -74,6 +74,10 @@ type AISettings struct {
 	SceneAutomation string `json:"sceneAutomation"`
 	// SceneQuality 质量打分场景的提供商覆盖（issue #12）。空 = 跟随当前使用。
 	SceneQuality string `json:"sceneQuality"`
+	// SceneRecommendProfile 推荐 · 画像生成场景。只能选普通聊天补全提供商；空 = 跟随当前使用。
+	SceneRecommendProfile string `json:"sceneRecommendProfile"`
+	// SceneRecommendJudge 推荐 · 阅读判定场景。只能选 TypeSafe（jev）；空 = 不判定（不跟随当前使用）。
+	SceneRecommendJudge string `json:"sceneRecommendJudge"`
 	// QualityRescoreOnFullText 获取全文后是否重新打质量分（issue #12 阶段三）：默认 true。
 	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
@@ -202,8 +206,11 @@ const (
 	keyAISceneTranslate  = "ai.scene_translate"
 	keyAISceneSummary    = "ai.scene_summary"
 	keyAISceneAutomation = "ai.scene_automation"
-	// 质量打分场景（issue #12）：可单独指定用哪份提供商；TypeSafe（typesafe）只能用于此场景。
+	// 质量打分场景（issue #12）：可单独指定用哪份提供商；TypeSafe（typesafe）可用于质量打分与推荐阅读判定。
 	keyAISceneQuality = "ai.scene_quality"
+	// 推荐视图两个独立场景：画像生成走普通聊天补全（禁 typesafe），阅读判定只接受 TypeSafe（空 = 不判定）。
+	keyAISceneRecommendProfile = "ai.scene_recommend_profile"
+	keyAISceneRecommendJudge   = "ai.scene_recommend_judge"
 	// 获取全文后是否重打分（issue #12 阶段三）：默认 true。
 	keyAIQualityRescoreOnFullText = "ai.quality_rescore_on_full_text"
 	// 旧手写画像键（阅读判定层 v1）：已废弃、不再读取/写入；仅保留在导入导出白名单里兼容旧备份。
@@ -457,6 +464,12 @@ func (s *settingsService) GetAISettings(ctx context.Context) (*AISettings, error
 	if val, err := s.getString(ctx, keyAISceneQuality); err == nil {
 		settings.SceneQuality = val
 	}
+	if val, err := s.getString(ctx, keyAISceneRecommendProfile); err == nil {
+		settings.SceneRecommendProfile = val
+	}
+	if val, err := s.getString(ctx, keyAISceneRecommendJudge); err == nil {
+		settings.SceneRecommendJudge = val
+	}
 
 	return settings, nil
 }
@@ -649,18 +662,23 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 	// 不在（提供商被删、导入串进来）就落回空 = 跟随，别留一个永远解析不出的值。
 	// free（免 key 通道）只对翻译场景合法 —— 摘要/自动化给 free 直接 400。
 	sceneValues := []struct {
-		key           string
-		val           string
-		freeAllowed   bool
-		allowTypeSafe bool
+		key             string
+		val             string
+		freeAllowed     bool
+		allowTypeSafe   bool
+		requireTypeSafe bool
 	}{
-		{keyAISceneTranslate, settings.SceneTranslate, true, false},
-		{keyAISceneSummary, settings.SceneSummary, false, false},
-		{keyAISceneAutomation, settings.SceneAutomation, false, false},
-		{keyAISceneQuality, settings.SceneQuality, false, true},
+		{keyAISceneTranslate, settings.SceneTranslate, true, false, false},
+		{keyAISceneSummary, settings.SceneSummary, false, false, false},
+		{keyAISceneAutomation, settings.SceneAutomation, false, false, false},
+		{keyAISceneQuality, settings.SceneQuality, false, true, false},
+		// 推荐 · 画像生成：只走聊天补全，禁 typesafe。
+		{keyAISceneRecommendProfile, settings.SceneRecommendProfile, false, false, false},
+		// 推荐 · 阅读判定：只接受 TypeSafe（jev）；空 = 不判定。
+		{keyAISceneRecommendJudge, settings.SceneRecommendJudge, false, true, true},
 	}
 	for _, scene := range sceneValues {
-		stored, err := s.resolveSceneSetting(ctx, scene.val, scene.freeAllowed, scene.allowTypeSafe)
+		stored, err := s.resolveSceneSetting(ctx, scene.val, scene.freeAllowed, scene.allowTypeSafe, scene.requireTypeSafe)
 		if err != nil {
 			return fmt.Errorf("set %s: %w", scene.key, err)
 		}
@@ -684,9 +702,10 @@ func splitSceneProvider(after string) (id, model string) {
 
 // resolveSceneSetting 校验并归一化场景覆盖值：空/跟随 → ""；free → "free"（仅 freeAllowed）；
 // provider:<id> → id 在已保存清单里才原样返回，否则给空（按跟随处理）。
-// allowTypeSafe 为 false 的场景（翻译/摘要/自动化）拒绝引用 typesafe 提供商：
+// allowTypeSafe 为 false 的场景（翻译/摘要/自动化/推荐画像生成）拒绝引用 typesafe 提供商：
 // TypeSafe 只做 System One 判定，不支持 Complete/SummarizeStream，指过去会让这些场景直接失败。
-func (s *settingsService) resolveSceneSetting(ctx context.Context, val string, freeAllowed, allowTypeSafe bool) (string, error) {
+// requireTypeSafe 为 true 的场景（推荐阅读判定）反过来只接受 typesafe 提供商。
+func (s *settingsService) resolveSceneSetting(ctx context.Context, val string, freeAllowed, allowTypeSafe, requireTypeSafe bool) (string, error) {
 	val = strings.TrimSpace(val)
 	if val == "" {
 		return "", nil
@@ -707,7 +726,10 @@ func (s *settingsService) resolveSceneSetting(ctx context.Context, val string, f
 		for _, item := range s.getAIProvidersRaw(ctx) {
 			if item.ID == id {
 				if item.Provider == ai.ProviderTypeSafe && !allowTypeSafe {
-					return "", fmt.Errorf("%w: TypeSafe 仅支持质量打分场景，不能用于翻译/摘要/自动化", ErrInvalid)
+					return "", fmt.Errorf("%w: TypeSafe 仅支持质量打分 / 推荐阅读判定场景，不能用于翻译/摘要/自动化/推荐画像生成", ErrInvalid)
+				}
+				if requireTypeSafe && item.Provider != ai.ProviderTypeSafe {
+					return "", fmt.Errorf("%w: 推荐阅读判定场景仅支持 TypeSafe（jev）提供商", ErrInvalid)
 				}
 				if model == "" {
 					return "provider:" + id, nil
@@ -785,7 +807,7 @@ func (s *settingsService) setAIProviders(ctx context.Context, settings *AISettin
 		}
 	}
 	if activeProviderType == ai.ProviderTypeSafe {
-		return fmt.Errorf("%w: TypeSafe 仅支持质量打分场景，不能设为「当前使用」（其不支持翻译/摘要/自动化）", ErrInvalid)
+		return fmt.Errorf("%w: TypeSafe 仅支持质量打分 / 推荐阅读判定场景，不能设为「当前使用」（其不支持翻译/摘要/自动化）", ErrInvalid)
 	}
 
 	encoded, err := json.Marshal(list)
@@ -1751,6 +1773,8 @@ func importableSettingKeys() []string {
 		keyAISceneSummary,
 		keyAISceneAutomation,
 		keyAISceneQuality,
+		keyAISceneRecommendProfile,
+		keyAISceneRecommendJudge,
 		keyAIQualityRescoreOnFullText,
 		readingProfileSettingKey,
 		readingProfileLearnedKey,
