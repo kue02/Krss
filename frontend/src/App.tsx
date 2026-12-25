@@ -104,8 +104,6 @@ import {
   applyAccentColorToDocument,
   applyQuoteStyleToDocument,
   applyComponentRadiusToDocument,
-  applyFieldRadiusToDocument,
-  applyIconRadiusToDocument,
   applyReduceMotionToDocument,
   applyUiScaleToDocument,
   applyUiFontToDocument,
@@ -559,10 +557,8 @@ function AuthenticatedApp() {
     applyQuoteStyleToDocument(quoteStyle);
   }, [quoteStyle]);
 
-  // 18 批：圆角（设置 → 外观 → 形状）—— 组件 / 表单 / 订阅图标 三个旋钮
+  // 形状 · 圆角（设置 → 外观 → 形状）：单一旋钮，组件 / 表单 / 订阅图标一起落
   const componentRadius = useUISettingKey("componentRadius");
-  const fieldRadius = useUISettingKey("fieldRadius");
-  const iconRadius = useUISettingKey("iconRadius");
 
   // 主题色（设置 → 外观 → 主题 → 主题色）：null = 跟随主题
   const accentColor = useUISettingKey("accentColor");
@@ -601,18 +597,10 @@ function AuthenticatedApp() {
     [],
   );
 
-  // 18 批：圆角（组件 / 表单 / 订阅图标 三个旋钮），落 <html> 上的 CSS 变量；默认档把变量摘掉
+  // 形状 · 圆角：单一旋钮一次落三套 CSS 变量 + 两个 data 属性（默认档也写 8/12/8px）
   useEffect(() => {
     applyComponentRadiusToDocument(componentRadius);
   }, [componentRadius]);
-
-  useEffect(() => {
-    applyFieldRadiusToDocument(fieldRadius);
-  }, [fieldRadius]);
-
-  useEffect(() => {
-    applyIconRadiusToDocument(iconRadius);
-  }, [iconRadius]);
 
   /**
    * 12-7：即时型设置项（开关 / 数量 / 下拉）改一下就落库，这里给一句「已保存」。

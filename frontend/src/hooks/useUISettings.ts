@@ -86,37 +86,37 @@ export type HoverMultiImageConfig = {
  * 三种都同时作用于所有视图 —— 用户原话：「需要做成可切换的全局统一样式」。
  */
 /**
- * 18 批（圆角统一）：档位照 HeroUI 官方刻度，基准是 `--radius` 的 `.5rem`(8px) ——
- * 直角 0 · XS 2px(×.25) · SM 4px(×.5) · 默认 8px(×1) · LG 10px(×1.25) · XL 12px(×1.5) · 全圆。
- * `default` = **一个变量都不写**（把 `--radius` / `--field-radius` 摘掉）⇒ 回到 HeroUI 出厂值，行为零变化。
+ * 形状 · 圆角预设（第五批 J 项三合一：组件 / 表单 / 订阅图标收为一个旋钮）。
+ *   default = 默认 8px；soft = 轻圆 12px；large = 大圆 16px；full = 全圆 9999px。
+ * 语义：组件圆角 = 表内 component；表单圆角 = 组件 × 1.5；订阅图标圆角跟随组件。
  */
-export type RadiusPreset =
-  | "default"
-  | "none"
-  | "xs"
-  | "sm"
-  | "lg"
-  | "xl"
-  | "full";
+export type RadiusPreset = "default" | "soft" | "large" | "full";
 
-/** 档位 → CSS 值；`default` 返回 null（表示「跟随组件库」，要把变量摘掉） */
-export function radiusPresetToCss(preset: RadiusPreset): string | null {
-  switch (preset) {
-    case "none":
-      return "0px";
-    case "xs":
-      return "2px";
-    case "sm":
-      return "4px";
-    case "lg":
-      return "10px";
-    case "xl":
-      return "12px";
-    case "full":
-      return "9999px";
-    default:
-      return null;
-  }
+/**
+ * 档位 → 三套 CSS 变量值映射表：
+ *   `--radius`（组件基座：按钮 / 卡片 / 浮层）· `--field-radius`（表单控件：输入框 / 下拉 / 搜索框，×1.5）·
+ *   `--ui-icon-radius`（订阅图标，跟随组件）。
+ * 四档都显式写值（含默认档 8/12/8px），不做「摘变量回出厂值」。
+ */
+export const RADIUS_PRESET_MAP: Record<
+  RadiusPreset,
+  { component: string; field: string; icon: string }
+> = {
+  default: { component: "8px", field: "12px", icon: "8px" },
+  soft: { component: "12px", field: "18px", icon: "12px" },
+  large: { component: "16px", field: "24px", icon: "16px" },
+  full: { component: "9999px", field: "9999px", icon: "9999px" },
+};
+
+/**
+ * 旧档位 / 脏值归一到新四档：
+ *   旧 `xl` → `soft`；`full` → `full`；新的 `soft` / `large` 有效保留；
+ *   其余旧档位（`none` / `xs` / `sm` / `lg` / `default`）与未知值一律回落 `default`。
+ */
+export function normalizeRadiusPreset(raw: unknown): RadiusPreset {
+  if (raw === "soft" || raw === "large" || raw === "full") return raw;
+  if (raw === "xl") return "soft";
+  return "default";
 }
 
 /**
@@ -393,17 +393,10 @@ interface UISettings {
    */
   quoteStyle: QuoteStyle;
   /**
-   * 18 批：组件圆角 —— 直接写 HeroUI 自己的 `--radius`（按钮 / 卡片 / 浮层都读它）。
-   * default = 把变量摘掉，回出厂 `.5rem`。
+   * 形状 · 圆角预设（唯一持久化键）：同时落 `--radius` / `--field-radius` / `--ui-icon-radius`，
+   * 表单 = 组件 ×1.5，订阅图标跟随组件。见 RADIUS_PRESET_MAP。
    */
   componentRadius: RadiusPreset;
-  /**
-   * 18 批：表单圆角 —— 写 HeroUI 的 `--field-radius`（输入框 / 下拉 / 搜索框读它）。
-   * default = 跟随组件（HeroUI 出厂的 `calc(var(--radius) * 1.5)`），也就是什么都不写。
-   */
-  fieldRadius: RadiusPreset;
-  /** 12-18：订阅图标圆角（用户要求与组件分开设置）；default = 跟随组件（各处既有的 3/4px） */
-  iconRadius: RadiusPreset;
   /** 已读/未读的标记样式（全局统一，见 UnreadStyle） */
   unreadStyle: UnreadStyle;
   /** 13-3：未读角标的外观配置（选「角标」档时生效） */
@@ -688,16 +681,6 @@ function emptyPackage(): UISettingsPackageShape {
 /** 认得的档位集合（用来丢弃老档位，如 18 批去掉的 `md` 6px） */
 const SWIPE_ACTION_STYLES = new Set<string>(["flat", "circle"]);
 
-const RADIUS_PRESETS = new Set<string>([
-  "default",
-  "none",
-  "xs",
-  "sm",
-  "lg",
-  "xl",
-  "full",
-]);
-
 /** 正文栏外框的合法档位（老数据里的 default 会在下方迁成 subtle）。 */
 const ARTICLE_PANE_FRAMES = new Set<string>(["subtle", "none", "full"]);
 
@@ -863,18 +846,21 @@ export function sanitizeBag(input: unknown): Record<string, unknown> {
   }
 
   // 18 批改键名：`buttonRadius` → `componentRadius`（语义从「只改 HeroUI 的按钮」升级成「组件圆角」）。
-  // 老值原样搬过来、不丢用户设置；只在这里认一次老键，之后统一用新键。
-  if (out.componentRadius === undefined && typeof input.buttonRadius === "string") {
-    out.componentRadius = input.buttonRadius;
+  // 老值搬过来后再按新四档归一（xl→soft、full→full、其余旧档位 / 未知值→default）；
+  // 旧的 `fieldRadius` / `iconRadius` 两个独立键已废弃，安全丢弃、不报错。
+  const radiusRaw =
+    typeof out.componentRadius === "string"
+      ? out.componentRadius
+      : typeof input.buttonRadius === "string"
+        ? input.buttonRadius
+        : undefined;
+  if (typeof radiusRaw === "string") {
+    out.componentRadius = normalizeRadiusPreset(radiusRaw);
+  } else {
+    delete out.componentRadius;
   }
-
-  // 18 批换刻度后（去掉 md 6px）不认得的档位直接丢掉 ⇒ 回落默认档，
-  // 免得下拉显示成「一个都不选中」那种说不清的状态。
-  for (const key of ["componentRadius", "fieldRadius", "iconRadius"]) {
-    if (typeof out[key] === "string" && !RADIUS_PRESETS.has(out[key] as string)) {
-      delete out[key];
-    }
-  }
+  delete out.fieldRadius;
+  delete out.iconRadius;
 
   // 枚举型设置认不得的值直接丢掉，回落默认档，避免设置页「一个都不选中」。
   if (
@@ -1082,8 +1068,6 @@ export const defaultUISettings: UISettings = {
   unreadStyle: "badge",
   unreadBadge: DEFAULT_UNREAD_BADGE,
   componentRadius: "default",
-  fieldRadius: "default",
-  iconRadius: "default",
   sidebarFeedAppearance: "name_and_site",
   accentColor: "#000000",
   showLineNumbers: false,
@@ -1596,14 +1580,6 @@ export function useUISettingActions() {
     setUISetting("componentRadius", preset);
   }, []);
 
-  const setFieldRadius = useCallback((preset: RadiusPreset) => {
-    setUISetting("fieldRadius", preset);
-  }, []);
-
-  const setIconRadius = useCallback((preset: RadiusPreset) => {
-    setUISetting("iconRadius", preset);
-  }, []);
-
   const setQuoteStyle = useCallback(
     (style: QuoteStyle) => {
       setUISetting("quoteStyle", style);
@@ -1745,8 +1721,6 @@ export function useUISettingActions() {
     setUiScale,
     setQuoteStyle,
     setComponentRadius,
-    setFieldRadius,
-    setIconRadius,
     setUnreadBadge,
     setEntryToolbar,
     setUnreadStyle,
@@ -1862,57 +1836,21 @@ export function applyQuoteStyleToDocument(style: QuoteStyle): void {
 }
 
 /**
- * 18 批：圆角落到 `<html>` 上 —— **写组件库自己的变量**，不是按 slot 覆盖。
+ * 形状 · 圆角：单一旋钮一次落三套变量到 `<html>`（组件 / 表单 ×1.5 / 订阅图标跟随组件）。
  *
- * HeroUI 的圆角是两套变量：`--radius`（组件基座：按钮 / 卡片 / 浮层都读它）与
- * `--field-radius`（表单控件单独一套，出厂 `calc(var(--radius) * 1.5)`）。
- * 写在 `<html>` 上内联，所有读它们的组件一起变；**默认档把变量摘掉** ⇒ 回出厂值、行为零变化。
- *
- * `data-component-radius` 只是给 `index.css` 的一个开关：非默认时把 HeroUI `Button` 也拉到
- * `var(--radius)`（它自己本来是 `calc(var(--radius) * 3)`，不拉就会出现「组件圆角改了、按钮没跟」）。
+ * 四档都显式写值（含默认档 8/12/8px），不摘变量回出厂值；同时写
+ * `data-component-radius` 与 `data-icon-radius` 两个属性，让 index.css 里
+ * HeroUI `Button` 拉齐 `var(--radius)`、订阅图标拉齐 `var(--ui-icon-radius)` 的规则在默认档也生效。
  */
 export function applyComponentRadiusToDocument(preset: RadiusPreset): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
-  const css = radiusPresetToCss(preset);
-  if (!css) {
-    root.removeAttribute("data-component-radius");
-    root.style.removeProperty("--radius");
-    return;
-  }
+  const map = RADIUS_PRESET_MAP[preset] ?? RADIUS_PRESET_MAP.default;
+  root.style.setProperty("--radius", map.component);
+  root.style.setProperty("--field-radius", map.field);
+  root.style.setProperty("--ui-icon-radius", map.icon);
   root.setAttribute("data-component-radius", preset);
-  root.style.setProperty("--radius", css);
-}
-
-/**
- * 18 批：表单圆角 → `--field-radius`（输入框 / 下拉 / 搜索框读它）；默认档摘掉 ⇒ 跟随组件的 ×1.5。
- * `data-field-radius` 与组件圆角那个一样，只是留个可读的落点标记，CSS 不依赖它。
- */
-export function applyFieldRadiusToDocument(preset: RadiusPreset): void {
-  if (typeof document === "undefined") return;
-  const root = document.documentElement;
-  const css = radiusPresetToCss(preset);
-  if (!css) {
-    root.removeAttribute("data-field-radius");
-    root.style.removeProperty("--field-radius");
-    return;
-  }
-  root.setAttribute("data-field-radius", preset);
-  root.style.setProperty("--field-radius", css);
-}
-
-/** 12-18：订阅图标圆角 → `--ui-icon-radius`（消费方是 sidebar/styles.ts 等处）；默认档摘掉 ⇒ 各处既有的 3/4px */
-export function applyIconRadiusToDocument(preset: RadiusPreset): void {
-  if (typeof document === "undefined") return;
-  const root = document.documentElement;
-  const css = radiusPresetToCss(preset);
-  if (!css) {
-    root.removeAttribute("data-icon-radius");
-    root.style.removeProperty("--ui-icon-radius");
-    return;
-  }
   root.setAttribute("data-icon-radius", preset);
-  root.style.setProperty("--ui-icon-radius", css);
 }
 
 /** 把「减少动态效果」开关落到 <html data-reduce-motion> 上，供 CSS 统一处理 */

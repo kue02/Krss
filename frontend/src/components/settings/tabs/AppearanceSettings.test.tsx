@@ -12,6 +12,16 @@ const setEntryFontSize = vi.fn();
 const setEntryLineHeight = vi.fn();
 const setArticlePaneFrame = vi.fn();
 const setUiScale = vi.fn();
+const setComponentRadius = vi.fn();
+/** 记录每个 Select 的 ariaLabel / 当前值 / 选项 / 回调，便于校验形状卡圆角控件 */
+const selectControls = vi.hoisted(() => ({
+  handlers: [] as {
+    ariaLabel: string;
+    value: string;
+    options: { value: string; label: string }[];
+    onChange: (value: string) => void;
+  }[],
+}));
 const uiMocks = vi.hoisted(() => ({ setUISetting: vi.fn() }));
 const appearanceState = vi.hoisted(() => ({
   data: undefined as { contentTypes?: string[] } | undefined,
@@ -180,6 +190,7 @@ vi.mock("@/hooks/useUISettings", async () => {
     viewSwitcherStyle: "classic",
     viewSwitcherOverflow: "wrap",
     uiScale: 1,
+    componentRadius: "default",
     readDecisionByView: {},
   };
   return {
@@ -202,6 +213,7 @@ vi.mock("@/hooks/useUISettings", async () => {
       setReduceMotion,
       setArticleLayout: vi.fn(),
       setArticlePaneFrame,
+      setComponentRadius,
       setPictureLayout: vi.fn(),
       setArticlePushDirection: vi.fn(),
       setArticleCoverList: vi.fn(),
@@ -211,6 +223,41 @@ vi.mock("@/hooks/useUISettings", async () => {
     }),
   };
 });
+
+vi.mock("@/components/ui/select", () => ({
+  Select: ({
+    ariaLabel,
+    value,
+    onChange,
+    options,
+  }: {
+    ariaLabel?: string;
+    value?: string;
+    onChange?: (value: string) => void;
+    options?: { value: string; label: string }[];
+  }) => {
+    const opts = options ?? [];
+    selectControls.handlers.push({
+      ariaLabel: ariaLabel ?? "",
+      value: value ?? "",
+      options: opts,
+      onChange: onChange ?? (() => {}),
+    });
+    return (
+      <div data-value={value} data-aria-label={ariaLabel}>
+        {opts.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            onClick={() => onChange?.(option.value)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    );
+  },
+}));
 
 vi.mock("@/components/ui/segmented-control", () => ({
   SegmentedControl: ({
@@ -292,6 +339,8 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     updateAppearanceSettings.mockClear();
     appearanceState.data = undefined;
     segmentedControls.handlers.length = 0;
+    selectControls.handlers.length = 0;
+    setComponentRadius.mockClear();
     uiOverride.uiScale = undefined;
     uiOverride.videoLayout = undefined;
     uiOverride.uiFontFamily = undefined;
@@ -1246,5 +1295,34 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     fireEvent.scroll(list);
     expect(screen.getByTestId("appearance-category-arrow-left")).toBeTruthy();
     expect(screen.queryByTestId("appearance-category-arrow-right")).toBeNull();
+  });
+
+  it("形状卡：只显示一个圆角控件、四档可切换；无旧的组件/表单/图标三个旋钮", () => {
+    render(<AppearanceSettings />);
+    // 主题子标签默认就是形状卡所在页
+    const radiusRow = rowOf("appearance_shape.radius");
+    const radiusControls = selectControls.handlers.filter(
+      (handler) => handler.ariaLabel === "appearance_shape.radius",
+    );
+    // 只有一个圆角控件（预览下拉不算在内）
+    expect(radiusControls).toHaveLength(1);
+    const radiusControl = radiusControls[0];
+    expect(radiusControl?.value).toBe("default");
+    expect(radiusControl?.options.map((option) => option.value)).toEqual([
+      "default",
+      "soft",
+      "large",
+      "full",
+    ]);
+
+    fireEvent.click(within(radiusRow).getByText("appearance_shape.radius_soft"));
+    expect(setComponentRadius).toHaveBeenCalledWith("soft");
+
+    // 旧三个旋钮的标签与旧键不再出现在界面上
+    expect(
+      screen.queryByText("appearance_shape.component_radius"),
+    ).toBeNull();
+    expect(screen.queryByText("appearance_shape.field_radius")).toBeNull();
+    expect(screen.queryByText("appearance_shape.icon_radius")).toBeNull();
   });
 });

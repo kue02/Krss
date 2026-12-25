@@ -36,7 +36,7 @@ export function FeedAvatar({
 }: FeedAvatarProps) {
   const [failed, setFailed] = useState(false);
   /**
-   * 12-18：小方块那档的圆角改由 `<html>` 上的 `--ui-icon-radius` 决定（外观里可配，默认 3px）。
+   * 小方块那档的圆角由 `<html>` 上的 `--ui-icon-radius` 决定（外观 → 形状 → 圆角，跟随组件档，兜底 8px）。
    * 圆形那档（社交流头像）保持 `rounded-full` 不受设置影响 —— 它是「形状」不是「圆角」。
    */
   const isCircle = rounded === "circle";
@@ -58,7 +58,7 @@ export function FeedAvatar({
         style={{
           width: size,
           height: size,
-          ...(isCircle ? null : { borderRadius: "var(--ui-icon-radius, 3px)" }),
+          ...(isCircle ? null : { borderRadius: "var(--ui-icon-radius, 8px)" }),
         }}
       />
     );
@@ -70,7 +70,7 @@ export function FeedAvatar({
       style={{
         width: size,
         height: size,
-        ...(isCircle ? null : { borderRadius: "var(--ui-icon-radius, 3px)" }),
+        ...(isCircle ? null : { borderRadius: "var(--ui-icon-radius, 8px)" }),
       }}
     />
   );
