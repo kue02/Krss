@@ -246,9 +246,11 @@ func (s *favoriteService) clearExpiredCooldown(ctx context.Context, source strin
 }
 
 // syncAccountsProgressive 是 B站/知乎 的渐进式同步入口：
-// 每个收藏夹/列表只刷新第一页并持久化分页游标；旧页不重复拉，等用户点开收藏夹/滚到底部时再续拉。
+// 首次发现全部范围后先拉每个范围首页，剩余页交给后台补齐任务自动、限速、可断点续拉；
+// 已经完整缓存的收藏夹后续同步只刷新首页，按新增/总数变化决定是否只重扫这个发生变化的收藏夹。
 // 所有拉到的条目元数据、正文与范围进度都落库，后续同步直接复用本地缓存。
 func (s *favoriteService) syncAccountsProgressive(ctx context.Context, source, targetAccountID string, cookieAccounts []SiteCookieAccount, publicForSource []FavoritePublicAccount, adapter favoriteProgressiveAdapter) FavoriteSyncResult {
+	defer s.triggerAutoBackfill()
 	result := FavoriteSyncResult{Source: source}
 	state := s.getSyncState(ctx, source)
 	persistState := targetAccountID == ""
@@ -378,7 +380,7 @@ func (s *favoriteService) syncAccountsProgressive(ctx context.Context, source, t
 					if ok && successCount > 0 {
 						successCount--
 					}
-					s.cleanupAccountScopes(ctx, source, account.ID)
+					_, _ = s.repo.DeleteAccountData(ctx, source, account.ID)
 					warnings = append(warnings, "公开来源「"+label+"」在同步期间被删除，本次已跳过清理")
 					if successCount == 0 && targetAccountID == "" {
 						result.Error = ErrFavoritePublicAccountNotFound.Error()
@@ -473,7 +475,7 @@ func (s *favoriteService) syncAccountScopes(ctx context.Context, run *progressiv
 	seen := make(map[string]bool, len(list.Scopes))
 	cleanupAllowed := list.Complete
 	pageFailures := make([]string, 0)
-	for _, scope := range list.Scopes {
+	for idx, scope := range list.Scopes {
 		external := strings.TrimSpace(scope.ExternalKey)
 		if external == "" {
 			external = strings.TrimSpace(scope.ScopeKey)
@@ -484,10 +486,20 @@ func (s *favoriteService) syncAccountScopes(ctx context.Context, run *progressiv
 		scope.AccountKey = accountKey
 		seen[scope.ScopeKey] = true
 		prev, hasPrev := prevByKey[scope.ScopeKey]
-		_, pageErr := s.syncScopeHead(ctx, run, access, accountKey, scope, prev, hasPrev, now, 0, seen, prevByKey, &outcome)
+		var pageErr error
+		if hasPrev && !prev.HasMore {
+			// 已经完整缓存过的范围：只刷新首页核对新增/删除，确实发生变化时才重扫这个收藏夹。
+			_, pageErr = s.syncScopeIncremental(ctx, run, access, accountKey, scope, prev, now, 0, seen, prevByKey, &outcome)
+		} else {
+			// 新范围/首拉尚未补齐的范围：先拉首页并保留持久化游标，剩余页交给后台补齐任务。
+			_, pageErr = s.syncScopeHead(ctx, run, access, accountKey, scope, prev, hasPrev, now, 0, seen, prevByKey, &outcome)
+		}
 		if pageErr != nil {
 			if errors.Is(pageErr, ErrFavoriteRiskControl) {
 				outcome.FirstPageError = pageErr
+				// 风控会中断后续收藏夹的首页抓取，但平台已经返回了完整范围清单；
+				// 先把剩余范围落库，第一栏的收藏夹列表才不会缺夹，点开冷却结束后再续拉。
+				s.persistUnsyncedScopes(ctx, run.source, accountKey, list.Scopes[idx+1:], seen, prevByKey, now)
 				return outcome
 			}
 			if outcome.FirstPageError == nil {
@@ -557,6 +569,43 @@ func (s *favoriteService) syncAccountScopes(ctx context.Context, run *progressiv
 		}
 	}
 	return outcome
+}
+
+func (s *favoriteService) persistUnsyncedScopes(ctx context.Context, source, accountKey string, scopes []model.FavoriteScope, seen map[string]bool, prevByKey map[string]model.FavoriteScope, now time.Time) {
+	for _, scope := range scopes {
+		external := strings.TrimSpace(scope.ExternalKey)
+		if external == "" {
+			external = strings.TrimSpace(scope.ScopeKey)
+		}
+		scope.ExternalKey = external
+		scope.ScopeKey = favoriteScopeKey(accountKey, scope.Kind, external)
+		if seen[scope.ScopeKey] {
+			continue
+		}
+		seen[scope.ScopeKey] = true
+		if _, ok := prevByKey[scope.ScopeKey]; ok {
+			// 已有范围本轮还没轮到就被风控打断：必须原样保留它的 Total/Meta/游标/同步时间，
+			// 不能提前写入平台最新 Total 或覆盖 Meta，否则下次增量同步会以为总数没变而漏掉深层增删。
+			// 这里只把范围标进 seen，防止后续清理误删。
+			continue
+		}
+		scope.Source = source
+		scope.AccountKey = accountKey
+		scope.Loaded = 0
+		scope.LastError = ""
+		if strings.TrimSpace(scope.NextCursor) == "" {
+			scope.NextCursor = firstScopeCursor(scope.Kind)
+		}
+		// 平台已返回但尚未拉到首页的范围：交给后台补齐任务续拉（即使平台没给总数，
+		// 也要从第一页开始判断该范围是否为空）。
+		scope.HasMore = true
+		if scope.CreatedAt.IsZero() {
+			scope.CreatedAt = now
+		}
+		scope.SyncedAt = &now
+		scope.UpdatedAt = now
+		_, _ = s.repo.UpsertScope(ctx, scope)
+	}
 }
 
 type bilibiliScopeMetaLite struct {
@@ -987,7 +1036,14 @@ func (s *favoriteService) syncScopeHead(
 				child.NextCursor = firstScopeCursor(child.Kind)
 			}
 			prevChild, hasPrevChild := prevByKey[child.ScopeKey]
-			if _, childErr := s.syncScopeHead(ctx, run, access, accountKey, child, prevChild, hasPrevChild, now, depth+1, seen, prevByKey, outcome); childErr != nil {
+			var childErr error
+			if hasPrevChild && !prevChild.HasMore {
+				// 父夹尚未补齐（或重新走 head）时，已完整缓存的子合集同样走增量核对，避免只补首页不清理取消项。
+				_, childErr = s.syncScopeIncremental(ctx, run, access, accountKey, child, prevChild, now, depth+1, seen, prevByKey, outcome)
+			} else {
+				_, childErr = s.syncScopeHead(ctx, run, access, accountKey, child, prevChild, hasPrevChild, now, depth+1, seen, prevByKey, outcome)
+			}
+			if childErr != nil {
 				if errors.Is(childErr, ErrFavoriteRiskControl) {
 					return saved, childErr
 				}
@@ -1185,19 +1241,6 @@ func (s *favoriteService) pruneLegacyPublicForAccount(ctx context.Context, sourc
 	return int(pruned)
 }
 
-func (s *favoriteService) cleanupAccountScopes(ctx context.Context, source, accountKey string) {
-	scopes, err := s.repo.ListScopes(ctx, source, accountKey)
-	if err != nil || len(scopes) == 0 {
-		return
-	}
-	ids := make([]int64, 0, len(scopes))
-	for _, scope := range scopes {
-		_, _ = s.repo.DeleteFavoritesForScope(ctx, source, accountKey, scope.ScopeKey)
-		ids = append(ids, scope.ID)
-	}
-	_ = s.repo.DeleteScopes(ctx, ids)
-}
-
 func (s *favoriteService) findProgressiveAccess(ctx context.Context, scope model.FavoriteScope) (favoriteScopeAccess, error) {
 	switch scope.Kind {
 	case model.FavoriteScopeKindBilibiliFolder, model.FavoriteScopeKindBilibiliSeason,
@@ -1235,7 +1278,14 @@ func (s *favoriteService) findProgressiveAccess(ctx context.Context, scope model
 }
 
 // LoadMoreScope 按持久化游标继续拉取某个收藏夹/列表的下一页并入库。
+// 用户主动点开/继续加载某个范围时把它标为后台补齐的优先范围；后台任务随后会优先把该范围补齐。
 func (s *favoriteService) LoadMoreScope(ctx context.Context, scopeID int64) (FavoriteScopeLoadResult, error) {
+	result, err := s.loadMoreScope(ctx, scopeID, true)
+	s.triggerAutoBackfill()
+	return result, err
+}
+
+func (s *favoriteService) loadMoreScope(ctx context.Context, scopeID int64, prioritize bool) (FavoriteScopeLoadResult, error) {
 	initial, err := s.repo.GetScopeByID(ctx, scopeID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1261,25 +1311,43 @@ func (s *favoriteService) LoadMoreScope(ctx context.Context, scopeID int64) (Fav
 	if scope.Kind == model.FavoriteScopeKindPublicFeed {
 		return FavoriteScopeLoadResult{}, fmt.Errorf("%w: 公开来源没有可继续翻页的游标", ErrFavoriteScopeNotFound)
 	}
+	if scope.HasMore && prioritize {
+		s.setPriorityScope(scopeID)
+	}
 	now := s.now()
 	state := s.getSyncState(ctx, scope.Source)
 	if state.CooldownUntil != nil && state.CooldownUntil.After(now) {
 		return FavoriteScopeLoadResult{}, progressiveCooldownError(*state.CooldownUntil, now)
 	}
 	if !scope.HasMore {
+		s.clearPriorityScope(scopeID)
 		progress := favoriteScopeProgress(scope, nil)
 		return FavoriteScopeLoadResult{Scope: progress}, nil
 	}
 	access, err := s.findProgressiveAccess(ctx, scope)
 	if err != nil {
+		// 账号已删除/未配置等早期错误也要落到范围状态里：界面据此展示错误并停止轮询，
+		// 后台任务下一轮也会跳过该坏范围。
+		s.clearPriorityScope(scopeID)
+		scope.LastError = err.Error()
+		scope.UpdatedAt = now
+		if saved, saveErr := s.repo.UpsertScope(ctx, scope); saveErr == nil {
+			scope = saved
+		}
 		return FavoriteScopeLoadResult{}, err
 	}
 	existing, err := s.repo.ListSavedAt(ctx, scope.Source)
 	if err != nil {
+		scope.LastError = err.Error()
+		scope.UpdatedAt = now
+		_, _ = s.repo.UpsertScope(ctx, scope)
 		return FavoriteScopeLoadResult{}, fmt.Errorf("读取本收藏失败: %w", err)
 	}
 	existingURLIndex, err := s.repo.ListURLIndex(ctx, scope.Source)
 	if err != nil {
+		scope.LastError = err.Error()
+		scope.UpdatedAt = now
+		_, _ = s.repo.UpsertScope(ctx, scope)
 		return FavoriteScopeLoadResult{}, fmt.Errorf("读取本收藏链接索引失败: %w", err)
 	}
 	urlToID := make(map[string]string, len(existingURLIndex))
@@ -1382,7 +1450,14 @@ func (s *favoriteService) LoadMoreScope(ctx context.Context, scopeID int64) (Fav
 					child.NextCursor = firstScopeCursor(child.Kind)
 				}
 				prevChild, hasPrevChild := prevByKey[child.ScopeKey]
-				if _, childErr := s.syncScopeHead(ctx, run, access, scope.AccountKey, child, prevChild, hasPrevChild, now, 1, seen, prevByKey, childOutcome); childErr != nil {
+				var childErr error
+				if hasPrevChild && !prevChild.HasMore {
+					// 已经完整缓存的子合集只刷新首页核对变化，变了才重扫该合集。
+					_, childErr = s.syncScopeIncremental(ctx, run, access, scope.AccountKey, child, prevChild, now, 1, seen, prevByKey, childOutcome)
+				} else {
+					_, childErr = s.syncScopeHead(ctx, run, access, scope.AccountKey, child, prevChild, hasPrevChild, now, 1, seen, prevByKey, childOutcome)
+				}
+				if childErr != nil {
 					if errors.Is(childErr, ErrFavoriteRiskControl) {
 						until := s.markRiskCooldown(ctx, scope.Source, now)
 						return FavoriteScopeLoadResult{}, fmt.Errorf("%w: %v", progressiveCooldownError(until, now), childErr)
@@ -1400,6 +1475,9 @@ func (s *favoriteService) LoadMoreScope(ctx context.Context, scopeID int64) (Fav
 	if nextState.CooldownUntil != nil && nextState.CooldownUntil.After(now) {
 		until := *nextState.CooldownUntil
 		cooldown = &until
+	}
+	if !saved.HasMore {
+		s.clearPriorityScope(scopeID)
 	}
 	return FavoriteScopeLoadResult{
 		Scope:     favoriteScopeProgress(saved, cooldown),

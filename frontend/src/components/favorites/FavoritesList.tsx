@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@heroui/react";
-import { ArrowDown, Clock3, LoaderCircle, Play, Settings2, X } from "lucide-react";
+import { Clock3, LoaderCircle, Play, Settings2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   useFavorites,
@@ -28,6 +28,7 @@ import {
 } from "./favorites-meta";
 import {
   cooldownMinutes,
+  hasActiveBackfill,
   hidesScopeTotal,
   nextPendingScope,
   scopeLoadErrorDescriptor,
@@ -82,8 +83,6 @@ export function FavoritesList({
   const [query, setQuery] = useState("");
   const [, setClockTick] = useState(0);
   const loadMoreRef = useRef<HTMLDivElement>(null);
-  const scopeCtaRef = useRef<HTMLDivElement>(null);
-  const userScrolledRef = useRef(false);
   const scopeLoadingRef = useRef(false);
 
   useEffect(() => {
@@ -165,6 +164,29 @@ export function FavoritesList({
     ? scopes.filter((scope) => scope.source === source)
     : scopes;
   const visibleScopeSummary = summarizeScopes(visibleScopes);
+  const visibleCooldownRemaining = cooldownMinutes(
+    visibleScopeSummary.cooldownUntil,
+  );
+  const visibleHasActiveBackfill = hasActiveBackfill(visibleScopes);
+  // 列表还有本地分页时底部进度区要翻完才会出现，这里在顶部持续展示当前范围/全部
+  // 收藏夹的后台缓存进度、冷却或失败重试。
+  const bannerScopes = folder ? selectedScopes : visibleScopes;
+  const bannerSummary = folder ? selectedScopeSummary : visibleScopeSummary;
+  const bannerCooldownRemaining = folder
+    ? cooldownRemaining
+    : visibleCooldownRemaining;
+  const bannerActive = hasActiveBackfill(bannerScopes);
+  const selectedScopeError = selectedScopeSummary.lastError
+    ? (() => {
+        const descriptor = scopeLoadErrorDescriptor(
+          selectedScopeSummary.lastError,
+          15,
+        );
+        return descriptor.minutes
+          ? t(`favorites.${descriptor.key}`, { minutes: descriptor.minutes })
+          : t(`favorites.${descriptor.key}`);
+      })()
+    : "";
 
   // 第一栏的筛选计数来自同一份列表响应（counts / kindCounts 是全局计数，不随筛选变化；
   // folders 只随来源/账号范围变化，不受收藏夹自身筛选影响）。
@@ -212,7 +234,7 @@ export function FavoritesList({
   const handleLoadScope = useCallback(
     async (scope: FavoriteScopeProgress) => {
       if (scopeLoading || scopeLoadingRef.current) return;
-      // 同步锁在首个 await 前置位，避免 mutateAsync 触发重渲染前的一帧内滚轮再次武装自动续拉。
+      // 同步锁在首个 await 前置位，避免 mutateAsync 触发重渲染前的一帧内重复点击并发请求。
       scopeLoadingRef.current = true;
       try {
         const result = await loadMoreScope(scope.id);
@@ -240,13 +262,8 @@ export function FavoritesList({
     [loadMoreScope, scopeLoading, t],
   );
 
-  // 切换收藏夹后重置滚动意图，避免上一个收藏夹的滚动状态误触发新收藏夹的自动续拉。
-  useEffect(() => {
-    userScrolledRef.current = false;
-  }, [selectionKey]);
-
-  // 每次用户主动选中收藏夹后最多自动续拉一页；状态放在筛选 store 里，
-  // 列表因移动/桌面断点切换或路由切换重挂载时不会把同一收藏夹再自动拉一次。
+  // 点开收藏夹时加速拉一页：后台本来就会自动补齐，这里只是让当前选中的范围优先推进；
+  // 状态放在筛选 store 里，列表因移动/桌面断点切换或路由切换重挂载时不会重复加速。
   useEffect(() => {
     if (
       !selectionKey ||
@@ -274,7 +291,7 @@ export function FavoritesList({
     handleLoadScope,
   ]);
 
-  // 冷却倒计时每 30 秒重算一次，过冷却后按钮自动恢复可用。
+  // 冷却倒计时每 30 秒重算一次，过冷却后后台会自动续跑，进度随之更新。
   useEffect(() => {
     if (!selectedScopeSummary.cooldownUntil) return;
     const timer = window.setInterval(() => {
@@ -282,85 +299,6 @@ export function FavoritesList({
     }, 30_000);
     return () => window.clearInterval(timer);
   }, [selectedScopeSummary.cooldownUntil]);
-
-  // 只有用户主动滚动（滚轮、触摸滑动、键盘翻页或拖动滚动条）才允许滚到底自动续拉一页；
-  // 用 scroll 事件会被浏览器内容插入时的滚动锚定再次触发，导致点一次按钮连拉多页。
-  // 续拉进行中忽略滚动意图，避免加载期间多余的滚动在下一次观察器挂载时立刻多拉一页。
-  useEffect(() => {
-    const markUserScroll = () => {
-      if (scopeLoadingRef.current) return;
-      userScrolledRef.current = true;
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key === "ArrowDown" ||
-        event.key === "PageDown" ||
-        event.key === "End" ||
-        event.key === " "
-      ) {
-        markUserScroll();
-      }
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (
-        target instanceof Element &&
-        target.closest("button,a,input,textarea,select,[role='button']")
-      ) {
-        return;
-      }
-      markUserScroll();
-    };
-    window.addEventListener("wheel", markUserScroll, {
-      capture: true,
-      passive: true,
-    });
-    window.addEventListener("touchmove", markUserScroll, {
-      capture: true,
-      passive: true,
-    });
-    window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("pointerdown", onPointerDown, true);
-    return () => {
-      window.removeEventListener("wheel", markUserScroll, true);
-      window.removeEventListener("touchmove", markUserScroll, true);
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("pointerdown", onPointerDown, true);
-    };
-  }, []);
-
-  useEffect(() => {
-    // 本地列表还有下一页时底部渲染的是本地「加载更多」，收藏夹续拉 CTA 尚未挂载；
-    // hasNextPage 翻转为 false 后 CTA 才出现，所以必须把它放进依赖里重新挂观察器。
-    if (hasNextPage) return;
-    const node = scopeCtaRef.current;
-    if (
-      !node ||
-      !pendingScope ||
-      !canLoadScope ||
-      scopeCooling ||
-      scopeLoading
-    ) {
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries[0]?.isIntersecting || !userScrolledRef.current) return;
-        userScrolledRef.current = false;
-        void handleLoadScope(pendingScope);
-      },
-      { rootMargin: "120px" },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [
-    hasNextPage,
-    pendingScope,
-    canLoadScope,
-    scopeCooling,
-    scopeLoading,
-    handleLoadScope,
-  ]);
 
   const handleSync = () => {
     if (configuredCount === 0) {
@@ -473,6 +411,70 @@ export function FavoritesList({
           isMobile && "pb-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))]",
         )}
       >
+        {hasNextPage &&
+          kind === null &&
+          query === "" &&
+          !isLoading &&
+          !isError &&
+          bannerSummary.hasMore && (
+            <div
+              className="mx-3 mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-secondary/45 px-3 py-2 text-[0.6875rem] leading-relaxed text-muted-foreground"
+              data-testid="favorites-scope-banner"
+            >
+              {bannerCooldownRemaining > 0 && !bannerActive ? (
+                <span
+                  className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-300"
+                  data-testid="favorites-scope-cooldown"
+                >
+                  <Clock3 className="size-3.5 shrink-0" />
+                  {t("favorites.scope_cooldown", {
+                    minutes: bannerCooldownRemaining,
+                  })}
+                </span>
+              ) : bannerActive ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <LoaderCircle className="size-3.5 shrink-0 animate-spin" />
+                  {t("favorites.scope_backfilling")}
+                </span>
+              ) : folder && selectedScopeError ? (
+                <>
+                  <span className="text-red-600 dark:text-red-300">
+                    {selectedScopeError}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    isDisabled={scopeLoading}
+                    data-testid="favorites-scope-retry-button"
+                    onPress={() => {
+                      if (pendingScope) void handleLoadScope(pendingScope);
+                    }}
+                    className="h-7 rounded-full px-2.5 text-[11px]"
+                  >
+                    {scopeLoading && (
+                      <LoaderCircle className="size-3 animate-spin" />
+                    )}
+                    {t("favorites.scope_retry")}
+                  </Button>
+                </>
+              ) : (
+                <span>{t("favorites.scope_backfill_failed_hint")}</span>
+              )}
+              <span className="tabular-nums">
+                {bannerSummary.total !== null && bannerSummary.total > 0
+                  ? t("favorites.scope_progress", {
+                      loaded: Math.min(
+                        bannerSummary.loaded,
+                        bannerSummary.total,
+                      ),
+                      total: bannerSummary.total,
+                    })
+                  : t("favorites.scope_loaded_count", {
+                      loaded: bannerSummary.loaded,
+                    })}
+              </span>
+            </div>
+          )}
         {isLoading ? (
           <div className="space-y-px" data-testid="favorites-loading">
             {Array.from({ length: 6 }).map((_, index) => (
@@ -522,23 +524,32 @@ export function FavoritesList({
                         minutes: cooldownRemaining,
                       })}
                     </div>
+                  ) : selectedScopeError ? (
+                    <>
+                      <div className="max-w-xs text-xs leading-relaxed text-red-600 dark:text-red-300">
+                        {selectedScopeError}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        isDisabled={scopeLoading}
+                        data-testid="favorites-scope-retry-button"
+                        onPress={() => void handleLoadScope(pendingScope)}
+                      >
+                        {scopeLoading && (
+                          <LoaderCircle className="size-3.5 animate-spin" />
+                        )}
+                        {t("favorites.scope_retry")}
+                      </Button>
+                    </>
                   ) : (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      isDisabled={scopeLoading}
-                      data-testid="favorites-scope-load-button"
-                      onPress={() => void handleLoadScope(pendingScope)}
+                    <div
+                      className="flex items-center gap-1.5 text-xs text-muted-foreground"
+                      data-testid="favorites-scope-backfilling"
                     >
-                      {scopeLoading ? (
-                        <LoaderCircle className="size-3.5 animate-spin" />
-                      ) : (
-                        <ArrowDown className="size-3.5" />
-                      )}
-                      {scopeLoading
-                        ? t("favorites.scope_loading")
-                        : t("favorites.scope_load_more")}
-                    </Button>
+                      <LoaderCircle className="size-3.5 animate-spin" />
+                      {t("favorites.scope_backfilling")}
+                    </div>
                   )
                 )}
                 <Button
@@ -610,7 +621,6 @@ export function FavoritesList({
             )}
             {!hasNextPage && canLoadScope && pendingScope && (
               <div
-                ref={scopeCtaRef}
                 className="flex flex-col items-center gap-2 border-t border-border/40 px-4 py-5"
                 data-testid="favorites-scope-loader"
               >
@@ -639,31 +649,33 @@ export function FavoritesList({
                       minutes: cooldownRemaining,
                     })}
                   </div>
-                ) : (
+                ) : selectedScopeError ? (
                   <>
-                    {selectedScopeSummary.lastError && (
-                      <div className="max-w-md text-center text-[11px] leading-relaxed text-red-600 dark:text-red-300">
-                        {selectedScopeSummary.lastError}
-                      </div>
-                    )}
+                    <div className="max-w-md text-center text-[11px] leading-relaxed text-red-600 dark:text-red-300">
+                      {selectedScopeError}
+                    </div>
                     <Button
                       size="sm"
                       variant="secondary"
                       isDisabled={scopeLoading}
-                      data-testid="favorites-scope-load-button"
+                      data-testid="favorites-scope-retry-button"
                       onPress={() => void handleLoadScope(pendingScope)}
                       className="h-8 rounded-full px-3.5 text-xs"
                     >
-                      {scopeLoading ? (
+                      {scopeLoading && (
                         <LoaderCircle className="size-3.5 animate-spin" />
-                      ) : (
-                        <ArrowDown className="size-3.5" />
                       )}
-                      {scopeLoading
-                        ? t("favorites.scope_loading")
-                        : t("favorites.scope_load_more")}
+                      {t("favorites.scope_retry")}
                     </Button>
                   </>
+                ) : (
+                  <div
+                    className="flex items-center gap-1.5 text-xs text-muted-foreground"
+                    data-testid="favorites-scope-backfilling"
+                  >
+                    <LoaderCircle className="size-3.5 animate-spin" />
+                    {t("favorites.scope_backfilling")}
+                  </div>
                 )}
               </div>
             )}
@@ -673,15 +685,37 @@ export function FavoritesList({
               query === "" &&
               visibleScopeSummary.hasMore && (
                 <div
-                  className="px-4 py-5 text-center text-xs leading-relaxed text-muted-foreground"
+                  className="flex flex-col items-center gap-1.5 px-4 py-5 text-center text-xs leading-relaxed text-muted-foreground"
                   data-testid="favorites-scope-hint"
                 >
-                  {visibleScopeSummary.total !== null &&
-                  visibleScopeSummary.remaining > 0
-                    ? t("favorites.scope_remaining_hint", {
-                        count: visibleScopeSummary.remaining,
-                      })
-                    : t("favorites.scope_more_hint")}
+                  {visibleCooldownRemaining > 0 && !visibleHasActiveBackfill ? (
+                    <div
+                      className="flex items-center gap-1.5 text-amber-600 dark:text-amber-300"
+                      data-testid="favorites-scope-cooldown"
+                    >
+                      <Clock3 className="size-3.5" />
+                      {t("favorites.scope_cooldown", {
+                        minutes: visibleCooldownRemaining,
+                      })}
+                    </div>
+                  ) : visibleHasActiveBackfill ? (
+                    <>
+                      <div className="flex items-center gap-1.5">
+                        <LoaderCircle className="size-3.5 animate-spin" />
+                        {t("favorites.scope_backfilling")}
+                      </div>
+                      <div className="tabular-nums">
+                        {visibleScopeSummary.total !== null &&
+                        visibleScopeSummary.remaining > 0
+                          ? t("favorites.scope_remaining_hint", {
+                              count: visibleScopeSummary.remaining,
+                            })
+                          : t("favorites.scope_more_hint")}
+                      </div>
+                    </>
+                  ) : (
+                    <div>{t("favorites.scope_backfill_failed_hint")}</div>
+                  )}
                 </div>
               )}
           </>

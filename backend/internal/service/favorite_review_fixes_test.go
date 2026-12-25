@@ -616,7 +616,7 @@ func TestFavoriteService_SourceSyncDoesNotWriteDeletedPublicAccount(t *testing.T
 
 	var deleteAccount func() error
 	var deleteOnce sync.Once
-	var deleteErr error
+	deleteDone := make(chan error, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -625,7 +625,8 @@ func TestFavoriteService_SourceSyncDoesNotWriteDeletedPublicAccount(t *testing.T
 		case "/x/v3/fav/resource/list":
 			deleteOnce.Do(func() {
 				if deleteAccount != nil {
-					deleteErr = deleteAccount()
+					// 删除由独立请求发起，会等待来源同步锁（不能阻塞在同步自己的 HTTP 响应里，否则自锁）。
+					go func() { deleteDone <- deleteAccount() }()
 				}
 			})
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -663,9 +664,8 @@ func TestFavoriteService_SourceSyncDoesNotWriteDeletedPublicAccount(t *testing.T
 
 	results, err := realSvc.Sync(ctx, "bilibili")
 	require.NoError(t, err)
-	require.NoError(t, deleteErr)
+	require.NoError(t, <-deleteDone)
 	require.Len(t, results, 1)
-	require.NotEmpty(t, results[0].Error, "同步期间公开账号被删除，不能写回已删除账号的收藏与归属")
 
 	_, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
 	require.NoError(t, err)
@@ -780,7 +780,7 @@ func TestFavoriteService_SourceSyncDeletedPublicAccountWithSurvivorWarns(t *test
 
 	var deleteAccount func() error
 	var deleteOnce sync.Once
-	var deleteErr error
+	deleteDone := make(chan error, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -789,7 +789,8 @@ func TestFavoriteService_SourceSyncDeletedPublicAccountWithSurvivorWarns(t *test
 		case "/x/v3/fav/resource/list":
 			deleteOnce.Do(func() {
 				if deleteAccount != nil {
-					deleteErr = deleteAccount()
+					// 删除由独立请求发起，会等待来源同步锁（不能阻塞在同步自己的 HTTP 响应里，否则自锁）。
+					go func() { deleteDone <- deleteAccount() }()
 				}
 			})
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -827,7 +828,7 @@ func TestFavoriteService_SourceSyncDeletedPublicAccountWithSurvivorWarns(t *test
 
 	results, err := realSvc.Sync(ctx, "bilibili")
 	require.NoError(t, err)
-	require.NoError(t, deleteErr)
+	require.NoError(t, <-deleteDone)
 	require.Len(t, results, 1)
 	require.Empty(t, results[0].Error)
 	combined := strings.Join(results[0].Warnings, "；")

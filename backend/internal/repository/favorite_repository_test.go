@@ -84,9 +84,9 @@ func TestFavoriteRepository_PruneLegacyPublicOutOfScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, removed, "重复清理应幂等")
 
-	removed, err = repo.PruneLegacyPublicOutOfScope(ctx, "zhihu", "pubz", []string{"公开动态"}, "")
+	removed, err = repo.PruneLegacyPublicOutOfScope(ctx, "zhihu", "pubz", nil, "")
 	require.NoError(t, err)
-	require.Equal(t, int64(1), removed)
+	require.Zero(t, removed, "知乎公开动态重新属于公开主页内容，调用方不再传入越界文件夹")
 
 	items, total, err := repo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
 	require.NoError(t, err)
@@ -102,7 +102,7 @@ func TestFavoriteRepository_PruneLegacyPublicOutOfScope(t *testing.T) {
 
 	_, zhihuTotal, err := repo.List(ctx, repository.FavoriteListParams{Source: "zhihu", Limit: 20})
 	require.NoError(t, err)
-	require.Zero(t, zhihuTotal)
+	require.Equal(t, int64(1), zhihuTotal)
 }
 
 func TestFavoriteRepository_ListURLIndexPrefersCookieItem(t *testing.T) {
@@ -194,4 +194,101 @@ func TestFavoriteRepository_DeleteScopesCleansScopeItemLinks(t *testing.T) {
 	var links int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM favorite_scope_items WHERE scope_key = ?`, saved.ScopeKey).Scan(&links))
 	require.Zero(t, links, "删除范围时同步清理归属表，避免悬挂归属保护条目")
+}
+
+func TestFavoriteRepository_ListFoldersIncludesUnloadedScopes(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := repository.NewFavoriteRepository(db)
+	now := time.Now().UTC()
+
+	require.NoError(t, repo.UpsertMany(ctx, []model.Favorite{{
+		Source: "bilibili", SourceItemID: "item-1", Title: "视频", URL: "https://example.com/v1",
+		Folder: "猫猫", SavedAt: now,
+	}}))
+	require.NoError(t, repo.SyncAccountLinks(ctx, "bilibili", []string{"acc1"}, map[string][]string{
+		"item-1": {"acc1"},
+	}))
+	for _, scope := range []model.FavoriteScope{
+		{ScopeKey: "acc1|bilibili_folder|folder:101", Source: "bilibili", AccountKey: "acc1", Kind: model.FavoriteScopeKindBilibiliFolder, ExternalKey: "folder:101", Folder: "猫猫", Title: "猫猫", Total: 20, Loaded: 20, UpdatedAt: now},
+		{ScopeKey: "acc1|bilibili_folder|folder:102", Source: "bilibili", AccountKey: "acc1", Kind: model.FavoriteScopeKindBilibiliFolder, ExternalKey: "folder:102", Folder: "狗狗", Title: "狗狗", Total: 20, Loaded: 0, HasMore: true, NextCursor: "1", UpdatedAt: now},
+		{ScopeKey: "acc1|zhihu_collection|collection:88", Source: "zhihu", AccountKey: "acc1", Kind: model.FavoriteScopeKindZhihuCollection, ExternalKey: "collection:88", Folder: "知乎收藏夹", Title: "知乎收藏夹", Total: 12, Loaded: 0, HasMore: true, NextCursor: "0", UpdatedAt: now},
+		{ScopeKey: "acc1|zhihu_voted|voted", Source: "zhihu", AccountKey: "acc1", Kind: model.FavoriteScopeKindZhihuVoted, ExternalKey: "voted", Folder: "赞同", Title: "赞同", Total: 10, Loaded: 0, HasMore: true, UpdatedAt: now},
+	} {
+		_, err := repo.UpsertScope(ctx, scope)
+		require.NoError(t, err)
+	}
+
+	folders, err := repo.ListFolders(ctx, "", "")
+	require.NoError(t, err)
+	got := map[string]int64{}
+	for _, row := range folders {
+		got[row.Source+":"+row.Folder] = row.Count
+	}
+	require.Equal(t, map[string]int64{
+		"bilibili:猫猫": 1,
+		"bilibili:狗狗": 0,
+		"zhihu:知乎收藏夹": 0,
+	}, got, "未加载/空收藏夹也要出现在分类清单，知乎赞同范围名不能冒充收藏夹行")
+
+	otherAccount, err := repo.ListFolders(ctx, "bilibili", "acc2")
+	require.NoError(t, err)
+	require.Empty(t, otherAccount)
+}
+
+func TestFavoriteRepository_DeleteAccountDataCleansScopesAndExclusiveFavorites(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := repository.NewFavoriteRepository(db)
+	now := time.Now().UTC()
+
+	require.NoError(t, repo.UpsertMany(ctx, []model.Favorite{
+		{Source: "bilibili", SourceItemID: "only", Title: "只属于待删账号", URL: "https://example.com/only", Folder: "猫猫", SavedAt: now},
+		{Source: "bilibili", SourceItemID: "shared", Title: "两个账号都有", URL: "https://example.com/shared", Folder: "猫猫", SavedAt: now},
+		{Source: "bilibili", SourceItemID: "other", Title: "另一个账号", URL: "https://example.com/other", Folder: "狗狗", SavedAt: now},
+	}))
+	require.NoError(t, repo.SyncAccountLinks(ctx, "bilibili", []string{"acc1", "acc2"}, map[string][]string{
+		"only":   {"acc1"},
+		"shared": {"acc1", "acc2"},
+		"other":  {"acc2"},
+	}))
+	scope, err := repo.UpsertScope(ctx, model.FavoriteScope{
+		ScopeKey: "acc1|bilibili_folder|folder:101", Source: "bilibili", AccountKey: "acc1",
+		Kind: model.FavoriteScopeKindBilibiliFolder, ExternalKey: "folder:101",
+		Folder: "猫猫", Title: "猫猫", Total: 2, Loaded: 2, UpdatedAt: now,
+	})
+	require.NoError(t, err)
+	require.NoError(t, repo.AddScopeLinks(ctx, "bilibili", scope.ScopeKey, []string{"only", "shared"}))
+
+	deleted, err := repo.DeleteAccountData(ctx, "bilibili", "acc1")
+	require.NoError(t, err)
+	require.Equal(t, int64(1), deleted, "只删除被删账号独占的条目")
+
+	items, total, err := repo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), total)
+	byID := map[string]model.Favorite{}
+	for _, item := range items {
+		byID[item.SourceItemID] = item
+	}
+	require.NotContains(t, byID, "only")
+	require.Contains(t, byID, "shared")
+	require.Contains(t, byID, "other")
+
+	var scopes, links, acc1Links int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM favorite_scopes WHERE account_key = 'acc1'`).Scan(&scopes))
+	require.Zero(t, scopes)
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM favorite_scope_items WHERE scope_key = ?`, scope.ScopeKey).Scan(&links))
+	require.Zero(t, links)
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM favorite_accounts WHERE account_key = 'acc1'`).Scan(&acc1Links))
+	require.Zero(t, acc1Links)
+
+	remaining, err := repo.ListFolders(ctx, "bilibili", "acc2")
+	require.NoError(t, err)
+	remainingCounts := map[string]int64{}
+	for _, row := range remaining {
+		remainingCounts[row.Folder] = row.Count
+	}
+	require.Equal(t, map[string]int64{"猫猫": 1, "狗狗": 1}, remainingCounts,
+		"已删范围的空行不应残留，acc2 的共享条目仍保留在猫猫")
 }

@@ -17,13 +17,14 @@ import (
 const zhihuScopePageSize = 20
 
 type zhihuScopeMeta struct {
-	CollectionID  string `json:"collectionId,omitempty"`
-	Followed      bool   `json:"followed,omitempty"`
-	Title         string `json:"title,omitempty"`
-	URLToken      string `json:"urlToken,omitempty"`
-	MemberID      string `json:"memberId,omitempty"`
-	VotedEndpoint string `json:"votedEndpoint,omitempty"`
-	SegmentMember string `json:"segmentMember,omitempty"`
+	CollectionID   string `json:"collectionId,omitempty"`
+	Followed       bool   `json:"followed,omitempty"`
+	Title          string `json:"title,omitempty"`
+	URLToken       string `json:"urlToken,omitempty"`
+	MemberID       string `json:"memberId,omitempty"`
+	VotedEndpoint  string `json:"votedEndpoint,omitempty"`
+	SegmentMember  string `json:"segmentMember,omitempty"`
+	LastFullScanAt string `json:"lastFullScanAt,omitempty"`
 }
 
 func (a *zhihuFavoriteAdapter) fetchMeForScopes(ctx context.Context, client *http.Client, cookie string) (string, string, error) {

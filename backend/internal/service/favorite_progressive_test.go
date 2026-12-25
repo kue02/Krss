@@ -410,3 +410,78 @@ func TestFavoriteService_LoadMoreScopeMissing(t *testing.T) {
 	require.Error(t, err)
 	require.True(t, errors.Is(err, service.ErrFavoriteScopeNotFound))
 }
+
+func TestFavoriteService_ProgressivePublicBilibiliRiskAbortPersistsRemainingScopes(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/x/web-interface/card":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"card":{"name":"公开UP","face":"https://i0.hdslb.com/face.jpg"}}}`))
+		case "/x/v3/fav/folder/created/list-all":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"list":[
+				{"id":101,"title":"猫猫","media_count":25},
+				{"id":102,"title":"狗狗","media_count":30},
+				{"id":103,"title":"鸟鸟","media_count":40}
+			]}}`))
+		case "/x/v3/fav/resource/list":
+			if r.URL.Query().Get("media_id") == "102" {
+				w.WriteHeader(http.StatusPreconditionFailed)
+				return
+			}
+			medias := make([]map[string]any, 0, 20)
+			for i := 1; i <= 20; i++ {
+				medias = append(medias, bilibiliMediaJSON(int64(i), "BV1cc411c7m"+strconv.Itoa(i), "视频"+strconv.Itoa(i), int64(1700000200+i)))
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"info":   map[string]any{"title": "猫猫"},
+					"medias": medias, "has_more": true,
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	require.NoError(t, settingsRepo.Set(ctx, "plugin.rsshub.base_url", server.URL))
+
+	svc := service.NewFavoriteService(
+		favRepo, settingsRepo, credService, network.NewClientFactoryForTest(server.Client()),
+	).WithBilibiliAPIBase(server.URL).WithRequestDelay(0).WithCooldownDuration(10 * time.Minute)
+	_, err := svc.AddPublicAccount(ctx, "bilibili", "https://space.bilibili.com/12345", "")
+	require.NoError(t, err)
+
+	results, err := svc.Sync(ctx, "bilibili")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Contains(t, results[0].Error, "风控")
+
+	listed, err := svc.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})
+	require.NoError(t, err)
+	require.Len(t, listed.Scopes, 3, "第二个收藏夹触发风控后，完整清单里还没拉的范围也要落库")
+	byFolder := map[string]service.FavoriteScopeProgress{}
+	for _, scope := range listed.Scopes {
+		byFolder[scope.Folder] = scope
+	}
+	require.Equal(t, 20, byFolder["猫猫"].Loaded)
+	require.Equal(t, 30, byFolder["狗狗"].Total)
+	require.Contains(t, byFolder["狗狗"].LastError, "412")
+	require.Equal(t, 0, byFolder["鸟鸟"].Loaded)
+	require.True(t, byFolder["鸟鸟"].HasMore)
+
+	folders, err := favRepo.ListFolders(ctx, "bilibili", "")
+	require.NoError(t, err)
+	counts := map[string]int64{}
+	for _, row := range folders {
+		counts[row.Folder] = row.Count
+	}
+	require.Equal(t, map[string]int64{"猫猫": 20, "狗狗": 0, "鸟鸟": 0}, counts,
+		"第一栏收藏夹清单应完整显示尚未拉取/风控中断的收藏夹")
+}

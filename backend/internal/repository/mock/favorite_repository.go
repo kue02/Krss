@@ -11,6 +11,7 @@ package mock
 
 import (
 	context "context"
+	sql "database/sql"
 	model "krss/backend/internal/model"
 	repository "krss/backend/internal/repository"
 	reflect "reflect"
@@ -143,6 +144,21 @@ func (m *MockFavoriteRepository) Delete(ctx context.Context, id int64) error {
 func (mr *MockFavoriteRepositoryMockRecorder) Delete(ctx, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Delete", reflect.TypeOf((*MockFavoriteRepository)(nil).Delete), ctx, id)
+}
+
+// DeleteAccountData mocks base method.
+func (m *MockFavoriteRepository) DeleteAccountData(ctx context.Context, source, accountKey string) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteAccountData", ctx, source, accountKey)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteAccountData indicates an expected call of DeleteAccountData.
+func (mr *MockFavoriteRepositoryMockRecorder) DeleteAccountData(ctx, source, accountKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteAccountData", reflect.TypeOf((*MockFavoriteRepository)(nil).DeleteAccountData), ctx, source, accountKey)
 }
 
 // DeleteFavoritesForScope mocks base method.
@@ -439,4 +455,48 @@ func (m *MockFavoriteRepository) UpsertScope(ctx context.Context, scope model.Fa
 func (mr *MockFavoriteRepositoryMockRecorder) UpsertScope(ctx, scope any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertScope", reflect.TypeOf((*MockFavoriteRepository)(nil).UpsertScope), ctx, scope)
+}
+
+// MockfavoriteQueryer is a mock of favoriteQueryer interface.
+type MockfavoriteQueryer struct {
+	ctrl     *gomock.Controller
+	recorder *MockfavoriteQueryerMockRecorder
+	isgomock struct{}
+}
+
+// MockfavoriteQueryerMockRecorder is the mock recorder for MockfavoriteQueryer.
+type MockfavoriteQueryerMockRecorder struct {
+	mock *MockfavoriteQueryer
+}
+
+// NewMockfavoriteQueryer creates a new mock instance.
+func NewMockfavoriteQueryer(ctrl *gomock.Controller) *MockfavoriteQueryer {
+	mock := &MockfavoriteQueryer{ctrl: ctrl}
+	mock.recorder = &MockfavoriteQueryerMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockfavoriteQueryer) EXPECT() *MockfavoriteQueryerMockRecorder {
+	return m.recorder
+}
+
+// QueryContext mocks base method.
+func (m *MockfavoriteQueryer) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, query}
+	for _, a := range args {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "QueryContext", varargs...)
+	ret0, _ := ret[0].(*sql.Rows)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// QueryContext indicates an expected call of QueryContext.
+func (mr *MockfavoriteQueryerMockRecorder) QueryContext(ctx, query any, args ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, query}, args...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "QueryContext", reflect.TypeOf((*MockfavoriteQueryer)(nil).QueryContext), varargs...)
 }

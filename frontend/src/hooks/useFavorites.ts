@@ -24,6 +24,7 @@ import {
 } from "@/api";
 import i18n from "@/i18n";
 import { showToast } from "@/stores/toast-store";
+import { favoriteScopePollingInterval } from "@/components/favorites/favorite-scope-progress";
 import type {
   FavoriteKind,
   FavoriteSource,
@@ -90,6 +91,10 @@ export function useFavorites(params: {
       if (lastPage.items.length === 0 || loaded >= lastPage.total) return undefined;
       return loaded;
     },
+    // 首次同步后的后台补齐会自动逐页落库：还有活跃补齐范围时短间隔刷新进度；
+    // 只有冷却中的范围时放慢到 5 秒，冷却结束后台自动续跑后界面也能跟上。
+    refetchInterval: (query) =>
+      favoriteScopePollingInterval(query.state.data?.pages[0]?.scopes ?? []),
   });
 }
 
@@ -252,7 +257,8 @@ export function useDeleteSiteCredentialAccount() {
       deleteSiteCredentialAccount(site, accountId),
     onSuccess: (cred) => {
       void queryClient.invalidateQueries({ queryKey: ["site-credentials", cred.site] });
-      void queryClient.invalidateQueries({ queryKey: ["favorites", "status"] });
+      // 删除账号会同时清理该账号名下的收藏与收藏夹，列表和收藏夹计数都要重新拉。
+      void queryClient.invalidateQueries({ queryKey: ["favorites"] });
       void queryClient.invalidateQueries({ queryKey: ["pluginSettings"] });
     },
   });
@@ -287,8 +293,8 @@ export function useDeleteFavoritePublicAccount() {
   return useMutation({
     mutationFn: (accountId: string) => deleteFavoritePublicAccount(accountId),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["favorites", "public-accounts"] });
-      void queryClient.invalidateQueries({ queryKey: ["favorites", "status"] });
+      // 删除公开账号会立即清掉它的收藏与范围，前缀失效同时刷新列表、状态与账号列表。
+      void queryClient.invalidateQueries({ queryKey: ["favorites"] });
     },
   });
 }

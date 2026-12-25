@@ -271,17 +271,28 @@ func main() {
 	podcastTranscriptHandler := handler.NewPodcastTranscriptHandler(transcriptService)
 
 	// 站点凭证（B站/知乎/X 共享 Cookie）+ 收藏视图：三个平台各自的「我的收藏」聚合到一处
+	var favoriteService service.FavoriteService
 	siteCredentialService := service.NewSiteCredentialService(settingsRepo,
 		service.WithSiteCredentialPluginHost(pluginHost),
 		service.WithSiteCredentialPluginWriter(pluginService),
 		service.WithSiteProfileResolver(service.NewHTTPSiteProfileResolver(clientFactory)),
+		service.WithSiteCredentialAccountRemoved(func(ctx context.Context, site, accountID string) error {
+			// 删除登录账号 / 退出全部登录时，连带清掉它在收藏视图里的范围与条目。
+			if favoriteService == nil {
+				return nil
+			}
+			_, err := favoriteService.DeleteAccountData(ctx, site, accountID)
+			return err
+		}),
 	)
 	siteCredentialHandler := handler.NewSiteCredentialHandler(siteCredentialService)
 	bilibiliPlayService.SetSiteCredential(siteCredentialService)
 	favoriteRepo := repository.NewFavoriteRepository(dbConn)
-	favoriteService := service.NewFavoriteService(favoriteRepo, settingsRepo, siteCredentialService, clientFactory).
+	favoriteService = service.NewFavoriteService(favoriteRepo, settingsRepo, siteCredentialService, clientFactory).
 		WithReadability(readabilityService).
-		WithAudioResolver(bilibiliPlayService)
+		WithAudioResolver(bilibiliPlayService).
+		// 首次同步后自动后台补齐各收藏夹全部页（限速、风控冷却后自动续跑、重启后按持久化游标续拉）。
+		WithAutoBackfill(backfillCtx)
 	favoriteHandler := handler.NewFavoriteHandler(favoriteService)
 
 	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, aiDecisionHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, themeMarketplaceHandler, podcastTranscriptHandler, siteCredentialHandler, favoriteHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
@@ -315,6 +326,18 @@ func main() {
 		pluginWatchCancel()
 		pluginHost.Stop()
 		cancelBackfill()
+		if waiter, ok := favoriteService.(interface{ WaitAutoBackfill() }); ok {
+			favDone := make(chan struct{})
+			go func() {
+				waiter.WaitAutoBackfill()
+				close(favDone)
+			}()
+			select {
+			case <-favDone:
+			case <-ctx.Done():
+				logger.Warn("favorite auto backfill stop timeout")
+			}
+		}
 
 		// Wait for backfill task to exit within shutdown deadline.
 		backfillDone := make(chan struct{})

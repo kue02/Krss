@@ -409,25 +409,53 @@ func publicProfileFromFeed(source, route string, feed *gofeed.Feed) (SiteProfile
 }
 
 func (s *favoriteService) DeletePublicAccount(ctx context.Context, accountID string) error {
-	s.publicMu.Lock()
-	defer s.publicMu.Unlock()
-	accounts, err := s.loadPublicAccounts(ctx)
+	var removed FavoritePublicAccount
+	// 先在 publicMu 内摘掉账号并落盘，释放 publicMu 后再取来源同步锁清理数据：
+	// 避免与「持来源同步锁 → 读取公开账号」的同步路径形成 ABBA 死锁。
+	err := func() error {
+		s.publicMu.Lock()
+		defer s.publicMu.Unlock()
+		accounts, err := s.loadPublicAccounts(ctx)
+		if err != nil {
+			return err
+		}
+		kept := make([]FavoritePublicAccount, 0, len(accounts))
+		found := false
+		for _, account := range accounts {
+			if account.ID == accountID {
+				found = true
+				removed = account
+				continue
+			}
+			kept = append(kept, account)
+		}
+		if !found {
+			return ErrFavoritePublicAccountNotFound
+		}
+		return s.savePublicAccounts(ctx, kept)
+	}()
 	if err != nil {
 		return err
 	}
-	kept := make([]FavoritePublicAccount, 0, len(accounts))
-	found := false
-	for _, account := range accounts {
-		if account.ID == accountID {
-			found = true
-			continue
-		}
-		kept = append(kept, account)
+	if _, err := s.DeleteAccountData(ctx, removed.Source, removed.ID); err != nil {
+		return fmt.Errorf("清理已删除公开账号的收藏数据失败: %w", err)
 	}
-	if !found {
-		return ErrFavoritePublicAccountNotFound
+	return nil
+}
+
+// DeleteAccountData 删除账号时清理该账号收藏数据。
+// 与整来源同步 / 单账号刷新 / 后台补齐共用来源同步锁，避免「同步或后台页正在写入 →
+// 删除刚清完 → 被写入的收藏和范围又复活」的竞态；删除拿到锁后清理的一定是最终状态。
+func (s *favoriteService) DeleteAccountData(ctx context.Context, source, accountKey string) (int64, error) {
+	accountKey = strings.TrimSpace(accountKey)
+	if accountKey == "" {
+		return 0, nil
 	}
-	return s.savePublicAccounts(ctx, kept)
+	source = strings.TrimSpace(source)
+	mu := s.sourceSyncMutex(source)
+	mu.Lock()
+	defer mu.Unlock()
+	return s.repo.DeleteAccountData(ctx, source, accountKey)
 }
 
 func (s *favoriteService) rssHubConfig(ctx context.Context) (baseURL, accessKey string) {
@@ -777,7 +805,7 @@ func parseZhihuContentLink(raw string) (contentType, contentID, canonical string
 
 // parseZhihuActivityTitle 解析 RSSHub 知乎动态标题「<用户><动作>: <内容标题>」。
 // 动态标题常混入 HTML（<br />、<a ...>），先截掉标签部分再匹配；
-// 支持全部动作词识别，最终由 zhihuActivityFolder 只保留点赞/收藏。
+// 支持全部动作词识别，最终由 zhihuActivityFolder 过滤掉关注/评论等非内容动态。
 func parseZhihuActivityTitle(raw string) (actor, action, title string, ok bool) {
 	plain := strings.TrimSpace(raw)
 	if idx := strings.IndexByte(plain, '<'); idx >= 0 {
@@ -797,27 +825,29 @@ func parseZhihuActivityTitle(raw string) (actor, action, title string, ok bool) 
 	return actor, action, title, true
 }
 
-// zhihuActivityFolder 把知乎公开动态动作映射到收藏夹。
-// 收藏视图的知乎范围只有点赞（赞同）与收藏（含喜欢）；回答、发布、关注、评论等动态一律跳过。
 // legacyPublicOutOfScope 返回旧版本公开账号会拉取、现在已不属于收藏范围的文件夹与条目 ID 前缀。
-// 用于刷新公开账号时清掉遗留的「公开点赞」「公开动态」，即使本次拉取被截断或部分失败也能按口径清理。
+// 用于刷新公开账号时清掉遗留的「公开点赞」，即使本次拉取被截断或部分失败也能按口径清理。
 func legacyPublicOutOfScope(source string) (folders []string, idPrefix string) {
 	switch source {
 	case model.FavoriteSourceBilibili:
 		return []string{"公开点赞"}, "public:bilibili:like:"
-	case model.FavoriteSourceZhihu:
-		return []string{"公开动态"}, ""
 	default:
 		return nil, ""
 	}
 }
 
+// zhihuActivityFolder 把知乎公开动态动作映射到收藏夹。
+// 收藏视图的知乎范围是赞同 / 收藏 / 划线；但公开主页只有 RSSHub 动态 feed，
+// 拿不到独立的赞同/收藏列表，因此公开主页仍需保留回答与发布为「公开动态」，
+// 否则大多数公开账号会完全拉不到数据（与主树一致）。关注/评论等非内容动态跳过。
 func zhihuActivityFolder(action string) (folder string, ok bool) {
 	switch {
 	case strings.Contains(action, "赞同"):
 		return "公开赞同", true
 	case strings.Contains(action, "收藏"), strings.Contains(action, "喜欢"):
 		return "公开收藏", true
+	case strings.Contains(action, "回答"), strings.Contains(action, "发布"):
+		return "公开动态", true
 	default:
 		return "", false
 	}

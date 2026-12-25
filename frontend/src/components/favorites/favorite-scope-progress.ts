@@ -132,6 +132,55 @@ export function cooldownMinutes(
   return Math.max(1, Math.ceil(diff / 60_000));
 }
 
+/** 是否有后台正在自动补齐（未冷却、且不是永久失败）的范围。 */
+export function hasActiveBackfill(
+  scopes: FavoriteScopeProgress[],
+  now = Date.now(),
+): boolean {
+  return scopes.some(
+    (scope) =>
+      scope.hasMore &&
+      cooldownMinutes(scope.cooldownUntil ?? null, now) === 0 &&
+      (!scope.lastError || isCooldownLikeError(scope.lastError)),
+  );
+}
+
+/** 冷却到期后来源仍会带着上一次风控错误文案，但后台会自动重试，这类范围要继续轮询。 */
+function isCooldownLikeError(message: string): boolean {
+  return /冷却|cooldown|风控|rate limit|HTTP\s*(412|403)/i.test(message);
+}
+
+/**
+ * 后台补齐进度轮询间隔：
+ * - 有活跃补齐或冷却到期待重试的范围：1.5 秒刷新进度；
+ * - 只剩冷却中的范围：5 秒慢轮询，冷却结束后台自动续跑后界面也能跟上；
+ * - 只有非风控错误或无剩余：停止轮询。
+ */
+export function favoriteScopePollingInterval(
+  scopes: FavoriteScopeProgress[],
+  now = Date.now(),
+): number | false {
+  let active = false;
+  let cooling = false;
+  for (const scope of scopes) {
+    if (!scope.hasMore) continue;
+    const cooldownUntil = scope.cooldownUntil
+      ? new Date(scope.cooldownUntil).getTime()
+      : 0;
+    if (
+      Number.isFinite(cooldownUntil) &&
+      cooldownUntil > now
+    ) {
+      cooling = true;
+      continue;
+    }
+    if (!scope.lastError || isCooldownLikeError(scope.lastError)) active = true;
+  }
+  if (active) return 1500;
+  if (cooling) return 5000;
+  return false;
+}
+
 /** 从匹配范围里挑出下一次「继续加载」要推进的 scope（按后端返回顺序取第一个还有更多的）。 */
 export function nextPendingScope(
   scopes: FavoriteScopeProgress[],

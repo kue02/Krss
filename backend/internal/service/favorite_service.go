@@ -116,8 +116,11 @@ type FavoriteService interface {
 	ListPublicAccounts(ctx context.Context) ([]FavoritePublicAccount, error)
 	// AddPublicAccount 添加公开主页来源（支持 B站/知乎主页链接或 RSSHub 路由）。
 	AddPublicAccount(ctx context.Context, source, input, label string) (FavoritePublicAccount, error)
-	// DeletePublicAccount 删除公开来源（已同步的收藏条目保留，下次同步按剩余来源清理）。
+	// DeletePublicAccount 删除公开来源，并立即清理它名下的收藏范围与专属条目
+	// （同时被其它账号收藏的条目只解除归属）。
 	DeletePublicAccount(ctx context.Context, accountID string) error
+	// DeleteAccountData 立即清理某个账号名下的收藏数据（删除账号/退出登录时调用）。
+	DeleteAccountData(ctx context.Context, source, accountKey string) (int64, error)
 }
 
 type favoriteSourceDef struct {
@@ -195,6 +198,16 @@ type favoriteService struct {
 	zhihuContentMu  sync.Mutex
 	zhihuContentAPI string
 
+	// 首次同步后的后台全量补齐（限速、可断点续拉、冷却后自动续跑），以及用户点开范围时的优先加速。
+	autoBackfill    bool
+	backfillMu      sync.Mutex
+	backfillRunning bool
+	backfillCtx     context.Context
+	backfillWake    chan struct{}
+	backfillWG      sync.WaitGroup
+	priorityMu      sync.Mutex
+	priorityScopeID int64
+
 	// 公开主页资料 / B站公开收藏夹直连 API 的域名（测试可替换）。
 	bilibiliAPIBase string
 	zhihuAPIBase    string
@@ -217,6 +230,7 @@ func NewFavoriteService(
 		bilibiliAPIBase:  "https://api.bilibili.com",
 		zhihuAPIBase:     "https://www.zhihu.com",
 		cooldownDuration: 15 * time.Minute,
+		backfillWake:     make(chan struct{}, 1),
 	}
 	biliAdapter := NewBilibiliFavoriteAdapter("")
 	zhihuAdapter := NewZhihuFavoriteAdapter("")

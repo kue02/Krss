@@ -170,7 +170,7 @@ func TestFavoriteService_SyncMultiAccountsAndPublicRSSHub(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{"账号一收藏", "账号二收藏", "公开收藏的视频"}, titles)
 
-	// Zhihu 公开动态：只保留赞同/收藏，关注/评论等非收藏动态被过滤；正文与目录信息入库
+	// Zhihu 公开动态：保留赞同/收藏/回答/发布，关注/评论等非内容动态被过滤；正文与目录信息入库
 	zhihuResults, err := svc.Sync(ctx, model.FavoriteSourceZhihu)
 	require.NoError(t, err)
 	require.Len(t, zhihuResults, 1)
@@ -231,7 +231,7 @@ const zhihuContentActivitiesRSS = `<?xml version="1.0" encoding="UTF-8"?>
 </item>
 </channel></rss>`
 
-func TestFavoriteService_ZhihuPublicActivitiesOnlyKeepsVotedAndCollected(t *testing.T) {
+func TestFavoriteService_ZhihuPublicActivitiesKeepsContentActions(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := context.Background()
 	favRepo := repository.NewFavoriteRepository(db)
@@ -256,11 +256,11 @@ func TestFavoriteService_ZhihuPublicActivitiesOnlyKeepsVotedAndCollected(t *test
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	require.Empty(t, results[0].Error)
-	require.Equal(t, 2, results[0].Added, "发布了视频 / 回答了问题 / 关注了问题等动态都不属于点赞/收藏范围")
+	require.Equal(t, 4, results[0].Added, "赞同/收藏/回答/发布保留，关注问题被过滤")
 
 	items, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: model.FavoriteSourceZhihu, Limit: 20})
 	require.NoError(t, err)
-	require.Equal(t, int64(2), total)
+	require.Equal(t, int64(4), total)
 	byURL := map[string]model.Favorite{}
 	for _, item := range items {
 		byURL[item.URL] = item
@@ -274,8 +274,12 @@ func TestFavoriteService_ZhihuPublicActivitiesOnlyKeepsVotedAndCollected(t *test
 	require.True(t, ok)
 	require.Equal(t, "收藏的回答标题", answer.Title)
 	require.Equal(t, "公开收藏", answer.Folder)
-	require.NotContains(t, byURL, "https://www.zhihu.com/pin/2047273333562126434")
-	require.NotContains(t, byURL, "https://www.zhihu.com/question/2103463869909944111/answer/2119426812996605256")
+	video, ok := byURL["https://www.zhihu.com/pin/2047273333562126434"]
+	require.True(t, ok, "公开主页的动态 feed 只有混合内容，发布视频保留为公开动态")
+	require.Equal(t, "公开动态", video.Folder)
+	answered, ok := byURL["https://www.zhihu.com/question/2103463869909944111/answer/2119426812996605256"]
+	require.True(t, ok)
+	require.Equal(t, "公开动态", answered.Folder)
 }
 
 func TestFavoriteService_PublicAccountPartialFailureKeepsLocal(t *testing.T) {
@@ -511,4 +515,45 @@ func TestFavoriteService_TruncatedPublicRefreshStillPrunesLegacyLike(t *testing.
 	require.Len(t, items, 1)
 	require.NotEqual(t, "公开点赞", items[0].Folder)
 	require.Equal(t, "收藏夹A", items[0].Folder)
+}
+
+func TestFavoriteService_DeletePublicAccountImmediatelyCleansItsData(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+	svc := service.NewFavoriteService(favRepo, settingsRepo, credService, nil)
+
+	account, err := svc.AddPublicAccount(ctx, "zhihu", "https://www.zhihu.com/people/sanqidaozhang", "")
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	require.NoError(t, favRepo.UpsertMany(ctx, []model.Favorite{
+		{Source: "zhihu", SourceItemID: "pub-only", Title: "只属于公开账号", URL: "https://example.com/pub-only", SavedAt: now},
+		{Source: "zhihu", SourceItemID: "pub-shared", Title: "公开与登录共享", URL: "https://example.com/pub-shared", SavedAt: now},
+	}))
+	require.NoError(t, favRepo.SyncAccountLinks(ctx, "zhihu", []string{account.ID, "cookie-1"}, map[string][]string{
+		"pub-only":   {account.ID},
+		"pub-shared": {account.ID, "cookie-1"},
+	}))
+	scope, err := favRepo.UpsertScope(ctx, model.FavoriteScope{
+		ScopeKey: account.ID + "|public_feed|rsshub", Source: "zhihu", AccountKey: account.ID,
+		Kind: model.FavoriteScopeKindPublicFeed, ExternalKey: "rsshub", Title: "RSSHub 公开内容",
+		Total: 2, Loaded: 2, UpdatedAt: now,
+	})
+	require.NoError(t, err)
+	require.NoError(t, favRepo.AddScopeLinks(ctx, "zhihu", scope.ScopeKey, []string{"pub-only", "pub-shared"}))
+
+	require.NoError(t, svc.DeletePublicAccount(ctx, account.ID))
+
+	items, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "zhihu", Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), total, "删除公开账号应立即清掉它独占的条目，共享条目保留")
+	require.Equal(t, "pub-shared", items[0].SourceItemID)
+	scopes, err := favRepo.ListScopes(ctx, "zhihu", account.ID)
+	require.NoError(t, err)
+	require.Empty(t, scopes)
+	var links int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM favorite_scope_items WHERE scope_key = ?`, scope.ScopeKey).Scan(&links))
+	require.Zero(t, links)
 }

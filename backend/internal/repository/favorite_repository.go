@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -53,6 +54,9 @@ type FavoriteRepository interface {
 	// DeleteMissingForAccount 只清理「该账号已取消」的条目：source 内不在 keepIDs 且
 	// 没有关联到其他账号的条目才删除，避免单个账号刷新误删其他账号的收藏。
 	DeleteMissingForAccount(ctx context.Context, source, accountKey string, keepIDs []string) (int64, error)
+	// DeleteAccountData 删除账号时立即清理该账号名下的收藏范围、范围条目关联与专属收藏；
+	// 同时被其他账号收藏的条目只解除归属，不删除条目。
+	DeleteAccountData(ctx context.Context, source, accountKey string) (int64, error)
 	// PruneLegacyPublicOutOfScope 清理公开账号名下已不属于收藏范围的历史条目（如 B站「公开点赞」、
 	// 知乎「公开动态」）：即使本次刷新被截断也能按明确的范围口径清掉旧数据；只删仅关联该公开账号
 	// 的条目，与其他账号（如登录态）共享的条目不动，避免误删登录收藏。
@@ -267,18 +271,67 @@ func (r *favoriteRepository) ListFolders(ctx context.Context, source, account st
 	if err != nil {
 		return nil, fmt.Errorf("list favorite folders: %w", err)
 	}
-	defer rows.Close()
 	folders := make([]FavoriteFolderCount, 0)
+	seen := make(map[string]bool)
 	for rows.Next() {
 		var row FavoriteFolderCount
 		if err := rows.Scan(&row.Source, &row.Folder, &row.Count); err != nil {
+			rows.Close()
 			return nil, fmt.Errorf("scan favorite folder: %w", err)
 		}
 		folders = append(folders, row)
+		seen[row.Source+"\x00"+row.Folder] = true
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
 		return nil, fmt.Errorf("iterate favorite folders: %w", err)
 	}
+	rows.Close()
+
+	// 懒加载只拉了各收藏夹首页；还没开始拉（首拉失败/风控冷却）或本来就是空的收藏夹
+	// 没有任何 favorites 行，但范围已发现并入库。这里把 scope 的收藏夹也补进来，
+	// 保证第一栏的「收藏夹」列表完整，点进去再续拉。知乎赞同范围按内容类型拆成
+	// 「赞同的回答/文章…」行，不能直接拿范围名「赞同」当收藏夹行。
+	scopeClauses := []string{"TRIM(folder) <> ''", "kind <> 'zhihu_voted'"}
+	scopeArgs := make([]interface{}, 0, 2)
+	if source != "" {
+		scopeClauses = append(scopeClauses, "source = ?")
+		scopeArgs = append(scopeArgs, source)
+	}
+	if account != "" {
+		scopeClauses = append(scopeClauses, "account_key = ?")
+		scopeArgs = append(scopeArgs, account)
+	}
+	scopeQuery := "SELECT DISTINCT source, folder FROM favorite_scopes WHERE " + strings.Join(scopeClauses, " AND ")
+	scopeRows, err := r.db.QueryContext(ctx, scopeQuery, scopeArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("list favorite scope folders: %w", err)
+	}
+	defer scopeRows.Close()
+	for scopeRows.Next() {
+		var src, folder string
+		if err := scopeRows.Scan(&src, &folder); err != nil {
+			return nil, fmt.Errorf("scan favorite scope folder: %w", err)
+		}
+		key := src + "\x00" + folder
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		folders = append(folders, FavoriteFolderCount{Source: src, Folder: folder, Count: 0})
+	}
+	if err := scopeRows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate favorite scope folders: %w", err)
+	}
+	sort.SliceStable(folders, func(i, j int) bool {
+		if folders[i].Count != folders[j].Count {
+			return folders[i].Count > folders[j].Count
+		}
+		if folders[i].Source != folders[j].Source {
+			return folders[i].Source < folders[j].Source
+		}
+		return folders[i].Folder < folders[j].Folder
+	})
 	return folders, nil
 }
 
@@ -381,6 +434,136 @@ func (r *favoriteRepository) DeleteMissing(ctx context.Context, source string, k
 		return 0, fmt.Errorf("delete missing favorites: %w", err)
 	}
 	deleted, _ := res.RowsAffected()
+	return deleted, nil
+}
+
+func (r *favoriteRepository) DeleteAccountData(ctx context.Context, source, accountKey string) (int64, error) {
+	source = strings.TrimSpace(source)
+	accountKey = strings.TrimSpace(accountKey)
+	if source == "" || accountKey == "" {
+		return 0, nil
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin delete account data: %w", err)
+	}
+	defer tx.Rollback()
+
+	scopeRows, err := tx.QueryContext(ctx, `
+		SELECT scope_key FROM favorite_scopes WHERE source = ? AND account_key = ?
+	`, source, accountKey)
+	if err != nil {
+		return 0, fmt.Errorf("select account scope keys: %w", err)
+	}
+	scopeKeys := make([]string, 0)
+	for scopeRows.Next() {
+		var key string
+		if err := scopeRows.Scan(&key); err != nil {
+			scopeRows.Close()
+			return 0, fmt.Errorf("scan account scope key: %w", err)
+		}
+		if strings.TrimSpace(key) != "" {
+			scopeKeys = append(scopeKeys, key)
+		}
+	}
+	if err := scopeRows.Err(); err != nil {
+		scopeRows.Close()
+		return 0, fmt.Errorf("iterate account scope keys: %w", err)
+	}
+	scopeRows.Close()
+	scopePayload, _ := json.Marshal(scopeKeys)
+
+	candidateRows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT f.id
+		FROM favorites f
+		WHERE f.source = ?
+		  AND (
+			EXISTS (
+				SELECT 1 FROM favorite_accounts fa
+				WHERE fa.favorite_id = f.id AND fa.source = f.source AND fa.account_key = ?
+			)
+			OR f.scope_key IN (SELECT value FROM json_each(?))
+		  )
+	`, source, accountKey, string(scopePayload))
+	if err != nil {
+		return 0, fmt.Errorf("select account favorite ids: %w", err)
+	}
+	candidates := make([]int64, 0)
+	for candidateRows.Next() {
+		var id int64
+		if err := candidateRows.Scan(&id); err != nil {
+			candidateRows.Close()
+			return 0, fmt.Errorf("scan account favorite id: %w", err)
+		}
+		candidates = append(candidates, id)
+	}
+	if err := candidateRows.Err(); err != nil {
+		candidateRows.Close()
+		return 0, fmt.Errorf("iterate account favorite ids: %w", err)
+	}
+	candidateRows.Close()
+
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM favorite_scope_items
+		WHERE source = ? AND scope_key IN (SELECT value FROM json_each(?))
+	`, source, string(scopePayload)); err != nil {
+		return 0, fmt.Errorf("delete account scope links: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM favorite_scopes WHERE source = ? AND account_key = ?
+	`, source, accountKey); err != nil {
+		return 0, fmt.Errorf("delete account scopes: %w", err)
+	}
+	deleted := int64(0)
+	if len(candidates) > 0 {
+		candidatePayload, _ := json.Marshal(candidates)
+		res, err := tx.ExecContext(ctx, `
+			DELETE FROM favorites
+			WHERE source = ?
+			  AND id IN (SELECT value FROM json_each(?))
+			  AND NOT EXISTS (
+				SELECT 1 FROM favorite_accounts other
+				WHERE other.favorite_id = favorites.id
+				  AND other.source = favorites.source
+				  AND other.account_key <> ?
+			  )
+			  AND NOT EXISTS (
+				SELECT 1 FROM favorite_scope_items other_scope
+				WHERE other_scope.favorite_id = favorites.id
+				  AND other_scope.source = favorites.source
+			  )
+		`, source, string(candidatePayload), accountKey)
+		if err != nil {
+			return 0, fmt.Errorf("delete account exclusive favorites: %w", err)
+		}
+		deleted, _ = res.RowsAffected()
+	}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM favorite_accounts WHERE source = ? AND account_key = ?
+	`, source, accountKey); err != nil {
+		return 0, fmt.Errorf("delete account favorite links: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE favorites SET scope_key = ''
+		WHERE source = ? AND scope_key IN (SELECT value FROM json_each(?))
+	`, source, string(scopePayload)); err != nil {
+		return 0, fmt.Errorf("clear removed account scope keys: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM favorite_scope_items
+		WHERE NOT EXISTS (SELECT 1 FROM favorites f WHERE f.id = favorite_scope_items.favorite_id)
+	`); err != nil {
+		return 0, fmt.Errorf("clean orphan scope links: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM favorite_accounts
+		WHERE NOT EXISTS (SELECT 1 FROM favorites f WHERE f.id = favorite_accounts.favorite_id)
+	`); err != nil {
+		return 0, fmt.Errorf("clean orphan account links: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit delete account data: %w", err)
+	}
 	return deleted, nil
 }
 

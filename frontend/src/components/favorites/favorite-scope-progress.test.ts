@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { FavoriteScopeProgress } from "@/types/favorites";
 import {
   cooldownMinutes,
+  favoriteScopePollingInterval,
   folderProgressLabel,
+  hasActiveBackfill,
   hidesScopeTotal,
   nextPendingScope,
   scopeLoadErrorDescriptor,
@@ -178,5 +180,57 @@ describe("favorite-scope-progress 收藏夹进度", () => {
     const third = scope({ id: "3", hasMore: true });
     expect(nextPendingScope([first, second, third])?.id).toBe("2");
     expect(nextPendingScope([first])).toBeNull();
+  });
+
+  it("后台补齐轮询：活跃 1.5s、冷却 5s、永久失败停止，冷却到期仍继续轮询等待自动重试", () => {
+    const now = Date.parse("2026-12-25T10:00:00Z");
+    const future = new Date(now + 60_000).toISOString();
+    expect(favoriteScopePollingInterval([scope()], now)).toBe(1500);
+    expect(hasActiveBackfill([scope()], now)).toBe(true);
+
+    expect(
+      favoriteScopePollingInterval(
+        [scope({ cooldownUntil: future, lastError: "平台风控冷却中" })],
+        now,
+      ),
+    ).toBe(5000);
+    expect(
+      hasActiveBackfill(
+        [scope({ cooldownUntil: future, lastError: "平台风控冷却中" })],
+        now,
+      ),
+    ).toBe(false);
+
+    // 冷却过期但上一条风控错误仍在：后台会自动重试，恢复 1.5s 轮询。
+    expect(
+      favoriteScopePollingInterval(
+        [
+          scope({
+            cooldownUntil: new Date(now - 1000).toISOString(),
+            lastError: "B站接口返回 HTTP 412",
+          }),
+        ],
+        now,
+      ),
+    ).toBe(1500);
+    expect(
+      hasActiveBackfill([scope({ lastError: "B站接口返回 HTTP 412" })], now),
+    ).toBe(true);
+
+    expect(
+      favoriteScopePollingInterval(
+        [scope({ lastError: "B站 Cookie 未登录或已过期" })],
+        now,
+      ),
+    ).toBe(false);
+    expect(
+      favoriteScopePollingInterval([scope({ hasMore: false })], now),
+    ).toBe(false);
+    expect(
+      favoriteScopePollingInterval(
+        [scope({ hasMore: false, lastError: "旧错误" })],
+        now,
+      ),
+    ).toBe(false);
   });
 });
