@@ -213,6 +213,26 @@ describe("SettingsModal 打开时落在哪个 tab", () => {
       expect(labels).toEqual(expected.buttons);
     });
   });
+
+  it("子级 HeroUI AlertDialog 打开时按 Esc 先不关闭设置窗", async () => {
+    const onOpenChange = vi.fn();
+    render(<SettingsModal open onOpenChange={onOpenChange} />);
+    await screen.findByText("tab-general");
+
+    // 模拟设置页内 HeroUI AlertDialog（如清理缓存弹层）portal 到 body 的节点
+    const alertDialog = document.createElement("div");
+    alertDialog.setAttribute("role", "alertdialog");
+    alertDialog.textContent = "清理缓存…";
+    document.body.appendChild(alertDialog);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    alertDialog.remove();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
 });
 
 describe("设置标签分组与顺序", () => {

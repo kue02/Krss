@@ -138,10 +138,17 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
   /**
    * 同理还有 Esc：Radix 的 Escape 处理器只认自己的浮层栈，抽屉不在里面，
    * 于是按一次 Esc 会既关抽屉又关设置 —— 设置里打开的抽屉按 Esc 只该关抽屉。
+   *
+   * 设置页内的 HeroUI AlertDialog（如清理缓存弹层）同样 portal 到 body，
+   * 且 Radix 的 document capture 监听先于 React Aria 的弹层键盘处理触发；
+   * 检测到有 alertdialog 开着时也拦住设置窗，让 Esc 只由弹层自己消费。
    */
   const guardEscape = React.useCallback(
     (event: KeyboardEvent) => {
-      if (childOverlayOpen) event.preventDefault();
+      const hasAlertDialog =
+        typeof document !== "undefined" &&
+        document.querySelector('[role="alertdialog"]') !== null;
+      if (childOverlayOpen || hasAlertDialog) event.preventDefault();
     },
     [childOverlayOpen],
   );
