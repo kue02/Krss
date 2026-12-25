@@ -174,7 +174,7 @@
     <span class="dot"></span>
     <span>草图 A · 筛选清单</span>
     <span class="spacer"></span>
-    <span class="tnum">2026-12-25 · 第一批已拍板 · 子树实施</span>
+    <span class="tnum">2026-12-25 · 第一 / 二批已拍板 · 子树实施</span>
   </div>
 
   <h1>先筛选：哪些删、哪些并、哪些收起来</h1>
@@ -185,7 +185,7 @@
   </p>
 
   <div class="decision" id="decision">
-    <div class="dh"><span class="tag ok">k 已拍板</span><b>第一批 · 本轮实施（2026-12-25）</b><span>实现基线 <code>c74d9faf</code> · 隔离子树</span></div>
+    <div class="dh"><span class="tag ok">k 已拍板</span><b>第一 / 二批 · 已实施（2026-12-25）</b><span>第一批基线 <code>c74d9faf</code> · 第二批基线 <code>de91e9b5</code> · 隔离子树</span></div>
     <ul>
       <li><span class="strike">通知视图只留新样式：删旧样式全套、顶栏 / 移动端切换入口、<code>notificationCardStyle</code>、通知「长贴自动展开」与「折叠行数」；<b>正文显示位置保留并并入新样式</b>（时间轴与卡片流都支持卡片内 / 悬停浮块两档）</span></li>
       <li><span class="strike">「预载并发数」统一固定为 <b>5</b> 后删除设置项（默认值 / 回退值 / 预载与列表翻译并发全部统一为 5）</span></li>
@@ -193,10 +193,16 @@
       <li><span class="tag keep">未改 · 保留</span> 「代码块行号 / 引文样式 / 第一栏订阅外观 / 实验性设置 ×5」全部保留不动</li>
       <li><span class="strike">合并「订阅」+「文件夹」为「订阅与文件夹」标签，顶部分段切换「订阅源 / 文件夹」；旧 <code>feeds</code> / <code>folders</code> 深链落到对应分段</span></li>
       <li><span class="strike">合并「按来源覆盖」+「域名代理规则」为同一张「代理规则」卡（按来源覆盖入口 + 域名规则列表 + 添加规则）</span></li>
+      <li><span class="strike"><b>第二批</b> · 外观 5188px 单页 → 3 个子标签「主题 / 阅读 / 视图」，顶部全宽分段切换</span></li>
+      <li><span class="strike"><b>第二批</b> · 按视图设置：6 张堆叠卡 → 视图分段条 + 单面板 +「更多细节」折叠（默认收起）；通知「正文显示位置」放在常驻行，不埋进细节</span></li>
+      <li><span class="strike"><b>第二批</b> · 分类视图 / 文章工具栏 → 一行入口弹层编辑；移动端样式 → 阅读子标签内折叠卡（默认收起）</span></li>
+      <li><span class="strike"><b>第二批</b> · 图二 4 个保留项落位：代码块行号 / 引文样式 / 第一栏订阅外观 → 外观 · 阅读；实验性设置 ×5 → 高级原位（减少动态效果也留在阅读）</span></li>
+      <li><span class="tag pending">未做 · 待拍板</span> 通用 · 高级 / AI / 网络 / 高级 / 数据 收拢、数据控制 + 关于合并、侧栏 9 标签分组；圆角三合一、视图切换合并、清理缓存 5 → 1</li>
     </ul>
     <div class="legend">
       <span class="lg"><span class="tag del">删除 · 已确认</span> 已拍板删除 / 已实施，原文画删除线</span>
-      <span class="lg"><span class="tag ok">已确认</span> 已拍板合并 / 调整并改完，原文画删除线</span>
+      <span class="lg"><span class="tag ok">已确认 / 已实施</span> 已拍板合并 / 调整 / 收拢并改完（含第二批），原文画删除线</span>
+      <span class="lg"><span class="tag keep">保留 · 已落位</span> 图二拍板保留的项单列一块，原文画删除线表示已归位（不删除）</span>
       <span class="lg"><span class="tag keep">保留</span> 保留不动，不画线</span>
       <span class="lg"><span class="tag pending">待拍板</span> 未拍板或后续批次，保持原样不画线</span>
     </div>
@@ -208,16 +214,16 @@
       <div class="lbl">已确认并实施：订阅 + 文件夹合并；数据控制 + 关于合并、侧栏分组标题待拍板</div>
     </div>
     <div class="stat">
-      <div class="num tnum">5188<small>px → 3 屏</small></div>
-      <div class="lbl">外观页 7 屏长滚，拆成「主题 / 阅读 / 视图」三个子标签</div>
+      <div class="num tnum">5188<small>px → 3 子标签</small></div>
+      <div class="lbl">第二批已实施：外观拆成「主题 / 阅读 / 视图」；按视图设置 6 卡 → 视图分段条 + 单面板 +「更多细节」折叠</div>
     </div>
     <div class="stat">
       <div class="num tnum">4<small>项删除（已拍板）</small></div>
-      <div class="lbl">通知旧样式专属 3 项（顶栏切换入口 · 长贴自动展开 · 折叠行数）+ 预载并发数（改 5 后删）；其余删除项待拍板</div>
+      <div class="lbl">通知旧样式专属 3 项（顶栏切换入口 · 长贴自动展开 · 折叠行数）+ 预载并发数（改 5 后删）；图二 4 个保留项已落位（见保留块），其余删除项待拍板</div>
     </div>
     <div class="stat">
       <div class="num tnum">6 → 2<small>组已确认合并</small></div>
-      <div class="lbl">已确认：订阅 + 文件夹、代理规则；其余 4 组合并与 8 处收拢待拍板</div>
+      <div class="lbl">已实施：订阅 + 文件夹、代理规则；收拢已实施外观三子标签、按视图单面板、分类视图 / 文章工具栏 / 移动端样式 3 处；其余合并与收拢待拍板</div>
     </div>
   </div>
 
@@ -239,7 +245,7 @@
         <tr>
           <td><span class="strike">外观 → 通知 → 正文显示位置</span><span class="sub strike">卡片内 / 悬停浮块</span></td>
           <td class="dim">原仅旧样式生效</td>
-          <td><span class="tag ok">已改完 · 并入新样式</span> <code>notificationBodyOnHover</code> 不删；已解除新样式禁用，时间轴与卡片流都支持「卡片内 / 悬停浮块」两档，触屏沿用 inline 兜底；设置行仍在「外观 → 通知」原位；新样式默认观感（标题 + 一句话摘要 + 展开箭头）不变</td>
+          <td><span class="tag ok">已改完 · 并入新样式</span> <code>notificationBodyOnHover</code> 不删；已解除新样式禁用，时间轴与卡片流都支持「卡片内 / 悬停浮块」两档，触屏沿用 inline 兜底；<b>第二批落位：外观 → 视图 → 按视图设置 → 通知面板常驻行</b>（不埋进「更多细节」）；新样式默认观感（标题 + 一句话摘要 + 展开箭头）不变</td>
         </tr>
         <tr>
           <td><span class="strike">外观 → 通知 → 长贴自动展开</span></td>
@@ -252,9 +258,9 @@
           <td><span class="tag del">删除 · 已确认</span> 已实施：删除通知专属 <code>timelineCollapseByView.notification</code> 行与值（该键仅通知使用，整套清理）；新样式只有“标题折叠 ↔ 全文展开”一档</td>
         </tr>
         <tr>
-          <td>外观 → 通知 → 布局 / 单列卡片 / 已读判定</td>
+          <td><span class="strike">外观 → 通知 → 布局 / 单列卡片 / 已读判定</span></td>
           <td class="dim">时间轴与卡片流都支持新样式</td>
-          <td><span class="tag keep">保留</span> 原样保留、<b>本轮不挪位置</b>；时间粒度、时间基准也保持原位，「通知细节」收拢属后续待拍板项</td>
+          <td><span class="tag ok">已实施 · 第二批收拢</span> 布局 / 单列卡片 / 正文显示位置 / 已读判定 → 通知面板常驻行；时间粒度、时间基准 → 「更多细节」折叠</td>
         </tr>
       </tbody>
     </table>
@@ -276,21 +282,34 @@
       <tbody>
         <tr><td><span class="strike">预载并发数</span><span class="sub"><span class="tag del">删除 · 已确认</span> 改为 5 后删</span></td><td class="dim">外观 · 性能与动效</td><td>1/2/3/5 四档纯调优；默认 3 已适配多数网络</td><td class="dim">固定为 5 后删除设置项<span class="sub">已拍板（原草拟「固定 3，不再暴露」已弃用）：默认 / fallback / 预载 / 列表翻译统一 5</span></td></tr>
         <tr><td><span class="strike">减少动态效果</span><span class="sub"><span class="tag ok">已改完 · 保留开关 + 下线提示</span></span></td><td class="dim">外观 · 性能与动效</td><td>系统 <code>prefers-reduced-motion</code> 已自动跟随（MotionConfig 的 user 档）；k 拍板先保留开关</td><td class="dim">保留开关；上方加提示「将在下一版本中删除，如果你需要就提 Issue 来保留」并附 <code>https://github.com/kue02/Krss/issues</code> 链接</td></tr>
-        <tr><td>代码块行号<span class="sub"><span class="tag keep">保留</span></span></td><td class="dim">外观 · 卡片与列表</td><td>极低频，默认显示行号更利于对照</td><td class="dim">保留不动（k 拍板）</td></tr>
-        <tr><td>引文样式<span class="sub"><span class="tag keep">保留</span> 强调块 / 分割线 / 卡片</span></td><td class="dim">外观 · 卡片与列表</td><td>低频装饰，三种差异很小</td><td class="dim">保留不动（k 拍板）</td></tr>
-        <tr><td>第一栏订阅外观<span class="sub"><span class="tag keep">保留</span> 默认 / 名称 + @源站</span></td><td class="dim">外观 · 卡片与列表</td><td>低频；默认只显示名称最干净</td><td class="dim">保留不动（k 拍板）</td></tr>
-        <tr><td>实验性设置 ×5<span class="sub"><span class="tag keep">保留</span> 总开关 + 悬停正文 / 缩略图列表 / 悬停大图 / 照片墙</span></td><td class="dim">高级</td><td>四个实验布局都已稳定在用，不该再用第二层开关隐藏入口</td><td class="dim">×5 全部保留不动（k 拍板）</td></tr>
       </tbody>
     </table>
     </div>
     <p class="note">
-      本轮实际只删除「预载并发数」（固定为 5）一项；「减少动态效果」保留并加下线提示，因此外观里的
-      <b>「性能与动效」组仍然存在，只少 1 行，并非整组消失</b>。其余草拟清理项（无 UI 死键）<b>尚未实施、待拍板</b>：
+      本轮实际只删除「预载并发数」（固定为 5）一项；「减少动态效果」保留并加下线提示（第二批后位于「外观 · 阅读」的性能与动效组），因此
+      <b>「性能与动效」组仍然存在，只少 1 行，并非整组消失</b>。图二 4 个保留项已从本表移出，单列在下方「已拍板 · 保留并落位」块中（均不删除）。其余草拟清理项（无 UI 死键）<b>尚未实施、待拍板</b>：
       <code>entryPrefetch</code>、<code>inoreaderSplitterAutoOff / PromptShown</code>、<code>splitterAutoHide / splitterVisibleByView</code>、
       <code>scrollReadDeferRemoval</code>、<code>ttsVoiceSource</code>，以及已迁移到「按视图已读判定」后残留的
       <code>videoMarkReadOnFinish / podcastMarkReadOnFinish / scrollReadByView / scrollReadTimingByView</code>；
       顺带修正过期文案 <code>hover_multi_scope</code>（还写着“文章视图 · 悬停大图”）与未使用的 <code>unread_style_dot</code>。
     </p>
+  </section>
+
+  <section id="keep-placed">
+    <h2>已拍板 · 保留并落位（图二 4 项）</h2>
+    <p class="sec-desc">k 拍板这 4 组<b>全部保留不删</b>，并授权由实施方决定放哪儿。第二批按信息归属落位如下；原文画删除线仅表示「已处理 · 已归位」，不是删除。</p>
+    <div class="table-scroll">
+    <table>
+      <thead><tr><th style="width:28%">保留项（图二）</th><th style="width:20%">处理</th><th>第二批落位</th></tr></thead>
+      <tbody>
+        <tr><td><span class="strike">代码块行号</span><span class="sub"><span class="tag keep">保留 · 已落位</span> 原：外观 · 卡片与列表</span></td><td class="dim">保留</td><td><b>外观 · 阅读</b> → 列表与卡片组原位保留（<code>showLineNumbers</code> 不动）</td></tr>
+        <tr><td><span class="strike">引文样式</span><span class="sub"><span class="tag keep">保留 · 已落位</span> 强调块 / 分割线 / 卡片</span></td><td class="dim">保留</td><td><b>外观 · 阅读</b> → 列表与卡片组原位保留（<code>quoteStyle</code> 不动）</td></tr>
+        <tr><td><span class="strike">第一栏订阅外观</span><span class="sub"><span class="tag keep">保留 · 已落位</span> 默认 / 名称 + @源站</span></td><td class="dim">保留</td><td><b>外观 · 阅读</b> → 列表与卡片组，与未读标记 / 内容区背景同组（<code>sidebarFeedAppearance</code> 不动）</td></tr>
+        <tr><td><span class="strike">实验性设置 ×5</span><span class="sub"><span class="tag keep">保留 · 已落位</span> 总开关 + 悬停正文 / 缩略图列表 / 悬停大图 / 照片墙</span></td><td class="dim">保留</td><td><b>高级标签原位不动</b>；实验开关门控语义原样保留（不放开、不改逻辑）</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="note">「减少动态效果」不在图二 4 项内，但第一批已拍板保留开关 + 下线提示；第二批后仍留在<b>外观 · 阅读</b>的「性能与动效」组原位。</p>
   </section>
 
   <section>
@@ -301,12 +320,12 @@
       <thead><tr><th style="width:26%">合并前</th><th style="width:8%"></th><th>合并后</th></tr></thead>
       <tbody>
         <tr>
-          <td>形状 · 组件圆角 / 表单圆角 / 订阅图标圆角<span class="sub">3 个下拉 + 一段预览</span></td>
+          <td>形状 · 组件圆角 / 表单圆角 / 订阅图标圆角<span class="sub"><span class="tag pending">待拍板</span> 3 个下拉 + 一段预览（本轮不做）</span></td>
           <td><span class="tag merge">3 → 1</span></td>
           <td><b>一个「圆角」预设</b>：默认（8px）/ 轻圆（12px）/ 大圆（16px）/ 全圆；表单 = 组件 × 1.5、订阅图标跟随组件。预览保留在卡内。</td>
         </tr>
         <tr>
-          <td>视图切换样式（经典 / 面板）+ 视图切换滑动方式（滑动 / 挤压 / 换行）</td>
+          <td>视图切换样式（经典 / 面板）+ 视图切换滑动方式（滑动 / 挤压 / 换行）<span class="sub"><span class="tag pending">待拍板</span> 本轮不做合并（第二批只把两行从阅读挪到视图，仍分两行）</span></td>
           <td><span class="tag merge">2 → 1 卡</span></td>
           <td>同一张<b>「视图切换」</b>卡；「滑动方式」只在「经典」时出现（面板形态用不到，直接把 3 个无效选项藏掉）。</td>
         </tr>
@@ -316,12 +335,12 @@
           <td>一个<b>「订阅与文件夹」</b>标签，顶部分段切换「订阅源 / 文件夹」（参考草图 B）。<code>FeedsSettings</code> 与 <code>FoldersSettings</code> 原功能全部保留；旧 <code>feeds</code> / <code>folders</code> 深链落到合并页并切到对应分段。</td>
         </tr>
         <tr>
-          <td>「数据控制」标签 + 「关于」标签</td>
+          <td>「数据控制」标签 + 「关于」标签<span class="sub"><span class="tag pending">待拍板</span> 本轮不做</span></td>
           <td><span class="tag merge">2 → 1</span></td>
           <td>一个<b>「数据」</b>标签：导入导出 / 备份 / MCP / 清理缓存 / 关于与更新，统一在一页底部。</td>
         </tr>
         <tr>
-          <td>清理缓存：文章 / Readability / 图标 / AI / Anubis Cookie<span class="sub">5 个独立按钮</span></td>
+          <td>清理缓存：文章 / Readability / 图标 / AI / Anubis Cookie<span class="sub"><span class="tag pending">待拍板</span> 5 个独立按钮（本轮不做）</span></td>
           <td><span class="tag merge">5 → 1</span></td>
           <td><b>一个「清理缓存…」按钮</b>打开弹层，5 项复选 + 一次确认；两个保留期天数仍留在外层。</td>
         </tr>
@@ -339,47 +358,48 @@
     <h2>收拢与排版：不删，但从“全铺开”变成“按需展开”</h2>
     <p class="sec-desc">这一节是让设置页真正变短的主力：默认只显示最常用的 2–3 行，细分项收进「更多细节」或折叠卡；点开仍是全部能力。</p>
 
-    <h3>1 · 外观：5188px 的单页 → 3 个子标签 <span class="count">主题 / 阅读 / 视图</span></h3>
+    <h3><span class="strike">1 · 外观：5188px 的单页 → 3 个子标签</span> <span class="tag ok">已实施 · 第二批</span> <span class="count">主题 / 阅读 / 视图</span></h3>
     <div class="inline-list">
-      <span class="chip"><b>主题</b> 模式 · 浅/深配色 · 强调色 · 圆角 · 导入 VS Code 主题</span>
-      <span class="chip"><b>阅读</b> 自托管字体 · 正文外观 · 界面字号 · 界面字体 · 未读标记 · 内容区背景 · 文章工具栏（入口）· 移动端（折叠）</span>
-      <span class="chip"><b>视图</b> 视图切换 · 已读按钮 · 按视图设置 · 分类视图（入口）</span>
+      <span class="chip"><span class="strike"><b>主题</b> 模式 · 浅/深配色 · 强调色 · 圆角 · 导入 VS Code 主题</span></span>
+      <span class="chip"><span class="strike"><b>阅读</b> 自托管字体 · 正文外观 · 界面字号 · 界面字体 · 未读标记 · 内容区背景 · 文章工具栏（入口）· 移动端（折叠）</span></span>
+      <span class="chip"><span class="strike"><b>视图</b> 视图切换 · 已读按钮 · 按视图设置 · 分类视图（入口）</span></span>
     </div>
-    <p class="note">三个子标签在顶部用一段分段胶囊切换，沿用 ToneNote「简介 / 字幕」那种全宽分段栏；不再让用户在一个 7 屏长页里找东西。</p>
+    <p class="note">已实施（第二批，子树基线 <code>de91e9b5</code>）：三个子标签在顶部用全宽分段胶囊切换（沿用 ToneNote「简介 / 字幕」那种分段栏），默认落在「主题」；「阅读」保留代码块行号 / 引文样式 / 第一栏订阅外观 / 减少动态效果（见保留并落位块），移动端样式为默认收起的折叠卡；「阅读」的视图切换两行与全局已读按钮挪到「视图」；圆角三项未合并、视图切换两项未合并。</p>
 
-    <h3>2 · 按视图设置：6 张堆叠卡 → 一条视图分段条 + 单面板 <span class="count">常驻 30 行 → 每次 2–3 行</span></h3>
+    <h3><span class="strike">2 · 按视图设置：6 张堆叠卡 → 一条视图分段条 + 单面板</span> <span class="tag ok">已实施 · 第二批</span> <span class="count">常驻 30 行 → 每次 2–3 行</span></h3>
     <div class="table-scroll">
     <table>
       <thead><tr><th style="width:14%">视图</th><th style="width:34%">面板里常驻的行</th><th>收进「更多细节」的行（点开仍在）</th></tr></thead>
       <tbody>
-        <tr><td>文章</td><td>布局（传统三栏 / Inoreader 列表 / 缩略图列表 / 悬停正文）· 缺全文时自动抓取 · 已读判定</td><td class="dim">正文推入方向 · 正文覆盖条目栏 · 列表图片 · 摘要行数 · 行高 · 正文栏外框 · 移动端完整标题 · 行内快捷按钮</td></tr>
-        <tr><td>图片</td><td>布局（网格 / 悬停大图 / 照片墙）· 多图叠加 · 已读判定</td><td class="dim">悬停大图行高 · 图片大小 · 多图切换（行上滚轮 / 浮块滚轮 / 横向滑动）</td></tr>
-        <tr><td>通知</td><td>布局（时间轴 / 卡片流）· 单列卡片 · 已读判定</td><td class="dim">时间粒度 · 时间基准（本轮原地保留，待收拢）；通知专属「长贴自动展开」「折叠行数」已删除；「正文显示位置」保留并并入新样式（仍在 外观 → 通知 原位）</td></tr>
-        <tr><td>社交</td><td>长贴自动展开 · 已读判定</td><td class="dim">—</td></tr>
-        <tr><td>视频</td><td>布局（网格 / 横向列表）· 已读判定</td><td class="dim">每行视频数</td></tr>
-        <tr><td>播客</td><td>已读判定</td><td class="dim">—</td></tr>
+        <tr><td><span class="strike">文章</span> <span class="tag ok">已实施</span></td><td><span class="strike">布局（传统三栏 / Inoreader 列表 / 缩略图列表 / 悬停正文）· 缺全文时自动抓取 · 已读判定</span></td><td class="dim"><span class="strike">正文推入方向 · 正文覆盖条目栏 · 列表图片 · 摘要行数 · 行高 · 正文栏外框 · 移动端完整标题 · 行内快捷按钮（共 8 项，随布局显示适用项）</span></td></tr>
+        <tr><td><span class="strike">图片</span> <span class="tag ok">已实施</span></td><td><span class="strike">布局（网格 / 悬停大图 / 照片墙）· 多图叠加 · 已读判定</span></td><td class="dim"><span class="strike">悬停大图行高 · 图片大小 · 多图切换（行上滚轮 / 浮块滚轮 / 横向滑动）</span></td></tr>
+        <tr><td><span class="strike">通知</span> <span class="tag ok">已实施</span></td><td><span class="strike">布局（时间轴 / 卡片流）· 单列卡片 · <b>正文显示位置（放常驻行，不埋进细节）</b> · 已读判定</span></td><td class="dim"><span class="strike">时间粒度 · 时间基准</span>；通知专属「长贴自动展开」「折叠行数」已删除</td></tr>
+        <tr><td><span class="strike">社交</span> <span class="tag ok">已实施</span></td><td><span class="strike">长贴自动展开 · 已读判定</span></td><td class="dim">—</td></tr>
+        <tr><td><span class="strike">视频</span> <span class="tag ok">已实施</span></td><td><span class="strike">布局（网格 / 横向列表）· 已读判定</span></td><td class="dim"><span class="strike">每行视频数</span></td></tr>
+        <tr><td><span class="strike">播客</span> <span class="tag ok">已实施</span></td><td><span class="strike">已读判定</span></td><td class="dim">—</td></tr>
       </tbody>
     </table>
     </div>
+    <p class="note">已实施（第二批）：6 视图分段条 + 单面板，一次只显示当前视图（默认「文章」）；「更多细节」默认收起，切换视图自动收起，且只收当前布局下真实出现的细项（行数随布局变化）；通知的「正文显示位置」保留并放进通知面板常驻行。实验性布局入口仍由「高级 → 实验性设置」门控，门控语义未改。</p>
 
     <h3>3 · 其他标签页收拢</h3>
     <div class="table-scroll">
     <table>
       <thead><tr><th style="width:18%">区域</th><th style="width:29%">现在</th><th>调整后</th><th style="width:100px">方式</th></tr></thead>
       <tbody>
-        <tr><td>分类视图</td><td class="dim">外观页底部整块拖拽 chips</td><td>一行「6 个分类 · 拖拽排序 / 隐藏」→ 点开弹层编辑</td><td><span class="tag fold">收拢</span></td></tr>
-        <tr><td>文章工具栏</td><td class="dim">外观页底部 10 项 × 3 档的拖拽清单</td><td>一行「拖拽排序 · 10 项」→ 点开弹层编辑</td><td><span class="tag fold">收拢</span></td></tr>
-        <tr><td>移动端样式</td><td class="dim">外观页一整张卡（3 行）</td><td>折叠卡，默认收起（桌面端不占视线）</td><td><span class="tag fold">收拢</span></td></tr>
-        <tr><td>通用 · 高级</td><td class="dim">导出目录 + 备用 UA 直接铺开</td><td>默认折叠为一行「高级：导出目录 / 备用 User-Agent」</td><td><span class="tag fold">收拢</span></td></tr>
-        <tr><td>AI</td><td class="dim">3060px 单页：提供商、行为、画像、分场景、朗读、打分预览全堆一起</td><td>子标签「模型 / 行为」；行为页保留 5 行核心，<b>高级 4 项、文本朗读、阅读画像、质量打分预览</b>折叠；分场景模型归「模型」</td><td><span class="tag fold">收拢</span></td></tr>
-        <tr><td>网络</td><td class="dim">1703px；智能代理记忆直接列出 77 个域名</td><td>一行「已记住 77 个域名 · 查看 / 清空」→ 弹层；代理配置沿用摘要折叠；代理规则合并成一组<b>（已实施）</b>，其余待拍板</td><td><span class="tag fold">收拢</span></td></tr>
-        <tr><td>高级</td><td class="dim">自动刷新历史 20 条直接铺开 + 拉取 4 个字段</td><td>历史收成「最近一次 今天 15:19 · 新增 2 / 失败 9 · 查看」；拉取 4 项折叠；域名限速保留</td><td><span class="tag fold">收拢</span></td></tr>
-        <tr><td>数据</td><td class="dim">1992px；MCP 长表单直接铺开</td><td>MCP 收成摘要卡；导入 / 导出 / 备份 / 清理 / 关于各占一行或一小组</td><td><span class="tag fold">收拢</span></td></tr>
+        <tr><td><span class="strike">分类视图</span> <span class="tag ok">已实施</span></td><td class="dim"><span class="strike">外观页底部整块拖拽 chips</span></td><td><span class="strike">一行「N 个分类 · 拖拽排序 / 隐藏」（默认 8 个）→ 点开弹层编辑</span></td><td><span class="tag ok">已实施</span></td></tr>
+        <tr><td><span class="strike">文章工具栏</span> <span class="tag ok">已实施</span></td><td class="dim"><span class="strike">外观页底部 11 项 × 3 档的拖拽清单</span></td><td><span class="strike">一行「拖拽排序 · 11 项」→ 点开弹层编辑</span></td><td><span class="tag ok">已实施</span></td></tr>
+        <tr><td><span class="strike">移动端样式</span> <span class="tag ok">已实施</span></td><td class="dim"><span class="strike">外观页一整张卡（3 行）</span></td><td><span class="strike">阅读子标签内折叠卡，默认收起（桌面端不占视线）</span></td><td><span class="tag ok">已实施</span></td></tr>
+        <tr><td>通用 · 高级</td><td class="dim">导出目录 + 备用 UA 直接铺开</td><td>默认折叠为一行「高级：导出目录 / 备用 User-Agent」<span class="sub"><span class="tag pending">待拍板</span> 本轮不做，保持原样</span></td><td><span class="tag pending">待拍板</span> <span class="tag fold">收拢</span></td></tr>
+        <tr><td>AI</td><td class="dim">3060px 单页：提供商、行为、画像、分场景、朗读、打分预览全堆一起</td><td>子标签「模型 / 行为」；行为页保留 5 行核心，<b>高级 4 项、文本朗读、阅读画像、质量打分预览</b>折叠；分场景模型归「模型」<span class="sub"><span class="tag pending">待拍板</span> 本轮不做，保持原样</span></td><td><span class="tag pending">待拍板</span> <span class="tag fold">收拢</span></td></tr>
+        <tr><td>网络</td><td class="dim">1703px；智能代理记忆直接列出 77 个域名</td><td>一行「已记住 77 个域名 · 查看 / 清空」→ 弹层；代理配置沿用摘要折叠；代理规则合并成一组<b>（第一批已实施）</b><span class="sub"><span class="tag pending">待拍板</span> 记忆摘要 / 配置折叠本轮不做，保持原样</span></td><td><span class="tag pending">待拍板</span> <span class="tag fold">收拢</span></td></tr>
+        <tr><td>高级</td><td class="dim">自动刷新历史 20 条直接铺开 + 拉取 4 个字段</td><td>历史收成「最近一次 今天 15:19 · 新增 2 / 失败 9 · 查看」；拉取 4 项折叠；域名限速保留<span class="sub"><span class="tag pending">待拍板</span> 本轮不做，保持原样</span></td><td><span class="tag pending">待拍板</span> <span class="tag fold">收拢</span></td></tr>
+        <tr><td>数据</td><td class="dim">1992px；MCP 长表单直接铺开</td><td>MCP 收成摘要卡；导入 / 导出 / 备份 / 清理 / 关于各占一行或一小组<span class="sub"><span class="tag pending">待拍板</span> 本轮不做，保持原样</span></td><td><span class="tag pending">待拍板</span> <span class="tag fold">收拢</span></td></tr>
       </tbody>
     </table>
     </div>
     <p class="note">
-      侧栏 9 个标签按用途分组，组标题用 11px 灰字：<b>偏好</b>（外观 / 通用 / AI）· <b>内容</b>（订阅与文件夹 / 自动化 / 插件）· <b>系统</b>（网络 / 高级 / 数据）。
+      <span class="tag pending">待拍板</span> 侧栏 9 个标签按用途分组（本轮不做，保持原样；不画线）：组标题用 11px 灰字：<b>偏好</b>（外观 / 通用 / AI）· <b>内容</b>（订阅与文件夹 / 自动化 / 插件）· <b>系统</b>（网络 / 高级 / 数据）。
     </p>
   </section>
 
@@ -397,14 +417,15 @@
         </ul>
       </div>
       <div>
-        <div class="k">调整后 · 目标结构（含后续待拍板批次）</div>
-        <div class="h">9 个标签 · 每个子页约 1 屏</div>
+        <div class="k">调整后 · 已实施 + 后续待拍板</div>
+        <div class="h">已实施两批 · 其余子页约 1 屏待拍板</div>
         <ul>
-          <li>外观 <b>3 个子标签</b>：主题 / 阅读 / 视图；常驻约 23 行，其余进细节 / 折叠</li>
-          <li>通知<b>只新样式</b>：顶栏无切换，通知专属「长贴自动展开 / 折叠行数」0 行；<b>正文显示位置保留</b>并并入新样式（两档）</li>
-          <li>AI 分「模型 / 行为」，长表全部折叠；网络记忆 / 高级历史各收成 1 行</li>
-          <li>清理缓存 5 → 1 个弹层；实验性设置 <b>×5 保留</b>（k 拍板）</li>
-          <li>本轮实际落地：标签 11 → 10（订阅 + 文件夹）；代理规则合并成 1 张卡；其余目标待拍板</li>
+          <li>外观 <b>3 个子标签</b>：主题 / 阅读 / 视图 — <b>已实施（第二批）</b>；按视图设置改分段条 + 单面板 +「更多细节」 — <b>已实施（第二批）</b></li>
+          <li>分类视图 / 文章工具栏 → 一行入口弹层；移动端样式 → 折叠卡 — <b>已实施（第二批）</b></li>
+          <li>通知<b>只新样式</b>：顶栏无切换，通知专属「长贴自动展开 / 折叠行数」0 行；<b>正文显示位置保留</b>并落到通知面板常驻行（两档）</li>
+          <li>图二保留项已落位：代码块行号 / 引文样式 / 第一栏订阅外观 → 外观 · 阅读；实验性设置 <b>×5 留高级原位</b></li>
+          <li>待拍板：AI 模型 / 行为拆分与折叠、网络记忆摘要 / 配置折叠、高级历史与拉取折叠、数据控制 + 关于合并、侧栏分组、通用 · 高级折叠、清理缓存 5 → 1、圆角三合一、视图切换合并</li>
+          <li>第一批已落地：标签 11 → 10（订阅 + 文件夹）；代理规则合并成 1 张卡；通知只留新样式 + 预载并发固定 5</li>
         </ul>
       </div>
     </div>
@@ -413,20 +434,24 @@
   <section>
     <h2>k 已拍板 / 待拍板（4 件事）</h2>
     <ol class="ask">
-      <li><b>删除力度</b> <span class="tag ok">部分已解决</span>：草拟删除清单共 13 行 + 1 个顶栏切换；本轮已拍板并实施 4 项（通知旧样式专属 3 项 + 预载并发数 1 项），其余删除项是否执行？（其中「引文样式 / 代码块行号 / 第一栏订阅外观 / 减少动态效果」已拍板保留，见下）
-        <span class="resolved"><b>已拍板并实施：</b>通知顶栏 / 移动端切换入口与 <code>notificationCardStyle</code>、通知「长贴自动展开」、通知「折叠行数」删除；「预载并发数」改为 5 后删；「正文显示位置」保留并并入新样式；「减少动态效果」保留 + 下线提示；「代码块行号 / 引文样式 / 第一栏订阅外观 / 实验性设置 ×5」全部保留。<br><b>仍未拍板：</b>其余死键清理等待定项保持原样。</span>
+      <li><b>删除力度</b> <span class="tag ok">部分已解决</span> <span class="tag pending">其余待拍板</span>：草拟删除清单共 13 行 + 1 个顶栏切换；第一批已拍板并实施 4 项（通知旧样式专属 3 项 + 预载并发数 1 项）；图二 4 个保留项在第二批落位，其余删除项是否执行？
+        <span class="resolved"><b>已拍板并实施：</b>通知顶栏 / 移动端切换入口与 <code>notificationCardStyle</code>、通知「长贴自动展开」、通知「折叠行数」删除；「预载并发数」改为 5 后删；「正文显示位置」保留并落到通知面板常驻行；「减少动态效果」保留 + 下线提示（仍在阅读）；<b>图二保留项已落位（不删）：</b>代码块行号 / 引文样式 / 第一栏订阅外观 → 外观 · 阅读；实验性设置 ×5 → 高级原位。<br><b>仍未拍板：</b>其余死键清理等待定项保持原样。</span>
       </li>
-      <li><b>外观拆子标签</b> <span class="tag pending">待拍板</span>：把 5188px 的长页拆成「主题 / 阅读 / 视图」三段，是否接受？</li>
-      <li><b>标签合并</b> <span class="tag ok">部分已解决</span>：订阅 + 文件夹 →「订阅与文件夹」；数据控制 + 关于 →「数据」；11 → 9 个标签，是否接受？
-        <span class="resolved"><b>已拍板并实施：</b>订阅 + 文件夹合并为「订阅与文件夹」（本轮 11 → 10 个标签）。<br><b>仍未拍板：</b>数据控制 + 关于合并为「数据」、侧栏分组标题、最终 11 → 9。</span>
+      <li><span class="strike"><b>外观拆子标签</b>：把 5188px 的长页拆成「主题 / 阅读 / 视图」三段</span> <span class="tag ok">已解决 · 第二批已实施</span>
+        <span class="resolved"><b>已拍板并实施：</b>外观拆为「主题 / 阅读 / 视图」三个子标签，顶部全宽分段切换，默认主题；阅读保留引用 / 行号 / 第一栏外观 / 减少动态效果，移动端样式折叠卡默认收起；视图切换两行 + 已读按钮 + 按视图设置 + 分类视图入口归到「视图」。</span>
       </li>
-      <li><b>按视图设置换形态</b> <span class="tag pending">待拍板</span>：6 张卡全铺开改成「视图分段条 + 单面板 + 更多细节折叠」，是否接受？<span class="sub">（本轮仅删除通知专属两项并融合「正文显示位置」，各视图设置位置均未挪动）</span></li>
+      <li><b>标签合并</b> <span class="tag ok">部分已解决</span> <span class="tag pending">其余待拍板</span>：订阅 + 文件夹 →「订阅与文件夹」；数据控制 + 关于 →「数据」；11 → 9 个标签，是否接受？
+        <span class="resolved"><b>已拍板并实施：</b>订阅 + 文件夹合并为「订阅与文件夹」（第一批，11 → 10 个标签）。<br><b>仍未拍板：</b>数据控制 + 关于合并为「数据」、侧栏分组标题、最终 11 → 9（第二批保持原样未做）。</span>
+      </li>
+      <li><span class="strike"><b>按视图设置换形态</b>：6 张卡全铺开改成「视图分段条 + 单面板 + 更多细节折叠」</span> <span class="tag ok">已解决 · 第二批已实施</span>
+        <span class="resolved"><b>已拍板并实施：</b>6 视图分段条 + 单面板 +「更多细节」折叠（默认收起、切换视图自动收起）；通知「正文显示位置」放常驻行；分类视图 / 文章工具栏收成入口弹层，移动端样式收成默认收起折叠卡。未做待拍板：通用 · 高级 / AI / 网络 / 高级 / 数据 收拢、侧栏 9 标签分组、圆角三合一、视图切换合并、清理缓存 5 → 1。</span>
+      </li>
     </ol>
   </section>
 
   <footer>
-    <span>草图 A · 2026-12-25 更新：第一批已拍板项在隔离子树（基线 c74d9faf）实施；未拍板项保持原样等待决定。草图 B 为最终样式参考（ToneNote / Tone UI 风格）。</span>
-    <span class="tnum">原始高度基于 main e58607d7 · ego-browser 1440×900 实测 · 本轮实施基线 c74d9faf</span>
+    <span>草图 A · 2026-12-25 更新：第一批（基线 c74d9faf）与第二批（基线 de91e9b5）已拍板项在隔离子树实施并标删除线 / 已实施；未拍板项保持原样等待决定。草图 B 为最终样式参考（ToneNote / Tone UI 风格）。</span>
+    <span class="tnum">原始高度基于 main e58607d7 · ego-browser 1440×900 实测 · 第一批基线 c74d9faf · 第二批基线 de91e9b5</span>
   </footer>
 </main>
 </body>
