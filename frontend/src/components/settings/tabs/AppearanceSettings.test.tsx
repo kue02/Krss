@@ -327,11 +327,15 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(bar.nextElementSibling).toBe(body);
     expect(bar.contains(screen.getByText("theme.label"))).toBe(false);
     expect(body.contains(screen.getByText("theme.label"))).toBe(true);
-    // 各子标签内容都留在正文滚动区里
+    // 各子标签内容都留在正文滚动区里；切换子标签时正文回到顶部
+    body.scrollTop = 300;
     clickSubTab("reading");
     expect(body.contains(screen.getByText("appearance_reading.title"))).toBe(true);
+    expect(body.scrollTop).toBe(0);
+    body.scrollTop = 300;
     clickSubTab("views");
     expect(body.contains(screen.getByText("appearance_view.title"))).toBe(true);
+    expect(body.scrollTop).toBe(0);
   });
 
   it("阅读子标签：阅读与列表 + 文章工具栏入口 + 移动端折叠卡（默认收起）", () => {

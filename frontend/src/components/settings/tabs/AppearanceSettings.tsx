@@ -1078,7 +1078,7 @@ export function AppearanceSettings() {
   const subtabsBodyRef = useRef<HTMLDivElement>(null);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <>
       {/* 第二批：外观拆成 主题 / 阅读 / 视图 三个子标签，顶部全宽分段切换。
           子标签条固定在滚动区外（草图 B：subtabs-wrap + s-body），绝不覆盖下面的设置卡。 */}
       <SettingsSubTabsLayout
@@ -2701,7 +2701,6 @@ export function AppearanceSettings() {
           </AlertDialog.Container>
         </AlertDialog.Backdrop>
       </AlertDialog>
-
-    </div>
+    </>
   );
 }

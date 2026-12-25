@@ -74,7 +74,8 @@ describe("FeedsFoldersSettings 订阅与文件夹合并页", () => {
     expect(within(switchWrap).queryByTestId("feeds-pane")).toBeNull();
     expect(within(body).getByTestId("feeds-pane")).toBeTruthy();
 
-    // 切到文件夹分段后仍显示计数，正文切换
+    // 切到文件夹分段后仍显示计数，正文切换且滚动位置回到顶部
+    body.scrollTop = 220;
     fireEvent.click(within(switchWrap).getByRole("tab", { name: "文件夹 2" }));
     expect(
       within(switchWrap)
@@ -82,6 +83,7 @@ describe("FeedsFoldersSettings 订阅与文件夹合并页", () => {
         .getAttribute("data-state"),
     ).toBe("active");
     expect(within(body).getByTestId("folders-pane")).toBeTruthy();
+    expect(body.scrollTop).toBe(0);
   });
 
   it("加载中显示省略号降级，不出现 undefined / NaN", () => {
