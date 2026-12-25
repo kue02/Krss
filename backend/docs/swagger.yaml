@@ -1,11 +1,11 @@
 basePath: /api
 definitions:
-  internal_handler.aiJudgementsClearResponse:
+  handler.aiJudgementsClearResponse:
     properties:
       deleted:
         type: integer
     type: object
-  internal_handler.aiModelsRequest:
+  handler.aiModelsRequest:
     properties:
       apiKey:
         type: string
@@ -14,14 +14,14 @@ definitions:
       provider:
         type: string
     type: object
-  internal_handler.aiModelsResponse:
+  handler.aiModelsResponse:
     properties:
       models:
         items:
           type: string
         type: array
     type: object
-  internal_handler.aiSettingsRequest:
+  handler.aiSettingsRequest:
     properties:
       activeProviderId:
         type: string
@@ -44,7 +44,7 @@ definitions:
         type: string
       providers:
         items:
-          $ref: '#/definitions/krss_backend_internal_service.AIProviderConfig'
+          $ref: '#/definitions/service.AIProviderConfig'
         type: array
       qualityRescoreOnFullText:
         description: 'QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。'
@@ -78,7 +78,7 @@ definitions:
         description: UseProxy：AI 调用是否走代理（含智能代理），默认 false（默认直连）
         type: boolean
     type: object
-  internal_handler.aiSettingsResponse:
+  handler.aiSettingsResponse:
     properties:
       activeProviderId:
         type: string
@@ -101,7 +101,7 @@ definitions:
         type: string
       providers:
         items:
-          $ref: '#/definitions/krss_backend_internal_service.AIProviderConfig'
+          $ref: '#/definitions/service.AIProviderConfig'
         type: array
       qualityRescoreOnFullText:
         description: 'QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。'
@@ -135,7 +135,7 @@ definitions:
         description: UseProxy：AI 调用是否走代理（含智能代理），默认 false（默认直连）
         type: boolean
     type: object
-  internal_handler.aiTestRequest:
+  handler.aiTestRequest:
     properties:
       apiKey:
         type: string
@@ -149,7 +149,7 @@ definitions:
         additionalProperties: {}
         type: object
     type: object
-  internal_handler.aiTestResponse:
+  handler.aiTestResponse:
     properties:
       error:
         type: string
@@ -158,33 +158,33 @@ definitions:
       success:
         type: boolean
     type: object
-  internal_handler.appearanceSettingsRequest:
+  handler.appearanceSettingsRequest:
     properties:
       contentTypes:
         items:
           type: string
         type: array
     type: object
-  internal_handler.appearanceSettingsResponse:
+  handler.appearanceSettingsResponse:
     properties:
       contentTypes:
         items:
           type: string
         type: array
     type: object
-  internal_handler.authResponse:
+  handler.authResponse:
     properties:
       token:
         type: string
       user:
-        $ref: '#/definitions/internal_handler.userResponse'
+        $ref: '#/definitions/handler.userResponse'
     type: object
-  internal_handler.authStatusResponse:
+  handler.authStatusResponse:
     properties:
       exists:
         type: boolean
     type: object
-  internal_handler.batchCachedSummaryStatus:
+  handler.batchCachedSummaryStatus:
     properties:
       error:
         type: string
@@ -195,12 +195,12 @@ definitions:
       status:
         type: string
     type: object
-  internal_handler.batchCachedTranslationItem:
+  handler.batchCachedTranslationItem:
     properties:
       content:
         type: string
     type: object
-  internal_handler.batchCachedTranslationRequest:
+  handler.batchCachedTranslationRequest:
     properties:
       entryIds:
         items:
@@ -209,30 +209,30 @@ definitions:
       isReadability:
         type: boolean
     type: object
-  internal_handler.batchCachedTranslationResponse:
+  handler.batchCachedTranslationResponse:
     properties:
       language:
         description: Language 后端实际用的目标语言（= ai.summary_language），前端用来对齐缓存键
         type: string
       statuses:
         additionalProperties:
-          $ref: '#/definitions/internal_handler.batchCachedTranslationStatus'
+          $ref: '#/definitions/handler.batchCachedTranslationStatus'
         description: |-
           Statuses 逐条翻译状态（translating/done/failed + 失败原因），供列表显示
           「翻译中 / 已完成 / 失败」并在失败时悬浮看原因。只含有状态行的条目（子集 OK）。
         type: object
       summaryStatuses:
         additionalProperties:
-          $ref: '#/definitions/internal_handler.batchCachedSummaryStatus'
+          $ref: '#/definitions/handler.batchCachedSummaryStatus'
         description: SummaryStatuses 逐条 AI 摘要状态；供列表显示摘要徽章与所用模型提供商。
         type: object
       translations:
         additionalProperties:
-          $ref: '#/definitions/internal_handler.batchCachedTranslationItem'
+          $ref: '#/definitions/handler.batchCachedTranslationItem'
         description: Translations 只含**已翻好**的条目；没缓存的条目不出现在这里（前端按原文处理）
         type: object
     type: object
-  internal_handler.batchCachedTranslationStatus:
+  handler.batchCachedTranslationStatus:
     properties:
       error:
         type: string
@@ -245,7 +245,7 @@ definitions:
       status:
         type: string
     type: object
-  internal_handler.batchEntryBriefItem:
+  handler.batchEntryBriefItem:
     properties:
       brief:
         type: string
@@ -258,23 +258,23 @@ definitions:
       status:
         type: string
     type: object
-  internal_handler.batchEntryBriefRequest:
+  handler.batchEntryBriefRequest:
     properties:
       entryIds:
         items:
           type: string
         type: array
     type: object
-  internal_handler.batchEntryBriefResponse:
+  handler.batchEntryBriefResponse:
     properties:
       briefs:
         additionalProperties:
-          $ref: '#/definitions/internal_handler.batchEntryBriefItem'
+          $ref: '#/definitions/handler.batchEntryBriefItem'
         type: object
       language:
         type: string
     type: object
-  internal_handler.batchTranslateRequest:
+  handler.batchTranslateRequest:
     properties:
       articles:
         items:
@@ -288,7 +288,7 @@ definitions:
           type: object
         type: array
     type: object
-  internal_handler.bilibiliPlayRequest:
+  handler.bilibiliPlayRequest:
     properties:
       feedId:
         type: integer
@@ -297,26 +297,26 @@ definitions:
       url:
         type: string
     type: object
-  internal_handler.briefWarmResponse:
+  handler.briefWarmResponse:
     properties:
       queued:
         type: integer
     type: object
-  internal_handler.cacheSettingsRequest:
+  handler.cacheSettingsRequest:
     properties:
       entryRetentionDays:
         type: integer
       tombstoneRetentionDays:
         type: integer
     type: object
-  internal_handler.cacheSettingsResponse:
+  handler.cacheSettingsResponse:
     properties:
       entryRetentionDays:
         type: integer
       tombstoneRetentionDays:
         type: integer
     type: object
-  internal_handler.clearCacheResponse:
+  handler.clearCacheResponse:
     properties:
       entryBriefs:
         type: integer
@@ -327,14 +327,14 @@ definitions:
       translations:
         type: integer
     type: object
-  internal_handler.clearLearnedResponse:
+  handler.clearLearnedResponse:
     properties:
       learned:
         type: string
       learnedAt:
         type: string
     type: object
-  internal_handler.createFeedRequest:
+  handler.createFeedRequest:
     properties:
       folderId:
         type: string
@@ -342,7 +342,7 @@ definitions:
         description: IsR18 可选：订阅级 R18 内容标记（迁移 43），缺省 false。
         type: boolean
       mcpConfig:
-        $ref: '#/definitions/internal_handler.mcpFeedConfigReq'
+        $ref: '#/definitions/handler.mcpFeedConfigReq'
       sourceType:
         description: 16 批：sourceType=mcp 时走 MCP 建源（url 可空，改由 mcpConfig 描述怎么取数）。
         type: string
@@ -353,7 +353,7 @@ definitions:
       url:
         type: string
     type: object
-  internal_handler.decisionLabelItem:
+  handler.decisionLabelItem:
     properties:
       confidence:
         type: number
@@ -364,57 +364,57 @@ definitions:
       want:
         type: number
     type: object
-  internal_handler.decisionLabelsResponse:
+  handler.decisionLabelsResponse:
     properties:
       items:
         items:
-          $ref: '#/definitions/internal_handler.decisionLabelItem'
+          $ref: '#/definitions/handler.decisionLabelItem'
         type: array
     type: object
-  internal_handler.decisionRescoreRequest:
+  handler.decisionRescoreRequest:
     properties:
       limit:
         type: integer
     type: object
-  internal_handler.decisionRescoreResponse:
+  handler.decisionRescoreResponse:
     properties:
       queued:
         type: integer
     type: object
-  internal_handler.deleteFeedsRequest:
+  handler.deleteFeedsRequest:
     properties:
       ids:
         items:
           type: string
         type: array
     type: object
-  internal_handler.deleteFoldersRequest:
+  handler.deleteFoldersRequest:
     properties:
       ids:
         items:
           type: string
         type: array
     type: object
-  internal_handler.deletedCountResponse:
+  handler.deletedCountResponse:
     properties:
       deleted:
         type: integer
     type: object
-  internal_handler.domainRateLimitListResponse:
+  handler.domainRateLimitListResponse:
     properties:
       items:
         items:
-          $ref: '#/definitions/internal_handler.domainRateLimitResponse'
+          $ref: '#/definitions/handler.domainRateLimitResponse'
         type: array
     type: object
-  internal_handler.domainRateLimitRequest:
+  handler.domainRateLimitRequest:
     properties:
       host:
         type: string
       intervalSeconds:
         type: integer
     type: object
-  internal_handler.domainRateLimitResponse:
+  handler.domainRateLimitResponse:
     properties:
       host:
         type: string
@@ -423,12 +423,12 @@ definitions:
       intervalSeconds:
         type: integer
     type: object
-  internal_handler.entryClearResponse:
+  handler.entryClearResponse:
     properties:
       deleted:
         type: integer
     type: object
-  internal_handler.entryCountResponse:
+  handler.entryCountResponse:
     properties:
       count:
         type: integer
@@ -438,18 +438,18 @@ definitions:
         description: FeedCounts 仅推荐视图计数返回：当前推荐范围内各订阅的条数（第一栏只列参与推荐的订阅）。
         type: object
     type: object
-  internal_handler.entryDecorationsResponse:
+  handler.entryDecorationsResponse:
     properties:
       decorations:
         items:
-          $ref: '#/definitions/krss_backend_internal_plugin.Decoration'
+          $ref: '#/definitions/plugin.Decoration'
         type: array
     type: object
-  internal_handler.entryListResponse:
+  handler.entryListResponse:
     properties:
       entries:
         items:
-          $ref: '#/definitions/internal_handler.entryResponse'
+          $ref: '#/definitions/handler.entryResponse'
         type: array
       hasMore:
         type: boolean
@@ -457,7 +457,7 @@ definitions:
         description: Total 仅搜索接口填（命中总数，供前端分页/「共 N 条」）；列表接口不填，序列化为 0 但前端忽略。
         type: integer
     type: object
-  internal_handler.entryResponse:
+  handler.entryResponse:
     properties:
       author:
         type: string
@@ -524,41 +524,41 @@ definitions:
       url:
         type: string
     type: object
-  internal_handler.errorResponse:
+  handler.errorResponse:
     properties:
       error:
         type: string
     type: object
-  internal_handler.exportFilesRequest:
+  handler.exportFilesRequest:
     properties:
       files:
         items:
-          $ref: '#/definitions/krss_backend_internal_service.ExportFile'
+          $ref: '#/definitions/service.ExportFile'
         type: array
     type: object
-  internal_handler.exportFilesResponse:
+  handler.exportFilesResponse:
     properties:
       paths:
         items:
           type: string
         type: array
     type: object
-  internal_handler.feedConflictResponse:
+  handler.feedConflictResponse:
     properties:
       error:
         example: feed_exists
         type: string
       existingFeed:
-        $ref: '#/definitions/internal_handler.feedResponse'
+        $ref: '#/definitions/handler.feedResponse'
     type: object
-  internal_handler.feedMergePreviewResponse:
+  handler.feedMergePreviewResponse:
     properties:
       source:
-        $ref: '#/definitions/internal_handler.feedMergeSideResponse'
+        $ref: '#/definitions/handler.feedMergeSideResponse'
       target:
-        $ref: '#/definitions/internal_handler.feedMergeSideResponse'
+        $ref: '#/definitions/handler.feedMergeSideResponse'
     type: object
-  internal_handler.feedMergeResultResponse:
+  handler.feedMergeResultResponse:
     properties:
       dedupedEntries:
         type: integer
@@ -567,7 +567,7 @@ definitions:
       targetId:
         type: string
     type: object
-  internal_handler.feedMergeSideResponse:
+  handler.feedMergeSideResponse:
     properties:
       entries:
         type: integer
@@ -578,7 +578,7 @@ definitions:
       title:
         type: string
     type: object
-  internal_handler.feedPreviewEntryResponse:
+  handler.feedPreviewEntryResponse:
     properties:
       author:
         type: string
@@ -600,14 +600,14 @@ definitions:
       url:
         type: string
     type: object
-  internal_handler.feedPreviewResponse:
+  handler.feedPreviewResponse:
     properties:
       description:
         type: string
       entries:
         description: Entries 订阅前试看的前几条条目（不落库），供「添加订阅」按视图预览真实效果
         items:
-          $ref: '#/definitions/internal_handler.feedPreviewEntryResponse'
+          $ref: '#/definitions/handler.feedPreviewEntryResponse'
         type: array
       imageUrl:
         type: string
@@ -625,14 +625,14 @@ definitions:
       url:
         type: string
     type: object
-  internal_handler.feedProxyResponse:
+  handler.feedProxyResponse:
     properties:
       effective:
-        $ref: '#/definitions/krss_backend_internal_service.ProxyEffective'
+        $ref: '#/definitions/service.ProxyEffective'
       feed:
-        $ref: '#/definitions/internal_handler.feedResponse'
+        $ref: '#/definitions/handler.feedResponse'
     type: object
-  internal_handler.feedResponse:
+  handler.feedResponse:
     properties:
       autoSummary:
         type: boolean
@@ -658,12 +658,10 @@ definitions:
       lastModified:
         type: string
       mcpConfig:
-        items:
-          type: integer
-        type: array
+        type: object
       proxyConfig:
         allOf:
-        - $ref: '#/definitions/krss_backend_internal_model.ProxyOverrideConfig'
+        - $ref: '#/definitions/model.ProxyOverrideConfig'
         description: ProxyConfig：本条单独指定的一套代理（密码已掩码）；缺省 = 用全局那套
       proxyMode:
         description: 代理覆盖（14 批）：inherit = 跟随文件夹链 → 全局；proxy / direct 是本条自己选的
@@ -691,7 +689,7 @@ definitions:
       url:
         type: string
     type: object
-  internal_handler.fetchSettingsResponse:
+  handler.fetchSettingsResponse:
     properties:
       concurrency:
         type: integer
@@ -702,7 +700,7 @@ definitions:
       timeoutSeconds:
         type: integer
     type: object
-  internal_handler.filterActionsPayload:
+  handler.filterActionsPayload:
     properties:
       fold:
         type: boolean
@@ -719,7 +717,7 @@ definitions:
           PluginActions 插件贡献的动作（55 批；bark 的「推送到手机」等）。
           必须在这层出/入都带上，否则编辑器改一条规则再保存会把推送动作悄悄丢掉。
         items:
-          $ref: '#/definitions/krss_backend_internal_model.PluginActionRef'
+          $ref: '#/definitions/model.PluginActionRef'
         type: array
       star:
         type: boolean
@@ -737,14 +735,14 @@ definitions:
       webhookUrl:
         type: string
     type: object
-  internal_handler.filterApplyHistoryResponse:
+  handler.filterApplyHistoryResponse:
     properties:
       applied:
         type: integer
       scanned:
         type: integer
     type: object
-  internal_handler.filterConditionRequest:
+  handler.filterConditionRequest:
     properties:
       field:
         type: string
@@ -757,19 +755,19 @@ definitions:
       value:
         type: string
     type: object
-  internal_handler.filterDraftRequest:
+  handler.filterDraftRequest:
     properties:
       text:
         description: Text 用户说的一句人话（「把标题里带赞助的广告都静音」）
         type: string
     type: object
-  internal_handler.filterDraftResponse:
+  handler.filterDraftResponse:
     properties:
       actions:
-        $ref: '#/definitions/internal_handler.filterActionsPayload'
+        $ref: '#/definitions/handler.filterActionsPayload'
       conditions:
         items:
-          $ref: '#/definitions/internal_handler.filterConditionRequest'
+          $ref: '#/definitions/handler.filterConditionRequest'
         type: array
       name:
         type: string
@@ -785,15 +783,15 @@ definitions:
           type: string
         type: array
     type: object
-  internal_handler.filterExceptionRequest:
+  handler.filterExceptionRequest:
     properties:
       entryId:
         type: string
     type: object
-  internal_handler.filterImpactItem:
+  handler.filterImpactItem:
     properties:
       actions:
-        $ref: '#/definitions/internal_handler.filterActionsPayload'
+        $ref: '#/definitions/handler.filterActionsPayload'
       entryId:
         type: string
       feedTitle:
@@ -811,26 +809,26 @@ definitions:
       title:
         type: string
     type: object
-  internal_handler.filterImpactResponse:
+  handler.filterImpactResponse:
     properties:
       items:
         items:
-          $ref: '#/definitions/internal_handler.filterImpactItem'
+          $ref: '#/definitions/handler.filterImpactItem'
         type: array
       total:
         type: integer
     type: object
-  internal_handler.filterListResponse:
+  handler.filterListResponse:
     properties:
       filters:
         items:
-          $ref: '#/definitions/internal_handler.filterResponse'
+          $ref: '#/definitions/handler.filterResponse'
         type: array
     type: object
-  internal_handler.filterMatchItem:
+  handler.filterMatchItem:
     properties:
       actions:
-        $ref: '#/definitions/internal_handler.filterActionsPayload'
+        $ref: '#/definitions/handler.filterActionsPayload'
       createdAt:
         type: string
       entryId:
@@ -844,17 +842,17 @@ definitions:
       id:
         type: string
     type: object
-  internal_handler.filterMatchesResponse:
+  handler.filterMatchesResponse:
     properties:
       matches:
         items:
-          $ref: '#/definitions/internal_handler.filterMatchItem'
+          $ref: '#/definitions/handler.filterMatchItem'
         type: array
     type: object
-  internal_handler.filterPreviewItem:
+  handler.filterPreviewItem:
     properties:
       actions:
-        $ref: '#/definitions/internal_handler.filterActionsPayload'
+        $ref: '#/definitions/handler.filterActionsPayload'
       feedTitle:
         type: string
       id:
@@ -865,14 +863,14 @@ definitions:
         type: boolean
       matchedConditions:
         items:
-          $ref: '#/definitions/krss_backend_internal_model.FilterCondition'
+          $ref: '#/definitions/model.FilterCondition'
         type: array
       publishedAt:
         type: string
       title:
         type: string
     type: object
-  internal_handler.filterPreviewResponse:
+  handler.filterPreviewResponse:
     properties:
       aiCached:
         type: integer
@@ -897,7 +895,7 @@ definitions:
         type: integer
       matched:
         items:
-          $ref: '#/definitions/internal_handler.filterPreviewItem'
+          $ref: '#/definitions/handler.filterPreviewItem'
         type: array
       matchedCount:
         type: integer
@@ -905,20 +903,20 @@ definitions:
         type: integer
       results:
         items:
-          $ref: '#/definitions/internal_handler.filterPreviewItem'
+          $ref: '#/definitions/handler.filterPreviewItem'
         type: array
       scanned:
         type: integer
       starCount:
         type: integer
     type: object
-  internal_handler.filterResponse:
+  handler.filterResponse:
     properties:
       actions:
-        $ref: '#/definitions/internal_handler.filterActionsPayload'
+        $ref: '#/definitions/handler.filterActionsPayload'
       conditions:
         items:
-          $ref: '#/definitions/internal_handler.filterConditionRequest'
+          $ref: '#/definitions/handler.filterConditionRequest'
         type: array
       contentTypes:
         items:
@@ -958,18 +956,18 @@ definitions:
       updatedAt:
         type: string
     type: object
-  internal_handler.filterRevertResponse:
+  handler.filterRevertResponse:
     properties:
       reverted:
         type: integer
     type: object
-  internal_handler.filterWriteRequest:
+  handler.filterWriteRequest:
     properties:
       actions:
-        $ref: '#/definitions/internal_handler.filterActionsPayload'
+        $ref: '#/definitions/handler.filterActionsPayload'
       conditions:
         items:
-          $ref: '#/definitions/internal_handler.filterConditionRequest'
+          $ref: '#/definitions/handler.filterConditionRequest'
         type: array
       contentTypes:
         description: 视图专用（用户 11-5）：只在哪些内容类型下显示 / 自定义图标
@@ -1000,14 +998,14 @@ definitions:
       scopeType:
         type: string
     type: object
-  internal_handler.folderProxyResponse:
+  handler.folderProxyResponse:
     properties:
       effective:
-        $ref: '#/definitions/krss_backend_internal_service.ProxyEffective'
+        $ref: '#/definitions/service.ProxyEffective'
       folder:
-        $ref: '#/definitions/internal_handler.folderResponse'
+        $ref: '#/definitions/handler.folderResponse'
     type: object
-  internal_handler.folderRequest:
+  handler.folderRequest:
     properties:
       name:
         type: string
@@ -1019,7 +1017,7 @@ definitions:
       type:
         type: string
     type: object
-  internal_handler.folderResponse:
+  handler.folderResponse:
     properties:
       createdAt:
         type: string
@@ -1031,7 +1029,7 @@ definitions:
         type: string
       proxyConfig:
         allOf:
-        - $ref: '#/definitions/krss_backend_internal_model.ProxyOverrideConfig'
+        - $ref: '#/definitions/model.ProxyOverrideConfig'
         description: ProxyConfig：本层单独指定的一套代理（密码已掩码）；缺省 = 用全局那套
       proxyMode:
         description: 代理覆盖（14 批）：inherit = 跟随父级文件夹链 → 全局；proxy / direct 是本层自己选的
@@ -1043,14 +1041,14 @@ definitions:
       updatedAt:
         type: string
     type: object
-  internal_handler.fontListResponse:
+  handler.fontListResponse:
     properties:
       fonts:
         items:
-          $ref: '#/definitions/krss_backend_internal_service.LocalFont'
+          $ref: '#/definitions/service.LocalFont'
         type: array
     type: object
-  internal_handler.generalSettingsRequest:
+  handler.generalSettingsRequest:
     properties:
       autoReadability:
         type: boolean
@@ -1062,7 +1060,7 @@ definitions:
       markReadOnScroll:
         type: boolean
     type: object
-  internal_handler.generalSettingsResponse:
+  handler.generalSettingsResponse:
     properties:
       autoReadability:
         type: boolean
@@ -1074,29 +1072,29 @@ definitions:
       markReadOnScroll:
         type: boolean
     type: object
-  internal_handler.iconClearResponse:
+  handler.iconClearResponse:
     properties:
       deleted:
         type: integer
     type: object
-  internal_handler.importCancelledResponse:
+  handler.importCancelledResponse:
     properties:
       cancelled:
         type: boolean
     type: object
-  internal_handler.importStartedResponse:
+  handler.importStartedResponse:
     properties:
       status:
         type: string
     type: object
-  internal_handler.interestedResponse:
+  handler.interestedResponse:
     properties:
       entryId:
         type: string
       interested:
         type: boolean
     type: object
-  internal_handler.learnProfileResponse:
+  handler.learnProfileResponse:
     properties:
       learned:
         type: string
@@ -1107,14 +1105,14 @@ definitions:
       positive:
         type: integer
     type: object
-  internal_handler.loginRequest:
+  handler.loginRequest:
     properties:
       identifier:
         type: string
       password:
         type: string
     type: object
-  internal_handler.markAllReadRequest:
+  handler.markAllReadRequest:
     properties:
       contentType:
         type: string
@@ -1123,7 +1121,7 @@ definitions:
       folderId:
         type: string
     type: object
-  internal_handler.mcpFeedConfigReq:
+  handler.mcpFeedConfigReq:
     properties:
       arguments:
         additionalProperties: {}
@@ -1135,9 +1133,9 @@ definitions:
       limit:
         type: integer
       mapping:
-        $ref: '#/definitions/krss_backend_internal_model.MCPFieldMapping'
+        $ref: '#/definitions/model.MCPFieldMapping'
       pagination:
-        $ref: '#/definitions/krss_backend_internal_model.MCPPagination'
+        $ref: '#/definitions/model.MCPPagination'
       resourceUri:
         type: string
       serverId:
@@ -1147,7 +1145,7 @@ definitions:
       toolName:
         type: string
     type: object
-  internal_handler.mcpInspectRequest:
+  handler.mcpInspectRequest:
     properties:
       arguments:
         additionalProperties: {}
@@ -1157,7 +1155,7 @@ definitions:
       limit:
         type: integer
       mapping:
-        $ref: '#/definitions/krss_backend_internal_model.MCPFieldMapping'
+        $ref: '#/definitions/model.MCPFieldMapping'
       resourceUri:
         type: string
       tier:
@@ -1165,7 +1163,7 @@ definitions:
       toolName:
         type: string
     type: object
-  internal_handler.mcpOAuthStartRequest:
+  handler.mcpOAuthStartRequest:
     properties:
       clientId:
         type: string
@@ -1179,7 +1177,7 @@ definitions:
       scope:
         type: string
     type: object
-  internal_handler.mcpOutboundOptionsRequest:
+  handler.mcpOutboundOptionsRequest:
     properties:
       baseUrl:
         description: BaseURL 对外访问地址（用户填的公网/局域网可达 origin；空字符串 = 清掉）。
@@ -1189,7 +1187,7 @@ definitions:
       writeEnabled:
         type: boolean
     type: object
-  internal_handler.mcpServerRequest:
+  handler.mcpServerRequest:
     properties:
       authType:
         type: string
@@ -1227,7 +1225,7 @@ definitions:
     - name
     - url
     type: object
-  internal_handler.mcpServerResponse:
+  handler.mcpServerResponse:
     properties:
       authType:
         type: string
@@ -1251,7 +1249,7 @@ definitions:
         type: string
       lastFailure:
         allOf:
-        - $ref: '#/definitions/krss_backend_internal_model.MCPFailure'
+        - $ref: '#/definitions/model.MCPFailure'
         description: LastFailure 结构化失败（16-12：列表行/测试/预览三处共用）
       lastTransport:
         description: LastTransport 上次成功的传输（transport='auto' 时下次优先试它 —— 16-10）
@@ -1290,7 +1288,7 @@ definitions:
       useGlobalFetch:
         type: boolean
     type: object
-  internal_handler.mcpSuggestRequest:
+  handler.mcpSuggestRequest:
     properties:
       arguments:
         additionalProperties: {}
@@ -1304,7 +1302,7 @@ definitions:
       toolName:
         type: string
     type: object
-  internal_handler.mcpTokenResponse:
+  handler.mcpTokenResponse:
     properties:
       baseUrl:
         description: BaseURL 对外访问地址（用户填；空 = 没填，示例里回落到浏览器当前 origin）。
@@ -1335,12 +1333,12 @@ definitions:
         description: WriteEnabled 写操作总开关（默认关；第一版只读）。
         type: boolean
     type: object
-  internal_handler.mergeIntoRequest:
+  handler.mergeIntoRequest:
     properties:
       targetId:
         type: string
     type: object
-  internal_handler.networkSettingsRequest:
+  handler.networkSettingsRequest:
     properties:
       enabled:
         type: boolean
@@ -1360,7 +1358,7 @@ definitions:
       username:
         type: string
     type: object
-  internal_handler.networkSettingsResponse:
+  handler.networkSettingsResponse:
     properties:
       enabled:
         type: boolean
@@ -1380,7 +1378,7 @@ definitions:
       username:
         type: string
     type: object
-  internal_handler.networkTestRequest:
+  handler.networkTestRequest:
     properties:
       enabled:
         type: boolean
@@ -1402,7 +1400,7 @@ definitions:
       username:
         type: string
     type: object
-  internal_handler.networkTestResponse:
+  handler.networkTestResponse:
     properties:
       error:
         type: string
@@ -1411,19 +1409,19 @@ definitions:
       success:
         type: boolean
     type: object
-  internal_handler.notInterestedRequest:
+  handler.notInterestedRequest:
     properties:
       value:
         type: boolean
     type: object
-  internal_handler.notInterestedResponse:
+  handler.notInterestedResponse:
     properties:
       entryId:
         type: string
       notInterested:
         type: boolean
     type: object
-  internal_handler.openEntryResponse:
+  handler.openEntryResponse:
     properties:
       entryId:
         type: string
@@ -1432,11 +1430,11 @@ definitions:
       openedAt:
         type: string
     type: object
-  internal_handler.pluginCatalogItem:
+  handler.pluginCatalogItem:
     properties:
       actions:
         items:
-          $ref: '#/definitions/krss_backend_internal_plugin.ActionMeta'
+          $ref: '#/definitions/plugin.ActionMeta'
         type: array
       builtin:
         type: boolean
@@ -1453,7 +1451,7 @@ definitions:
         type: string
       sections:
         items:
-          $ref: '#/definitions/krss_backend_internal_plugin.SettingsSection'
+          $ref: '#/definitions/plugin.SettingsSection'
         type: array
       transport:
         description: Transport builtin（编译进二进制）| http（外部进程，即装即用）
@@ -1461,72 +1459,72 @@ definitions:
       version:
         type: string
     type: object
-  internal_handler.pluginCatalogResponse:
+  handler.pluginCatalogResponse:
     properties:
       plugins:
         items:
-          $ref: '#/definitions/internal_handler.pluginCatalogItem'
+          $ref: '#/definitions/handler.pluginCatalogItem'
         type: array
     type: object
-  internal_handler.pluginContributionsResponse:
+  handler.pluginContributionsResponse:
     properties:
       surfaces:
         additionalProperties:
           items:
-            $ref: '#/definitions/krss_backend_internal_plugin.Contribution'
+            $ref: '#/definitions/plugin.Contribution'
           type: array
         type: object
     type: object
-  internal_handler.pluginDataListResponse:
+  handler.pluginDataListResponse:
     properties:
       values:
         additionalProperties:
           type: string
         type: object
     type: object
-  internal_handler.pluginDataPutRequest:
+  handler.pluginDataPutRequest:
     properties:
       value:
         type: string
     type: object
-  internal_handler.pluginDataValueResponse:
+  handler.pluginDataValueResponse:
     properties:
       key:
         type: string
       value:
         type: string
     type: object
-  internal_handler.pluginEnabledRequest:
+  handler.pluginEnabledRequest:
     properties:
       enabled:
         type: boolean
     type: object
-  internal_handler.pluginInvokeRequest:
+  handler.pluginInvokeRequest:
     properties:
       config:
         additionalProperties:
           type: string
         type: object
       selection:
-        $ref: '#/definitions/krss_backend_internal_plugin.Selection'
+        $ref: '#/definitions/plugin.Selection'
       surface:
         type: string
     type: object
-  internal_handler.pluginSettingsResponse:
+  handler.pluginSettingsResponse:
     properties:
       values:
         additionalProperties:
           type: string
         type: object
     type: object
-  internal_handler.pluginViewsResponse:
+  handler.pluginViewsResponse:
     properties:
       views:
         items:
-          $ref: '#/definitions/krss_backend_internal_plugin.View'
+          $ref: '#/definitions/plugin.View'
         type: array
     type: object
-  internal_handler.podcastProgressItem:
+  handler.podcastProgressItem:
     properties:
       duration:
         type: number
@@ -1537,14 +1535,14 @@ definitions:
       updatedAt:
         type: string
     type: object
-  internal_handler.podcastProgressResponse:
+  handler.podcastProgressResponse:
     properties:
       progress:
         additionalProperties:
-          $ref: '#/definitions/internal_handler.podcastProgressItem'
+          $ref: '#/definitions/handler.podcastProgressItem'
         type: object
     type: object
-  internal_handler.proxyMemoryItem:
+  handler.proxyMemoryItem:
     properties:
       host:
         type: string
@@ -1552,19 +1550,17 @@ definitions:
         description: direct | proxy
         type: string
     type: object
-  internal_handler.proxyOverrideRequest:
+  handler.proxyOverrideRequest:
     properties:
       config:
-        items:
-          type: integer
-        type: array
+        type: object
       mode:
         type: string
     type: object
-  internal_handler.proxyRuleResponse:
+  handler.proxyRuleResponse:
     properties:
       config:
-        $ref: '#/definitions/krss_backend_internal_model.ProxyOverrideConfig'
+        $ref: '#/definitions/model.ProxyOverrideConfig'
       createdAt:
         type: string
       enabled:
@@ -1583,17 +1579,17 @@ definitions:
       updatedAt:
         type: string
     type: object
-  internal_handler.qualityBatchRequest:
+  handler.qualityBatchRequest:
     properties:
       entryIds:
         items:
           type: string
         type: array
     type: object
-  internal_handler.qualityHistoryEntry:
+  handler.qualityHistoryEntry:
     properties:
       entry:
-        $ref: '#/definitions/internal_handler.qualityItem'
+        $ref: '#/definitions/handler.qualityItem'
       entryId:
         type: string
       feed:
@@ -1603,14 +1599,14 @@ definitions:
       scoredAt:
         type: string
     type: object
-  internal_handler.qualityHistoryResponse:
+  handler.qualityHistoryResponse:
     properties:
       scored:
         items:
-          $ref: '#/definitions/internal_handler.qualityHistoryEntry'
+          $ref: '#/definitions/handler.qualityHistoryEntry'
         type: array
     type: object
-  internal_handler.qualityItem:
+  handler.qualityItem:
     properties:
       adProb:
         type: number
@@ -1639,19 +1635,19 @@ definitions:
       title:
         type: string
     type: object
-  internal_handler.qualityItemsResponse:
+  handler.qualityItemsResponse:
     properties:
       items:
         additionalProperties:
-          $ref: '#/definitions/internal_handler.qualityItem'
+          $ref: '#/definitions/handler.qualityItem'
         type: object
     type: object
-  internal_handler.qualityRecentRequest:
+  handler.qualityRecentRequest:
     properties:
       limit:
         type: integer
     type: object
-  internal_handler.readCompleteResponse:
+  handler.readCompleteResponse:
     properties:
       entryId:
         type: string
@@ -1660,19 +1656,19 @@ definitions:
       readCompleted:
         type: boolean
     type: object
-  internal_handler.readableContentResponse:
+  handler.readableContentResponse:
     properties:
       readableContent:
         type: string
     type: object
-  internal_handler.readingProfileResponse:
+  handler.readingProfileResponse:
     properties:
       learned:
         type: string
       learnedAt:
         type: string
     type: object
-  internal_handler.refreshStatusResponse:
+  handler.refreshStatusResponse:
     properties:
       completed:
         type: integer
@@ -1685,7 +1681,7 @@ definitions:
           Results 最近一轮刷新里每个订阅的结果（新/更新条数、失败原因）—— 刷新结果弹框用（用户 11-8）
           刷新中也带上**已完成部分**（前端悬浮浮层逐源显示用；轮询 2s 一次、只读小 JSON，重渲染成本可控）
         items:
-          $ref: '#/definitions/krss_backend_internal_service.RefreshFeedResult'
+          $ref: '#/definitions/service.RefreshFeedResult'
         type: array
       startedAt:
         description: StartedAt 本轮刷新开始时间（仅刷新中有效）—— 前端悬浮浮层算「已跑时长」用
@@ -1697,7 +1693,7 @@ definitions:
         description: Trigger 最近一轮刷新的来源（manual / auto）—— 12-17：自动刷新不弹框，改记历史
         type: string
     type: object
-  internal_handler.registerRequest:
+  handler.registerRequest:
     properties:
       email:
         type: string
@@ -1708,24 +1704,24 @@ definitions:
       username:
         type: string
     type: object
-  internal_handler.savePodcastProgressRequest:
+  handler.savePodcastProgressRequest:
     properties:
       duration:
         type: number
       position:
         type: number
     type: object
-  internal_handler.settingsImportResponse:
+  handler.settingsImportResponse:
     properties:
       imported:
         type: integer
     type: object
-  internal_handler.starredCountResponse:
+  handler.starredCountResponse:
     properties:
       count:
         type: integer
     type: object
-  internal_handler.summarizeRequest:
+  handler.summarizeRequest:
     properties:
       content:
         type: string
@@ -1739,31 +1735,31 @@ definitions:
       title:
         type: string
     type: object
-  internal_handler.summarizeResponse:
+  handler.summarizeResponse:
     properties:
       cached:
         type: boolean
       summary:
         type: string
     type: object
-  internal_handler.themeImportRequest:
+  handler.themeImportRequest:
     properties:
       id:
         type: string
     type: object
-  internal_handler.themeSearchResponse:
+  handler.themeSearchResponse:
     properties:
       themes:
         items:
-          $ref: '#/definitions/krss_backend_internal_service.ThemeSearchItem'
+          $ref: '#/definitions/service.ThemeSearchItem'
         type: array
     type: object
-  internal_handler.transcriptCancelTranslationRequest:
+  handler.transcriptCancelTranslationRequest:
     properties:
       save:
         type: boolean
     type: object
-  internal_handler.transcriptJobResponse:
+  handler.transcriptJobResponse:
     properties:
       engine:
         type: string
@@ -1788,7 +1784,7 @@ definitions:
       updatedAt:
         type: string
     type: object
-  internal_handler.transcriptResponse:
+  handler.transcriptResponse:
     properties:
       entryId:
         type: string
@@ -1802,7 +1798,7 @@ definitions:
         type: string
       segments:
         items:
-          $ref: '#/definitions/krss_backend_internal_model.PodcastTranscriptSegment'
+          $ref: '#/definitions/model.PodcastTranscriptSegment'
         type: array
       source:
         type: string
@@ -1811,35 +1807,35 @@ definitions:
       updatedAt:
         type: string
     type: object
-  internal_handler.transcriptSelectRequest:
+  handler.transcriptSelectRequest:
     properties:
       source:
         type: string
     type: object
-  internal_handler.transcriptStatusResponse:
+  handler.transcriptStatusResponse:
     properties:
       entryId:
         type: string
       job:
-        $ref: '#/definitions/internal_handler.transcriptJobResponse'
+        $ref: '#/definitions/handler.transcriptJobResponse'
       sources:
         items:
-          $ref: '#/definitions/krss_backend_internal_model.PodcastTranscriptSource'
+          $ref: '#/definitions/model.PodcastTranscriptSource'
         type: array
       transcript:
-        $ref: '#/definitions/internal_handler.transcriptResponse'
+        $ref: '#/definitions/handler.transcriptResponse'
       translationJob:
-        $ref: '#/definitions/internal_handler.transcriptTranslationJobResponse'
+        $ref: '#/definitions/handler.transcriptTranslationJobResponse'
       translations:
         items:
-          $ref: '#/definitions/internal_handler.transcriptTranslationResponse'
+          $ref: '#/definitions/handler.transcriptTranslationResponse'
         type: array
       variants:
         items:
-          $ref: '#/definitions/internal_handler.transcriptVariantResponse'
+          $ref: '#/definitions/handler.transcriptVariantResponse'
         type: array
     type: object
-  internal_handler.transcriptTranslationJobResponse:
+  handler.transcriptTranslationJobResponse:
     properties:
       entryId:
         type: string
@@ -1870,7 +1866,7 @@ definitions:
       updatedAt:
         type: string
     type: object
-  internal_handler.transcriptTranslationResponse:
+  handler.transcriptTranslationResponse:
     properties:
       complete:
         type: boolean
@@ -1895,7 +1891,7 @@ definitions:
       updatedAt:
         type: string
     type: object
-  internal_handler.transcriptVariantResponse:
+  handler.transcriptVariantResponse:
     properties:
       format:
         type: string
@@ -1908,7 +1904,7 @@ definitions:
       updatedAt:
         type: string
     type: object
-  internal_handler.translateRequest:
+  handler.translateRequest:
     properties:
       content:
         type: string
@@ -1919,14 +1915,14 @@ definitions:
       title:
         type: string
     type: object
-  internal_handler.translateResponse:
+  handler.translateResponse:
     properties:
       cached:
         type: boolean
       content:
         type: string
     type: object
-  internal_handler.ttsRequest:
+  handler.ttsRequest:
     properties:
       format:
         type: string
@@ -1941,26 +1937,20 @@ definitions:
       voice:
         type: string
     type: object
-  internal_handler.uiSettingsRequest:
+  handler.uiSettingsRequest:
     properties:
       lang:
         type: string
       sidebarState:
-        items:
-          type: integer
-        type: array
+        type: object
       theme:
-        $ref: '#/definitions/internal_handler.uiThemePayload'
+        $ref: '#/definitions/handler.uiThemePayload'
       themeLibrary:
-        items:
-          type: integer
-        type: array
+        type: object
       ui:
-        items:
-          type: integer
-        type: array
+        type: object
     type: object
-  internal_handler.uiSettingsResponse:
+  handler.uiSettingsResponse:
     properties:
       empty:
         description: Empty：服务端一条都没存过（前端据此把本地那份当基线推上来）
@@ -1968,23 +1958,17 @@ definitions:
       lang:
         type: string
       sidebarState:
-        items:
-          type: integer
-        type: array
+        type: object
       theme:
-        $ref: '#/definitions/internal_handler.uiThemePayload'
+        $ref: '#/definitions/handler.uiThemePayload'
       themeLibrary:
-        items:
-          type: integer
-        type: array
+        type: object
       ui:
-        items:
-          type: integer
-        type: array
+        type: object
       updatedAt:
         type: string
     type: object
-  internal_handler.uiThemePayload:
+  handler.uiThemePayload:
     properties:
       darkTheme:
         type: string
@@ -1993,42 +1977,32 @@ definitions:
       mode:
         type: string
     type: object
-  internal_handler.unreadCountsResponse:
+  handler.unreadCountsResponse:
     properties:
       counts:
         additionalProperties:
           type: integer
         type: object
     type: object
-  internal_handler.updateFeedAIRequest:
+  handler.updateFeedAIRequest:
     properties:
       autoSummary:
-        items:
-          type: integer
-        type: array
+        type: object
       autoTranslate:
-        items:
-          type: integer
-        type: array
+        type: object
       isR18:
-        items:
-          type: integer
-        type: array
+        type: object
       qualityAutoScore:
-        items:
-          type: integer
-        type: array
+        type: object
       readerMode:
-        items:
-          type: integer
-        type: array
+        type: object
     type: object
-  internal_handler.updateFeedFolderRequest:
+  handler.updateFeedFolderRequest:
     properties:
       folderId:
         type: string
     type: object
-  internal_handler.updateFeedRequest:
+  handler.updateFeedRequest:
     properties:
       folderId:
         type: string
@@ -2041,17 +2015,17 @@ definitions:
         description: Title 允许留空：空 = 「恢复默认名称」（52-3，服务端重抓取取名，不是 400）。
         type: string
     type: object
-  internal_handler.updateFeedURLRequest:
+  handler.updateFeedURLRequest:
     properties:
       url:
         type: string
     type: object
-  internal_handler.updateFolderTypeRequest:
+  handler.updateFolderTypeRequest:
     properties:
       type:
         type: string
     type: object
-  internal_handler.updateMCPConfigRequest:
+  handler.updateMCPConfigRequest:
     properties:
       arguments:
         additionalProperties: {}
@@ -2065,9 +2039,9 @@ definitions:
       limit:
         type: integer
       mapping:
-        $ref: '#/definitions/krss_backend_internal_model.MCPFieldMapping'
+        $ref: '#/definitions/model.MCPFieldMapping'
       pagination:
-        $ref: '#/definitions/krss_backend_internal_model.MCPPagination'
+        $ref: '#/definitions/model.MCPPagination'
       resourceUri:
         type: string
       serverId:
@@ -2079,7 +2053,7 @@ definitions:
       toolName:
         type: string
     type: object
-  internal_handler.updateManyReadRequest:
+  handler.updateManyReadRequest:
     properties:
       ids:
         items:
@@ -2088,7 +2062,7 @@ definitions:
       read:
         type: boolean
     type: object
-  internal_handler.updateProfileRequest:
+  handler.updateProfileRequest:
     properties:
       avatarUrl:
         description: 头像：不传 = 不动；空串 = 恢复默认（Gravatar）；其余 = 自定义地址（前端把本地图片压成 data URL）
@@ -2102,29 +2076,29 @@ definitions:
       nickname:
         type: string
     type: object
-  internal_handler.updateProfileResponse:
+  handler.updateProfileResponse:
     properties:
       token:
         type: string
       user:
-        $ref: '#/definitions/internal_handler.userResponse'
+        $ref: '#/definitions/handler.userResponse'
     type: object
-  internal_handler.updateReadRequest:
+  handler.updateReadRequest:
     properties:
       read:
         type: boolean
     type: object
-  internal_handler.updateStarredRequest:
+  handler.updateStarredRequest:
     properties:
       starred:
         type: boolean
     type: object
-  internal_handler.updateTypeRequest:
+  handler.updateTypeRequest:
     properties:
       type:
         type: string
     type: object
-  internal_handler.userResponse:
+  handler.userResponse:
     properties:
       avatarUrl:
         type: string
@@ -2135,14 +2109,14 @@ definitions:
       username:
         type: string
     type: object
-  internal_handler.viewCountsResponse:
+  handler.viewCountsResponse:
     properties:
       counts:
         additionalProperties:
           type: integer
         type: object
     type: object
-  internal_handler.viewMatchedFeedItem:
+  handler.viewMatchedFeedItem:
     properties:
       count:
         type: integer
@@ -2151,14 +2125,14 @@ definitions:
       feedTitle:
         type: string
     type: object
-  internal_handler.viewMatchedFeedsResponse:
+  handler.viewMatchedFeedsResponse:
     properties:
       feeds:
         items:
-          $ref: '#/definitions/internal_handler.viewMatchedFeedItem'
+          $ref: '#/definitions/handler.viewMatchedFeedItem'
         type: array
     type: object
-  internal_handler.zhihuLoginQRCodeResponse:
+  handler.zhihuLoginQRCodeResponse:
     properties:
       image:
         type: string
@@ -2167,7 +2141,7 @@ definitions:
       url:
         type: string
     type: object
-  internal_handler.zhihuLoginStatusResponse:
+  handler.zhihuLoginStatusResponse:
     properties:
       cookie:
         type: string
@@ -2179,7 +2153,7 @@ definitions:
         description: not_scanned | scanned | success | expired | risk_control | error
         type: string
     type: object
-  krss_backend_internal_model.FilterCondition:
+  model.FilterCondition:
     properties:
       field:
         type: string
@@ -2192,7 +2166,7 @@ definitions:
       value:
         type: string
     type: object
-  krss_backend_internal_model.MCPFailure:
+  model.MCPFailure:
     properties:
       bucket:
         type: string
@@ -2205,7 +2179,7 @@ definitions:
       title:
         type: string
     type: object
-  krss_backend_internal_model.MCPFieldMapping:
+  model.MCPFieldMapping:
     properties:
       author:
         type: string
@@ -2226,7 +2200,7 @@ definitions:
       url:
         type: string
     type: object
-  krss_backend_internal_model.MCPPagination:
+  model.MCPPagination:
     properties:
       cursorParam:
         description: |-
@@ -2243,7 +2217,7 @@ definitions:
       mode:
         type: string
     type: object
-  krss_backend_internal_model.PluginActionRef:
+  model.PluginActionRef:
     properties:
       action:
         type: string
@@ -2254,7 +2228,7 @@ definitions:
       plugin:
         type: string
     type: object
-  krss_backend_internal_model.PodcastTranscriptSegment:
+  model.PodcastTranscriptSegment:
     properties:
       end:
         type: number
@@ -2265,7 +2239,7 @@ definitions:
       text:
         type: string
     type: object
-  krss_backend_internal_model.PodcastTranscriptSource:
+  model.PodcastTranscriptSource:
     properties:
       language:
         type: string
@@ -2276,7 +2250,7 @@ definitions:
       url:
         type: string
     type: object
-  krss_backend_internal_model.ProxyOverrideConfig:
+  model.ProxyOverrideConfig:
     properties:
       host:
         type: string
@@ -2289,7 +2263,7 @@ definitions:
       username:
         type: string
     type: object
-  krss_backend_internal_plugin.ActionMeta:
+  plugin.ActionMeta:
     properties:
       actionId:
         type: string
@@ -2297,7 +2271,7 @@ definitions:
         type: boolean
       fields:
         items:
-          $ref: '#/definitions/krss_backend_internal_plugin.Field'
+          $ref: '#/definitions/plugin.Field'
         type: array
       label:
         type: string
@@ -2306,7 +2280,7 @@ definitions:
       pluginName:
         type: string
     type: object
-  krss_backend_internal_plugin.Contribution:
+  plugin.Contribution:
     properties:
       action:
         type: string
@@ -2314,7 +2288,7 @@ definitions:
         type: string
       fields:
         items:
-          $ref: '#/definitions/krss_backend_internal_plugin.Field'
+          $ref: '#/definitions/plugin.Field'
         type: array
       group:
         type: string
@@ -2354,11 +2328,11 @@ definitions:
       selection:
         type: string
       surface:
-        $ref: '#/definitions/krss_backend_internal_plugin.Surface'
+        $ref: '#/definitions/plugin.Surface'
       target:
         type: string
     type: object
-  krss_backend_internal_plugin.Decoration:
+  plugin.Decoration:
     properties:
       color:
         type: string
@@ -2379,7 +2353,7 @@ definitions:
         description: highlight|underline|note
         type: string
     type: object
-  krss_backend_internal_plugin.ExportFile:
+  plugin.ExportFile:
     properties:
       content:
         type: string
@@ -2388,7 +2362,7 @@ definitions:
       mime:
         type: string
     type: object
-  krss_backend_internal_plugin.Field:
+  plugin.Field:
     properties:
       help:
         type: string
@@ -2398,7 +2372,7 @@ definitions:
         type: string
       options:
         items:
-          $ref: '#/definitions/krss_backend_internal_plugin.Option'
+          $ref: '#/definitions/plugin.Option'
         type: array
       placeholder:
         type: string
@@ -2408,11 +2382,11 @@ definitions:
         description: '"text" | "secret" | "select" | "bool"'
         type: string
     type: object
-  krss_backend_internal_plugin.InvokeResult:
+  plugin.InvokeResult:
     properties:
       files:
         items:
-          $ref: '#/definitions/krss_backend_internal_plugin.ExportFile'
+          $ref: '#/definitions/plugin.ExportFile'
         type: array
       level:
         type: string
@@ -2423,14 +2397,14 @@ definitions:
           type: string
         type: array
     type: object
-  krss_backend_internal_plugin.Option:
+  plugin.Option:
     properties:
       label:
         type: string
       value:
         type: string
     type: object
-  krss_backend_internal_plugin.Selection:
+  plugin.Selection:
     properties:
       entryIds:
         items:
@@ -2443,22 +2417,22 @@ definitions:
       filterId:
         type: integer
       textRange:
-        $ref: '#/definitions/krss_backend_internal_plugin.TextRange'
+        $ref: '#/definitions/plugin.TextRange'
       viewId:
         type: integer
     type: object
-  krss_backend_internal_plugin.SettingsSection:
+  plugin.SettingsSection:
     properties:
       fields:
         items:
-          $ref: '#/definitions/krss_backend_internal_plugin.Field'
+          $ref: '#/definitions/plugin.Field'
         type: array
       id:
         type: string
       title:
         type: string
     type: object
-  krss_backend_internal_plugin.Surface:
+  plugin.Surface:
     enum:
     - entry.contextmenu
     - entry.list.toolbar
@@ -2482,7 +2456,7 @@ definitions:
     - SurfaceAppCommand
     - SurfaceViewToolbar
     - SurfaceEntryDetailFooter
-  krss_backend_internal_plugin.TextRange:
+  plugin.TextRange:
     properties:
       end:
         type: integer
@@ -2491,7 +2465,7 @@ definitions:
       text:
         type: string
     type: object
-  krss_backend_internal_plugin.View:
+  plugin.View:
     properties:
       entry:
         description: custom 用：iframe 入口
@@ -2522,9 +2496,9 @@ definitions:
         description: 宿主注入
         type: string
       query:
-        $ref: '#/definitions/krss_backend_internal_plugin.ViewQuery'
+        $ref: '#/definitions/plugin.ViewQuery'
     type: object
-  krss_backend_internal_plugin.ViewQuery:
+  plugin.ViewQuery:
     properties:
       feedIds:
         items:
@@ -2543,7 +2517,7 @@ definitions:
       unread:
         type: boolean
     type: object
-  krss_backend_internal_service.AIProviderConfig:
+  service.AIProviderConfig:
     properties:
       apiKey:
         type: string
@@ -2578,7 +2552,7 @@ definitions:
         additionalProperties: {}
         type: object
     type: object
-  krss_backend_internal_service.BackupImportResult:
+  service.BackupImportResult:
     properties:
       feedsCreated:
         type: integer
@@ -2597,7 +2571,7 @@ definitions:
       settingsApplied:
         type: integer
     type: object
-  krss_backend_internal_service.BatchTranslateResult:
+  service.BatchTranslateResult:
     properties:
       cached:
         type: boolean
@@ -2615,7 +2589,7 @@ definitions:
       title:
         type: string
     type: object
-  krss_backend_internal_service.BilibiliDashResult:
+  service.BilibiliDashResult:
     properties:
       cid:
         type: integer
@@ -2627,14 +2601,14 @@ definitions:
         type: string
       options:
         items:
-          $ref: '#/definitions/krss_backend_internal_service.BilibiliQualityOption'
+          $ref: '#/definitions/service.BilibiliQualityOption'
         type: array
       quality:
         type: integer
       qualityLabel:
         type: string
     type: object
-  krss_backend_internal_service.BilibiliLoginQRCode:
+  service.BilibiliLoginQRCode:
     properties:
       image:
         type: string
@@ -2643,7 +2617,7 @@ definitions:
       url:
         type: string
     type: object
-  krss_backend_internal_service.BilibiliLoginStatus:
+  service.BilibiliLoginStatus:
     properties:
       cookie:
         type: string
@@ -2653,7 +2627,7 @@ definitions:
         description: not_scanned | scanned | success | expired
         type: string
     type: object
-  krss_backend_internal_service.BilibiliPlayResult:
+  service.BilibiliPlayResult:
     properties:
       cid:
         type: integer
@@ -2661,7 +2635,7 @@ definitions:
         type: boolean
       options:
         items:
-          $ref: '#/definitions/krss_backend_internal_service.BilibiliQualityOption'
+          $ref: '#/definitions/service.BilibiliQualityOption'
         type: array
       quality:
         type: integer
@@ -2670,21 +2644,21 @@ definitions:
       url:
         type: string
     type: object
-  krss_backend_internal_service.BilibiliQualityOption:
+  service.BilibiliQualityOption:
     properties:
       label:
         type: string
       qn:
         type: integer
     type: object
-  krss_backend_internal_service.ExportFile:
+  service.ExportFile:
     properties:
       content:
         type: string
       name:
         type: string
     type: object
-  krss_backend_internal_service.ImportResult:
+  service.ImportResult:
     properties:
       feedsCreated:
         type: integer
@@ -2695,7 +2669,7 @@ definitions:
       foldersSkipped:
         type: integer
     type: object
-  krss_backend_internal_service.ImportTask:
+  service.ImportTask:
     properties:
       createdAt:
         type: string
@@ -2708,14 +2682,14 @@ definitions:
       id:
         type: string
       result:
-        $ref: '#/definitions/krss_backend_internal_service.ImportResult'
+        $ref: '#/definitions/service.ImportResult'
       status:
         description: '"running", "done", "error", "cancelled"'
         type: string
       total:
         type: integer
     type: object
-  krss_backend_internal_service.ImportedTheme:
+  service.ImportedTheme:
     properties:
       contents:
         type: string
@@ -2726,7 +2700,7 @@ definitions:
       uiTheme:
         type: string
     type: object
-  krss_backend_internal_service.LocalFont:
+  service.LocalFont:
     properties:
       file:
         description: 与 ID 相同，保留给前端 @font-face 使用
@@ -2747,7 +2721,7 @@ definitions:
         description: 相对地址 /fonts/<urlencode(id)>
         type: string
     type: object
-  krss_backend_internal_service.MCPInspectResult:
+  service.MCPInspectResult:
     properties:
       cursorParam:
         description: CursorParam 游标参数名（inputSchema 里自动找到的；前端「拉更多」往这个参数填）。
@@ -2756,12 +2730,12 @@ definitions:
         type: string
       failure:
         allOf:
-        - $ref: '#/definitions/krss_backend_internal_model.MCPFailure'
+        - $ref: '#/definitions/model.MCPFailure'
         description: Failure 结构化失败（16-12：向导预览与测试按钮共用同一套文案）。
       keyLevel:
         type: string
       mapping:
-        $ref: '#/definitions/krss_backend_internal_model.MCPFieldMapping'
+        $ref: '#/definitions/model.MCPFieldMapping'
       nextCursor:
         description: NextCursor 第一页之后还有页时回传（向导「拉更多」把游标塞进 arguments 再 inspect）。
         type: string
@@ -2771,7 +2745,7 @@ definitions:
         type: array
       preview:
         items:
-          $ref: '#/definitions/krss_backend_internal_service.MCPPreviewItem'
+          $ref: '#/definitions/service.MCPPreviewItem'
         type: array
       tier:
         type: string
@@ -2780,7 +2754,7 @@ definitions:
       truncated:
         type: boolean
     type: object
-  krss_backend_internal_service.MCPOutboundStatus:
+  service.MCPOutboundStatus:
     properties:
       baseUrl:
         description: BaseURL 对外访问地址（用户填；空 = 没填，示例里回落到浏览器当前 origin）。
@@ -2810,7 +2784,7 @@ definitions:
         description: WriteEnabled 写操作总开关（默认关；第一版只读）。
         type: boolean
     type: object
-  krss_backend_internal_service.MCPPreviewItem:
+  service.MCPPreviewItem:
     properties:
       author:
         type: string
@@ -2827,7 +2801,7 @@ definitions:
       url:
         type: string
     type: object
-  krss_backend_internal_service.MCPResourceItem:
+  service.MCPResourceItem:
     properties:
       description:
         type: string
@@ -2838,13 +2812,13 @@ definitions:
       uri:
         type: string
     type: object
-  krss_backend_internal_service.MCPSuggestResult:
+  service.MCPSuggestResult:
     properties:
       estimatedTokens:
         description: EstimatedTokens 粗估的消耗（字符数/4，标「约」—— provider 没回真实用量）。
         type: integer
       mapping:
-        $ref: '#/definitions/krss_backend_internal_model.MCPFieldMapping'
+        $ref: '#/definitions/model.MCPFieldMapping'
       model:
         type: string
       raw:
@@ -2852,7 +2826,7 @@ definitions:
       textUsed:
         type: integer
     type: object
-  krss_backend_internal_service.MCPTestResult:
+  service.MCPTestResult:
     properties:
       connected:
         type: boolean
@@ -2860,7 +2834,7 @@ definitions:
         type: string
       failure:
         allOf:
-        - $ref: '#/definitions/krss_backend_internal_model.MCPFailure'
+        - $ref: '#/definitions/model.MCPFailure'
         description: Failure 结构化失败（16-12：三处共用；成功时为 nil）。
       latencyMs:
         type: integer
@@ -2876,35 +2850,31 @@ definitions:
         description: Transport 这次实际用的传输；LatencyMs 握手耗时毫秒。
         type: string
     type: object
-  krss_backend_internal_service.MCPToolItem:
+  service.MCPToolItem:
     properties:
       description:
         type: string
       inputSchema:
-        items:
-          type: integer
-        type: array
+        type: object
       name:
         type: string
       outputSchema:
-        items:
-          type: integer
-        type: array
+        type: object
       title:
         type: string
     type: object
-  krss_backend_internal_service.MCPToolListResult:
+  service.MCPToolListResult:
     properties:
       resources:
         items:
-          $ref: '#/definitions/krss_backend_internal_service.MCPResourceItem'
+          $ref: '#/definitions/service.MCPResourceItem'
         type: array
       tools:
         items:
-          $ref: '#/definitions/krss_backend_internal_service.MCPToolItem'
+          $ref: '#/definitions/service.MCPToolItem'
         type: array
     type: object
-  krss_backend_internal_service.NetworkSettings:
+  service.NetworkSettings:
     properties:
       enabled:
         type: boolean
@@ -2928,7 +2898,7 @@ definitions:
       username:
         type: string
     type: object
-  krss_backend_internal_service.OAuthDiscoveryResult:
+  service.OAuthDiscoveryResult:
     properties:
       authServer:
         type: string
@@ -2941,14 +2911,14 @@ definitions:
       needsManual:
         type: boolean
     type: object
-  krss_backend_internal_service.OAuthStartResult:
+  service.OAuthStartResult:
     properties:
       authURL:
         type: string
       state:
         type: string
     type: object
-  krss_backend_internal_service.PluginNetRequest:
+  service.PluginNetRequest:
     properties:
       body:
         type: string
@@ -2966,7 +2936,7 @@ definitions:
       url:
         type: string
     type: object
-  krss_backend_internal_service.PluginNetResponse:
+  service.PluginNetResponse:
     properties:
       body:
         type: string
@@ -2977,7 +2947,7 @@ definitions:
       status:
         type: integer
     type: object
-  krss_backend_internal_service.PodcastTranscriptASRPreset:
+  service.PodcastTranscriptASRPreset:
     properties:
       baseUrl:
         type: string
@@ -2998,7 +2968,7 @@ definitions:
       protocol:
         type: string
     type: object
-  krss_backend_internal_service.PodcastTranscriptCloudConfig:
+  service.PodcastTranscriptCloudConfig:
     properties:
       baseUrl:
         type: string
@@ -3011,12 +2981,12 @@ definitions:
       provider:
         type: string
     type: object
-  krss_backend_internal_service.PodcastTranscriptOptions:
+  service.PodcastTranscriptOptions:
     properties:
       activeProviderId:
         type: string
       cloudConfig:
-        $ref: '#/definitions/krss_backend_internal_service.PodcastTranscriptCloudConfig'
+        $ref: '#/definitions/service.PodcastTranscriptCloudConfig'
       cloudReady:
         type: boolean
       defaultCloudModel:
@@ -3033,11 +3003,11 @@ definitions:
         type: string
       presets:
         items:
-          $ref: '#/definitions/krss_backend_internal_service.PodcastTranscriptASRPreset'
+          $ref: '#/definitions/service.PodcastTranscriptASRPreset'
         type: array
       providers:
         items:
-          $ref: '#/definitions/krss_backend_internal_service.PodcastTranscriptProviderOption'
+          $ref: '#/definitions/service.PodcastTranscriptProviderOption'
         type: array
       translationAIReady:
         type: boolean
@@ -3047,7 +3017,7 @@ definitions:
       translationModel:
         type: string
     type: object
-  krss_backend_internal_service.PodcastTranscriptProviderOption:
+  service.PodcastTranscriptProviderOption:
     properties:
       baseUrl:
         type: string
@@ -3058,7 +3028,7 @@ definitions:
       name:
         type: string
     type: object
-  krss_backend_internal_service.ProxyEffective:
+  service.ProxyEffective:
     properties:
       missing:
         description: Missing：这一层选了「走代理」但拿不到可用地址（全局总开关关着、或单独指定没填全）→ 实际直连
@@ -3075,10 +3045,10 @@ definitions:
       sourceName:
         type: string
     type: object
-  krss_backend_internal_service.ProxyFeedView:
+  service.ProxyFeedView:
     properties:
       effective:
-        $ref: '#/definitions/krss_backend_internal_service.ProxyEffective'
+        $ref: '#/definitions/service.ProxyEffective'
       folderId:
         type: string
       iconPath:
@@ -3086,16 +3056,16 @@ definitions:
       id:
         type: string
       override:
-        $ref: '#/definitions/krss_backend_internal_service.ProxyOverrideView'
+        $ref: '#/definitions/service.ProxyOverrideView'
       title:
         type: string
       type:
         type: string
     type: object
-  krss_backend_internal_service.ProxyFolderView:
+  service.ProxyFolderView:
     properties:
       effective:
-        $ref: '#/definitions/krss_backend_internal_service.ProxyEffective'
+        $ref: '#/definitions/service.ProxyEffective'
       feedCount:
         type: integer
       id:
@@ -3103,13 +3073,13 @@ definitions:
       name:
         type: string
       override:
-        $ref: '#/definitions/krss_backend_internal_service.ProxyOverrideView'
+        $ref: '#/definitions/service.ProxyOverrideView'
       parentId:
         type: string
       type:
         type: string
     type: object
-  krss_backend_internal_service.ProxyOverrideCount:
+  service.ProxyOverrideCount:
     properties:
       feeds:
         type: integer
@@ -3120,29 +3090,29 @@ definitions:
       proxiedFeeds:
         type: integer
     type: object
-  krss_backend_internal_service.ProxyOverrideView:
+  service.ProxyOverrideView:
     properties:
       config:
-        $ref: '#/definitions/krss_backend_internal_model.ProxyOverrideConfig'
+        $ref: '#/definitions/model.ProxyOverrideConfig'
       mode:
         type: string
     type: object
-  krss_backend_internal_service.ProxySourceOverview:
+  service.ProxySourceOverview:
     properties:
       counts:
-        $ref: '#/definitions/krss_backend_internal_service.ProxyOverrideCount'
+        $ref: '#/definitions/service.ProxyOverrideCount'
       feeds:
         items:
-          $ref: '#/definitions/krss_backend_internal_service.ProxyFeedView'
+          $ref: '#/definitions/service.ProxyFeedView'
         type: array
       folders:
         items:
-          $ref: '#/definitions/krss_backend_internal_service.ProxyFolderView'
+          $ref: '#/definitions/service.ProxyFolderView'
         type: array
       global:
-        $ref: '#/definitions/krss_backend_internal_service.NetworkSettings'
+        $ref: '#/definitions/service.NetworkSettings'
     type: object
-  krss_backend_internal_service.RefreshFeedResult:
+  service.RefreshFeedResult:
     properties:
       error:
         type: string
@@ -3159,7 +3129,7 @@ definitions:
       updated:
         type: integer
     type: object
-  krss_backend_internal_service.SettingsExport:
+  service.SettingsExport:
     properties:
       excludedKeys:
         description: ExcludedKeys 导出时被排除的键（凭证类）——写进文件里，让用户知道漏了哪些、为什么。
@@ -3170,23 +3140,21 @@ definitions:
         type: string
       settings:
         additionalProperties:
-          items:
-            type: integer
-          type: array
+          type: object
         type: object
       version:
         type: integer
     type: object
-  krss_backend_internal_service.ThemeImportResult:
+  service.ThemeImportResult:
     properties:
       extensionId:
         type: string
       themes:
         items:
-          $ref: '#/definitions/krss_backend_internal_service.ImportedTheme'
+          $ref: '#/definitions/service.ImportedTheme'
         type: array
     type: object
-  krss_backend_internal_service.ThemeSearchItem:
+  service.ThemeSearchItem:
     properties:
       description:
         type: string
@@ -3199,7 +3167,7 @@ definitions:
       publisher:
         type: string
     type: object
-  krss_backend_internal_service.TranscriptGenerationRequest:
+  service.TranscriptGenerationRequest:
     properties:
       cloudApiKey:
         type: string
@@ -3224,7 +3192,7 @@ definitions:
       providerId:
         type: string
     type: object
-  krss_backend_internal_service.TranscriptTranslationRequest:
+  service.TranscriptTranslationRequest:
     properties:
       mode:
         description: fast（翻译 / 免费极速或单遍）或 polished（AI 语境精翻）
@@ -3233,7 +3201,7 @@ definitions:
         description: 目标语言，默认 zh-CN
         type: string
     type: object
-  krss_backend_internal_service.UpdateAsset:
+  service.UpdateAsset:
     properties:
       name:
         type: string
@@ -3242,15 +3210,15 @@ definitions:
       url:
         type: string
     type: object
-  krss_backend_internal_service.UpdateInfo:
+  service.UpdateInfo:
     properties:
       assets:
         items:
-          $ref: '#/definitions/krss_backend_internal_service.UpdateAsset'
+          $ref: '#/definitions/service.UpdateAsset'
         type: array
       currentRelease:
         allOf:
-        - $ref: '#/definitions/krss_backend_internal_service.UpdateRelease'
+        - $ref: '#/definitions/service.UpdateRelease'
         description: |-
           CurrentRelease 与当前运行版本完全对应的那个 Release（找不到为 nil）。
           用于「已是最新版也想看看这版更新了什么」：更新详情弹窗在无新版本时展示它。
@@ -3273,14 +3241,14 @@ definitions:
           Releases 当前版本之后的全部 Release，按版本从新到旧。
           顶上的 Release* 字段是最新那一版，保留给只关心「有没有更新」的调用方。
         items:
-          $ref: '#/definitions/krss_backend_internal_service.UpdateRelease'
+          $ref: '#/definitions/service.UpdateRelease'
         type: array
     type: object
-  krss_backend_internal_service.UpdateRelease:
+  service.UpdateRelease:
     properties:
       assets:
         items:
-          $ref: '#/definitions/krss_backend_internal_service.UpdateAsset'
+          $ref: '#/definitions/service.UpdateAsset'
         type: array
       name:
         type: string
@@ -3314,15 +3282,15 @@ paths:
         "202":
           description: Accepted
           schema:
-            $ref: '#/definitions/internal_handler.briefWarmResponse'
+            $ref: '#/definitions/handler.briefWarmResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Regenerate entry one-sentence brief
       tags:
       - ai
@@ -3338,18 +3306,18 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.batchEntryBriefRequest'
+          $ref: '#/definitions/handler.batchEntryBriefRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.batchEntryBriefResponse'
+            $ref: '#/definitions/handler.batchEntryBriefResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Batch read entry one-sentence briefs
       tags:
       - ai
@@ -3365,18 +3333,18 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.batchEntryBriefRequest'
+          $ref: '#/definitions/handler.batchEntryBriefRequest'
       produces:
       - application/json
       responses:
         "202":
           description: Accepted
           schema:
-            $ref: '#/definitions/internal_handler.briefWarmResponse'
+            $ref: '#/definitions/handler.briefWarmResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Warm entry one-sentence briefs
       tags:
       - ai
@@ -3389,11 +3357,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.clearCacheResponse'
+            $ref: '#/definitions/handler.clearCacheResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Clear AI cache
       tags:
       - ai
@@ -3413,11 +3381,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.decisionLabelsResponse'
+            $ref: '#/definitions/handler.decisionLabelsResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Get cached reading decision labels
       tags:
       - ai
@@ -3432,18 +3400,18 @@ paths:
         in: body
         name: request
         schema:
-          $ref: '#/definitions/internal_handler.decisionRescoreRequest'
+          $ref: '#/definitions/handler.decisionRescoreRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.decisionRescoreResponse'
+            $ref: '#/definitions/handler.decisionRescoreResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Rescore undecided or stale entries
       tags:
       - ai
@@ -3457,7 +3425,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.aiJudgementsClearResponse'
+            $ref: '#/definitions/handler.aiJudgementsClearResponse'
       summary: Clear AI condition judgement cache
       tags:
       - filters
@@ -3473,18 +3441,18 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.qualityBatchRequest'
+          $ref: '#/definitions/handler.qualityBatchRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.qualityItemsResponse'
+            $ref: '#/definitions/handler.qualityItemsResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Batch score entry AI quality
       tags:
       - ai
@@ -3504,7 +3472,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.qualityHistoryResponse'
+            $ref: '#/definitions/handler.qualityHistoryResponse'
       summary: List recently scored entries
       tags:
       - ai
@@ -3524,11 +3492,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.qualityItemsResponse'
+            $ref: '#/definitions/handler.qualityItemsResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Get cached AI quality labels
       tags:
       - ai
@@ -3544,18 +3512,18 @@ paths:
         in: body
         name: request
         schema:
-          $ref: '#/definitions/internal_handler.qualityRecentRequest'
+          $ref: '#/definitions/handler.qualityRecentRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.qualityItemsResponse'
+            $ref: '#/definitions/handler.qualityItemsResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Score recent entries' AI quality
       tags:
       - ai
@@ -3569,11 +3537,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.readingProfileResponse'
+            $ref: '#/definitions/handler.readingProfileResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Get reading profile
       tags:
       - ai
@@ -3587,15 +3555,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.learnProfileResponse'
+            $ref: '#/definitions/handler.learnProfileResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Learn reading profile from behavior
       tags:
       - ai
@@ -3608,11 +3576,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.clearLearnedResponse'
+            $ref: '#/definitions/handler.clearLearnedResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Clear learned profile
       tags:
       - ai
@@ -3636,17 +3604,17 @@ paths:
         "200":
           description: Cached summary
           schema:
-            $ref: '#/definitions/internal_handler.summarizeResponse'
+            $ref: '#/definitions/handler.summarizeResponse'
         "204":
           description: No cached summary
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Get cached AI summary
       tags:
       - ai
@@ -3662,7 +3630,7 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.summarizeRequest'
+          $ref: '#/definitions/handler.summarizeRequest'
       produces:
       - application/json
       - text/event-stream
@@ -3670,15 +3638,15 @@ paths:
         "200":
           description: Cached summary
           schema:
-            $ref: '#/definitions/internal_handler.summarizeResponse'
+            $ref: '#/definitions/handler.summarizeResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Generate AI summary
       tags:
       - ai
@@ -3694,7 +3662,7 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.translateRequest'
+          $ref: '#/definitions/handler.translateRequest'
       produces:
       - application/json
       - text/event-stream
@@ -3702,15 +3670,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.translateResponse'
+            $ref: '#/definitions/handler.translateResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Generate AI translation
       tags:
       - ai
@@ -3726,22 +3694,22 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.batchTranslateRequest'
+          $ref: '#/definitions/handler.batchTranslateRequest'
       produces:
       - application/x-ndjson
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.BatchTranslateResult'
+            $ref: '#/definitions/service.BatchTranslateResult'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Batch translate articles
       tags:
       - ai
@@ -3757,26 +3725,26 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.translateRequest'
+          $ref: '#/definitions/handler.translateRequest'
       produces:
       - application/json
       responses:
         "200":
           description: Already cached
           schema:
-            $ref: '#/definitions/internal_handler.translateResponse'
+            $ref: '#/definitions/handler.translateResponse'
         "202":
           description: Warming started
           schema:
-            $ref: '#/definitions/internal_handler.translateResponse'
+            $ref: '#/definitions/handler.translateResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Warm translation cache
       tags:
       - ai
@@ -3792,18 +3760,18 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.batchCachedTranslationRequest'
+          $ref: '#/definitions/handler.batchCachedTranslationRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.batchCachedTranslationResponse'
+            $ref: '#/definitions/handler.batchCachedTranslationResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Batch read cached translations
       tags:
       - ai
@@ -3815,7 +3783,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.domainRateLimitListResponse'
+            $ref: '#/definitions/handler.domainRateLimitListResponse'
       summary: List all domain rate limits
       tags:
       - domain-rate-limits
@@ -3828,14 +3796,14 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.domainRateLimitRequest'
+          $ref: '#/definitions/handler.domainRateLimitRequest'
       produces:
       - application/json
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/internal_handler.domainRateLimitResponse'
+            $ref: '#/definitions/handler.domainRateLimitResponse'
       summary: Create a domain rate limit
       tags:
       - domain-rate-limits
@@ -3867,14 +3835,14 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.domainRateLimitRequest'
+          $ref: '#/definitions/handler.domainRateLimitRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.domainRateLimitResponse'
+            $ref: '#/definitions/handler.domainRateLimitResponse'
       summary: Update a domain rate limit
       tags:
       - domain-rate-limits
@@ -3895,11 +3863,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.entryDecorationsResponse'
+            $ref: '#/definitions/handler.entryDecorationsResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: 一条条目的正文装饰（各启用插件声明的段落样式区间）
       tags:
       - entries
@@ -3939,11 +3907,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.entryListResponse'
+            $ref: '#/definitions/handler.entryListResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Search entries
       tags:
       - entries
@@ -3964,12 +3932,12 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.updateFeedAIRequest'
+          $ref: '#/definitions/handler.updateFeedAIRequest'
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.feedResponse'
+            $ref: '#/definitions/handler.feedResponse'
       summary: Update feed AI overrides
       tags:
       - feeds
@@ -3990,20 +3958,20 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.updateMCPConfigRequest'
+          $ref: '#/definitions/handler.updateMCPConfigRequest'
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.feedResponse'
+            $ref: '#/definitions/handler.feedResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update MCP feed config
       tags:
       - feeds
@@ -4023,12 +3991,12 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.mergeIntoRequest'
+          $ref: '#/definitions/handler.mergeIntoRequest'
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.feedMergeResultResponse'
+            $ref: '#/definitions/handler.feedMergeResultResponse'
       summary: Merge feed into another
       tags:
       - feeds
@@ -4049,20 +4017,20 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.proxyOverrideRequest'
+          $ref: '#/definitions/handler.proxyOverrideRequest'
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.feedProxyResponse'
+            $ref: '#/definitions/handler.feedProxyResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update feed proxy override
       tags:
       - feeds
@@ -4082,12 +4050,12 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.updateFeedURLRequest'
+          $ref: '#/definitions/handler.updateFeedURLRequest'
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.feedResponse'
+            $ref: '#/definitions/handler.feedResponse'
       summary: Update feed URL
       tags:
       - feeds
@@ -4112,7 +4080,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.feedMergePreviewResponse'
+            $ref: '#/definitions/handler.feedMergePreviewResponse'
       summary: Feed merge preview
       tags:
       - feeds
@@ -4133,20 +4101,20 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.proxyOverrideRequest'
+          $ref: '#/definitions/handler.proxyOverrideRequest'
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.folderProxyResponse'
+            $ref: '#/definitions/handler.folderProxyResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update folder proxy override
       tags:
       - folders
@@ -4158,7 +4126,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.pluginCatalogResponse'
+            $ref: '#/definitions/handler.pluginCatalogResponse'
       summary: 插件清单（含各插件声明的动作与设置段）
       tags:
       - plugins
@@ -4180,15 +4148,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.pluginCatalogResponse'
+            $ref: '#/definitions/handler.pluginCatalogResponse'
         "404":
           description: 插件不存在
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "409":
           description: 内置插件不可卸载，只能停用
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: 卸载一个外部插件（归档目录并清干净残留）
       tags:
       - plugins
@@ -4206,14 +4174,14 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.pluginEnabledRequest'
+          $ref: '#/definitions/handler.pluginEnabledRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.pluginCatalogResponse'
+            $ref: '#/definitions/handler.pluginCatalogResponse'
       summary: 启用 / 停用一个插件
       tags:
       - plugins
@@ -4237,26 +4205,26 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.pluginInvokeRequest'
+          $ref: '#/definitions/handler.pluginInvokeRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_plugin.InvokeResult'
+            $ref: '#/definitions/plugin.InvokeResult'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "502":
           description: 插件执行失败，error 里是插件给的可见原因
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: 界面直调一个插件动作（按插件声明的权限补上下文）
       tags:
       - plugins
@@ -4272,15 +4240,15 @@ paths:
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "409":
           description: Conflict
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "502":
           description: 投递失败，error 里是插件给的可见原因（地址已打码）
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: 让插件动作自己发一条测试（Bark 发送测试推送）
       tags:
       - plugins
@@ -4305,15 +4273,15 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "409":
           description: 插件已停用
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: 删插件某个 collection 的全部键（幂等：空 collection 也 204）
       tags:
       - plugins
@@ -4343,19 +4311,19 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.pluginDataListResponse'
+            $ref: '#/definitions/handler.pluginDataListResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "409":
           description: 插件已停用
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: 列插件某个 collection 的键值（?prefix= 过滤、?limit= 限条数，缺省 200 上限 1000）
       tags:
       - plugins
@@ -4385,15 +4353,15 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "409":
           description: 插件已停用
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: 删插件自己的一个键（键不在 = 404）
       tags:
       - plugins
@@ -4420,19 +4388,19 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.pluginDataValueResponse'
+            $ref: '#/definitions/handler.pluginDataValueResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: 键不存在（或插件不存在）
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "409":
           description: 插件已停用
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: 读插件自己存的一个键
       tags:
       - plugins
@@ -4460,26 +4428,26 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.pluginDataPutRequest'
+          $ref: '#/definitions/handler.pluginDataPutRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.pluginDataValueResponse'
+            $ref: '#/definitions/handler.pluginDataValueResponse'
         "400":
           description: collection / 键名不合规，或值超 256KB
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "409":
           description: 插件已停用
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: 写 / 覆盖插件自己的一个键（同键再写 = 覆盖）
       tags:
       - plugins
@@ -4502,34 +4470,34 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/krss_backend_internal_service.PluginNetRequest'
+          $ref: '#/definitions/service.PluginNetRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.PluginNetResponse'
+            $ref: '#/definitions/service.PluginNetResponse'
         "400":
           description: 参数不合法 / 白名单外 host / 私网地址 / 非文本内容
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "403":
           description: 插件没有 network 权限
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "409":
           description: 插件已停用
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "502":
           description: 联系不上目标 / 超时
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: 插件网络代抓（宿主按白名单 + SSRF 拦截代抓第三方 API）
       tags:
       - plugins
@@ -4541,7 +4509,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.pluginSettingsResponse'
+            $ref: '#/definitions/handler.pluginSettingsResponse'
       summary: 读插件设置（secret 字段掩码）
       tags:
       - plugins
@@ -4554,7 +4522,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.pluginSettingsResponse'
+            $ref: '#/definitions/handler.pluginSettingsResponse'
       summary: 写插件设置（值为掩码 = 保持原值）
       tags:
       - plugins
@@ -4583,23 +4551,23 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "403":
           description: 插件没有声明 ui:custom
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "409":
           description: 插件已停用
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "502":
           description: 外部插件取资源失败
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: 插件自带的界面资源（沙箱 iframe 用；内置插件读 embed.FS、外部插件代理到 socket）
       tags:
       - plugins
@@ -4611,7 +4579,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.pluginContributionsResponse'
+            $ref: '#/definitions/handler.pluginContributionsResponse'
       summary: 各插入位置（surface）上可用的插件界面项
       tags:
       - plugins
@@ -4634,15 +4602,15 @@ paths:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/internal_handler.pluginCatalogResponse'
+            $ref: '#/definitions/handler.pluginCatalogResponse'
         "400":
           description: 插件包不合法
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "409":
           description: 插件已存在
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: 上传并安装一个 zip 插件包
       tags:
       - plugins
@@ -4657,7 +4625,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.pluginViewsResponse'
+            $ref: '#/definitions/handler.pluginViewsResponse'
       summary: 插件注册的视图（视图切换器一份数据）
       tags:
       - plugins
@@ -4685,19 +4653,19 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "502":
           description: Bad Gateway
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "504":
           description: Gateway Timeout
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Proxy external image
       tags:
       - proxy
@@ -4712,19 +4680,19 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.UpdateInfo'
+            $ref: '#/definitions/service.UpdateInfo'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "429":
           description: Too Many Requests
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "502":
           description: Bad Gateway
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Check for Krss updates
       tags:
       - update
@@ -4741,22 +4709,22 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.bilibiliPlayRequest'
+          $ref: '#/definitions/handler.bilibiliPlayRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.BilibiliDashResult'
+            $ref: '#/definitions/service.BilibiliDashResult'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "502":
           description: Bad Gateway
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Resolve a Bilibili DASH manifest (real 1080P) using the saved comment-plugin
         cookie
       tags:
@@ -4773,15 +4741,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.BilibiliLoginStatus'
+            $ref: '#/definitions/service.BilibiliLoginStatus'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "502":
           description: Bad Gateway
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Poll Bilibili web login QR code status
       tags:
       - proxy
@@ -4790,11 +4758,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.BilibiliLoginQRCode'
+            $ref: '#/definitions/service.BilibiliLoginQRCode'
         "502":
           description: Bad Gateway
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Create a Bilibili web login QR code
       tags:
       - proxy
@@ -4811,22 +4779,22 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.bilibiliPlayRequest'
+          $ref: '#/definitions/handler.bilibiliPlayRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.BilibiliPlayResult'
+            $ref: '#/definitions/service.BilibiliPlayResult'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "502":
           description: Bad Gateway
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Resolve a playable Bilibili MP4 url using the saved comment-plugin
         cookie
       tags:
@@ -4843,15 +4811,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.zhihuLoginStatusResponse'
+            $ref: '#/definitions/handler.zhihuLoginStatusResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "502":
           description: Bad Gateway
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Poll Zhihu web login QR code status
       tags:
       - proxy
@@ -4860,11 +4828,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.zhihuLoginQRCodeResponse'
+            $ref: '#/definitions/handler.zhihuLoginQRCodeResponse'
         "502":
           description: Bad Gateway
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Create a Zhihu web login QR code
       tags:
       - proxy
@@ -4880,15 +4848,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.zhihuLoginQRCodeResponse'
+            $ref: '#/definitions/handler.zhihuLoginQRCodeResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "502":
           description: Bad Gateway
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Resume Zhihu web login QR code after security verification
       tags:
       - proxy
@@ -4903,26 +4871,26 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.loginRequest'
+          $ref: '#/definitions/handler.loginRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.authResponse'
+            $ref: '#/definitions/handler.authResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Login
       tags:
       - auth
@@ -4950,15 +4918,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.userResponse'
+            $ref: '#/definitions/handler.userResponse'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       security:
       - BearerAuth: []
       summary: Get current user
@@ -4976,26 +4944,26 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.updateProfileRequest'
+          $ref: '#/definitions/handler.updateProfileRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.updateProfileResponse'
+            $ref: '#/definitions/handler.updateProfileResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       security:
       - BearerAuth: []
       summary: Update profile
@@ -5012,26 +4980,26 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.registerRequest'
+          $ref: '#/definitions/handler.registerRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.authResponse'
+            $ref: '#/definitions/handler.authResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "409":
           description: Conflict
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Register user
       tags:
       - auth
@@ -5044,11 +5012,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.authStatusResponse'
+            $ref: '#/definitions/handler.authStatusResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Check user status
       tags:
       - auth
@@ -5065,7 +5033,7 @@ paths:
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Export full backup
       tags:
       - backup
@@ -5080,15 +5048,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.BackupImportResult'
+            $ref: '#/definitions/service.BackupImportResult'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Import full backup
       tags:
       - backup
@@ -5145,11 +5113,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.entryListResponse'
+            $ref: '#/definitions/handler.entryListResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: List entries
       tags:
       - entries
@@ -5168,15 +5136,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.entryResponse'
+            $ref: '#/definitions/handler.entryResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Get entry
       tags:
       - entries
@@ -5195,15 +5163,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.readableContentResponse'
+            $ref: '#/definitions/handler.readableContentResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Fetch readable content
       tags:
       - entries
@@ -5224,22 +5192,22 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.notInterestedRequest'
+          $ref: '#/definitions/handler.notInterestedRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.interestedResponse'
+            $ref: '#/definitions/handler.interestedResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Toggle interested flag
       tags:
       - entries
@@ -5260,22 +5228,22 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.notInterestedRequest'
+          $ref: '#/definitions/handler.notInterestedRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.notInterestedResponse'
+            $ref: '#/definitions/handler.notInterestedResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Toggle not-interested flag
       tags:
       - entries
@@ -5294,15 +5262,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.openEntryResponse'
+            $ref: '#/definitions/handler.openEntryResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Mark entry opened
       tags:
       - entries
@@ -5326,11 +5294,11 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Original site proxy
       tags:
       - entries
@@ -5356,7 +5324,7 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Rescore entry AI quality
       tags:
       - entries
@@ -5376,7 +5344,7 @@ paths:
         name: read
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.updateReadRequest'
+          $ref: '#/definitions/handler.updateReadRequest'
       produces:
       - application/json
       responses:
@@ -5385,11 +5353,11 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update read status
       tags:
       - entries
@@ -5408,15 +5376,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.readCompleteResponse'
+            $ref: '#/definitions/handler.readCompleteResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Mark entry read completed
       tags:
       - entries
@@ -5436,7 +5404,7 @@ paths:
         name: starred
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.updateStarredRequest'
+          $ref: '#/definitions/handler.updateStarredRequest'
       produces:
       - application/json
       responses:
@@ -5445,11 +5413,11 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update starred status
       tags:
       - entries
@@ -5471,11 +5439,11 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Unmute entry
       tags:
       - entries
@@ -5489,11 +5457,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.entryClearResponse'
+            $ref: '#/definitions/handler.entryClearResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Clear entry cache
       tags:
       - entries
@@ -5548,15 +5516,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.entryCountResponse'
+            $ref: '#/definitions/handler.entryCountResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Count entries
       tags:
       - entries
@@ -5572,7 +5540,7 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.markAllReadRequest'
+          $ref: '#/definitions/handler.markAllReadRequest'
       produces:
       - application/json
       responses:
@@ -5581,7 +5549,7 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Mark all as read
       tags:
       - entries
@@ -5596,7 +5564,7 @@ paths:
         name: read
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.updateManyReadRequest'
+          $ref: '#/definitions/handler.updateManyReadRequest'
       produces:
       - application/json
       responses:
@@ -5605,7 +5573,7 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update read status for entries
       tags:
       - entries
@@ -5618,11 +5586,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.entryClearResponse'
+            $ref: '#/definitions/handler.entryClearResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Clear readability cache
       tags:
       - entries
@@ -5637,14 +5605,14 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.exportFilesRequest'
+          $ref: '#/definitions/handler.exportFilesRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.exportFilesResponse'
+            $ref: '#/definitions/handler.exportFilesResponse'
         "400":
           description: Bad Request
           schema:
@@ -5667,14 +5635,14 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.deleteFeedsRequest'
+          $ref: '#/definitions/handler.deleteFeedsRequest'
       responses:
         "204":
           description: No Content
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Delete multiple feeds
       tags:
       - feeds
@@ -5692,7 +5660,7 @@ paths:
           description: OK
           schema:
             items:
-              $ref: '#/definitions/internal_handler.feedResponse'
+              $ref: '#/definitions/handler.feedResponse'
             type: array
       summary: List feeds
       tags:
@@ -5707,22 +5675,22 @@ paths:
         name: feed
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.createFeedRequest'
+          $ref: '#/definitions/handler.createFeedRequest'
       produces:
       - application/json
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/internal_handler.feedResponse'
+            $ref: '#/definitions/handler.feedResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "409":
           description: Feed URL already exists
           schema:
-            $ref: '#/definitions/internal_handler.feedConflictResponse'
+            $ref: '#/definitions/handler.feedConflictResponse'
       summary: Create a feed
       tags:
       - feeds
@@ -5741,11 +5709,11 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Delete a feed
       tags:
       - feeds
@@ -5765,22 +5733,22 @@ paths:
         name: feed
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.updateFeedRequest'
+          $ref: '#/definitions/handler.updateFeedRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.feedResponse'
+            $ref: '#/definitions/handler.feedResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update a feed
       tags:
       - feeds
@@ -5801,14 +5769,14 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.updateFeedFolderRequest'
+          $ref: '#/definitions/handler.updateFeedFolderRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.feedResponse'
+            $ref: '#/definitions/handler.feedResponse'
       summary: Move a feed to a folder
       tags:
       - feeds
@@ -5828,18 +5796,18 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.updateTypeRequest'
+          $ref: '#/definitions/handler.updateTypeRequest'
       responses:
         "204":
           description: No Content
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update feed type
       tags:
       - feeds
@@ -5858,11 +5826,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.feedPreviewResponse'
+            $ref: '#/definitions/handler.feedPreviewResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Preview a feed
       tags:
       - feeds
@@ -5876,7 +5844,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.refreshStatusResponse'
+            $ref: '#/definitions/handler.refreshStatusResponse'
       summary: Get refresh status
       tags:
       - feeds
@@ -5890,7 +5858,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.filterListResponse'
+            $ref: '#/definitions/handler.filterListResponse'
       summary: List filter rules
       tags:
       - filters
@@ -5904,18 +5872,18 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.filterWriteRequest'
+          $ref: '#/definitions/handler.filterWriteRequest'
       produces:
       - application/json
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/internal_handler.filterResponse'
+            $ref: '#/definitions/handler.filterResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Create filter rule
       tags:
       - filters
@@ -5939,15 +5907,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.filterRevertResponse'
+            $ref: '#/definitions/handler.filterRevertResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Delete filter rule
       tags:
       - filters
@@ -5967,22 +5935,22 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.filterWriteRequest'
+          $ref: '#/definitions/handler.filterWriteRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.filterResponse'
+            $ref: '#/definitions/handler.filterResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update filter rule
       tags:
       - filters
@@ -6006,15 +5974,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.filterApplyHistoryResponse'
+            $ref: '#/definitions/handler.filterApplyHistoryResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Apply rule to history
       tags:
       - filters
@@ -6037,11 +6005,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.filterImpactResponse'
+            $ref: '#/definitions/handler.filterImpactResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: List revert impact
       tags:
       - filters
@@ -6065,11 +6033,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.filterMatchesResponse'
+            $ref: '#/definitions/handler.filterMatchesResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: List filter matches
       tags:
       - filters
@@ -6089,15 +6057,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.filterRevertResponse'
+            $ref: '#/definitions/handler.filterRevertResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Revert filter rule
       tags:
       - filters
@@ -6113,22 +6081,22 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.filterExceptionRequest'
+          $ref: '#/definitions/handler.filterExceptionRequest'
       produces:
       - application/json
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/internal_handler.filterResponse'
+            $ref: '#/definitions/handler.filterResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Create exception rule for an entry
       tags:
       - filters
@@ -6144,22 +6112,22 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.filterDraftRequest'
+          $ref: '#/definitions/handler.filterDraftRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.filterDraftResponse'
+            $ref: '#/definitions/handler.filterDraftResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "422":
           description: Unprocessable Entity
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Parse natural-language rule
       tags:
       - filters
@@ -6179,18 +6147,18 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.filterWriteRequest'
+          $ref: '#/definitions/handler.filterWriteRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.filterPreviewResponse'
+            $ref: '#/definitions/handler.filterPreviewResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Preview filter rule
       tags:
       - filters
@@ -6207,11 +6175,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.viewCountsResponse'
+            $ref: '#/definitions/handler.viewCountsResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Count entries matched by each saved view
       tags:
       - filters
@@ -6226,14 +6194,14 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.deleteFoldersRequest'
+          $ref: '#/definitions/handler.deleteFoldersRequest'
       responses:
         "204":
           description: No Content
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Delete multiple folders
       tags:
       - folders
@@ -6246,7 +6214,7 @@ paths:
           description: OK
           schema:
             items:
-              $ref: '#/definitions/internal_handler.folderResponse'
+              $ref: '#/definitions/handler.folderResponse'
             type: array
       summary: List folders
       tags:
@@ -6261,7 +6229,7 @@ paths:
         name: folder
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.folderRequest'
+          $ref: '#/definitions/handler.folderRequest'
       produces:
       - application/json
       responses:
@@ -6272,7 +6240,7 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Create a folder
       tags:
       - folders
@@ -6291,11 +6259,11 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Delete a folder
       tags:
       - folders
@@ -6314,22 +6282,22 @@ paths:
         name: folder
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.folderRequest'
+          $ref: '#/definitions/handler.folderRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.folderResponse'
+            $ref: '#/definitions/handler.folderResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update a folder
       tags:
       - folders
@@ -6349,18 +6317,18 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.updateFolderTypeRequest'
+          $ref: '#/definitions/handler.updateFolderTypeRequest'
       responses:
         "204":
           description: No Content
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update folder type
       tags:
       - folders
@@ -6372,7 +6340,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.fontListResponse'
+            $ref: '#/definitions/handler.fontListResponse'
       summary: 列出已安装的自托管字体
       tags:
       - fonts
@@ -6385,7 +6353,7 @@ paths:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.LocalFont'
+            $ref: '#/definitions/service.LocalFont'
       summary: 上传自托管字体
       tags:
       - fonts
@@ -6408,11 +6376,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.iconClearResponse'
+            $ref: '#/definitions/handler.iconClearResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Clear icon cache
       tags:
       - icons
@@ -6445,7 +6413,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.MCPOutboundStatus'
+            $ref: '#/definitions/service.MCPOutboundStatus'
       summary: MCP outbound status
       tags:
       - mcp
@@ -6458,14 +6426,14 @@ paths:
         name: req
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.mcpOutboundOptionsRequest'
+          $ref: '#/definitions/handler.mcpOutboundOptionsRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.MCPOutboundStatus'
+            $ref: '#/definitions/service.MCPOutboundStatus'
       summary: Update MCP outbound options
       tags:
       - mcp
@@ -6484,7 +6452,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.mcpTokenResponse'
+            $ref: '#/definitions/handler.mcpTokenResponse'
       summary: Generate MCP outbound token
       tags:
       - mcp
@@ -6497,7 +6465,7 @@ paths:
           description: OK
           schema:
             items:
-              $ref: '#/definitions/internal_handler.mcpServerResponse'
+              $ref: '#/definitions/handler.mcpServerResponse'
             type: array
       summary: List MCP servers
       tags:
@@ -6511,18 +6479,18 @@ paths:
         name: server
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.mcpServerRequest'
+          $ref: '#/definitions/handler.mcpServerRequest'
       produces:
       - application/json
       responses:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/internal_handler.mcpServerResponse'
+            $ref: '#/definitions/handler.mcpServerResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Create a MCP server
       tags:
       - mcp
@@ -6554,14 +6522,14 @@ paths:
         name: server
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.mcpServerRequest'
+          $ref: '#/definitions/handler.mcpServerRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.mcpServerResponse'
+            $ref: '#/definitions/handler.mcpServerResponse'
       summary: Update a MCP server
       tags:
       - mcp
@@ -6580,14 +6548,14 @@ paths:
         name: req
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.mcpInspectRequest'
+          $ref: '#/definitions/handler.mcpInspectRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.MCPInspectResult'
+            $ref: '#/definitions/service.MCPInspectResult'
       summary: Inspect a MCP server (dry run + preview)
       tags:
       - mcp
@@ -6605,7 +6573,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.OAuthDiscoveryResult'
+            $ref: '#/definitions/service.OAuthDiscoveryResult'
       summary: Discover OAuth authorization server
       tags:
       - mcp
@@ -6638,14 +6606,14 @@ paths:
         name: req
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.mcpOAuthStartRequest'
+          $ref: '#/definitions/handler.mcpOAuthStartRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.OAuthStartResult'
+            $ref: '#/definitions/service.OAuthStartResult'
       summary: Start OAuth authorization
       tags:
       - mcp
@@ -6663,7 +6631,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.MCPTestResult'
+            $ref: '#/definitions/service.MCPTestResult'
       summary: Redetect transport of a MCP server
       tags:
       - mcp
@@ -6682,14 +6650,14 @@ paths:
         name: req
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.mcpSuggestRequest'
+          $ref: '#/definitions/handler.mcpSuggestRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.MCPSuggestResult'
+            $ref: '#/definitions/service.MCPSuggestResult'
       summary: Suggest a mapping with AI
       tags:
       - mcp
@@ -6707,7 +6675,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.MCPTestResult'
+            $ref: '#/definitions/service.MCPTestResult'
       summary: Test a MCP server
       tags:
       - mcp
@@ -6725,7 +6693,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.MCPToolListResult'
+            $ref: '#/definitions/service.MCPToolListResult'
       summary: List tools of a MCP server
       tags:
       - mcp
@@ -6751,7 +6719,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.importCancelledResponse'
+            $ref: '#/definitions/handler.importCancelledResponse'
       summary: Cancel Import
       tags:
       - opml
@@ -6771,15 +6739,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.importStartedResponse'
+            $ref: '#/definitions/handler.importStartedResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "413":
           description: Request Entity Too Large
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Import OPML
       tags:
       - opml
@@ -6792,7 +6760,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.ImportTask'
+            $ref: '#/definitions/service.ImportTask'
       summary: Import Status
       tags:
       - opml
@@ -6812,7 +6780,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.transcriptStatusResponse'
+            $ref: '#/definitions/handler.transcriptStatusResponse'
       summary: Get podcast transcript status
       tags:
       - podcast
@@ -6831,7 +6799,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.transcriptStatusResponse'
+            $ref: '#/definitions/handler.transcriptStatusResponse'
       summary: Cancel running podcast transcript job
       tags:
       - podcast
@@ -6853,7 +6821,7 @@ paths:
         "202":
           description: Accepted
           schema:
-            $ref: '#/definitions/internal_handler.transcriptJobResponse'
+            $ref: '#/definitions/handler.transcriptJobResponse'
         "204":
           description: Episode has no feed transcript; UI keeps empty state
       summary: Fetch podcast transcript from RSS
@@ -6876,14 +6844,14 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/krss_backend_internal_service.TranscriptGenerationRequest'
+          $ref: '#/definitions/service.TranscriptGenerationRequest'
       produces:
       - application/json
       responses:
         "202":
           description: Accepted
           schema:
-            $ref: '#/definitions/internal_handler.transcriptJobResponse'
+            $ref: '#/definitions/handler.transcriptJobResponse'
       summary: Generate podcast transcript with ASR
       tags:
       - podcast
@@ -6903,14 +6871,14 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.transcriptSelectRequest'
+          $ref: '#/definitions/handler.transcriptSelectRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.transcriptStatusResponse'
+            $ref: '#/definitions/handler.transcriptStatusResponse'
       summary: Select active podcast transcript variant
       tags:
       - podcast
@@ -6932,14 +6900,14 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/krss_backend_internal_service.TranscriptTranslationRequest'
+          $ref: '#/definitions/service.TranscriptTranslationRequest'
       produces:
       - application/json
       responses:
         "202":
           description: Accepted
           schema:
-            $ref: '#/definitions/internal_handler.transcriptTranslationJobResponse'
+            $ref: '#/definitions/handler.transcriptTranslationJobResponse'
       summary: Start podcast subtitle translation
       tags:
       - podcast
@@ -6960,14 +6928,14 @@ paths:
         in: body
         name: body
         schema:
-          $ref: '#/definitions/internal_handler.transcriptCancelTranslationRequest'
+          $ref: '#/definitions/handler.transcriptCancelTranslationRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.transcriptStatusResponse'
+            $ref: '#/definitions/handler.transcriptStatusResponse'
       summary: Cancel running podcast subtitle translation
       tags:
       - podcast
@@ -6980,11 +6948,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.podcastProgressResponse'
+            $ref: '#/definitions/handler.podcastProgressResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: List podcast playback progress
       tags:
       - entries
@@ -7004,7 +6972,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.savePodcastProgressRequest'
+          $ref: '#/definitions/handler.savePodcastProgressRequest'
       produces:
       - application/json
       responses:
@@ -7013,7 +6981,7 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Save podcast playback progress
       tags:
       - entries
@@ -7026,7 +6994,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.PodcastTranscriptOptions'
+            $ref: '#/definitions/service.PodcastTranscriptOptions'
       summary: Get podcast transcript generation options
       tags:
       - podcast
@@ -7046,7 +7014,7 @@ paths:
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Clear proxy domain memory
       tags:
       - proxy
@@ -7059,7 +7027,7 @@ paths:
           description: OK
           schema:
             items:
-              $ref: '#/definitions/internal_handler.proxyMemoryItem'
+              $ref: '#/definitions/handler.proxyMemoryItem'
             type: array
       summary: List proxy domain memory
       tags:
@@ -7073,7 +7041,7 @@ paths:
           description: OK
           schema:
             items:
-              $ref: '#/definitions/internal_handler.proxyRuleResponse'
+              $ref: '#/definitions/handler.proxyRuleResponse'
             type: array
       summary: List proxy domain rules
       tags:
@@ -7087,7 +7055,7 @@ paths:
         "201":
           description: Created
           schema:
-            $ref: '#/definitions/internal_handler.proxyRuleResponse'
+            $ref: '#/definitions/handler.proxyRuleResponse'
       summary: Create a proxy domain rule
       tags:
       - proxy
@@ -7110,7 +7078,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.proxyRuleResponse'
+            $ref: '#/definitions/handler.proxyRuleResponse'
       summary: Update a proxy domain rule
       tags:
       - proxy
@@ -7123,11 +7091,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.ProxySourceOverview'
+            $ref: '#/definitions/service.ProxySourceOverview'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: List proxy sources
       tags:
       - proxy
@@ -7140,11 +7108,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.aiSettingsResponse'
+            $ref: '#/definitions/handler.aiSettingsResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Get AI settings
       tags:
       - settings
@@ -7159,22 +7127,22 @@ paths:
         name: settings
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.aiSettingsRequest'
+          $ref: '#/definitions/handler.aiSettingsRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.aiSettingsResponse'
+            $ref: '#/definitions/handler.aiSettingsResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update AI settings
       tags:
       - settings
@@ -7189,18 +7157,18 @@ paths:
         name: config
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.aiModelsRequest'
+          $ref: '#/definitions/handler.aiModelsRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.aiModelsResponse'
+            $ref: '#/definitions/handler.aiModelsResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: List provider models
       tags:
       - settings
@@ -7215,18 +7183,18 @@ paths:
         name: config
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.aiTestRequest'
+          $ref: '#/definitions/handler.aiTestRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.aiTestResponse'
+            $ref: '#/definitions/handler.aiTestResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Test AI connection
       tags:
       - settings
@@ -7239,11 +7207,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.deletedCountResponse'
+            $ref: '#/definitions/handler.deletedCountResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Clear Anubis cookies
       tags:
       - settings
@@ -7256,11 +7224,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.appearanceSettingsResponse'
+            $ref: '#/definitions/handler.appearanceSettingsResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Get appearance settings
       tags:
       - settings
@@ -7274,22 +7242,22 @@ paths:
         name: settings
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.appearanceSettingsRequest'
+          $ref: '#/definitions/handler.appearanceSettingsRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.appearanceSettingsResponse'
+            $ref: '#/definitions/handler.appearanceSettingsResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update appearance settings
       tags:
       - settings
@@ -7304,11 +7272,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.cacheSettingsResponse'
+            $ref: '#/definitions/handler.cacheSettingsResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Get cache cleanup settings
       tags:
       - settings
@@ -7324,18 +7292,18 @@ paths:
         name: settings
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.cacheSettingsRequest'
+          $ref: '#/definitions/handler.cacheSettingsRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.cacheSettingsResponse'
+            $ref: '#/definitions/handler.cacheSettingsResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update cache cleanup settings
       tags:
       - settings
@@ -7348,11 +7316,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.SettingsExport'
+            $ref: '#/definitions/service.SettingsExport'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Export settings
       tags:
       - settings
@@ -7366,11 +7334,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.fetchSettingsResponse'
+            $ref: '#/definitions/handler.fetchSettingsResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Get fetch settings
       tags:
       - settings
@@ -7385,18 +7353,18 @@ paths:
         name: settings
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.fetchSettingsResponse'
+          $ref: '#/definitions/handler.fetchSettingsResponse'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.fetchSettingsResponse'
+            $ref: '#/definitions/handler.fetchSettingsResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update fetch settings
       tags:
       - settings
@@ -7410,11 +7378,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.generalSettingsResponse'
+            $ref: '#/definitions/handler.generalSettingsResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Get general settings
       tags:
       - settings
@@ -7428,22 +7396,22 @@ paths:
         name: settings
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.generalSettingsRequest'
+          $ref: '#/definitions/handler.generalSettingsRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.generalSettingsResponse'
+            $ref: '#/definitions/handler.generalSettingsResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update general settings
       tags:
       - settings
@@ -7459,22 +7427,22 @@ paths:
         name: settings
         required: true
         schema:
-          $ref: '#/definitions/krss_backend_internal_service.SettingsExport'
+          $ref: '#/definitions/service.SettingsExport'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.settingsImportResponse'
+            $ref: '#/definitions/handler.settingsImportResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Import settings
       tags:
       - settings
@@ -7487,11 +7455,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.networkSettingsResponse'
+            $ref: '#/definitions/handler.networkSettingsResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Get network settings
       tags:
       - settings
@@ -7506,22 +7474,22 @@ paths:
         name: settings
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.networkSettingsRequest'
+          $ref: '#/definitions/handler.networkSettingsRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.networkSettingsResponse'
+            $ref: '#/definitions/handler.networkSettingsResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update network settings
       tags:
       - settings
@@ -7536,18 +7504,18 @@ paths:
         name: config
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.networkTestRequest'
+          $ref: '#/definitions/handler.networkTestRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.networkTestResponse'
+            $ref: '#/definitions/handler.networkTestResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Test network proxy
       tags:
       - settings
@@ -7560,11 +7528,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.uiSettingsResponse'
+            $ref: '#/definitions/handler.uiSettingsResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Get UI settings
       tags:
       - settings
@@ -7578,22 +7546,22 @@ paths:
         name: settings
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.uiSettingsRequest'
+          $ref: '#/definitions/handler.uiSettingsRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.uiSettingsResponse'
+            $ref: '#/definitions/handler.uiSettingsResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal Server Error
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Update UI settings
       tags:
       - settings
@@ -7606,7 +7574,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.starredCountResponse'
+            $ref: '#/definitions/handler.starredCountResponse'
       summary: Get starred count
       tags:
       - entries
@@ -7622,26 +7590,26 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.themeImportRequest'
+          $ref: '#/definitions/handler.themeImportRequest'
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/krss_backend_internal_service.ThemeImportResult'
+            $ref: '#/definitions/service.ThemeImportResult'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "502":
           description: Bad Gateway
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Import a VS Code Marketplace theme
       tags:
       - theme
@@ -7664,11 +7632,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.themeSearchResponse'
+            $ref: '#/definitions/handler.themeSearchResponse'
         "502":
           description: Bad Gateway
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Search VS Code Marketplace themes
       tags:
       - theme
@@ -7676,16 +7644,18 @@ paths:
     post:
       consumes:
       - application/json
-      description: Proxy text to the configured OpenAI-compatible /audio/speech upstream
-        and stream the audio back.
+      description: 'Proxy text to speech: Realtime API when the upstream is OpenAI
+        official or a gpt-realtime model, otherwise the OpenAI-compatible /audio/speech
+        endpoint.'
       parameters:
       - description: Speech request
         in: body
         name: request
         required: true
         schema:
-          $ref: '#/definitions/internal_handler.ttsRequest'
+          $ref: '#/definitions/handler.ttsRequest'
       produces:
+      - audio/wav
       - audio/mpeg
       - audio/ogg
       - audio/aac
@@ -7699,15 +7669,15 @@ paths:
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "501":
           description: Not Implemented
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "502":
           description: Bad Gateway
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: Synthesize speech
       tags:
       - ai
@@ -7720,7 +7690,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.unreadCountsResponse'
+            $ref: '#/definitions/handler.unreadCountsResponse'
       summary: Get unread counts
       tags:
       - entries
@@ -7745,15 +7715,15 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/internal_handler.viewMatchedFeedsResponse'
+            $ref: '#/definitions/handler.viewMatchedFeedsResponse'
         "400":
           description: Bad Request
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Not Found
           schema:
-            $ref: '#/definitions/internal_handler.errorResponse'
+            $ref: '#/definitions/handler.errorResponse'
       summary: List feeds matched by a saved view
       tags:
       - entries

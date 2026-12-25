@@ -143,8 +143,9 @@ type AIService interface {
 
 	// GetTTSConfig 返回「语音合成代理」要用的配置。providerID 为空时用当前「使用中」
 	// 提供商的 baseURL/密钥；非空时用 ai.providers 中对应那条（云端 TTS 指定服务商）。
-	// TTS 模型与音色读 ai.tts_model / ai.tts_voice，缺省 tts-1 / alloy。
-	// 只解析配置、不发请求；endpoint 代理层拿到它自己打 {baseURL}/audio/speech。
+	// TTS 模型与音色读 ai.tts_model / ai.tts_voice；模型缺省按上游 host 区分：
+	// 官方端点走 Realtime 默认模型，其余兼容服务默认 tts-1；音色默认 alloy。
+	// 只解析配置、不发请求；endpoint 代理层拿到它自己打 {baseURL}/audio/speech 或 Realtime。
 	GetTTSConfig(ctx context.Context, providerID string) (TTSConfig, error)
 
 	// QualitySceneReady 报告「质量打分场景」当前是否解析得到可用提供商（TypeSafe 或普通模型）。
@@ -1576,8 +1577,9 @@ func (s *aiService) ModelName(ctx context.Context) string {
 }
 
 // GetTTSConfig 解析语音合成代理所需的配置。复用当前「使用中」提供商的 baseURL/密钥
-// （与摘要/翻译同源），TTS 的模型与音色单独读 ai.tts_model / ai.tts_voice，缺省
-// tts-1 / alloy。配置不全时返回错误，由 handler 映射为 501。
+// （与摘要/翻译同源），TTS 的模型与音色单独读 ai.tts_model / ai.tts_voice；模型缺省按
+// 上游 host 区分（官方端点 Realtime 模型，其余 tts-1），音色默认 alloy。配置不全时返回错误，
+// 由 handler 映射为 501。
 func (s *aiService) GetTTSConfig(ctx context.Context, providerID string) (TTSConfig, error) {
 	if strings.TrimSpace(providerID) != "" {
 		return s.ttsConfigForProvider(ctx, providerID)
@@ -1591,7 +1593,7 @@ func (s *aiService) GetTTSConfig(ctx context.Context, providerID string) (TTSCon
 	return TTSConfig{
 		BaseURL: cfg.BaseURL,
 		APIKey:  cfg.APIKey,
-		Model:   s.settingWithDefault(ctx, "ai.tts_model", "tts-1"),
+		Model:   s.settingWithDefault(ctx, "ai.tts_model", DefaultTTSModel(cfg.BaseURL)),
 		Voice:   s.settingWithDefault(ctx, "ai.tts_voice", "alloy"),
 	}, nil
 }
@@ -1626,7 +1628,7 @@ func (s *aiService) ttsConfigForProvider(ctx context.Context, providerID string)
 		return TTSConfig{
 			BaseURL: item.BaseURL,
 			APIKey:  item.APIKey,
-			Model:   s.settingWithDefault(ctx, "ai.tts_model", "tts-1"),
+			Model:   s.settingWithDefault(ctx, "ai.tts_model", DefaultTTSModel(item.BaseURL)),
 			Voice:   s.settingWithDefault(ctx, "ai.tts_voice", "alloy"),
 		}, nil
 	}

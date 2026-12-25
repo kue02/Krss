@@ -64,6 +64,7 @@ var NewProxySourceHandlerHelper = NewProxySourceHandler
 var NewFilterHandlerHelper = NewFilterHandler
 
 var WriteServiceError = writeServiceError
+var RealtimeDial = &realtimeDial
 var IDPtrToString = idPtrToString
 var Itoa = itoa
 var TruncatePreviewContent = truncatePreviewContent
