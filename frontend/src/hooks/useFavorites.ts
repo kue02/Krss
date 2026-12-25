@@ -15,12 +15,14 @@ import {
   deleteSiteCredentialAccount,
   listFavoritePublicAccounts,
   listFavorites,
+  loadMoreFavoriteScope,
   removeFavorite,
   saveSiteCredential,
   syncFavoriteAccount,
   syncFavorites,
   updateFavoriteKind,
 } from "@/api";
+import i18n from "@/i18n";
 import { showToast } from "@/stores/toast-store";
 import type {
   FavoriteKind,
@@ -130,7 +132,20 @@ export function useSyncFavorites() {
       if (ok.length > 0) {
         const added = ok.reduce((sum, r) => sum + r.added, 0);
         const removed = ok.reduce((sum, r) => sum + r.removed, 0);
-        showToast(`收藏已同步：新增 ${added} 条${removed > 0 ? `，移除 ${removed} 条` : ""}`);
+        const remaining = ok.reduce((sum, r) => sum + (r.remaining ?? 0), 0);
+        showToast(
+          i18n.t("favorites.sync_toast", {
+            added,
+            removed:
+              removed > 0
+                ? i18n.t("favorites.sync_toast_removed", { count: removed })
+                : "",
+            remaining:
+              remaining > 0
+                ? i18n.t("favorites.sync_toast_remaining", { count: remaining })
+                : "",
+          }),
+        );
       }
       const firstWarning = ok.flatMap((r) => r.warnings ?? [])[0];
       if (firstWarning) {
@@ -155,6 +170,18 @@ export function useSyncFavoriteAccount() {
       accountId: string;
     }) => syncFavoriteAccount(source, accountId),
     onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["favorites"] });
+    },
+  });
+}
+
+/** 按持久化游标继续加载某个收藏夹/列表下一页；成功后刷新列表与第一栏进度。 */
+export function useLoadMoreFavoriteScope() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (scopeId: string) => loadMoreFavoriteScope(scopeId),
+    // 失败（例如触发风控进入冷却）也刷新一次进度，让第一栏与底部看到冷却/错误状态。
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["favorites"] });
     },
   });

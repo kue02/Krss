@@ -13,6 +13,7 @@ beforeEach(() => {
     account: null,
     folder: null,
     folders: [],
+    scopes: [],
     kind: null,
     accountsBySource: {},
     counts: { bilibili: 6, zhihu: 8, x: 5 },
@@ -207,6 +208,112 @@ describe("FavoritesSidebarFilters 第一栏筛选", () => {
     fireEvent.click(screen.getAllByTestId("favorites-sidebar-source")[2]!);
     expect(useFavoriteFilterStore.getState().source).toBe("zhihu");
     expect(useFavoriteFilterStore.getState().account).toBeNull();
+  });
+
+  it("收藏夹行显示已加载/总数或 已加载+，全部加载完恢复本地条数", () => {
+    useFavoriteFilterStore.setState({
+      folders: [
+        { source: "bilibili", folder: "猫猫", count: 20 },
+        { source: "zhihu", folder: "赞同的回答", count: 5 },
+        { source: "zhihu", folder: "小夹", count: 10 },
+      ],
+      scopes: [
+        {
+          id: "1",
+          source: "bilibili",
+          account: "ck_b1",
+          kind: "bilibili_folder",
+          folder: "猫猫",
+          title: "猫猫",
+          loaded: 20,
+          total: 45,
+          hasMore: true,
+        },
+        {
+          id: "2",
+          source: "zhihu",
+          account: "ck_z1",
+          kind: "zhihu_voted",
+          folder: "赞同",
+          title: "赞同",
+          loaded: 5,
+          total: 0,
+          hasMore: true,
+        },
+        {
+          id: "3",
+          source: "zhihu",
+          account: "ck_z1",
+          kind: "zhihu_collection",
+          folder: "小夹",
+          title: "小夹",
+          loaded: 10,
+          total: 10,
+          hasMore: false,
+        },
+      ],
+    });
+    render(<FavoritesSidebarFilters />);
+    const rows = screen.getAllByTestId("favorites-sidebar-folder");
+    const byKey = (key: string) =>
+      rows.find(
+        (el) =>
+          `${el.getAttribute("data-source")}:${el.getAttribute("data-folder")}` === key,
+      )!;
+    expect(byKey("bilibili:猫猫").textContent).toContain("20/45");
+    expect(byKey("bilibili:猫猫").querySelector("[data-more='true']")).toBeTruthy();
+    // 知乎赞同范围覆盖「赞同的回答 / 赞同的文章」等行，总数未知时显示 已加载+
+    expect(byKey("zhihu:赞同的回答").textContent).toContain("5+");
+    expect(byKey("zhihu:小夹").textContent).toContain("10");
+    expect(byKey("zhihu:小夹").textContent).not.toContain("10/");
+    expect(byKey("zhihu:小夹").textContent).not.toContain("10+");
+    expect(byKey("all:all").textContent).toContain("35+");
+  });
+
+  it("收藏夹冷却中行尾标记冷却状态，过冷却后不再标记", () => {
+    useFavoriteFilterStore.setState({
+      folders: [{ source: "bilibili", folder: "猫猫", count: 20 }],
+      scopes: [
+        {
+          id: "1",
+          source: "bilibili",
+          account: "ck_b1",
+          kind: "bilibili_folder",
+          folder: "猫猫",
+          title: "猫猫",
+          loaded: 20,
+          total: 45,
+          hasMore: true,
+          cooldownUntil: new Date(Date.now() + 5 * 60_000).toISOString(),
+        },
+      ],
+    });
+    const { rerender } = render(<FavoritesSidebarFilters />);
+    const row = screen.getAllByTestId("favorites-sidebar-folder")[1]!;
+    expect(row.querySelector("[data-cooldown='true']")).toBeTruthy();
+
+    useFavoriteFilterStore.setState({
+      scopes: [
+        {
+          id: "1",
+          source: "bilibili",
+          account: "ck_b1",
+          kind: "bilibili_folder",
+          folder: "猫猫",
+          title: "猫猫",
+          loaded: 20,
+          total: 45,
+          hasMore: true,
+          cooldownUntil: new Date(Date.now() - 1000).toISOString(),
+        },
+      ],
+    });
+    rerender(<FavoritesSidebarFilters />);
+    expect(
+      screen.getAllByTestId("favorites-sidebar-folder")[1]!.querySelector(
+        "[data-cooldown='true']",
+      ),
+    ).toBeNull();
   });
 
   it("公开主页账号优先显示真实昵称头像，label 作为兜底", () => {

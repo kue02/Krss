@@ -88,6 +88,9 @@ func (s *favoriteService) bilibiliPublicJSON(ctx context.Context, rawURL string,
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if resp.StatusCode == http.StatusPreconditionFailed || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+			return fmt.Errorf("%w: 上游返回 HTTP %d，请稍后再试", ErrFavoriteRiskControl, resp.StatusCode)
+		}
 		return fmt.Errorf("上游返回 HTTP %d", resp.StatusCode)
 	}
 	if err := json.Unmarshal(body, target); err != nil {

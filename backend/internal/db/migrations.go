@@ -1195,6 +1195,42 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
+	// Migration 70: 收藏渐进式同步 —— favorite_scopes 持久化每个收藏夹/列表的
+	// 总数、已加载数量、下一页游标与状态；favorites.scope_key 标记条目所属抓取范围，
+	// 便于按范围清理已取消的收藏夹，并且后续同步只刷新首页、不重复拉旧页。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS favorite_scopes (
+			id           INTEGER PRIMARY KEY,
+			scope_key    TEXT NOT NULL UNIQUE,
+			source       TEXT NOT NULL,
+			account_key  TEXT NOT NULL,
+			kind         TEXT NOT NULL,
+			external_key TEXT NOT NULL DEFAULT '',
+			folder       TEXT NOT NULL DEFAULT '',
+			title        TEXT NOT NULL DEFAULT '',
+			total        INTEGER NOT NULL DEFAULT 0,
+			loaded       INTEGER NOT NULL DEFAULT 0,
+			next_cursor  TEXT NOT NULL DEFAULT '',
+			has_more     INTEGER NOT NULL DEFAULT 0,
+			meta         TEXT NOT NULL DEFAULT '{}',
+			last_error   TEXT NOT NULL DEFAULT '',
+			synced_at    TEXT,
+			loaded_at    TEXT,
+			created_at   TEXT NOT NULL,
+			updated_at   TEXT NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_favorite_scopes_account ON favorite_scopes(source, account_key);
+		CREATE INDEX IF NOT EXISTS idx_favorite_scopes_folder ON favorite_scopes(source, folder);
+	`); err != nil {
+		return fmt.Errorf("create favorite_scopes table: %w", err)
+	}
+	if err := addColumnIfMissing(db, "favorites", "scope_key", `ALTER TABLE favorites ADD COLUMN scope_key TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_favorites_scope ON favorites(source, scope_key)`); err != nil {
+		return fmt.Errorf("create favorites scope index: %w", err)
+	}
+
 	return nil
 }
 

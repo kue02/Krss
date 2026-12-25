@@ -273,7 +273,8 @@ func (a *zhihuFavoriteAdapter) fetchCollectionList(ctx context.Context, client *
 		collections := make([]zhihuCollection, 0)
 		truncated := false
 		ok := true
-		for offset := 0; offset < a.collectionsCap*20; offset += 20 {
+		// 收藏夹清单本身很轻量，不再按 100 个硬截断；500 页作为安全上限。
+		for offset := 0; offset < 10000; offset += 20 {
 			fullURL := endpoint + "?offset=" + strconv.Itoa(offset) + "&limit=20"
 			body, status, err := a.do(ctx, client, http.MethodGet, fullURL, cookie, nil)
 			if err != nil {
@@ -306,10 +307,7 @@ func (a *zhihuFavoriteAdapter) fetchCollectionList(ctx context.Context, client *
 			if resp.Paging.IsEnd || len(resp.Data) == 0 {
 				break
 			}
-			if len(collections) >= a.collectionsCap {
-				if len(collections) > a.collectionsCap {
-					collections = collections[:a.collectionsCap]
-				}
+			if len(collections) >= 10000 {
 				truncated = true
 				break
 			}

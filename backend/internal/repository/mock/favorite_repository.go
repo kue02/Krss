@@ -43,6 +43,20 @@ func (m *MockFavoriteRepository) EXPECT() *MockFavoriteRepositoryMockRecorder {
 	return m.recorder
 }
 
+// AddAccountLinks mocks base method.
+func (m *MockFavoriteRepository) AddAccountLinks(ctx context.Context, source, accountKey string, itemIDs []string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AddAccountLinks", ctx, source, accountKey, itemIDs)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// AddAccountLinks indicates an expected call of AddAccountLinks.
+func (mr *MockFavoriteRepositoryMockRecorder) AddAccountLinks(ctx, source, accountKey, itemIDs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddAccountLinks", reflect.TypeOf((*MockFavoriteRepository)(nil).AddAccountLinks), ctx, source, accountKey, itemIDs)
+}
+
 // CountByAccount mocks base method.
 func (m *MockFavoriteRepository) CountByAccount(ctx context.Context) (map[string]int64, error) {
 	m.ctrl.T.Helper()
@@ -56,6 +70,21 @@ func (m *MockFavoriteRepository) CountByAccount(ctx context.Context) (map[string
 func (mr *MockFavoriteRepositoryMockRecorder) CountByAccount(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountByAccount", reflect.TypeOf((*MockFavoriteRepository)(nil).CountByAccount), ctx)
+}
+
+// CountByFolderForAccount mocks base method.
+func (m *MockFavoriteRepository) CountByFolderForAccount(ctx context.Context, source, accountKey, folder string) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountByFolderForAccount", ctx, source, accountKey, folder)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountByFolderForAccount indicates an expected call of CountByFolderForAccount.
+func (mr *MockFavoriteRepositoryMockRecorder) CountByFolderForAccount(ctx, source, accountKey, folder any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountByFolderForAccount", reflect.TypeOf((*MockFavoriteRepository)(nil).CountByFolderForAccount), ctx, source, accountKey, folder)
 }
 
 // CountByKind mocks base method.
@@ -102,6 +131,21 @@ func (mr *MockFavoriteRepositoryMockRecorder) Delete(ctx, id any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Delete", reflect.TypeOf((*MockFavoriteRepository)(nil).Delete), ctx, id)
 }
 
+// DeleteFavoritesForScope mocks base method.
+func (m *MockFavoriteRepository) DeleteFavoritesForScope(ctx context.Context, source, accountKey, scopeKey string) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteFavoritesForScope", ctx, source, accountKey, scopeKey)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteFavoritesForScope indicates an expected call of DeleteFavoritesForScope.
+func (mr *MockFavoriteRepositoryMockRecorder) DeleteFavoritesForScope(ctx, source, accountKey, scopeKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteFavoritesForScope", reflect.TypeOf((*MockFavoriteRepository)(nil).DeleteFavoritesForScope), ctx, source, accountKey, scopeKey)
+}
+
 // DeleteMissing mocks base method.
 func (m *MockFavoriteRepository) DeleteMissing(ctx context.Context, source string, keepIDs []string) (int64, error) {
 	m.ctrl.T.Helper()
@@ -132,6 +176,35 @@ func (mr *MockFavoriteRepositoryMockRecorder) DeleteMissingForAccount(ctx, sourc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteMissingForAccount", reflect.TypeOf((*MockFavoriteRepository)(nil).DeleteMissingForAccount), ctx, source, accountKey, keepIDs)
 }
 
+// DeleteMissingInScope mocks base method.
+func (m *MockFavoriteRepository) DeleteMissingInScope(ctx context.Context, source, accountKey, scopeKey string, keepIDs []string) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteMissingInScope", ctx, source, accountKey, scopeKey, keepIDs)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteMissingInScope indicates an expected call of DeleteMissingInScope.
+func (mr *MockFavoriteRepositoryMockRecorder) DeleteMissingInScope(ctx, source, accountKey, scopeKey, keepIDs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteMissingInScope", reflect.TypeOf((*MockFavoriteRepository)(nil).DeleteMissingInScope), ctx, source, accountKey, scopeKey, keepIDs)
+}
+
+// DeleteScopes mocks base method.
+func (m *MockFavoriteRepository) DeleteScopes(ctx context.Context, ids []int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteScopes", ctx, ids)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteScopes indicates an expected call of DeleteScopes.
+func (mr *MockFavoriteRepositoryMockRecorder) DeleteScopes(ctx, ids any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteScopes", reflect.TypeOf((*MockFavoriteRepository)(nil).DeleteScopes), ctx, ids)
+}
+
 // FindCachedEntryContent mocks base method.
 func (m *MockFavoriteRepository) FindCachedEntryContent(ctx context.Context, rawURL string, patterns []string) (string, error) {
 	m.ctrl.T.Helper()
@@ -160,6 +233,21 @@ func (m *MockFavoriteRepository) GetByID(ctx context.Context, id int64) (model.F
 func (mr *MockFavoriteRepositoryMockRecorder) GetByID(ctx, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByID", reflect.TypeOf((*MockFavoriteRepository)(nil).GetByID), ctx, id)
+}
+
+// GetScopeByID mocks base method.
+func (m *MockFavoriteRepository) GetScopeByID(ctx context.Context, id int64) (model.FavoriteScope, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetScopeByID", ctx, id)
+	ret0, _ := ret[0].(model.FavoriteScope)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetScopeByID indicates an expected call of GetScopeByID.
+func (mr *MockFavoriteRepositoryMockRecorder) GetScopeByID(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetScopeByID", reflect.TypeOf((*MockFavoriteRepository)(nil).GetScopeByID), ctx, id)
 }
 
 // List mocks base method.
@@ -206,6 +294,21 @@ func (m *MockFavoriteRepository) ListSavedAt(ctx context.Context, source string)
 func (mr *MockFavoriteRepositoryMockRecorder) ListSavedAt(ctx, source any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListSavedAt", reflect.TypeOf((*MockFavoriteRepository)(nil).ListSavedAt), ctx, source)
+}
+
+// ListScopes mocks base method.
+func (m *MockFavoriteRepository) ListScopes(ctx context.Context, source, account string) ([]model.FavoriteScope, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListScopes", ctx, source, account)
+	ret0, _ := ret[0].([]model.FavoriteScope)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListScopes indicates an expected call of ListScopes.
+func (mr *MockFavoriteRepositoryMockRecorder) ListScopes(ctx, source, account any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListScopes", reflect.TypeOf((*MockFavoriteRepository)(nil).ListScopes), ctx, source, account)
 }
 
 // ListURLIndex mocks base method.
@@ -292,4 +395,19 @@ func (m *MockFavoriteRepository) UpsertMany(ctx context.Context, items []model.F
 func (mr *MockFavoriteRepositoryMockRecorder) UpsertMany(ctx, items any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertMany", reflect.TypeOf((*MockFavoriteRepository)(nil).UpsertMany), ctx, items)
+}
+
+// UpsertScope mocks base method.
+func (m *MockFavoriteRepository) UpsertScope(ctx context.Context, scope model.FavoriteScope) (model.FavoriteScope, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpsertScope", ctx, scope)
+	ret0, _ := ret[0].(model.FavoriteScope)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpsertScope indicates an expected call of UpsertScope.
+func (mr *MockFavoriteRepositoryMockRecorder) UpsertScope(ctx, scope any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertScope", reflect.TypeOf((*MockFavoriteRepository)(nil).UpsertScope), ctx, scope)
 }

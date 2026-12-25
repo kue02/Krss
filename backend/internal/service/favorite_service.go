@@ -24,6 +24,32 @@ type FavoriteListResult struct {
 	Counts     map[string]int64                 `json:"counts"`
 	KindCounts map[string]int64                 `json:"kindCounts"`
 	Folders    []repository.FavoriteFolderCount `json:"folders"`
+	Scopes     []FavoriteScopeProgress          `json:"scopes"`
+}
+
+// FavoriteScopeProgress 分页抓取范围的进度：第一栏收藏夹显示「已加载 / 总数」，
+// 列表底部据此提供「继续从平台加载」。
+type FavoriteScopeProgress struct {
+	ID            string     `json:"id"`
+	Source        string     `json:"source"`
+	Account       string     `json:"account"`
+	Kind          string     `json:"kind"`
+	Folder        string     `json:"folder"`
+	Title         string     `json:"title"`
+	Loaded        int        `json:"loaded"`
+	Total         int        `json:"total"`
+	HasMore       bool       `json:"hasMore"`
+	LastError     string     `json:"lastError,omitempty"`
+	CooldownUntil *time.Time `json:"cooldownUntil,omitempty"`
+	UpdatedAt     *time.Time `json:"updatedAt,omitempty"`
+}
+
+// FavoriteScopeLoadResult 继续加载某个收藏夹/列表下一页的结果。
+type FavoriteScopeLoadResult struct {
+	Scope     FavoriteScopeProgress `json:"scope"`
+	Added     int                   `json:"added"`
+	Updated   int                   `json:"updated"`
+	Remaining int                   `json:"remaining,omitempty"`
 }
 
 // FavoriteAccountInfo 来源下的一个账号（系统 Cookie 账号或 RSSHub 公开主页），
@@ -59,6 +85,8 @@ type FavoriteSyncResult struct {
 	Removed   int      `json:"removed"`
 	Total     int      `json:"total"`
 	Truncated bool     `json:"truncated"`
+	// Remaining 渐进式同步后，平台侧还有多少条尚未加载（总数已知的范围之和）。
+	Remaining int      `json:"remaining,omitempty"`
 	Warnings  []string `json:"warnings,omitempty"`
 	Error     string   `json:"error,omitempty"`
 }
@@ -81,6 +109,8 @@ type FavoriteService interface {
 	SetKind(ctx context.Context, favoriteID int64, kind string) (model.Favorite, error)
 	// ResolveContent 按当前内容形态解析详情页要加载的正文/音频等（文章抓全文、音乐解析音频）。
 	ResolveContent(ctx context.Context, favoriteID int64) (FavoriteContent, error)
+	// LoadMoreScope 从平台继续拉取某个收藏夹/列表范围的下一页并入库（按需加载更多）。
+	LoadMoreScope(ctx context.Context, scopeID int64) (FavoriteScopeLoadResult, error)
 	// ListPublicAccounts 列出通过 RSSHub 拉取的公开主页/收藏夹来源。
 	ListPublicAccounts(ctx context.Context) ([]FavoritePublicAccount, error)
 	// AddPublicAccount 添加公开主页来源（支持 B站/知乎主页链接或 RSSHub 路由）。
@@ -114,6 +144,9 @@ type favoriteSyncState struct {
 	// 新装或新添加账号只点行内刷新、从不点整来源同步时，后续同账号刷新也能正常清理。
 	// 升级迁移回填的账号不在此列，首次单账号刷新先跳过清理。
 	AuthoritativeAccounts []string `json:"authoritativeAccounts,omitempty"`
+	// CooldownUntil 平台返回风控（如 B站 HTTP 412 / 知乎 40352 / 40362）后的冷却截止时间：
+	// 冷却期内暂停同步与手动「继续加载」，避免越刷越被风控。
+	CooldownUntil *time.Time `json:"cooldownUntil,omitempty"`
 }
 
 func (s favoriteSyncState) accountLinksAuthoritative(accountID string) bool {
@@ -150,6 +183,9 @@ type favoriteService struct {
 	readability   favoriteReadability
 	audioResolver favoriteAudioResolver
 	now           func() time.Time
+	// 渐进式同步的请求节流与风控冷却（默认生产 260ms 间隔 / 15 分钟冷却，单测可覆盖）。
+	requestDelay     time.Duration
+	cooldownDuration time.Duration
 
 	syncLocksMu     sync.Mutex
 	syncLocks       map[string]*sync.Mutex
@@ -179,14 +215,39 @@ func NewFavoriteService(
 		zhihuContentAPI: "https://www.zhihu.com",
 		bilibiliAPIBase: "https://api.bilibili.com",
 		zhihuAPIBase:    "https://www.zhihu.com",
+		cooldownDuration: 15 * time.Minute,
+	}
+	biliAdapter := NewBilibiliFavoriteAdapter("")
+	if clientFactory == nil {
+		// 纯 RSSHub / 单测环境不启用默认节流，避免拖慢既有用例；生产配了网络工厂才节流。
+		biliAdapter.WithRequestDelay(0)
+	} else {
+		s.requestDelay = 200 * time.Millisecond
 	}
 	for _, adapter := range []FavoriteSourceAdapter{
-		NewBilibiliFavoriteAdapter(""),
+		biliAdapter,
 		NewZhihuFavoriteAdapter(""),
 		NewXFavoriteAdapter(""),
 	} {
 		s.adapters[adapter.ID()] = adapter
 	}
+	return s
+}
+
+// WithRequestDelay 测试用：覆盖渐进式同步（含 B站公开收藏夹）的请求间隔，传 0 关闭。
+func (s *favoriteService) WithRequestDelay(delay time.Duration) *favoriteService {
+	s.requestDelay = delay
+	for _, adapter := range s.adapters {
+		if bili, ok := adapter.(*bilibiliFavoriteAdapter); ok {
+			bili.WithRequestDelay(delay)
+		}
+	}
+	return s
+}
+
+// WithCooldownDuration 测试用：覆盖触发平台风控后的冷却时长。
+func (s *favoriteService) WithCooldownDuration(d time.Duration) *favoriteService {
+	s.cooldownDuration = d
 	return s
 }
 
@@ -271,7 +332,11 @@ func (s *favoriteService) List(ctx context.Context, params repository.FavoriteLi
 	if folders == nil {
 		folders = []repository.FavoriteFolderCount{}
 	}
-	return FavoriteListResult{Items: items, Total: total, Counts: counts, KindCounts: kindCounts, Folders: folders}, nil
+	scopes, err := s.listScopeProgress(ctx, params.Source, params.Account)
+	if err != nil {
+		return FavoriteListResult{}, err
+	}
+	return FavoriteListResult{Items: items, Total: total, Counts: counts, KindCounts: kindCounts, Folders: folders, Scopes: scopes}, nil
 }
 
 func (s *favoriteService) Get(ctx context.Context, favoriteID int64) (model.Favorite, error) {
@@ -499,6 +564,9 @@ func (s *favoriteService) syncOne(ctx context.Context, source string) FavoriteSy
 	if len(cookieAccounts) == 0 && len(publicForSource) == 0 {
 		return s.failSync(ctx, source, fmt.Errorf("%w: 请先登录 / 配置 %s Cookie 或添加公开主页", ErrFavoriteLoginRequired, source))
 	}
+	if adapter, ok := s.adapters[source].(favoriteProgressiveAdapter); ok && (source == model.FavoriteSourceBilibili || source == model.FavoriteSourceZhihu) {
+		return s.syncAccountsProgressive(ctx, source, "", cookieAccounts, publicForSource, adapter)
+	}
 	return s.syncAccounts(ctx, source, "", cookieAccounts, publicForSource)
 }
 
@@ -529,6 +597,9 @@ func (s *favoriteService) SyncAccount(ctx context.Context, source, accountID str
 	defer mu.Unlock()
 	for _, account := range s.creds.GetCookieAccounts(ctx, source) {
 		if account.ID == accountID {
+			if adapter, ok := s.adapters[source].(favoriteProgressiveAdapter); ok && (source == model.FavoriteSourceBilibili || source == model.FavoriteSourceZhihu) {
+				return s.syncAccountsProgressive(ctx, source, accountID, []SiteCookieAccount{account}, nil, adapter), nil
+			}
 			return s.syncAccounts(ctx, source, accountID, []SiteCookieAccount{account}, nil), nil
 		}
 	}
@@ -540,6 +611,9 @@ func (s *favoriteService) SyncAccount(ctx context.Context, source, accountID str
 		if account.ID == accountID && account.Source == source {
 			// 公开主页刷新：顺带补一次昵称/头像。
 			refreshed := s.refreshPublicAccountProfile(ctx, account)
+			if adapter, ok := s.adapters[source].(favoriteProgressiveAdapter); ok && (source == model.FavoriteSourceBilibili || source == model.FavoriteSourceZhihu) {
+				return s.syncAccountsProgressive(ctx, source, accountID, nil, []FavoritePublicAccount{refreshed}, adapter), nil
+			}
 			return s.syncAccounts(ctx, source, accountID, nil, []FavoritePublicAccount{refreshed}), nil
 		}
 	}

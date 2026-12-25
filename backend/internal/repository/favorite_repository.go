@@ -73,6 +73,22 @@ type FavoriteRepository interface {
 	// FindCachedEntryContent 在订阅条目里按链接（或 LIKE 模式）找已入库的正文 HTML，
 	// 让收藏详情复用同一篇文章的订阅源全文，不再重复抓源站。
 	FindCachedEntryContent(ctx context.Context, rawURL string, patterns []string) (string, error)
+	// ListScopes 列出分页抓取范围状态（source/account 可选，空 = 全部）。
+	ListScopes(ctx context.Context, source, account string) ([]model.FavoriteScope, error)
+	// GetScopeByID 按 id 取一条分页抓取范围。
+	GetScopeByID(ctx context.Context, id int64) (model.FavoriteScope, error)
+	// UpsertScope 按 scope_key 幂等写入分页抓取范围状态，返回带 id 的结果。
+	UpsertScope(ctx context.Context, scope model.FavoriteScope) (model.FavoriteScope, error)
+	// DeleteScopes 删除指定的分页抓取范围记录（清理已消失的收藏夹）。
+	DeleteScopes(ctx context.Context, ids []int64) error
+	// DeleteFavoritesForScope 删除仅属于该账号且标记为该 scope 的收藏（已删除的收藏夹）。
+	DeleteFavoritesForScope(ctx context.Context, source, accountKey, scopeKey string) (int64, error)
+	// DeleteMissingInScope 已完全加载的小范围刷新首页时，删掉不在最新列表里的旧条目（取消收藏）。
+	DeleteMissingInScope(ctx context.Context, source, accountKey, scopeKey string, keepIDs []string) (int64, error)
+	// AddAccountLinks 为账号追加收藏归属（增量同步不清空旧关联，只补新拉到的条目）。
+	AddAccountLinks(ctx context.Context, source, accountKey string, itemIDs []string) error
+	// CountByFolderForAccount 统计某账号名下某收藏夹名已有的本地收藏数，用于升级后初始化已加载进度。
+	CountByFolderForAccount(ctx context.Context, source, accountKey, folder string) (int64, error)
 }
 
 type favoriteRepository struct {
@@ -83,7 +99,7 @@ func NewFavoriteRepository(db *sql.DB) FavoriteRepository {
 	return &favoriteRepository{db: db}
 }
 
-const favoriteColumns = `id, source, source_item_id, title, url, author, author_url, cover_url, summary, content, folder, kind, kind_source, published_at, saved_at, source_meta, created_at, updated_at`
+const favoriteColumns = `id, source, source_item_id, title, url, author, author_url, cover_url, summary, content, folder, scope_key, kind, kind_source, published_at, saved_at, source_meta, created_at, updated_at`
 
 func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favorite) error {
 	if len(items) == 0 {
@@ -98,8 +114,8 @@ func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favor
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO favorites (
 			id, source, source_item_id, title, url, author, author_url, cover_url,
-			summary, content, folder, kind, kind_source, published_at, saved_at, source_meta, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			summary, content, folder, scope_key, kind, kind_source, published_at, saved_at, source_meta, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(source, source_item_id) DO UPDATE SET
 			title = excluded.title,
 			url = excluded.url,
@@ -110,6 +126,8 @@ func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favor
 			-- 本次同步没带正文时保留上次存下来的正文，不要清空
 			content = CASE WHEN excluded.content != '' THEN excluded.content ELSE favorites.content END,
 			folder = excluded.folder,
+			-- 本次没带范围（旧版同步/测试）时保留原范围，避免把渐进同步条目打回空
+			scope_key = CASE WHEN excluded.scope_key != '' THEN excluded.scope_key ELSE favorites.scope_key END,
 			-- 用户手动标注过的类型同步时不被自动分类覆盖
 			kind = CASE WHEN favorites.kind_source = 'manual' THEN favorites.kind ELSE excluded.kind END,
 			kind_source = CASE WHEN favorites.kind_source = 'manual' THEN 'manual' ELSE excluded.kind_source END,
@@ -150,7 +168,7 @@ func (r *favoriteRepository) UpsertMany(ctx context.Context, items []model.Favor
 		}
 		if _, err := stmt.ExecContext(ctx,
 			id, item.Source, item.SourceItemID, item.Title, item.URL, item.Author, item.AuthorURL,
-			item.CoverURL, item.Summary, item.Content, item.Folder, kind, kindSource, published, formatTime(item.SavedAt),
+			item.CoverURL, item.Summary, item.Content, item.Folder, item.ScopeKey, kind, kindSource, published, formatTime(item.SavedAt),
 			item.SourceMeta, formatTime(created), formatTime(now),
 		); err != nil {
 			return fmt.Errorf("upsert favorite %s/%s: %w", item.Source, item.SourceItemID, err)
@@ -263,7 +281,7 @@ func scanFavorite(row rowScanner) (model.Favorite, error) {
 	var savedAt, createdAt, updatedAt string
 	if err := row.Scan(
 		&item.ID, &item.Source, &item.SourceItemID, &item.Title, &item.URL, &item.Author,
-		&item.AuthorURL, &item.CoverURL, &item.Summary, &item.Content, &item.Folder, &item.Kind, &item.KindSource, &published,
+		&item.AuthorURL, &item.CoverURL, &item.Summary, &item.Content, &item.Folder, &item.ScopeKey, &item.Kind, &item.KindSource, &published,
 		&savedAt, &item.SourceMeta, &createdAt, &updatedAt,
 	); err != nil {
 		return model.Favorite{}, fmt.Errorf("scan favorite: %w", err)
@@ -590,4 +608,264 @@ func (r *favoriteRepository) FindCachedEntryContent(ctx context.Context, rawURL 
 		return "", fmt.Errorf("find cached entry content: %w", err)
 	}
 	return strings.TrimSpace(content), nil
+}
+
+const favoriteScopeColumns = `id, scope_key, source, account_key, kind, external_key, folder, title, total, loaded, next_cursor, has_more, meta, last_error, synced_at, loaded_at, created_at, updated_at`
+
+func scanFavoriteScope(row rowScanner) (model.FavoriteScope, error) {
+	var scope model.FavoriteScope
+	var hasMore int
+	var syncedAt, loadedAt sql.NullString
+	var createdAt, updatedAt string
+	if err := row.Scan(
+		&scope.ID, &scope.ScopeKey, &scope.Source, &scope.AccountKey, &scope.Kind, &scope.ExternalKey,
+		&scope.Folder, &scope.Title, &scope.Total, &scope.Loaded, &scope.NextCursor, &hasMore,
+		&scope.Meta, &scope.LastError, &syncedAt, &loadedAt, &createdAt, &updatedAt,
+	); err != nil {
+		return model.FavoriteScope{}, fmt.Errorf("scan favorite scope: %w", err)
+	}
+	scope.HasMore = hasMore != 0
+	if syncedAt.Valid && syncedAt.String != "" {
+		if t, err := parseTime(syncedAt.String); err == nil {
+			scope.SyncedAt = &t
+		}
+	}
+	if loadedAt.Valid && loadedAt.String != "" {
+		if t, err := parseTime(loadedAt.String); err == nil {
+			scope.LoadedAt = &t
+		}
+	}
+	scope.CreatedAt, _ = parseTime(createdAt)
+	scope.UpdatedAt, _ = parseTime(updatedAt)
+	if strings.TrimSpace(scope.Meta) == "" {
+		scope.Meta = "{}"
+	}
+	return scope, nil
+}
+
+func (r *favoriteRepository) ListScopes(ctx context.Context, source, account string) ([]model.FavoriteScope, error) {
+	clauses := []string{"1 = 1"}
+	args := make([]interface{}, 0, 2)
+	if source = strings.TrimSpace(source); source != "" {
+		clauses = append(clauses, "source = ?")
+		args = append(args, source)
+	}
+	if account = strings.TrimSpace(account); account != "" {
+		clauses = append(clauses, "account_key = ?")
+		args = append(args, account)
+	}
+	rows, err := r.db.QueryContext(ctx,
+		"SELECT "+favoriteScopeColumns+" FROM favorite_scopes WHERE "+strings.Join(clauses, " AND ")+" ORDER BY source ASC, folder ASC, title ASC, id ASC",
+		args...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list favorite scopes: %w", err)
+	}
+	defer rows.Close()
+	scopes := make([]model.FavoriteScope, 0)
+	for rows.Next() {
+		scope, err := scanFavoriteScope(rows)
+		if err != nil {
+			return nil, err
+		}
+		scopes = append(scopes, scope)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate favorite scopes: %w", err)
+	}
+	return scopes, nil
+}
+
+func (r *favoriteRepository) GetScopeByID(ctx context.Context, id int64) (model.FavoriteScope, error) {
+	row := r.db.QueryRowContext(ctx, "SELECT "+favoriteScopeColumns+" FROM favorite_scopes WHERE id = ?", id)
+	return scanFavoriteScope(row)
+}
+
+func (r *favoriteRepository) UpsertScope(ctx context.Context, scope model.FavoriteScope) (model.FavoriteScope, error) {
+	if scope.ID == 0 {
+		scope.ID = snowflake.NextID()
+	}
+	now := scope.UpdatedAt
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	created := scope.CreatedAt
+	if created.IsZero() {
+		created = now
+	}
+	hasMore := 0
+	if scope.HasMore {
+		hasMore = 1
+	}
+	meta := strings.TrimSpace(scope.Meta)
+	if meta == "" {
+		meta = "{}"
+	}
+	var syncedAt, loadedAt interface{}
+	if scope.SyncedAt != nil && !scope.SyncedAt.IsZero() {
+		syncedAt = formatTime(*scope.SyncedAt)
+	}
+	if scope.LoadedAt != nil && !scope.LoadedAt.IsZero() {
+		loadedAt = formatTime(*scope.LoadedAt)
+	}
+	if _, err := r.db.ExecContext(ctx, `
+		INSERT INTO favorite_scopes (
+			id, scope_key, source, account_key, kind, external_key, folder, title,
+			total, loaded, next_cursor, has_more, meta, last_error, synced_at, loaded_at, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(scope_key) DO UPDATE SET
+			source = excluded.source,
+			account_key = excluded.account_key,
+			kind = excluded.kind,
+			external_key = excluded.external_key,
+			folder = excluded.folder,
+			title = excluded.title,
+			total = excluded.total,
+			loaded = excluded.loaded,
+			next_cursor = excluded.next_cursor,
+			has_more = excluded.has_more,
+			meta = excluded.meta,
+			last_error = excluded.last_error,
+			synced_at = excluded.synced_at,
+			loaded_at = excluded.loaded_at,
+			updated_at = excluded.updated_at
+	`,
+		scope.ID, scope.ScopeKey, scope.Source, scope.AccountKey, scope.Kind, scope.ExternalKey,
+		scope.Folder, scope.Title, scope.Total, scope.Loaded, scope.NextCursor, hasMore,
+		meta, scope.LastError, syncedAt, loadedAt, formatTime(created), formatTime(now),
+	); err != nil {
+		return model.FavoriteScope{}, fmt.Errorf("upsert favorite scope: %w", err)
+	}
+	row := r.db.QueryRowContext(ctx, "SELECT "+favoriteScopeColumns+" FROM favorite_scopes WHERE scope_key = ?", scope.ScopeKey)
+	return scanFavoriteScope(row)
+}
+
+func (r *favoriteRepository) DeleteScopes(ctx context.Context, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	payload, err := json.Marshal(ids)
+	if err != nil {
+		return fmt.Errorf("encode favorite scope ids: %w", err)
+	}
+	if _, err := r.db.ExecContext(ctx, `DELETE FROM favorite_scopes WHERE id IN (SELECT value FROM json_each(?))`, string(payload)); err != nil {
+		return fmt.Errorf("delete favorite scopes: %w", err)
+	}
+	return nil
+}
+
+func (r *favoriteRepository) DeleteFavoritesForScope(ctx context.Context, source, accountKey, scopeKey string) (int64, error) {
+	scopeKey = strings.TrimSpace(scopeKey)
+	if scopeKey == "" {
+		return 0, nil
+	}
+	res, err := r.db.ExecContext(ctx, `
+		DELETE FROM favorites
+		WHERE source = ?
+		  AND scope_key = ?
+		  AND EXISTS (
+			SELECT 1 FROM favorite_accounts own
+			WHERE own.favorite_id = favorites.id
+			  AND own.account_key = ?
+		  )
+		  AND NOT EXISTS (
+			SELECT 1 FROM favorite_accounts other
+			WHERE other.favorite_id = favorites.id
+			  AND other.account_key <> ?
+		  )
+	`, source, scopeKey, accountKey, accountKey)
+	if err != nil {
+		return 0, fmt.Errorf("delete favorites for scope: %w", err)
+	}
+	deleted, _ := res.RowsAffected()
+	return deleted, nil
+}
+
+func (r *favoriteRepository) DeleteMissingInScope(ctx context.Context, source, accountKey, scopeKey string, keepIDs []string) (int64, error) {
+	scopeKey = strings.TrimSpace(scopeKey)
+	if scopeKey == "" {
+		return 0, nil
+	}
+	if keepIDs == nil {
+		keepIDs = []string{}
+	}
+	payload, err := json.Marshal(keepIDs)
+	if err != nil {
+		return 0, fmt.Errorf("encode scope keep ids: %w", err)
+	}
+	res, err := r.db.ExecContext(ctx, `
+		DELETE FROM favorites
+		WHERE source = ?
+		  AND scope_key = ?
+		  AND EXISTS (
+			SELECT 1 FROM favorite_accounts own
+			WHERE own.favorite_id = favorites.id
+			  AND own.account_key = ?
+		  )
+		  AND NOT EXISTS (
+			SELECT 1 FROM favorite_accounts other
+			WHERE other.favorite_id = favorites.id
+			  AND other.account_key <> ?
+		  )
+		  AND source_item_id NOT IN (SELECT value FROM json_each(?))
+	`, source, scopeKey, accountKey, accountKey, string(payload))
+	if err != nil {
+		return 0, fmt.Errorf("delete missing favorites in scope: %w", err)
+	}
+	deleted, _ := res.RowsAffected()
+	return deleted, nil
+}
+
+func (r *favoriteRepository) AddAccountLinks(ctx context.Context, source, accountKey string, itemIDs []string) error {
+	accountKey = strings.TrimSpace(accountKey)
+	if source == "" || accountKey == "" || len(itemIDs) == 0 {
+		return nil
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin favorite account links add: %w", err)
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT OR IGNORE INTO favorite_accounts (favorite_id, account_key, source, created_at)
+		SELECT id, ?, ?, ? FROM favorites WHERE source = ? AND source_item_id = ?
+	`)
+	if err != nil {
+		return fmt.Errorf("prepare favorite account link add: %w", err)
+	}
+	defer stmt.Close()
+	now := formatTime(time.Now().UTC())
+	seen := make(map[string]bool, len(itemIDs))
+	for _, itemID := range itemIDs {
+		itemID = strings.TrimSpace(itemID)
+		if itemID == "" || seen[itemID] {
+			continue
+		}
+		seen[itemID] = true
+		if _, err := stmt.ExecContext(ctx, accountKey, source, now, source, itemID); err != nil {
+			return fmt.Errorf("add favorite account link %s/%s: %w", itemID, accountKey, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit favorite account links add: %w", err)
+	}
+	return nil
+}
+
+func (r *favoriteRepository) CountByFolderForAccount(ctx context.Context, source, accountKey, folder string) (int64, error) {
+	folder = strings.TrimSpace(folder)
+	if source == "" || accountKey == "" || folder == "" {
+		return 0, nil
+	}
+	var count int64
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COUNT(DISTINCT f.id)
+		FROM favorites f
+		JOIN favorite_accounts fa ON fa.favorite_id = f.id
+		WHERE f.source = ? AND fa.account_key = ? AND TRIM(f.folder) = ?
+	`, source, accountKey, folder).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("count favorites by folder for account: %w", err)
+	}
+	return count, nil
 }

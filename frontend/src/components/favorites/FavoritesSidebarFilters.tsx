@@ -24,6 +24,12 @@ import {
   favoriteKindIcons,
   favoriteSourceMeta,
 } from "./favorites-meta";
+import {
+  cooldownMinutes,
+  folderProgressLabel,
+  scopesForFolder,
+  summarizeScopes,
+} from "./favorite-scope-progress";
 
 interface FavoritesSidebarFiltersProps {
   /** 计数还没回来时先用侧栏已有的收藏总数兜底 */
@@ -213,6 +219,7 @@ export function FavoritesSidebarFilters({
   const account = useFavoriteFilterStore((state) => state.account);
   const folder = useFavoriteFilterStore((state) => state.folder);
   const folders = useFavoriteFilterStore((state) => state.folders);
+  const scopes = useFavoriteFilterStore((state) => state.scopes);
   const kind = useFavoriteFilterStore((state) => state.kind);
   const counts = useFavoriteFilterStore((state) => state.counts);
   const kindCounts = useFavoriteFilterStore((state) => state.kindCounts);
@@ -242,6 +249,11 @@ export function FavoritesSidebarFilters({
     items: scopedFolders.filter((item) => item.source === key),
   })).filter((group) => group.items.length > 0);
   const folderTotal = scopedFolders.reduce((sum, item) => sum + item.count, 0);
+  const currentScopes = source
+    ? scopes.filter((scope) => scope.source === source)
+    : scopes;
+  const allFoldersSummary = summarizeScopes(currentScopes);
+  const allFoldersLabel = folderProgressLabel(folderTotal, allFoldersSummary);
   const sources: { key: FavoriteSource | null; label: string; count: number }[] = [
     { key: null, label: t("favorites.all"), count: totalAll },
     ...FAVORITE_SOURCE_ORDER.map((key) => ({
@@ -343,8 +355,19 @@ export function FavoritesSidebarFilters({
                   <FolderOpen className="size-4" />
                 </span>
                 <span className="grow truncate">{t("favorites.folder_all")}</span>
-                <span className="shrink-0 text-[0.6875rem] tabular-nums text-muted-foreground">
-                  {folderTotal}
+                <span
+                  className={cn(
+                    "shrink-0 text-[0.6875rem] tabular-nums text-muted-foreground",
+                    allFoldersSummary.hasMore && "font-medium text-foreground/75",
+                  )}
+                  data-more={allFoldersSummary.hasMore ? "true" : undefined}
+                  title={
+                    allFoldersSummary.hasMore
+                      ? t("favorites.scope_more_hint_short")
+                      : undefined
+                  }
+                >
+                  {allFoldersLabel}
                 </span>
               </button>
               {folderGroups.map((group) => (
@@ -367,6 +390,15 @@ export function FavoritesSidebarFilters({
                     const active =
                       folder?.source === item.source &&
                       folder.folder === item.folder;
+                    const summary = summarizeScopes(
+                      scopesForFolder(scopes, item.source, item.folder),
+                    );
+                    const cooling =
+                      cooldownMinutes(summary.cooldownUntil) > 0;
+                    const progressLabel = folderProgressLabel(
+                      item.count,
+                      summary,
+                    );
                     return (
                       <button
                         key={`${item.source}:${item.folder}`}
@@ -388,8 +420,23 @@ export function FavoritesSidebarFilters({
                           <Folder className="size-4" />
                         </span>
                         <span className="min-w-0 grow truncate">{item.folder}</span>
-                        <span className="shrink-0 text-[0.6875rem] tabular-nums text-muted-foreground">
-                          {item.count}
+                        <span
+                          className={cn(
+                            "shrink-0 text-[0.6875rem] tabular-nums text-muted-foreground",
+                            summary.hasMore && "font-medium text-foreground/75",
+                            cooling && "text-amber-600 dark:text-amber-300",
+                          )}
+                          data-more={summary.hasMore ? "true" : undefined}
+                          data-cooldown={cooling ? "true" : undefined}
+                          title={
+                            summary.hasMore
+                              ? cooling
+                                ? t("favorites.scope_cooldown_short")
+                                : t("favorites.scope_more_hint_short")
+                              : undefined
+                          }
+                        >
+                          {progressLabel}
                         </span>
                       </button>
                     );

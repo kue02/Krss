@@ -1,8 +1,9 @@
 import { create } from "zustand";
 import type {
   FavoriteAccountInfo,
-  FavoriteFolderCount,
   FavoriteKind,
+  FavoriteScopeProgress,
+  FavoriteFolderCount,
   FavoriteSource,
 } from "@/types/favorites";
 
@@ -31,6 +32,8 @@ interface FavoriteFilterStore {
   accountsBySource: Record<string, FavoriteAccountInfo[]>;
   /** 当前来源/账号范围内的收藏夹分组计数，来自列表接口 */
   folders: FavoriteFolderCount[];
+  /** 当前来源/账号范围内的分页抓取进度，每个收藏夹/列表的已加载数、总数与是否还有更多 */
+  scopes: FavoriteScopeProgress[];
   /** 全局来源计数（后端返回的 counts，不受当前筛选影响） */
   counts: Record<string, number>;
   /** 全局内容形态计数（后端返回的 kindCounts，不受当前筛选影响） */
@@ -46,6 +49,7 @@ interface FavoriteFilterStore {
     counts?: Record<string, number>;
     kindCounts?: Record<string, number>;
     folders?: FavoriteFolderCount[];
+    scopes?: FavoriteScopeProgress[];
     total: number;
   }) => void;
   clearFilters: () => void;
@@ -75,6 +79,32 @@ function sameFolders(a: FavoriteFolderCount[], b: FavoriteFolderCount[]): boolea
   return true;
 }
 
+function sameScopes(
+  a: FavoriteScopeProgress[],
+  b: FavoriteScopeProgress[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i]!;
+    const right = b[i]!;
+    if (
+      left.id !== right.id ||
+      left.source !== right.source ||
+      left.kind !== right.kind ||
+      left.folder !== right.folder ||
+      left.title !== right.title ||
+      left.loaded !== right.loaded ||
+      left.total !== right.total ||
+      left.hasMore !== right.hasMore ||
+      left.lastError !== right.lastError ||
+      left.cooldownUntil !== right.cooldownUntil
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export const useFavoriteFilterStore = create<FavoriteFilterStore>((set) => ({
   source: null,
   account: null,
@@ -82,6 +112,7 @@ export const useFavoriteFilterStore = create<FavoriteFilterStore>((set) => ({
   kind: null,
   accountsBySource: {},
   folders: [],
+  scopes: [],
   counts: {},
   kindCounts: {},
   total: 0,
@@ -103,17 +134,19 @@ export const useFavoriteFilterStore = create<FavoriteFilterStore>((set) => ({
     }),
   setAccountsBySource: (accountsBySource) => set({ accountsBySource }),
   setKind: (kind) => set({ kind }),
-  setCounts: ({ counts, kindCounts, folders, total }) =>
+  setCounts: ({ counts, kindCounts, folders, scopes, total }) =>
     set((state) => {
       const nextCounts = counts ?? {};
       const nextKindCounts = kindCounts ?? {};
       const nextFolders = folders ?? [];
+      const nextScopes = scopes ?? [];
       if (
         state.loaded &&
         state.total === total &&
         sameCounts(state.counts, nextCounts) &&
         sameCounts(state.kindCounts, nextKindCounts) &&
-        sameFolders(state.folders, nextFolders)
+        sameFolders(state.folders, nextFolders) &&
+        sameScopes(state.scopes, nextScopes)
       ) {
         return {};
       }
@@ -121,6 +154,7 @@ export const useFavoriteFilterStore = create<FavoriteFilterStore>((set) => ({
         counts: nextCounts,
         kindCounts: nextKindCounts,
         folders: nextFolders,
+        scopes: nextScopes,
         total,
         loaded: true,
       };

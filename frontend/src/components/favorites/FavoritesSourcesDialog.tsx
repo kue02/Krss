@@ -295,11 +295,17 @@ export function FavoritesSourcesDialog({
       const removed = result.removed > 0
         ? t("favorites.account_refreshed_removed", { count: result.removed })
         : "";
+      const remaining = (result.remaining ?? 0) > 0
+        ? t("favorites.account_refreshed_remaining", {
+            count: result.remaining,
+          })
+        : "";
       showToast(
         t("favorites.account_refreshed", {
           name: displayName,
           added: result.added,
           removed,
+          remaining,
         }),
       );
       const warning = result.warnings?.[0];

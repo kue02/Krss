@@ -679,7 +679,7 @@ func TestFavoriteService_SourceSyncDoesNotWriteDeletedPublicAccount(t *testing.T
 	require.Empty(t, accountCounts)
 }
 
-func TestFavoriteService_PublicBilibiliPageCapReturnsWarning(t *testing.T) {
+func TestFavoriteService_PublicBilibiliLargeFolderLoadsProgressively(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := context.Background()
 	favRepo := repository.NewFavoriteRepository(db)
@@ -729,11 +729,29 @@ func TestFavoriteService_PublicBilibiliPageCapReturnsWarning(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, results, 1)
 	require.Empty(t, results[0].Error)
-	require.True(t, results[0].Truncated)
-	require.Equal(t, 100, results[0].Added)
-	combined := strings.Join(results[0].Warnings, "；")
-	require.Contains(t, combined, "超过 100 条")
-	require.Contains(t, combined, "仅同步前 100 条")
+	require.False(t, results[0].Truncated, "不再按 100 条硬截断")
+	require.Equal(t, 20, results[0].Added, "首次只安全地拉第一页")
+
+	listResult, err := svc.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 40})
+	require.NoError(t, err)
+	require.Equal(t, int64(20), listResult.Total)
+	require.Len(t, listResult.Scopes, 1)
+	scope := listResult.Scopes[0]
+	require.Equal(t, 20, scope.Loaded)
+	require.True(t, scope.HasMore)
+	require.Equal(t, "超大收藏夹", scope.Folder)
+	scopeID, err := strconv.ParseInt(scope.ID, 10, 64)
+	require.NoError(t, err)
+
+	more, err := svc.LoadMoreScope(ctx, scopeID)
+	require.NoError(t, err)
+	require.Equal(t, 20, more.Added)
+	require.Equal(t, 40, more.Scope.Loaded)
+	require.True(t, more.Scope.HasMore)
+
+	_, total, err := favRepo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 100})
+	require.NoError(t, err)
+	require.Equal(t, int64(40), total, "点开继续加载后旧页和下一页都完整入库")
 }
 
 func TestFavoriteService_SourceSyncDeletedPublicAccountWithSurvivorWarns(t *testing.T) {
