@@ -67,7 +67,7 @@ const {
     providers: [],
     activeProviderId: "",
   })),
-  updateAISettings: vi.fn(async () => ({})),
+  updateAISettings: vi.fn(async (_payload: Record<string, unknown>) => ({}) as Record<string, unknown>),
   testAIConnection: vi.fn(async () => ({ success: true, message: "ok" })),
   listAIModels: vi.fn(async () => []),
   scoreRecentQuality: vi.fn(async () => ({})),
@@ -102,6 +102,8 @@ beforeEach(() => {
   rescoreDecisions.mockClear();
   learnReadingProfile.mockClear();
   clearReadingProfileLearned.mockClear();
+  getAISettings.mockClear();
+  updateAISettings.mockClear();
 });
 
 describe("AISettings 自动阅读画像卡片", () => {
@@ -374,6 +376,16 @@ async function openSelect(ariaLabel: string) {
   return trigger;
 }
 
+async function chooseOption(ariaLabel: string, optionName: string) {
+  await openSelect(ariaLabel);
+  const option = await screen.findByRole("option", { name: optionName });
+  fireEvent.pointerDown(option, { pointerType: "mouse", button: 0 });
+  fireEvent.pointerUp(option, { pointerType: "mouse", button: 0 });
+  fireEvent.mouseDown(option, { button: 0 });
+  fireEvent.mouseUp(option, { button: 0 });
+  fireEvent.click(option);
+}
+
 describe("AISettings 推荐场景与生效提供商提示", () => {
   it("阅读画像卡片显示画像生成 / 阅读判定实际生效的提供商 · 模型，分场景行显示当前生效", async () => {
     getAISettings.mockResolvedValueOnce(
@@ -573,4 +585,157 @@ describe("AISettings 推荐场景与生效提供商提示", () => {
       screen.getByRole("option", { name: "ai_settings.scene_summary_local" }),
     ).toBeTruthy();
   });
+
+  it("翻译选只用免费：自动保存 sceneTranslate=free 并禁用模型回落", async () => {
+    getAISettings.mockResolvedValueOnce(
+      recommendSceneSettings({ translateChannels: ["google"] }) as never,
+    );
+    updateAISettings.mockImplementationOnce(async (payload) => payload);
+    renderSettings();
+    await waitFor(() =>
+      expect(screen.getByText("ai_settings.scene_translate")).toBeTruthy(),
+    );
+
+    await chooseOption(
+      "ai_settings.scene_translate",
+      "ai_settings.scene_translate_free",
+    );
+
+    await waitFor(
+      () => {
+        expect(updateAISettings).toHaveBeenCalledTimes(1);
+      },
+      { timeout: 2500 },
+    );
+    const payload = updateAISettings.mock.calls[0]?.[0] ?? {};
+    expect(payload.sceneTranslate).toBe("free");
+
+    await waitFor(() => {
+      const label = screen.getByText("ai_settings.fallback_to_model");
+      const row = label.closest('[aria-disabled="true"]');
+      expect(row).toBeTruthy();
+      expect(
+        within(row as HTMLElement).getByRole("switch"),
+      ).toHaveProperty("disabled", true);
+    });
+    expect(
+      screen.getAllByText(
+        "ai_settings.scene_effective:ai_settings.scene_translate_free",
+      ).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("无模型时摘要选只用本地规则：保存 sceneSummary=local 并显示生效文案", async () => {
+    getAISettings.mockResolvedValueOnce({
+      provider: "openai",
+      apiKey: "",
+      baseUrl: "",
+      model: "",
+      requestOptions: {},
+      summaryLanguage: "zh-CN",
+      translateChannel: "",
+      translateChannels: [],
+      fallbackToModel: true,
+      useProxy: false,
+      autoTranslate: false,
+      autoSummary: false,
+      qualityRescoreOnFullText: true,
+      rateLimit: 0,
+      providers: [],
+      activeProviderId: "",
+    });
+    updateAISettings.mockImplementationOnce(async (payload) => payload);
+    renderSettings();
+    await waitFor(() =>
+      expect(screen.getByText("ai_settings.scene_summary")).toBeTruthy(),
+    );
+
+    await chooseOption(
+      "ai_settings.scene_summary",
+      "ai_settings.scene_summary_local",
+    );
+
+    await waitFor(
+      () => {
+        expect(updateAISettings).toHaveBeenCalledTimes(1);
+      },
+      { timeout: 2500 },
+    );
+    const payload = updateAISettings.mock.calls[0]?.[0] ?? {};
+    expect(payload.sceneSummary).toBe("local");
+    await waitFor(() => {
+      expect(
+        screen.getAllByText(
+          "ai_settings.scene_effective:ai_settings.scene_summary_local",
+        ).length,
+      ).toBeGreaterThan(0);
+    });
+  });
+
+  it("无免费通道时摘要选只用免费：保存成功并提示生效文案退回本地规则", async () => {
+    getAISettings.mockResolvedValueOnce({
+      provider: "openai",
+      apiKey: "",
+      baseUrl: "",
+      model: "",
+      requestOptions: {},
+      summaryLanguage: "zh-CN",
+      translateChannel: "",
+      translateChannels: [],
+      fallbackToModel: true,
+      useProxy: false,
+      autoTranslate: false,
+      autoSummary: false,
+      qualityRescoreOnFullText: true,
+      rateLimit: 0,
+      providers: [],
+      activeProviderId: "",
+    });
+    updateAISettings.mockImplementationOnce(async (payload) => payload);
+    renderSettings();
+    await waitFor(() =>
+      expect(screen.getByText("ai_settings.scene_summary")).toBeTruthy(),
+    );
+
+    await chooseOption(
+      "ai_settings.scene_summary",
+      "ai_settings.scene_summary_free",
+    );
+
+    await waitFor(
+      () => {
+        expect(updateAISettings).toHaveBeenCalledTimes(1);
+      },
+      { timeout: 2500 },
+    );
+    const payload = updateAISettings.mock.calls[0]?.[0] ?? {};
+    expect(payload.sceneSummary).toBe("free");
+    await waitFor(() => {
+      expect(
+        screen.getAllByText(
+          "ai_settings.scene_effective:ai_settings.scene_summary_free_unavailable",
+        ).length,
+      ).toBeGreaterThan(0);
+    });
+  });
+
+  it("翻译选只用免费但未启用任何免费通道：空通道与生效提示都换成不可用说明", async () => {
+    getAISettings.mockResolvedValueOnce(
+      recommendSceneSettings({
+        sceneTranslate: "free",
+        translateChannels: [],
+        translateChannel: "",
+      }) as never,
+    );
+    renderSettings();
+    await waitFor(() =>
+      expect(screen.getByText("ai_settings.translate_channels_empty_free")).toBeTruthy(),
+    );
+    expect(
+      screen.getAllByText(
+        "ai_settings.scene_effective:ai_settings.scene_translate_free_unavailable",
+      ).length,
+    ).toBeGreaterThan(0);
+  });
+
 });

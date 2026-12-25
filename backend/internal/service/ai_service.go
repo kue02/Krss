@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"krss/backend/internal/localsummary"
 	"krss/backend/internal/model"
 	"krss/backend/internal/repository"
@@ -348,6 +350,19 @@ const (
 	LocalBriefModel      = "规则提炼"
 )
 
+// 摘要「只用免费」模式下的免费翻译预算：控制单次摘要的请求数、并发与总耗时，
+// 避免长文把免费通道占满（自动翻译也可能同时在用同一通道）。
+const (
+	summaryFreeTranslateChunkRunes  = 800
+	summaryFreeTranslateMaxRunes    = 4000
+	summaryFreeTranslateTimeout     = 15 * time.Second
+	summaryFreeTranslateConcurrency = 2
+)
+
+// translateFreeTextChannelsWithChannel 抽成变量：生产走 ai 包的免费通道调度器，
+// service 层单测可替换成桩，验证成功/失败/分块拼接与不回落模型。
+var translateFreeTextChannelsWithChannel = ai.TranslateFreeTextChannelsWithChannel
+
 func (s *aiService) SummarizeLocal(ctx context.Context, entryID int64, content, title string, isReadability bool) (string, error) {
 	language := s.GetSummaryLanguage(ctx)
 	plain := strings.TrimSpace(ai.HTMLToText(content))
@@ -396,8 +411,8 @@ func (s *aiService) SummarizeLocal(ctx context.Context, entryID int64, content, 
 }
 
 // translateSummaryFreeFields 用免费翻译通道翻译摘要输入（标题 + 正文纯文本），不调用任何 AI 模型。
-// 已是目标语言/空文本会跳过；没有免费通道或翻译失败时返回原文，让本地规则继续兜底。
-// 返回值 changed 只表示正文是否被替换为译文。
+// 已是目标语言/空文本会跳过；正文最多翻译前 summaryFreeTranslateMaxRunes 字；没有免费通道、
+// 超时或翻译失败时返回原文，让本地规则继续兜底。返回值 changed 只表示正文是否被替换为译文。
 func (s *aiService) translateSummaryFreeFields(ctx context.Context, entryID int64, title, body, targetLang string) (string, string, bool) {
 	newTitle := title
 	newBody := body
@@ -406,6 +421,8 @@ func (s *aiService) translateSummaryFreeFields(ctx context.Context, entryID int6
 	if len(channels) == 0 {
 		return newTitle, newBody, false
 	}
+	ctx, cancel := context.WithTimeout(ctx, summaryFreeTranslateTimeout)
+	defer cancel()
 	client := s.httpClientForTranslate(ctx, entryID)
 	if trimmedTitle := strings.TrimSpace(title); trimmedTitle != "" && !subtitleAlreadyInTargetLanguage(trimmedTitle, targetLang) {
 		if translated, err := translatePlainTextFree(ctx, client, channels, trimmedTitle, targetLang); err == nil && strings.TrimSpace(translated) != "" {
@@ -414,58 +431,58 @@ func (s *aiService) translateSummaryFreeFields(ctx context.Context, entryID int6
 			logger.Warn("free translate summary title failed, keeping original", "module", "service", "action", "summarize", "resource", "ai", "result", "degraded", "entry_id", entryID, "error", err)
 		}
 	}
-	if trimmedBody := strings.TrimSpace(body); trimmedBody != "" && !subtitleAlreadyInTargetLanguage(trimmedBody, targetLang) {
-		if translated, err := translatePlainTextFree(ctx, client, channels, trimmedBody, targetLang); err == nil && strings.TrimSpace(translated) != "" {
+	bodyForTranslation, truncated := truncateFreeSummaryBody(strings.TrimSpace(body))
+	if bodyForTranslation != "" && !subtitleAlreadyInTargetLanguage(bodyForTranslation, targetLang) {
+		chunks := len(splitFreeTranslateChunks(bodyForTranslation, summaryFreeTranslateChunkRunes))
+		logger.Info("free translating summary body", "module", "service", "action", "summarize", "resource", "ai", "result", "ok", "entry_id", entryID, "chunks", chunks, "runes", len([]rune(bodyForTranslation)), "truncated", truncated)
+		if translated, err := translatePlainTextFree(ctx, client, channels, bodyForTranslation, targetLang); err == nil && strings.TrimSpace(translated) != "" {
 			newBody = strings.TrimSpace(translated)
 			changed = true
 		} else if err != nil {
-			logger.Warn("free translate summary body failed, falling back to original text", "module", "service", "action", "summarize", "resource", "ai", "result", "degraded", "entry_id", entryID, "error", err)
+			logger.Warn("free translate summary body failed, falling back to original text", "module", "service", "action", "summarize", "resource", "ai", "result", "degraded", "entry_id", entryID, "chunks", chunks, "error", err)
 		}
 	}
 	return newTitle, newBody, changed
 }
 
+// truncateFreeSummaryBody 把摘要正文限制在免费翻译预算内，避免长文发起几十次免费请求。
+func truncateFreeSummaryBody(text string) (string, bool) {
+	runes := []rune(text)
+	if len(runes) <= summaryFreeTranslateMaxRunes {
+		return text, false
+	}
+	return strings.TrimSpace(string(runes[:summaryFreeTranslateMaxRunes])), true
+}
+
 // translatePlainTextFree 把长纯文本切成免费通道能承受的块（Google 走 GET，URL 不能太长），
-// 最多 3 路并发按顺序拼回；任意一块失败返回错误，由调用方决定是否退回原文。
+// 最多 2 路并发按顺序拼回；任意一块失败或返回空译文都返回错误，由调用方决定是否退回原文。
 func translatePlainTextFree(ctx context.Context, client *http.Client, channels []string, text, targetLang string) (string, error) {
-	chunks := splitFreeTranslateChunks(text, 1600)
+	chunks := splitFreeTranslateChunks(text, summaryFreeTranslateChunkRunes)
 	if len(chunks) == 0 {
 		return "", nil
 	}
 	results := make([]string, len(chunks))
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 3)
-	var mu sync.Mutex
-	var firstErr error
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(summaryFreeTranslateConcurrency)
 	for i, chunk := range chunks {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(idx int, part string) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			translated, _, err := ai.TranslateFreeTextChannelsWithChannel(ctx, client, channels, part, targetLang)
+		i, chunk := i, chunk
+		g.Go(func() error {
+			translated, _, err := translateFreeTextChannelsWithChannel(gctx, client, channels, chunk, targetLang)
 			if err != nil {
-				mu.Lock()
-				if firstErr == nil {
-					firstErr = err
-				}
-				mu.Unlock()
-				return
+				return err
 			}
-			results[idx] = strings.TrimSpace(translated)
-		}(i, chunk)
+			translated = strings.TrimSpace(translated)
+			if translated == "" {
+				return fmt.Errorf("free translate returned empty text for chunk %d/%d", i+1, len(chunks))
+			}
+			results[i] = translated
+			return nil
+		})
 	}
-	wg.Wait()
-	if firstErr != nil {
-		return "", firstErr
+	if err := g.Wait(); err != nil {
+		return "", err
 	}
-	parts := make([]string, 0, len(results))
-	for _, item := range results {
-		if item != "" {
-			parts = append(parts, item)
-		}
-	}
-	return strings.Join(parts, "\n"), nil
+	return strings.Join(results, "\n"), nil
 }
 
 // splitFreeTranslateChunks 按段落优先切块，单段超长再按 rune 硬切，保证块大小 ≤ maxRunes。
@@ -2179,8 +2196,9 @@ func (s *aiService) TranslateBlocks(ctx context.Context, entryID int64, content,
 	language := s.GetSummaryLanguage(ctx)
 	// 翻译通道：空 = 用配置的模型；google/youdao = 免 key 通道（摘要仍走模型）
 	freeChannels := s.getFreeTranslateChannels(ctx)
+	translateFreeOnly := s.sceneSettingValue(ctx, keyAISceneTranslate) == "free"
 	// 「只用免费」：没有任何免费通道时明确报错，不能悄悄落回模型或空配置。
-	if s.sceneSettingValue(ctx, keyAISceneTranslate) == "free" && len(freeChannels) == 0 {
+	if translateFreeOnly && len(freeChannels) == 0 {
 		needsTranslate := false
 		for _, block := range blocks {
 			if block.NeedTranslate {
@@ -2275,7 +2293,7 @@ func (s *aiService) TranslateBlocks(ctx context.Context, entryID int64, content,
 						return
 					}
 
-					translatedText, usedChannel, freeErr := ai.TranslateFreeTextChannelsWithChannel(ctx, freeClient, freeChannels, payload, language)
+					translatedText, usedChannel, freeErr := translateFreeTextChannelsWithChannel(ctx, freeClient, freeChannels, payload, language)
 					if freeErr == nil {
 						var html string
 						if segments != nil {
@@ -2312,10 +2330,17 @@ func (s *aiService) TranslateBlocks(ctx context.Context, entryID int64, content,
 						}
 						return
 					}
-					// 免费通道失败：配了模型 + 开了「自动切回模型」才兜底；否则按真失败处理
+					// 免费通道失败：配了模型 + 开了「自动切回模型」才兜底；否则按真失败处理。
+					// 「只用免费」模式即使配了模型也绝不兜底，错误文案直接说明原因。
 					if !s.isModelFallbackEnabled(ctx) || cfg.Provider == "" || cfg.Model == "" {
+						var blockErr error
+						if translateFreeOnly {
+							blockErr = fmt.Errorf("translate block %d via %s: %w (只用免费模式不回退模型)", b.Index, strings.Join(freeChannels, "/"), freeErr)
+						} else {
+							blockErr = fmt.Errorf("translate block %d via %s: %w (且没有配置模型可以兜底)", b.Index, strings.Join(freeChannels, "/"), freeErr)
+						}
 						select {
-						case errCh <- fmt.Errorf("translate block %d via %s: %w (且没有配置模型可以兜底)", b.Index, strings.Join(freeChannels, "/"), freeErr):
+						case errCh <- blockErr:
 							hasError.Store(true)
 						default:
 						}
@@ -2509,8 +2534,9 @@ func (s *aiService) TranslateBatch(ctx context.Context, articles []BatchArticleI
 	//  分支，只配了免费通道（没配模型）时这里直接 500「AI model is not configured」，
 	//  于是正文能翻、标题一直是原文。见下面每个 goroutine 里的免费通道分支。）
 	freeChannels := s.getFreeTranslateChannels(ctx)
+	translateFreeOnly := s.sceneSettingValue(ctx, keyAISceneTranslate) == "free"
 	// 「只用免费」：没有任何免费通道时明确报错（列表标题/摘要也不能回退模型）。
-	if needsTranslation && s.sceneSettingValue(ctx, keyAISceneTranslate) == "free" && len(freeChannels) == 0 {
+	if needsTranslation && translateFreeOnly && len(freeChannels) == 0 {
 		return nil, nil, fmt.Errorf("translate scene is set to free channels only, but no free translate channel is enabled")
 	}
 	freeClient := s.httpClientForTranslate(ctx, 0)
@@ -2617,7 +2643,7 @@ func (s *aiService) TranslateBatch(ctx context.Context, articles []BatchArticleI
 						return "", nil
 					}
 					if len(freeChannels) > 0 {
-						translated, usedChannel, freeErr := ai.TranslateFreeTextChannelsWithChannel(ctx, freeClient, freeChannels, text, language)
+						translated, usedChannel, freeErr := translateFreeTextChannelsWithChannel(ctx, freeClient, freeChannels, text, language)
 						if freeErr == nil {
 							// 通道会按顺序回退（google → youdao），必须用实际命中的通道，
 							// 不能用 freeChannels[0]，否则 Google 失败时会把有道误标成 Google。
@@ -2625,8 +2651,11 @@ func (s *aiService) TranslateBatch(ctx context.Context, articles []BatchArticleI
 							usedModel = ""
 							return strings.TrimSpace(translated), nil
 						}
-						// 免费通道失败：只有「配了模型 + 开了自动切回」才兜底
+						// 免费通道失败：只有「配了模型 + 开了自动切回」才兜底；只用免费模式不回退模型。
 						if !s.isModelFallbackEnabled(ctx) || cfg.Provider == "" || cfg.Model == "" {
+							if translateFreeOnly {
+								return "", fmt.Errorf("translate %s via %s: %w (只用免费模式不回退模型)", textType, strings.Join(freeChannels, "/"), freeErr)
+							}
 							return "", fmt.Errorf("translate %s via %s: %w (且没有配置模型可以兜底)", textType, strings.Join(freeChannels, "/"), freeErr)
 						}
 						logger.Warn("free batch translate failed, falling back to model", "module", "service", "action", "translate", "resource", "ai", "result", "failed", "entry_id", eID, "text_type", textType, "channels", strings.Join(freeChannels, "/"), "error", freeErr)

@@ -407,15 +407,18 @@ func (h *AIHandler) Summarize(c echo.Context) error {
 	// Generate summary with streaming
 	textCh, errCh, err := h.service.Summarize(ctx, entryID, req.Content, req.Title, req.IsReadability)
 	if err != nil {
-		// 未配置模型 / 模型起不来：用本地基础摘要兜底（不依赖任何模型）。
+		// 未配置模型 / 模型起不来 / 摘要场景选了本地规则模式：用本地基础摘要兜底（不依赖任何模型）。
+		startErr := err
 		if local, localErr := h.service.SummarizeLocal(ctx, entryID, req.Content, req.Title, req.IsReadability); localErr == nil && strings.TrimSpace(local) != "" {
 			logger.Info("ai summarize fallback to local", "module", "handler", "action", "fetch", "resource", "ai", "result", "degraded", "entry_id", entryID, "reason", err.Error())
 			return c.JSON(http.StatusOK, summarizeResponse{Summary: local, Cached: false})
 		} else if localErr != nil {
 			logger.Warn("local summarize fallback failed", "module", "handler", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", localErr)
+			// 本地兜底失败时把真实原因返回给前端，而不是只回「场景配置为本地模式、不调模型」。
+			startErr = fmt.Errorf("local summary failed: %w", localErr)
 		}
-		logger.Error("ai summarize start failed", "module", "handler", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", err)
-		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
+		logger.Error("ai summarize start failed", "module", "handler", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", startErr)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: startErr.Error()})
 	}
 
 	logger.Info("ai summarize started", "module", "handler", "action", "fetch", "resource", "ai", "result", "ok", "entry_id", entryID)

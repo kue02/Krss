@@ -552,6 +552,7 @@ export function AISettings() {
 
   // 免费翻译通道轮询列表：顺序即轮询顺序，全部失败后再回退模型
   const translateChannels = settings?.translateChannels ?? [];
+  const translateFreeOnly = settings?.sceneTranslate === "free";
   const availableTranslateChannels = FREE_TRANSLATE_CHANNELS.filter(
     (channel) => !translateChannels.includes(channel),
   );
@@ -1539,14 +1540,20 @@ export function AISettings() {
                 {t("ai_settings.translate_channel")}
                 <InfoHint
                   className="-ml-0.5 align-middle"
-                  text={t("ai_settings.translate_channel_hint")}
+                  text={
+                    translateFreeOnly
+                      ? t("ai_settings.translate_channel_hint_free")
+                      : t("ai_settings.translate_channel_hint")
+                  }
                 />
               </span>
             </div>
             <div className="mt-2 space-y-1.5">
               {translateChannels.length === 0 ? (
                 <p className="rounded-[var(--radius)] border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
-                  {t("ai_settings.translate_channels_empty")}
+                  {translateFreeOnly
+                    ? t("ai_settings.translate_channels_empty_free")
+                    : t("ai_settings.translate_channels_empty")}
                 </p>
               ) : (
                 translateChannels.map((channel, index) => (
@@ -1652,11 +1659,17 @@ export function AISettings() {
           <div className="divide-y divide-border/50">
           <SettingRow
             label={t("ai_settings.fallback_to_model")}
-            hint={t("ai_settings.fallback_to_model_hint")}
+            hint={
+              translateFreeOnly
+                ? t("ai_settings.fallback_to_model_hint_free")
+                : t("ai_settings.fallback_to_model_hint")
+            }
+            disabled={translateFreeOnly}
           >
             <Switch
               className="shrink-0"
               checked={settings.fallbackToModel !== false}
+              disabled={translateFreeOnly}
               onCheckedChange={(checked) =>
                 handleChange("fallbackToModel", checked)
               }

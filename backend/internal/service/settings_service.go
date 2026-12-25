@@ -679,14 +679,17 @@ func (s *settingsService) SetAISettings(ctx context.Context, settings *AISetting
 		// 推荐 · 阅读判定：只接受 TypeSafe（jev）；空 = 不判定。
 		{keyAISceneRecommendJudge, settings.SceneRecommendJudge, false, false, true, true},
 	}
+	// 先全部校验完再一次性写入（SetMany 走事务）：后面的场景非法时，前面已合法的场景也不会被部分落库。
+	resolvedScenes := make(map[string]string, len(sceneValues))
 	for _, scene := range sceneValues {
 		stored, err := s.resolveSceneSetting(ctx, scene.val, scene.freeAllowed, scene.localAllowed, scene.allowTypeSafe, scene.requireTypeSafe)
 		if err != nil {
 			return fmt.Errorf("set %s: %w", scene.key, err)
 		}
-		if err := s.repo.Set(ctx, scene.key, stored); err != nil {
-			return fmt.Errorf("set %s: %w", scene.key, err)
-		}
+		resolvedScenes[scene.key] = stored
+	}
+	if err := s.repo.SetMany(ctx, resolvedScenes); err != nil {
+		return fmt.Errorf("set scene settings: %w", err)
 	}
 	logger.Info("ai settings updated", "module", "service", "action", "update", "resource", "settings", "result", "ok", "provider", settings.Provider, "model", settings.Model, "rate_limit", rateLimit)
 	return nil
@@ -748,7 +751,7 @@ func (s *settingsService) resolveSceneSetting(ctx context.Context, val string, f
 		}
 		return "", nil
 	}
-	// free 对摘要/自动化不合法（免 key 通道只接翻译），其余未知值一律拒绝而不是静默清掉
+	// 其余未知值一律拒绝而不是静默清掉（free 只对翻译/摘要合法，local 只对摘要合法，已在上面拦截）
 	return "", fmt.Errorf("%w: invalid scene setting %q", ErrInvalid, val)
 }
 

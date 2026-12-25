@@ -15,8 +15,17 @@ export type AISceneKey =
 export interface EffectiveAIScene {
   /** 配了可用模型、并且该场景允许这种提供商 */
   ready: boolean;
-  /** scene=场景单独指定；current=跟随当前使用；free=翻译只用免费通道；free-summary=摘要免费翻译+本地规则；local=摘要只用本地规则；none=未配置/不生效 */
-  source: "scene" | "current" | "free" | "free-summary" | "local" | "none";
+  /** scene=场景单独指定；current=跟随当前使用；free=翻译只用免费通道；free-summary=摘要免费翻译+本地规则；local=摘要只用本地规则；
+   *  free-unavailable / free-summary-fallback=选了只用免费但未启用任何免费通道（翻译会报错 / 摘要退回原文本地规则）；none=未配置/不生效 */
+  source:
+    | "scene"
+    | "current"
+    | "free"
+    | "free-summary"
+    | "local"
+    | "free-unavailable"
+    | "free-summary-fallback"
+    | "none";
   provider?: string;
   providerName?: string;
   model?: string;
@@ -47,6 +56,11 @@ function splitSceneValue(value: string): { id: string; model: string } | null {
 
 function cardName(card: AIProviderConfig): string {
   return card.name || card.provider || "-";
+}
+
+function hasFreeTranslateChannels(settings: AISettings): boolean {
+  if ((settings.translateChannels ?? []).length > 0) return true;
+  return !!settings.translateChannel?.trim();
 }
 
 function fromCard(
@@ -119,15 +133,26 @@ export function resolveEffectiveAIScene(
   }
 
   // 摘要场景特殊模式：free = 免费翻译 + 本地规则；local = 只用本地规则，都不调用 AI 模型。
+  // 选了 free 但一个免费通道都没启用时，后端会退回原文本地规则，这里明确提示而不是假装能翻译。
   if (scene === "summary") {
-    if (value === "free") return { ready: true, source: "free-summary" };
+    if (value === "free") {
+      return {
+        ready: true,
+        source: hasFreeTranslateChannels(settings)
+          ? "free-summary"
+          : "free-summary-fallback",
+      };
+    }
     if (value === "local") return { ready: true, source: "local" };
   }
 
   // 翻译行只反映「分场景模型」里的模型兜底配置：运行期若启用了免费翻译通道会优先走
   // 免费通道（见后端 getFreeTranslateChannels），这里不展开免费通道状态（除非场景显式配了 free）。
   if (scene === "translate" && value === "free") {
-    return { ready: true, source: "free" };
+    return {
+      ready: true,
+      source: hasFreeTranslateChannels(settings) ? "free" : "free-unavailable",
+    };
   }
 
   if (value) {
@@ -183,8 +208,14 @@ export function describeEffectiveAIScene(
     if (effective.source === "free") {
       return t("ai_settings.scene_translate_free");
     }
+    if (effective.source === "free-unavailable") {
+      return t("ai_settings.scene_translate_free_unavailable");
+    }
     if (effective.source === "free-summary") {
       return t("ai_settings.scene_summary_free");
+    }
+    if (effective.source === "free-summary-fallback") {
+      return t("ai_settings.scene_summary_free_unavailable");
     }
     if (effective.source === "local") {
       return t("ai_settings.scene_summary_local");

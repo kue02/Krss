@@ -381,3 +381,54 @@ func TestSplitFreeTranslateChunks(t *testing.T) {
 	require.Contains(t, chunks[len(chunks)-1], "第二段")
 	require.Empty(t, splitFreeTranslateChunks("   \n  ", 1600))
 }
+
+func TestSetAISettings_SceneValidationIsAtomic(t *testing.T) {
+	repo := newSceneSettingsStub()
+	repo.data["ai.providers"] = `[{"id":"p1","name":"P1","provider":"compatible","model":"m1"}]`
+	repo.data["ai.scene_translate"] = "provider:p1"
+	repo.data["ai.scene_summary"] = "provider:p1"
+	svc := NewSettingsService(repo, nil).(*settingsService)
+
+	// 前面场景合法（translate=free、summary=local），靠后的自动化场景非法：
+	// 必须整体报错，且已合法的场景键不得被部分落库。
+	err := svc.SetAISettings(context.Background(), &AISettings{
+		Provider:        "openai",
+		APIKey:          "{{SECRET_eyv549m1}}",
+		Model:           "main-model",
+		SceneTranslate:  "free",
+		SceneSummary:    "local",
+		SceneAutomation: "free",
+	})
+	require.Error(t, err)
+	require.Equal(t, "provider:p1", repo.data["ai.scene_translate"], "translate scene must not be partially saved")
+	require.Equal(t, "provider:p1", repo.data["ai.scene_summary"], "summary scene must not be partially saved")
+}
+
+func TestTranslatePodcastSubtitles_FreeOnlyErrorsAreSpecific(t *testing.T) {
+	repo := newSceneSettingsStub()
+	repo.data["ai.scene_translate"] = "free"
+	repo.data["ai.translate_channels"] = `["google"]`
+	repo.data["ai.provider"] = "openai"
+	repo.data["ai.api_key"] = "sk-model"
+	repo.data["ai.model"] = "gpt-test"
+	svc := NewAIService(nil, nil, nil, repo, nil)
+
+	_, err := svc.TranslatePodcastSubtitles(context.Background(), PodcastSubtitleTranslationRequest{
+		Title: "EP1", TargetLang: "zh-CN", Mode: PodcastTranslationModePolished,
+		Segments: []string{"Hello"},
+	}, nil)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "polished subtitle translation requires an AI model",
+		"free-only polished translation must name the model restriction, not a missing channel")
+
+	repo.data["ai.translate_channels"] = `[]`
+	_, err = svc.TranslatePodcastSubtitles(context.Background(), PodcastSubtitleTranslationRequest{
+		Title: "EP1", TargetLang: "zh-CN", Mode: PodcastTranslationModeFast,
+		Segments: []string{"Hello"},
+	}, nil)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no free translate channel is enabled")
+
+	_, aiReady, _ := svc.PodcastTranslationCapabilities(context.Background())
+	require.False(t, aiReady, "free-only translate scene must report AI subtitles unavailable even when a model is configured")
+}

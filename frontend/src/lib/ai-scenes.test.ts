@@ -86,18 +86,51 @@ describe("resolveEffectiveAIScene", () => {
     expect(effective.model).toBe("deepseek-chat");
   });
 
-  it("翻译场景 free 显示为只用免费翻译通道", () => {
-    const settings = makeSettings({ sceneTranslate: "free" });
-    expect(resolveEffectiveAIScene(settings, "translate")).toEqual({
-      ready: true,
-      source: "free",
-    });
+  it("翻译场景 free：启用免费通道显示只用免费翻译通道，未启用提示不可用", () => {
+    expect(
+      resolveEffectiveAIScene(
+        makeSettings({
+          sceneTranslate: "free",
+          translateChannels: ["google"],
+        }),
+        "translate",
+      ),
+    ).toEqual({ ready: true, source: "free" });
+    // 兼容旧字段 translateChannel（单通道旧库）
+    expect(
+      resolveEffectiveAIScene(
+        makeSettings({
+          sceneTranslate: "free",
+          translateChannels: [],
+          translateChannel: "google",
+        }),
+        "translate",
+      ),
+    ).toEqual({ ready: true, source: "free" });
+    expect(
+      resolveEffectiveAIScene(
+        makeSettings({ sceneTranslate: "free", translateChannels: [] }),
+        "translate",
+      ),
+    ).toEqual({ ready: true, source: "free-unavailable" });
   });
 
-  it("摘要场景 free / local 分别显示为免费翻译 + 本地规则、只用本地规则", () => {
+  it("摘要场景 free / local 分别显示为免费翻译 + 本地规则、只用本地规则；free 无通道时提示退回本地规则", () => {
     expect(
-      resolveEffectiveAIScene(makeSettings({ sceneSummary: "free" }), "summary"),
+      resolveEffectiveAIScene(
+        makeSettings({
+          sceneSummary: "free",
+          translateChannels: ["google"],
+        }),
+        "summary",
+      ),
     ).toEqual({ ready: true, source: "free-summary" });
+    expect(
+      resolveEffectiveAIScene(
+        makeSettings({ sceneSummary: "free", translateChannels: [] }),
+        "summary",
+      ),
+    ).toEqual({ ready: true, source: "free-summary-fallback" });
     expect(
       resolveEffectiveAIScene(makeSettings({ sceneSummary: "local" }), "summary"),
     ).toEqual({ ready: true, source: "local" });
@@ -231,8 +264,17 @@ describe("describeEffectiveAIScene", () => {
       describeEffectiveAIScene({ ready: true, source: "free" }, t),
     ).toBe("ai_settings.scene_translate_free");
     expect(
+      describeEffectiveAIScene({ ready: true, source: "free-unavailable" }, t),
+    ).toBe("ai_settings.scene_translate_free_unavailable");
+    expect(
       describeEffectiveAIScene({ ready: true, source: "free-summary" }, t),
     ).toBe("ai_settings.scene_summary_free");
+    expect(
+      describeEffectiveAIScene(
+        { ready: true, source: "free-summary-fallback" },
+        t,
+      ),
+    ).toBe("ai_settings.scene_summary_free_unavailable");
     expect(
       describeEffectiveAIScene({ ready: true, source: "local" }, t),
     ).toBe("ai_settings.scene_summary_local");

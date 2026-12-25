@@ -120,10 +120,17 @@ func (s *aiService) TranslatePodcastSubtitles(
 	cfg, cfgErr := s.getAIConfigForScene(ctx, SceneTranslate)
 	aiReady := cfgErr == nil && cfg.APIKey != "" && cfg.Model != "" && !strings.EqualFold(cfg.Provider, ai.ProviderTypeSafe)
 	freeChannels := s.getFreeTranslateChannels(ctx)
+	translateFreeOnly := s.sceneSettingValue(ctx, keyAISceneTranslate) == "free"
 
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 	if mode == "" {
 		mode = PodcastTranslationModeFast
+	}
+	if translateFreeOnly && mode == PodcastTranslationModePolished {
+		return nil, fmt.Errorf("translation scene is set to free channels only; polished subtitle translation requires an AI model")
+	}
+	if translateFreeOnly && len(freeChannels) == 0 {
+		return nil, fmt.Errorf("translation scene is set to free channels only, but no free translate channel is enabled")
 	}
 	if mode == PodcastTranslationModeFast && len(freeChannels) > 0 {
 		providerName, usedChannel, freeErr := s.translatePodcastSegmentsFree(ctx, freeChannels, req, todo, out, report)
