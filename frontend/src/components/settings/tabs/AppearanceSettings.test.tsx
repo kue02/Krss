@@ -186,9 +186,8 @@ vi.mock("@/hooks/useUISettings", async () => {
     videoColumns: 4,
     videoLayout: "grid",
     contentPanelBackground: true,
-    transparentEntryCards: true,
     viewSwitcherStyle: "classic",
-    viewSwitcherOverflow: "squeeze",
+    viewSwitcherOverflow: "wrap",
     uiScale: 1,
     readDecisionByView: {},
   };
@@ -701,18 +700,12 @@ describe("AppearanceSettings 按视图设置", () => {
     );
   });
 
-  it("「条目透明悬浮样式（对比用）」：默认开，切到关写入 transparentEntryCards=false", () => {
+  it("「条目透明悬浮样式（对比用）」设置项已删除（透明悬浮为固定样式）", () => {
     render(<AppearanceSettings />);
 
-    const row = rowOf("appearance_reading.transparent_entry_cards");
-    expect(row.querySelector("[data-value]")?.getAttribute("data-value")).toBe(
-      "on",
-    );
-    fireEvent.click(within(row).getByText("off"));
-    expect(uiMocks.setUISetting).toHaveBeenCalledWith(
-      "transparentEntryCards",
-      false,
-    );
+    expect(
+      screen.queryByText("appearance_reading.transparent_entry_cards"),
+    ).toBeNull();
   });
 
   it("「视图切换样式」设置：经典/面板两档，默认选中经典，可切到面板（桌面与移动共用）", () => {
@@ -969,22 +962,22 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(screen.queryByTestId("appearance-category-arrow-right")).toBeNull();
   });
 
-  it("「视图切换滑动方式」默认挤压，有滑动/挤压/换行三档，可切滑动与换行", () => {
+  it("「视图切换滑动方式」默认换行，有滑动/挤压/换行三档，可切滑动与挤压", () => {
     render(<AppearanceSettings />);
     const row = rowOf("appearance_reading.view_switcher_overflow");
     for (const optionValue of ["scroll", "squeeze", "wrap"]) {
       expect(within(row).getByText(optionValue)).toBeTruthy();
     }
-    expect(row.querySelector("[data-value]")?.getAttribute("data-value")).toBe("squeeze");
+    expect(row.querySelector("[data-value]")?.getAttribute("data-value")).toBe("wrap");
     fireEvent.click(within(row).getByText("scroll"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith(
       "viewSwitcherOverflow",
       "scroll",
     );
-    fireEvent.click(within(row).getByText("wrap"));
+    fireEvent.click(within(row).getByText("squeeze"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith(
       "viewSwitcherOverflow",
-      "wrap",
+      "squeeze",
     );
   });
   it("界面字号改为比例预设（90%–150%）+ 可手动输入百分比", () => {

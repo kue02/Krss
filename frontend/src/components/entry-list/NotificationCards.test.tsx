@@ -34,8 +34,6 @@ vi.mock("@/stores/translation-store", () => ({
     selector({ getTranslation: () => undefined }),
 }));
 
-const uiMock = vi.hoisted(() => ({ transparentEntryCards: false }));
-
 vi.mock("@/hooks/useUISettings", () => ({
   // 未读标记走真实的 HeroUI Badge 路径（只把设置项喂成默认值）
   useUISettingKey: (key: string) =>
@@ -52,9 +50,7 @@ vi.mock("@/hooks/useUISettings", () => ({
             variant: "primary",
             offset: 2,
           }
-        : key === "transparentEntryCards"
-          ? uiMock.transparentEntryCards
-          : undefined,
+        : undefined,
   DEFAULT_UNREAD_BADGE: {},
 }));
 
@@ -92,7 +88,6 @@ function localIso(day: number, hour: number, minute: number) {
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date(2026, 8, 18, 12, 0, 0), toFake: ["Date"] });
   resetDeferredRemovals();
-  uiMock.transparentEntryCards = false;
 });
 
 afterEach(() => {
@@ -310,7 +305,7 @@ describe("NotificationCards · 折叠 / 展开（15-3）", () => {
       }
     }
   });
-it("展开态外层无边框 / 背景 / 阴影（普通与透明条目档一致）", () => {
+it("展开态外层无边框 / 背景 / 阴影", () => {
     const scrollHeightDescriptor = Object.getOwnPropertyDescriptor(
       HTMLElement.prototype,
       "scrollHeight",
@@ -328,31 +323,25 @@ it("展开态外层无边框 / 背景 / 阴影（普通与透明条目档一致�
       get: () => 40,
     });
     try {
-      for (const transparent of [false, true]) {
-        uiMock.transparentEntryCards = transparent;
-        const { container, unmount } = renderTimeline([
-          entry(`a-${transparent}`, localIso(18, 14, 10)),
-        ]);
-        const toggle = container.querySelector<HTMLButtonElement>(
-          "[data-timeline-expand]",
-        );
-        expect(toggle).not.toBeNull();
-        fireEvent.click(toggle!);
-        expect(
-          container.querySelector("[data-timeline-full]"),
-        ).not.toBeNull();
-        const card = container.querySelector<HTMLElement>(
-          `[data-timeline-card][data-entry-id='a-${transparent}']`,
-        )!;
-        expect(card.className).toContain("border-transparent");
-        expect(card.className).toContain("bg-transparent");
-        expect(card.className).toContain("shadow-none");
-        expect(card.className).not.toContain("border-primary/40");
-        expect(card.className).not.toContain("border-border/60");
-        expect(card.className).not.toContain("bg-card");
-        expect(card.className).not.toContain("shadow-nf");
-        unmount();
-      }
+      const { container } = renderTimeline([entry("a", localIso(18, 14, 10))]);
+      const toggle = container.querySelector<HTMLButtonElement>(
+        "[data-timeline-expand]",
+      );
+      expect(toggle).not.toBeNull();
+      fireEvent.click(toggle!);
+      expect(
+        container.querySelector("[data-timeline-full]"),
+      ).not.toBeNull();
+      const card = container.querySelector<HTMLElement>(
+        "[data-timeline-card][data-entry-id='a']",
+      )!;
+      expect(card.className).toContain("border-transparent");
+      expect(card.className).toContain("bg-transparent");
+      expect(card.className).toContain("shadow-none");
+      expect(card.className).not.toContain("border-primary/40");
+      expect(card.className).not.toContain("border-border/60");
+      expect(card.className).not.toContain("bg-card");
+      expect(card.className).not.toContain("shadow-nf");
     } finally {
       if (scrollHeightDescriptor) {
         Object.defineProperty(

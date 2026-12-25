@@ -44,18 +44,6 @@ vi.mock("@/components/entry-list/EntryListItem", () => ({
   EntryContextMenuContent: () => null,
 }));
 
-const uiMock = vi.hoisted(() => ({ transparentEntryCards: true }));
-vi.mock("@/hooks/useUISettings", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/hooks/useUISettings")>();
-  return {
-    ...actual,
-    useUISettingKey: (key: string) =>
-      key === "transparentEntryCards"
-        ? uiMock.transparentEntryCards
-        : (actual.defaultUISettings as unknown as Record<string, unknown>)[key],
-  };
-});
-
 import { RecommendedPictureCard } from "./RecommendedPictureCard";
 import { useEntryBriefStore } from "@/stores/entry-brief-store";
 
@@ -82,7 +70,6 @@ const feed = {
 
 describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () => {
   beforeEach(() => {
-    uiMock.transparentEntryCards = true;
     useEntryBriefStore.setState({
       language: "zh-CN",
       featureEnabled: true,
@@ -104,5 +91,28 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
     expect(container.querySelector("[data-entry-brief]")?.textContent).toContain(
       "图片里是一张关键图表",
     );
+  });
+
+  it("卡片为透明悬浮样式：默认无描边 / 无底色，悬浮显底色，选中保留主色描边", () => {
+    const { container, rerender } = render(
+      <RecommendedPictureCard entry={entry} feed={feed} onSelect={() => undefined} />,
+    );
+    const card = container.querySelector('[data-testid="recommend-picture-card"]')!;
+    expect(card.className).toContain("border-transparent");
+    expect(card.className).toContain("bg-transparent");
+    expect(card.className).toContain("hover:bg-item-hover");
+    expect(card.className).not.toContain("bg-card");
+
+    rerender(
+      <RecommendedPictureCard
+        entry={entry}
+        feed={feed}
+        isSelected
+        onSelect={() => undefined}
+      />,
+    );
+    const selected = container.querySelector('[data-testid="recommend-picture-card"]')!;
+    expect(selected.className).toContain("border-primary/40");
+    expect(selected.className).not.toContain("border-transparent");
   });
 });

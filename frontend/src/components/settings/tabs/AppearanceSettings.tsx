@@ -734,7 +734,6 @@ export function AppearanceSettings() {
   const viewSwitcherOverflow = useUISettingKey("viewSwitcherOverflow");
   // 第三栏（正文栏）白色卡片底：默认开 = 现状；关掉透明、透出页面底色
   const contentPanelBackground = useUISettingKey("contentPanelBackground");
-  const transparentEntryCards = useUISettingKey("transparentEntryCards");
   // 头部「已读」按钮左键执行哪个动作：all=全部标记已读（默认）/ above=可视区域以上标为已读
   const markReadAction = useUISettingKey("markReadAction");
   // 按视图「已读判定」：每个视图单独选择，通用开关与「跟随通用」已移除
@@ -1244,9 +1243,9 @@ export function AppearanceSettings() {
               value={
                 viewSwitcherOverflow === "scroll"
                   ? "scroll"
-                  : viewSwitcherOverflow === "wrap"
-                    ? "wrap"
-                    : "squeeze"
+                  : viewSwitcherOverflow === "squeeze"
+                    ? "squeeze"
+                    : "wrap"
               }
               onValueChange={(value) =>
                 setUISetting(
@@ -1279,22 +1278,6 @@ export function AppearanceSettings() {
               value={contentPanelBackground ? "on" : "off"}
               onValueChange={(value) =>
                 setUISetting("contentPanelBackground", value === "on")
-              }
-              options={[
-                { value: "off", label: t("appearance_view.off") },
-                { value: "on", label: t("appearance_view.on") },
-              ]}
-            />
-          </SettingRow>
-          <SettingRow
-            label={t("appearance_reading.transparent_entry_cards")}
-            hint={t("appearance_reading.transparent_entry_cards_hint")}
-          >
-            <SegmentedControl
-              className="shrink-0"
-              value={transparentEntryCards ? "on" : "off"}
-              onValueChange={(value) =>
-                setUISetting("transparentEntryCards", value === "on")
               }
               options={[
                 { value: "off", label: t("appearance_view.off") },

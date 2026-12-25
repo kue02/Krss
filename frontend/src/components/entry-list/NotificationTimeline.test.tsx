@@ -1049,7 +1049,7 @@ describe("NotificationTimeline · 离屏卡片正文预览门控（第四十三�
 
 describe("NotificationTimeline · 展开态外框", () => {
   it("选中展开态外层无边框 / 背景 / 阴影", () => {
-    // NotificationTimeline 本身不消费 transparentEntryCards；真实透明开/关档由 NotificationCards.test.tsx 覆盖。
+    // 通知卡片固定为透明悬浮样式；外层展开态无边框由 NotificationCards.test.tsx 覆盖。
     const id = "a";
     const { container, unmount } = renderTimeline(
       [entry(id, localIso(18, 14, 10))],

@@ -93,6 +93,12 @@ func Migrate(db *sql.DB) error {
 		return fmt.Errorf("run migrations: %w", err)
 	}
 
+	// 记录数据库结构版本（SQLite 内建的 32 位头字段）。下次启动 Open 先比对它：
+	// 库被更新版本迁移过（user_version > SchemaVersion）时拒绝旧二进制启动。
+	if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, SchemaVersion)); err != nil {
+		return fmt.Errorf("stamp schema version: %w", err)
+	}
+
 	return nil
 }
 
