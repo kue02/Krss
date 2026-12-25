@@ -187,17 +187,17 @@
   <div class="decision" id="decision">
     <div class="dh"><span class="tag ok">k 已拍板</span><b>第一批 · 本轮实施（2026-12-25）</b><span>实现基线 <code>c74d9faf</code> · 隔离子树</span></div>
     <ul>
-      <li>通知视图只留新样式：删旧样式全套、顶栏 / 移动端切换入口、<code>notificationCardStyle</code>、通知「长贴自动展开」与「折叠行数」；<b>正文显示位置保留并并入新样式</b>（时间轴与卡片流都支持卡片内 / 悬停浮块两档）</li>
-      <li>「预载并发数」统一固定为 <b>5</b> 后删除设置项（默认值 / 回退值 / 预载与列表翻译并发全部统一为 5）</li>
-      <li>「减少动态效果」<b>保留开关</b>，上方加「将在下一版本中删除，如果你需要就提 Issue 来保留」+ Issue 链接</li>
-      <li>「代码块行号 / 引文样式 / 第一栏订阅外观 / 实验性设置 ×5」<b>全部保留不动</b></li>
-      <li>合并「订阅」+「文件夹」为「订阅与文件夹」标签，顶部分段切换「订阅源 / 文件夹」；旧 <code>feeds</code> / <code>folders</code> 深链落到对应分段</li>
-      <li>合并「按来源覆盖」+「域名代理规则」为同一张「代理规则」卡（按来源覆盖入口 + 域名规则列表 + 添加规则）</li>
+      <li><span class="strike">通知视图只留新样式：删旧样式全套、顶栏 / 移动端切换入口、<code>notificationCardStyle</code>、通知「长贴自动展开」与「折叠行数」；<b>正文显示位置保留并并入新样式</b>（时间轴与卡片流都支持卡片内 / 悬停浮块两档）</span></li>
+      <li><span class="strike">「预载并发数」统一固定为 <b>5</b> 后删除设置项（默认值 / 回退值 / 预载与列表翻译并发全部统一为 5）</span></li>
+      <li><span class="strike">「减少动态效果」<b>保留开关</b>，上方加「将在下一版本中删除，如果你需要就提 Issue 来保留」+ Issue 链接</span></li>
+      <li><span class="tag keep">未改 · 保留</span> 「代码块行号 / 引文样式 / 第一栏订阅外观 / 实验性设置 ×5」全部保留不动</li>
+      <li><span class="strike">合并「订阅」+「文件夹」为「订阅与文件夹」标签，顶部分段切换「订阅源 / 文件夹」；旧 <code>feeds</code> / <code>folders</code> 深链落到对应分段</span></li>
+      <li><span class="strike">合并「按来源覆盖」+「域名代理规则」为同一张「代理规则」卡（按来源覆盖入口 + 域名规则列表 + 添加规则）</span></li>
     </ul>
     <div class="legend">
       <span class="lg"><span class="tag del">删除 · 已确认</span> 已拍板删除 / 已实施，原文画删除线</span>
-      <span class="lg"><span class="tag ok">已确认</span> 已拍板合并，合并前文案画删除线</span>
-      <span class="lg"><span class="tag keep">保留</span> 保留不动 / 保留并调整标注</span>
+      <span class="lg"><span class="tag ok">已确认</span> 已拍板合并 / 调整并改完，原文画删除线</span>
+      <span class="lg"><span class="tag keep">保留</span> 保留不动，不画线</span>
       <span class="lg"><span class="tag pending">待拍板</span> 未拍板或后续批次，保持原样不画线</span>
     </div>
   </div>
@@ -237,9 +237,9 @@
           <td><span class="tag del">删除 · 已确认</span> 已实施：固定新样式；删除 <code>notificationCardStyle</code> 键、classic 分支、顶栏与移动端菜单入口及对应文案</td>
         </tr>
         <tr>
-          <td>外观 → 通知 → 正文显示位置<span class="sub">卡片内 / 悬停浮块</span></td>
+          <td><span class="strike">外观 → 通知 → 正文显示位置</span><span class="sub strike">卡片内 / 悬停浮块</span></td>
           <td class="dim">原仅旧样式生效</td>
-          <td><span class="tag keep">保留 · 并入新样式</span> <code>notificationBodyOnHover</code> 不删；已解除新样式禁用，时间轴与卡片流都支持「卡片内 / 悬停浮块」两档，触屏沿用 inline 兜底；设置行仍在「外观 → 通知」原位；新样式默认观感（标题 + 一句话摘要 + 展开箭头）不变</td>
+          <td><span class="tag ok">已改完 · 并入新样式</span> <code>notificationBodyOnHover</code> 不删；已解除新样式禁用，时间轴与卡片流都支持「卡片内 / 悬停浮块」两档，触屏沿用 inline 兜底；设置行仍在「外观 → 通知」原位；新样式默认观感（标题 + 一句话摘要 + 展开箭头）不变</td>
         </tr>
         <tr>
           <td><span class="strike">外观 → 通知 → 长贴自动展开</span></td>
@@ -275,7 +275,7 @@
       <thead><tr><th style="width:28%">设置项</th><th style="width:17%">现位置</th><th style="width:36%">为什么删</th><th>删后固定为</th></tr></thead>
       <tbody>
         <tr><td><span class="strike">预载并发数</span><span class="sub"><span class="tag del">删除 · 已确认</span> 改为 5 后删</span></td><td class="dim">外观 · 性能与动效</td><td>1/2/3/5 四档纯调优；默认 3 已适配多数网络</td><td class="dim">固定为 5 后删除设置项<span class="sub">已拍板（原草拟「固定 3，不再暴露」已弃用）：默认 / fallback / 预载 / 列表翻译统一 5</span></td></tr>
-        <tr><td>减少动态效果<span class="sub"><span class="tag keep">保留 · 加下线提示</span></span></td><td class="dim">外观 · 性能与动效</td><td>系统 <code>prefers-reduced-motion</code> 已自动跟随（MotionConfig 的 user 档）；k 拍板先保留开关</td><td class="dim">保留开关；上方加提示「将在下一版本中删除，如果你需要就提 Issue 来保留」并附 <code>https://github.com/kue02/Krss/issues</code> 链接</td></tr>
+        <tr><td><span class="strike">减少动态效果</span><span class="sub"><span class="tag ok">已改完 · 保留开关 + 下线提示</span></span></td><td class="dim">外观 · 性能与动效</td><td>系统 <code>prefers-reduced-motion</code> 已自动跟随（MotionConfig 的 user 档）；k 拍板先保留开关</td><td class="dim">保留开关；上方加提示「将在下一版本中删除，如果你需要就提 Issue 来保留」并附 <code>https://github.com/kue02/Krss/issues</code> 链接</td></tr>
         <tr><td>代码块行号<span class="sub"><span class="tag keep">保留</span></span></td><td class="dim">外观 · 卡片与列表</td><td>极低频，默认显示行号更利于对照</td><td class="dim">保留不动（k 拍板）</td></tr>
         <tr><td>引文样式<span class="sub"><span class="tag keep">保留</span> 强调块 / 分割线 / 卡片</span></td><td class="dim">外观 · 卡片与列表</td><td>低频装饰，三种差异很小</td><td class="dim">保留不动（k 拍板）</td></tr>
         <tr><td>第一栏订阅外观<span class="sub"><span class="tag keep">保留</span> 默认 / 名称 + @源站</span></td><td class="dim">外观 · 卡片与列表</td><td>低频；默认只显示名称最干净</td><td class="dim">保留不动（k 拍板）</td></tr>
