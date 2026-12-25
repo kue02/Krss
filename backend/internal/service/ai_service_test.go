@@ -1025,6 +1025,10 @@ func TestTruncateFreeSummaryBody(t *testing.T) {
 func TestTranslateFreeTextGated_SharedGlobalLimit(t *testing.T) {
 	var active, maxActive atomic.Int32
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	// 断言失败提前退出时也必须释放额度，避免毒化后续测试。
+	t.Cleanup(releaseAll)
 	restore := service.SetFreeTranslateTextFuncForTest(func(ctx context.Context, _ *http.Client, _ []string, _, _ string) (string, string, error) {
 		cur := active.Add(1)
 		for {
@@ -1052,7 +1056,7 @@ func TestTranslateFreeTextGated_SharedGlobalLimit(t *testing.T) {
 	}
 	require.Eventually(t, func() bool { return active.Load() == 3 }, time.Second, 10*time.Millisecond)
 	require.Equal(t, int32(3), maxActive.Load(), "summary / translate / batch free calls must share one global limit of 3")
-	close(release)
+	releaseAll()
 	for i := 0; i < callers; i++ {
 		require.NoError(t, <-errCh)
 	}

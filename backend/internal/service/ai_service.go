@@ -360,6 +360,9 @@ const (
 	// freeTranslateGlobalConcurrency：摘要「只用免费」、正文翻译、列表批量翻译共享的进程级免费通道并发额度
 	// （与 ai 包每通道在飞上限 3 对齐），避免各路径各自限额在极端情况下叠加打满免费通道。
 	freeTranslateGlobalConcurrency = 3
+	// freeTranslateGateWaitTimeout：抢不到全局额度时最多等待这么久，超时快速失败。
+	// 不能无限等：WarmTranslation 的后台任务用 context.Background()，额度打满时若无限排队会挂死。
+	freeTranslateGateWaitTimeout = 5 * time.Second
 )
 
 // translateFreeTextChannelsWithChannel 抽成变量：生产走 ai 包的免费通道调度器，
@@ -371,13 +374,26 @@ var (
 	freeTranslateSlots                    = make(chan struct{}, freeTranslateGlobalConcurrency)
 )
 
+// reserveFreeTranslateSlot 抢占一个全局免费翻译并发槽：ctx 取消或等待超时都会放弃，
+// 保证后台预载（context.Background）也不会无限排队。
+func reserveFreeTranslateSlot(ctx context.Context) error {
+	timer := time.NewTimer(freeTranslateGateWaitTimeout)
+	defer timer.Stop()
+	select {
+	case freeTranslateSlots <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return fmt.Errorf("free translate concurrency busy (limit %d)", freeTranslateGlobalConcurrency)
+	}
+}
+
 // translateFreeTextGated 是 service 层所有免费翻译调用的统一入口：先抢占全局并发额度，
 // 再调用免费通道调度器；摘要、正文块、列表批量共用同一份额度，失败/取消时立刻释放。
 func translateFreeTextGated(ctx context.Context, client *http.Client, channels []string, text, targetLang string) (string, string, error) {
-	select {
-	case freeTranslateSlots <- struct{}{}:
-	case <-ctx.Done():
-		return "", "", ctx.Err()
+	if err := reserveFreeTranslateSlot(ctx); err != nil {
+		return "", "", err
 	}
 	defer func() { <-freeTranslateSlots }()
 	freeTranslateStubMu.RLock()
@@ -388,16 +404,36 @@ func translateFreeTextGated(ctx context.Context, client *http.Client, channels [
 
 // translateFreeTextsGated 批量版入口：与单段翻译共用同一份全局并发额度与测试桩。
 func translateFreeTextsGated(ctx context.Context, client *http.Client, channels []string, texts []string, targetLang string) ([]string, string, error) {
-	select {
-	case freeTranslateSlots <- struct{}{}:
-	case <-ctx.Done():
-		return nil, "", ctx.Err()
+	if err := reserveFreeTranslateSlot(ctx); err != nil {
+		return nil, "", err
 	}
 	defer func() { <-freeTranslateSlots }()
 	freeTranslateStubMu.RLock()
 	fn := translateFreeTextsChannelsWithChannel
 	freeTranslateStubMu.RUnlock()
 	return fn(ctx, client, channels, texts, targetLang)
+}
+
+// translateSegmentsIndividuallyGated 是 ai.TranslateSegmentsIndividually 的网关版本：
+// 分隔符被翻译器改写时逐段重试，每段同样走全局并发额度。
+func translateSegmentsIndividuallyGated(ctx context.Context, client *http.Client, channels []string, blockHTML string, segments []string, targetLang string) (string, bool) {
+	if len(segments) == 0 {
+		return "", false
+	}
+	parts := make([]string, len(segments))
+	for i, seg := range segments {
+		text := strings.TrimSpace(seg)
+		if text == "" {
+			parts[i] = ""
+			continue
+		}
+		out, _, err := translateFreeTextGated(ctx, client, channels, text, targetLang)
+		if err != nil {
+			return "", false
+		}
+		parts[i] = strings.TrimSpace(out)
+	}
+	return ai.ApplySegmentedTranslation(blockHTML, parts)
 }
 
 func (s *aiService) SummarizeLocal(ctx context.Context, entryID int64, content, title string, isReadability bool) (string, error) {
@@ -2344,7 +2380,7 @@ func (s *aiService) TranslateBlocks(ctx context.Context, entryID int64, content,
 								// 那会把 <br> 折行和多段结构压成一行，还会在页面留下字面 [[KRSS_SEP]]。
 								// 改为逐段单独翻译再按原树回填：不依赖分隔符，结构（含 <br>）保持原样。
 								logger.Warn("segmented free translate missing separators, retrying per segment", "module", "service", "action", "translate", "resource", "ai", "result", "degraded", "entry_id", entryID, "block", b.Index, "segments", len(segments))
-								if applied, ok := ai.TranslateSegmentsIndividually(ctx, freeClient, freeChannels, b.HTML, segments, language); ok {
+								if applied, ok := translateSegmentsIndividuallyGated(ctx, freeClient, freeChannels, b.HTML, segments, language); ok {
 									html = applied
 								}
 							}
