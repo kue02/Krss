@@ -1389,7 +1389,7 @@
     "view_switcher_style_classic": "Classic",
     "view_switcher_style_panel": "Panel",
     "view_switcher_overflow": "Switcher overflow",
-    "view_switcher_overflow_hint": "When the classic style cannot fit: Squeeze (default) fits every item into one row by shrinking them; Scroll keeps a single swipeable row with edge hints (drag with the mouse on desktop); Wrap flows onto multiple rows. Desktop sidebar only — the mobile bar always scrolls",
+    "view_switcher_overflow_hint": "When the classic style cannot fit: Wrap (default) flows onto multiple rows; Scroll keeps a single swipeable row with edge hints (drag with the mouse on desktop); Squeeze fits every item into one row by shrinking them. Desktop sidebar only — the mobile bar always scrolls",
     "view_switcher_overflow_scroll": "Scroll",
     "view_switcher_overflow_squeeze": "Squeeze",
     "view_switcher_overflow_wrap": "Wrap",
