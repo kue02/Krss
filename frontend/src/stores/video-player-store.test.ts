@@ -276,16 +276,60 @@ describe("视频小窗 store 状态机", () => {
     expect(useVideoPlayerStore.getState().session?.kind).toBe("bili-dash");
   });
 
-  it("播完 reportEnded：清空会话并上报读完", () => {
+  it("详情内播完：保留会话、标记不在播；不重播直接离开则清空会话", () => {
     useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
     useVideoPlayerStore.getState().markManual();
     useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportTimeUpdate(20, 120);
+    useVideoPlayerStore.getState().reportEnded();
+
+    let state = useVideoPlayerStore.getState();
+    // 会话保留（供重播后再次跟随），仅不在播
+    expect(state.session?.entryId).toBe("e1");
+    expect(state.floating).toBe(false);
+    expect(state.playing).toBe(false);
+    expect(state.duration).toBeCloseTo(120);
+
+    // 不重播直接离开：playing=false → 不升起，清空会话
+    useVideoPlayerStore.getState().detachDetail();
+    state = useVideoPlayerStore.getState();
+    expect(state.session).toBeNull();
+    expect(state.floating).toBe(false);
+  });
+
+  it("详情内播完后重播并播放中，切走照常升起小窗，续播位置为重播位置", () => {
+    useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportTimeUpdate(20, 120);
+    useVideoPlayerStore.getState().reportEnded();
+
+    // 重播：接管 + 起播，进度回到接近 0（不是停在 20s）
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportTimeUpdate(0.9, 120);
+
+    useVideoPlayerStore.getState().detachDetail();
+
+    const state = useVideoPlayerStore.getState();
+    expect(state.floating).toBe(true);
+    expect(state.session?.entryId).toBe("e1");
+    expect(state.session?.resumeAt).toBeCloseTo(0.9, 1);
+  });
+
+  it("小窗内播完：关闭小窗并清理会话", () => {
+    useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().detachDetail();
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
     useVideoPlayerStore.getState().reportEnded();
 
     const state = useVideoPlayerStore.getState();
     expect(state.session).toBeNull();
     expect(state.floating).toBe(false);
-    expect(state.playing).toBe(false);
+    expect(state.manual).toBe(false);
   });
 
   it("close 清空会话并停止接管", () => {
