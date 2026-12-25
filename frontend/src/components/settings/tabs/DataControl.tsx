@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertDialog, Button, Chip, Description, Dropdown, Input, Label } from "@heroui/react";
+import {
+  AlertDialog,
+  Button,
+  Checkbox,
+  Chip,
+  Description,
+  Dropdown,
+  Input,
+  Label,
+} from "@heroui/react";
 import {
   startImportOPML,
   watchImportStatus,
@@ -18,7 +27,7 @@ import {
   getCacheSettings,
   updateCacheSettings,
 } from "@/api";
-import type { ClearAICacheResponse, ClearCacheResponse, BackupImportResult, BackupSection } from "@/api";
+import type { BackupImportResult, BackupSection } from "@/api";
 import { Archive, ChevronDown, Download, ListChecks, Trash2, Upload } from "lucide-react";
 import {
   SectionCard,
@@ -71,6 +80,22 @@ type PendingImport =
   | { kind: "backup"; name: string; file: File; sections: string[] }
   | { kind: "settings"; name: string; version: number; settings: Record<string, string> };
 
+/** 清理缓存弹层可勾选的五类缓存，顺序即弹窗展示与逐项执行顺序。 */
+type CacheKey = "entry" | "readability" | "icon" | "ai" | "anubis";
+
+interface CacheItemResult {
+  status: "success" | "error";
+  message: string;
+}
+
+const CACHE_ITEM_ORDER: CacheKey[] = [
+  "entry",
+  "readability",
+  "icon",
+  "ai",
+  "anubis",
+];
+
 function isBackupDocument(value: unknown): value is BackupDocumentLike {
   if (typeof value !== "object" || value === null) return false;
   const c = value as BackupDocumentLike;
@@ -102,37 +127,15 @@ export function DataControl() {
   const [importError, setImportError] = useState<string | null>(null);
   const [task, setTask] = useState<ImportTask | null>(null);
 
-  // AI cache
-  const [isClearingAI, setIsClearingAI] = useState(false);
-  const [clearAIResult, setClearAIResult] =
-    useState<ClearAICacheResponse | null>(null);
-  const [clearAIError, setClearAIError] = useState<string | null>(null);
-
-  // Anubis cookies
-  const [isClearingAnubis, setIsClearingAnubis] = useState(false);
-  const [clearAnubisResult, setClearAnubisResult] =
-    useState<ClearCacheResponse | null>(null);
-  const [clearAnubisError, setClearAnubisError] = useState<string | null>(null);
-
-  // Icon cache
-  const [isClearingIcon, setIsClearingIcon] = useState(false);
-  const [clearIconResult, setClearIconResult] =
-    useState<ClearCacheResponse | null>(null);
-  const [clearIconError, setClearIconError] = useState<string | null>(null);
-
-  // Readability cache
-  const [isClearingReadability, setIsClearingReadability] = useState(false);
-  const [clearReadabilityResult, setClearReadabilityResult] =
-    useState<ClearCacheResponse | null>(null);
-  const [clearReadabilityError, setClearReadabilityError] = useState<
-    string | null
-  >(null);
-
-  // Entry cache
-  const [isClearingEntry, setIsClearingEntry] = useState(false);
-  const [clearEntryResult, setClearEntryResult] =
-    useState<ClearCacheResponse | null>(null);
-  const [clearEntryError, setClearEntryError] = useState<string | null>(null);
+  // 清理缓存弹层：勾选的缓存类型 + 逐项执行结果。
+  const [cacheDialogOpen, setCacheDialogOpen] = useState(false);
+  const [selectedCacheKeys, setSelectedCacheKeys] = useState<ReadonlySet<CacheKey>>(
+    () => new Set<CacheKey>(),
+  );
+  const [isClearingCache, setIsClearingCache] = useState(false);
+  const [cacheItemResults, setCacheItemResults] = useState<
+    Partial<Record<CacheKey, CacheItemResult>>
+  >({});
 
   // 缓存保留设置：清理文章保留天数 / 已清理文章保留期
   // 用户要求：两项都是「改动即保存」，不再单独放保存按钮。
@@ -448,87 +451,85 @@ export function DataControl() {
     }
   };
 
-  const handleClearAICache = async () => {
-    setIsClearingAI(true);
-    setClearAIResult(null);
-    setClearAIError(null);
+  const openCacheDialog = () => {
+    setSelectedCacheKeys(new Set<CacheKey>());
+    setCacheItemResults({});
+    setCacheDialogOpen(true);
+  };
 
-    try {
-      const result = await clearAICache();
-      setClearAIResult(result);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Clear failed";
-      setClearAIError(message);
-    } finally {
-      setIsClearingAI(false);
+  const toggleCacheKey = (key: CacheKey, next: boolean) => {
+    setSelectedCacheKeys((prev) => {
+      const nextSet = new Set(prev);
+      if (next) nextSet.add(key);
+      else nextSet.delete(key);
+      return nextSet;
+    });
+  };
+
+  const allCacheSelected = selectedCacheKeys.size === CACHE_ITEM_ORDER.length;
+
+  const toggleAllCacheKeys = (next: boolean) => {
+    setSelectedCacheKeys(next ? new Set(CACHE_ITEM_ORDER) : new Set<CacheKey>());
+  };
+
+  /** 执行单项清理，返回用于展示的成功文案；失败原样抛出让上层记录错误。 */
+  const runCacheItem = async (key: CacheKey): Promise<string> => {
+    switch (key) {
+      case "entry": {
+        const result = await clearEntryCache();
+        queryClient.invalidateQueries({ queryKey: ["entries"] });
+        queryClient.invalidateQueries({ queryKey: ["unreadCounts"] });
+        return t("data_control.cleared_count", { count: result.deleted });
+      }
+      case "readability": {
+        const result = await clearReadabilityCache();
+        return t("data_control.cleared_count", { count: result.deleted });
+      }
+      case "icon": {
+        const result = await clearIconCache();
+        return t("data_control.cleared_count", { count: result.deleted });
+      }
+      case "ai": {
+        const result = await clearAICache();
+        return t("data_control.cleared_ai_items", {
+          summaries: result.summaries,
+          translations: result.translations + result.listTranslations,
+        });
+      }
+      case "anubis": {
+        const result = await clearAnubisCookies();
+        return t("data_control.cleared_count", { count: result.deleted });
+      }
     }
   };
 
-  const handleClearAnubisCookies = async () => {
-    setIsClearingAnubis(true);
-    setClearAnubisResult(null);
-    setClearAnubisError(null);
+  const handleClearCacheConfirm = async () => {
+    if (selectedCacheKeys.size === 0 || isClearingCache) return;
+    setIsClearingCache(true);
+    setCacheItemResults({});
 
-    try {
-      const result = await clearAnubisCookies();
-      setClearAnubisResult(result);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Clear failed";
-      setClearAnubisError(message);
-    } finally {
-      setIsClearingAnubis(false);
+    const picked = CACHE_ITEM_ORDER.filter((key) =>
+      selectedCacheKeys.has(key),
+    );
+    for (const key of picked) {
+      try {
+        const message = await runCacheItem(key);
+        setCacheItemResults((prev) => ({
+          ...prev,
+          [key]: { status: "success", message },
+        }));
+      } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : t("data_control.clear_failed");
+        setCacheItemResults((prev) => ({
+          ...prev,
+          [key]: { status: "error", message },
+        }));
+      }
     }
-  };
-
-  const handleClearIconCache = async () => {
-    setIsClearingIcon(true);
-    setClearIconResult(null);
-    setClearIconError(null);
-
-    try {
-      const result = await clearIconCache();
-      setClearIconResult(result);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Clear failed";
-      setClearIconError(message);
-    } finally {
-      setIsClearingIcon(false);
-    }
-  };
-
-  const handleClearReadabilityCache = async () => {
-    setIsClearingReadability(true);
-    setClearReadabilityResult(null);
-    setClearReadabilityError(null);
-
-    try {
-      const result = await clearReadabilityCache();
-      setClearReadabilityResult(result);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Clear failed";
-      setClearReadabilityError(message);
-    } finally {
-      setIsClearingReadability(false);
-    }
-  };
-
-  const handleClearEntryCache = async () => {
-    setIsClearingEntry(true);
-    setClearEntryResult(null);
-    setClearEntryError(null);
-
-    try {
-      const result = await clearEntryCache();
-      setClearEntryResult(result);
-      // Invalidate entries query to refresh the list
-      queryClient.invalidateQueries({ queryKey: ["entries"] });
-      queryClient.invalidateQueries({ queryKey: ["unreadCounts"] });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Clear failed";
-      setClearEntryError(message);
-    } finally {
-      setIsClearingEntry(false);
-    }
+    setIsClearingCache(false);
   };
 
   const patchCacheDraft = (patch: Partial<CacheSettings>) => {
@@ -1038,143 +1039,147 @@ export function DataControl() {
               </span>
             )}
           </div>
-          <ClearCacheItem
-            title={t("data_control.clear_entry_cache")}
-            description={t("data_control.clear_entry_cache_description")}
-            isClearing={isClearingEntry}
-            onClear={handleClearEntryCache}
-            result={
-              clearEntryResult &&
-              t("data_control.cleared_count", {
-                count: clearEntryResult.deleted,
-              })
-            }
-            error={clearEntryError}
-            t={t}
-          />
-          <ClearCacheItem
-            title={t("data_control.clear_readability_cache")}
-            description={t("data_control.clear_readability_cache_description")}
-            isClearing={isClearingReadability}
-            onClear={handleClearReadabilityCache}
-            result={
-              clearReadabilityResult &&
-              t("data_control.cleared_count", {
-                count: clearReadabilityResult.deleted,
-              })
-            }
-            error={clearReadabilityError}
-            t={t}
-          />
-          <ClearCacheItem
-            title={t("data_control.clear_icon_cache")}
-            description={t("data_control.clear_icon_cache_description")}
-            isClearing={isClearingIcon}
-            onClear={handleClearIconCache}
-            result={
-              clearIconResult &&
-              t("data_control.cleared_count", {
-                count: clearIconResult.deleted,
-              })
-            }
-            error={clearIconError}
-            t={t}
-          />
-          <ClearCacheItem
-            title={t("data_control.clear_ai_cache")}
-            description={t("data_control.clear_ai_cache_description")}
-            isClearing={isClearingAI}
-            onClear={handleClearAICache}
-            result={
-              clearAIResult &&
-              t("data_control.cleared_ai_items", {
-                summaries: clearAIResult.summaries,
-                translations:
-                  clearAIResult.translations + clearAIResult.listTranslations,
-              })
-            }
-            error={clearAIError}
-            t={t}
-          />
-          <ClearCacheItem
-            title={t("data_control.clear_anubis_cookies")}
-            description={t("data_control.clear_anubis_cookies_description")}
-            isClearing={isClearingAnubis}
-            onClear={handleClearAnubisCookies}
-            result={
-              clearAnubisResult &&
-              t("data_control.cleared_count", {
-                count: clearAnubisResult.deleted,
-              })
-            }
-            error={clearAnubisError}
-            t={t}
-          />
-        </div>
-      </SectionCard>
-    </div>
-  );
-}
-
-interface ClearCacheItemProps {
-  title: string;
-  description: string;
-  isClearing: boolean;
-  onClear: () => void;
-  result: string | null | false;
-  error: string | null;
-  t: (key: string) => string;
-}
-
-function ClearCacheItem({
-  title,
-  description,
-  isClearing,
-  onClear,
-  result,
-  error,
-  t,
-}: ClearCacheItemProps) {
-  return (
-    <div>
-      <SettingRow label={title} hint={description}>
-        <Button
-          type="button"
-          size="sm"
-          variant="danger"
-          isDisabled={isClearing}
-          onPress={onClear}
-        >
-          {isClearing ? (
-            <>
-              <span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
-              {t("data_control.clearing")}
-            </>
-          ) : (
-            <>
+          <SettingRow
+            label={t("data_control.cache_action_label")}
+            hint={t("data_control.cache_action_hint")}
+          >
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onPress={openCacheDialog}
+            >
               <Trash2 className="size-3.5" />
-              {t("data_control.clear")}
-            </>
-          )}
-        </Button>
-      </SettingRow>
-
-      {(result || error) && (
-        <div className="space-y-1 px-1 pb-2">
-          {result && (
-            <div className="rounded-lg border border-green-200 bg-green-50 p-2 text-xs dark:border-green-900 dark:bg-green-950">
-              <span className="text-green-700 dark:text-green-300">
-                {result}
-              </span>
-            </div>
-          )}
-          {error && (
-            <div className="rounded-lg border border-red-200 bg-red-50 p-2 text-xs dark:border-red-900 dark:bg-red-950">
-              <span className="text-red-700 dark:text-red-300">{error}</span>
-            </div>
-          )}
+              {t("data_control.cache_open_dialog")}
+            </Button>
+          </SettingRow>
         </div>
-      )}
+
+        {/* 清理缓存：五类缓存勾选后在弹层内逐项执行，单项失败不影响其它项 */}
+        <AlertDialog>
+          <Button className="hidden" aria-hidden />
+          <AlertDialog.Backdrop
+            isOpen={cacheDialogOpen}
+            onOpenChange={(open) => {
+              if (!open && !isClearingCache) setCacheDialogOpen(false);
+            }}
+            isKeyboardDismissDisabled={isClearingCache}
+          >
+            <AlertDialog.Container>
+              <AlertDialog.Dialog className="max-w-lg">
+                <AlertDialog.Header>
+                  <AlertDialog.Heading>
+                    {t("data_control.cache_dialog_title")}
+                  </AlertDialog.Heading>
+                </AlertDialog.Header>
+                <AlertDialog.Body>
+                  <div className="space-y-4">
+                    <p className="text-sm text-muted-foreground">
+                      {t("data_control.cache_dialog_description")}
+                    </p>
+                    <Checkbox
+                      isSelected={allCacheSelected}
+                      isIndeterminate={
+                        selectedCacheKeys.size > 0 && !allCacheSelected
+                      }
+                      onChange={toggleAllCacheKeys}
+                      isDisabled={isClearingCache}
+                      className="flex flex-row items-center gap-2"
+                    >
+                      <Checkbox.Control className="shrink-0">
+                        <Checkbox.Indicator />
+                      </Checkbox.Control>
+                      <Checkbox.Content className="min-w-0 text-sm">
+                        {t("data_control.cache_select_all")}
+                      </Checkbox.Content>
+                    </Checkbox>
+                    <ul className="space-y-3">
+                      {CACHE_ITEM_ORDER.map((key) => (
+                        <li key={key}>
+                          <Checkbox
+                            isSelected={selectedCacheKeys.has(key)}
+                            onChange={(next) => toggleCacheKey(key, next)}
+                            isDisabled={isClearingCache}
+                            className="flex flex-row items-start gap-2"
+                          >
+                            <Checkbox.Control className="mt-0.5 shrink-0">
+                              <Checkbox.Indicator />
+                            </Checkbox.Control>
+                            <Checkbox.Content className="min-w-0">
+                              <div className="text-sm">
+                                {t(`data_control.cache_item_${key}_title`)}
+                              </div>
+                              <Description className="text-xs">
+                                {t(`data_control.cache_item_${key}_desc`)}
+                              </Description>
+                            </Checkbox.Content>
+                          </Checkbox>
+                        </li>
+                      ))}
+                    </ul>
+                    {Object.keys(cacheItemResults).length > 0 && (
+                      <ul className="space-y-1.5">
+                        {CACHE_ITEM_ORDER.filter(
+                          (key) => cacheItemResults[key],
+                        ).map((key) => {
+                          const result = cacheItemResults[key];
+                          if (!result) return null;
+                          const isError = result.status === "error";
+                          return (
+                            <li
+                              key={key}
+                              className={
+                                "rounded-lg border p-2 text-xs dark:border-red-900 dark:bg-red-950 " +
+                                (isError
+                                  ? "border-red-200 bg-red-50 text-red-700 dark:text-red-300"
+                                  : "border-green-200 bg-green-50 text-green-700 dark:text-green-300")
+                              }
+                            >
+                              <span className="font-medium">
+                                {t(`data_control.cache_item_${key}_title`)}
+                              </span>
+                              <span className="ms-1">{result.message}</span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                </AlertDialog.Body>
+                <AlertDialog.Footer>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    isDisabled={isClearingCache}
+                    onPress={() => setCacheDialogOpen(false)}
+                  >
+                    {t("actions.cancel")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    isDisabled={
+                      selectedCacheKeys.size === 0 || isClearingCache
+                    }
+                    onPress={() => void handleClearCacheConfirm()}
+                  >
+                    {isClearingCache ? (
+                      <>
+                        <span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                        {t("data_control.clearing")}
+                      </>
+                    ) : (
+                      t("data_control.cache_confirm", {
+                        count: selectedCacheKeys.size,
+                      })
+                    )}
+                  </Button>
+                </AlertDialog.Footer>
+              </AlertDialog.Dialog>
+            </AlertDialog.Container>
+          </AlertDialog.Backdrop>
+        </AlertDialog>
+      </SectionCard>
     </div>
   );
 }
