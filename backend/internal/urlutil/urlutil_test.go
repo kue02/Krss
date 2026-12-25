@@ -26,6 +26,16 @@ func TestExtractFirstImageHTML(t *testing.T) {
 			want: "https://src.example.com/b.jpg",
 		},
 		{
+			name: "属性值文本里的 src= 不会被误当成属性",
+			html: `<img class="x src=notreal y" src="https://real.example.com/a.jpg">`,
+			want: "https://real.example.com/a.jpg",
+		},
+		{
+			name: "单引号属性值里的 src= 不会被误当成属性",
+			html: `<img alt='src="fake.jpg"' src="https://real.example.com/a.jpg">`,
+			want: "https://real.example.com/a.jpg",
+		},
+		{
 			name: "src 为 data URI 时回退到同标签 data-lazy-src",
 			html: `<img src="data:image/png;base64,AAAA" data-lazy-src="https://lazy.example.com/b.webp">`,
 			want: "https://lazy.example.com/b.webp",

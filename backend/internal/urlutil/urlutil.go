@@ -8,16 +8,16 @@ import (
 	"strings"
 )
 
-// entryImageTagPattern 匹配正文 HTML 里的 <img> 标签；标签内属性按 imageSourceAttrs 的顺序解析。
-var entryImageTagPattern = regexp.MustCompile(`(?is)<img\b[^>]*>`)
+// entryImageTagPattern 匹配正文 HTML 里的 <img> 标签正文（属性串），属性由 tagAttrPattern 顺序解析。
+var entryImageTagPattern = regexp.MustCompile(`(?is)<img\b([^>]*)>`)
 
-// imageSourceAttrs 是 <img> 上图片地址属性的优先级：src 优先，
+// tagAttrPattern 顺序解析标签属性名 + 值（双引号 / 单引号 / 无引号），
+// 先把引号内的值整体吃掉，避免 class="x src=..." 这类属性值文本被误当成 src 属性。
+var tagAttrPattern = regexp.MustCompile("(?is)([a-z_:][-a-z0-9_:.]*)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))")
+
+// imageSourceAttrNames 是 <img> 上图片地址属性的优先级：src 优先，
 // 仅当 src 缺失/为空/非法时才回退到同标签的 data-src、data-lazy-src（懒加载常见写法）。
-var imageSourceAttrs = []*regexp.Regexp{
-	regexp.MustCompile("(?is)\\ssrc\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))"),
-	regexp.MustCompile("(?is)\\sdata-src\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))"),
-	regexp.MustCompile("(?is)\\sdata-lazy-src\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))"),
-}
+var imageSourceAttrNames = []string{"src", "data-src", "data-lazy-src"}
 
 // nonImageMediaExts 是明确不属于图片的媒体扩展名（视频/音频/播放列表等），命中即跳过，
 // 避免把正文里的视频封面 <img>… 对应的媒体地址误收进缩略图（路径无扩展名的 CDN 地址不在此列）。
@@ -49,18 +49,29 @@ func StripFragment(raw string) string {
 // baseURL 是条目链接，用于解析相对路径（可为空）。按 HTML 中 <img> 出现顺序逐个尝试；
 // 同一标签内先看 src，src 缺失/为空/非法时再兜底到 data-src、data-lazy-src。
 func ExtractFirstImageHTML(raw, baseURL string) string {
-	for _, tag := range entryImageTagPattern.FindAllString(raw, -1) {
-		for _, attr := range imageSourceAttrs {
-			match := attr.FindStringSubmatch(tag)
-			if len(match) < 4 {
+	for _, tag := range entryImageTagPattern.FindAllStringSubmatch(raw, -1) {
+		if len(tag) < 2 {
+			continue
+		}
+		attrs := make(map[string]string, 4)
+		for _, match := range tagAttrPattern.FindAllStringSubmatch(tag[1], -1) {
+			name := strings.ToLower(match[1])
+			if _, exists := attrs[name]; exists {
 				continue
 			}
-			value := match[1]
-			if value == "" {
-				value = match[2]
-			}
+			value := match[2]
 			if value == "" {
 				value = match[3]
+			}
+			if value == "" {
+				value = match[4]
+			}
+			attrs[name] = value
+		}
+		for _, name := range imageSourceAttrNames {
+			value, ok := attrs[name]
+			if !ok {
+				continue
 			}
 			if img := NormalizeImageURL(value, baseURL); img != "" {
 				return img
