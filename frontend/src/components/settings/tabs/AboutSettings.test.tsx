@@ -17,7 +17,6 @@ const mocks = vi.hoisted(() => ({
   setUpdateChannel: vi.fn(),
   applyUpdate: vi.fn(),
   getUpdateStatus: vi.fn(),
-  rollbackUpdate: vi.fn(),
 }));
 
 function idleStatus(overrides: Record<string, unknown> = {}) {
@@ -53,7 +52,6 @@ vi.mock("@/api", async () => {
     setUpdateChannel: mocks.setUpdateChannel,
     applyUpdate: mocks.applyUpdate,
     getUpdateStatus: mocks.getUpdateStatus,
-    rollbackUpdate: mocks.rollbackUpdate,
   };
 });
 
@@ -93,10 +91,8 @@ describe("AboutSettings", () => {
     mocks.setUpdateChannel.mockReset();
     mocks.applyUpdate.mockReset();
     mocks.getUpdateStatus.mockReset();
-    mocks.rollbackUpdate.mockReset();
     mocks.getUpdateStatus.mockResolvedValue(idleStatus());
     mocks.applyUpdate.mockResolvedValue({ status: "started" });
-    mocks.rollbackUpdate.mockResolvedValue({ status: "started" });
     mocks.setUpdateChannel.mockImplementation(
       async (channel: "stable" | "dev") => ({ channel }),
     );
@@ -466,13 +462,16 @@ describe("AboutSettings", () => {
         canSelfUpdate: true,
         versionSource: "self",
         currentVersion: "1.4.7-dev.9+abc1234",
+        currentAheadOfChannel: true,
       }),
     );
 
     render(<AboutSettings />);
 
     expect(await screen.findByText("update.up_to_date_short")).toBeTruthy();
+    expect(screen.getByText("update.ahead_of_stable_hint")).toBeTruthy();
     expect(screen.queryByText("update.install_now")).toBeNull();
+    expect(screen.queryByText("update.rollback")).toBeNull();
     expect(screen.queryByText("update.switch_to_stable")).toBeNull();
     expect(screen.queryByText("update.downgrade_short")).toBeNull();
     expect(mocks.applyUpdate).not.toHaveBeenCalled();
@@ -508,16 +507,4 @@ describe("AboutSettings", () => {
     ).toBeTruthy();
   });
 
-  it("版本来源为软件内更新时给出回滚按钮，点击调用 rollback", async () => {
-    mocks.checkForUpdate.mockResolvedValue(
-      result({ hasUpdate: false, versionSource: "self" }),
-    );
-
-    render(<AboutSettings />);
-
-    const rollback = await screen.findByText("update.rollback");
-    fireEvent.click(rollback);
-
-    await waitFor(() => expect(mocks.rollbackUpdate).toHaveBeenCalledTimes(1));
-  });
 });

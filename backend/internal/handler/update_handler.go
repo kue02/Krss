@@ -27,7 +27,6 @@ func (h *UpdateHandler) RegisterRoutes(g *echo.Group) {
 	g.PUT("/update/channel", h.SetChannel)
 	g.POST("/update/apply", h.Apply)
 	g.GET("/update/status", h.Status)
-	g.POST("/update/rollback", h.Rollback)
 }
 
 // Check godoc
@@ -104,19 +103,4 @@ func (h *UpdateHandler) Status(c echo.Context) error {
 		return writeServiceError(c, err)
 	}
 	return c.JSON(http.StatusOK, st)
-}
-
-// Rollback godoc
-// @Summary Roll back to the previous version
-// @Description 手动切回数据卷里的上一个版本；数据库 schema 比目标版本新时返回 409 update blocked: schema_too_new（需靠更新前备份恢复）。
-// @Tags update
-// @Produce json
-// @Success 202 {object} map[string]string
-// @Failure 409 {object} errorResponse
-// @Router /api/update/rollback [post]
-func (h *UpdateHandler) Rollback(c echo.Context) error {
-	if err := h.service.Rollback(c.Request().Context()); err != nil {
-		return writeServiceError(c, err)
-	}
-	return c.JSON(http.StatusAccepted, map[string]string{"status": "started"})
 }

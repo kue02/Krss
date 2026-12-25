@@ -25,8 +25,6 @@ type stubUpdateService struct {
 
 	status    *service.UpdateStatus
 	statusErr error
-
-	errRollback error
 }
 
 func (s *stubUpdateService) Check(ctx context.Context) (*service.UpdateInfo, error) {
@@ -44,10 +42,6 @@ func (s *stubUpdateService) Apply(ctx context.Context) error {
 
 func (s *stubUpdateService) Status(ctx context.Context) (*service.UpdateStatus, error) {
 	return s.status, s.statusErr
-}
-
-func (s *stubUpdateService) Rollback(ctx context.Context) error {
-	return s.errRollback
 }
 
 func TestUpdateHandler_Check_Success(t *testing.T) {
@@ -217,27 +211,4 @@ func TestUpdateHandler_Status(t *testing.T) {
 	require.Equal(t, "1.4.7-dev.9+abc1234", got.TargetVersion)
 	require.NotNil(t, got.LastResult)
 	require.Equal(t, "rolled_back", got.LastResult.Result)
-}
-
-func TestUpdateHandler_Rollback(t *testing.T) {
-	e := newTestEcho()
-	svc := &stubUpdateService{}
-	handler.NewUpdateHandler(svc).RegisterRoutes(e.Group(""))
-
-	req := newJSONRequest(http.MethodPost, "/update/rollback", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	require.Equal(t, http.StatusAccepted, rec.Code)
-
-	// schema 不允许回滚 → 409 + 原因码
-	e2 := newTestEcho()
-	svc2 := &stubUpdateService{errRollback: fmt.Errorf("%w: schema_too_new", service.ErrUpdateBlocked)}
-	handler.NewUpdateHandler(svc2).RegisterRoutes(e2.Group(""))
-	req = newJSONRequest(http.MethodPost, "/update/rollback", nil)
-	rec = httptest.NewRecorder()
-	e2.ServeHTTP(rec, req)
-	require.Equal(t, http.StatusConflict, rec.Code)
-	var body map[string]string
-	parseJSONResponse(t, rec, &body)
-	require.Equal(t, "update blocked: schema_too_new", body["error"])
 }

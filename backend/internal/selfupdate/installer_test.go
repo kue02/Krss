@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -356,116 +355,6 @@ func TestInstaller_Start_RejectsBadURLAndMismatchedAsset(t *testing.T) {
 	manifest2.Assets = []selfupdate.ManifestAsset{other}
 	err = inst.Start(selfupdate.InstallPlan{Manifest: manifest2, Asset: other, AssetURL: "http://127.0.0.1/pkg.tar.gz"})
 	require.Error(t, err)
-}
-
-func TestInstaller_Rollback_SchemaBlocked(t *testing.T) {
-	dataDir := t.TempDir()
-	conn := openTestDB(t, dataDir) // user_version = 69
-
-	// 旧版本目录（schema 68，低于本地 69）→ 必须拒绝回滚
-	oldDir := filepath.Join(selfupdate.VersionsDir(dataDir), "1.4.5")
-	require.NoError(t, os.MkdirAll(filepath.Join(oldDir, "dist"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(oldDir, "krss-server"), []byte(fakeServerScript("1.4.5", "old0001", 68)), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(oldDir, "dist", "index.html"), []byte("ok"), 0o644))
-
-	restarted := make(chan struct{}, 1)
-	inst := newTestInstaller(t, dataDir, conn, "1.4.6", restarted)
-	err := inst.StartRollback(context.Background())
-	require.Error(t, err)
-	require.True(t, errors.Is(err, selfupdate.ErrRollbackSchemaTooNew), "got %v", err)
-
-	require.Empty(t, selfupdate.ReadCurrentVersion(dataDir))
-	_, ok, _ := selfupdate.ReadPending(dataDir)
-	require.False(t, ok)
-	select {
-	case <-restarted:
-		t.Fatal("被拦下的回滚不能触发重启")
-	default:
-	}
-}
-
-func TestInstaller_Rollback_Success(t *testing.T) {
-	dataDir := t.TempDir()
-	conn := openTestDB(t, dataDir) // user_version = 69
-
-	oldDir := filepath.Join(selfupdate.VersionsDir(dataDir), "1.4.6")
-	require.NoError(t, os.MkdirAll(filepath.Join(oldDir, "dist"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(oldDir, "krss-server"), []byte(fakeServerScript("1.4.6", "old0001", 70)), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(oldDir, "dist", "index.html"), []byte("ok"), 0o644))
-	// 当前运行版本目录（回滚候选必须排除它）
-	curDir := filepath.Join(selfupdate.VersionsDir(dataDir), "1.4.7")
-	require.NoError(t, os.MkdirAll(filepath.Join(curDir, "dist"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(curDir, "krss-server"), []byte(fakeServerScript("1.4.7", "new0001", 69)), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(curDir, "dist", "index.html"), []byte("ok"), 0o644))
-	// 让 1.4.6 的 mtime 更新一点，确保排序选中它不是偶然
-	future := time.Now().Add(time.Hour)
-	require.NoError(t, os.Chtimes(oldDir, future, future))
-
-	restarted := make(chan struct{}, 1)
-	inst := newTestInstaller(t, dataDir, conn, "1.4.7", restarted)
-	require.NoError(t, inst.StartRollback(context.Background()))
-
-	select {
-	case <-restarted:
-	case <-time.After(5 * time.Second):
-		t.Fatal("rollback did not trigger restart")
-	}
-
-	require.Equal(t, "1.4.6", selfupdate.ReadCurrentVersion(dataDir))
-	pending, ok, err := selfupdate.ReadPending(dataDir)
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.Equal(t, "1.4.7", pending.From)
-	require.Equal(t, "1.4.6", pending.To)
-	require.Equal(t, 0, pending.Attempt)
-	require.FileExists(t, pending.Backup)
-	require.Equal(t, selfupdate.StateRestarting, selfupdate.ReadStatus(dataDir).State)
-}
-
-func TestInstaller_Rollback_SkipsFailedDirectory(t *testing.T) {
-	dataDir := t.TempDir()
-	conn := openTestDB(t, dataDir) // user_version = 69
-
-	versions := selfupdate.VersionsDir(dataDir)
-	mk := func(name, binary string, mod time.Time) string {
-		dir := filepath.Join(versions, name)
-		require.NoError(t, os.MkdirAll(filepath.Join(dir, "dist"), 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "krss-server"), []byte(binary), 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "dist", "index.html"), []byte("ok"), 0o644))
-		require.NoError(t, os.Chtimes(dir, mod, mod))
-		return dir
-	}
-	now := time.Now()
-	// 当前版本
-	mk("1.4.6", fakeServerScript("1.4.6", "cur0001", 69), now)
-	// 真正可回滚的上一版（mtime 较旧）
-	mk("1.4.5", fakeServerScript("1.4.5", "old0001", 69), now.Add(-time.Hour))
-	// 启动失败、被引导器打上 .failed 的坏版本（mtime 最新，正常排序会先选它）
-	badDir := mk("1.4.7-dev.9+bad0001", fakeServerScript("1.4.7-dev.9+bad0001", "bad0001", 69), now)
-	require.NoError(t, os.WriteFile(filepath.Join(badDir, ".failed"), nil, 0o644))
-	badMod := now.Add(2 * time.Hour)
-	require.NoError(t, os.Chtimes(badDir, badMod, badMod))
-
-	restarted := make(chan struct{}, 1)
-	inst := newTestInstaller(t, dataDir, conn, "1.4.6", restarted)
-	require.NoError(t, inst.StartRollback(context.Background()))
-
-	select {
-	case <-restarted:
-	case <-time.After(5 * time.Second):
-		t.Fatal("rollback did not trigger restart")
-	}
-	require.Equal(t, "1.4.5", selfupdate.ReadCurrentVersion(dataDir))
-}
-
-func TestInstaller_Rollback_NoCandidate(t *testing.T) {
-	dataDir := t.TempDir()
-	conn := openTestDB(t, dataDir)
-	restarted := make(chan struct{}, 1)
-	inst := newTestInstaller(t, dataDir, conn, "1.4.6", restarted)
-	err := inst.StartRollback(context.Background())
-	require.Error(t, err)
-	require.True(t, errors.Is(err, selfupdate.ErrRollbackNoCandidate), "got %v", err)
 }
 
 func TestBackupDatabase(t *testing.T) {

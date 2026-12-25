@@ -1263,9 +1263,6 @@
     "install_now": "立即更新",
     "install_start_failed": "启动更新失败",
     "starting_update": "正在启动更新…",
-    "rollback": "回滚上一版",
-    "rollback_failed": "回滚失败",
-    "rollback_starting": "正在回滚…",
     "install_action": "可用版本",
     "blocked_not_managed": "当前运行方式不支持应用内更新（需要 Docker 引导器托管）。",
     "blocked_no_manifest": "这个版本没有随附更新清单（manifest.json），请到 GitHub 手动下载。",
@@ -1288,7 +1285,7 @@
     "result_rolled_back": "更新到 {{to}} 失败，已自动回滚到 {{from}}",
     "result_failed": "更新失败",
     "result_backup": "数据库备份：{{path}}",
-    "rollback_row": "回滚"
+    "ahead_of_stable_hint": "当前版本比稳定版更新，等待新稳定版发布后即可更新。"
   },
   "entry_filter": {
     "muted": "已静音"

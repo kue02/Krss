@@ -17,7 +17,6 @@ import {
   Link2,
   Loader2,
   RefreshCw,
-  RotateCcw,
   Sparkles,
 } from "lucide-react";
 import {
@@ -32,7 +31,6 @@ import {
 import {
   applyUpdate,
   getUpdateStatus,
-  rollbackUpdate,
   setUpdateChannel,
 } from "@/api";
 import type {
@@ -193,12 +191,10 @@ export function AboutSettings() {
   const checkedAt = checkedAtMs === null ? null : new Date(checkedAtMs);
   const channel: UpdateChannel = result?.channel === "dev" ? "dev" : "stable";
 
-  // 自更新（容器内）状态：通道切换 / 立即更新 / 回滚 / 进度轮询。
+  // 自更新（容器内）状态：通道切换 / 立即更新 / 进度轮询。
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [channelBusy, setChannelBusy] = useState(false);
-  const [actionBusy, setActionBusy] = useState<"apply" | "rollback" | null>(
-    null,
-  );
+  const [actionBusy, setActionBusy] = useState<"apply" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const refreshStatus = useCallback(async (): Promise<UpdateStatus | null> => {
@@ -212,7 +208,7 @@ export function AboutSettings() {
     }
   }, []);
 
-  // 进关于页先读一次状态：可能刷新页面时后台还在下载/重启，也可能是回滚后的结果。
+  // 进关于页先读一次状态：可能刷新页面时后台还在下载/重启，也可能是启动失败自动回滚后的结果。
   useEffect(() => {
     void refreshStatus();
   }, [refreshStatus]);
@@ -293,23 +289,6 @@ export function AboutSettings() {
     } catch (error) {
       setActionError(
         `${t("update.install_start_failed")}: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    } finally {
-      setActionBusy(null);
-    }
-  };
-
-  const handleRollback = async () => {
-    if (actionBusy || activeState) return;
-    setActionBusy("rollback");
-    setActionError(null);
-    try {
-      await rollbackUpdate();
-      const next = await refreshStatus();
-      if (!next) setUpdateStatus(emptyStatus("restarting", ""));
-    } catch (error) {
-      setActionError(
-        `${t("update.rollback_failed")}: ${error instanceof Error ? error.message : String(error)}`,
       );
     } finally {
       setActionBusy(null);
@@ -523,7 +502,19 @@ export function AboutSettings() {
               </span>
             </SettingRow>
           )}
-          <SettingRow label={t("update.latest_version")}>
+          <SettingRow
+            label={t("update.latest_version")}
+            hint={
+              status === "success" &&
+              result &&
+              !result.hasUpdate &&
+              result.channel === "stable" &&
+              result.currentAheadOfChannel
+                ? t("update.ahead_of_stable_hint")
+                : undefined
+            }
+            hintMode="inline"
+          >
             {checking && (
               <span className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="size-3.5 animate-spin" />
@@ -624,31 +615,6 @@ export function AboutSettings() {
                     {blockedText}
                   </span>
                 ) : null}
-              </SettingRow>
-            )}
-          {status === "success" &&
-            result &&
-            !activeState &&
-            (result.versionSource === "self" || lastResult?.result === "ok") && (
-              <SettingRow label={t("update.rollback_row")}>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  isDisabled={busy}
-                  onPress={() => void handleRollback()}
-                >
-                  {actionBusy === "rollback" ? (
-                    <span className="flex items-center gap-1.5">
-                      <Loader2 className="size-3.5 animate-spin" />
-                      {t("update.rollback_starting")}
-                    </span>
-                  ) : (
-                    <span className="flex items-center gap-1.5">
-                      <RotateCcw className="size-3.5" />
-                      {t("update.rollback")}
-                    </span>
-                  )}
-                </Button>
               </SettingRow>
             )}
         </div>

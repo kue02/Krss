@@ -2205,35 +2205,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/update/rollback": {
-            "post": {
-                "description": "手动切回数据卷里的上一个版本；数据库 schema 比目标版本新时返回 409 update blocked: schema_too_new（需靠更新前备份恢复）。",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "update"
-                ],
-                "summary": "Roll back to the previous version",
-                "responses": {
-                    "202": {
-                        "description": "Accepted",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    },
-                    "409": {
-                        "description": "Conflict",
-                        "schema": {
-                            "$ref": "#/definitions/internal_handler.errorResponse"
-                        }
-                    }
-                }
-            }
-        },
         "/api/update/status": {
             "get": {
                 "description": "返回更新器当前阶段（idle/downloading/verifying/extracting/backing_up/switching/restarting/failed）、进度、错误与上次更新结果（ok / rolled_back）。",
@@ -11689,6 +11660,10 @@ const docTemplate = `{
                     "description": "── 更新通道 / 容器内自更新（设计稿 docs/dev/design-更新通道-v1.md §3.1 / §7）──\nChannel 用户选择的更新通道（stable | dev，settings 键 update.channel，未设置取构建通道）。",
                     "type": "string"
                 },
+                "currentAheadOfChannel": {
+                    "description": "CurrentAheadOfChannel 当前运行版本比当前通道最新版本更新（如开发版切回稳定版、稳定版尚未发新版）；\n只用于界面提示等待下一个稳定版，不代表可降级。",
+                    "type": "boolean"
+                },
                 "currentBuiltAt": {
                     "type": "string"
                 },
@@ -11756,7 +11731,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "targetVersion": {
-                    "description": "TargetVersion 点「立即更新 / 切换」会安装的版本（去掉 v 前缀）。",
+                    "description": "TargetVersion 当前通道的最新版本（去掉 v 前缀）；只有比当前新时才可安装。",
                     "type": "string"
                 },
                 "versionSource": {

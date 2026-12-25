@@ -70,20 +70,6 @@ func (mr *MockUpdateServiceMockRecorder) Check(ctx any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Check", reflect.TypeOf((*MockUpdateService)(nil).Check), ctx)
 }
 
-// Rollback mocks base method.
-func (m *MockUpdateService) Rollback(ctx context.Context) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Rollback", ctx)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// Rollback indicates an expected call of Rollback.
-func (mr *MockUpdateServiceMockRecorder) Rollback(ctx any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Rollback", reflect.TypeOf((*MockUpdateService)(nil).Rollback), ctx)
-}
-
 // SetChannel mocks base method.
 func (m *MockUpdateService) SetChannel(ctx context.Context, channel string) error {
 	m.ctrl.T.Helper()

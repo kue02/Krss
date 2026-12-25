@@ -44,18 +44,11 @@ const (
 	tempDownloadPrefix = ".download-"
 	tempExtractPrefix  = ".extract-"
 	tempTrashPrefix    = ".trash-"
-
-	// failedMarkerName 引导器自动回滚后写进启动失败版本目录的标记文件（与 entrypoint.sh 约定）。
-	failedMarkerName = ".failed"
 )
 
 var (
-	// ErrInstallInProgress 已有安装/回滚在进行，拒绝并发操作。
+	// ErrInstallInProgress 已有安装在进行，拒绝并发操作。
 	ErrInstallInProgress = errors.New("update install already in progress")
-	// ErrRollbackNoCandidate 数据卷里没有除当前版本之外的可用版本目录。
-	ErrRollbackNoCandidate = errors.New("no previous version available")
-	// ErrRollbackSchemaTooNew 数据库结构版本比回滚目标版本新，回滚后旧二进制会被 schema 守卫拒绝。
-	ErrRollbackSchemaTooNew = errors.New("database schema is newer than the rollback target")
 )
 
 // InstallerConfig 更新器依赖的环境（由 service 装配时传入）。
@@ -93,7 +86,7 @@ type BinaryVersion struct {
 	SchemaVersion int    `json:"schemaVersion"`
 }
 
-// Installer 负责下载、校验、解包、备份、切换与手动回滚（单飞：同一时刻只允许一个动作）。
+// Installer 负责下载、校验、解包、备份与切换（单飞：同一时刻只允许一个动作）。
 type Installer struct {
 	cfg InstallerConfig
 
@@ -471,117 +464,6 @@ func (i *Installer) armSwitch(to, backupPath string) error {
 		return fmt.Errorf("write current pointer: %w", err)
 	}
 	return nil
-}
-
-// StartRollback 手动切回上一个版本目录：只有本地 user_version ≤ 目标版本 schemaVersion 才允许
-// （否则旧二进制会被 schema 守卫拒绝，必须走 entrypoint 的备份恢复流程）。
-func (i *Installer) StartRollback(ctx context.Context) error {
-	if i.cfg.DB == nil {
-		return errors.New("database handle is not configured")
-	}
-
-	i.mu.Lock()
-	if i.running {
-		i.mu.Unlock()
-		return ErrInstallInProgress
-	}
-	i.running = true
-	i.mu.Unlock()
-
-	started := false
-	defer func() {
-		if !started {
-			i.mu.Lock()
-			i.running = false
-			i.mu.Unlock()
-		}
-	}()
-
-	candidate, err := i.findRollbackCandidate()
-	if err != nil {
-		return err
-	}
-	bv, err := CheckBinaryVersion(filepath.Join(VersionsDir(i.cfg.DataDir), candidate, "krss-server"))
-	if err != nil {
-		return fmt.Errorf("inspect rollback target %s: %w", candidate, err)
-	}
-	localSchema, err := UserVersion(ctx, i.cfg.DB)
-	if err != nil {
-		return fmt.Errorf("read local schema version: %w", err)
-	}
-	if localSchema > bv.SchemaVersion {
-		return fmt.Errorf("%w: database schema %d > %s schema %d", ErrRollbackSchemaTooNew, localSchema, candidate, bv.SchemaVersion)
-	}
-
-	backupPath, err := BackupDatabase(ctx, i.cfg.DB, BackupsDir(i.cfg.DataDir), i.cfg.CurrentVersion)
-	if err != nil {
-		return fmt.Errorf("backup database: %w", err)
-	}
-	i.pruneBackups(3)
-	if err := i.armSwitch(candidate, backupPath); err != nil {
-		return fmt.Errorf("switch version: %w", err)
-	}
-	if err := i.writeStatus(UpdateStatus{
-		State:         StateRestarting,
-		Progress:      100,
-		TargetVersion: candidate,
-	}); err != nil {
-		return fmt.Errorf("write update state: %w", err)
-	}
-
-	started = true
-	go func() {
-		defer func() {
-			i.mu.Lock()
-			i.running = false
-			i.mu.Unlock()
-		}()
-		time.Sleep(restartDelay)
-		i.cfg.Restart()
-	}()
-	return nil
-}
-
-func (i *Installer) findRollbackCandidate() (string, error) {
-	dir := VersionsDir(i.cfg.DataDir)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", ErrRollbackNoCandidate
-	}
-	type item struct {
-		name string
-		mod  time.Time
-	}
-	var items []item
-	for _, e := range entries {
-		name := e.Name()
-		if !e.IsDir() || strings.HasPrefix(name, ".") || name == i.cfg.CurrentVersion {
-			continue
-		}
-		// 引导器自动回滚时会在启动失败的版本目录里留 .failed 标记：
-		// 手动回滚不能再选它，否则只会再失败一次并来回弹。
-		if _, err := os.Stat(filepath.Join(dir, name, failedMarkerName)); err == nil {
-			continue
-		}
-		if !dirHasRuntime(filepath.Join(dir, name)) {
-			continue
-		}
-		info, err := e.Info()
-		if err != nil {
-			continue
-		}
-		items = append(items, item{name: name, mod: info.ModTime()})
-	}
-	if len(items) == 0 {
-		return "", ErrRollbackNoCandidate
-	}
-	sort.Slice(items, func(a, b int) bool {
-		if items[a].mod.Equal(items[b].mod) {
-			return items[a].name > items[b].name
-		}
-		return items[a].mod.After(items[b].mod)
-	})
-	return items[0].name, nil
 }
 
 func dirHasRuntime(dir string) bool {

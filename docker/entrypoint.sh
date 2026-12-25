@@ -121,11 +121,6 @@ do_rollback() {
         fallback="$SEED_VERSION"
     fi
     set_current "$fallback"
-    # 给启动失败的版本目录打标记：后端选手动回滚候选时会跳过它，避免反复滚回坏版本。
-    if [ -n "$r_to" ] && [ -d "$VERSIONS_DIR/$r_to" ]; then
-        : > "$VERSIONS_DIR/$r_to/.failed"
-        chown krss:krss "$VERSIONS_DIR/$r_to/.failed" 2>/dev/null || true
-    fi
     restore_db "$r_backup" "$r_db" || true
     write_result "rolled_back" "$r_from" "$r_to" "new version failed to start" "$r_backup"
     rm -f "$PENDING_FILE"

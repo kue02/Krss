@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -311,6 +310,7 @@ func TestUpdateService_Check_StaticStable_SchemaBlock(t *testing.T) {
 	require.Equal(t, "1.4.6", info.TargetVersion)
 	require.Equal(t, db.SchemaVersion-1, info.TargetSchemaVersion)
 	require.True(t, info.AssetAvailable)
+	require.False(t, info.CurrentAheadOfChannel)
 	require.False(t, info.CanSelfUpdate)
 	require.Equal(t, "schema_too_new", info.BlockedReason)
 
@@ -361,6 +361,7 @@ func TestUpdateService_Check_NoDowngrade(t *testing.T) {
 	require.Equal(t, "stable", info.Channel)
 	require.False(t, info.HasUpdate, "稳定版 1.4.6 比当前开发版旧，只能等下一个稳定版")
 	require.Equal(t, "1.4.6", info.TargetVersion)
+	require.True(t, info.CurrentAheadOfChannel)
 
 	err = svc.Apply(context.Background())
 	require.Error(t, err)
@@ -408,6 +409,7 @@ func TestUpdateService_Check_StaticDev_OlderThanStableIsNotUpdate(t *testing.T) 
 	require.Equal(t, "dev", info.Channel)
 	require.Equal(t, version, info.TargetVersion)
 	require.False(t, info.HasUpdate)
+	require.True(t, info.CurrentAheadOfChannel)
 
 	err = newSvc("2026-12-25T12:30:00Z").Apply(context.Background())
 	require.Error(t, err)
@@ -659,18 +661,9 @@ func TestUpdateService_SetChannel_InvalidAndCacheCleared(t *testing.T) {
 	require.Equal(t, int32(2), atomic.LoadInt32(hits))
 }
 
-func TestUpdateService_Rollback_GuardsAndSchemaBlock(t *testing.T) {
+func TestUpdateService_Status_EmptyIsIdle(t *testing.T) {
 	dataDir := t.TempDir()
-	conn := openUpdateTestDB(t, dataDir) // user_version = 69
-
-	// 非托管：拒绝
-	unmanaged := service.NewUpdateService(
-		network.NewClientFactoryForTest(&http.Client{}),
-		service.WithUpdateDataDir(dataDir),
-		service.WithUpdateDB(conn),
-	)
-	require.ErrorIs(t, unmanaged.Rollback(context.Background()), service.ErrUpdateNotManaged)
-
+	conn := openUpdateTestDB(t, dataDir)
 	managed := service.NewUpdateService(
 		network.NewClientFactoryForTest(&http.Client{}),
 		service.WithUpdateDataDir(dataDir),
@@ -678,23 +671,6 @@ func TestUpdateService_Rollback_GuardsAndSchemaBlock(t *testing.T) {
 		service.WithUpdateMode("managed"),
 		service.WithUpdateCurrentVersion("1.4.7"),
 	)
-
-	// 没有任何旧版本目录
-	err := managed.Rollback(context.Background())
-	require.ErrorIs(t, err, service.ErrUpdateBlocked)
-	require.Contains(t, err.Error(), "no_previous_version")
-
-	// 旧版本目录二进制 schema 低于本地 user_version → 拦下
-	oldDir := filepath.Join(selfupdate.VersionsDir(dataDir), "1.4.6")
-	require.NoError(t, os.MkdirAll(filepath.Join(oldDir, "dist"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(oldDir, "krss-server"), []byte(fakeUpdateBinary("1.4.6", "old0001", "2026-12-01T00:00:00Z", "stable", db.SchemaVersion-1)), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(oldDir, "dist", "index.html"), []byte("ok"), 0o644))
-
-	err = managed.Rollback(context.Background())
-	require.ErrorIs(t, err, service.ErrUpdateBlocked)
-	require.Contains(t, err.Error(), "schema_too_new")
-
-	// Status 在没状态文件时返回 idle
 	st, err := managed.Status(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, selfupdate.StateIdle, st.State)

@@ -21,7 +21,7 @@ var (
 	ErrUpdateReleaseNotFound = fmt.Errorf("%w: release not found", ErrUpdateCheckFailed)
 	// ErrUpdateNotManaged 进程不是容器引导器拉起的（裸机 go run）—— 不允许软件内自更新，handler 回 409。
 	ErrUpdateNotManaged = errors.New("update not managed")
-	// ErrUpdateInProgress 已有更新/回滚在执行 —— handler 回 409。
+	// ErrUpdateInProgress 已有更新在执行 —— handler 回 409。
 	ErrUpdateInProgress = errors.New("update in progress")
 	// ErrUpdateBlocked 目标版本当前不可安装（schema / 资产 / 通道限制）—— handler 回 409，
 	// 文案带原因码（如 update blocked: schema_too_new），前端按原因码出 i18n 提示。

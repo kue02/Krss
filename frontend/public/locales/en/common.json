@@ -1266,9 +1266,6 @@
     "install_now": "Update now",
     "install_start_failed": "Failed to start update",
     "starting_update": "Starting update…",
-    "rollback": "Roll back last version",
-    "rollback_failed": "Rollback failed",
-    "rollback_starting": "Rolling back…",
     "install_action": "Available version",
     "blocked_not_managed": "In-app updates are not supported in the current run mode (requires the Docker entrypoint).",
     "blocked_no_manifest": "This release has no update manifest (manifest.json); download it from GitHub manually.",
@@ -1291,7 +1288,7 @@
     "result_rolled_back": "Update to {{to}} failed; rolled back to {{from}} automatically",
     "result_failed": "Update failed",
     "result_backup": "Database backup: {{path}}",
-    "rollback_row": "Rollback"
+    "ahead_of_stable_hint": "Your current version is newer than the latest stable release. Waiting for the next stable release."
   },
   "entry_filter": {
     "muted": "Muted"

@@ -422,7 +422,10 @@ func (s *updateService) decorateInfo(ctx context.Context, info *UpdateInfo, chan
 		target = selfupdate.NormalizeVersion(info.LatestVersion)
 	}
 	info.TargetVersion = target
-	// 不提供降级：目标版本旧于当前版本时不算更新，Apply 会返回 up_to_date。
+	// 不提供降级：目标版本旧于当前版本时不算更新，Apply 会返回 up_to_date；
+	// 只给界面一个「当前版本已高于通道最新版，等待新版发布」的提示。
+	info.CurrentAheadOfChannel = target != "" &&
+		selfupdate.CompareVersions(selfupdate.NormalizeVersion(s.currentVersion), target) > 0
 
 	switch {
 	case s.updateMode != "managed":
@@ -555,29 +558,6 @@ func (s *updateService) Status(_ context.Context) (*UpdateStatus, error) {
 		out.State = selfupdate.StateIdle
 	}
 	return out, nil
-}
-
-// Rollback 手动切回数据卷里的上一个版本（schema 不允许时拒绝）。
-func (s *updateService) Rollback(ctx context.Context) error {
-	if s.updateMode != "managed" {
-		return ErrUpdateNotManaged
-	}
-	if s.installer == nil || s.db == nil {
-		return fmt.Errorf("%w: installer_not_configured", ErrUpdateBlocked)
-	}
-	if err := s.installer.StartRollback(ctx); err != nil {
-		switch {
-		case errors.Is(err, selfupdate.ErrInstallInProgress):
-			return ErrUpdateInProgress
-		case errors.Is(err, selfupdate.ErrRollbackNoCandidate):
-			return fmt.Errorf("%w: no_previous_version", ErrUpdateBlocked)
-		case errors.Is(err, selfupdate.ErrRollbackSchemaTooNew):
-			return fmt.Errorf("%w: schema_too_new", ErrUpdateBlocked)
-		default:
-			return fmt.Errorf("%w: %v", ErrUpdateBlocked, err)
-		}
-	}
-	return nil
 }
 
 // manifestAssetsToUpdateAssets 把 manifest 资产转成前端展示结构（URL 按架构解析）。

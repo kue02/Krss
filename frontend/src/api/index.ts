@@ -1335,13 +1335,6 @@ export async function getUpdateStatus(): Promise<UpdateStatus> {
   return request<UpdateStatus>("/api/update/status");
 }
 
-/** 手动回滚到数据卷里的上一版 */
-export async function rollbackUpdate(): Promise<{ status: string }> {
-  return request<{ status: string }>("/api/update/rollback", {
-    method: "POST",
-  });
-}
-
 export async function updateGeneralSettings(
   settings: GeneralSettings,
 ): Promise<GeneralSettings> {

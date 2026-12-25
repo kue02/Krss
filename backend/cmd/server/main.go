@@ -271,7 +271,7 @@ func main() {
 	pluginHandler := handler.NewPluginHandler(pluginService)
 	exportHandler := handler.NewExportHandler(service.NewExportService(settingsService))
 	backupHandler := handler.NewBackupHandler(service.NewBackupService(folderRepo, feedRepo, settingsRepo, pluginRepo, mcpServerRepo))
-	// 检查自身更新 + 容器内自更新（通道选择 / 下载校验解包备份切换 / 手动回滚）。
+	// 检查自身更新 + 容器内自更新（通道选择 / 下载校验解包备份切换）。
 	// 版本信息默认取 config.App*（ldflags 注入）；只有 entrypoint 注入 KRSS_UPDATE_MODE=managed 才允许自更新。
 	updateService := service.NewUpdateService(clientFactory,
 		service.WithUpdateSettingsRepo(settingsRepo),

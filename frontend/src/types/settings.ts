@@ -367,6 +367,8 @@ export interface UpdateCheckResult {
   latestBuiltAt?: string;
   /** 当前通道的最新版本（去掉 v 前缀）；只有比当前新时才可安装 */
   targetVersion?: string;
+  /** 当前运行版本比当前通道最新版更新（如开发版切回稳定版、稳定版尚未发新版）：只提示等待，不可降级 */
+  currentAheadOfChannel?: boolean;
   /** 目标版本 manifest 声明的数据库 schema 版本（无 manifest 为 0） */
   targetSchemaVersion?: number;
   /** 当前架构是否有对应运行包 */

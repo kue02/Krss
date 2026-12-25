@@ -87,8 +87,11 @@ type UpdateInfo struct {
 	// LatestCommit / LatestBuiltAt 目标版本 manifest 里的提交与构建时间。
 	LatestCommit  string `json:"latestCommit"`
 	LatestBuiltAt string `json:"latestBuiltAt"`
-	// TargetVersion 点「立即更新 / 切换」会安装的版本（去掉 v 前缀）。
+	// TargetVersion 当前通道的最新版本（去掉 v 前缀）；只有比当前新时才可安装。
 	TargetVersion string `json:"targetVersion"`
+	// CurrentAheadOfChannel 当前运行版本比当前通道最新版本更新（如开发版切回稳定版、稳定版尚未发新版）；
+	// 只用于界面提示等待下一个稳定版，不代表可降级。
+	CurrentAheadOfChannel bool `json:"currentAheadOfChannel"`
 	// TargetSchemaVersion 目标版本 manifest 声明的 schema 版本（没有 manifest 时为 0）。
 	TargetSchemaVersion int `json:"targetSchemaVersion"`
 	// AssetAvailable 当前架构有没有对应的运行包资产。
@@ -139,8 +142,6 @@ type UpdateService interface {
 	Apply(ctx context.Context) error
 	// Status 返回更新器当前阶段、进度与上次结果。
 	Status(ctx context.Context) (*UpdateStatus, error)
-	// Rollback 手动切回数据卷里的上一个版本（schema 不允许时拒绝并返回 ErrUpdateBlocked）。
-	Rollback(ctx context.Context) error
 }
 
 // UpdateServiceOption 构造选项（主要用于测试）。
