@@ -1594,7 +1594,7 @@ func (s *aiService) GetTTSConfig(ctx context.Context, providerID string) (TTSCon
 		BaseURL: cfg.BaseURL,
 		APIKey:  cfg.APIKey,
 		Model:   s.settingWithDefault(ctx, "ai.tts_model", DefaultTTSModel(cfg.BaseURL)),
-		Voice:   s.settingWithDefault(ctx, "ai.tts_voice", "alloy"),
+		Voice:   s.settingWithDefault(ctx, "ai.tts_voice", DefaultTTSVoice),
 	}, nil
 }
 
@@ -1629,7 +1629,7 @@ func (s *aiService) ttsConfigForProvider(ctx context.Context, providerID string)
 			BaseURL: item.BaseURL,
 			APIKey:  item.APIKey,
 			Model:   s.settingWithDefault(ctx, "ai.tts_model", DefaultTTSModel(item.BaseURL)),
-			Voice:   s.settingWithDefault(ctx, "ai.tts_voice", "alloy"),
+			Voice:   s.settingWithDefault(ctx, "ai.tts_voice", DefaultTTSVoice),
 		}, nil
 	}
 	return TTSConfig{}, fmt.Errorf("TTS provider %q not found", providerID)

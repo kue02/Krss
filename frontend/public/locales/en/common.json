@@ -159,7 +159,7 @@
     "tts_source_custom": "Custom",
     "tts_cloud_voice": "Cloud voice",
     "tts_cloud_model": "Model",
-    "tts_cloud_voice_hint": "Leave empty to use the backend default alloy; Realtime voices: alloy, ash, ballad, coral, echo, sage, shimmer, verse, marin, cedar",
+    "tts_cloud_voice_hint": "Leave empty to use the backend default alloy; OpenAI (Realtime API) voices: {{voices}}; other compatible services keep their /audio/speech voices",
     "tts_cloud_model_hint": "Leave empty to use the backend default: gpt-realtime-2.1-mini (Realtime API) on OpenAI official, tts-1 on other compatible services",
     "subscriptions": "Subscriptions",
     "folders": "Folders",

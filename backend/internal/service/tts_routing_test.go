@@ -94,3 +94,23 @@ func TestGetTTSConfig_SelectedProviderDefaultModelByOwnHost(t *testing.T) {
 	require.Equal(t, "https://api.openai.com/v1", cfg.BaseURL)
 	require.Equal(t, service.RealtimeDefaultModel, cfg.Model, "指定提供商按自身 baseURL 取缺省模型")
 }
+
+func TestIsRealtimeVoice(t *testing.T) {
+	cases := []struct {
+		voice string
+		want  bool
+	}{
+		{"alloy", true},
+		{"Ash", true},
+		{"shimmer", true},
+		{"cedar", true},
+		{"nova", false},
+		{"onyx", false},
+		{"fable", false},
+		{"foo", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		require.Equal(t, tc.want, service.IsRealtimeVoice(tc.voice), "voice=%q", tc.voice)
+	}
+}

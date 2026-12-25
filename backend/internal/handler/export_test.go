@@ -65,6 +65,15 @@ var NewFilterHandlerHelper = NewFilterHandler
 
 var WriteServiceError = writeServiceError
 var RealtimeDial = &realtimeDial
+var RealtimeDialURL = realtimeDialURL
+
+// SetRealtimeMaxAudioBytesForTest 临时收窄 Realtime PCM 累积上限，返回恢复函数（非并行测试用）。
+func SetRealtimeMaxAudioBytesForTest(n int) func() {
+	old := ttsRealtimeMaxAudioBytes
+	ttsRealtimeMaxAudioBytes = n
+	return func() { ttsRealtimeMaxAudioBytes = old }
+}
+
 var IDPtrToString = idPtrToString
 var Itoa = itoa
 var TruncatePreviewContent = truncatePreviewContent

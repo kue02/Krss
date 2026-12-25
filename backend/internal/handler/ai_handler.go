@@ -94,7 +94,7 @@ const (
 )
 
 // ttsRequest 是 POST /api/tts 的请求体。voice/model/speed/format 都可选，
-// 缺省时回落到 AI 配置（tts-1 / alloy）、语速由上游默认、格式 mp3。
+// 缺省时回落到 AI 配置（模型按上游 host 取默认，音色 alloy）、语速由上游默认、格式 mp3。
 type ttsRequest struct {
 	Text     string  `json:"text"`
 	Provider string  `json:"provider"`
@@ -128,10 +128,10 @@ var ttsAudioFormats = map[string]struct{}{
 // 成功时复制上游的 Content-Type 与字节；上游非 2xx / Realtime 错误一律映射为 502（绝不 200 空音频）。
 //
 // @Summary Synthesize speech
-// @Description Proxy text to the configured OpenAI-compatible /audio/speech upstream and stream the audio back.
+// @Description Synthesize speech: OpenAI official / gpt-realtime models use the Realtime API (returns audio/wav); other OpenAI-compatible upstreams proxy /audio/speech and stream the audio back.
 // @Tags ai
 // @Accept json
-// @Produce audio/mpeg,audio/ogg,audio/aac,audio/flac,application/json
+// @Produce audio/wav,audio/mpeg,audio/ogg,audio/aac,audio/flac,application/json
 // @Param request body ttsRequest true "Speech request"
 // @Success 200 {file} binary "Audio bytes"
 // @Failure 400 {object} errorResponse
@@ -156,7 +156,7 @@ func (h *AIHandler) SynthesizeSpeech(c echo.Context) error {
 	if format == "" {
 		format = ttsDefaultFormat
 	}
-	if _, ok := ttsAudioFormats[format]; !ok {
+	if _, ok := ttsAudioFormats[format]; !ok && format != "wav" {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "unsupported format, want one of mp3/opus/aac/flac"})
 	}
 
@@ -181,8 +181,17 @@ func (h *AIHandler) SynthesizeSpeech(c echo.Context) error {
 
 	useRealtime, upstreamModel := service.RouteTTS(cfg.BaseURL, model)
 	if useRealtime {
-		// Realtime 只输出 PCM，后端封装 WAV；请求 format 在此路径忽略（仍先按原规则校验合法性）。
+		// Realtime 只输出 PCM，后端封装 WAV；请求 format 在此路径忽略（wav 仅在 Realtime 路径放行）。
+		voice = strings.ToLower(strings.TrimSpace(voice))
+		if voice == "" {
+			voice = service.DefaultTTSVoice
+		}
+		if !service.IsRealtimeVoice(voice) {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "unsupported voice for OpenAI Realtime API, want one of " + strings.Join(service.RealtimeVoices, "/")})
+		}
 		format = "wav"
+	} else if format == "wav" {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "unsupported format, want one of mp3/opus/aac/flac"})
 	}
 
 	cache := h.ttsCacheStore()

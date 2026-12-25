@@ -7676,8 +7676,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Proxy text to the configured OpenAI-compatible /audio/speech upstream
-        and stream the audio back.
+      description: 'Synthesize speech: OpenAI official / gpt-realtime models use the Realtime
+        API (returns audio/wav); other OpenAI-compatible upstreams proxy /audio/speech
+        and stream the audio back.'
       parameters:
       - description: Speech request
         in: body
@@ -7686,6 +7687,7 @@ paths:
         schema:
           $ref: '#/definitions/internal_handler.ttsRequest'
       produces:
+      - audio/wav
       - audio/mpeg
       - audio/ogg
       - audio/aac

@@ -10,7 +10,11 @@ import {
   listVoices,
 } from "@/lib/speech/browser-speech-engine";
 import { SPEECH_RATES as RATE_VALUES } from "@/lib/speech/rate";
-import { defaultTTSModelForBaseUrl } from "@/lib/speech/tts-defaults";
+import {
+  DEFAULT_TTS_VOICE,
+  REALTIME_VOICES,
+  defaultTTSModelForBaseUrl,
+} from "@/lib/speech/tts-defaults";
 
 
 /**
@@ -202,12 +206,14 @@ export function SpeechSettings() {
                 className="w-56"
                 aria-label={t("settings.tts_cloud_voice")}
                 value={ttsCloudVoice}
-                placeholder="alloy"
+                placeholder={DEFAULT_TTS_VOICE}
                 onChange={(e) => setUISetting("ttsCloudVoice", e.target.value)}
               />
             </div>
             <span className="text-xs text-muted-foreground">
-              {t("settings.tts_cloud_voice_hint")}
+              {t("settings.tts_cloud_voice_hint", {
+                voices: REALTIME_VOICES.join(", "),
+              })}
             </span>
           </div>
         </>

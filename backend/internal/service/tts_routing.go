@@ -17,6 +17,26 @@ import (
 // RealtimeDefaultModel 是 OpenAI 官方端点在 Realtime API 上的默认 TTS 模型。
 const RealtimeDefaultModel = "gpt-realtime-2.1-mini"
 
+// DefaultTTSVoice 是云端朗读缺省音色（/audio/speech 与 Realtime API 都支持）。
+const DefaultTTSVoice = "alloy"
+
+// RealtimeVoices 是 Realtime API 内置可用音色；nova/onyx/fable 等旧 /audio/speech 音色在 Realtime 上不可用。
+var RealtimeVoices = []string{
+	"alloy", "ash", "ballad", "coral", "echo",
+	"sage", "shimmer", "verse", "marin", "cedar",
+}
+
+// IsRealtimeVoice 判断音色是否在 Realtime API 内置音色清单内（大小写不敏感）。
+func IsRealtimeVoice(voice string) bool {
+	v := strings.ToLower(strings.TrimSpace(voice))
+	for _, allowed := range RealtimeVoices {
+		if v == allowed {
+			return true
+		}
+	}
+	return false
+}
+
 // legacySpeechModels 是 2027-01-06 从 OpenAI 标准 API 下线的 /audio/speech 模型清单。
 // 命中清单且上游为官方端点时，平滑改写为 RealtimeDefaultModel 走 Realtime API。
 var legacySpeechModels = map[string]struct{}{
