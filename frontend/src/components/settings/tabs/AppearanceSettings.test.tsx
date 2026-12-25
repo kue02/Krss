@@ -92,6 +92,8 @@ const uiOverride = vi.hoisted(() => ({
   uiFontFamily: undefined as unknown,
   uiFontFamilyCjk: undefined as unknown,
   uiScale: undefined as unknown,
+  viewSwitcherStyle: undefined as unknown,
+  viewSwitcherOverflow: undefined as unknown,
 }));
 
 vi.mock("@/hooks/useReadDecisionSetting", () => ({
@@ -297,6 +299,8 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     uiOverride.articleLayout = undefined;
     uiOverride.pictureLayout = undefined;
     uiOverride.pictureMultiStack = undefined;
+    uiOverride.viewSwitcherStyle = undefined;
+    uiOverride.viewSwitcherOverflow = undefined;
     uiOverride.experimentalFeaturesEnabled = undefined;
     uiOverride.experimentalArticleRows = undefined;
     uiOverride.experimentalPictureHover = undefined;
@@ -375,20 +379,16 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(screen.queryByText("appearance_reading.view_switcher_style")).toBeNull();
   });
 
-  it("视图切换样式：经典/面板两档，默认经典，可切面板；滑动方式仍在另一行（未合并）", () => {
-    render(<AppearanceSettings />);
+  it("视图切换：样式与滑动方式同卡；默认经典两行都可见，切面板后滑动方式行从 DOM 移除", () => {
+    const { rerender } = render(<AppearanceSettings />);
     clickSubTab("views");
+
     const styleRow = rowOf("appearance_reading.view_switcher_style");
     expect(within(styleRow).getByText("classic")).toBeTruthy();
     expect(within(styleRow).getByText("panel")).toBeTruthy();
     expect(
       styleRow.querySelector("[data-value]")?.getAttribute("data-value"),
     ).toBe("classic");
-    fireEvent.click(within(styleRow).getByText("panel"));
-    expect(uiMocks.setUISetting).toHaveBeenCalledWith(
-      "viewSwitcherStyle",
-      "panel",
-    );
 
     const overflowRow = rowOf("appearance_reading.view_switcher_overflow");
     for (const value of ["scroll", "squeeze", "wrap"]) {
@@ -397,10 +397,67 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(
       overflowRow.querySelector("[data-value]")?.getAttribute("data-value"),
     ).toBe("wrap");
-    fireEvent.click(within(overflowRow).getByText("squeeze"));
+    // 两行位于同一张卡（同一个 divide-y 行容器）
+    expect(styleRow.parentElement).toBe(overflowRow.parentElement);
+
+    // 点击面板档只写入 viewSwitcherStyle
+    fireEvent.click(within(styleRow).getByText("panel"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith(
+      "viewSwitcherStyle",
+      "panel",
+    );
+
+    // 面板样式：滑动方式整行不渲染（不是 disabled / 隐藏 CSS）
+    uiOverride.viewSwitcherStyle = "panel";
+    rerender(<AppearanceSettings />);
+    expect(
+      screen.queryByText("appearance_reading.view_switcher_overflow"),
+    ).toBeNull();
+    expect(
+      screen.queryByText("appearance_reading.view_switcher_overflow_hint"),
+    ).toBeNull();
+
+    // 切回经典：滑动方式行恢复，上次选择仍为 wrap，未被重置
+    uiOverride.viewSwitcherStyle = "classic";
+    rerender(<AppearanceSettings />);
+    const overflowRowBack = rowOf(
+      "appearance_reading.view_switcher_overflow",
+    );
+    expect(
+      overflowRowBack.querySelector("[data-value]")?.getAttribute("data-value"),
+    ).toBe("wrap");
+    expect(uiMocks.setUISetting).not.toHaveBeenCalledWith(
       "viewSwitcherOverflow",
-      "squeeze",
+      expect.anything(),
+    );
+  });
+
+  it("面板→经典切换保留上次滑动方式（非默认 squeeze），不重置 viewSwitcherOverflow", () => {
+    uiOverride.viewSwitcherOverflow = "squeeze";
+    const { rerender } = render(<AppearanceSettings />);
+    clickSubTab("views");
+
+    let overflowRow = rowOf("appearance_reading.view_switcher_overflow");
+    expect(
+      overflowRow.querySelector("[data-value]")?.getAttribute("data-value"),
+    ).toBe("squeeze");
+
+    uiOverride.viewSwitcherStyle = "panel";
+    rerender(<AppearanceSettings />);
+    expect(
+      screen.queryByText("appearance_reading.view_switcher_overflow"),
+    ).toBeNull();
+
+    uiMocks.setUISetting.mockClear();
+    uiOverride.viewSwitcherStyle = "classic";
+    rerender(<AppearanceSettings />);
+    overflowRow = rowOf("appearance_reading.view_switcher_overflow");
+    expect(
+      overflowRow.querySelector("[data-value]")?.getAttribute("data-value"),
+    ).toBe("squeeze");
+    expect(uiMocks.setUISetting).not.toHaveBeenCalledWith(
+      "viewSwitcherOverflow",
+      expect.anything(),
     );
   });
 
