@@ -189,10 +189,19 @@ export function AboutSettings() {
   }, [check, autoCheckUpdate]);
 
   const checkedAt = checkedAtMs === null ? null : new Date(checkedAtMs);
-  const channel: UpdateChannel = result?.channel === "dev" ? "dev" : "stable";
 
   // 自更新（容器内）状态：通道切换 / 立即更新 / 进度轮询。
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  // 通道以 /api/update/status 返回的后端持久化值为准：检查失败时 result 可能为空
+  // 或停留在旧通道，不能再拿 result 回落成 stable，否则界面会把开发版显示成稳定版、
+  // 而且点「稳定版」还会被当成已选中而忽略。
+  const channel: UpdateChannel =
+    updateStatus?.channel === "dev" ||
+    updateStatus?.channel === "stable"
+      ? updateStatus.channel
+      : result?.channel === "dev"
+        ? "dev"
+        : "stable";
   const [channelBusy, setChannelBusy] = useState(false);
   const [actionBusy, setActionBusy] = useState<"apply" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -266,6 +275,11 @@ export function AboutSettings() {
     setActionError(null);
     try {
       await setUpdateChannel(next);
+      // 即使随后检查失败，后端通道已经切换成功，先同步选中态。
+      setUpdateStatus((prev) =>
+        prev ? { ...prev, channel: next } : prev,
+      );
+      await refreshStatus();
       await check({ force: true });
     } catch (error) {
       setActionError(
@@ -720,7 +734,11 @@ export function AboutSettings() {
         )}
         {status === "error" && (
           <p className="px-1 pb-2 pt-1 text-xs text-muted-foreground">
-            {t(ERROR_HINT_KEYS[errorKind])}
+            {t(
+              errorKind === "notFound" && channel === "dev"
+                ? "update.check_not_found_dev"
+                : ERROR_HINT_KEYS[errorKind],
+            )}
           </p>
         )}
         {status === "success" && checkedAt && (

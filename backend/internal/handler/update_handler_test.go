@@ -192,6 +192,7 @@ func TestUpdateHandler_Apply_ErrorMappings(t *testing.T) {
 func TestUpdateHandler_Status(t *testing.T) {
 	e := newTestEcho()
 	svc := &stubUpdateService{status: &service.UpdateStatus{
+		Channel:       "dev",
 		State:         "downloading",
 		Progress:      42,
 		TargetVersion: "1.4.7-dev.9+abc1234",
@@ -206,6 +207,7 @@ func TestUpdateHandler_Status(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var got service.UpdateStatus
 	parseJSONResponse(t, rec, &got)
+	require.Equal(t, "dev", got.Channel)
 	require.Equal(t, "downloading", got.State)
 	require.Equal(t, 42, got.Progress)
 	require.Equal(t, "1.4.7-dev.9+abc1234", got.TargetVersion)

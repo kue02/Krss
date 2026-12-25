@@ -542,9 +542,10 @@ func (s *updateService) Apply(ctx context.Context) error {
 }
 
 // Status 返回更新器当前阶段、进度、错误与上次结果。
-func (s *updateService) Status(_ context.Context) (*UpdateStatus, error) {
+func (s *updateService) Status(ctx context.Context) (*UpdateStatus, error) {
 	st := selfupdate.ReadStatus(s.dataDir)
 	out := &UpdateStatus{
+		Channel:         s.resolveChannel(ctx),
 		State:           st.State,
 		Progress:        st.Progress,
 		DownloadedBytes: st.DownloadedBytes,

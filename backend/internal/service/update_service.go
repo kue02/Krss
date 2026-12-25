@@ -119,6 +119,8 @@ type UpdateResult struct {
 
 // UpdateStatus 更新器当前阶段（GET /api/update/status），UI 轮询显示进度/错误/上次结果。
 type UpdateStatus struct {
+	// Channel 当前选择且已持久化的更新通道（stable | dev），与检查是否成功无关。
+	Channel         string        `json:"channel"`
 	State           string        `json:"state"`
 	Progress        int           `json:"progress"`
 	DownloadedBytes int64         `json:"downloadedBytes"`

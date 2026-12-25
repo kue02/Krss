@@ -235,6 +235,7 @@ func TestUpdateService_StaticSource_DevCheckApplyFlow(t *testing.T) {
 
 	st, err := svc.Status(context.Background())
 	require.NoError(t, err)
+	require.Equal(t, "dev", st.Channel)
 	require.Equal(t, selfupdate.StateRestarting, st.State)
 	require.Equal(t, 100, st.Progress)
 	require.Equal(t, version, st.TargetVersion)
