@@ -1359,8 +1359,6 @@
     "view_switcher_overflow_wrap": "Wrap",
     "content_panel_background": "Content panel background",
     "content_panel_background_hint": "Applies to the third column (content pane) in three-column views and the second column (including its content pane) in two-column views. When off, those panels become transparent while keeping their shadow, showing the page background",
-    "transparent_entry_cards": "Transparent entry style (comparison)",
-    "transparent_entry_cards_hint": "When on, cards in video, podcast, notification and recommended views become transparent like social entries and only show a background on hover; turn off to restore the current card style. Temporary setting for comparing both looks",
     "unread_badge_customize": "Customize unread badge",
     "unread_badge_customize_short": "Customize",
     "unread_badge_title": "Unread badge · Customize",

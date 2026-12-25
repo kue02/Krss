@@ -379,12 +379,15 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
     }
   });
 
-  it("收起态保留原生卡片描边 / 背景（不回归）", () => {
+  it("收起态为透明悬浮样式：无描边 / 无底色，悬浮才显底色", () => {
     renderCard();
     const card = document.querySelector<HTMLElement>("[data-entry-id='n1']")!;
-    // 未读 + 非透明条目档：卡片有描边与底色（展开态才摘成中性）
-    expect(card.className).toContain("border-border/60");
-    expect(card.className).toContain("bg-card");
+    // 条目透明悬浮样式固定开启：收起态透明、无描边，悬浮才出现底色（展开态仍是中性外框）
+    expect(card.className).toContain("border-transparent");
+    expect(card.className).toContain("bg-transparent");
+    expect(card.className).toContain("hover:bg-item-hover");
+    expect(card.className).not.toContain("border-border/60");
+    expect(card.className).not.toContain("bg-card");
     expect(document.querySelector("[data-timeline-full='n1']")).toBeNull();
   });
 
