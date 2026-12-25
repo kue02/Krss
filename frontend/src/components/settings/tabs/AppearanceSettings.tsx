@@ -753,8 +753,6 @@ export function AppearanceSettings() {
     | undefined;
   const quoteStyle = useUISettingKey("quoteStyle");
   const componentRadius = useUISettingKey("componentRadius");
-  const fieldRadius = useUISettingKey("fieldRadius");
-  const iconRadius = useUISettingKey("iconRadius");
   const unreadStyle = useUISettingKey("unreadStyle");
   const sidebarFeedAppearance = useUISettingKey("sidebarFeedAppearance");
   const viewSwitcherStyle = useUISettingKey("viewSwitcherStyle");
@@ -780,8 +778,6 @@ export function AppearanceSettings() {
     setUiScale,
     setQuoteStyle,
     setComponentRadius,
-    setFieldRadius,
-    setIconRadius,
     setUnreadStyle,
     setSidebarFeedAppearance,
     setTimelineGranularityForView,
@@ -1047,30 +1043,14 @@ export function AppearanceSettings() {
   );
 
   /**
-   * 18 批：圆角档位 —— **三个旋钮共用同一套刻度**，值照 HeroUI 官方刻度
-   * （`--radius`: .5rem ⇒ 直角 0 / XS 2 / SM 4 / 默认 8 / LG 10 / XL 12 / 全圆）。
-   * 只有「默认档」的文案各自不同：组件圆角默认 = 出厂 8px；表单圆角默认 = 跟随组件（×1.5）；
-   * 订阅图标默认 = 跟随组件（各处既有的 3/4px，12-18 用户要求与组件分开设）。
+   * 形状 · 圆角四档（第五批 J 项三合一）：组件 / 表单（×1.5）/ 订阅图标（跟随组件）共用一个旋钮。
+   * 档位 → CSS 值映射表见 useUISettings 的 RADIUS_PRESET_MAP（8/12/16/9999px）。
    */
-  const radiusScale = [
-    { value: "none", label: t("appearance_shape.radius_none") },
-    { value: "xs", label: t("appearance_shape.radius_xs") },
-    { value: "sm", label: t("appearance_shape.radius_sm") },
-    { value: "lg", label: t("appearance_shape.radius_lg") },
-    { value: "xl", label: t("appearance_shape.radius_xl") },
+  const radiusOptions: { value: RadiusPreset; label: string }[] = [
+    { value: "default", label: t("appearance_shape.radius_default") },
+    { value: "soft", label: t("appearance_shape.radius_soft") },
+    { value: "large", label: t("appearance_shape.radius_large") },
     { value: "full", label: t("appearance_shape.radius_full") },
-  ];
-  const componentRadiusOptions = [
-    { value: "default", label: t("appearance_shape.radius_default_component") },
-    ...radiusScale,
-  ];
-  const fieldRadiusOptions = [
-    { value: "default", label: t("appearance_shape.radius_default_field") },
-    ...radiusScale,
-  ];
-  const iconRadiusOptions = [
-    { value: "default", label: t("appearance_shape.radius_default_icon") },
-    ...radiusScale,
   ];
 
   const subtabsBodyRef = useRef<HTMLDivElement>(null);
@@ -1173,45 +1153,27 @@ export function AppearanceSettings() {
           </SettingRow>
         </div>
       </SectionCard>
-      {/* 形状 —— 圆角（18 批：组件 / 表单 / 订阅图标 三个旋钮，档位照 HeroUI 官方刻度） */}
+      {/* 形状 —— 圆角（第五批 J 项三合一：组件 / 表单 ×1.5 / 订阅图标跟随组件，四档） */}
       <SectionCard
         icon={<Shapes className="size-4" strokeWidth={1.75} />}
         title={t("appearance_shape.title")}
         description={t("appearance_shape.description")}
       >
         <div className="divide-y divide-border/50">
-          <SettingRow label={t("appearance_shape.component_radius")}>
+          <SettingRow label={t("appearance_shape.radius")}>
             <Select
               className="w-56 shrink-0"
-              ariaLabel={t("appearance_shape.component_radius")}
+              ariaLabel={t("appearance_shape.radius")}
               value={componentRadius}
               onChange={(value) => setComponentRadius(value as RadiusPreset)}
-              options={componentRadiusOptions}
-            />
-          </SettingRow>
-          <SettingRow label={t("appearance_shape.field_radius")}>
-            <Select
-              className="w-56 shrink-0"
-              ariaLabel={t("appearance_shape.field_radius")}
-              value={fieldRadius}
-              onChange={(value) => setFieldRadius(value as RadiusPreset)}
-              options={fieldRadiusOptions}
-            />
-          </SettingRow>
-          <SettingRow label={t("appearance_shape.icon_radius")}>
-            <Select
-              className="w-56 shrink-0"
-              ariaLabel={t("appearance_shape.icon_radius")}
-              value={iconRadius}
-              onChange={(value) => setIconRadius(value as RadiusPreset)}
-              options={iconRadiusOptions}
+              options={radiusOptions}
             />
           </SettingRow>
         </div>
 
         {/*
-          实时预览（照 HeroUI 主题页那套）：三个旋钮写的是 CSS 变量（--radius / --field-radius /
-          --ui-icon-radius），所以这里**不需要任何联动代码** —— 旋钮一改，下面这几个现成组件当场跟着变。
+          实时预览（照 HeroUI 主题页那套）：旋钮写的是 CSS 变量（--radius / --field-radius /
+          --ui-icon-radius），所以这里**不需要任何联动代码** —— 档位一切，下面这几个现成组件当场跟着变。
           预览是只读的（不可点、不进 Tab 序），点它不会改任何设置。
         */}
         <div className="relative mt-3 overflow-hidden rounded-2xl border border-border/60 bg-secondary/20 p-3">
@@ -1247,11 +1209,11 @@ export function AppearanceSettings() {
                 { value: "preview", label: t("appearance_shape.preview_select") },
               ]}
             />
-            {/* 卡片照 HeroUI 自己的规则：`min(32px, var(--radius-3xl))`（card.css 就是这条），
-                所以它跟着「组件圆角」走、并且在 XL 那档封顶在 32px */}
+            {/* 卡片圆角直接跟随组件变量 `--radius`，四档实时联动（不再用 card.css 的
+                `min(32px, var(--radius-3xl))`，那套在 12/16px 档看不出变化） */}
             <div
               className="border border-border bg-card px-3 py-2 text-xs"
-              style={{ borderRadius: "min(32px, var(--radius-3xl))" }}
+              style={{ borderRadius: "var(--radius)" }}
             >
               {t("appearance_shape.preview_card")}
             </div>
