@@ -528,10 +528,17 @@ func (s *favoriteService) syncAccountScopes(ctx context.Context, run *progressiv
 				continue
 			}
 			if prev.Kind == model.FavoriteScopeKindBilibiliSeason {
-				parentFolderID := bilibiliSeasonParentFolderID(prev)
-				if parentFolderID > 0 && !removedFolders[fmt.Sprintf("%d", parentFolderID)] {
-					// 父收藏夹仍在，只是首页没出现这个合集（被排到第 2 页及以后）。
-					// 保留子范围与条目，等用户点开收藏夹 / 续拉时再发现；父夹被删才级联清理。
+				parentIDs := bilibiliSeasonParentFolderIDs(prev)
+				parentAlive := false
+				for _, parentID := range parentIDs {
+					if !removedFolders[fmt.Sprintf("%d", parentID)] {
+						parentAlive = true
+						break
+					}
+				}
+				if len(parentIDs) > 0 && parentAlive {
+					// 至少一个父收藏夹仍在，只是首页没出现这个合集（被排到第 2 页及以后）。
+					// 保留子范围与条目，等用户点开收藏夹 / 续拉时再发现；全部父夹被删才级联清理。
 					continue
 				}
 			}
@@ -553,11 +560,12 @@ func (s *favoriteService) syncAccountScopes(ctx context.Context, run *progressiv
 }
 
 type bilibiliScopeMetaLite struct {
-	FolderID  int64 `json:"folderId"`
-	SeasonID  int64 `json:"seasonId"`
-	OwnerMid  int64 `json:"ownerMid"`
-	ParentID  int64 `json:"parentFolderId"`
-	ParentFID int64 `json:"parentFolderID"`
+	FolderID        int64   `json:"folderId"`
+	SeasonID        int64   `json:"seasonId"`
+	OwnerMid        int64   `json:"ownerMid"`
+	ParentID        int64   `json:"parentFolderId"`
+	ParentFID       int64   `json:"parentFolderID"`
+	ParentFolderIDs []int64 `json:"parentFolderIds"`
 }
 
 func bilibiliScopeFolderID(scope model.FavoriteScope) int64 {
@@ -578,7 +586,7 @@ func bilibiliScopeFolderID(scope model.FavoriteScope) int64 {
 	if scope.Kind == model.FavoriteScopeKindBilibiliFolder {
 		parts := strings.Split(strings.TrimSpace(scope.ExternalKey), ":")
 		if len(parts) == 3 && parts[0] == "folder" {
-			if fid, err := strconv.ParseInt(parts[1], 10, 64); err == nil {
+			if fid, err := strconv.ParseInt(parts[2], 10, 64); err == nil {
 				return fid
 			}
 		}
@@ -591,39 +599,135 @@ func bilibiliScopeFolderID(scope model.FavoriteScope) int64 {
 	return 0
 }
 
-// bilibiliSeasonParentFolderID 返回「收藏夹内合集」所属收藏夹 ID；「收藏的合集」或
-// 无法判断父夹时返回 0。父夹仍在时整来源同步首页没碰到该合集（被翻到了第 2 页及以后）
-// 不代表合集被删，不能按 seen 清理。
-func bilibiliSeasonParentFolderID(scope model.FavoriteScope) int64 {
-	if scope.Kind != model.FavoriteScopeKindBilibiliSeason {
-		return 0
+func seasonParentIDsFromRawMeta(raw string) []int64 {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
 	}
-	if strings.TrimSpace(scope.Meta) != "" {
-		var meta bilibiliScopeMetaLite
-		if json.Unmarshal([]byte(scope.Meta), &meta) == nil {
-			if meta.ParentID > 0 {
-				return meta.ParentID
-			}
-			if meta.ParentFID > 0 {
-				return meta.ParentFID
-			}
+	var meta bilibiliScopeMetaLite
+	if json.Unmarshal([]byte(raw), &meta) != nil {
+		return nil
+	}
+	seen := make(map[int64]bool)
+	out := make([]int64, 0, len(meta.ParentFolderIDs)+2)
+	add := func(id int64) {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
 		}
+	}
+	for _, id := range meta.ParentFolderIDs {
+		add(id)
+	}
+	add(meta.ParentID)
+	add(meta.ParentFID)
+	return out
+}
+
+// bilibiliSeasonParentFolderIDs 返回「收藏夹内合集」所属的全部父收藏夹 ID；
+// 同一合集可同时出现在多个收藏夹，「收藏的合集」或无法判断父夹时返回空。
+// 父夹仍在时整来源同步首页没碰到该合集（被翻到了第 2 页及以后）不代表合集被删，
+// 只有全部父夹都被删除才级联清理。
+func bilibiliSeasonParentFolderIDs(scope model.FavoriteScope) []int64 {
+	if scope.Kind != model.FavoriteScopeKindBilibiliSeason {
+		return nil
+	}
+	if ids := seasonParentIDsFromRawMeta(scope.Meta); len(ids) > 0 {
+		return ids
 	}
 	external := strings.TrimSpace(scope.ExternalKey)
 	if strings.HasPrefix(external, "season:") {
 		parts := strings.Split(external, ":")
 		if len(parts) == 2 {
 			if fid, err := strconv.ParseInt(parts[1], 10, 64); err == nil && fid > 0 {
-				return fid
+				return []int64{fid}
 			}
 		}
 		if len(parts) == 4 {
 			if fid, err := strconv.ParseInt(parts[1], 10, 64); err == nil && fid > 0 {
-				return fid
+				return []int64{fid}
 			}
 		}
 	}
-	return 0
+	return nil
+}
+
+// mergeBilibiliSeasonMeta 合并同一合集从不同收藏夹发现时带来的父夹信息，
+// 保留所有父夹 ID 供整来源清理判断，不让后发现的父夹覆盖先前的父夹。
+func mergeBilibiliSeasonMeta(prevMeta, nextMeta string) string {
+	prev := strings.TrimSpace(prevMeta)
+	next := strings.TrimSpace(nextMeta)
+	if prev == "" {
+		return next
+	}
+	if next == "" {
+		return prev
+	}
+	nextIDs := seasonParentIDsFromRawMeta(next)
+	if len(nextIDs) == 0 {
+		return prev
+	}
+	ids := make([]int64, 0)
+	seen := make(map[int64]bool)
+	for _, id := range append(seasonParentIDsFromRawMeta(prev), nextIDs...) {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return next
+	}
+	nextObj := make(map[string]interface{})
+	if json.Unmarshal([]byte(next), &nextObj) != nil || nextObj == nil {
+		return next
+	}
+	prevObj := make(map[string]interface{})
+	if json.Unmarshal([]byte(prev), &prevObj) == nil {
+		for key, value := range prevObj {
+			if _, exists := nextObj[key]; !exists {
+				nextObj[key] = value
+			}
+		}
+	}
+	nextObj["parentFolderIds"] = ids
+	if primary, ok := nextObj["parentFolderId"].(float64); !ok || primary <= 0 {
+		if primaryAlt, okAlt := nextObj["parentFolderID"].(float64); !okAlt || primaryAlt <= 0 {
+			nextObj["parentFolderId"] = ids[len(ids)-1]
+		}
+	}
+	merged, err := json.Marshal(nextObj)
+	if err != nil {
+		return next
+	}
+	return string(merged)
+}
+
+// mergeSeasonParentScope 把第二个收藏夹里发现的同一个合集父夹合并进已有范围。
+func (s *favoriteService) mergeSeasonParentScope(ctx context.Context, source, accountKey string, child model.FavoriteScope, now time.Time) {
+	if child.Kind != model.FavoriteScopeKindBilibiliSeason || strings.TrimSpace(child.Meta) == "" {
+		return
+	}
+	if len(seasonParentIDsFromRawMeta(child.Meta)) == 0 {
+		return
+	}
+	scopes, err := s.repo.ListScopes(ctx, source, accountKey)
+	if err != nil {
+		return
+	}
+	for _, existing := range scopes {
+		if existing.ScopeKey != child.ScopeKey || existing.Kind != model.FavoriteScopeKindBilibiliSeason {
+			continue
+		}
+		merged := mergeBilibiliSeasonMeta(existing.Meta, child.Meta)
+		if merged == strings.TrimSpace(existing.Meta) {
+			return
+		}
+		existing.Meta = merged
+		existing.UpdatedAt = now
+		_, _ = s.repo.UpsertScope(ctx, existing)
+		return
+	}
 }
 
 func bilibiliSeasonID(scope model.FavoriteScope) int64 {
@@ -641,6 +745,11 @@ func bilibiliSeasonID(scope model.FavoriteScope) int64 {
 		parts := strings.Split(external, ":")
 		if len(parts) == 2 {
 			if sid, err := strconv.ParseInt(parts[1], 10, 64); err == nil {
+				return sid
+			}
+		}
+		if len(parts) == 3 {
+			if sid, err := strconv.ParseInt(parts[2], 10, 64); err == nil {
 				return sid
 			}
 		}
@@ -678,10 +787,9 @@ func (s *favoriteService) syncScopeHead(
 			stored.Meta = prev.Meta
 		}
 		if stored.Kind == model.FavoriteScopeKindBilibiliSeason && strings.TrimSpace(scope.Meta) != "" {
-			var nextMeta bilibiliScopeMetaLite
-			if json.Unmarshal([]byte(scope.Meta), &nextMeta) == nil && (nextMeta.ParentID > 0 || nextMeta.ParentFID > 0) {
-				// 合集同时被收藏夹内页发现时补上父夹信息，供整来源清理判断父夹是否还在。
-				stored.Meta = scope.Meta
+			if len(seasonParentIDsFromRawMeta(scope.Meta)) > 0 {
+				// 合集同时被多个收藏夹内页发现时合并父夹信息，供整来源清理判断父夹是否还在。
+				stored.Meta = mergeBilibiliSeasonMeta(prev.Meta, scope.Meta)
 			}
 		}
 		if stored.Total == 0 {
@@ -711,6 +819,9 @@ func (s *favoriteService) syncScopeHead(
 		itemPrefix := ""
 		if sid := bilibiliSeasonID(stored); sid > 0 {
 			itemPrefix = fmt.Sprintf("season:%d:", sid)
+			// 合集范围与父收藏夹共用同一个收藏夹名；只能按合集条目 ID 前缀回填旧合集条目，
+			// 不能按父夹名把普通收藏夹条目误算进合集范围（否则会跳过合集首页并在清理时误删该条目）。
+			folder = ""
 		}
 		if folder != "" || itemPrefix != "" {
 			if n, err := s.repo.LinkLegacyItemsToScope(ctx, run.source, accountKey, stored.ScopeKey, folder, prefix, itemPrefix); err == nil {
@@ -860,6 +971,7 @@ func (s *favoriteService) syncScopeHead(
 			child.ExternalKey = external
 			child.ScopeKey = favoriteScopeKey(accountKey, child.Kind, external)
 			if seen[child.ScopeKey] {
+				s.mergeSeasonParentScope(ctx, run.source, accountKey, child, now)
 				continue
 			}
 			seen[child.ScopeKey] = true
@@ -1198,7 +1310,7 @@ func (s *favoriteService) LoadMoreScope(ctx context.Context, scopeID int64) (Fav
 		}
 		return FavoriteScopeLoadResult{}, err
 	}
-	_, keptIDs, err := run.upsertScopeItems(ctx, &scope, page.Items)
+	fresh, _, err := run.upsertScopeItems(ctx, &scope, page.Items)
 	if err != nil {
 		return FavoriteScopeLoadResult{}, fmt.Errorf("保存收藏失败: %w", err)
 	}
@@ -1219,7 +1331,7 @@ func (s *favoriteService) LoadMoreScope(ctx context.Context, scopeID int64) (Fav
 	}
 	// 与首页去重口径保持一致：只累计实际写入本范围的新条目（赞同列表重复项不算），
 	// 总数只作为上限夹取，不在结束时强行补成平台 total 造成虚高。
-	scope.Loaded += len(keptIDs)
+	scope.Loaded += fresh
 	if scope.Total > 0 && scope.Loaded > scope.Total {
 		scope.Loaded = scope.Total
 	}
@@ -1234,6 +1346,7 @@ func (s *favoriteService) LoadMoreScope(ctx context.Context, scopeID int64) (Fav
 	if err != nil {
 		return FavoriteScopeLoadResult{}, fmt.Errorf("保存分页进度失败: %w", err)
 	}
+	childWarnings := make([]string, 0)
 	// H1：收藏夹翻到第 2 页及以后才出现的合集（B站 media.type=21 被 Host 适配器剔进 Children）
 	// 也要在这里创建/同步子范围，并让其后继承的条目归属到子范围。
 	if len(page.Children) > 0 {
@@ -1253,6 +1366,7 @@ func (s *favoriteService) LoadMoreScope(ctx context.Context, scopeID int64) (Fav
 				child.ExternalKey = external
 				child.ScopeKey = favoriteScopeKey(scope.AccountKey, child.Kind, external)
 				if seen[child.ScopeKey] {
+					s.mergeSeasonParentScope(ctx, run.source, scope.AccountKey, child, now)
 					continue
 				}
 				seen[child.ScopeKey] = true
@@ -1276,6 +1390,7 @@ func (s *favoriteService) LoadMoreScope(ctx context.Context, scopeID int64) (Fav
 					childOutcome.Warnings = append(childOutcome.Warnings, fmt.Sprintf("合集「%s」：%v", child.Title, childErr))
 				}
 			}
+			childWarnings = append(childWarnings, childOutcome.Warnings...)
 		}
 	}
 	s.clearExpiredCooldown(ctx, scope.Source)
@@ -1291,5 +1406,6 @@ func (s *favoriteService) LoadMoreScope(ctx context.Context, scopeID int64) (Fav
 		Added:     run.added,
 		Updated:   run.updated,
 		Remaining: remainingFromScopes(allScopes),
+		Warnings:  childWarnings,
 	}, nil
 }

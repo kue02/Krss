@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { FavoriteItem, FavoriteScopeProgress } from "@/types/favorites";
 
 const mockState = vi.hoisted(() => ({
@@ -274,6 +274,83 @@ describe("FavoritesList 渐进式加载", () => {
     fireEvent.scroll(window);
     triggerIntersection(loader, true);
     expect(mockState.loadMoreScope).toHaveBeenCalledTimes(2);
+  });
+
+  it("点击按钮或指针落在按钮上不会武装滚轮自动续拉", async () => {
+    setQuery(makeScope());
+    render(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(mockState.loadMoreScope).toHaveBeenCalledTimes(1));
+    const loader = screen.getByTestId("favorites-scope-loader");
+    const button = screen.getByTestId("favorites-scope-load-button");
+    fireEvent.pointerDown(button);
+    triggerIntersection(loader, true);
+    expect(mockState.loadMoreScope).toHaveBeenCalledTimes(1);
+  });
+
+  it("续拉进行中忽略滚轮，避免加载期间多余的滚动在挂载观察器后立刻多拉一页", async () => {
+    let resolveLoad: (value: unknown) => void = () => {};
+    mockState.loadMoreScope.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveLoad = resolve;
+      }),
+    );
+    setQuery(makeScope());
+    render(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(mockState.loadMoreScope).toHaveBeenCalledTimes(1));
+    const loader = screen.getByTestId("favorites-scope-loader");
+    fireEvent.wheel(window);
+    triggerIntersection(loader, true);
+    expect(mockState.loadMoreScope).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      resolveLoad({
+        scope: makeScope({ loaded: 40 }),
+        added: 20,
+        updated: 0,
+        remaining: 5,
+      });
+    });
+    await waitFor(() =>
+      expect(mockState.showToast).toHaveBeenCalledWith(
+        expect.stringContaining("favorites.scope_loaded"),
+      ),
+    );
+    triggerIntersection(loader, true);
+    expect(mockState.loadMoreScope).toHaveBeenCalledTimes(1);
+  });
+
+  it("子合集同步产生告警时展示本地化提示，不透传后端中文", async () => {
+    setQuery(makeScope());
+    mockState.loadMoreScope.mockResolvedValueOnce({
+      scope: makeScope({ loaded: 40 }),
+      added: 0,
+      updated: 0,
+      remaining: 5,
+      warnings: ["合集「合集一」：平台接口失败"],
+    });
+    render(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(mockState.showToast).toHaveBeenCalledWith(
+        "favorites.scope_partial_warning",
+      );
+    });
   });
 
   it("续拉失败返回 429 冷却时提示本地化冷却文案，不透传后端中文 message", async () => {

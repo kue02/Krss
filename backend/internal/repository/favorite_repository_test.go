@@ -171,3 +171,27 @@ func TestFavoriteRepository_FolderFilterAndFacetsAreSiteBound(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []repository.FavoriteFolderCount{{Source: "bilibili", Folder: "猫猫", Count: 2}}, byAccount)
 }
+
+func TestFavoriteRepository_DeleteScopesCleansScopeItemLinks(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := repository.NewFavoriteRepository(db)
+	now := time.Now().UTC()
+
+	require.NoError(t, repo.UpsertMany(ctx, []model.Favorite{{
+		Source: "bilibili", SourceItemID: "scope-item-1", Title: "A",
+		URL: "https://example.com/scope-item-1", SavedAt: now,
+	}}))
+	saved, err := repo.UpsertScope(ctx, model.FavoriteScope{
+		ScopeKey: "ck|bilibili_folder|folder:101", Source: "bilibili", AccountKey: "ck",
+		Kind: model.FavoriteScopeKindBilibiliFolder, ExternalKey: "folder:101",
+		Folder: "学习", Title: "学习", Total: 1, Loaded: 1, UpdatedAt: now,
+	})
+	require.NoError(t, err)
+	require.NoError(t, repo.AddScopeLinks(ctx, "bilibili", saved.ScopeKey, []string{"scope-item-1"}))
+	require.NoError(t, repo.DeleteScopes(ctx, []int64{saved.ID}))
+
+	var links int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM favorite_scope_items WHERE scope_key = ?`, saved.ScopeKey).Scan(&links))
+	require.Zero(t, links, "删除范围时同步清理归属表，避免悬挂归属保护条目")
+}

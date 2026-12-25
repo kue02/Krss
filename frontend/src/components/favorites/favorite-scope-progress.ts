@@ -163,11 +163,12 @@ export function scopeLoadErrorDescriptor(
   if (/风控|rate limit|HTTP\s*(412|403)/i.test(message)) {
     return { key: "scope_error_risk" };
   }
-  if (/范围不存在|账号|不存在|not found/i.test(message)) {
-    return { key: "scope_error_not_found" };
-  }
+  // 登录失效文案常同时提到「账号」（如「无法读取知乎账号信息，请重新登录」），必须先判登录。
   if (/登录|Cookie|cookie/i.test(message)) {
     return { key: "scope_error_login" };
+  }
+  if (/范围不存在|账号|不存在|not found/i.test(message)) {
+    return { key: "scope_error_not_found" };
   }
   return { key: "scope_error_generic" };
 }

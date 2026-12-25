@@ -50,6 +50,7 @@ type FavoriteScopeLoadResult struct {
 	Added     int                   `json:"added"`
 	Updated   int                   `json:"updated"`
 	Remaining int                   `json:"remaining,omitempty"`
+	Warnings  []string              `json:"warnings,omitempty"`
 }
 
 // FavoriteAccountInfo 来源下的一个账号（系统 Cookie 账号或 RSSHub 公开主页），

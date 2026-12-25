@@ -207,10 +207,14 @@ export function FavoritesList({
 
   const handleLoadScope = useCallback(
     async (scope: FavoriteScopeProgress) => {
-      if (scopeLoading) return;
+      if (scopeLoading || scopeLoadingRef.current) return;
+      // 同步锁在首个 await 前置位，避免 mutateAsync 触发重渲染前的一帧内滚轮再次武装自动续拉。
+      scopeLoadingRef.current = true;
       try {
         const result = await loadMoreScope(scope.id);
-        if (result.added > 0) {
+        if (result.warnings && result.warnings.length > 0) {
+          showToast(t("favorites.scope_partial_warning"));
+        } else if (result.added > 0) {
           showToast(t("favorites.scope_loaded", { count: result.added }));
         }
       } catch (error) {
@@ -225,6 +229,8 @@ export function FavoritesList({
               })
             : t(`favorites.${descriptor.key}`),
         );
+      } finally {
+        scopeLoadingRef.current = false;
       }
     },
     [loadMoreScope, scopeLoading, t],
@@ -272,10 +278,6 @@ export function FavoritesList({
     }, 30_000);
     return () => window.clearInterval(timer);
   }, [selectedScopeSummary.cooldownUntil]);
-
-  useEffect(() => {
-    scopeLoadingRef.current = scopeLoading;
-  }, [scopeLoading]);
 
   // 只有用户主动滚动（滚轮、触摸滑动、键盘翻页或拖动滚动条）才允许滚到底自动续拉一页；
   // 用 scroll 事件会被浏览器内容插入时的滚动锚定再次触发，导致点一次按钮连拉多页。

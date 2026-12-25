@@ -245,6 +245,89 @@ func TestFavoriteService_LoadMoreScopeCreatesChildSeasonAndCleanupHandlesParent(
 	require.Zero(t, total)
 }
 
+func TestFavoriteService_LegacyFolderItemNotLinkedToChildSeason(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+	account, err := credService.AddCookie(ctx, "bilibili", "主号", "SESSDATA=first")
+	require.NoError(t, err)
+
+	st := &fakeBiliProgressiveState{
+		folders: []map[string]any{{"id": 101, "title": "学习", "media_count": 25}},
+		folderPage: func(folderID int64, pn int) ([]map[string]any, bool) {
+			if folderID != 101 {
+				return nil, false
+			}
+			if pn == 1 {
+				items := make([]map[string]any, 0, 20)
+				for i := int64(1); i <= 20; i++ {
+					items = append(items, folderMediaJSON(i))
+				}
+				return items, true
+			}
+			items := make([]map[string]any, 0, 5)
+			for i := int64(21); i <= 24; i++ {
+				items = append(items, folderMediaJSON(i))
+			}
+			items = append(items, map[string]any{
+				"id": 301, "type": 21, "title": "合集一",
+				"upper": map[string]any{"mid": 66, "name": "合集UP"}, "fav_time": int64(1700000800),
+			})
+			return items, false
+		},
+		seasonArchives: map[int64][]map[string]any{
+			301: {{
+				"aid": 901, "bvid": "BV901", "title": "合集视频",
+				"pic": "https://i0.hdslb.com/901.jpg", "pubdate": int64(1700000700),
+				"owner": map[string]any{"mid": 66, "name": "合集UP"},
+			}},
+		},
+	}
+	server := newFakeBiliProgressiveServer(t, st)
+	defer server.Close()
+
+	// 旧库「学习」收藏夹里有一条普通视频（无 scope_key），与稍后发现的新合集共用父收藏夹名。
+	_, err = db.Exec(`
+		INSERT INTO favorites (id, source, source_item_id, title, url, cover_url, summary, content, folder, kind, kind_source, saved_at, source_meta, created_at, updated_at)
+		VALUES (900, 'bilibili', '101:9:900', '旧普通视频', 'https://www.bilibili.com/video/BV900', '', '', '', '学习', 'video', 'auto', '2026-01-01T00:00:00Z', '{}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+	`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO favorite_accounts (favorite_id, account_key, source, created_at) VALUES (900, ?, 'bilibili', '2026-01-01T00:00:00Z')`, account.ID)
+	require.NoError(t, err)
+
+	svc := service.NewFavoriteService(favRepo, settingsRepo, credService, nil).
+		WithHTTPClient(server.Client()).
+		WithRequestDelay(0).
+		WithAdapter(service.NewBilibiliFavoriteAdapter(server.URL).WithRequestDelay(0))
+	first, err := svc.Sync(ctx, "bilibili")
+	require.NoError(t, err)
+	require.Empty(t, first[0].Error)
+
+	scopes, err := favRepo.ListScopes(ctx, "bilibili", account.ID)
+	require.NoError(t, err)
+	require.Len(t, scopes, 1)
+	more, err := svc.LoadMoreScope(ctx, scopes[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, 5, more.Added, "第 2 页 4 个视频 + 合集子范围 1 个视频（合集首页确实被拉取，而非误用旧普通视频充当已完整）")
+
+	scopes, err = favRepo.ListScopes(ctx, "bilibili", account.ID)
+	require.NoError(t, err)
+	var child model.FavoriteScope
+	for _, item := range scopes {
+		if item.Kind == model.FavoriteScopeKindBilibiliSeason {
+			child = item
+		}
+	}
+	require.NotZero(t, child.ID)
+	require.Equal(t, "season:66:301", child.ExternalKey)
+	require.Equal(t, 1, child.Loaded)
+	var mislinked int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM favorite_scope_items WHERE favorite_id = 900 AND scope_key = ?`, child.ScopeKey).Scan(&mislinked))
+	require.Zero(t, mislinked, "旧普通收藏夹条目不能被误关联到合集范围")
+}
+
 func TestFavoriteService_HeadCompletePageCleansCancelledItemsEvenWhenResuming(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := context.Background()
@@ -726,4 +809,99 @@ func TestFavoriteService_ZhihuVotedAndSegmentsCursorLoadMore(t *testing.T) {
 	require.Equal(t, 1, page.Added)
 	require.Equal(t, 21, page.Scope.Loaded)
 	require.False(t, page.Scope.HasMore)
+}
+
+func TestFavoriteService_SeasonKeptWhileAnyParentFolderRemains(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+	account, err := credService.AddCookie(ctx, "bilibili", "主号", "SESSDATA=first")
+	require.NoError(t, err)
+
+	st := &fakeBiliProgressiveState{
+		folders: []map[string]any{
+			{"id": 101, "title": "学习", "media_count": 21},
+			{"id": 102, "title": "工作", "media_count": 21},
+		},
+		folderPage: func(folderID int64, pn int) ([]map[string]any, bool) {
+			if folderID != 101 && folderID != 102 {
+				return nil, false
+			}
+			if pn == 1 {
+				items := make([]map[string]any, 0, 20)
+				base := folderID * 1000
+				for i := int64(1); i <= 20; i++ {
+					items = append(items, folderMediaJSON(base+i))
+				}
+				return items, true
+			}
+			return []map[string]any{{
+				"id": 301, "type": 21, "title": "合集一",
+				"upper": map[string]any{"mid": 66, "name": "合集UP"}, "fav_time": int64(1700000800),
+			}}, false
+		},
+		seasonArchives: map[int64][]map[string]any{
+			301: {{
+				"aid": 901, "bvid": "BV901", "title": "合集视频",
+				"pic": "https://i0.hdslb.com/901.jpg", "pubdate": int64(1700000700),
+				"owner": map[string]any{"mid": 66, "name": "合集UP"},
+			}},
+		},
+	}
+	server := newFakeBiliProgressiveServer(t, st)
+	defer server.Close()
+
+	svc := service.NewFavoriteService(favRepo, settingsRepo, credService, nil).
+		WithHTTPClient(server.Client()).
+		WithRequestDelay(0).
+		WithAdapter(service.NewBilibiliFavoriteAdapter(server.URL).WithRequestDelay(0))
+	_, err = svc.Sync(ctx, "bilibili")
+	require.NoError(t, err)
+
+	scopes, err := favRepo.ListScopes(ctx, "bilibili", account.ID)
+	require.NoError(t, err)
+	require.Len(t, scopes, 2)
+	var folder101, folder102 model.FavoriteScope
+	for _, sc := range scopes {
+		switch sc.ExternalKey {
+		case "folder:owned:101":
+			folder101 = sc
+		case "folder:owned:102":
+			folder102 = sc
+		}
+	}
+	require.NotZero(t, folder101.ID)
+	require.NotZero(t, folder102.ID)
+
+	_, err = svc.LoadMoreScope(ctx, folder101.ID)
+	require.NoError(t, err)
+	_, err = svc.LoadMoreScope(ctx, folder102.ID)
+	require.NoError(t, err)
+
+	scopes, err = favRepo.ListScopes(ctx, "bilibili", account.ID)
+	require.NoError(t, err)
+	var child model.FavoriteScope
+	for _, sc := range scopes {
+		if sc.Kind == model.FavoriteScopeKindBilibiliSeason {
+			child = sc
+		}
+	}
+	require.NotZero(t, child.ID)
+	require.Contains(t, child.Meta, `"parentFolderIds":[101,102]`, "同一合集出现在两个收藏夹时记录全部父夹")
+
+	// 删除收藏夹 101，合集仍属于收藏夹 102（只在第 2 页出现，本次同步首页没碰到它）。
+	st.setFolders([]map[string]any{{"id": 102, "title": "工作", "media_count": 21}})
+	_, err = svc.Sync(ctx, "bilibili")
+	require.NoError(t, err)
+	scopes, err = favRepo.ListScopes(ctx, "bilibili", account.ID)
+	require.NoError(t, err)
+	kept := false
+	for _, sc := range scopes {
+		if sc.ScopeKey == child.ScopeKey {
+			kept = true
+		}
+	}
+	require.True(t, kept, "仍有父收藏夹存在时不能级联清理合集范围")
 }

@@ -2490,6 +2490,7 @@
     "scope_error_risk": "平台触发风控，已暂停加载，请稍后再试",
     "scope_error_not_found": "该收藏夹已不存在，或对应账号需要重新配置",
     "scope_error_login": "登录状态已失效，请重新登录 / 配置账号后再试",
+    "scope_partial_warning": "部分合集同步失败，稍后可重试",
     "scope_error_generic": "加载更多失败，请稍后重试"
   }
 }

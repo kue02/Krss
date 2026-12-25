@@ -70,6 +70,7 @@ export interface FavoriteScopeLoadResult {
   added: number;
   updated: number;
   remaining?: number;
+  warnings?: string[];
 }
 
 export interface FavoriteListResponse {

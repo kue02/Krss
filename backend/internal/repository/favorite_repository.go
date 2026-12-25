@@ -755,14 +755,37 @@ func (r *favoriteRepository) DeleteScopes(ctx context.Context, ids []int64) erro
 	if err != nil {
 		return fmt.Errorf("encode favorite scope ids: %w", err)
 	}
-	if _, err := r.db.ExecContext(ctx, `DELETE FROM favorite_scopes WHERE id IN (SELECT value FROM json_each(?))`, string(payload)); err != nil {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete favorite scopes: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM favorite_scope_items
+		WHERE EXISTS (
+			SELECT 1 FROM favorite_scopes s
+			WHERE s.id IN (SELECT value FROM json_each(?))
+			  AND s.source = favorite_scope_items.source
+			  AND s.scope_key = favorite_scope_items.scope_key
+		)
+	`, string(payload)); err != nil {
+		return fmt.Errorf("delete favorite scope item links: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM favorite_scopes WHERE id IN (SELECT value FROM json_each(?))`, string(payload)); err != nil {
 		return fmt.Errorf("delete favorite scopes: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete favorite scopes: %w", err)
 	}
 	return nil
 }
 
-func (r *favoriteRepository) scopeCandidateIDs(ctx context.Context, source, scopeKey string) ([]int64, error) {
-	rows, err := r.db.QueryContext(ctx, `
+type favoriteQueryer interface {
+	QueryContext(ctx context.Context, query string, args ...interface{}) (*sql.Rows, error)
+}
+
+func (r *favoriteRepository) scopeCandidateIDs(ctx context.Context, q favoriteQueryer, source, scopeKey string) ([]int64, error) {
+	rows, err := q.QueryContext(ctx, `
 		SELECT id FROM favorites
 		WHERE source = ?
 		  AND (
@@ -852,7 +875,7 @@ func (r *favoriteRepository) DeleteFavoritesForScope(ctx context.Context, source
 		return 0, fmt.Errorf("begin delete favorites for scope: %w", err)
 	}
 	defer tx.Rollback()
-	candidates, err := r.scopeCandidateIDs(ctx, source, scopeKey)
+	candidates, err := r.scopeCandidateIDs(ctx, tx, source, scopeKey)
 	if err != nil {
 		return 0, err
 	}

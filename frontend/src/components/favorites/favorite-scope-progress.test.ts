@@ -164,6 +164,9 @@ describe("favorite-scope-progress 收藏夹进度", () => {
     expect(scopeLoadErrorDescriptor("B站 Cookie 未登录或已过期")).toEqual({
       key: "scope_error_login",
     });
+    expect(
+      scopeLoadErrorDescriptor("无法读取知乎账号信息，请重新登录"),
+    ).toEqual({ key: "scope_error_login" });
     expect(scopeLoadErrorDescriptor("network error")).toEqual({
       key: "scope_error_generic",
     });
