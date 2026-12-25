@@ -243,6 +243,12 @@ describe("视频小窗 store 状态机", () => {
     expect(state.muted).toBe(true);
     expect(state.volume).toBeCloseTo(0.4);
 
+    // 音量拖到 0（未静音）也如实保留，不能被归一成满音量。
+    useVideoPlayerStore.getState().reportVolume(false, 0);
+    state = useVideoPlayerStore.getState();
+    expect(state.muted).toBe(false);
+    expect(state.volume).toBe(0);
+
     useVideoPlayerStore.getState().close();
     state = useVideoPlayerStore.getState();
     expect(state.muted).toBe(false);

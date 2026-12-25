@@ -249,7 +249,7 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
   reportVolume: (muted, volume) => {
     set({
       muted,
-      volume: Number.isFinite(volume) && volume > 0 ? Math.min(1, volume) : 1,
+      volume: Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1,
     });
   },
 
