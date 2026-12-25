@@ -121,10 +121,11 @@ var ttsAudioFormats = map[string]struct{}{
 	"flac": {},
 }
 
-// SynthesizeSpeech 把文本转成语音：用已配置的 AI 提供商打 OpenAI 兼容的
-// {baseURL}/audio/speech，然后把音频字节原样回给客户端。
+// SynthesizeSpeech 把文本转成语音。按上游配置选路径：
+//   - Realtime API（OpenAI 官方端点或 gpt-realtime 模型）：WebSocket 收 PCM 逐段拼回，封装 WAV；
+//   - 其余 OpenAI 兼容服务：打 {baseURL}/audio/speech，音频字节原样回给客户端。
 //
-// 成功时复制上游的 Content-Type 与字节；上游非 2xx 一律映射为 502（绝不 200 空音频）。
+// 成功时复制上游的 Content-Type 与字节；上游非 2xx / Realtime 错误一律映射为 502（绝不 200 空音频）。
 //
 // @Summary Synthesize speech
 // @Description Proxy text to the configured OpenAI-compatible /audio/speech upstream and stream the audio back.
@@ -178,15 +179,32 @@ func (h *AIHandler) SynthesizeSpeech(c echo.Context) error {
 		voice = cfg.Voice
 	}
 
+	useRealtime, upstreamModel := service.RouteTTS(cfg.BaseURL, model)
+	if useRealtime {
+		// Realtime 只输出 PCM，后端封装 WAV；请求 format 在此路径忽略（仍先按原规则校验合法性）。
+		format = "wav"
+	}
+
 	cache := h.ttsCacheStore()
-	cacheKey := ttsCacheKey(cfg.BaseURL, model, voice, format, req.Speed, text)
+	cacheKey := ttsCacheKey(cfg.BaseURL, upstreamModel, voice, format, req.Speed, text)
 	if audio, cachedType, ok := cache.get(cacheKey); ok {
 		c.Response().Header().Set("X-TTS-Cached", "true")
 		return c.Blob(http.StatusOK, cachedType, audio)
 	}
 
+	if useRealtime {
+		audio, err := synthesizeRealtime(ctx, cfg, upstreamModel, voice, text, req.Speed)
+		if err != nil {
+			logger.Warn("tts realtime synthesis failed", "module", "handler", "action", "synthesize", "resource", "ai", "result", "failed", "error", err)
+			return c.JSON(http.StatusBadGateway, errorResponse{Error: "text-to-speech upstream error: " + err.Error()})
+		}
+		cache.put(cacheKey, audio, "audio/wav")
+		c.Response().Header().Set("X-TTS-Cached", "false")
+		return c.Blob(http.StatusOK, "audio/wav", audio)
+	}
+
 	bodyBytes, err := json.Marshal(upstreamSpeechRequest{
-		Model:          model,
+		Model:          upstreamModel,
 		Input:          text,
 		Voice:          voice,
 		Speed:          req.Speed,

@@ -10,6 +10,7 @@ import {
   listVoices,
 } from "@/lib/speech/browser-speech-engine";
 import { SPEECH_RATES as RATE_VALUES } from "@/lib/speech/rate";
+import { defaultTTSModelForBaseUrl } from "@/lib/speech/tts-defaults";
 
 
 /**
@@ -35,6 +36,8 @@ export function SpeechSettings() {
 
   const [voices, setVoices] = useState(() => listVoices());
   const [providers, setProviders] = useState<AIProviderConfig[]>([]);
+  // 当前使用中 AI 服务商的 baseUrl；未指定 TTS 服务商时按它推断缺省模型。
+  const [currentBaseUrl, setCurrentBaseUrl] = useState("");
 
   // 拉 AI 服务商列表，供云端 TTS 选择（不阻塞设置页渲染，失败就只留「跟随」）。
   useEffect(() => {
@@ -42,6 +45,7 @@ export function SpeechSettings() {
     getAISettings()
       .then((data) => {
         if (!alive) return;
+        setCurrentBaseUrl(data.baseUrl);
         const list =
           data.providers && data.providers.length > 0
             ? data.providers
@@ -101,6 +105,8 @@ export function SpeechSettings() {
   );
 
   const selectedProvider = providers.find((item) => item.id === ttsProviderId);
+  // 实际生效的上游 baseURL：指定了 TTS 服务商用它，否则跟随当前 AI 服务商。
+  const effectiveBaseUrl = selectedProvider?.baseUrl || currentBaseUrl;
 
   const voiceOptions = useMemo(
     () => [
@@ -177,7 +183,7 @@ export function SpeechSettings() {
                 className="w-56"
                 aria-label={t("settings.tts_cloud_model")}
                 value={ttsCloudModel}
-                placeholder={selectedProvider?.model || "tts-1"}
+                placeholder={defaultTTSModelForBaseUrl(effectiveBaseUrl)}
                 onChange={(e) => setUISetting("ttsCloudModel", e.target.value)}
               />
             </div>
