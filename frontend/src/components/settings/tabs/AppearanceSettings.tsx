@@ -1074,7 +1074,7 @@ export function AppearanceSettings() {
     <div className="space-y-4">
       {/* 第二批：外观拆成 主题 / 阅读 / 视图 三个子标签，顶部全宽分段切换 */}
       <div
-        className="sticky top-0 z-20 -mx-6 -mt-4 -mb-1 border-b border-border/50 bg-overlay px-6 pb-3 pt-3 max-sm:-mx-4 max-sm:px-4 max-sm:bg-background"
+        className="sticky top-0 z-20 -mx-6 -mt-4 -mb-1 border-b border-border/50 bg-overlay px-6 pb-3 pt-3 before:pointer-events-none before:absolute before:inset-x-0 before:-top-4 before:h-4 before:bg-overlay before:content-[''] max-sm:-mx-4 max-sm:px-4 max-sm:bg-background max-sm:before:bg-background"
         data-testid="appearance-subtabs"
       >
         <SegmentedControl
