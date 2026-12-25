@@ -959,6 +959,14 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(
       within(modal).getByText("appearance_reading.entry_toolbar_reset"),
     ).toBeTruthy();
+    // 11 项都在，且每一项都保留「工具栏 / 更多 / 隐藏」三档去向
+    const placementControls = modal.querySelectorAll("[data-value]");
+    expect(placementControls).toHaveLength(11);
+    for (const control of placementControls) {
+      expect(within(control as HTMLElement).getByText("toolbar")).toBeTruthy();
+      expect(within(control as HTMLElement).getByText("more")).toBeTruthy();
+      expect(within(control as HTMLElement).getByText("hidden")).toBeTruthy();
+    }
     fireEvent.click(screen.getByRole("button", { name: "actions.close" }));
     expect(screen.queryByTestId("appearance-toolbar-modal")).toBeNull();
   });
