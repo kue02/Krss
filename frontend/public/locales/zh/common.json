@@ -167,6 +167,8 @@
     "folders": "文件夹",
     "ai": "AI",
     "advanced": "高级",
+    "advanced_summary": "导出目录 · 备用 User-Agent",
+    "advanced_count": "{{count}} 项",
     "nav_group_preferences": "偏好",
     "nav_group_content": "内容",
     "nav_group_system": "系统",
