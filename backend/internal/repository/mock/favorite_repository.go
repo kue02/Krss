@@ -57,6 +57,20 @@ func (mr *MockFavoriteRepositoryMockRecorder) AddAccountLinks(ctx, source, accou
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddAccountLinks", reflect.TypeOf((*MockFavoriteRepository)(nil).AddAccountLinks), ctx, source, accountKey, itemIDs)
 }
 
+// AddScopeLinks mocks base method.
+func (m *MockFavoriteRepository) AddScopeLinks(ctx context.Context, source, scopeKey string, itemIDs []string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AddScopeLinks", ctx, source, scopeKey, itemIDs)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// AddScopeLinks indicates an expected call of AddScopeLinks.
+func (mr *MockFavoriteRepositoryMockRecorder) AddScopeLinks(ctx, source, scopeKey, itemIDs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddScopeLinks", reflect.TypeOf((*MockFavoriteRepository)(nil).AddScopeLinks), ctx, source, scopeKey, itemIDs)
+}
+
 // CountByAccount mocks base method.
 func (m *MockFavoriteRepository) CountByAccount(ctx context.Context) (map[string]int64, error) {
 	m.ctrl.T.Helper()
@@ -248,6 +262,21 @@ func (m *MockFavoriteRepository) GetScopeByID(ctx context.Context, id int64) (mo
 func (mr *MockFavoriteRepositoryMockRecorder) GetScopeByID(ctx, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetScopeByID", reflect.TypeOf((*MockFavoriteRepository)(nil).GetScopeByID), ctx, id)
+}
+
+// LinkLegacyItemsToScope mocks base method.
+func (m *MockFavoriteRepository) LinkLegacyItemsToScope(ctx context.Context, source, accountKey, scopeKey, folder string, folderPrefix bool, sourceItemPrefix string) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LinkLegacyItemsToScope", ctx, source, accountKey, scopeKey, folder, folderPrefix, sourceItemPrefix)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// LinkLegacyItemsToScope indicates an expected call of LinkLegacyItemsToScope.
+func (mr *MockFavoriteRepositoryMockRecorder) LinkLegacyItemsToScope(ctx, source, accountKey, scopeKey, folder, folderPrefix, sourceItemPrefix any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LinkLegacyItemsToScope", reflect.TypeOf((*MockFavoriteRepository)(nil).LinkLegacyItemsToScope), ctx, source, accountKey, scopeKey, folder, folderPrefix, sourceItemPrefix)
 }
 
 // List mocks base method.

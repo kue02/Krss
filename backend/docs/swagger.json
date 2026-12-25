@@ -967,6 +967,56 @@
                 }
             }
         },
+        "/api/favorites/scopes/{id}/load-more": {
+            "post": {
+                "description": "按持久化分页游标拉取收藏夹/列表下一页并入库；平台风控冷却中返回 429。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "收藏"
+                ],
+                "summary": "继续加载收藏范围下一页",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "收藏范围 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.FavoriteScopeLoadResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/api/feeds/merge-preview": {
             "get": {
                 "description": "Preview merging a subscription into the one that already owns the target URL",
@@ -10679,6 +10729,64 @@
                     "type": "string"
                 },
                 "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.FavoriteScopeLoadResult": {
+            "type": "object",
+            "properties": {
+                "added": {
+                    "type": "integer"
+                },
+                "remaining": {
+                    "type": "integer"
+                },
+                "scope": {
+                    "$ref": "#/definitions/krss_backend_internal_service.FavoriteScopeProgress"
+                },
+                "updated": {
+                    "type": "integer"
+                }
+            }
+        },
+        "krss_backend_internal_service.FavoriteScopeProgress": {
+            "type": "object",
+            "properties": {
+                "account": {
+                    "type": "string"
+                },
+                "cooldownUntil": {
+                    "type": "string"
+                },
+                "folder": {
+                    "type": "string"
+                },
+                "hasMore": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "lastError": {
+                    "type": "string"
+                },
+                "loaded": {
+                    "type": "integer"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "total": {
+                    "type": "integer"
+                },
+                "updatedAt": {
                     "type": "string"
                 }
             }

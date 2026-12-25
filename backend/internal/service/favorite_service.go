@@ -79,12 +79,12 @@ type FavoriteSourceStatus struct {
 }
 
 type FavoriteSyncResult struct {
-	Source    string   `json:"source"`
-	Added     int      `json:"added"`
-	Updated   int      `json:"updated"`
-	Removed   int      `json:"removed"`
-	Total     int      `json:"total"`
-	Truncated bool     `json:"truncated"`
+	Source    string `json:"source"`
+	Added     int    `json:"added"`
+	Updated   int    `json:"updated"`
+	Removed   int    `json:"removed"`
+	Total     int    `json:"total"`
+	Truncated bool   `json:"truncated"`
 	// Remaining 渐进式同步后，平台侧还有多少条尚未加载（总数已知的范围之和）。
 	Remaining int      `json:"remaining,omitempty"`
 	Warnings  []string `json:"warnings,omitempty"`
@@ -206,27 +206,32 @@ func NewFavoriteService(
 	clientFactory *network.ClientFactory,
 ) *favoriteService {
 	s := &favoriteService{
-		repo:            repo,
-		settings:        settings,
-		creds:           creds,
-		clientFactory:   clientFactory,
-		adapters:        make(map[string]FavoriteSourceAdapter),
-		now:             func() time.Time { return time.Now().UTC() },
-		zhihuContentAPI: "https://www.zhihu.com",
-		bilibiliAPIBase: "https://api.bilibili.com",
-		zhihuAPIBase:    "https://www.zhihu.com",
+		repo:             repo,
+		settings:         settings,
+		creds:            creds,
+		clientFactory:    clientFactory,
+		adapters:         make(map[string]FavoriteSourceAdapter),
+		now:              func() time.Time { return time.Now().UTC() },
+		zhihuContentAPI:  "https://www.zhihu.com",
+		bilibiliAPIBase:  "https://api.bilibili.com",
+		zhihuAPIBase:     "https://www.zhihu.com",
 		cooldownDuration: 15 * time.Minute,
 	}
 	biliAdapter := NewBilibiliFavoriteAdapter("")
+	zhihuAdapter := NewZhihuFavoriteAdapter("")
 	if clientFactory == nil {
 		// 纯 RSSHub / 单测环境不启用默认节流，避免拖慢既有用例；生产配了网络工厂才节流。
+		s.requestDelay = 0
 		biliAdapter.WithRequestDelay(0)
+		zhihuAdapter.WithRequestDelay(0)
 	} else {
 		s.requestDelay = 200 * time.Millisecond
+		biliAdapter.WithRequestDelay(s.requestDelay)
+		zhihuAdapter.WithRequestDelay(s.requestDelay)
 	}
 	for _, adapter := range []FavoriteSourceAdapter{
 		biliAdapter,
-		NewZhihuFavoriteAdapter(""),
+		zhihuAdapter,
 		NewXFavoriteAdapter(""),
 	} {
 		s.adapters[adapter.ID()] = adapter
@@ -234,12 +239,15 @@ func NewFavoriteService(
 	return s
 }
 
-// WithRequestDelay 测试用：覆盖渐进式同步（含 B站公开收藏夹）的请求间隔，传 0 关闭。
+// WithRequestDelay 测试用：统一覆盖渐进式同步（B站登录/公开、知乎）的请求间隔，传 0 关闭。
 func (s *favoriteService) WithRequestDelay(delay time.Duration) *favoriteService {
 	s.requestDelay = delay
 	for _, adapter := range s.adapters {
-		if bili, ok := adapter.(*bilibiliFavoriteAdapter); ok {
-			bili.WithRequestDelay(delay)
+		switch a := adapter.(type) {
+		case *bilibiliFavoriteAdapter:
+			a.WithRequestDelay(delay)
+		case *zhihuFavoriteAdapter:
+			a.WithRequestDelay(delay)
 		}
 	}
 	return s

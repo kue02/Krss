@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Filter,
@@ -27,6 +27,7 @@ import {
 import {
   cooldownMinutes,
   folderProgressLabel,
+  hidesScopeTotal,
   scopesForFolder,
   summarizeScopes,
 } from "./favorite-scope-progress";
@@ -116,10 +117,14 @@ function FavoriteSourceRow({
             data-testid="favorites-sidebar-source-toggle"
             aria-expanded={open}
             aria-label={filter.label}
-            tabIndex={-1}
             onClick={(event) => {
               event.stopPropagation();
               toggle();
+            }}
+            onKeyDown={(event) => {
+              // 键盘 Enter/Space 由原生 button 触发 onClick；只阻止冒泡到父级来源行，
+              // 避免展开账号时顺带把来源筛选也切了。
+              event.stopPropagation();
             }}
             className={cn(
               "flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground",
@@ -237,6 +242,21 @@ export function FavoritesSidebarFilters({
     "favorites-folders-open",
     true,
   );
+  const [cooldownNow, setCooldownNow] = useState(() => Date.now());
+  const hasFutureCooldown = scopes.some(
+    (scope) =>
+      Boolean(scope.cooldownUntil) &&
+      new Date(scope.cooldownUntil!).getTime() > cooldownNow,
+  );
+  // 侧栏没有独立的列表刷新：存在未来冷却时每 30 秒对齐当前时间，
+  // 冷却到期后琥珀色自动褪去。
+  useEffect(() => {
+    if (!hasFutureCooldown) return;
+    const timer = window.setInterval(() => {
+      setCooldownNow(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [hasFutureCooldown]);
 
   const totalAll = loaded ? total : fallbackTotal;
   const hasActiveFilter =
@@ -390,9 +410,12 @@ export function FavoritesSidebarFilters({
                     const active =
                       folder?.source === item.source &&
                       folder.folder === item.folder;
-                    const summary = summarizeScopes(
-                      scopesForFolder(scopes, item.source, item.folder),
+                    const matchedScopes = scopesForFolder(
+                      scopes,
+                      item.source,
+                      item.folder,
                     );
+                    const summary = summarizeScopes(matchedScopes);
                     // 冷却只标记还有更多可拉的收藏夹；已加载完的收藏夹不变成琥珀色。
                     const cooling =
                       summary.hasMore &&
@@ -400,6 +423,7 @@ export function FavoritesSidebarFilters({
                     const progressLabel = folderProgressLabel(
                       item.count,
                       summary,
+                      hidesScopeTotal(matchedScopes, item.folder),
                     );
                     return (
                       <button

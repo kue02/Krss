@@ -2684,6 +2684,44 @@ definitions:
       name:
         type: string
     type: object
+  krss_backend_internal_service.FavoriteScopeLoadResult:
+    properties:
+      added:
+        type: integer
+      remaining:
+        type: integer
+      scope:
+        $ref: '#/definitions/krss_backend_internal_service.FavoriteScopeProgress'
+      updated:
+        type: integer
+    type: object
+  krss_backend_internal_service.FavoriteScopeProgress:
+    properties:
+      account:
+        type: string
+      cooldownUntil:
+        type: string
+      folder:
+        type: string
+      hasMore:
+        type: boolean
+      id:
+        type: string
+      kind:
+        type: string
+      lastError:
+        type: string
+      loaded:
+        type: integer
+      source:
+        type: string
+      title:
+        type: string
+      total:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
   krss_backend_internal_service.ImportResult:
     properties:
       feedsCreated:
@@ -3947,6 +3985,40 @@ paths:
       summary: Search entries
       tags:
       - entries
+  /api/favorites/scopes/{id}/load-more:
+    post:
+      description: 按持久化分页游标拉取收藏夹/列表下一页并入库；平台风控冷却中返回 429。
+      parameters:
+      - description: 收藏范围 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.FavoriteScopeLoadResult'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties: true
+            type: object
+        "429":
+          description: Too Many Requests
+          schema:
+            additionalProperties: true
+            type: object
+      summary: 继续加载收藏范围下一页
+      tags:
+      - 收藏
   /api/feeds/{id}/ai:
     patch:
       consumes:

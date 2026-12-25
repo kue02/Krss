@@ -2489,6 +2489,10 @@
     "account_refreshed": "{{name}} synced: {{added}} added{{removed}}{{remaining}}",
     "account_refreshed_removed": ", {{count}} removed",
     "account_refreshed_remaining": ", {{count}} more available on demand",
-    "account_refresh_failed": "Failed to sync {{name}}: {{error}}"
+    "account_refresh_failed": "Failed to sync {{name}}: {{error}}",
+    "scope_error_risk": "Platform rate limit triggered — loading paused. Please try again later.",
+    "scope_error_not_found": "This folder no longer exists, or its account needs to be reconfigured.",
+    "scope_error_login": "Your login has expired. Sign in or reconfigure the account and try again.",
+    "scope_error_generic": "Failed to load more. Please try again later."
   }
 }

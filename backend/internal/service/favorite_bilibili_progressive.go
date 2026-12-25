@@ -454,8 +454,10 @@ func (a *bilibiliFavoriteAdapter) fetchFolderScopePage(ctx context.Context, clie
 				Kind:              "season_in_folder",
 			})
 			children = append(children, model.FavoriteScope{
-				Kind:        model.FavoriteScopeKindBilibiliSeason,
-				ExternalKey: fmt.Sprintf("season:%d:%d:%d", folderID, seasonID, ownerMid),
+				Kind: model.FavoriteScopeKindBilibiliSeason,
+				// 规范键与「收藏的合集」一致（season:<ownerMid>:<seasonID>），父夹信息放 meta，
+				// 同一合集不会因为出现在收藏夹里就多出一套范围/条目。
+				ExternalKey: fmt.Sprintf("season:%d:%d", ownerMid, seasonID),
 				Folder:      resolvedTitle,
 				Title:       seasonTitle,
 				NextCursor:  "1",
@@ -579,13 +581,6 @@ func (a *bilibiliFavoriteAdapter) fetchSeasonScopePage(ctx context.Context, clie
 		sourceItemID := fmt.Sprintf("season:%d:%d", seasonID, archive.Aid)
 		if archive.Aid == 0 {
 			sourceItemID = fmt.Sprintf("season:%d:%s", seasonID, strings.TrimSpace(archive.Bvid))
-		}
-		if meta.ParentFolderID > 0 {
-			if archive.Aid > 0 {
-				sourceItemID = fmt.Sprintf("%d:season:%d:%d", meta.ParentFolderID, seasonID, archive.Aid)
-			} else {
-				sourceItemID = fmt.Sprintf("%d:season:%d:%s", meta.ParentFolderID, seasonID, strings.TrimSpace(archive.Bvid))
-			}
 		}
 		published := archive.Pubdate
 		if published <= 0 {

@@ -28,7 +28,9 @@ import {
 } from "./favorites-meta";
 import {
   cooldownMinutes,
+  hidesScopeTotal,
   nextPendingScope,
+  scopeLoadErrorDescriptor,
   scopesForFolder,
   summarizeScopes,
 } from "./favorite-scope-progress";
@@ -148,8 +150,12 @@ export function FavoritesList({
     ? scopesForFolder(scopes, folder.source, folder.folder)
     : [];
   const selectedScopeSummary = summarizeScopes(selectedScopes);
+  const hideSelectedTotal = folder
+    ? hidesScopeTotal(selectedScopes, folder.folder)
+    : false;
   const pendingScope = nextPendingScope(selectedScopes);
-  const cooldownRemaining = cooldownMinutes(selectedScopeSummary.cooldownUntil);
+  const selectedCooldownUntil = selectedScopeSummary.cooldownUntil;
+  const cooldownRemaining = cooldownMinutes(selectedCooldownUntil);
   const scopeCooling = cooldownRemaining > 0;
   const visibleScopes = source
     ? scopes.filter((scope) => scope.source === source)
@@ -208,14 +214,20 @@ export function FavoritesList({
           showToast(t("favorites.scope_loaded", { count: result.added }));
         }
       } catch (error) {
+        const descriptor = scopeLoadErrorDescriptor(
+          error instanceof Error ? error.message : "",
+          cooldownMinutes(selectedCooldownUntil) || 15,
+        );
         showToast(
-          error instanceof Error
-            ? error.message
-            : t("favorites.scope_load_failed"),
+          descriptor.minutes
+            ? t(`favorites.${descriptor.key}`, {
+                minutes: descriptor.minutes,
+              })
+            : t(`favorites.${descriptor.key}`),
         );
       }
     },
-    [loadMoreScope, scopeLoading, t],
+    [loadMoreScope, scopeLoading, selectedCooldownUntil, t],
   );
 
   // 每次重新选中一个收藏夹，最多自动续拉一页（防连点/反复自动拉取）。
@@ -556,17 +568,18 @@ export function FavoritesList({
                 data-testid="favorites-scope-loader"
               >
                 <div className="text-[0.6875rem] tabular-nums text-muted-foreground">
-                  {selectedScopeSummary.total !== null &&
+                  {!hideSelectedTotal &&
+                  selectedScopeSummary.total !== null &&
                   selectedScopeSummary.total > 0
                     ? t("favorites.scope_progress", {
                         loaded: Math.min(
-                          items.length,
+                          selectedScopeSummary.loaded,
                           selectedScopeSummary.total,
                         ),
                         total: selectedScopeSummary.total,
                       })
                     : t("favorites.scope_loaded_count", {
-                        loaded: items.length,
+                        loaded: selectedScopeSummary.loaded,
                       })}
                 </div>
                 {scopeCooling ? (

@@ -3,7 +3,9 @@ import type { FavoriteScopeProgress } from "@/types/favorites";
 import {
   cooldownMinutes,
   folderProgressLabel,
+  hidesScopeTotal,
   nextPendingScope,
+  scopeLoadErrorDescriptor,
   scopesForFolder,
   summarizeScopes,
 } from "./favorite-scope-progress";
@@ -128,6 +130,43 @@ describe("favorite-scope-progress 收藏夹进度", () => {
     expect(summary.cooldownUntil).toBe(future);
     expect(summary.lastError).toBe("旧错误");
     expect(summarizeScopes([scope({ cooldownUntil: past })], now).cooldownUntil).toBeNull();
+  });
+
+  it("知乎赞同的子类型行不显示聚合总数，只展示本地条数（还有更多时带 +）", () => {
+    const voted = [
+      scope({
+        id: "z2",
+        source: "zhihu",
+        kind: "zhihu_voted",
+        folder: "赞同",
+        loaded: 12,
+        total: 40,
+      }),
+    ];
+    const matched = scopesForFolder(voted, "zhihu", "赞同的回答");
+    const summary = summarizeScopes(matched);
+    expect(hidesScopeTotal(matched, "赞同的回答")).toBe(true);
+    expect(folderProgressLabel(5, summary, true)).toBe("5+");
+    expect(hidesScopeTotal(matched, "赞同")).toBe(false);
+    expect(folderProgressLabel(5, summary, false)).toBe("5/40");
+  });
+
+  it("续拉错误收敛为可本地化提示，冷却解析分钟数", () => {
+    expect(
+      scopeLoadErrorDescriptor("收藏同步冷却中：平台风控冷却中，约 7 分钟后可重试"),
+    ).toEqual({ key: "scope_cooldown", minutes: 7 });
+    expect(scopeLoadErrorDescriptor("B站接口返回 HTTP 412")).toEqual({
+      key: "scope_error_risk",
+    });
+    expect(scopeLoadErrorDescriptor("收藏夹范围不存在")).toEqual({
+      key: "scope_error_not_found",
+    });
+    expect(scopeLoadErrorDescriptor("B站 Cookie 未登录或已过期")).toEqual({
+      key: "scope_error_login",
+    });
+    expect(scopeLoadErrorDescriptor("network error")).toEqual({
+      key: "scope_error_generic",
+    });
   });
 
   it("按顺序选中下一个还有更多的范围", () => {

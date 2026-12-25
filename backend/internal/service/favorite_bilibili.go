@@ -735,13 +735,6 @@ func (a *bilibiliFavoriteAdapter) fetchSeasonItems(ctx context.Context, client *
 			if archive.Aid == 0 {
 				sourceItemID = fmt.Sprintf("season:%d:%s", seasonID, strings.TrimSpace(archive.Bvid))
 			}
-			if parentFolderID > 0 {
-				if archive.Aid > 0 {
-					sourceItemID = fmt.Sprintf("%d:season:%d:%d", parentFolderID, seasonID, archive.Aid)
-				} else {
-					sourceItemID = fmt.Sprintf("%d:season:%d:%s", parentFolderID, seasonID, strings.TrimSpace(archive.Bvid))
-				}
-			}
 			published := archive.Pubdate
 			if published <= 0 {
 				published = archive.Ctime

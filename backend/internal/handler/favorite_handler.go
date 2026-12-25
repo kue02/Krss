@@ -130,6 +130,17 @@ func (h *FavoriteHandler) List(c echo.Context) error {
 }
 
 // LoadMoreScope 按持久化游标继续加载某个收藏夹/列表的下一页（按需加载更多）。
+//
+// @Summary 继续加载收藏范围下一页
+// @Description 按持久化分页游标拉取收藏夹/列表下一页并入库；平台风控冷却中返回 429。
+// @Tags 收藏
+// @Produce json
+// @Param id path int true "收藏范围 ID"
+// @Success 200 {object} service.FavoriteScopeLoadResult
+// @Failure 400 {object} map[string]any
+// @Failure 404 {object} map[string]any
+// @Failure 429 {object} map[string]any
+// @Router /api/favorites/scopes/{id}/load-more [post]
 func (h *FavoriteHandler) LoadMoreScope(c echo.Context) error {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {

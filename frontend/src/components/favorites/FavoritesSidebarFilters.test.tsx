@@ -362,4 +362,62 @@ describe("FavoritesSidebarFilters 第一栏筛选", () => {
     );
     expect(accounts[1]!.textContent).toContain("B站 UID 67890");
   });
+
+  it("多账号来源的展开按钮可键盘聚焦，展开时不会顺带切换来源筛选", () => {
+    useFavoriteFilterStore.setState({
+      accountsBySource: {
+        bilibili: [
+          { id: "a1", name: "账号甲", kind: "cookie", count: 3 },
+          { id: "a2", name: "账号乙", kind: "cookie", count: 2 },
+        ],
+      },
+    });
+    render(<FavoritesSidebarFilters />);
+    const sourceRow = screen
+      .getAllByTestId("favorites-sidebar-source")
+      .find((el) => el.getAttribute("data-source") === "bilibili")!;
+    const toggle = sourceRow.querySelector(
+      '[data-testid="favorites-sidebar-source-toggle"]',
+    ) as HTMLButtonElement;
+    expect(toggle.tabIndex).toBe(0);
+    fireEvent.keyDown(toggle, { key: "Enter" });
+    expect(useFavoriteFilterStore.getState().source).toBeNull();
+    if (!screen.queryByTestId("favorites-sidebar-accounts")) {
+      fireEvent.click(toggle);
+    }
+    expect(screen.getByTestId("favorites-sidebar-accounts").textContent).toContain(
+      "账号甲",
+    );
+    expect(useFavoriteFilterStore.getState().source).toBeNull();
+  });
+
+  it("知乎赞同子类型行只显示本地条数+，不把类型内条数配跨类型总数", () => {
+    useFavoriteFilterStore.setState({
+      folders: [{ source: "zhihu", folder: "赞同的回答", count: 8 }],
+      scopes: [
+        {
+          id: "z1",
+          source: "zhihu",
+          account: "pub_1",
+          kind: "zhihu_voted",
+          folder: "赞同",
+          title: "赞同",
+          loaded: 12,
+          total: 40,
+          hasMore: true,
+        },
+      ],
+      source: "zhihu",
+    });
+    render(<FavoritesSidebarFilters />);
+    const row = screen
+      .getAllByTestId("favorites-sidebar-folder")
+      .find(
+        (el) =>
+          el.getAttribute("data-source") === "zhihu" &&
+          el.getAttribute("data-folder") === "赞同的回答",
+      )!;
+    const progress = row.querySelector("[data-more]")!;
+    expect(progress.textContent).toBe("8+");
+  });
 });

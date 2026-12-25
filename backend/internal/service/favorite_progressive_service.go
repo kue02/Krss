@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -119,13 +120,52 @@ func (s *favoriteService) listScopeProgress(ctx context.Context, source, account
 		}
 		return nil
 	}
+	// 账号（Cookie 或公开主页）被删除后，其名下的范围记录不能继续显示在收藏夹进度里。
+	// 这里按当前仍存在的账号过滤，并清掉孤儿范围记录（已同步的收藏条目保留，不随记录一并删）。
+	cookieLive := make(map[string]bool)
+	cookieKnown := false
+	if s.creds != nil {
+		cookieKnown = true
+		for _, account := range s.creds.GetCookieAccounts(ctx, source) {
+			cookieLive[account.ID] = true
+		}
+	}
+	publicLive := make(map[string]bool)
+	publicKnown := false
+	if accounts, loadErr := s.loadPublicAccounts(ctx); loadErr == nil {
+		publicKnown = true
+		for _, account := range accounts {
+			if account.Source == source {
+				publicLive[account.ID] = true
+			}
+		}
+	}
 	result := make([]FavoriteScopeProgress, 0, len(scopes))
+	staleIDs := make([]int64, 0)
 	for _, scope := range scopes {
+		if scope.AccountKey != account && account != "" {
+			// 单账号刷新/查询时调用方已经限定了账号，不走孤儿判定。
+		} else if isPublicProgressiveScopeKind(scope.Kind) {
+			if publicKnown && !publicLive[scope.AccountKey] {
+				staleIDs = append(staleIDs, scope.ID)
+				continue
+			}
+		} else if cookieKnown && !cookieLive[scope.AccountKey] {
+			staleIDs = append(staleIDs, scope.ID)
+			continue
+		}
 		progress := favoriteScopeProgress(scope, cooldownFor(scope.Source))
 		progress.LastError = sanitizeScopeError(progress.LastError)
 		result = append(result, progress)
 	}
+	if len(staleIDs) > 0 {
+		_ = s.repo.DeleteScopes(ctx, staleIDs)
+	}
 	return result, nil
+}
+
+func isPublicProgressiveScopeKind(kind string) bool {
+	return kind == model.FavoriteScopeKindBilibiliPublic || kind == model.FavoriteScopeKindPublicFeed
 }
 
 func sanitizeScopeError(raw string) string {
@@ -133,7 +173,10 @@ func sanitizeScopeError(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	if strings.Contains(raw, "10 分钟后再试") || strings.Contains(raw, "已暂停请求") {
+	if strings.Contains(raw, "10 分钟后再试") ||
+		strings.Contains(raw, "已暂停请求") ||
+		strings.Contains(raw, "平台风控冷却中") ||
+		strings.Contains(raw, "风控冷却") {
 		return ""
 	}
 	return raw
@@ -467,9 +510,28 @@ func (s *favoriteService) syncAccountScopes(ctx context.Context, run *progressiv
 	}
 	if cleanupAllowed {
 		removeIDs := make([]int64, 0)
+		removedFolders := make(map[string]bool)
 		for _, prev := range prevScopes {
 			if seen[prev.ScopeKey] {
 				continue
+			}
+			if prev.Kind == model.FavoriteScopeKindBilibiliFolder {
+				if folderID := bilibiliScopeFolderID(prev); folderID > 0 {
+					removedFolders[fmt.Sprintf("%d", folderID)] = true
+				}
+			}
+		}
+		for _, prev := range prevScopes {
+			if seen[prev.ScopeKey] {
+				continue
+			}
+			if prev.Kind == model.FavoriteScopeKindBilibiliSeason {
+				parentFolderID := bilibiliSeasonParentFolderID(prev)
+				if parentFolderID > 0 && !removedFolders[fmt.Sprintf("%d", parentFolderID)] {
+					// 父收藏夹仍在，只是首页没出现这个合集（被排到第 2 页及以后）。
+					// 保留子范围与条目，等用户点开收藏夹 / 续拉时再发现；父夹被删才级联清理。
+					continue
+				}
 			}
 			deleted, delErr := s.repo.DeleteFavoritesForScope(ctx, run.source, accountKey, prev.ScopeKey)
 			if delErr != nil {
@@ -486,6 +548,107 @@ func (s *favoriteService) syncAccountScopes(ctx context.Context, run *progressiv
 		}
 	}
 	return outcome
+}
+
+type bilibiliScopeMetaLite struct {
+	FolderID  int64 `json:"folderId"`
+	SeasonID  int64 `json:"seasonId"`
+	OwnerMid  int64 `json:"ownerMid"`
+	ParentID  int64 `json:"parentFolderId"`
+	ParentFID int64 `json:"parentFolderID"`
+}
+
+func bilibiliScopeFolderID(scope model.FavoriteScope) int64 {
+	if strings.TrimSpace(scope.Meta) != "" {
+		var meta bilibiliScopeMetaLite
+		if json.Unmarshal([]byte(scope.Meta), &meta) == nil {
+			if meta.FolderID > 0 {
+				return meta.FolderID
+			}
+			if meta.ParentID > 0 {
+				return meta.ParentID
+			}
+			if meta.ParentFID > 0 {
+				return meta.ParentFID
+			}
+		}
+	}
+	if scope.Kind == model.FavoriteScopeKindBilibiliFolder {
+		parts := strings.Split(strings.TrimSpace(scope.ExternalKey), ":")
+		if len(parts) == 3 && parts[0] == "folder" {
+			if fid, err := strconv.ParseInt(parts[1], 10, 64); err == nil {
+				return fid
+			}
+		}
+		if len(parts) == 2 {
+			if fid, err := strconv.ParseInt(parts[1], 10, 64); err == nil {
+				return fid
+			}
+		}
+	}
+	return 0
+}
+
+// bilibiliSeasonParentFolderID 返回「收藏夹内合集」所属收藏夹 ID；「收藏的合集」或
+// 无法判断父夹时返回 0。父夹仍在时整来源同步首页没碰到该合集（被翻到了第 2 页及以后）
+// 不代表合集被删，不能按 seen 清理。
+func bilibiliSeasonParentFolderID(scope model.FavoriteScope) int64 {
+	if scope.Kind != model.FavoriteScopeKindBilibiliSeason {
+		return 0
+	}
+	if strings.TrimSpace(scope.Meta) != "" {
+		var meta bilibiliScopeMetaLite
+		if json.Unmarshal([]byte(scope.Meta), &meta) == nil {
+			if meta.ParentID > 0 {
+				return meta.ParentID
+			}
+			if meta.ParentFID > 0 {
+				return meta.ParentFID
+			}
+		}
+	}
+	external := strings.TrimSpace(scope.ExternalKey)
+	if strings.HasPrefix(external, "season:") {
+		parts := strings.Split(external, ":")
+		if len(parts) == 2 {
+			if fid, err := strconv.ParseInt(parts[1], 10, 64); err == nil && fid > 0 {
+				return fid
+			}
+		}
+		if len(parts) == 4 {
+			if fid, err := strconv.ParseInt(parts[1], 10, 64); err == nil && fid > 0 {
+				return fid
+			}
+		}
+	}
+	return 0
+}
+
+func bilibiliSeasonID(scope model.FavoriteScope) int64 {
+	if scope.Kind != model.FavoriteScopeKindBilibiliSeason {
+		return 0
+	}
+	if strings.TrimSpace(scope.Meta) != "" {
+		var meta bilibiliScopeMetaLite
+		if json.Unmarshal([]byte(scope.Meta), &meta) == nil && meta.SeasonID > 0 {
+			return meta.SeasonID
+		}
+	}
+	external := strings.TrimSpace(scope.ExternalKey)
+	if strings.HasPrefix(external, "season:") {
+		parts := strings.Split(external, ":")
+		if len(parts) == 2 {
+			if sid, err := strconv.ParseInt(parts[1], 10, 64); err == nil {
+				return sid
+			}
+		}
+		if len(parts) == 4 {
+			if sid, err := strconv.ParseInt(parts[2], 10, 64); err == nil {
+				return sid
+			}
+		}
+	}
+	return 0
 }
 
 func (s *favoriteService) syncScopeHead(
@@ -512,6 +675,13 @@ func (s *favoriteService) syncScopeHead(
 		if strings.TrimSpace(prev.Meta) != "" {
 			stored.Meta = prev.Meta
 		}
+		if stored.Kind == model.FavoriteScopeKindBilibiliSeason && strings.TrimSpace(scope.Meta) != "" {
+			var nextMeta bilibiliScopeMetaLite
+			if json.Unmarshal([]byte(scope.Meta), &nextMeta) == nil && (nextMeta.ParentID > 0 || nextMeta.ParentFID > 0) {
+				// 合集同时被收藏夹内页发现时补上父夹信息，供整来源清理判断父夹是否还在。
+				stored.Meta = scope.Meta
+			}
+		}
 		if stored.Total == 0 {
 			stored.Total = prev.Total
 		}
@@ -529,14 +699,25 @@ func (s *favoriteService) syncScopeHead(
 			stored.NextCursor = firstScopeCursor(stored.Kind)
 		}
 	} else {
-		boot := 0
-		if stored.Total > 0 && strings.TrimSpace(stored.Folder) != "" {
-			if count, err := s.repo.CountByFolderForAccount(ctx, run.source, accountKey, stored.Folder); err == nil {
-				boot = int(count)
-				if boot > stored.Total {
-					boot = stored.Total
-				}
+		// 升级兼容：旧版本没有 scope 记录，先按收藏夹名/前缀/合集条目 ID 把无 scope_key 的
+		// 历史条目关联进来，再决定从第几页继续：
+		//   - 平台总数已知且已关联条数够数：视为该范围已完整（只需刷新首页）；
+		//   - 否则保守地从首页重新开始（不按本地条目数反推游标，避免旧收藏夹含合集时页数错位漏条）。
+		linked := 0
+		folder := strings.TrimSpace(stored.Folder)
+		prefix := stored.Kind == model.FavoriteScopeKindZhihuVoted
+		itemPrefix := ""
+		if sid := bilibiliSeasonID(stored); sid > 0 {
+			itemPrefix = fmt.Sprintf("season:%d:", sid)
+		}
+		if folder != "" || itemPrefix != "" {
+			if n, err := s.repo.LinkLegacyItemsToScope(ctx, run.source, accountKey, stored.ScopeKey, folder, prefix, itemPrefix); err == nil {
+				linked = int(n)
 			}
+		}
+		boot := 0
+		if stored.Total > 0 && linked >= stored.Total {
+			boot = stored.Total
 		}
 		stored.Loaded = boot
 		stored.NextCursor = scopeCursorAfterCount(stored.Kind, boot, favoriteScopePageSize(stored.Kind))
@@ -586,7 +767,10 @@ func (s *favoriteService) syncScopeHead(
 	if page.Meta != "" {
 		stored.Meta = page.Meta
 	}
-	if baseLoaded > 0 {
+	// 首页本身已是该范围的全部内容（接口确认没有更多）：即使之前还在按游标续拉，
+	// 此刻这一页就是权威全量，不能再拿旧游标 / 旧 loaded 拼出虚高进度。
+	completeSinglePage := !page.HasMore
+	if baseLoaded > 0 && page.HasMore {
 		loaded := baseLoaded + fresh
 		if stored.Total > 0 && loaded > stored.Total {
 			loaded = stored.Total
@@ -597,49 +781,64 @@ func (s *favoriteService) syncScopeHead(
 			stored.NextCursor = page.NextCursor
 		}
 		stored.HasMore = resumeHasMore
-		if stored.Total > 0 && stored.Loaded < stored.Total {
-			stored.HasMore = true
-		}
 		if !resumeHasMore {
-			if stored.Total > 0 {
-				stored.HasMore = stored.Loaded < stored.Total
-			} else if fresh > 0 {
-				stored.HasMore = true
+			// 已经完整加载过的范围刷新首页：只有首页确实带回了新增条目、且加载数仍
+			// 落后于平台总数（新条目把旧分页往后挤了）时才重新进入有更多状态；
+			// 不能仅凭 loaded<total 就重开，B站收藏夹 total 包含合集而 loaded 只算视频。
+			if fresh > 0 {
+				if stored.Total > 0 {
+					stored.HasMore = stored.Loaded < stored.Total
+				} else {
+					stored.HasMore = true
+				}
 			}
 		}
-	} else {
+	} else if baseLoaded == 0 && page.HasMore {
+		loaded := len(keptIDs)
+		if stored.Total > 0 && loaded > stored.Total {
+			loaded = stored.Total
+		}
+		stored.Loaded = loaded
+		stored.HasMore = true
+		stored.NextCursor = page.NextCursor
+		if strings.TrimSpace(stored.NextCursor) == "" {
+			stored.NextCursor = firstScopeCursor(stored.Kind)
+		}
+	} else if completeSinglePage {
 		// 以实际去重后写入本范围的条目数为准：赞同列表里与收藏夹重复的条目会被跳过，不能算作已加载。
 		loaded := len(keptIDs)
 		if stored.Total > 0 && loaded > stored.Total {
 			loaded = stored.Total
 		}
 		stored.Loaded = loaded
-		stored.HasMore = page.HasMore
+		stored.HasMore = false
 		stored.NextCursor = page.NextCursor
 		if strings.TrimSpace(stored.NextCursor) == "" {
 			stored.NextCursor = firstScopeCursor(stored.Kind)
 		}
+		if baseLoaded > 0 {
+			if deleted, delErr := s.repo.DeleteMissingInScope(ctx, run.source, accountKey, stored.ScopeKey, keptIDs); delErr == nil {
+				if outcome != nil {
+					outcome.Removed += int(deleted)
+				}
+			} else if outcome != nil {
+				outcome.Warnings = append(outcome.Warnings, fmt.Sprintf("清理「%s」已取消收藏失败：%v", stored.Title, delErr))
+			}
+			stored.Loaded = len(keptIDs)
+		}
+		// 首页返回全量条目数与平台总数不必强求一致：记录实际拿到的条数，避免进度条虚高。
+		if stored.Total <= 0 || stored.Loaded < stored.Total {
+			if len(keptIDs) > 0 || stored.Total <= 0 {
+				stored.Total = len(keptIDs)
+			}
+		}
 	}
-	if stored.Total > 0 && stored.Loaded >= stored.Total {
+	if baseLoaded > 0 && !page.HasMore {
+		stored.HasMore = false
+	}
+	if stored.HasMore && stored.Total > 0 && stored.Loaded >= stored.Total {
 		stored.HasMore = false
 		stored.Loaded = stored.Total
-	}
-	// 之前已完全加载的小范围（不再翻旧页）刷新首页时，首页就是权威全量：
-	// 若接口确认没有更多，则删掉不再出现在范围里的旧条目（取消收藏 / 收藏夹被清空）。
-	authoritativeRefresh := baseLoaded > 0 && !resumeHasMore && !page.HasMore
-	if authoritativeRefresh {
-		if deleted, delErr := s.repo.DeleteMissingInScope(ctx, run.source, accountKey, stored.ScopeKey, keptIDs); delErr == nil {
-			if outcome != nil {
-				outcome.Removed += int(deleted)
-			}
-		} else if outcome != nil {
-			outcome.Warnings = append(outcome.Warnings, fmt.Sprintf("清理「%s」已取消收藏失败：%v", stored.Title, delErr))
-		}
-		stored.Loaded = len(keptIDs)
-		stored.HasMore = false
-		if len(keptIDs) == 0 {
-			stored.Total = 0
-		}
 	}
 	if baseLoaded == 0 || fresh > 0 {
 		stored.LoadedAt = &now
@@ -752,6 +951,9 @@ func (r *progressiveRun) upsertScopeItems(ctx context.Context, scope *model.Favo
 	if err := r.s.repo.AddAccountLinks(ctx, r.source, scope.AccountKey, ids); err != nil {
 		return 0, nil, err
 	}
+	if err := r.s.repo.AddScopeLinks(ctx, r.source, scope.ScopeKey, ids); err != nil {
+		return 0, nil, err
+	}
 	return fresh, ids, nil
 }
 
@@ -823,8 +1025,19 @@ func (s *favoriteService) syncPublicAccountProgressive(ctx context.Context, run 
 		scope.CreatedAt = prev.CreatedAt
 		scope.Title = prev.Title
 	}
-	if _, _, err := run.upsertScopeItems(ctx, &scope, items); err != nil {
+	_, keptIDs, err := run.upsertScopeItems(ctx, &scope, items)
+	if err != nil {
 		return warnings, false, false, removed, fmt.Errorf("保存收藏失败: %w", err), nil
+	}
+	scope.Total = len(keptIDs)
+	scope.Loaded = len(keptIDs)
+	if !trunc {
+		// RSSHub feed 非截断时视为该来源的完整列表，回收已从 feed 中消失的旧条目。
+		if deleted, delErr := s.repo.DeleteMissingInScope(ctx, source, account.ID, scopeKey, keptIDs); delErr == nil {
+			removed += int(deleted)
+		} else {
+			warnings = append(warnings, fmt.Sprintf("清理公开来源已移除条目失败：%v", delErr))
+		}
 	}
 	if _, err := s.repo.UpsertScope(ctx, scope); err != nil {
 		warnings = append(warnings, fmt.Sprintf("保存公开来源进度失败：%v", err))
@@ -909,6 +1122,21 @@ func (s *favoriteService) findProgressiveAccess(ctx context.Context, scope model
 
 // LoadMoreScope 按持久化游标继续拉取某个收藏夹/列表的下一页并入库。
 func (s *favoriteService) LoadMoreScope(ctx context.Context, scopeID int64) (FavoriteScopeLoadResult, error) {
+	initial, err := s.repo.GetScopeByID(ctx, scopeID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return FavoriteScopeLoadResult{}, ErrFavoriteScopeNotFound
+		}
+		return FavoriteScopeLoadResult{}, err
+	}
+	if initial.Kind == model.FavoriteScopeKindPublicFeed {
+		return FavoriteScopeLoadResult{}, fmt.Errorf("%w: 公开来源没有可继续翻页的游标", ErrFavoriteScopeNotFound)
+	}
+	mu := s.sourceSyncMutex(initial.Source)
+	mu.Lock()
+	defer mu.Unlock()
+	// 同来源的续拉按来源串行；拿到锁后必须重读范围，否则并发请求会拿着锁前的旧游标
+	// 重复拉同一页，并把后一次保存的 loaded 写回旧值。
 	scope, err := s.repo.GetScopeByID(ctx, scopeID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -919,9 +1147,6 @@ func (s *favoriteService) LoadMoreScope(ctx context.Context, scopeID int64) (Fav
 	if scope.Kind == model.FavoriteScopeKindPublicFeed {
 		return FavoriteScopeLoadResult{}, fmt.Errorf("%w: 公开来源没有可继续翻页的游标", ErrFavoriteScopeNotFound)
 	}
-	mu := s.sourceSyncMutex(scope.Source)
-	mu.Lock()
-	defer mu.Unlock()
 	now := s.now()
 	state := s.getSyncState(ctx, scope.Source)
 	if state.CooldownUntil != nil && state.CooldownUntil.After(now) {
@@ -971,7 +1196,8 @@ func (s *favoriteService) LoadMoreScope(ctx context.Context, scopeID int64) (Fav
 		}
 		return FavoriteScopeLoadResult{}, err
 	}
-	if _, _, err := run.upsertScopeItems(ctx, &scope, page.Items); err != nil {
+	_, keptIDs, err := run.upsertScopeItems(ctx, &scope, page.Items)
+	if err != nil {
 		return FavoriteScopeLoadResult{}, fmt.Errorf("保存收藏失败: %w", err)
 	}
 	if page.Folder != "" {
@@ -989,14 +1215,13 @@ func (s *favoriteService) LoadMoreScope(ctx context.Context, scopeID int64) (Fav
 	if page.Meta != "" {
 		scope.Meta = page.Meta
 	}
-	scope.Loaded += len(page.Items)
+	// 与首页去重口径保持一致：只累计实际写入本范围的新条目（赞同列表重复项不算），
+	// 总数只作为上限夹取，不在结束时强行补成平台 total 造成虚高。
+	scope.Loaded += len(keptIDs)
 	if scope.Total > 0 && scope.Loaded > scope.Total {
 		scope.Loaded = scope.Total
 	}
 	scope.HasMore = page.HasMore
-	if !scope.HasMore && scope.Total > 0 {
-		scope.Loaded = scope.Total
-	}
 	if strings.TrimSpace(page.NextCursor) != "" {
 		scope.NextCursor = page.NextCursor
 	}
@@ -1006,6 +1231,50 @@ func (s *favoriteService) LoadMoreScope(ctx context.Context, scopeID int64) (Fav
 	saved, err := s.repo.UpsertScope(ctx, scope)
 	if err != nil {
 		return FavoriteScopeLoadResult{}, fmt.Errorf("保存分页进度失败: %w", err)
+	}
+	// H1：收藏夹翻到第 2 页及以后才出现的合集（B站 media.type=21 被 Host 适配器剔进 Children）
+	// 也要在这里创建/同步子范围，并让其后继承的条目归属到子范围。
+	if len(page.Children) > 0 {
+		prevScopes, listErr := s.repo.ListScopes(ctx, scope.Source, scope.AccountKey)
+		if listErr == nil {
+			prevByKey := make(map[string]model.FavoriteScope, len(prevScopes))
+			for _, item := range prevScopes {
+				prevByKey[item.ScopeKey] = item
+			}
+			seen := map[string]bool{scope.ScopeKey: true}
+			childOutcome := &progressiveAccountOutcome{}
+			for _, child := range page.Children {
+				external := strings.TrimSpace(child.ExternalKey)
+				if external == "" {
+					external = strings.TrimSpace(child.ScopeKey)
+				}
+				child.ExternalKey = external
+				child.ScopeKey = favoriteScopeKey(scope.AccountKey, child.Kind, external)
+				if seen[child.ScopeKey] {
+					continue
+				}
+				seen[child.ScopeKey] = true
+				child.Source = scope.Source
+				child.AccountKey = scope.AccountKey
+				if strings.TrimSpace(child.Folder) == "" {
+					child.Folder = saved.Folder
+				}
+				if strings.TrimSpace(child.Title) == "" {
+					child.Title = child.Folder
+				}
+				if strings.TrimSpace(child.NextCursor) == "" {
+					child.NextCursor = firstScopeCursor(child.Kind)
+				}
+				prevChild, hasPrevChild := prevByKey[child.ScopeKey]
+				if _, childErr := s.syncScopeHead(ctx, run, access, scope.AccountKey, child, prevChild, hasPrevChild, now, 1, seen, prevByKey, childOutcome); childErr != nil {
+					if errors.Is(childErr, ErrFavoriteRiskControl) {
+						until := s.markRiskCooldown(ctx, scope.Source, now)
+						return FavoriteScopeLoadResult{}, fmt.Errorf("%w: %v", progressiveCooldownError(until, now), childErr)
+					}
+					childOutcome.Warnings = append(childOutcome.Warnings, fmt.Sprintf("合集「%s」：%v", child.Title, childErr))
+				}
+			}
+		}
 	}
 	s.clearExpiredCooldown(ctx, scope.Source)
 	allScopes, _ := s.repo.ListScopes(ctx, scope.Source, "")

@@ -95,12 +95,30 @@ export function summarizeScopes(
 export function folderProgressLabel(
   loaded: number,
   summary: FavoriteScopeSummary,
+  hideTotal = false,
 ): string {
   if (!summary.hasMore) return String(loaded);
-  if (summary.total !== null && summary.total > 0) {
+  if (!hideTotal && summary.total !== null && summary.total > 0) {
     return `${loaded}/${Math.max(summary.total, loaded)}`;
   }
   return `${loaded}+`;
+}
+
+/**
+ * 知乎「赞同」按内容类型拆成「赞同的回答 / 赞同的文章 …」展示，条目共享同一个
+ * 赞同范围（分母是跨类型总数）。选中这种子行时不能把类型内本地条数配上游总数
+ * 显示成「8/20」，只展示本地条数（还有更多时带 +）。
+ */
+export function hidesScopeTotal(
+  scopes: FavoriteScopeProgress[],
+  folder: string,
+): boolean {
+  return scopes.some(
+    (scope) =>
+      scope.kind === "zhihu_voted" &&
+      folder.startsWith("赞同") &&
+      scope.folder !== folder,
+  );
 }
 
 /** 冷却剩余分钟数（向上取整，至少 1 分钟）。 */
@@ -119,4 +137,37 @@ export function nextPendingScope(
   scopes: FavoriteScopeProgress[],
 ): FavoriteScopeProgress | null {
   return scopes.find((scope) => scope.hasMore) ?? null;
+}
+export interface ScopeLoadErrorDescriptor {
+  /** i18n key under favorites.* */
+  key:
+    | "scope_cooldown"
+    | "scope_error_risk"
+    | "scope_error_not_found"
+    | "scope_error_login"
+    | "scope_error_generic";
+  minutes?: number;
+}
+
+/** 把后端续拉失败的文案收敛成前端可本地化的提示，避免英文界面直接透传中文 message。 */
+export function scopeLoadErrorDescriptor(
+  raw: string | undefined,
+  fallbackMinutes = 15,
+): ScopeLoadErrorDescriptor {
+  const message = (raw ?? "").trim();
+  if (/冷却|cooldown/i.test(message)) {
+    const match = message.match(/约\s*(\d+)\s*分钟/);
+    const minutes = match ? Math.max(1, Number(match[1])) : fallbackMinutes;
+    return { key: "scope_cooldown", minutes };
+  }
+  if (/风控|rate limit|HTTP\s*(412|403)/i.test(message)) {
+    return { key: "scope_error_risk" };
+  }
+  if (/范围不存在|账号|不存在|not found/i.test(message)) {
+    return { key: "scope_error_not_found" };
+  }
+  if (/登录|Cookie|cookie/i.test(message)) {
+    return { key: "scope_error_login" };
+  }
+  return { key: "scope_error_generic" };
 }

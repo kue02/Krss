@@ -2486,6 +2486,10 @@
     "account_refreshed": "{{name}} 已同步：新增 {{added}} 条{{removed}}{{remaining}}",
     "account_refreshed_removed": "，移除 {{count}} 条",
     "account_refreshed_remaining": "，还有 {{count}} 条可按需加载",
-    "account_refresh_failed": "{{name}} 同步失败：{{error}}"
+    "account_refresh_failed": "{{name}} 同步失败：{{error}}",
+    "scope_error_risk": "平台触发风控，已暂停加载，请稍后再试",
+    "scope_error_not_found": "该收藏夹已不存在，或对应账号需要重新配置",
+    "scope_error_login": "登录状态已失效，请重新登录 / 配置账号后再试",
+    "scope_error_generic": "加载更多失败，请稍后重试"
   }
 }

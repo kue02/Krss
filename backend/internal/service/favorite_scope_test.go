@@ -218,7 +218,7 @@ func TestBilibiliAdapter_FetchOwnCollectedFoldersAndSeasons(t *testing.T) {
 	require.Equal(t, "学习", owned.Folder)
 	require.Equal(t, "https://www.bilibili.com/video/BV1xx411c7mD", owned.URL)
 
-	nestedSeason, ok := bySourceID["100:season:301:701"]
+	nestedSeason, ok := bySourceID["season:301:701"]
 	require.True(t, ok)
 	require.Equal(t, "学习", nestedSeason.Folder)
 	require.Equal(t, "夹里合集视频", nestedSeason.Title)

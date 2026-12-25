@@ -275,6 +275,128 @@ describe("FavoritesList 渐进式加载", () => {
     expect(mockState.loadMoreScope).toHaveBeenCalledTimes(2);
   });
 
+  it("续拉失败返回 429 冷却时提示本地化冷却文案，不透传后端中文 message", async () => {
+    setQuery(makeScope());
+    mockState.loadMoreScope.mockRejectedValueOnce(
+      new Error("收藏同步冷却中：平台风控冷却中，约 7 分钟后可重试"),
+    );
+    render(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(mockState.showToast).toHaveBeenCalledWith(
+        expect.stringContaining("favorites.scope_cooldown"),
+      );
+    });
+    const toastText = String(mockState.showToast.mock.calls[0]?.[0] ?? "");
+    expect(toastText).toContain('"minutes":7');
+    expect(toastText).not.toContain("平台风控冷却中");
+  });
+
+  it("筛选后本地为空但范围还有下一页时，空态里也提供继续加载按钮", async () => {
+    setQuery(makeScope(), []);
+    mockState.loadMoreScope.mockResolvedValue({
+      scope: makeScope({ loaded: 40 }),
+      added: 0,
+      updated: 0,
+      remaining: 5,
+    });
+    render(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(mockState.loadMoreScope).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId("favorites-empty")).toBeTruthy();
+    const button = screen.getByTestId("favorites-scope-load-button");
+    fireEvent.click(button);
+    await waitFor(() => expect(mockState.loadMoreScope).toHaveBeenCalledTimes(2));
+  });
+
+  it("续拉进行中切换收藏夹不并发重复请求，结束后再拉新选中的收藏夹", async () => {
+    setQuery(makeScope());
+    const view = render(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(mockState.loadMoreScope).toHaveBeenCalledTimes(1));
+    expect(mockState.loadMoreScope).toHaveBeenLastCalledWith("101");
+
+    mockState.loading = true;
+    view.rerender(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("favorites-scope-load-button"));
+    expect(mockState.loadMoreScope).toHaveBeenCalledTimes(1);
+
+    setQuery(makeScope({ id: "202", folder: "F1", title: "F1" }));
+    useFavoriteFilterStore.setState({
+      folder: { source: "bilibili", folder: "F1" },
+    });
+    view.rerender(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mockState.loadMoreScope).toHaveBeenCalledTimes(1);
+
+    mockState.loading = false;
+    view.rerender(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(mockState.loadMoreScope).toHaveBeenCalledTimes(2));
+    expect(mockState.loadMoreScope).toHaveBeenLastCalledWith("202");
+  });
+
+  it("知乎赞同的子类型行显示范围已加载条数而不是子类型本地条数配跨类型分母", () => {
+    useFavoriteFilterStore.setState({
+      source: "zhihu",
+      folder: { source: "zhihu", folder: "赞同的回答" },
+    });
+    setQuery(
+      makeScope({
+        source: "zhihu",
+        kind: "zhihu_voted",
+        folder: "赞同",
+        title: "赞同",
+        loaded: 12,
+        total: 40,
+      }),
+      makeItems(5).map((item) => ({ ...item, source: "zhihu" as const })),
+    );
+    render(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    const loader = screen.getByTestId("favorites-scope-loader");
+    expect(loader.textContent).toContain("favorites.scope_loaded_count");
+    expect(loader.textContent).toContain('"loaded":12');
+    expect(loader.textContent).not.toContain("scope_progress");
+  });
+
   it("未选具体收藏夹时底部提示去左侧收藏夹继续加载，不显示操作按钮", () => {
     useFavoriteFilterStore.setState({
       source: "bilibili",
