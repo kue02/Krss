@@ -353,15 +353,19 @@ const TimelineCard = memo(function TimelineCard({
             // 无边框、无背景、无阴影，只留内嵌 reader 自己的描边；收起态维持原样。
             expanded
               ? "border-transparent bg-transparent shadow-none"
-              : transparentEntryCards
+              : modernStyle
                 ? isSelected
                   ? "border-primary/40"
-                  : "border-transparent bg-transparent hover:bg-item-hover"
-                : isSelected
-                  ? "border-primary/40"
-                  : isUnread
-                    ? "border-border/60 bg-card hover:border-border hover:shadow-nf"
-                    : "border-border/40 bg-card/30 hover:border-border hover:bg-card hover:shadow-nf",
+                  : "border-transparent bg-transparent"
+                : transparentEntryCards
+                  ? isSelected
+                    ? "border-primary/40"
+                    : "border-transparent bg-transparent hover:bg-item-hover"
+                  : isSelected
+                    ? "border-primary/40"
+                    : isUnread
+                      ? "border-border/60 bg-card hover:border-border hover:shadow-nf"
+                      : "border-border/40 bg-card/30 hover:border-border hover:bg-card hover:shadow-nf",
             unreadRowClass(isUnread, !!entry.starred, isSelected, unreadStyle),
           )}
         >

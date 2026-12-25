@@ -471,7 +471,9 @@ const TimelineCard = memo(function TimelineCard({
               ? "border-transparent bg-transparent shadow-none"
               : isSelected
                 ? "border-border/60"
-                : "border-transparent hover:bg-item-hover",
+                : modernStyle
+                  ? "border-transparent"
+                  : "border-transparent hover:bg-item-hover",
             unreadRowClass(isUnread, !!entry.starred, isSelected, unreadStyle),
           )}
         >
