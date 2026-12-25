@@ -80,6 +80,7 @@ export function FavoritesList({
   const lastSelectionRef = useRef("");
   const autoLoadedRef = useRef("");
   const userScrolledRef = useRef(false);
+  const scopeLoadingRef = useRef(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(searchInput.trim()), 250);
@@ -154,8 +155,7 @@ export function FavoritesList({
     ? hidesScopeTotal(selectedScopes, folder.folder)
     : false;
   const pendingScope = nextPendingScope(selectedScopes);
-  const selectedCooldownUntil = selectedScopeSummary.cooldownUntil;
-  const cooldownRemaining = cooldownMinutes(selectedCooldownUntil);
+  const cooldownRemaining = cooldownMinutes(selectedScopeSummary.cooldownUntil);
   const scopeCooling = cooldownRemaining > 0;
   const visibleScopes = source
     ? scopes.filter((scope) => scope.source === source)
@@ -216,7 +216,7 @@ export function FavoritesList({
       } catch (error) {
         const descriptor = scopeLoadErrorDescriptor(
           error instanceof Error ? error.message : "",
-          cooldownMinutes(selectedCooldownUntil) || 15,
+          15,
         );
         showToast(
           descriptor.minutes
@@ -227,7 +227,7 @@ export function FavoritesList({
         );
       }
     },
-    [loadMoreScope, scopeLoading, selectedCooldownUntil, t],
+    [loadMoreScope, scopeLoading, t],
   );
 
   // 每次重新选中一个收藏夹，最多自动续拉一页（防连点/反复自动拉取）。
@@ -273,13 +273,54 @@ export function FavoritesList({
     return () => window.clearInterval(timer);
   }, [selectedScopeSummary.cooldownUntil]);
 
-  // 用户真实滚动过列表后，滚到底部才自动续拉一页；首屏不会连拉。
   useEffect(() => {
-    const onScroll = () => {
+    scopeLoadingRef.current = scopeLoading;
+  }, [scopeLoading]);
+
+  // 只有用户主动滚动（滚轮、触摸滑动、键盘翻页或拖动滚动条）才允许滚到底自动续拉一页；
+  // 用 scroll 事件会被浏览器内容插入时的滚动锚定再次触发，导致点一次按钮连拉多页。
+  // 续拉进行中忽略滚动意图，避免加载期间多余的滚动在下一次观察器挂载时立刻多拉一页。
+  useEffect(() => {
+    const markUserScroll = () => {
+      if (scopeLoadingRef.current) return;
       userScrolledRef.current = true;
     };
-    window.addEventListener("scroll", onScroll, true);
-    return () => window.removeEventListener("scroll", onScroll, true);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key === "ArrowDown" ||
+        event.key === "PageDown" ||
+        event.key === "End" ||
+        event.key === " "
+      ) {
+        markUserScroll();
+      }
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest("button,a,input,textarea,select,[role='button']")
+      ) {
+        return;
+      }
+      markUserScroll();
+    };
+    window.addEventListener("wheel", markUserScroll, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener("touchmove", markUserScroll, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.removeEventListener("wheel", markUserScroll, true);
+      window.removeEventListener("touchmove", markUserScroll, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+    };
   }, []);
 
   useEffect(() => {

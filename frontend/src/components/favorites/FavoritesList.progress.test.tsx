@@ -267,10 +267,11 @@ describe("FavoritesList 渐进式加载", () => {
     // 选择收藏夹时已经自动拉过一页（20→40），这里验证滚动触发的是再次续拉。
     await waitFor(() => expect(mockState.loadMoreScope).toHaveBeenCalledTimes(1));
     expect(scrollObservers.some((item) => item.targets.includes(loader))).toBe(true);
-    fireEvent.scroll(window);
+    fireEvent.wheel(window);
     triggerIntersection(loader, true);
     await waitFor(() => expect(mockState.loadMoreScope).toHaveBeenCalledTimes(2));
-    // 未发生新的用户滚动时即使 CTA 仍然可见也不重复自动拉取。
+    // 滚动锚定触发的普通 scroll 事件不会重新武装自动续拉；未发生新的用户滚动时不重复拉取。
+    fireEvent.scroll(window);
     triggerIntersection(loader, true);
     expect(mockState.loadMoreScope).toHaveBeenCalledTimes(2);
   });
