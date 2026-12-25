@@ -7,13 +7,11 @@ const setFetchReadableForView = vi.fn();
 const setExpandLongForView = vi.fn();
 const setReduceMotion = vi.fn();
 const setTimelineGranularityForView = vi.fn();
-const setTimelineCollapseForView = vi.fn();
 const setTimelineTimeBasisForView = vi.fn();
 const setEntryFontSize = vi.fn();
 const setEntryLineHeight = vi.fn();
 const setArticlePaneFrame = vi.fn();
 const setUiScale = vi.fn();
-const setEntryPrefetchConcurrency = vi.fn();
 const uiMocks = vi.hoisted(() => ({ setUISetting: vi.fn() }));
 const appearanceState = vi.hoisted(() => ({
   data: undefined as { contentTypes?: string[] } | undefined,
@@ -126,7 +124,6 @@ vi.mock("@/hooks/useUISettings", async () => {
     expandLongByView: {
       article: false,
       picture: false,
-      notification: false,
       social: false,
     },
     scrollReadByView: {
@@ -146,12 +143,6 @@ vi.mock("@/hooks/useUISettings", async () => {
       picture: "hour",
       notification: "hour",
       social: "hour",
-    },
-    timelineCollapseByView: {
-      article: "2",
-      picture: "2",
-      notification: "2",
-      social: "2",
     },
     timelineTimeBasisByView: {
       article: "published",
@@ -198,7 +189,6 @@ vi.mock("@/hooks/useUISettings", async () => {
       uiOverride[key as keyof typeof uiOverride] ?? values[key],
     useUISettingActions: () => ({
       setUiScale,
-      setEntryPrefetchConcurrency,
       setCardImageSize: vi.fn(),
       setCardPreviewLines: vi.fn(),
       setEntryFont: vi.fn(),
@@ -216,7 +206,6 @@ vi.mock("@/hooks/useUISettings", async () => {
       setArticlePushDirection: vi.fn(),
       setArticleCoverList: vi.fn(),
       setTimelineGranularityForView,
-      setTimelineCollapseForView,
       setTimelineTimeBasisForView,
     }),
   };
@@ -274,9 +263,7 @@ describe("AppearanceSettings 按视图设置", () => {
         : ("clickOnly" as const),
     );
     setUiScale.mockClear();
-    setEntryPrefetchConcurrency.mockClear();
     setTimelineGranularityForView.mockClear();
-    setTimelineCollapseForView.mockClear();
     setTimelineTimeBasisForView.mockClear();
     setArticlePaneFrame.mockClear();
     uiMocks.setUISetting.mockClear();
@@ -399,14 +386,26 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(setFetchReadableForView).toHaveBeenCalledWith("article", true);
   });
 
-  it("「减少动态效果」默认关，可打开", () => {
+  it("「减少动态效果」默认关，可打开，且上方有下线提示和 Issue 链接", () => {
     render(<AppearanceSettings />);
 
     const row = rowOf("appearance_reading.reduce_motion");
     expect(within(row).queryByText("off")).not.toBeNull();
     fireEvent.click(within(row).getByText("on"));
-
     expect(setReduceMotion).toHaveBeenCalledWith(true);
+
+    // 提示文字在开关行上方，带 Issue 链接
+    const link = screen.getByRole("link", {
+      name: "appearance_reading.reduce_motion_deprecation_link",
+    });
+    expect(link.getAttribute("href")).toBe("https://github.com/kue02/Krss/issues");
+    const hint = link.parentElement!;
+    expect(hint.textContent).toBe(
+      "appearance_reading.reduce_motion_deprecationappearance_reading.reduce_motion_deprecation_linkappearance_reading.reduce_motion_deprecation_suffix",
+    );
+    expect(
+      hint.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("正文字体改为自托管管理入口，字号/行高等排版移入统一「编辑外观」编辑器", () => {
@@ -483,17 +482,6 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(setTimelineGranularityForView).toHaveBeenCalledWith("notification", "day");
   });
 
-  it("通知视图有「折叠行数」四档，默认 2 行", () => {
-    render(<AppearanceSettings />);
-
-    const row = rowOf("appearance_view.timeline_collapse");
-    expect(row.querySelector("[data-value]")?.getAttribute("data-value")).toBe("2");
-    expect(within(row).getByText("full")).not.toBeNull();
-
-    fireEvent.click(within(row).getByText("full"));
-    expect(setTimelineCollapseForView).toHaveBeenCalledWith("notification", "full");
-  });
-
   /**
    * 26-2：通知视图时间线的时间基准 —— 紧挨「时间粒度」，两档：发布时间（默认 = 现状）/
    * 抓取时间（本机抓回 = 刷新批次）。
@@ -517,28 +505,26 @@ describe("AppearanceSettings 按视图设置", () => {
     );
   });
 
-  it("「长贴自动展开」在社交与通知视图出现（文章/图片视图不显示），默认关", () => {
+  it("「长贴自动展开」只在社交视图出现（通知视图已固定为新样式，无此项），默认关", () => {
     render(<AppearanceSettings />);
 
-    // 社交 + 通知各一行，文章/图片没有（视图顺序 article/picture/notification/social → 通知在前）
-    expect(screen.getAllByText("appearance_view.expand_long")).toHaveLength(2);
+    expect(screen.getAllByText("appearance_view.expand_long")).toHaveLength(1);
 
-    const row = rowOf("appearance_view.expand_long", 0);
+    const row = rowOf("appearance_view.expand_long");
     expect(row.querySelector("[data-value]")?.getAttribute("data-value")).toBe(
       "off",
     );
     fireEvent.click(within(row).getByText("on"));
 
-    expect(setExpandLongForView).toHaveBeenCalledWith("notification", true);
+    expect(setExpandLongForView).toHaveBeenCalledWith("social", true);
   });
 
-  it("粒度与折叠行数只出现在通知视图（其余视图不显示）", () => {
+  it("时间粒度与时间基准只出现在通知视图（其余视图不显示），折叠行数已移除", () => {
     render(<AppearanceSettings />);
 
-    // 时间粒度 / 折叠行数 / 时间基准 只出现在通知视图那组
     expect(screen.getAllByText("appearance_view.timeline_granularity")).toHaveLength(1);
-    expect(screen.getAllByText("appearance_view.timeline_collapse")).toHaveLength(1);
     expect(screen.getAllByText("appearance_view.timeline_time_basis")).toHaveLength(1);
+    expect(screen.queryByText("appearance_view.timeline_collapse")).toBeNull();
   });
 
   it("没有「切回列表 / 呈现方式」这类项（通知视图只有时间线一种形态）", () => {
@@ -995,12 +981,9 @@ describe("AppearanceSettings 按视图设置", () => {
     expect(setUiScale).toHaveBeenCalledWith(1.25);
   });
 
-  it("「进视口预载」设置项已移除，预载并发数仍保留且始终可见", () => {
+  it("「进视口预载」与「预载并发数」设置项均已移除（并发固定为 5）", () => {
     render(<AppearanceSettings />);
     expect(screen.queryByText("appearance_reading.entry_prefetch")).toBeNull();
-    const row = rowOf("appearance_reading.entry_prefetch_concurrency");
-    expect(within(row).getByText("3")).toBeTruthy();
-    fireEvent.click(within(row).getByText("5"));
-    expect(setEntryPrefetchConcurrency).toHaveBeenCalledWith(5);
+    expect(screen.queryByText("appearance_reading.entry_prefetch_concurrency")).toBeNull();
   });
 });;

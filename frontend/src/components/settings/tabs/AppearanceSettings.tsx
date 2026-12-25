@@ -47,7 +47,6 @@ import { FontPairSelector } from "@/components/settings/FontPairSelector";
 import { ReadingAppearancePreviewCard } from "@/components/settings/ReadingAppearancePreviewCard";
 import { InfoHint, isLongHint } from "@/components/settings/settings-primitives";
 import type {
-  TimelineCollapse,
   TimelineGranularity,
   TimelineTimeBasis,
 } from "@/lib/timeline-model";
@@ -710,9 +709,7 @@ export function AppearanceSettings() {
   const cardPreviewLines = useUISettingKey("cardPreviewLines");
   const [fontManagerOpen, setFontManagerOpen] = useState(false);
   const fetchReadableByView = useUISettingKey("fetchReadableByView");
-  // 进视口预载恒开（设置项已移除，仅保留预载并发数可调）
-  const entryPrefetchConcurrency =
-    useUISettingKey("entryPrefetchConcurrency") ?? 3;
+  // 进视口预载恒开、并发固定 5（两项设置均已移除）
   const expandLongByView = useUISettingKey("expandLongByView");
   const reduceMotion = useUISettingKey("reduceMotion");
   const mobileSidebarShowViews = useUISettingKey("mobileSidebarShowViews");
@@ -739,16 +736,14 @@ export function AppearanceSettings() {
   // 按视图「已读判定」：每个视图单独选择，通用开关与「跟随通用」已移除
   const { getDecision: readDecisionFor, setDecision: setReadDecision } =
     useReadDecisionSetting();
-  // 第十五批：通知视图时间线的两个按视图设置（粒度 / 折叠行数）+ 窄栏合一栏
+  // 第十五批：通知视图时间线的按视图设置（粒度）+ 窄栏合一栏
   const timelineGranularityByView = useUISettingKey("timelineGranularityByView");
-  const timelineCollapseByView = useUISettingKey("timelineCollapseByView");
   // 26-2：通知视图时间线的时间基准（发布时间 / 抓取时间）
   const timelineTimeBasisByView = useUISettingKey("timelineTimeBasisByView");
   const timelineSingleSideByView = useUISettingKey("timelineSingleSideByView");
   const notificationLayout = useUISettingKey("notificationLayout");
   const {
     setFetchReadableForView,
-    setEntryPrefetchConcurrency,
     setExpandLongForView,
     setReduceMotion,
     setShowLineNumbers,
@@ -760,7 +755,6 @@ export function AppearanceSettings() {
     setUnreadStyle,
     setSidebarFeedAppearance,
     setTimelineGranularityForView,
-    setTimelineCollapseForView,
     setTimelineTimeBasisForView,
     setTimelineSingleSideForView,
     setCardImageSize,
@@ -1338,25 +1332,19 @@ export function AppearanceSettings() {
 
         <GroupLabel>{t("appearance_reading.group_performance")}</GroupLabel>
         <div className="divide-y divide-border/50">
-          {/* 进视口预载已常开（设置项已移除），只保留预载并发数可调 */}
-          <SettingRow
-            label={t("appearance_reading.entry_prefetch_concurrency")}
-            hint={t("appearance_reading.entry_prefetch_concurrency_hint")}
-          >
-            <SegmentedControl
-              className="shrink-0"
-              value={String(entryPrefetchConcurrency)}
-              onValueChange={(value) =>
-                setEntryPrefetchConcurrency(Number(value))
-              }
-              options={[
-                { value: "1", label: "1" },
-                { value: "2", label: "2" },
-                { value: "3", label: "3" },
-                { value: "5", label: "5" },
-              ]}
-            />
-          </SettingRow>
+          {/* 预载并发数已删除（固定为 5）；减少动态效果保留下线提示后再删 */}
+          <p className="px-1 py-2.5 text-xs leading-relaxed text-muted-foreground">
+            {t("appearance_reading.reduce_motion_deprecation")}
+            <a
+              href="https://github.com/kue02/Krss/issues"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-primary underline underline-offset-2 transition-colors hover:text-primary/80"
+            >
+              {t("appearance_reading.reduce_motion_deprecation_link")}
+            </a>
+            {t("appearance_reading.reduce_motion_deprecation_suffix")}
+          </p>
           <SettingRow label={t("appearance_reading.reduce_motion")}>
             <SegmentedControl
               className="shrink-0"
@@ -1592,11 +1580,11 @@ export function AppearanceSettings() {
                   </span>
                   {t(`content_type.${view}`)}
                 </div>
-                {(view === "social" || view === "notification") && (
+                {view === "social" && (
                   <SettingRow label={t("appearance_view.expand_long")}>
                     <SegmentedControl
                       className="shrink-0"
-                      value={expandLongByView[view] ? "on" : "off"}
+                      value={expandLongByView?.[view] ? "on" : "off"}
                       onValueChange={(value) =>
                         setExpandLongForView(view, value === "on")
                       }
@@ -1720,27 +1708,6 @@ export function AppearanceSettings() {
                           {
                             value: "fetched",
                             label: t("appearance_view.timeline_time_basis_fetched"),
-                          },
-                        ]}
-                      />
-                    </SettingRow>
-                    <SettingRow
-                      label={t("appearance_view.timeline_collapse")}
-                      hint={t("appearance_view.timeline_collapse_hint")}
-                    >
-                      <SegmentedControl
-                        className="shrink-0"
-                        value={timelineCollapseByView?.[view] ?? "2"}
-                        onValueChange={(value) =>
-                          setTimelineCollapseForView(view, value as TimelineCollapse)
-                        }
-                        options={[
-                          { value: "1", label: t("appearance_view.timeline_lines_1") },
-                          { value: "2", label: t("appearance_view.timeline_lines_2") },
-                          { value: "3", label: t("appearance_view.timeline_lines_3") },
-                          {
-                            value: "full",
-                            label: t("appearance_view.timeline_lines_full"),
                           },
                         ]}
                       />

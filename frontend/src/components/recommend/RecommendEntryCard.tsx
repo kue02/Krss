@@ -1,6 +1,6 @@
 import { memo } from "react";
 import type { Entry, Feed } from "@/types/api";
-import type { TimelineCollapse, TimelineTimeBasis } from "@/lib/timeline-model";
+import type { TimelineTimeBasis } from "@/lib/timeline-model";
 import { EntryListItem } from "@/components/entry-list/EntryListItem";
 import { VideoCard } from "@/components/video/VideoCard";
 import { PodcastEpisodeRow } from "@/components/podcast/PodcastEpisodeRow";
@@ -20,12 +20,8 @@ interface RecommendEntryCardProps {
   /** 以下设置都继承自条目所属订阅类型对应的原视图（推荐视图不新增开关）。 */
   articleExpandLong?: boolean;
   socialExpandLong?: boolean;
-  notificationExpandLong?: boolean;
-  /** 通知视图排布档 / 时间基准：推荐流里的通知卡片跟随通知视图的原生样式。 */
+  /** 通知视图时间基准：推荐流里的通知卡片跟随通知视图的原生样式。 */
   notificationTimeBasis?: TimelineTimeBasis;
-  notificationCollapse?: TimelineCollapse;
-  /** 通知新样式开关（跟随通知视图顶栏按钮） */
-  notificationModernStyle?: boolean;
   pictureMultiStack?: boolean;
   /** 推荐流已加载的图片条目画廊（与图片视图同一个灯箱，支持跨条目左右切图）。 */
   pictureGallery?: LightboxGalleryItem[];
@@ -64,10 +60,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
   isMobile = false,
   articleExpandLong = false,
   socialExpandLong = false,
-  notificationExpandLong = false,
   notificationTimeBasis = "published",
-  notificationCollapse = "2",
-  notificationModernStyle = false,
   pictureMultiStack = true,
   pictureGallery,
   videoLayout = "grid",
@@ -137,13 +130,10 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
         <RecommendedNotificationCard
           entry={entry}
           feed={feed}
-          autoExpandLong={notificationExpandLong}
           autoTranslate={autoTranslate}
           targetLanguage={targetLanguage}
           feedUnreadCount={feedUnreadCount}
           timeBasis={notificationTimeBasis}
-          collapse={notificationCollapse}
-          modernStyle={notificationModernStyle}
           onSelectFeedFromEntry={onSelectFeedFromEntry}
           isMobile={isMobile}
           onMarkAboveEntry={onMarkAboveEntry}
