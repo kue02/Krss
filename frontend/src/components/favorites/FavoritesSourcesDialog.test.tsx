@@ -139,6 +139,7 @@ beforeEach(() => {
     },
   ];
   mockState.syncAccount.mockReset();
+  mockState.addPublic.mockReset();
   mockState.showToast.mockReset();
 });
 
@@ -273,6 +274,45 @@ describe("FavoritesSourcesDialog 账号独立刷新", () => {
       .querySelector("img");
     expect(recovered?.getAttribute("src")).toBe(
       "https://example.com/up-new.jpg",
+    );
+  });
+
+  it("添加公开来源成功后立刻自动刷新该账号", async () => {
+    const added: FavoritePublicAccount = {
+      id: "pub_new",
+      source: "zhihu",
+      input: "https://www.zhihu.com/people/someone",
+      label: "知乎主页 someone",
+      name: "知乎用户",
+      routes: ["/zhihu/people/activities/someone"],
+      createdAt: "2026-12-25T00:00:00Z",
+    };
+    mockState.addPublic.mockResolvedValue(added);
+    mockState.syncAccount.mockResolvedValue(okResult({ source: "zhihu", added: 5, total: 5 }));
+
+    render(<FavoritesSourcesDialog open onOpenChange={() => {}} />);
+    fireEvent.change(
+      screen.getByLabelText("favorites.public_input_label"),
+      { target: { value: "https://www.zhihu.com/people/someone" } },
+    );
+    fireEvent.click(screen.getByText("favorites.public_add"));
+
+    await waitFor(() =>
+      expect(mockState.addPublic).toHaveBeenCalledWith({
+        input: "https://www.zhihu.com/people/someone",
+      }),
+    );
+    await waitFor(() =>
+      expect(mockState.syncAccount).toHaveBeenCalledWith({
+        source: "zhihu",
+        accountId: "pub_new",
+      }),
+    );
+    await waitFor(() =>
+      expect(mockState.showToast).toHaveBeenCalledWith("favorites.public_added"),
+    );
+    await waitFor(() =>
+      expect(mockState.showToast).toHaveBeenCalledWith("favorites.account_refreshed"),
     );
   });
 });

@@ -15,6 +15,10 @@ import { SelectableEntryRow } from "./SelectableEntryRow";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
 import { EntryBriefLine } from "./EntryBriefLine";
 import { NotificationModernExpandButton } from "./NotificationModernExpandButton";
+import {
+  pickNotificationCollapseAnchor,
+  revealCollapsedNotification,
+} from "./notification-collapse";
 import { QualityBadges } from "./quality-badges";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
@@ -911,6 +915,17 @@ export function NotificationTimeline({
   // 新样式不做「长贴自动展开」：否则长通知一进列表就整篇撑开，与只显示标题的初衷相悖
   const autoExpandLong = autoExpandLongRaw && !modernStyle;
   const containerRef = useRef<HTMLDivElement | null>(null);
+  // 收起后的滚动锚点：展开正文把外层列表撑高后，收起时把被收起的卡片拉回视口
+  const [collapseReveal, setCollapseReveal] = useState<{
+    id: string;
+    seq: number;
+  } | null>(null);
+  const collapseSeqRef = useRef(0);
+  const requestCollapseReveal = useCallback((entryId: string | null) => {
+    if (!entryId) return;
+    collapseSeqRef.current += 1;
+    setCollapseReveal({ id: entryId, seq: collapseSeqRef.current });
+  }, []);
   const width = useContainerWidth(containerRef);
   const singleSide = autoSingleSide && isSingleSideWidth(width);
   const clampLines = timelineCollapseClampLines(collapse);
@@ -1160,8 +1175,15 @@ export function NotificationTimeline({
         );
       }
       if (selectedEntryId === entryId) onCloseEntry?.();
+      requestCollapseReveal(entryId);
     },
-    [selectedEntryId, onCloseEntry, autoExpandLong, naturalHeights],
+    [
+      selectedEntryId,
+      onCloseEntry,
+      autoExpandLong,
+      naturalHeights,
+      requestCollapseReveal,
+    ],
   );
 
   /**
@@ -1176,6 +1198,16 @@ export function NotificationTimeline({
     if (expandedEntries.size === 0 && !selectedEntryId && autoExpandIds.size === 0) {
       return;
     }
+    // 先按收起前的 DOM 几何选视口里正在读的那张展开卡片作为滚动锚点；
+    // 收起后它变矮，若不把视口拉回来会停在旧全文底部的位置。
+    const candidateIds = new Set<string>(expandedEntries);
+    if (selectedEntryId) candidateIds.add(selectedEntryId);
+    for (const id of autoExpandIds) candidateIds.add(id);
+    const anchorId =
+      pickNotificationCollapseAnchor(containerRef.current, candidateIds) ??
+      selectedEntryId ??
+      candidateIds.values().next().value ??
+      null;
     setExpandedEntries(new Set<string>());
     // 自动展开命中的那些要记「显式收起」，否则下一渲染又被同一判据弹开
     setManuallyCollapsed((current) => {
@@ -1184,7 +1216,14 @@ export function NotificationTimeline({
       return next.size === current.size ? current : next;
     });
     if (selectedEntryId) onCloseEntry?.();
-  }, [expandedEntries, selectedEntryId, autoExpandIds, onCloseEntry]);
+    requestCollapseReveal(anchorId);
+  }, [
+    expandedEntries,
+    selectedEntryId,
+    autoExpandIds,
+    onCloseEntry,
+    requestCollapseReveal,
+  ]);
 
   useEffect(() => {
     const node = containerRef?.current;
@@ -1192,6 +1231,17 @@ export function NotificationTimeline({
     node.addEventListener(COLLAPSE_ALL_EVENT, handleCollapseAll);
     return () => node.removeEventListener(COLLAPSE_ALL_EVENT, handleCollapseAll);
   }, [containerRef, handleCollapseAll]);
+
+  // 收起后下一帧（DOM 已缩回折叠高度）把锚点卡片拉回视口，避免停在全文中部。
+  useEffect(() => {
+    if (!collapseReveal) return;
+    const root = containerRef.current;
+    if (!root) return;
+    const frame = requestAnimationFrame(() => {
+      revealCollapsedNotification(root, collapseReveal.id);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [collapseReveal]);
 
   // 展开后跟随：展开是纯向下生长、卡片顶部本身不动，所以只处理一种情况——
   // 卡片顶部被顶出视口上方时，把它拉回来（向上滚）；其他情况一律不动，

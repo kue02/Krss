@@ -665,7 +665,7 @@ var (
 	zhihuAnswerIDPattern = regexp.MustCompile(`/answers/(\d+)`)
 	bilibiliBVPattern    = regexp.MustCompile(`BV[0-9A-Za-z]{10}`)
 	bilibiliAVPattern    = regexp.MustCompile(`/video/av(\d+)`)
-	zhihuActivityPattern = regexp.MustCompile(`^(.*?)(赞同[^:：]*|收藏[^:：]*)[:：]\s*(.+)$`)
+	zhihuActivityPattern = regexp.MustCompile(`^(.+?)\s*(赞同了[^:：]+|收藏了[^:：]+|喜欢了[^:：]+|回答了[^:：]+|发布了[^:：]+|提出了[^:：]+|关注了[^:：]+|评论了[^:：]+)[:：]\s*(.*)$`)
 )
 
 func stripHTMLTags(raw string) string {
@@ -771,6 +771,42 @@ func parseZhihuContentLink(raw string) (contentType, contentID, canonical string
 	}
 }
 
+// parseZhihuActivityTitle 解析 RSSHub 知乎动态标题「<用户><动作>: <内容标题>」。
+// 动态标题常混入 HTML（<br />、<a ...>），先截掉标签部分再匹配；支持
+// 回答、发布视频/想法/文章等全部内容动作，而不再只认赞同/收藏。
+func parseZhihuActivityTitle(raw string) (actor, action, title string, ok bool) {
+	plain := strings.TrimSpace(raw)
+	if idx := strings.IndexByte(plain, '<'); idx >= 0 {
+		plain = plain[:idx]
+	}
+	plain = stripHTMLTags(plain)
+	match := zhihuActivityPattern.FindStringSubmatch(plain)
+	if len(match) != 4 {
+		return "", "", "", false
+	}
+	actor = strings.TrimSpace(match[1])
+	action = strings.TrimSpace(match[2])
+	title = strings.TrimSpace(match[3])
+	if actor == "" || action == "" {
+		return "", "", "", false
+	}
+	return actor, action, title, true
+}
+
+// zhihuActivityFolder 把知乎动态动作映射到收藏夹；关注/评论等非内容动态返回 false。
+func zhihuActivityFolder(action string) (folder string, ok bool) {
+	switch {
+	case strings.Contains(action, "赞同"):
+		return "公开赞同", true
+	case strings.Contains(action, "收藏"), strings.Contains(action, "喜欢"):
+		return "公开收藏", true
+	case strings.Contains(action, "回答"), strings.Contains(action, "发布"):
+		return "公开动态", true
+	default:
+		return "", false
+	}
+}
+
 func favoriteFromRSSItem(account FavoritePublicAccount, route string, item *gofeed.Item) (model.Favorite, bool) {
 	if item == nil {
 		return model.Favorite{}, false
@@ -830,13 +866,17 @@ func favoriteFromRSSItem(account FavoritePublicAccount, route string, item *gofe
 	case model.FavoriteSourceZhihu:
 		action := ""
 		if strings.Contains(route, "/people/activities/") {
-			match := zhihuActivityPattern.FindStringSubmatch(title)
-			if len(match) != 4 {
+			actor, parsedAction, activityTitle, ok := parseZhihuActivityTitle(title)
+			if !ok {
 				return model.Favorite{}, false
 			}
-			actor := strings.TrimSpace(match[1])
-			action = match[2]
-			title = strings.TrimSpace(match[3])
+			folder, supported := zhihuActivityFolder(parsedAction)
+			if !supported {
+				return model.Favorite{}, false
+			}
+			action = parsedAction
+			title = activityTitle
+			fav.Folder = folder
 			if author == "" {
 				author = actor
 			}
@@ -844,13 +884,11 @@ func favoriteFromRSSItem(account FavoritePublicAccount, route string, item *gofe
 			fav.Author = author
 		}
 		contentType, contentID, canonical := parseZhihuContentLink(link)
-		if action != "" {
-			if strings.Contains(action, "赞同") {
-				fav.Folder = "公开赞同"
-			} else {
-				fav.Folder = "公开收藏"
-			}
-		} else {
+		if strings.Contains(route, "/people/activities/") && contentType == "" {
+			// 动态流里的问题/专栏等没有可收藏正文，跳过（关注问题、提出问题等）
+			return model.Favorite{}, false
+		}
+		if action == "" {
 			fav.Folder = "公开收藏夹"
 		}
 		fav.URL = canonical

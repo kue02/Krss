@@ -328,6 +328,12 @@ export function FavoritesSourcesDialog({
       const account = await addPublicMutation.mutateAsync({ input });
       setPublicDraft("");
       showToast(t("favorites.public_added", { label: account.label }));
+      // 新添加的公开来源立刻拉一次，避免加完还要手动再点刷新/同步才看到内容。
+      await handleRefreshAccount(
+        account.source,
+        account.id,
+        account.name?.trim() || account.label?.trim() || account.input,
+      );
     } catch (error) {
       showToast(
         error instanceof Error ? error.message : t("favorites.public_add_failed"),
