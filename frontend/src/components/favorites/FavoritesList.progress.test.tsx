@@ -1,0 +1,229 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { FavoriteItem, FavoriteScopeProgress } from "@/types/favorites";
+
+const mockState = vi.hoisted(() => ({
+  data: null as unknown,
+  loadMoreScope: vi.fn(),
+  loading: false,
+  showToast: vi.fn(),
+}));
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, unknown>) =>
+      params ? `${key}:${JSON.stringify(params)}` : key,
+  }),
+}));
+
+vi.mock("@/stores/toast-store", () => ({
+  showToast: mockState.showToast,
+}));
+
+vi.mock("@/hooks/useFavorites", () => ({
+  useFavorites: () => ({
+    data: mockState.data,
+    isLoading: false,
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+    fetchNextPage: vi.fn(),
+    hasNextPage: false,
+    isFetchingNextPage: false,
+  }),
+  useFavoriteStatus: () => ({
+    data: {
+      sources: [
+        {
+          source: "bilibili",
+          name: "B站",
+          configured: true,
+          count: 20,
+          supportsQrLogin: true,
+          supportsPublic: true,
+          cookieCount: 1,
+          publicCount: 0,
+        },
+      ],
+    },
+  }),
+  useLoadMoreFavoriteScope: () => ({
+    mutateAsync: mockState.loadMoreScope,
+    isPending: mockState.loading,
+  }),
+  useSyncFavorites: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
+import { FavoritesList } from "./FavoritesList";
+import { useFavoriteFilterStore } from "@/stores/favorite-filter-store";
+
+function makeItems(count: number): FavoriteItem[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: String(index + 1),
+    source: "bilibili",
+    sourceItemId: `BV1${index}`,
+    title: `猫猫视频 ${index + 1}`,
+    url: `https://www.bilibili.com/video/BV1${index}`,
+    author: "UP主",
+    folder: "猫猫",
+    kind: "video",
+    kindSource: "auto",
+    savedAt: "2026-12-25T00:00:00Z",
+  }));
+}
+
+function makeScope(
+  overrides: Partial<FavoriteScopeProgress> = {},
+): FavoriteScopeProgress {
+  return {
+    id: "101",
+    source: "bilibili",
+    account: "ck_1",
+    kind: "bilibili_folder",
+    folder: "猫猫",
+    title: "猫猫",
+    loaded: 20,
+    total: 45,
+    hasMore: true,
+    ...overrides,
+  };
+}
+
+function setQuery(scope: FavoriteScopeProgress | undefined, items = makeItems(20)) {
+  mockState.data = {
+    pages: [
+      {
+        items,
+        total: items.length,
+        counts: { bilibili: items.length },
+        kindCounts: { video: items.length },
+        folders: [{ source: "bilibili", folder: "猫猫", count: items.length }],
+        scopes: scope ? [scope] : [],
+      },
+    ],
+  };
+}
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  mockState.loadMoreScope.mockReset();
+  mockState.loadMoreScope.mockResolvedValue({
+    scope: makeScope({ loaded: 40 }),
+    added: 20,
+    updated: 0,
+    remaining: 5,
+  });
+  mockState.loading = false;
+  mockState.showToast.mockReset();
+  useFavoriteFilterStore.setState({
+    source: "bilibili",
+    account: null,
+    folder: { source: "bilibili", folder: "猫猫" },
+    kind: null,
+    folders: [],
+    scopes: [],
+    counts: {},
+    kindCounts: {},
+    accountsBySource: {},
+    total: 0,
+    loaded: false,
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("FavoritesList 渐进式加载", () => {
+  it("选中还有更多的收藏夹时自动续拉一页，只自动一次，之后可手动继续", async () => {
+    setQuery(makeScope());
+    render(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(mockState.loadMoreScope).toHaveBeenCalledTimes(1);
+    });
+    expect(mockState.loadMoreScope).toHaveBeenCalledWith("101");
+    expect(mockState.showToast).toHaveBeenCalledWith(
+      expect.stringContaining("favorites.scope_loaded"),
+    );
+
+    const button = screen.getByTestId("favorites-scope-load-button");
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(mockState.loadMoreScope).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("列表底部显示 已加载/共 条数与继续加载按钮", () => {
+    setQuery(makeScope());
+    render(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    const loader = screen.getByTestId("favorites-scope-loader");
+    expect(loader.textContent).toContain("favorites.scope_progress");
+    expect(loader.textContent).toContain('"loaded":20');
+    expect(loader.textContent).toContain('"total":45');
+    expect(screen.getByTestId("favorites-scope-load-button").textContent).toContain(
+      "favorites.scope_load_more",
+    );
+  });
+
+  it("平台冷却中不自动拉取也不显示按钮，只提示冷却", () => {
+    setQuery(
+      makeScope({
+        cooldownUntil: new Date(Date.now() + 5 * 60_000).toISOString(),
+        lastError: "平台风控中",
+      }),
+    );
+    render(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("favorites-scope-cooldown").textContent).toContain(
+      "favorites.scope_cooldown",
+    );
+    expect(screen.queryByTestId("favorites-scope-load-button")).toBeNull();
+    expect(mockState.loadMoreScope).not.toHaveBeenCalled();
+  });
+
+  it("未选具体收藏夹时底部提示去左侧收藏夹继续加载，不显示操作按钮", () => {
+    useFavoriteFilterStore.setState({
+      source: "bilibili",
+      folder: null,
+    });
+    setQuery(makeScope());
+    render(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    const hint = screen.getByTestId("favorites-scope-hint");
+    expect(hint.textContent).toContain("favorites.scope_remaining_hint");
+    expect(hint.textContent).toContain('"count":25');
+    expect(screen.queryByTestId("favorites-scope-load-button")).toBeNull();
+    expect(mockState.loadMoreScope).not.toHaveBeenCalled();
+  });
+});

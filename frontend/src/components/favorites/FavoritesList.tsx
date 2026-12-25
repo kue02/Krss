@@ -1,12 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@heroui/react";
-import { LoaderCircle, Play, Settings2, X } from "lucide-react";
+import { ArrowDown, Clock3, LoaderCircle, Play, Settings2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useFavorites, useFavoriteStatus, useSyncFavorites } from "@/hooks/useFavorites";
+import {
+  useFavorites,
+  useFavoriteStatus,
+  useLoadMoreFavoriteScope,
+  useSyncFavorites,
+} from "@/hooks/useFavorites";
+import { showToast } from "@/stores/toast-store";
 import { BookmarkIcon, MenuIcon, RefreshIcon, SearchIcon } from "@/components/ui/icons";
 import { useFavoriteFilterStore } from "@/stores/favorite-filter-store";
-import type { FavoriteAccountInfo, FavoriteItem } from "@/types/favorites";
+import type {
+  FavoriteAccountInfo,
+  FavoriteItem,
+  FavoriteScopeProgress,
+} from "@/types/favorites";
 import {
   FAVORITE_SOURCE_ORDER,
   favoriteKindBadgeClass,
@@ -16,6 +26,12 @@ import {
   favoriteSourceMeta,
   formatFavoriteDate,
 } from "./favorites-meta";
+import {
+  cooldownMinutes,
+  nextPendingScope,
+  scopesForFolder,
+  summarizeScopes,
+} from "./favorite-scope-progress";
 
 interface FavoritesListProps {
   selectedFavoriteId: string | null;
@@ -56,7 +72,12 @@ export function FavoritesList({
   );
   const [searchInput, setSearchInput] = useState("");
   const [query, setQuery] = useState("");
+  const [, setClockTick] = useState(0);
   const loadMoreRef = useRef<HTMLDivElement>(null);
+  const scopeCtaRef = useRef<HTMLDivElement>(null);
+  const lastSelectionRef = useRef("");
+  const autoLoadedRef = useRef("");
+  const userScrolledRef = useRef(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(searchInput.trim()), 250);
@@ -81,6 +102,10 @@ export function FavoritesList({
   });
   const { data: statusData } = useFavoriteStatus();
   const syncMutation = useSyncFavorites();
+  const {
+    mutateAsync: loadMoreScope,
+    isPending: scopeLoading,
+  } = useLoadMoreFavoriteScope();
 
   const items = useMemo(() => {
     const seen = new Set<string>();
@@ -111,14 +136,38 @@ export function FavoritesList({
     () => data?.pages[0]?.folders ?? [],
     [data],
   );
+  const scopes = useMemo(
+    () => data?.pages[0]?.scopes ?? [],
+    [data],
+  );
   const totalMatched = data?.pages[0]?.total ?? 0;
+  const selectionKey = folder ? `${folder.source}:${folder.folder}` : "";
+  // 收藏夹行选中后才自动续拉一次；搜索/内容形态筛选下不自动拉取，避免加载与筛选无关的页。
+  const canLoadScope = folder !== null && kind === null && query === "";
+  const selectedScopes = folder
+    ? scopesForFolder(scopes, folder.source, folder.folder)
+    : [];
+  const selectedScopeSummary = summarizeScopes(selectedScopes);
+  const pendingScope = nextPendingScope(selectedScopes);
+  const cooldownRemaining = cooldownMinutes(selectedScopeSummary.cooldownUntil);
+  const scopeCooling = cooldownRemaining > 0;
+  const visibleScopes = source
+    ? scopes.filter((scope) => scope.source === source)
+    : scopes;
+  const visibleScopeSummary = summarizeScopes(visibleScopes);
 
   // 第一栏的筛选计数来自同一份列表响应（counts / kindCounts 是全局计数，不随筛选变化；
   // folders 只随来源/账号范围变化，不受收藏夹自身筛选影响）。
   useEffect(() => {
     if (!data) return;
-    setFavoriteCounts({ counts, kindCounts, folders, total: totalAll });
-  }, [data, counts, kindCounts, folders, totalAll, setFavoriteCounts]);
+    setFavoriteCounts({
+      counts,
+      kindCounts,
+      folders,
+      scopes,
+      total: totalAll,
+    });
+  }, [data, counts, kindCounts, folders, scopes, totalAll, setFavoriteCounts]);
 
   // 第一栏来源下拉用的账号列表（昵称/头像/每个账号的条目数）来自状态接口。
   useEffect(() => {
@@ -149,6 +198,100 @@ export function FavoritesList({
     observer.observe(node);
     return () => observer.disconnect();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+
+  const handleLoadScope = useCallback(
+    async (scope: FavoriteScopeProgress) => {
+      if (scopeLoading) return;
+      try {
+        const result = await loadMoreScope(scope.id);
+        if (result.added > 0) {
+          showToast(t("favorites.scope_loaded", { count: result.added }));
+        }
+      } catch (error) {
+        showToast(
+          error instanceof Error
+            ? error.message
+            : t("favorites.scope_load_failed"),
+        );
+      }
+    },
+    [loadMoreScope, scopeLoading, t],
+  );
+
+  // 每次重新选中一个收藏夹，最多自动续拉一页（防连点/反复自动拉取）。
+  useEffect(() => {
+    if (lastSelectionRef.current !== selectionKey) {
+      lastSelectionRef.current = selectionKey;
+      autoLoadedRef.current = "";
+      userScrolledRef.current = false;
+    }
+  }, [selectionKey]);
+
+  useEffect(() => {
+    if (
+      !selectionKey ||
+      !canLoadScope ||
+      !pendingScope ||
+      scopeCooling ||
+      scopeLoading ||
+      isLoading
+    ) {
+      return;
+    }
+    if (lastSelectionRef.current !== selectionKey) return;
+    if (autoLoadedRef.current === selectionKey) return;
+    autoLoadedRef.current = selectionKey;
+    void handleLoadScope(pendingScope);
+  }, [
+    selectionKey,
+    canLoadScope,
+    pendingScope,
+    scopeCooling,
+    scopeLoading,
+    isLoading,
+    handleLoadScope,
+  ]);
+
+  // 冷却倒计时每 30 秒重算一次，过冷却后按钮自动恢复可用。
+  useEffect(() => {
+    if (!selectedScopeSummary.cooldownUntil) return;
+    const timer = window.setInterval(() => {
+      setClockTick((value) => value + 1);
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [selectedScopeSummary.cooldownUntil]);
+
+  // 用户真实滚动过列表后，滚到底部才自动续拉一页；首屏不会连拉。
+  useEffect(() => {
+    const onScroll = () => {
+      userScrolledRef.current = true;
+    };
+    window.addEventListener("scroll", onScroll, true);
+    return () => window.removeEventListener("scroll", onScroll, true);
+  }, []);
+
+  useEffect(() => {
+    const node = scopeCtaRef.current;
+    if (
+      !node ||
+      !pendingScope ||
+      !canLoadScope ||
+      scopeCooling ||
+      scopeLoading
+    ) {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries[0]?.isIntersecting || !userScrolledRef.current) return;
+        userScrolledRef.current = false;
+        void handleLoadScope(pendingScope);
+      },
+      { rootMargin: "120px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [pendingScope, canLoadScope, scopeCooling, scopeLoading, handleLoadScope]);
 
   const handleSync = () => {
     if (configuredCount === 0) {
@@ -299,6 +442,36 @@ export function FavoritesList({
                 <div className="max-w-xs text-xs leading-relaxed text-muted-foreground">
                   {t("favorites.empty_filtered_desc")}
                 </div>
+                {folder && pendingScope && canLoadScope && (
+                  scopeCooling ? (
+                    <div
+                      className="flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-300"
+                      data-testid="favorites-scope-cooldown"
+                    >
+                      <Clock3 className="size-3.5" />
+                      {t("favorites.scope_cooldown", {
+                        minutes: cooldownRemaining,
+                      })}
+                    </div>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      isDisabled={scopeLoading}
+                      data-testid="favorites-scope-load-button"
+                      onPress={() => void handleLoadScope(pendingScope)}
+                    >
+                      {scopeLoading ? (
+                        <LoaderCircle className="size-3.5 animate-spin" />
+                      ) : (
+                        <ArrowDown className="size-3.5" />
+                      )}
+                      {scopeLoading
+                        ? t("favorites.scope_loading")
+                        : t("favorites.scope_load_more")}
+                    </Button>
+                  )
+                )}
                 <Button
                   size="sm"
                   variant="secondary"
@@ -366,6 +539,81 @@ export function FavoritesList({
                 </Button>
               </div>
             )}
+            {!hasNextPage && canLoadScope && pendingScope && (
+              <div
+                ref={scopeCtaRef}
+                className="flex flex-col items-center gap-2 border-t border-border/40 px-4 py-5"
+                data-testid="favorites-scope-loader"
+              >
+                <div className="text-[0.6875rem] tabular-nums text-muted-foreground">
+                  {selectedScopeSummary.total !== null &&
+                  selectedScopeSummary.total > 0
+                    ? t("favorites.scope_progress", {
+                        loaded: Math.min(
+                          items.length,
+                          selectedScopeSummary.total,
+                        ),
+                        total: selectedScopeSummary.total,
+                      })
+                    : t("favorites.scope_loaded_count", {
+                        loaded: items.length,
+                      })}
+                </div>
+                {scopeCooling ? (
+                  <div
+                    className="flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-300"
+                    data-testid="favorites-scope-cooldown"
+                  >
+                    <Clock3 className="size-3.5" />
+                    {t("favorites.scope_cooldown", {
+                      minutes: cooldownRemaining,
+                    })}
+                  </div>
+                ) : (
+                  <>
+                    {selectedScopeSummary.lastError && (
+                      <div className="max-w-md text-center text-[11px] leading-relaxed text-red-600 dark:text-red-300">
+                        {selectedScopeSummary.lastError}
+                      </div>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      isDisabled={scopeLoading}
+                      data-testid="favorites-scope-load-button"
+                      onPress={() => void handleLoadScope(pendingScope)}
+                      className="h-8 rounded-full px-3.5 text-xs"
+                    >
+                      {scopeLoading ? (
+                        <LoaderCircle className="size-3.5 animate-spin" />
+                      ) : (
+                        <ArrowDown className="size-3.5" />
+                      )}
+                      {scopeLoading
+                        ? t("favorites.scope_loading")
+                        : t("favorites.scope_load_more")}
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+            {!hasNextPage &&
+              !folder &&
+              kind === null &&
+              query === "" &&
+              visibleScopeSummary.hasMore && (
+                <div
+                  className="px-4 py-5 text-center text-xs leading-relaxed text-muted-foreground"
+                  data-testid="favorites-scope-hint"
+                >
+                  {visibleScopeSummary.total !== null &&
+                  visibleScopeSummary.remaining > 0
+                    ? t("favorites.scope_remaining_hint", {
+                        count: visibleScopeSummary.remaining,
+                      })
+                    : t("favorites.scope_more_hint")}
+                </div>
+              )}
           </>
         )}
       </div>

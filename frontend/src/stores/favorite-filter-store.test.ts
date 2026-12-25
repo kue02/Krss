@@ -14,6 +14,7 @@ beforeEach(() => {
     kind: null,
     accountsBySource: {},
     folders: [],
+    scopes: [],
     counts: {},
     kindCounts: {},
     total: 0,
@@ -53,5 +54,48 @@ describe("useFavoriteFilterStore 收藏夹筛选", () => {
     expect(state.total).toBe(3);
     expect(state.folders).toEqual(folders);
     expect(state.kindCounts).toEqual({ video: 2 });
+  });
+
+  it("列表响应写回分页抓取进度，进度变化时更新", () => {
+    const scopes = [
+      {
+        id: "1",
+        source: "bilibili" as const,
+        account: "ck_1",
+        kind: "bilibili_folder",
+        folder: "猫猫",
+        title: "猫猫",
+        loaded: 20,
+        total: 45,
+        hasMore: true,
+      },
+    ];
+    useFavoriteFilterStore.getState().setCounts({
+      counts: { bilibili: 20 },
+      folders,
+      scopes,
+      total: 20,
+    });
+    expect(useFavoriteFilterStore.getState().scopes).toEqual(scopes);
+
+    // 内容相同的轮询不重复写入（保留原 scopes 引用）
+    const beforeScopes = useFavoriteFilterStore.getState().scopes;
+    useFavoriteFilterStore.getState().setCounts({
+      counts: { bilibili: 20 },
+      folders,
+      scopes: [{ ...scopes[0]! }],
+      total: 20,
+    });
+    expect(useFavoriteFilterStore.getState().scopes).toBe(beforeScopes);
+
+    // 加载下一页后进度变化
+    useFavoriteFilterStore.getState().setCounts({
+      counts: { bilibili: 40 },
+      folders,
+      scopes: [{ ...scopes[0]!, loaded: 40, hasMore: false }],
+      total: 40,
+    });
+    expect(useFavoriteFilterStore.getState().scopes[0]!.loaded).toBe(40);
+    expect(useFavoriteFilterStore.getState().scopes[0]!.hasMore).toBe(false);
   });
 });

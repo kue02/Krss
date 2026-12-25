@@ -92,6 +92,7 @@ func (h *FavoriteHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/favorites/public-accounts", h.PublicAccounts)
 	g.POST("/favorites/public-accounts", h.AddPublicAccount)
 	g.DELETE("/favorites/public-accounts/:accountId", h.DeletePublicAccount)
+	g.POST("/favorites/scopes/:id/load-more", h.LoadMoreScope)
 	g.GET("/favorites/:id", h.Get)
 	g.GET("/favorites/:id/content", h.Content)
 	g.PATCH("/favorites/:id", h.UpdateKind)
@@ -124,7 +125,21 @@ func (h *FavoriteHandler) List(c echo.Context) error {
 		"counts":     result.Counts,
 		"kindCounts": result.KindCounts,
 		"folders":    result.Folders,
+		"scopes":     result.Scopes,
 	})
+}
+
+// LoadMoreScope 按持久化游标继续加载某个收藏夹/列表的下一页（按需加载更多）。
+func (h *FavoriteHandler) LoadMoreScope(c echo.Context) error {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return Error(c, http.StatusBadRequest, "收藏夹范围 id 不合法")
+	}
+	result, err := h.service.LoadMoreScope(c.Request().Context(), id)
+	if err != nil {
+		return writeFavoriteError(c, err)
+	}
+	return c.JSON(http.StatusOK, result)
 }
 
 func (h *FavoriteHandler) Get(c echo.Context) error {
@@ -264,6 +279,10 @@ func writeFavoriteError(c echo.Context, err error) error {
 	switch {
 	case errors.Is(err, service.ErrFavoriteNotFound):
 		return Error(c, http.StatusNotFound, err.Error())
+	case errors.Is(err, service.ErrFavoriteScopeNotFound):
+		return Error(c, http.StatusNotFound, err.Error())
+	case errors.Is(err, service.ErrFavoriteCooldown):
+		return Error(c, http.StatusTooManyRequests, err.Error())
 	case errors.Is(err, service.ErrFavoriteSourceUnknown):
 		return Error(c, http.StatusBadRequest, err.Error())
 	case errors.Is(err, service.ErrFavoriteInvalidKind):

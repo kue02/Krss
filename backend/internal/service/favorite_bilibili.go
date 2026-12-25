@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"krss/backend/internal/model"
@@ -78,6 +79,20 @@ type bilibiliFavoriteAdapter struct {
 	apiBase     string
 	foldersCap  int
 	pagesPerCap int
+	// requestDelay 只用于渐进式同步（列收藏夹 / 按游标翻页）的请求间隔：
+	// 放慢连续请求节奏，降低 B站 412 风控概率；旧的整来源 Fetch 保持原行为。
+	requestDelay time.Duration
+
+	paceMu      sync.Mutex
+	lastRequest time.Time
+	navMu       sync.Mutex
+	navCache    map[string]bilibiliNavInfo
+}
+
+type bilibiliNavInfo struct {
+	mid      int64
+	mixinKey string
+	expires  time.Time
 }
 
 func NewBilibiliFavoriteAdapter(apiBase string) *bilibiliFavoriteAdapter {
@@ -88,7 +103,16 @@ func NewBilibiliFavoriteAdapter(apiBase string) *bilibiliFavoriteAdapter {
 		apiBase:     strings.TrimRight(apiBase, "/"),
 		foldersCap:  100,
 		pagesPerCap: 25, // 每个收藏夹最多 500 条
+		// 只用于渐进式同步；默认 260ms 串行节流，单测用 WithRequestDelay(0) 关闭。
+		requestDelay: 260 * time.Millisecond,
+		navCache:     make(map[string]bilibiliNavInfo),
 	}
+}
+
+// WithRequestDelay 覆盖渐进式同步的请求间隔（单测传 0 直接关闭）。
+func (a *bilibiliFavoriteAdapter) WithRequestDelay(delay time.Duration) *bilibiliFavoriteAdapter {
+	a.requestDelay = delay
+	return a
 }
 
 func (a *bilibiliFavoriteAdapter) ID() string   { return model.FavoriteSourceBilibili }

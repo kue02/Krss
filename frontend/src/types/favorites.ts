@@ -45,12 +45,40 @@ export interface FavoriteFolderCount {
   count: number;
 }
 
+/** 分页抓取范围（收藏夹 / 合集 / 赞同 / 划线 / 公开来源）的同步进度。 */
+export interface FavoriteScopeProgress {
+  id: string;
+  source: FavoriteSource;
+  account: string;
+  kind: string;
+  folder: string;
+  title: string;
+  /** 本地已入库数量 */
+  loaded: number;
+  /** 平台给出的总数；0 = 平台未提供总数 */
+  total: number;
+  /** 平台侧是否还有下一页未加载 */
+  hasMore: boolean;
+  lastError?: string;
+  cooldownUntil?: string;
+  updatedAt?: string;
+}
+
+/** 按持久化游标继续加载某个收藏夹/列表下一页的结果。 */
+export interface FavoriteScopeLoadResult {
+  scope: FavoriteScopeProgress;
+  added: number;
+  updated: number;
+  remaining?: number;
+}
+
 export interface FavoriteListResponse {
   items: FavoriteItem[];
   total: number;
   counts: Record<string, number>;
   kindCounts?: Record<string, number>;
   folders?: FavoriteFolderCount[];
+  scopes?: FavoriteScopeProgress[];
 }
 
 export interface FavoriteAccountInfo {
@@ -84,6 +112,8 @@ export interface FavoriteSyncResult {
   removed: number;
   total: number;
   truncated: boolean;
+  /** 平台侧还有多少条尚未加载（总数已知的范围之和），0/未提供表示无已知剩余 */
+  remaining?: number;
   warnings?: string[];
   error?: string;
 }
