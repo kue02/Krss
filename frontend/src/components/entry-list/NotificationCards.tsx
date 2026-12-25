@@ -356,7 +356,7 @@ const TimelineCard = memo(function TimelineCard({
               : modernStyle
                 ? isSelected
                   ? "border-primary/40"
-                  : "border-transparent bg-transparent"
+                  : "border-transparent bg-transparent hover:bg-item-hover"
                 : transparentEntryCards
                   ? isSelected
                     ? "border-primary/40"

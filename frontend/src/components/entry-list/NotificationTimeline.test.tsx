@@ -1072,7 +1072,7 @@ describe("NotificationTimeline · 展开态外框", () => {
 });
 
 describe("NotificationTimeline · 通知新样式（只标题 + 透明三角箭头）", () => {
-  it("折叠态不渲染正文摘要，卡片无悬停底色，只留整宽三角渐变 + 渐隐大箭头", () => {
+  it("折叠态不渲染正文摘要，保留鼠标悬浮底色，只留整宽三角渐变 + 渐隐大箭头", () => {
     const { container } = renderTimeline(
       [entry("tl-modern", localIso(18, 14, 10))],
       { modernStyle: true, autoExpandLong: true },
@@ -1081,7 +1081,7 @@ describe("NotificationTimeline · 通知新样式（只标题 + 透明三角箭�
       '[data-notification-style="modern"]',
     )!;
     expect(card).not.toBeNull();
-    expect(card.className).not.toContain("hover:bg-item-hover");
+    expect(card.className).toContain("hover:bg-item-hover");
     expect(container.querySelector("[data-timeline-body]")).toBeNull();
     const toggle = container.querySelector<HTMLButtonElement>(
       "[data-notification-expand][data-notification-expand-variant='modern']",

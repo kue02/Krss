@@ -894,7 +894,7 @@ describe("NotificationCards · 时间基准两档（26-2 重做）", () => {
 });
 
 describe("NotificationCards · 新样式（只显示标题 + 透明三角箭头）", () => {
-  it("折叠态：不渲染正文预览，卡片无悬停底色，标题下只留整宽三角渐变 + 渐隐大箭头", () => {
+  it("折叠态：不渲染正文预览，保留鼠标悬浮底色，标题下只留整宽三角渐变 + 渐隐大箭头", () => {
     const { container } = renderTimeline(
       [entry("modern-collapsed", localIso(18, 14, 10))],
       { modernStyle: true },
@@ -903,7 +903,7 @@ describe("NotificationCards · 新样式（只显示标题 + 透明三角箭头�
       '[data-notification-style="modern"]',
     )!;
     expect(card).not.toBeNull();
-    expect(card.className).not.toContain("hover:bg-item-hover");
+    expect(card.className).toContain("hover:bg-item-hover");
     expect(card.className).not.toContain("bg-card");
     expect(container.querySelector("[data-timeline-body]")).toBeNull();
     const toggle = container.querySelector<HTMLButtonElement>(
