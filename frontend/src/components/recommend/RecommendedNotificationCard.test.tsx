@@ -297,10 +297,12 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
     expect(root.querySelector("[data-timeline-section]")).toBeNull();
     expect(root.querySelector("[data-timeline-date]")).toBeNull();
     expect(root.querySelector("[data-entry-selection-row]")).toBeNull();
-    expect(
-      root.querySelector("[data-content-type-badge='notification']"),
-    ).not.toBeNull();
-    expect(screen.getByTestId("entry-reason-chips")).not.toBeNull();
+    const badge = root.querySelector("[data-content-type-badge='notification']");
+    const chips = screen.getByTestId("entry-reason-chips");
+    expect(badge).not.toBeNull();
+    expect(chips).not.toBeNull();
+    expect(badge!.parentElement).toBe(chips.parentElement);
+    expect(badge!.parentElement!.className).toContain("flex-wrap");
   });
 
   it("直接点卡片：原地展开内嵌 reader，不回传 App 选择", () => {

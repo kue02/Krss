@@ -26,6 +26,7 @@ import {
   entryFeedbackHoverClass,
 } from "@/components/entry-list/EntryFeedbackButtons";
 import { EntryReasonChips } from "@/components/entry-list/EntryReasonChips";
+import { EntryBriefLine } from "@/components/entry-list/EntryBriefLine";
 import { ContentTypeBadge } from "@/components/ui/content-type-badge";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { EntryContextMenuContent } from "@/components/entry-list/EntryListItem";
@@ -356,7 +357,6 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
                 aria-hidden="true"
               />
             )}
-            <ContentTypeBadge type={feed?.type ?? "picture"} />
             <span
               {...sourceProps}
               className={cn("truncate", sourceProps?.className)}
@@ -374,11 +374,11 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
               className={cn("ml-1 self-center", entryFeedbackHoverClass)}
             />
           </div>
-          {entry.reasons && entry.reasons.length > 0 && (
-            <div className="mt-1.5">
-              <EntryReasonChips reasons={entry.reasons} />
-            </div>
-          )}
+          <EntryBriefLine entryId={entry.id} dimmed={entry.read} />
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <ContentTypeBadge type={feed?.type ?? "picture"} />
+            <EntryReasonChips reasons={entry.reasons} />
+          </div>
         </div>
       </R18Blur>
     </article>

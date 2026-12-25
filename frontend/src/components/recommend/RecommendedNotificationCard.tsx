@@ -20,6 +20,8 @@ interface RecommendedNotificationCardProps {
   timeBasis?: TimelineTimeBasis;
   /** 继承通知视图的折叠行数（2 行 / 更少 / 全部），与通知原生卡片一致。 */
   collapse?: TimelineCollapse;
+  /** 通知新样式开关（跟随通知视图顶栏按钮） */
+  modernStyle?: boolean;
   onSelectFeedFromEntry?: (feedId: string) => void;
   isMobile?: boolean;
   onMarkAboveEntry?: (entryId: string) => void;
@@ -44,6 +46,7 @@ export const RecommendedNotificationCard = memo(
     feedUnreadCount,
     timeBasis = "published",
     collapse = "2",
+    modernStyle = false,
     onSelectFeedFromEntry,
     isMobile = false,
     onMarkAboveEntry,
@@ -94,6 +97,7 @@ export const RecommendedNotificationCard = memo(
         embedded
         showContentTypeBadge
         showReasonChips
+        modernStyle={modernStyle}
         isMobile={isMobile}
         onLongPress={onLongPress}
       />

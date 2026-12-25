@@ -833,9 +833,6 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                 <R18Blur active={r18}>
                 {/* 作者行：源名 · @handle · 时间（Folo 这里 select-none，拖选只作用于正文） */}
                 <div className="flex select-none flex-wrap items-center gap-x-1 leading-6">
-                  {showContentTypeBadge && (
-                    <ContentTypeBadge type={feed?.type ?? "social"} />
-                  )}
                   <span
                     {...sourceProps}
                     className={cn(
@@ -912,7 +909,15 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
 
                 {/* 条目页「一句话摘要」：只在列表卡片出现，正文页不挂 */}
                 <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
-                <EntryReasonChips reasons={entry.reasons} />
+                {(showContentTypeBadge ||
+                  (entry.reasons && entry.reasons.length > 0)) && (
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    {showContentTypeBadge && (
+                      <ContentTypeBadge type={feed?.type ?? "social"} />
+                    )}
+                    <EntryReasonChips reasons={entry.reasons} />
+                  </div>
+                )}
 
                 {/* 正文：纯文字 + 300px 折叠（Folo 的 CollapsedSocialMediaItem）。
                     47-5：这里只放「正文段」，引文段在下面的图片画廊之后再渲染。 */}
@@ -1234,9 +1239,6 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                   </span>
                 )}
               </UnreadIndicator>
-              {showContentTypeBadge && (
-                <ContentTypeBadge type={feed?.type ?? "article"} />
-              )}
               <MarqueeText
                 text={displayFeedName}
                 // 52-4：点源名 = 跳去这个订阅（MarqueeText 已透传事件到外层容器）
@@ -1305,9 +1307,13 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
 
               {/* 条目页「一句话摘要」：标题下、正文摘要上，只在列表卡片出现 */}
               <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
-              {/* 推荐理由标签：非社媒卡片同样要显示（推荐视图混排文章/播客等） */}
-              {entry.reasons && entry.reasons.length > 0 && (
-                <div className="mt-1">
+              {/* 推荐理由标签 + 视图标签（画像行）：推荐视图混排时把类型徽标从来源行挪到这里 */}
+              {(showContentTypeBadge ||
+                (entry.reasons && entry.reasons.length > 0)) && (
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                  {showContentTypeBadge && (
+                    <ContentTypeBadge type={feed?.type ?? "article"} />
+                  )}
                   <EntryReasonChips reasons={entry.reasons} />
                 </div>
               )}

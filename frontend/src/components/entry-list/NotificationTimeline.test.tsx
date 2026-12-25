@@ -1070,3 +1070,55 @@ describe("NotificationTimeline · 展开态外框", () => {
     unmount();
   });
 });
+
+describe("NotificationTimeline · 通知新样式（只标题 + 居中展开条）", () => {
+  it("折叠态不渲染正文摘要，标题下有整宽居中的「展开」按钮且无旧式拖高手柄", () => {
+    const { container } = renderTimeline(
+      [entry("tl-modern", localIso(18, 14, 10))],
+      { modernStyle: true, autoExpandLong: true },
+    );
+    expect(container.querySelector('[data-notification-style="modern"]')).not.toBeNull();
+    expect(container.querySelector("[data-timeline-body]")).toBeNull();
+    const toggle = container.querySelector<HTMLButtonElement>(
+      "[data-notification-expand][data-notification-expand-variant='modern']",
+    );
+    expect(toggle).not.toBeNull();
+    expect(toggle!.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle!.textContent?.trim()).toBe("timeline.expand_short");
+    expect(toggle!.querySelector("svg")).toBeTruthy();
+    expect(toggle!.className).toContain("w-full");
+    expect(toggle!.className).toContain("justify-center");
+    expect(toggle!.className).toContain("shadow-nf-sm");
+  });
+
+  it("点击展开：正文不设固定高度/不内部滚动、隐藏目录与拖高手柄，按钮变「收起」", async () => {
+    const { container } = renderTimeline(
+      [entry("tl-modern-open", localIso(18, 14, 10))],
+      { modernStyle: true },
+    );
+    const toggle = container.querySelector<HTMLButtonElement>(
+      "[data-notification-expand]",
+    )!;
+    await act(async () => {
+      fireEvent.click(toggle);
+    });
+    const full = container.querySelector<HTMLElement>(
+      '[data-notification-modern-full="true"]',
+    );
+    expect(full).not.toBeNull();
+    expect(full!.getAttribute("style")).toBeNull();
+    expect(full!.getAttribute("data-timeline-full-height")).toBeNull();
+    expect(full!.className).not.toContain("overflow-y-auto");
+    expect(container.querySelector("[data-timeline-resize]")).toBeNull();
+    expect(container.querySelector("[data-toc-root]")).toBeNull();
+    const collapse = container.querySelector<HTMLButtonElement>(
+      "[data-notification-expand]",
+    )!;
+    expect(collapse.getAttribute("aria-expanded")).toBe("true");
+    expect(collapse.textContent).toContain("timeline.collapse");
+    await act(async () => {
+      fireEvent.click(collapse);
+    });
+    expect(container.querySelector('[data-notification-modern-full="true"]')).toBeNull();
+  });
+});
