@@ -208,13 +208,6 @@ interface UISettings {
    * 对所有桌面视图生效：经典三栏、两栏（hideList）、覆盖（coverList）与内联（inlineContent）。
    */
   contentPanelBackground: boolean;
-  /**
-   * 条目透明悬浮样式（2026-12-24 临时对比设置，默认开）：
-   * 开 = 视频 / 播客 / 通知 / 推荐视图的卡片也像社交媒体条目一样默认透明、悬浮才显示背景；
-   * 关 = 视频 / 播客回到「只留一条边框」的轻卡片（对齐通知视图关闭态），其余保持原有卡片样式。
-   * 仅用于对比两种视觉方向，之后可能删除。
-   */
-  transparentEntryCards: boolean;
   /** 视图切换器样式（见 ViewSwitcherStyle）：桌面侧栏与移动端底栏共用。 */
   viewSwitcherStyle: ViewSwitcherStyle;
   /** 视图切换放不下时的排布方式（见 ViewSwitcherOverflow）：横滑、挤压或换行（仅桌面经典样式）。 */
@@ -683,8 +676,6 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "tocPinned",
   // 内容区白色背景：开关一按所有视图的内容面板马上去掉/恢复白底，效果当场可见
   "contentPanelBackground",
-  // 条目透明悬浮样式（对比用）：切换后视频/播客/通知/推荐卡片立即换样
-  "transparentEntryCards",
   // 视图切换器样式：切「经典 / 面板」时侧栏与移动底栏当场换样，不必弹保存提示
   "viewSwitcherStyle",
   // 视图切换排布：横滑 / 换行当场生效，不必弹保存提示
@@ -1029,8 +1020,6 @@ export const defaultUISettings: UISettings = {
   sidebarVisible: true,
   // 内容区白色卡片底：默认开 = 现状；关掉只把背景改透明，阴影保留
   contentPanelBackground: true,
-  // 条目透明悬浮样式（对比用）：默认开 = 透明悬浮；关闭时视频 / 播客只留边框
-  transparentEntryCards: true,
   // 视图切换器：默认经典（分段胶囊 / 贴底通栏）
   viewSwitcherStyle: "classic",
   // 视图切换放不下：默认挤压（全部挤在一行等分，不滑动不换行；即原经典默认样式）

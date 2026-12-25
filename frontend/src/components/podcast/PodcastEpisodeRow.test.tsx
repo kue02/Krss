@@ -48,18 +48,6 @@ vi.mock("@/hooks/useEntries", () => ({
   useSetNotInterested: () => ({ mutate: vi.fn() }),
 }));
 
-const uiMock = vi.hoisted(() => ({ transparentEntryCards: true }));
-vi.mock("@/hooks/useUISettings", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/hooks/useUISettings")>();
-  return {
-    ...actual,
-    useUISettingKey: (key: string) =>
-      key === "transparentEntryCards"
-        ? uiMock.transparentEntryCards
-        : (actual.defaultUISettings as unknown as Record<string, unknown>)[key],
-  };
-});
-
 import { PodcastEpisodeRow } from "./PodcastEpisodeRow";
 import { useEntryBriefStore } from "@/stores/entry-brief-store";
 
@@ -84,7 +72,6 @@ const feed = { id: "20", title: "测试播客", type: "podcast" } as unknown as 
 
 describe("PodcastEpisodeRow · 透明悬浮与推荐视图标签/摘要", () => {
   beforeEach(() => {
-    uiMock.transparentEntryCards = true;
     useEntryBriefStore.setState({
       language: "zh-CN",
       featureEnabled: false,
@@ -93,26 +80,17 @@ describe("PodcastEpisodeRow · 透明悬浮与推荐视图标签/摘要", () => 
     });
   });
 
-  it("透明悬浮默认开；关闭后只留边框，不带常驻投影", () => {
-    const { container, rerender } = render(
+  it("始终为透明悬浮样式（不再有对比开关），不带常驻投影", () => {
+    const { container } = render(
       <PodcastEpisodeRow entry={makeEntry()} feed={feed} onOpen={() => undefined} />,
     );
-    const root = () =>
+    const root =
       container.querySelector<HTMLElement>('[data-testid="podcast-episode-row"]')!;
-    expect(root().className).toContain("border-transparent");
-    expect(root().className).toContain("bg-transparent");
-    expect(root().className).not.toContain("hover:shadow-nf");
-
-    uiMock.transparentEntryCards = false;
-    rerender(
-      <PodcastEpisodeRow entry={makeEntry()} feed={feed} onOpen={() => undefined} />,
-    );
-    expect(root().className).toContain("border-border/60");
-    expect(root().className).toContain("bg-card");
-    expect(root().className).toContain("hover:border-border");
-    expect(root().className).toContain("hover:shadow-nf");
-    expect(root().className).not.toContain("border-transparent");
-    expect(root().className).not.toContain("shadow-sm");
+    expect(root.className).toContain("border-transparent");
+    expect(root.className).toContain("bg-transparent");
+    expect(root.className).toContain("hover:bg-item-hover");
+    expect(root.className).not.toContain("hover:shadow-nf");
+    expect(root.className).not.toContain("bg-card");
   });
 
   it("推荐视图：类型标签与画像理由同一行，一句话摘要渲染", () => {

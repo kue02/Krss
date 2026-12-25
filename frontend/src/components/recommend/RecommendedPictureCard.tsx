@@ -28,7 +28,6 @@ import {
 import { EntryReasonChips } from "@/components/entry-list/EntryReasonChips";
 import { EntryBriefLine } from "@/components/entry-list/EntryBriefLine";
 import { ContentTypeBadge } from "@/components/ui/content-type-badge";
-import { useUISettingKey } from "@/hooks/useUISettings";
 import { EntryContextMenuContent } from "@/components/entry-list/EntryListItem";
 import {
   ContextMenu,
@@ -82,7 +81,6 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
   onLongPress,
 }: RecommendedPictureCardProps) {
   const { t } = useTranslation();
-  const transparentEntryCards = useUISettingKey("transparentEntryCards");
   const openLightbox = useLightboxStore((state) => state.open);
   const setDimension = useImageDimensionsStore((state) => state.setDimension);
   const markFailed = useImageDimensionsStore((state) => state.markFailed);
@@ -202,13 +200,9 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
       onClick={handleSelect}
       className={cn(
         "group relative mx-auto w-full cursor-pointer overflow-hidden rounded-2xl border p-3.5 transition-[background-color,border-color,box-shadow] duration-200",
-        transparentEntryCards
-          ? isSelected
-            ? "border-primary/40"
-            : "border-transparent bg-transparent hover:bg-item-hover"
-          : isSelected
-            ? "border-primary/40"
-            : "border-border/50 bg-card shadow-sm hover:border-border hover:shadow-md",
+        isSelected
+          ? "border-primary/40"
+          : "border-transparent bg-transparent hover:bg-item-hover",
       )}
     >
       <R18Blur active={r18}>

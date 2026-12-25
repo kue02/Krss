@@ -44,18 +44,6 @@ vi.mock("@/components/entry-list/EntryListItem", () => ({
   EntryContextMenuContent: () => null,
 }));
 
-const uiMock = vi.hoisted(() => ({ transparentEntryCards: true }));
-vi.mock("@/hooks/useUISettings", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/hooks/useUISettings")>();
-  return {
-    ...actual,
-    useUISettingKey: (key: string) =>
-      key === "transparentEntryCards"
-        ? uiMock.transparentEntryCards
-        : (actual.defaultUISettings as unknown as Record<string, unknown>)[key],
-  };
-});
-
 import { RecommendedPictureCard } from "./RecommendedPictureCard";
 import { useEntryBriefStore } from "@/stores/entry-brief-store";
 
@@ -82,7 +70,6 @@ const feed = {
 
 describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () => {
   beforeEach(() => {
-    uiMock.transparentEntryCards = true;
     useEntryBriefStore.setState({
       language: "zh-CN",
       featureEnabled: true,
