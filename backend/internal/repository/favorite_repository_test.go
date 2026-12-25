@@ -69,3 +69,53 @@ func TestFavoriteRepository_ListURLIndexPrefersCookieItem(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "123:2:1001", index[sameURL])
 }
+
+func TestFavoriteRepository_FolderFilterAndFacetsAreSiteBound(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := repository.NewFavoriteRepository(db)
+	now := time.Now().UTC()
+
+	require.NoError(t, repo.UpsertMany(ctx, []model.Favorite{
+		{Source: "bilibili", SourceItemID: "b1", Title: "B1", URL: "https://example.com/b1", Folder: "猫猫", SavedAt: now},
+		{Source: "bilibili", SourceItemID: "b2", Title: "B2", URL: "https://example.com/b2", Folder: "猫猫", SavedAt: now},
+		{Source: "bilibili", SourceItemID: "b3", Title: "B3", URL: "https://example.com/b3", Folder: "F1", SavedAt: now},
+		{Source: "zhihu", SourceItemID: "z1", Title: "Z1", URL: "https://example.com/z1", Folder: "猫猫", SavedAt: now},
+		{Source: "zhihu", SourceItemID: "z2", Title: "Z2", URL: "https://example.com/z2", Folder: "赞同的回答", SavedAt: now},
+		{Source: "x", SourceItemID: "x1", Title: "X1", URL: "https://example.com/x1", Folder: "", SavedAt: now},
+	}))
+	require.NoError(t, repo.SyncAccountLinks(ctx, "bilibili", []string{"acc1"}, map[string][]string{
+		"b1": {"acc1"},
+		"b2": {"acc1"},
+	}))
+
+	// 收藏夹筛选必须和来源一起生效：B站「猫猫」不能把知乎同名收藏夹带出来。
+	items, total, err := repo.List(ctx, repository.FavoriteListParams{Source: "bilibili", Folder: "猫猫", Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), total)
+	for _, item := range items {
+		require.Equal(t, "bilibili", item.Source)
+		require.Equal(t, "猫猫", item.Folder)
+	}
+
+	// 收藏夹分组计数：同名收藏夹按来源分开；空收藏夹不出现。
+	folders, err := repo.ListFolders(ctx, "", "")
+	require.NoError(t, err)
+	require.ElementsMatch(t, []repository.FavoriteFolderCount{
+		{Source: "bilibili", Folder: "猫猫", Count: 2},
+		{Source: "bilibili", Folder: "F1", Count: 1},
+		{Source: "zhihu", Folder: "猫猫", Count: 1},
+		{Source: "zhihu", Folder: "赞同的回答", Count: 1},
+	}, folders)
+
+	bySource, err := repo.ListFolders(ctx, "bilibili", "")
+	require.NoError(t, err)
+	require.ElementsMatch(t, []repository.FavoriteFolderCount{
+		{Source: "bilibili", Folder: "猫猫", Count: 2},
+		{Source: "bilibili", Folder: "F1", Count: 1},
+	}, bySource)
+
+	byAccount, err := repo.ListFolders(ctx, "bilibili", "acc1")
+	require.NoError(t, err)
+	require.Equal(t, []repository.FavoriteFolderCount{{Source: "bilibili", Folder: "猫猫", Count: 2}}, byAccount)
+}

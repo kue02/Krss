@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type {
   FavoriteAccountInfo,
+  FavoriteFolderCount,
   FavoriteKind,
   FavoriteSource,
 } from "@/types/favorites";
@@ -8,17 +9,28 @@ import type {
 /**
  * 收藏视图的筛选状态。
  *
- * 收藏的第一栏在收藏模式下不再展示订阅源，而是展示「来源 + 内容形态」筛选；
+ * 收藏的第一栏在收藏模式下不再展示订阅源，而是展示「来源 + 收藏夹 + 内容形态」筛选；
  * 中栏列表按同一份条件请求 /api/favorites，所以状态放 store 里共享，而不是
  * 留在 FavoritesList 的局部 state 里。
  */
+
+/** 收藏夹筛选值：名称绑定来源，同名收藏夹在 B站 / 知乎互不影响。 */
+export interface FavoriteFolderSelection {
+  source: FavoriteSource;
+  folder: string;
+}
+
 interface FavoriteFilterStore {
   source: FavoriteSource | null;
   /** 来源下的账号筛选（空 = 该来源全部账号）；切换来源时自动清空 */
   account: string | null;
+  /** 收藏夹筛选（空 = 全部收藏夹）；选中收藏夹时来源自动对齐到所属站点 */
+  folder: FavoriteFolderSelection | null;
   kind: FavoriteKind | null;
   /** 每个来源下的账号（含头像/名称/计数），来自收藏状态接口 */
   accountsBySource: Record<string, FavoriteAccountInfo[]>;
+  /** 当前来源/账号范围内的收藏夹分组计数，来自列表接口 */
+  folders: FavoriteFolderCount[];
   /** 全局来源计数（后端返回的 counts，不受当前筛选影响） */
   counts: Record<string, number>;
   /** 全局内容形态计数（后端返回的 kindCounts，不受当前筛选影响） */
@@ -27,11 +39,13 @@ interface FavoriteFilterStore {
   loaded: boolean;
   setSource: (source: FavoriteSource | null) => void;
   setAccount: (account: string | null) => void;
+  setFolder: (folder: FavoriteFolderSelection | null) => void;
   setAccountsBySource: (accounts: Record<string, FavoriteAccountInfo[]>) => void;
   setKind: (kind: FavoriteKind | null) => void;
   setCounts: (payload: {
     counts?: Record<string, number>;
     kindCounts?: Record<string, number>;
+    folders?: FavoriteFolderCount[];
     total: number;
   }) => void;
   clearFilters: () => void;
@@ -47,38 +61,70 @@ function sameCounts(
   return keys.every((key) => a[key] === b[key]);
 }
 
+function sameFolders(a: FavoriteFolderCount[], b: FavoriteFolderCount[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (
+      a[i]!.source !== b[i]!.source ||
+      a[i]!.folder !== b[i]!.folder ||
+      a[i]!.count !== b[i]!.count
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export const useFavoriteFilterStore = create<FavoriteFilterStore>((set) => ({
   source: null,
   account: null,
+  folder: null,
   kind: null,
   accountsBySource: {},
+  folders: [],
   counts: {},
   kindCounts: {},
   total: 0,
   loaded: false,
-  // 切来源时清掉账号条件：避免带着 A 站账号去筛 B 站（结果必然为空）
-  setSource: (source) => set({ source, account: null }),
-  setAccount: (account) => set({ account }),
+  // 切来源/账号时清掉收藏夹与账号条件：收藏夹名称绑定站点，避免带着 B站收藏夹去筛知乎。
+  setSource: (source) => set({ source, account: null, folder: null }),
+  setAccount: (account) => set({ account, folder: null }),
+  setFolder: (folder) =>
+    set((state) => {
+      if (!folder) return { folder: null };
+      if (state.source === folder.source && state.account === null) {
+        return { folder };
+      }
+      return {
+        folder,
+        source: folder.source,
+        account: state.source === folder.source ? state.account : null,
+      };
+    }),
   setAccountsBySource: (accountsBySource) => set({ accountsBySource }),
   setKind: (kind) => set({ kind }),
-  setCounts: ({ counts, kindCounts, total }) =>
+  setCounts: ({ counts, kindCounts, folders, total }) =>
     set((state) => {
       const nextCounts = counts ?? {};
       const nextKindCounts = kindCounts ?? {};
+      const nextFolders = folders ?? [];
       if (
         state.loaded &&
         state.total === total &&
         sameCounts(state.counts, nextCounts) &&
-        sameCounts(state.kindCounts, nextKindCounts)
+        sameCounts(state.kindCounts, nextKindCounts) &&
+        sameFolders(state.folders, nextFolders)
       ) {
         return {};
       }
       return {
         counts: nextCounts,
         kindCounts: nextKindCounts,
+        folders: nextFolders,
         total,
         loaded: true,
       };
     }),
-  clearFilters: () => set({ source: null, account: null, kind: null }),
+  clearFilters: () =>
+    set({ source: null, account: null, folder: null, kind: null }),
 }));

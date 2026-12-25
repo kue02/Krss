@@ -38,11 +38,19 @@ export interface FavoriteContent {
   audioReferer?: string;
 }
 
+/** 收藏夹分组（名称绑定来源，同名收藏夹在不同站点分开计数）。 */
+export interface FavoriteFolderCount {
+  source: FavoriteSource;
+  folder: string;
+  count: number;
+}
+
 export interface FavoriteListResponse {
   items: FavoriteItem[];
   total: number;
   counts: Record<string, number>;
   kindCounts?: Record<string, number>;
+  folders?: FavoriteFolderCount[];
 }
 
 export interface FavoriteAccountInfo {

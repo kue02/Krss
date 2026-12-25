@@ -19,9 +19,17 @@ type FavoriteListParams struct {
 	Source  string // 空 = 全部来源
 	Kind    string // 空 = 全部类型（video / article / picture / podcast / notification / social / other）
 	Account string // 空 = 全部账号；按 favorite_accounts 关联筛选某个来源账号
+	Folder  string // 空 = 全部收藏夹；按平台收藏夹名称精确筛选
 	Query   string // 标题/作者/收藏夹模糊搜索
 	Limit   int
 	Offset  int
+}
+
+// FavoriteFolderCount 收藏夹筛选分组：收藏夹名称绑定来源（同名的不同站点收藏夹分别计数）。
+type FavoriteFolderCount struct {
+	Source string `json:"source"`
+	Folder string `json:"folder"`
+	Count  int64  `json:"count"`
 }
 
 type FavoriteRepository interface {
@@ -29,6 +37,9 @@ type FavoriteRepository interface {
 	UpsertMany(ctx context.Context, items []model.Favorite) error
 	// List 按收藏时间倒序分页，同时返回满足筛选条件的总数。
 	List(ctx context.Context, params FavoriteListParams) ([]model.Favorite, int64, error)
+	// ListFolders 按来源 + 收藏夹名称统计条目数（空收藏夹不返回）；source/account 可选，
+	// 让第一栏的收藏夹列表跟随当前来源与账号范围，不受收藏夹自身筛选影响。
+	ListFolders(ctx context.Context, source, account string) ([]FavoriteFolderCount, error)
 	GetByID(ctx context.Context, id int64) (model.Favorite, error)
 	// ListSavedAt 返回某来源已有的 source_item_id -> saved_at，供适配器在平台不提供
 	// 收藏时间（X 书签）时保留首次同步时间，避免排序每次刷新被打乱。
@@ -162,6 +173,10 @@ func favoriteWhere(params FavoriteListParams) (string, []interface{}) {
 		clauses = append(clauses, "EXISTS (SELECT 1 FROM favorite_accounts fa WHERE fa.favorite_id = favorites.id AND fa.account_key = ?)")
 		args = append(args, params.Account)
 	}
+	if folder := strings.TrimSpace(params.Folder); folder != "" {
+		clauses = append(clauses, "folder = ?")
+		args = append(args, folder)
+	}
 	if q := strings.TrimSpace(params.Query); q != "" {
 		like := "%" + escapeLikePattern(q) + "%"
 		clauses = append(clauses, "(title LIKE ? ESCAPE '\\' OR author LIKE ? ESCAPE '\\' OR folder LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\')")
@@ -203,6 +218,39 @@ func (r *favoriteRepository) List(ctx context.Context, params FavoriteListParams
 		return nil, 0, fmt.Errorf("iterate favorites: %w", err)
 	}
 	return items, total, nil
+}
+
+func (r *favoriteRepository) ListFolders(ctx context.Context, source, account string) ([]FavoriteFolderCount, error) {
+	clauses := []string{"TRIM(folder) <> ''"}
+	args := make([]interface{}, 0, 2)
+	if source != "" {
+		clauses = append(clauses, "source = ?")
+		args = append(args, source)
+	}
+	if account != "" {
+		clauses = append(clauses, "EXISTS (SELECT 1 FROM favorite_accounts fa WHERE fa.favorite_id = favorites.id AND fa.account_key = ?)")
+		args = append(args, account)
+	}
+	query := "SELECT source, folder, COUNT(*) FROM favorites WHERE " +
+		strings.Join(clauses, " AND ") +
+		" GROUP BY source, folder ORDER BY COUNT(*) DESC, source ASC, folder ASC"
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list favorite folders: %w", err)
+	}
+	defer rows.Close()
+	folders := make([]FavoriteFolderCount, 0)
+	for rows.Next() {
+		var row FavoriteFolderCount
+		if err := rows.Scan(&row.Source, &row.Folder, &row.Count); err != nil {
+			return nil, fmt.Errorf("scan favorite folder: %w", err)
+		}
+		folders = append(folders, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate favorite folders: %w", err)
+	}
+	return folders, nil
 }
 
 func scanFavorite(row rowScanner) (model.Favorite, error) {

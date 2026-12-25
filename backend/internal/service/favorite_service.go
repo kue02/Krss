@@ -19,10 +19,11 @@ import (
 )
 
 type FavoriteListResult struct {
-	Items      []model.Favorite `json:"items"`
-	Total      int64            `json:"total"`
-	Counts     map[string]int64 `json:"counts"`
-	KindCounts map[string]int64 `json:"kindCounts"`
+	Items      []model.Favorite                 `json:"items"`
+	Total      int64                            `json:"total"`
+	Counts     map[string]int64                 `json:"counts"`
+	KindCounts map[string]int64                 `json:"kindCounts"`
+	Folders    []repository.FavoriteFolderCount `json:"folders"`
 }
 
 // FavoriteAccountInfo 来源下的一个账号（系统 Cookie 账号或 RSSHub 公开主页），
@@ -263,7 +264,14 @@ func (s *favoriteService) List(ctx context.Context, params repository.FavoriteLi
 			kindCounts[kind] = 0
 		}
 	}
-	return FavoriteListResult{Items: items, Total: total, Counts: counts, KindCounts: kindCounts}, nil
+	folders, err := s.repo.ListFolders(ctx, params.Source, params.Account)
+	if err != nil {
+		return FavoriteListResult{}, err
+	}
+	if folders == nil {
+		folders = []repository.FavoriteFolderCount{}
+	}
+	return FavoriteListResult{Items: items, Total: total, Counts: counts, KindCounts: kindCounts, Folders: folders}, nil
 }
 
 func (s *favoriteService) Get(ctx context.Context, favoriteID int64) (model.Favorite, error) {

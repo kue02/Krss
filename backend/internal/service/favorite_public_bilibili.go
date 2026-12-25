@@ -30,6 +30,14 @@ const (
 	publicBilibiliProfileTimeout    = 7 * time.Second
 )
 
+// bilibiliPublicLikeRoute 识别旧版的公开点赞路由 /bilibili/user/like/:uid。
+// 收藏视图的 B站范围只有收藏，这个路由已停用，只用于剪掉旧公开来源配置里的残留。
+func bilibiliPublicLikeRoute(route string) bool {
+	parts := splitURLPath(route)
+	return len(parts) >= 3 && parts[0] == model.FavoriteSourceBilibili &&
+		parts[1] == "user" && parts[2] == "like"
+}
+
 // bilibiliPublicAllFavUID 识别整主页收藏路由 /bilibili/user/fav/:uid。
 func bilibiliPublicAllFavUID(route string) (string, bool) {
 	parts := splitURLPath(route)
