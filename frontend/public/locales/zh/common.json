@@ -1374,7 +1374,7 @@
     "reduce_motion": "减少动态效果",
     "reduce_motion_deprecation": "将在下一版本中删除，如果你需要就",
     "reduce_motion_deprecation_link": "提 Issue",
-    "reduce_motion_deprecation_suffix": "来保留",
+    "reduce_motion_deprecation_suffix": " 来保留",
     "code_line_numbers": "代码块行号",
     "quote_style_card": "卡片",
     "unread_style": "未读标记",
