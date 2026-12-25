@@ -452,6 +452,12 @@ func TestFavoriteService_PublicFeedSyncReclaimsMissingItems(t *testing.T) {
 	require.Equal(t, model.FavoriteScopeKindPublicFeed, scopes[0].Kind)
 	require.Equal(t, 1, scopes[0].Loaded)
 	require.Equal(t, 1, scopes[0].Total)
+	allSources, err := svc.List(ctx, repository.FavoriteListParams{Limit: 20})
+	require.NoError(t, err)
+	require.Len(t, allSources.Scopes, 1, "列表不带 source 时公开来源范围仍应可见且不被清理")
+	scopes, err = favRepo.ListScopes(ctx, "zhihu", "")
+	require.NoError(t, err)
+	require.Len(t, scopes, 1)
 }
 
 func TestFavoriteRepository_DeleteScopeKeepsItemOwnedByAnotherScope(t *testing.T) {
@@ -522,6 +528,12 @@ func TestFavoriteService_ListScopesFiltersDeletedAccountScopes(t *testing.T) {
 	scopes, err := favRepo.ListScopes(ctx, "bilibili", "")
 	require.NoError(t, err)
 	require.Len(t, scopes, 1)
+	allSources, err := svc.List(ctx, repository.FavoriteListParams{Limit: 20})
+	require.NoError(t, err)
+	require.Len(t, allSources.Scopes, 1, "列表不带 source 时不能把已有账号的范围误判成孤儿")
+	scopes, err = favRepo.ListScopes(ctx, "bilibili", "")
+	require.NoError(t, err)
+	require.Len(t, scopes, 1, "空 source 查询不应清理存活账号的范围")
 
 	require.NoError(t, credService.DeleteCookie(ctx, "bilibili"))
 	listed, err := svc.List(ctx, repository.FavoriteListParams{Source: "bilibili", Limit: 20})

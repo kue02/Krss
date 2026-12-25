@@ -126,8 +126,12 @@ func (s *favoriteService) listScopeProgress(ctx context.Context, source, account
 	cookieKnown := false
 	if s.creds != nil {
 		cookieKnown = true
-		for _, account := range s.creds.GetCookieAccounts(ctx, source) {
-			cookieLive[account.ID] = true
+		// 列表接口不带 source 时会一次查全部来源；这里始终按所有收藏来源汇总存活账号，
+		// 并用「来源 + 账号」组合键，避免空 source 把所有 Cookie 范围误判成孤儿。
+		for _, def := range favoriteSourceDefs {
+			for _, account := range s.creds.GetCookieAccounts(ctx, def.ID) {
+				cookieLive[def.ID+"\x00"+account.ID] = true
+			}
 		}
 	}
 	publicLive := make(map[string]bool)
@@ -135,9 +139,7 @@ func (s *favoriteService) listScopeProgress(ctx context.Context, source, account
 	if accounts, loadErr := s.loadPublicAccounts(ctx); loadErr == nil {
 		publicKnown = true
 		for _, account := range accounts {
-			if account.Source == source {
-				publicLive[account.ID] = true
-			}
+			publicLive[account.Source+"\x00"+account.ID] = true
 		}
 	}
 	result := make([]FavoriteScopeProgress, 0, len(scopes))
@@ -146,11 +148,11 @@ func (s *favoriteService) listScopeProgress(ctx context.Context, source, account
 		if scope.AccountKey != account && account != "" {
 			// 单账号刷新/查询时调用方已经限定了账号，不走孤儿判定。
 		} else if isPublicProgressiveScopeKind(scope.Kind) {
-			if publicKnown && !publicLive[scope.AccountKey] {
+			if publicKnown && !publicLive[scope.Source+"\x00"+scope.AccountKey] {
 				staleIDs = append(staleIDs, scope.ID)
 				continue
 			}
-		} else if cookieKnown && !cookieLive[scope.AccountKey] {
+		} else if cookieKnown && !cookieLive[scope.Source+"\x00"+scope.AccountKey] {
 			staleIDs = append(staleIDs, scope.ID)
 			continue
 		}
