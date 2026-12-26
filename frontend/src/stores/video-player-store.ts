@@ -134,6 +134,9 @@ function markFinishedVideoRead(entryId: string, view: ListViewType): void {
   patchEntriesReadStatus(queryClient, new Set([entryId]), true);
   deferUnreadRemovals(queryClient, new Set([entryId]));
   patchDeferredEntry(entryId, { read: true });
+  // issue #19：播完标已读走的是直连接口，绕过了 useMarkAsRead；未读数与推荐计数缓存要一并失效。
+  void queryClient.invalidateQueries({ queryKey: ["unreadCounts"] });
+  void queryClient.invalidateQueries({ queryKey: ["entries", "count"] });
   void updateEntryReadStatus(entryId, true).catch(() => {
     // 标已读失败不打断播放，下次刷新以服务端为准
   });
