@@ -47,6 +47,16 @@ describe("PluginTasksPanel", () => {
     );
   });
 
+  it("拉取失败（插件已卸载 / 404）时不渲染面板、不卡住错误态", async () => {
+    mocks.fetchPluginTasks.mockRejectedValue(new Error("404 not found"));
+    render(<PluginTasksPanel pluginId="p1" />);
+    await waitFor(() => expect(mocks.fetchPluginTasks).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(document.querySelector('[data-slot="plugin-tasks"]')).toBeNull(),
+    );
+    expect(screen.queryByText("boom")).toBeNull();
+  });
+
   it("展示任务状态、进度与错误，可取消运行中的任务", async () => {
     mocks.fetchPluginTasks.mockResolvedValue([
       task({ id: "t1", status: "running", progress: 40 }),

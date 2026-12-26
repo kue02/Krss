@@ -45,9 +45,11 @@ export function PluginTasksPanel({ pluginId }: { pluginId: string }) {
     void refresh();
   }, [refresh]);
 
-  // 有非终态任务才挂轮询；卸载 / 换插件时清掉。
+  // 有非终态任务才挂轮询；拉取失败（插件已卸载 / 404）或卸载 / 换插件时清掉，不再无限轮询。
   useEffect(() => {
-    const active = tasks.some((task) => task.status === "queued" || task.status === "running");
+    const active =
+      !failed &&
+      tasks.some((task) => task.status === "queued" || task.status === "running");
     if (!active) {
       if (timerRef.current !== null) {
         window.clearInterval(timerRef.current);
@@ -64,7 +66,7 @@ export function PluginTasksPanel({ pluginId }: { pluginId: string }) {
         timerRef.current = null;
       }
     };
-  }, [tasks, refresh]);
+  }, [tasks, refresh, failed]);
 
   const cancel = async (taskId: string) => {
     setCancellingId(taskId);

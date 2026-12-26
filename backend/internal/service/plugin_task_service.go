@@ -153,9 +153,13 @@ func (m *TaskManager) GetTask(ctx context.Context, pluginID, taskID string) (*Pl
 }
 
 // ListTasks 列一个插件的全部任务（归属插件本人）。
+// 插件不存在回 ErrPluginNotFound（与 /grants、/data/* 口径一致）；停用插件仍可看历史任务。
 func (m *TaskManager) ListTasks(ctx context.Context, pluginID string) ([]PluginTaskState, error) {
 	if m.repo == nil {
 		return nil, ErrTaskStorageUnavailable
+	}
+	if _, ok := m.registry.Meta(pluginID); !ok {
+		return nil, ErrPluginNotFound
 	}
 	recs, err := m.repo.ListByPlugin(ctx, pluginID)
 	if err != nil {

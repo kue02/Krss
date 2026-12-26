@@ -258,6 +258,22 @@ func TestTaskManager_OwnershipAndUnknown(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrTaskNotFound)
 }
 
+func TestTaskManager_ListTasksPluginNotFound(t *testing.T) {
+	repo := newFakeTaskRepo()
+	reg := newTaskRegistry(t, &fakeTaskPlugin{meta: plugin.Meta{ID: "p1", Name: "P1", Version: "1.0.0"}})
+	m := service.NewTaskManager(reg, repo)
+	defer m.Stop()
+
+	// 不存在的插件：与 /grants、/data/* 同口径回 404，不静默返回空数组。
+	_, err := m.ListTasks(context.Background(), "missing")
+	require.ErrorIs(t, err, service.ErrPluginNotFound)
+
+	// 存在的插件：无任务时返回空列表，不报错。
+	list, err := m.ListTasks(context.Background(), "p1")
+	require.NoError(t, err)
+	require.Empty(t, list)
+}
+
 func TestTaskManager_RecoverOrphans(t *testing.T) {
 	repo := newFakeTaskRepo()
 	repo.Create(context.Background(), &repository.PluginTask{ID: "t1", PluginID: "p1", Handler: "h", Status: plugin.TaskRunning})
