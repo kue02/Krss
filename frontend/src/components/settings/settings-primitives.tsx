@@ -159,7 +159,7 @@ export function SectionCard({
   inlineAction = false,
   descriptionMode = "auto",
 }: {
-  icon: ReactNode;
+  icon?: ReactNode;
   title: string;
   description?: string;
   action?: ReactNode;
@@ -199,14 +199,16 @@ export function SectionCard({
             showDescInline && !inlineAction ? "items-start" : "items-center",
           )}
         >
-          <span
-            className={cn(
-              "flex size-8 shrink-0 items-center justify-center rounded-[var(--radius)] bg-primary/10 text-primary",
-              showDescInline && !inlineAction && "mt-0.5",
-            )}
-          >
-            {icon}
-          </span>
+          {icon != null && (
+            <span
+              className={cn(
+                "flex size-8 shrink-0 items-center justify-center rounded-[var(--radius)] bg-primary/10 text-primary",
+                showDescInline && !inlineAction && "mt-0.5",
+              )}
+            >
+              {icon}
+            </span>
+          )}
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-foreground">
               {title}

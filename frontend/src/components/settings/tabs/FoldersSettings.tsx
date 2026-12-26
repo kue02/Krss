@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Folder, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { Button } from "@heroui/react";
 import { listFolders, deleteFolders } from "@/api";
 import { cn } from "@/lib/utils";
@@ -116,7 +116,6 @@ export function FoldersSettings() {
   return (
     <div className="space-y-5">
       <SectionCard
-        icon={<Folder className="size-4" />}
         title={t("folders.title", { count: folders.length })}
         action={
           <Button
