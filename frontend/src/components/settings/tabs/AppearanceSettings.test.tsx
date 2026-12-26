@@ -1016,9 +1016,31 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(within(row).getByText("same")).toBeTruthy();
     expect(within(row).getByText("split")).toBeTruthy();
     expect(within(row).queryByLabelText("appearance_reading.role_reset")).toBeNull();
+    // 同一字体模式：段在前、下拉宽在后一行，只有一个字体下拉
+    const sameModeSelects = selectControls.handlers.filter(
+      (h) => h.ariaLabel === "appearance_reading.role_prop_fontFamily",
+    );
+    expect(sameModeSelects).toHaveLength(1);
     fireEvent.click(within(row).getByText("split"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("uiFontFamily", "");
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("uiFontFamilyCjk", "");
+  });
+
+  it("界面字体分别设置模式：中 / 英两个字体下拉紧凑排布", () => {
+    uiOverride.uiFontFamilyCjk = "";
+    render(<AppearanceSettings />);
+    clickSubTab("reading");
+    const row = rowOf("appearance_reading.ui_font");
+    expect(within(row).getByText("split")).toBeTruthy();
+    const splitCjk = selectControls.handlers.filter(
+      (h) => h.ariaLabel === "appearance_reading.role_font_chinese",
+    );
+    const splitLatin = selectControls.handlers.filter(
+      (h) => h.ariaLabel === "appearance_reading.role_font_english",
+    );
+    expect(splitCjk).toHaveLength(1);
+    expect(splitLatin).toHaveLength(1);
+    uiOverride.uiFontFamilyCjk = undefined;
   });
 
   it("界面字体修改过后才显示恢复默认按钮，点击写回默认", () => {
@@ -1299,10 +1321,11 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(screen.queryByTestId("appearance-category-arrow-right")).toBeNull();
   });
 
-  it("形状卡：单一圆角滑杆 0–24 步长 1 默认 8，显示当前值与 0/8/16/24 刻度；无旧预设下拉/旧三旋钮", () => {
+  it("主题卡内：单一圆角滑杆 0–24 步长 1 默认 8，显示当前值与 0/8/16/24 刻度；无旧预设下拉/旧三旋钮", () => {
     const { rerender } = render(<AppearanceSettings />);
-    // 主题子标签默认就是形状卡所在页
-    expect(screen.getByText("appearance_shape.description")).toBeTruthy();
+    // 圆角滑杆已并入主题卡（不再有独立「形状」卡）
+    expect(screen.getByText("theme.label")).toBeTruthy();
+    expect(screen.queryByText("appearance_shape.title")).toBeNull();
     const radiusSlider = () =>
       document.querySelector('input[type="range"]') as HTMLInputElement | null;
 
@@ -1371,5 +1394,34 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     ).toBeNull();
     expect(screen.queryByText("appearance_shape.field_radius")).toBeNull();
     expect(screen.queryByText("appearance_shape.icon_radius")).toBeNull();
+  });
+
+  it("主题文件独立成卡：导入入口移出主题卡，点击打开 VS Code 主题导入弹层", () => {
+    render(<AppearanceSettings />);
+    // 默认在主题子标签：主题文件卡片与行说明齐全
+    expect(screen.getByText("theme.files.label")).toBeTruthy();
+    expect(screen.getByText("theme.files.import_label")).toBeTruthy();
+    expect(screen.getByText("theme.files.import_hint")).toBeTruthy();
+    const openButton = screen.getByText("theme.files.import_button");
+    // 主题卡内不再放旧的虚线导入入口
+    expect(screen.queryByText("theme.import.button")).toBeNull();
+    expect(screen.queryByText("theme.import.button_hint")).toBeNull();
+    // 弹层默认未打开
+    expect(screen.queryByText("theme.import.title")).toBeNull();
+    // jsdom 没有 matchMedia，弹层打开时自动聚焦分支会用到，补一个桌面端替身
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    fireEvent.click(openButton);
+    expect(screen.getByText("theme.import.title")).toBeTruthy();
+    window.matchMedia = originalMatchMedia;
   });
 });

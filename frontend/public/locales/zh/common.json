@@ -376,6 +376,12 @@
       "sync_note": "导入的配色会同步到你的所有设备",
       "cancel": "取消",
       "close": "关闭"
+    },
+    "files": {
+      "label": "主题文件",
+      "import_label": "导入 VS Code 主题",
+      "import_hint": "把 .json 配色导入成浅色 / 深色配色，可随时删除。",
+      "import_button": "导入主题…"
     }
   },
   "language": {
@@ -1570,7 +1576,7 @@
     "role_reset_all_description": "会清掉所有角色（标题、正文、引用、代码、表格、图片、链接、加粗等）的自定义样式，恢复成默认外观。",
     "role_reset_all_confirm": "全部恢复",
     "ui_font": "界面字体",
-    "ui_font_hint": "作用于侧栏、按钮、设置等界面文字；正文外观单独设置",
+    "ui_font_hint": "作用于侧栏、按钮、设置等界面文字。",
     "font_mode_same": "同一字体",
     "font_mode_split": "分别设置",
     "role_font_chinese": "中文字体",
