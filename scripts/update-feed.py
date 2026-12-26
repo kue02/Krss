@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""构建更新 feed 快照 JSON（push 到 update-feed 分支的 stable.json / dev.json）。
+
+由 release.yml（stable）与 docker-build.yml（dev）在发布后调用；后端优先拉这份静态 JSON，
+完全不占 GitHub 匿名 API 配额。字段与后端 `feedDocument` / `feedRelease` 结构一一对应。
+
+环境变量：
+  FEED_CHANNEL   stable | dev
+  REPO           owner/name（默认 kue02/krss）
+  TAG            本次发布的 tag（latest 锚点）
+  VERSION        版本号（缺省从 TAG 去 v 前缀）
+  COMMIT         构建 commit（本地 manifest 缺省时兜底）
+  BUILT_AT       构建时间（RFC3339，兜底）
+  MANIFEST_PATH  本地 manifest.json 路径（嵌入 latest.manifest）
+  NOTES_MD       本地说明 Markdown（API body 为空时兜底）
+  GITHUB_API     GitHub API 根（默认 https://api.github.com）
+  GITHUB_TOKEN   认证 token（CI 自动注入；匿名也可，只是配额低）
+  OUTPUT         写出的 JSON 路径
+"""
+
+import json
+import os
+import re
+import sys
+import urllib.request
+from datetime import datetime, timezone
+
+ARCH_RE = re.compile(
+    r"^krss-.+-(linux|windows|darwin)-(amd64|arm64|armhf|x86_64|x86)\.tar\.gz$"
+)
+
+
+def env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default).strip()
+
+
+def version_from_tag(tag: str) -> str:
+    if tag.startswith("v"):
+        return tag[1:]
+    return tag
+
+
+def fetch_releases(api: str, repo: str, token: str) -> list:
+    url = f"{api}/repos/{repo}/releases?per_page=50"
+    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def asset_arch(name: str) -> str:
+    m = ARCH_RE.match(name)
+    return m.group(2) if m else ""
+
+
+def snapshot_release(raw: dict) -> dict:
+    assets = []
+    for a in raw.get("assets") or []:
+        name = a.get("name", "")
+        if name in ("manifest.json", "SHA256SUMS"):
+            continue
+        assets.append({
+            "name": name,
+            "url": a.get("browser_download_url", ""),
+            "size": a.get("size", 0),
+            "arch": asset_arch(name),
+            "sha256": "",
+        })
+    tag = raw.get("tag_name", "")
+    return {
+        "tag": tag,
+        "version": version_from_tag(tag),
+        "name": raw.get("name", "") or version_from_tag(tag),
+        "htmlUrl": raw.get("html_url", ""),
+        "publishedAt": raw.get("published_at", ""),
+        "notesMarkdown": raw.get("body") or "",
+        "notesHtml": raw.get("body_html") or "",
+        "manifest": None,
+        "assets": assets,
+    }
+
+
+def main() -> int:
+    channel = env("FEED_CHANNEL") or "stable"
+    repo = env("REPO") or "kue02/krss"
+    tag = env("TAG")
+    version = env("VERSION") or version_from_tag(tag)
+    commit = env("COMMIT")
+    built_at = env("BUILT_AT") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    manifest_path = env("MANIFEST_PATH")
+    notes_md = env("NOTES_MD")
+    api = env("GITHUB_API") or "https://api.github.com"
+    token = env("GITHUB_TOKEN")
+    output = env("OUTPUT")
+    if not output:
+        print("OUTPUT env is required", file=sys.stderr)
+        return 1
+
+    local_manifest = None
+    if manifest_path and os.path.isfile(manifest_path):
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            local_manifest = json.load(f)
+
+    releases = []
+    latest = None
+    try:
+        raw_list = fetch_releases(api, repo, token)
+        for raw in raw_list:
+            snap = snapshot_release(raw)
+            releases.append(snap)
+            if tag and snap["tag"] == tag:
+                latest = snap
+    except Exception as exc:  # noqa: BLE001 - feed 快照失败要在日志里可见
+        print(f"warn: fetch releases from API failed: {exc}", file=sys.stderr)
+
+    if latest is None:
+        # API 不可用 / 该 tag 还没出现在列表里：用本地材料补一个 latest。
+        latest = {
+            "tag": tag,
+            "version": version,
+            "name": version,
+            "htmlUrl": f"https://github.com/{repo}/releases/tag/{tag}",
+            "publishedAt": built_at,
+            "notesMarkdown": "",
+            "notesHtml": "",
+            "manifest": local_manifest,
+            "assets": [],
+        }
+        if notes_md and os.path.isfile(notes_md):
+            with open(notes_md, "r", encoding="utf-8") as f:
+                latest["notesMarkdown"] = f.read()
+        releases.insert(0, latest)
+
+    # 把本地 manifest 嵌入 latest（API 列表快照里没有 manifest 内容）。
+    if local_manifest is not None:
+        latest["manifest"] = local_manifest
+
+    doc = {
+        "channel": channel,
+        "generatedAt": built_at,
+        "repo": repo,
+        "latest": latest,
+        "releases": releases,
+    }
+
+    with open(output, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    print(f"feed written: {output} channel={channel} releases={len(releases)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

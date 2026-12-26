@@ -277,3 +277,19 @@ jobs:
               --generate-notes \
               release-assets/*
           fi
+
+      - name: Publish stable update feed
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          FEED_CHANNEL=stable \
+          REPO="${{ github.repository }}" \
+          TAG="$GITHUB_REF_NAME" \
+          VERSION="${{ steps.version.outputs.version }}" \
+          COMMIT="${{ github.sha }}" \
+          BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+          MANIFEST_PATH="release-assets/manifest.json" \
+          NOTES_MD="docs/releases/v${{ steps.version.outputs.version }}.md" \
+          OUTPUT="stable.json" \
+          python3 scripts/update-feed.py
+          bash scripts/update-feed-push.sh stable stable.json "${{ github.repository }}"
