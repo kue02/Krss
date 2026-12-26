@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -798,9 +799,11 @@ describe("NetworkSettings · 旁路自动保存守卫", () => {
     const portInput = await openConfig();
     fireEvent.change(portInput, { target: { value: "70000" } });
 
-    fireEvent.click(
-      screen.getByRole("tab", { name: "settings.ip_stack_ipv4" }),
-    );
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("tab", { name: "settings.ip_stack_ipv4" }),
+      );
+    });
     expect(api.updateNetworkSettings).not.toHaveBeenCalled();
   });
 
@@ -813,9 +816,11 @@ describe("NetworkSettings · 旁路自动保存守卫", () => {
     const portInput = await openConfig();
     fireEvent.change(portInput, { target: { value: "70000" } });
 
-    fireEvent.click(
-      screen.getByRole("tab", { name: "settings.proxy_mode_proxy" }),
-    );
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("tab", { name: "settings.proxy_mode_proxy" }),
+      );
+    });
     expect(api.updateNetworkSettings).not.toHaveBeenCalled();
   });
 
