@@ -53,6 +53,8 @@ type TaskHandler interface {
 | `GET` | `/api/plugins/:id/tasks/:taskId` | 查状态 |
 | `POST` | `/api/plugins/:id/tasks/:taskId/cancel` | 取消；已终态回 409 |
 
+列表 / 单任务读取 / 取消对不存在的插件回 404（与 `/grants`、`/data/*` 口径一致）；单任务读取与取消还做归属校验，跨插件访问按 404。停用插件仍可列出其历史任务。
+
 外部插件进程侧：`POST /tasks/<handler>`（`plugin.TaskPath`），宿主 worker 后台调用；`/meta` 上报 `taskHandlers` 清单。
 
 ## 2. Provider 注册表（P4-4）
