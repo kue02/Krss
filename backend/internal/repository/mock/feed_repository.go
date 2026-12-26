@@ -11,10 +11,10 @@ package mock
 
 import (
 	context "context"
-	model "github.com/kue02/krss/sdk/model"
 	reflect "reflect"
 	time "time"
 
+	model "github.com/kue02/krss/sdk/model"
 	gomock "go.uber.org/mock/gomock"
 )
 

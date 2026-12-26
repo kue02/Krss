@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Button, Chip } from "@heroui/react";
@@ -7,12 +7,10 @@ import { listEntries, searchEntries } from "@/api";
 import type { Entry } from "@/types/api";
 import { useFeeds } from "@/hooks/useFeeds";
 import { EntryListItem } from "@/components/entry-list/EntryListItem";
+import { useBottomScrollBlank } from "@/components/entry-list/useBottomScrollBlank";
 import { NotificationTimeline } from "@/components/entry-list/NotificationTimeline";
 import { VideoCard } from "@/components/video/VideoCard";
-import {
-  DEFAULT_TIMELINE_COLLAPSE,
-  DEFAULT_TIMELINE_GRANULARITY,
-} from "@/lib/timeline-model";
+import { DEFAULT_TIMELINE_GRANULARITY } from "@/lib/timeline-model";
 import { ViewIcon } from "@/components/automation/ViewIcon";
 import { cn } from "@/lib/utils";
 import { SandboxFrame } from "./SandboxFrame";
@@ -227,6 +225,21 @@ function DeclarativePluginView({
 
   const isLoading = search ? searchQuery.isLoading : listQuery.isLoading;
 
+  const timelineScrollRef = useRef<HTMLDivElement | null>(null);
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const entriesKey = entries.map((item) => item.id).join(",");
+  const scrollDepsKey = `${spec.layout}:${search}:${isLoading}:${entriesKey}`;
+  const timelineBlank = useBottomScrollBlank({
+    scrollRef: timelineScrollRef,
+    depsKey: scrollDepsKey,
+    enabled: spec.layout === "timeline" && !isLoading && entries.length > 0,
+  });
+  const listBlank = useBottomScrollBlank({
+    scrollRef: listScrollRef,
+    depsKey: scrollDepsKey,
+    enabled: spec.layout !== "timeline" && !isLoading && entries.length > 0,
+  });
+
   const handleOpen = useCallback(
     (entryId: string) => {
       if (hasDetail) {
@@ -285,7 +298,6 @@ function DeclarativePluginView({
           selectedEntryId={null}
           onSelectEntry={handleOpen}
           granularity={DEFAULT_TIMELINE_GRANULARITY}
-          collapse={DEFAULT_TIMELINE_COLLAPSE}
           autoTranslate={false}
           targetLanguage="zh-CN"
         />
@@ -327,8 +339,10 @@ function DeclarativePluginView({
     );
   };
 
+  const bottomBlank = spec.layout === "timeline" ? timelineBlank : listBlank;
   return (
     <div
+      ref={spec.layout === "timeline" ? timelineScrollRef : listScrollRef}
       className={cn(
         "h-full overflow-y-auto",
         isVideoGrid ? "" : compact ? "p-1" : "p-2",
@@ -344,6 +358,13 @@ function DeclarativePluginView({
           {renderAtoms(group)}
         </section>
       ))}
+      {bottomBlank > 0 && (
+        <div
+          data-testid="scroll-bottom-blank"
+          aria-hidden="true"
+          style={{ height: bottomBlank }}
+        />
+      )}
     </div>
   );
 }

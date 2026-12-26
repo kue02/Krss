@@ -1,7 +1,8 @@
 /**
  * Convert relative URL to absolute URL based on the article link
  */
-import { apiUrl } from "@/lib/server-url";
+import { API_BASE_URL, apiUrl } from "@/lib/server-url";
+import { LS_KEYS, readLocalValue } from "@/lib/settings-storage";
 
 export function toAbsoluteUrl(
   url: string,
@@ -77,6 +78,42 @@ export function getProxiedImageUrl(src: string, articleUrl?: string): string {
   // Pass article URL as referer for CDN anti-hotlinking
   if (articleUrl) {
     url += `?ref=${toBase64Url(articleUrl)}`;
+  }
+  return url;
+}
+
+/**
+ * 音频代理地址（issue #13）：与图片同一接口（/api/proxy/image 支持 Range 与 audio/*）。
+ * App（自定义 scheme）里 `<audio>` 带不了 Authorization 头、跨站也不带 cookie，
+ * 因此非空 API_BASE_URL 时把 token 附在查询串里（后端只对媒体代理路径认 query token）。
+ */
+export function getProxiedAudioUrl(src: string, articleUrl?: string): string {
+  let url = getProxiedImageUrl(src, articleUrl);
+  if (API_BASE_URL && !url.startsWith("data:")) {
+    const token = readLocalValue(LS_KEYS.authToken);
+    if (token) {
+      url += `${url.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
+    }
+  }
+  return url;
+}
+
+/**
+ * 视频代理地址：与图片同一接口（支持 Range 206 流式与 video/*）。
+ *
+ * 网页同源构建靠 cookie 鉴权，但 cookie 可能被其它实例的 JWT secret 顶失效；App 自定义
+ * scheme 里 `<video>` 又带不了 Authorization 头、跨站也不带 cookie。因此网页与 App 构建
+ * 都把登录 token 附在查询串里（后端只对只读的 /api/proxy/image/* 认 query token，访问日志
+ * 只记 path、不落查询串）。token 缺失就不附；已有 `?ref=` 时用 `&` 拼接。
+ */
+export function getProxiedVideoUrl(src: string, articleUrl?: string): string {
+  let url = getProxiedImageUrl(src, articleUrl);
+  if (url.startsWith("data:")) {
+    return url;
+  }
+  const token = readLocalValue(LS_KEYS.authToken);
+  if (token) {
+    url += `${url.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
   }
   return url;
 }

@@ -11,11 +11,12 @@ package mock
 
 import (
 	context "context"
-	model "github.com/kue02/krss/sdk/model"
+	repository "krss/backend/internal/repository"
 	service "krss/backend/internal/service"
 	network "krss/backend/pkg/network"
 	reflect "reflect"
 
+	model "github.com/kue02/krss/sdk/model"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -41,6 +42,21 @@ func NewMockAIService(ctrl *gomock.Controller) *MockAIService {
 // EXPECT returns an object that allows the caller to indicate expected use.
 func (m *MockAIService) EXPECT() *MockAIServiceMockRecorder {
 	return m.recorder
+}
+
+// ClearAllBriefs mocks base method.
+func (m *MockAIService) ClearAllBriefs(ctx context.Context) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClearAllBriefs", ctx)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ClearAllBriefs indicates an expected call of ClearAllBriefs.
+func (mr *MockAIServiceMockRecorder) ClearAllBriefs(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClearAllBriefs", reflect.TypeOf((*MockAIService)(nil).ClearAllBriefs), ctx)
 }
 
 // ClearAllCache mocks base method.
@@ -73,6 +89,21 @@ func (m *MockAIService) Complete(ctx context.Context, systemPrompt, content stri
 func (mr *MockAIServiceMockRecorder) Complete(ctx, systemPrompt, content any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Complete", reflect.TypeOf((*MockAIService)(nil).Complete), ctx, systemPrompt, content)
+}
+
+// CompleteRecommendProfile mocks base method.
+func (m *MockAIService) CompleteRecommendProfile(ctx context.Context, systemPrompt, content string) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CompleteRecommendProfile", ctx, systemPrompt, content)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CompleteRecommendProfile indicates an expected call of CompleteRecommendProfile.
+func (mr *MockAIServiceMockRecorder) CompleteRecommendProfile(ctx, systemPrompt, content any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CompleteRecommendProfile", reflect.TypeOf((*MockAIService)(nil).CompleteRecommendProfile), ctx, systemPrompt, content)
 }
 
 // FinishSummary mocks base method.
@@ -134,6 +165,21 @@ func (mr *MockAIServiceMockRecorder) GetCachedTranslations(ctx, entryIDs, isRead
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetCachedTranslations", reflect.TypeOf((*MockAIService)(nil).GetCachedTranslations), ctx, entryIDs, isReadability)
 }
 
+// GetEntryBriefs mocks base method.
+func (m *MockAIService) GetEntryBriefs(ctx context.Context, entryIDs []int64) (map[int64]model.EntryBrief, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetEntryBriefs", ctx, entryIDs)
+	ret0, _ := ret[0].(map[int64]model.EntryBrief)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetEntryBriefs indicates an expected call of GetEntryBriefs.
+func (mr *MockAIServiceMockRecorder) GetEntryBriefs(ctx, entryIDs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetEntryBriefs", reflect.TypeOf((*MockAIService)(nil).GetEntryBriefs), ctx, entryIDs)
+}
+
 // GetSummaryLanguage mocks base method.
 func (m *MockAIService) GetSummaryLanguage(ctx context.Context) string {
 	m.ctrl.T.Helper()
@@ -193,6 +239,22 @@ func (mr *MockAIServiceMockRecorder) GetTranslationStatuses(ctx, entryIDs, isRea
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTranslationStatuses", reflect.TypeOf((*MockAIService)(nil).GetTranslationStatuses), ctx, entryIDs, isReadability)
 }
 
+// JudgeIntent mocks base method.
+func (m *MockAIService) JudgeIntent(ctx context.Context, title, content, intentText string) (bool, float64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "JudgeIntent", ctx, title, content, intentText)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(float64)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// JudgeIntent indicates an expected call of JudgeIntent.
+func (mr *MockAIServiceMockRecorder) JudgeIntent(ctx, title, content, intentText any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "JudgeIntent", reflect.TypeOf((*MockAIService)(nil).JudgeIntent), ctx, title, content, intentText)
+}
+
 // JudgeQuality mocks base method.
 func (m *MockAIService) JudgeQuality(ctx context.Context, title, content string) (*service.QualityScore, error) {
 	m.ctrl.T.Helper()
@@ -206,6 +268,21 @@ func (m *MockAIService) JudgeQuality(ctx context.Context, title, content string)
 func (mr *MockAIServiceMockRecorder) JudgeQuality(ctx, title, content any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "JudgeQuality", reflect.TypeOf((*MockAIService)(nil).JudgeQuality), ctx, title, content)
+}
+
+// JudgeReadingDecision mocks base method.
+func (m *MockAIService) JudgeReadingDecision(ctx context.Context, title, content, learned string) (*service.ReadingDecisionScore, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "JudgeReadingDecision", ctx, title, content, learned)
+	ret0, _ := ret[0].(*service.ReadingDecisionScore)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// JudgeReadingDecision indicates an expected call of JudgeReadingDecision.
+func (mr *MockAIServiceMockRecorder) JudgeReadingDecision(ctx, title, content, learned any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "JudgeReadingDecision", reflect.TypeOf((*MockAIService)(nil).JudgeReadingDecision), ctx, title, content, learned)
 }
 
 // ModelName mocks base method.
@@ -222,6 +299,22 @@ func (mr *MockAIServiceMockRecorder) ModelName(ctx any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ModelName", reflect.TypeOf((*MockAIService)(nil).ModelName), ctx)
 }
 
+// PodcastTranslationCapabilities mocks base method.
+func (m *MockAIService) PodcastTranslationCapabilities(ctx context.Context) (bool, bool, string) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PodcastTranslationCapabilities", ctx)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(bool)
+	ret2, _ := ret[2].(string)
+	return ret0, ret1, ret2
+}
+
+// PodcastTranslationCapabilities indicates an expected call of PodcastTranslationCapabilities.
+func (mr *MockAIServiceMockRecorder) PodcastTranslationCapabilities(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PodcastTranslationCapabilities", reflect.TypeOf((*MockAIService)(nil).PodcastTranslationCapabilities), ctx)
+}
+
 // QualitySceneReady mocks base method.
 func (m *MockAIService) QualitySceneReady(ctx context.Context) bool {
 	m.ctrl.T.Helper()
@@ -234,6 +327,35 @@ func (m *MockAIService) QualitySceneReady(ctx context.Context) bool {
 func (mr *MockAIServiceMockRecorder) QualitySceneReady(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "QualitySceneReady", reflect.TypeOf((*MockAIService)(nil).QualitySceneReady), ctx)
+}
+
+// ReadingDecisionSceneReady mocks base method.
+func (m *MockAIService) ReadingDecisionSceneReady(ctx context.Context) bool {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReadingDecisionSceneReady", ctx)
+	ret0, _ := ret[0].(bool)
+	return ret0
+}
+
+// ReadingDecisionSceneReady indicates an expected call of ReadingDecisionSceneReady.
+func (mr *MockAIServiceMockRecorder) ReadingDecisionSceneReady(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReadingDecisionSceneReady", reflect.TypeOf((*MockAIService)(nil).ReadingDecisionSceneReady), ctx)
+}
+
+// RegenerateEntryBrief mocks base method.
+func (m *MockAIService) RegenerateEntryBrief(ctx context.Context, entryID int64) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RegenerateEntryBrief", ctx, entryID)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RegenerateEntryBrief indicates an expected call of RegenerateEntryBrief.
+func (mr *MockAIServiceMockRecorder) RegenerateEntryBrief(ctx, entryID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RegenerateEntryBrief", reflect.TypeOf((*MockAIService)(nil).RegenerateEntryBrief), ctx, entryID)
 }
 
 // SaveSummary mocks base method.
@@ -294,6 +416,21 @@ func (mr *MockAIServiceMockRecorder) Summarize(ctx, entryID, content, title, isR
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Summarize", reflect.TypeOf((*MockAIService)(nil).Summarize), ctx, entryID, content, title, isReadability)
 }
 
+// SummarizeLocal mocks base method.
+func (m *MockAIService) SummarizeLocal(ctx context.Context, entryID int64, content, title string, isReadability bool) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SummarizeLocal", ctx, entryID, content, title, isReadability)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SummarizeLocal indicates an expected call of SummarizeLocal.
+func (mr *MockAIServiceMockRecorder) SummarizeLocal(ctx, entryID, content, title, isReadability any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SummarizeLocal", reflect.TypeOf((*MockAIService)(nil).SummarizeLocal), ctx, entryID, content, title, isReadability)
+}
+
 // TranslateBatch mocks base method.
 func (m *MockAIService) TranslateBatch(ctx context.Context, articles []service.BatchArticleInput) (<-chan service.BatchTranslateResult, <-chan error, error) {
 	m.ctrl.T.Helper()
@@ -327,6 +464,36 @@ func (mr *MockAIServiceMockRecorder) TranslateBlocks(ctx, entryID, content, titl
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TranslateBlocks", reflect.TypeOf((*MockAIService)(nil).TranslateBlocks), ctx, entryID, content, title, isReadability)
 }
 
+// TranslatePodcastSubtitles mocks base method.
+func (m *MockAIService) TranslatePodcastSubtitles(ctx context.Context, req service.PodcastSubtitleTranslationRequest, onProgress func(service.PodcastSubtitleTranslationProgress)) (*service.PodcastSubtitleTranslationResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "TranslatePodcastSubtitles", ctx, req, onProgress)
+	ret0, _ := ret[0].(*service.PodcastSubtitleTranslationResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// TranslatePodcastSubtitles indicates an expected call of TranslatePodcastSubtitles.
+func (mr *MockAIServiceMockRecorder) TranslatePodcastSubtitles(ctx, req, onProgress any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TranslatePodcastSubtitles", reflect.TypeOf((*MockAIService)(nil).TranslatePodcastSubtitles), ctx, req, onProgress)
+}
+
+// WarmEntryBrief mocks base method.
+func (m *MockAIService) WarmEntryBrief(ctx context.Context, entryID int64) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WarmEntryBrief", ctx, entryID)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// WarmEntryBrief indicates an expected call of WarmEntryBrief.
+func (mr *MockAIServiceMockRecorder) WarmEntryBrief(ctx, entryID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WarmEntryBrief", reflect.TypeOf((*MockAIService)(nil).WarmEntryBrief), ctx, entryID)
+}
+
 // WarmTranslation mocks base method.
 func (m *MockAIService) WarmTranslation(ctx context.Context, entryID int64, content, title string, isReadability bool) (bool, error) {
 	m.ctrl.T.Helper()
@@ -340,6 +507,20 @@ func (m *MockAIService) WarmTranslation(ctx context.Context, entryID int64, cont
 func (mr *MockAIServiceMockRecorder) WarmTranslation(ctx, entryID, content, title, isReadability any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WarmTranslation", reflect.TypeOf((*MockAIService)(nil).WarmTranslation), ctx, entryID, content, title, isReadability)
+}
+
+// WithEntryBriefRepository mocks base method.
+func (m *MockAIService) WithEntryBriefRepository(repo repository.AIEntryBriefRepository) service.AIService {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithEntryBriefRepository", repo)
+	ret0, _ := ret[0].(service.AIService)
+	return ret0
+}
+
+// WithEntryBriefRepository indicates an expected call of WithEntryBriefRepository.
+func (mr *MockAIServiceMockRecorder) WithEntryBriefRepository(repo any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithEntryBriefRepository", reflect.TypeOf((*MockAIService)(nil).WithEntryBriefRepository), repo)
 }
 
 // WithRouteResolver mocks base method.

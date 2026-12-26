@@ -5,7 +5,41 @@ export type ContentType =
   | "picture"
   | "notification"
   | "social"
-  | "video";
+  | "video"
+  | "podcast";
+
+/** 推荐视图（混排全类型，不是订阅/文件夹类型）；不进订阅类型、规则范围选项 */
+export type RecommendedType = "recommended";
+
+/** 列表/切换器/路由层的视图标识：普通内容类型 + 推荐视图 */
+export type ListViewType = ContentType | RecommendedType;
+
+/** 推荐理由（后端模板生成，≤3 条，不带数字分数；时间/新鲜度只参与打分，不生成理由） */
+export interface RecommendationReason {
+  type:
+    | "interest"
+    | "interest_negative"
+    | "source"
+    | "feedback"
+    | "fallback"
+    | string;
+  label: string;
+  impact: "positive" | "negative" | "neutral";
+}
+
+/** 推荐视图元信息（列表响应 `recommendation` 字段） */
+export interface RecommendationMeta {
+  /** 当前列表里已出判定的条目数 */
+  decided: number;
+  /** 未读候选总数（7 天窗、未读、未静音、未折叠、未不感兴趣；侧栏角标 / 未读数口径） */
+  candidateTotal: number;
+  /** 当前列表（unreadOnly）的条目总数：true=未读候选数；false=7 天窗未读+已读全部（仅排除静音/折叠） */
+  total: number;
+  /** 自动学习画像为空（冷启动） */
+  profileEmpty: boolean;
+  /** 画像为空，走基础排序 */
+  basic: boolean;
+}
 
 
 export interface Folder {
@@ -184,6 +218,10 @@ export interface FeedPreviewEntry {
   thumbnailUrl?: string;
   author?: string;
   publishedAt?: string;
+  /** 播客音频地址与 MIME（issue #13）；普通条目为空 */
+  enclosureUrl?: string;
+  enclosureType?: string;
+  durationSeconds?: number;
 }
 
 export interface FeedPreview {
@@ -196,6 +234,8 @@ export interface FeedPreview {
   lastUpdated?: string;
   /** 订阅前试看的前几条条目（不落库），用于按所选视图渲染真实效果 */
   entries?: FeedPreviewEntry[];
+  /** 建议的内容类型（如 "podcast"）：添加订阅页据此默认选中对应视图 */
+  suggestedType?: ContentType;
 }
 
 export interface Entry {
@@ -211,14 +251,21 @@ export interface Entry {
    * 这里保留可选字段，插件面板对象谓词 types 匹配时用它（见 PluginPanel）。
    */
   contentType?: ContentType | null;
-  /** 视频时长（秒）；仅视频条目可能有，缺省 = 卡片不显示时长角标 */
+  /** 视频/播客时长（秒）；缺省 = 不显示时长角标 */
   durationSeconds?: number;
+  /** 播客音频地址（issue #13）；普通条目为空 */
+  enclosureUrl?: string;
+  enclosureType?: string;
+  /** RSS 里自带 <podcast:transcript> 字幕来源（列表字幕角标） */
+  hasTranscript?: boolean;
   author?: string;
   publishedAt?: string;
   read: boolean;
   starred: boolean;
   /** 被过滤规则静音：列表默认隐藏，可在「已静音」里回看、可撤销 */
   muted: boolean;
+  /** 被规则折叠（默认列表隐藏，可在当前视图底部「查看折叠」展开） */
+  folded?: boolean;
   /** 最后命中这条条目的规则 ID（用于显示「已静音 · 规则名」） */
   filterId?: string;
   /** 规则动作 translate/summarize 打的条目级标记：打开这条时自动翻译 / 自动摘要 */
@@ -228,6 +275,18 @@ export interface Entry {
   updatedAt: string;
   /** 搜索命中片段：纯文本上下文（约 140 字符）；标题命中或片段为空时可能没有 */
   snippet?: string;
+  /** 阅读反馈：感兴趣（可撤销；置真同时标已读，正信号参与画像与来源分） */
+  interested?: boolean;
+  /** 阅读反馈：不感兴趣（可撤销；置真同时标已读，仅从推荐未读候选剔除，普通视图与推荐「全部」仍显示） */
+  notInterested?: boolean;
+  /** 阅读反馈：读完（滚动到 ≥90% / 播客播放 ≥90% 后落库） */
+  readCompleted?: boolean;
+  /** 最近一次打开详情的时间（RFC3339）；未打开过为空 */
+  openedAt?: string;
+  /** 累计打开详情次数（仅统计） */
+  openCount?: number;
+  /** 推荐理由（仅推荐视图返回，≤3 条） */
+  reasons?: RecommendationReason[];
 }
 
 export interface EntryListResponse {
@@ -235,16 +294,20 @@ export interface EntryListResponse {
   hasMore: boolean;
   /** 匹配总数；仅搜索接口返回（分页用），列表接口可能没有 */
   total?: number;
+  /** 推荐视图元信息（仅 `contentType=recommended` 列表返回） */
+  recommendation?: RecommendationMeta;
 }
 
 export interface EntryCountResponse {
   count: number;
+  /** 仅推荐视图计数返回：当前推荐范围内各订阅的条数（第一栏只列参与推荐的订阅）。 */
+  feedCounts?: Record<string, number>;
 }
 
 export interface EntryListParams {
   feedId?: string;
   folderId?: string;
-  contentType?: ContentType;
+  contentType?: ListViewType;
   /** 按「保存筛选视图」取条目（作用域与条件都在视图里） */
   viewId?: string;
   unreadOnly?: boolean;
@@ -254,6 +317,8 @@ export interface EntryListParams {
   includeMuted?: boolean;
   /** 只看被规则静音的条目 */
   mutedOnly?: boolean;
+  /** 只看被规则折叠的条目（列表底部「查看折叠」） */
+  foldedOnly?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -274,13 +339,15 @@ export interface StarredCountResponse {
 export interface MarkAllReadParams {
   feedId?: string;
   folderId?: string;
-  contentType?: ContentType;
+  contentType?: ListViewType;
 }
 
 export interface ApiErrorResponse {
   error: string;
   /** 机器可识别的错误标识（可选；前端优先按 code 判断，不匹配文案）。 */
   code?: string;
+  /** GitHub 限流时的配额重置时间（RFC3339 UTC）；其他错误不返回 */
+  resetAt?: string;
 }
 
 export interface ImportResult {
@@ -299,4 +366,170 @@ export interface ImportTask {
   result?: ImportResult;
   error?: string;
   createdAt?: string;
+}
+
+/** 单集播客收听进度（issue #13，秒） */
+export interface PodcastProgressItem {
+  entryId: string;
+  position: number;
+  duration: number;
+  updatedAt: string;
+}
+
+export interface PodcastProgressResponse {
+  progress: Record<string, PodcastProgressItem>;
+}
+
+export interface PodcastTranscriptSource {
+  url: string;
+  type: string;
+  language?: string;
+  rel?: string;
+}
+
+export interface PodcastTranscriptSegment {
+  start: number;
+  end: number;
+  text: string;
+  speaker?: string;
+}
+
+export interface PodcastTranscript {
+  entryId: string;
+  source: "feed" | "generated" | string;
+  format: string;
+  language: string;
+  text: string;
+  segments: PodcastTranscriptSegment[];
+  model?: string;
+  provider?: string;
+  updatedAt: string;
+}
+
+export interface PodcastTranscriptJob {
+  entryId: string;
+  status: "processing" | "failed" | string;
+  engine: string;
+  step: string;
+  progress: number;
+  error?: string;
+  language?: string;
+  model?: string;
+  provider?: string;
+  startedAt: string;
+  updatedAt: string;
+}
+
+export interface PodcastTranscriptVariant {
+  source: "feed" | "generated" | string;
+  format: string;
+  language: string;
+  segmentCount: number;
+  updatedAt: string;
+}
+
+export interface PodcastTranscriptTranslation {
+  entryId: string;
+  source: string;
+  targetLang: string;
+  /** fast = 翻译（免费极速 / 单遍），polished = AI 语境精翻 */
+  mode: "fast" | "polished" | string;
+  /** 与字幕 segments 下标一一对齐 */
+  segments: string[];
+  text: string;
+  provider?: string;
+  model?: string;
+  /** false 表示取消时保存的部分译文，可继续翻译补齐；缺省视为完整 */
+  complete?: boolean;
+  updatedAt: string;
+}
+
+export interface PodcastTranscriptTranslationJob {
+  entryId: string;
+  status: "processing" | "failed" | string;
+  source: string;
+  targetLang: string;
+  mode: "fast" | "polished" | string;
+  step: string;
+  progress: number;
+  error?: string;
+  provider?: string;
+  model?: string;
+  /** 已译出的逐句快照（未译为空串），与字幕 segments 下标对齐，用于翻译中实时显示 */
+  segments?: string[];
+  startedAt: string;
+  updatedAt: string;
+}
+
+export interface PodcastTranscriptStatus {
+  entryId: string;
+  transcript: PodcastTranscript | null;
+  /** 已保存的字幕版本；feed 与 generated 同时存在时可切换 */
+  variants: PodcastTranscriptVariant[];
+  sources: PodcastTranscriptSource[];
+  job: PodcastTranscriptJob | null;
+  /** 当前字幕来源下已保存的译文（不同目标语言 / 模式） */
+  translations?: PodcastTranscriptTranslation[];
+  translationJob?: PodcastTranscriptTranslationJob | null;
+}
+
+export interface PodcastTranscriptProviderOption {
+  id: string;
+  name: string;
+  baseUrl?: string;
+  model?: string;
+}
+
+export interface PodcastTranscriptASRPreset {
+  id: string;
+  name: string;
+  protocol: string;
+  baseUrl: string;
+  defaultModel: string;
+  models: string[];
+  chunkSeconds?: number;
+  needsKey: boolean;
+}
+
+export interface PodcastTranscriptCloudConfig {
+  provider: string;
+  protocol: string;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+}
+
+export interface PodcastTranscriptOptions {
+  cloudReady: boolean;
+  activeProviderId?: string;
+  defaultCloudModel: string;
+  providers: PodcastTranscriptProviderOption[];
+  presets?: PodcastTranscriptASRPreset[];
+  cloudConfig?: PodcastTranscriptCloudConfig;
+  ffmpegAvailable: boolean;
+  localBinary?: string;
+  localModel?: string;
+  localReady: boolean;
+  localReason?: string;
+  /** 字幕翻译能力：「翻译」优先免费极速通道；「精翻」需要 AI 模型 */
+  translationFastReady?: boolean;
+  translationAIReady?: boolean;
+  translationModel?: string;
+}
+
+export interface PodcastTranscriptTranslationRequest {
+  targetLang: string;
+  mode: "fast" | "polished";
+}
+
+export interface PodcastTranscriptGenerationRequest {
+  engine: "cloud" | "local";
+  language?: string;
+  providerId?: string;
+  cloudModel?: string;
+  cloudProvider?: string;
+  cloudBaseUrl?: string;
+  cloudApiKey?: string;
+  localBinary?: string;
+  localModel?: string;
 }

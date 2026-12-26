@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,6 +22,7 @@ import (
 	"krss/backend/internal/config"
 	"krss/backend/internal/hashutil"
 	"krss/backend/internal/repository"
+	"krss/backend/internal/urlutil"
 	"krss/backend/pkg/logger"
 	"krss/backend/pkg/network"
 	"krss/backend/pkg/sanitizer"
@@ -65,6 +67,8 @@ type FeedService interface {
 	DeleteBatch(ctx context.Context, ids []int64) error
 	// WithQualityAutoScorer 装上「入库后自动质量打分」器（issue #12 阶段二）。
 	WithQualityAutoScorer(scorer QualityAutoScorer) FeedService
+	// WithReadingDecisionScorer 装上「入库后阅读判定」器（阅读判定层 v1 §1.3）。
+	WithReadingDecisionScorer(scorer ReadingDecisionScorer) FeedService
 }
 
 type FeedPreview struct {
@@ -78,6 +82,9 @@ type FeedPreview struct {
 	// Entries 是订阅前「试看」用的前几条条目（不落库），
 	// 用于添加订阅时按所选视图渲染真实效果。
 	Entries []model.Entry
+	// SuggestedType 根据 feed 内容猜测的内容类型（issue #13）：多数条目带音频 enclosure 时
+	// 建议 "podcast"（添加订阅页据此默认选中播客视图）；其余为空，沿用现有选择。
+	SuggestedType string
 }
 
 // TriStateBool 三态布尔，用于「不修改 / 跟随全局 / 开 / 关」这类订阅级覆盖：
@@ -129,6 +136,8 @@ type feedService struct {
 	mcp MCPService
 	// qualityScorer 阶段二：入库后对新条目异步质量打分。可选依赖 —— nil = 不自动打分。
 	qualityScorer QualityAutoScorer
+	// decisionScorer 阅读判定层 v1：入库后对新条目异步阅读判定。可选依赖 —— nil = 不判定。
+	decisionScorer ReadingDecisionScorer
 }
 
 // NewFeedService 建订阅服务。mcpService 是可选依赖（变参，16 批加进来）——
@@ -145,6 +154,13 @@ func NewFeedService(feeds repository.FeedRepository, folders repository.FolderRe
 // builder 形状：既有调用点零改动，nil = 不自动打分。
 func (s *feedService) WithQualityAutoScorer(scorer QualityAutoScorer) FeedService {
 	s.qualityScorer = scorer
+	return s
+}
+
+// WithReadingDecisionScorer 装上「入库后阅读判定」器（阅读判定层 v1 §1.3）。
+// builder 形状同 WithQualityAutoScorer：既有调用点零改动，nil = 不判定。
+func (s *feedService) WithReadingDecisionScorer(scorer ReadingDecisionScorer) FeedService {
+	s.decisionScorer = scorer
 	return s
 }
 
@@ -269,6 +285,11 @@ func (s *feedService) Add(ctx context.Context, feedURL string, folderID *int64, 
 		s.qualityScorer.ScoreNewEntriesAsync(ctx, created, newEntries)
 	}
 
+	// 入库后阅读判定（阅读判定层 v1 §1.3）：异步、不阻塞建源主流程，两条入库路径都要接。
+	if len(newEntries) > 0 && s.decisionScorer != nil {
+		s.decisionScorer.ScoreNewEntriesAsync(ctx, created, newEntries)
+	}
+
 	return created, nil
 }
 
@@ -384,6 +405,11 @@ func (s *feedService) AddMCP(ctx context.Context, input MCPFeedAddInput) (model.
 		s.qualityScorer.ScoreNewEntriesAsync(ctx, created, newEntries)
 	}
 
+	// 入库后阅读判定（阅读判定层 v1 §1.3）：异步、不阻塞建源主流程，两条入库路径都要接。
+	if len(newEntries) > 0 && s.decisionScorer != nil {
+		s.decisionScorer.ScoreNewEntriesAsync(ctx, created, newEntries)
+	}
+
 	return created, nil
 }
 
@@ -472,14 +498,15 @@ func (s *feedService) Preview(ctx context.Context, feedURL string) (FeedPreview,
 		title = fallbackFeedTitle(trimmedURL, fetched.siteURL)
 	}
 	preview := FeedPreview{
-		URL:         trimmedURL,
-		Title:       title,
-		Description: optionalString(fetched.description),
-		SiteURL:     optionalString(fetched.siteURL),
-		ImageURL:    optionalString(fetched.imageURL),
-		ItemCount:   fetched.itemCount,
-		LastUpdated: optionalString(fetched.lastUpdated),
-		Entries:     buildPreviewEntries(fetched.items),
+		URL:           trimmedURL,
+		Title:         title,
+		Description:   optionalString(fetched.description),
+		SiteURL:       optionalString(fetched.siteURL),
+		ImageURL:      optionalString(fetched.imageURL),
+		ItemCount:     fetched.itemCount,
+		LastUpdated:   optionalString(fetched.lastUpdated),
+		Entries:       buildPreviewEntries(fetched.items),
+		SuggestedType: suggestFeedType(fetched.items),
 	}
 
 	return preview, nil
@@ -1142,6 +1169,19 @@ func itemToEntry(feedID int64, item *gofeed.Item, ignoreDynamicTime bool) model.
 		entry.URL = &link
 	}
 
+	// 音频播客（issue #13）：<enclosure type="audio/*"> 落成媒体字段与时长。
+	// 有些播客条目只有 enclosure 没有 <link>：用音频地址兜底，否则整条会被下面的
+	// 「URL 为空跳过」逻辑丢掉（列表里完全看不到这期节目）。
+	if audioURL, audioType := extractAudioEnclosure(item); audioURL != nil {
+		entry.EnclosureURL = audioURL
+		entry.EnclosureType = audioType
+		if entry.URL == nil || *entry.URL == "" {
+			entry.URL = audioURL
+		}
+	}
+	entry.DurationSeconds = extractDurationSeconds(item)
+	entry.TranscriptSources = extractTranscriptSources(item)
+
 	content := item.Content
 	if content == "" {
 		content = item.Description
@@ -1265,7 +1305,244 @@ func extractThumbnail(item *gofeed.Item) *string {
 		}
 	}
 
+	// 4. 正文 HTML 首图兜底：部分订阅（如维基百科每日图片）条目没有 image / enclosure / media
+	// 标签，图片只在正文里。落库口径与 itemToEntry 一致：Content 非空用 Content，否则 Description。
+	content := strings.TrimSpace(item.Content)
+	if content == "" {
+		content = strings.TrimSpace(item.Description)
+	}
+	if content != "" {
+		if img := urlutil.ExtractFirstImageHTML(content, item.Link); img != "" {
+			return &img
+		}
+	}
+
 	return nil
+}
+
+// extractAudioEnclosure 从条目里找音频 enclosure（issue #13）。
+// 依次看：标准 <enclosure>（type=audio/* 或 URL 像音频）、media:content（medium=audio）。
+// 返回 (url, mime)；没有音频返回 (nil, nil)。缺 type 时按 URL 后缀补一个。
+func extractAudioEnclosure(item *gofeed.Item) (*string, *string) {
+	for _, enc := range item.Enclosures {
+		if enc == nil {
+			continue
+		}
+		rawURL := strings.TrimSpace(enc.URL)
+		if rawURL == "" {
+			continue
+		}
+		typ := strings.ToLower(strings.TrimSpace(enc.Type))
+		if strings.HasPrefix(typ, "audio/") {
+			if typ == "" {
+				typ = "audio/mpeg"
+			}
+			return &rawURL, &typ
+		}
+		if isLikelyAudioURL(rawURL) && (typ == "" || strings.HasPrefix(typ, "application/octet-stream")) {
+			inferred := guessAudioMime(rawURL)
+			return &rawURL, &inferred
+		}
+	}
+
+	// 一些播客源把音频放在 media:content（medium="audio" 或 type="audio/*"）。
+	if media, ok := item.Extensions["media"]; ok {
+		if contents, ok := media["content"]; ok {
+			for _, c := range contents {
+				rawURL := strings.TrimSpace(c.Attrs["url"])
+				if rawURL == "" {
+					continue
+				}
+				typ := strings.ToLower(strings.TrimSpace(c.Attrs["type"]))
+				medium := strings.ToLower(strings.TrimSpace(c.Attrs["medium"]))
+				if strings.HasPrefix(typ, "audio/") || medium == "audio" || isLikelyAudioURL(rawURL) {
+					if typ == "" {
+						typ = guessAudioMime(rawURL)
+					}
+					return &rawURL, &typ
+				}
+			}
+		}
+	}
+	return nil, nil
+}
+
+// isLikelyAudioURL 按 URL 路径后缀判断是不是音频文件（忽略 query/fragment）。
+func isLikelyAudioURL(rawURL string) bool {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	path := strings.ToLower(parsed.Path)
+	for _, ext := range []string{".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac"} {
+		if strings.HasSuffix(path, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+func guessAudioMime(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return "audio/mpeg"
+	}
+	path := strings.ToLower(parsed.Path)
+	switch {
+	case strings.HasSuffix(path, ".m4a"), strings.HasSuffix(path, ".aac"):
+		return "audio/mp4"
+	case strings.HasSuffix(path, ".ogg"), strings.HasSuffix(path, ".oga"):
+		return "audio/ogg"
+	case strings.HasSuffix(path, ".opus"):
+		return "audio/opus"
+	case strings.HasSuffix(path, ".wav"):
+		return "audio/wav"
+	case strings.HasSuffix(path, ".flac"):
+		return "audio/flac"
+	default:
+		return "audio/mpeg"
+	}
+}
+
+// extractTranscriptSources 提取 RSS <podcast:transcript>（Podcasting 2.0）声明的字幕来源。
+// gofeed 把带命名空间的标签放进 Extensions：前缀可能是 podcast，也可能是完整命名空间 URI；
+// 只要包含 podcastindex / podcast 就收，避免不同解析器前缀差异。支持 VTT/SRT/JSON，
+// 同一条目多格式/多语言全部保留（顺序保持 XML 出现顺序，拉取时再按优先级选）。
+func extractTranscriptSources(item *gofeed.Item) []model.PodcastTranscriptSource {
+	if item == nil || len(item.Extensions) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	out := make([]model.PodcastTranscriptSource, 0, 2)
+	add := func(attrs map[string]string) {
+		rawURL := strings.TrimSpace(attrs["url"])
+		if rawURL == "" {
+			return
+		}
+		typ := strings.ToLower(strings.TrimSpace(attrs["type"]))
+		if typ == "" {
+			typ = inferTranscriptTypeFromURL(rawURL)
+		}
+		if !isSupportedTranscriptType(typ) {
+			return
+		}
+		if _, ok := seen[rawURL]; ok {
+			return
+		}
+		seen[rawURL] = struct{}{}
+		out = append(out, model.PodcastTranscriptSource{
+			URL:      rawURL,
+			Type:     typ,
+			Language: strings.TrimSpace(attrs["language"]),
+			Rel:      strings.ToLower(strings.TrimSpace(attrs["rel"])),
+		})
+	}
+	for ns, children := range item.Extensions {
+		lns := strings.ToLower(ns)
+		if !strings.Contains(lns, "podcast") {
+			continue
+		}
+		for name, exts := range children {
+			if strings.ToLower(name) != "transcript" {
+				continue
+			}
+			for _, ext := range exts {
+				add(ext.Attrs)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func inferTranscriptTypeFromURL(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	path := strings.ToLower(u.Path)
+	switch {
+	case strings.HasSuffix(path, ".vtt"):
+		return "text/vtt"
+	case strings.HasSuffix(path, ".srt"):
+		return "application/srt"
+	case strings.HasSuffix(path, ".json"):
+		return "application/json"
+	default:
+		return ""
+	}
+}
+
+func isSupportedTranscriptType(typ string) bool {
+	typ = strings.ToLower(strings.TrimSpace(typ))
+	switch {
+	case strings.Contains(typ, "vtt"),
+		strings.Contains(typ, "srt"),
+		strings.Contains(typ, "subrip"),
+		strings.Contains(typ, "json"):
+		return true
+	default:
+		return false
+	}
+}
+
+// extractDurationSeconds 解析 itunes:duration（"HH:MM:SS" / "MM:SS" / 秒数），失败返回 nil。
+func extractDurationSeconds(item *gofeed.Item) *int {
+	raw := ""
+	if item.ITunesExt != nil {
+		raw = strings.TrimSpace(item.ITunesExt.Duration)
+	}
+	if raw == "" {
+		if itunes, ok := item.Extensions["itunes"]; ok {
+			if durations, ok := itunes["duration"]; ok && len(durations) > 0 {
+				raw = strings.TrimSpace(durations[0].Value)
+			}
+		}
+	}
+	if raw == "" {
+		return nil
+	}
+	var total float64
+	parts := strings.Split(raw, ":")
+	if len(parts) > 3 {
+		return nil
+	}
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return nil
+		}
+		value, err := strconv.ParseFloat(part, 64)
+		if err != nil || value < 0 {
+			return nil
+		}
+		total = total*60 + value
+	}
+	if total < 0 || total > float64(72*3600) {
+		return nil
+	}
+	seconds := int(total + 0.5)
+	return &seconds
+}
+
+// suggestFeedType 按条目判断这个订阅更像什么类型（issue #13）：
+// 多数（>50%）条目带音频 enclosure → "podcast"；否则返回空串（不干预用户选择）。
+func suggestFeedType(items []*gofeed.Item) string {
+	if len(items) == 0 {
+		return ""
+	}
+	audioCount := 0
+	for _, item := range items {
+		if audioURL, _ := extractAudioEnclosure(item); audioURL != nil {
+			audioCount++
+		}
+	}
+	if audioCount*2 > len(items) {
+		return "podcast"
+	}
+	return ""
 }
 
 func optionalString(value string) *string {

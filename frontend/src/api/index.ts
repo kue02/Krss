@@ -8,6 +8,14 @@ import type {
   Feed,
   FeedPreview,
   Folder,
+  ListViewType,
+  PodcastProgressResponse,
+  PodcastTranscriptGenerationRequest,
+  PodcastTranscriptJob,
+  PodcastTranscriptOptions,
+  PodcastTranscriptStatus,
+  PodcastTranscriptTranslationJob,
+  PodcastTranscriptTranslationRequest,
   ImportTask,
   MarkAllReadParams,
   StarredCountResponse,
@@ -44,7 +52,9 @@ import type {
   UISettingsPayload,
   SettingsExportPayload,
   SettingsImportResponse,
+  UpdateChannel,
   UpdateCheckResult,
+  UpdateStatus,
   EntryQualityItemsResponse,
   QualityHistoryResponse,
 } from "@/types/settings";
@@ -75,6 +85,21 @@ import type {
   MCPTestResult,
   MCPToolsResponse,
 } from "@/types/mcp";
+import type {
+  FavoriteContent,
+  FavoriteCountResponse,
+  FavoriteItem,
+  FavoriteKind,
+  FavoriteListResponse,
+  FavoritePublicAccount,
+  FavoritePublicAccountsResponse,
+  FavoriteScopeLoadResult,
+  FavoriteSource,
+  FavoriteStatusResponse,
+  FavoriteSyncResult,
+  FavoriteSyncResponse,
+  SiteCredential,
+} from "@/types/favorites";
 
 // 登录 token 存 localStorage（键名见 LS_KEYS.authToken）
 const TOKEN_SPEC = LS_KEYS.authToken;
@@ -83,11 +108,19 @@ export class ApiError extends Error {
   status: number;
   /** 机器可识别的错误标识（如 plugin_consent_required）；缺省为 undefined。 */
   code?: string;
+  /** 429 限流时后端返回的配额重置时间（RFC3339），没有则为 null */
+  resetAt: string | null;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    resetAt: string | null = null,
+  ) {
     super(message);
     this.status = status;
     this.code = code;
+    this.resetAt = resetAt;
   }
 }
 
@@ -312,6 +345,7 @@ export type RequestOptions = RequestInit & { timeoutMs?: number };
  * 通用请求器。55-8 起对外导出：插件模块（src/plugins/api.ts）要复用同一套
  * 地址拼接 / 认证头 / 超时与错误映射，别在那边另写一份 fetch。
  */
+
 export async function request<T>(
   path: string,
   options: RequestOptions = {},
@@ -361,7 +395,16 @@ export async function request<T>(
       : typeof data === "string"
         ? data
         : response.statusText;
-    throw new ApiError(message || "Request failed", response.status);
+    const resetAt =
+      isErrorResponse(data) && typeof data.resetAt === "string"
+        ? data.resetAt
+        : null;
+    throw new ApiError(
+      message || "Request failed",
+      response.status,
+      errorCodeOf(data),
+      resetAt,
+    );
   }
 
   if (response.status === 204) {
@@ -840,6 +883,9 @@ export async function listEntries(
   if (params.mutedOnly) {
     searchParams.set("mutedOnly", "true");
   }
+  if (params.foldedOnly) {
+    searchParams.set("foldedOnly", "true");
+  }
   if (params.limit !== undefined) {
     searchParams.set("limit", String(params.limit));
   }
@@ -866,6 +912,7 @@ export async function countEntries(
   if (params.hasThumbnail) searchParams.set("hasThumbnail", "true");
   if (params.includeMuted) searchParams.set("includeMuted", "true");
   if (params.mutedOnly) searchParams.set("mutedOnly", "true");
+  if (params.foldedOnly) searchParams.set("foldedOnly", "true");
   const queryString = searchParams.toString();
   const path = queryString ? `/api/entries/count?${queryString}` : "/api/entries/count";
   return request<EntryCountResponse>(path, { signal });
@@ -947,7 +994,7 @@ export async function updateEntryStarred(
 }
 
 export async function getStarredCount(
-  contentType?: ContentType,
+  contentType?: ListViewType,
 ): Promise<StarredCountResponse> {
   // contentType：侧栏「只显示当前内容类型的星标」那一档的数
   const query = contentType ? `?contentType=${encodeURIComponent(contentType)}` : "";
@@ -959,7 +1006,7 @@ export async function getStarredCount(
  * 后端一次扫描算出全部视图的数，所以侧栏只发一个请求。
  */
 export async function getViewCounts(
-  contentType?: ContentType,
+  contentType?: ListViewType,
 ): Promise<ViewCountsResponse> {
   const query = contentType ? `?contentType=${encodeURIComponent(contentType)}` : "";
   return request<ViewCountsResponse>(`/api/filters/view-counts${query}`);
@@ -1172,9 +1219,166 @@ export async function rescoreEntryQuality(id: string): Promise<void> {
   });
 }
 
-/** 检查 Krss 自身是否有新版本（后端请求 GitHub Release 列表并缓存 10 分钟） */
+// ---------- 阅读判定层（阅读画像 + 值得读分组） ----------
+
+/** 阅读画像：只读的自动画像（由阅读记录归纳，想看 / 不想看两面）；空 = 尚未学习（不判定）。 */
+export interface ReadingProfile {
+  /** 从阅读记录归纳出的行为画像（后端生成，可被重新生成 / 清空）；空 = 尚未学习 */
+  learned?: string;
+  /** 学习画像最近更新时间（RFC3339）；空 = 尚未学习 */
+  learnedAt?: string;
+}
+
+/** 单条条目的阅读判定结果（只读；未判定的条目不出现在返回里）。 */
+export interface DecisionLabel {
+  entryId: string;
+  /** 0..1：想读程度（4 档概率加权位置） */
+  want: number;
+  /** 0..1：命中「不想看」画像的概率 */
+  skipProb: number;
+  confidence: number;
+}
+
+/** 读取自动阅读画像（GET /api/ai/reading-profile）。learned 为空表示尚未学习。 */
+export async function getReadingProfile(): Promise<ReadingProfile> {
+  return request<ReadingProfile>("/api/ai/reading-profile");
+}
+
+/**
+ * 打开条目详情埋点：`open_count++`、`opened_at=now`（幂等）。
+ * 失败静默不打断阅读；每会话每条只调一次由调用方去重。
+ */
+export async function openEntry(
+  id: string,
+): Promise<{ entryId: string; openCount: number; openedAt: string }> {
+  return request<{ entryId: string; openCount: number; openedAt: string }>(
+    `/api/entries/${id}/open`,
+    { method: "POST" },
+  );
+}
+
+/** 读完埋点：`read_completed=1` 且 `read=1`（幂等）；失败静默。 */
+export async function markEntryReadComplete(
+  id: string,
+): Promise<{ entryId: string; readCompleted: boolean; read: boolean }> {
+  return request<{ entryId: string; readCompleted: boolean; read: boolean }>(
+    `/api/entries/${id}/read-complete`,
+    { method: "POST" },
+  );
+}
+
+/** 不感兴趣（可撤销）：置/清 `not_interested`；置真同时标已读，不删条目。 */
+export async function setEntryNotInterested(
+  id: string,
+  value: boolean,
+): Promise<{ entryId: string; notInterested: boolean }> {
+  return request<{ entryId: string; notInterested: boolean }>(
+    `/api/entries/${id}/not-interested`,
+    { method: "POST", body: JSON.stringify({ value }) },
+  );
+}
+
+/** 感兴趣（可撤销）：置/清 `interested`；置真同时标已读，并与不感兴趣互斥。 */
+export async function setEntryInterested(
+  id: string,
+  value: boolean,
+): Promise<{ entryId: string; interested: boolean }> {
+  return request<{ entryId: string; interested: boolean }>(
+    `/api/entries/${id}/interested`,
+    { method: "POST", body: JSON.stringify({ value }) },
+  );
+}
+
+/** 从阅读记录学习画像（手动重学）；失败后端不动旧值，前端保留旧文本并报错。 */
+export async function learnReadingProfile(): Promise<{
+  learned: string;
+  learnedAt: string;
+  positive: number;
+  negative: number;
+}> {
+  return request<{
+    learned: string;
+    learnedAt: string;
+    positive: number;
+    negative: number;
+  }>("/api/ai/reading-profile/learn", { method: "POST" });
+}
+
+/** 清空自动画像（回到冷启动：learned 为空 = 无画像）。 */
+export async function clearReadingProfileLearned(): Promise<{
+  learned: string;
+  learnedAt: string;
+}> {
+  return request<{ learned: string; learnedAt: string }>(
+    "/api/ai/reading-profile/learned",
+    { method: "DELETE" },
+  );
+}
+
+/**
+ * 批量取已落库的阅读判定标签（GET /api/ai/decision/labels?entryIds=1,2）。
+ * 只返回已判定的条目；未判定的不在返回值里，调用方按「普通」归组。
+ */
+export async function getDecisionLabels(
+  entryIds: string[],
+): Promise<DecisionLabel[]> {
+  if (entryIds.length === 0) return [];
+  const query = encodeURIComponent(entryIds.join(","));
+  const data = await request<{ items: DecisionLabel[] | null }>(
+    `/api/ai/decision/labels?entryIds=${query}`,
+  );
+  return data.items ?? [];
+}
+
+/**
+ * 后台异步重判：把「没有判定记录 或 画像已过期」的条目排队重打。
+ * 返回排队条数；判定结果随后由列表按 labels 接口拉取。
+ */
+export async function rescoreDecisions(limit = 200): Promise<{ queued: number }> {
+  return request<{ queued: number }>("/api/ai/decision/rescore", {
+    method: "POST",
+    body: JSON.stringify({ limit }),
+  });
+}
+
+/** 检查 Krss 自身是否有新版本（后端按当前更新通道请求源并缓存 10 分钟） */
 export async function checkForUpdate(): Promise<UpdateCheckResult> {
   return request<UpdateCheckResult>("/api/update/check");
+}
+
+/** 切换更新通道（stable | dev）；后端写 settings 并清空检查缓存 */
+export async function setUpdateChannel(
+  channel: UpdateChannel,
+): Promise<{ channel: UpdateChannel }> {
+  return request<{ channel: UpdateChannel }>("/api/update/channel", {
+    method: "PUT",
+    body: JSON.stringify({ channel }),
+  });
+}
+
+/**
+ * 开始安装当前通道的最新版本（后端只允许比当前新，不提供降级）；异步，进度看状态接口。
+ * useProxy=true 时强制走「设置 → 网络」里已启用的全局代理下载（绕开智能档直连判定）。
+ */
+export async function applyUpdate(options: { useProxy?: boolean } = {}): Promise<{
+  status: string;
+}> {
+  return request<{ status: string }>("/api/update/apply", {
+    method: "POST",
+    body: JSON.stringify({ useProxy: options.useProxy === true }),
+  });
+}
+
+/** 取消正在进行的更新下载（尚未进入切换/重启阶段时有效），取消后状态回到 idle */
+export async function cancelUpdate(): Promise<{ status: string }> {
+  return request<{ status: string }>("/api/update/cancel", {
+    method: "POST",
+  });
+}
+
+/** 更新器当前阶段 / 进度 / 错误 / 上次结果；服务重启期间请求会失败，需重试 */
+export async function getUpdateStatus(): Promise<UpdateStatus> {
+  return request<UpdateStatus>("/api/update/status");
 }
 
 export async function updateGeneralSettings(
@@ -1226,6 +1430,8 @@ export interface SummarizeRequest {
   content: string;
   title?: string;
   isReadability?: boolean;
+  /** 跳过缓存强制重新生成（正文栏顶部摘要右键「重新摘要」）。 */
+  force?: boolean;
 }
 
 export interface SummarizeResponse {
@@ -1541,8 +1747,58 @@ export async function fetchCachedTranslations(
   });
 }
 
+export interface EntryBriefBatchItem {
+  brief?: string;
+  status: string;
+  error?: string;
+  provider?: string;
+  model?: string;
+}
+
+export interface EntryBriefBatchResponse {
+  briefs: Record<string, EntryBriefBatchItem>;
+  language: string;
+}
+
+/** 列表里的条目进视口后按需生成一句话摘要（202；结果用 batch 轮询回收）。 */
+export async function warmEntryBriefs(
+  entryIds: string[],
+  signal?: AbortSignal,
+): Promise<{ queued: number }> {
+  if (entryIds.length === 0) return { queued: 0 };
+  return request<{ queued: number }>("/api/ai/briefs/warm", {
+    method: "POST",
+    body: JSON.stringify({ entryIds }),
+    signal,
+  });
+}
+
+/** 批量读已缓存的一句话摘要与状态（只读，绝不触发生成）。 */
+export async function fetchEntryBriefsBatch(
+  entryIds: string[],
+  signal?: AbortSignal,
+): Promise<EntryBriefBatchResponse> {
+  if (entryIds.length === 0) return { briefs: {}, language: "" };
+  return request<EntryBriefBatchResponse>("/api/ai/briefs/batch", {
+    method: "POST",
+    body: JSON.stringify({ entryIds }),
+    signal,
+  });
+}
+
+/** 清掉该条的一句话摘要缓存并重新生成（右键「重写一句话摘要」）。 */
+export async function regenerateEntryBrief(
+  entryId: string,
+): Promise<{ queued: number }> {
+  return request<{ queued: number }>(
+    `/api/ai/briefs/${encodeURIComponent(entryId)}/regenerate`,
+    { method: "POST" },
+  );
+}
+
 export interface ClearAICacheResponse {
   summaries: number;
+  entryBriefs?: number;
   translations: number;
   listTranslations: number;
 }
@@ -1667,10 +1923,28 @@ export async function deleteFilter(
 export async function previewFilter(
   payload: FilterWritePayload,
   limit = 200,
+  entryIds?: string[],
 ): Promise<FilterPreviewResult> {
+  // 手动选择条目预览：entryIds 单独放请求体（不进 FilterWritePayload —— 写请求没有这个字段），
+  // 后端只评测所选条目（≤50），不扫描订阅最近 N 条。
+  const body =
+    entryIds && entryIds.length > 0 ? { ...payload, entryIds } : payload;
   return request<FilterPreviewResult>(`/api/filters/preview?limit=${limit}`, {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: JSON.stringify(body),
+    // 预览会真发起 AI 判定（订阅扫描最多新判 40 条；手动选条目最多 50 条），Jev 逐条串行可能超过通用 30s 兜底；
+    // 单独放宽到 180s，避免样本还没判完就被请求超时误杀。
+    timeoutMs: 180_000,
+  });
+}
+
+/**
+ * 清空 AI 条件判定缓存（entry_ai_judgements：intent / ai_relevance）。
+ * 后端挂在需要登录的 /api 组下；不含阅读判定缓存 entry_ai_decision。返回清掉的条数。
+ */
+export async function clearAIJudgements(): Promise<{ deleted: number }> {
+  return request<{ deleted: number }>("/api/ai/judgements/clear", {
+    method: "POST",
   });
 }
 
@@ -2132,4 +2406,276 @@ export async function deleteFont(id: string): Promise<void> {
   return request<void>(`/api/fonts/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
+}
+
+/** 全部播客单集的收听进度（issue #13）。 */
+export async function getPodcastProgress(): Promise<PodcastProgressResponse> {
+  return request<PodcastProgressResponse>("/api/podcast/progress");
+}
+
+/** 保存单集播客收听进度（秒）。 */
+export async function savePodcastProgress(
+  entryId: string,
+  position: number,
+  duration: number,
+): Promise<void> {
+  return request<void>(`/api/podcast/progress/${encodeURIComponent(entryId)}`, {
+    method: "PUT",
+    body: JSON.stringify({ position, duration }),
+  });
+}
+
+/** 单集播客字幕状态：已缓存字幕、RSS 声明来源、当前任务（issue #13）。 */
+export async function getPodcastTranscript(
+  entryId: string,
+): Promise<PodcastTranscriptStatus> {
+  return request<PodcastTranscriptStatus>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript`,
+  );
+}
+
+/** 拉取 RSS <podcast:transcript> 声明的字幕（不传 sourceUrl 时后端按 VTT > SRT > JSON 选）；没有声明时返回 null。 */
+export async function fetchPodcastTranscript(
+  entryId: string,
+  sourceUrl?: string,
+): Promise<PodcastTranscriptJob | null> {
+  const job = await request<PodcastTranscriptJob | undefined>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/fetch`,
+    {
+      method: "POST",
+      body: JSON.stringify(sourceUrl ? { sourceUrl } : {}),
+    },
+  );
+  return job ?? null;
+}
+
+/** 启动云端 / 本地 whisper.cpp 语音识别生成字幕。 */
+export async function generatePodcastTranscript(
+  entryId: string,
+  payload: PodcastTranscriptGenerationRequest,
+): Promise<PodcastTranscriptJob> {
+  return request<PodcastTranscriptJob>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/generate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+/** 取消运行中的字幕任务；无任务时也返回最新状态（幂等）。 */
+export async function cancelPodcastTranscript(
+  entryId: string,
+): Promise<PodcastTranscriptStatus> {
+  return request<PodcastTranscriptStatus>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/cancel`,
+    { method: "POST" },
+  );
+}
+
+/** 在订阅源字幕（feed）与语音识别字幕（generated）之间切换当前版本。 */
+export async function selectPodcastTranscriptSource(
+  entryId: string,
+  source: "feed" | "generated",
+): Promise<PodcastTranscriptStatus> {
+  return request<PodcastTranscriptStatus>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/select`,
+    {
+      method: "POST",
+      body: JSON.stringify({ source }),
+    },
+  );
+}
+
+/** 启动字幕翻译：fast=翻译（免费极速/单遍），polished=AI 语境精翻。 */
+export async function translatePodcastTranscript(
+  entryId: string,
+  payload: PodcastTranscriptTranslationRequest,
+): Promise<PodcastTranscriptTranslationJob> {
+  return request<PodcastTranscriptTranslationJob>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/translate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+/** 取消运行中的字幕翻译任务；save=true 时保存已译部分供之后续翻。无任务时也返回最新状态（幂等）。 */
+export async function cancelPodcastTranscriptTranslation(
+  entryId: string,
+  save = false,
+): Promise<PodcastTranscriptStatus> {
+  return request<PodcastTranscriptStatus>(
+    `/api/podcast/entries/${encodeURIComponent(entryId)}/transcript/translate/cancel`,
+    {
+      method: "POST",
+      body: JSON.stringify({ save }),
+    },
+  );
+}
+
+/** 生成字幕设置弹层用：探测云端提供商与本地 ffmpeg / whisper.cpp 是否就绪。 */
+export async function getPodcastTranscriptOptions(): Promise<PodcastTranscriptOptions> {
+  return request<PodcastTranscriptOptions>("/api/podcast/transcript/options");
+}
+/* ------------------------------ 收藏视图 ------------------------------ */
+
+/** 分页列出收藏（source 为空 = 全部来源；q 搜标题/作者/收藏夹/摘要）。 */
+export async function listFavorites(params: {
+  source?: FavoriteSource | null;
+  kind?: FavoriteKind | null;
+  account?: string | null;
+  folder?: string | null;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<FavoriteListResponse> {
+  const query = new URLSearchParams();
+  if (params.source) query.set("source", params.source);
+  if (params.kind) query.set("kind", params.kind);
+  if (params.account) query.set("account", params.account);
+  if (params.folder?.trim()) query.set("folder", params.folder.trim());
+  if (params.q?.trim()) query.set("q", params.q.trim());
+  if (params.limit != null) query.set("limit", String(params.limit));
+  if (params.offset != null) query.set("offset", String(params.offset));
+  const qs = query.toString();
+  return request<FavoriteListResponse>(`/api/favorites${qs ? `?${qs}` : ""}`);
+}
+
+/** 单条收藏详情（刷新 / 直接打开 /favorites/:id 时用）。 */
+export async function getFavorite(id: string): Promise<FavoriteItem> {
+  return request<FavoriteItem>(`/api/favorites/${encodeURIComponent(id)}`);
+}
+
+/** 按持久化游标继续加载某个收藏夹/列表的下一页（按需从平台拉取，不重拉旧页）。 */
+export async function loadMoreFavoriteScope(
+  scopeId: string,
+): Promise<FavoriteScopeLoadResult> {
+  return request<FavoriteScopeLoadResult>(
+    `/api/favorites/scopes/${encodeURIComponent(scopeId)}/load-more`,
+    {
+      method: "POST",
+      // 会真实访问平台分页接口并串行节流，给足超时避免前端先掐断。
+      timeoutMs: 120_000,
+    },
+  );
+}
+
+/** 收藏详情按内容形态解析出的内容（文章正文 / 音乐音频）。 */
+export async function getFavoriteContent(
+  id: string,
+): Promise<FavoriteContent> {
+  return request<FavoriteContent>(
+    `/api/favorites/${encodeURIComponent(id)}/content`,
+  );
+}
+
+/** 侧栏收藏图标角标用的总数。 */
+export async function getFavoriteCount(): Promise<FavoriteCountResponse> {
+  return request<FavoriteCountResponse>("/api/favorites/count");
+}
+
+/** 各来源的登录 / 上次同步 / 错误状态。 */
+export async function getFavoriteStatus(): Promise<FavoriteStatusResponse> {
+  return request<FavoriteStatusResponse>("/api/favorites/status");
+}
+
+/** 同步收藏：source 不传 = 同步全部已登录来源。 */
+export async function syncFavorites(
+  source?: FavoriteSource,
+): Promise<FavoriteSyncResponse> {
+  return request<FavoriteSyncResponse>("/api/favorites/sync", {
+    method: "POST",
+    body: JSON.stringify(source ? { source } : {}),
+  });
+}
+
+/** 只刷新一个收藏账号（Cookie 账号或公开主页来源）自己的收藏；公开主页会顺带刷新昵称头像。 */
+export async function syncFavoriteAccount(
+  source: FavoriteSource,
+  accountId: string,
+): Promise<FavoriteSyncResult> {
+  return request<FavoriteSyncResult>(
+    `/api/favorites/accounts/${encodeURIComponent(accountId)}/refresh`,
+    {
+      method: "POST",
+      body: JSON.stringify({ source }),
+      // 公开主页刷新可能串行/并发拉多个平台收藏夹（B站等），单独放宽超时，避免 30s 被前端先掐断。
+      timeoutMs: 180_000,
+    },
+  );
+}
+
+/** 手动标注收藏的内容形态（传 "auto" 恢复自动识别）。 */
+export async function updateFavoriteKind(
+  id: string,
+  kind: FavoriteKind | "auto",
+): Promise<FavoriteItem> {
+  return request<FavoriteItem>(`/api/favorites/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ kind }),
+  });
+}
+
+/** 取消收藏：先回原平台取消，成功后本地删除。 */
+export async function removeFavorite(id: string): Promise<void> {
+  return request<void>(`/api/favorites/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+/** 读取站点共享 Cookie（B站 / 知乎 / X）。 */
+export async function getSiteCredential(
+  site: FavoriteSource,
+): Promise<SiteCredential> {
+  return request<SiteCredential>(`/api/site-credentials/${site}`);
+}
+
+/** 保存站点 Cookie：非空 cookie 追加/更新账号并设为主账号；空串 = 退出全部登录。 */
+export async function saveSiteCredential(
+  site: FavoriteSource,
+  cookie: string,
+  label?: string,
+): Promise<SiteCredential> {
+  return request<SiteCredential>(`/api/site-credentials/${site}`, {
+    method: "PUT",
+    body: JSON.stringify({ cookie, label: label ?? "" }),
+  });
+}
+
+/** 删除站点下一个 Cookie 账号（删主账号时自动顺延）。 */
+export async function deleteSiteCredentialAccount(
+  site: FavoriteSource,
+  accountId: string,
+): Promise<SiteCredential> {
+  return request<SiteCredential>(
+    `/api/site-credentials/${site}/accounts/${encodeURIComponent(accountId)}`,
+    { method: "DELETE" },
+  );
+}
+
+/** 列出 RSSHub 公开主页 / 收藏夹来源。 */
+export async function listFavoritePublicAccounts(): Promise<FavoritePublicAccountsResponse> {
+  return request<FavoritePublicAccountsResponse>("/api/favorites/public-accounts");
+}
+
+/** 添加公开主页来源（B站/知乎主页链接或 RSSHub 路由）。 */
+export async function addFavoritePublicAccount(payload: {
+  source?: FavoriteSource;
+  input: string;
+  label?: string;
+}): Promise<FavoritePublicAccount> {
+  return request<FavoritePublicAccount>("/api/favorites/public-accounts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 删除公开主页来源。 */
+export async function deleteFavoritePublicAccount(accountId: string): Promise<void> {
+  await request<{ ok: boolean }>(
+    `/api/favorites/public-accounts/${encodeURIComponent(accountId)}`,
+    { method: "DELETE" },
+  );
 }

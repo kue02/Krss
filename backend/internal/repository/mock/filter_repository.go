@@ -11,11 +11,11 @@ package mock
 
 import (
 	context "context"
-	model "github.com/kue02/krss/sdk/model"
 	repository "krss/backend/internal/repository"
 	reflect "reflect"
 	time "time"
 
+	model "github.com/kue02/krss/sdk/model"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -55,6 +55,21 @@ func (m *MockFilterRepository) BumpMatchStats(ctx context.Context, stats map[int
 func (mr *MockFilterRepositoryMockRecorder) BumpMatchStats(ctx, stats, at any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BumpMatchStats", reflect.TypeOf((*MockFilterRepository)(nil).BumpMatchStats), ctx, stats, at)
+}
+
+// ClearAIJudgements mocks base method.
+func (m *MockFilterRepository) ClearAIJudgements(ctx context.Context) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClearAIJudgements", ctx)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ClearAIJudgements indicates an expected call of ClearAIJudgements.
+func (mr *MockFilterRepositoryMockRecorder) ClearAIJudgements(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClearAIJudgements", reflect.TypeOf((*MockFilterRepository)(nil).ClearAIJudgements), ctx)
 }
 
 // ClearLastError mocks base method.

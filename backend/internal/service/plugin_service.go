@@ -103,7 +103,10 @@ type pluginService struct {
 	topicURL string
 	// sites 站点共享凭证（契约 v2）：插件按 manifest.credentialSites 声明要读哪些站点。
 	// nil = 没装（该部署不返回站点凭证）。
-	sites *SiteCredentialService
+	sites SiteCredentialService
+	// sitesProvider 延迟取站点凭证：main 装配时 PluginService 先于 SiteCredentialService 创建，
+	// 而凭证服务又依赖本服务当插件设置写入口，用闭包破环。nil = 直接用 sites。
+	sitesProvider func() SiteCredentialService
 	// grants 插件授权（K0 · F3，迁移 51 的 plugin_grants 表）。nil = 退回「声明即放行」的旧行为。
 	grants repository.PluginGrantRepository
 }
@@ -170,8 +173,20 @@ func WithPluginDataRepo(data repository.PluginDataRepository) PluginServiceOptio
 }
 
 // WithSiteCredentials 接上站点共享凭证：/plugins/:id/credentials 按 manifest.credentialSites 出参。
-func WithSiteCredentials(sites *SiteCredentialService) PluginServiceOption {
+func WithSiteCredentials(sites SiteCredentialService) PluginServiceOption {
 	return func(s *pluginService) { s.sites = sites }
+}
+
+// WithSiteCredentialsProvider 用闭包延迟提供站点共享凭证（main 装配破初始化环用）。
+func WithSiteCredentialsProvider(fn func() SiteCredentialService) PluginServiceOption {
+	return func(s *pluginService) { s.sitesProvider = fn }
+}
+
+func (s *pluginService) siteCredentials() SiteCredentialService {
+	if s.sitesProvider != nil {
+		return s.sitesProvider()
+	}
+	return s.sites
 }
 
 // WithPluginNetOutboundClient 让评论插件的代抓走统一出网客户端（复用 Feed/全局代理与智能档）。
@@ -253,10 +268,19 @@ func (s *pluginService) PutPluginCredentials(ctx context.Context, pluginID, site
 	if !credentialSiteDeclared(meta.CredentialSites, site) {
 		return nil, ErrPluginCredentialSiteUndeclared
 	}
-	if s.sites == nil {
+	creds := s.siteCredentials()
+	if creds == nil {
 		return nil, ErrPluginCredentialStoreUnavailable
 	}
-	if err := s.sites.Set(ctx, site, values); err != nil {
+	// 契约 v2 里插件凭证按字段 map 传；新版系统级凭证只保留 cookie 字段。
+	cookie, ok := values["cookie"]
+	if !ok || IsMaskedPluginValue(cookie) {
+		return s.siteCredentialValues(ctx, meta)
+	}
+	if err := creds.SetCookie(ctx, site, cookie); err != nil {
+		if errors.Is(err, ErrUnsupportedCredentialSite) {
+			return nil, ErrPluginCredentialSiteUndeclared
+		}
 		return nil, err
 	}
 	return s.siteCredentialValues(ctx, meta)
@@ -283,16 +307,14 @@ func (s *pluginService) pluginMeta(ctx context.Context, pluginID string) (plugin
 
 func (s *pluginService) siteCredentialValues(ctx context.Context, meta plugin.Meta) (map[string]map[string]string, error) {
 	out := map[string]map[string]string{}
-	if len(meta.CredentialSites) == 0 || s.sites == nil {
+	creds := s.siteCredentials()
+	if len(meta.CredentialSites) == 0 || creds == nil {
 		return out, nil
 	}
 	for _, site := range meta.CredentialSites {
-		values, err := s.sites.GetRaw(ctx, site)
-		if err != nil {
-			return nil, err
-		}
-		if values == nil {
-			values = map[string]string{}
+		values := map[string]string{}
+		if cookie := creds.GetCookie(ctx, site); cookie != "" {
+			values["cookie"] = cookie
 		}
 		out[site] = values
 	}
@@ -729,6 +751,8 @@ func (s *pluginService) PutSettings(ctx context.Context, id string, values map[s
 		if _, err := s.host.PutSettings(ctx, id, merged); err != nil {
 			return PluginSettingsResult{}, err
 		}
+		// 插件里扫码/保存 Cookie → 同步到系统级站点凭证（收藏视图/播放器共用）。
+		syncSiteCredentialFromPluginValues(ctx, s.settings, id, values)
 		return s.GetSettings(ctx, id)
 	}
 	secrets := s.secretFieldKeys(id)
@@ -744,8 +768,30 @@ func (s *pluginService) PutSettings(ctx context.Context, id string, values map[s
 		if err := s.settings.Set(ctx, full, value); err != nil {
 			return PluginSettingsResult{}, err
 		}
+		// 内置插件的 Cookie 也同步到系统级站点凭证（空值 = 清掉）。
+		syncSiteCredentialFromPluginValues(ctx, s.settings, id, map[string]string{key: value})
 	}
 	return s.GetSettings(ctx, id)
+}
+
+// syncSiteCredentialFromPluginValues 把评论插件设置里的 Cookie 同步到 site.<site>.cookie。
+// 只处理已知站点键；掩码回传不动（用户没改这一项）；空串 = 清除。
+func syncSiteCredentialFromPluginValues(ctx context.Context, settings repository.SettingsRepository, pluginID string, values map[string]string) {
+	if settings == nil {
+		return
+	}
+	for key, value := range values {
+		site := siteForPluginSetting(pluginID, key)
+		if site == "" || IsMaskedPluginValue(value) {
+			continue
+		}
+		cookie := normalizeCookie(value)
+		if cookie == "" {
+			// 插件清空自己的 Cookie 只清插件自己；系统级凭证是一对多共享的，不能被插件清空带走。
+			continue
+		}
+		_ = settings.Set(ctx, siteCredentialKey(site), cookie)
+	}
 }
 
 func (s *pluginService) TestAction(ctx context.Context, id, actionID string) error {

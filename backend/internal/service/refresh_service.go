@@ -321,6 +321,12 @@ func (s *refreshService) saveAndPostProcess(ctx context.Context, feed model.Feed
 		s.qualityScorer.ScoreNewEntriesAsync(ctx, feed, newEntries)
 	}
 
+	// 入库后阅读判定（阅读判定层 v1 §1.3）：异步、不阻塞刷新主流程。
+	// 场景未就绪 / 画像为空时 fail open（不写表、不报错、不阻塞入库）。
+	if len(newEntries) > 0 && s.decisionScorer != nil {
+		s.decisionScorer.ScoreNewEntriesAsync(ctx, feed, newEntries)
+	}
+
 	// Backfill siteURL if empty (for feeds added before siteURL was implemented)
 	if (feed.SiteURL == nil || *feed.SiteURL == "") && siteURL != "" {
 		newSiteURL := strings.TrimSpace(siteURL)
@@ -415,7 +421,23 @@ func entryContentEqual(oldEntry, newEntry model.Entry) bool {
 		strPtrEq(oldEntry.URL, newEntry.URL) &&
 		strPtrEq(oldEntry.Content, newEntry.Content) &&
 		strPtrEq(oldEntry.ThumbnailURL, newEntry.ThumbnailURL) &&
-		strPtrEq(oldEntry.Author, newEntry.Author)
+		strPtrEq(oldEntry.Author, newEntry.Author) &&
+		strPtrEq(oldEntry.EnclosureURL, newEntry.EnclosureURL) &&
+		strPtrEq(oldEntry.EnclosureType, newEntry.EnclosureType) &&
+		intPtrEq(oldEntry.DurationSeconds, newEntry.DurationSeconds) &&
+		transcriptSourcesEqual(oldEntry.TranscriptSources, newEntry.TranscriptSources)
+}
+
+func transcriptSourcesEqual(a, b []model.PodcastTranscriptSource) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func strPtrEq(a, b *string) bool {
@@ -463,6 +485,8 @@ type RefreshService interface {
 	WithPlugins(registry *plugin.Registry) RefreshService
 	// WithQualityAutoScorer 装上「入库后自动质量打分」器（issue #12 阶段二）。
 	WithQualityAutoScorer(scorer QualityAutoScorer) RefreshService
+	// WithReadingDecisionScorer 装上「入库后阅读判定」器（阅读判定层 v1 §1.3）。
+	WithReadingDecisionScorer(scorer ReadingDecisionScorer) RefreshService
 }
 
 // RefreshFeedResult 单个订阅在一次刷新里的结果（用户 11-8：刷新完要能告诉用户「哪个订阅更新了多少条」）。
@@ -495,6 +519,8 @@ type refreshService struct {
 	plugins *plugin.Registry
 	// qualityScorer 阶段二：入库后对新条目异步质量打分。可选依赖 —— nil = 不自动打分。
 	qualityScorer   QualityAutoScorer
+	// decisionScorer 阅读判定层 v1：入库后对新条目异步阅读判定。可选依赖 —— nil = 不判定。
+	decisionScorer ReadingDecisionScorer
 	mu              sync.Mutex
 	isRefreshing    bool
 	lastRefreshedAt *time.Time
@@ -540,6 +566,13 @@ func (s *refreshService) WithPlugins(registry *plugin.Registry) RefreshService {
 // 同样是 builder：既有测试调用点零改动，nil = 不自动打分。
 func (s *refreshService) WithQualityAutoScorer(scorer QualityAutoScorer) RefreshService {
 	s.qualityScorer = scorer
+	return s
+}
+
+// WithReadingDecisionScorer 装上「入库后阅读判定」器（阅读判定层 v1 §1.3）。
+// builder 形状同 WithQualityAutoScorer：既有调用点零改动，nil = 不判定。
+func (s *refreshService) WithReadingDecisionScorer(scorer ReadingDecisionScorer) RefreshService {
+	s.decisionScorer = scorer
 	return s
 }
 
@@ -1238,4 +1271,11 @@ func (s *refreshService) refreshFeedWithFreshClient(ctx context.Context, feed mo
 	}
 
 	return s.processParsedFeed(ctx, feed, parsed, resp)
+}
+
+func intPtrEq(a, b *int) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }

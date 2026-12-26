@@ -4,7 +4,6 @@ import { ToggleButton } from "@heroui/react";
 import {
   AlignJustify,
   Filter,
-  GalleryHorizontalEnd,
   Images,
   LayoutGrid,
   LayoutList,
@@ -12,6 +11,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { RefreshStatus } from "@/api";
+import { InfoHint } from "@/components/settings/settings-primitives";
 import { RefreshTooltip } from "./RefreshTooltip";
 import {
   BackIcon,
@@ -56,6 +56,8 @@ const StarredViewIcon = Filter;
 
 interface EntryListHeaderProps {
   title: string;
+  /** 标题旁的问号说明（推荐视图：画像/判定状态动态文案；空字符串时不渲染） */
+  titleHint?: string;
   /** 标题下的一行说明（如「已静音」视图的解释）；有它时不再显示未读计数 */
   subtitle?: string;
   unreadCount: number;
@@ -76,6 +78,12 @@ interface EntryListHeaderProps {
    * 传了才切到「左键标上方为已读 + 右键菜单全部已读」这套。
    */
   onMarkAboveVisibleRead?: () => void;
+  /**
+   * 已读按钮左键执行的动作（全局设置「外观 → 视图 → 已读按钮」）：
+   * `all` = 全部标记已读（默认）；`above` = 可视区域以上标为已读。
+   * 无论选哪个，右键菜单始终提供「另一个」动作。
+   */
+  markReadAction?: "all" | "above";
   /** 刷新当前选中范围（文件夹 / 单个源 / 某个视图） */
   onRefresh?: () => void;
   /** 强制拉取当前范围（用户 11-19：忽略缓存标记整轮重抓；右键刷新图标出这个菜单） */
@@ -105,14 +113,14 @@ interface EntryListHeaderProps {
    * 28-6：按钮位置按用户要求放在**标题文字的右边**（不是标题左边）。
    * 实验布局批：档位由 `articleLayoutOrder`（已按实验可见性过滤）驱动循环。
    */
-  articleLayout?: "list" | "inoreader" | "rows" | "hover";
+  articleLayout?: "list" | "inoreader" | "rows";
   onToggleArticleLayout?: () => void;
   /**
    * 实验布局批：文章视图可切换的档位顺序（已按实验可见性过滤好的）。
    * 顶栏按钮据此算「下一档」；长度 ≤1 时调用方不传 onToggleArticleLayout，按钮自然不渲染。
    * 缺省为常规两档（传统三栏 → 列表），兼容旧调用。
    */
-  articleLayoutOrder?: Array<"list" | "inoreader" | "rows" | "hover">;
+  articleLayoutOrder?: Array<"list" | "inoreader" | "rows">;
   /** 通知视图可切换排布档：timeline（时间轴，默认）/ cards（卡片流）。 */
   notificationLayout?: "timeline" | "cards";
   onToggleNotificationLayout?: () => void;
@@ -122,14 +130,14 @@ interface EntryListHeaderProps {
    * 28-7：图片视图的「展示方式」切换（网格 ⇄ 悬停大图，两档循环）。
    * 同上，不传则不渲染。
    */
-  pictureLayout?: "grid" | "hover" | "wall";
+  pictureLayout?: "grid" | "hover";
   onTogglePictureLayout?: () => void;
   /**
    * 实验布局批：图片视图可切换的档位顺序（已按实验可见性过滤好的）。
    * 顶栏按钮据此算「下一档」；长度 ≤1 时调用方不传 onTogglePictureLayout，按钮自然不渲染。
-   * 缺省为全部三档（兼容旧调用）。
+   * 缺省为两档（网格 → 悬停大图），兼容旧调用。
    */
-  pictureLayoutOrder?: Array<"grid" | "hover" | "wall">;
+  pictureLayoutOrder?: Array<"grid" | "hover">;
   /**
    * 视频视图布局：grid（多列缩略图墙，默认）/ list（横向列表，每行一个）。
    * 不传 onToggleVideoLayout 就不渲染这颗按钮。
@@ -156,6 +164,7 @@ interface EntryListHeaderProps {
 
 export function EntryListHeader({
   title,
+  titleHint,
   subtitle,
   onBackFromFeedJump,
   unreadCount,
@@ -164,6 +173,7 @@ export function EntryListHeader({
   onToggleUnreadOnly,
   onMarkAllRead,
   onMarkAboveVisibleRead,
+  markReadAction,
   onRefresh,
   onForceRefresh,
   starredViewOnly,
@@ -196,18 +206,18 @@ export function EntryListHeader({
   const { t } = useTranslation();
   const [moreOpen, setMoreOpen] = useState(false);
   /* 实验布局批：图片可切换档位顺序（已过滤）；只有 ≥2 档才在顶栏给按钮 */
-  const pictureOrder: Array<"grid" | "hover" | "wall"> =
+  const pictureOrder: Array<"grid" | "hover"> =
     pictureLayoutOrder && pictureLayoutOrder.length > 0
       ? pictureLayoutOrder
-      : ["grid", "hover", "wall"];
+      : ["grid", "hover"];
   const showPictureToggle =
     Boolean(onTogglePictureLayout) && pictureOrder.length > 1;
   /* 顶栏那颗档位按钮：提示文案表达「点下去会变成什么」，所以取下一档的名字 */
   const currentPictureIdx = Math.max(0, pictureOrder.indexOf(pictureLayout ?? "grid"));
   const nextPictureLayoutKey =
     pictureOrder[(currentPictureIdx + 1) % pictureOrder.length];
-  /* 实验布局批：文章可切换档位顺序（已过滤：常规 传统三栏→列表，悬停正文仅在实验开关打开时加入） */
-  const articleOrder: Array<"list" | "inoreader" | "rows" | "hover"> =
+  /* 实验布局批：文章可切换档位顺序（已过滤：常规 传统三栏→列表，缩略图列表仅在实验开关打开时加入） */
+  const articleOrder: Array<"list" | "inoreader" | "rows"> =
     articleLayoutOrder && articleLayoutOrder.length > 0
       ? articleLayoutOrder
       : ["list", "inoreader"];
@@ -215,7 +225,7 @@ export function EntryListHeader({
     Boolean(onToggleArticleLayout) && articleOrder.length > 1;
   /* 顶栏那颗档位按钮：提示文案表达「点下去会变成什么」，所以取下一档的名字 */
   const currentArticleIdx = Math.max(0, articleOrder.indexOf(articleLayout ?? "list"));
-  const nextArticleLayoutKey: "list" | "inoreader" | "rows" | "hover" =
+  const nextArticleLayoutKey: "list" | "inoreader" | "rows" =
     articleOrder[(currentArticleIdx + 1) % articleOrder.length] ?? "inoreader";
   /* 通知视图：时间轴 / 卡片流 两档切换 */
   const notificationOrder: Array<"timeline" | "cards"> =
@@ -237,6 +247,26 @@ export function EntryListHeader({
   const currentVideoIdx = Math.max(0, videoOrder.indexOf(videoLayout ?? "grid"));
   const nextVideoLayoutKey: "grid" | "list" =
     videoOrder[(currentVideoIdx + 1) % videoOrder.length] ?? "list";
+
+  /*
+   * 已读按钮：左键动作由设置 markReadAction 决定（默认 all=全部已读）；
+   * 右键菜单 / 「更多」面板始终给「另一个」动作。onMarkAboveVisibleRead 未传
+   * （图片视图复用本组件、没有可视区索引）时只有「全部已读」一颗，行为与样式零变化。
+   */
+  const markPrimaryIsAll =
+    !onMarkAboveVisibleRead || (markReadAction ?? "all") === "all";
+  const primaryMarkAction = markPrimaryIsAll
+    ? onMarkAllRead
+    : (onMarkAboveVisibleRead ?? onMarkAllRead);
+  const secondaryMarkAction = markPrimaryIsAll
+    ? (onMarkAboveVisibleRead ?? onMarkAllRead)
+    : onMarkAllRead;
+  const primaryMarkLabel = markPrimaryIsAll
+    ? t("entry.mark_all_read")
+    : t("entry.mark_visible_above_read");
+  const secondaryMarkLabel = markPrimaryIsAll
+    ? t("entry.mark_visible_above_read")
+    : t("entry.mark_all_read");
 
   if (isMobile) {
     return (
@@ -270,6 +300,7 @@ export function EntryListHeader({
               >
                 {title}
               </h1>
+              {titleHint ? <InfoHint text={titleHint} /> : null}
               {unreadCount > 0 ? (
                 <span
                   aria-label={t("entry.unread_count", { count: unreadCount })}
@@ -307,8 +338,7 @@ export function EntryListHeader({
                 <RefreshIcon className="size-4" />
               )}
             </button>
-          ) : null}
-          {showUnreadToggle ? (
+          ) : null} {showUnreadToggle ? (
             <button
               type="button"
               onClick={onToggleUnreadOnly}
@@ -329,18 +359,14 @@ export function EntryListHeader({
           ) : null}
           <button
             type="button"
-            onClick={onMarkAboveVisibleRead ?? onMarkAllRead}
-            aria-label={
-              onMarkAboveVisibleRead
-                ? t("entry.mark_visible_above_read")
-                : t("entry.mark_all_read")
-            }
+            onClick={primaryMarkAction}
+            aria-label={primaryMarkLabel}
             className="flex size-8 shrink-0 items-center justify-center rounded-full text-foreground transition-colors active:bg-item-hover"
           >
-            {onMarkAboveVisibleRead ? (
-              <MarkAboveReadIcon className="size-4" />
-            ) : (
+            {markPrimaryIsAll ? (
               <CheckCircleIcon className="size-4" />
+            ) : (
+              <MarkAboveReadIcon className="size-4" />
             )}
           </button>
           <button
@@ -381,11 +407,17 @@ export function EntryListHeader({
           ) : null}
           {onMarkAboveVisibleRead ? (
             <MobileActionSheetItem
-              icon={<CheckCircleIcon className="size-5" />}
-              label={t("entry.mark_all_read")}
+              icon={
+                markPrimaryIsAll ? (
+                  <MarkAboveReadIcon className="size-5" />
+                ) : (
+                  <CheckCircleIcon className="size-5" />
+                )
+              }
+              label={secondaryMarkLabel}
               onClick={() => {
                 setMoreOpen(false);
-                onMarkAllRead();
+                secondaryMarkAction();
               }}
             />
           ) : null}
@@ -407,8 +439,6 @@ export function EntryListHeader({
                   <FileTextIcon className="size-5" />
                 ) : articleLayout === "inoreader" ? (
                   <AlignJustify className="size-5" />
-                ) : articleLayout === "hover" ? (
-                  <Images className="size-5" />
                 ) : (
                   <LayoutList className="size-5" />
                 )
@@ -441,9 +471,7 @@ export function EntryListHeader({
           {showPictureToggle ? (
             <MobileActionSheetItem
               icon={
-                pictureLayout === "wall" ? (
-                  <GalleryHorizontalEnd className="size-5" />
-                ) : pictureLayout === "hover" ? (
+                pictureLayout === "hover" ? (
                   <Images className="size-5" />
                 ) : (
                   <LayoutGrid className="size-5" />
@@ -538,12 +566,15 @@ export function EntryListHeader({
           </button>
         )}
         <div className="min-w-0">
-          <h2
-            className="truncate text-[0.9375rem] font-bold leading-tight cursor-pointer active:opacity-70 transition-opacity"
-            onClick={() => dispatchScrollToTop(scrollToTopScope)}
-          >
-            {title}
-          </h2>
+          <div className="flex items-center gap-1">
+            <h2
+              className="truncate text-[0.9375rem] font-bold leading-tight cursor-pointer active:opacity-70 transition-opacity"
+              onClick={() => dispatchScrollToTop(scrollToTopScope)}
+            >
+              {title}
+            </h2>
+            {titleHint ? <InfoHint text={titleHint} /> : null}
+          </div>
           {subtitle ? (
             <span className="block truncate text-xs text-muted-foreground">
               {subtitle}
@@ -575,9 +606,6 @@ export function EntryListHeader({
             ) : articleLayout === "inoreader" ? (
               /* Inoreader 列表档（静态行） */
               <AlignJustify className="size-4" />
-            ) : articleLayout === "hover" ? (
-              /* 悬停正文档 */
-              <Images className="size-4" />
             ) : (
               /* 传统三栏 */
               <LayoutList className="size-4" />
@@ -606,7 +634,7 @@ export function EntryListHeader({
           </button>
         )}
         {showPictureToggle && (
-          /* 28-7：图片视图档位循环 —— 网格 → 悬停大图 → 照片墙（31-1 加第三档）。
+          /* 28-7：图片视图档位循环 —— 网格 ⇄ 悬停大图。
              图标画当前档，提示文案说「点下去会变成什么」。 */
           <button
             type="button"
@@ -617,9 +645,7 @@ export function EntryListHeader({
             }}
             className="flex size-8 shrink-0 items-center justify-center rounded-full transition-colors duration-200 hover:bg-item-hover active:scale-95"
           >
-            {pictureLayout === "wall" ? (
-              <GalleryHorizontalEnd className="size-4" />
-            ) : pictureLayout === "hover" ? (
+            {pictureLayout === "hover" ? (
               <Images className="size-4" />
             ) : (
               <LayoutGrid className="size-4" />
@@ -681,8 +707,7 @@ export function EntryListHeader({
             </ContextMenuContent>
           </ContextMenu>
           </RefreshTooltip>
-        )}
-        {showUnreadToggle && (
+        )} {showUnreadToggle ? (
           <button
             type="button"
             onClick={onToggleUnreadOnly}
@@ -695,7 +720,7 @@ export function EntryListHeader({
               <CircleOutlineIcon className="size-5" />
             )}
           </button>
-        )}
+        ) : null}
         {onToggleStarredViewOnly && (
           /* 20-2（用户：「把这个当前视图也改成图标的那种形式，然后默认选中」）：
              与相邻的刷新/未读/全读按钮同款 —— 32px 圆形图标按钮，选中态用组件库自带的
@@ -726,18 +751,26 @@ export function EntryListHeader({
             <ContextMenuTrigger asChild>
               <button
                 type="button"
-                onClick={onMarkAboveVisibleRead}
-                title={t("entry.mark_visible_above_read")}
-                aria-label={t("entry.mark_visible_above_read")}
+                onClick={primaryMarkAction}
+                title={primaryMarkLabel}
+                aria-label={primaryMarkLabel}
                 className="flex size-8 items-center justify-center rounded-full transition-colors duration-200 hover:bg-item-hover active:scale-95"
               >
-                <MarkAboveReadIcon className="size-4" />
+                {markPrimaryIsAll ? (
+                  <CheckCircleIcon className="size-4" />
+                ) : (
+                  <MarkAboveReadIcon className="size-4" />
+                )}
               </button>
             </ContextMenuTrigger>
             <ContextMenuContent>
-              <ContextMenuItem onClick={onMarkAllRead}>
-                <CheckCircleIcon className="size-4 shrink-0 text-muted-foreground" />
-                {t("entry.mark_all_read")}
+              <ContextMenuItem onClick={secondaryMarkAction}>
+                {markPrimaryIsAll ? (
+                  <MarkAboveReadIcon className="size-4 shrink-0 text-muted-foreground" />
+                ) : (
+                  <CheckCircleIcon className="size-4 shrink-0 text-muted-foreground" />
+                )}
+                {secondaryMarkLabel}
               </ContextMenuItem>
             </ContextMenuContent>
           </ContextMenu>

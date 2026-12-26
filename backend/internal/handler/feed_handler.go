@@ -212,6 +212,8 @@ type feedPreviewResponse struct {
 	LastUpdated *string `json:"lastUpdated,omitempty"`
 	// Entries 订阅前试看的前几条条目（不落库），供「添加订阅」按视图预览真实效果
 	Entries []feedPreviewEntryResponse `json:"entries,omitempty"`
+	// SuggestedType 建议的内容类型（如 "podcast"）；空 = 无建议
+	SuggestedType string `json:"suggestedType,omitempty"`
 }
 
 type feedPreviewEntryResponse struct {
@@ -221,6 +223,10 @@ type feedPreviewEntryResponse struct {
 	ThumbnailURL *string `json:"thumbnailUrl,omitempty"`
 	Author       *string `json:"author,omitempty"`
 	PublishedAt  *string `json:"publishedAt,omitempty"`
+	// 播客媒体（issue #13）
+	EnclosureURL    *string `json:"enclosureUrl,omitempty"`
+	EnclosureType   *string `json:"enclosureType,omitempty"`
+	DurationSeconds *int    `json:"durationSeconds,omitempty"`
 }
 
 // NewFeedHandler 第三个参数可选：装上「按来源取代理」的解析器后，PATCH proxy 的回显里带实际生效结果。
@@ -281,7 +287,7 @@ func (h *FeedHandler) Create(c echo.Context) error {
 	if feedType == "" {
 		feedType = "article"
 	} else if !isValidContentType(feedType) {
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: "type must be article, picture, video, notification, or social"})
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "type must be article, picture, video, notification, social, or podcast"})
 	}
 	// 16 批：MCP 订阅建源（建源向导最后一步）—— 同样落成一条普通 feed 行
 	if req.SourceType == model.FeedSourceMCP {
@@ -762,7 +768,7 @@ func (h *FeedHandler) UpdateType(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
 	}
 	if !isValidContentType(req.Type) {
-		return c.JSON(http.StatusBadRequest, errorResponse{Error: "type must be article, picture, video, notification, or social"})
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "type must be article, picture, video, notification, social, or podcast"})
 	}
 	if err := h.service.UpdateType(c.Request().Context(), id, req.Type); err != nil {
 		logger.Error("feed update type failed", "module", "handler", "action", "update", "resource", "feed", "result", "failed", "feed_id", id, "type", req.Type, "error", err)
@@ -987,22 +993,26 @@ func rawJSONOrNil(raw *string) json.RawMessage {
 
 func toFeedPreviewResponse(preview service.FeedPreview) feedPreviewResponse {
 	resp := feedPreviewResponse{
-		URL:         preview.URL,
-		Title:       preview.Title,
-		Description: preview.Description,
-		SiteURL:     preview.SiteURL,
-		ImageURL:    preview.ImageURL,
-		ItemCount:   preview.ItemCount,
-		LastUpdated: preview.LastUpdated,
+		URL:           preview.URL,
+		Title:         preview.Title,
+		Description:   preview.Description,
+		SiteURL:       preview.SiteURL,
+		ImageURL:      preview.ImageURL,
+		ItemCount:     preview.ItemCount,
+		LastUpdated:   preview.LastUpdated,
+		SuggestedType: preview.SuggestedType,
 	}
 
 	for _, entry := range preview.Entries {
 		item := feedPreviewEntryResponse{
-			Title:        entry.Title,
-			URL:          entry.URL,
-			Content:      truncatePreviewContent(entry.Content),
-			ThumbnailURL: entry.ThumbnailURL,
-			Author:       entry.Author,
+			Title:           entry.Title,
+			URL:             entry.URL,
+			Content:         truncatePreviewContent(entry.Content),
+			ThumbnailURL:    entry.ThumbnailURL,
+			Author:          entry.Author,
+			EnclosureURL:    entry.EnclosureURL,
+			EnclosureType:   entry.EnclosureType,
+			DurationSeconds: entry.DurationSeconds,
 		}
 		if entry.PublishedAt != nil {
 			published := entry.PublishedAt.UTC().Format(time.RFC3339)

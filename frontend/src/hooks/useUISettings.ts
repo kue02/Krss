@@ -9,10 +9,10 @@ import {
   scheduleSettingsFlush,
   type SettingsDeviceClass,
 } from "@/lib/settings-sync";
-import type { ContentType } from "@/types/api";
+import type { ContentType, ListViewType } from "@/types/api";
 import type { ScrollMarkReadTiming } from "@/components/entry-list/useScrollMarkRead";
+import type { ReadDecision } from "@/lib/read-decision";
 import type {
-  TimelineCollapse,
   TimelineGranularity,
   TimelineTimeBasis,
 } from "@/lib/timeline-model";
@@ -32,28 +32,26 @@ import {
   sanitizeReadingStyle,
   type ReadingStyleSettings,
 } from "@/lib/reading-style";
+import { resolveReadingFontPair } from "@/lib/reading-fonts";
 
 export type CardImageSize = "none" | "small" | "large";
 export type ScrollReadOverride = "inherit" | "on" | "off";
 export type ScrollReadMode = "off" | "on" | "perView";
 export type ViewFlags = Record<ContentType, boolean>;
 export type ViewScrollRead = Record<ContentType, ScrollReadOverride>;
-/** 第十五批：通知视图时间线的两个按视图设置（粒度 / 折叠行数） */
+/** 第十五批：通知视图时间线的按视图设置（粒度） */
 export type ViewTimelineGranularity = Record<ContentType, TimelineGranularity>;
-export type ViewTimelineCollapse = Record<ContentType, TimelineCollapse>;
 /** 26-2：通知视图时间线的时间基准（发布时间 / 抓取时间），默认发布时间 = 现状 */
 export type ViewTimelineTimeBasis = Record<ContentType, TimelineTimeBasis>;
 export type QuoteStyle = "block" | "divider" | "card";
 /**
  * 文章视图第二栏的排布（reader-transition 批新增；实验布局批增 rows）：
- *   list  = 传统三栏（原「卡片列表」，默认，行为零变化）
- *   rows  = 列表：第二栏渲染为紧凑行列表（缩略图 + 标题 + 元信息，无悬停浮层大图），
- *           默认从底部推入正文并覆盖第二栏（仿 Inoreader 列表模式）
- *   hover = 与图片视图第三档同形态：列表行 + 鼠标跟随大图预览
- *           （复用 picture-hover/PictureHoverList + obsidianui hover-img 原件），
- *           差别只在点击：用 Nextflux 式推进转场把正文推进第三栏。
+ *   list      = 传统三栏（原「卡片列表」，默认，行为零变化）
+ *   inoreader = 列表（图片悬停大图去掉悬停，静态行）
+ *   rows      = 缩略图列表：第二栏渲染为紧凑行列表（缩略图 + 标题 + 元信息，无悬停浮层大图），
+ *               默认从底部推入正文并覆盖第二栏（仿 Inoreader 列表模式，实验）
  */
-export type ArticleLayout = "list" | "inoreader" | "rows" | "hover";
+export type ArticleLayout = "list" | "inoreader" | "rows";
 
 /**
  * 通知视图的排布档：
@@ -63,7 +61,7 @@ export type ArticleLayout = "list" | "inoreader" | "rows" | "hover";
 export type NotificationLayout = "timeline" | "cards";
 
 /**
- * 文章视图正文面板的推入方向（对所有文章布局生效，含 hover）：
+ * 文章视图正文面板的推入方向（对所有文章布局生效）：
  *   right  = 从右往左推入（默认，= 原 Nextflux 式 x:'100vw'→0）
  *   bottom = 从下往上推入（translateY 100%→0，列表行模式默认）
  */
@@ -88,37 +86,54 @@ export type HoverMultiImageConfig = {
  * 三种都同时作用于所有视图 —— 用户原话：「需要做成可切换的全局统一样式」。
  */
 /**
- * 18 批（圆角统一）：档位照 HeroUI 官方刻度，基准是 `--radius` 的 `.5rem`(8px) ——
- * 直角 0 · XS 2px(×.25) · SM 4px(×.5) · 默认 8px(×1) · LG 10px(×1.25) · XL 12px(×1.5) · 全圆。
- * `default` = **一个变量都不写**（把 `--radius` / `--field-radius` 摘掉）⇒ 回到 HeroUI 出厂值，行为零变化。
+ * 形状 · 圆角基准（第五批 J 项三合一重做：一个 0–24px 连续滑杆，默认 8px）。
+ * 持久化只存数值 px；HeroUI 原生比例保留：
+ *   Button = calc(var(--radius) * 3)（8px → 24px，旧版默认观感；12 → 36；24 → 72 胶囊）
+ *   表单 `--field-radius` = calc(var(--radius) * 1.5)（8 → 12；12 → 18；16 → 24；24 → 36）
+ *   订阅图标 `--ui-icon-radius` 跟随基准（= v px；默认 8px）
+ *   大容器派生圆角（`--radius-2xl/3xl`、`.rounded-2xl/3xl`）在 index.css 统一封顶 32px。
  */
-export type RadiusPreset =
-  | "default"
-  | "none"
-  | "xs"
-  | "sm"
-  | "lg"
-  | "xl"
-  | "full";
+export const COMPONENT_RADIUS_MIN = 0;
+export const COMPONENT_RADIUS_MAX = 24;
+export const COMPONENT_RADIUS_DEFAULT = 8;
 
-/** 档位 → CSS 值；`default` 返回 null（表示「跟随组件库」，要把变量摘掉） */
-export function radiusPresetToCss(preset: RadiusPreset): string | null {
-  switch (preset) {
-    case "none":
-      return "0px";
-    case "xs":
-      return "2px";
-    case "sm":
-      return "4px";
-    case "lg":
-      return "10px";
-    case "xl":
-      return "12px";
-    case "full":
-      return "9999px";
-    default:
-      return null;
+/** 旧预设 / 旧键字符串 → 对应数值 px；不在表内的旧值 / 脏值回落默认 8。 */
+const LEGACY_COMPONENT_RADIUS_MAP = new Map<string, number>([
+  ["default", 8],
+  ["soft", 12],
+  ["xl", 12],
+  ["large", 16],
+  ["full", 24],
+  ["none", 0],
+  ["xs", 2],
+  ["sm", 4],
+  ["lg", 10],
+]);
+
+/**
+ * 归一圆角基准为 0–24 的整数 px：
+ *   数字 → 四舍五入后钳制到 0–24；NaN / Infinity → 默认 8；
+ *   旧预设字符串：default→8、soft / xl→12、large→16、full→24、none→0、xs→2、sm→4、lg→10；
+ *   数字字符串按数字处理；其余未知脏值 → 默认 8。
+ */
+export function normalizeComponentRadius(raw: unknown): number {
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw)) return COMPONENT_RADIUS_DEFAULT;
+    return Math.min(
+      COMPONENT_RADIUS_MAX,
+      Math.max(COMPONENT_RADIUS_MIN, Math.round(raw)),
+    );
   }
+  if (typeof raw === "string") {
+    const key = raw.trim().toLowerCase();
+    const legacy = LEGACY_COMPONENT_RADIUS_MAP.get(key);
+    if (legacy !== undefined) return legacy;
+    if (key !== "") {
+      const parsed = Number(key);
+      if (Number.isFinite(parsed)) return normalizeComponentRadius(parsed);
+    }
+  }
+  return COMPONENT_RADIUS_DEFAULT;
 }
 
 /**
@@ -176,11 +191,38 @@ export type UnreadStyle = "badge" | "dot" | "dim";
  *   name_and_site = 名称 + @源站（悬浮源站可点，直接开主页）
  */
 export type SidebarFeedAppearance = "default" | "name_and_site";
+/**
+ * 视图切换器样式（2026-12-24 用户需求，默认 classic = 经典）：
+ *   classic = 经典：桌面侧栏分段胶囊 + 移动端贴底通栏
+ *   panel   = 面板：桌面「当前视图条 + 视图面板」+ 移动端悬浮胶囊
+ * 桌面与移动端共用这一个共享设置。
+ */
+export type ViewSwitcherStyle = "classic" | "panel";
+
+/**
+ * 视图切换放不下时的排布方式（2026-12-24）：
+ *   scroll  = 单行横向滑动（两侧有非交互箭头提示；桌面端可按住鼠标左右拖动）
+ *   squeeze = 挤压：不滑动、不换行，全部视图挤在同一行内按宽度等分（原经典样式）
+ *   wrap    = 自动换行多行，所有可见项完整显示
+ * 仅作用于桌面侧栏的经典样式；移动端底栏始终横向滑动。
+ */
+export type ViewSwitcherOverflow = "scroll" | "squeeze" | "wrap";
 
 interface UISettings {
   feedColWidth: number;
   entryColWidth: number;
   sidebarVisible: boolean;
+  /**
+   * 内容区白色背景（2026-12-23 用户需求，默认开 = 现状）：
+   * 开 = 内容面板是一张 bg-card 白色圆角卡片（带阴影，浮在页面底色上）；
+   * 关 = 内容面板背景透明，阴影保留，透出页面底色。
+   * 对所有桌面视图生效：经典三栏、两栏（hideList）、覆盖（coverList）与内联（inlineContent）。
+   */
+  contentPanelBackground: boolean;
+  /** 视图切换器样式（见 ViewSwitcherStyle）：桌面侧栏与移动端底栏共用。 */
+  viewSwitcherStyle: ViewSwitcherStyle;
+  /** 视图切换放不下时的排布方式（见 ViewSwitcherOverflow）：横滑、挤压或换行（仅桌面经典样式）。 */
+  viewSwitcherOverflow: ViewSwitcherOverflow;
   /**
    * R18 保护（跨设备同步的全局开关，默认开）：
    * 开启时，属于 R18 订阅的条目在【所有列表视图 + 悬停/长按预览】里整卡模糊
@@ -189,21 +231,20 @@ interface UISettings {
    */
   r18Protection: boolean;
   /**
-   * 图片视图的排布（28-7 收敛为两档；31-1 增「照片墙」一档）：
-   *  - grid = 网格（合并了原先的「瀑布流」与「网格」，具体样式看 gridStyle）
-   *  - hover = 悬停大图
-   *  - wall = 照片墙（obsidianui art-gallery 原件：three.js 透镜网格，可拖拽平移；
-   *    铺的是照片本身、不按条目分组，见 components/picture-wall/）
-   * 历史遗留值 "masonry" 仍可能出现（老数据），读取时按 `resolvePictureLayout()` 归一为 grid。
+   * 图片视图的排布：
+   *  - grid = 网格（按原图比例排；原先的「正方格」样式已按用户要求删除）
+   *  - hover = 悬停大图（实验）
+   * 历史遗留值（老数据里的 "wall" / "masonry" 等）读取时按 `resolvePictureLayout()` 归一为 grid。
    */
-  pictureLayout: "grid" | "hover" | "wall" | "masonry";
+  pictureLayout: "grid" | "hover";
   /**
-   * 28-7：网格档下的样式（用户：「合并网格应该只有两个选项」）：
-   *  - "masonry"（默认）= 之前「瀑布流」的效果，按原图比例排
-   *  - "square" = 之前「网格」的效果，裁成等高正方格
-   * 注意：界面上那一档叫「瀑布流」时指的其实是前者；真正的 Pinterest 式瀑布流尚未实现。
+   * 图片视图「多图叠加」（默认开）：
+   *  - true：多条图片的条目在瀑布流里叠成一摞（照片叠层 + 张数角标），
+   *    点击进灯箱左右切换查看该条目的全部图片；
+   *  - false：条目的所有图片逐张单独占一个格子铺进瀑布流。
+   * 只作用于图片视图的网格档（按原图比例的瀑布流）。
    */
-  gridStyle: "masonry" | "square";
+  pictureMultiStack: boolean;
   /**
    * 视频视图（issue #11）：每行显示几列。
    * - auto（默认）= 原版按宽度断点自适应（sm 2 / lg 3 / xl 4），卡片铺满列宽；
@@ -212,6 +253,10 @@ interface UISettings {
   videoColumns: VideoColumns;
   /** 视频视图布局形态：grid（多列缩略图墙） / list（横向列表，每行一个）。 */
   videoLayout: VideoLayout;
+  /** @deprecated 旧键，仅用于迁移读取（视频默认「播完自动标已读」） */
+  videoMarkReadOnFinish: boolean;
+  /** @deprecated 旧键，仅用于迁移读取（播客默认「播完自动标已读」） */
+  podcastMarkReadOnFinish: boolean;
   /**
    * 28-7a：图片视图「悬停大图」档的尺寸自定义（用户 2026-09-25）。
    * 两个维度各自二选一，互不绑定，可混搭：
@@ -242,10 +287,11 @@ interface UISettings {
   /** 29-4：悬停大图档「多图切换」的三个触发开关（默认只开行上滚轮） */
   hoverMultiImage: HoverMultiImageConfig;
   /**
-   * 29-1（用户 2026-09-25）：通知视图的正文放哪儿。
-   *  false（默认）= 现在这样：卡片里带正文预览 + 展开/收起；
-   *  true = 卡片只留「来源行 + 标题」，正文改成鼠标悬浮时弹浮块显示。
-   * 两种档的时间线骨架（中轴、时间戳、节点、日期分段、单栏/交替）完全一致。
+   * 29-1（用户 2026-09-25，2026-12-25 并入新样式）：通知视图的正文放哪儿。
+   *  false（默认）= 卡片内：点展开箭头就地展开正文；
+   *  true = 悬停浮块：卡片只留「来源行 + 标题」，正文改成鼠标悬浮时弹浮块显示
+   *  （触屏 / coarse pointer 仍按卡片内展开兜底）。
+   * 两种档的时间线/卡片流骨架完全相同。
    */
   notificationBodyOnHover: boolean;
   /** 通知视图排布：timeline = 时间轴（默认）；cards = 卡片流。 */
@@ -253,12 +299,12 @@ interface UISettings {
   /**
    * 文章视图第二栏的排布：
    *  list = 传统三栏（默认）；inoreader = 列表（图片悬停大图去掉悬停，静态行）；
-   *  rows = 缩略图列表（实验）；hover = 悬停正文（实验）。
-   * reader-transition 批新增（用户 2026-09-25）；实验布局批增 rows/hover；m00883 批增 inoreader。
+   *  rows = 缩略图列表（实验）。
+   * reader-transition 批新增（用户 2026-09-25）；实验布局批增 rows；m00883 批增 inoreader。
    */
   articleLayout: ArticleLayout;
   /**
-   * 文章视图正文面板的推入方向（对所有文章布局生效，含 hover）。
+   * 文章视图正文面板的推入方向（对所有文章布局生效）。
    * 预设随 articleLayout 切换自动套（setArticleLayout 内统一处理，之后可手改）。
    */
   articlePushDirection: ArticlePushDirection;
@@ -269,17 +315,13 @@ interface UISettings {
   articleCoverList: boolean;
   /**
    * 实验性/不稳定设置（默认全关）：
-   *  - experimentalFeaturesEnabled 总开关：关闭 = 下列四项实验布局入口全部隐藏
+   *  - experimentalFeaturesEnabled 总开关：关闭 = 下列两项实验布局入口全部隐藏
    *  - experimentalPictureHover  图片视图 · 悬停大图布局入口
-   *  - experimentalPictureWall   图片视图 · 照片墙布局入口
-   *  - experimentalArticleHover  文章视图 · 悬停正文布局入口
    *  - experimentalArticleRows   文章视图 · 缩略图列表入口
    * 语义：只控制这些实验布局在「选择器 / 顶栏」里的可见性，不影响已选中布局的渲染。
    */
   experimentalFeaturesEnabled: boolean;
   experimentalPictureHover: boolean;
-  experimentalPictureWall: boolean;
-  experimentalArticleHover: boolean;
   experimentalArticleRows: boolean;
   /** 列表卡片的缩略图档位（对齐 Nextflux 的卡片图尺寸） */
   cardImageSize: CardImageSize;
@@ -329,12 +371,9 @@ interface UISettings {
   /** 社交媒体视图里，条目正文过短（只给摘要）时是否自动抓正文 */
   fetchReadableByView: ViewFlags;
   /**
-   * 条目进列表视口就后台预载（阅读模式正文 / 摘要 / 翻译）—— 相当于打开路径的提前量。
-   * 关掉 = 回到「点开才发起请求」的行为。默认开。
+   * @deprecated 2026-12-24 设置项已移除：进视口预载恒开。保留键仅用于旧包同步兼容。
    */
   entryPrefetch: boolean;
-  /** 预载并发上限（1–5，默认 3）；一屏几十条不能同时打出去 */
-  entryPrefetchConcurrency: number;
   /**
    * 正文 iframe 视频的额外白名单站点（域名或完整 URL）。
    * 内置 bilibili / YouTube / Wistia 已在代码里，这里只放用户自己加的小站。
@@ -345,8 +384,8 @@ interface UISettings {
    * 关掉 = 回到「域名 + ↗」外链药丸，完全不加载第三方 iframe。
    */
   iframeUnknownClickToLoad: boolean;
-  /** 社交媒体视图里，长贴是否默认展开（不折叠） */
-  expandLongByView: ViewFlags;
+  /** 社交媒体视图里，长贴是否默认展开（不折叠）；通知视图已固定为新样式（无长贴自动展开） */
+  expandLongByView: Partial<ViewFlags>;
   /**
    * 第一栏（订阅栏）与第二栏之间那条分界限，在哪些视图里显示。
    * 用户 2026-09-18 要求：可以按视图关掉（例如图片/社交媒体视图里不显示）。
@@ -371,17 +410,11 @@ interface UISettings {
    */
   quoteStyle: QuoteStyle;
   /**
-   * 18 批：组件圆角 —— 直接写 HeroUI 自己的 `--radius`（按钮 / 卡片 / 浮层都读它）。
-   * default = 把变量摘掉，回出厂 `.5rem`。
+   * 形状 · 圆角基准（唯一持久化键，数值 px，0–24，默认 8）：
+   * 落 `--radius = {v}px`（HeroUI 原生按钮 ×3、表单 `--field-radius` ×1.5）与 `--ui-icon-radius = {v}px`；
+   * 订阅图标跟随基准；大容器派生圆角在 index.css 统一封顶 32px。
    */
-  componentRadius: RadiusPreset;
-  /**
-   * 18 批：表单圆角 —— 写 HeroUI 的 `--field-radius`（输入框 / 下拉 / 搜索框读它）。
-   * default = 跟随组件（HeroUI 出厂的 `calc(var(--radius) * 1.5)`），也就是什么都不写。
-   */
-  fieldRadius: RadiusPreset;
-  /** 12-18：订阅图标圆角（用户要求与组件分开设置）；default = 跟随组件（各处既有的 3/4px） */
-  iconRadius: RadiusPreset;
+  componentRadius: number;
   /** 已读/未读的标记样式（全局统一，见 UnreadStyle） */
   unreadStyle: UnreadStyle;
   /** 13-3：未读角标的外观配置（选「角标」档时生效） */
@@ -401,6 +434,13 @@ interface UISettings {
   showLineNumbers: boolean;
   /** 界面整体缩放：改的是 rem 基准字号，1 = 标准（对应 16px） */
   uiScale: number;
+  /** 界面字体（英文/主字体 token）："" = 跟随系统主题；作用于侧栏、按钮、设置等 UI 文字 */
+  uiFontFamily: string;
+  /**
+   * 界面中文字体 token：undefined = 与英文字体同一字体；"" = 中文跟随系统主题（显式值，
+   * 不能当未设置丢弃）；其它取值同 uiFontFamily。
+   */
+  uiFontFamilyCjk?: string;
   /** 56：文本朗读语速倍率（0.5–2，默认 1） */
   ttsRate: number;
   /** 56：文本朗读首选语音（SpeechSynthesisVoice.voiceURI；空 = 跟随系统默认） */
@@ -416,31 +456,29 @@ interface UISettings {
   /** PART 3：云端 TTS 指定服务商 id（空 = 跟随当前使用中的 AI 服务商） */
   ttsProviderId: string;
   /**
-   * 「滚动标已读」的总开关形态（2026-09-17 收口，用户要求）：
-   * off = 全关（各视图的「已读判定」不再生效）；on = 全开；perView = 允许下面按视图覆盖。
-   * 未设置时按既有数据推导（见 hooks/useScrollReadSetting.ts），老用户行为不变。
+   * 按视图的「已读判定」（2026-12-24；2026-12-25 含推荐视图）：只记录显式改动过的视图，
+   * 未设置的按旧键迁移 / 默认档解析（滚动类含推荐默认 clickOnly，视频 / 播客默认 onFinish）。
+   * 解析见 lib/read-decision.ts。
    */
+  readDecisionByView: Partial<Record<ListViewType, ReadDecision>>;
+  /** @deprecated 旧键，仅用于迁移读取（原「滚动标已读」总开关形态） */
   scrollReadMode?: ScrollReadMode;
-  /** 按视图覆盖「滚动标已读」；inherit = 跟随通用设置（仅 perView 模式下生效） */
+  /** @deprecated 旧键，仅用于迁移读取（原按视图滚动标已读覆盖） */
   scrollReadByView: ViewScrollRead;
-  /** 已读判定时机：scrollPast = 滚出顶部（默认）；onVisible = 看到即已读（Folo 语义） */
+  /** @deprecated 旧键，仅用于迁移读取（原已读判定时机） */
   scrollReadTimingByView: Record<ContentType, ScrollMarkReadTiming>;
-  /**
-   * 20-3（用户 2026-09-18）：滚动标已读后，这些条目**不立刻**从「只看未读」列表里消失 ——
-   * 边滚边消失会把下面的条目往上顶（往回滚时体验尤其差）。
-   * 默认 true：推迟到「离开这个视图 / 换订阅再回来」时才摘掉；关掉就是原来的即时消失。
-   */
+  /** @deprecated 2026-12-24 设置项已移除：已读条目先别消失恒开。保留键仅用于同步兼容。 */
   scrollReadDeferRemoval: boolean;
+  /**
+   * 头部「已读」按钮左键执行的动作：`all` = 全部标记已读（默认）；`above` = 可视区域以上标为已读。
+   * 无论选哪个，右键菜单 / 「更多」面板始终提供「另一个」动作。图片视图无「以上」概念，恒为全部已读。
+   */
+  markReadAction: "all" | "above";
   /**
    * 第十五批（15-5）：通知视图时间线的**时间粒度**（只影响分组与节点标注，不重新请求数据）。
    * 放在 ByView 家族里是为了和「按视图设置」其他项同一套存储（只有 notification 会用到）。
    */
   timelineGranularityByView: ViewTimelineGranularity;
-  /**
-   * 第十五批（15-3/15-5）：通知视图卡片的**折叠行数**（1/2/3/全文），默认 2 行。
-   * 注意：**没有「切回列表」这一项** —— 通知视图只有时间线这一种形态（用户定案）。
-   */
-  timelineCollapseByView: ViewTimelineCollapse;
   /**
    * 26-2：通知视图时间线的**时间基准**（发布时间 / 抓取时间），默认发布时间。
    * 放在 ByView 家族里是为了和「按视图设置」其他项同一套存储（只有 notification 会用到）。
@@ -491,21 +529,12 @@ const STORAGE_SPEC = LS_KEYS.uiSettings;
  */
 /**
  * 28-7：把历史遗留的 pictureLayout 归一。
- * 老数据里 "masonry" 表示「按原图比例那一档」，合并后它 = 网格档 + 样式 masonry。
+ * 老数据里的 "masonry" 表示「按原图比例那一档」，合并后它 = 网格档；
+ * 已下线的 "wall"（照片墙）以及其它认不得的值一律回落 grid。
  */
-export function resolvePictureLayout(layout: string): "grid" | "hover" | "wall" {
+export function resolvePictureLayout(layout: string): "grid" | "hover" {
   if (layout === "hover") return "hover";
-  if (layout === "wall") return "wall";
   return "grid";
-}
-
-/** 28-7：老数据里 "masonry" 对应网格档的 masonry 样式；"grid" 则看用户选的样式。 */
-export function resolveGridStyle(
-  layout: string,
-  style: "masonry" | "square" | undefined,
-): "masonry" | "square" {
-  if (style === "square" || style === "masonry") return style;
-  return layout === "grid" ? "square" : "masonry";
 }
 
 /**
@@ -513,7 +542,6 @@ export function resolveGridStyle(
  *   list      → right + cover=false
  *   inoreader → down  + cover=false（整列一条滚动流，正文接在列表末尾）
  *   rows      → bottom + cover=true
- *   hover     → right + cover=false
  */
 export function articleLayoutPreset(layout: ArticleLayout): {
   articlePushDirection: ArticlePushDirection;
@@ -531,12 +559,10 @@ export function articleLayoutPreset(layout: ArticleLayout): {
 /**
  * 实验布局批：当前哪些实验布局入口应当可见。
  * 只看「入口可见性」——关闭不等于让已选中的实验布局失效（那个照常渲染）。
- * 总开关关 = 三项全不可见。
+ * 总开关关 = 两项全不可见。
  */
 export interface ExperimentalLayoutVisibility {
   pictureHover: boolean;
-  pictureWall: boolean;
-  articleHover: boolean;
   articleRows: boolean;
 }
 
@@ -545,16 +571,12 @@ export function resolveExperimentalLayoutVisibility(
     UISettings,
     | "experimentalFeaturesEnabled"
     | "experimentalPictureHover"
-    | "experimentalPictureWall"
-    | "experimentalArticleHover"
     | "experimentalArticleRows"
   >,
 ): ExperimentalLayoutVisibility {
   const master = settings.experimentalFeaturesEnabled === true;
   return {
     pictureHover: master && settings.experimentalPictureHover === true,
-    pictureWall: master && settings.experimentalPictureWall === true,
-    articleHover: master && settings.experimentalArticleHover === true,
     articleRows: master && settings.experimentalArticleRows === true,
   };
 }
@@ -563,6 +585,8 @@ export const DEVICE_SCOPED_UI_KEYS = [
   "feedColWidth",
   "entryColWidth",
   "uiScale",
+  "uiFontFamily",
+  "uiFontFamilyCjk",
   "sidebarVisible",
   "ttsRate",
   "ttsVoiceURI",
@@ -587,6 +611,9 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "feedColWidth",
   "entryColWidth",
   "uiScale",
+  // 界面字体：改完整个界面当场换字，不弹「已保存」
+  "uiFontFamily",
+  "uiFontFamilyCjk",
   // 切档位 / 切样式类
   "pictureLayout",
   "articleLayout",
@@ -597,13 +624,12 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "entryFontColor",
   "entryBoldFontColor",
   "entryFontWeight",
-  // 实验布局批：实验开关与三个入口开关，勾选后子项禁用态/入口立即变化，不必再弹「已保存」
+  // 实验布局批：实验开关与两个入口开关，勾选后子项禁用态/入口立即变化，不必再弹「已保存」
   "experimentalFeaturesEnabled",
   "experimentalPictureHover",
-  "experimentalPictureWall",
-  "experimentalArticleHover",
   "experimentalArticleRows",
-  "gridStyle",
+  // 图片视图「多图叠加」：开关一按瀑布流当场在「叠成一摞 / 逐张铺开」之间切换，不必弹「已保存」
+  "pictureMultiStack",
   "videoColumns",
   "videoLayout",
   "hoverRowHeight",
@@ -629,6 +655,12 @@ const SILENT_SAVE_UI_KEYS = new Set<string>([
   "tocSide",
   "tocOffsetY",
   "tocPinned",
+  // 内容区白色背景：开关一按所有视图的内容面板马上去掉/恢复白底，效果当场可见
+  "contentPanelBackground",
+  // 视图切换器样式：切「经典 / 面板」时侧栏与移动底栏当场换样，不必弹保存提示
+  "viewSwitcherStyle",
+  // 视图切换排布：横滑 / 换行当场生效，不必弹保存提示
+  "viewSwitcherOverflow",
 ]);
 
 /** 存储/同步的整包形状（与 `types/settings.ts` 的 UISettingsPackage 同形） */
@@ -644,7 +676,10 @@ export interface UISettingsPackageShape {
  * 不在 defaultUISettings 里、默认值是 `undefined` 的键 —— 类型不可能从默认值推出来，
  * 必须在这里显式放行，否则会被下面的类型闸门当成「脏值」丢掉。
  */
-const OPTIONAL_UI_KEYS = new Set<string>(["scrollReadMode"]);
+const OPTIONAL_UI_KEYS = new Set<string>([
+  "scrollReadMode",
+  "uiFontFamilyCjk",
+]);
 
 /**
  * 默认值是字符串、但**允许显式 `null`** 的键。
@@ -664,16 +699,6 @@ function emptyPackage(): UISettingsPackageShape {
 
 /** 认得的档位集合（用来丢弃老档位，如 18 批去掉的 `md` 6px） */
 const SWIPE_ACTION_STYLES = new Set<string>(["flat", "circle"]);
-
-const RADIUS_PRESETS = new Set<string>([
-  "default",
-  "none",
-  "xs",
-  "sm",
-  "lg",
-  "xl",
-  "full",
-]);
 
 /** 正文栏外框的合法档位（老数据里的 default 会在下方迁成 subtle）。 */
 const ARTICLE_PANE_FRAMES = new Set<string>(["subtle", "none", "full"]);
@@ -745,7 +770,7 @@ export function sanitizeVideoLayoutBag(
  * 收窄一个 bag：只留认识的键、类型对得上的值；对象型的项与默认值浅合并
  * （防止服务端/导入回来的半份配置把组件读成 undefined）。
  */
-function sanitizeBag(input: unknown): Record<string, unknown> {
+export function sanitizeBag(input: unknown): Record<string, unknown> {
   if (!isPlainObject(input)) return {};
 
   const out: Record<string, unknown> = {};
@@ -757,6 +782,12 @@ function sanitizeBag(input: unknown): Record<string, unknown> {
     // 否则脏角色/脏属性会被原样带进来）。
     if (key === "readingStyle") {
       out.readingStyle = sanitizeReadingStyle(value);
+      continue;
+    }
+    // 界面中英文字体：默认 undefined 的可选键，且 "" 是「中文跟随系统」的显式值，
+    // 必须在类型闸门前特判放行、按字符串截断保留空串。
+    if (key === "uiFontFamily" || key === "uiFontFamilyCjk") {
+      if (typeof value === "string") out[key] = value.trim().slice(0, 200);
       continue;
     }
     // 视频列数默认是字符串 "auto"，但历史/跨设备值可能是数字 2–6：类型闸门会按
@@ -781,10 +812,48 @@ function sanitizeBag(input: unknown): Record<string, unknown> {
       if (value === null || typeof value === "string") out[key] = value;
       continue;
     }
+    // 已读按钮动作：白名单枚举校验，脏值/大小写变体回退 "all"。
+    // 否则任何非 "all" 的字符串都会被头部按 "above" 处理，静默反转左右键语义。
+    if (key === "markReadAction") {
+      if (value === "all" || value === "above") out[key] = value;
+      continue;
+    }
+    // 视图切换器样式：只认 classic / panel，脏值丢弃回落默认 classic。
+    if (key === "viewSwitcherStyle") {
+      if (value === "classic" || value === "panel") out[key] = value;
+      continue;
+    }
+    // 视图切换排布：只认 scroll / squeeze / wrap，脏值丢弃回落默认 wrap。
+    if (key === "viewSwitcherOverflow") {
+      if (value === "scroll" || value === "squeeze" || value === "wrap") {
+        out[key] = value;
+      }
+      continue;
+    }
+    // 通知排布：只认 timeline / cards，脏值丢弃回落默认 timeline。
+    if (key === "notificationLayout") {
+      if (value === "timeline" || value === "cards") out[key] = value;
+      continue;
+    }
+    // 图片排布：只认 grid / hover；已下线的 wall、历史 masonry 等脏值丢弃回落 grid。
+    if (key === "pictureLayout") {
+      if (value === "grid" || value === "hover") out[key] = value;
+      continue;
+    }
+    // 文章排布：只认 list / inoreader / rows；已下线的 hover 等脏值丢弃回落 list。
+    if (key === "articleLayout") {
+      if (value === "list" || value === "inoreader" || value === "rows") {
+        out[key] = value;
+      }
+      continue;
+    }
     if (fallback !== undefined && fallback !== null) {
       if (typeof value !== typeof fallback) continue;
       if (isPlainObject(fallback) && isPlainObject(value)) {
-        out[key] = { ...fallback, ...value };
+        const merged = { ...fallback, ...value };
+        // 通知视图的长贴自动展开已删除（固定为新样式）；旧包里的 notification 值丢弃。
+        if (key === "expandLongByView") delete merged.notification;
+        out[key] = merged;
         continue;
       }
       out[key] = value;
@@ -795,19 +864,27 @@ function sanitizeBag(input: unknown): Record<string, unknown> {
     }
   }
 
-  // 18 批改键名：`buttonRadius` → `componentRadius`（语义从「只改 HeroUI 的按钮」升级成「组件圆角」）。
-  // 老值原样搬过来、不丢用户设置；只在这里认一次老键，之后统一用新键。
-  if (out.componentRadius === undefined && typeof input.buttonRadius === "string") {
-    out.componentRadius = input.buttonRadius;
+  // 18 批改键名：`buttonRadius` → `componentRadius`。第五批重做为单一数值基准（0–24px，默认 8）。
+  // 老值迁移：旧预设字符串（default→8、soft/xl→12、large→16、full→24、none→0、xs→2、sm→4、lg→10）
+  // 与数字字符串 / 越界数字统一归一到 0–24；未知脏值回落 8。
+  // 旧的 `fieldRadius` / `iconRadius` 两个独立键已废弃，安全丢弃、不报错。
+  const primaryRadius =
+    input.componentRadius !== undefined &&
+    input.componentRadius !== null &&
+    input.componentRadius !== ""
+      ? input.componentRadius
+      : input.buttonRadius;
+  if (
+    primaryRadius !== undefined &&
+    primaryRadius !== null &&
+    primaryRadius !== ""
+  ) {
+    out.componentRadius = normalizeComponentRadius(primaryRadius);
+  } else {
+    delete out.componentRadius;
   }
-
-  // 18 批换刻度后（去掉 md 6px）不认得的档位直接丢掉 ⇒ 回落默认档，
-  // 免得下拉显示成「一个都不选中」那种说不清的状态。
-  for (const key of ["componentRadius", "fieldRadius", "iconRadius"]) {
-    if (typeof out[key] === "string" && !RADIUS_PRESETS.has(out[key] as string)) {
-      delete out[key];
-    }
-  }
+  delete out.fieldRadius;
+  delete out.iconRadius;
 
   // 枚举型设置认不得的值直接丢掉，回落默认档，避免设置页「一个都不选中」。
   if (
@@ -930,12 +1007,24 @@ export const defaultUISettings: UISettings = {
   feedColWidth: 256,
   entryColWidth: 336,
   sidebarVisible: true,
+  // 内容区白色卡片底：默认开 = 现状；关掉只把背景改透明，阴影保留
+  contentPanelBackground: true,
+  // 视图切换器：默认经典（分段胶囊 / 贴底通栏）
+  viewSwitcherStyle: "classic",
+  // 视图切换放不下：默认换行（自动换行多行，全部可见）
+  viewSwitcherOverflow: "wrap",
+  // 按视图已读判定：默认空 = 走默认档（滚动类 pointOpen / 点开才标已读；视频播客播完自动）
+  readDecisionByView: {},
   pictureLayout: "grid",
-  gridStyle: "masonry",
+  // 多图叠加：默认开（保持一条目一格，多图叠成一摞）；关掉则每条图片单独占一格
+  pictureMultiStack: true,
   // 视频视图（issue #11）：默认 auto（原版按宽度自适应），不额外限宽
   videoColumns: "auto",
   // 视频视图布局：默认网格（原版观感），可切「横向列表（每行一个）」。
   videoLayout: "grid",
+  // 视频 / 播客：默认「播完再标已读」（用户 2026-12-23 要求，置为默认）
+  videoMarkReadOnFinish: true,
+  podcastMarkReadOnFinish: true,
   hoverRowHeight: "compact",
   articleListRowHeight: "compact",
   articleQuickActionMode: "expand",
@@ -952,8 +1041,6 @@ export const defaultUISettings: UISettings = {
   articleCoverList: false,
   experimentalFeaturesEnabled: false,
   experimentalPictureHover: false,
-  experimentalPictureWall: false,
-  experimentalArticleHover: false,
   experimentalArticleRows: false,
   cardImageSize: "small",
   cardPreviewLines: 2,
@@ -976,19 +1063,19 @@ export const defaultUISettings: UISettings = {
     notification: false,
     social: false,
     video: false,
+    podcast: false,
   },
   // 进视口预载：默认开（用户 2026-10-10 原话「订阅条目出现在视口内时后台批量执行」）
   entryPrefetch: true,
-  entryPrefetchConcurrency: 3,
   // 正文视频：内置站点以外的 iframe 默认点一下再加载；用户可追加站点白名单。
   iframeVideoHosts: [],
   iframeUnknownClickToLoad: true,
   expandLongByView: {
     article: false,
     picture: false,
-    notification: false,
     social: true,
     video: false,
+    podcast: false,
   },
   splitterVisibleByView: {
     article: true,
@@ -996,6 +1083,7 @@ export const defaultUISettings: UISettings = {
     notification: false,
     social: false,
     video: false,
+    podcast: false,
   },
   // 11-24：默认关 = 平时也画这条线（= 改之前的样子，行为零变化）
   splitterAutoHide: false,
@@ -1003,13 +1091,12 @@ export const defaultUISettings: UISettings = {
   quoteStyle: "card",
   unreadStyle: "badge",
   unreadBadge: DEFAULT_UNREAD_BADGE,
-  componentRadius: "default",
-  fieldRadius: "default",
-  iconRadius: "default",
+  componentRadius: COMPONENT_RADIUS_DEFAULT,
   sidebarFeedAppearance: "name_and_site",
   accentColor: "#000000",
   showLineNumbers: false,
   uiScale: 1,
+  uiFontFamily: "",
   ttsRate: 1,
   ttsVoiceURI: "",
   ttsEngine: "browser",
@@ -1023,6 +1110,7 @@ export const defaultUISettings: UISettings = {
     notification: "scrollPast",
     social: "scrollPast",
     video: "scrollPast",
+    podcast: "scrollPast",
   },
   scrollReadByView: {
     article: "inherit",
@@ -1030,9 +1118,12 @@ export const defaultUISettings: UISettings = {
     notification: "inherit",
     social: "inherit",
     video: "inherit",
+    podcast: "inherit",
   },
   // 20-3：默认「不实时消失」（离开视图/换订阅回来才摘掉）
   scrollReadDeferRemoval: true,
+  // 头部「已读」按钮默认「全部标记已读」（用户 2026-12-23 拍板的默认档）
+  markReadAction: "all",
   // 第十五批：通知视图时间线 —— 默认「每小时」+ 折叠 2 行（都是用户拍板的默认档）
   timelineGranularityByView: {
     article: "hour",
@@ -1040,13 +1131,7 @@ export const defaultUISettings: UISettings = {
     notification: "hour",
     social: "hour",
     video: "hour",
-  },
-  timelineCollapseByView: {
-    article: "2",
-    picture: "2",
-    notification: "2",
-    social: "2",
-    video: "2",
+    podcast: "hour",
   },
   // 26-2：通知视图时间线的时间基准 —— 默认「发布时间」（= 现状，升级零变化）
   timelineTimeBasisByView: {
@@ -1055,6 +1140,7 @@ export const defaultUISettings: UISettings = {
     notification: "published",
     social: "published",
     video: "published",
+    podcast: "published",
   },
   // 窄栏自动合一栏（默认开）
   timelineSingleSideByView: {
@@ -1063,6 +1149,7 @@ export const defaultUISettings: UISettings = {
     notification: true,
     social: true,
     video: true,
+    podcast: true,
   },
   // 正文工具栏：默认七项全可见，顺序 = 现有渲染顺序
   entryToolbar: defaultEntryToolbar(),
@@ -1300,16 +1387,11 @@ export function useUISettingActions() {
   }, []);
 
   const setPictureLayout = useCallback(
-    (layout: "grid" | "hover" | "wall") => {
+    (layout: "grid" | "hover") => {
       setUISetting("pictureLayout", layout);
     },
     [],
   );
-
-  /** 28-7：网格档下的样式（masonry = 之前瀑布流的效果 / square = 之前网格的效果） */
-  const setGridStyle = useCallback((style: "masonry" | "square") => {
-    setUISetting("gridStyle", style);
-  }, []);
 
   /** 28-7a：悬停大图档的行高尺度（compact = 5179 默认 / comfortable = 5175 那套） */
   const setHoverRowHeight = useCallback((value: "compact" | "comfortable") => {
@@ -1419,7 +1501,7 @@ export function useUISettingActions() {
     setUISetting("articleCoverList", cover);
   }, []);
 
-  /** 实验性设置总开关（关 = 四项实验布局入口全隐藏） */
+  /** 实验性设置总开关（关 = 两项实验布局入口全隐藏） */
   const setExperimentalFeaturesEnabled = useCallback((enabled: boolean) => {
     setUISetting("experimentalFeaturesEnabled", enabled);
   }, []);
@@ -1427,16 +1509,6 @@ export function useUISettingActions() {
   /** 实验布局入口：图片 · 悬停大图 */
   const setExperimentalPictureHover = useCallback((enabled: boolean) => {
     setUISetting("experimentalPictureHover", enabled);
-  }, []);
-
-  /** 实验布局入口：图片 · 照片墙 */
-  const setExperimentalPictureWall = useCallback((enabled: boolean) => {
-    setUISetting("experimentalPictureWall", enabled);
-  }, []);
-
-  /** 实验布局入口：文章 · 悬停正文 */
-  const setExperimentalArticleHover = useCallback((enabled: boolean) => {
-    setUISetting("experimentalArticleHover", enabled);
   }, []);
 
   /** 实验布局入口：文章 · 缩略图列表 */
@@ -1481,7 +1553,7 @@ export function useUISettingActions() {
   }, []);
 
   const setUiScale = useCallback((scale: number) => {
-    setUISetting("uiScale", scale);
+    setUISetting("uiScale", normalizeUiScale(scale));
   }, []);
 
   const setExpandLongForView = useCallback(
@@ -1528,16 +1600,8 @@ export function useUISettingActions() {
     setUISetting("entryToolbar", config);
   }, []);
 
-  const setComponentRadius = useCallback((preset: RadiusPreset) => {
-    setUISetting("componentRadius", preset);
-  }, []);
-
-  const setFieldRadius = useCallback((preset: RadiusPreset) => {
-    setUISetting("fieldRadius", preset);
-  }, []);
-
-  const setIconRadius = useCallback((preset: RadiusPreset) => {
-    setUISetting("iconRadius", preset);
+  const setComponentRadius = useCallback((radius: number) => {
+    setUISetting("componentRadius", normalizeComponentRadius(radius));
   }, []);
 
   const setQuoteStyle = useCallback(
@@ -1581,14 +1645,6 @@ export function useUISettingActions() {
     setUISetting("entryPrefetch", enabled);
   }, []);
 
-  /** 预载并发上限（1–5）；面板上只给固定几档，不做自由输入 */
-  const setEntryPrefetchConcurrency = useCallback((value: number) => {
-    setUISetting(
-      "entryPrefetchConcurrency",
-      Math.min(5, Math.max(1, Math.round(value))),
-    );
-  }, []);
-
   const setScrollReadForView = useCallback(
     (view: ContentType, value: ScrollReadOverride) => {
       setUISetting("scrollReadByView", {
@@ -1615,17 +1671,6 @@ export function useUISettingActions() {
       setUISetting("timelineGranularityByView", {
         ...getUISettings().timelineGranularityByView,
         [view]: granularity,
-      });
-    },
-    [],
-  );
-
-  /** 第十五批：通知视图卡片的折叠行数（1/2/3/全文） */
-  const setTimelineCollapseForView = useCallback(
-    (view: ContentType, collapse: TimelineCollapse) => {
-      setUISetting("timelineCollapseByView", {
-        ...getUISettings().timelineCollapseByView,
-        [view]: collapse,
       });
     },
     [],
@@ -1669,7 +1714,6 @@ export function useUISettingActions() {
     toggleSidebarVisible,
     setCardImageSize,
     setPictureLayout,
-    setGridStyle,
     setHoverRowHeight,
     setArticleListRowHeight,
     setArticleQuickActionMode,
@@ -1684,8 +1728,6 @@ export function useUISettingActions() {
     setArticleCoverList,
     setExperimentalFeaturesEnabled,
     setExperimentalPictureHover,
-    setExperimentalPictureWall,
-    setExperimentalArticleHover,
     setExperimentalArticleRows,
     setCardPreviewLines,
     setEntryFontFamily,
@@ -1696,7 +1738,6 @@ export function useUISettingActions() {
     setEntryFontWeight,
     setFetchReadableForView,
     setEntryPrefetch,
-    setEntryPrefetchConcurrency,
     setExpandLongForView,
     setSplitterVisibleForView,
     setReduceMotion,
@@ -1704,8 +1745,6 @@ export function useUISettingActions() {
     setUiScale,
     setQuoteStyle,
     setComponentRadius,
-    setFieldRadius,
-    setIconRadius,
     setUnreadBadge,
     setEntryToolbar,
     setUnreadStyle,
@@ -1714,18 +1753,64 @@ export function useUISettingActions() {
     setScrollReadForView,
     setScrollReadTimingForView,
     setTimelineGranularityForView,
-    setTimelineCollapseForView,
     setTimelineTimeBasisForView,
     setTimelineSingleSideForView,
     resetToDefaults,
   };
 }
 
+/** 界面字号（比例）：90%–150% 预设之外可手动输入，范围 50%–200% */
+export const UI_SCALE_MIN = 0.5;
+export const UI_SCALE_MAX = 2;
+export const UI_SCALE_PRESETS = [0.9, 1, 1.1, 1.25, 1.5] as const;
+
+export function normalizeUiScale(scale: number): number {
+  if (!Number.isFinite(scale)) return 1;
+  const clamped = Math.min(UI_SCALE_MAX, Math.max(UI_SCALE_MIN, scale));
+  return Math.round(clamped * 100) / 100;
+}
+
 /** 把「界面字号」落到 <html> 的基准字号上（页面全是 rem，一改就整体缩放） */
 export function applyUiScaleToDocument(scale: number): void {
   if (typeof document === "undefined") return;
-  const safe = Number.isFinite(scale) && scale > 0.5 && scale < 2 ? scale : 1;
+  const safe = normalizeUiScale(scale);
   document.documentElement.style.fontSize = `${16 * safe}px`;
+}
+
+/** 界面分体中文字体别名 @font-face 的 <style> 节点 id（单例，便于更新/移除）。 */
+const UI_FONT_FACE_STYLE_ID = "krss-ui-font-face";
+
+/**
+ * 把「界面字体」落到 <html> 的 `--krss-ui-font-family` 内联变量上（index.css 的 body
+ * 字体读取它）；默认值移除变量回到系统字体栈。分体中文别名 @font-face 注入独立 <style>。
+ */
+export function applyUiFontToDocument(latin: unknown, cjk?: unknown): void {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  const pair = resolveReadingFontPair(latin, cjk);
+  let faceNode = document.getElementById(UI_FONT_FACE_STYLE_ID) as
+    | HTMLStyleElement
+    | null;
+
+  if (!pair?.fontFamily) {
+    root.style.removeProperty("--krss-ui-font-family");
+    faceNode?.remove();
+    return;
+  }
+
+  if (pair.fontFaceCss) {
+    if (!faceNode) {
+      faceNode = document.createElement("style");
+      faceNode.id = UI_FONT_FACE_STYLE_ID;
+      document.head.appendChild(faceNode);
+    }
+    if (faceNode.textContent !== pair.fontFaceCss) {
+      faceNode.textContent = pair.fontFaceCss;
+    }
+  } else {
+    faceNode?.remove();
+  }
+  root.style.setProperty("--krss-ui-font-family", pair.fontFamily);
 }
 
 /** 把「引文样式」落到 <html data-quote-style> 上，供 CSS 统一处理（正文与时间线卡片共用） */
@@ -1775,57 +1860,25 @@ export function applyQuoteStyleToDocument(style: QuoteStyle): void {
 }
 
 /**
- * 18 批：圆角落到 `<html>` 上 —— **写组件库自己的变量**，不是按 slot 覆盖。
- *
- * HeroUI 的圆角是两套变量：`--radius`（组件基座：按钮 / 卡片 / 浮层都读它）与
- * `--field-radius`（表单控件单独一套，出厂 `calc(var(--radius) * 1.5)`）。
- * 写在 `<html>` 上内联，所有读它们的组件一起变；**默认档把变量摘掉** ⇒ 回出厂值、行为零变化。
- *
- * `data-component-radius` 只是给 `index.css` 的一个开关：非默认时把 HeroUI `Button` 也拉到
- * `var(--radius)`（它自己本来是 `calc(var(--radius) * 3)`，不拉就会出现「组件圆角改了、按钮没跟」）。
+ * 形状 · 圆角基准：把数值 0–24px 落到 `<html>`：
+ *   1) `--radius = {v}px`（HeroUI 原生 Button 用 `calc(var(--radius) * 3)`；表单 `--field-radius`
+ *      由 HeroUI :root 的 `calc(var(--radius) * 1.5)` 计算 —— 不写内联，保留原生比例）；
+ *   2) `--ui-icon-radius = {v}px`（订阅图标跟随基准）+ `data-icon-radius`，让 index.css 的
+ *      FeedAvatar / feed-icon 收口生效（默认 8px）；
+ *   3) `data-component-radius` 供 index.css 把所有 v 的大容器派生圆角统一封顶 32px；
+ *   4) 清掉旧版可能残留的 `--field-radius` 内联与 `data-field-radius`，避免盖住原生 1.5×。
  */
-export function applyComponentRadiusToDocument(preset: RadiusPreset): void {
+export function applyComponentRadiusToDocument(radius: number): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
-  const css = radiusPresetToCss(preset);
-  if (!css) {
-    root.removeAttribute("data-component-radius");
-    root.style.removeProperty("--radius");
-    return;
-  }
-  root.setAttribute("data-component-radius", preset);
-  root.style.setProperty("--radius", css);
-}
-
-/**
- * 18 批：表单圆角 → `--field-radius`（输入框 / 下拉 / 搜索框读它）；默认档摘掉 ⇒ 跟随组件的 ×1.5。
- * `data-field-radius` 与组件圆角那个一样，只是留个可读的落点标记，CSS 不依赖它。
- */
-export function applyFieldRadiusToDocument(preset: RadiusPreset): void {
-  if (typeof document === "undefined") return;
-  const root = document.documentElement;
-  const css = radiusPresetToCss(preset);
-  if (!css) {
-    root.removeAttribute("data-field-radius");
-    root.style.removeProperty("--field-radius");
-    return;
-  }
-  root.setAttribute("data-field-radius", preset);
-  root.style.setProperty("--field-radius", css);
-}
-
-/** 12-18：订阅图标圆角 → `--ui-icon-radius`（消费方是 sidebar/styles.ts 等处）；默认档摘掉 ⇒ 各处既有的 3/4px */
-export function applyIconRadiusToDocument(preset: RadiusPreset): void {
-  if (typeof document === "undefined") return;
-  const root = document.documentElement;
-  const css = radiusPresetToCss(preset);
-  if (!css) {
-    root.removeAttribute("data-icon-radius");
-    root.style.removeProperty("--ui-icon-radius");
-    return;
-  }
-  root.setAttribute("data-icon-radius", preset);
-  root.style.setProperty("--ui-icon-radius", css);
+  const value = normalizeComponentRadius(radius);
+  root.style.setProperty("--radius", `${value}px`);
+  root.style.setProperty("--ui-icon-radius", `${value}px`);
+  // 表单圆角交给 HeroUI 原生 `--field-radius: calc(var(--radius) * 1.5)`，不写死内联。
+  root.style.removeProperty("--field-radius");
+  root.removeAttribute("data-field-radius");
+  root.setAttribute("data-component-radius", String(value));
+  root.setAttribute("data-icon-radius", String(value));
 }
 
 /** 把「减少动态效果」开关落到 <html data-reduce-motion> 上，供 CSS 统一处理 */

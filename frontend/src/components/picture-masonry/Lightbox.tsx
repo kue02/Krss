@@ -6,11 +6,9 @@ import { AnimatePresence, motion } from "framer-motion";
 import useEmblaCarousel from "embla-carousel-react";
 import { Play } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { apiUrl } from "@/lib/server-url";
 import { AuthedImage } from "@/components/ui/authed-image";
 import { isVideoThumbnail } from "@/lib/media-utils";
 import { formatRelativeTime } from "@/lib/date-utils";
-import { stripHtml } from "@/lib/html-utils";
 import {
   useMarkAsRead,
   useMarkAsStarred,
@@ -19,7 +17,7 @@ import {
 import { useLightboxStore } from "@/stores/lightbox-store";
 import { useTranslationStore } from "@/stores/translation-store";
 import { useAISettings } from "@/hooks/useAISettings";
-import { FeedIcon } from "@/components/ui/feed-icon";
+import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 
 export function Lightbox() {
   const { t } = useTranslation();
@@ -36,9 +34,14 @@ export function Lightbox() {
     prev,
     gallery,
     galleryIndex,
+    readDecisionView,
     updateEntryStarred,
   } = useLightboxStore();
   const { mutate: markAsRead } = useMarkAsRead();
+  const { getDecision } = useReadDecisionSetting();
+  // 「手动标记已读」档：打开灯箱不自动标已读（推荐流里按推荐视图的已读判定解析）
+  const autoMarkOnOpen =
+    getDecision(readDecisionView ?? "picture") !== "manual";
   const { mutate: markAsStarred } = useMarkAsStarred();
   const removeFromUnreadList = useRemoveFromUnreadList();
 
@@ -84,11 +87,22 @@ export function Lightbox() {
   // Track if index change is from embla interaction (to avoid scrollTo interrupting animation)
   const isEmblaNavigatingRef = useRef(false);
 
-  // Capture initial index when lightbox opens to avoid reInit on every currentIndex change
+  // Capture initial index when lightbox opens to avoid reInit on every currentIndex change.
+  // 打开瞬间（以及画廊切到另一条目、images 换了）也要按本次的 currentIndex 捕捉：
+  // 「多图叠加」关闭后点第 N 格是以 startIndex=N 打开的，若沿用关闭时的 0，
+  // embla 会先显示第 1 张再动画滑到目标张。
+  const prevIsOpenRef = useRef(isOpen);
+  const prevImagesRef = useRef(images);
   const initialIndexRef = useRef(currentIndex);
   if (!isOpen) {
     initialIndexRef.current = currentIndex;
+  } else if (!prevIsOpenRef.current || prevImagesRef.current !== images) {
+    initialIndexRef.current = currentIndex;
   }
+  prevIsOpenRef.current = isOpen;
+  prevImagesRef.current = images;
+  const latestIndexRef = useRef(currentIndex);
+  latestIndexRef.current = currentIndex;
 
   // 用 ref 暴露放大 / 手势状态，供 embla 的 watchDrag 实时判断，无需 reInit。
   const isZoomedRef = useRef(false);
@@ -118,15 +132,43 @@ export function Lightbox() {
         (event?.touches?.length ?? 1) < 2 &&
         !isMultiTouchRef.current,
     }),
-    // Only recreate options when lightbox opens (images change)
+    // Only recreate options when lightbox opens or switches to another entry
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [images],
+    [images, isOpen],
   );
 
   const [emblaRef, emblaApi] = useEmblaCarousel(emblaOptions);
 
-  const [iconError, setIconError] = useState(false);
-  const showIcon = feed?.iconPath && !iconError;
+  // 跨条目切换 / 退出动画期间立刻重开时，目标索引可能和旧 options.startIndex 数值相同，
+  // useEmblaCarousel 的 areOptionsEqual 会跳过 reInit；或 viewport 复用导致 embla 仍停在
+  // 旧条目的索引上（先闪错图再动画滑过去）。这里在「换 images / 重新打开」时
+  // 显式按目标张重建一次：reInit 传入的 startIndex 会覆盖 embla 内部的 selectedScrollSnap 兜底。
+  const emblaLifecycleRef = useRef<{
+    isOpen: boolean;
+    images: string[];
+  }>({ isOpen, images });
+  useEffect(() => {
+    const previous = emblaLifecycleRef.current;
+    emblaLifecycleRef.current = { isOpen, images };
+    if (!emblaApi || !isOpen) return;
+    const imagesChanged = previous.images !== images;
+    const reopened = !previous.isOpen;
+    if (imagesChanged || reopened) {
+      emblaApi.reInit({ startIndex: latestIndexRef.current });
+    }
+  }, [emblaApi, images, isOpen]);
+
+  /**
+   * 底部缩略图画廊：多图条目在底部显示全部图片，当前张高亮。
+   * 切图（箭头 / 滑动 / 点缩略图）时把当前缩略图滚进可视区居中。
+   */
+  const activeThumbRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!isOpen || images.length <= 1) return;
+    const node = activeThumbRef.current;
+    if (!node || typeof node.scrollIntoView !== "function") return;
+    node.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [isOpen, images, currentIndex, entry?.id]);
 
   // Mark entry as read when lightbox opens
   // This is done here instead of in PictureItem to avoid race condition
@@ -135,6 +177,7 @@ export function Lightbox() {
   useEffect(() => {
     if (
       isOpen &&
+      autoMarkOnOpen &&
       entry &&
       !entry.read &&
       !markedAsReadRef.current.has(entry.id)
@@ -142,7 +185,7 @@ export function Lightbox() {
       markedAsReadRef.current.add(entry.id);
       markAsRead({ id: entry.id, read: true, skipInvalidate: true });
     }
-  }, [isOpen, entry, markAsRead]);
+  }, [isOpen, entry, markAsRead, autoMarkOnOpen]);
 
   // When lightbox closes, remove read entries from unreadOnly list
   // This deferred removal prevents white screen on mobile when unreadOnly is enabled
@@ -502,11 +545,6 @@ export function Lightbox() {
     ? formatRelativeTime(entry.publishedAt, t)
     : null;
 
-  // Strip HTML for content preview
-  const contentPreview = entry?.content
-    ? stripHtml(entry.content).slice(0, 200)
-    : null;
-
   /**
    * 切到下一条目时给一条简洁提示（来源 + 标题）。
    * 只在「画廊里跨条目」时出现 —— 同一条目内切图不需要提示（用户 2026-09-17 要求）。
@@ -624,8 +662,14 @@ export function Lightbox() {
               </button>
             </div>
 
-            {/* Image carousel */}
-            <div className="flex min-h-0 flex-1 items-center justify-center safe-area-x">
+            {/* 顶部安全区：右上角按钮占 16–56px，再留 8px；图片再高再宽也不压按钮、不顶到视口顶 */}
+            <div
+              aria-hidden
+              className="h-[calc(4rem+env(safe-area-inset-top,0px))] shrink-0"
+            />
+
+            {/* Image carousel：relative 让左右箭头的 top-1/2 按图片区（不含底部信息栏）居中 */}
+            <div className="relative flex min-h-0 flex-1 items-center justify-center safe-area-x">
               {images.length === 1 ? (
                 <motion.div
                   initial={{ scale: 0.9, opacity: 0 }}
@@ -807,62 +851,95 @@ export function Lightbox() {
               )}
             </AnimatePresence>
 
-            {/* Bottom info bar */}
+            {/* 底部玻璃控制条：标题 + 来源时间 + 计数一行，下方缩略图条。
+                参与 flex 布局（不 absolute 盖在图片上），短屏也不会挡住主图底部 / 吞掉点击。
+                只留「这条是什么、现在在第几张」，正文留给正文页，不在灯箱里堆长文。 */}
             <div
-              className="absolute bottom-0 left-0 right-0 z-10 bg-gradient-to-t from-black/80 via-black/50 to-black/0 px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] backdrop-blur-sm sm:bg-black/50 sm:px-6"
+              className="relative z-10 shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] pt-2 sm:px-6"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="mx-auto max-w-3xl">
-                {/* Source and time */}
-                <div className="mb-2 flex items-center gap-2 text-sm text-white/60">
-                  {showIcon ? (
-                    <img
-                      src={apiUrl(`/icons/${feed.iconPath}`)}
-                      alt=""
-                      className="size-4 shrink-0 rounded-[var(--ui-icon-radius,4px)] object-contain"
-                      onError={() => setIconError(true)}
-                    />
-                  ) : (
-                    <FeedIcon className="size-4 shrink-0" />
+              <div className="mx-auto max-w-3xl rounded-2xl border border-white/15 bg-white/10 px-4 py-3 backdrop-blur-[20px] backdrop-saturate-150">
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  {displayTitle && (
+                    <h2 className="min-w-0 flex-1 basis-full truncate text-sm font-medium text-white sm:basis-0 sm:text-[15px]">
+                      {displayTitle}
+                    </h2>
                   )}
-                  <span>{feed?.title || t("entry.unknown_feed")}</span>
-                  {publishedAt && (
-                    <>
-                      <span>·</span>
-                      <span>{publishedAt}</span>
-                    </>
-                  )}
-                  {images.length > 1 && (
-                    <>
-                      <span>·</span>
-                      <span>
-                        {currentIndex + 1} / {images.length}
-                      </span>
-                    </>
-                  )}
-                  {/* 画廊位置：能跨条目浏览时才有意义 */}
-                  {gallery.length > 1 && (
-                    <>
-                      <span>·</span>
-                      <span data-testid="gallery-counter">
-                        {galleryIndex + 1} / {gallery.length}
-                      </span>
-                    </>
+                  {/* 来源 · 时间 */}
+                  <div className="flex min-w-0 items-center gap-1.5 text-xs text-white/60">
+                    <span className="truncate">
+                      {feed?.title || t("entry.unknown_feed")}
+                    </span>
+                    {publishedAt && (
+                      <>
+                        <span className="shrink-0">·</span>
+                        <span className="shrink-0">{publishedAt}</span>
+                      </>
+                    )}
+                  </div>
+                  {/* 计数：条目内第几张 · 画廊里第几条（能跨条目浏览时才有意义） */}
+                  {(images.length > 1 || gallery.length > 1) && (
+                    <div className="ml-auto flex shrink-0 items-center gap-1.5 text-xs tabular-nums text-white/80">
+                      {images.length > 1 && (
+                        <span>
+                          {currentIndex + 1} / {images.length}
+                        </span>
+                      )}
+                      {images.length > 1 && gallery.length > 1 && (
+                        <span className="text-white/40">·</span>
+                      )}
+                      {gallery.length > 1 && (
+                        <span data-testid="gallery-counter">
+                          {galleryIndex + 1} / {gallery.length}
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
 
-                {/* Title */}
-                {displayTitle && (
-                  <h2 className="mb-1 text-lg font-semibold text-white">
-                    {displayTitle}
-                  </h2>
-                )}
-
-                {/* Content preview */}
-                {contentPreview && (
-                  <p className="line-clamp-2 text-sm text-white/70">
-                    {contentPreview}
-                  </p>
+                {/* 多图条目：底部缩略图画廊（全部图片一排，当前张高亮，点任意一张直达） */}
+                {images.length > 1 && (
+                  <div
+                    data-testid="lightbox-thumb-strip"
+                    className="mt-2.5 flex gap-1.5 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  >
+                    {images.map((src, index) => {
+                      const active = index === currentIndex;
+                      return (
+                        <button
+                          key={`${src}-${index}`}
+                          type="button"
+                          ref={active ? activeThumbRef : undefined}
+                          data-testid={`lightbox-thumb-${index}`}
+                          data-active={active ? "true" : undefined}
+                          aria-label={t("entry.image_thumb_index", {
+                            index: index + 1,
+                            total: images.length,
+                          })}
+                          aria-current={active ? "true" : undefined}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setIndex(index);
+                            emblaApi?.scrollTo(index);
+                          }}
+                          className={cn(
+                            "relative h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-white/10 transition-opacity duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:h-11 sm:w-11",
+                            active
+                              ? "ring-2 ring-white"
+                              : "opacity-55 hover:opacity-100",
+                          )}
+                        >
+                          <AuthedImage
+                            src={src}
+                            alt=""
+                            draggable={false}
+                            loading="lazy"
+                            className="size-full object-cover"
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             </div>

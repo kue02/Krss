@@ -347,3 +347,4 @@ describe("AutomationSettings", () => {
     expect(state.draft?.conditions).toEqual([]);
   });
 });
+

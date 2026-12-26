@@ -1,5 +1,5 @@
 import { useRef, type MouseEvent as ReactMouseEvent } from "react";
-import { resolveReadingFontStack } from "@/lib/reading-fonts";
+import { resolveReadingFontPair, resolveReadingFontStack } from "@/lib/reading-fonts";
 import { findInlineRole } from "@/lib/inline-role";
 import { ARTICLE_PROSE_CLASS } from "@/lib/prose-classes";
 import type { ReadingRole } from "@/lib/reading-style";
@@ -37,7 +37,7 @@ const SAMPLE_IMAGE =
 /** 把 body 角色覆盖转成正文根节点的 inline style（与 ArticleProse 的行为保持一致）。 */
 function bodyInlineStyle(body: RoleStyle | undefined) {
   if (!body) return undefined;
-  const stack = body.fontFamily ? resolveReadingFontStack(body.fontFamily) : undefined;
+  const stack = resolveReadingFontPair(body.fontFamily, body.fontFamilyCjk)?.fontFamily;
   const style: Record<string, string | number> = {};
   if (stack) style.fontFamily = stack;
   if (typeof body.fontSize === "number") style.fontSize = `${body.fontSize}px`;
@@ -55,6 +55,7 @@ export function ReadingStylePreview({
   legacy,
   interactive = false,
   onSelectRole,
+  showLineNumbers = false,
 }: {
   /** 原始 readingStyle（存储值）。预览会先与旧扁平键合并，保证正文/加粗与线上一致。 */
   style: ReadingStyleSettings;
@@ -70,6 +71,8 @@ export function ReadingStylePreview({
   /** 可点击选角色（设置页「按角色精修」用）。 */
   interactive?: boolean;
   onSelectRole?: (role: ReadingRole) => void;
+  /** 代码块是否显示行号（与正文 pre[data-line-numbers] 的 CSS 计数器同一套）。 */
+  showLineNumbers?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const handleClick = (event: ReactMouseEvent) => {
@@ -81,6 +84,7 @@ export function ReadingStylePreview({
   const resolved = resolveReadingStyle(style, legacy);
   const css = readingStyleToCss(resolved, {
     resolveFontStack: resolveReadingFontStack,
+    resolveFontPair: resolveReadingFontPair,
     scope: ".reading-role-preview",
   });
   const bodyStyle = bodyInlineStyle(resolved.body);
@@ -129,8 +133,12 @@ export function ReadingStylePreview({
         <blockquote>
           <p>引用块示例：好的排版让长文阅读更轻松。</p>
         </blockquote>
-        <pre>
-          <code>{`function demo() {\n  return "code";\n}`}</code>
+        <pre data-line-numbers={showLineNumbers ? "true" : undefined}>
+          <code>
+            <span className="line">function demo() {"{"}</span>
+            <span className="line">{'  return "code";'}</span>
+            <span className="line">{"}"}</span>
+          </code>
         </pre>
         <table>
           <thead>

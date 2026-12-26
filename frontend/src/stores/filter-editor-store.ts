@@ -4,6 +4,7 @@ import type {
   FilterCondition,
   FilterDraft,
   FilterKind,
+  FilterPreviewResult,
   FilterRule,
   FilterWritePayload,
 } from "@/types/filters";
@@ -33,6 +34,35 @@ export interface FilterEditorPreset {
   name?: string;
 }
 
+/**
+ * 从「页面内选择条目模式」回到编辑器时的一次性恢复指令。
+ * - preview：带着用户刚选的条目回来，自动用 entryIds 跑一次预览；
+ * - cancel：取消选择，恢复进入选择模式前的预览结果与已选条目。
+ */
+export interface FilterEditorResume {
+  token: number;
+  mode: "cancel" | "preview";
+  entries: Entry[];
+  previewResult: FilterPreviewResult | null;
+  selectedEntries: Entry[];
+  /** 进入选择模式前编辑器最初加载的草稿（用于回来后的「有未保存改动」判定） */
+  baseDraft: FilterWritePayload;
+}
+
+/** 进入页面内选择模式时保存的来源编辑器上下文（返回时原样还原草稿与页签） */
+export interface FilterEditorResumeSource {
+  editingId: string | null;
+  kind: FilterKind;
+  draftNotes: string | null;
+  draftWarnings: string[];
+  /** 用户进入选择模式时的最新草稿（含未保存修改） */
+  draft: FilterWritePayload;
+  /** 编辑器最初加载的草稿（脏判定基准） */
+  baseDraft: FilterWritePayload;
+  previewResult: FilterPreviewResult | null;
+  selectedEntries: Entry[];
+}
+
 interface FilterEditorStore {
   open: boolean;
   /** 有值 = 编辑已有规则；为空 = 新建 */
@@ -43,14 +73,24 @@ interface FilterEditorStore {
   draftNotes: string | null;
   draftWarnings: string[];
   draft: FilterWritePayload | null;
+  /** 从页面内选择模式返回时的一次性指令；正常打开编辑器时为 null */
+  resume: FilterEditorResume | null;
   openNew: () => void;
   openNewView: () => void;
   openEdit: (rule: FilterRule, mergeNote?: string) => void;
   openWithPreset: (preset: FilterEditorPreset) => void;
   /** 自然语言建规则：把模型给的草稿填进编辑器，用户过一眼再保存 */
   openWithDraft: (draft: FilterDraft) => void;
+  /** 从页面内选择模式返回：还原来源草稿并带上预览/取消的恢复指令 */
+  openFromSelection: (
+    source: FilterEditorResumeSource,
+    mode: "preview" | "cancel",
+    entries: Entry[],
+  ) => void;
   close: () => void;
 }
+
+let resumeTokenSeq = 0;
 
 function emptyDraft(preset?: FilterEditorPreset): FilterWritePayload {
   return {
@@ -76,6 +116,7 @@ export const useFilterEditorStore = create<FilterEditorStore>((set) => ({
   draftNotes: null,
   draftWarnings: [],
   draft: null,
+  resume: null,
 
   openNew: () =>
     set({
@@ -85,6 +126,7 @@ export const useFilterEditorStore = create<FilterEditorStore>((set) => ({
       draftNotes: null,
       draftWarnings: [],
       draft: emptyDraft(),
+      resume: null,
     }),
 
   openNewView: () =>
@@ -95,6 +137,7 @@ export const useFilterEditorStore = create<FilterEditorStore>((set) => ({
       draftNotes: null,
       draftWarnings: [],
       draft: emptyDraft(),
+      resume: null,
     }),
 
   openEdit: (rule, mergeNote) =>
@@ -105,6 +148,7 @@ export const useFilterEditorStore = create<FilterEditorStore>((set) => ({
       // 51 批 A7：右键「新建规则」命中已有规则时带「已并入」提示（复用 draftNotes 展示位）
       draftNotes: mergeNote ?? null,
       draftWarnings: [],
+      resume: null,
       draft: {
         name: rule.name,
         enabled: rule.enabled,
@@ -115,6 +159,7 @@ export const useFilterEditorStore = create<FilterEditorStore>((set) => ({
         scopeIds: rule.scopeIds,
         contentTypes: rule.contentTypes,
         icon: rule.icon,
+        // 判定排序 / 折叠低判定分必须回填：否则编辑已有视图保存会把这两项冲成默认（实测踩到）。
         // 老规则缺 logic 时后端按 and 求值（见 filter_service.MatchConditions）；
         // 读回来归一成显式 "and"，避免下方「缺省兜底 or」把老规则误显示成「或」。
         conditions: (rule.conditions ?? []).map((condition) => ({
@@ -133,6 +178,7 @@ export const useFilterEditorStore = create<FilterEditorStore>((set) => ({
       draftNotes: null,
       draftWarnings: [],
       draft: emptyDraft(preset),
+      resume: null,
     }),
 
   openWithDraft: (draft) =>
@@ -142,6 +188,7 @@ export const useFilterEditorStore = create<FilterEditorStore>((set) => ({
       kind: "rule",
       draftNotes: draft.notes?.trim() ? draft.notes : null,
       draftWarnings: draft.warnings ?? [],
+      resume: null,
       draft: {
         name: draft.name,
         scopeType: draft.scopeType,
@@ -155,6 +202,25 @@ export const useFilterEditorStore = create<FilterEditorStore>((set) => ({
       },
     }),
 
+  openFromSelection: (source, mode, entries) =>
+    set({
+      open: true,
+      editingId: source.editingId,
+      kind: source.kind,
+      draftNotes: source.draftNotes,
+      draftWarnings: source.draftWarnings,
+      draft: source.draft,
+      resume: {
+        token: ++resumeTokenSeq,
+        mode,
+        entries,
+        previewResult: mode === "cancel" ? source.previewResult : null,
+        selectedEntries:
+          mode === "cancel" ? source.selectedEntries : entries,
+        baseDraft: source.baseDraft,
+      },
+    }),
+
   close: () =>
     set({
       open: false,
@@ -163,6 +229,7 @@ export const useFilterEditorStore = create<FilterEditorStore>((set) => ({
       draftNotes: null,
       draftWarnings: [],
       draft: null,
+      resume: null,
     }),
 }));
 

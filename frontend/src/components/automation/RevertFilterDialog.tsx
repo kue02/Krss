@@ -174,6 +174,7 @@ export function RevertFilterDialog({
                   <span className="shrink-0 truncate text-xs text-muted-foreground">
                     {item.feedTitle}
                     {item.muted ? ` · ${t("automation.revert_flag_muted")}` : ""}
+                    {item.folded ? ` · ${t("automation.revert_flag_folded")}` : ""}
                     {item.starred ? ` · ${t("automation.revert_flag_starred")}` : ""}
                     {item.read ? "" : ` · ${t("automation.revert_flag_unread")}`}
                   </span>

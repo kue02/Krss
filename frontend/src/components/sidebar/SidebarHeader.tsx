@@ -4,7 +4,9 @@ import {
   AddIcon,
   BoltIcon,
   FolderIcon,
+  FolderPlusIcon,
   RssIcon,
+  UploadIcon,
 } from "@/components/ui/icons";
 import {
   DropdownMenu,
@@ -13,6 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useFilterEditorStore } from "@/stores/filter-editor-store";
+import { useOpmlImportStore } from "@/stores/opml-import-store";
 
 // NextFlux 的 Button size="sm" variant="ghost" isIconOnly：实测 32×32 全圆，图标 16px，按压 0.97
 const actionButtonStyles = cn(
@@ -53,6 +56,10 @@ export function SidebarHeader({
   const { t } = useTranslation();
   // 「新建自动化」= 直接开规则编辑器抽屉（空规则），不用先跑去设置页
   const openNewAutomation = () => useFilterEditorStore.getState().openNew();
+  // 「新建智能文件夹」= 同一个编辑器切到视图模式（kind = view）
+  const openNewSmartFolder = () => useFilterEditorStore.getState().openNewView();
+  // 「导入订阅源」= 打开 App 顶层的 OPML 导入弹窗
+  const openImportFeeds = () => useOpmlImportStore.getState().openDialog();
 
   return (
     <div
@@ -70,8 +77,7 @@ export function SidebarHeader({
 
       {/* Action buttons */}
       <div className="relative flex items-center gap-1">
-        {/* 加号：下拉里放「添加订阅源 / 新建自动化 / 新增分类」（导入 OPML 已移除：
-            低频操作，改去 设置 → 数据控制；2026-09-17 用户要求） */}
+        {/* 加号：下拉里放「添加订阅源 / 新建自动化 / 新建智能文件夹 / 新增分类 / 导入订阅源」 */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
@@ -94,6 +100,13 @@ export function SidebarHeader({
               <BoltIcon className="size-4 shrink-0 text-muted-foreground" />
               <span>{t("sidebar.new_automation")}</span>
             </DropdownMenuItem>
+            <DropdownMenuItem
+              className={menuItemStyles}
+              onSelect={openNewSmartFolder}
+            >
+              <FolderPlusIcon className="size-4 shrink-0 text-muted-foreground" />
+              <span>{t("sidebar.new_smart_folder")}</span>
+            </DropdownMenuItem>
             {onCreateFolder && (
               <DropdownMenuItem
                 className={menuItemStyles}
@@ -103,6 +116,13 @@ export function SidebarHeader({
                 <span>{t("folder.create")}</span>
               </DropdownMenuItem>
             )}
+            <DropdownMenuItem
+              className={menuItemStyles}
+              onSelect={openImportFeeds}
+            >
+              <UploadIcon className="size-4 shrink-0 text-muted-foreground" />
+              <span>{t("sidebar.import_feeds")}</span>
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

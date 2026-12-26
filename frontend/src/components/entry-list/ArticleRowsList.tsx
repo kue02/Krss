@@ -18,8 +18,13 @@ import { cn } from "@/lib/utils";
 import type { Entry, Feed } from "@/types/api";
 import { EntryContextMenuContent } from "./EntryListItem";
 import { RowQuickActions } from "./RowQuickActions";
+import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "./EntryFeedbackButtons";
 import { UnreadIndicator, unreadRowClass } from "./unread-indicator";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
+import { EntryBriefLine } from "./EntryBriefLine";
 
 interface ArticleRowsListRowProps {
   entry: Entry;
@@ -97,12 +102,20 @@ export function ArticleRowsListRow({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild disabled={isMobile}>
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           data-entry-id={entry.id}
           data-selected={selected ? "true" : undefined}
           aria-current={selected ? "true" : undefined}
           onClick={() => onSelectEntry?.(entry.id)}
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              onSelectEntry?.(entry.id);
+            }
+          }}
           className={cn(
             "group mx-2 my-0.5 flex w-[calc(100%-1rem)] items-stretch gap-3 rounded-[10px] border border-transparent px-2 py-2.5 text-left transition-[background-color,border-color,box-shadow] duration-150 hover:bg-item-hover [contain:layout]",
             selected && "bg-item-hover",
@@ -141,6 +154,7 @@ export function ArticleRowsListRow({
             <MachineTranslatedBadge state="done" className="mt-0.5 shrink-0" />
           )}
         </div>
+        <EntryBriefLine entryId={entry.id} dimmed={!isUnread} className="mt-0.5" />
         </R18Blur>
         <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           {feed && (
@@ -155,7 +169,11 @@ export function ArticleRowsListRow({
           {time && <span className="shrink-0">{time}</span>}
         </div>
         </div>
-        </button>
+        <EntryFeedbackButtons
+          entry={entry}
+          className={cn("self-center", entryFeedbackHoverClass)}
+        />
+        </div>
       </ContextMenuTrigger>
       <EntryContextMenuContent
         entry={entry}

@@ -15,6 +15,127 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/ai/briefs/batch": {
+            "post": {
+                "description": "Read cached one-sentence briefs and their statuses for many entries. Read-only: never triggers generation.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Batch read entry one-sentence briefs",
+                "parameters": [
+                    {
+                        "description": "Entry IDs",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.batchEntryBriefRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.batchEntryBriefResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/briefs/warm": {
+            "post": {
+                "description": "Start background generation of one-sentence briefs for the given entries. Already-ready or in-flight entries are skipped.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Warm entry one-sentence briefs",
+                "parameters": [
+                    {
+                        "description": "Entry IDs",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.batchEntryBriefRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.briefWarmResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/briefs/{entryId}/regenerate": {
+            "post": {
+                "description": "Clear the cached brief for one entry and queue a fresh generation.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Regenerate entry one-sentence brief",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.briefWarmResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/ai/cache": {
             "delete": {
                 "description": "Delete all AI-generated summaries and translations cache.",
@@ -36,6 +157,100 @@ const docTemplate = `{
                         "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/decision/labels": {
+            "get": {
+                "description": "Return persisted reading decision labels for the given entries without triggering judging. Undecided entries are omitted.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Get cached reading decision labels",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Comma-separated entry IDs (max 200)",
+                        "name": "entryIds",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.decisionLabelsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/decision/rescore": {
+            "post": {
+                "description": "Start a background pass that re-judges entries with no decision or a stale profile hash. Returns the number queued immediately.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Rescore undecided or stale entries",
+                "parameters": [
+                    {
+                        "description": "Limit (default 200, max 2000)",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.decisionRescoreRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.decisionRescoreResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/judgements/clear": {
+            "post": {
+                "description": "Delete all cached AI condition judgements (intent / ai_relevance). Does not touch reading decision cache (entry_ai_decision).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "filters"
+                ],
+                "summary": "Clear AI condition judgement cache",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.aiJudgementsClearResponse"
                         }
                     }
                 }
@@ -172,6 +387,90 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.qualityItemsResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/reading-profile": {
+            "get": {
+                "description": "Return the auto-generated reading profile (learned / learnedAt), empty when unset.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Get reading profile",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.readingProfileResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/reading-profile/learn": {
+            "post": {
+                "description": "Summarize preferences from recent feedback into the learned profile segment; failures leave the old value untouched.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Learn reading profile from behavior",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.learnProfileResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ai/reading-profile/learned": {
+            "delete": {
+                "description": "Remove the behavior-learned preference segment and its timestamp.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai"
+                ],
+                "summary": "Clear learned profile",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.clearLearnedResponse"
                         }
                     },
                     "500": {
@@ -670,6 +969,56 @@ const docTemplate = `{
                         "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/favorites/scopes/{id}/load-more": {
+            "post": {
+                "description": "按持久化分页游标拉取收藏夹/列表下一页并入库；平台风控冷却中返回 429。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "收藏"
+                ],
+                "summary": "继续加载收藏范围下一页",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "收藏范围 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.FavoriteScopeLoadResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
                         }
                     }
                 }
@@ -2294,9 +2643,135 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/update/apply": {
+            "post": {
+                "description": "开始安装当前通道的最新版本（只允许比当前更新，不提供降级）：下载 → 校验 → 解包 → 自检 → 备份 → 切换 → 重启。异步执行，进度查 GET /api/update/status。\n请求体 useProxy=true 时强制通过设置里已启用的全局代理完成 manifest 拉取与更新包下载（绕开智能档直连判定）；未启用代理返回 409 update blocked: proxy_unavailable。\n非容器托管模式返回 409 update not managed；已有更新进行中返回 409；已是最新或目标更旧返回 409 up_to_date；被 schema/资产拦截返回 409 原因码。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "update"
+                ],
+                "summary": "Apply an update",
+                "parameters": [
+                    {
+                        "description": "选项",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.UpdateApplyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/update/cancel": {
+            "post": {
+                "description": "取消正在进行的更新（仅 downloading 下载阶段有效）；取消后状态回到 idle。\n没有进行中的更新返回 409 no update in progress；已进入校验/解包/备份/切换/重启阶段返回 409 update cancel too late。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "update"
+                ],
+                "summary": "Cancel an update",
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/update/channel": {
+            "put": {
+                "description": "切换更新通道：stable（稳定版）或 dev（开发版 = 每次推 main 的最新构建）。写入 settings 的 update.channel 并清空检查缓存。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "update"
+                ],
+                "summary": "Set update channel",
+                "parameters": [
+                    {
+                        "description": "通道",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.UpdateChannelRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/update/check": {
             "get": {
-                "description": "请求 GitHub 最新 Release，返回运行版本、最新版本、是否有更新，以及渲染好的发布说明 HTML 和可下载附件。\n限流时返回 429，仓库或 Release 不存在时返回 404，其余失败返回 502。",
+                "description": "按当前更新通道（稳定版 / 开发版，见 settings 的 update.channel）返回运行版本、最新版本、是否有更新、发布说明与附件，以及自更新能力与拦截原因。\n限流时返回 429，仓库或 Release 不存在时返回 404，其余失败返回 502。",
                 "produces": [
                     "application/json"
                 ],
@@ -2327,6 +2802,26 @@ const docTemplate = `{
                         "description": "Bad Gateway",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/update/status": {
+            "get": {
+                "description": "返回更新器当前阶段（idle/downloading/verifying/extracting/backing_up/switching/restarting/failed）、进度、错误、上次更新结果（ok / rolled_back）以及全局代理是否可用（proxyAvailable，供「使用代理下载」开关判断）。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "update"
+                ],
+                "summary": "Get update status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.UpdateStatus"
                         }
                     }
                 }
@@ -2757,13 +3252,13 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filter by content type (article, picture, video, notification, social)",
+                        "description": "Filter by content type (article, picture, video, notification, social, podcast)",
                         "name": "contentType",
                         "in": "query"
                     },
                     {
                         "type": "boolean",
-                        "description": "Only return unread entries",
+                        "description": "Only return unread entries (for recommended: false returns all 7-day entries)",
                         "name": "unreadOnly",
                         "in": "query"
                     },
@@ -2783,6 +3278,12 @@ const docTemplate = `{
                         "type": "boolean",
                         "description": "Only return entries muted by filter rules",
                         "name": "mutedOnly",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Only return entries folded by filter rules (for recommended: 7-day recommended-scope folded entries)",
+                        "name": "foldedOnly",
                         "in": "query"
                     },
                     {
@@ -2877,7 +3378,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
-                        "description": "Unread only",
+                        "description": "Unread only (for recommended: false returns all 7-day entries)",
                         "name": "unreadOnly",
                         "in": "query"
                     },
@@ -2903,6 +3404,12 @@ const docTemplate = `{
                         "type": "boolean",
                         "description": "Muted only",
                         "name": "mutedOnly",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Folded only (for recommended: 7-day recommended-scope folded entries)",
+                        "name": "foldedOnly",
                         "in": "query"
                     }
                 ],
@@ -3110,6 +3617,153 @@ const docTemplate = `{
                 }
             }
         },
+        "/entries/{id}/interested": {
+            "post": {
+                "description": "Set/clear the interested flag; true also marks the entry read and clears not-interested; false only clears the flag.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Toggle interested flag",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Interested value",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.notInterestedRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.interestedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/entries/{id}/not-interested": {
+            "post": {
+                "description": "Set/clear the not-interested flag; true also marks the entry read and clears interested; false only clears the flag.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Toggle not-interested flag",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Not-interested value",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.notInterestedRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.notInterestedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/entries/{id}/open": {
+            "post": {
+                "description": "Record an entry detail open (increments open_count, refreshes opened_at)",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Mark entry opened",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.openEntryResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/entries/{id}/original-site": {
             "get": {
                 "description": "Render original site HTML for iframe embedding (plugin-backed hosts only)",
@@ -3223,6 +3877,47 @@ const docTemplate = `{
                 "responses": {
                     "204": {
                         "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/entries/{id}/read-complete": {
+            "post": {
+                "description": "Mark an entry as read-completed (also marks it read; idempotent)",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Mark entry read completed",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.readCompleteResponse"
+                        }
                     },
                     "400": {
                         "description": "Bad Request",
@@ -5102,6 +5797,352 @@ const docTemplate = `{
                 }
             }
         },
+        "/podcast/entries/{entryId}/transcript": {
+            "get": {
+                "description": "Get cached transcript, RSS transcript sources and current async job state.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Get podcast transcript status",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptStatusResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/entries/{entryId}/transcript/cancel": {
+            "post": {
+                "description": "Cancel the processing download/ASR job for an episode (idempotent).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Cancel running podcast transcript job",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptStatusResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/entries/{entryId}/transcript/fetch": {
+            "post": {
+                "description": "Start async download/parse of the episode's \u003cpodcast:transcript\u003e source.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Fetch podcast transcript from RSS",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptJobResponse"
+                        }
+                    },
+                    "204": {
+                        "description": "Episode has no feed transcript; UI keeps empty state"
+                    }
+                }
+            }
+        },
+        "/podcast/entries/{entryId}/transcript/generate": {
+            "post": {
+                "description": "Start async cloud (OpenAI-compatible /audio/transcriptions) or local whisper.cpp transcription.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Generate podcast transcript with ASR",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "ASR options",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.TranscriptGenerationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptJobResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/entries/{entryId}/transcript/select": {
+            "post": {
+                "description": "Switch between stored feed and generated transcripts for an episode.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Select active podcast transcript variant",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Target source",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptSelectRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptStatusResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/entries/{entryId}/transcript/translate": {
+            "post": {
+                "description": "Start async subtitle translation: mode=fast uses free fast channels (or single-pass AI), mode=polished uses AI context preparation + translation + polish.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Start podcast subtitle translation",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Translation options",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.TranscriptTranslationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptTranslationJobResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/entries/{entryId}/transcript/translate/cancel": {
+            "post": {
+                "description": "Cancel the processing subtitle translation job for an episode (idempotent); save=true keeps already translated segments as an incomplete saved translation for resuming.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Cancel running podcast subtitle translation",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Save partial translation",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptCancelTranslationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.transcriptStatusResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/progress": {
+            "get": {
+                "description": "Get playback progress for all podcast episodes (seconds)",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "List podcast playback progress",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.podcastProgressResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/progress/{entryId}": {
+            "put": {
+                "description": "Upsert playback progress for a podcast episode (seconds)",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "entries"
+                ],
+                "summary": "Save podcast playback progress",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Entry ID",
+                        "name": "entryId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Playback position and duration",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.savePodcastProgressRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/podcast/transcript/options": {
+            "get": {
+                "description": "Detected cloud AI providers and local ffmpeg / whisper.cpp availability.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "podcast"
+                ],
+                "summary": "Get podcast transcript generation options",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.PodcastTranscriptOptions"
+                        }
+                    }
+                }
+            }
+        },
         "/proxy/memory": {
             "get": {
                 "description": "智能代理按域记下的结论（direct/proxy），供网络页展示",
@@ -5975,11 +7016,12 @@ const docTemplate = `{
         },
         "/tts": {
             "post": {
-                "description": "Proxy text to the configured OpenAI-compatible /audio/speech upstream and stream the audio back.",
+                "description": "Synthesize speech: OpenAI official / gpt-realtime models use the Realtime API (returns audio/wav); other OpenAI-compatible upstreams proxy /audio/speech and stream the audio back.",
                 "consumes": [
                     "application/json"
                 ],
                 "produces": [
+                    "audio/wav",
                     "audio/mpeg",
                     "audio/ogg",
                     "audio/aac",
@@ -6098,6 +7140,32 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "internal_handler.UpdateApplyRequest": {
+            "type": "object",
+            "properties": {
+                "useProxy": {
+                    "type": "boolean",
+                    "example": true
+                }
+            }
+        },
+        "internal_handler.UpdateChannelRequest": {
+            "type": "object",
+            "properties": {
+                "channel": {
+                    "type": "string",
+                    "example": "dev"
+                }
+            }
+        },
+        "internal_handler.aiJudgementsClearResponse": {
+            "type": "object",
+            "properties": {
+                "deleted": {
+                    "type": "integer"
+                }
+            }
+        },
         "internal_handler.aiModelsRequest": {
             "type": "object",
             "properties": {
@@ -6141,6 +7209,9 @@ const docTemplate = `{
                 "baseUrl": {
                     "type": "string"
                 },
+                "entryBriefEnabled": {
+                    "type": "boolean"
+                },
                 "fallbackToModel": {
                     "description": "FallbackToModel：免费通道失败时是否自动切回模型",
                     "type": "boolean"
@@ -6175,11 +7246,19 @@ const docTemplate = `{
                     "description": "SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。",
                     "type": "string"
                 },
+                "sceneRecommendJudge": {
+                    "description": "SceneRecommendJudge：推荐 · 阅读判定场景（仅 TypeSafe）；空 = 不判定。",
+                    "type": "string"
+                },
+                "sceneRecommendProfile": {
+                    "description": "SceneRecommendProfile：推荐 · 画像生成场景（普通聊天补全）；空 = 跟随当前使用。",
+                    "type": "string"
+                },
                 "sceneSummary": {
                     "type": "string"
                 },
                 "sceneTranslate": {
-                    "description": "分场景模型覆盖（50 批 1.2）：空 = 跟随当前使用；provider:\u003cid\u003e / free（仅翻译）",
+                    "description": "分场景模型覆盖（50 批 1.2）：空 = 跟随当前使用；provider:\u003cid\u003e / free（翻译/摘要）/ local（仅摘要）",
                     "type": "string"
                 },
                 "summaryLanguage": {
@@ -6220,6 +7299,9 @@ const docTemplate = `{
                 "baseUrl": {
                     "type": "string"
                 },
+                "entryBriefEnabled": {
+                    "type": "boolean"
+                },
                 "fallbackToModel": {
                     "description": "FallbackToModel：免费通道失败时是否自动切回模型",
                     "type": "boolean"
@@ -6254,11 +7336,19 @@ const docTemplate = `{
                     "description": "SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。",
                     "type": "string"
                 },
+                "sceneRecommendJudge": {
+                    "description": "SceneRecommendJudge：推荐 · 阅读判定场景。仅 TypeSafe（jev）；空 = 不判定。",
+                    "type": "string"
+                },
+                "sceneRecommendProfile": {
+                    "description": "SceneRecommendProfile：推荐 · 画像生成场景。普通聊天补全提供商；空 = 跟随当前使用。",
+                    "type": "string"
+                },
                 "sceneSummary": {
                     "type": "string"
                 },
                 "sceneTranslate": {
-                    "description": "分场景模型覆盖（50 批 1.2）：空 = 跟随当前使用；provider:\u003cid\u003e / free（仅翻译）",
+                    "description": "分场景模型覆盖（50 批 1.2）：空 = 跟随当前使用；provider:\u003cid\u003e / free（翻译/摘要）/ local（仅摘要）",
                     "type": "string"
                 },
                 "summaryLanguage": {
@@ -6446,6 +7536,51 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.batchEntryBriefItem": {
+            "type": "object",
+            "properties": {
+                "brief": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.batchEntryBriefRequest": {
+            "type": "object",
+            "properties": {
+                "entryIds": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "internal_handler.batchEntryBriefResponse": {
+            "type": "object",
+            "properties": {
+                "briefs": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/internal_handler.batchEntryBriefItem"
+                    }
+                },
+                "language": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.batchTranslateRequest": {
             "type": "object",
             "properties": {
@@ -6482,6 +7617,14 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.briefWarmResponse": {
+            "type": "object",
+            "properties": {
+                "queued": {
+                    "type": "integer"
+                }
+            }
+        },
         "internal_handler.cacheSettingsRequest": {
             "type": "object",
             "properties": {
@@ -6507,6 +7650,9 @@ const docTemplate = `{
         "internal_handler.clearCacheResponse": {
             "type": "object",
             "properties": {
+                "entryBriefs": {
+                    "type": "integer"
+                },
                 "listTranslations": {
                     "type": "integer"
                 },
@@ -6515,6 +7661,17 @@ const docTemplate = `{
                 },
                 "translations": {
                     "type": "integer"
+                }
+            }
+        },
+        "internal_handler.clearLearnedResponse": {
+            "type": "object",
+            "properties": {
+                "learned": {
+                    "type": "string"
+                },
+                "learnedAt": {
+                    "type": "string"
                 }
             }
         },
@@ -6543,6 +7700,50 @@ const docTemplate = `{
                 },
                 "url": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_handler.decisionLabelItem": {
+            "type": "object",
+            "properties": {
+                "confidence": {
+                    "type": "number"
+                },
+                "entryId": {
+                    "type": "string"
+                },
+                "skipProb": {
+                    "type": "number"
+                },
+                "want": {
+                    "type": "number"
+                }
+            }
+        },
+        "internal_handler.decisionLabelsResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_handler.decisionLabelItem"
+                    }
+                }
+            }
+        },
+        "internal_handler.decisionRescoreRequest": {
+            "type": "object",
+            "properties": {
+                "limit": {
+                    "type": "integer"
+                }
+            }
+        },
+        "internal_handler.decisionRescoreResponse": {
+            "type": "object",
+            "properties": {
+                "queued": {
+                    "type": "integer"
                 }
             }
         },
@@ -6625,6 +7826,13 @@ const docTemplate = `{
             "properties": {
                 "count": {
                     "type": "integer"
+                },
+                "feedCounts": {
+                    "description": "FeedCounts 仅推荐视图计数返回：当前推荐范围内各订阅的条数（第一栏只列参与推荐的订阅）。",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
                 }
             }
         },
@@ -6676,23 +7884,56 @@ const docTemplate = `{
                 "createdAt": {
                     "type": "string"
                 },
+                "durationSeconds": {
+                    "type": "integer"
+                },
+                "enclosureType": {
+                    "type": "string"
+                },
+                "enclosureUrl": {
+                    "description": "播客/音频媒体（issue #13）：RSS enclosure 与时长，普通文章条目为空。",
+                    "type": "string"
+                },
                 "feedId": {
                     "type": "string"
                 },
                 "filterId": {
                     "type": "string"
                 },
+                "folded": {
+                    "type": "boolean"
+                },
+                "hasTranscript": {
+                    "description": "HasTranscript：该播客单集在 RSS 里声明了 \u003cpodcast:transcript\u003e（列表字幕角标）。",
+                    "type": "boolean"
+                },
                 "id": {
                     "type": "string"
+                },
+                "interested": {
+                    "description": "阅读反馈信号（推荐视图 v1）：感兴趣 / 不感兴趣 / 读完 / 最近打开时间 / 累计打开次数。",
+                    "type": "boolean"
                 },
                 "muted": {
                     "description": "Muted 条目是被过滤规则静音的（列表默认隐藏，可在「已静音」里回看）。",
                     "type": "boolean"
                 },
+                "notInterested": {
+                    "type": "boolean"
+                },
+                "openCount": {
+                    "type": "integer"
+                },
+                "openedAt": {
+                    "type": "string"
+                },
                 "publishedAt": {
                     "type": "string"
                 },
                 "read": {
+                    "type": "boolean"
+                },
+                "readCompleted": {
                     "type": "boolean"
                 },
                 "readableContent": {
@@ -6727,6 +7968,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "error": {
+                    "type": "string"
+                },
+                "resetAt": {
+                    "description": "ResetAt GitHub 限流时配额重置时间（RFC3339 UTC，可能缺失）；前端据此显示「预计何时恢复」。",
                     "type": "string"
                 }
             }
@@ -6816,6 +8061,16 @@ const docTemplate = `{
                 "content": {
                     "type": "string"
                 },
+                "durationSeconds": {
+                    "type": "integer"
+                },
+                "enclosureType": {
+                    "type": "string"
+                },
+                "enclosureUrl": {
+                    "description": "播客媒体（issue #13）",
+                    "type": "string"
+                },
                 "publishedAt": {
                     "type": "string"
                 },
@@ -6853,6 +8108,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "siteUrl": {
+                    "type": "string"
+                },
+                "suggestedType": {
+                    "description": "SuggestedType 建议的内容类型（如 \"podcast\"）；空 = 无建议",
                     "type": "string"
                 },
                 "title": {
@@ -6983,6 +8242,9 @@ const docTemplate = `{
         "internal_handler.filterActionsPayload": {
             "type": "object",
             "properties": {
+                "fold": {
+                    "type": "boolean"
+                },
                 "keepOnly": {
                     "type": "boolean"
                 },
@@ -7119,6 +8381,9 @@ const docTemplate = `{
                 "feedTitle": {
                     "type": "string"
                 },
+                "folded": {
+                    "type": "boolean"
+                },
                 "muted": {
                     "type": "boolean"
                 },
@@ -7210,6 +8475,18 @@ const docTemplate = `{
                 "id": {
                     "type": "string"
                 },
+                "inScope": {
+                    "type": "boolean"
+                },
+                "matched": {
+                    "type": "boolean"
+                },
+                "matchedConditions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.FilterCondition"
+                    }
+                },
                 "publishedAt": {
                     "type": "string"
                 },
@@ -7221,8 +8498,17 @@ const docTemplate = `{
         "internal_handler.filterPreviewResponse": {
             "type": "object",
             "properties": {
-                "aiChecked": {
-                    "description": "AI 条件的预览口径：吃了几条已有判定缓存、多少条因为「没判过/正文太短/到上限」没算数",
+                "aiCached": {
+                    "type": "integer"
+                },
+                "aiJudged": {
+                    "type": "integer"
+                },
+                "aiNew": {
+                    "type": "integer"
+                },
+                "aiSampleTotal": {
+                    "description": "AI 条件的预览口径：预览会真发起 Jev 判定（一次最多新判 40 条样本），\n判成的进缓存、再点秒出；返回样本总数 / 判成（新判 + 缓存）/ 未判及原因。",
                     "type": "integer"
                 },
                 "aiSkipReasons": {
@@ -7231,7 +8517,10 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
-                "aiSkipped": {
+                "aiUnjudged": {
+                    "type": "integer"
+                },
+                "foldCount": {
                     "type": "integer"
                 },
                 "markReadCount": {
@@ -7248,6 +8537,12 @@ const docTemplate = `{
                 },
                 "muteCount": {
                     "type": "integer"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_handler.filterPreviewItem"
+                    }
                 },
                 "scanned": {
                     "type": "integer"
@@ -7355,6 +8650,13 @@ const docTemplate = `{
                 },
                 "enabled": {
                     "type": "boolean"
+                },
+                "entryIds": {
+                    "description": "EntryIDs 预览专用：非空时只评测所选条目（最多 50 条，见 service.previewSelectedMaxEntries）。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "icon": {
                     "type": "string"
@@ -7517,6 +8819,34 @@ const docTemplate = `{
             "properties": {
                 "status": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_handler.interestedResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "interested": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "internal_handler.learnProfileResponse": {
+            "type": "object",
+            "properties": {
+                "learned": {
+                    "type": "string"
+                },
+                "learnedAt": {
+                    "type": "string"
+                },
+                "negative": {
+                    "type": "integer"
+                },
+                "positive": {
+                    "type": "integer"
                 }
             }
         },
@@ -7968,6 +9298,39 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.notInterestedRequest": {
+            "type": "object",
+            "properties": {
+                "value": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "internal_handler.notInterestedResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "notInterested": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "internal_handler.openEntryResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "openCount": {
+                    "type": "integer"
+                },
+                "openedAt": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.pluginCatalogItem": {
             "type": "object",
             "properties": {
@@ -8239,6 +9602,34 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.podcastProgressItem": {
+            "type": "object",
+            "properties": {
+                "duration": {
+                    "type": "number"
+                },
+                "entryId": {
+                    "type": "string"
+                },
+                "position": {
+                    "type": "number"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.podcastProgressResponse": {
+            "type": "object",
+            "properties": {
+                "progress": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/internal_handler.podcastProgressItem"
+                    }
+                }
+            }
+        },
         "internal_handler.proxyMemoryItem": {
             "type": "object",
             "properties": {
@@ -8416,10 +9807,35 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.readCompleteResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "read": {
+                    "type": "boolean"
+                },
+                "readCompleted": {
+                    "type": "boolean"
+                }
+            }
+        },
         "internal_handler.readableContentResponse": {
             "type": "object",
             "properties": {
                 "readableContent": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.readingProfileResponse": {
+            "type": "object",
+            "properties": {
+                "learned": {
+                    "type": "string"
+                },
+                "learnedAt": {
                     "type": "string"
                 }
             }
@@ -8474,6 +9890,17 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.savePodcastProgressRequest": {
+            "type": "object",
+            "properties": {
+                "duration": {
+                    "type": "number"
+                },
+                "position": {
+                    "type": "number"
+                }
+            }
+        },
         "internal_handler.settingsImportResponse": {
             "type": "object",
             "properties": {
@@ -8499,6 +9926,10 @@ const docTemplate = `{
                 "entryId": {
                     "type": "string"
                 },
+                "force": {
+                    "description": "Force 跳过缓存强制重新生成（正文栏顶部摘要右键「重新摘要」）。",
+                    "type": "boolean"
+                },
                 "isReadability": {
                     "type": "boolean"
                 },
@@ -8514,6 +9945,235 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "summary": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.transcriptCancelTranslationRequest": {
+            "type": "object",
+            "properties": {
+                "save": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "internal_handler.transcriptJobResponse": {
+            "type": "object",
+            "properties": {
+                "engine": {
+                    "type": "string"
+                },
+                "entryId": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "language": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "progress": {
+                    "type": "integer"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "startedAt": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "step": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.transcriptResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "format": {
+                    "type": "string"
+                },
+                "language": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.PodcastTranscriptSegment"
+                    }
+                },
+                "source": {
+                    "type": "string"
+                },
+                "text": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.transcriptSelectRequest": {
+            "type": "object",
+            "properties": {
+                "source": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.transcriptStatusResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "job": {
+                    "$ref": "#/definitions/internal_handler.transcriptJobResponse"
+                },
+                "sources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.PodcastTranscriptSource"
+                    }
+                },
+                "transcript": {
+                    "$ref": "#/definitions/internal_handler.transcriptResponse"
+                },
+                "translationJob": {
+                    "$ref": "#/definitions/internal_handler.transcriptTranslationJobResponse"
+                },
+                "translations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_handler.transcriptTranslationResponse"
+                    }
+                },
+                "variants": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_handler.transcriptVariantResponse"
+                    }
+                }
+            }
+        },
+        "internal_handler.transcriptTranslationJobResponse": {
+            "type": "object",
+            "properties": {
+                "entryId": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "progress": {
+                    "type": "integer"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "source": {
+                    "type": "string"
+                },
+                "startedAt": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "step": {
+                    "type": "string"
+                },
+                "targetLang": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.transcriptTranslationResponse": {
+            "type": "object",
+            "properties": {
+                "complete": {
+                    "type": "boolean"
+                },
+                "entryId": {
+                    "type": "string"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "source": {
+                    "type": "string"
+                },
+                "targetLang": {
+                    "type": "string"
+                },
+                "text": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.transcriptVariantResponse": {
+            "type": "object",
+            "properties": {
+                "format": {
+                    "type": "string"
+                },
+                "language": {
+                    "type": "string"
+                },
+                "segmentCount": {
+                    "type": "integer"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "updatedAt": {
                     "type": "string"
                 }
             }
@@ -9067,6 +10727,70 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.FavoriteScopeLoadResult": {
+            "type": "object",
+            "properties": {
+                "added": {
+                    "type": "integer"
+                },
+                "remaining": {
+                    "type": "integer"
+                },
+                "scope": {
+                    "$ref": "#/definitions/krss_backend_internal_service.FavoriteScopeProgress"
+                },
+                "updated": {
+                    "type": "integer"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "krss_backend_internal_service.FavoriteScopeProgress": {
+            "type": "object",
+            "properties": {
+                "account": {
+                    "type": "string"
+                },
+                "cooldownUntil": {
+                    "type": "string"
+                },
+                "folder": {
+                    "type": "string"
+                },
+                "hasMore": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "lastError": {
+                    "type": "string"
+                },
+                "loaded": {
+                    "type": "integer"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "total": {
+                    "type": "integer"
+                },
+                "updatedAt": {
                     "type": "string"
                 }
             }
@@ -9739,6 +11463,129 @@ const docTemplate = `{
                 }
             }
         },
+        "krss_backend_internal_service.PodcastTranscriptASRPreset": {
+            "type": "object",
+            "properties": {
+                "baseUrl": {
+                    "type": "string"
+                },
+                "chunkSeconds": {
+                    "type": "integer"
+                },
+                "defaultModel": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "needsKey": {
+                    "type": "boolean"
+                },
+                "protocol": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.PodcastTranscriptCloudConfig": {
+            "type": "object",
+            "properties": {
+                "baseUrl": {
+                    "type": "string"
+                },
+                "hasApiKey": {
+                    "type": "boolean"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "protocol": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.PodcastTranscriptOptions": {
+            "type": "object",
+            "properties": {
+                "activeProviderId": {
+                    "type": "string"
+                },
+                "cloudConfig": {
+                    "$ref": "#/definitions/krss_backend_internal_service.PodcastTranscriptCloudConfig"
+                },
+                "cloudReady": {
+                    "type": "boolean"
+                },
+                "defaultCloudModel": {
+                    "type": "string"
+                },
+                "ffmpegAvailable": {
+                    "type": "boolean"
+                },
+                "localBinary": {
+                    "type": "string"
+                },
+                "localModel": {
+                    "type": "string"
+                },
+                "localReady": {
+                    "type": "boolean"
+                },
+                "localReason": {
+                    "type": "string"
+                },
+                "presets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.PodcastTranscriptASRPreset"
+                    }
+                },
+                "providers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.PodcastTranscriptProviderOption"
+                    }
+                },
+                "translationAIReady": {
+                    "type": "boolean"
+                },
+                "translationFastReady": {
+                    "description": "字幕翻译能力：「翻译」优先免费极速通道；「精翻」需要 AI 模型。",
+                    "type": "boolean"
+                },
+                "translationModel": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.PodcastTranscriptProviderOption": {
+            "type": "object",
+            "properties": {
+                "baseUrl": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "krss_backend_internal_service.ProxyEffective": {
             "type": "object",
             "properties": {
@@ -9919,10 +11766,63 @@ const docTemplate = `{
                 }
             }
         },
+        "krss_backend_internal_service.TranscriptGenerationRequest": {
+            "type": "object",
+            "properties": {
+                "cloudApiKey": {
+                    "type": "string"
+                },
+                "cloudBaseUrl": {
+                    "type": "string"
+                },
+                "cloudModel": {
+                    "type": "string"
+                },
+                "cloudProvider": {
+                    "description": "CloudProvider 为空表示沿用旧逻辑（可选 providerId）；\"follow\" 强制跟随当前 AI 服务商；\n其余值为独立云端识别预设（doubao / deepseek / openai / custom ...），生成前保存到设置表。",
+                    "type": "string"
+                },
+                "engine": {
+                    "description": "cloud / local",
+                    "type": "string"
+                },
+                "language": {
+                    "type": "string"
+                },
+                "localBinary": {
+                    "type": "string"
+                },
+                "localModel": {
+                    "type": "string"
+                },
+                "providerId": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.TranscriptTranslationRequest": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "description": "fast（翻译 / 免费极速或单遍）或 polished（AI 语境精翻）",
+                    "type": "string"
+                },
+                "targetLang": {
+                    "description": "目标语言，默认 zh-CN",
+                    "type": "string"
+                }
+            }
+        },
         "krss_backend_internal_service.UpdateAsset": {
             "type": "object",
             "properties": {
+                "arch": {
+                    "type": "string"
+                },
                 "name": {
+                    "type": "string"
+                },
+                "sha256": {
                     "type": "string"
                 },
                 "size": {
@@ -9936,11 +11836,42 @@ const docTemplate = `{
         "krss_backend_internal_service.UpdateInfo": {
             "type": "object",
             "properties": {
+                "assetAvailable": {
+                    "description": "AssetAvailable 当前架构有没有对应的运行包资产。",
+                    "type": "boolean"
+                },
                 "assets": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/krss_backend_internal_service.UpdateAsset"
                     }
+                },
+                "blockedReason": {
+                    "description": "BlockedReason 不能自更新的原因码：not_managed / no_manifest / no_asset / schema_too_new / channel_mismatch；\n空串表示可更新。",
+                    "type": "string"
+                },
+                "canSelfUpdate": {
+                    "description": "CanSelfUpdate 现在能否软件内安装（容器引导器托管 + manifest 齐全 + 架构有包 + schema 允许）。",
+                    "type": "boolean"
+                },
+                "channel": {
+                    "description": "── 更新通道 / 容器内自更新（设计稿 docs/dev/design-更新通道-v1.md §3.1 / §7）──\nChannel 用户选择的更新通道（stable | dev，settings 键 update.channel，未设置取构建通道）。",
+                    "type": "string"
+                },
+                "currentAheadOfChannel": {
+                    "description": "CurrentAheadOfChannel 当前运行版本比当前通道最新版本更新（如开发版切回稳定版、稳定版尚未发新版）；\n只用于界面提示等待下一个稳定版，不代表可降级。",
+                    "type": "boolean"
+                },
+                "currentBuiltAt": {
+                    "type": "string"
+                },
+                "currentChannel": {
+                    "description": "CurrentChannel 当前运行二进制自身的构建通道（ldflags 注入的 AppChannel）。",
+                    "type": "string"
+                },
+                "currentCommit": {
+                    "description": "CurrentCommit / CurrentBuiltAt 当前运行二进制的提交与构建时间（ldflags 注入）。",
+                    "type": "string"
                 },
                 "currentRelease": {
                     "description": "CurrentRelease 与当前运行版本完全对应的那个 Release（找不到为 nil）。\n用于「已是最新版也想看看这版更新了什么」：更新详情弹窗在无新版本时展示它。",
@@ -9955,6 +11886,21 @@ const docTemplate = `{
                 },
                 "hasUpdate": {
                     "type": "boolean"
+                },
+                "lastResult": {
+                    "description": "LastResult 上次更新/回滚结果（data/update-result.env），没有则为 nil。",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/krss_backend_internal_service.UpdateResult"
+                        }
+                    ]
+                },
+                "latestBuiltAt": {
+                    "type": "string"
+                },
+                "latestCommit": {
+                    "description": "LatestCommit / LatestBuiltAt 目标版本 manifest 里的提交与构建时间。",
+                    "type": "string"
                 },
                 "latestVersion": {
                     "type": "string"
@@ -9977,6 +11923,18 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/krss_backend_internal_service.UpdateRelease"
                     }
+                },
+                "targetSchemaVersion": {
+                    "description": "TargetSchemaVersion 目标版本 manifest 声明的 schema 版本（没有 manifest 时为 0）。",
+                    "type": "integer"
+                },
+                "targetVersion": {
+                    "description": "TargetVersion 当前通道的最新版本（去掉 v 前缀）；只有比当前新时才可安装。",
+                    "type": "string"
+                },
+                "versionSource": {
+                    "description": "VersionSource 当前运行版本的来源：seed（镜像种子）| self（软件内更新）| local（非容器）。",
+                    "type": "string"
                 }
             }
         },
@@ -10002,6 +11960,86 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.UpdateResult": {
+            "type": "object",
+            "properties": {
+                "backup": {
+                    "type": "string"
+                },
+                "from": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "result": {
+                    "type": "string"
+                },
+                "to": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.UpdateStatus": {
+            "type": "object",
+            "properties": {
+                "channel": {
+                    "description": "Channel 当前选择且已持久化的更新通道（stable | dev），与检查是否成功无关。",
+                    "type": "string"
+                },
+                "downloadedBytes": {
+                    "type": "integer"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "lastResult": {
+                    "$ref": "#/definitions/krss_backend_internal_service.UpdateResult"
+                },
+                "progress": {
+                    "type": "integer"
+                },
+                "proxyAvailable": {
+                    "description": "ProxyAvailable 全局代理当前是否已启用且配置完整（「使用代理下载」是否可用）。\n每次查状态都现读设置，不受检查更新缓存影响。",
+                    "type": "boolean"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "targetVersion": {
+                    "type": "string"
+                },
+                "totalBytes": {
+                    "type": "integer"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.FilterCondition": {
+            "type": "object",
+            "properties": {
+                "field": {
+                    "type": "string"
+                },
+                "logic": {
+                    "type": "string"
+                },
+                "negate": {
+                    "type": "boolean"
+                },
+                "operator": {
+                    "type": "string"
+                },
+                "value": {
                     "type": "string"
                 }
             }
@@ -10092,6 +12130,40 @@ const docTemplate = `{
                     }
                 },
                 "plugin": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.PodcastTranscriptSegment": {
+            "type": "object",
+            "properties": {
+                "end": {
+                    "type": "number"
+                },
+                "speaker": {
+                    "type": "string"
+                },
+                "start": {
+                    "type": "number"
+                },
+                "text": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.PodcastTranscriptSource": {
+            "type": "object",
+            "properties": {
+                "language": {
+                    "type": "string"
+                },
+                "rel": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                },
+                "url": {
                     "type": "string"
                 }
             }

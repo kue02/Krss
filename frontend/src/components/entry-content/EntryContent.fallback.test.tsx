@@ -34,7 +34,7 @@ vi.mock("./EntryContentBody", () => ({
 vi.mock("./EntryToc", () => ({ EntryToc: () => null }));
 vi.mock("./ReadingProgressBar", () => ({ ReadingProgressBar: () => null }));
 vi.mock("./OriginalSiteView", () => ({ OriginalSiteView: () => null }));
-vi.mock("@/components/mobile/MobileEntryNav", () => ({ MobileEntryNav: () => null }));
+vi.mock("@/components/mobile/MobileEntryEdgePeek", () => ({ MobileEntryEdgePeek: () => null }));
 vi.mock("@heroui/react", () => ({
   Button: (props: { children?: React.ReactNode; onPress?: () => void }) => (
     <button onClick={props.onPress}>{props.children}</button>
@@ -43,11 +43,19 @@ vi.mock("@heroui/react", () => ({
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({}) }));
+vi.mock("@tanstack/react-query", () => ({
+  useQueryClient: () => ({}),
+  QueryClient: class {
+    constructor() {}
+  },
+}));
 vi.mock("@/lib/entry-cache", () => ({
   findCachedListEntry: () => state.fallbackEntry,
 }));
 vi.mock("@/hooks/useEntries", () => ({
+    useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useSetInterested: () => ({ mutate: vi.fn() }),
+    useRecommendedCount: () => ({ data: { count: 0 } }),
   useEntry: () => ({
     data: state.queryEntry,
     isLoading: false,

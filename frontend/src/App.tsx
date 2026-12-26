@@ -36,7 +36,11 @@ import {
 } from "@/components/entry-list/scroll-key";
 import { PictureMasonry, Lightbox } from "@/components/picture-masonry";
 import { VideoGrid, VideoDetail } from "@/components/video";
+import { MiniVideoPlayer } from "@/components/video/MiniVideoPlayer";
+import { PodcastList, PodcastDetail, MiniPodcastPlayer } from "@/components/podcast";
+import { RecommendedDetail } from "@/components/recommend/RecommendedDetail";
 import { MobileTabBar } from "@/components/mobile/MobileTabBar";
+import { MobileEntryContentSwitch } from "@/components/mobile/MobileEntryContentSwitch";
 import {
   applyMobileTabTap,
   getMobileListScrollTop,
@@ -53,6 +57,12 @@ import { Toaster } from "@/components/ui/toaster";
 import { RefreshReportDialog } from "@/components/refresh/RefreshReportDialog";
 import { useRefreshReportWatcher } from "@/hooks/useRefreshReportWatcher";
 import { FilterEditorDialog } from "@/components/automation/FilterEditorDialog";
+import { FilterEntrySelectionBar } from "@/components/automation/FilterEntrySelectionBar";
+import { useFilterEntrySelectionStore } from "@/stores/filter-entry-selection-store";
+import { OpmlImportDialog } from "@/components/sidebar/OpmlImportDialog";
+import { FavoritesList } from "@/components/favorites/FavoritesList";
+import { FavoritesDetail } from "@/components/favorites/FavoritesDetail";
+import { FavoritesSourcesDialog } from "@/components/favorites/FavoritesSourcesDialog";
 import { PluginActionDialog } from "@/plugins/PluginSlot";
 import { AreaHostDialog } from "@/plugins/AreaHost";
 import { PluginViewOutlet } from "@/plugins/PluginViewPane";
@@ -68,6 +78,7 @@ import {
   useSettingsModalStore,
   useProfileModalStore,
 } from "@/stores/settings-modal-store";
+import { useOpmlImportStore } from "@/stores/opml-import-store";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { refreshAllFeeds } from "@/api";
 import { ShortcutsHelpDialog } from "@/components/shortcuts/ShortcutsHelpDialog";
@@ -78,6 +89,7 @@ import {
   useShortcutsHelpOpen,
 } from "@/stores/shortcuts-store";
 import { useSelection, selectionToParams } from "@/hooks/useSelection";
+import { useFavoriteCount } from "@/hooks/useFavorites";
 import { useMarkAllAsRead, useEntry } from "@/hooks/useEntries";
 import { useMobileLayout } from "@/hooks/useMobileLayout";
 import { useMobileDocumentScrollMode } from "@/hooks/useMobileDocumentScrollMode";
@@ -94,10 +106,9 @@ import {
   applyAccentColorToDocument,
   applyQuoteStyleToDocument,
   applyComponentRadiusToDocument,
-  applyFieldRadiusToDocument,
-  applyIconRadiusToDocument,
   applyReduceMotionToDocument,
   applyUiScaleToDocument,
+  applyUiFontToDocument,
   refreshDeviceScopedSettings,
 } from "@/hooks/useUISettings";
 import { useRefreshStatus } from "@/hooks/useRefreshStatus";
@@ -109,15 +120,10 @@ import {
   headerBackgroundRoundedTopFor,
 } from "@/lib/article-pane-style";
 import { cn } from "@/lib/utils";
-import type { ContentType, Feed, Folder } from "@/types/api";
-
-const defaultContentTypes: ContentType[] = [
-  "article",
-  "picture",
-  "notification",
-  "social",
-  "video",
-];
+import type { ContentType, Feed, Folder, ListViewType } from "@/types/api";
+import {
+  normalizeAppearanceViewTypes,
+} from "@/lib/appearance-view-types";
 const LazyEntryContent = lazy(async () => {
   const module = await import("@/components/entry-content");
   return { default: module.EntryContent };
@@ -238,6 +244,8 @@ function AuthenticatedApp() {
     selectFeed,
     selectFolder,
     selectStarred,
+    selectFavorites,
+    selectFavorite,
     selectedEntryId,
     selectEntry,
     unreadOnly,
@@ -251,9 +259,40 @@ function AuthenticatedApp() {
    */
   const pluginViewRoute = usePluginViewRoute();
 
+  /**
+   * 页面内选条目模式：从预览页「选择条目…」进入后，收起设置弹窗 / 侧栏 Sheet / 移动端详情，
+   * 把条目列表露出来（插件视图接管主内容区时跳回当前内容类型列表）。
+   * 只在 false→true 的瞬间做一次，模式中用户自己点开条目不受影响。
+   */
+  const entrySelectionActive = useFilterEntrySelectionStore(
+    (state) => state.active,
+  );
+  const prevEntrySelectionActiveRef = useRef(false);
+  useEffect(() => {
+    const entered = entrySelectionActive && !prevEntrySelectionActiveRef.current;
+    prevEntrySelectionActiveRef.current = entrySelectionActive;
+    if (!entered) return;
+    useSettingsModalStore.getState().setOpen(false);
+    closeSidebar();
+    if (selectedEntryId) selectEntry(null);
+    if (pluginViewRoute.resolution.status !== "none") {
+      navigate(`/all?type=${contentType}`, { replace: true });
+    }
+  }, [
+    entrySelectionActive,
+    closeSidebar,
+    contentType,
+    navigate,
+    pluginViewRoute.resolution.status,
+    selectEntry,
+    selectedEntryId,
+  ]);
+
   const { mutate: markAllAsRead } = useMarkAllAsRead();
   const [addFeedContentType, setAddFeedContentType] =
     useState<ContentType>("article");
+  const [favoritesSourcesOpen, setFavoritesSourcesOpen] = useState(false);
+  const favoriteCount = useFavoriteCount().data?.total ?? 0;
 
   // Poll refresh status and auto-invalidate entries when scheduled refresh completes
   useRefreshStatus();
@@ -423,7 +462,7 @@ function AuthenticatedApp() {
   }, [selection, jumpBackFromFeedId]);
 
   const handleSelectFolder = useCallback(
-    (folderId: string, folderType?: ContentType) => {
+    (folderId: string, folderType?: ListViewType) => {
       const type = folderType ?? contentType;
       jumpToTopOnWeb(selectionScrollKey({ type: "folder", folderId }, type));
       closeSidebar();
@@ -440,6 +479,17 @@ function AuthenticatedApp() {
     closeSidebar();
     selectStarred({ replace: true }, true);
   }, [selectStarred, closeSidebar]);
+
+  const handleSelectFavorites = useCallback(() => {
+    closeSidebar();
+    // 收藏视图没有未读筛选，也不属于当前内容类型；切过去直接清掉 entryId
+    selectFavorites({ replace: true });
+  }, [selectFavorites, closeSidebar]);
+
+  const handleOpenFavoriteSources = useCallback(
+    () => setFavoritesSourcesOpen(true),
+    [],
+  );
 
   const handleAddClick = useCallback(
     (ct: ContentType) => {
@@ -459,7 +509,7 @@ function AuthenticatedApp() {
   }, [markAllAsRead, selection, contentType]);
 
   const handleSelectAll = useCallback(
-    (type?: ContentType) => {
+    (type?: ListViewType) => {
       jumpToTopOnWeb(
         selectionScrollKey({ type: "all" }, type ?? contentType),
       );
@@ -470,7 +520,7 @@ function AuthenticatedApp() {
   );
 
   const handleMobileTabSelect = useCallback(
-    (type: ContentType) => {
+    (type: ListViewType) => {
       // 用户 2026-11-22：第一次点当前 tab 回顶部，第二次才切到该类的「全部」。
       // 插件视图是路由上的一层覆盖；走「切全部」分支前先退出，否则 ?view= 会把新列表挡住。
       applyMobileTabTap({
@@ -509,10 +559,8 @@ function AuthenticatedApp() {
     applyQuoteStyleToDocument(quoteStyle);
   }, [quoteStyle]);
 
-  // 18 批：圆角（设置 → 外观 → 形状）—— 组件 / 表单 / 订阅图标 三个旋钮
+  // 形状 · 圆角（设置 → 外观 → 形状）：单一旋钮，组件 / 表单 / 订阅图标一起落
   const componentRadius = useUISettingKey("componentRadius");
-  const fieldRadius = useUISettingKey("fieldRadius");
-  const iconRadius = useUISettingKey("iconRadius");
 
   // 主题色（设置 → 外观 → 主题 → 主题色）：null = 跟随主题
   const accentColor = useUISettingKey("accentColor");
@@ -525,6 +573,15 @@ function AuthenticatedApp() {
   useEffect(() => {
     applyUiScaleToDocument(uiScale);
   }, [uiScale]);
+
+  // 「界面字体」：中英可同一/分开，落到 <html> 的 --krss-ui-font-family；
+  // 依赖自托管字体列表，字体加载完后分体中文别名 @font-face 才能生成。
+  const uiFontFamily = useUISettingKey("uiFontFamily");
+  const uiFontFamilyCjk = useUISettingKey("uiFontFamilyCjk");
+  const localFonts = useLocalFonts();
+  useEffect(() => {
+    applyUiFontToDocument(uiFontFamily, uiFontFamilyCjk);
+  }, [uiFontFamily, uiFontFamilyCjk, localFonts]);
 
   // 悬浮目录（桌面第三栏）：位置/垂直比例/固定 —— 全部走 shared，跨设备同步。
   // 「进场默认展开」（tocDefaultExpanded）的设置项已随「文章目录」分组一起删掉，
@@ -542,18 +599,11 @@ function AuthenticatedApp() {
     [],
   );
 
-  // 18 批：圆角（组件 / 表单 / 订阅图标 三个旋钮），落 <html> 上的 CSS 变量；默认档把变量摘掉
+  // 形状 · 圆角基准（0–24px，默认 8）：写 --radius / --ui-icon-radius + data 属性；
+  // 表单保留 HeroUI 原生 ×1.5，按钮保留原生 ×3（默认 8px → 24px 旧版默认观感）
   useEffect(() => {
     applyComponentRadiusToDocument(componentRadius);
   }, [componentRadius]);
-
-  useEffect(() => {
-    applyFieldRadiusToDocument(fieldRadius);
-  }, [fieldRadius]);
-
-  useEffect(() => {
-    applyIconRadiusToDocument(iconRadius);
-  }, [iconRadius]);
 
   /**
    * 12-7：即时型设置项（开关 / 数量 / 下拉）改一下就落库，这里给一句「已保存」。
@@ -594,25 +644,39 @@ function AuthenticatedApp() {
     };
   }, [t]);
 
-  const visibleContentTypes = useMemo(() => {
-    const current = appearanceSettings?.contentTypes;
-    if (!current || current.length === 0) return defaultContentTypes;
-    return current.filter(
-      (item) =>
-        item === "article" ||
-        item === "picture" ||
-        item === "notification" ||
-        item === "social" ||
-        item === "video",
-    );
-  }, [appearanceSettings]);
+  const visibleViewTypes = useMemo(
+    () => normalizeAppearanceViewTypes(appearanceSettings?.contentTypes),
+    [appearanceSettings],
+  );
+  const favoritesVisible = visibleViewTypes.includes("favorites");
 
-  useEffect(() => {
-    if (!visibleContentTypes.includes(contentType)) {
-      const next = visibleContentTypes[0] ?? "article";
+  const goToFirstVisible = useCallback(() => {
+    const next = visibleViewTypes[0];
+    if (!next) return;
+    if (next === "favorites") {
+      selectFavorites({ replace: true });
+    } else {
       selectAll(next, { replace: true });
     }
-  }, [visibleContentTypes, contentType, selectAll]);
+  }, [visibleViewTypes, selectAll, selectFavorites]);
+
+  useEffect(() => {
+    // 当前选中的是收藏：被隐藏就回退到配置里第一个可见视图。
+    if (selection.type === "favorites") {
+      if (favoritesVisible) return;
+      goToFirstVisible();
+      return;
+    }
+    // 当前内容/推荐视图已被隐藏：回退到配置里第一个可见视图（与其它视图一致，推荐不再特殊保留）。
+    if (visibleViewTypes.includes(contentType)) return;
+    goToFirstVisible();
+  }, [
+    visibleViewTypes,
+    favoritesVisible,
+    contentType,
+    selection.type,
+    goToFirstVisible,
+  ]);
 
   const usesMobileDocumentScroll = isMobile && !isAddFeedPath(location);
   useMobileDocumentScrollMode({
@@ -622,15 +686,9 @@ function AuthenticatedApp() {
     locked: usesMobileDocumentScroll && mobileView === "detail",
   });
 
-  // 28-3：文章视图的「悬停大图」档 —— 未选中条目时整块收起第三栏（用户：
-  // 「默认是不显示第三栏的，我们点击条目之后，第三栏才像 Nextflux 一样推进来」）。
-  // 只作用于 article + hover，其它视图/档位不受影响。
-  const articleLayout = useUISettingKey("articleLayout");
-  const isArticleHoverLayout =
-    contentType === "article" && articleLayout === "hover";
-  /* 实验布局批：正文覆盖第二栏（articleCoverList）+ rows 列表布局。
-     覆盖模式下未选中时第三栏不占位（条目栏吃满，仿 Inoreader 列表模式），
-     选中后正文浮层从方向侧盖住条目栏。 */
+  // 实验布局批：正文覆盖第二栏（articleCoverList）+ rows 列表布局。
+  // 覆盖模式下未选中时第三栏不占位（条目栏吃满，仿 Inoreader 列表模式），
+  // 选中后正文浮层从方向侧盖住条目栏。
   const articleCoverList = useUISettingKey("articleCoverList");
   const isArticleCoverLayout = contentType === "article" && articleCoverList;
   /**
@@ -639,6 +697,11 @@ function AuthenticatedApp() {
    * 三栏布局让出第三栏；移动端同样走这份内联合列（不再用详情页盖上来）。
    */
   const articlePushDirection = useUISettingKey("articlePushDirection");
+  /** 内容区白色背景：两栏视图的详情浮层要跟主内容面板同底色，开关关闭时透出页面底色。 */
+  const contentPanelBackground = useUISettingKey("contentPanelBackground") ?? true;
+  const detailPaneBackgroundClass = contentPanelBackground
+    ? "bg-card"
+    : "bg-background";
   const isArticleInlineLayout =
     contentType === "article" && articlePushDirection === "down" && !isMobile;
   /** 移动端详情页的推入方向：从右（水平）或 从下/向下（垂直上推，覆盖列表） */
@@ -764,20 +827,37 @@ function AuthenticatedApp() {
   );
 
   const mobileEntryContent = retainedDetailEntryId ? (
-    <Suspense fallback={<EntryContentFallback />}>
-      <LazyEntryContent
-        key={retainedDetailEntryId}
-        entryId={retainedDetailEntryId}
-        contentType={contentType}
-        isMobile
-        tocSide={tocSide}
-        tocDefaultExpanded={tocDefaultExpanded}
-        tocOffsetY={tocOffsetY}
-        tocPinned={tocPinned}
-        onTocChange={handleTocChange}
-        onBack={handleMobileBack}
-      />
-    </Suspense>
+    <MobileEntryContentSwitch entryId={retainedDetailEntryId}>
+      {contentType === "recommended" ? (
+        <RecommendedDetail
+          key={retainedDetailEntryId}
+          entryId={retainedDetailEntryId}
+          isMobile
+          onBack={handleMobileBack}
+          onSelectFeedFromEntry={handleJumpToFeed}
+          tocSide={tocSide}
+          tocDefaultExpanded={tocDefaultExpanded}
+          tocOffsetY={tocOffsetY}
+          tocPinned={tocPinned}
+          onTocChange={handleTocChange}
+        />
+      ) : (
+        <Suspense fallback={<EntryContentFallback />}>
+          <LazyEntryContent
+            key={retainedDetailEntryId}
+            entryId={retainedDetailEntryId}
+            contentType={contentType}
+            isMobile
+            tocSide={tocSide}
+            tocDefaultExpanded={tocDefaultExpanded}
+            tocOffsetY={tocOffsetY}
+            tocPinned={tocPinned}
+            onTocChange={handleTocChange}
+            onBack={handleMobileBack}
+          />
+        </Suspense>
+      )}
+    </MobileEntryContentSwitch>
   ) : (
     <EntryContentPlaceholder message={t("entry.select_article")} />
   );
@@ -841,8 +921,11 @@ function AuthenticatedApp() {
     if (isAppearanceLoading) {
       return <div className="h-full bg-background" />;
     }
-    const defaultType = visibleContentTypes[0] ?? "article";
-    return <Redirect to={`/all?type=${defaultType}`} replace />;
+    const defaultView = visibleViewTypes[0] ?? "article";
+    if (defaultView === "favorites") {
+      return <Redirect to="/favorites" replace />;
+    }
+    return <Redirect to={`/all?type=${defaultView}`} replace />;
   }
 
   // 等待 appearanceSettings 加载完成，避免显示默认三视图的闪烁
@@ -859,6 +942,8 @@ function AuthenticatedApp() {
       onSelectFolder={handleSelectFolder}
       onSelectStarred={handleSelectStarred}
       onSelectAll={handleSelectAll}
+      favoritesActive={selection.type === "favorites"}
+      onSelectFavorites={handleSelectFavorites}
       contentType={contentType}
       appearanceSettings={appearanceSettings}
       // 56-28：视图切换器里的「插件」分组（清单 / 当前选中 / 点击切换）
@@ -934,11 +1019,14 @@ function AuthenticatedApp() {
               </button>
             </div>
           </header>
-          <div className="min-h-0 flex-1 overflow-hidden pb-[calc(4.5rem+env(safe-area-inset-bottom))]">{pluginOutlet}</div>
+          <div className="min-h-0 flex-1 overflow-hidden pb-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))]">{pluginOutlet}</div>
           <MobileTabBar
             contentType={contentType}
-            visibleContentTypes={visibleContentTypes}
+            visibleViewTypes={visibleViewTypes}
             onSelect={handleMobileTabSelect}
+            favoritesActive={selection.type === "favorites"}
+            onSelectFavorites={handleSelectFavorites}
+            favoritesCount={favoriteCount}
           />
           <ScrollToTopZone />
           {contentType === "picture" && <Lightbox />}
@@ -991,9 +1079,64 @@ function AuthenticatedApp() {
           />
         </div>
       );
+    } else if (selection.type === "favorites") {
+      mobileContent = (
+        <div className="mobile-reading-stack relative min-h-[var(--app-dvh)] w-screen max-w-full bg-background">
+          <section
+            className={cn(
+              "mobile-list-page min-h-[var(--app-dvh)] bg-background",
+              mobileView === "detail" && "pointer-events-none select-none",
+            )}
+            aria-hidden={mobileView === "detail"}
+            inert={mobileView === "detail" ? true : undefined}
+          >
+            <FavoritesList
+              selectedFavoriteId={selectedEntryId}
+              onSelectFavorite={(id) => selectFavorite(id)}
+              onOpenSources={handleOpenFavoriteSources}
+              isMobile
+              isActive={mobileView !== "detail"}
+              onMenuClick={openSidebar}
+            />
+          </section>
+          <section
+            className={cn(
+              "mobile-detail-page fixed inset-0 z-30 h-[100dvh] overflow-hidden bg-background",
+              isDetailInstantClose || mobileDetailNoMotion
+                ? "transition-none"
+                : "transition-transform duration-300 ease-out",
+              mobileView === "detail"
+                ? mobileDetailVertical
+                  ? "translate-y-0"
+                  : "translate-x-0"
+                : mobileDetailVertical
+                  ? "pointer-events-none translate-y-full"
+                  : "pointer-events-none translate-x-full",
+            )}
+            aria-hidden={mobileView !== "detail"}
+            inert={mobileView !== "detail" ? true : undefined}
+            onTransitionEnd={handleDetailTransitionEnd}
+          >
+            {retainedDetailEntryId ? (
+              <FavoritesDetail
+                favoriteId={retainedDetailEntryId}
+                onClose={handleMobileBack}
+                onBack={handleMobileBack}
+                isMobile
+              />
+            ) : (
+              <EntryContentPlaceholder message={t("favorites.select_item")} />
+            )}
+          </section>
+          <FavoritesSourcesDialog
+            open={favoritesSourcesOpen}
+            onOpenChange={setFavoritesSourcesOpen}
+          />
+        </div>
+      );
     } else if (contentType === "picture") {
       mobileContent = (
-        <div className="min-h-[var(--app-dvh)] bg-background pb-[calc(4.5rem+env(safe-area-inset-bottom))]">
+        <div className="min-h-[var(--app-dvh)] bg-background pb-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))]">
           <PictureMasonry
             selection={selection}
             contentType={contentType}
@@ -1001,6 +1144,7 @@ function AuthenticatedApp() {
             onToggleUnreadOnly={toggleUnreadOnly}
             onMarkAllRead={handleMarkAllRead}
             isMobile
+            isActive={mobileView !== "detail"}
             onMenuClick={openSidebar}
             onSelectFeedFromEntry={handleJumpToFeed}
             feedJumpBackHref={jumpBackHref}
@@ -1009,12 +1153,71 @@ function AuthenticatedApp() {
           />
         </div>
       );
+    } else if (contentType === "podcast") {
+      mobileContent = (
+        <div className="mobile-reading-stack relative min-h-[var(--app-dvh)] w-screen max-w-full bg-background">
+          <section
+            className={cn(
+              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))]",
+              mobileView === "detail" && "pointer-events-none select-none",
+            )}
+            aria-hidden={mobileView === "detail"}
+            inert={mobileView === "detail" ? true : undefined}
+          >
+            <PodcastList
+              selection={selection}
+              contentType={contentType}
+              unreadOnly={unreadOnly}
+              onToggleUnreadOnly={toggleUnreadOnly}
+              onMarkAllRead={handleMarkAllRead}
+              selectedEntryId={selectedEntryId}
+              onSelectEntry={selectEntry}
+              isMobile
+              isActive={mobileView !== "detail"}
+              onMenuClick={openSidebar}
+              onSelectFeedFromEntry={handleJumpToFeed}
+              feedJumpBackHref={jumpBackHref}
+              onBackFromFeedJump={handleBackFromFeedJump}
+              onSearchClick={() => setIsSearchOpen(true)}
+            />
+          </section>
+          <section
+            className={cn(
+              "mobile-detail-page fixed inset-0 z-30 h-[var(--app-dvh)] overflow-hidden bg-background",
+              isDetailInstantClose
+                ? "transition-none"
+                : "transition-transform duration-300 ease-out",
+              mobileView === "detail"
+                ? mobileDetailVertical
+                  ? "translate-y-0"
+                  : "translate-x-0"
+                : mobileDetailVertical
+                  ? "pointer-events-none translate-y-full"
+                  : "pointer-events-none translate-x-full",
+            )}
+            aria-hidden={mobileView !== "detail"}
+            inert={mobileView !== "detail" ? true : undefined}
+            onTransitionEnd={handleDetailTransitionEnd}
+          >
+            {retainedDetailEntryId ? (
+              <PodcastDetail
+                entryId={retainedDetailEntryId}
+                onBack={handleMobileBack}
+                isMobile
+                onSelectFeedFromEntry={handleJumpToFeed}
+              />
+            ) : (
+              <EntryContentPlaceholder message={t("podcast.select_episode")} />
+            )}
+          </section>
+        </div>
+      );
     } else if (contentType === "video") {
       mobileContent = (
         <div className="mobile-reading-stack relative min-h-[var(--app-dvh)] w-screen max-w-full bg-background">
           <section
             className={cn(
-              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(4.5rem+env(safe-area-inset-bottom))]",
+              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))]",
               mobileView === "detail" && "pointer-events-none select-none",
             )}
             aria-hidden={mobileView === "detail"}
@@ -1029,6 +1232,7 @@ function AuthenticatedApp() {
               selectedEntryId={selectedEntryId}
               onSelectEntry={selectEntry}
               isMobile
+              isActive={mobileView !== "detail"}
               onMenuClick={openSidebar}
               onSelectFeedFromEntry={handleJumpToFeed}
               feedJumpBackHref={jumpBackHref}
@@ -1073,7 +1277,7 @@ function AuthenticatedApp() {
           {/* The list stays mounted in normal document flow to preserve state. */}
           <section
             className={cn(
-              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(4.5rem+env(safe-area-inset-bottom))]",
+              "mobile-list-page min-h-[var(--app-dvh)] bg-background pb-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom))]",
               mobileView === "detail" && "pointer-events-none select-none",
             )}
             aria-hidden={mobileView === "detail"}
@@ -1171,13 +1375,17 @@ function AuthenticatedApp() {
         {!isAddFeedPath(location) ? (
           <MobileTabBar
             contentType={contentType}
-            visibleContentTypes={visibleContentTypes}
+            visibleViewTypes={visibleViewTypes}
             onSelect={handleMobileTabSelect}
+            favoritesActive={selection.type === "favorites"}
+            onSelectFavorites={handleSelectFavorites}
+            favoritesCount={favoriteCount}
           />
         ) : null}
         <ScrollToTopZone />
-        {/* Lightbox for picture mode */}
+        {/* Lightbox for picture mode（推荐视图混排里的照片叠卡也用同一个灯箱） */}
         {contentType === "picture" && <Lightbox />}
+        {contentType === "recommended" && <Lightbox />}
         {/* ImagePreview for article/notification mode */}
         {contentType !== "picture" && (
           <>
@@ -1211,6 +1419,43 @@ function AuthenticatedApp() {
         hideList
         showSidebar={showSidebar}
       />
+    );
+  }
+
+  // Desktop favorites mode —— 三栏：收藏列表 + 收藏详情（数据不是 entries，单独一条分支）
+  if (selection.type === "favorites") {
+    return (
+      <>
+        <ThreeColumnLayout
+          sidebar={sidebarContent}
+          list={
+            <FavoritesList
+              selectedFavoriteId={selectedEntryId}
+              onSelectFavorite={(id) => selectFavorite(id)}
+              onOpenSources={handleOpenFavoriteSources}
+              isTablet={isTablet}
+              onToggleSidebar={toggleSidebarVisible}
+              sidebarVisible={sidebarVisible}
+            />
+          }
+          content={
+            <FavoritesDetail
+              favoriteId={selectedEntryId}
+              onClose={() => selectFavorite(null)}
+            />
+          }
+          showSidebar={showSidebar}
+        />
+        <FavoritesSourcesDialog
+          open={favoritesSourcesOpen}
+          onOpenChange={setFavoritesSourcesOpen}
+        />
+        <ShortcutsHelpDialog
+          open={isShortcutsOpen}
+          onOpenChange={(open) => shortcutsHelp.set(open)}
+        />
+        <SearchModal open={isSearchOpen} onOpenChange={setIsSearchOpen} />
+      </>
     );
   }
 
@@ -1257,7 +1502,7 @@ function AuthenticatedApp() {
               </section>
 
               {selectedEntryId && (
-                <section className="absolute inset-0 z-10 overflow-hidden bg-background">
+                <section className={cn("absolute inset-0 z-10 overflow-hidden", detailPaneBackgroundClass)}>
                   <Suspense fallback={<EntryContentFallback />}>
                     <LazyEntryContent
                       key={selectedEntryId}
@@ -1284,6 +1529,78 @@ function AuthenticatedApp() {
           onOpenChange={(open) => shortcutsHelp.set(open)}
         />
         <SearchModal open={isSearchOpen} onOpenChange={setIsSearchOpen} />
+      </>
+    );
+  }
+
+  // Desktop recommended mode —— 两栏（侧栏 + 混排流），没有常驻第三栏；
+  // 列表常驻不卸载，点某条只在流上盖一层详情，并按被点条目所属类型复用对应详情样式。
+  if (contentType === "recommended") {
+    return (
+      <>
+        <ThreeColumnLayout
+          sidebar={sidebarContent}
+          list={null}
+          content={
+            <div className="relative h-full min-h-0">
+              <section
+                className={cn(
+                  "h-full min-h-0",
+                  selectedEntryId && "pointer-events-none select-none",
+                )}
+                aria-hidden={selectedEntryId ? true : undefined}
+                inert={selectedEntryId ? true : undefined}
+              >
+                <EntryList
+                  selection={selection}
+                  selectedEntryId={selectedEntryId}
+                  onSelectEntry={selectEntry}
+                  onMarkAllRead={handleMarkAllRead}
+                  unreadOnly={unreadOnly}
+                  onToggleUnreadOnly={toggleUnreadOnly}
+                  onToggleStarredViewOnly={handleToggleStarredViewOnly}
+                  onCloseEntry={() => selectEntry(null)}
+                  contentType={contentType}
+                  isActive={!selectedEntryId}
+                  isTablet={isTablet}
+                  onToggleSidebar={toggleSidebarVisible}
+                  sidebarVisible={sidebarVisible}
+                  onSelectFeedFromEntry={handleJumpToFeed}
+                  feedJumpBackHref={jumpBackHref}
+                  onBackFromFeedJump={handleBackFromFeedJump}
+                />
+              </section>
+
+              {selectedEntryId && (
+                <section
+                  data-testid="recommended-detail-pane"
+                  className={cn("absolute inset-0 z-10 overflow-hidden", detailPaneBackgroundClass)}
+                >
+                  <RecommendedDetail
+                    key={selectedEntryId}
+                    entryId={selectedEntryId}
+                    onBack={() => selectEntry(null)}
+                    onSelectFeedFromEntry={handleJumpToFeed}
+                    tocSide={tocSide}
+                    tocDefaultExpanded={tocDefaultExpanded}
+                    tocOffsetY={tocOffsetY}
+                    tocPinned={tocPinned}
+                    onTocChange={handleTocChange}
+                  />
+                </section>
+              )}
+            </div>
+          }
+          hideList
+          showSidebar={showSidebar}
+        />
+        <ImagePreview />
+        <ShortcutsHelpDialog
+          open={isShortcutsOpen}
+          onOpenChange={(open) => shortcutsHelp.set(open)}
+        />
+        <SearchModal open={isSearchOpen} onOpenChange={setIsSearchOpen} />
+        <Lightbox />
       </>
     );
   }
@@ -1318,6 +1635,66 @@ function AuthenticatedApp() {
     );
   }
 
+  // Desktop podcast mode (issue #13) - two column layout (sidebar + episode list);
+  // 列表常驻不卸载，点某集只在列表上盖一层播放页。
+  if (contentType === "podcast") {
+    return (
+      <>
+        <ThreeColumnLayout
+          sidebar={sidebarContent}
+          list={null}
+          content={
+            <div className="relative h-full min-h-0">
+              <section
+                className={cn(
+                  "h-full min-h-0",
+                  selectedEntryId && "pointer-events-none select-none",
+                )}
+                aria-hidden={selectedEntryId ? true : undefined}
+                inert={selectedEntryId ? true : undefined}
+              >
+                <PodcastList
+                  selection={selection}
+                  contentType={contentType}
+                  unreadOnly={unreadOnly}
+                  onToggleUnreadOnly={toggleUnreadOnly}
+                  onMarkAllRead={handleMarkAllRead}
+                  selectedEntryId={selectedEntryId}
+                  onSelectEntry={selectEntry}
+                  isActive={!selectedEntryId}
+                  isTablet={isTablet}
+                  onToggleSidebar={toggleSidebarVisible}
+                  sidebarVisible={sidebarVisible}
+                  onSelectFeedFromEntry={handleJumpToFeed}
+                  feedJumpBackHref={jumpBackHref}
+                  onBackFromFeedJump={handleBackFromFeedJump}
+                />
+              </section>
+
+              {selectedEntryId && (
+                <section className={cn("absolute inset-0 z-10 overflow-hidden", detailPaneBackgroundClass)}>
+                  <PodcastDetail
+                    entryId={selectedEntryId}
+                    onBack={() => selectEntry(null)}
+                    onSelectFeedFromEntry={handleJumpToFeed}
+                  />
+                </section>
+              )}
+            </div>
+          }
+          hideList
+          showSidebar={showSidebar}
+        />
+        <ImagePreview />
+        <ShortcutsHelpDialog
+          open={isShortcutsOpen}
+          onOpenChange={(open) => shortcutsHelp.set(open)}
+        />
+        <SearchModal open={isSearchOpen} onOpenChange={setIsSearchOpen} />
+      </>
+    );
+  }
+
   // Desktop video mode - two column layout (sidebar + full-width grid);
   // 列表常驻不卸载，点卡片只在网格上盖一层详情。
   if (contentType === "video") {
@@ -1344,6 +1721,7 @@ function AuthenticatedApp() {
                   onMarkAllRead={handleMarkAllRead}
                   selectedEntryId={selectedEntryId}
                   onSelectEntry={selectEntry}
+                  isActive={!selectedEntryId}
                   isTablet={isTablet}
                   onToggleSidebar={toggleSidebarVisible}
                   sidebarVisible={sidebarVisible}
@@ -1354,7 +1732,7 @@ function AuthenticatedApp() {
               </section>
 
               {selectedEntryId && (
-                <section className="absolute inset-0 z-10 overflow-hidden bg-background">
+                <section className={cn("absolute inset-0 z-10 overflow-hidden", detailPaneBackgroundClass)}>
                   <VideoDetail
                     entryId={selectedEntryId}
                     onBack={() => selectEntry(null)}
@@ -1423,9 +1801,7 @@ function AuthenticatedApp() {
         list={desktopEntryList}
         content={entryContent}
         showSidebar={showSidebar}
-        hideContent={
-          (isArticleHoverLayout || isArticleCoverLayout) && !selectedEntryId
-        }
+        hideContent={isArticleCoverLayout && !selectedEntryId}
         coverList={isArticleCoverLayout}
         /* 「向下」合列：没有第三栏，正文由列表自己接在末尾（共用一条滚动条） */
         inlineContent={isArticleInlineLayout}
@@ -1500,6 +1876,8 @@ function AppContent() {
     return (
       <>
         <AuthenticatedApp />
+        <MiniPodcastPlayer />
+        <MiniVideoPlayer />
         <UpdateChecker />
         <UpdateDetailsDialog />
       </>
@@ -1516,6 +1894,8 @@ function App() {
   const setSettingsOpen = useSettingsModalStore((state) => state.setOpen);
   const isProfileOpen = useProfileModalStore((state) => state.open);
   const setProfileOpen = useProfileModalStore((state) => state.setOpen);
+  const isOpmlImportOpen = useOpmlImportStore((state) => state.open);
+  const setOpmlImportOpen = useOpmlImportStore((state) => state.setOpen);
   // 订阅「编辑」弹窗：挂在这里（与设置弹窗平级），不挂 Sidebar 里 ——
   // 弹窗要能从第一栏、第二栏、插件视图任一处唤起，挂在 Sidebar 里就到不了别处
   //（侧栏 2026-11-25 起改为常驻挂载、不再随开关卸载，但桌面端 Sidebar 只存在于第一栏，
@@ -1532,6 +1912,8 @@ function App() {
             <UpdateNotice />
             {/* 规则编辑器：设置页/订阅右键/条目右键都靠 filter-editor-store 唤起它 */}
             <FilterEditorDialog />
+            {/* 页面内选条目模式：底部浮条常驻（已选 N 条 · 用所选预览 · 取消） */}
+            <FilterEntrySelectionBar />
             {/* 插件动作的弹窗（参数表单 / 确认）：同样必须在顶层 ——
                 右键菜单一点就卸载，挂在菜单项里的弹窗会跟着消失 */}
             <PluginActionDialog />
@@ -1546,6 +1928,10 @@ function App() {
              */}
             <SettingsModal open={isSettingsOpen} onOpenChange={setSettingsOpen} />
             <ProfileModal open={isProfileOpen} onOpenChange={setProfileOpen} />
+            <OpmlImportDialog
+              open={isOpmlImportOpen}
+              onOpenChange={setOpmlImportOpen}
+            />
             <EditFeedDialog
               feed={editingFeed}
               open={editingFeed !== null}

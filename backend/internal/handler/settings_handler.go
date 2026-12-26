@@ -18,15 +18,16 @@ import (
 // Request/Response types
 
 type aiSettingsResponse struct {
-	Provider        string         `json:"provider"`
-	APIKey          string         `json:"apiKey"`
-	BaseURL         string         `json:"baseUrl"`
-	Model           string         `json:"model"`
-	RequestOptions  map[string]any `json:"requestOptions"`
-	SummaryLanguage string         `json:"summaryLanguage"`
-	AutoTranslate   bool           `json:"autoTranslate"`
-	AutoSummary     bool           `json:"autoSummary"`
-	RateLimit       int            `json:"rateLimit"`
+	Provider          string         `json:"provider"`
+	APIKey            string         `json:"apiKey"`
+	BaseURL           string         `json:"baseUrl"`
+	Model             string         `json:"model"`
+	RequestOptions    map[string]any `json:"requestOptions"`
+	SummaryLanguage   string         `json:"summaryLanguage"`
+	AutoTranslate     bool           `json:"autoTranslate"`
+	AutoSummary       bool           `json:"autoSummary"`
+	EntryBriefEnabled bool           `json:"entryBriefEnabled"`
+	RateLimit         int            `json:"rateLimit"`
 	// TranslateChannel：旧的单值通道（兼容用，缺失时后端会从 TranslateChannels 推导）
 	TranslateChannel string `json:"translateChannel"`
 	// TranslateChannels：免费翻译通道轮询列表（顺序即轮询顺序）；为空 = 翻译直接走模型
@@ -37,26 +38,31 @@ type aiSettingsResponse struct {
 	UseProxy         bool                       `json:"useProxy"`
 	Providers        []service.AIProviderConfig `json:"providers"`
 	ActiveProviderID string                     `json:"activeProviderId"`
-	// 分场景模型覆盖（50 批 1.2）：空 = 跟随当前使用；provider:<id> / free（仅翻译）
+	// 分场景模型覆盖（50 批 1.2）：空 = 跟随当前使用；provider:<id> / free（翻译/摘要）/ local（仅摘要）
 	SceneTranslate  string `json:"sceneTranslate"`
 	SceneSummary    string `json:"sceneSummary"`
 	SceneAutomation string `json:"sceneAutomation"`
 	// SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。
 	SceneQuality string `json:"sceneQuality"`
+	// SceneRecommendProfile：推荐 · 画像生成场景。普通聊天补全提供商；空 = 跟随当前使用。
+	SceneRecommendProfile string `json:"sceneRecommendProfile"`
+	// SceneRecommendJudge：推荐 · 阅读判定场景。仅 TypeSafe（jev）；空 = 不判定。
+	SceneRecommendJudge string `json:"sceneRecommendJudge"`
 	// QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。
 	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
 
 type aiSettingsRequest struct {
-	Provider        string         `json:"provider"`
-	APIKey          string         `json:"apiKey"`
-	BaseURL         string         `json:"baseUrl"`
-	Model           string         `json:"model"`
-	RequestOptions  map[string]any `json:"requestOptions"`
-	SummaryLanguage string         `json:"summaryLanguage"`
-	AutoTranslate   bool           `json:"autoTranslate"`
-	AutoSummary     bool           `json:"autoSummary"`
-	RateLimit       int            `json:"rateLimit"`
+	Provider          string         `json:"provider"`
+	APIKey            string         `json:"apiKey"`
+	BaseURL           string         `json:"baseUrl"`
+	Model             string         `json:"model"`
+	RequestOptions    map[string]any `json:"requestOptions"`
+	SummaryLanguage   string         `json:"summaryLanguage"`
+	AutoTranslate     bool           `json:"autoTranslate"`
+	AutoSummary       bool           `json:"autoSummary"`
+	EntryBriefEnabled bool           `json:"entryBriefEnabled"`
+	RateLimit         int            `json:"rateLimit"`
 	// TranslateChannel：旧的单值通道（兼容用，缺失时后端会从 TranslateChannels 推导）
 	TranslateChannel string `json:"translateChannel"`
 	// TranslateChannels：免费翻译通道轮询列表（顺序即轮询顺序）；为空 = 翻译直接走模型
@@ -67,12 +73,16 @@ type aiSettingsRequest struct {
 	UseProxy         *bool                      `json:"useProxy"`
 	Providers        []service.AIProviderConfig `json:"providers"`
 	ActiveProviderID string                     `json:"activeProviderId"`
-	// 分场景模型覆盖（50 批 1.2）：空 = 跟随当前使用；provider:<id> / free（仅翻译）
+	// 分场景模型覆盖（50 批 1.2）：空 = 跟随当前使用；provider:<id> / free（翻译/摘要）/ local（仅摘要）
 	SceneTranslate  string `json:"sceneTranslate"`
 	SceneSummary    string `json:"sceneSummary"`
 	SceneAutomation string `json:"sceneAutomation"`
 	// SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。
 	SceneQuality string `json:"sceneQuality"`
+	// SceneRecommendProfile：推荐 · 画像生成场景（普通聊天补全）；空 = 跟随当前使用。
+	SceneRecommendProfile string `json:"sceneRecommendProfile"`
+	// SceneRecommendJudge：推荐 · 阅读判定场景（仅 TypeSafe）；空 = 不判定。
+	SceneRecommendJudge string `json:"sceneRecommendJudge"`
 	// QualityRescoreOnFullText：获取全文后是否重打分（issue #12 阶段三），默认 true。
 	QualityRescoreOnFullText bool `json:"qualityRescoreOnFullText"`
 }
@@ -289,6 +299,7 @@ func (h *SettingsHandler) GetAISettings(c echo.Context) error {
 		SummaryLanguage:   settings.SummaryLanguage,
 		AutoTranslate:     settings.AutoTranslate,
 		AutoSummary:       settings.AutoSummary,
+		EntryBriefEnabled: settings.EntryBriefEnabled,
 		RateLimit:         settings.RateLimit,
 		TranslateChannel:  settings.TranslateChannel,
 		TranslateChannels: settings.TranslateChannels,
@@ -298,10 +309,12 @@ func (h *SettingsHandler) GetAISettings(c echo.Context) error {
 		Providers:        settings.Providers,
 		ActiveProviderID: settings.ActiveProviderID,
 
-		SceneTranslate:  settings.SceneTranslate,
-		SceneSummary:    settings.SceneSummary,
-		SceneAutomation: settings.SceneAutomation,
-		SceneQuality:    settings.SceneQuality,
+		SceneTranslate:        settings.SceneTranslate,
+		SceneSummary:          settings.SceneSummary,
+		SceneAutomation:       settings.SceneAutomation,
+		SceneQuality:          settings.SceneQuality,
+		SceneRecommendProfile: settings.SceneRecommendProfile,
+		SceneRecommendJudge:   settings.SceneRecommendJudge,
 
 		QualityRescoreOnFullText: settings.QualityRescoreOnFullText,
 	})
@@ -371,6 +384,7 @@ func (h *SettingsHandler) UpdateAISettings(c echo.Context) error {
 		SummaryLanguage:          req.SummaryLanguage,
 		AutoTranslate:            req.AutoTranslate,
 		AutoSummary:              req.AutoSummary,
+		EntryBriefEnabled:        req.EntryBriefEnabled,
 		RateLimit:                req.RateLimit,
 		TranslateChannel:         req.TranslateChannel,
 		TranslateChannels:        req.TranslateChannels,
@@ -378,6 +392,8 @@ func (h *SettingsHandler) UpdateAISettings(c echo.Context) error {
 		SceneSummary:             req.SceneSummary,
 		SceneAutomation:          req.SceneAutomation,
 		SceneQuality:             req.SceneQuality,
+		SceneRecommendProfile:    req.SceneRecommendProfile,
+		SceneRecommendJudge:      req.SceneRecommendJudge,
 		QualityRescoreOnFullText: req.QualityRescoreOnFullText,
 		FallbackToModel:          req.FallbackToModel,
 		UseProxy:                 useProxy,

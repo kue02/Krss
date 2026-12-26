@@ -8,7 +8,6 @@ import {
 } from "react";
 import { Reorder } from "framer-motion";
 import { useTranslation } from "react-i18next";
-import { useQueryClient } from "@tanstack/react-query";
 import {
   useTheme,
   getThemeOptions,
@@ -20,7 +19,6 @@ import {
   setUISetting,
   useUISettingActions,
   useUISettingKey,
-  resolveGridStyle,
   resolvePictureLayout,
   resolveExperimentalLayoutVisibility,
   type ArticleLayout,
@@ -29,26 +27,47 @@ import {
   type QuoteStyle,
   type SidebarFeedAppearance,
   type UnreadStyle,
-  type RadiusPreset,
+  type ViewSwitcherStyle,
+  type ViewSwitcherOverflow,
+  UI_SCALE_MIN,
+  UI_SCALE_MAX,
+  UI_SCALE_PRESETS,
+  normalizeUiScale,
+  normalizeComponentRadius,
+  COMPONENT_RADIUS_MIN,
+  COMPONENT_RADIUS_MAX,
+  COMPONENT_RADIUS_DEFAULT,
 } from "@/hooks/useUISettings";
-import { useScrollReadSetting, type ScrollReadPerViewChoice } from "@/hooks/useScrollReadSetting";
+import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
+import { READ_DECISION_OPTIONS, type ReadDecision } from "@/lib/read-decision";
 import { AccentColorPicker } from "@/components/settings/tabs/AccentColorPicker";
 import { UnreadBadgeCustomizer } from "@/components/settings/tabs/UnreadBadgeCustomizer";
-import { EntryToolbarSettings } from "@/components/settings/tabs/EntryToolbarSettings";
 import { FontManagerDialog } from "@/components/settings/FontManagerDialog";
+import { FontPairSelector } from "@/components/settings/FontPairSelector";
 import { ReadingAppearancePreviewCard } from "@/components/settings/ReadingAppearancePreviewCard";
-import { InfoHint } from "@/components/settings/settings-primitives";
+import {
+  InfoHint,
+  SettingsSubTabsLayout,
+} from "@/components/settings/settings-primitives";
 import { isLongHint } from "@/components/settings/hint-length";
 import type {
-  TimelineCollapse,
   TimelineGranularity,
   TimelineTimeBasis,
 } from "@/lib/timeline-model";
-import { updateAppearanceSettings } from "@/api";
-import { listImportedThemes, removeImportedTheme } from "@/themes/imported-themes";
+import {
+  listImportedThemes,
+  removeImportedTheme,
+} from "@/themes/imported-themes";
 import { cn } from "@/lib/utils";
 import { AreaMount } from "@/plugins/AreaHost";
-import { AlertDialog, Button, Input } from "@heroui/react";
+import {
+  AlertDialog,
+  Button,
+  Input,
+  Label,
+  NumberField,
+  Slider,
+} from "@heroui/react";
 import { FeedAvatar } from "@/components/ui/feed-avatar";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { ArticlePaneFrame } from "@/lib/article-pane-style";
@@ -62,10 +81,13 @@ import { Select } from "@/components/ui/select";
 import {
   ArrowUpDown,
   Check,
+  ChevronLeft,
+  ChevronRight,
+  Globe,
   LayoutGrid,
   Palette,
-  PanelTop,
   Shapes,
+  SlidersHorizontal,
   Smartphone,
   Type,
   X,
@@ -77,15 +99,26 @@ import {
   EyeOffIcon,
   SocialIcon,
   VideoIcon,
+  HeadphonesIcon,
+  BookmarkIcon,
 } from "@/components/ui/icons";
-import type { ContentType } from "@/types/api";
+import type { ListViewType } from "@/types/api";
+import type { AppearanceViewType } from "@/types/settings";
+import { recommendedMeta } from "@/lib/content-type-meta";
+import { useAppearanceViewOrder } from "./useAppearanceViewOrder";
 
-const defaultContentTypes: ContentType[] = [
+/** 外观页的三个子标签（设置页精简第二批）：主题 / 阅读 / 视图 */
+type AppearanceSubTab = "theme" | "reading" | "views";
+
+/** 「按视图设置」分段条的固定顺序（与 audit 表一致） */
+const APPEARANCE_VIEW_TAB_ORDER: ListViewType[] = [
+  "recommended",
   "article",
   "picture",
   "notification",
   "social",
   "video",
+  "podcast",
 ];
 
 /** 色块上的骨架条该用深色还是浅色（按底色亮度判断） */
@@ -289,6 +322,9 @@ function SettingRow({
   disabled = false,
   hint,
   hintMode = "auto",
+  controlClassName,
+  rowClassName,
+  labelClassName,
 }: {
   label: string;
   children: ReactNode;
@@ -297,6 +333,12 @@ function SettingRow({
   hint?: string;
   /** hint 呈现方式：auto=按长度（长说明转问号 Tooltip），inline=始终内联，tooltip=始终问号 */
   hintMode?: "auto" | "inline" | "tooltip";
+  /** 右侧控件包裹层附加类名（如窄屏时允许换行/收缩） */
+  controlClassName?: string;
+  /** 设置行根节点附加类名（如多行控件时顶部对齐） */
+  rowClassName?: string;
+  /** 左侧标签包裹层附加类名（如与多行控件首行对齐） */
+  labelClassName?: string;
 }) {
   const showHintTooltip =
     !!hint &&
@@ -309,10 +351,11 @@ function SettingRow({
       className={cn(
         "flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 py-2.5",
         disabled && "opacity-60",
+        rowClassName,
       )}
       aria-disabled={disabled || undefined}
     >
-      <div className="text-sm text-foreground">
+      <div className={cn("text-sm text-foreground", labelClassName)}>
         {label}
         {showHintTooltip && (
           <InfoHint className="-ml-0.5 align-middle" text={hint!} />
@@ -325,6 +368,7 @@ function SettingRow({
         className={cn(
           "flex items-center gap-2",
           disabled && "pointer-events-none",
+          controlClassName,
         )}
       >
         {children}
@@ -332,6 +376,14 @@ function SettingRow({
     </div>
   );
 }
+
+/** 形状 · 圆角基准滑杆刻度（0 / 8 默认 / 16 / 24px） */
+const COMPONENT_RADIUS_MARKS = [
+  COMPONENT_RADIUS_MIN,
+  COMPONENT_RADIUS_DEFAULT,
+  16,
+  COMPONENT_RADIUS_MAX,
+] as const;
 
 export function AppearanceSettings() {
   const { t } = useTranslation();
@@ -343,6 +395,15 @@ export function AppearanceSettings() {
     darkTheme,
     setDarkTheme,
   } = useTheme();
+  // 第二批：外观拆成三个子标签；按视图设置一次只显示一个视图面板
+  const [subTab, setSubTab] = useState<AppearanceSubTab>("theme");
+  const [activeView, setActiveView] = useState<ListViewType>("article");
+  // 「更多细节」只记录当前展开的是哪个视图（切换视图自动收起）
+  const [detailsOpenView, setDetailsOpenView] = useState<ListViewType | null>(
+    null,
+  );
+  // 移动端样式折叠卡默认收起
+  const [mobileStylesOpen, setMobileStylesOpen] = useState(false);
   // 待删除的导入主题 id（null = 未弹出确认框）；用受控 AlertDialog 代替 window.confirm。
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   // 主题库变化（插件导入 / 本页删除 / 远端覆盖）后自增，触发下面 options 重新读取 localStorage。
@@ -373,54 +434,49 @@ export function AppearanceSettings() {
     },
     [darkTheme, lightTheme, setDarkTheme, setLightTheme],
   );
-  const queryClient = useQueryClient();
   const cardImageSize = useUISettingKey("cardImageSize");
   const cardPreviewLines = useUISettingKey("cardPreviewLines");
   const [fontManagerOpen, setFontManagerOpen] = useState(false);
   const fetchReadableByView = useUISettingKey("fetchReadableByView");
-  // 进视口预载（用户 2026-10-10 原话）：条目进列表视口就后台预载正文 / 摘要 / 翻译
-  const entryPrefetch = useUISettingKey("entryPrefetch") !== false;
-  const entryPrefetchConcurrency =
-    useUISettingKey("entryPrefetchConcurrency") ?? 3;
+  // 进视口预载恒开、并发固定 5（两项设置均已移除）
   const expandLongByView = useUISettingKey("expandLongByView");
-  const reduceMotion = useUISettingKey("reduceMotion");
   const mobileSidebarShowViews = useUISettingKey("mobileSidebarShowViews");
   const mobileEntryMenuPlacement = useUISettingKey("mobileEntryMenuPlacement");
   const mobileSwipeActionStyle = useUISettingKey("mobileSwipeActionStyle");
-  const showLineNumbers = useUISettingKey("showLineNumbers");
   const uiScale = useUISettingKey("uiScale");
+  const uiFontFamily = (useUISettingKey("uiFontFamily") as string) ?? "";
+  const uiFontFamilyCjk = useUISettingKey("uiFontFamilyCjk") as
+    | string
+    | undefined;
   const quoteStyle = useUISettingKey("quoteStyle");
-  const componentRadius = useUISettingKey("componentRadius");
-  const fieldRadius = useUISettingKey("fieldRadius");
-  const iconRadius = useUISettingKey("iconRadius");
+  const componentRadiusRaw = useUISettingKey("componentRadius");
+  const componentRadius = normalizeComponentRadius(componentRadiusRaw);
   const unreadStyle = useUISettingKey("unreadStyle");
   const sidebarFeedAppearance = useUISettingKey("sidebarFeedAppearance");
-  // 2026-10-09 改法 A：按视图「滚动标已读」合并成一行四档 —— 四档的读写都收在 hook 里
-  const { perViewChoice: scrollReadPerViewChoice, setPerViewChoice } =
-    useScrollReadSetting();
-  // 第十五批：通知视图时间线的两个按视图设置（粒度 / 折叠行数）+ 窄栏合一栏
+  const viewSwitcherStyle = useUISettingKey("viewSwitcherStyle");
+  const viewSwitcherOverflow = useUISettingKey("viewSwitcherOverflow");
+  // 第三栏（正文栏）白色卡片底：默认开 = 现状；关掉透明、透出页面底色
+  const contentPanelBackground = useUISettingKey("contentPanelBackground");
+  // 头部「已读」按钮左键执行哪个动作：all=全部标记已读（默认）/ above=可视区域以上标为已读
+  const markReadAction = useUISettingKey("markReadAction");
+  // 按视图「已读判定」：每个视图单独选择，通用开关与「跟随通用」已移除
+  const { getDecision: readDecisionFor, setDecision: setReadDecision } =
+    useReadDecisionSetting();
+  // 第十五批：通知视图时间线的按视图设置（粒度）+ 窄栏合一栏
   const timelineGranularityByView = useUISettingKey("timelineGranularityByView");
-  const timelineCollapseByView = useUISettingKey("timelineCollapseByView");
   // 26-2：通知视图时间线的时间基准（发布时间 / 抓取时间）
   const timelineTimeBasisByView = useUISettingKey("timelineTimeBasisByView");
   const timelineSingleSideByView = useUISettingKey("timelineSingleSideByView");
   const notificationLayout = useUISettingKey("notificationLayout");
   const {
     setFetchReadableForView,
-    setEntryPrefetch,
-    setEntryPrefetchConcurrency,
     setExpandLongForView,
-    setReduceMotion,
-    setShowLineNumbers,
     setUiScale,
     setQuoteStyle,
     setComponentRadius,
-    setFieldRadius,
-    setIconRadius,
     setUnreadStyle,
     setSidebarFeedAppearance,
     setTimelineGranularityForView,
-    setTimelineCollapseForView,
     setTimelineTimeBasisForView,
     setTimelineSingleSideForView,
     setCardImageSize,
@@ -434,7 +490,6 @@ export function AppearanceSettings() {
     setArticleQuickActionMode,
     setArticleMobileFullTitle,
     setHoverImageSize,
-    setGridStyle,
   } = useUISettingActions();
   const { data: appearanceSettings } = useAppearanceSettings();
   const pictureLayout = useUISettingKey("pictureLayout");
@@ -446,8 +501,6 @@ export function AppearanceSettings() {
   const expVisibility = resolveExperimentalLayoutVisibility({
     experimentalFeaturesEnabled: useUISettingKey("experimentalFeaturesEnabled"),
     experimentalPictureHover: useUISettingKey("experimentalPictureHover"),
-    experimentalPictureWall: useUISettingKey("experimentalPictureWall"),
-    experimentalArticleHover: useUISettingKey("experimentalArticleHover"),
     experimentalArticleRows: useUISettingKey("experimentalArticleRows"),
   });
   const hoverRowHeight = useUISettingKey("hoverRowHeight");
@@ -471,7 +524,8 @@ export function AppearanceSettings() {
     hSwipe: hoverMultiImageSetting?.hSwipe ?? false,
   };
   const resolvedPictureLayout = resolvePictureLayout(pictureLayout);
-  const gridStyle = resolveGridStyle(pictureLayout, useUISettingKey("gridStyle"));
+  /** 图片视图「多图叠加」：开 = 多图条目叠成一摞；关 = 每条图片逐张铺进瀑布流 */
+  const pictureMultiStack = useUISettingKey("pictureMultiStack");
   /** 29-1：通知视图正文放哪儿（false = 卡片内现状 / true = 悬停浮块） */
   const notificationBodyOnHoverRaw = useUISettingKey("notificationBodyOnHover");
   const notificationBodyOnHover = notificationBodyOnHoverRaw ?? false;
@@ -545,89 +599,100 @@ export function AppearanceSettings() {
     [t],
   );
 
-  const enabledContentTypes = useMemo(() => {
-    const current = appearanceSettings?.contentTypes;
-    if (!current || current.length === 0) return defaultContentTypes;
-    return current.filter(
-      (item) =>
-        item === "article" ||
-        item === "picture" ||
-        item === "notification" ||
-        item === "social" ||
-        item === "video",
-    );
-  }, [appearanceSettings]);
+  const {
+    orderedTypes,
+    disabledContentTypes,
+    handleReorder,
+    handleRemoveType,
+    handleAddType,
+  } = useAppearanceViewOrder(appearanceSettings);
 
-  const disabledContentTypes = useMemo(() => {
-    return defaultContentTypes.filter(
-      (type) => !enabledContentTypes.includes(type),
-    );
-  }, [enabledContentTypes]);
-
-  const [orderedTypes, setOrderedTypes] =
-    useState<ContentType[]>(enabledContentTypes);
-
-  useEffect(() => {
-    setOrderedTypes(enabledContentTypes);
-  }, [enabledContentTypes]);
-
-  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const saveContentTypes = useCallback(
-    (nextTypes: ContentType[]) => {
-      if (nextTypes.length === 0) return;
-      if (saveTimeoutRef.current) {
-        clearTimeout(saveTimeoutRef.current);
-      }
-      saveTimeoutRef.current = setTimeout(async () => {
-        try {
-          await updateAppearanceSettings({ contentTypes: nextTypes });
-          queryClient.invalidateQueries({ queryKey: ["appearanceSettings"] });
-        } catch {
-          // ignore
-        }
-      }, 150);
-    },
-    [queryClient],
-  );
-
-  useEffect(() => {
-    return () => {
-      if (saveTimeoutRef.current) {
-        clearTimeout(saveTimeoutRef.current);
-      }
-    };
+  // 分类 chips 单行横滑轨道：非交互方向箭头（仅可滚动方向显示，滚动 / 尺寸变化实时更新）。
+  // 轨道在弹层里，弹层关闭时 DOM 不存在；用 callback ref 把节点存进 state，挂载 / 卸载都能触发重新绑定监听。
+  const [categoryListEl, setCategoryListEl] = useState<HTMLDivElement | null>(null);
+  const categoryListRef = useCallback((el: HTMLDivElement | null) => {
+    setCategoryListEl(el);
   }, []);
+  const [categoryScroll, setCategoryScroll] = useState({
+    left: false,
+    right: false,
+  });
+  useEffect(() => {
+    const el = categoryListEl;
+    if (!el) return;
+    const update = () => {
+      const max = el.scrollWidth - el.clientWidth;
+      setCategoryScroll({
+        left: el.scrollLeft > 1,
+        right: el.scrollLeft < max - 1,
+      });
+    };
+    update();
+    el.addEventListener("scroll", update);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(update);
+      ro.observe(el);
+    }
+    return () => {
+      el.removeEventListener("scroll", update);
+      ro?.disconnect();
+    };
+  }, [categoryListEl, orderedTypes.length]);
 
-  const handleRemoveType = useCallback(
-    (type: ContentType) => {
-      if (orderedTypes.length <= 1) return;
-      const nextTypes = orderedTypes.filter((item) => item !== type);
-      setOrderedTypes(nextTypes);
-      saveContentTypes(nextTypes);
-    },
-    [orderedTypes, saveContentTypes],
-  );
+  /**
+   * 当前视图的「更多细节」行数（按当前布局下真实出现的细分项计算）。
+   * 文章 / 图片的细分项受布局开关控制（与原先堆叠卡片的显示条件保持一致），
+   * 只有当前布局下有可展开项时才显示「更多细节」入口。
+   */
+  const viewDetailsCount = useMemo(() => {
+    switch (activeView) {
+      case "notification":
+        return 2;
+      case "article": {
+        const base = 1 + (articlePushDirection !== "down" ? 1 : 0);
+        if (articleLayout === "list") return base + 2;
+        if (articleLayout === "inoreader") return base + 4;
+        return base;
+      }
+      case "picture": {
+        const hoverSize =
+          resolvedPictureLayout === "hover"
+            ? 2
+            : 0;
+        const hoverMulti = pictureLayout === "hover" ? 3 : 0;
+        return hoverSize + hoverMulti;
+      }
+      case "video":
+        return videoLayout !== "list" ? 1 : 0;
+      default:
+        return 0;
+    }
+  }, [
+    activeView,
+    articleLayout,
+    articlePushDirection,
+    pictureLayout,
+    resolvedPictureLayout,
+    videoLayout,
+  ]);
+  const detailsOpen = detailsOpenView === activeView;
+  const detailsSummaryKey =
+    activeView === "notification"
+      ? "appearance_view.details_summary_notification"
+      : activeView === "article"
+        ? "appearance_view.details_summary_article"
+        : activeView === "picture"
+          ? "appearance_view.details_summary_picture"
+          : activeView === "video"
+            ? "appearance_view.details_summary_video"
+            : null;
 
-  const handleAddType = useCallback(
-    (type: ContentType) => {
-      const nextTypes = [...orderedTypes, type];
-      setOrderedTypes(nextTypes);
-      saveContentTypes(nextTypes);
-    },
-    [orderedTypes, saveContentTypes],
-  );
 
-  const handleReorder = useCallback(
-    (nextTypes: ContentType[]) => {
-      setOrderedTypes(nextTypes);
-      saveContentTypes(nextTypes);
-    },
-    [saveContentTypes],
-  );
+  const RecommendedIcon = recommendedMeta.icon;
 
   const contentTypeMeta: Record<
-    ContentType,
+    AppearanceViewType,
     { label: string; icon: ReactNode }
   > = useMemo(
     () => ({
@@ -651,39 +716,53 @@ export function AppearanceSettings() {
         label: t("content_type.video"),
         icon: <VideoIcon className="size-4" />,
       },
+      podcast: {
+        label: t("content_type.podcast"),
+        icon: <HeadphonesIcon className="size-4" />,
+      },
+      favorites: {
+        label: t("content_type.favorites"),
+        icon: <BookmarkIcon className="size-4" />,
+      },
+      recommended: {
+        label: t(recommendedMeta.labelKey),
+        icon: <RecommendedIcon className="size-4" />,
+      },
     }),
-    [t],
+    [t, RecommendedIcon],
   );
 
-  /**
-   * 18 批：圆角档位 —— **三个旋钮共用同一套刻度**，值照 HeroUI 官方刻度
-   * （`--radius`: .5rem ⇒ 直角 0 / XS 2 / SM 4 / 默认 8 / LG 10 / XL 12 / 全圆）。
-   * 只有「默认档」的文案各自不同：组件圆角默认 = 出厂 8px；表单圆角默认 = 跟随组件（×1.5）；
-   * 订阅图标默认 = 跟随组件（各处既有的 3/4px，12-18 用户要求与组件分开设）。
-   */
-  const radiusScale = [
-    { value: "none", label: t("appearance_shape.radius_none") },
-    { value: "xs", label: t("appearance_shape.radius_xs") },
-    { value: "sm", label: t("appearance_shape.radius_sm") },
-    { value: "lg", label: t("appearance_shape.radius_lg") },
-    { value: "xl", label: t("appearance_shape.radius_xl") },
-    { value: "full", label: t("appearance_shape.radius_full") },
-  ];
-  const componentRadiusOptions = [
-    { value: "default", label: t("appearance_shape.radius_default_component") },
-    ...radiusScale,
-  ];
-  const fieldRadiusOptions = [
-    { value: "default", label: t("appearance_shape.radius_default_field") },
-    ...radiusScale,
-  ];
-  const iconRadiusOptions = [
-    { value: "default", label: t("appearance_shape.radius_default_icon") },
-    ...radiusScale,
-  ];
+  const subtabsBodyRef = useRef<HTMLDivElement>(null);
 
   return (
-    <div className="space-y-5">
+    <>
+      {/* 第二批：外观拆成 主题 / 阅读 / 视图 三个子标签，顶部全宽分段切换。
+          子标签条固定在滚动区外（草图 B：subtabs-wrap + s-body），绝不覆盖下面的设置卡。 */}
+      <SettingsSubTabsLayout
+        tabsTestId="appearance-subtabs"
+        bodyTestId="appearance-subtabs-body"
+        bodyClassName="space-y-4"
+        bodyRef={subtabsBodyRef}
+        tabs={
+          <SegmentedControl
+            fullWidth
+            value={subTab}
+            onValueChange={(value) => {
+              setSubTab(value as AppearanceSubTab);
+              // 换子标签回到顶部，避免停在上一个子页的滚动位置。
+              if (subtabsBodyRef.current) subtabsBodyRef.current.scrollTop = 0;
+            }}
+            options={[
+              { value: "theme", label: t("appearance_tabs.theme") },
+              { value: "reading", label: t("appearance_tabs.reading") },
+              { value: "views", label: t("appearance_tabs.views") },
+            ]}
+          />
+        }
+      >
+
+      {subTab === "theme" && (
+        <>
       {/* 主题：模式 + 配色合并成一块（2026-09-17 用户要求整理）。
           原先「主题」（跟随系统/浅色/深色）与「配色主题」（亮色配色/暗色配色）并排摆、
           都用「亮/暗」字眼，看着像同一个东西设置了两遍；现在同一张卡片里说明：
@@ -736,40 +815,120 @@ export function AppearanceSettings() {
           </SettingRow>
         </div>
       </SectionCard>
-      <AlertDialog>
-        <AlertDialog.Backdrop
-          isOpen={pendingDeleteId !== null}
-          onOpenChange={(open) => {
-            if (!open) setPendingDeleteId(null);
-          }}
-        >
-          <AlertDialog.Container>
-            <AlertDialog.Dialog>
-              <AlertDialog.Header>
-                <AlertDialog.Icon status="danger" />
-                <AlertDialog.Heading>{t("theme.import.delete_title")}</AlertDialog.Heading>
-              </AlertDialog.Header>
-              <AlertDialog.Body>{t("theme.import.delete_confirm")}</AlertDialog.Body>
-              <AlertDialog.Footer>
-                <Button variant="ghost" onPress={() => setPendingDeleteId(null)}>
-                  {t("theme.import.cancel")}
-                </Button>
-                <Button
-                  variant="danger"
-                  onPress={() => {
-                    if (pendingDeleteId) handleDeleteImportedTheme(pendingDeleteId);
-                    setPendingDeleteId(null);
-                  }}
+      {/* 形状 —— 圆角（第五批 J 项三合一重做：0–24px 可拖拽滑杆，默认 8px 保持旧版默认观感） */}
+      <SectionCard
+        icon={<Shapes className="size-4" strokeWidth={1.75} />}
+        title={t("appearance_shape.title")}
+        description={t("appearance_shape.description")}
+        descriptionMode="inline"
+      >
+        <div className="divide-y divide-border/50">
+          <SettingRow
+            label={t("appearance_shape.radius")}
+            controlClassName="w-full sm:w-72"
+          >
+            <div className="flex w-full items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <Slider
+                  className="w-full"
+                  minValue={COMPONENT_RADIUS_MIN}
+                  maxValue={COMPONENT_RADIUS_MAX}
+                  step={1}
+                  value={componentRadius}
+                  onChange={(value) =>
+                    setComponentRadius(
+                      Array.isArray(value) ? (value[0] ?? componentRadius) : value,
+                    )
+                  }
+                  aria-label={t("appearance_shape.radius")}
                 >
-                  {t("theme.import.delete")}
-                </Button>
-              </AlertDialog.Footer>
-              <AlertDialog.CloseTrigger />
-            </AlertDialog.Dialog>
-          </AlertDialog.Container>
-        </AlertDialog.Backdrop>
-      </AlertDialog>
+                  {/* HeroUI v3 的 Slider 必须自己挂 Track/Fill/Thumb，只写 props 会渲染成空轨道 */}
+                  <Slider.Track>
+                    <Slider.Fill />
+                    <Slider.Thumb />
+                  </Slider.Track>
+                </Slider>
+                <div
+                  aria-hidden
+                  data-testid="appearance-radius-scale"
+                  className="mt-0.5 flex justify-between px-1 text-[10px] tabular-nums text-muted-foreground"
+                >
+                  {COMPONENT_RADIUS_MARKS.map((mark) => (
+                    <span key={mark}>{mark}</span>
+                  ))}
+                </div>
+              </div>
+              <span className="w-10 shrink-0 pt-0.5 text-right text-xs tabular-nums text-muted-foreground">
+                {componentRadius}px
+              </span>
+            </div>
+          </SettingRow>
+        </div>
 
+        {/*
+          实时预览（照 HeroUI 主题页那套）：旋钮写的是 CSS 变量（--radius / --field-radius /
+          --ui-icon-radius），所以这里**不需要任何联动代码** —— 档位一切，下面这几个现成组件当场跟着变。
+          预览是只读的（不可点、不进 Tab 序），点它不会改任何设置。
+        */}
+        <div className="relative mt-3 overflow-hidden rounded-2xl border border-border/60 bg-secondary/20 p-3">
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 opacity-60 [background-image:radial-gradient(circle_at_1px_1px,var(--border)_1px,transparent_0)] [background-size:14px_14px]"
+          />
+          <div className="relative">
+          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <div className="text-xs font-medium">
+              {t("appearance_shape.preview_title")}
+            </div>
+            <div className="text-[11px] text-muted-foreground">
+              {t("appearance_shape.preview_hint")}
+            </div>
+          </div>
+          <div inert className="flex select-none flex-wrap items-center gap-3">
+            <Button size="sm" excludeFromTabOrder>
+              {t("appearance_shape.preview_button")}
+            </Button>
+            <Input
+              className="w-28"
+              placeholder={t("appearance_shape.preview_input")}
+              tabIndex={-1}
+              readOnly
+            />
+            <Select
+              className="w-24 shrink-0"
+              ariaLabel={t("appearance_shape.preview_select")}
+              value="preview"
+              onChange={() => {}}
+              options={[
+                { value: "preview", label: t("appearance_shape.preview_select") },
+              ]}
+            />
+            {/* 卡片照 HeroUI card.css 的原生规则 `min(32px, var(--radius-3xl))`：
+                基准 8px → 24px（旧版默认观感），12px 起随基准拉大但封顶 32px */}
+            <div
+              className="border border-border bg-card px-3 py-2 text-xs"
+              style={{ borderRadius: "min(32px, var(--radius-3xl))" }}
+            >
+              {t("appearance_shape.preview_card")}
+            </div>
+            <span
+              title={t("appearance_shape.preview_icon")}
+              className="flex items-center gap-1.5"
+            >
+              {/* 两个都是真实抓下来的 favicon（一次性从现有源里挑的样本，已打包进前端）：
+                  左边本身是圆形 logo、右边本身是方形 —— 真实图标就长这样，比兜底的 RSS 图标好认 */}
+              <FeedAvatar src="/preview-icons/feed-round.png" size={20} />
+              <FeedAvatar src="/preview-icons/feed-square.png" size={20} />
+            </span>
+          </div>
+          </div>
+        </div>
+      </SectionCard>
+        </>
+      )}
+
+      {subTab === "reading" && (
+        <>
       {/* 阅读与列表（对齐 Nextflux 的 Appearance / Readability）
           21 批之后这一节不再只是本机偏好：全部随服务端同步（只有「界面字号」按设备各存一套），
           所以原来那行「仅保存在本机（换设备不影响）」已经不准，已删掉。 */}
@@ -802,18 +961,63 @@ export function AppearanceSettings() {
           >
             <ReadingAppearancePreviewCard />
           </SettingRow>
-          <SettingRow label={t("appearance_reading.ui_scale")}>
-            <SegmentedControl
-              className="shrink-0"
-              value={String(uiScale)}
-              onValueChange={(value) => setUiScale(Number(value))}
-              options={[
-                { value: "0.9", label: t("appearance_reading.ui_scale_small") },
-                { value: "1", label: t("appearance_reading.ui_scale_default") },
-                { value: "1.1", label: t("appearance_reading.ui_scale_large") },
-                { value: "1.25", label: t("appearance_reading.ui_scale_xl") },
-              ]}
-            />
+          <SettingRow
+            label={t("appearance_reading.ui_scale")}
+            hint={t("appearance_reading.ui_scale_hint")}
+            controlClassName="min-w-0 max-w-full"
+          >
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <SegmentedControl
+                className="shrink-0"
+                value={String(uiScale)}
+                onValueChange={(value) => setUiScale(Number(value))}
+                options={UI_SCALE_PRESETS.map((scale) => ({
+                  value: String(scale),
+                  label: `${Math.round(scale * 100)}%`,
+                }))}
+              />
+              <NumberField
+                className="w-40 shrink-0"
+                value={normalizeUiScale(uiScale)}
+                minValue={UI_SCALE_MIN}
+                maxValue={UI_SCALE_MAX}
+                step={0.05}
+                formatOptions={{ style: "percent" }}
+                onChange={(value) => {
+                  if (Number.isFinite(value)) setUiScale(value);
+                }}
+              >
+                <Label className="sr-only">
+                  {t("appearance_reading.ui_scale_custom")}
+                </Label>
+                <NumberField.Group>
+                  <NumberField.DecrementButton />
+                  <NumberField.Input />
+                  <NumberField.IncrementButton />
+                </NumberField.Group>
+              </NumberField>
+            </div>
+          </SettingRow>
+          <SettingRow
+            label={t("appearance_reading.ui_font")}
+            hint={t("appearance_reading.ui_font_hint")}
+            controlClassName="w-full min-w-0 max-w-full flex-wrap sm:w-auto sm:flex-1 sm:justify-end"
+            rowClassName="sm:items-start"
+            labelClassName="sm:flex sm:h-9 sm:items-center"
+          >
+            <div className="flex w-full min-w-0 sm:w-auto">
+              <FontPairSelector
+                variant="inline"
+                value={{
+                  fontFamily: uiFontFamily,
+                  fontFamilyCjk: uiFontFamilyCjk,
+                }}
+                onChange={(next) => {
+                  setUISetting("uiFontFamily", next.fontFamily);
+                  setUISetting("uiFontFamilyCjk", next.fontFamilyCjk);
+                }}
+              />
+            </div>
           </SettingRow>
         </div>
 
@@ -835,6 +1039,22 @@ export function AppearanceSettings() {
                   value: "name_and_site",
                   label: t("appearance_reading.sidebar_feed_name_and_site"),
                 },
+              ]}
+            />
+          </SettingRow>
+          <SettingRow
+            label={t("appearance_reading.content_panel_background")}
+            hint={t("appearance_reading.content_panel_background_hint")}
+          >
+            <SegmentedControl
+              className="shrink-0"
+              value={contentPanelBackground ? "on" : "off"}
+              onValueChange={(value) =>
+                setUISetting("contentPanelBackground", value === "on")
+              }
+              options={[
+                { value: "off", label: t("appearance_view.off") },
+                { value: "on", label: t("appearance_view.on") },
               ]}
             />
           </SettingRow>
@@ -876,79 +1096,48 @@ export function AppearanceSettings() {
               ]}
             />
           </SettingRow>
-          <SettingRow label={t("appearance_reading.code_line_numbers")}>
-            <SegmentedControl
-              className="shrink-0"
-              value={showLineNumbers ? "on" : "off"}
-              onValueChange={(value) => setShowLineNumbers(value === "on")}
-              options={[
-                { value: "off", label: t("appearance_view.off") },
-                { value: "on", label: t("appearance_view.on") },
-              ]}
-            />
-          </SettingRow>
-        </div>
-
-        <GroupLabel>{t("appearance_reading.group_performance")}</GroupLabel>
-        <div className="divide-y divide-border/50">
-          {/* 进视口预载：默认开。关掉 = 回到「点开才发起请求」 */}
-          <SettingRow
-            label={t("appearance_reading.entry_prefetch")}
-            hint={t("appearance_reading.entry_prefetch_hint")}
-          >
-            <SegmentedControl
-              className="shrink-0"
-              value={entryPrefetch ? "on" : "off"}
-              onValueChange={(value) => setEntryPrefetch(value === "on")}
-              options={[
-                { value: "off", label: t("appearance_view.off") },
-                { value: "on", label: t("appearance_view.on") },
-              ]}
-            />
-          </SettingRow>
-          {entryPrefetch && (
-            <SettingRow
-              label={t("appearance_reading.entry_prefetch_concurrency")}
-              hint={t("appearance_reading.entry_prefetch_concurrency_hint")}
-            >
-              <SegmentedControl
-                className="shrink-0"
-                value={String(entryPrefetchConcurrency)}
-                onValueChange={(value) =>
-                  setEntryPrefetchConcurrency(Number(value))
-                }
-                options={[
-                  { value: "1", label: "1" },
-                  { value: "2", label: "2" },
-                  { value: "3", label: "3" },
-                  { value: "5", label: "5" },
-                ]}
-              />
-            </SettingRow>
-          )}
-          <SettingRow label={t("appearance_reading.reduce_motion")}>
-            <SegmentedControl
-              className="shrink-0"
-              value={reduceMotion ? "on" : "off"}
-              onValueChange={(value) => setReduceMotion(value === "on")}
-              options={[
-                { value: "off", label: t("appearance_view.off") },
-                { value: "on", label: t("appearance_view.on") },
-              ]}
-            />
-          </SettingRow>
         </div>
 
       </SectionCard>
-
-      {/* 移动端样式：手机有独立入口（底栏），这里只决定侧栏是否重复显示、
-          以及长按操作面板从底部弹出还是贴着手指弹出。 */}
-      <SectionCard
-        icon={<Smartphone className="size-4" strokeWidth={1.75} />}
-        title={t("appearance_mobile.title")}
-        description={t("appearance_mobile.description")}
+      {/* 移动端样式（第二批收拢：阅读子标签内折叠卡，默认收起） */}
+      <section
+        className="overflow-hidden rounded-2xl border border-border/60 bg-card/30 shadow-nf-sm"
+        data-testid="appearance-mobile-collapsible"
       >
-        <div className="divide-y divide-border/50">
+        <button
+          type="button"
+          aria-expanded={mobileStylesOpen}
+          aria-controls="appearance-mobile-styles-body"
+          onClick={() => setMobileStylesOpen((open) => !open)}
+          className="flex w-full items-center gap-2 px-4 py-3.5 text-left transition-colors hover:bg-secondary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <ChevronRight
+            className={cn(
+              "size-4 shrink-0 text-muted-foreground transition-transform duration-150",
+              mobileStylesOpen && "rotate-90",
+            )}
+            aria-hidden="true"
+          />
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-[var(--radius)] bg-primary/10 text-primary">
+            <Smartphone className="size-4" strokeWidth={1.75} />
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="text-sm font-semibold text-foreground">
+              {t("appearance_mobile.title")}
+            </span>
+            <span className="truncate text-xs text-muted-foreground">
+              {t("appearance_mobile.collapsed_summary")}
+            </span>
+          </span>
+          <span className="shrink-0 rounded-md bg-secondary/60 px-2 py-0.5 text-xs tabular-nums text-muted-foreground">
+            {t("appearance_view.details_count", { count: 3 })}
+          </span>
+        </button>
+        {mobileStylesOpen && (
+          <div
+            id="appearance-mobile-styles-body"
+            className="divide-y divide-border/50 border-t border-border/50 px-3 py-1.5"
+          >
           <SettingRow
             label={t("appearance_mobile.sidebar_views")}
             hint={t("appearance_mobile.sidebar_views_hint")}
@@ -1015,133 +1204,187 @@ export function AppearanceSettings() {
               ]}
             />
           </SettingRow>
-        </div>
-      </SectionCard>
-
-      {/* 形状 —— 圆角（18 批：组件 / 表单 / 订阅图标 三个旋钮，档位照 HeroUI 官方刻度） */}
-      <SectionCard
-        icon={<Shapes className="size-4" strokeWidth={1.75} />}
-        title={t("appearance_shape.title")}
-        description={t("appearance_shape.description")}
-      >
-        <div className="divide-y divide-border/50">
-          <SettingRow label={t("appearance_shape.component_radius")}>
-            <Select
-              className="w-56 shrink-0"
-              ariaLabel={t("appearance_shape.component_radius")}
-              value={componentRadius}
-              onChange={(value) => setComponentRadius(value as RadiusPreset)}
-              options={componentRadiusOptions}
-            />
-          </SettingRow>
-          <SettingRow label={t("appearance_shape.field_radius")}>
-            <Select
-              className="w-56 shrink-0"
-              ariaLabel={t("appearance_shape.field_radius")}
-              value={fieldRadius}
-              onChange={(value) => setFieldRadius(value as RadiusPreset)}
-              options={fieldRadiusOptions}
-            />
-          </SettingRow>
-          <SettingRow label={t("appearance_shape.icon_radius")}>
-            <Select
-              className="w-56 shrink-0"
-              ariaLabel={t("appearance_shape.icon_radius")}
-              value={iconRadius}
-              onChange={(value) => setIconRadius(value as RadiusPreset)}
-              options={iconRadiusOptions}
-            />
-          </SettingRow>
-        </div>
-
-        {/*
-          实时预览（照 HeroUI 主题页那套）：三个旋钮写的是 CSS 变量（--radius / --field-radius /
-          --ui-icon-radius），所以这里**不需要任何联动代码** —— 旋钮一改，下面这几个现成组件当场跟着变。
-          预览是只读的（不可点、不进 Tab 序），点它不会改任何设置。
-        */}
-        <div className="relative mt-3 overflow-hidden rounded-2xl border border-border/60 bg-secondary/20 p-3">
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-0 opacity-60 [background-image:radial-gradient(circle_at_1px_1px,var(--border)_1px,transparent_0)] [background-size:14px_14px]"
-          />
-          <div className="relative">
-          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-            <div className="text-xs font-medium">
-              {t("appearance_shape.preview_title")}
-            </div>
-            <div className="text-[11px] text-muted-foreground">
-              {t("appearance_shape.preview_hint")}
-            </div>
           </div>
-          <div inert className="flex select-none flex-wrap items-center gap-3">
-            <Button size="sm" excludeFromTabOrder>
-              {t("appearance_shape.preview_button")}
-            </Button>
-            <Input
-              className="w-28"
-              placeholder={t("appearance_shape.preview_input")}
-              tabIndex={-1}
-              readOnly
-            />
-            <Select
-              className="w-24 shrink-0"
-              ariaLabel={t("appearance_shape.preview_select")}
-              value="preview"
-              onChange={() => {}}
-              options={[
-                { value: "preview", label: t("appearance_shape.preview_select") },
-              ]}
-            />
-            {/* 卡片照 HeroUI 自己的规则：`min(32px, var(--radius-3xl))`（card.css 就是这条），
-                所以它跟着「组件圆角」走、并且在 XL 那档封顶在 32px */}
-            <div
-              className="border border-border bg-card px-3 py-2 text-xs"
-              style={{ borderRadius: "min(32px, var(--radius-3xl))" }}
-            >
-              {t("appearance_shape.preview_card")}
-            </div>
-            <span
-              title={t("appearance_shape.preview_icon")}
-              className="flex items-center gap-1.5"
-            >
-              {/* 两个都是真实抓下来的 favicon（一次性从现有源里挑的样本，已打包进前端）：
-                  左边本身是圆形 logo、右边本身是方形 —— 真实图标就长这样，比兜底的 RSS 图标好认 */}
-              <FeedAvatar src="/preview-icons/feed-round.png" size={20} />
-              <FeedAvatar src="/preview-icons/feed-square.png" size={20} />
-            </span>
-          </div>
-          </div>
-        </div>
-      </SectionCard>
+        )}
+      </section>
 
-      {/* 按视图设置 —— 每个视图（文章 / 图片 / 通知 / 社交 / 视频）独立控制 */}
+        </>
+      )}
+
+      {subTab === "views" && (
+        <>
+      {/* 视图切换：样式（经典/面板）与滑动方式在同一张卡；滑动方式仅经典样式渲染，面板时整行隐藏，切回经典沿用上次选择 */}
       <SectionCard
         icon={<LayoutGrid className="size-4" strokeWidth={1.75} />}
+        title={t("appearance_view.view_switcher_title")}
+        description={t("appearance_view.view_switcher_description")}
+      >
+        <div className="divide-y divide-border/50">
+          <SettingRow
+            label={t("appearance_reading.view_switcher_style")}
+            hint={t("appearance_reading.view_switcher_style_hint")}
+          >
+            <SegmentedControl
+              className="shrink-0 max-sm:h-12 max-sm:p-0.5 max-sm:[&>button]:h-11 max-sm:[&>button]:px-3"
+              value={viewSwitcherStyle === "panel" ? "panel" : "classic"}
+              onValueChange={(value) =>
+                setUISetting("viewSwitcherStyle", value as ViewSwitcherStyle)
+              }
+              options={[
+                {
+                  value: "classic",
+                  label: t("appearance_reading.view_switcher_style_classic"),
+                },
+                {
+                  value: "panel",
+                  label: t("appearance_reading.view_switcher_style_panel"),
+                },
+              ]}
+            />
+          </SettingRow>
+          {viewSwitcherStyle !== "panel" && (
+            <SettingRow
+              label={t("appearance_reading.view_switcher_overflow")}
+              hint={t("appearance_reading.view_switcher_overflow_hint")}
+            >
+              <SegmentedControl
+                className="shrink-0"
+                value={
+                  viewSwitcherOverflow === "scroll"
+                    ? "scroll"
+                    : viewSwitcherOverflow === "squeeze"
+                      ? "squeeze"
+                      : "wrap"
+                }
+                onValueChange={(value) =>
+                  setUISetting(
+                    "viewSwitcherOverflow",
+                    value as ViewSwitcherOverflow,
+                  )
+                }
+                options={[
+                  {
+                    value: "scroll",
+                    label: t(
+                      "appearance_reading.view_switcher_overflow_scroll",
+                    ),
+                  },
+                  {
+                    value: "squeeze",
+                    label: t(
+                      "appearance_reading.view_switcher_overflow_squeeze",
+                    ),
+                  },
+                  {
+                    value: "wrap",
+                    label: t("appearance_reading.view_switcher_overflow_wrap"),
+                  },
+                ]}
+              />
+            </SettingRow>
+          )}
+        </div>
+      </SectionCard>
+
+      {/* 已读按钮（全局）：原「按视图设置」顶部的全局块，收进独立一张卡 */}
+      <SectionCard
+        icon={<Globe className="size-4" strokeWidth={1.75} />}
+        title={t("appearance_view.mark_read_section")}
+      >
+        <div className="divide-y divide-border/50">
+          <SettingRow
+            label={t("appearance_view.mark_read_action_row")}
+            hint={t("appearance_view.mark_read_action_hint")}
+            hintMode="inline"
+          >
+            <SegmentedControl
+              className="shrink-0"
+              value={markReadAction ?? "all"}
+              onValueChange={(value) =>
+                setUISetting("markReadAction", value as "all" | "above")
+              }
+              options={[
+                { value: "all", label: t("entry.mark_all_read") },
+                { value: "above", label: t("entry.mark_visible_above_read") },
+              ]}
+            />
+          </SettingRow>
+        </div>
+      </SectionCard>
+
+      {/* 按视图设置（第二批：6 视图分段条 + 单面板 + 「更多细节」折叠） */}
+      <SectionCard
+        icon={<SlidersHorizontal className="size-4" strokeWidth={1.75} />}
         title={t("appearance_view.title")}
         description={t("appearance_view.description")}
       >
         <div className="space-y-2.5">
-          {(
-            ["article", "picture", "notification", "social", "video"] as ContentType[]
-          ).map(
-            (view) => (
-              <div
-                key={view}
-                className="space-y-1 overflow-hidden rounded-xl border border-border/60 bg-background/40 p-2"
-              >
-                <div className="flex items-center gap-2 px-1 pb-0.5 pt-1 text-xs font-semibold text-foreground">
-                  <span className="text-primary/80">
-                    {contentTypeMeta[view].icon}
-                  </span>
-                  {t(`content_type.${view}`)}
-                </div>
-                {(view === "social" || view === "notification") && (
-                  <SettingRow label={t("appearance_view.expand_long")}>
+          <div data-testid="appearance-view-tabs">
+            <SegmentedControl
+              fullWidth
+              value={activeView}
+              onValueChange={(value) => {
+                setActiveView(value as ListViewType);
+                // 切换视图时收起「更多细节」，避免切回来时意外保持展开
+                setDetailsOpenView(null);
+              }}
+              className="[&>button]:px-0.5 [&>button]:text-[11px] sm:[&>button]:px-2 sm:[&>button]:text-sm"
+              options={APPEARANCE_VIEW_TAB_ORDER.map((view) => ({
+                value: view,
+                label: t(`appearance_view.view_tab_${view}`),
+              }))}
+            />
+          </div>
+          <div
+            className="rounded-xl border border-border/60 bg-background/40 p-2"
+            data-testid={`appearance-view-panel-${activeView}`}
+            data-active-view={activeView}
+          >
+            <div className="flex items-center gap-2 px-1 pb-0.5 pt-1 text-xs font-semibold text-foreground">
+              <span className="text-primary/80">
+                {contentTypeMeta[activeView].icon}
+              </span>
+              {contentTypeMeta[activeView].label}
+            </div>
+            <div className="divide-y divide-border/50">
+              {activeView === "notification" && (
+                <>
+                  <SettingRow
+                    label={t("appearance_view.notification_layout")}
+                    hint={t("appearance_view.notification_layout_hint")}
+                  >
                     <SegmentedControl
                       className="shrink-0"
-                      value={expandLongByView[view] ? "on" : "off"}
+                      value={notificationLayout ?? "timeline"}
                       onValueChange={(value) =>
-                        setExpandLongForView(view, value === "on")
+                        setUISetting(
+                          "notificationLayout",
+                          value as "timeline" | "cards",
+                        )
+                      }
+                      options={[
+                        {
+                          value: "timeline",
+                          label: t("appearance_view.notification_layout_timeline"),
+                        },
+                        {
+                          value: "cards",
+                          label: t("appearance_view.notification_layout_cards"),
+                        },
+                      ]}
+                    />
+                  </SettingRow>
+                  <SettingRow
+                    label={t("appearance_view.timeline_single_side")}
+                    hint={t("appearance_view.timeline_single_side_hint")}
+                  >
+                    <SegmentedControl
+                      className="shrink-0"
+                      value={
+                        timelineSingleSideByView?.[activeView] === false ? "off" : "on"
+                      }
+                      onValueChange={(value) =>
+                        setTimelineSingleSideForView(activeView, value === "on")
                       }
                       options={[
                         { value: "off", label: t("appearance_view.off") },
@@ -1149,173 +1392,78 @@ export function AppearanceSettings() {
                       ]}
                     />
                   </SettingRow>
-                )}
-                {/* 第十五批：通知视图 = 时间线（没有「切回列表」这一项 —— 形态只有这一种），
-                    能调的只有时间粒度与卡片折叠行数，两项都只影响分组/标注与显示行数，
-                    不重新请求数据（分页仍是 limit+1） */}
-                {view === "notification" && (
-                  <>
-                    <SettingRow
-                      label={t("appearance_view.notification_layout")}
-                      hint={t("appearance_view.notification_layout_hint")}
-                    >
-                      <SegmentedControl
-                        className="shrink-0"
-                        value={notificationLayout ?? "timeline"}
-                        onValueChange={(value) =>
-                          setUISetting(
-                            "notificationLayout",
-                            value as "timeline" | "cards",
-                          )
-                        }
-                        options={[
-                          {
-                            value: "timeline",
-                            label: t("appearance_view.notification_layout_timeline"),
-                          },
-                          {
-                            value: "cards",
-                            label: t("appearance_view.notification_layout_cards"),
-                          },
-                        ]}
-                      />
-                    </SettingRow>
-                    {/* 29-1（用户 2026-09-25）：正文放哪儿 —— 卡片内（现状）或悬停浮块。
-                        骨架（中轴/时间戳/日期分段/单栏交替）两档完全一样，只挪正文。 */}
-                    <SettingRow
-                      label={t("appearance_view.notification_body")}
-                      hint={t("appearance_view.notification_body_hint")}
-                    >
-                      <SegmentedControl
-                        className="shrink-0"
-                        value={notificationBodyOnHover ? "hover" : "inline"}
-                        onValueChange={(value) =>
-                          setUISetting(
-                            "notificationBodyOnHover",
-                            value === "hover",
-                          )
-                        }
-                        options={[
-                          {
-                            value: "inline",
-                            label: t("appearance_view.notification_body_inline"),
-                          },
-                          {
-                            value: "hover",
-                            label: t("appearance_view.notification_body_hover"),
-                          },
-                        ]}
-                      />
-                    </SettingRow>
-                    <SettingRow
-                      label={t("appearance_view.timeline_granularity")}
-                      hint={t("appearance_view.timeline_granularity_hint")}
-                    >
-                      <SegmentedControl
-                        className="shrink-0"
-                        value={timelineGranularityByView?.[view] ?? "hour"}
-                        onValueChange={(value) =>
-                          setTimelineGranularityForView(
-                            view,
-                            value as TimelineGranularity,
-                          )
-                        }
-                        options={[
-                          {
-                            value: "minute",
-                            label: t("appearance_view.timeline_granularity_minute"),
-                          },
-                          {
-                            value: "quarter",
-                            label: t("appearance_view.timeline_granularity_quarter"),
-                          },
-                          {
-                            value: "hour",
-                            label: t("appearance_view.timeline_granularity_hour"),
-                          },
-                          {
-                            value: "day",
-                            label: t("appearance_view.timeline_granularity_day"),
-                          },
-                        ]}
-                      />
-                    </SettingRow>
-                    {/* 26-2：时间基准（发布时间默认 = 现状 / 抓取时间 = 刷新批次），
-                        紧挨「时间粒度」—— 只影响分组/排序/标注，不重新请求数据 */}
-                    <SettingRow
-                      label={t("appearance_view.timeline_time_basis")}
-                      hint={t("appearance_view.timeline_time_basis_hint")}
-                    >
-                      <SegmentedControl
-                        className="shrink-0"
-                        value={timelineTimeBasisByView?.[view] ?? "published"}
-                        onValueChange={(value) =>
-                          setTimelineTimeBasisForView(
-                            view,
-                            value as TimelineTimeBasis,
-                          )
-                        }
-                        options={[
-                          {
-                            value: "published",
-                            label: t("appearance_view.timeline_time_basis_published"),
-                          },
-                          {
-                            value: "fetched",
-                            label: t("appearance_view.timeline_time_basis_fetched"),
-                          },
-                        ]}
-                      />
-                    </SettingRow>
-                    <SettingRow
-                      label={t("appearance_view.timeline_collapse")}
-                      hint={t("appearance_view.timeline_collapse_hint")}
-                    >
-                      <SegmentedControl
-                        className="shrink-0"
-                        value={timelineCollapseByView?.[view] ?? "2"}
-                        onValueChange={(value) =>
-                          setTimelineCollapseForView(view, value as TimelineCollapse)
-                        }
-                        options={[
-                          { value: "1", label: t("appearance_view.timeline_lines_1") },
-                          { value: "2", label: t("appearance_view.timeline_lines_2") },
-                          { value: "3", label: t("appearance_view.timeline_lines_3") },
-                          {
-                            value: "full",
-                            label: t("appearance_view.timeline_lines_full"),
-                          },
-                        ]}
-                      />
-                    </SettingRow>
-                    <SettingRow
-                      label={t("appearance_view.timeline_single_side")}
-                      hint={t("appearance_view.timeline_single_side_hint")}
-                    >
-                      <SegmentedControl
-                        className="shrink-0"
-                        value={
-                          timelineSingleSideByView?.[view] === false ? "off" : "on"
-                        }
-                        onValueChange={(value) =>
-                          setTimelineSingleSideForView(view, value === "on")
-                        }
-                        options={[
-                          { value: "off", label: t("appearance_view.off") },
-                          { value: "on", label: t("appearance_view.on") },
-                        ]}
-                      />
-                    </SettingRow>
-                  </>
-                )}
-                {/* 「缺全文时自动抓取」只对文章类开放：社交链接抓回的是登录墙 */}
-                {view === "article" && (
+                  {/* 已拍板保留的「正文显示位置」（notificationBodyOnHover）放在常驻行，不埋进「更多细节」 */}
+                  <SettingRow
+                    label={t("appearance_view.notification_body")}
+                    hint={t("appearance_view.notification_body_hint")}
+                  >
+                    <SegmentedControl
+                      className="shrink-0"
+                      value={notificationBodyOnHover ? "hover" : "inline"}
+                      onValueChange={(value) =>
+                        setUISetting(
+                          "notificationBodyOnHover",
+                          value === "hover",
+                        )
+                      }
+                      options={[
+                        {
+                          value: "inline",
+                          label: t("appearance_view.notification_body_inline"),
+                        },
+                        {
+                          value: "hover",
+                          label: t("appearance_view.notification_body_hover"),
+                        },
+                      ]}
+                    />
+                  </SettingRow>
+                </>
+              )}
+
+              {activeView === "article" && (
+                <>
+                  <SettingRow
+                    label={t("appearance_view.article_layout")}
+                    hint={
+                      articleLayout === "rows" && !expVisibility.articleRows
+                        ? t("appearance_view.experimental_disabled_hint")
+                        : undefined
+                    }
+                  >
+                    <SegmentedControl
+                      className="shrink-0"
+                      value={articleLayout}
+                      onValueChange={(value) =>
+                        setArticleLayout(value as ArticleLayout)
+                      }
+                      options={[
+                        {
+                          value: "list",
+                          label: t("appearance_view.article_layout_list"),
+                        },
+                        {
+                          value: "inoreader",
+                          label: t("appearance_view.article_layout_inoreader"),
+                        },
+                        // 实验布局批：缩略图列表入口仅在实验开关打开时出现；关闭即隐藏，不因当前正选中而泄漏
+                        ...(expVisibility.articleRows
+                          ? [
+                              {
+                                value: "rows",
+                                label: t("appearance_view.article_layout_rows"),
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
+                  </SettingRow>
                   <SettingRow label={t("appearance_view.fetch_readable")}>
                     <SegmentedControl
                       className="shrink-0"
-                      value={fetchReadableByView[view] ? "on" : "off"}
+                      value={fetchReadableByView[activeView] ? "on" : "off"}
                       onValueChange={(value) =>
-                        setFetchReadableForView(view, value === "on")
+                        setFetchReadableForView(activeView, value === "on")
                       }
                       options={[
                         { value: "off", label: t("appearance_view.off") },
@@ -1323,293 +1471,16 @@ export function AppearanceSettings() {
                       ]}
                     />
                   </SettingRow>
-                )}
-                {/* 文章视图：传统三栏（默认）/ 列表（Inoreader 静态行）/ 缩略图列表（实验）/ 悬停正文（实验）；
-                    点击用 Nextflux 式推进转场把正文推进第三栏。reader-transition 批新增，实验布局批增 rows，
-                    m00883 批把 rows 移入实验、新增常规 inoreader（图片悬停大图去掉悬停）。 */ }
-                {view === "article" && (
-                  <>
-                    <SettingRow
-                      label={t("appearance_view.article_layout")}
-                      hint={
-                        articleLayout === "hover" && !expVisibility.articleHover
-                          ? t("appearance_view.experimental_disabled_hint")
-                          : articleLayout === "rows" && !expVisibility.articleRows
-                            ? t("appearance_view.experimental_disabled_hint")
-                            : expVisibility.articleHover &&
-                                articleLayout === "hover"
-                              ? t("appearance_view.article_layout_hover_hint")
-                              : undefined
-                      }
-                    >
-                      <SegmentedControl
-                        className="shrink-0"
-                        value={articleLayout}
-                        onValueChange={(value) =>
-                          setArticleLayout(value as ArticleLayout)
-                        }
-                        options={[
-                          {
-                            value: "list",
-                            label: t("appearance_view.article_layout_list"),
-                          },
-                          {
-                            value: "inoreader",
-                            label: t("appearance_view.article_layout_inoreader"),
-                          },
-                          // 实验布局批：缩略图列表 / 悬停正文入口仅在实验开关打开时出现；关闭即隐藏，不因当前正选中而泄漏
-                          ...(expVisibility.articleRows
-                            ? [
-                                {
-                                  value: "rows",
-                                  label: t("appearance_view.article_layout_rows"),
-                                },
-                              ]
-                            : []),
-                          ...(expVisibility.articleHover
-                            ? [
-                                {
-                                  value: "hover",
-                                  label: t("appearance_view.article_layout_hover"),
-                                },
-                              ]
-                            : []),
-                        ]}
-                      />
-                    </SettingRow>
-                    {/* 实验布局批：正文推入方向（对所有文章布局生效） */}
-                    <SettingRow
-                      label={t("appearance_view.article_push_direction")}
-                      hint={t("appearance_view.article_push_direction_hint")}
-                    >
-                      <SegmentedControl
-                        className="shrink-0"
-                        value={articlePushDirection}
-                        onValueChange={(value) =>
-                          setArticlePushDirection(
-                            value as "right" | "bottom" | "down" | "none",
-                          )
-                        }
-                        options={[
-                          {
-                            value: "right",
-                            label: t(
-                              "appearance_view.article_push_direction_right",
-                            ),
-                          },
-                          {
-                            value: "bottom",
-                            label: t(
-                              "appearance_view.article_push_direction_bottom",
-                            ),
-                          },
-                          {
-                            value: "down",
-                            label: t(
-                              "appearance_view.article_push_direction_down",
-                            ),
-                          },
-                          {
-                            value: "none",
-                            label: t(
-                              "appearance_view.article_push_direction_none",
-                            ),
-                          },
-                        ]}
-                      />
-                    </SettingRow>
-                    {/* 实验布局批：正文是否覆盖第二栏条目栏（「向下」是合列滚动，这个开关无意义，隐藏） */}
-                    {articlePushDirection !== "down" && (
-                      <SettingRow
-                        label={t("appearance_view.article_cover_list")}
-                        hint={t("appearance_view.article_cover_list_hint")}
-                      >
-                        <SegmentedControl
-                          className="shrink-0"
-                          value={articleCoverList ? "on" : "off"}
-                          onValueChange={(value) =>
-                            setArticleCoverList(value === "on")
-                          }
-                          options={[
-                            {
-                              value: "off",
-                              label: t("appearance_view.article_cover_off"),
-                            },
-                            {
-                              value: "on",
-                              label: t("appearance_view.article_cover_on"),
-                            },
-                          ]}
-                        />
-                      </SettingRow>
-                    )}
-                    {/* 「Inoreader列表」的行高：把图片悬停大图那套行高设置搬来作为这个列表布局自己的设置 */}
-                    {articleLayout === "inoreader" && (
-                      <SettingRow label={t("appearance_view.article_list_row_height")}>
-                        <SegmentedControl
-                          className="shrink-0"
-                          value={articleListRowHeight}
-                          onValueChange={(value) =>
-                            setArticleListRowHeight(
-                              value as "compact" | "comfortable",
-                            )
-                          }
-                          options={[
-                            {
-                              value: "compact",
-                              label: t(
-                                "appearance_view.article_list_row_height_compact",
-                              ),
-                            },
-                            {
-                              value: "comfortable",
-                              label: t(
-                                "appearance_view.article_list_row_height_comfortable",
-                              ),
-                            },
-                          ]}
-                        />
-                      </SettingRow>
-                    )}
-                    {/* 「Inoreader列表」正文栏外框：淡边框 / 无边框 / 原样的全宽（用户对比后定稿） */}
-                    {articleLayout === "inoreader" && (
-                      <SettingRow
-                        label={t("appearance_view.article_pane_frame")}
-                        hint={t("appearance_view.article_pane_frame_hint")}
-                      >
-                        <SegmentedControl
-                          className="shrink-0"
-                          value={articlePaneFrame}
-                          onValueChange={(value) =>
-                            setArticlePaneFrame(value as ArticlePaneFrame)
-                          }
-                          options={[
-                            {
-                              value: "subtle",
-                              label: t("appearance_view.article_pane_frame_subtle"),
-                            },
-                            {
-                              value: "none",
-                              label: t("appearance_view.article_pane_frame_none"),
-                            },
-                            {
-                              value: "full",
-                              label: t("appearance_view.article_pane_frame_full"),
-                            },
-                          ]}
-                        />
-                      </SettingRow>
-                    )}
-                    {/* 「Inoreader列表」移动端标题策略 */}
-                    {articleLayout === "inoreader" && (
-                      <SettingRow
-                        label={t("appearance_view.article_mobile_full_title")}
-                      >
-                        <SegmentedControl
-                          className="shrink-0"
-                          value={articleMobileFullTitle ? "on" : "off"}
-                          onValueChange={(value) =>
-                            setArticleMobileFullTitle(value === "on")
-                          }
-                          options={[
-                            {
-                              value: "off",
-                              label: t("appearance_view.article_mobile_full_title_off"),
-                            },
-                            {
-                              value: "on",
-                              label: t("appearance_view.article_mobile_full_title_on"),
-                            },
-                          ]}
-                        />
-                      </SettingRow>
-                    )}
-                    {/* 「Inoreader列表」左侧快捷按钮的显示方式 */}
-                    {articleLayout === "inoreader" && (
-                      <SettingRow
-                        label={t("appearance_view.article_quick_actions")}
-                        hint={t("appearance_view.article_quick_actions_hint")}
-                      >
-                        <SegmentedControl
-                          className="shrink-0"
-                          value={articleQuickActionMode}
-                          onValueChange={(value) =>
-                            setArticleQuickActionMode(
-                              value as "expand" | "hover" | "always",
-                            )
-                          }
-                          options={[
-                            {
-                              value: "expand",
-                              label: t("appearance_view.article_quick_actions_expand"),
-                            },
-                            {
-                              value: "hover",
-                              label: t("appearance_view.article_quick_actions_hover"),
-                            },
-                            {
-                              value: "always",
-                              label: t("appearance_view.article_quick_actions_always"),
-                            },
-                          ]}
-                        />
-                      </SettingRow>
-                    )}
-                    {/* 「列表图片」与「摘要行数」只作用于「传统三栏」卡片档 */}
-                    {articleLayout === "list" && (
-                      <>
-                    <SettingRow label={t("appearance_reading.card_image")}>
-                      <SegmentedControl
-                        className="shrink-0"
-                        value={cardImageSize}
-                        onValueChange={(value) =>
-                          setCardImageSize(value as CardImageSize)
-                        }
-                        options={[
-                          {
-                            value: "none",
-                            label: t("appearance_reading.card_image_none"),
-                          },
-                          {
-                            value: "small",
-                            label: t("appearance_reading.card_image_small"),
-                          },
-                          {
-                            value: "large",
-                            label: t("appearance_reading.card_image_large"),
-                          },
-                        ]}
-                      />
-                    </SettingRow>
-                    <SettingRow label={t("appearance_reading.preview_lines")}>
-                      <SegmentedControl
-                        className="shrink-0"
-                        value={String(cardPreviewLines)}
-                        onValueChange={(value) =>
-                          setCardPreviewLines(Number(value))
-                        }
-                        options={[
-                          { value: "0", label: t("appearance_reading.none") },
-                          { value: "1", label: "1" },
-                          { value: "2", label: "2" },
-                          { value: "3", label: "3" },
-                        ]}
-                      />
-                    </SettingRow>
-                      </>
-                    )}
-                  </>
-                )}
-                {/* 图片视图档位（28-7 收敛为两档：网格 / 悬停大图；31-1 增第三档「照片墙」）。
-                    原先的「瀑布流」与「网格」合并成一档「网格」，两者的差别降为下面那条「样式」。 */}
-                {view === "picture" && (
+                </>
+              )}
+
+              {activeView === "picture" && (
+                <>
                   <SettingRow
                     label={t("appearance_view.picture_layout")}
                     hint={
-                      (resolvedPictureLayout === "hover" &&
-                        !expVisibility.pictureHover) ||
-                      (resolvedPictureLayout === "wall" &&
-                        !expVisibility.pictureWall)
+                      resolvedPictureLayout === "hover" &&
+                      !expVisibility.pictureHover
                         ? t("appearance_view.experimental_disabled_hint")
                         : undefined
                     }
@@ -1618,14 +1489,14 @@ export function AppearanceSettings() {
                       className="shrink-0"
                       value={resolvedPictureLayout}
                       onValueChange={(value) =>
-                        setPictureLayout(value as "grid" | "hover" | "wall")
+                        setPictureLayout(value as "grid" | "hover")
                       }
                       options={[
                         {
                           value: "grid",
                           label: t("appearance_view.picture_layout_grid"),
                         },
-                        // 实验布局批：hover/wall 入口仅在实验开关打开时出现；关闭即隐藏，不因当前正选中而泄漏
+                        // 实验布局批：hover 入口仅在实验开关打开时出现；关闭即隐藏，不因当前正选中而泄漏
                         ...(expVisibility.pictureHover
                           ? [
                               {
@@ -1634,293 +1505,642 @@ export function AppearanceSettings() {
                               },
                             ]
                           : []),
-                        ...(expVisibility.pictureWall
-                          ? [
-                              {
-                                value: "wall",
-                                label: t("appearance_view.picture_layout_wall"),
-                              },
-                            ]
-                          : []),
                       ]}
                     />
                   </SettingRow>
-                )}
-                {/* 28-7：网格档下的样式（用户「合并网格应该只有两个选项：默认的是之前瀑布流
-                    的效果，另一个可选的是之前网格的效果」）。只在网格档显示。 */}
-                {view === "picture" && resolvedPictureLayout === "grid" && (
-                  <SettingRow label={t("appearance_view.grid_style")}>
-                    <SegmentedControl
-                      className="shrink-0"
-                      value={gridStyle}
-                      onValueChange={(value) =>
-                        setGridStyle(value as "masonry" | "square")
-                      }
-                      options={[
-                        {
-                          value: "masonry",
-                          label: t("appearance_view.grid_style_masonry"),
-                        },
-                        {
-                          value: "square",
-                          label: t("appearance_view.grid_style_square"),
-                        },
-                      ]}
-                    />
-                  </SettingRow>
-                )}
-                {/* 28-7a：悬停大图档的尺寸自定义（用户 2026-09-25 要求这两项可设置，
-                    预设来自两棵树：compact/small = 5179 现值，comfortable/large = 5175 那套） */}
-                {view === "picture" && resolvedPictureLayout === "hover" && (
-                  <>
-                    <SettingRow label={t("appearance_view.hover_row_height")}>
-                      <SegmentedControl
-                        className="shrink-0"
-                        value={hoverRowHeight}
-                        onValueChange={(value) =>
-                          setHoverRowHeight(value as "compact" | "comfortable")
-                        }
-                        options={[
-                          {
-                            value: "compact",
-                            label: t("appearance_view.hover_row_height_compact"),
-                          },
-                          {
-                            value: "comfortable",
-                            label: t(
-                              "appearance_view.hover_row_height_comfortable",
-                            ),
-                          },
-                        ]}
-                      />
-                    </SettingRow>
-                    <SettingRow label={t("appearance_view.hover_image_size")}>
-                      <SegmentedControl
-                        className="shrink-0"
-                        value={hoverImageSize}
-                        onValueChange={(value) =>
-                          setHoverImageSize(value as "small" | "large")
-                        }
-                        options={[
-                          {
-                            value: "small",
-                            label: t("appearance_view.hover_image_size_small"),
-                          },
-                          {
-                            value: "large",
-                            label: t("appearance_view.hover_image_size_large"),
-                          },
-                        ]}
-                      />
-                    </SettingRow>
-                  </>
-                )}
-                {/* 29-4：悬停大图档「一篇文章多图」的切换触发方式（用户 2026-09-25 原话：
-                    「3 个都做成可配置项」）—— 三个独立开关，可任意组合。
-                    31-2：文章视图的悬停档已改成「悬停正文」（不再走 hover-img），
-                    所以这一组只服务图片视图的悬停大图档。 */}
-                {view === "picture" && pictureLayout === "hover" && (
-                  <>
-                    <div className="px-1 pt-2 text-xs text-muted-foreground">
-                      {t("appearance_view.hover_multi_scope")}
-                    </div>
-                    {(
-                      [
-                        {
-                          key: "rowWheel",
-                          label: "appearance_view.hover_multi_row_wheel",
-                          hint: "appearance_view.hover_multi_row_wheel_hint",
-                        },
-                        {
-                          key: "floatWheel",
-                          label: "appearance_view.hover_multi_float_wheel",
-                          hint: "appearance_view.hover_multi_float_wheel_hint",
-                        },
-                        {
-                          key: "hSwipe",
-                          label: "appearance_view.hover_multi_hswipe",
-                          hint: "appearance_view.hover_multi_hswipe_hint",
-                        },
-                      ] as const
-                    ).map((item) => (
-                      <SettingRow
-                        key={item.key}
-                        label={t(item.label)}
-                        hint={t(item.hint)}
-                      >
-                        <SegmentedControl
-                          className="shrink-0"
-                          value={hoverMultiImage[item.key] ? "on" : "off"}
-                          onValueChange={(value) =>
-                            setUISetting("hoverMultiImage", {
-                              ...hoverMultiImage,
-                              [item.key]: value === "on",
-                            } as HoverMultiImageConfig)
-                          }
-                          options={[
-                            { value: "on", label: t("appearance_view.on") },
-                            { value: "off", label: t("appearance_view.off") },
-                          ]}
-                        />
-                      </SettingRow>
-                    ))}
-                  </>
-                )}
-                {/* 视频视图：布局形态（网格 / 横向列表，每行一个），两种互斥；
-                    网格下再选「每行视频数」（自动/2–6，固定列数单卡封顶 360px）。 */}
-                {view === "video" && (
-                  <>
+                  {/* 图片视图 · 多图叠加：只作用于网格档（按原图比例的瀑布流） */}
+                  {resolvedPictureLayout === "grid" && (
                     <SettingRow
-                      label={t("appearance_view.video_layout")}
-                      hint={t("appearance_view.video_layout_hint")}
+                      label={t("appearance_view.picture_multi_stack")}
+                      hint={t("appearance_view.picture_multi_stack_hint")}
                     >
                       <SegmentedControl
                         className="shrink-0"
-                        value={videoLayout}
+                        value={pictureMultiStack ? "on" : "off"}
                         onValueChange={(value) =>
-                          setUISetting("videoLayout", normalizeVideoLayout(value))
+                          setUISetting("pictureMultiStack", value === "on")
                         }
-                        options={VIDEO_LAYOUT_OPTIONS.map((layout) => ({
-                          value: layout,
-                          label: t(`appearance_view.video_layout_${layout}`),
-                        }))}
+                        options={[
+                          { value: "off", label: t("appearance_view.off") },
+                          { value: "on", label: t("appearance_view.on") },
+                        ]}
                       />
                     </SettingRow>
-                    {/* 「每行视频数」只在网格布局下生效；横向列表每行一个，列数无意义，直接隐藏 */}
-                    {videoLayout !== "list" && (
-                    <SettingRow
-                      label={t("appearance_view.video_columns")}
-                      hint={t("appearance_view.video_columns_hint")}
-                    >
-                      <SegmentedControl
-                        className="shrink-0"
-                        value={String(videoColumns)}
-                        onValueChange={(value) =>
-                          setUISetting(
-                            "videoColumns",
-                            normalizeVideoColumns(value),
-                          )
-                        }
-                        options={VIDEO_COLUMNS_OPTIONS.map((columns) => ({
-                          value: String(columns),
-                          label: t(`appearance_view.video_columns_${columns}`),
-                        }))}
-                      />
-                    </SettingRow>
-                    )}
-                  </>
-                )}
-                {/* 2026-10-09 改法 A（用户拍板）：原来两行（滚动标已读 / 已读判定）合并成一行四档 ——
-                    ① 不再要求先去通用选「按视图单独设」才显示（那一道强制取消了）；
-                    ② 不再逼用户在两个滚动时机里二选一 ——「点开才标已读」= 这个视图完全不随滚动标，
-                       只在你点开正文时标（正文一打开就会标，与这个设置无关，见 EntryContent.tsx）。
-                    四档的读写与「自动进 perView 形态」都收在 useScrollReadSetting 里。 */}
-                <SettingRow
-                  label={t("appearance_view.scroll_read")}
-                  hint={t("appearance_view.scroll_read_hint")}
-                >
+                  )}
+                </>
+              )}
+
+              {activeView === "social" && (
+                <SettingRow label={t("appearance_view.expand_long")}>
                   <SegmentedControl
                     className="shrink-0"
-                    value={scrollReadPerViewChoice(view)}
+                    value={expandLongByView?.[activeView] ? "on" : "off"}
                     onValueChange={(value) =>
-                      setPerViewChoice(view, value as ScrollReadPerViewChoice)
+                      setExpandLongForView(activeView, value === "on")
                     }
                     options={[
-                      { value: "inherit", label: t("appearance_view.inherit") },
-                      {
-                        value: "clickOnly",
-                        label: t("appearance_view.scroll_read_click_only"),
-                      },
-                      { value: "scrollPast", label: t("appearance_view.timing_scroll_past") },
-                      { value: "onVisible", label: t("appearance_view.timing_on_visible") },
+                      { value: "off", label: t("appearance_view.off") },
+                      { value: "on", label: t("appearance_view.on") },
                     ]}
                   />
                 </SettingRow>
-              </div>
-            ),
-          )}
+              )}
+
+              {activeView === "video" && (
+                <SettingRow
+                  label={t("appearance_view.video_layout")}
+                  hint={t("appearance_view.video_layout_hint")}
+                >
+                  <SegmentedControl
+                    className="shrink-0"
+                    value={videoLayout}
+                    onValueChange={(value) =>
+                      setUISetting("videoLayout", normalizeVideoLayout(value))
+                    }
+                    options={VIDEO_LAYOUT_OPTIONS.map((layout) => ({
+                      value: layout,
+                      label: t(`appearance_view.video_layout_${layout}`),
+                    }))}
+                  />
+                </SettingRow>
+              )}
+
+              {/* 按视图「已读判定」：所有视图常驻，放各视图常驻行最后 */}
+              <SettingRow
+                label={t("appearance_view.read_decision")}
+                hint={
+                  activeView === "video" || activeView === "podcast"
+                    ? t("appearance_view.read_decision_hint_media")
+                    : activeView === "recommended"
+                      ? t("appearance_view.read_decision_hint_recommended")
+                      : t("appearance_view.read_decision_hint")
+                }
+                controlClassName="min-w-0 max-w-full"
+              >
+                <SegmentedControl
+                  className="max-w-full shrink-0 max-sm:h-auto max-sm:flex-wrap max-sm:justify-end max-sm:rounded-2xl max-sm:[&>button]:h-7"
+                  value={readDecisionFor(activeView)}
+                  onValueChange={(value) =>
+                    setReadDecision(activeView, value as ReadDecision)
+                  }
+                  options={READ_DECISION_OPTIONS[activeView].map((decision) => ({
+                    value: decision,
+                    label: t(`appearance_view.read_decision_${decision}`),
+                  }))}
+                />
+              </SettingRow>
+
+              {/* 「更多细节」折叠：只收当前布局下真实出现的细分项 */}
+              {viewDetailsCount > 0 && (
+                <div>
+                  <button
+                    type="button"
+                    aria-expanded={detailsOpen}
+                    aria-controls={`appearance-view-details-${activeView}`}
+                    data-testid={`appearance-view-details-toggle-${activeView}`}
+                    onClick={() =>
+                      setDetailsOpenView(detailsOpen ? null : activeView)
+                    }
+                    className="flex min-h-12 w-full items-center justify-between gap-3 px-1 py-2.5 text-left transition-colors hover:bg-secondary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  >
+                    <span className="flex items-center gap-1.5 text-sm text-foreground">
+                      <ChevronRight
+                        className={cn(
+                          "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+                          detailsOpen && "rotate-90",
+                        )}
+                        aria-hidden="true"
+                      />
+                      {t("appearance_view.more_details")}
+                      <span className="rounded-md bg-secondary/60 px-1.5 py-0.5 text-xs font-normal tabular-nums text-muted-foreground">
+                        {t("appearance_view.details_count", {
+                          count: viewDetailsCount,
+                        })}
+                      </span>
+                    </span>
+                    {detailsSummaryKey && (
+                      <span className="hidden min-w-0 truncate text-xs text-muted-foreground sm:block">
+                        {t(detailsSummaryKey)}
+                      </span>
+                    )}
+                  </button>
+                  {detailsOpen && (
+                    <div
+                      id={`appearance-view-details-${activeView}`}
+                      data-testid={`appearance-view-details-${activeView}`}
+                      className="divide-y divide-border/50 border-t border-border/50"
+                    >
+                      {activeView === "notification" && (
+                        <>
+                          <SettingRow
+                            label={t("appearance_view.timeline_granularity")}
+                            hint={t("appearance_view.timeline_granularity_hint")}
+                          >
+                            <SegmentedControl
+                              className="shrink-0"
+                              value={timelineGranularityByView?.[activeView] ?? "hour"}
+                              onValueChange={(value) =>
+                                setTimelineGranularityForView(
+                                  activeView,
+                                  value as TimelineGranularity,
+                                )
+                              }
+                              options={[
+                                {
+                                  value: "minute",
+                                  label: t("appearance_view.timeline_granularity_minute"),
+                                },
+                                {
+                                  value: "quarter",
+                                  label: t("appearance_view.timeline_granularity_quarter"),
+                                },
+                                {
+                                  value: "hour",
+                                  label: t("appearance_view.timeline_granularity_hour"),
+                                },
+                                {
+                                  value: "day",
+                                  label: t("appearance_view.timeline_granularity_day"),
+                                },
+                              ]}
+                            />
+                          </SettingRow>
+                          <SettingRow
+                            label={t("appearance_view.timeline_time_basis")}
+                            hint={t("appearance_view.timeline_time_basis_hint")}
+                          >
+                            <SegmentedControl
+                              className="shrink-0"
+                              value={timelineTimeBasisByView?.[activeView] ?? "published"}
+                              onValueChange={(value) =>
+                                setTimelineTimeBasisForView(
+                                  activeView,
+                                  value as TimelineTimeBasis,
+                                )
+                              }
+                              options={[
+                                {
+                                  value: "published",
+                                  label: t("appearance_view.timeline_time_basis_published"),
+                                },
+                                {
+                                  value: "fetched",
+                                  label: t("appearance_view.timeline_time_basis_fetched"),
+                                },
+                              ]}
+                            />
+                          </SettingRow>
+                        </>
+                      )}
+
+                      {activeView === "article" && (
+                        <>
+                          {/* 实验布局批：正文推入方向（对所有文章布局生效） */}
+                          <SettingRow
+                            label={t("appearance_view.article_push_direction")}
+                            hint={t("appearance_view.article_push_direction_hint")}
+                          >
+                            <SegmentedControl
+                              className="shrink-0"
+                              value={articlePushDirection}
+                              onValueChange={(value) =>
+                                setArticlePushDirection(
+                                  value as "right" | "bottom" | "down" | "none",
+                                )
+                              }
+                              options={[
+                                {
+                                  value: "right",
+                                  label: t("appearance_view.article_push_direction_right"),
+                                },
+                                {
+                                  value: "bottom",
+                                  label: t("appearance_view.article_push_direction_bottom"),
+                                },
+                                {
+                                  value: "down",
+                                  label: t("appearance_view.article_push_direction_down"),
+                                },
+                                {
+                                  value: "none",
+                                  label: t("appearance_view.article_push_direction_none"),
+                                },
+                              ]}
+                            />
+                          </SettingRow>
+                          {/* 「向下」是合列滚动，覆盖条目栏开关无意义，隐藏 */}
+                          {articlePushDirection !== "down" && (
+                            <SettingRow
+                              label={t("appearance_view.article_cover_list")}
+                              hint={t("appearance_view.article_cover_list_hint")}
+                            >
+                              <SegmentedControl
+                                className="shrink-0"
+                                value={articleCoverList ? "on" : "off"}
+                                onValueChange={(value) =>
+                                  setArticleCoverList(value === "on")
+                                }
+                                options={[
+                                  {
+                                    value: "off",
+                                    label: t("appearance_view.article_cover_off"),
+                                  },
+                                  {
+                                    value: "on",
+                                    label: t("appearance_view.article_cover_on"),
+                                  },
+                                ]}
+                              />
+                            </SettingRow>
+                          )}
+                          {/* 「列表图片」与「摘要行数」只作用于「传统三栏」卡片档 */}
+                          {articleLayout === "list" && (
+                            <>
+                              <SettingRow label={t("appearance_reading.card_image")}>
+                                <SegmentedControl
+                                  className="shrink-0"
+                                  value={cardImageSize}
+                                  onValueChange={(value) =>
+                                    setCardImageSize(value as CardImageSize)
+                                  }
+                                  options={[
+                                    {
+                                      value: "none",
+                                      label: t("appearance_reading.card_image_none"),
+                                    },
+                                    {
+                                      value: "small",
+                                      label: t("appearance_reading.card_image_small"),
+                                    },
+                                    {
+                                      value: "large",
+                                      label: t("appearance_reading.card_image_large"),
+                                    },
+                                  ]}
+                                />
+                              </SettingRow>
+                              <SettingRow label={t("appearance_reading.preview_lines")}>
+                                <SegmentedControl
+                                  className="shrink-0"
+                                  value={String(cardPreviewLines)}
+                                  onValueChange={(value) =>
+                                    setCardPreviewLines(Number(value))
+                                  }
+                                  options={[
+                                    { value: "0", label: t("appearance_reading.none") },
+                                    { value: "1", label: "1" },
+                                    { value: "2", label: "2" },
+                                    { value: "3", label: "3" },
+                                  ]}
+                                />
+                              </SettingRow>
+                            </>
+                          )}
+                          {/* 以下四项只作用于「Inoreader列表」 */}
+                          {articleLayout === "inoreader" && (
+                            <>
+                              <SettingRow label={t("appearance_view.article_list_row_height")}>
+                                <SegmentedControl
+                                  className="shrink-0"
+                                  value={articleListRowHeight}
+                                  onValueChange={(value) =>
+                                    setArticleListRowHeight(
+                                      value as "compact" | "comfortable",
+                                    )
+                                  }
+                                  options={[
+                                    {
+                                      value: "compact",
+                                      label: t(
+                                        "appearance_view.article_list_row_height_compact",
+                                      ),
+                                    },
+                                    {
+                                      value: "comfortable",
+                                      label: t(
+                                        "appearance_view.article_list_row_height_comfortable",
+                                      ),
+                                    },
+                                  ]}
+                                />
+                              </SettingRow>
+                              <SettingRow
+                                label={t("appearance_view.article_pane_frame")}
+                                hint={t("appearance_view.article_pane_frame_hint")}
+                              >
+                                <SegmentedControl
+                                  className="shrink-0"
+                                  value={articlePaneFrame}
+                                  onValueChange={(value) =>
+                                    setArticlePaneFrame(value as ArticlePaneFrame)
+                                  }
+                                  options={[
+                                    {
+                                      value: "subtle",
+                                      label: t("appearance_view.article_pane_frame_subtle"),
+                                    },
+                                    {
+                                      value: "none",
+                                      label: t("appearance_view.article_pane_frame_none"),
+                                    },
+                                    {
+                                      value: "full",
+                                      label: t("appearance_view.article_pane_frame_full"),
+                                    },
+                                  ]}
+                                />
+                              </SettingRow>
+                              <SettingRow
+                                label={t("appearance_view.article_mobile_full_title")}
+                              >
+                                <SegmentedControl
+                                  className="shrink-0"
+                                  value={articleMobileFullTitle ? "on" : "off"}
+                                  onValueChange={(value) =>
+                                    setArticleMobileFullTitle(value === "on")
+                                  }
+                                  options={[
+                                    {
+                                      value: "off",
+                                      label: t("appearance_view.article_mobile_full_title_off"),
+                                    },
+                                    {
+                                      value: "on",
+                                      label: t("appearance_view.article_mobile_full_title_on"),
+                                    },
+                                  ]}
+                                />
+                              </SettingRow>
+                              <SettingRow
+                                label={t("appearance_view.article_quick_actions")}
+                                hint={t("appearance_view.article_quick_actions_hint")}
+                              >
+                                <SegmentedControl
+                                  className="shrink-0"
+                                  value={articleQuickActionMode}
+                                  onValueChange={(value) =>
+                                    setArticleQuickActionMode(
+                                      value as "expand" | "hover" | "always",
+                                    )
+                                  }
+                                  options={[
+                                    {
+                                      value: "expand",
+                                      label: t("appearance_view.article_quick_actions_expand"),
+                                    },
+                                    {
+                                      value: "hover",
+                                      label: t("appearance_view.article_quick_actions_hover"),
+                                    },
+                                    {
+                                      value: "always",
+                                      label: t("appearance_view.article_quick_actions_always"),
+                                    },
+                                  ]}
+                                />
+                              </SettingRow>
+                            </>
+                          )}
+                        </>
+                      )}
+
+                      {activeView === "picture" && (
+                        <>
+                          {/* 28-7a：悬停大图档的尺寸自定义 */}
+                          {resolvedPictureLayout === "hover" && (
+                            <>
+                              <SettingRow label={t("appearance_view.hover_row_height")}>
+                                <SegmentedControl
+                                  className="shrink-0"
+                                  value={hoverRowHeight}
+                                  onValueChange={(value) =>
+                                    setHoverRowHeight(value as "compact" | "comfortable")
+                                  }
+                                  options={[
+                                    {
+                                      value: "compact",
+                                      label: t("appearance_view.hover_row_height_compact"),
+                                    },
+                                    {
+                                      value: "comfortable",
+                                      label: t(
+                                        "appearance_view.hover_row_height_comfortable",
+                                      ),
+                                    },
+                                  ]}
+                                />
+                              </SettingRow>
+                              <SettingRow label={t("appearance_view.hover_image_size")}>
+                                <SegmentedControl
+                                  className="shrink-0"
+                                  value={hoverImageSize}
+                                  onValueChange={(value) =>
+                                    setHoverImageSize(value as "small" | "large")
+                                  }
+                                  options={[
+                                    {
+                                      value: "small",
+                                      label: t("appearance_view.hover_image_size_small"),
+                                    },
+                                    {
+                                      value: "large",
+                                      label: t("appearance_view.hover_image_size_large"),
+                                    },
+                                  ]}
+                                />
+                              </SettingRow>
+                            </>
+                          )}
+                          {/* 29-4：悬停大图档「一篇文章多图」的切换触发方式（三个独立开关） */}
+                          {pictureLayout === "hover" && (
+                            <>
+                              <div className="px-1 pt-2 text-xs text-muted-foreground">
+                                {t("appearance_view.hover_multi_scope")}
+                              </div>
+                              {(
+                                [
+                                  {
+                                    key: "rowWheel",
+                                    label: "appearance_view.hover_multi_row_wheel",
+                                    hint: "appearance_view.hover_multi_row_wheel_hint",
+                                  },
+                                  {
+                                    key: "floatWheel",
+                                    label: "appearance_view.hover_multi_float_wheel",
+                                    hint: "appearance_view.hover_multi_float_wheel_hint",
+                                  },
+                                  {
+                                    key: "hSwipe",
+                                    label: "appearance_view.hover_multi_hswipe",
+                                    hint: "appearance_view.hover_multi_hswipe_hint",
+                                  },
+                                ] as const
+                              ).map((item) => (
+                                <SettingRow
+                                  key={item.key}
+                                  label={t(item.label)}
+                                  hint={t(item.hint)}
+                                >
+                                  <SegmentedControl
+                                    className="shrink-0"
+                                    value={hoverMultiImage[item.key] ? "on" : "off"}
+                                    onValueChange={(value) =>
+                                      setUISetting("hoverMultiImage", {
+                                        ...hoverMultiImage,
+                                        [item.key]: value === "on",
+                                      } as HoverMultiImageConfig)
+                                    }
+                                    options={[
+                                      { value: "on", label: t("appearance_view.on") },
+                                      { value: "off", label: t("appearance_view.off") },
+                                    ]}
+                                  />
+                                </SettingRow>
+                              ))}
+                            </>
+                          )}
+                        </>
+                      )}
+
+                      {activeView === "video" && videoLayout !== "list" && (
+                        <SettingRow
+                          label={t("appearance_view.video_columns")}
+                          hint={t("appearance_view.video_columns_hint")}
+                        >
+                          <SegmentedControl
+                            className="shrink-0"
+                            value={String(videoColumns)}
+                            onValueChange={(value) =>
+                              setUISetting(
+                                "videoColumns",
+                                normalizeVideoColumns(value),
+                              )
+                            }
+                            options={VIDEO_COLUMNS_OPTIONS.map((columns) => ({
+                              value: String(columns),
+                              label: t(`appearance_view.video_columns_${columns}`),
+                            }))}
+                          />
+                        </SettingRow>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       </SectionCard>
 
-      {/* Category View Section */}
+      {/* 分类视图：不弹层，直接平铺在分类视图卡片下面，拖拽排序 / 隐藏 / 重新添加 */}
       <SectionCard
         icon={<ArrowUpDown className="size-4" strokeWidth={1.75} />}
         title={t("settings.appearance_categories")}
         description={t("settings.appearance_categories_description")}
       >
-        <div className="space-y-3">
-          {/* Horizontal draggable chips */}
-          <div className="flex flex-wrap gap-2">
-            <Reorder.Group
-              axis="x"
-              values={orderedTypes}
-              onReorder={handleReorder}
-              className="flex flex-wrap gap-2"
-              aria-label={t("settings.appearance_categories")}
+        <div className="space-y-3 py-2" data-testid="appearance-category-panel">
+          {/* 可拖拽排序的 chips：单行横滑（不换行），避免 framer-motion `axis="x"`
+              跨行只按 x 比对导致的重排错位；chips `shrink-0` 不被压缩。 */}
+          <div className="relative">
+            <div
+              ref={categoryListRef}
+              data-testid="appearance-category-list"
+              className="flex gap-2 overflow-x-auto overscroll-x-contain px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
-              {orderedTypes.map((type) => {
-                const meta = contentTypeMeta[type];
-                const isOnlyOne = orderedTypes.length <= 1;
-                return (
-                  <Reorder.Item
-                    key={type}
-                    value={type}
-                    drag="x"
-                    dragElastic={0}
-                    dragTransition={{ bounceStiffness: 600, bounceDamping: 50 }}
-                    transition={{ duration: 0.15 }}
-                    className={cn(
-                      "flex cursor-grab items-center gap-2 rounded-[var(--radius)] border border-border/60 bg-card/60 px-3 py-2 shadow-nf-sm",
-                      "hover:border-border hover:bg-card",
-                      "active:cursor-grabbing active:shadow-md active:z-10",
-                    )}
-                    aria-roledescription={t("settings.appearance_drag")}
-                  >
-                    {/* Icon */}
-                    <span className="text-muted-foreground">{meta.icon}</span>
-                    {/* Label */}
-                    <span className="text-sm font-medium">{meta.label}</span>
-                    {/* Hide button */}
-                    {!isOnlyOne && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleRemoveType(type);
-                        }}
-                        className={cn(
-                          "ml-1 flex size-5 items-center justify-center rounded-[var(--radius)]",
-                          "text-muted-foreground/50 transition-colors",
-                          "hover:bg-destructive/10 hover:text-destructive",
-                        )}
-                        title={t("settings.appearance_hide")}
-                      >
-                        <EyeOffIcon className="size-3.5" />
-                      </button>
-                    )}
-                  </Reorder.Item>
-                );
-              })}
-            </Reorder.Group>
+              <Reorder.Group
+                axis="x"
+                values={orderedTypes}
+                onReorder={handleReorder}
+                className="flex gap-2"
+                aria-label={t("settings.appearance_categories")}
+              >
+                {orderedTypes.map((type) => {
+                  const meta = contentTypeMeta[type];
+                  const isOnlyOne = orderedTypes.length <= 1;
+                  return (
+                    <Reorder.Item
+                      key={type}
+                      value={type}
+                      data-type={type}
+                      drag="x"
+                      dragElastic={0}
+                      dragTransition={{ bounceStiffness: 600, bounceDamping: 50 }}
+                      transition={{ duration: 0.15 }}
+                      className={cn(
+                        "flex shrink-0 cursor-grab items-center gap-2 rounded-[var(--radius)] border border-border/70 bg-card px-2.5 py-1.5",
+                        "hover:border-border hover:bg-secondary/40",
+                        "active:cursor-grabbing active:shadow-nf-sm active:z-10",
+                      )}
+                      aria-roledescription={t("settings.appearance_drag")}
+                    >
+                      {/* Icon */}
+                      <span className="text-muted-foreground">{meta.icon}</span>
+                      {/* Label */}
+                      <span className="text-sm font-medium">{meta.label}</span>
+                      {/* Hide button */}
+                      {!isOnlyOne && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRemoveType(type);
+                          }}
+                          className={cn(
+                            "ml-0.5 flex size-5 items-center justify-center rounded-[var(--radius)]",
+                            "text-muted-foreground/50 transition-colors",
+                            "hover:bg-destructive/10 hover:text-destructive",
+                          )}
+                          title={t("settings.appearance_hide")}
+                        >
+                          <EyeOffIcon className="size-3.5" />
+                        </button>
+                      )}
+                    </Reorder.Item>
+                  );
+                })}
+              </Reorder.Group>
+            </div>
+            {categoryScroll.left ? (
+              <span
+                aria-hidden="true"
+                data-testid="appearance-category-arrow-left"
+                className="pointer-events-none absolute left-0.5 top-1/2 -translate-y-1/2 text-muted-foreground/70"
+              >
+                <ChevronLeft className="size-3.5" />
+              </span>
+            ) : null}
+            {categoryScroll.right ? (
+              <span
+                aria-hidden="true"
+                data-testid="appearance-category-arrow-right"
+                className="pointer-events-none absolute right-0.5 top-1/2 -translate-y-1/2 text-muted-foreground/70"
+              >
+                <ChevronRight className="size-3.5" />
+              </span>
+            ) : null}
           </div>
 
           {/* Hidden types */}
           {disabledContentTypes.length > 0 && (
-            <div>
-              <div className="mb-2 text-xs text-muted-foreground">
+            <div className="border-t border-border/50 pt-3">
+              <div className="mb-2 px-1 text-xs text-muted-foreground">
                 {t("settings.appearance_hidden")}
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div
+                data-testid="appearance-category-hidden"
+                className="flex flex-wrap gap-2 px-1"
+              >
                 {disabledContentTypes.map((type) => {
                   const meta = contentTypeMeta[type];
                   return (
                     <button
                       key={type}
                       type="button"
+                      data-type={type}
                       onClick={() => handleAddType(type)}
                       className={cn(
-                        "flex items-center gap-2 rounded-[var(--radius)] border border-dashed border-border/50 px-3 py-2",
-                        "text-muted-foreground/60 transition-colors",
+                        "flex items-center gap-2 rounded-[var(--radius)] border border-dashed border-border/60 px-2.5 py-1.5",
+                        "text-muted-foreground transition-colors",
                         "hover:border-primary/50 hover:bg-primary/5 hover:text-foreground",
                       )}
                     >
@@ -1934,24 +2154,50 @@ export function AppearanceSettings() {
           )}
 
           {orderedTypes.length <= 1 && (
-            <div className="text-xs text-muted-foreground">
+            <div className="px-1 text-xs text-muted-foreground">
               {t("settings.appearance_keep_one")}
             </div>
           )}
         </div>
       </SectionCard>
 
-      {/* REQ1: article toolbar customization (show/hide + drag reorder) */}
-      <SectionCard
-        icon={<PanelTop className="size-4" strokeWidth={1.75} />}
-        title={t("appearance_reading.entry_toolbar_title")}
-        description={t("appearance_reading.entry_toolbar_description")}
-      >
-        <div className="px-1 py-2">
-          <EntryToolbarSettings />
-        </div>
-      </SectionCard>
+        </>
+      )}
+      </SettingsSubTabsLayout>
 
-    </div>
+      <AlertDialog>
+        <AlertDialog.Backdrop
+          isOpen={pendingDeleteId !== null}
+          onOpenChange={(open) => {
+            if (!open) setPendingDeleteId(null);
+          }}
+        >
+          <AlertDialog.Container>
+            <AlertDialog.Dialog>
+              <AlertDialog.Header>
+                <AlertDialog.Icon status="danger" />
+                <AlertDialog.Heading>{t("theme.import.delete_title")}</AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>{t("theme.import.delete_confirm")}</AlertDialog.Body>
+              <AlertDialog.Footer>
+                <Button variant="ghost" onPress={() => setPendingDeleteId(null)}>
+                  {t("theme.import.cancel")}
+                </Button>
+                <Button
+                  variant="danger"
+                  onPress={() => {
+                    if (pendingDeleteId) handleDeleteImportedTheme(pendingDeleteId);
+                    setPendingDeleteId(null);
+                  }}
+                >
+                  {t("theme.import.delete")}
+                </Button>
+              </AlertDialog.Footer>
+              <AlertDialog.CloseTrigger />
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      </AlertDialog>
+    </>
   );
 }

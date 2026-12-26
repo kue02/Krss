@@ -106,6 +106,27 @@ describe("update-check-store", () => {
     expect(useUpdateCheckStore.getState().result?.hasUpdate).toBe(true);
   });
 
+  it("force 不复用进行中的旧请求，等它结束后再真查一次", async () => {
+    let releaseFirst: (value: UpdateCheckResult) => void = () => {};
+    mocks.checkForUpdate
+      .mockReturnValueOnce(
+        new Promise<UpdateCheckResult>((resolve) => {
+          releaseFirst = resolve;
+        }),
+      )
+      .mockResolvedValueOnce(result({ channel: "dev", latestVersion: "1.5.1" }));
+
+    const store = useUpdateCheckStore.getState();
+    const first = store.check();
+    const forced = store.check({ force: true });
+    releaseFirst(result({ channel: "stable", latestVersion: "1.5.0" }));
+    await Promise.all([first, forced]);
+
+    expect(mocks.checkForUpdate).toHaveBeenCalledTimes(2);
+    expect(useUpdateCheckStore.getState().result?.channel).toBe("dev");
+    expect(useUpdateCheckStore.getState().result?.latestVersion).toBe("1.5.1");
+  });
+
   it("429 归类为限流、404 归类为仓库不存在、其余归为通用失败", async () => {
     const store = useUpdateCheckStore.getState();
 
@@ -120,6 +141,22 @@ describe("update-check-store", () => {
     mocks.checkForUpdate.mockRejectedValueOnce(new ApiError("x", 502));
     await store.check({ force: true });
     expect(useUpdateCheckStore.getState().errorKind).toBe("generic");
+  });
+
+  it("429 带 resetAt 时记下重置时间，后续成功检查会清空", async () => {
+    const store = useUpdateCheckStore.getState();
+
+    mocks.checkForUpdate.mockRejectedValueOnce(
+      new ApiError("x", 429, undefined, "2026-12-26T11:30:00Z"),
+    );
+    await store.check({ force: true });
+    expect(useUpdateCheckStore.getState().rateLimitResetAt).toBe(
+      "2026-12-26T11:30:00Z",
+    );
+
+    mocks.checkForUpdate.mockResolvedValueOnce(result());
+    await store.check({ force: true });
+    expect(useUpdateCheckStore.getState().rateLimitResetAt).toBeNull();
   });
 
   it("失败时保留上一次成功的结果（横幅不因一次失败就消失）", async () => {

@@ -9,7 +9,11 @@
 
 import type { ContentType } from "@/types/api";
 
-export type FilterScopeType = "all" | "folder" | "feed";
+/**
+ * 作用范围：all 全部 / folder 文件夹 / feed 订阅 / view 按视图（选一个保存的筛选视图作为范围，
+ * 语义 = 该视图的范围 + 条件；只能给规则用，视图自身不能再按视图）。
+ */
+export type FilterScopeType = "all" | "folder" | "feed" | "view";
 
 /**
  * 规则种类：
@@ -36,6 +40,7 @@ export const FILTER_CONDITION_FIELDS = [
   "ai_category",
   "ai_is_ad",
   "ai_is_clickbait",
+  "intent",
 ] as const;
 
 export type FilterConditionField = (typeof FILTER_CONDITION_FIELDS)[number];
@@ -51,6 +56,7 @@ export const FILTER_CONDITION_OPERATORS = [
   "is_empty",
   "is_not_empty",
   "is_relevant",
+  "matches",
   "gt",
   "gte",
   "lt",
@@ -89,6 +95,8 @@ export interface FilterCondition {
 export interface FilterActions {
   mute?: boolean;
   unmute?: boolean;
+  /** 折叠：默认列表隐藏，可在当前视图底部「查看折叠」回看；与 mute/unmute/keepOnly 互斥 */
+  fold?: boolean;
   markRead?: boolean;
   markUnread?: boolean;
   star?: boolean;
@@ -182,19 +190,32 @@ export interface FilterPreviewItem {
   feedTitle: string;
   publishedAt?: string;
   actions: FilterActions;
+  /** 这条命中的条件（逐条命中原因；keepOnly 未命中被静音的条目为空） */
+  matchedConditions?: FilterCondition[];
+  /** 是否命中（手动选条目预览的逐条结果用；普通预览的 matched[] 恒为 true） */
+  matched?: boolean;
+  /** 是否在规则范围内（手动选到范围外条目时为 false，不判定条件也不执行动作） */
+  inScope?: boolean;
 }
 
 export interface FilterPreviewResult {
   scanned: number;
   matchedCount: number;
   muteCount: number;
+  foldCount?: number;
   markReadCount: number;
   starCount: number;
-  /** AI 条件：吃了几条已有判定缓存 / 多少条没判成（预览绝不新发起模型调用） */
-  aiChecked?: number;
-  aiSkipped?: number;
+  /** AI 条件预览口径：预览会真发起 Jev 判定（一次最多新判 40 条样本），判成的进缓存 */
+  aiSampleTotal?: number;
+  aiJudged?: number;
+  aiNew?: number;
+  aiCached?: number;
+  aiUnjudged?: number;
+  /** 未判定原因分项（标题正文为空 / 正文过短 / 达到预览上限 / 调用失败 / 额度…） */
   aiSkipReasons?: string[];
   matched: FilterPreviewItem[];
+  /** 手动选择条目预览：逐条结果（含未命中 / 不在范围）；普通订阅扫描预览不返回 */
+  results?: FilterPreviewItem[];
 }
 
 export interface FilterMatch {
@@ -238,6 +259,7 @@ export function hasAnyAction(actions: FilterActions): boolean {
   return Boolean(
     actions.mute ||
       actions.unmute ||
+      actions.fold ||
       actions.markRead ||
       actions.markUnread ||
       actions.star ||
@@ -259,6 +281,7 @@ export function describeActions(
   const parts: string[] = [];
   if (actions.mute) parts.push(t("automation.action_mute"));
   if (actions.unmute) parts.push(t("automation.action_unmute"));
+  if (actions.fold) parts.push(t("automation.action_fold"));
   if (actions.markRead) parts.push(t("automation.action_mark_read"));
   if (actions.markUnread) parts.push(t("automation.action_mark_unread"));
   if (actions.star) parts.push(t("automation.action_star"));
@@ -302,6 +325,7 @@ export interface FilterImpactItem {
   read: boolean;
   starred: boolean;
   muted: boolean;
+  folded?: boolean;
   /** 当初这条规则对它做过什么（撤销会影响到的就是这些） */
   actions: FilterActions;
 }

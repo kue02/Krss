@@ -11,10 +11,10 @@ package mock
 
 import (
 	context "context"
-	model "github.com/kue02/krss/sdk/model"
 	service "krss/backend/internal/service"
 	reflect "reflect"
 
+	model "github.com/kue02/krss/sdk/model"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -292,4 +292,18 @@ func (m *MockFeedService) WithQualityAutoScorer(scorer service.QualityAutoScorer
 func (mr *MockFeedServiceMockRecorder) WithQualityAutoScorer(scorer any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithQualityAutoScorer", reflect.TypeOf((*MockFeedService)(nil).WithQualityAutoScorer), scorer)
+}
+
+// WithReadingDecisionScorer mocks base method.
+func (m *MockFeedService) WithReadingDecisionScorer(scorer service.ReadingDecisionScorer) service.FeedService {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithReadingDecisionScorer", scorer)
+	ret0, _ := ret[0].(service.FeedService)
+	return ret0
+}
+
+// WithReadingDecisionScorer indicates an expected call of WithReadingDecisionScorer.
+func (mr *MockFeedServiceMockRecorder) WithReadingDecisionScorer(scorer any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithReadingDecisionScorer", reflect.TypeOf((*MockFeedService)(nil).WithReadingDecisionScorer), scorer)
 }

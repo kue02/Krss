@@ -45,6 +45,8 @@ interface EntryContentBodyProps {
   aiSummary?: string | null;
   isLoadingSummary?: boolean;
   summaryError?: string | null;
+  /** 右键摘要「重新摘要」 */
+  onRegenerateSummary?: () => void;
   /** 降级提示（如正文来自列表缓存、可能被截断） */
   notice?: string;
   /** 编辑外观模式：由父级工具栏统一开关 */
@@ -64,6 +66,7 @@ export function EntryContentBody({
   aiSummary,
   isLoadingSummary,
   summaryError,
+  onRegenerateSummary,
   notice,
   editMode: editModeProp,
 }: EntryContentBodyProps) {
@@ -264,7 +267,7 @@ export function EntryContentBody({
       className={
         embedded
           ? "entry-content-viewport [overflow-anchor:none]"
-          : "entry-content-viewport flex-1 overflow-y-auto [overflow-anchor:none]"
+          : "entry-content-viewport flex-1 overflow-y-auto overscroll-y-none [overflow-anchor:none]"
       }
     >
       {/**
@@ -361,6 +364,7 @@ export function EntryContentBody({
           content={aiSummary ?? null}
           isLoading={isLoadingSummary}
           error={summaryError}
+          onRegenerate={onRegenerateSummary}
         />
 
         <ArticleProse

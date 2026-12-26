@@ -63,6 +63,7 @@ const createWrapper = () => {
 const mockScrollPrev = vi.fn();
 const mockScrollNext = vi.fn();
 const mockScrollTo = vi.fn();
+const mockReInit = vi.fn();
 const mockSelectedScrollSnap = vi.fn(() => 0);
 const mockOn = vi.fn();
 const mockOff = vi.fn();
@@ -90,6 +91,7 @@ vi.mock("embla-carousel-react", () => ({
         scrollPrev: mockScrollPrev,
         scrollNext: mockScrollNext,
         scrollTo: mockScrollTo,
+        reInit: mockReInit,
         selectedScrollSnap: mockSelectedScrollSnap,
         on: mockOn,
         off: mockOff,
@@ -188,6 +190,7 @@ describe("Lightbox", () => {
     mockScrollPrev.mockClear();
     mockScrollNext.mockClear();
     mockScrollTo.mockClear();
+    mockReInit.mockClear();
     mockSelectedScrollSnap.mockClear();
     mockOn.mockClear();
     mockOff.mockClear();
@@ -886,5 +889,227 @@ describe("Lightbox 标题译文", () => {
     render(<Lightbox />, { wrapper: createWrapper() });
 
     expect(screen.getByText("Image Entry")).toBeDefined();
+  });
+});
+
+describe("Lightbox 底部玻璃控制条", () => {
+  beforeEach(() => {
+    useLightboxStore.getState().reset();
+  });
+
+  it("只留标题、来源时间与计数，不再堆正文摘要", () => {
+    useLightboxStore
+      .getState()
+      .open(mockImageEntry, mockFeed, mockMultipleImages);
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+
+    expect(screen.getByText("Image Entry")).toBeDefined();
+    expect(screen.getByText("Test Feed")).toBeDefined();
+    expect(screen.getByText("1 / 3")).toBeDefined();
+    // 正文留给正文页：灯箱里不再出现 content 去标签后的摘要
+    expect(screen.queryByText(/Image content/)).toBeNull();
+    // 玻璃条要有描边与饱和度，否则直接糊在黑底上
+    const bar = screen.getByTestId("lightbox-thumb-strip").parentElement;
+    expect(bar?.className).toContain("border-white/15");
+    expect(bar?.className).toContain("backdrop-saturate-150");
+  });
+
+  it("单图条目不显示条目内计数；画廊里有多条时只显示画廊位置", () => {
+    const other: Entry = {
+      ...mockImageEntry,
+      id: "3",
+      title: "Other Entry",
+      thumbnailUrl: "https://example.com/other.jpg",
+    };
+    useLightboxStore
+      .getState()
+      .open(mockImageEntry, mockFeed, [mockImageEntry.thumbnailUrl!], 0, [
+        {
+          entry: mockImageEntry,
+          feed: mockFeed,
+          images: [mockImageEntry.thumbnailUrl!],
+        },
+        { entry: other, feed: mockFeed, images: [other.thumbnailUrl!] },
+      ]);
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+
+    expect(screen.queryByTestId("lightbox-thumb-strip")).toBeNull();
+    expect(screen.getByTestId("gallery-counter").textContent).toBe("1 / 2");
+    expect(screen.queryByText("1 / 1")).toBeNull();
+  });
+
+  it("没有标题时控制条只留来源、时间与计数", () => {
+    useLightboxStore
+      .getState()
+      .open({ ...mockImageEntry, title: "" }, mockFeed, mockMultipleImages);
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+
+    expect(screen.queryByText("Image Entry")).toBeNull();
+    expect(screen.getByText("Test Feed")).toBeDefined();
+    expect(screen.getByText("1 / 3")).toBeDefined();
+  });
+
+  it("点控制条任意位置（含缩略图条）都不会关闭预览", () => {
+    useLightboxStore
+      .getState()
+      .open(mockImageEntry, mockFeed, mockMultipleImages);
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+
+    fireEvent.click(screen.getByText("Test Feed"));
+    expect(useLightboxStore.getState().isOpen).toBe(true);
+
+    fireEvent.click(screen.getByTestId("lightbox-thumb-strip"));
+    expect(useLightboxStore.getState().isOpen).toBe(true);
+  });
+});
+
+describe("Lightbox 底部缩略图画廊", () => {
+  beforeEach(() => {
+    mockScrollTo.mockClear();
+    useLightboxStore.getState().reset();
+  });
+
+  it("多图条目底部显示全部图片缩略图，当前张高亮，点击任意一张直达", () => {
+    useLightboxStore
+      .getState()
+      .open(mockImageEntry, mockFeed, mockMultipleImages, 1);
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+
+    const strip = screen.getByTestId("lightbox-thumb-strip");
+    expect(strip.querySelectorAll("button")).toHaveLength(3);
+    expect(
+      screen.getByTestId("lightbox-thumb-1").getAttribute("aria-current"),
+    ).toBe("true");
+    expect(
+      screen.getByTestId("lightbox-thumb-0").getAttribute("aria-current"),
+    ).toBeNull();
+
+    fireEvent.click(screen.getByTestId("lightbox-thumb-2"));
+
+    expect(useLightboxStore.getState().currentIndex).toBe(2);
+    expect(mockScrollTo).toHaveBeenCalledWith(2);
+    expect(
+      screen.getByTestId("lightbox-thumb-2").getAttribute("aria-current"),
+    ).toBe("true");
+  });
+
+  it("单图条目不显示底部缩略图条", () => {
+    useLightboxStore
+      .getState()
+      .open(mockImageEntry, mockFeed, [mockImageEntry.thumbnailUrl!]);
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+
+    expect(screen.queryByTestId("lightbox-thumb-strip")).toBeNull();
+  });
+
+  it("以 startIndex 打开时，Embla 初始化就落在点击的那张（关闭叠加点第 2 格）", () => {
+    capturedEmblaOptions = {};
+    useLightboxStore
+      .getState()
+      .open(mockImageEntry, mockFeed, mockMultipleImages, 1);
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+
+    expect(capturedEmblaOptions.startIndex).toBe(1);
+  });
+
+  it("组件常驻（先关闭后点开）时，打开瞬间也按新的 currentIndex 初始化 Embla", () => {
+    capturedEmblaOptions = {};
+    useLightboxStore.getState().reset();
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+
+    act(() => {
+      useLightboxStore
+        .getState()
+        .open(mockImageEntry, mockFeed, mockMultipleImages, 2);
+    });
+
+    expect(capturedEmblaOptions.startIndex).toBe(2);
+  });
+
+  it("跨条目切换（本条末张→下一条第 1 张）时显式按新 startIndex 重建 Embla", () => {
+    const entryB = {
+      ...mockImageEntry,
+      id: "entry-b",
+      title: "Image Entry B",
+    };
+    const imagesB = [
+      "https://example.com/b1.jpg",
+      "https://example.com/b2.jpg",
+    ];
+    useLightboxStore.getState().open(
+      mockImageEntry,
+      mockFeed,
+      mockMultipleImages,
+      2,
+      [
+        { entry: mockImageEntry, feed: mockFeed, images: mockMultipleImages },
+        { entry: entryB, feed: mockFeed, images: imagesB },
+      ],
+    );
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+    mockReInit.mockClear();
+
+    act(() => {
+      useLightboxStore.getState().next();
+    });
+
+    expect(useLightboxStore.getState().images).toEqual(imagesB);
+    expect(mockReInit).toHaveBeenCalledWith({ startIndex: 0 });
+    expect(screen.getByTestId("lightbox-thumb-strip").querySelectorAll("button")).toHaveLength(2);
+  });
+
+  it("关闭后立刻重开同一条目并点第 2 张：Embla 实例还在时也按新 startIndex 重建", () => {
+    useLightboxStore
+      .getState()
+      .open(mockImageEntry, mockFeed, mockMultipleImages, 2);
+
+    render(<Lightbox />, { wrapper: createWrapper() });
+    mockReInit.mockClear();
+
+    act(() => {
+      useLightboxStore.getState().close();
+    });
+    act(() => {
+      useLightboxStore
+        .getState()
+        .open(mockImageEntry, mockFeed, mockMultipleImages, 1);
+    });
+
+    expect(mockReInit).toHaveBeenCalledWith({ startIndex: 1 });
+  });
+});
+
+describe("Lightbox 顶部安全区", () => {
+  beforeEach(() => {
+    useLightboxStore.getState().reset();
+  });
+
+  it("图片舞台上方留出按钮位，图片再高也不压右上角按钮、不顶到视口顶", () => {
+    useLightboxStore
+      .getState()
+      .open(mockImageEntry, mockFeed, mockMultipleImages);
+
+    const { container } = render(<Lightbox />, { wrapper: createWrapper() });
+
+    const spacer = container.querySelector(
+      "div[aria-hidden].shrink-0",
+    ) as HTMLElement | null;
+    expect(spacer).not.toBeNull();
+    expect(spacer?.className).toContain(
+      "h-[calc(4rem+env(safe-area-inset-top,0px))]",
+    );
+    // 占位紧挨在舞台前面（同一个纵向 flex 容器里）
+    expect(spacer?.nextElementSibling).toBe(
+      container.querySelector(".safe-area-x"),
+    );
   });
 });

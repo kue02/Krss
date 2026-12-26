@@ -1,9 +1,14 @@
 package db
 
 import (
+	"crypto/sha1"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"html"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -86,6 +91,12 @@ func Migrate(db *sql.DB) error {
 	// Run incremental migrations
 	if err := runMigrations(db); err != nil {
 		return fmt.Errorf("run migrations: %w", err)
+	}
+
+	// 记录数据库结构版本（SQLite 内建的 32 位头字段）。下次启动 Open 先比对它：
+	// 库被更新版本迁移过（user_version > SchemaVersion）时拒绝旧二进制启动。
+	if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, SchemaVersion)); err != nil {
+		return fmt.Errorf("stamp schema version: %w", err)
 	}
 
 	return nil
@@ -840,7 +851,457 @@ func runMigrations(db *sql.DB) error {
 		return err
 	}
 
-	// Migration 51: 插件授权（K0 · F3「声明不等于授权」）。
+	// Migration 51: 音频播客（issue #13）。
+	//   entries.enclosure_url / enclosure_type / duration_seconds —— RSS <enclosure type="audio/*"> 与 itunes:duration 落库；
+	//   podcast_progress —— 单集收听进度（断点续播 / 列表进度条）。entry 删除时随外键级联清理。
+	// 全是新增可空列 / 新表 ⇒ 老库升级零变化。
+	if err := addColumnIfMissing(db, "entries", "enclosure_url", `ALTER TABLE entries ADD COLUMN enclosure_url TEXT`); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(db, "entries", "enclosure_type", `ALTER TABLE entries ADD COLUMN enclosure_type TEXT`); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(db, "entries", "duration_seconds", `ALTER TABLE entries ADD COLUMN duration_seconds INTEGER`); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS podcast_progress (
+			entry_id INTEGER PRIMARY KEY,
+			position REAL NOT NULL DEFAULT 0,
+			duration REAL NOT NULL DEFAULT 0,
+			updated_at TEXT NOT NULL,
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_progress table: %w", err)
+	}
+
+	// Migration 52: 阅读判定层 v1 —— entry_ai_decision 表。每条 entry 一行，记录最近一次阅读判定：
+	// want（4 档得分的概率加权位置 Σ p_i·i/(n-1)）、skip_prob（命中画像「不想看」的 noul 概率）、
+	// confidence、model、profile_hash（画像 SHA-256 前 16 位，用于判断判定是否过期）、decided_at。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS entry_ai_decision (
+			entry_id      INTEGER PRIMARY KEY,
+			want          REAL NOT NULL DEFAULT 0,
+			skip_prob     REAL NOT NULL DEFAULT 0,
+			confidence    REAL NOT NULL DEFAULT 0,
+			model         TEXT NOT NULL DEFAULT '',
+			profile_hash  TEXT NOT NULL DEFAULT '',
+			decided_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		);
+	`); err != nil {
+		return fmt.Errorf("create entry_ai_decision table: %w", err)
+	}
+
+	// Migration 53: 规则范围「视图」改为内容类型视图（文章/图片/通知/社交媒体/视频/播客）。
+	// filters.scope_view 存所选内容类型 key，或 `plugin:<plugin>:<id>`（可映射到内容类型的插件声明式视图）。
+	// 旧 scope_id / scope_ids 不再承载「保存筛选视图 id」。
+	if err := addColumnIfMissing(db, "filters", "scope_view", `ALTER TABLE filters ADD COLUMN scope_view TEXT`); err != nil {
+		return err
+	}
+
+	// Migration 54: 折叠动作 —— entries.folded（默认列表隐藏，可在列表底部「查看折叠」回看）。
+	// 与 muted 同口径：folded=1 的条目默认不出现在列表/搜索里；删除规则撤销时由 ResetFilterState 清零。
+	if err := addColumnIfMissing(db, "entries", "folded", `ALTER TABLE entries ADD COLUMN folded INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+
+	// Migration 55: 条目页「一句话摘要」缓存（列表卡片一行速读）。
+	// 独立于 ai_summaries：不区分可读模式、永远基于源内容，按 (entry_id, language) 缓存一句话；
+	// status 记录生成中 / 就绪 / 失败（列表据此显示占位或静默收起）。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS ai_entry_briefs (
+			entry_id   INTEGER NOT NULL,
+			language   TEXT NOT NULL,
+			brief      TEXT NOT NULL DEFAULT '',
+			status     TEXT NOT NULL DEFAULT 'ready',
+			error      TEXT NOT NULL DEFAULT '',
+			provider   TEXT NOT NULL DEFAULT '',
+			model      TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY (entry_id, language)
+		)
+	`); err != nil {
+		return fmt.Errorf("create ai_entry_briefs table: %w", err)
+	}
+
+	// Migration 56: 播客字幕（Podcasting 2.0 transcript + 语音识别生成）。
+	//   podcast_transcript_sources —— RSS <podcast:transcript> 声明的来源（url/type/language/rel），
+	//     入库时随条目刷新替换；支持同一集多格式/多语言。
+	//   podcast_transcripts —— 已就绪字幕（source=feed/generated，segments JSON + 纯文本全文）。
+	//   podcast_transcript_jobs —— 下载/生成任务状态（progress/step/error），成功后删除行；
+	//     失败行保留供前端展示原因与重试；服务启动时把 restart 遗留的 processing 标为 failed。
+	// 全是新表 ⇒ 老库升级零变化。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS podcast_transcript_sources (
+			entry_id INTEGER NOT NULL,
+			url TEXT NOT NULL,
+			type TEXT NOT NULL DEFAULT '',
+			language TEXT NOT NULL DEFAULT '',
+			rel TEXT NOT NULL DEFAULT '',
+			position INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (entry_id, url),
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_transcript_sources table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_podcast_transcript_sources_entry ON podcast_transcript_sources(entry_id, position)`); err != nil {
+		return fmt.Errorf("create podcast_transcript_sources index: %w", err)
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS podcast_transcripts (
+			entry_id INTEGER PRIMARY KEY,
+			source TEXT NOT NULL DEFAULT 'feed',
+			format TEXT NOT NULL DEFAULT '',
+			language TEXT NOT NULL DEFAULT '',
+			text TEXT NOT NULL DEFAULT '',
+			segments TEXT NOT NULL DEFAULT '[]',
+			model TEXT NOT NULL DEFAULT '',
+			provider TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL,
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_transcripts table: %w", err)
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS podcast_transcript_jobs (
+			entry_id INTEGER PRIMARY KEY,
+			status TEXT NOT NULL DEFAULT 'processing',
+			engine TEXT NOT NULL DEFAULT '',
+			step TEXT NOT NULL DEFAULT '',
+			progress INTEGER NOT NULL DEFAULT 0,
+			error TEXT NOT NULL DEFAULT '',
+			language TEXT NOT NULL DEFAULT '',
+			model TEXT NOT NULL DEFAULT '',
+			provider TEXT NOT NULL DEFAULT '',
+			started_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_transcript_jobs table: %w", err)
+	}
+
+	// Migration 57: 字幕能力补齐（任务取消 + 双版本切换 + 老库来源检查）。
+	//   podcast_transcript_jobs.token —— 每次占坑生成唯一 token，进度/完成/失败都带 token 条件，
+	//     取消后旧协程无法覆盖随后启动的新任务；
+	//   podcast_transcripts 主键改为 (entry_id, source) —— feed 与 generated 字幕同时保留，
+	//     由 podcast_transcript_preferences 记录当前展示哪一版；
+	//   podcast_transcript_source_checks —— 老库条目首次打开自动回填只尝试一次（无论有无字幕），
+	//     避免没有 <podcast:transcript> 的播客每次打开都重复拉整份 RSS。
+	if err := addColumnIfMissing(db, "podcast_transcript_jobs", "token", `ALTER TABLE podcast_transcript_jobs ADD COLUMN token TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := migratePodcastTranscriptsToVariants(db); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS podcast_transcript_preferences (
+			entry_id INTEGER PRIMARY KEY,
+			source TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL,
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_transcript_preferences table: %w", err)
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS podcast_transcript_source_checks (
+			entry_id INTEGER PRIMARY KEY,
+			checked_at TEXT NOT NULL,
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_transcript_source_checks table: %w", err)
+	}
+
+	// Migration 58: 播客字幕翻译。
+	//   podcast_transcript_translations —— 按 (字幕来源 feed/generated, 目标语言, 模式 fast/polished)
+	//     保存逐句译文（segments JSON 与字幕句下标一一对齐），可同时保留「翻译」「精翻」两份结果；
+	//   podcast_transcript_translation_jobs —— 翻译任务状态（progress/step/error/token），
+	//     完成后删除行，失败保留供前端展示与重试；与字幕识别任务分表，互不占用。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS podcast_transcript_translations (
+			entry_id INTEGER NOT NULL,
+			source TEXT NOT NULL,
+			target_lang TEXT NOT NULL,
+			mode TEXT NOT NULL,
+			segments TEXT NOT NULL DEFAULT '[]',
+			text TEXT NOT NULL DEFAULT '',
+			provider TEXT NOT NULL DEFAULT '',
+			model TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY (entry_id, source, target_lang, mode),
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_transcript_translations table: %w", err)
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS podcast_transcript_translation_jobs (
+			entry_id INTEGER PRIMARY KEY,
+			status TEXT NOT NULL DEFAULT 'processing',
+			source TEXT NOT NULL DEFAULT '',
+			target_lang TEXT NOT NULL DEFAULT '',
+			mode TEXT NOT NULL DEFAULT '',
+			step TEXT NOT NULL DEFAULT '',
+			progress INTEGER NOT NULL DEFAULT 0,
+			error TEXT NOT NULL DEFAULT '',
+			provider TEXT NOT NULL DEFAULT '',
+			model TEXT NOT NULL DEFAULT '',
+			token TEXT NOT NULL DEFAULT '',
+			started_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_transcript_translation_jobs table: %w", err)
+	}
+
+	// Migration 59: 字幕翻译实时进度与断点续翻。
+	//   podcast_transcript_translations.complete —— 译文是否完整；取消时保存的部分译文标 0，
+	//     下次同语言同模式再翻译会跳过已译句续翻，完成后置 1；
+	//   podcast_transcript_translation_jobs.segments —— 任务进行中/失败时已译出的逐句快照，
+	//     前端轮询据此实时显示译文，取消保存时也以它为准落库。
+	if err := addColumnIfMissing(db, "podcast_transcript_translations", "complete", `ALTER TABLE podcast_transcript_translations ADD COLUMN complete INTEGER NOT NULL DEFAULT 1`); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(db, "podcast_transcript_translation_jobs", "segments", `ALTER TABLE podcast_transcript_translation_jobs ADD COLUMN segments TEXT NOT NULL DEFAULT '[]'`); err != nil {
+		return err
+	}
+
+	// Migration 60: 收藏视图（外部平台「我的收藏」统一聚合）。
+	//   favorites —— B站收藏夹 / 知乎收藏夹 / X 书签统一落库，(source, source_item_id) 唯一；
+	//   站点凭证 —— 把旧的评论插件 Cookie 复制到统一键 site.<site>.cookie（只补不存在），
+	//   以后 B站/知乎/X 的登录态都从这一个地方读（插件旧键仍然优先兼容）。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS favorites (
+			id             INTEGER PRIMARY KEY,
+			source         TEXT NOT NULL,
+			source_item_id TEXT NOT NULL,
+			title          TEXT NOT NULL DEFAULT '',
+			url            TEXT NOT NULL DEFAULT '',
+			author         TEXT NOT NULL DEFAULT '',
+			author_url     TEXT NOT NULL DEFAULT '',
+			cover_url      TEXT NOT NULL DEFAULT '',
+			summary        TEXT NOT NULL DEFAULT '',
+			folder         TEXT NOT NULL DEFAULT '',
+			published_at   TEXT,
+			saved_at       TEXT NOT NULL,
+			source_meta    TEXT NOT NULL DEFAULT '{}',
+			created_at     TEXT NOT NULL,
+			updated_at     TEXT NOT NULL,
+			UNIQUE(source, source_item_id)
+		);
+		CREATE INDEX IF NOT EXISTS idx_favorites_saved_at ON favorites(saved_at DESC);
+		CREATE INDEX IF NOT EXISTS idx_favorites_source_saved ON favorites(source, saved_at DESC);
+	`); err != nil {
+		return fmt.Errorf("create favorites table: %w", err)
+	}
+	if _, err := db.Exec(`
+		INSERT OR IGNORE INTO settings (key, value, updated_at)
+		SELECT 'site.bilibili.cookie', value, updated_at FROM settings
+		WHERE key = 'plugin.bilicomments.bili_cookie' AND TRIM(value) != '';
+		INSERT OR IGNORE INTO settings (key, value, updated_at)
+		SELECT 'site.zhihu.cookie', value, updated_at FROM settings
+		WHERE key = 'plugin.zhihucomments.zhihu_cookie' AND TRIM(value) != '';
+	`); err != nil {
+		return fmt.Errorf("migrate site credentials: %w", err)
+	}
+
+	// Migration 61: 收藏内容形态（后续已扩展为 video / article / picture / podcast / notification / social / other）+ 手动标注来源。
+	//   kind/kind_source 都是可空默认列；已存在的 auto 行按链接自动回填一次，
+	//   手动标注（manual）的行不动。
+	if err := addColumnIfMissing(db, "favorites", "kind", `ALTER TABLE favorites ADD COLUMN kind TEXT NOT NULL DEFAULT 'other'`); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(db, "favorites", "kind_source", `ALTER TABLE favorites ADD COLUMN kind_source TEXT NOT NULL DEFAULT 'auto'`); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_favorites_kind_saved ON favorites(kind, saved_at DESC)`); err != nil {
+		return fmt.Errorf("create favorites kind index: %w", err)
+	}
+	if err := backfillFavoriteKinds(db); err != nil {
+		return err
+	}
+
+	// Migration 62: 收藏条目自带的正文 HTML（知乎收藏接口会随条目返回 content），
+	// 详情页优先读它，避免每次打开都去源站抓（源站风控时会 403）。
+	if err := addColumnIfMissing(db, "favorites", "content", `ALTER TABLE favorites ADD COLUMN content TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+
+	// Migration 63: 收藏条目的来源账号归属（favorite_accounts）。
+	//   favorites 的唯一键是 (source, source_item_id)，同一个收藏被同站多个账号同时收藏时
+	//   仍只存一条，但通过关联表记到每个账号名下：第一栏「来源」下按账号筛选/计数。
+	//   老库升级时按该来源当前第一个账号回填一次（之后每次同步会按实际抓取账号精确刷新）。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS favorite_accounts (
+			favorite_id INTEGER NOT NULL,
+			account_key TEXT NOT NULL,
+			source      TEXT NOT NULL,
+			created_at  TEXT NOT NULL,
+			PRIMARY KEY (favorite_id, account_key),
+			FOREIGN KEY (favorite_id) REFERENCES favorites(id) ON DELETE CASCADE
+		);
+		CREATE INDEX IF NOT EXISTS idx_favorite_accounts_account ON favorite_accounts(account_key, favorite_id);
+		CREATE INDEX IF NOT EXISTS idx_favorite_accounts_source ON favorite_accounts(source);
+	`); err != nil {
+		return fmt.Errorf("create favorite_accounts table: %w", err)
+	}
+	if err := migrateBackfillFavoriteAccounts(db); err != nil {
+		return err
+	}
+
+	// Migration 64: 收藏封面回填 —— 知乎收藏列表接口不返回 thumbnail/image_url 时
+	// cover_url 为空，列表卡片就只剩占位图标；从随条目落库的正文 HTML 里取首图补上。
+	// 幂等：只处理 cover_url 仍为空且正文里带 <img> 的行。
+	if err := backfillFavoriteCovers(db); err != nil {
+		return err
+	}
+
+	// Migration 65: 外观「分类视图」加入收藏（favorites）—— 老库已保存的
+	// appearance.content_types 一次性补上；之后用户在设置里隐藏收藏不会被自动加回。
+	if err := migrateAppearanceAddFavorites(db); err != nil {
+		return err
+	}
+
+	// Migration 66: 收藏内容形态「音乐」并入「播客」——旧库 kind=music 的行迁成 podcast，
+	// 保留 kind_source（手动标注仍是 manual）。幂等。
+	if _, err := db.Exec(`UPDATE favorites SET kind = 'podcast' WHERE kind = 'music'`); err != nil {
+		return fmt.Errorf("migrate favorite kind music to podcast: %w", err)
+	}
+
+	// Migration 67: 推荐视图 v1 —— 阅读反馈信号（entries）。
+	//   not_interested：用户在条目菜单里点「不感兴趣」（可撤销；只从推荐候选剔除，正常列表仍显示）。
+	//   read_completed：读完信号（正文滚到 ≥90% / 播客进度 ≥90%）；标回未读时随之清零。
+	//   opened_at / open_count：打开详情的最近一次时间与累计次数（open 只统计，不进来源分权重）。
+	// 全是新增列 + 默认值 ⇒ 老库升级零变化。
+	if err := addColumnIfMissing(db, "entries", "not_interested", `ALTER TABLE entries ADD COLUMN not_interested INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(db, "entries", "read_completed", `ALTER TABLE entries ADD COLUMN read_completed INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(db, "entries", "opened_at", `ALTER TABLE entries ADD COLUMN opened_at DATETIME NULL`); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(db, "entries", "open_count", `ALTER TABLE entries ADD COLUMN open_count INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+
+	// Migration 68: 阅读判定主题名（推荐视图 v1 · T）—— entry_ai_decision.topic。
+	// 命中画像里的哪一条主题（自动画像想看部分拆条后多问一个 choice 落库）；none/越界存空串。
+	if err := addColumnIfMissing(db, "entry_ai_decision", "topic", `ALTER TABLE entry_ai_decision ADD COLUMN topic TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+
+	// Migration 69: 条目反馈「感兴趣」—— entries.interested。
+	// 用户明确表达感兴趣（正信号 raw +4、clear +1）；点感兴趣/不感兴趣都会把条目标已读（read=1）。
+	if err := addColumnIfMissing(db, "entries", "interested", `ALTER TABLE entries ADD COLUMN interested INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+
+	// Migration 70: 外观「分类视图」加入播客（podcast）—— 老库已保存的
+	// appearance.content_types 一次性补上；之后用户在设置里隐藏播客不会被自动加回。
+	if err := migrateAppearanceAddPodcast(db); err != nil {
+		return err
+	}
+
+	// Migration 71: 外观「分类视图」加入推荐（recommended）—— 老库已保存的
+	// appearance.content_types 一次性补到最前；之后用户在设置里隐藏推荐不会被自动加回。
+	if err := migrateAppearanceAddRecommended(db); err != nil {
+		return err
+	}
+
+	// Migration 72: 收藏渐进式同步 —— favorite_scopes 持久化每个收藏夹/列表的
+	// 总数、已加载数量、下一页游标与状态；favorites.scope_key 标记条目所属抓取范围，
+	// 便于按范围清理已取消的收藏夹，并且后续同步只刷新首页、不重复拉旧页。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS favorite_scopes (
+			id           INTEGER PRIMARY KEY,
+			scope_key    TEXT NOT NULL UNIQUE,
+			source       TEXT NOT NULL,
+			account_key  TEXT NOT NULL,
+			kind         TEXT NOT NULL,
+			external_key TEXT NOT NULL DEFAULT '',
+			folder       TEXT NOT NULL DEFAULT '',
+			title        TEXT NOT NULL DEFAULT '',
+			total        INTEGER NOT NULL DEFAULT 0,
+			loaded       INTEGER NOT NULL DEFAULT 0,
+			next_cursor  TEXT NOT NULL DEFAULT '',
+			has_more     INTEGER NOT NULL DEFAULT 0,
+			meta         TEXT NOT NULL DEFAULT '{}',
+			last_error   TEXT NOT NULL DEFAULT '',
+			synced_at    TEXT,
+			loaded_at    TEXT,
+			created_at   TEXT NOT NULL,
+			updated_at   TEXT NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_favorite_scopes_account ON favorite_scopes(source, account_key);
+		CREATE INDEX IF NOT EXISTS idx_favorite_scopes_folder ON favorite_scopes(source, folder);
+	`); err != nil {
+		return fmt.Errorf("create favorite_scopes table: %w", err)
+	}
+	if err := addColumnIfMissing(db, "favorites", "scope_key", `ALTER TABLE favorites ADD COLUMN scope_key TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_favorites_scope ON favorites(source, scope_key)`); err != nil {
+		return fmt.Errorf("create favorites scope index: %w", err)
+	}
+
+	// Migration 73: 收藏范围-条目归属表 —— 同一收藏可以同时属于多个收藏夹/合集范围
+	// （favorites.scope_key 单列只能记最近一次归属），清理某个已删除收藏夹或取消的条目时
+	// 用归属表判断条目是否仍属于其它范围，避免误删。
+	// 同时规范化旧版 B站收藏夹内合集的条目 ID / 范围键，并回填已有 scope_key 的归属。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS favorite_scope_items (
+			favorite_id INTEGER NOT NULL,
+			scope_key   TEXT NOT NULL,
+			source      TEXT NOT NULL,
+			created_at  TEXT NOT NULL,
+			PRIMARY KEY (favorite_id, scope_key),
+			FOREIGN KEY (favorite_id) REFERENCES favorites(id) ON DELETE CASCADE
+		);
+		CREATE INDEX IF NOT EXISTS idx_favorite_scope_items_scope ON favorite_scope_items(scope_key, favorite_id);
+		CREATE INDEX IF NOT EXISTS idx_favorite_scope_items_source ON favorite_scope_items(source);
+	`); err != nil {
+		return fmt.Errorf("create favorite_scope_items table: %w", err)
+	}
+	if err := migrateLegacyBilibiliSeasonScopes(db); err != nil {
+		return err
+	}
+	if err := migrateLegacyBilibiliSeasonItemIDs(db); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`
+		INSERT OR IGNORE INTO favorite_scope_items (favorite_id, scope_key, source, created_at)
+		SELECT id, scope_key, source, COALESCE(NULLIF(updated_at, ''), created_at)
+		FROM favorites
+		WHERE TRIM(scope_key) != ''
+	`); err != nil {
+		return fmt.Errorf("backfill favorite_scope_items: %w", err)
+	}
+
+	// Migration 74: 推荐视图 AI 场景拆分 —— 画像生成不再借「自动化」场景、阅读判定不再借「质量打分」场景；
+	// 升级时把旧配置一次性复制到两个新场景（仅当新键还没写过），升级前后行为保持不变：
+	//   - ai.scene_automation 非空（且不是 typesafe）→ 复制到 ai.scene_recommend_profile；
+	//   - ai.scene_quality 指向 typesafe 提供商 → 复制到 ai.scene_recommend_judge（普通模型不复制，空 = 不判定）。
+	if err := migrateRecommendAISceneDefaults(db); err != nil {
+		return err
+	}
+
+	// Migration 75: 回填老条目正文首图缩略图 —— 老版本只认 item.Image / enclosure / media 标签，
+	// 图片只在正文 HTML 里的订阅（如维基百科每日图片）thumbnail_url 一直为 NULL，图片视图筛选为空。
+	// 与入库同口径从正文首图回填；已有缩略图不覆盖。幂等。
+	if err := backfillEntryThumbnailsFromHTML(db); err != nil {
+		return err
+	}
+
+	// 以下为插件子树新增的迁移（原编号 51/52 与 main 的 51-73 冲突，合并时顺延到 76/77）。
+	// Migration 76: 插件授权（K0 · F3「声明不等于授权」）。
 	// manifest 里的 permissions / network.hosts 只是插件的**申请**；给不给单独存这张表，
 	// 由用户在插件页逐条开/关（或启用确认时一次性全量授予，见迁移 52 的 consent）。
 	//   kind   = capability（能力词，如 theme.write / entries:read）| host（逐域名出网授权）
@@ -877,7 +1338,7 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create plugin_grant_state table: %w", err)
 	}
 
-	// Migration 52: 插件权限同意态快照（consent）。
+	// Migration 77: 插件权限同意态快照（consent）。
 	// 记录「用户已确认过的声明快照」规范化 JSON：{"capabilities":[...],"hosts":[...]}。
 	// 首次安装无快照 → 启用前要弹权限确认；市场更新新增声明权限 → 再确认；
 	// 声明未变的停用再启用 → 不再重复弹。旧的 legacy/seeded_at/user_saved_at 列随表保留，
@@ -885,9 +1346,278 @@ func runMigrations(db *sql.DB) error {
 	if err := addColumnIfMissing(db, "plugin_grant_state", "consent",
 		`ALTER TABLE plugin_grant_state ADD COLUMN consent TEXT NOT NULL DEFAULT ''`); err != nil {
 		return fmt.Errorf("add plugin_grant_state.consent column: %w", err)
+
 	}
 
 	return nil
+}
+
+// migrateLegacyBilibiliSeasonScopes 把旧版「收藏夹内合集」的 4 段范围键
+// season:<folderID>:<seasonID>:<ownerMid> 归一并到规范键 season:<ownerMid>:<seasonID>，
+// 与「收藏的合集」共享同一条范围，避免同一合集重复入库。幂等。
+func migrateLegacyBilibiliSeasonScopes(db *sql.DB) error {
+	rows, err := db.Query(`SELECT id, scope_key, account_key, external_key FROM favorite_scopes WHERE kind = 'bilibili_season' AND external_key LIKE 'season:%'`)
+	if err != nil {
+		return fmt.Errorf("select legacy bilibili season scopes: %w", err)
+	}
+	type legacyScope struct {
+		id         int64
+		scopeKey   string
+		accountKey string
+		external   string
+	}
+	var pending []legacyScope
+	for rows.Next() {
+		var row legacyScope
+		if err := rows.Scan(&row.id, &row.scopeKey, &row.accountKey, &row.external); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan legacy bilibili season scope: %w", err)
+		}
+		parts := strings.Split(row.external, ":")
+		if len(parts) != 4 || parts[0] != "season" {
+			continue
+		}
+		if _, err := strconv.ParseInt(parts[1], 10, 64); err != nil {
+			continue
+		}
+		if _, err := strconv.ParseInt(parts[2], 10, 64); err != nil {
+			continue
+		}
+		if _, err := strconv.ParseInt(parts[3], 10, 64); err != nil {
+			continue
+		}
+		pending = append(pending, row)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("iterate legacy bilibili season scopes: %w", err)
+	}
+	rows.Close()
+	for _, row := range pending {
+		parts := strings.Split(row.external, ":")
+		// 旧键 season:<folderID>:<seasonID>:<ownerMid> → 规范键 season:<ownerMid>:<seasonID>
+		canonicalExternal := fmt.Sprintf("season:%s:%s", parts[3], parts[2])
+		canonicalKey := row.accountKey + "|bilibili_season|" + canonicalExternal
+		if canonicalKey == row.scopeKey {
+			continue
+		}
+		var existingID int64
+		err := db.QueryRow(`SELECT id FROM favorite_scopes WHERE scope_key = ?`, canonicalKey).Scan(&existingID)
+		switch err {
+		case nil:
+			if _, err := db.Exec(`
+				INSERT OR IGNORE INTO favorite_scope_items (favorite_id, scope_key, source, created_at)
+				SELECT favorite_id, ?, source, created_at FROM favorite_scope_items WHERE scope_key = ?
+			`, canonicalKey, row.scopeKey); err != nil {
+				return fmt.Errorf("merge legacy season scope links: %w", err)
+			}
+			if _, err := db.Exec(`DELETE FROM favorite_scope_items WHERE scope_key = ?`, row.scopeKey); err != nil {
+				return fmt.Errorf("delete legacy season scope links: %w", err)
+			}
+			if _, err := db.Exec(`UPDATE favorites SET scope_key = ? WHERE scope_key = ?`, canonicalKey, row.scopeKey); err != nil {
+				return fmt.Errorf("update legacy season favorite scope: %w", err)
+			}
+			if _, err := db.Exec(`DELETE FROM favorite_scopes WHERE id = ?`, row.id); err != nil {
+				return fmt.Errorf("delete duplicate legacy season scope: %w", err)
+			}
+		case sql.ErrNoRows:
+			if _, err := db.Exec(`
+				INSERT OR IGNORE INTO favorite_scope_items (favorite_id, scope_key, source, created_at)
+				SELECT favorite_id, ?, source, created_at FROM favorite_scope_items WHERE scope_key = ?
+			`, canonicalKey, row.scopeKey); err != nil {
+				return fmt.Errorf("move legacy season scope links: %w", err)
+			}
+			if _, err := db.Exec(`DELETE FROM favorite_scope_items WHERE scope_key = ?`, row.scopeKey); err != nil {
+				return fmt.Errorf("delete moved legacy season scope links: %w", err)
+			}
+			if _, err := db.Exec(`UPDATE favorites SET scope_key = ? WHERE scope_key = ?`, canonicalKey, row.scopeKey); err != nil {
+				return fmt.Errorf("move legacy season favorite scope: %w", err)
+			}
+			if _, err := db.Exec(`UPDATE favorite_scopes SET scope_key = ?, external_key = ? WHERE id = ?`, canonicalKey, canonicalExternal, row.id); err != nil {
+				return fmt.Errorf("rename legacy season scope: %w", err)
+			}
+		default:
+			return fmt.Errorf("lookup canonical season scope: %w", err)
+		}
+	}
+	return nil
+}
+
+// migrateLegacyBilibiliSeasonItemIDs 把旧版收藏夹内合集条目 ID
+// <folderID>:season:<seasonID>:<aid|bvid> 规范成 season:<seasonID>:<aid|bvid>，
+// 与「收藏的合集」使用同一 ID；与规范条目重复时合并账号/范围归属后删除旧行。幂等。
+func migrateLegacyBilibiliSeasonItemIDs(db *sql.DB) error {
+	rows, err := db.Query(`SELECT id, source_item_id FROM favorites WHERE source = 'bilibili' AND source_item_id LIKE '%:season:%' AND source_item_id NOT LIKE 'season:%'`)
+	if err != nil {
+		return fmt.Errorf("select legacy bilibili season items: %w", err)
+	}
+	type legacyItem struct {
+		id        int64
+		itemID    string
+		canonical string
+	}
+	var pending []legacyItem
+	for rows.Next() {
+		var row legacyItem
+		if err := rows.Scan(&row.id, &row.itemID); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan legacy bilibili season item: %w", err)
+		}
+		idx := strings.Index(row.itemID, ":season:")
+		if idx <= 0 {
+			continue
+		}
+		if _, err := strconv.ParseInt(row.itemID[:idx], 10, 64); err != nil {
+			continue
+		}
+		row.canonical = row.itemID[idx+1:]
+		pending = append(pending, row)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("iterate legacy bilibili season items: %w", err)
+	}
+	rows.Close()
+	for _, row := range pending {
+		var existingID int64
+		err := db.QueryRow(`SELECT id FROM favorites WHERE source = 'bilibili' AND source_item_id = ?`, row.canonical).Scan(&existingID)
+		switch err {
+		case nil:
+			if _, err := db.Exec(`
+				INSERT OR IGNORE INTO favorite_accounts (favorite_id, account_key, source, created_at)
+				SELECT ?, account_key, source, created_at FROM favorite_accounts WHERE favorite_id = ?
+			`, existingID, row.id); err != nil {
+				return fmt.Errorf("merge legacy season item account links: %w", err)
+			}
+			if _, err := db.Exec(`
+				INSERT OR IGNORE INTO favorite_scope_items (favorite_id, scope_key, source, created_at)
+				SELECT ?, scope_key, source, created_at FROM favorite_scope_items WHERE favorite_id = ?
+			`, existingID, row.id); err != nil {
+				return fmt.Errorf("merge legacy season item scope links: %w", err)
+			}
+			if _, err := db.Exec(`DELETE FROM favorite_accounts WHERE favorite_id = ?`, row.id); err != nil {
+				return fmt.Errorf("delete legacy season item account links: %w", err)
+			}
+			if _, err := db.Exec(`DELETE FROM favorite_scope_items WHERE favorite_id = ?`, row.id); err != nil {
+				return fmt.Errorf("delete legacy season item scope links: %w", err)
+			}
+			if _, err := db.Exec(`DELETE FROM favorites WHERE id = ?`, row.id); err != nil {
+				return fmt.Errorf("delete duplicate legacy season item: %w", err)
+			}
+		case sql.ErrNoRows:
+			if _, err := db.Exec(`UPDATE favorites SET source_item_id = ? WHERE id = ?`, row.canonical, row.id); err != nil {
+				return fmt.Errorf("canonicalize legacy season item id: %w", err)
+			}
+		default:
+			return fmt.Errorf("lookup canonical season item: %w", err)
+		}
+	}
+	return nil
+}
+
+// backfillFavoriteKinds 给历史收藏（kind_source = auto）补自动分类；幂等，手动标注不动。
+func backfillFavoriteKinds(db *sql.DB) error {
+	rows, err := db.Query(`SELECT id, source, url, title, summary FROM favorites WHERE kind_source = 'auto'`)
+	if err != nil {
+		return fmt.Errorf("select favorites for kind backfill: %w", err)
+	}
+	type row struct {
+		id                          int64
+		source, url, title, summary string
+	}
+	var pending []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.source, &r.url, &r.title, &r.summary); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan favorite for kind backfill: %w", err)
+		}
+		pending = append(pending, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("iterate favorites for kind backfill: %w", err)
+	}
+	rows.Close()
+	for _, r := range pending {
+		kind := model.ClassifyFavoriteKind(r.source, r.url, r.title, r.summary)
+		if _, err := db.Exec(`UPDATE favorites SET kind = ? WHERE id = ? AND kind_source = 'auto'`, kind, r.id); err != nil {
+			return fmt.Errorf("backfill favorite %d kind: %w", r.id, err)
+		}
+	}
+	return nil
+}
+
+// migratePodcastTranscriptsToVariants 把迁移 54 的「每集一行」字幕表升级为
+// 主键 (entry_id, source) 的双版本表；已是新结构时直接跳过，可重复执行。
+func migratePodcastTranscriptsToVariants(db *sql.DB) error {
+	rows, err := db.Query(`SELECT name, pk FROM pragma_table_info('podcast_transcripts')`)
+	if err != nil {
+		return fmt.Errorf("inspect podcast_transcripts schema: %w", err)
+	}
+	defer rows.Close()
+	hasSourcePK := false
+	tableExists := false
+	for rows.Next() {
+		var name string
+		var pk int
+		if err := rows.Scan(&name, &pk); err != nil {
+			return fmt.Errorf("scan podcast_transcripts schema: %w", err)
+		}
+		tableExists = true
+		if name == "source" && pk > 0 {
+			hasSourcePK = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if !tableExists || hasSourcePK {
+		return nil
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`DROP TABLE IF EXISTS podcast_transcripts_migrating`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+		CREATE TABLE podcast_transcripts_migrating (
+			entry_id INTEGER NOT NULL,
+			source TEXT NOT NULL DEFAULT 'feed',
+			format TEXT NOT NULL DEFAULT '',
+			language TEXT NOT NULL DEFAULT '',
+			text TEXT NOT NULL DEFAULT '',
+			segments TEXT NOT NULL DEFAULT '[]',
+			model TEXT NOT NULL DEFAULT '',
+			provider TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY (entry_id, source),
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create podcast_transcripts_migrating table: %w", err)
+	}
+	if _, err := tx.Exec(`
+		INSERT OR REPLACE INTO podcast_transcripts_migrating
+			(entry_id, source, format, language, text, segments, model, provider, updated_at)
+		SELECT entry_id,
+		       CASE WHEN source IN ('feed', 'generated') THEN source ELSE 'feed' END,
+		       format, language, text, segments, model, provider, updated_at
+		FROM podcast_transcripts
+	`); err != nil {
+		return fmt.Errorf("copy podcast_transcripts rows: %w", err)
+	}
+	if _, err := tx.Exec(`DROP TABLE podcast_transcripts`); err != nil {
+		return fmt.Errorf("drop old podcast_transcripts: %w", err)
+	}
+	if _, err := tx.Exec(`ALTER TABLE podcast_transcripts_migrating RENAME TO podcast_transcripts`); err != nil {
+		return fmt.Errorf("rename podcast_transcripts_migrating: %w", err)
+	}
+	return tx.Commit()
 }
 
 // migrateAddSearchText 为 entries 增加 search_text 列（迁移 46），并回填缺失的历史行。
@@ -1711,4 +2441,416 @@ func chooseAsKeep(candidate dedupeEntry, current dedupeEntry) bool {
 
 func hashHex(input string) string {
 	return hashutil.SHA256Hex(input)
+}
+
+func migrationMarkerSet(db *sql.DB, key string) bool {
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM settings WHERE key = ?`, key).Scan(&count); err != nil {
+		return false
+	}
+	return count > 0
+}
+
+func setMigrationMarker(db *sql.DB, key string) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err := db.Exec(`INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)`, key, "1", now)
+	return err
+}
+
+func backfillCookieAccountID(cookie string) string {
+	sum := sha1.Sum([]byte(cookie))
+	return "ck_" + hex.EncodeToString(sum[:6])
+}
+
+// migrateBackfillFavoriteAccounts 给升级前的收藏补账号归属：按该来源当前配置的
+// 第一个 Cookie 账号（或公开主页来源）建关联；只跑一次，后续由收藏同步精确刷新。
+func migrateBackfillFavoriteAccounts(db *sql.DB) error {
+	const marker = "migration.favorite_accounts_backfill"
+	if migrationMarkerSet(db, marker) {
+		return nil
+	}
+	settings := make(map[string]string)
+	rows, err := db.Query(`SELECT key, value FROM settings WHERE key LIKE 'site.%' OR key IN ('favorites.public_accounts', 'plugin.bilicomments.bili_cookie', 'plugin.zhihucomments.zhihu_cookie')`)
+	if err != nil {
+		return fmt.Errorf("read settings for favorite account backfill: %w", err)
+	}
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan setting for favorite account backfill: %w", err)
+		}
+		settings[key] = value
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	sourceRows, err := db.Query(`SELECT DISTINCT source FROM favorites`)
+	if err != nil {
+		return fmt.Errorf("query favorite sources for account backfill: %w", err)
+	}
+	var sources []string
+	for sourceRows.Next() {
+		var source string
+		if err := sourceRows.Scan(&source); err != nil {
+			sourceRows.Close()
+			return err
+		}
+		sources = append(sources, source)
+	}
+	if err := sourceRows.Err(); err != nil {
+		sourceRows.Close()
+		return err
+	}
+	sourceRows.Close()
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, source := range sources {
+		accountKey := backfillFavoriteAccountKey(source, settings)
+		if accountKey == "" {
+			continue
+		}
+		if _, err := db.Exec(`
+			INSERT OR IGNORE INTO favorite_accounts (favorite_id, account_key, source, created_at)
+			SELECT id, ?, source, ? FROM favorites WHERE source = ?
+		`, accountKey, now, source); err != nil {
+			return fmt.Errorf("backfill favorite account links for %s: %w", source, err)
+		}
+	}
+	return setMigrationMarker(db, marker)
+}
+
+func backfillFavoriteAccountKey(source string, settings map[string]string) string {
+	type storedAccount struct {
+		ID     string `json:"id"`
+		Cookie string `json:"cookie"`
+	}
+	if raw := strings.TrimSpace(settings["site."+source+".cookies"]); raw != "" {
+		var accounts []storedAccount
+		if json.Unmarshal([]byte(raw), &accounts) == nil {
+			for _, account := range accounts {
+				if strings.TrimSpace(account.Cookie) == "" {
+					continue
+				}
+				if id := strings.TrimSpace(account.ID); id != "" {
+					return id
+				}
+				return backfillCookieAccountID(account.Cookie)
+			}
+		}
+	}
+	if raw := strings.TrimSpace(settings["site."+source+".cookie"]); raw != "" {
+		return backfillCookieAccountID(raw)
+	}
+	legacyKeys := map[string]string{
+		"bilibili": "plugin.bilicomments.bili_cookie",
+		"zhihu":    "plugin.zhihucomments.zhihu_cookie",
+	}
+	if key := legacyKeys[source]; key != "" {
+		if raw := strings.TrimSpace(settings[key]); raw != "" {
+			return backfillCookieAccountID(raw)
+		}
+	}
+	if raw := strings.TrimSpace(settings["favorites.public_accounts"]); raw != "" {
+		var accounts []struct {
+			ID     string `json:"id"`
+			Source string `json:"source"`
+		}
+		if json.Unmarshal([]byte(raw), &accounts) == nil {
+			for _, account := range accounts {
+				if account.Source == source && strings.TrimSpace(account.ID) != "" {
+					return account.ID
+				}
+			}
+		}
+	}
+	return ""
+}
+
+var favoriteHTMLImagePattern = regexp.MustCompile(`(?i)<img[^>]+src=["']([^"']+)["']`)
+
+func favoriteCoverFromHTML(content string) string {
+	match := favoriteHTMLImagePattern.FindStringSubmatch(content)
+	if len(match) < 2 {
+		return ""
+	}
+	cover := html.UnescapeString(strings.TrimSpace(match[1]))
+	if strings.HasPrefix(cover, "//") {
+		cover = "https:" + cover
+	}
+	if strings.HasPrefix(cover, "http://") {
+		cover = "https://" + strings.TrimPrefix(cover, "http://")
+	}
+	return cover
+}
+
+func backfillFavoriteCovers(db *sql.DB) error {
+	rows, err := db.Query(`SELECT id, content FROM favorites WHERE TRIM(cover_url) = '' AND content LIKE '%<img%'`)
+	if err != nil {
+		return fmt.Errorf("query favorites for cover backfill: %w", err)
+	}
+	type pendingCover struct {
+		id    int64
+		cover string
+	}
+	var pending []pendingCover
+	for rows.Next() {
+		var id int64
+		var content string
+		if err := rows.Scan(&id, &content); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan favorite for cover backfill: %w", err)
+		}
+		if cover := favoriteCoverFromHTML(content); cover != "" {
+			pending = append(pending, pendingCover{id: id, cover: cover})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, item := range pending {
+		if _, err := db.Exec(`UPDATE favorites SET cover_url = ? WHERE id = ? AND TRIM(cover_url) = ''`, item.cover, item.id); err != nil {
+			return fmt.Errorf("backfill favorite %d cover: %w", item.id, err)
+		}
+	}
+	return nil
+}
+
+// backfillEntryThumbnailsFromHTML 扫描缩略图为空、正文含 <img> 的条目，按与入库同口径
+// （正文首图 + //→https:、http://→https://、HTML 实体解码、相对路径按条目链接解析）回填
+// thumbnail_url。已有缩略图不覆盖；UPDATE 语句再带一次空值守卫，重复执行幂等。
+func backfillEntryThumbnailsFromHTML(db *sql.DB) error {
+	rows, err := db.Query(`SELECT id, url, content FROM entries WHERE (thumbnail_url IS NULL OR TRIM(thumbnail_url) = '') AND content LIKE '%<img%'`)
+	if err != nil {
+		return fmt.Errorf("query entries for thumbnail backfill: %w", err)
+	}
+	type pendingThumb struct {
+		id    int64
+		thumb string
+	}
+	var pending []pendingThumb
+	for rows.Next() {
+		var id int64
+		var entryURL, content sql.NullString
+		if err := rows.Scan(&id, &entryURL, &content); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan entry for thumbnail backfill: %w", err)
+		}
+		if img := urlutil.ExtractFirstImageHTML(content.String, entryURL.String); img != "" {
+			pending = append(pending, pendingThumb{id: id, thumb: img})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, item := range pending {
+		if _, err := db.Exec(`UPDATE entries SET thumbnail_url = ? WHERE id = ? AND (thumbnail_url IS NULL OR TRIM(thumbnail_url) = '')`, item.thumb, item.id); err != nil {
+			return fmt.Errorf("backfill entry %d thumbnail: %w", item.id, err)
+		}
+	}
+	return nil
+}
+
+func migrateAppearanceAddFavorites(db *sql.DB) error {
+	const marker = "migration.appearance_add_favorites"
+	if migrationMarkerSet(db, marker) {
+		return nil
+	}
+	var raw string
+	err := db.QueryRow(`SELECT value FROM settings WHERE key = 'appearance.content_types'`).Scan(&raw)
+	if err == nil && strings.TrimSpace(raw) != "" {
+		var contentTypes []string
+		if json.Unmarshal([]byte(raw), &contentTypes) == nil {
+			found := false
+			for _, item := range contentTypes {
+				if item == "favorites" {
+					found = true
+					break
+				}
+			}
+			if !found && len(contentTypes) > 0 {
+				contentTypes = append(contentTypes, "favorites")
+				if payload, err := json.Marshal(contentTypes); err == nil {
+					now := time.Now().UTC().Format(time.RFC3339)
+					if _, err := db.Exec(`UPDATE settings SET value = ?, updated_at = ? WHERE key = 'appearance.content_types'`, string(payload), now); err != nil {
+						return fmt.Errorf("add favorites to appearance content types: %w", err)
+					}
+				}
+			}
+		}
+	} else if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	return setMigrationMarker(db, marker)
+}
+
+func migrateAppearanceAddPodcast(db *sql.DB) error {
+	const marker = "migration.appearance_add_podcast"
+	if migrationMarkerSet(db, marker) {
+		return nil
+	}
+	var raw string
+	err := db.QueryRow(`SELECT value FROM settings WHERE key = 'appearance.content_types'`).Scan(&raw)
+	if err == nil && strings.TrimSpace(raw) != "" {
+		var contentTypes []string
+		if json.Unmarshal([]byte(raw), &contentTypes) == nil {
+			found := false
+			for _, item := range contentTypes {
+				if item == "podcast" {
+					found = true
+					break
+				}
+			}
+			if !found && len(contentTypes) > 0 {
+				contentTypes = append(contentTypes, "podcast")
+				if payload, err := json.Marshal(contentTypes); err == nil {
+					now := time.Now().UTC().Format(time.RFC3339)
+					if _, err := db.Exec(`UPDATE settings SET value = ?, updated_at = ? WHERE key = 'appearance.content_types'`, string(payload), now); err != nil {
+						return fmt.Errorf("add podcast to appearance content types: %w", err)
+					}
+				}
+			}
+		}
+	} else if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	return setMigrationMarker(db, marker)
+}
+
+func migrateRecommendAISceneDefaults(db *sql.DB) error {
+	const marker = "migration.recommend_ai_scene_defaults"
+	if migrationMarkerSet(db, marker) {
+		return nil
+	}
+	readValue := func(key string) (string, bool, error) {
+		var value string
+		err := db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
+		if err == sql.ErrNoRows {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, fmt.Errorf("read setting %s: %w", key, err)
+		}
+		return value, true, nil
+	}
+	// 新键已经写过（哪怕是空串 = 用户显式选择不判定/跟随）就不覆盖。
+	copyIfAbsent := func(dst, srcKey, srcValue string) error {
+		if _, exists, err := readValue(dst); err != nil {
+			return err
+		} else if exists {
+			return nil
+		}
+		now := time.Now().UTC().Format(time.RFC3339)
+		if _, err := db.Exec(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)`, dst, srcValue, now); err != nil {
+			return fmt.Errorf("copy %s to %s: %w", srcKey, dst, err)
+		}
+		return nil
+	}
+	// 场景值是否指向清单里的 TypeSafe 提供商（"provider:<id>" / "provider:<id>#<model>"）。
+	usesTypeSafe := func(sceneValue string) (bool, error) {
+		after, ok := strings.CutPrefix(strings.TrimSpace(sceneValue), "provider:")
+		if !ok {
+			return false, nil
+		}
+		id := after
+		if i := strings.Index(after, "#"); i >= 0 {
+			id = after[:i]
+		}
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return false, nil
+		}
+		raw, exists, err := readValue("ai.providers")
+		if err != nil || !exists || strings.TrimSpace(raw) == "" {
+			return false, err
+		}
+		var providers []struct {
+			ID       string `json:"id"`
+			Provider string `json:"provider"`
+		}
+		if err := json.Unmarshal([]byte(raw), &providers); err != nil {
+			return false, nil
+		}
+		for _, item := range providers {
+			if item.ID == id {
+				return item.Provider == "typesafe", nil
+			}
+		}
+		return false, nil
+	}
+
+	// 推荐 · 画像生成：旧行为 = 跟随「自动化」场景（空 = 跟随当前使用，无需复制）。
+	if value, ok, err := readValue("ai.scene_automation"); err != nil {
+		return err
+	} else if ok && strings.TrimSpace(value) != "" {
+		typeSafe, err := usesTypeSafe(value)
+		if err != nil {
+			return err
+		}
+		if !typeSafe {
+			if err := copyIfAbsent("ai.scene_recommend_profile", "ai.scene_automation", value); err != nil {
+				return err
+			}
+		}
+	}
+
+	// 推荐 · 阅读判定：旧行为 = 借「质量打分」场景且只有 TypeSafe 才会真正判定。
+	if value, ok, err := readValue("ai.scene_quality"); err != nil {
+		return err
+	} else if ok && strings.TrimSpace(value) != "" {
+		typeSafe, err := usesTypeSafe(value)
+		if err != nil {
+			return err
+		}
+		if typeSafe {
+			if err := copyIfAbsent("ai.scene_recommend_judge", "ai.scene_quality", value); err != nil {
+				return err
+			}
+		}
+	}
+
+	return setMigrationMarker(db, marker)
+}
+
+func migrateAppearanceAddRecommended(db *sql.DB) error {
+	const marker = "migration.appearance_add_recommended"
+	if migrationMarkerSet(db, marker) {
+		return nil
+	}
+	var raw string
+	err := db.QueryRow(`SELECT value FROM settings WHERE key = 'appearance.content_types'`).Scan(&raw)
+	if err == nil && strings.TrimSpace(raw) != "" {
+		var contentTypes []string
+		if json.Unmarshal([]byte(raw), &contentTypes) == nil {
+			found := false
+			for _, item := range contentTypes {
+				if item == "recommended" {
+					found = true
+					break
+				}
+			}
+			if !found && len(contentTypes) > 0 {
+				// 推荐保持现状放在最前，其余项相对顺序不变。
+				updated := make([]string, 0, len(contentTypes)+1)
+				updated = append(updated, "recommended")
+				updated = append(updated, contentTypes...)
+				if payload, err := json.Marshal(updated); err == nil {
+					now := time.Now().UTC().Format(time.RFC3339)
+					if _, err := db.Exec(`UPDATE settings SET value = ?, updated_at = ? WHERE key = 'appearance.content_types'`, string(payload), now); err != nil {
+						return fmt.Errorf("add recommended to appearance content types: %w", err)
+					}
+				}
+			}
+		}
+	} else if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	return setMigrationMarker(db, marker)
 }

@@ -606,6 +606,9 @@ func (s *stubAIService) GetCachedSummary(ctx context.Context, entryID int64, isR
 func (s *stubAIService) Summarize(ctx context.Context, entryID int64, content, title string, isReadability bool) (<-chan string, <-chan error, error) {
 	return nil, nil, nil
 }
+func (s *stubAIService) SummarizeLocal(ctx context.Context, entryID int64, content, title string, isReadability bool) (string, error) {
+	return "", nil
+}
 func (s *stubAIService) SaveSummary(ctx context.Context, entryID int64, isReadability bool, summary string) error {
 	return nil
 }
@@ -637,17 +640,46 @@ func (s *stubAIService) TranslateBatch(ctx context.Context, articles []service.B
 func (s *stubAIService) ClearAllCache(ctx context.Context) (int64, int64, int64, error) {
 	return 0, 0, 0, nil
 }
+func (s *stubAIService) GetEntryBriefs(ctx context.Context, entryIDs []int64) (map[int64]model.EntryBrief, error) {
+	return map[int64]model.EntryBrief{}, nil
+}
+func (s *stubAIService) WarmEntryBrief(ctx context.Context, entryID int64) (bool, error) {
+	return true, nil
+}
+func (s *stubAIService) RegenerateEntryBrief(ctx context.Context, entryID int64) (bool, error) {
+	return false, nil
+}
+func (s *stubAIService) ClearAllBriefs(ctx context.Context) (int64, error) { return 0, nil }
+func (s *stubAIService) WithEntryBriefRepository(repo repository.AIEntryBriefRepository) service.AIService {
+	return s
+}
 func (s *stubAIService) WarmTranslation(ctx context.Context, entryID int64, content, title string, isReadability bool) (bool, error) {
 	return true, nil
 }
 func (s *stubAIService) Complete(ctx context.Context, systemPrompt, content string) (string, error) {
 	return s.complete(ctx, systemPrompt, content)
 }
+func (s *stubAIService) CompleteRecommendProfile(ctx context.Context, systemPrompt, content string) (string, error) {
+	return s.complete(ctx, systemPrompt, content)
+}
 func (s *stubAIService) JudgeQuality(ctx context.Context, title, content string) (*service.QualityScore, error) {
 	return nil, nil
 }
+func (s *stubAIService) JudgeIntent(ctx context.Context, title, content, intentText string) (bool, float64, error) {
+	return false, 0, nil
+}
 func (s *stubAIService) QualitySceneReady(ctx context.Context) bool { return false }
-func (s *stubAIService) ModelName(ctx context.Context) string       { return s.model }
+func (s *stubAIService) JudgeReadingDecision(ctx context.Context, _, _, _ string) (*service.ReadingDecisionScore, error) {
+	return nil, nil
+}
+func (s *stubAIService) ReadingDecisionSceneReady(ctx context.Context) bool { return false }
+func (s *stubAIService) ModelName(ctx context.Context) string               { return s.model }
+func (s *stubAIService) PodcastTranslationCapabilities(ctx context.Context) (bool, bool, string) {
+	return true, false, ""
+}
+func (s *stubAIService) TranslatePodcastSubtitles(ctx context.Context, req service.PodcastSubtitleTranslationRequest, onProgress func(service.PodcastSubtitleTranslationProgress)) (*service.PodcastSubtitleTranslationResult, error) {
+	return &service.PodcastSubtitleTranslationResult{Segments: req.Segments}, nil
+}
 func (s *stubAIService) GetTTSConfig(ctx context.Context, providerID string) (service.TTSConfig, error) {
 	return service.TTSConfig{}, nil
 }

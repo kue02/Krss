@@ -23,6 +23,7 @@ import { useGeneralSettings } from "@/hooks/useGeneralSettings";
 import { useEntryPrefetch } from "@/hooks/useEntryPrefetch";
 import { useListTranslations } from "@/hooks/useListTranslations";
 import { useListSummaryStatuses } from "@/hooks/useListSummaryStatuses";
+import { useListBriefs } from "@/hooks/useListBriefs";
 import { useListQualityLabels } from "@/hooks/useListQualityLabels";
 import { useRefreshStatus } from "@/hooks/useRefreshStatus";
 import { queryClient } from "@/lib/queryClient";
@@ -47,6 +48,7 @@ import {
   articlePaneStyleForFrame,
 } from "@/lib/article-pane-style";
 import { EntryListItem } from "./EntryListItem";
+import { SelectableEntryRow } from "./SelectableEntryRow";
 import { ArticleRowsListRow } from "./ArticleRowsList";
 import { ArticlePlainListRow } from "./ArticlePlainList";
 import { MobileSwipeEntryRow } from "@/components/mobile/MobileSwipeEntryRow";
@@ -55,6 +57,7 @@ import {
   EntryRowErrorFallback,
 } from "@/components/error-boundary";
 import { EntryListHeader } from "./EntryListHeader";
+import { useRecommendationAuto } from "./useRecommendationAuto";
 import { needsListTranslation as needsListTranslationAsync } from "@/lib/language-detect-async";
 import {
   translateArticlesBatch,
@@ -72,7 +75,10 @@ import {
   type VirtualizedArticleListState,
 } from "./useVirtualizedArticleList";
 import { VirtualizedArticleList } from "./VirtualizedArticleList";
-import { useScrollMarkRead } from "./useScrollMarkRead";
+import {
+  useScrollMarkRead,
+  type ScrollMarkReadTiming,
+} from "./useScrollMarkRead";
 import { usePrependScrollAnchor } from "./usePrependScrollAnchor";
 import {
   deferEntryRemoval,
@@ -90,7 +96,6 @@ import {
   setUISetting,
 } from "@/hooks/useUISettings";
 import {
-  resolveTimelineCollapse,
   resolveTimelineGranularity,
   resolveTimelineTimeBasis,
 } from "@/lib/timeline-model";
@@ -100,13 +105,33 @@ import {
   type NotificationTimelineHandle,
 } from "./NotificationTimeline";
 import { NotificationCards } from "./NotificationCards";
-import { NotificationBodyPreview } from "./NotificationBodyPreview";
-import { useScrollReadSetting } from "@/hooks/useScrollReadSetting";
+import { FoldedEntriesFooter } from "./FoldedEntriesFooter";
+import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
+import { resolveEntryViewType } from "@/lib/read-decision";
 import { useFilterViewStore } from "@/stores/filter-view-store";
+import { useFilterEntrySelectionStore } from "@/stores/filter-entry-selection-store";
 import { MobilePullToRefresh } from "@/components/mobile/MobilePullToRefresh";
+import { RecommendEntryCard } from "@/components/recommend/RecommendEntryCard";
+import { usePodcastProgressSnapshot } from "@/hooks/usePodcastProgress";
+import { getPodcastProgress } from "@/api";
+import {
+  buildPodcastTrack,
+  usePodcastPlayerStore,
+  type PodcastTrack,
+} from "@/stores/podcast-player-store";
+import { normalizeVideoLayout } from "@/lib/video-grid-layout";
+import { getEntryImages } from "@/lib/extract-images";
+import type { LightboxGalleryItem } from "@/stores/lightbox-store";
 import { MobileEntryActions } from "@/components/mobile/MobileEntryActions";
 import { ArrowUp, Check, Inbox } from "lucide-react";
-import type { Entry, Feed, Folder, ContentType } from "@/types/api";
+import type {
+  Entry,
+  Feed,
+  Folder,
+  ContentType,
+  EntryListParams,
+  ListViewType,
+} from "@/types/api";
 
 /** 刚点刷新时后端可能还没开始跑，这段宽限期内先别宣布「刷完了」（毫秒） */
 const REFRESH_START_GRACE_MS = 1500;
@@ -125,6 +150,17 @@ const TRANSLATION_FAIL_COOLDOWN_MS = 5 * 60 * 1000;
 /** 列表筛选态（星标 / 未读 / 全部）；底部胶囊已移除，仅作请求参数与视图判断。 */
 type EntryFilter = "all" | "unread" | "starred";
 
+/** 各视图空态对应的 i18n 文案 key；推荐视图复用 recommended.empty */
+const EMPTY_STATE_MESSAGE_KEYS: Record<ListViewType, string> = {
+  article: "entry_list.no_articles",
+  picture: "entry_list.no_pictures",
+  notification: "entry_list.no_notifications",
+  social: "entry_list.no_social",
+  video: "entry_list.no_videos",
+  podcast: "entry_list.no_podcasts",
+  recommended: "recommended.empty",
+};
+
 interface EntryListProps {
   selection: SelectionType;
   selectedEntryId: string | null;
@@ -136,7 +172,7 @@ interface EntryListProps {
   onToggleUnreadOnly: () => void;
   /** 12-6：星标视图下的「只查看当前视图」开关（与侧栏那个是同一个语义） */
   onToggleStarredViewOnly?: () => void;
-  contentType: ContentType;
+  contentType: ListViewType;
   isMobile?: boolean;
   onMenuClick?: () => void;
   isTablet?: boolean;
@@ -190,6 +226,9 @@ export function EntryList({
   "use no memo";
 
   const { t } = useTranslation();
+  /** 推荐视图是混排，不参与「按视图」的设置表；退回 article 默认档。 */
+  const recordKey: ContentType =
+    contentType === "recommended" ? "article" : contentType;
   /**
    * 「已静音」是独立的回看态（2026-09-17 起入口在 设置 → 自动化）。
    *
@@ -199,6 +238,10 @@ export function EntryList({
    */
   const mutedOnly = useFilterViewStore((state) => state.mutedOnly);
   const setMutedOnly = useFilterViewStore((state) => state.setMutedOnly);
+  /** 页面内选条目模式：列表底部给浮条留出空间 */
+  const entrySelectionActive = useFilterEntrySelectionStore(
+    (state) => state.active,
+  );
 
   /**
    * 「已静音」是**全局回看**：静音条目可能属于任何内容类型（文章 / 社交媒体 / 通知…），
@@ -252,6 +295,7 @@ export function EntryList({
         : "all";
   // 「已静音」是独立的回看视图，不叠加「只看未读」——否则规则静音前已读的条目就回看不到了
   const effectiveUnreadOnly = mutedOnly ? false : unreadOnly;
+  const isRecommendedView = contentType === "recommended";
 
   const containerRef = useRef<HTMLDivElement>(null);
   /** 「向下」合列模式下接在「被点那一行」后面的正文块（点条目后要滚到它） */
@@ -340,10 +384,64 @@ export function EntryList({
         ? { includeMuted: true }
         : {}),
   };
+  // 折叠条目：作用域跟当前视图一致（订阅/文件夹/内容类型/保存筛选视图），
+  // 但不叠加「只看未读」（折叠条目会标已读，叠加未读永远看不到）。
+  // 推荐视图例外：折叠页脚显示「推荐候选口径下被自动化规则折叠」的条目（7 天窗、排除静音/已反馈），
+  // 走 contentType=recommended + foldedOnly=true 专用查询，不叠加订阅/文件夹/保存视图筛选，也不叠未读。
+  // 注意：先调折叠查询、再调主列表查询（让 useEntriesInfinite 最后一次调用始终是主列表，
+  // 既有单测据此断言主列表参数）。
+  const foldedParams: EntryListParams = isRecommendedView
+    ? { contentType: "recommended", unreadOnly: false, foldedOnly: true }
+    : {
+        ...params,
+        unreadOnly: false,
+        ...(activeViewId ? { viewId: activeViewId } : {}),
+        foldedOnly: true,
+      };
+  const [foldedOpen, setFoldedOpen] = useState(false);
+  const { data: foldedCountData } = useEntryCount(
+    foldedParams,
+    isActive && !mutedOnly,
+  );
+  const foldedCount = foldedCountData?.count ?? 0;
+  const { data: foldedData, isLoading: foldedLoading } = useEntriesInfinite(
+    foldedParams,
+    isActive && !mutedOnly && foldedOpen,
+  );
+  const foldedEntries = useMemo(
+    () => flattenUniqueEntries(foldedData?.pages),
+    [foldedData],
+  );
+
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
     useEntriesInfinite(entriesListParams);
+  // 推荐视图元信息（已判定 / 候选总数 / 画像是否为空等）；普通视图没有这个字段。
+  const recommendation = data?.pages[0]?.recommendation;
+  useRecommendationAuto(recommendation, isRecommendedView && isActive);
+  const recommendedHint = useMemo(() => {
+    if (!isRecommendedView || !recommendation) return undefined;
+    if (recommendation.profileEmpty) {
+      return t("recommended.hint_learning");
+    }
+    if (recommendation.decided === 0) {
+      return t("recommended.hint_judging");
+    }
+    return t("recommended.hint_ranked", {
+      decided: recommendation.decided,
+      total: recommendation.total,
+    });
+  }, [isRecommendedView, recommendation, t]);
   // 右上角浮标的「共 N 条」：与列表同口径，分页参数在 hook 内剥掉。
   const { data: entryCount } = useEntryCount(entriesListParams, isActive);
+  useEffect(() => {
+    setFoldedOpen(false);
+  }, [
+    selectionScopeKey,
+    contentType,
+    activeViewId,
+    unreadOnly,
+    mutedOnly,
+  ]);
 
   // Swipe gesture: Right swipe opens sidebar (only on mobile)
   useSwipeGesture(listWrapperRef, {
@@ -382,11 +480,22 @@ export function EntryList({
   const targetLanguage = aiSettings?.summaryLanguage ?? "zh-CN";
   // 按视图（文章 / 图片 / 通知）的独立开关：自动展开正文、覆盖滚动标已读
 
-  // 「滚动标已读」的开关解析已收口到 useScrollReadSetting（总开关三态 + 按视图覆盖 + 判定联动）
-  const { resolveFor: resolveScrollRead } = useScrollReadSetting();
-  const scrollReadTimingByView = useUISettingKey("scrollReadTimingByView");
-  /** 20-3：滚动标已读后「不实时摘掉」（默认开）——摘除推迟到离开这个列表时 */
-  const scrollReadDeferRemoval = useUISettingKey("scrollReadDeferRemoval");
+  // 按视图「已读判定」：滚动标已读开关 / 时机 / 点开是否自动标已读都收口在 hook 里
+  const {
+    getDecision: getReadDecision,
+    resolveFor: resolveScrollRead,
+    timingFor: scrollReadTimingFor,
+    scrollTimingForEntry,
+    marksReadOnOpenFor,
+  } = useReadDecisionSetting();
+  /** 推荐视图当前选的是「跟随所属视图」：每条按所属内容类型视图自己的已读判定解析 */
+  const recommendFollowReadDecision =
+    contentType === "recommended" &&
+    getReadDecision("recommended") === "followEntryView";
+  /** 已读条目先别消失（设置项已移除，恒开）：摘除推迟到离开这个列表时 */
+  const autoMarkOnOpen = marksReadOnOpenFor(contentType);
+  // 已读按钮左键动作（全局设置「外观 → 视图 → 已读按钮」）：all=全部已读（默认）/ above=可视区域以上
+  const markReadAction = useUISettingKey("markReadAction");
   // 社交媒体是第四类内容（与文章 / 图片 / 通知并列），不是文章视图的另一种排布
   const isSocialView = contentType === "social";
   /**
@@ -396,20 +505,6 @@ export function EntryList({
    * 设置里能调的只有粒度与折叠行数（15-5）。
    */
   const isNotificationTimeline = contentType === "notification";
-  /**
-   * 文章视图 hover 档（reader-transition 批新增为「悬停大图」；31-2 改成「悬停正文」）：
-   * 行还是普通文章卡片（`EntryListItem` 一行不动，含缩略图/标题/摘要），
-   * **悬停时浮块显示这一条的完整正文**（复用 29-1 那套浮块：跟随指针、不遮标题、可滚可选中），
-   * 点击行照旧打开正文（第三栏阅读器）。
-   *
-   * 用户原话（2026-09-25）：「文章视图的悬停大图，鼠标悬浮上去的时候，它也应该显示文章。
-   * 当点击的时候，正好弹出正文页面。因为文章是图，展示图片没什么用处。」
-   *
-   * 为什么用容器事件委托而不是给 `EntryListItem` 加 onMouseEnter：
-   * 那是全仓最大的热点文件，且同一份行还要服务时间线/社交/列表三条路径；
-   * 委托只认行上的 `data-entry-id`，对行本身零改动（图片视图的 hover 档不动，
-   * 它仍走 PictureHoverList + hover-img 原件）。
-   */
   const articleLayout = useUISettingKey("articleLayout");
   /** 通知视图排布档：timeline（时间轴，默认）/ cards（卡片流） */
   const notificationLayout = useUISettingKey("notificationLayout") ?? "timeline";
@@ -417,7 +512,6 @@ export function EntryList({
     "timeline",
     "cards",
   ];
-  const isArticleHover = contentType === "article" && articleLayout === "hover";
   /**
    * 实验布局批：文章「缩略图列表」档（带 64×64 缩略图的紧凑行，无悬停浮层）。
    * 常规「Inoreader列表」是另一档（`isArticlePlain`），别混。
@@ -434,102 +528,33 @@ export function EntryList({
   const articleExpVisibility = resolveExperimentalLayoutVisibility({
     experimentalFeaturesEnabled: useUISettingKey("experimentalFeaturesEnabled"),
     experimentalPictureHover: useUISettingKey("experimentalPictureHover"),
-    experimentalPictureWall: useUISettingKey("experimentalPictureWall"),
-    experimentalArticleHover: useUISettingKey("experimentalArticleHover"),
     experimentalArticleRows: useUISettingKey("experimentalArticleRows"),
   });
   /**
    * 实验布局批：文章顶栏可切换档位（按实验可见性过滤）。
-   * 常规 = 传统三栏 + 列表；「悬停正文」仅在对应实验开关打开时进入循环。
+   * 常规 = 传统三栏 + 列表；缩略图列表仅在对应实验开关打开时进入循环。
    * 只剩一档 → 不渲染切换按钮（由 EntryListHeader 据 order.length>1 判断）。
    */
-  const articleLayoutOrder = useMemo<
-    Array<"list" | "inoreader" | "rows" | "hover">
-  >(() => {
+  const articleLayoutOrder = useMemo<Array<"list" | "inoreader" | "rows">>(() => {
     /* 常规两档永远在：传统三栏 → Inoreader列表（默认顺序按用户点名的那样） */
-    const order: Array<"list" | "inoreader" | "rows" | "hover"> = [
-      "list",
-      "inoreader",
-    ];
-    /* 实验两档：只按开关进循环 —— 关掉就从选择器与顶栏一起消失。
+    const order: Array<"list" | "inoreader" | "rows"> = ["list", "inoreader"];
+    /* 实验档：只按开关进循环 —— 关掉就从选择器与顶栏一起消失。
        正用着已停用的档时不再把它塞回来（那是「入口泄漏」），
        保留渲染 + 列表顶部逃生条负责把人带回常规档。 */
     if (articleExpVisibility.articleRows) {
       order.push("rows");
     }
-    if (articleExpVisibility.articleHover) {
-      order.push("hover");
-    }
     return order;
-  }, [
-    articleExpVisibility.articleHover,
-    articleExpVisibility.articleRows,
-  ]);
-  /** 实验布局批：正用着已停用的实验档（悬停正文 / 缩略图列表）——保留渲染，给一条「切回常规」逃生条 */
-  const showDisabledArticleHoverNotice =
+  }, [articleExpVisibility.articleRows]);
+  /** 实验布局批：正用着已停用的实验档（缩略图列表）——保留渲染，给一条「切回常规」逃生条 */
+  const showDisabledExperimentalNotice =
     contentType === "article" &&
-    ((articleLayout === "hover" && !articleExpVisibility.articleHover) ||
-      (articleLayout === "rows" && !articleExpVisibility.articleRows));
-  const [articleHoverAnchor, setArticleHoverAnchor] = useState<{
-    id: string;
-    x: number;
-    y: number;
-    cardTop: number;
-    cardBottom: number;
-  } | null>(null);
-  const articleHoverCloseTimer = useRef<number | null>(null);
-  const cancelArticleHoverClose = useCallback(() => {
-    if (articleHoverCloseTimer.current !== null) {
-      window.clearTimeout(articleHoverCloseTimer.current);
-      articleHoverCloseTimer.current = null;
-    }
-  }, []);
-  /** 离开行后延迟 250ms 再收 —— 留出「把指针移进浮块继续看/选中正文」的时间 */
-  const closeArticleHoverSoon = useCallback(() => {
-    cancelArticleHoverClose();
-    articleHoverCloseTimer.current = window.setTimeout(() => {
-      articleHoverCloseTimer.current = null;
-      setArticleHoverAnchor(null);
-    }, 250);
-  }, [cancelArticleHoverClose]);
-  const handleArticleHoverOver = useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      const target = event.target as Element | null;
-      const row = target?.closest?.("[data-entry-id]");
-      const id = row?.getAttribute("data-entry-id");
-      if (!row || !id) return;
-      const rect = row.getBoundingClientRect();
-      cancelArticleHoverClose();
-      setArticleHoverAnchor((prev) =>
-        prev &&
-        prev.id === id &&
-        Math.abs(prev.x - event.clientX) < 2 &&
-        Math.abs(prev.y - event.clientY) < 2
-          ? prev
-          : {
-              id,
-              x: event.clientX,
-              y: event.clientY,
-              cardTop: rect.top,
-              cardBottom: rect.bottom,
-            },
-      );
-    },
-    [cancelArticleHoverClose],
-  );
-  const handleArticleHoverOut = useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      const next = event.relatedTarget as Element | null;
-      // 移到另一行 ⇒ 交给 mouseover 换内容；彻底离开列表/移到浮块 ⇒ 延后收
-      if (next?.closest?.("[data-entry-id]")) return;
-      closeArticleHoverSoon();
-    },
-    [closeArticleHoverSoon],
-  );
+    articleLayout === "rows" &&
+    !articleExpVisibility.articleRows;
 
   /** 28-1：顶栏左上角那颗文章档位切换（只有文章视图会拿到它）。
-   *  实验布局批：在「可见档位」里循环（传统三栏 → Inoreader列表 → [缩略图列表] → [悬停正文]）；
-   *  后两档仅在对应实验开关打开时进入循环。 */
+   *  实验布局批：在「可见档位」里循环（传统三栏 → Inoreader列表 → [缩略图列表]）；
+   *  实验档仅在对应实验开关打开时进入循环。 */
   const { setArticleLayout } = useUISettingActions();
   const handleToggleArticleLayout = useCallback(() => {
     const idx = Math.max(
@@ -555,18 +580,15 @@ export function EntryList({
   const articlePaneStyle = articlePaneStyleForFrame(articlePaneFrame);
 
   const timelineGranularity = resolveTimelineGranularity(
-    useUISettingKey("timelineGranularityByView")?.[contentType],
-  );
-  const timelineCollapse = resolveTimelineCollapse(
-    useUISettingKey("timelineCollapseByView")?.[contentType],
+    useUISettingKey("timelineGranularityByView")?.[recordKey],
   );
   /** 26-2：时间基准（发布时间默认 = 现状；抓取时间 = 刷新批次） */
   const timelineTimeBasis = resolveTimelineTimeBasis(
-    useUISettingKey("timelineTimeBasisByView")?.[contentType],
+    useUISettingKey("timelineTimeBasisByView")?.[recordKey],
   );
   /** 窄栏自动合一栏（默认开；关掉则始终左右交替） */
   const timelineAutoSingleSide =
-    useUISettingKey("timelineSingleSideByView")?.[contentType] !== false;
+    useUISettingKey("timelineSingleSideByView")?.[recordKey] !== false;
   /** 29-1：正文悬停档（默认 false = 现状一字不改） */
   const notificationBodyOnHover =
     useUISettingKey("notificationBodyOnHover") ?? false;
@@ -579,20 +601,24 @@ export function EntryList({
   >(null);
   const fetchReadableByView = useUISettingKey("fetchReadableByView");
   const expandLongByView = useUISettingKey("expandLongByView");
+  // 推荐视图混排：设置一律继承条目所属类型对应视图的开关，推荐视图自己不加新开关。
+  const recommendPictureMultiStack =
+    useUISettingKey("pictureMultiStack") !== false;
+  const recommendVideoLayout = normalizeVideoLayout(
+    useUISettingKey("videoLayout"),
+  );
   /**
-   * 进视口预载（用户 2026-10-10 原话）：订阅配了阅读模式 / 摘要 / 翻译的条目
-   * 一出现在列表视口内就后台跑，点开时命中后端缓存 ⇒ 打开即出。
-   * 关掉 = 回到今天「点开才发起请求」的行为。
+   * 进视口预载恒开（设置项已移除），并发固定为 5（见 useEntryPrefetch）：
+   * 订阅配了阅读模式 / 摘要 / 翻译的条目一出现在列表视口内就后台跑，
+   * 点开时命中后端缓存 ⇒ 打开即出。
    */
-  const entryPrefetchEnabled = useUISettingKey("entryPrefetch") !== false;
-  const entryPrefetchConcurrency =
-    useUISettingKey("entryPrefetchConcurrency") ?? 3;
   // 「缺全文时自动抓取」只在文章类开放（设置里也只为文章渲染这一行）：
   // 实测对社交链接抓回的是 X 未登录落地页，比源内容还差。
   // 这里同时挡住存量设置里可能残留的 social=true。
   const fetchReadableEnabled =
-    contentType === "article" && (fetchReadableByView?.[contentType] ?? false);
-  const scrollReadEnabled = resolveScrollRead(contentType);
+    contentType === "article" && (fetchReadableByView?.[recordKey] ?? false);
+  const scrollReadEnabled =
+    resolveScrollRead(contentType) || recommendFollowReadDecision;
 
   // Save/restore scroll position per selection+contentType
   const scrollKey = selectionScrollKey(selection, contentType);
@@ -728,6 +754,18 @@ export function EntryList({
     (entry: Entry) => r18ProtectedFeedIds.has(entry.feedId),
     [r18ProtectedFeedIds],
   );
+  /**
+   * 推荐视图「跟随所属视图」：按条目的订阅内容类型解析滚动判定时机；
+   * 返回 null 的条目不参与滚动 / 停留自动标已读。
+   */
+  const resolveEntryScrollTiming = useCallback(
+    (entry: Entry): ScrollMarkReadTiming | null => {
+      if (!recommendFollowReadDecision) return null;
+      const entryView = resolveEntryViewType(feedsMap.get(entry.feedId)?.type);
+      return scrollTimingForEntry("recommended", entryView);
+    },
+    [recommendFollowReadDecision, feedsMap, scrollTimingForEntry],
+  );
 
   const foldersMap = useMemo(() => {
     const map = new Map<string, Folder>();
@@ -757,11 +795,61 @@ export function EntryList({
     getDeferredRemovalsVersion,
     () => 0,
   );
+  // 22-3 deferred-removal 对推荐视图与普通视图一视同仁：「感兴趣 / 不感兴趣」只打标 + 标已读，
+  // 条目留在原位显示已读/标记态，切视图或刷新后再按过滤消失，不即时摘出。
   const entries = useMemo(
-    () =>
-      mergeDeferredRemovals(flattenUniqueEntries(data?.pages)),
+    () => mergeDeferredRemovals(flattenUniqueEntries(data?.pages)),
     [data, deferredRemovalVersion],
   );
+
+  /**
+   * 推荐流照片灯箱画廊：与图片视图同口径，把当前已加载的图片条目按流内顺序交给灯箱，
+   * 这样同条目内切到最后一张后，左右箭头能继续切到下一条图片条目。
+   */
+  const recommendPictureGallery = useMemo<LightboxGalleryItem[]>(() => {
+    if (!isRecommendedView) return [];
+    return entries
+      .filter((entry) => feedsMap.get(entry.feedId)?.type === "picture")
+      .map((entry) => {
+        const images = getEntryImages(
+          entry.thumbnailUrl ?? undefined,
+          entry.content ?? undefined,
+          entry.url ?? undefined,
+        );
+        return { entry, feed: feedsMap.get(entry.feedId), images };
+      })
+      .filter((item) => item.images.length > 0);
+  }, [isRecommendedView, entries, feedsMap]);
+
+  // 推荐视图混排里的播客单集：进度条 / 播放按钮与播客视图同口径，播放上下文限定为推荐流里的播客条目。
+  const podcastProgressMap = usePodcastProgressSnapshot();
+  const playPodcastEntry = usePodcastPlayerStore((state) => state.playEntry);
+  const setPodcastPlayContext = usePodcastPlayerStore(
+    (state) => state.setPlayContext,
+  );
+  const hasRecommendedPodcast = entries.some(
+    (entry) => feedsMap.get(entry.feedId)?.type === "podcast",
+  );
+  useEffect(() => {
+    if (!isRecommendedView) return;
+    const tracks: PodcastTrack[] = [];
+    for (const entry of entries) {
+      const feed = feedsMap.get(entry.feedId);
+      if (feed?.type !== "podcast") continue;
+      const track = buildPodcastTrack(entry, feed);
+      if (track) tracks.push(track);
+    }
+    setPodcastPlayContext(tracks);
+  }, [isRecommendedView, entries, feedsMap, setPodcastPlayContext]);
+  useEffect(() => {
+    if (!isRecommendedView || !hasRecommendedPodcast) return;
+    if (queryClient.getQueryData(["podcastProgress"])) return;
+    void queryClient.prefetchQuery({
+      queryKey: ["podcastProgress"],
+      queryFn: getPodcastProgress,
+      staleTime: 30_000,
+    });
+  }, [isRecommendedView, hasRecommendedPodcast]);
 
   /**
    * 「正文推入方向 = 向下」合列（方案 2 · 整列一起滚）的两件事：
@@ -783,12 +871,12 @@ export function EntryList({
   const inlineNoVirtual = inlineActive && isMobile;
   /**
    * 虚拟化覆盖「标准文章扁平流」与「社交列表（桌面 + 移动端）」：
-   *   - article 内容类型 + 非 hover 档（含 list 与 rows）走原路径；
+   *   - article 内容类型（list / inoreader / rows）走原路径；
    *   - 社交视图动态行高，整份 entries 全挂会卡：桌面与移动端共用同一份
    *     EntryListItem，统一接入同一虚拟容器（桌面走元素滚动、移动端走 window
    *     滚动，由 scrollSurface 决定，无需在此分叉）；
    *   - 通知时间线（吸附分组 + sticky 日期头，见 NotificationTimeline 结构说明）
-   *     与 hover 浮层档仍走原路径，一字不动。
+   *     仍走原路径，一字不动。
    *
    * 这个判定必须早于 `nativeScrollAnchor`：2026-11-25 桌面社媒接入虚拟列表后，
    * 下面那份 11-01 的「非虚拟 → 原生 anchoring」口径没同步改，社媒于是同时
@@ -796,7 +884,6 @@ export function EntryList({
    * `transform: translateY()` 整体平移，Chrome 认不出这种位移，视口就后跳 S 行。
    */
   const useVirtualList =
-    !isArticleHover &&
     !inlineNoVirtual &&
     (contentType === "article" || isSocialView);
   /**
@@ -805,8 +892,7 @@ export function EntryList({
    * 插入新条目会让所有行整体平移、总高度却可能不变，Chrome 的 anchoring 认不出
    * 这种「垫片内位移」（实测 3 条 148px 估计行 = 下移 444px 且没人补）。
    *
-   * 非虚拟列表（通知时间线 / 移动端合列）仍交给浏览器原生 anchoring；
-   * 文章 hover 档不走这里，保持 2026-11-01 的 JS 补偿 + 锁定（见下方 `!isArticleHover`）：
+   * 非虚拟列表（通知时间线 / 移动端合列）仍交给浏览器原生 anchoring：
    * 2026-11-01 用户「还是不行」的根因是 JS 兜底拿上一帧的旧锚点坐标，图片/翻译
    * 异步撑高后那串旧坐标被反复拉，整块往下走一段就停住；原生 anchoring 和布局
    * 在同一帧里补偿，不存在这个时间差。
@@ -817,9 +903,7 @@ export function EntryList({
    * （2026-11-24 用户报「点条目后跑到正文底部」，实测 5/5 复现，栈就在 stabilize）。
    * 这种「正文插入」本来就不该补偿：被点行不动、正文在它下面展开正是想要的。
    */
-  // hover 浮层档（article + hover）保持 2026-11-01 的原行为：JS 补偿 + 锁定，
-  // 不改成原生 anchoring（它本来就走原路径，这次不动它）。
-  const nativeScrollAnchor = !useVirtualList && !isArticleHover;
+  const nativeScrollAnchor = !useVirtualList;
   /* 合列插正文后把被点行对回点击前的位置。
      只盯「打开正文后的一小段时间」（`PIN_ALIGN_MS`），且用户一动手（滚轮/触摸/按键）
      立刻收手 —— 之后 pane 里的图片再撑高也不追，否则用户正往下读会被反复拉回。
@@ -1015,6 +1099,7 @@ export function EntryList({
 
   useEffect(() => {
     if (!inlineActive || !selectedEntryId) return;
+    if (!autoMarkOnOpen) return;
     if (inlineMarkedRef.current === selectedEntryId) return;
     const index = entries.findIndex((item) => item.id === selectedEntryId);
     const target = index >= 0 ? entries[index] : undefined;
@@ -1025,7 +1110,7 @@ export function EntryList({
       markAsRead({ id: selectedEntryId, read: true, skipInvalidate: true });
       deferEntryRemoval(selectedEntryId, { ...target, read: true }, index);
     }
-  }, [inlineActive, selectedEntryId, entries, markAsRead]);
+  }, [inlineActive, selectedEntryId, entries, markAsRead, autoMarkOnOpen]);
   /* 打开合列正文期间暂停「内容位移兜底」：pane 插在被点行下会把下方行整体推高，
      兜底拿到的是点击前的锚点，会按旧坐标 scrollBy 把视口甩到正文底部
      （2026-11-24 用户实测）。这里暂停兜底，初始对齐交给上面的 pin-align effect，
@@ -1059,9 +1144,8 @@ export function EntryList({
     },
     intersectionRoot: scrollSurface.getIntersectionRoot(),
     contentRootRef: containerRef,
-    enabled: entryPrefetchEnabled && isActive,
+    enabled: isActive,
     resetKey: scrollKey,
-    concurrency: entryPrefetchConcurrency,
   });
 
   /**
@@ -1085,7 +1169,6 @@ export function EntryList({
       (isSocialView || isNotificationTimeline) &&
       (autoTranslate || hasAutoTranslateOverride),
     resetKey: scrollKey,
-    concurrency: entryPrefetchConcurrency,
   });
 
   // 列表卡片的「AI 摘要」徽章：只读轮询后端摘要状态（不发翻译请求）。
@@ -1105,6 +1188,26 @@ export function EntryList({
     enabled: isActive,
     resetKey: scrollKey,
   });
+  // 条目页「一句话摘要」：卡片进视口才按需生成（只读缓存优先，未命中再 warm）。
+  // 只在会渲染 EntryBriefLine 的列表形态启用：社交 / 通知 / 文章卡片与列表行；
+  // 图片瀑布流、视频网格、文章「紧凑单行」不启用（不渲染，也不该白花模型调用）。
+  useListBriefs({
+    entries,
+    enabled:
+      isActive &&
+      (aiSettings?.entryBriefEnabled ?? true) &&
+      (isSocialView ||
+        isNotificationTimeline ||
+        isRecommendedView ||
+        (contentType === "article" && !isArticlePlain)),
+    targetLanguage,
+    feedsById: feedsMap,
+    autoTranslate: aiSettings?.autoTranslate ?? false,
+    intersectionRoot: scrollSurface.getIntersectionRoot(),
+    contentRootRef: containerRef,
+    resetKey: scrollKey,
+  });
+
 
   // 24-5：右键「标记上方为已读」—— 把这条之上的未读一次标掉。
   // 与菜单里「标为已读」同语义（直接写库、不推迟摘除），上面被标掉的当场消失。
@@ -1336,9 +1439,13 @@ export function EntryList({
         .filter((feed) => feed.folderId && folderIds.has(feed.folderId))
         .map((feed) => feed.id);
     } else if (selection.type === "all") {
-      ids = feeds
-        .filter((feed) => (feed.type ?? "article") === contentType)
-        .map((feed) => feed.id);
+      // 推荐视图是混排全类型的全局视图：刷新范围就是全部订阅（不能按 feeds.type 过滤成空集）。
+      ids =
+        contentType === "recommended"
+          ? feeds.map((feed) => feed.id)
+          : feeds
+              .filter((feed) => (feed.type ?? "article") === contentType)
+              .map((feed) => feed.id);
     }
     // 星标视图或算不出范围时刷新全部（ids 为空即刷新全部）
 
@@ -1651,9 +1758,14 @@ export function EntryList({
     // 之前 resetKey 不含它 ⇒ 切视图不触发 flush，滚动标掉的已读条目留在旧视图缓存里
     // （叠加 QueryClient staleTime 30s 不重拉，切回来还在）。把 activeViewId 并入 resetKey，
     // 切视图即 flush：把本段记的待摘 id 从 unreadOnly 缓存里摘掉，回来就看不到了。
-    resetKey: `${scrollKey}\u0000${effectiveUnreadOnly}\u0000${scrollReadEnabled}\u0000${activeViewId ?? ""}`,
-    timing: scrollReadTimingByView?.[contentType] ?? "scrollPast",
-    deferRemoval: scrollReadDeferRemoval !== false,
+    resetKey: `${scrollKey}\u0000${effectiveUnreadOnly}\u0000${scrollReadEnabled}\u0000${recommendFollowReadDecision ? "follow" : ""}\u0000${activeViewId ?? ""}`,
+    // 已读判定按当前视图本身解析（推荐视图有自己的 readDecisionByView.recommended，
+    // 不能走 recordKey=article 的继承口径）；「跟随所属视图」时按条目解析各自时机
+    timing: scrollReadTimingFor(contentType),
+    entryTiming: recommendFollowReadDecision
+      ? resolveEntryScrollTiming
+      : undefined,
+    deferRemoval: true,
     shouldSkipEntry: shouldSkipScrollRead,
   });
 
@@ -1871,6 +1983,8 @@ export function EntryList({
             return t("entry_list.all_notifications");
           case "social":
             return t("entry_list.all_social");
+          case "recommended":
+            return t("content_type.recommended");
           default:
             return t("entry_list.all_articles");
         }
@@ -1882,11 +1996,21 @@ export function EntryList({
         );
       case "starred":
         return t("entry_list.starred");
+      case "favorites":
+        return t("favorites.title");
     }
   }, [selection, contentType, feedsMap, foldersMap, t]);
 
   // Calculate unread count from API data (not from loaded entries)
   const unreadCount = useMemo(() => {
+    // 推荐视图：列表头上的「未读数」恒取未读候选口径（candidateTotal，已按当前订阅/文件夹过滤），
+    // 不能拿 entryCount.count —— 关闭「只看未读」时它是 7 天窗未读+已读总数。
+    if (contentType === "recommended") {
+      if (selection.type === "starred" || selection.type === "favorites") {
+        return 0;
+      }
+      return recommendation?.candidateTotal ?? 0;
+    }
     if (!unreadCounts) return 0;
     const counts = unreadCounts.counts;
     switch (selection.type) {
@@ -1908,8 +2032,10 @@ export function EntryList({
         );
       case "starred":
         return 0; // Starred view doesn't show unread count
+      case "favorites":
+        return 0;
     }
-  }, [unreadCounts, selection, feeds, folders, contentType]);
+  }, [unreadCounts, selection, feeds, folders, contentType, recommendation]);
 
   // filterValue 见文件上方，用于请求参数与标题判断
   // 「已静音」是回看视图：标题跟着变，并给一行说明（这条视图里看到的不是新内容，而是被规则收起来的）
@@ -1924,6 +2050,103 @@ export function EntryList({
   const headerSubtitle = mutedOnly
     ? t("automation.muted_view_hint")
     : undefined;
+
+  /**
+   * 页面内「选择条目」模式：给每条列表项前面加一颗复选框。
+   * 非选择模式下 SelectableEntryRow 直接返回 children，列表形态零变化。
+   */
+  const withEntrySelection = (
+    entry: Entry,
+    node: ReactNode,
+    variant: "card" | "row" = "card",
+  ) => (
+    <SelectableEntryRow
+      entry={entry}
+      checkboxClassName={
+        variant === "row" ? "ml-1 self-center" : "ml-1.5 mt-3"
+      }
+    >
+      {node}
+    </SelectableEntryRow>
+  );
+
+  /** 推荐视图混排行：单条 ErrorBoundary 兜底 + 选择态 / 移动端滑动包裹。 */
+  const renderRecommendRow = (entry: Entry, index: number, isVirtual: boolean) => {
+    const feed = feedsMap.get(entry.feedId);
+    const savedProgress = podcastProgressMap?.[entry.id];
+    const card = (
+      <ErrorBoundary
+        resetKey={entry.id}
+        context={`entry:${entry.id}`}
+        fallback={(error, reset) => (
+          <EntryRowErrorFallback error={error} onRetry={reset} />
+        )}
+      >
+        <RecommendEntryCard
+          entry={entry}
+          feed={feed}
+          isSelected={entry.id === selectedEntryId}
+          onSelectEntry={handleSelectEntry}
+          onSelectFeedFromEntry={onSelectFeedFromEntry}
+          onMarkAboveEntry={handleMarkAboveEntry}
+          onLongPress={handleEntryLongPress}
+          isMobile={isMobile}
+          articleExpandLong={expandLongByView?.article ?? false}
+          socialExpandLong={expandLongByView?.social ?? false}
+          pictureMultiStack={recommendPictureMultiStack}
+          pictureGallery={recommendPictureGallery}
+          videoLayout={recommendVideoLayout}
+          autoTranslate={autoTranslate}
+          targetLanguage={targetLanguage}
+          fetchReadable={fetchReadableEnabled}
+          feedUnreadCount={unreadCounts?.counts?.[entry.feedId]}
+          notificationTimeBasis={timelineTimeBasis}
+          podcastProgress={
+            savedProgress
+              ? {
+                  position: savedProgress.position,
+                  duration: savedProgress.duration,
+                  completed:
+                    savedProgress.duration > 0 &&
+                    (savedProgress.position >= savedProgress.duration - 5 ||
+                      savedProgress.position / savedProgress.duration >= 0.98),
+                }
+              : undefined
+          }
+          onPodcastPlay={(podcastEntry, podcastFeed) => {
+            playPodcastEntry(podcastEntry, podcastFeed ?? feed ?? null);
+          }}
+        />
+      </ErrorBoundary>
+    );
+    const wrapped =
+      isMobile && (isSocialView || (feed?.type ?? "article") !== "picture")
+        ? withEntrySelection(
+            entry,
+            <MobileSwipeEntryRow entry={entry}>{card}</MobileSwipeEntryRow>,
+          )
+        : withEntrySelection(entry, card);
+    if (isVirtual) {
+      return (
+        <Fragment key={entry.id}>
+          {wrapped}
+          {inlinePaneFor(entry.id)}
+        </Fragment>
+      );
+    }
+    return (
+      <Fragment key={entry.id}>
+        <div
+          data-index={index}
+          data-recommend-kind={feed?.type ?? "article"}
+          className="mx-auto w-full max-w-[clamp(45ch,60vw,65ch)]"
+        >
+          {wrapped}
+        </div>
+        {inlinePaneFor(entry.id)}
+      </Fragment>
+    );
+  };
 
   return (
     <div
@@ -1956,6 +2179,7 @@ export function EntryList({
             Boolean(selectedEntryId)
           }
           title={headerTitle}
+          titleHint={recommendedHint}
           subtitle={headerSubtitle}
           onBackFromFeedJump={feedJumpBackHref ? onBackFromFeedJump : undefined}
           unreadCount={
@@ -1967,6 +2191,7 @@ export function EntryList({
           onToggleUnreadOnly={onToggleUnreadOnly}
           onMarkAllRead={onMarkAllRead}
           onMarkAboveVisibleRead={handleMarkAboveVisibleRead}
+          markReadAction={markReadAction}
           onRefresh={handleRefresh}
           onForceRefresh={() => void handleRefresh(true)}
           starredViewOnly={
@@ -2126,7 +2351,7 @@ export function EntryList({
                 ),
           )}
         >
-          {showDisabledArticleHoverNotice && (
+          {showDisabledExperimentalNotice && (
             <div className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
               <span>{t("appearance_view.experimental_disabled_hint")}</span>
               <button
@@ -2141,14 +2366,29 @@ export function EntryList({
           {isLoading ? (
             <EntryListSkeleton />
           ) : entries.length === 0 ? (
-            <EntryListEmpty documentScroll={usesDocumentScroll} />
+            <div className="flex h-full w-full flex-col">
+              <div className="min-h-0 flex-1">
+                <EntryListEmpty
+                  documentScroll={usesDocumentScroll}
+                  message={t(EMPTY_STATE_MESSAGE_KEYS[contentType])}
+                />
+              </div>
+              {!mutedOnly && (
+                <FoldedEntriesFooter
+                  count={foldedCount}
+                  open={foldedOpen}
+                  onToggle={() => setFoldedOpen((value) => !value)}
+                  entries={foldedEntries}
+                  loading={foldedLoading}
+                  feeds={feedsMap}
+                  selectedEntryId={selectedEntryId}
+                  onSelectEntry={handleSelectEntry}
+                />
+              )}
+            </div>
           ) : (
             <div
               className="w-full"
-              /* 31-2：文章 hover 档的悬停认行靠事件委托（对行零改动）；别的档不挂监听 */
-              onMouseOver={isArticleHover ? handleArticleHoverOver : undefined}
-              onMouseOut={isArticleHover ? handleArticleHoverOut : undefined}
-              data-article-body-hover={isArticleHover ? "true" : undefined}
             >
               {/* 底部留白由外层布局承担（移动端 Tab 栏 padding / 桌面无悬浮胶囊），此处不再叠加 */}
               {isNotificationTimeline ? (
@@ -2162,8 +2402,6 @@ export function EntryList({
                     onMarkAboveEntry={handleMarkAboveEntry}
                     onCloseEntry={onCloseEntry}
                     granularity={timelineGranularity}
-                    collapse={timelineCollapse}
-                    autoExpandLong={expandLongByView?.[contentType] ?? false}
                     timeBasis={timelineTimeBasis}
                     autoSingleSide={timelineAutoSingleSide}
                     bodyOnHover={notificationBodyOnHover}
@@ -2182,8 +2420,6 @@ export function EntryList({
                     onMarkAboveEntry={handleMarkAboveEntry}
                     onCloseEntry={onCloseEntry}
                     granularity={timelineGranularity}
-                    collapse={timelineCollapse}
-                    autoExpandLong={expandLongByView?.[contentType] ?? false}
                     timeBasis={timelineTimeBasis}
                     autoSingleSide={timelineAutoSingleSide}
                     bodyOnHover={notificationBodyOnHover}
@@ -2194,6 +2430,17 @@ export function EntryList({
                     handleRef={notificationTimelineRef}
                   />
                 )
+              ) : isRecommendedView ? (
+                /* 推荐视图混排：第一栏参与订阅 + 主区按条目所属类型用各自视图的原生卡片
+                   （社媒/文章卡、照片叠卡、视频、紧凑通知、播客行），点击条目再按所属类型打开详情。 */
+                <div
+                  className="w-full py-1"
+                  data-testid="recommend-mixed-stream"
+                >
+                  {entries.map((entry, index) =>
+                    renderRecommendRow(entry, index, false),
+                  )}
+                </div>
               ) : isArticlePlain ? (
                 /* 常规「Inoreader列表」—— 来源图标 + 加粗标题 + 右侧来源·时间，
                    没有缩略图、没有摘要、没有悬停浮层（就是图片视图「悬停大图」去掉悬停）。 */
@@ -2225,9 +2472,15 @@ export function EntryList({
                             className="[content-visibility:auto] [contain-intrinsic-size:auto_64px]"
                           >
                             {isMobile ? (
-                              <MobileSwipeEntryRow entry={entry}>{row}</MobileSwipeEntryRow>
+                              withEntrySelection(
+                                entry,
+                                <MobileSwipeEntryRow entry={entry}>
+                                  {row}
+                                </MobileSwipeEntryRow>,
+                                "row",
+                              )
                             ) : (
-                              row
+                              withEntrySelection(entry, row, "row")
                             )}
                           </div>
                           {inlinePaneFor(entry.id)}
@@ -2257,9 +2510,15 @@ export function EntryList({
                         return (
                           <>
                             {isMobile ? (
-                              <MobileSwipeEntryRow entry={entry}>{row}</MobileSwipeEntryRow>
+                              withEntrySelection(
+                                entry,
+                                <MobileSwipeEntryRow entry={entry}>
+                                  {row}
+                                </MobileSwipeEntryRow>,
+                                "row",
+                              )
                             ) : (
-                              row
+                              withEntrySelection(entry, row, "row")
                             )}
                             {inlinePaneFor(entry.id)}
                           </>
@@ -2280,16 +2539,20 @@ export function EntryList({
                           data-index={index}
                           className="[content-visibility:auto] [contain-intrinsic-size:auto_88px]"
                         >
-                          <ArticleRowsListRow
-                            entry={entry}
-                            feed={feedsMap.get(entry.feedId)}
-                            onSelectEntry={handleSelectEntry}
-                            selectedEntryId={selectedEntryId}
-                            onMarkAboveEntry={handleMarkAboveEntry}
-                            isMobile={isMobile}
-                            feedUnreadCount={unreadCounts?.counts?.[entry.feedId]}
-                            targetLanguage={targetLanguage}
-                          />
+                          {withEntrySelection(
+                            entry,
+                            <ArticleRowsListRow
+                              entry={entry}
+                              feed={feedsMap.get(entry.feedId)}
+                              onSelectEntry={handleSelectEntry}
+                              selectedEntryId={selectedEntryId}
+                              onMarkAboveEntry={handleMarkAboveEntry}
+                              isMobile={isMobile}
+                              feedUnreadCount={unreadCounts?.counts?.[entry.feedId]}
+                              targetLanguage={targetLanguage}
+                            />,
+                            "row",
+                          )}
                         </div>
                         {inlinePaneFor(entry.id)}
                       </Fragment>
@@ -2301,16 +2564,20 @@ export function EntryList({
                       disableTransform={inlineActive}
                       renderItem={(entry) => (
                         <>
-                          <ArticleRowsListRow
-                            entry={entry}
-                            feed={feedsMap.get(entry.feedId)}
-                            onSelectEntry={handleSelectEntry}
-                            selectedEntryId={selectedEntryId}
-                            onMarkAboveEntry={handleMarkAboveEntry}
-                            isMobile={isMobile}
-                            feedUnreadCount={unreadCounts?.counts?.[entry.feedId]}
-                            targetLanguage={targetLanguage}
-                          />
+                          {withEntrySelection(
+                            entry,
+                            <ArticleRowsListRow
+                              entry={entry}
+                              feed={feedsMap.get(entry.feedId)}
+                              onSelectEntry={handleSelectEntry}
+                              selectedEntryId={selectedEntryId}
+                              onMarkAboveEntry={handleMarkAboveEntry}
+                              isMobile={isMobile}
+                              feedUnreadCount={unreadCounts?.counts?.[entry.feedId]}
+                              targetLanguage={targetLanguage}
+                            />,
+                            "row",
+                          )}
                           {inlinePaneFor(entry.id)}
                         </>
                       )}
@@ -2339,7 +2606,7 @@ export function EntryList({
                         social={isSocialView}
                         deferSocialOffscreen={false}
                         fetchReadable={fetchReadableEnabled}
-                        autoExpandLong={expandLongByView?.[contentType] ?? false}
+                        autoExpandLong={expandLongByView?.[recordKey] ?? false}
                         isMobile={isMobile}
                         onLongPress={handleEntryLongPress}
                         onSelectFeedFromEntry={onSelectFeedFromEntry}
@@ -2360,11 +2627,14 @@ export function EntryList({
                     return (
                       <>
                         {isMobile ? (
-                          <MobileSwipeEntryRow entry={entry}>
-                            {guarded}
-                          </MobileSwipeEntryRow>
+                          withEntrySelection(
+                            entry,
+                            <MobileSwipeEntryRow entry={entry}>
+                              {guarded}
+                            </MobileSwipeEntryRow>,
+                          )
                         ) : (
-                          guarded
+                          withEntrySelection(entry, guarded)
                         )}
                         {inlinePaneFor(entry.id)}
                       </>
@@ -2388,7 +2658,7 @@ export function EntryList({
                       targetLanguage={targetLanguage}
                       social={isSocialView}
                       fetchReadable={fetchReadableEnabled}
-                      autoExpandLong={expandLongByView?.[contentType] ?? false}
+                      autoExpandLong={expandLongByView?.[recordKey] ?? false}
                       isMobile={isMobile}
                       onLongPress={handleEntryLongPress}
                       onSelectFeedFromEntry={onSelectFeedFromEntry}
@@ -2409,11 +2679,17 @@ export function EntryList({
                   return (
                     <Fragment key={entry.id}>
                       {isMobile ? (
-                        <MobileSwipeEntryRow entry={entry} contentVisibility={isSocialView}>
-                          {guarded}
-                        </MobileSwipeEntryRow>
+                        withEntrySelection(
+                          entry,
+                          <MobileSwipeEntryRow
+                            entry={entry}
+                            contentVisibility={isSocialView}
+                          >
+                            {guarded}
+                          </MobileSwipeEntryRow>,
+                        )
                       ) : (
-                        guarded
+                        withEntrySelection(entry, guarded)
                       )}
                       {inlinePaneFor(entry.id)}
                     </Fragment>
@@ -2433,9 +2709,21 @@ export function EntryList({
                     className="flex h-[35px] w-full items-center justify-center gap-1.5 rounded-[10px] border border-border bg-transparent px-3 text-[13px] text-muted-foreground transition-colors duration-200 hover:bg-item-hover hover:text-foreground"
                   >
                     <Check className="size-4 shrink-0" />
-                    {t("entry.mark_visible_above_read")}
+                    {t("entry.mark_above_all_read")}
                   </button>
                 </div>
+              )}
+              {!mutedOnly && (
+                <FoldedEntriesFooter
+                  count={foldedCount}
+                  open={foldedOpen}
+                  onToggle={() => setFoldedOpen((value) => !value)}
+                  entries={foldedEntries}
+                  loading={foldedLoading}
+                  feeds={feedsMap}
+                  selectedEntryId={selectedEntryId}
+                  onSelectEntry={handleSelectEntry}
+                />
               )}
               {scrollReadEndPaddingHeight > 0 && (
                 <div
@@ -2448,50 +2736,10 @@ export function EntryList({
           )}
 
           {isFetchingNextPage && <LoadingMore />}
+          {entrySelectionActive && (
+            <div aria-hidden="true" className="h-24" data-testid="entry-selection-spacer" />
+          )}
         </div>
-
-        {isArticleHover && (() => {
-          /* entries 声明在下面，这里现算悬停的那条（同 NotificationTimeline 的写法） */
-          const articleHoverEntry = articleHoverAnchor
-            ? (entries.find((entry) => entry.id === articleHoverAnchor.id) ??
-              null)
-            : null;
-          return (
-          <NotificationBodyPreview
-            entry={articleHoverEntry}
-            visible={articleHoverEntry !== null}
-            anchor={
-              articleHoverAnchor
-                ? {
-                    x: articleHoverAnchor.x,
-                    y: articleHoverAnchor.y,
-                    cardTop: articleHoverAnchor.cardTop,
-                    cardBottom: articleHoverAnchor.cardBottom,
-                  }
-                : { x: 0, y: 0, cardTop: null, cardBottom: null }
-            }
-            feedName={
-              articleHoverEntry
-                ? ((feedsMap.get(articleHoverEntry.feedId)?.title ??
-                  t("entry.unknown_feed")) as string)
-                : ""
-            }
-            autoTranslate={autoTranslate}
-            targetLanguage={targetLanguage}
-            onMouseEnter={cancelArticleHoverClose}
-            onMouseLeave={closeArticleHoverSoon}
-            /* 32-2（用户 2026-09-26 原话）：「文章视图的悬浮框能不能像图片视图里那样？
-               鼠标还在中间，效果什么都一样」⇒ 照 hover-img 原件以指针为中心 */
-            anchorMode="pointer"
-            /* 33-1（用户 2026-09-26 原话）：「悬浮框里的『移动』操作会卡住，然后就不会切换到
-               下一篇文章的内容」⇒ 以指针为中心的浮块必然被指针命中，跟随冻结 + 行 hover 丢失。
-               照图片视图的逻辑解决：浮块**不吃指针**（pointer-events: none，纯跟随预览），
-               指针始终落在卡片上 ⇒ 逐行扫过去每次都换内容，滚轮也归列表；
-               要读全文/滚动/选中，点卡片 → 进阅读区（那里有滚动条）。 */
-            interactive={false}
-          />
-          );
-        })()}
 
         {mobileActions && (
           <MobileEntryActions
@@ -2578,7 +2826,13 @@ function EntryListSkeleton() {
   );
 }
 
-function EntryListEmpty({ documentScroll = false }: { documentScroll?: boolean }) {
+function EntryListEmpty({
+  documentScroll = false,
+  message,
+}: {
+  documentScroll?: boolean;
+  message?: string;
+}) {
   const { t } = useTranslation();
   // 对齐 Nextflux 的 EmptyPlaceholder：图标 + 文案，整体压暗到 60%。
   // 只有移动端（document 滚动）需要兜一条 min-h：那时外层只有 min-height、没有确定高度，
@@ -2592,7 +2846,7 @@ function EntryListEmpty({ documentScroll = false }: { documentScroll?: boolean }
       )}
     >
       <Inbox className="size-16" strokeWidth={1.5} />
-      <p className="text-sm">{t("entry_list.no_articles")}</p>
+      <p className="text-sm">{message ?? t("entry_list.no_articles")}</p>
     </div>
   );
 }

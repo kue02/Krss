@@ -1,10 +1,10 @@
 import { useEffect, useRef } from "react";
 import type { SelectionType } from "./useSelection";
-import type { ContentType, Feed, Folder } from "@/types/api";
+import type { ListViewType, Feed, Folder } from "@/types/api";
 
 interface BuildTitleParams {
   selection: SelectionType;
-  contentType: ContentType;
+  contentType: ListViewType;
   entryTitle?: string | null;
   feedsMap: Map<string, Feed>;
   foldersMap: Map<string, Folder>;
@@ -41,6 +41,8 @@ export function buildTitle({
     }
     case "starred":
       return `${t("entry_list.starred")} | Krss`;
+    case "favorites":
+      return `${t("favorites.title")} | Krss`;
     default:
       return "Krss";
   }

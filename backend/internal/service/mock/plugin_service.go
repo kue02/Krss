@@ -11,11 +11,11 @@ package mock
 
 import (
 	context "context"
-	model "github.com/kue02/krss/sdk/model"
-	plugin "github.com/kue02/krss/sdk/plugin"
 	service "krss/backend/internal/service"
 	reflect "reflect"
 
+	model "github.com/kue02/krss/sdk/model"
+	plugin "github.com/kue02/krss/sdk/plugin"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -392,4 +392,113 @@ func (m *MockInvokeFilterReader) GetByID(ctx context.Context, id int64) (model.F
 func (mr *MockInvokeFilterReaderMockRecorder) GetByID(ctx, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByID", reflect.TypeOf((*MockInvokeFilterReader)(nil).GetByID), ctx, id)
+}
+
+// MockPluginFeedHost is a mock of PluginFeedHost interface.
+type MockPluginFeedHost struct {
+	ctrl     *gomock.Controller
+	recorder *MockPluginFeedHostMockRecorder
+	isgomock struct{}
+}
+
+// MockPluginFeedHostMockRecorder is the mock recorder for MockPluginFeedHost.
+type MockPluginFeedHostMockRecorder struct {
+	mock *MockPluginFeedHost
+}
+
+// NewMockPluginFeedHost creates a new mock instance.
+func NewMockPluginFeedHost(ctrl *gomock.Controller) *MockPluginFeedHost {
+	mock := &MockPluginFeedHost{ctrl: ctrl}
+	mock.recorder = &MockPluginFeedHostMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockPluginFeedHost) EXPECT() *MockPluginFeedHostMockRecorder {
+	return m.recorder
+}
+
+// List mocks base method.
+func (m *MockPluginFeedHost) List(ctx context.Context, folderID *int64) ([]model.Feed, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "List", ctx, folderID)
+	ret0, _ := ret[0].([]model.Feed)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// List indicates an expected call of List.
+func (mr *MockPluginFeedHostMockRecorder) List(ctx, folderID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*MockPluginFeedHost)(nil).List), ctx, folderID)
+}
+
+// MergeInto mocks base method.
+func (m *MockPluginFeedHost) MergeInto(ctx context.Context, sourceID, targetID int64) (service.FeedMergeResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MergeInto", ctx, sourceID, targetID)
+	ret0, _ := ret[0].(service.FeedMergeResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// MergeInto indicates an expected call of MergeInto.
+func (mr *MockPluginFeedHostMockRecorder) MergeInto(ctx, sourceID, targetID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MergeInto", reflect.TypeOf((*MockPluginFeedHost)(nil).MergeInto), ctx, sourceID, targetID)
+}
+
+// UpdateURL mocks base method.
+func (m *MockPluginFeedHost) UpdateURL(ctx context.Context, id int64, feedURL string) (model.Feed, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateURL", ctx, id, feedURL)
+	ret0, _ := ret[0].(model.Feed)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateURL indicates an expected call of UpdateURL.
+func (mr *MockPluginFeedHostMockRecorder) UpdateURL(ctx, id, feedURL any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateURL", reflect.TypeOf((*MockPluginFeedHost)(nil).UpdateURL), ctx, id, feedURL)
+}
+
+// MockPluginFeedStatsReader is a mock of PluginFeedStatsReader interface.
+type MockPluginFeedStatsReader struct {
+	ctrl     *gomock.Controller
+	recorder *MockPluginFeedStatsReaderMockRecorder
+	isgomock struct{}
+}
+
+// MockPluginFeedStatsReaderMockRecorder is the mock recorder for MockPluginFeedStatsReader.
+type MockPluginFeedStatsReaderMockRecorder struct {
+	mock *MockPluginFeedStatsReader
+}
+
+// NewMockPluginFeedStatsReader creates a new mock instance.
+func NewMockPluginFeedStatsReader(ctrl *gomock.Controller) *MockPluginFeedStatsReader {
+	mock := &MockPluginFeedStatsReader{ctrl: ctrl}
+	mock.recorder = &MockPluginFeedStatsReaderMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockPluginFeedStatsReader) EXPECT() *MockPluginFeedStatsReaderMockRecorder {
+	return m.recorder
+}
+
+// FeedEntryStats mocks base method.
+func (m *MockPluginFeedStatsReader) FeedEntryStats(ctx context.Context, feedID int64) (int64, int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FeedEntryStats", ctx, feedID)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(int64)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// FeedEntryStats indicates an expected call of FeedEntryStats.
+func (mr *MockPluginFeedStatsReaderMockRecorder) FeedEntryStats(ctx, feedID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FeedEntryStats", reflect.TypeOf((*MockPluginFeedStatsReader)(nil).FeedEntryStats), ctx, feedID)
 }

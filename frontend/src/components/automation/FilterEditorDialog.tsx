@@ -5,8 +5,10 @@ import { FilterEditor } from "./FilterEditor";
 import { useFilterMutations } from "@/hooks/useFilters";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useFilterEditorStore } from "@/stores/filter-editor-store";
+import { useFilterEntrySelectionStore } from "@/stores/filter-entry-selection-store";
 import { showToast } from "@/stores/toast-store";
-import type { FilterWritePayload } from "@/types/filters";
+import type { Entry } from "@/types/api";
+import type { FilterPreviewResult, FilterWritePayload } from "@/types/filters";
 
 /**
  * 规则编辑器外壳 —— 一套表单，两种壳（2026-09-17 用户拍板的「方案 A」）：
@@ -24,8 +26,16 @@ import type { FilterWritePayload } from "@/types/filters";
  */
 export function FilterEditorDialog() {
   const { t } = useTranslation();
-  const { open, draft, editingId, kind, draftNotes, draftWarnings, close } =
-    useFilterEditorStore();
+  const {
+    open,
+    draft,
+    editingId,
+    kind,
+    draftNotes,
+    draftWarnings,
+    resume,
+    close,
+  } = useFilterEditorStore();
   const { create, update } = useFilterMutations();
   const isMobile = useIsMobile();
 
@@ -67,6 +77,33 @@ export function FilterEditorDialog() {
     const created = await create.mutateAsync(payload);
     onSuccess();
     return created?.id;
+  };
+
+  /**
+   * 「选择条目…」→ 进入页面内选择模式：把当前最新草稿（含未保存修改）、
+   * 预览结果与已选条目存进 selection store，然后直接收起抽屉（不走 dirty 拦截），
+   * 由 App 关闭设置弹窗并露出条目列表；列表页每行会出现复选框 + 底部浮条。
+   */
+  const handleEnterSelection = (context: {
+    payload: FilterWritePayload;
+    previewResult: FilterPreviewResult | null;
+    selectedEntries: Entry[];
+  }) => {
+    const state = useFilterEditorStore.getState();
+    const baseDraft = state.resume?.baseDraft ?? state.draft ?? context.payload;
+    useFilterEntrySelectionStore.getState().enterSelection({
+      editingId: state.editingId,
+      kind: state.kind,
+      draftNotes: state.draftNotes,
+      draftWarnings: state.draftWarnings,
+      draft: context.payload,
+      baseDraft,
+      previewResult: context.previewResult,
+      selectedEntries: context.selectedEntries,
+    });
+    setDirty(false);
+    setConfirmLeave(false);
+    state.close();
   };
 
   /** 所有关闭路径（取消按钮 / Esc / 点遮罩 / 右上关闭）都先过这里 */
@@ -111,8 +148,11 @@ export function FilterEditorDialog() {
             <Drawer.Body className="min-h-0 flex-1 overflow-y-auto p-0">
               {draft && (
                 <FilterEditor
-                  key={`${editingId ?? "new"}:${kind}:${draft.scopeId ?? ""}`}
+                  key={`${editingId ?? "new"}:${kind}:${draft.scopeId ?? ""}:${resume?.token ?? 0}`}
                   initial={draft}
+                  dirtyBase={resume?.baseDraft ?? null}
+                  resume={resume}
+                  onEnterSelection={handleEnterSelection}
                   filterId={editingId ?? undefined}
                   kind={kind}
                   notes={draftNotes}

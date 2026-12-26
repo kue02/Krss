@@ -16,6 +16,8 @@ import { cn } from "@/lib/utils";
 export interface SelectOption {
   value: string;
   label: string;
+  /** 选项左侧图标（例如收藏内容形态复用各视图图标），可选 */
+  icon?: ReactNode;
   /** 选项右侧的次要说明（例如命中数），可选 */
   hint?: string;
   /** 该选项不可选（例如「第一版不支持」的 SSE 传输）：照常显示并注明原因，别偷偷藏起来 */
@@ -114,6 +116,17 @@ export function Select(props: SelectComponentProps) {
     hasEmptyOption && optionValue === "" ? EMPTY_KEY : optionValue;
   const valueOf = (key: string) => (key === EMPTY_KEY ? "" : key);
 
+  const optionLabel = (option: SelectOption) => (
+    <span className="flex min-w-0 items-center gap-2">
+      {option.icon ? (
+        <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+          {option.icon}
+        </span>
+      ) : null}
+      <span className="truncate">{option.label}</span>
+    </span>
+  );
+
   const renderOption = (option: SelectOption) => (
     <ListBoxItem
       key={keyOf(option.value)}
@@ -125,7 +138,7 @@ export function Select(props: SelectComponentProps) {
           （照 Dropdown.Menu 的写法：用 [data-selected] 驱动，颜色全走 HeroUI 的 currentColor/text-primary） */}
       {multiple ? (
         <span className="flex w-full items-center justify-between gap-3">
-          <span className="truncate">{option.label}</span>
+          {optionLabel(option)}
           {option.hint ? (
             <span className="shrink-0 text-xs text-muted-foreground">{option.hint}</span>
           ) : null}
@@ -133,7 +146,7 @@ export function Select(props: SelectComponentProps) {
         </span>
       ) : (
         <span className="flex w-full items-center justify-between gap-3">
-          <span className="truncate">{option.label}</span>
+          {optionLabel(option)}
           {option.hint ? (
             <span className="shrink-0 text-xs text-muted-foreground">{option.hint}</span>
           ) : null}
@@ -168,8 +181,19 @@ export function Select(props: SelectComponentProps) {
               : null
             : value,
       }) as ComponentProps<typeof HeroSelect>;
-  const selectedOptions = allOptions.filter((option) => (values ?? []).includes(option.value));
-  const customValue = renderValue ? renderValue(selectedOptions) : null;
+    const selectedOption = multiple
+    ? undefined
+    : allOptions.find((option) => option.value === value);
+  const selectedOptions = multiple
+    ? allOptions.filter((option) => (values ?? []).includes(option.value))
+    : selectedOption
+      ? [selectedOption]
+      : [];
+  const customValue = renderValue
+    ? renderValue(selectedOptions)
+    : selectedOption?.icon
+      ? optionLabel(selectedOption)
+      : null;
   return (
     <HeroSelect
       {...selectionProps}

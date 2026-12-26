@@ -11,6 +11,10 @@ import { useAISettings } from "@/hooks/useAISettings";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useGeneralSettings } from "@/hooks/useGeneralSettings";
 import { useEntryContentScroll } from "@/hooks/useEntryContentScroll";
+import {
+  useEntryOpenFeedback,
+  useEntryReadCompleteFeedback,
+} from "@/hooks/useEntryFeedback";
 import { useScrollToTop } from "@/hooks/useScrollToTop";
 import { useReadability } from "@/hooks/useReadability";
 import { useAISummary } from "@/hooks/useAISummary";
@@ -26,20 +30,31 @@ import { OriginalSiteView } from "./OriginalSiteView";
 import { ReadingProgressBar } from "./ReadingProgressBar";
 import { SpeechPlayerBar } from "./SpeechPlayerBar";
 import { segmentArticle, type SpeechSegment } from "@/lib/speech/segment";
-import { MobileEntryNav } from "@/components/mobile/MobileEntryNav";
+import {
+  normalizeSpeechRateForRoute,
+  speechRatesForRoute,
+} from "@/lib/speech/rate";
+import { usesRealtimeTTS } from "@/lib/speech/tts-defaults";
+import { MobileEntryEdgePeek } from "@/components/mobile/MobileEntryEdgePeek";
 import { deferUnreadRemovals } from "@/components/entry-list/deferred-removal";
 import { isPlainKey, isTypingTarget } from "@/lib/keyboard";
 import { findCachedListEntry } from "@/lib/entry-cache";
 import { isWeChatArticleUrl } from "@/lib/wechat";
 import { resolveEntryAutoTranslate } from "@/lib/auto-translate";
+import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { cn } from "@/lib/utils";
-import type { ContentType } from "@/types/api";
+import type { ListViewType } from "@/types/api";
 
 interface EntryContentProps {
   entryId: string | null;
   isMobile?: boolean;
   /** 37-1：当前中栏的内容类型。社交视图的正文页用「无标题 + 订阅源头像」的页头 */
-  contentType?: ContentType;
+  contentType?: ListViewType;
+  /**
+   * 已读判定按哪个视图解析（默认跟随 contentType）。推荐视图点开条目复用各类型详情时
+   * 传 "recommended"，让「外观 → 按视图设置 → 推荐 → 已读判定」对详情生效。
+   */
+  readDecisionView?: ListViewType;
   /**
    * 39-1：**内嵌模式** —— 渲染在别处的容器里（通知视图的时间线展开容器），而不是
    * 自己占满一栏。此时：工具栏改成 `sticky` 顶在容器顶部、**不自带滚动容器**
@@ -88,6 +103,7 @@ export function EntryContent({
   entryId,
   isMobile,
   contentType,
+  readDecisionView,
   embedded = false,
   containerRef,
   onBack,
@@ -121,6 +137,8 @@ export function EntryContent({
   const { data: generalSettings } = useGeneralSettings();
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
+  const { marksReadOnOpenFor } = useReadDecisionSetting();
+  const autoMarkOnOpen = marksReadOnOpenFor(readDecisionView ?? contentType);
   const { scrollRef, isAtTop, scrollNode } = useEntryContentScroll(entryId);
   // #13 在阅读栏里直接加载原站
   const [showOriginalSite, setShowOriginalSite] = useState(false);
@@ -181,6 +199,14 @@ export function EntryContent({
   /** 手机内联合列：整段正文根节点，用来按视口算阅读进度（文档滚动，宿主容器不滚） */
   const contentRootRef = useRef<HTMLDivElement>(null);
 
+  // 阅读反馈埋点：打开一次；正文滚动 ≥90% 上报一次（播客进度走播放器 store）。
+  useEntryOpenFeedback(entryId);
+  useEntryReadCompleteFeedback(
+    entryId,
+    auxScrollNode,
+    embedded && showAuxiliary && isMobile ? contentRootRef : undefined,
+  );
+
   const { data: feeds = [] } = useFeeds();
   // #5/#8 订阅级覆盖 + 条目级规则标记，口径与 autoSummary 对齐（唯一解析器）
   const autoTranslate = resolveEntryAutoTranslate({
@@ -213,6 +239,7 @@ export function EntryContent({
   // Readability hook
   const {
     isReadableLoading,
+    readabilitySettled,
     readableContent,
     readableError,
     isReadableActive,
@@ -223,19 +250,14 @@ export function EntryContent({
     isRescoringQuality,
   } = useReadability({ entry, autoReadability });
 
-  // AI Summary hook
-  const { aiSummary, isLoadingSummary, summaryError, handleToggleSummary } =
-    useAISummary({
-      entry,
-      isReadableActive,
-      readableContent,
-      autoSummary,
-      targetLanguage,
-    });
+  // 处理顺序：全文抓取 → 翻译 → 摘要。
+  // 自动翻译先等阅读模式收敛，避免拿源摘要先翻一遍、全文回来又重翻。
+  const readabilityPending = autoReadability && !readabilitySettled;
 
   // AI Translation hook
   const {
     isTranslating,
+    translationSettled,
     hasTranslation,
     translationDisabled,
     displayTitle,
@@ -247,9 +269,30 @@ export function EntryContent({
     entry,
     isReadableActive,
     readableContent,
-    autoTranslate,
+    autoTranslate: autoTranslate && !readabilityPending,
     targetLanguage,
   });
+
+  // AI Summary hook：等全文与翻译都收敛后再生成；有译文时基于译文（目标语言）。
+  const {
+    aiSummary,
+    isLoadingSummary,
+    summaryError,
+    handleToggleSummary,
+    handleRegenerateSummary,
+  } = useAISummary({
+      entry,
+      isReadableActive,
+      readableContent,
+      autoSummary,
+      targetLanguage,
+      translatedContent: combinedTranslatedContent,
+      translatedTitle: displayTitle,
+      readabilityPending,
+      isReadableLoading,
+      translationSettled,
+      isTranslating,
+    });
 
   // 56：文本朗读（浏览器 Web Speech API）。分段懒构建：点「朗读」时才从正文 DOM 切段。
   const ttsRate = useUISettingKey("ttsRate");
@@ -259,12 +302,25 @@ export function EntryContent({
   const ttsCloudVoice = useUISettingKey("ttsCloudVoice");
   const ttsCloudModel = useUISettingKey("ttsCloudModel");
   const ttsProviderId = useUISettingKey("ttsProviderId");
+  // 与后端路由同口径：云端且实际走 Realtime 时，语速可选项上限收紧到 1.5×。
+  const ttsProviderBaseUrl =
+    aiSettings?.providers?.find((item) => item.id === ttsProviderId)?.baseUrl ||
+    aiSettings?.baseUrl ||
+    "";
+  const ttsUsesRealtime =
+    (ttsEngine ?? "browser") === "cloud" &&
+    usesRealtimeTTS(ttsProviderBaseUrl, ttsCloudModel);
+  const ttsRateOptions = speechRatesForRoute(ttsUsesRealtime);
+  const effectiveTtsRate = normalizeSpeechRateForRoute(
+    ttsRate,
+    ttsUsesRealtime,
+  );
   // 稳定的空初始分段：真正的片段由 segmentNow() 通过 reloadSegments 灌入，
   // 避免每次渲染传新数组导致 hook 误判「外部 segments 变更」而停掉播放。
   const emptySpeechSegments = useMemo<SpeechSegment[]>(() => [], []);
   const tts = useTextToSpeech({
     segments: emptySpeechSegments,
-    rate: ttsRate,
+    rate: effectiveTtsRate,
     engine: ttsEngine ?? "browser",
     voiceURI: ttsEngine === "cloud" ? undefined : ttsVoiceURI,
     cloudProvider: ttsProviderId || undefined,
@@ -351,6 +407,8 @@ export function EntryContent({
   // 这里再标一次会走两遍写库 + 两条 deferred 记录，所以整段跳过。
   useEffect(() => {
     if (embedded) return;
+    // 「手动标记已读」档：打开正文不自动标已读
+    if (!autoMarkOnOpen) return;
     // 只有真实详情加载成功才自动标已读；错误降级预览（queryEntry 为空）不能触发，
     // 否则 PATCH 失败后 markedAsReadRef 仍会把它从未读列表摘掉（表现为「打开即消失」）。
     if (!queryEntry || autoMarkedEntryRef.current === queryEntry.id) return;
@@ -359,7 +417,7 @@ export function EntryContent({
       markedAsReadRef.current.add(queryEntry.id);
       markAsRead({ id: queryEntry.id, read: true, skipInvalidate: true });
     }
-  }, [queryEntry, markAsRead, embedded]);
+  }, [queryEntry, markAsRead, embedded, autoMarkOnOpen]);
 
   // 快捷键 g：切换阅读模式（原文 / Readability）
   useEffect(() => {
@@ -452,6 +510,7 @@ export function EntryContent({
       aiSummary={aiSummary}
       isLoadingSummary={isLoadingSummary}
       summaryError={summaryError}
+      onRegenerateSummary={handleRegenerateSummary}
       notice={cachePreviewNotice}
     />
   );
@@ -477,6 +536,7 @@ export function EntryContent({
         isLoadingSummary={isLoadingSummary}
         hasSummary={!!aiSummary}
         onToggleSummary={handleToggleSummary}
+        onRegenerateSummary={handleRegenerateSummary}
         onRescoreQuality={handleRescoreQuality}
         isRescoringQuality={isRescoringQuality}
         summaryError={summaryError}
@@ -553,7 +613,11 @@ export function EntryContent({
         />
       )}
       {isMobile && !embedded && !showOriginalSite && (
-        <MobileEntryNav entryId={entryId} />
+        <MobileEntryEdgePeek
+          entryId={entryId}
+          scrollNode={scrollNode}
+          rootRef={contentRootRef}
+        />
       )}
       {speechBarVisible && (
         <SpeechPlayerBar
@@ -562,6 +626,7 @@ export function EntryContent({
           total={tts.total}
           progress={tts.progress}
           rate={tts.rate}
+          rates={ttsRateOptions}
           supported={tts.supported}
           mobile={Boolean(isMobile)}
           onPlay={() => {

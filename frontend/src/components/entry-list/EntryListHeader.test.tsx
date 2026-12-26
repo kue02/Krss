@@ -365,26 +365,56 @@ describe("EntryListHeader 视频视图布局切换", () => {
   });
 });
 
-describe("EntryListHeader 可视区域以上标为已读（新动作）", () => {
-  it("桌面：左键变成「标上方为已读」，原标题不再标成全部已读", () => {
+describe("EntryListHeader 已读按钮（可配置，默认全部已读）", () => {
+  it("桌面默认：左键=全部已读，右键菜单提供「视区以上标为已读」", async () => {
+    const onMarkAllRead = vi.fn();
     const onMarkAboveVisibleRead = vi.fn();
     render(
       <EntryListHeader
         {...baseProps}
-        onMarkAllRead={vi.fn()}
+        onMarkAllRead={onMarkAllRead}
+        onMarkAboveVisibleRead={onMarkAboveVisibleRead}
+      />,
+    );
+
+    const button = screen.getByTitle("entry.mark_all_read");
+    expect(button).toBeTruthy();
+    expect(screen.queryByTitle("entry.mark_visible_above_read")).toBeNull();
+    fireEvent.click(button);
+    expect(onMarkAllRead).toHaveBeenCalledTimes(1);
+    expect(onMarkAboveVisibleRead).not.toHaveBeenCalled();
+
+    fireEvent.contextMenu(button);
+    const item = await screen.findByText("entry.mark_visible_above_read");
+    expect(item).toBeTruthy();
+    fireEvent.click(item.closest("[role='menuitem']") as HTMLElement);
+    expect(onMarkAboveVisibleRead).toHaveBeenCalledTimes(1);
+  });
+
+  it("桌面 markReadAction='above'：左键=标上方为已读，右键菜单提供「全部已读」", async () => {
+    const onMarkAllRead = vi.fn();
+    const onMarkAboveVisibleRead = vi.fn();
+    render(
+      <EntryListHeader
+        {...baseProps}
+        markReadAction="above"
+        onMarkAllRead={onMarkAllRead}
         onMarkAboveVisibleRead={onMarkAboveVisibleRead}
       />,
     );
 
     const button = screen.getByTitle("entry.mark_visible_above_read");
-    expect(button).toBeTruthy();
-    expect(screen.queryByTitle("entry.mark_all_read")).toBeNull();
-
     fireEvent.click(button);
     expect(onMarkAboveVisibleRead).toHaveBeenCalledTimes(1);
+    expect(onMarkAllRead).not.toHaveBeenCalled();
+
+    fireEvent.contextMenu(button);
+    const item = await screen.findByText("entry.mark_all_read");
+    fireEvent.click(item.closest("[role='menuitem']") as HTMLElement);
+    expect(onMarkAllRead).toHaveBeenCalledTimes(1);
   });
 
-  it("移动端：顶栏那颗改成标上方为已读，更多面板里新增「全部已读」", () => {
+  it("移动端默认：顶栏=全部已读，「更多」面板提供「视区以上标为已读」", () => {
     const onMarkAboveVisibleRead = vi.fn();
     const onMarkAllRead = vi.fn();
     render(
@@ -396,39 +426,89 @@ describe("EntryListHeader 可视区域以上标为已读（新动作）", () => 
       />,
     );
 
-    const topButton = screen.getByLabelText("entry.mark_visible_above_read");
-    fireEvent.click(topButton);
-    expect(onMarkAboveVisibleRead).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByLabelText("entry.mark_all_read"));
+    expect(onMarkAllRead).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByLabelText("actions.more"));
     const panel = screen.getByRole("dialog");
-    const item = within(panel).getByText("entry.mark_all_read");
+    const item = within(panel).getByText("entry.mark_visible_above_read");
     expect(item).toBeTruthy();
     fireEvent.click(item.closest("button") as HTMLElement);
-    expect(onMarkAllRead).toHaveBeenCalledTimes(1);
+    expect(onMarkAboveVisibleRead).toHaveBeenCalledTimes(1);
   });
 
-  it("桌面：右键「标上方为已读」弹出只有「全部已读」一项，和刷新按钮同一套菜单", async () => {
+  it("移动端 markReadAction='above'：顶栏=标上方为已读，「更多」面板提供「全部已读」", () => {
     const onMarkAboveVisibleRead = vi.fn();
     const onMarkAllRead = vi.fn();
     render(
       <EntryListHeader
         {...baseProps}
+        isMobile
+        markReadAction="above"
         onMarkAboveVisibleRead={onMarkAboveVisibleRead}
         onMarkAllRead={onMarkAllRead}
       />,
     );
 
-    const button = screen.getByTitle("entry.mark_visible_above_read");
-    // 右键走 Radix ContextMenu：菜单项在 portal 里异步挂载
-    fireEvent.contextMenu(button);
+    fireEvent.click(screen.getByLabelText("entry.mark_visible_above_read"));
+    expect(onMarkAboveVisibleRead).toHaveBeenCalledTimes(1);
 
-    const item = await screen.findByText("entry.mark_all_read");
-    expect(item).toBeTruthy();
-    // 右键不该顺手把「标上方」也执行了
-    expect(onMarkAboveVisibleRead).not.toHaveBeenCalled();
-
-    fireEvent.click(item.closest("[role='menuitem']") as HTMLElement);
+    fireEvent.click(screen.getByLabelText("actions.more"));
+    const panel = screen.getByRole("dialog");
+    const item = within(panel).getByText("entry.mark_all_read");
+    fireEvent.click(item.closest("button") as HTMLElement);
     expect(onMarkAllRead).toHaveBeenCalledTimes(1);
+  });
+
+  it("不传 onMarkAboveVisibleRead（图片视图）：只有一颗「全部已读」，无右键菜单", () => {
+    const onMarkAllRead = vi.fn();
+    render(
+      <EntryListHeader
+        {...baseProps}
+        markReadAction="above"
+        onMarkAllRead={onMarkAllRead}
+      />,
+    );
+
+    const button = screen.getByTitle("entry.mark_all_read");
+    fireEvent.click(button);
+    expect(onMarkAllRead).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("EntryListHeader 推荐视图（v3 验收返工：回归普通未读切换）", () => {
+  it("标题旁的问号说明（titleHint）渲染 InfoHint", () => {
+    render(
+      <EntryListHeader
+        {...baseProps}
+        title="推荐"
+        titleHint="按你的阅读画像 + 阅读反馈排序 · 已判定 3 / 5"
+      />,
+    );
+    expect(screen.getByLabelText("common.more_info")).toBeTruthy();
+  });
+
+  it("推荐视图复用普通两态未读切换，不再渲染三态阅读过滤下拉", () => {
+    const onToggleUnreadOnly = vi.fn();
+    render(
+      <EntryListHeader
+        {...baseProps}
+        title="推荐"
+        unreadOnly
+        onToggleUnreadOnly={onToggleUnreadOnly}
+      />,
+    );
+    expect(screen.queryByTestId("recommended-read-filter")).toBeNull();
+    const toggles = screen.getAllByTitle("entry.show_all");
+    expect(toggles.length).toBeGreaterThan(0);
+    fireEvent.click(toggles[0]!);
+    expect(onToggleUnreadOnly).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("EntryListHeader 通知卡片样式切换已移除", () => {
+  it("通知视图不再渲染新/旧样式切换按钮（只保留新样式）", () => {
+    render(<EntryListHeader {...baseProps} />);
+    expect(screen.queryByTestId("notification-style-toggle")).toBeNull();
   });
 });

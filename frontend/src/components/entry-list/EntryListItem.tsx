@@ -1,5 +1,11 @@
 import { forwardRef, memo, useEffect, useRef, useState, useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { EntryRuleBadge } from "./EntryRuleBadge";
+import { EntryReasonChips } from "./EntryReasonChips";
+import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "./EntryFeedbackButtons";
 import {
   ChevronDown,
   ChevronsUp,
@@ -9,7 +15,7 @@ import {
   Link2,
   Star,
 } from "lucide-react";
-import { BellOff, ShieldOff, Wand2 } from "lucide-react";
+import { BellOff, ShieldOff, Sparkles, Wand2 } from "lucide-react";
 import { Ripple } from "m3-ripple";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
@@ -30,21 +36,28 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { useUISettingKey } from "@/hooks/useUISettings";
+import { useReadingFontFace } from "@/hooks/useReadingFontFace";
 import { useIsR18 } from "@/hooks/useIsR18";
 import { R18Blur } from "@/components/r18/R18Blur";
 import {
   UnreadIndicator,
   unreadRowClass,
 } from "@/components/entry-list/unread-indicator";
-import { useMarkAsRead, useMarkAsStarred } from "@/hooks/useEntries";
+import {
+  useMarkAsRead,
+  useMarkAsStarred,
+} from "@/hooks/useEntries";
 import { readToggleAction } from "@/components/entry-list/read-toggle-action";
 import {
   FeedContextMenuItems,
   type FeedMenuActions,
 } from "@/components/feed/FeedContextMenuItems";
 import { useFeedMenuActions } from "@/hooks/useFeedMenuActions";
-import { useUnmuteEntry, useFilters, useCreateFilterException } from "@/hooks/useFilters";
+import { useUnmuteEntry, useCreateFilterException } from "@/hooks/useFilters";
 import { showToast } from "@/stores/toast-store";
+import { useEntryBriefStore } from "@/stores/entry-brief-store";
+import { regenerateEntryBriefForEntry } from "@/services/entry-brief-client";
+import { EntryBriefLine } from "./EntryBriefLine";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import { AreaMount } from "@/plugins/AreaHost";
 import { useTargetOps } from "@/plugins/useTargetOps";
@@ -70,7 +83,8 @@ import { useInView } from "@/hooks/useInView";
 import { ArticleContent } from "@/components/ui/article-content";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
 import { QualityBadges } from "./quality-badges";
-import { resolveReadingFontStack } from "@/lib/reading-fonts";
+import { ContentTypeBadge } from "@/components/ui/content-type-badge";
+import { resolveReadingFontPair } from "@/lib/reading-fonts";
 import { useMobileLongPress } from "@/hooks/useMobileLongPress";
 import type { Entry, Feed, Folder } from "@/types/api";
 
@@ -125,6 +139,8 @@ interface EntryListItemProps {
   fetchReadable?: boolean;
   /** 社交媒体视图下：长贴默认展开（按视图设置） */
   autoExpandLong?: boolean;
+  /** 推荐视图：来源/作者行显示所属视图/类型标签（普通视图不显示） */
+  showContentTypeBadge?: boolean;
   /** 24-5：右键「标记上方为已读」（父级按当前列表顺序算上面有哪些） */
   onMarkAboveEntry?: (entryId: string) => void;
   /**
@@ -164,34 +180,6 @@ const SOCIAL_COLLAPSE_MASK =
  * 不会因为「0 高 → 满高」把可见内容顶得跳动。
  */
 const SOCIAL_PLACEHOLDER_MIN_HEIGHT = 600;
-
-/**
- * 「已静音」细标签 —— 被过滤规则静音时的标记。
- *
- * 挂在元信息行里当一个小字标签用（细边 + 2px 圆角 + 10px 字号），
- * 不做大卡片/大圆角：它只是状态说明，不是操作入口（撤销在右键菜单里）。
- * 悬停时说明是哪条规则干的（entry.filterId → 规则名），规则被删了就说清楚。
- */
-function MutedBadge({ filterId }: { filterId?: string }) {
-  const { t } = useTranslation();
-  const { data: filters } = useFilters();
-  const rule = filterId
-    ? filters?.find((item) => item.id === filterId)
-    : undefined;
-
-  return (
-    <span
-      title={
-        rule
-          ? t("automation.muted_by", { name: rule.name })
-          : t("automation.muted_unknown_rule")
-      }
-      className="shrink-0 rounded-[3px] border border-border/60 bg-secondary/40 px-1 py-px text-[10px] font-medium leading-4 text-muted-foreground"
-    >
-      {t("automation.muted_badge")}
-    </span>
-  );
-}
 
 /**
  * 条目卡片的右键菜单。
@@ -240,6 +228,7 @@ export function EntryContextMenuContent({
    * （插件自己接管阅读状态时不再需要宿主这颗），不允许替换。
    */
   const targetOps = useTargetOps("entry.contextmenu");
+  const briefEnabled = useEntryBriefStore((state) => state.featureEnabled);
 
   return (
     <ContextMenuContent>
@@ -270,6 +259,18 @@ export function EntryContextMenuContent({
         <ContextMenuItem onClick={onMarkAbove}>
           <ChevronsUp className="size-4 shrink-0 text-muted-foreground" />
           {t("entry.mark_above_read")}
+        </ContextMenuItem>
+      )}
+      {briefEnabled && (
+        <ContextMenuItem
+          onClick={() => {
+            void regenerateEntryBriefForEntry(entry, { feed }).then((ok) => {
+              if (!ok) showToast(t("entry.brief_regenerate_failed"));
+            });
+          }}
+        >
+          <Sparkles className="size-4 shrink-0 text-muted-foreground" />
+          {t("entry.regenerate_brief")}
         </ContextMenuItem>
       )}
       <ContextMenuSeparator />
@@ -362,6 +363,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
       deferSocialOffscreen = true,
       fetchReadable = false,
       autoExpandLong = false,
+      showContentTypeBadge = false,
       isMobile = false,
       onLongPress,
       onMarkAboveEntry,
@@ -412,6 +414,11 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
     const cardImageSize = useUISettingKey("cardImageSize");
     const cardPreviewLines = useUISettingKey("cardPreviewLines");
     const entryFontFamily = useUISettingKey("entryFontFamily");
+    const readingStyleBody = (
+      useUISettingKey("readingStyle") as
+        | { body?: { fontFamily?: string; fontFamilyCjk?: string } }
+        | undefined
+    )?.body;
     const entryFontSize = useUISettingKey("entryFontSize");
     const entryLineHeight = useUISettingKey("entryLineHeight");
 
@@ -556,7 +563,13 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
         node.removeEventListener("load", measure, true);
       };
     }, [inView, entry.id, cardImageSize]);
-    const readingFontStack = resolveReadingFontStack(entryFontFamily);
+    const readingFontLatin = readingStyleBody?.fontFamily ?? entryFontFamily;
+    const readingFontCjk = readingStyleBody?.fontFamilyCjk;
+    useReadingFontFace(readingFontLatin, readingFontCjk);
+    const readingFontStack = resolveReadingFontPair(
+      readingFontLatin,
+      readingFontCjk,
+    )?.fontFamily;
     const expandedContent = autoReadable ?? entry.content ?? null;
     /**
      * 54-3：卡片里的正文用**译文**（用户 2026-10-20 拍板「译文顶替原文」）。
@@ -700,8 +713,13 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
       /**
        * 离屏轻量占位：不渲染标题 / 正文 / 图片，也不触发任何正文解析。
        *
-       * 保留根节点的 class、`data-*` 与 `inViewRef`，让 IntersectionObserver 能继续
-       * 观察这张卡；进入视口（inView=true 后保持 true）再换成下面的真实内容。
+       * 保留 `data-*`，让滚动已读的 IntersectionObserver 能继续观察这张卡；
+       * 进入视口（inView=true 后保持 true）再换成下面的真实内容。
+       * 注意：真实内容外层是 `ContextMenu`，切换时 React 会卸载占位节点并挂一个
+       * 新节点（两者不是同一个 DOM）。`useScrollMarkRead` 已忽略脱离文档旧节点的
+       * 零尺寸回调（否则会被误判成「滚出顶部」直接标已读），MutationObserver
+       * 会给新挂上的真实卡片补 observe。
+       *
        * 没有 IntersectionObserver 时 `useInView` 首帧即 true，直接走真实内容 ——
        * 不会出现空白列表。
        */
@@ -715,7 +733,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
             }}
             className={cn(
               "group relative mx-auto mb-1 flex w-full max-w-[clamp(45ch,60vw,65ch)] cursor-pointer rounded-xl border border-transparent px-3 py-4 transition-colors duration-200",
-              isSelected ? "border-border/60 bg-card shadow-nf" : "hover:bg-item-hover",
+              isSelected ? "border-border/60" : "hover:bg-item-hover",
               unreadRowClass(isUnread, !!entry.starred, isSelected, unreadStyle),
             )}
             style={{ ...style, minHeight: SOCIAL_PLACEHOLDER_MIN_HEIGHT }}
@@ -746,7 +764,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                 // contain:layout 隔离内部布局（卡片自带绝对定位未读点/悬停操作条），
                 // 但不用 paint：paint 会裁掉卡片自绘阴影与 -left-0.5 溢出的未读圆点
                 "group relative mx-auto mb-1 flex w-full max-w-[clamp(45ch,60vw,65ch)] cursor-pointer rounded-xl border border-transparent px-3 py-4 transition-colors duration-200 [contain:layout]",
-                isSelected ? "border-border/60 bg-card shadow-nf" : "hover:bg-item-hover",
+                isSelected ? "border-border/60" : "hover:bg-item-hover",
                 unreadRowClass(isUnread, !!entry.starred, isSelected, unreadStyle),
               )}
               style={style}
@@ -891,13 +909,25 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                   )}
                   {/* issue #12 阶段二：已打分才显示质量分 / 分类 / 推广 / 标题党标记 */}
                   <QualityBadges entryId={entry.id} className="ml-1" />
-                  {entry.muted && <MutedBadge filterId={entry.filterId} />}
+                  {entry.muted && <EntryRuleBadge kind="muted" filterId={entry.filterId} />}
                 </div>
 
                 {/* 标题：只有不是「正文开头」时才单独显示（对齐 Folo：社交条目以正文为主） */}
                 {displayTitle && !titleIsBodyPrefix && (
                   <div className="mt-1 line-clamp-2 text-[15px] font-semibold leading-snug text-foreground wrap-anywhere">
                     {displayTitle}
+                  </div>
+                )}
+
+                {/* 条目页「一句话摘要」：只在列表卡片出现，正文页不挂 */}
+                <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
+                {(showContentTypeBadge ||
+                  (entry.reasons && entry.reasons.length > 0)) && (
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    {showContentTypeBadge && (
+                      <ContentTypeBadge type={feed?.type ?? "social"} />
+                    )}
+                    <EntryReasonChips reasons={entry.reasons} />
                   </div>
                 )}
 
@@ -1088,7 +1118,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                   />
                 </div>
 
-                {/* 底部元信息 */}
+                {/* 底部元信息：阅读时长 + 感兴趣 / 不感兴趣（桌面悬停浮现、移动端常显）+ 原文/复制 */}
                 <div className="mt-2 flex items-center gap-3 text-[11px] text-muted-foreground">
                   {readingTime && (
                     <span className="flex items-center gap-1">
@@ -1096,29 +1126,35 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                       {readingTime}
                     </span>
                   )}
-                  {entry.url && (
-                    <span className="ml-auto flex items-center gap-2">
-                      <a
-                        href={entry.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="transition-colors duration-200 hover:text-foreground"
-                        onClick={(event) => event.stopPropagation()}
-                      >
-                        {t("entry.open_original")}
-                      </a>
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          void copyToClipboard(entry.url!, t("entry.copied_link"), t("actions.copy_failed"));
-                        }}
-                        className="transition-colors duration-200 hover:text-foreground"
-                      >
-                        {t("entry.copy_link")}
-                      </button>
-                    </span>
-                  )}
+                  <span className="ml-auto flex items-center gap-2">
+                    <EntryFeedbackButtons
+                      entry={entry}
+                      className={entryFeedbackHoverClass}
+                    />
+                    {entry.url && (
+                      <>
+                        <a
+                          href={entry.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="transition-colors duration-200 hover:text-foreground"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          {t("entry.open_original")}
+                        </a>
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void copyToClipboard(entry.url!, t("entry.copied_link"), t("actions.copy_failed"));
+                          }}
+                          className="transition-colors duration-200 hover:text-foreground"
+                        >
+                          {t("entry.copy_link")}
+                        </button>
+                      </>
+                    )}
+                  </span>
                 </div>
                 </R18Blur>
               </div>
@@ -1156,7 +1192,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
               // 24-7：上下结构（来源行顶满 + 标题摘要/右图行），大图档保持纵向
               isLargeImage ? "flex flex-col gap-3" : "block",
               isSelected
-                ? "bg-item-hover/60 sm:border-border/60 sm:bg-card sm:shadow-nf"
+                ? "bg-item-hover/60 sm:border-border/60 sm:bg-transparent"
                 : "hover:bg-item-hover/50 sm:border-transparent sm:hover:bg-item-hover",
               // 对齐 Nextflux：已读且未加星标的卡片整体降透明度（只在「变灰」样式下；其余样式由 UnreadIndicator 表达）
               unreadRowClass(isUnread, !!entry.starred, isSelected, unreadStyle),
@@ -1245,7 +1281,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                   {publishedAt}
                 </span>
               )}
-              {entry.muted && <MutedBadge filterId={entry.filterId} />}
+              {entry.muted && <EntryRuleBadge kind="muted" filterId={entry.filterId} />}
             </div>
 
             {/* 24-7：第二行标题摘要 + 右侧缩略图（固定 76×76、object-cover、
@@ -1287,6 +1323,19 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                   )}
                 </div>
 
+              {/* 条目页「一句话摘要」：标题下、正文摘要上，只在列表卡片出现 */}
+              <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
+              {/* 推荐理由标签 + 视图标签（画像行）：推荐视图混排时把类型徽标从来源行挪到这里 */}
+              {(showContentTypeBadge ||
+                (entry.reasons && entry.reasons.length > 0)) && (
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                  {showContentTypeBadge && (
+                    <ContentTypeBadge type={feed?.type ?? "article"} />
+                  )}
+                  <EntryReasonChips reasons={entry.reasons} />
+                </div>
+              )}
+
               {/* 摘要（行数可在 设置 → 外观 里调，0 = 不显示） */}
               {displaySummary && cardPreviewLines > 0 && !isExpanded && (
                 <div className="mt-1 flex items-start gap-1">
@@ -1308,13 +1357,19 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                 </div>
               )}
 
-              {/* 阅读时长 */}
-              {readingTime && (
-                <div className="mt-1 flex items-center gap-1 pt-1 text-xs text-muted-foreground/80">
-                  <Clock className="size-3 shrink-0" />
-                  <span className="line-clamp-1">{readingTime}</span>
-                </div>
-              )}
+              {/* 阅读时长 + 感兴趣 / 不感兴趣（桌面悬停浮现、移动端常显） */}
+              <div className="mt-1 flex min-h-7 items-center gap-1 pt-1 text-xs text-muted-foreground/80">
+                {readingTime && (
+                  <>
+                    <Clock className="size-3 shrink-0" />
+                    <span className="line-clamp-1">{readingTime}</span>
+                  </>
+                )}
+                <EntryFeedbackButtons
+                  entry={entry}
+                  className={cn("ml-auto", entryFeedbackHoverClass)}
+                />
+              </div>
               {/* issue #12 阶段二：已打分才显示质量标记 */}
               <QualityBadges entryId={entry.id} className="mt-1" />
               </div>

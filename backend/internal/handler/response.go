@@ -32,6 +32,8 @@ type errorResponse struct {
 	Error string `json:"error"`
 	// Code 机器可识别的错误标识（可选；前端优先按 code 判断，不匹配文案）。
 	Code string `json:"code,omitempty"`
+	// ResetAt GitHub 限流时配额重置时间（RFC3339 UTC，可能缺失）；前端据此显示「预计何时恢复」。
+	ResetAt string `json:"resetAt,omitempty"`
 }
 
 type importStartedResponse struct {
@@ -60,11 +62,28 @@ func writeServiceError(c echo.Context, err error) error {
 	// 限流与「仓库/Release 不存在」要排在它前面：它们也 wrap 了 ErrUpdateCheckFailed，
 	// 但给用户的排查方向完全不同（一个是等会儿再试，一个是仓库配错了）。
 	case errors.Is(err, service.ErrUpdateRateLimited):
-		return c.JSON(http.StatusTooManyRequests, errorResponse{Error: "update check rate limited"})
+		resp := errorResponse{Error: "update check rate limited"}
+		var rateLimited *service.UpdateRateLimitedError
+		if errors.As(err, &rateLimited) && !rateLimited.ResetAt.IsZero() {
+			resp.ResetAt = rateLimited.ResetAt.UTC().Format(time.RFC3339)
+		}
+		return c.JSON(http.StatusTooManyRequests, resp)
 	// 仓库或 Release 不存在 → 404：前端按状态码就能分清「等会儿再试」和「配置有问题」，
 	// 不必去匹配错误文案（文案一改，前端会静默退回通用提示且两边都不报错）。
 	case errors.Is(err, service.ErrUpdateReleaseNotFound):
 		return c.JSON(http.StatusNotFound, errorResponse{Error: "update release not found"})
+	// 容器内自更新：裸机/非托管拒绝、已有更新进行中、目标被 schema/资产拦截 —— 都是状态冲突 409。
+	// ErrUpdateBlocked 带上原因码（如 "update blocked: schema_too_new"），前端按原因码出提示。
+	case errors.Is(err, service.ErrUpdateNotManaged):
+		return c.JSON(http.StatusConflict, errorResponse{Error: "update not managed"})
+	case errors.Is(err, service.ErrUpdateInProgress):
+		return c.JSON(http.StatusConflict, errorResponse{Error: "update in progress"})
+	case errors.Is(err, service.ErrUpdateNotInProgress):
+		return c.JSON(http.StatusConflict, errorResponse{Error: "no update in progress"})
+	case errors.Is(err, service.ErrUpdateCancelTooLate):
+		return c.JSON(http.StatusConflict, errorResponse{Error: "update cancel too late"})
+	case errors.Is(err, service.ErrUpdateBlocked):
+		return c.JSON(http.StatusConflict, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrUpdateCheckFailed):
 		return c.JSON(http.StatusBadGateway, errorResponse{Error: "update check failed"})
 	case errors.Is(err, service.ErrPluginNotFound):

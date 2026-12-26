@@ -71,6 +71,9 @@ vi.mock("@/plugins/useContributions", () => ({
 }));
 
 vi.mock("@/hooks/useEntries", () => ({
+    useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useSetInterested: () => ({ mutate: vi.fn() }),
+    useRecommendedCount: () => ({ data: { count: 0 } }),
   useMarkAsRead: () => ({ mutate: markAsRead }),
   useMarkAsStarred: () => ({ mutate: markAsStarred }),
 }));
@@ -171,6 +174,49 @@ describe("EntryListItem", () => {
     );
     expect(container.querySelector('[style*="blur(20px)"]')).not.toBeNull();
     expect(screen.queryByText("entry.r18_badge")).toBeNull();
+  });
+
+  it("非社交视图也渲染推荐理由 chip", () => {
+    render(
+      <EntryListItem
+        entry={{
+          ...entry,
+          reasons: [
+            {
+              type: "interest",
+              label: "符合画像「关注 AI、编程」",
+              impact: "positive",
+            },
+          ],
+        }}
+        feed={feed}
+        isSelected={false}
+        onClick={vi.fn()}
+      />,
+    );
+
+    const chips = screen.getByTestId("entry-reason-chips");
+    expect(chips.textContent).toContain("符合画像「关注 AI、编程」");
+  });
+
+  it("推荐视图：类型标签与推荐理由在同一行（文章/社交共用结构）", () => {
+    const { container } = render(
+      <EntryListItem
+        entry={{
+          ...entry,
+          reasons: [{ type: "interest", label: "符合画像", impact: "positive" }],
+        }}
+        feed={feed}
+        isSelected={false}
+        onClick={vi.fn()}
+        showContentTypeBadge
+      />,
+    );
+    const badge = container.querySelector('[data-content-type-badge="article"]');
+    const chips = screen.getByTestId("entry-reason-chips");
+    expect(badge).not.toBeNull();
+    expect(badge!.parentElement).toBe(chips.parentElement);
+    expect(badge!.parentElement!.className).toContain("flex-wrap");
   });
 
   it("keeps published time outside the truncated feed title", () => {
@@ -646,19 +692,24 @@ describe("EntryListItem", () => {
     it("被静音的条目在元信息行显示「已静音」细标签", () => {
       render(
         <EntryListItem
-          entry={{ ...entry, muted: true }}
+          entry={{ ...entry, muted: true, filterId: "rule-1" }}
           feed={feed}
           isSelected={false}
           onClick={vi.fn()}
         />,
       );
 
-      const badge = screen.getByText("automation.muted_badge");
+      const badge = document.querySelector(
+        '[data-entry-rule-badge="muted"]',
+      ) as HTMLElement;
       // 细标签而不是大卡片：小字号 + muted-foreground + 小圆角
       expect(badge.className).toContain("text-[10px]");
       expect(badge.className).toContain("text-muted-foreground");
       expect(badge.className).toContain("rounded-[3px]");
       expect(badge.className).not.toContain("rounded-full");
+      // 触发规则名直接显示在条目上（不再只藏在 tooltip 里）
+      expect(badge.textContent).toContain("automation.muted_badge");
+      expect(badge.textContent).toContain("automation.rule_name");
     });
 
     it("未被静音的条目不显示标签", () => {

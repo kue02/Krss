@@ -27,6 +27,7 @@ type RevertImpactEntry struct {
 	Read        bool
 	Starred     bool
 	Muted       bool
+	Folded      bool
 	// Actions 当初这条规则对它做过什么（撤销会影响到的就是这些）
 	Actions model.FilterActions
 }
@@ -58,6 +59,9 @@ type FilterRepository interface {
 	GetAIJudgement(ctx context.Context, entryID int64, questionHash string) (verdict bool, found bool, err error)
 	// SaveAIJudgement 落一条判定缓存（同条目同问题只问一次模型）。
 	SaveAIJudgement(ctx context.Context, entryID int64, questionHash string, verdict bool, model string, at time.Time) error
+	// ClearAIJudgements 清空 AI 条件判定缓存（entry_ai_judgements：intent / ai_relevance 两类），返回删除行数。
+	// 不影响阅读判定缓存（entry_ai_decision），也不改任何规则 / 条目状态。
+	ClearAIJudgements(ctx context.Context) (int64, error)
 }
 
 type filterRepository struct {
@@ -68,7 +72,7 @@ func NewFilterRepository(db dbtx) FilterRepository {
 	return &filterRepository{db: db}
 }
 
-const filterColumns = `id, name, enabled, position, kind, scope_type, scope_id, scope_ids, content_types, icon, conditions, actions, match_count, last_matched_at, last_error, last_error_at, created_at, updated_at`
+const filterColumns = `id, name, enabled, position, kind, scope_type, scope_id, scope_ids, scope_view, content_types, icon, conditions, actions, match_count, last_matched_at, last_error, last_error_at, created_at, updated_at`
 
 func (r *filterRepository) List(ctx context.Context) ([]model.Filter, error) {
 	rows, err := r.db.QueryContext(ctx,
@@ -126,9 +130,9 @@ func (r *filterRepository) Create(ctx context.Context, filter model.Filter) (mod
 	}
 
 	_, err = r.db.ExecContext(ctx, `
-		INSERT INTO filters (id, name, enabled, position, kind, scope_type, scope_id, scope_ids, content_types, icon, conditions, actions,
+		INSERT INTO filters (id, name, enabled, position, kind, scope_type, scope_id, scope_ids, scope_view, content_types, icon, conditions, actions,
 		                     match_count, last_matched_at, last_error, last_error_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, NULL, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, NULL, ?, ?)`,
 		filter.ID,
 		filter.Name,
 		boolToInt(filter.Enabled),
@@ -137,6 +141,7 @@ func (r *filterRepository) Create(ctx context.Context, filter model.Filter) (mod
 		filter.ScopeType,
 		nullableInt64(filter.ScopeID),
 		scopeIDs,
+		nullableText(filter.ScopeView),
 		contentTypes,
 		nullableString(iconPtr(filter.Icon)),
 		string(conditions),
@@ -170,7 +175,7 @@ func (r *filterRepository) Update(ctx context.Context, filter model.Filter) erro
 
 	_, err = r.db.ExecContext(ctx, `
 		UPDATE filters SET
-			name = ?, enabled = ?, position = ?, kind = ?, scope_type = ?, scope_id = ?, scope_ids = ?, content_types = ?, icon = ?,
+			name = ?, enabled = ?, position = ?, kind = ?, scope_type = ?, scope_id = ?, scope_ids = ?, scope_view = ?, content_types = ?, icon = ?,
 			conditions = ?, actions = ?, updated_at = ?
 		WHERE id = ?`,
 		filter.Name,
@@ -180,6 +185,7 @@ func (r *filterRepository) Update(ctx context.Context, filter model.Filter) erro
 		filter.ScopeType,
 		nullableInt64(filter.ScopeID),
 		scopeIDs,
+		nullableText(filter.ScopeView),
 		contentTypes,
 		nullableString(iconPtr(filter.Icon)),
 		string(conditions),
@@ -320,6 +326,16 @@ func (r *filterRepository) SaveAIJudgement(ctx context.Context, entryID int64, q
 	return err
 }
 
+// ClearAIJudgements 清空 AI 条件判定缓存（intent / ai_relevance），返回删除的缓存行数。
+// 只动 entry_ai_judgements；entry_ai_decision（阅读判定缓存）与业务表一律不碰。
+func (r *filterRepository) ClearAIJudgements(ctx context.Context) (int64, error) {
+	result, err := r.db.ExecContext(ctx, `DELETE FROM entry_ai_judgements`)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 // ListRevertImpact 撤销影响清单：与 ListMatchedEntryIDs 同一口径（最近一次命中、且条目当前仍归它管），
 // 另带条目自身状态，供前端列出「会撤销哪些条目」。
 func (r *filterRepository) ListRevertImpact(ctx context.Context, filterID int64, limit int) ([]RevertImpactEntry, error) {
@@ -328,7 +344,7 @@ func (r *filterRepository) ListRevertImpact(ctx context.Context, filterID int64,
 	}
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT fm.entry_id, COALESCE(e.title, ''), COALESCE(f.title, ''), COALESCE(e.published_at, ''),
-		       e.read, e.starred, e.muted, fm.actions
+		       e.read, e.starred, e.muted, e.folded, fm.actions
 		FROM filter_matches fm
 		INNER JOIN entries e ON e.id = fm.entry_id
 		LEFT JOIN feeds f ON f.id = e.feed_id
@@ -347,15 +363,16 @@ func (r *filterRepository) ListRevertImpact(ctx context.Context, filterID int64,
 	out := make([]RevertImpactEntry, 0, 16)
 	for rows.Next() {
 		var item RevertImpactEntry
-		var readInt, starredInt, mutedInt int
+		var readInt, starredInt, mutedInt, foldedInt int
 		var rawActions string
 		if err := rows.Scan(&item.EntryID, &item.Title, &item.FeedTitle, &item.PublishedAt,
-			&readInt, &starredInt, &mutedInt, &rawActions); err != nil {
+			&readInt, &starredInt, &mutedInt, &foldedInt, &rawActions); err != nil {
 			return nil, err
 		}
 		item.Read = readInt == 1
 		item.Starred = starredInt == 1
 		item.Muted = mutedInt == 1
+		item.Folded = foldedInt == 1
 		_ = json.Unmarshal([]byte(rawActions), &item.Actions)
 		out = append(out, item)
 	}
@@ -409,6 +426,14 @@ func marshalStringList(values []string) (interface{}, error) {
 	return string(raw), nil
 }
 
+// nullableText 空串写 NULL（scope_view 等可空文本列）。
+func nullableText(value string) interface{} {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
 // iconPtr 空图标写 NULL，别存空串。
 func iconPtr(icon string) *string {
 	if icon == "" {
@@ -436,6 +461,7 @@ func scanFilter(scan func(dest ...interface{}) error) (model.Filter, error) {
 		enabled       int
 		scopeID       sql.NullInt64
 		scopeIDsRaw   sql.NullString
+		scopeView     sql.NullString
 		contentTypes  sql.NullString
 		icon          sql.NullString
 		conditionsRaw string
@@ -446,7 +472,7 @@ func scanFilter(scan func(dest ...interface{}) error) (model.Filter, error) {
 		createdAt     string
 		updatedAt     string
 	)
-	if err := scan(&filter.ID, &filter.Name, &enabled, &filter.Position, &filter.Kind, &filter.ScopeType, &scopeID, &scopeIDsRaw,
+	if err := scan(&filter.ID, &filter.Name, &enabled, &filter.Position, &filter.Kind, &filter.ScopeType, &scopeID, &scopeIDsRaw, &scopeView,
 		&contentTypes, &icon, &conditionsRaw, &actionsRaw, &filter.MatchCount, &lastMatched, &lastError, &lastErrorAt, &createdAt, &updatedAt); err != nil {
 		return model.Filter{}, err
 	}
@@ -457,6 +483,9 @@ func scanFilter(scan func(dest ...interface{}) error) (model.Filter, error) {
 	if scopeID.Valid {
 		value := scopeID.Int64
 		filter.ScopeID = &value
+	}
+	if scopeView.Valid {
+		filter.ScopeView = scopeView.String
 	}
 	if contentTypes.Valid && contentTypes.String != "" {
 		var types []string

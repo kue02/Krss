@@ -61,6 +61,51 @@ function findEntryElement(
   return null;
 }
 
+/**
+ * 同一条目可能占多个格子（图片视图「多图叠加」关闭时一张图一格）：
+ * 只要还有任一格子没滚出顶部（底边仍在视口顶之下），就不算看完，先不标已读。
+ * 等最后一个格子也滚出顶部时，那次 IntersectionObserver 回调再放行。
+ */
+function hasEntryNodeNotScrolledPastTop(
+  root: HTMLElement,
+  entryId: string,
+  rootTop: number,
+): boolean {
+  for (const item of root.querySelectorAll<HTMLElement>("[data-entry-id]")) {
+    if (item.dataset.entryId !== entryId) continue;
+    if (item.getBoundingClientRect().bottom > rootTop) return true;
+  }
+  return false;
+}
+
+/** 这一格在条目里的位置：PictureMasonry 在格子上写了 data-entry-tile-index/count，缺省视为单格 */
+function readEntryTilePosition(element: HTMLElement): {
+  index: number;
+  count: number;
+} {
+  const index = Number(element.dataset.entryTileIndex);
+  const count = Number(element.dataset.entryTileCount);
+  return {
+    index: Number.isInteger(index) && index >= 0 ? index : 0,
+    count: Number.isInteger(count) && count > 0 ? count : 1,
+  };
+}
+
+/** 条目总共会占几格：优先取格子上的 tileCount，兼容老节点时回退扫描已挂载格子 */
+function getEntryTileCount(
+  root: HTMLElement,
+  entryId: string,
+  fallback: number,
+): number {
+  let count = fallback;
+  for (const item of root.querySelectorAll<HTMLElement>("[data-entry-id]")) {
+    if (item.dataset.entryId !== entryId) continue;
+    const parsed = Number(item.dataset.entryTileCount);
+    if (Number.isInteger(parsed) && parsed > count) count = parsed;
+  }
+  return Math.max(count, 1);
+}
+
 export function useMasonryScrollMarkRead({
   scrollElement,
   scrollSurface,
@@ -75,6 +120,8 @@ export function useMasonryScrollMarkRead({
   const removeFromUnreadList = useRemoveFromUnreadList();
   const seenEntryIds = useRef(new Set<string>());
   const markedReadIds = useRef(new Set<string>());
+  /** 多格条目里已滚出顶部的格子下标（entryId -> Set<tileIndex>)：虚拟化下未挂载的格子不在 DOM 里也能核对 */
+  const scrolledPastTiles = useRef(new Map<string, Set<number>>());
   const pendingReadEntryIds = useRef(new Set<string>());
   const batchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const graceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -99,13 +146,20 @@ export function useMasonryScrollMarkRead({
       ),
     [entries, shouldSkipEntry],
   );
-  const endPaddingHeight =
+  const scrollReadEndPadding =
     enabled &&
     hasUnreadEntries &&
     !hasNextPage &&
     scrollLayout.naturalContentOverflows
       ? scrollLayout.viewportHeight
       : 0;
+  // 与列表页一致：内容自然超出一屏且无下一页时，滑到底还能再露出约 40% 视口留白。
+  const BOTTOM_BLANK_RATIO = 0.4;
+  const bottomBlank =
+    !hasNextPage && scrollLayout.naturalContentOverflows
+      ? Math.round(scrollLayout.viewportHeight * BOTTOM_BLANK_RATIO)
+      : 0;
+  const endPaddingHeight = Math.max(scrollReadEndPadding, bottomBlank);
 
   useEffect(() => {
     scrollElementRef.current = scrollElement;
@@ -161,6 +215,7 @@ export function useMasonryScrollMarkRead({
   useEffect(() => {
     seenEntryIds.current.clear();
     markedReadIds.current.clear();
+    scrolledPastTiles.current.clear();
     pendingReadEntryIds.current.clear();
     session.current += 1;
 
@@ -177,6 +232,7 @@ export function useMasonryScrollMarkRead({
   useEffect(() => {
     seenEntryIds.current.clear();
     markedReadIds.current.clear();
+    scrolledPastTiles.current.clear();
     session.current += 1;
   }, [scrollElement]);
 
@@ -197,6 +253,7 @@ export function useMasonryScrollMarkRead({
     if (!enabled) return;
 
     seenEntryIds.current.clear();
+    scrolledPastTiles.current.clear();
     graceUntil.current = Date.now() + MARK_READ_ON_SCROLL_GRACE_MS;
     if (graceTimer.current) {
       clearTimeout(graceTimer.current);
@@ -271,6 +328,7 @@ export function useMasonryScrollMarkRead({
             for (const id of ids) {
               markedReadIds.current.delete(id);
               seenEntryIds.current.delete(id);
+              scrolledPastTiles.current.delete(id);
             }
           },
         },
@@ -322,17 +380,41 @@ export function useMasonryScrollMarkRead({
           )
             continue;
 
+          const rootTop =
+            item.rootBounds?.top ?? scrollSurface.getViewportRect().top;
           if (item.isIntersecting) {
             seenEntryIds.current.add(entryId);
             continue;
           }
 
-          const rootTop =
-            item.rootBounds?.top ?? scrollSurface.getViewportRect().top;
-          if (
-            !seenEntryIds.current.has(entryId) ||
-            item.boundingClientRect.bottom > rootTop
-          ) {
+          // 只处理「已滚出顶部」的格子：从底部离开可视区不算看完
+          if (item.boundingClientRect.bottom > rootTop) {
+            continue;
+          }
+
+          // 记下这一格已滚出顶部（虚拟化下已卸载的格子不在 DOM 里，靠这格账核对）
+          const tile = readEntryTilePosition(target);
+          let pastTiles = scrolledPastTiles.current.get(entryId);
+          if (!pastTiles) {
+            pastTiles = new Set<number>();
+            scrolledPastTiles.current.set(entryId, pastTiles);
+          }
+          pastTiles.add(tile.index);
+
+          if (!seenEntryIds.current.has(entryId)) {
+            continue;
+          }
+
+          // 已挂载的同条目格子里还有没滚出顶部的，继续等
+          if (hasEntryNodeNotScrolledPastTop(scrollElement, entryId, rootTop)) {
+            continue;
+          }
+
+          // 同一条目的每一格都滚出过顶部才整条标读：
+          // 多图叠加关闭时一条目占多格，虚拟化下部分格子可能还没挂载（不在 DOM 里），
+          // 只看已挂载节点会在上半部分滚出时提前标读、把整条从 unreadOnly 列表里移除。
+          const tileCount = getEntryTileCount(scrollElement, entryId, tile.count);
+          if (pastTiles.size < tileCount) {
             continue;
           }
 

@@ -8,10 +8,12 @@ import {
   Languages,
   Lightbulb,
   MoreHorizontal,
+  RefreshCw,
   Baseline,
   Sparkles,
   Star,
   Share2,
+  SlidersHorizontal,
   Type,
   Volume2,
   X,
@@ -32,6 +34,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -54,6 +57,7 @@ import {
 } from "@/components/ui/tooltip";
 import { describeUsage } from "@/components/entry-list/machine-translated-badge";
 import { ShareMenu } from "@/components/entry-content/ShareMenu";
+import { CustomEntryToolbarDialog } from "@/components/entry-content/EntryToolbarCustomizer";
 import type { Entry } from "@/types/api";
 
 interface EntryContentHeaderProps {
@@ -63,7 +67,7 @@ interface EntryContentHeaderProps {
   isReadableActive: boolean;
   isLoading: boolean;
   error: string | null;
-  onToggleReadable: () => void;
+  onToggleReadable?: () => void;
   /** 强制获取正文：忽略已缓存内容重新抓取（阅读模式按钮右键菜单）。 */
   onForceRefreshReadable?: () => void;
   onToggleStarred: () => void;
@@ -76,6 +80,8 @@ interface EntryContentHeaderProps {
   isLoadingSummary?: boolean;
   hasSummary?: boolean;
   onToggleSummary?: () => void;
+  /** 顶栏摘要按钮右键「重新摘要」：跳过缓存重新生成。 */
+  onRegenerateSummary?: () => void;
   /** issue #12：手动重新打分（工具栏按钮）。 */
   onRescoreQuality?: () => void;
   /** 是否正在重新打分（按钮转圈）。 */
@@ -130,6 +136,8 @@ interface EntryContentHeaderProps {
    * 只在「卡片档 + 正文栏非贴顶」时为 true（见 `headerBackgroundRoundedTopFor`）。
    */
   backgroundTopRadius?: boolean;
+  /** 播客等无正文阅读场景：移动端「更多」里不展示阅读设置入口 */
+  hideReadingSettings?: boolean;
 }
 
 interface TranslationButtonState {
@@ -180,6 +188,7 @@ export function EntryContentHeader({
   isLoadingSummary,
   hasSummary,
   onToggleSummary,
+  onRegenerateSummary,
   onRescoreQuality,
   isRescoringQuality,
   summaryError,
@@ -203,6 +212,7 @@ export function EntryContentHeader({
   mobileInlineSticky = false,
   backgroundBlur = !sticky,
   backgroundTopRadius = false,
+  hideReadingSettings = false,
 }: EntryContentHeaderProps) {
   const { t } = useTranslation();
   const safeUrl = entry.url && isSafeUrl(entry.url) ? entry.url : null;
@@ -215,6 +225,7 @@ export function EntryContentHeader({
   const starHidden = targetOps.isHidden("entry.star");
   const [moreOpen, setMoreOpen] = useState(false);
   const [readingSettingsOpen, setReadingSettingsOpen] = useState(false);
+  const [customToolbarOpen, setCustomToolbarOpen] = useState(false);
 
   // 正文工具栏自定义顺序 / 显隐（REQ1）：读取归一后的配置，按它渲染。
   // 必须在移动端 early-return 之前调用，保证 Hook 调用顺序恒定。
@@ -425,7 +436,7 @@ export function EntryContentHeader({
               }}
             />
           ) : null}
-          {entry.url ? (
+          {entry.url && onToggleReadable ? (
             <MobileActionSheetItem
               icon={<FileText className="size-5" />}
               label={
@@ -455,14 +466,16 @@ export function EntryContentHeader({
               }}
             />
           ) : null}
-          <MobileActionSheetItem
-            icon={<Type className="size-5" />}
-            label={t("entry.reading_settings")}
-            onClick={() => {
-              setMoreOpen(false);
-              setReadingSettingsOpen(true);
-            }}
-          />
+          {!hideReadingSettings ? (
+            <MobileActionSheetItem
+              icon={<Type className="size-5" />}
+              label={t("entry.reading_settings")}
+              onClick={() => {
+                setMoreOpen(false);
+                setReadingSettingsOpen(true);
+              }}
+            />
+          ) : null}
           {inlineEditVisible && onToggleInlineEdit ? (
             <MobileActionSheetItem
               icon={<Baseline className="size-5" />}
@@ -510,10 +523,12 @@ export function EntryContentHeader({
           </div>
         </MobileActionSheet>
 
-        <MobileReadingSettings
-          open={readingSettingsOpen}
-          onOpenChange={setReadingSettingsOpen}
-        />
+        {!hideReadingSettings ? (
+          <MobileReadingSettings
+            open={readingSettingsOpen}
+            onOpenChange={setReadingSettingsOpen}
+          />
+        ) : null}
       </>
     );
   }
@@ -661,7 +676,7 @@ export function EntryContentHeader({
           </DropdownMenuItem>
         );
       case "readable":
-        if (!entry.url) return null;
+        if (!entry.url || !onToggleReadable) return null;
         return (
           <DropdownMenuItem
             className={cn(itemClass, error && "text-destructive focus:text-destructive")}
@@ -778,44 +793,62 @@ export function EntryContentHeader({
 
       case "summary":
         if (!onToggleSummary) return null;
-        return (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                onClick={onToggleSummary}
-                aria-label={summaryTooltip}
-                className={cn(
-                  "no-drag-region flex size-9 items-center justify-center rounded-full transition-colors duration-200 active:scale-95",
-                  summaryFailed
-                    ? "bg-destructive/10 text-destructive hover:bg-destructive/20"
-                    : hasSummary
-                      ? "bg-item-active text-foreground"
-                      : "text-muted-foreground hover:bg-item-hover hover:text-foreground",
-                )}
-              >
-                <span
-                  className={cn(isLoadingSummary && "ai-icon-thinking-wrapper")}
+        {
+          const summaryButton = (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={onToggleSummary}
+                  aria-label={summaryTooltip}
+                  className={cn(
+                    "no-drag-region flex size-9 items-center justify-center rounded-full transition-colors duration-200 active:scale-95",
+                    summaryFailed
+                      ? "bg-destructive/10 text-destructive hover:bg-destructive/20"
+                      : hasSummary
+                        ? "bg-item-active text-foreground"
+                        : "text-muted-foreground hover:bg-item-hover hover:text-foreground",
+                  )}
                 >
-                  <svg
-                    className="size-5"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                    viewBox="0 0 24 24"
+                  <span
+                    className={cn(isLoadingSummary && "ai-icon-thinking-wrapper")}
                   >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"
-                    />
-                  </svg>
+                    <svg
+                      className="size-5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                      viewBox="0 0 24 24"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"
+                      />
+                    </svg>
+                  </span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>{summaryTooltip}</TooltipContent>
+            </Tooltip>
+          );
+          if (!onRegenerateSummary) return summaryButton;
+          return (
+            <ContextMenu>
+              <ContextMenuTrigger asChild>
+                <span className="no-drag-region inline-flex">
+                  {summaryButton}
                 </span>
-              </button>
-            </TooltipTrigger>
-            <TooltipContent>{summaryTooltip}</TooltipContent>
-          </Tooltip>
-        );
+              </ContextMenuTrigger>
+              <ContextMenuContent>
+                <ContextMenuItem onClick={() => onRegenerateSummary()}>
+                  <RefreshCw className="size-4 shrink-0 text-muted-foreground" />
+                  {t("entry.regenerate_summary")}
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
+          );
+        }
 
       case "quality":
         if (!onRescoreQuality) return null;
@@ -911,7 +944,7 @@ export function EntryContentHeader({
         );
 
       case "readable":
-        if (!entry.url) return null;
+        if (!entry.url || !onToggleReadable) return null;
         return (
           <ContextMenu>
             <ContextMenuTrigger asChild>
@@ -1042,13 +1075,16 @@ export function EntryContentHeader({
   };
 
   // 「更多」菜单的内容：按配置顺序，过滤掉当前不可用的项。
-  const moreMenuItems = toolbarItems
-    .filter((item) => item.placement === "more")
-    .map((item) => ({ id: item.id, node: renderToolbarMenuItem(item.id) }))
-    .filter((entry) => entry.node !== null)
-    .map((entry) => <Fragment key={entry.id}>{entry.node}</Fragment>);
+  const moreMenuItems = [
+    ...toolbarItems
+      .filter((item) => item.placement === "more")
+      .map((item) => ({ id: item.id, node: renderToolbarMenuItem(item.id) }))
+      .filter((entry) => entry.node !== null)
+      .map((entry) => <Fragment key={entry.id}>{entry.node}</Fragment>),
+  ];
 
   return (
+    <>
     <div
       className={cn(
         sticky
@@ -1110,25 +1146,32 @@ export function EntryContentHeader({
             ) : null,
           )}
 
-          {/* REQ1：「更多」（三点）——收进这里的不常驻工具栏，但仍在一步可达；
-              永久隐藏（placement: "hidden"）的连这里也不进。为后续插件/新按钮扩容。 */}
-          {(moreMenuItems.length > 0) && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  title={t("entry.more_actions")}
-                  aria-label={t("entry.more_actions")}
-                  className="no-drag-region flex size-9 items-center justify-center rounded-full text-muted-foreground transition-colors duration-200 hover:bg-item-hover hover:text-foreground active:scale-95"
-                >
-                  <MoreHorizontal className="size-5" aria-hidden="true" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-44">
-                {moreMenuItems}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+          {/* 三点菜单：收进「收起（更多）」的按钮 + 永远在最底部的「自定义工具栏」入口。
+              即使更多菜单里没有其它按钮，三点也保留，作为自定义工具栏的固定入口。 */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                title={t("entry.more_actions")}
+                aria-label={t("entry.more_actions")}
+                className="no-drag-region flex size-9 items-center justify-center rounded-full text-muted-foreground transition-colors duration-200 hover:bg-item-hover hover:text-foreground active:scale-95"
+              >
+                <MoreHorizontal className="size-5" aria-hidden="true" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-44">
+              {moreMenuItems}
+              {moreMenuItems.length > 0 && <DropdownMenuSeparator />}
+              <DropdownMenuItem
+                className="gap-2"
+                data-testid="entry-toolbar-customize-item"
+                onSelect={() => setCustomToolbarOpen(true)}
+              >
+                <SlidersHorizontal className="size-4 shrink-0" aria-hidden="true" />
+                <span>{t("appearance_reading.entry_toolbar_title")}</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
 
           {/* 56-15：阅读器工具栏的插件挂点（`entry.reader.toolbar`）。选中态就是
               正在读的这一条；`Entry.id` 本来就是字符串，不经过 `Number()`（56-12 口径）。 */}
@@ -1141,5 +1184,10 @@ export function EntryContentHeader({
         </div>
       </div>
     </div>
+    <CustomEntryToolbarDialog
+      open={customToolbarOpen}
+      onOpenChange={setCustomToolbarOpen}
+    />
+    </>
   );
 }

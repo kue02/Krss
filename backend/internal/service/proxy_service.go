@@ -97,22 +97,32 @@ func (s *proxyService) FetchImage(ctx context.Context, imageURL, refererURL stri
 }
 
 func (s *proxyService) FetchMedia(ctx context.Context, mediaURL, refererURL, rangeHeader string) (*ProxyResult, error) {
-	// 磁盘缓存只存「整段 200」；Range 片段从不写入（按任意起点碎片化会放大 3.82×）。
-	// 但「读」可以按 Range 切：整文件缓存已在盘时，Range 请求直接从磁盘切片、不出网。
+	// 磁盘缓存：整段 200 与 v2 分块条目都能直接从磁盘读；缓冲路径把命中的流式读取器
+	// 读成字节（图片路径仍需完整字节嗅探 Content-Type）。
 	forwardRange, err := normalizeProxyRange(rangeHeader)
 	if err != nil {
 		return nil, err
 	}
 	if s.mediaCache != nil {
+		var hit *cacheHit
+		var ok bool
 		if forwardRange == "" {
-			if hit, ok := s.mediaCache.Get(mediaURL); ok {
-				logger.Debug("proxy media cache hit", "module", "service", "action", "fetch", "resource", "proxy", "result", "ok", "host", safeHostLog(mediaURL))
-				return hit, nil
-			}
+			hit, ok = s.mediaCache.GetWholeStream(mediaURL)
 		} else if spec, perr := parseMediaRange(forwardRange); perr == nil {
-			if hit, ok := s.mediaCache.GetRange(mediaURL, spec); ok {
-				logger.Debug("proxy media cache range hit", "module", "service", "action", "fetch", "resource", "proxy", "result", "ok", "host", safeHostLog(mediaURL))
-				return hit, nil
+			hit, ok = s.mediaCache.GetRangeStream(mediaURL, spec)
+		}
+		if ok {
+			logger.Debug("proxy media cache hit", "module", "service", "action", "fetch", "resource", "proxy", "result", "ok", "host", safeHostLog(mediaURL))
+			data, readErr := io.ReadAll(hit.Body)
+			_ = hit.Body.Close()
+			if readErr == nil {
+				return &ProxyResult{
+					Data:         data,
+					ContentType:  hit.ContentType,
+					StatusCode:   hit.StatusCode,
+					ContentRange: hit.ContentRange,
+					AcceptRanges: hit.AcceptRanges,
+				}, nil
 			}
 		}
 	}
@@ -276,10 +286,14 @@ func bufferStandardMediaResponse(resp *http.Response, parsedURL *url.URL, rangeH
 // .mp4/.m4s/.webm 之类结尾（如 twimg 的 /vid/avc1/.../x.mp4）。判断不出就当图片，
 // 保持图片路径行为完全不变。
 func setProxyMediaHeaders(header http.Header, refererURL string, parsedURL *url.URL) {
-	if mediaKindFromURL(parsedURL) == mediaKindVideo {
+	switch mediaKindFromURL(parsedURL) {
+	case mediaKindVideo:
 		header.Set("accept", "video/avif,video/webm,video/mp4,video/*;q=0.9,*/*;q=0.8")
 		header.Set("sec-fetch-dest", "video")
-	} else {
+	case mediaKindAudio:
+		header.Set("accept", "audio/webm,audio/ogg,audio/wav,audio/mpeg,audio/*;q=0.9,*/*;q=0.8")
+		header.Set("sec-fetch-dest", "audio")
+	default:
 		header.Set("accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
 		header.Set("sec-fetch-dest", "image")
 	}
@@ -296,7 +310,19 @@ func setProxyMediaHeaders(header http.Header, refererURL string, parsedURL *url.
 const (
 	mediaKindImage = "image"
 	mediaKindVideo = "video"
+	mediaKindAudio = "audio"
 )
+
+// IsStreamableMediaURL 判断 URL 是否为音视频：这类资源无 Range 请求也走流式转发，
+// 不 io.ReadAll 整段进内存；图片仍走缓冲路径（要完整字节嗅探 Content-Type）。
+func IsStreamableMediaURL(rawURL string) bool {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	kind := mediaKindFromURL(parsed)
+	return kind == mediaKindVideo || kind == mediaKindAudio
+}
 
 // mediaKindFromURL 按 URL 路径扩展名（以及 /vid/、/video/ 路径段）判断媒体类型。
 func mediaKindFromURL(parsedURL *url.URL) string {
@@ -312,6 +338,8 @@ func mediaKindFromURL(parsedURL *url.URL) string {
 		return mediaKindImage
 	case ".mp4", ".m4v", ".m4s", ".webm", ".mov", ".mkv", ".ogv", ".avi", ".ts", ".m3u8", ".mpd":
 		return mediaKindVideo
+	case ".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac", ".weba", ".mka":
+		return mediaKindAudio
 	}
 	if strings.Contains(lowerPath, "/vid/") || strings.Contains(lowerPath, "/video/") {
 		return mediaKindVideo
@@ -350,9 +378,13 @@ func (s *proxyService) doFetch(ctx context.Context, session *azuretls.Session, i
 	// （有些 CDN 看 sec-fetch-dest/accept 决定回什么内容）。
 	accept := "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
 	secFetchDest := "image"
-	if mediaKindFromURL(parsedURL) == mediaKindVideo {
+	switch mediaKindFromURL(parsedURL) {
+	case mediaKindVideo:
 		accept = "video/avif,video/webm,video/mp4,video/*;q=0.9,*/*;q=0.8"
 		secFetchDest = "video"
+	case mediaKindAudio:
+		accept = "audio/webm,audio/ogg,audio/wav,audio/mpeg,audio/*;q=0.9,*/*;q=0.8"
+		secFetchDest = "audio"
 	}
 	headers := azuretls.OrderedHeaders{
 		{"accept", accept},

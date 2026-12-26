@@ -3,6 +3,7 @@ import {
   useMemo,
   useRef,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useState,
 } from "react";
@@ -180,6 +181,8 @@ export function ThreeColumnLayout({
 
   // Get stored feed column width for dynamic max calculation
   const storedFeedColWidth = useUISettingKey("feedColWidth");
+  // 内容面板是否显示白色卡片底（2026-12-23 设置项，默认开 = 现状；2026-12-24 起所有视图生效）
+  const contentPanelBackground = useUISettingKey("contentPanelBackground");
   // 第一栏分界限的显示方式随布局自动判断（用户 2026-11-25：双栏就隐藏、三栏就显示，
   // 跟布局联动、不再手调）：
   //   三栏（订阅栏 + 条目栏 + 正文）= 常显（always）；
@@ -239,6 +242,35 @@ export function ThreeColumnLayout({
       setUISetting("entryColWidth", position);
     },
   });
+
+  // 全局底部迷你播放条要避开第一栏（订阅栏）：把当前侧栏宽度写到根元素 CSS 变量，
+  // 侧栏隐藏/拖拽/动画时同步更新（迷你条用 var(--app-sidebar-width) 偏移）。
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty(
+      "--app-sidebar-width",
+      showSidebar ? `${feedColResizable.position}px` : "0px",
+    );
+    return () => {
+      root.style.removeProperty("--app-sidebar-width");
+    };
+  }, [showSidebar, feedColResizable.position]);
+
+  // 正文栏（第三栏）的屏幕左缘：桌面迷你播放条放在正文栏里面、跟它同样的圆角与留白，
+  // 不再从侧栏一路横铺到最右把第三栏底边截断。三栏经典档要算上第二栏宽度；
+  // 双栏（hideList / 覆盖 / 内联）以及只剩条目栏（hideContent）只从侧栏后开始。
+  const usesEntryColumn =
+    !hideList && !hideContent && !inlineContent && !coverList;
+  const contentLeft =
+    (showSidebar ? feedColResizable.position : 0) +
+    (usesEntryColumn ? entryColResizable.position : 0);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--app-content-left", `${contentLeft}px`);
+    return () => {
+      root.style.removeProperty("--app-content-left");
+    };
+  }, [contentLeft]);
 
   // Double-click handlers to reset to defaults
   const handleFeedColDoubleClick = useCallback(() => {
@@ -317,7 +349,12 @@ export function ThreeColumnLayout({
       {inlineContent ? (
         !hideList && (
           <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-background safe-area-top p-0 sm:pt-2 sm:pr-2 sm:pb-2 sm:pl-2">
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-0 bg-card sm:rounded-[12.8px] sm:shadow-nf">
+            <div
+              className={cn(
+                "flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-0 sm:rounded-[12.8px] sm:shadow-nf",
+                contentPanelBackground ? "bg-card" : "bg-transparent",
+              )}
+            >
               {list}
             </div>
           </div>
@@ -337,7 +374,14 @@ export function ThreeColumnLayout({
                 "sm:pt-2 sm:pr-2 sm:pb-2 sm:pl-2",
               )}
             >
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-0 bg-card sm:rounded-[12.8px] sm:shadow-nf">
+              <div
+                className={cn(
+                  "flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-0 sm:rounded-[12.8px]",
+                  contentPanelBackground
+                    ? "bg-card sm:shadow-nf"
+                    : "bg-transparent sm:shadow-nf",
+                )}
+              >
                 {content}
               </div>
             </main>
@@ -394,8 +438,14 @@ export function ThreeColumnLayout({
           >
             <div
               className={cn(
-                "flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-0 bg-card sm:rounded-[12.8px]",
-                "sm:shadow-nf",
+                "flex min-h-0 flex-1 flex-col overflow-hidden rounded-none border-0 sm:rounded-[12.8px]",
+                // 内容区白色背景（2026-12-24 起所有视图生效）：
+                // 经典三栏与 hideList 的两栏/单栏页（社交 / 图片 / 视频 / 通知 / 播客 /
+                // 推荐 / 添加订阅 / 插件视图）共用这一个主内容面板；关闭只把背景改透明，
+                // 阴影保留（sm:shadow-nf 始终在）。
+                contentPanelBackground
+                  ? "bg-card sm:shadow-nf"
+                  : "bg-transparent sm:shadow-nf",
               )}
             >
               {content}

@@ -4,7 +4,11 @@ import { useSettingsDirty } from "@/stores/settings-dirty-store";
 import { useQueryClient } from "@tanstack/react-query";
 import { updateGeneralSettings } from "@/api";
 import { cn } from "@/lib/utils";
-import { BookOpenText, Languages, ScrollText, ShieldAlert, Wrench } from "lucide-react";
+import {
+  ChevronRight,
+  SlidersHorizontal,
+  Wrench,
+} from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
@@ -12,9 +16,8 @@ import {
   SettingRow,
 } from "@/components/settings/settings-primitives";
 import { useGeneralSettings } from "@/hooks/useGeneralSettings";
-import { useScrollReadSetting } from "@/hooks/useScrollReadSetting";
 import { VideoEmbedSettings } from "@/components/settings/tabs/VideoEmbedSettings";
-import { setUISetting, useUISettingKey, type ScrollReadMode } from "@/hooks/useUISettings";
+import { setUISetting, useUISettingKey } from "@/hooks/useUISettings";
 import { setUILang } from "@/lib/ui-lang";
 import { AreaMount } from "@/plugins/AreaHost";
 
@@ -29,11 +32,12 @@ export function GeneralSettings() {
   /** 插件导出的落盘目录（空 = 走浏览器下载）；与 UA 同属「点保存」这一档 */
   const [exportDir, setExportDir] = useState("");
   const [autoReadability, setAutoReadability] = useState(false);
-  const [markReadOnScroll, setMarkReadOnScroll] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "success" | "error">(
     "idle",
   );
+  /** 高级分区默认折叠：草稿留在本组件 state，收起再展开不丢 */
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   useEffect(() => {
     if (!generalSettings) return;
@@ -41,23 +45,10 @@ export function GeneralSettings() {
     setFallbackUA(generalSettings.fallbackUserAgent || "");
     setExportDir(generalSettings.exportDir || "");
     setAutoReadability(generalSettings.autoReadability || false);
-    setMarkReadOnScroll(generalSettings.markReadOnScroll || false);
   }, [generalSettings]);
 
   const settingsDisabled = isGeneralSettingsLoading || !generalSettings;
 
-  /**
-   * 「滚动标已读」的口径（2026-10-09 用户拍板改法 A）：
-   * 通用这一档只是**默认值**（后端 `markReadOnScroll`），按视图覆盖永远优先。
-   * 所以这里只需要三件事：默认是否开着 / 有几个视图被单独设过 / 还有没有任何视图会滚动标已读。
-   */
-  const {
-    globalOn: scrollReadGlobalOn,
-    overrideCount: scrollReadOverrideCount,
-    anyViewEnabled: scrollReadAnyEnabled,
-  } = useScrollReadSetting();
-  /** 20-3：滚过的条目先别消失（默认开，见 useScrollMarkRead 的 deferRemoval） */
-  const scrollReadDeferRemoval = useUISettingKey("scrollReadDeferRemoval");
   /** R18 保护（默认开）：开启后 R18 订阅条目在列表/预览里整卡模糊，详情清晰 */
   const r18Protection = useUISettingKey("r18Protection");
 
@@ -84,7 +75,6 @@ export function GeneralSettings() {
         fallbackUserAgent: fallbackUA,
         exportDir,
         autoReadability,
-        markReadOnScroll,
       });
       queryClient.invalidateQueries({ queryKey: ["generalSettings"] });
       setSaveStatus("success");
@@ -107,7 +97,6 @@ export function GeneralSettings() {
           fallbackUserAgent: generalSettings.fallbackUserAgent,
           exportDir: generalSettings.exportDir ?? "",
           autoReadability: checked,
-          markReadOnScroll,
         });
         queryClient.invalidateQueries({ queryKey: ["generalSettings"] });
       } catch {
@@ -115,37 +104,7 @@ export function GeneralSettings() {
         setAutoReadability(!checked);
       }
     },
-    [generalSettings, markReadOnScroll, queryClient],
-  );
-
-  /**
-   * 「滚动标已读」的默认档（2026-10-09 改法 A）：只有 关 / 开 两档 ——
-   * 它写的是**默认值**（后端那个布尔，没单独设置过的视图跟它走）；
-   * 单个视图的覆盖在 外观 → 按视图设置 里，改那边不会再动这个默认值。
-   */
-  const handleScrollReadModeChange = useCallback(
-    async (mode: ScrollReadMode) => {
-      setUISetting("scrollReadMode", mode);
-      if (!generalSettings) return;
-
-      const nextBool = mode === "on";
-      if (nextBool === markReadOnScroll) return;
-
-      setMarkReadOnScroll(nextBool);
-      try {
-        await updateGeneralSettings({
-          ...generalSettings,
-          fallbackUserAgent: generalSettings.fallbackUserAgent,
-          exportDir: generalSettings.exportDir ?? "",
-          autoReadability,
-          markReadOnScroll: nextBool,
-        });
-        queryClient.invalidateQueries({ queryKey: ["generalSettings"] });
-      } catch {
-        setMarkReadOnScroll(!nextBool);
-      }
-    },
-    [autoReadability, generalSettings, markReadOnScroll, queryClient],
+    [generalSettings, queryClient],
   );
 
   const languageOptions = useMemo(
@@ -166,164 +125,143 @@ export function GeneralSettings() {
 
   return (
     <div className="space-y-5">
-      {/* 语言 */}
+      {/* 基础：语言 / 自动阅读模式 / R18 保护（草图 B：一张卡内三行，分隔线隔开） */}
       <SectionCard
-        icon={<Languages className="size-4" strokeWidth={1.75} />}
-        title={t("language.label")}
-        description={t("language.description")}
-        action={
-          <SegmentedControl
-            className="shrink-0"
-            value={(i18n.language as Language) || "zh"}
-            onValueChange={changeLanguage}
-            options={languageOptions}
-          />
-        }
-      >
-        {null}
-      </SectionCard>
-
-      {/* 自动开启阅读模式 */}
-      <SectionCard
-        icon={<BookOpenText className="size-4" strokeWidth={1.75} />}
-        title={t("settings.auto_readability")}
-        description={t("settings.auto_readability_description")}
-        action={
-          <Switch
-            className="shrink-0"
-            checked={autoReadability}
-            onCheckedChange={handleAutoReadabilityChange}
-            disabled={settingsDisabled}
-          />
-        }
-      >
-        {null}
-      </SectionCard>
-
-      {/* 滚动标已读（默认档） */}
-      <SectionCard
-        icon={<ScrollText className="size-4" strokeWidth={1.75} />}
-        title={t("settings.mark_read_on_scroll")}
-        description={t("settings.mark_read_on_scroll_description")}
-        action={
-          <SegmentedControl
-            className="shrink-0"
-            value={scrollReadGlobalOn ? "on" : "off"}
-            onValueChange={(value) =>
-              void handleScrollReadModeChange(value as ScrollReadMode)
-            }
-            disabledValues={settingsDisabled ? ["off", "on"] : undefined}
-            options={[
-              { value: "off", label: t("settings.scroll_read_off") },
-              { value: "on", label: t("settings.scroll_read_on") },
-            ]}
-          />
-        }
+        icon={<SlidersHorizontal className="size-4" strokeWidth={1.75} />}
+        title={t("settings.basic")}
       >
         <div className="divide-y divide-border/50">
-          {/* 2026-10-09 改法 A：这一档不再有「按视图单独设」——单个视图在外观里直接改，
-              改了就自动生效，不用先来这里开门。有几个视图被单独设过就在下面说一句。 */}
-          {scrollReadOverrideCount > 0 && (
-            <div className="px-1 py-2.5 text-xs text-muted-foreground">
-              {t("settings.scroll_read_per_view_count", {
-                count: scrollReadOverrideCount,
-              })}
-            </div>
-          )}
-          {/* 20-3（用户 2026-09-18）：滚过的条目先别消失 —— 边滚边消失会把下面的条目往上顶 */}
           <SettingRow
-            label={t("settings.scroll_read_keep_visible")}
-            hint={
-              scrollReadAnyEnabled
-                ? t("settings.scroll_read_keep_visible_description")
-                : t("settings.scroll_read_keep_visible_disabled")
-            }
-            disabled={!scrollReadAnyEnabled}
+            label={t("language.label")}
+            hint={t("language.description")}
+          >
+            <SegmentedControl
+              className="shrink-0"
+              value={(i18n.language as Language) || "zh"}
+              onValueChange={changeLanguage}
+              options={languageOptions}
+            />
+          </SettingRow>
+
+          <SettingRow
+            label={t("settings.auto_readability")}
+            hint={t("settings.auto_readability_description")}
           >
             <Switch
-              checked={scrollReadDeferRemoval}
+              className="shrink-0"
+              checked={autoReadability}
+              onCheckedChange={handleAutoReadabilityChange}
+              disabled={settingsDisabled}
+              aria-label={t("settings.auto_readability")}
+            />
+          </SettingRow>
+
+          {/* R18 保护：开启后属于 R18 订阅的条目在列表/预览里整卡模糊，详情仍清晰 */}
+          <SettingRow
+            label={t("settings.r18_protection")}
+            hint={t("settings.r18_protection_description")}
+          >
+            <Switch
+              className="shrink-0"
+              checked={r18Protection}
               onCheckedChange={(checked) =>
-                setUISetting("scrollReadDeferRemoval", checked)
+                setUISetting("r18Protection", checked)
               }
-              disabled={settingsDisabled || !scrollReadAnyEnabled}
+              aria-label={t("settings.r18_protection")}
             />
           </SettingRow>
         </div>
-      </SectionCard>
-
-      {/* R18 保护：开启后属于 R18 订阅的条目在列表/预览里整卡模糊，详情与灯箱仍清晰 */}
-      <SectionCard
-        icon={<ShieldAlert className="size-4" strokeWidth={1.75} />}
-        title={t("settings.r18_protection")}
-        description={t("settings.r18_protection_description")}
-        action={
-          <Switch
-            className="shrink-0"
-            checked={r18Protection}
-            onCheckedChange={(checked) =>
-              setUISetting("r18Protection", checked)
-            }
-          />
-        }
-      >
-        {null}
       </SectionCard>
 
       {/* 正文视频：白名单 / 未知站点点击加载；直接视频文件无需配置 */}
       <VideoEmbedSettings />
 
-      {/* 高级 */}
-      <SectionCard
-        icon={<Wrench className="size-4" strokeWidth={1.75} />}
-        title={t("settings.advanced")}
+      {/* 高级：默认折叠为一行摘要，展开后保留导出目录 / 备用 UA 两项与保存按钮 */}
+      <section
+        className="overflow-hidden rounded-2xl border border-border/60 bg-card/30 shadow-nf-sm"
+        data-testid="general-advanced-collapsible"
       >
-        <div className="divide-y divide-border/50">
-          <SettingRow
-            label={t("settings.export_dir")}
-            hint={t("settings.export_dir_description")}
+        <button
+          type="button"
+          aria-expanded={advancedOpen}
+          aria-controls="general-advanced-body"
+          onClick={() => setAdvancedOpen((open) => !open)}
+          className="flex w-full items-center gap-2 px-4 py-3.5 text-left transition-colors hover:bg-secondary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <ChevronRight
+            className={cn(
+              "size-4 shrink-0 text-muted-foreground transition-transform duration-150",
+              advancedOpen && "rotate-90",
+            )}
+            aria-hidden="true"
+          />
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-[var(--radius)] bg-primary/10 text-primary">
+            <Wrench className="size-4" strokeWidth={1.75} />
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="text-sm font-semibold text-foreground">
+              {t("settings.advanced")}
+            </span>
+            <span className="truncate text-xs text-muted-foreground">
+              {t("settings.advanced_summary")}
+            </span>
+          </span>
+          <span className="shrink-0 rounded-md bg-secondary/60 px-2 py-0.5 text-xs tabular-nums text-muted-foreground">
+            {t("settings.advanced_count", { count: 2 })}
+          </span>
+        </button>
+        {advancedOpen && (
+          <div
+            id="general-advanced-body"
+            className="divide-y divide-border/50 border-t border-border/50 px-3 py-1.5"
           >
-            <input
-              type="text"
-              value={exportDir}
-              onChange={(e) => setExportDir(e.target.value)}
-              disabled={settingsDisabled}
-              placeholder={t("settings.export_dir_placeholder")}
-              className={cn(inputClass, "w-64 max-w-full shrink-0")}
-            />
-          </SettingRow>
-          <SettingRow
-            label={t("settings.fallback_ua")}
-            hint={t("settings.fallback_ua_description")}
-          >
-            <input
-              type="text"
-              value={fallbackUA}
-              onChange={(e) => setFallbackUA(e.target.value)}
-              disabled={settingsDisabled}
-              placeholder={t("settings.fallback_ua_placeholder")}
-              className={cn(inputClass, "w-64 max-w-full shrink-0")}
-            />
-            <button
-              type="button"
-              onClick={handleSaveFallbackUA}
-              disabled={isSaving || settingsDisabled}
-              className={cn(
-                "h-9 rounded-[var(--radius)] px-3 text-sm font-medium transition-colors shrink-0",
-                "bg-primary text-primary-foreground hover:bg-primary/90",
-                "disabled:cursor-not-allowed disabled:opacity-50",
-                saveStatus === "success" && "bg-green-600 hover:bg-green-600",
-                saveStatus === "error" && "bg-destructive hover:bg-destructive",
-              )}
+            <SettingRow
+              label={t("settings.export_dir")}
+              hint={t("settings.export_dir_description")}
             >
-              {isSaving
-                ? t("settings.saving")
-                : saveStatus === "success"
-                  ? t("settings.saved")
-                  : t("settings.save")}
-            </button>
-          </SettingRow>
-        </div>
-      </SectionCard>
+              <input
+                type="text"
+                value={exportDir}
+                onChange={(e) => setExportDir(e.target.value)}
+                disabled={settingsDisabled}
+                placeholder={t("settings.export_dir_placeholder")}
+                className={cn(inputClass, "w-64 max-w-full shrink-0")}
+              />
+            </SettingRow>
+            <SettingRow
+              label={t("settings.fallback_ua")}
+              hint={t("settings.fallback_ua_description")}
+            >
+              <input
+                type="text"
+                value={fallbackUA}
+                onChange={(e) => setFallbackUA(e.target.value)}
+                disabled={settingsDisabled}
+                placeholder={t("settings.fallback_ua_placeholder")}
+                className={cn(inputClass, "w-64 max-w-full shrink-0")}
+              />
+              <button
+                type="button"
+                onClick={handleSaveFallbackUA}
+                disabled={isSaving || settingsDisabled}
+                className={cn(
+                  "h-9 rounded-[var(--radius)] px-3 text-sm font-medium transition-colors shrink-0",
+                  "bg-primary text-primary-foreground hover:bg-primary/90",
+                  "disabled:cursor-not-allowed disabled:opacity-50",
+                  saveStatus === "success" && "bg-green-600 hover:bg-green-600",
+                  saveStatus === "error" && "bg-destructive hover:bg-destructive",
+                )}
+              >
+                {isSaving
+                  ? t("settings.saving")
+                  : saveStatus === "success"
+                    ? t("settings.saved")
+                    : t("settings.save")}
+              </button>
+            </SettingRow>
+          </div>
+        )}
+      </section>
 
       {/* K0 · F1：设置页「通用」分区挂点；没有贡献时不渲染 */}
       <AreaMount

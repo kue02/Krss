@@ -6,7 +6,7 @@ import {
   fireEvent,
   screen,
 } from "@testing-library/react";
-import type { Entry } from "@/types/api";
+import type { Entry, ListViewType } from "@/types/api";
 import { useFilterViewStore } from "@/stores/filter-view-store";
 import { resetDeferredRemovals } from "./deferred-removal";
 
@@ -34,10 +34,15 @@ const {
 }));
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string) => key,
+  }),
 }));
 
 vi.mock("@/hooks/useEntries", () => ({
+    useSetNotInterested: () => ({ mutate: vi.fn() }),
+    useSetInterested: () => ({ mutate: vi.fn() }),
+    useRecommendedCount: () => ({ data: { count: 0 } }),
   useEntriesInfinite: vi.fn(),
   useEntryCount: vi.fn(() => ({ data: undefined })),
   useUnreadCounts: vi.fn(() => ({ data: undefined })),
@@ -125,9 +130,31 @@ vi.mock("./EntryListItem", async () => {
 });
 
 vi.mock("./EntryListHeader", () => ({
-  // 把头部未读数摊到 DOM 上，便于断言「文件夹子树」的计数口径。
-  EntryListHeader: ({ unreadCount }: { unreadCount: number }) => (
-    <div data-testid="header-unread">{unreadCount}</div>
+  // 把头部未读数摊到 DOM 上，便于断言「文件夹子树」的计数口径；
+  // titleHint / unreadOnly 摊到 data-*，供推荐视图测试断言。
+  EntryListHeader: ({
+    unreadCount,
+    titleHint,
+    unreadOnly,
+    onToggleUnreadOnly,
+  }: {
+    unreadCount: number;
+    titleHint?: string;
+    unreadOnly?: boolean;
+    onToggleUnreadOnly?: () => void;
+  }) => (
+    <div>
+      <div data-testid="header-unread">{unreadCount}</div>
+      <div
+        data-testid="header-props"
+        data-hint={titleHint ?? ""}
+        data-unread-only={String(Boolean(unreadOnly))}
+      />
+      <button
+        data-testid="toggle-unread-only"
+        onClick={() => onToggleUnreadOnly?.()}
+      />
+    </div>
   ),
 }));
 
@@ -196,7 +223,7 @@ vi.mock("./NotificationCards", () => ({
 import { EntryList } from "./EntryList";
 import { setUISetting } from "@/hooks/useUISettings";
 import { entryListScrollPositions } from "./scroll-key";
-import { useEntriesInfinite, useUnreadCounts } from "@/hooks/useEntries";
+import { useEntriesInfinite, useEntryCount, useUnreadCounts } from "@/hooks/useEntries";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useFolders } from "@/hooks/useFolders";
 import { selectionToParams } from "@/hooks/useSelection";
@@ -376,7 +403,27 @@ describe("EntryList translation scheduling", () => {
     vi.useFakeTimers();
     vi.clearAllMocks();
     entryListScrollPositions.clear();
+    resetDeferredRemovals();
     useFilterViewStore.getState().setMutedOnly(false);
+    // 2026-12-24：已读判定改为按视图存 readDecisionByView；默认滚动类为 clickOnly
+    setUISetting("readDecisionByView", {});
+    setUISetting("scrollReadByView", {
+      article: "inherit",
+      picture: "inherit",
+      notification: "inherit",
+      social: "inherit",
+      video: "inherit",
+      podcast: "inherit",
+    });
+    setUISetting("scrollReadTimingByView", {
+      article: "scrollPast",
+      picture: "scrollPast",
+      notification: "scrollPast",
+      social: "scrollPast",
+      video: "scrollPast",
+      podcast: "scrollPast",
+    });
+    setUISetting("scrollReadDeferRemoval", true);
 
     mockRenderedEntryListItem.mockReset();
     mockNeedsTranslation.mockResolvedValue(true);
@@ -699,10 +746,7 @@ describe("EntryList translation scheduling", () => {
   });
 
   it("开启滚动标已读后，条目滚出顶部时批量标为已读", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installScrollMarkObserver();
 
     render(<EntryList {...defaultProps} unreadOnly />);
@@ -718,16 +762,12 @@ describe("EntryList translation scheduling", () => {
     );
   });
 
-  it("按视图覆盖为「开」时，通用开关虽关也会滚动标已读", async () => {
+  it("按视图已读判定为「滚出顶部」时滚动标已读", async () => {
     vi.mocked(useGeneralSettings).mockReturnValue({
       data: { markReadOnScroll: false },
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any);
-    setUISetting("scrollReadByView", {
-      article: "on",
-      picture: "inherit",
-      notification: "inherit",
-    });
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installScrollMarkObserver();
     mockMarkManyAsRead.mockClear();
 
@@ -740,24 +780,13 @@ describe("EntryList translation scheduling", () => {
         expect.objectContaining({ onSuccess: expect.any(Function) }),
       );
     } finally {
-      setUISetting("scrollReadByView", {
-        article: "inherit",
-        picture: "inherit",
-        notification: "inherit",
-      });
+      setUISetting("readDecisionByView", {});
     }
   });
 
-  it("按视图覆盖为「关」时，通用开关虽开也不标已读", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
-    setUISetting("scrollReadByView", {
-      article: "off",
-      picture: "inherit",
-      notification: "inherit",
-    });
+  it("按视图已读判定为「点开才标已读」时不随滚动标已读", async () => {
+    setUISetting("readDecisionByView", { article: "scrollPast" });
+    setUISetting("readDecisionByView", { article: "clickOnly" });
     installScrollMarkObserver();
     mockMarkManyAsRead.mockClear();
 
@@ -767,19 +796,12 @@ describe("EntryList translation scheduling", () => {
 
       expect(mockMarkManyAsRead).not.toHaveBeenCalled();
     } finally {
-      setUISetting("scrollReadByView", {
-        article: "inherit",
-        picture: "inherit",
-        notification: "inherit",
-      });
+      setUISetting("readDecisionByView", {});
     }
   });
 
   it("滚动标已读底部填充只在自然内容溢出时使用滚动容器高度", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     const previousClientHeight = Object.getOwnPropertyDescriptor(
       HTMLElement.prototype,
       "clientHeight",
@@ -846,10 +868,7 @@ describe("EntryList translation scheduling", () => {
   });
 
   it("滚动标已读不会给短列表额外制造滚动条", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     vi.mocked(useEntriesInfinite).mockReturnValue({
       data: {
         pages: [{ entries: [makeEntry("1"), makeEntry("2")], hasMore: false }],
@@ -925,10 +944,7 @@ describe("EntryList translation scheduling", () => {
   });
 
   it("移动端短列表不会因页面最小高度追加底部空白", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     vi.mocked(useEntriesInfinite).mockReturnValue({
       data: {
         pages: [{ entries: [makeEntry("1"), makeEntry("2")], hasMore: false }],
@@ -996,10 +1012,7 @@ describe("EntryList translation scheduling", () => {
   });
 
   it("列表数据变化后的静默窗口内不会滚动标已读", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installScrollMarkObserver();
 
     render(<EntryList {...defaultProps} unreadOnly />);
@@ -1023,10 +1036,7 @@ describe("EntryList translation scheduling", () => {
   });
 
   it("静默窗口内发生的首次滚动会在窗口结束后标已读", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installGraceOnlyScrollMarkObserver();
 
     render(<EntryList {...defaultProps} unreadOnly />);
@@ -1050,10 +1060,7 @@ describe("EntryList translation scheduling", () => {
   });
 
   it("已读条目不会被滚动标记", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     vi.mocked(useEntriesInfinite).mockReturnValue({
       data: {
         pages: [
@@ -1099,6 +1106,84 @@ describe("EntryList translation scheduling", () => {
     expect(mockShowToast).toHaveBeenCalledWith(
       "entry.mark_above_visible_no_unread",
     );
+  });
+
+  it("列表尾按钮文案改为「以上全部标记为已读」", () => {
+    render(<EntryList {...defaultProps} />);
+
+    expect(
+      screen.getByTestId("mark-all-read-footer").textContent,
+    ).toContain("entry.mark_above_all_read");
+  });
+
+  it("内容超出一屏且无下一页时，即使没开滚动标已读也预留约半屏底部空白", async () => {
+    vi.mocked(useGeneralSettings).mockReturnValue({
+      data: { markReadOnScroll: false },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    const previousClientHeight = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "clientHeight",
+    );
+    const previousScrollHeight = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "scrollHeight",
+    );
+
+    try {
+      Object.defineProperties(HTMLElement.prototype, {
+        clientHeight: {
+          configurable: true,
+          get() {
+            return this instanceof HTMLElement &&
+              this.dataset.testid === "entry-list-viewport"
+              ? 240
+              : 0;
+          },
+        },
+        scrollHeight: {
+          configurable: true,
+          get() {
+            return this instanceof HTMLElement &&
+              this.dataset.testid === "entry-list-viewport"
+              ? 360
+              : 0;
+          },
+        },
+      });
+
+      render(<EntryList {...defaultProps} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const spacer = screen
+        .getByTestId("entry-list-viewport")
+        .querySelector(
+          '[data-testid="scroll-read-end-padding"]',
+        ) as HTMLElement | null;
+      // 240 * 0.4 = 96
+      expect(spacer?.style.height).toBe("96px");
+    } finally {
+      if (previousClientHeight) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "clientHeight",
+          previousClientHeight,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "clientHeight");
+      }
+      if (previousScrollHeight) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "scrollHeight",
+          previousScrollHeight,
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "scrollHeight");
+      }
+    }
   });
 
   it("有未读时，点列表尾按钮标记「列表顶部到可视区最后一条」的未读条目", async () => {
@@ -1179,6 +1264,34 @@ describe("EntryList translation scheduling", () => {
     expect(desktopText.parentElement!.className).not.toContain("min-h-[calc(var(--app-dvh)");
   });
 
+  const emptyStateCases: Array<[ListViewType, string]> = [
+    ["article", "entry_list.no_articles"],
+    ["picture", "entry_list.no_pictures"],
+    ["notification", "entry_list.no_notifications"],
+    ["social", "entry_list.no_social"],
+    ["video", "entry_list.no_videos"],
+    ["podcast", "entry_list.no_podcasts"],
+    ["recommended", "recommended.empty"],
+  ];
+
+  it.each(emptyStateCases)(
+    "空列表时按视图类型显示对应空态文案：%s",
+    (contentType, expectedMessageKey) => {
+      vi.mocked(useEntriesInfinite).mockReturnValue({
+        data: { pages: [{ entries: [], hasMore: false }] },
+        fetchNextPage: vi.fn(),
+        hasNextPage: false,
+        isFetchingNextPage: false,
+        isLoading: false,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+
+      render(<EntryList {...defaultProps} contentType={contentType} />);
+
+      expect(screen.getByText(expectedMessageKey)).toBeDefined();
+    },
+  );
+
   it("移动端（window 滚动）也能测出可视区，标「顶部到可视区最后一条」未读", async () => {
     // 移动端走 document 滚动：容器自身不滚、容器 top 随内容同幅上移，
     // 旧实现只监听容器 scroll 并用容器 top 当基准 → firstVisibleIndex 恒 0。
@@ -1240,10 +1353,7 @@ describe("EntryList translation scheduling", () => {
   });
 
   it("条目从底部离开可视区时不会标为已读", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installScrollMarkObserver({ leaveFromTop: false });
 
     render(<EntryList {...defaultProps} unreadOnly />);
@@ -1253,13 +1363,10 @@ describe("EntryList translation scheduling", () => {
     expect(mockMarkManyAsRead).not.toHaveBeenCalled();
   });
 
-  it("unreadOnly 移除已读项后会补偿 scrollTop（关掉 20-3 的延迟摘除 = 旧行为）", async () => {
-    // 20-3 起默认「不实时摘掉」；这条测的是关掉之后的旧路径，所以要显式关掉
+  it("已读条目先别消失恒开：旧设置 scrollReadDeferRemoval=false 仍不实时摘除", async () => {
+    // 2026-12-24：「已读条目先别消失」设置项已移除，默认（且恒为）打开
     setUISetting("scrollReadDeferRemoval", false);
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installScrollMarkObserver({ entryHeight: 40 });
     const requestAnimationFrameMock = vi
       .spyOn(globalThis, "requestAnimationFrame")
@@ -1283,19 +1390,14 @@ describe("EntryList translation scheduling", () => {
       | undefined;
     firstCallOptions?.onSuccess?.();
 
-    expect(mockRemoveFromUnreadList).toHaveBeenCalledWith(
-      new Set(["1", "2", "3", "4", "5"]),
-    );
-    expect(viewport.scrollTop).toBe(0);
+    expect(mockRemoveFromUnreadList).not.toHaveBeenCalled();
+    expect(viewport.scrollTop).toBe(200);
     requestAnimationFrameMock.mockRestore();
     setUISetting("scrollReadDeferRemoval", true);
   });
 
   it("20-3 默认档：滚动标已读后不实时摘掉，也不补偿滚动（列表不往上顶）", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installScrollMarkObserver({ entryHeight: 40 });
 
     render(<EntryList {...defaultProps} unreadOnly />);
@@ -1323,10 +1425,7 @@ describe("EntryList translation scheduling", () => {
     // 保存筛选视图切换不改变这些 ⇒ 不触发 flush，滚动标掉的已读条目留在旧视图缓存里
     // （叠加 staleTime 不重拉，切回来还在）。把 activeViewId 并进 resetKey 后，
     // 切视图即 flush：本段记的待摘 id 从 unreadOnly 缓存里摘掉。
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installScrollMarkObserver({ entryHeight: 40 });
     resetDeferredRemovals();
     useFilterViewStore.getState().clearView();
@@ -1365,10 +1464,7 @@ describe("EntryList translation scheduling", () => {
   });
 
   it("批量标记失败后允许后续重试", async () => {
-    vi.mocked(useGeneralSettings).mockReturnValue({
-      data: { markReadOnScroll: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    setUISetting("readDecisionByView", { article: "scrollPast" });
     installScrollMarkObserver();
 
     const { rerender } = render(<EntryList {...defaultProps} unreadOnly />);
@@ -1583,18 +1679,12 @@ describe("EntryList · 通知视图的时间线分支", () => {
   });
 
   afterEach(() => {
-    // 粒度/折叠/基准/合一栏是按视图的设置：用例改过就还原，别影响别的文件
+    // 粒度/基准/合一栏是按视图的设置：用例改过就还原，别影响别的文件
     setUISetting("timelineGranularityByView", {
       article: "hour",
       picture: "hour",
       notification: "hour",
       social: "hour",
-    });
-    setUISetting("timelineCollapseByView", {
-      article: "2",
-      picture: "2",
-      notification: "2",
-      social: "2",
     });
     setUISetting("timelineTimeBasisByView", {
       article: "published",
@@ -1641,11 +1731,11 @@ describe("EntryList · 通知视图的时间线分支", () => {
     expect(mockRenderedEntryListItem).toHaveBeenCalled();
   });
 
-  it("两个按视图设置透传给时间线：默认每小时 / 2 行，改了就跟", () => {
+  it("按视图设置透传给时间线：默认每小时，改了就跟（折叠行数已移除）", () => {
     const view = render(<EntryList {...defaultProps} contentType="notification" />);
     const timeline = () => screen.getByTestId("notification-timeline");
     expect(timeline().dataset.granularity).toBe("hour");
-    expect(timeline().dataset.collapse).toBe("2");
+    expect(timeline().dataset.collapse).toBeUndefined();
     // 时间基准默认发布时间（= 现状）
     expect(timeline().dataset.timeBasis).toBe("published");
     // 窄栏合一栏默认开
@@ -1658,12 +1748,6 @@ describe("EntryList · 通知视图的时间线分支", () => {
         notification: "day",
         social: "hour",
       });
-      setUISetting("timelineCollapseByView", {
-        article: "2",
-        picture: "2",
-        notification: "full",
-        social: "2",
-      });
       setUISetting("timelineSingleSideByView", {
         article: true,
         picture: true,
@@ -1673,7 +1757,6 @@ describe("EntryList · 通知视图的时间线分支", () => {
     });
 
     expect(timeline().dataset.granularity).toBe("day");
-    expect(timeline().dataset.collapse).toBe("full");
     expect(timeline().dataset.autoSingleSide).toBe("off");
     view.unmount();
   });
@@ -1749,5 +1832,259 @@ describe("文件夹子树未读数（用户 2026-11-24 bug1）", () => {
 
     // 根 1 + 孙级 2 = 3；social 的 5 不算，且不能因为只查直接子级漏掉孙级。
     expect(screen.getByTestId("header-unread").textContent).toBe("3");
+  });
+});
+
+
+describe("EntryList 推荐视图回归普通未读两态（v3 验收返工）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    entryListScrollPositions.clear();
+    useFilterViewStore.getState().setMutedOnly(false);
+    vi.mocked(useAISettings).mockReturnValue({
+      data: {
+        autoTranslate: false,
+        summaryLanguage: "zh-CN",
+        provider: "compatible",
+        apiKey: "sk-main-masked",
+        model: "deepseek-chat",
+        activeProviderId: "chat",
+        providers: [
+          {
+            id: "chat",
+            name: "DeepSeek",
+            provider: "compatible",
+            baseUrl: "",
+            model: "deepseek-chat",
+            apiKey: "sk-chat-masked",
+          },
+          {
+            id: "ts",
+            name: "TypeSafe",
+            provider: "typesafe",
+            baseUrl: "",
+            model: "jev-latest",
+            apiKey: "sk-ts-masked",
+          },
+        ],
+        sceneRecommendProfile: "provider:chat#deepseek-chat",
+        sceneRecommendJudge: "provider:ts",
+      },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+  });
+
+  function mockRecommended(entries: Entry[], recommendation: {
+    decided: number;
+    total: number;
+    candidateTotal: number;
+    profileEmpty: boolean;
+    basic: boolean;
+  }) {
+    vi.mocked(useEntriesInfinite).mockReturnValue({
+      data: { pages: [{ entries, hasMore: false, recommendation }] },
+      fetchNextPage: vi.fn(),
+      hasNextPage: false,
+      isFetchingNextPage: false,
+      isLoading: false,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+  }
+
+  function headerProps() {
+    return screen.getByTestId("header-props").dataset;
+  }
+
+  it("只看未读（unreadOnly=true）：只传 unreadOnly、不传 readFilter；已读/感兴趣/不感兴趣条目都留原位不即时摘出", () => {
+    const unread = makeEntry("u1");
+    const justRead = { ...makeEntry("r1"), read: true };
+    const interested = {
+      ...makeEntry("i1"),
+      read: true,
+      interested: true,
+    };
+    const notInterested = {
+      ...makeEntry("n1"),
+      read: true,
+      notInterested: true,
+    };
+    mockRecommended([unread, justRead, interested, notInterested], {
+      decided: 2,
+      total: 4,
+      candidateTotal: 4,
+      profileEmpty: false,
+      basic: false,
+    });
+
+    render(
+      <EntryList
+        {...defaultProps}
+        unreadOnly
+        contentType="recommended"
+        selectedEntryId="r1"
+      />,
+    );
+
+    const params = vi.mocked(useEntriesInfinite).mock.calls.at(-1)?.[0];
+    expect(params?.unreadOnly).toBe(true);
+    expect(params).not.toHaveProperty("readFilter");
+    expect(headerProps().unreadOnly).toBe("true");
+
+    const ids = mockRenderedEntryListItem.mock.calls.map((c) => c[0]);
+    expect(ids).toContain("u1");
+    // 点开/标已读后只变已读态，不因 read=true 立刻消失
+    expect(ids).toContain("r1");
+    // 感兴趣 / 不感兴趣只打标 + 标已读，不即时摘出列表（走 22-3 deferred-removal）
+    expect(ids).toContain("i1");
+    expect(ids).toContain("n1");
+
+    // 顶栏复用普通视图两态未读切换
+    fireEvent.click(screen.getByTestId("toggle-unread-only"));
+    expect(defaultProps.onToggleUnreadOnly).toHaveBeenCalledTimes(1);
+  });
+
+  it("全部（unreadOnly=false）：请求 unreadOnly=false、不传 readFilter；已读/感兴趣/不感兴趣全部保留展示", () => {
+    const read = { ...makeEntry("r1"), read: true };
+    const interested = {
+      ...makeEntry("i1"),
+      read: true,
+      interested: true,
+    };
+    const notInterested = {
+      ...makeEntry("n1"),
+      read: true,
+      notInterested: true,
+    };
+    mockRecommended([read, interested, notInterested], {
+      decided: 2,
+      total: 3,
+      candidateTotal: 1,
+      profileEmpty: false,
+      basic: false,
+    });
+
+    render(<EntryList {...defaultProps} contentType="recommended" />);
+
+    const params = vi.mocked(useEntriesInfinite).mock.calls.at(-1)?.[0];
+    expect(params?.unreadOnly).toBe(false);
+    expect(params).not.toHaveProperty("readFilter");
+    expect(headerProps().unreadOnly).toBe("false");
+
+    const ids = mockRenderedEntryListItem.mock.calls.map((c) => c[0]);
+    expect(ids).toContain("r1");
+    expect(ids).toContain("i1");
+    expect(ids).toContain("n1");
+  });
+
+  it("折叠页脚在推荐视图走推荐折叠专用查询：带 contentType=recommended + foldedOnly，不叠订阅/保存视图筛选", () => {
+    mockRecommended([], {
+      decided: 0,
+      total: 0,
+      candidateTotal: 0,
+      profileEmpty: false,
+      basic: false,
+    });
+    vi.mocked(useEntryCount).mockClear();
+    vi.mocked(useEntriesInfinite).mockClear();
+    const selectionParamsMock = vi.mocked(selectionToParams);
+    selectionParamsMock.mockReturnValue({
+      contentType: "recommended",
+      feedId: "feed-1",
+      starredOnly: true,
+    });
+
+    try {
+      render(<EntryList {...defaultProps} contentType="recommended" />);
+
+      // 折叠计数（useEntryCount 第一次调用）与折叠展开列表（useEntriesInfinite 第一次调用）
+      // 都必须走 contentType=recommended + foldedOnly=true 的推荐折叠专用查询；
+      // 推荐覆盖全部来源，不应带订阅/文件夹/保存视图筛选（即使 selectionToParams 返回了 feedId/starredOnly）。
+      const expectedFoldedParams = {
+        contentType: "recommended",
+        unreadOnly: false,
+        foldedOnly: true,
+      };
+      const foldedCountParams = vi.mocked(useEntryCount).mock.calls[0]?.[0];
+      expect(foldedCountParams).toEqual(expectedFoldedParams);
+      expect(foldedCountParams).not.toHaveProperty("feedId");
+      expect(foldedCountParams).not.toHaveProperty("starredOnly");
+
+      const foldedListParams = vi.mocked(useEntriesInfinite).mock.calls[0]?.[0];
+      expect(foldedListParams).toEqual(expectedFoldedParams);
+      expect(foldedListParams).not.toHaveProperty("feedId");
+
+      // 主列表仍是推荐查询（带 contentType=recommended），不受折叠查询影响。
+      const mainParams = vi.mocked(useEntriesInfinite).mock.calls.at(-1)?.[0];
+      expect(mainParams?.contentType).toBe("recommended");
+    } finally {
+      selectionParamsMock.mockImplementation(() => ({}));
+    }
+  });
+
+  it("普通视图折叠页脚继续保持原作用域：带当前 contentType，不叠加只看未读", () => {
+    mockRecommended([], {
+      decided: 0,
+      total: 0,
+      candidateTotal: 0,
+      profileEmpty: false,
+      basic: false,
+    });
+    vi.mocked(useEntryCount).mockClear();
+    vi.mocked(useEntriesInfinite).mockClear();
+    const selectionParamsMock = vi.mocked(selectionToParams);
+    selectionParamsMock.mockReturnValue({ contentType: "article" });
+
+    try {
+      render(<EntryList {...defaultProps} contentType="article" unreadOnly />);
+
+      const foldedCountParams = vi.mocked(useEntryCount).mock.calls[0]?.[0];
+      expect(foldedCountParams).toEqual({
+        contentType: "article",
+        unreadOnly: false,
+        foldedOnly: true,
+      });
+      const foldedListParams = vi.mocked(useEntriesInfinite).mock.calls[0]?.[0];
+      expect(foldedListParams).toEqual({
+        contentType: "article",
+        unreadOnly: false,
+        foldedOnly: true,
+      });
+    } finally {
+      selectionParamsMock.mockImplementation(() => ({}));
+    }
+  });
+
+  it("标题旁的动态说明：画像为空→学习中；已配但未判定→判定中；已判定→已判定 x/y", () => {
+    mockRecommended([], {
+      decided: 0,
+      total: 0,
+      candidateTotal: 0,
+      profileEmpty: true,
+      basic: true,
+    });
+    const view = render(
+      <EntryList {...defaultProps} contentType="recommended" />,
+    );
+    expect(headerProps().hint).toBe("recommended.hint_learning");
+
+    mockRecommended([], {
+      decided: 0,
+      total: 5,
+      candidateTotal: 5,
+      profileEmpty: false,
+      basic: false,
+    });
+    view.rerender(<EntryList {...defaultProps} contentType="recommended" />);
+    expect(headerProps().hint).toBe("recommended.hint_judging");
+
+    mockRecommended([], {
+      decided: 3,
+      total: 5,
+      candidateTotal: 9,
+      profileEmpty: false,
+      basic: false,
+    });
+    view.rerender(<EntryList {...defaultProps} contentType="recommended" />);
+    expect(headerProps().hint).toBe("recommended.hint_ranked");
   });
 });

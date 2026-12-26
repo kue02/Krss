@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONTENT_TYPE_ORDER, contentTypeMeta } from "./content-type-meta";
+import { CONTENT_TYPE_ORDER, contentTypeMeta, recommendedMeta } from "./content-type-meta";
 
 /**
  * 用户第十一批 11-6：订阅右键的「更改类型」要显示视图图标。
@@ -7,12 +7,13 @@ import { CONTENT_TYPE_ORDER, contentTypeMeta } from "./content-type-meta";
  * 四种内容类型都要有图标与文案键，且图标互不相同（同一个类型在两处长得不一样就白抽了）。
  */
 describe("contentTypeMeta", () => {
-  it("五种内容类型齐全，顺序固定（文章 → 社交媒体 → 图片 → 视频 → 通知）", () => {
+  it("六种内容类型齐全，顺序固定（文章 → 社交媒体 → 图片 → 视频 → 播客 → 通知）", () => {
     expect(CONTENT_TYPE_ORDER).toEqual([
       "article",
       "social",
       "picture",
       "video",
+      "podcast",
       "notification",
     ]);
     for (const type of CONTENT_TYPE_ORDER) {
@@ -31,5 +32,17 @@ describe("contentTypeMeta", () => {
   it("图标互不相同（否则两处显示会混）", () => {
     const icons = CONTENT_TYPE_ORDER.map((type) => contentTypeMeta[type].icon);
     expect(new Set(icons).size).toBe(icons.length);
+  });
+});
+
+describe("recommendedMeta", () => {
+  it("推荐不是订阅类型：不在 CONTENT_TYPE_ORDER 内", () => {
+    expect(CONTENT_TYPE_ORDER).not.toContain("recommended");
+  });
+
+  it("有独立图标与文案键", () => {
+    expect(recommendedMeta.type).toBe("recommended");
+    expect(typeof recommendedMeta.icon).not.toBe("undefined");
+    expect(recommendedMeta.labelKey).toBe("content_type.recommended");
   });
 });

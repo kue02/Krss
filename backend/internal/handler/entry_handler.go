@@ -21,6 +21,9 @@ type EntryHandler struct {
 	service            service.EntryService
 	readabilityService service.ReadabilityService
 	qualityScorer      service.QualityAutoScorer
+	recommend          service.RecommendService
+	// profileLearner 自动画像归纳器：进入推荐视图且无画像时后台触发一次；可空。
+	profileLearner service.ProfileLearner
 }
 
 func NewEntryHandler(service service.EntryService, readabilityService service.ReadabilityService, qualityScorer ...service.QualityAutoScorer) *EntryHandler {
@@ -28,6 +31,18 @@ func NewEntryHandler(service service.EntryService, readabilityService service.Re
 	if len(qualityScorer) > 0 {
 		h.qualityScorer = qualityScorer[0]
 	}
+	return h
+}
+
+// WithRecommend 装配推荐视图服务（contentType=recommended 的列表/计数分支用）。
+func (h *EntryHandler) WithRecommend(recommend service.RecommendService) *EntryHandler {
+	h.recommend = recommend
+	return h
+}
+
+// WithProfileLearner 装配自动画像归纳器（推荐视图无画像但有信号时后台触发一次）。
+func (h *EntryHandler) WithProfileLearner(learner service.ProfileLearner) *EntryHandler {
+	h.profileLearner = learner
 	return h
 }
 
@@ -41,6 +56,11 @@ func (h *EntryHandler) RegisterRoutes(g *echo.Group) {
 	g.PATCH("/entries/:id/read", h.UpdateReadStatus)
 	g.PATCH("/entries/:id/starred", h.UpdateStarredStatus)
 	g.POST("/entries/:id/unmute", h.Unmute)
+	// 推荐视图 v1 · 阅读反馈信号：打开 / 读完 / 感兴趣 / 不感兴趣（可撤销；后两者 true 时同时标已读）。
+	g.POST("/entries/:id/open", h.MarkOpened)
+	g.POST("/entries/:id/read-complete", h.MarkReadComplete)
+	g.POST("/entries/:id/interested", h.MarkInterested)
+	g.POST("/entries/:id/not-interested", h.MarkNotInterested)
 	g.POST("/entries/:id/fetch-readable", h.FetchReadable)
 	g.POST("/entries/:id/quality/rescore", h.RescoreQuality)
 	g.GET("/entries/:id/original-site", h.OriginalSite)
@@ -49,6 +69,9 @@ func (h *EntryHandler) RegisterRoutes(g *echo.Group) {
 	g.DELETE("/entries/cache", h.ClearEntryCache)
 	g.GET("/unread-counts", h.GetUnreadCounts)
 	g.GET("/starred-count", h.GetStarredCount)
+	// 音频播客（issue #13）：收听进度（列表进度条 + 断点续播）。
+	g.GET("/podcast/progress", h.ListPodcastProgress)
+	g.PUT("/podcast/progress/:entryId", h.SavePodcastProgress)
 	// 智能文件夹：展开「保存筛选视图」时取该视图当前匹配到的订阅列表（动态聚合）。
 	g.GET("/views/:id/matched-feeds", h.ViewMatchedFeeds)
 }
@@ -66,12 +89,25 @@ type entryResponse struct {
 	Read            bool    `json:"read"`
 	Starred         bool    `json:"starred"`
 	// Muted 条目是被过滤规则静音的（列表默认隐藏，可在「已静音」里回看）。
-	Muted    bool    `json:"muted"`
-	FilterID *string `json:"filterId,omitempty"`
+	Muted  bool `json:"muted"`
+	Folded bool `json:"folded"`
+	// 阅读反馈信号（推荐视图 v1）：感兴趣 / 不感兴趣 / 读完 / 最近打开时间 / 累计打开次数。
+	Interested    bool    `json:"interested"`
+	NotInterested bool    `json:"notInterested"`
+	ReadCompleted bool    `json:"readCompleted"`
+	OpenedAt      *string `json:"openedAt,omitempty"`
+	OpenCount     int     `json:"openCount"`
+	FilterID      *string `json:"filterId,omitempty"`
 	// AutoTranslate / AutoSummary：规则动作 translate/summarize 打的条目级标记 ——
 	// 打开这条时自动翻译 / 自动摘要（前端与订阅级、全局设置取「或」）。
-	AutoTranslate bool   `json:"autoTranslate"`
-	AutoSummary   bool   `json:"autoSummary"`
+	AutoTranslate bool `json:"autoTranslate"`
+	AutoSummary   bool `json:"autoSummary"`
+	// 播客/音频媒体（issue #13）：RSS enclosure 与时长，普通文章条目为空。
+	EnclosureURL    *string `json:"enclosureUrl,omitempty"`
+	EnclosureType   *string `json:"enclosureType,omitempty"`
+	DurationSeconds *int    `json:"durationSeconds,omitempty"`
+	// HasTranscript：该播客单集在 RSS 里声明了 <podcast:transcript>（列表字幕角标）。
+	HasTranscript bool   `json:"hasTranscript,omitempty"`
 	CreatedAt     string `json:"createdAt"`
 	UpdatedAt     string `json:"updatedAt"`
 	// Snippet 仅搜索结果里出现：命中关键词的正文片段（search 接口用）。
@@ -91,6 +127,31 @@ type entryListResponse struct {
 
 type entryCountResponse struct {
 	Count int `json:"count"`
+	// FeedCounts 仅推荐视图计数返回：当前推荐范围内各订阅的条数（第一栏只列参与推荐的订阅）。
+	FeedCounts map[string]int `json:"feedCounts,omitempty"`
+}
+
+// recommendEntryResponse 推荐列表条目：基础条目字段 + 挂载在该条目上的理由。
+type recommendEntryResponse struct {
+	entryResponse
+	Reasons []service.RecommendReason `json:"reasons,omitempty"`
+}
+
+// recommendMeta 推荐视图顶层画像/打分元信息（仅 recommended 响应输出）。
+type recommendMeta struct {
+	Decided        int  `json:"decided"`
+	CandidateTotal int  `json:"candidateTotal"`
+	Total          int  `json:"total"`
+	ProfileEmpty   bool `json:"profileEmpty"`
+	Basic          bool `json:"basic"`
+}
+
+// recommendListResponse 推荐列表响应：非 recommended 响应不输出 recommendation 字段。
+type recommendListResponse struct {
+	Entries        []recommendEntryResponse `json:"entries"`
+	HasMore        bool                     `json:"hasMore"`
+	Total          int                      `json:"total"`
+	Recommendation *recommendMeta           `json:"recommendation,omitempty"`
 }
 
 type updateReadRequest struct {
@@ -104,6 +165,33 @@ type updateManyReadRequest struct {
 
 type updateStarredRequest struct {
 	Starred bool `json:"starred"`
+}
+
+// notInterestedRequest 「不感兴趣」入参；value 为指针，缺字段时判 400。
+type notInterestedRequest struct {
+	Value *bool `json:"value"`
+}
+
+type openEntryResponse struct {
+	EntryID   string `json:"entryId"`
+	OpenCount int    `json:"openCount"`
+	OpenedAt  string `json:"openedAt"`
+}
+
+type readCompleteResponse struct {
+	EntryID       string `json:"entryId"`
+	ReadCompleted bool   `json:"readCompleted"`
+	Read          bool   `json:"read"`
+}
+
+type notInterestedResponse struct {
+	EntryID       string `json:"entryId"`
+	NotInterested bool   `json:"notInterested"`
+}
+
+type interestedResponse struct {
+	EntryID    string `json:"entryId"`
+	Interested bool   `json:"interested"`
 }
 
 type starredCountResponse struct {
@@ -240,6 +328,13 @@ func parseBoolQuery(raw string) bool {
 	}
 }
 
+// isFoldedOnlyQuery 判断是否请求「只看规则折叠条目」（兼容早期 folded=1/true 写法）。
+func isFoldedOnlyQuery(c echo.Context) bool {
+	return c.QueryParam("foldedOnly") == "true" ||
+		c.QueryParam("folded") == "1" ||
+		c.QueryParam("folded") == "true"
+}
+
 // List returns a list of entries.
 // @Summary List entries
 // @Description Get a list of entries with optional filters and pagination
@@ -247,17 +342,28 @@ func parseBoolQuery(raw string) bool {
 // @Produce json
 // @Param feedId query int false "Filter by feed ID"
 // @Param folderId query int false "Filter by folder ID"
-// @Param contentType query string false "Filter by content type (article, picture, video, notification, social)"
-// @Param unreadOnly query bool false "Only return unread entries"
+// @Param contentType query string false "Filter by content type (article, picture, video, notification, social, podcast)"
+// @Param unreadOnly query bool false "Only return unread entries (for recommended: false returns all 7-day entries)"
 // @Param starredOnly query bool false "Only return starred entries"
 // @Param includeMuted query bool false "Include entries muted by filter rules"
 // @Param mutedOnly query bool false "Only return entries muted by filter rules"
+// @Param foldedOnly query bool false "Only return entries folded by filter rules (for recommended: 7-day recommended-scope folded entries)"
 // @Param limit query int false "Limit the number of entries (default 50)"
 // @Param offset query int false "Offset for pagination"
 // @Success 200 {object} entryListResponse
 // @Failure 400 {object} errorResponse
 // @Router /entries [get]
 func (h *EntryHandler) List(c echo.Context) error {
+	// 推荐视图 v1：contentType=recommended 走独立推荐服务；feedId/folderId 用于第一栏选中订阅/文件夹时
+	// 在推荐候选内做范围过滤（folderId 覆盖整棵子树），其余筛选（starredOnly 等）不参与。
+	// 折叠页脚（foldedOnly=true）走「推荐候选被规则折叠」专用查询（7 天窗、排除静音/已反馈）。
+	if strings.TrimSpace(c.QueryParam("contentType")) == "recommended" {
+		if isFoldedOnlyQuery(c) {
+			return h.listRecommendedFolded(c)
+		}
+		return h.listRecommended(c)
+	}
+
 	params := service.EntryListParams{
 		Limit:  50,
 		Offset: 0,
@@ -289,7 +395,7 @@ func (h *EntryHandler) List(c echo.Context) error {
 	}
 
 	if raw := c.QueryParam("contentType"); raw != "" {
-		if raw != "article" && raw != "picture" && raw != "notification" && raw != "social" && raw != "video" {
+		if !isValidContentType(raw) {
 			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
 		}
 		params.ContentType = &raw
@@ -314,6 +420,10 @@ func (h *EntryHandler) List(c echo.Context) error {
 	if c.QueryParam("mutedOnly") == "true" {
 		params.MutedOnly = true
 		params.IncludeMuted = true
+	}
+	// 被规则折叠的条目默认隐藏；foldedOnly 只看折叠的（列表底部「查看折叠」展开）
+	if isFoldedOnlyQuery(c) {
+		params.FoldedOnly = true
 	}
 
 	if raw := c.QueryParam("limit"); raw != "" {
@@ -357,6 +467,112 @@ func (h *EntryHandler) List(c echo.Context) error {
 	return c.JSON(http.StatusOK, response)
 }
 
+// parseRecommendPaging 解析推荐列表分页参数：limit 默认 50、最多 100；offset >= 0。
+func parseRecommendPaging(c echo.Context) (limit, offset int) {
+	limit = 50
+	if raw := c.QueryParam("limit"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 && parsed <= 100 {
+			limit = parsed
+		}
+	}
+	offset = 0
+	if raw := c.QueryParam("offset"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 {
+			offset = parsed
+		}
+	}
+	return limit, offset
+}
+
+// parseRecommendQuery 解析推荐列表/计数的查询条件：unreadOnly + 可选的 feedId / folderId（第一栏范围）。
+func parseRecommendQuery(c echo.Context) (service.RecommendQuery, error) {
+	query := service.RecommendQuery{
+		UnreadOnly: parseBoolQuery(c.QueryParam("unreadOnly")),
+	}
+	if raw := c.QueryParam("feedId"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return query, errors.New("invalid feedId")
+		}
+		query.FeedID = &id
+	}
+	if raw := c.QueryParam("folderId"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return query, errors.New("invalid folderId")
+		}
+		query.FolderID = &id
+	}
+	return query, nil
+}
+
+// listRecommended 推荐视图列表：limit 默认 50、最多 100；返回挂载理由的条目 + 顶层推荐元信息。
+func (h *EntryHandler) listRecommended(c echo.Context) error {
+	if h.recommend == nil {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend service unavailable"})
+	}
+	query, queryErr := parseRecommendQuery(c)
+	if queryErr != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: queryErr.Error()})
+	}
+	limit, offset := parseRecommendPaging(c)
+
+	result, err := h.recommend.ListRecommended(c.Request().Context(), limit, offset, query)
+	if err != nil {
+		logger.Error("recommend list failed", "module", "handler", "action", "list", "resource", "entry", "result", "failed", "error", err)
+		return writeServiceError(c, err)
+	}
+
+	entries := make([]recommendEntryResponse, len(result.Entries))
+	for i, e := range result.Entries {
+		entries[i] = recommendEntryResponse{
+			entryResponse: toEntryResponse(e),
+			Reasons:       result.Reasons[e.ID],
+		}
+	}
+
+	if h.profileLearner != nil {
+		// 进入推荐视图时做一次自动学习检查：无画像但有信号 / 超过 24h 且有新信号会自动重学（内部有 in-flight / 冷却去重）。
+		h.profileLearner.TriggerLearnIfNeeded(c.Request().Context())
+	}
+
+	return c.JSON(http.StatusOK, recommendListResponse{
+		Entries: entries,
+		HasMore: offset+len(result.Entries) < result.Total,
+		Total:   result.Total,
+		Recommendation: &recommendMeta{
+			Decided:        result.Decided,
+			CandidateTotal: result.CandidateTotal,
+			Total:          result.Total,
+			ProfileEmpty:   result.ProfileEmpty,
+			Basic:          result.Basic,
+		},
+	})
+}
+
+// listRecommendedFolded 推荐视图折叠页脚：只返回推荐候选口径（7 天窗、未静音、未标 interested/not_interested）
+// 下被自动化规则折叠的条目（folded=1，不要求 read=0）；普通 entryListResponse，不分页上限与推荐列表一致。
+func (h *EntryHandler) listRecommendedFolded(c echo.Context) error {
+	if h.recommend == nil {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend service unavailable"})
+	}
+	limit, offset := parseRecommendPaging(c)
+	result, err := h.recommend.ListRecommendedFolded(c.Request().Context(), limit, offset)
+	if err != nil {
+		logger.Error("recommend folded list failed", "module", "handler", "action", "list", "resource", "entry", "result", "failed", "error", err)
+		return writeServiceError(c, err)
+	}
+	entries := make([]entryResponse, len(result.Entries))
+	for i, e := range result.Entries {
+		entries[i] = toEntryResponse(e)
+	}
+	return c.JSON(http.StatusOK, entryListResponse{
+		Entries: entries,
+		HasMore: offset+len(result.Entries) < result.Total,
+		Total:   result.Total,
+	})
+}
+
 // Count returns the total number of entries matching the same filters as List.
 // @Summary Count entries
 // @Description Get the total number of entries matching the list filters (no pagination).
@@ -366,16 +582,47 @@ func (h *EntryHandler) List(c echo.Context) error {
 // @Param folderId query int false "Folder ID"
 // @Param viewId query int false "Saved view ID"
 // @Param contentType query string false "Content type"
-// @Param unreadOnly query bool false "Unread only"
+// @Param unreadOnly query bool false "Unread only (for recommended: false returns all 7-day entries)"
 // @Param starredOnly query bool false "Starred only"
 // @Param hasThumbnail query bool false "Has thumbnail"
 // @Param includeMuted query bool false "Include muted"
 // @Param mutedOnly query bool false "Muted only"
+// @Param foldedOnly query bool false "Folded only (for recommended: 7-day recommended-scope folded entries)"
 // @Success 200 {object} entryCountResponse
 // @Failure 400 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Router /entries/count [get]
 func (h *EntryHandler) Count(c echo.Context) error {
+	// 推荐视图 v1：候选总数走独立推荐服务（切换器角标用）。
+	// 折叠页脚（foldedOnly=true）走「推荐候选被规则折叠」专用计数，与列表同口径。
+	if strings.TrimSpace(c.QueryParam("contentType")) == "recommended" {
+		if h.recommend == nil {
+			return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend service unavailable"})
+		}
+		if isFoldedOnlyQuery(c) {
+			total, err := h.recommend.CountRecommendedFolded(c.Request().Context())
+			if err != nil {
+				logger.Error("recommend folded count failed", "module", "handler", "action", "count", "resource", "entry", "result", "failed", "error", err)
+				return writeServiceError(c, err)
+			}
+			return c.JSON(http.StatusOK, entryCountResponse{Count: total})
+		}
+		query, queryErr := parseRecommendQuery(c)
+		if queryErr != nil {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: queryErr.Error()})
+		}
+		result, err := h.recommend.CountRecommended(c.Request().Context(), query)
+		if err != nil {
+			logger.Error("recommend count failed", "module", "handler", "action", "count", "resource", "entry", "result", "failed", "error", err)
+			return writeServiceError(c, err)
+		}
+		feedCounts := make(map[string]int, len(result.FeedCounts))
+		for feedID, count := range result.FeedCounts {
+			feedCounts[strconv.FormatInt(feedID, 10)] = count
+		}
+		return c.JSON(http.StatusOK, entryCountResponse{Count: result.Total, FeedCounts: feedCounts})
+	}
+
 	params := service.EntryListParams{}
 	if raw := c.QueryParam("feedId"); raw != "" {
 		id, err := strconv.ParseInt(raw, 10, 64)
@@ -399,7 +646,7 @@ func (h *EntryHandler) Count(c echo.Context) error {
 		params.ViewID = &id
 	}
 	if raw := c.QueryParam("contentType"); raw != "" {
-		if raw != "article" && raw != "picture" && raw != "notification" && raw != "social" && raw != "video" {
+		if !isValidContentType(raw) {
 			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
 		}
 		params.ContentType = &raw
@@ -419,6 +666,10 @@ func (h *EntryHandler) Count(c echo.Context) error {
 	if c.QueryParam("mutedOnly") == "true" {
 		params.MutedOnly = true
 		params.IncludeMuted = true
+	}
+	// 被规则折叠的条目默认隐藏；foldedOnly 只看折叠的（列表底部「查看折叠」展开）
+	if isFoldedOnlyQuery(c) {
+		params.FoldedOnly = true
 	}
 	total, err := h.service.Count(c.Request().Context(), params)
 	if err != nil {
@@ -642,11 +893,11 @@ func (h *EntryHandler) MarkAllAsRead(c echo.Context) error {
 		folderID = &id
 	}
 
-	// Validate contentType if provided
+	// Validate contentType if provided；推荐视图是混排内置视图，按推荐候选口径标已读。
 	var contentType *string
 	if req.ContentType != nil {
 		ct := *req.ContentType
-		if ct != "article" && ct != "picture" && ct != "notification" && ct != "social" && ct != "video" {
+		if ct != "recommended" && !isValidContentType(ct) {
 			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
 		}
 		contentType = &ct
@@ -754,6 +1005,121 @@ func (h *EntryHandler) Unmute(c echo.Context) error {
 	return c.NoContent(http.StatusNoContent)
 }
 
+// MarkOpened 记录一次详情打开：open_count 累加、opened_at 刷新（每次调用累加计数，幂等语义）。
+// @Summary Mark entry opened
+// @Description Record an entry detail open (increments open_count, refreshes opened_at)
+// @Tags entries
+// @Produce json
+// @Param id path int true "Entry ID"
+// @Success 200 {object} openEntryResponse
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Router /entries/{id}/open [post]
+func (h *EntryHandler) MarkOpened(c echo.Context) error {
+	id, err := parseIDParam(c, "id")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid id"})
+	}
+	openCount, openedAt, err := h.service.MarkOpened(c.Request().Context(), id)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	openedAtStr := ""
+	if !openedAt.IsZero() {
+		openedAtStr = openedAt.UTC().Format(time.RFC3339)
+	}
+	return c.JSON(http.StatusOK, openEntryResponse{
+		EntryID:   strconv.FormatInt(id, 10),
+		OpenCount: openCount,
+		OpenedAt:  openedAtStr,
+	})
+}
+
+// MarkReadComplete 标记读完（同时标已读，幂等）。
+// @Summary Mark entry read completed
+// @Description Mark an entry as read-completed (also marks it read; idempotent)
+// @Tags entries
+// @Produce json
+// @Param id path int true "Entry ID"
+// @Success 200 {object} readCompleteResponse
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Router /entries/{id}/read-complete [post]
+func (h *EntryHandler) MarkReadComplete(c echo.Context) error {
+	id, err := parseIDParam(c, "id")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid id"})
+	}
+	if err := h.service.MarkReadComplete(c.Request().Context(), id); err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, readCompleteResponse{
+		EntryID:       strconv.FormatInt(id, 10),
+		ReadCompleted: true,
+		Read:          true,
+	})
+}
+
+// MarkInterested 置/清「感兴趣」（true 同时标已读、清不感兴趣；false 仅撤销）。
+// @Summary Toggle interested flag
+// @Description Set/clear the interested flag; true also marks the entry read and clears not-interested; false only clears the flag.
+// @Tags entries
+// @Accept json
+// @Produce json
+// @Param id path int true "Entry ID"
+// @Param request body notInterestedRequest true "Interested value"
+// @Success 200 {object} interestedResponse
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Router /entries/{id}/interested [post]
+func (h *EntryHandler) MarkInterested(c echo.Context) error {
+	id, err := parseIDParam(c, "id")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid id"})
+	}
+	var req notInterestedRequest
+	if err := c.Bind(&req); err != nil || req.Value == nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "value is required"})
+	}
+	if err := h.service.MarkInterested(c.Request().Context(), id, *req.Value); err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, interestedResponse{
+		EntryID:    strconv.FormatInt(id, 10),
+		Interested: *req.Value,
+	})
+}
+
+// MarkNotInterested 置/清「不感兴趣」（true 同时标已读、清感兴趣；false 仅撤销）。
+// @Summary Toggle not-interested flag
+// @Description Set/clear the not-interested flag; true also marks the entry read and clears interested; false only clears the flag.
+// @Tags entries
+// @Accept json
+// @Produce json
+// @Param id path int true "Entry ID"
+// @Param request body notInterestedRequest true "Not-interested value"
+// @Success 200 {object} notInterestedResponse
+// @Failure 400 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Router /entries/{id}/not-interested [post]
+func (h *EntryHandler) MarkNotInterested(c echo.Context) error {
+	id, err := parseIDParam(c, "id")
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid id"})
+	}
+	var req notInterestedRequest
+	if err := c.Bind(&req); err != nil || req.Value == nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "value is required"})
+	}
+	if err := h.service.MarkNotInterested(c.Request().Context(), id, *req.Value); err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, notInterestedResponse{
+		EntryID:       strconv.FormatInt(id, 10),
+		NotInterested: *req.Value,
+	})
+}
+
 // GetStarredCount returns the count of starred entries.
 // @Summary Get starred count
 // @Description Get the total count of starred entries
@@ -791,7 +1157,7 @@ func (h *EntryHandler) ViewMatchedFeeds(c echo.Context) error {
 
 	var contentType *string
 	if raw := c.QueryParam("contentType"); raw != "" {
-		if raw != "article" && raw != "picture" && raw != "notification" && raw != "social" && raw != "video" {
+		if !isValidContentType(raw) {
 			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
 		}
 		contentType = &raw
@@ -865,9 +1231,18 @@ func toEntryResponse(e model.Entry) entryResponse {
 		Read:            e.Read,
 		Starred:         e.Starred,
 		Muted:           e.Muted,
+		Folded:          e.Folded,
+		Interested:      e.Interested,
+		NotInterested:   e.NotInterested,
+		ReadCompleted:   e.ReadCompleted,
+		OpenCount:       e.OpenCount,
 		FilterID:        idPtrToString(e.FilterID),
 		AutoTranslate:   e.AutoTranslate,
 		AutoSummary:     e.AutoSummary,
+		EnclosureURL:    e.EnclosureURL,
+		EnclosureType:   e.EnclosureType,
+		DurationSeconds: e.DurationSeconds,
+		HasTranscript:   e.HasTranscript,
 		CreatedAt:       e.CreatedAt.UTC().Format(time.RFC3339),
 		UpdatedAt:       e.UpdatedAt.UTC().Format(time.RFC3339),
 	}
@@ -876,6 +1251,83 @@ func toEntryResponse(e model.Entry) entryResponse {
 		formatted := e.PublishedAt.UTC().Format(time.RFC3339)
 		resp.PublishedAt = &formatted
 	}
+	if e.OpenedAt != nil {
+		opened := e.OpenedAt.UTC().Format(time.RFC3339)
+		resp.OpenedAt = &opened
+	}
 
 	return resp
+}
+
+type podcastProgressItem struct {
+	EntryID   string  `json:"entryId"`
+	Position  float64 `json:"position"`
+	Duration  float64 `json:"duration"`
+	UpdatedAt string  `json:"updatedAt"`
+}
+
+type podcastProgressResponse struct {
+	Progress map[string]podcastProgressItem `json:"progress"`
+}
+
+type savePodcastProgressRequest struct {
+	Position float64 `json:"position"`
+	Duration float64 `json:"duration"`
+}
+
+// ListPodcastProgress godoc
+// @Summary List podcast playback progress
+// @Description Get playback progress for all podcast episodes (seconds)
+// @Tags entries
+// @Produce json
+// @Success 200 {object} podcastProgressResponse
+// @Failure 500 {object} errorResponse
+// @Router /podcast/progress [get]
+func (h *EntryHandler) ListPodcastProgress(c echo.Context) error {
+	items, err := h.service.ListPodcastProgress(c.Request().Context())
+	if err != nil {
+		logger.Error("podcast progress list failed", "module", "handler", "action", "list", "resource", "podcast", "result", "failed", "error", err)
+		return writeServiceError(c, err)
+	}
+	resp := podcastProgressResponse{Progress: make(map[string]podcastProgressItem, len(items))}
+	for _, item := range items {
+		id := idToString(item.EntryID)
+		resp.Progress[id] = podcastProgressItem{
+			EntryID:   id,
+			Position:  item.Position,
+			Duration:  item.Duration,
+			UpdatedAt: item.UpdatedAt.UTC().Format(time.RFC3339),
+		}
+	}
+	return c.JSON(http.StatusOK, resp)
+}
+
+// SavePodcastProgress godoc
+// @Summary Save podcast playback progress
+// @Description Upsert playback progress for a podcast episode (seconds)
+// @Tags entries
+// @Accept json
+// @Produce json
+// @Param entryId path int true "Entry ID"
+// @Param body body savePodcastProgressRequest true "Playback position and duration"
+// @Success 204 "No Content"
+// @Failure 400 {object} errorResponse
+// @Router /podcast/progress/{entryId} [put]
+func (h *EntryHandler) SavePodcastProgress(c echo.Context) error {
+	entryID, err := parseIDParam(c, "entryId")
+	if err != nil || entryID <= 0 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid entryId"})
+	}
+	var req savePodcastProgressRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+	if err := h.service.SavePodcastProgress(c.Request().Context(), entryID, req.Position, req.Duration); err != nil {
+		if errors.Is(err, service.ErrInvalid) {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid progress"})
+		}
+		logger.Error("podcast progress save failed", "module", "handler", "action", "update", "resource", "podcast", "result", "failed", "entry_id", entryID, "error", err)
+		return writeServiceError(c, err)
+	}
+	return c.NoContent(http.StatusNoContent)
 }

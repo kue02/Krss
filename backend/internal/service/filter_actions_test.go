@@ -41,6 +41,14 @@ func (f *fakeAI) Complete(_ context.Context, _ string, _ string) (string, error)
 
 func (f *fakeAI) ModelName(context.Context) string { return f.model }
 
+func (f *fakeAI) JudgeIntent(_ context.Context, _ string, _ string, _ string) (bool, float64, error) {
+	f.calls++
+	if f.err != nil {
+		return false, 0, f.err
+	}
+	return false, 0, nil
+}
+
 type fakeWebhook struct {
 	mu      sync.Mutex
 	status  int

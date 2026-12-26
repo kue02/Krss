@@ -461,6 +461,11 @@ func (s *PluginNetService) Fetch(ctx context.Context, pluginID string, req Plugi
 	if err != nil {
 		return out, fmt.Errorf("%w: %v", ErrPluginNetFetchFailed, err)
 	}
+	// 日志：action=fetch / host / status / 耗时；不打印 cookie 等敏感头。
+	logger.Info("plugin net fetch",
+		"module", "service", "action", "fetch", "resource", "plugin-net",
+		"plugin", pluginID, "host", parsed.Hostname(), "status", resp.StatusCode,
+		"elapsed_ms", time.Since(start).Milliseconds())
 	truncated := false
 	if int64(len(payload)) > s.maxBytes {
 		if wantBase64 {

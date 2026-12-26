@@ -49,6 +49,10 @@ type FilterWriteParams struct {
 	ScopeID   *int64 `json:"scopeId"`
 	// ScopeIDs 多选订阅（scope_type=feed；空 = 用 ScopeID 的单个）。用户 11-16：规则范围里订阅可多选。
 	ScopeIDs []int64 `json:"scopeIds"`
+	// ScopeView 内容类型视图范围（scope_type=view）：内置内容类型 key（article/picture/...）或 plugin:<plugin>:<id>。
+	ScopeView string `json:"scopeView"`
+	// EntryIDs 预览专用：非空时只评测这些条目（不扫描订阅列表），最多 previewSelectedMaxEntries 条。
+	EntryIDs []int64 `json:"entryIds,omitempty"`
 	// ContentTypes 视图只在哪些内容类型下显示（空 = 都显示）。用户 11-5。
 	ContentTypes []string `json:"contentTypes"`
 	// Icon 视图自定义图标：`builtin:<key>` / `emoji:<字符>` / `data:image/...`（用户 11-5）。
@@ -64,6 +68,11 @@ type FilterPreviewItem struct {
 	FeedTitle   string              `json:"feedTitle"`
 	PublishedAt *time.Time          `json:"publishedAt"`
 	Actions     model.FilterActions `json:"actions"`
+	// MatchedConditions 这条命中的条件（逐条命中原因；keepOnly 未命中被静音的条目为空）。
+	MatchedConditions []model.FilterCondition `json:"matchedConditions,omitempty"`
+	// Matched / InScope 手动选条目预览的逐条结果：是否命中（会执行动作）与是否在规则范围内。
+	Matched bool `json:"matched"`
+	InScope bool `json:"inScope"`
 }
 
 // FilterPreviewResult 干跑结果：扫了多少条、命中哪些、各动作会影响多少条。
@@ -71,13 +80,20 @@ type FilterPreviewResult struct {
 	Scanned       int `json:"scanned"`
 	MatchedCount  int `json:"matchedCount"`
 	MuteCount     int `json:"muteCount"`
+	FoldCount     int `json:"foldCount"`
 	MarkReadCount int `json:"markReadCount"`
 	StarCount     int `json:"starCount"`
-	// AIChecked / AISkipped：这次预览里 AI 条件是「吃了缓存判定」还是「没判成」（预览绝不新发起模型调用）
-	AIChecked     int                 `json:"aiChecked"`
-	AISkipped     int                 `json:"aiSkipped"`
-	AISkipReasons []string            `json:"aiSkipReasons"`
+	// AI 条件的预览口径：预览会真正发起 Jev 判定（一次最多新判 previewAIJudgeMaxCalls 条样本），
+	// 判成的进缓存、再点秒出；这里把样本统计与未判原因摊开给界面。
+	AISampleTotal int                 `json:"aiSampleTotal"`
+	AIJudged      int                 `json:"aiJudged"`
+	AINew         int                 `json:"aiNew"`
+	AICached      int                 `json:"aiCached"`
+	AIUnjudged    int                 `json:"aiUnjudged"`
+	AISkipReasons []string            `json:"aiSkipReasons,omitempty"`
 	Matched       []FilterPreviewItem `json:"matched"`
+	// Results 手动选择条目预览时按所选顺序返回逐条结果（含未命中）；订阅扫描预览为空。
+	Results []FilterPreviewItem `json:"results,omitempty"`
 }
 
 // EntryContext 一条条目在求值时可用的全部事实。
@@ -105,9 +121,9 @@ type EntryContext struct {
 	AIIsClickbait bool
 }
 
-// AIVerdictFunc 由调用方注入的 AI 判定：返回 (是否相关, 这次到底判没判成)。
-// nil 或 ok=false 都按「不命中」处理 —— 引擎不猜。
-type AIVerdictFunc func(entry EntryContext, question string) (bool, bool)
+// AIVerdictFunc 由调用方注入的 AI 判定：field 区分 relevance / intent，value 是主题或意图句。
+// 返回 (是否命中, 这次到底判没判成)。nil 或 ok=false 都按「不命中」处理 —— 引擎不猜。
+type AIVerdictFunc func(entry EntryContext, field, value string) (bool, bool)
 
 type FilterService interface {
 	List(ctx context.Context) ([]model.Filter, error)
@@ -115,6 +131,9 @@ type FilterService interface {
 	Update(ctx context.Context, id int64, params FilterWriteParams) (model.Filter, error)
 	Delete(ctx context.Context, id int64, revert bool) (int64, error)
 	Preview(ctx context.Context, params FilterWriteParams, limit int) (FilterPreviewResult, error)
+	// ClearAIJudgements 清空 AI 条件判定缓存（entry_ai_judgements：intent / ai_relevance），返回清掉条数。
+	// 范围只有预览用的 AI 条件判定缓存，不含阅读判定缓存 entry_ai_decision。
+	ClearAIJudgements(ctx context.Context) (int64, error)
 	// CountViewMatches 数每条「视图」（filters.kind = view）当前命中的条目数 —— 侧栏「收藏 / 视图」的数量角标用。
 	// contentType 非 nil 时只数该内容类型（与列表跟进当前内容类型的行为一致）。
 	CountViewMatches(ctx context.Context, contentType *string) (map[int64]int, error)
@@ -192,14 +211,20 @@ func (s *filterService) Create(ctx context.Context, params FilterWriteParams) (m
 	if err := ValidateFilterParams(params); err != nil {
 		return model.Filter{}, err
 	}
+	kind := normalizeKind(params.Kind)
+	if err := s.validateFilterScope(params); err != nil {
+		return model.Filter{}, err
+	}
+	scopeID, scopeIDs, scopeView := normalizeFilterScope(params)
 	filter := model.Filter{
 		Name:         strings.TrimSpace(params.Name),
 		Enabled:      true,
 		Position:     0,
-		Kind:         normalizeKind(params.Kind),
+		Kind:         kind,
 		ScopeType:    params.ScopeType,
-		ScopeID:      params.ScopeID,
-		ScopeIDs:     normalizeScopeIDs(params.ScopeIDs),
+		ScopeID:      scopeID,
+		ScopeIDs:     scopeIDs,
+		ScopeView:    scopeView,
 		ContentTypes: normalizeViewContentTypes(params.ContentTypes),
 		Icon:         normalizeViewIcon(params.Kind, params.Icon),
 		Conditions:   params.Conditions,
@@ -236,14 +261,20 @@ func (s *filterService) Update(ctx context.Context, id int64, params FilterWrite
 	if err != nil {
 		return model.Filter{}, ErrFilterNotFound
 	}
+	newKind := normalizeKind(params.Kind)
+	if err := s.validateFilterScope(params); err != nil {
+		return model.Filter{}, err
+	}
+	scopeID, scopeIDs, scopeView := normalizeFilterScope(params)
 	current.Name = strings.TrimSpace(params.Name)
-	current.Kind = normalizeKind(params.Kind)
+	current.Kind = newKind
 	current.ScopeType = params.ScopeType
 	if current.ScopeType == "" {
 		current.ScopeType = model.FilterScopeAll
 	}
-	current.ScopeID = params.ScopeID
-	current.ScopeIDs = normalizeScopeIDs(params.ScopeIDs)
+	current.ScopeID = scopeID
+	current.ScopeIDs = scopeIDs
+	current.ScopeView = scopeView
 	current.ContentTypes = normalizeViewContentTypes(params.ContentTypes)
 	current.Icon = normalizeViewIcon(params.Kind, params.Icon)
 	current.Conditions = params.Conditions
@@ -263,7 +294,7 @@ func (s *filterService) Update(ctx context.Context, id int64, params FilterWrite
 
 // contentTypeWhitelist 视图能绑的内容类型（与 handler 的参数白名单同一套语义）。
 var contentTypeWhitelist = map[string]struct{}{
-	"article": {}, "picture": {}, "notification": {}, "social": {}, "video": {},
+	"article": {}, "picture": {}, "notification": {}, "social": {}, "video": {}, "podcast": {},
 }
 
 // normalizeViewContentTypes 视图的「只在哪些内容类型下显示」：只留白名单内、去重；空 = 都显示。
@@ -311,6 +342,42 @@ func normalizeViewIcon(kind string, icon string) string {
 	default:
 		return ""
 	}
+}
+
+// filterHasAICondition 规则自身是否带 AI 条件（intent / ai_relevance）；决定是否建 aiJudgeRun。
+func filterHasAICondition(filter model.Filter) bool {
+	return hasAICondition(filter.Conditions)
+}
+
+// filterHasQualityCondition 规则自身是否带质量打分条件（ai_quality_*）。
+func filterHasQualityCondition(filter model.Filter) bool {
+	return hasQualityCondition(filter.Conditions)
+}
+
+// normalizeFilterScope 按范围类型整理落库字段：
+//   - view（内容类型视图）只存 scope_view（内置类型 key 或 plugin:<plugin>:<id>），清空旧的 scope_id/scope_ids；
+//   - all 清空三者；feed/folder 清空 scope_view，保留单选 + 多选 id。
+func normalizeFilterScope(params FilterWriteParams) (scopeID *int64, scopeIDs []int64, scopeView string) {
+	switch params.ScopeType {
+	case "", model.FilterScopeAll:
+		return nil, nil, ""
+	case model.FilterScopeView:
+		return nil, nil, strings.TrimSpace(params.ScopeView)
+	default:
+		return params.ScopeID, normalizeScopeIDs(params.ScopeIDs), ""
+	}
+}
+
+// validateFilterScope 校验内容类型视图范围：内置 key 必须合法；plugin:<plugin>:<id> 必须是启用中、
+// 声明式且 query.types 能映射到内容类型的插件视图（视图已停用/卸载时 fail-closed，拒绝保存与预览）。
+func (s *filterService) validateFilterScope(params FilterWriteParams) error {
+	if params.ScopeType != model.FilterScopeView {
+		return nil
+	}
+	if !validScopeViewKey(params.ScopeView, s.plugins) {
+		return ErrInvalidFilter
+	}
+	return nil
 }
 
 // normalizeScopeIDs 多选订阅集合：去重、丢掉非法值；空集合 = 「没多选」（回落到单个 scope_id）。
@@ -427,7 +494,7 @@ func (s *filterService) CountViewMatches(ctx context.Context, contentType *strin
 		}
 		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
 		for _, view := range views {
-			if !ScopeMatches(view, feed) {
+			if !scopeMatchesFilter(view, feed, s.plugins) {
 				continue
 			}
 			if MatchConditions(entryCtx, view.Conditions, now, nil) {
@@ -441,102 +508,173 @@ func (s *filterService) CountViewMatches(ctx context.Context, contentType *strin
 	return counts, nil
 }
 
+// ClearAIJudgements 清空 AI 条件判定缓存（intent / ai_relevance），返回删除的缓存条数。
+// 下次预览同一条件会全部重新调用模型判定（aiNew 增加、aiCached 归零）；不写规则、不改条目状态。
+func (s *filterService) ClearAIJudgements(ctx context.Context) (int64, error) {
+	n, err := s.filters.ClearAIJudgements(ctx)
+	if err != nil {
+		return 0, err
+	}
+	logger.Info("ai judgements cleared", "module", "service", "action", "clear", "resource", "entry_ai_judgements", "deleted", n)
+	return n, nil
+}
+
 func (s *filterService) Preview(ctx context.Context, params FilterWriteParams, limit int) (FilterPreviewResult, error) {
 	// 52-6：预览不要求名称（不落库），其余校验照旧
 	if err := ValidateFilterParamsBody(params); err != nil {
 		return FilterPreviewResult{}, err
 	}
+	if err := s.validateFilterScope(params); err != nil {
+		return FilterPreviewResult{}, err
+	}
+	selectedIDs := normalizePreviewEntryIDs(params.EntryIDs)
+	if len(selectedIDs) > previewSelectedMaxEntries {
+		return FilterPreviewResult{}, ErrInvalidFilter
+	}
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
+	manual := len(selectedIDs) > 0
 
 	now := time.Now()
 	result := FilterPreviewResult{Matched: make([]FilterPreviewItem, 0)}
+	if manual {
+		result.Results = make([]FilterPreviewItem, 0, len(selectedIDs))
+	}
 
 	feedByID, folderNames, err := s.loadFeedContext(ctx)
 	if err != nil {
 		return FilterPreviewResult{}, err
 	}
 
-	entries, err := s.entries.List(ctx, scopeListFilter(params, limit))
-	if err != nil {
-		return FilterPreviewResult{}, err
+	var entries []model.Entry
+	if manual {
+		// 手动选择条目预览：只评测所选条目，不扫描订阅最近 N 条。
+		entries = make([]model.Entry, 0, len(selectedIDs))
+		for _, id := range selectedIDs {
+			entry, getErr := s.entries.GetByID(ctx, id)
+			if getErr != nil {
+				// 选中的条目可能刚被清理/删除：跳过，不阻断整次预览。
+				continue
+			}
+			entries = append(entries, entry)
+		}
+	} else {
+		// 订阅扫描预览：按规则范围取最近 limit 条（范围=内容类型视图时下推 f.type IN）。
+		entries, err = s.entries.List(ctx, scopeListFilter(params, limit, s.plugins))
+		if err != nil {
+			return FilterPreviewResult{}, err
+		}
 	}
 
-	// 预览绝不新发起模型调用：AI 条件只吃已有判定缓存（否则按一下预览就花一笔钱）。
-	aiRun := s.newAIJudgeRun(ctx, nil, true)
+	// 预览会真发 AI 判定（走 Jev 路径成本低）：
+	//   - 订阅扫描：固定取前 previewAIJudgeMaxCalls(40) 条含 AI 条件的样本；
+	//   - 手动选条目：选了就判，不套 40 条扫描上限，最多 previewSelectedMaxEntries(50) 条。
+	// 新判结果写进 AI 判定缓存（SaveAIJudgement），同条件再点预览全走缓存；不写 filter_matches、不改 entries 状态。
+	budget := newPreviewAIJudgeBudget()
+	if manual {
+		budget = newPreviewSelectedAIJudgeBudget()
+	}
+	aiRun := s.newAIJudgeRun(ctx, budget, false)
 	qualityMap := loadEntryQualityMap(ctx, s.quality, entries)
+	isViewKind := normalizeKind(params.Kind) == model.FilterKindView
 
 	for _, entry := range entries {
-		feed := feedByID[entry.FeedID]
-		if !scopeMatches(params.ScopeType, params.ScopeID, params.ScopeIDs, feed) {
+		feed, ok := feedByID[entry.FeedID]
+		if !ok {
+			continue
+		}
+		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
+		inScope := scopeMatches(params.ScopeType, params.ScopeID, params.ScopeIDs, params.ScopeView, feed, s.plugins)
+		if !manual && !inScope {
 			continue
 		}
 		result.Scanned++
-		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
-		conditionsMatched := MatchConditions(entryCtx, params.Conditions, now, aiRun.verdict)
 
-		// 视图没有动作（存库前就被 effectiveActions 清空了），判定只能看条件本身 ——
-		// 否则「预览」一个视图永远显示 0 命中（实测：条件在全库命中 628 条，预览却回 matchedCount: 0）。
-		if normalizeKind(params.Kind) == model.FilterKindView {
-			if !conditionsMatched {
-				continue
+		var (
+			matchedConditions []model.FilterCondition
+			effective         model.FilterActions
+			applies           bool
+		)
+		if inScope {
+			conditionsMatched, matched := evaluateConditions(entryCtx, params.Conditions, now, aiRun.verdict)
+			matchedConditions = matched
+			if isViewKind {
+				applies = conditionsMatched
+			} else {
+				effective, applies = ResolveActions(conditionsMatched, params.Actions)
 			}
-			result.MatchedCount++
-			if len(result.Matched) < 50 {
-				title := ""
-				if entry.Title != nil {
-					title = *entry.Title
-				}
-				result.Matched = append(result.Matched, FilterPreviewItem{
-					ID:          entry.ID,
-					Title:       title,
-					FeedTitle:   feed.Title,
-					PublishedAt: entry.PublishedAt,
-				})
-			}
-			continue
 		}
 
-		effective, applies := ResolveActions(conditionsMatched, params.Actions)
+		title := ""
+		if entry.Title != nil {
+			title = *entry.Title
+		}
+		item := FilterPreviewItem{
+			ID:                entry.ID,
+			Title:             title,
+			FeedTitle:         feed.Title,
+			PublishedAt:       entry.PublishedAt,
+			Actions:           effective,
+			MatchedConditions: matchedConditions,
+			Matched:           applies,
+			InScope:           inScope,
+		}
+		if manual {
+			result.Results = append(result.Results, item)
+		}
 		if !applies {
 			continue
 		}
 		result.MatchedCount++
-		if effective.AffectsMute() {
-			result.MuteCount++
-		}
-		if effective.MarkRead {
-			result.MarkReadCount++
-		}
-		if effective.Star {
-			result.StarCount++
+		if !isViewKind {
+			if effective.AffectsMute() {
+				result.MuteCount++
+			}
+			if effective.AffectsFold() {
+				result.FoldCount++
+			}
+			if effective.MarkRead {
+				result.MarkReadCount++
+			}
+			if effective.Star {
+				result.StarCount++
+			}
 		}
 		if len(result.Matched) < 50 {
-			title := ""
-			if entry.Title != nil {
-				title = *entry.Title
-			}
-			result.Matched = append(result.Matched, FilterPreviewItem{
-				ID:          entry.ID,
-				Title:       title,
-				FeedTitle:   feed.Title,
-				PublishedAt: entry.PublishedAt,
-				Actions:     effective,
-			})
+			result.Matched = append(result.Matched, item)
 		}
 	}
 
-	// AI 条件的预览口径：吃了几条缓存、多少条没判成（原因照抄给界面）
-	result.AIChecked = len(result.Matched)
-	if aiRun.short+aiRun.limited > 0 {
-		result.AISkipped = aiRun.short + aiRun.limited
-		if message := aiRun.message(); message != "" {
-			result.AISkipReasons = []string{message}
-		}
-	}
+	// AI 条件的预览口径：样本总数 / 判成（新判 + 缓存）/ 未判，原因分项照给界面。
+	result.AISampleTotal = aiRun.sampleTotal()
+	result.AIJudged = aiRun.judgedTotal()
+	result.AINew = aiRun.newJudged
+	result.AICached = aiRun.cacheHits
+	result.AIUnjudged = aiRun.skippedTotal()
+	result.AISkipReasons = aiRun.reasons()
 
 	return result, nil
+}
+
+// normalizePreviewEntryIDs 清洗手动预览所选条目 id：保留顺序、去重、丢掉非法值。
+func normalizePreviewEntryIDs(ids []int64) []int64 {
+	if len(ids) == 0 {
+		return nil
+	}
+	seen := make(map[int64]struct{}, len(ids))
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
 }
 
 // ApplyToHistory 手动回溯：把规则链补跑到某条规则作用域内的历史条目上。
@@ -571,22 +709,13 @@ func (s *filterService) ApplyToHistory(ctx context.Context, filterID int64, limi
 		return 0, 0, nil
 	}
 
-	// 扫描范围 = 这条规则的作用域（分类 / 订阅 / 全部），含已静音条目（它们也要能被回溯修正）
-	scope := repository.EntryListFilter{Limit: limit, IncludeMuted: true}
-	switch rule.ScopeType {
-	case model.FilterScopeFeed:
-		if len(rule.ScopeIDs) > 0 {
-			scope.FeedIDs = rule.ScopeIDs
-		} else {
-			scope.FeedID = rule.ScopeID
-		}
-	case model.FilterScopeFolder:
-		if len(rule.ScopeIDs) > 0 {
-			scope.FolderIDs = rule.ScopeIDs
-		} else {
-			scope.FolderID = rule.ScopeID
-		}
+	// 扫描范围 = 这条规则的作用域（分类 / 订阅 / 全部 / 内容类型视图），含已静音/已折叠条目（它们也要能被回溯修正）
+	scope := repository.EntryListFilter{Limit: limit, IncludeMuted: true, IncludeFolded: true}
+	if rule.ScopeType == model.FilterScopeView && len(scopeViewContentTypes(rule.ScopeView, s.plugins)) == 0 {
+		// 内容类型视图无法解析（插件停用/卸载）：fail-closed，不扫任何条目
+		return 0, 0, nil
 	}
+	applyScopeToEntryFilter(&scope, rule.ScopeType, rule.ScopeID, rule.ScopeIDs, rule.ScopeView, s.plugins)
 	entries, err := s.entries.List(ctx, scope)
 	if err != nil {
 		return 0, 0, err
@@ -604,7 +733,7 @@ func (s *filterService) ApplyToHistory(ctx context.Context, filterID int64, limi
 	budget := newAIJudgeBudget()
 	runs := make(map[int64]*aiJudgeRun, len(candidates))
 	for _, filter := range candidates {
-		if hasAICondition(filter.Conditions) {
+		if filterHasAICondition(filter) {
 			runs[filter.ID] = s.newAIJudgeRun(ctx, budget, false)
 		}
 	}
@@ -617,16 +746,16 @@ func (s *filterService) ApplyToHistory(ctx context.Context, filterID int64, limi
 		scanned++
 		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
 		for _, filter := range candidates {
-			if !scopeMatches(filter.ScopeType, filter.ScopeID, filter.ScopeIDs, feed) {
-				continue
-			}
-			// 还没打分的条目：质量条件视为不命中，直接跳过该质量规则，避免 keepOnly 在无分时误静音。
-			if hasQualityCondition(filter.Conditions) && !entryCtx.QualityScored {
-				continue
-			}
 			var judge AIVerdictFunc
 			if run := runs[filter.ID]; run != nil {
 				judge = run.verdict
+			}
+			if !scopeMatchesFilter(filter, feed, s.plugins) {
+				continue
+			}
+			// 还没打分的条目：质量条件视为不命中，直接跳过该质量规则，避免 keepOnly 在无分时误静音。
+			if filterHasQualityCondition(filter) && !entryCtx.QualityScored {
+				continue
 			}
 			effective, applies := ResolveActions(MatchConditions(entryCtx, filter.Conditions, now, judge), filter.Actions)
 			if !applies {
@@ -698,10 +827,10 @@ func (s *filterService) ApplyToEntries(ctx context.Context, feed model.Feed, ent
 		}
 		// 入库阶段还没有质量分：含 ai_quality_* 条件的规则一律不执行，
 		// 避免 keepOnly 把新条目全部静音、避免误发 webhook。打分完成后由 ReapplyQualityRules 补跑。
-		if hasQualityCondition(filter.Conditions) {
+		if filterHasQualityCondition(filter) {
 			continue
 		}
-		if !scopeMatches(filter.ScopeType, filter.ScopeID, filter.ScopeIDs, feed) {
+		if !scopeMatchesFilter(filter, feed, s.plugins) {
 			continue
 		}
 		candidates = append(candidates, filter)
@@ -734,7 +863,7 @@ func (s *filterService) ApplyToEntries(ctx context.Context, feed model.Feed, ent
 	budget := newAIJudgeBudget()
 	runs := make(map[int64]*aiJudgeRun, len(candidates))
 	for _, filter := range candidates {
-		if hasAICondition(filter.Conditions) {
+		if filterHasAICondition(filter) {
 			runs[filter.ID] = s.newAIJudgeRun(ctx, budget, false)
 		}
 	}
@@ -749,6 +878,9 @@ func (s *filterService) ApplyToEntries(ctx context.Context, feed model.Feed, ent
 			var judge AIVerdictFunc
 			if run := runs[filter.ID]; run != nil {
 				judge = run.verdict
+			}
+			if !scopeMatchesFilter(filter, feed, s.plugins) {
+				continue
 			}
 			effective, applies := ResolveActions(MatchConditions(entryCtx, filter.Conditions, now, judge), filter.Actions)
 			if !applies {
@@ -819,10 +951,10 @@ func (s *filterService) ReapplyQualityRules(ctx context.Context, entryIDs []int6
 		if filter.Kind == model.FilterKindView {
 			continue
 		}
-		if !filter.Enabled || len(filter.Conditions) == 0 || filter.Actions.IsEmpty() {
+		if !filter.Enabled || (len(filter.Conditions) == 0 && filter.Actions.IsEmpty()) {
 			continue
 		}
-		if !hasQualityCondition(filter.Conditions) {
+		if !filterHasQualityCondition(filter) {
 			continue
 		}
 		candidates = append(candidates, filter)
@@ -884,7 +1016,7 @@ func (s *filterService) ReapplyQualityRules(ctx context.Context, entryIDs []int6
 		}
 		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
 		for _, filter := range candidates {
-			if !scopeMatches(filter.ScopeType, filter.ScopeID, filter.ScopeIDs, feed) {
+			if !scopeMatchesFilter(filter, feed, s.plugins) {
 				continue
 			}
 			// 完整 ResolveActions：命中执行该规则全部动作（含 webhook / 插件，入库阶段已跳过，这里是首次执行）；
@@ -977,7 +1109,7 @@ func (s *filterService) RevertSelected(ctx context.Context, filterID int64, entr
 	keepRead := make([]int64, 0, len(matched))
 	for _, item := range matched {
 		// 规则当初把条目标成已读/静音 → 撤销时要退回未读；只加星之类的不动已读位
-		if item.Actions.AffectsMute() || item.Actions.MarkRead {
+		if item.Actions.AffectsMute() || item.Actions.AffectsFold() || item.Actions.MarkRead {
 			restoreUnread = append(restoreUnread, item.EntryID)
 			continue
 		}
@@ -1048,54 +1180,27 @@ func (s *filterService) loadFeedContext(ctx context.Context) (map[int64]model.Fe
 
 // —— 纯函数部分（可单测） ——
 
-// ScopeMatches 判断规则的作用范围是否覆盖这个订阅。
-func ScopeMatches(filter model.Filter, feed model.Feed) bool {
-	return scopeMatches(filter.ScopeType, filter.ScopeID, filter.ScopeIDs, feed)
-}
-
-func scopeMatches(scopeType string, scopeID *int64, scopeIDs []int64, feed model.Feed) bool {
-	switch scopeType {
-	case model.FilterScopeFeed:
-		// 多选订阅优先：集合里命中即可（用户 11-16）；没多选时沿用单个 scope_id
-		if len(scopeIDs) > 0 {
-			for _, id := range scopeIDs {
-				if id == feed.ID {
-					return true
-				}
-			}
-			return false
-		}
-		return scopeID != nil && *scopeID == feed.ID
-	case model.FilterScopeFolder:
-		// 多选文件夹：集合里命中即可（与多选订阅同理）；没多选时沿用单个 scope_id
-		if len(scopeIDs) > 0 {
-			if feed.FolderID == nil {
-				return false
-			}
-			for _, id := range scopeIDs {
-				if id == *feed.FolderID {
-					return true
-				}
-			}
-			return false
-		}
-		return scopeID != nil && feed.FolderID != nil && *scopeID == *feed.FolderID
-	default:
-		return true
-	}
-}
-
 // MatchConditions 求值条件链：条件之间按各自的 logic（and/or）折叠，空条件视为命中。
 // ai 为 nil 时 AI 条件一律不命中（AI 条件判不成就不猜）。
 func MatchConditions(entry EntryContext, conditions []model.FilterCondition, now time.Time, ai AIVerdictFunc) bool {
+	matched, _ := evaluateConditions(entry, conditions, now, ai)
+	return matched
+}
+
+// evaluateConditions 与 MatchConditions 同一套逻辑，额外带回「命中的条件」列表（预览逐条展示命中原因）。
+func evaluateConditions(entry EntryContext, conditions []model.FilterCondition, now time.Time, ai AIVerdictFunc) (bool, []model.FilterCondition) {
 	if len(conditions) == 0 {
-		return true
+		return true, nil
 	}
 	// 47-4：纯文本命中的备忘（按这次调用建一份，见 filter_text.go）
 	plain := &plainTextCache{}
 	result := false
+	matchedConditions := make([]model.FilterCondition, 0, len(conditions))
 	for index, condition := range conditions {
 		value := evaluateCondition(entry, plain, condition, now, ai)
+		if value {
+			matchedConditions = append(matchedConditions, condition)
+		}
 		if index == 0 || condition.Logic == "" || condition.Logic == "and" {
 			if index == 0 {
 				result = value
@@ -1110,7 +1215,7 @@ func MatchConditions(entry EntryContext, conditions []model.FilterCondition, now
 		}
 		result = result && value
 	}
-	return result
+	return result, matchedConditions
 }
 
 // ResolveActions 给出这条规则对当前条目的「实际动作」，以及是否真的生效。
@@ -1159,6 +1264,8 @@ func evaluateCondition(entry EntryContext, plain *plainTextCache, condition mode
 		matched = matchBool(entry.Starred, condition)
 	case model.FilterFieldAIRelevance:
 		matched = matchAIRelevance(entry, condition, ai)
+	case model.FilterFieldIntent:
+		matched = matchIntent(entry, condition, ai)
 	case model.FilterFieldAIQualityScore:
 		matched = matchQualityScore(entry, condition)
 	case model.FilterFieldAICategory:
@@ -1198,7 +1305,20 @@ func matchAIRelevance(entry EntryContext, condition model.FilterCondition, ai AI
 	if question == "" || ai == nil {
 		return false
 	}
-	verdict, ok := ai(entry, question)
+	verdict, ok := ai(entry, model.FilterFieldAIRelevance, question)
+	if !ok {
+		return false
+	}
+	return verdict
+}
+
+// matchIntent 意图条件：把 value 当作意图句交给注入的判定函数（与 relevance 同一套成本护栏/缓存机制）。
+func matchIntent(entry EntryContext, condition model.FilterCondition, ai AIVerdictFunc) bool {
+	intentText := strings.TrimSpace(condition.Value)
+	if intentText == "" || ai == nil {
+		return false
+	}
+	verdict, ok := ai(entry, model.FilterFieldIntent, intentText)
 	if !ok {
 		return false
 	}
@@ -1458,7 +1578,7 @@ func buildEntryContext(entry model.Entry, feed model.Feed, folderNames map[int64
 
 // buildFilterState 把动作翻成要写到 entries 上的标记。
 func buildFilterState(actions model.FilterActions, filterID int64) repository.EntryFilterState {
-	state := repository.EntryFilterState{FilterID: filterID}
+	state := repository.EntryFilterState{FilterID: filterID, Folded: actions.Fold}
 
 	switch {
 	case actions.Unmute:
@@ -1474,8 +1594,8 @@ func buildFilterState(actions model.FilterActions, filterID int64) repository.En
 	case actions.MarkUnread:
 		value := false
 		state.Read = &value
-	case state.Muted:
-		// 静音的语义：入库即已读（不进未读计数，但可在「已静音」里回看）
+	case state.Muted || state.Folded:
+		// 静音/折叠的语义：入库即已读（不进未读计数，但可在「已静音」/「查看折叠」里回看）
 		value := true
 		state.Read = &value
 	case actions.Unmute:
@@ -1518,10 +1638,15 @@ func hasQualityCondition(conditions []model.FilterCondition) bool {
 	return false
 }
 
+// HasAIConditionForTest 暴露 hasAICondition 给黑盒测试（与 MatchConditions 同口径）。
+func HasAIConditionForTest(conditions []model.FilterCondition) bool {
+	return hasAICondition(conditions)
+}
+
 // hasAICondition 这条规则里有没有 AI 条件（决定要不要把 AI 判定结果写回它）。
 func hasAICondition(conditions []model.FilterCondition) bool {
 	for _, condition := range conditions {
-		if condition.Field == model.FilterFieldAIRelevance {
+		if condition.Field == model.FilterFieldAIRelevance || condition.Field == model.FilterFieldIntent {
 			return true
 		}
 	}
@@ -1695,25 +1820,35 @@ func newWebhookEntry(entry model.Entry, feed model.Feed) FilterWebhookEntry {
 // 超过这个数时角标显示的是「至少这么多」，不是精确值 —— 本机库（几千条）远在上面。
 const viewCountScanLimit = 5000
 
-func scopeListFilter(params FilterWriteParams, limit int) repository.EntryListFilter {
+func scopeListFilter(params FilterWriteParams, limit int, registry *plugin.Registry) repository.EntryListFilter {
 	// ContentTruncate 显式 0 = 全文：data-perf 实测 content 超 2000 字符的条目占 18.3%（487/2667），
 	// 截断会漏判（buildEntryContext 用 content 全文求值）；readable_content 在 List 里本就不选（NULL 占位），无需动。
-	filter := repository.EntryListFilter{Limit: limit, IncludeMuted: true, ContentTruncate: 0}
-	switch params.ScopeType {
+	filter := repository.EntryListFilter{Limit: limit, IncludeMuted: true, IncludeFolded: true, ContentTruncate: 0}
+	applyScopeToEntryFilter(&filter, params.ScopeType, params.ScopeID, params.ScopeIDs, params.ScopeView, registry)
+	return filter
+}
+
+// applyScopeToEntryFilter 把作用范围翻译成仓储列表过滤条件（feed / folder / all / 内容类型视图）。
+// 内容类型视图解析为 f.type IN (...)；解析不到时留空（上层会按 fail-closed 处理或逐条 scopeMatches 兜底）。
+func applyScopeToEntryFilter(filter *repository.EntryListFilter, scopeType string, scopeID *int64, scopeIDs []int64, scopeView string, registry *plugin.Registry) {
+	switch scopeType {
 	case model.FilterScopeFeed:
-		if len(params.ScopeIDs) > 0 {
-			filter.FeedIDs = params.ScopeIDs
+		if len(scopeIDs) > 0 {
+			filter.FeedIDs = scopeIDs
 		} else {
-			filter.FeedID = params.ScopeID
+			filter.FeedID = scopeID
 		}
 	case model.FilterScopeFolder:
-		if len(params.ScopeIDs) > 0 {
-			filter.FolderIDs = params.ScopeIDs
+		if len(scopeIDs) > 0 {
+			filter.FolderIDs = scopeIDs
 		} else {
-			filter.FolderID = params.ScopeID
+			filter.FolderID = scopeID
+		}
+	case model.FilterScopeView:
+		if types := scopeViewContentTypes(scopeView, registry); len(types) > 0 {
+			filter.ContentTypes = types
 		}
 	}
-	return filter
 }
 
 // ValidateFilterParams 校验规则入参（Handler 与 Service 共用）：含名称。
@@ -1747,12 +1882,19 @@ func ValidateFilterParamsBody(params FilterWriteParams) error {
 		if len(normalizeScopeIDs(params.ScopeIDs)) == 0 && (params.ScopeID == nil || *params.ScopeID == 0) {
 			return ErrInvalidFilter
 		}
+	case model.FilterScopeView:
+		// 内容类型视图：scope_view 必须是内置内容类型 key 或 plugin:<plugin>:<id> 语法；
+		// 插件视图是否存在/可映射到内容类型由服务层 validateFilterScope 校验。
+		if !isScopeViewKeySyntax(params.ScopeView) {
+			return ErrInvalidFilter
+		}
 	default:
 		return ErrInvalidFilter
 	}
 	if normalizeKind(params.Kind) == model.FilterKindView {
-		// 视图不执行动作、只筛条目：动作必须为空（存库时也会被清掉），但必须至少有一个条件
-		// （FilterActions 含 slice 后不可比较，用 IsEmpty 表达「完全没有任何动作」）
+		// 内容类型视图范围只是按订阅类型收窄，不是嵌套保存筛选视图，视图自身也可以用。
+		// 视图不执行动作、只筛条目：动作必须为空（存库时也会被清掉）。
+		// 视图必须有至少一条条件，否则就等于「全部」。
 		if !params.Actions.IsEmpty() {
 			return ErrInvalidFilter
 		}
@@ -1774,6 +1916,11 @@ func ValidateFilterParamsBody(params FilterWriteParams) error {
 		}
 		// keepOnly 已经把「不匹配的」全静音了，再叠 mute 等于整片静音（UI 互斥，API 也要拦）
 		if params.Actions.Mute && params.Actions.KeepOnly {
+			return ErrInvalidFilter
+		}
+		// fold 与 mute/unmute/keepOnly 互斥：折叠和静音都是「隐藏」，同一规则同时选两条会冲突；
+		// 折叠也不与 keepOnly 组合（keepOnly 落空分支本来就会静音未匹配条目）。
+		if params.Actions.Fold && (params.Actions.Mute || params.Actions.Unmute || params.Actions.KeepOnly) {
 			return ErrInvalidFilter
 		}
 		if params.Actions.Webhook {
@@ -1798,6 +1945,19 @@ func ValidateFilterParamsBody(params FilterWriteParams) error {
 				return ErrInvalidFilter
 			}
 		} else if condition.Operator == model.FilterOpIsRelevant {
+			return ErrInvalidFilter
+		}
+		// intent 只配 matches（要「不符合」用取反）；matches 也只能配 intent。
+		// value 非空且 ≤200 rune（意图句可写包含 + 排除边界）。
+		if condition.Field == model.FilterFieldIntent {
+			if condition.Operator != model.FilterOpMatches {
+				return ErrInvalidFilter
+			}
+			valueLen := len([]rune(strings.TrimSpace(condition.Value)))
+			if valueLen == 0 || valueLen > 200 {
+				return ErrInvalidFilter
+			}
+		} else if condition.Operator == model.FilterOpMatches {
 			return ErrInvalidFilter
 		}
 		// 数值比较操作符只用于 ai_quality_score（value 必须是整数）；ai_quality_score 也只能用它们

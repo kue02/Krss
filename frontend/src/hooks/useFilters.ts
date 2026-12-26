@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   applyFilterToHistory,
+  clearAIJudgements,
   createFilter,
   createFilterException,
   deleteFilter,
@@ -13,7 +14,7 @@ import {
   unmuteEntry,
   updateFilter,
 } from "@/api";
-import type { ContentType } from "@/types/api";
+import type { ListViewType } from "@/types/api";
 import type { FilterWritePayload } from "@/types/filters";
 
 function filtersQueryKey() {
@@ -80,8 +81,23 @@ export function useFilterMutations() {
 /** 干跑预览（会命中哪些、会影响多少条）—— 不写任何数据 */
 export function useFilterPreview() {
   return useMutation({
-    mutationFn: (variables: { payload: FilterWritePayload; limit?: number }) =>
-      previewFilter(variables.payload, variables.limit ?? 200),
+    mutationFn: (variables: {
+      payload: FilterWritePayload;
+      limit?: number;
+      entryIds?: string[];
+    }) =>
+      previewFilter(
+        variables.payload,
+        variables.limit ?? 200,
+        variables.entryIds,
+      ),
+  });
+}
+
+/** 清空 AI 条件判定缓存（预览页「清除判定缓存」按钮用）：只清 intent / ai_relevance 缓存 */
+export function useClearAIJudgements() {
+  return useMutation({
+    mutationFn: () => clearAIJudgements(),
   });
 }
 
@@ -162,7 +178,7 @@ export function useCreateFilterException() {
  * 所以缓存键带上 contentType。条目的已读/星标、视图本身的增删改都会改变这个数，
  * 相关 mutation 里会 invalidate 这个键（见 markAsRead / useCreateFilter 等）。
  */
-export function useViewCounts(contentType?: ContentType) {
+export function useViewCounts(contentType?: ListViewType) {
   return useQuery({
     queryKey: viewCountsQueryKey(contentType),
     queryFn: () => getViewCounts(contentType),
@@ -171,6 +187,6 @@ export function useViewCounts(contentType?: ContentType) {
   });
 }
 
-export function viewCountsQueryKey(contentType?: ContentType) {
+export function viewCountsQueryKey(contentType?: ListViewType) {
   return ["viewCounts", contentType ?? "all"] as const;
 }

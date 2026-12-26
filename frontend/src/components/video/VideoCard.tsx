@@ -21,6 +21,13 @@ import { R18Blur } from "@/components/r18/R18Blur";
 import { useMobileLongPress } from "@/hooks/useMobileLongPress";
 import { useTranslationStore } from "@/stores/translation-store";
 import { MachineTranslatedBadge } from "@/components/entry-list/machine-translated-badge";
+import {
+  EntryFeedbackButtons,
+  entryFeedbackHoverClass,
+} from "@/components/entry-list/EntryFeedbackButtons";
+import { EntryReasonChips } from "@/components/entry-list/EntryReasonChips";
+import { EntryBriefLine } from "@/components/entry-list/EntryBriefLine";
+import { ContentTypeBadge } from "@/components/ui/content-type-badge";
 import { canHoverPreview, HOVER_DELAY_MS, startMutedPreview } from "./hover-preview";
 import { formatDuration } from "./video-duration";
 import type { Entry, Feed } from "@/types/api";
@@ -48,6 +55,8 @@ interface VideoCardProps {
   targetLanguage?: string;
   /** 卡片布局：grid = 多列缩略图墙（上缩略图下标题）；list = 横向列表（左缩略图右标题，每行一个）。 */
   layout?: "grid" | "list";
+  /** 推荐视图：在来源行前显示所属视图/类型标签（普通视频视图不显示） */
+  showContentTypeBadge?: boolean;
 }
 
 /**
@@ -71,6 +80,7 @@ export const VideoCard = memo(function VideoCard({
   onLongPress,
   targetLanguage = "zh-CN",
   layout = "grid",
+  showContentTypeBadge = false,
 }: VideoCardProps) {
   const { t } = useTranslation();
   const isList = layout === "list";
@@ -203,8 +213,10 @@ export const VideoCard = memo(function VideoCard({
           data-entry-id={entry.id}
           data-long-press-root
           data-layout={layout}
+          data-pull-row
           className={cn(
-            "group flex cursor-pointer overflow-hidden rounded-xl border border-border/50 bg-card shadow-sm transition-shadow hover:shadow-md",
+            "group flex cursor-pointer overflow-hidden rounded-xl border transition-shadow",
+            "border-transparent bg-transparent hover:bg-item-hover",
             isList ? "flex-row gap-3 p-2.5" : "flex-col",
           )}
           onClick={handleOpen}
@@ -338,6 +350,8 @@ export const VideoCard = memo(function VideoCard({
               ) : (
                 <FeedIcon className="mr-1.5 size-4 shrink-0 text-muted-foreground/50" />
               )}
+              {/* 源名缩短时不抢占整行：紧跟图标/作者，时间紧随其后贴在一起；
+                  反馈按钮 shrink-0 排在时间之后。不要改回 flex-1，否则时间会被顶到行尾。 */}
               <span
                 {...sourceProps}
                 className={cn("truncate", sourceProps?.className)}
@@ -346,11 +360,33 @@ export const VideoCard = memo(function VideoCard({
               </span>
               {publishedAt && (
                 <>
-                  <span className="mx-1.5 text-muted-foreground/50">·</span>
+                  <span className="mx-1.5 shrink-0 text-muted-foreground/50">
+                    ·
+                  </span>
                   <span className="shrink-0">{publishedAt}</span>
                 </>
               )}
+              <EntryFeedbackButtons
+                entry={entry}
+                className={cn("ml-1", entryFeedbackHoverClass)}
+              />
             </div>
+            <EntryBriefLine entryId={entry.id} dimmed={entry.read} />
+            {/* 推荐视图混排：视图标签 + 推荐理由标签（画像行）；普通视图 reasons 为空、不渲染 */}
+            {(showContentTypeBadge ||
+              (entry.reasons && entry.reasons.length > 0)) && (
+              <div
+                className={cn(
+                  "mt-1 flex flex-wrap items-center gap-1.5",
+                  !isList && "px-2.5 pb-2",
+                )}
+              >
+                {showContentTypeBadge && (
+                  <ContentTypeBadge type={feed?.type ?? "video"} />
+                )}
+                <EntryReasonChips reasons={entry.reasons} />
+              </div>
+            )}
           </div>
           </R18Blur>
         </div>

@@ -73,6 +73,8 @@ interface UseAITranslationOptions {
 
 interface UseAITranslationReturn {
   isTranslating: boolean;
+  /** 自动翻译是否已经有结论（已译好 / 不需要翻译 / 失败 / 手动关闭）；摘要要等它。 */
+  translationSettled: boolean;
   hasTranslation: boolean;
   translationDisabled: boolean;
   displayTitle: string | null;
@@ -119,6 +121,7 @@ export function useAITranslation({
     new Map(),
   );
   const [isTranslating, setIsTranslating] = useState(false);
+  const [translationSettled, setTranslationSettled] = useState(false);
   const [translationMode, setTranslationMode] = useState<boolean | null>(null);
   /** REQ3：最近一次翻译失败的可见原因（用于正文工具栏按钮转红 + hover 显示）。 */
   const [translationError, setTranslationError] = useState<string | null>(null);
@@ -184,6 +187,7 @@ export function useAITranslation({
     autoTranslateAttemptedKeyRef.current = null;
     cancelInFlightTranslation();
     clearTranslationState();
+    setTranslationSettled(false);
     translateRequestedRef.current = false;
     prevTranslateReadableRef.current = false;
     manuallyDisabledRef.current = false;
@@ -369,6 +373,7 @@ export function useAITranslation({
 
       setIsTranslating(true);
       isTranslatingRef.current = true;
+      setTranslationSettled(false);
       setTranslatedContent(null);
       setOriginalBlocks([]);
       setTranslatedBlocks(new Map());
@@ -405,6 +410,7 @@ export function useAITranslation({
             setTranslationError(null);
             setIsTranslating(false);
             isTranslatingRef.current = false;
+            setTranslationSettled(true);
             return true;
           }
           // 预载那条没成 —— 继续往下走「自己发」这条路（不再递归订阅自己）
@@ -508,6 +514,7 @@ export function useAITranslation({
       translateRequestedRef.current = false;
       manuallyDisabledRef.current = true;
       translationActions.disable(entry.id);
+      setTranslationSettled(true);
       return;
     }
 
@@ -517,6 +524,7 @@ export function useAITranslation({
       translateRequestedRef.current = false;
       manuallyDisabledRef.current = true;
       translationActions.disable(entry.id);
+      setTranslationSettled(true);
       return;
     }
 
@@ -554,7 +562,11 @@ export function useAITranslation({
       });
     }
 
+    const toggledEntryId = entry.id;
     await generateTranslation(isReadableActive);
+    if (activeEntryIdRef.current === toggledEntryId) {
+      setTranslationSettled(true);
+    }
   }, [
     entry,
     hasTranslation,
@@ -581,6 +593,7 @@ export function useAITranslation({
           setTranslatedContent(cachedTranslation.content);
           setTranslationMode(isReadableActive);
           translateRequestedRef.current = true;
+          setTranslationSettled(true);
           return;
         }
 
@@ -604,11 +617,15 @@ export function useAITranslation({
           // 发起翻译/覆盖新视图状态。
           if (cancelled || activeEntryIdRef.current !== entry?.id) return;
           if (needs) {
-            generateTranslation(isReadableActive);
+            await generateTranslation(isReadableActive);
+            if (!cancelled && activeEntryIdRef.current === entry?.id) {
+              setTranslationSettled(true);
+            }
           } else {
             cancelInFlightTranslation();
             clearTranslationState();
             translateRequestedRef.current = false;
+            setTranslationSettled(true);
           }
         })();
       }
@@ -638,12 +655,31 @@ export function useAITranslation({
     prevAutoTranslateRef.current = autoTranslate;
   }, [autoTranslate]);
 
+  // 只要自动翻译生效、且条目 / 模式 / 目标语言刚切换，先标记「还没结论」；
+  // 后面由缓存命中、语言判定或一次翻译尝试收尾。摘要据此等待翻译完成。
+  useEffect(() => {
+    if (!autoTranslate || !entry) {
+      setTranslationSettled(true);
+      return;
+    }
+    setTranslationSettled(false);
+  }, [autoTranslate, entry?.id, isReadableActive, targetLanguage]);
+
   // Auto-translate when entry is selected
   useEffect(() => {
-    if (!autoTranslate || !entry || isTranslating || isTranslatingRef.current)
+    if (!autoTranslate || !entry) {
+      setTranslationSettled(true);
       return;
-    if (manuallyDisabledRef.current) return;
-    if (hasTranslation) return;
+    }
+    if (manuallyDisabledRef.current) {
+      setTranslationSettled(true);
+      return;
+    }
+    if (hasTranslation) {
+      setTranslationSettled(true);
+      return;
+    }
+    if (isTranslating || isTranslatingRef.current) return;
     // 同一条目同一模式只自动发起一次：避免 isTranslating true→false（翻译结束/失败）
     // 再次触发本 effect，对同一条目无限重试（失败时每轮还会弹一次 toast）。
     const attemptKey = `${entry.id}|${isReadableActive}`;
@@ -653,6 +689,7 @@ export function useAITranslation({
       setTranslatedContent(cachedTranslation.content);
       setTranslationMode(isReadableActive);
       translateRequestedRef.current = true;
+      setTranslationSettled(true);
       return;
     }
 
@@ -686,7 +723,12 @@ export function useAITranslation({
         );
         // 一旦拿到结论就算「跑完」——即使结论是 false（不需要翻）也不再重试。
         completed = true;
-        if (!needs) return;
+        if (!needs) {
+          if (!cancelled && activeEntryIdRef.current === currentEntryId) {
+            setTranslationSettled(true);
+          }
+          return;
+        }
 
         // 条目已切走 / effect 已清理 → 旧条目的异步结果不得落到新条目上
         // （否则会在新条目上误触发翻译、误弹「已自动翻译」toast）。
@@ -703,16 +745,22 @@ export function useAITranslation({
         // 条目已切走就不再为旧条目记账（isTranslating 翻转导致的 cleanup 会把
         // cancelled 置 true，但那不代表条目切走，所以这里只看条目 id）。
         if (activeEntryIdRef.current !== currentEntryId) return;
-        if (!ok) {
+        if (ok) {
+          setTranslationSettled(true);
+        } else {
           const prev = autoTranslateRetryRef.current;
           const count = (prev.key === attemptKey ? prev.count : 0) + 1;
           autoTranslateRetryRef.current = { key: attemptKey, count };
           if (count < MAX_AUTO_TRANSLATE_ATTEMPTS) {
             // 未到上限：清 key 并触发下一轮 effect，再自动试一次。
             autoTranslateAttemptedKeyRef.current = null;
+            setTranslationSettled(false);
             setAutoRetryTick((n) => n + 1);
+          } else {
+            // 到上限：保留 attemptKey，停止自动重试（用户仍可手动点按钮重试）。
+            // 翻译最终失败也算有结论，摘要回退用源内容，不能一直等。
+            setTranslationSettled(true);
           }
-          // 到上限：保留 attemptKey，停止自动重试（用户仍可手动点按钮重试）。
         }
       })();
     });
@@ -790,8 +838,15 @@ export function useAITranslation({
     isTranslating,
   ]);
 
+  // 译文模式已经切到新内容（或根本没有译文）才算当前模式的翻译有结论；
+  // 刚切换正文/全文时旧模式的 settled 不能拿来给摘要放行。
+  const translationSettledForMode =
+    translationSettled &&
+    (translationMode === null || translationMode === isReadableActive);
+
   return {
     isTranslating,
+    translationSettled: translationSettledForMode,
     hasTranslation,
     translationDisabled: isAlreadyTargetLanguage,
     displayTitle,

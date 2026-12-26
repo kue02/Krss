@@ -5,6 +5,9 @@ type SummarizeResponse = summarizeResponse
 type TranslateResponse = translateResponse
 type ClearCacheResponse = clearCacheResponse
 type BatchCachedTranslationResponse = batchCachedTranslationResponse
+type BatchEntryBriefResponse = batchEntryBriefResponse
+type BatchEntryBriefItem = batchEntryBriefItem
+type BriefWarmResponse = briefWarmResponse
 type UpdateProfileResponse = updateProfileResponse
 type UserResponse = userResponse
 type DomainRateLimitResponse = domainRateLimitResponse
@@ -13,6 +16,13 @@ type EntryResponse = entryResponse
 type ReadableContentResponse = readableContentResponse
 type EntryListResponse = entryListResponse
 type EntryCountResponse = entryCountResponse
+type RecommendListResponse = recommendListResponse
+type RecommendEntryResponse = recommendEntryResponse
+type RecommendMeta = recommendMeta
+type OpenEntryResponse = openEntryResponse
+type ReadCompleteResponse = readCompleteResponse
+type NotInterestedResponse = notInterestedResponse
+type InterestedResponse = interestedResponse
 type StarredCountResponse = starredCountResponse
 type ViewMatchedFeedsResponse = viewMatchedFeedsResponse
 type ViewMatchedFeedItem = viewMatchedFeedItem
@@ -54,6 +64,16 @@ var NewProxySourceHandlerHelper = NewProxySourceHandler
 var NewFilterHandlerHelper = NewFilterHandler
 
 var WriteServiceError = writeServiceError
+var RealtimeDial = &realtimeDial
+var RealtimeDialURL = realtimeDialURL
+
+// SetRealtimeMaxAudioBytesForTest 临时收窄 Realtime PCM 累积上限，返回恢复函数（非并行测试用）。
+func SetRealtimeMaxAudioBytesForTest(n int) func() {
+	old := ttsRealtimeMaxAudioBytes
+	ttsRealtimeMaxAudioBytes = n
+	return func() { ttsRealtimeMaxAudioBytes = old }
+}
+
 var IDPtrToString = idPtrToString
 var Itoa = itoa
 var TruncatePreviewContent = truncatePreviewContent

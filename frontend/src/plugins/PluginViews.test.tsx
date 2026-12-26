@@ -73,6 +73,19 @@ vi.mock("@/hooks/useFeeds", () => ({
   useFeeds: () => ({ data: [] }),
 }));
 
+// 默认视图切换样式已改为经典；本文件验证的是「当前视图条 + 视图面板」那套面板样式，
+// 所以显式让 viewSwitcherStyle 返回 panel。
+vi.mock("@/hooks/useUISettings", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/useUISettings")>();
+  return {
+    ...actual,
+    useUISettingKey: (key: keyof typeof actual.defaultUISettings) =>
+      key === "viewSwitcherStyle"
+        ? "panel"
+        : actual.defaultUISettings[key],
+  };
+});
+
 vi.mock("@/components/entry-list/EntryListItem", () => ({
   EntryListItem: ({ entry }: { entry: { id: string; title: string } }) => (
     <div data-testid="entry-row">{entry.title}</div>
@@ -88,7 +101,7 @@ function wrapper({ children }: { children: React.ReactNode }) {
   );
 }
 
-const counts = { article: 3, picture: 2, notification: 1, social: 4, video: 0 };
+const counts = { article: 3, picture: 2, notification: 1, social: 4, video: 0, podcast: 0 };
 const builtinTypes = ["article", "picture", "notification", "social"] as const;
 
 /** 两个插件视图：一个声明式（alpha）、一个自定义（zeta）——故意乱序传入，验排序 */
@@ -124,13 +137,14 @@ afterEach(() => {
 });
 
 describe("56-28 插件视图", () => {
-  it("① 切换器里内置视图在前、插件视图在后，插件按 plugin 排序", () => {
+  it("① 切换器里内置视图在前、插件视图在后，插件按 plugin 排序", async () => {
     render(
       <ContentTypeSwitcher
         contentType="article"
         counts={counts}
+        recommendedCount={0}
         onSelect={() => undefined}
-        visibleContentTypes={[...builtinTypes]}
+        visibleViewTypes={[...builtinTypes]}
         pluginViews={twoViews}
         activePluginView={null}
         onSelectPluginView={() => undefined}
@@ -140,8 +154,21 @@ describe("56-28 插件视图", () => {
     const builtin = screen.getByTestId("view-switcher-builtin");
     const pluginGroup = screen.getByTestId("view-switcher-plugin");
 
-    // 内置四个都在（文章/图片/通知/社交），且整组排在插件组之前
-    expect(within(builtin).getAllByRole("button")).toHaveLength(4);
+    // 2026-12-23 重做后内置视图收进「当前视图条 + 视图面板」：触发条一个按钮，
+    // 点开面板内置视图按配置顺序排列（文章/图片/通知/社交），整组排在插件组之前
+    expect(within(builtin).getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(within(builtin).getByTestId("view-switcher-trigger"));
+    const board = await screen.findByTestId("view-switcher-board");
+    const boardItems = within(board).getAllByTestId(
+      "view-switcher-board-item",
+    );
+    expect(boardItems.map((item) => item.getAttribute("data-type"))).toEqual([
+      "article",
+      "picture",
+      "notification",
+      "social",
+    ]);
+    expect(boardItems[0]!.textContent).toContain("content_type.article");
     expect(
       builtin.compareDocumentPosition(pluginGroup) &
         Node.DOCUMENT_POSITION_FOLLOWING,
@@ -159,6 +186,34 @@ describe("56-28 插件视图", () => {
       expect.stringContaining("精选"),
       expect.stringContaining("雷达"),
     ]);
+  });
+
+  it("①-2 插件视图激活时：触发条显示插件视图，插件行高亮，面板不把内置视图标成当前", async () => {
+    render(
+      <ContentTypeSwitcher
+        contentType="article"
+        counts={counts}
+        onSelect={() => undefined}
+        visibleViewTypes={[...builtinTypes]}
+        pluginViews={twoViews}
+        activePluginView="alpha:picks"
+        onSelectPluginView={() => undefined}
+      />,
+    );
+    const trigger = screen.getByTestId("view-switcher-trigger");
+    expect(trigger.textContent).toContain("精选");
+    const activeRow = within(screen.getByTestId("view-switcher-plugin"))
+      .getAllByTestId("view-switcher-plugin-item")
+      .find((row) => row.getAttribute("data-plugin") === "alpha");
+    expect(activeRow?.getAttribute("data-active")).toBe("true");
+
+    fireEvent.click(trigger);
+    const board = await screen.findByTestId("view-switcher-board");
+    expect(
+      within(board)
+        .getAllByTestId("view-switcher-board-item")
+        .map((item) => item.getAttribute("aria-pressed")),
+    ).toEqual(["false", "false", "false", "false"]);
   });
 
   it("② 声明式视图把 query 翻成条目接口参数（真的是这么请求的）", async () => {

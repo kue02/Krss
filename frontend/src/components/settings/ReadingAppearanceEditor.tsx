@@ -45,9 +45,10 @@ export function ReadingAppearanceEditor({
     setRole(initialRole);
   }
 
-  const { readingStyle, effectiveStyle, setProp, resetRole, hasRoleOverride, hasAnyOverride, resetAll } =
+  const { readingStyle, effectiveStyle, setProp, setProps, resetRole, hasRoleOverride, hasAnyOverride, resetAll } =
     useReadingStyleEditor();
 
+  const showLineNumbers = useUISettingKey("showLineNumbers") as boolean;
   const entryFontFamily = useUISettingKey("entryFontFamily") as string;
   const entryFontSize = useUISettingKey("entryFontSize") as number;
   const entryLineHeight = useUISettingKey("entryLineHeight") as number;
@@ -108,7 +109,7 @@ export function ReadingAppearanceEditor({
   ];
 
   // 角色下拉 + 「全部恢复默认」：两个入口共用同一行，把竖向空间留给控件。
-  // 重置不可用时置灰常驻，不用先切到某个角色再一个个清。
+  // 只有存在修改过的值时才显示「全部恢复默认」，未修改不渲染禁用占位。
   const roleRow = (
     <div className="flex shrink-0 items-center gap-2">
       <Select
@@ -122,24 +123,26 @@ export function ReadingAppearanceEditor({
         }}
         sections={roleSections}
       />
-      <TooltipProvider delayDuration={300}>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              size="sm"
-              variant="ghost"
-              isIconOnly
-              className="shrink-0"
-              aria-label={t("appearance_reading.role_reset_all")}
-              isDisabled={!hasAnyOverride}
-              onPress={() => setConfirmResetAll(true)}
-            >
-              <RotateCcw className="size-4" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{t("appearance_reading.role_reset_all")}</TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
+      {/* 只有任意角色被改过才显示「全部恢复默认」；没修改时不渲染禁用占位。 */}
+      {hasAnyOverride ? (
+        <TooltipProvider delayDuration={300}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="sm"
+                variant="ghost"
+                isIconOnly
+                className="shrink-0"
+                aria-label={t("appearance_reading.role_reset_all")}
+                onPress={() => setConfirmResetAll(true)}
+              >
+                <RotateCcw className="size-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t("appearance_reading.role_reset_all")}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      ) : null}
     </div>
   );
 
@@ -148,6 +151,7 @@ export function ReadingAppearanceEditor({
       role={role}
       value={effectiveStyle[role] ?? {}}
       onSetProp={(prop, value) => setProp(role, prop, value)}
+      onSetProps={(updates) => setProps(role, updates)}
       onReset={() => resetRole(role)}
       canReset={hasRoleOverride(role)}
       defaultOverrides={roleDefaults}
@@ -209,6 +213,7 @@ export function ReadingAppearanceEditor({
               legacy={legacy}
               interactive
               onSelectRole={setRole}
+              showLineNumbers={showLineNumbers}
             />
           </div>
           <p className="shrink-0 px-1 text-xs text-muted-foreground">

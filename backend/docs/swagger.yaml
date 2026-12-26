@@ -1,5 +1,22 @@
 basePath: /api
 definitions:
+  internal_handler.UpdateApplyRequest:
+    properties:
+      useProxy:
+        example: true
+        type: boolean
+    type: object
+  internal_handler.UpdateChannelRequest:
+    properties:
+      channel:
+        example: dev
+        type: string
+    type: object
+  internal_handler.aiJudgementsClearResponse:
+    properties:
+      deleted:
+        type: integer
+    type: object
   internal_handler.aiModelsRequest:
     properties:
       apiKey:
@@ -28,6 +45,8 @@ definitions:
         type: boolean
       baseUrl:
         type: string
+      entryBriefEnabled:
+        type: boolean
       fallbackToModel:
         description: FallbackToModel：免费通道失败时是否自动切回模型
         type: boolean
@@ -52,10 +71,16 @@ definitions:
       sceneQuality:
         description: 'SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。'
         type: string
+      sceneRecommendJudge:
+        description: SceneRecommendJudge：推荐 · 阅读判定场景（仅 TypeSafe）；空 = 不判定。
+        type: string
+      sceneRecommendProfile:
+        description: SceneRecommendProfile：推荐 · 画像生成场景（普通聊天补全）；空 = 跟随当前使用。
+        type: string
       sceneSummary:
         type: string
       sceneTranslate:
-        description: 分场景模型覆盖（50 批 1.2）：空 = 跟随当前使用；provider:<id> / free（仅翻译）
+        description: 分场景模型覆盖（50 批 1.2）：空 = 跟随当前使用；provider:<id> / free（翻译/摘要）/ local（仅摘要）
         type: string
       summaryLanguage:
         type: string
@@ -83,6 +108,8 @@ definitions:
         type: boolean
       baseUrl:
         type: string
+      entryBriefEnabled:
+        type: boolean
       fallbackToModel:
         description: FallbackToModel：免费通道失败时是否自动切回模型
         type: boolean
@@ -107,10 +134,16 @@ definitions:
       sceneQuality:
         description: 'SceneQuality：质量打分场景覆盖（issue #12）。空 = 跟随当前使用。'
         type: string
+      sceneRecommendJudge:
+        description: SceneRecommendJudge：推荐 · 阅读判定场景。仅 TypeSafe（jev）；空 = 不判定。
+        type: string
+      sceneRecommendProfile:
+        description: SceneRecommendProfile：推荐 · 画像生成场景。普通聊天补全提供商；空 = 跟随当前使用。
+        type: string
       sceneSummary:
         type: string
       sceneTranslate:
-        description: 分场景模型覆盖（50 批 1.2）：空 = 跟随当前使用；provider:<id> / free（仅翻译）
+        description: 分场景模型覆盖（50 批 1.2）：空 = 跟随当前使用；provider:<id> / free（翻译/摘要）/ local（仅摘要）
         type: string
       summaryLanguage:
         type: string
@@ -236,6 +269,35 @@ definitions:
       status:
         type: string
     type: object
+  internal_handler.batchEntryBriefItem:
+    properties:
+      brief:
+        type: string
+      error:
+        type: string
+      model:
+        type: string
+      provider:
+        type: string
+      status:
+        type: string
+    type: object
+  internal_handler.batchEntryBriefRequest:
+    properties:
+      entryIds:
+        items:
+          type: string
+        type: array
+    type: object
+  internal_handler.batchEntryBriefResponse:
+    properties:
+      briefs:
+        additionalProperties:
+          $ref: '#/definitions/internal_handler.batchEntryBriefItem'
+        type: object
+      language:
+        type: string
+    type: object
   internal_handler.batchTranslateRequest:
     properties:
       articles:
@@ -259,6 +321,11 @@ definitions:
       url:
         type: string
     type: object
+  internal_handler.briefWarmResponse:
+    properties:
+      queued:
+        type: integer
+    type: object
   internal_handler.cacheSettingsRequest:
     properties:
       entryRetentionDays:
@@ -275,12 +342,21 @@ definitions:
     type: object
   internal_handler.clearCacheResponse:
     properties:
+      entryBriefs:
+        type: integer
       listTranslations:
         type: integer
       summaries:
         type: integer
       translations:
         type: integer
+    type: object
+  internal_handler.clearLearnedResponse:
+    properties:
+      learned:
+        type: string
+      learnedAt:
+        type: string
     type: object
   internal_handler.createFeedRequest:
     properties:
@@ -300,6 +376,34 @@ definitions:
         type: string
       url:
         type: string
+    type: object
+  internal_handler.decisionLabelItem:
+    properties:
+      confidence:
+        type: number
+      entryId:
+        type: string
+      skipProb:
+        type: number
+      want:
+        type: number
+    type: object
+  internal_handler.decisionLabelsResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/internal_handler.decisionLabelItem'
+        type: array
+    type: object
+  internal_handler.decisionRescoreRequest:
+    properties:
+      limit:
+        type: integer
+    type: object
+  internal_handler.decisionRescoreResponse:
+    properties:
+      queued:
+        type: integer
     type: object
   internal_handler.deleteFeedsRequest:
     properties:
@@ -352,6 +456,11 @@ definitions:
     properties:
       count:
         type: integer
+      feedCounts:
+        additionalProperties:
+          type: integer
+        description: FeedCounts 仅推荐视图计数返回：当前推荐范围内各订阅的条数（第一栏只列参与推荐的订阅）。
+        type: object
     type: object
   internal_handler.entryDecorationsResponse:
     properties:
@@ -387,18 +496,41 @@ definitions:
         type: string
       createdAt:
         type: string
+      durationSeconds:
+        type: integer
+      enclosureType:
+        type: string
+      enclosureUrl:
+        description: '播客/音频媒体（issue #13）：RSS enclosure 与时长，普通文章条目为空。'
+        type: string
       feedId:
         type: string
       filterId:
         type: string
+      folded:
+        type: boolean
+      hasTranscript:
+        description: HasTranscript：该播客单集在 RSS 里声明了 <podcast:transcript>（列表字幕角标）。
+        type: boolean
       id:
         type: string
+      interested:
+        description: 阅读反馈信号（推荐视图 v1）：感兴趣 / 不感兴趣 / 读完 / 最近打开时间 / 累计打开次数。
+        type: boolean
       muted:
         description: Muted 条目是被过滤规则静音的（列表默认隐藏，可在「已静音」里回看）。
         type: boolean
+      notInterested:
+        type: boolean
+      openCount:
+        type: integer
+      openedAt:
+        type: string
       publishedAt:
         type: string
       read:
+        type: boolean
+      readCompleted:
         type: boolean
       readableContent:
         type: string
@@ -422,6 +554,9 @@ definitions:
         description: Code 机器可识别的错误标识（可选；前端优先按 code 判断，不匹配文案）。
         type: string
       error:
+        type: string
+      resetAt:
+        description: ResetAt GitHub 限流时配额重置时间（RFC3339 UTC，可能缺失）；前端据此显示「预计何时恢复」。
         type: string
     type: object
   internal_handler.exportFilesRequest:
@@ -479,6 +614,13 @@ definitions:
         type: string
       content:
         type: string
+      durationSeconds:
+        type: integer
+      enclosureType:
+        type: string
+      enclosureUrl:
+        description: '播客媒体（issue #13）'
+        type: string
       publishedAt:
         type: string
       thumbnailUrl:
@@ -504,6 +646,9 @@ definitions:
       lastUpdated:
         type: string
       siteUrl:
+        type: string
+      suggestedType:
+        description: SuggestedType 建议的内容类型（如 "podcast"）；空 = 无建议
         type: string
       title:
         type: string
@@ -589,6 +734,8 @@ definitions:
     type: object
   internal_handler.filterActionsPayload:
     properties:
+      fold:
+        type: boolean
       keepOnly:
         type: boolean
       markRead:
@@ -681,6 +828,8 @@ definitions:
         type: string
       feedTitle:
         type: string
+      folded:
+        type: boolean
       muted:
         type: boolean
       publishedAt:
@@ -740,6 +889,14 @@ definitions:
         type: string
       id:
         type: string
+      inScope:
+        type: boolean
+      matched:
+        type: boolean
+      matchedConditions:
+        items:
+          $ref: '#/definitions/model.FilterCondition'
+        type: array
       publishedAt:
         type: string
       title:
@@ -747,14 +904,24 @@ definitions:
     type: object
   internal_handler.filterPreviewResponse:
     properties:
-      aiChecked:
-        description: AI 条件的预览口径：吃了几条已有判定缓存、多少条因为「没判过/正文太短/到上限」没算数
+      aiCached:
+        type: integer
+      aiJudged:
+        type: integer
+      aiNew:
+        type: integer
+      aiSampleTotal:
+        description: |-
+          AI 条件的预览口径：预览会真发起 Jev 判定（一次最多新判 40 条样本），
+          判成的进缓存、再点秒出；返回样本总数 / 判成（新判 + 缓存）/ 未判及原因。
         type: integer
       aiSkipReasons:
         items:
           type: string
         type: array
-      aiSkipped:
+      aiUnjudged:
+        type: integer
+      foldCount:
         type: integer
       markReadCount:
         type: integer
@@ -766,6 +933,10 @@ definitions:
         type: integer
       muteCount:
         type: integer
+      results:
+        items:
+          $ref: '#/definitions/internal_handler.filterPreviewItem'
+        type: array
       scanned:
         type: integer
       starCount:
@@ -837,6 +1008,11 @@ definitions:
         type: array
       enabled:
         type: boolean
+      entryIds:
+        description: EntryIDs 预览专用：非空时只评测所选条目（最多 50 条，见 service.previewSelectedMaxEntries）。
+        items:
+          type: string
+        type: array
       icon:
         type: string
       kind:
@@ -942,6 +1118,24 @@ definitions:
     properties:
       status:
         type: string
+    type: object
+  internal_handler.interestedResponse:
+    properties:
+      entryId:
+        type: string
+      interested:
+        type: boolean
+    type: object
+  internal_handler.learnProfileResponse:
+    properties:
+      learned:
+        type: string
+      learnedAt:
+        type: string
+      negative:
+        type: integer
+      positive:
+        type: integer
     type: object
   internal_handler.loginRequest:
     properties:
@@ -1247,6 +1441,27 @@ definitions:
       success:
         type: boolean
     type: object
+  internal_handler.notInterestedRequest:
+    properties:
+      value:
+        type: boolean
+    type: object
+  internal_handler.notInterestedResponse:
+    properties:
+      entryId:
+        type: string
+      notInterested:
+        type: boolean
+    type: object
+  internal_handler.openEntryResponse:
+    properties:
+      entryId:
+        type: string
+      openCount:
+        type: integer
+      openedAt:
+        type: string
+    type: object
   internal_handler.pluginCatalogItem:
     properties:
       actions:
@@ -1433,6 +1648,24 @@ definitions:
           $ref: '#/definitions/plugin.View'
         type: array
     type: object
+  internal_handler.podcastProgressItem:
+    properties:
+      duration:
+        type: number
+      entryId:
+        type: string
+      position:
+        type: number
+      updatedAt:
+        type: string
+    type: object
+  internal_handler.podcastProgressResponse:
+    properties:
+      progress:
+        additionalProperties:
+          $ref: '#/definitions/internal_handler.podcastProgressItem'
+        type: object
+    type: object
   internal_handler.proxyMemoryItem:
     properties:
       host:
@@ -1551,9 +1784,25 @@ definitions:
       limit:
         type: integer
     type: object
+  internal_handler.readCompleteResponse:
+    properties:
+      entryId:
+        type: string
+      read:
+        type: boolean
+      readCompleted:
+        type: boolean
+    type: object
   internal_handler.readableContentResponse:
     properties:
       readableContent:
+        type: string
+    type: object
+  internal_handler.readingProfileResponse:
+    properties:
+      learned:
+        type: string
+      learnedAt:
         type: string
     type: object
   internal_handler.refreshStatusResponse:
@@ -1592,6 +1841,13 @@ definitions:
       username:
         type: string
     type: object
+  internal_handler.savePodcastProgressRequest:
+    properties:
+      duration:
+        type: number
+      position:
+        type: number
+    type: object
   internal_handler.settingsImportResponse:
     properties:
       imported:
@@ -1608,6 +1864,9 @@ definitions:
         type: string
       entryId:
         type: string
+      force:
+        description: Force 跳过缓存强制重新生成（正文栏顶部摘要右键「重新摘要」）。
+        type: boolean
       isReadability:
         type: boolean
       title:
@@ -1618,6 +1877,156 @@ definitions:
       cached:
         type: boolean
       summary:
+        type: string
+    type: object
+  internal_handler.transcriptCancelTranslationRequest:
+    properties:
+      save:
+        type: boolean
+    type: object
+  internal_handler.transcriptJobResponse:
+    properties:
+      engine:
+        type: string
+      entryId:
+        type: string
+      error:
+        type: string
+      language:
+        type: string
+      model:
+        type: string
+      progress:
+        type: integer
+      provider:
+        type: string
+      startedAt:
+        type: string
+      status:
+        type: string
+      step:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  internal_handler.transcriptResponse:
+    properties:
+      entryId:
+        type: string
+      format:
+        type: string
+      language:
+        type: string
+      model:
+        type: string
+      provider:
+        type: string
+      segments:
+        items:
+          $ref: '#/definitions/model.PodcastTranscriptSegment'
+        type: array
+      source:
+        type: string
+      text:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  internal_handler.transcriptSelectRequest:
+    properties:
+      source:
+        type: string
+    type: object
+  internal_handler.transcriptStatusResponse:
+    properties:
+      entryId:
+        type: string
+      job:
+        $ref: '#/definitions/internal_handler.transcriptJobResponse'
+      sources:
+        items:
+          $ref: '#/definitions/model.PodcastTranscriptSource'
+        type: array
+      transcript:
+        $ref: '#/definitions/internal_handler.transcriptResponse'
+      translationJob:
+        $ref: '#/definitions/internal_handler.transcriptTranslationJobResponse'
+      translations:
+        items:
+          $ref: '#/definitions/internal_handler.transcriptTranslationResponse'
+        type: array
+      variants:
+        items:
+          $ref: '#/definitions/internal_handler.transcriptVariantResponse'
+        type: array
+    type: object
+  internal_handler.transcriptTranslationJobResponse:
+    properties:
+      entryId:
+        type: string
+      error:
+        type: string
+      mode:
+        type: string
+      model:
+        type: string
+      progress:
+        type: integer
+      provider:
+        type: string
+      segments:
+        items:
+          type: string
+        type: array
+      source:
+        type: string
+      startedAt:
+        type: string
+      status:
+        type: string
+      step:
+        type: string
+      targetLang:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  internal_handler.transcriptTranslationResponse:
+    properties:
+      complete:
+        type: boolean
+      entryId:
+        type: string
+      mode:
+        type: string
+      model:
+        type: string
+      provider:
+        type: string
+      segments:
+        items:
+          type: string
+        type: array
+      source:
+        type: string
+      targetLang:
+        type: string
+      text:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  internal_handler.transcriptVariantResponse:
+    properties:
+      format:
+        type: string
+      language:
+        type: string
+      segmentCount:
+        type: integer
+      source:
+        type: string
+      updatedAt:
         type: string
     type: object
   internal_handler.translateRequest:
@@ -1990,6 +2399,48 @@ definitions:
       content:
         type: string
       name:
+        type: string
+    type: object
+  krss_backend_internal_service.FavoriteScopeLoadResult:
+    properties:
+      added:
+        type: integer
+      remaining:
+        type: integer
+      scope:
+        $ref: '#/definitions/krss_backend_internal_service.FavoriteScopeProgress'
+      updated:
+        type: integer
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
+  krss_backend_internal_service.FavoriteScopeProgress:
+    properties:
+      account:
+        type: string
+      cooldownUntil:
+        type: string
+      folder:
+        type: string
+      hasMore:
+        type: boolean
+      id:
+        type: string
+      kind:
+        type: string
+      lastError:
+        type: string
+      loaded:
+        type: integer
+      source:
+        type: string
+      title:
+        type: string
+      total:
+        type: integer
+      updatedAt:
         type: string
     type: object
   krss_backend_internal_service.ImportResult:
@@ -2453,6 +2904,87 @@ definitions:
         description: Truncated 文本响应是否被大小上限截断。
         type: boolean
     type: object
+  krss_backend_internal_service.PodcastTranscriptASRPreset:
+    properties:
+      baseUrl:
+        type: string
+      chunkSeconds:
+        type: integer
+      defaultModel:
+        type: string
+      id:
+        type: string
+      models:
+        items:
+          type: string
+        type: array
+      name:
+        type: string
+      needsKey:
+        type: boolean
+      protocol:
+        type: string
+    type: object
+  krss_backend_internal_service.PodcastTranscriptCloudConfig:
+    properties:
+      baseUrl:
+        type: string
+      hasApiKey:
+        type: boolean
+      model:
+        type: string
+      protocol:
+        type: string
+      provider:
+        type: string
+    type: object
+  krss_backend_internal_service.PodcastTranscriptOptions:
+    properties:
+      activeProviderId:
+        type: string
+      cloudConfig:
+        $ref: '#/definitions/krss_backend_internal_service.PodcastTranscriptCloudConfig'
+      cloudReady:
+        type: boolean
+      defaultCloudModel:
+        type: string
+      ffmpegAvailable:
+        type: boolean
+      localBinary:
+        type: string
+      localModel:
+        type: string
+      localReady:
+        type: boolean
+      localReason:
+        type: string
+      presets:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.PodcastTranscriptASRPreset'
+        type: array
+      providers:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.PodcastTranscriptProviderOption'
+        type: array
+      translationAIReady:
+        type: boolean
+      translationFastReady:
+        description: 字幕翻译能力：「翻译」优先免费极速通道；「精翻」需要 AI 模型。
+        type: boolean
+      translationModel:
+        type: string
+    type: object
+  krss_backend_internal_service.PodcastTranscriptProviderOption:
+    properties:
+      baseUrl:
+        type: string
+      id:
+        type: string
+      model:
+        type: string
+      name:
+        type: string
+    type: object
   krss_backend_internal_service.ProxyEffective:
     properties:
       missing:
@@ -2572,9 +3104,47 @@ definitions:
       version:
         type: integer
     type: object
+  krss_backend_internal_service.TranscriptGenerationRequest:
+    properties:
+      cloudApiKey:
+        type: string
+      cloudBaseUrl:
+        type: string
+      cloudModel:
+        type: string
+      cloudProvider:
+        description: |-
+          CloudProvider 为空表示沿用旧逻辑（可选 providerId）；"follow" 强制跟随当前 AI 服务商；
+          其余值为独立云端识别预设（doubao / deepseek / openai / custom ...），生成前保存到设置表。
+        type: string
+      engine:
+        description: cloud / local
+        type: string
+      language:
+        type: string
+      localBinary:
+        type: string
+      localModel:
+        type: string
+      providerId:
+        type: string
+    type: object
+  krss_backend_internal_service.TranscriptTranslationRequest:
+    properties:
+      mode:
+        description: fast（翻译 / 免费极速或单遍）或 polished（AI 语境精翻）
+        type: string
+      targetLang:
+        description: 目标语言，默认 zh-CN
+        type: string
+    type: object
   krss_backend_internal_service.UpdateAsset:
     properties:
+      arch:
+        type: string
       name:
+        type: string
+      sha256:
         type: string
       size:
         type: integer
@@ -2583,10 +3153,40 @@ definitions:
     type: object
   krss_backend_internal_service.UpdateInfo:
     properties:
+      assetAvailable:
+        description: AssetAvailable 当前架构有没有对应的运行包资产。
+        type: boolean
       assets:
         items:
           $ref: '#/definitions/krss_backend_internal_service.UpdateAsset'
         type: array
+      blockedReason:
+        description: |-
+          BlockedReason 不能自更新的原因码：not_managed / no_manifest / no_asset / schema_too_new / channel_mismatch；
+          空串表示可更新。
+        type: string
+      canSelfUpdate:
+        description: CanSelfUpdate 现在能否软件内安装（容器引导器托管 + manifest 齐全 + 架构有包 + schema
+          允许）。
+        type: boolean
+      channel:
+        description: |-
+          ── 更新通道 / 容器内自更新（设计稿 docs/dev/design-更新通道-v1.md §3.1 / §7）──
+          Channel 用户选择的更新通道（stable | dev，settings 键 update.channel，未设置取构建通道）。
+        type: string
+      currentAheadOfChannel:
+        description: |-
+          CurrentAheadOfChannel 当前运行版本比当前通道最新版本更新（如开发版切回稳定版、稳定版尚未发新版）；
+          只用于界面提示等待下一个稳定版，不代表可降级。
+        type: boolean
+      currentBuiltAt:
+        type: string
+      currentChannel:
+        description: CurrentChannel 当前运行二进制自身的构建通道（ldflags 注入的 AppChannel）。
+        type: string
+      currentCommit:
+        description: CurrentCommit / CurrentBuiltAt 当前运行二进制的提交与构建时间（ldflags 注入）。
+        type: string
       currentRelease:
         allOf:
         - $ref: '#/definitions/krss_backend_internal_service.UpdateRelease'
@@ -2597,6 +3197,15 @@ definitions:
         type: string
       hasUpdate:
         type: boolean
+      lastResult:
+        allOf:
+        - $ref: '#/definitions/krss_backend_internal_service.UpdateResult'
+        description: LastResult 上次更新/回滚结果（data/update-result.env），没有则为 nil。
+      latestBuiltAt:
+        type: string
+      latestCommit:
+        description: LatestCommit / LatestBuiltAt 目标版本 manifest 里的提交与构建时间。
+        type: string
       latestVersion:
         type: string
       publishedAt:
@@ -2614,6 +3223,16 @@ definitions:
         items:
           $ref: '#/definitions/krss_backend_internal_service.UpdateRelease'
         type: array
+      targetSchemaVersion:
+        description: TargetSchemaVersion 目标版本 manifest 声明的 schema 版本（没有 manifest 时为
+          0）。
+        type: integer
+      targetVersion:
+        description: TargetVersion 当前通道的最新版本（去掉 v 前缀）；只有比当前新时才可安装。
+        type: string
+      versionSource:
+        description: VersionSource 当前运行版本的来源：seed（镜像种子）| self（软件内更新）| local（非容器）。
+        type: string
     type: object
   krss_backend_internal_service.UpdateRelease:
     properties:
@@ -2630,6 +3249,61 @@ definitions:
       url:
         type: string
       version:
+        type: string
+    type: object
+  krss_backend_internal_service.UpdateResult:
+    properties:
+      backup:
+        type: string
+      from:
+        type: string
+      reason:
+        type: string
+      result:
+        type: string
+      to:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  krss_backend_internal_service.UpdateStatus:
+    properties:
+      channel:
+        description: Channel 当前选择且已持久化的更新通道（stable | dev），与检查是否成功无关。
+        type: string
+      downloadedBytes:
+        type: integer
+      error:
+        type: string
+      lastResult:
+        $ref: '#/definitions/krss_backend_internal_service.UpdateResult'
+      progress:
+        type: integer
+      proxyAvailable:
+        description: |-
+          ProxyAvailable 全局代理当前是否已启用且配置完整（「使用代理下载」是否可用）。
+          每次查状态都现读设置，不受检查更新缓存影响。
+        type: boolean
+      state:
+        type: string
+      targetVersion:
+        type: string
+      totalBytes:
+        type: integer
+      updatedAt:
+        type: string
+    type: object
+  model.FilterCondition:
+    properties:
+      field:
+        type: string
+      logic:
+        type: string
+      negate:
+        type: boolean
+      operator:
+        type: string
+      value:
         type: string
     type: object
   model.MCPFailure:
@@ -2692,6 +3366,28 @@ definitions:
           type: string
         type: object
       plugin:
+        type: string
+    type: object
+  model.PodcastTranscriptSegment:
+    properties:
+      end:
+        type: number
+      speaker:
+        type: string
+      start:
+        type: number
+      text:
+        type: string
+    type: object
+  model.PodcastTranscriptSource:
+    properties:
+      language:
+        type: string
+      rel:
+        type: string
+      type:
+        type: string
+      url:
         type: string
     type: object
   model.ProxyOverrideConfig:
@@ -3566,6 +4262,87 @@ info:
   title: Krss API
   version: "1.0"
 paths:
+  /ai/briefs/{entryId}/regenerate:
+    post:
+      description: Clear the cached brief for one entry and queue a fresh generation.
+      parameters:
+      - description: Entry ID
+        in: path
+        name: entryId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/internal_handler.briefWarmResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Regenerate entry one-sentence brief
+      tags:
+      - ai
+  /ai/briefs/batch:
+    post:
+      consumes:
+      - application/json
+      description: 'Read cached one-sentence briefs and their statuses for many entries.
+        Read-only: never triggers generation.'
+      parameters:
+      - description: Entry IDs
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.batchEntryBriefRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.batchEntryBriefResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Batch read entry one-sentence briefs
+      tags:
+      - ai
+  /ai/briefs/warm:
+    post:
+      consumes:
+      - application/json
+      description: Start background generation of one-sentence briefs for the given
+        entries. Already-ready or in-flight entries are skipped.
+      parameters:
+      - description: Entry IDs
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.batchEntryBriefRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/internal_handler.briefWarmResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Warm entry one-sentence briefs
+      tags:
+      - ai
   /ai/cache:
     delete:
       description: Delete all AI-generated summaries and translations cache.
@@ -3583,6 +4360,70 @@ paths:
       summary: Clear AI cache
       tags:
       - ai
+  /ai/decision/labels:
+    get:
+      description: Return persisted reading decision labels for the given entries
+        without triggering judging. Undecided entries are omitted.
+      parameters:
+      - description: Comma-separated entry IDs (max 200)
+        in: query
+        name: entryIds
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.decisionLabelsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Get cached reading decision labels
+      tags:
+      - ai
+  /ai/decision/rescore:
+    post:
+      consumes:
+      - application/json
+      description: Start a background pass that re-judges entries with no decision
+        or a stale profile hash. Returns the number queued immediately.
+      parameters:
+      - description: Limit (default 200, max 2000)
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/internal_handler.decisionRescoreRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.decisionRescoreResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Rescore undecided or stale entries
+      tags:
+      - ai
+  /ai/judgements/clear:
+    post:
+      description: Delete all cached AI condition judgements (intent / ai_relevance).
+        Does not touch reading decision cache (entry_ai_decision).
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.aiJudgementsClearResponse'
+      summary: Clear AI condition judgement cache
+      tags:
+      - filters
   /ai/quality/batch:
     post:
       consumes:
@@ -3679,6 +4520,63 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: Score recent entries' AI quality
+      tags:
+      - ai
+  /ai/reading-profile:
+    get:
+      description: Return the auto-generated reading profile (learned / learnedAt),
+        empty when unset.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.readingProfileResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Get reading profile
+      tags:
+      - ai
+  /ai/reading-profile/learn:
+    post:
+      description: Summarize preferences from recent feedback into the learned profile
+        segment; failures leave the old value untouched.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.learnProfileResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Learn reading profile from behavior
+      tags:
+      - ai
+  /ai/reading-profile/learned:
+    delete:
+      description: Remove the behavior-learned preference segment and its timestamp.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.clearLearnedResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Clear learned profile
       tags:
       - ai
   /ai/summaries/{entryId}:
@@ -4012,6 +4910,40 @@ paths:
       summary: Search entries
       tags:
       - entries
+  /api/favorites/scopes/{id}/load-more:
+    post:
+      description: 按持久化分页游标拉取收藏夹/列表下一页并入库；平台风控冷却中返回 429。
+      parameters:
+      - description: 收藏范围 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.FavoriteScopeLoadResult'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties: true
+            type: object
+        "429":
+          description: Too Many Requests
+          schema:
+            additionalProperties: true
+            type: object
+      summary: 继续加载收藏范围下一页
+      tags:
+      - 收藏
   /api/feeds/{id}/ai:
     patch:
       consumes:
@@ -5104,10 +6036,98 @@ paths:
       summary: Proxy external image
       tags:
       - proxy
+  /api/update/apply:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        开始安装当前通道的最新版本（只允许比当前更新，不提供降级）：下载 → 校验 → 解包 → 自检 → 备份 → 切换 → 重启。异步执行，进度查 GET /api/update/status。
+        请求体 useProxy=true 时强制通过设置里已启用的全局代理完成 manifest 拉取与更新包下载（绕开智能档直连判定）；未启用代理返回 409 update blocked: proxy_unavailable。
+        非容器托管模式返回 409 update not managed；已有更新进行中返回 409；已是最新或目标更旧返回 409 up_to_date；被 schema/资产拦截返回 409 原因码。
+      parameters:
+      - description: 选项
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/internal_handler.UpdateApplyRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Apply an update
+      tags:
+      - update
+  /api/update/cancel:
+    post:
+      description: |-
+        取消正在进行的更新（仅 downloading 下载阶段有效）；取消后状态回到 idle。
+        没有进行中的更新返回 409 no update in progress；已进入校验/解包/备份/切换/重启阶段返回 409 update cancel too late。
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Cancel an update
+      tags:
+      - update
+  /api/update/channel:
+    put:
+      consumes:
+      - application/json
+      description: 切换更新通道：stable（稳定版）或 dev（开发版 = 每次推 main 的最新构建）。写入 settings 的 update.channel
+        并清空检查缓存。
+      parameters:
+      - description: 通道
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.UpdateChannelRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Set update channel
+      tags:
+      - update
   /api/update/check:
     get:
       description: |-
-        请求 GitHub 最新 Release，返回运行版本、最新版本、是否有更新，以及渲染好的发布说明 HTML 和可下载附件。
+        按当前更新通道（稳定版 / 开发版，见 settings 的 update.channel）返回运行版本、最新版本、是否有更新、发布说明与附件，以及自更新能力与拦截原因。
         限流时返回 429，仓库或 Release 不存在时返回 404，其余失败返回 502。
       produces:
       - application/json
@@ -5129,6 +6149,20 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: Check for Krss updates
+      tags:
+      - update
+  /api/update/status:
+    get:
+      description: 返回更新器当前阶段（idle/downloading/verifying/extracting/backing_up/switching/restarting/failed）、进度、错误、上次更新结果（ok
+        / rolled_back）以及全局代理是否可用（proxyAvailable，供「使用代理下载」开关判断）。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.UpdateStatus'
+      summary: Get update status
       tags:
       - update
   /api/video/bilibili/dash:
@@ -5410,11 +6444,12 @@ paths:
         name: folderId
         type: integer
       - description: Filter by content type (article, picture, video, notification,
-          social)
+          social, podcast)
         in: query
         name: contentType
         type: string
-      - description: Only return unread entries
+      - description: 'Only return unread entries (for recommended: false returns all
+          7-day entries)'
         in: query
         name: unreadOnly
         type: boolean
@@ -5429,6 +6464,11 @@ paths:
       - description: Only return entries muted by filter rules
         in: query
         name: mutedOnly
+        type: boolean
+      - description: 'Only return entries folded by filter rules (for recommended:
+          7-day recommended-scope folded entries)'
+        in: query
+        name: foldedOnly
         type: boolean
       - description: Limit the number of entries (default 50)
         in: query
@@ -5504,6 +6544,105 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: Fetch readable content
+      tags:
+      - entries
+  /entries/{id}/interested:
+    post:
+      consumes:
+      - application/json
+      description: Set/clear the interested flag; true also marks the entry read and
+        clears not-interested; false only clears the flag.
+      parameters:
+      - description: Entry ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Interested value
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.notInterestedRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.interestedResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Toggle interested flag
+      tags:
+      - entries
+  /entries/{id}/not-interested:
+    post:
+      consumes:
+      - application/json
+      description: Set/clear the not-interested flag; true also marks the entry read
+        and clears interested; false only clears the flag.
+      parameters:
+      - description: Entry ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Not-interested value
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.notInterestedRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.notInterestedResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Toggle not-interested flag
+      tags:
+      - entries
+  /entries/{id}/open:
+    post:
+      description: Record an entry detail open (increments open_count, refreshes opened_at)
+      parameters:
+      - description: Entry ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.openEntryResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Mark entry opened
       tags:
       - entries
   /entries/{id}/original-site:
@@ -5591,6 +6730,33 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: Update read status
+      tags:
+      - entries
+  /entries/{id}/read-complete:
+    post:
+      description: Mark an entry as read-completed (also marks it read; idempotent)
+      parameters:
+      - description: Entry ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.readCompleteResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Mark entry read completed
       tags:
       - entries
   /entries/{id}/starred:
@@ -5690,7 +6856,7 @@ paths:
         in: query
         name: contentType
         type: string
-      - description: Unread only
+      - description: 'Unread only (for recommended: false returns all 7-day entries)'
         in: query
         name: unreadOnly
         type: boolean
@@ -5709,6 +6875,11 @@ paths:
       - description: Muted only
         in: query
         name: mutedOnly
+        type: boolean
+      - description: 'Folded only (for recommended: 7-day recommended-scope folded
+          entries)'
+        in: query
+        name: foldedOnly
         type: boolean
       produces:
       - application/json
@@ -6964,6 +8135,240 @@ paths:
       summary: Import Status
       tags:
       - opml
+  /podcast/entries/{entryId}/transcript:
+    get:
+      description: Get cached transcript, RSS transcript sources and current async
+        job state.
+      parameters:
+      - description: Entry ID
+        in: path
+        name: entryId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.transcriptStatusResponse'
+      summary: Get podcast transcript status
+      tags:
+      - podcast
+  /podcast/entries/{entryId}/transcript/cancel:
+    post:
+      description: Cancel the processing download/ASR job for an episode (idempotent).
+      parameters:
+      - description: Entry ID
+        in: path
+        name: entryId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.transcriptStatusResponse'
+      summary: Cancel running podcast transcript job
+      tags:
+      - podcast
+  /podcast/entries/{entryId}/transcript/fetch:
+    post:
+      consumes:
+      - application/json
+      description: Start async download/parse of the episode's <podcast:transcript>
+        source.
+      parameters:
+      - description: Entry ID
+        in: path
+        name: entryId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/internal_handler.transcriptJobResponse'
+        "204":
+          description: Episode has no feed transcript; UI keeps empty state
+      summary: Fetch podcast transcript from RSS
+      tags:
+      - podcast
+  /podcast/entries/{entryId}/transcript/generate:
+    post:
+      consumes:
+      - application/json
+      description: Start async cloud (OpenAI-compatible /audio/transcriptions) or
+        local whisper.cpp transcription.
+      parameters:
+      - description: Entry ID
+        in: path
+        name: entryId
+        required: true
+        type: integer
+      - description: ASR options
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/krss_backend_internal_service.TranscriptGenerationRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/internal_handler.transcriptJobResponse'
+      summary: Generate podcast transcript with ASR
+      tags:
+      - podcast
+  /podcast/entries/{entryId}/transcript/select:
+    post:
+      consumes:
+      - application/json
+      description: Switch between stored feed and generated transcripts for an episode.
+      parameters:
+      - description: Entry ID
+        in: path
+        name: entryId
+        required: true
+        type: integer
+      - description: Target source
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.transcriptSelectRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.transcriptStatusResponse'
+      summary: Select active podcast transcript variant
+      tags:
+      - podcast
+  /podcast/entries/{entryId}/transcript/translate:
+    post:
+      consumes:
+      - application/json
+      description: 'Start async subtitle translation: mode=fast uses free fast channels
+        (or single-pass AI), mode=polished uses AI context preparation + translation
+        + polish.'
+      parameters:
+      - description: Entry ID
+        in: path
+        name: entryId
+        required: true
+        type: integer
+      - description: Translation options
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/krss_backend_internal_service.TranscriptTranslationRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/internal_handler.transcriptTranslationJobResponse'
+      summary: Start podcast subtitle translation
+      tags:
+      - podcast
+  /podcast/entries/{entryId}/transcript/translate/cancel:
+    post:
+      consumes:
+      - application/json
+      description: Cancel the processing subtitle translation job for an episode (idempotent);
+        save=true keeps already translated segments as an incomplete saved translation
+        for resuming.
+      parameters:
+      - description: Entry ID
+        in: path
+        name: entryId
+        required: true
+        type: integer
+      - description: Save partial translation
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/internal_handler.transcriptCancelTranslationRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.transcriptStatusResponse'
+      summary: Cancel running podcast subtitle translation
+      tags:
+      - podcast
+  /podcast/progress:
+    get:
+      description: Get playback progress for all podcast episodes (seconds)
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.podcastProgressResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: List podcast playback progress
+      tags:
+      - entries
+  /podcast/progress/{entryId}:
+    put:
+      consumes:
+      - application/json
+      description: Upsert playback progress for a podcast episode (seconds)
+      parameters:
+      - description: Entry ID
+        in: path
+        name: entryId
+        required: true
+        type: integer
+      - description: Playback position and duration
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.savePodcastProgressRequest'
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Save podcast playback progress
+      tags:
+      - entries
+  /podcast/transcript/options:
+    get:
+      description: Detected cloud AI providers and local ffmpeg / whisper.cpp availability.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.PodcastTranscriptOptions'
+      summary: Get podcast transcript generation options
+      tags:
+      - podcast
   /proxy/memory:
     delete:
       description: 清空智能代理的按域记忆；返回清掉的条数
@@ -7548,8 +8953,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Proxy text to the configured OpenAI-compatible /audio/speech upstream
-        and stream the audio back.
+      description: 'Synthesize speech: OpenAI official / gpt-realtime models use the
+        Realtime API (returns audio/wav); other OpenAI-compatible upstreams proxy
+        /audio/speech and stream the audio back.'
       parameters:
       - description: Speech request
         in: body
@@ -7558,6 +8964,7 @@ paths:
         schema:
           $ref: '#/definitions/internal_handler.ttsRequest'
       produces:
+      - audio/wav
       - audio/mpeg
       - audio/ogg
       - audio/aac

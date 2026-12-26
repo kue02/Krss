@@ -157,6 +157,26 @@ export function VideoIcon({ className }: IconProps) {
   );
 }
 
+export function HeadphonesIcon({ className }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {/* 头梁 */}
+      <path d="M4.5 14.5v-2.2a7.5 7.5 0 0 1 15 0v2.2" />
+      {/* 左右耳罩（实心、圆角，与播放三角同一套语汇） */}
+      <rect x="3" y="13.2" width="4.4" height="6.8" rx="2.1" fill="currentColor" stroke="none" />
+      <rect x="16.6" y="13.2" width="4.4" height="6.8" rx="2.1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export function BackIcon({ className }: IconProps) {
   return (
     <svg
@@ -584,6 +604,63 @@ export function MarkAboveReadIcon({ className }: { className?: string }) {
       <path d="M12 20V7" />
       <path d="m6.5 12.5 5.5-5.5 5.5 5.5" />
       <path d="M5 3.5h14" />
+    </svg>
+  );
+}
+
+/** 「新建智能文件夹」菜单项：文件夹 + 加号（与 FolderIcon 同一描边语汇） */
+export function FolderPlusIcon({ className }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+      <path d="M12 10v6" />
+      <path d="M9 13h6" />
+    </svg>
+  );
+}
+
+/** 收藏视图 / 收藏菜单项：书签 */
+export function BookmarkIcon({ className }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" />
+    </svg>
+  );
+}
+
+/** 推荐视图：星芒（lucide sparkles 同款描边，24 网格、圆头圆角） */
+export function SparklesIcon({ className }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
+      <path d="M20 3v4" />
+      <path d="M22 5h-4" />
+      <path d="M4 17v2" />
+      <path d="M5 18H3" />
     </svg>
   );
 }

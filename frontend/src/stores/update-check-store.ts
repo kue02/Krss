@@ -50,6 +50,8 @@ interface UpdateCheckState {
   result: UpdateCheckResult | null;
   errorKind: UpdateErrorKind;
   errorMessage: string | null;
+  /** 429 限流时 GitHub 给出的配额重置时间（RFC3339），用于提示「预计何时恢复」；其他情况为 null */
+  rateLimitResetAt: string | null;
   /** 上次成功检查的时刻（毫秒），null = 还没成功过 */
   checkedAt: number | null;
   /**
@@ -110,6 +112,7 @@ const initialState = {
   result: null,
   errorKind: "generic" as UpdateErrorKind,
   errorMessage: null,
+  rateLimitResetAt: null,
   checkedAt: null,
   lastAttemptAt: null,
   detailOpen: false,
@@ -134,7 +137,13 @@ export const useUpdateCheckStore = create<UpdateCheckState>((set, get) => ({
   ignoredVersion: readIgnoredVersion(),
 
   check: async (options = {}) => {
-    if (inFlight) return inFlight;
+    if (inFlight) {
+      // 非强制调用直接复用进行中的请求；强制调用（切通道 / 更新完成后的刷新）
+      // 不能复用切换前发起的那次检查，否则会把旧通道的结果再写回来。
+      if (!options.force) return inFlight;
+      await inFlight;
+      if (inFlight) return inFlight;
+    }
 
     const { lastAttemptAt } = get();
     const throttled =
@@ -144,6 +153,7 @@ export const useUpdateCheckStore = create<UpdateCheckState>((set, get) => ({
     set({
       status: "checking",
       errorMessage: null,
+      rateLimitResetAt: null,
       lastAttemptAt: Date.now(),
     });
 
@@ -156,6 +166,7 @@ export const useUpdateCheckStore = create<UpdateCheckState>((set, get) => ({
           status: "success",
           result,
           errorMessage: null,
+          rateLimitResetAt: null,
           checkedAt: Date.now(),
         });
       } catch (error) {
@@ -164,6 +175,7 @@ export const useUpdateCheckStore = create<UpdateCheckState>((set, get) => ({
           status: "error",
           errorKind: classifyError(error),
           errorMessage: error instanceof Error ? error.message : String(error),
+          rateLimitResetAt: error instanceof ApiError ? error.resetAt : null,
         });
       } finally {
         if (myGeneration === generation) inFlight = null;

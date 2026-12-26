@@ -33,6 +33,8 @@ type summarizeRequest struct {
 	Content       string `json:"content"`
 	Title         string `json:"title"`
 	IsReadability bool   `json:"isReadability"`
+	// Force 跳过缓存强制重新生成（正文栏顶部摘要右键「重新摘要」）。
+	Force bool `json:"force,omitempty"`
 }
 
 type summarizeResponse struct {
@@ -68,6 +70,9 @@ func (h *AIHandler) RegisterRoutes(g *echo.Group) {
 	g.POST("/ai/translate/batch", h.TranslateBatch)
 	g.POST("/ai/translate/warm", h.WarmTranslate)
 	g.POST("/ai/translations/batch", h.CachedTranslations)
+	g.POST("/ai/briefs/warm", h.WarmEntryBriefs)
+	g.POST("/ai/briefs/batch", h.CachedEntryBriefs)
+	g.POST("/ai/briefs/:entryId/regenerate", h.RegenerateEntryBrief)
 	g.DELETE("/ai/cache", h.ClearCache)
 }
 
@@ -89,7 +94,7 @@ const (
 )
 
 // ttsRequest 是 POST /api/tts 的请求体。voice/model/speed/format 都可选，
-// 缺省时回落到 AI 配置（tts-1 / alloy）、语速由上游默认、格式 mp3。
+// 缺省时回落到 AI 配置（模型按上游 host 取默认，音色 alloy）、语速由上游默认、格式 mp3。
 type ttsRequest struct {
 	Text     string  `json:"text"`
 	Provider string  `json:"provider"`
@@ -116,16 +121,17 @@ var ttsAudioFormats = map[string]struct{}{
 	"flac": {},
 }
 
-// SynthesizeSpeech 把文本转成语音：用已配置的 AI 提供商打 OpenAI 兼容的
-// {baseURL}/audio/speech，然后把音频字节原样回给客户端。
+// SynthesizeSpeech 把文本转成语音。按上游配置选路径：
+//   - Realtime API（OpenAI 官方端点或 gpt-realtime 模型）：WebSocket 收 PCM 逐段拼回，封装 WAV；
+//   - 其余 OpenAI 兼容服务：打 {baseURL}/audio/speech，音频字节原样回给客户端。
 //
-// 成功时复制上游的 Content-Type 与字节；上游非 2xx 一律映射为 502（绝不 200 空音频）。
+// 成功时复制上游的 Content-Type 与字节；上游非 2xx / Realtime 错误一律映射为 502（绝不 200 空音频）。
 //
 // @Summary Synthesize speech
-// @Description Proxy text to the configured OpenAI-compatible /audio/speech upstream and stream the audio back.
+// @Description Synthesize speech: OpenAI official / gpt-realtime models use the Realtime API (returns audio/wav); other OpenAI-compatible upstreams proxy /audio/speech and stream the audio back.
 // @Tags ai
 // @Accept json
-// @Produce audio/mpeg,audio/ogg,audio/aac,audio/flac,application/json
+// @Produce audio/wav,audio/mpeg,audio/ogg,audio/aac,audio/flac,application/json
 // @Param request body ttsRequest true "Speech request"
 // @Success 200 {file} binary "Audio bytes"
 // @Failure 400 {object} errorResponse
@@ -150,7 +156,7 @@ func (h *AIHandler) SynthesizeSpeech(c echo.Context) error {
 	if format == "" {
 		format = ttsDefaultFormat
 	}
-	if _, ok := ttsAudioFormats[format]; !ok {
+	if _, ok := ttsAudioFormats[format]; !ok && format != "wav" {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "unsupported format, want one of mp3/opus/aac/flac"})
 	}
 
@@ -173,15 +179,44 @@ func (h *AIHandler) SynthesizeSpeech(c echo.Context) error {
 		voice = cfg.Voice
 	}
 
+	useRealtime, upstreamModel := service.RouteTTS(cfg.BaseURL, model)
+	if useRealtime {
+		// Realtime 只输出 PCM，后端封装 WAV；请求 format 在此路径忽略（wav 仅在 Realtime 路径放行）。
+		voice = strings.ToLower(strings.TrimSpace(voice))
+		if voice == "" {
+			voice = service.DefaultTTSVoice
+		}
+		if !service.IsRealtimeVoice(voice) {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: "unsupported voice for OpenAI Realtime API, want one of " + strings.Join(service.RealtimeVoices, "/")})
+		}
+		if err := validateRealtimeSpeed(req.Speed); err != nil {
+			return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
+		}
+		format = "wav"
+	} else if format == "wav" {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "unsupported format, want one of mp3/opus/aac/flac"})
+	}
+
 	cache := h.ttsCacheStore()
-	cacheKey := ttsCacheKey(cfg.BaseURL, model, voice, format, req.Speed, text)
+	cacheKey := ttsCacheKey(cfg.BaseURL, upstreamModel, voice, format, req.Speed, text)
 	if audio, cachedType, ok := cache.get(cacheKey); ok {
 		c.Response().Header().Set("X-TTS-Cached", "true")
 		return c.Blob(http.StatusOK, cachedType, audio)
 	}
 
+	if useRealtime {
+		audio, err := synthesizeRealtime(ctx, cfg, upstreamModel, voice, text, req.Speed)
+		if err != nil {
+			logger.Warn("tts realtime synthesis failed", "module", "handler", "action", "synthesize", "resource", "ai", "result", "failed", "error", err)
+			return c.JSON(http.StatusBadGateway, errorResponse{Error: "text-to-speech upstream error: " + err.Error()})
+		}
+		cache.put(cacheKey, audio, "audio/wav")
+		c.Response().Header().Set("X-TTS-Cached", "false")
+		return c.Blob(http.StatusOK, "audio/wav", audio)
+	}
+
 	bodyBytes, err := json.Marshal(upstreamSpeechRequest{
-		Model:          model,
+		Model:          upstreamModel,
 		Input:          text,
 		Voice:          voice,
 		Speed:          req.Speed,
@@ -354,24 +389,36 @@ func (h *AIHandler) Summarize(c echo.Context) error {
 
 	ctx := c.Request().Context()
 
-	// Check cache first
-	cached, err := h.service.GetCachedSummary(ctx, entryID, req.IsReadability)
-	if err != nil {
-		logger.Warn("ai summarize cache lookup failed", "module", "handler", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", err)
-	}
-	if cached != nil {
-		logger.Info("ai summarize cache hit", "module", "handler", "action", "fetch", "resource", "ai", "result", "ok", "entry_id", entryID, "cache", "hit")
-		return c.JSON(http.StatusOK, summarizeResponse{
-			Summary: cached.Summary,
-			Cached:  true,
-		})
+	// Check cache first（force 时跳过缓存，走重新生成；完成后 SaveSummary 覆盖旧缓存）
+	if !req.Force {
+		cached, err := h.service.GetCachedSummary(ctx, entryID, req.IsReadability)
+		if err != nil {
+			logger.Warn("ai summarize cache lookup failed", "module", "handler", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", err)
+		}
+		if cached != nil {
+			logger.Info("ai summarize cache hit", "module", "handler", "action", "fetch", "resource", "ai", "result", "ok", "entry_id", entryID, "cache", "hit")
+			return c.JSON(http.StatusOK, summarizeResponse{
+				Summary: cached.Summary,
+				Cached:  true,
+			})
+		}
 	}
 
 	// Generate summary with streaming
 	textCh, errCh, err := h.service.Summarize(ctx, entryID, req.Content, req.Title, req.IsReadability)
 	if err != nil {
-		logger.Error("ai summarize start failed", "module", "handler", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", err)
-		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
+		// 未配置模型 / 模型起不来 / 摘要场景选了本地规则模式：用本地基础摘要兜底（不依赖任何模型）。
+		startErr := err
+		if local, localErr := h.service.SummarizeLocal(ctx, entryID, req.Content, req.Title, req.IsReadability); localErr == nil && strings.TrimSpace(local) != "" {
+			logger.Info("ai summarize fallback to local", "module", "handler", "action", "fetch", "resource", "ai", "result", "degraded", "entry_id", entryID, "reason", err.Error())
+			return c.JSON(http.StatusOK, summarizeResponse{Summary: local, Cached: false})
+		} else if localErr != nil {
+			logger.Warn("local summarize fallback failed", "module", "handler", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", localErr)
+			// 本地兜底失败时把真实原因返回给前端，而不是只回「场景配置为本地模式、不调模型」。
+			startErr = fmt.Errorf("local summary failed: %w", localErr)
+		}
+		logger.Error("ai summarize start failed", "module", "handler", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", startErr)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: startErr.Error()})
 	}
 
 	logger.Info("ai summarize started", "module", "handler", "action", "fetch", "resource", "ai", "result", "ok", "entry_id", entryID)
@@ -393,6 +440,19 @@ func (h *AIHandler) Summarize(c echo.Context) error {
 				select {
 				case err := <-errCh:
 					if err != nil {
+						// 流在出字前就失败：用本地基础摘要兜底，已建立 SSE 连接就直接把兜底文本当流写回。
+						if fullText.Len() == 0 {
+							if local, localErr := h.service.SummarizeLocal(ctx, entryID, req.Content, req.Title, req.IsReadability); localErr == nil && strings.TrimSpace(local) != "" {
+								logger.Info("ai summarize stream fallback to local", "module", "handler", "action", "fetch", "resource", "ai", "result", "degraded", "entry_id", entryID, "reason", err.Error())
+								if _, writeErr := c.Response().Write([]byte(local)); writeErr != nil {
+									return nil
+								}
+								c.Response().Flush()
+								return nil
+							} else if localErr != nil {
+								logger.Warn("local summarize stream fallback failed", "module", "handler", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", localErr)
+							}
+						}
 						logger.Error("ai summarize stream error", "module", "handler", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", err)
 						if statusErr := h.service.FinishSummary(context.Background(), entryID, req.IsReadability, err.Error()); statusErr != nil {
 							logger.Warn("ai summarize status finish failed", "module", "handler", "action", "summarize", "resource", "ai", "result", "failed", "entry_id", entryID, "error", statusErr)
@@ -675,8 +735,153 @@ func (h *AIHandler) TranslateBatch(c echo.Context) error {
 	}
 }
 
+// batchEntryBriefRequest 一句话摘要的批量请求（warm / batch 共用）。
+type batchEntryBriefRequest struct {
+	EntryIDs []string `json:"entryIds"`
+}
+
+// batchEntryBriefItem 单条一句话摘要（状态 + 文本 + 所用模型）。
+type batchEntryBriefItem struct {
+	Brief    string `json:"brief,omitempty"`
+	Status   string `json:"status"`
+	Error    string `json:"error,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+}
+
+type batchEntryBriefResponse struct {
+	Briefs   map[string]batchEntryBriefItem `json:"briefs"`
+	Language string                         `json:"language"`
+}
+
+type briefWarmResponse struct {
+	Queued int `json:"queued"`
+}
+
+// parseEntryBriefIDs 解析字符串 id 列表：坏 id 跳过，最多 200 条（与仓储批量上限一致）。
+func parseEntryBriefIDs(raw []string) []int64 {
+	ids := make([]int64, 0, len(raw))
+	for _, item := range raw {
+		entryID, err := strconv.ParseInt(item, 10, 64)
+		if err != nil {
+			continue
+		}
+		ids = append(ids, entryID)
+		if len(ids) >= 200 {
+			break
+		}
+	}
+	return ids
+}
+
+// WarmEntryBriefs 为列表里的条目按需生成一句话摘要（202：后台跑，结果轮询 batch 取）。
+// @Summary Warm entry one-sentence briefs
+// @Description Start background generation of one-sentence briefs for the given entries. Already-ready or in-flight entries are skipped.
+// @Tags ai
+// @Accept json
+// @Produce json
+// @Param request body batchEntryBriefRequest true "Entry IDs"
+// @Success 202 {object} briefWarmResponse
+// @Failure 400 {object} errorResponse
+// @Router /ai/briefs/warm [post]
+func (h *AIHandler) WarmEntryBriefs(c echo.Context) error {
+	var req batchEntryBriefRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+	if len(req.EntryIDs) == 0 {
+		return c.JSON(http.StatusAccepted, briefWarmResponse{Queued: 0})
+	}
+	if len(req.EntryIDs) > 200 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "maximum 200 entries per request"})
+	}
+	ctx := c.Request().Context()
+	ids := parseEntryBriefIDs(req.EntryIDs)
+	queued := 0
+	for _, id := range ids {
+		alreadyReady, err := h.service.WarmEntryBrief(ctx, id)
+		if err != nil {
+			logger.Warn("ai entry brief warm failed", "module", "handler", "action", "brief", "resource", "ai", "result", "failed", "entry_id", id, "error", err)
+			continue
+		}
+		if !alreadyReady {
+			queued++
+		}
+	}
+	return c.JSON(http.StatusAccepted, briefWarmResponse{Queued: queued})
+}
+
+// CachedEntryBriefs 批量读已缓存的一句话摘要与生成状态（只读，绝不触发生成）。
+// @Summary Batch read entry one-sentence briefs
+// @Description Read cached one-sentence briefs and their statuses for many entries. Read-only: never triggers generation.
+// @Tags ai
+// @Accept json
+// @Produce json
+// @Param request body batchEntryBriefRequest true "Entry IDs"
+// @Success 200 {object} batchEntryBriefResponse
+// @Failure 400 {object} errorResponse
+// @Router /ai/briefs/batch [post]
+func (h *AIHandler) CachedEntryBriefs(c echo.Context) error {
+	var req batchEntryBriefRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+	ctx := c.Request().Context()
+	language := h.service.GetSummaryLanguage(ctx)
+	if len(req.EntryIDs) == 0 {
+		return c.JSON(http.StatusOK, batchEntryBriefResponse{Briefs: map[string]batchEntryBriefItem{}, Language: language})
+	}
+	if len(req.EntryIDs) > 200 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "maximum 200 entries per request"})
+	}
+	ids := parseEntryBriefIDs(req.EntryIDs)
+	briefs, err := h.service.GetEntryBriefs(ctx, ids)
+	if err != nil {
+		logger.Error("ai entry briefs lookup failed", "module", "handler", "action", "brief", "resource", "ai", "result", "failed", "count", len(ids), "error", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
+	}
+	items := make(map[string]batchEntryBriefItem, len(briefs))
+	for entryID, b := range briefs {
+		items[strconv.FormatInt(entryID, 10)] = batchEntryBriefItem{
+			Brief: b.Brief, Status: b.Status, Error: b.Error, Provider: b.Provider, Model: b.Model,
+		}
+	}
+	return c.JSON(http.StatusOK, batchEntryBriefResponse{Briefs: items, Language: language})
+}
+
+// RegenerateEntryBrief 清掉该条的一句话摘要缓存并重新生成。
+// @Summary Regenerate entry one-sentence brief
+// @Description Clear the cached brief for one entry and queue a fresh generation.
+// @Tags ai
+// @Produce json
+// @Param entryId path string true "Entry ID"
+// @Success 202 {object} briefWarmResponse
+// @Failure 400 {object} errorResponse
+// @Failure 500 {object} errorResponse
+// @Router /ai/briefs/{entryId}/regenerate [post]
+func (h *AIHandler) RegenerateEntryBrief(c echo.Context) error {
+	entryID, err := strconv.ParseInt(c.Param("entryId"), 10, 64)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid entry ID"})
+	}
+	queued, err := h.service.RegenerateEntryBrief(c.Request().Context(), entryID)
+	if err != nil {
+		logger.Warn("ai entry brief regenerate failed", "module", "handler", "action", "brief", "resource", "ai", "result", "failed", "entry_id", entryID, "error", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
+	}
+	return c.JSON(http.StatusAccepted, briefWarmResponse{Queued: boolToInt(queued)})
+}
+
+func boolToInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}
+
 type clearCacheResponse struct {
 	Summaries        int64 `json:"summaries"`
+	EntryBriefs      int64 `json:"entryBriefs"`
 	Translations     int64 `json:"translations"`
 	ListTranslations int64 `json:"listTranslations"`
 }
@@ -825,10 +1030,16 @@ func (h *AIHandler) ClearCache(c echo.Context) error {
 		logger.Error("ai cache clear failed", "module", "handler", "action", "clear", "resource", "ai", "result", "failed", "error", err)
 		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
 	}
+	entryBriefs, err := h.service.ClearAllBriefs(ctx)
+	if err != nil {
+		logger.Error("ai entry brief clear failed", "module", "handler", "action", "clear", "resource", "ai", "result", "failed", "error", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: err.Error()})
+	}
 
-	logger.Info("ai cache cleared", "module", "handler", "action", "clear", "resource", "ai", "result", "ok", "summaries", summaries, "translations", translations, "list_translations", listTranslations)
+	logger.Info("ai cache cleared", "module", "handler", "action", "clear", "resource", "ai", "result", "ok", "summaries", summaries, "entry_briefs", entryBriefs, "translations", translations, "list_translations", listTranslations)
 	return c.JSON(http.StatusOK, clearCacheResponse{
 		Summaries:        summaries,
+		EntryBriefs:      entryBriefs,
 		Translations:     translations,
 		ListTranslations: listTranslations,
 	})

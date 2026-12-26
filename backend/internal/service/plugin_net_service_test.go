@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -351,4 +352,36 @@ func TestPluginNet_Fetch_UsesClientFactory(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 200, resp.Status)
 	require.Contains(t, resp.Body, "factory")
+}
+
+func TestPluginNet_Fetch_RiskControlDoesNotPauseRequests(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"error":{"code":40352,"message":"系统监测到您的网络环境存在异常","need_login":false}}`)
+	}))
+	defer srv.Close()
+
+	r := newNetRegistry(t, "comments", []string{plugin.PermissionNetwork}, true)
+	svc := service.NewPluginNetService(r,
+		service.WithPluginNetAllowPrivate(true), service.WithPluginNetHosts([]string{"127.0.0.1"}))
+	req := service.PluginNetRequest{
+		URL:     srv.URL + "/api/v4/comments",
+		Headers: map[string]string{"Cookie": "z_c0=one"},
+	}
+	// 风控响应原样返回给插件判断，但不在宿主缓存/暂停请求：用户完成知乎安全验证后重试可立即生效。
+	for i := 1; i <= 2; i++ {
+		resp, err := svc.Fetch(context.Background(), "comments", req)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusForbidden, resp.Status)
+		require.Contains(t, resp.Body, "40352")
+		mu.Lock()
+		require.Equal(t, i, calls)
+		mu.Unlock()
+	}
 }

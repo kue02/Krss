@@ -22,6 +22,7 @@ func NewRouter(
 	settingsHandler *handler.SettingsHandler,
 	aiHandler *handler.AIHandler,
 	aiQualityHandler *handler.AIQualityHandler,
+	aiDecisionHandler *handler.AIDecisionHandler,
 	authHandler *handler.AuthHandler,
 	domainRateLimitHandler *handler.DomainRateLimitHandler,
 	filterHandler *handler.FilterHandler,
@@ -33,6 +34,9 @@ func NewRouter(
 	exportHandler *handler.ExportHandler,
 	backupHandler *handler.BackupHandler,
 	updateHandler *handler.UpdateHandler,
+	podcastTranscriptHandler *handler.PodcastTranscriptHandler,
+	siteCredentialHandler *handler.SiteCredentialHandler,
+	favoriteHandler *handler.FavoriteHandler,
 	authService service.AuthService,
 	staticDir string,
 	enableSwagger bool,
@@ -66,6 +70,8 @@ func NewRouter(
 	aiHandler.RegisterRoutes(api)
 	// 质量打分（issue #12）：批量/最近来打分 + 只读标签
 	aiQualityHandler.RegisterRoutes(api)
+	// 阅读判定层 v1：画像读写 + 只读判定标签 + 后台重判
+	aiDecisionHandler.RegisterRoutes(api)
 	iconHandler.RegisterAPIRoutes(api)
 	fontHandler.RegisterAPIRoutes(api)
 	authHandler.RegisterProtectedRoutes(api)
@@ -81,6 +87,13 @@ func NewRouter(
 	exportHandler.RegisterRoutes(api)
 	backupHandler.RegisterRoutes(api)
 	updateHandler.RegisterRoutes(api)
+	// 播客字幕（issue #13）：读取/拉取来源字幕 + 云端或本地 whisper.cpp 生成。
+	if podcastTranscriptHandler != nil {
+		podcastTranscriptHandler.RegisterRoutes(api)
+	}
+	// 站点凭证（B站/知乎/X 共享 Cookie）+ 收藏视图（自建收藏聚合）
+	siteCredentialHandler.RegisterRoutes(api)
+	favoriteHandler.RegisterRoutes(api)
 
 	// MCP 出向端点 /mcp：**不走 JWT** —— 它用长期 token（MCP 客户端只会带这个）
 	mcpEndpointHandler.RegisterRoutes(e)

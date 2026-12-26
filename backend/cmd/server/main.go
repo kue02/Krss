@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -22,6 +23,7 @@ import (
 	transport "krss/backend/internal/http"
 	"krss/backend/internal/repository"
 	"krss/backend/internal/scheduler"
+	"krss/backend/internal/selfupdate"
 	"krss/backend/internal/service"
 	"krss/backend/internal/service/ai"
 	"krss/backend/internal/service/anubis"
@@ -35,6 +37,12 @@ import (
 // @description This is a modern RSS reader API.
 // @BasePath /api
 func main() {
+	// 打包脚本 / 容器引导器自检 / 更新器包自检都用这条输出当「版本身份」的单一真相源。
+	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
+		printVersion()
+		return
+	}
+
 	cfg := config.Load()
 
 	logger.Init(logger.ParseLevel(cfg.LogLevel))
@@ -46,7 +54,13 @@ func main() {
 
 	dbConn, err := db.Open(cfg.DBPath)
 	if err != nil {
-		logger.Error("open database", "error", err)
+		var tooNew *db.SchemaTooNewError
+		if errors.As(err, &tooNew) {
+			// 库被更新的版本迁移过（典型：从开发版切回旧稳定版）：拒绝启动，交给引导器回滚并恢复备份。
+			logger.Error("database schema is newer than this binary supports; restore the update backup and retry", "error", err)
+		} else {
+			logger.Error("open database", "error", err)
+		}
 		os.Exit(1)
 	}
 	defer dbConn.Close()
@@ -58,8 +72,11 @@ func main() {
 	aiSummaryRepo := repository.NewAISummaryRepository(dbConn)
 	aiTranslationRepo := repository.NewAITranslationRepository(dbConn)
 	aiListTranslationRepo := repository.NewAIListTranslationRepository(dbConn)
+	aiEntryBriefRepo := repository.NewAIEntryBriefRepository(dbConn)
 	// 条目 AI 质量打分（issue #12，迁移 46）
 	aiQualityRepo := repository.NewEntryAIQualityRepository(dbConn)
+	// 阅读判定层 v1（迁移 50）：条目阅读判定记录仓储。
+	decisionRepo := repository.NewEntryAIDecisionRepository(dbConn)
 	domainRateLimitRepo := repository.NewDomainRateLimitRepository(dbConn)
 	filterRepo := repository.NewFilterRepository(dbConn)
 	mcpServerRepo := repository.NewMCPServerRepository(dbConn)
@@ -119,6 +136,7 @@ func main() {
 	// AI 与 webhook 是 P2/P3 动作的依赖：AI 供「AI 条件」与「自然语言建规则」，
 	// webhook 用统一的网络层（继承代理设置）出网投递（所以 aiService 得先于它建好）。
 	aiService := service.NewAIServiceWithFeedContext(aiSummaryRepo, aiTranslationRepo, aiListTranslationRepo, settingsRepo, rateLimiter, entryRepo, feedRepo, clientFactory).
+		WithEntryBriefRepository(aiEntryBriefRepo).
 		WithRouteResolver(proxySourceService).
 		SetClientFactory(clientFactory)
 	webhookClient := clientFactory.NewHTTPClient(context.Background(), 15*time.Second)
@@ -141,10 +159,15 @@ func main() {
 		WithFeedGetter(feedRepo).
 		// 打分完成后补跑含 ai_quality_* 条件的规则动作（入库时未打分不命中，异步打分后补跑）。
 		WithQualityRuleReapplier(filterService)
+	// 阅读判定层 v1：入库后异步阅读判定 + 手动重判；场景未就绪 / 画像为空时 fail open。
+	decisionScorer := service.NewReadingDecisionScorer(aiService, decisionRepo, entryRepo, settingsService, entryRepo)
 	feedService := service.NewFeedService(feedRepo, folderRepo, entryRepo, iconService, settingsService, clientFactory, anubisSolver, filterService, mcpService).
-		WithQualityAutoScorer(qualityAutoScorer)
+		WithQualityAutoScorer(qualityAutoScorer).
+		WithReadingDecisionScorer(decisionScorer)
 	// 条目列表要能按「保存筛选视图」（filters.kind = view）筛，所以 entryService 也拿到 filterRepo；
 	// 55-21：条目详情读取走插件阅读期处理（注册表没接上 = 老行为，原样返回）。
+	// 推荐视图 v1：候选过滤 + 打分 + 多样性 rerank + 理由生成。
+	recommendService := service.NewRecommendService(entryRepo, decisionRepo, settingsService)
 	entryService := service.NewEntryService(entryRepo, feedRepo, folderRepo, filterRepo).
 		WithPlugins(pluginRegistry).
 		// 1123：清理缓存时按可配置的保留期决定删哪些、墓碑留多久。
@@ -159,7 +182,9 @@ func main() {
 		// 55-17：抓取失败分类走插件链（RSSHub 错误页归类在 rsshub 插件里）。
 		WithPlugins(pluginRegistry).
 		// 阶段二：入库后自动质量打分。
-		WithQualityAutoScorer(qualityAutoScorer)
+		WithQualityAutoScorer(qualityAutoScorer).
+		// 阅读判定层 v1：入库后异步阅读判定。
+		WithReadingDecisionScorer(decisionScorer)
 	opmlService := service.NewOPMLService(folderService, feedService, refreshService, iconService, folderRepo, feedRepo)
 
 	// 代理媒体磁盘缓存（50-2）：图片/音视频取过一次就落盘，第二次起不再出网。
@@ -170,14 +195,13 @@ func main() {
 
 	folderHandler := handler.NewFolderHandler(folderService, proxySourceService)
 	feedHandler := handler.NewFeedHandler(feedService, refreshService, proxySourceService)
-	entryHandler := handler.NewEntryHandler(entryService, readabilityService, qualityAutoScorer)
+	entryHandler := handler.NewEntryHandler(entryService, readabilityService, qualityAutoScorer).
+		WithRecommend(recommendService)
 	importTaskService := service.NewImportTaskService()
 	opmlHandler := handler.NewOPMLHandler(opmlService, importTaskService)
 	iconHandler := handler.NewIconHandler(iconService)
 	fontHandler := handler.NewFontHandler(fontService)
-	siteCredentialService := service.NewSiteCredentialService(settingsRepo)
-	bilibiliPlayService := service.NewBilibiliPlayService(settingsRepo, clientFactory).
-		WithSiteCredentials(siteCredentialService)
+	bilibiliPlayService := service.NewBilibiliPlayService(settingsRepo, clientFactory)
 	proxyHandler := handler.NewProxyHandler(proxyService, handler.WithBilibiliPlay(bilibiliPlayService))
 	settingsHandler := handler.NewSettingsHandler(settingsService, clientFactory, proxySourceService)
 	proxySourceHandler := handler.NewProxySourceHandler(proxySourceService)
@@ -185,6 +209,11 @@ func main() {
 	proxyRuleHandler := handler.NewProxyRuleHandler(proxyRuleService)
 	aiHandler := handler.NewAIHandler(aiService)
 	aiQualityHandler := handler.NewAIQualityHandler(aiService, aiQualityRepo, entryRepo)
+	// 推荐视图 v1 · P：行为偏好归纳器（rescore 入队前 best-effort 调一次）。
+	profileLearner := service.NewProfileLearner(settingsService, entryRepo, aiService)
+	entryHandler.WithProfileLearner(profileLearner)
+	aiDecisionHandler := handler.NewAIDecisionHandler(settingsService, decisionRepo, decisionScorer)
+	aiDecisionHandler.SetProfileLearner(profileLearner)
 	authHandler := handler.NewAuthHandler(authService)
 	domainRateLimitHandler := handler.NewDomainRateLimitHandler(domainRateLimitService)
 	filterHandler := handler.NewFilterHandler(filterService)
@@ -200,6 +229,9 @@ func main() {
 	// 每 5s 扫一次插件目录（不上 fsnotify）：丢个文件夹进去，5s 内就发现并拉起。
 	pluginWatchCtx, pluginWatchCancel := context.WithCancel(context.Background())
 	pluginHost.Watch(pluginWatchCtx, 5*time.Second)
+	// 站点共享凭证由下方与收藏视图一起装配（需要 pluginHost/pluginService，而插件服务又要读它），
+	// 用闭包延迟取，破初始化环。
+	var siteCredentialService service.SiteCredentialService
 	pluginService := service.NewPluginService(pluginRegistry, pluginRepo, settingsRepo,
 		service.WithPluginHost(pluginHost),
 		// 界面直调（56-5）要按选择补条目/订阅/规则明细；只读 GetByID，走现成仓储。
@@ -215,7 +247,7 @@ func main() {
 		// 评论插件代抓复用统一出网客户端：按条目所属订阅解析代理（订阅→文件夹→全局，含智能档）。
 		service.WithPluginNetOutboundClient(clientFactory),
 		// 站点共享凭证（契约 v2）：/plugins/:id/credentials 按 manifest.credentialSites 出参。
-		service.WithSiteCredentials(siteCredentialService))
+		service.WithSiteCredentialsProvider(func() service.SiteCredentialService { return siteCredentialService }))
 	// 评论插件已外部化：B 站播放器要读插件目录里的 bili_cookie（DB 里只剩旧版本残留）。
 	// 启动即装载：表里没有的内置插件补进行（bark/rsshub 默认开 ⇒ 老实例行为零变化；demo 默认关），
 	// 同时扫一遍插件目录把外部插件拉起来（Catalog 链上就带 ensureExternal）。
@@ -247,10 +279,53 @@ func main() {
 	pluginHandler := handler.NewPluginHandler(pluginService)
 	exportHandler := handler.NewExportHandler(service.NewExportService(settingsService))
 	backupHandler := handler.NewBackupHandler(service.NewBackupService(folderRepo, feedRepo, settingsRepo, pluginRepo, mcpServerRepo))
-	// 检查自身更新：GitHub 最新 Release 对比运行版本，服务层 10 分钟缓存；出网走统一 ClientFactory（继承代理）。
-	updateHandler := handler.NewUpdateHandler(service.NewUpdateService(clientFactory))
+	// 检查自身更新 + 容器内自更新（通道选择 / 下载校验解包备份切换）。
+	// 版本信息默认取 config.App*（ldflags 注入）；只有 entrypoint 注入 KRSS_UPDATE_MODE=managed 才允许自更新。
+	updateService := service.NewUpdateService(clientFactory,
+		service.WithUpdateSettingsRepo(settingsRepo),
+		service.WithUpdateDataDir(cfg.DataDir),
+		service.WithUpdateDB(dbConn),
+		service.WithUpdateDBPath(cfg.DBPath),
+		service.WithUpdateMode(cfg.UpdateMode),
+		service.WithUpdateBaseURL(cfg.UpdateBaseURL),
+		// 「使用代理下载」与状态里的代理可用性都读「设置 → 网络」里已启用的全局代理。
+		service.WithUpdateProxyProvider(settingsService),
+	)
+	updateHandler := handler.NewUpdateHandler(updateService)
+	// 播客字幕（issue #13）：RSS 内嵌 <podcast:transcript> 解析 + 云端/本地 ASR 生成。
+	transcriptRepo := repository.NewPodcastTranscriptRepository(dbConn)
+	transcriptService := service.NewPodcastTranscriptService(transcriptRepo, entryRepo, feedRepo, settingsRepo, clientFactory, cfg.DataDir, aiService)
+	if err := transcriptService.RecoverStaleJobs(context.Background()); err != nil {
+		logger.Warn("recover stale transcript jobs", "error", err)
+	}
+	podcastTranscriptHandler := handler.NewPodcastTranscriptHandler(transcriptService)
 
-	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
+	// 站点凭证（B站/知乎/X 共享 Cookie）+ 收藏视图：三个平台各自的「我的收藏」聚合到一处
+	var favoriteService service.FavoriteService
+	siteCredentialService = service.NewSiteCredentialService(settingsRepo,
+		service.WithSiteCredentialPluginHost(pluginHost),
+		service.WithSiteCredentialPluginWriter(pluginService),
+		service.WithSiteProfileResolver(service.NewHTTPSiteProfileResolver(clientFactory)),
+		service.WithSiteCredentialAccountRemoved(func(ctx context.Context, site, accountID string) error {
+			// 删除登录账号 / 退出全部登录时，连带清掉它在收藏视图里的范围与条目。
+			if favoriteService == nil {
+				return nil
+			}
+			_, err := favoriteService.DeleteAccountData(ctx, site, accountID)
+			return err
+		}),
+	)
+	siteCredentialHandler := handler.NewSiteCredentialHandler(siteCredentialService)
+	bilibiliPlayService.SetSiteCredential(siteCredentialService)
+	favoriteRepo := repository.NewFavoriteRepository(dbConn)
+	favoriteService = service.NewFavoriteService(favoriteRepo, settingsRepo, siteCredentialService, clientFactory).
+		WithReadability(readabilityService).
+		WithAudioResolver(bilibiliPlayService).
+		// 首次同步后自动后台补齐各收藏夹全部页（限速、风控冷却后自动续跑、重启后按持久化游标续拉）。
+		WithAutoBackfill(backfillCtx)
+	favoriteHandler := handler.NewFavoriteHandler(favoriteService)
+
+	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, aiDecisionHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, podcastTranscriptHandler, siteCredentialHandler, favoriteHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
 	pprofServer := startPprofServer(cfg.PprofAddr)
 
 	// 定时刷新：间隔来自设置（设置 → 高级 → 拉取），每轮重新读一次 —— 改完下一轮生效，不用重启
@@ -281,6 +356,18 @@ func main() {
 		pluginWatchCancel()
 		pluginHost.Stop()
 		cancelBackfill()
+		if waiter, ok := favoriteService.(interface{ WaitAutoBackfill() }); ok {
+			favDone := make(chan struct{})
+			go func() {
+				waiter.WaitAutoBackfill()
+				close(favDone)
+			}()
+			select {
+			case <-favDone:
+			case <-ctx.Done():
+				logger.Warn("favorite auto backfill stop timeout")
+			}
+		}
 
 		// Wait for backfill task to exit within shutdown deadline.
 		backfillDone := make(chan struct{})
@@ -308,12 +395,59 @@ func main() {
 		}
 	}()
 
+	// 容器内自更新：引导器留下的 update-pending.env 要等「HTTP 监听成功」才算新版本启动成功。
+	if cfg.UpdateMode == "managed" {
+		go confirmSelfUpdateBoot(cfg.Addr, cfg.DataDir)
+	}
+
 	if err := router.Start(cfg.Addr); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("start server", "error", err)
 		os.Exit(1)
 	}
 
 	logger.Info("server stopped")
+}
+
+// confirmSelfUpdateBoot 轮询拨号本机监听端口，拨通即 HTTP 服务已起来：
+// 调用 selfupdate.MarkBootSuccess 删 pending、写 result=ok（状态回 idle）。
+// 若新版本起不来，进程退出、容器重启后由 entrypoint 按 ATTEMPT>=1 回滚并恢复 DB 备份。
+func confirmSelfUpdateBoot(addr, dataDir string) {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		logger.Warn("self-update boot confirm skipped: cannot parse listen address", "module", "server", "action", "self-update-confirm", "resource", "update", "result", "failed", "addr", addr, "error", err)
+		return
+	}
+	target := net.JoinHostPort("127.0.0.1", port)
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		conn, dialErr := net.DialTimeout("tcp", target, 500*time.Millisecond)
+		if dialErr == nil {
+			_ = conn.Close()
+			selfupdate.MarkBootSuccess(dataDir)
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	logger.Warn("self-update boot confirm timed out waiting for server to listen", "module", "server", "action", "self-update-confirm", "resource", "update", "result", "failed", "addr", target)
+}
+
+// printVersion 输出一行 JSON：version / commit / builtAt / channel / schemaVersion。
+// 打包脚本写 manifest.json、更新器解包后自检都以它为准；镜像里同一组字段写在种子目录的 meta.env。
+func printVersion() {
+	info := struct {
+		Version       string `json:"version"`
+		Commit        string `json:"commit"`
+		BuiltAt       string `json:"builtAt"`
+		Channel       string `json:"channel"`
+		SchemaVersion int    `json:"schemaVersion"`
+	}{
+		Version:       config.AppVersion,
+		Commit:        config.AppCommit,
+		BuiltAt:       config.AppBuildTime,
+		Channel:       config.AppChannel,
+		SchemaVersion: db.SchemaVersion,
+	}
+	_ = json.NewEncoder(os.Stdout).Encode(info)
 }
 
 func startPprofServer(addr string) *http.Server {

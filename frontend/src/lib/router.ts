@@ -1,21 +1,25 @@
 import type { SelectionType } from "@/hooks/useSelection";
-import type { ContentType } from "@/types/api";
+import type { ListViewType } from "@/types/api";
 
 export interface RouteState {
   selection: SelectionType;
   entryId: string | null;
   unreadOnly: boolean;
-  contentType: ContentType;
+  contentType: ListViewType;
 }
 
-function parseContentType(value: string | null): ContentType {
+function parseContentType(value: string | null): ListViewType {
   if (
     value === "picture" ||
     value === "notification" ||
     value === "social" ||
-    value === "video"
+    value === "video" ||
+    value === "podcast"
   ) {
     return value;
+  }
+  if (value === "recommended") {
+    return "recommended";
   }
   return "article";
 }
@@ -76,6 +80,17 @@ export function parseRoute(
     };
   }
 
+  // /favorites/:favoriteId? —— 收藏视图（聚合 B站/知乎/X 自己的收藏）。
+  // 第二段复用 entryId 字段存选中的收藏 id，移动端的详情滑出状态机直接复用。
+  if (segments[0] === "favorites") {
+    return {
+      selection: { type: "favorites" },
+      entryId: segments[1] || null,
+      unreadOnly,
+      contentType,
+    };
+  }
+
   // /starred/:entryId?  —— 20-2 起「只显示当前视图（内容类型）的星标」是**默认档**：
   // 没有 ?scope 或 scope=view 都算它；只有显式 ?scope=all 才是「全部星标」。
   if (segments[0] === "starred") {
@@ -106,7 +121,7 @@ export function buildPath(
   selection: SelectionType,
   entryId?: string | null,
   unreadOnly?: boolean,
-  contentType?: ContentType,
+  contentType?: ListViewType,
 ): string {
   let path: string;
 
@@ -126,6 +141,9 @@ export function buildPath(
       break;
     case "starred":
       path = entryId ? `/starred/${entryId}` : "/starred";
+      break;
+    case "favorites":
+      path = entryId ? `/favorites/${entryId}` : "/favorites";
       break;
   }
 

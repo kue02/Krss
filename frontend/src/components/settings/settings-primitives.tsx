@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, type Ref } from "react";
 import { CircleHelp } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, Popover, Tooltip, TooltipContent, TooltipTrigger } from "@heroui/react";
@@ -61,13 +61,20 @@ const infoHintButtonClass =
 export function InfoHint({
   text,
   className,
+  contentTestId,
 }: {
   text: string;
   className?: string;
+  contentTestId?: string;
 }) {
   const { t } = useTranslation();
   const coarse = useCoarsePointer();
   const label = t("common.more_info");
+  const content = contentTestId ? (
+    <span data-testid={contentTestId}>{text}</span>
+  ) : (
+    text
+  );
 
   if (coarse) {
     return (
@@ -86,13 +93,16 @@ export function InfoHint({
             <CircleHelp className="size-3" aria-hidden="true" />
           </Button>
         </Popover.Trigger>
-        <Popover.Content className="z-[300] max-w-[16rem] whitespace-normal break-words rounded-lg px-3 py-2 text-left text-xs leading-relaxed">
-          {text}
+        <Popover.Content className="max-w-[16rem] whitespace-pre-line break-words rounded-lg px-3 py-2 text-left text-xs leading-relaxed">
+          {content}
         </Popover.Content>
       </Popover.Root>
     );
   }
 
+  // 桌面端用 HeroUI v3 Tooltip（React Aria overlay 层 z-index 100000），不能用 Radix 版
+  // @/components/ui/tooltip：它默认 z-50、这里原先把 popper 抬到 z-[300]，但设置抽屉
+  // （HeroUI Drawer）与弹层是 --z-index-overlay 100000，问号提示会被压在抽屉下面（实测）。
   return (
     <Tooltip delay={300} closeDelay={0}>
       <TooltipTrigger
@@ -106,9 +116,9 @@ export function InfoHint({
       </TooltipTrigger>
       <TooltipContent
         offset={4}
-        className="z-[300] max-w-[16rem] overflow-hidden rounded-lg border border-border/60 bg-popover/95 px-3 py-1 text-left text-xs leading-relaxed whitespace-normal break-words break-normal text-popover-foreground backdrop-blur-xl shadow-nf-md"
+        className="max-w-[16rem] overflow-hidden rounded-lg border border-border/60 bg-popover/95 px-3 py-1 text-left text-xs leading-relaxed whitespace-pre-line break-words break-normal text-popover-foreground backdrop-blur-xl shadow-nf-md"
       >
-        {text}
+        {content}
       </TooltipContent>
     </Tooltip>
   );
@@ -125,7 +135,7 @@ export function SectionCard({
   inlineAction = false,
   descriptionMode = "auto",
 }: {
-  icon: ReactNode;
+  icon?: ReactNode;
   title: string;
   description?: string;
   action?: ReactNode;
@@ -165,14 +175,16 @@ export function SectionCard({
             showDescInline && !inlineAction ? "items-start" : "items-center",
           )}
         >
-          <span
-            className={cn(
-              "flex size-8 shrink-0 items-center justify-center rounded-[var(--radius)] bg-primary/10 text-primary",
-              showDescInline && !inlineAction && "mt-0.5",
-            )}
-          >
-            {icon}
-          </span>
+          {icon != null && (
+            <span
+              className={cn(
+                "flex size-8 shrink-0 items-center justify-center rounded-[var(--radius)] bg-primary/10 text-primary",
+                showDescInline && !inlineAction && "mt-0.5",
+              )}
+            >
+              {icon}
+            </span>
+          )}
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-foreground">
               {title}
@@ -194,6 +206,50 @@ export function SectionCard({
   );
 }
 
+/**
+ * 草图 B 的分组：小标题（无图标、无描边头部）+ 一张 `.sheet` 卡片。
+ * 与 {@link SectionCard} 的区别：后者是带图标/描述头部的独立卡片；
+ * 这里是「分组标题 + 紧凑行卡片」的轻量组合，多个分组纵向排列。
+ */
+export function SectionGroup({
+  title,
+  children,
+  className,
+}: {
+  title: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section className={cn("space-y-2", className)}>
+      <h2 className="px-1 text-[13.5px] font-semibold tracking-[-.005em] text-foreground">
+        {title}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+/** 草图 B 的 `.sheet`：一张描边圆角卡片，内部按行分隔。 */
+export function Sheet({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "divide-y divide-border/50 overflow-hidden rounded-2xl border border-border/60 bg-card/30 shadow-nf-sm",
+        className,
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
 /** 分区里的子分组小标题 */
 export function GroupLabel({ children }: { children: ReactNode }) {
   return (
@@ -210,6 +266,7 @@ export function SettingRow({
   disabled = false,
   hint,
   hintMode = "auto",
+  info,
 }: {
   label: string;
   children: ReactNode;
@@ -218,6 +275,8 @@ export function SettingRow({
   hint?: string;
   /** hint 呈现方式：auto=按长度（长说明转问号 Tooltip），inline=始终内联，tooltip=始终问号 */
   hintMode?: "auto" | "inline" | "tooltip";
+  /** 行内已有短提示时，额外的长说明走标签旁问号（不挤占行内提示的位置） */
+  info?: string;
 }) {
   const showHintTooltip =
     !!hint &&
@@ -234,6 +293,7 @@ export function SettingRow({
     >
       <div className="text-sm text-foreground">
         {label}
+        {info && <InfoHint className="-ml-0.5 align-middle" text={info} />}
         {showHintTooltip && (
           <InfoHint className="-ml-0.5 align-middle" text={hint!} />
         )}
@@ -246,6 +306,50 @@ export function SettingRow({
           "flex items-center gap-2",
           disabled && "pointer-events-none",
         )}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 带子标签的设置页骨架（草图 B：`.subtabs-wrap` + `.s-body`）。
+ *
+ * 子标签条固定在内容区顶部、不参与滚动；下面独立滚动，避免 sticky 条压住首张设置卡，
+ * 也避免滚动时内容从条底下透出来。`SettingsModal` 会给这类页签一个 `overflow-hidden`
+ * 的满高容器，让本组件自己分配「固定子标签 / 滚动正文」两段高度。
+ */
+export function SettingsSubTabsLayout({
+  tabs,
+  children,
+  tabsTestId,
+  bodyTestId,
+  bodyClassName,
+  bodyRef,
+}: {
+  tabs: ReactNode;
+  children: ReactNode;
+  tabsTestId?: string;
+  bodyTestId?: string;
+  bodyClassName?: string;
+  bodyRef?: Ref<HTMLDivElement>;
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div
+        className="shrink-0 px-6 pt-4 max-sm:px-4 max-sm:pt-3"
+        data-testid={tabsTestId}
+      >
+        {tabs}
+      </div>
+      <div
+        ref={bodyRef}
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto px-6 pb-4 pt-5 max-sm:px-4 max-sm:pb-4 max-sm:pt-3",
+          bodyClassName,
+        )}
+        data-testid={bodyTestId}
       >
         {children}
       </div>

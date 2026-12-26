@@ -28,6 +28,8 @@ type EntryListParams struct {
 	IncludeMuted bool
 	// MutedOnly 只看被规则静音的条目（「已静音」视图）。
 	MutedOnly bool
+	// FoldedOnly 只看被规则折叠的条目（列表底部「查看折叠」）。
+	FoldedOnly bool
 	Limit     int
 	Offset    int
 }
@@ -76,6 +78,14 @@ type EntryService interface {
 	MarkAsRead(ctx context.Context, id int64, read bool) error
 	MarkManyAsRead(ctx context.Context, ids []int64, read bool) error
 	MarkAsStarred(ctx context.Context, id int64, starred bool) error
+	// MarkOpened 记录一次详情打开：open_count 累加、opened_at 刷新；返回最新计数与时间。
+	MarkOpened(ctx context.Context, id int64) (openCount int, openedAt time.Time, err error)
+	// MarkReadComplete 标记读完（同时标已读，幂等）。
+	MarkReadComplete(ctx context.Context, id int64) error
+	// MarkInterested 置/清「感兴趣」（true 同时标已读、清不感兴趣；false 仅撤销）。
+	MarkInterested(ctx context.Context, id int64, value bool) error
+	// MarkNotInterested 置/清「不感兴趣」（true 同时标已读、清感兴趣；false 仅撤销）。
+	MarkNotInterested(ctx context.Context, id int64, value bool) error
 	// Unmute 取消单条条目的静音（规则写上去的标记由用户手动反悔）：清 muted/filter_id 并退回未读。
 	Unmute(ctx context.Context, id int64) error
 	MarkAllAsRead(ctx context.Context, feedID *int64, folderID *int64, contentType *string) error
@@ -100,6 +110,10 @@ type EntryService interface {
 	// WithAIQuality 装上质量打分库（issue #12 阶段二）：筛选视图里质量类字段的求值来源。
 	// 不传 = 质量条件一律按「未打分 → 不匹配」处理。
 	WithAIQuality(repo repository.EntryAIQualityRepository) EntryService
+	// ListPodcastProgress 全部播客单集收听进度（issue #13）。
+	ListPodcastProgress(ctx context.Context) ([]model.PodcastProgress, error)
+	// SavePodcastProgress 写入单集收听进度（position/duration 均为秒，>= 0）。
+	SavePodcastProgress(ctx context.Context, entryID int64, position, duration float64) error
 }
 
 // entryProcessorTimeout 单个阅读期处理器的超时（插件运行时安全）。
@@ -275,6 +289,18 @@ func (s *entryService) List(ctx context.Context, params EntryListParams) ([]mode
 		return s.listByView(ctx, *params.ViewID, params, limit)
 	}
 
+	contentTruncate := repository.ListContentTruncate
+	// 图片视图要完整正文里的全部图片（多图叠加张数 / 逐张展开 / 灯箱底部缩略图条），
+	// 截断到 2000 字符会让 2000 字之后的图片静默漏掉；与保存筛选视图路径
+	// （listByView 的 ContentTruncate=0）同口径。
+	// 图片视图的列表请求总是带 hasThumbnail=true（PictureMasonry 的 useEntriesInfinite）：
+	// 选「全部 / 文件夹 / 星标（仅当前视图）」时有 contentType=picture，但点某个订阅时
+	// selectionToParams 只带 feedId、不带 contentType，必须靠 hasThumbnail 识别，
+	// 否则按订阅看图片视图仍会被截断。
+	if params.HasThumbnail || (params.ContentType != nil && *params.ContentType == "picture") {
+		contentTruncate = 0
+	}
+
 	filter := repository.EntryListFilter{
 		FeedID:          params.FeedID,
 		FolderID:        params.FolderID,
@@ -284,9 +310,10 @@ func (s *entryService) List(ctx context.Context, params EntryListParams) ([]mode
 		HasThumbnail:    params.HasThumbnail,
 		IncludeMuted:    params.IncludeMuted,
 		MutedOnly:       params.MutedOnly,
+		FoldedOnly:      params.FoldedOnly,
 		Limit:           limit,
 		Offset:          params.Offset,
-		ContentTruncate: repository.ListContentTruncate,
+		ContentTruncate: contentTruncate,
 	}
 
 	entries, err := s.entries.List(ctx, filter)
@@ -320,6 +347,7 @@ func (s *entryService) Count(ctx context.Context, params EntryListParams) (int, 
 		HasThumbnail: params.HasThumbnail,
 		IncludeMuted: params.IncludeMuted,
 		MutedOnly:    params.MutedOnly,
+		FoldedOnly:   params.FoldedOnly,
 	}
 	total, err := s.entries.Count(ctx, filter)
 	if err != nil {
@@ -360,23 +388,11 @@ func (s *entryService) listByView(ctx context.Context, viewID int64, params Entr
 		HasThumbnail:    params.HasThumbnail,
 		IncludeMuted:    params.IncludeMuted,
 		MutedOnly:       params.MutedOnly,
+		FoldedOnly:      params.FoldedOnly,
 		Limit:           viewScanLimit,
 		ContentTruncate: 0,
 	}
-	switch view.ScopeType {
-	case model.FilterScopeFeed:
-		if len(view.ScopeIDs) > 0 {
-			scope.FeedIDs = view.ScopeIDs
-		} else {
-			scope.FeedID = view.ScopeID
-		}
-	case model.FilterScopeFolder:
-		if len(view.ScopeIDs) > 0 {
-			scope.FolderIDs = view.ScopeIDs
-		} else {
-			scope.FolderID = view.ScopeID
-		}
-	}
+	applyScopeToEntryFilter(&scope, view.ScopeType, view.ScopeID, view.ScopeIDs, view.ScopeView, s.plugins)
 
 	candidates, err := s.entries.List(ctx, scope)
 	if err != nil {
@@ -398,7 +414,7 @@ func (s *entryService) listByView(ctx context.Context, viewID int64, params Entr
 		if !ok {
 			continue
 		}
-		if !ScopeMatches(view, feed) {
+		if !scopeMatchesFilter(view, feed, s.plugins) {
 			continue
 		}
 		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
@@ -449,16 +465,7 @@ func (s *entryService) ListViewMatchedFeeds(ctx context.Context, viewID int64, c
 		UnreadOnly:      true,
 		ContentTruncate: 0,
 	}
-	switch view.ScopeType {
-	case model.FilterScopeFeed:
-		if len(view.ScopeIDs) > 0 {
-			scope.FeedIDs = view.ScopeIDs
-		} else {
-			scope.FeedID = view.ScopeID
-		}
-	case model.FilterScopeFolder:
-		scope.FolderID = view.ScopeID
-	}
+	applyScopeToEntryFilter(&scope, view.ScopeType, view.ScopeID, view.ScopeIDs, view.ScopeView, s.plugins)
 
 	candidates, err := s.entries.List(ctx, scope)
 	if err != nil {
@@ -480,7 +487,7 @@ func (s *entryService) ListViewMatchedFeeds(ctx context.Context, viewID int64, c
 		if !ok {
 			continue
 		}
-		if !ScopeMatches(view, feed) {
+		if !scopeMatchesFilter(view, feed, s.plugins) {
 			continue
 		}
 		entryCtx := buildEntryContext(entry, feed, folderNames, qualityMap)
@@ -675,6 +682,67 @@ func (s *entryService) MarkAsStarred(ctx context.Context, id int64, starred bool
 	return nil
 }
 
+// MarkOpened 记录一次详情打开（幂等语义：每次调用累加计数）。
+func (s *entryService) MarkOpened(ctx context.Context, id int64) (int, time.Time, error) {
+	if _, err := s.entries.GetByID(ctx, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, time.Time{}, ErrNotFound
+		}
+		return 0, time.Time{}, err
+	}
+	openCount, openedAt, err := s.entries.MarkOpened(ctx, id)
+	if err != nil {
+		logger.Error("entry mark opened failed", "module", "service", "action", "update", "resource", "entry", "result", "failed", "entry_id", id, "error", err)
+		return 0, time.Time{}, err
+	}
+	return openCount, openedAt, nil
+}
+
+// MarkReadComplete 标记读完（同时标已读，幂等）。
+func (s *entryService) MarkReadComplete(ctx context.Context, id int64) error {
+	if _, err := s.entries.GetByID(ctx, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if err := s.entries.MarkReadComplete(ctx, id); err != nil {
+		logger.Error("entry mark read-completed failed", "module", "service", "action", "update", "resource", "entry", "result", "failed", "entry_id", id, "error", err)
+		return err
+	}
+	return nil
+}
+
+// MarkInterested 置/清「感兴趣」：true 同时标已读并清不感兴趣；false 仅撤销。
+func (s *entryService) MarkInterested(ctx context.Context, id int64, value bool) error {
+	if _, err := s.entries.GetByID(ctx, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if err := s.entries.SetInterested(ctx, id, value); err != nil {
+		logger.Error("entry mark interested failed", "module", "service", "action", "update", "resource", "entry", "result", "failed", "entry_id", id, "value", value, "error", err)
+		return err
+	}
+	return nil
+}
+
+// MarkNotInterested 置/清「不感兴趣」：true 同时标已读并清感兴趣；false 仅撤销。
+func (s *entryService) MarkNotInterested(ctx context.Context, id int64, value bool) error {
+	if _, err := s.entries.GetByID(ctx, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if err := s.entries.SetNotInterested(ctx, id, value); err != nil {
+		logger.Error("entry mark not-interested failed", "module", "service", "action", "update", "resource", "entry", "result", "failed", "entry_id", id, "value", value, "error", err)
+		return err
+	}
+	return nil
+}
+
 func (s *entryService) GetStarredCount(ctx context.Context, contentType string) (int, error) {
 	var scope *string
 	if trimmed := strings.TrimSpace(contentType); trimmed != "" {
@@ -738,4 +806,22 @@ func (s *entryService) ClearEntryCache(ctx context.Context) (int64, error) {
 	// CreateOrUpdateSkippingTombstones 挡住，不会把清理过的文章重新插回来。
 	logger.Info("entry cache cleared", "module", "service", "action", "clear", "resource", "entry", "result", "ok", "count", deleted)
 	return deleted, nil
+}
+
+// ListPodcastProgress 全部播客单集收听进度。
+func (s *entryService) ListPodcastProgress(ctx context.Context) ([]model.PodcastProgress, error) {
+	return s.entries.ListPodcastProgress(ctx)
+}
+
+// SavePodcastProgress 写入单集收听进度；负值/NaN 视为无效输入。
+func (s *entryService) SavePodcastProgress(ctx context.Context, entryID int64, position, duration float64) error {
+	if entryID <= 0 || position < 0 || duration < 0 || position != position || duration != duration {
+		return ErrInvalid
+	}
+	return s.entries.UpsertPodcastProgress(ctx, model.PodcastProgress{
+		EntryID:   entryID,
+		Position:  position,
+		Duration:  duration,
+		UpdatedAt: time.Now().UTC(),
+	})
 }

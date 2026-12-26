@@ -1,18 +1,32 @@
 import { useTranslation } from "react-i18next";
+import { RefreshCw } from "lucide-react";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import { cn } from "@/lib/utils";
 
 interface AiSummaryBoxProps {
   content: string | null;
   isLoading?: boolean;
   error?: string | null;
+  /** 右键菜单「重新摘要」：跳过缓存强制重新生成。 */
+  onRegenerate?: () => void;
 }
 
-export function AiSummaryBox({ content, isLoading, error }: AiSummaryBoxProps) {
+export function AiSummaryBox({
+  content,
+  isLoading,
+  error,
+  onRegenerate,
+}: AiSummaryBoxProps) {
   const { t } = useTranslation();
 
   if (!content && !isLoading && !error) return null;
 
-  return (
+  const box = (
     <div
       className={cn(
         "ai-summary-box rounded-lg border mb-1.5 break-words",
@@ -74,5 +88,19 @@ export function AiSummaryBox({ content, isLoading, error }: AiSummaryBoxProps) {
         </div>
       </div>
     </div>
+  );
+
+  if (!onRegenerate) return box;
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{box}</ContextMenuTrigger>
+      <ContextMenuContent>
+        <ContextMenuItem onClick={() => onRegenerate()}>
+          <RefreshCw className="size-4 shrink-0 text-muted-foreground" />
+          {t("entry.regenerate_summary")}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

@@ -1,9 +1,9 @@
 import type { SelectionType } from "@/hooks/useSelection";
-import type { ContentType } from "@/types/api";
+import type { ListViewType } from "@/types/api";
 
 export function selectionScrollKey(
   selection: SelectionType,
-  contentType: ContentType,
+  contentType: ListViewType,
 ): string {
   switch (selection.type) {
     case "all":
@@ -14,6 +14,8 @@ export function selectionScrollKey(
       return `folder:${selection.folderId}:${contentType}`;
     case "starred":
       return `starred:${contentType}`;
+    case "favorites":
+      return "favorites";
   }
 }
 

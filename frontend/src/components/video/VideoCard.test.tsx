@@ -46,6 +46,12 @@ vi.mock("@/hooks/useFeedMenuActions", () => ({
 vi.mock("@/components/entry-list/EntryListItem", () => ({
   EntryContextMenuContent: () => null,
 }));
+// 条目行直接反馈按钮的变更钩子：单测不引入 QueryClient，打桩为空操作。
+vi.mock("@/hooks/useEntries", () => ({
+  useSetInterested: () => ({ mutate: vi.fn() }),
+  useSetNotInterested: () => ({ mutate: vi.fn() }),
+}));
+
 
 // 悬停判定与起播被 mock：测试只需关心「是否挂载 <video> / <iframe>」。
 vi.mock("./hover-preview", () => ({
@@ -57,6 +63,7 @@ vi.mock("./hover-preview", () => ({
 import { VideoCard } from "./VideoCard";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useTranslationStore } from "@/stores/translation-store";
+import { useEntryBriefStore } from "@/stores/entry-brief-store";
 
 function makeEntry(overrides: Partial<Entry>): Entry {
   return {
@@ -81,6 +88,12 @@ describe("VideoCard", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     r18State.value = false;
+    useEntryBriefStore.setState({
+      language: "zh-CN",
+      featureEnabled: false,
+      items: {},
+      pending: {},
+    });
     // 翻译 store 是全局单例：每个用例前清空，免得上一条的译文串到下一例。
     useTranslationStore.setState({
       data: {},
@@ -91,6 +104,32 @@ describe("VideoCard", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("元信息行：源名不占满整行，时间紧跟源名，反馈按钮排在时间之后", () => {
+    render(
+      <VideoCard
+        entry={makeEntry({ publishedAt: "2026-12-16T00:00:00Z" })}
+        feed={feed}
+        onOpen={() => undefined}
+      />,
+    );
+    const feedName = screen.getByText("频道名");
+    // 回归：b067001b 曾把源名改成 min-w-0 flex-1 truncate，把时间顶到行尾。
+    expect(feedName.className).not.toMatch(/\bflex-1\b/);
+    const dot = screen.getByText("·");
+    const time = screen.getByText("2 天前");
+    const feedback = screen.getByTestId("entry-feedback-actions");
+    expect(
+      feedName.compareDocumentPosition(dot) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      dot.compareDocumentPosition(time) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      time.compareDocumentPosition(feedback) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(feedback.className).toContain("shrink-0");
   });
 
   it("渲染标题与频道，并在有 durationSeconds 时显示时长角标", () => {
@@ -280,5 +319,51 @@ describe("VideoCard", () => {
     expect(card.className).not.toContain("flex-col");
     // 缩略图与文字列之间要有间距（R18Blur 未命中时不渲染 wrapper，间距须落在根节点上）
     expect(card.className).toContain("gap-3");
+  });
+});
+
+describe("VideoCard · 透明悬浮与推荐视图标签/摘要", () => {
+  it("始终为透明悬浮样式（不再有对比开关），不带常驻投影", () => {
+    const { container } = render(
+      <VideoCard entry={makeEntry({})} feed={feed} onOpen={() => undefined} />,
+    );
+    const root = container.querySelector<HTMLElement>('[data-testid="video-card"]')!;
+    expect(root.className).toContain("border-transparent");
+    expect(root.className).toContain("bg-transparent");
+    expect(root.className).toContain("hover:bg-item-hover");
+    expect(root.className).not.toContain("hover:shadow-nf");
+    expect(root.className).not.toContain("bg-card");
+  });
+
+  it("推荐视图：类型标签与画像理由同一行，一句话摘要渲染", () => {
+    useEntryBriefStore.setState({
+      language: "zh-CN",
+      featureEnabled: true,
+      items: {
+        "rec-video": { brief: "这条视频讲清了核心结论", status: "ready" },
+      },
+      pending: {},
+    });
+    const recFeed = { ...feed, type: "video" } as unknown as Feed;
+    const { container } = render(
+      <VideoCard
+        entry={makeEntry({
+          id: "rec-video",
+          reasons: [{ type: "interest", label: "符合画像", impact: "positive" }],
+        })}
+        feed={recFeed}
+        onOpen={() => undefined}
+        showContentTypeBadge
+      />,
+    );
+    const badge = container.querySelector('[data-content-type-badge="video"]');
+    const chips = container.querySelector('[data-testid="entry-reason-chips"]');
+    expect(badge).not.toBeNull();
+    expect(chips).not.toBeNull();
+    expect(badge!.parentElement).toBe(chips!.parentElement);
+    expect(badge!.parentElement!.className).toContain("flex-wrap");
+    expect(container.querySelector("[data-entry-brief]")?.textContent).toContain(
+      "这条视频讲清了核心结论",
+    );
   });
 });

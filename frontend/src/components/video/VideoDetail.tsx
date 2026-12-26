@@ -18,8 +18,10 @@ import { EntryContentHeader } from "@/components/entry-content/EntryContentHeade
 import { OriginalSiteView } from "@/components/entry-content/OriginalSiteView";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useUISettingKey } from "@/hooks/useUISettings";
+import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
+import { marksReadOnOpen } from "@/lib/read-decision";
 import { useAuthedImageUrl } from "@/lib/use-authed-image";
-import { getProxiedImageUrl, toAbsoluteUrl } from "@/lib/image-proxy";
+import { getProxiedImageUrl, getProxiedVideoUrl, toAbsoluteUrl } from "@/lib/image-proxy";
 import { apiUrl } from "@/lib/server-url";
 import { stripHtml } from "@/lib/html-utils";
 import { isSafeUrl } from "@/lib/url";
@@ -36,13 +38,29 @@ import { WideIcon } from "@/components/ui/video-control-extras";
 import { cn } from "@/lib/utils";
 import { BiliNativePlayer } from "@/components/video/BiliNativePlayer";
 import { ArticleVideo } from "@/components/ui/article-video";
+import {
+  buildVideoSession,
+  useVideoPlayerStore,
+  type VideoSourceKind,
+} from "@/stores/video-player-store";
 import { PluginPanel } from "@/plugins/PluginPanel";
 import { AreaMount } from "@/plugins/AreaHost";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { RefreshCw } from "lucide-react";
+import { useBottomScrollBlank } from "@/components/entry-list/useBottomScrollBlank";
+import type { ListViewType } from "@/types/api";
 
 interface VideoDetailProps {
   entryId: string;
   onBack: () => void;
   isMobile?: boolean;
+  /** 已读判定解析视图（默认 video；推荐流打开时传 recommended） */
+  readDecisionView?: ListViewType;
 }
 
 /**
@@ -53,13 +71,26 @@ interface VideoDetailProps {
  * - bilibili / youtube 等 → 复用 article-iframe 的 resolveIframeSrc + ArticleIframe（既有内嵌逻辑，别重造）；
  * - 都没有 → 缩略图占位 + 提示。
  */
-export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
+export function VideoDetail({
+  entryId,
+  onBack,
+  isMobile,
+  readDecisionView,
+}: VideoDetailProps) {
   const { t } = useTranslation();
   const { data: entry, isLoading } = useEntry(entryId);
   const { data: feeds = [] } = useFeeds();
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
   const extraHosts = useUISettingKey("iframeVideoHosts") ?? [];
+  const contentPanelBackground = useUISettingKey("contentPanelBackground") ?? true;
+  // 按视图「已读判定」（外观 → 按视图设置 → 视频）：默认「播完自动标已读」，
+  // 也可选点开才标已读 / 滚出顶部 / 看到即已读 / 手动标记已读。
+  // 滚动两项在列表层判定，这里按「打开详情是否标已读」统一收口。
+  const { getDecision } = useReadDecisionSetting();
+  const readDecision = getDecision(readDecisionView ?? "video");
+  const markReadOnOpen = marksReadOnOpen(readDecision);
+  const markReadOnFinish = readDecision === "onFinish";
 
   const feed = useMemo(
     () => (entry ? feeds.find((item) => item.id === entry.feedId) : undefined),
@@ -89,15 +120,10 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
     baseContent,
     handleToggleReadable,
   } = useReadability({ entry, autoReadability: false });
-  const { aiSummary, isLoadingSummary, summaryError, handleToggleSummary } = useAISummary({
-    entry,
-    isReadableActive,
-    readableContent,
-    autoSummary,
-    targetLanguage,
-  });
+  // 与正文页同一顺序：先翻译，摘要等翻译收敛后基于译文生成。
   const {
     isTranslating,
+    translationSettled,
     hasTranslation,
     translationDisabled,
     displayTitle,
@@ -111,19 +137,45 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
     autoTranslate,
     targetLanguage,
   });
+  const {
+    aiSummary,
+    isLoadingSummary,
+    summaryError,
+    handleToggleSummary,
+    handleRegenerateSummary,
+  } = useAISummary({
+    entry,
+    isReadableActive,
+    readableContent,
+    autoSummary,
+    targetLanguage,
+    translatedContent: combinedTranslatedContent,
+    translatedTitle: displayTitle,
+    isReadableLoading,
+    translationSettled,
+    isTranslating,
+  });
 
-  // 打开详情即标已读（视频视图没有正文滚动标已读，进入即读）。
+  // 打开详情标已读（视频视图没有正文滚动标已读）——仅在「播完再标已读」关闭时适用。
   // 只对「每个条目首次进入」执行一次：用 ref 记住已处理过的 entryId，
   // 用户随后手动点「标为未读」（entry.read 变 false）时，此 effect 不会又把条目翻回已读。
   const autoReadEntryRef = useRef<string | null>(null);
+  const detailScrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!entry) return;
     if (autoReadEntryRef.current === entry.id) return;
     autoReadEntryRef.current = entry.id;
+    if (!markReadOnOpen) return;
     if (!entry.read) {
       markAsRead({ id: entry.id, read: true, skipInvalidate: true });
     }
-  }, [entry, markAsRead]);
+  }, [entry, markAsRead, markReadOnOpen]);
+
+  // 播完自动标已读（仅「播完自动标已读」档）
+  const handleVideoEnded = () => {
+    if (!markReadOnFinish || !entry || entry.read) return;
+    markAsRead({ id: entry.id, read: true, skipInvalidate: true });
+  };
 
   const authedThumbnail = useAuthedImageUrl(
     entry?.thumbnailUrl
@@ -177,6 +229,46 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
     }, 10000);
     return () => window.clearTimeout(timer);
   }, [isBilibili, biliPlayer, iframeSrc]);
+
+  // 源类型：决定小窗是否可接管（B 站 DASH / iframe 不支持小窗）。
+  const videoKind: VideoSourceKind = isDirect
+    ? "direct"
+    : isBilibili && biliPlayer === "native"
+      ? "bili-progressive"
+      : "iframe";
+
+  // 回到详情时小窗交回的续播位置（秒）；新会话为 0。
+  // 按 entryId 缓存：attachDetail 会清掉 floating，若每次渲染重读 resumeFor 会在同一条目重渲染时翻回 0，
+  // 把已传给播放器的起播位置覆盖掉。
+  const resumeAtRef = useRef<{ entryId: string; value: number } | null>(null);
+  if (resumeAtRef.current?.entryId !== entryId) {
+    resumeAtRef.current = {
+      entryId,
+      value: useVideoPlayerStore.getState().resumeFor(entryId) ?? 0,
+    };
+  }
+  const resumeAt = resumeAtRef.current.value;
+
+  // 注册当前视频会话到全局播放器 store：挂载/换条目时 attachDetail，卸载时 detachDetail。
+  useEffect(() => {
+    if (!entry) return;
+    const referer = isBilibili ? "https://www.bilibili.com/" : undefined;
+    const directProxiedSrc =
+      isDirect && directSrc ? getProxiedVideoUrl(directSrc, entry.url) : undefined;
+    const session = buildVideoSession({
+      entry,
+      feed,
+      kind: videoKind,
+      poster: authedThumbnail,
+      referer,
+      src: directProxiedSrc,
+    });
+    useVideoPlayerStore.getState().attachDetail(session, readDecisionView ?? "video");
+    return () => {
+      useVideoPlayerStore.getState().detachDetail();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entry?.id, videoKind]);
 
   const description = useMemo(() => {
     const raw = combinedTranslatedContent || baseContent || entry?.content || "";
@@ -241,8 +333,18 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
     });
   }
 
+  const detailBottomBlank = useBottomScrollBlank({
+    scrollRef: detailScrollRef,
+    depsKey: `${entryId}:${showOriginalSite ? 1 : 0}:${isWide ? 1 : 0}`,
+  });
+
   return (
-    <div className="flex h-full flex-col bg-background">
+    <div
+      className={cn(
+        "flex h-full flex-col",
+        contentPanelBackground ? "bg-card" : "bg-background",
+      )}
+    >
       {entry ? (
       <EntryContentHeader
         entry={entry}
@@ -259,6 +361,7 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
         isLoadingSummary={isLoadingSummary}
         hasSummary={!!aiSummary}
         onToggleSummary={handleToggleSummary}
+        onRegenerateSummary={handleRegenerateSummary}
         summaryError={summaryError}
         isTranslating={isTranslating}
         hasTranslation={hasTranslation}
@@ -275,7 +378,7 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
       />
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={detailScrollRef} className="min-h-0 flex-1 overflow-y-auto">
         {isLoading ? (
           <div className="flex h-full items-center justify-center py-16">
             <div className="size-6 animate-spin rounded-full border-2 border-muted-foreground/20 border-t-muted-foreground/60" />
@@ -323,6 +426,34 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
                 onToggleWide={() => setIsWide((value) => !value)}
                 wideLabel={t("video.wide")}
                 exitWideLabel={t("video.exit_wide")}
+                startTime={resumeAt}
+                autoPlay={resumeAt > 0}
+                onTimeUpdate={(event) =>
+                  useVideoPlayerStore
+                    .getState()
+                    .reportTimeUpdate(
+                      event.currentTarget.currentTime,
+                      event.currentTarget.duration,
+                    )
+                }
+                onPlay={() => useVideoPlayerStore.getState().reportPlay()}
+                onPause={() => useVideoPlayerStore.getState().reportPause()}
+                onVolumeChange={(event) =>
+                  useVideoPlayerStore
+                    .getState()
+                    .reportVolume(
+                      event.currentTarget.muted,
+                      event.currentTarget.volume,
+                    )
+                }
+                onEnded={() => {
+                  handleVideoEnded();
+                  useVideoPlayerStore.getState().reportEnded();
+                }}
+                onUserTakeover={() => useVideoPlayerStore.getState().markManual()}
+                onSourceResolved={(src) =>
+                  useVideoPlayerStore.getState().setSource(src)
+                }
                 className="my-0"
               />
             ) : isBilibili && biliPlayer === "native" && entry.url ? (
@@ -332,6 +463,37 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
                 poster={authedThumbnail}
                 wide={isWide}
                 onToggleWide={() => setIsWide((value) => !value)}
+                startTime={resumeAt}
+                autoPlay={resumeAt > 0}
+                onTimeUpdate={(event) =>
+                  useVideoPlayerStore
+                    .getState()
+                    .reportTimeUpdate(
+                      event.currentTarget.currentTime,
+                      event.currentTarget.duration,
+                    )
+                }
+                onPlay={() => useVideoPlayerStore.getState().reportPlay()}
+                onPause={() => useVideoPlayerStore.getState().reportPause()}
+                onVolumeChange={(event) =>
+                  useVideoPlayerStore
+                    .getState()
+                    .reportVolume(
+                      event.currentTarget.muted,
+                      event.currentTarget.volume,
+                    )
+                }
+                onEnded={() => {
+                  handleVideoEnded();
+                  useVideoPlayerStore.getState().reportEnded();
+                }}
+                onUserTakeover={() => useVideoPlayerStore.getState().markManual()}
+                onDashResolved={(mpd) =>
+                  useVideoPlayerStore.getState().setDash(mpd)
+                }
+                onSourceResolved={(src) =>
+                  useVideoPlayerStore.getState().setSource(src)
+                }
                 className="my-0"
               />
             ) : iframeSrc ? (
@@ -397,9 +559,19 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
             </header>
 
             {aiSummary && (
-              <div className="mt-3 rounded-xl border border-border/60 bg-card/50 p-3 text-sm leading-relaxed text-foreground/80 whitespace-pre-line">
-                {aiSummary}
-              </div>
+              <ContextMenu>
+                <ContextMenuTrigger asChild>
+                  <div className="mt-3 rounded-xl border border-border/60 bg-card/50 p-3 text-sm leading-relaxed text-foreground/80 whitespace-pre-line">
+                    {aiSummary}
+                  </div>
+                </ContextMenuTrigger>
+                <ContextMenuContent>
+                  <ContextMenuItem onClick={() => void handleRegenerateSummary()}>
+                    <RefreshCw className="size-4 shrink-0 text-muted-foreground" />
+                    {t("entry.regenerate_summary")}
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
             )}
 
             {description && (
@@ -443,6 +615,13 @@ export function VideoDetail({ entryId, onBack, isMobile }: VideoDetailProps) {
               selection={{ entryIds: [entry.id] }}
             />
           </div>
+        )}
+        {detailBottomBlank > 0 && (
+          <div
+            aria-hidden="true"
+            data-testid="scroll-bottom-blank"
+            style={{ height: detailBottomBlank }}
+          />
         )}
       </div>
     </div>
