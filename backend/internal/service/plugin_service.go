@@ -380,7 +380,13 @@ func (s *pluginService) ensureBuiltin(ctx context.Context) error {
 
 // InstallPackage 安装设置页上传的 zip 插件包，返回最新清单。
 // 只有挂了外部插件宿主才可用（纯内置部署返回 ErrPluginPackageInvalid）。
-func (s *pluginService) InstallPackage(ctx context.Context, filename string, r io.ReaderAt, size int64) ([]plugin.CatalogItem, error) {
+// acknowledgeUnsigned 表示用户已确认「该包未经过宿主签名校验、按未签名包信任安装」；
+// 缺省 false 时，warn/off 策略下未签名本地上传会被 ErrPluginUploadNeedsAck 拦下。
+func (s *pluginService) InstallPackage(ctx context.Context, filename string, r io.ReaderAt, size int64, acknowledgeUnsigned bool) ([]plugin.CatalogItem, error) {
+	// 本地上传包不带 detached 签名，先过未签名确认门禁；市场路径不走这里（已在 InstallFromMarket 验签）。
+	if err := s.checkUploadUnsignedAck(ctx, acknowledgeUnsigned); err != nil {
+		return nil, err
+	}
 	return s.installPackageAs(ctx, "", filename, r, size)
 }
 
@@ -393,6 +399,9 @@ var errPackagePlaced = errors.New("插件包已落位但后续步骤失败")
 // 为什么必须比对：从市场装时「装哪个插件」由索引的 id 决定（启用、设置、数据都按这个 id），
 // 而落位用的是包内 manifest.id。两者不一致就会出现「点 bark、装成别的插件、还按 bark 启用」，
 // 相当于让索引（可能被篡改）指定要跑哪个包。不一致就删掉刚落的目录并报错。
+//
+// 未签名确认门禁（checkUploadUnsignedAck）只挂在本地上传入口 InstallPackage；市场路径在
+// InstallFromMarket 里已过 verifyMarketPackage 验签，不在这里重复拦截。
 func (s *pluginService) installPackageAs(ctx context.Context, wantID, filename string, r io.ReaderAt, size int64) ([]plugin.CatalogItem, error) {
 	if s.host == nil {
 		return nil, fmt.Errorf("%w：这个部署没有启用外部插件宿主", ErrPluginPackageInvalid)
@@ -426,6 +435,28 @@ func (s *pluginService) installPackageAs(ctx context.Context, wantID, filename s
 		return nil, fmt.Errorf("%w：包内插件 id 是 %s，与索引声明的 %s 不一致", ErrPluginPackageInvalid, installedID, wantID)
 	}
 	return s.Catalog(ctx)
+}
+
+// checkUploadUnsignedAck 本地上传未签名包的确认门禁。
+//
+// 本地 zip 不携带 detached 签名（签名挂在市场索引条目上），所以本地上传一律视为未签名：
+//   - enforce 策略：未签名包直接拒绝（与市场缺签名同口径），确认参数不能绕过；
+//   - off 策略：显式不要求签名，不卡确认；
+//   - warn 策略：必须 acknowledgeUnsigned=true 才放行，否则回 ErrPluginUploadNeedsAck。
+func (s *pluginService) checkUploadUnsignedAck(ctx context.Context, acknowledgeUnsigned bool) error {
+	keys := s.resolveTrustedKeys(ctx)
+	policy := s.effectiveSigningPolicy(ctx, keys)
+	switch policy {
+	case signingPolicyEnforce:
+		return fmt.Errorf("%w：强制签名策略下未签名本地上传包不可安装", ErrPluginSignatureMissing)
+	case signingPolicyOff:
+		return nil
+	default: // warn
+		if !acknowledgeUnsigned {
+			return ErrPluginUploadNeedsAck
+		}
+		return nil
+	}
 }
 
 // restorePluginRow 把本次安装顺带改动的 plugins 行还原成安装前的样子：

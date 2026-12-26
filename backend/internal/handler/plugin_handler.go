@@ -574,7 +574,7 @@ func (h *PluginHandler) Rescan(c echo.Context) error {
 // @Router /api/plugins/upload [post]
 func (h *PluginHandler) UploadPlugin(c echo.Context) error {
 	type packageInstaller interface {
-		InstallPackage(ctx context.Context, filename string, r io.ReaderAt, size int64) ([]plugin.CatalogItem, error)
+		InstallPackage(ctx context.Context, filename string, r io.ReaderAt, size int64, acknowledgeUnsigned bool) ([]plugin.CatalogItem, error)
 	}
 	installer, ok := h.service.(packageInstaller)
 	if !ok {
@@ -591,7 +591,10 @@ func (h *PluginHandler) UploadPlugin(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "读取上传文件失败"})
 	}
 	defer f.Close()
-	items, err := installer.InstallPackage(c.Request().Context(), fh.Filename, f, fh.Size)
+	// acknowledgeUnsigned：用户确认「该包未经过宿主签名校验、按未签名包信任安装」。
+	// 缺省 false；warn/off 策略下未确认会被服务端拒绝（ErrPluginUploadNeedsAck）。
+	ack := parseBoolQuery(c.FormValue("acknowledgeUnsigned"))
+	items, err := installer.InstallPackage(c.Request().Context(), fh.Filename, f, fh.Size, ack)
 	if err != nil {
 		logger.Error("plugin upload failed", "module", "handler", "action", "upload", "resource", "plugin", "result", "failed", "filename", fh.Filename, "error", err)
 		return writeServiceError(c, err)

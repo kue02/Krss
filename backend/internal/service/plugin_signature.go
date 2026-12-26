@@ -46,11 +46,46 @@ var (
 const (
 	// signingPolicyOff 不做签名要求：有无签名都放行（只记 debug）。
 	signingPolicyOff = "off"
-	// signingPolicyWarn 默认值：未签名放行并记 warn；签名存在但不可信/不通过一律拒绝。
+	// signingPolicyWarn 缺省值之一：未签名放行并记 warn；签名存在但不可信/不通过一律拒绝。
 	signingPolicyWarn = "warn"
 	// signingPolicyEnforce 强制：未签名也拒绝；签名不可信/不通过同样拒绝。
 	signingPolicyEnforce = "enforce"
 )
+
+// builtinOfficialSigningKeysJSON 发布构建通过 ldflags `-X` 注入的官方可信公钥 JSON：
+// `{ "<keyId>": "<base64url 32 字节 ed25519 公钥>" }`。
+//
+// 仓库默认留空：不在没有真实官方私钥的条件下内置任何「官方公钥」（避免伪造身份）。
+// 本地 / 测试环境不经此路径，直接用 RegisterBuiltinTrustedSigningKey 注入测试密钥。
+var builtinOfficialSigningKeysJSON = ""
+
+// builtinTrustedSigningKeys 运行时内置可信公钥（keyId → 公钥），优先级最低：
+// 设置项 `plugin.signing_keys`、环境变量 `KRSS_PLUGIN_SIGN_KEYS` 同名 keyId 会覆盖它。
+// 测试经 RegisterBuiltinTrustedSigningKey 写入；发布构建从 builtinOfficialSigningKeysJSON 解析并入。
+var builtinTrustedSigningKeys = map[string]ed25519.PublicKey{}
+
+// RegisterBuiltinTrustedSigningKey 注册 / 覆盖一把内置可信公钥。
+// keyID 为空或 pub 为 nil 时删除该条目；仅供测试与发布构建注入使用。
+func RegisterBuiltinTrustedSigningKey(keyID string, pub ed25519.PublicKey) {
+	keyID = strings.TrimSpace(keyID)
+	if keyID == "" {
+		return
+	}
+	if pub == nil {
+		delete(builtinTrustedSigningKeys, keyID)
+		return
+	}
+	builtinTrustedSigningKeys[keyID] = pub
+}
+
+// loadBuiltinOfficialKeys 解析 ldflags 注入的官方公钥 JSON 并入内置表（解析失败的条目跳过）。
+func loadBuiltinOfficialKeys() {
+	raw := strings.TrimSpace(builtinOfficialSigningKeysJSON)
+	if raw == "" {
+		return
+	}
+	mergeSigningKeys(builtinTrustedSigningKeys, raw)
+}
 
 // packageSignature registry 平台条目上的 detached 签名。
 type packageSignature struct {
@@ -72,26 +107,47 @@ func normalizeSigningPolicy(v string) string {
 	}
 }
 
-// resolveSigningPolicy 本次安装用的签名策略：环境变量优先，其次设置项，缺省 warn。
-func (s *pluginService) resolveSigningPolicy(ctx context.Context) string {
+// resolveSigningPolicy 本次安装配置的签名策略：环境变量优先，其次设置项。
+// 第二个返回值表示是否被显式配置；false = 走缺省推导（见 effectiveSigningPolicy）。
+func (s *pluginService) resolveSigningPolicy(ctx context.Context) (policy string, explicit bool) {
 	if env := strings.TrimSpace(os.Getenv("KRSS_PLUGIN_SIGN_POLICY")); env != "" {
-		return normalizeSigningPolicy(env)
+		return normalizeSigningPolicy(env), true
 	}
 	if s.settings != nil {
 		if st, err := s.settings.Get(ctx, "plugin.signing_policy"); err == nil && st != nil {
 			if v := strings.TrimSpace(st.Value); v != "" {
-				return normalizeSigningPolicy(v)
+				return normalizeSigningPolicy(v), true
 			}
 		}
+	}
+	return signingPolicyWarn, false
+}
+
+// effectiveSigningPolicy 本次安装实际生效的策略。
+//
+// 显式配置（环境变量 / 设置项）一律优先，不被缺省推导覆盖。未显式配置时：
+//   - 配了任何可信公钥（内置 / 设置 / 环境变量任一）→ 收紧到 enforce；
+//   - 没有可信公钥 → 维持 warn（缺省口径），并在验签处记一条「未配置可信公钥」的告警。
+func (s *pluginService) effectiveSigningPolicy(ctx context.Context, keys map[string]ed25519.PublicKey) string {
+	policy, explicit := s.resolveSigningPolicy(ctx)
+	if explicit {
+		return policy
+	}
+	if len(keys) > 0 {
+		return signingPolicyEnforce
 	}
 	return signingPolicyWarn
 }
 
-// resolveTrustedKeys 合并宿主信任的签名公钥：设置 `plugin.signing_keys` 打底，
-// 环境变量 `KRSS_PLUGIN_SIGN_KEYS` 同名 keyId 覆盖。两份都是 JSON 对象：
+// resolveTrustedKeys 合并宿主信任的签名公钥：内置官方公钥打底，设置 `plugin.signing_keys`
+// 并入，环境变量 `KRSS_PLUGIN_SIGN_KEYS` 同名 keyId 最后覆盖。三份都是 JSON 对象：
 // `{ "<keyId>": "<base64url 32 字节 ed25519 公钥>" }`。
 func (s *pluginService) resolveTrustedKeys(ctx context.Context) map[string]ed25519.PublicKey {
-	keys := map[string]ed25519.PublicKey{}
+	loadBuiltinOfficialKeys()
+	keys := make(map[string]ed25519.PublicKey, len(builtinTrustedSigningKeys))
+	for keyID, pub := range builtinTrustedSigningKeys {
+		keys[keyID] = pub
+	}
 	if s.settings != nil {
 		if st, err := s.settings.Get(ctx, "plugin.signing_keys"); err == nil && st != nil {
 			mergeSigningKeys(keys, st.Value)
@@ -189,13 +245,16 @@ func verifyPackageSignature(keys map[string]ed25519.PublicKey, sig *packageSigna
 //   - 签名缺失：enforce 拒绝；warn 放行并记一条 warn；off 静默放行。
 //   - 签名存在但无效 / keyId 未信任：任何策略都拒绝（被签过的包验不过，说明被调换或伪造）。
 func (s *pluginService) verifyMarketPackage(ctx context.Context, platform MarketPlatform, pluginID, version string, pkg []byte) error {
-	policy := s.resolveSigningPolicy(ctx)
 	keys := s.resolveTrustedKeys(ctx)
+	policy := s.effectiveSigningPolicy(ctx, keys)
 	sha256Hex := strings.ToLower(strings.TrimSpace(platform.SHA256))
 	err := verifyPackageSignature(keys, platform.Signature, pluginID, version, platformKey(), sha256Hex, pkg)
 	switch {
 	case errors.Is(err, ErrPluginSignatureMissing):
 		if policy == signingPolicyEnforce {
+			if len(keys) == 0 {
+				slog.Warn("plugin market: 未配置任何可信公钥但签名策略为 enforce；如需放行未签名包请显式设置 signing_policy=warn/off", "plugin", pluginID)
+			}
 			return err
 		}
 		if policy == signingPolicyWarn {
