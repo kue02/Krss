@@ -35,6 +35,22 @@ function readTargetEntryIds(target: HTMLElement): string[] {
   return cluster.split(",").filter(Boolean);
 }
 
+/**
+ * 脱离文档 / 完全未渲染（display:none 等）的节点：Chrome 的 IntersectionObserver
+ * 回调里 `boundingClientRect` 各项均为 0。这种回调不代表「滚出顶部」。
+ */
+function isZeroBoundingRect(rect: DOMRectReadOnly | undefined): boolean {
+  return (
+    !!rect &&
+    rect.top === 0 &&
+    rect.bottom === 0 &&
+    rect.left === 0 &&
+    rect.right === 0 &&
+    rect.width === 0 &&
+    rect.height === 0
+  );
+}
+
 /** 滚动已读的判定时机 */
 export type ScrollMarkReadTiming = "scrollPast" | "onVisible";
 
@@ -447,6 +463,16 @@ export function useScrollMarkRead({
       (items) => {
         for (const item of items) {
           const target = item.target as HTMLElement;
+          // 节点被 React 替换 / 卸载后（典型：推荐视图里社媒卡离屏占位节点进入
+          // inView 后被换成真实卡片，根节点由 div 变为 ContextMenu），浏览器会对
+          // 已脱离文档的旧节点补发一次 isIntersecting=false、rect/rootBounds 全 0
+          // 的回调。若继续走下面的 `boundingClientRect.bottom <= rootTop` 判定，
+          // 刚进过视口的条目会被当成「滚出顶部」立刻标已读（2026-12-26 用户报
+          // 推荐视图社媒条目「看到就直接标已读」）。零尺寸节点不做任何已读判定。
+          if (!item.isIntersecting && isZeroBoundingRect(item.boundingClientRect)) {
+            observer.unobserve(target);
+            continue;
+          }
           const targetIds = readTargetEntryIds(target).filter((id) =>
             unreadIds.has(id),
           );
