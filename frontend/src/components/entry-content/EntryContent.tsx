@@ -513,27 +513,36 @@ export function EntryContent({
     : null;
 
   const entryBody = (
+    <EntryVideoContext.Provider value={hostValue}>
+      <EntryContentBody
+        entry={entry}
+        displayTitle={displayTitle}
+        isSocial={contentType === "social"}
+        /** 39-1：内嵌时用自己的滚动容器会多一层滚动条 —— 传 null，滚动归宿主 */
+        scrollRef={embedded ? noopRef : scrollRef}
+        scrollNode={embedded ? null : scrollNode}
+        embedded={embedded}
+        editMode={inlineEditMode}
+        displayContent={displayContent}
+        displayBlocks={translatedContentBlocks}
+        highlightContent={highlightContent}
+        aiSummary={aiSummary}
+        isLoadingSummary={isLoadingSummary}
+        summaryError={summaryError}
+        onRegenerateSummary={handleRegenerateSummary}
+        notice={cachePreviewNotice}
+      />
+    </EntryVideoContext.Provider>
+  );
+
+  // 详情面板自身滚动根交给深层内嵌视频的 IntersectionObserver；内嵌（列表卡片 / 通知时间线）
+  // 模式下自己没有滚动容器，不挂本 Provider，保留宿主列表经外层 Context 提供的滚动根，
+  // 避免 null 覆盖列表 Provider 后只能退回 walk-up 兜底。
+  const entryBodyWithScrollRoot = embedded ? (
+    entryBody
+  ) : (
     <VideoScrollRootContext.Provider value={videoScrollRoot}>
-      <EntryVideoContext.Provider value={hostValue}>
-        <EntryContentBody
-          entry={entry}
-          displayTitle={displayTitle}
-          isSocial={contentType === "social"}
-          /** 39-1：内嵌时用自己的滚动容器会多一层滚动条 —— 传 null，滚动归宿主 */
-          scrollRef={embedded ? noopRef : scrollRef}
-          scrollNode={embedded ? null : scrollNode}
-          embedded={embedded}
-          editMode={inlineEditMode}
-          displayContent={displayContent}
-          displayBlocks={translatedContentBlocks}
-          highlightContent={highlightContent}
-          aiSummary={aiSummary}
-          isLoadingSummary={isLoadingSummary}
-          summaryError={summaryError}
-          onRegenerateSummary={handleRegenerateSummary}
-          notice={cachePreviewNotice}
-        />
-      </EntryVideoContext.Provider>
+      {entryBody}
     </VideoScrollRootContext.Provider>
   );
 
@@ -615,7 +624,7 @@ export function EntryContent({
             transition: "padding 220ms cubic-bezier(0.2, 0.8, 0.2, 1)",
           }}
         >
-          {entryBody}
+          {entryBodyWithScrollRoot}
         </div>
       )}
       {/* 39-1：大纲是 `absolute inset-y-0`，内嵌时要对着宿主容器的可见区域，

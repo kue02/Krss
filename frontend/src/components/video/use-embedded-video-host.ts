@@ -93,6 +93,9 @@ export function useEmbeddedVideoHost({
   hostRef.current = host;
 
   const isSelf = entryId !== null && entryId === sessionId;
+  // 最新归属镜像：IO 回调等闭包按提交时的 isSelf 判定，归属翻转后要读最新值。
+  const isSelfRef = useRef(isSelf);
+  isSelfRef.current = isSelf;
   /** 上一轮是否被另一条活跃会话挡住（只有被挡过才在会话释放后补登记，避免关闭后复活）。 */
   const blockedRef = useRef(false);
 
@@ -120,7 +123,27 @@ export function useEmbeddedVideoHost({
     });
     useVideoPlayerStore
       .getState()
-      .attachEmbed(sessionDesc, current.view ?? "article");
+      .attachEmbed(sessionDesc, current.view ?? "article", current.detail === true);
+  };
+
+  // 显式点播接管：构建本条目会话描述并走 store 接管动作（顶替异条目活跃会话 / 同条目让位）。
+  const takeoverRef = useRef<() => void>(() => {});
+  takeoverRef.current = () => {
+    const current = hostRef.current;
+    if (!current) return;
+    const sessionDesc = buildVideoSession({
+      entry: current.entry,
+      feed: current.feed,
+      kind,
+      src,
+      poster,
+      referer,
+      resumeAt,
+      returnHref: current.returnHref,
+    });
+    useVideoPlayerStore
+      .getState()
+      .takeoverByUser(sessionDesc, current.view ?? "article");
   };
 
   const retryAttachRef = useRef<() => void>(() => {});
@@ -221,6 +244,12 @@ export function useEmbeddedVideoHost({
           for (const entry of entries) {
             if (!entry.isIntersecting) {
               useVideoPlayerStore.getState().floatEmbed(entryId);
+              // 兜底：本条目被异条目活跃会话挡住（非归属），滚出视口时本地 `<video>` 仍在播
+              // → 暂停，避免被挡下的内嵌播放器屏外继续播（双声）。
+              if (!isSelfRef.current) {
+                const video = containerRef.current?.querySelector("video");
+                if (video && !video.paused) video.pause();
+              }
             }
           }
         },
@@ -269,5 +298,5 @@ export function useEmbeddedVideoHost({
     video?.pause();
   }, [isSelf, floating, containerRef]);
 
-  return { resumeAt, isSelf };
+  return { resumeAt, isSelf, takeover: () => takeoverRef.current() };
 }

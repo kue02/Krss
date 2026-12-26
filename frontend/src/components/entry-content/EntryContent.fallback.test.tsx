@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "@/types/api";
+import { VideoScrollRootContext } from "@/components/ui/video-scroll-root-context";
 
 const state = vi.hoisted(() => ({
   queryEntry: undefined as Entry | undefined,
@@ -27,13 +28,16 @@ const entry: Entry = {
 
 vi.mock("./EntryContentHeader", () => ({ EntryContentHeader: () => <div /> }));
 vi.mock("./EntryContentBody", async () => {
+  const { useEffect } = await import("react");
   const { useVideoScrollRoot } = await import(
     "@/components/ui/video-scroll-root-context"
   );
   const EntryContentBody = (props: { notice?: string }) => {
-    state.bodyNotice = props.notice;
     const root = useVideoScrollRoot();
     const rootNode = root?.getIntersectionRoot() ?? null;
+    useEffect(() => {
+      state.bodyNotice = props.notice;
+    }, [props.notice]);
     return (
       <div data-testid="body" data-root-id={rootNode?.id ?? null} />
     );
@@ -177,6 +181,23 @@ describe("EntryContent 详情失败降级", () => {
     await renderContent();
     expect(screen.getByTestId("body").getAttribute("data-root-id")).toBe(
       "probe-scroll-root",
+    );
+  });
+
+  it("内嵌模式不覆盖列表 Provider：深层读到宿主列表提供的滚动根", async () => {
+    state.queryEntry = entry;
+    const outerProbe = document.createElement("div");
+    outerProbe.id = "outer-list-root";
+    const { EntryContent } = await import("./EntryContent");
+    render(
+      <VideoScrollRootContext.Provider
+        value={{ getIntersectionRoot: () => outerProbe }}
+      >
+        <EntryContent entryId="entry-1" embedded />
+      </VideoScrollRootContext.Provider>,
+    );
+    expect(screen.getByTestId("body").getAttribute("data-root-id")).toBe(
+      "outer-list-root",
     );
   });
 });

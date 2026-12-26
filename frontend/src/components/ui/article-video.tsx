@@ -241,7 +241,12 @@ export function ArticleVideo({
   const handleTakeover = () => {
     localManualRef.current = true;
     const owner = resolveOwner();
-    if (owner) useVideoPlayerStore.getState().markManual(owner);
+    if (owner) {
+      useVideoPlayerStore.getState().markManual(owner);
+    } else if (hostRef.current) {
+      // 本条未登记 / 被异条目活跃会话挡住：显式点播接管旧会话，避免双声与屏外续播。
+      hostBinding.takeover();
+    }
     onUserTakeover?.();
   };
   const handleSourceResolved = (resolved: string) => {

@@ -101,10 +101,19 @@ export function ArticleVideoPlayer({
   onSourceResolved,
   dash,
 }: ArticleVideoPlayerProps) {
-  const { ref: containerRef, inView } = useInViewNow<HTMLDivElement>(
+  const { ref: inViewRef, inView } = useInViewNow<HTMLDivElement>(
     PRELOAD_ROOT_MARGIN,
   );
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  // 容器节点回调 ref：节点晚到（异步 / 条件挂载）时同步成 state，让点播接管监听 effect
+  // 在节点挂上后重跑一次，闭合「effect 当次 ref 为空、之后不再重试」的缺口。
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null);
+  const setRootRef = useCallback((node: HTMLDivElement | null) => {
+    rootRef.current = node;
+    inViewRef.current = node;
+    setRootEl(node);
+  }, [inViewRef]);
   // 元素挂载时机：plain <Video> 提交后 ref 即挂上；DASH 走 React.lazy Suspense，
   // chunk 加载完才挂载。用回调 ref 把当前节点同步成 state，让续播 / 起播 effect
   // 在节点首次挂上时重跑一次，闭合「effect 当次 videoRef 为空、之后不再重试」的缺口。
@@ -250,7 +259,7 @@ export function ArticleVideoPlayer({
   // 本实例的 takeover，避免把屏外空闲 owner 误标成手动点播。在播时按播放键是暂停，
   // 不记手动；拖进度 / 调音量 / 移入移出都不碰手动标记。
   useEffect(() => {
-    const root = containerRef.current;
+    const root = rootEl;
     if (!root) return;
     const inOwnContainer = (event: Event): boolean => {
       const path = event.composedPath ? event.composedPath() : [];
@@ -294,11 +303,11 @@ export function ArticleVideoPlayer({
       root.removeEventListener("keydown", onKeyDown, true);
       root.removeEventListener("keyup", onKeyUp, true);
     };
-  }, [containerRef]);
+  }, [rootEl]);
 
   return (
     <div
-      ref={containerRef}
+      ref={setRootRef}
       data-slot="article-video-player"
       className="w-full"
     >
@@ -342,7 +351,7 @@ export function ArticleVideoPlayer({
         </VideoPlayer>
       </I18nProvider>
       <VideoControlExtras
-        hostRef={containerRef}
+        hostRef={rootRef}
         qualityOptions={qualityOptions}
         qualityValue={qualityValue}
         onSelectQuality={onSelectQuality}

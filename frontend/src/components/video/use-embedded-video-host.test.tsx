@@ -292,6 +292,41 @@ describe("useEmbeddedVideoHost 内嵌视频小窗接入", () => {
     expect(pauseSpy).toHaveBeenCalled();
   });
 
+  it("被活跃会话挡住的条目滚出视口：本地在播 video 被兜底暂停（不屏外续播）", () => {
+    const io = stubIntersectionObserver();
+    const aHost = makeHost({ entry: makeEntry({ id: "host-a" }) });
+    const bHost = makeHost({ entry: makeEntry({ id: "host-b" }) });
+    const { container, rerender } = render(
+      <TwoHosts aHost={aHost} bHost={null} />,
+    );
+    act(() => {
+      useVideoPlayerStore.getState().markManual("host-a");
+      useVideoPlayerStore.getState().reportPlay("host-a");
+    });
+
+    rerender(<TwoHosts aHost={aHost} bHost={bHost} />);
+    // B 被活跃 A 挡住：会话归属 A，B 本地事件不写入 store
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("host-a");
+
+    const videos = container.querySelectorAll("video");
+    expect(videos).toHaveLength(2);
+    const bVideo = videos[1] as HTMLVideoElement;
+    const pauseOnB = vi.spyOn(bVideo, "pause");
+    // jsdom 默认 paused=true：模拟 B 本地起播后的在播态
+    Object.defineProperty(bVideo, "paused", {
+      configurable: true,
+      get: () => false,
+    });
+
+    // B 本地起播（非归属，store 不在播计数不增加）
+    act(() => bVideo.dispatchEvent(new Event("play")));
+    expect(useVideoPlayerStore.getState().playing).toBe(true);
+
+    // B 滚出视口：兜底暂停 B 本地 video
+    act(() => io.trigger(false));
+    expect(pauseOnB).toHaveBeenCalled();
+  });
+
   it("IntersectionObserver root 绑定最近可滚动祖先；找不到时回退视口（null）", () => {
     // 面板内滚动容器：祖先 overflow-y: auto，IO root 应为该容器
     const io = stubIntersectionObserver();

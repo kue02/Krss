@@ -93,7 +93,17 @@ interface VideoPlayerState {
   /** 详情卸载：按触发口径决定是升起小窗还是清空会话 */
   detachDetail: () => void;
   /** 非视频视图内嵌播放器（列表卡片 / 正文 / 社交 / 推荐 / 通知 / 收藏）挂载时注册会话；返回续播位置 */
-  attachEmbed: (session: VideoSession, view: ListViewType) => number;
+  attachEmbed: (
+    session: VideoSession,
+    view: ListViewType,
+    detailHost?: boolean,
+  ) => number;
+  /**
+   * 用户显式点播接管（点播放键 / 键盘激活的真实手势）：已有异条目活跃 / 浮起会话时，
+   * 先关闭旧小窗会话再登记新条目并标记手动点播；同条目命中浮起小窗时让位交回内嵌播放。
+   * 与挂载期的 `attachEmbed` 不同：只有真实用户手势才会走到这里，允许顶替旧会话，避免双声。
+   */
+  takeoverByUser: (session: VideoSession, view: ListViewType) => number;
   /** 内嵌播放器卸载 / 条目被切走：按触发口径决定升起小窗还是清空会话；entryId 不匹配时不动全局会话 */
   detachEmbed: (entryId: string) => void;
   /** 内嵌播放器滚出可视范围：符合口径则升起小窗接管；不满足口径保持会话不动；entryId 不匹配时不动 */
@@ -302,7 +312,7 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
 
   detachDetail: () => resolveDetach(get, set),
 
-  attachEmbed: (session, view) => {
+  attachEmbed: (session, view, detailHost = false) => {
     const state = get();
     const existing = state.session;
     if (existing && existing.entryId !== session.entryId) {
@@ -312,7 +322,43 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
         state.manual || state.playing || state.floating || state.detailOpen;
       if (active) return 0;
     }
-    return attachSession(get, set, session, view, false, true);
+    return attachSession(get, set, session, view, detailHost, true);
+  },
+
+  takeoverByUser: (session, view) => {
+    const existing = get().session;
+    if (existing && existing.entryId === session.entryId) {
+      // 同条目：浮起小窗让位交回内嵌宿主；本次是手动播放的延续，保留手动标记。
+      const resumeAt = Math.max(0, get().currentTime || session.resumeAt);
+      set({
+        session: {
+          ...existing,
+          ...session,
+          src: session.src ?? existing.src,
+          // 同条目合并时，新会话没带 returnHref 不能抹掉已有值（undefined 覆盖）。
+          returnHref: session.returnHref ?? existing.returnHref,
+          resumeAt,
+        },
+        detailOpen: false,
+        floating: false,
+        manual: true,
+        playing: false,
+        readDecisionView: view,
+      });
+      return resumeAt;
+    }
+    // 异条目显式点播：先关闭旧会话（小窗随之关闭），再登记新条目并标记手动点播。
+    clearSession(set);
+    const returnHref =
+      session.returnHref ?? currentRouteReturnHref(session.entryId);
+    set({
+      session: { ...session, returnHref },
+      detailOpen: false,
+      manual: true,
+      readDecisionView: view,
+      currentTime: session.resumeAt,
+    });
+    return 0;
   },
 
   detachEmbed: (entryId) => resolveDetach(get, set, entryId),

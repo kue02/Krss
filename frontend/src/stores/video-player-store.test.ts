@@ -715,6 +715,107 @@ describe("空闲态会话替换（N1/N2）", () => {
   });
 });
 
+describe("显式点播接管（takeoverByUser）", () => {
+  beforeEach(() => {
+    useVideoPlayerStore.getState().close();
+  });
+
+  it("异条目显式点播：关闭旧浮起会话，新条目登记并标记手动点播", () => {
+    // A 手动点播在播并浮起小窗
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "a1" }), "social");
+    useVideoPlayerStore.getState().markManual("a1");
+    useVideoPlayerStore.getState().reportPlay("a1");
+    useVideoPlayerStore.getState().reportTimeUpdate(10, 120, "a1");
+    useVideoPlayerStore.getState().detachEmbed("a1");
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    // 用户在另一条可见视频上显式点播接管
+    useVideoPlayerStore
+      .getState()
+      .takeoverByUser(makeSession({ entryId: "b1", src: "/api/b" }), "social");
+
+    let state = useVideoPlayerStore.getState();
+    expect(state.session?.entryId).toBe("b1");
+    expect(state.manual).toBe(true);
+    expect(state.floating).toBe(false);
+    // 合并瞬间不沿用旧 playing：真实起播由 onPlay 上报
+    expect(state.playing).toBe(false);
+
+    // 真实起播后上报在播
+    useVideoPlayerStore.getState().reportPlay("b1");
+    state = useVideoPlayerStore.getState();
+    expect(state.playing).toBe(true);
+  });
+
+  it("同条目显式点播：浮起小窗让位交回内嵌，保留手动标记与续播位置", () => {
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "a1" }), "social");
+    useVideoPlayerStore.getState().markManual("a1");
+    useVideoPlayerStore.getState().reportPlay("a1");
+    useVideoPlayerStore.getState().reportTimeUpdate(18, 120, "a1");
+    useVideoPlayerStore.getState().detachEmbed("a1");
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    const resumeAt = useVideoPlayerStore
+      .getState()
+      .takeoverByUser(makeSession({ entryId: "a1" }), "social");
+
+    const state = useVideoPlayerStore.getState();
+    expect(resumeAt).toBeCloseTo(18);
+    expect(state.floating).toBe(false);
+    expect(state.manual).toBe(true);
+    expect(state.session?.entryId).toBe("a1");
+  });
+});
+
+describe("详情宿主续播口径（P3-5）", () => {
+  beforeEach(() => {
+    useVideoPlayerStore.getState().close();
+  });
+
+  it("详情面板续播回挂：detailOpen 置位，暂停 / 播完不清手动标记；离开再次浮起", () => {
+    // 小窗接管 A（手动在播）
+    useVideoPlayerStore.getState().attachEmbed(makeSession(), "article");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportTimeUpdate(15, 120);
+    useVideoPlayerStore.getState().detachEmbed("e1");
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    // 点回详情面板（detailHost=true）：合并回挂，手动标记保留
+    useVideoPlayerStore.getState().attachEmbed(makeSession(), "article", true);
+    const state = useVideoPlayerStore.getState();
+    expect(state.detailOpen).toBe(true);
+    expect(state.floating).toBe(false);
+    expect(state.manual).toBe(true);
+
+    // 续播期间的暂停事件不清除手动标记（详情态）
+    useVideoPlayerStore.getState().reportPause("e1");
+    expect(useVideoPlayerStore.getState().manual).toBe(true);
+
+    // 恢复在播后离开详情：再次浮起小窗
+    useVideoPlayerStore.getState().reportPlay("e1");
+    useVideoPlayerStore.getState().detachEmbed("e1");
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+  });
+
+  it("列表卡片（detailHost=false）续播回挂：detailOpen=false，暂停仍按空闲会话复位手动标记", () => {
+    useVideoPlayerStore.getState().attachEmbed(makeSession(), "social");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportTimeUpdate(15, 120);
+    useVideoPlayerStore.getState().detachEmbed("e1");
+
+    useVideoPlayerStore.getState().attachEmbed(makeSession(), "social", false);
+    expect(useVideoPlayerStore.getState().detailOpen).toBe(false);
+    useVideoPlayerStore.getState().reportPause("e1");
+    expect(useVideoPlayerStore.getState().manual).toBe(false);
+  });
+});
+
 function makeEntry(overrides: Partial<Entry> = {}): Entry {
   return {
     id: "e9",
