@@ -5,7 +5,7 @@
   "description": "最小外部插件示例（条目右键菜单一项）",
   "transport": "http",
   "entrypoint": "./hello-menu",
-  "sdkVersion": "0.1.0",
+  "sdkVersion": "0.1.1",
   "permissions": ["entries:read"],
   "contributions": [
     {

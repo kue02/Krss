@@ -35,7 +35,7 @@ func (Plugin) Meta() plugin.Meta {
 		Transport:   plugin.TransportHTTP,
 		Permissions: []string{plugin.PermissionEntriesRead},
 		// 构建所用 SDK 版本；宿主安装/更新时据此校验兼容性。缺省 = 旧插件，不拦截。
-		SDKVersion: "0.1.0",
+		SDKVersion: "0.1.1",
 	}
 }
 
@@ -43,7 +43,7 @@ func (Plugin) Actions() []plugin.Action { return []plugin.Action{helloAction{}} 
 
 func (Plugin) SettingsSections() []plugin.SettingsSection { return nil }
 func (Plugin) EntryProcessors() []plugin.EntryProcessor   { return nil }
-func (Plugin) FetchClassifiers() []plugin.FetchClassifier  { return nil }
+func (Plugin) FetchClassifiers() []plugin.FetchClassifier { return nil }
 
 // Contributions 声明「条目右键菜单里加一项」。Plugin 字段由宿主注入，这里不填。
 func (Plugin) Contributions() []plugin.Contribution {
@@ -59,9 +59,9 @@ func (Plugin) Contributions() []plugin.Contribution {
 
 type helloAction struct{}
 
-func (helloAction) ID() string     { return "hi" }
-func (helloAction) Label() string   { return "打个招呼" }
-func (helloAction) Fields() []plugin.Field { return nil }
+func (helloAction) ID() string                                          { return "hi" }
+func (helloAction) Label() string                                       { return "打个招呼" }
+func (helloAction) Fields() []plugin.Field                              { return nil }
 func (helloAction) Execute(context.Context, plugin.ActionRequest) error { return nil }
 
 // Invoke 界面点下去时走这里：返回的 message 会被宿主弹成提示。
