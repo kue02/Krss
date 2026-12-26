@@ -128,6 +128,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc(plugin.RouteOriginalSiteRender, s.originalSiteRender)
 	mux.HandleFunc(plugin.RouteUI, s.uiAsset)
 	mux.HandleFunc(plugin.RouteCapabilities, s.capability)
+	mux.HandleFunc(plugin.RouteTasks, s.task)
 	return mux
 }
 
@@ -173,6 +174,46 @@ func (s *server) capability(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) ok(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 
+// task 异步任务处理器入口（P4-3）：POST /tasks/<handler>。宿主 worker 后台调用；
+// 任务本身的排队 / 超时 / 取消由宿主任务服务管，这里只负责把一次执行转给插件 handler。
+func (s *server) task(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	handlerID := lastPathSegment(r.URL.Path)
+	tp, ok := s.plugin.(plugin.TaskProvider)
+	if !ok {
+		writeError(w, http.StatusNotFound, plugin.ErrTaskHandlerNotFound)
+		return
+	}
+	var target plugin.TaskHandler
+	for _, h := range tp.TaskHandlers() {
+		if h != nil && h.HandlerID() == handlerID {
+			target = h
+			break
+		}
+	}
+	if target == nil {
+		writeError(w, http.StatusNotFound, plugin.ErrTaskHandlerNotFound)
+		return
+	}
+	var req plugin.TaskRequest
+	if r.ContentLength > 0 {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	req.Handler = handlerID
+	result, err := target.Run(r.Context(), req)
+	if err != nil {
+		writeJSON(w, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, result)
+}
+
 type metaResponse struct {
 	ID               string                   `json:"id"`
 	Name             string                   `json:"name"`
@@ -187,6 +228,12 @@ type metaResponse struct {
 	Capabilities     []string                 `json:"capabilities"`
 	// CapabilityKeys 插件主动登记的能力 key（K0 · F3）；宿主注册表按它逐条登记转发 handler。
 	CapabilityKeys []string `json:"capabilityKeys,omitempty"`
+	// Providers 插件声明的 Provider（P4-4）；宿主按 kind 选择生效。
+	Providers []plugin.ProviderDescriptor `json:"providers,omitempty"`
+	// TaskHandlers 异步任务处理器清单（P4-3）；宿主 worker 按 ID 后台调用。
+	TaskHandlers []idOnly `json:"taskHandlers,omitempty"`
+	// PipelineStages 流水线阶段清单（P4-5）：阶段名列表。
+	PipelineStages []stageOnly `json:"pipelineStages,omitempty"`
 	// I18n 插件自带字典（K0 · F1）；manifest 里有则以 manifest 为准（宿主信任边界在磁盘）。
 	I18n map[string]map[string]string `json:"i18n,omitempty"`
 }
@@ -199,6 +246,10 @@ type actionMetaJSON struct {
 
 type idOnly struct {
 	ID string `json:"id"`
+}
+
+type stageOnly struct {
+	Name string `json:"name"`
 }
 
 func (s *server) meta(w http.ResponseWriter, _ *http.Request) {
@@ -229,6 +280,23 @@ func (s *server) meta(w http.ResponseWriter, _ *http.Request) {
 	}
 	for _, c := range s.plugin.FetchClassifiers() {
 		out.FetchClassifiers = append(out.FetchClassifiers, idOnly{ID: c.ID()})
+	}
+	if prov, ok := s.plugin.(plugin.ProviderProvider); ok {
+		out.Providers = plugin.NormalizeProviderDescriptors(meta.ID, prov.Providers())
+	}
+	if tp, ok := s.plugin.(plugin.TaskProvider); ok {
+		for _, h := range tp.TaskHandlers() {
+			if h != nil && h.HandlerID() != "" {
+				out.TaskHandlers = append(out.TaskHandlers, idOnly{ID: h.HandlerID()})
+			}
+		}
+	}
+	if pp, ok := s.plugin.(plugin.PipelineProvider); ok {
+		for _, st := range pp.PipelineStages() {
+			if st != nil && plugin.ValidPipelineStage(st.StageName()) {
+				out.PipelineStages = append(out.PipelineStages, stageOnly{Name: st.StageName()})
+			}
+		}
 	}
 	writeJSON(w, out)
 }

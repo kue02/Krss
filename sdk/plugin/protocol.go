@@ -27,6 +27,8 @@ const (
 	// RouteCapabilities 能力注册表的通用派发入口（K0 · F3）：POST /capabilities/<key>。
 	// 插件主动注册的能力（CapabilityProvider）都从这里走，宿主不认具体 key、只按 key 派发。
 	RouteCapabilities = "/capabilities/"
+	// RouteTasks 异步任务处理器入口（P4-3）：POST /tasks/<handler>，宿主 worker 后台调用。
+	RouteTasks = "/tasks/"
 )
 
 // 动作路由的第三段（/actions/<actionId>/<mode>）。
@@ -48,6 +50,9 @@ func FetchClassifierPath(id string) string { return RouteFetchClassifiers + id }
 // CapabilityPath 能力派发路由的具体路径。
 func CapabilityPath(key string) string { return RouteCapabilities + key }
 
+// TaskPath 异步任务处理器路由的具体路径。
+func TaskPath(handlerID string) string { return RouteTasks + handlerID }
+
 // UIAssetPath 插件界面资源路由的具体路径。
 func UIAssetPath(subpath string) string { return RouteUI + subpath }
 
@@ -68,4 +73,5 @@ var ProtocolRoutes = []string{
 	RouteOriginalSiteRender,
 	RouteUI,
 	RouteCapabilities,
+	RouteTasks,
 }

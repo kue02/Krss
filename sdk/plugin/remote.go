@@ -238,8 +238,18 @@ type metaResponse struct {
 	Capabilities     []string           `json:"capabilities"`
 	// CapabilityKeys 插件主动登记的能力 key（K0 · F3；/meta.capabilities 是扩展点清单，两者不是一回事）。
 	CapabilityKeys []string `json:"capabilityKeys,omitempty"`
+	// Providers 插件声明的 Provider（P4-4）。
+	Providers []ProviderDescriptor `json:"providers,omitempty"`
+	// TaskHandlers 异步任务处理器清单（P4-3）。
+	TaskHandlers []idOnly `json:"taskHandlers,omitempty"`
+	// PipelineStages 流水线阶段清单（P4-5）。
+	PipelineStages []remoteStage `json:"pipelineStages,omitempty"`
 	// I18n 插件自报的字典（K0 · F1）；宿主 manifest 里有则以 manifest 为准。
 	I18n map[string]map[string]string `json:"i18n,omitempty"`
+}
+
+type remoteStage struct {
+	Name string `json:"name"`
 }
 
 type remoteActionMeta struct {
