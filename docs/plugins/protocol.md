@@ -103,7 +103,7 @@ GET 200 字段：既有 `declared` / `granted` / `hostsDeclared` / `hostsGranted
 - `replacesConflicts`：可替换设施目标 → 声明它的插件 id 列表（含本插件）；同一目标被多个插件声明时前端标冲突。
 - `sources` 的 key 除 `capability:<词>`、`host:<域名>` 外，新增 `replace:<目标>`。
 
-PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manifest 声明过的项，越出声明（含未知 / 未声明的 replace 目标）后端 400；内置插件不接受逐条授权（409）。`replaces` 即授权 `core.readability` 这类替换设施；**未授权的 replaces 不接管任何设施**，未声明 replaces 的既有插件行为不变。
+PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manifest 声明过的项，越出声明（含未知 / 未声明的 replace 目标）后端 400；内置插件不接受逐条授权（409）。`replaces` 即授权 `core.readability` 这类替换设施；**未授权的 replaces 不接管任何设施**，未声明 replaces 的既有插件行为不变。当前门禁只接正文抽取链路；`original-site` 渲染链路暂未走门禁，沿用既有行为。
 
 ## 动作
 
