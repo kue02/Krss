@@ -94,27 +94,32 @@ interface VideoPlayerState {
   detachDetail: () => void;
   /** 非视频视图内嵌播放器（列表卡片 / 正文 / 社交 / 推荐 / 通知 / 收藏）挂载时注册会话；返回续播位置 */
   attachEmbed: (session: VideoSession, view: ListViewType) => number;
-  /** 内嵌播放器卸载 / 条目被切走：按触发口径决定升起小窗还是清空会话 */
-  detachEmbed: () => void;
-  /** 内嵌播放器滚出可视范围：符合口径则升起小窗接管；不满足口径保持会话不动 */
-  floatEmbed: () => void;
-  /** 标记本次为用户手动点播（仅显式点击播放 / 键盘激活时调用） */
-  markManual: () => void;
-  reportPlay: () => void;
-  reportPause: () => void;
-  reportBuffering: (buffering: boolean) => void;
-  reportVolume: (muted: boolean, volume: number) => void;
-  reportTimeUpdate: (currentTime: number, duration: number) => void;
-  reportEnded: () => void;
-  /** 补充可重载的媒体地址（播放器解析出 currentSrc 后回填） */
-  setSource: (src: string) => void;
-  /** 回填 DASH 原始 MPD 文本（B 站 DASH 加载成功后调用） */
-  setDash: (mpd: string) => void;
-  /** 回填源类型（如 B 站加载后判定渐进式 / DASH） */
-  reportKind: (kind: VideoSourceKind) => void;
+  /** 内嵌播放器卸载 / 条目被切走：按触发口径决定升起小窗还是清空会话；entryId 不匹配时不动全局会话 */
+  detachEmbed: (entryId: string) => void;
+  /** 内嵌播放器滚出可视范围：符合口径则升起小窗接管；不满足口径保持会话不动；entryId 不匹配时不动 */
+  floatEmbed: (entryId: string) => void;
+  /** 标记本次为用户手动点播（仅显式点击播放 / 键盘激活时调用）；entryId 不匹配当前会话则忽略 */
+  markManual: (entryId?: string) => void;
+  reportPlay: (entryId?: string) => void;
+  reportPause: (entryId?: string) => void;
+  reportBuffering: (buffering: boolean, entryId?: string) => void;
+  reportVolume: (muted: boolean, volume: number, entryId?: string) => void;
+  reportTimeUpdate: (currentTime: number, duration: number, entryId?: string) => void;
+  reportEnded: (entryId?: string) => void;
+  /** 补充可重载的媒体地址（播放器解析出 currentSrc 后回填）；entryId 不匹配则忽略 */
+  setSource: (src: string, entryId?: string) => void;
+  /** 回填 DASH 原始 MPD 文本（B 站 DASH 加载成功后调用）；entryId 不匹配则忽略 */
+  setDash: (mpd: string, entryId?: string) => void;
+  /** 回填源类型（如 B 站加载后判定渐进式 / DASH）；entryId 不匹配则忽略 */
+  reportKind: (kind: VideoSourceKind, entryId?: string) => void;
   close: () => void;
   /** 详情挂载时查询：某条目是否正由小窗接管（是则返回续播位置，否则 null） */
   resumeFor: (entryId: string) => number | null;
+}
+
+/** 收藏等合成条目（id 带 `favorite:` 前缀）没有真实后端条目，已读上报会 404，跳过。 */
+function isSyntheticEntryId(entryId: string): boolean {
+  return entryId.startsWith("favorite:");
 }
 
 /** 纯函数：该源类型是否支持小窗续播。 */
@@ -139,9 +144,11 @@ export function shouldFloatOnDetach(params: {
  */
 function currentRouteReturnHref(entryId: string): string | undefined {
   try {
+    // 未读档位兜底要与真实路由一致：用户在「显示全部」档时，点回小窗不能再被翻回未读。
     const route = parseRoute(
       window.location.pathname,
       window.location.search,
+      getUISettings().unreadOnly,
     );
     return buildPath(
       route.selection,
@@ -157,6 +164,8 @@ function currentRouteReturnHref(entryId: string): string | undefined {
 /** 播完自动标已读（按视频视图「已读判定」的 onFinish 档）。 */
 function markFinishedVideoRead(entryId: string, view: ListViewType): void {
   if (!entryId) return;
+  // 合成宿主（收藏等）没有真实后端条目：已读上报会 404，整条跳过。
+  if (isSyntheticEntryId(entryId)) return;
   if (resolveReadDecision(getUISettings(), view) !== "onFinish") return;
   queryClient.setQueryData<Entry>(["entry", entryId], (old) =>
     old && !old.read ? { ...old, read: true } : old,
@@ -207,6 +216,8 @@ function attachSession(
         ...existing,
         ...session,
         src: session.src ?? existing.src,
+        // 同条目合并时，新会话没带 returnHref 不能抹掉已有值（undefined 覆盖）。
+        returnHref: session.returnHref ?? existing.returnHref,
         resumeAt,
       },
       detailOpen: open,
@@ -233,13 +244,25 @@ function attachSession(
   return 0;
 }
 
-/** 卸载 / 切走：符合口径升起小窗接管，否则清空会话。 */
+/** 事件来源 entryId 是否就是当前会话；entryId 缺省（详情路径不传）视为通过。 */
+function isSessionOwner(
+  get: () => VideoPlayerState,
+  entryId?: string,
+): boolean {
+  const session = get().session;
+  if (!session || !entryId) return true;
+  return session.entryId === entryId;
+}
+
+/** 卸载 / 切走：符合口径升起小窗接管，否则清空会话。entryId 给定且不匹配时不动全局会话。 */
 function resolveDetach(
   get: () => VideoPlayerState,
   set: (partial: Partial<VideoPlayerState>) => void,
+  entryId?: string,
 ): void {
   const state = get();
   if (!state.session) return;
+  if (entryId && state.session.entryId !== entryId) return;
   const shouldFloat = shouldFloatOnDetach({
     manual: state.manual,
     playing: state.playing,
@@ -279,14 +302,19 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
 
   detachDetail: () => resolveDetach(get, set),
 
-  attachEmbed: (session, view) =>
-    attachSession(get, set, session, view, false, true),
+  attachEmbed: (session, view) => {
+    const existing = get().session;
+    // 另一条条目正在占用全局会话（在播 / 浮起）：不合并、不顶掉，本条只做本地展示。
+    if (existing && existing.entryId !== session.entryId) return 0;
+    return attachSession(get, set, session, view, false, true);
+  },
 
-  detachEmbed: () => resolveDetach(get, set),
+  detachEmbed: (entryId) => resolveDetach(get, set, entryId),
 
-  floatEmbed: () => {
+  floatEmbed: (entryId) => {
     const state = get();
     if (!state.session) return;
+    if (entryId && state.session.entryId !== entryId) return;
     const shouldFloat = shouldFloatOnDetach({
       manual: state.manual,
       playing: state.playing,
@@ -304,40 +332,50 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
     });
   },
 
-  markManual: () => {
+  markManual: (entryId) => {
+    if (!isSessionOwner(get, entryId)) return;
     set({ manual: true });
   },
 
-  reportPlay: () => {
+  reportPlay: (entryId) => {
+    if (!isSessionOwner(get, entryId)) return;
     set({ playing: true, buffering: false });
   },
 
-  reportPause: () => {
+  reportPause: (entryId) => {
+    if (!isSessionOwner(get, entryId)) return;
     set({ playing: false });
   },
 
-  reportBuffering: (buffering) => {
+  reportBuffering: (buffering, entryId) => {
+    if (!isSessionOwner(get, entryId)) return;
     set({ buffering });
   },
 
-  reportVolume: (muted, volume) => {
+  reportVolume: (muted, volume, entryId) => {
+    if (!isSessionOwner(get, entryId)) return;
     set({
       muted,
       volume: Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1,
     });
   },
 
-  reportTimeUpdate: (currentTime, duration) => {
+  reportTimeUpdate: (currentTime, duration, entryId) => {
+    if (!isSessionOwner(get, entryId)) return;
     const patch: Partial<VideoPlayerState> = { currentTime };
     if (Number.isFinite(duration) && duration > 0) patch.duration = duration;
     set(patch);
   },
 
-  reportEnded: () => {
+  reportEnded: (entryId) => {
+    if (!isSessionOwner(get, entryId)) return;
     const state = get();
-    const entryId = state.session?.entryId;
-    if (entryId) markFinishedVideoRead(entryId, state.readDecisionView);
-    if (entryId) markReadCompleteOnce(entryId);
+    const endedEntryId = state.session?.entryId;
+    if (endedEntryId) {
+      markFinishedVideoRead(endedEntryId, state.readDecisionView);
+      // 合成宿主（收藏等）无真实后端条目，跳过读完上报避免 404。
+      if (!isSyntheticEntryId(endedEntryId)) markReadCompleteOnce(endedEntryId);
+    }
     // 小窗内播完：关闭小窗并清理会话。
     if (state.floating) {
       clearSession(set);
@@ -348,21 +386,24 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
     set({ playing: false, buffering: false });
   },
 
-  setSource: (src) => {
+  setSource: (src, entryId) => {
     const session = get().session;
     if (!session || !src) return;
+    if (!isSessionOwner(get, entryId)) return;
     set({ session: { ...session, src } });
   },
 
-  setDash: (mpd) => {
+  setDash: (mpd, entryId) => {
     const session = get().session;
     if (!session || !mpd) return;
+    if (!isSessionOwner(get, entryId)) return;
     set({ session: { ...session, mpd } });
   },
 
-  reportKind: (kind) => {
+  reportKind: (kind, entryId) => {
     const session = get().session;
     if (!session || session.kind === kind) return;
+    if (!isSessionOwner(get, entryId)) return;
     set({ session: { ...session, kind } });
   },
 

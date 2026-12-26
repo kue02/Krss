@@ -3,6 +3,7 @@ import type { SyntheticEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { request } from "@/api";
 import { ArticleVideo } from "@/components/ui/article-video";
+import { useEntryVideoHost } from "@/components/ui/entry-video-context";
 import { cn } from "@/lib/utils";
 import { resolveMpdBaseUrls } from "@/lib/mpd-base-url";
 import { useVideoPlayerStore } from "@/stores/video-player-store";
@@ -102,6 +103,9 @@ export function BiliNativePlayer({
   onSourceResolved,
 }: BiliNativePlayerProps) {
   const { t } = useTranslation();
+  // 内嵌宿主上下文：登记会话归属方 entryId，回填 store 时按条目门控（详情路径无上下文，不传即通过）。
+  const host = useEntryVideoHost();
+  const hostEntryId = host?.entry.id;
   const currentTimeRef = useRef(0);
   const playingRef = useRef(false);
   const firstLoadRef = useRef(true);
@@ -195,8 +199,8 @@ export function BiliNativePlayer({
               setQn(dash.quality || nextQn);
               setStatus("ready");
               onDashResolved?.(dash.mpd);
-              useVideoPlayerStore.getState().setDash(dash.mpd);
-              useVideoPlayerStore.getState().reportKind("bili-dash");
+              useVideoPlayerStore.getState().setDash(dash.mpd, hostEntryId);
+              useVideoPlayerStore.getState().reportKind("bili-dash", hostEntryId);
               return;
             }
           } catch {
@@ -207,12 +211,12 @@ export function BiliNativePlayer({
         setData(prog);
         setQn(prog.quality || nextQn);
         setStatus("ready");
-        useVideoPlayerStore.getState().reportKind("bili-progressive");
+        useVideoPlayerStore.getState().reportKind("bili-progressive", hostEntryId);
       } catch {
         setStatus("error");
       }
     },
-    [entryUrl, feedId, applyDashMpd, onDashResolved],
+    [entryUrl, feedId, applyDashMpd, onDashResolved, hostEntryId],
   );
 
   useEffect(() => {

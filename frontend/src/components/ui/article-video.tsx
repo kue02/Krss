@@ -152,6 +152,7 @@ export function ArticleVideo({
   // 非视频视图宿主（列表卡片 / 正文 / 社交 / 推荐 / 通知 / 收藏）：接入全局小窗 store。
   // 视频详情 VideoDetail 不提供宿主 Context，这里为 null，只做纯展示。
   const host = useEntryVideoHost();
+  const hostEntryId = host?.entry.id;
   const kind: VideoSourceKind = dash ? "bili-dash" : "direct";
   const containerRef = useRef<HTMLDivElement | null>(null);
   const hostBinding = useEmbeddedVideoHost({
@@ -162,49 +163,59 @@ export function ArticleVideo({
     referer,
     containerRef,
   });
+  // 只有当前条目就是全局会话归属方时，才把播放 / 进度 / 音量等事件写进全局 store；
+  // 同视图另一条视频挂载期间，不顶掉、不误报它的会话。
+  const storeHost = host !== null && hostBinding.isSelf;
 
   // 小窗交回宿主续播：优先用 store 记录的位置，其次外层传入的 startTime。
   const resumeAt = hostBinding.resumeAt;
   const effectiveStartTime = resumeAt > 0 ? resumeAt : startTime;
-  const effectiveAutoPlay = resumeAt > 0 ? true : autoPlay;
+  // 自动播放只跟随显式 autoPlay：续播位置（resumeAt）不强制起播，避免滚回曾播条目
+  // 无手势自动续播被浏览器策略拦截后状态错乱。
+  const effectiveAutoPlay = autoPlay;
 
   const handlePlay: ReactEventHandler<HTMLVideoElement> = (event) => {
-    if (host) useVideoPlayerStore.getState().reportPlay();
+    if (storeHost) useVideoPlayerStore.getState().reportPlay(hostEntryId);
     onPlay?.(event);
   };
   const handlePause: ReactEventHandler<HTMLVideoElement> = (event) => {
-    if (host) useVideoPlayerStore.getState().reportPause();
+    if (storeHost) useVideoPlayerStore.getState().reportPause(hostEntryId);
     onPause?.(event);
   };
   const handleTimeUpdate: ReactEventHandler<HTMLVideoElement> = (event) => {
-    if (host) {
+    if (storeHost) {
       useVideoPlayerStore
         .getState()
         .reportTimeUpdate(
           event.currentTarget.currentTime,
           event.currentTarget.duration,
+          hostEntryId,
         );
     }
     onTimeUpdate?.(event);
   };
   const handleVolumeChange: ReactEventHandler<HTMLVideoElement> = (event) => {
-    if (host) {
+    if (storeHost) {
       useVideoPlayerStore
         .getState()
-        .reportVolume(event.currentTarget.muted, event.currentTarget.volume);
+        .reportVolume(
+          event.currentTarget.muted,
+          event.currentTarget.volume,
+          hostEntryId,
+        );
     }
     onVolumeChange?.(event);
   };
   const handleEnded: ReactEventHandler<HTMLVideoElement> = (event) => {
-    if (host) useVideoPlayerStore.getState().reportEnded();
+    if (storeHost) useVideoPlayerStore.getState().reportEnded(hostEntryId);
     onEnded?.(event);
   };
   const handleTakeover = () => {
-    if (host) useVideoPlayerStore.getState().markManual();
+    if (storeHost) useVideoPlayerStore.getState().markManual(hostEntryId);
     onUserTakeover?.();
   };
   const handleSourceResolved = (resolved: string) => {
-    if (host) useVideoPlayerStore.getState().setSource(resolved);
+    if (storeHost) useVideoPlayerStore.getState().setSource(resolved, hostEntryId);
     onSourceResolved?.(resolved);
   };
 

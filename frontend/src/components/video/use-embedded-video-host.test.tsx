@@ -49,14 +49,19 @@ function makeHost(overrides: Partial<EntryVideoHost> = {}): EntryVideoHost {
   };
 }
 
-/** 假 IntersectionObserver：可手动触发「进入 / 离开视口」回调。 */
+/** 假 IntersectionObserver：可手动触发「进入 / 离开视口」回调，并记录构造选项（root）。 */
 function stubIntersectionObserver() {
   const callbacks: IntersectionObserverCallback[] = [];
   const observed: Element[] = [];
+  const roots: (HTMLElement | null)[] = [];
 
   class FakeIntersectionObserver {
-    constructor(callback: IntersectionObserverCallback) {
+    constructor(
+      callback: IntersectionObserverCallback,
+      options?: IntersectionObserverInit,
+    ) {
       callbacks.push(callback);
+      roots.push((options?.root as HTMLElement | null) ?? null);
     }
     observe(target: Element) {
       observed.push(target);
@@ -77,6 +82,9 @@ function stubIntersectionObserver() {
         callback(entries, {} as IntersectionObserver);
       }
     },
+    lastRoot() {
+      return roots[roots.length - 1] ?? null;
+    },
   };
 }
 
@@ -94,6 +102,40 @@ function Harness({
   return (
     <div ref={containerRef}>
       <video src={src} />
+    </div>
+  );
+}
+
+/** 同视图两条内嵌视频：各自挂独立宿主 ref，验证会话互不顶掉。 */
+function TwoHosts({
+  aHost,
+  bHost,
+}: {
+  aHost: EntryVideoHost | null;
+  bHost: EntryVideoHost | null;
+}) {
+  const aRef = useRef<HTMLDivElement | null>(null);
+  const bRef = useRef<HTMLDivElement | null>(null);
+  useEmbeddedVideoHost({
+    host: aHost,
+    kind: "direct",
+    src: "/api/a.mp4",
+    containerRef: aRef,
+  });
+  useEmbeddedVideoHost({
+    host: bHost,
+    kind: "direct",
+    src: "/api/b.mp4",
+    containerRef: bRef,
+  });
+  return (
+    <div>
+      <div ref={aRef}>
+        <video src="/api/a.mp4" />
+      </div>
+      <div ref={bRef}>
+        <video src="/api/b.mp4" />
+      </div>
     </div>
   );
 }
@@ -195,5 +237,53 @@ describe("useEmbeddedVideoHost 内嵌视频小窗接入", () => {
     state = useVideoPlayerStore.getState();
     expect(state.floating).toBe(false);
     expect(state.session).toBeNull();
+  });
+
+  it("同视图两条视频：B 挂载不顶 A；A 滚出后小窗跟 A 且暂停 A（不双声、不跟错条目）", () => {
+    const io = stubIntersectionObserver();
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause");
+    const aHost = makeHost({ entry: makeEntry({ id: "host-a" }) });
+    const bHost = makeHost({ entry: makeEntry({ id: "host-b" }) });
+
+    const { rerender } = render(<TwoHosts aHost={aHost} bHost={null} />);
+
+    // A 手动点播并在播
+    act(() => {
+      useVideoPlayerStore.getState().markManual("host-a");
+      useVideoPlayerStore.getState().reportPlay("host-a");
+    });
+
+    // 挂载第二条视频 B：不得顶掉 A 的会话 / manual / playing
+    rerender(<TwoHosts aHost={aHost} bHost={bHost} />);
+    let state = useVideoPlayerStore.getState();
+    expect(state.session?.entryId).toBe("host-a");
+    expect(state.manual).toBe(true);
+    expect(state.playing).toBe(true);
+    expect(state.floating).toBe(false);
+
+    // A 滚出可视范围：小窗接管 A，而不是 B
+    act(() => io.trigger(false));
+    state = useVideoPlayerStore.getState();
+    expect(state.floating).toBe(true);
+    expect(state.session?.entryId).toBe("host-a");
+    // 小窗接管时暂停内嵌 A，避免双声
+    expect(pauseSpy).toHaveBeenCalled();
+  });
+
+  it("IntersectionObserver root 绑定最近可滚动祖先；找不到时回退视口（null）", () => {
+    // 面板内滚动容器：祖先 overflow-y: auto，IO root 应为该容器
+    const io = stubIntersectionObserver();
+    const scrollable = document.createElement("div");
+    scrollable.style.overflowY = "auto";
+    document.body.appendChild(scrollable);
+    render(<Harness host={makeHost()} />, { container: scrollable });
+    expect(io.lastRoot()).toBe(scrollable);
+    cleanup();
+    scrollable.remove();
+
+    // 无可滚动祖先：root 回退 null（视口）
+    const io2 = stubIntersectionObserver();
+    render(<Harness host={makeHost()} />);
+    expect(io2.lastRoot()).toBeNull();
   });
 });

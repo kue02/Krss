@@ -8,6 +8,12 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { ArticleVideo } from "./article-video";
+import {
+  EntryVideoContext,
+  type EntryVideoHost,
+} from "./entry-video-context";
+import { useVideoPlayerStore } from "@/stores/video-player-store";
+import type { Entry } from "@/types/api";
 
 // 真实 @videojs/react 在 jsdom 里首次 import + 挂载约 2~8s（冷启动 / 整包并发时更慢），
 // 这里给足超时；跑的是真的 Video.js 皮肤，不是桩。
@@ -426,6 +432,81 @@ describe("ArticleVideo · Video.js 播放器（NextFlux 同款）", () => {
       });
 
       expect(onSourceResolved).toHaveBeenCalledWith(
+        "http://localhost/api/proxy/image/abc",
+      );
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+
+  it(
+    "Provider 宿主下：挂载登记会话，播放 / 进度 / 音量 / 手动点播 / 地址回填写入全局 store",
+    async () => {
+      useVideoPlayerStore.getState().close();
+      const entry: Entry = {
+        id: "av-1",
+        feedId: "f1",
+        title: "正文视频",
+        url: "https://example.com/v.mp4",
+        read: false,
+        starred: false,
+        muted: false,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      };
+      const host: EntryVideoHost = { entry, feed: null, view: "article" };
+
+      const { container } = render(
+        <EntryVideoContext.Provider value={host}>
+          <ArticleVideo src="https://example.com/v.mp4" />
+        </EntryVideoContext.Provider>,
+      );
+      const video = await waitForVideo(container);
+
+      // attachEmbed 已登记本条会话
+      expect(useVideoPlayerStore.getState().session?.entryId).toBe("av-1");
+
+      // play → reportPlay
+      act(() => video.dispatchEvent(new Event("play")));
+      expect(useVideoPlayerStore.getState().playing).toBe(true);
+
+      // timeupdate → reportTimeUpdate
+      Object.defineProperty(video, "currentTime", {
+        configurable: true,
+        get: () => 7.2,
+      });
+      Object.defineProperty(video, "duration", {
+        configurable: true,
+        get: () => 120,
+      });
+      act(() => video.dispatchEvent(new Event("timeupdate")));
+      expect(useVideoPlayerStore.getState().currentTime).toBeCloseTo(7.2);
+
+      // volumechange → reportVolume
+      Object.defineProperty(video, "volume", {
+        configurable: true,
+        get: () => 0.6,
+      });
+      Object.defineProperty(video, "muted", {
+        configurable: true,
+        get: () => true,
+      });
+      act(() => video.dispatchEvent(new Event("volumechange")));
+      expect(useVideoPlayerStore.getState().muted).toBe(true);
+      expect(useVideoPlayerStore.getState().volume).toBeCloseTo(0.6);
+
+      // 手动点播 → markManual
+      const playBtn = container.querySelector(".media-play-button");
+      expect(playBtn).not.toBeNull();
+      fireEvent.pointerDown(playBtn as Element, { pointerType: "mouse" });
+      expect(useVideoPlayerStore.getState().manual).toBe(true);
+
+      // currentSrc 解析出来 → setSource 回填会话地址
+      Object.defineProperty(video, "currentSrc", {
+        configurable: true,
+        get: () => "http://localhost/api/proxy/image/abc",
+      });
+      act(() => video.dispatchEvent(new Event("loadedmetadata")));
+      expect(useVideoPlayerStore.getState().session?.src).toBe(
         "http://localhost/api/proxy/image/abc",
       );
     },

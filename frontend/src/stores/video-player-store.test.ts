@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { updateEntryReadStatus } from "@/api";
 import { queryClient } from "@/lib/queryClient";
 import {
   buildVideoSession,
@@ -7,6 +8,7 @@ import {
   useVideoPlayerStore,
   type VideoSession,
 } from "./video-player-store";
+import { markReadCompleteOnce } from "@/hooks/useEntryFeedback";
 import type { Entry, Feed } from "@/types/api";
 
 vi.mock("@/api", () => ({
@@ -27,8 +29,10 @@ vi.mock("@/hooks/useEntryFeedback", () => ({
 }));
 
 vi.mock("@/hooks/useUISettings", () => ({
-  getUISettings: () => ({}),
+  getUISettings: vi.fn(() => ({})),
 }));
+
+import { getUISettings } from "@/hooks/useUISettings";
 
 function makeSession(overrides: Partial<VideoSession> = {}): VideoSession {
   return {
@@ -409,7 +413,7 @@ describe("非视频视图内嵌会话（attachEmbed / detachEmbed / floatEmbed�
     useVideoPlayerStore.getState().markManual();
     useVideoPlayerStore.getState().reportPlay();
     useVideoPlayerStore.getState().reportTimeUpdate(9, 120);
-    useVideoPlayerStore.getState().detachEmbed();
+    useVideoPlayerStore.getState().detachEmbed("e1");
     let state = useVideoPlayerStore.getState();
     expect(state.floating).toBe(true);
     expect(state.session?.resumeAt).toBeCloseTo(9);
@@ -418,7 +422,7 @@ describe("非视频视图内嵌会话（attachEmbed / detachEmbed / floatEmbed�
     useVideoPlayerStore.getState().close();
     useVideoPlayerStore.getState().attachEmbed(makeSession(), "social");
     useVideoPlayerStore.getState().reportPlay();
-    useVideoPlayerStore.getState().detachEmbed();
+    useVideoPlayerStore.getState().detachEmbed("e1");
     state = useVideoPlayerStore.getState();
     expect(state.floating).toBe(false);
     expect(state.session).toBeNull();
@@ -430,7 +434,7 @@ describe("非视频视图内嵌会话（attachEmbed / detachEmbed / floatEmbed�
       .attachEmbed(makeSession({ kind: "iframe" }), "social");
     useVideoPlayerStore.getState().markManual();
     useVideoPlayerStore.getState().reportPlay();
-    useVideoPlayerStore.getState().detachEmbed();
+    useVideoPlayerStore.getState().detachEmbed("e1");
     state = useVideoPlayerStore.getState();
     expect(state.floating).toBe(false);
     expect(state.session).toBeNull();
@@ -444,14 +448,14 @@ describe("非视频视图内嵌会话（attachEmbed / detachEmbed / floatEmbed�
 
     // 暂停态：不升起，会话保留
     useVideoPlayerStore.getState().reportPause();
-    useVideoPlayerStore.getState().floatEmbed();
+    useVideoPlayerStore.getState().floatEmbed("e1");
     let state = useVideoPlayerStore.getState();
     expect(state.floating).toBe(false);
     expect(state.session?.entryId).toBe("e1");
 
     // 恢复在播后升起
     useVideoPlayerStore.getState().reportPlay();
-    useVideoPlayerStore.getState().floatEmbed();
+    useVideoPlayerStore.getState().floatEmbed("e1");
     state = useVideoPlayerStore.getState();
     expect(state.floating).toBe(true);
     expect(state.session?.resumeAt).toBeCloseTo(14);
@@ -462,7 +466,7 @@ describe("非视频视图内嵌会话（attachEmbed / detachEmbed / floatEmbed�
     useVideoPlayerStore.getState().markManual();
     useVideoPlayerStore.getState().reportPlay();
     useVideoPlayerStore.getState().reportTimeUpdate(22, 120);
-    useVideoPlayerStore.getState().detachEmbed();
+    useVideoPlayerStore.getState().detachEmbed("e1");
     expect(useVideoPlayerStore.getState().floating).toBe(true);
 
     const resumeAt = useVideoPlayerStore
@@ -474,6 +478,125 @@ describe("非视频视图内嵌会话（attachEmbed / detachEmbed / floatEmbed�
     expect(state.detailOpen).toBe(false);
     expect(state.playing).toBe(false);
     expect(useVideoPlayerStore.getState().resumeFor("e1")).toBeNull();
+  });
+});
+
+describe("多条视频会话隔离（P0-2）", () => {
+  beforeEach(() => {
+    useVideoPlayerStore.getState().close();
+  });
+
+  it("另一条条目挂载不顶掉在播 / 浮起会话，也不清 manual/playing", () => {
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "a1", src: "/api/a" }), "social");
+    useVideoPlayerStore.getState().markManual("a1");
+    useVideoPlayerStore.getState().reportPlay("a1");
+    useVideoPlayerStore.getState().reportTimeUpdate(10, 120, "a1");
+
+    // 同视图挂载第二条视频：不得合并 / 替换 A 的会话
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "b1", src: "/api/b" }), "social");
+
+    const state = useVideoPlayerStore.getState();
+    expect(state.session?.entryId).toBe("a1");
+    expect(state.session?.src).toBe("/api/a");
+    expect(state.manual).toBe(true);
+    expect(state.playing).toBe(true);
+    expect(state.floating).toBe(false);
+  });
+
+  it("detachEmbed / floatEmbed 先校验归属：非本条会话不动全局状态", () => {
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "a1" }), "social");
+    useVideoPlayerStore.getState().markManual("a1");
+    useVideoPlayerStore.getState().reportPlay("a1");
+    useVideoPlayerStore.getState().reportTimeUpdate(10, 120, "a1");
+
+    // B 条目卸载 / 滚出：会话归属是 A，必须忽略
+    useVideoPlayerStore.getState().detachEmbed("b1");
+    let state = useVideoPlayerStore.getState();
+    expect(state.session?.entryId).toBe("a1");
+    expect(state.floating).toBe(false);
+
+    useVideoPlayerStore.getState().floatEmbed("b1");
+    state = useVideoPlayerStore.getState();
+    expect(state.session?.entryId).toBe("a1");
+    expect(state.floating).toBe(false);
+  });
+
+  it("report / 回填方法按 entryId 门控：非本条写入被忽略", () => {
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "a1", mpd: "<A/>" }), "social");
+
+    useVideoPlayerStore.getState().reportPlay("b1");
+    expect(useVideoPlayerStore.getState().playing).toBe(false);
+    useVideoPlayerStore.getState().markManual("b1");
+    expect(useVideoPlayerStore.getState().manual).toBe(false);
+
+    useVideoPlayerStore.getState().setSource("/api/b", "b1");
+    expect(useVideoPlayerStore.getState().session?.src).toBe("/api/video/e1");
+
+    useVideoPlayerStore.getState().setDash("<B/>", "b1");
+    expect(useVideoPlayerStore.getState().session?.mpd).toBe("<A/>");
+
+    useVideoPlayerStore.getState().reportKind("bili-progressive", "b1");
+    expect(useVideoPlayerStore.getState().session?.kind).toBe("direct");
+  });
+
+  it("同条目合并保留已有 returnHref（新会话 undefined 不覆盖）", () => {
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(
+        makeSession({ entryId: "a1", returnHref: "/favorites/a1" }),
+        "social",
+      );
+    // 重新挂载同一条目，新会话没带 returnHref
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "a1" }), "social");
+
+    expect(useVideoPlayerStore.getState().session?.returnHref).toBe(
+      "/favorites/a1",
+    );
+  });
+
+  it("合成宿主（favorite: 前缀）播完跳过已读上报，避免 404", () => {
+    vi.mocked(updateEntryReadStatus).mockClear();
+    vi.mocked(markReadCompleteOnce).mockClear();
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "favorite:fav1" }), "social");
+    useVideoPlayerStore.getState().reportEnded("favorite:fav1");
+
+    expect(updateEntryReadStatus).not.toHaveBeenCalled();
+    expect(markReadCompleteOnce).not.toHaveBeenCalled();
+  });
+
+  it("兜底 returnHref 的未读档位读取 UI 设置，与真实路由一致", () => {
+    vi.mocked(getUISettings).mockReturnValue({
+      unreadOnly: false,
+    } as ReturnType<typeof getUISettings>);
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "a1" }), "social");
+    expect(useVideoPlayerStore.getState().session?.returnHref).toContain(
+      "unread=false",
+    );
+
+    useVideoPlayerStore.getState().close();
+    vi.mocked(getUISettings).mockReturnValue({
+      unreadOnly: true,
+    } as ReturnType<typeof getUISettings>);
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "a1" }), "social");
+    expect(useVideoPlayerStore.getState().session?.returnHref).toContain(
+      "unread=true",
+    );
   });
 });
 

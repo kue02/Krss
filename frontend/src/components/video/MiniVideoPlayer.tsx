@@ -610,22 +610,29 @@ export function MiniVideoPlayer() {
     } catch {
       return;
     }
-    reportTimeUpdate(target, totalDuration);
+    reportTimeUpdate(target, totalDuration, session.entryId);
   };
 
+  // 小窗就是当前浮起会话本身：上报时带上会话 entryId，与 store 的条目门控对齐。
+  const miniEntryId = session.entryId;
   const mediaEvents = {
-    onPlay: reportPlay,
-    onPause: reportPause,
-    onWaiting: () => reportBuffering(true),
-    onPlaying: () => reportBuffering(false),
+    onPlay: () => reportPlay(miniEntryId),
+    onPause: () => reportPause(miniEntryId),
+    onWaiting: () => reportBuffering(true, miniEntryId),
+    onPlaying: () => reportBuffering(false, miniEntryId),
     onTimeUpdate: (event: { currentTarget: HTMLVideoElement }) =>
       reportTimeUpdate(
         event.currentTarget.currentTime,
         event.currentTarget.duration,
+        miniEntryId,
       ),
     onVolumeChange: (event: { currentTarget: HTMLVideoElement }) =>
-      reportVolume(event.currentTarget.muted, event.currentTarget.volume),
-    onEnded: reportEnded,
+      reportVolume(
+        event.currentTarget.muted,
+        event.currentTarget.volume,
+        miniEntryId,
+      ),
+    onEnded: () => reportEnded(miniEntryId),
   };
 
   return (

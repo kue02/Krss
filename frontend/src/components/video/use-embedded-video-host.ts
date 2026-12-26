@@ -21,6 +21,22 @@ function ancestorIsHidden(node: Element | null): boolean {
   return false;
 }
 
+/**
+ * 向上找最近的可滚动祖先（overflow-y: auto / scroll），作为 IntersectionObserver
+ * 的 root；面板内滚动时视频滚出面板边界才算离开可视范围。找不到回退 null（视口）。
+ */
+function findScrollableAncestor(node: Element | null): HTMLElement | null {
+  let el: Element | null = node?.parentElement ?? null;
+  while (el) {
+    const overflowY = getComputedStyle(el).overflowY;
+    if (overflowY === "auto" || overflowY === "scroll") {
+      return el as HTMLElement;
+    }
+    el = el.parentElement;
+  }
+  return null;
+}
+
 interface UseEmbeddedVideoHostOptions {
   host: EntryVideoHost | null;
   kind: VideoSourceKind;
@@ -36,7 +52,8 @@ interface UseEmbeddedVideoHostOptions {
  * 非视频视图内嵌播放器的小窗接入：
  *
  * - 挂载时把条目描述登记进全局视频 store（`attachEmbed`），卸载 / 条目被切走时
- *   `detachEmbed`（符合口径升起小窗，否则清空会话）；
+ *   `detachEmbed`（符合口径升起小窗，否则清空会话）；会话与事件全部按 entryId 作用域化，
+ *   同视图多条视频互不顶掉；
  * - IntersectionObserver 观察容器：滚出可视范围且符合口径时 `floatEmbed` 升起小窗；
  * - 小窗接管本条目时暂停内嵌 `<video>`，避免双声；
  * - 返回挂载时的续播位置（小窗交回宿主续播用）。
@@ -58,16 +75,19 @@ export function useEmbeddedVideoHost({
   const hostRef = useRef(host);
   hostRef.current = host;
 
+  const isSelf = entryId !== null && entryId === sessionId;
+
   // 续播位置：挂载时读一次（合并回宿主后 resumeFor 不再提供位置）。
   const resumeAt = useMemo(
     () => (entryId ? useVideoPlayerStore.getState().resumeFor(entryId) ?? 0 : 0),
     [entryId],
   );
 
-  // 挂载登记 / 卸载注销。
+  // 挂载登记 / 卸载注销。登记只跟 entryId 走：地址（带 token 的代理 URL）轮换、
+  // poster / referer 变化不触发 detach → attach 抖动；新地址走 setSource 回填。
   useEffect(() => {
     const current = hostRef.current;
-    if (!current) return;
+    if (!current || !entryId) return;
     const session = buildVideoSession({
       entry: current.entry,
       feed: current.feed,
@@ -80,11 +100,16 @@ export function useEmbeddedVideoHost({
     });
     useVideoPlayerStore.getState().attachEmbed(session, current.view ?? "article");
     return () => {
-      useVideoPlayerStore.getState().detachEmbed();
+      useVideoPlayerStore.getState().detachEmbed(entryId);
     };
-  }, [entryId, kind, src, poster, referer, resumeAt]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entryId]);
 
-  const isSelf = entryId !== null && entryId === sessionId;
+  // 媒体地址回填：代理 URL 带登录 token，轮换后 proxiedSrc 变化，把新地址补进会话。
+  useEffect(() => {
+    if (!entryId || !isSelf || !src) return;
+    useVideoPlayerStore.getState().setSource(src, entryId);
+  }, [src, isSelf, entryId]);
 
   // 滚出可视范围 → 升起小窗；卸载 / 切走由 cleanup 的 detachEmbed 兜底。
   useEffect(() => {
@@ -95,7 +120,7 @@ export function useEmbeddedVideoHost({
 
     const checkHiddenAncestor = () => {
       if (ancestorIsHidden(node)) {
-        useVideoPlayerStore.getState().floatEmbed();
+        useVideoPlayerStore.getState().floatEmbed(entryId);
       }
     };
 
@@ -103,11 +128,11 @@ export function useEmbeddedVideoHost({
       (entries) => {
         for (const entry of entries) {
           if (!entry.isIntersecting) {
-            useVideoPlayerStore.getState().floatEmbed();
+            useVideoPlayerStore.getState().floatEmbed(entryId);
           }
         }
       },
-      { rootMargin: "0px" },
+      { root: findScrollableAncestor(node), rootMargin: "0px" },
     );
     observer.observe(node);
 
