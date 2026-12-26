@@ -626,7 +626,59 @@ describe("NetworkSettings · 代理配置折叠", () => {
     expect(portInput.getAttribute("aria-describedby")).toBeNull();
   });
 
-  it("历史脏值 70000 未编辑：不锁死保存，测试仍禁用，保存后原样回写", async () => {
+  it.each([65536, 70000, 99999])(
+    "端口 %i 越界：禁用保存 / 测试，aria-invalid 并关联错误提示",
+    async (port) => {
+      renderSettings();
+      const head = await screen.findByRole("button", {
+        name: /HTTP · 127\.0\.0\.1:7890/,
+      });
+      fireEvent.click(head);
+
+      const portInput = (await screen.findByLabelText(
+        "settings.proxy_port",
+      )) as HTMLInputElement;
+      fireEvent.change(portInput, { target: { value: String(port) } });
+
+      expect(
+        await screen.findByText("settings.proxy_port_invalid"),
+      ).toBeTruthy();
+      expect(buttonByName("settings.save").disabled).toBe(true);
+      expect(buttonByName("settings.proxy_test").disabled).toBe(true);
+      expect(portInput.getAttribute("aria-invalid")).toBe("true");
+      expect(portInput.getAttribute("aria-describedby")).toBe(
+        "proxy-port-invalid",
+      );
+    },
+  );
+
+  it.each(["", "0", "abc"])(
+    "端口输入 %s 视为未填写：无错误提示，保存可用，测试禁用，无 aria 标记",
+    async (value) => {
+      renderSettings();
+      const head = await screen.findByRole("button", {
+        name: /HTTP · 127\.0\.0\.1:7890/,
+      });
+      fireEvent.click(head);
+
+      const portInput = (await screen.findByLabelText(
+        "settings.proxy_port",
+      )) as HTMLInputElement;
+      fireEvent.change(portInput, { target: { value } });
+
+      await waitFor(() =>
+        expect(
+          screen.queryByText("settings.proxy_port_invalid"),
+        ).toBeNull(),
+      );
+      expect(buttonByName("settings.save").disabled).toBe(false);
+      expect(buttonByName("settings.proxy_test").disabled).toBe(true);
+      expect(portInput.getAttribute("aria-invalid")).toBeNull();
+      expect(portInput.getAttribute("aria-describedby")).toBeNull();
+    },
+  );
+
+  it("历史脏值 70000 未编辑：保留提示但不锁死保存、不置 aria-invalid；保存时归一化为 0", async () => {
     api.getNetworkSettings.mockResolvedValue({
       ...baseSettings,
       port: 70000,
@@ -637,20 +689,40 @@ describe("NetworkSettings · 代理配置折叠", () => {
     });
     fireEvent.click(head);
 
-    // 历史脏值仍标红提示，但保存按钮不被锁死
+    const portInput = (await screen.findByLabelText(
+      "settings.proxy_port",
+    )) as HTMLInputElement;
+
+    // 历史脏值仍给错误文本提示，但保存按钮不被锁死
     expect(
       await screen.findByText("settings.proxy_port_invalid"),
     ).toBeTruthy();
     expect(buttonByName("settings.save").disabled).toBe(false);
     // 非法端口无法测试连接
     expect(buttonByName("settings.proxy_test").disabled).toBe(true);
+    // P2-D：历史脏态不置 aria-invalid；错误提示仍通过 aria-describedby 关联
+    expect(portInput.getAttribute("aria-invalid")).toBeNull();
+    expect(portInput.getAttribute("aria-describedby")).toBe(
+      "proxy-port-invalid",
+    );
 
     fireEvent.click(buttonByName("settings.save"));
     await waitFor(() =>
       expect(api.updateNetworkSettings).toHaveBeenCalledTimes(1),
     );
+    // P2-B：未触碰的历史脏端口保存时归一化为 0（未填写），不再原样回写 70000
     const payload = api.updateNetworkSettings.mock.calls[0]?.[0];
-    expect(payload?.port).toBe(70000);
+    expect(payload?.port).toBe(0);
+
+    // 归一化后错误提示消失，摘要回到空端口占位
+    await waitFor(() =>
+      expect(
+        screen.queryByText("settings.proxy_port_invalid"),
+      ).toBeNull(),
+    );
+    await screen.findByRole("button", {
+      name: /HTTP · .*settings\.proxy_config_summary_empty/,
+    });
   });
 
   it("历史脏值被用户触碰后仍非法：保存重新禁用", async () => {
@@ -676,6 +748,9 @@ describe("NetworkSettings · 代理配置折叠", () => {
     );
     expect(buttonByName("settings.proxy_test").disabled).toBe(true);
     expect(portInput.getAttribute("aria-invalid")).toBe("true");
+    expect(portInput.getAttribute("aria-describedby")).toBe(
+      "proxy-port-invalid",
+    );
   });
 
   it("用户名 / 密码输入携带 autoComplete", async () => {
@@ -693,5 +768,89 @@ describe("NetworkSettings · 代理配置折叠", () => {
     ) as HTMLInputElement;
     expect(username.getAttribute("autoComplete")).toBe("username");
     expect(password.getAttribute("autoComplete")).toBe("current-password");
+  });
+});
+
+describe("NetworkSettings · 旁路自动保存守卫", () => {
+  async function openConfig(): Promise<HTMLInputElement> {
+    const head = await screen.findByRole("button", {
+      name: /HTTP · 127\.0\.0\.1:7890/,
+    });
+    fireEvent.click(head);
+    return (await screen.findByLabelText(
+      "settings.proxy_port",
+    )) as HTMLInputElement;
+  }
+
+  it("新输入非法端口后切换启用开关：不把非法端口写库", async () => {
+    renderSettings();
+    const portInput = await openConfig();
+    fireEvent.change(portInput, { target: { value: "70000" } });
+
+    fireEvent.click(screen.getByRole("switch"));
+    await waitFor(() =>
+      expect(api.updateNetworkSettings).not.toHaveBeenCalled(),
+    );
+  });
+
+  it("新输入非法端口后切换网络栈：不把非法端口写库", async () => {
+    renderSettings();
+    const portInput = await openConfig();
+    fireEvent.change(portInput, { target: { value: "70000" } });
+
+    fireEvent.click(
+      screen.getByRole("tab", { name: "settings.ip_stack_ipv4" }),
+    );
+    expect(api.updateNetworkSettings).not.toHaveBeenCalled();
+  });
+
+  it("新输入非法端口后切换代理模式：不把非法端口写库", async () => {
+    api.getNetworkSettings.mockResolvedValue({
+      ...baseSettings,
+      enabled: true,
+    });
+    renderSettings();
+    const portInput = await openConfig();
+    fireEvent.change(portInput, { target: { value: "70000" } });
+
+    fireEvent.click(
+      screen.getByRole("tab", { name: "settings.proxy_mode_proxy" }),
+    );
+    expect(api.updateNetworkSettings).not.toHaveBeenCalled();
+  });
+
+  it("合法端口切换启用开关：旁路正常落库（回归）", async () => {
+    renderSettings();
+    await openConfig();
+
+    fireEvent.click(screen.getByRole("switch"));
+    await waitFor(() =>
+      expect(api.updateNetworkSettings).toHaveBeenCalledTimes(1),
+    );
+    const payload = api.updateNetworkSettings.mock.calls[0]?.[0];
+    expect(payload?.enabled).toBe(true);
+    expect(payload?.port).toBe(7890);
+  });
+
+  it("历史脏端口未触碰时切换网络栈：随保存归一化为 0 落库", async () => {
+    api.getNetworkSettings.mockResolvedValue({
+      ...baseSettings,
+      port: 70000,
+    });
+    renderSettings();
+    const head = await screen.findByRole("button", {
+      name: /HTTP · 127\.0\.0\.1:70000/,
+    });
+    fireEvent.click(head);
+
+    fireEvent.click(
+      screen.getByRole("tab", { name: "settings.ip_stack_ipv4" }),
+    );
+    await waitFor(() =>
+      expect(api.updateNetworkSettings).toHaveBeenCalledTimes(1),
+    );
+    const payload = api.updateNetworkSettings.mock.calls[0]?.[0];
+    expect(payload?.ipStack).toBe("ipv4");
+    expect(payload?.port).toBe(0);
   });
 });

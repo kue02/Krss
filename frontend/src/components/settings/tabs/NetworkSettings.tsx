@@ -97,16 +97,35 @@ export function NetworkSettings() {
       .catch(() => setMemory([]));
   }, []);
 
-  const handleEnabledChange = async (checked: boolean) => {
-    const newSettings = { ...settings, enabled: checked };
-    setSettings(newSettings);
+  /** 持久化前归一化：未触碰的历史脏端口（非法值）写库前清成 0（未填写），避免把非法端口原样回写库 */
+  const normalizePersisted = (next: NetworkSettingsType): NetworkSettingsType =>
+    portInvalid && !portTouched ? { ...next, port: 0 } : next;
+
+  /**
+   * 旁路自动保存统一出口：
+   * - 新输入的非法端口（已触碰）未解决前不写库，绕过不了保存守卫；
+   * - 历史脏端口随本次保存归一化为 0。
+   * 返回是否落库成功；被守卫拦下或请求失败时回退本地草稿。
+   */
+  const persistBypass = async (next: NetworkSettingsType): Promise<boolean> => {
+    if (portInvalidNew) return false;
+    const normalized = normalizePersisted(next);
     try {
-      await updateNetworkSettings(newSettings);
-      setBaseline(JSON.stringify(newSettings));
+      await updateNetworkSettings(normalized);
+      setSettings(normalized);
+      setBaseline(JSON.stringify(normalized));
+      setPortTouched(false);
+      return true;
     } catch {
-      // Revert on error
-      setSettings(settings);
+      return false;
     }
+  };
+
+  const handleEnabledChange = async (checked: boolean) => {
+    const next = { ...settings, enabled: checked };
+    setSettings(next);
+    const ok = await persistBypass(next);
+    if (!ok) setSettings(settings);
   };
 
   const handleTypeChange = (type: ProxyType) => {
@@ -114,27 +133,17 @@ export function NetworkSettings() {
   };
 
   const handleIPStackChange = async (ipStack: IPStack) => {
-    const newSettings = { ...settings, ipStack };
-    setSettings(newSettings);
-    try {
-      await updateNetworkSettings(newSettings);
-      setBaseline(JSON.stringify(newSettings));
-    } catch {
-      // Revert on error
-      setSettings(settings);
-    }
+    const next = { ...settings, ipStack };
+    setSettings(next);
+    const ok = await persistBypass(next);
+    if (!ok) setSettings(settings);
   };
 
   const handleModeChange = async (mode: "proxy" | "smart") => {
-    const newSettings = { ...settings, mode };
-    setSettings(newSettings);
-    try {
-      await updateNetworkSettings(newSettings);
-      setBaseline(JSON.stringify(newSettings));
-    } catch {
-      // Revert on error
-      setSettings(settings);
-    }
+    const next = { ...settings, mode };
+    setSettings(next);
+    const ok = await persistBypass(next);
+    if (!ok) setSettings(settings);
   };
 
   const handleMemoryDialogOpenChange = (open: boolean) => {
@@ -165,9 +174,11 @@ export function NetworkSettings() {
     if (portInvalidNew) return;
     setIsSaving(true);
     setSaveStatus("idle");
+    const normalized = normalizePersisted(settings);
     try {
-      await updateNetworkSettings(settings);
-      setBaseline(JSON.stringify(settings));
+      await updateNetworkSettings(normalized);
+      setSettings(normalized);
+      setBaseline(JSON.stringify(normalized));
       setPortTouched(false);
       setSaveStatus("success");
       setTimeout(() => setSaveStatus("idle"), 2000);
@@ -471,7 +482,7 @@ export function NetworkSettings() {
                   }}
                   placeholder="7890"
                   aria-label={t("settings.proxy_port")}
-                  aria-invalid={portInvalid || undefined}
+                  aria-invalid={portInvalidNew || undefined}
                   aria-describedby={
                     portInvalid ? "proxy-port-invalid" : undefined
                   }
