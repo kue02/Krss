@@ -17,10 +17,10 @@
    发版后直接：
 
    ```bash
-   go get github.com/kue02/krss/sdk@v0.1.0
+   go get github.com/kue02/krss/sdk@v0.1.1
    ```
 
-   本机联调（SDK 尚未发 tag）：在插件目录旁放一份 `go.work`，把 SDK 指到本机 Krss 仓的
+   本机联调（改 SDK 想即时生效）：在插件目录旁放一份 `go.work`，把 SDK 指到本机 Krss 仓的
    `sdk/` 目录（模板见 Krss 仓根目录 `go.work.example`）。`go.work` 不进版本库。
 
 2. **写代码**：实现 `plugin.Plugin`（`Meta` / `Actions` / `SettingsSections` /
