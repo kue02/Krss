@@ -173,10 +173,11 @@
     "nav_group_preferences": "偏好",
     "nav_group_content": "内容",
     "nav_group_system": "系统",
+    "basic": "基础",
     "auto_readability": "自动开启阅读模式",
-    "auto_readability_description": "查看文章时自动切换到阅读模式",
+    "auto_readability_description": "查看文章时自动切换到阅读模式。",
     "r18_protection": "R18 保护",
-    "r18_protection_description": "开启后，标记为「R18 内容」的订阅，其条目在列表和预览里整卡模糊；点开详情，正文与图片大图仍然清晰。",
+    "r18_protection_description": "标记为 R18 的订阅条目在列表与预览里整卡模糊，点开详情仍清晰。",
     "fallback_ua": "备用 User-Agent",
     "fallback_ua_description": "留空表示不使用",
     "fallback_ua_placeholder": "例如: Mozilla/5.0 (Windows NT 10.0; Win64; x64) ...",
@@ -386,7 +387,7 @@
   },
   "language": {
     "label": "语言",
-    "description": "选择应用的显示语言",
+    "description": "选择应用的显示语言。",
     "zh": "简体中文",
     "en": "English"
   },

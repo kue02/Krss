@@ -173,10 +173,11 @@
     "nav_group_preferences": "Preferences",
     "nav_group_content": "Content",
     "nav_group_system": "System",
+    "basic": "Basics",
     "auto_readability": "Auto Readability",
-    "auto_readability_description": "Automatically switch to reader mode when viewing articles",
+    "auto_readability_description": "Switch to reader mode automatically when viewing an article.",
     "r18_protection": "R18 Protection",
-    "r18_protection_description": "When on, entries from feeds marked as R18 are blurred as a whole card in lists and previews; opening an entry shows the article and full-size images clearly.",
+    "r18_protection_description": "Entries marked R18 are blurred as whole cards in lists and previews; they stay clear once opened in detail.",
     "fallback_ua": "Fallback User-Agent",
     "fallback_ua_description": "Leave empty to disable",
     "fallback_ua_placeholder": "e.g. Mozilla/5.0 (Windows NT 10.0; Win64; x64) ...",
@@ -386,7 +387,7 @@
   },
   "language": {
     "label": "Language",
-    "description": "Select the app display language",
+    "description": "Select the app's display language.",
     "zh": "简体中文",
     "en": "English"
   },
