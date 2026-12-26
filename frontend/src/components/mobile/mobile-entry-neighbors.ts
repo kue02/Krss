@@ -1,5 +1,10 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { QueryClient } from "@tanstack/react-query";
+import {
+  getDeferredRemovalsVersion,
+  mergeDeferredRemovals,
+  subscribeDeferredRemovals,
+} from "@/components/entry-list/deferred-removal";
 import type { Entry, EntryListResponse } from "@/types/api";
 
 export interface MobileEntryNeighbors {
@@ -24,7 +29,11 @@ export function findMobileEntryNeighbors(
 
   for (const query of queries) {
     const data = query.state.data as { pages?: EntryListResponse[] } | undefined;
-    const entries = data?.pages?.flatMap((page) => page.entries ?? []) ?? [];
+    // 与 EntryList 同口径：把「已读但先别摘」的 deferred 条目插回后再找当前篇，
+    // 否则列表重拉（如只看未读）移除当前已读条目后邻篇计算会直接返回 null。
+    const entries = mergeDeferredRemovals(
+      data?.pages?.flatMap((page) => page.entries ?? []) ?? [],
+    );
     if (entries.length > best.length && entries.some((item) => item.id === entryId)) {
       best = entries;
     }
@@ -61,19 +70,30 @@ export function useMobileEntryNeighbors(
   const subscribe = useCallback(
     (listener: () => void) => {
       const cache = queryClient.getQueryCache();
-      if (!cache || typeof cache.subscribe !== "function") return () => {};
-      return cache.subscribe(listener);
+      const unsubscribeCache =
+        cache && typeof cache.subscribe === "function"
+          ? cache.subscribe(listener)
+          : () => {};
+      // deferred 记账本身不一定伴随 query cache 变化（插入 / 清理 / patch），
+      // 与缓存订阅一起触发刷新，position/total 或邻篇对象字段变化也能及时更新。
+      const unsubscribeDeferred = subscribeDeferredRemovals(listener);
+      return () => {
+        unsubscribeCache();
+        unsubscribeDeferred();
+      };
     },
     [queryClient],
   );
-  const getSnapshot = useCallback(
-    () => mobileEntryNeighborsSignature(queryClient, entryId),
-    [queryClient, entryId],
-  );
-  const signature = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const getSnapshot = useCallback(() => {
+    const navSignature = mobileEntryNeighborsSignature(queryClient, entryId);
+    if (navSignature === "") return "";
+    // 把 deferred 版本并入快照：即使邻篇 id 未变，也要重算 position/total 与邻篇对象。
+    return `${getDeferredRemovalsVersion()}\u0000${navSignature}`;
+  }, [queryClient, entryId]);
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return useMemo(
     () =>
-      signature === "" ? null : findMobileEntryNeighbors(queryClient, entryId),
-    [queryClient, entryId, signature],
+      snapshot === "" ? null : findMobileEntryNeighbors(queryClient, entryId),
+    [queryClient, entryId, snapshot],
   );
 }
