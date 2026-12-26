@@ -157,6 +157,43 @@ describe("SettingsSchemaForm（§3.2 通用渲染）", () => {
     );
   });
 
+  it("凭证字段：同一站点多字段（cookie/apiKey）分别回填并整体保存", async () => {
+    mocks.fetchPluginCredentials.mockResolvedValue({
+      "custom-site": { cookie: "old-cookie", apiKey: "old-key" },
+    });
+    render(
+      <SettingsSchemaForm
+        plugin={makePlugin({
+          groups: [
+            {
+              id: "cred",
+              title: "凭证",
+              fields: [
+                { type: "credential", key: "cookie", label: "Cookie", site: "custom-site", field: "cookie" },
+                { type: "credential", key: "apiKey", label: "API Key", site: "custom-site", field: "apiKey" },
+              ],
+            },
+          ],
+        })}
+      />,
+    );
+    await waitFor(() => {
+      expect((screen.getByLabelText("Cookie") as HTMLInputElement).value).toBe("old-cookie");
+      expect((screen.getByLabelText("API Key") as HTMLInputElement).value).toBe("old-key");
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "new-key" } });
+    await waitFor(() =>
+      expect((screen.getByText("plugins.schema_save") as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(screen.getByText("plugins.schema_save"));
+    await waitFor(() =>
+      expect(mocks.savePluginCredential).toHaveBeenCalledWith("rsshub", "custom-site", {
+        cookie: "old-cookie",
+        apiKey: "new-key",
+      }),
+    );
+  });
+
   it("动作：带当前值调 invokePluginAction(surface=settings.section)，结果交 action-result 渲染", async () => {
     mocks.invokePluginAction.mockResolvedValue({ kind: "inline", payload: { message: "OK 已预览" } });
     render(

@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   deletePluginData: vi.fn(),
   fetchPluginSettings: vi.fn(),
   savePluginSettings: vi.fn(),
+  fetchPluginCredentials: vi.fn(),
+  savePluginCredential: vi.fn(),
   getEntry: vi.fn(),
   showToast: vi.fn(),
   fetchPluginContributions: vi.fn(),
@@ -33,6 +35,8 @@ vi.mock("./api", () => ({
   deletePluginData: mocks.deletePluginData,
   fetchPluginSettings: mocks.fetchPluginSettings,
   savePluginSettings: mocks.savePluginSettings,
+  fetchPluginCredentials: mocks.fetchPluginCredentials,
+  savePluginCredential: mocks.savePluginCredential,
   fetchPluginContributions: mocks.fetchPluginContributions,
   invokePluginAction: mocks.invokePluginAction,
 }));
@@ -526,5 +530,52 @@ describe("createPluginBridge · bridge v2 新方法", () => {
         "*",
       ),
     );
+  });
+
+  it("plugin:credentials.get 回该站点全部字段（cookie/token/apiKey 等任意字段通用）", async () => {
+    mocks.fetchPluginCredentials.mockResolvedValue({
+      "custom-site": { cookie: "cookie-val", apiKey: "key-9" },
+    });
+    const { bridge, frame } = setup({ permissions: ["settings"] });
+    bridge.handleMessage(
+      pluginMessage("plugin:credentials.get", { id: "c2", site: "custom-site" }, frame.win),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        {
+          type: "host:credentials.result",
+          payload: { id: "c2", values: { cookie: "cookie-val", apiKey: "key-9" } },
+        },
+        "*",
+      ),
+    );
+    expect(mocks.fetchPluginCredentials).toHaveBeenCalledWith("annotate");
+  });
+
+  it("plugin:credentials.set 透传任意字段 map，回写后回读该站点字段", async () => {
+    mocks.savePluginCredential.mockResolvedValue({
+      "custom-site": { cookie: "cookie-val", apiKey: "key-10" },
+    });
+    const { bridge, frame } = setup({ permissions: ["settings"] });
+    bridge.handleMessage(
+      pluginMessage(
+        "plugin:credentials.set",
+        { id: "c3", site: "custom-site", values: { cookie: "cookie-val", apiKey: "key-10" } },
+        frame.win,
+      ),
+    );
+    await waitFor(() =>
+      expect(frame.postMessage).toHaveBeenCalledWith(
+        {
+          type: "host:credentials.result",
+          payload: { id: "c3", values: { cookie: "cookie-val", apiKey: "key-10" } },
+        },
+        "*",
+      ),
+    );
+    expect(mocks.savePluginCredential).toHaveBeenCalledWith("annotate", "custom-site", {
+      cookie: "cookie-val",
+      apiKey: "key-10",
+    });
   });
 });

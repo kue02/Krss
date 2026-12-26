@@ -281,12 +281,19 @@ func (s *pluginService) PutPluginCredentials(ctx context.Context, pluginID, site
 	if creds == nil {
 		return nil, ErrPluginCredentialStoreUnavailable
 	}
-	// 契约 v2 里插件凭证按字段 map 传；新版系统级凭证只保留 cookie 字段。
-	cookie, ok := values["cookie"]
-	if !ok || IsMaskedPluginValue(cookie) {
+	// 契约 v2 里插件凭证按字段 map 传：任意字段名（cookie / token / apiKey …）都通用读写。
+	// 掩码回传 = 用户没改这一项，跳过；空值字段由凭证层删除。
+	clean := make(map[string]string, len(values))
+	for field, value := range values {
+		if IsMaskedPluginValue(value) {
+			continue
+		}
+		clean[field] = value
+	}
+	if len(clean) == 0 {
 		return s.siteCredentialValues(ctx, meta)
 	}
-	if err := creds.SetCookie(ctx, site, cookie); err != nil {
+	if err := creds.SetFields(ctx, site, clean); err != nil {
 		if errors.Is(err, ErrUnsupportedCredentialSite) {
 			return nil, ErrPluginCredentialSiteUndeclared
 		}
@@ -321,11 +328,8 @@ func (s *pluginService) siteCredentialValues(ctx context.Context, meta plugin.Me
 		return out, nil
 	}
 	for _, site := range meta.CredentialSites {
-		values := map[string]string{}
-		if cookie := creds.GetCookie(ctx, site); cookie != "" {
-			values["cookie"] = cookie
-		}
-		out[site] = values
+		// 统一凭证层按 site + 字段存；插件看到的就是该站点的完整字段 map（无主账号语义）。
+		out[site] = creds.GetFields(ctx, site)
 	}
 	return out, nil
 }
@@ -783,23 +787,32 @@ func (s *pluginService) PutSettings(ctx context.Context, id string, values map[s
 	return s.GetSettings(ctx, id)
 }
 
-// syncSiteCredentialFromPluginValues 把评论插件设置里的 Cookie 同步到 site.<site>.cookie。
-// 只处理已知站点键；掩码回传不动（用户没改这一项）；空串 = 清除。
+// syncSiteCredentialFromPluginValues 把评论插件设置里的 Cookie 同步到统一凭证层
+// （site.<site>.credentials 的 cookie 字段）。只处理已知站点键；掩码回传不动；空串 = 清除。
+// 插件清空自己的 Cookie 只清插件自己，不能反向带走共享凭证。
 func syncSiteCredentialFromPluginValues(ctx context.Context, settings repository.SettingsRepository, pluginID string, values map[string]string) {
 	if settings == nil {
 		return
 	}
 	for key, value := range values {
-		site := siteForPluginSetting(pluginID, key)
+		site := siteForLegacyPluginSetting(pluginID, key)
 		if site == "" || IsMaskedPluginValue(value) {
 			continue
 		}
 		cookie := normalizeCookie(value)
 		if cookie == "" {
-			// 插件清空自己的 Cookie 只清插件自己；系统级凭证是一对多共享的，不能被插件清空带走。
 			continue
 		}
-		_ = settings.Set(ctx, siteCredentialKey(site), cookie)
+		fields := map[string]string{}
+		if setting, err := settings.Get(ctx, siteCredentialsKey(site)); err == nil && setting != nil {
+			_ = json.Unmarshal([]byte(setting.Value), &fields)
+		}
+		fields["cookie"] = cookie
+		data, err := json.Marshal(fields)
+		if err != nil {
+			continue
+		}
+		_ = settings.Set(ctx, siteCredentialsKey(site), string(data))
 	}
 }
 

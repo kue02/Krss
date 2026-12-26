@@ -26,11 +26,6 @@ func TestFavoriteService_SyncAccountIsolated(t *testing.T) {
 	settingsRepo := repository.NewSettingsRepository(db)
 	credService := service.NewSiteCredentialService(settingsRepo)
 
-	first, err := credService.AddCookie(ctx, "bilibili", "主号", "SESSDATA=first")
-	require.NoError(t, err)
-	second, err := credService.AddCookie(ctx, "bilibili", "小号", "SESSDATA=second")
-	require.NoError(t, err)
-
 	adapter := &stubFavoriteAdapter{
 		id: "bilibili",
 		fetchByCookie: map[string][]model.Favorite{
@@ -45,6 +40,11 @@ func TestFavoriteService_SyncAccountIsolated(t *testing.T) {
 		},
 	}
 	svc := service.NewFavoriteService(favRepo, settingsRepo, credService, nil).WithAdapter(adapter)
+
+	first, err := svc.SaveSiteCookie(ctx, "bilibili", "主号", "SESSDATA=first")
+	require.NoError(t, err)
+	second, err := svc.SaveSiteCookie(ctx, "bilibili", "小号", "SESSDATA=second")
+	require.NoError(t, err)
 
 	_, err = svc.Sync(ctx, "bilibili")
 	require.NoError(t, err)

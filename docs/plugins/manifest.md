@@ -35,7 +35,7 @@
 | `permissions` | 否 | 向宿主申请的数据能力，见下表。 |
 | `replaces` | 否 | 声明本插件要接管（替换）的宿主核心设施，见下文 [replaces](#replaces)。 |
 | `network` | 否 | 出网策略，见下文 [network](#network)。缺省等价于 `{"proxy":"inherit"}`。 |
-| `credentialSites` | 否 | 该插件使用的站点共享凭证站点 key 列表（如 `["bilibili"]`）；凭证存在 `site.<site>.<field>`，同站点跨插件共享。bridge `credentials.*` 只能读写这里声明过的站点，详见 [ui.md](ui.md)。 |
+| `credentialSites` | 否 | 本插件使用的站点共享凭证站点 key 列表（如 `["bilibili"]`，站点可任意自取）；凭证按站点存于统一凭证层（规范键 `site.<site>.credentials`，JSON 字段表 `{field: value}`，字段名不限 `cookie`），同站点跨插件共享；插件凭据接口只能读写这里声明过的站点，详见下文 [credentialSites](#credentials)。 |
 | `contributions` | 否 | 界面贡献声明，见 [ui.md](ui.md)。 |
 | `views` | 否 | 视图声明，见 [ui.md](ui.md)。 |
 
@@ -109,6 +109,22 @@
   }
 }
 ```
+
+## credentialSites
+
+`credentialSites` 声明本插件要读写的站点凭证（按站点跨插件共享）。站点 key 由插件自取，宿主不内置固定白名单，也不解释站点语义。
+
+```json
+{
+  "credentialSites": ["bilibili", "my-site"]
+}
+```
+
+- **可见性校验**：插件只能读写自己 `credentialSites` 声明过的站点；未声明站点读取返回空、写入返回 403。
+- **字段通用**：凭证按规范键 `site.<site>.credentials` 存成 JSON 字段表 `{field: value}`；字段名不限定 `cookie`，`token` / `apiKey` / `username` 等任意字段都通用存、读回。同站点多字段并存；多个插件声明同一站点时共享同一份值。
+- **接口**：`GET/PUT /api/plugins/<id>/credentials`、bridge `credentials.get(site)` / `credentials.set(site, values)`、settings schema `type:"credential"` 字段（`site` + `field`）都按站点 + 字段通用读写，不硬编码字段名。
+- **边界**：统一凭证层只存 `site → 字段值`，不存账号列表、主账号标记、昵称头像、来源标签、同步状态等账号元数据；这类收藏视图模型归宿主收藏模块自有存储。
+- 旧站点键（`site.<site>.cookie` / `site.<site>.cookies` / legacy 评论插件设置键）仅作升级兼容回退读取，新插件按上面的字段表口径使用即可。
 
 ## 兼容声明
 

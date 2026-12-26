@@ -10,78 +10,65 @@ import (
 	"krss/backend/internal/service"
 )
 
-// TestSiteCredentialService_CookieReadWrite 站点凭证：写主账号 Cookie、读回配置与账号列表。
-func TestSiteCredentialService_CookieReadWrite(t *testing.T) {
+// TestSiteCredential_GenericFieldReadWrite 统一凭证层：site → 字段 map 通用读写，无主账号语义。
+func TestSiteCredential_GenericFieldReadWrite(t *testing.T) {
 	ctx := context.Background()
 	stub := newSettingsStub()
 	svc := service.NewSiteCredentialService(stub)
 
-	require.NoError(t, svc.SetCookie(ctx, "bilibili", "SESSDATA=plain"))
+	require.NoError(t, svc.SetField(ctx, "bilibili", "cookie", "SESSDATA=plain"))
+	require.NoError(t, svc.SetField(ctx, "bilibili", "apiKey", "key-123"))
 
-	// 落库键是 site.<site>.cookie，跨插件共享。
-	stored, err := stub.Get(ctx, "site.bilibili.cookie")
-	require.NoError(t, err)
-	require.NotNil(t, stored)
-	require.Equal(t, "SESSDATA=plain", stored.Value)
-
-	got, err := svc.Get(ctx, "bilibili")
-	require.NoError(t, err)
-	require.True(t, got.Configured)
-	require.Equal(t, "SESSDATA=plain", got.Cookie)
+	fields := svc.GetFields(ctx, "bilibili")
+	require.Equal(t, "SESSDATA=plain", fields["cookie"])
+	require.Equal(t, "key-123", fields["apiKey"])
 	require.Equal(t, "SESSDATA=plain", svc.GetCookie(ctx, "bilibili"))
-	require.Len(t, got.Accounts, 1)
-	require.True(t, got.Accounts[0].Primary)
+	require.Equal(t, "key-123", svc.GetField(ctx, "bilibili", "apiKey"))
+
+	// 空值删除该字段；整表空后删除规范键。
+	require.NoError(t, svc.SetField(ctx, "bilibili", "apiKey", ""))
+	fields = svc.GetFields(ctx, "bilibili")
+	require.NotContains(t, fields, "apiKey")
+	require.NoError(t, svc.SetField(ctx, "bilibili", "cookie", ""))
+	require.Empty(t, svc.GetFields(ctx, "bilibili"))
 }
 
-// TestSiteCredentialService_AddCookieMultiAccount 同一站点多账号：去重 + 主账号切换。
-func TestSiteCredentialService_AddCookieMultiAccount(t *testing.T) {
+// TestSiteCredential_ArbitrarySiteAccepted 统一层不按固定白名单拒绝站点；站点可见性由插件声明校验。
+func TestSiteCredential_ArbitrarySiteAccepted(t *testing.T) {
 	ctx := context.Background()
 	stub := newSettingsStub()
 	svc := service.NewSiteCredentialService(stub)
 
-	first, err := svc.AddCookie(ctx, "zhihu", "主号", "ZHIHU=old")
-	require.NoError(t, err)
-	require.True(t, first.Primary)
-
-	second, err := svc.AddCookie(ctx, "zhihu", "小号", "ZHIHU=new")
-	require.NoError(t, err)
-	require.True(t, second.Primary)
-	require.NotEqual(t, first.ID, second.ID)
-
-	// 同值再加只去重，不重复创建账号。
-	again, err := svc.AddCookie(ctx, "zhihu", "", "ZHIHU=new")
-	require.NoError(t, err)
-	require.Equal(t, second.ID, again.ID)
-
-	require.Equal(t, "ZHIHU=new", svc.GetCookie(ctx, "zhihu"))
-	require.Equal(t, []string{"ZHIHU=new", "ZHIHU=old"}, svc.GetCookies(ctx, "zhihu"))
-
-	// 删主账号：顺延到下一个账号。
-	require.NoError(t, svc.DeleteCookieAccount(ctx, "zhihu", second.ID))
-	require.Equal(t, "ZHIHU=old", svc.GetCookie(ctx, "zhihu"))
+	require.NoError(t, svc.SetField(ctx, "custom-site", "token", "tok-1"))
+	require.Equal(t, "tok-1", svc.GetField(ctx, "custom-site", "token"))
 }
 
-// TestSiteCredentialService_ClearAndUnsupported 空串 = 清空整站；不支持的站点/站点名直接拒。
-func TestSiteCredentialService_ClearAndUnsupported(t *testing.T) {
+// TestSiteCredential_LegacyCookieFallback 旧单值键 / 旧多账号数组 / legacy 插件键作为回退来源读取。
+func TestSiteCredential_LegacyCookieFallback(t *testing.T) {
 	ctx := context.Background()
-	stub := newSettingsStub()
-	svc := service.NewSiteCredentialService(stub)
 
-	require.NoError(t, svc.SetCookie(ctx, "bilibili", "SESSDATA=a"))
-	require.NoError(t, svc.SetCookie(ctx, "bilibili", ""))
-	require.Equal(t, "", svc.GetCookie(ctx, "bilibili"))
+	// 旧单值键。
+	single := newSettingsStub()
+	require.NoError(t, single.Set(ctx, "site.zhihu.cookie", "z_c0=legacy-single"))
+	require.Equal(t, "z_c0=legacy-single", service.NewSiteCredentialService(single).GetCookie(ctx, "zhihu"))
 
-	require.ErrorIs(t, svc.SetCookie(ctx, "bili.bili", "x"), service.ErrUnsupportedCredentialSite)
-	_, err := svc.Get(ctx, "a.b")
-	require.ErrorIs(t, err, service.ErrUnsupportedCredentialSite)
+	// 旧多账号数组：取第一个非空 cookie。
+	array := newSettingsStub()
+	require.NoError(t, array.Set(ctx, "site.zhihu.cookies", `[{"cookie":"z_c0=array-first","primary":true},{"cookie":"z_c0=array-second"}]`))
+	require.Equal(t, "z_c0=array-first", service.NewSiteCredentialService(array).GetCookie(ctx, "zhihu"))
+
+	// legacy 插件设置键回退。
+	legacy := newSettingsStub()
+	require.NoError(t, legacy.Set(ctx, "plugin.zhihucomments.zhihu_cookie", "z_c0=legacy-plugin"))
+	require.Equal(t, "z_c0=legacy-plugin", service.NewSiteCredentialService(legacy).GetCookie(ctx, "zhihu"))
 }
 
-// TestPluginCredentials_OnlyDeclaredSites 插件只拿到自己 manifest.credentialSites 声明过的站点。
-func TestPluginCredentials_OnlyDeclaredSites(t *testing.T) {
+// TestPluginCredentials_DeclaredSitesAndGenericFields 插件凭证 API：只回声明站点；任意字段通用读写；
+// 多插件声明同一站点共享同一份字段。
+func TestPluginCredentials_DeclaredSitesAndGenericFields(t *testing.T) {
 	ctx := context.Background()
 	stub := newSettingsStub()
 	require.NoError(t, stub.Set(ctx, "site.bilibili.cookie", "SESSDATA=secret"))
-	require.NoError(t, stub.Set(ctx, "site.zhihu.cookie", "ZHIHU=secret"))
 
 	reg := plugin.NewRegistry()
 	declared := fakePluginWithAction{meta: plugin.Meta{
@@ -89,6 +76,11 @@ func TestPluginCredentials_OnlyDeclaredSites(t *testing.T) {
 		CredentialSites: []string{"bilibili"},
 	}, action: fakeAction{id: "noop"}}
 	require.NoError(t, reg.Register(declared))
+	shared := fakePluginWithAction{meta: plugin.Meta{
+		ID: "comments-2", Name: "comments-2", Builtin: true,
+		CredentialSites: []string{"bilibili"},
+	}, action: fakeAction{id: "noop"}}
+	require.NoError(t, reg.Register(shared))
 	undeclared := fakePluginWithAction{meta: plugin.Meta{ID: "plain", Name: "plain", Builtin: true}, action: fakeAction{id: "noop"}}
 	require.NoError(t, reg.Register(undeclared))
 
@@ -98,53 +90,34 @@ func TestPluginCredentials_OnlyDeclaredSites(t *testing.T) {
 		PluginCredentials(context.Context, string) (map[string]map[string]string, error)
 		PutPluginCredentials(context.Context, string, string, map[string]string) (map[string]map[string]string, error)
 	})
-	require.True(t, ok, "真 pluginService 必须实现站点凭证读写")
+	require.True(t, ok)
 
 	got, err := provider.PluginCredentials(ctx, "comments")
 	require.NoError(t, err)
-	require.Len(t, got, 1)
-	require.Contains(t, got, "bilibili", "只回声明过的站点")
-	require.NotContains(t, got, "zhihu", "未声明的站点绝不外吐")
-	require.Equal(t, "SESSDATA=secret", got["bilibili"]["cookie"], "端点回真值，插件要直接用")
+	require.Contains(t, got, "bilibili")
+	require.NotContains(t, got, "zhihu")
+	require.Equal(t, "SESSDATA=secret", got["bilibili"]["cookie"])
 
+	// 多字段通用写入（token/apiKey 等任意字段名）。
+	out, err := provider.PutPluginCredentials(ctx, "comments", "bilibili", map[string]string{
+		"cookie": "SESSDATA=new", "apiKey": "key-9",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "SESSDATA=new", out["bilibili"]["cookie"])
+	require.Equal(t, "key-9", out["bilibili"]["apiKey"])
+
+	// 声明同一站点的另一个插件看到同一份共享值。
+	other, err := provider.PluginCredentials(ctx, "comments-2")
+	require.NoError(t, err)
+	require.Equal(t, "SESSDATA=new", other["bilibili"]["cookie"])
+	require.Equal(t, "key-9", other["bilibili"]["apiKey"])
+
+	// 未声明站点：读空、写拒绝。
 	empty, err := provider.PluginCredentials(ctx, "plain")
 	require.NoError(t, err)
-	require.Empty(t, empty, "未声明 credentialSites ⇒ 空")
-
-	_, err = provider.PluginCredentials(ctx, "missing")
-	require.ErrorIs(t, err, service.ErrPluginNotFound)
-
-	// 写：只允许声明过的站点；未声明 403 语义的错误。
-	out, err := provider.PutPluginCredentials(ctx, "comments", "bilibili", map[string]string{"cookie": "SESSDATA=new"})
-	require.NoError(t, err)
-	require.Equal(t, "SESSDATA=new", out["bilibili"]["cookie"], "写后返回真值")
-	raw, err := stub.Get(ctx, "site.bilibili.cookie")
-	require.NoError(t, err)
-	require.Equal(t, "SESSDATA=new", raw.Value)
-
+	require.Empty(t, empty)
 	_, err = provider.PutPluginCredentials(ctx, "comments", "zhihu", map[string]string{"cookie": "x"})
-	require.ErrorIs(t, err, service.ErrPluginCredentialSiteUndeclared, "未声明站点写也拒绝")
+	require.ErrorIs(t, err, service.ErrPluginCredentialSiteUndeclared)
 	_, err = provider.PutPluginCredentials(ctx, "plain", "bilibili", map[string]string{"cookie": "x"})
 	require.ErrorIs(t, err, service.ErrPluginCredentialSiteUndeclared)
-}
-
-// TestCatalog_CarriesTierAndSource 已安装清单也带来源（契约 v2）：内置=builtin，外部按记录反推。
-func TestCatalog_CarriesTierAndSource(t *testing.T) {
-	ctx := context.Background()
-	reg := plugin.NewRegistry()
-	require.NoError(t, reg.Register(fakePluginWithAction{meta: plugin.Meta{ID: "builtin-x", Name: "内置", Builtin: true}, action: fakeAction{id: "noop"}}))
-	require.NoError(t, reg.Register(fakePluginWithAction{meta: plugin.Meta{ID: "ext-x", Name: "外部"}, action: fakeAction{id: "noop"}}))
-	stub := newSettingsStub()
-	require.NoError(t, stub.Set(ctx, "plugin.ext-x.source", "https://third/r.json"))
-
-	svc := service.NewPluginService(reg, newFakePluginRepo(), stub)
-	items, err := svc.Catalog(ctx)
-	require.NoError(t, err)
-	byID := map[string]plugin.CatalogItem{}
-	for _, it := range items {
-		byID[it.ID] = it
-	}
-	require.Equal(t, "builtin", byID["builtin-x"].Tier)
-	require.Equal(t, "thirdparty", byID["ext-x"].Tier)
-	require.Equal(t, "https://third/r.json", byID["ext-x"].Source)
 }

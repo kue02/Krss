@@ -385,20 +385,15 @@ func TestFavoriteService_SyncReconcileAndRemove(t *testing.T) {
 	settingsRepo := repository.NewSettingsRepository(db)
 	credService := service.NewSiteCredentialService(settingsRepo)
 
-	// 旧插件键里已有 B站 Cookie → 统一凭证能直接读到；写入时两边同步
+	// 旧插件键里已有 B站 Cookie → 统一凭证层回退读取仍能读到（兼容历史数据）。
 	require.NoError(t, settingsRepo.Set(ctx, "plugin.bilicomments.bili_cookie", "SESSDATA=old"))
-	cred, err := credService.Get(ctx, "bilibili")
-	require.NoError(t, err)
-	require.True(t, cred.Configured)
-	require.Equal(t, "SESSDATA=old", cred.Cookie)
-
-	require.NoError(t, credService.SetCookie(ctx, "bilibili", "SESSDATA=new"))
-	legacy, err := settingsRepo.Get(ctx, "plugin.bilicomments.bili_cookie")
-	require.NoError(t, err)
-	require.Equal(t, "SESSDATA=new", legacy.Value)
+	require.Equal(t, "SESSDATA=old", credService.GetCookie(ctx, "bilibili"))
 
 	adapter := &stubFavoriteAdapter{id: model.FavoriteSourceBilibili}
 	favService := service.NewFavoriteService(favRepo, settingsRepo, credService, nil).WithAdapter(adapter)
+	_, err := favService.SaveSiteCookie(ctx, "bilibili", "", "SESSDATA=new")
+	require.NoError(t, err)
+	require.Equal(t, "SESSDATA=new", credService.GetCookie(ctx, "bilibili"))
 
 	// 未配置来源：单源同步给出错误，不 panic
 	results, err := favService.Sync(ctx, model.FavoriteSourceZhihu)
@@ -481,10 +476,11 @@ func TestFavoriteService_KindClassificationAndManualOverride(t *testing.T) {
 	favRepo := repository.NewFavoriteRepository(db)
 	settingsRepo := repository.NewSettingsRepository(db)
 	credService := service.NewSiteCredentialService(settingsRepo)
-	require.NoError(t, settingsRepo.Set(ctx, "site.bilibili.cookie", "SESSDATA=x"))
 
 	adapter := &stubFavoriteAdapter{id: model.FavoriteSourceBilibili}
 	favService := service.NewFavoriteService(favRepo, settingsRepo, credService, nil).WithAdapter(adapter)
+	_, err := favService.SaveSiteCookie(ctx, "bilibili", "", "SESSDATA=x")
+	require.NoError(t, err)
 
 	adapter.fetchItems = []model.Favorite{
 		{SourceItemID: "v1", Title: "视频", URL: "https://www.bilibili.com/video/BV1xx411c7mD", SavedAt: time.Unix(1700000000, 0).UTC()},
@@ -492,7 +488,7 @@ func TestFavoriteService_KindClassificationAndManualOverride(t *testing.T) {
 		{SourceItemID: "m1", Title: "音乐", URL: "https://music.163.com/song?id=123", SavedAt: time.Unix(1700000200, 0).UTC()},
 		{SourceItemID: "o1", Title: "其他", URL: "https://example.com/unknown", SavedAt: time.Unix(1700000300, 0).UTC()},
 	}
-	_, err := favService.Sync(ctx, "")
+	_, err = favService.Sync(ctx, "")
 	require.NoError(t, err)
 
 	list, err := favService.List(ctx, repository.FavoriteListParams{})
@@ -603,7 +599,6 @@ func TestFavoriteService_ResolveContentArticleAndMusic(t *testing.T) {
 	favRepo := repository.NewFavoriteRepository(db)
 	settingsRepo := repository.NewSettingsRepository(db)
 	credService := service.NewSiteCredentialService(settingsRepo)
-	require.NoError(t, credService.SetCookie(ctx, "zhihu", "z_c0=test-cookie"))
 
 	zhihuCalls := 0
 	zhihuAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -625,9 +620,11 @@ func TestFavoriteService_ResolveContentArticleAndMusic(t *testing.T) {
 		WithZhihuContentBaseURL(zhihuAPI.URL).
 		WithReadability(readability).
 		WithAudioResolver(audio)
+	_, err := favService.SaveSiteCookie(ctx, "zhihu", "", "z_c0=test-cookie")
+	require.NoError(t, err)
 
 	now := "2026-12-23T00:00:00Z"
-	_, err := db.Exec(`INSERT INTO feeds (id, title, url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+	_, err = db.Exec(`INSERT INTO feeds (id, title, url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
 		100, "知乎动态", "https://example.com/feed", now, now)
 	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO entries (id, feed_id, hash, title, url, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -727,12 +724,6 @@ func TestFavoriteService_MultiAccountLinksAndStatus(t *testing.T) {
 	settingsRepo := repository.NewSettingsRepository(db)
 	credService := service.NewSiteCredentialService(settingsRepo)
 
-	first, err := credService.AddCookie(ctx, "bilibili", "主号", "SESSDATA=first")
-	require.NoError(t, err)
-	second, err := credService.AddCookie(ctx, "bilibili", "小号", "SESSDATA=second")
-	require.NoError(t, err)
-	require.NotEqual(t, first.ID, second.ID)
-
 	adapter := &stubFavoriteAdapter{
 		id: "bilibili",
 		fetchByCookie: map[string][]model.Favorite{
@@ -747,6 +738,11 @@ func TestFavoriteService_MultiAccountLinksAndStatus(t *testing.T) {
 		},
 	}
 	svc := service.NewFavoriteService(favRepo, settingsRepo, credService, nil).WithAdapter(adapter)
+	first, err := svc.SaveSiteCookie(ctx, "bilibili", "主号", "SESSDATA=first")
+	require.NoError(t, err)
+	second, err := svc.SaveSiteCookie(ctx, "bilibili", "小号", "SESSDATA=second")
+	require.NoError(t, err)
+	require.NotEqual(t, first.ID, second.ID)
 
 	results, err := svc.Sync(ctx, "bilibili")
 	require.NoError(t, err)

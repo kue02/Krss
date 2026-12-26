@@ -151,10 +151,11 @@ export function savePluginSettings(
 }
 
 /**
- * 站点凭证（契约 v2 §1.2）：按「站点」存、跨插件共享，键 `site.<site>.<field>`。
+ * 站点凭证（契约 v2 §1.2）：按「站点」存、跨插件共享，规范键 `site.<site>.credentials`，
+ * 值是字段表 `{field: value}`（cookie / token / apiKey 等任意字段名）。
  *
  * 与插件设置（`plugin.<id>.*` 前缀）是两套东西：凭证是站点级的公共资源，
- * 例如 B 站 Cookie 存成 `site.bilibili.cookie`，所有声明了 bilibili 站点的插件都能读。
+ * 例如某站点的 cookie / apiKey 存进 `site.<site>.credentials`，所有声明了该站点的插件都能读。
  * 读回的是**真值**（不是掩码）—— 插件拿它去请求站点；写只允许写该插件声明的站点。
  */
 export type PluginCredentialSites = Record<string, Record<string, string>>;

@@ -225,7 +225,7 @@ type pluginSettingsRequest struct {
 	Values map[string]string `json:"values"`
 }
 
-// pluginCredentialsResponse 站点凭证出参：sites.<site>.<field> = 真值；只含该插件声明过的站点。
+// pluginCredentialsResponse 站点凭证出参：sites.<site> = {field: 真值} 字段表；只含该插件声明过的站点。
 type pluginCredentialsResponse struct {
 	Sites map[string]map[string]string `json:"sites"`
 }
