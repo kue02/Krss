@@ -671,7 +671,7 @@ describe("EntryListHeader 第二栏顶栏（星标入口 / 未读计数 / 动作
     expect(screen.queryByLabelText("entry.exit_starred")).toBeNull();
   });
 
-  it("星标视图里星标按钮在已读/未读切换位之后、只看当前视图之前", () => {
+  it("星标视图里只看当前视图在前、退出星标在动作区最后（与普通视图的星标同位）", () => {
     render(
       <EntryListHeader
         {...baseProps}
@@ -686,7 +686,8 @@ describe("EntryListHeader 第二栏顶栏（星标入口 / 未读计数 / 动作
 
     const star = screen.getByLabelText("entry.exit_starred");
     const filter = screen.getByLabelText("sidebar.starred_view");
-    expect(star.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(filter.compareDocumentPosition(star) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(star.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 });
 

@@ -817,8 +817,35 @@ export function EntryListHeader({
             )}
           </button>
         ) : null}
+        {onToggleStarredViewOnly && (
+          /* 20-2（用户：「把这个当前视图也改成图标的那种形式，然后默认选中」）：
+             与相邻的刷新/未读/全读按钮同款 —— 32px 圆形图标按钮，选中态用组件库自带的
+             柔和强调底，图标本身也实心化（与未读那颗「实心/描边」的写法一致）。
+             排在星标/退出星标之前，保证退出星标与普通视图的星标同处动作区最右 */
+          <ToggleButton
+            isIconOnly
+            size="sm"
+            variant="ghost"
+            isSelected={Boolean(starredViewOnly)}
+            onChange={onToggleStarredViewOnly}
+            aria-label={t("sidebar.starred_view")}
+            /* RAC 的 ToggleButton props 类型里没有 DOM 的 title（运行时照传），
+               用 spread 绕开 excess property 检查 */
+            {...{
+              title: starredViewOnly
+                ? t("entry.starred_view_only_off")
+                : t("entry.starred_view_only_on"),
+            }}
+            className="size-8 min-w-8 shrink-0 rounded-full"
+          >
+            <StarredViewIcon
+              className={cn("size-4", starredViewOnly && "fill-current")}
+            />
+          </ToggleButton>
+        )}
         {onToggleStarred && (
-          /* 第二栏的「星标」入口：与第一栏那颗星标同义，放在已读/未读切换后面。
+          /* 第二栏的「星标」入口：与第一栏那颗星标同义，放在动作区最后（读者反馈：
+             退出星标与星标同位置，星标视图里筛选在前、退出星标仍在最右）。
              点击切到星标视图，再点一次回到进入前的视图；选中态沿用正文工具栏的琥珀星标。
              用组件库的 ToggleButton（不手搓开关语义），选中态去掉自带的强调底、保留琥珀星（审查 P3-2）。 */
           /* RAC 的 ToggleButton 会过滤掉原生 title 属性，悬浮提示挂在包裹层上 */
@@ -856,31 +883,6 @@ export function EntryListHeader({
               />
             </ToggleButton>
           </span>
-        )}
-        {onToggleStarredViewOnly && (
-          /* 20-2（用户：「把这个当前视图也改成图标的那种形式，然后默认选中」）：
-             与相邻的刷新/未读/全读按钮同款 —— 32px 圆形图标按钮，选中态用组件库自带的
-             柔和强调底，图标本身也实心化（与未读那颗「实心/描边」的写法一致） */
-          <ToggleButton
-            isIconOnly
-            size="sm"
-            variant="ghost"
-            isSelected={Boolean(starredViewOnly)}
-            onChange={onToggleStarredViewOnly}
-            aria-label={t("sidebar.starred_view")}
-            /* RAC 的 ToggleButton props 类型里没有 DOM 的 title（运行时照传），
-               用 spread 绕开 excess property 检查 */
-            {...{
-              title: starredViewOnly
-                ? t("entry.starred_view_only_off")
-                : t("entry.starred_view_only_on"),
-            }}
-            className="size-8 min-w-8 shrink-0 rounded-full"
-          >
-            <StarredViewIcon
-              className={cn("size-4", starredViewOnly && "fill-current")}
-            />
-          </ToggleButton>
         )}
         {/* 56-15：列表工具栏的插件挂点（`entry.list.toolbar`）。插在宿主按钮之后 ——
             插件项是「附加」，不改既有按钮的顺序与位置；没有贡献时插槽什么都不渲染。

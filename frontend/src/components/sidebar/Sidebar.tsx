@@ -25,11 +25,12 @@ import {
 import { SidebarHeader } from "./SidebarHeader";
 import { SidebarAccountBar } from "./SidebarAccountBar";
 import { StarredItem } from "./StarredItem";
+import { SidebarUnreadFilterButton } from "./SidebarUnreadFilterButton";
 import { FeedCategory } from "./FeedCategory";
 import { computeFolderUnreadCounts, filterUnreadSubtree } from "./folder-unread";
 import { collectDescendantFolderIds } from "@/lib/folder-tree";
 import { ListBox } from "@heroui/react";
-import { Filter, ListOrdered } from "lucide-react";
+import { ListOrdered } from "lucide-react";
 import { useFilterEditorStore } from "@/stores/filter-editor-store";
 import { FeedItem } from "./FeedItem";
 import { SmartViewFolder } from "./SmartViewFolder";
@@ -1144,25 +1145,16 @@ function SidebarImpl({
   // 订阅区标题行使用这一份，避免重复维护。
   const feedsHeaderActions = (
     <div className="flex items-center gap-0.5">
-      <button
-        type="button"
-        onClick={() => setUnreadOnly((value) => !value)}
-        aria-pressed={unreadOnly}
+      <SidebarUnreadFilterButton
+        active={unreadOnly}
         title={
           unreadOnly ? t("sidebar.show_all_sources") : t("sidebar.unread_only")
         }
-        aria-label={
+        label={
           unreadOnly ? t("sidebar.show_all_sources") : t("sidebar.unread_only")
         }
-        className={cn(
-          "flex size-6 items-center justify-center rounded-[var(--radius)] transition-colors duration-200 hover:bg-secondary/50",
-          unreadOnly
-            ? "text-accent"
-            : "text-muted-foreground hover:text-foreground",
-        )}
-      >
-        <Filter className="size-3.5" />
-      </button>
+        onToggle={setUnreadOnly}
+      />
       <button
         type="button"
         onClick={handleToggleAllFolders}
