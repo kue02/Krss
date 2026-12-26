@@ -19,6 +19,10 @@ const state = vi.hoisted(() => ({
   bodyShowBackToTop: undefined as boolean | undefined,
   edgePeekRendered: false,
   queryClient: {} as Record<string, never>,
+  toggleReadable: vi.fn(),
+  ttsStop: vi.fn(),
+  ttsPlay: vi.fn(),
+  ttsReloadSegments: vi.fn(),
 }));
 
 function makeEntry(patch: Partial<Entry> = {}): Entry {
@@ -126,7 +130,7 @@ vi.mock("@/hooks/useReadability", () => ({
       readableError: null,
       isReadableActive: false,
       baseContent: "<p>body</p>",
-      handleToggleReadable: vi.fn(),
+      handleToggleReadable: state.toggleReadable,
       handleForceRefreshReadable: vi.fn(),
       handleRescoreQuality: vi.fn(),
       isRescoringQuality: false,
@@ -169,6 +173,24 @@ vi.mock("@/components/entry-list/deferred-removal", () => ({
 }));
 vi.mock("@/lib/auto-translate", () => ({
   resolveEntryAutoTranslate: () => true,
+}));
+vi.mock("@/hooks/useTextToSpeech", () => ({
+  useTextToSpeech: () => ({
+    supported: true,
+    status: "idle",
+    index: 0,
+    progress: 0,
+    rate: 1,
+    total: 0,
+    play: state.ttsPlay,
+    pause: vi.fn(),
+    resume: vi.fn(),
+    stop: state.ttsStop,
+    prev: vi.fn(),
+    next: vi.fn(),
+    setRate: vi.fn(),
+    reloadSegments: state.ttsReloadSegments,
+  }),
 }));
 vi.mock("@/hooks/useUISettings", () => ({
   useUISettingKey: (key: string) =>
@@ -222,6 +244,10 @@ beforeEach(() => {
   state.openFeedback.mockReset();
   state.readCompleteFeedback.mockReset();
   state.scrollToTop.mockReset();
+  state.toggleReadable.mockReset();
+  state.ttsStop.mockReset();
+  state.ttsPlay.mockReset();
+  state.ttsReloadSegments.mockReset();
 });
 
 afterEach(() => {
@@ -370,6 +396,7 @@ describe("EntryContent · 滑入 5 秒已读倒计时", () => {
       vi.advanceTimersByTime(2000);
     });
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("3");
+    expect(screen.getByTestId("edge-peek")).toBeTruthy();
 
     rerender(
       <MobileEntryPagerContext.Provider
@@ -384,6 +411,8 @@ describe("EntryContent · 滑入 5 秒已读倒计时", () => {
       </MobileEntryPagerContext.Provider>,
     );
     expect(screen.queryByRole("progressbar")).toBeNull();
+    // 转场期间旧页不挂载页边预览，避免被再次拉出预览条
+    expect(screen.queryByTestId("edge-peek")).toBeNull();
     act(() => {
       vi.advanceTimersByTime(10000);
     });
@@ -456,5 +485,211 @@ describe("EntryContent · 滑入 5 秒已读倒计时", () => {
     expect(state.lastReadabilityAuto).toBe(true);
     expect(state.lastTranslateAuto).toBe(true);
     expect(state.lastSummaryAuto).toBe(true);
+  });
+
+  it("B1：详情开始关闭（detailActive=false，pageActive 仍为 true）→ 倒计时立即隐藏，推进 5000ms 与卸载都不标已读", async () => {
+    const EntryContent = await loadEntryContent();
+    const { MobileEntryPagerContext } = await import(
+      "@/components/mobile/mobile-entry-pager-context"
+    );
+    const { rerender, unmount } = renderEntryContent(EntryContent, {
+      pageActive: true,
+      arrivedBySwitch: true,
+    });
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("3");
+
+    // 关闭详情后的离场动画期间：正文仍挂载且 pageActive=true，但 pager 已把 active 置 false
+    rerender(
+      <MobileEntryPagerContext.Provider
+        value={{
+          requestSiblingSwitch: () => true,
+          switching: false,
+          detailActive: false,
+        }}
+      >
+        <EntryContent
+          entryId="entry-1"
+          isMobile
+          pageActive
+          arrivedBySwitch
+        />
+      </MobileEntryPagerContext.Provider>,
+    );
+    expect(screen.queryByRole("progressbar")).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(10000);
+    });
+    expect(state.markAsRead).not.toHaveBeenCalled();
+
+    unmount();
+    act(() => {
+      vi.advanceTimersByTime(10000);
+    });
+    expect(state.markAsRead).not.toHaveBeenCalled();
+  });
+
+  it("B2：pageActive true→false 时旧页立即停止 TTS", async () => {
+    const EntryContent = await loadEntryContent();
+    const { rerender } = renderEntryContent(EntryContent, {
+      pageActive: true,
+      arrivedBySwitch: false,
+    });
+    state.ttsStop.mockClear();
+
+    rerender(
+      <EntryContent
+        entryId="entry-1"
+        isMobile
+        pageActive={false}
+        arrivedBySwitch={false}
+      />,
+    );
+    expect(state.ttsStop).toHaveBeenCalledTimes(1);
+
+    // 已停在邻页时再次因其它 prop 更新不应重复触发 stop
+    rerender(
+      <EntryContent
+        entryId="entry-1"
+        isMobile
+        pageActive={false}
+        arrivedBySwitch
+      />,
+    );
+    expect(state.ttsStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("N4：快捷键 g 仅激活页响应，邻页不切换阅读模式", async () => {
+    const EntryContent = await loadEntryContent();
+    const { rerender } = renderEntryContent(EntryContent, {
+      pageActive: false,
+      arrivedBySwitch: false,
+    });
+
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "g", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(state.toggleReadable).not.toHaveBeenCalled();
+
+    rerender(
+      <EntryContent
+        entryId="entry-1"
+        isMobile
+        pageActive
+        arrivedBySwitch={false}
+      />,
+    );
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "g", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(state.toggleReadable).toHaveBeenCalledTimes(1);
+  });
+
+  it("N5①：倒计时完成后手动标回未读 → 同一次停留不重启；滑走再滑回重新出现 5 秒倒计时", async () => {
+    const EntryContent = await loadEntryContent();
+    const { rerender } = renderEntryContent(EntryContent, {
+      pageActive: true,
+      arrivedBySwitch: true,
+    });
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(state.markAsRead).toHaveBeenCalledTimes(1);
+
+    // 手动标回未读（同一次停留）：不应自动再次倒数
+    state.queryEntry = makeEntry({ read: true });
+    rerender(
+      <EntryContent entryId="entry-1" isMobile pageActive arrivedBySwitch />,
+    );
+    state.queryEntry = makeEntry({ read: false });
+    rerender(
+      <EntryContent entryId="entry-1" isMobile pageActive arrivedBySwitch />,
+    );
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(10000);
+    });
+    expect(state.markAsRead).toHaveBeenCalledTimes(1);
+
+    // 滑走再滑回：开启新一轮滑入停留，重新倒计时 5 秒后再标已读
+    rerender(
+      <EntryContent
+        entryId="entry-1"
+        isMobile
+        pageActive={false}
+        arrivedBySwitch={false}
+      />,
+    );
+    rerender(
+      <EntryContent entryId="entry-1" isMobile pageActive arrivedBySwitch />,
+    );
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("5");
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(state.markAsRead).toHaveBeenCalledTimes(2);
+    expect(state.markAsRead).toHaveBeenLastCalledWith({
+      id: "entry-1",
+      read: true,
+      skipInvalidate: true,
+    });
+  });
+
+  it("N5②：倒计时进行中手动标已读又标回未读（同一次停留）→ 不重新倒计时、不再次标已读；滑走再滑回才重新倒计时", async () => {
+    const EntryContent = await loadEntryContent();
+    const { rerender } = renderEntryContent(EntryContent, {
+      pageActive: true,
+      arrivedBySwitch: true,
+    });
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("3");
+
+    state.queryEntry = makeEntry({ read: true });
+    rerender(
+      <EntryContent entryId="entry-1" isMobile pageActive arrivedBySwitch />,
+    );
+    expect(screen.queryByRole("progressbar")).toBeNull();
+
+    state.queryEntry = makeEntry({ read: false });
+    rerender(
+      <EntryContent entryId="entry-1" isMobile pageActive arrivedBySwitch />,
+    );
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(10000);
+    });
+    expect(state.markAsRead).not.toHaveBeenCalled();
+
+    // 重新滑入 → 新一轮停留，手动标回未读的篇目重新走 5 秒倒计时
+    rerender(
+      <EntryContent
+        entryId="entry-1"
+        isMobile
+        pageActive={false}
+        arrivedBySwitch={false}
+      />,
+    );
+    rerender(
+      <EntryContent entryId="entry-1" isMobile pageActive arrivedBySwitch />,
+    );
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("5");
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(state.markAsRead).toHaveBeenCalledTimes(1);
+    expect(state.markAsRead).toHaveBeenCalledWith({
+      id: "entry-1",
+      read: true,
+      skipInvalidate: true,
+    });
   });
 });

@@ -29,8 +29,9 @@ interface MobileEntryPagerProps {
   entryId: string;
   renderEntry: (id: string, state: MobileEntryPagerPageState) => ReactNode;
   /**
-   * 详情页是否处于展示态（默认 true）。关闭后正文在离场动画期间还会保留一会儿，
-   * 此时清掉「滑入」标记，避免同篇快速重开被误判成滑入而走 5 秒倒计时。
+   * 详情页是否处于展示态（默认 true）。关闭详情后的离场动画期间正文仍会保留一会儿，
+   * 此值会以 context.detailActive=false 通知正文：倒计时立即停止并隐藏，但滑入标记
+   * 保持不清空，避免旧激活页被误判成初始打开而触发自动已读。
    */
   active?: boolean;
   className?: string;
@@ -49,6 +50,8 @@ interface PagerGesture {
   mode: "pending" | "horizontal" | "ignore";
   dragging: boolean;
   lastDx: number;
+  /** 起手时已存在的弹层；拖动中途出现新的弹层（菜单 / 对话框 / popover）要取消本次手势 */
+  overlayAtStart: Element | null;
 }
 
 const AXIS_LOCK_PX = 8;
@@ -107,6 +110,27 @@ function findHorizontalScroller(
   return null;
 }
 
+const OVERLAY_SELECTOR = [
+  "[role='dialog']",
+  "[data-slot='sheet']",
+  "[data-slot='popover']",
+  "[data-overlay]",
+].join(", ");
+
+/** 当前文档里可见的弹层（忽略 hidden / display:none / aria-hidden 的占位节点）。 */
+function findBlockingOverlay(): Element | null {
+  if (typeof document === "undefined") return null;
+  const nodes = Array.from(document.querySelectorAll(OVERLAY_SELECTOR));
+  for (const node of nodes) {
+    if (!(node instanceof HTMLElement)) continue;
+    if (node.hidden || node.closest("[inert], [aria-hidden='true']")) continue;
+    const style = window.getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden") continue;
+    return node;
+  }
+  return null;
+}
+
 /**
  * 移动端详情页 · 左右滑动切换上下篇（无级跟手）。
  *
@@ -150,6 +174,7 @@ export function MobileEntryPager({
   const offsetRef = useRef(0);
   const pagesRef = useRef<string[]>(pages);
   const entryIdRef = useRef(entryId);
+  const prevEntryIdRef = useRef(entryId);
   // 记录由切换动作进入的条目；用集合而不是单个 id，保证外部 entryId 尚未跟上时
   // 旧激活页不会短暂变成 arrivedBySwitch=false 而误触发“打开即已读”。
   const [arrivedIds, setArrivedIds] = useState<string[]>([]);
@@ -206,24 +231,29 @@ export function MobileEntryPager({
     }
   }, [queryClient, previousId, nextId]);
 
-  // 关闭详情（离场动画保留期间）清掉滑入标记，重开同篇仍按初始打开处理
-  useEffect(() => {
-    if (!active) setArrivedIds([]);
-  }, [active]);
-
   // 每次轨道重排（entryId 或邻篇变化）都无过渡归位；同时清掉页级转场内联样式。
+  // - 只在 entryId 真正变化时裁剪 arrivedIds：提交后外部 entryId 可能晚于邻篇列表更新，
+  //   提前裁剪会把已提交目标删掉，目标页到达后变成 arrivedBySwitch=false 而误触发自动已读。
+  // - 转场动画在途且只是邻篇重排时，保留动画与已提交目标，不 cancel / 不归位，避免
+  //   selectEntry 永远不被调用；外部 entryId 变化或动画结束后再正常归位。
   const pageSignature = pages.join("\u0000");
   useLayoutEffect(() => {
+    const entryChanged = prevEntryIdRef.current !== entryId;
+    prevEntryIdRef.current = entryId;
+    if (animatingRef.current && !entryChanged) return;
+
     const cancel = cancelAnimationRef.current;
     cancelAnimationRef.current = null;
     if (cancel) cancel();
     animatingRef.current = false;
     setSwitching(false);
-    setArrivedIds((prev) => {
-      if (prev.length === 0) return prev;
-      if (prev.length === 1 && prev[0] === entryId) return prev;
-      return prev.includes(entryId) ? [entryId] : [];
-    });
+    if (entryChanged) {
+      setArrivedIds((prev) => {
+        if (prev.length === 0) return prev;
+        if (prev.length === 1 && prev[0] === entryId) return prev;
+        return prev.includes(entryId) ? [entryId] : [];
+      });
+    }
     const width = measureWidth();
     const index = pagesRef.current.indexOf(entryId);
     applyOffset(-(index < 0 ? 0 : index) * width, "none");
@@ -401,6 +431,7 @@ export function MobileEntryPager({
         mode: "pending",
         dragging: false,
         lastDx: 0,
+        overlayAtStart: findBlockingOverlay(),
       });
     };
 
@@ -408,6 +439,12 @@ export function MobileEntryPager({
       const g = gesture;
       if (!g) return;
       if (event.touches.length !== 1) {
+        cancelGesture();
+        return;
+      }
+      // 拖动中途弹出菜单 / 对话框 / popover：取消本次手势，已拖动则松手回弹
+      const overlay = findBlockingOverlay();
+      if (overlay && overlay !== g.overlayAtStart) {
         cancelGesture();
         return;
       }
@@ -475,6 +512,12 @@ export function MobileEntryPager({
     const onTouchEnd = () => {
       const g = gesture;
       if (!g) return;
+      // 松手瞬间若刚弹出菜单 / 对话框，同样取消本次拖动并回弹，不提交切换
+      const overlay = findBlockingOverlay();
+      if (overlay && overlay !== g.overlayAtStart) {
+        cancelGesture();
+        return;
+      }
       if (g.mode !== "horizontal" || !g.dragging) {
         setGesture(null);
         return;
@@ -610,7 +653,9 @@ export function MobileEntryPager({
       currentEl.style.transition = transition;
       targetEl.style.transition = transition;
       currentEl.style.transform = `translate3d(0, ${exitTo}, 0)`;
-      targetEl.style.transform = "translate3d(0, 0, 0)";
+      // 目标页保持横向对齐中心（centerDelta），只沿 Y 整屏推入，避免斜向滑出屏幕；
+      // selectEntry 后由 layout effect 清掉内联样式并按新页序归位，视觉连续。
+      targetEl.style.transform = `translate3d(${centerDelta}px, 0, 0)`;
       fallbackId = window.setTimeout(
         finish,
         VERTICAL_SWITCH_MS + ANIMATION_FALLBACK_MS,
@@ -621,8 +666,8 @@ export function MobileEntryPager({
   );
 
   const controller = useMemo<MobileEntryPagerController>(
-    () => ({ requestSiblingSwitch, switching }),
-    [requestSiblingSwitch, switching],
+    () => ({ requestSiblingSwitch, switching, detailActive: active }),
+    [requestSiblingSwitch, switching, active],
   );
 
   return (
@@ -638,7 +683,12 @@ export function MobileEntryPager({
         <div
           ref={trackRef}
           data-mobile-pager-track="true"
-          className="flex h-full w-full will-change-transform"
+          data-switching={switching ? "true" : "false"}
+          className={cn(
+            "flex h-full w-full will-change-transform",
+            // 转场期间锁住整轨交互，避免旧页被点、被再次拖动或拉出页边预览
+            switching && "pointer-events-none",
+          )}
         >
           {pages.map((id) => {
             const pageActive = id === entryId;
