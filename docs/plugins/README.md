@@ -207,4 +207,5 @@ replace github.com/kue02/krss/sdk v0.1.1 => ../krss/sdk
 - [ui.md](ui.md) —— 界面贡献、挂点、沙箱 bridge v2
 - [runtime-extensions.md](runtime-extensions.md) —— 异步任务 / Provider 注册表 / 流水线（P4-3/4/5）
 - [security.md](security.md) —— 进程 / 权限 / 资源隔离与残留边界
+- [凭证-e2e-烟测.md](凭证-e2e-烟测.md) —— 站点凭证层只读冒烟脚本、环境变量与本轮实测边界
 - 运行时 HTTP API 见 `GET /swagger/index.html` 的 `plugins` 分组
