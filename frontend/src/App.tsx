@@ -848,6 +848,7 @@ function AuthenticatedApp() {
       <MobileEntryPager
         entryId={retainedDetailEntryId}
         active={mobileView === "detail"}
+        onBack={handleMobileBack}
         renderEntry={(id, { pageActive, arrivedBySwitch }) => (
           <Suspense fallback={<EntryContentFallback />}>
             <LazyEntryContent
