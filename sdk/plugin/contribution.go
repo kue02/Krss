@@ -386,10 +386,24 @@ type SchemaAction struct {
 	// 只用于 invoke 门——因为 login.poll 通常不写进 groups[].actions[]，否则 plugin_service.Invoke
 	// 的 findContribution 命中不到、报 ErrPluginSurfaceUndeclared。前端只遍历 schema.actions，不会渲染它。
 	PollAction string `json:"pollAction,omitempty"`
+	// LoginSite 标注该扫码动作登录的站点凭证 key（契约 v2 §4.4 登录动作）。
+	// 与 Meta.CredentialSites、存储键 `site.<site>.<field>` 同口径；宿主收藏页 / 来源管理
+	// 据此把「扫码登录」入口挂到对应站点卡片，宿主不认识具体站点。仅对 Result == ResultKindQR
+	// 的动作有意义；留空 = 宿主无法按站点归类，不进登录动作发现清单。
+	LoginSite string `json:"loginSite,omitempty"`
 	// ClearsCredential 是一个站点名（如 "bilibili"）：该动作执行成功后，宿主清空该站点的凭证——
 	// 对本 schema 里 `type:"credential" && site==该值` 的字段写入空串，后端 SiteCredentialService.Set
 	// 遇空串会 Delete。用于「清除 Cookie」这类动作，避免只弹个 toast 而凭证还在。
 	ClearsCredential string `json:"clearsCredential,omitempty"`
+}
+
+// IsLoginAction 判断一个 schema 动作是否为「站点扫码登录动作」。
+//
+// 口径（契约 v2 §4.4 登录动作）：`result == "qr"` 且声明了 `loginSite`（登录站点凭证 key）。
+// 宿主的收藏页 / 来源管理只按这一类动作发现并挂「扫码登录」入口；宿主不认识具体站点，
+// 也不替插件猜站点。`loginSite` 与 Meta.CredentialSites、存储键 `site.<site>.<field>` 同口径。
+func (a SchemaAction) IsLoginAction() bool {
+	return a.Result == ResultKindQR && strings.TrimSpace(a.LoginSite) != ""
 }
 
 // SchemaGroup settings.schema.groups[] 的作者态分组（v2 §3.2）。

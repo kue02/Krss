@@ -1388,6 +1388,32 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/plugins/login-actions": {
+            "get": {
+                "description": "只含 ` + "`" + `result=qr` + "`" + ` 且声明了 ` + "`" + `loginSite` + "`" + ` 的动作；停用、未授权、未声明站点的动作不下发。宿主零站点硬编码，站点名原样来自插件声明。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "已启用且已授权插件提供的扫码登录动作（收藏页来源登录入口发现用）",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginLoginActionsResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/market": {
             "get": {
                 "description": "清单来自官方 registry（可用 KRSS_PLUGIN_MARKET_URL 换源）；installed / installedVersion / updateAvailable 按本机插件目录现算。\n更新判定按语义版本比大小，不会把「源里更旧」也算成可更新。",
@@ -9525,6 +9551,17 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.pluginLoginActionsResponse": {
+            "type": "object",
+            "properties": {
+                "loginActions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/krss_backend_internal_service.LoginAction"
+                    }
+                }
+            }
+        },
         "internal_handler.pluginMarketInstallRequest": {
             "type": "object",
             "properties": {
@@ -10867,6 +10904,29 @@ const docTemplate = `{
                 },
                 "url": {
                     "description": "相对地址 /fonts/\u003curlencode(id)\u003e",
+                    "type": "string"
+                }
+            }
+        },
+        "krss_backend_internal_service.LoginAction": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "pluginId": {
+                    "type": "string"
+                },
+                "pluginName": {
+                    "type": "string"
+                },
+                "pollAction": {
+                    "type": "string"
+                },
+                "site": {
                     "type": "string"
                 }
             }
@@ -13009,6 +13069,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "label": {
+                    "type": "string"
+                },
+                "loginSite": {
+                    "description": "LoginSite 标注该扫码动作登录的站点凭证 key（契约 v2 §4.4 登录动作）。\n与 Meta.CredentialSites、存储键 ` + "`" + `site.\u003csite\u003e.\u003cfield\u003e` + "`" + ` 同口径；宿主收藏页 / 来源管理\n据此把「扫码登录」入口挂到对应站点卡片，宿主不认识具体站点。仅对 Result == ResultKindQR\n的动作有意义；留空 = 宿主无法按站点归类，不进登录动作发现清单。",
                     "type": "string"
                 },
                 "permissions": {

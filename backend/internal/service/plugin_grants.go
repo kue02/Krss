@@ -70,6 +70,8 @@ type PluginGrantsService interface {
 	SetPluginGrants(ctx context.Context, pluginID string, capabilities, hosts []string, grantedBy string) (PluginGrants, error)
 	InvokeCapability(ctx context.Context, pluginID, key string, payload json.RawMessage) (plugin.CapabilityResult, error)
 	AreaContributions(ctx context.Context) PluginAreasResult
+	// LoginActions 全部已启用、且动作所需能力已授权插件提供的扫码登录动作（收藏页来源登录入口发现用）。
+	LoginActions(ctx context.Context) []LoginAction
 }
 
 // WithPluginGrantRepo 接上插件授权仓储（迁移 51 的 plugin_grants 表）。

@@ -54,6 +54,7 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/views", h.ListViews)
 	// K0 · F1 统一贡献协议：按 area 分组的宿主渲染贡献 + 插件 i18n 字典 + 已注册能力词。
 	g.GET("/plugins/areas", h.ListAreas)
+	g.GET("/plugins/login-actions", h.ListLoginActions)
 	// 插件市场（P3）：官方 registry.json 浏览 / 搜索 / 一键安装。走独立小接口 + 类型断言，
 	// 不往 PluginService 接口加方法（同 UploadPlugin / DataTokenResolver 的取舍）。
 	g.GET("/plugins/market", h.Market)
@@ -843,6 +844,36 @@ func (h *PluginHandler) ListAreas(c echo.Context) error {
 		res.Areas = []plugin.AreaContribution{}
 	}
 	return c.JSON(http.StatusOK, res)
+}
+
+// pluginLoginActionsService 登录动作发现（收藏页来源登录入口）。类型断言取，不往 PluginService 接口加方法。
+type pluginLoginActionsService interface {
+	LoginActions(ctx context.Context) []service.LoginAction
+}
+
+// pluginLoginActionsResponse 收藏页/来源管理发现插件扫码登录动作的下发形状。
+type pluginLoginActionsResponse struct {
+	LoginActions []service.LoginAction `json:"loginActions"`
+}
+
+// ListLoginActions godoc
+// @Summary 已启用且已授权插件提供的扫码登录动作（收藏页来源登录入口发现用）
+// @Description 只含 `result=qr` 且声明了 `loginSite` 的动作；停用、未授权、未声明站点的动作不下发。宿主零站点硬编码，站点名原样来自插件声明。
+// @Tags plugins
+// @Produce json
+// @Success 200 {object} pluginLoginActionsResponse
+// @Failure 503 {object} errorResponse
+// @Router /api/plugins/login-actions [get]
+func (h *PluginHandler) ListLoginActions(c echo.Context) error {
+	svc, ok := h.service.(pluginLoginActionsService)
+	if !ok {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin login actions are not available"})
+	}
+	actions := svc.LoginActions(c.Request().Context())
+	if actions == nil {
+		actions = []service.LoginAction{}
+	}
+	return c.JSON(http.StatusOK, pluginLoginActionsResponse{LoginActions: actions})
 }
 
 // GetPluginGrants godoc
