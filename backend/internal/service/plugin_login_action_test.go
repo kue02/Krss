@@ -101,7 +101,7 @@ func TestLoginActions_ExternalGrantGate(t *testing.T) {
 
 	require.Empty(t, f.loginActions(ctx), "动作所需能力未授权 ⇒ 不下发")
 
-	_, err := f.grants.SetPluginGrants(ctx, "ext-login", []string{plugin.PermissionEntriesRead}, nil, "user")
+	_, err := f.grants.SetPluginGrants(ctx, "ext-login", []string{plugin.PermissionEntriesRead}, nil, nil, "user")
 	require.NoError(t, err)
 	require.Len(t, f.loginActions(ctx), 1)
 }

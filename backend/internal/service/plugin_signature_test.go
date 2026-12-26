@@ -166,7 +166,7 @@ func TestInstallFromMarket_SignatureFailureKeepsOldVersion(t *testing.T) {
 	env := newMarketTestEnv(t, ts)
 	// 信任列表不放公钥 → 验签拒（unknown key），复现「已装旧版 + 新包验不过」。
 	seedOldPlugin(t, env, "sigrollback", "1.0.0", map[string]string{"device_key": "user-kept"})
-	require.NoError(t, env.data.Put(ctx, "sigrollback", "state", "cursor", "abc123"))
+	require.NoError(t, env.data.Put(ctx, "sigrollback", "state", "cursor", "abc123", 0))
 	items, err := env.svc.Catalog(ctx)
 	require.NoError(t, err)
 	require.Equal(t, "1.0.0", catalogVersion(items, "sigrollback"))
@@ -176,7 +176,7 @@ func TestInstallFromMarket_SignatureFailureKeepsOldVersion(t *testing.T) {
 
 	require.Equal(t, "1.0.0", manifestVersion(t, filepath.Join(env.pluginsDir, "sigrollback")), "验不过旧目录不该动")
 	require.Equal(t, "user-kept", readSettingsForTest(t, filepath.Join(env.pluginsDir, "sigrollback", "settings.json"))["device_key"])
-	data, derr := env.data.Get(ctx, "sigrollback", "state", "cursor")
+	data, derr := env.data.Get(ctx, "sigrollback", "state", "cursor", 0)
 	require.NoError(t, derr)
 	require.Equal(t, "abc123", data)
 	items, err = env.svc.Catalog(ctx)
