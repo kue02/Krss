@@ -37,6 +37,10 @@ type Meta struct {
 	// Permissions 是插件向宿主申请的数据能力；只对**外部插件**生效。
 	// 合法值：entries:read / entries:full / feeds:read / feeds:write / filters:read / data / export / network / ui:custom。
 	Permissions []string `json:"permissions,omitempty"`
+	// Replaces 声明本插件要接管（替换）的宿主核心设施，取值见 ReplaceTargets()
+	// （如 CoreReadability = "core.readability"）。声明 ≠ 授权：必须用户在授权页显式同意后才生效；
+	// 未声明的既有插件沿用旧行为，不受门禁影响。
+	Replaces []string `json:"replaces,omitempty"`
 	// Network 插件出网策略（manifest 的 network 段）。nil / inherit = 跟随域名规则与全局设置。
 	Network *NetworkConfig `json:"network,omitempty"`
 	// CredentialSites 该插件使用哪些站点的「按站点共享凭证」（如 ["bilibili"]）。

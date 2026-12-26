@@ -27,6 +27,7 @@ import (
 type pluginConsentSnapshot struct {
 	Capabilities []string `json:"capabilities"`
 	Hosts        []string `json:"hosts"`
+	Replaces     []string `json:"replaces,omitempty"`
 }
 
 // PluginGrants 一个插件的「声明 vs 已授权」对照（插件页逐条开关的数据源）。
@@ -50,6 +51,14 @@ type PluginGrants struct {
 	Descriptions map[string]plugin.PermissionText `json:"descriptions"`
 	// UnknownCapabilities 声明里既不在宿主词表内、也不是内部词 settings 的能力词（面板标「未知能力」，禁授权）。
 	UnknownCapabilities []string `json:"unknownCapabilities"`
+	// ReplacesDeclared 声明的可替换核心设施（已知词，申请；未授权不生效）。
+	ReplacesDeclared []string `json:"replacesDeclared"`
+	// ReplacesGranted 已授权的可替换核心设施。
+	ReplacesGranted []string `json:"replacesGranted"`
+	// UnknownReplaces 声明里不在宿主可替换设施词表内的词（面板提示，禁授权）。
+	UnknownReplaces []string `json:"unknownReplaces"`
+	// ReplacesConflicts 可替换设施 → 声明它的插件 id 列表（含本插件）；同一目标被多个插件声明时前端标冲突。
+	ReplacesConflicts map[string][]string `json:"replacesConflicts"`
 	// ConsentRequired 当前声明还有未被已确认快照覆盖的项（内置插件恒 false）。
 	ConsentRequired bool `json:"consentRequired"`
 }
@@ -67,7 +76,7 @@ type PluginAreasResult struct {
 // PluginGrantsService 授权与能力的可选能力（handler 用类型断言取，不往 PluginService 接口上加方法）。
 type PluginGrantsService interface {
 	PluginGrants(ctx context.Context, pluginID string) (PluginGrants, error)
-	SetPluginGrants(ctx context.Context, pluginID string, capabilities, hosts []string, grantedBy string) (PluginGrants, error)
+	SetPluginGrants(ctx context.Context, pluginID string, capabilities, hosts, replaces []string, grantedBy string) (PluginGrants, error)
 	InvokeCapability(ctx context.Context, pluginID, key string, payload json.RawMessage) (plugin.CapabilityResult, error)
 	AreaContributions(ctx context.Context) PluginAreasResult
 	// LoginActions 全部已启用、且动作所需能力已授权插件提供的扫码登录动作（收藏页来源登录入口发现用）。
@@ -116,8 +125,8 @@ func capabilityPermission(key string) (string, bool) {
 //
 // 内部词 settings（PermissionSettings）是插件读写自身设置用的，不是可向用户授予的能力，
 // 不进授权项，也不标成未知词。
-func (s *pluginService) declaredPluginGrants(ctx context.Context, pluginID string) (knownPerms, unknownPerms, hosts []string, builtin bool, ok bool) {
-	read := func(permissions []string, metaBuiltin bool) ([]string, []string, []string, bool) {
+func (s *pluginService) declaredPluginGrants(ctx context.Context, pluginID string) (knownPerms, unknownPerms, hosts, replaces, unknownReplaces []string, builtin bool, ok bool) {
+	read := func(permissions []string) ([]string, []string) {
 		var known, unknown []string
 		seen := map[string]bool{}
 		for _, perm := range permissions {
@@ -137,42 +146,50 @@ func (s *pluginService) declaredPluginGrants(ctx context.Context, pluginID strin
 		}
 		sort.Strings(known)
 		sort.Strings(unknown)
-		return known, unknown, nil, true
+		return known, unknown
+	}
+	splitReplaces := func(raw []string) (valid, unknown []string) {
+		valid, unknown = plugin.SplitReplaces(raw)
+		sort.Strings(valid)
+		sort.Strings(unknown)
+		return valid, unknown
 	}
 	if s.host != nil {
 		for _, manifest := range s.host.DeclaredManifests() {
 			if manifest.ID != pluginID {
 				continue
 			}
-			known, unknown, _, _ := read(manifest.Permissions, false)
+			known, unknown := read(manifest.Permissions)
 			hosts = []string(nil)
 			if manifest.Network != nil {
 				hosts = plugin.NormalizeHosts(manifest.Network.Hosts)
 			}
-			return known, unknown, hosts, false, true
+			repl, unknownRepl := splitReplaces(manifest.Replaces)
+			return known, unknown, hosts, repl, unknownRepl, false, true
 		}
 	}
 	meta, found := s.registry.Meta(pluginID)
 	if !found {
-		return nil, nil, nil, false, false
+		return nil, nil, nil, nil, nil, false, false
 	}
-	known, unknown, _, _ := read(meta.Permissions, meta.Builtin)
+	known, unknown := read(meta.Permissions)
 	hosts = []string(nil)
 	if meta.Network != nil {
 		hosts = plugin.NormalizeHosts(meta.Network.Hosts)
 	}
-	return known, unknown, hosts, meta.Builtin, true
+	repl, unknownRepl := splitReplaces(meta.Replaces)
+	return known, unknown, hosts, repl, unknownRepl, meta.Builtin, true
 }
 
 // grantRows 某个插件当前已授权的行（按 kind 分组）。仓储没接时返回 nil。
-func (s *pluginService) grantRows(ctx context.Context, pluginID string) (capabilities, hosts []string, sources map[string]string, err error) {
+func (s *pluginService) grantRows(ctx context.Context, pluginID string) (capabilities, hosts, replaces []string, sources map[string]string, err error) {
 	sources = map[string]string{}
 	if s.grants == nil {
-		return nil, nil, sources, nil
+		return nil, nil, nil, sources, nil
 	}
 	rows, err := s.grants.List(ctx, pluginID)
 	if err != nil {
-		return nil, nil, sources, err
+		return nil, nil, nil, sources, err
 	}
 	for _, row := range rows {
 		switch row.Kind {
@@ -182,11 +199,15 @@ func (s *pluginService) grantRows(ctx context.Context, pluginID string) (capabil
 		case repository.PluginGrantKindHost:
 			hosts = append(hosts, row.Value)
 			sources["host:"+row.Value] = row.Source
+		case repository.PluginGrantKindReplace:
+			replaces = append(replaces, row.Value)
+			sources["replace:"+row.Value] = row.Source
 		}
 	}
 	sort.Strings(capabilities)
 	sort.Strings(hosts)
-	return capabilities, hosts, sources, nil
+	sort.Strings(replaces)
+	return capabilities, hosts, replaces, sources, nil
 }
 
 // effectivePermissions 该插件**现在能用**的能力词集合 = 声明 ∩ 已授权。
@@ -209,7 +230,7 @@ func (s *pluginService) effectivePermissions(ctx context.Context, meta plugin.Me
 		}
 		return out
 	}
-	granted, _, _, err := s.grantRows(ctx, meta.ID)
+	granted, _, _, _, err := s.grantRows(ctx, meta.ID)
 	if err != nil {
 		// 读不到授权就按「没授权」处理：宁可少给数据，不越权。
 		logger.Warn("plugin grants read failed",
@@ -331,7 +352,7 @@ func (s *pluginService) hostGranted(ctx context.Context, pluginID, host string, 
 	if !hostAllowed(host, declared) {
 		return false
 	}
-	_, granted, _, err := s.grantRows(ctx, pluginID)
+	_, granted, _, _, err := s.grantRows(ctx, pluginID)
 	if err != nil {
 		logger.Warn("plugin host grants read failed",
 			"module", "service", "action", "granted_hosts", "resource", "plugin",
@@ -341,19 +362,58 @@ func (s *pluginService) hostGranted(ctx context.Context, pluginID, host string, 
 	return hostAllowed(host, granted)
 }
 
-// consentSnapshotJSON 把当前声明的能力词与域名收成规范化同意快照 JSON（排序后序列化）。
-func consentSnapshotJSON(capabilities, hosts []string) string {
+// ReplaceGranted 插件是否被授权接管某条核心设施链路（Replaces 生效门禁）。
+// 兼容口径：
+//   - 插件不存在 ⇒ false；
+//   - 内置插件 / 没接授权仓储 ⇒ 沿用旧行为（声明即放行，不被新门禁拦）；
+//   - 插件没声明这个 target ⇒ 不拦（未声明的既有插件行为不变）；
+//   - 已声明且用户授权 ⇒ true；已声明未授权 ⇒ false（不接管该链路）。
+func (s *pluginService) ReplaceGranted(ctx context.Context, pluginID, target string) bool {
+	meta, ok := s.registry.Meta(pluginID)
+	if !ok {
+		return false
+	}
+	if meta.Builtin || s.grants == nil {
+		return true
+	}
+	_, _, _, declaredReplaces, _, _, _ := s.declaredPluginGrants(ctx, pluginID)
+	declaredSet := make(map[string]bool, len(declaredReplaces))
+	for _, repl := range declaredReplaces {
+		declaredSet[repl] = true
+	}
+	if !declaredSet[target] {
+		return true
+	}
+	_, _, grantedReplaces, _, err := s.grantRows(ctx, pluginID)
+	if err != nil {
+		logger.Warn("plugin replace grants read failed",
+			"module", "service", "action", "replace_granted", "resource", "plugin",
+			"result", "denied", "plugin_id", pluginID, "target", target, "error", err)
+		return false
+	}
+	for _, repl := range grantedReplaces {
+		if repl == target {
+			return true
+		}
+	}
+	return false
+}
+
+// consentSnapshotJSON 把当前声明的能力词、域名与替换设施收成规范化同意快照 JSON（排序后序列化）。
+func consentSnapshotJSON(capabilities, hosts, replaces []string) string {
 	caps := append([]string(nil), capabilities...)
 	hs := append([]string(nil), hosts...)
+	rp := append([]string(nil), replaces...)
 	sort.Strings(caps)
 	sort.Strings(hs)
-	body, _ := json.Marshal(pluginConsentSnapshot{Capabilities: caps, Hosts: hs})
+	sort.Strings(rp)
+	body, _ := json.Marshal(pluginConsentSnapshot{Capabilities: caps, Hosts: hs, Replaces: rp})
 	return string(body)
 }
 
 // consentCovers 判断已保存的同意快照是否覆盖了当前声明的全部项。
 // 快照缺失 / 解析失败 / 缺任一声明项都算未覆盖（需要重新确认）。
-func consentCovers(saved string, declaredCaps, declaredHosts []string) bool {
+func consentCovers(saved string, declaredCaps, declaredHosts, declaredReplaces []string) bool {
 	saved = strings.TrimSpace(saved)
 	if saved == "" {
 		return false
@@ -370,6 +430,10 @@ func consentCovers(saved string, declaredCaps, declaredHosts []string) bool {
 	for _, h := range snapshot.Hosts {
 		hostSet[strings.TrimSpace(h)] = true
 	}
+	replSet := make(map[string]bool, len(snapshot.Replaces))
+	for _, r := range snapshot.Replaces {
+		replSet[strings.TrimSpace(r)] = true
+	}
 	for _, c := range declaredCaps {
 		if !capSet[c] {
 			return false
@@ -377,6 +441,11 @@ func consentCovers(saved string, declaredCaps, declaredHosts []string) bool {
 	}
 	for _, h := range declaredHosts {
 		if !hostSet[h] {
+			return false
+		}
+	}
+	for _, r := range declaredReplaces {
+		if !replSet[r] {
 			return false
 		}
 	}
@@ -395,11 +464,11 @@ func descriptionsByWord() map[string]plugin.PermissionText {
 // PluginGrants 一个插件的「声明 vs 已授权」对照。
 func (s *pluginService) PluginGrants(ctx context.Context, pluginID string) (PluginGrants, error) {
 	s.ensureGrantsReady(ctx)
-	declared, unknown, declaredHosts, builtin, ok := s.declaredPluginGrants(ctx, pluginID)
+	declared, unknown, declaredHosts, declaredReplaces, unknownReplaces, builtin, ok := s.declaredPluginGrants(ctx, pluginID)
 	if !ok {
 		return PluginGrants{}, ErrPluginNotFound
 	}
-	granted, grantedHosts, sources, err := s.grantRows(ctx, pluginID)
+	granted, grantedHosts, grantedReplaces, sources, err := s.grantRows(ctx, pluginID)
 	if err != nil {
 		return PluginGrants{}, err
 	}
@@ -409,7 +478,7 @@ func (s *pluginService) PluginGrants(ctx context.Context, pluginID string) (Plug
 		if err != nil {
 			return PluginGrants{}, err
 		}
-		consentRequired = !consentCovers(saved, declared, declaredHosts)
+		consentRequired = !consentCovers(saved, declared, declaredHosts, declaredReplaces)
 	}
 	return PluginGrants{
 		PluginID:            pluginID,
@@ -419,6 +488,10 @@ func (s *pluginService) PluginGrants(ctx context.Context, pluginID string) (Plug
 		Granted:             granted,
 		HostsDeclared:       declaredHosts,
 		HostsGranted:       grantedHosts,
+		ReplacesDeclared:    declaredReplaces,
+		ReplacesGranted:     grantedReplaces,
+		UnknownReplaces:     unknownReplaces,
+		ReplacesConflicts:   s.replacesConflicts(),
 		Sources:             sources,
 		Descriptions:        descriptionsByWord(),
 		UnknownCapabilities: unknown,
@@ -426,16 +499,52 @@ func (s *pluginService) PluginGrants(ctx context.Context, pluginID string) (Plug
 	}, nil
 }
 
+// replacesConflicts 全部插件声明的可替换设施：target → 声明它的插件 id（含本插件）。
+// 同一目标被多个插件声明时，前端据此标「冲突 / 候选替代」；单个插件声明也照常下发，
+// 便于面板说明「本插件将替换某核心设施」。
+func (s *pluginService) replacesConflicts() map[string][]string {
+	byTarget := map[string]map[string]bool{}
+	add := func(pluginID string, raw []string) {
+		for _, target := range plugin.NormalizeReplaces(raw) {
+			if !plugin.IsValidReplaceTarget(target) {
+				continue
+			}
+			if byTarget[target] == nil {
+				byTarget[target] = map[string]bool{}
+			}
+			byTarget[target][pluginID] = true
+		}
+	}
+	if s.host != nil {
+		for _, manifest := range s.host.DeclaredManifests() {
+			add(manifest.ID, manifest.Replaces)
+		}
+	}
+	for _, meta := range s.registry.Plugins() {
+		add(meta.ID, meta.Replaces)
+	}
+	out := make(map[string][]string, len(byTarget))
+	for target, ids := range byTarget {
+		list := make([]string, 0, len(ids))
+		for id := range ids {
+			list = append(list, id)
+		}
+		sort.Strings(list)
+		out[target] = list
+	}
+	return out
+}
+
 // SetPluginGrants 把一个插件的授权同步成用户给的那一份（逐条开/关）。
-// 只能授予 manifest 声明过的内容：请求里出现声明之外的词或域名一律 400，绝不放大。
-// 只有把当前声明的全部可授予能力词与域名都授予了，才把当前声明记为「已确认」（同意快照）；
+// 只能授予 manifest 声明过的内容：请求里出现声明之外的能力词 / 域名 / 替换设施一律 400，绝不放大。
+// 只有把当前声明的全部可授予项都授予了，才把当前声明记为「已确认」（同意快照）；
 // 部分 / 空保存不写快照，不能用来绕过首次启用的权限确认。
-func (s *pluginService) SetPluginGrants(ctx context.Context, pluginID string, capabilities, hosts []string, grantedBy string) (PluginGrants, error) {
+func (s *pluginService) SetPluginGrants(ctx context.Context, pluginID string, capabilities, hosts, replaces []string, grantedBy string) (PluginGrants, error) {
 	if s.grants == nil {
 		return PluginGrants{}, ErrPluginHostOpsUnavailable
 	}
 	s.ensureGrantsReady(ctx)
-	declared, unknown, declaredHosts, builtin, ok := s.declaredPluginGrants(ctx, pluginID)
+	declared, unknown, declaredHosts, declaredReplaces, unknownReplaces, builtin, ok := s.declaredPluginGrants(ctx, pluginID)
 	if !ok {
 		return PluginGrants{}, ErrPluginNotFound
 	}
@@ -450,18 +559,26 @@ func (s *pluginService) SetPluginGrants(ctx context.Context, pluginID string, ca
 	for _, host := range declaredHosts {
 		declaredHostSet[host] = true
 	}
-	// 声明里的未知能力词不允许授权（400）；它们只在面板上标「未知能力」。
+	declaredReplSet := make(map[string]bool, len(declaredReplaces))
+	for _, repl := range declaredReplaces {
+		declaredReplSet[repl] = true
+	}
+	// 声明里的未知能力词 / 未知替换词不允许授权（400）；它们只在面板上标「未知」。
 	unknownSet := make(map[string]bool, len(unknown))
 	for _, perm := range unknown {
 		unknownSet[perm] = true
+	}
+	unknownReplSet := make(map[string]bool, len(unknownReplaces))
+	for _, repl := range unknownReplaces {
+		unknownReplSet[repl] = true
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	by := strings.TrimSpace(grantedBy)
 	if by == "" {
 		by = "user"
 	}
-	rows := make([]repository.PluginGrant, 0, len(capabilities)+len(hosts))
-	seen := make(map[string]bool, len(capabilities)+len(hosts))
+	rows := make([]repository.PluginGrant, 0, len(capabilities)+len(hosts)+len(replaces))
+	seen := make(map[string]bool, len(capabilities)+len(hosts)+len(replaces))
 	for _, perm := range capabilities {
 		perm = strings.TrimSpace(perm)
 		if perm == "" {
@@ -501,23 +618,45 @@ func (s *pluginService) SetPluginGrants(ctx context.Context, pluginID string, ca
 			Source: repository.PluginGrantSourceUser, GrantedAt: now, GrantedBy: by,
 		})
 	}
+	for _, repl := range replaces {
+		repl = strings.TrimSpace(repl)
+		if repl == "" {
+			continue
+		}
+		if unknownReplSet[repl] {
+			return PluginGrants{}, fmt.Errorf("%w: 未知替换设施 %s", ErrInvalid, repl)
+		}
+		if !declaredReplSet[repl] {
+			return PluginGrants{}, fmt.Errorf("%w: 替换设施 %s 不是该插件声明的内容", ErrInvalid, repl)
+		}
+		key := repository.PluginGrantKindReplace + ":" + repl
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		rows = append(rows, repository.PluginGrant{
+			PluginID: pluginID, Kind: repository.PluginGrantKindReplace, Value: repl,
+			Source: repository.PluginGrantSourceUser, GrantedAt: now, GrantedBy: by,
+		})
+	}
 	if err := s.grants.Sync(ctx, pluginID, rows); err != nil {
 		return PluginGrants{}, err
 	}
-	// 只有把当前声明的全部能力词与域名都授予了（点「允许」/ 逐项全开），才记为「已确认声明」。
+	// 只有把当前声明的全部能力词、域名与替换设施都授予了（点「允许」/ 逐项全开），才记为「已确认声明」。
 	// 部分 / 空保存不写同意快照：首次安装时这样保存仍过不了启用门禁（确认后必须全开）；
 	// 已确认过的插件之后在面板关掉单项，旧快照仍覆盖当前声明，停用再启用不重复弹。
 	if allDeclaredGranted(declared, grantedValues(rows, repository.PluginGrantKindCapability),
-		declaredHosts, grantedValues(rows, repository.PluginGrantKindHost)) {
-		if err := s.grants.SetConsent(ctx, pluginID, consentSnapshotJSON(declared, declaredHosts)); err != nil {
+		declaredHosts, grantedValues(rows, repository.PluginGrantKindHost),
+		declaredReplaces, grantedValues(rows, repository.PluginGrantKindReplace)) {
+		if err := s.grants.SetConsent(ctx, pluginID, consentSnapshotJSON(declared, declaredHosts, declaredReplaces)); err != nil {
 			return PluginGrants{}, err
 		}
 	}
 	return s.PluginGrants(ctx, pluginID)
 }
 
-// allDeclaredGranted 这次保存是否覆盖了当前声明的全部可授予能力词与域名。
-func allDeclaredGranted(declaredCaps, grantedCaps, declaredHosts, grantedHosts []string) bool {
+// allDeclaredGranted 这次保存是否覆盖了当前声明的全部可授予能力词、域名与替换设施。
+func allDeclaredGranted(declaredCaps, grantedCaps, declaredHosts, grantedHosts, declaredReplaces, grantedReplaces []string) bool {
 	capSet := make(map[string]bool, len(grantedCaps))
 	for _, c := range grantedCaps {
 		capSet[c] = true
@@ -533,6 +672,15 @@ func allDeclaredGranted(declaredCaps, grantedCaps, declaredHosts, grantedHosts [
 	}
 	for _, h := range declaredHosts {
 		if !hostSet[h] {
+			return false
+		}
+	}
+	replSet := make(map[string]bool, len(grantedReplaces))
+	for _, r := range grantedReplaces {
+		replSet[r] = true
+	}
+	for _, r := range declaredReplaces {
+		if !replSet[r] {
 			return false
 		}
 	}

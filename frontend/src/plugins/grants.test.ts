@@ -65,6 +65,25 @@ describe("normalizeGrants", () => {
     ]);
   });
 
+  it("Replaces 声明 / 授权 / 冲突关系归一", () => {
+    const grants = normalizeGrants({
+      pluginId: "reader",
+      replacesDeclared: ["core.readability"],
+      replacesGranted: ["core.readability"],
+      unknownReplaces: ["core.unknown"],
+      replacesConflicts: { "core.readability": ["reader", "reader-b"] },
+      sources: { "replace:core.readability": "user" },
+    });
+    expect(grants.replacesDeclared).toEqual(["core.readability"]);
+    expect(grants.replacesGranted).toEqual(["core.readability"]);
+    expect(grants.unknownReplaces).toEqual(["core.unknown"]);
+    expect(grants.replacesConflicts).toEqual({ "core.readability": ["reader", "reader-b"] });
+    expect(grants.replaceEntries).toEqual([
+      { value: "core.readability", granted: true, source: "user", description: undefined },
+      { value: "core.unknown", granted: false, source: null, description: undefined, unknown: true },
+    ]);
+  });
+
   it("内置插件 / 空 / 乱形状", () => {
     expect(normalizeGrants({ pluginId: "bili", builtin: true, declared: ["x"] }).builtin).toBe(true);
     expect(normalizeGrants(null)).toEqual(emptyGrants());
@@ -92,12 +111,24 @@ describe("toGrantsInput", () => {
         { value: "mystery:cap", granted: false, source: null, unknown: true },
       ],
       hostEntries: [{ value: "example.com", granted: true, source: "migration" }],
+      replaceEntries: [
+        { value: "core.readability", granted: true, source: "user" },
+        { value: "core.unknown", granted: false, source: null, unknown: true },
+      ],
     });
-    expect(input).toEqual({ capabilities: ["feeds:read"], hosts: ["example.com"] });
+    expect(input).toEqual({
+      capabilities: ["feeds:read"],
+      hosts: ["example.com"],
+      replaces: ["core.readability"],
+    });
   });
 
-  it("全关 = 两个空数组", () => {
-    expect(toGrantsInput(emptyGrants("p"))).toEqual({ capabilities: [], hosts: [] });
+  it("全关 = 三个空数组", () => {
+    expect(toGrantsInput(emptyGrants("p"))).toEqual({
+      capabilities: [],
+      hosts: [],
+      replaces: [],
+    });
   });
 });
 

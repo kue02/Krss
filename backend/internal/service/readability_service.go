@@ -40,7 +40,16 @@ type ReadabilityService interface {
 	FetchReadableFromURL(ctx context.Context, rawURL, cookie string) (string, error)
 	// WithPlugins 装上插件注册表：正文抽取前后先问插件（特化站点优化）。
 	WithPlugins(registry *plugin.Registry) ReadabilityService
+	// WithReplaceGate 接上 Replaces 授权门禁：未授权接管核心设施的插件不被调用。
+	// 不接线 = 旧行为（声明即放行）。
+	WithReplaceGate(gate ReplaceGate) ReadabilityService
 	Close()
+}
+
+// ReplaceGate 核心设施替换（Replaces）的授权查询门禁。宿主在对应接管点调用，
+// 未授权的声明不接管该链路；未声明的既有插件不受影响。
+type ReplaceGate interface {
+	ReplaceGranted(ctx context.Context, pluginID, target string) bool
 }
 
 type readabilityService struct {
@@ -48,12 +57,19 @@ type readabilityService struct {
 	clientFactory *network.ClientFactory
 	anubis        AnubisSolver
 	plugins       *plugin.Registry
+	replaceGate   ReplaceGate
 }
 
 // WithPlugins 装上插件注册表：正文抽取前先问插件（特化站点优化），未命中再回退 go-readability。
 // 用 builder 而不是加构造参数：既有测试调用点零改动，nil 就是老行为。
 func (s *readabilityService) WithPlugins(registry *plugin.Registry) ReadabilityService {
 	s.plugins = registry
+	return s
+}
+
+// WithReplaceGate 接上 Replaces 授权门禁（builder；不接线保持旧行为）。
+func (s *readabilityService) WithReplaceGate(gate ReplaceGate) ReadabilityService {
+	s.replaceGate = gate
 	return s
 }
 
@@ -173,6 +189,15 @@ func (s *readabilityService) extractWithPlugins(ctx context.Context, parsedURL *
 	}
 	for _, named := range s.plugins.ReadabilityExtractors() {
 		extractor := named.Extractor
+		// Replaces 门禁：声明了 core.readability 但未获授权的插件不接管正文抽取链路。
+		// 未接线门禁（旧测试 / 精简部署）= 旧行为放行；未声明该替换的插件也不被拦。
+		if s.replaceGate != nil &&
+			!s.replaceGate.ReplaceGranted(ctx, named.PluginID, plugin.CoreReadability) {
+			logger.Debug("readability extractor skipped: replace not granted",
+				"module", "service", "action", "extract", "resource", "entry", "result", "denied",
+				"plugin", named.PluginID, "target", plugin.CoreReadability, "entry_id", entryID)
+			continue
+		}
 		if !extractor.MatchReadability(ctx, parsedURL) {
 			continue
 		}

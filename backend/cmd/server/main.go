@@ -264,6 +264,11 @@ func main() {
 		service.WithPluginNetOutboundClient(clientFactory),
 		// 站点共享凭证（契约 v2）：/plugins/:id/credentials 按 manifest.credentialSites 出参。
 		service.WithSiteCredentialsProvider(func() service.SiteCredentialService { return siteCredentialService }))
+	// Replaces 门禁：声明 core.readability 但未获授权的插件不接管正文抽取链路；
+	// 未声明该替换的既有插件沿用旧行为，不受门禁影响。
+	if replaceGate, ok := pluginService.(service.ReplaceGate); ok {
+		readabilityService = readabilityService.WithReplaceGate(replaceGate)
+	}
 	// 评论插件已外部化：B 站播放器要读插件目录里的 bili_cookie（DB 里只剩旧版本残留）。
 	// 启动即装载：表里没有的内置插件补进行（bark/rsshub 默认开 ⇒ 老实例行为零变化；demo 默认关），
 	// 同时扫一遍插件目录把外部插件拉起来（Catalog 链上就带 ensureExternal）。

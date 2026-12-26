@@ -78,7 +78,7 @@ func newCapTrimFixture(t *testing.T, withGrants bool, plugins ...*capTrimPlugin)
 // grant 走用户在插件页保存授权的那条真路径（只能授 manifest 声明过的词）。
 func (f *capTrimFixture) grant(t *testing.T, pluginID string, capabilities ...string) {
 	t.Helper()
-	_, err := f.svc.SetPluginGrants(context.Background(), pluginID, capabilities, nil, "user")
+	_, err := f.svc.SetPluginGrants(context.Background(), pluginID, capabilities, nil, nil, "user")
 	require.NoError(t, err)
 }
 

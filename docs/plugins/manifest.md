@@ -14,6 +14,7 @@
   "autostart": false,
   "capabilities": ["decorator", "ui"],
   "permissions": ["entries:read", "data", "ui:custom"],
+  "replaces": ["core.readability"],
   "network": { "proxy": "inherit" },
   "contributions": [],
   "views": []
@@ -32,6 +33,7 @@
 | `autostart` | 否 | 仅作为首次登记时的默认启用建议；当前安全策略下**所有新发现外部插件一律先停用**，需要在界面手动打开。 |
 | `capabilities` | 否 | 能力标签，供展示/排障用。宿主不读它——`feed-icon` / `readability` / `original-site` 这几类 RPC 发不发，由插件进程 `/meta` 自报的 `capabilities` 决定（见 [protocol.md](protocol.md)）。 |
 | `permissions` | 否 | 向宿主申请的数据能力，见下表。 |
+| `replaces` | 否 | 声明本插件要接管（替换）的宿主核心设施，见下文 [replaces](#replaces)。 |
 | `network` | 否 | 出网策略，见下文 [network](#network)。缺省等价于 `{"proxy":"inherit"}`。 |
 | `contributions` | 否 | 界面贡献声明，见 [ui.md](ui.md)。 |
 | `views` | 否 | 视图声明，见 [ui.md](ui.md)。 |
@@ -51,6 +53,22 @@
 | `ui:custom` | 允许注册 `kind: "custom"` 视图并访问 `/api/plugins/<id>/ui/*` 沙箱资源。 |
 
 `permissions` 不是沙箱：外部插件终究是本机进程。它只决定宿主在直调、bridge 和视图资源上**给不给数据/入口**。
+
+## replaces
+
+`replaces` 声明本插件要接管（替换）的宿主核心设施。取值：
+
+| 值 | 含义 |
+| --- | --- |
+| `core.readability` | 接管正文抽取链路：插件实现 `ReadabilityExtractor`（`MatchReadability` / `ExtractReadable`），宿主阅读模式抽正文时按注册表顺序询问该插件。 |
+
+规则：
+
+- **磁盘 manifest 是信任边界**：`replaces` 只以这份清单为准，不信插件进程 `/meta` 自报。
+- **声明 ≠ 授权**：写进 `replaces` 只是申请；必须用户在授权面板显式同意（后端 grant kind=`replace`）后才生效。未授权的声明不会接管任何设施；授权清单里出现未知词 / 未声明词会被后端 400 拒绝。
+- **未声明 `replaces` 的既有插件沿用旧行为**：不做该声明的插件不经过替换门禁，行为与之前完全一致。
+- 未知词（不在上表内）不会被剔除，只在授权面板标为「未知」、开关禁用，不可授权。
+- 多个插件声明同一目标时，后端在授权对照里下发冲突列表（`replacesConflicts`），面板标注；当前宿主按注册表顺序询问，命中即交该插件，冲突由用户在授权层取舍。
 
 ## network
 

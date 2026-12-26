@@ -297,18 +297,18 @@ func (mr *MockpluginGrantsServiceMockRecorder) PluginGrants(ctx, pluginID any) *
 }
 
 // SetPluginGrants mocks base method.
-func (m *MockpluginGrantsService) SetPluginGrants(ctx context.Context, pluginID string, capabilities, hosts []string, grantedBy string) (service.PluginGrants, error) {
+func (m *MockpluginGrantsService) SetPluginGrants(ctx context.Context, pluginID string, capabilities, hosts, replaces []string, grantedBy string) (service.PluginGrants, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SetPluginGrants", ctx, pluginID, capabilities, hosts, grantedBy)
+	ret := m.ctrl.Call(m, "SetPluginGrants", ctx, pluginID, capabilities, hosts, replaces, grantedBy)
 	ret0, _ := ret[0].(service.PluginGrants)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // SetPluginGrants indicates an expected call of SetPluginGrants.
-func (mr *MockpluginGrantsServiceMockRecorder) SetPluginGrants(ctx, pluginID, capabilities, hosts, grantedBy any) *gomock.Call {
+func (mr *MockpluginGrantsServiceMockRecorder) SetPluginGrants(ctx, pluginID, capabilities, hosts, replaces, grantedBy any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetPluginGrants", reflect.TypeOf((*MockpluginGrantsService)(nil).SetPluginGrants), ctx, pluginID, capabilities, hosts, grantedBy)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetPluginGrants", reflect.TypeOf((*MockpluginGrantsService)(nil).SetPluginGrants), ctx, pluginID, capabilities, hosts, replaces, grantedBy)
 }
 
 // MockpluginMarket is a mock of pluginMarket interface.

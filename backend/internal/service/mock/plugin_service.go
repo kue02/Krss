@@ -88,46 +88,46 @@ func (mr *MockPluginServiceMockRecorder) Decorations(ctx, entryID any) *gomock.C
 }
 
 // DeleteData mocks base method.
-func (m *MockPluginService) DeleteData(ctx context.Context, pluginID, collection, key string) error {
+func (m *MockPluginService) DeleteData(ctx context.Context, pluginID, collection, key string, entryID int64) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteData", ctx, pluginID, collection, key)
+	ret := m.ctrl.Call(m, "DeleteData", ctx, pluginID, collection, key, entryID)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // DeleteData indicates an expected call of DeleteData.
-func (mr *MockPluginServiceMockRecorder) DeleteData(ctx, pluginID, collection, key any) *gomock.Call {
+func (mr *MockPluginServiceMockRecorder) DeleteData(ctx, pluginID, collection, key, entryID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteData", reflect.TypeOf((*MockPluginService)(nil).DeleteData), ctx, pluginID, collection, key)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteData", reflect.TypeOf((*MockPluginService)(nil).DeleteData), ctx, pluginID, collection, key, entryID)
 }
 
 // DeleteDataCollection mocks base method.
-func (m *MockPluginService) DeleteDataCollection(ctx context.Context, pluginID, collection string) error {
+func (m *MockPluginService) DeleteDataCollection(ctx context.Context, pluginID, collection string, entryID int64) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteDataCollection", ctx, pluginID, collection)
+	ret := m.ctrl.Call(m, "DeleteDataCollection", ctx, pluginID, collection, entryID)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // DeleteDataCollection indicates an expected call of DeleteDataCollection.
-func (mr *MockPluginServiceMockRecorder) DeleteDataCollection(ctx, pluginID, collection any) *gomock.Call {
+func (mr *MockPluginServiceMockRecorder) DeleteDataCollection(ctx, pluginID, collection, entryID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteDataCollection", reflect.TypeOf((*MockPluginService)(nil).DeleteDataCollection), ctx, pluginID, collection)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteDataCollection", reflect.TypeOf((*MockPluginService)(nil).DeleteDataCollection), ctx, pluginID, collection, entryID)
 }
 
 // GetData mocks base method.
-func (m *MockPluginService) GetData(ctx context.Context, pluginID, collection, key string) (string, error) {
+func (m *MockPluginService) GetData(ctx context.Context, pluginID, collection, key string, entryID int64) (string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetData", ctx, pluginID, collection, key)
+	ret := m.ctrl.Call(m, "GetData", ctx, pluginID, collection, key, entryID)
 	ret0, _ := ret[0].(string)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // GetData indicates an expected call of GetData.
-func (mr *MockPluginServiceMockRecorder) GetData(ctx, pluginID, collection, key any) *gomock.Call {
+func (mr *MockPluginServiceMockRecorder) GetData(ctx, pluginID, collection, key, entryID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetData", reflect.TypeOf((*MockPluginService)(nil).GetData), ctx, pluginID, collection, key)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetData", reflect.TypeOf((*MockPluginService)(nil).GetData), ctx, pluginID, collection, key, entryID)
 }
 
 // GetSettings mocks base method.
@@ -161,32 +161,32 @@ func (mr *MockPluginServiceMockRecorder) Invoke(ctx, pluginID, actionID, req any
 }
 
 // ListData mocks base method.
-func (m *MockPluginService) ListData(ctx context.Context, pluginID, collection, prefix string, limit int) (map[string]string, error) {
+func (m *MockPluginService) ListData(ctx context.Context, pluginID, collection, prefix string, limit int, entryID int64) (map[string]string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListData", ctx, pluginID, collection, prefix, limit)
+	ret := m.ctrl.Call(m, "ListData", ctx, pluginID, collection, prefix, limit, entryID)
 	ret0, _ := ret[0].(map[string]string)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ListData indicates an expected call of ListData.
-func (mr *MockPluginServiceMockRecorder) ListData(ctx, pluginID, collection, prefix, limit any) *gomock.Call {
+func (mr *MockPluginServiceMockRecorder) ListData(ctx, pluginID, collection, prefix, limit, entryID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListData", reflect.TypeOf((*MockPluginService)(nil).ListData), ctx, pluginID, collection, prefix, limit)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListData", reflect.TypeOf((*MockPluginService)(nil).ListData), ctx, pluginID, collection, prefix, limit, entryID)
 }
 
 // PutData mocks base method.
-func (m *MockPluginService) PutData(ctx context.Context, pluginID, collection, key, value string) error {
+func (m *MockPluginService) PutData(ctx context.Context, pluginID, collection, key, value string, entryID int64) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "PutData", ctx, pluginID, collection, key, value)
+	ret := m.ctrl.Call(m, "PutData", ctx, pluginID, collection, key, value, entryID)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // PutData indicates an expected call of PutData.
-func (mr *MockPluginServiceMockRecorder) PutData(ctx, pluginID, collection, key, value any) *gomock.Call {
+func (mr *MockPluginServiceMockRecorder) PutData(ctx, pluginID, collection, key, value, entryID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutData", reflect.TypeOf((*MockPluginService)(nil).PutData), ctx, pluginID, collection, key, value)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutData", reflect.TypeOf((*MockPluginService)(nil).PutData), ctx, pluginID, collection, key, value, entryID)
 }
 
 // PutSettings mocks base method.

@@ -74,6 +74,9 @@ type pluginManifest struct {
 	// 56-31：界面贡献 / 视图 / 权限以 manifest 为准（宿主信任边界在磁盘文件上，
 	// 不信插件进程自报的 /meta）；内置轨用代码声明，外部轨用这份声明。
 	Permissions   []string              `json:"permissions"`
+	// Replaces 插件申请接管的宿主核心设施（如 ["core.readability"]）。磁盘 manifest 是信任边界：
+	// 不信插件进程自报的 /meta；声明后仍需用户在授权页显式同意才生效。
+	Replaces      []string              `json:"replaces,omitempty"`
 	Contributions []plugin.Contribution `json:"contributions"`
 	Views         []plugin.View         `json:"views"`
 	// Network 出网策略（inherit/direct/proxy/smart）；未知值按 inherit 处理。

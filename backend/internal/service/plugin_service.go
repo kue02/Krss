@@ -63,15 +63,16 @@ type PluginService interface {
 	Views(ctx context.Context) []plugin.View
 	// Invoke 界面直调一个插件动作（56-5）：校验 surface 声明与 selection，再按插件声明的权限裁剪上下文。
 	Invoke(ctx context.Context, pluginID, actionID string, req plugin.InvokeRequest) (plugin.InvokeResult, error)
-	// 插件专属数据（56-19）—— 只能碰自己的 collection；停用的插件读写一律拒。
-	// 值是不透明字符串（插件自己的 JSON），本体不解析。
+	// 插件专属数据（56-19 / P4-1）—— 只能碰自己的 collection；停用的插件读写一律拒。
+	// 值是不透明字符串（插件自己的 JSON），本体不解析。entryID = 0 为插件级作用域，
+	// 非 0 为条目级作用域，条目之间互相隔离。
 	//   GetData 不存在 = ErrNotFound（404）；DeleteData 键不在 = ErrNotFound。
 	//   ListData 的 limit 缺省 200、上限 1000（超了收敛，不报错）。
-	GetData(ctx context.Context, pluginID, collection, key string) (string, error)
-	PutData(ctx context.Context, pluginID, collection, key, value string) error
-	DeleteData(ctx context.Context, pluginID, collection, key string) error
-	ListData(ctx context.Context, pluginID, collection, prefix string, limit int) (map[string]string, error)
-	DeleteDataCollection(ctx context.Context, pluginID, collection string) error
+	GetData(ctx context.Context, pluginID, collection, key string, entryID int64) (string, error)
+	PutData(ctx context.Context, pluginID, collection, key, value string, entryID int64) error
+	DeleteData(ctx context.Context, pluginID, collection, key string, entryID int64) error
+	ListData(ctx context.Context, pluginID, collection, prefix string, limit int, entryID int64) (map[string]string, error)
+	DeleteDataCollection(ctx context.Context, pluginID, collection string, entryID int64) error
 }
 
 type pluginService struct {
