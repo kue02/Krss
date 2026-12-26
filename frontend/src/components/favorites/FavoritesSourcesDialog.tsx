@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button, Input, Modal, Skeleton, TextArea } from "@heroui/react";
 import {
   Check,
@@ -9,6 +10,7 @@ import {
   Link2,
   LogOut,
   Plus,
+  QrCode,
   RefreshCw,
   Trash2,
   UserRound,
@@ -28,6 +30,11 @@ import {
 import { getSiteCredential } from "@/api";
 import { showToast } from "@/stores/toast-store";
 import { useFavoriteFilterStore } from "@/stores/favorite-filter-store";
+import { invokePluginAction } from "@/plugins/api";
+import { parseActionResult } from "@/plugins/action-result";
+import { QrLoginModal } from "@/plugins/QrLoginModal";
+import { usePluginLoginActions } from "@/plugins/useLoginActions";
+import type { ActionResponse, PluginLoginAction } from "@/plugins/types";
 import {
   FAVORITE_SOURCE_ORDER,
   favoriteSourceMeta,
@@ -63,6 +70,17 @@ export function FavoritesSourcesDialog({
   const addPublicMutation = useAddFavoritePublicAccount();
   const deletePublicMutation = useDeleteFavoritePublicAccount();
   const publicAccounts = publicData?.accounts ?? [];
+
+  // 插件提供的扫码登录动作按站点归类（宿主零站点特判，只做 site 相等匹配）；
+  // 没有可用动作时各来源卡片保持现有 Cookie 粘贴回退。
+  const loginActions = usePluginLoginActions();
+  const loginActionBySite = useMemo(() => {
+    const map = new Map<string, PluginLoginAction>();
+    for (const action of loginActions) {
+      if (!map.has(action.site)) map.set(action.site, action);
+    }
+    return map;
+  }, [loginActions]);
 
   // 每个来源的 Cookie 草稿（不预填已保存的值，避免把敏感串铺在界面上）
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -252,6 +270,7 @@ export function FavoritesSourcesDialog({
                         key={status.source}
                         status={status}
                         active={open}
+                        loginAction={loginActionBySite.get(status.source)}
                         draft={drafts[status.source] ?? ""}
                         onDraftChange={(value) =>
                           setDrafts((prev) => ({ ...prev, [status.source]: value }))
@@ -459,6 +478,7 @@ function cookieTail(cookie: string): string {
 function SourceCard({
   status,
   active,
+  loginAction,
   draft,
   onDraftChange,
   onSaveCookie,
@@ -472,6 +492,7 @@ function SourceCard({
 }: {
   status: FavoriteSourceStatus;
   active: boolean;
+  loginAction?: PluginLoginAction;
   draft: string;
   onDraftChange: (value: string) => void;
   onSaveCookie: () => void;
@@ -503,6 +524,58 @@ function SourceCard({
     active,
   );
   const deleteAccountMutation = useDeleteSiteCredentialAccount();
+  const queryClient = useQueryClient();
+
+  // 插件扫码登录：首动作拉起二维码 → 通用弹窗轮询 → 成功落站点凭证后刷新本来源相关缓存。
+  const [qrModal, setQrModal] = useState<{
+    response: Extract<ActionResponse, { kind: "qr" }>;
+    action: PluginLoginAction;
+  } | null>(null);
+  const [qrStarting, setQrStarting] = useState(false);
+
+  const startQr = async (action: PluginLoginAction) => {
+    setQrStarting(true);
+    try {
+      const result = await invokePluginAction(action.pluginId, action.action, {
+        surface: "settings.section",
+        selection: {},
+        params: {},
+      });
+      const parsed = parseActionResult(result);
+      if (parsed.kind !== "qr" || !parsed.image) {
+        showToast(
+          t("plugins.schema_action_failed", {
+            reason: t("plugins.schema_qr_error"),
+          }),
+        );
+        return;
+      }
+      setQrModal({ response: parsed, action });
+    } catch (error) {
+      showToast(
+        error instanceof Error
+          ? error.message
+          : t("plugins.schema_action_failed", { reason: "" }),
+      );
+    } finally {
+      setQrStarting(false);
+    }
+  };
+
+  const handleQrRetry = () => {
+    const action = qrModal?.action;
+    setQrModal(null);
+    if (action) void startQr(action);
+  };
+
+  const handleQrSuccess = () => {
+    setQrModal(null);
+    // 与保存 Cookie 同一套缓存口径：站点凭证、收藏状态、插件设置（评论/播放器共用 Cookie）。
+    void queryClient.invalidateQueries({ queryKey: ["site-credentials", status.source] });
+    void queryClient.invalidateQueries({ queryKey: ["favorites", "status"] });
+    void queryClient.invalidateQueries({ queryKey: ["pluginSettings"] });
+    showToast(t("favorites.login_success", { source: status.name }));
+  };
 
   const accounts = credential?.accounts ?? [];
   const busy = isSaving || deleteAccountMutation.isPending;
@@ -782,6 +855,19 @@ function SourceCard({
       </div>
 
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        {loginAction && (
+          <Button
+            size="sm"
+            variant="secondary"
+            isDisabled={busy || qrStarting}
+            onPress={() => void startQr(loginAction)}
+            className="h-8"
+            data-testid={`qr-login-${status.source}`}
+          >
+            <QrCode className="size-3.5" />
+            {loginAction.label || t("favorites.qr_login")}
+          </Button>
+        )}
         <Button
           size="sm"
           variant="primary"
@@ -815,6 +901,18 @@ function SourceCard({
         )}
       </div>
 
-      </div>
+      {qrModal && (
+        <QrLoginModal
+          pluginId={qrModal.action.pluginId}
+          image={qrModal.response.image}
+          poll={qrModal.response.poll}
+          statusMap={qrModal.response.statusMap}
+          expiresAt={qrModal.response.expiresAt}
+          onClose={() => setQrModal(null)}
+          onSuccess={handleQrSuccess}
+          onRetry={handleQrRetry}
+        />
+      )}
+    </div>
   );
 }
