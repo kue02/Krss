@@ -607,6 +607,7 @@ func (t *stubOriginTransport) RoundTrip(req *http.Request) (*http.Response, erro
 // TestUpdateService_ManifestOriginCooldown：按 origin（scheme + hostname + 归一化端口）判定是否写
 // 持久冷却。同 host 异 scheme/异端口属异 origin，限流只走 30s 短缓存、重启后必须重试 API 列表；
 // 显式默认端口（https:443 / http:80）与省略端口归一为同 origin，限流写持久冷却、冷却期 0 出网。
+// scheme 大小写不敏感（HTTPS:// 与 https:// 同 origin），IPv6 字面量（[::1]）按 host + 端口比对。
 func TestUpdateService_ManifestOriginCooldown(t *testing.T) {
 	manifestPath := "/kue02/Krss/releases/download/v1.4.8-dev.46+def5678/manifest.json"
 	cases := []struct {
@@ -644,6 +645,24 @@ func TestUpdateService_ManifestOriginCooldown(t *testing.T) {
 			apiBase:     "http://api.github.com:80",
 			manifestURL: "http://api.github.com" + manifestPath,
 			persist:     true,
+		},
+		{
+			name:        "uppercase scheme same origin persists",
+			apiBase:     "https://api.github.com",
+			manifestURL: "HTTPS://api.github.com" + manifestPath,
+			persist:     true,
+		},
+		{
+			name:        "IPv6 same host and port same origin persists",
+			apiBase:     "http://[::1]:8080",
+			manifestURL: "http://[::1]:8080" + manifestPath,
+			persist:     true,
+		},
+		{
+			name:        "IPv6 different port does not persist",
+			apiBase:     "http://[::1]:8080",
+			manifestURL: "http://[::1]:8081" + manifestPath,
+			persist:     false,
 		},
 	}
 
