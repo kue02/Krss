@@ -83,6 +83,7 @@ vi.mock("@/hooks/useEntries", () => ({
     useSetInterested: () => ({ mutate: vi.fn() }),
     useRecommendedCount: () => ({ data: { count: 0 } }),
   useEntriesInfinite: vi.fn(),
+  useEntryCount: vi.fn(() => ({ data: undefined })),
   useUnreadCounts: vi.fn(() => ({ data: undefined })),
   useMarkManyAsRead: vi.fn(() => ({ mutate: mockMarkManyAsRead })),
   useRemoveFromUnreadList: vi.fn(() => mockRemoveFromUnreadList),
