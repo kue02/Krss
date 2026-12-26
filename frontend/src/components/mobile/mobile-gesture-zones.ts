@@ -1,12 +1,12 @@
 /**
  * 移动端详情页横向手势分区（按起手 localX 判定）：
- * - 左 1/3 屏宽：只负责「返回」（右滑返回，左滑忽略）；
- * - 右 2/3 屏宽：负责「左右滑动切上下篇」与页边预览（上下拉切篇）。
+ * - 左 1/5 屏宽：只负责「返回」（右滑返回，左滑忽略）；
+ * - 右 4/5 屏宽：负责「左右滑动切上下篇」与页边预览（上下拉切篇）。
  *
  * `MobileEntryPager` 与 `MobileEntryEdgePeek` 共用这套常量与判定，避免两边分区不一致。
  */
-export const MOBILE_BACK_ZONE_RATIO = 1 / 3;
-export const MOBILE_SWITCH_ZONE_RATIO = 2 / 3;
+export const MOBILE_BACK_ZONE_RATIO = 1 / 5;
+export const MOBILE_SWITCH_ZONE_RATIO = 4 / 5;
 
 export type MobileGestureZone = "back" | "switch";
 
@@ -30,7 +30,7 @@ export function measureMobileGestureViewport(
 }
 
 /**
- * 按容器内 localX 判定分区：`localX < width / 3` 为返回区，其余（右侧 2/3）为切篇区。
+ * 按容器内 localX 判定分区：`localX < width / 5` 为返回区，其余（右侧 4/5）为切篇区。
  * 非正宽度时保守归到切篇区，避免异常视口把普通滑动误判成返回。
  */
 export function getMobileGestureZone(

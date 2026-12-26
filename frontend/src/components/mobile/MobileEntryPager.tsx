@@ -40,8 +40,8 @@ interface MobileEntryPagerProps {
    */
   active?: boolean;
   /**
-   * 左 1/3 手势区向右滑过阈值时触发（App 传入 handleMobileBack 关闭详情）。
-   * 右 2/3 手势区仍负责左右滑动切上下篇，不触发返回。
+   * 左 1/5 手势区向右滑过阈值时触发（App 传入 handleMobileBack 关闭详情）。
+   * 右 4/5 手势区仍负责左右滑动切上下篇，不触发返回。
    */
   onBack?: () => void;
   className?: string;
@@ -56,7 +56,7 @@ interface PagerGesture {
   lastX: number;
   lastAt: number;
   velocity: number;
-  /** 起手时确认的手势分区：左 1/3 只做右滑返回，右 2/3 做左右切篇 */
+  /** 起手时确认的手势分区：左 1/5 只做右滑返回，右 4/5 做左右切篇 */
   zone: MobileGestureZone;
   startTarget: Element | null;
   mode: "pending" | "horizontal" | "ignore";
@@ -156,8 +156,8 @@ function findBlockingOverlay(): Element | null {
  * 保留各自滚动位置。邻页 `inert`、`aria-hidden`、`pointer-events-none`，由
  * `pageActive=false` 门控全部自动副作用。
  *
- * 手势按起手 localX 分区：左 1/3 只做右滑返回（阻尼跟手，过阈值复位后调 `onBack`），
- * 右 2/3 才做左右切篇。
+ * 手势按起手 localX 分区：左 1/5 只做右滑返回（阻尼跟手，仅按 26% 屏宽距离阈值提交，复位后调 `onBack`），
+ * 右 4/5 才做左右切篇（保留距离/轻扫灵敏度）。
  */
 export function MobileEntryPager({
   entryId,
@@ -568,7 +568,7 @@ export function MobileEntryPager({
           return;
         }
         if (Math.abs(dx) < AXIS_LOCK_PX) return;
-        // 左 1/3 区只响应向右滑返回；向左滑直接忽略，不切下一篇
+        // 左 1/5 区只响应向右滑返回；向左滑直接忽略，不切下一篇
         if (g.zone === "back" && dx < 0) {
           g.mode = "ignore";
           return;
@@ -593,7 +593,7 @@ export function MobileEntryPager({
 
       const width = measureWidth();
       if (g.zone === "back") {
-        // 左 1/3 区：只移动根节点做轻微阻尼跟手，轨道保持在当前篇原位、不露邻页
+        // 左 1/5 区：只移动根节点做轻微阻尼跟手，轨道保持在当前篇原位、不露邻页
         const damped = Math.min(
           Math.max(0, dx) * RUBBER_BAND_RATIO,
           width * RUBBER_BAND_MAX_RATIO,
@@ -644,11 +644,10 @@ export function MobileEntryPager({
       suppressNextClick();
       setGesture(null);
       if (g.zone === "back") {
+        // 左返回区只按距离提交（26% 屏宽），不启用轻扫 flick，降低切篇右滑误触返回
         // 左区只可能处于右滑返回拖动；向左滑已在 pending 阶段忽略
         const passedDistance = dx >= width * COMMIT_RATIO;
-        const flicked =
-          dx >= FLICK_MIN_PX && velocity >= FLICK_MIN_VELOCITY;
-        if ((passedDistance || flicked) && latestRef.current.onBack) {
+        if (passedDistance && latestRef.current.onBack) {
           // 先复位根节点 transform/transition，再让 App 播详情离场动画，避免带着阻尼位移滑出
           resetRootOffset();
           latestRef.current.onBack();
