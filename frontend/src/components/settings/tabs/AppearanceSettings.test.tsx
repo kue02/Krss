@@ -1018,7 +1018,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(within(row).getByText("same")).toBeTruthy();
     expect(within(row).getByText("split")).toBeTruthy();
     expect(within(row).queryByLabelText("appearance_reading.role_reset")).toBeNull();
-    // 同一字体模式：段在前，右侧 320px 字段列中以下拉填充（与分别设置的中文下拉同宽对齐）
+    // 同一字体模式：段在前，右侧下拉占满 320px 字段列（无占位、无额外高度，下面不留空白）
     const sameModeSelects = selectControls.handlers.filter(
       (h) => h.ariaLabel === "appearance_reading.role_prop_fontFamily",
     );
@@ -1031,21 +1031,16 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     const inlineRoot = modeWrap.parentElement!;
     const fieldColumn = modeWrap.nextElementSibling as HTMLElement;
     expect(fieldColumn.parentElement).toBe(inlineRoot);
-    // 与分别设置的字段列同宽（sm:w-80），并用与中文字体标签等宽（w-14）的占位保持下拉同 x / 同宽；
-    // 桌面最小高度与两行下拉一致，切换模式时胶囊与下拉框都不跳动
     expect(fieldColumn.className).toContain("sm:w-80");
-    expect(fieldColumn.className).toContain("sm:min-h-[78px]");
+    expect(fieldColumn.className).not.toContain("sm:min-h-[78px]");
     const sameSelect = row.querySelector(
       '[data-aria-label="appearance_reading.role_prop_fontFamily"]',
     )!;
     const sameSelectWrap = sameSelect.parentElement!;
-    const sameRow = sameSelectWrap.parentElement!;
-    expect(sameRow.parentElement).toBe(fieldColumn);
-    const spacer = sameRow.firstElementChild as HTMLElement;
-    expect(spacer.getAttribute("aria-hidden")).toBe("true");
-    expect(spacer.className).toContain("w-14");
-    expect(sameRow.lastElementChild).toBe(sameSelectWrap);
+    expect(sameSelectWrap.parentElement).toBe(fieldColumn);
     expect(sameSelectWrap.className).toContain("flex-1");
+    // 不再有占位 span
+    expect(fieldColumn.querySelector('[aria-hidden="true"]')).toBeNull();
     fireEvent.click(within(row).getByText("split"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("uiFontFamily", "");
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("uiFontFamilyCjk", "");

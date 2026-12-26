@@ -167,17 +167,12 @@ export function FontPairSelector({
 
   if (variant === "inline") {
     // 界面字体行：左侧「同一字体 / 分别设置」胶囊固定位置，右侧 320px 字段列；分别设置时
-    // 中文字体 / 英文字体两行下拉（英文字体换行显示）；同一字体时与中文字体同宽（258px）并占位对齐，
-    // 行高保持一致，切换模式时胶囊与下拉框都不跳动。
+    // 中文字体 / 英文字体两行下拉（英文字体换行显示）；同一字体时下拉占满字段列（320px），
+    // 行高随内容收紧、下方不留空白。
     const fieldColumn = split ? (
       <div className="w-full min-w-0 sm:w-80 sm:shrink-0">{splitRows}</div>
     ) : (
-      <div className="flex w-full min-w-0 items-start sm:min-h-[78px] sm:w-80 sm:shrink-0">
-        <div className="flex w-full min-w-0 items-center gap-1.5">
-          <span className="hidden w-14 shrink-0 sm:block" aria-hidden="true" />
-          {sameSelect}
-        </div>
-      </div>
+      <div className="w-full min-w-0 sm:w-80 sm:shrink-0">{sameSelect}</div>
     );
     return (
       <div
