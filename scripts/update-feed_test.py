@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""update-feed.py 脚本侧测例：通道过滤、预发布/草稿标记、API 失败时本地 manifest 资产兜底。"""
+
+import importlib.util
+import json
+import os
+import tempfile
+import unittest
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_file_location("update_feed", os.path.join(_HERE, "update-feed.py"))
+uf = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(uf)
+
+
+class TestChannelFilter(unittest.TestCase):
+    def test_stable_filters_prerelease_and_draft(self):
+        cases = [
+            ({"draft": False, "prerelease": False, "tag_name": "v1.4.7"}, True),
+            ({"draft": False, "prerelease": True, "tag_name": "v1.4.9"}, False),
+            ({"draft": True, "prerelease": False, "tag_name": "v1.4.8"}, False),
+        ]
+        for raw, want in cases:
+            self.assertEqual(uf.release_matches_channel(raw, "stable"), want, raw)
+
+    def test_dev_filters_dev_prerelease(self):
+        self.assertTrue(uf.release_matches_channel(
+            {"draft": False, "prerelease": True, "tag_name": "v1.4.8-dev.46+def5678"}, "dev"))
+        # 稳定正式版不进 dev feed
+        self.assertFalse(uf.release_matches_channel(
+            {"draft": False, "prerelease": False, "tag_name": "v1.4.7"}, "dev"))
+        # 草稿即使是 dev 形态也不收
+        self.assertFalse(uf.release_matches_channel(
+            {"draft": True, "prerelease": True, "tag_name": "v1.4.8-dev.1"}, "dev"))
+
+    def test_snapshot_carries_flags(self):
+        snap = uf.snapshot_release({
+            "tag_name": "v1.4.9", "draft": False, "prerelease": True, "assets": [],
+        })
+        self.assertTrue(snap["prerelease"])
+        self.assertFalse(snap["draft"])
+
+
+class TestFallbackLatestAssets(unittest.TestCase):
+    def test_local_manifest_assets_fill_download_urls(self):
+        manifest = {
+            "channel": "stable",
+            "version": "1.4.7",
+            "commit": "abc1234",
+            "builtAt": "2026-12-26T03:00:00Z",
+            "schemaVersion": 1,
+            "assets": [{
+                "arch": "amd64",
+                "name": "krss-1.4.7-linux-amd64.tar.gz",
+                "size": 10,
+                "sha256": "a" * 64,
+            }],
+        }
+        with tempfile.TemporaryDirectory() as d:
+            manifest_path = os.path.join(d, "manifest.json")
+            with open(manifest_path, "w", encoding="utf-8") as f:
+                json.dump(manifest, f)
+            output = os.path.join(d, "stable.json")
+
+            os.environ.update({
+                "FEED_CHANNEL": "stable",
+                "REPO": "kue02/krss",
+                "TAG": "v1.4.7",
+                "VERSION": "1.4.7",
+                "COMMIT": "abc1234",
+                "BUILT_AT": "2026-12-26T03:00:00Z",
+                "MANIFEST_PATH": manifest_path,
+                "OUTPUT": output,
+            })
+            # API 列表为空（离线/该 tag 未出现）：latest 必须用本地 manifest 资产兜底。
+            orig_fetch = uf.fetch_releases
+            uf.fetch_releases = lambda api, repo, token: []
+            try:
+                self.assertEqual(uf.main(), 0)
+            finally:
+                uf.fetch_releases = orig_fetch
+
+            with open(output, "r", encoding="utf-8") as f:
+                doc = json.load(f)
+
+        latest = doc["latest"]
+        self.assertEqual("v1.4.7", latest["tag"])
+        self.assertFalse(latest["prerelease"])
+        self.assertEqual(1, len(latest["assets"]))
+        self.assertEqual(
+            "https://github.com/kue02/krss/releases/download/v1.4.7/krss-1.4.7-linux-amd64.tar.gz",
+            latest["assets"][0]["url"],
+        )
+        self.assertEqual(manifest["assets"][0]["sha256"], latest["assets"][0]["sha256"])
+
+
+if __name__ == "__main__":
+    unittest.main()

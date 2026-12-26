@@ -282,12 +282,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # 构建时间以打包产物 manifest.json 的 builtAt 为准，避免现场 date 与镜像/包元数据不一致。
+          BUILT_AT="$(python3 -c 'import json,os; p="release-assets/manifest.json"; print(json.load(open(p)).get("builtAt", "") if os.path.exists(p) else "")')"
+          BUILT_AT="${BUILT_AT:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
           FEED_CHANNEL=stable \
           REPO="${{ github.repository }}" \
           TAG="$GITHUB_REF_NAME" \
           VERSION="${{ steps.version.outputs.version }}" \
           COMMIT="${{ github.sha }}" \
-          BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+          BUILT_AT="$BUILT_AT" \
           MANIFEST_PATH="release-assets/manifest.json" \
           NOTES_MD="docs/releases/v${{ steps.version.outputs.version }}.md" \
           OUTPUT="stable.json" \

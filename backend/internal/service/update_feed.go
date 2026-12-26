@@ -30,8 +30,12 @@ type feedRelease struct {
 	PublishedAt   string               `json:"publishedAt"`
 	NotesMarkdown string               `json:"notesMarkdown"`
 	NotesHTML     string               `json:"notesHtml"`
-	Manifest      *selfupdate.Manifest `json:"manifest"`
-	Assets        []feedAsset          `json:"assets"`
+	// Prerelease 预发布标记：stable 通道只允许 false（后端二次校验兜底）。
+	Prerelease bool `json:"prerelease"`
+	// Draft 草稿标记：feed 不应包含草稿，stable 通道二次过滤兜底。
+	Draft   bool                  `json:"draft"`
+	Manifest *selfupdate.Manifest `json:"manifest"`
+	Assets   []feedAsset           `json:"assets"`
 }
 
 // feedAsset feed 里的一个资产快照。
@@ -77,7 +81,12 @@ func (s *updateService) feedCandidates(channel string) []string {
 func (s *updateService) loadFeed(ctx context.Context, channel string) (*feedDocument, error) {
 	var lastErr error
 	for _, rawURL := range s.feedCandidates(channel) {
-		raw, err := s.getURLBytes(ctx, rawURL, "application/json", updateMaxResponseBytes)
+		// SSRF 兜底：出网前先按下载白名单/HTTPS 策略校验 feed 端点，非法地址直接跳过。
+		if err := selfupdate.ValidateDownloadURL(rawURL, s.allowedHosts, s.allowHTTP); err != nil {
+			lastErr = fmt.Errorf("%w: feed url: %v", ErrUpdateCheckFailed, err)
+			continue
+		}
+		raw, err := s.getURLBytes(ctx, rawURL, "application/json", updateMaxResponseBytes, channel)
 		if err != nil {
 			lastErr = err
 			continue
@@ -105,16 +114,31 @@ func (s *updateService) loadFeed(ctx context.Context, channel string) (*feedDocu
 
 // candidateFromFeedRelease 从 feed Release 快照解析自更新候选材料；
 // 没有 manifest（老版本快照）返回 (nil, nil)，与 GitHub 旧 Release 兼容。
-func candidateFromFeedRelease(rel *feedRelease, channel string) (*updateCandidate, error) {
+func (s *updateService) candidateFromFeedRelease(rel *feedRelease, channel string) (*updateCandidate, error) {
 	if rel.Manifest == nil {
 		return nil, nil
 	}
-	m := rel.Manifest
+	// 嵌入 feed 的 manifest 只经过 JSON 反序列化，这里重走 ParseManifest/Validate 做完整 schema 校验。
+	rawManifest, err := json.Marshal(rel.Manifest)
+	if err != nil {
+		return nil, fmt.Errorf("%w: manifest encode: %v", ErrUpdateCheckFailed, err)
+	}
+	m, err := selfupdate.ParseManifest(rawManifest)
+	if err != nil {
+		return nil, fmt.Errorf("%w: manifest: %v", ErrUpdateCheckFailed, err)
+	}
 	if m.Channel != channel {
 		return nil, fmt.Errorf("%w: manifest channel %q does not match %q", ErrUpdateCheckFailed, m.Channel, channel)
 	}
+	// stable 通道双保险：预发布/草稿快照不得作为稳定候选。
+	if channel == updateChannelStable && (rel.Prerelease || rel.Draft) {
+		return nil, fmt.Errorf("%w: release %q is prerelease/draft in stable feed", ErrUpdateCheckFailed, rel.Tag)
+	}
 	urlByName := make(map[string]string, len(rel.Assets))
 	for _, a := range rel.Assets {
+		if err := validateFeedAssetURL(a.URL, s.allowedHosts, s.allowHTTP); err != nil {
+			return nil, fmt.Errorf("%w: asset url: %v", ErrUpdateCheckFailed, err)
+		}
 		urlByName[a.Name] = a.URL
 	}
 	assetURLs := make(map[string]string, len(m.Assets))
@@ -125,6 +149,22 @@ func candidateFromFeedRelease(rel *feedRelease, channel string) (*updateCandidat
 	}
 	// feed 资产下载地址本身就是可直连的 browser_download_url，下载与展示用同一地址。
 	return &updateCandidate{manifest: m, assetURLs: assetURLs, downloadURLs: assetURLs}, nil
+}
+
+// validateFeedAssetURL 校验 feed 资产地址：绝对 URL 按下载白名单/HTTPS 策略过滤；
+// 相对路径不带出内网（由调用方相对 feed 端点解析），空地址放行（展示侧再兜底）。
+func validateFeedAssetURL(raw string, allowedHosts []string, allowHTTP bool) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid asset url %q", raw)
+	}
+	if u.Host == "" {
+		return nil
+	}
+	return selfupdate.ValidateDownloadURL(raw, allowedHosts, allowHTTP)
 }
 
 // feedNotesHTML 优先用 CI 渲染好的 HTML；缺失时把 Markdown 转成安全 HTML（与静态源/dev 一致）。
@@ -187,6 +227,19 @@ func (s *updateService) fetchFeedStable(ctx context.Context) (*UpdateInfo, *upda
 	if len(releases) == 0 && doc.Latest != nil {
 		releases = []feedRelease{*doc.Latest}
 	}
+	// 草稿与预发布不算正式版本：与 GitHub 列表路径同口径二次过滤兜底。
+	published := make([]feedRelease, 0, len(releases))
+	for i := range releases {
+		rel := &releases[i]
+		if rel.Prerelease || rel.Draft {
+			continue
+		}
+		published = append(published, *rel)
+	}
+	releases = published
+	if len(releases) == 0 {
+		return nil, nil, fmt.Errorf("%w: %s", ErrUpdateReleaseNotFound, s.repo)
+	}
 	sort.SliceStable(releases, func(i, j int) bool {
 		return compareVersions(releases[i].Version, releases[j].Version) > 0
 	})
@@ -222,9 +275,6 @@ func (s *updateService) fetchFeedStable(ctx context.Context) (*UpdateInfo, *upda
 		}
 		newer = append(newer, built)
 	}
-	if len(releases) == 0 {
-		return nil, nil, fmt.Errorf("%w: %s", ErrUpdateReleaseNotFound, s.repo)
-	}
 
 	latest := &releases[0]
 	latestVersion := strings.TrimSpace(latest.Version)
@@ -235,7 +285,7 @@ func (s *updateService) fetchFeedStable(ctx context.Context) (*UpdateInfo, *upda
 	if latestName == "" {
 		latestName = latestVersion
 	}
-	cand, err := candidateFromFeedRelease(latest, updateChannelStable)
+	cand, err := s.candidateFromFeedRelease(latest, updateChannelStable)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -245,8 +295,6 @@ func (s *updateService) fetchFeedStable(ctx context.Context) (*UpdateInfo, *upda
 	} else {
 		latestAssets = feedAssetsToUpdateAssets(latest, nil, nil)
 	}
-	// 列表条目补资产（列表里没有单独挂 manifest 时，资产就取 feed 快照本身）。
-	_ = newer
 
 	info := &UpdateInfo{
 		CurrentVersion:   s.currentVersion,
@@ -277,7 +325,7 @@ func (s *updateService) fetchFeedDev(ctx context.Context) (*UpdateInfo, *updateC
 	if rel == nil {
 		return nil, nil, fmt.Errorf("%w: dev feed has no release", ErrUpdateCheckFailed)
 	}
-	cand, err := candidateFromFeedRelease(rel, updateChannelDev)
+	cand, err := s.candidateFromFeedRelease(rel, updateChannelDev)
 	if err != nil {
 		return nil, nil, err
 	}

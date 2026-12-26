@@ -21,6 +21,13 @@ if [[ -z "$token" ]]; then
   exit 1
 fi
 
+# cd 到临时目录之前先把 JSON 路径转成绝对路径并校验存在；否则 cp 入参相对路径在新目录里找不到。
+if [[ ! -f "$json_path" ]]; then
+  echo "feed json not found: $json_path" >&2
+  exit 1
+fi
+json_path="$(cd "$(dirname "$json_path")" && pwd)/$(basename "$json_path")"
+
 work_dir="$(mktemp -d)"
 trap 'rm -rf "$work_dir"' EXIT
 cd "$work_dir"

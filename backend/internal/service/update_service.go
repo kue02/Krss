@@ -398,6 +398,13 @@ func NewUpdateService(clientFactory *network.ClientFactory, opts ...UpdateServic
 			s.allowedHosts = []string{u.Hostname()}
 			s.allowHTTP = u.Scheme == "http"
 		}
+		// 显式 feedURL 覆盖（测试/模拟环境指向桩服务）也要放行其 host，否则 feed 端点被 SSRF 校验拦下。
+		if fu, err := url.Parse(s.feedURL); err == nil && fu.Hostname() != "" {
+			s.allowedHosts = append(s.allowedHosts, fu.Hostname())
+			if fu.Scheme == "http" {
+				s.allowHTTP = true
+			}
+		}
 	default:
 		s.allowedHosts = []string{
 			githubDownloadHost,
@@ -648,7 +655,9 @@ func (s *updateService) fetch(ctx context.Context) (*UpdateInfo, error) {
 			}
 		}
 		// 3) API 也不可用 → 非 API 兜底（不经过 api.github.com）。
-		if err != nil && s.nonAPIEnabled && !simulatedGitHub {
+		// nonAPIBase 被测试桩显式覆盖时同样放行，便于在桩环境验证兜底链。
+		nonAPIStubOverride := s.nonAPIBase != "" && s.nonAPIBase != "https://github.com"
+		if err != nil && s.nonAPIEnabled && (!simulatedGitHub || nonAPIStubOverride) {
 			info, cand, err = s.fetchNonAPI(ctx, channel)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"html"
@@ -151,8 +152,9 @@ func (s *updateService) clientFor(ctx context.Context) (*http.Client, error) {
 }
 
 // getURLBytes 请求一个 JSON/文本接口：统一处理状态码、响应上限与超时。
-// 状态码 403/429 → ErrUpdateRateLimited；404 → ErrUpdateReleaseNotFound；其它非 200 → ErrUpdateCheckFailed。
-func (s *updateService) getURLBytes(ctx context.Context, rawURL, accept string, maxBytes int64) ([]byte, error) {
+// 状态码 403/429 → ErrUpdateRateLimited（并落持久化冷却，与 fetchAPIList 同口径）；
+// 404 → ErrUpdateReleaseNotFound；其它非 200 → ErrUpdateCheckFailed。
+func (s *updateService) getURLBytes(ctx context.Context, rawURL, accept string, maxBytes int64, channel string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUpdateCheckFailed, err)
@@ -175,10 +177,16 @@ func (s *updateService) getURLBytes(ctx context.Context, rawURL, accept string, 
 	case http.StatusOK:
 	case http.StatusForbidden, http.StatusTooManyRequests:
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		resetAt := rateLimitResetAt(resp.Header, s.now())
+		cooldownUntil := resetAt
+		if cooldownUntil.IsZero() {
+			cooldownUntil = s.now().Add(updateFailureCacheTTL)
+		}
+		s.stateStore.saveCooldown(channel, cooldownUntil, resetAt)
 		return nil, &UpdateRateLimitedError{
 			StatusCode: resp.StatusCode,
 			Body:       strings.TrimSpace(string(body)),
-			ResetAt:    rateLimitResetAt(resp.Header, s.now()),
+			ResetAt:    resetAt,
 		}
 	case http.StatusNotFound:
 		return nil, fmt.Errorf("%w: %s", ErrUpdateReleaseNotFound, rawURL)
@@ -370,10 +378,12 @@ func (s *updateService) fetchGitHubStable(ctx context.Context) (*UpdateInfo, *up
 		logger.Warn("update manifest unavailable", "module", "service", "action", "check", "resource", "update", "result", "failed", "error", err)
 		cand = nil
 	}
-	if cand != nil {
-		cand.etag = etag
-		cand.lastBody = string(raw)
+	// 即使这版没有 manifest，也要把 API 列表的 ETag/原始 body 持久化，供下次 304 回放。
+	if cand == nil {
+		cand = &updateCandidate{}
 	}
+	cand.etag = etag
+	cand.lastBody = string(raw)
 	s.decorateInfo(ctx, info, updateChannelStable, cand, latestTag)
 	return info, cand, nil
 }
@@ -399,11 +409,13 @@ func (s *updateService) fetchGitHubDev(ctx context.Context) (*UpdateInfo, *updat
 	if err != nil {
 		return nil, nil, err
 	}
-	if cand != nil {
-		cand.etag = listEtag
-		cand.lastBody = listBody
+	// 即使这版没有 manifest，也要把 API 列表的 ETag/原始 body 持久化，供下次 304 回放。
+	if cand == nil {
+		cand = &updateCandidate{}
 	}
-	if cand == nil || cand.manifest == nil {
+	cand.etag = listEtag
+	cand.lastBody = listBody
+	if cand.manifest == nil {
 		return nil, nil, fmt.Errorf("%w: dev release has no manifest.json", ErrUpdateCheckFailed)
 	}
 	m := cand.manifest
@@ -474,7 +486,7 @@ func (s *updateService) latestDevPrerelease(ctx context.Context) (*githubRelease
 // legacyDevelopRelease 读旧版固定 tag develop 的滚动 prerelease（兼容过渡期）。
 func (s *updateService) legacyDevelopRelease(ctx context.Context) (*githubRelease, error) {
 	endpoint := fmt.Sprintf("%s/repos/%s/releases/tags/develop", s.apiBase, s.repo)
-	raw, err := s.getURLBytes(ctx, endpoint, "application/vnd.github+json", updateMaxResponseBytes)
+	raw, err := s.getURLBytes(ctx, endpoint, "application/vnd.github+json", updateMaxResponseBytes, updateChannelDev)
 	if err != nil {
 		return nil, err
 	}
@@ -489,7 +501,7 @@ func (s *updateService) legacyDevelopRelease(ctx context.Context) (*githubReleas
 // 本地模拟（python3 -m http.server）与自建镜像源都用这条路径。
 func (s *updateService) fetchStatic(ctx context.Context, channel string) (*UpdateInfo, *updateCandidate, error) {
 	manifestURL := fmt.Sprintf("%s/%s/manifest.json", s.baseURL, channel)
-	raw, err := s.getURLBytes(ctx, manifestURL, "application/json", updateManifestMaxBytes)
+	raw, err := s.getURLBytes(ctx, manifestURL, "application/json", updateManifestMaxBytes, channel)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -545,40 +557,15 @@ func (s *updateService) fetchStatic(ctx context.Context, channel string) (*Updat
 }
 
 // fetchNonAPI feed 与 GitHub API 都失败后的非 API 兜底：不经过 api.github.com，
-// 走 github.com/<repo>/releases/latest 的 302 拿最新 tag，再从 releases/download/<tag>/manifest.json
-// 取包元数据。dev 通道暂未实现 atom 解析（取舍见设计稿 §9）。
+// 走 github.com/<repo>/releases/latest 的 302 拿最新 tag（stable），或解析 releases.atom
+// 找最新 dev 预发布（dev），再从 releases/download/<tag>/manifest.json 取包元数据。
 func (s *updateService) fetchNonAPI(ctx context.Context, channel string) (*UpdateInfo, *updateCandidate, error) {
-	if channel == updateChannelDev {
-		return nil, nil, fmt.Errorf("%w: non-api fallback unavailable for dev channel", ErrUpdateCheckFailed)
-	}
-	latestURL := fmt.Sprintf("%s/%s/releases/latest", s.nonAPIBase, s.repo)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %v", ErrUpdateCheckFailed, err)
-	}
-	req.Header.Set("User-Agent", config.KrssUserAgent)
-	client, err := s.clientFor(ctx)
+	tag, err := s.resolveLatestTagNonAPI(ctx, channel)
 	if err != nil {
 		return nil, nil, err
 	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %v", ErrUpdateCheckFailed, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil, fmt.Errorf("%w: %s", ErrUpdateReleaseNotFound, s.repo)
-	}
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, nil, fmt.Errorf("%w: github status %d: %s", ErrUpdateCheckFailed, resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	tag := tagFromReleasesURL(resp.Request.URL.String())
-	if tag == "" {
-		return nil, nil, fmt.Errorf("%w: cannot resolve latest tag from %s", ErrUpdateCheckFailed, resp.Request.URL.String())
-	}
 	manifestURL := fmt.Sprintf("%s/%s/releases/download/%s/manifest.json", s.nonAPIBase, s.repo, tag)
-	raw, err := s.getURLBytes(ctx, manifestURL, "application/octet-stream", updateManifestMaxBytes)
+	raw, err := s.getURLBytes(ctx, manifestURL, "application/octet-stream", updateManifestMaxBytes, channel)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -620,6 +607,101 @@ func (s *updateService) fetchNonAPI(ctx context.Context, channel string) (*Updat
 	}
 	s.decorateInfo(ctx, info, channel, cand, m.Version)
 	return info, cand, nil
+}
+
+// resolveLatestTagNonAPI 非 API 路径下解析目标 tag：stable 走 releases/latest 的 302；
+// dev 通道解析 releases.atom 找最新版本化 dev 预发布。
+func (s *updateService) resolveLatestTagNonAPI(ctx context.Context, channel string) (string, error) {
+	if channel == updateChannelDev {
+		return s.latestDevPrereleaseFromAtom(ctx)
+	}
+	latestURL := fmt.Sprintf("%s/%s/releases/latest", s.nonAPIBase, s.repo)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrUpdateCheckFailed, err)
+	}
+	req.Header.Set("User-Agent", config.KrssUserAgent)
+	client, err := s.clientFor(ctx)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrUpdateCheckFailed, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return "", fmt.Errorf("%w: %s", ErrUpdateReleaseNotFound, s.repo)
+	}
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		resetAt := rateLimitResetAt(resp.Header, s.now())
+		cooldownUntil := resetAt
+		if cooldownUntil.IsZero() {
+			cooldownUntil = s.now().Add(updateFailureCacheTTL)
+		}
+		s.stateStore.saveCooldown(channel, cooldownUntil, resetAt)
+		return "", &UpdateRateLimitedError{
+			StatusCode: resp.StatusCode,
+			Body:       strings.TrimSpace(string(body)),
+			ResetAt:    resetAt,
+		}
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return "", fmt.Errorf("%w: github status %d: %s", ErrUpdateCheckFailed, resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	tag := tagFromReleasesURL(resp.Request.URL.String())
+	if tag == "" {
+		return "", fmt.Errorf("%w: cannot resolve latest tag from %s", ErrUpdateCheckFailed, resp.Request.URL.String())
+	}
+	return tag, nil
+}
+
+// atomEntry / atomLink 是 GitHub releases.atom 的最小解析结构。
+type atomEntry struct {
+	Title string    `xml:"title"`
+	Links []atomLink `xml:"link"`
+}
+
+type atomLink struct {
+	Rel  string `xml:"rel,attr"`
+	Href string `xml:"href,attr"`
+}
+
+// latestDevPrereleaseFromAtom 解析 releases.atom，挑符合 dev 预发布 tag 形态的最新一条。
+func (s *updateService) latestDevPrereleaseFromAtom(ctx context.Context) (string, error) {
+	atomURL := fmt.Sprintf("%s/%s/releases.atom", s.nonAPIBase, s.repo)
+	raw, err := s.getURLBytes(ctx, atomURL, "application/atom+xml", updateMaxResponseBytes, updateChannelDev)
+	if err != nil {
+		return "", err
+	}
+	var feed struct {
+		Entries []atomEntry `xml:"entry"`
+	}
+	if err := xml.Unmarshal(raw, &feed); err != nil {
+		return "", fmt.Errorf("%w: decode atom: %v", ErrUpdateCheckFailed, err)
+	}
+	best := ""
+	for _, e := range feed.Entries {
+		tag := ""
+		for _, l := range e.Links {
+			if t := tagFromReleasesURL(l.Href); t != "" {
+				tag = t
+				break
+			}
+		}
+		if !devPrereleaseTagRE.MatchString(tag) {
+			continue
+		}
+		if best == "" || selfupdate.CompareVersions(tag, best) > 0 {
+			best = tag
+		}
+	}
+	if best == "" {
+		return "", fmt.Errorf("%w: no dev prerelease in atom", ErrUpdateReleaseNotFound)
+	}
+	return best, nil
 }
 
 // tagFromReleasesURL 从 /owner/repo/releases/tag/<tag> 路径里取 tag。
@@ -664,7 +746,7 @@ func (s *updateService) candidateFromGitHubRelease(ctx context.Context, rel gith
 	if err := selfupdate.ValidateDownloadURL(manifestURL, s.allowedHosts, s.allowHTTP); err != nil {
 		return nil, fmt.Errorf("%w: manifest url: %v", ErrUpdateCheckFailed, err)
 	}
-	raw, err := s.getURLBytes(ctx, manifestURL, "application/octet-stream", updateManifestMaxBytes)
+	raw, err := s.getURLBytes(ctx, manifestURL, "application/octet-stream", updateManifestMaxBytes, channel)
 	if err != nil {
 		return nil, err
 	}

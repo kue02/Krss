@@ -1,0 +1,245 @@
+package service_test
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"krss/backend/internal/db"
+	"krss/backend/internal/service"
+	"krss/backend/pkg/network"
+)
+
+const nonAPIRepoPath = "kue02/Krss"
+
+// TestUpdateService_Check_NonAPIStableFallback：API 列表 404 后，非 API 兜底走 releases/latest 302 + manifest。
+func TestUpdateService_Check_NonAPIStableFallback(t *testing.T) {
+	dataDir := t.TempDir()
+	version := "1.4.7"
+	tag := "v" + version
+	assetName := "krss-1.4.7-linux-" + runtime.GOARCH + ".tar.gz"
+	pkg := buildUpdateTarball(t, fakeUpdateBinary(version, "nonapi1", "2026-12-25T10:00:00Z", "stable", db.SchemaVersion))
+	manifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: version, commit: "nonapi1",
+		builtAt: "2026-12-25T10:00:00Z", schema: db.SchemaVersion,
+		assetName: assetName, pkg: pkg,
+	})
+
+	var apiHits, webHits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/releases"):
+			atomic.AddInt32(&apiHits, 1)
+			http.NotFound(w, r)
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/latest":
+			atomic.AddInt32(&webHits, 1)
+			http.Redirect(w, r, "/"+nonAPIRepoPath+"/releases/tag/"+tag, http.StatusFound)
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/tag/"+tag:
+			w.WriteHeader(http.StatusOK)
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/download/"+tag+"/manifest.json":
+			_, _ = w.Write(manifest)
+		case strings.HasSuffix(r.URL.Path, assetName):
+			_, _ = w.Write(pkg)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateAPIBase(srv.URL),
+		service.WithUpdateNonAPIEnabled(true),
+		service.WithUpdateNonAPIBase(srv.URL),
+		service.WithUpdateDataDir(dataDir),
+		service.WithUpdateSettingsRepo(newSettingsRepoStub()),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion("1.4.6"),
+		service.WithUpdateCurrentBuild("old0001", "2026-12-01T00:00:00Z", "stable"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "stable", info.Channel)
+	require.Equal(t, version, info.LatestVersion)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, int32(1), atomic.LoadInt32(&webHits), "非 API 兜底应命中 web 源")
+	require.Greater(t, atomic.LoadInt32(&apiHits), int32(0))
+}
+
+// TestUpdateService_Check_NonAPIDevAtomFallback：dev 通道非 API 兜底解析 releases.atom 找最新 dev 预发布。
+func TestUpdateService_Check_NonAPIDevAtomFallback(t *testing.T) {
+	dataDir := t.TempDir()
+	version := "1.4.8-dev.46+def5678"
+	tag := "v" + version
+	assetName := "krss-" + version + "-linux-" + runtime.GOARCH + ".tar.gz"
+	pkg := buildUpdateTarball(t, fakeUpdateBinary(version, "def5678", "2026-12-26T03:00:00Z", "dev", db.SchemaVersion))
+	manifest := staticManifest(t, staticManifestOpts{
+		channel: "dev", version: version, commit: "def5678",
+		builtAt: "2026-12-26T03:00:00Z", schema: db.SchemaVersion,
+		assetName: assetName, pkg: pkg,
+	})
+
+	atom := `<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <title>v1.4.8-dev.45+abc1234</title>
+    <link rel="alternate" href="/` + nonAPIRepoPath + `/releases/tag/v1.4.8-dev.45+abc1234"/>
+  </entry>
+  <entry>
+    <title>develop</title>
+    <link rel="alternate" href="/` + nonAPIRepoPath + `/releases/tag/develop"/>
+  </entry>
+  <entry>
+    <title>v1.4.8-dev.46+def5678</title>
+    <link rel="alternate" href="/` + nonAPIRepoPath + `/releases/tag/` + tag + `"/>
+  </entry>
+</feed>`
+
+	var apiHits, atomHits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/releases"):
+			atomic.AddInt32(&apiHits, 1)
+			http.NotFound(w, r)
+		case strings.HasSuffix(r.URL.Path, "/releases.atom"):
+			atomic.AddInt32(&atomHits, 1)
+			_, _ = w.Write([]byte(atom))
+		case r.URL.Path == "/"+nonAPIRepoPath+"/releases/download/"+tag+"/manifest.json":
+			_, _ = w.Write(manifest)
+		case strings.HasSuffix(r.URL.Path, assetName):
+			_, _ = w.Write(pkg)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateAPIBase(srv.URL),
+		service.WithUpdateNonAPIEnabled(true),
+		service.WithUpdateNonAPIBase(srv.URL),
+		service.WithUpdateDataDir(dataDir),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion("1.4.6"),
+		service.WithUpdateCurrentBuild("old0001", "2026-12-01T00:00:00Z", "stable"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "dev", info.Channel)
+	require.Equal(t, version, info.LatestVersion)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, int32(1), atomic.LoadInt32(&atomHits), "dev 非 API 兜底应解析 atom")
+	require.Greater(t, atomic.LoadInt32(&apiHits), int32(0))
+}
+
+// TestUpdateService_NonAPI_429PersistsCooldown：非 API 路径 403/429 也要落持久化冷却，冷却期内 0 出网。
+func TestUpdateService_NonAPI_429PersistsCooldown(t *testing.T) {
+	dataDir := t.TempDir()
+	var apiHits, webHits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/releases"):
+			atomic.AddInt32(&apiHits, 1)
+			http.NotFound(w, r)
+		default:
+			atomic.AddInt32(&webHits, 1)
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"message":"secondary rate limit"}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	newSvc := func() service.UpdateService {
+		return service.NewUpdateService(
+			network.NewClientFactoryForTest(srv.Client()),
+			service.WithUpdateAPIBase(srv.URL),
+			service.WithUpdateNonAPIEnabled(true),
+			service.WithUpdateNonAPIBase(srv.URL),
+			service.WithUpdateDataDir(dataDir),
+			service.WithUpdateSettingsRepo(newSettingsRepoStub()),
+			service.WithUpdateMode("managed"),
+			service.WithUpdateArch(runtime.GOARCH),
+			service.WithUpdateCurrentVersion("1.4.6"),
+			service.WithUpdateCurrentBuild("old0001", "2026-12-01T00:00:00Z", "stable"),
+		)
+	}
+
+	_, err := newSvc().Check(context.Background())
+	require.Error(t, err)
+	require.ErrorIs(t, err, service.ErrUpdateRateLimited)
+	firstWebHits := atomic.LoadInt32(&webHits)
+
+	// 新实例（模拟重启）：冷却期内绝不再出网。
+	_, err = newSvc().Check(context.Background())
+	require.Error(t, err)
+	require.ErrorIs(t, err, service.ErrUpdateRateLimited)
+	require.Equal(t, firstWebHits, atomic.LoadInt32(&webHits), "冷却期内非 API 路径不得再次出网")
+	require.Greater(t, atomic.LoadInt32(&apiHits), int32(0))
+}
+
+// TestUpdateService_Cooldown_ExpiresAfterRestart：冷却截止时间过后，新实例必须重新出网。
+func TestUpdateService_Cooldown_ExpiresAfterRestart(t *testing.T) {
+	dataDir := t.TempDir()
+	reset := time.Now().UTC().Add(20 * time.Minute).Truncate(time.Second)
+	var webHits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&webHits, 1)
+		w.Header().Set("X-RateLimit-Reset", formatUnix(reset))
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"limited"}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	now := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+	newSvc := func() service.UpdateService {
+		return service.NewUpdateService(
+			network.NewClientFactoryForTest(srv.Client()),
+			service.WithUpdateAPIBase(srv.URL),
+			service.WithUpdateDataDir(dataDir),
+			service.WithUpdateSettingsRepo(newSettingsRepoStub()),
+			service.WithUpdateMode("managed"),
+			service.WithUpdateArch(runtime.GOARCH),
+			service.WithUpdateCurrentVersion("1.4.6"),
+			service.WithUpdateCurrentBuild("old0001", "2026-12-01T00:00:00Z", "stable"),
+			service.WithUpdateNow(func() time.Time { return now }),
+		)
+	}
+
+	_, err := newSvc().Check(context.Background())
+	require.Error(t, err)
+	require.ErrorIs(t, err, service.ErrUpdateRateLimited)
+
+	// 冷却期内：0 出网。
+	_, err = newSvc().Check(context.Background())
+	require.Error(t, err)
+	require.ErrorIs(t, err, service.ErrUpdateRateLimited)
+	require.Equal(t, int32(1), atomic.LoadInt32(&webHits))
+
+	// 时间走到冷却截止之后：新实例应重新尝试。
+	now = reset.Add(time.Second)
+	_, err = newSvc().Check(context.Background())
+	require.Error(t, err)
+	require.ErrorIs(t, err, service.ErrUpdateRateLimited)
+	require.Equal(t, int32(2), atomic.LoadInt32(&webHits), "冷却过期后必须重新出网")
+}
+
+func formatUnix(t time.Time) string {
+	return fmt.Sprintf("%d", t.Unix())
+}

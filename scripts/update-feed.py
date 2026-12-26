@@ -29,6 +29,9 @@ ARCH_RE = re.compile(
     r"^krss-.+-(linux|windows|darwin)-(amd64|arm64|armhf|x86_64|x86)\.tar\.gz$"
 )
 
+# 版本化开发版 prerelease 的 tag 形态：v1.4.8-dev.45+56e15c1（v 前缀可有可无）。
+DEV_TAG_RE = re.compile(r"^v?\d+\.\d+\.\d+-dev\.\d+(\+[0-9A-Za-z.-]+)?$")
+
 
 def env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
@@ -38,6 +41,15 @@ def version_from_tag(tag: str) -> str:
     if tag.startswith("v"):
         return tag[1:]
     return tag
+
+
+def release_matches_channel(raw: dict, channel: str) -> bool:
+    """按通道过滤：stable 只收正式版（非草稿、非预发布）；dev 只收 -dev 预发布。"""
+    if raw.get("draft"):
+        return False
+    if channel == "dev":
+        return bool(DEV_TAG_RE.match(raw.get("tag_name", ""))) and bool(raw.get("prerelease"))
+    return not bool(raw.get("prerelease"))
 
 
 def fetch_releases(api: str, repo: str, token: str) -> list:
@@ -76,6 +88,8 @@ def snapshot_release(raw: dict) -> dict:
         "publishedAt": raw.get("published_at", ""),
         "notesMarkdown": raw.get("body") or "",
         "notesHtml": raw.get("body_html") or "",
+        "prerelease": bool(raw.get("prerelease")),
+        "draft": bool(raw.get("draft")),
         "manifest": None,
         "assets": assets,
     }
@@ -107,6 +121,8 @@ def main() -> int:
     try:
         raw_list = fetch_releases(api, repo, token)
         for raw in raw_list:
+            if not release_matches_channel(raw, channel):
+                continue
             snap = snapshot_release(raw)
             releases.append(snap)
             if tag and snap["tag"] == tag:
@@ -115,7 +131,18 @@ def main() -> int:
         print(f"warn: fetch releases from API failed: {exc}", file=sys.stderr)
 
     if latest is None:
-        # API 不可用 / 该 tag 还没出现在列表里：用本地材料补一个 latest。
+        # API 不可用 / 该 tag 还没出现在列表里：用本地材料补一个 latest；
+        # 资产地址按 releases/download/<tag>/<name> 拼出来，保证下游 Apply 有包可下。
+        fallback_assets = []
+        if local_manifest is not None:
+            for a in local_manifest.get("assets") or []:
+                fallback_assets.append({
+                    "name": a.get("name", ""),
+                    "url": f"https://github.com/{repo}/releases/download/{tag}/{a.get('name', '')}",
+                    "size": a.get("size", 0),
+                    "arch": a.get("arch", ""),
+                    "sha256": a.get("sha256", ""),
+                })
         latest = {
             "tag": tag,
             "version": version,
@@ -124,8 +151,10 @@ def main() -> int:
             "publishedAt": built_at,
             "notesMarkdown": "",
             "notesHtml": "",
+            "prerelease": channel == "dev",
+            "draft": False,
             "manifest": local_manifest,
-            "assets": [],
+            "assets": fallback_assets,
         }
         if notes_md and os.path.isfile(notes_md):
             with open(notes_md, "r", encoding="utf-8") as f:
