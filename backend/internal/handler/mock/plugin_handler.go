@@ -349,6 +349,45 @@ func (mr *MockpluginLoginActionsServiceMockRecorder) LoginActions(ctx any) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LoginActions", reflect.TypeOf((*MockpluginLoginActionsService)(nil).LoginActions), ctx)
 }
 
+// MockpluginOriginalSiteMatchService is a mock of pluginOriginalSiteMatchService interface.
+type MockpluginOriginalSiteMatchService struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginOriginalSiteMatchServiceMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginOriginalSiteMatchServiceMockRecorder is the mock recorder for MockpluginOriginalSiteMatchService.
+type MockpluginOriginalSiteMatchServiceMockRecorder struct {
+	mock *MockpluginOriginalSiteMatchService
+}
+
+// NewMockpluginOriginalSiteMatchService creates a new mock instance.
+func NewMockpluginOriginalSiteMatchService(ctrl *gomock.Controller) *MockpluginOriginalSiteMatchService {
+	mock := &MockpluginOriginalSiteMatchService{ctrl: ctrl}
+	mock.recorder = &MockpluginOriginalSiteMatchServiceMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginOriginalSiteMatchService) EXPECT() *MockpluginOriginalSiteMatchServiceMockRecorder {
+	return m.recorder
+}
+
+// OriginalSiteMatch mocks base method.
+func (m *MockpluginOriginalSiteMatchService) OriginalSiteMatch(ctx context.Context, rawURL string) (string, bool) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "OriginalSiteMatch", ctx, rawURL)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(bool)
+	return ret0, ret1
+}
+
+// OriginalSiteMatch indicates an expected call of OriginalSiteMatch.
+func (mr *MockpluginOriginalSiteMatchServiceMockRecorder) OriginalSiteMatch(ctx, rawURL any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "OriginalSiteMatch", reflect.TypeOf((*MockpluginOriginalSiteMatchService)(nil).OriginalSiteMatch), ctx, rawURL)
+}
+
 // MockpluginMarket is a mock of pluginMarket interface.
 type MockpluginMarket struct {
 	ctrl     *gomock.Controller

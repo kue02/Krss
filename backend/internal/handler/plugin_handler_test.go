@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -673,5 +674,72 @@ func TestPluginHandler_ListLoginActions_Unavailable(t *testing.T) {
 
 	c, rec := newPluginTestContext(http.MethodGet, "/api/plugins/login-actions", nil)
 	require.NoError(t, h.ListLoginActions(c))
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+}
+
+// originalSiteMatchPluginService 给 ListOriginalSiteMatch 用的可选接口适配器（其余方法走 mock 基类）。
+type originalSiteMatchPluginService struct {
+	*mock.MockPluginService
+	pluginID string
+	matched  bool
+}
+
+func (s *originalSiteMatchPluginService) OriginalSiteMatch(context.Context, string) (string, bool) {
+	return s.pluginID, s.matched
+}
+
+// TestPluginHandler_ListOriginalSiteMatch_Hit 200：命中插件，下发 matched=true 与 pluginId。
+func TestPluginHandler_ListOriginalSiteMatch_Hit(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	svc := &originalSiteMatchPluginService{
+		MockPluginService: mock.NewMockPluginService(ctrl),
+		pluginID:          "wechatread",
+		matched:           true,
+	}
+	h := handler.NewPluginHandler(svc)
+
+	target := "/api/plugins/original-site?url=" + url.QueryEscape("https://mp.weixin.qq.com/s/abc?__biz=xyz")
+	c, rec := newPluginTestContext(http.MethodGet, target, nil)
+	require.NoError(t, h.ListOriginalSiteMatch(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var resp struct {
+		Matched  bool   `json:"matched"`
+		PluginID string `json:"pluginId"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.True(t, resp.Matched)
+	require.Equal(t, "wechatread", resp.PluginID)
+}
+
+// TestPluginHandler_ListOriginalSiteMatch_Miss 200：未命中下发 matched=false，不带 pluginId。
+func TestPluginHandler_ListOriginalSiteMatch_Miss(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	svc := &originalSiteMatchPluginService{
+		MockPluginService: mock.NewMockPluginService(ctrl),
+		matched:           false,
+	}
+	h := handler.NewPluginHandler(svc)
+
+	target := "/api/plugins/original-site?url=" + url.QueryEscape("https://example.com/post/1")
+	c, rec := newPluginTestContext(http.MethodGet, target, nil)
+	require.NoError(t, h.ListOriginalSiteMatch(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"matched":false`)
+	require.NotContains(t, rec.Body.String(), "pluginId")
+}
+
+// TestPluginHandler_ListOriginalSiteMatch_Unavailable 服务不实现可选接口时 503。
+func TestPluginHandler_ListOriginalSiteMatch_Unavailable(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	svc := mock.NewMockPluginService(ctrl) // 未实现 OriginalSiteMatcher 可选接口
+	h := handler.NewPluginHandler(svc)
+
+	target := "/api/plugins/original-site?url=" + url.QueryEscape("https://example.com/post/1")
+	c, rec := newPluginTestContext(http.MethodGet, target, nil)
+	require.NoError(t, h.ListOriginalSiteMatch(c))
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
 }

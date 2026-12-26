@@ -261,8 +261,29 @@ export function fetchPluginLoginActions(): Promise<PluginLoginAction[]> {
   );
 }
 
-export function fetchPluginAreas(): Promise<PluginAreasResult> {
-  return request<{
+/** 原文站点接管发现的下发形状（GET /api/plugins/original-site）。 */
+export interface OriginalSiteMatch {
+  matched: boolean;
+  pluginId?: string;
+}
+
+/**
+ * 查询该条目原文是否由已启用插件的 `OriginalSiteRenderer` 接管。
+ *
+ * 命中 → 前端 iframe 走同源 `/api/entries/:id/original-site`；未命中 / 接口失败 / 未回包 →
+ * 回退直接嵌原 URL。宿主零域名硬编码，接哪些站点完全由插件声明决定。
+ */
+export function fetchOriginalSiteMatch(url: string): Promise<OriginalSiteMatch> {
+  const query = new URLSearchParams({ url });
+  return request<{ matched?: boolean; pluginId?: string }>(
+    `/api/plugins/original-site?${query.toString()}`,
+  ).then((data) => ({
+    matched: Boolean(data?.matched),
+    pluginId: data?.pluginId || undefined,
+  }));
+}
+
+export function fetchPluginAreas(): Promise<PluginAreasResult> {  return request<{
     areas?: unknown;
     i18n?: unknown;
     capabilities?: unknown;

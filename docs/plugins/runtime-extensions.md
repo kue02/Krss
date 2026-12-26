@@ -1,4 +1,4 @@
-# 运行时扩展：异步任务 / Provider 注册表 / 流水线（P4-3 / P4-4 / P4-5）
+# 运行时扩展：异步任务 / Provider 注册表 / 流水线 / 地址改写 hook / 原文站点接管（P4-3 / P4-4 / P4-5）
 
 本文描述插件系统在「处理流水线」「Provider 选择」「后台任务」三类运行时扩展点上的宿主侧契约。
 内置轨与外部 HTTP 轨同形：同一组可选接口，外部轨方法体走 Unix socket RPC。
@@ -242,3 +242,13 @@ Go 侧实现对齐通用 `plugin.Action` + `plugin.Invoker`：从 `req.Params["u
 - 宿主前端通用 hook 位于 `frontend/src/plugins/useFeedUrlRewrite.ts`；添加订阅链路
   （预览 / 订阅）统一经它改写，不再读取 `rsshub` 插件 id 或 `base_url` / `access_key` 设置键。
 
+## 5. 查看原文站点接管（OriginalSiteRenderer）
+
+实现 `OriginalSiteRenderer`（`MatchOriginalSite` / `RenderOriginalSite`）的插件，可把禁止被 iframe 内嵌的站点（如微信公众号）转成 Krss 同源托管的可内嵌页面。宿主侧的接管发现是通用的，不按具体站点硬编码：
+
+- 前端在阅读页加载条目时，向 `GET /api/plugins/original-site?url=<encoded>` 询问该条目原文是否由已启用插件接管；
+- 后端按注册表顺序遍历已启用、实现了 `OriginalSiteRenderer` 的插件，首个 `MatchOriginalSite(ctx, parsedURL)` 命中者即接管；空 / 非法 URL、无命中、插件调用异常一律返回 `matched:false`，不报错；
+- 响应形状：`{ "matched": true, "pluginId": "<id>" }` 或 `{ "matched": false }`；
+- 命中后前端「查看原文」iframe 走同源代理入口 `GET /api/entries/:id/original-site`（由命中插件 `RenderOriginalSite` 渲染）；未命中 / 接口失败 / 未回包则回退直接嵌原 URL，阅读不被这个查询阻塞。
+
+宿主不枚举微信 / B 站等站点，接哪些站点完全由插件声明决定；`replaces` 门禁当前尚未接入这条链路（见 manifest.md 的「门禁覆盖范围」）。
