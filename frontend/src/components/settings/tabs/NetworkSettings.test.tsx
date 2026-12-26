@@ -194,12 +194,13 @@ describe("NetworkSettings · 智能代理记忆", () => {
 });
 
 describe("NetworkSettings · 代理配置折叠", () => {
-  it("默认收起：摘要显示类型 / 地址 / 已保存，编辑区未展开", async () => {
+  it("默认收起：标题 + 类型 / 地址 / 已保存摘要同行，编辑区未展开", async () => {
     renderSettings();
     const head = await screen.findByRole("button", {
       name: /HTTP · 127\.0\.0\.1:7890 · settings\.saved/,
     });
     expect(head.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByText("settings.proxy_config_title")).toBeTruthy();
     expect(screen.queryByLabelText("settings.proxy_host")).toBeNull();
   });
 
@@ -213,6 +214,38 @@ describe("NetworkSettings · 代理配置折叠", () => {
       name: /HTTP · 127\.0\.0\.1:7890/,
     });
     expect(head.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("展开后按行分隔：类型分段、主机·端口同行、认证同行用户名 / 密码", async () => {
+    renderSettings();
+    const head = await screen.findByRole("button", {
+      name: /HTTP · 127\.0\.0\.1:7890/,
+    });
+    fireEvent.click(head);
+
+    // 主机 / 端口：同一行两个输入框
+    expect(screen.getByText("settings.proxy_host_port")).toBeTruthy();
+    const host = (await screen.findByLabelText(
+      "settings.proxy_host",
+    )) as HTMLInputElement;
+    const port = screen.getByLabelText(
+      "settings.proxy_port",
+    ) as HTMLInputElement;
+    expect(host.closest(".flex")).toContain(port);
+
+    // 认证（可选）：用户名 / 密码同一行，独立分组标题已去掉
+    expect(screen.getByText("settings.proxy_auth")).toBeTruthy();
+    const username = screen.getByLabelText(
+      "settings.proxy_username",
+    ) as HTMLInputElement;
+    const password = screen.getByLabelText(
+      "settings.proxy_password",
+    ) as HTMLInputElement;
+    expect(username.closest(".flex")).toContain(password);
+
+    // 底部右对齐：测试连接（描边）+ 保存（深色主按钮）
+    expect(buttonByName("settings.proxy_test")).toBeTruthy();
+    expect(buttonByName("settings.save")).toBeTruthy();
   });
 
   it("展开编辑、收起再展开保留未保存改动，保存后回到已保存", async () => {
@@ -230,13 +263,11 @@ describe("NetworkSettings · 代理配置折叠", () => {
       name: /10\.0\.0\.2:7890 · settings\.proxy_config_summary_unsaved/,
     });
 
-    // 收起（点编辑区里的明确收起按钮）
-    const collapseButtons = screen.getAllByRole("button", {
+    // 收起（点右侧「收起」按钮）
+    const collapseButton = await screen.findByRole("button", {
       name: "settings.proxy_collapse",
     });
-    fireEvent.click(
-      collapseButtons[collapseButtons.length - 1] as HTMLElement,
-    );
+    fireEvent.click(collapseButton);
     expect(screen.queryByLabelText("settings.proxy_host")).toBeNull();
 
     // 再展开，草稿仍在
@@ -286,5 +317,28 @@ describe("NetworkSettings · 代理配置折叠", () => {
     expect(head.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(head);
     expect(await screen.findByLabelText("settings.proxy_host")).toBeTruthy();
+  });
+
+  it("390px 窄屏下展开后输入框与按钮仍在同一卡片内", async () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      value: 390,
+    });
+    try {
+      renderSettings();
+      const head = await screen.findByRole("button", {
+        name: /HTTP · 127\.0\.0\.1:7890/,
+      });
+      fireEvent.click(head);
+      expect(await screen.findByLabelText("settings.proxy_host")).toBeTruthy();
+      expect(buttonByName("settings.proxy_test")).toBeTruthy();
+      expect(buttonByName("settings.save")).toBeTruthy();
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        value: originalWidth,
+      });
+    }
   });
 });

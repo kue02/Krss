@@ -20,12 +20,11 @@ import type { ProxyDomainMemoryItem } from "@/types/api";
 import { cn } from "@/lib/utils";
 import { showToast } from "@/stores/toast-store";
 import { Button, Input } from "@heroui/react";
-import { ChevronRight, Globe, Network, Server, ShieldCheck } from "lucide-react";
+import { ChevronRight, Globe, Network, ShieldCheck } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
-  GroupLabel,
   SectionCard,
   SettingRow,
 } from "@/components/settings/settings-primitives";
@@ -381,59 +380,61 @@ export function NetworkSettings() {
       />
 
       {/* 代理配置：无论启用与否默认收成一行摘要，点开仍能编辑；收起不丢未保存编辑 */}
-      <SectionCard
-        icon={<Server className="size-4" />}
-        title={t("settings.proxy_config_title")}
+      <section
+        className="overflow-hidden rounded-2xl border border-border/60 bg-card/30 shadow-nf-sm"
+        data-testid="proxy-config-card"
       >
-        <div className="px-1 py-2.5">
+        <div className="flex items-center justify-between gap-2 border-b border-border/50 px-4 py-3">
           <button
             type="button"
             aria-expanded={configExpanded}
+            aria-controls="proxy-config-body"
             onClick={() => setConfigExpanded((v) => !v)}
-            className="group flex w-full items-center justify-between gap-2 rounded-[var(--radius)] border border-border px-3 py-2 text-left transition-colors duration-200 hover:bg-item-hover"
+            className="flex min-w-0 flex-1 items-center gap-2 text-left"
           >
-            <span className="flex min-w-0 items-center gap-2">
-              <ChevronRight
-                className={cn(
-                  "size-3.5 shrink-0 text-muted-foreground transition-transform duration-200",
-                  configExpanded && "rotate-90",
-                )}
-              />
-              <span className="min-w-0 truncate text-sm text-muted-foreground">
-                {configSummary}
-              </span>
+            <ChevronRight
+              aria-hidden="true"
+              className={cn(
+                "size-3.5 shrink-0 text-muted-foreground transition-transform duration-200",
+                configExpanded && "rotate-90",
+              )}
+            />
+            <span className="shrink-0 text-sm font-semibold text-foreground">
+              {t("settings.proxy_config_title")}
             </span>
-            <span className="shrink-0 text-xs text-muted-foreground">
-              {configExpanded
-                ? t("settings.proxy_collapse")
-                : t("settings.proxy_config_edit")}
+            <span className="min-w-0 truncate text-sm text-muted-foreground">
+              {configSummary}
             </span>
           </button>
+          <Button
+            size="sm"
+            variant="secondary"
+            aria-expanded={configExpanded}
+            onPress={() => setConfigExpanded((v) => !v)}
+          >
+            {configExpanded
+              ? t("settings.proxy_collapse")
+              : t("settings.proxy_config_edit")}
+          </Button>
         </div>
 
         {configExpanded && (
-          <>
-            <div className="flex justify-end px-1 pt-1">
-              <button
-                type="button"
-                onClick={() => setConfigExpanded(false)}
-                className="text-xs text-muted-foreground transition-colors duration-200 hover:text-foreground"
-              >
-                {t("settings.proxy_collapse")}
-              </button>
-            </div>
+          <div
+            id="proxy-config-body"
+            className="divide-y divide-border/50 px-3 py-1.5"
+          >
+            <SettingRow label={t("settings.proxy_type")}>
+              <SegmentedControl
+                className="shrink-0"
+                value={settings.type}
+                onValueChange={handleTypeChange}
+                options={proxyTypeOptions}
+                ariaLabel={t("settings.proxy_type")}
+              />
+            </SettingRow>
 
-            <div className="divide-y divide-border/50">
-              <SettingRow label={t("settings.proxy_type")}>
-                <SegmentedControl
-                  className="shrink-0"
-                  value={settings.type}
-                  onValueChange={handleTypeChange}
-                  options={proxyTypeOptions}
-                />
-              </SettingRow>
-
-              <SettingRow label={t("settings.proxy_host")}>
+            <SettingRow label={t("settings.proxy_host_port")}>
+              <div className="flex flex-wrap items-center gap-2">
                 <Input
                   type="text"
                   value={settings.host}
@@ -442,11 +443,8 @@ export function NetworkSettings() {
                   }
                   placeholder="127.0.0.1"
                   aria-label={t("settings.proxy_host")}
-                  className="w-44"
+                  className="w-32 sm:w-36"
                 />
-              </SettingRow>
-
-              <SettingRow label={t("settings.proxy_port")}>
                 <Input
                   type="number"
                   value={settings.port || ""}
@@ -458,39 +456,48 @@ export function NetworkSettings() {
                   }
                   placeholder="7890"
                   aria-label={t("settings.proxy_port")}
-                  className="w-24"
+                  className="w-20"
                 />
-              </SettingRow>
-            </div>
+              </div>
+            </SettingRow>
 
-            <GroupLabel>{t("settings.proxy_auth")}</GroupLabel>
-            <div className="divide-y divide-border/50">
-              <SettingRow label={t("settings.proxy_username")}>
+            <SettingRow label={t("settings.proxy_auth")}>
+              <div className="flex flex-wrap items-center gap-2">
                 <Input
                   type="text"
                   value={settings.username}
                   onChange={(e) =>
                     setSettings({ ...settings, username: e.target.value })
                   }
+                  placeholder={t("settings.proxy_username")}
                   aria-label={t("settings.proxy_username")}
-                  className="w-44"
+                  className="w-28"
                 />
-              </SettingRow>
-
-              <SettingRow label={t("settings.proxy_password")}>
                 <Input
                   type="password"
                   value={settings.password}
                   onChange={(e) =>
                     setSettings({ ...settings, password: e.target.value })
                   }
+                  placeholder={t("settings.proxy_password")}
                   aria-label={t("settings.proxy_password")}
-                  className="w-44"
+                  className="w-28"
                 />
-              </SettingRow>
-            </div>
+              </div>
+            </SettingRow>
 
-            <div className="flex flex-wrap items-center gap-2 px-1 pb-2 pt-3">
+            <div className="flex flex-wrap items-center justify-end gap-2 px-1 py-2.5">
+              {testMessage && (
+                <span
+                  className={cn(
+                    "mr-auto text-sm",
+                    testStatus === "success" && "text-green-600",
+                    testStatus === "error" && "text-destructive",
+                  )}
+                >
+                  {testMessage}
+                </span>
+              )}
               <Button
                 size="sm"
                 variant="outline"
@@ -498,8 +505,7 @@ export function NetworkSettings() {
                 isDisabled={isTesting || !canTest}
                 className={cn(
                   testStatus === "success" && "border-green-600 text-green-600",
-                  testStatus === "error" &&
-                    "border-destructive text-destructive",
+                  testStatus === "error" && "border-destructive text-destructive",
                 )}
               >
                 {isTesting
@@ -524,21 +530,10 @@ export function NetworkSettings() {
                     ? t("settings.saved")
                     : t("settings.save")}
               </Button>
-              {testMessage && (
-                <span
-                  className={cn(
-                    "text-sm",
-                    testStatus === "success" && "text-green-600",
-                    testStatus === "error" && "text-destructive",
-                  )}
-                >
-                  {testMessage}
-                </span>
-              )}
             </div>
-          </>
+          </div>
         )}
-      </SectionCard>
+      </section>
 
       {/* 智能代理记忆完整列表弹层：骨架照 ProxyOverrideManager —— 固定高度 + flex 列 + 中间真滚动层 */}
       <Dialog open={memoryDialogOpen} onOpenChange={handleMemoryDialogOpenChange}>
