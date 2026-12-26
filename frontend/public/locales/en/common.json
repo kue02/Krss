@@ -349,8 +349,6 @@
     "accent_hex": "Hex color",
     "accent_shuffle": "Shuffle color",
     "import": {
-      "button": "Import theme from VS Code Marketplace",
-      "button_hint": "Search VS Code Marketplace colors and import in one click",
       "title": "Import VS Code theme",
       "desc": "Search color themes on the VS Code Marketplace; only colors are imported (no syntax highlighting)",
       "search_placeholder": "Search themes, e.g. One Dark Pro",
@@ -453,6 +451,7 @@
     "preview_click_hint": "Click the card to read",
     "untitled": "Untitled",
     "unknown_feed": "Unknown Feed",
+    "unread_count": "{{count}} unread",
     "unread_count_one": "{{count}} unread",
     "unread_count_other": "{{count}} unread",
     "show_all": "Show all",
@@ -466,8 +465,6 @@
     "folded_entries_close": "Hide folded ({{count}})",
     "folded_entries_empty": "No folded entries in this view",
     "mark_above_visible_no_unread": "No unread articles above the view",
-    "copy_feed_url": "Copy feed URL",
-    "copied_feed_url": "Feed URL copied",
     "add_to_starred": "Add to starred",
     "remove_from_starred": "Remove from starred",
     "generate_summary": "Generate AI summary",
@@ -670,8 +667,6 @@
     "provider_name_placeholder": "Name this configuration",
     "new_provider": "New provider",
     "behavior_group_content": "Summaries & Translation",
-    "behavior_group_model": "Model & Network",
-    "behavior_group_quality": "Quality & Limits",
     "tab_models": "Models",
     "tab_behavior": "Behavior",
     "behavior_advanced": "Advanced",
@@ -2107,8 +2102,6 @@
     "more_info": "More info"
   },
   "appearance_shape": {
-    "title": "Shape",
-    "description": "Base radius 0–24px, continuously adjustable; the default 8px keeps the classic look; form fields ×1.5, feed icons follow, large containers cap at 32px",
     "radius": "Base radius (0–24px)",
     "preview_title": "Preview",
     "preview_hint": "Drag the slider above and this updates live (not clickable)",

@@ -349,8 +349,6 @@
     "accent_hex": "十六进制色值",
     "accent_shuffle": "随机配色",
     "import": {
-      "button": "从 VS Code 商店导入主题",
-      "button_hint": "搜索 VS Code Marketplace 的配色，一键导入",
       "title": "导入 VS Code 主题",
       "desc": "搜索 VS Code Marketplace 的配色主题，只导入配色（不含语法高亮）",
       "search_placeholder": "搜索主题名称，如 One Dark Pro",
@@ -592,7 +590,9 @@
     "tts_error": "朗读失败：移动端请确认已允许声音，或到「设置 → AI → 文本朗读」改用云端朗读",
     "interested": "感兴趣",
     "interested_off": "取消感兴趣",
-    "interested_failed": "操作失败，请重试"
+    "interested_failed": "操作失败，请重试",
+    "unread_count_one": "{{count}} 条未读",
+    "unread_count_other": "{{count}} 条未读"
   },
   "ai_settings": {
     "translate_channel": "免费翻译通道",
@@ -667,8 +667,6 @@
     "provider_name_placeholder": "给这份配置起个名字",
     "new_provider": "新提供商",
     "behavior_group_content": "摘要与翻译",
-    "behavior_group_model": "模型与网络",
-    "behavior_group_quality": "质量与调用限制",
     "tab_models": "模型",
     "tab_behavior": "行为",
     "behavior_advanced": "高级选项",
@@ -2104,8 +2102,6 @@
     "more_info": "更多说明"
   },
   "appearance_shape": {
-    "title": "形状",
-    "description": "圆角基准 0–24px 连续可调，默认 8px 保持旧版默认样式；表单 ×1.5、订阅图标跟随、大容器 32px 封顶",
     "radius": "圆角基准（0–24px）",
     "preview_title": "预览",
     "preview_hint": "拖动上方滑杆，这里当场跟着变（不可点）",
