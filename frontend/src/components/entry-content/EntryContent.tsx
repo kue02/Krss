@@ -43,6 +43,7 @@ import { isWeChatArticleUrl } from "@/lib/wechat";
 import { resolveEntryAutoTranslate } from "@/lib/auto-translate";
 import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { cn } from "@/lib/utils";
+import { EntryVideoContext } from "@/components/ui/entry-video-context";
 import type { ListViewType } from "@/types/api";
 
 interface EntryContentProps {
@@ -494,8 +495,17 @@ export function EntryContent({
   // 只有「已固定 + 当前确实展开」才让位；收起成目录条 / 移动端 / 嵌入模式都不留白。
   const tocReservePx = !isMobile && !embedded && tocPinned && tocOpen ? 240 : 0;
 
+  const hostValue = entry
+    ? {
+        entry,
+        feed: feeds.find((f) => f.id === entry.feedId) ?? null,
+        view: (readDecisionView ?? contentType ?? "article") as ListViewType,
+      }
+    : null;
+
   const entryBody = (
-    <EntryContentBody
+    <EntryVideoContext.Provider value={hostValue}>
+      <EntryContentBody
       entry={entry}
       displayTitle={displayTitle}
       isSocial={contentType === "social"}
@@ -509,10 +519,11 @@ export function EntryContent({
       highlightContent={highlightContent}
       aiSummary={aiSummary}
       isLoadingSummary={isLoadingSummary}
-      summaryError={summaryError}
-      onRegenerateSummary={handleRegenerateSummary}
-      notice={cachePreviewNotice}
-    />
+        summaryError={summaryError}
+        onRegenerateSummary={handleRegenerateSummary}
+        notice={cachePreviewNotice}
+      />
+    </EntryVideoContext.Provider>
   );
 
   return (

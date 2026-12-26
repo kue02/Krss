@@ -353,7 +353,11 @@ export function MiniVideoPlayer() {
 
   const openDetail = useCallback(() => {
     if (!session) return;
-    navigate(`/all/${session.entryId}?type=video`);
+    // 优先回到会话携带的来源路由（文章 / 社交 / 推荐 / 通知 / 收藏等）；
+    // 缺省兜底到视频视图详情页。
+    navigate(
+      session.returnHref ?? `/all/${session.entryId}?type=video`,
+    );
   }, [navigate, session]);
 
   const suppressNextClick = useCallback(() => {

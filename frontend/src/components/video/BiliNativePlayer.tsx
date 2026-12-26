@@ -195,6 +195,7 @@ export function BiliNativePlayer({
               setQn(dash.quality || nextQn);
               setStatus("ready");
               onDashResolved?.(dash.mpd);
+              useVideoPlayerStore.getState().setDash(dash.mpd);
               useVideoPlayerStore.getState().reportKind("bili-dash");
               return;
             }

@@ -5,6 +5,8 @@ import {
   lazy,
   useContext,
   useMemo,
+  useRef,
+  type ReactEventHandler,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight } from "lucide-react";
@@ -12,6 +14,9 @@ import { cn } from "@/lib/utils";
 import { getProxiedImageUrl, getProxiedVideoUrl } from "@/lib/image-proxy";
 import { useAuthedImageUrl } from "@/lib/use-authed-image";
 import { ArticleLinkContext } from "./article-image";
+import { useEntryVideoHost } from "./entry-video-context";
+import { useEmbeddedVideoHost } from "@/components/video/use-embedded-video-host";
+import { useVideoPlayerStore, type VideoSourceKind } from "@/stores/video-player-store";
 import type { VideoQualityOption } from "./video-control-extras";
 
 /**
@@ -144,10 +149,70 @@ export function ArticleVideo({
     : "en";
   const hostname = getHttpHostname(primarySrc);
 
+  // 非视频视图宿主（列表卡片 / 正文 / 社交 / 推荐 / 通知 / 收藏）：接入全局小窗 store。
+  // 视频详情 VideoDetail 不提供宿主 Context，这里为 null，只做纯展示。
+  const host = useEntryVideoHost();
+  const kind: VideoSourceKind = dash ? "bili-dash" : "direct";
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const hostBinding = useEmbeddedVideoHost({
+    host,
+    kind,
+    src: proxiedSrc,
+    poster: proxiedPoster,
+    referer,
+    containerRef,
+  });
+
+  // 小窗交回宿主续播：优先用 store 记录的位置，其次外层传入的 startTime。
+  const resumeAt = hostBinding.resumeAt;
+  const effectiveStartTime = resumeAt > 0 ? resumeAt : startTime;
+  const effectiveAutoPlay = resumeAt > 0 ? true : autoPlay;
+
+  const handlePlay: ReactEventHandler<HTMLVideoElement> = (event) => {
+    if (host) useVideoPlayerStore.getState().reportPlay();
+    onPlay?.(event);
+  };
+  const handlePause: ReactEventHandler<HTMLVideoElement> = (event) => {
+    if (host) useVideoPlayerStore.getState().reportPause();
+    onPause?.(event);
+  };
+  const handleTimeUpdate: ReactEventHandler<HTMLVideoElement> = (event) => {
+    if (host) {
+      useVideoPlayerStore
+        .getState()
+        .reportTimeUpdate(
+          event.currentTarget.currentTime,
+          event.currentTarget.duration,
+        );
+    }
+    onTimeUpdate?.(event);
+  };
+  const handleVolumeChange: ReactEventHandler<HTMLVideoElement> = (event) => {
+    if (host) {
+      useVideoPlayerStore
+        .getState()
+        .reportVolume(event.currentTarget.muted, event.currentTarget.volume);
+    }
+    onVolumeChange?.(event);
+  };
+  const handleEnded: ReactEventHandler<HTMLVideoElement> = (event) => {
+    if (host) useVideoPlayerStore.getState().reportEnded();
+    onEnded?.(event);
+  };
+  const handleTakeover = () => {
+    if (host) useVideoPlayerStore.getState().markManual();
+    onUserTakeover?.();
+  };
+  const handleSourceResolved = (resolved: string) => {
+    if (host) useVideoPlayerStore.getState().setSource(resolved);
+    onSourceResolved?.(resolved);
+  };
+
   if (!primarySrc) return null;
 
   return (
     <div
+      ref={containerRef}
       data-slot="article-video"
       className={cn(
         "article-media-player not-prose my-4 w-full",
@@ -168,13 +233,13 @@ export function ArticleVideo({
             src={authedSrc}
             poster={authedPoster}
             locale={locale}
-            startTime={startTime}
-            autoPlay={autoPlay}
-            onTimeUpdate={onTimeUpdate}
-            onPlay={onPlay}
-            onPause={onPause}
-            onEnded={onEnded}
-            onVolumeChange={onVolumeChange}
+            startTime={effectiveStartTime}
+            autoPlay={effectiveAutoPlay}
+            onTimeUpdate={handleTimeUpdate}
+            onPlay={handlePlay}
+            onPause={handlePause}
+            onEnded={handleEnded}
+            onVolumeChange={handleVolumeChange}
             qualityOptions={qualityOptions}
             qualityValue={qualityValue}
             onSelectQuality={onSelectQuality}
@@ -184,8 +249,8 @@ export function ArticleVideo({
             wideLabel={wideLabel}
             exitWideLabel={exitWideLabel}
             dash={dash}
-            onUserTakeover={onUserTakeover}
-            onSourceResolved={onSourceResolved}
+            onUserTakeover={handleTakeover}
+            onSourceResolved={handleSourceResolved}
           />
         ) : (
           <div
