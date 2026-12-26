@@ -75,7 +75,10 @@ import {
   type VirtualizedArticleListState,
 } from "./useVirtualizedArticleList";
 import { VirtualizedArticleList } from "./VirtualizedArticleList";
-import { useScrollMarkRead } from "./useScrollMarkRead";
+import {
+  useScrollMarkRead,
+  type ScrollMarkReadTiming,
+} from "./useScrollMarkRead";
 import { usePrependScrollAnchor } from "./usePrependScrollAnchor";
 import {
   deferEntryRemoval,
@@ -105,6 +108,7 @@ import { NotificationCards } from "./NotificationCards";
 import { FoldedEntriesFooter } from "./FoldedEntriesFooter";
 import { NotificationBodyPreview } from "./NotificationBodyPreview";
 import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
+import { resolveEntryViewType } from "@/lib/read-decision";
 import { useFilterViewStore } from "@/stores/filter-view-store";
 import { useFilterEntrySelectionStore } from "@/stores/filter-entry-selection-store";
 import { MobilePullToRefresh } from "@/components/mobile/MobilePullToRefresh";
@@ -479,10 +483,16 @@ export function EntryList({
 
   // 按视图「已读判定」：滚动标已读开关 / 时机 / 点开是否自动标已读都收口在 hook 里
   const {
+    getDecision: getReadDecision,
     resolveFor: resolveScrollRead,
     timingFor: scrollReadTimingFor,
+    scrollTimingForEntry,
     marksReadOnOpenFor,
   } = useReadDecisionSetting();
+  /** 推荐视图当前选的是「跟随所属视图」：每条按所属内容类型视图自己的已读判定解析 */
+  const recommendFollowReadDecision =
+    contentType === "recommended" &&
+    getReadDecision("recommended") === "followEntryView";
   /** 已读条目先别消失（设置项已移除，恒开）：摘除推迟到离开这个列表时 */
   const autoMarkOnOpen = marksReadOnOpenFor(contentType);
   // 已读按钮左键动作（全局设置「外观 → 视图 → 已读按钮」）：all=全部已读（默认）/ above=可视区域以上
@@ -692,7 +702,8 @@ export function EntryList({
   // 这里同时挡住存量设置里可能残留的 social=true。
   const fetchReadableEnabled =
     contentType === "article" && (fetchReadableByView?.[recordKey] ?? false);
-  const scrollReadEnabled = resolveScrollRead(contentType);
+  const scrollReadEnabled =
+    resolveScrollRead(contentType) || recommendFollowReadDecision;
 
   // Save/restore scroll position per selection+contentType
   const scrollKey = selectionScrollKey(selection, contentType);
@@ -827,6 +838,18 @@ export function EntryList({
   const shouldSkipScrollRead = useCallback(
     (entry: Entry) => r18ProtectedFeedIds.has(entry.feedId),
     [r18ProtectedFeedIds],
+  );
+  /**
+   * 推荐视图「跟随所属视图」：按条目的订阅内容类型解析滚动判定时机；
+   * 返回 null 的条目不参与滚动 / 停留自动标已读。
+   */
+  const resolveEntryScrollTiming = useCallback(
+    (entry: Entry): ScrollMarkReadTiming | null => {
+      if (!recommendFollowReadDecision) return null;
+      const entryView = resolveEntryViewType(feedsMap.get(entry.feedId)?.type);
+      return scrollTimingForEntry("recommended", entryView);
+    },
+    [recommendFollowReadDecision, feedsMap, scrollTimingForEntry],
   );
 
   const foldersMap = useMemo(() => {
@@ -1820,10 +1843,13 @@ export function EntryList({
     // 之前 resetKey 不含它 ⇒ 切视图不触发 flush，滚动标掉的已读条目留在旧视图缓存里
     // （叠加 QueryClient staleTime 30s 不重拉，切回来还在）。把 activeViewId 并入 resetKey，
     // 切视图即 flush：把本段记的待摘 id 从 unreadOnly 缓存里摘掉，回来就看不到了。
-    resetKey: `${scrollKey}\u0000${effectiveUnreadOnly}\u0000${scrollReadEnabled}\u0000${activeViewId ?? ""}`,
+    resetKey: `${scrollKey}\u0000${effectiveUnreadOnly}\u0000${scrollReadEnabled}\u0000${recommendFollowReadDecision ? "follow" : ""}\u0000${activeViewId ?? ""}`,
     // 已读判定按当前视图本身解析（推荐视图有自己的 readDecisionByView.recommended，
-    // 不能走 recordKey=article 的继承口径）
+    // 不能走 recordKey=article 的继承口径）；「跟随所属视图」时按条目解析各自时机
     timing: scrollReadTimingFor(contentType),
+    entryTiming: recommendFollowReadDecision
+      ? resolveEntryScrollTiming
+      : undefined,
     deferRemoval: true,
     shouldSkipEntry: shouldSkipScrollRead,
   });
