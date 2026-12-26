@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,7 +30,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/kue02/krss/sdk/plugin"
@@ -126,6 +126,7 @@ type externalPluginProcess struct {
 	exited   chan error // cmd.Wait 的结果（每次 spawn 重建）
 	logFile  *os.File
 	pid      int
+	pgid     int // 插件进程组 ID（Unix：Setpgid 后 = 子进程 pid；Windows 为 0）
 	stopping atomic.Bool // 主动停止：看护看到它就收手
 
 	restarts  int
@@ -550,7 +551,8 @@ var pluginLogMaxBytes int64 = 5 << 20
 //
 // 安全边界：宿主进程里可能有数据库密码、第三方 key、代理口令等敏感变量，
 // 直接 os.Environ() 会把它们一并泄漏给插件。这里只放行运行插件所必需的基础变量，
-// 再加四个由宿主注入的 KRSS_PLUGIN_*。代理变量大小写两种都带上（不同程序认不同写法）。
+// 再加四个由宿主注入的 KRSS_PLUGIN_*。代理变量大小写两种都带上（不同程序认不同写法），
+// 并剥掉 URL 里内嵌的 user:pass（插件不直连出网，出网走宿主 /net 代抓，不需要代理口令）。
 func pluginChildEnv(socketPath, token, id, apiBase string) []string {
 	allow := []string{
 		"PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "TZ",
@@ -558,11 +560,20 @@ func pluginChildEnv(socketPath, token, id, apiBase string) []string {
 		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
 		"http_proxy", "https_proxy", "no_proxy", "all_proxy",
 	}
+	proxyKeys := map[string]bool{
+		"HTTP_PROXY": true, "HTTPS_PROXY": true, "ALL_PROXY": true,
+		"http_proxy": true, "https_proxy": true, "all_proxy": true,
+	}
 	env := make([]string, 0, len(allow)+4)
 	for _, key := range allow {
-		if value, ok := os.LookupEnv(key); ok {
-			env = append(env, key+"="+value)
+		value, ok := os.LookupEnv(key)
+		if !ok {
+			continue
 		}
+		if proxyKeys[key] {
+			value = stripProxyUserinfo(value)
+		}
+		env = append(env, key+"="+value)
 	}
 	env = append(env,
 		"KRSS_PLUGIN_SOCKET="+socketPath,
@@ -571,6 +582,17 @@ func pluginChildEnv(socketPath, token, id, apiBase string) []string {
 		"KRSS_PLUGIN_API="+apiBase,
 	)
 	return env
+}
+
+// stripProxyUserinfo 剥掉代理 URL 里内嵌的账号口令（user:pass@host），避免把宿主代理
+// 凭据随环境变量泄漏给插件。解析失败 / 没有 userinfo 时原样返回。
+func stripProxyUserinfo(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.User == nil {
+		return raw
+	}
+	u.User = nil
+	return u.String()
 }
 
 // openPluginLog 打开插件日志（追加写）。超过 pluginLogMaxBytes 时先轮转：
@@ -587,18 +609,38 @@ func openPluginLog(dir string) (*os.File, error) {
 	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 }
 
+// resolvePluginEntry 把 manifest entrypoint 解析为插件目录内的绝对路径。
+//
+// 安全：① 一律转绝对路径再 exec，避免按宿主 PATH 查找可执行文件（PATH 劫持）；
+// ② 拒绝解析后逃逸出插件目录的路径（.. / 拼接越界），与安装包解压时的路径校验互为纵深。
+// dir 是插件目录（已转绝对），id 用于缺省 entrypoint 兜底。
+func resolvePluginEntry(dir, entrypoint, id string) (string, error) {
+	entry := strings.TrimSpace(entrypoint)
+	if entry == "" {
+		entry = "./" + id
+	}
+	entry = filepath.Join(dir, strings.TrimPrefix(entry, "./"))
+	abs, err := filepath.Abs(entry)
+	if err != nil {
+		return "", fmt.Errorf("解析 entrypoint 失败: %w", err)
+	}
+	if abs != dir && !strings.HasPrefix(abs, dir+string(filepath.Separator)) {
+		return "", fmt.Errorf("entrypoint 越出插件目录: %q", entrypoint)
+	}
+	return abs, nil
+}
+
 // spawnLocked 起进程 + 轮询 /ready（进程先退出算一次崩溃，不用等满超时）。
 func (h *PluginHost) spawnLocked(p *externalPluginProcess) error {
-	entry := strings.TrimSpace(p.manifest.Entrypoint)
-	if entry == "" {
-		entry = "./" + p.id
-	}
-	if !filepath.IsAbs(entry) {
-		entry = filepath.Join(p.dir, strings.TrimPrefix(entry, "./"))
+	entry, err := resolvePluginEntry(p.dir, p.manifest.Entrypoint, p.id)
+	if err != nil {
+		return err
 	}
 	cmd := exec.Command(entry)
 	cmd.Dir = p.dir
 	cmd.Env = pluginChildEnv(p.socketPath, p.token, p.id, h.apiBase)
+	// 独立进程组（Unix）：停用 / 强杀按整组收，派生孙进程一并退出。
+	applyChildProcAttr(cmd)
 	// 插件自己的 stdout/stderr 落插件目录（宿主不吞，排障能看）。
 	var logFile *os.File
 	if f, err := openPluginLog(p.dir); err == nil {
@@ -615,6 +657,8 @@ func (h *PluginHost) spawnLocked(p *externalPluginProcess) error {
 	exited := make(chan error, 1)
 	p.cmd = cmd
 	p.pid = cmd.Process.Pid
+	// Setpgid 且 Pgid=0 ⇒ 新进程组 ID 等于子进程 pid。
+	p.pgid = cmd.Process.Pid
 	p.logFile = logFile
 	p.exited = exited
 	p.startedAt = time.Now()
@@ -636,6 +680,10 @@ func (h *PluginHost) spawnLocked(p *externalPluginProcess) error {
 		lastErr = p.client.Ready(ctx)
 		cancel()
 		if lastErr == nil {
+			// 目录 / socket 收紧到 owner 权限（同机其他本地用户不可读）；SDK 侧已 chmod 0600，
+			// 这里是宿主侧纵深兜底。
+			_ = os.Chmod(p.dir, 0o700)
+			_ = os.Chmod(p.socketPath, 0o600)
 			return nil
 		}
 		if time.Now().After(deadline) {
@@ -1077,15 +1125,15 @@ func (h *PluginHost) stopLocked(id string) {
 	}
 	p.stopping.Store(true)
 	if p.cmd != nil && p.cmd.Process != nil {
-		_ = p.cmd.Process.Signal(syscall.SIGTERM)
+		signalPlugin(p, pluginSigTerm)
 		deadline := time.Now().Add(h.stopGrace)
-		for time.Now().Before(deadline) && !pidGone(p.pid) {
+		for time.Now().Before(deadline) && processAlive(p.pid) {
 			time.Sleep(pluginReadyPoll)
 		}
-		if !pidGone(p.pid) {
-			_ = p.cmd.Process.Kill()
+		if processAlive(p.pid) {
+			killPlugin(p)
 			killDeadline := time.Now().Add(pluginKillWait)
-			for time.Now().Before(killDeadline) && !pidGone(p.pid) {
+			for time.Now().Before(killDeadline) && processAlive(p.pid) {
 				time.Sleep(pluginReadyPoll)
 			}
 		}
@@ -1145,12 +1193,12 @@ func (h *PluginHost) killLocked(p *externalPluginProcess) {
 	if p == nil || p.cmd == nil || p.cmd.Process == nil {
 		return
 	}
-	if pidGone(p.pid) {
+	if !processAlive(p.pid) {
 		return
 	}
-	_ = p.cmd.Process.Kill()
+	killPlugin(p)
 	deadline := time.Now().Add(pluginKillWait)
-	for time.Now().Before(deadline) && !pidGone(p.pid) {
+	for time.Now().Before(deadline) && processAlive(p.pid) {
 		time.Sleep(pluginReadyPoll)
 	}
 }
@@ -1233,13 +1281,10 @@ func newPluginToken() string {
 	return hex.EncodeToString(buf)
 }
 
-// pidGone 进程是否已经不在（ESRCH）。注意：只用来判断「有没有这个进程」，不发信号。
+// pidGone 进程是否已经不在（ESRCH = 没有这个进程；Windows 探测见 processAlive）。
+// 注意：只用来判断「有没有这个进程」，不发信号。
 func pidGone(pid int) bool {
-	if pid <= 0 {
-		return true
-	}
-	err := syscall.Kill(pid, 0)
-	return err == syscall.ESRCH
+	return !processAlive(pid)
 }
 
 // PluginIDByToken 用「插件进程带来的 token」换它的插件 id（56-32 单库数据通道）。

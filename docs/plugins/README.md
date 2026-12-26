@@ -197,6 +197,7 @@ replace github.com/kue02/krss/sdk v0.1.0 => ../krss/sdk
 - `network.proxy` 控制代抓请求怎么出网（`inherit` / `direct` / `proxy` / `smart`），缺省 `inherit` 跟随域名规则与全局设置；插件不能指定具体节点。见 [manifest.md](manifest.md#network)。
 - 插件界面跑在 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"` 的 iframe 里：拿不到宿主 DOM、cookie、localStorage，`connect-src 'none'` 禁止 fetch/XHR/WebSocket；与宿主只通过 `postMessage` bridge 通信，bridge 按 `permissions` 放行。
 - 插件设置里 `type: "secret"` 的字段会从设置导出中排除，界面回显时掩码。
+- 进程 / 权限 / 资源隔离的具体措施、平台差异与残留边界见 [security.md](security.md)。
 
 ## 相关文档
 
@@ -205,4 +206,5 @@ replace github.com/kue02/krss/sdk v0.1.0 => ../krss/sdk
 - [protocol.md](protocol.md) —— 外部进程 Unix socket + JSON 协议
 - [ui.md](ui.md) —— 界面贡献、挂点、沙箱 bridge v1
 - [runtime-extensions.md](runtime-extensions.md) —— 异步任务 / Provider 注册表 / 流水线（P4-3/4/5）
+- [security.md](security.md) —— 进程 / 权限 / 资源隔离与残留边界
 - 运行时 HTTP API 见 `GET /swagger/index.html` 的 `plugins` 分组
