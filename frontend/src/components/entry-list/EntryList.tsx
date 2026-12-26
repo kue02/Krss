@@ -172,6 +172,8 @@ interface EntryListProps {
   onToggleUnreadOnly: () => void;
   /** 12-6：星标视图下的「只查看当前视图」开关（与侧栏那个是同一个语义） */
   onToggleStarredViewOnly?: () => void;
+  /** 第二栏顶栏的星标切换（与第一栏「星标」入口同义；再点一次回原视图） */
+  onToggleStarred?: () => void;
   contentType: ListViewType;
   isMobile?: boolean;
   onMenuClick?: () => void;
@@ -217,6 +219,7 @@ export function EntryList({
   sidebarVisible,
   isActive = true,
   onToggleStarredViewOnly,
+  onToggleStarred,
   onSelectFeedFromEntry,
   feedJumpBackHref,
   onBackFromFeedJump,
@@ -2196,6 +2199,8 @@ export function EntryList({
           onToggleStarredViewOnly={
             selection.type === "starred" ? onToggleStarredViewOnly : undefined
           }
+          starredActive={selection.type === "starred"}
+          onToggleStarred={onToggleStarred}
           isRefreshing={showRefreshing}
           refreshTotal={shownTotal}
           refreshCompleted={shownCompleted}

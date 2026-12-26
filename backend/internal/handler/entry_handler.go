@@ -355,9 +355,12 @@ func isFoldedOnlyQuery(c echo.Context) bool {
 // @Router /entries [get]
 func (h *EntryHandler) List(c echo.Context) error {
 	// 推荐视图 v1：contentType=recommended 走独立推荐服务；feedId/folderId 用于第一栏选中订阅/文件夹时
-	// 在推荐候选内做范围过滤（folderId 覆盖整棵子树），其余筛选（starredOnly 等）不参与。
+	// 在推荐候选内做范围过滤（folderId 覆盖整棵子树），其余筛选不参与。
+	// 例外：starredOnly（从推荐视图点星标进入 /starred?type=recommended）——推荐混合全部内容类型，
+	// 星标视图不能落到推荐候选上，走普通星标列表（不加 contentType 过滤 = 全部星标）。
 	// 折叠页脚（foldedOnly=true）走「推荐候选被规则折叠」专用查询（7 天窗、排除静音/已反馈）。
-	if strings.TrimSpace(c.QueryParam("contentType")) == "recommended" {
+	if strings.TrimSpace(c.QueryParam("contentType")) == "recommended" &&
+		c.QueryParam("starredOnly") != "true" {
 		if isFoldedOnlyQuery(c) {
 			return h.listRecommendedFolded(c)
 		}
@@ -395,10 +398,13 @@ func (h *EntryHandler) List(c echo.Context) error {
 	}
 
 	if raw := c.QueryParam("contentType"); raw != "" {
-		if !isValidContentType(raw) {
+		if raw == "recommended" && c.QueryParam("starredOnly") == "true" {
+			// 推荐视图拉星标：推荐混合全部内容类型，按全部星标处理
+		} else if !isValidContentType(raw) {
 			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
+		} else {
+			params.ContentType = &raw
 		}
-		params.ContentType = &raw
 	}
 
 	if c.QueryParam("unreadOnly") == "true" {
@@ -595,7 +601,9 @@ func (h *EntryHandler) listRecommendedFolded(c echo.Context) error {
 func (h *EntryHandler) Count(c echo.Context) error {
 	// 推荐视图 v1：候选总数走独立推荐服务（切换器角标用）。
 	// 折叠页脚（foldedOnly=true）走「推荐候选被规则折叠」专用计数，与列表同口径。
-	if strings.TrimSpace(c.QueryParam("contentType")) == "recommended" {
+	// 与 List 同口径：starredOnly 来自推荐视图时按普通星标计数，不落推荐分支。
+	if strings.TrimSpace(c.QueryParam("contentType")) == "recommended" &&
+		c.QueryParam("starredOnly") != "true" {
 		if h.recommend == nil {
 			return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "recommend service unavailable"})
 		}
@@ -646,10 +654,13 @@ func (h *EntryHandler) Count(c echo.Context) error {
 		params.ViewID = &id
 	}
 	if raw := c.QueryParam("contentType"); raw != "" {
-		if !isValidContentType(raw) {
+		if raw == "recommended" && c.QueryParam("starredOnly") == "true" {
+			// 推荐视图拉星标：推荐混合全部内容类型，按全部星标处理
+		} else if !isValidContentType(raw) {
 			return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid contentType"})
+		} else {
+			params.ContentType = &raw
 		}
-		params.ContentType = &raw
 	}
 	if c.QueryParam("unreadOnly") == "true" {
 		params.UnreadOnly = true

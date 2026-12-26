@@ -87,7 +87,11 @@ import {
   shortcutsHelp,
   useShortcutsHelpOpen,
 } from "@/stores/shortcuts-store";
-import { useSelection, selectionToParams } from "@/hooks/useSelection";
+import {
+  useSelection,
+  selectionToParams,
+  type SelectionType,
+} from "@/hooks/useSelection";
 import { useFavoriteCount } from "@/hooks/useFavorites";
 import { useMarkAllAsRead, useEntry } from "@/hooks/useEntries";
 import { useMobileLayout } from "@/hooks/useMobileLayout";
@@ -471,13 +475,50 @@ function AuthenticatedApp() {
   );
 
   /**
-   * 20-2：星标入口收敛后只剩这一个入口（侧栏那一行）——**默认进「只当前视图」那一档**
+   * 第二栏顶栏的星标切换：进入星标视图前记住当前视图，再点一下原路回去。
+   * 侧栏点「星标」也走同一份记忆，保证从哪边进都能原路退出；没记到就回到当前内容类型的「全部」。
+   */
+  const starredReturnRef = useRef<SelectionType | null>(null);
+  const restoreBeforeStarred = useCallback(() => {
+    const previous = starredReturnRef.current;
+    starredReturnRef.current = null;
+    if (previous?.type === "feed") {
+      selectFeed(previous.feedId, { replace: true });
+    } else if (previous?.type === "folder") {
+      selectFolder(previous.folderId, { replace: true }, contentType);
+    } else if (previous?.type === "favorites") {
+      selectFavorites({ replace: true });
+    } else {
+      selectAll(contentType, { replace: true });
+    }
+  }, [selectAll, selectFeed, selectFolder, selectFavorites, contentType]);
+
+  /**
+   * 20-2：侧栏「星标」入口 ——**默认进「只当前视图」那一档**
    * （用户 2026-09-18：「默认选中」）。要看全部星标就在第二栏列表头把那个图标按钮关掉。
    */
   const handleSelectStarred = useCallback(() => {
+    if (selection.type !== "starred") {
+      starredReturnRef.current = selection;
+    }
     closeSidebar();
     selectStarred({ replace: true }, true);
-  }, [selectStarred, closeSidebar]);
+  }, [selectStarred, closeSidebar, selection]);
+
+  const handleToggleStarred = useCallback(() => {
+    if (selection.type === "starred") {
+      restoreBeforeStarred();
+      return;
+    }
+    starredReturnRef.current = selection;
+    closeSidebar();
+    selectStarred({ replace: true }, true);
+  }, [
+    selection,
+    restoreBeforeStarred,
+    selectStarred,
+    closeSidebar,
+  ]);
 
   const handleSelectFavorites = useCallback(() => {
     closeSidebar();
@@ -874,6 +915,7 @@ function AuthenticatedApp() {
       selectedEntryId={selectedEntryId}
       onSelectEntry={selectEntry}
       onMarkAllRead={handleMarkAllRead}
+      onToggleStarred={handleToggleStarred}
       unreadOnly={unreadOnly}
       onToggleUnreadOnly={toggleUnreadOnly}
       onCloseEntry={() => selectEntry(null)}
@@ -1142,6 +1184,7 @@ function AuthenticatedApp() {
             unreadOnly={unreadOnly}
             onToggleUnreadOnly={toggleUnreadOnly}
             onMarkAllRead={handleMarkAllRead}
+            onToggleStarred={handleToggleStarred}
             isMobile
             isActive={mobileView !== "detail"}
             onMenuClick={openSidebar}
@@ -1169,6 +1212,7 @@ function AuthenticatedApp() {
               unreadOnly={unreadOnly}
               onToggleUnreadOnly={toggleUnreadOnly}
               onMarkAllRead={handleMarkAllRead}
+              onToggleStarred={handleToggleStarred}
               selectedEntryId={selectedEntryId}
               onSelectEntry={selectEntry}
               isMobile
@@ -1228,6 +1272,7 @@ function AuthenticatedApp() {
               unreadOnly={unreadOnly}
               onToggleUnreadOnly={toggleUnreadOnly}
               onMarkAllRead={handleMarkAllRead}
+              onToggleStarred={handleToggleStarred}
               selectedEntryId={selectedEntryId}
               onSelectEntry={selectEntry}
               isMobile
@@ -1291,6 +1336,7 @@ function AuthenticatedApp() {
                 isArticleInlineMobile ? setMobileInlineEntryId : selectEntry
               }
               onMarkAllRead={handleMarkAllRead}
+              onToggleStarred={handleToggleStarred}
               unreadOnly={unreadOnly}
               onToggleUnreadOnly={toggleUnreadOnly}
               onToggleStarredViewOnly={handleToggleStarredViewOnly}
@@ -1485,6 +1531,7 @@ function AuthenticatedApp() {
                   selectedEntryId={selectedEntryId}
                   onSelectEntry={selectEntry}
                   onMarkAllRead={handleMarkAllRead}
+                  onToggleStarred={handleToggleStarred}
                   unreadOnly={unreadOnly}
                   onToggleUnreadOnly={toggleUnreadOnly}
                   onToggleStarredViewOnly={handleToggleStarredViewOnly}
@@ -1555,6 +1602,7 @@ function AuthenticatedApp() {
                   selectedEntryId={selectedEntryId}
                   onSelectEntry={selectEntry}
                   onMarkAllRead={handleMarkAllRead}
+                  onToggleStarred={handleToggleStarred}
                   unreadOnly={unreadOnly}
                   onToggleUnreadOnly={toggleUnreadOnly}
                   onToggleStarredViewOnly={handleToggleStarredViewOnly}
@@ -1618,6 +1666,7 @@ function AuthenticatedApp() {
               unreadOnly={unreadOnly}
               onToggleUnreadOnly={toggleUnreadOnly}
               onMarkAllRead={handleMarkAllRead}
+              onToggleStarred={handleToggleStarred}
               isTablet={isTablet}
               onToggleSidebar={toggleSidebarVisible}
               sidebarVisible={sidebarVisible}
@@ -1658,6 +1707,7 @@ function AuthenticatedApp() {
                   unreadOnly={unreadOnly}
                   onToggleUnreadOnly={toggleUnreadOnly}
                   onMarkAllRead={handleMarkAllRead}
+                  onToggleStarred={handleToggleStarred}
                   selectedEntryId={selectedEntryId}
                   onSelectEntry={selectEntry}
                   isActive={!selectedEntryId}
@@ -1718,6 +1768,7 @@ function AuthenticatedApp() {
                   unreadOnly={unreadOnly}
                   onToggleUnreadOnly={toggleUnreadOnly}
                   onMarkAllRead={handleMarkAllRead}
+                  onToggleStarred={handleToggleStarred}
                   selectedEntryId={selectedEntryId}
                   onSelectEntry={selectEntry}
                   isActive={!selectedEntryId}
@@ -1767,6 +1818,7 @@ function AuthenticatedApp() {
               selectedEntryId={selectedEntryId}
               onSelectEntry={selectEntry}
               onMarkAllRead={handleMarkAllRead}
+              onToggleStarred={handleToggleStarred}
               unreadOnly={unreadOnly}
               onToggleUnreadOnly={toggleUnreadOnly}
               onCloseEntry={() => selectEntry(null)}

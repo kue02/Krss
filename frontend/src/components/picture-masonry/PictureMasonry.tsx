@@ -51,6 +51,8 @@ interface PictureMasonryProps {
   unreadOnly: boolean;
   onToggleUnreadOnly: () => void;
   onMarkAllRead: () => void;
+  /** 第二栏顶栏的星标切换（与第一栏「星标」入口同义） */
+  onToggleStarred?: () => void;
   isMobile?: boolean;
   /** 移动端详情打开时关闭下拉刷新，避免详情里的手势误触发列表刷新 */
   isActive?: boolean;
@@ -185,6 +187,7 @@ export function PictureMasonry({
   unreadOnly,
   onToggleUnreadOnly,
   onMarkAllRead,
+  onToggleStarred,
   isMobile,
   isActive = true,
   onMenuClick,
@@ -684,6 +687,8 @@ export function PictureMasonry({
           title={title}
           onBackFromFeedJump={feedJumpBackHref ? onBackFromFeedJump : undefined}
           unreadCount={unreadCount}
+          starredActive={selection.type === "starred"}
+          onToggleStarred={onToggleStarred}
           unreadOnly={unreadOnly}
           onToggleUnreadOnly={onToggleUnreadOnly}
           onMarkAllRead={onMarkAllRead}

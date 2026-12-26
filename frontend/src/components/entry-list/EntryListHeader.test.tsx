@@ -122,14 +122,17 @@ describe("EntryListHeader 刷新按钮", () => {
 });
 
 describe("EntryListHeader 标题行", () => {
-  it("默认显示标题与未读计数", () => {
+  it("默认只显示标题：未读计数挪到已读按钮上，标题下不再出现「xx 条未读」", () => {
     render(<EntryListHeader {...baseProps} />);
 
     expect(screen.getByText("全部文章")).toBeTruthy();
-    expect(screen.getByText("entry.unread_count")).toBeTruthy();
+    expect(screen.queryByText("entry.unread_count")).toBeNull();
+    // 未读数跟在已读按钮后面显示
+    const markButton = screen.getByTitle("entry.mark_all_read_count");
+    expect(markButton.textContent).toBe("12");
   });
 
-  it("给了 subtitle 时用它替换未读计数（「已静音」回看视图用）", () => {
+  it("给了 subtitle 时照常显示说明（「已静音」回看视图用）", () => {
     render(
       <EntryListHeader
         {...baseProps}
@@ -155,7 +158,7 @@ describe("EntryListHeader 星标视图去掉已读/未读切换（58-1）", () =
 
     expect(screen.queryByTitle("entry.show_unread_only")).toBeNull();
     expect(screen.queryByTitle("entry.show_all")).toBeNull();
-    expect(screen.getByTitle("entry.mark_all_read")).toBeTruthy();
+    expect(screen.getByTitle("entry.mark_all_read_count")).toBeTruthy();
   });
 });
 
@@ -377,9 +380,9 @@ describe("EntryListHeader 已读按钮（可配置，默认全部已读）", () 
       />,
     );
 
-    const button = screen.getByTitle("entry.mark_all_read");
+    const button = screen.getByTitle("entry.mark_all_read_count");
     expect(button).toBeTruthy();
-    expect(screen.queryByTitle("entry.mark_visible_above_read")).toBeNull();
+    expect(screen.queryByTitle("entry.mark_visible_above_read_count")).toBeNull();
     fireEvent.click(button);
     expect(onMarkAllRead).toHaveBeenCalledTimes(1);
     expect(onMarkAboveVisibleRead).not.toHaveBeenCalled();
@@ -403,7 +406,7 @@ describe("EntryListHeader 已读按钮（可配置，默认全部已读）", () 
       />,
     );
 
-    const button = screen.getByTitle("entry.mark_visible_above_read");
+    const button = screen.getByTitle("entry.mark_visible_above_read_count");
     fireEvent.click(button);
     expect(onMarkAboveVisibleRead).toHaveBeenCalledTimes(1);
     expect(onMarkAllRead).not.toHaveBeenCalled();
@@ -470,9 +473,126 @@ describe("EntryListHeader 已读按钮（可配置，默认全部已读）", () 
       />,
     );
 
-    const button = screen.getByTitle("entry.mark_all_read");
+    const button = screen.getByTitle("entry.mark_all_read_count");
     fireEvent.click(button);
     expect(onMarkAllRead).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("EntryListHeader 第二栏顶栏（星标入口 / 未读计数 / 动作顺序）", () => {
+  it("有未读时：已读按钮在最前，后面跟未读数；顺序为 已读 → 刷新 → 未读/已读 → 星标", () => {
+    const onToggleStarred = vi.fn();
+    render(
+      <EntryListHeader
+        {...baseProps}
+        onRefresh={vi.fn()}
+        onToggleStarred={onToggleStarred}
+      />,
+    );
+
+    const mark = screen.getByTitle("entry.mark_all_read_count");
+    const refresh = screen.getByTitle("entry.refresh_view");
+    const unread = screen.getByTitle("entry.show_unread_only");
+    const star = screen.getByTitle("entry.view_starred");
+
+    expect(mark.textContent).toBe("12");
+    expect(mark.compareDocumentPosition(refresh) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(refresh.compareDocumentPosition(unread) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(unread.compareDocumentPosition(star) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(star);
+    expect(onToggleStarred).toHaveBeenCalledTimes(1);
+  });
+
+  it("当前条目列表没有未读（unreadCount=0）时不渲染已读按钮", () => {
+    render(
+      <EntryListHeader
+        {...baseProps}
+        unreadCount={0}
+        onRefresh={vi.fn()}
+        onToggleStarred={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTitle("entry.mark_all_read_count")).toBeNull();
+    expect(screen.queryByTitle("entry.mark_visible_above_read_count")).toBeNull();
+    expect(screen.getByTitle("entry.refresh_view")).toBeTruthy();
+  });
+
+  it("已读按钮设为「视区以上」时同样带未读数、无未读时隐藏", () => {
+    const { rerender } = render(
+      <EntryListHeader
+        {...baseProps}
+        markReadAction="above"
+        onMarkAboveVisibleRead={vi.fn()}
+      />,
+    );
+    expect(screen.getByTitle("entry.mark_visible_above_read_count").textContent).toBe("12");
+
+    rerender(
+      <EntryListHeader
+        {...baseProps}
+        unreadCount={0}
+        markReadAction="above"
+        onMarkAboveVisibleRead={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTitle("entry.mark_visible_above_read_count")).toBeNull();
+  });
+
+  it("星标按钮选中态：aria-pressed=true、文案切换为退出星标，图标填充琥珀色", () => {
+    const onToggleStarred = vi.fn();
+    render(
+      <EntryListHeader
+        {...baseProps}
+        unreadCount={0}
+        showUnreadToggle={false}
+        starredActive
+        onToggleStarred={onToggleStarred}
+      />,
+    );
+
+    const star = screen.getByTitle("entry.exit_starred");
+    expect(star.getAttribute("aria-pressed")).toBe("true");
+    expect(star.getAttribute("data-active")).toBe("true");
+    expect(star.className).toContain("text-amber-500");
+    expect(star.querySelector("svg")?.getAttribute("class")).toContain("fill-current");
+    fireEvent.click(star);
+    expect(onToggleStarred).toHaveBeenCalledTimes(1);
+  });
+
+  it("未选中星标时：aria-pressed=false、描边不填充", () => {
+    render(<EntryListHeader {...baseProps} onToggleStarred={vi.fn()} />);
+
+    const star = screen.getByTitle("entry.view_starred");
+    expect(star.getAttribute("aria-pressed")).toBe("false");
+    expect(star.getAttribute("data-active")).toBe("false");
+    expect(star.querySelector("svg")?.getAttribute("class")).not.toContain("fill-current");
+  });
+
+  it("不传 onToggleStarred 时不渲染星标按钮（其它复用方零变化）", () => {
+    render(<EntryListHeader {...baseProps} />);
+
+    expect(screen.queryByTitle("entry.view_starred")).toBeNull();
+    expect(screen.queryByTitle("entry.exit_starred")).toBeNull();
+  });
+
+  it("星标视图里星标按钮在已读/未读切换位之后、只看当前视图之前", () => {
+    render(
+      <EntryListHeader
+        {...baseProps}
+        unreadCount={0}
+        showUnreadToggle={false}
+        starredActive
+        onToggleStarred={vi.fn()}
+        starredViewOnly
+        onToggleStarredViewOnly={vi.fn()}
+      />,
+    );
+
+    const star = screen.getByTitle("entry.exit_starred");
+    const filter = screen.getByLabelText("sidebar.starred_view");
+    expect(star.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 

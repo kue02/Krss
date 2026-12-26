@@ -50,6 +50,8 @@ interface VideoGridProps {
   unreadOnly: boolean;
   onToggleUnreadOnly: () => void;
   onMarkAllRead: () => void;
+  /** 第二栏顶栏的星标切换（与第一栏「星标」入口同义） */
+  onToggleStarred?: () => void;
   selectedEntryId?: string | null;
   onSelectEntry: (entryId: string | null) => void;
   isMobile?: boolean;
@@ -72,6 +74,7 @@ export function VideoGrid({
   unreadOnly,
   onToggleUnreadOnly,
   onMarkAllRead,
+  onToggleStarred,
   onSelectEntry,
   isMobile,
   isActive = true,
@@ -312,6 +315,8 @@ export function VideoGrid({
           unreadOnly={unreadOnly}
           onToggleUnreadOnly={onToggleUnreadOnly}
           onMarkAllRead={onMarkAllRead}
+          starredActive={selection.type === "starred"}
+          onToggleStarred={onToggleStarred}
           scrollToTopScope="video"
           onRefresh={onRefresh}
           isRefreshing={isRefreshing}
