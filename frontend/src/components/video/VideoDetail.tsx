@@ -450,7 +450,6 @@ export function VideoDetail({
                   useVideoPlayerStore.getState().reportEnded();
                 }}
                 onUserTakeover={() => useVideoPlayerStore.getState().markManual()}
-                onPreviewStart={() => useVideoPlayerStore.getState().clearManual()}
                 onSourceResolved={(src) =>
                   useVideoPlayerStore.getState().setSource(src)
                 }
@@ -488,7 +487,6 @@ export function VideoDetail({
                   useVideoPlayerStore.getState().reportEnded();
                 }}
                 onUserTakeover={() => useVideoPlayerStore.getState().markManual()}
-                onPreviewStart={() => useVideoPlayerStore.getState().clearManual()}
                 onDashResolved={(mpd) =>
                   useVideoPlayerStore.getState().setDash(mpd)
                 }

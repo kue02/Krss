@@ -54,7 +54,7 @@ describe("纯函数：源类型判定", () => {
     expect(
       shouldFloatOnDetach({ manual: true, playing: true, kind: "direct" }),
     ).toBe(true);
-    // 悬停预览：未标记手动 → 不升起
+    // 未经手动点播（如自动续播）：不升起
     expect(
       shouldFloatOnDetach({ manual: false, playing: true, kind: "direct" }),
     ).toBe(false);
@@ -104,9 +104,9 @@ describe("视频小窗 store 状态机", () => {
     expect(state.currentTime).toBeCloseTo(12.5);
   });
 
-  it("悬停静音预览（未手动点播）离开：不升起小窗并清空会话", () => {
+  it("未经手动点播（自动续播）离开：不升起小窗并清空会话", () => {
     useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
-    // 预览自动起播，但没有 markManual
+    // 自动续播上报在播，但没有 markManual
     useVideoPlayerStore.getState().reportPlay();
     useVideoPlayerStore.getState().reportTimeUpdate(3, 120);
 
@@ -154,20 +154,22 @@ describe("视频小窗 store 状态机", () => {
     expect(dashState.session?.mpd).toBe('<MPD/>');
   });
 
-  it("悬停预览开始清掉手动标记：之后自动起播切走不会误升起小窗", () => {
+  it("手动点播后暂停、再手动播放：再次切走仍能升起小窗（手动标记不被暂停清掉）", () => {
     useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
-    // 先手动点播、暂停，再触发悬停静音预览（清 manual），预览自动起播
     useVideoPlayerStore.getState().markManual();
-    useVideoPlayerStore.getState().reportPause();
-    useVideoPlayerStore.getState().clearManual();
     useVideoPlayerStore.getState().reportPlay();
     useVideoPlayerStore.getState().reportTimeUpdate(4, 120);
+    // 手动暂停
+    useVideoPlayerStore.getState().reportPause();
+    // 再点播放键恢复（无需重复 markManual，或用 pointerdown 再标一次也幂等）
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
 
     useVideoPlayerStore.getState().detachDetail();
 
     const state = useVideoPlayerStore.getState();
-    expect(state.floating).toBe(false);
-    expect(state.session).toBeNull();
+    expect(state.floating).toBe(true);
+    expect(state.session?.resumeAt).toBeCloseTo(4);
   });
 
   it("切清晰度自动续播不清手动标记：再次切走仍能升起小窗", () => {

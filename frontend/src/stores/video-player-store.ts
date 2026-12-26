@@ -22,8 +22,9 @@ import type { Entry, Feed, ListViewType } from "@/types/api";
  * - 悬浮小窗：`MiniVideoPlayer` 自己持有的一个独立 `<video>`，在详情卸载后接管播放。
  *
  * 触发口径（硬约束）：
- * - 只有用户在详情播放器里**手动点播**（含从悬停静音预览点播放键接管）才会被 `manual` 标记；
- * - 鼠标悬停预览（卡片 / 详情静音自动起播）不是手动点播，离开时绝不升起小窗；
+ * - 只有用户在详情播放器里**手动点播**（点播放键 / Enter / Space）才会被 `manual` 标记；
+ * - 详情 / 正文播放器已取消鼠标悬停自动预览（悬停预览只留在列表卡片缩略图），
+ *   不存在「预览自动起播被当成手动」的路径；未经手动点播的播放（如自动续播）不升起小窗；
  * - 手动暂停后再切走，默认不升起「无播放的小窗」。
  *
  * 源支持矩阵：
@@ -69,7 +70,7 @@ interface VideoPlayerState {
   session: VideoSession | null;
   /** 小窗是否已升起（详情已离开、由小窗接管） */
   floating: boolean;
-  /** 是否为用户手动点播（非悬停预览） */
+  /** 是否由用户手动点播（点播放键 / 键盘激活） */
   manual: boolean;
   playing: boolean;
   buffering: boolean;
@@ -88,10 +89,8 @@ interface VideoPlayerState {
   attachDetail: (session: VideoSession, view: ListViewType) => number;
   /** 详情卸载：按触发口径决定是升起小窗还是清空会话 */
   detachDetail: () => void;
-  /** 标记本次为用户手动点播（悬停预览不得调用） */
+  /** 标记本次为用户手动点播（仅显式点击播放 / 键盘激活时调用） */
   markManual: () => void;
-  /** 清除手动标记：悬停静音预览开始时调用，避免把预览当成手动点播升起小窗 */
-  clearManual: () => void;
   reportPlay: () => void;
   reportPause: () => void;
   reportBuffering: (buffering: boolean) => void;
@@ -222,16 +221,12 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
       });
       return;
     }
-    // 悬停预览 / 已暂停 / 不支持小窗：不升起，清空会话。
+    // 未手动点播 / 已暂停 / 不支持小窗：不升起，清空会话。
     clearSession(set);
   },
 
   markManual: () => {
     set({ manual: true });
-  },
-
-  clearManual: () => {
-    set({ manual: false });
   },
 
   reportPlay: () => {

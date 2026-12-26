@@ -42,10 +42,8 @@ interface BiliNativePlayerProps {
   onPause?: () => void;
   /** 静音态 / 音量变化时上报 */
   onVolumeChange?: (event: SyntheticEvent<HTMLVideoElement>) => void;
-  /** 用户手动点播（含从悬停预览接管）；悬停静音预览不触发 */
+  /** 用户在播放器内手动点播（点播放键 / Enter / Space）时回调 */
   onUserTakeover?: () => void;
-  /** 悬停静音预览开始起播时回调（清手动标记，避免误升起小窗） */
-  onPreviewStart?: () => void;
   /** DASH 加载成功后回填原始 MPD 文本（小窗据此重建 blob URL） */
   onDashResolved?: (mpd: string) => void;
   /** 解析出可重载的媒体地址后回填 */
@@ -100,7 +98,6 @@ export function BiliNativePlayer({
   onPause,
   onVolumeChange,
   onUserTakeover,
-  onPreviewStart,
   onDashResolved,
   onSourceResolved,
 }: BiliNativePlayerProps) {
@@ -285,7 +282,6 @@ export function BiliNativePlayer({
           }}
           onVolumeChange={onVolumeChange}
           onUserTakeover={onUserTakeover}
-          onPreviewStart={onPreviewStart}
           onSourceResolved={onSourceResolved}
           showSource={false}
           qualityOptions={data.options}
