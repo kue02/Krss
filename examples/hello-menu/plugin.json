@@ -10,7 +10,7 @@
   "contributions": [
     {
       "id": "hi",
-      "surface": "entry.contextMenu",
+      "surface": "entry.contextmenu",
       "action": "hi",
       "label": "打个招呼",
       "icon": "sparkles",

@@ -35,22 +35,32 @@
 | `permissions` | 否 | 向宿主申请的数据能力，见下表。 |
 | `replaces` | 否 | 声明本插件要接管（替换）的宿主核心设施，见下文 [replaces](#replaces)。 |
 | `network` | 否 | 出网策略，见下文 [network](#network)。缺省等价于 `{"proxy":"inherit"}`。 |
+| `credentialSites` | 否 | 该插件使用的站点共享凭证站点 key 列表（如 `["bilibili"]`）；凭证存在 `site.<site>.<field>`，同站点跨插件共享。bridge `credentials.*` 只能读写这里声明过的站点，详见 [ui.md](ui.md)。 |
 | `contributions` | 否 | 界面贡献声明，见 [ui.md](ui.md)。 |
 | `views` | 否 | 视图声明，见 [ui.md](ui.md)。 |
 
 ## permissions
 
+词表唯一出处是 SDK `sdk/plugin/permissions.go`（`PermissionWords()`），插件级 `permissions` 只能从下表取值：
+
 | 值 | 含义 |
 | --- | --- |
-| `entries:read` | 界面直调时可拿到条目的标题、链接、摘要（不含正文）。 |
-| `entries:full` | 在 `entries:read` 基础上包含正文；蕴含 `entries:read`。 |
-| `feeds:read` | 可拿到订阅源信息。 |
-| `filters:read` | 可拿到过滤规则信息。 |
-| `data` | 可使用插件专属数据存储（`plugin_data`）与 bridge 的 `data.*`。 |
-| `settings` | 可在沙箱页面里用 bridge 的 `settings.get` / `settings.set` 读写自己的插件设置（与「设置 → 插件」卡片同一份值）。 |
+| `data` | 读写插件自己的数据（bridge `data.*` 与插件专属 KV 存储 `plugin_data`）。 |
+| `entries:read` | 读取条目（标题与摘要）；界面直调可拿到标题、链接、摘要，不含正文。 |
+| `entries:full` | 读取条目全文；在 `entries:read` 基础上包含正文，蕴含 `entries:read`。 |
+| `feeds:read` | 读取订阅列表。 |
+| `feeds:write` | 修改订阅（合并 / 改地址）；不隐含 `feeds:read`，读也要显式声明。 |
+| `filters:read` | 读取过滤规则信息。 |
 | `export` | 可通过 `InvokeResult.Files` 产出导出文件。 |
-| `network` | 声明需要访问网络（外部进程本身不受限，此声明用于提示/审计）。 |
-| `ui:custom` | 允许注册 `kind: "custom"` 视图并访问 `/api/plugins/<id>/ui/*` 沙箱资源。 |
+| `network` | 访问网络（由宿主代抓，只限 `network.hosts` 声明的域名）；bridge `net.get` 与后端 `/api/plugins/:id/net` 都以此为门。 |
+| `theme.write` | 写入主题（应用 VS Code 配色，按能力 key 派发）。 |
+| `ui:custom` | 自绘界面面板：允许注册 `kind: "custom"` 视图并访问 `/api/plugins/<id>/ui/*` 沙箱资源。 |
+| `settings` | **宿主内部词**，不是可向用户授予的能力：不出现在授权面板 / 安装确认清单里。它是 bridge `settings.get/set` 与 `credentials.get/set` 的读写门；写进 manifest 时上传校验与契约自检都放行。 |
+
+两级权限的区别：
+
+- **插件级 `permissions`**：manifest 顶层声明，用户在授权面板显式同意后才生效；bridge 各消息按这套词放行（矩阵见 [ui.md](ui.md) 的「权限矩阵」）。
+- **动作级 `permissions`**：`settings.schema.groups[].actions[].permissions`（归一为贡献的 `requirePermissions`）。它声明「这个动作执行需要哪些插件级权限」，必须逐条是上表内的合法词，且 ⊆ 插件级 `permissions`；未满足的贡献不渲染，Invoke 时也被动作级门拒绝。动作级门只在直调该动作时施加，不放大插件整体能力。
 
 `permissions` 不是沙箱：外部插件终究是本机进程。它只决定宿主在直调、bridge 和视图资源上**给不给数据/入口**。
 
