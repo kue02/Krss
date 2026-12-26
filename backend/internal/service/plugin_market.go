@@ -50,9 +50,10 @@ var (
 
 // MarketPlatform 某个平台（<os>-<arch>）的插件包下载信息。
 type MarketPlatform struct {
-	URL    string `json:"url"`
-	SHA256 string `json:"sha256"`
-	Size   int64  `json:"size"`
+	URL       string            `json:"url"`
+	SHA256    string            `json:"sha256"`
+	Size      int64             `json:"size"`
+	Signature *packageSignature `json:"signature,omitempty"`
 }
 
 // MarketItem registry.json 里的一个可安装插件，附带本机安装状态。
@@ -703,6 +704,11 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 	if version != "" && version != target.Version {
 		return nil, fmt.Errorf("%w: 源里没有版本 %s（最新 %s）", ErrPluginMarketNotFound, version, target.Version)
 	}
+	// 降级策略：默认拒绝把已装插件降到更旧的版本（同版本重装允许）。更新链路上旧版本是回滚余量，
+	// 显式回退旧版本留给卸载后重装；这里不提供「强制降级」口子，避免误操作把授权/设置链路带进旧版。
+	if target.Installed && compareVersions(target.Version, target.InstalledVersion) < 0 {
+		return nil, fmt.Errorf("%w: 已装 %s，源版本 %s", ErrPluginDowngradeBlocked, target.InstalledVersion, target.Version)
+	}
 	pf, ok := target.Platforms[platformKey()]
 	if !ok {
 		return nil, fmt.Errorf("%w: %s 没有 %s 平台的包", ErrPluginMarketNoPlatform, id, platformKey())
@@ -711,6 +717,10 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 	// 官方包必须带 sha256：索引被替换就等于「远程直接执行任意二进制」，不能因为字段缺了就放行。
 	raw, err := downloadAndVerify(ctx, client, pf, target.Tier == "official" || target.Tier == "")
 	if err != nil {
+		return nil, err
+	}
+	// 签名校验在归档旧版本之前：验不过就直接返回，已装版本原样保留，不进安装/回滚流程。
+	if err := s.verifyMarketPackage(ctx, pf, id, target.Version, raw); err != nil {
 		return nil, err
 	}
 	// 已安装（更新场景）：只归档旧目录，不走 Uninstall。

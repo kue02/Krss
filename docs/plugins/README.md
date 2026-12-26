@@ -21,9 +21,55 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 
 - `GET /api/plugins/market` — 官方市场清单，带本机安装 / 更新状态；
 - `GET /api/plugins/market/search?q=` — 官方清单 + GitHub topic `krss-plugin` 社区发现（社区项只做展示，`tier=community`，无平台包时不提供安装）；
-- `POST /api/plugins/market/install` `{id, version?}` — 下载当前平台包 → 校验 sha256 → 安装（已装则先归档旧目录，实现更新）。
+- `POST /api/plugins/market/install` `{id, version?}` — 下载当前平台包 → 校验 sha256 → 签名校验（按策略）→ 安装（已装则先归档旧目录，实现更新）。
 
 `registry.json` 可用环境变量 `KRSS_PLUGIN_MARKET_URL` 指向私有镜像；GitHub topic 发现可用 `KRSS_PLUGIN_TOPIC_URL` 覆盖，设为 `off` 关闭。
+
+#### registry 平台条目与包签名
+
+`registry.json` 每条目 `platforms` 按下表平台键（`<os>-<arch>`，如 `darwin-arm64`）挂包：
+
+```json
+"platforms": {
+  "darwin-arm64": {
+    "url": "https://.../my-plugin-1.0.0-darwin-arm64.zip",
+    "sha256": "<包字节 sha256 小写 hex>",
+    "size": 123456,
+    "signature": {
+      "alg": "ed25519",
+      "keyId": "krss-official-2026",
+      "signature": "<base64url(ed25519 签名)>"
+    }
+  }
+}
+```
+
+签名方案（detached，签名不写进包内 manifest）：
+
+- 被签名的规范串（canonical message，UTF-8、LF、字段顺序固定、末尾一个换行）：
+
+  ```
+  krss-plugin/v1
+  plugin=<插件 id>
+  version=<源版本>
+  platform=<平台键>
+  sha256=<包字节 sha256 小写 hex>
+  ```
+
+- `signature` = base64url（无填充）`ed25519.Sign(私钥, 规范串)`；宿主按 `keyId` 从信任列表取公钥验签。规范串带上平台与 sha256，防止把 A 插件 / 别的平台 / 别的版本的有效签名包挪到 B 条目下。
+
+信任公钥配置（两源合并，环境变量同名 `keyId` 覆盖设置项）：
+
+- 设置项 `plugin.signing_keys`：JSON 对象 `{ "<keyId>": "<base64url 32 字节 ed25519 公钥>" }`；
+- 环境变量 `KRSS_PLUGIN_SIGN_KEYS`：同格式 JSON。
+
+签名策略（设置项 `plugin.signing_policy` / 环境变量 `KRSS_PLUGIN_SIGN_POLICY`，默认 `warn`）：
+
+- `off`：不要求签名，有无签名都放行；
+- `warn`：未签名放行并记一条 warn；签名存在但不可信 / 不通过一律拒绝；
+- `enforce`：未签名也拒绝；签名不可信 / 不通过同样拒绝。
+
+签名校验在归档旧版本之前完成：验不过直接返回，已装版本目录、设置、插件数据原样保留，不进安装 / 回滚流程。降级策略：默认拒绝把已装插件降到更旧的版本（同版本重装允许）。手动上传是用户显式选择文件，视为显式信任，不走市场签名门禁。
 
 ## 5 分钟跑通一个外部插件
 
