@@ -65,18 +65,17 @@ type FavoriteAccountInfo struct {
 }
 
 type FavoriteSourceStatus struct {
-	Source          string                `json:"source"`
-	Name            string                `json:"name"`
-	Configured      bool                  `json:"configured"`
-	Count           int64                 `json:"count"`
-	LastSyncAt      *time.Time            `json:"lastSyncAt,omitempty"`
-	LastError       string                `json:"lastError,omitempty"`
-	SupportsQRLogin bool                  `json:"supportsQrLogin"`
-	SupportsPublic  bool                  `json:"supportsPublic"`
-	CookieCount     int                   `json:"cookieCount"`
-	PublicCount     int                   `json:"publicCount"`
-	CookieHint      string                `json:"cookieHint,omitempty"`
-	Accounts        []FavoriteAccountInfo `json:"accounts,omitempty"`
+	Source         string                `json:"source"`
+	Name           string                `json:"name"`
+	Configured     bool                  `json:"configured"`
+	Count          int64                 `json:"count"`
+	LastSyncAt     *time.Time            `json:"lastSyncAt,omitempty"`
+	LastError      string                `json:"lastError,omitempty"`
+	SupportsPublic bool                  `json:"supportsPublic"`
+	CookieCount    int                   `json:"cookieCount"`
+	PublicCount    int                   `json:"publicCount"`
+	CookieHint     string                `json:"cookieHint,omitempty"`
+	Accounts       []FavoriteAccountInfo `json:"accounts,omitempty"`
 }
 
 type FavoriteSyncResult struct {
@@ -132,17 +131,16 @@ type FavoriteService interface {
 }
 
 type favoriteSourceDef struct {
-	ID              string
-	Name            string
-	SupportsQRLogin bool
-	CookieHint      string
+	ID         string
+	Name       string
+	CookieHint string
 }
 
-// 展示顺序固定：B站 → 知乎 → X。
+// 展示顺序固定：B站 → 知乎 → X。扫码登录入口由插件登录动作按站点提供，宿主不再硬编码。
 var favoriteSourceDefs = []favoriteSourceDef{
-	{ID: model.FavoriteSourceBilibili, Name: "B站", SupportsQRLogin: true},
-	{ID: model.FavoriteSourceZhihu, Name: "知乎", SupportsQRLogin: true},
-	{ID: model.FavoriteSourceX, Name: "X", SupportsQRLogin: false, CookieHint: "需要浏览器 Cookie 里的 auth_token 与 ct0"},
+	{ID: model.FavoriteSourceBilibili, Name: "B站"},
+	{ID: model.FavoriteSourceZhihu, Name: "知乎"},
+	{ID: model.FavoriteSourceX, Name: "X", CookieHint: "需要浏览器 Cookie 里的 auth_token 与 ct0"},
 }
 
 type favoriteSyncState struct {
@@ -186,16 +184,16 @@ func (s *favoriteSyncState) markAccountAuthoritative(accountID string) bool {
 }
 
 type favoriteService struct {
-	repo          repository.FavoriteRepository
-	settings      repository.SettingsRepository
-	creds         SiteCredentialService
+	repo            repository.FavoriteRepository
+	settings        repository.SettingsRepository
+	creds           SiteCredentialService
 	profileResolver SiteProfileResolver
-	clientFactory *network.ClientFactory
-	testClient    *http.Client
-	adapters      map[string]FavoriteSourceAdapter
-	readability   favoriteReadability
-	audioResolver favoriteAudioResolver
-	now           func() time.Time
+	clientFactory   *network.ClientFactory
+	testClient      *http.Client
+	adapters        map[string]FavoriteSourceAdapter
+	readability     favoriteReadability
+	audioResolver   favoriteAudioResolver
+	now             func() time.Time
 	// 渐进式同步的请求节流与风控冷却（默认生产 260ms 间隔 / 15 分钟冷却，单测可覆盖）。
 	requestDelay     time.Duration
 	cooldownDuration time.Duration
@@ -531,18 +529,17 @@ func (s *favoriteService) Status(ctx context.Context) ([]FavoriteSourceStatus, e
 			})
 		}
 		result = append(result, FavoriteSourceStatus{
-			Source:          def.ID,
-			Name:            def.Name,
-			Configured:      cookieCount > 0 || publicCount > 0,
-			Count:           counts[def.ID],
-			LastSyncAt:      state.LastSyncAt,
-			LastError:       lastError,
-			SupportsQRLogin: def.SupportsQRLogin,
-			SupportsPublic:  supportedPublicFavoriteSource(def.ID),
-			CookieCount:     cookieCount,
-			PublicCount:     publicCount,
-			CookieHint:      def.CookieHint,
-			Accounts:        accounts,
+			Source:         def.ID,
+			Name:           def.Name,
+			Configured:     cookieCount > 0 || publicCount > 0,
+			Count:          counts[def.ID],
+			LastSyncAt:     state.LastSyncAt,
+			LastError:      lastError,
+			SupportsPublic: supportedPublicFavoriteSource(def.ID),
+			CookieCount:    cookieCount,
+			PublicCount:    publicCount,
+			CookieHint:     def.CookieHint,
+			Accounts:       accounts,
 		})
 	}
 	return result, nil

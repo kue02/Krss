@@ -665,6 +665,36 @@ func TestPluginHandler_ListLoginActions_Empty(t *testing.T) {
 	require.Contains(t, rec.Body.String(), `"loginActions":[]`)
 }
 
+// TestPluginHandler_ListLoginActions_TwoSites 启用且已授权的两个站点动作都按形状下发。
+func TestPluginHandler_ListLoginActions_TwoSites(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	svc := &loginActionsPluginService{
+		MockPluginService: mock.NewMockPluginService(ctrl),
+		actions: []service.LoginAction{
+			{PluginID: "bilicomments", PluginName: "B站评论", Action: "login.start", Label: "扫码登录", Site: "bilibili", PollAction: "login.poll"},
+			{PluginID: "zhihucomments", PluginName: "知乎评论", Action: "login.start", Label: "扫码登录", Site: "zhihu", PollAction: "login.poll"},
+		},
+	}
+	h := handler.NewPluginHandler(svc)
+
+	c, rec := newPluginTestContext(http.MethodGet, "/api/plugins/login-actions", nil)
+	require.NoError(t, h.ListLoginActions(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var resp struct {
+		LoginActions []struct {
+			PluginID   string `json:"pluginId"`
+			Action     string `json:"action"`
+			Site       string `json:"site"`
+			PollAction string `json:"pollAction"`
+		} `json:"loginActions"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp.LoginActions, 2)
+	require.Equal(t, []string{"bilibili", "zhihu"}, []string{resp.LoginActions[0].Site, resp.LoginActions[1].Site})
+}
+
 // TestPluginHandler_ListLoginActions_Unavailable 服务不实现可选接口时 503。
 func TestPluginHandler_ListLoginActions_Unavailable(t *testing.T) {
 	ctrl := gomock.NewController(t)

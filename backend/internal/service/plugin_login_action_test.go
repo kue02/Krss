@@ -167,3 +167,50 @@ func TestLoginActions_SitePassedThrough(t *testing.T) {
 	require.Len(t, res, 2)
 	require.Equal(t, []string{"site-a", "site-b"}, []string{res[0].Site, res[1].Site})
 }
+
+// TestLoginActions_RevokedAfterGrantDropped 授权撤销后，登录动作从发现清单消失。
+func TestLoginActions_RevokedAfterGrantDropped(t *testing.T) {
+	ctx := context.Background()
+	p := &loginActionPlugin{meta: plugin.Meta{
+		ID: "revoke-login", Name: "撤销登录",
+		Permissions: []string{plugin.PermissionEntriesRead},
+		Settings: schemaWithActions(
+			plugin.SchemaAction{ID: "start", Result: "qr", LoginSite: "zhihu", Permissions: []string{plugin.PermissionEntriesRead}},
+		),
+	}}
+	f := newLoginActionsFixture(t, true, p)
+
+	_, err := f.grants.SetPluginGrants(ctx, "revoke-login", []string{plugin.PermissionEntriesRead}, nil, nil, "user")
+	require.NoError(t, err)
+	require.Len(t, f.loginActions(ctx), 1)
+
+	// 清空能力授权 ⇒ 视为撤销，动作不再下发。
+	_, err = f.grants.SetPluginGrants(ctx, "revoke-login", nil, nil, nil, "user")
+	require.NoError(t, err)
+	require.Empty(t, f.loginActions(ctx))
+}
+
+// TestLoginActions_TwoRealSites 启用且已授权时，B站/知乎两个评论插件的登录动作都按站点下发；
+// 未注册（卸载/不存在）的插件自然不进入清单，也不报错。
+func TestLoginActions_TwoRealSites(t *testing.T) {
+	ctx := context.Background()
+	bili := &loginActionPlugin{meta: plugin.Meta{
+		ID: "bilicomments", Name: "B站评论", Builtin: true,
+		Settings: schemaWithActions(
+			plugin.SchemaAction{ID: "login.start", Result: "qr", PollAction: "login.poll", LoginSite: "bilibili"},
+		),
+	}}
+	zhihu := &loginActionPlugin{meta: plugin.Meta{
+		ID: "zhihucomments", Name: "知乎评论", Builtin: true,
+		Settings: schemaWithActions(
+			plugin.SchemaAction{ID: "login.start", Result: "qr", PollAction: "login.poll", LoginSite: "zhihu"},
+		),
+	}}
+	f := newLoginActionsFixture(t, true, bili, zhihu)
+
+	res := f.loginActions(ctx)
+	require.Len(t, res, 2)
+	require.Equal(t, []string{"bilibili", "zhihu"}, []string{res[0].Site, res[1].Site})
+	require.Equal(t, []string{"bilicomments", "zhihucomments"}, []string{res[0].PluginID, res[1].PluginID})
+	require.Equal(t, "login.poll", res[0].PollAction)
+}

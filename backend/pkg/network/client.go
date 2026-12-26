@@ -328,10 +328,10 @@ func (f *ClientFactory) NewHTTPClientForFeed(ctx context.Context, feedID int64, 
 	return client
 }
 
-// NewHTTPClientGlobal 与订阅无关的全局调用（如 B 站扫码登录）用的客户端：
+// NewHTTPClientGlobal 与订阅无关的全局调用（如插件站点登录动作）用的客户端：
 // 全局是智能档时保留 smart: 前缀（先直连不通再代理 + 按域记忆），否则等价于普通全局代理。
 // 为什么不能用 NewHTTPClientForFeed(ctx, 0)：那条路径直接取 GetProxyURL()（裸 URL），
-// 会把「智能」退化成「强制代理」—— 登录/换 Cookie 就从代理节点出去（用户报扫码 IP 在新加坡）。
+// 会把「智能」退化成「强制代理」—— 登录/换 Cookie 就从代理节点出去（用户曾报登录 IP 落在海外节点）。
 func (f *ClientFactory) NewHTTPClientGlobal(ctx context.Context, timeout time.Duration) *http.Client {
 	if f.testHTTPClient != nil {
 		return f.testHTTPClient
