@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchPlugins, invokePluginAction } from "./api";
 import type { PluginMeta, PluginSelection } from "./types";
 
@@ -19,6 +19,10 @@ import type { PluginMeta, PluginSelection } from "./types";
 
 /** 该 hook 专用的结果种类标识。 */
 export const URL_REWRITE_RESULT = "urlRewrite";
+
+/** 插件目录查询键（staleTime 内复用，rewrite 时若尚未加载则按需补拉，避免首次提交抢跑漏改写）。 */
+const PLUGINS_QUERY_KEY = ["plugins", "urlRewrite"] as const;
+const PLUGINS_STALE_MS = 5 * 60 * 1000;
 
 /** 一个候选的地址改写动作（哪个插件、哪个动作）。 */
 export interface UrlRewriteTarget {
@@ -70,10 +74,11 @@ function extractPayloadUrl(payload: unknown): string {
  * 通用地址改写 hook：暴露 `rewrite(rawUrl)`，返回改写结果或 `null`（未命中 → 调用方保持原样）。
  */
 export function useFeedUrlRewrite() {
+  const queryClient = useQueryClient();
   const { data: plugins } = useQuery({
-    queryKey: ["plugins", "urlRewrite"],
+    queryKey: PLUGINS_QUERY_KEY,
     queryFn: fetchPlugins,
-    staleTime: 5 * 60 * 1000,
+    staleTime: PLUGINS_STALE_MS,
   });
 
   const candidates = useMemo(
@@ -84,9 +89,25 @@ export function useFeedUrlRewrite() {
   const rewrite = useCallback(
     async (rawUrl: string): Promise<UrlRewriteOutcome | null> => {
       const trimmed = rawUrl.trim();
-      if (candidates.length === 0 || !trimmed) return null;
+      if (!trimmed) return null;
+      // 目录尚未落地（页面刚开就提交）时按同一查询键补拉一次，避免抢跑漏改写；
+      // 目录本来就为空 / 拉取失败则直接回落原地址。
+      let list = queryClient.getQueryData<PluginMeta[]>(PLUGINS_QUERY_KEY);
+      if (!list) {
+        try {
+          list = await queryClient.fetchQuery({
+            queryKey: PLUGINS_QUERY_KEY,
+            queryFn: fetchPlugins,
+            staleTime: PLUGINS_STALE_MS,
+          });
+        } catch {
+          list = [];
+        }
+      }
+      const targets = findUrlRewriteActions(list ?? []);
+      if (targets.length === 0) return null;
 
-      for (const target of candidates) {
+      for (const target of targets) {
         try {
           const result = await invokePluginAction(target.pluginId, target.actionId, {
             surface: "settings.section",
@@ -109,7 +130,7 @@ export function useFeedUrlRewrite() {
       }
       return null;
     },
-    [candidates],
+    [queryClient],
   );
 
   return { rewrite, candidates };
