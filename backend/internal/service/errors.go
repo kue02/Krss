@@ -3,6 +3,8 @@ package service
 import (
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"krss/backend/internal/model"
 )
@@ -73,6 +75,25 @@ var (
 	ErrPluginNetUnsupportedContentType = errors.New("unsupported content-type")
 	ErrPluginNetFetchFailed            = errors.New("plugin net fetch failed")
 )
+
+// UpdateRateLimitedError 一次 GitHub 限流响应（403/429 且响应头能解析出重置时间）。
+// ResetAt 为零值表示 GitHub 没给出可用的重置时间，前端退回「稍后再试」的通用文案。
+type UpdateRateLimitedError struct {
+	StatusCode int
+	Body       string
+	ResetAt    time.Time
+}
+
+func (e *UpdateRateLimitedError) Error() string {
+	msg := fmt.Sprintf("%v: github status %d", ErrUpdateRateLimited, e.StatusCode)
+	if body := strings.TrimSpace(e.Body); body != "" {
+		msg += ": " + body
+	}
+	return msg
+}
+
+// Unwrap 让 errors.Is(err, ErrUpdateRateLimited) 与 ErrUpdateCheckFailed 都成立。
+func (e *UpdateRateLimitedError) Unwrap() error { return ErrUpdateRateLimited }
 
 // FeedConflictError is returned when a feed URL already exists.
 type FeedConflictError struct {

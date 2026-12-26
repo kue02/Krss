@@ -12,6 +12,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -49,8 +50,13 @@ const (
 
 // updateCandidate 一次检查解析出的自更新所需材料（只在服务内部使用，不暴露给前端）。
 type updateCandidate struct {
-	manifest  *selfupdate.Manifest
-	assetURLs map[string]string // arch → 运行包下载地址
+	manifest *selfupdate.Manifest
+	// assetURLs arch → 浏览器下载地址（展示用，GitHub 模式下是 browser_download_url）。
+	assetURLs map[string]string
+	// downloadURLs arch → 安装器实际下载地址。GitHub 模式下优先用 api.github.com 的资产接口
+	// （会 302 到 release-assets.githubusercontent.com），不碰国内经常不可达的 github.com；
+	// 为空时回退 assetURLs（静态源 / 旧数据）。
+	downloadURLs map[string]string
 }
 
 // resolveChannel 读 settings 的 update.channel；未设置或非法值时回落到当前构建的通道。
@@ -90,6 +96,9 @@ func (s *updateService) clearCache() {
 	s.cached = nil
 	s.cachedAt = time.Time{}
 	s.cachedCandidate = nil
+	s.failedErr = nil
+	s.failedAt = time.Time{}
+	s.failedChannel = ""
 	s.mu.Unlock()
 }
 
@@ -156,7 +165,11 @@ func (s *updateService) getURLBytes(ctx context.Context, rawURL, accept string, 
 	case http.StatusOK:
 	case http.StatusForbidden, http.StatusTooManyRequests:
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("%w: github status %d: %s", ErrUpdateRateLimited, resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, &UpdateRateLimitedError{
+			StatusCode: resp.StatusCode,
+			Body:       strings.TrimSpace(string(body)),
+			ResetAt:    rateLimitResetAt(resp.Header, s.now()),
+		}
 	case http.StatusNotFound:
 		return nil, fmt.Errorf("%w: %s", ErrUpdateReleaseNotFound, rawURL)
 	default:
@@ -176,6 +189,29 @@ func (s *updateService) getURLBytes(ctx context.Context, rawURL, accept string, 
 		return nil, fmt.Errorf("%w: response too large (>%d bytes)", ErrUpdateCheckFailed, maxBytes)
 	}
 	return raw, nil
+}
+
+// rateLimitResetAt 解析 GitHub 限流响应里的重置时间：
+// 次级限流通常给 Retry-After（秒数或 HTTP 日期），主配额给 X-RateLimit-Reset（Unix 秒）。
+// 都解析不出来或已经过去时返回零值（前端退回「稍后再试」文案）。
+func rateLimitResetAt(h http.Header, now time.Time) time.Time {
+	if raw := strings.TrimSpace(h.Get("Retry-After")); raw != "" {
+		if secs, err := strconv.Atoi(raw); err == nil {
+			if secs > 0 {
+				return now.Add(time.Duration(secs) * time.Second)
+			}
+		} else if t, err := http.ParseTime(raw); err == nil && t.After(now) {
+			return t
+		}
+	}
+	if raw := strings.TrimSpace(h.Get("X-RateLimit-Reset")); raw != "" {
+		if secs, err := strconv.ParseInt(raw, 10, 64); err == nil && secs > 0 {
+			if t := time.Unix(secs, 0); t.After(now) {
+				return t
+			}
+		}
+	}
+	return time.Time{}
 }
 
 // fetchGitHubStable 稳定通道：沿用现有 GitHub Release 列表逻辑，额外从最新一版的
@@ -426,6 +462,16 @@ func (s *updateService) fetchStatic(ctx context.Context, channel string) (*Updat
 	return info, cand, nil
 }
 
+// githubAssetDownloadURL 附件在 GitHub API 下的内容地址（Accept: application/octet-stream 时 302 到
+// release-assets.githubusercontent.com）。Release 列表里带 id 时优先走它：国内网络经常只有
+// api.github.com 可达，github.com 的 browser_download_url 会直接超时。没有 id 的旧数据回退原地址。
+func (s *updateService) githubAssetDownloadURL(a githubAsset) string {
+	if a.ID > 0 {
+		return fmt.Sprintf("%s/repos/%s/releases/assets/%d", s.apiBase, s.repo, a.ID)
+	}
+	return a.BrowserDownloadURL
+}
+
 // candidateFromGitHubRelease 从 Release 附件里找 manifest.json 并解析；
 // 找不到 manifest 附件返回 (nil, nil)（老 Release 兼容）；附件损坏/通道不符返回错误。
 func (s *updateService) candidateFromGitHubRelease(ctx context.Context, rel githubRelease, channel string) (*updateCandidate, error) {
@@ -439,10 +485,11 @@ func (s *updateService) candidateFromGitHubRelease(ctx context.Context, rel gith
 	if manifestAsset == nil {
 		return nil, nil
 	}
-	if err := selfupdate.ValidateDownloadURL(manifestAsset.BrowserDownloadURL, s.allowedHosts, s.allowHTTP); err != nil {
+	manifestURL := s.githubAssetDownloadURL(*manifestAsset)
+	if err := selfupdate.ValidateDownloadURL(manifestURL, s.allowedHosts, s.allowHTTP); err != nil {
 		return nil, fmt.Errorf("%w: manifest url: %v", ErrUpdateCheckFailed, err)
 	}
-	raw, err := s.getURLBytes(ctx, manifestAsset.BrowserDownloadURL, "application/octet-stream", updateManifestMaxBytes)
+	raw, err := s.getURLBytes(ctx, manifestURL, "application/octet-stream", updateManifestMaxBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -454,16 +501,22 @@ func (s *updateService) candidateFromGitHubRelease(ctx context.Context, rel gith
 		return nil, fmt.Errorf("%w: manifest channel %q does not match %q", ErrUpdateCheckFailed, m.Channel, channel)
 	}
 	urlByName := make(map[string]string, len(rel.Assets))
+	downloadURLByName := make(map[string]string, len(rel.Assets))
 	for _, a := range rel.Assets {
 		urlByName[a.Name] = a.BrowserDownloadURL
+		downloadURLByName[a.Name] = s.githubAssetDownloadURL(a)
 	}
 	assetURLs := make(map[string]string, len(m.Assets))
+	downloadURLs := make(map[string]string, len(m.Assets))
 	for _, a := range m.Assets {
 		if u, ok := urlByName[a.Name]; ok {
 			assetURLs[a.Arch] = u
 		}
+		if u, ok := downloadURLByName[a.Name]; ok {
+			downloadURLs[a.Arch] = u
+		}
 	}
-	return &updateCandidate{manifest: m, assetURLs: assetURLs}, nil
+	return &updateCandidate{manifest: m, assetURLs: assetURLs, downloadURLs: downloadURLs}, nil
 }
 
 // devHasUpdate 开发通道的更新判定：版本号必须比当前新，且 commit 不同、manifest 构建时间更晚。
@@ -602,8 +655,9 @@ func (s *updateService) Apply(ctx context.Context, opts UpdateApplyOptions) erro
 		ctx = withForcedProxy(ctx, proxyURL)
 	}
 
-	// 应用前强制刷新：缓存里的旧结果可能已经不适用（例如刚切过通道 / 新构建刚发布）。
-	s.clearCache()
+	// 不无条件清缓存：用户刚检查成功才会点「立即更新」，这份结果 10 分钟 TTL 内完全可用，
+	// 再强制清一次会额外打一轮 GitHub 匿名接口（配额每小时只有 60 次，容易触发限流）。
+	// 切通道时 SetChannel 已经清过缓存；新版本发布后缓存也会按 TTL 自然过期。
 	info, err := s.Check(ctx)
 	if err != nil {
 		return err
@@ -631,7 +685,10 @@ func (s *updateService) Apply(ctx context.Context, opts UpdateApplyOptions) erro
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrUpdateBlocked, blockedNoAsset)
 	}
-	assetURL := cand.assetURLs[s.arch]
+	assetURL := cand.downloadURLs[s.arch]
+	if assetURL == "" {
+		assetURL = cand.assetURLs[s.arch]
+	}
 	if assetURL == "" {
 		return fmt.Errorf("%w: %s", ErrUpdateBlocked, blockedNoAsset)
 	}

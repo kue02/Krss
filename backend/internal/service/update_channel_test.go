@@ -582,7 +582,7 @@ func TestUpdateService_Check_GitHubDev_VersionedPrerelease(t *testing.T) {
 	})
 
 	var srv *httptest.Server
-	var listHits, legacyHits int32
+	var listHits, legacyHits, assetManifestHits, browserAssetHits int32
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/repos/kue02/Krss/releases":
@@ -595,15 +595,17 @@ func TestUpdateService_Check_GitHubDev_VersionedPrerelease(t *testing.T) {
 					"tag_name": "v" + olderVersion, "name": olderVersion, "prerelease": true,
 					"html_url":     "https://github.com/kue02/Krss/releases/tag/v" + olderVersion,
 					"published_at": "2026-12-26T02:00:00Z",
-					"assets":       []map[string]any{{"name": "manifest.json", "browser_download_url": srv.URL + "/assets/old-manifest.json"}},
+					"assets":       []map[string]any{{"id": 99, "name": "manifest.json", "browser_download_url": srv.URL + "/assets/old-manifest.json"}},
 				},
 				{
 					"tag_name": "v" + latestVersion, "name": latestVersion, "prerelease": true,
 					"html_url":     "https://github.com/kue02/Krss/releases/tag/v" + latestVersion,
 					"published_at": "2026-12-26T03:00:00Z",
 					"assets": []map[string]any{
-						{"name": "manifest.json", "browser_download_url": srv.URL + "/assets/manifest.json", "size": len(manifest)},
-						{"name": assetName, "browser_download_url": srv.URL + "/assets/" + assetName, "size": len(pkg)},
+						// browser_download_url 故意指向无法访问的 github.com：检查与下载都应改走
+						// api.github.com 资产接口（本测试里是 srv.URL/repos/.../releases/assets/<id>）。
+						{"id": 101, "name": "manifest.json", "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + latestVersion + "/manifest.json", "size": len(manifest)},
+						{"id": 102, "name": assetName, "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + latestVersion + "/" + assetName, "size": len(pkg)},
 					},
 				},
 				{
@@ -619,8 +621,13 @@ func TestUpdateService_Check_GitHubDev_VersionedPrerelease(t *testing.T) {
 		case "/repos/kue02/Krss/releases/tags/develop":
 			atomic.AddInt32(&legacyHits, 1)
 			http.Error(w, "legacy develop should not be requested", http.StatusInternalServerError)
-		case "/assets/manifest.json":
+		case "/repos/kue02/Krss/releases/assets/101":
+			atomic.AddInt32(&assetManifestHits, 1)
+			require.Equal(t, "application/octet-stream", r.Header.Get("Accept"))
 			_, _ = w.Write(manifest)
+		case "/assets/manifest.json":
+			atomic.AddInt32(&browserAssetHits, 1)
+			http.Error(w, "browser_download_url must not be used for manifest", http.StatusBadGateway)
 		default:
 			http.NotFound(w, r)
 		}
@@ -657,6 +664,10 @@ func TestUpdateService_Check_GitHubDev_VersionedPrerelease(t *testing.T) {
 	require.True(t, info.CanSelfUpdate)
 	require.Equal(t, int32(1), atomic.LoadInt32(&listHits))
 	require.Equal(t, int32(0), atomic.LoadInt32(&legacyHits))
+	require.Equal(t, int32(1), atomic.LoadInt32(&assetManifestHits))
+	require.Equal(t, int32(0), atomic.LoadInt32(&browserAssetHits), "manifest 应走 API 资产接口而不是 github.com 的 browser_download_url")
+	// 展示给界面的下载链接仍是浏览器可打开的 github.com 地址
+	require.True(t, strings.HasPrefix(info.Assets[0].URL, "https://github.com/kue02/Krss/releases/download/"))
 
 	// 缓存生效：再查不重复请求列表
 	_, err = svc.Check(context.Background())
@@ -719,6 +730,83 @@ func TestUpdateService_Apply_Guards(t *testing.T) {
 	err = upToDate.Apply(context.Background(), service.UpdateApplyOptions{})
 	require.ErrorIs(t, err, service.ErrUpdateBlocked)
 	require.Contains(t, err.Error(), "up_to_date")
+}
+
+func TestUpdateService_GitHub_CheckAndApplyViaAPIAssets(t *testing.T) {
+	// GitHub 模式下检查与更新都不应碰 github.com：
+	// manifest 走 /repos/.../releases/assets/<id>，运行包下载也走同一 API 资产接口；
+	// 并且 Apply 复用刚检查成功的缓存，不再额外打一次 Release 列表（省匿名配额）。
+	dataDir := t.TempDir()
+	conn := openUpdateTestDB(t, dataDir)
+
+	version := "1.4.7"
+	assetName := "krss-1.4.7-linux-" + runtime.GOARCH + ".tar.gz"
+	pkg := buildUpdateTarball(t, fakeUpdateBinary(version, "new7777", "2026-12-25T10:00:00Z", "stable", db.SchemaVersion))
+	manifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: version, commit: "new7777",
+		builtAt: "2026-12-25T10:00:00Z", schema: db.SchemaVersion,
+		assetName: assetName, pkg: pkg,
+	})
+
+	var listHits, manifestHits, assetHits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/kue02/Krss/releases":
+			atomic.AddInt32(&listHits, 1)
+			require.Equal(t, "50", r.URL.Query().Get("per_page"))
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"tag_name": "v" + version, "name": "v" + version, "prerelease": false, "draft": false,
+					"html_url":     "https://github.com/kue02/Krss/releases/tag/v" + version,
+					"published_at": "2026-12-25T10:00:00Z",
+					"body_html":    "<p>update</p>",
+					"assets": []map[string]any{
+						{"id": 201, "name": "manifest.json", "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + version + "/manifest.json", "size": len(manifest)},
+						{"id": 202, "name": assetName, "browser_download_url": "https://github.com/kue02/Krss/releases/download/v" + version + "/" + assetName, "size": len(pkg)},
+					},
+				},
+			})
+		case "/repos/kue02/Krss/releases/assets/201":
+			atomic.AddInt32(&manifestHits, 1)
+			require.Equal(t, "application/octet-stream", r.Header.Get("Accept"))
+			_, _ = w.Write(manifest)
+		case "/repos/kue02/Krss/releases/assets/202":
+			atomic.AddInt32(&assetHits, 1)
+			require.Equal(t, "application/octet-stream", r.Header.Get("Accept"))
+			_, _ = w.Write(pkg)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateAPIBase(srv.URL),
+		service.WithUpdateSettingsRepo(newSettingsRepoStub()),
+		service.WithUpdateDataDir(dataDir),
+		service.WithUpdateDB(conn),
+		service.WithUpdateDBPath(filepath.Join(dataDir, "krss.db")),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion("1.4.6"),
+		service.WithUpdateCurrentBuild("old7777", "2026-12-01T00:00:00Z", "stable"),
+		service.WithUpdateRestart(func() {}),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.True(t, info.HasUpdate)
+	require.True(t, info.CanSelfUpdate)
+	require.Equal(t, int32(1), atomic.LoadInt32(&listHits))
+	require.Equal(t, int32(1), atomic.LoadInt32(&manifestHits))
+
+	require.NoError(t, svc.Apply(context.Background(), service.UpdateApplyOptions{}))
+	require.Eventually(t, func() bool {
+		return selfupdate.ReadCurrentVersion(dataDir) == version
+	}, 10*time.Second, 20*time.Millisecond)
+	require.Equal(t, int32(1), atomic.LoadInt32(&listHits), "Apply 应复用检查缓存，不能再打一次 GitHub Release 列表")
+	require.Equal(t, int32(1), atomic.LoadInt32(&assetHits), "运行包应从 API 资产接口下载一次")
 }
 
 func TestUpdateService_SetChannel_InvalidAndCacheCleared(t *testing.T) {
