@@ -22,6 +22,8 @@ type Meta struct {
     Name           string   `json:"name"`
     Description    string   `json:"description"`
     Version        string   `json:"version"`
+    SDKVersion     string   `json:"sdkVersion,omitempty"`     // 构建所用 SDK 版本，缺省 = 旧插件不校验
+    MinHostVersion string   `json:"minHostVersion,omitempty"` // 要求的最低宿主版本，缺省 = 不限制
     Builtin        bool     `json:"builtin"`
     Transport      string   `json:"transport,omitempty"`      // builtin | http
     DefaultEnabled *bool    `json:"defaultEnabled,omitempty"` // nil = 默认启用
