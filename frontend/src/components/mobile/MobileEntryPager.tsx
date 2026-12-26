@@ -14,6 +14,11 @@ import { useUISettingKey } from "@/hooks/useUISettings";
 import { cn } from "@/lib/utils";
 import { useMobileEntryNeighbors } from "./mobile-entry-neighbors";
 import {
+  getMobileGestureZoneAt,
+  measureMobileGestureViewport,
+  type MobileGestureZone,
+} from "./mobile-gesture-zones";
+import {
   MobileEntryPagerContext,
   type MobileEntryPagerController,
 } from "./mobile-entry-pager-context";
@@ -34,6 +39,11 @@ interface MobileEntryPagerProps {
    * 保持不清空，避免旧激活页被误判成初始打开而触发自动已读。
    */
   active?: boolean;
+  /**
+   * 左 1/3 手势区向右滑过阈值时触发（App 传入 handleMobileBack 关闭详情）。
+   * 右 2/3 手势区仍负责左右滑动切上下篇，不触发返回。
+   */
+  onBack?: () => void;
   className?: string;
 }
 
@@ -46,6 +56,8 @@ interface PagerGesture {
   lastX: number;
   lastAt: number;
   velocity: number;
+  /** 起手时确认的手势分区：左 1/3 只做右滑返回，右 2/3 做左右切篇 */
+  zone: MobileGestureZone;
   startTarget: Element | null;
   mode: "pending" | "horizontal" | "ignore";
   dragging: boolean;
@@ -143,11 +155,15 @@ function findBlockingOverlay(): Element | null {
  * 邻页预热 `["entry", id]` 并保持挂载（key=entryId，React 复用 DOM），切回时不闪白、
  * 保留各自滚动位置。邻页 `inert`、`aria-hidden`、`pointer-events-none`，由
  * `pageActive=false` 门控全部自动副作用。
+ *
+ * 手势按起手 localX 分区：左 1/3 只做右滑返回（阻尼跟手，过阈值复位后调 `onBack`），
+ * 右 2/3 才做左右切篇。
  */
 export function MobileEntryPager({
   entryId,
   renderEntry,
   active = true,
+  onBack,
   className,
 }: MobileEntryPagerProps) {
   const queryClient = useQueryClient();
@@ -192,11 +208,12 @@ export function MobileEntryPager({
     previousId,
     nextId,
     noMotion,
+    onBack,
   });
   useLayoutEffect(() => {
     pagesRef.current = pages;
     entryIdRef.current = entryId;
-    latestRef.current = { selectEntry, previousId, nextId, noMotion };
+    latestRef.current = { selectEntry, previousId, nextId, noMotion, onBack };
   });
 
   const measureWidth = useCallback(() => {
@@ -238,6 +255,12 @@ export function MobileEntryPager({
   //   selectEntry 永远不被调用；外部 entryId 变化或动画结束后再正常归位。
   const pageSignature = pages.join("\u0000");
   useLayoutEffect(() => {
+    // 轨道重排 / 条目变化时，根节点的返回拖动位移也必须复位，避免残留偏移
+    const root = rootRef.current;
+    if (root) {
+      root.style.transition = "";
+      root.style.transform = "";
+    }
     const entryChanged = prevEntryIdRef.current !== entryId;
     prevEntryIdRef.current = entryId;
     if (animatingRef.current && !entryChanged) return;
@@ -276,6 +299,9 @@ export function MobileEntryPager({
       if (!nextWidth || nextWidth === widthRef.current) return;
       widthRef.current = nextWidth;
       if (gestureRef.current || animatingRef.current) return;
+      // 重新对齐时根节点保持基准位，清掉可能残留的返回拖动内联样式
+      root.style.transition = "";
+      root.style.transform = "";
       const index = pagesRef.current.indexOf(entryIdRef.current);
       applyOffset(-(index < 0 ? 0 : index) * nextWidth, "none");
     });
@@ -330,7 +356,68 @@ export function MobileEntryPager({
       return -(index < 0 ? 0 : index) * width;
     };
 
-    const snapBack = () => {
+    let rootSnapActive = false;
+    let rootSnapTimerId: number | null = null;
+
+    const clearRootInlineStyle = () => {
+      root.style.transition = "";
+      root.style.transform = "";
+    };
+
+    const finishRootSnap = () => {
+      if (!rootSnapActive) return;
+      rootSnapActive = false;
+      root.removeEventListener("transitionend", onRootSnapEnd);
+      if (rootSnapTimerId !== null) {
+        clearTimer(rootSnapTimerId);
+        rootSnapTimerId = null;
+      }
+      clearRootInlineStyle();
+    };
+
+    const onRootSnapEnd = (event: TransitionEvent) => {
+      if (event.target !== root || event.propertyName !== "transform") return;
+      finishRootSnap();
+    };
+
+    const stopRootSnap = () => {
+      if (!rootSnapActive) return;
+      rootSnapActive = false;
+      root.removeEventListener("transitionend", onRootSnapEnd);
+      if (rootSnapTimerId !== null) {
+        clearTimer(rootSnapTimerId);
+        rootSnapTimerId = null;
+      }
+    };
+
+    /** 提交返回 / 取消 / 清理时立即收掉根节点位移（不播回弹） */
+    const resetRootOffset = () => {
+      stopRootSnap();
+      root.style.transition = "none";
+      root.style.transform = "translate3d(0px, 0, 0)";
+    };
+
+    const snapBackRoot = () => {
+      stopRootSnap();
+      if (latestRef.current.noMotion) {
+        clearRootInlineStyle();
+        return;
+      }
+      rootSnapActive = true;
+      root.addEventListener("transitionend", onRootSnapEnd);
+      rootSnapTimerId = later(
+        finishRootSnap,
+        SNAP_BACK_MS + ANIMATION_FALLBACK_MS,
+      );
+      root.style.transition = `transform ${SNAP_BACK_MS}ms ${SWIPE_EASE}`;
+      root.style.transform = "translate3d(0px, 0, 0)";
+    };
+
+    const snapBack = (zone: MobileGestureZone) => {
+      if (zone === "back") {
+        snapBackRoot();
+        return;
+      }
       const width = measureWidth();
       const base = currentBaseOffset(width);
       if (latestRef.current.noMotion) {
@@ -395,7 +482,7 @@ export function MobileEntryPager({
     const cancelGesture = () => {
       const g = gesture;
       setGesture(null);
-      if (g?.mode === "horizontal" && g.dragging) snapBack();
+      if (g?.mode === "horizontal" && g.dragging) snapBack(g.zone);
     };
 
     const onTouchStart = (event: TouchEvent) => {
@@ -419,8 +506,18 @@ export function MobileEntryPager({
       }
       const touch = event.touches[0];
       if (!touch) return;
+      // 若上一次左区回弹仍在收尾，新触摸先立即落回基准位，避免根节点偏移影响分区判定
+      if (rootSnapActive) {
+        stopRootSnap();
+        clearRootInlineStyle();
+      }
       const now = performance.now();
+      const zone = getMobileGestureZoneAt(
+        touch.clientX,
+        measureMobileGestureViewport(root),
+      );
       setGesture({
+        zone,
         startX: touch.clientX,
         startY: touch.clientY,
         startAt: now,
@@ -471,6 +568,11 @@ export function MobileEntryPager({
           return;
         }
         if (Math.abs(dx) < AXIS_LOCK_PX) return;
+        // 左 1/3 区只响应向右滑返回；向左滑直接忽略，不切下一篇
+        if (g.zone === "back" && dx < 0) {
+          g.mode = "ignore";
+          return;
+        }
         if (findHorizontalScroller(g.startTarget, dx, root)) {
           g.mode = "ignore";
           return;
@@ -490,6 +592,18 @@ export function MobileEntryPager({
       g.lastDx = dx;
 
       const width = measureWidth();
+      if (g.zone === "back") {
+        // 左 1/3 区：只移动根节点做轻微阻尼跟手，轨道保持在当前篇原位、不露邻页
+        const damped = Math.min(
+          Math.max(0, dx) * RUBBER_BAND_RATIO,
+          width * RUBBER_BAND_MAX_RATIO,
+        );
+        g.dragging = true;
+        stopRootSnap();
+        root.style.transition = "none";
+        root.style.transform = `translate3d(${damped}px, 0, 0)`;
+        return;
+      }
       const direction: SwipeDirection = dx < 0 ? "next" : "previous";
       const hasNeighbor =
         direction === "next"
@@ -527,6 +641,22 @@ export function MobileEntryPager({
       const velocity = stalled ? 0 : g.velocity;
       const dx = g.lastDx;
       const width = measureWidth();
+      suppressNextClick();
+      setGesture(null);
+      if (g.zone === "back") {
+        // 左区只可能处于右滑返回拖动；向左滑已在 pending 阶段忽略
+        const passedDistance = dx >= width * COMMIT_RATIO;
+        const flicked =
+          dx >= FLICK_MIN_PX && velocity >= FLICK_MIN_VELOCITY;
+        if ((passedDistance || flicked) && latestRef.current.onBack) {
+          // 先复位根节点 transform/transition，再让 App 播详情离场动画，避免带着阻尼位移滑出
+          resetRootOffset();
+          latestRef.current.onBack();
+        } else {
+          snapBack("back");
+        }
+        return;
+      }
       const direction: SwipeDirection = dx < 0 ? "next" : "previous";
       const targetId =
         direction === "next"
@@ -537,12 +667,10 @@ export function MobileEntryPager({
       const flicked =
         Math.abs(dx) >= FLICK_MIN_PX &&
         directionalVelocity >= FLICK_MIN_VELOCITY;
-      suppressNextClick();
-      setGesture(null);
       if (targetId && (passedDistance || flicked)) {
         finishCommit(direction, targetId);
       } else {
-        snapBack();
+        snapBack("switch");
       }
     };
 
@@ -560,6 +688,8 @@ export function MobileEntryPager({
       gestureRef.current = null;
       for (const id of timers) window.clearTimeout(id);
       timers.clear();
+      stopRootSnap();
+      clearRootInlineStyle();
       if (clickBlocker) root.removeEventListener("click", clickBlocker, true);
       const cancelAnimation = cancelAnimationRef.current;
       cancelAnimationRef.current = null;
