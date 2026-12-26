@@ -264,6 +264,9 @@ func main() {
 		service.WithPluginNetOutboundClient(clientFactory),
 		// 站点共享凭证（契约 v2）：/plugins/:id/credentials 按 manifest.credentialSites 出参。
 		service.WithSiteCredentialsProvider(func() service.SiteCredentialService { return siteCredentialService }))
+	// P4-1 级联：条目批量删除 / 合并订阅删掉重复条目后，清掉残留的条目级插件数据。
+	entryService.WithPluginDataCleaner(pluginService)
+	feedService.WithPluginDataCleaner(pluginService)
 	// Replaces 门禁：声明 core.readability 但未获授权的插件不接管正文抽取链路；
 	// 未声明该替换的既有插件沿用旧行为，不受门禁影响。
 	if replaceGate, ok := pluginService.(service.ReplaceGate); ok {

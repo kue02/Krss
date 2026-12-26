@@ -151,3 +151,28 @@ func (s *pluginService) DeleteDataCollection(ctx context.Context, pluginID, coll
 	}
 	return pluginDataError(s.data.DeleteCollection(ctx, pluginID, collection, entryID))
 }
+
+// PluginDataEntryCleaner 条目生命周期清理：条目被删后清掉残留的条目级插件数据。
+// 内部口径（不是插件回调进来的路径），不做插件鉴权。
+type PluginDataEntryCleaner interface {
+	// DeleteOrphanPluginData 清掉条目已不存在、条目级键还残留的数据（批量删除 / 合并订阅后调用）。
+	DeleteOrphanPluginData(ctx context.Context) (int64, error)
+}
+
+// DeletePluginDataByEntry 条目被删时清掉该条目上所有插件的条目级键（内部清理，不走插件鉴权）。
+// entryID <= 0 由仓储兜底，绝不误删插件级（entry_id=0）数据。
+func (s *pluginService) DeletePluginDataByEntry(ctx context.Context, entryID int64) (int64, error) {
+	if s.data == nil {
+		return 0, nil
+	}
+	return s.data.DeleteByEntry(ctx, entryID)
+}
+
+// DeleteOrphanPluginData 清理已删条目残留的条目级插件数据（批量删除 / 合并订阅后调用）。
+// 仓储未接（nil）时返回 0,nil，不拖垮条目清理主流程。
+func (s *pluginService) DeleteOrphanPluginData(ctx context.Context) (int64, error) {
+	if s.data == nil {
+		return 0, nil
+	}
+	return s.data.DeleteOrphanEntries(ctx)
+}

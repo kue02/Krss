@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/kue02/krss/sdk/model"
 	"krss/backend/internal/repository"
 	"krss/backend/internal/repository/testutil"
 )
@@ -256,4 +257,100 @@ func TestPluginDataRepository_NegativeEntryIDNormalizesToPluginLevel(t *testing.
 	v, err := repo.Get(ctx, "demo", "kv", "k", 0)
 	require.NoError(t, err)
 	require.Equal(t, `"v"`, v)
+}
+
+// TestPluginDataRepository_DeleteByEntry 条目删除级联（P4-1）：删某条目上**所有插件**的条目级键；
+// 别的条目、插件级（entry_id=0）数据一条不动；entryID <= 0 不动插件级；重复删幂等。
+func TestPluginDataRepository_DeleteByEntry(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := repository.NewPluginDataRepository(db)
+	ctx := context.Background()
+
+	// 条目 100：annotate + bark 两个插件各写一键；条目 200：annotate 一键；插件级：annotate 一键。
+	require.NoError(t, repo.Put(ctx, "annotate", "notes", "state", `"entry-100"`, 100))
+	require.NoError(t, repo.Put(ctx, "bark", "notes", "state", `"entry-100-bark"`, 100))
+	require.NoError(t, repo.Put(ctx, "annotate", "notes", "state", `"entry-200"`, 200))
+	require.NoError(t, repo.Put(ctx, "annotate", "notes", "state", `"plugin"`, 0))
+
+	n, err := repo.DeleteByEntry(ctx, 100)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n, "条目 100 上两个插件的键都删")
+
+	// 条目 100 的键两边都没了。
+	_, err = repo.Get(ctx, "annotate", "notes", "state", 100)
+	require.ErrorIs(t, err, repository.ErrNotFound)
+	_, err = repo.Get(ctx, "bark", "notes", "state", 100)
+	require.ErrorIs(t, err, repository.ErrNotFound)
+
+	// 别的条目与插件级数据不受影响。
+	v, err := repo.Get(ctx, "annotate", "notes", "state", 200)
+	require.NoError(t, err)
+	require.Equal(t, `"entry-200"`, v)
+	v, err = repo.Get(ctx, "annotate", "notes", "state", 0)
+	require.NoError(t, err)
+	require.Equal(t, `"plugin"`, v)
+
+	// 重复删幂等：第二次 0 行、不报错。
+	n, err = repo.DeleteByEntry(ctx, 100)
+	require.NoError(t, err)
+	require.Zero(t, n)
+
+	// entryID <= 0 是插件级作用域：直接返回 0，插件级数据保住。
+	n, err = repo.DeleteByEntry(ctx, 0)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	n, err = repo.DeleteByEntry(ctx, -7)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	v, err = repo.Get(ctx, "annotate", "notes", "state", 0)
+	require.NoError(t, err)
+	require.Equal(t, `"plugin"`, v)
+}
+
+// TestPluginDataRepository_DeleteOrphanEntries 批量删除/合并订阅后清残留：
+// 条目已不在 entries 表里的条目级键才删；现存条目与插件级数据不动；重复删幂等。
+func TestPluginDataRepository_DeleteOrphanEntries(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := repository.NewPluginDataRepository(db)
+	ctx := context.Background()
+
+	// 种子一条真实条目（entries 表里有行）。
+	entryRepo := repository.NewEntryRepository(db)
+	feedID := testutil.SeedFeed(t, db, model.Feed{Title: "Orphan Feed", URL: "https://example.com/feed"})
+	title := "Orphan Entry"
+	url := "https://example.com/entry-orphan"
+	require.NoError(t, entryRepo.CreateOrUpdate(ctx, model.Entry{
+		FeedID: feedID,
+		Title:  &title,
+		URL:    &url,
+		Hash:   hashString(url),
+	}))
+	entries, err := entryRepo.List(ctx, repository.EntryListFilter{FeedID: &feedID})
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	realEntryID := entries[0].ID
+
+	// 现存条目一行、孤儿条目一行、插件级一行。
+	require.NoError(t, repo.Put(ctx, "annotate", "notes", "state", `"real"`, realEntryID))
+	require.NoError(t, repo.Put(ctx, "annotate", "notes", "state", `"orphan"`, 99999))
+	require.NoError(t, repo.Put(ctx, "annotate", "notes", "state", `"plugin"`, 0))
+
+	n, err := repo.DeleteOrphanEntries(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n, "只清孤儿条目那一行")
+
+	// 现存条目与插件级数据还在；孤儿没了。
+	v, err := repo.Get(ctx, "annotate", "notes", "state", realEntryID)
+	require.NoError(t, err)
+	require.Equal(t, `"real"`, v)
+	v, err = repo.Get(ctx, "annotate", "notes", "state", 0)
+	require.NoError(t, err)
+	require.Equal(t, `"plugin"`, v)
+	_, err = repo.Get(ctx, "annotate", "notes", "state", 99999)
+	require.ErrorIs(t, err, repository.ErrNotFound)
+
+	// 重复删幂等。
+	n, err = repo.DeleteOrphanEntries(ctx)
+	require.NoError(t, err)
+	require.Zero(t, n)
 }

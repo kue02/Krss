@@ -294,6 +294,20 @@ func (mr *MockFeedServiceMockRecorder) WithPipeline(runner any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithPipeline", reflect.TypeOf((*MockFeedService)(nil).WithPipeline), runner)
 }
 
+// WithPluginDataCleaner mocks base method.
+func (m *MockFeedService) WithPluginDataCleaner(cleaner service.PluginDataEntryCleaner) service.FeedService {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithPluginDataCleaner", cleaner)
+	ret0, _ := ret[0].(service.FeedService)
+	return ret0
+}
+
+// WithPluginDataCleaner indicates an expected call of WithPluginDataCleaner.
+func (mr *MockFeedServiceMockRecorder) WithPluginDataCleaner(cleaner any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithPluginDataCleaner", reflect.TypeOf((*MockFeedService)(nil).WithPluginDataCleaner), cleaner)
+}
+
 // WithQualityAutoScorer mocks base method.
 func (m *MockFeedService) WithQualityAutoScorer(scorer service.QualityAutoScorer) service.FeedService {
 	m.ctrl.T.Helper()

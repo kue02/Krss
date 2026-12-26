@@ -48,6 +48,8 @@ type ReadabilityService interface {
 
 // ReplaceGate 核心设施替换（Replaces）的授权查询门禁。宿主在对应接管点调用，
 // 未授权的声明不接管该链路；未声明的既有插件不受影响。
+// 当前仅接入正文抽取链路（core.readability）；查看原文（OriginalSiteRenderer）链路暂未走门禁，
+// 沿用既有能力轨、行为相对基线未变，后续再纳入。
 type ReplaceGate interface {
 	ReplaceGranted(ctx context.Context, pluginID, target string) bool
 }
@@ -237,6 +239,8 @@ func (s *readabilityService) cacheReadable(ctx context.Context, entryID int64, c
 
 // FetchOriginalSite 抓取原文页，交给声明接管该站点的插件渲染成可内嵌 HTML。
 // 没有插件匹配时返回 ErrInvalid（前端退回直接 iframe）。
+// 注意：本链路暂未接入 Replaces 授权门禁（与正文抽取链路不同步），沿用既有能力轨，
+// 行为相对基线未变；后续纳入门禁时再与 OriginalSiteRenderer 的 replaces 声明一并校验。
 func (s *readabilityService) FetchOriginalSite(ctx context.Context, entryID int64) (string, error) {
 	entry, err := s.entries.GetByID(ctx, entryID)
 	if err != nil {

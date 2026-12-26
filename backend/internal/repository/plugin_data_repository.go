@@ -31,6 +31,13 @@ type PluginDataRepository interface {
 	Count(ctx context.Context, pluginID string) (int, error)
 	// DeleteAll 删掉这个插件**所有** collection 的全部键（卸载清残留；返回删了多少行，幂等）。
 	DeleteAll(ctx context.Context, pluginID string) (int64, error)
+	// DeleteByEntry 删掉某条目上**所有插件**的条目级键（条目被删时清残留；跨插件一并清）。
+	// 只动 entry_id > 0 的条目级数据；entryID <= 0 直接返回 0，绝不误删插件级（entry_id=0）数据。
+	// 返回受影响行数；重复删幂等（第二次 0 行）。
+	DeleteByEntry(ctx context.Context, entryID int64) (int64, error)
+	// DeleteOrphanEntries 清理条目已不存在、但条目级键还残留的插件数据（批量删除/合并订阅后调用）。
+	// 只扫 entry_id > 0；插件级数据（entry_id=0）不在清理范围。返回受影响行数；重复删幂等。
+	DeleteOrphanEntries(ctx context.Context) (int64, error)
 }
 
 // 插件数据的硬限制。service 也会挡一道（那里要回 400 而不是 500），
@@ -206,6 +213,35 @@ func (r *pluginDataRepository) DeleteAll(ctx context.Context, pluginID string) (
 	result, err := r.db.ExecContext(ctx, `
 		DELETE FROM plugin_data WHERE plugin_id = ?
 	`, pluginID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+// DeleteByEntry 删掉某条目上所有插件的条目级键（跨插件一并清）。
+// entryID <= 0 视为非法作用域：不执行任何删除，返回 0,nil，保住插件级（entry_id=0）数据。
+func (r *pluginDataRepository) DeleteByEntry(ctx context.Context, entryID int64) (int64, error) {
+	if entryID <= 0 {
+		return 0, nil
+	}
+	result, err := r.db.ExecContext(ctx, `
+		DELETE FROM plugin_data WHERE entry_id = ? AND entry_id > 0
+	`, entryID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+// DeleteOrphanEntries 清理条目已不存在的残留条目级键：entry_id 指向的条目不在 entries 表里。
+// 只扫 entry_id > 0；插件级数据（entry_id=0）永远保留。
+func (r *pluginDataRepository) DeleteOrphanEntries(ctx context.Context) (int64, error) {
+	result, err := r.db.ExecContext(ctx, `
+		DELETE FROM plugin_data
+		WHERE entry_id > 0
+		  AND entry_id NOT IN (SELECT id FROM entries)
+	`)
 	if err != nil {
 		return 0, err
 	}

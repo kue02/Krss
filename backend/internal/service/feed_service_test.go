@@ -502,6 +502,26 @@ func TestFeedService_DeleteBatch_RepositoryError(t *testing.T) {
 	require.ErrorIs(t, err, dbErr)
 }
 
+// 订阅删除级联：单删与批量删成功后，清扫连带删掉条目的条目级插件数据（P4-1）。
+func TestFeedService_Delete_CleansOrphanPluginData(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockFeeds := mock.NewMockFeedRepository(ctrl)
+	svc := service.NewFeedService(mockFeeds, mock.NewMockFolderRepository(ctrl), mock.NewMockEntryRepository(ctrl), nil, nil, nil, nil, nil)
+	cleaner := &recordingPluginDataCleaner{orphan: 2}
+	svc = svc.WithPluginDataCleaner(cleaner)
+
+	mockFeeds.EXPECT().GetByID(gomock.Any(), int64(4)).Return(model.Feed{ID: 4}, nil)
+	mockFeeds.EXPECT().Delete(gomock.Any(), int64(4)).Return(nil)
+	require.NoError(t, svc.Delete(context.Background(), 4))
+	require.Equal(t, 1, cleaner.calls)
+
+	mockFeeds.EXPECT().DeleteBatch(gomock.Any(), []int64{1, 2}).Return(int64(2), nil)
+	require.NoError(t, svc.DeleteBatch(context.Background(), []int64{1, 2}))
+	require.Equal(t, 2, cleaner.calls)
+}
+
 func TestFeedService_HelperFunctions(t *testing.T) {
 	require.True(t, service.IsValidURL("https://example.com/feed"))
 	require.False(t, service.IsValidURL("ftp://example.com"))

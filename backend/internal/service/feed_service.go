@@ -72,6 +72,8 @@ type FeedService interface {
 	WithReadingDecisionScorer(scorer ReadingDecisionScorer) FeedService
 	// WithPipeline 装上流水线编排器（P4-5）。
 	WithPipeline(runner *PipelineRunner) FeedService
+	// WithPluginDataCleaner 装上条目级插件数据清理器（P4-1 级联：合并订阅删掉重复条目后清残留）。
+	WithPluginDataCleaner(cleaner PluginDataEntryCleaner) FeedService
 }
 
 type FeedPreview struct {
@@ -143,6 +145,8 @@ type feedService struct {
 	decisionScorer ReadingDecisionScorer
 	// pipeline P4-5：入库前流水线编排器（entry.enrich / entry.classify）。可选依赖 —— nil = 不跑。
 	pipeline *PipelineRunner
+	// dataCleaner 条目删除后清理残留的条目级插件数据（P4-1 级联）；nil = 不清理（老行为）。
+	dataCleaner PluginDataEntryCleaner
 }
 
 // NewFeedService 建订阅服务。mcpService 是可选依赖（变参，16 批加进来）——
@@ -183,6 +187,13 @@ func (s *feedService) runIngestPipeline(ctx context.Context, feed model.Feed, en
 	entry = s.pipeline.RunEntry(ctx, plugin.StageEntryEnrich, feed, entry)
 	entry = s.pipeline.RunEntry(ctx, plugin.StageEntryClassify, feed, entry)
 	return entry
+}
+
+// WithPluginDataCleaner 装上条目级插件数据清理器（P4-1 级联：合并订阅删掉重复条目后清残留）。
+// builder 形状同其他 With*：既有调用点零改动，nil = 不清理。
+func (s *feedService) WithPluginDataCleaner(cleaner PluginDataEntryCleaner) FeedService {
+	s.dataCleaner = cleaner
+	return s
 }
 
 func (s *feedService) Add(ctx context.Context, feedURL string, folderID *int64, titleOverride string, feedType string, isR18 bool) (model.Feed, error) {
@@ -901,6 +912,8 @@ func (s *feedService) Delete(ctx context.Context, id int64) error {
 		logger.Error("feed delete failed", "module", "service", "action", "delete", "resource", "feed", "result", "failed", "feed_id", id, "error", err)
 		return err
 	}
+	// P4-1 级联：订阅删除连带级联删掉的条目，其条目级插件数据一并清掉（best-effort）。
+	s.cleanupOrphanPluginData(ctx)
 	logger.Info("feed deleted", "module", "service", "action", "delete", "resource", "feed", "result", "ok", "feed_id", id)
 	return nil
 }
@@ -934,8 +947,22 @@ func (s *feedService) DeleteBatch(ctx context.Context, ids []int64) error {
 		logger.Warn("feed batch delete missing", "module", "service", "action", "delete", "resource", "feed", "result", "failed", "count", len(ids), "affected", affected)
 		return ErrNotFound
 	}
+	// P4-1 级联：批量删除连带级联删掉的条目，其条目级插件数据一并清掉（best-effort）。
+	s.cleanupOrphanPluginData(ctx)
 	logger.Info("feed batch deleted", "module", "service", "action", "delete", "resource", "feed", "result", "ok", "count", len(ids))
 	return nil
+}
+
+// cleanupOrphanPluginData 清扫已删条目残留的条目级插件数据；清理器未接或扫库失败都不回滚主流程。
+func (s *feedService) cleanupOrphanPluginData(ctx context.Context) {
+	if s.dataCleaner == nil {
+		return
+	}
+	if orphan, err := s.dataCleaner.DeleteOrphanPluginData(ctx); err != nil {
+		logger.Warn("orphan plugin data cleanup failed", "module=service", "action=delete", "resource=plugin_data", "result=failed", "error", err)
+	} else if orphan > 0 {
+		logger.Debug("orphan plugin data cleaned", "module=service", "action=delete", "resource=plugin_data", "result=ok", "count", orphan)
+	}
 }
 
 type feedFetch struct {
@@ -1690,6 +1717,10 @@ func (s *feedService) MergeInto(ctx context.Context, sourceID, targetID int64) (
 	if err != nil {
 		return FeedMergeResult{}, err
 	}
+
+	// P4-1 级联：被合并删掉的重复条目，其条目级插件数据一并清掉（插件级数据不受影响）。
+	// best-effort：扫库失败不回滚已完成的条目迁移，只记日志。
+	s.cleanupOrphanPluginData(ctx)
 
 	// 来源有分类、目标没有 → 把分类补过去（目标已有分类就不动，以保留的那条为准）
 	if target.FolderID == nil && source.FolderID != nil {

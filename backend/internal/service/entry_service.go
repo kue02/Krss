@@ -30,8 +30,8 @@ type EntryListParams struct {
 	MutedOnly bool
 	// FoldedOnly 只看被规则折叠的条目（列表底部「查看折叠」）。
 	FoldedOnly bool
-	Limit     int
-	Offset    int
+	Limit      int
+	Offset     int
 }
 
 // EntrySearchParams 搜索增强的参数（service 层自有的类型，避免把 repository 类型暴露到 handler）。
@@ -112,6 +112,8 @@ type EntryService interface {
 	WithAIQuality(repo repository.EntryAIQualityRepository) EntryService
 	// WithPipeline 装上流水线编排器（P4-5：阅读期 entry.enrich 阶段并入读路径）。不传 = 不跑。
 	WithPipeline(runner *PipelineRunner) EntryService
+	// WithPluginDataCleaner 装上条目级插件数据清理器（P4-1 级联：条目批量删除后清残留）。
+	WithPluginDataCleaner(cleaner PluginDataEntryCleaner) EntryService
 	// ListPodcastProgress 全部播客单集收听进度（issue #13）。
 	ListPodcastProgress(ctx context.Context) ([]model.PodcastProgress, error)
 	// SavePodcastProgress 写入单集收听进度（position/duration 均为秒，>= 0）。
@@ -138,6 +140,8 @@ type entryService struct {
 	aiQuality repository.EntryAIQualityRepository
 	// pipeline P4-5 流水线编排器；nil = 阅读期不跑流水线阶段。
 	pipeline *PipelineRunner
+	// dataCleaner 条目删除后清理残留的条目级插件数据（P4-1 级联）；nil = 不清理（老行为）。
+	dataCleaner PluginDataEntryCleaner
 }
 
 func NewEntryService(
@@ -186,6 +190,13 @@ func (s *entryService) WithAIQuality(repo repository.EntryAIQualityRepository) E
 // WithPipeline 装上流水线编排器（P4-5：阅读期 entry.enrich 并入读路径）。
 func (s *entryService) WithPipeline(runner *PipelineRunner) EntryService {
 	s.pipeline = runner
+	return s
+}
+
+// WithPluginDataCleaner 装上条目级插件数据清理器（P4-1 级联：条目批量删除后清残留）。
+// builder 形状同其他 With*：既有调用点零改动，nil = 不清理。
+func (s *entryService) WithPluginDataCleaner(cleaner PluginDataEntryCleaner) EntryService {
+	s.dataCleaner = cleaner
 	return s
 }
 
@@ -813,6 +824,15 @@ func (s *entryService) ClearEntryCache(ctx context.Context) (int64, error) {
 	if err != nil {
 		logger.Error("entry cache clear failed", "module", "service", "action", "clear", "resource", "entry", "result", "failed", "error", err)
 		return 0, err
+	}
+	// P4-1 级联：被删条目上的条目级插件数据一并清掉（插件级数据不受影响）。
+	// 清理是 best-effort：扫库失败不回滚已完成的条目删除，只记日志。
+	if s.dataCleaner != nil {
+		if orphan, err := s.dataCleaner.DeleteOrphanPluginData(ctx); err != nil {
+			logger.Warn("orphan plugin data cleanup failed", "module", "service", "action", "clear", "resource", "plugin_data", "result", "failed", "error", err)
+		} else if orphan > 0 {
+			logger.Debug("orphan plugin data cleaned", "module", "service", "action", "clear", "resource", "plugin_data", "result", "ok", "count", orphan)
+		}
 	}
 	// 不重置 feeds 的 Conditional GET：本次只清理「已读且未收藏」的条目，
 	// 若清空 ETag，下一轮轮询会立刻全量回灌，被删的已读文章会以未读身份重新入库，

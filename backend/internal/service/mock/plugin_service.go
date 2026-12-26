@@ -115,6 +115,21 @@ func (mr *MockPluginServiceMockRecorder) DeleteDataCollection(ctx, pluginID, col
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteDataCollection", reflect.TypeOf((*MockPluginService)(nil).DeleteDataCollection), ctx, pluginID, collection, entryID)
 }
 
+// DeleteOrphanPluginData mocks base method.
+func (m *MockPluginService) DeleteOrphanPluginData(ctx context.Context) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteOrphanPluginData", ctx)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteOrphanPluginData indicates an expected call of DeleteOrphanPluginData.
+func (mr *MockPluginServiceMockRecorder) DeleteOrphanPluginData(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteOrphanPluginData", reflect.TypeOf((*MockPluginService)(nil).DeleteOrphanPluginData), ctx)
+}
+
 // GetData mocks base method.
 func (m *MockPluginService) GetData(ctx context.Context, pluginID, collection, key string, entryID int64) (string, error) {
 	m.ctrl.T.Helper()
