@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { RefreshCw, Rss, Trash2 } from "lucide-react";
+import { RefreshCw, Search, Trash2 } from "lucide-react";
 import { Button } from "@heroui/react";
 import { useFeeds } from "@/hooks/useFeeds";
 import { deleteFeeds, refreshAllFeeds, ApiError } from "@/api";
@@ -34,6 +34,8 @@ export function FeedsSettings() {
   const [overrideFilter, setOverrideFilter] = useState<
     "all" | "custom" | "plain"
   >("all");
+  /** 按名称 / URL 搜索订阅源（与自定义筛选叠加，不区分大小写） */
+  const [searchQuery, setSearchQuery] = useState("");
   const [editingFeed, setEditingFeed] = useState<Feed | null>(null);
 
   const sortedFeeds = useMemo(() => {
@@ -66,11 +68,56 @@ export function FeedsSettings() {
     return <span className={className}>{icon}</span>;
   };
 
+  // 只看「有/没有自定义设置」的订阅：自动翻译、自动摘要、阅读模式、摘要提示词、质量打分、代理、R18 任一被单独设过就算有
+  const isCustomFeed = (feed: Feed) =>
+    feed.autoTranslate != null ||
+    feed.autoSummary != null ||
+    feed.readerMode != null ||
+    feed.qualityAutoScore != null ||
+    (feed.proxyMode != null && feed.proxyMode !== "inherit") ||
+    feed.isR18 === true ||
+    !!feed.summaryPromptReminder;
+
+  const customCount = useMemo(
+    () => feeds.filter(isCustomFeed).length,
+    [feeds],
+  );
+
+  const visibleFeeds = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return sortedFeeds.filter((feed) => {
+      if (overrideFilter !== "all") {
+        const custom = isCustomFeed(feed);
+        if (overrideFilter === "custom" ? !custom : custom) return false;
+      }
+      if (!query) return true;
+      return (
+        feed.title.toLowerCase().includes(query) ||
+        feed.url.toLowerCase().includes(query)
+      );
+    });
+  }, [overrideFilter, searchQuery, sortedFeeds]);
+
+  const visibleSelectedIds = visibleFeeds.filter((feed) =>
+    selectedIds.has(feed.id),
+  );
+  const isAllSelected =
+    visibleFeeds.length > 0 &&
+    visibleSelectedIds.length === visibleFeeds.length;
+  const isPartialSelected =
+    visibleSelectedIds.length > 0 &&
+    visibleSelectedIds.length < visibleFeeds.length;
+
   const handleSelectAll = () => {
-    if (selectedIds.size === feeds.length) {
-      setSelectedIds(new Set());
+    if (isAllSelected) {
+      // 只取消当前可见项，被筛选 / 搜索隐藏的已选项保持不变
+      const next = new Set(selectedIds);
+      visibleFeeds.forEach((feed) => next.delete(feed.id));
+      setSelectedIds(next);
     } else {
-      setSelectedIds(new Set(feeds.map((f) => f.id)));
+      const next = new Set(selectedIds);
+      visibleFeeds.forEach((feed) => next.add(feed.id));
+      setSelectedIds(next);
     }
   };
 
@@ -104,12 +151,14 @@ export function FeedsSettings() {
   };
 
   const handleDeleteSelected = async () => {
-    if (selectedIds.size === 0) return;
+    // 只删除当前可见且已勾选的项，避免误删被筛选 / 搜索隐藏的订阅
+    const idsToDelete = visibleSelectedIds.map((feed) => feed.id);
+    if (idsToDelete.length === 0) return;
 
     setError(null);
     setIsDeleting(true);
     try {
-      await deleteFeeds(Array.from(selectedIds));
+      await deleteFeeds(idsToDelete);
       setSelectedIds(new Set());
       await refetch();
       queryClient.invalidateQueries({ queryKey: ["folders"] });
@@ -120,41 +169,6 @@ export function FeedsSettings() {
       setIsDeleting(false);
     }
   };
-
-  const isAllSelected = feeds.length > 0 && selectedIds.size === feeds.length;
-  const isPartialSelected =
-    selectedIds.size > 0 && selectedIds.size < feeds.length;
-
-  // 只看「有/没有自定义设置」的订阅：自动翻译、自动摘要、阅读模式、摘要提示词、质量打分、代理、R18 任一被单独设过就算有
-  const visibleFeeds = useMemo(() => {
-    if (overrideFilter === "all") return sortedFeeds;
-    return sortedFeeds.filter((feed) => {
-      const custom =
-        feed.autoTranslate != null ||
-        feed.autoSummary != null ||
-        feed.readerMode != null ||
-        feed.qualityAutoScore != null ||
-        (feed.proxyMode != null && feed.proxyMode !== "inherit") ||
-        feed.isR18 === true ||
-        !!feed.summaryPromptReminder;
-      return overrideFilter === "custom" ? custom : !custom;
-    });
-  }, [overrideFilter, sortedFeeds]);
-
-  const customCount = useMemo(
-    () =>
-      feeds.filter(
-        (feed) =>
-          feed.autoTranslate != null ||
-          feed.autoSummary != null ||
-          feed.readerMode != null ||
-          feed.qualityAutoScore != null ||
-          (feed.proxyMode != null && feed.proxyMode !== "inherit") ||
-          feed.isR18 === true ||
-          !!feed.summaryPromptReminder,
-      ).length,
-    [feeds],
-  );
 
   if (isLoading) {
     return (
@@ -167,26 +181,11 @@ export function FeedsSettings() {
   return (
     <div className="space-y-5">
       <SectionCard
-        icon={<Rss className="size-4" />}
         title={t("feeds.subscribed_feeds", { count: feeds.length })}
-        action={
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            isDisabled={isRefreshing}
-            onPress={() => void handleRefreshAll()}
-          >
-            <RefreshCw
-              className={cn("size-3.5", isRefreshing && "animate-spin")}
-            />
-            {isRefreshing ? t("feeds.refreshing") : t("feeds.refresh_all")}
-          </Button>
-        }
       >
         <div className="space-y-3 pb-2 pt-2">
-          {/* 筛选：有没有自定义设置（自动翻译 / 自动摘要 / 摘要提示词）+ 批量删除 */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          {/* 工具栏：左侧筛选 + 搜索框 + 全部更新 + 批量删除（窄屏换行不溢出） */}
+          <div className="flex flex-wrap items-center gap-2 px-1">
             <div className="flex shrink-0 gap-1 rounded-full border border-border p-0.5">
               {(
                 [
@@ -216,17 +215,53 @@ export function FeedsSettings() {
                 </button>
               ))}
             </div>
+
+            <div className="min-w-0 flex-1" />
+
+            <div className="relative w-40 max-w-full">
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder={t("feeds.search_placeholder")}
+                aria-label={t("feeds.search_placeholder")}
+                spellCheck={false}
+                autoComplete="off"
+                className={cn(
+                  "w-full rounded-field border border-border bg-background py-1.5 pl-8 pr-3 text-sm",
+                  "focus:outline-none focus:ring-2 focus:ring-primary/50",
+                  "placeholder:text-muted-foreground",
+                )}
+              />
+            </div>
+
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              isDisabled={isRefreshing}
+              onPress={() => void handleRefreshAll()}
+            >
+              <RefreshCw
+                className={cn("size-3.5", isRefreshing && "animate-spin")}
+              />
+              {isRefreshing ? t("feeds.refreshing") : t("feeds.refresh_all")}
+            </Button>
             <Button
               type="button"
               size="sm"
               variant="danger"
-              isDisabled={selectedIds.size === 0 || isDeleting}
+              isDisabled={visibleSelectedIds.length === 0 || isDeleting}
               onPress={() => void handleDeleteSelected()}
             >
               <Trash2 className="size-3.5" />
               {isDeleting
                 ? t("feeds.deleting")
-                : t("feeds.delete_count", { count: selectedIds.size })}
+                : t("feeds.delete_count", { count: visibleSelectedIds.length })}
             </Button>
           </div>
 
@@ -242,6 +277,12 @@ export function FeedsSettings() {
             <div className="rounded-lg border border-dashed border-border bg-secondary/20 p-8 text-center">
               <p className="text-sm text-muted-foreground">
                 {t("feeds.no_feeds")}
+              </p>
+            </div>
+          ) : visibleFeeds.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-border bg-secondary/20 p-8 text-center">
+              <p className="text-sm text-muted-foreground">
+                {t("feeds.no_matches")}
               </p>
             </div>
           ) : (
