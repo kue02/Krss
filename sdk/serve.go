@@ -50,6 +50,9 @@ func Serve(ctx context.Context, p plugin.Plugin) error {
 		return errors.New("sdk: KRSS_PLUGIN_TOKEN 未设置（应由 krss 宿主注入）")
 	}
 
+	// 进程启动期自限资源（rlimit；平台差异见 limits_unix.go / limits_windows.go）。
+	applyProcessLimits()
+
 	srv := &server{plugin: p, token: token, store: newFileSettings(socketPath)}
 	// 外部插件若实现了 SettingsReceiver，注入基于 settings.json 的设置存储，
 	// 让插件在 classifier/processor/action 内也能读到自身设置（内置轨是宿主直接注入）。

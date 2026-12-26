@@ -141,6 +141,7 @@ func SetProxyServiceFallbackForTest(svc ProxyService, fn func(ctx context.Contex
 // 插件运行时安全（fix/plugin-runtime）：黑盒测试用的窄口。
 var PluginChildEnv = pluginChildEnv
 var OpenPluginLog = openPluginLog
+var ResolvePluginEntry = resolvePluginEntry
 
 // PluginLogMaxBytesForTest 读当前 plugin.log 轮转阈值。
 func PluginLogMaxBytesForTest() int64 { return pluginLogMaxBytes }
