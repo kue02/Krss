@@ -1,18 +1,40 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
-import { Loader2, Minus, Pause, Play, Plus, X } from "lucide-react";
+import {
+  Loader2,
+  MoveDiagonal,
+  MoveDiagonal2,
+  Pause,
+  Play,
+  X,
+} from "lucide-react";
 import { Button, Slider } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { resolveMpdBaseUrls } from "@/lib/mpd-base-url";
 import { formatDuration } from "@/components/video/video-duration";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import {
-  MINI_VIDEO_WIDTH_CLASS,
-  readMiniVideoSize,
-  stepMiniVideoSize,
-  writeMiniVideoSize,
-  type MiniVideoSize,
+  MINI_VIDEO_MAX_WIDTH,
+  MINI_VIDEO_MIN_WIDTH,
+  MINI_VIDEO_VIDEO_RATIO,
+  clampMiniVideoPosition,
+  clampMiniVideoWidth,
+  readMiniVideoLayout,
+  writeMiniVideoLayout,
+  type MiniVideoBounds,
+  type MiniVideoPosition,
 } from "@/components/video/mini-video-size";
 import { useVideoPlayerStore } from "@/stores/video-player-store";
 import { usePodcastPlayerStore } from "@/stores/podcast-player-store";
@@ -24,27 +46,146 @@ const LazyDashVideo = lazy(() =>
   })),
 );
 
+type ResizeCorner = "tl" | "tr" | "bl" | "br";
+
+const RESIZE_HANDLES: ReadonlyArray<{
+  corner: ResizeCorner;
+  Icon: typeof MoveDiagonal;
+  className: string;
+}> = [
+  {
+    corner: "tl",
+    Icon: MoveDiagonal2,
+    className: "-left-3 -top-3",
+  },
+  {
+    corner: "tr",
+    Icon: MoveDiagonal,
+    className: "-right-3 -top-3",
+  },
+  {
+    corner: "bl",
+    Icon: MoveDiagonal,
+    className: "-left-3 -bottom-3",
+  },
+  {
+    corner: "br",
+    Icon: MoveDiagonal2,
+    className: "-right-3 -bottom-3",
+  },
+];
+
+/** 小窗与视口边缘 / 底栏 / 播客条之间的安全间距 */
+const MINI_EDGE_GAP = 8;
+/** 拖动超过该位移才算拖动（否则仍是点击回详情） */
+const MINI_DRAG_THRESHOLD = 5;
+/** 拖缩放手柄超过该位移才更新尺寸（避免手抖） */
+const MINI_RESIZE_THRESHOLD = 2;
+const MOBILE_TAB_BAR_FALLBACK_PX = 72;
+const PODCAST_BAR_FALLBACK_PX = 76;
+
+function parseCssLengthToPx(raw: string): number | null {
+  const match = raw.trim().match(/^(-?\d*\.?\d+)(px|rem)?$/);
+  if (!match) return null;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value)) return null;
+  return match[2] === "rem" ? value * 16 : value;
+}
+
+/**
+ * 当前视口内小窗可占用的安全矩形（left/top/right/bottom 都是小窗边缘允许到达的坐标）：
+ * - 四边各留 8px；
+ * - 移动端底栏（`nav.mobile-tab-bar`）可见时，底边不超过底栏上缘；
+ * - 播客迷你条在场时（桌面 / 移动），底边不超过播客条上缘。
+ * 真实 DOM 拿不到布局（例如首帧、jsdom）时按 CSS 变量 / 已知高度回退。
+ */
+function getMiniPlayerBounds(
+  isMobile: boolean,
+  hasPodcastBar: boolean,
+): MiniVideoBounds {
+  const vw =
+    typeof window !== "undefined" && window.innerWidth > 0
+      ? window.innerWidth
+      : 1024;
+  const vh =
+    typeof window !== "undefined" && window.innerHeight > 0
+      ? window.innerHeight
+      : 768;
+  const bounds: MiniVideoBounds = {
+    left: MINI_EDGE_GAP,
+    top: MINI_EDGE_GAP,
+    right: vw - MINI_EDGE_GAP,
+    bottom: vh - MINI_EDGE_GAP,
+  };
+  const clampBottomByTop = (top: number) => {
+    if (!Number.isFinite(top)) return;
+    bounds.bottom = Math.min(bounds.bottom, top - MINI_EDGE_GAP);
+  };
+  const measureTop = (el: Element | null): number | null => {
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (!rect || rect.height <= 0) return null;
+    if (!Number.isFinite(rect.top) || rect.top <= 0 || rect.top >= vh) {
+      return null;
+    }
+    return rect.top;
+  };
+
+  if (hasPodcastBar) {
+    const bar =
+      document.querySelector('[data-testid="mini-podcast-player"] > *') ??
+      document.querySelector('[data-testid="mini-podcast-player"]');
+    const top = measureTop(bar);
+    clampBottomByTop(top ?? vh - PODCAST_BAR_FALLBACK_PX);
+  }
+
+  if (isMobile) {
+    const nav = document.querySelector("nav.mobile-tab-bar");
+    if (nav?.getAttribute("data-state") !== "hidden") {
+      const top = measureTop(nav);
+      if (top !== null) {
+        clampBottomByTop(top);
+      } else {
+        let raw = "";
+        try {
+          raw = window
+            .getComputedStyle(document.documentElement)
+            .getPropertyValue("--mobile-tab-bar-h");
+        } catch {
+          // 取不到 CSS 变量就用默认底栏高度
+        }
+        clampBottomByTop(
+          vh - (parseCssLengthToPx(raw) ?? MOBILE_TAB_BAR_FALLBACK_PX),
+        );
+      }
+    }
+  }
+
+  return bounds;
+}
+
 /**
  * 全局视频悬浮小窗：详情页离开后，接管正在手动点播的视频继续播放，跟随到任意视图。
  *
- * 位置与层级：
- * - 桌面端：右下角浮动卡片（16:9 小窗 + 进度条 + 控制条）；
- * - 移动端：右下角，底栏与播客迷你条之上；两者同时存在时小窗被顶到播客条上方，不遮挡。
+ * 交互（2026-12-26 第三轮重做）：
+ * - 去掉放大 / 缩小按钮；悬停小窗时四角出现对角箭头手柄，拖手柄可自由缩放宽度
+ *   （高度随 16:9 画面 + 进度条 + 控制条自然变化）；触屏设备手柄常显。
+ * - 拖动画面本体可移动小窗（悬停显示 `cursor: move`）；位移超过 5px 才算拖动，
+ *   拖动结束抑制随后的 click，避免误触发「回详情」；轻点仍回详情。
+ * - 拖动 / 缩放都限制在视口安全区内，不遮移动端底栏与播客迷你条；尺寸与位置写入
+ *   localStorage（`mini-video-size.ts`），下次升起小窗沿用；窗口尺寸变化时重新夹紧。
  *
- * 尺寸：sm / md / lg 三档（`mini-video-size.ts`，localStorage 持久化），画面右上角
- * 缩小 / 放大按钮切换；放大只向上生长，底边锚点不动，不遮底栏 / 播客条。
+ * 层级与默认位置：桌面右下角；移动端右下角、底栏（与播客条）之上。
  *
- * 进度条：画面下方独立一行——可拖动 HeroUI Slider（明显填充 + 圆形滑块，移动端 24px
- * 触控轨道）+ 左右当前 / 总时长。
+ * 进度条：画面下方独立一行——可拖动 HeroUI Slider（填充 + 圆形滑块） + 当前 / 总时长。
  *
- * 只有 `video-player-store` 里 `floating=true` 才渲染；详情正打开同一视频时小窗已让位、不挂载。
- *
- * 结构约束：媒体元素（`<video>` / DashVideo）、进度条、控制按钮都不在 `<button>` 内——
- * 避免非法嵌套交互元素、拖进度时误触发跳详情。回详情由「画面区点击」与「标题按钮」两条独立路径触发。
+ * 结构约束：媒体元素、进度条、控制按钮都不在 `<button>` 内——避免非法嵌套交互元素、
+ * 拖进度 / 拖小窗时误触发跳详情。回详情由「画面区轻点」与「标题按钮」两条独立路径触发。
  */
 export function MiniVideoPlayer() {
   const { t } = useTranslation();
   const [, navigate] = useLocation();
+  const isMobile = useIsMobile();
 
   const session = useVideoPlayerStore((s) => s.session);
   const floating = useVideoPlayerStore((s) => s.floating);
@@ -62,20 +203,25 @@ export function MiniVideoPlayer() {
   const reportEnded = useVideoPlayerStore((s) => s.reportEnded);
   const close = useVideoPlayerStore((s) => s.close);
 
-  // 播客迷你条在场时，小窗要让到它上方，避免互相遮挡。
+  // 播客迷你条在场时，小窗默认停在它上方并在拖动 / 缩放时把它当底部障碍物。
   const podcastTrack = usePodcastPlayerStore((s) => s.track);
+  const hasPodcastBar = Boolean(podcastTrack);
 
-  // 尺寸档位：首次渲染读持久化值，切换时写回（下次升起小窗沿用）。
-  const [miniSize, setMiniSize] = useState<MiniVideoSize>(() =>
-    readMiniVideoSize(),
+  // 尺寸（宽度 px）与位置（left / top；null = 右下角默认停靠）：首次渲染读持久化值。
+  const [width, setWidth] = useState(
+    () => readMiniVideoLayout(window.innerWidth).width,
   );
-  const adjustSize = useCallback((delta: -1 | 1) => {
-    setMiniSize((current) => {
-      const next = stepMiniVideoSize(current, delta);
-      if (next !== current) writeMiniVideoSize(next);
-      return next;
-    });
-  }, []);
+  const [placement, setPlacement] = useState<MiniVideoPosition | null>(
+    () => readMiniVideoLayout(window.innerWidth).position,
+  );
+  const [interacting, setInteracting] = useState<"drag" | "resize" | null>(
+    null,
+  );
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  // 拖动结束后紧随其后的 click 要吞掉一次，避免把拖动当轻点跳回详情。
+  const suppressClickRef = useRef(false);
+  const suppressClickTimerRef = useRef<number | null>(null);
+  const interactionCleanupRef = useRef<(() => void) | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   // 回调 ref 同步成 state：DashVideo 走 Suspense，节点挂载晚于首次 effect，
@@ -89,6 +235,58 @@ export function MiniVideoPlayer() {
   const sessionId = session?.entryId ?? null;
   const resumeAt = session?.resumeAt ?? 0;
   const isDash = session?.kind === "bili-dash";
+
+  // 事件回调（resize 监听等）里读取最新布局 / 障碍物状态用的镜像 ref（提交后同步，不在渲染中写 ref）。
+  const latestRef = useRef({ width, placement, isMobile, hasPodcastBar });
+  useEffect(() => {
+    latestRef.current = { width, placement, isMobile, hasPodcastBar };
+  }, [width, placement, isMobile, hasPodcastBar]);
+
+  // 卸载时清掉进行中的拖动 / 缩放监听与延迟定时器。
+  useEffect(
+    () => () => {
+      interactionCleanupRef.current?.();
+      interactionCleanupRef.current = null;
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  // 视口尺寸变化 / 小窗升起 / 底栏或播客条出现消失时，把已保存的布局夹回安全区。
+  useEffect(() => {
+    if (!floating || !sessionId) return;
+    const clampToViewport = () => {
+      const latest = latestRef.current;
+      const nextWidth = clampMiniVideoWidth(latest.width, window.innerWidth);
+      if (nextWidth !== latest.width) {
+        setWidth(nextWidth);
+      }
+      const prev = latest.placement;
+      if (!prev) return;
+      const rect = cardRef.current?.getBoundingClientRect();
+      const chrome =
+        rect && rect.height > 0
+          ? Math.max(0, rect.height - rect.width * MINI_VIDEO_VIDEO_RATIO)
+          : 100;
+      const bounds = getMiniPlayerBounds(
+        latest.isMobile,
+        latest.hasPodcastBar,
+      );
+      const next = clampMiniVideoPosition(
+        prev,
+        { width: nextWidth, height: nextWidth * MINI_VIDEO_VIDEO_RATIO + chrome },
+        bounds,
+      );
+      if (next.x !== prev.x || next.y !== prev.y) {
+        setPlacement(next);
+      }
+    };
+    clampToViewport();
+    window.addEventListener("resize", clampToViewport);
+    return () => window.removeEventListener("resize", clampToViewport);
+  }, [floating, sessionId, isMobile, hasPodcastBar]);
 
   // DASH：把会话里携带的原始 MPD 文本重建为 blob URL。BaseURL 仍是站内相对路径，
   // 补上当前 origin 绝对化；会话切换 / 卸载时 revoke 旧 blob。
@@ -153,14 +351,229 @@ export function MiniVideoPlayer() {
     }
   }, [videoEl, sessionId, muted, volume]);
 
+  const openDetail = useCallback(() => {
+    if (!session) return;
+    navigate(`/all/${session.entryId}?type=video`);
+  }, [navigate, session]);
+
+  const suppressNextClick = useCallback(() => {
+    suppressClickRef.current = true;
+    if (suppressClickTimerRef.current !== null) {
+      window.clearTimeout(suppressClickTimerRef.current);
+    }
+    suppressClickTimerRef.current = window.setTimeout(() => {
+      suppressClickRef.current = false;
+      suppressClickTimerRef.current = null;
+    }, 350);
+  }, []);
+
+  /** 拖动画面本体：位移 > 5px 才进入拖动并更新位置；松手持久化；拖动过则吞掉随后的 click。 */
+  const beginDrag = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (interactionCleanupRef.current) return;
+      const card = cardRef.current;
+      const rect = card?.getBoundingClientRect();
+      if (!rect) return;
+      // 新手势开始：清掉上一次拖动残留的 click 抑制，保证这次轻点能正常回详情。
+      suppressClickRef.current = false;
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // jsdom / 不支持指针捕获的环境：靠 window 监听兜底
+      }
+
+      const pointerId = event.pointerId;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const startPlacement: MiniVideoPosition = {
+        x: rect.left,
+        y: rect.top,
+      };
+      const size = { width: rect.width, height: rect.height };
+      let moved = false;
+      let latest: MiniVideoPosition = startPlacement;
+
+      const handleMove = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) < MINI_DRAG_THRESHOLD) return;
+        if (!moved) {
+          moved = true;
+          setInteracting("drag");
+        }
+        const bounds = getMiniPlayerBounds(
+          latestRef.current.isMobile,
+          latestRef.current.hasPodcastBar,
+        );
+        latest = clampMiniVideoPosition(
+          { x: startPlacement.x + dx, y: startPlacement.y + dy },
+          size,
+          bounds,
+        );
+        setPlacement(latest);
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("pointermove", handleMove);
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", finish);
+        if (interactionCleanupRef.current === cleanup) {
+          interactionCleanupRef.current = null;
+        }
+      };
+
+      const finish = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        cleanup();
+        if (moved) {
+          suppressNextClick();
+          writeMiniVideoLayout({
+            width: clampMiniVideoWidth(size.width, window.innerWidth),
+            position: latest,
+          });
+        }
+        setInteracting(null);
+      };
+
+      interactionCleanupRef.current = cleanup;
+      window.addEventListener("pointermove", handleMove);
+      window.addEventListener("pointerup", finish);
+      window.addEventListener("pointercancel", finish);
+    },
+    [suppressNextClick],
+  );
+
+  /** 拖角手柄缩放：对角（对边）锚定不动，宽度按水平位移变化，高度随 16:9 自然变化并受安全区约束。 */
+  const beginResize = useCallback(
+    (corner: ResizeCorner, event: ReactPointerEvent<HTMLButtonElement>) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      // 手柄在卡片内、不在画面区里；仍阻止冒泡避免未来外层加手势时误触。
+      event.stopPropagation();
+      if (interactionCleanupRef.current) return;
+      const card = cardRef.current;
+      const rect = card?.getBoundingClientRect();
+      if (!rect) return;
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // jsdom / 不支持指针捕获的环境：靠 window 监听兜底
+      }
+
+      const pointerId = event.pointerId;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const startWidth = rect.width || latestRef.current.width;
+      const chrome = Math.max(
+        0,
+        rect.height - startWidth * MINI_VIDEO_VIDEO_RATIO,
+      );
+      const startLeft = rect.left;
+      const startTop = rect.top;
+      const startRight = rect.right;
+      const startBottom = rect.bottom;
+      const rightAnchored = corner === "tl" || corner === "bl";
+      const bottomAnchored = corner === "tl" || corner === "tr";
+
+      let moved = false;
+      let latestWidth = Math.round(startWidth);
+      let latestPlacement: MiniVideoPosition = {
+        x: Math.round(startLeft),
+        y: Math.round(startTop),
+      };
+
+      const handleMove = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) < MINI_RESIZE_THRESHOLD) return;
+        if (!moved) {
+          moved = true;
+          setInteracting("resize");
+        }
+        const bounds = getMiniPlayerBounds(
+          latestRef.current.isMobile,
+          latestRef.current.hasPodcastBar,
+        );
+        const horizontalRoom = rightAnchored
+          ? startRight - bounds.left
+          : bounds.right - startLeft;
+        const verticalRoom = bottomAnchored
+          ? startBottom - bounds.top
+          : bounds.bottom - startTop;
+        const maxWidthByHeight =
+          (verticalRoom - chrome) / MINI_VIDEO_VIDEO_RATIO;
+        const maxAllowed = Math.max(
+          MINI_VIDEO_MIN_WIDTH,
+          Math.min(
+            MINI_VIDEO_MAX_WIDTH,
+            window.innerWidth - 16,
+            horizontalRoom,
+            maxWidthByHeight,
+          ),
+        );
+        const desired = rightAnchored ? startWidth - dx : startWidth + dx;
+        const nextWidth = Math.round(
+          Math.max(
+            MINI_VIDEO_MIN_WIDTH,
+            Math.min(maxAllowed, Number.isFinite(desired) ? desired : startWidth),
+          ),
+        );
+        const nextHeight = nextWidth * MINI_VIDEO_VIDEO_RATIO + chrome;
+        const nextX = rightAnchored ? startRight - nextWidth : startLeft;
+        const nextY = bottomAnchored ? startBottom - nextHeight : startTop;
+        latestWidth = nextWidth;
+        latestPlacement = clampMiniVideoPosition(
+          { x: nextX, y: nextY },
+          { width: nextWidth, height: nextHeight },
+          bounds,
+        );
+        setWidth(nextWidth);
+        setPlacement(latestPlacement);
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("pointermove", handleMove);
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", finish);
+        if (interactionCleanupRef.current === cleanup) {
+          interactionCleanupRef.current = null;
+        }
+      };
+
+      const finish = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        cleanup();
+        if (moved) {
+          writeMiniVideoLayout({
+            width: latestWidth,
+            position: latestPlacement,
+          });
+        }
+        setInteracting(null);
+      };
+
+      interactionCleanupRef.current = cleanup;
+      window.addEventListener("pointermove", handleMove);
+      window.addEventListener("pointerup", finish);
+      window.addEventListener("pointercancel", finish);
+    },
+    [],
+  );
+
   if (!session || !floating) return null;
 
   const totalDuration = duration > 0 ? duration : 0;
   const max = totalDuration > 0 ? totalDuration : 1;
   const value = Math.max(0, Math.min(currentTime, max));
 
-  const openDetail = () => {
-    navigate(`/all/${session.entryId}?type=video`);
+  const handleSurfaceClick = () => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    openDetail();
   };
 
   const handleOpenKeyDown = (event: ReactKeyboardEvent) => {
@@ -196,8 +609,6 @@ export function MiniVideoPlayer() {
     reportTimeUpdate(target, totalDuration);
   };
 
-  const hasPodcastBar = Boolean(podcastTrack);
-
   const mediaEvents = {
     onPlay: reportPlay,
     onPause: reportPause,
@@ -216,62 +627,72 @@ export function MiniVideoPlayer() {
   return (
     <div
       data-testid="mini-video-player"
+      data-mini-interacting={interacting ?? undefined}
       className={cn(
-        "pointer-events-none fixed right-2 z-50 flex flex-col gap-1.5",
-        // 移动端：底栏 + 播客迷你条之上
-        "bottom-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom)+0.5rem)]",
-        hasPodcastBar &&
-          "bottom-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom)+4.75rem)]",
-        // 桌面端：收在正文区右下角，不压侧栏
-        "md:bottom-2 md:right-2",
+        "pointer-events-none fixed z-50 flex flex-col gap-1.5",
+        // 未拖动过：默认停靠右下角。移动端在底栏之上；桌面端收在正文区右下角。
+        placement === null && [
+          "right-2 bottom-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom)+0.5rem)] md:bottom-2 md:right-2",
+          hasPodcastBar &&
+            "bottom-[calc(var(--mobile-tab-bar-h)+env(safe-area-inset-bottom)+4.75rem)] md:bottom-[5rem]",
+        ],
       )}
+      style={
+        placement
+          ? { left: `${placement.x}px`, top: `${placement.y}px` }
+          : undefined
+      }
     >
       <div
-        data-mini-size={miniSize}
+        ref={cardRef}
+        data-testid="mini-video-card"
+        data-mini-width={width}
+        data-mini-resizable="true"
+        data-no-pull
+        style={{ width: `${width}px` }}
         className={cn(
-          "pointer-events-auto relative max-w-[calc(100vw-1rem)] overflow-hidden rounded-xl border border-border/60 bg-card shadow-nf",
-          MINI_VIDEO_WIDTH_CLASS[miniSize],
+          "group pointer-events-auto relative max-w-[calc(100vw-1rem)] rounded-xl border border-border/60 bg-card shadow-nf",
         )}
       >
-        {/* 尺寸按钮：叠在画面右上角（独立于画面点击层，点按不触发回详情） */}
-        <div
-          className="absolute right-1.5 top-1.5 z-20 flex items-center gap-1"
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => event.stopPropagation()}
-        >
-          <Button
-            isIconOnly
-            size="sm"
-            variant="ghost"
-            aria-label={t("video.mini_shrink")}
-            isDisabled={miniSize === "sm"}
-            className="size-9 min-w-0 rounded-full bg-black/60 text-white backdrop-blur-sm hover:bg-black/75 data-[disabled]:opacity-40 sm:size-8"
-            onPress={() => adjustSize(-1)}
+        {/* 四角缩放手柄：悬停 / 触屏常显；对角箭头，拖手柄不触发回详情 */}
+        {RESIZE_HANDLES.map(({ corner, Icon, className }) => (
+          <button
+            key={corner}
+            type="button"
+            aria-label={t("video.mini_resize")}
+            title={t("video.mini_resize")}
+            data-testid={`mini-video-resize-${corner}`}
+            onPointerDown={(event) => beginResize(corner, event)}
+            onClick={(event) => event.stopPropagation()}
+            className={cn(
+              "absolute z-20 flex size-7 cursor-pointer touch-none items-center justify-center opacity-0 transition-opacity duration-150 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100",
+              interacting !== null && "opacity-100",
+              className,
+            )}
           >
-            <Minus className="size-4" />
-          </Button>
-          <Button
-            isIconOnly
-            size="sm"
-            variant="ghost"
-            aria-label={t("video.mini_enlarge")}
-            isDisabled={miniSize === "lg"}
-            className="size-9 min-w-0 rounded-full bg-black/60 text-white backdrop-blur-sm hover:bg-black/75 data-[disabled]:opacity-40 sm:size-8"
-            onPress={() => adjustSize(1)}
-          >
-            <Plus className="size-4" />
-          </Button>
-        </div>
+            <span className="pointer-events-none flex size-5 items-center justify-center rounded-full bg-black/60 text-white shadow-sm backdrop-blur-sm">
+              <Icon className="size-3.5" strokeWidth={2.25} />
+            </span>
+          </button>
+        ))}
 
-        {/* 画面区：纯 div（非 button），点击回详情；媒体元素与进度条都不在任何按钮内 */}
+        {/* 内容裁圆角：媒体画面 / 进度条 / 控制条；手柄在外层卡片边角，不占按钮区域 */}
+        <div className="overflow-hidden rounded-xl">
+        {/* 画面区：纯 div（非 button），轻点回详情、拖动移动小窗；媒体元素与进度条都不在任何按钮内 */}
         <div
           role="button"
           tabIndex={0}
-          onClick={openDetail}
+          data-testid="mini-video-drag-surface"
+          onClick={handleSurfaceClick}
           onKeyDown={handleOpenKeyDown}
-          title={t("video.mini_open_detail")}
+          onPointerDown={beginDrag}
+          onDragStart={(event) => event.preventDefault()}
+          title={t("video.mini_drag")}
           aria-label={t("video.mini_open_detail")}
-          className="relative block aspect-video w-full cursor-pointer bg-black"
+          className={cn(
+            "relative block aspect-video w-full touch-none select-none bg-black",
+            interacting === "drag" ? "cursor-grabbing" : "cursor-move",
+          )}
         >
           {isDash ? (
             <Suspense fallback={null}>
@@ -292,15 +713,16 @@ export function MiniVideoPlayer() {
               poster={session.poster}
               playsInline
               preload="auto"
+              draggable={false}
               {...mediaEvents}
-              className="size-full object-contain"
+              className="pointer-events-none size-full object-contain"
             />
           )}
         </div>
 
         {/* 进度条 + 时间：画面下方独立一行，不叠在画面上；可拖动、键盘可达 */}
         <div
-          className="px-2 pt-1.5"
+          className="relative z-30 px-2 pt-1.5"
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => event.stopPropagation()}
         >
@@ -339,7 +761,7 @@ export function MiniVideoPlayer() {
         </div>
 
         {/* 底部控制条 */}
-        <div className="flex items-center gap-1 px-2 py-1.5">
+        <div className="relative z-30 flex items-center gap-1 px-2 py-1.5">
           <Button
             isIconOnly
             size="sm"
@@ -385,6 +807,7 @@ export function MiniVideoPlayer() {
           >
             <X className="size-4" />
           </Button>
+        </div>
         </div>
       </div>
     </div>

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ProgressBar } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
+import { useMobileDocumentHeaderHidden } from "@/components/layout/mobile-document-header-state";
 
 interface MobilePullToRefreshProps {
   enabled: boolean;
@@ -11,6 +12,8 @@ interface MobilePullToRefreshProps {
   /** 后端刷新进度（刷新中显示「正在刷新 · 3 / 74」） */
   progressTotal?: number;
   progressCompleted?: number;
+  /** 进度条停靠的纵坐标；默认列表顶栏下缘（2.75rem + 安全区）。不随 MobileDocumentHeader 收起的视图可自定 */
+  topOffset?: string;
 }
 
 const PULL_THRESHOLD = 64;
@@ -40,8 +43,12 @@ export function MobilePullToRefresh({
   onRefresh,
   progressTotal = 0,
   progressCompleted = 0,
+  topOffset = "calc(2.75rem + env(safe-area-inset-top))",
 }: MobilePullToRefreshProps) {
   const { t } = useTranslation();
+  // 顶栏（`MobileDocumentHeader`）因内联阅读向下滚动收起时，进度条随同一缓动曲线滑到
+  // 视口顶部（与顶栏下缘贴齐）；展开时回位。300ms ease-out 与顶栏 `duration-300 ease-out` 同步。
+  const headerHidden = useMobileDocumentHeaderHidden();
   const [pull, setPull] = useState(0);
   const [busy, setBusy] = useState(false);
   const startXRef = useRef<number | null>(null);
@@ -85,12 +92,24 @@ export function MobilePullToRefresh({
         return;
       }
       const target = event.target;
+      if (!(target instanceof Element)) {
+        reset();
+        return;
+      }
+      // 硬排除：输入控件、浮层/弹层、显式 data-no-pull（如小窗播放器）始终不接管。
       if (
-        !(target instanceof Element) ||
         target.closest(
-          "button, a, input, textarea, select, [role='dialog'], [data-no-pull], [data-overlay], [data-slot='sheet'], [data-slot='sheet-overlay'], [data-slot='sheet-content']",
+          "input, textarea, select, [role='dialog'], [data-no-pull], [data-overlay], [data-slot='sheet'], [data-slot='sheet-overlay'], [data-slot='sheet-content']",
         )
       ) {
+        reset();
+        return;
+      }
+      // 顶栏等普通按钮/链接上起手不接管；列表行根（收藏卡片、视频卡片、播客单集行等）
+      // 自身可能整行就是 button，用 data-pull-row / data-swipe-row 显式放开，
+      // 仍由方向锁决定：只有「顶部 + 纵向下拉」才进入刷新，横滑/上滑/点击照旧。
+      const interactive = target.closest("button, a");
+      if (interactive && !interactive.closest("[data-pull-row], [data-swipe-row]")) {
         reset();
         return;
       }
@@ -214,10 +233,15 @@ export function MobilePullToRefresh({
       data-testid="pull-refresh-progress"
       aria-hidden={!visible}
       className={cn(
-        "pointer-events-none fixed inset-x-0 z-30 transition-opacity duration-150",
+        "pointer-events-none fixed inset-x-0 z-30 transition-[transform,opacity] duration-300 ease-out",
         visible ? "opacity-100" : "opacity-0",
       )}
-      style={{ top: "calc(2.75rem + env(safe-area-inset-top))" }}
+      style={{
+        top: topOffset,
+        transform: headerHidden
+          ? "translateY(calc(-2.75rem - env(safe-area-inset-top)))"
+          : "translateY(0)",
+      }}
     >
       <ProgressBar
         value={percent}

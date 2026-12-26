@@ -90,8 +90,8 @@
     "mini_pause": "Pause",
     "mini_close": "Close mini player",
     "mini_progress": "Progress",
-    "mini_shrink": "Shrink mini player",
-    "mini_enlarge": "Enlarge mini player"
+    "mini_resize": "Resize mini player",
+    "mini_drag": "Drag to move, click to open video"
   },
   "actions": {
     "expand": "Expand",

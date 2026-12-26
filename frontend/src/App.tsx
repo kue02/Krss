@@ -1111,6 +1111,7 @@ function AuthenticatedApp() {
               onSelectFavorite={(id) => selectFavorite(id)}
               onOpenSources={handleOpenFavoriteSources}
               isMobile
+              isActive={mobileView !== "detail"}
               onMenuClick={openSidebar}
             />
           </section>
@@ -1159,6 +1160,7 @@ function AuthenticatedApp() {
             onToggleUnreadOnly={toggleUnreadOnly}
             onMarkAllRead={handleMarkAllRead}
             isMobile
+            isActive={mobileView !== "detail"}
             onMenuClick={openSidebar}
             onSelectFeedFromEntry={handleJumpToFeed}
             feedJumpBackHref={jumpBackHref}
