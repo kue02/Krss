@@ -1848,6 +1848,13 @@ definitions:
       position:
         type: number
     type: object
+  internal_handler.selectProviderRequest:
+    properties:
+      id:
+        type: string
+      pluginId:
+        type: string
+    type: object
   internal_handler.settingsImportResponse:
     properties:
       imported:
@@ -1857,6 +1864,15 @@ definitions:
     properties:
       count:
         type: integer
+    type: object
+  internal_handler.submitTaskRequest:
+    properties:
+      handler:
+        type: string
+      input:
+        items:
+          type: integer
+        type: array
     type: object
   internal_handler.summarizeRequest:
     properties:
@@ -2903,6 +2919,29 @@ definitions:
       truncated:
         description: Truncated 文本响应是否被大小上限截断。
         type: boolean
+    type: object
+  krss_backend_internal_service.PluginTaskState:
+    properties:
+      createdAt:
+        type: string
+      error:
+        type: string
+      handler:
+        type: string
+      id:
+        type: string
+      output:
+        items:
+          type: integer
+        type: array
+      pluginId:
+        type: string
+      progress:
+        type: integer
+      status:
+        type: string
+      updatedAt:
+        type: string
     type: object
   krss_backend_internal_service.PodcastTranscriptASRPreset:
     properties:
@@ -5760,6 +5799,115 @@ paths:
       summary: 写插件设置（值为掩码 = 保持原值）
       tags:
       - plugins
+  /api/plugins/{id}/tasks:
+    get:
+      parameters:
+      - description: 插件 id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: object
+      summary: 列一个插件的后台任务
+      tags:
+      - plugins
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 插件 id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 任务处理器 + 输入
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.submitTaskRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.PluginTaskState'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 提交一个插件后台任务
+      tags:
+      - plugins
+  /api/plugins/{id}/tasks/{taskId}:
+    get:
+      parameters:
+      - description: 插件 id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 任务 id
+        in: path
+        name: taskId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.PluginTaskState'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 查一个后台任务状态
+      tags:
+      - plugins
+  /api/plugins/{id}/tasks/{taskId}/cancel:
+    post:
+      parameters:
+      - description: 插件 id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 任务 id
+        in: path
+        name: taskId
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: boolean
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 取消一个后台任务
+      tags:
+      - plugins
   /api/plugins/{id}/ui/{path}:
     get:
       description: |-
@@ -5948,6 +6096,57 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: 按关键字过滤插件市场（?q=）
+      tags:
+      - plugins
+  /api/plugins/providers:
+    get:
+      parameters:
+      - description: 设施类别
+        in: query
+        name: kind
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: object
+      summary: 列出当前可用 Provider（可按 kind 过滤）
+      tags:
+      - plugins
+  /api/plugins/providers/{kind}:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: 设施类别
+        in: path
+        name: kind
+        required: true
+        type: string
+      - description: 选中的插件与 Provider
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.selectProviderRequest'
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: boolean
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 选择某类生效的 Provider
       tags:
       - plugins
   /api/plugins/upload:

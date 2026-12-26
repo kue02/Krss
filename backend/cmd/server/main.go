@@ -128,6 +128,8 @@ func main() {
 	pluginRepo := repository.NewPluginRepository(dbConn)
 	// 插件专属数据（56-19，迁移 34）：插件存自己东西的地方，一张三段式 KV 表。
 	pluginDataRepo := repository.NewPluginDataRepository(dbConn)
+	// 异步任务（P4-3，迁移 78）：插件后台任务记录。
+	pluginTaskRepo := repository.NewPluginTaskRepository(dbConn)
 	// K0 · F3 声明 ≠ 授权：逐条授权存在 plugin_grants（迁移 51）。接上之后
 	// 「老库首次跑 K0 播种一次、新装插件默认全关」才生效。
 	pluginGrantRepo := repository.NewPluginGrantRepository(dbConn)
@@ -161,9 +163,15 @@ func main() {
 		WithQualityRuleReapplier(filterService)
 	// 阅读判定层 v1：入库后异步阅读判定 + 手动重判；场景未就绪 / 画像为空时 fail open。
 	decisionScorer := service.NewReadingDecisionScorer(aiService, decisionRepo, entryRepo, settingsService, entryRepo)
+	// P4-5 流水线编排器：两条入库路径（feedService / refreshService）共用同一个。
+	pipelineRunner := service.NewPipelineRunner(pluginRegistry)
+	// P4-3 异步任务调度器 + P4-4 Provider 注册表宿主侧。
+	taskManager := service.NewTaskManager(pluginRegistry, pluginTaskRepo)
+	providerService := service.NewProviderService(pluginRegistry, settingsRepo)
 	feedService := service.NewFeedService(feedRepo, folderRepo, entryRepo, iconService, settingsService, clientFactory, anubisSolver, filterService, mcpService).
 		WithQualityAutoScorer(qualityAutoScorer).
-		WithReadingDecisionScorer(decisionScorer)
+		WithReadingDecisionScorer(decisionScorer).
+		WithPipeline(pipelineRunner)
 	// 条目列表要能按「保存筛选视图」（filters.kind = view）筛，所以 entryService 也拿到 filterRepo；
 	// 55-21：条目详情读取走插件阅读期处理（注册表没接上 = 老行为，原样返回）。
 	// 推荐视图 v1：候选过滤 + 打分 + 多样性 rerank + 理由生成。
@@ -181,6 +189,8 @@ func main() {
 	refreshService := service.NewRefreshService(feedRepo, entryRepo, settingsService, iconService, clientFactory, anubisSolver, domainRateLimitService, filterService, mcpService).
 		// 55-17：抓取失败分类走插件链（RSSHub 错误页归类在 rsshub 插件里）。
 		WithPlugins(pluginRegistry).
+		// P4-5：入库前 enrich / classify 阶段。
+		WithPipeline(pipelineRunner).
 		// 阶段二：入库后自动质量打分。
 		WithQualityAutoScorer(qualityAutoScorer).
 		// 阅读判定层 v1：入库后异步阅读判定。
@@ -244,6 +254,10 @@ func main() {
 		service.WithPluginDataRepo(pluginDataRepo),
 		// K0 · F3 声明 ≠ 授权：能力词与出网域名逐条授权（plugin_grants，迁移 51）。
 		service.WithPluginGrantRepo(pluginGrantRepo),
+		// P4-3 异步任务调度器；P4-4 Provider 注册表；P4-5 流水线编排器。
+		service.WithTaskManager(taskManager),
+		service.WithProviderService(providerService),
+		service.WithPipelineRunner(pipelineRunner),
 		// 评论插件代抓复用统一出网客户端：按条目所属订阅解析代理（订阅→文件夹→全局，含智能档）。
 		service.WithPluginNetOutboundClient(clientFactory),
 		// 站点共享凭证（契约 v2）：/plugins/:id/credentials 按 manifest.credentialSites 出参。
@@ -255,6 +269,8 @@ func main() {
 		logger.Error("init plugins", "error", err)
 		os.Exit(1)
 	}
+	// P4-3：宿主重启后，上一进程残留的 queued/running 任务按孤儿收口（标记 failed）。
+	taskManager.RecoverOrphans(context.Background())
 	// 旧内置插件已迁到官方外部市场：升级用户原来启用的插件，在后台从市场补装成外部插件。
 	// 失败只记日志（离线 / 未发布时不影响启动），下次启动会再试。
 	if migrator, ok := pluginService.(interface {
@@ -355,6 +371,8 @@ func main() {
 		// 外部插件子进程要跟着走（SIGTERM → 5s 宽限 → SIGKILL），不留孤儿进程。
 		pluginWatchCancel()
 		pluginHost.Stop()
+		// P4-3：等在跑的后台任务收尾（关闭 base ctx，worker 随超时/取消退出）。
+		taskManager.Stop()
 		cancelBackfill()
 		if waiter, ok := favoriteService.(interface{ WaitAutoBackfill() }); ok {
 			favDone := make(chan struct{})

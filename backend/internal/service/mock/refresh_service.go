@@ -168,6 +168,20 @@ func (mr *MockRefreshServiceMockRecorder) RefreshFeeds(ctx, feedIDs any) *gomock
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RefreshFeeds", reflect.TypeOf((*MockRefreshService)(nil).RefreshFeeds), ctx, feedIDs)
 }
 
+// WithPipeline mocks base method.
+func (m *MockRefreshService) WithPipeline(runner *service.PipelineRunner) service.RefreshService {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithPipeline", runner)
+	ret0, _ := ret[0].(service.RefreshService)
+	return ret0
+}
+
+// WithPipeline indicates an expected call of WithPipeline.
+func (mr *MockRefreshServiceMockRecorder) WithPipeline(runner any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithPipeline", reflect.TypeOf((*MockRefreshService)(nil).WithPipeline), runner)
+}
+
 // WithPlugins mocks base method.
 func (m *MockRefreshService) WithPlugins(registry *plugin.Registry) service.RefreshService {
 	m.ctrl.T.Helper()

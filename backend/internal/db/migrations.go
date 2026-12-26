@@ -1349,6 +1349,30 @@ func runMigrations(db *sql.DB) error {
 
 	}
 
+	// Migration 78: 异步任务（P4-3）。插件可能耗时的工作在后台 worker 执行，宿主持久化任务记录，
+	// 前端轮询状态 / 取消 / 读结果。input/output 是不透明 JSON（宿主不解释）；error 存失败原因。
+	// 状态机：queued / running / done / failed / cancelled（见 sdk/plugin/task.go）。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS plugin_tasks (
+			id          TEXT PRIMARY KEY,
+			plugin_id   TEXT NOT NULL,
+			handler     TEXT NOT NULL,
+			status      TEXT NOT NULL DEFAULT 'queued',
+			progress    INTEGER NOT NULL DEFAULT 0,
+			input       TEXT NOT NULL DEFAULT '',
+			output      TEXT NOT NULL DEFAULT '',
+			error       TEXT NOT NULL DEFAULT '',
+			created_at  TEXT NOT NULL,
+			updated_at  TEXT NOT NULL,
+			finished_at TEXT NOT NULL DEFAULT ''
+		)
+	`); err != nil {
+		return fmt.Errorf("create plugin_tasks table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_plugin_tasks_plugin ON plugin_tasks(plugin_id)`); err != nil {
+		return fmt.Errorf("create plugin_tasks index: %w", err)
+	}
+
 	return nil
 }
 

@@ -109,6 +109,12 @@ type pluginService struct {
 	sitesProvider func() SiteCredentialService
 	// grants 插件授权（K0 · F3，迁移 51 的 plugin_grants 表）。nil = 退回「声明即放行」的旧行为。
 	grants repository.PluginGrantRepository
+	// tasks 异步任务调度器（P4-3）。nil = 该部署不接任务存储。
+	tasks *TaskManager
+	// providers Provider 注册表宿主侧（P4-4）。nil = 只读清单、不落选择。
+	providers ProviderService
+	// pipeline 流水线编排器（P4-5）。nil = 不跑流水线阶段。
+	pipeline *PipelineRunner
 }
 
 // InvokeEntryReader / InvokeFeedReader / InvokeFilterReader 是界面直调需要的只读能力。

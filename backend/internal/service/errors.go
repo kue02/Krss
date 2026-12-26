@@ -94,6 +94,15 @@ var (
 	//   ErrPluginCredentialStoreUnavailable 该部署没接站点凭证存储 —— 500。
 	ErrPluginCredentialSiteUndeclared   = errors.New("plugin credential site not declared")
 	ErrPluginCredentialStoreUnavailable = errors.New("plugin credential store unavailable")
+	// 异步任务（P4-3）：
+	//   ErrTaskNotFound        任务不存在 / 不属于该插件；
+	//   ErrTaskHandlerNotFound 插件没有注册这个任务处理器；
+	//   ErrTaskAlreadyFinished 任务已终态，不能再取消 / 重跑；
+	//   ErrTaskStorageUnavailable 该部署没接任务仓储 —— 500。
+	ErrTaskNotFound        = errors.New("task not found")
+	ErrTaskHandlerNotFound = errors.New("task handler not found")
+	ErrTaskAlreadyFinished = errors.New("task already finished")
+	ErrTaskStorageUnavailable = errors.New("task storage is not available")
 )
 
 // UpdateRateLimitedError 一次 GitHub 限流响应（403/429 且响应头能解析出重置时间）。

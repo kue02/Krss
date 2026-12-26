@@ -169,6 +169,13 @@ func writeServiceError(c echo.Context, err error) error {
 		return c.JSON(http.StatusTooManyRequests, errorResponse{Error: "plugin net rate limited"})
 	case errors.Is(err, service.ErrPluginNetTooLarge):
 		return c.JSON(http.StatusRequestEntityTooLarge, errorResponse{Error: "plugin net response too large"})
+	// 异步任务（P4-3）：不存在 / 处理器缺失 → 404；已终态 → 409；存储未接 → 500。
+	case errors.Is(err, service.ErrTaskNotFound), errors.Is(err, service.ErrTaskHandlerNotFound):
+		return c.JSON(http.StatusNotFound, errorResponse{Error: err.Error()})
+	case errors.Is(err, service.ErrTaskAlreadyFinished):
+		return c.JSON(http.StatusConflict, errorResponse{Error: err.Error()})
+	case errors.Is(err, service.ErrTaskStorageUnavailable):
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "task storage unavailable"})
 	default:
 		logger.Error("handler internal error", "module", "handler", "action", "request", "resource", "http", "result", "failed", "error", err)
 		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})

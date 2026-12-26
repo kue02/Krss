@@ -54,6 +54,9 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/views", h.ListViews)
 	// K0 · F1 统一贡献协议：按 area 分组的宿主渲染贡献 + 插件 i18n 字典 + 已注册能力词。
 	g.GET("/plugins/areas", h.ListAreas)
+	// Provider 注册表（P4-4）：按 kind 列出当前可用 Provider + 当前选中项；选择落库。
+	g.GET("/plugins/providers", h.ListProviders)
+	g.PUT("/plugins/providers/:kind", h.SelectProvider)
 	// 插件市场（P3）：官方 registry.json 浏览 / 搜索 / 一键安装。走独立小接口 + 类型断言，
 	// 不往 PluginService 接口加方法（同 UploadPlugin / DataTokenResolver 的取舍）。
 	g.GET("/plugins/market", h.Market)
@@ -81,6 +84,11 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.GET("/plugins/:id/grants", h.GetPluginGrants)
 	g.PUT("/plugins/:id/grants", h.PutPluginGrants)
 	g.POST("/plugins/:id/capabilities/:key", h.InvokePluginCapability)
+	// 异步任务（P4-3）：提交 / 列表 / 状态 / 取消。归属校验在任务服务内（只认属于该插件的任务）。
+	g.GET("/plugins/:id/tasks", h.ListPluginTasks)
+	g.POST("/plugins/:id/tasks", h.SubmitPluginTask)
+	g.GET("/plugins/:id/tasks/:taskId", h.GetPluginTask)
+	g.POST("/plugins/:id/tasks/:taskId/cancel", h.CancelPluginTask)
 	// 插件专属数据（56-19）。段数不同（整 collection 2 段 / 单键 3 段）⇒ 不会互相吃掉；
 	// 宿主只认「插件碰自己」：id 由路由给出，外部插件走 socket 时由宿主注入，插件填不了别人的。
 	g.GET("/plugins/:id/data/:collection", h.ListPluginData)
