@@ -110,6 +110,14 @@ func writeServiceError(c echo.Context, err error) error {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginMarketChecksum):
 		return c.JSON(http.StatusBadGateway, errorResponse{Error: err.Error()})
+	// 插件包签名：缺签名（强制策略）/ 签名不可信 / 签名不通过，与 sha256 校验同类 → 502。
+	case errors.Is(err, service.ErrPluginSignatureMissing),
+		errors.Is(err, service.ErrPluginSignatureInvalid),
+		errors.Is(err, service.ErrPluginSignatureUnknownKey):
+		return c.JSON(http.StatusBadGateway, errorResponse{Error: err.Error()})
+	// 拒绝降级到更旧版本 → 409 状态冲突。
+	case errors.Is(err, service.ErrPluginDowngradeBlocked):
+		return c.JSON(http.StatusConflict, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginReadmeUnavailable):
 		return c.JSON(http.StatusBadGateway, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginMarketUnavailable):
