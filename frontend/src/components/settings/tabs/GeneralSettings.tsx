@@ -5,10 +5,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { updateGeneralSettings } from "@/api";
 import { cn } from "@/lib/utils";
 import {
-  BookOpenText,
   ChevronRight,
-  Languages,
-  ShieldAlert,
+  SlidersHorizontal,
   Wrench,
 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
@@ -126,56 +124,52 @@ export function GeneralSettings() {
 
   return (
     <div className="space-y-5">
-      {/* 语言 */}
+      {/* 基础：语言 / 自动阅读模式 / R18 保护（草图 B：一张卡内三行，分隔线隔开） */}
       <SectionCard
-        icon={<Languages className="size-4" strokeWidth={1.75} />}
-        title={t("language.label")}
-        description={t("language.description")}
-        action={
-          <SegmentedControl
-            className="shrink-0"
-            value={(i18n.language as Language) || "zh"}
-            onValueChange={changeLanguage}
-            options={languageOptions}
-          />
-        }
+        icon={<SlidersHorizontal className="size-4" strokeWidth={1.75} />}
+        title={t("settings.basic")}
       >
-        {null}
-      </SectionCard>
+        <div className="divide-y divide-border/50">
+          <SettingRow
+            label={t("language.label")}
+            hint={t("language.description")}
+          >
+            <SegmentedControl
+              className="shrink-0"
+              value={(i18n.language as Language) || "zh"}
+              onValueChange={changeLanguage}
+              options={languageOptions}
+            />
+          </SettingRow>
 
-      {/* 自动开启阅读模式 */}
-      <SectionCard
-        icon={<BookOpenText className="size-4" strokeWidth={1.75} />}
-        title={t("settings.auto_readability")}
-        description={t("settings.auto_readability_description")}
-        action={
-          <Switch
-            className="shrink-0"
-            checked={autoReadability}
-            onCheckedChange={handleAutoReadabilityChange}
-            disabled={settingsDisabled}
-          />
-        }
-      >
-        {null}
-      </SectionCard>
+          <SettingRow
+            label={t("settings.auto_readability")}
+            hint={t("settings.auto_readability_description")}
+          >
+            <Switch
+              className="shrink-0"
+              checked={autoReadability}
+              onCheckedChange={handleAutoReadabilityChange}
+              disabled={settingsDisabled}
+              aria-label={t("settings.auto_readability")}
+            />
+          </SettingRow>
 
-      {/* R18 保护：开启后属于 R18 订阅的条目在列表/预览里整卡模糊，详情与灯箱仍清晰 */}
-      <SectionCard
-        icon={<ShieldAlert className="size-4" strokeWidth={1.75} />}
-        title={t("settings.r18_protection")}
-        description={t("settings.r18_protection_description")}
-        action={
-          <Switch
-            className="shrink-0"
-            checked={r18Protection}
-            onCheckedChange={(checked) =>
-              setUISetting("r18Protection", checked)
-            }
-          />
-        }
-      >
-        {null}
+          {/* R18 保护：开启后属于 R18 订阅的条目在列表/预览里整卡模糊，详情仍清晰 */}
+          <SettingRow
+            label={t("settings.r18_protection")}
+            hint={t("settings.r18_protection_description")}
+          >
+            <Switch
+              className="shrink-0"
+              checked={r18Protection}
+              onCheckedChange={(checked) =>
+                setUISetting("r18Protection", checked)
+              }
+              aria-label={t("settings.r18_protection")}
+            />
+          </SettingRow>
+        </div>
       </SectionCard>
 
       {/* 正文视频：白名单 / 未知站点点击加载；直接视频文件无需配置 */}

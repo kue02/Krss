@@ -79,22 +79,31 @@ function itemLabel(key: CacheKey) {
   return `data_control.cache_item_${key}_title`;
 }
 
-function checkboxInput(label: string) {
-  const root = screen.getByText(label).closest("[data-slot='checkbox']");
-  expect(root, `找不到复选框：${label}`).not.toBeNull();
-  return root!.querySelector('input[type="checkbox"]') as HTMLInputElement;
+function optionButton(label: string) {
+  return screen.getByRole("checkbox", { name: label });
 }
 
-async function openDialog() {
-  fireEvent.click(screen.getByText("data_control.cache_open_dialog"));
-  const dialog = await screen.findByRole("alertdialog");
-  expect(dialog).toBeTruthy();
-  return dialog;
+function triggerButton() {
+  const trigger = screen
+    .getByText("data_control.cache_action_label")
+    .closest("button");
+  expect(trigger).not.toBeNull();
+  return trigger as HTMLButtonElement;
+}
+
+async function openDropdown() {
+  fireEvent.click(triggerButton());
+  const panel = await screen.findByTestId("cache-dropdown");
+  expect(panel).toBeTruthy();
+  return panel;
+}
+
+function panel() {
+  return screen.getByTestId("cache-dropdown");
 }
 
 function footerButtons() {
-  const dialog = screen.getByRole("alertdialog");
-  return [...dialog.querySelectorAll("button")] as HTMLButtonElement[];
+  return [...panel().querySelectorAll("button")] as HTMLButtonElement[];
 }
 
 function confirmButton() {
@@ -105,13 +114,7 @@ function confirmButton() {
   ) as HTMLButtonElement;
 }
 
-function cancelButton() {
-  return footerButtons().find((button) =>
-    button.textContent?.includes("actions.cancel"),
-  ) as HTMLButtonElement;
-}
-
-describe("DataControl 清理缓存弹层", () => {
+describe("DataControl 清理缓存下拉", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     cacheApi.updateCacheSettings.mockImplementation(
@@ -131,9 +134,9 @@ describe("DataControl 清理缓存弹层", () => {
 
   it("打开弹层渲染 5 项，未选任何项时确认禁用", async () => {
     render(<DataControl />);
-    const dialog = await openDialog();
+    const panelEl = await openDropdown();
 
-    const inputs = dialog.querySelectorAll('input[type="checkbox"]');
+    const inputs = panelEl.querySelectorAll('[role="checkbox"]');
     // 全选 + 5 个单项
     expect(inputs).toHaveLength(6);
     expect(confirmButton().disabled).toBe(true);
@@ -141,10 +144,10 @@ describe("DataControl 清理缓存弹层", () => {
 
   it("勾选部分项后确认，只调用对应接口并展示成功结果", async () => {
     render(<DataControl />);
-    await openDialog();
+    await openDropdown();
 
-    fireEvent.click(checkboxInput(itemLabel("entry")));
-    fireEvent.click(checkboxInput(itemLabel("ai")));
+    fireEvent.click(optionButton(itemLabel("entry")));
+    fireEvent.click(optionButton(itemLabel("ai")));
 
     expect(confirmButton().disabled).toBe(false);
     fireEvent.click(confirmButton());
@@ -163,9 +166,9 @@ describe("DataControl 清理缓存弹层", () => {
 
   it("全选后确认调用全部 5 个接口", async () => {
     render(<DataControl />);
-    await openDialog();
+    await openDropdown();
 
-    fireEvent.click(checkboxInput("data_control.cache_select_all"));
+    fireEvent.click(optionButton("data_control.cache_select_all"));
     fireEvent.click(confirmButton());
 
     for (const key of ITEM_KEYS) {
@@ -175,32 +178,22 @@ describe("DataControl 清理缓存弹层", () => {
     }
   });
 
-  it("点击取消关闭弹层，不调用清理接口", async () => {
+  it("再次点击触发按钮收起下拉，不调用清理接口", async () => {
     render(<DataControl />);
-    await openDialog();
-    fireEvent.click(checkboxInput(itemLabel("entry")));
+    await openDropdown();
+    fireEvent.click(optionButton(itemLabel("entry")));
 
-    fireEvent.click(cancelButton());
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    fireEvent.click(triggerButton());
+    await waitFor(() => expect(screen.queryByTestId("cache-dropdown")).toBeNull());
     expect(cacheApi.clearEntryCache).not.toHaveBeenCalled();
-  });
-
-  it("按 Esc 关闭弹层，不调用清理接口", async () => {
-    render(<DataControl />);
-    await openDialog();
-    fireEvent.click(checkboxInput(itemLabel("icon")));
-
-    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    expect(cacheApi.clearIconCache).not.toHaveBeenCalled();
   });
 
   it("单项失败不影响其它项，错误与成功分别展示", async () => {
     cacheApi.clearIconCache.mockRejectedValue(new Error("boom"));
     render(<DataControl />);
-    await openDialog();
+    await openDropdown();
 
-    fireEvent.click(checkboxInput("data_control.cache_select_all"));
+    fireEvent.click(optionButton("data_control.cache_select_all"));
     fireEvent.click(confirmButton());
 
     await waitFor(() =>
@@ -219,7 +212,7 @@ describe("DataControl 清理缓存弹层", () => {
     ).toBeGreaterThan(0);
   });
 
-  it("执行期间确认、取消与复选框均禁用", async () => {
+  it("执行期间确认按钮与复选框均禁用", async () => {
     let resolveEntry: (value: { deleted: number }) => void = () => {};
     cacheApi.clearEntryCache.mockImplementation(
       () =>
@@ -229,14 +222,12 @@ describe("DataControl 清理缓存弹层", () => {
     );
 
     render(<DataControl />);
-    await openDialog();
-    fireEvent.click(checkboxInput(itemLabel("entry")));
+    await openDropdown();
+    fireEvent.click(optionButton(itemLabel("entry")));
     fireEvent.click(confirmButton());
 
     await waitFor(() => expect(confirmButton().disabled).toBe(true));
-    expect(cancelButton().disabled).toBe(true);
-    const dialog = screen.getByRole("alertdialog");
-    dialog
+    panel()
       .querySelectorAll('input[type="checkbox"]')
       .forEach((input) =>
         expect((input as HTMLInputElement).disabled).toBe(true),
@@ -250,63 +241,46 @@ describe("DataControl 清理缓存弹层", () => {
 
   it("关闭后重开，上次的选择与结果被清空", async () => {
     render(<DataControl />);
-    await openDialog();
-    fireEvent.click(checkboxInput(itemLabel("entry")));
+    await openDropdown();
+    fireEvent.click(optionButton(itemLabel("entry")));
     fireEvent.click(confirmButton());
     await waitFor(() =>
       expect(cacheApi.clearEntryCache).toHaveBeenCalledTimes(1),
     );
     expect(screen.getByText(/data_control\.cleared_count/)).toBeTruthy();
 
-    fireEvent.click(cancelButton());
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    fireEvent.click(triggerButton());
+    await waitFor(() => expect(screen.queryByTestId("cache-dropdown")).toBeNull());
 
-    await openDialog();
+    await openDropdown();
     expect(screen.queryByText(/data_control\.cleared_count/)).toBeNull();
     expect(confirmButton().disabled).toBe(true);
-    const unchecked = [...screen.getByRole("alertdialog").querySelectorAll(
-      'input[type="checkbox"]',
-    )].filter((input) => (input as HTMLInputElement).checked);
-    expect(unchecked).toHaveLength(0);
+    const checked = panel().querySelectorAll('[role="checkbox"][aria-checked="true"]');
+    expect(checked).toHaveLength(0);
   });
 
-  it("打开时焦点进入弹层，关闭后回到触发按钮", async () => {
+  it("点击触发按钮展开下拉，再次点击收起", async () => {
     render(<DataControl />);
-    const trigger = screen
-      .getByText("data_control.cache_open_dialog")
-      .closest("button");
-    expect(trigger).not.toBeNull();
-    trigger!.focus();
-    fireEvent.click(trigger!);
+    const trigger = triggerButton();
+    fireEvent.click(trigger);
+    await screen.findByTestId("cache-dropdown");
 
-    const dialog = await screen.findByRole("alertdialog");
-    await waitFor(() =>
-      expect(dialog.contains(document.activeElement)).toBe(true),
-    );
-
-    fireEvent.click(cancelButton());
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.queryByTestId("cache-dropdown")).toBeNull());
   });
 
-  it("清理结束后焦点留在弹层内，Esc 仍可关闭", async () => {
+  it("清理结束后结果继续展示在下拉中，可再次点击收起", async () => {
     render(<DataControl />);
-    await openDialog();
-    fireEvent.click(checkboxInput(itemLabel("icon")));
+    await openDropdown();
+    fireEvent.click(optionButton(itemLabel("icon")));
     fireEvent.click(confirmButton());
     await waitFor(() =>
       expect(cacheApi.clearIconCache).toHaveBeenCalledTimes(1),
     );
-    await waitFor(() =>
-      expect(
-        screen
-          .getByRole("alertdialog")
-          .contains(document.activeElement),
-      ).toBe(true),
-    );
+    expect(screen.getByText(/data_control\.cleared_count/)).toBeTruthy();
 
-    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    fireEvent.click(triggerButton());
+    await waitFor(() => expect(screen.queryByTestId("cache-dropdown")).toBeNull());
   });
 
   it("390px 窄屏下可打开并操作弹层", async () => {
@@ -317,10 +291,10 @@ describe("DataControl 清理缓存弹层", () => {
     });
     try {
       render(<DataControl />);
-      const dialog = await openDialog();
-      expect(dialog.querySelectorAll('input[type="checkbox"]')).toHaveLength(6);
+      const panelEl = await openDropdown();
+      expect(panelEl.querySelectorAll('[role="checkbox"]')).toHaveLength(6);
 
-      fireEvent.click(checkboxInput(itemLabel("readability")));
+      fireEvent.click(optionButton(itemLabel("readability")));
       expect(confirmButton().disabled).toBe(false);
       fireEvent.click(confirmButton());
       await waitFor(() =>

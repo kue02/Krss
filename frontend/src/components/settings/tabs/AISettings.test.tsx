@@ -158,10 +158,14 @@ describe("AI 子标签结构", () => {
     expect(screen.queryByText("ai_settings.profile_section")).toBeNull();
   });
 
-  it("切「行为」：核心 5 行可见，四个折叠头默认收起", async () => {
+  it("切「行为」：摘要 / 翻译两组共 5 行可见，四个折叠头默认收起", async () => {
     renderSettings();
     await waitFor(() => screen.getByText("ai_settings.providers"));
     await gotoBehavior();
+
+    expect(screen.getByText("ai_settings.behavior_section")).toBeTruthy();
+    expect(screen.getByText("ai_settings.behavior_group_summary")).toBeTruthy();
+    expect(screen.getByText("ai_settings.behavior_group_translate")).toBeTruthy();
 
     [
       "ai_settings.summary_language",
@@ -400,21 +404,69 @@ describe("AISettings 质量打分预览折叠卡", () => {
   });
 });
 
-describe("AISettings 翻译通道 / 文本朗读说明收进问号", () => {
-  it("「免费翻译通道」标签旁挂问号，说明文字不再内联铺开", async () => {
+describe("AISettings 行为分组与主树样式翻译通道", () => {
+  it("「AI 行为」卡片里摘要组的行全部在翻译组之前", async () => {
     renderSettings();
     await waitFor(() => screen.getByText("ai_settings.providers"));
     await gotoBehavior();
-    await waitFor(() => screen.getByText("ai_settings.translate_channel"));
 
-    // 问号触发器就在标签元素内（桌面分支 role=button、aria-label 为 common.more_info）
-    const label = screen.getByText("ai_settings.translate_channel");
+    const summaryGroup = screen.getByText("ai_settings.behavior_group_summary");
+    const translateGroup = screen.getByText("ai_settings.behavior_group_translate");
+    for (const key of [
+      "ai_settings.summary_language",
+      "ai_settings.auto_summary",
+      "ai_settings.entry_brief",
+    ]) {
+      const row = screen.getByText(key);
+      expect(
+        summaryGroup.compareDocumentPosition(row) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        row.compareDocumentPosition(translateGroup) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    for (const key of [
+      "ai_settings.translate_channel",
+      "ai_settings.auto_translate",
+    ]) {
+      const row = screen.getByText(key);
+      expect(
+        translateGroup.compareDocumentPosition(row) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+  });
+
+  it("「免费翻译通道」直接展开在主树样式卡片里，说明只走问号不内联", async () => {
+    renderSettings();
+    await waitFor(() => screen.getByText("ai_settings.providers"));
+    await gotoBehavior();
+
+    expect(screen.queryByTestId("ai-translate-collapsible")).toBeNull();
+    const channelLabel = screen.getByText("ai_settings.translate_channel");
+    // 标题旁的问号按钮承载说明；不内联 hint 文本
     expect(
-      within(label).getByRole("button", { name: "common.more_info" }),
+      channelLabel.querySelector('[aria-label="common.more_info"]'),
     ).toBeTruthy();
-
-    // 说明文案不作为内联文本直接展示（只由问号触发器承载）
     expect(screen.queryByText("ai_settings.translate_channel_hint")).toBeNull();
+    // 当前已选通道 + 移除按钮直接可见；上下箭头已移除，条目整行可拖动排序
+    const channelItem = screen.getByText("ai_settings.translate_channel_google");
+    expect(channelItem).toBeTruthy();
+    expect(
+      screen.queryAllByTitle("ai_settings.translate_channel_up"),
+    ).toHaveLength(0);
+    expect(
+      screen.queryAllByTitle("ai_settings.translate_channel_down"),
+    ).toHaveLength(0);
+    const dragItem = channelItem.closest("li");
+    expect(dragItem).toBeTruthy();
+    expect(dragItem!.className).toContain("cursor-grab");
+    expect(dragItem!.className).toContain("select-none");
+    expect(screen.getAllByTitle("ai_settings.translate_channel_remove")).toHaveLength(1);
+    // 旧「管理通道」入口已移除
+    expect(screen.queryByText("ai_settings.translate_channel_manage")).toBeNull();
   });
 
   it("「文本朗读」折叠卡展开后标题可见，说明不内联", async () => {
@@ -427,7 +479,7 @@ describe("AISettings 翻译通道 / 文本朗读说明收进问号", () => {
     expect(screen.queryByText("settings.tts_description")).toBeNull();
   });
 
-  it("未启用免费通道时，空态提示仍保持内联展示", async () => {
+  it("未启用免费通道时直接显示空态与未选通道添加按钮", async () => {
     getAISettings.mockResolvedValueOnce({
       provider: "openai",
       apiKey: "",
@@ -450,11 +502,78 @@ describe("AISettings 翻译通道 / 文本朗读说明收进问号", () => {
     await waitFor(() => screen.getByText("ai_settings.providers"));
     await gotoBehavior();
 
-    // 空态是状态提示，不收进问号，照常内联
-    expect(
-      screen.getByText("ai_settings.translate_channels_empty"),
-    ).toBeTruthy();
+    expect(screen.getByText("ai_settings.translate_channels_empty")).toBeTruthy();
     expect(screen.queryByText("ai_settings.translate_channel_hint")).toBeNull();
+    // 未选通道全部以添加按钮形式出现
+    for (const key of [
+      "ai_settings.translate_channel_google",
+      "ai_settings.translate_channel_youdao",
+      "ai_settings.translate_channel_microsoft",
+      "ai_settings.translate_channel_bilibili",
+    ]) {
+      expect(screen.getByText(key)).toBeTruthy();
+    }
+  });
+
+  it("翻译通道列表整行直接拖动排序并保留删除按钮，上下箭头已移除", async () => {
+    getAISettings.mockResolvedValueOnce({
+      provider: "openai",
+      apiKey: "",
+      baseUrl: "",
+      model: "gpt-4o-mini",
+      requestOptions: {},
+      summaryLanguage: "zh-CN",
+      translateChannel: "google",
+      translateChannels: ["google", "youdao"],
+      fallbackToModel: true,
+      useProxy: false,
+      autoTranslate: false,
+      autoSummary: false,
+      qualityRescoreOnFullText: true,
+      rateLimit: 0,
+      providers: [],
+      activeProviderId: "",
+    });
+    renderSettings();
+    await waitFor(() => screen.getByText("ai_settings.providers"));
+    await gotoBehavior();
+
+    const googleNode = screen.getByText("ai_settings.translate_channel_google");
+    const youdaoNode = screen.getByText("ai_settings.translate_channel_youdao");
+    expect(googleNode).toBeTruthy();
+    expect(youdaoNode).toBeTruthy();
+    // 上下箭头与独立拖拽手柄按钮都不再存在
+    expect(
+      screen.queryAllByTitle("ai_settings.translate_channel_up"),
+    ).toHaveLength(0);
+    expect(
+      screen.queryAllByTitle("ai_settings.translate_channel_down"),
+    ).toHaveLength(0);
+    expect(
+      screen.queryByRole("button", { name: "ai_settings.translate_channel_drag" }),
+    ).toBeNull();
+    expect(
+      screen.getAllByTitle("ai_settings.translate_channel_remove"),
+    ).toHaveLength(2);
+    // 整条通道项本身是可拖动项（不是只靠手柄），带抓取光标与禁选文本
+    const googleItem = googleNode.closest("li")!;
+    const youdaoItem = youdaoNode.closest("li")!;
+    expect(googleItem.className).toContain("cursor-grab");
+    expect(googleItem.className).toContain("select-none");
+    expect(youdaoItem.className).toContain("cursor-grab");
+    // 未选通道保留添加按钮
+    expect(screen.getByText("ai_settings.translate_channel_microsoft")).toBeTruthy();
+    expect(screen.getByText("ai_settings.translate_channel_bilibili")).toBeTruthy();
+
+    // 点第一条的删除按钮：列表里只剩一条（Google 会回到下方添加按钮，因此用剩余删除按钮数判断）
+    fireEvent.click(
+      within(googleItem).getByTitle("ai_settings.translate_channel_remove"),
+    );
+    expect(
+      screen.getAllByTitle("ai_settings.translate_channel_remove"),
+    ).toHaveLength(1);
+    // 卸载以清掉行为区 800ms 防抖自动保存定时器，避免使用默认空返回 mock 时抛错
+    cleanup();
   });
 });
 

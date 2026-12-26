@@ -1,5 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
+import { useUpdateCheckStore } from "@/stores/update-check-store";
+import type { UpdateCheckResult } from "@/types/settings";
 import {
   SETTINGS_TAB_GROUPS,
   SETTINGS_TAB_LABEL_KEYS,
@@ -118,11 +120,39 @@ const TAB_ICONS: Record<SettingsTab, React.ReactNode> = {
   ),
 };
 
+const APP_VERSION =
+  typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "dev";
+
+const VERSION_SOURCE_KEYS: Record<
+  NonNullable<UpdateCheckResult["versionSource"]>,
+  string
+> = {
+  seed: "update.version_source_seed",
+  self: "update.version_source_self",
+  local: "update.version_source_local",
+};
+
 export function SettingsSidebar({
   activeTab,
   onTabChange,
 }: SettingsSidebarProps) {
   const { t } = useTranslation();
+  const updateStatus = useUpdateCheckStore((state) => state.status);
+  const updateResult = useUpdateCheckStore((state) => state.result);
+  const version = updateResult?.currentVersion ?? APP_VERSION;
+  const sourceLabel = t(
+    VERSION_SOURCE_KEYS[updateResult?.versionSource ?? "local"],
+  );
+  const stateLabel =
+    updateStatus === "checking"
+      ? t("update.checking")
+      : updateStatus === "error"
+        ? t("update.check_failed")
+        : updateResult
+          ? updateResult.hasUpdate
+            ? t("update.has_update_short")
+            : t("update.up_to_date_short")
+          : null;
 
   return (
     <div className="flex min-w-[180px] max-w-[200px] flex-col border-r border-border bg-sidebar px-2 py-6">
@@ -172,6 +202,19 @@ export function SettingsSidebar({
           );
         })}
       </nav>
+
+      <div
+        data-testid="settings-sidebar-version"
+        className="mt-auto px-2.5 pt-4"
+      >
+        <div className="text-[13px] font-medium leading-5 text-foreground/85">
+          Krss v{version}
+        </div>
+        <div className="mt-0.5 text-xs leading-5 text-muted-foreground">
+          {sourceLabel}
+          {stateLabel ? ` · ${stateLabel}` : ""}
+        </div>
+      </div>
     </div>
   );
 }

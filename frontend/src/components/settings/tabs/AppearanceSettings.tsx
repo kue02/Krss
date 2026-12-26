@@ -44,8 +44,6 @@ import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { READ_DECISION_OPTIONS, type ReadDecision } from "@/lib/read-decision";
 import { AccentColorPicker } from "@/components/settings/tabs/AccentColorPicker";
 import { UnreadBadgeCustomizer } from "@/components/settings/tabs/UnreadBadgeCustomizer";
-import { EntryToolbarSettings } from "@/components/settings/tabs/EntryToolbarSettings";
-import { normalizeEntryToolbar } from "@/lib/entry-toolbar";
 import { FontManagerDialog } from "@/components/settings/FontManagerDialog";
 import { FontPairSelector } from "@/components/settings/FontPairSelector";
 import { ReadingAppearancePreviewCard } from "@/components/settings/ReadingAppearancePreviewCard";
@@ -99,7 +97,6 @@ import {
   Globe,
   LayoutGrid,
   Palette,
-  PanelTop,
   Search,
   Shapes,
   SlidersHorizontal,
@@ -645,6 +642,8 @@ function SettingRow({
   hint,
   hintMode = "auto",
   controlClassName,
+  rowClassName,
+  labelClassName,
 }: {
   label: string;
   children: ReactNode;
@@ -655,6 +654,10 @@ function SettingRow({
   hintMode?: "auto" | "inline" | "tooltip";
   /** 右侧控件包裹层附加类名（如窄屏时允许换行/收缩） */
   controlClassName?: string;
+  /** 设置行根节点附加类名（如多行控件时顶部对齐） */
+  rowClassName?: string;
+  /** 左侧标签包裹层附加类名（如与多行控件首行对齐） */
+  labelClassName?: string;
 }) {
   const showHintTooltip =
     !!hint &&
@@ -667,10 +670,11 @@ function SettingRow({
       className={cn(
         "flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 py-2.5",
         disabled && "opacity-60",
+        rowClassName,
       )}
       aria-disabled={disabled || undefined}
     >
-      <div className="text-sm text-foreground">
+      <div className={cn("text-sm text-foreground", labelClassName)}>
         {label}
         {showHintTooltip && (
           <InfoHint className="-ml-0.5 align-middle" text={hint!} />
@@ -718,9 +722,7 @@ export function AppearanceSettings() {
   const [detailsOpenView, setDetailsOpenView] = useState<ListViewType | null>(
     null,
   );
-  // 分类视图 / 文章工具栏收拢成入口弹层；移动端样式折叠卡默认收起
-  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
-  const [toolbarModalOpen, setToolbarModalOpen] = useState(false);
+  // 移动端样式折叠卡默认收起
   const [mobileStylesOpen, setMobileStylesOpen] = useState(false);
   // 待删除的导入主题 id（null = 未弹出确认框）；用受控 AlertDialog 代替 window.confirm。
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
@@ -754,11 +756,9 @@ export function AppearanceSettings() {
   const fetchReadableByView = useUISettingKey("fetchReadableByView");
   // 进视口预载恒开、并发固定 5（两项设置均已移除）
   const expandLongByView = useUISettingKey("expandLongByView");
-  const reduceMotion = useUISettingKey("reduceMotion");
   const mobileSidebarShowViews = useUISettingKey("mobileSidebarShowViews");
   const mobileEntryMenuPlacement = useUISettingKey("mobileEntryMenuPlacement");
   const mobileSwipeActionStyle = useUISettingKey("mobileSwipeActionStyle");
-  const showLineNumbers = useUISettingKey("showLineNumbers");
   const uiScale = useUISettingKey("uiScale");
   const uiFontFamily = (useUISettingKey("uiFontFamily") as string) ?? "";
   const uiFontFamilyCjk = useUISettingKey("uiFontFamilyCjk") as
@@ -787,8 +787,6 @@ export function AppearanceSettings() {
   const {
     setFetchReadableForView,
     setExpandLongForView,
-    setReduceMotion,
-    setShowLineNumbers,
     setUiScale,
     setQuoteStyle,
     setComponentRadius,
@@ -847,12 +845,6 @@ export function AppearanceSettings() {
   /** 29-1：通知视图正文放哪儿（false = 卡片内现状 / true = 悬停浮块） */
   const notificationBodyOnHoverRaw = useUISettingKey("notificationBodyOnHover");
   const notificationBodyOnHover = notificationBodyOnHoverRaw ?? false;
-  /** 文章工具栏收拢成一行后，入口行要显示「拖拽排序 · N 项」 */
-  const entryToolbarStored = useUISettingKey("entryToolbar");
-  const entryToolbarCount = useMemo(
-    () => normalizeEntryToolbar(entryToolbarStored).length,
-    [entryToolbarStored],
-  );
 
   const themeOptions = useMemo(
     () => [
@@ -1342,9 +1334,13 @@ export function AppearanceSettings() {
           <SettingRow
             label={t("appearance_reading.ui_font")}
             hint={t("appearance_reading.ui_font_hint")}
+            controlClassName="w-full min-w-0 max-w-full flex-wrap sm:w-auto sm:flex-1 sm:justify-end"
+            rowClassName="sm:items-start"
+            labelClassName="sm:flex sm:h-9 sm:items-center"
           >
-            <div className="flex w-full min-w-0 flex-col gap-1 sm:w-72">
+            <div className="flex w-full min-w-0 sm:w-auto">
               <FontPairSelector
+                variant="inline"
                 value={{
                   fontFamily: uiFontFamily,
                   fontFamilyCjk: uiFontFamilyCjk,
@@ -1433,104 +1429,9 @@ export function AppearanceSettings() {
               ]}
             />
           </SettingRow>
-          <SettingRow label={t("appearance_reading.code_line_numbers")}>
-            <SegmentedControl
-              className="shrink-0"
-              value={showLineNumbers ? "on" : "off"}
-              onValueChange={(value) => setShowLineNumbers(value === "on")}
-              options={[
-                { value: "off", label: t("appearance_view.off") },
-                { value: "on", label: t("appearance_view.on") },
-              ]}
-            />
-          </SettingRow>
-        </div>
-
-        <GroupLabel>{t("appearance_reading.group_performance")}</GroupLabel>
-        <div className="divide-y divide-border/50">
-          {/* 预载并发数已删除（固定为 5）；减少动态效果保留下线提示后再删 */}
-          <p className="px-1 py-2.5 text-xs leading-relaxed text-muted-foreground">
-            {t("appearance_reading.reduce_motion_deprecation")}
-            <a
-              href="https://github.com/kue02/Krss/issues"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium text-primary underline underline-offset-2 transition-colors hover:text-primary/80"
-            >
-              {t("appearance_reading.reduce_motion_deprecation_link")}
-            </a>
-            {t("appearance_reading.reduce_motion_deprecation_suffix")}
-          </p>
-          <SettingRow label={t("appearance_reading.reduce_motion")}>
-            <SegmentedControl
-              className="shrink-0"
-              value={reduceMotion ? "on" : "off"}
-              onValueChange={(value) => setReduceMotion(value === "on")}
-              options={[
-                { value: "off", label: t("appearance_view.off") },
-                { value: "on", label: t("appearance_view.on") },
-              ]}
-            />
-          </SettingRow>
         </div>
 
       </SectionCard>
-      {/* 文章工具栏（第二批收拢：一行入口 + 弹层编辑） */}
-      <SectionCard
-        icon={<PanelTop className="size-4" strokeWidth={1.75} />}
-        title={t("appearance_reading.entry_toolbar_title")}
-      >
-        <div className="divide-y divide-border/50">
-          <SettingRow
-            label={t("appearance_reading.entry_toolbar_summary", {
-              count: entryToolbarCount,
-            })}
-            hint={t("appearance_reading.entry_toolbar_row_hint")}
-          >
-            <Button
-              size="sm"
-              variant="tertiary"
-              onPress={() => setToolbarModalOpen(true)}
-              data-testid="appearance-toolbar-manage-button"
-            >
-              {t("appearance_reading.entry_toolbar_manage")}
-            </Button>
-          </SettingRow>
-        </div>
-      </SectionCard>
-      <Dialog open={toolbarModalOpen} onOpenChange={setToolbarModalOpen}>
-        <DialogContent
-          className="flex max-h-[85vh] w-[620px] max-w-[92vw] flex-col gap-0 overflow-hidden p-0 max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-h-[85dvh] max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none"
-          onInteractOutside={(event) => event.preventDefault()}
-          onFocusOutside={(event) => event.preventDefault()}
-        >
-          <div className="flex shrink-0 items-start gap-3 border-b border-border/50 px-5 py-4">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <PanelTop className="size-5" strokeWidth={1.75} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <DialogTitle className="text-base font-semibold">
-                {t("appearance_reading.entry_toolbar_title")}
-              </DialogTitle>
-              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                {t("appearance_reading.entry_toolbar_description")}
-              </p>
-            </div>
-          </div>
-          <div
-            className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
-            data-testid="appearance-toolbar-modal"
-          >
-            <EntryToolbarSettings />
-          </div>
-          <div className="flex shrink-0 justify-end border-t border-border/50 px-5 py-3">
-            <Button variant="ghost" onPress={() => setToolbarModalOpen(false)}>
-              {t("actions.close")}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-
       {/* 移动端样式（第二批收拢：阅读子标签内折叠卡，默认收起） */}
       <section
         className="overflow-hidden rounded-2xl border border-border/60 bg-card/30 shadow-nf-sm"
@@ -2464,181 +2365,134 @@ export function AppearanceSettings() {
         </div>
       </SectionCard>
 
-      {/* 分类视图（第二批收拢：一行入口 + 弹层编辑） */}
+      {/* 分类视图：不弹层，直接平铺在分类视图卡片下面，拖拽排序 / 隐藏 / 重新添加 */}
       <SectionCard
         icon={<ArrowUpDown className="size-4" strokeWidth={1.75} />}
         title={t("settings.appearance_categories")}
+        description={t("settings.appearance_categories_description")}
       >
-        <div className="divide-y divide-border/50">
-          <SettingRow
-            label={t("settings.appearance_categories_summary", {
-              count: orderedTypes.length,
-            })}
-            hint={t("settings.appearance_categories_description")}
-          >
-            <Button
-              size="sm"
-              variant="tertiary"
-              onPress={() => setCategoryModalOpen(true)}
-              data-testid="appearance-category-manage-button"
+        <div className="space-y-3 py-2" data-testid="appearance-category-panel">
+          {/* 可拖拽排序的 chips：单行横滑（不换行），避免 framer-motion `axis="x"`
+              跨行只按 x 比对导致的重排错位；chips `shrink-0` 不被压缩。 */}
+          <div className="relative">
+            <div
+              ref={categoryListRef}
+              data-testid="appearance-category-list"
+              className="flex gap-2 overflow-x-auto overscroll-x-contain px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
-              {t("settings.appearance_categories_manage")}
-            </Button>
-          </SettingRow>
+              <Reorder.Group
+                axis="x"
+                values={orderedTypes}
+                onReorder={handleReorder}
+                className="flex gap-2"
+                aria-label={t("settings.appearance_categories")}
+              >
+                {orderedTypes.map((type) => {
+                  const meta = contentTypeMeta[type];
+                  const isOnlyOne = orderedTypes.length <= 1;
+                  return (
+                    <Reorder.Item
+                      key={type}
+                      value={type}
+                      data-type={type}
+                      drag="x"
+                      dragElastic={0}
+                      dragTransition={{ bounceStiffness: 600, bounceDamping: 50 }}
+                      transition={{ duration: 0.15 }}
+                      className={cn(
+                        "flex shrink-0 cursor-grab items-center gap-2 rounded-[var(--radius)] border border-border/70 bg-card px-2.5 py-1.5",
+                        "hover:border-border hover:bg-secondary/40",
+                        "active:cursor-grabbing active:shadow-nf-sm active:z-10",
+                      )}
+                      aria-roledescription={t("settings.appearance_drag")}
+                    >
+                      {/* Icon */}
+                      <span className="text-muted-foreground">{meta.icon}</span>
+                      {/* Label */}
+                      <span className="text-sm font-medium">{meta.label}</span>
+                      {/* Hide button */}
+                      {!isOnlyOne && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRemoveType(type);
+                          }}
+                          className={cn(
+                            "ml-0.5 flex size-5 items-center justify-center rounded-[var(--radius)]",
+                            "text-muted-foreground/50 transition-colors",
+                            "hover:bg-destructive/10 hover:text-destructive",
+                          )}
+                          title={t("settings.appearance_hide")}
+                        >
+                          <EyeOffIcon className="size-3.5" />
+                        </button>
+                      )}
+                    </Reorder.Item>
+                  );
+                })}
+              </Reorder.Group>
+            </div>
+            {categoryScroll.left ? (
+              <span
+                aria-hidden="true"
+                data-testid="appearance-category-arrow-left"
+                className="pointer-events-none absolute left-0.5 top-1/2 -translate-y-1/2 text-muted-foreground/70"
+              >
+                <ChevronLeft className="size-3.5" />
+              </span>
+            ) : null}
+            {categoryScroll.right ? (
+              <span
+                aria-hidden="true"
+                data-testid="appearance-category-arrow-right"
+                className="pointer-events-none absolute right-0.5 top-1/2 -translate-y-1/2 text-muted-foreground/70"
+              >
+                <ChevronRight className="size-3.5" />
+              </span>
+            ) : null}
+          </div>
+
+          {/* Hidden types */}
+          {disabledContentTypes.length > 0 && (
+            <div className="border-t border-border/50 pt-3">
+              <div className="mb-2 px-1 text-xs text-muted-foreground">
+                {t("settings.appearance_hidden")}
+              </div>
+              <div
+                data-testid="appearance-category-hidden"
+                className="flex flex-wrap gap-2 px-1"
+              >
+                {disabledContentTypes.map((type) => {
+                  const meta = contentTypeMeta[type];
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      data-type={type}
+                      onClick={() => handleAddType(type)}
+                      className={cn(
+                        "flex items-center gap-2 rounded-[var(--radius)] border border-dashed border-border/60 px-2.5 py-1.5",
+                        "text-muted-foreground transition-colors",
+                        "hover:border-primary/50 hover:bg-primary/5 hover:text-foreground",
+                      )}
+                    >
+                      <span>{meta.icon}</span>
+                      <span className="text-sm font-medium">{meta.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {orderedTypes.length <= 1 && (
+            <div className="px-1 text-xs text-muted-foreground">
+              {t("settings.appearance_keep_one")}
+            </div>
+          )}
         </div>
       </SectionCard>
-      <Dialog open={categoryModalOpen} onOpenChange={setCategoryModalOpen}>
-        <DialogContent
-          className="flex max-h-[85vh] w-[560px] max-w-[92vw] flex-col gap-0 overflow-hidden p-0 max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-h-[85dvh] max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none"
-          onInteractOutside={(event) => event.preventDefault()}
-          onFocusOutside={(event) => event.preventDefault()}
-        >
-          <div className="flex shrink-0 items-start gap-3 border-b border-border/50 px-5 py-4">
-            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <ArrowUpDown className="size-5" strokeWidth={1.75} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <DialogTitle className="text-base font-semibold">
-                {t("settings.appearance_categories")}
-              </DialogTitle>
-              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                {t("settings.appearance_categories_description")}
-              </p>
-            </div>
-          </div>
-          <div
-            className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
-            data-testid="appearance-category-modal"
-          >
-            <div className="space-y-3">
-              {/* 可拖拽排序的 chips：单行横滑（不换行），避免 framer-motion `axis="x"`
-                  跨行只按 x 比对导致的重排错位；chips `shrink-0` 不被压缩。 */}
-              <div className="relative">
-                <div
-                  ref={categoryListRef}
-                  data-testid="appearance-category-list"
-                  className="flex gap-2 overflow-x-auto overscroll-x-contain px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                >
-                  <Reorder.Group
-                    axis="x"
-                    values={orderedTypes}
-                    onReorder={handleReorder}
-                    className="flex gap-2"
-                    aria-label={t("settings.appearance_categories")}
-                  >
-                  {orderedTypes.map((type) => {
-                    const meta = contentTypeMeta[type];
-                    const isOnlyOne = orderedTypes.length <= 1;
-                    return (
-                      <Reorder.Item
-                        key={type}
-                        value={type}
-                        data-type={type}
-                        drag="x"
-                        dragElastic={0}
-                        dragTransition={{ bounceStiffness: 600, bounceDamping: 50 }}
-                        transition={{ duration: 0.15 }}
-                        className={cn(
-                          "flex shrink-0 cursor-grab items-center gap-2 rounded-[var(--radius)] border border-border/60 bg-card/60 px-3 py-2 shadow-nf-sm",
-                          "hover:border-border hover:bg-card",
-                          "active:cursor-grabbing active:shadow-md active:z-10",
-                        )}
-                        aria-roledescription={t("settings.appearance_drag")}
-                      >
-                        {/* Icon */}
-                        <span className="text-muted-foreground">{meta.icon}</span>
-                        {/* Label */}
-                        <span className="text-sm font-medium">{meta.label}</span>
-                        {/* Hide button */}
-                        {!isOnlyOne && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleRemoveType(type);
-                            }}
-                            className={cn(
-                              "ml-1 flex size-5 items-center justify-center rounded-[var(--radius)]",
-                              "text-muted-foreground/50 transition-colors",
-                              "hover:bg-destructive/10 hover:text-destructive",
-                            )}
-                            title={t("settings.appearance_hide")}
-                          >
-                            <EyeOffIcon className="size-3.5" />
-                          </button>
-                        )}
-                      </Reorder.Item>
-                    );
-                  })}
-                </Reorder.Group>
-                </div>
-                {categoryScroll.left ? (
-                  <span
-                    aria-hidden="true"
-                    data-testid="appearance-category-arrow-left"
-                    className="pointer-events-none absolute left-0.5 top-1/2 -translate-y-1/2 text-muted-foreground/70"
-                  >
-                    <ChevronLeft className="size-3.5" />
-                  </span>
-                ) : null}
-                {categoryScroll.right ? (
-                  <span
-                    aria-hidden="true"
-                    data-testid="appearance-category-arrow-right"
-                    className="pointer-events-none absolute right-0.5 top-1/2 -translate-y-1/2 text-muted-foreground/70"
-                  >
-                    <ChevronRight className="size-3.5" />
-                  </span>
-                ) : null}
-              </div>
-
-              {/* Hidden types */}
-              {disabledContentTypes.length > 0 && (
-                <div>
-                  <div className="mb-2 text-xs text-muted-foreground">
-                    {t("settings.appearance_hidden")}
-                  </div>
-                  <div
-                    data-testid="appearance-category-hidden"
-                    className="flex flex-wrap gap-2"
-                  >
-                    {disabledContentTypes.map((type) => {
-                      const meta = contentTypeMeta[type];
-                      return (
-                        <button
-                          key={type}
-                          type="button"
-                          data-type={type}
-                          onClick={() => handleAddType(type)}
-                          className={cn(
-                            "flex items-center gap-2 rounded-[var(--radius)] border border-dashed border-border/50 px-3 py-2",
-                            "text-muted-foreground/60 transition-colors",
-                            "hover:border-primary/50 hover:bg-primary/5 hover:text-foreground",
-                          )}
-                        >
-                          <span>{meta.icon}</span>
-                          <span className="text-sm font-medium">{meta.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {orderedTypes.length <= 1 && (
-                <div className="text-xs text-muted-foreground">
-                  {t("settings.appearance_keep_one")}
-                </div>
-              )}
-            </div>
-          </div>
-          <div className="flex shrink-0 justify-end border-t border-border/50 px-5 py-3">
-            <Button variant="ghost" onPress={() => setCategoryModalOpen(false)}>
-              {t("actions.close")}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
 
         </>
       )}

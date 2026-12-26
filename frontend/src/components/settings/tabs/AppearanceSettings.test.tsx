@@ -5,7 +5,6 @@ import type { AppearanceViewType } from "@/types/settings";
 
 const setFetchReadableForView = vi.fn();
 const setExpandLongForView = vi.fn();
-const setReduceMotion = vi.fn();
 const setTimelineGranularityForView = vi.fn();
 const setTimelineTimeBasisForView = vi.fn();
 const setEntryFontSize = vi.fn();
@@ -170,7 +169,6 @@ vi.mock("@/hooks/useUISettings", async () => {
     entryFontColor: "",
     entryBoldFontColor: "",
     entryFontWeight: 400,
-    reduceMotion: false,
     articleLayout: "list",
     articlePushDirection: "right",
     articleCoverList: false,
@@ -211,7 +209,6 @@ vi.mock("@/hooks/useUISettings", async () => {
       setEntryFontWeight: vi.fn(),
       setFetchReadableForView,
       setExpandLongForView,
-      setReduceMotion,
       setArticleLayout: vi.fn(),
       setArticlePaneFrame,
       setComponentRadius,
@@ -265,17 +262,19 @@ vi.mock("@/components/ui/segmented-control", () => ({
     value,
     onValueChange,
     options,
+    ariaLabel,
   }: {
     value: string;
     onValueChange: (value: string) => void;
     options: { value: string; label: string }[];
+    ariaLabel?: string;
   }) => {
     segmentedControls.handlers.push({
       values: options.map((option) => option.value),
       onChange: onValueChange,
     });
     return (
-      <div data-value={value}>
+      <div data-value={value} data-aria-label={ariaLabel}>
         {options.map((option) => (
           <button
             key={option.value}
@@ -315,16 +314,14 @@ function openDetails(view: string) {
   fireEvent.click(toggle);
 }
 
-function openCategoryModal() {
+function openCategoriesSection() {
   clickSubTab("views");
-  fireEvent.click(screen.getByTestId("appearance-category-manage-button"));
 }
 
 describe("AppearanceSettings 设置页精简第二批", () => {
   beforeEach(() => {
     setFetchReadableForView.mockClear();
     setExpandLongForView.mockClear();
-    setReduceMotion.mockClear();
     readDecisionState.getDecision.mockClear();
     readDecisionState.setDecision.mockClear();
     readDecisionState.getDecision.mockImplementation((view: string) =>
@@ -390,17 +387,17 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(body.scrollTop).toBe(0);
   });
 
-  it("阅读子标签：阅读与列表 + 文章工具栏入口 + 移动端折叠卡（默认收起）", () => {
+  it("阅读子标签：阅读与列表 + 移动端折叠卡（默认收起），不再放文章工具栏入口", () => {
     render(<AppearanceSettings />);
     clickSubTab("reading");
     expect(screen.getByText("appearance_reading.title")).toBeTruthy();
     expect(screen.queryByText("theme.label")).toBeNull();
     expect(screen.queryByText("appearance_view.title")).toBeNull();
-    // 文章工具栏入口一行
-    expect(screen.getByText("appearance_reading.entry_toolbar_title")).toBeTruthy();
+    // 文章工具栏入口已移到正文栏三点菜单最底部，设置页不再重复出现
+    expect(screen.queryByText("appearance_reading.entry_toolbar_title")).toBeNull();
     expect(
-      screen.getByTestId("appearance-toolbar-manage-button"),
-    ).toBeTruthy();
+      screen.queryByTestId("appearance-toolbar-manage-button"),
+    ).toBeNull();
     // 移动端样式折叠卡：默认收起，点开显示 3 项，再点收起
     const collapsible = screen.getByTestId("appearance-mobile-collapsible");
     const toggle = within(collapsible).getByRole("button", {
@@ -417,14 +414,18 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(screen.queryByText("appearance_mobile.sidebar_views")).toBeNull();
   });
 
-  it("视图子标签：视图切换、已读按钮、按视图设置、分类视图入口", () => {
+  it("视图子标签：视图切换、已读按钮、按视图设置、分类视图直接平铺", () => {
     render(<AppearanceSettings />);
     clickSubTab("views");
     expect(screen.getByText("appearance_view.view_switcher_title")).toBeTruthy();
     expect(screen.getByText("appearance_view.mark_read_section")).toBeTruthy();
     expect(screen.getByText("appearance_view.title")).toBeTruthy();
     expect(screen.getByText("settings.appearance_categories")).toBeTruthy();
-    expect(screen.getByTestId("appearance-category-manage-button")).toBeTruthy();
+    // 不点按钮、不弹层：分类 chips 直接出现在分类视图卡片下面
+    expect(screen.getByTestId("appearance-category-panel")).toBeTruthy();
+    expect(screen.getByTestId("appearance-category-list")).toBeTruthy();
+    expect(screen.queryByTestId("appearance-category-manage-button")).toBeNull();
+    expect(screen.queryByTestId("appearance-category-modal")).toBeNull();
     // 移到视图子标签后，阅读子标签不再出现视图切换
     clickSubTab("reading");
     expect(screen.queryByText("appearance_reading.view_switcher_style")).toBeNull();
@@ -971,38 +972,29 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     }
   });
 
-  it("阅读子标签：减少动态效果默认关，上方有下线提示和 Issue 链接", () => {
+  it("「性能与动效」分组和「减少动态效果」设置项已移除", () => {
     render(<AppearanceSettings />);
     clickSubTab("reading");
-    const row = rowOf("appearance_reading.reduce_motion");
-    expect(within(row).queryByText("off")).not.toBeNull();
-    fireEvent.click(within(row).getByText("on"));
-    expect(setReduceMotion).toHaveBeenCalledWith(true);
-    const link = screen.getByRole("link", {
-      name: "appearance_reading.reduce_motion_deprecation_link",
-    });
-    expect(link.getAttribute("href")).toBe("https://github.com/kue02/Krss/issues");
-    const hint = link.parentElement!;
-    expect(hint.textContent).toBe(
-      "appearance_reading.reduce_motion_deprecationappearance_reading.reduce_motion_deprecation_linkappearance_reading.reduce_motion_deprecation_suffix",
-    );
+    expect(screen.queryByText("appearance_reading.group_performance")).toBeNull();
+    expect(screen.queryByText("appearance_reading.reduce_motion")).toBeNull();
     expect(
-      hint.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+      screen.queryByText("appearance_reading.reduce_motion_deprecation"),
+    ).toBeNull();
   });
 
-  it("阅读子标签保留项落位：第一栏订阅外观 / 引文样式 / 代码块行号 / 内容区背景 / 未读标记", () => {
+  it("阅读子标签保留项落位：第一栏订阅外观 / 引文样式 / 内容区背景 / 未读标记；代码块行号收进编辑外观", () => {
     render(<AppearanceSettings />);
     clickSubTab("reading");
     for (const key of [
       "appearance_reading.sidebar_feed_appearance",
       "appearance_reading.quote_style",
-      "appearance_reading.code_line_numbers",
       "appearance_reading.unread_style",
       "appearance_reading.content_panel_background",
     ]) {
       expect(screen.getByText(key)).toBeTruthy();
     }
+    expect(screen.queryByText("appearance_reading.code_line_numbers")).toBeNull();
+    expect(screen.getByText("appearance_reading.role_editor_open")).toBeTruthy();
     // 这些保留项不随主题 / 视图子标签渲染
     clickSubTab("theme");
     expect(screen.queryByText("appearance_reading.quote_style")).toBeNull();
@@ -1047,9 +1039,79 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(within(row).getByText("same")).toBeTruthy();
     expect(within(row).getByText("split")).toBeTruthy();
     expect(within(row).queryByLabelText("appearance_reading.role_reset")).toBeNull();
+    // 同一字体模式：段在前，右侧下拉占满 320px 字段列（无占位、无额外高度，下面不留空白）
+    const sameModeSelects = selectControls.handlers.filter(
+      (h) => h.ariaLabel === "appearance_reading.role_prop_fontFamily",
+    );
+    expect(sameModeSelects).toHaveLength(1);
+    const sameSeg = row.querySelector('[data-value="same"]')!;
+    expect(sameSeg.getAttribute("data-aria-label")).toBe(
+      "appearance_reading.font_mode_label",
+    );
+    const modeWrap = sameSeg.parentElement!;
+    const inlineRoot = modeWrap.parentElement!;
+    const fieldColumn = modeWrap.nextElementSibling as HTMLElement;
+    expect(fieldColumn.parentElement).toBe(inlineRoot);
+    expect(fieldColumn.className).toContain("sm:w-80");
+    expect(fieldColumn.className).not.toContain("sm:min-h-[78px]");
+    const sameSelect = row.querySelector(
+      '[data-aria-label="appearance_reading.role_prop_fontFamily"]',
+    )!;
+    const sameSelectWrap = sameSelect.parentElement!;
+    expect(sameSelectWrap.parentElement).toBe(fieldColumn);
+    expect(sameSelectWrap.className).toContain("flex-1");
+    // 不再有占位 span
+    expect(fieldColumn.querySelector('[aria-hidden="true"]')).toBeNull();
     fireEvent.click(within(row).getByText("split"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("uiFontFamily", "");
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("uiFontFamilyCjk", "");
+  });
+
+  it("界面字体分别设置模式：英文字体换行显示，中 / 英两行下拉右对齐", () => {
+    uiOverride.uiFontFamilyCjk = "";
+    render(<AppearanceSettings />);
+    clickSubTab("reading");
+    const row = rowOf("appearance_reading.ui_font");
+    expect(within(row).getByText("split")).toBeTruthy();
+    const splitCjk = selectControls.handlers.filter(
+      (h) => h.ariaLabel === "appearance_reading.role_font_chinese",
+    );
+    const splitLatin = selectControls.handlers.filter(
+      (h) => h.ariaLabel === "appearance_reading.role_font_english",
+    );
+    expect(splitCjk).toHaveLength(1);
+    expect(splitLatin).toHaveLength(1);
+    // 分别设置：胶囊固定在左，右侧 320px 字段列里中文字体 / 英文字体两行纵向排列（英文字体换行）
+    const modeSeg = row.querySelector('[data-value="split"]')!;
+    const modeWrap = modeSeg.parentElement!;
+    const cjkGroup = row.querySelector(
+      '[data-aria-label="appearance_reading.role_font_chinese"]',
+    )!.parentElement!;
+    const latinGroup = row.querySelector(
+      '[data-aria-label="appearance_reading.role_font_english"]',
+    )!.parentElement!;
+    const rowsWrap = cjkGroup.parentElement!;
+    const fieldColumn = rowsWrap.parentElement!;
+    const inlineRoot = modeWrap.parentElement!;
+    expect(latinGroup.parentElement).toBe(rowsWrap);
+    expect(rowsWrap.className).toContain("space-y-1.5");
+    expect(rowsWrap.className).not.toContain("sm:flex-row");
+    expect(fieldColumn.parentElement).toBe(inlineRoot);
+    expect(modeWrap.nextElementSibling).toBe(fieldColumn);
+    expect(fieldColumn.className).toContain("sm:w-80");
+    expect(inlineRoot.className).toContain("flex-col");
+    expect(inlineRoot.className).toContain("sm:flex-row");
+    expect(inlineRoot.className).toContain("sm:items-start");
+    // 界面字体行左侧标签与胶囊对齐到中文字体首行（顶部对齐 + 首行 36px 高居中），右侧内容不动
+    expect(row.className).toContain("sm:items-start");
+    expect(row.firstElementChild!.className).toContain("sm:h-9");
+    expect(modeWrap.className).toContain("sm:h-9");
+    expect(cjkGroup.querySelector("span")!.className).toContain("w-14");
+    expect(latinGroup.querySelector("span")!.className).toContain("w-14");
+    // 控件容器右对齐（同一字体与分别设置共用同一字段列宽，下拉框位置宽度一致）
+    expect(inlineRoot.parentElement!.parentElement!.className).toContain("sm:flex-1");
+    expect(inlineRoot.parentElement!.parentElement!.className).toContain("sm:justify-end");
+    uiOverride.uiFontFamilyCjk = undefined;
   });
 
   it("界面字体修改过后才显示恢复默认按钮，点击写回默认", () => {
@@ -1085,47 +1147,12 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(screen.queryByText("appearance_reading.entry_prefetch_concurrency")).toBeNull();
   });
 
-  it("文章工具栏入口：拖拽排序 · N 项入口弹层，弹层内保留 11 项与恢复默认", () => {
-    render(<AppearanceSettings />);
-    clickSubTab("reading");
-    expect(screen.getByText("appearance_reading.entry_toolbar_summary")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("appearance-toolbar-manage-button"));
-    const modal = screen.getByTestId("appearance-toolbar-modal");
-    expect(modal).toBeTruthy();
-    for (const key of [
-      "appearance_reading.entry_toolbar_item_star",
-      "appearance_reading.entry_toolbar_item_appearance",
-    ]) {
-      expect(within(modal).getByText(key)).toBeTruthy();
-    }
-    expect(
-      within(modal).getByText("appearance_reading.entry_toolbar_reset"),
-    ).toBeTruthy();
-    // 11 项都在，且每一项都保留「工具栏 / 更多 / 隐藏」三档去向
-    const placementControls = modal.querySelectorAll("[data-value]");
-    expect(placementControls).toHaveLength(11);
-    for (const control of placementControls) {
-      expect(within(control as HTMLElement).getByText("toolbar")).toBeTruthy();
-      expect(within(control as HTMLElement).getByText("more")).toBeTruthy();
-      expect(within(control as HTMLElement).getByText("hidden")).toBeTruthy();
-    }
-    fireEvent.click(screen.getByRole("button", { name: "actions.close" }));
-    expect(screen.queryByTestId("appearance-toolbar-modal")).toBeNull();
-  });
-
-  it("分类视图入口行：一行「N 个分类 · 拖拽排序 / 隐藏」入口弹层编辑", () => {
+  it("分类视图直接内联：无管理按钮、无弹层，分类 chips 始终在卡片下方", () => {
     render(<AppearanceSettings />);
     clickSubTab("views");
-    const row = rowOf("settings.appearance_categories_summary");
-    expect(
-      within(row).getByTestId("appearance-category-manage-button"),
-    ).toBeTruthy();
-    // 入口弹层前不直接铺开 chips
-    expect(screen.queryByTestId("appearance-category-list")).toBeNull();
-    fireEvent.click(screen.getByTestId("appearance-category-manage-button"));
-    expect(screen.getByTestId("appearance-category-modal")).toBeTruthy();
+    expect(screen.getByTestId("appearance-category-panel")).toBeTruthy();
     expect(screen.getByTestId("appearance-category-list")).toBeTruthy();
-    fireEvent.click(screen.getByText("actions.close"));
+    expect(screen.queryByTestId("appearance-category-manage-button")).toBeNull();
     expect(screen.queryByTestId("appearance-category-modal")).toBeNull();
   });
 
@@ -1138,7 +1165,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
 
   it("分类视图默认 8 项：推荐最前、收藏最后，顺序与默认配置一致", () => {
     render(<AppearanceSettings />);
-    openCategoryModal();
+    openCategoriesSection();
     expect(categoryTypes()).toEqual([
       "recommended",
       "article",
@@ -1156,7 +1183,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
       contentTypes: ["video", "recommended", "favorites", "article"],
     };
     render(<AppearanceSettings />);
-    openCategoryModal();
+    openCategoriesSection();
     expect(categoryTypes()).toEqual([
       "video",
       "recommended",
@@ -1187,7 +1214,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
         ],
       };
       render(<AppearanceSettings />);
-      openCategoryModal();
+      openCategoriesSection();
       const list = screen.getByTestId("appearance-category-list");
       fireEvent.click(list.querySelector('[data-type="podcast"] button')!);
       vi.advanceTimersByTime(200);
@@ -1212,7 +1239,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     try {
       appearanceState.data = { contentTypes: ["article", "social"] };
       render(<AppearanceSettings />);
-      openCategoryModal();
+      openCategoriesSection();
       const hidden = screen.getByTestId("appearance-category-hidden");
       fireEvent.click(hidden.querySelector('[data-type="podcast"]')!);
       vi.advanceTimersByTime(200);
@@ -1227,7 +1254,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
   it("分类视图至少保留 1 个：只剩 1 项时不显示隐藏按钮且提示保持", () => {
     appearanceState.data = { contentTypes: ["article"] };
     render(<AppearanceSettings />);
-    openCategoryModal();
+    openCategoriesSection();
     const list = screen.getByTestId("appearance-category-list");
     expect(categoryTypes()).toEqual(["article"]);
     expect(list.querySelector('[data-type="article"] button')).toBeNull();
@@ -1310,7 +1337,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
 
   it("分类 chips 轨道：箭头按可滚动方向显示、不拦截事件", () => {
     render(<AppearanceSettings />);
-    openCategoryModal();
+    openCategoriesSection();
     const list = screen.getByTestId("appearance-category-list");
     Object.defineProperty(list, "scrollWidth", { value: 1000, configurable: true });
     Object.defineProperty(list, "clientWidth", { value: 400, configurable: true });
@@ -1403,4 +1430,5 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(screen.queryByText("appearance_shape.field_radius")).toBeNull();
     expect(screen.queryByText("appearance_shape.icon_radius")).toBeNull();
   });
+
 });
