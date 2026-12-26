@@ -43,6 +43,16 @@ describe("设置页第六批 i18n", () => {
       "ai_settings.translate_channel_down",
       "ai_settings.translate_channel_separator",
       "ai_settings.translate_channels_summary_none",
+      "settings.appearance_categories_summary",
+      "settings.appearance_categories_manage",
+      "appearance_reading.entry_toolbar_summary",
+      "appearance_reading.entry_toolbar_row_hint",
+      "appearance_reading.entry_toolbar_manage",
+      "appearance_reading.group_performance",
+      "appearance_reading.reduce_motion",
+      "appearance_reading.reduce_motion_deprecation",
+      "appearance_reading.reduce_motion_deprecation_link",
+      "appearance_reading.reduce_motion_deprecation_suffix",
     ];
     for (const key of removed) {
       expect(zhFlat).not.toHaveProperty(key);
@@ -67,6 +77,13 @@ describe("设置页第六批 i18n", () => {
       "ai_settings.behavior_section",
       "ai_settings.behavior_group_summary",
       "ai_settings.behavior_group_translate",
+      "appearance_reading.entry_toolbar_place_toolbar_hint",
+      "appearance_reading.entry_toolbar_place_more_hint",
+      "appearance_reading.entry_toolbar_place_hidden_hint",
+      "appearance_reading.entry_toolbar_empty",
+      "appearance_reading.entry_toolbar_unsaved_title",
+      "appearance_reading.entry_toolbar_unsaved_description",
+      "appearance_reading.entry_toolbar_discard",
     ];
     for (const key of added) {
       expect(zhFlat[key]).toBeTruthy();

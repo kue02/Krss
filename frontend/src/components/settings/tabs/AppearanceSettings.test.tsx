@@ -5,7 +5,6 @@ import type { AppearanceViewType } from "@/types/settings";
 
 const setFetchReadableForView = vi.fn();
 const setExpandLongForView = vi.fn();
-const setReduceMotion = vi.fn();
 const setTimelineGranularityForView = vi.fn();
 const setTimelineTimeBasisForView = vi.fn();
 const setEntryFontSize = vi.fn();
@@ -170,7 +169,6 @@ vi.mock("@/hooks/useUISettings", async () => {
     entryFontColor: "",
     entryBoldFontColor: "",
     entryFontWeight: 400,
-    reduceMotion: false,
     articleLayout: "list",
     articlePushDirection: "right",
     articleCoverList: false,
@@ -211,7 +209,6 @@ vi.mock("@/hooks/useUISettings", async () => {
       setEntryFontWeight: vi.fn(),
       setFetchReadableForView,
       setExpandLongForView,
-      setReduceMotion,
       setArticleLayout: vi.fn(),
       setArticlePaneFrame,
       setComponentRadius,
@@ -317,16 +314,14 @@ function openDetails(view: string) {
   fireEvent.click(toggle);
 }
 
-function openCategoryModal() {
+function openCategoriesSection() {
   clickSubTab("views");
-  fireEvent.click(screen.getByTestId("appearance-category-manage-button"));
 }
 
 describe("AppearanceSettings 设置页精简第二批", () => {
   beforeEach(() => {
     setFetchReadableForView.mockClear();
     setExpandLongForView.mockClear();
-    setReduceMotion.mockClear();
     readDecisionState.getDecision.mockClear();
     readDecisionState.setDecision.mockClear();
     readDecisionState.getDecision.mockImplementation((view: string) =>
@@ -392,17 +387,17 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(body.scrollTop).toBe(0);
   });
 
-  it("阅读子标签：阅读与列表 + 文章工具栏入口 + 移动端折叠卡（默认收起）", () => {
+  it("阅读子标签：阅读与列表 + 移动端折叠卡（默认收起），不再放文章工具栏入口", () => {
     render(<AppearanceSettings />);
     clickSubTab("reading");
     expect(screen.getByText("appearance_reading.title")).toBeTruthy();
     expect(screen.queryByText("theme.label")).toBeNull();
     expect(screen.queryByText("appearance_view.title")).toBeNull();
-    // 文章工具栏入口一行
-    expect(screen.getByText("appearance_reading.entry_toolbar_title")).toBeTruthy();
+    // 文章工具栏入口已移到正文栏三点菜单最底部，设置页不再重复出现
+    expect(screen.queryByText("appearance_reading.entry_toolbar_title")).toBeNull();
     expect(
-      screen.getByTestId("appearance-toolbar-manage-button"),
-    ).toBeTruthy();
+      screen.queryByTestId("appearance-toolbar-manage-button"),
+    ).toBeNull();
     // 移动端样式折叠卡：默认收起，点开显示 3 项，再点收起
     const collapsible = screen.getByTestId("appearance-mobile-collapsible");
     const toggle = within(collapsible).getByRole("button", {
@@ -419,14 +414,18 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(screen.queryByText("appearance_mobile.sidebar_views")).toBeNull();
   });
 
-  it("视图子标签：视图切换、已读按钮、按视图设置、分类视图入口", () => {
+  it("视图子标签：视图切换、已读按钮、按视图设置、分类视图直接平铺", () => {
     render(<AppearanceSettings />);
     clickSubTab("views");
     expect(screen.getByText("appearance_view.view_switcher_title")).toBeTruthy();
     expect(screen.getByText("appearance_view.mark_read_section")).toBeTruthy();
     expect(screen.getByText("appearance_view.title")).toBeTruthy();
     expect(screen.getByText("settings.appearance_categories")).toBeTruthy();
-    expect(screen.getByTestId("appearance-category-manage-button")).toBeTruthy();
+    // 不点按钮、不弹层：分类 chips 直接出现在分类视图卡片下面
+    expect(screen.getByTestId("appearance-category-panel")).toBeTruthy();
+    expect(screen.getByTestId("appearance-category-list")).toBeTruthy();
+    expect(screen.queryByTestId("appearance-category-manage-button")).toBeNull();
+    expect(screen.queryByTestId("appearance-category-modal")).toBeNull();
     // 移到视图子标签后，阅读子标签不再出现视图切换
     clickSubTab("reading");
     expect(screen.queryByText("appearance_reading.view_switcher_style")).toBeNull();
@@ -942,38 +941,29 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     }
   });
 
-  it("阅读子标签：减少动态效果默认关，上方有下线提示和 Issue 链接", () => {
+  it("「性能与动效」分组和「减少动态效果」设置项已移除", () => {
     render(<AppearanceSettings />);
     clickSubTab("reading");
-    const row = rowOf("appearance_reading.reduce_motion");
-    expect(within(row).queryByText("off")).not.toBeNull();
-    fireEvent.click(within(row).getByText("on"));
-    expect(setReduceMotion).toHaveBeenCalledWith(true);
-    const link = screen.getByRole("link", {
-      name: "appearance_reading.reduce_motion_deprecation_link",
-    });
-    expect(link.getAttribute("href")).toBe("https://github.com/kue02/Krss/issues");
-    const hint = link.parentElement!;
-    expect(hint.textContent).toBe(
-      "appearance_reading.reduce_motion_deprecationappearance_reading.reduce_motion_deprecation_linkappearance_reading.reduce_motion_deprecation_suffix",
-    );
+    expect(screen.queryByText("appearance_reading.group_performance")).toBeNull();
+    expect(screen.queryByText("appearance_reading.reduce_motion")).toBeNull();
     expect(
-      hint.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+      screen.queryByText("appearance_reading.reduce_motion_deprecation"),
+    ).toBeNull();
   });
 
-  it("阅读子标签保留项落位：第一栏订阅外观 / 引文样式 / 代码块行号 / 内容区背景 / 未读标记", () => {
+  it("阅读子标签保留项落位：第一栏订阅外观 / 引文样式 / 内容区背景 / 未读标记；代码块行号收进编辑外观", () => {
     render(<AppearanceSettings />);
     clickSubTab("reading");
     for (const key of [
       "appearance_reading.sidebar_feed_appearance",
       "appearance_reading.quote_style",
-      "appearance_reading.code_line_numbers",
       "appearance_reading.unread_style",
       "appearance_reading.content_panel_background",
     ]) {
       expect(screen.getByText(key)).toBeTruthy();
     }
+    expect(screen.queryByText("appearance_reading.code_line_numbers")).toBeNull();
+    expect(screen.getByText("appearance_reading.role_editor_open")).toBeTruthy();
     // 这些保留项不随主题 / 视图子标签渲染
     clickSubTab("theme");
     expect(screen.queryByText("appearance_reading.quote_style")).toBeNull();
@@ -1126,47 +1116,12 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(screen.queryByText("appearance_reading.entry_prefetch_concurrency")).toBeNull();
   });
 
-  it("文章工具栏入口：拖拽排序 · N 项入口弹层，弹层内保留 11 项与恢复默认", () => {
-    render(<AppearanceSettings />);
-    clickSubTab("reading");
-    expect(screen.getByText("appearance_reading.entry_toolbar_summary")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("appearance-toolbar-manage-button"));
-    const modal = screen.getByTestId("appearance-toolbar-modal");
-    expect(modal).toBeTruthy();
-    for (const key of [
-      "appearance_reading.entry_toolbar_item_star",
-      "appearance_reading.entry_toolbar_item_appearance",
-    ]) {
-      expect(within(modal).getByText(key)).toBeTruthy();
-    }
-    expect(
-      within(modal).getByText("appearance_reading.entry_toolbar_reset"),
-    ).toBeTruthy();
-    // 11 项都在，且每一项都保留「工具栏 / 更多 / 隐藏」三档去向
-    const placementControls = modal.querySelectorAll("[data-value]");
-    expect(placementControls).toHaveLength(11);
-    for (const control of placementControls) {
-      expect(within(control as HTMLElement).getByText("toolbar")).toBeTruthy();
-      expect(within(control as HTMLElement).getByText("more")).toBeTruthy();
-      expect(within(control as HTMLElement).getByText("hidden")).toBeTruthy();
-    }
-    fireEvent.click(screen.getByRole("button", { name: "actions.close" }));
-    expect(screen.queryByTestId("appearance-toolbar-modal")).toBeNull();
-  });
-
-  it("分类视图入口行：一行「N 个分类 · 拖拽排序 / 隐藏」入口弹层编辑", () => {
+  it("分类视图直接内联：无管理按钮、无弹层，分类 chips 始终在卡片下方", () => {
     render(<AppearanceSettings />);
     clickSubTab("views");
-    const row = rowOf("settings.appearance_categories_summary");
-    expect(
-      within(row).getByTestId("appearance-category-manage-button"),
-    ).toBeTruthy();
-    // 入口弹层前不直接铺开 chips
-    expect(screen.queryByTestId("appearance-category-list")).toBeNull();
-    fireEvent.click(screen.getByTestId("appearance-category-manage-button"));
-    expect(screen.getByTestId("appearance-category-modal")).toBeTruthy();
+    expect(screen.getByTestId("appearance-category-panel")).toBeTruthy();
     expect(screen.getByTestId("appearance-category-list")).toBeTruthy();
-    fireEvent.click(screen.getByText("actions.close"));
+    expect(screen.queryByTestId("appearance-category-manage-button")).toBeNull();
     expect(screen.queryByTestId("appearance-category-modal")).toBeNull();
   });
 
@@ -1179,7 +1134,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
 
   it("分类视图默认 8 项：推荐最前、收藏最后，顺序与默认配置一致", () => {
     render(<AppearanceSettings />);
-    openCategoryModal();
+    openCategoriesSection();
     expect(categoryTypes()).toEqual([
       "recommended",
       "article",
@@ -1197,7 +1152,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
       contentTypes: ["video", "recommended", "favorites", "article"],
     };
     render(<AppearanceSettings />);
-    openCategoryModal();
+    openCategoriesSection();
     expect(categoryTypes()).toEqual([
       "video",
       "recommended",
@@ -1228,7 +1183,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
         ],
       };
       render(<AppearanceSettings />);
-      openCategoryModal();
+      openCategoriesSection();
       const list = screen.getByTestId("appearance-category-list");
       fireEvent.click(list.querySelector('[data-type="podcast"] button')!);
       vi.advanceTimersByTime(200);
@@ -1253,7 +1208,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     try {
       appearanceState.data = { contentTypes: ["article", "social"] };
       render(<AppearanceSettings />);
-      openCategoryModal();
+      openCategoriesSection();
       const hidden = screen.getByTestId("appearance-category-hidden");
       fireEvent.click(hidden.querySelector('[data-type="podcast"]')!);
       vi.advanceTimersByTime(200);
@@ -1268,7 +1223,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
   it("分类视图至少保留 1 个：只剩 1 项时不显示隐藏按钮且提示保持", () => {
     appearanceState.data = { contentTypes: ["article"] };
     render(<AppearanceSettings />);
-    openCategoryModal();
+    openCategoriesSection();
     const list = screen.getByTestId("appearance-category-list");
     expect(categoryTypes()).toEqual(["article"]);
     expect(list.querySelector('[data-type="article"] button')).toBeNull();
@@ -1351,7 +1306,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
 
   it("分类 chips 轨道：箭头按可滚动方向显示、不拦截事件", () => {
     render(<AppearanceSettings />);
-    openCategoryModal();
+    openCategoriesSection();
     const list = screen.getByTestId("appearance-category-list");
     Object.defineProperty(list, "scrollWidth", { value: 1000, configurable: true });
     Object.defineProperty(list, "clientWidth", { value: 400, configurable: true });
