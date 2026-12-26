@@ -1346,7 +1346,13 @@ func runMigrations(db *sql.DB) error {
 	if err := addColumnIfMissing(db, "plugin_grant_state", "consent",
 		`ALTER TABLE plugin_grant_state ADD COLUMN consent TEXT NOT NULL DEFAULT ''`); err != nil {
 		return fmt.Errorf("add plugin_grant_state.consent column: %w", err)
+	}
 
+	// Migration 78: 插件数据条目维度（P4-1）。
+	// plugin_data 加 entry_id：0 = 插件级（旧数据原样保留），非 0 = 条目级；
+	// 唯一键改为 (plugin_id, collection, entry_id, key)。整段幂等，重跑不丢数据。
+	if err := migratePluginDataEntryScope(db); err != nil {
+		return fmt.Errorf("migrate plugin_data entry scope: %w", err)
 	}
 
 	return nil
@@ -1991,6 +1997,59 @@ func migratePluginData(db *sql.DB) error {
 		return fmt.Errorf("create idx_plugin_data_collection: %w", err)
 	}
 	return nil
+}
+
+// migratePluginDataEntryScope 幂等地给 plugin_data 补条目维度（迁移 78）。
+// 旧库：补 entry_id 列（默认 0，旧数据全部落在插件级），再把主键重建为
+// (plugin_id, collection, entry_id, key)；新库同样经过这段，结构一次到位。
+func migratePluginDataEntryScope(db *sql.DB) error {
+	if err := addColumnIfMissing(db, "plugin_data", "entry_id",
+		`ALTER TABLE plugin_data ADD COLUMN entry_id INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+	// entry_id 已经在主键里（pragma pk 标记 > 0）⇒ 表重建过了，直接跳过。
+	var pkFlag int
+	if err := db.QueryRow(`SELECT pk FROM pragma_table_info('plugin_data') WHERE name = 'entry_id'`).
+		Scan(&pkFlag); err != nil {
+		return fmt.Errorf("inspect plugin_data.entry_id primary key: %w", err)
+	}
+	if pkFlag > 0 {
+		return nil
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`
+		CREATE TABLE plugin_data__entry_scope (
+			plugin_id  TEXT NOT NULL,
+			collection TEXT NOT NULL,
+			entry_id   INTEGER NOT NULL DEFAULT 0,
+			key        TEXT NOT NULL,
+			value      TEXT NOT NULL,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (plugin_id, collection, entry_id, key)
+		)`); err != nil {
+		return fmt.Errorf("create plugin_data entry_scope table: %w", err)
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO plugin_data__entry_scope
+		SELECT plugin_id, collection, entry_id, key, value, updated_at FROM plugin_data`); err != nil {
+		return fmt.Errorf("copy plugin_data rows to entry_scope table: %w", err)
+	}
+	if _, err := tx.Exec(`DROP TABLE plugin_data`); err != nil {
+		return fmt.Errorf("drop old plugin_data table: %w", err)
+	}
+	if _, err := tx.Exec(`ALTER TABLE plugin_data__entry_scope RENAME TO plugin_data`); err != nil {
+		return fmt.Errorf("rename entry_scope table to plugin_data: %w", err)
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_plugin_data_collection ON plugin_data (plugin_id, collection, entry_id)`); err != nil {
+		return fmt.Errorf("recreate plugin_data collection index: %w", err)
+	}
+	return tx.Commit()
 }
 
 // migrateRSSHubToPluginSettings 把本体通用设置里的 RSSHub 实例配置复制到插件键（迁移 33）。

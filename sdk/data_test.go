@@ -56,6 +56,48 @@ func TestData_UsesHostAPIWithPluginToken(t *testing.T) {
 	require.Equal(t, "x", values["1"])
 }
 
+// TestData_EntryScopeSendsEntryID Entry() 派生的条目视图在查询串里带 entryId；
+// 原插件级视图不带；负数 entryID 回落插件级（P4-1）。
+func TestData_EntryScopeSendsEntryID(t *testing.T) {
+	var gotURL string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotURL = r.URL.String()
+		_ = json.NewEncoder(w).Encode(map[string]string{"key": "k", "value": "stored"})
+	}))
+	defer server.Close()
+
+	t.Setenv("KRSS_PLUGIN_API", server.URL)
+	t.Setenv("KRSS_PLUGIN_TOKEN", "token-1234567890abcdef")
+	t.Setenv("KRSS_PLUGIN_ID", "annotate")
+
+	data := sdk.NewData()
+	require.True(t, data.Usable())
+
+	entry := data.Entry(100)
+	_, _, err := entry.Get(context.Background(), "annotations", "k")
+	require.NoError(t, err)
+	require.Contains(t, gotURL, "entryId=100")
+	require.Contains(t, gotURL, "/api/plugins/annotate/data/annotations/k")
+
+	// 原视图仍是插件级：查询串不带 entryId。
+	_, _, err = data.Get(context.Background(), "annotations", "k")
+	require.NoError(t, err)
+	require.NotContains(t, gotURL, "entryId")
+
+	// 负数回落插件级：不凭空造条目作用域。
+	neg := data.Entry(-3)
+	_, _, err = neg.Get(context.Background(), "annotations", "k")
+	require.NoError(t, err)
+	require.NotContains(t, gotURL, "entryId")
+
+	// 条目视图之间互不影响：Entry(200) 不带 100。
+	entry200 := data.Entry(200)
+	_, _, err = entry200.Get(context.Background(), "annotations", "k")
+	require.NoError(t, err)
+	require.Contains(t, gotURL, "entryId=200")
+	require.NotContains(t, gotURL, "entryId=100")
+}
+
 // TestData_UnusableWithoutHostEnv 单独跑插件（没有宿主注入）时要「不可用」而不是 panic。
 func TestData_UnusableWithoutHostEnv(t *testing.T) {
 	t.Setenv("KRSS_PLUGIN_API", "")

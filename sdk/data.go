@@ -19,15 +19,20 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
 
 // Data 插件自己的键值数据。零值不可用，用 NewData 构造。
+//
+// 作用域：默认是插件级（entryID = 0）；用 Entry 派生出一个条目级作用域视图，
+// 不同条目之间的数据互相隔离（条目 A 读不到条目 B 写的键）。
 type Data struct {
 	api      string
 	token    string
 	pluginID string
+	entryID  int64
 	client   *http.Client
 }
 
@@ -42,6 +47,20 @@ func NewData() *Data {
 	}
 }
 
+// Entry 派生出一个条目级作用域视图：后续读写都落在 entryID 这一条条目下。
+// entryID <= 0 时回落插件级（与原 Data 行为一致）。返回的是新对象，不影响原视图。
+func (d *Data) Entry(entryID int64) *Data {
+	if d == nil {
+		return nil
+	}
+	scope := *d
+	if entryID < 0 {
+		entryID = 0
+	}
+	scope.entryID = entryID
+	return &scope
+}
+
 // Usable 宿主环境是否齐（缺就说明插件是单独跑起来的）。
 func (d *Data) Usable() bool {
 	return d != nil && d.api != "" && d.token != "" && d.pluginID != ""
@@ -53,6 +72,12 @@ func (d *Data) url(collection string, key string, query url.Values) (string, err
 	}
 	if strings.TrimSpace(collection) == "" {
 		return "", fmt.Errorf("collection 不能为空")
+	}
+	if d.entryID > 0 {
+		if query == nil {
+			query = url.Values{}
+		}
+		query.Set("entryId", strconv.FormatInt(d.entryID, 10))
 	}
 	base := d.api + "/api/plugins/" + url.PathEscape(d.pluginID) + "/data/" + url.PathEscape(collection)
 	if key != "" {

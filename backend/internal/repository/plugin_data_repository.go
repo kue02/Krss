@@ -8,23 +8,26 @@ import (
 	"time"
 )
 
-// PluginDataRepository 插件专属数据（迁移 34 的 plugin_data 表）—— 三段式 KV：
-// (plugin_id, collection, key) → value（任意 JSON 字符串，本体不解析）。
+// PluginDataRepository 插件专属数据（迁移 34 / 78 的 plugin_data 表）—— 四段式 KV：
+// (plugin_id, collection, entry_id, key) → value（任意 JSON 字符串，本体不解析）。
+//
+// entry_id = 0 表示插件级作用域（旧调用与旧数据）；非 0 表示条目级作用域。
+// 不同 entry_id 之间互相隔离：条目 A 读不到条目 B 写的键，删某条目 collection 也只清该条目。
 //
 // 权限边界在 service 层：本仓储不认识「谁在调」，只认 plugin_id 这个隔离位。
 // 宿主在外部插件走 socket 时把插件 id 注入进来，插件没法自己填别人的 id ⇒ 不可能越权。
 type PluginDataRepository interface {
-	// Get 取一个键；不存在返回 ErrNotFound。
-	Get(ctx context.Context, pluginID, collection, key string) (string, error)
-	// Put 写入或覆盖一个键（同 (plugin, collection, key) = 覆盖，不是插新行）。
-	Put(ctx context.Context, pluginID, collection, key, value string) error
+	// Get 取一个键；不存在返回 ErrNotFound。entryID 为 0 = 插件级。
+	Get(ctx context.Context, pluginID, collection, key string, entryID int64) (string, error)
+	// Put 写入或覆盖一个键（同 (plugin, collection, entry, key) = 覆盖，不是插新行）。
+	Put(ctx context.Context, pluginID, collection, key string, value string, entryID int64) error
 	// Delete 删一个键；键本来就不在返回 ErrNotFound。
-	Delete(ctx context.Context, pluginID, collection, key string) error
-	// List 列一个 collection 里的键值（prefix 为空 = 全部），按 key 升序、最多 limit 条。
-	List(ctx context.Context, pluginID, collection, prefix string, limit int) (map[string]string, error)
-	// DeleteCollection 删掉一个 collection 的全部键（幂等：空 collection 不报错）。
-	DeleteCollection(ctx context.Context, pluginID, collection string) error
-	// Count 这个插件一共存了多少键（跨 collection；配额/诊断用）。
+	Delete(ctx context.Context, pluginID, collection, key string, entryID int64) error
+	// List 列一个 collection 里该作用域的键值（prefix 为空 = 全部），按 key 升序、最多 limit 条。
+	List(ctx context.Context, pluginID, collection, prefix string, limit int, entryID int64) (map[string]string, error)
+	// DeleteCollection 删掉该作用域下一个 collection 的全部键（幂等：空 collection 不报错）。
+	DeleteCollection(ctx context.Context, pluginID, collection string, entryID int64) error
+	// Count 这个插件一共存了多少键（跨 collection、跨条目；配额/诊断用）。
 	Count(ctx context.Context, pluginID string) (int, error)
 	// DeleteAll 删掉这个插件**所有** collection 的全部键（卸载清残留；返回删了多少行，幂等）。
 	DeleteAll(ctx context.Context, pluginID string) (int64, error)
@@ -67,6 +70,14 @@ func ValidPluginDataCollection(collection string) bool {
 	return pluginDataCollectionPattern.MatchString(collection)
 }
 
+// normalizeEntryID 条目作用域归一：负数与零都落到插件级（0）。
+func normalizeEntryID(entryID int64) int64 {
+	if entryID < 0 {
+		return 0
+	}
+	return entryID
+}
+
 type pluginDataRepository struct {
 	db *sql.DB
 }
@@ -86,14 +97,14 @@ func validatePluginDataRef(collection, key string) error {
 	return nil
 }
 
-func (r *pluginDataRepository) Get(ctx context.Context, pluginID, collection, key string) (string, error) {
+func (r *pluginDataRepository) Get(ctx context.Context, pluginID, collection, key string, entryID int64) (string, error) {
 	if err := validatePluginDataRef(collection, key); err != nil {
 		return "", err
 	}
 	var value string
 	err := r.db.QueryRowContext(ctx, `
-		SELECT value FROM plugin_data WHERE plugin_id = ? AND collection = ? AND key = ?
-	`, pluginID, collection, key).Scan(&value)
+		SELECT value FROM plugin_data WHERE plugin_id = ? AND collection = ? AND entry_id = ? AND key = ?
+	`, pluginID, collection, normalizeEntryID(entryID), key).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -103,7 +114,7 @@ func (r *pluginDataRepository) Get(ctx context.Context, pluginID, collection, ke
 	return value, nil
 }
 
-func (r *pluginDataRepository) Put(ctx context.Context, pluginID, collection, key, value string) error {
+func (r *pluginDataRepository) Put(ctx context.Context, pluginID, collection, key, value string, entryID int64) error {
 	if err := validatePluginDataRef(collection, key); err != nil {
 		return err
 	}
@@ -111,19 +122,21 @@ func (r *pluginDataRepository) Put(ctx context.Context, pluginID, collection, ke
 		return ErrPluginDataValueTooLarge
 	}
 	_, err := r.db.ExecContext(ctx, `
-		INSERT INTO plugin_data (plugin_id, collection, key, value, updated_at) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(plugin_id, collection, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-	`, pluginID, collection, key, value, time.Now().Unix())
+		INSERT INTO plugin_data (plugin_id, collection, entry_id, key, value, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(plugin_id, collection, entry_id, key) DO UPDATE SET
+			value = excluded.value, updated_at = excluded.updated_at
+	`, pluginID, collection, normalizeEntryID(entryID), key, value, time.Now().Unix())
 	return err
 }
 
-func (r *pluginDataRepository) Delete(ctx context.Context, pluginID, collection, key string) error {
+func (r *pluginDataRepository) Delete(ctx context.Context, pluginID, collection, key string, entryID int64) error {
 	if err := validatePluginDataRef(collection, key); err != nil {
 		return err
 	}
 	result, err := r.db.ExecContext(ctx, `
-		DELETE FROM plugin_data WHERE plugin_id = ? AND collection = ? AND key = ?
-	`, pluginID, collection, key)
+		DELETE FROM plugin_data WHERE plugin_id = ? AND collection = ? AND entry_id = ? AND key = ?
+	`, pluginID, collection, normalizeEntryID(entryID), key)
 	if err != nil {
 		return err
 	}
@@ -137,7 +150,7 @@ func (r *pluginDataRepository) Delete(ctx context.Context, pluginID, collection,
 	return nil
 }
 
-func (r *pluginDataRepository) List(ctx context.Context, pluginID, collection, prefix string, limit int) (map[string]string, error) {
+func (r *pluginDataRepository) List(ctx context.Context, pluginID, collection, prefix string, limit int, entryID int64) (map[string]string, error) {
 	if !ValidPluginDataCollection(collection) {
 		return nil, ErrPluginDataInvalidCollection
 	}
@@ -147,8 +160,8 @@ func (r *pluginDataRepository) List(ctx context.Context, pluginID, collection, p
 	if limit > PluginDataMaxLimit {
 		limit = PluginDataMaxLimit
 	}
-	query := `SELECT key, value FROM plugin_data WHERE plugin_id = ? AND collection = ?`
-	args := []any{pluginID, collection}
+	query := `SELECT key, value FROM plugin_data WHERE plugin_id = ? AND collection = ? AND entry_id = ?`
+	args := []any{pluginID, collection, normalizeEntryID(entryID)}
 	if prefix != "" {
 		// substr 而不是 LIKE：键名里的 % / _ 就没人要转义了（插件爱怎么起名就怎么起名）。
 		query += ` AND substr(key, 1, length(?)) = ?`
@@ -177,13 +190,13 @@ func (r *pluginDataRepository) List(ctx context.Context, pluginID, collection, p
 	return out, nil
 }
 
-func (r *pluginDataRepository) DeleteCollection(ctx context.Context, pluginID, collection string) error {
+func (r *pluginDataRepository) DeleteCollection(ctx context.Context, pluginID, collection string, entryID int64) error {
 	if !ValidPluginDataCollection(collection) {
 		return ErrPluginDataInvalidCollection
 	}
 	_, err := r.db.ExecContext(ctx, `
-		DELETE FROM plugin_data WHERE plugin_id = ? AND collection = ?
-	`, pluginID, collection)
+		DELETE FROM plugin_data WHERE plugin_id = ? AND collection = ? AND entry_id = ?
+	`, pluginID, collection, normalizeEntryID(entryID))
 	return err
 }
 
