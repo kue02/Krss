@@ -89,7 +89,9 @@
     "mini_play": "播放",
     "mini_pause": "暂停",
     "mini_close": "关闭小窗",
-    "mini_progress": "播放进度"
+    "mini_progress": "播放进度",
+    "mini_shrink": "缩小窗口",
+    "mini_enlarge": "放大窗口"
   },
   "actions": {
     "expand": "展开",

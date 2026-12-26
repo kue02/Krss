@@ -2,11 +2,18 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
-import { Loader2, Pause, Play, X } from "lucide-react";
-import { Button } from "@heroui/react";
+import { Loader2, Minus, Pause, Play, Plus, X } from "lucide-react";
+import { Button, Slider } from "@heroui/react";
 import { cn } from "@/lib/utils";
 import { resolveMpdBaseUrls } from "@/lib/mpd-base-url";
 import { formatDuration } from "@/components/video/video-duration";
+import {
+  MINI_VIDEO_WIDTH_CLASS,
+  readMiniVideoSize,
+  stepMiniVideoSize,
+  writeMiniVideoSize,
+  type MiniVideoSize,
+} from "@/components/video/mini-video-size";
 import { useVideoPlayerStore } from "@/stores/video-player-store";
 import { usePodcastPlayerStore } from "@/stores/podcast-player-store";
 
@@ -21,8 +28,14 @@ const LazyDashVideo = lazy(() =>
  * 全局视频悬浮小窗：详情页离开后，接管正在手动点播的视频继续播放，跟随到任意视图。
  *
  * 位置与层级：
- * - 桌面端：右下角浮动卡片（16:9 小窗 + 控制条）；
+ * - 桌面端：右下角浮动卡片（16:9 小窗 + 进度条 + 控制条）；
  * - 移动端：右下角，底栏与播客迷你条之上；两者同时存在时小窗被顶到播客条上方，不遮挡。
+ *
+ * 尺寸：sm / md / lg 三档（`mini-video-size.ts`，localStorage 持久化），画面右上角
+ * 缩小 / 放大按钮切换；放大只向上生长，底边锚点不动，不遮底栏 / 播客条。
+ *
+ * 进度条：画面下方独立一行——可拖动 HeroUI Slider（明显填充 + 圆形滑块，移动端 24px
+ * 触控轨道）+ 左右当前 / 总时长。
  *
  * 只有 `video-player-store` 里 `floating=true` 才渲染；详情正打开同一视频时小窗已让位、不挂载。
  *
@@ -51,6 +64,18 @@ export function MiniVideoPlayer() {
 
   // 播客迷你条在场时，小窗要让到它上方，避免互相遮挡。
   const podcastTrack = usePodcastPlayerStore((s) => s.track);
+
+  // 尺寸档位：首次渲染读持久化值，切换时写回（下次升起小窗沿用）。
+  const [miniSize, setMiniSize] = useState<MiniVideoSize>(() =>
+    readMiniVideoSize(),
+  );
+  const adjustSize = useCallback((delta: -1 | 1) => {
+    setMiniSize((current) => {
+      const next = stepMiniVideoSize(current, delta);
+      if (next !== current) writeMiniVideoSize(next);
+      return next;
+    });
+  }, []);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   // 回调 ref 同步成 state：DashVideo 走 Suspense，节点挂载晚于首次 effect，
@@ -133,7 +158,6 @@ export function MiniVideoPlayer() {
   const totalDuration = duration > 0 ? duration : 0;
   const max = totalDuration > 0 ? totalDuration : 1;
   const value = Math.max(0, Math.min(currentTime, max));
-  const percent = totalDuration > 0 ? (value / totalDuration) * 100 : 0;
 
   const openDetail = () => {
     navigate(`/all/${session.entryId}?type=video`);
@@ -202,7 +226,43 @@ export function MiniVideoPlayer() {
         "md:bottom-2 md:right-2",
       )}
     >
-      <div className="pointer-events-auto relative w-[180px] overflow-hidden rounded-xl border border-border/60 bg-card shadow-nf sm:w-[240px] md:w-[280px]">
+      <div
+        data-mini-size={miniSize}
+        className={cn(
+          "pointer-events-auto relative max-w-[calc(100vw-1rem)] overflow-hidden rounded-xl border border-border/60 bg-card shadow-nf",
+          MINI_VIDEO_WIDTH_CLASS[miniSize],
+        )}
+      >
+        {/* 尺寸按钮：叠在画面右上角（独立于画面点击层，点按不触发回详情） */}
+        <div
+          className="absolute right-1.5 top-1.5 z-20 flex items-center gap-1"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Button
+            isIconOnly
+            size="sm"
+            variant="ghost"
+            aria-label={t("video.mini_shrink")}
+            isDisabled={miniSize === "sm"}
+            className="size-9 min-w-0 rounded-full bg-black/60 text-white backdrop-blur-sm hover:bg-black/75 data-[disabled]:opacity-40 sm:size-8"
+            onPress={() => adjustSize(-1)}
+          >
+            <Minus className="size-4" />
+          </Button>
+          <Button
+            isIconOnly
+            size="sm"
+            variant="ghost"
+            aria-label={t("video.mini_enlarge")}
+            isDisabled={miniSize === "lg"}
+            className="size-9 min-w-0 rounded-full bg-black/60 text-white backdrop-blur-sm hover:bg-black/75 data-[disabled]:opacity-40 sm:size-8"
+            onPress={() => adjustSize(1)}
+          >
+            <Plus className="size-4" />
+          </Button>
+        </div>
+
         {/* 画面区：纯 div（非 button），点击回详情；媒体元素与进度条都不在任何按钮内 */}
         <div
           role="button"
@@ -238,27 +298,44 @@ export function MiniVideoPlayer() {
           )}
         </div>
 
-        {/* 顶部细进度线（可拖动）：独立于画面点击层，拖动 / 点击不冒泡到回详情 */}
+        {/* 进度条 + 时间：画面下方独立一行，不叠在画面上；可拖动、键盘可达 */}
         <div
-          className="absolute inset-x-0 top-0 z-10 h-1.5 bg-secondary/70"
+          className="px-2 pt-1.5"
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => event.stopPropagation()}
         >
-          <div
-            className="h-full bg-primary/70"
-            style={{ width: `${percent}%` }}
-          />
-          <input
-            type="range"
-            min={0}
-            max={max}
+          <Slider
+            className="min-w-0 gap-0"
+            style={{ gridTemplateRows: "0 auto" }}
+            minValue={0}
+            maxValue={max}
             step={1}
             value={value}
             aria-label={t("video.mini_progress")}
-            onChange={(event) => handleSeek(Number(event.target.value))}
-            onPointerDown={(event) => event.stopPropagation()}
-            className="absolute inset-0 h-full w-full cursor-pointer appearance-none bg-transparent opacity-0"
-          />
+            onChange={(next) => {
+              const seconds = Array.isArray(next) ? next[0] : next;
+              if (typeof seconds === "number") handleSeek(seconds);
+            }}
+          >
+            <Slider.Track className="h-6 border-x-0 bg-transparent sm:h-5">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-secondary"
+              />
+              <Slider.Fill className="top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-primary" />
+              <Slider.Thumb className="top-1/2 size-4 rounded-full border-2 border-primary bg-background shadow-[0_1px_3px_rgba(0,0,0,0.2)] [&::after]:hidden sm:size-3.5" />
+            </Slider.Track>
+          </Slider>
+          <div className="mt-0.5 flex items-center justify-between text-[11px] leading-none tabular-nums text-muted-foreground">
+            <span data-testid="mini-video-current-time">
+              {formatDuration(currentTime) ?? "0:00"}
+            </span>
+            <span data-testid="mini-video-total-time">
+              {totalDuration > 0
+                ? (formatDuration(totalDuration) ?? "--:--")
+                : "--:--"}
+            </span>
+          </div>
         </div>
 
         {/* 底部控制条 */}
@@ -268,7 +345,7 @@ export function MiniVideoPlayer() {
             size="sm"
             variant="primary"
             aria-label={playing ? t("video.mini_pause") : t("video.mini_play")}
-            className="size-8 shrink-0 rounded-full"
+            className="size-9 shrink-0 rounded-full sm:size-8"
             onPress={handleToggle}
             onPointerDown={(event) => event.stopPropagation()}
           >
@@ -292,14 +369,8 @@ export function MiniVideoPlayer() {
             <span className="truncate text-xs font-medium text-foreground">
               {session.title}
             </span>
-            <span className="mt-0.5 flex items-center gap-1 tabular-nums text-[10px] text-muted-foreground">
-              <span className="truncate">{session.feedTitle}</span>
-              <span className="shrink-0">
-                {formatDuration(currentTime) ?? "0:00"} /{" "}
-                {totalDuration > 0
-                  ? (formatDuration(totalDuration) ?? "--:--")
-                  : "--:--"}
-              </span>
+            <span className="mt-0.5 truncate text-[10px] text-muted-foreground">
+              {session.feedTitle}
             </span>
           </button>
 
@@ -308,7 +379,7 @@ export function MiniVideoPlayer() {
             size="sm"
             variant="ghost"
             aria-label={t("video.mini_close")}
-            className="size-8 shrink-0 rounded-full text-muted-foreground"
+            className="size-9 shrink-0 rounded-full text-muted-foreground sm:size-8"
             onPress={close}
             onPointerDown={(event) => event.stopPropagation()}
           >

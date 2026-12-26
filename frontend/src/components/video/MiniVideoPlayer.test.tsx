@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { forwardRef } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MiniVideoPlayer } from "./MiniVideoPlayer";
+import { MINI_VIDEO_SIZE_STORAGE_KEY } from "./mini-video-size";
 import { useVideoPlayerStore, type VideoSession } from "@/stores/video-player-store";
 
 const mocks = vi.hoisted(() => ({
@@ -60,6 +61,7 @@ function makeSession(overrides: Partial<VideoSession> = {}): VideoSession {
 
 describe("MiniVideoPlayer", () => {
   beforeEach(() => {
+    window.localStorage.clear();
     mocks.navigate.mockClear();
     mocks.createObjectURL.mockClear();
     mocks.revokeObjectURL.mockClear();
@@ -105,14 +107,72 @@ describe("MiniVideoPlayer", () => {
     expect(mocks.navigate).toHaveBeenCalledWith("/all/e1?type=video");
   });
 
-  it("拖动 / 点击进度条不触发跳详情", () => {
+  it("进度条显示当前 / 总时长，可键盘调整且不触发跳详情", () => {
+    seedFloatingSession(); // currentTime=20, duration=120
+    render(<MiniVideoPlayer />);
+
+    expect(screen.getByTestId("mini-video-current-time").textContent).toBe("0:20");
+    expect(screen.getByTestId("mini-video-total-time").textContent).toBe("2:00");
+
+    const slider = screen.getByRole("slider", { name: "video.mini_progress" });
+    fireEvent.pointerDown(slider);
+    fireEvent.click(slider);
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+
+    const video = screen
+      .getByTestId("mini-video-player")
+      .querySelector("video") as HTMLVideoElement;
+    expect(video.currentTime).toBeCloseTo(21, 0);
+    expect(useVideoPlayerStore.getState().currentTime).toBeCloseTo(21, 0);
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
+  it("缩放档位：默认 md，放大到 lg 并持久化；缩小可到 sm；端点按钮禁用", () => {
     seedFloatingSession();
     render(<MiniVideoPlayer />);
 
-    const range = screen.getByLabelText("video.mini_progress");
-    fireEvent.pointerDown(range);
-    fireEvent.click(range);
-    fireEvent.change(range, { target: { value: 30 } });
+    const card = screen
+      .getByTestId("mini-video-player")
+      .querySelector("[data-mini-size]") as HTMLElement;
+    const shrink = screen.getByLabelText("video.mini_shrink") as HTMLButtonElement;
+    const enlarge = screen.getByLabelText("video.mini_enlarge") as HTMLButtonElement;
+    expect(card.getAttribute("data-mini-size")).toBe("md");
+    expect(shrink.disabled).toBe(false);
+    expect(enlarge.disabled).toBe(false);
+
+    fireEvent.click(enlarge);
+    expect(card.getAttribute("data-mini-size")).toBe("lg");
+    expect(window.localStorage.getItem(MINI_VIDEO_SIZE_STORAGE_KEY)).toBe("lg");
+    expect(enlarge.disabled).toBe(true);
+    // 达到最大档后再点放大保持 lg
+    fireEvent.click(enlarge);
+    expect(card.getAttribute("data-mini-size")).toBe("lg");
+
+    fireEvent.click(shrink);
+    expect(card.getAttribute("data-mini-size")).toBe("md");
+    fireEvent.click(shrink);
+    expect(card.getAttribute("data-mini-size")).toBe("sm");
+    expect(shrink.disabled).toBe(true);
+    expect(window.localStorage.getItem(MINI_VIDEO_SIZE_STORAGE_KEY)).toBe("sm");
+  });
+
+  it("重新挂载小窗沿用持久化的尺寸档位", () => {
+    window.localStorage.setItem(MINI_VIDEO_SIZE_STORAGE_KEY, "lg");
+    seedFloatingSession();
+    render(<MiniVideoPlayer />);
+
+    const card = screen
+      .getByTestId("mini-video-player")
+      .querySelector("[data-mini-size]") as HTMLElement;
+    expect(card.getAttribute("data-mini-size")).toBe("lg");
+    expect((screen.getByLabelText("video.mini_enlarge") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("点击缩放按钮不触发回详情", () => {
+    seedFloatingSession();
+    render(<MiniVideoPlayer />);
+
+    fireEvent.click(screen.getByLabelText("video.mini_enlarge"));
     expect(mocks.navigate).not.toHaveBeenCalled();
   });
 

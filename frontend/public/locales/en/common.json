@@ -89,7 +89,9 @@
     "mini_play": "Play",
     "mini_pause": "Pause",
     "mini_close": "Close mini player",
-    "mini_progress": "Progress"
+    "mini_progress": "Progress",
+    "mini_shrink": "Shrink mini player",
+    "mini_enlarge": "Enlarge mini player"
   },
   "actions": {
     "expand": "Expand",
