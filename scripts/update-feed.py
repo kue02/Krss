@@ -34,12 +34,17 @@ DEV_TAG_RE = re.compile(r"^v?\d+\.\d+\.\d+-dev\.\d+(\+[0-9A-Za-z.-]+)?$")
 
 
 def is_prerelease(tag: str) -> bool:
-    """与后端 selfupdate.IsPrerelease 同口径：去首尾空白与开头 v/V，剥掉构建元数据 (+...)，
+    """与后端 selfupdate.IsPrerelease 同口径：去首尾空白，剥开头 v/V 前缀，剥掉构建元数据 (+...)，
     带非空 '-' 后缀即预发布（如 1.4.8-dev.46+def、1.5.0-alpha.1、release-1.0）。
     注意：仅 '-' 后无后缀（1.0.0-）或 '-' 只出现在构建元数据里（1.0.0+build-1）都不算预发布。
+
+    前缀剥离必须与后端 NormalizeVersion 对齐：先剥一个小写 v，再剥一个大写 V（两次 TrimPrefix），
+    不能只剥一次首字符，否则 vv1.0.0 / Vv1.0.0 这类怪输入两边归一化结果不一致。
     """
     v = tag.strip()
-    if v[:1] in ("v", "V"):
+    if v[:1] == "v":
+        v = v[1:]
+    if v[:1] == "V":
         v = v[1:]
     if "+" in v:
         v = v[: v.index("+")]

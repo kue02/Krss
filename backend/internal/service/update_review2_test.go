@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -488,5 +489,81 @@ func TestUpdateService_GitHubManifestStaticSource_LimitedDoesNotPersistCooldown(
 		require.ErrorIs(t, err, service.ErrUpdateRateLimited, "status %d", status)
 		require.Equal(t, int32(2), atomic.LoadInt32(&tr.apiHits), "静态源限流不得锁 API 通道，重启后必须重试 API 列表")
 		require.Equal(t, int32(2), atomic.LoadInt32(&tr.staticHits), "status %d", status)
+	}
+}
+
+// ── #2 反向：manifest 带 id 走 API origin（apiBase 同源）时，403/429 必须写持久化冷却 ──
+
+// stubAPIManifestTransport 按请求 host/path 本地应答：api.github.com 的列表端点 200；
+// API 资产接口（/repos/.../releases/assets/<id>）回限定状态；github.com 静态源一律 404，
+// 不应被命中。不向真实地址出网。
+type stubAPIManifestTransport struct {
+	listHits   int32
+	assetHits  int32
+	status     int
+	manifestID int64
+}
+
+func (t *stubAPIManifestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	switch req.URL.Hostname() {
+	case "api.github.com":
+		switch {
+		case strings.HasSuffix(req.URL.Path, "/releases"):
+			atomic.AddInt32(&t.listHits, 1)
+			resp := stubReviewResponse(http.StatusOK, []byte(`[
+				{"tag_name":"v1.4.8-dev.46+def5678","name":"1.4.8-dev.46","prerelease":true,"draft":false,
+				 "html_url":"https://github.com/kue02/Krss/releases/tag/v1.4.8-dev.46+def5678",
+				 "published_at":"2026-12-26T03:00:00Z",
+				 "assets":[{"id":`+strconv.FormatInt(t.manifestID, 10)+`,"name":"manifest.json","browser_download_url":"https://github.com/kue02/Krss/releases/download/v1.4.8-dev.46+def5678/manifest.json","size":128}]}
+			]`))
+			resp.Request = req
+			return resp, nil
+		case strings.HasSuffix(req.URL.Path, "/releases/assets/"+strconv.FormatInt(t.manifestID, 10)):
+			atomic.AddInt32(&t.assetHits, 1)
+			resp := stubReviewResponse(t.status, []byte(`{"message":"api origin limited"}`))
+			resp.Request = req
+			return resp, nil
+		}
+	}
+	resp := stubReviewResponse(http.StatusNotFound, nil)
+	resp.Request = req
+	return resp, nil
+}
+
+// TestUpdateService_GitHubManifestAPISource_LimitedPersistsCooldown：
+// Release 资产带 id 时 manifest 走 apiBase 同源的 API 资产接口（同 origin），API origin 上的
+// 403/429 必须写持久化冷却；新实例（无内存短缓存）冷却期 0 出网，不得再打 API 列表或资产接口。
+func TestUpdateService_GitHubManifestAPISource_LimitedPersistsCooldown(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusTooManyRequests} {
+		dataDir := t.TempDir()
+		tr := &stubAPIManifestTransport{status: status, manifestID: 101}
+
+		settings := newSettingsRepoStub()
+		require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+
+		newSvc := func() service.UpdateService {
+			return service.NewUpdateService(
+				network.NewClientFactoryForTest(&http.Client{Transport: tr}),
+				service.WithUpdateNonAPIEnabled(false),
+				service.WithUpdateDataDir(dataDir),
+				service.WithUpdateSettingsRepo(settings),
+				service.WithUpdateMode("managed"),
+				service.WithUpdateArch(runtime.GOARCH),
+				service.WithUpdateCurrentVersion("1.4.6"),
+				service.WithUpdateCurrentBuild("old0001", "2026-12-01T00:00:00Z", "stable"),
+			)
+		}
+
+		// 第一次检查：API 列表成功，manifest 走 API origin 被限流；dev 通道把限流向上抛出。
+		_, err := newSvc().Check(context.Background())
+		require.ErrorIs(t, err, service.ErrUpdateRateLimited, "status %d", status)
+		require.Equal(t, int32(1), atomic.LoadInt32(&tr.listHits), "status %d", status)
+		require.Equal(t, int32(1), atomic.LoadInt32(&tr.assetHits), "status %d", status)
+
+		// 新实例（模拟重启）：API origin 限流已写持久化冷却，冷却期 0 出网，列表/资产都不再打。
+		_, err = newSvc().Check(context.Background())
+		require.ErrorIs(t, err, service.ErrUpdateRateLimited, "status %d", status)
+		require.Equal(t, int32(1), atomic.LoadInt32(&tr.listHits), "API origin 冷却期不得再打 API 列表")
+		require.Equal(t, int32(1), atomic.LoadInt32(&tr.assetHits), "API origin 冷却期不得再打资产接口")
 	}
 }

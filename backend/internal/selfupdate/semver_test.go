@@ -64,6 +64,14 @@ func TestIsPrerelease(t *testing.T) {
 		{"", false},
 		// '-' 后无后缀：不算预发布。
 		{"1.0.0-", false},
+		// 怪输入：开头多 v/V 前缀（NormalizeVersion 先剥 v 再剥 V），口径与脚本 update-feed.py 对齐。
+		{"vv1.0.0", false},
+		{"vv1.0.0-alpha.1", true},
+		{"VV1.0.0-alpha.1", true},
+		{"Vv1.0.0", false},
+		{"vvv1.0.0-alpha.1", true},
+		{"vV1.0.0-alpha.1", true},
+		{"Vv1.0.0-alpha.1", true},
 	}
 	for _, tc := range cases {
 		require.Equal(t, tc.want, selfupdate.IsPrerelease(tc.tag), "IsPrerelease(%q)", tc.tag)

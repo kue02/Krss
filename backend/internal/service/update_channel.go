@@ -745,19 +745,29 @@ func (s *updateService) githubAssetDownloadURL(a githubAsset) string {
 	return a.BrowserDownloadURL
 }
 
-// persistCooldownForURL 判断下载地址是否属于 API 接口（与 apiBase 同 host）：只有 API host 上的
-// 403/429 才写持久化冷却；资产无 id 回退到静态源（github.com releases/download 等）时，
-// 静态源的偶发限流不锁 API 通道，避免连累后续 API 列表请求。
+// persistCooldownForURL 判断下载地址是否属于 API 接口（与 apiBase 同 origin：scheme + hostname + 端口
+// 三项全一致）：只有 API origin 上的 403/429 才写持久化冷却；资产无 id 回退到静态源
+// （github.com releases/download 等）时，静态源的偶发限流不锁 API 通道，避免连累后续 API 列表请求。
+//
+// 按 origin 而非仅 hostname 比对：同 hostname 但 scheme/端口不同属于不同源（RFC 6454），
+// 例如 http 本地桩 vs https 默认、同 host 显式不同端口。误把非 API 源的限流当成 API 冷却会
+// 持久锁死 API 通道，保守口径宁可漏记冷却（只走 30s 失败短缓存），也不把别的源的 429 算到 API 头上。
 func persistCooldownForURL(apiBase, rawURL string) bool {
 	api, err := url.Parse(apiBase)
-	if err != nil || api.Hostname() == "" {
+	if err != nil || api.Scheme == "" || api.Hostname() == "" {
 		return false
 	}
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Hostname() == "" {
+	if err != nil || u.Scheme == "" || u.Hostname() == "" {
 		return false
 	}
-	return strings.EqualFold(api.Hostname(), u.Hostname())
+	if !strings.EqualFold(api.Scheme, u.Scheme) {
+		return false
+	}
+	if !strings.EqualFold(api.Hostname(), u.Hostname()) {
+		return false
+	}
+	return api.Port() == u.Port()
 }
 
 // candidateFromGitHubRelease 从 Release 附件里找 manifest.json 并解析；

@@ -81,6 +81,14 @@ class TestIsPrerelease(unittest.TestCase):
             ("1.0.0+build-123", False),
             ("", False),
             ("1.0.0-", False),
+            # 怪输入：开头多 v/V 前缀，剥离口径与后端 NormalizeVersion（先剥 v 再剥 V）一致。
+            ("vv1.0.0", False),
+            ("vv1.0.0-alpha.1", True),
+            ("VV1.0.0-alpha.1", True),
+            ("Vv1.0.0", False),
+            ("vvv1.0.0-alpha.1", True),
+            ("vV1.0.0-alpha.1", True),
+            ("Vv1.0.0-alpha.1", True),
         ]
         for tag, want in cases:
             self.assertEqual(uf.is_prerelease(tag), want, tag)
