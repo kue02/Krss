@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@heroui/react";
@@ -213,10 +213,15 @@ export function EntryContent({
   const markedAsReadRef = useRef<Set<string>>(new Set());
   // 自动「打开即已读」每篇文章只做一次：否则手动切回未读（快捷键 m）会被立刻改回已读
   const autoMarkedEntryRef = useRef<string | null>(null);
-  /** 滑入倒计时已走完的条目 id（完成瞬间立即隐藏进度条，不等乐观更新回流） */
-  const [countdownDismissedId, setCountdownDismissedId] = useState<string | null>(
-    null,
-  );
+  /**
+   * 本次「滑入停留」是否已经消耗过自动倒计时：每次新滑入为 false，倒计时结束或
+   * 该次停留里条目已读（含手动标已读）后置 true。保证同一停留内手动标已读又标回
+   * 未读不会再次自动倒数；滑走再滑回则开启新的一轮。
+   */
+  const [countdownConsumed, setCountdownConsumed] = useState(false);
+  const arrivedVisitRef = useRef(false);
+  /** 到点回调的同步闸门：详情关闭 / 转场期间即使旧计时器侥幸触发也不能标已读 */
+  const countdownAllowedRef = useRef(false);
   /** 手机内联合列：整段正文根节点，用来按视口算阅读进度（文档滚动，宿主容器不滚） */
   const contentRootRef = useRef<HTMLDivElement>(null);
 
@@ -415,13 +420,16 @@ export function EntryContent({
   }, []);
 
 
-  // 切换文章时停掉上一篇文章的朗读，避免「读着 A 切到 B 还在念」。
+  // 切换文章 / 当前页滑走（pageActive=false，旧页仍挂载）时立即停掉朗读并收起底栏，
+  // 清理高亮；否则旧页的 TTS 会继续朗读、滚动并停留在屏幕外。
   useEffect(() => {
     tts.stop();
     setSpeechBarVisible(false);
-    // tts 每次渲染是新对象，只在 entryId 变化时触发
+    speakingElRef.current?.classList.remove("tts-speaking");
+    speakingElRef.current = null;
+    // tts 每次渲染是新对象，只在 entryId / pageActive 变化时触发
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entryId]);
+  }, [entryId, pageActive]);
 
   // Mark as read when entry is loaded
   // Use skipInvalidate to prevent list item from disappearing immediately
@@ -451,11 +459,48 @@ export function EntryContent({
     arrivedBySwitch,
   ]);
 
+  // 一次新的「滑入停留」开始：重置本次停留的倒计时消耗标记。
+  // 这样手动标回未读后，滑走再滑回仍会重新出现 5 秒倒计时。
+  useEffect(() => {
+    const inArrivedVisit = pageActive && arrivedBySwitch;
+    if (inArrivedVisit && !arrivedVisitRef.current) {
+      arrivedVisitRef.current = true;
+      setCountdownConsumed(false);
+    } else if (!inArrivedVisit) {
+      arrivedVisitRef.current = false;
+    }
+  }, [pageActive, arrivedBySwitch]);
+
+  // 本次滑入停留中条目已经读过（自动或手动）：消耗掉本轮倒计时，之后同一次停留里
+  // 手动标回未读也不再自动重新倒数，避免把用户刚改的状态再次标成已读。
+  useEffect(() => {
+    if (pageActive && arrivedBySwitch && queryEntry?.read === true) {
+      setCountdownConsumed(true);
+    }
+  }, [pageActive, arrivedBySwitch, queryEntry?.read]);
+
+  // 同步更新到点闸门（layout effect 在提交阶段执行，早于离场 / 转场后的任何计时器任务）
+  useLayoutEffect(() => {
+    countdownAllowedRef.current =
+      pageActive &&
+      arrivedBySwitch &&
+      autoMarkOnOpen &&
+      pager?.switching !== true &&
+      pager?.detailActive !== false;
+  }, [
+    pageActive,
+    arrivedBySwitch,
+    autoMarkOnOpen,
+    pager?.switching,
+    pager?.detailActive,
+  ]);
+
   /** 5 秒滑入倒计时到点：标已读（走已有延迟摘除链路）并立即收起进度条。 */
   const handleReadCountdownComplete = useCallback(() => {
+    if (!countdownAllowedRef.current) return;
     if (!queryEntry || queryEntry.read) return;
     autoMarkedEntryRef.current = queryEntry.id;
-    setCountdownDismissedId(queryEntry.id);
+    setCountdownConsumed(true);
     markedAsReadRef.current.add(queryEntry.id);
     markAsRead({ id: queryEntry.id, read: true, skipInvalidate: true });
   }, [queryEntry, markAsRead]);
@@ -466,13 +511,15 @@ export function EntryContent({
     arrivedBySwitch &&
     autoMarkOnOpen &&
     !pager?.switching &&
+    // 详情已开始关闭（离场动画期间正文还挂着）立即停表并隐藏，避免离场途中到点误标已读
+    pager?.detailActive !== false &&
     Boolean(queryEntry) &&
     queryEntry?.read === false &&
-    autoMarkedEntryRef.current !== queryEntry.id &&
-    countdownDismissedId !== queryEntry.id;
+    !countdownConsumed;
 
-  // 快捷键 g：切换阅读模式（原文 / Readability）
+  // 快捷键 g：切换阅读模式（原文 / Readability）；仅激活页响应，邻页不抢键
   useEffect(() => {
+    if (!pageActive) return undefined;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!entry) return;
       if (isTypingTarget(event.target)) return;
@@ -484,7 +531,7 @@ export function EntryContent({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [entry, handleToggleReadable]);
+  }, [entry, handleToggleReadable, pageActive]);
 
   // 24-1：点开看过的条目**离列表才摘** —— 卸载时只记到 deferred-removal
   //（记本体 + 下标，`resetKey` 变才摘），不再当场 removeFromUnreadList。
@@ -665,7 +712,7 @@ export function EntryContent({
           onExpandedChange={setTocOpen}
         />
       )}
-      {pageActive && isMobile && !embedded && !showOriginalSite && (
+      {pageActive && isMobile && !embedded && !showOriginalSite && !pager?.switching && (
         <MobileEntryEdgePeek
           entryId={entryId}
           scrollNode={scrollNode}

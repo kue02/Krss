@@ -1,5 +1,5 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "@/types/api";
@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   getEntry: vi.fn(),
   noMotion: false,
   controller: null as MobileEntryPagerController | null,
+  feeds: [] as { id: string; title: string }[],
 }));
 
 vi.mock("@/api", () => ({
@@ -18,6 +19,14 @@ vi.mock("@/api", () => ({
 
 vi.mock("@/hooks/useSelection", () => ({
   useSelection: () => ({ selectEntry: mocks.selectEntry }),
+}));
+
+vi.mock("@/hooks/useFeeds", () => ({
+  useFeeds: () => ({ data: mocks.feeds }),
+}));
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
 }));
 
 vi.mock("@/hooks/useUISettings", () => ({
@@ -31,6 +40,7 @@ vi.mock("@/hooks/useUISettings", () => ({
 import { MobileEntryPager } from "./MobileEntryPager";
 import { useMobileEntryPager } from "./mobile-entry-pager-context";
 import type { MobileEntryPagerPageState } from "./MobileEntryPager";
+import { MobileEntryEdgePeek } from "./MobileEntryEdgePeek";
 
 const VIEWPORT_WIDTH = 390;
 const LIST_KEY = ["entries", { contentType: "article", unreadOnly: false }] as const;
@@ -76,10 +86,12 @@ function PagerHarness({
   client,
   initialId,
   pageExtra,
+  active = true,
 }: {
   client: QueryClient;
   initialId: string;
   pageExtra?: (id: string) => ReactNode;
+  active?: boolean;
 }) {
   const [entryId, setEntryId] = useState(initialId);
   useEffect(() => {
@@ -92,6 +104,7 @@ function PagerHarness({
     <QueryClientProvider client={client}>
       <MobileEntryPager
         entryId={entryId}
+        active={active}
         renderEntry={(id, state: MobileEntryPagerPageState) => (
           <div
             data-testid={`page-${id}`}
@@ -105,6 +118,21 @@ function PagerHarness({
         )}
       />
     </QueryClientProvider>
+  );
+}
+
+function EdgePeekHost({ id }: { id: string }) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [scrollNode, setScrollNode] = useState<HTMLDivElement | null>(null);
+  return (
+    <div ref={rootRef} data-testid={`peek-root-${id}`}>
+      <div ref={setScrollNode} data-testid={`peek-scroller-${id}`} />
+      <MobileEntryEdgePeek
+        entryId={id}
+        scrollNode={scrollNode}
+        rootRef={rootRef}
+      />
+    </div>
   );
 }
 
@@ -154,6 +182,30 @@ function fireTransitionEnd(target: Element) {
   });
 }
 
+/** 记录一次同步样式变更里的全部 transform 值（含起点与终点），用于断言转场几何。 */
+function captureTransforms(el: HTMLElement): () => string[] {
+  const values: string[] = [];
+  const pushTransform = (style: string | null | undefined) => {
+    const match = /(?:^|;)\s*transform:\s*([^;]+)/.exec(style ?? "");
+    values.push(match?.[1]?.trim() ?? "");
+  };
+  const observer = new MutationObserver(() => {});
+  observer.observe(el, {
+    attributes: true,
+    attributeFilter: ["style"],
+    attributeOldValue: true,
+  });
+  const initial = el.getAttribute("style");
+  return () => {
+    const records = observer.takeRecords();
+    pushTransform(initial);
+    for (const record of records) pushTransform(record.oldValue);
+    pushTransform(el.getAttribute("style"));
+    observer.disconnect();
+    return values;
+  };
+}
+
 function getTrack(container: HTMLElement): HTMLElement {
   return container.querySelector<HTMLElement>("[data-mobile-pager-track]")!;
 }
@@ -191,6 +243,7 @@ beforeEach(() => {
   now = 1000;
   mocks.noMotion = false;
   mocks.controller = null;
+  mocks.feeds = [];
   mocks.selectEntry.mockReset();
   mocks.selectEntry.mockImplementation((id: string | null) => {
     if (id && setHarnessEntryId) setHarnessEntryId(id);
@@ -576,20 +629,36 @@ describe("MobileEntryPager · 动效降级与页边预览接入", () => {
     expect(screen.getByTestId("page-c").dataset.arrived).toBe("true");
   });
 
-  it("requestSiblingSwitch：下一篇从底升起 / 当前篇向上退出，过渡结束后 selectEntry 并标 arrival", () => {
+  it("requestSiblingSwitch：下一篇从底升起 / 当前篇向上退出，过渡前后几何正确，结束后 selectEntry 并标 arrival", () => {
     const { container } = renderPager(["a", "b", "c"], "b");
     const track = getTrack(container);
     const current = pageEl(container, "b");
     const target = pageEl(container, "c");
     expect(mocks.controller).not.toBeNull();
+    const currentTransforms = captureTransforms(current);
+    const targetTransforms = captureTransforms(target);
 
     let handled = false;
     act(() => {
       handled = mocks.controller!.requestSiblingSwitch("next");
     });
     expect(handled).toBe(true);
+    const targetStyles = targetTransforms();
+    const currentStyles = currentTransforms();
+    // 起点：目标页横向对齐中心（centerDelta = -width）并从底部 100% 进入
+    expect(targetStyles).toContain(
+      `translate3d(${-VIEWPORT_WIDTH}px, 100%, 0)`,
+    );
+    // 终点：目标页保持横向居中，只沿 Y 推入到 0（不能横移到邻位斜着滑出屏幕）
+    expect(targetStyles).toContain(
+      `translate3d(${-VIEWPORT_WIDTH}px, 0, 0)`,
+    );
+    expect(currentStyles).toContain("translate3d(0, 0, 0)");
+    expect(currentStyles).toContain("translate3d(0, -100%, 0)");
     expect(target.style.transition).toContain("280ms");
-    expect(target.style.transform).toBe("translate3d(0, 0, 0)");
+    expect(target.style.transform).toBe(
+      `translate3d(${-VIEWPORT_WIDTH}px, 0, 0)`,
+    );
     expect(current.style.transition).toContain("280ms");
     expect(current.style.transform).toBe("translate3d(0, -100%, 0)");
     expect(mocks.selectEntry).not.toHaveBeenCalled();
@@ -602,21 +671,40 @@ describe("MobileEntryPager · 动效降级与页边预览接入", () => {
     // 布局 effect 清掉页级内联转场样式
     expect(current.style.transform).toBe("");
     expect(target.style.transform).toBe("");
+    expect(current.style.transition).toBe("");
+    expect(target.style.transition).toBe("");
     expect(translateX(track.style.transform)).toBe(-VIEWPORT_WIDTH);
   });
 
-  it("requestSiblingSwitch：上一篇从顶落下 / 当前篇向下退出", () => {
+  it("requestSiblingSwitch：上一篇从顶落下 / 当前篇向下退出（起点终点 transform 对称）", () => {
     const { container } = renderPager(["a", "b", "c"], "b");
     const current = pageEl(container, "b");
     const target = pageEl(container, "a");
+    const currentTransforms = captureTransforms(current);
+    const targetTransforms = captureTransforms(target);
     act(() => {
       expect(mocks.controller!.requestSiblingSwitch("previous")).toBe(true);
     });
+    // 上一篇在左侧一格：centerDelta = +width；起点从顶 -100% 落下，终点保持 +width 横向居中
+    const targetStyles = targetTransforms();
+    const currentStyles = currentTransforms();
+    expect(targetStyles).toContain(
+      `translate3d(${VIEWPORT_WIDTH}px, -100%, 0)`,
+    );
+    expect(targetStyles).toContain(
+      `translate3d(${VIEWPORT_WIDTH}px, 0, 0)`,
+    );
+    expect(currentStyles).toContain("translate3d(0, 0, 0)");
+    expect(currentStyles).toContain("translate3d(0, 100%, 0)");
     expect(current.style.transform).toBe("translate3d(0, 100%, 0)");
-    expect(target.style.transform).toBe("translate3d(0, 0, 0)");
+    expect(target.style.transform).toBe(
+      `translate3d(${VIEWPORT_WIDTH}px, 0, 0)`,
+    );
     fireTransitionEnd(target);
     expect(mocks.selectEntry).toHaveBeenCalledWith("a");
     expect(screen.getByTestId("page-a").dataset.arrived).toBe("true");
+    expect(current.style.transform).toBe("");
+    expect(target.style.transform).toBe("");
   });
 
   it("requestSiblingSwitch：无邻篇返回 false；无动效时直接切", () => {
@@ -683,5 +771,274 @@ describe("MobileEntryPager · 动效降级与页边预览接入", () => {
     expect(screen.getByTestId("page-c").dataset.pageActive).toBe("true");
     expect(screen.getByTestId("page-c").dataset.arrived).toBe("false");
     expect(translateX(getTrack(container).style.transform)).toBe(-VIEWPORT_WIDTH);
+  });
+});
+
+describe("MobileEntryPager · 审查返修回归", () => {
+  it("B1：active=false（详情关闭离场）不清空 arrival，detailActive 同步为 false", () => {
+    const { container, client, rerender } = renderPager(["a", "b", "c"], "b");
+    const root = getRoot(container);
+    const track = getTrack(container);
+    fireTouch(root, "touchstart", 300, 300);
+    fireTouch(root, "touchmove", 150, 300, 100);
+    fireTouch(root, "touchend", 150, 300, 20);
+    fireTransitionEnd(track);
+    expect(screen.getByTestId("page-c").dataset.pageActive).toBe("true");
+    expect(screen.getByTestId("page-c").dataset.arrived).toBe("true");
+    expect(mocks.controller!.detailActive).toBe(true);
+
+    rerender(<PagerHarness client={client} initialId="b" active={false} />);
+    expect(mocks.controller!.detailActive).toBe(false);
+    // 离场动画期间旧页仍激活且保持滑入标记，不能退化成初始打开触发自动已读
+    expect(screen.getByTestId("page-c").dataset.pageActive).toBe("true");
+    expect(screen.getByTestId("page-c").dataset.arrived).toBe("true");
+
+    rerender(<PagerHarness client={client} initialId="b" active />);
+    expect(mocks.controller!.detailActive).toBe(true);
+    expect(screen.getByTestId("page-c").dataset.arrived).toBe("true");
+  });
+
+  it("N1：提交后邻篇列表先重排、entryId 后到，目标页仍保留 arrival", () => {
+    const { container, client } = renderPager(["a", "b", "c", "d"], "b");
+    const root = getRoot(container);
+    const track = getTrack(container);
+
+    // b → c 正常切换
+    fireTouch(root, "touchstart", 300, 300);
+    fireTouch(root, "touchmove", 150, 300, 100);
+    fireTouch(root, "touchend", 150, 300, 20);
+    fireTransitionEnd(track);
+    expect(screen.getByTestId("page-c").dataset.pageActive).toBe("true");
+    expect(screen.getByTestId("page-c").dataset.arrived).toBe("true");
+
+    // c → d：模拟 URL / entryId 更新滞后
+    mocks.selectEntry.mockImplementation(() => {});
+    fireTouch(root, "touchstart", 300, 300);
+    fireTouch(root, "touchmove", 150, 300, 100);
+    fireTouch(root, "touchend", 150, 300, 20);
+    fireTransitionEnd(track);
+    expect(mocks.selectEntry).toHaveBeenLastCalledWith("d");
+    expect(screen.getByTestId("page-c").dataset.pageActive).toBe("true");
+    expect(screen.getByTestId("page-c").dataset.arrived).toBe("true");
+
+    // 提交后、entryId 跟上之前，邻篇列表重排（pageSignature 变化）：不得裁掉已提交目标 d
+    act(() => {
+      client.setQueryData(LIST_KEY, {
+        pages: [{ entries: ["b", "c", "d", "e"].map(makeEntry) }],
+      });
+    });
+    expect(screen.getByTestId("page-c").dataset.arrived).toBe("true");
+
+    act(() => {
+      setHarnessEntryId?.("d");
+    });
+    expect(screen.getByTestId("page-d").dataset.pageActive).toBe("true");
+    expect(screen.getByTestId("page-d").dataset.arrived).toBe("true");
+    expect(screen.getByTestId("page-c").dataset.arrived).toBe("false");
+  });
+
+  it("N2：水平提交动画在途时邻篇列表重排不取消已提交的 selectEntry", () => {
+    const { container, client } = renderPager(["a", "b", "c"], "b");
+    const root = getRoot(container);
+    const track = getTrack(container);
+
+    fireTouch(root, "touchstart", 300, 300);
+    fireTouch(root, "touchmove", 150, 300, 100);
+    fireTouch(root, "touchend", 150, 300, 20);
+    expect(mocks.selectEntry).not.toHaveBeenCalled();
+    expect(translateX(track.style.transform)).toBe(-2 * VIEWPORT_WIDTH);
+
+    // 动画在途：列表去掉 a，b 的邻篇签名变化
+    act(() => {
+      client.setQueryData(LIST_KEY, {
+        pages: [{ entries: ["b", "c", "d"].map(makeEntry) }],
+      });
+    });
+    // 不归位、不取消：保留目标位与过渡
+    expect(translateX(track.style.transform)).toBe(-2 * VIEWPORT_WIDTH);
+    expect(track.style.transition).toContain("260ms");
+
+    fireTransitionEnd(track);
+    expect(mocks.selectEntry).toHaveBeenCalledTimes(1);
+    expect(mocks.selectEntry).toHaveBeenCalledWith("c");
+    expect(screen.getByTestId("page-c").dataset.pageActive).toBe("true");
+    expect(screen.getByTestId("page-c").dataset.arrived).toBe("true");
+    expect(translateX(track.style.transform)).toBe(-VIEWPORT_WIDTH);
+  });
+
+  it("N2：页边预览上下转场在途时邻篇列表重排不取消已提交的 selectEntry", () => {
+    const { container, client } = renderPager(["a", "b", "c"], "b");
+    const target = pageEl(container, "c");
+
+    act(() => {
+      expect(mocks.controller!.requestSiblingSwitch("next")).toBe(true);
+    });
+    expect(target.style.transform).toBe(
+      `translate3d(${-VIEWPORT_WIDTH}px, 0, 0)`,
+    );
+
+    act(() => {
+      client.setQueryData(LIST_KEY, {
+        pages: [{ entries: ["b", "c", "d"].map(makeEntry) }],
+      });
+    });
+    // 动画在途不归位、不清内联样式，仍可跑到 finish
+    expect(target.style.transform).toBe(
+      `translate3d(${-VIEWPORT_WIDTH}px, 0, 0)`,
+    );
+
+    fireTransitionEnd(target);
+    expect(mocks.selectEntry).toHaveBeenCalledTimes(1);
+    expect(mocks.selectEntry).toHaveBeenCalledWith("c");
+    expect(screen.getByTestId("page-c").dataset.pageActive).toBe("true");
+    expect(screen.getByTestId("page-c").dataset.arrived).toBe("true");
+  });
+
+  it("N3/N8②：提交动画期间轨道禁用交互，新触摸被锁定不开启手势", () => {
+    const { container } = renderPager(["a", "b", "c"], "b");
+    const root = getRoot(container);
+    const track = getTrack(container);
+
+    fireTouch(root, "touchstart", 300, 300);
+    fireTouch(root, "touchmove", 150, 300, 100);
+    fireTouch(root, "touchend", 150, 300, 20);
+    expect(mocks.selectEntry).not.toHaveBeenCalled();
+    expect(track.className).toContain("pointer-events-none");
+    expect(track.dataset.switching).toBe("true");
+    const lockedOffset = translateX(track.style.transform);
+
+    // 转场期间再起手拖动应被忽略
+    fireTouch(root, "touchstart", 300, 300, 50);
+    fireTouch(root, "touchmove", 80, 300, 50);
+    expect(translateX(track.style.transform)).toBe(lockedOffset);
+    fireTouch(root, "touchend", 80, 300, 20);
+    expect(mocks.selectEntry).not.toHaveBeenCalled();
+
+    fireTransitionEnd(track);
+    expect(mocks.selectEntry).toHaveBeenCalledTimes(1);
+    expect(mocks.selectEntry).toHaveBeenCalledWith("c");
+    expect(track.className).not.toContain("pointer-events-none");
+    expect(track.dataset.switching).toBe("false");
+  });
+
+  it("N6：拖动中途出现弹层 / 菜单（popover / dialog）时取消本次拖动并回弹", () => {
+    const { container } = renderPager(["a", "b", "c"], "b");
+    const root = getRoot(container);
+    const track = getTrack(container);
+
+    fireTouch(root, "touchstart", 300, 300);
+    fireTouch(root, "touchmove", 180, 300, 100);
+    expect(translateX(track.style.transform)).toBe(
+      -VIEWPORT_WIDTH - 120,
+    );
+
+    const overlay = document.createElement("div");
+    overlay.dataset.slot = "popover";
+    document.body.appendChild(overlay);
+    try {
+      fireTouch(root, "touchmove", 140, 300, 50);
+      // 取消拖动 → 回弹到中心页基准位
+      expect(track.style.transition).toContain("240ms");
+      expect(translateX(track.style.transform)).toBe(-VIEWPORT_WIDTH);
+      fireTouch(root, "touchend", 140, 300, 20);
+      expect(mocks.selectEntry).not.toHaveBeenCalled();
+    } finally {
+      overlay.remove();
+    }
+  });
+
+  it("N8①：水平提交 transitionend 不到达时兜底定时器仍完成 selectEntry", () => {
+    const { container } = renderPager(["a", "b", "c"], "b");
+    const root = getRoot(container);
+    const track = getTrack(container);
+    vi.useFakeTimers();
+    try {
+      fireTouch(root, "touchstart", 300, 300);
+      fireTouch(root, "touchmove", 150, 300, 100);
+      fireTouch(root, "touchend", 150, 300, 20);
+      expect(mocks.selectEntry).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(260 + 120);
+      });
+      expect(mocks.selectEntry).toHaveBeenCalledTimes(1);
+      expect(mocks.selectEntry).toHaveBeenCalledWith("c");
+      expect(screen.getByTestId("page-c").dataset.pageActive).toBe("true");
+      expect(screen.getByTestId("page-c").dataset.arrived).toBe("true");
+      expect(translateX(track.style.transform)).toBe(-VIEWPORT_WIDTH);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("N8①：页边预览上下转场 transitionend 不到达时兜底定时器仍完成 selectEntry", () => {
+    renderPager(["a", "b", "c"], "b");
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        expect(mocks.controller!.requestSiblingSwitch("next")).toBe(true);
+      });
+      expect(mocks.selectEntry).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(280 + 120);
+      });
+      expect(mocks.selectEntry).toHaveBeenCalledTimes(1);
+      expect(mocks.selectEntry).toHaveBeenCalledWith("c");
+      expect(screen.getByTestId("page-c").dataset.pageActive).toBe("true");
+      expect(screen.getByTestId("page-c").dataset.arrived).toBe("true");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("N8③：requestSiblingSwitch 动画在途二次调用不会重复切换", () => {
+    const { container } = renderPager(["a", "b", "c"], "b");
+    const target = pageEl(container, "c");
+    let first = false;
+    let second = false;
+    act(() => {
+      first = mocks.controller!.requestSiblingSwitch("next");
+      second = mocks.controller!.requestSiblingSwitch("previous");
+    });
+    expect(first).toBe(true);
+    expect(second).toBe(true);
+    expect(mocks.selectEntry).not.toHaveBeenCalled();
+
+    fireTransitionEnd(target);
+    expect(mocks.selectEntry).toHaveBeenCalledTimes(1);
+    expect(mocks.selectEntry).toHaveBeenCalledWith("c");
+  });
+
+  it("N8④：页边预览与 pager 同根挂载时方向互斥（竖向归预览、横向归 pager）", () => {
+    mocks.feeds = [{ id: "feed-1", title: "Feed" }];
+    const { container } = renderPager(["a", "b", "c"], "b", (id) =>
+      id === "b" ? <EdgePeekHost id="b" /> : null,
+    );
+    const track = getTrack(container);
+    const peekRoot = screen.getByTestId("peek-root-b");
+    const previousPanel = peekRoot.querySelector<HTMLElement>(
+      '[data-entry-peek-panel="previous"]',
+    )!;
+
+    // 顶部竖向继续下滑：pager 不接管（轨道不动），由 EdgePeek 露出上一篇预览
+    fireTouch(peekRoot, "touchstart", 100, 300);
+    fireTouch(peekRoot, "touchmove", 100, 330, 100);
+    expect(previousPanel.style.getPropertyValue("--peek-offset")).toBe("30px");
+    expect(translateX(track.style.transform)).toBe(-VIEWPORT_WIDTH);
+    fireTouch(peekRoot, "touchend", 100, 330, 30);
+    expect(previousPanel.style.getPropertyValue("--peek-offset")).toBe("0px");
+    expect(mocks.selectEntry).not.toHaveBeenCalled();
+
+    // 横向拖动：EdgePeek 不抢，pager 跟手并在松手后提交到下一篇
+    fireTouch(peekRoot, "touchstart", 300, 300);
+    fireTouch(peekRoot, "touchmove", 180, 300, 100);
+    expect(previousPanel.style.getPropertyValue("--peek-offset")).toBe("0px");
+    expect(translateX(track.style.transform)).toBe(-VIEWPORT_WIDTH - 120);
+    fireTouch(peekRoot, "touchend", 180, 300, 20);
+    expect(mocks.selectEntry).not.toHaveBeenCalled();
+    fireTransitionEnd(track);
+    expect(mocks.selectEntry).toHaveBeenCalledWith("c");
+    expect(screen.getByTestId("page-c").dataset.arrived).toBe("true");
   });
 });
