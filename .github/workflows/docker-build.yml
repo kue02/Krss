@@ -243,6 +243,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          # 需要完整 tag 历史：定位上一个开发版 tag，把更新说明裁成「本版增量」。
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -262,6 +265,27 @@ jobs:
           KRSS_BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
           KRSS_NOTES_FILE: ${{ needs.prepare.outputs.notes_file }}
         run: |
+          NOTES_FILE="$KRSS_NOTES_FILE"
+          if [ -n "$NOTES_FILE" ] && [ -s "$NOTES_FILE" ]; then
+            # 开发版更新说明只取「自上一个同版本线开发版以来新增的条目」：
+            # 用上一个开发版 tag 里的说明与当前说明做差；没有上一个开发版时保留完整说明。
+            BASE_VERSION="${KRSS_VERSION%%-dev.*}"
+            PREV_TAG=""
+            for TAG in $(git tag --list "v${BASE_VERSION}-dev.*" --sort=-v:refname); do
+              if [ "$TAG" != "v${KRSS_VERSION}" ]; then
+                PREV_TAG="$TAG"
+                break
+              fi
+            done
+            if [ -n "$PREV_TAG" ]; then
+              PREV_NOTES="/tmp/dev-notes-prev.md"
+              DELTA_NOTES="/tmp/dev-notes-delta.md"
+              git show "${PREV_TAG}:${NOTES_FILE}" > "$PREV_NOTES" 2>/dev/null || : > "$PREV_NOTES"
+              python3 scripts/dev_notes_delta.py "$PREV_NOTES" "$NOTES_FILE" > "$DELTA_NOTES"
+              NOTES_FILE="$DELTA_NOTES"
+            fi
+          fi
+
           ARGS=(
             --version "$KRSS_VERSION"
             --commit "$KRSS_COMMIT"
@@ -269,8 +293,8 @@ jobs:
             --channel dev
             --out dist-release
           )
-          if [ -n "$KRSS_NOTES_FILE" ] && [ -s "$KRSS_NOTES_FILE" ]; then
-            ARGS+=(--notes-file "$KRSS_NOTES_FILE")
+          if [ -n "$NOTES_FILE" ] && [ -s "$NOTES_FILE" ]; then
+            ARGS+=(--notes-file "$NOTES_FILE")
           fi
           bash scripts/package-release.sh "${ARGS[@]}"
 
