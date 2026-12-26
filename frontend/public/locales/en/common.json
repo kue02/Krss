@@ -2508,6 +2508,7 @@
     "empty_desc": "Hit sync in the top-right to pull your bookmarks here.",
     "empty_login_title": "No bookmark sources signed in",
     "empty_login_desc": "Sign in to Bilibili, Zhihu or X, then sync your bookmarks. One sign-in is shared with comments and the player.",
+    "early_stage_hint": "Favorites is still in its early stage and may be unstable.",
     "empty_filtered_title": "No matching favorites",
     "empty_filtered_desc": "Try another keyword or filter.",
     "clear_filter": "Clear filters",

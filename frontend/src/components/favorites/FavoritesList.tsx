@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@heroui/react";
-import { Clock3, LoaderCircle, Play, Settings2, X } from "lucide-react";
+import { Clock3, LoaderCircle, Play, Settings2, TriangleAlert, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   useFavorites,
@@ -622,6 +622,13 @@ export function FavoritesList({
                       {isSyncing ? t("favorites.syncing") : t("favorites.sync")}
                     </Button>
                   )}
+                </div>
+                <div
+                  className="mt-1 flex max-w-xs items-start justify-center gap-1.5 text-xs leading-relaxed text-amber-600 dark:text-amber-300"
+                  data-testid="favorites-early-stage-hint"
+                >
+                  <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+                  <span>{t("favorites.early_stage_hint")}</span>
                 </div>
               </>
             )}

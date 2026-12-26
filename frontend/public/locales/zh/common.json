@@ -2505,6 +2505,7 @@
     "empty_desc": "点右上角同步，把各平台的收藏拉到这里。",
     "empty_login_title": "还没有登录收藏来源",
     "empty_login_desc": "登录 B站、知乎或 X，然后同步你的收藏。一处登录，评论插件和播放器也能共用。",
+    "early_stage_hint": "收藏功能仍处于早期阶段，功能可能不稳定。",
     "empty_filtered_title": "没有匹配的收藏",
     "empty_filtered_desc": "换个关键词或筛选条件试试。",
     "clear_filter": "清空筛选",

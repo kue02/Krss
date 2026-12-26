@@ -343,6 +343,29 @@ describe("FavoritesList 首次后台补齐与增量刷新", () => {
     expect(screen.queryByTestId("favorites-scope-retry-button")).toBeNull();
   });
 
+  it("未登录来源的空态在「来源与登录」按钮下方显示早期阶段警告提示", () => {
+    mockState.configured = false;
+    setQuery(undefined, []);
+    useFavoriteFilterStore.setState({
+      source: null,
+      folder: null,
+      kind: null,
+    });
+    render(
+      <FavoritesList
+        selectedFavoriteId={null}
+        onSelectFavorite={vi.fn()}
+        onOpenSources={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("favorites-empty").textContent).toContain(
+      "favorites.empty_login_title",
+    );
+    expect(screen.getByTestId("favorites-early-stage-hint").textContent).toContain(
+      "favorites.early_stage_hint",
+    );
+  });
+
   it("同步进行中切换收藏夹不并发重复请求，结束后再拉新选中的收藏夹", async () => {
     useFavoriteFilterStore.setState({ scopeAutoLoadKey: "bilibili:猫猫" });
     let resolveLoad: (value: unknown) => void = () => {};
