@@ -121,6 +121,63 @@ func TestFavoriteAccounts_LogoutClearsModelAndUnified(t *testing.T) {
 	require.Empty(t, creds.GetCookie(ctx, "bilibili"))
 }
 
+// TestFavoriteAccounts_ViewExposesFields 视图返回统一字段表的全部字段；顶层 Cookie 是 cookie 字段的兼容别名。
+func TestFavoriteAccounts_ViewExposesFields(t *testing.T) {
+	ctx := context.Background()
+	fav, _, creds := newFavoriteAccountService(t)
+
+	require.NoError(t, creds.SetFields(ctx, "bilibili", map[string]string{
+		"cookie": "SESSDATA=one",
+		"token":  "bili-token-1",
+		"extra":  "bili-extra-1",
+	}))
+
+	view, err := fav.GetCredentialView(ctx, "bilibili")
+	require.NoError(t, err)
+	require.Equal(t, "SESSDATA=one", view.Cookie)
+	require.Equal(t, map[string]string{
+		"cookie": "SESSDATA=one",
+		"token":  "bili-token-1",
+		"extra":  "bili-extra-1",
+	}, view.Fields)
+	require.True(t, view.Configured)
+}
+
+// TestFavoriteAccounts_SaveCookieKeepsOtherFields 保存 cookie 只写 cookie 字段，
+// 同站点其它字段（token/extra）保留不被覆盖。
+func TestFavoriteAccounts_SaveCookieKeepsOtherFields(t *testing.T) {
+	ctx := context.Background()
+	fav, _, creds := newFavoriteAccountService(t)
+
+	require.NoError(t, creds.SetFields(ctx, "zhihu", map[string]string{
+		"token": "zhihu-token-1",
+		"extra": "zhihu-extra-1",
+	}))
+
+	_, err := fav.SaveSiteCookie(ctx, "zhihu", "知乎号", "z_c0=zhihu")
+	require.NoError(t, err)
+
+	view, err := fav.GetCredentialView(ctx, "zhihu")
+	require.NoError(t, err)
+	require.Equal(t, "z_c0=zhihu", view.Cookie)
+	require.Equal(t, "z_c0=zhihu", view.Fields["cookie"])
+	require.Equal(t, "zhihu-token-1", view.Fields["token"])
+	require.Equal(t, "zhihu-extra-1", view.Fields["extra"])
+}
+
+// TestFavoriteAccounts_UnknownSiteEmptyFields 未配置站点返回空字段表，不 panic、不回写空结构。
+func TestFavoriteAccounts_UnknownSiteEmptyFields(t *testing.T) {
+	ctx := context.Background()
+	fav, _, _ := newFavoriteAccountService(t)
+
+	view, err := fav.GetCredentialView(ctx, "x")
+	require.NoError(t, err)
+	require.Empty(t, view.Cookie)
+	require.Empty(t, view.Fields)
+	require.False(t, view.Configured)
+	require.Empty(t, view.Accounts)
+}
+
 // TestFavoriteAccounts_ProfileEnrichment 昵称/头像补全结果落在收藏模型记录上。
 func TestFavoriteAccounts_ProfileEnrichment(t *testing.T) {
 	ctx := context.Background()
