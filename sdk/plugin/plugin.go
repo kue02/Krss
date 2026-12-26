@@ -35,7 +35,7 @@ type Meta struct {
 	// 稳定能力（bark/rsshub）留 nil ⇒ 老实例升级后行为零变化；样板/实验插件设 false。
 	DefaultEnabled *bool `json:"defaultEnabled,omitempty"`
 	// Permissions 是插件向宿主申请的数据能力；只对**外部插件**生效。
-	// 合法值：entries:read / entries:full / feeds:read / feeds:write / filters:read / data / export / network / ui:custom。
+	// 合法值：entries:read / entries:full / feeds:read / feeds:write / filters:read / data / export / network / theme.write / ui:custom。
 	Permissions []string `json:"permissions,omitempty"`
 	// Replaces 声明本插件要接管（替换）的宿主核心设施，取值见 ReplaceTargets()
 	// （如 CoreReadability = "core.readability"）。声明 ≠ 授权：必须用户在授权页显式同意后才生效；
