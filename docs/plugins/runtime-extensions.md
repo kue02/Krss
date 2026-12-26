@@ -247,8 +247,8 @@ Go 侧实现对齐通用 `plugin.Action` + `plugin.Invoker`：从 `req.Params["u
 实现 `OriginalSiteRenderer`（`MatchOriginalSite` / `RenderOriginalSite`）的插件，可把禁止被 iframe 内嵌的站点（如微信公众号）转成 Krss 同源托管的可内嵌页面。宿主侧的接管发现是通用的，不按具体站点硬编码：
 
 - 前端在阅读页加载条目时，向 `GET /api/plugins/original-site?url=<encoded>` 询问该条目原文是否由已启用插件接管；
-- 后端按注册表顺序遍历已启用、实现了 `OriginalSiteRenderer` 的插件，首个 `MatchOriginalSite(ctx, parsedURL)` 命中者即接管；空 / 非法 URL、无命中、插件调用异常一律返回 `matched:false`，不报错；
+- 后端按注册表顺序遍历已启用、实现了 `OriginalSiteRenderer` 的插件，首个 `MatchOriginalSite(ctx, parsedURL)` 命中者即接管；未授权 `replaces` 声明的插件不被询问；空 / 非法 URL、无命中、插件调用异常一律返回 `matched:false`，不报错；
 - 响应形状：`{ "matched": true, "pluginId": "<id>" }` 或 `{ "matched": false }`；
 - 命中后前端「查看原文」iframe 走同源代理入口 `GET /api/entries/:id/original-site`（由命中插件 `RenderOriginalSite` 渲染）；未命中 / 接口失败 / 未回包则回退直接嵌原 URL，阅读不被这个查询阻塞。
 
-宿主不枚举微信 / B 站等站点，接哪些站点完全由插件声明决定；`replaces` 门禁当前尚未接入这条链路（见 manifest.md 的「门禁覆盖范围」）。
+宿主不枚举微信 / B 站等站点，接哪些站点完全由插件声明决定。这条链路与正文抽取共用同一道 `replaces` 门禁、复用 `core.readability` 目标词（阅读链路同一条替换声明）：声明了 `core.readability` 但未获授权的插件不接管查看原文；未声明该目标的既有插件沿用旧行为放行（见 manifest.md 的「门禁覆盖范围」）。
