@@ -4,8 +4,10 @@ import type {
   PluginDecoration,
   PluginInvokeResult,
   PluginMeta,
+  PluginProvider,
   PluginSelection,
   PluginSettings,
+  PluginTask,
   PluginView,
 } from "./types";
 import {
@@ -510,4 +512,65 @@ export function installFromMarket(id: string, version?: string): Promise<PluginM
     method: "POST",
     body: JSON.stringify({ id, version: version ?? "" }),
   }).then(normalizeList);
+}
+
+// ---- P4-3 异步任务 ----
+
+/** 列一个插件的后台任务（归属插件本人；后端做归属校验）。 */
+export function fetchPluginTasks(id: string): Promise<PluginTask[]> {
+  return request<{ tasks?: PluginTask[] | null }>(
+    `/api/plugins/${encodeURIComponent(id)}/tasks`,
+  ).then((data) => data.tasks ?? []);
+}
+
+/** 提交一个后台任务，立刻返回初始状态（queued）。 */
+export function submitPluginTask(
+  id: string,
+  handler: string,
+  input?: unknown,
+): Promise<PluginTask> {
+  return request<PluginTask>(`/api/plugins/${encodeURIComponent(id)}/tasks`, {
+    method: "POST",
+    body: JSON.stringify({ handler, input: input ?? null }),
+  });
+}
+
+/** 查一个后台任务的状态。 */
+export function fetchPluginTask(
+  id: string,
+  taskId: string,
+): Promise<PluginTask> {
+  return request<PluginTask>(
+    `/api/plugins/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}`,
+  );
+}
+
+/** 取消一个后台任务；已终态后端回 409。 */
+export function cancelPluginTask(id: string, taskId: string): Promise<void> {
+  return request<void>(
+    `/api/plugins/${encodeURIComponent(id)}/tasks/${encodeURIComponent(taskId)}/cancel`,
+    { method: "POST" },
+  );
+}
+
+// ---- P4-4 Provider 注册表 ----
+
+/** 列出当前可用 Provider；kind 为空 = 全部。 */
+export function fetchProviders(kind?: string): Promise<PluginProvider[]> {
+  const query = kind ? `?kind=${encodeURIComponent(kind)}` : "";
+  return request<{ providers?: PluginProvider[] | null }>(
+    `/api/plugins/providers${query}`,
+  ).then((data) => data.providers ?? []);
+}
+
+/** 选择某一类生效的 Provider；后端校验它确实存在于当前清单。 */
+export function selectProvider(
+  kind: string,
+  pluginId: string,
+  id: string,
+): Promise<void> {
+  return request<void>(
+    `/api/plugins/providers/${encodeURIComponent(kind)}`,
+    { method: "PUT", body: JSON.stringify({ pluginId, id }) },
+  );
 }

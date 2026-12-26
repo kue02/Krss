@@ -578,3 +578,36 @@ export type ActionResponse =
    * 「插件返回了宿主不认识的结果类型 <kind>」，**不渲染任何插件内容**。
    */
   | { kind: "unknown"; kindName: string };
+
+/** 异步任务状态（P4-3）：与后端 sdk/plugin/task.go 状态机一致。 */
+export type PluginTaskStatus =
+  | "queued"
+  | "running"
+  | "done"
+  | "failed"
+  | "cancelled";
+
+/** 一条后台任务的对外状态（P4-3）。 */
+export interface PluginTask {
+  id: string;
+  pluginId: string;
+  handler: string;
+  status: PluginTaskStatus;
+  progress: number;
+  output?: unknown;
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 一个 Provider 选项（P4-4）。 */
+export interface PluginProvider {
+  kind: string;
+  pluginId: string;
+  id: string;
+  label: string;
+  fields?: unknown[];
+  caps?: string[];
+  order: number;
+  selected: boolean;
+}
