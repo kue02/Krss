@@ -374,7 +374,7 @@ describe("MobileEntryPager · 无级跟手与松手切换", () => {
     expect(track.style.transition).toBe("none");
   });
 
-  it("向右拖过阈值松手切到上一篇", () => {
+  it("向右拖过阈值松手切到上一篇（右 2/3 区仍切篇，不移动 root、不返回）", () => {
     const { container } = renderPager(["a", "b", "c"], "b");
     const root = getRoot(container);
     const track = getTrack(container);
@@ -382,8 +382,10 @@ describe("MobileEntryPager · 无级跟手与松手切换", () => {
     fireTouch(root, "touchstart", 160, 300);
     fireTouch(root, "touchmove", 310, 300, 100);
     expect(translateX(track.style.transform)).toBe(-VIEWPORT_WIDTH + 150);
+    expect(root.style.transform).toBe("");
     fireTouch(root, "touchend", 310, 300, 20);
     expect(translateX(track.style.transform)).toBe(0);
+    expect(root.style.transform).toBe("");
     fireTransitionEnd(track);
     expect(mocks.selectEntry).toHaveBeenCalledTimes(1);
     expect(mocks.selectEntry).toHaveBeenCalledWith("a");
@@ -494,66 +496,80 @@ describe("MobileEntryPager · 无级跟手与松手切换", () => {
 });
 
 describe("MobileEntryPager · 左右手势分区（左 1/3 返回 / 右 2/3 切篇）", () => {
-  it("左区向右拖过距离阈值：阻尼跟手，松手先复位 transform 再调 onBack，不调 selectEntry", () => {
+  it("左区向右拖过距离阈值：只移动 root 阻尼跟手、track 保持原位；松手先复位 root 再调 onBack，不调 selectEntry", () => {
     const { container } = renderPager(["a", "b", "c"], "b");
     const root = getRoot(container);
     const track = getTrack(container);
     const base = -VIEWPORT_WIDTH;
-    let transformAtBack = "";
-    let transitionAtBack = "";
+    let rootTransformAtBack = "unset";
+    let rootTransitionAtBack = "unset";
+    let trackTransformAtBack = "unset";
     mocks.onBack.mockImplementation(() => {
-      transformAtBack = track.style.transform;
-      transitionAtBack = track.style.transition;
+      rootTransformAtBack = root.style.transform;
+      rootTransitionAtBack = root.style.transition;
+      trackTransformAtBack = track.style.transform;
     });
 
-    // 左区起点 60（< 130），慢速拖 150px：150 * 0.45 = 67.5，未触阻尼上限
+    // 左区起点 60（< 130），慢速拖 150px：root 阻尼位移 150 * 0.45 = 67.5
     fireTouch(root, "touchstart", 60, 300);
     fireTouch(root, "touchmove", 210, 300, 100);
-    expect(translateX(track.style.transform)).toBeCloseTo(base + 150 * 0.45, 5);
+    expect(translateX(root.style.transform)).toBeCloseTo(150 * 0.45, 5);
+    expect(root.style.transition).toBe("none");
+    // 轨道保持当前篇原位，不露上一篇邻页
+    expect(translateX(track.style.transform)).toBe(base);
     expect(track.style.transition).toBe("none");
     expect(mocks.onBack).not.toHaveBeenCalled();
 
     fireTouch(root, "touchend", 210, 300, 500);
     expect(mocks.onBack).toHaveBeenCalledTimes(1);
     expect(mocks.selectEntry).not.toHaveBeenCalled();
-    // 调 onBack 的瞬间轨道已无过渡复位到基准位
-    expect(translateX(transformAtBack)).toBe(base);
-    expect(transitionAtBack).toBe("none");
+    // 调 onBack 的瞬间 root 已复位到基准位且无过渡，轨道仍在原位
+    expect(translateX(rootTransformAtBack)).toBe(0);
+    expect(rootTransitionAtBack).toBe("none");
+    expect(translateX(trackTransformAtBack)).toBe(base);
+    expect(translateX(root.style.transform)).toBe(0);
     expect(translateX(track.style.transform)).toBe(base);
   });
 
-  it("左区向右拖封顶 0.26 屏宽；未过阈值 240ms 回弹不返回", () => {
+  it("左区 root 阻尼封顶 0.26 屏宽；未过阈值 240ms 回弹并清理 root 内联样式", () => {
     const { container } = renderPager(["a", "b", "c"], "b");
     const root = getRoot(container);
     const track = getTrack(container);
     const base = -VIEWPORT_WIDTH;
 
-    // 拖 300px：阻尼封顶 390 * 0.26 = 101.4
+    // 拖 300px：root 阻尼封顶 390 * 0.26 = 101.4，轨道不动
     fireTouch(root, "touchstart", 40, 300);
     fireTouch(root, "touchmove", 340, 300, 100);
-    expect(translateX(track.style.transform)).toBeCloseTo(
-      base + VIEWPORT_WIDTH * 0.26,
+    expect(translateX(root.style.transform)).toBeCloseTo(
+      VIEWPORT_WIDTH * 0.26,
       5,
     );
-    // 300px 已过距离阈值，松手提交返回
+    expect(translateX(track.style.transform)).toBe(base);
+    // 300px 已过距离阈值，松手提交返回并复位 root
     fireTouch(root, "touchend", 340, 300, 500);
     expect(mocks.onBack).toHaveBeenCalledTimes(1);
+    expect(translateX(root.style.transform)).toBe(0);
     expect(translateX(track.style.transform)).toBe(base);
     cleanup();
 
-    // 慢速小位移 100px：阻尼 45px，未过距离阈值且速度不足，240ms 回弹
+    // 慢速小位移 100px：root 阻尼 45px，未过阈值且速度不足，240ms 回弹后清理内联样式
     mocks.onBack.mockReset();
     const small = renderPager(["a", "b", "c"], "b");
     const smallRoot = getRoot(small.container);
     const smallTrack = getTrack(small.container);
     fireTouch(smallRoot, "touchstart", 60, 300);
     fireTouch(smallRoot, "touchmove", 160, 300, 100);
-    expect(translateX(smallTrack.style.transform)).toBeCloseTo(base + 45, 5);
+    expect(translateX(smallRoot.style.transform)).toBeCloseTo(45, 5);
+    expect(translateX(smallTrack.style.transform)).toBe(base);
     fireTouch(smallRoot, "touchend", 160, 300, 500);
-    expect(smallTrack.style.transition).toContain("240ms");
+    expect(smallRoot.style.transition).toContain("240ms");
+    expect(translateX(smallRoot.style.transform)).toBe(0);
     expect(translateX(smallTrack.style.transform)).toBe(base);
     expect(mocks.onBack).not.toHaveBeenCalled();
     expect(mocks.selectEntry).not.toHaveBeenCalled();
+    fireTransitionEnd(smallRoot);
+    expect(smallRoot.style.transition).toBe("");
+    expect(smallRoot.style.transform).toBe("");
   });
 
   it("左区快速轻扫（位移 36px ≥ 24px 且速度 ≥ 0.45px/ms）提交返回", () => {
@@ -564,9 +580,12 @@ describe("MobileEntryPager · 左右手势分区（左 1/3 返回 / 右 2/3 切�
 
     fireTouch(root, "touchstart", 60, 300);
     fireTouch(root, "touchmove", 96, 300, 20);
+    expect(translateX(root.style.transform)).toBeCloseTo(36 * 0.45, 5);
+    expect(translateX(track.style.transform)).toBe(base);
     fireTouch(root, "touchend", 96, 300, 10);
     expect(mocks.onBack).toHaveBeenCalledTimes(1);
     expect(mocks.selectEntry).not.toHaveBeenCalled();
+    expect(translateX(root.style.transform)).toBe(0);
     expect(translateX(track.style.transform)).toBe(base);
   });
 
@@ -576,14 +595,16 @@ describe("MobileEntryPager · 左右手势分区（左 1/3 返回 / 右 2/3 切�
     const track = getTrack(container);
     const base = -VIEWPORT_WIDTH;
 
-    // 左区向左拖 80px：不 preventDefault、轨道不动、无回调
+    // 左区向左拖 80px：不 preventDefault、root/track 均不动、无回调
     fireTouch(root, "touchstart", 100, 300);
     const leftMove = fireTouch(root, "touchmove", 20, 300, 100);
     expect(leftMove.defaultPrevented).toBe(false);
+    expect(root.style.transform).toBe("");
     expect(translateX(track.style.transform)).toBe(base);
     fireTouch(root, "touchend", 20, 300, 20);
     expect(mocks.selectEntry).not.toHaveBeenCalled();
     expect(mocks.onBack).not.toHaveBeenCalled();
+    expect(root.style.transform).toBe("");
     expect(translateX(track.style.transform)).toBe(base);
 
     // 左区轻点：不触发返回、不改轨道，且不拦截后续 click
@@ -599,10 +620,11 @@ describe("MobileEntryPager · 左右手势分区（左 1/3 返回 / 右 2/3 切�
     expect(click.defaultPrevented).toBe(false);
     expect(mocks.onBack).not.toHaveBeenCalled();
     expect(mocks.selectEntry).not.toHaveBeenCalled();
+    expect(root.style.transform).toBe("");
     root.removeEventListener("click", clickListener);
   });
 
-  it("左区竖向滚动忽略：不 preventDefault、轨道不动、不触发返回或切篇", () => {
+  it("左区竖向滚动忽略：不 preventDefault、root/track 不动、不触发返回或切篇", () => {
     const { container } = renderPager(["a", "b", "c"], "b");
     const root = getRoot(container);
     const track = getTrack(container);
@@ -611,11 +633,66 @@ describe("MobileEntryPager · 左右手势分区（左 1/3 返回 / 右 2/3 切�
     fireTouch(root, "touchstart", 100, 300);
     const move = fireTouch(root, "touchmove", 106, 380, 100);
     expect(move.defaultPrevented).toBe(false);
+    expect(root.style.transform).toBe("");
     expect(translateX(track.style.transform)).toBe(base);
     fireTouch(root, "touchend", 106, 380, 20);
     expect(mocks.onBack).not.toHaveBeenCalled();
     expect(mocks.selectEntry).not.toHaveBeenCalled();
+    expect(root.style.transform).toBe("");
     expect(translateX(track.style.transform)).toBe(base);
+  });
+
+  it("左区拖动中 touchcancel 取消手势：root 240ms 回弹并清理内联样式，不返回", () => {
+    const { container } = renderPager(["a", "b", "c"], "b");
+    const root = getRoot(container);
+    const track = getTrack(container);
+    const base = -VIEWPORT_WIDTH;
+
+    fireTouch(root, "touchstart", 60, 300);
+    fireTouch(root, "touchmove", 160, 300, 100);
+    expect(translateX(root.style.transform)).toBeCloseTo(45, 5);
+    expect(translateX(track.style.transform)).toBe(base);
+
+    fireTouch(root, "touchcancel", 160, 300, 20);
+    expect(root.style.transition).toContain("240ms");
+    expect(translateX(root.style.transform)).toBe(0);
+    expect(mocks.onBack).not.toHaveBeenCalled();
+    expect(mocks.selectEntry).not.toHaveBeenCalled();
+
+    fireTransitionEnd(root);
+    expect(root.style.transition).toBe("");
+    expect(root.style.transform).toBe("");
+    expect(translateX(track.style.transform)).toBe(base);
+  });
+
+  it("左区拖动中列表重排（layout effect）与卸载清理都会复位 root", () => {
+    const client = makeClient(["b", "c"]);
+    const utils = render(
+      <PagerHarness client={client} initialId="b" />,
+    );
+    const root = getRoot(utils.container);
+    const track = getTrack(utils.container);
+
+    fireTouch(root, "touchstart", 60, 300);
+    fireTouch(root, "touchmove", 160, 300, 100);
+    expect(translateX(root.style.transform)).toBeCloseTo(45, 5);
+
+    // 邻篇重排触发 layout effect：root 内联位移被复位，轨道按新页序对齐
+    act(() => {
+      client.setQueryData(LIST_KEY, {
+        pages: [{ entries: ["a", "b", "c"].map(makeEntry) }],
+      });
+    });
+    expect(root.style.transform).toBe("");
+    expect(root.style.transition).toBe("");
+    expect(translateX(track.style.transform)).toBe(-VIEWPORT_WIDTH);
+
+    // 继续右拖后卸载：清理副作用直接复位 root
+    fireTouch(root, "touchmove", 180, 300, 100);
+    expect(translateX(root.style.transform)).toBeCloseTo(120 * 0.45, 5);
+    utils.unmount();
+    expect(root.style.transform).toBe("");
+    expect(root.style.transition).toBe("");
   });
 });
 
