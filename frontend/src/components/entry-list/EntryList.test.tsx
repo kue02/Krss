@@ -1860,6 +1860,8 @@ describe("文件夹子树未读数（用户 2026-11-24 bug1）", () => {
 
 describe("第二栏顶栏星标入口与星标未读数（审查 P2-1 / P2-3 / P2-6）", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
+    useFilterViewStore.getState().setMutedOnly(false);
     vi.mocked(useEntriesInfinite).mockReturnValue({
       data: { pages: [{ entries: [makeEntry("e1")], hasMore: false }] },
       fetchNextPage: vi.fn(),
@@ -1895,6 +1897,7 @@ describe("第二栏顶栏星标入口与星标未读数（审查 P2-1 / P2-3 / P
   afterEach(() => {
     vi.mocked(useEntryCount).mockImplementation(() => ({ data: undefined }));
     vi.mocked(selectionToParams).mockReturnValue({});
+    useFilterViewStore.getState().setMutedOnly(false);
   });
 
   it("列表把 starredActive / onToggleStarred 透传给顶栏：普通视图 false，星标视图 true，点击回传", () => {
@@ -1957,6 +1960,31 @@ describe("第二栏顶栏星标入口与星标未读数（审查 P2-1 / P2-3 / P
       contentType: "article",
       includeMuted: true,
     });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const foldedCall = vi.mocked(useEntryCount).mock.calls.filter(([p]: any) => p?.foldedOnly).at(-1);
+    expect(foldedCall?.[0]).toMatchObject({
+      foldedOnly: true,
+      starredOnly: true,
+      includeMuted: true,
+    });
+  });
+
+  it("已静音回看视图：顶栏未读数取 mutedOnly + unreadOnly 计数（与标读范围同口径）", () => {
+    vi.mocked(selectionToParams).mockReturnValue({});
+    vi.mocked(useEntryCount).mockImplementation((params) =>
+      params?.mutedOnly && params?.unreadOnly
+        ? ({ data: { count: 2 } } as unknown as ReturnType<typeof useEntryCount>)
+        : ({ data: undefined } as unknown as ReturnType<typeof useEntryCount>),
+    );
+
+    render(<EntryList {...defaultProps} selection={{ type: "all" }} />);
+    act(() => useFilterViewStore.getState().setMutedOnly(true));
+
+    expect(screen.getByTestId("header-unread").textContent).toBe("2");
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const mutedCall = vi.mocked(useEntryCount).mock.calls.filter(([p]: any) => p?.mutedOnly && p?.unreadOnly).at(-1);
+    expect(mutedCall?.[0]).toMatchObject({ mutedOnly: true, unreadOnly: true });
+    expect(mutedCall?.[0]).not.toHaveProperty("contentType");
   });
 
   it("推荐视图点进星标：未读数取星标自己的计数（不是推荐候选数），且隐藏失效的「只看当前视图」筛选", () => {

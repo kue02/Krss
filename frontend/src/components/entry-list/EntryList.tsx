@@ -402,6 +402,8 @@ export function EntryList({
         ...params,
         unreadOnly: false,
         ...(activeViewId ? { viewId: activeViewId } : {}),
+        // 星标列表本身含静音星标，折叠页脚也必须同口径，否则静音星标折叠条目数对不上。
+        ...(filterValue === "starred" ? { includeMuted: true } : {}),
         foldedOnly: true,
       };
   const [foldedOpen, setFoldedOpen] = useState(false);
@@ -444,6 +446,12 @@ export function EntryList({
   const { data: starredUnreadCountData } = useEntryCount(
     { ...entriesListParams, unreadOnly: true },
     isActive && selection.type === "starred",
+  );
+  /* 「已静音」回看视图的按钮计数必须按 mutedOnly 口径（与 buildMarkAllReadParams 同范围），
+     不能沿用选择范围的未读总数，否则会出现「显示 N 条未读、点了只标 M 条」（审查残留）。 */
+  const { data: mutedUnreadCountData } = useEntryCount(
+    { ...params, mutedOnly: true, unreadOnly: true },
+    isActive && mutedOnly,
   );
   useEffect(() => {
     setFoldedOpen(false);
@@ -2013,6 +2021,9 @@ export function EntryList({
   const unreadCount = useMemo(() => {
     // 从推荐视图点进星标时 contentType 仍是 recommended，但列表已是普通星标列表，
     // 必须先走星标自己的未读计数（审查 P2-3：此前被推荐分支拦成 0，按钮不出现）。
+    if (mutedOnly) {
+      return mutedUnreadCountData?.count ?? 0;
+    }
     if (selection.type === "starred") {
       return starredUnreadCountData?.count ?? 0;
     }
@@ -2054,6 +2065,8 @@ export function EntryList({
     contentType,
     recommendation,
     starredUnreadCountData,
+    mutedOnly,
+    mutedUnreadCountData,
   ]);
 
   // filterValue 见文件上方，用于请求参数与标题判断
@@ -2202,7 +2215,9 @@ export function EntryList({
           subtitle={headerSubtitle}
           onBackFromFeedJump={feedJumpBackHref ? onBackFromFeedJump : undefined}
           unreadCount={
-            activeViewId ? (viewUnreadCount ?? unreadCount) : unreadCount
+            activeViewId && !mutedOnly
+              ? (viewUnreadCount ?? unreadCount)
+              : unreadCount
           }
           unreadOnly={unreadOnly}
           /* 58-1：星标视图不显示「只看未读」切换（用户 2026-10-29） */
