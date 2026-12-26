@@ -101,11 +101,17 @@
 - 每一次重定向都按同一份 `hosts` 重新校验；跳到未声明的主机一律拒绝。
 - 私网 / 回环地址始终拦截，与 `hosts` 无关。
 
+`network.requestHeaders` 声明代抓请求允许附带的附加请求头名（数组，小写，如 `["x-zse-96"]`）：
+
+- 宿主合并「基础白名单（`referer` / `user-agent` / `content-type` / `accept` / `accept-language` / `origin` / `cookie` / `x-requested-with`）+ 插件声明项」后才透传；未在这里声明的附加头一律丢弃，不再按站点隐式放行（旧版曾内置知乎 `x-zse-93` / `x-zse-96`，已移除）。
+- 只接受合法 HTTP token 名；`host`、`cookie`、`authorization`、`proxy-*`、`content-length`、`transfer-encoding`、`connection` 等敏感 / 逐跳头即使声明也会被剔除。重复名去重保序。
+
 ```json
 {
   "network": {
     "proxy": "inherit",
-    "hosts": ["bilibili.com", "b23.tv"]
+    "hosts": ["bilibili.com", "b23.tv"],
+    "requestHeaders": ["x-zse-96"]
   }
 }
 ```

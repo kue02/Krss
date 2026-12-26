@@ -58,18 +58,23 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 
 - `signature` = base64url（无填充）`ed25519.Sign(私钥, 规范串)`；宿主按 `keyId` 从信任列表取公钥验签。规范串带上平台与 sha256，防止把 A 插件 / 别的平台 / 别的版本的有效签名包挪到 B 条目下。
 
-信任公钥配置（两源合并，环境变量同名 `keyId` 覆盖设置项）：
+信任公钥配置（三源合并，优先级：内置 < 设置项 < 环境变量；同名 `keyId` 后者覆盖前者）：
 
-- 设置项 `plugin.signing_keys`：JSON 对象 `{ "<keyId>": "<base64url 32 字节 ed25519 公钥>" }`；
+- 内置官方公钥：发布构建经 ldflags `-X github.com/kue02/krss/backend/internal/service.builtinOfficialSigningKeysJSON=<JSON>` 注入，格式 `{ "<keyId>": "<base64url 32 字节 ed25519 公钥>" }`；仓库默认留空，不在缺少真实官方私钥的条件下内置任何「官方公钥」；
+- 设置项 `plugin.signing_keys`：JSON 对象，格式同上；
 - 环境变量 `KRSS_PLUGIN_SIGN_KEYS`：同格式 JSON。
 
-签名策略（设置项 `plugin.signing_policy` / 环境变量 `KRSS_PLUGIN_SIGN_POLICY`，默认 `warn`）：
+签名策略（设置项 `plugin.signing_policy` / 环境变量 `KRSS_PLUGIN_SIGN_POLICY`）：
 
 - `off`：不要求签名，有无签名都放行；
 - `warn`：未签名放行并记一条 warn；签名存在但不可信 / 不通过一律拒绝；
 - `enforce`：未签名也拒绝；签名不可信 / 不通过同样拒绝。
 
-签名校验在归档旧版本之前完成：验不过直接返回，已装版本目录、设置、插件数据原样保留，不进安装 / 回滚流程。降级策略：默认拒绝把已装插件降到更旧的版本（同版本重装允许）。手动上传是用户显式选择文件，视为显式信任，不走市场签名门禁。
+缺省推导（未在设置项 / 环境变量显式配置策略时）：配了任一可信公钥（内置 / 设置 / 环境变量）→ 自动收紧到 `enforce`；没有任何可信公钥 → 维持 `warn` 并记告警。显式配置的 `off` / `warn` / `enforce` 一律优先，不被缺省推导覆盖。
+
+签名校验在归档旧版本之前完成：验不过直接返回，已装版本目录、设置、插件数据原样保留，不进安装 / 回滚流程。降级策略：默认拒绝把已装插件降到更旧的版本（同版本重装允许）。
+
+**手动上传**不再被自动视为显式信任：本地 zip 不携带 detached 签名，一律按未签名包处理。`enforce` 策略下未签名上传直接拒绝；`off` 策略显式不要求签名、不卡确认；`warn` 策略下必须由用户在前端确认弹窗里显式同意，请求带 `acknowledgeUnsigned=true`（表单字段）才放行，缺确认回 400（`code=plugin_upload_unsigned_ack_required`）。
 
 ## 5 分钟跑通一个外部插件
 
