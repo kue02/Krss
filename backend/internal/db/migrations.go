@@ -1348,7 +1348,7 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("add plugin_grant_state.consent column: %w", err)
 	}
 
-	// Migration 78: 插件数据条目维度（P4-1）。
+	// Migration 79: 插件数据条目维度（P4-1）。
 	// plugin_data 加 entry_id：0 = 插件级（旧数据原样保留），非 0 = 条目级；
 	// 唯一键改为 (plugin_id, collection, entry_id, key)。整段幂等，重跑不丢数据。
 	if err := migratePluginDataEntryScope(db); err != nil {
@@ -2023,7 +2023,7 @@ func migratePluginData(db *sql.DB) error {
 	return nil
 }
 
-// migratePluginDataEntryScope 幂等地给 plugin_data 补条目维度（迁移 78）。
+// migratePluginDataEntryScope 幂等地给 plugin_data 补条目维度（迁移 79）。
 // 旧库：补 entry_id 列（默认 0，旧数据全部落在插件级），再把主键重建为
 // (plugin_id, collection, entry_id, key)；新库同样经过这段，结构一次到位。
 func migratePluginDataEntryScope(db *sql.DB) error {
