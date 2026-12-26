@@ -1,8 +1,10 @@
 package service_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -399,4 +401,92 @@ func TestUpdateService_GitHubStable_FiltersDevMorphologyWithoutFlag(t *testing.T
 	info, err := svc.Check(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, "v1.4.7", info.LatestVersion, "dev 形态 tag 必须被过滤")
+}
+
+// ── #2：manifest 无 id 回退静态源 browser_download_url 时，403/429 不写持久化冷却 ──
+
+// stubReleaseTransport 按请求 host 本地应答：api.github.com 给 API 列表，github.com 给静态源 manifest，
+// feed 候选 host 一律 404。不向真实地址出网。
+type stubReleaseTransport struct {
+	apiHits      int32
+	staticHits   int32
+	status       int
+	manifestBody string
+}
+
+func (t *stubReleaseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	switch req.URL.Hostname() {
+	case "api.github.com":
+		if strings.HasSuffix(req.URL.Path, "/releases") {
+			atomic.AddInt32(&t.apiHits, 1)
+			resp := stubReviewResponse(http.StatusOK, []byte(`[
+				{"tag_name":"v1.4.8-dev.46+def5678","name":"1.4.8-dev.46","prerelease":true,"draft":false,
+				 "html_url":"https://github.com/kue02/Krss/releases/tag/v1.4.8-dev.46+def5678",
+				 "published_at":"2026-12-26T03:00:00Z",
+				 "assets":[{"name":"manifest.json","browser_download_url":"https://github.com/kue02/Krss/releases/download/v1.4.8-dev.46+def5678/manifest.json","size":128}]}
+			]`))
+			resp.Request = req
+			return resp, nil
+		}
+	case "github.com":
+		if strings.Contains(req.URL.Path, "manifest.json") {
+			atomic.AddInt32(&t.staticHits, 1)
+			resp := stubReviewResponse(t.status, []byte(t.manifestBody))
+			resp.Request = req
+			return resp, nil
+		}
+	}
+	resp := stubReviewResponse(http.StatusNotFound, nil)
+	resp.Request = req
+	return resp, nil
+}
+
+func stubReviewResponse(status int, body []byte) *http.Response {
+	return &http.Response{
+		StatusCode: status,
+		Body:       io.NopCloser(bytes.NewReader(body)),
+		Header:     http.Header{},
+	}
+}
+
+// TestUpdateService_GitHubManifestStaticSource_LimitedDoesNotPersistCooldown：
+// Release 资产无 id 时 manifest 回退静态源 browser_download_url（github.com，与 API host api.github.com 不同），
+// 静态源的 403/429 是偶发限流，不写持久化冷却；新实例（无内存短缓存）必须重新打 API 列表，
+// 不能被上个实例留下的冷却锁死 API 通道。dev 通道把 manifest 限流向上抛出，是可观测冷却是否落盘的路径。
+func TestUpdateService_GitHubManifestStaticSource_LimitedDoesNotPersistCooldown(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusTooManyRequests} {
+		dataDir := t.TempDir()
+		tr := &stubReleaseTransport{
+			status:       status,
+			manifestBody: `{"message":"static source limited"}`,
+		}
+
+		settings := newSettingsRepoStub()
+		require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+
+		newSvc := func() service.UpdateService {
+			return service.NewUpdateService(
+				network.NewClientFactoryForTest(&http.Client{Transport: tr}),
+				service.WithUpdateNonAPIEnabled(false),
+				service.WithUpdateDataDir(dataDir),
+				service.WithUpdateSettingsRepo(settings),
+				service.WithUpdateMode("managed"),
+				service.WithUpdateArch(runtime.GOARCH),
+				service.WithUpdateCurrentVersion("1.4.6"),
+				service.WithUpdateCurrentBuild("old0001", "2026-12-01T00:00:00Z", "stable"),
+			)
+		}
+
+		// 第一次检查：API 列表成功，manifest 静态源限流；dev 通道把限流向上抛出。
+		_, err := newSvc().Check(context.Background())
+		require.ErrorIs(t, err, service.ErrUpdateRateLimited, "status %d", status)
+		require.Equal(t, int32(1), atomic.LoadInt32(&tr.apiHits), "status %d", status)
+		require.Equal(t, int32(1), atomic.LoadInt32(&tr.staticHits), "status %d", status)
+
+		// 新实例（模拟重启）：静态源限流没有写持久化冷却，API 列表必须重新出网。
+		_, err = newSvc().Check(context.Background())
+		require.ErrorIs(t, err, service.ErrUpdateRateLimited, "status %d", status)
+		require.Equal(t, int32(2), atomic.LoadInt32(&tr.apiHits), "静态源限流不得锁 API 通道，重启后必须重试 API 列表")
+		require.Equal(t, int32(2), atomic.LoadInt32(&tr.staticHits), "status %d", status)
+	}
 }

@@ -34,6 +34,21 @@ class TestChannelFilter(unittest.TestCase):
         for raw, want in cases:
             self.assertEqual(uf.release_matches_channel(raw, "stable"), want, raw)
 
+    def test_stable_filters_prerelease_morphology_aligned_with_backend(self):
+        # 与后端 selfupdate.IsPrerelease 同口径：大写 V 前缀、非语义化 dash tag 同样算预发布。
+        cases = [
+            ({"draft": False, "prerelease": False, "tag_name": "V1.0.0-alpha.1"}, False),
+            ({"draft": False, "prerelease": False, "tag_name": "release-1.0"}, False),
+            ({"draft": False, "prerelease": False, "tag_name": "1.0.0-RC.1"}, False),
+            # 正式形态 / 四段历史版本 / 仅构建元数据里带 dash，都留在 stable。
+            ({"draft": False, "prerelease": False, "tag_name": "v1.0.0"}, True),
+            ({"draft": False, "prerelease": False, "tag_name": "1.1.9.1"}, True),
+            ({"draft": False, "prerelease": False, "tag_name": "1.0.0+build-1"}, True),
+            ({"draft": False, "prerelease": False, "tag_name": "1.0.0+build-123"}, True),
+        ]
+        for raw, want in cases:
+            self.assertEqual(uf.release_matches_channel(raw, "stable"), want, raw)
+
     def test_dev_filters_dev_prerelease(self):
         self.assertTrue(uf.release_matches_channel(
             {"draft": False, "prerelease": True, "tag_name": "v1.4.8-dev.46+def5678"}, "dev"))
@@ -50,6 +65,25 @@ class TestChannelFilter(unittest.TestCase):
         })
         self.assertTrue(snap["prerelease"])
         self.assertFalse(snap["draft"])
+
+
+class TestIsPrerelease(unittest.TestCase):
+    def test_table_aligned_with_backend(self):
+        cases = [
+            ("1.4.8-dev.46+def", True),
+            ("1.5.0-alpha.1", True),
+            ("1.0.0-RC.1", True),
+            ("V1.0.0-alpha.1", True),
+            ("release-1.0", True),
+            ("v1.0.0", False),
+            ("1.1.9.1", False),
+            ("1.0.0+build-1", False),
+            ("1.0.0+build-123", False),
+            ("", False),
+            ("1.0.0-", False),
+        ]
+        for tag, want in cases:
+            self.assertEqual(uf.is_prerelease(tag), want, tag)
 
 
 class TestFallbackLatestAssets(unittest.TestCase):

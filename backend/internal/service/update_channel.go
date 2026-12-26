@@ -60,7 +60,7 @@ type updateCandidate struct {
 	// 为空时回退 assetURLs（静态源 / 旧数据）。
 	downloadURLs map[string]string
 	// etag / lastBody 仅 GitHub API 路径填充：成功后持久化，供下次 If-None-Match 与 304 回放。
-	etag    string
+	etag     string
 	lastBody string
 }
 
@@ -671,7 +671,7 @@ func (s *updateService) resolveLatestTagNonAPI(ctx context.Context, channel stri
 
 // atomEntry / atomLink 是 GitHub releases.atom 的最小解析结构。
 type atomEntry struct {
-	Title string    `xml:"title"`
+	Title string     `xml:"title"`
 	Links []atomLink `xml:"link"`
 }
 
@@ -745,6 +745,21 @@ func (s *updateService) githubAssetDownloadURL(a githubAsset) string {
 	return a.BrowserDownloadURL
 }
 
+// persistCooldownForURL 判断下载地址是否属于 API 接口（与 apiBase 同 host）：只有 API host 上的
+// 403/429 才写持久化冷却；资产无 id 回退到静态源（github.com releases/download 等）时，
+// 静态源的偶发限流不锁 API 通道，避免连累后续 API 列表请求。
+func persistCooldownForURL(apiBase, rawURL string) bool {
+	api, err := url.Parse(apiBase)
+	if err != nil || api.Hostname() == "" {
+		return false
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	return strings.EqualFold(api.Hostname(), u.Hostname())
+}
+
 // candidateFromGitHubRelease 从 Release 附件里找 manifest.json 并解析；
 // 找不到 manifest 附件返回 (nil, nil)（老 Release 兼容）；附件损坏/通道不符返回错误。
 func (s *updateService) candidateFromGitHubRelease(ctx context.Context, rel githubRelease, channel string) (*updateCandidate, error) {
@@ -762,7 +777,8 @@ func (s *updateService) candidateFromGitHubRelease(ctx context.Context, rel gith
 	if err := selfupdate.ValidateDownloadURL(manifestURL, s.allowedHosts, s.allowHTTP); err != nil {
 		return nil, fmt.Errorf("%w: manifest url: %v", ErrUpdateCheckFailed, err)
 	}
-	raw, err := s.getURLBytes(ctx, manifestURL, "application/octet-stream", updateManifestMaxBytes, channel, true)
+	// 仅 API host 上的 403/429 写持久化冷却；无 id 回退静态源时不锁 API 通道。
+	raw, err := s.getURLBytes(ctx, manifestURL, "application/octet-stream", updateManifestMaxBytes, channel, persistCooldownForURL(s.apiBase, manifestURL))
 	if err != nil {
 		return nil, err
 	}

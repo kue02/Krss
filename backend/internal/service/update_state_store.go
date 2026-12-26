@@ -13,8 +13,8 @@ import (
 // updateStateFileName 检查更新的 API 配额状态持久化文件（data 卷内；裸机无 dataDir 时只留内存）。
 const updateStateFileName = "update-check-state.json"
 
-// updateLastBodyMaxBytes 持久化 LastBody 的上限：超限截断（304 回放时解码失败会回落普通检查），
-// 避免异常响应体把状态文件撑到不可读。
+// updateLastBodyMaxBytes 持久化 LastBody 的上限：超限不存 body 并清 ETag（见 applyListBody），
+// 避免 304 回放半截 JSON；同时避免异常响应体把状态文件撑到不可读。
 const updateLastBodyMaxBytes = 1 << 20
 
 // updateChannelState 单个更新通道的 API 配额状态。

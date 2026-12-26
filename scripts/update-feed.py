@@ -31,10 +31,21 @@ ARCH_RE = re.compile(
 
 # 版本化开发版 prerelease 的 tag 形态：v1.4.8-dev.45+56e15c1（v 前缀可有可无）。
 DEV_TAG_RE = re.compile(r"^v?\d+\.\d+\.\d+-dev\.\d+(\+[0-9A-Za-z.-]+)?$")
-# 通用预发布后缀形态：1.5.0-alpha.1 / 1.4.8-dev.46+xxx（stable 通道兜底排除用）。
-PRERELEASE_MORPH_RE = re.compile(
-    r"^v?\d+\.\d+\.\d+(?:\.\d+)?-[0-9A-Za-z.-]+"
-)
+
+
+def is_prerelease(tag: str) -> bool:
+    """与后端 selfupdate.IsPrerelease 同口径：去首尾空白与开头 v/V，剥掉构建元数据 (+...)，
+    带非空 '-' 后缀即预发布（如 1.4.8-dev.46+def、1.5.0-alpha.1、release-1.0）。
+    注意：仅 '-' 后无后缀（1.0.0-）或 '-' 只出现在构建元数据里（1.0.0+build-1）都不算预发布。
+    """
+    v = tag.strip()
+    if v[:1] in ("v", "V"):
+        v = v[1:]
+    if "+" in v:
+        v = v[: v.index("+")]
+    if "-" not in v:
+        return False
+    return v.split("-", 1)[1] != ""
 
 
 def env(name: str, default: str = "") -> str:
@@ -56,7 +67,7 @@ def release_matches_channel(raw: dict, channel: str) -> bool:
     if channel == "dev":
         return bool(DEV_TAG_RE.match(tag_name)) and bool(raw.get("prerelease"))
     # 版本形态兜底：prerelease 标记缺失/为 false，但 tag 带预发布后缀（-dev / -alpha 等）也不进 stable。
-    if PRERELEASE_MORPH_RE.match(tag_name):
+    if is_prerelease(tag_name):
         return False
     return not bool(raw.get("prerelease"))
 

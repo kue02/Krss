@@ -1,8 +1,10 @@
 package service_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -245,4 +247,76 @@ func TestUpdateService_Cooldown_ExpiresAfterRestart(t *testing.T) {
 
 func formatUnix(t time.Time) string {
 	return fmt.Sprintf("%d", t.Unix())
+}
+
+// stubNonAPITransport 记录请求并按路径本地应答，避免 nonAPI 兜底链向真实地址出网。
+type stubNonAPITransport struct {
+	manifestHits int32
+}
+
+func (t *stubNonAPITransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	var resp *http.Response
+	switch {
+	case strings.HasSuffix(req.URL.Path, "/releases"):
+		resp = stubNonAPIResponse(http.StatusNotFound, []byte(`{"message":"not found"}`))
+	case strings.HasSuffix(req.URL.Path, "/releases/latest"):
+		resp = stubNonAPIResponse(http.StatusFound, nil)
+		resp.Header.Set("Location", "/"+nonAPIRepoPath+"/releases/tag/v1.4.7")
+	case strings.Contains(req.URL.Path, "/releases/tag/"):
+		resp = stubNonAPIResponse(http.StatusOK, []byte(""))
+	case strings.Contains(req.URL.Path, "manifest.json"):
+		atomic.AddInt32(&t.manifestHits, 1)
+		resp = stubNonAPIResponse(http.StatusInternalServerError, []byte("manifest must not be fetched"))
+	default:
+		resp = stubNonAPIResponse(http.StatusNotFound, []byte(""))
+	}
+	resp.Request = req
+	return resp, nil
+}
+
+func stubNonAPIResponse(status int, body []byte) *http.Response {
+	return &http.Response{
+		StatusCode: status,
+		Body:       io.NopCloser(bytes.NewReader(body)),
+		Header:     http.Header{},
+	}
+}
+
+// TestUpdateService_NonAPI_ManifestURLRejectedByWhitelist：
+// nonAPI 兜底拼出的 manifest URL 出网前必须先过下载白名单/scheme 校验：非法 host 与 http:// 地址
+// 都被 ValidateDownloadURL 拦下，检查在请求 manifest 前失败，不出网到非法地址。
+func TestUpdateService_NonAPI_ManifestURLRejectedByWhitelist(t *testing.T) {
+	cases := []struct {
+		name        string
+		nonAPIBase  string
+		errContains string
+	}{
+		{"illegal host", "https://evil.example.com", "host not allowed"},
+		{"http scheme", "http://127.0.0.1:19999", "insecure download url"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			tr := &stubNonAPITransport{}
+			svc := service.NewUpdateService(
+				network.NewClientFactoryForTest(&http.Client{Transport: tr}),
+				service.WithUpdateAPIBase("https://api-stub.test"),
+				service.WithUpdateNonAPIEnabled(true),
+				service.WithUpdateNonAPIBase(tc.nonAPIBase),
+				service.WithUpdateDataDir(dataDir),
+				service.WithUpdateSettingsRepo(newSettingsRepoStub()),
+				service.WithUpdateMode("managed"),
+				service.WithUpdateArch(runtime.GOARCH),
+				service.WithUpdateCurrentVersion("1.4.6"),
+				service.WithUpdateCurrentBuild("old0001", "2026-12-01T00:00:00Z", "stable"),
+			)
+
+			_, err := svc.Check(context.Background())
+			require.Error(t, err)
+			require.ErrorIs(t, err, service.ErrUpdateCheckFailed)
+			require.Contains(t, err.Error(), "manifest url")
+			require.Contains(t, err.Error(), tc.errContains)
+			require.Equal(t, int32(0), atomic.LoadInt32(&tr.manifestHits), "manifest URL 被白名单拦下后不得再出网拉 manifest")
+		})
+	}
 }
