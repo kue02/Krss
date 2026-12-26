@@ -207,6 +207,22 @@ function clearSession(set: (partial: Partial<VideoPlayerState>) => void): void {
 }
 
 /**
+ * 延迟回收句柄：React StrictMode 双挂载会按「挂载 effect → cleanup → 再挂载 effect」
+ * 同步跑一轮。cleanup 里的 detachEmbed 若同步 clearSession，会把刚挂起宿主保留的
+ * session / manual 清掉，再挂载重挂时新会话丢失 manual（离开详情不再浮起小窗）。
+ * 这里把「不满足浮起口径」的清理挂到定时器：同条目重挂 / 接管会取消本次清理；
+ * 真正卸载后定时器到点回收。
+ */
+let pendingClearTimer: ReturnType<typeof setTimeout> | null = null;
+
+function cancelPendingVideoClear(): void {
+  if (pendingClearTimer !== null) {
+    clearTimeout(pendingClearTimer);
+    pendingClearTimer = null;
+  }
+}
+
+/**
  * 挂载登记会话：同一条目重新挂载时小窗交回宿主（合并续播）；另一条视频则替换旧会话。
  * `open` 标记宿主是否为「详情面板」（VideoDetail）；内嵌宿主为 false。
  */
@@ -218,6 +234,8 @@ function attachSession(
   open: boolean,
   captureReturn: boolean,
 ): number {
+  // 重挂 / 接管会回收之前挂起的瞬态清理（StrictMode cleanup→重挂）。
+  cancelPendingVideoClear();
   const existing = get().session;
   if (existing && existing.entryId === session.entryId) {
     const resumeAt = Math.max(0, get().currentTime || session.resumeAt);
@@ -237,6 +255,8 @@ function attachSession(
       // 合并瞬间不沿用旧的 playing：若自动续播被浏览器策略拦截，旧的 true 会
       // 残留成「正在播放」，再切走可能误升起无播小窗。
       playing: false,
+      // 合并 / 暂停态不重置 manual：手动点播标记属于会话本身，瞬态 detach 后
+      // 重挂不能把它丢掉，否则离开详情不再浮起小窗。
     });
     return resumeAt;
   }
@@ -280,6 +300,7 @@ function resolveDetach(
   });
   if (shouldFloat) {
     // 升起小窗：保留会话与当前位置，宿主关闭由小窗接管。
+    cancelPendingVideoClear();
     set({
       detailOpen: false,
       floating: true,
@@ -290,8 +311,18 @@ function resolveDetach(
     });
     return;
   }
-  // 未手动点播 / 已暂停 / 不支持小窗：不升起，清空会话。
-  clearSession(set);
+  // 未手动点播 / 已暂停 / 不支持小窗：不升起。延迟回收，覆盖 StrictMode 双挂载
+  // cleanup→重挂 的瞬态 detach：同条目重挂 / 接管会取消本次清理；真正卸载后到点回收。
+  const detachedEntryId = state.session.entryId;
+  cancelPendingVideoClear();
+  pendingClearTimer = setTimeout(() => {
+    pendingClearTimer = null;
+    const current = get();
+    // 回收前再校验：期间已被新会话 / 新条目替换则不动。
+    if (current.session && current.session.entryId === detachedEntryId) {
+      clearSession(set);
+    }
+  }, 0);
 }
 
 export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
@@ -326,6 +357,7 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
   },
 
   takeoverByUser: (session, view) => {
+    cancelPendingVideoClear();
     const existing = get().session;
     if (existing && existing.entryId === session.entryId) {
       // 同条目：浮起小窗让位交回内嵌宿主；本次是手动播放的延续，保留手动标记。
@@ -471,6 +503,7 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
   },
 
   close: () => {
+    cancelPendingVideoClear();
     clearSession(set);
   },
 

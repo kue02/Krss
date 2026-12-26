@@ -96,6 +96,9 @@ export function useEmbeddedVideoHost({
   // 最新归属镜像：IO 回调等闭包按提交时的 isSelf 判定，归属翻转后要读最新值。
   const isSelfRef = useRef(isSelf);
   isSelfRef.current = isSelf;
+  // 最新浮起态镜像：IO 兜底 pause 闭包需要读到最新 floating（同条目浮起时滚出也要暂停内嵌）。
+  const floatingRef = useRef(floating);
+  floatingRef.current = floating;
   /** 上一轮是否被另一条活跃会话挡住（只有被挡过才在会话释放后补登记，避免关闭后复活）。 */
   const blockedRef = useRef(false);
 
@@ -244,9 +247,9 @@ export function useEmbeddedVideoHost({
           for (const entry of entries) {
             if (!entry.isIntersecting) {
               useVideoPlayerStore.getState().floatEmbed(entryId);
-              // 兜底：本条目被异条目活跃会话挡住（非归属），滚出视口时本地 `<video>` 仍在播
-              // → 暂停，避免被挡下的内嵌播放器屏外继续播（双声）。
-              if (!isSelfRef.current) {
+              // 兜底：本条目被异条目活跃会话挡住（非归属），或同条目小窗正浮起接管时，
+              // 滚出视口本地 `<video>` 仍在播 → 暂停，避免内嵌播放器屏外继续播（双声）。
+              if (!isSelfRef.current || floatingRef.current) {
                 const video = containerRef.current?.querySelector("video");
                 if (video && !video.paused) video.pause();
               }
@@ -261,6 +264,9 @@ export function useEmbeddedVideoHost({
       attrObserver = new MutationObserver(() => {
         if (ancestorIsHidden(node)) {
           useVideoPlayerStore.getState().floatEmbed(entryId);
+          // 兜底：祖先被隐藏时本地 `<video>` 仍在播 → 暂停，避免屏外 / 不可见态续播。
+          const video = containerRef.current?.querySelector("video");
+          if (video && !video.paused) video.pause();
         }
       });
       attrObserver.observe(node.ownerDocument.body, {

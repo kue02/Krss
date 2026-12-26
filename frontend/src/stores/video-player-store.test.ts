@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act } from "@testing-library/react";
 import { updateEntryReadStatus } from "@/api";
 import { queryClient } from "@/lib/queryClient";
 import {
@@ -33,6 +34,13 @@ vi.mock("@/hooks/useUISettings", () => ({
 }));
 
 import { getUISettings } from "@/hooks/useUISettings";
+
+/** resolveDetach 的非浮起回收走 0ms 定时器（StrictMode 瞬态 detach 不立即清），断言清空前先 flush。 */
+async function flushPendingVideoClear(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
 
 function makeSession(overrides: Partial<VideoSession> = {}): VideoSession {
   return {
@@ -109,32 +117,34 @@ describe("视频小窗 store 状态机", () => {
     expect(state.currentTime).toBeCloseTo(12.5);
   });
 
-  it("未经手动点播（自动续播）离开：不升起小窗并清空会话", () => {
+  it("未经手动点播（自动续播）离开：不升起小窗并清空会话", async () => {
     useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
     // 自动续播上报在播，但没有 markManual
     useVideoPlayerStore.getState().reportPlay();
     useVideoPlayerStore.getState().reportTimeUpdate(3, 120);
 
     useVideoPlayerStore.getState().detachDetail();
+    await flushPendingVideoClear();
 
     const state = useVideoPlayerStore.getState();
     expect(state.floating).toBe(false);
     expect(state.session).toBeNull();
   });
 
-  it("手动点播但已暂停再离开：不升起无播放的小窗", () => {
+  it("手动点播但已暂停再离开：不升起无播放的小窗", async () => {
     useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
     useVideoPlayerStore.getState().markManual();
     useVideoPlayerStore.getState().reportPlay();
     useVideoPlayerStore.getState().reportPause();
 
     useVideoPlayerStore.getState().detachDetail();
+    await flushPendingVideoClear();
 
     expect(useVideoPlayerStore.getState().floating).toBe(false);
     expect(useVideoPlayerStore.getState().session).toBeNull();
   });
 
-  it("iframe 源即使手动在播也不升起小窗；DASH 可以跟随", () => {
+  it("iframe 源即使手动在播也不升起小窗；DASH 可以跟随", async () => {
     // iframe：不升起
     useVideoPlayerStore.getState().close();
     useVideoPlayerStore
@@ -143,6 +153,7 @@ describe("视频小窗 store 状态机", () => {
     useVideoPlayerStore.getState().markManual();
     useVideoPlayerStore.getState().reportPlay();
     useVideoPlayerStore.getState().detachDetail();
+    await flushPendingVideoClear();
     expect(useVideoPlayerStore.getState().floating).toBe(false);
     expect(useVideoPlayerStore.getState().session).toBeNull();
 
@@ -289,7 +300,7 @@ describe("视频小窗 store 状态机", () => {
     expect(useVideoPlayerStore.getState().session?.kind).toBe("bili-dash");
   });
 
-  it("详情内播完：保留会话、标记不在播；不重播直接离开则清空会话", () => {
+  it("详情内播完：保留会话、标记不在播；不重播直接离开则清空会话", async () => {
     useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
     useVideoPlayerStore.getState().markManual();
     useVideoPlayerStore.getState().reportPlay();
@@ -305,6 +316,7 @@ describe("视频小窗 store 状态机", () => {
 
     // 不重播直接离开：playing=false → 不升起，清空会话
     useVideoPlayerStore.getState().detachDetail();
+    await flushPendingVideoClear();
     state = useVideoPlayerStore.getState();
     expect(state.session).toBeNull();
     expect(state.floating).toBe(false);
@@ -407,7 +419,7 @@ describe("非视频视图内嵌会话（attachEmbed / detachEmbed / floatEmbed�
     );
   });
 
-  it("detachEmbed：手动在播且源支持 → 升起小窗；否则清空会话", () => {
+  it("detachEmbed：手动在播且源支持 → 升起小窗；否则清空会话", async () => {
     // 符合口径
     useVideoPlayerStore.getState().attachEmbed(makeSession(), "social");
     useVideoPlayerStore.getState().markManual();
@@ -423,6 +435,7 @@ describe("非视频视图内嵌会话（attachEmbed / detachEmbed / floatEmbed�
     useVideoPlayerStore.getState().attachEmbed(makeSession(), "social");
     useVideoPlayerStore.getState().reportPlay();
     useVideoPlayerStore.getState().detachEmbed("e1");
+    await flushPendingVideoClear();
     state = useVideoPlayerStore.getState();
     expect(state.floating).toBe(false);
     expect(state.session).toBeNull();
@@ -435,6 +448,7 @@ describe("非视频视图内嵌会话（attachEmbed / detachEmbed / floatEmbed�
     useVideoPlayerStore.getState().markManual();
     useVideoPlayerStore.getState().reportPlay();
     useVideoPlayerStore.getState().detachEmbed("e1");
+    await flushPendingVideoClear();
     state = useVideoPlayerStore.getState();
     expect(state.floating).toBe(false);
     expect(state.session).toBeNull();

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useEffect, useRef, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { act, render, cleanup } from "@testing-library/react";
 import { useEmbeddedVideoHost } from "./use-embedded-video-host";
 import {
@@ -26,6 +26,13 @@ vi.mock("@/hooks/useEntryFeedback", () => ({
 vi.mock("@/hooks/useUISettings", () => ({
   getUISettings: () => ({}),
 }));
+
+/** resolveDetach 的非浮起回收走 0ms 定时器，断言清空前先 flush。 */
+async function flushPendingVideoClear(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
 
 function makeEntry(overrides: Partial<Entry> = {}): Entry {
   return {
@@ -144,6 +151,22 @@ function TwoHosts({
   );
 }
 
+/** StrictMode 包裹的宿主 harness：复现 dev 下挂载 effect → cleanup → 再挂载的双挂载链路。 */
+function StrictModeHostHarness({ host }: { host: EntryVideoHost }) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  useEmbeddedVideoHost({
+    host,
+    kind: "direct",
+    src: "/api/v.mp4",
+    containerRef,
+  });
+  return (
+    <div ref={containerRef}>
+      <video src="/api/v.mp4" />
+    </div>
+  );
+}
+
 /** 容器节点晚到：先渲染空节点，下一帧再挂上真实容器，验证 IO 出现后重挂。 */
 function LateNodeHarness({ host }: { host: EntryVideoHost | null }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -240,7 +263,7 @@ describe("useEmbeddedVideoHost 内嵌视频小窗接入", () => {
     expect(pauseSpy).toHaveBeenCalled();
   });
 
-  it("卸载符合口径的在播会话：升起小窗；卸载未手动点播的会话：清空", () => {
+  it("卸载符合口径的在播会话：升起小窗；卸载未手动点播的会话：清空", async () => {
     stubIntersectionObserver();
     const { unmount } = render(<Harness host={makeHost()} />);
     useVideoPlayerStore.getState().markManual();
@@ -256,6 +279,7 @@ describe("useEmbeddedVideoHost 内嵌视频小窗接入", () => {
     const second = render(<Harness host={makeHost()} />);
     useVideoPlayerStore.getState().reportPlay();
     act(() => second.unmount());
+    await flushPendingVideoClear();
     state = useVideoPlayerStore.getState();
     expect(state.floating).toBe(false);
     expect(state.session).toBeNull();
@@ -325,6 +349,97 @@ describe("useEmbeddedVideoHost 内嵌视频小窗接入", () => {
     // B 滚出视口：兜底暂停 B 本地 video
     act(() => io.trigger(false));
     expect(pauseOnB).toHaveBeenCalled();
+  });
+
+  it("同条目浮起小窗滚出视口：内嵌本地 video 被兜底暂停（不屏外续播）", () => {
+    const io = stubIntersectionObserver();
+    render(<Harness host={makeHost()} />);
+
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportTimeUpdate(18.4, 120);
+    act(() => io.trigger(false));
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    // 同条目小窗浮起接管：模拟内嵌本地在播，再滚出视口也要兜底暂停内嵌
+    const video = document.querySelector("video") as HTMLVideoElement;
+    expect(video).not.toBeNull();
+    const pauseOnVideo = vi.spyOn(video, "pause");
+    Object.defineProperty(video, "paused", {
+      configurable: true,
+      get: () => false,
+    });
+
+    act(() => io.trigger(false));
+    expect(pauseOnVideo).toHaveBeenCalled();
+  });
+
+  it.each([
+    { view: "article" as const, label: "文章" },
+    { view: "social" as const, label: "社交" },
+  ])("StrictMode 双挂载（$label 宿主）：重挂期间保留 manual，离开详情可再次浮起", ({ view }) => {
+    stubIntersectionObserver();
+    useVideoPlayerStore.getState().close();
+    const entry = makeEntry({ id: `e-strict-${view}` });
+    const host: EntryVideoHost = { entry, feed: null, view, detail: true };
+    const session = {
+      entryId: entry.id,
+      feedId: entry.feedId,
+      title: entry.title ?? "",
+      feedTitle: "",
+      kind: "direct" as const,
+      src: "/api/v.mp4",
+      resumeAt: 0,
+    };
+
+    // 小窗接管态（手动点播在播）
+    useVideoPlayerStore.getState().attachEmbed(session, view);
+    useVideoPlayerStore.getState().markManual(entry.id);
+    useVideoPlayerStore.getState().reportPlay(entry.id);
+    useVideoPlayerStore.getState().reportTimeUpdate(15, 120, entry.id);
+    useVideoPlayerStore.getState().detachEmbed(entry.id);
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    // 点回详情宿主：StrictMode 挂载 → cleanup detachEmbed → 再挂载 attachEmbed
+    const { unmount } = render(
+      <StrictMode>
+        <StrictModeHostHarness host={host} />
+      </StrictMode>,
+    );
+
+    // 瞬态 detach 不能清掉 session / manual；重挂后仍归属本条、详情打开、不在浮起态
+    const state = useVideoPlayerStore.getState();
+    expect(state.session?.entryId).toBe(entry.id);
+    expect(state.manual).toBe(true);
+    expect(state.detailOpen).toBe(true);
+    expect(state.floating).toBe(false);
+
+    // 续播起播后离开详情：再次浮起小窗
+    useVideoPlayerStore.getState().reportPlay(entry.id);
+    act(() => unmount());
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+  });
+
+  it("祖先被标 aria-hidden / inert：内嵌本地 video 被兜底暂停（不在不可见态续播）", async () => {
+    stubIntersectionObserver();
+    render(<Harness host={makeHost()} />);
+
+    const video = document.querySelector("video") as HTMLVideoElement;
+    expect(video).not.toBeNull();
+    const pauseOnVideo = vi.spyOn(video, "pause");
+    Object.defineProperty(video, "paused", {
+      configurable: true,
+      get: () => false,
+    });
+
+    act(() => document.body.setAttribute("aria-hidden", "true"));
+    // MutationObserver 回调异步投递，等一个微任务 / 定时器窗口
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(pauseOnVideo).toHaveBeenCalled();
+
+    act(() => document.body.removeAttribute("aria-hidden"));
   });
 
   it("IntersectionObserver root 绑定最近可滚动祖先；找不到时回退视口（null）", () => {

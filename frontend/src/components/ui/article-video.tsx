@@ -241,10 +241,18 @@ export function ArticleVideo({
   const handleTakeover = () => {
     localManualRef.current = true;
     const owner = resolveOwner();
-    if (owner) {
+    const store = useVideoPlayerStore.getState();
+    // 同条目小窗正浮起接管时：点回内嵌卡片也要走让位接管（mini 关闭、交回内嵌并
+    // 保留 manual + 续播位置）。否则同条目恒为 owner，让位分支不可达 → 双实例双播。
+    const yieldsToFloatingMini =
+      owner !== null &&
+      store.floating &&
+      store.session?.entryId === owner;
+    if (owner && !yieldsToFloatingMini) {
       useVideoPlayerStore.getState().markManual(owner);
     } else if (hostRef.current) {
-      // 本条未登记 / 被异条目活跃会话挡住：显式点播接管旧会话，避免双声与屏外续播。
+      // 本条未登记 / 被异条目活跃会话挡住 / 同条目小窗浮起：显式点播接管旧会话，
+      // 避免双声与屏外续播。
       hostBinding.takeover();
     }
     onUserTakeover?.();

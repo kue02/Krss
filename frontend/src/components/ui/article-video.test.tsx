@@ -807,30 +807,9 @@ describe("ArticleVideo · Video.js 播放器（NextFlux 同款）", () => {
   );
 
   it(
-    "同条目小窗浮起时点回内嵌：小窗让位交回内嵌，仅一个在播",
+    "同条目小窗浮起时点回内嵌：小窗让位交回内嵌，仅一个在播（无双实例双播）",
     async () => {
       useVideoPlayerStore.getState().close();
-      useVideoPlayerStore.getState().attachEmbed(
-        {
-          entryId: "av-resume-a",
-          feedId: "f1",
-          title: "视频 A",
-          feedTitle: "",
-          kind: "direct",
-          resumeAt: 0,
-        },
-        "article",
-      );
-      act(() => {
-        useVideoPlayerStore.getState().markManual("av-resume-a");
-        useVideoPlayerStore.getState().reportPlay("av-resume-a");
-        useVideoPlayerStore
-          .getState()
-          .reportTimeUpdate(12, 120, "av-resume-a");
-      });
-      useVideoPlayerStore.getState().detachEmbed("av-resume-a");
-      expect(useVideoPlayerStore.getState().floating).toBe(true);
-
       const entryA: Entry = {
         id: "av-resume-a",
         feedId: "f1",
@@ -848,23 +827,44 @@ describe("ArticleVideo · Video.js 播放器（NextFlux 同款）", () => {
         view: "article",
       };
 
+      // 先 render（停播）：挂载 effect 会先 attachEmbed 合并；随后直接经 store 造出
+      // floating=true 的小窗态（不依赖 render 挂载链路），避免挂载合并把 floating 清掉。
       const { container } = render(
         <EntryVideoContext.Provider value={hostA}>
           <ArticleVideo src="https://example.com/a.mp4" />
         </EntryVideoContext.Provider>,
       );
       const videoA = await waitForVideo(container);
+
+      act(() => {
+        useVideoPlayerStore.getState().markManual("av-resume-a");
+        useVideoPlayerStore.getState().reportPlay("av-resume-a");
+        useVideoPlayerStore
+          .getState()
+          .reportTimeUpdate(12, 120, "av-resume-a");
+      });
+      useVideoPlayerStore.getState().detachEmbed("av-resume-a");
+      // 前置：小窗确实处于浮起接管态
+      expect(useVideoPlayerStore.getState().floating).toBe(true);
+
       const btnA = container.querySelector(".media-play-button");
       expect(btnA).not.toBeNull();
 
+      // 真实点同条目可见卡片的播放钮：必须让位（mini 关闭、交回内嵌），不能双实例双播。
       fireEvent.pointerDown(btnA as Element, { pointerType: "mouse" });
 
-      // 小窗让位交回内嵌：仍归属 A，不在浮起态
       const state = useVideoPlayerStore.getState();
       expect(state.session?.entryId).toBe("av-resume-a");
       expect(state.floating).toBe(false);
+      expect(state.manual).toBe(true);
+
+      // 内嵌唯一实例：DOM 里只有一个 `<video>`，小窗未另起实例
+      expect(container.querySelectorAll("video")).toHaveLength(1);
+
+      // 内嵌真实起播后上报在播，playing 仍只有一份
       act(() => videoA.dispatchEvent(new Event("play")));
       expect(useVideoPlayerStore.getState().playing).toBe(true);
+      expect(container.querySelectorAll("video")).toHaveLength(1);
     },
     VIDEO_TEST_TIMEOUT,
   );
