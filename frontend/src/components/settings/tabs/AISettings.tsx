@@ -10,12 +10,19 @@ import {
   Layers,
   Plus,
   Radar,
-  SlidersHorizontal,
   Sparkles,
   Trash2,
   X,
 } from "lucide-react";
-import { AlertDialog, Button, Chip, Pagination, Spinner, Table } from "@heroui/react";
+import {
+  AlertDialog,
+  Button,
+  Chip,
+  Pagination,
+  Popover,
+  Spinner,
+  Table,
+} from "@heroui/react";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useSettingsDirty } from "@/stores/settings-dirty-store";
 import {
@@ -38,7 +45,6 @@ import { Switch } from "@/components/ui/switch";
 import { Select } from "@/components/ui/select";
 import type { SelectOption } from "@/components/ui/select";
 import {
-  GroupLabel,
   InfoHint,
   SectionCard,
   SettingRow,
@@ -1637,13 +1643,14 @@ export function AISettings() {
       ) : (
         <>
       {/* AI 行为（这一块自动保存） */}
-      <SectionCard
-        icon={<SlidersHorizontal className="size-4" />}
-        title={t("ai_settings.behavior_section")}
-        action={
+      <section>
+        <div className="mx-0.5 mb-2 flex items-baseline gap-2.5">
+          <h2 className="text-[13.5px] font-semibold text-foreground">
+            {t("ai_settings.behavior_group_content")}
+          </h2>
           <span
             className={cn(
-              "text-xs",
+              "ml-auto text-xs",
               autoSaveState === "error" && "text-destructive",
               autoSaveState === "saved" && "text-green-600 dark:text-green-400",
               autoSaveState === "idle" && "text-muted-foreground",
@@ -1653,140 +1660,174 @@ export function AISettings() {
             {autoSaveState === "saved" && t("ai_settings.autosave_saved")}
             {autoSaveState === "error" && t("ai_settings.autosave_failed")}
           </span>
-        }
-      >
-        <div>
-          <GroupLabel>{t("ai_settings.behavior_group_content")}</GroupLabel>
+        </div>
+
+        {/* 摘要语言 + 免费翻译通道 */}
+        <div className="overflow-hidden rounded-2xl border border-border/60 bg-card/30 shadow-nf-sm">
           <div className="divide-y divide-border/50">
-          <SettingRow
-            label={t("ai_settings.summary_language")}
-            hint={t("ai_settings.summary_language_hint")}
-          >
-            <Select
-              ariaLabel={t("ai_settings.summary_language")}
-              value={settings.summaryLanguage}
-              onChange={(value) => handleChange("summaryLanguage", value)}
-              options={SUMMARY_LANGUAGE_OPTIONS}
-              className="w-40 shrink-0"
-            />
-          </SettingRow>
+            <SettingRow
+              label={t("ai_settings.summary_language")}
+              hint={t("ai_settings.summary_language_hint")}
+            >
+              <Select
+                ariaLabel={t("ai_settings.summary_language")}
+                value={settings.summaryLanguage}
+                onChange={(value) => handleChange("summaryLanguage", value)}
+                options={SUMMARY_LANGUAGE_OPTIONS}
+                className="w-40 shrink-0"
+              />
+            </SettingRow>
 
-          {/* 翻译通道：免 key 通道按顺序轮询 */}
-          <div className="px-1 py-2.5">
-            <div className="min-w-0">
-              <span className="text-sm font-medium">
-                {t("ai_settings.translate_channel")}
-                <InfoHint
-                  className="-ml-0.5 align-middle"
-                  text={t("ai_settings.translate_channel_hint")}
-                />
-              </span>
-            </div>
-            <div className="mt-2 space-y-1.5">
-              {translateChannels.length === 0 ? (
-                <p className="rounded-[var(--radius)] border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
-                  {t("ai_settings.translate_channels_empty")}
-                </p>
-              ) : (
-                translateChannels.map((channel, index) => (
-                  <div
-                    key={channel}
-                    className="flex items-center gap-2 rounded-[var(--radius)] border border-border/60 bg-card/40 px-2.5 py-1.5"
-                  >
-                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-medium text-primary">
-                      {index + 1}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-sm">
-                      {channelLabel(channel)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => moveTranslateChannel(index, -1)}
-                      disabled={index === 0}
-                      title={t("ai_settings.translate_channel_up")}
-                      className="shrink-0 text-muted-foreground transition-colors duration-200 hover:text-foreground disabled:opacity-30 disabled:hover:text-muted-foreground"
-                    >
-                      <ArrowUp className="size-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => moveTranslateChannel(index, 1)}
-                      disabled={index === translateChannels.length - 1}
-                      title={t("ai_settings.translate_channel_down")}
-                      className="shrink-0 text-muted-foreground transition-colors duration-200 hover:text-foreground disabled:opacity-30 disabled:hover:text-muted-foreground"
-                    >
-                      <ArrowDown className="size-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeTranslateChannel(channel)}
-                      title={t("ai_settings.translate_channel_remove")}
-                      className="shrink-0 text-muted-foreground transition-colors duration-200 hover:text-destructive"
-                    >
-                      <X className="size-3.5" />
-                    </button>
-                  </div>
-                ))
-              )}
-              {availableTranslateChannels.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                  {availableTranslateChannels.map((channel) => (
-                    <button
-                      key={channel}
-                      type="button"
-                      onClick={() => addTranslateChannel(channel)}
-                      className="flex items-center gap-1 rounded-[var(--radius)] border border-border px-2.5 py-1 text-xs text-foreground transition-colors duration-200 hover:bg-item-hover"
-                    >
-                      <Plus className="size-3.5" /> {channelLabel(channel)}
-                    </button>
-                  ))}
+            {/* 免费翻译通道：编号 chips 预览；排序 / 删除 / 添加收进「管理通道」弹层 */}
+            <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 py-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm text-foreground">
+                  {t("ai_settings.translate_channel")}
+                  <InfoHint
+                    className="-ml-0.5 align-middle"
+                    text={t("ai_settings.translate_channel_hint")}
+                  />
                 </div>
-              )}
+                {translateChannels.length === 0 ? (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    {t("ai_settings.translate_channels_empty")}
+                  </p>
+                ) : (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {translateChannels.map((channel, index) => (
+                      <span
+                        key={channel}
+                        className="inline-flex h-[26px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border/60 bg-card/40 px-2.5 text-xs text-foreground/90"
+                      >
+                        <span className="tabular-nums text-muted-foreground">
+                          {index + 1}
+                        </span>
+                        {channelLabel(channel)}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Popover.Root>
+                  <Popover.Trigger>
+                    <Button size="sm" variant="ghost" className="gap-1 text-xs">
+                      {t("ai_settings.translate_channel_manage")}
+                      <ChevronRight className="size-3" />
+                    </Button>
+                  </Popover.Trigger>
+                  <Popover.Content>
+                    <Popover.Dialog className="w-72 p-3">
+                      <div className="space-y-1">
+                        {translateChannels.map((channel, index) => (
+                          <div
+                            key={channel}
+                            className="flex items-center gap-2 rounded-[var(--radius)] px-1 py-1"
+                          >
+                            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-medium tabular-nums text-primary">
+                              {index + 1}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-sm">
+                              {channelLabel(channel)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => moveTranslateChannel(index, -1)}
+                              disabled={index === 0}
+                              title={t("ai_settings.translate_channel_up")}
+                              aria-label={t("ai_settings.translate_channel_up")}
+                              className="shrink-0 text-muted-foreground transition-colors duration-200 hover:text-foreground disabled:opacity-30 disabled:hover:text-muted-foreground"
+                            >
+                              <ArrowUp className="size-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveTranslateChannel(index, 1)}
+                              disabled={index === translateChannels.length - 1}
+                              title={t("ai_settings.translate_channel_down")}
+                              aria-label={t("ai_settings.translate_channel_down")}
+                              className="shrink-0 text-muted-foreground transition-colors duration-200 hover:text-foreground disabled:opacity-30 disabled:hover:text-muted-foreground"
+                            >
+                              <ArrowDown className="size-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeTranslateChannel(channel)}
+                              title={t("ai_settings.translate_channel_remove")}
+                              aria-label={t("ai_settings.translate_channel_remove")}
+                              className="shrink-0 text-muted-foreground transition-colors duration-200 hover:text-destructive"
+                            >
+                              <X className="size-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                      {availableTranslateChannels.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1.5 border-t border-border/50 pt-2">
+                          {availableTranslateChannels.map((channel) => (
+                            <button
+                              key={channel}
+                              type="button"
+                              onClick={() => addTranslateChannel(channel)}
+                              className="flex items-center gap-1 rounded-[var(--radius)] border border-border px-2.5 py-1 text-xs text-foreground transition-colors duration-200 hover:bg-item-hover"
+                            >
+                              <Plus className="size-3.5" /> {channelLabel(channel)}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </Popover.Dialog>
+                  </Popover.Content>
+                </Popover.Root>
+              </div>
             </div>
-          </div>
-
-          <SettingRow
-            label={t("ai_settings.auto_translate")}
-            hint={t("ai_settings.auto_translate_hint")}
-          >
-            <Switch
-              checked={settings.autoTranslate}
-              onCheckedChange={(checked) =>
-                handleChange("autoTranslate", checked)
-              }
-              className="shrink-0"
-            />
-          </SettingRow>
-
-          <SettingRow
-            label={t("ai_settings.auto_summary")}
-            hint={t("ai_settings.auto_summary_hint")}
-          >
-            <Switch
-              checked={settings.autoSummary}
-              onCheckedChange={(checked) =>
-                handleChange("autoSummary", checked)
-              }
-              className="shrink-0"
-            />
-          </SettingRow>
-
-          <SettingRow
-            label={t("ai_settings.entry_brief")}
-            hint={t("ai_settings.entry_brief_hint")}
-          >
-            <Switch
-              checked={settings.entryBriefEnabled !== false}
-              onCheckedChange={(checked) =>
-                handleChange("entryBriefEnabled", checked)
-              }
-              className="shrink-0"
-            />
-          </SettingRow>
-
           </div>
         </div>
-      </SectionCard>
+
+        {/* 自动化开关 */}
+        <div className="mt-2.5 overflow-hidden rounded-2xl border border-border/60 bg-card/30 shadow-nf-sm">
+          <div className="divide-y divide-border/50">
+            <SettingRow
+              label={t("ai_settings.auto_translate")}
+              hint={t("ai_settings.auto_translate_hint")}
+            >
+              <Switch
+                checked={settings.autoTranslate}
+                onCheckedChange={(checked) =>
+                  handleChange("autoTranslate", checked)
+                }
+                className="shrink-0"
+              />
+            </SettingRow>
+
+            <SettingRow
+              label={t("ai_settings.auto_summary")}
+              hint={t("ai_settings.auto_summary_hint")}
+            >
+              <Switch
+                checked={settings.autoSummary}
+                onCheckedChange={(checked) =>
+                  handleChange("autoSummary", checked)
+                }
+                className="shrink-0"
+              />
+            </SettingRow>
+
+            <SettingRow
+              label={t("ai_settings.entry_brief")}
+              hint={t("ai_settings.entry_brief_hint")}
+            >
+              <Switch
+                checked={settings.entryBriefEnabled !== false}
+                onCheckedChange={(checked) =>
+                  handleChange("entryBriefEnabled", checked)
+                }
+                className="shrink-0"
+              />
+            </SettingRow>
+          </div>
+        </div>
+      </section>
 
       {/* 高级选项：模型与网络 / 质量与调用限制，默认收起 */}
       <SettingsCollapsible
