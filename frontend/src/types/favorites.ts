@@ -147,7 +147,10 @@ export interface SiteCookieAccount {
 /** 收藏站点登录账号视图：账号列表 / 主账号标记 / 昵称头像归收藏模块自有模型；统一凭证层只存 site → 字段值。 */
 export interface SiteCredential {
   site: FavoriteSource;
+  /** 兼容字段：主账号 Cookie（等价于 `fields.cookie`）。新代码优先读 `fields?.cookie`。 */
   cookie: string;
+  /** 同站点全部字段值（规范键 `field: 真值`），Cookie 存于 `fields.cookie`；后端保留未被本次更新覆盖的其它字段。 */
+  fields?: Record<string, string>;
   configured: boolean;
   accounts: SiteCookieAccount[];
 }

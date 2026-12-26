@@ -16,11 +16,16 @@ const mockState = vi.hoisted(() => ({
   addPublic: vi.fn(),
   deletePublic: vi.fn(),
   deleteAccount: vi.fn(),
+  saveCredential: vi.fn(),
   showToast: vi.fn(),
   loginActions: [] as PluginLoginAction[],
   invokePluginAction: vi.fn(),
   fetchLoginActions: vi.fn(),
+  getSiteCredential: vi.fn(),
   invalidateQueries: vi.fn(),
+  clipboardWrite: vi.fn(),
+  fields: undefined as Record<string, string> | undefined,
+  legacyCookie: "",
 }));
 
 vi.mock("react-i18next", () => ({
@@ -52,9 +57,18 @@ vi.mock("@/hooks/useFavorites", () => ({
     mutateAsync: mockState.deleteAccount,
     isPending: false,
   }),
-  useSaveSiteCredential: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useSaveSiteCredential: () => ({
+    mutateAsync: mockState.saveCredential,
+    isPending: false,
+  }),
   useSiteCredential: () => ({
-    data: { site: "bilibili", cookie: "", configured: true, accounts: mockState.accounts },
+    data: {
+      site: "bilibili",
+      cookie: mockState.legacyCookie,
+      fields: mockState.fields,
+      configured: true,
+      accounts: mockState.accounts,
+    },
     isLoading: false,
   }),
 }));
@@ -96,7 +110,7 @@ vi.mock("@tanstack/react-query", () => ({
 
 
 vi.mock("@/api", () => ({
-  getSiteCredential: vi.fn(),
+  getSiteCredential: mockState.getSiteCredential,
 }));
 
 vi.mock("@/stores/toast-store", () => ({
@@ -169,11 +183,22 @@ beforeEach(() => {
   ];
   mockState.syncAccount.mockReset();
   mockState.addPublic.mockReset();
+  mockState.deletePublic.mockReset();
+  mockState.deleteAccount.mockReset();
+  mockState.saveCredential.mockReset();
   mockState.showToast.mockReset();
   mockState.invokePluginAction.mockReset();
   mockState.fetchLoginActions.mockReset();
+  mockState.getSiteCredential.mockReset();
   mockState.invalidateQueries.mockReset();
+  mockState.clipboardWrite.mockReset();
   mockState.loginActions = [];
+  mockState.fields = undefined;
+  mockState.legacyCookie = "";
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: mockState.clipboardWrite },
+  });
 });
 
 afterEach(() => {
@@ -470,5 +495,71 @@ describe("插件扫码登录动作（S1 通用登录动作）", () => {
     // 关闭后可再次拉起首动作
     fireEvent.click(screen.getByTestId("qr-login-bilibili"));
     await waitFor(() => expect(mockState.invokePluginAction).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("站点凭证 fields 字段表消费", () => {
+  beforeEach(() => {
+    mockState.accounts = [];
+  });
+
+  it("复制优先读 fields.cookie，不回退旧顶层 cookie", async () => {
+    mockState.fields = { cookie: "FIELD_COOKIE", extra: "keep-me" };
+    mockState.legacyCookie = "LEGACY_COOKIE";
+    mockState.getSiteCredential.mockResolvedValue({
+      site: "bilibili",
+      cookie: "LEGACY_COOKIE",
+      fields: { cookie: "FIELD_COOKIE", extra: "keep-me" },
+      configured: true,
+      accounts: [],
+    });
+
+    render(<FavoritesSourcesDialog open onOpenChange={() => {}} />);
+    fireEvent.click(screen.getByLabelText("actions.copy"));
+
+    await waitFor(() =>
+      expect(mockState.clipboardWrite).toHaveBeenCalledWith("FIELD_COOKIE"),
+    );
+    expect(mockState.clipboardWrite).not.toHaveBeenCalledWith("LEGACY_COOKIE");
+  });
+
+  it("响应没有 fields 时回退旧顶层 cookie", async () => {
+    mockState.legacyCookie = "LEGACY_COOKIE";
+    mockState.getSiteCredential.mockResolvedValue({
+      site: "bilibili",
+      cookie: "LEGACY_COOKIE",
+      configured: true,
+      accounts: [],
+    });
+
+    render(<FavoritesSourcesDialog open onOpenChange={() => {}} />);
+    fireEvent.click(screen.getByLabelText("actions.copy"));
+
+    await waitFor(() =>
+      expect(mockState.clipboardWrite).toHaveBeenCalledWith("LEGACY_COOKIE"),
+    );
+  });
+
+  it("保存 Cookie 只提交 cookie 字段，不回传其它字段（后端保留其余字段）", async () => {
+    mockState.saveCredential.mockResolvedValue({
+      site: "bilibili",
+      cookie: "NEW_COOKIE",
+      fields: { cookie: "NEW_COOKIE", extra: "keep-me" },
+      configured: true,
+      accounts: [],
+    });
+
+    render(<FavoritesSourcesDialog open onOpenChange={() => {}} />);
+    fireEvent.change(screen.getByLabelText("favorites.cookie_input_label"), {
+      target: { value: "NEW_COOKIE" },
+    });
+    fireEvent.click(screen.getByText("favorites.save_cookie"));
+
+    await waitFor(() =>
+      expect(mockState.saveCredential).toHaveBeenCalledWith({
+        site: "bilibili",
+        cookie: "NEW_COOKIE",
+      }),
+    );
   });
 });
