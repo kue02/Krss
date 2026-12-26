@@ -447,6 +447,10 @@ export type MarketPlugin = {
   hosts?: string[];
   /** 平台键（linux-amd64 / darwin-arm64 …）→ 下载信息 */
   platforms: Record<string, { url: string; sha256: string; size: number }>;
+  /** 插件构建所用 SDK 版本（缺省 = 旧插件，不校验）；后端安装时校验兼容性 */
+  sdkVersion?: string;
+  /** 插件要求的最低宿主版本（缺省 = 不限制）；后端安装时校验，低于当前宿主版本会拒绝 */
+  minHostVersion?: string;
   installed: boolean;
   installedVersion?: string;
   updateAvailable: boolean;

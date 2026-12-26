@@ -94,6 +94,10 @@ type pluginManifest struct {
 	// Title 插件卡片标题的可选文本引用（审查 P2-10）：`{"$t":"key"}` 或普通字符串。
 	// 缺省 ⇒ 前端回落 Name。同样以磁盘上的 plugin.json 为准。
 	Title json.RawMessage `json:"title,omitempty"`
+	// SDKVersion / MinHostVersion 兼容声明（plugin.json）：缺省 = 旧插件，不拦截；
+	// 显式声明后安装时由 checkPluginCompat 校验。
+	SDKVersion     string `json:"sdkVersion,omitempty"`
+	MinHostVersion string `json:"minHostVersion,omitempty"`
 }
 
 // PluginHostState 一个外部插件的运行时状态（排障 / 测试 / 未来 UI 用）。
@@ -995,6 +999,10 @@ func (h *PluginHost) InstallPackage(ctx context.Context, filename string, r io.R
 	}
 	if manifest.Transport != plugin.TransportHTTP {
 		return "", fmt.Errorf("%w：transport=%q 不支持（v1 只有 http）", ErrPluginPackageInvalid, manifest.Transport)
+	}
+	// 兼容校验：SDK 版本 / 最低宿主版本不满足直接拒收（字段缺省的旧插件放行）。
+	if err := checkPluginCompat(manifest.SDKVersion, manifest.MinHostVersion); err != nil {
+		return "", err
 	}
 	// 权限词校验：内部词 settings 允许（插件读写自身设置用，不是可授予能力）；其余必须在 SDK 词表内，
 	// 未知词直接拒收。磁盘上已有的存量插件走 readManifestLocked，不在这里拦，保持存量不动。

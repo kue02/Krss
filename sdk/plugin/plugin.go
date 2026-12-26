@@ -21,6 +21,12 @@ type Meta struct {
 	Name        string `json:"name"`        // "Bark 推送"
 	Description string `json:"description"` // 一句话说明这个插件干什么
 	Version     string `json:"version"`
+	// SDKVersion 插件构建所用 SDK 的语义版本（plugin.json 的 sdkVersion）。
+	// 缺省 = 声明该字段之前的旧插件，宿主不据此拦截（向后兼容）。
+	SDKVersion string `json:"sdkVersion,omitempty"`
+	// MinHostVersion 插件要求的最低宿主应用版本（plugin.json 的 minHostVersion）。
+	// 缺省 = 不限制；宿主版本低于它时安装/更新被拒绝并提示升级宿主。
+	MinHostVersion string `json:"minHostVersion,omitempty"`
 	Builtin     bool   `json:"builtin"` // true = 随二进制分发（不可卸载，只能停用）
 	// Transport 插件形态：builtin（编译进二进制）| http（外部进程，即装即用，55-7b）。
 	// 空值在 registry 输出侧兜底成 "builtin"（老内置插件不改自己的 Meta）。

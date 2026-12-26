@@ -1822,6 +1822,7 @@
     "uninstall_failed": "卸载失败：{{reason}}",
     "detail_open": "查看详情",
     "detail_homepage": "插件主页",
+    "detail_requires_host": "需要宿主 ≥ v{{version}}",
     "detail_readme": "说明",
     "detail_empty": "这个插件没有提供说明。",
     "bark": {

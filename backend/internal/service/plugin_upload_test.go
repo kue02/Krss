@@ -103,6 +103,29 @@ func TestInstallPackage_RejectsUnknownPermissionWord(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestInstallPackage_RejectsIncompatibleHostVersion(t *testing.T) {
+	svc, _ := newUploadTestService(t, t.TempDir())
+	// 声明的最低宿主版本高于当前宿主：直接拒收，不落盘。
+	payload := buildPluginZip(t, map[string]string{
+		"plugin.json": `{"id":"future-pack","name":"要新宿主","version":"0.1.0","transport":"http","entrypoint":"./future-pack","minHostVersion":"99.0.0"}`,
+		"future-pack": "#!/bin/sh\n",
+	})
+	_, err := svc.(packageInstaller).InstallPackage(context.Background(), "future.zip", bytes.NewReader(payload), int64(len(payload)))
+	require.ErrorIs(t, err, service.ErrPluginIncompatibleHost)
+	require.Contains(t, err.Error(), "99.0.0")
+}
+
+func TestInstallPackage_RejectsIncompatibleSDKVersion(t *testing.T) {
+	svc, _ := newUploadTestService(t, t.TempDir())
+	// 声明的 SDK 版本与宿主内置 SDK 对不上：直接拒收。
+	payload := buildPluginZip(t, map[string]string{
+		"plugin.json": `{"id":"sdk-pack","name":"新 SDK","version":"0.1.0","transport":"http","entrypoint":"./sdk-pack","sdkVersion":"1.0.0"}`,
+		"sdk-pack":   "#!/bin/sh\n",
+	})
+	_, err := svc.(packageInstaller).InstallPackage(context.Background(), "sdk.zip", bytes.NewReader(payload), int64(len(payload)))
+	require.ErrorIs(t, err, service.ErrPluginIncompatibleSDK)
+}
+
 func TestInstallPackage_RejectsPathTraversal(t *testing.T) {
 	svc, _ := newUploadTestService(t, t.TempDir())
 	payload := buildPluginZip(t, map[string]string{

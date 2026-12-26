@@ -1822,6 +1822,7 @@
     "uninstall_failed": "Uninstall failed: {{reason}}",
     "detail_open": "Details",
     "detail_homepage": "Plugin homepage",
+    "detail_requires_host": "Requires host ≥ v{{version}}",
     "detail_readme": "About",
     "detail_empty": "This plugin has no description.",
     "bark": {

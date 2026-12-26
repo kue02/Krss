@@ -100,6 +100,9 @@ func writeServiceError(c echo.Context, err error) error {
 	// 插件包上传：包结构/manifest 不合法回 400，同名已安装回 409（透出具体原因，用户能照着改）。
 	case errors.Is(err, service.ErrPluginPackageInvalid):
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
+	case errors.Is(err, service.ErrPluginIncompatibleSDK),
+		errors.Is(err, service.ErrPluginIncompatibleHost):
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginPackageExists):
 		return c.JSON(http.StatusConflict, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPluginMarketNotFound):

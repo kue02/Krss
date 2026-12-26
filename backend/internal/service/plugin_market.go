@@ -76,6 +76,10 @@ type MarketItem struct {
 	Installed        bool                      `json:"installed"`
 	InstalledVersion string                    `json:"installedVersion,omitempty"`
 	UpdateAvailable  bool                      `json:"updateAvailable"`
+	// SDKVersion / MinHostVersion 兼容声明（registry 索引 + 包内 manifest 同源）：
+	// 缺省 = 旧插件，不拦截；显式声明后安装/更新由 checkPluginCompat 校验。
+	SDKVersion     string `json:"sdkVersion,omitempty"`
+	MinHostVersion string `json:"minHostVersion,omitempty"`
 }
 
 // marketRegistry registry.json 顶层结构。
@@ -101,6 +105,9 @@ type marketItem struct {
 	Permissions []string                  `json:"permissions,omitempty"`
 	Network     *marketNetwork            `json:"network,omitempty"`
 	Platforms   map[string]MarketPlatform `json:"platforms"`
+	// SDKVersion / MinHostVersion 兼容声明，供宿主在安装/更新前校验（缺省 = 旧插件，放行）。
+	SDKVersion     string `json:"sdkVersion,omitempty"`
+	MinHostVersion string `json:"minHostVersion,omitempty"`
 }
 
 // marketNetwork registry 索引里可选声明的网络段（只取 hosts）。
@@ -144,20 +151,22 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 		// 这里单源取用时默认 official（它就是第一个源）。
 		tier := "official"
 		out = append(out, MarketItem{
-			ID:          it.ID,
-			Name:        it.Name,
-			Description: it.Description,
-			Version:     it.Version,
-			Author:      it.Author,
-			Icon:        it.Icon,
-			Homepage:    it.Homepage,
-			ReadmeURL:   it.ReadmeURL,
-			Readme:      it.Readme,
-			ReadmeHTML:  renderReadme(it.Readme),
-			Tier:        tier,
-			Permissions: it.Permissions,
-			Hosts:       marketHosts(it),
-			Platforms:   it.Platforms,
+			ID:             it.ID,
+			Name:           it.Name,
+			Description:    it.Description,
+			Version:        it.Version,
+			Author:         it.Author,
+			Icon:           it.Icon,
+			Homepage:       it.Homepage,
+			ReadmeURL:      it.ReadmeURL,
+			Readme:         it.Readme,
+			ReadmeHTML:     renderReadme(it.Readme),
+			Tier:           tier,
+			Permissions:    it.Permissions,
+			Hosts:          marketHosts(it),
+			Platforms:      it.Platforms,
+			SDKVersion:     it.SDKVersion,
+			MinHostVersion: it.MinHostVersion,
 		})
 	}
 	return out, nil
@@ -702,6 +711,10 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 	}
 	if version != "" && version != target.Version {
 		return nil, fmt.Errorf("%w: 源里没有版本 %s（最新 %s）", ErrPluginMarketNotFound, version, target.Version)
+	}
+	// 兼容校验：SDK 版本 / 最低宿主版本不满足就拦下，不下载、不落盘，给出明确提示。
+	if err := checkPluginCompat(target.SDKVersion, target.MinHostVersion); err != nil {
+		return nil, err
 	}
 	pf, ok := target.Platforms[platformKey()]
 	if !ok {
