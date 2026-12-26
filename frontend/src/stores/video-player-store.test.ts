@@ -600,6 +600,66 @@ describe("多条视频会话隔离（P0-2）", () => {
   });
 });
 
+describe("空闲态会话替换（N1/N2）", () => {
+  beforeEach(() => {
+    useVideoPlayerStore.getState().close();
+  });
+
+  it("空闲会话允许另一条条目挂载替换；活跃态仍拒绝顶替", () => {
+    // A 先挂载，未手动点播、未在播 → 空闲会话
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "idle-a" }), "social");
+
+    // B 挂载：空闲会话被替换，返回 0
+    const resume = useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "b" }), "social");
+    expect(resume).toBe(0);
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("b");
+
+    // B 手动点播并在播 → 活跃态
+    useVideoPlayerStore.getState().markManual("b");
+    useVideoPlayerStore.getState().reportPlay("b");
+    // C 挂载：活跃 B 不被顶掉
+    const blocked = useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "c" }), "social");
+    expect(blocked).toBe(0);
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("b");
+    expect(useVideoPlayerStore.getState().manual).toBe(true);
+    expect(useVideoPlayerStore.getState().playing).toBe(true);
+  });
+
+  it("浮起（floating）状态同样视为活跃，拒绝异条目顶替", () => {
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "a" }), "social");
+    useVideoPlayerStore.getState().markManual("a");
+    useVideoPlayerStore.getState().reportPlay("a");
+    useVideoPlayerStore.getState().reportTimeUpdate(9, 120, "a");
+    useVideoPlayerStore.getState().detachEmbed("a");
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "c" }), "social");
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("a");
+  });
+
+  it("详情打开（detailOpen）状态同样视为活跃，拒绝异条目顶替", () => {
+    useVideoPlayerStore
+      .getState()
+      .attachDetail(makeSession({ entryId: "a" }), "video");
+
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "c" }), "social");
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("a");
+    expect(useVideoPlayerStore.getState().detailOpen).toBe(true);
+  });
+});
+
 function makeEntry(overrides: Partial<Entry> = {}): Entry {
   return {
     id: "e9",

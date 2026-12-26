@@ -303,9 +303,15 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
   detachDetail: () => resolveDetach(get, set),
 
   attachEmbed: (session, view) => {
-    const existing = get().session;
-    // 另一条条目正在占用全局会话（在播 / 浮起）：不合并、不顶掉，本条只做本地展示。
-    if (existing && existing.entryId !== session.entryId) return 0;
+    const state = get();
+    const existing = state.session;
+    if (existing && existing.entryId !== session.entryId) {
+      // 另一条条目正处于活跃态（已手动点播 / 在播 / 浮起 / 详情打开）：不合并、不顶掉，
+      // 本条只做本地展示；空闲会话（未手动点播、未在播、未浮起、详情已关）允许新条目替换。
+      const active =
+        state.manual || state.playing || state.floating || state.detailOpen;
+      if (active) return 0;
+    }
     return attachSession(get, set, session, view, false, true);
   },
 

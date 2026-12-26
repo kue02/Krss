@@ -548,4 +548,118 @@ describe("ArticleVideo · Video.js 播放器（NextFlux 同款）", () => {
     },
     VIDEO_TEST_TIMEOUT,
   );
+
+  it(
+    "详情宿主点回：续播位置 >0 时自动续播到小窗进度（小窗交回详情）",
+    async () => {
+      const play = vi
+        .spyOn(HTMLMediaElement.prototype, "play")
+        .mockResolvedValue(undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+      // 先让该条目处于小窗接管态（floating），续播位置 15s。
+      useVideoPlayerStore.getState().close();
+      useVideoPlayerStore.getState().attachEmbed(
+        {
+          entryId: "av-detail",
+          feedId: "f1",
+          title: "正文视频",
+          feedTitle: "",
+          kind: "direct",
+          resumeAt: 0,
+        },
+        "article",
+      );
+      useVideoPlayerStore.getState().markManual("av-detail");
+      useVideoPlayerStore.getState().reportPlay("av-detail");
+      useVideoPlayerStore.getState().reportTimeUpdate(15, 120, "av-detail");
+      useVideoPlayerStore.getState().detachEmbed("av-detail");
+
+      const entry: Entry = {
+        id: "av-detail",
+        feedId: "f1",
+        title: "正文视频",
+        url: "https://example.com/v.mp4",
+        read: false,
+        starred: false,
+        muted: false,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      };
+      const host: EntryVideoHost = { entry, feed: null, view: "article", detail: true };
+
+      const { container } = render(
+        <EntryVideoContext.Provider value={host}>
+          <ArticleVideo src="https://example.com/v.mp4" />
+        </EntryVideoContext.Provider>,
+      );
+      const video = await waitForVideo(container);
+
+      // 详情宿主：有续播位置即自动起播
+      await waitFor(() => expect(play).toHaveBeenCalled());
+      Object.defineProperty(video, "duration", {
+        configurable: true,
+        get: () => 120,
+      });
+      act(() => {
+        video.dispatchEvent(new Event("loadedmetadata"));
+      });
+      expect(video.currentTime).toBeCloseTo(15, 1);
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+
+  it(
+    "列表宿主：即使有续播位置也不做无手势自动播放",
+    async () => {
+      const play = vi
+        .spyOn(HTMLMediaElement.prototype, "play")
+        .mockResolvedValue(undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+      useVideoPlayerStore.getState().close();
+      useVideoPlayerStore.getState().attachEmbed(
+        {
+          entryId: "av-list",
+          feedId: "f1",
+          title: "正文视频",
+          feedTitle: "",
+          kind: "direct",
+          resumeAt: 0,
+        },
+        "article",
+      );
+      useVideoPlayerStore.getState().markManual("av-list");
+      useVideoPlayerStore.getState().reportPlay("av-list");
+      useVideoPlayerStore.getState().reportTimeUpdate(15, 120, "av-list");
+      useVideoPlayerStore.getState().detachEmbed("av-list");
+
+      const entry: Entry = {
+        id: "av-list",
+        feedId: "f1",
+        title: "正文视频",
+        url: "https://example.com/v.mp4",
+        read: false,
+        starred: false,
+        muted: false,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      };
+      // 列表宿主：不显式传 detail（缺省 false），即使有续播位置也不自动起播。
+      const host: EntryVideoHost = { entry, feed: null, view: "article" };
+
+      const { container } = render(
+        <EntryVideoContext.Provider value={host}>
+          <ArticleVideo src="https://example.com/v.mp4" />
+        </EntryVideoContext.Provider>,
+      );
+      await waitForVideo(container);
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      });
+      expect(play).not.toHaveBeenCalled();
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
 });

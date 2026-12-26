@@ -5,6 +5,21 @@ const requestMock = vi.fn();
 
 vi.mock("@/api", () => ({
   request: (...args: unknown[]) => requestMock(...args),
+  updateEntryReadStatus: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@/hooks/useEntries", () => ({
+  patchEntriesReadStatus: vi.fn(),
+}));
+vi.mock("@/components/entry-list/deferred-removal", () => ({
+  deferUnreadRemovals: vi.fn(),
+  patchDeferredEntry: vi.fn(),
+}));
+vi.mock("@/hooks/useEntryFeedback", () => ({
+  markReadCompleteOnce: vi.fn(),
+}));
+vi.mock("@/hooks/useUISettings", () => ({
+  getUISettings: () => ({}),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -20,6 +35,37 @@ vi.mock("@/components/ui/article-video", () => ({
 }));
 
 import { BiliNativePlayer } from "@/components/video/BiliNativePlayer";
+import { useVideoPlayerStore } from "@/stores/video-player-store";
+import {
+  EntryVideoContext,
+  type EntryVideoHost,
+} from "@/components/ui/entry-video-context";
+import type { Entry } from "@/types/api";
+
+function makeEntry(id: string): Entry {
+  return {
+    id,
+    feedId: "f1",
+    title: "B 站视频",
+    url: "https://www.bilibili.com/video/" + id,
+    read: false,
+    starred: false,
+    muted: false,
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+  };
+}
+
+function renderBili(
+  props: React.ComponentProps<typeof BiliNativePlayer>,
+  host?: EntryVideoHost | null,
+) {
+  return render(
+    <EntryVideoContext.Provider value={host ?? null}>
+      <BiliNativePlayer {...props} />
+    </EntryVideoContext.Provider>,
+  );
+}
 
 const baseResponse = {
   url: "https://cdn.example.com/v.mp4",
@@ -39,6 +85,7 @@ describe("BiliNativePlayer", () => {
   beforeEach(() => {
     requestMock.mockReset();
     articleVideoProps = {};
+    useVideoPlayerStore.getState().close();
     try {
       window.sessionStorage.clear();
     } catch {
@@ -146,12 +193,27 @@ describe("BiliNativePlayer", () => {
         cookieUsed: true,
       });
 
-    render(
-      <BiliNativePlayer
-        entryUrl="https://www.bilibili.com/video/BVDASH/"
-        feedId="2"
-        onDashResolved={onDashResolved}
-      />,
+    const host: EntryVideoHost = { entry: makeEntry("bv-dash-1"), feed: null, view: "article" };
+    // 预登记本条会话（ArticleVideo 宿主 hook 在本测试里被 mock，由这里模拟归属方）。
+    useVideoPlayerStore.getState().attachEmbed(
+      {
+        entryId: "bv-dash-1",
+        feedId: "f1",
+        title: "B 站视频",
+        feedTitle: "",
+        kind: "direct",
+        resumeAt: 0,
+      },
+      "article",
+    );
+
+    renderBili(
+      {
+        entryUrl: "https://www.bilibili.com/video/BVDASH/",
+        feedId: 2,
+        onDashResolved,
+      },
+      host,
     );
 
     await waitFor(() => expect(requestMock).toHaveBeenCalledTimes(2));
@@ -160,6 +222,90 @@ describe("BiliNativePlayer", () => {
       "<MPD><BaseURL>https://cdn.example.com/</BaseURL></MPD>",
     );
     expect(articleVideoProps.dash).toBe(true);
+    // setDash / reportKind 写入本条会话
+    const state = useVideoPlayerStore.getState();
+    expect(state.session?.entryId).toBe("bv-dash-1");
+    expect(state.session?.mpd).toBe(
+      "<MPD><BaseURL>https://cdn.example.com/</BaseURL></MPD>",
+    );
+    expect(state.session?.kind).toBe("bili-dash");
+  });
+
+  it("setDash / reportKind 按 entryId 门控：非本条会话的写入被忽略", async () => {
+    requestMock
+      .mockResolvedValueOnce({
+        ...baseResponse,
+        cookieUsed: true,
+        options: [
+          { qn: 112, label: "1080P" },
+          { qn: 64, label: "720P" },
+        ],
+      })
+      .mockResolvedValueOnce({
+        mpd: "<MPD><BaseURL>https://cdn.example.com/</BaseURL></MPD>",
+        quality: 112,
+        qualityLabel: "1080P",
+        options: [
+          { qn: 112, label: "1080P" },
+          { qn: 64, label: "720P" },
+        ],
+        cookieUsed: true,
+      });
+
+    // 全局会话归属另一条目 other-1
+    useVideoPlayerStore.getState().attachEmbed(
+      {
+        entryId: "other-1",
+        feedId: "f1",
+        title: "另一条",
+        feedTitle: "",
+        kind: "direct",
+        resumeAt: 0,
+      },
+      "article",
+    );
+    const host: EntryVideoHost = { entry: makeEntry("bv-2"), feed: null, view: "article" };
+
+    renderBili(
+      { entryUrl: "https://www.bilibili.com/video/BVGATE/", feedId: 2 },
+      host,
+    );
+
+    await waitFor(() => expect(requestMock).toHaveBeenCalledTimes(2));
+    const state = useVideoPlayerStore.getState();
+    expect(state.session?.entryId).toBe("other-1");
+    expect(state.session?.mpd).toBeUndefined();
+    expect(state.session?.kind).toBe("direct");
+  });
+
+  it("渐进式源：reportKind 上报 bili-progressive；onSourceResolved 透传给内层播放器", async () => {
+    const onSourceResolved = vi.fn();
+    requestMock.mockResolvedValue({ ...baseResponse });
+    const host: EntryVideoHost = { entry: makeEntry("bv-prog-1"), feed: null, view: "article" };
+    useVideoPlayerStore.getState().attachEmbed(
+      {
+        entryId: "bv-prog-1",
+        feedId: "f1",
+        title: "B 站视频",
+        feedTitle: "",
+        kind: "direct",
+        resumeAt: 0,
+      },
+      "article",
+    );
+
+    renderBili(
+      {
+        entryUrl: "https://www.bilibili.com/video/BVPROG/",
+        feedId: 2,
+        onSourceResolved,
+      },
+      host,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("article-video")).toBeTruthy());
+    expect(useVideoPlayerStore.getState().session?.kind).toBe("bili-progressive");
+    expect(articleVideoProps.onSourceResolved).toBe(onSourceResolved);
   });
 
   it("首次挂载保留传入的续播位置与自动起播（小窗合并回详情交接）", async () => {

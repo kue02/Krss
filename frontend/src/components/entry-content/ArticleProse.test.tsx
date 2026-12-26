@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import { useRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ArticleProse } from "./ArticleProse";
 import {
@@ -6,6 +7,8 @@ import {
   useEntryVideoHost,
   type EntryVideoHost,
 } from "@/components/ui/entry-video-context";
+import { useEmbeddedVideoHost } from "@/components/video/use-embedded-video-host";
+import { useVideoPlayerStore } from "@/stores/video-player-store";
 import type { Entry } from "@/types/api";
 
 vi.mock("react-i18next", () => ({
@@ -18,6 +21,21 @@ vi.mock("@/hooks/useCodeHighlight", () => ({
 
 vi.mock("@/hooks/useUISettings", () => ({
   useUISettingKey: () => [],
+  getUISettings: () => ({}),
+}));
+
+vi.mock("@/api", () => ({
+  updateEntryReadStatus: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/hooks/useEntries", () => ({
+  patchEntriesReadStatus: vi.fn(),
+}));
+vi.mock("@/components/entry-list/deferred-removal", () => ({
+  deferUnreadRemovals: vi.fn(),
+  patchDeferredEntry: vi.fn(),
+}));
+vi.mock("@/hooks/useEntryFeedback", () => ({
+  markReadCompleteOnce: vi.fn(),
 }));
 
 const capturedHosts: (EntryVideoHost | null)[] = [];
@@ -25,8 +43,12 @@ const capturedHosts: (EntryVideoHost | null)[] = [];
 vi.mock("@/components/ui/article-video", () => ({
   ArticleVideo: (props: { src?: string }) => {
     // 记录 ArticleVideo 实际读到的宿主 Context，验证 ArticleProse 没有把外层覆写成 null。
-    capturedHosts.push(useEntryVideoHost());
-    return <div data-slot="test-article-video">{props.src}</div>;
+    const host = useEntryVideoHost();
+    capturedHosts.push(host);
+    // 走真实的内嵌宿主 hook，验证 Provider→ArticleProse→ArticleVideo 链路登记进 store。
+    const ref = useRef<HTMLDivElement | null>(null);
+    useEmbeddedVideoHost({ host, kind: "direct", src: props.src, containerRef: ref });
+    return <div ref={ref} data-slot="test-article-video">{props.src}</div>;
   },
 }));
 
@@ -107,5 +129,20 @@ describe("ArticleProse · 视频宿主 Context 透传（P1-1）", () => {
       </EntryVideoContext.Provider>,
     );
     expect(capturedHosts.at(-1)).toBeNull();
+  });
+
+  it("Provider→ArticleProse→ArticleVideo 端到端登记 store 会话", () => {
+    useVideoPlayerStore.getState().close();
+    capturedHosts.length = 0;
+    const host = makeHost();
+    render(
+      <EntryVideoContext.Provider value={host}>
+        <ArticleProse content="" articleUrl="https://cdn.example.com/a/b.mp4" />
+      </EntryVideoContext.Provider>,
+    );
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("e-prose-1");
+    expect(useVideoPlayerStore.getState().session?.returnHref).toContain(
+      "/all/e-prose-1",
+    );
   });
 });

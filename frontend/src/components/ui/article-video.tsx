@@ -170,9 +170,11 @@ export function ArticleVideo({
   // 小窗交回宿主续播：优先用 store 记录的位置，其次外层传入的 startTime。
   const resumeAt = hostBinding.resumeAt;
   const effectiveStartTime = resumeAt > 0 ? resumeAt : startTime;
-  // 自动播放只跟随显式 autoPlay：续播位置（resumeAt）不强制起播，避免滚回曾播条目
-  // 无手势自动续播被浏览器策略拦截后状态错乱。
-  const effectiveAutoPlay = autoPlay;
+  // 自动播放只跟随显式 autoPlay；续播位置（resumeAt）不强制起播。
+  // 例外：详情宿主（第三栏正文 / 社交详情，非列表卡片）从小窗点回时，定位到记录进度并
+  // 自动续播；列表宿主即使有续播位置也不做无手势自动播放。
+  const effectiveAutoPlay =
+    autoPlay || (resumeAt > 0 && host?.detail === true);
 
   const handlePlay: ReactEventHandler<HTMLVideoElement> = (event) => {
     if (storeHost) useVideoPlayerStore.getState().reportPlay(hostEntryId);

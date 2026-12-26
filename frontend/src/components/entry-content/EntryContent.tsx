@@ -500,6 +500,7 @@ export function EntryContent({
         entry,
         feed: feeds.find((f) => f.id === entry.feedId) ?? null,
         view: (readDecisionView ?? contentType ?? "article") as ListViewType,
+        detail: !embedded,
       }
     : null;
 

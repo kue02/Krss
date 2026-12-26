@@ -18,6 +18,12 @@ export interface EntryVideoHost {
   view?: ListViewType;
   /** 小窗点回时的导航地址；缺省由 store 按当前路由兜底 */
   returnHref?: string;
+  /**
+   * 是否为「详情宿主」（第三栏正文 / 社交详情 EntryContent，非列表卡片）。
+   * 详情宿主从小窗点回时，内嵌视频续播到记录进度并自动起播；列表宿主即使有续播位置
+   * 也不做无手势自动播放。
+   */
+  detail?: boolean;
 }
 
 export const EntryVideoContext = createContext<EntryVideoHost | null>(null);

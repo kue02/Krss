@@ -5,6 +5,7 @@ import {
   type VideoSourceKind,
 } from "@/stores/video-player-store";
 import type { EntryVideoHost } from "@/components/ui/entry-video-context";
+import { useVideoScrollRoot } from "@/components/ui/video-scroll-root-context";
 
 /**
  * 判断元素祖先链上是否有被隐藏的容器（`inert` / `aria-hidden="true"`）。
@@ -48,12 +49,24 @@ interface UseEmbeddedVideoHostOptions {
   containerRef: RefObject<HTMLDivElement | null>;
 }
 
+/** 该会话状态是否属于「活跃态」：另一条处于活跃态时不允许顶替。 */
+function isSessionActive(state: {
+  manual: boolean;
+  playing: boolean;
+  floating: boolean;
+  detailOpen: boolean;
+}): boolean {
+  return state.manual || state.playing || state.floating || state.detailOpen;
+}
+
 /**
  * 非视频视图内嵌播放器的小窗接入：
  *
  * - 挂载时把条目描述登记进全局视频 store（`attachEmbed`），卸载 / 条目被切走时
  *   `detachEmbed`（符合口径升起小窗，否则清空会话）；会话与事件全部按 entryId 作用域化，
  *   同视图多条视频互不顶掉；
+ * - 另一条活跃占用全局会话时本条不顶掉；会话空闲 / 释放后本 hook 订阅状态补登记，
+ *   本地首次点播再做一次懒登记兜底；
  * - IntersectionObserver 观察容器：滚出可视范围且符合口径时 `floatEmbed` 升起小窗；
  * - 小窗接管本条目时暂停内嵌 `<video>`，避免双声；
  * - 返回挂载时的续播位置（小窗交回宿主续播用）。
@@ -70,12 +83,17 @@ export function useEmbeddedVideoHost({
 }: UseEmbeddedVideoHostOptions) {
   const sessionId = useVideoPlayerStore((s) => s.session?.entryId ?? null);
   const floating = useVideoPlayerStore((s) => s.floating);
+  const manual = useVideoPlayerStore((s) => s.manual);
+  const playing = useVideoPlayerStore((s) => s.playing);
+  const scrollRoot = useVideoScrollRoot();
 
   const entryId = host?.entry.id ?? null;
   const hostRef = useRef(host);
   hostRef.current = host;
 
   const isSelf = entryId !== null && entryId === sessionId;
+  /** 上一轮是否被另一条活跃会话挡住（只有被挡过才在会话释放后补登记，避免关闭后复活）。 */
+  const blockedRef = useRef(false);
 
   // 续播位置：挂载时读一次（合并回宿主后 resumeFor 不再提供位置）。
   const resumeAt = useMemo(
@@ -83,12 +101,10 @@ export function useEmbeddedVideoHost({
     [entryId],
   );
 
-  // 挂载登记 / 卸载注销。登记只跟 entryId 走：地址（带 token 的代理 URL）轮换、
-  // poster / referer 变化不触发 detach → attach 抖动；新地址走 setSource 回填。
-  useEffect(() => {
+  const buildSession = () => {
     const current = hostRef.current;
-    if (!current || !entryId) return;
-    const session = buildVideoSession({
+    if (!current) return null;
+    return buildVideoSession({
       entry: current.entry,
       feed: current.feed,
       kind,
@@ -98,12 +114,74 @@ export function useEmbeddedVideoHost({
       resumeAt,
       returnHref: current.returnHref,
     });
-    useVideoPlayerStore.getState().attachEmbed(session, current.view ?? "article");
+  };
+
+  const attachToStore = () => {
+    const sessionDesc = buildSession();
+    if (!sessionDesc) return;
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(sessionDesc, hostRef.current?.view ?? "article");
+  };
+
+  // 挂载登记 / 卸载注销。条目切换时注销旧条目；会话释放后的补登记由下面的 effect 兜底。
+  // 地址（带 token 的代理 URL）轮换、poster / referer 变化不触发 detach → attach 抖动；
+  // 新地址走 setSource 回填。
+  useEffect(() => {
+    if (!entryId) return;
+    blockedRef.current = false;
+    attachToStore();
     return () => {
       useVideoPlayerStore.getState().detachEmbed(entryId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entryId]);
+
+  // 会话释放后补登记：之前被另一条活跃会话挡住的，等会话空闲 / 清空后补 attach；
+  // 自身已是归属方不动作。未被挡过的宿主不在此复活会话（关闭小窗后由挂载 effect 负责）。
+  useEffect(() => {
+    if (!entryId || isSelf) return;
+    const state = useVideoPlayerStore.getState();
+    const existing = state.session;
+    if (existing && existing.entryId !== entryId && isSessionActive(state)) {
+      blockedRef.current = true;
+      return;
+    }
+    if (blockedRef.current) {
+      blockedRef.current = false;
+      attachToStore();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entryId, sessionId, floating, manual, playing]);
+
+  // 首次点播懒登记兜底：本地 `<video>` 起播时若仍未登记，补一次 attach（覆盖会话一直
+  // 被另一条活跃占用、状态订阅尚未重试到的窄窗口）。视频节点晚到（Suspense 异步挂载）
+  // 时跟随容器子树变化补上监听。
+  useEffect(() => {
+    if (!entryId || isSelf) return;
+    const container = containerRef.current;
+    if (!container) return;
+
+    const ensure = () => attachToStore();
+    let video = container.querySelector("video");
+    video?.addEventListener("play", ensure);
+
+    const watcher = new MutationObserver(() => {
+      const next = container.querySelector("video");
+      if (next && next !== video) {
+        video?.removeEventListener("play", ensure);
+        video = next;
+        video.addEventListener("play", ensure);
+      }
+    });
+    watcher.observe(container, { childList: true, subtree: true });
+
+    return () => {
+      watcher.disconnect();
+      video?.removeEventListener("play", ensure);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entryId, isSelf, containerRef]);
 
   // 媒体地址回填：代理 URL 带登录 token，轮换后 proxiedSrc 变化，把新地址补进会话。
   useEffect(() => {
@@ -112,43 +190,64 @@ export function useEmbeddedVideoHost({
   }, [src, isSelf, entryId]);
 
   // 滚出可视范围 → 升起小窗；卸载 / 切走由 cleanup 的 detachEmbed 兜底。
+  // 容器节点晚到（Suspense / 异步渲染）时挂一个 body 级观察器，节点出现后重挂 IO。
   useEffect(() => {
     if (!entryId) return;
-    const node = containerRef.current;
-    if (!node) return;
     if (typeof IntersectionObserver === "undefined") return;
 
-    const checkHiddenAncestor = () => {
-      if (ancestorIsHidden(node)) {
-        useVideoPlayerStore.getState().floatEmbed(entryId);
-      }
+    let observer: IntersectionObserver | null = null;
+    let attrObserver: MutationObserver | null = null;
+    let nodeWatcher: MutationObserver | null = null;
+
+    const attach = (node: HTMLElement) => {
+      // 列表真实滚容器优先（scrollSurface.getIntersectionRoot），否则回退最近滚动祖先。
+      const contextRoot = scrollRoot?.getIntersectionRoot() ?? null;
+      const root = contextRoot ?? findScrollableAncestor(node);
+      observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) {
+              useVideoPlayerStore.getState().floatEmbed(entryId);
+            }
+          }
+        },
+        { root, rootMargin: "0px" },
+      );
+      observer.observe(node);
+
+      // 移动端详情滑出后延迟卸载：期间祖先被标 inert / aria-hidden，补一次判定。
+      attrObserver = new MutationObserver(() => {
+        if (ancestorIsHidden(node)) {
+          useVideoPlayerStore.getState().floatEmbed(entryId);
+        }
+      });
+      attrObserver.observe(node.ownerDocument.body, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["inert", "aria-hidden"],
+      });
     };
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) {
-            useVideoPlayerStore.getState().floatEmbed(entryId);
-          }
+    const current = containerRef.current;
+    if (current) {
+      attach(current);
+    } else {
+      nodeWatcher = new MutationObserver(() => {
+        const node = containerRef.current;
+        if (node) {
+          attach(node);
+          nodeWatcher?.disconnect();
         }
-      },
-      { root: findScrollableAncestor(node), rootMargin: "0px" },
-    );
-    observer.observe(node);
-
-    // 移动端详情滑出后延迟卸载：期间祖先被标 inert / aria-hidden，补一次判定。
-    const attrObserver = new MutationObserver(checkHiddenAncestor);
-    attrObserver.observe(node.ownerDocument.body, {
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["inert", "aria-hidden"],
-    });
+      });
+      nodeWatcher.observe(document.body, { childList: true, subtree: true });
+    }
 
     return () => {
-      observer.disconnect();
-      attrObserver.disconnect();
+      observer?.disconnect();
+      attrObserver?.disconnect();
+      nodeWatcher?.disconnect();
     };
-  }, [entryId, containerRef]);
+  }, [entryId, containerRef, scrollRoot]);
 
   // 小窗接管本条目时暂停内嵌播放器，避免双声。
   useEffect(() => {

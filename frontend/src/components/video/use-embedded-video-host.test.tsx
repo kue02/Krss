@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { act, render, cleanup } from "@testing-library/react";
 import { useEmbeddedVideoHost } from "./use-embedded-video-host";
 import {
@@ -7,6 +7,7 @@ import {
   type VideoSourceKind,
 } from "@/stores/video-player-store";
 import type { EntryVideoHost } from "@/components/ui/entry-video-context";
+import { VideoScrollRootContext } from "@/components/ui/video-scroll-root-context";
 import type { Entry } from "@/types/api";
 
 vi.mock("@/api", () => ({
@@ -85,6 +86,9 @@ function stubIntersectionObserver() {
     lastRoot() {
       return roots[roots.length - 1] ?? null;
     },
+    observedTargets() {
+      return [...observed];
+    },
   };
 }
 
@@ -137,6 +141,24 @@ function TwoHosts({
         <video src="/api/b.mp4" />
       </div>
     </div>
+  );
+}
+
+/** 容器节点晚到：先渲染空节点，下一帧再挂上真实容器，验证 IO 出现后重挂。 */
+function LateNodeHarness({ host }: { host: EntryVideoHost | null }) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [show, setShow] = useState(false);
+  useEmbeddedVideoHost({ host, kind: "direct", src: "/api/v.mp4", containerRef });
+  useEffect(() => {
+    const timer = setTimeout(() => setShow(true), 0);
+    return () => clearTimeout(timer);
+  }, []);
+  return show ? (
+    <div ref={containerRef}>
+      <video src="/api/v.mp4" />
+    </div>
+  ) : (
+    <div />
   );
 }
 
@@ -285,5 +307,88 @@ describe("useEmbeddedVideoHost 内嵌视频小窗接入", () => {
     const io2 = stubIntersectionObserver();
     render(<Harness host={makeHost()} />);
     expect(io2.lastRoot()).toBeNull();
+  });
+
+  it("S1：A 空闲挂载后 B 挂载替换；点播 B 滚出 → 小窗跟 B、暂停 B 无双声", () => {
+    const io = stubIntersectionObserver();
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause");
+    const aHost = makeHost({ entry: makeEntry({ id: "host-a" }) });
+    const bHost = makeHost({ entry: makeEntry({ id: "host-b" }) });
+    const { rerender } = render(<TwoHosts aHost={aHost} bHost={null} />);
+    // A 未点播、未在播：空闲会话
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("host-a");
+
+    // B 挂载：空闲 A 被替换
+    rerender(<TwoHosts aHost={aHost} bHost={bHost} />);
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("host-b");
+
+    // 点播 B
+    act(() => {
+      useVideoPlayerStore.getState().markManual("host-b");
+      useVideoPlayerStore.getState().reportPlay("host-b");
+      useVideoPlayerStore.getState().reportTimeUpdate(12, 120, "host-b");
+    });
+    act(() => io.trigger(false));
+
+    const state = useVideoPlayerStore.getState();
+    expect(state.floating).toBe(true);
+    expect(state.session?.entryId).toBe("host-b");
+    expect(state.session?.resumeAt).toBeCloseTo(12);
+    // 小窗接管时暂停内嵌 B，避免双声
+    expect(pauseSpy).toHaveBeenCalled();
+  });
+
+  it("S2：A 活跃占用期间 B 不登记；A 会话释放后 B 补登记接管", () => {
+    const io = stubIntersectionObserver();
+    const aHost = makeHost({ entry: makeEntry({ id: "host-a" }) });
+    const bHost = makeHost({ entry: makeEntry({ id: "host-b" }) });
+    const { rerender } = render(<TwoHosts aHost={aHost} bHost={null} />);
+    act(() => {
+      useVideoPlayerStore.getState().markManual("host-a");
+      useVideoPlayerStore.getState().reportPlay("host-a");
+    });
+
+    // B 挂载：活跃 A 顶不掉，B 未登记
+    rerender(<TwoHosts aHost={aHost} bHost={bHost} />);
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("host-a");
+
+    // A 小窗关闭 / 会话清空 → B 的重试登记生效
+    act(() => useVideoPlayerStore.getState().close());
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("host-b");
+    void io;
+  });
+
+  it("N3：容器节点晚到时 IO 在节点出现后重挂观察", async () => {
+    const io = stubIntersectionObserver();
+    render(<LateNodeHarness host={makeHost()} />);
+    // 节点尚未挂载：IO 未观察任何目标
+    expect(io.observedTargets()).toHaveLength(0);
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(io.observedTargets()).toHaveLength(1);
+  });
+
+  it("N4：列表 Context 提供的滚动根优先于 walk-up 祖先兜底", () => {
+    const io = stubIntersectionObserver();
+    const scrollable = document.createElement("div");
+    scrollable.style.overflowY = "auto";
+    const providedRoot = document.createElement("div");
+    scrollable.appendChild(providedRoot);
+    document.body.appendChild(scrollable);
+
+    render(
+      <VideoScrollRootContext.Provider
+        value={{ getIntersectionRoot: () => providedRoot }}
+      >
+        <Harness host={makeHost()} />
+      </VideoScrollRootContext.Provider>,
+      { container: scrollable },
+    );
+    // 真实滚动容器由 Context 给出，不走 walk-up 找到的 scrollable
+    expect(io.lastRoot()).toBe(providedRoot);
+    cleanup();
+    scrollable.remove();
   });
 });
