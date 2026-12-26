@@ -49,6 +49,8 @@ interface PodcastListProps {
   unreadOnly: boolean;
   onToggleUnreadOnly: () => void;
   onMarkAllRead: () => void;
+  /** 第二栏顶栏的星标切换（与第一栏「星标」入口同义） */
+  onToggleStarred?: () => void;
   selectedEntryId?: string | null;
   onSelectEntry: (entryId: string | null) => void;
   isMobile?: boolean;
@@ -73,6 +75,7 @@ export function PodcastList({
   unreadOnly,
   onToggleUnreadOnly,
   onMarkAllRead,
+  onToggleStarred,
   onSelectEntry,
   isMobile,
   isActive = true,
@@ -310,6 +313,8 @@ export function PodcastList({
             feedJumpBackHref ? onBackFromFeedJump : undefined
           }
           unreadCount={unreadCount}
+          starredActive={selection.type === "starred"}
+          onToggleStarred={onToggleStarred}
           unreadOnly={unreadOnly}
           onToggleUnreadOnly={onToggleUnreadOnly}
           onMarkAllRead={onMarkAllRead}

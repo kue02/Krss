@@ -8,6 +8,7 @@ import {
   LayoutGrid,
   LayoutList,
   MoreHorizontal,
+  Star,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { RefreshStatus } from "@/api";
@@ -58,7 +59,7 @@ interface EntryListHeaderProps {
   title: string;
   /** 标题旁的问号说明（推荐视图：画像/判定状态动态文案；空字符串时不渲染） */
   titleHint?: string;
-  /** 标题下的一行说明（如「已静音」视图的解释）；有它时不再显示未读计数 */
+  /** 标题下的一行说明（如「已静音」视图的解释） */
   subtitle?: string;
   unreadCount: number;
   unreadOnly: boolean;
@@ -94,6 +95,13 @@ interface EntryListHeaderProps {
    */
   starredViewOnly?: boolean;
   onToggleStarredViewOnly?: () => void;
+  /** 第二栏「星标」按钮的选中态（当前是否在星标视图） */
+  starredActive?: boolean;
+  /**
+   * 切换星标视图：在第二栏已读/未读切换的右侧加一颗星标按钮。
+   * 不传则不渲染（其它复用本组件的视图不受影响）。
+   */
+  onToggleStarred?: () => void;
   isRefreshing?: boolean;
   /** 本次刷新待刷新的源总数 */
   refreshTotal?: number;
@@ -178,6 +186,8 @@ export function EntryListHeader({
   onForceRefresh,
   starredViewOnly,
   onToggleStarredViewOnly,
+  starredActive = false,
+  onToggleStarred,
   isRefreshing = false,
   refreshTotal = 0,
   refreshCompleted = 0,
@@ -267,6 +277,21 @@ export function EntryListHeader({
   const secondaryMarkLabel = markPrimaryIsAll
     ? t("entry.mark_visible_above_read")
     : t("entry.mark_all_read");
+  /* 未读数随按钮显示：桌面端顶栏不再单独占一行「xx 条未读」，
+     读屏/悬浮提示把动作与未读条数一起说清楚 */
+  const primaryMarkTitleWithCount = t(
+    markPrimaryIsAll
+      ? "entry.mark_all_read_count"
+      : "entry.mark_visible_above_read_count",
+    { count: unreadCount },
+  );
+  const markReadButtonClass =
+    "group flex h-8 shrink-0 items-center gap-1 rounded-full px-2 text-foreground transition-colors duration-200 hover:bg-item-hover active:scale-95";
+  const markReadCount = (
+    <span className="text-xs font-medium leading-none tabular-nums text-muted-foreground transition-colors duration-200 group-hover:text-foreground">
+      {unreadCount}
+    </span>
+  );
 
   if (isMobile) {
     return (
@@ -579,13 +604,7 @@ export function EntryListHeader({
             <span className="block truncate text-xs text-muted-foreground">
               {subtitle}
             </span>
-          ) : (
-            unreadCount > 0 && (
-              <span className="block truncate text-xs text-muted-foreground">
-                {t("entry.unread_count", { count: unreadCount })}
-              </span>
-            )
-          )}
+          ) : null}
         </div>
         {/* 28-1 / 28-6（用户：「把它放在右侧，右侧就是文字的右侧…不是右侧三个按钮的位置」）：
             展示方式切换按钮，紧跟在标题文字右边；图标表达「点下去会变成什么」。
@@ -673,6 +692,48 @@ export function EntryListHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5">
+        {unreadCount > 0 &&
+          (onMarkAboveVisibleRead ? (
+            <ContextMenu>
+              <ContextMenuTrigger asChild>
+                <button
+                  type="button"
+                  onClick={primaryMarkAction}
+                  title={primaryMarkTitleWithCount}
+                  aria-label={primaryMarkTitleWithCount}
+                  className={markReadButtonClass}
+                >
+                  {markPrimaryIsAll ? (
+                    <CheckCircleIcon className="size-4 shrink-0" />
+                  ) : (
+                    <MarkAboveReadIcon className="size-4 shrink-0" />
+                  )}
+                  {markReadCount}
+                </button>
+              </ContextMenuTrigger>
+              <ContextMenuContent>
+                <ContextMenuItem onClick={secondaryMarkAction}>
+                  {markPrimaryIsAll ? (
+                    <MarkAboveReadIcon className="size-4 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <CheckCircleIcon className="size-4 shrink-0 text-muted-foreground" />
+                  )}
+                  {secondaryMarkLabel}
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
+          ) : (
+            <button
+              type="button"
+              onClick={onMarkAllRead}
+              title={primaryMarkTitleWithCount}
+              aria-label={primaryMarkTitleWithCount}
+              className={markReadButtonClass}
+            >
+              <CheckCircleIcon className="size-4 shrink-0" />
+              {markReadCount}
+            </button>
+          ))}
         {onRefresh && (
           <RefreshTooltip status={refreshStatus}>
           <ContextMenu>
@@ -721,6 +782,36 @@ export function EntryListHeader({
             )}
           </button>
         ) : null}
+        {onToggleStarred && (
+          /* 第二栏的「星标」入口：与第一栏那颗星标同义，放在已读/未读切换后面。
+             点击切到星标视图，再点一次回到进入前的视图；选中态沿用正文工具栏的琥珀星标。 */
+          <button
+            type="button"
+            onClick={onToggleStarred}
+            aria-label={
+              starredActive ? t("entry.exit_starred") : t("entry.view_starred")
+            }
+            aria-pressed={starredActive}
+            title={
+              starredActive ? t("entry.exit_starred") : t("entry.view_starred")
+            }
+            data-active={starredActive ? "true" : "false"}
+            className={cn(
+              "flex size-8 shrink-0 items-center justify-center rounded-full transition-colors duration-200 hover:bg-item-hover active:scale-95",
+              starredActive
+                ? "text-amber-500 hover:bg-amber-500/10"
+                : "text-foreground",
+            )}
+          >
+            <Star
+              className={cn(
+                "size-4",
+                starredActive && "fill-current",
+              )}
+              strokeWidth={2}
+            />
+          </button>
+        )}
         {onToggleStarredViewOnly && (
           /* 20-2（用户：「把这个当前视图也改成图标的那种形式，然后默认选中」）：
              与相邻的刷新/未读/全读按钮同款 —— 32px 圆形图标按钮，选中态用组件库自带的
@@ -745,44 +836,6 @@ export function EntryListHeader({
               className={cn("size-4", starredViewOnly && "fill-current")}
             />
           </ToggleButton>
-        )}
-        {onMarkAboveVisibleRead ? (
-          <ContextMenu>
-            <ContextMenuTrigger asChild>
-              <button
-                type="button"
-                onClick={primaryMarkAction}
-                title={primaryMarkLabel}
-                aria-label={primaryMarkLabel}
-                className="flex size-8 items-center justify-center rounded-full transition-colors duration-200 hover:bg-item-hover active:scale-95"
-              >
-                {markPrimaryIsAll ? (
-                  <CheckCircleIcon className="size-4" />
-                ) : (
-                  <MarkAboveReadIcon className="size-4" />
-                )}
-              </button>
-            </ContextMenuTrigger>
-            <ContextMenuContent>
-              <ContextMenuItem onClick={secondaryMarkAction}>
-                {markPrimaryIsAll ? (
-                  <MarkAboveReadIcon className="size-4 shrink-0 text-muted-foreground" />
-                ) : (
-                  <CheckCircleIcon className="size-4 shrink-0 text-muted-foreground" />
-                )}
-                {secondaryMarkLabel}
-              </ContextMenuItem>
-            </ContextMenuContent>
-          </ContextMenu>
-        ) : (
-          <button
-            type="button"
-            onClick={onMarkAllRead}
-            title={t("entry.mark_all_read")}
-            className="flex size-8 items-center justify-center rounded-full transition-colors duration-200 hover:bg-item-hover active:scale-95"
-          >
-            <CheckCircleIcon className="size-4" />
-          </button>
         )}
         {/* 56-15：列表工具栏的插件挂点（`entry.list.toolbar`）。插在宿主按钮之后 ——
             插件项是「附加」，不改既有按钮的顺序与位置；没有贡献时插槽什么都不渲染。
