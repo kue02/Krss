@@ -1379,6 +1379,13 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create plugin_tasks index: %w", err)
 	}
 
+	// Migration 80: 收藏登录账号模型迁回收藏模块自有存储（favorite.cookie_accounts）。
+	// 旧 site.<site>.cookies 数组 / site.<site>.cookie 单值 / legacy 插件设置键里的 Cookie
+	// 一次性归并到新键；统一凭证层规范键 site.<site>.credentials 补齐 cookie 字段。幂等。
+	if err := migrateFavoriteCookieAccounts(db); err != nil {
+		return fmt.Errorf("migrate favorite cookie accounts: %w", err)
+	}
+
 	return nil
 }
 
@@ -2651,6 +2658,129 @@ func backfillFavoriteAccountKey(source string, settings map[string]string) strin
 		}
 	}
 	return ""
+}
+
+// migrateFavoriteCookieAccounts 把升级前散落在旧站点凭证键里的收藏登录账号归并到收藏模块
+// 自有存储 favorite.cookie_accounts（账号列表/主账号标记/昵称头像/来源等收藏模型字段）。
+// 旧键：site.<site>.cookies（JSON 数组）、site.<site>.cookie（单值）、legacy 插件设置键。
+// 同时把 cookie 补齐到统一凭证层规范键 site.<site>.credentials。只补不存在的记录，幂等。
+func migrateFavoriteCookieAccounts(db *sql.DB) error {
+	const marker = "migration.favorite_cookie_accounts"
+	if migrationMarkerSet(db, marker) {
+		return nil
+	}
+	rows, err := db.Query(`SELECT key, value FROM settings WHERE key LIKE 'site.%' OR key IN ('plugin.bilicomments.bili_cookie', 'plugin.zhihucomments.zhihu_cookie')`)
+	if err != nil {
+		return fmt.Errorf("read settings for favorite cookie accounts: %w", err)
+	}
+	settings := make(map[string]string)
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan setting for favorite cookie accounts: %w", err)
+		}
+		settings[key] = value
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("iterate settings for favorite cookie accounts: %w", err)
+	}
+	rows.Close()
+
+	legacyKeys := map[string]string{
+		"bilibili": "plugin.bilicomments.bili_cookie",
+		"zhihu":    "plugin.zhihucomments.zhihu_cookie",
+	}
+	sources := []string{"bilibili", "zhihu", "x"}
+
+	type storedAccount struct {
+		Site           string `json:"site"`
+		ID             string `json:"id"`
+		Label          string `json:"label,omitempty"`
+		Name           string `json:"name,omitempty"`
+		Avatar         string `json:"avatar,omitempty"`
+		Cookie         string `json:"cookie"`
+		Source         string `json:"source,omitempty"`
+		Primary        bool   `json:"primary"`
+		ProfileChecked bool   `json:"profileChecked,omitempty"`
+	}
+
+	var all []storedAccount
+	for _, source := range sources {
+		var accounts []storedAccount
+		if raw := strings.TrimSpace(settings["site."+source+".cookies"]); raw != "" {
+			_ = json.Unmarshal([]byte(raw), &accounts)
+		}
+		if len(accounts) == 0 {
+			switch {
+			case strings.TrimSpace(settings["site."+source+".cookie"]) != "":
+				raw := strings.TrimSpace(settings["site."+source+".cookie"])
+				accounts = []storedAccount{{ID: backfillCookieAccountID(raw), Cookie: raw}}
+			}
+			if key, ok := legacyKeys[source]; ok && len(accounts) == 0 {
+				if raw := strings.TrimSpace(settings[key]); raw != "" {
+					accounts = []storedAccount{{ID: backfillCookieAccountID(raw), Cookie: raw, Source: "plugin"}}
+				}
+			}
+		}
+		seen := make(map[string]bool)
+		for i, account := range accounts {
+			account.Cookie = strings.TrimSpace(account.Cookie)
+			if account.Cookie == "" {
+				continue
+			}
+			if account.ID == "" {
+				account.ID = backfillCookieAccountID(account.Cookie)
+			}
+			if seen[account.Cookie] {
+				continue
+			}
+			seen[account.Cookie] = true
+			account.Site = source
+			account.Primary = account.Primary || i == 0
+			all = append(all, account)
+		}
+		// 统一凭证层规范键补齐 cookie 字段（旧单值/旧数组第一个账号）。
+		if len(accounts) > 0 {
+			cookie := strings.TrimSpace(accounts[0].Cookie)
+			if cookie != "" {
+				fields := map[string]string{}
+				if raw := strings.TrimSpace(settings["site."+source+".credentials"]); raw != "" {
+					_ = json.Unmarshal([]byte(raw), &fields)
+				}
+				if fields == nil {
+					fields = map[string]string{}
+				}
+				if fields["cookie"] == "" {
+					fields["cookie"] = cookie
+				}
+				if data, err := json.Marshal(fields); err == nil {
+					now := time.Now().UTC().Format(time.RFC3339)
+					_, _ = db.Exec(`
+						INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+						ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+					`, "site."+source+".credentials", string(data), now)
+				}
+			}
+		}
+	}
+
+	if len(all) > 0 {
+		data, err := json.Marshal(all)
+		if err != nil {
+			return fmt.Errorf("marshal favorite cookie accounts: %w", err)
+		}
+		now := time.Now().UTC().Format(time.RFC3339)
+		// 只补不存在的新键：已有收藏模型记录不被迁移覆盖。
+		_, err = db.Exec(`
+			INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+		`, "favorite.cookie_accounts", string(data), now)
+		if err != nil {
+			return fmt.Errorf("insert favorite cookie accounts: %w", err)
+		}
+	}
+	return setMigrationMarker(db, marker)
 }
 
 var favoriteHTMLImagePattern = regexp.MustCompile(`(?i)<img[^>]+src=["']([^"']+)["']`)

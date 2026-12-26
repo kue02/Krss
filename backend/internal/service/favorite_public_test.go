@@ -138,9 +138,9 @@ func TestFavoriteService_SyncMultiAccountsAndPublicRSSHub(t *testing.T) {
 	}
 	svc := service.NewFavoriteService(favRepo, settingsRepo, credService, nil).WithAdapter(adapter)
 
-	_, err := credService.AddCookie(ctx, "bilibili", "主号", "SESSDATA=one")
+	_, err := svc.SaveSiteCookie(ctx, "bilibili", "主号", "SESSDATA=one")
 	require.NoError(t, err)
-	_, err = credService.AddCookie(ctx, "bilibili", "小号", "SESSDATA=two")
+	_, err = svc.SaveSiteCookie(ctx, "bilibili", "小号", "SESSDATA=two")
 	require.NoError(t, err)
 
 	publicBili, err := svc.AddPublicAccount(ctx, "bilibili", "https://space.bilibili.com/12345", "")

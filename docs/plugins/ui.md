@@ -137,10 +137,10 @@
 | `krss.data.remove(collection, key)` | 删键；需 `data` 权限 |
 | `krss.settings.get()` | 读本插件的全部设置，返回 `{key: value}`；需 `settings` 权限 |
 | `krss.settings.set(key, value)` | 写一个设置键，与「设置 → 插件」那张卡片共用同一份值；需 `settings` 权限 |
-| `krss.credentials.get(site)` | 读某站点的凭证字段表 `{field: 真值}`（如 `bilibili` 的 `{cookie}`）；需 `settings` 权限 |
-| `krss.credentials.set(site, values)` | 写某站点凭证（`{field: 值}`，空串=删该字段）；只允许 manifest `credentialSites` 声明的站点；需 `settings` 权限 |
+| `krss.credentials.get(site)` | 读某站点的凭证字段表 `{field: 真值}`（字段名通用：`cookie` / `token` / `apiKey` 等，同站点多字段并存）；需 `settings` 权限 |
+| `krss.credentials.set(site, values)` | 写某站点凭证（`{field: 值}`，字段名不限定 `cookie`；空串=删该字段）；只允许 manifest `credentialSites` 声明的站点，未声明站点宿主 403；需 `settings` 权限 |
 
-> `krss.credentials.*` 依赖插件侧 SDK（`sdk/ui/bridge.js`）的 credentials 命名空间，宿主侧协议（`plugin:credentials.get/set` → `host:credentials.result`）已就绪，SDK 封装随 SDK owner 补齐。
+> `krss.credentials.*` 走插件侧 SDK（`sdk/ui/bridge.js`）的 credentials 命名空间，宿主侧协议（`plugin:credentials.get/set` → `host:credentials.result`）已就绪。凭证层只存 `site → 字段值`，不存账号列表、主账号标记、昵称头像等账号元数据。
 | `krss.entries.get(id)` | 读条目；正文取决于 `entries:read` / `entries:full` |
 | `krss.net.get(url, {method, headers, body})` | 请宿主代抓，返回 `{status, headers, body}`；需 `network` 权限，超时 15 秒 |
 | `krss.toast(message)` | 宿主提示条（不等回执） |

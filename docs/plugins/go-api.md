@@ -103,6 +103,25 @@ value := settings.Get(ctx, "token")
 _ = settings.Set(ctx, "token", value)
 ```
 
+## settings.schema 凭证字段
+
+`settings.schema.groups[].fields[]` 里 `type:"credential"` 的字段不落插件自己的设置，而是按站点存进宿主的统一站点凭证层（跨插件共享）。字段声明用 `SchemaField.Site` + `SchemaField.Field`：
+
+```go
+plugin.SchemaField{
+    Type:  "credential",
+    Key:   "cookie",
+    Label: "B 站 Cookie",
+    Site:  "bilibili",
+    Field: "cookie",
+}
+```
+
+- 站点必须在 manifest `credentialSites` 里声明；插件只能读写自己声明过的站点，未声明站点宿主侧 403。
+- 字段名通用：`Field` 不限定 `cookie`，`token` / `apiKey` 等任意字段都通用存、读回；同一站点下多个凭证字段并存，多个插件声明同一站点时共享同一份值。
+- 凭证层只存 `site → 字段值`，不存账号列表、主账号标记、昵称头像、来源标签、同步状态等账号元数据。
+- bridge JS 侧读写口径见 [ui.md](ui.md) 的 `krss.credentials.get/set`。
+
 ## 插件自有数据 Data
 
 SDK 根包 `sdk` 的 `Data` 提供插件自己的键值存储（落宿主 `plugin_data` 表，详见 [protocol.md](protocol.md) 的「插件自有数据」）：
