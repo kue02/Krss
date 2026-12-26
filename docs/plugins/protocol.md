@@ -1,6 +1,6 @@
 # 外部进程协议（Unix socket + JSON）
 
-外部插件由宿主拉起后可执行文件，监听宿主指定的 Unix socket。协议版本为 **v1**（`apiVersion: 1`），与前端沙箱 bridge v1 同步演进但相互独立。
+外部插件由宿主拉起后可执行文件，监听宿主指定的 Unix socket。协议版本为 **v1**（`apiVersion: 1`）；它与前端沙箱 postMessage bridge（当前 v2）是两套独立协议，各自演进。
 
 ## 连接与鉴权
 

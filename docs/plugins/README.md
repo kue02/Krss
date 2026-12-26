@@ -204,7 +204,7 @@ replace github.com/kue02/krss/sdk v0.1.1 => ../krss/sdk
 - [manifest.md](manifest.md) —— `plugin.json` 每个字段
 - [go-api.md](go-api.md) —— Go 接口、请求/响应结构、权限
 - [protocol.md](protocol.md) —— 外部进程 Unix socket + JSON 协议
-- [ui.md](ui.md) —— 界面贡献、挂点、沙箱 bridge v1
+- [ui.md](ui.md) —— 界面贡献、挂点、沙箱 bridge v2
 - [runtime-extensions.md](runtime-extensions.md) —— 异步任务 / Provider 注册表 / 流水线（P4-3/4/5）
 - [security.md](security.md) —— 进程 / 权限 / 资源隔离与残留边界
 - 运行时 HTTP API 见 `GET /swagger/index.html` 的 `plugins` 分组
