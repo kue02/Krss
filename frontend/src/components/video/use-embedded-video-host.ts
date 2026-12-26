@@ -81,7 +81,8 @@ export function useEmbeddedVideoHost({
   referer,
   containerRef,
 }: UseEmbeddedVideoHostOptions) {
-  const sessionId = useVideoPlayerStore((s) => s.session?.entryId ?? null);
+  const session = useVideoPlayerStore((s) => s.session);
+  const sessionId = session?.entryId ?? null;
   const floating = useVideoPlayerStore((s) => s.floating);
   const manual = useVideoPlayerStore((s) => s.manual);
   const playing = useVideoPlayerStore((s) => s.playing);
@@ -101,10 +102,13 @@ export function useEmbeddedVideoHost({
     [entryId],
   );
 
-  const buildSession = () => {
+  // 最新闭包镜像：effect 依赖只列稳定条目，回调内部走 ref 读最新值，避免地址 / poster
+  // 轮换触发 detach → attach 抖动，也不再需要 exhaustive-deps disable。
+  const attachToStoreRef = useRef<() => void>(() => {});
+  attachToStoreRef.current = () => {
     const current = hostRef.current;
-    if (!current) return null;
-    return buildVideoSession({
+    if (!current) return;
+    const sessionDesc = buildVideoSession({
       entry: current.entry,
       feed: current.feed,
       kind,
@@ -114,32 +118,13 @@ export function useEmbeddedVideoHost({
       resumeAt,
       returnHref: current.returnHref,
     });
-  };
-
-  const attachToStore = () => {
-    const sessionDesc = buildSession();
-    if (!sessionDesc) return;
     useVideoPlayerStore
       .getState()
-      .attachEmbed(sessionDesc, hostRef.current?.view ?? "article");
+      .attachEmbed(sessionDesc, current.view ?? "article");
   };
 
-  // 挂载登记 / 卸载注销。条目切换时注销旧条目；会话释放后的补登记由下面的 effect 兜底。
-  // 地址（带 token 的代理 URL）轮换、poster / referer 变化不触发 detach → attach 抖动；
-  // 新地址走 setSource 回填。
-  useEffect(() => {
-    if (!entryId) return;
-    blockedRef.current = false;
-    attachToStore();
-    return () => {
-      useVideoPlayerStore.getState().detachEmbed(entryId);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entryId]);
-
-  // 会话释放后补登记：之前被另一条活跃会话挡住的，等会话空闲 / 清空后补 attach；
-  // 自身已是归属方不动作。未被挡过的宿主不在此复活会话（关闭小窗后由挂载 effect 负责）。
-  useEffect(() => {
+  const retryAttachRef = useRef<() => void>(() => {});
+  retryAttachRef.current = () => {
     if (!entryId || isSelf) return;
     const state = useVideoPlayerStore.getState();
     const existing = state.session;
@@ -149,10 +134,39 @@ export function useEmbeddedVideoHost({
     }
     if (blockedRef.current) {
       blockedRef.current = false;
-      attachToStore();
+      attachToStoreRef.current();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entryId, sessionId, floating, manual, playing]);
+  };
+
+  // 挂载登记 / 卸载注销。条目切换时注销旧条目；会话释放后的补登记由下面的 effect 兜底。
+  // 地址（带 token 的代理 URL）轮换、poster / referer 变化不触发 detach → attach 抖动；
+  // 新地址走 setSource 回填。
+  useEffect(() => {
+    if (!entryId) return;
+    blockedRef.current = false;
+    attachToStoreRef.current();
+    // 同批提交：A 卸载释放会话与 B 挂载落在同一 commit 时，挂载当次读到的可能仍是旧
+    // 活跃会话；微任务 / 宏任务兜底再试一次，避免只靠 play 懒登记兜底。
+    let cancelled = false;
+    const microtask = Promise.resolve().then(() => {
+      if (!cancelled) retryAttachRef.current();
+    });
+    const timer = window.setTimeout(() => {
+      if (!cancelled) retryAttachRef.current();
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      void microtask;
+      useVideoPlayerStore.getState().detachEmbed(entryId);
+    };
+  }, [entryId]);
+
+  // 会话释放后补登记：之前被另一条活跃会话挡住的，等会话空闲 / 清空后补 attach；
+  // 自身已是归属方不动作。未被挡过的宿主不在此复活会话（关闭小窗后由挂载 effect 负责）。
+  useEffect(() => {
+    retryAttachRef.current();
+  }, [entryId, session, floating, manual, playing]);
 
   // 首次点播懒登记兜底：本地 `<video>` 起播时若仍未登记，补一次 attach（覆盖会话一直
   // 被另一条活跃占用、状态订阅尚未重试到的窄窗口）。视频节点晚到（Suspense 异步挂载）
@@ -162,7 +176,7 @@ export function useEmbeddedVideoHost({
     const container = containerRef.current;
     if (!container) return;
 
-    const ensure = () => attachToStore();
+    const ensure = () => attachToStoreRef.current();
     let video = container.querySelector("video");
     video?.addEventListener("play", ensure);
 
@@ -180,7 +194,6 @@ export function useEmbeddedVideoHost({
       watcher.disconnect();
       video?.removeEventListener("play", ensure);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entryId, isSelf, containerRef]);
 
   // 媒体地址回填：代理 URL 带登录 token，轮换后 proxiedSrc 变化，把新地址补进会话。

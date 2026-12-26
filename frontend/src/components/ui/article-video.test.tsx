@@ -610,6 +610,136 @@ describe("ArticleVideo · Video.js 播放器（NextFlux 同款）", () => {
   );
 
   it(
+    "两个内嵌播放器：点 A 的播放键只触发 A 的 takeover，不误标另一个 paused 实例",
+    async () => {
+      useVideoPlayerStore.getState().close();
+      const onTakeoverA = vi.fn();
+      const onTakeoverB = vi.fn();
+      const entryA: Entry = {
+        id: "av-isolate-a",
+        feedId: "f1",
+        title: "视频 A",
+        url: "https://example.com/a.mp4",
+        read: false,
+        starred: false,
+        muted: false,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      };
+      const entryB: Entry = {
+        id: "av-isolate-b",
+        feedId: "f1",
+        title: "视频 B",
+        url: "https://example.com/b.mp4",
+        read: false,
+        starred: false,
+        muted: false,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      };
+      const hostA: EntryVideoHost = { entry: entryA, feed: null, view: "article" };
+      const hostB: EntryVideoHost = { entry: entryB, feed: null, view: "article" };
+
+      const { container } = render(
+        <>
+          <EntryVideoContext.Provider value={hostA}>
+            <ArticleVideo src="https://example.com/a.mp4" onUserTakeover={onTakeoverA} />
+          </EntryVideoContext.Provider>
+          <EntryVideoContext.Provider value={hostB}>
+            <ArticleVideo src="https://example.com/b.mp4" onUserTakeover={onTakeoverB} />
+          </EntryVideoContext.Provider>
+        </>,
+      );
+      await waitFor(() => {
+        expect(container.querySelectorAll("video")).toHaveLength(2);
+      });
+      const surfaces = container.querySelectorAll(
+        '[data-slot="article-video-player"]',
+      );
+      expect(surfaces).toHaveLength(2);
+      const surfaceA = surfaces[0] as Element;
+      const surfaceB = surfaces[1] as Element;
+      const btnA = surfaceA.querySelector(".media-play-button");
+      const btnB = surfaceB.querySelector(".media-play-button");
+      expect(btnA).not.toBeNull();
+      expect(btnB).not.toBeNull();
+
+      // jsdom 里 video.paused 恒为 true：点 A 的播放键只能触发 A 的 takeover，
+      // 不得经由 document 级监听误触发 B。
+      fireEvent.pointerDown(btnA as Element, { pointerType: "mouse" });
+      expect(onTakeoverA).toHaveBeenCalledTimes(1);
+      expect(onTakeoverB).not.toHaveBeenCalled();
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+
+  it(
+    "被活跃会话挡住的条目：本地点播 / 起播后随会话释放补登记并补报 manual/playing",
+    async () => {
+      useVideoPlayerStore.getState().close();
+      // A 活跃占用全局会话
+      useVideoPlayerStore.getState().attachEmbed(
+        {
+          entryId: "av-block-a",
+          feedId: "f1",
+          title: "视频 A",
+          feedTitle: "",
+          kind: "direct",
+          resumeAt: 0,
+        },
+        "article",
+      );
+      act(() => {
+        useVideoPlayerStore.getState().markManual("av-block-a");
+        useVideoPlayerStore.getState().reportPlay("av-block-a");
+      });
+
+      const entryB: Entry = {
+        id: "av-block-b",
+        feedId: "f1",
+        title: "视频 B",
+        url: "https://example.com/b.mp4",
+        read: false,
+        starred: false,
+        muted: false,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      };
+      const hostB: EntryVideoHost = { entry: entryB, feed: null, view: "article" };
+
+      const { container } = render(
+        <EntryVideoContext.Provider value={hostB}>
+          <ArticleVideo src="https://example.com/b.mp4" />
+        </EntryVideoContext.Provider>,
+      );
+      const video = await waitForVideo(container);
+
+      // B 挂载被活跃 A 挡住：会话仍归属 A
+      expect(useVideoPlayerStore.getState().session?.entryId).toBe("av-block-a");
+
+      // B 在登记前本地起播 / 点播：归属为 false，事件不写入 store（只记本地标记）
+      act(() => video.dispatchEvent(new Event("play")));
+      const btnB = container.querySelector(".media-play-button");
+      expect(btnB).not.toBeNull();
+      fireEvent.pointerDown(btnB as Element, { pointerType: "mouse" });
+
+      // A 会话释放：B 经重试 / 微任务兜底补登记
+      act(() => useVideoPlayerStore.getState().close());
+      await waitFor(() => {
+        expect(useVideoPlayerStore.getState().session?.entryId).toBe(
+          "av-block-b",
+        );
+      });
+
+      // 懒登记后立即补报 manual / playing，滚出视口可正常浮起
+      const state = useVideoPlayerStore.getState();
+      expect(state.manual).toBe(true);
+      expect(state.playing).toBe(true);
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+
+  it(
     "列表宿主：即使有续播位置也不做无手势自动播放",
     async () => {
       const play = vi

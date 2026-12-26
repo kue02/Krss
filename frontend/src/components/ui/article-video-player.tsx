@@ -243,12 +243,23 @@ export function ArticleVideoPlayer({
   const preload = inView ? "metadata" : "none";
 
   // 手动点播判定：只在「暂停态点播放键」时回调 `onUserTakeover`（标记手动点播，
-  // 供离开详情时决定是否升起小窗）。鼠标 / 触摸走 document 捕获的 `pointerdown`
+  // 供离开详情时决定是否升起小窗）。鼠标 / 触摸走本实例容器捕获的 `pointerdown`
   // （Video.js 的 PlayButton 是原生 toggle，capture 阶段能先读到点击前的 paused）；
   // 键盘激活走 Enter keydown / Space keyup（原生 button 不会产生 pointerdown）。
-  // 在播时按播放键是暂停，不记手动；拖进度 / 调音量 / 移入移出都不碰手动标记。
+  // 监听器挂在本实例容器上并按 composedPath 核归属：点另一个播放器的播放键不得触发
+  // 本实例的 takeover，避免把屏外空闲 owner 误标成手动点播。在播时按播放键是暂停，
+  // 不记手动；拖进度 / 调音量 / 移入移出都不碰手动标记。
   useEffect(() => {
+    const root = containerRef.current;
+    if (!root) return;
+    const inOwnContainer = (event: Event): boolean => {
+      const path = event.composedPath ? event.composedPath() : [];
+      return path.some(
+        (node) => node === root || (node instanceof Element && root.contains(node)),
+      );
+    };
     const isPlayButton = (event: Event): boolean => {
+      if (!inOwnContainer(event)) return false;
       const path = event.composedPath ? event.composedPath() : [];
       return path.some(
         (node) =>
@@ -275,15 +286,15 @@ export function ArticleVideoPlayer({
       if (event.key !== " ") return;
       markManualIfPaused(event);
     };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown, true);
-    document.addEventListener("keyup", onKeyUp, true);
+    root.addEventListener("pointerdown", onPointerDown, true);
+    root.addEventListener("keydown", onKeyDown, true);
+    root.addEventListener("keyup", onKeyUp, true);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown, true);
-      document.removeEventListener("keyup", onKeyUp, true);
+      root.removeEventListener("pointerdown", onPointerDown, true);
+      root.removeEventListener("keydown", onKeyDown, true);
+      root.removeEventListener("keyup", onKeyUp, true);
     };
-  }, []);
+  }, [containerRef]);
 
   return (
     <div

@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   fallbackEntry: undefined as Entry | undefined,
   markAsRead: vi.fn(),
   bodyNotice: undefined as string | undefined,
+  scrollNode: null as HTMLElement | null,
 }));
 
 const entry: Entry = {
@@ -25,12 +26,20 @@ const entry: Entry = {
 } as unknown as Entry;
 
 vi.mock("./EntryContentHeader", () => ({ EntryContentHeader: () => <div /> }));
-vi.mock("./EntryContentBody", () => ({
-  EntryContentBody: (props: { notice?: string }) => {
+vi.mock("./EntryContentBody", async () => {
+  const { useVideoScrollRoot } = await import(
+    "@/components/ui/video-scroll-root-context"
+  );
+  const EntryContentBody = (props: { notice?: string }) => {
     state.bodyNotice = props.notice;
-    return <div data-testid="body" />;
-  },
-}));
+    const root = useVideoScrollRoot();
+    const rootNode = root?.getIntersectionRoot() ?? null;
+    return (
+      <div data-testid="body" data-root-id={rootNode?.id ?? null} />
+    );
+  };
+  return { EntryContentBody };
+});
 vi.mock("./EntryToc", () => ({ EntryToc: () => null }));
 vi.mock("./ReadingProgressBar", () => ({ ReadingProgressBar: () => null }));
 vi.mock("./OriginalSiteView", () => ({ OriginalSiteView: () => null }));
@@ -69,7 +78,11 @@ vi.mock("@/hooks/useAISettings", () => ({ useAISettings: () => ({ data: {} }) })
 vi.mock("@/hooks/useGeneralSettings", () => ({ useGeneralSettings: () => ({ data: {} }) }));
 vi.mock("@/hooks/useFeeds", () => ({ useFeeds: () => ({ data: [] }) }));
 vi.mock("@/hooks/useEntryContentScroll", () => ({
-  useEntryContentScroll: () => ({ scrollRef: { current: null }, isAtTop: true, scrollNode: null }),
+  useEntryContentScroll: () => ({
+    scrollRef: { current: null },
+    isAtTop: true,
+    scrollNode: state.scrollNode,
+  }),
 }));
 vi.mock("@/hooks/useScrollToTop", () => ({ useScrollToTop: () => {} }));
 vi.mock("@/hooks/useReadability", () => ({
@@ -123,6 +136,7 @@ beforeEach(() => {
   state.fallbackEntry = undefined;
   state.markAsRead = vi.fn();
   state.bodyNotice = undefined;
+  state.scrollNode = null;
 });
 
 afterEach(() => cleanup());
@@ -154,5 +168,15 @@ describe("EntryContent 详情失败降级", () => {
       read: true,
       skipInvalidate: true,
     });
+  });
+
+  it("详情面板把自身滚动容器作为视频 IO 根经 Context 提供", async () => {
+    state.queryEntry = entry;
+    state.scrollNode = document.createElement("div");
+    state.scrollNode.id = "probe-scroll-root";
+    await renderContent();
+    expect(screen.getByTestId("body").getAttribute("data-root-id")).toBe(
+      "probe-scroll-root",
+    );
   });
 });

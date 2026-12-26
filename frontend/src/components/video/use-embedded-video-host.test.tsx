@@ -358,6 +358,30 @@ describe("useEmbeddedVideoHost 内嵌视频小窗接入", () => {
     void io;
   });
 
+  it("同批挂载 / 释放：被挡住的条目在会话释放后经微任务兜底补登记", async () => {
+    stubIntersectionObserver();
+    const aHost = makeHost({ entry: makeEntry({ id: "race-a" }) });
+    const bHost = makeHost({ entry: makeEntry({ id: "race-b" }) });
+
+    // A 活跃占用
+    const { rerender } = render(<TwoHosts aHost={aHost} bHost={null} />);
+    act(() => {
+      useVideoPlayerStore.getState().markManual("race-a");
+      useVideoPlayerStore.getState().reportPlay("race-a");
+    });
+
+    // B 挂载（同批 A 释放）：挂载当次仍被 A 挡住
+    rerender(<TwoHosts aHost={aHost} bHost={bHost} />);
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("race-a");
+
+    // A 卸载释放会话：B 的订阅 / 微任务兜底重试登记生效
+    act(() => useVideoPlayerStore.getState().close());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("race-b");
+  });
+
   it("N3：容器节点晚到时 IO 在节点出现后重挂观察", async () => {
     const io = stubIntersectionObserver();
     render(<LateNodeHarness host={makeHost()} />);

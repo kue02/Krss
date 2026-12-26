@@ -1,6 +1,7 @@
 import {
   Children,
   Suspense,
+  useEffect,
   isValidElement,
   lazy,
   useContext,
@@ -14,7 +15,10 @@ import { cn } from "@/lib/utils";
 import { getProxiedImageUrl, getProxiedVideoUrl } from "@/lib/image-proxy";
 import { useAuthedImageUrl } from "@/lib/use-authed-image";
 import { ArticleLinkContext } from "./article-image";
-import { useEntryVideoHost } from "./entry-video-context";
+import {
+  useEntryVideoHost,
+  type EntryVideoHost,
+} from "./entry-video-context";
 import { useEmbeddedVideoHost } from "@/components/video/use-embedded-video-host";
 import { useVideoPlayerStore, type VideoSourceKind } from "@/stores/video-player-store";
 import type { VideoQualityOption } from "./video-control-extras";
@@ -163,9 +167,25 @@ export function ArticleVideo({
     referer,
     containerRef,
   });
-  // 只有当前条目就是全局会话归属方时，才把播放 / 进度 / 音量等事件写进全局 store；
-  // 同视图另一条视频挂载期间，不顶掉、不误报它的会话。
-  const storeHost = host !== null && hostBinding.isSelf;
+
+  // 最新闭包镜像：会话归属可能在 play 懒登记之后才翻转为 self，事件回调必须在发生时
+  // 实时取当前绑定，不能用挂载期 / 渲染期闭包里的旧值。
+  const hostRef = useRef<EntryVideoHost | null>(host);
+  const bindingRef = useRef(hostBinding);
+  const localManualRef = useRef(false);
+  const localPlayingRef = useRef(false);
+  useEffect(() => {
+    hostRef.current = host;
+    bindingRef.current = hostBinding;
+  });
+
+  // 事件发生时实时判定归属：只有当前条目就是全局会话归属方时，才把播放 / 进度 /
+  // 音量等事件写进全局 store；同视图另一条视频挂载期间，不顶掉、不误报它的会话。
+  const resolveOwner = (): string | null => {
+    const current = hostRef.current;
+    if (!current || !bindingRef.current.isSelf) return null;
+    return current.entry.id;
+  };
 
   // 小窗交回宿主续播：优先用 store 记录的位置，其次外层传入的 startTime。
   const resumeAt = hostBinding.resumeAt;
@@ -177,49 +197,78 @@ export function ArticleVideo({
     autoPlay || (resumeAt > 0 && host?.detail === true);
 
   const handlePlay: ReactEventHandler<HTMLVideoElement> = (event) => {
-    if (storeHost) useVideoPlayerStore.getState().reportPlay(hostEntryId);
+    localPlayingRef.current = true;
+    const owner = resolveOwner();
+    if (owner) useVideoPlayerStore.getState().reportPlay(owner);
     onPlay?.(event);
   };
   const handlePause: ReactEventHandler<HTMLVideoElement> = (event) => {
-    if (storeHost) useVideoPlayerStore.getState().reportPause(hostEntryId);
+    const owner = resolveOwner();
+    if (owner) useVideoPlayerStore.getState().reportPause(owner);
     onPause?.(event);
   };
   const handleTimeUpdate: ReactEventHandler<HTMLVideoElement> = (event) => {
-    if (storeHost) {
+    const owner = resolveOwner();
+    if (owner) {
       useVideoPlayerStore
         .getState()
         .reportTimeUpdate(
           event.currentTarget.currentTime,
           event.currentTarget.duration,
-          hostEntryId,
+          owner,
         );
     }
     onTimeUpdate?.(event);
   };
   const handleVolumeChange: ReactEventHandler<HTMLVideoElement> = (event) => {
-    if (storeHost) {
+    const owner = resolveOwner();
+    if (owner) {
       useVideoPlayerStore
         .getState()
         .reportVolume(
           event.currentTarget.muted,
           event.currentTarget.volume,
-          hostEntryId,
+          owner,
         );
     }
     onVolumeChange?.(event);
   };
   const handleEnded: ReactEventHandler<HTMLVideoElement> = (event) => {
-    if (storeHost) useVideoPlayerStore.getState().reportEnded(hostEntryId);
+    const owner = resolveOwner();
+    if (owner) useVideoPlayerStore.getState().reportEnded(owner);
     onEnded?.(event);
   };
   const handleTakeover = () => {
-    if (storeHost) useVideoPlayerStore.getState().markManual(hostEntryId);
+    localManualRef.current = true;
+    const owner = resolveOwner();
+    if (owner) useVideoPlayerStore.getState().markManual(owner);
     onUserTakeover?.();
   };
   const handleSourceResolved = (resolved: string) => {
-    if (storeHost) useVideoPlayerStore.getState().setSource(resolved, hostEntryId);
+    const owner = resolveOwner();
+    if (owner) useVideoPlayerStore.getState().setSource(resolved, owner);
     onSourceResolved?.(resolved);
   };
+
+  // 懒登记兜底：本地点播 / 起播发生在会话登记之前时，归属翻转为 self 后立即补报
+  // manual / playing，避免登记丢失导致滚出视口不升小窗。
+  const prevIsSelfRef = useRef(hostBinding.isSelf);
+  useEffect(() => {
+    if (hostBinding.isSelf && !prevIsSelfRef.current) {
+      const owner = hostRef.current?.entry.id;
+      if (owner) {
+        if (localManualRef.current) useVideoPlayerStore.getState().markManual(owner);
+        if (localPlayingRef.current) useVideoPlayerStore.getState().reportPlay(owner);
+      }
+    }
+    prevIsSelfRef.current = hostBinding.isSelf;
+  }, [hostBinding.isSelf]);
+
+  // 条目切换时清掉本地点播 / 在播记录，避免旧条目的标记带到新条目。
+  useEffect(() => {
+    localManualRef.current = false;
+    localPlayingRef.current = false;
+  }, [hostEntryId]);
 
   if (!primarySrc) return null;
 

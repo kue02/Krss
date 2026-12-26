@@ -44,6 +44,7 @@ import { resolveEntryAutoTranslate } from "@/lib/auto-translate";
 import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { cn } from "@/lib/utils";
 import { EntryVideoContext } from "@/components/ui/entry-video-context";
+import { VideoScrollRootContext } from "@/components/ui/video-scroll-root-context";
 import type { ListViewType } from "@/types/api";
 
 interface EntryContentProps {
@@ -192,6 +193,13 @@ export function EntryContent({
     return () => cancelAnimationFrame(raf);
   }, [embedded, containerRef, entryId]);
   const auxScrollNode = embedded ? hostScrollNode : scrollNode;
+
+  // 详情面板自身滚动根交给深层内嵌视频的 IntersectionObserver：面板内滚出容器才算离开，
+  // 不走列表 Provider；内嵌模式下自己没有滚动容器，返回 null 由宿主列表 / walk-up 兜底。
+  const videoScrollRoot = useMemo(
+    () => ({ getIntersectionRoot: () => scrollNode }),
+    [scrollNode],
+  );
 
   // Track entries marked as read to trigger list removal on switch
   const markedAsReadRef = useRef<Set<string>>(new Set());
@@ -505,26 +513,28 @@ export function EntryContent({
     : null;
 
   const entryBody = (
-    <EntryVideoContext.Provider value={hostValue}>
-      <EntryContentBody
-      entry={entry}
-      displayTitle={displayTitle}
-      isSocial={contentType === "social"}
-      /** 39-1：内嵌时用自己的滚动容器会多一层滚动条 —— 传 null，滚动归宿主 */
-      scrollRef={embedded ? noopRef : scrollRef}
-      scrollNode={embedded ? null : scrollNode}
-      embedded={embedded}
-      editMode={inlineEditMode}
-      displayContent={displayContent}
-      displayBlocks={translatedContentBlocks}
-      highlightContent={highlightContent}
-      aiSummary={aiSummary}
-      isLoadingSummary={isLoadingSummary}
-        summaryError={summaryError}
-        onRegenerateSummary={handleRegenerateSummary}
-        notice={cachePreviewNotice}
-      />
-    </EntryVideoContext.Provider>
+    <VideoScrollRootContext.Provider value={videoScrollRoot}>
+      <EntryVideoContext.Provider value={hostValue}>
+        <EntryContentBody
+          entry={entry}
+          displayTitle={displayTitle}
+          isSocial={contentType === "social"}
+          /** 39-1：内嵌时用自己的滚动容器会多一层滚动条 —— 传 null，滚动归宿主 */
+          scrollRef={embedded ? noopRef : scrollRef}
+          scrollNode={embedded ? null : scrollNode}
+          embedded={embedded}
+          editMode={inlineEditMode}
+          displayContent={displayContent}
+          displayBlocks={translatedContentBlocks}
+          highlightContent={highlightContent}
+          aiSummary={aiSummary}
+          isLoadingSummary={isLoadingSummary}
+          summaryError={summaryError}
+          onRegenerateSummary={handleRegenerateSummary}
+          notice={cachePreviewNotice}
+        />
+      </EntryVideoContext.Provider>
+    </VideoScrollRootContext.Provider>
   );
 
   return (

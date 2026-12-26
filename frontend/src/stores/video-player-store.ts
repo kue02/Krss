@@ -350,7 +350,12 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
 
   reportPause: (entryId) => {
     if (!isSessionOwner(get, entryId)) return;
-    set({ playing: false });
+    const state = get();
+    // 暂停后会话回到空闲：未浮起、也不在详情打开态时清掉手动标记，避免 stale manual
+    // 让 `attachEmbed` 把新条目误判为「活跃占用」而拒绝登记。
+    const patch: Partial<VideoPlayerState> = { playing: false };
+    if (!state.floating && !state.detailOpen) patch.manual = false;
+    set(patch);
   },
 
   reportBuffering: (buffering, entryId) => {
@@ -389,7 +394,13 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
     }
     // 详情内播完：保留会话（供重播后再次跟随），仅标记为不在播；
     // 不重播直接离开时，detachDetail 因 playing=false 会清空会话。
-    set({ playing: false, buffering: false });
+    // 非详情态播完同样清掉手动标记，避免 stale manual 挡住后续新条目登记。
+    const endedPatch: Partial<VideoPlayerState> = {
+      playing: false,
+      buffering: false,
+    };
+    if (!state.detailOpen) endedPatch.manual = false;
+    set(endedPatch);
   },
 
   setSource: (src, entryId) => {

@@ -446,19 +446,74 @@ describe("非视频视图内嵌会话（attachEmbed / detachEmbed / floatEmbed�
     useVideoPlayerStore.getState().reportPlay();
     useVideoPlayerStore.getState().reportTimeUpdate(14, 120);
 
-    // 暂停态：不升起，会话保留
+    // 暂停态：不升起，会话保留；暂停同时清掉 stale manual（回到空闲会话）
     useVideoPlayerStore.getState().reportPause();
     useVideoPlayerStore.getState().floatEmbed("e1");
     let state = useVideoPlayerStore.getState();
     expect(state.floating).toBe(false);
     expect(state.session?.entryId).toBe("e1");
+    expect(state.manual).toBe(false);
 
-    // 恢复在播后升起
+    // 恢复在播：用户重新点播会再次走 takeover 标记 manual，随后滚出照常升起
+    useVideoPlayerStore.getState().markManual();
     useVideoPlayerStore.getState().reportPlay();
     useVideoPlayerStore.getState().floatEmbed("e1");
     state = useVideoPlayerStore.getState();
     expect(state.floating).toBe(true);
     expect(state.session?.resumeAt).toBeCloseTo(14);
+  });
+
+  it("暂停 / 播完后 stale manual 不再把空闲会话判为活跃：另一条目挂载可替换", () => {
+    // A 手动点播并在播，随后暂停 → manual 复位，会话回到空闲
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "paused-a" }), "social");
+    useVideoPlayerStore.getState().markManual("paused-a");
+    useVideoPlayerStore.getState().reportPlay("paused-a");
+    useVideoPlayerStore.getState().reportPause("paused-a");
+    expect(useVideoPlayerStore.getState().manual).toBe(false);
+
+    // B 挂载：空闲 A 允许被替换
+    const resume = useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "paused-b" }), "social");
+    expect(resume).toBe(0);
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("paused-b");
+
+    // 播完同样复位 manual（非详情态）
+    useVideoPlayerStore.getState().close();
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "ended-a" }), "social");
+    useVideoPlayerStore.getState().markManual("ended-a");
+    useVideoPlayerStore.getState().reportPlay("ended-a");
+    useVideoPlayerStore.getState().reportEnded("ended-a");
+    expect(useVideoPlayerStore.getState().manual).toBe(false);
+
+    const resume2 = useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "ended-b" }), "social");
+    expect(resume2).toBe(0);
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("ended-b");
+  });
+
+  it("浮起 / 详情打开态暂停或播完保留 manual，不误清接管标记", () => {
+    // 详情态：detailOpen=true，暂停不清 manual
+    useVideoPlayerStore.getState().attachDetail(makeSession({ entryId: "d1" }), "video");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportPause();
+    expect(useVideoPlayerStore.getState().manual).toBe(true);
+
+    // 浮起态：先在播状态浮起，小窗内暂停不清 manual
+    useVideoPlayerStore.getState().close();
+    useVideoPlayerStore.getState().attachDetail(makeSession({ entryId: "d2" }), "video");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().detachDetail();
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+    useVideoPlayerStore.getState().reportPause();
+    expect(useVideoPlayerStore.getState().manual).toBe(true);
   });
 
   it("同一条目重新挂载：小窗交回内嵌宿主并返回续播位置", () => {
