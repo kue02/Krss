@@ -311,6 +311,44 @@ func (mr *MockpluginGrantsServiceMockRecorder) SetPluginGrants(ctx, pluginID, ca
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetPluginGrants", reflect.TypeOf((*MockpluginGrantsService)(nil).SetPluginGrants), ctx, pluginID, capabilities, hosts, replaces, grantedBy)
 }
 
+// MockpluginLoginActionsService is a mock of pluginLoginActionsService interface.
+type MockpluginLoginActionsService struct {
+	ctrl     *gomock.Controller
+	recorder *MockpluginLoginActionsServiceMockRecorder
+	isgomock struct{}
+}
+
+// MockpluginLoginActionsServiceMockRecorder is the mock recorder for MockpluginLoginActionsService.
+type MockpluginLoginActionsServiceMockRecorder struct {
+	mock *MockpluginLoginActionsService
+}
+
+// NewMockpluginLoginActionsService creates a new mock instance.
+func NewMockpluginLoginActionsService(ctrl *gomock.Controller) *MockpluginLoginActionsService {
+	mock := &MockpluginLoginActionsService{ctrl: ctrl}
+	mock.recorder = &MockpluginLoginActionsServiceMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockpluginLoginActionsService) EXPECT() *MockpluginLoginActionsServiceMockRecorder {
+	return m.recorder
+}
+
+// LoginActions mocks base method.
+func (m *MockpluginLoginActionsService) LoginActions(ctx context.Context) []service.LoginAction {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LoginActions", ctx)
+	ret0, _ := ret[0].([]service.LoginAction)
+	return ret0
+}
+
+// LoginActions indicates an expected call of LoginActions.
+func (mr *MockpluginLoginActionsServiceMockRecorder) LoginActions(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LoginActions", reflect.TypeOf((*MockpluginLoginActionsService)(nil).LoginActions), ctx)
+}
+
 // MockpluginMarket is a mock of pluginMarket interface.
 type MockpluginMarket struct {
 	ctrl     *gomock.Controller
