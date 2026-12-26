@@ -810,7 +810,7 @@ function EmptyState() {
   return (
     <div className="flex h-full w-full flex-1 flex-col items-center justify-center gap-2 text-muted-foreground opacity-60">
       <ImageOff className="size-16" strokeWidth={1.5} />
-      <p className="text-sm">{t("entry_list.no_articles")}</p>
+      <p className="text-sm">{t("entry_list.no_pictures")}</p>
     </div>
   );
 }

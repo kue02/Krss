@@ -147,6 +147,17 @@ const TRANSLATION_FAIL_COOLDOWN_MS = 5 * 60 * 1000;
 /** 列表筛选态（星标 / 未读 / 全部）；底部胶囊已移除，仅作请求参数与视图判断。 */
 type EntryFilter = "all" | "unread" | "starred";
 
+/** 各视图空态对应的 i18n 文案 key；推荐视图复用 recommended.empty */
+const EMPTY_STATE_MESSAGE_KEYS: Record<ListViewType, string> = {
+  article: "entry_list.no_articles",
+  picture: "entry_list.no_pictures",
+  notification: "entry_list.no_notifications",
+  social: "entry_list.no_social",
+  video: "entry_list.no_videos",
+  podcast: "entry_list.no_podcasts",
+  recommended: "recommended.empty",
+};
+
 interface EntryListProps {
   selection: SelectionType;
   selectedEntryId: string | null;
@@ -2418,7 +2429,7 @@ export function EntryList({
               <div className="min-h-0 flex-1">
                 <EntryListEmpty
                   documentScroll={usesDocumentScroll}
-                  message={isRecommendedView ? t("recommended.empty") : undefined}
+                  message={t(EMPTY_STATE_MESSAGE_KEYS[contentType])}
                 />
               </div>
               {!mutedOnly && (

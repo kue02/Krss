@@ -56,7 +56,7 @@
     "recommended": "推荐"
   },
   "recommended": {
-    "empty": "没有可推荐的未读条目（7 天内）",
+    "empty": "暂无推荐",
     "hint_learning": "阅读画像未配置，正在根据阅读记录自动学习（先按基础排序）",
     "hint_judging": "正在按画像判定，稍后出现",
     "hint_ranked": "按你的阅读画像 + 阅读反馈排序 · 已判定 {{decided}} / {{total}}"
@@ -1233,6 +1233,9 @@
     "folder": "文件夹",
     "no_articles": "暂无文章",
     "no_videos": "暂无视频",
+    "no_pictures": "暂无图片",
+    "no_notifications": "暂无通知",
+    "no_social": "暂无动态",
     "back_to_top": "回到顶部",
     "all_podcasts": "全部播客",
     "no_podcasts": "暂无播客"
