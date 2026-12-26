@@ -59,6 +59,8 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.PUT("/plugins/providers/:kind", h.SelectProvider)
 	// 通用扫码登录动作发现（S1）：按站点列出插件声明并已授权的登录动作。
 	g.GET("/plugins/login-actions", h.ListLoginActions)
+	// 通用原文站点接管发现：按已启用插件声明的 OriginalSiteRenderer 匹配 URL（查看原文入口用）。
+	g.GET("/plugins/original-site", h.ListOriginalSiteMatch)
 	// 插件市场（P3）：官方 registry.json 浏览 / 搜索 / 一键安装。走独立小接口 + 类型断言，
 	// 不往 PluginService 接口加方法（同 UploadPlugin / DataTokenResolver 的取舍）。
 	g.GET("/plugins/market", h.Market)
@@ -922,6 +924,39 @@ func (h *PluginHandler) ListLoginActions(c echo.Context) error {
 		actions = []service.LoginAction{}
 	}
 	return c.JSON(http.StatusOK, pluginLoginActionsResponse{LoginActions: actions})
+}
+
+// pluginOriginalSiteMatchService 原文站点接管发现（查看原文入口）。类型断言取，不往 PluginService 接口加方法。
+type pluginOriginalSiteMatchService interface {
+	OriginalSiteMatch(ctx context.Context, rawURL string) (string, bool)
+}
+
+// pluginOriginalSiteMatchResponse 前端判断 iframe 走同源代理还是直接嵌原 URL 的下发形状。
+type pluginOriginalSiteMatchResponse struct {
+	Matched  bool   `json:"matched"`
+	PluginID string `json:"pluginId,omitempty"`
+}
+
+// ListOriginalSiteMatch godoc
+// @Summary 原文站点是否由已启用插件接管（查看原文入口发现用）
+// @Description 按已启用插件声明的 OriginalSiteRenderer 依次询问，首个命中的插件接管；宿主零域名硬编码。空/非法 URL、无命中、插件调用异常一律 matched=false，不报错。命中后前端 iframe 走同源 /api/entries/:id/original-site，未命中回退直接嵌原 URL。
+// @Tags plugins
+// @Produce json
+// @Param url query string true "条目原文 URL（需 URL 编码）"
+// @Success 200 {object} pluginOriginalSiteMatchResponse
+// @Failure 503 {object} errorResponse
+// @Router /api/plugins/original-site [get]
+func (h *PluginHandler) ListOriginalSiteMatch(c echo.Context) error {
+	svc, ok := h.service.(pluginOriginalSiteMatchService)
+	if !ok {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin original site match is not available"})
+	}
+	pluginID, matched := svc.OriginalSiteMatch(c.Request().Context(), c.QueryParam("url"))
+	resp := pluginOriginalSiteMatchResponse{Matched: matched}
+	if matched {
+		resp.PluginID = pluginID
+	}
+	return c.JSON(http.StatusOK, resp)
 }
 
 // GetPluginGrants godoc
