@@ -63,7 +63,6 @@ describe("设置页第六批 i18n", () => {
       "data_control.import_export_group_desc",
       "data_control.clear_cache_desc",
       "about.group_title",
-      "about.group_description",
       "appearance_reading.font_mode_label",
       "ai_settings.behavior_section",
       "ai_settings.behavior_group_summary",

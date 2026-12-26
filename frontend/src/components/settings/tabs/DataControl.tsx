@@ -5,10 +5,9 @@ import {
   Alert,
   AlertDialog,
   Button,
-  Checkbox,
-  Description,
+  Chip,
   Input,
-  Label,
+  Popover,
 } from "@heroui/react";
 import {
   startImportOPML,
@@ -30,10 +29,25 @@ import type { BackupImportResult, BackupSection } from "@/api";
 import {
   AlertCircle,
   ArrowUpDown,
+  BookOpen,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Download,
+  FileText,
+  Image as ImageIcon,
+  KeyRound,
+  ListChecks,
+  Minus,
+  Puzzle,
+  Rss,
+  Server,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
   Trash2,
   Upload,
+  type LucideIcon,
 } from "lucide-react";
 import {
   SectionCard,
@@ -71,6 +85,15 @@ const BACKUP_SECTION_ORDER: BackupSection[] = [
   "mcp",
 ];
 
+/** 备份内容弹层里每个分区的图标（与标题同行显示）。 */
+const BACKUP_SECTION_ICONS: Record<BackupSection, LucideIcon> = {
+  subscriptions: Rss,
+  settings: SlidersHorizontal,
+  credentials: KeyRound,
+  plugins: Puzzle,
+  mcp: Server,
+};
+
 interface BackupDocumentLike {
   format?: unknown;
   version?: unknown;
@@ -101,6 +124,15 @@ const CACHE_ITEM_ORDER: CacheKey[] = [
   "ai",
   "anubis",
 ];
+
+/** 清理缓存弹层里每类缓存的图标（与标题同行显示）。 */
+const CACHE_ITEM_ICONS: Record<CacheKey, LucideIcon> = {
+  entry: FileText,
+  readability: BookOpen,
+  icon: ImageIcon,
+  ai: Sparkles,
+  anubis: ShieldCheck,
+};
 
 function isBackupDocument(value: unknown): value is BackupDocumentLike {
   if (typeof value !== "object" || value === null) return false;
@@ -133,34 +165,15 @@ export function DataControl() {
   const [importError, setImportError] = useState<string | null>(null);
   const [task, setTask] = useState<ImportTask | null>(null);
 
-  // 清理缓存弹层：勾选的缓存类型 + 逐项执行结果。
-  const [cacheDialogOpen, setCacheDialogOpen] = useState(false);
+  // 清理缓存下拉：勾选的缓存类型 + 逐项执行结果。
+  const [cachePopoverOpen, setCachePopoverOpen] = useState(false);
   const [selectedCacheKeys, setSelectedCacheKeys] = useState<ReadonlySet<CacheKey>>(
     () => new Set<CacheKey>(),
   );
   const [isClearingCache, setIsClearingCache] = useState(false);
-  const cancelCacheButtonRef = useRef<HTMLButtonElement>(null);
-  const wasClearingCacheRef = useRef(false);
   const [cacheItemResults, setCacheItemResults] = useState<
     Partial<Record<CacheKey, CacheItemResult>>
   >({});
-
-  // 清理期间确认按钮被禁用会让焦点掉到 body；结束后把焦点拉回弹层，
-  // 否则按 Esc 因事件目标在弹层外而关不掉。
-  useEffect(() => {
-    if (isClearingCache) {
-      wasClearingCacheRef.current = true;
-      return;
-    }
-    if (!cacheDialogOpen) {
-      wasClearingCacheRef.current = false;
-      return;
-    }
-    if (wasClearingCacheRef.current) {
-      wasClearingCacheRef.current = false;
-      cancelCacheButtonRef.current?.focus();
-    }
-  }, [isClearingCache, cacheDialogOpen]);
 
   // 缓存保留设置：清理文章保留天数 / 已清理文章保留期
   // 用户要求：两项都是「改动即保存」，不再单独放保存按钮。
@@ -398,12 +411,6 @@ export function DataControl() {
     });
   };
 
-  // 行内「导出备份」：先打开分区选择弹层，选完在弹层里确认导出。
-  const handleExportBackup = () => {
-    setBackupError(null);
-    setExportOptionsOpen(true);
-  };
-
   // 分区选择弹层里点确认：没选内容先提示；勾了敏感凭证再走一次强确认。
   const handleExportOptionsConfirm = () => {
     if (selectedSections.size === 0) {
@@ -493,10 +500,13 @@ export function DataControl() {
     }
   };
 
-  const openCacheDialog = () => {
-    setSelectedCacheKeys(new Set<CacheKey>());
-    setCacheItemResults({});
-    setCacheDialogOpen(true);
+  const handleCacheOpenChange = (open: boolean) => {
+    if (!open && isClearingCache) return;
+    if (open) {
+      setSelectedCacheKeys(new Set<CacheKey>());
+      setCacheItemResults({});
+    }
+    setCachePopoverOpen(open);
   };
 
   const toggleCacheKey = (key: CacheKey, next: boolean) => {
@@ -630,24 +640,147 @@ export function DataControl() {
               {t("data_control.export")}
             </Button>
           </SettingRow>
-          <SettingRow
-            label={t("data_control.backup_title")}
-            hint={t("data_control.backup_row_hint")}
-          >
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              isDisabled={isExportingBackup}
-              onPress={handleExportBackup}
+          {/* 备份与恢复：整行字段选择「备份内容」，同排右侧只留「导入」按钮；
+              点击「备份内容」展开下拉，勾选分区后在底部导出 */}
+          <div className="flex items-center gap-2 px-1 py-2.5">
+            <Popover.Root
+              isOpen={exportOptionsOpen}
+              onOpenChange={(open) => {
+                setExportOptionsOpen(open);
+                if (open) setBackupError(null);
+              }}
             >
-              <Download className="size-3.5" />
-              {t("data_control.backup_export")}
-            </Button>
+              <Popover.Trigger
+                render={(triggerProps) => {
+                  const { className: triggerClassName, ...rest } = triggerProps;
+                  return (
+                    <button
+                      {...(rest as unknown as React.ButtonHTMLAttributes<HTMLButtonElement>)}
+                      type="button"
+                      className={`group flex h-auto min-w-0 flex-1 items-center justify-between gap-3 rounded-xl border border-border bg-background px-3.5 py-2 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-primary ${triggerClassName ?? ""}`}
+                    >
+                      <span className="flex min-w-0 items-center gap-3">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
+                          <ListChecks className="size-4" />
+                        </span>
+                        <span className="flex min-w-0 flex-col">
+                          <span className="text-sm font-medium text-foreground">
+                            {t("data_control.backup_sections")}
+                          </span>
+                          <span className="truncate text-xs text-muted-foreground">
+                            {selectedSections.size === 0
+                              ? t("data_control.backup_select_at_least_one")
+                              : BACKUP_SECTION_ORDER.filter((section) =>
+                                  selectedSections.has(section),
+                                )
+                                  .map((section) =>
+                                    t(`data_control.backup_section_${section}`),
+                                  )
+                                  .join(" · ")}
+                          </span>
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2">
+                        <Chip
+                          size="sm"
+                          variant="tertiary"
+                          className="border border-border tabular-nums text-muted-foreground"
+                        >
+                          {selectedSections.size}
+                        </Chip>
+                        <ChevronDown
+                          className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 ${exportOptionsOpen ? "rotate-180" : ""}`}
+                        />
+                      </span>
+                    </button>
+                  );
+                }}
+              />
+              <Popover.Content
+              placement="bottom start"
+              className="w-[28rem] max-w-[calc(100vw-2rem)] p-0"
+            >
+              <div data-testid="backup-dropdown" className="flex flex-col">
+                <div className="border-b border-border/60 px-3.5 py-2.5">
+                  <div className="text-sm font-medium text-foreground">
+                    {t("data_control.backup_sections")}
+                  </div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">
+                    {t("data_control.backup_description")}
+                  </div>
+                </div>
+                <div className="max-h-[min(50vh,20rem)] overflow-y-auto p-1.5">
+                  <ul className="flex flex-col gap-0.5">
+                    {BACKUP_SECTION_ORDER.map((section) => {
+                      const Icon = BACKUP_SECTION_ICONS[section];
+                      const selected = selectedSections.has(section);
+                      const label = t(`data_control.backup_section_${section}`);
+                      return (
+                        <li key={section}>
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={selected}
+                            aria-label={label}
+                            onClick={() => toggleSection(section, !selected)}
+                            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-primary"
+                          >
+                            <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                              {selected && (
+                                <Check className="size-4" strokeWidth={2} />
+                              )}
+                            </span>
+                            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
+                              <Icon className="size-4" />
+                            </span>
+                            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                              <span className="text-sm font-medium text-foreground">
+                                {label}
+                              </span>
+                              <span className="text-xs text-muted-foreground">
+                                {t(`data_control.backup_section_${section}_desc`)}
+                              </span>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {includeCredentials && (
+                    <div className="mx-2 mt-1.5 text-xs text-warning">
+                      {t("data_control.backup_credentials_warning")}
+                    </div>
+                  )}
+                </div>
+                <div className="border-t border-border/60 p-2.5">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    className="w-full"
+                    isDisabled={selectedSections.size === 0 || isExportingBackup}
+                    onPress={handleExportOptionsConfirm}
+                  >
+                    {isExportingBackup ? (
+                      <>
+                        <span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                        {t("data_control.export")}
+                      </>
+                    ) : (
+                      <>
+                        <Download className="size-3.5" />
+                        {t("data_control.export")}
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </div>
+              </Popover.Content>
+            </Popover.Root>
             <Button
               type="button"
               size="sm"
               variant="outline"
+              className="shrink-0"
               isDisabled={isImportingBackup}
               onPress={() => backupFileInputRef.current?.click()}
             >
@@ -661,7 +794,7 @@ export function DataControl() {
               className="hidden"
               onChange={handlePickBackupFile}
             />
-          </SettingRow>
+          </div>
         </div>
 
         {(isImporting ||
@@ -885,20 +1018,182 @@ export function DataControl() {
               </span>
             </div>
           </SettingRow>
-          <SettingRow
-            label={t("data_control.cache_action_label")}
-            hint={t("data_control.cache_action_hint")}
+          {/* 清理缓存：与「备份内容」同一套整行字段样式，点击展开下拉勾选五类缓存并在底部清理 */}
+          <Popover.Root
+            isOpen={cachePopoverOpen}
+            onOpenChange={handleCacheOpenChange}
           >
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onPress={openCacheDialog}
+            <div className="px-1 py-2.5">
+              <Popover.Trigger
+                render={(triggerProps) => {
+                  const { className: triggerClassName, ...rest } = triggerProps;
+                  return (
+                    <button
+                      {...(rest as unknown as React.ButtonHTMLAttributes<HTMLButtonElement>)}
+                      type="button"
+                      className={`group flex h-auto w-full items-center justify-between gap-3 rounded-xl border border-border bg-background px-3.5 py-2 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-primary ${triggerClassName ?? ""}`}
+                    >
+                      <span className="flex min-w-0 items-center gap-3">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
+                          <Trash2 className="size-4" />
+                        </span>
+                        <span className="flex min-w-0 flex-col">
+                          <span className="text-sm font-medium text-foreground">
+                            {t("data_control.cache_action_label")}
+                          </span>
+                          <span className="truncate text-xs text-muted-foreground">
+                            {t("data_control.cache_action_hint")}
+                          </span>
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2">
+                        <Chip
+                          size="sm"
+                          variant="tertiary"
+                          className="border border-border tabular-nums text-muted-foreground"
+                        >
+                          {CACHE_ITEM_ORDER.length}
+                        </Chip>
+                        <ChevronDown
+                          className={`size-4 shrink-0 text-muted-foreground transition-transform duration-200 ${cachePopoverOpen ? "rotate-180" : ""}`}
+                        />
+                      </span>
+                    </button>
+                  );
+                }}
+              />
+            </div>
+            <Popover.Content
+              placement="bottom start"
+              className="w-[30rem] max-w-[calc(100vw-2rem)] p-0"
             >
-              <Trash2 className="size-3.5" />
-              {t("data_control.cache_open_dialog")}
-            </Button>
-          </SettingRow>
+              <div data-testid="cache-dropdown" className="flex flex-col">
+                <div className="border-b border-border/60 px-3.5 py-2.5">
+                  <div className="text-sm font-medium text-foreground">
+                    {t("data_control.cache_dialog_title")}
+                  </div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">
+                    {t("data_control.cache_dialog_description")}
+                  </div>
+                </div>
+                <div className="max-h-[min(52vh,22rem)] space-y-2 overflow-y-auto px-3.5 py-2.5">
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={
+                      allCacheSelected
+                        ? true
+                        : selectedCacheKeys.size > 0
+                          ? "mixed"
+                          : false
+                    }
+                    aria-label={t("data_control.cache_select_all")}
+                    disabled={isClearingCache}
+                    onClick={() => toggleAllCacheKeys(!allCacheSelected)}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm text-foreground outline-none transition-colors hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-50"
+                  >
+                    <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                      {allCacheSelected ? (
+                        <Check className="size-4" strokeWidth={2} />
+                      ) : selectedCacheKeys.size > 0 ? (
+                        <Minus className="size-4" strokeWidth={2} />
+                      ) : null}
+                    </span>
+                    {t("data_control.cache_select_all")}
+                  </button>
+                  <ul className="space-y-1">
+                    {CACHE_ITEM_ORDER.map((key) => {
+                      const Icon = CACHE_ITEM_ICONS[key];
+                      const selected = selectedCacheKeys.has(key);
+                      const label = t(`data_control.cache_item_${key}_title`);
+                      return (
+                        <li key={key}>
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={selected}
+                            aria-label={label}
+                            disabled={isClearingCache}
+                            onClick={() => toggleCacheKey(key, !selected)}
+                            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-50"
+                          >
+                            <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                              {selected && (
+                                <Check className="size-4" strokeWidth={2} />
+                              )}
+                            </span>
+                            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
+                              <Icon className="size-4" />
+                            </span>
+                            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                              <span className="text-sm font-medium text-foreground">
+                                {label}
+                              </span>
+                              <span className="text-xs text-muted-foreground">
+                                {t(`data_control.cache_item_${key}_desc`)}
+                              </span>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {Object.keys(cacheItemResults).length > 0 && (
+                    <ul className="space-y-1.5">
+                      {CACHE_ITEM_ORDER.filter(
+                        (key) => cacheItemResults[key],
+                      ).map((key) => {
+                        const result = cacheItemResults[key];
+                        if (!result) return null;
+                        const isError = result.status === "error";
+                        return (
+                          <li
+                            key={key}
+                            className={
+                              "rounded-lg border p-2 text-xs dark:border-red-900 dark:bg-red-950 " +
+                              (isError
+                                ? "border-red-200 bg-red-50 text-red-700 dark:text-red-300"
+                                : "border-green-200 bg-green-50 text-green-700 dark:text-green-300")
+                            }
+                          >
+                            <span className="font-medium">
+                              {t(`data_control.cache_item_${key}_title`)}
+                            </span>
+                            <span className="ms-1">{result.message}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+                <div className="border-t border-border/60 p-2.5">
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    className="w-full"
+                    isDisabled={
+                      selectedCacheKeys.size === 0 || isClearingCache
+                    }
+                    onPress={() => void handleClearCacheConfirm()}
+                  >
+                    {isClearingCache ? (
+                      <>
+                        <span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                        {t("data_control.clearing")}
+                      </>
+                    ) : (
+                      <>
+                        <Trash2 className="size-3.5" />
+                        {t("data_control.cache_confirm", {
+                          count: selectedCacheKeys.size,
+                        })}
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </div>
+            </Popover.Content>
+          </Popover.Root>
         </div>
         {cacheStatus && (
           <div
@@ -918,215 +1213,7 @@ export function DataControl() {
             </span>
           </div>
         )}
-
-        {/* 清理缓存：五类缓存勾选后在弹层内逐项执行，单项失败不影响其它项 */}
-        <AlertDialog>
-          <Button className="hidden" aria-hidden />
-          <AlertDialog.Backdrop
-            isOpen={cacheDialogOpen}
-            onOpenChange={(open) => {
-              if (!open && !isClearingCache) setCacheDialogOpen(false);
-            }}
-            isKeyboardDismissDisabled={isClearingCache}
-          >
-            <AlertDialog.Container>
-              <AlertDialog.Dialog className="max-w-lg">
-                <AlertDialog.Header>
-                  <AlertDialog.Heading>
-                    {t("data_control.cache_dialog_title")}
-                  </AlertDialog.Heading>
-                </AlertDialog.Header>
-                <AlertDialog.Body>
-                  <div className="space-y-4">
-                    <p className="text-sm text-muted-foreground">
-                      {t("data_control.cache_dialog_description")}
-                    </p>
-                    <Checkbox
-                      isSelected={allCacheSelected}
-                      isIndeterminate={
-                        selectedCacheKeys.size > 0 && !allCacheSelected
-                      }
-                      onChange={toggleAllCacheKeys}
-                      isDisabled={isClearingCache}
-                      className="flex flex-row items-center gap-2"
-                    >
-                      <Checkbox.Control className="shrink-0">
-                        <Checkbox.Indicator />
-                      </Checkbox.Control>
-                      <Checkbox.Content className="min-w-0 text-sm">
-                        {t("data_control.cache_select_all")}
-                      </Checkbox.Content>
-                    </Checkbox>
-                    <ul className="space-y-3">
-                      {CACHE_ITEM_ORDER.map((key) => (
-                        <li key={key}>
-                          <Checkbox
-                            isSelected={selectedCacheKeys.has(key)}
-                            onChange={(next) => toggleCacheKey(key, next)}
-                            isDisabled={isClearingCache}
-                            className="flex w-full flex-row items-start gap-2"
-                          >
-                            <Checkbox.Control className="mt-0.5 shrink-0">
-                              <Checkbox.Indicator />
-                            </Checkbox.Control>
-                            <Checkbox.Content className="min-w-0 flex-1">
-                              <div className="flex min-w-0 flex-col gap-0.5">
-                                <div className="text-sm">
-                                  {t(`data_control.cache_item_${key}_title`)}
-                                </div>
-                                <Description className="text-xs">
-                                  {t(`data_control.cache_item_${key}_desc`)}
-                                </Description>
-                              </div>
-                            </Checkbox.Content>
-                          </Checkbox>
-                        </li>
-                      ))}
-                    </ul>
-                    {Object.keys(cacheItemResults).length > 0 && (
-                      <ul className="space-y-1.5">
-                        {CACHE_ITEM_ORDER.filter(
-                          (key) => cacheItemResults[key],
-                        ).map((key) => {
-                          const result = cacheItemResults[key];
-                          if (!result) return null;
-                          const isError = result.status === "error";
-                          return (
-                            <li
-                              key={key}
-                              className={
-                                "rounded-lg border p-2 text-xs dark:border-red-900 dark:bg-red-950 " +
-                                (isError
-                                  ? "border-red-200 bg-red-50 text-red-700 dark:text-red-300"
-                                  : "border-green-200 bg-green-50 text-green-700 dark:text-green-300")
-                              }
-                            >
-                              <span className="font-medium">
-                                {t(`data_control.cache_item_${key}_title`)}
-                              </span>
-                              <span className="ms-1">{result.message}</span>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                  </div>
-                </AlertDialog.Body>
-                <AlertDialog.Footer>
-                  <Button
-                    ref={cancelCacheButtonRef}
-                    size="sm"
-                    variant="ghost"
-                    isDisabled={isClearingCache}
-                    onPress={() => setCacheDialogOpen(false)}
-                  >
-                    {t("actions.cancel")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    isDisabled={
-                      selectedCacheKeys.size === 0 || isClearingCache
-                    }
-                    onPress={() => void handleClearCacheConfirm()}
-                  >
-                    {isClearingCache ? (
-                      <>
-                        <span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                        {t("data_control.clearing")}
-                      </>
-                    ) : (
-                      t("data_control.cache_confirm", {
-                        count: selectedCacheKeys.size,
-                      })
-                    )}
-                  </Button>
-                </AlertDialog.Footer>
-              </AlertDialog.Dialog>
-            </AlertDialog.Container>
-          </AlertDialog.Backdrop>
-        </AlertDialog>
       </SectionCard>
-
-      {/* 备份分区选择：勾选要包含的内容，导出前在弹层里确认 */}
-      <AlertDialog>
-        <Button className="hidden" aria-hidden />
-        <AlertDialog.Backdrop
-          isOpen={exportOptionsOpen}
-          onOpenChange={(open) => !open && setExportOptionsOpen(false)}
-        >
-          <AlertDialog.Container>
-            <AlertDialog.Dialog className="max-w-lg">
-              <AlertDialog.Header>
-                <AlertDialog.Heading>
-                  {t("data_control.backup_sections")}
-                </AlertDialog.Heading>
-              </AlertDialog.Header>
-              <AlertDialog.Body>
-                <div className="space-y-3">
-                  <p className="text-sm text-muted-foreground">
-                    {t("data_control.backup_description")}
-                  </p>
-                  <ul className="space-y-3">
-                    {BACKUP_SECTION_ORDER.map((section) => (
-                      <li key={section}>
-                        <Checkbox
-                          isSelected={selectedSections.has(section)}
-                          onChange={(next) => toggleSection(section, next)}
-                          className="flex w-full flex-row items-start gap-2"
-                        >
-                          <Checkbox.Control className="mt-0.5 shrink-0">
-                            <Checkbox.Indicator />
-                          </Checkbox.Control>
-                          <Checkbox.Content className="min-w-0 flex-1">
-                            <div className="flex min-w-0 flex-col gap-0.5">
-                              <Label>
-                                {t(`data_control.backup_section_${section}`)}
-                              </Label>
-                              <Description className="text-xs">
-                                {t(`data_control.backup_section_${section}_desc`)}
-                              </Description>
-                            </div>
-                          </Checkbox.Content>
-                        </Checkbox>
-                      </li>
-                    ))}
-                  </ul>
-                  {includeCredentials && (
-                    <div className="text-xs text-warning">
-                      {t("data_control.backup_credentials_warning")}
-                    </div>
-                  )}
-                </div>
-              </AlertDialog.Body>
-              <AlertDialog.Footer>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onPress={() => setExportOptionsOpen(false)}
-                >
-                  {t("actions.cancel")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  isDisabled={selectedSections.size === 0 || isExportingBackup}
-                  onPress={handleExportOptionsConfirm}
-                >
-                  {isExportingBackup ? (
-                    <>
-                      <span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                      {t("data_control.backup_export")}
-                    </>
-                  ) : (
-                    t("data_control.backup_export")
-                  )}
-                </Button>
-              </AlertDialog.Footer>
-            </AlertDialog.Dialog>
-          </AlertDialog.Container>
-        </AlertDialog.Backdrop>
-      </AlertDialog>
 
       {/* 导出确认：勾了敏感凭证 → 明文导出，强提醒 */}
       <AlertDialog>

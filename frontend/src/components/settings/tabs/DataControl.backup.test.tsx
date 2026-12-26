@@ -61,16 +61,14 @@ const SECTION_KEYS = [
   "mcp",
 ] as const;
 
-function sectionCheckbox(section: (typeof SECTION_KEYS)[number]) {
+function sectionOption(section: (typeof SECTION_KEYS)[number]) {
   const label = `data_control.backup_section_${section}`;
-  const root = screen.getByText(label).closest("[data-slot='checkbox']");
-  expect(root, `找不到复选框：${label}`).not.toBeNull();
-  return root!.querySelector('input[type="checkbox"]') as HTMLInputElement;
+  return screen.getByRole("checkbox", { name: label });
 }
 
-function dialogFooterButtons() {
-  const dialog = screen.getByRole("alertdialog");
-  return [...dialog.querySelectorAll("button")] as HTMLButtonElement[];
+function dropdownButtons() {
+  const panel = screen.getByTestId("backup-dropdown");
+  return [...panel.querySelectorAll("button")] as HTMLButtonElement[];
 }
 
 describe("DataControl 备份与恢复", () => {
@@ -92,17 +90,17 @@ describe("DataControl 备份与恢复", () => {
   it("导出备份先打开分区选择弹层，默认勾选订阅/设置/插件/MCP，不含凭证", async () => {
     render(<DataControl />);
 
-    fireEvent.click(screen.getByText("data_control.backup_export"));
+    fireEvent.click(screen.getByText("data_control.backup_sections"));
 
-    const dialog = await screen.findByRole("alertdialog");
-    const checkboxes = dialog.querySelectorAll('input[type="checkbox"]');
+    const panel = await screen.findByTestId("backup-dropdown");
+    const checkboxes = panel.querySelectorAll('[role="checkbox"]');
     expect(checkboxes).toHaveLength(SECTION_KEYS.length);
 
-    expect(sectionCheckbox("subscriptions").checked).toBe(true);
-    expect(sectionCheckbox("settings").checked).toBe(true);
-    expect(sectionCheckbox("credentials").checked).toBe(false);
-    expect(sectionCheckbox("plugins").checked).toBe(true);
-    expect(sectionCheckbox("mcp").checked).toBe(true);
+    expect(sectionOption("subscriptions").getAttribute("aria-checked") === "true").toBe(true);
+    expect(sectionOption("settings").getAttribute("aria-checked") === "true").toBe(true);
+    expect(sectionOption("credentials").getAttribute("aria-checked") === "true").toBe(false);
+    expect(sectionOption("plugins").getAttribute("aria-checked") === "true").toBe(true);
+    expect(sectionOption("mcp").getAttribute("aria-checked") === "true").toBe(true);
 
     // 未勾选凭证时不展示明文警告
     expect(screen.queryByText("data_control.backup_credentials_warning")).toBeNull();
@@ -111,16 +109,16 @@ describe("DataControl 备份与恢复", () => {
   it("勾选敏感凭证后出现警告，强确认后按所选分区导出", async () => {
     render(<DataControl />);
 
-    fireEvent.click(screen.getByText("data_control.backup_export"));
-    await screen.findByRole("alertdialog");
+    fireEvent.click(screen.getByText("data_control.backup_sections"));
+    await screen.findByTestId("backup-dropdown");
 
-    fireEvent.click(sectionCheckbox("credentials"));
-    expect(sectionCheckbox("credentials").checked).toBe(true);
+    fireEvent.click(sectionOption("credentials"));
+    expect(sectionOption("credentials").getAttribute("aria-checked") === "true").toBe(true);
     expect(screen.getByText("data_control.backup_credentials_warning")).toBeTruthy();
 
     // 分区弹层确认 → 勾了凭证再走一次强确认
-    const optionsConfirm = dialogFooterButtons().find((button) =>
-      button.textContent?.includes("data_control.backup_export"),
+    const optionsConfirm = dropdownButtons().find((button) =>
+      button.textContent?.includes("data_control.export"),
     );
     expect(optionsConfirm).not.toBeNull();
     fireEvent.click(optionsConfirm!);
@@ -147,11 +145,11 @@ describe("DataControl 备份与恢复", () => {
   it("不勾凭证时在分区弹层确认后直接导出", async () => {
     render(<DataControl />);
 
-    fireEvent.click(screen.getByText("data_control.backup_export"));
-    await screen.findByRole("alertdialog");
+    fireEvent.click(screen.getByText("data_control.backup_sections"));
+    await screen.findByTestId("backup-dropdown");
 
-    const optionsConfirm = dialogFooterButtons().find((button) =>
-      button.textContent?.includes("data_control.backup_export"),
+    const optionsConfirm = dropdownButtons().find((button) =>
+      button.textContent?.includes("data_control.export"),
     );
     fireEvent.click(optionsConfirm!);
 

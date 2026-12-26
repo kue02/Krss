@@ -8,8 +8,7 @@
     "repo": "GitHub repository",
     "issues": "Report an issue",
     "releases": "Release notes",
-    "group_title": "About Krss",
-    "group_description": "Version, update channel and related links."
+    "group_title": "About Krss"
   },
   "sidebar": {
     "feeds": "Feeds",
@@ -978,8 +977,7 @@
     "clear_cache": "Clear Cache",
     "clear_cache_desc": "Retention for read and cleared articles, plus per-type cache cleanup.",
     "cache_action_label": "Cache types",
-    "cache_action_hint": "Pick the types to clear in the dialog.",
-    "cache_open_dialog": "Clear cache…",
+    "cache_action_hint": "Articles / Readability / icons / AI / Anubis cookies, picked and cleared together.",
     "cache_dialog_title": "Clear Cache…",
     "cache_dialog_description": "Select the cache types to clear; each runs independently, and one failure won't stop the others.",
     "cache_select_all": "Select all",
@@ -1047,7 +1045,6 @@
     "mcp_load_failed": "Failed to load the MCP outbound status",
     "mcp_save_failed": "Save failed",
     "mcp_loading": "Loading…",
-    "backup_title": "Backup & Restore",
     "backup_description": "Pick what to include and export a single JSON backup; importing restores whatever the file actually contains, without deleting existing data.",
     "backup_sections": "Backup content",
     "backup_section_subscriptions": "Subscriptions & folders",
@@ -1061,8 +1058,7 @@
     "backup_section_mcp": "MCP connections",
     "backup_section_mcp_desc": "MCP server connection config",
     "backup_select_at_least_one": "Select at least one item to back up",
-    "backup_export": "Export backup",
-    "backup_import": "Import backup",
+    "backup_import": "Import",
     "backup_export_confirm_title": "Export sensitive credentials?",
     "backup_export_confirm_body": "The backup will contain AI keys, proxy password, plugin secrets and MCP credentials in plaintext. Anyone with the file can read them. Keep it safe and transfer only over trusted channels.",
     "backup_export_confirm": "Export anyway",
@@ -1075,8 +1071,7 @@
     "backup_settings_count": "{{count}} settings",
     "backup_sections_empty": "(no recognizable content in this file)",
     "import_export_group": "Import & Export",
-    "import_export_group_desc": "Import / export OPML, and back up or restore the library or settings.",
-    "backup_row_hint": "Subscriptions & folders · App settings · Plugins · MCP connections."
+    "import_export_group_desc": "Import / export OPML, and back up or restore the library or settings."
   },
   "user": {
     "profile": "Profile",
@@ -1246,7 +1241,7 @@
     "never_check": "Don't check again",
     "auto_check": "Automatically check for updates",
     "channel": "Update channel",
-    "channel_desc": "Stable; the dev channel updates more often but may be unstable.",
+    "channel_desc": "The dev channel updates more often but may be unstable.",
     "channel_stable": "Stable",
     "channel_dev": "Dev",
     "channel_switch_failed": "Failed to switch update channel",

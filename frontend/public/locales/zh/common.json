@@ -8,8 +8,7 @@
     "repo": "GitHub 仓库",
     "issues": "问题反馈",
     "releases": "更新日志",
-    "group_title": "关于 Krss",
-    "group_description": "版本信息、更新通道与相关链接。"
+    "group_title": "关于 Krss"
   },
   "sidebar": {
     "feeds": "订阅",
@@ -978,8 +977,7 @@
     "clear_cache": "清理缓存",
     "clear_cache_desc": "调整已读 / 已清理文章的保留期，按类别清理缓存。",
     "cache_action_label": "清理缓存类型",
-    "cache_action_hint": "勾选后在弹窗中逐项清理。",
-    "cache_open_dialog": "清理缓存…",
+    "cache_action_hint": "文章 / Readability / 图标 / AI / Anubis Cookie 一次勾选清理。",
     "cache_dialog_title": "清理缓存…",
     "cache_dialog_description": "勾选要清理的缓存类型，确认后逐项执行；单项失败不影响其它项。",
     "cache_select_all": "全选",
@@ -1047,7 +1045,6 @@
     "mcp_load_failed": "加载 MCP 出向状态失败",
     "mcp_save_failed": "保存失败",
     "mcp_loading": "加载中…",
-    "backup_title": "备份与恢复",
     "backup_description": "勾选要包含的内容，导出成一个 JSON 备份文件；导入时按文件里实际包含的内容恢复，不删除现有数据。",
     "backup_sections": "备份内容",
     "backup_section_subscriptions": "订阅与文件夹",
@@ -1061,8 +1058,7 @@
     "backup_section_mcp": "MCP 连接",
     "backup_section_mcp_desc": "MCP 服务器连接配置",
     "backup_select_at_least_one": "请至少选择一项要备份的内容",
-    "backup_export": "导出备份",
-    "backup_import": "导入备份",
+    "backup_import": "导入",
     "backup_export_confirm_title": "确认导出敏感凭证？",
     "backup_export_confirm_body": "备份文件将以明文包含 AI Key、代理密码、插件密钥、MCP 凭证等敏感信息，任何拿到该文件的人都能读取。请妥善保管，仅在可信环境传输。",
     "backup_export_confirm": "仍要导出",
@@ -1075,8 +1071,7 @@
     "backup_settings_count": "{{count}} 项设置",
     "backup_sections_empty": "（文件未包含可识别的内容）",
     "import_export_group": "导入与导出",
-    "import_export_group_desc": "导入 / 导出 OPML，备份与恢复整个库或设置。",
-    "backup_row_hint": "订阅与文件夹 · 应用设置 · 插件 · MCP 连接。"
+    "import_export_group_desc": "导入 / 导出 OPML，备份与恢复整个库或设置。"
   },
   "user": {
     "profile": "个人资料",
@@ -1246,7 +1241,7 @@
     "never_check": "不再检查更新",
     "auto_check": "自动检查更新",
     "channel": "更新通道",
-    "channel_desc": "稳定版；开发版更新更勤但可能不稳定。",
+    "channel_desc": "开发版更新更勤但可能不稳定。",
     "channel_stable": "稳定版",
     "channel_dev": "开发版",
     "channel_switch_failed": "切换更新通道失败",

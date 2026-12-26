@@ -375,7 +375,6 @@ export function AboutSettings() {
     <SectionCard
       icon={<Info className="size-4" strokeWidth={1.75} />}
       title={t("about.group_title")}
-      description={t("about.group_description")}
     >
       <div className="divide-y divide-border/50">
         {/* 版本：当前版本号 + 检查状态 / 上次检查时间，右侧重新检查与更新入口 */}
@@ -476,6 +475,7 @@ export function AboutSettings() {
         <SettingRow
           label={t("update.channel")}
           hint={t("update.channel_desc")}
+          hintMode="inline"
         >
           <div className="flex items-center gap-2">
             {channelBusy && (
@@ -514,6 +514,7 @@ export function AboutSettings() {
         <SettingRow
           label={t("about.links")}
           hint={`GPL v2 · ${TECH_STACK}`}
+          hintMode="inline"
         >
           <div className="flex flex-wrap items-center justify-end gap-1.5">
             {LINKS.map(({ key, href, icon: Icon }) => (
