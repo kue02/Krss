@@ -394,6 +394,20 @@ func (mr *MockEntryServiceMockRecorder) WithEntryProcessorTimeout(timeout any) *
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithEntryProcessorTimeout", reflect.TypeOf((*MockEntryService)(nil).WithEntryProcessorTimeout), timeout)
 }
 
+// WithPipeline mocks base method.
+func (m *MockEntryService) WithPipeline(runner *service.PipelineRunner) service.EntryService {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithPipeline", runner)
+	ret0, _ := ret[0].(service.EntryService)
+	return ret0
+}
+
+// WithPipeline indicates an expected call of WithPipeline.
+func (mr *MockEntryServiceMockRecorder) WithPipeline(runner any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithPipeline", reflect.TypeOf((*MockEntryService)(nil).WithPipeline), runner)
+}
+
 // WithPlugins mocks base method.
 func (m *MockEntryService) WithPlugins(registry *plugin.Registry) service.EntryService {
 	m.ctrl.T.Helper()
