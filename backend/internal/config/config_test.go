@@ -32,17 +32,21 @@ func TestLoad(t *testing.T) {
 func TestLoad_UpdateEnv(t *testing.T) {
 	t.Setenv("KRSS_UPDATE_MODE", "managed")
 	t.Setenv("KRSS_UPDATE_BASE_URL", " http://127.0.0.1:18080/ ")
+	t.Setenv("KRSS_UPDATE_FEED_URL", " https://example.com/feeds/{channel}.json/ ")
 
 	cfg := config.Load()
 	require.Equal(t, "managed", cfg.UpdateMode)
 	// 去掉首尾空白与末尾斜杠，拼 {base}/{channel}/manifest.json 时不会出现双斜杠。
 	require.Equal(t, "http://127.0.0.1:18080", cfg.UpdateBaseURL)
+	require.Equal(t, "https://example.com/feeds/{channel}.json", cfg.UpdateFeedURL)
 
 	os.Unsetenv("KRSS_UPDATE_MODE")
 	os.Unsetenv("KRSS_UPDATE_BASE_URL")
+	os.Unsetenv("KRSS_UPDATE_FEED_URL")
 	cfg = config.Load()
 	require.Empty(t, cfg.UpdateMode)
 	require.Empty(t, cfg.UpdateBaseURL)
+	require.Empty(t, cfg.UpdateFeedURL)
 }
 
 func TestLoad_Defaults(t *testing.T) {
