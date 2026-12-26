@@ -102,6 +102,22 @@ func (s *updateService) candidateSnapshot() *updateCandidate {
 	return s.cachedCandidate
 }
 
+type forcedProxyContextKey struct{}
+
+// withForcedProxy 在 ctx 上携带「本次内部拉取强制走代理」的地址，仅用于 Apply(UseProxy=true) 的
+// manifest / Release 接口拉取；公开 Check 不携带该值，行为保持不变。
+func withForcedProxy(ctx context.Context, proxyURL string) context.Context {
+	if proxyURL == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, forcedProxyContextKey{}, proxyURL)
+}
+
+func forcedProxyFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(forcedProxyContextKey{}).(string)
+	return v
+}
+
 // getURLBytes 请求一个 JSON/文本接口：统一处理状态码、响应上限与超时。
 // 状态码 403/429 → ErrUpdateRateLimited；404 → ErrUpdateReleaseNotFound；其它非 200 → ErrUpdateCheckFailed。
 func (s *updateService) getURLBytes(ctx context.Context, rawURL, accept string, maxBytes int64) ([]byte, error) {
@@ -113,7 +129,17 @@ func (s *updateService) getURLBytes(ctx context.Context, rawURL, accept string, 
 	req.Header.Set("User-Agent", config.KrssUserAgent)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 
-	client := s.clientFactory.NewHTTPClient(ctx, updateCheckTimeout)
+	var client *http.Client
+	if forcedProxy := forcedProxyFromContext(ctx); forcedProxy != "" {
+		// Apply(UseProxy=true) 的内部拉取也强制走代理，避免智能档在拉 manifest 时走直连白等。
+		c, err := s.clientFactory.NewHTTPClientWithForcedProxy(ctx, forcedProxy, updateCheckTimeout)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrUpdateCheckFailed, err)
+		}
+		client = c
+	} else {
+		client = s.clientFactory.NewHTTPClient(ctx, updateCheckTimeout)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUpdateCheckFailed, err)
@@ -488,7 +514,8 @@ func (s *updateService) lastResult() *UpdateResult {
 }
 
 // globalProxyURL 当前已启用的全局代理地址（空串 = 未启用或未配置）。
-// 这里只取裸地址：智能档前缀（smart:）在「使用代理下载」场景下必须被绕开，固定走代理。
+// 设置服务返回的 GetProxyURL 本身就是裸地址（不含智能档前缀）；「使用代理下载」不读代理模式，
+// 直接固定走该地址，从而绕开智能档的直连探测与域记忆。
 func (s *updateService) globalProxyURL(ctx context.Context) string {
 	if s.proxyProvider == nil {
 		return ""
@@ -503,6 +530,18 @@ func (s *updateService) Apply(ctx context.Context, opts UpdateApplyOptions) erro
 	}
 	if s.installer == nil || s.db == nil {
 		return fmt.Errorf("%w: installer_not_configured", ErrUpdateBlocked)
+	}
+
+	// UseProxy=true：先确认全局代理可用，再让 Apply 内部的 manifest / Release 接口拉取
+	// 与后续资产下载都强制走该代理（绕开智能档直连判定）。
+	proxyURL := ""
+	if opts.UseProxy {
+		proxyURL = s.globalProxyURL(ctx)
+		if proxyURL == "" {
+			// 未启用/未配置代理：明确返回原因码，前端据此提示「先到设置→网络启用全局代理」。
+			return fmt.Errorf("%w: %s", ErrUpdateBlocked, blockedProxyUnavailable)
+		}
+		ctx = withForcedProxy(ctx, proxyURL)
 	}
 
 	// 应用前强制刷新：缓存里的旧结果可能已经不适用（例如刚切过通道 / 新构建刚发布）。
@@ -539,17 +578,10 @@ func (s *updateService) Apply(ctx context.Context, opts UpdateApplyOptions) erro
 		return fmt.Errorf("%w: %s", ErrUpdateBlocked, blockedNoAsset)
 	}
 	plan := selfupdate.InstallPlan{
-		Manifest: *cand.manifest,
-		Asset:    asset,
-		AssetURL: assetURL,
-	}
-	if opts.UseProxy {
-		proxyURL := s.globalProxyURL(ctx)
-		if proxyURL == "" {
-			// 未启用/未配置代理：明确返回原因码，前端据此提示「先到设置→网络启用全局代理」。
-			return fmt.Errorf("%w: %s", ErrUpdateBlocked, blockedProxyUnavailable)
-		}
-		plan.ForceProxyURL = proxyURL
+		Manifest:      *cand.manifest,
+		Asset:         asset,
+		AssetURL:      assetURL,
+		ForceProxyURL: proxyURL,
 	}
 	if err := s.installer.Start(plan); err != nil {
 		if errors.Is(err, selfupdate.ErrInstallInProgress) {
@@ -560,7 +592,7 @@ func (s *updateService) Apply(ctx context.Context, opts UpdateApplyOptions) erro
 	return nil
 }
 
-// Cancel 取消正在进行的更新（尚未进入切换阶段时有效）。
+// Cancel 取消正在进行的更新（仅 downloading 阶段有效；进入校验/解包/备份/切换/重启返回 ErrUpdateCancelTooLate）。
 func (s *updateService) Cancel(ctx context.Context) error {
 	if s.updateMode != "managed" {
 		return ErrUpdateNotManaged

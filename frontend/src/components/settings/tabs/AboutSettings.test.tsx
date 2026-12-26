@@ -611,7 +611,8 @@ describe("AboutSettings", () => {
     expect(await screen.findByText("update.proxy_unavailable")).toBeTruthy();
     const toggle = screen.getByRole("switch", { name: "update.use_proxy" });
     expect((toggle as HTMLButtonElement).disabled).toBe(true);
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    // 代理不可用时仍按保存的偏好展示为勾选（禁用），但实际 apply 不会带 useProxy。
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
 
     fireEvent.click(screen.getByText("update.install_now"));
     await waitFor(() =>
@@ -660,5 +661,200 @@ describe("AboutSettings", () => {
 
     expect(await screen.findByText("update.progress_switching")).toBeTruthy();
     expect(screen.queryByText("update.cancel_download")).toBeNull();
+  });
+
+  it.each(["verifying", "extracting", "backing_up"])(
+    "%s 阶段不提供取消按钮（仅 downloading 可取消）",
+    async (state) => {
+      mocks.getUpdateStatus.mockResolvedValue(
+        idleStatus({ state, progress: 100, targetVersion: "1.5.0" }),
+      );
+      mocks.checkForUpdate.mockResolvedValue(
+        result({ targetVersion: "1.5.0", canSelfUpdate: true }),
+      );
+
+      render(<AboutSettings />);
+
+      expect(
+        await screen.findByText(`update.progress_${state}`),
+      ).toBeTruthy();
+      expect(screen.queryByText("update.cancel_download")).toBeNull();
+    },
+  );
+
+  it("下载中可一键切代理重下：先取消、等退出 active、记偏好、带 useProxy 重下", async () => {
+    let status = idleStatus({
+      state: "downloading",
+      progress: 10,
+      downloadedBytes: 10,
+      totalBytes: 100,
+      targetVersion: "1.5.0",
+      proxyAvailable: true,
+    });
+    const calls: string[] = [];
+    mocks.getUpdateStatus.mockImplementation(async () => status);
+    mocks.cancelUpdate.mockImplementation(async () => {
+      calls.push("cancel");
+      status = idleStatus({ state: "idle", proxyAvailable: true });
+      return { status: "cancelling" };
+    });
+    mocks.applyUpdate.mockImplementation(
+      async (opts: { useProxy?: boolean } = {}) => {
+        calls.push(`apply:${opts.useProxy ? "proxy" : "direct"}`);
+        status = idleStatus({
+          state: "downloading",
+          progress: 0,
+          totalBytes: 100,
+          targetVersion: "1.5.0",
+          proxyAvailable: true,
+        });
+        return { status: "started" };
+      },
+    );
+    mocks.checkForUpdate.mockResolvedValue(
+      result({ targetVersion: "1.5.0", canSelfUpdate: true }),
+    );
+
+    render(<AboutSettings />);
+
+    const retry = await screen.findByText("update.retry_via_proxy");
+    expect(screen.getByText("update.cancel_download")).toBeTruthy();
+    fireEvent.click(retry);
+
+    await waitFor(() =>
+      expect(mocks.applyUpdate).toHaveBeenCalledWith({ useProxy: true }),
+    );
+    expect(calls).toEqual(["cancel", "apply:proxy"]);
+    expect(localStorage.getItem("krss-download-update-via-proxy")).toBe("1");
+    await waitFor(() =>
+      expect(screen.queryByText("update.retry_via_proxy")).toBeNull(),
+    );
+    expect(
+      screen.getByRole("switch", { name: "update.use_proxy" }).getAttribute(
+        "aria-checked",
+      ),
+    ).toBe("true");
+  });
+
+  it("已经在用代理下载 / 代理不可用时都不显示「使用代理重下」", async () => {
+    localStorage.setItem("krss-download-update-via-proxy", "1");
+    mocks.getUpdateStatus.mockResolvedValue(
+      idleStatus({
+        state: "downloading",
+        progress: 10,
+        totalBytes: 100,
+        targetVersion: "1.5.0",
+        proxyAvailable: true,
+      }),
+    );
+    mocks.checkForUpdate.mockResolvedValue(
+      result({ targetVersion: "1.5.0", canSelfUpdate: true }),
+    );
+    const first = render(<AboutSettings />);
+    expect(await screen.findByText("update.cancel_download")).toBeTruthy();
+    expect(screen.queryByText("update.retry_via_proxy")).toBeNull();
+    first.unmount();
+
+    localStorage.clear();
+    mocks.getUpdateStatus.mockResolvedValue(
+      idleStatus({
+        state: "downloading",
+        progress: 10,
+        totalBytes: 100,
+        targetVersion: "1.5.0",
+        proxyAvailable: false,
+      }),
+    );
+    render(<AboutSettings />);
+    expect(await screen.findByText("update.cancel_download")).toBeTruthy();
+    expect(screen.queryByText("update.retry_via_proxy")).toBeNull();
+  });
+
+  it("取消失败路径：翻译 cancel too late / no update in progress 与通用错误", async () => {
+    mocks.getUpdateStatus.mockResolvedValue(
+      idleStatus({
+        state: "downloading",
+        progress: 10,
+        totalBytes: 100,
+        targetVersion: "1.5.0",
+        proxyAvailable: true,
+      }),
+    );
+    mocks.checkForUpdate.mockResolvedValue(
+      result({ targetVersion: "1.5.0", canSelfUpdate: true }),
+    );
+    mocks.cancelUpdate.mockRejectedValueOnce(new Error("update cancel too late"));
+    mocks.cancelUpdate.mockRejectedValueOnce(new Error("no update in progress"));
+    mocks.cancelUpdate.mockRejectedValueOnce(new Error("boom"));
+
+    render(<AboutSettings />);
+
+    const cancel = await screen.findByText("update.cancel_download");
+    fireEvent.click(cancel);
+    expect(await screen.findByText("update.cancel_too_late")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("update.cancel_download"));
+    expect(await screen.findByText("update.cancel_none")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("update.cancel_download"));
+    expect(
+      await screen.findByText("update.cancel_failed: boom"),
+    ).toBeTruthy();
+  });
+
+  it("重新检查会清掉已取消提示", async () => {
+    let status = idleStatus({
+      state: "downloading",
+      progress: 10,
+      totalBytes: 100,
+      targetVersion: "1.5.0",
+      proxyAvailable: true,
+    });
+    mocks.getUpdateStatus.mockImplementation(async () => status);
+    mocks.cancelUpdate.mockImplementation(async () => {
+      status = idleStatus({ state: "idle", proxyAvailable: true });
+      return { status: "cancelling" };
+    });
+    mocks.checkForUpdate.mockResolvedValue(
+      result({ targetVersion: "1.5.0", canSelfUpdate: true }),
+    );
+
+    render(<AboutSettings />);
+
+    fireEvent.click(await screen.findByText("update.cancel_download"));
+    expect(await screen.findByText("update.cancelled_notice")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("update.recheck"));
+    await waitFor(() =>
+      expect(screen.queryByText("update.cancelled_notice")).toBeNull(),
+    );
+  });
+
+  it("窗口重新聚焦 / 页面可见时刷新状态，卸载后移除监听", async () => {
+    mocks.checkForUpdate.mockResolvedValue(result());
+    const { unmount } = render(<AboutSettings />);
+    await waitFor(() =>
+      expect(mocks.getUpdateStatus).toHaveBeenCalledTimes(1),
+    );
+
+    fireEvent(window, new Event("focus"));
+    await waitFor(() =>
+      expect(mocks.getUpdateStatus).toHaveBeenCalledTimes(2),
+    );
+
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() =>
+      expect(mocks.getUpdateStatus).toHaveBeenCalledTimes(3),
+    );
+
+    unmount();
+    fireEvent(window, new Event("focus"));
+    fireEvent(document, new Event("visibilitychange"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mocks.getUpdateStatus).toHaveBeenCalledTimes(3);
   });
 });

@@ -136,8 +136,9 @@ type UpdateStatus struct {
 
 // UpdateApplyOptions 开始安装时的选项（POST /api/update/apply 请求体）。
 type UpdateApplyOptions struct {
-	// UseProxy 强制通过「设置 → 网络」里已启用的全局代理下载更新包，
-	// 绕开域名规则 / 订阅代理 / 智能档的直连判定。全局代理不可用时 Apply 返回 blocked: proxy_unavailable。
+	// UseProxy 强制通过「设置 → 网络」里已启用的全局代理完成安装：Apply 内部的 manifest / Release
+	// 接口拉取与更新包下载都强制走该代理，绕开域名规则 / 订阅代理 / 智能档的直连判定。
+	// 全局代理不可用时 Apply 返回 blocked: proxy_unavailable。
 	UseProxy bool `json:"useProxy"`
 }
 
@@ -152,7 +153,7 @@ type UpdateService interface {
 	// Apply 按当前通道最新版本开始安装（只允许新版本，不提供降级）；
 	// 异步执行：下载 → 校验 → 解包 → 自检 → 备份 → 切换 → 重启，进度见 Status。
 	Apply(ctx context.Context, opts UpdateApplyOptions) error
-	// Cancel 取消正在进行的更新（尚未进入切换阶段时有效）；取消后状态回到 idle。
+	// Cancel 取消正在进行的更新（仅 downloading 阶段有效；进入校验/解包/备份/切换/重启返回 ErrUpdateCancelTooLate）；取消后状态回到 idle。
 	Cancel(ctx context.Context) error
 	// Status 返回更新器当前阶段、进度与上次结果。
 	Status(ctx context.Context) (*UpdateStatus, error)
@@ -399,7 +400,13 @@ func (s *updateService) Check(ctx context.Context) (*UpdateInfo, error) {
 	// 按通道分 key：切通道期间旧通道的冷启动请求不会把新通道的请求合并到旧结果上。
 	channel := s.resolveChannel(ctx)
 	sharedCtx, cancelShared := context.WithTimeout(context.WithoutCancel(ctx), updateCheckTimeout)
-	ch := s.group.DoChan("check:"+channel, func() (any, error) {
+	// 按通道分 key：切通道期间旧通道的冷启动请求不会把新通道的请求合并到旧结果上。
+	// 强制代理拉取使用独立 key：不能合并进同时在飞的普通（智能档/直连）检查。
+	key := "check:" + channel
+	if forced := forcedProxyFromContext(ctx); forced != "" {
+		key += "|force-proxy:" + forced
+	}
+	ch := s.group.DoChan(key, func() (any, error) {
 		defer cancelShared()
 		// 双检：排队期间可能已经有别的请求填好了缓存。
 		if cached := s.cachedInfo(); cached != nil && cached.Channel == channel {

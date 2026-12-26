@@ -51,7 +51,7 @@ var (
 	ErrInstallInProgress = errors.New("update install already in progress")
 	// ErrInstallNotRunning 当前没有进行中的安装（取消请求来晚了/重复取消）。
 	ErrInstallNotRunning = errors.New("no update install in progress")
-	// ErrCancelTooLate 安装已进入切换/重启阶段，不再允许取消。
+	// ErrCancelTooLate 安装已不在下载阶段（校验/解包/备份/切换/重启），不再允许取消。
 	ErrCancelTooLate = errors.New("update install can no longer be cancelled")
 	// ErrInstallCancelled 安装被用户取消（内部信号：最终状态回到 idle，不记失败）。
 	ErrInstallCancelled = errors.New("update install cancelled")
@@ -221,6 +221,27 @@ func (i *Installer) Start(plan InstallPlan) error {
 	}
 
 	go func() {
+		err := i.run(runCtx, plan)
+		if err != nil && (errors.Is(err, ErrInstallCancelled) || errors.Is(err, context.Canceled)) {
+			// 用户取消：锁内一次完成「清运行态 + 写 idle」，保证前端看到 idle 立刻重新 Apply 时
+			// 不会吃到 ErrInstallInProgress，也不会被旧 goroutine 的 defer 误清掉新运行态。
+			// 临时文件由 run 的 defer 清理。
+			cancel()
+			i.mu.Lock()
+			i.running = false
+			i.phase = ""
+			i.cancel = nil
+			_ = i.writeStatus(UpdateStatus{
+				State:         StateIdle,
+				TargetVersion: plan.Manifest.Version,
+			})
+			i.mu.Unlock()
+			logger.Info("self-update cancelled",
+				"module", "service", "action", "self-update", "resource", "update",
+				"result", "cancelled", "target", plan.Manifest.Version)
+			return
+		}
+		// 其它路径（成功/失败）：保持「状态写完后清理运行态」的顺序，由 defer 收尾。
 		defer func() {
 			cancel()
 			i.mu.Lock()
@@ -229,15 +250,7 @@ func (i *Installer) Start(plan InstallPlan) error {
 			i.cancel = nil
 			i.mu.Unlock()
 		}()
-		if err := i.run(runCtx, plan); err != nil {
-			if errors.Is(err, ErrInstallCancelled) || errors.Is(err, context.Canceled) {
-				// 用户取消：回到 idle（不算失败、不写失败原因），临时文件由 run 的 defer 清理。
-				logger.Info("self-update cancelled",
-					"module", "service", "action", "self-update", "resource", "update",
-					"result", "cancelled", "target", plan.Manifest.Version)
-				i.resetAfterCancel(plan)
-				return
-			}
+		if err != nil {
 			logger.Error("self-update failed",
 				"module", "service", "action", "self-update", "resource", "update",
 				"result", "failed", "target", plan.Manifest.Version, "error", err)
@@ -247,8 +260,9 @@ func (i *Installer) Start(plan InstallPlan) error {
 	return nil
 }
 
-// Cancel 取消正在进行的安装：下载 / 校验 / 解包 / 备份阶段可取消；
-// 一旦进入切换（开始写 current 指针）或重启阶段就不可再取消，返回 ErrCancelTooLate。
+// Cancel 取消正在进行的安装：仅 downloading 阶段允许取消；
+// 进入校验 / 解包 / 备份 / 切换 / 重启任何后续阶段都返回 ErrCancelTooLate，
+// 避免取消留下未引用的版本目录或半截备份。
 // 这只是发出取消信号，最终状态由后台 goroutine 清理后写回 idle。
 func (i *Installer) Cancel() error {
 	i.mu.Lock()
@@ -256,8 +270,7 @@ func (i *Installer) Cancel() error {
 	if !i.running {
 		return ErrInstallNotRunning
 	}
-	switch i.phase {
-	case StateSwitching, StateRestarting:
+	if i.phase != StateDownloading {
 		return ErrCancelTooLate
 	}
 	if i.cancel != nil {
@@ -370,13 +383,21 @@ func (i *Installer) run(ctx context.Context, plan InstallPlan) error {
 	}
 	i.pruneVersions(plan.Manifest.Version, 3)
 
-	// 6) 重启（信号触发优雅关停，容器 restart 策略拉起 entrypoint）
+	// 6) 重启（信号触发优雅关停，容器 restart 策略拉起 entrypoint）。
+	i.triggerRestart(ctx, plan)
+	return nil
+}
+
+// triggerRestart 写入 restarting 状态并触发重启。此时 current 已经切换成功，
+// 重启阶段状态文件写失败只记 warning、不得中止 Restart()，避免出现「版本已切却报更新失败」。
+func (i *Installer) triggerRestart(ctx context.Context, plan InstallPlan) {
 	if err := i.advancePhase(ctx, plan, StateRestarting, 100, plan.Asset.Size); err != nil {
-		return err
+		logger.Warn("self-update: write restarting state failed, continuing restart",
+			"module", "service", "action", "self-update", "resource", "update",
+			"target", plan.Manifest.Version, "error", err)
 	}
 	time.Sleep(restartDelay)
 	i.cfg.Restart()
-	return nil
 }
 
 func (i *Installer) writeStatus(st UpdateStatus) error {
@@ -418,14 +439,6 @@ func (i *Installer) writeProgress(plan InstallPlan, downloaded int64, state stri
 	})
 }
 
-// resetAfterCancel 用户取消后的状态：回到 idle、清空进度与错误，让前端停止轮询。
-func (i *Installer) resetAfterCancel(plan InstallPlan) {
-	_ = i.writeStatus(UpdateStatus{
-		State:         StateIdle,
-		TargetVersion: plan.Manifest.Version,
-	})
-}
-
 func (i *Installer) setFailed(target string, total int64, cause error) {
 	st := ReadStatus(i.cfg.DataDir)
 	st.State = StateFailed
@@ -438,19 +451,27 @@ func (i *Installer) setFailed(target string, total int64, cause error) {
 	_ = WriteStatus(i.cfg.DataDir, st)
 }
 
-func (i *Installer) newDownloadClient(ctx context.Context, forcedProxyURL string) *http.Client {
+func (i *Installer) newDownloadClient(ctx context.Context, forcedProxyURL string) (*http.Client, error) {
 	var base *http.Client
 	switch {
 	case i.cfg.ClientFactory != nil:
 		if forcedProxyURL != "" {
 			// 「使用代理下载」：绕开域名规则与智能档，固定走用户配置的全局代理。
-			base = i.cfg.ClientFactory.NewHTTPClientWithForcedProxy(ctx, forcedProxyURL, 0)
+			c, err := i.cfg.ClientFactory.NewHTTPClientWithForcedProxy(ctx, forcedProxyURL, 0)
+			if err != nil {
+				return nil, err
+			}
+			base = c
 		} else {
 			// timeout=0：整体超时交给 ctx（30 分钟），避免大包在慢网被 10s 掐断。
 			base = i.cfg.ClientFactory.NewHTTPClient(ctx, 0)
 		}
 	case forcedProxyURL != "":
-		base = network.NewClientFactory(nil, nil).NewHTTPClientWithForcedProxy(ctx, forcedProxyURL, 0)
+		c, err := network.NewClientFactory(nil, nil).NewHTTPClientWithForcedProxy(ctx, forcedProxyURL, 0)
+		if err != nil {
+			return nil, err
+		}
+		base = c
 	default:
 		base = &http.Client{}
 	}
@@ -463,7 +484,7 @@ func (i *Installer) newDownloadClient(ctx context.Context, forcedProxyURL string
 		// GitHub Release 资产会 302 到 objects.githubusercontent.com / release-assets.githubusercontent.com，逐跳校验。
 		return ValidateDownloadURL(req.URL.String(), i.cfg.AllowedHosts, i.cfg.AllowHTTP)
 	}
-	return &c
+	return &c, nil
 }
 
 func (i *Installer) download(ctx context.Context, plan InstallPlan, dest string) error {
@@ -476,7 +497,11 @@ func (i *Installer) download(ctx context.Context, plan InstallPlan, dest string)
 	}
 	req.Header.Set("User-Agent", config.KrssUserAgent)
 
-	resp, err := i.newDownloadClient(ctx, plan.ForceProxyURL).Do(req)
+	client, err := i.newDownloadClient(ctx, plan.ForceProxyURL)
+	if err != nil {
+		return fmt.Errorf("build download client: %w", err)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("request asset: %w", err)
 	}

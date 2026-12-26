@@ -2141,7 +2141,7 @@ const docTemplate = `{
         },
         "/api/update/apply": {
             "post": {
-                "description": "开始安装当前通道的最新版本（只允许比当前更新，不提供降级）：下载 → 校验 → 解包 → 自检 → 备份 → 切换 → 重启。异步执行，进度查 GET /api/update/status。\n请求体 useProxy=true 时强制通过设置里已启用的全局代理下载（绕开智能档直连判定）；未启用代理返回 409 update blocked: proxy_unavailable。\n非容器托管模式返回 409 update not managed；已有更新进行中返回 409；已是最新或目标更旧返回 409 up_to_date；被 schema/资产拦截返回 409 原因码。",
+                "description": "开始安装当前通道的最新版本（只允许比当前更新，不提供降级）：下载 → 校验 → 解包 → 自检 → 备份 → 切换 → 重启。异步执行，进度查 GET /api/update/status。\n请求体 useProxy=true 时强制通过设置里已启用的全局代理完成 manifest 拉取与更新包下载（绕开智能档直连判定）；未启用代理返回 409 update blocked: proxy_unavailable。\n非容器托管模式返回 409 update not managed；已有更新进行中返回 409；已是最新或目标更旧返回 409 up_to_date；被 schema/资产拦截返回 409 原因码。",
                 "consumes": [
                     "application/json"
                 ],
@@ -2195,7 +2195,7 @@ const docTemplate = `{
         },
         "/api/update/cancel": {
             "post": {
-                "description": "取消正在进行的更新（下载 / 校验 / 解包 / 备份阶段有效）；取消后状态回到 idle。\n没有进行中的更新返回 409 no update in progress；已进入切换/重启阶段返回 409 update cancel too late。",
+                "description": "取消正在进行的更新（仅 downloading 下载阶段有效）；取消后状态回到 idle。\n没有进行中的更新返回 409 no update in progress；已进入校验/解包/备份/切换/重启阶段返回 409 update cancel too late。",
                 "produces": [
                     "application/json"
                 ],

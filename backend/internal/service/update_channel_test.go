@@ -821,3 +821,101 @@ func TestUpdateService_Cancel(t *testing.T) {
 	err = unmanaged.Cancel(context.Background())
 	require.ErrorIs(t, err, service.ErrUpdateNotManaged)
 }
+
+func TestUpdateService_Apply_UseProxy_ForcesManifestFetch(t *testing.T) {
+	dataDir := t.TempDir()
+	conn := openUpdateTestDB(t, dataDir)
+
+	version := "1.4.7"
+	assetName := "krss-1.4.7-linux-" + runtime.GOARCH + ".tar.gz"
+	pkg := buildUpdateTarball(t, fakeUpdateBinary(version, "new3333", "2026-12-25T10:00:00Z", "stable", db.SchemaVersion))
+	manifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: version, commit: "new3333",
+		builtAt: "2026-12-25T10:00:00Z", schema: db.SchemaVersion,
+		assetName: assetName, pkg: pkg,
+	})
+
+	var manifestHits, assetHits int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !r.URL.IsAbs() {
+			http.Error(w, "not a proxy request", http.StatusBadRequest)
+			return
+		}
+		switch r.URL.Path {
+		case "/stable/manifest.json":
+			atomic.AddInt32(&manifestHits, 1)
+			_, _ = w.Write(manifest)
+		case "/stable/" + assetName:
+			atomic.AddInt32(&assetHits, 1)
+			_, _ = w.Write(pkg)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(proxy.Close)
+
+	// 静态源域名故意用不可解析的假域名：强制代理时 manifest 与资产都应由代理直接应答。
+	svc := service.NewUpdateService(
+		network.NewClientFactory(nil, nil),
+		service.WithUpdateBaseURL("http://update-proxy.test"),
+		service.WithUpdateSettingsRepo(newSettingsRepoStub()),
+		service.WithUpdateDataDir(dataDir),
+		service.WithUpdateDB(conn),
+		service.WithUpdateDBPath(filepath.Join(dataDir, "krss.db")),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion("1.4.6"),
+		service.WithUpdateCurrentBuild("old3333", "2026-12-01T00:00:00Z", "stable"),
+		service.WithUpdateRestart(func() {}),
+		service.WithUpdateProxyProvider(stubUpdateProxyProvider{url: proxy.URL}),
+	)
+	require.NoError(t, svc.Apply(context.Background(), service.UpdateApplyOptions{UseProxy: true}))
+	require.Eventually(t, func() bool {
+		return selfupdate.ReadCurrentVersion(dataDir) == version
+	}, 10*time.Second, 20*time.Millisecond)
+	require.GreaterOrEqual(t, atomic.LoadInt32(&manifestHits), int32(1), "Apply 内部拉 manifest 必须走强制代理")
+	require.GreaterOrEqual(t, atomic.LoadInt32(&assetHits), int32(1), "资产下载必须走强制代理")
+}
+
+func TestUpdateService_Apply_UseProxy_InvalidProxyURL(t *testing.T) {
+	dataDir := t.TempDir()
+	conn := openUpdateTestDB(t, dataDir)
+
+	version := "1.4.7"
+	assetName := "krss-1.4.7-linux-" + runtime.GOARCH + ".tar.gz"
+	pkg := buildUpdateTarball(t, fakeUpdateBinary(version, "new4444", "2026-12-25T10:00:00Z", "stable", db.SchemaVersion))
+	manifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: version, commit: "new4444",
+		builtAt: "2026-12-25T10:00:00Z", schema: db.SchemaVersion,
+		assetName: assetName, pkg: pkg,
+	})
+	var manifestHits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/stable/manifest.json" {
+			atomic.AddInt32(&manifestHits, 1)
+			_, _ = w.Write(manifest)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateBaseURL(srv.URL),
+		service.WithUpdateSettingsRepo(newSettingsRepoStub()),
+		service.WithUpdateDataDir(dataDir),
+		service.WithUpdateDB(conn),
+		service.WithUpdateDBPath(filepath.Join(dataDir, "krss.db")),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion("1.4.6"),
+		service.WithUpdateCurrentBuild("old4444", "2026-12-01T00:00:00Z", "stable"),
+		service.WithUpdateRestart(func() {}),
+		service.WithUpdateProxyProvider(stubUpdateProxyProvider{url: "://bad-proxy"}),
+	)
+	err := svc.Apply(context.Background(), service.UpdateApplyOptions{UseProxy: true})
+	require.ErrorIs(t, err, service.ErrUpdateCheckFailed)
+	require.Contains(t, err.Error(), "invalid forced proxy url")
+	require.Equal(t, int32(0), atomic.LoadInt32(&manifestHits), "非法代理地址不得静默直连拉 manifest")
+}
