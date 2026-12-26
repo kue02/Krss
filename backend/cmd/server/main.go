@@ -178,6 +178,8 @@ func main() {
 	recommendService := service.NewRecommendService(entryRepo, decisionRepo, settingsService)
 	entryService := service.NewEntryService(entryRepo, feedRepo, folderRepo, filterRepo).
 		WithPlugins(pluginRegistry).
+		// P4-5：阅读期 entry.enrich 阶段并入读路径。
+		WithPipeline(pipelineRunner).
 		// 1123：清理缓存时按可配置的保留期决定删哪些、墓碑留多久。
 		WithCacheSettings(settingsService).
 		// 阶段二：筛选视图里质量类字段的求值来源。

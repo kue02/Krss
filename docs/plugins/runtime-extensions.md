@@ -42,6 +42,7 @@ type TaskHandler interface {
 - 归属校验：任务记录带 `plugin_id`；查询 / 取消只认属于该插件的任务，跨插件访问按 404 处理。
 - 宿主重启后残留的 `queued / running` 任务在启动期统一收口为 `failed`（孤儿任务，错误原因「宿主重启，任务中断」）。
 - 任务 panic / 出错 / 超时只隔离到本任务，不影响其他任务与主流程。
+- 设置页每个已启用插件卡片内有任务面板：展示状态 / 进度 / 错误与取消按钮；存在非终态任务时轮询，组件卸载停止轮询。
 
 ### HTTP 路由（登录态）
 
@@ -128,7 +129,7 @@ type PipelineStage interface {
 1. `refresh_service.saveEntries()`（定时刷新 / MCP 同步入库）；
 2. `feed_service.Add()` 与 MCP 新建订阅的首批条目入库。
 
-阅读期处理沿用既有的条目阅读期处理器（`EntryProcessor`，条目详情读取链路）；流水线阶段契约与该机制并列，后续可把阅读期阶段也并入编排器统一调度。
+阅读期（条目详情读取链路）在既有 `EntryProcessor` 循环之后，再跑编排器的 `entry.enrich` 阶段（编排器内部已做超时 / panic / 错误隔离）；`entry.classify`、`rank` 仍只在入库 / 排序链路触发，未并入阅读期，后续可再统一调度。
 
 外部插件的流水线阶段走通用能力派发入口 `/capabilities/pipeline.<stage>`，请求载荷为 `PipelineContext`，响应 payload 回写 `entry` / `feed`。
 

@@ -110,6 +110,8 @@ type EntryService interface {
 	// WithAIQuality 装上质量打分库（issue #12 阶段二）：筛选视图里质量类字段的求值来源。
 	// 不传 = 质量条件一律按「未打分 → 不匹配」处理。
 	WithAIQuality(repo repository.EntryAIQualityRepository) EntryService
+	// WithPipeline 装上流水线编排器（P4-5：阅读期 entry.enrich 阶段并入读路径）。不传 = 不跑。
+	WithPipeline(runner *PipelineRunner) EntryService
 	// ListPodcastProgress 全部播客单集收听进度（issue #13）。
 	ListPodcastProgress(ctx context.Context) ([]model.PodcastProgress, error)
 	// SavePodcastProgress 写入单集收听进度（position/duration 均为秒，>= 0）。
@@ -134,6 +136,8 @@ type entryService struct {
 	settings SettingsService
 	// aiQuality 质量打分类字段来源（issue #12 阶段二）；nil = 质量条件按未打分处理。
 	aiQuality repository.EntryAIQualityRepository
+	// pipeline P4-5 流水线编排器；nil = 阅读期不跑流水线阶段。
+	pipeline *PipelineRunner
 }
 
 func NewEntryService(
@@ -179,11 +183,17 @@ func (s *entryService) WithAIQuality(repo repository.EntryAIQualityRepository) E
 	return s
 }
 
+// WithPipeline 装上流水线编排器（P4-5：阅读期 entry.enrich 并入读路径）。
+func (s *entryService) WithPipeline(runner *PipelineRunner) EntryService {
+	s.pipeline = runner
+	return s
+}
+
 // runEntryProcessors 阅读期处理（55 批）：插件对某类订阅源的特别优化落在这一层。
 // 铁律：处理器出错只记日志、返回原条目 —— 阅读体验不能被一个插件搞坏；
 // 也不写库（读路径 Pure），入库数据永远保持源站原样。
 func (s *entryService) runEntryProcessors(ctx context.Context, entry model.Entry) model.Entry {
-	if s.plugins == nil {
+	if s.plugins == nil && s.pipeline == nil {
 		return entry
 	}
 	feed, err := s.feeds.GetByID(ctx, entry.FeedID)
@@ -191,23 +201,29 @@ func (s *entryService) runEntryProcessors(ctx context.Context, entry model.Entry
 		// 订阅源取不到（刚被删 / 数据不齐）：不认路，原样返回。
 		return entry
 	}
-	for _, processor := range s.plugins.EntryProcessors() {
-		// 父 ctx 已取消（用户离开 / 请求断开）：立即停手，别再调后面的插件。
-		if ctx.Err() != nil {
-			break
+	if s.plugins != nil {
+		for _, processor := range s.plugins.EntryProcessors() {
+			// 父 ctx 已取消（用户离开 / 请求断开）：立即停手，别再调后面的插件。
+			if ctx.Err() != nil {
+				break
+			}
+			if !processor.Matches(feed, entry) {
+				continue
+			}
+			// 每个插件单独限时：单个插件卡住/超时只跳过它，继续下一个，绝不拖住正文。
+			procCtx, cancel := context.WithTimeout(ctx, s.processorTimeout)
+			processed, err := processor.Process(procCtx, entry)
+			cancel()
+			if err != nil {
+				logger.Warn("entry processor failed", "module", "service", "action", "process", "resource", "entry", "result", "failed", "processor", processor.ID(), "entry_id", entry.ID, "error", err)
+				continue
+			}
+			entry = processed
 		}
-		if !processor.Matches(feed, entry) {
-			continue
-		}
-		// 每个插件单独限时：单个插件卡住/超时只跳过它，继续下一个，绝不拖住正文。
-		procCtx, cancel := context.WithTimeout(ctx, s.processorTimeout)
-		processed, err := processor.Process(procCtx, entry)
-		cancel()
-		if err != nil {
-			logger.Warn("entry processor failed", "module", "service", "action", "process", "resource", "entry", "result", "failed", "processor", processor.ID(), "entry_id", entry.ID, "error", err)
-			continue
-		}
-		entry = processed
+	}
+	// P4-5：阅读期流水线 entry.enrich 阶段（编排器内部已做超时 / panic / 错误隔离）。
+	if s.pipeline != nil {
+		entry = s.pipeline.RunEntry(ctx, plugin.StageEntryEnrich, feed, entry)
 	}
 	return entry
 }

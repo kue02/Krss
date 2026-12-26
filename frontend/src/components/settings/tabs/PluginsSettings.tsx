@@ -48,6 +48,8 @@ import {
 import type { PluginMeta, PluginSection } from "@/plugins/types";
 import { PluginFieldControl } from "@/plugins/fields";
 import { SettingsSchemaForm } from "@/plugins/SettingsSchemaForm";
+import { PluginTasksPanel } from "@/plugins/PluginTasksPanel";
+import { ProvidersSection } from "@/plugins/ProvidersSection";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import { PluginGrantsPanel } from "@/plugins/PluginGrantsPanel";
 import { refreshPluginAreas, usePluginAreas } from "@/plugins/useAreas";
@@ -1112,6 +1114,13 @@ export function PluginsSettings() {
             <>
               <AppCommandsBlock />
 
+              <div className="mt-2">
+                <p className="px-1.5 pb-1 text-[10.5px] font-medium text-muted-foreground">
+                  {t("plugins.providers_title")}
+                </p>
+                <ProvidersSection />
+              </div>
+
               {listError && pendingUninstall === null && (
                 <p role="alert" className="px-1.5 pb-1 pt-2 text-xs text-destructive">
                   {listError}
@@ -1228,6 +1237,7 @@ export function PluginsSettings() {
                         {plugin.enabled && (
                           <PluginSettingsPanel plugin={plugin} />
                         )}
+                        <PluginTasksPanel pluginId={plugin.id} />
                       </div>
                     );
                   })}
