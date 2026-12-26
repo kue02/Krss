@@ -31,11 +31,14 @@ import {
   type UnreadStyle,
   type ViewSwitcherStyle,
   type ViewSwitcherOverflow,
-  type RadiusPreset,
   UI_SCALE_MIN,
   UI_SCALE_MAX,
   UI_SCALE_PRESETS,
   normalizeUiScale,
+  normalizeComponentRadius,
+  COMPONENT_RADIUS_MIN,
+  COMPONENT_RADIUS_MAX,
+  COMPONENT_RADIUS_DEFAULT,
 } from "@/hooks/useUISettings";
 import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { READ_DECISION_OPTIONS, type ReadDecision } from "@/lib/read-decision";
@@ -73,6 +76,7 @@ import {
   Label,
   NumberField,
   Skeleton,
+  Slider,
   Spinner,
 } from "@heroui/react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -687,6 +691,14 @@ function SettingRow({
   );
 }
 
+/** 形状 · 圆角基准滑杆刻度（0 / 8 默认 / 16 / 24px） */
+const COMPONENT_RADIUS_MARKS = [
+  COMPONENT_RADIUS_MIN,
+  COMPONENT_RADIUS_DEFAULT,
+  16,
+  COMPONENT_RADIUS_MAX,
+] as const;
+
 export function AppearanceSettings() {
   const { t } = useTranslation();
   const {
@@ -752,7 +764,8 @@ export function AppearanceSettings() {
     | string
     | undefined;
   const quoteStyle = useUISettingKey("quoteStyle");
-  const componentRadius = useUISettingKey("componentRadius");
+  const componentRadiusRaw = useUISettingKey("componentRadius");
+  const componentRadius = normalizeComponentRadius(componentRadiusRaw);
   const unreadStyle = useUISettingKey("unreadStyle");
   const sidebarFeedAppearance = useUISettingKey("sidebarFeedAppearance");
   const viewSwitcherStyle = useUISettingKey("viewSwitcherStyle");
@@ -1042,17 +1055,6 @@ export function AppearanceSettings() {
     [t, RecommendedIcon],
   );
 
-  /**
-   * 形状 · 圆角四档（第五批 J 项三合一）：组件 / 表单（×1.5）/ 订阅图标（跟随组件）共用一个旋钮。
-   * 档位 → CSS 值映射表见 useUISettings 的 RADIUS_PRESET_MAP（8/12/16/9999px）。
-   */
-  const radiusOptions: { value: RadiusPreset; label: string }[] = [
-    { value: "default", label: t("appearance_shape.radius_default") },
-    { value: "soft", label: t("appearance_shape.radius_soft") },
-    { value: "large", label: t("appearance_shape.radius_large") },
-    { value: "full", label: t("appearance_shape.radius_full") },
-  ];
-
   const subtabsBodyRef = useRef<HTMLDivElement>(null);
 
   return (
@@ -1153,21 +1155,53 @@ export function AppearanceSettings() {
           </SettingRow>
         </div>
       </SectionCard>
-      {/* 形状 —— 圆角（第五批 J 项三合一：组件 / 表单 ×1.5 / 订阅图标跟随组件，四档） */}
+      {/* 形状 —— 圆角（第五批 J 项三合一重做：0–24px 可拖拽滑杆，默认 8px 保持旧版默认观感） */}
       <SectionCard
         icon={<Shapes className="size-4" strokeWidth={1.75} />}
         title={t("appearance_shape.title")}
         description={t("appearance_shape.description")}
+        descriptionMode="inline"
       >
         <div className="divide-y divide-border/50">
-          <SettingRow label={t("appearance_shape.radius")}>
-            <Select
-              className="w-56 shrink-0"
-              ariaLabel={t("appearance_shape.radius")}
-              value={componentRadius}
-              onChange={(value) => setComponentRadius(value as RadiusPreset)}
-              options={radiusOptions}
-            />
+          <SettingRow
+            label={t("appearance_shape.radius")}
+            controlClassName="w-full sm:w-72"
+          >
+            <div className="flex w-full items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <Slider
+                  className="w-full"
+                  minValue={COMPONENT_RADIUS_MIN}
+                  maxValue={COMPONENT_RADIUS_MAX}
+                  step={1}
+                  value={componentRadius}
+                  onChange={(value) =>
+                    setComponentRadius(
+                      Array.isArray(value) ? (value[0] ?? componentRadius) : value,
+                    )
+                  }
+                  aria-label={t("appearance_shape.radius")}
+                >
+                  {/* HeroUI v3 的 Slider 必须自己挂 Track/Fill/Thumb，只写 props 会渲染成空轨道 */}
+                  <Slider.Track>
+                    <Slider.Fill />
+                    <Slider.Thumb />
+                  </Slider.Track>
+                </Slider>
+                <div
+                  aria-hidden
+                  data-testid="appearance-radius-scale"
+                  className="mt-0.5 flex justify-between px-1 text-[10px] tabular-nums text-muted-foreground"
+                >
+                  {COMPONENT_RADIUS_MARKS.map((mark) => (
+                    <span key={mark}>{mark}</span>
+                  ))}
+                </div>
+              </div>
+              <span className="w-10 shrink-0 pt-0.5 text-right text-xs tabular-nums text-muted-foreground">
+                {componentRadius}px
+              </span>
+            </div>
           </SettingRow>
         </div>
 
@@ -1209,11 +1243,11 @@ export function AppearanceSettings() {
                 { value: "preview", label: t("appearance_shape.preview_select") },
               ]}
             />
-            {/* 卡片圆角直接跟随组件变量 `--radius`，四档实时联动（不再用 card.css 的
-                `min(32px, var(--radius-3xl))`，那套在 12/16px 档看不出变化） */}
+            {/* 卡片照 HeroUI card.css 的原生规则 `min(32px, var(--radius-3xl))`：
+                基准 8px → 24px（旧版默认观感），12px 起随基准拉大但封顶 32px */}
             <div
               className="border border-border bg-card px-3 py-2 text-xs"
-              style={{ borderRadius: "var(--radius)" }}
+              style={{ borderRadius: "min(32px, var(--radius-3xl))" }}
             >
               {t("appearance_shape.preview_card")}
             </div>

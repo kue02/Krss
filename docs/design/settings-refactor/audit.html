@@ -207,7 +207,7 @@
       <li><span class="strike"><b>第二批</b> · 图二 4 个保留项落位：代码块行号 / 引文样式 / 第一栏订阅外观 → 外观 · 阅读；实验性设置（原 ×5，第三批精简为 ×3：总开关 + 悬停大图 + 缩略图列表）→ 高级原位（减少动态效果也留在阅读）</span></li>
       <li><span class="strike"><b>第五批</b> · 数据「关于与数据」的 Krss 作为 MCP 出向服务默认收起为一行摘要（已开启 / 已关闭 · X 个工具 / Y 个资源；加载中 / 加载失败仍可点开看原错误块）+「管理 / 展开」+ chevron；展开保留端点 / 协议 / 对外计数、启用与允许写操作开关、访问地址保存、长期 Token 复制 / 重新生成 / 撤销（含确认框）、客户端配置示例等全部内容与行为；出向服务以外的 AI 模型页 MCP 入向连接表不动</span></li>
       <li><span class="strike"><b>第五批</b> · 高级页：自动刷新历史默认折叠为一行摘要（最近一次 今天 15:19 · 新增 2 / 失败 9 · 条数 · 查看 / 收起），拉取参数默认折叠为一行摘要（每 15 分钟 · 并发 8 / 同主机 6 · 超时 15 秒 · 4 项）；展开保留历史筛选 / 清空确认 / 重试 / 明细与 4 个拉取字段 / 保存 / scope 提示 / 状态文案，收起不丢未保存草稿；顺序为历史 → 拉取 → 域名限速 → 实验性设置</span></li>
-      <li><span class="strike"><b>第五批</b> · 外观形状卡圆角三合一：3 个下拉（组件 / 表单 / 订阅图标）+ 预览 → 一个「圆角」预设行 4 档（默认 8px / 轻圆 12px / 大圆 16px / 全圆）；表单 = 组件 × 1.5（12 / 18 / 24 / 全圆）、订阅图标跟随组件；数据收敛为单一 <code>componentRadius</code>（旧值迁移、旧 <code>fieldRadius</code> / <code>iconRadius</code> 安全丢弃），单一 apply 同写 <code>--radius</code> / <code>--field-radius</code> / <code>--ui-icon-radius</code> 与 data 属性，预览按钮 / 输入框 / 下拉 / 卡片 / 两个 FeedAvatar 四档实时联动</span></li>
+      <li><span class="strike"><b>第五批</b> · 外观形状卡圆角三合一：3 个下拉（组件 / 表单 / 订阅图标）+ 预览 → 一个 0–24px 可拖拽滑杆（默认 8px 保持旧版默认：按钮 24px / 表单 12px / 图标跟随 8px），非默认按基准连续缩放；表单 ×1.5、订阅图标跟随、大容器 32px 封顶；数据收敛为单一 <code>componentRadius</code> 数值（0–24，默认 8；旧值迁移、旧 <code>fieldRadius</code> / <code>iconRadius</code> 安全丢弃），保留 HeroUI 原生按钮 ×3 / 表单 ×1.5，统一写 <code>--radius</code> / <code>--ui-icon-radius</code> 与 data 属性，预览按钮 / 输入框 / 下拉 / 卡片 / 两个 FeedAvatar 实时联动（2026-12-26 k 拍板由四档下拉改为 0–24px 滑杆）</span></li>
       <li><span class="tag pending">未做 · 待拍板</span> 其余死键清理（如 <code>unread_style_dot</code>）</li>
     </ul>
     <div class="legend">
@@ -331,9 +331,9 @@
       <thead><tr><th style="width:26%">合并前</th><th style="width:8%"></th><th>合并后</th></tr></thead>
       <tbody>
         <tr>
-          <td><span class="strike">形状 · 组件圆角 / 表单圆角 / 订阅图标圆角</span><span class="sub"><span class="tag ok">已确认 · 第五批实施</span> 3 个下拉 + 一段预览 → 一个「圆角」预设行</span></td>
+          <td><span class="strike">形状 · 组件圆角 / 表单圆角 / 订阅图标圆角</span><span class="sub"><span class="tag ok">已确认 · 第五批实施</span> 3 个下拉 + 一段预览 → 一个 0–24px 可拖拽滑杆</span></td>
           <td><span class="tag merge">3 → 1</span></td>
-          <td><span class="strike"><b>一个「圆角」预设</b>：默认（8px）/ 轻圆（12px）/ 大圆（16px）/ 全圆；表单 = 组件 × 1.5（12 / 18 / 24 / 全圆）、订阅图标跟随组件（8 / 12 / 16 / 全圆）。预览保留在卡内，按钮 / 输入框 / 下拉 / 卡片 / 两个 FeedAvatar 四档实时联动。</span><span class="sub"><span class="tag ok">已实施 · 第五批</span> 单一 <code>componentRadius</code>；旧值迁移、旧 <code>fieldRadius</code> / <code>iconRadius</code> 安全丢弃；单一 apply 同写 <code>--radius</code> / <code>--field-radius</code> / <code>--ui-icon-radius</code> 与 data 属性；全圆档派生大容器圆角封顶 32px 防分区裁成椭圆</span></td>
+          <td><span class="strike"><b>一个 0–24px 可拖拽滑杆（默认 8px）</b>：默认 8px 保持旧版默认（按钮 24px / 表单 12px / 图标跟随 8px），非默认按基准连续缩放；表单 ×1.5、订阅图标跟随、大容器 32px 封顶。预览保留在卡内，按钮 / 输入框 / 下拉 / 卡片 / 两个 FeedAvatar 实时联动。</span><span class="sub"><span class="tag ok">已实施 · 第五批</span> 单一 <code>componentRadius</code> 存数值 0–24（默认 8）；旧预设 <code>default→8 / soft·xl→12 / large→16 / full→24 / none→0 / xs→2 / sm→4 / lg→10</code>，未知回落 8；旧 <code>fieldRadius</code> / <code>iconRadius</code> 安全丢弃；写 <code>--radius = {v}px</code> 与 <code>--ui-icon-radius = {v}px</code> + data 属性，表单交给 HeroUI 原生 <code>calc(var(--radius) * 1.5)</code>，Button 保留原生 ×3（不压成 var(--radius)）；大容器 <code>--radius-2xl/3xl</code> 与 <code>.rounded-2xl/3xl</code> 对所有 v 统一封顶 32px 防裁成椭圆（2026-12-26 滑杆版）</span></td>
         </tr>
         <tr>
           <td><span class="strike">视图切换样式（经典 / 面板）+ 视图切换滑动方式（滑动 / 挤压 / 换行）</span><span class="sub"><span class="tag ok">已确认 · 第三批实施</span> 合到同一张「视图切换」卡；滑动方式仅经典样式显示（面板隐藏非禁用）</span></td>
@@ -375,7 +375,7 @@
       <span class="chip"><span class="strike"><b>阅读</b> 自托管字体 · 正文外观 · 界面字号 · 界面字体 · 未读标记 · 内容区背景 · 文章工具栏（入口）· 移动端（折叠）</span></span>
       <span class="chip"><span class="strike"><b>视图</b> 视图切换 · 已读按钮 · 按视图设置 · 分类视图（入口）</span></span>
     </div>
-    <p class="note">已实施（第二批，子树基线 <code>de91e9b5</code>）：三个子标签在顶部用全宽分段胶囊切换（沿用 ToneNote「简介 / 字幕」那种分段栏），默认落在「主题」；「阅读」保留代码块行号 / 引文样式 / 第一栏订阅外观 / 减少动态效果（见保留并落位块），移动端样式为默认收起的折叠卡；「阅读」的视图切换两行与全局已读按钮挪到「视图」；第二批时圆角三项未合并、视图切换两项未合并。验收修复：子标签条按草图 B 的 <code>subtabs-wrap</code>（固定头区）+ <code>s-body</code>（独立滚动正文）分离，不再 sticky 贴进滚动区，任意滚动位置都不遮挡首屏卡片。第三批已把视图切换样式 + 滑动方式合到同一张卡（滑动方式仅经典显示）；圆角三合一已由第五批实施（单一圆角预设 4 档，表单 = 组件 × 1.5、订阅图标跟随组件，预览实时联动）。</p>
+    <p class="note">已实施（第二批，子树基线 <code>de91e9b5</code>）：三个子标签在顶部用全宽分段胶囊切换（沿用 ToneNote「简介 / 字幕」那种分段栏），默认落在「主题」；「阅读」保留代码块行号 / 引文样式 / 第一栏订阅外观 / 减少动态效果（见保留并落位块），移动端样式为默认收起的折叠卡；「阅读」的视图切换两行与全局已读按钮挪到「视图」；第二批时圆角三项未合并、视图切换两项未合并。验收修复：子标签条按草图 B 的 <code>subtabs-wrap</code>（固定头区）+ <code>s-body</code>（独立滚动正文）分离，不再 sticky 贴进滚动区，任意滚动位置都不遮挡首屏卡片。第三批已把视图切换样式 + 滑动方式合到同一张卡（滑动方式仅经典显示）；圆角三合一已由第五批实施（外观形状卡一个 0–24px 可拖拽滑杆，默认 8px 保持旧版默认：按钮 24 / 表单 12 / 图标跟随；非默认按基准连续缩放，表单 ×1.5、大容器 32px 封顶，预览实时联动）。</p>
 
     <h3><span class="strike">2 · 按视图设置：6 张堆叠卡 → 一条视图分段条 + 单面板</span> <span class="tag ok">已实施 · 第二批</span> <span class="count">常驻 30 行 → 每次 2–3 行</span></h3>
     <div class="table-scroll">
@@ -440,7 +440,7 @@
           <li>标签 <b>11 → 9</b>：订阅 + 文件夹（第一批）；数据控制 + 关于 →「关于与数据」、侧栏 3 组（偏好 / 内容 / 系统）+ 11px 灰字组标题（第三批）</li>
           <li>清理缓存 <b>5 → 1 个按钮 + 弹层</b>（5 复选一次确认）；视图切换样式 + 滑动方式合到同卡、滑动方式仅经典显示 — <b>已实施（第三批）</b></li>
           <li>通用 · 高级 → 默认折叠一行摘要，展开保留输入 / 保存；AI <b>3060px 单页 → 「模型 / 行为」2 子标签</b> + 行为页 4 组默认折叠；网络智能代理记忆 → 摘要行 + 查看弹层，代理配置默认摘要折叠（已保存 / 未保存） — <b>已实施（第四批）</b></li>
-          <li>高级自动刷新历史 / 拉取参数默认折叠 + 摘要；数据 Krss MCP 出向服务默认折叠摘要；外观圆角三合一（4 档预设，单一设置，预览实时联动） — <b>已实施（第五批）</b></li>
+          <li>高级自动刷新历史 / 拉取参数默认折叠 + 摘要；数据 Krss MCP 出向服务默认折叠摘要；外观圆角三合一（一个 0–24px 可拖拽滑杆：默认 8px 保持旧版默认：按钮 24 / 表单 12 / 图标跟随，非默认按基准连续缩放；表单 ×1.5、大容器 32px 封顶；预览实时联动） — <b>已实施（第五批）</b></li>
           <li>待拍板：其余死键清理（如 <code>unread_style_dot</code>）</li>
           <li>第一批已落地：标签 11 → 10（订阅 + 文件夹）；代理规则合并成 1 张卡；通知只留新样式 + 预载并发固定 5</li>
         </ul>
@@ -467,7 +467,7 @@
   </section>
 
   <footer>
-    <span>草图 A · 2026-12-25 更新：第一批（基线 c74d9faf）、第二批（基线 de91e9b5）已合 main；第三批（基线 40184291）、第四批（基线 87fb07b8）与第五批（基线 7800b031）仍在集合树 integration/settings-batch3-20261225，未合 main。已拍板项在隔离子树实施并标删除线 / 已实施；现在仅剩其余死键清理（如 unread_style_dot）待拍板，保持原样等待决定。草图 B 为最终样式参考（ToneNote / Tone UI 风格）。</span>
+    <span>草图 A · 2026-12-25 更新（2026-12-26 圆角改为 0–24px 滑杆，默认 8px 保持旧版默认样式）：第一批（基线 c74d9faf）、第二批（基线 de91e9b5）已合 main；第三批（基线 40184291）、第四批（基线 87fb07b8）与第五批（基线 7800b031）仍在集合树 integration/settings-batch3-20261225，未合 main。已拍板项在隔离子树实施并标删除线 / 已实施；现在仅剩其余死键清理（如 unread_style_dot）待拍板，保持原样等待决定。草图 B 为最终样式参考（ToneNote / Tone UI 风格）。</span>
     <span class="tnum">原始高度基于 main e58607d7 · ego-browser 1440×900 实测 · 第一批基线 c74d9faf · 第二批基线 de91e9b5 · 第三批基线 40184291 · 第四批基线 87fb07b8 · 第五批基线 7800b031</span>
   </footer>
 </main>

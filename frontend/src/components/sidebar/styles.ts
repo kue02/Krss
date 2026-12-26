@@ -15,7 +15,7 @@ export const sidebarItemIconStyles = cn(
 
 /**
  * 订阅源 favicon 的 Nextflux 处理：略大、圆角、带极浅投影（像贴在纸上的贴纸）。
- * 圆角读 `--ui-icon-radius`（外观 → 形状 → 圆角，跟随组件档），兜底 8px。
+ * 圆角读 `--ui-icon-radius`（外观 → 形状 → 圆角基准，跟随基准；默认基准 8px，兜底同值）。
  */
 export const feedIconImageStyles = cn(
   "size-4 rounded-[var(--ui-icon-radius,8px)] object-cover",

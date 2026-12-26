@@ -597,7 +597,8 @@ function AuthenticatedApp() {
     [],
   );
 
-  // 形状 · 圆角：单一旋钮一次落三套 CSS 变量 + 两个 data 属性（默认档也写 8/12/8px）
+  // 形状 · 圆角基准（0–24px，默认 8）：写 --radius / --ui-icon-radius + data 属性；
+  // 表单保留 HeroUI 原生 ×1.5，按钮保留原生 ×3（默认 8px → 24px 旧版默认观感）
   useEffect(() => {
     applyComponentRadiusToDocument(componentRadius);
   }, [componentRadius]);

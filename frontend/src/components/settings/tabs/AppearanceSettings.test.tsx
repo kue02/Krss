@@ -104,6 +104,7 @@ const uiOverride = vi.hoisted(() => ({
   uiScale: undefined as unknown,
   viewSwitcherStyle: undefined as unknown,
   viewSwitcherOverflow: undefined as unknown,
+  componentRadius: undefined as unknown,
 }));
 
 vi.mock("@/hooks/useReadDecisionSetting", () => ({
@@ -190,7 +191,7 @@ vi.mock("@/hooks/useUISettings", async () => {
     viewSwitcherStyle: "classic",
     viewSwitcherOverflow: "wrap",
     uiScale: 1,
-    componentRadius: "default",
+    componentRadius: 8,
     readDecisionByView: {},
   };
   return {
@@ -353,6 +354,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     uiOverride.experimentalFeaturesEnabled = undefined;
     uiOverride.experimentalArticleRows = undefined;
     uiOverride.experimentalPictureHover = undefined;
+    uiOverride.componentRadius = undefined;
   });
 
   it("外观顶部有「主题 / 阅读 / 视图」三个子标签，默认只显示主题", () => {
@@ -1297,26 +1299,71 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(screen.queryByTestId("appearance-category-arrow-right")).toBeNull();
   });
 
-  it("形状卡：只显示一个圆角控件、四档可切换；无旧的组件/表单/图标三个旋钮", () => {
-    render(<AppearanceSettings />);
+  it("形状卡：单一圆角滑杆 0–24 步长 1 默认 8，显示当前值与 0/8/16/24 刻度；无旧预设下拉/旧三旋钮", () => {
+    const { rerender } = render(<AppearanceSettings />);
     // 主题子标签默认就是形状卡所在页
-    const radiusRow = rowOf("appearance_shape.radius");
-    const radiusControls = selectControls.handlers.filter(
-      (handler) => handler.ariaLabel === "appearance_shape.radius",
-    );
-    // 只有一个圆角控件（预览下拉不算在内）
-    expect(radiusControls).toHaveLength(1);
-    const radiusControl = radiusControls[0];
-    expect(radiusControl?.value).toBe("default");
-    expect(radiusControl?.options.map((option) => option.value)).toEqual([
-      "default",
-      "soft",
-      "large",
-      "full",
+    expect(screen.getByText("appearance_shape.description")).toBeTruthy();
+    const radiusSlider = () =>
+      document.querySelector('input[type="range"]') as HTMLInputElement | null;
+
+    const initial = radiusSlider();
+    expect(initial).toBeTruthy();
+    expect(initial?.min).toBe("0");
+    expect(initial?.max).toBe("24");
+    expect(initial?.step).toBe("1");
+    expect(initial?.value).toBe("8");
+
+    // 行内当前值 + 0 / 8 / 16 / 24 刻度
+    expect(within(rowOf("appearance_shape.radius")).getByText("8px")).toBeTruthy();
+    const scale = screen.getByTestId("appearance-radius-scale");
+    expect(Array.from(scale.children).map((el) => el.textContent)).toEqual([
+      "0",
+      "8",
+      "16",
+      "24",
     ]);
 
-    fireEvent.click(within(radiusRow).getByText("appearance_shape.radius_soft"));
-    expect(setComponentRadius).toHaveBeenCalledWith("soft");
+    // 连续值联动：12 / 16 / 24 / 0 都写入 setComponentRadius（步长 1 的数值，不是预设名）
+    for (const value of [12, 16, 24, 0]) {
+      fireEvent.change(initial!, { target: { value: String(value) } });
+      expect(setComponentRadius).toHaveBeenLastCalledWith(value);
+    }
+
+    // 受控更新：行内当前值与滑杆同步到 12px
+    uiOverride.componentRadius = 12;
+    selectControls.handlers.length = 0;
+    rerender(<AppearanceSettings />);
+    expect(within(rowOf("appearance_shape.radius")).getByText("12px")).toBeTruthy();
+    expect(radiusSlider()?.value).toBe("12");
+    // 可访问名称来自滑杆标签
+    expect(screen.getByRole("slider", { name: "appearance_shape.radius" })).toBeTruthy();
+
+    // 不再有四档下拉 / 旧 preset 键
+    expect(
+      selectControls.handlers.filter(
+        (handler) => handler.ariaLabel === "appearance_shape.radius",
+      ),
+    ).toHaveLength(0);
+    expect(screen.queryByText("appearance_shape.radius_default")).toBeNull();
+    expect(screen.queryByText("appearance_shape.radius_soft")).toBeNull();
+    expect(screen.queryByText("appearance_shape.radius_large")).toBeNull();
+    expect(screen.queryByText("appearance_shape.radius_full")).toBeNull();
+
+    // 预览区保留：标题 / 提示 / 按钮 / 卡片 / 订阅图标 / 只读预览下拉
+    expect(screen.getByText("appearance_shape.preview_title")).toBeTruthy();
+    expect(screen.getByText("appearance_shape.preview_hint")).toBeTruthy();
+    expect(screen.getByText("appearance_shape.preview_button")).toBeTruthy();
+    const previewCard = screen.getByText("appearance_shape.preview_card");
+    expect(previewCard.style.borderRadius).toBe("min(32px, var(--radius-3xl))");
+    expect(screen.getByTitle("appearance_shape.preview_icon")).toBeTruthy();
+    const previewSelects = selectControls.handlers.filter(
+      (handler) => handler.ariaLabel === "appearance_shape.preview_select",
+    );
+    expect(previewSelects).toHaveLength(1);
+    expect(previewSelects[0]?.value).toBe("preview");
+    expect(previewSelects[0]?.options).toEqual([
+      { value: "preview", label: "appearance_shape.preview_select" },
+    ]);
 
     // 旧三个旋钮的标签与旧键不再出现在界面上
     expect(

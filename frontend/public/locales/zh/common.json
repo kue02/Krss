@@ -2140,19 +2140,15 @@
   },
   "appearance_shape": {
     "title": "形状",
-    "description": "圆角统一控制组件、表单与订阅图标；表单圆角为组件的 1.5 倍，订阅图标跟随组件",
-    "radius": "圆角",
+    "description": "圆角基准 0–24px 连续可调，默认 8px 保持旧版默认样式；表单 ×1.5、订阅图标跟随、大容器 32px 封顶",
+    "radius": "圆角基准（0–24px）",
     "preview_title": "预览",
-    "preview_hint": "切换上方圆角档，这里当场跟着变（不可点）",
+    "preview_hint": "拖动上方滑杆，这里当场跟着变（不可点）",
     "preview_button": "按钮",
     "preview_input": "输入框",
     "preview_select": "下拉",
     "preview_card": "卡片",
-    "preview_icon": "订阅图标",
-    "radius_default": "默认（8px）",
-    "radius_soft": "轻圆（12px）",
-    "radius_large": "大圆（16px）",
-    "radius_full": "全圆"
+    "preview_icon": "订阅图标"
   },
   "proxy": {
     "override_label": "代理",

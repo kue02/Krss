@@ -2143,19 +2143,15 @@
   },
   "appearance_shape": {
     "title": "Shape",
-    "description": "Corner radius for components, form fields and feed icons; fields are 1.5× the component radius, icons follow components",
-    "radius": "Radius",
+    "description": "Base radius 0–24px, continuously adjustable; the default 8px keeps the classic look; form fields ×1.5, feed icons follow, large containers cap at 32px",
+    "radius": "Base radius (0–24px)",
     "preview_title": "Preview",
-    "preview_hint": "Switch the preset above and this updates live (not clickable)",
+    "preview_hint": "Drag the slider above and this updates live (not clickable)",
     "preview_button": "Button",
     "preview_input": "Input",
     "preview_select": "Select",
     "preview_card": "Card",
-    "preview_icon": "Feed icon",
-    "radius_default": "Default (8px)",
-    "radius_soft": "Soft (12px)",
-    "radius_large": "Large (16px)",
-    "radius_full": "Full"
+    "preview_icon": "Feed icon"
   },
   "proxy": {
     "override_label": "Proxy",
