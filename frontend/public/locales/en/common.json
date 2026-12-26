@@ -8,7 +8,8 @@
     "repo": "GitHub repository",
     "issues": "Report an issue",
     "releases": "Release notes",
-    "group_title": "About Krss"
+    "group_title": "About Krss",
+    "group_description": "Version, update channel and related links."
   },
   "sidebar": {
     "feeds": "Feeds",
@@ -368,13 +369,9 @@
       "imported": "Imported",
       "sync_note": "Imported colors sync to all your devices",
       "cancel": "Cancel",
-      "close": "Close"
-    },
-    "files": {
-      "label": "Theme files",
-      "import_label": "Import VS Code theme",
-      "import_hint": "Import .json color schemes as light / dark palettes; delete them anytime.",
-      "import_button": "Import theme…"
+      "close": "Close",
+      "button": "Import theme from VS Code Marketplace",
+      "button_hint": "Search VS Code Marketplace colors and import in one click"
     }
   },
   "language": {
@@ -964,7 +961,7 @@
   },
   "data_control": {
     "import_data": "Import Data",
-    "import_description": "Import feeds (OPML).",
+    "import_description": "Import feeds and folders from an OPML file.",
     "importing": "Importing...",
     "select_file": "Choose file…",
     "stop": "Stop",
@@ -976,12 +973,13 @@
     "skipped_items": "Skipped {{foldersSkipped}} existing folders and {{feedsSkipped}} existing feeds",
     "import_failed": "Import Failed",
     "export_data": "Export Data",
-    "export_description": "Export feeds (OPML).",
+    "export_description": "Export all feeds and folders as an OPML file.",
     "export": "Export",
     "clear_cache": "Clear Cache",
-    "cache_action_label": "Clear cache…",
-    "cache_action_hint": "Entries / Readability / icons / AI / Anubis cookies — pick what to clear.",
-    "cache_open_dialog": "Select & clear…",
+    "clear_cache_desc": "Retention for read and cleared articles, plus per-type cache cleanup.",
+    "cache_action_label": "Cache types",
+    "cache_action_hint": "Pick the types to clear in the dialog.",
+    "cache_open_dialog": "Clear cache…",
     "cache_dialog_title": "Clear Cache…",
     "cache_dialog_description": "Select the cache types to clear; each runs independently, and one failure won't stop the others.",
     "cache_select_all": "Select all",
@@ -1077,6 +1075,7 @@
     "backup_settings_count": "{{count}} settings",
     "backup_sections_empty": "(no recognizable content in this file)",
     "import_export_group": "Import & Export",
+    "import_export_group_desc": "Import / export OPML, and back up or restore the library or settings.",
     "backup_row_hint": "Subscriptions & folders · App settings · Plugins · MCP connections."
   },
   "user": {
@@ -2102,6 +2101,8 @@
     "more_info": "More info"
   },
   "appearance_shape": {
+    "title": "Shape",
+    "description": "Base radius 0–24px, continuously adjustable; the default 8px keeps the classic look; form fields ×1.5, feed icons follow, large containers cap at 32px",
     "radius": "Base radius (0–24px)",
     "preview_title": "Preview",
     "preview_hint": "Drag the slider above and this updates live (not clickable)",

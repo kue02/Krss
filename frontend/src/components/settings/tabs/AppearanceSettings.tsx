@@ -91,16 +91,17 @@ import {
 } from "@/lib/video-grid-layout";
 import { Select } from "@/components/ui/select";
 import {
+  ArrowRight,
   ArrowUpDown,
   Check,
   ChevronLeft,
   ChevronRight,
-  FileBraces,
   Globe,
   LayoutGrid,
   Palette,
   PanelTop,
   Search,
+  Shapes,
   SlidersHorizontal,
   Smartphone,
   Store,
@@ -1135,6 +1136,24 @@ export function AppearanceSettings() {
               deletableIds={importedThemeIds}
               onDelete={(id) => setPendingDeleteId(id)}
             />
+            <Button
+              variant="outline"
+              onPress={() => setImportModalOpen(true)}
+              className="h-auto w-full justify-start gap-3 rounded-xl border-dashed border-border/70 px-3 py-2.5 text-left"
+            >
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                <Store className="size-5" strokeWidth={1.75} />
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="text-sm font-medium text-foreground">
+                  {t("theme.import.button")}
+                </span>
+                <span className="truncate text-xs text-muted-foreground">
+                  {t("theme.import.button_hint")}
+                </span>
+              </span>
+              <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
+            </Button>
           </div>
         </div>
         <div className="mt-3 border-t border-border/60 pt-3">
@@ -1142,7 +1161,15 @@ export function AppearanceSettings() {
             <AccentColorPicker />
           </SettingRow>
         </div>
-        <div className="mt-3 border-t border-border/60 pt-3">
+      </SectionCard>
+      {/* 形状 —— 圆角（第五批 J 项三合一重做：0–24px 可拖拽滑杆，默认 8px 保持旧版默认观感） */}
+      <SectionCard
+        icon={<Shapes className="size-4" strokeWidth={1.75} />}
+        title={t("appearance_shape.title")}
+        description={t("appearance_shape.description")}
+        descriptionMode="inline"
+      >
+        <div className="divide-y divide-border/50">
           <SettingRow
             label={t("appearance_shape.radius")}
             controlClassName="w-full sm:w-72"
@@ -1244,27 +1271,8 @@ export function AppearanceSettings() {
           </div>
         </div>
       </SectionCard>
-      {/* 主题文件：从 VS Code 商店搜索 / 本地 .json 导入配色，独立成组（草图 B L451-459） */}
-      <SectionCard
-        icon={<FileBraces className="size-4" strokeWidth={1.75} />}
-        title={t("theme.files.label")}
-      >
-        <SettingRow
-          label={t("theme.files.import_label")}
-          hint={t("theme.files.import_hint")}
-        >
-          <Button
-            size="sm"
-            variant="outline"
-            onPress={() => setImportModalOpen(true)}
-          >
-            {t("theme.files.import_button")}
-          </Button>
-        </SettingRow>
-      </SectionCard>
         </>
       )}
-
 
       {subTab === "reading" && (
         <>

@@ -12,13 +12,13 @@ import {
   Bug,
   CheckCircle2,
   ExternalLink,
+  Info,
   Loader2,
   Sparkles,
 } from "lucide-react";
 import {
-  SectionGroup,
+  SectionCard,
   SettingRow,
-  Sheet,
 } from "@/components/settings/settings-primitives";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -372,17 +372,23 @@ export function AboutSettings() {
   if (result?.currentBuiltAt) metaParts.push(formatDateTime(result.currentBuiltAt));
 
   return (
-    <SectionGroup title={t("about.group_title")}>
-      <Sheet>
+    <SectionCard
+      icon={<Info className="size-4" strokeWidth={1.75} />}
+      title={t("about.group_title")}
+      description={t("about.group_description")}
+    >
+      <div className="divide-y divide-border/50">
         {/* 版本：当前版本号 + 检查状态 / 上次检查时间，右侧重新检查与更新入口 */}
         <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 py-2.5">
-          <div className="min-w-0 text-sm text-foreground">
-            <span className="font-medium">
-              {t("about.version")}{" "}
-              <span className="font-mono text-[13px]">v{currentVersion}</span>
-            </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-sm text-foreground">
+              <span className="font-medium">{t("about.version")}</span>
+              <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-xs leading-normal text-foreground">
+                v{currentVersion}
+              </span>
+            </div>
             {(hintSegments.length > 0 || metaParts.length > 0) && (
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
+              <div className="mt-1 flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
                 {hintSegments.map((segment, index) => (
                   <span key={index}>
                     {index > 0 && (
@@ -399,6 +405,11 @@ export function AboutSettings() {
                     {part}
                   </span>
                 ))}
+              </div>
+            )}
+            {showInstall && !canSelfUpdate && blockedText && (
+              <div className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
+                {blockedText}
               </div>
             )}
           </div>
@@ -420,17 +431,12 @@ export function AboutSettings() {
                 )}
               </Button>
             )}
-            {showInstall && !canSelfUpdate && blockedText && (
-              <span className="max-w-md text-end text-xs leading-relaxed text-muted-foreground">
-                {blockedText}
-              </span>
-            )}
             {status === "success" && result?.releaseUrl && (
               <a
                 href={result.releaseUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-sm text-foreground underline decoration-foreground/30 underline-offset-2 transition-colors hover:decoration-foreground"
+                className="inline-flex h-8 items-center gap-1 rounded-field px-2 text-xs text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
               >
                 {t("update.open_on_github")}
                 <ExternalLink className="size-3.5" strokeWidth={1.75} />
@@ -509,27 +515,27 @@ export function AboutSettings() {
           label={t("about.links")}
           hint={`GPL v2 · ${TECH_STACK}`}
         >
-          <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
             {LINKS.map(({ key, href, icon: Icon }) => (
               <a
                 key={key}
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-sm text-foreground underline decoration-foreground/30 underline-offset-2 transition-colors hover:decoration-foreground"
+                className="inline-flex h-8 items-center gap-1.5 rounded-field border border-border/70 bg-background px-2.5 text-xs text-foreground transition-colors hover:bg-secondary/60"
               >
                 <Icon className="size-3.5 text-muted-foreground" />
                 {t(`about.${key}`)}
-                <ExternalLink className="size-3" strokeWidth={1.75} />
+                <ExternalLink className="size-3 text-muted-foreground" strokeWidth={1.75} />
               </a>
             ))}
           </div>
         </SettingRow>
-      </Sheet>
+      </div>
 
       {/* 自更新进行中：进度条 */}
       {updateStatus && activeState && (
-        <div className="space-y-2 px-1 py-3">
+        <div className="space-y-2 border-t border-border/50 px-1 py-3">
           <div className="flex items-center justify-between gap-3 text-sm">
             <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-foreground">
               <Loader2 className="size-3.5 shrink-0 animate-spin" />
@@ -576,7 +582,7 @@ export function AboutSettings() {
                 : "danger"
           }
           className={cn(
-            "mt-2 items-start",
+            "mx-1 my-2 items-start",
             lastResult.result === "rolled_back" &&
               "border border-warning/40 bg-warning-soft",
           )}
@@ -618,13 +624,13 @@ export function AboutSettings() {
       )}
 
       {actionError && (
-        <p className="px-1 pb-2 pt-1 text-xs break-words text-destructive">
+        <p className="border-t border-border/50 px-1 pb-2 pt-2 text-xs break-words text-destructive">
           {describeActionError(actionError)}
         </p>
       )}
       {status === "error" && (
         <p
-          className="px-1 pb-2 pt-1 text-xs text-muted-foreground"
+          className="border-t border-border/50 px-1 pb-2 pt-2 text-xs text-muted-foreground"
           title={errorMessage ?? undefined}
         >
           {t(
@@ -634,6 +640,6 @@ export function AboutSettings() {
           )}
         </p>
       )}
-    </SectionGroup>
+    </SectionCard>
   );
 }

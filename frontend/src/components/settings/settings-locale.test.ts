@@ -30,10 +30,10 @@ describe("设置页第六批 i18n", () => {
 
   it("已清理不再使用的旧设置 key", () => {
     const removed = [
-      "theme.import.button",
-      "theme.import.button_hint",
-      "appearance_shape.title",
-      "appearance_shape.description",
+      "theme.files.label",
+      "theme.files.import_label",
+      "theme.files.import_hint",
+      "theme.files.import_button",
       "ai_settings.behavior_group_content",
       "ai_settings.behavior_group_model",
       "ai_settings.behavior_group_quality",
@@ -52,15 +52,18 @@ describe("设置页第六批 i18n", () => {
 
   it("第六批新增文案中英成对存在", () => {
     const added = [
-      "theme.files.label",
-      "theme.files.import_label",
-      "theme.files.import_hint",
-      "theme.files.import_button",
+      "theme.import.button",
+      "theme.import.button_hint",
+      "appearance_shape.title",
+      "appearance_shape.description",
       "settings.basic",
       "feeds.search_placeholder",
       "feeds.no_matches",
       "data_control.import_export_group",
+      "data_control.import_export_group_desc",
+      "data_control.clear_cache_desc",
       "about.group_title",
+      "about.group_description",
       "appearance_reading.font_mode_label",
       "ai_settings.behavior_section",
       "ai_settings.behavior_group_summary",

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Alert,
   AlertDialog,
   Button,
   Checkbox,
@@ -26,11 +27,17 @@ import {
   updateCacheSettings,
 } from "@/api";
 import type { BackupImportResult, BackupSection } from "@/api";
-import { Download, Trash2, Upload } from "lucide-react";
 import {
-  SectionGroup,
+  AlertCircle,
+  ArrowUpDown,
+  CheckCircle2,
+  Download,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import {
+  SectionCard,
   SettingRow,
-  Sheet,
 } from "@/components/settings/settings-primitives";
 import { MCPOutboundSection } from "@/components/settings/tabs/MCPOutboundSection";
 import { pullSettingsFromServer } from "@/lib/settings-sync";
@@ -574,8 +581,12 @@ export function DataControl() {
   return (
     <div className="flex flex-col gap-5">
       {/* 导入与导出 */}
-      <SectionGroup title={t("data_control.import_export_group")}>
-        <Sheet>
+      <SectionCard
+        icon={<ArrowUpDown className="size-4" strokeWidth={1.75} />}
+        title={t("data_control.import_export_group")}
+        description={t("data_control.import_export_group_desc")}
+      >
+        <div className="divide-y divide-border/50">
           <SettingRow
             label={t("data_control.import_data")}
             hint={t("data_control.import_description")}
@@ -651,13 +662,13 @@ export function DataControl() {
               onChange={handlePickBackupFile}
             />
           </SettingRow>
-        </Sheet>
+        </div>
 
         {(isImporting ||
           (task && task.status === "cancelled") ||
           importResult ||
           importError) && (
-          <div className="space-y-2 px-1 pt-1">
+          <div className="space-y-2 border-t border-border/50 px-1 py-2.5">
             {/* 导入进度 */}
             {isImporting && task && task.total > 0 && (
               <div className="space-y-2">
@@ -687,94 +698,127 @@ export function DataControl() {
 
             {/* 导入被停止 */}
             {task && task.status === "cancelled" && (
-              <div className="rounded-lg border border-yellow-200 bg-yellow-50 p-3 text-sm dark:border-yellow-900 dark:bg-yellow-950">
-                <div className="font-medium text-yellow-800 dark:text-yellow-200">
-                  {t("data_control.import_stopped")}
-                </div>
-                <div className="mt-1 text-yellow-700 dark:text-yellow-300">
-                  {t("data_control.imported_progress", {
-                    current: task.current,
-                    total: task.total,
-                  })}
-                </div>
-              </div>
+              <Alert status="warning" className="items-start">
+                <Alert.Indicator>
+                  <AlertCircle className="size-4" />
+                </Alert.Indicator>
+                <Alert.Content>
+                  <Alert.Title className="text-sm text-foreground">
+                    {t("data_control.import_stopped")}
+                  </Alert.Title>
+                  <Alert.Description className="text-xs">
+                    {t("data_control.imported_progress", {
+                      current: task.current,
+                      total: task.total,
+                    })}
+                  </Alert.Description>
+                </Alert.Content>
+              </Alert>
             )}
 
             {/* 导入结果 */}
             {importResult && (
-              <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm dark:border-green-900 dark:bg-green-950">
-                <div className="font-medium text-green-800 dark:text-green-200">
-                  {t("data_control.import_success")}
-                </div>
-                <ul className="mt-1 space-y-0.5 text-green-700 dark:text-green-300">
-                  <li>
-                    {t("data_control.folders_created", {
-                      count: importResult.foldersCreated,
-                    })}
-                  </li>
-                  <li>
-                    {t("data_control.feeds_created", {
-                      count: importResult.feedsCreated,
-                    })}
-                  </li>
-                  {(importResult.foldersSkipped > 0 ||
-                    importResult.feedsSkipped > 0) && (
-                    <li className="text-green-600 dark:text-green-400">
-                      {t("data_control.skipped_items", {
-                        foldersSkipped: importResult.foldersSkipped,
-                        feedsSkipped: importResult.feedsSkipped,
-                      })}
-                    </li>
-                  )}
-                </ul>
-              </div>
+              <Alert status="success" className="items-start">
+                <Alert.Indicator>
+                  <CheckCircle2 className="size-4" />
+                </Alert.Indicator>
+                <Alert.Content>
+                  <Alert.Title className="text-sm text-foreground">
+                    {t("data_control.import_success")}
+                  </Alert.Title>
+                  <Alert.Description className="text-xs">
+                    <ul className="space-y-0.5">
+                      <li>
+                        {t("data_control.folders_created", {
+                          count: importResult.foldersCreated,
+                        })}
+                      </li>
+                      <li>
+                        {t("data_control.feeds_created", {
+                          count: importResult.feedsCreated,
+                        })}
+                      </li>
+                      {(importResult.foldersSkipped > 0 ||
+                        importResult.feedsSkipped > 0) && (
+                        <li>
+                          {t("data_control.skipped_items", {
+                            foldersSkipped: importResult.foldersSkipped,
+                            feedsSkipped: importResult.feedsSkipped,
+                          })}
+                        </li>
+                      )}
+                    </ul>
+                  </Alert.Description>
+                </Alert.Content>
+              </Alert>
             )}
 
             {/* 导入失败 */}
             {importError && (
-              <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm dark:border-red-900 dark:bg-red-950">
-                <div className="font-medium text-red-800 dark:text-red-200">
-                  {t("data_control.import_failed")}
-                </div>
-                <div className="mt-1 text-red-700 dark:text-red-300">
-                  {importError}
-                </div>
-              </div>
+              <Alert status="danger" className="items-start">
+                <Alert.Indicator>
+                  <AlertCircle className="size-4" />
+                </Alert.Indicator>
+                <Alert.Content>
+                  <Alert.Title className="text-sm text-foreground">
+                    {t("data_control.import_failed")}
+                  </Alert.Title>
+                  <Alert.Description className="break-words text-xs">
+                    {importError}
+                  </Alert.Description>
+                </Alert.Content>
+              </Alert>
             )}
           </div>
         )}
 
         {(backupImportResult !== null || backupError) && (
-          <div className="space-y-2 px-1 pt-1">
+          <div className="space-y-2 border-t border-border/50 px-1 py-2.5">
             {backupImportResult !== null && (
-              <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800 dark:border-green-900 dark:bg-green-950 dark:text-green-200">
-                {t("data_control.import_full_backup_success", {
-                  folders: backupImportResult.foldersCreated,
-                  feeds: backupImportResult.feedsCreated,
-                  settings: backupImportResult.settingsApplied,
-                })}
-              </div>
+              <Alert status="success" className="items-start">
+                <Alert.Indicator>
+                  <CheckCircle2 className="size-4" />
+                </Alert.Indicator>
+                <Alert.Content>
+                  <Alert.Title className="text-sm text-foreground">
+                    {t("data_control.import_full_backup_success", {
+                      folders: backupImportResult.foldersCreated,
+                      feeds: backupImportResult.feedsCreated,
+                      settings: backupImportResult.settingsApplied,
+                    })}
+                  </Alert.Title>
+                </Alert.Content>
+              </Alert>
             )}
             {backupError && (
-              <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm dark:border-red-900 dark:bg-red-950">
-                <div className="font-medium text-red-800 dark:text-red-200">
-                  {t("data_control.backup_import_failed")}
-                </div>
-                <div className="mt-1 break-all text-red-700 dark:text-red-300">
-                  {backupError}
-                </div>
-              </div>
+              <Alert status="danger" className="items-start">
+                <Alert.Indicator>
+                  <AlertCircle className="size-4" />
+                </Alert.Indicator>
+                <Alert.Content>
+                  <Alert.Title className="text-sm text-foreground">
+                    {t("data_control.backup_import_failed")}
+                  </Alert.Title>
+                  <Alert.Description className="break-all text-xs">
+                    {backupError}
+                  </Alert.Description>
+                </Alert.Content>
+              </Alert>
             )}
           </div>
         )}
-      </SectionGroup>
+      </SectionCard>
 
       {/* 出向：Krss 自己当 MCP 服务器（第五批折叠卡保持原样） */}
       <MCPOutboundSection />
 
       {/* 清理缓存 */}
-      <SectionGroup title={t("data_control.clear_cache")}>
-        <Sheet>
+      <SectionCard
+        icon={<Trash2 className="size-4" strokeWidth={1.75} />}
+        title={t("data_control.clear_cache")}
+        description={t("data_control.clear_cache_desc")}
+      >
+        <div className="divide-y divide-border/50">
           <SettingRow
             label={t("data_control.cache_entry_retention_label")}
             hint={t("data_control.cache_entry_retention_hint")}
@@ -855,25 +899,25 @@ export function DataControl() {
               {t("data_control.cache_open_dialog")}
             </Button>
           </SettingRow>
-        </Sheet>
-        <div
-          className="flex h-6 items-center justify-end px-1 text-xs"
-          aria-live="polite"
-        >
-          {cacheStatus && (
+        </div>
+        {cacheStatus && (
+          <div
+            className="flex items-center justify-end px-1 py-1.5 text-xs"
+            aria-live="polite"
+          >
             <span
               className={
                 cacheStatus.kind === "error"
-                  ? "text-red-600 dark:text-red-400"
+                  ? "text-destructive"
                   : cacheStatus.kind === "saving"
                     ? "text-muted-foreground"
-                    : "text-green-600 dark:text-green-400"
+                    : "text-success"
               }
             >
               {cacheStatus.text}
             </span>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* 清理缓存：五类缓存勾选后在弹层内逐项执行，单项失败不影响其它项 */}
         <AlertDialog>
@@ -1002,7 +1046,7 @@ export function DataControl() {
             </AlertDialog.Container>
           </AlertDialog.Backdrop>
         </AlertDialog>
-      </SectionGroup>
+      </SectionCard>
 
       {/* 备份分区选择：勾选要包含的内容，导出前在弹层里确认 */}
       <AlertDialog>

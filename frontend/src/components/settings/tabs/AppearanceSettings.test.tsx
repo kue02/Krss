@@ -1371,11 +1371,10 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(screen.queryByTestId("appearance-category-arrow-right")).toBeNull();
   });
 
-  it("主题卡内：单一圆角滑杆 0–24 步长 1 默认 8，显示当前值与 0/8/16/24 刻度；无旧预设下拉/旧三旋钮", () => {
+  it("形状卡：单一圆角滑杆 0–24 步长 1 默认 8，显示当前值与 0/8/16/24 刻度；无旧预设下拉/旧三旋钮", () => {
     const { rerender } = render(<AppearanceSettings />);
-    // 圆角滑杆已并入主题卡（不再有独立「形状」卡）
-    expect(screen.getByText("theme.label")).toBeTruthy();
-    expect(screen.queryByText("appearance_shape.title")).toBeNull();
+    // 主题子标签默认就是形状卡所在页
+    expect(screen.getByText("appearance_shape.description")).toBeTruthy();
     const radiusSlider = () =>
       document.querySelector('input[type="range"]') as HTMLInputElement | null;
 
@@ -1446,32 +1445,4 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(screen.queryByText("appearance_shape.icon_radius")).toBeNull();
   });
 
-  it("主题文件独立成卡：导入入口移出主题卡，点击打开 VS Code 主题导入弹层", () => {
-    render(<AppearanceSettings />);
-    // 默认在主题子标签：主题文件卡片与行说明齐全
-    expect(screen.getByText("theme.files.label")).toBeTruthy();
-    expect(screen.getByText("theme.files.import_label")).toBeTruthy();
-    expect(screen.getByText("theme.files.import_hint")).toBeTruthy();
-    const openButton = screen.getByText("theme.files.import_button");
-    // 主题卡内不再放旧的虚线导入入口
-    expect(screen.queryByText("theme.import.button")).toBeNull();
-    expect(screen.queryByText("theme.import.button_hint")).toBeNull();
-    // 弹层默认未打开
-    expect(screen.queryByText("theme.import.title")).toBeNull();
-    // jsdom 没有 matchMedia，弹层打开时自动聚焦分支会用到，补一个桌面端替身
-    const originalMatchMedia = window.matchMedia;
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    })) as unknown as typeof window.matchMedia;
-    fireEvent.click(openButton);
-    expect(screen.getByText("theme.import.title")).toBeTruthy();
-    window.matchMedia = originalMatchMedia;
-  });
 });

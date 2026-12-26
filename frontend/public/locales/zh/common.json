@@ -8,7 +8,8 @@
     "repo": "GitHub 仓库",
     "issues": "问题反馈",
     "releases": "更新日志",
-    "group_title": "关于 Krss"
+    "group_title": "关于 Krss",
+    "group_description": "版本信息、更新通道与相关链接。"
   },
   "sidebar": {
     "feeds": "订阅",
@@ -368,13 +369,9 @@
       "imported": "已导入",
       "sync_note": "导入的配色会同步到你的所有设备",
       "cancel": "取消",
-      "close": "关闭"
-    },
-    "files": {
-      "label": "主题文件",
-      "import_label": "导入 VS Code 主题",
-      "import_hint": "把 .json 配色导入成浅色 / 深色配色，可随时删除。",
-      "import_button": "导入主题…"
+      "close": "关闭",
+      "button": "从 VS Code 商店导入主题",
+      "button_hint": "搜索 VS Code Marketplace 的配色，一键导入"
     }
   },
   "language": {
@@ -964,7 +961,7 @@
   },
   "data_control": {
     "import_data": "导入数据",
-    "import_description": "导入订阅源（OPML）。",
+    "import_description": "从 OPML 文件导入订阅源和文件夹。",
     "importing": "导入中...",
     "select_file": "选择文件…",
     "stop": "停止",
@@ -976,12 +973,13 @@
     "skipped_items": "跳过了 {{foldersSkipped}} 个已存在的文件夹和 {{feedsSkipped}} 个已存在的订阅源",
     "import_failed": "导入失败",
     "export_data": "导出数据",
-    "export_description": "导出订阅源（OPML）。",
+    "export_description": "将所有订阅源和文件夹导出为 OPML 文件。",
     "export": "导出",
     "clear_cache": "清理缓存",
-    "cache_action_label": "清理缓存…",
-    "cache_action_hint": "文章 / Readability / 图标 / AI / Anubis Cookie 一次勾选清理。",
-    "cache_open_dialog": "选择并清理…",
+    "clear_cache_desc": "调整已读 / 已清理文章的保留期，按类别清理缓存。",
+    "cache_action_label": "清理缓存类型",
+    "cache_action_hint": "勾选后在弹窗中逐项清理。",
+    "cache_open_dialog": "清理缓存…",
     "cache_dialog_title": "清理缓存…",
     "cache_dialog_description": "勾选要清理的缓存类型，确认后逐项执行；单项失败不影响其它项。",
     "cache_select_all": "全选",
@@ -1077,6 +1075,7 @@
     "backup_settings_count": "{{count}} 项设置",
     "backup_sections_empty": "（文件未包含可识别的内容）",
     "import_export_group": "导入与导出",
+    "import_export_group_desc": "导入 / 导出 OPML，备份与恢复整个库或设置。",
     "backup_row_hint": "订阅与文件夹 · 应用设置 · 插件 · MCP 连接。"
   },
   "user": {
@@ -2102,6 +2101,8 @@
     "more_info": "更多说明"
   },
   "appearance_shape": {
+    "title": "形状",
+    "description": "圆角基准 0–24px 连续可调，默认 8px 保持旧版默认样式；表单 ×1.5、订阅图标跟随、大容器 32px 封顶",
     "radius": "圆角基准（0–24px）",
     "preview_title": "预览",
     "preview_hint": "拖动上方滑杆，这里当场跟着变（不可点）",
