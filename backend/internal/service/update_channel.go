@@ -32,6 +32,8 @@ const (
 	blockedNoAsset         = "no_asset"
 	blockedSchemaTooNew    = "schema_too_new"
 	blockedChannelMismatch = "channel_mismatch"
+	// blockedProxyUnavailable 请求「使用代理下载」但全局代理未启用或未配置（原因码随 409 返回）。
+	blockedProxyUnavailable = "proxy_unavailable"
 
 	// 版本来源（UpdateInfo.VersionSource）。
 	versionSourceSeed  = "seed"
@@ -485,8 +487,17 @@ func (s *updateService) lastResult() *UpdateResult {
 	}
 }
 
+// globalProxyURL 当前已启用的全局代理地址（空串 = 未启用或未配置）。
+// 这里只取裸地址：智能档前缀（smart:）在「使用代理下载」场景下必须被绕开，固定走代理。
+func (s *updateService) globalProxyURL(ctx context.Context) string {
+	if s.proxyProvider == nil {
+		return ""
+	}
+	return strings.TrimSpace(s.proxyProvider.GetProxyURL(ctx))
+}
+
 // Apply 开始安装当前通道的最新版本（不提供降级）。
-func (s *updateService) Apply(ctx context.Context) error {
+func (s *updateService) Apply(ctx context.Context, opts UpdateApplyOptions) error {
 	if s.updateMode != "managed" {
 		return ErrUpdateNotManaged
 	}
@@ -532,11 +543,40 @@ func (s *updateService) Apply(ctx context.Context) error {
 		Asset:    asset,
 		AssetURL: assetURL,
 	}
+	if opts.UseProxy {
+		proxyURL := s.globalProxyURL(ctx)
+		if proxyURL == "" {
+			// 未启用/未配置代理：明确返回原因码，前端据此提示「先到设置→网络启用全局代理」。
+			return fmt.Errorf("%w: %s", ErrUpdateBlocked, blockedProxyUnavailable)
+		}
+		plan.ForceProxyURL = proxyURL
+	}
 	if err := s.installer.Start(plan); err != nil {
 		if errors.Is(err, selfupdate.ErrInstallInProgress) {
 			return ErrUpdateInProgress
 		}
 		return fmt.Errorf("%w: %v", ErrUpdateBlocked, err)
+	}
+	return nil
+}
+
+// Cancel 取消正在进行的更新（尚未进入切换阶段时有效）。
+func (s *updateService) Cancel(ctx context.Context) error {
+	if s.updateMode != "managed" {
+		return ErrUpdateNotManaged
+	}
+	if s.installer == nil {
+		return ErrUpdateNotInProgress
+	}
+	if err := s.installer.Cancel(); err != nil {
+		switch {
+		case errors.Is(err, selfupdate.ErrInstallNotRunning):
+			return ErrUpdateNotInProgress
+		case errors.Is(err, selfupdate.ErrCancelTooLate):
+			return ErrUpdateCancelTooLate
+		default:
+			return err
+		}
 	}
 	return nil
 }
@@ -554,6 +594,7 @@ func (s *updateService) Status(ctx context.Context) (*UpdateStatus, error) {
 		Error:           st.Error,
 		UpdatedAt:       st.UpdatedAt,
 		LastResult:      s.lastResult(),
+		ProxyAvailable:  s.globalProxyURL(ctx) != "",
 	}
 	if out.State == "" {
 		out.State = selfupdate.StateIdle

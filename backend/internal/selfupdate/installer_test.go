@@ -13,7 +13,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 
 	"krss/backend/internal/db"
 	"krss/backend/internal/selfupdate"
+	"krss/backend/pkg/network"
 )
 
 // fakeServerScript 造一个能在本机直接执行的「krss-server」假二进制：只实现 --version。
@@ -374,4 +377,161 @@ func TestBackupDatabase(t *testing.T) {
 	var version int
 	require.NoError(t, snap.QueryRow(`PRAGMA user_version`).Scan(&version))
 	require.Equal(t, db.SchemaVersion, version)
+}
+
+type installerProxyProvider struct {
+	proxyURL string
+}
+
+func (p installerProxyProvider) GetProxyURL(ctx context.Context) string { return p.proxyURL }
+func (p installerProxyProvider) GetIPStack(ctx context.Context) string  { return "default" }
+
+func TestInstaller_Apply_ForceProxyBypassesDirect(t *testing.T) {
+	dataDir := t.TempDir()
+	conn := openTestDB(t, dataDir)
+
+	version := "1.4.7-dev.12+proxy001"
+	pkg := runtimePackage(t, version, "proxy001", 69)
+	sum := sha256.Sum256(pkg)
+	assetName := "krss-" + version + "-linux-arm64.tar.gz"
+
+	var proxyHits int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !r.URL.IsAbs() {
+			http.Error(w, "not a proxy request", http.StatusBadRequest)
+			return
+		}
+		atomic.AddInt32(&proxyHits, 1)
+		_, _ = w.Write(pkg)
+	}))
+	defer proxy.Close()
+
+	var targetHits int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&targetHits, 1)
+		_, _ = w.Write(pkg)
+	}))
+	defer target.Close()
+
+	manifest := selfupdate.Manifest{
+		Channel:       "dev",
+		Version:       version,
+		Commit:        "proxy001",
+		BuiltAt:       "2026-12-25T10:10:00Z",
+		SchemaVersion: 69,
+		Assets: []selfupdate.ManifestAsset{{
+			Arch:   "arm64",
+			Name:   assetName,
+			Size:   int64(len(pkg)),
+			SHA256: hex.EncodeToString(sum[:]),
+		}},
+	}
+	restarted := make(chan struct{}, 1)
+	inst := selfupdate.NewInstaller(selfupdate.InstallerConfig{
+		DataDir:        dataDir,
+		CurrentVersion: "1.4.6",
+		DBPath:         filepath.Join(dataDir, "krss.db"),
+		DB:             conn,
+		Arch:           "arm64",
+		AllowedHosts:   []string{"127.0.0.1"},
+		AllowHTTP:      true,
+		ClientFactory:  network.NewClientFactory(installerProxyProvider{proxyURL: proxy.URL}, installerProxyProvider{proxyURL: proxy.URL}),
+		Restart: func() {
+			select {
+			case restarted <- struct{}{}:
+			default:
+			}
+		},
+	})
+	require.NoError(t, inst.Start(selfupdate.InstallPlan{
+		Manifest:      manifest,
+		Asset:         manifest.Assets[0],
+		AssetURL:      target.URL + "/" + assetName,
+		ForceProxyURL: proxy.URL,
+	}))
+
+	select {
+	case <-restarted:
+	case <-time.After(10 * time.Second):
+		t.Fatal("installer did not reach restart via forced proxy")
+	}
+	require.Equal(t, version, selfupdate.ReadCurrentVersion(dataDir))
+	require.Greater(t, atomic.LoadInt32(&proxyHits), int32(0))
+	require.Equal(t, int32(0), atomic.LoadInt32(&targetHits), "强制代理时下载不应直连目标")
+}
+
+func TestInstaller_Cancel_DuringDownload(t *testing.T) {
+	dataDir := t.TempDir()
+	conn := openTestDB(t, dataDir)
+
+	version := "1.4.7-dev.13+cancel01"
+	pkg := runtimePackage(t, version, "cancel01", 69)
+	sum := sha256.Sum256(pkg)
+	assetName := "krss-" + version + "-linux-arm64.tar.gz"
+
+	started := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(pkg)))
+		flusher, _ := w.(http.Flusher)
+		_, _ = w.Write(pkg[:16])
+		if flusher != nil {
+			flusher.Flush()
+		}
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	manifest := selfupdate.Manifest{
+		Channel:       "dev",
+		Version:       version,
+		Commit:        "cancel01",
+		BuiltAt:       "2026-12-25T10:15:00Z",
+		SchemaVersion: 69,
+		Assets: []selfupdate.ManifestAsset{{
+			Arch:   "arm64",
+			Name:   assetName,
+			Size:   int64(len(pkg)),
+			SHA256: hex.EncodeToString(sum[:]),
+		}},
+	}
+	restarted := make(chan struct{}, 1)
+	inst := newTestInstaller(t, dataDir, conn, "1.4.6", restarted)
+
+	require.ErrorIs(t, inst.Cancel(), selfupdate.ErrInstallNotRunning)
+	require.NoError(t, inst.Start(selfupdate.InstallPlan{
+		Manifest: manifest,
+		Asset:    manifest.Assets[0],
+		AssetURL: srv.URL + "/" + assetName,
+	}))
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("download did not start")
+	}
+
+	require.NoError(t, inst.Cancel())
+	waitFor(t, 5*time.Second, func() bool { return !inst.Running() }, "installer stop")
+	require.ErrorIs(t, inst.Cancel(), selfupdate.ErrInstallNotRunning)
+
+	st := selfupdate.ReadStatus(dataDir)
+	require.Equal(t, selfupdate.StateIdle, st.State)
+	require.Empty(t, st.Error)
+	require.Equal(t, 0, st.Progress)
+
+	select {
+	case <-restarted:
+		t.Fatal("取消后不能触发重启")
+	default:
+	}
+	require.Empty(t, selfupdate.ReadCurrentVersion(dataDir))
+	_, ok, err := selfupdate.ReadPending(dataDir)
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.Nil(t, selfupdate.ReadResult(dataDir), "取消不是更新失败，不应写更新结果")
+	entries, err := os.ReadDir(selfupdate.VersionsDir(dataDir))
+	require.NoError(t, err)
+	for _, e := range entries {
+		require.False(t, strings.HasPrefix(e.Name(), ".download-"), "取消后临时下载文件应被清理")
+	}
 }
