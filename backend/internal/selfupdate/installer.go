@@ -496,6 +496,9 @@ func (i *Installer) download(ctx context.Context, plan InstallPlan, dest string)
 		return fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("User-Agent", config.KrssUserAgent)
+	// api.github.com 的 release asset 接口要 Accept: application/octet-stream 才返回二进制内容，
+	// 否则回的是附件元数据 JSON；其他下载源（github.com / 静态源）会忽略这个头。
+	req.Header.Set("Accept", "application/octet-stream")
 
 	client, err := i.newDownloadClient(ctx, plan.ForceProxyURL)
 	if err != nil {

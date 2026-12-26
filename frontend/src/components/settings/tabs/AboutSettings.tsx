@@ -29,6 +29,7 @@ import {
   type UpdateErrorKind,
 } from "@/stores/update-check-store";
 import {
+  ApiError,
   applyUpdate,
   cancelUpdate,
   getUpdateStatus,
@@ -53,6 +54,22 @@ const TECH_STACK = "React · TypeScript · Go · SQLite";
 
 function formatTime(date: Date): string {
   return date.toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** 把后端给的 RFC3339 配额重置时间格式化成当地时间（当天只显示时:分，跨天带月日）。 */
+function formatResetTime(iso: string | null): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  if (date.toDateString() === new Date().toDateString()) {
+    return formatTime(date);
+  }
+  return date.toLocaleString(undefined, {
+    month: "numeric",
+    day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
   });
@@ -186,6 +203,9 @@ export function AboutSettings() {
   const result = useUpdateCheckStore((state) => state.result);
   const errorKind = useUpdateCheckStore((state) => state.errorKind);
   const errorMessage = useUpdateCheckStore((state) => state.errorMessage);
+  const rateLimitResetAt = useUpdateCheckStore(
+    (state) => state.rateLimitResetAt,
+  );
   const checkedAtMs = useUpdateCheckStore((state) => state.checkedAt);
   const check = useUpdateCheckStore((state) => state.check);
   const setDetailOpen = useUpdateCheckStore((state) => state.setDetailOpen);
@@ -304,7 +324,17 @@ export function AboutSettings() {
     };
   }, [activeState, refreshStatus, check]);
 
+  const rateLimitMessage = (resetAt: string | null): string => {
+    const time = formatResetTime(resetAt);
+    return time
+      ? t("update.check_rate_limited_until", { time })
+      : t("update.check_rate_limited");
+  };
+
   const describeActionError = (message: string): string => {
+    if (message.includes("rate limited")) {
+      return t("update.check_rate_limited");
+    }
     if (message.includes("schema_too_new")) {
       return t("update.blocked_schema_too_new");
     }
@@ -374,9 +404,13 @@ export function AboutSettings() {
       const next = await refreshStatus();
       if (!next) setUpdateStatus(emptyStatus("downloading", targetVersion));
     } catch (error) {
-      setActionError(
-        `${t("update.install_start_failed")}: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      if (error instanceof ApiError && error.status === 429) {
+        setActionError(rateLimitMessage(error.resetAt));
+      } else {
+        setActionError(
+          `${t("update.install_start_failed")}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     } finally {
       setActionBusy(null);
     }
@@ -434,9 +468,13 @@ export function AboutSettings() {
       const next = await refreshStatus();
       if (!next) setUpdateStatus(emptyStatus("downloading", targetVersion));
     } catch (error) {
-      setActionError(
-        `${t("update.retry_via_proxy_failed")}: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      if (error instanceof ApiError && error.status === 429) {
+        setActionError(rateLimitMessage(error.resetAt));
+      } else {
+        setActionError(
+          `${t("update.retry_via_proxy_failed")}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
       void refreshStatus();
     } finally {
       setRetryProxyBusy(false);
@@ -930,11 +968,13 @@ export function AboutSettings() {
         )}
         {status === "error" && (
           <p className="px-1 pb-2 pt-1 text-xs text-muted-foreground">
-            {t(
-              errorKind === "notFound" && channel === "dev"
-                ? "update.check_not_found_dev"
-                : ERROR_HINT_KEYS[errorKind],
-            )}
+            {errorKind === "rateLimited" && rateLimitResetAt
+              ? rateLimitMessage(rateLimitResetAt)
+              : t(
+                  errorKind === "notFound" && channel === "dev"
+                    ? "update.check_not_found_dev"
+                    : ERROR_HINT_KEYS[errorKind],
+                )}
           </p>
         )}
         {status === "success" && checkedAt && (

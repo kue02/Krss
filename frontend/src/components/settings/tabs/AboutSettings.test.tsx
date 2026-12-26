@@ -171,6 +171,52 @@ describe("AboutSettings", () => {
     expect(screen.queryByText("update.available")).toBeNull();
   });
 
+  it("限流带 resetAt 时提示预计恢复时间", async () => {
+    mocks.checkForUpdate.mockRejectedValue(
+      new ApiError(
+        "update check rate limited",
+        429,
+        "2099-12-26T11:30:00Z",
+      ),
+    );
+
+    render(<AboutSettings />);
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/^update\.check_rate_limited_until\(.*time=/),
+      ).toBeTruthy(),
+    );
+  });
+
+  it("启动更新遇到限流（429）显示限流提示，不显示英文原始错误", async () => {
+    mocks.checkForUpdate.mockResolvedValue(
+      result({
+        hasUpdate: true,
+        latestVersion: "1.5.0",
+        targetVersion: "1.5.0",
+        canSelfUpdate: true,
+      }),
+    );
+    mocks.applyUpdate.mockRejectedValue(
+      new ApiError(
+        "update check rate limited",
+        429,
+        "2099-12-26T11:30:00Z",
+      ),
+    );
+
+    render(<AboutSettings />);
+    fireEvent.click(await screen.findByText("update.install_now"));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/^update\.check_rate_limited_until\(.*time=/),
+      ).toBeTruthy(),
+    );
+    expect(screen.queryByText(/install_start_failed/)).toBeNull();
+  });
+
   it("Release 不存在（404）给的是配置方向", async () => {
     mocks.checkForUpdate.mockRejectedValue(
       new ApiError("update release not found", 404),

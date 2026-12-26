@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -106,6 +107,27 @@ func TestUpdateHandler_Check_RateLimitedMapsTo429(t *testing.T) {
 	var body map[string]string
 	parseJSONResponse(t, rec, &body)
 	require.Equal(t, "update check rate limited", body["error"])
+}
+
+func TestUpdateHandler_Check_RateLimitedIncludesResetAt(t *testing.T) {
+	reset := time.Date(2026, 12, 26, 11, 30, 0, 0, time.UTC)
+	e := newTestEcho()
+	svc := &stubUpdateService{err: &service.UpdateRateLimitedError{
+		StatusCode: http.StatusForbidden,
+		Body:       "API rate limit exceeded",
+		ResetAt:    reset,
+	}}
+	handler.NewUpdateHandler(svc).RegisterRoutes(e.Group(""))
+
+	req := newJSONRequest(http.MethodGet, "/update/check", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusTooManyRequests, rec.Code)
+	var body map[string]string
+	parseJSONResponse(t, rec, &body)
+	require.Equal(t, "update check rate limited", body["error"])
+	require.Equal(t, "2026-12-26T11:30:00Z", body["resetAt"])
 }
 
 func TestUpdateHandler_Check_ReleaseNotFoundMapsTo404(t *testing.T) {

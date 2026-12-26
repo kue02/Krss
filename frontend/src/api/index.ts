@@ -112,10 +112,13 @@ const TOKEN_SPEC = LS_KEYS.authToken;
 
 export class ApiError extends Error {
   status: number;
+  /** 429 限流时后端返回的配额重置时间（RFC3339），没有则为 null */
+  resetAt: string | null;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, resetAt: string | null = null) {
     super(message);
     this.status = status;
+    this.resetAt = resetAt;
   }
 }
 
@@ -372,7 +375,11 @@ export async function request<T>(
       : typeof data === "string"
         ? data
         : response.statusText;
-    throw new ApiError(message || "Request failed", response.status);
+    const resetAt =
+      isErrorResponse(data) && typeof data.resetAt === "string"
+        ? data.resetAt
+        : null;
+    throw new ApiError(message || "Request failed", response.status, resetAt);
   }
 
   if (response.status === 204) {

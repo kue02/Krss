@@ -27,8 +27,15 @@ const (
 	// updateCacheTTL 检查结果缓存时长：GitHub 匿名接口每小时 60 次，
 	// 前端「打开关于页自动检查 + 手动按钮」很容易打满，服务端兜一层缓存。
 	updateCacheTTL = 10 * time.Minute
-	// updateCheckTimeout 单次请求 GitHub 的超时。
+	// updateCheckTimeout 单次请求 GitHub 的超时（http.Client.Timeout）。
 	updateCheckTimeout = 10 * time.Second
+	// updateCheckTotalTimeout 一次检查里 release 列表 + manifest 两次串行请求的总预算。
+	// 不能和单次请求共用 10s：第二步刚开始就用光预算会让本来能成功的手动检查直接超时。
+	updateCheckTotalTimeout = 25 * time.Second
+	// updateFailureCacheTTL 检查失败后的短缓存：网络超时 / 限流失败也要挡一段时间，
+	// 否则每次点「检查更新」「重新检查」、每次刷新页面都会真打一次 GitHub 匿名接口（每小时 60 次），
+	// 遇到 manifest 解析或网络故障时重试几次就把配额打穿，变成 429 限流。
+	updateFailureCacheTTL = 30 * time.Second
 	// updateMaxResponseBytes 发布说明 body_html 可能很长，限一个上限防止异常体量。
 	// 列表接口一次最多带回 updateMaxReleases 条，每条的说明都可能很长，故留 8MiB。
 	// 实测 Krss 自己 per_page=50 的响应约 96KB（19 条、body_html 合计 29KB），余量充足。
@@ -257,6 +264,15 @@ func WithUpdateProxyProvider(provider UpdateProxyProvider) UpdateServiceOption {
 	}
 }
 
+// WithUpdateNow 覆盖检查缓存使用的时间源（测试用；默认 time.Now）。
+func WithUpdateNow(now func() time.Time) UpdateServiceOption {
+	return func(s *updateService) {
+		if now != nil {
+			s.now = now
+		}
+	}
+}
+
 const (
 	// 更新通道默认域名（GitHub 模式下载白名单）：Release 资产地址与 302 后的实际下载域。
 	githubDownloadHost              = "github.com"
@@ -291,12 +307,18 @@ type updateService struct {
 	allowHTTP     bool
 
 	installer *selfupdate.Installer
+	now       func() time.Time
 
 	mu       sync.Mutex
 	cached   *UpdateInfo
 	cachedAt time.Time
 	// cachedCandidate 最近一次检查解析出的 manifest 与各架构资产 URL（Apply 用，不暴露到 JSON）。
 	cachedCandidate *updateCandidate
+	// failedErr / failedAt / failedChannel 最近一次检查失败的短缓存：
+	// 检查失败没有可展示的结果，但重试也不能每次真打 GitHub（见 updateFailureCacheTTL）。
+	failedErr     error
+	failedAt      time.Time
+	failedChannel string
 
 	// group 合并并发的冷缓存请求：GitHub 匿名接口每小时只有 60 次，
 	// 多端同时打开「关于」页时不能让每个请求都真打一次（审查 P1 实测 10 并发 = 10 次出网）。
@@ -321,6 +343,9 @@ func NewUpdateService(clientFactory *network.ClientFactory, opts ...UpdateServic
 	}
 	if s.arch == "" {
 		s.arch = runtime.GOARCH
+	}
+	if s.now == nil {
+		s.now = time.Now
 	}
 
 	// 下载白名单：静态源只允许源自己的 host（http 仅在源本身是 http 时放行，供本地模拟）；
@@ -375,6 +400,7 @@ func repoPathFromConfig() string {
 
 // githubAsset 列表接口里一个发布附件的原始字段。
 type githubAsset struct {
+	ID                 int64  `json:"id"`
 	Name               string `json:"name"`
 	BrowserDownloadURL string `json:"browser_download_url"`
 	Size               int64  `json:"size"`
@@ -393,18 +419,25 @@ type githubRelease struct {
 }
 
 func (s *updateService) Check(ctx context.Context) (*UpdateInfo, error) {
-	if cached := s.cachedInfo(); cached != nil {
-		return cached, nil
-	}
-
 	// 按通道分 key：切通道期间旧通道的冷启动请求不会把新通道的请求合并到旧结果上。
 	channel := s.resolveChannel(ctx)
-	sharedCtx, cancelShared := context.WithTimeout(context.WithoutCancel(ctx), updateCheckTimeout)
+	forcedProxy := forcedProxyFromContext(ctx)
+	if cached := s.cachedInfo(); cached != nil && cached.Channel == channel {
+		return cached, nil
+	}
+	// 失败短缓存（30s）：普通检查/自动轮询不能每次重试都真打 GitHub；
+	// 强制代理拉取（「使用代理下载」/「使用代理重下」）必须绕过它，否则用户切代理后会被旧失败挡住。
+	if forcedProxy == "" {
+		if failed := s.cachedFailure(channel); failed != nil {
+			return nil, failed
+		}
+	}
+	sharedCtx, cancelShared := context.WithTimeout(context.WithoutCancel(ctx), updateCheckTotalTimeout)
 	// 按通道分 key：切通道期间旧通道的冷启动请求不会把新通道的请求合并到旧结果上。
 	// 强制代理拉取使用独立 key：不能合并进同时在飞的普通（智能档/直连）检查。
 	key := "check:" + channel
-	if forced := forcedProxyFromContext(ctx); forced != "" {
-		key += "|force-proxy:" + forced
+	if forcedProxy != "" {
+		key += "|force-proxy:" + forcedProxy
 	}
 	ch := s.group.DoChan(key, func() (any, error) {
 		defer cancelShared()
@@ -412,8 +445,16 @@ func (s *updateService) Check(ctx context.Context) (*UpdateInfo, error) {
 		if cached := s.cachedInfo(); cached != nil && cached.Channel == channel {
 			return cached, nil
 		}
+		if forcedProxy == "" {
+			if failed := s.cachedFailure(channel); failed != nil {
+				return nil, failed
+			}
+		}
 		info, err := s.fetch(sharedCtx)
 		if err != nil {
+			if forcedProxy == "" {
+				s.rememberFailure(channel, err)
+			}
 			s.logCheckFailure(err)
 			return nil, err
 		}
@@ -421,7 +462,10 @@ func (s *updateService) Check(ctx context.Context) (*UpdateInfo, error) {
 		if s.resolveChannel(sharedCtx) == info.Channel {
 			s.mu.Lock()
 			s.cached = info
-			s.cachedAt = time.Now()
+			s.cachedAt = s.now()
+			s.failedErr = nil
+			s.failedAt = time.Time{}
+			s.failedChannel = ""
 			s.mu.Unlock()
 		}
 		return info, nil
@@ -446,10 +490,32 @@ func (s *updateService) Check(ctx context.Context) (*UpdateInfo, error) {
 func (s *updateService) cachedInfo() *UpdateInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cached == nil || time.Since(s.cachedAt) >= updateCacheTTL {
+	if s.cached == nil || s.now().Sub(s.cachedAt) >= updateCacheTTL {
 		return nil
 	}
 	return cloneUpdateInfo(s.cached)
+}
+
+// cachedFailure 返回 30s 内的最近失败（同一通道）；没有或已过期返回 nil。
+func (s *updateService) cachedFailure(channel string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failedErr == nil || s.failedChannel != channel {
+		return nil
+	}
+	if s.now().Sub(s.failedAt) >= updateFailureCacheTTL {
+		return nil
+	}
+	return s.failedErr
+}
+
+// rememberFailure 记下最近一次失败，下次 30s 内的重试直接复用它（不再出网）。
+func (s *updateService) rememberFailure(channel string, err error) {
+	s.mu.Lock()
+	s.failedErr = err
+	s.failedAt = s.now()
+	s.failedChannel = channel
+	s.mu.Unlock()
 }
 
 // cloneUpdateInfo 深拷贝（Assets 切片不能与缓存共享底层数组，

@@ -1290,6 +1290,7 @@
     "check_failed": "检查失败",
     "check_failed_hint": "无法连接 GitHub，请稍后重试。",
     "check_rate_limited": "GitHub 接口暂时限流，请稍后再试。",
+    "check_rate_limited_until": "GitHub 接口暂时限流，预计 {{time}} 恢复，请稍后再试。",
     "check_not_found": "找不到 Krss 的发布仓库或 Release。",
     "check_not_found_dev": "开发通道暂时还没有已发布的构建，请等待 CI 发布 develop 版本。",
     "banner_desc": "新版本 {{version}} 已发布。",

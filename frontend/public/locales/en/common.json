@@ -1293,6 +1293,7 @@
     "check_failed": "Check failed",
     "check_failed_hint": "Couldn't reach GitHub. Please try again later.",
     "check_rate_limited": "GitHub is rate limiting requests right now. Please try again later.",
+    "check_rate_limited_until": "GitHub API is rate limited. Try again after {{time}}.",
     "check_not_found": "Couldn't find the release repository or Release for Krss.",
     "check_not_found_dev": "No dev build has been published yet. Wait for CI to publish the develop release.",
     "banner_desc": "Version {{version}} is available.",
