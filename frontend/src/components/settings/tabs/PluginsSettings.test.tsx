@@ -439,8 +439,11 @@ describe("设置 → 插件（55-8）", () => {
     });
     fireEvent.change(input, { target: { files: [file] } });
 
+    // 选包后先弹未签名确认，点头才带 acknowledgeUnsigned 上传。
+    await screen.findByText("plugins.upload_unsigned_title");
+    fireEvent.click(screen.getByText("plugins.upload_unsigned_confirm"));
     await waitFor(() =>
-      expect(mocks.uploadPlugin).toHaveBeenCalledWith(file),
+      expect(mocks.uploadPlugin).toHaveBeenCalledWith(file, true),
     );
     expect(await screen.findByText("包里的插件")).toBeTruthy();
   });

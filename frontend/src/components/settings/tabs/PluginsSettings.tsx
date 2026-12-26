@@ -677,6 +677,8 @@ export function PluginsSettings() {
   const [rescanning, setRescanning] = useState(false);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // 本地上传未签名确认：选完包先落到这里，用户在确认弹窗里点头才真上传
+  const [pendingUpload, setPendingUpload] = useState<File | null>(null);
   // 卸载二次确认：点「卸载」先落到这里，确认后才真调 DELETE
   const [pendingUninstall, setPendingUninstall] = useState<PluginMeta | null>(
     null,
@@ -794,11 +796,19 @@ export function PluginsSettings() {
     setMarket(q ? await searchPluginMarket(q) : await fetchPluginMarket());
   }, [marketQuery]);
 
-  const installPackage = useCallback(async (file: File) => {
+  // 选包后先挂起，等确认弹窗点头（本地上传未经过签名校验，需要显式确认）。
+  const requestUpload = useCallback((file: File) => {
+    setListError(null);
+    setPendingUpload(file);
+  }, []);
+
+  const confirmUpload = useCallback(async () => {
+    const file = pendingUpload;
+    if (!file) return;
     setUploading(true);
     setListError(null);
     try {
-      setPlugins(await uploadPlugin(file));
+      setPlugins(await uploadPlugin(file, true));
       // 新插件可能带界面贡献与视图；与启停/重扫同一套失效口径。
       void queryClient.invalidateQueries({
         queryKey: PLUGIN_CONTRIBUTIONS_QUERY_KEY,
@@ -816,8 +826,9 @@ export function PluginsSettings() {
       );
     } finally {
       setUploading(false);
+      setPendingUpload(null);
     }
-  }, [refreshMarket, t]);
+  }, [pendingUpload, refreshMarket, t]);
 
   // 安装 / 更新一个市场插件：后端下载→校验→安装；完成后刷新本地清单与市场状态。
   // 新装保持停用；更新若新增了声明权限也保持停用 —— 这里看它是否需要权限确认，需要就弹同一确认弹窗。
@@ -1052,7 +1063,7 @@ export function PluginsSettings() {
                     const file = event.target.files?.[0];
                     // 清空 value：同一个包重选一次也要能触发 onChange
                     event.target.value = "";
-                    if (file) void installPackage(file);
+                    if (file) requestUpload(file);
                   }}
                 />
                 <Button
@@ -1424,6 +1435,56 @@ export function PluginsSettings() {
                   onPress={() => void confirmUninstall()}
                 >
                   {t("plugins.uninstall_confirm")}
+                </Button>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      </AlertDialog>
+
+      {/* 本地上传未签名确认：选完包先弹这里，点头才带 acknowledgeUnsigned 上传。 */}
+      <AlertDialog>
+        <Button className="hidden" aria-hidden />
+        <AlertDialog.Backdrop
+          isOpen={pendingUpload !== null}
+          onOpenChange={(open) => {
+            if (!open) setPendingUpload(null);
+          }}
+        >
+          <AlertDialog.Container>
+            <AlertDialog.Dialog className="max-w-lg">
+              <AlertDialog.Header>
+                <AlertDialog.Heading>
+                  {t("plugins.upload_unsigned_title")}
+                </AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                <div className="text-sm text-muted-foreground">
+                  {t("plugins.upload_unsigned_body", {
+                    name: pendingUpload?.name ?? "",
+                  })}
+                </div>
+                {listError && (
+                  <div className="mt-2 break-all rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                    {listError}
+                  </div>
+                )}
+              </AlertDialog.Body>
+              <AlertDialog.Footer>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => setPendingUpload(null)}
+                >
+                  {t("actions.cancel")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  isDisabled={uploading}
+                  onPress={() => void confirmUpload()}
+                >
+                  {t("plugins.upload_unsigned_confirm")}
                 </Button>
               </AlertDialog.Footer>
             </AlertDialog.Dialog>
