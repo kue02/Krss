@@ -420,7 +420,7 @@ describe("useEmbeddedVideoHost 内嵌视频小窗接入", () => {
     expect(useVideoPlayerStore.getState().floating).toBe(true);
   });
 
-  it("祖先被标 aria-hidden / inert：内嵌本地 video 被兜底暂停（不在不可见态续播）", async () => {
+  it("祖先被标 aria-hidden / inert：本条目可见且未浮起时不误暂停本地视频（装饰性隐藏兜底）", async () => {
     stubIntersectionObserver();
     render(<Harness host={makeHost()} />);
 
@@ -434,6 +434,69 @@ describe("useEmbeddedVideoHost 内嵌视频小窗接入", () => {
 
     act(() => document.body.setAttribute("aria-hidden", "true"));
     // MutationObserver 回调异步投递，等一个微任务 / 定时器窗口
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    // 归属自身且未浮起：本地视频就是当前活跃实例，装饰性 aria-hidden 不得误暂停
+    expect(pauseOnVideo).not.toHaveBeenCalled();
+
+    act(() => document.body.removeAttribute("aria-hidden"));
+  });
+
+  it("祖先被标 aria-hidden / inert：被异条目活跃会话挡住（非归属）的本地 video 被兜底暂停", async () => {
+    stubIntersectionObserver();
+    const aHost = makeHost({ entry: makeEntry({ id: "host-a" }) });
+    const bHost = makeHost({ entry: makeEntry({ id: "host-b" }) });
+    const { container, rerender } = render(
+      <TwoHosts aHost={aHost} bHost={null} />,
+    );
+    act(() => {
+      useVideoPlayerStore.getState().markManual("host-a");
+      useVideoPlayerStore.getState().reportPlay("host-a");
+    });
+
+    rerender(<TwoHosts aHost={aHost} bHost={bHost} />);
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("host-a");
+
+    const videos = container.querySelectorAll("video");
+    expect(videos).toHaveLength(2);
+    const bVideo = videos[1] as HTMLVideoElement;
+    const pauseOnB = vi.spyOn(bVideo, "pause");
+    Object.defineProperty(bVideo, "paused", {
+      configurable: true,
+      get: () => false,
+    });
+
+    act(() => document.body.setAttribute("aria-hidden", "true"));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(pauseOnB).toHaveBeenCalled();
+
+    act(() => document.body.removeAttribute("aria-hidden"));
+  });
+
+  it("祖先被标 aria-hidden / inert：同条目小窗浮起接管时本地 video 被兜底暂停", async () => {
+    stubIntersectionObserver();
+    render(<Harness host={makeHost()} />);
+
+    act(() => {
+      useVideoPlayerStore.getState().markManual();
+      useVideoPlayerStore.getState().reportPlay();
+      useVideoPlayerStore.getState().reportTimeUpdate(18.4, 120);
+      useVideoPlayerStore.getState().detachEmbed("e-host-1");
+    });
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    const video = document.querySelector("video") as HTMLVideoElement;
+    expect(video).not.toBeNull();
+    const pauseOnVideo = vi.spyOn(video, "pause");
+    Object.defineProperty(video, "paused", {
+      configurable: true,
+      get: () => false,
+    });
+
+    act(() => document.body.setAttribute("aria-hidden", "true"));
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });

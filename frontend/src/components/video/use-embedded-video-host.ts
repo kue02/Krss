@@ -264,9 +264,12 @@ export function useEmbeddedVideoHost({
       attrObserver = new MutationObserver(() => {
         if (ancestorIsHidden(node)) {
           useVideoPlayerStore.getState().floatEmbed(entryId);
-          // 兜底：祖先被隐藏时本地 `<video>` 仍在播 → 暂停，避免屏外 / 不可见态续播。
-          const video = containerRef.current?.querySelector("video");
-          if (video && !video.paused) video.pause();
+          // 兜底暂停口径与 IO 对齐：本条目被异条目活跃会话挡住（非归属），或同条目小窗
+          // 正浮起接管时才暂停本地 `<video>`；装饰性 aria-hidden 祖先不得误暂停可见视频。
+          if (!isSelfRef.current || floatingRef.current) {
+            const video = containerRef.current?.querySelector("video");
+            if (video && !video.paused) video.pause();
+          }
         }
       });
       attrObserver.observe(node.ownerDocument.body, {

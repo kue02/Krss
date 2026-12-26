@@ -251,11 +251,13 @@ export function ArticleVideoPlayer({
   // 预载分级：进视口 metadata → 离屏 none。悬停不再升 auto、也不自动起播。
   const preload = inView ? "metadata" : "none";
 
-  // 手动点播判定：只在「暂停态点播放键」时回调 `onUserTakeover`（标记手动点播，
+  // 手动点播判定：只在「暂停态点播放键 / 点画面」时回调 `onUserTakeover`（标记手动点播，
   // 供离开详情时决定是否升起小窗）。鼠标 / 触摸走本实例容器捕获的 `pointerdown`
   // （Video.js 的 PlayButton 是原生 toggle，capture 阶段能先读到点击前的 paused）；
   // 键盘激活走 Enter keydown / Space keyup（原生 button 不会产生 pointerdown）。
-  // 监听器挂在本实例容器上并按 composedPath 核归属：点另一个播放器的播放键不得触发
+  // 已开始过的卡片中心大播放钮被皮肤置 `pointer-events:none / opacity:0`，点击必然命中
+  // 本实例 `<video>`（库的 click-to-toggle），因此画面路径也要识别为点播手势。
+  // 监听器挂在本实例容器上并按 composedPath 核归属：点另一个播放器的播放键 / 画面不得触发
   // 本实例的 takeover，避免把屏外空闲 owner 误标成手动点播。在播时按播放键是暂停，
   // 不记手动；拖进度 / 调音量 / 移入移出都不碰手动标记。
   useEffect(() => {
@@ -277,8 +279,13 @@ export function ArticleVideoPlayer({
           node.classList.contains("media-play-button"),
       );
     };
+    const isOwnVideoSurface = (event: Event): boolean => {
+      if (!inOwnContainer(event)) return false;
+      const path = event.composedPath ? event.composedPath() : [];
+      return path.some((node) => node instanceof HTMLVideoElement);
+    };
     const markManualIfPaused = (event: Event): boolean => {
-      if (!isPlayButton(event)) return false;
+      if (!isPlayButton(event) && !isOwnVideoSurface(event)) return false;
       const video = videoRef.current;
       if (!video?.paused) return false;
       callbacksRef.current.onUserTakeover?.();

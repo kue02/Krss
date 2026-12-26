@@ -187,6 +187,25 @@ export function ArticleVideo({
     return current.entry.id;
   };
 
+  // 本次本地 `<video>` 起播是否与既有会话冲突：
+  // - 同条目小窗正浮起：内嵌卡片要点回让位，旧小窗交回内嵌；
+  // - 异条目处于活跃 / 浮起态：顶替旧会话（关闭旧小窗）。
+  // 详情自动续播 / 应用自身触发的 play（floating=false 且无其他活跃会话）不在此列，
+  // 不得误触接管。
+  const conflictingSession = (): { conflicting: boolean; entryId: string | null } => {
+    const current = hostRef.current?.entry.id ?? null;
+    if (!current) return { conflicting: false, entryId: null };
+    const state = useVideoPlayerStore.getState();
+    const sessionEntryId = state.session?.entryId ?? null;
+    if (!sessionEntryId) return { conflicting: false, entryId: current };
+    if (sessionEntryId === current) {
+      return { conflicting: state.floating, entryId: current };
+    }
+    const active =
+      state.manual || state.playing || state.floating || state.detailOpen;
+    return { conflicting: active, entryId: current };
+  };
+
   // 小窗交回宿主续播：优先用 store 记录的位置，其次外层传入的 startTime。
   const resumeAt = hostBinding.resumeAt;
   const effectiveStartTime = resumeAt > 0 ? resumeAt : startTime;
@@ -198,6 +217,22 @@ export function ArticleVideo({
 
   const handlePlay: ReactEventHandler<HTMLVideoElement> = (event) => {
     localPlayingRef.current = true;
+    const { conflicting, entryId } = conflictingSession();
+    if (conflicting && entryId) {
+      // 任何本地起播路径（点画面 click-to-toggle / 控制条播放钮 / 键盘激活）在冲突态都要
+      // 先接管旧会话：同条目让位、异条目顶替并关闭旧小窗（manual=true），再按 store 实时
+      // 归属补报 manual + playing。takeover 后 React 尚未重渲染，bindingRef.isSelf 可能
+      // 仍是旧 false，不能走 resolveOwner() 把上报丢掉。
+      localManualRef.current = true;
+      hostBinding.takeover();
+      const after = useVideoPlayerStore.getState();
+      if (after.session?.entryId === entryId) {
+        useVideoPlayerStore.getState().markManual(entryId);
+        useVideoPlayerStore.getState().reportPlay(entryId);
+      }
+      onPlay?.(event);
+      return;
+    }
     const owner = resolveOwner();
     if (owner) useVideoPlayerStore.getState().reportPlay(owner);
     onPlay?.(event);

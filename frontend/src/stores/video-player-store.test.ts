@@ -288,6 +288,36 @@ describe("视频小窗 store 状态机", () => {
     expect(useVideoPlayerStore.getState().resumeFor("e1")).toBeNull();
   });
 
+  it("reportPlay / markManual 命中归属时取消挂起的会话回收定时器", async () => {
+    useVideoPlayerStore.getState().close();
+    useVideoPlayerStore.getState().attachEmbed(makeSession(), "social");
+    // 未手动点播：卸载进入 0ms 瞬态回收窗口（pendingClearTimer 已挂起）
+    useVideoPlayerStore.getState().detachEmbed("e1");
+
+    // 回收前本条目再次起播 / 点播：命中归属，取消 pending clear，会话不得被定时器清掉
+    useVideoPlayerStore.getState().reportPlay("e1");
+    useVideoPlayerStore.getState().markManual("e1");
+    await flushPendingVideoClear();
+
+    const state = useVideoPlayerStore.getState();
+    expect(state.session?.entryId).toBe("e1");
+    expect(state.playing).toBe(true);
+    expect(state.manual).toBe(true);
+  });
+
+  it("reportPlay / markManual 非归属不取消挂起回收（门控仍生效）", async () => {
+    useVideoPlayerStore.getState().close();
+    useVideoPlayerStore.getState().attachEmbed(makeSession({ entryId: "owner-a" }), "social");
+    useVideoPlayerStore.getState().detachEmbed("owner-a");
+
+    // 异条目上报：归属不匹配，不取消定时器，到点照常回收
+    useVideoPlayerStore.getState().reportPlay("other");
+    useVideoPlayerStore.getState().markManual("other");
+    await flushPendingVideoClear();
+
+    expect(useVideoPlayerStore.getState().session).toBeNull();
+  });
+
   it("setSource / setDash / reportKind 回填媒体地址、MPD 与源类型", () => {
     useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
     useVideoPlayerStore.getState().setSource("/api/video/e1?token=abc");

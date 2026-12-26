@@ -870,6 +870,130 @@ describe("ArticleVideo · Video.js 播放器（NextFlux 同款）", () => {
   );
 
   it(
+    "同条目小窗浮起时点视频画面（<video> 路径，非播放钮）：让位交回内嵌，仅一个在播",
+    async () => {
+      useVideoPlayerStore.getState().close();
+      const entryA: Entry = {
+        id: "av-surface-a",
+        feedId: "f1",
+        title: "视频 A",
+        url: "https://example.com/a.mp4",
+        read: false,
+        starred: false,
+        muted: false,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      };
+      const hostA: EntryVideoHost = {
+        entry: entryA,
+        feed: null,
+        view: "article",
+      };
+
+      const { container } = render(
+        <EntryVideoContext.Provider value={hostA}>
+          <ArticleVideo src="https://example.com/a.mp4" />
+        </EntryVideoContext.Provider>,
+      );
+      const videoA = await waitForVideo(container);
+
+      act(() => {
+        useVideoPlayerStore.getState().markManual("av-surface-a");
+        useVideoPlayerStore.getState().reportPlay("av-surface-a");
+        useVideoPlayerStore
+          .getState()
+          .reportTimeUpdate(12, 120, "av-surface-a");
+      });
+      useVideoPlayerStore.getState().detachEmbed("av-surface-a");
+      // 前置：小窗确实处于浮起接管态
+      expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+      // 直接点 <video> 画面：composedPath 不含 .media-play-button（已开始卡片中心大钮被
+      // 皮肤隐藏 / 禁用指针，真实点击命中的就是 <video>），仍必须走让位接管。
+      fireEvent.pointerDown(videoA, { pointerType: "mouse" });
+      fireEvent.click(videoA);
+
+      const state = useVideoPlayerStore.getState();
+      expect(state.session?.entryId).toBe("av-surface-a");
+      expect(state.floating).toBe(false);
+      expect(state.manual).toBe(true);
+
+      // 内嵌真实起播后上报在播；DOM 只有一份 `<video>`，小窗未另起实例（无双播）
+      act(() => videoA.dispatchEvent(new Event("play")));
+      expect(useVideoPlayerStore.getState().playing).toBe(true);
+      expect(container.querySelectorAll("video")).toHaveLength(1);
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+
+  it(
+    "跨条目：浮起小窗在播时点另一条视频画面（<video> 路径）：顶替旧会话，无双声",
+    async () => {
+      useVideoPlayerStore.getState().close();
+      // A 手动点播在播并浮起小窗
+      useVideoPlayerStore.getState().attachEmbed(
+        {
+          entryId: "av-surface-a",
+          feedId: "f1",
+          title: "视频 A",
+          feedTitle: "",
+          kind: "direct",
+          resumeAt: 0,
+        },
+        "article",
+      );
+      act(() => {
+        useVideoPlayerStore.getState().markManual("av-surface-a");
+        useVideoPlayerStore.getState().reportPlay("av-surface-a");
+        useVideoPlayerStore
+          .getState()
+          .reportTimeUpdate(10, 120, "av-surface-a");
+      });
+      useVideoPlayerStore.getState().detachEmbed("av-surface-a");
+      expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+      const entryB: Entry = {
+        id: "av-surface-b",
+        feedId: "f1",
+        title: "视频 B",
+        url: "https://example.com/b.mp4",
+        read: false,
+        starred: false,
+        muted: false,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      };
+      const hostB: EntryVideoHost = {
+        entry: entryB,
+        feed: null,
+        view: "article",
+      };
+
+      const { container } = render(
+        <EntryVideoContext.Provider value={hostB}>
+          <ArticleVideo src="https://example.com/b.mp4" />
+        </EntryVideoContext.Provider>,
+      );
+      const videoB = await waitForVideo(container);
+
+      // 点 B 画面（不走 .media-play-button）：接管旧的 A 小窗会话
+      fireEvent.pointerDown(videoB, { pointerType: "mouse" });
+      fireEvent.click(videoB);
+
+      const state = useVideoPlayerStore.getState();
+      expect(state.session?.entryId).toBe("av-surface-b");
+      expect(state.manual).toBe(true);
+      expect(state.floating).toBe(false);
+
+      // B 真实起播后上报在播；只有一份实例，旧 A 小窗已关闭（不同视频无双声）
+      act(() => videoB.dispatchEvent(new Event("play")));
+      expect(useVideoPlayerStore.getState().playing).toBe(true);
+      expect(container.querySelectorAll("video")).toHaveLength(1);
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+
+  it(
     "列表宿主：即使有续播位置也不做无手势自动播放",
     async () => {
       const play = vi

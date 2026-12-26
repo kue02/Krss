@@ -418,11 +418,14 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
 
   markManual: (entryId) => {
     if (!isSessionOwner(get, entryId)) return;
+    // 命中归属的事件：取消挂起的瞬态回收定时器，避免 detach 后残留事件被定时器清掉会话。
+    cancelPendingVideoClear();
     set({ manual: true });
   },
 
   reportPlay: (entryId) => {
     if (!isSessionOwner(get, entryId)) return;
+    cancelPendingVideoClear();
     set({ playing: true, buffering: false });
   },
 
