@@ -359,17 +359,17 @@ describe("MobileEntryEdgePeek", () => {
     expect(getMobileEntrySwitchDirection()).toBe("previous");
   });
 
-  it("只有右 2/3 区起手才触发页边预览；左 1/3 区起手不接管、不切换", () => {
+  it("只有右 4/5 区起手才触发页边预览；左 1/5 区起手不接管、不切换", () => {
     const { root, previous } = setup();
 
-    // 左区 x=60（< 390/3）：下滑不露出预览、松手不切换
+    // 左区 x=60（< 390/5=78）：下滑不露出预览、松手不切换
     touch(root, "touchstart", 100, 60);
     touch(root, "touchmove", 160, 60, 100);
     expect(previous.style.getPropertyValue("--peek-offset")).toBe("");
     touch(root, "touchend", 160, 60, 30);
     expect(mocks.selectEntry).not.toHaveBeenCalled();
 
-    // 右区 x=200（>= 130）：正常跟手并松手切换
+    // 右区 x=200（>= 78）：正常跟手并松手切换
     touch(root, "touchstart", 100, 200);
     touch(root, "touchmove", 160, 200, 100);
     expect(previous.style.getPropertyValue("--peek-offset")).not.toBe("");

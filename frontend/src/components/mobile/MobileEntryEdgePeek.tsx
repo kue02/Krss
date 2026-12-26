@@ -43,7 +43,7 @@ const SNAP_BACK_MS = 220;
  *
  * 直接读当前列表的 react-query 缓存，不另发请求；按包含当前条目的最长一份
  * `["entries", …]` 列表计算前后项；切换沿用 `selectEntry`，与列表打开同一条路径。
- * 起手位置须在屏幕右侧 2/3 区（与 pager 的切篇区同口径）；左侧 1/3 区只归返回手势。
+ * 起手位置须在屏幕右侧 4/5 区（与 pager 的切篇区同口径）；左侧 1/5 区只归返回手势。
  */
 export function MobileEntryEdgePeek({
   entryId,
@@ -227,7 +227,7 @@ export function MobileEntryEdgePeek({
       }
       const touch = event.touches[0];
       if (!touch) return;
-      // 与 pager 同口径分区：只有右 2/3 区起手才触发页边预览，左 1/3 区交还正常滚动
+      // 与 pager 同口径分区：只有右 4/5 区起手才触发页边预览，左 1/5 区交还正常滚动
       if (
         getMobileGestureZoneAt(
           touch.clientX,

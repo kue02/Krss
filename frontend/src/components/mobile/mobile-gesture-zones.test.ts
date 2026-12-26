@@ -8,12 +8,13 @@ import {
 } from "./mobile-gesture-zones";
 
 describe("mobile-gesture-zones", () => {
-  it("左 1/3 为返回区、右 2/3 为切篇区（390 宽分界 130）", () => {
-    expect(MOBILE_BACK_ZONE_RATIO).toBeCloseTo(1 / 3);
-    expect(MOBILE_SWITCH_ZONE_RATIO).toBeCloseTo(2 / 3);
+  it("左 1/5 为返回区、右 4/5 为切篇区（390 宽分界 78）", () => {
+    expect(MOBILE_BACK_ZONE_RATIO).toBeCloseTo(1 / 5);
+    expect(MOBILE_SWITCH_ZONE_RATIO).toBeCloseTo(4 / 5);
     expect(getMobileGestureZone(0, 390)).toBe("back");
-    expect(getMobileGestureZone(129.99, 390)).toBe("back");
-    expect(getMobileGestureZone(130, 390)).toBe("switch");
+    expect(getMobileGestureZone(77.99, 390)).toBe("back");
+    expect(getMobileGestureZone(78, 390)).toBe("switch");
+    expect(getMobileGestureZone(100, 390)).toBe("switch");
     expect(getMobileGestureZone(389, 390)).toBe("switch");
   });
 
@@ -26,8 +27,8 @@ describe("mobile-gesture-zones", () => {
   it("clientX 会先减去容器左边界再判定", () => {
     const viewport = { left: 40, width: 390 };
     expect(getMobileGestureZoneAt(40, viewport)).toBe("back");
-    expect(getMobileGestureZoneAt(169.99, viewport)).toBe("back");
-    expect(getMobileGestureZoneAt(170, viewport)).toBe("switch");
+    expect(getMobileGestureZoneAt(117.99, viewport)).toBe("back");
+    expect(getMobileGestureZoneAt(118, viewport)).toBe("switch");
     expect(getMobileGestureZoneAt(420, viewport)).toBe("switch");
   });
 
