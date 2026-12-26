@@ -27,6 +27,7 @@ import { EntryContentHeader } from "./EntryContentHeader";
 import { EntryContentBody } from "./EntryContentBody";
 import { EntryToc } from "./EntryToc";
 import { OriginalSiteView } from "./OriginalSiteView";
+import { useOriginalSiteMatch } from "@/plugins/useOriginalSiteMatch";
 import { ReadingProgressBar } from "./ReadingProgressBar";
 import { SpeechPlayerBar } from "./SpeechPlayerBar";
 import { segmentArticle, type SpeechSegment } from "@/lib/speech/segment";
@@ -39,7 +40,6 @@ import { MobileEntryEdgePeek } from "@/components/mobile/MobileEntryEdgePeek";
 import { deferUnreadRemovals } from "@/components/entry-list/deferred-removal";
 import { isPlainKey, isTypingTarget } from "@/lib/keyboard";
 import { findCachedListEntry } from "@/lib/entry-cache";
-import { isWeChatArticleUrl } from "@/lib/wechat";
 import { resolveEntryAutoTranslate } from "@/lib/auto-translate";
 import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { cn } from "@/lib/utils";
@@ -157,11 +157,13 @@ export function EntryContent({
   useEffect(() => {
     setInlineEditMode(false);
   }, [entryId]);
-  // 微信公众号拒绝被 iframe 内嵌，改由后端插件代理出可内嵌的 HTML。
+  // 查看原文入口：是否由已启用插件的 OriginalSiteRenderer 接管，由后端按插件声明通用匹配
+  // （不再按微信域名硬编码）；未命中 / 接口失败 / 尚未回包时 frameSrc 留空，直接嵌原 URL。
+  const { data: originalSiteMatch } = useOriginalSiteMatch(entry?.url);
   const originalSiteSrc =
-    entry?.url && isWeChatArticleUrl(entry.url)
+    entry?.url && originalSiteMatch?.matched
       ? `/api/entries/${entry.id}/original-site`
-      : entry?.url;
+      : undefined;
 
   useScrollToTop(scrollNode, "entrycontent");
 
