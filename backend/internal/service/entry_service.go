@@ -110,6 +110,8 @@ type EntryService interface {
 	// WithAIQuality 装上质量打分库（issue #12 阶段二）：筛选视图里质量类字段的求值来源。
 	// 不传 = 质量条件一律按「未打分 → 不匹配」处理。
 	WithAIQuality(repo repository.EntryAIQualityRepository) EntryService
+	// WithPluginDataCleaner 装上条目级插件数据清理器（P4-1 级联：条目批量删除后清残留）。
+	WithPluginDataCleaner(cleaner PluginDataEntryCleaner) EntryService
 	// ListPodcastProgress 全部播客单集收听进度（issue #13）。
 	ListPodcastProgress(ctx context.Context) ([]model.PodcastProgress, error)
 	// SavePodcastProgress 写入单集收听进度（position/duration 均为秒，>= 0）。
@@ -134,6 +136,8 @@ type entryService struct {
 	settings SettingsService
 	// aiQuality 质量打分类字段来源（issue #12 阶段二）；nil = 质量条件按未打分处理。
 	aiQuality repository.EntryAIQualityRepository
+	// dataCleaner 条目删除后清理残留的条目级插件数据（P4-1 级联）；nil = 不清理（老行为）。
+	dataCleaner PluginDataEntryCleaner
 }
 
 func NewEntryService(
@@ -176,6 +180,13 @@ func (s *entryService) WithCacheSettings(settings SettingsService) EntryService 
 // WithAIQuality 装上质量打分库（issue #12 阶段二）：筛选视图里质量类字段的求值来源。
 func (s *entryService) WithAIQuality(repo repository.EntryAIQualityRepository) EntryService {
 	s.aiQuality = repo
+	return s
+}
+
+// WithPluginDataCleaner 装上条目级插件数据清理器（P4-1 级联：条目批量删除后清残留）。
+// builder 形状同其他 With*：既有调用点零改动，nil = 不清理。
+func (s *entryService) WithPluginDataCleaner(cleaner PluginDataEntryCleaner) EntryService {
+	s.dataCleaner = cleaner
 	return s
 }
 
@@ -797,6 +808,15 @@ func (s *entryService) ClearEntryCache(ctx context.Context) (int64, error) {
 	if err != nil {
 		logger.Error("entry cache clear failed", "module", "service", "action", "clear", "resource", "entry", "result", "failed", "error", err)
 		return 0, err
+	}
+	// P4-1 级联：被删条目上的条目级插件数据一并清掉（插件级数据不受影响）。
+	// 清理是 best-effort：扫库失败不回滚已完成的条目删除，只记日志。
+	if s.dataCleaner != nil {
+		if orphan, err := s.dataCleaner.DeleteOrphanPluginData(ctx); err != nil {
+			logger.Warn("orphan plugin data cleanup failed", "module", "service", "action", "clear", "resource", "plugin_data", "result", "failed", "error", err)
+		} else if orphan > 0 {
+			logger.Debug("orphan plugin data cleaned", "module", "service", "action", "clear", "resource", "plugin_data", "result", "ok", "count", orphan)
+		}
 	}
 	// 不重置 feeds 的 Conditional GET：本次只清理「已读且未收藏」的条目，
 	// 若清空 ETag，下一轮轮询会立刻全量回灌，被删的已读文章会以未读身份重新入库，

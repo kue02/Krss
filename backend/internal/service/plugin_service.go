@@ -73,6 +73,8 @@ type PluginService interface {
 	DeleteData(ctx context.Context, pluginID, collection, key string, entryID int64) error
 	ListData(ctx context.Context, pluginID, collection, prefix string, limit int, entryID int64) (map[string]string, error)
 	DeleteDataCollection(ctx context.Context, pluginID, collection string, entryID int64) error
+	// DeleteOrphanPluginData 清理已删条目残留的条目级插件数据（P4-1 级联，内部口径）。
+	DeleteOrphanPluginData(ctx context.Context) (int64, error)
 }
 
 type pluginService struct {

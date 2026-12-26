@@ -394,6 +394,20 @@ func (mr *MockEntryServiceMockRecorder) WithEntryProcessorTimeout(timeout any) *
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithEntryProcessorTimeout", reflect.TypeOf((*MockEntryService)(nil).WithEntryProcessorTimeout), timeout)
 }
 
+// WithPluginDataCleaner mocks base method.
+func (m *MockEntryService) WithPluginDataCleaner(cleaner service.PluginDataEntryCleaner) service.EntryService {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithPluginDataCleaner", cleaner)
+	ret0, _ := ret[0].(service.EntryService)
+	return ret0
+}
+
+// WithPluginDataCleaner indicates an expected call of WithPluginDataCleaner.
+func (mr *MockEntryServiceMockRecorder) WithPluginDataCleaner(cleaner any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithPluginDataCleaner", reflect.TypeOf((*MockEntryService)(nil).WithPluginDataCleaner), cleaner)
+}
+
 // WithPlugins mocks base method.
 func (m *MockEntryService) WithPlugins(registry *plugin.Registry) service.EntryService {
 	m.ctrl.T.Helper()
