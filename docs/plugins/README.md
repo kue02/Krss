@@ -89,7 +89,7 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
    }
    ```
 
-2. 写 `main.go`，用 SDK 托管（完整可运行示例见 `backend/cmd/examples/hello-menu/`）。SDK 是独立 module `github.com/kue02/krss/sdk`（源码在仓库 `sdk/`），怎么把它接进来取决于你在哪儿写插件，见下面「SDK 怎么引用」。
+2. 写 `main.go`，用 SDK 托管（完整可运行模板见仓内 `examples/hello-menu/`，只依赖 SDK、不看宿主源码即可写完打包）。SDK 是独立 module `github.com/kue02/krss/sdk`，怎么把它接进来见下面「SDK 怎么引用」。
 
    ```go
    package main
@@ -135,23 +135,15 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 
 ## SDK 怎么引用
 
-`github.com/kue02/krss/sdk` 目前**没有发布版本 tag**（仓库里只有 `v1.x` 的应用版本），所以 `go get` 拿不到它，`go.mod` 里只写 `require` 也会因为取不到模块而失败。按你写插件的位置选一种：
-
-**一、在 Krss 主仓内开发**——直接把包放在 `backend/` 下（例如 `backend/cmd/examples/hello-menu/`）。`backend/go.mod` 里已经有
-
-```text
-require github.com/kue02/krss/sdk v0.0.0
-replace github.com/kue02/krss/sdk => ../sdk
-```
-
-所以 `import "github.com/kue02/krss/sdk"` 直接可用，编译也不需要额外配置：
+SDK 随 Krss 仓 `sdk/` 以 Go 子目录 module 发布，tag 形如 `sdk/vX.Y.Z`（SemVer 2.0.0，三段）。第三方插件不看宿主源码，`go get` 即可：
 
 ```bash
-cd backend
-go build -o /tmp/my-plugin ./cmd/examples/hello-menu
+go get github.com/kue02/krss/sdk@v0.1.0
 ```
 
-**二、在独立插件仓开发**（官方插件仓就是这么做的）——插件 `go.mod` 照常写 `require github.com/kue02/krss/sdk v0.1.0`，再用 `go.work` 把这个模块指到本机的 SDK 目录。`go.work` 不进版本库，提交一份 `go.work.example` 当模板（官方插件仓根目录有一份可直接抄）：
+`go.mod` 里写 `require github.com/kue02/krss/sdk v0.1.0`，不需要 `replace`。
+
+**本地联调**（改 SDK 想即时生效，或 SDK 还没发对应 tag）：在插件目录旁放一份 `go.work`，把 SDK 指到本机 Krss 仓的 `sdk/` 目录。`go.work` 不进版本库，模板见官方插件仓 `go.work.example`：
 
 ```text
 go 1.25.5
@@ -162,15 +154,11 @@ use ../krss/sdk
 replace github.com/kue02/krss/sdk v0.1.0 => ../krss/sdk
 ```
 
-`use` 与 `replace` 写其中一条就能解析：`use` 让 `../krss/sdk` 成为工作区里的模块，`replace` 把 `v0.1.0` 这个版本号直接指到本机目录。两条都写更明确，也方便别人看懂意图。注意 `go.work` 只在 workspace 模式下生效（`GOWORK=off` 或不带 workspace 构建时读不到它），那种场景要把 `replace github.com/kue02/krss/sdk => ../krss/sdk` 写进插件自己的 `go.mod`。路径按你机器上 Krss 仓库的实际位置改。
+`use` 与 `replace` 写一条即可解析：`use` 让 `../krss/sdk` 成为工作区模块，`replace` 把版本号指到本机目录。注意 `go.work` 只在 workspace 模式生效（`GOWORK=off` 或不带 workspace 构建读不到它）；Krss 主仓内的示例在 `backend/` 模块下，`backend/go.mod` 已经用 `replace => ../sdk` 接好，直接编译即可。
 
-**三、SDK 发版之后**——仓库会给 SDK 单独打 `sdk/vX.Y.Z` tag（Go 的多 module 约定：子目录 module 的 tag 带目录前缀），届时独立插件仓不再需要 `go.work`：
+### 兼容声明
 
-```bash
-go get github.com/kue02/krss/sdk@vX.Y.Z
-```
-
-在那之前，上面两种本地引用方式是唯一可用的方式。
+`plugin.json`（与代码里的 `Meta`）可选 `sdkVersion`（构建所用 SDK 版本）与 `minHostVersion`（要求的最低宿主版本）。缺省 = 声明字段之前的旧插件，宿主不据此拦截；显式声明后，安装/更新时宿主校验：SDK major 必须一致（0.x 阶段 minor 也视为破坏性变更），宿主版本低于 `minHostVersion` 会被拒绝并提示升级宿主。细节见 [manifest.md](manifest.md#兼容声明)。
 
 ## 插件能扩展什么
 

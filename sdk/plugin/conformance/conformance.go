@@ -107,10 +107,16 @@ func (c *checker) checkMeta(meta plugin.Meta) {
 	}
 	seen := make(map[string]bool, len(meta.Permissions))
 	for _, perm := range meta.Permissions {
+		perm = strings.TrimSpace(perm)
+		// 内部词 settings（PermissionSettings）不是可授予能力，宿主上传 / 授权链路都跳过它，
+		// 契约自检同一口径放行，不按未知词报错。
+		if perm == plugin.PermissionSettings {
+			continue
+		}
 		c.check()
 		// 宿主把声明词裁空白后才进授权链路（declaredPluginGrants / effectivePermissions），契约自检同一口径；
 		// 裁完是空串 / 仍不是能力词的照旧报，重复声明仍按原样词判。
-		if !plugin.IsValidPermission(strings.TrimSpace(perm)) {
+		if !plugin.IsValidPermission(perm) {
 			c.fail("Meta.Permissions 里的 %q 不是宿主能力词（词表：%s）", perm, strings.Join(plugin.PermissionWords(), " / "))
 			continue
 		}

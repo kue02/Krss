@@ -1637,6 +1637,13 @@ export function PluginsSettings() {
                     <span className="tabular-nums">v{detailItem.version}</span>
                   )}
                   {detailItem?.author && <span>{detailItem.author}</span>}
+                  {detailItem?.minHostVersion && (
+                    <span className="tabular-nums">
+                      {t("plugins.detail_requires_host", {
+                        version: detailItem.minHostVersion,
+                      })}
+                    </span>
+                  )}
                   {isSafeHref(detailItem?.homepage) && (
                     <a
                       href={detailItem.homepage}

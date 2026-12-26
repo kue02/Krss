@@ -749,3 +749,30 @@ func TestMarket_ReflectsInstallAndUninstallImmediately(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, marketInstalled(items, "bark"), "卸载后市场应立即显示未安装")
 }
+
+func TestInstallFromMarket_RejectsIncompatibleHost(t *testing.T) {
+	ctx := context.Background()
+	pkg := pluginZip(t, "compat-mkt", "0.1.0")
+	sum := sha256.Sum256(pkg)
+	var ts *httptest.Server
+	ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/pkg.zip" {
+			_, _ = w.Write(pkg)
+			return
+		}
+		entry := map[string]any{
+			"id": "compat-mkt", "name": "测试插件", "version": "0.1.0", "tier": "official",
+			"minHostVersion": "99.0.0",
+			"platforms": map[string]any{platformKey(): map[string]any{
+				"url": ts.URL + "/pkg.zip", "sha256": hex.EncodeToString(sum[:]), "size": len(pkg),
+			}},
+		}
+		body, _ := json.Marshal(map[string]any{"version": 1, "plugins": []any{entry}})
+		_, _ = w.Write(body)
+	}))
+	defer ts.Close()
+	env := newMarketTestEnv(t, ts)
+	_, err := asMarket(t, env.svc).InstallFromMarket(ctx, "compat-mkt", "")
+	require.ErrorIs(t, err, service.ErrPluginIncompatibleHost)
+	require.Contains(t, err.Error(), "99.0.0")
+}
