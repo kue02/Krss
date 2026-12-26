@@ -115,4 +115,36 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
     expect(selected.className).toContain("border-primary/40");
     expect(selected.className).not.toContain("border-transparent");
   });
+
+  it("移动端图片与图下说明同样居中（不再左对齐），与桌面一致", () => {
+    const { container, rerender } = render(
+      <RecommendedPictureCard
+        entry={entry}
+        feed={feed}
+        isMobile
+        onSelect={() => undefined}
+      />,
+    );
+    const mobilePrint = container.querySelector(
+      '[data-testid="recommend-picture-print"]',
+    )!;
+    expect(mobilePrint.className).toContain("justify-center");
+    expect(mobilePrint.className).not.toContain("justify-start");
+    const mobileCaption = container.querySelector(
+      '[data-testid="recommend-picture-caption"]',
+    )!;
+    expect(mobileCaption.className).toContain("mx-auto");
+    expect(mobileCaption.className).not.toContain("mr-auto");
+
+    rerender(
+      <RecommendedPictureCard entry={entry} feed={feed} onSelect={() => undefined} />,
+    );
+    const desktopPrint = container.querySelector(
+      '[data-testid="recommend-picture-print"]',
+    )!;
+    expect(desktopPrint.className).toContain("justify-center");
+    expect(
+      container.querySelector('[data-testid="recommend-picture-caption"]')!.className,
+    ).toContain("mx-auto");
+  });
 });
