@@ -190,6 +190,7 @@
     "proxy_type": "代理类型",
     "proxy_host": "主机",
     "proxy_port": "端口",
+    "proxy_port_invalid": "端口需为 1–65535",
     "proxy_host_port": "主机 / 端口",
     "proxy_auth": "认证（可选）",
     "proxy_username": "用户名",

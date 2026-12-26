@@ -341,4 +341,218 @@ describe("NetworkSettings · 代理配置折叠", () => {
       });
     }
   });
+
+  it("390px 窄屏：主机·端口同行、认证同行，认证输入用窄屏宽度", async () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      value: 390,
+    });
+    try {
+      renderSettings();
+      const head = await screen.findByRole("button", {
+        name: /HTTP · 127\.0\.0\.1:7890/,
+      });
+      fireEvent.click(head);
+
+      const host = (await screen.findByLabelText(
+        "settings.proxy_host",
+      )) as HTMLInputElement;
+      const port = screen.getByLabelText(
+        "settings.proxy_port",
+      ) as HTMLInputElement;
+      // 主机 / 端口：同一行容器
+      expect(host.closest(".flex")).toContain(port);
+
+      const username = screen.getByLabelText(
+        "settings.proxy_username",
+      ) as HTMLInputElement;
+      const password = screen.getByLabelText(
+        "settings.proxy_password",
+      ) as HTMLInputElement;
+      // 用户名 / 密码：同一行容器；窄屏用 w-24，≥sm 回 w-28
+      expect(username.closest(".flex")).toContain(password);
+      expect(username.className).toContain("w-24");
+      expect(password.className).toContain("w-24");
+      expect(username.className).toContain("sm:w-28");
+      expect(password.className).toContain("sm:w-28");
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        value: originalWidth,
+      });
+    }
+  });
+
+  it("测试连接返回失败结果：展示后端给出的错误文案", async () => {
+    api.testNetworkProxy.mockResolvedValueOnce({
+      success: false,
+      error: "connection refused",
+    });
+    renderSettings();
+    const head = await screen.findByRole("button", {
+      name: /HTTP · 127\.0\.0\.1:7890/,
+    });
+    fireEvent.click(head);
+
+    fireEvent.click(buttonByName("settings.proxy_test"));
+    await waitFor(() =>
+      expect(api.testNetworkProxy).toHaveBeenCalledTimes(1),
+    );
+    expect(await screen.findByText("connection refused")).toBeTruthy();
+  });
+
+  it("测试连接请求异常：落到 catch 分支展示失败文案", async () => {
+    api.testNetworkProxy.mockRejectedValueOnce(new Error("network down"));
+    renderSettings();
+    const head = await screen.findByRole("button", {
+      name: /HTTP · 127\.0\.0\.1:7890/,
+    });
+    fireEvent.click(head);
+
+    fireEvent.click(buttonByName("settings.proxy_test"));
+    await waitFor(() =>
+      expect(api.testNetworkProxy).toHaveBeenCalledTimes(1),
+    );
+    expect(await screen.findByText("network down")).toBeTruthy();
+  });
+
+  it("保存失败：进入错误态，按钮不保持禁用", async () => {
+    api.updateNetworkSettings.mockRejectedValueOnce(new Error("save failed"));
+    renderSettings();
+    const head = await screen.findByRole("button", {
+      name: /HTTP · 127\.0\.0\.1:7890/,
+    });
+    fireEvent.click(head);
+
+    fireEvent.click(buttonByName("settings.save"));
+    await waitFor(() =>
+      expect(api.updateNetworkSettings).toHaveBeenCalledTimes(1),
+    );
+    const saveBtn = buttonByName("settings.save");
+    expect(saveBtn.disabled).toBe(false);
+    expect(saveBtn.className).toContain("bg-destructive");
+  });
+
+  it("HTTP ↔ SOCKS5 切换：主机 / 端口 / 认证草稿都保留", async () => {
+    renderSettings();
+    const head = await screen.findByRole("button", {
+      name: /HTTP · 127\.0\.0\.1:7890/,
+    });
+    fireEvent.click(head);
+
+    const hostInput = (await screen.findByLabelText(
+      "settings.proxy_host",
+    )) as HTMLInputElement;
+    fireEvent.change(hostInput, { target: { value: "10.0.0.2" } });
+    const usernameInput = screen.getByLabelText(
+      "settings.proxy_username",
+    ) as HTMLInputElement;
+    fireEvent.change(usernameInput, { target: { value: "proxy-user" } });
+
+    fireEvent.click(screen.getByRole("tab", { name: "SOCKS5" }));
+    await screen.findByRole("button", {
+      name: /SOCKS5 · 10\.0\.0\.2:7890/,
+    });
+    expect(
+      (await screen.findByLabelText("settings.proxy_host") as HTMLInputElement).value,
+    ).toBe("10.0.0.2");
+    expect(
+      (screen.getByLabelText("settings.proxy_username") as HTMLInputElement).value,
+    ).toBe("proxy-user");
+
+    fireEvent.click(screen.getByRole("tab", { name: "HTTP" }));
+    await screen.findByRole("button", {
+      name: /HTTP · 10\.0\.0\.2:7890/,
+    });
+    expect(
+      (screen.getByLabelText("settings.proxy_host") as HTMLInputElement).value,
+    ).toBe("10.0.0.2");
+    expect(
+      (screen.getByLabelText("settings.proxy_username") as HTMLInputElement).value,
+    ).toBe("proxy-user");
+  });
+
+  it("展开 / 收起：aria-expanded 与 aria-controls 始终指向真实面板", async () => {
+    renderSettings();
+    const head = await screen.findByRole("button", {
+      name: /HTTP · 127\.0\.0\.1:7890/,
+    });
+    const editBtn = buttonByName("settings.proxy_config_edit");
+
+    // 收起：面板未挂载，aria-controls 不指向不存在的节点
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    expect(head.getAttribute("aria-controls")).toBeNull();
+    expect(editBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(editBtn.getAttribute("aria-controls")).toBeNull();
+
+    fireEvent.click(head);
+    await waitFor(() =>
+      expect(document.getElementById("proxy-config-body")).toBeTruthy(),
+    );
+    const body = document.getElementById("proxy-config-body")!;
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(head.getAttribute("aria-controls")).toBe("proxy-config-body");
+    expect(editBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(editBtn.getAttribute("aria-controls")).toBe("proxy-config-body");
+    expect(body.id).toBe("proxy-config-body");
+  });
+
+  it("旧元素已移除：无 Server 图标、GroupLabel 分组标题、顶部文字链", async () => {
+    const { container } = renderSettings();
+    await screen.findByRole("button", {
+      name: /HTTP · 127\.0\.0\.1:7890/,
+    });
+    const card = container.querySelector('[data-testid="proxy-config-card"]');
+    expect(card).toBeTruthy();
+    // 旧 Server 图标（lucide 类名 lucide-server）
+    expect(card!.querySelector(".lucide-server")).toBeNull();
+    // 旧 GroupLabel 分组小标题（uppercase 样式类）
+    expect(card!.querySelector("[class*='uppercase']")).toBeNull();
+    // 旧顶部文字链 / 外链
+    expect(card!.querySelector("a[href], [role='link']")).toBeNull();
+  });
+
+  it("端口越界：禁用保存 / 测试并给出提示，回到合法端口恢复", async () => {
+    renderSettings();
+    const head = await screen.findByRole("button", {
+      name: /HTTP · 127\.0\.0\.1:7890/,
+    });
+    fireEvent.click(head);
+
+    const portInput = (await screen.findByLabelText(
+      "settings.proxy_port",
+    )) as HTMLInputElement;
+    fireEvent.change(portInput, { target: { value: "70000" } });
+
+    expect(await screen.findByText("settings.proxy_port_invalid")).toBeTruthy();
+    expect(buttonByName("settings.save").disabled).toBe(true);
+    expect(buttonByName("settings.proxy_test").disabled).toBe(true);
+
+    fireEvent.change(portInput, { target: { value: "7890" } });
+    await waitFor(() =>
+      expect(
+        screen.queryByText("settings.proxy_port_invalid"),
+      ).toBeNull(),
+    );
+    expect(buttonByName("settings.save").disabled).toBe(false);
+    expect(buttonByName("settings.proxy_test").disabled).toBe(false);
+  });
+
+  it("用户名 / 密码输入携带 autoComplete", async () => {
+    renderSettings();
+    const head = await screen.findByRole("button", {
+      name: /HTTP · 127\.0\.0\.1:7890/,
+    });
+    fireEvent.click(head);
+
+    const username = (await screen.findByLabelText(
+      "settings.proxy_username",
+    )) as HTMLInputElement;
+    const password = screen.getByLabelText(
+      "settings.proxy_password",
+    ) as HTMLInputElement;
+    expect(username.getAttribute("autoComplete")).toBe("username");
+    expect(password.getAttribute("autoComplete")).toBe("current-password");
+  });
 });

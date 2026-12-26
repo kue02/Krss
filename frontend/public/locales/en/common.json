@@ -190,6 +190,7 @@
     "proxy_type": "Proxy Type",
     "proxy_host": "Host",
     "proxy_port": "Port",
+    "proxy_port_invalid": "Port must be between 1 and 65535",
     "proxy_host_port": "Host / Port",
     "proxy_auth": "Authentication (Optional)",
     "proxy_username": "Username",

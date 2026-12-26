@@ -27,6 +27,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   SectionCard,
   SettingRow,
+  Sheet,
 } from "@/components/settings/settings-primitives";
 
 export function NetworkSettings() {
@@ -72,6 +73,10 @@ export function NetworkSettings() {
     // 没拿到数据时不显示「全局未启用」那条警告（避免把「还没加载」显示成结论）
     known: Boolean(proxySources),
   };
+
+  /** 端口留空（0）表示未填写；填写后必须落在 1–65535（与后端规则一致） */
+  const portInvalid =
+    settings.port !== 0 && (settings.port < 1 || settings.port > 65535);
 
   useEffect(() => {
     getNetworkSettings()
@@ -152,6 +157,8 @@ export function NetworkSettings() {
   };
 
   const handleSave = async () => {
+    // 端口越界（1–65535）时不入库：保存按钮已禁用，这里兜住脏状态一键保存的旁路
+    if (portInvalid) return;
     setIsSaving(true);
     setSaveStatus("idle");
     try {
@@ -224,7 +231,8 @@ export function NetworkSettings() {
     [t],
   );
 
-  const canTest = settings.host && settings.port > 0;
+  const canTest = settings.host && settings.port > 0 && !portInvalid;
+  const canSave = !isSaving && !portInvalid;
 
   /** 记忆摘要：加载中 / 空态 / 有结论三种文案；计数来自 memory */
   const memorySummary =
@@ -380,15 +388,12 @@ export function NetworkSettings() {
       />
 
       {/* 代理配置：无论启用与否默认收成一行摘要，点开仍能编辑；收起不丢未保存编辑 */}
-      <section
-        className="overflow-hidden rounded-2xl border border-border/60 bg-card/30 shadow-nf-sm"
-        data-testid="proxy-config-card"
-      >
-        <div className="flex items-center justify-between gap-2 border-b border-border/50 px-4 py-3">
+      <Sheet dataTestId="proxy-config-card">
+        <div className="flex items-center justify-between gap-2 px-4 py-3">
           <button
             type="button"
             aria-expanded={configExpanded}
-            aria-controls="proxy-config-body"
+            aria-controls={configExpanded ? "proxy-config-body" : undefined}
             onClick={() => setConfigExpanded((v) => !v)}
             className="flex min-w-0 flex-1 items-center gap-2 text-left"
           >
@@ -410,6 +415,7 @@ export function NetworkSettings() {
             size="sm"
             variant="secondary"
             aria-expanded={configExpanded}
+            aria-controls={configExpanded ? "proxy-config-body" : undefined}
             onPress={() => setConfigExpanded((v) => !v)}
           >
             {configExpanded
@@ -447,6 +453,8 @@ export function NetworkSettings() {
                 />
                 <Input
                   type="number"
+                  min={1}
+                  max={65535}
                   value={settings.port || ""}
                   onChange={(e) =>
                     setSettings({
@@ -458,6 +466,11 @@ export function NetworkSettings() {
                   aria-label={t("settings.proxy_port")}
                   className="w-20"
                 />
+                {portInvalid && (
+                  <span className="w-full text-xs text-destructive">
+                    {t("settings.proxy_port_invalid")}
+                  </span>
+                )}
               </div>
             </SettingRow>
 
@@ -471,7 +484,8 @@ export function NetworkSettings() {
                   }
                   placeholder={t("settings.proxy_username")}
                   aria-label={t("settings.proxy_username")}
-                  className="w-28"
+                  autoComplete="username"
+                  className="w-24 sm:w-28"
                 />
                 <Input
                   type="password"
@@ -481,7 +495,8 @@ export function NetworkSettings() {
                   }
                   placeholder={t("settings.proxy_password")}
                   aria-label={t("settings.proxy_password")}
-                  className="w-28"
+                  autoComplete="current-password"
+                  className="w-24 sm:w-28"
                 />
               </div>
             </SettingRow>
@@ -516,7 +531,7 @@ export function NetworkSettings() {
                 size="sm"
                 variant="primary"
                 onPress={handleSave}
-                isDisabled={isSaving}
+                isDisabled={!canSave}
                 className={cn(
                   saveStatus === "success" &&
                     "bg-green-600 text-white hover:bg-green-600",
@@ -533,7 +548,7 @@ export function NetworkSettings() {
             </div>
           </div>
         )}
-      </section>
+      </Sheet>
 
       {/* 智能代理记忆完整列表弹层：骨架照 ProxyOverrideManager —— 固定高度 + flex 列 + 中间真滚动层 */}
       <Dialog open={memoryDialogOpen} onOpenChange={handleMemoryDialogOpenChange}>
