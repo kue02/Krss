@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useSelection } from "@/hooks/useSelection";
 import { useFeeds } from "@/hooks/useFeeds";
 import { cn } from "@/lib/utils";
 import { setMobileEntrySwitchDirection } from "./mobile-entry-switch";
-import type { Entry, EntryListResponse } from "@/types/api";
+import { useMobileEntryNeighbors } from "./mobile-entry-neighbors";
+import { useMobileEntryPager } from "./mobile-entry-pager-context";
 
 type PeekSide = "previous" | "next";
 
@@ -15,13 +16,6 @@ interface MobileEntryEdgePeekProps {
   scrollNode: HTMLDivElement | null;
   /** 正文根节点（`relative h-full overflow-hidden`），触摸事件挂在它上面以覆盖顶栏 */
   rootRef: RefObject<HTMLDivElement | null>;
-}
-
-interface EntryPeekNav {
-  previous?: Entry;
-  next?: Entry;
-  position: number;
-  total: number;
 }
 
 /** 继续滑动多少 px 才算「松手切换」；面板跟手 1:1 移动，超过阈值立即给反馈 */
@@ -55,28 +49,9 @@ export function MobileEntryEdgePeek({
   const queryClient = useQueryClient();
   const { selectEntry } = useSelection();
   const { data: feeds = [] } = useFeeds();
+  const pager = useMobileEntryPager();
 
-  const nav = useMemo<EntryPeekNav | null>(() => {
-    const queries = queryClient.getQueryCache().findAll({ queryKey: ["entries"] });
-    let best: Entry[] = [];
-
-    for (const query of queries) {
-      const data = query.state.data as { pages?: EntryListResponse[] } | undefined;
-      const entries = data?.pages?.flatMap((page) => page.entries ?? []) ?? [];
-      if (entries.length > best.length && entries.some((item) => item.id === entryId)) {
-        best = entries;
-      }
-    }
-
-    const index = best.findIndex((item) => item.id === entryId);
-    if (index < 0) return null;
-    return {
-      previous: index > 0 ? best[index - 1] : undefined,
-      next: index < best.length - 1 ? best[index + 1] : undefined,
-      position: index + 1,
-      total: best.length,
-    };
-  }, [entryId, queryClient]);
+  const nav = useMobileEntryNeighbors(queryClient, entryId);
 
   const previousPanelRef = useRef<HTMLDivElement>(null);
   const nextPanelRef = useRef<HTMLDivElement>(null);
@@ -84,10 +59,10 @@ export function MobileEntryEdgePeek({
   const activeSideRef = useRef<PeekSide | null>(null);
   const [armedSide, setArmedSide] = useState<PeekSide | null>(null);
 
-  const latestRef = useRef({ nav, selectEntry, t });
+  const latestRef = useRef({ nav, selectEntry, t, pager });
   useEffect(() => {
-    latestRef.current = { nav, selectEntry, t };
-  }, [nav, selectEntry, t]);
+    latestRef.current = { nav, selectEntry, t, pager };
+  }, [nav, selectEntry, t, pager]);
 
   const hasPrevious = Boolean(nav?.previous);
   const hasNext = Boolean(nav?.next);
@@ -200,9 +175,12 @@ export function MobileEntryEdgePeek({
           const navNow = latestRef.current.nav;
           const target = side === "previous" ? navNow?.previous : navNow?.next;
           if (target) {
-            // 松手切换：先收起预览条并记下方向，新文章由 App 的切换层按同方向推入。
+            // 松手切换：先收起预览条并记下方向。外层有左右滑动 pager 时交给它做
+            // 上下整屏推入 + 滑入标记；没有（推荐详情 / 单测旧路径）沿用原逻辑。
             hidePanel(side);
             setArmedSide(null);
+            const pagerNow = latestRef.current.pager;
+            if (pagerNow?.requestSiblingSwitch(side)) return;
             setMobileEntrySwitchDirection(side);
             latestRef.current.selectEntry(target.id);
             return;

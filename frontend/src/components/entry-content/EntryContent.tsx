@@ -36,6 +36,8 @@ import {
 } from "@/lib/speech/rate";
 import { usesRealtimeTTS } from "@/lib/speech/tts-defaults";
 import { MobileEntryEdgePeek } from "@/components/mobile/MobileEntryEdgePeek";
+import { MobileEntryReadCountdown } from "@/components/mobile/MobileEntryReadCountdown";
+import { useMobileEntryPager } from "@/components/mobile/mobile-entry-pager-context";
 import { deferUnreadRemovals } from "@/components/entry-list/deferred-removal";
 import { isPlainKey, isTypingTarget } from "@/lib/keyboard";
 import { findCachedListEntry } from "@/lib/entry-cache";
@@ -97,6 +99,18 @@ interface EntryContentProps {
     offsetY?: number;
     pinned?: boolean;
   }) => void;
+  /**
+   * 移动端左右滑动 pager：是否为当前激活的中心页（默认 true）。
+   * 邻页传 false —— 不触发打开/读完埋点、自动已读、阅读模式/翻译/摘要、页边预览、
+   * 回到顶部按钮等副作用；正文仍完整渲染，滑入即可见。
+   */
+  pageActive?: boolean;
+  /**
+   * 是否由「切上下篇」（左右滑动或页边预览）滑入（默认 false）。
+   * 为 true 时未读条目不再立即标已读，改为底部 5 秒倒计时结束后再标；
+   * 初始从列表点开保持原有「打开即已读」。
+   */
+  arrivedBySwitch?: boolean;
 }
 
 export function EntryContent({
@@ -117,6 +131,8 @@ export function EntryContent({
   tocOffsetY = 0.5,
   tocPinned = false,
   onTocChange,
+  pageActive = true,
+  arrivedBySwitch = false,
 }: EntryContentProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -137,6 +153,7 @@ export function EntryContent({
   const { data: generalSettings } = useGeneralSettings();
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
+  const pager = useMobileEntryPager();
   const { marksReadOnOpenFor } = useReadDecisionSetting();
   const autoMarkOnOpen = marksReadOnOpenFor(readDecisionView ?? contentType);
   const { scrollRef, isAtTop, scrollNode } = useEntryContentScroll(entryId);
@@ -163,7 +180,7 @@ export function EntryContent({
       ? `/api/entries/${entry.id}/original-site`
       : entry?.url;
 
-  useScrollToTop(scrollNode, "entrycontent");
+  useScrollToTop(scrollNode, "entrycontent", pageActive);
 
   /**
    * 39-1（内嵌模式）：宿主的滚动容器才是真正的滚动节点。
@@ -196,13 +213,18 @@ export function EntryContent({
   const markedAsReadRef = useRef<Set<string>>(new Set());
   // 自动「打开即已读」每篇文章只做一次：否则手动切回未读（快捷键 m）会被立刻改回已读
   const autoMarkedEntryRef = useRef<string | null>(null);
+  /** 滑入倒计时已走完的条目 id（完成瞬间立即隐藏进度条，不等乐观更新回流） */
+  const [countdownDismissedId, setCountdownDismissedId] = useState<string | null>(
+    null,
+  );
   /** 手机内联合列：整段正文根节点，用来按视口算阅读进度（文档滚动，宿主容器不滚） */
   const contentRootRef = useRef<HTMLDivElement>(null);
 
   // 阅读反馈埋点：打开一次；正文滚动 ≥90% 上报一次（播客进度走播放器 store）。
-  useEntryOpenFeedback(entryId);
+  // 邻页（pageActive=false）不触发，等它成为当前激活页才算真的「打开」。
+  useEntryOpenFeedback(pageActive ? entryId : null);
   useEntryReadCompleteFeedback(
-    entryId,
+    pageActive ? entryId : null,
     auxScrollNode,
     embedded && showAuxiliary && isMobile ? contentRootRef : undefined,
   );
@@ -248,7 +270,7 @@ export function EntryContent({
     handleForceRefreshReadable,
     handleRescoreQuality,
     isRescoringQuality,
-  } = useReadability({ entry, autoReadability });
+  } = useReadability({ entry, autoReadability: pageActive && autoReadability });
 
   // 处理顺序：全文抓取 → 翻译 → 摘要。
   // 自动翻译先等阅读模式收敛，避免拿源摘要先翻一遍、全文回来又重翻。
@@ -269,7 +291,7 @@ export function EntryContent({
     entry,
     isReadableActive,
     readableContent,
-    autoTranslate: autoTranslate && !readabilityPending,
+    autoTranslate: pageActive && autoTranslate && !readabilityPending,
     targetLanguage,
   });
 
@@ -284,7 +306,7 @@ export function EntryContent({
       entry,
       isReadableActive,
       readableContent,
-      autoSummary,
+      autoSummary: pageActive && autoSummary,
       targetLanguage,
       translatedContent: combinedTranslatedContent,
       translatedTitle: displayTitle,
@@ -405,19 +427,49 @@ export function EntryContent({
   // Use skipInvalidate to prevent list item from disappearing immediately
   // 39-1：内嵌模式下已读由宿主负责（时间线的 handleSelect 自己标），
   // 这里再标一次会走两遍写库 + 两条 deferred 记录，所以整段跳过。
+  // 移动端 pager：邻页不标；由切上下篇滑入（arrivedBySwitch）的未读条目交给 5 秒倒计时。
   useEffect(() => {
     if (embedded) return;
+    if (!pageActive) return;
     // 「手动标记已读」档：打开正文不自动标已读
     if (!autoMarkOnOpen) return;
     // 只有真实详情加载成功才自动标已读；错误降级预览（queryEntry 为空）不能触发，
     // 否则 PATCH 失败后 markedAsReadRef 仍会把它从未读列表摘掉（表现为「打开即消失」）。
     if (!queryEntry || autoMarkedEntryRef.current === queryEntry.id) return;
+    if (arrivedBySwitch) return;
     autoMarkedEntryRef.current = queryEntry.id;
     if (!queryEntry.read) {
       markedAsReadRef.current.add(queryEntry.id);
       markAsRead({ id: queryEntry.id, read: true, skipInvalidate: true });
     }
-  }, [queryEntry, markAsRead, embedded, autoMarkOnOpen]);
+  }, [
+    queryEntry,
+    markAsRead,
+    embedded,
+    autoMarkOnOpen,
+    pageActive,
+    arrivedBySwitch,
+  ]);
+
+  /** 5 秒滑入倒计时到点：标已读（走已有延迟摘除链路）并立即收起进度条。 */
+  const handleReadCountdownComplete = useCallback(() => {
+    if (!queryEntry || queryEntry.read) return;
+    autoMarkedEntryRef.current = queryEntry.id;
+    setCountdownDismissedId(queryEntry.id);
+    markedAsReadRef.current.add(queryEntry.id);
+    markAsRead({ id: queryEntry.id, read: true, skipInvalidate: true });
+  }, [queryEntry, markAsRead]);
+
+  const showReadCountdown =
+    !embedded &&
+    pageActive &&
+    arrivedBySwitch &&
+    autoMarkOnOpen &&
+    !pager?.switching &&
+    Boolean(queryEntry) &&
+    queryEntry?.read === false &&
+    autoMarkedEntryRef.current !== queryEntry.id &&
+    countdownDismissedId !== queryEntry.id;
 
   // 快捷键 g：切换阅读模式（原文 / Readability）
   useEffect(() => {
@@ -512,6 +564,7 @@ export function EntryContent({
       summaryError={summaryError}
       onRegenerateSummary={handleRegenerateSummary}
       notice={cachePreviewNotice}
+      showBackToTop={pageActive}
     />
   );
 
@@ -612,11 +665,18 @@ export function EntryContent({
           onExpandedChange={setTocOpen}
         />
       )}
-      {isMobile && !embedded && !showOriginalSite && (
+      {pageActive && isMobile && !embedded && !showOriginalSite && (
         <MobileEntryEdgePeek
           entryId={entryId}
           scrollNode={scrollNode}
           rootRef={contentRootRef}
+        />
+      )}
+      {showReadCountdown && queryEntry && (
+        <MobileEntryReadCountdown
+          key={queryEntry.id}
+          raised={speechBarVisible}
+          onComplete={handleReadCountdownComplete}
         />
       )}
       {speechBarVisible && (
