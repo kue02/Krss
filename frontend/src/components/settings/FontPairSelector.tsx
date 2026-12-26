@@ -81,7 +81,7 @@ export function FontPairSelector({
   );
 
   const sameSelect = (
-    <div className="flex min-w-0 items-center gap-1.5">
+    <div className="flex min-w-0 flex-1 items-center gap-1.5">
       <Select
         className="min-w-0 flex-1"
         ariaLabel={ariaLabel ?? t("appearance_reading.role_prop_fontFamily")}
@@ -148,6 +148,7 @@ export function FontPairSelector({
   const modeSwitch = (
     <SegmentedControl
       className="shrink-0"
+      ariaLabel={t("appearance_reading.font_mode_label")}
       value={split ? "split" : "same"}
       onValueChange={(mode) => {
         if (mode === "split") {
@@ -165,13 +166,25 @@ export function FontPairSelector({
   );
 
   if (variant === "inline") {
-    return (
-      <div className={cn("min-w-0 flex-1 space-y-2", className)}>
-        <div className="flex flex-wrap items-center gap-2">
+    if (!split) {
+      return (
+        <div className={cn("flex min-w-0 flex-1 items-center gap-2", className)}>
           {modeSwitch}
-          {!split ? sameSelect : null}
+          {sameSelect}
         </div>
-        {split ? splitRows : null}
+      );
+    }
+    return (
+      <div
+        className={cn(
+          "flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3",
+          className,
+        )}
+      >
+        <div className="flex shrink-0 justify-end sm:justify-start">
+          {modeSwitch}
+        </div>
+        <div className="w-full min-w-0 sm:w-80 sm:shrink-0">{splitRows}</div>
       </div>
     );
   }

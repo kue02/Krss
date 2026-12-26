@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { Reorder, useDragControls } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import {
-  ArrowDown,
-  ArrowUp,
   Check,
   ChevronRight,
   Gauge,
+  GripVertical,
   Layers,
   Plus,
   Radar,
@@ -19,7 +19,6 @@ import {
   Button,
   Chip,
   Pagination,
-  Popover,
   Spinner,
   Table,
 } from "@heroui/react";
@@ -82,65 +81,148 @@ const AUTO_SAVE_DELAY_MS = 800;
 /** 折叠卡（草图 B `.expander`）：标题 + 当前状态摘要 + 右侧计数，整行可点，默认收起 */
 function SettingsCollapsible({
   title,
+  titleHint,
   summary,
   count,
   expanded,
   onToggle,
   bodyId,
   testId,
+  embedded = false,
   children,
 }: {
   title: string;
+  /** 标题旁问号提示（独立于折叠按钮，避免嵌套交互元素） */
+  titleHint?: string;
   summary?: string;
   count?: string;
   expanded: boolean;
   onToggle: () => void;
   bodyId: string;
   testId?: string;
+  /** 嵌在已有卡片里（如「摘要与翻译」卡内的免费翻译通道）：去掉外框与阴影 */
+  embedded?: boolean;
   children: ReactNode;
 }) {
   return (
     <section
-      className="overflow-hidden rounded-2xl border border-border/60 bg-card/30 shadow-nf-sm"
+      className={cn(
+        !embedded &&
+          "overflow-hidden rounded-2xl border border-border/60 bg-card/30 shadow-nf-sm",
+      )}
       data-testid={testId}
     >
-      <button
-        type="button"
-        aria-expanded={expanded}
-        aria-controls={bodyId}
-        onClick={onToggle}
-        className="flex w-full items-center gap-2 px-4 py-3.5 text-left transition-colors hover:bg-secondary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      >
-        <ChevronRight
+      <div className="flex min-w-0 items-center">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={bodyId}
+          onClick={onToggle}
           className={cn(
-            "size-4 shrink-0 text-muted-foreground transition-transform duration-150",
-            expanded && "rotate-90",
+            "flex min-w-0 flex-1 items-center gap-2 text-left transition-colors hover:bg-secondary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            embedded ? "min-h-12 px-1 py-2.5" : "px-4 py-3.5",
           )}
-          aria-hidden="true"
-        />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="text-sm font-semibold text-foreground">{title}</span>
-          {summary && (
-            <span className="truncate text-xs text-muted-foreground">
-              {summary}
+        >
+          <ChevronRight
+            className={cn(
+              "size-4 shrink-0 text-muted-foreground transition-transform duration-150",
+              expanded && "rotate-90",
+            )}
+            aria-hidden="true"
+          />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span
+              className={cn(
+                "text-sm text-foreground",
+                !embedded && "font-semibold",
+              )}
+            >
+              {title}
+            </span>
+            {summary && (
+              <span className="truncate text-xs text-muted-foreground">
+                {summary}
+              </span>
+            )}
+          </span>
+          {count && (
+            <span className="shrink-0 rounded-md bg-secondary/60 px-2 py-0.5 text-xs tabular-nums text-muted-foreground">
+              {count}
             </span>
           )}
-        </span>
-        {count && (
-          <span className="shrink-0 rounded-md bg-secondary/60 px-2 py-0.5 text-xs tabular-nums text-muted-foreground">
-            {count}
-          </span>
+        </button>
+        {titleHint && (
+          <InfoHint text={titleHint} className="-my-1 mr-2 shrink-0" />
         )}
-      </button>
+      </div>
       {expanded && (
         <div
           id={bodyId}
-          className="divide-y divide-border/50 border-t border-border/50 px-3 py-1.5"
+          className={cn(
+            "border-t border-border/50",
+            embedded
+              ? "px-1 pb-2.5 pt-2"
+              : "divide-y divide-border/50 px-3 py-1.5",
+          )}
         >
           {children}
         </div>
       )}
     </section>
+  );
+}
+
+/** 免费翻译通道列表行：拖拽手柄独立（仅纵向），保持第六批之前的圆底序号 + 名称 + 删除 X。 */
+function TranslateChannelRow({
+  channel,
+  index,
+  label,
+  dragLabel,
+  removeLabel,
+  onRemove,
+}: {
+  channel: string;
+  index: number;
+  label: string;
+  dragLabel: string;
+  removeLabel: string;
+  onRemove: () => void;
+}) {
+  const dragControls = useDragControls();
+  return (
+    <Reorder.Item
+      value={channel}
+      dragListener={false}
+      dragControls={dragControls}
+      drag="y"
+      dragElastic={0}
+      dragTransition={{ bounceStiffness: 600, bounceDamping: 50 }}
+      transition={{ duration: 0.15 }}
+      className="flex items-center gap-2 rounded-[var(--radius)] border border-border/60 bg-card/40 px-2.5 py-1.5"
+    >
+      <button
+        type="button"
+        aria-label={dragLabel}
+        title={dragLabel}
+        className="shrink-0 cursor-grab touch-none text-muted-foreground transition-colors hover:text-foreground active:cursor-grabbing"
+        onPointerDown={(event) => dragControls.start(event)}
+      >
+        <GripVertical className="size-4" aria-hidden="true" />
+      </button>
+      <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-medium tabular-nums text-primary">
+        {index + 1}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
+      <button
+        type="button"
+        onClick={onRemove}
+        title={removeLabel}
+        aria-label={removeLabel}
+        className="shrink-0 text-muted-foreground transition-colors duration-200 hover:text-destructive"
+      >
+        <X className="size-3.5" />
+      </button>
+    </Reorder.Item>
   );
 }
 
@@ -379,7 +461,8 @@ export function AISettings() {
   // AI 设置子标签（模型 / 行为）：切换不卸载本组件，提供商草稿与未保存的行为改动都保留
   const [aiSubTab, setAiSubTab] = useState<"models" | "behavior">("models");
   const aiBodyRef = useRef<HTMLDivElement>(null);
-  // 行为页四个折叠卡，默认收起；展开/收起只切显隐，不卸载控件状态
+  // 行为页折叠区默认收起（免费翻译通道嵌在「摘要与翻译」卡内，其余四张为独立折叠卡）
+  const [translateChannelsOpen, setTranslateChannelsOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [speechOpen, setSpeechOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -642,6 +725,12 @@ export function AISettings() {
           : channel === "bilibili"
             ? t("ai_settings.translate_channel_bilibili")
             : channel;
+  const translateChannelsSummary =
+    translateChannels.length === 0
+      ? t("ai_settings.translate_channels_summary_none")
+      : translateChannels
+          .map(channelLabel)
+          .join(t("ai_settings.translate_channel_separator"));
   const setTranslateChannels = (next: string[]) => {
     if (!settings) return;
     setSettings({
@@ -658,15 +747,6 @@ export function AISettings() {
   };
   const removeTranslateChannel = (channel: string) => {
     setTranslateChannels(translateChannels.filter((item) => item !== channel));
-  };
-  const moveTranslateChannel = (index: number, delta: number) => {
-    const target = index + delta;
-    const moved = translateChannels[index];
-    if (moved === undefined || target < 0 || target >= translateChannels.length)
-      return;
-    const next = translateChannels.filter((_, i) => i !== index);
-    next.splice(target, 0, moved);
-    setTranslateChannels(next);
   };
 
   // ---------- 提供商编辑 ----------
@@ -1678,109 +1758,58 @@ export function AISettings() {
               />
             </SettingRow>
 
-            {/* 免费翻译通道：编号 chips 预览；排序 / 删除 / 添加收进「管理通道」弹层 */}
-            <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 py-2.5">
-              <div className="min-w-0 flex-1">
-                <div className="text-sm text-foreground">
-                  {t("ai_settings.translate_channel")}
-                  <InfoHint
-                    className="-ml-0.5 align-middle"
-                    text={t("ai_settings.translate_channel_hint")}
-                  />
-                </div>
+            {/* 免费翻译通道：嵌在卡内默认折叠；展开后列表可拖拽排序 / 删除 / 添加 */}
+            <SettingsCollapsible
+              embedded
+              title={t("ai_settings.translate_channel")}
+              titleHint={t("ai_settings.translate_channel_hint")}
+              summary={translateChannelsSummary}
+              expanded={translateChannelsOpen}
+              onToggle={() => setTranslateChannelsOpen((open) => !open)}
+              bodyId="ai-translate-channels-body"
+              testId="ai-translate-collapsible"
+            >
+              <div className="space-y-1.5">
                 {translateChannels.length === 0 ? (
-                  <p className="mt-2 text-xs text-muted-foreground">
+                  <p className="rounded-[var(--radius)] border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
                     {t("ai_settings.translate_channels_empty")}
                   </p>
                 ) : (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
+                  <Reorder.Group
+                    axis="y"
+                    values={translateChannels}
+                    onReorder={setTranslateChannels}
+                    className="space-y-1.5"
+                  >
                     {translateChannels.map((channel, index) => (
-                      <span
+                      <TranslateChannelRow
                         key={channel}
-                        className="inline-flex h-[26px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-border/60 bg-card/40 px-2.5 text-xs text-foreground/90"
+                        channel={channel}
+                        index={index}
+                        label={channelLabel(channel)}
+                        dragLabel={t("ai_settings.translate_channel_drag")}
+                        removeLabel={t("ai_settings.translate_channel_remove")}
+                        onRemove={() => removeTranslateChannel(channel)}
+                      />
+                    ))}
+                  </Reorder.Group>
+                )}
+                {availableTranslateChannels.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {availableTranslateChannels.map((channel) => (
+                      <button
+                        key={channel}
+                        type="button"
+                        onClick={() => addTranslateChannel(channel)}
+                        className="flex items-center gap-1 rounded-[var(--radius)] border border-border px-2.5 py-1 text-xs text-foreground transition-colors duration-200 hover:bg-item-hover"
                       >
-                        <span className="tabular-nums text-muted-foreground">
-                          {index + 1}
-                        </span>
-                        {channelLabel(channel)}
-                      </span>
+                        <Plus className="size-3.5" /> {channelLabel(channel)}
+                      </button>
                     ))}
                   </div>
                 )}
               </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <Popover.Root>
-                  <Popover.Trigger>
-                    <Button size="sm" variant="ghost" className="gap-1 text-xs">
-                      {t("ai_settings.translate_channel_manage")}
-                      <ChevronRight className="size-3" />
-                    </Button>
-                  </Popover.Trigger>
-                  <Popover.Content>
-                    <Popover.Dialog className="w-72 p-3">
-                      <div className="space-y-1">
-                        {translateChannels.map((channel, index) => (
-                          <div
-                            key={channel}
-                            className="flex items-center gap-2 rounded-[var(--radius)] px-1 py-1"
-                          >
-                            <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-medium tabular-nums text-primary">
-                              {index + 1}
-                            </span>
-                            <span className="min-w-0 flex-1 truncate text-sm">
-                              {channelLabel(channel)}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => moveTranslateChannel(index, -1)}
-                              disabled={index === 0}
-                              title={t("ai_settings.translate_channel_up")}
-                              aria-label={t("ai_settings.translate_channel_up")}
-                              className="shrink-0 text-muted-foreground transition-colors duration-200 hover:text-foreground disabled:opacity-30 disabled:hover:text-muted-foreground"
-                            >
-                              <ArrowUp className="size-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => moveTranslateChannel(index, 1)}
-                              disabled={index === translateChannels.length - 1}
-                              title={t("ai_settings.translate_channel_down")}
-                              aria-label={t("ai_settings.translate_channel_down")}
-                              className="shrink-0 text-muted-foreground transition-colors duration-200 hover:text-foreground disabled:opacity-30 disabled:hover:text-muted-foreground"
-                            >
-                              <ArrowDown className="size-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => removeTranslateChannel(channel)}
-                              title={t("ai_settings.translate_channel_remove")}
-                              aria-label={t("ai_settings.translate_channel_remove")}
-                              className="shrink-0 text-muted-foreground transition-colors duration-200 hover:text-destructive"
-                            >
-                              <X className="size-3.5" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                      {availableTranslateChannels.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1.5 border-t border-border/50 pt-2">
-                          {availableTranslateChannels.map((channel) => (
-                            <button
-                              key={channel}
-                              type="button"
-                              onClick={() => addTranslateChannel(channel)}
-                              className="flex items-center gap-1 rounded-[var(--radius)] border border-border px-2.5 py-1 text-xs text-foreground transition-colors duration-200 hover:bg-item-hover"
-                            >
-                              <Plus className="size-3.5" /> {channelLabel(channel)}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </Popover.Dialog>
-                  </Popover.Content>
-                </Popover.Root>
-              </div>
-            </div>
+            </SettingsCollapsible>
           </div>
         </div>
 

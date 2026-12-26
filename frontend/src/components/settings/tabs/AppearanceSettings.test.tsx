@@ -265,17 +265,19 @@ vi.mock("@/components/ui/segmented-control", () => ({
     value,
     onValueChange,
     options,
+    ariaLabel,
   }: {
     value: string;
     onValueChange: (value: string) => void;
     options: { value: string; label: string }[];
+    ariaLabel?: string;
   }) => {
     segmentedControls.handlers.push({
       values: options.map((option) => option.value),
       onChange: onValueChange,
     });
     return (
-      <div data-value={value}>
+      <div data-value={value} data-aria-label={ariaLabel}>
         {options.map((option) => (
           <button
             key={option.value}
@@ -1021,6 +1023,20 @@ describe("AppearanceSettings 设置页精简第二批", () => {
       (h) => h.ariaLabel === "appearance_reading.role_prop_fontFamily",
     );
     expect(sameModeSelects).toHaveLength(1);
+    // 字体下拉容器 flex-1 撑满右侧剩余宽度，外框固定 320px，不再右侧留白
+    const control = row.lastElementChild as HTMLElement;
+    const outer = control.firstElementChild as HTMLElement;
+    expect(outer.className).toContain("sm:w-80");
+    const sameSeg = row.querySelector('[data-value="same"]')!;
+    expect(sameSeg.getAttribute("data-aria-label")).toBe(
+      "appearance_reading.font_mode_label",
+    );
+    const sameSelectWrap = row.querySelector(
+      '[data-aria-label="appearance_reading.role_prop_fontFamily"]',
+    )!.parentElement!;
+    expect(sameSeg.parentElement).toBe(sameSelectWrap.parentElement);
+    expect(sameSeg.nextElementSibling).toBe(sameSelectWrap);
+    expect(sameSelectWrap.className).toContain("flex-1");
     fireEvent.click(within(row).getByText("split"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("uiFontFamily", "");
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("uiFontFamilyCjk", "");
@@ -1040,6 +1056,20 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     );
     expect(splitCjk).toHaveLength(1);
     expect(splitLatin).toHaveLength(1);
+    // 分别设置：切换胶囊移到两行左侧并垂直居中（桌面行向排列），整体右对齐自动宽度；窄屏仍可堆叠
+    const modeSeg = row.querySelector('[data-value="split"]')!;
+    const modeWrap = modeSeg.parentElement!;
+    const rowsWrap = row.querySelector(
+      '[data-aria-label="appearance_reading.role_font_chinese"]',
+    )!.parentElement!.parentElement!.parentElement!;
+    const inlineRoot = modeWrap.parentElement!;
+    expect(rowsWrap.parentElement).toBe(inlineRoot);
+    expect(modeWrap.nextElementSibling).toBe(rowsWrap);
+    expect(inlineRoot.className).toContain("flex-col");
+    expect(inlineRoot.className).toContain("sm:flex-row");
+    expect(inlineRoot.className).toContain("sm:items-center");
+    expect(rowsWrap.className).toContain("sm:w-80");
+    expect(inlineRoot.parentElement!.className).toContain("sm:w-auto");
     uiOverride.uiFontFamilyCjk = undefined;
   });
 

@@ -171,6 +171,7 @@ describe("AI 子标签结构", () => {
     expect(screen.queryByText("ai_settings.fallback_to_model")).toBeNull();
 
     expect(collapsibleExpanded("ai-advanced-collapsible")).toBe("false");
+    expect(collapsibleExpanded("ai-translate-collapsible")).toBe("false");
     expect(collapsibleExpanded("ai-speech-collapsible")).toBe("false");
     expect(collapsibleExpanded("ai-profile-collapsible")).toBe("false");
     expect(collapsibleExpanded("ai-quality-collapsible")).toBe("false");
@@ -389,20 +390,30 @@ describe("AISettings 质量打分预览折叠卡", () => {
 });
 
 describe("AISettings 翻译通道 / 文本朗读说明收进问号", () => {
-  it("「免费翻译通道」标签旁挂问号，说明文字不再内联铺开", async () => {
+  it("「免费翻译通道」默认折叠：折叠头保留标题、问号与摘要，说明不内联", async () => {
     renderSettings();
     await waitFor(() => screen.getByText("ai_settings.providers"));
     await gotoBehavior();
     await waitFor(() => screen.getByText("ai_settings.translate_channel"));
 
-    // 问号触发器就在标签元素内（桌面分支 role=button、aria-label 为 common.more_info）
-    const label = screen.getByText("ai_settings.translate_channel");
+    const section = screen.getByTestId("ai-translate-collapsible");
     expect(
-      within(label).getByRole("button", { name: "common.more_info" }),
+      within(section).getByText("ai_settings.translate_channel"),
     ).toBeTruthy();
+    expect(
+      within(section).getByRole("button", { name: "common.more_info" }),
+    ).toBeTruthy();
+    // 折叠摘要显示当前已选通道名
+    expect(
+      within(section).getByText("ai_settings.translate_channel_google"),
+    ).toBeTruthy();
+    expect(collapsibleExpanded("ai-translate-collapsible")).toBe("false");
 
-    // 说明文案不作为内联文本直接展示（只由问号触发器承载）
+    // 默认折叠时列表内容不渲染；说明文案只由问号承载，不做内联文本
+    expect(screen.queryByText("ai_settings.translate_channel_remove")).toBeNull();
     expect(screen.queryByText("ai_settings.translate_channel_hint")).toBeNull();
+    // 旧「管理通道」入口已移除
+    expect(screen.queryByText("ai_settings.translate_channel_manage")).toBeNull();
   });
 
   it("「文本朗读」折叠卡展开后标题可见，说明不内联", async () => {
@@ -415,7 +426,7 @@ describe("AISettings 翻译通道 / 文本朗读说明收进问号", () => {
     expect(screen.queryByText("settings.tts_description")).toBeNull();
   });
 
-  it("未启用免费通道时，空态提示仍保持内联展示", async () => {
+  it("未启用免费通道时摘要显示「未启用」，展开后空态与添加按钮可见", async () => {
     getAISettings.mockResolvedValueOnce({
       provider: "openai",
       apiKey: "",
@@ -438,10 +449,67 @@ describe("AISettings 翻译通道 / 文本朗读说明收进问号", () => {
     await waitFor(() => screen.getByText("ai_settings.providers"));
     await gotoBehavior();
 
-    // 空态是状态提示，不收进问号，照常内联
+    const section = screen.getByTestId("ai-translate-collapsible");
+    // 折叠头摘要显示未启用，空态内容在展开前不渲染
+    expect(
+      within(section).getByText("ai_settings.translate_channels_summary_none"),
+    ).toBeTruthy();
+    expect(collapsibleExpanded("ai-translate-collapsible")).toBe("false");
+    expect(screen.queryByText("ai_settings.translate_channels_empty")).toBeNull();
+    expect(screen.queryByText("ai_settings.translate_channel_hint")).toBeNull();
+
+    expandCollapsible("ai-translate-collapsible");
     expect(
       screen.getByText("ai_settings.translate_channels_empty"),
     ).toBeTruthy();
-    expect(screen.queryByText("ai_settings.translate_channel_hint")).toBeNull();
+    // 未选通道全部以添加按钮形式出现
+    for (const key of [
+      "ai_settings.translate_channel_google",
+      "ai_settings.translate_channel_youdao",
+      "ai_settings.translate_channel_microsoft",
+      "ai_settings.translate_channel_bilibili",
+    ]) {
+      expect(screen.getByText(key)).toBeTruthy();
+    }
+  });
+
+  it("展开后恢复列表行：拖拽手柄替代上下箭头，保留删除与未选通道添加按钮", async () => {
+    getAISettings.mockResolvedValueOnce({
+      provider: "openai",
+      apiKey: "",
+      baseUrl: "",
+      model: "gpt-4o-mini",
+      requestOptions: {},
+      summaryLanguage: "zh-CN",
+      translateChannel: "google",
+      translateChannels: ["google", "youdao"],
+      fallbackToModel: true,
+      useProxy: false,
+      autoTranslate: false,
+      autoSummary: false,
+      qualityRescoreOnFullText: true,
+      rateLimit: 0,
+      providers: [],
+      activeProviderId: "",
+    });
+    renderSettings();
+    await waitFor(() => screen.getByText("ai_settings.providers"));
+    await gotoBehavior();
+    expandCollapsible("ai-translate-collapsible");
+
+    expect(screen.getByText("ai_settings.translate_channel_google")).toBeTruthy();
+    expect(screen.getByText("ai_settings.translate_channel_youdao")).toBeTruthy();
+    expect(
+      screen.getAllByRole("button", { name: "ai_settings.translate_channel_drag" }),
+    ).toHaveLength(2);
+    expect(
+      screen.getAllByRole("button", { name: "ai_settings.translate_channel_remove" }),
+    ).toHaveLength(2);
+    // 未选通道保留添加按钮
+    expect(screen.getByText("ai_settings.translate_channel_microsoft")).toBeTruthy();
+    expect(screen.getByText("ai_settings.translate_channel_bilibili")).toBeTruthy();
+    // 上下箭头与旧管理弹层均已移除
+    expect(screen.queryByTitle("ai_settings.translate_channel_up")).toBeNull();
+    expect(screen.queryByTitle("ai_settings.translate_channel_down")).toBeNull();
   });
 });

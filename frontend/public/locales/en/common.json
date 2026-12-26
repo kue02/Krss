@@ -596,13 +596,15 @@
   },
   "ai_settings": {
     "translate_channel": "Free translation channels",
-    "translate_channel_manage": "Manage channels",
     "translate_channel_hint": "Add one or more no-key channels and adjust the polling order; if all fail, the model above is used as fallback. Leave empty to use the model directly.",
     "translate_channel_model": "Follow the model",
     "translate_channel_google": "Google Translate (free)",
     "translate_channel_youdao": "Youdao Translate (free)",
     "translate_channel_microsoft": "Microsoft Translate (free)",
     "translate_channel_bilibili": "Bilibili Translate (free)",
+    "translate_channel_drag": "Drag to reorder",
+    "translate_channel_separator": ", ",
+    "translate_channels_summary_none": "Not enabled",
     "provider": "AI Provider",
     "api_key": "API Key",
     "base_url": "Base URL",
@@ -942,8 +944,6 @@
     "quality_rescore_on_full_text_hint": "Recompute the quality score from the full text after you fetch it",
     "scene_follow": "Follow active provider",
     "translate_channels_empty": "No free channel enabled — translation uses the model directly",
-    "translate_channel_up": "Move up",
-    "translate_channel_down": "Move down",
     "translate_channel_remove": "Remove",
     "scene_hint": "Each scene can use a specific provider and model; empty = follow current",
     "profile_section": "Reading profile",
@@ -1540,7 +1540,8 @@
     "role_font_english": "English font",
     "entry_toolbar_summary": "Drag to reorder · {{count}} items",
     "entry_toolbar_row_hint": "The back button and title on the left are not included",
-    "entry_toolbar_manage": "Manage toolbar…"
+    "entry_toolbar_manage": "Manage toolbar…",
+    "font_mode_label": "Font mode"
   },
   "reading_font": {
     "theme_default": "Theme default",

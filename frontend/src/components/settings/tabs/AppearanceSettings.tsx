@@ -1333,9 +1333,14 @@ export function AppearanceSettings() {
           <SettingRow
             label={t("appearance_reading.ui_font")}
             hint={t("appearance_reading.ui_font_hint")}
-            controlClassName="min-w-0 max-w-full flex-wrap"
+            controlClassName="w-full min-w-0 max-w-full flex-wrap sm:w-auto"
           >
-            <div className="flex w-full min-w-0 sm:w-80">
+            <div
+              className={cn(
+                "flex w-full min-w-0",
+                uiFontFamilyCjk === undefined ? "sm:w-80" : "sm:w-auto",
+              )}
+            >
               <FontPairSelector
                 variant="inline"
                 value={{
