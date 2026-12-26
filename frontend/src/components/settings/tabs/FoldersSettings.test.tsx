@@ -15,7 +15,7 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string, params?: Record<string, string | number>) => {
       const map: Record<string, string> = {
-        "folders.title": "文件夹 ({{count}})",
+        "folders.title": "{{count}} 个文件夹",
         "folders.delete_count": "删除 ({{count}})",
         "folders.deleting": "删除中...",
         "folders.delete_warning": "删除文件夹会同时删除其中的所有订阅源及文章",
@@ -82,15 +82,21 @@ describe("FoldersSettings 文件夹设置", () => {
   });
   afterEach(cleanup);
 
-  it("渲染文件夹列表，标题不带图标，警告条保留", () => {
+  it("渲染文件夹列表，顶栏数量文字后紧跟删除按钮，警告条保留", () => {
     render(<FoldersSettings />);
     expect(screen.getByText("Articles")).toBeTruthy();
     expect(screen.getByText("周刊")).toBeTruthy();
     expect(screen.getByText(/删除文件夹会同时删除/)).toBeTruthy();
 
-    const heading = screen.getByRole("heading", { name: /文件夹/ });
-    expect(heading.querySelector("svg")).toBeNull();
-    expect(heading.parentElement?.querySelector(".size-8")).toBeNull();
+    const countLabel = screen.getByText("2 个文件夹");
+    const bar = countLabel.parentElement!;
+    const deleteButton = within(bar).getByRole("button", { name: "删除 (0)" });
+    expect(
+      countLabel.compareDocumentPosition(deleteButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(bar.querySelector("svg")?.closest(".size-8") ?? null).toBeNull();
+    expect(screen.queryByRole("heading", { name: /文件夹/ })).toBeNull();
   });
 
   it("未勾选时删除按钮禁用；勾选后删除只传选中项", async () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, cleanup, fireEvent, waitFor, screen, within } from "@testing-library/react";
+import { render, cleanup, fireEvent, waitFor, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { AISettings } from "./AISettings";
@@ -146,10 +146,14 @@ describe("AI 子标签结构", () => {
     expect(screen.queryByText("ai_settings.profile_section")).toBeNull();
   });
 
-  it("切「行为」：核心 5 行可见，四个折叠头默认收起", async () => {
+  it("切「行为」：摘要 / 翻译两组共 5 行可见，四个折叠头默认收起", async () => {
     renderSettings();
     await waitFor(() => screen.getByText("ai_settings.providers"));
     await gotoBehavior();
+
+    expect(screen.getByText("ai_settings.behavior_section")).toBeTruthy();
+    expect(screen.getByText("ai_settings.behavior_group_summary")).toBeTruthy();
+    expect(screen.getByText("ai_settings.behavior_group_translate")).toBeTruthy();
 
     [
       "ai_settings.summary_language",
@@ -171,7 +175,6 @@ describe("AI 子标签结构", () => {
     expect(screen.queryByText("ai_settings.fallback_to_model")).toBeNull();
 
     expect(collapsibleExpanded("ai-advanced-collapsible")).toBe("false");
-    expect(collapsibleExpanded("ai-translate-collapsible")).toBe("false");
     expect(collapsibleExpanded("ai-speech-collapsible")).toBe("false");
     expect(collapsibleExpanded("ai-profile-collapsible")).toBe("false");
     expect(collapsibleExpanded("ai-quality-collapsible")).toBe("false");
@@ -389,29 +392,58 @@ describe("AISettings 质量打分预览折叠卡", () => {
   });
 });
 
-describe("AISettings 翻译通道 / 文本朗读说明收进问号", () => {
-  it("「免费翻译通道」默认折叠：折叠头保留标题、问号与摘要，说明不内联", async () => {
+describe("AISettings 行为分组与主树样式翻译通道", () => {
+  it("「AI 行为」卡片里摘要组的行全部在翻译组之前", async () => {
     renderSettings();
     await waitFor(() => screen.getByText("ai_settings.providers"));
     await gotoBehavior();
-    await waitFor(() => screen.getByText("ai_settings.translate_channel"));
 
-    const section = screen.getByTestId("ai-translate-collapsible");
-    expect(
-      within(section).getByText("ai_settings.translate_channel"),
-    ).toBeTruthy();
-    expect(
-      within(section).getByRole("button", { name: "common.more_info" }),
-    ).toBeTruthy();
-    // 折叠摘要显示当前已选通道名
-    expect(
-      within(section).getByText("ai_settings.translate_channel_google"),
-    ).toBeTruthy();
-    expect(collapsibleExpanded("ai-translate-collapsible")).toBe("false");
+    const summaryGroup = screen.getByText("ai_settings.behavior_group_summary");
+    const translateGroup = screen.getByText("ai_settings.behavior_group_translate");
+    for (const key of [
+      "ai_settings.summary_language",
+      "ai_settings.auto_summary",
+      "ai_settings.entry_brief",
+    ]) {
+      const row = screen.getByText(key);
+      expect(
+        summaryGroup.compareDocumentPosition(row) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        row.compareDocumentPosition(translateGroup) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    for (const key of [
+      "ai_settings.translate_channel",
+      "ai_settings.auto_translate",
+    ]) {
+      const row = screen.getByText(key);
+      expect(
+        translateGroup.compareDocumentPosition(row) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+  });
 
-    // 默认折叠时列表内容不渲染；说明文案只由问号承载，不做内联文本
-    expect(screen.queryByText("ai_settings.translate_channel_remove")).toBeNull();
+  it("「免费翻译通道」直接展开在主树样式卡片里，说明只走问号不内联", async () => {
+    renderSettings();
+    await waitFor(() => screen.getByText("ai_settings.providers"));
+    await gotoBehavior();
+
+    expect(screen.queryByTestId("ai-translate-collapsible")).toBeNull();
+    const channelLabel = screen.getByText("ai_settings.translate_channel");
+    // 标题旁的问号按钮承载说明；不内联 hint 文本
+    expect(
+      channelLabel.querySelector('[aria-label="common.more_info"]'),
+    ).toBeTruthy();
     expect(screen.queryByText("ai_settings.translate_channel_hint")).toBeNull();
+    // 当前已选通道 + 上移 / 下移 / 移除按钮直接可见
+    expect(screen.getByText("ai_settings.translate_channel_google")).toBeTruthy();
+    expect(screen.getAllByTitle("ai_settings.translate_channel_up")).toHaveLength(1);
+    expect(screen.getAllByTitle("ai_settings.translate_channel_down")).toHaveLength(1);
+    expect(screen.getAllByTitle("ai_settings.translate_channel_remove")).toHaveLength(1);
     // 旧「管理通道」入口已移除
     expect(screen.queryByText("ai_settings.translate_channel_manage")).toBeNull();
   });
@@ -426,7 +458,7 @@ describe("AISettings 翻译通道 / 文本朗读说明收进问号", () => {
     expect(screen.queryByText("settings.tts_description")).toBeNull();
   });
 
-  it("未启用免费通道时摘要显示「未启用」，展开后空态与添加按钮可见", async () => {
+  it("未启用免费通道时直接显示空态与未选通道添加按钮", async () => {
     getAISettings.mockResolvedValueOnce({
       provider: "openai",
       apiKey: "",
@@ -449,19 +481,8 @@ describe("AISettings 翻译通道 / 文本朗读说明收进问号", () => {
     await waitFor(() => screen.getByText("ai_settings.providers"));
     await gotoBehavior();
 
-    const section = screen.getByTestId("ai-translate-collapsible");
-    // 折叠头摘要显示未启用，空态内容在展开前不渲染
-    expect(
-      within(section).getByText("ai_settings.translate_channels_summary_none"),
-    ).toBeTruthy();
-    expect(collapsibleExpanded("ai-translate-collapsible")).toBe("false");
-    expect(screen.queryByText("ai_settings.translate_channels_empty")).toBeNull();
+    expect(screen.getByText("ai_settings.translate_channels_empty")).toBeTruthy();
     expect(screen.queryByText("ai_settings.translate_channel_hint")).toBeNull();
-
-    expandCollapsible("ai-translate-collapsible");
-    expect(
-      screen.getByText("ai_settings.translate_channels_empty"),
-    ).toBeTruthy();
     // 未选通道全部以添加按钮形式出现
     for (const key of [
       "ai_settings.translate_channel_google",
@@ -473,7 +494,7 @@ describe("AISettings 翻译通道 / 文本朗读说明收进问号", () => {
     }
   });
 
-  it("展开后恢复列表行：拖拽手柄替代上下箭头，保留删除与未选通道添加按钮", async () => {
+  it("翻译通道列表保留上移 / 下移排序按钮与删除按钮，拖动句柄已移除", async () => {
     getAISettings.mockResolvedValueOnce({
       provider: "openai",
       apiKey: "",
@@ -495,21 +516,42 @@ describe("AISettings 翻译通道 / 文本朗读说明收进问号", () => {
     renderSettings();
     await waitFor(() => screen.getByText("ai_settings.providers"));
     await gotoBehavior();
-    expandCollapsible("ai-translate-collapsible");
 
     expect(screen.getByText("ai_settings.translate_channel_google")).toBeTruthy();
     expect(screen.getByText("ai_settings.translate_channel_youdao")).toBeTruthy();
+    const upButtons = screen.getAllByTitle(
+      "ai_settings.translate_channel_up",
+    ) as HTMLButtonElement[];
+    const downButtons = screen.getAllByTitle(
+      "ai_settings.translate_channel_down",
+    ) as HTMLButtonElement[];
+    expect(upButtons).toHaveLength(2);
+    expect(downButtons).toHaveLength(2);
+    expect(upButtons[0]!.disabled).toBe(true);
+    expect(downButtons[1]!.disabled).toBe(true);
     expect(
-      screen.getAllByRole("button", { name: "ai_settings.translate_channel_drag" }),
+      screen.getAllByTitle("ai_settings.translate_channel_remove"),
     ).toHaveLength(2);
+    // 拖拽手柄已移除
     expect(
-      screen.getAllByRole("button", { name: "ai_settings.translate_channel_remove" }),
-    ).toHaveLength(2);
+      screen.queryByRole("button", { name: "ai_settings.translate_channel_drag" }),
+    ).toBeNull();
     // 未选通道保留添加按钮
     expect(screen.getByText("ai_settings.translate_channel_microsoft")).toBeTruthy();
     expect(screen.getByText("ai_settings.translate_channel_bilibili")).toBeTruthy();
-    // 上下箭头与旧管理弹层均已移除
-    expect(screen.queryByTitle("ai_settings.translate_channel_up")).toBeNull();
-    expect(screen.queryByTitle("ai_settings.translate_channel_down")).toBeNull();
+
+    // 点第一条的下移按钮 → 两条通道顺序对调
+    fireEvent.click(downButtons[0]!);
+    await waitFor(() => {
+      const order = screen
+        .getAllByText(
+          /^ai_settings\.translate_channel_(google|youdao)$/,
+        )
+        .map((node) => node.textContent);
+      expect(order).toEqual([
+        "ai_settings.translate_channel_youdao",
+        "ai_settings.translate_channel_google",
+      ]);
+    });
   });
 });

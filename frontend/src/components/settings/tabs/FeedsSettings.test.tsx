@@ -17,7 +17,7 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string, params?: Record<string, string | number>) => {
       const map: Record<string, string> = {
-        "feeds.subscribed_feeds": "已订阅的订阅源 ({{count}})",
+        "feeds.subscribed_feeds": "{{count}} 个订阅源",
         "feeds.filter_all": "全部",
         "feeds.filter_custom": "有自定义 {{count}}",
         "feeds.filter_plain": "未自定义",
@@ -135,7 +135,7 @@ describe("FeedsSettings 订阅源设置", () => {
     expect(screen.queryByRole("table")).toBeNull();
   });
 
-  it("渲染全部订阅源，筛选分组带自定义计数，标题不带图标", () => {
+  it("渲染全部订阅源，顶栏数量文字后紧跟筛选与操作", () => {
     render(<FeedsSettings />);
     expect(rowTitles().join("\n")).toContain("AI News");
     expect(rowTitles().join("\n")).toContain("Tech Blog");
@@ -143,10 +143,19 @@ describe("FeedsSettings 订阅源设置", () => {
     expect(getFilterButton("有自定义 1")).toBeTruthy();
     expect(getFilterButton("未自定义")).toBeTruthy();
 
-    // 标题旁不再有分区图标（图标已移到顶部分段标签）
-    const heading = screen.getByRole("heading", { name: /已订阅的订阅源/ });
-    expect(heading.querySelector("svg")).toBeNull();
-    expect(heading.parentElement?.querySelector(".size-8")).toBeNull();
+    // 标题改为「N 个订阅源」文字，与筛选胶囊 / 搜索 / 全部更新 / 删除在同一顶栏内
+    const countLabel = screen.getByText("3 个订阅源");
+    const bar = countLabel.parentElement!;
+    const filterAll = within(bar).getByRole("button", { name: "全部" });
+    expect(
+      countLabel.compareDocumentPosition(filterAll) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(within(bar).getByPlaceholderText("搜索订阅源…")).toBeTruthy();
+    expect(within(bar).getByRole("button", { name: "全部更新" })).toBeTruthy();
+    expect(within(bar).getByRole("button", { name: "删除 (0)" })).toBeTruthy();
+    expect(bar.querySelector("svg")?.closest(".size-8") ?? null).toBeNull();
+    expect(screen.queryByRole("heading", { name: /订阅源/ })).toBeNull();
   });
 
   it("搜索按名称匹配，且不区分大小写", () => {

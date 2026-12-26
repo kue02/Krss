@@ -34,12 +34,13 @@ describe("设置页第六批 i18n", () => {
       "theme.import.button_hint",
       "appearance_shape.title",
       "appearance_shape.description",
-      "ai_settings.behavior_section",
+      "ai_settings.behavior_group_content",
       "ai_settings.behavior_group_model",
       "ai_settings.behavior_group_quality",
       "ai_settings.translate_channel_manage",
-      "ai_settings.translate_channel_up",
-      "ai_settings.translate_channel_down",
+      "ai_settings.translate_channel_drag",
+      "ai_settings.translate_channel_separator",
+      "ai_settings.translate_channels_summary_none",
     ];
     for (const key of removed) {
       expect(zhFlat).not.toHaveProperty(key);
@@ -59,9 +60,11 @@ describe("设置页第六批 i18n", () => {
       "data_control.import_export_group",
       "about.group_title",
       "appearance_reading.font_mode_label",
-      "ai_settings.translate_channel_drag",
-      "ai_settings.translate_channel_separator",
-      "ai_settings.translate_channels_summary_none",
+      "ai_settings.behavior_section",
+      "ai_settings.behavior_group_summary",
+      "ai_settings.behavior_group_translate",
+      "ai_settings.translate_channel_up",
+      "ai_settings.translate_channel_down",
     ];
     for (const key of added) {
       expect(zhFlat[key]).toBeTruthy();
