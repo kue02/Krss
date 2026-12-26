@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   checkForUpdate: vi.fn(),
   setUpdateChannel: vi.fn(),
   applyUpdate: vi.fn(),
+  cancelUpdate: vi.fn(),
   getUpdateStatus: vi.fn(),
 }));
 
@@ -51,6 +52,7 @@ vi.mock("@/api", async () => {
     checkForUpdate: mocks.checkForUpdate,
     setUpdateChannel: mocks.setUpdateChannel,
     applyUpdate: mocks.applyUpdate,
+    cancelUpdate: mocks.cancelUpdate,
     getUpdateStatus: mocks.getUpdateStatus,
   };
 });
@@ -90,9 +92,11 @@ describe("AboutSettings", () => {
     mocks.checkForUpdate.mockReset();
     mocks.setUpdateChannel.mockReset();
     mocks.applyUpdate.mockReset();
+    mocks.cancelUpdate.mockReset();
     mocks.getUpdateStatus.mockReset();
     mocks.getUpdateStatus.mockResolvedValue(idleStatus());
     mocks.applyUpdate.mockResolvedValue({ status: "started" });
+    mocks.cancelUpdate.mockResolvedValue({ status: "cancelling" });
     mocks.setUpdateChannel.mockImplementation(
       async (channel: "stable" | "dev") => ({ channel }),
     );
@@ -463,7 +467,7 @@ describe("AboutSettings", () => {
     fireEvent.click(screen.getByText("update.install_now"));
 
     await waitFor(() =>
-      expect(mocks.applyUpdate).toHaveBeenCalledWith(),
+      expect(mocks.applyUpdate).toHaveBeenCalledWith({ useProxy: false }),
     );
     expect(await screen.findByText("update.progress_downloading")).toBeTruthy();
     expect(screen.getByText("update.progress_percent(percent=40)")).toBeTruthy();
@@ -570,4 +574,91 @@ describe("AboutSettings", () => {
     ).toBeTruthy();
   });
 
+  it("开启「使用代理下载」后，立即更新携带 useProxy=true", async () => {
+    mocks.getUpdateStatus.mockResolvedValue(
+      idleStatus({ proxyAvailable: true }),
+    );
+    mocks.checkForUpdate.mockResolvedValue(
+      result({ targetVersion: "1.5.0", canSelfUpdate: true }),
+    );
+
+    render(<AboutSettings />);
+
+    const toggle = await screen.findByRole("switch", {
+      name: "update.use_proxy",
+    });
+    expect((toggle as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(toggle);
+    fireEvent.click(await screen.findByText("update.install_now"));
+
+    await waitFor(() =>
+      expect(mocks.applyUpdate).toHaveBeenCalledWith({ useProxy: true }),
+    );
+    expect(localStorage.getItem("krss-download-update-via-proxy")).toBe("1");
+  });
+
+  it("未启用全局代理时给出不可用提示，开关禁用且不会带 useProxy", async () => {
+    localStorage.setItem("krss-download-update-via-proxy", "1");
+    mocks.getUpdateStatus.mockResolvedValue(
+      idleStatus({ proxyAvailable: false }),
+    );
+    mocks.checkForUpdate.mockResolvedValue(
+      result({ targetVersion: "1.5.0", canSelfUpdate: true }),
+    );
+
+    render(<AboutSettings />);
+
+    expect(await screen.findByText("update.proxy_unavailable")).toBeTruthy();
+    const toggle = screen.getByRole("switch", { name: "update.use_proxy" });
+    expect((toggle as HTMLButtonElement).disabled).toBe(true);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(screen.getByText("update.install_now"));
+    await waitFor(() =>
+      expect(mocks.applyUpdate).toHaveBeenCalledWith({ useProxy: false }),
+    );
+  });
+
+  it("下载中可取消：调用取消接口，回到 idle 后给出已取消提示", async () => {
+    let status = idleStatus({
+      state: "downloading",
+      progress: 10,
+      downloadedBytes: 10,
+      totalBytes: 100,
+      targetVersion: "1.5.0",
+    });
+    mocks.getUpdateStatus.mockImplementation(async () => status);
+    mocks.cancelUpdate.mockImplementation(async () => {
+      status = idleStatus({ state: "idle" });
+      return { status: "cancelling" };
+    });
+    mocks.checkForUpdate.mockResolvedValue(
+      result({ targetVersion: "1.5.0", canSelfUpdate: true }),
+    );
+
+    render(<AboutSettings />);
+
+    fireEvent.click(await screen.findByText("update.cancel_download"));
+    await waitFor(() =>
+      expect(mocks.cancelUpdate).toHaveBeenCalledTimes(1),
+    );
+    expect(await screen.findByText("update.cancelled_notice")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByText("update.progress_downloading")).toBeNull(),
+    );
+  });
+
+  it("已进入切换阶段时不提供取消按钮", async () => {
+    mocks.getUpdateStatus.mockResolvedValue(
+      idleStatus({ state: "switching", progress: 100, targetVersion: "1.5.0" }),
+    );
+    mocks.checkForUpdate.mockResolvedValue(
+      result({ targetVersion: "1.5.0", canSelfUpdate: true }),
+    );
+
+    render(<AboutSettings />);
+
+    expect(await screen.findByText("update.progress_switching")).toBeTruthy();
+    expect(screen.queryByText("update.cancel_download")).toBeNull();
+  });
 });

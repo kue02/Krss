@@ -122,6 +122,28 @@ func (f *ClientFactory) NewHTTPClient(ctx context.Context, timeout time.Duration
 	return client
 }
 
+// NewHTTPClientWithForcedProxy 创建一个「强制走指定代理」的 http.Client：
+// 不经过域名规则 / 订阅代理 / 全局智能档（直连探测 + 域记忆），每一跳都固定走 proxyURL。
+// 用于「更新包使用代理下载」—— 智能档下 github.com 直连可达但很慢，需要显式强制走代理。
+// proxyURL 为空时调用方应先拦截，这里按直连处理（不会静默套用全局配置）。
+func (f *ClientFactory) NewHTTPClientWithForcedProxy(ctx context.Context, proxyURL string, timeout time.Duration) *http.Client {
+	// For testing: return the injected client
+	if f.testHTTPClient != nil {
+		return f.testHTTPClient
+	}
+
+	client := &http.Client{Timeout: timeout}
+	if f.testTransport != nil {
+		client.Transport = f.testTransport
+		return client
+	}
+
+	ipStack := f.getIPStack(ctx)
+	forced := strings.TrimPrefix(strings.TrimSpace(proxyURL), smartMarker)
+	client.Transport = f.newPlainTransport(forced, ipStack)
+	return client
+}
+
 // NewMediaHTTPClient 给媒体（视频/图片）下发用：长连接复用 + 只限「等首字节」。
 //
 // 为什么不能直接用 NewHTTPClient：

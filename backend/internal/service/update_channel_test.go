@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -216,7 +217,7 @@ func TestUpdateService_StaticSource_DevCheckApplyFlow(t *testing.T) {
 	require.NotContains(t, info.Releases[0].NotesHTML, "<script")
 
 	// 开始安装：202 返回后异步下载/校验/解包/备份/切换，最后触发重启
-	require.NoError(t, svc.Apply(context.Background()))
+	require.NoError(t, svc.Apply(context.Background(), service.UpdateApplyOptions{}))
 	select {
 	case <-restarted:
 	case <-time.After(15 * time.Second):
@@ -316,7 +317,7 @@ func TestUpdateService_Check_StaticStable_SchemaBlock(t *testing.T) {
 	require.Equal(t, "schema_too_new", info.BlockedReason)
 
 	// Apply 被拦下，且错误信息带原因码；不能启动安装
-	err = svc.Apply(context.Background())
+	err = svc.Apply(context.Background(), service.UpdateApplyOptions{})
 	require.Error(t, err)
 	require.True(t, errors.Is(err, service.ErrUpdateBlocked), "got %v", err)
 	require.Contains(t, err.Error(), "schema_too_new")
@@ -364,7 +365,7 @@ func TestUpdateService_Check_NoDowngrade(t *testing.T) {
 	require.Equal(t, "1.4.6", info.TargetVersion)
 	require.True(t, info.CurrentAheadOfChannel)
 
-	err = svc.Apply(context.Background())
+	err = svc.Apply(context.Background(), service.UpdateApplyOptions{})
 	require.Error(t, err)
 	require.True(t, errors.Is(err, service.ErrUpdateBlocked), "got %v", err)
 	require.Contains(t, err.Error(), "up_to_date")
@@ -412,7 +413,7 @@ func TestUpdateService_Check_StaticDev_OlderThanStableIsNotUpdate(t *testing.T) 
 	require.False(t, info.HasUpdate)
 	require.True(t, info.CurrentAheadOfChannel)
 
-	err = newSvc("2026-12-25T12:30:00Z").Apply(context.Background())
+	err = newSvc("2026-12-25T12:30:00Z").Apply(context.Background(), service.UpdateApplyOptions{})
 	require.Error(t, err)
 	require.True(t, errors.Is(err, service.ErrUpdateBlocked), "got %v", err)
 	require.Contains(t, err.Error(), "up_to_date")
@@ -589,7 +590,7 @@ func TestUpdateService_Apply_Guards(t *testing.T) {
 		service.WithUpdateDB(conn),
 		service.WithUpdateCurrentVersion("1.4.6"),
 	)
-	err := unmanaged.Apply(context.Background())
+	err := unmanaged.Apply(context.Background(), service.UpdateApplyOptions{})
 	require.ErrorIs(t, err, service.ErrUpdateNotManaged)
 	require.Equal(t, int32(0), atomic.LoadInt32(hits))
 
@@ -614,7 +615,7 @@ func TestUpdateService_Apply_Guards(t *testing.T) {
 		service.WithUpdateCurrentVersion("1.4.6"),
 		service.WithUpdateCurrentBuild("old0001", "2026-12-01T00:00:00Z", "stable"),
 	)
-	err = upToDate.Apply(context.Background())
+	err = upToDate.Apply(context.Background(), service.UpdateApplyOptions{})
 	require.ErrorIs(t, err, service.ErrUpdateBlocked)
 	require.Contains(t, err.Error(), "up_to_date")
 }
@@ -675,4 +676,148 @@ func TestUpdateService_Status_EmptyIsIdle(t *testing.T) {
 	st, err := managed.Status(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, selfupdate.StateIdle, st.State)
+}
+
+type stubUpdateProxyProvider struct {
+	url string
+}
+
+func (p stubUpdateProxyProvider) GetProxyURL(ctx context.Context) string { return p.url }
+
+func TestUpdateService_Apply_UseProxy(t *testing.T) {
+	dataDir := t.TempDir()
+	conn := openUpdateTestDB(t, dataDir)
+
+	version := "1.4.7"
+	assetName := "krss-1.4.7-linux-" + runtime.GOARCH + ".tar.gz"
+	pkg := buildUpdateTarball(t, fakeUpdateBinary(version, "new1111", "2026-12-25T10:00:00Z", "stable", db.SchemaVersion))
+	manifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: version, commit: "new1111",
+		builtAt: "2026-12-25T10:00:00Z", schema: db.SchemaVersion,
+		assetName: assetName, pkg: pkg,
+	})
+	var assetHits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/stable/manifest.json":
+			_, _ = w.Write(manifest)
+		case "/stable/" + assetName:
+			atomic.AddInt32(&assetHits, 1)
+			_, _ = w.Write(pkg)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	settings := newSettingsRepoStub()
+
+	newSvc := func(provider service.UpdateProxyProvider) service.UpdateService {
+		opts := []service.UpdateServiceOption{
+			service.WithUpdateBaseURL(srv.URL),
+			service.WithUpdateSettingsRepo(settings),
+			service.WithUpdateDataDir(dataDir),
+			service.WithUpdateDB(conn),
+			service.WithUpdateDBPath(filepath.Join(dataDir, "krss.db")),
+			service.WithUpdateMode("managed"),
+			service.WithUpdateArch(runtime.GOARCH),
+			service.WithUpdateCurrentVersion("1.4.6"),
+			service.WithUpdateCurrentBuild("old1111", "2026-12-01T00:00:00Z", "stable"),
+			service.WithUpdateRestart(func() {}),
+		}
+		if provider != nil {
+			opts = append(opts, service.WithUpdateProxyProvider(provider))
+		}
+		return service.NewUpdateService(network.NewClientFactoryForTest(srv.Client()), opts...)
+	}
+
+	// 未启用 / 未配置代理：明确返回 proxy_unavailable，不能开始下载
+	noProxy := newSvc(stubUpdateProxyProvider{})
+	st, err := noProxy.Status(context.Background())
+	require.NoError(t, err)
+	require.False(t, st.ProxyAvailable)
+	err = noProxy.Apply(context.Background(), service.UpdateApplyOptions{UseProxy: true})
+	require.ErrorIs(t, err, service.ErrUpdateBlocked)
+	require.Contains(t, err.Error(), "proxy_unavailable")
+	require.Equal(t, int32(0), atomic.LoadInt32(&assetHits), "代理不可用时不应开始下载")
+
+	// 有代理：允许使用代理下载并完成安装
+	withProxy := newSvc(stubUpdateProxyProvider{url: "http://127.0.0.1:10808"})
+	st, err = withProxy.Status(context.Background())
+	require.NoError(t, err)
+	require.True(t, st.ProxyAvailable)
+	require.NoError(t, withProxy.Apply(context.Background(), service.UpdateApplyOptions{UseProxy: true}))
+	require.Eventually(t, func() bool {
+		return selfupdate.ReadCurrentVersion(dataDir) == version
+	}, 10*time.Second, 20*time.Millisecond)
+	require.Greater(t, atomic.LoadInt32(&assetHits), int32(0))
+}
+
+func TestUpdateService_Cancel(t *testing.T) {
+	dataDir := t.TempDir()
+	conn := openUpdateTestDB(t, dataDir)
+
+	version := "1.4.7"
+	assetName := "krss-1.4.7-linux-" + runtime.GOARCH + ".tar.gz"
+	pkg := buildUpdateTarball(t, fakeUpdateBinary(version, "new2222", "2026-12-25T10:00:00Z", "stable", db.SchemaVersion))
+	manifest := staticManifest(t, staticManifestOpts{
+		channel: "stable", version: version, commit: "new2222",
+		builtAt: "2026-12-25T10:00:00Z", schema: db.SchemaVersion,
+		assetName: assetName, pkg: pkg,
+	})
+	started := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/stable/manifest.json":
+			_, _ = w.Write(manifest)
+		case "/stable/" + assetName:
+			w.Header().Set("Content-Length", strconv.Itoa(len(pkg)))
+			flusher, _ := w.(http.Flusher)
+			_, _ = w.Write(pkg[:16])
+			if flusher != nil {
+				flusher.Flush()
+			}
+			close(started)
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateBaseURL(srv.URL),
+		service.WithUpdateSettingsRepo(newSettingsRepoStub()),
+		service.WithUpdateDataDir(dataDir),
+		service.WithUpdateDB(conn),
+		service.WithUpdateDBPath(filepath.Join(dataDir, "krss.db")),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion("1.4.6"),
+		service.WithUpdateCurrentBuild("old2222", "2026-12-01T00:00:00Z", "stable"),
+		service.WithUpdateRestart(func() {}),
+	)
+	require.NoError(t, svc.Apply(context.Background(), service.UpdateApplyOptions{}))
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("download did not start")
+	}
+	require.NoError(t, svc.Cancel(context.Background()))
+	require.Eventually(t, func() bool {
+		st, err := svc.Status(context.Background())
+		return err == nil && st.State == selfupdate.StateIdle && st.Progress == 0
+	}, 5*time.Second, 20*time.Millisecond)
+	require.Empty(t, selfupdate.ReadCurrentVersion(dataDir), "取消后不能切换版本")
+
+	err := svc.Cancel(context.Background())
+	require.ErrorIs(t, err, service.ErrUpdateNotInProgress)
+
+	unmanaged := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateDataDir(dataDir),
+		service.WithUpdateMode("local"),
+	)
+	err = unmanaged.Cancel(context.Background())
+	require.ErrorIs(t, err, service.ErrUpdateNotManaged)
 }

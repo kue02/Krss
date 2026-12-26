@@ -30,9 +30,15 @@ import {
 } from "@/stores/update-check-store";
 import {
   applyUpdate,
+  cancelUpdate,
   getUpdateStatus,
   setUpdateChannel,
 } from "@/api";
+import {
+  LS_KEYS,
+  readLocalValue,
+  writeLocalValue,
+} from "@/lib/settings-storage";
 import type {
   UpdateChannel,
   UpdateResult,
@@ -86,6 +92,19 @@ const ACTIVE_UPDATE_STATES = new Set([
   "switching",
   "restarting",
 ]);
+
+/** 还能安全取消的阶段：进入 switching（开始改 current 指针）后服务端会拒绝取消。 */
+const CANCELABLE_UPDATE_STATES = new Set([
+  "downloading",
+  "verifying",
+  "extracting",
+  "backing_up",
+]);
+
+/** 设备级偏好：记住用户上次是否勾选「使用代理下载」。 */
+function readUseProxy(): boolean {
+  return readLocalValue(LS_KEYS.downloadUpdateViaProxy) === "1";
+}
 
 const PROGRESS_KEYS: Record<string, string> = {
   downloading: "update.progress_downloading",
@@ -205,6 +224,9 @@ export function AboutSettings() {
   const [channelBusy, setChannelBusy] = useState(false);
   const [actionBusy, setActionBusy] = useState<"apply" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [useProxy, setUseProxy] = useState<boolean>(readUseProxy);
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [cancelledNotice, setCancelledNotice] = useState(false);
 
   const refreshStatus = useCallback(async (): Promise<UpdateStatus | null> => {
     try {
@@ -224,6 +246,13 @@ export function AboutSettings() {
 
   const activeState =
     !!updateStatus && ACTIVE_UPDATE_STATES.has(updateStatus.state);
+  const canCancelUpdate =
+    !!updateStatus && CANCELABLE_UPDATE_STATES.has(updateStatus.state);
+  // 状态接口每次现读设置；拿不到（还没加载/旧后端）时先按可用处理，真正不满足由后端 409 兜底。
+  const proxyAvailable =
+    updateStatus === null || updateStatus.proxyAvailable !== false;
+  // 代理不可用时强制按「不走代理」处理，避免把已保存的偏好带到不可用的环境里。
+  const useProxyEffective = useProxy && proxyAvailable;
 
   // 有进行中的阶段就轮询；restarting 期间接口会失败，失败也继续等它回来。
   // 回到 idle/failed 后停轮询，并强刷一次版本信息（新版本号 / 上次结果）。
@@ -266,7 +295,21 @@ export function AboutSettings() {
     if (message.includes("no_asset")) {
       return t("update.blocked_no_asset");
     }
+    if (message.includes("proxy_unavailable")) {
+      return t("update.proxy_unavailable");
+    }
+    if (message.includes("cancel too late")) {
+      return t("update.cancel_too_late");
+    }
+    if (message.includes("no update in progress")) {
+      return t("update.cancel_none");
+    }
     return message;
+  };
+
+  const handleUseProxyChange = (enabled: boolean) => {
+    setUseProxy(enabled);
+    writeLocalValue(LS_KEYS.downloadUpdateViaProxy, enabled ? "1" : "0");
   };
 
   const handleChannelChange = async (next: UpdateChannel) => {
@@ -295,8 +338,9 @@ export function AboutSettings() {
     const targetVersion = result.targetVersion ?? "";
     setActionBusy("apply");
     setActionError(null);
+    setCancelledNotice(false);
     try {
-      await applyUpdate();
+      await applyUpdate({ useProxy: useProxyEffective });
       // 后端在返回 202 前已同步写下 downloading 状态；读取失败时先乐观进入下载态。
       const next = await refreshStatus();
       if (!next) setUpdateStatus(emptyStatus("downloading", targetVersion));
@@ -306,6 +350,24 @@ export function AboutSettings() {
       );
     } finally {
       setActionBusy(null);
+    }
+  };
+
+  const handleCancel = async () => {
+    if (cancelBusy) return;
+    setCancelBusy(true);
+    setActionError(null);
+    try {
+      await cancelUpdate();
+      setCancelledNotice(true);
+    } catch (error) {
+      setActionError(
+        `${t("update.cancel_failed")}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    } finally {
+      setCancelBusy(false);
+      // 取消是异步生效的：立刻拉一次状态，若还没回到 idle 由轮询继续跟进。
+      void refreshStatus();
     }
   };
 
@@ -482,6 +544,22 @@ export function AboutSettings() {
               checked={autoCheckUpdate}
               onCheckedChange={setAutoCheckUpdate}
               aria-label={t("update.auto_check")}
+            />
+          </SettingRow>
+          <SettingRow
+            label={t("update.use_proxy")}
+            hint={
+              proxyAvailable
+                ? t("update.use_proxy_desc")
+                : t("update.proxy_unavailable")
+            }
+            hintMode="inline"
+          >
+            <Switch
+              checked={useProxyEffective}
+              onCheckedChange={handleUseProxyChange}
+              disabled={!proxyAvailable || activeState}
+              aria-label={t("update.use_proxy")}
             />
           </SettingRow>
           <SettingRow label={t("update.current_version")}>
@@ -666,15 +744,38 @@ export function AboutSettings() {
                 <ProgressBar.Fill />
               </ProgressBar.Track>
             </ProgressBar>
-            {updateStatus.state === "downloading" &&
-              updateStatus.totalBytes > 0 && (
+            {(updateStatus.state === "downloading" ||
+              canCancelUpdate) && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[11px] text-muted-foreground">
-                  {t("update.progress_bytes", {
-                    downloaded: formatBytes(updateStatus.downloadedBytes),
-                    total: formatBytes(updateStatus.totalBytes),
-                  })}
+                  {updateStatus.state === "downloading" &&
+                  updateStatus.totalBytes > 0
+                    ? t("update.progress_bytes", {
+                        downloaded: formatBytes(updateStatus.downloadedBytes),
+                        total: formatBytes(updateStatus.totalBytes),
+                      })
+                    : null}
                 </p>
-              )}
+                {canCancelUpdate && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="shrink-0"
+                    isDisabled={cancelBusy}
+                    onPress={() => void handleCancel()}
+                  >
+                    {cancelBusy ? (
+                      <span className="flex items-center gap-1.5">
+                        <Loader2 className="size-3.5 animate-spin" />
+                        {t("update.cancelling")}
+                      </span>
+                    ) : (
+                      t("update.cancel_download")
+                    )}
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
         )}
         {lastResult && !activeState && (
@@ -726,6 +827,11 @@ export function AboutSettings() {
               )}
             </Alert.Content>
           </Alert>
+        )}
+        {cancelledNotice && !activeState && (
+          <p className="px-1 pb-2 pt-1 text-xs text-muted-foreground">
+            {t("update.cancelled_notice")}
+          </p>
         )}
         {actionError && (
           <p className="px-1 pb-2 pt-1 text-xs break-words text-destructive">
