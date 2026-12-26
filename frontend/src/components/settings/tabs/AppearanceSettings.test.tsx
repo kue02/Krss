@@ -1018,31 +1018,40 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(within(row).getByText("same")).toBeTruthy();
     expect(within(row).getByText("split")).toBeTruthy();
     expect(within(row).queryByLabelText("appearance_reading.role_reset")).toBeNull();
-    // 同一字体模式：段在前、下拉宽在后一行，只有一个字体下拉
+    // 同一字体模式：段在前，右侧 320px 字段列中以下拉填充（与分别设置的中文下拉同宽对齐）
     const sameModeSelects = selectControls.handlers.filter(
       (h) => h.ariaLabel === "appearance_reading.role_prop_fontFamily",
     );
     expect(sameModeSelects).toHaveLength(1);
-    // 字体下拉容器 flex-1 撑满右侧剩余宽度，外框固定 320px，不再右侧留白
-    const control = row.lastElementChild as HTMLElement;
-    const outer = control.firstElementChild as HTMLElement;
-    expect(outer.className).toContain("sm:w-80");
     const sameSeg = row.querySelector('[data-value="same"]')!;
     expect(sameSeg.getAttribute("data-aria-label")).toBe(
       "appearance_reading.font_mode_label",
     );
-    const sameSelectWrap = row.querySelector(
+    const modeWrap = sameSeg.parentElement!;
+    const inlineRoot = modeWrap.parentElement!;
+    const fieldColumn = modeWrap.nextElementSibling as HTMLElement;
+    expect(fieldColumn.parentElement).toBe(inlineRoot);
+    // 与分别设置的字段列同宽（sm:w-80），并用与中文字体标签等宽（w-14）的占位保持下拉同 x / 同宽；
+    // 桌面最小高度与两行下拉一致，切换模式时胶囊与下拉框都不跳动
+    expect(fieldColumn.className).toContain("sm:w-80");
+    expect(fieldColumn.className).toContain("sm:min-h-[78px]");
+    const sameSelect = row.querySelector(
       '[data-aria-label="appearance_reading.role_prop_fontFamily"]',
-    )!.parentElement!;
-    expect(sameSeg.parentElement).toBe(sameSelectWrap.parentElement);
-    expect(sameSeg.nextElementSibling).toBe(sameSelectWrap);
+    )!;
+    const sameSelectWrap = sameSelect.parentElement!;
+    const sameRow = sameSelectWrap.parentElement!;
+    expect(sameRow.parentElement).toBe(fieldColumn);
+    const spacer = sameRow.firstElementChild as HTMLElement;
+    expect(spacer.getAttribute("aria-hidden")).toBe("true");
+    expect(spacer.className).toContain("w-14");
+    expect(sameRow.lastElementChild).toBe(sameSelectWrap);
     expect(sameSelectWrap.className).toContain("flex-1");
     fireEvent.click(within(row).getByText("split"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("uiFontFamily", "");
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("uiFontFamilyCjk", "");
   });
 
-  it("界面字体分别设置模式：胶囊、中文字体、英文字体下拉全部排在同一行", () => {
+  it("界面字体分别设置模式：英文字体换行显示，中 / 英两行下拉右对齐", () => {
     uiOverride.uiFontFamilyCjk = "";
     render(<AppearanceSettings />);
     clickSubTab("reading");
@@ -1056,7 +1065,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     );
     expect(splitCjk).toHaveLength(1);
     expect(splitLatin).toHaveLength(1);
-    // 分别设置：切换胶囊与中 / 英两个字体下拉在桌面同一行横向排列（中、英下拉也彼此同行），窄屏才堆叠
+    // 分别设置：胶囊固定在左，右侧 320px 字段列里中文字体 / 英文字体两行纵向排列（英文字体换行）
     const modeSeg = row.querySelector('[data-value="split"]')!;
     const modeWrap = modeSeg.parentElement!;
     const cjkGroup = row.querySelector(
@@ -1066,21 +1075,22 @@ describe("AppearanceSettings 设置页精简第二批", () => {
       '[data-aria-label="appearance_reading.role_font_english"]',
     )!.parentElement!;
     const rowsWrap = cjkGroup.parentElement!;
+    const fieldColumn = rowsWrap.parentElement!;
     const inlineRoot = modeWrap.parentElement!;
     expect(latinGroup.parentElement).toBe(rowsWrap);
-    expect(rowsWrap.parentElement).toBe(inlineRoot);
-    expect(modeWrap.nextElementSibling).toBe(rowsWrap);
+    expect(rowsWrap.className).toContain("space-y-1.5");
+    expect(rowsWrap.className).not.toContain("sm:flex-row");
+    expect(fieldColumn.parentElement).toBe(inlineRoot);
+    expect(modeWrap.nextElementSibling).toBe(fieldColumn);
+    expect(fieldColumn.className).toContain("sm:w-80");
     expect(inlineRoot.className).toContain("flex-col");
     expect(inlineRoot.className).toContain("sm:flex-row");
     expect(inlineRoot.className).toContain("sm:items-center");
-    expect(rowsWrap.className).toContain("flex-col");
-    expect(rowsWrap.className).toContain("sm:flex-row");
-    expect(rowsWrap.className).toContain("flex-1");
-    expect(cjkGroup.className).toContain("flex-1");
-    expect(latinGroup.className).toContain("flex-1");
-    // 分别设置时控件占满标签右侧可用宽度；同一字体时仍是固定 320px 右对齐
-    expect(inlineRoot.parentElement!.className).toContain("sm:flex-1");
-    expect(inlineRoot.parentElement!.className).not.toContain("sm:w-80");
+    expect(cjkGroup.querySelector("span")!.className).toContain("w-14");
+    expect(latinGroup.querySelector("span")!.className).toContain("w-14");
+    // 控件容器右对齐（同一字体与分别设置共用同一字段列宽，下拉框位置宽度一致）
+    expect(inlineRoot.parentElement!.parentElement!.className).toContain("sm:flex-1");
+    expect(inlineRoot.parentElement!.parentElement!.className).toContain("sm:justify-end");
     uiOverride.uiFontFamilyCjk = undefined;
   });
 
