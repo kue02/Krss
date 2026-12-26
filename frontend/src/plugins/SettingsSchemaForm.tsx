@@ -16,6 +16,7 @@ import {
   savePluginSettings,
 } from "./api";
 import { normalizeSettings } from "./settings-schema";
+import { URL_REWRITE_RESULT } from "./useFeedUrlRewrite";
 import type { CredentialSiteLabels } from "./settings-schema";
 import { CredentialField } from "./CredentialField";
 import { ActionResultView, parseActionResult } from "./action-result";
@@ -75,6 +76,14 @@ function cloneCredentials(input: Credentials): Credentials {
   const out: Credentials = {};
   for (const [site, fields] of Object.entries(input)) out[site] = { ...fields };
   return out;
+}
+
+/**
+ * 宿主 hook 动作（`result: "urlRewrite"`）：由宿主在添加订阅等链路后台调用，
+ * 不是给用户点的按钮，设置页不渲染按钮与结果。
+ */
+function isHostHookAction(action: SettingsAction): boolean {
+  return action.result === URL_REWRITE_RESULT;
 }
 
 export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
@@ -315,7 +324,7 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
 
     if (field.type === "action") {
       const action = (group.actions ?? []).find((item) => item.id === field.key || item.id === field.field);
-      if (!action) return null;
+      if (!action || isHostHookAction(action)) return null;
       usedActions.add(action.id);
       return (
         <div key={`${group.id}-${field.key}-action`} className="flex flex-wrap items-center gap-2 self-end">
@@ -491,13 +500,13 @@ export function SettingsSchemaForm({ plugin }: SettingsSchemaFormProps) {
     const usedActions = new Set<string>();
     const fieldNodes = fields.map((field) => renderField(group, field, usedActions));
     const actionNodes = (group.actions ?? [])
-      .filter((action) => !usedActions.has(action.id))
+      .filter((action) => !usedActions.has(action.id) && !isHostHookAction(action))
       .map((action) => actionButton(action));
     const inlineResults = (group.actions ?? [])
-      .filter((action) => !usedActions.has(action.id))
+      .filter((action) => !usedActions.has(action.id) && !isHostHookAction(action))
       .map((action) => actionInlineResult(action));
     const blockResults = (group.actions ?? [])
-      .filter((action) => !usedActions.has(action.id))
+      .filter((action) => !usedActions.has(action.id) && !isHostHookAction(action))
       .map((action) => actionBlockResult(action));
     // 单组 schema 把 Save 放进组内 action 行最前（对齐旧 Bark/RSSHub/Bili 的按钮布局）；
     // 多组时 Save 仍留在底部，见下方底部按钮的 singleGroup 判断。

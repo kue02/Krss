@@ -304,4 +304,30 @@ describe("SettingsSchemaForm（§3.2 通用渲染）", () => {
     });
     expect(mocks.savePluginCredential).not.toHaveBeenCalled();
   });
+
+  it("urlRewrite 宿主 hook 动作不渲染按钮，普通动作照常渲染", async () => {
+    mocks.invokePluginAction.mockResolvedValue({ kind: "toast" });
+    render(
+      <SettingsSchemaForm
+        plugin={makePlugin({
+          groups: [
+            {
+              id: "g",
+              title: "实例",
+              fields: [{ type: "text", key: "base_url", label: "地址" }],
+              actions: [
+                { id: "url.rewrite", label: "地址改写（内部 hook）", result: "urlRewrite" },
+                { id: "instance.preview", label: "预览" },
+              ],
+            },
+          ],
+        })}
+      />,
+    );
+    await flushLoad();
+
+    expect(screen.queryByText("地址改写（内部 hook）")).toBeNull();
+    expect(screen.getByText("预览")).toBeTruthy();
+    expect(mocks.invokePluginAction).not.toHaveBeenCalled();
+  });
 });
