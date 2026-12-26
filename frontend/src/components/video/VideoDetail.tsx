@@ -44,6 +44,10 @@ import {
   type VideoSourceKind,
 } from "@/stores/video-player-store";
 import { PluginPanel } from "@/plugins/PluginPanel";
+import {
+  resolveOriginalSiteFrame,
+  useOriginalSiteMatch,
+} from "@/plugins/useOriginalSiteMatch";
 import { AreaMount } from "@/plugins/AreaHost";
 import {
   ContextMenu,
@@ -193,6 +197,15 @@ export function VideoDetail({
   const [biliPlayer, setBiliPlayer] = useState<BilibiliPlayerMode | "native">("native");
   // 顶栏「原站」按钮：在当前详情里直接加载原网页（与正文栏同一套逻辑），不是跳新标签。
   const [showOriginalSite, setShowOriginalSite] = useState(false);
+  // 与正文栏同一套原文接管匹配：命中走同源代理；pending 先挂占位，不抢挂原 URL iframe。
+  const { data: originalSiteMatch, isPending: originalSitePending } =
+    useOriginalSiteMatch(entry?.url);
+  const originalSiteFrame = resolveOriginalSiteFrame(
+    entry?.id,
+    entry?.url,
+    originalSiteMatch,
+    originalSitePending,
+  );
   const [isWide, setIsWide] = useState(false);
   const frameLoadedRef = useRef(false);
   useEffect(() => {
@@ -389,7 +402,12 @@ export function VideoDetail({
             <span>{t("video.select_video")}</span>
           </div>
         ) : showOriginalSite && entry.url ? (
-          <OriginalSiteView url={entry.url} reserveHeaderSpace={false} />
+          <OriginalSiteView
+            url={entry.url}
+            frameSrc={originalSiteFrame.frameSrc}
+            pending={originalSiteFrame.pending}
+            reserveHeaderSpace={false}
+          />
         ) : (
           <div
             className={cn(
