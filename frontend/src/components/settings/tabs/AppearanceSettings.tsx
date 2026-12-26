@@ -643,6 +643,8 @@ function SettingRow({
   hint,
   hintMode = "auto",
   controlClassName,
+  rowClassName,
+  labelClassName,
 }: {
   label: string;
   children: ReactNode;
@@ -653,6 +655,10 @@ function SettingRow({
   hintMode?: "auto" | "inline" | "tooltip";
   /** 右侧控件包裹层附加类名（如窄屏时允许换行/收缩） */
   controlClassName?: string;
+  /** 设置行根节点附加类名（如多行控件时顶部对齐） */
+  rowClassName?: string;
+  /** 左侧标签包裹层附加类名（如与多行控件首行对齐） */
+  labelClassName?: string;
 }) {
   const showHintTooltip =
     !!hint &&
@@ -665,10 +671,11 @@ function SettingRow({
       className={cn(
         "flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1 py-2.5",
         disabled && "opacity-60",
+        rowClassName,
       )}
       aria-disabled={disabled || undefined}
     >
-      <div className="text-sm text-foreground">
+      <div className={cn("text-sm text-foreground", labelClassName)}>
         {label}
         {showHintTooltip && (
           <InfoHint className="-ml-0.5 align-middle" text={hint!} />
@@ -1334,6 +1341,8 @@ export function AppearanceSettings() {
             label={t("appearance_reading.ui_font")}
             hint={t("appearance_reading.ui_font_hint")}
             controlClassName="w-full min-w-0 max-w-full flex-wrap sm:w-auto sm:flex-1 sm:justify-end"
+            rowClassName="sm:items-start"
+            labelClassName="sm:flex sm:h-9 sm:items-center"
           >
             <div className="flex w-full min-w-0 sm:w-auto">
               <FontPairSelector

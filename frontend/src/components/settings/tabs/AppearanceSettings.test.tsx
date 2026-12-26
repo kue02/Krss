@@ -1085,7 +1085,11 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(fieldColumn.className).toContain("sm:w-80");
     expect(inlineRoot.className).toContain("flex-col");
     expect(inlineRoot.className).toContain("sm:flex-row");
-    expect(inlineRoot.className).toContain("sm:items-center");
+    expect(inlineRoot.className).toContain("sm:items-start");
+    // 界面字体行左侧标签与胶囊对齐到中文字体首行（顶部对齐 + 首行 36px 高居中），右侧内容不动
+    expect(row.className).toContain("sm:items-start");
+    expect(row.firstElementChild!.className).toContain("sm:h-9");
+    expect(modeWrap.className).toContain("sm:h-9");
     expect(cjkGroup.querySelector("span")!.className).toContain("w-14");
     expect(latinGroup.querySelector("span")!.className).toContain("w-14");
     // 控件容器右对齐（同一字体与分别设置共用同一字段列宽，下拉框位置宽度一致）

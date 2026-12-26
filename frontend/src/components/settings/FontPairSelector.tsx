@@ -182,11 +182,11 @@ export function FontPairSelector({
     return (
       <div
         className={cn(
-          "flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3",
+          "flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-row sm:items-start sm:gap-3",
           className,
         )}
       >
-        <div className="flex shrink-0 justify-end sm:justify-start">
+        <div className="flex shrink-0 justify-end sm:h-9 sm:items-center sm:justify-start">
           {modeSwitch}
         </div>
         {fieldColumn}
