@@ -176,7 +176,7 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
   const publishedAt = entry.publishedAt
     ? formatRelativeTime(entry.publishedAt, t)
     : null;
-  // 桌面相纸宽 ≤360；移动端按草图收窄到 ≤240，卡片内左对齐。
+  // 桌面相纸宽 ≤360；移动端收窄到 ≤240。两端都居中（移动端此前左对齐，与桌面不一致）。
   const printWidth = isMobile
     ? Math.min(240, MAX_PRINT_HEIGHT * ratio)
     : Math.min(MAX_PRINT_WIDTH, MAX_PRINT_HEIGHT * ratio);
@@ -212,10 +212,7 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
           tabIndex={0}
           aria-label={entry.title ?? t("entry.untitled")}
           data-testid="recommend-picture-print"
-          className={cn(
-            "flex cursor-zoom-in pt-1 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-xl",
-            isMobile ? "justify-start" : "justify-center",
-          )}
+          className="flex cursor-zoom-in justify-center rounded-xl pt-1 outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           onClick={handleOpenLightbox}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ") {
@@ -315,7 +312,8 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
 
         {/* 图下说明：标题 + 来源 · 时间 + 推荐理由 + 反馈按钮 */}
         <div
-          className={cn("mt-3", isMobile ? "mr-auto" : "mx-auto")}
+          data-testid="recommend-picture-caption"
+          className="mx-auto mt-3"
           style={{ width: `min(100%, ${captionWidth}px)` }}
         >
           {displayTitle && (
