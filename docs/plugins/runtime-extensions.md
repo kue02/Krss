@@ -143,3 +143,102 @@ type PipelineStage interface {
 | `ErrPluginNotFound` / `ErrTaskNotFound` / `ErrTaskHandlerNotFound` | 404 |
 | `ErrPluginDisabled` / `ErrTaskAlreadyFinished` | 409 |
 | `ErrTaskStorageUnavailable` | 500 |
+
+## 4. 地址改写 hook（settings.schema action `result: "urlRewrite"`）
+
+### 用途
+
+插件在「添加订阅」等链路把用户输入的订阅地址改写到自己维护的实例 / 镜像（典型场景：把公共
+RSSHub 地址换到自建实例并带上 `ACCESS_KEY`）。宿主侧不再硬编码任何具体插件 id 或其设置键，
+哪个插件声明了这个能力，就由哪个插件参与改写。
+
+### 声明方式
+
+在插件 `plugin.json` 的 `settings.schema.groups[].actions[]` 里声明一个动作，把 `result` 设为
+`urlRewrite`：
+
+```json
+{
+  "id": "url.rewrite",
+  "result": "urlRewrite"
+}
+```
+
+- **不要**给这个动作加动作级 `permissions`（如 `feeds:read` / `feeds:write`）。它只收宿主传入的
+  一个 URL、读插件自己的设置，不读取条目 / 订阅库；一旦声明了动作级权限，用户未授权时 invoke 会被
+  权限门 403 拒绝，导致改写静默失效。
+- 该动作是宿主后台调用的 hook，不在设置页渲染按钮或结果（宿主通用设置表单会按 `result` 过滤掉它）。
+
+### 宿主发现与调用顺序
+
+1. 宿主从插件目录（`GET /api/plugins` 的 `settings.schema`）筛出：`enabled` 为真，且任一
+   `groups[].actions[]` 中存在 `result === "urlRewrite"` 动作的插件。
+2. 候选顺序按目录顺序（稳定，不按插件名 / 配置重排）。
+3. 对待改写 URL 逐个调用，**第一个返回有效新地址的候选生效**；其余不再询问。
+4. 插件停用、未声明动作、invoke 失败 / 403 / 超时、回包种类不符、返回空地址或地址与原地址相同，
+   都视为未命中，跳过该候选；全部未命中时回落原地址，不抛错、不弹错。
+
+### invoke 入参
+
+复用通用动作直调接口 `POST /api/plugins/:id/actions/:actionId/invoke`：
+
+```json
+{
+  "surface": "settings.section",
+  "selection": {},
+  "params": { "url": "https://rsshub.app/twitter/user/x" }
+}
+```
+
+- `surface` 固定 `settings.section`（与其它 settings.schema 动作同一挂点，供后端 invoke 门命中）。
+- `params.url` 是待改写的原始地址（字符串）。
+
+### 结果 payload
+
+回包 `kind === "urlRewrite"`，载荷为：
+
+```json
+{ "url": "https://rsshub.mine.dev/twitter/user/x", "changed": true }
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `url` | 改写后的地址；未配置实例 / 不匹配 / 无效 URL / 换了等于没换时为空串 |
+| `changed` | 是否真的发生了改写；`url` 为空或等于原地址时应为 `false` |
+
+宿主判定有效改写的口径：`url` 非空且不等于原地址；`changed` 仅作插件侧备注，宿主不单独依赖它。
+
+### 第三方插件示例
+
+一个镜像 / 反代插件可以这样声明：
+
+```json
+{
+  "id": "my-mirror",
+  "settings": {
+    "schema": {
+      "groups": [
+        {
+          "id": "mirror",
+          "title": "镜像",
+          "actions": [
+            { "id": "mirror.rewrite", "result": "urlRewrite" }
+          ]
+        }
+      ]
+    }
+  }
+}
+```
+
+Go 侧实现对齐通用 `plugin.Action` + `plugin.Invoker`：从 `req.Params["url"]` 取原始地址，读本插件
+设置计算新地址，返回 `plugin.InvokeResult{Kind: "urlRewrite", Payload: ...}`。第三方插件与官方
+`rsshub` 走同一条发现 / 调用链路，能力对等。
+
+### 参考实现
+
+- 官方 `rsshub` 插件为参考实现：`url.rewrite` 动作把公共实例 / 主机名含 `rsshub` 的地址换到自有
+  实例并处理 `key` 参数；匹配与改写规则见插件仓 `plugins/rsshub/`。
+- 宿主前端通用 hook 位于 `frontend/src/plugins/useFeedUrlRewrite.ts`；添加订阅链路
+  （预览 / 订阅）统一经它改写，不再读取 `rsshub` 插件 id 或 `base_url` / `access_key` 设置键。
+

@@ -385,7 +385,12 @@ export type SettingsActionResult =
   | "preview"
   | "review"
   | "hostOps"
-  | "files";
+  | "files"
+  /**
+   * 地址改写 hook（不渲染按钮/结果）：宿主在添加订阅等链路按约定调用，
+   * 插件把传入 URL 改写成自有实例地址。详见 docs/plugins/runtime-extensions.md。
+   */
+  | "urlRewrite";
 
 /** 下拉 / 单选选项 */
 export interface SettingsOption {
