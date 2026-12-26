@@ -30,6 +30,7 @@ vi.mock("react-i18next", () => ({
 }));
 
 import { MobileEntryEdgePeek } from "./MobileEntryEdgePeek";
+import { MobileEntryPagerContext } from "./mobile-entry-pager-context";
 import {
   getMobileEntrySwitchDirection,
   setMobileEntrySwitchDirection,
@@ -308,5 +309,48 @@ describe("MobileEntryEdgePeek", () => {
     const { container } = render(<Harness entryId="a" />);
     expect(container.querySelector('[data-entry-peek-panel="previous"]')).toBeNull();
     expect(container.querySelector('[data-entry-peek-panel="next"]')).not.toBeNull();
+  });
+
+  it("外层有滑动 pager 时松手切换交给 requestSiblingSwitch，不直接 selectEntry", () => {
+    const requestSiblingSwitch = vi.fn(() => true);
+    const { container } = render(
+      <MobileEntryPagerContext.Provider value={{ requestSiblingSwitch }}>
+        <Harness />
+      </MobileEntryPagerContext.Provider>,
+    );
+    const root = screen.getByTestId("root");
+    const peek = container.querySelector<HTMLElement>(
+      '[data-entry-peek-panel="previous"]',
+    )!;
+    touch(root, "touchstart", 100);
+    touch(root, "touchmove", 160, 100, 100);
+    expect(peek.textContent).toContain("entry.peek_release");
+
+    touch(root, "touchend", 160, 100, 30);
+    expect(requestSiblingSwitch).toHaveBeenCalledTimes(1);
+    expect(requestSiblingSwitch).toHaveBeenCalledWith("previous");
+    expect(mocks.selectEntry).not.toHaveBeenCalled();
+    expect(getMobileEntrySwitchDirection()).toBe("next");
+    expect(peek.style.getPropertyValue("--peek-offset")).toBe("0px");
+  });
+
+  it("pager 未接管（返回 false）时回退旧的切换路径", () => {
+    const requestSiblingSwitch = vi.fn(() => false);
+    const { container } = render(
+      <MobileEntryPagerContext.Provider value={{ requestSiblingSwitch }}>
+        <Harness />
+      </MobileEntryPagerContext.Provider>,
+    );
+    const root = screen.getByTestId("root");
+    const peek = container.querySelector<HTMLElement>(
+      '[data-entry-peek-panel="previous"]',
+    )!;
+    touch(root, "touchstart", 100);
+    touch(root, "touchmove", 160, 100, 100);
+    expect(peek.textContent).toContain("entry.peek_release");
+    touch(root, "touchend", 160, 100, 30);
+    expect(requestSiblingSwitch).toHaveBeenCalledWith("previous");
+    expect(mocks.selectEntry).toHaveBeenCalledWith("a");
+    expect(getMobileEntrySwitchDirection()).toBe("previous");
   });
 });

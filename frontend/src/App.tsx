@@ -41,6 +41,7 @@ import { PodcastList, PodcastDetail, MiniPodcastPlayer } from "@/components/podc
 import { RecommendedDetail } from "@/components/recommend/RecommendedDetail";
 import { MobileTabBar } from "@/components/mobile/MobileTabBar";
 import { MobileEntryContentSwitch } from "@/components/mobile/MobileEntryContentSwitch";
+import { MobileEntryPager } from "@/components/mobile/MobileEntryPager";
 import {
   applyMobileTabTap,
   getMobileListScrollTop,
@@ -826,8 +827,9 @@ function AuthenticatedApp() {
   );
 
   const mobileEntryContent = retainedDetailEntryId ? (
-    <MobileEntryContentSwitch entryId={retainedDetailEntryId}>
-      {contentType === "recommended" ? (
+    contentType === "recommended" ? (
+      // 推荐详情（视频/播客混排）保持原切换层，不接入左右滑动 pager
+      <MobileEntryContentSwitch entryId={retainedDetailEntryId}>
         <RecommendedDetail
           key={retainedDetailEntryId}
           entryId={retainedDetailEntryId}
@@ -840,23 +842,31 @@ function AuthenticatedApp() {
           tocPinned={tocPinned}
           onTocChange={handleTocChange}
         />
-      ) : (
-        <Suspense fallback={<EntryContentFallback />}>
-          <LazyEntryContent
-            key={retainedDetailEntryId}
-            entryId={retainedDetailEntryId}
-            contentType={contentType}
-            isMobile
-            tocSide={tocSide}
-            tocDefaultExpanded={tocDefaultExpanded}
-            tocOffsetY={tocOffsetY}
-            tocPinned={tocPinned}
-            onTocChange={handleTocChange}
-            onBack={handleMobileBack}
-          />
-        </Suspense>
-      )}
-    </MobileEntryContentSwitch>
+      </MobileEntryContentSwitch>
+    ) : (
+      // 普通详情（文章 / 通知 / 社交等）：左右滑动 1:1 跟手切换上下篇
+      <MobileEntryPager
+        entryId={retainedDetailEntryId}
+        active={mobileView === "detail"}
+        renderEntry={(id, { pageActive, arrivedBySwitch }) => (
+          <Suspense fallback={<EntryContentFallback />}>
+            <LazyEntryContent
+              entryId={id}
+              contentType={contentType}
+              isMobile
+              pageActive={pageActive}
+              arrivedBySwitch={arrivedBySwitch}
+              tocSide={tocSide}
+              tocDefaultExpanded={tocDefaultExpanded}
+              tocOffsetY={tocOffsetY}
+              tocPinned={tocPinned}
+              onTocChange={handleTocChange}
+              onBack={handleMobileBack}
+            />
+          </Suspense>
+        )}
+      />
+    )
   ) : (
     <EntryContentPlaceholder message={t("entry.select_article")} />
   );
