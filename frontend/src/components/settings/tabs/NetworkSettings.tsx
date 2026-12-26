@@ -45,6 +45,8 @@ export function NetworkSettings() {
   const [isSaving, setIsSaving] = useState(false);
   /** 12-7：加载/保存成功时的快照，用来判断「有没有未保存的改动」 */
   const [baseline, setBaseline] = useState<string | null>(null);
+  /** 端口是否被用户编辑过：老库残留的非法端口在未编辑前不阻断保存 */
+  const [portTouched, setPortTouched] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "success" | "error">(
     "idle",
@@ -74,9 +76,11 @@ export function NetworkSettings() {
     known: Boolean(proxySources),
   };
 
-  /** 端口留空（0）表示未填写；填写后必须落在 1–65535（与后端规则一致） */
+  /** 端口留空（0）表示未填写；填写后由前端校验 1–65535（后端全局设置保存时不做端口范围校验） */
   const portInvalid =
     settings.port !== 0 && (settings.port < 1 || settings.port > 65535);
+  /** 用户本次会话新输入的非法端口；历史持久化脏值在未编辑前不阻断保存 */
+  const portInvalidNew = portInvalid && portTouched;
 
   useEffect(() => {
     getNetworkSettings()
@@ -157,13 +161,14 @@ export function NetworkSettings() {
   };
 
   const handleSave = async () => {
-    // 端口越界（1–65535）时不入库：保存按钮已禁用，这里兜住脏状态一键保存的旁路
-    if (portInvalid) return;
+    // 兜底：用户新输入的非法端口已被保存按钮禁用，这里拦住脏状态一键保存的旁路
+    if (portInvalidNew) return;
     setIsSaving(true);
     setSaveStatus("idle");
     try {
       await updateNetworkSettings(settings);
       setBaseline(JSON.stringify(settings));
+      setPortTouched(false);
       setSaveStatus("success");
       setTimeout(() => setSaveStatus("idle"), 2000);
     } catch {
@@ -232,7 +237,8 @@ export function NetworkSettings() {
   );
 
   const canTest = settings.host && settings.port > 0 && !portInvalid;
-  const canSave = !isSaving && !portInvalid;
+  // 历史持久化脏值未编辑时仍可保存；只有用户新输入的非法端口才禁用保存
+  const canSave = !isSaving && !portInvalidNew;
 
   /** 记忆摘要：加载中 / 空态 / 有结论三种文案；计数来自 memory */
   const memorySummary =
@@ -456,18 +462,26 @@ export function NetworkSettings() {
                   min={1}
                   max={65535}
                   value={settings.port || ""}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    setPortTouched(true);
                     setSettings({
                       ...settings,
                       port: parseInt(e.target.value, 10) || 0,
-                    })
-                  }
+                    });
+                  }}
                   placeholder="7890"
                   aria-label={t("settings.proxy_port")}
+                  aria-invalid={portInvalid || undefined}
+                  aria-describedby={
+                    portInvalid ? "proxy-port-invalid" : undefined
+                  }
                   className="w-20"
                 />
                 {portInvalid && (
-                  <span className="w-full text-xs text-destructive">
+                  <span
+                    id="proxy-port-invalid"
+                    className="w-full text-xs text-destructive"
+                  >
                     {t("settings.proxy_port_invalid")}
                   </span>
                 )}
