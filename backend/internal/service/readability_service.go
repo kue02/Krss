@@ -147,7 +147,7 @@ func (s *readabilityService) FetchReadableFromURL(ctx context.Context, rawURL, c
 	return s.extractReadableHTML(ctx, parsedURL, body, 0)
 }
 
-// extractReadableHTML 插件优先（特化站点如微信公众号），未命中/为空/报错回退 go-readability。
+// extractReadableHTML 插件优先（由插件接管的站点），未命中/为空/报错回退 go-readability。
 func (s *readabilityService) extractReadableHTML(ctx context.Context, parsedURL *url.URL, body []byte, entryID int64) (string, error) {
 	if content, ok := s.extractWithPlugins(ctx, parsedURL, body, entryID); ok {
 		return content, nil

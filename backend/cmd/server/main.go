@@ -185,7 +185,7 @@ func main() {
 		// 阶段二：筛选视图里质量类字段的求值来源。
 		WithAIQuality(aiQualityRepo)
 	readabilityService := service.NewReadabilityService(entryRepo, clientFactory, anubisSolver).
-		// 55-24：阅读模式正文抽取先问插件（微信公众号等特化站点）。
+		// 55-24：阅读模式正文抽取先问插件（由插件接管的站点）。
 		WithPlugins(pluginRegistry)
 	domainRateLimitService := service.NewDomainRateLimitService(domainRateLimitRepo)
 	refreshService := service.NewRefreshService(feedRepo, entryRepo, settingsService, iconService, clientFactory, anubisSolver, domainRateLimitService, filterService, mcpService).

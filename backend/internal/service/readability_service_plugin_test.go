@@ -20,11 +20,13 @@ import (
 
 // stubExtractorPlugin 测试用：实现 ReadabilityExtractor 的最小插件（认所有 host）。
 type stubExtractorPlugin struct {
-	content      string
-	err          error
-	calls        *int
-	originalSite string
-	originalErr  error
+	content          string
+	err              error
+	calls            *int
+	originalSite     string
+	originalErr      error
+	readabilityMatch func(u *url.URL) bool
+	originalMatch    func(u *url.URL) bool
 }
 
 func (stubExtractorPlugin) Meta() plugin.Meta                          { return plugin.Meta{ID: "stub-extractor"} }
@@ -33,10 +35,16 @@ func (stubExtractorPlugin) SettingsSections() []plugin.SettingsSection { return 
 func (stubExtractorPlugin) EntryProcessors() []plugin.EntryProcessor   { return nil }
 func (stubExtractorPlugin) FetchClassifiers() []plugin.FetchClassifier { return nil }
 func (stubExtractorPlugin) ID() string                                 { return "stub-extractor" }
-func (stubExtractorPlugin) MatchReadability(_ context.Context, u *url.URL) bool {
+func (p stubExtractorPlugin) MatchReadability(_ context.Context, u *url.URL) bool {
+	if p.readabilityMatch != nil {
+		return p.readabilityMatch(u)
+	}
 	return u != nil
 }
-func (stubExtractorPlugin) MatchOriginalSite(_ context.Context, u *url.URL) bool {
+func (p stubExtractorPlugin) MatchOriginalSite(_ context.Context, u *url.URL) bool {
+	if p.originalMatch != nil {
+		return p.originalMatch(u)
+	}
 	return u != nil
 }
 func (p stubExtractorPlugin) RenderOriginalSite(context.Context, *url.URL, []byte) (string, error) {
@@ -221,4 +229,108 @@ func TestReadabilityService_FetchOriginalSiteUsesPlugin(t *testing.T) {
 	got, err := svc.FetchOriginalSite(context.Background(), 10)
 	require.NoError(t, err)
 	require.Contains(t, got, "代理正文")
+}
+
+// TestReadabilityService_FetchOriginalSite_NoRegistry 未接插件注册表：回退通用语义，
+// 返回 ErrInvalid（前端退回直接 iframe 原 URL），不报错崩溃。
+func TestReadabilityService_FetchOriginalSite_NoRegistry(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockEntries := mock.NewMockEntryRepository(ctrl)
+	rawURL := "https://example.com/post/1"
+	mockEntries.EXPECT().GetByID(gomock.Any(), int64(20)).Return(model.Entry{ID: 20, FeedID: 1, URL: &rawURL}, nil)
+
+	svc := service.NewReadabilityService(mockEntries, network.NewClientFactoryForTest(&http.Client{}), nil)
+
+	_, err := svc.FetchOriginalSite(context.Background(), 20)
+	require.ErrorIs(t, err, service.ErrInvalid)
+}
+
+// TestReadabilityService_FetchOriginalSite_NoRendererMatched 已接插件但没有任何
+// OriginalSiteRenderer 命中：同样回退 ErrInvalid，不被同源代理接管。
+func TestReadabilityService_FetchOriginalSite_NoRendererMatched(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("<html><body>page</body></html>"))
+	}))
+	defer srv.Close()
+
+	registry := plugin.NewRegistry()
+	require.NoError(t, registry.Register(stubExtractorPlugin{
+		originalMatch: func(u *url.URL) bool { return false },
+	}))
+
+	rawURL := srv.URL + "/post/1"
+	mockEntries := mock.NewMockEntryRepository(ctrl)
+	mockEntries.EXPECT().GetByID(gomock.Any(), int64(21)).Return(model.Entry{ID: 21, FeedID: 1, URL: &rawURL}, nil)
+
+	svc := service.NewReadabilityService(mockEntries, network.NewClientFactoryForTest(&http.Client{}), nil).WithPlugins(registry)
+
+	_, err := svc.FetchOriginalSite(context.Background(), 21)
+	require.ErrorIs(t, err, service.ErrInvalid)
+}
+
+// TestReadabilityService_FetchOriginalSite_RenderError 插件渲染报错：错误向上抛出，
+// 不吞成空 HTML；handler 层据此回 502。
+func TestReadabilityService_FetchOriginalSite_RenderError(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("<html><body>page</body></html>"))
+	}))
+	defer srv.Close()
+
+	registry := plugin.NewRegistry()
+	require.NoError(t, registry.Register(stubExtractorPlugin{originalErr: context.DeadlineExceeded}))
+
+	rawURL := srv.URL + "/s?__biz=abc"
+	mockEntries := mock.NewMockEntryRepository(ctrl)
+	mockEntries.EXPECT().GetByID(gomock.Any(), int64(22)).Return(model.Entry{ID: 22, FeedID: 1, URL: &rawURL}, nil)
+
+	svc := service.NewReadabilityService(mockEntries, network.NewClientFactoryForTest(&http.Client{}), nil).WithPlugins(registry)
+
+	_, err := svc.FetchOriginalSite(context.Background(), 22)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, service.ErrInvalid)
+}
+
+// TestReadabilityService_FallsBackWhenExtractorDoesNotMatch 插件 MatchReadability 未命中时，
+// 不参与正文抽取，回退通用 go-readability，不因插件存在而报错。
+func TestReadabilityService_FallsBackWhenExtractorDoesNotMatch(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	article := "<html><body><article><h1>未命中标题</h1><p>" + strings.Repeat("这是通用抽取的正文。", 30) + "</p></article></body></html>"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(article))
+	}))
+	defer srv.Close()
+
+	var calls int
+	registry := plugin.NewRegistry()
+	require.NoError(t, registry.Register(stubExtractorPlugin{
+		content:          "<p>插件抽出的正文</p>",
+		calls:            &calls,
+		readabilityMatch: func(u *url.URL) bool { return false },
+	}))
+
+	rawURL := srv.URL + "/post/1"
+	mockEntries := mock.NewMockEntryRepository(ctrl)
+	mockEntries.EXPECT().GetByID(gomock.Any(), int64(23)).Return(model.Entry{ID: 23, FeedID: 1, URL: &rawURL}, nil)
+	mockEntries.EXPECT().UpdateReadableContent(gomock.Any(), int64(23), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ int64, content string) error {
+			require.Contains(t, content, "这是通用抽取的正文")
+			return nil
+		})
+
+	svc := service.NewReadabilityService(mockEntries, network.NewClientFactoryForTest(&http.Client{}), nil).WithPlugins(registry)
+
+	got, err := svc.FetchReadableContent(context.Background(), 23)
+	require.NoError(t, err)
+	require.Contains(t, got, "这是通用抽取的正文")
+	require.Zero(t, calls, "未命中的插件不该被调用抽取")
 }
