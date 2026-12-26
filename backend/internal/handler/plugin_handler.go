@@ -604,12 +604,27 @@ type pluginDataPutRequest struct {
 	Value string `json:"value"`
 }
 
+// parsePluginDataEntryID 解析数据接口的条目作用域查询参数 ?entryId=。
+// 缺省 / 0 = 插件级；非法值（负数、非数字）回 400。
+func parsePluginDataEntryID(c echo.Context) (int64, error) {
+	raw := strings.TrimSpace(c.QueryParam("entryId"))
+	if raw == "" {
+		return 0, nil
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id < 0 {
+		return 0, service.ErrInvalid
+	}
+	return id, nil
+}
+
 // ListPluginData godoc
-// @Summary 列插件某个 collection 的键值（?prefix= 过滤、?limit= 限条数，缺省 200 上限 1000）
+// @Summary 列插件某个 collection 的键值（?entryId= 条目作用域、?prefix= 过滤、?limit= 限条数）
 // @Tags plugins
 // @Produce json
 // @Param id path string true "插件 id"
 // @Param collection path string true "collection 名（^[a-z0-9_-]{1,32}$）"
+// @Param entryId query int false "条目 id（缺省/0 = 插件级作用域）"
 // @Param prefix query string false "只列以此开头的键（空 = 全部）"
 // @Param limit query int false "最多几条（缺省 200，上限 1000）"
 // @Success 200 {object} pluginDataListResponse
@@ -623,8 +638,12 @@ func (h *PluginHandler) ListPluginData(c echo.Context) error {
 	if err != nil {
 		limit = 0
 	}
+	entryID, err := parsePluginDataEntryID(c)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
 	values, err := h.service.ListData(c.Request().Context(), c.Param("id"), c.Param("collection"),
-		c.QueryParam("prefix"), limit)
+		c.QueryParam("prefix"), limit, entryID)
 	if err != nil {
 		logger.Error("plugin data list failed", "module", "handler", "action", "list", "resource", "plugin_data",
 			"result", "failed", "id", c.Param("id"), "collection", c.Param("collection"), "error", err)
@@ -643,13 +662,18 @@ func (h *PluginHandler) ListPluginData(c echo.Context) error {
 // @Param id path string true "插件 id"
 // @Param collection path string true "collection 名（^[a-z0-9_-]{1,32}$）"
 // @Param key path string true "键名（1..200 字节，特殊字符要 URL 编码）"
+// @Param entryId query int false "条目 id（缺省/0 = 插件级作用域）"
 // @Success 200 {object} pluginDataValueResponse
 // @Failure 400 {object} errorResponse
 // @Failure 404 {object} errorResponse "键不存在（或插件不存在）"
 // @Failure 409 {object} errorResponse "插件已停用"
 // @Router /api/plugins/{id}/data/{collection}/{key} [get]
 func (h *PluginHandler) GetPluginData(c echo.Context) error {
-	value, err := h.service.GetData(c.Request().Context(), c.Param("id"), c.Param("collection"), c.Param("key"))
+	entryID, err := parsePluginDataEntryID(c)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	value, err := h.service.GetData(c.Request().Context(), c.Param("id"), c.Param("collection"), c.Param("key"), entryID)
 	if err != nil {
 		return writeServiceError(c, err)
 	}
@@ -664,6 +688,7 @@ func (h *PluginHandler) GetPluginData(c echo.Context) error {
 // @Param id path string true "插件 id"
 // @Param collection path string true "collection 名（^[a-z0-9_-]{1,32}$）"
 // @Param key path string true "键名（1..200 字节）"
+// @Param entryId query int false "条目 id（缺省/0 = 插件级作用域）"
 // @Param body body pluginDataPutRequest true "值（字符串，≤256KB）"
 // @Success 200 {object} pluginDataValueResponse
 // @Failure 400 {object} errorResponse "collection / 键名不合规，或值超 256KB"
@@ -675,7 +700,11 @@ func (h *PluginHandler) PutPluginData(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
 	}
-	if err := h.service.PutData(c.Request().Context(), c.Param("id"), c.Param("collection"), c.Param("key"), req.Value); err != nil {
+	entryID, err := parsePluginDataEntryID(c)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	if err := h.service.PutData(c.Request().Context(), c.Param("id"), c.Param("collection"), c.Param("key"), req.Value, entryID); err != nil {
 		logger.Error("plugin data put failed", "module", "handler", "action", "put", "resource", "plugin_data",
 			"result", "failed", "id", c.Param("id"), "collection", c.Param("collection"), "key", c.Param("key"), "error", err)
 		return writeServiceError(c, err)
@@ -690,13 +719,18 @@ func (h *PluginHandler) PutPluginData(c echo.Context) error {
 // @Param id path string true "插件 id"
 // @Param collection path string true "collection 名（^[a-z0-9_-]{1,32}$）"
 // @Param key path string true "键名"
+// @Param entryId query int false "条目 id（缺省/0 = 插件级作用域）"
 // @Success 204
 // @Failure 400 {object} errorResponse
 // @Failure 404 {object} errorResponse
 // @Failure 409 {object} errorResponse "插件已停用"
 // @Router /api/plugins/{id}/data/{collection}/{key} [delete]
 func (h *PluginHandler) DeletePluginData(c echo.Context) error {
-	if err := h.service.DeleteData(c.Request().Context(), c.Param("id"), c.Param("collection"), c.Param("key")); err != nil {
+	entryID, err := parsePluginDataEntryID(c)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	if err := h.service.DeleteData(c.Request().Context(), c.Param("id"), c.Param("collection"), c.Param("key"), entryID); err != nil {
 		return writeServiceError(c, err)
 	}
 	return c.NoContent(http.StatusNoContent)
@@ -708,13 +742,18 @@ func (h *PluginHandler) DeletePluginData(c echo.Context) error {
 // @Produce json
 // @Param id path string true "插件 id"
 // @Param collection path string true "collection 名（^[a-z0-9_-]{1,32}$）"
+// @Param entryId query int false "条目 id（缺省/0 = 插件级作用域）"
 // @Success 204
 // @Failure 400 {object} errorResponse
 // @Failure 404 {object} errorResponse
 // @Failure 409 {object} errorResponse "插件已停用"
 // @Router /api/plugins/{id}/data/{collection} [delete]
 func (h *PluginHandler) DeletePluginDataCollection(c echo.Context) error {
-	if err := h.service.DeleteDataCollection(c.Request().Context(), c.Param("id"), c.Param("collection")); err != nil {
+	entryID, err := parsePluginDataEntryID(c)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	if err := h.service.DeleteDataCollection(c.Request().Context(), c.Param("id"), c.Param("collection"), entryID); err != nil {
 		return writeServiceError(c, err)
 	}
 	return c.NoContent(http.StatusNoContent)
@@ -820,7 +859,7 @@ func (h *PluginHandler) PluginNetAudit(c echo.Context) error {
 // pluginGrantsService 授权与能力（K0 · F3）。类型断言取，不往 PluginService 接口加方法。
 type pluginGrantsService interface {
 	PluginGrants(ctx context.Context, pluginID string) (service.PluginGrants, error)
-	SetPluginGrants(ctx context.Context, pluginID string, capabilities, hosts []string, grantedBy string) (service.PluginGrants, error)
+	SetPluginGrants(ctx context.Context, pluginID string, capabilities, hosts, replaces []string, grantedBy string) (service.PluginGrants, error)
 	InvokeCapability(ctx context.Context, pluginID, key string, payload json.RawMessage) (plugin.CapabilityResult, error)
 	AreaContributions(ctx context.Context) service.PluginAreasResult
 }
@@ -869,11 +908,12 @@ func (h *PluginHandler) GetPluginGrants(c echo.Context) error {
 type putPluginGrantsRequest struct {
 	Capabilities []string `json:"capabilities"`
 	Hosts        []string `json:"hosts"`
+	Replaces     []string `json:"replaces"`
 }
 
 // PutPluginGrants godoc
-// @Summary 写一个插件的逐条授权（能力词 + 出网域名）
-// @Description 只能授予 manifest 声明过的项：越出声明一律 400；内置插件不接受逐条授权（409）。
+// @Summary 写一个插件的逐条授权（能力词 + 出网域名 + 替换设施）
+// @Description 只能授予 manifest 声明过的项（含 replaces 声明的核心设施）：越出声明一律 400；内置插件不接受逐条授权（409）。
 // @Tags plugins
 // @Accept json
 // @Produce json
@@ -895,7 +935,7 @@ func (h *PluginHandler) PutPluginGrants(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
 	}
 	// 单用户本机应用：授权人固定记 "user"（区别于升级播种的 source=migration）。
-	grants, err := svc.SetPluginGrants(c.Request().Context(), c.Param("id"), req.Capabilities, req.Hosts, "user")
+	grants, err := svc.SetPluginGrants(c.Request().Context(), c.Param("id"), req.Capabilities, req.Hosts, req.Replaces, "user")
 	if err != nil {
 		return writeServiceError(c, err)
 	}

@@ -26,6 +26,7 @@ type Meta struct {
     Transport      string   `json:"transport,omitempty"`      // builtin | http
     DefaultEnabled *bool    `json:"defaultEnabled,omitempty"` // nil = 默认启用
     Permissions    []string `json:"permissions,omitempty"`
+    Replaces       []string `json:"replaces,omitempty"`       // 申请接管的核心设施，见下
     Network        *NetworkConfig `json:"network,omitempty"`   // 出网策略，见下
 }
 
@@ -99,6 +100,44 @@ settings := plugin.Settings{PluginID: "my-plugin", Store: settingsRepo}
 value := settings.Get(ctx, "token")
 _ = settings.Set(ctx, "token", value)
 ```
+
+## 插件自有数据 Data
+
+SDK 根包 `sdk` 的 `Data` 提供插件自己的键值存储（落宿主 `plugin_data` 表，详见 [protocol.md](protocol.md) 的「插件自有数据」）：
+
+```go
+data := sdk.NewData()
+
+// 条目级作用域视图：后续读写都落在 entryID 这一条条目下；entryID <= 0 回落插件级。
+// 返回新对象，不影响原视图；不同条目之间的数据互相隔离（条目 A 读不到条目 B 写的键）。
+entryData := data.Entry(entryID)
+
+value, ok, err := entryData.Get(ctx, "kv", "hello")   // 不存在返回 ("", false, nil)
+err = entryData.Put(ctx, "kv", "hello", `"world"`)    // value 是不透明字符串，插件自己序列化
+kv, err := entryData.List(ctx, "kv", "")               // 可传 key 前缀过滤
+err = entryData.Delete(ctx, "kv", "hello")             // 不存在算成功
+```
+
+- 作用域：默认插件级（`entryID=0`，旧行为零变化）；`Entry` 派生条目级视图。列 collection、删 collection、删键都只作用于当前作用域，跨条目不串。
+- 权限：复用 `data` 权限；停用插件不可读写（宿主 409）。
+- 约束：单值 ≤ 256KB、键 ≤ 200 字节、每插件键数有配额；覆盖写不占用新配额。
+- 零值不可用：`NewData()` 缺宿主注入的 `KRSS_PLUGIN_API/TOKEN/ID` 时，每次调用返回错误而不是 panic。
+
+## 替换核心设施 Replaces
+
+`plugin.Meta.Replaces` 声明要接管的宿主核心设施（清单与授权口径见 [manifest.md](manifest.md) 的 [replaces](#replaces)）。SDK `plugin` 包提供词表与归一辅助：
+
+```go
+import "github.com/kue02/krss/sdk/plugin"
+
+plugin.CoreReadability            // = "core.readability"，正文抽取链路
+plugin.ReplaceTargets()           // 全部已知可替换设施词表
+plugin.IsValidReplaceTarget(s)   // 是否已知词（裁空白后判；空串 / 未知词 false）
+plugin.NormalizeReplaces(raw)    // 裁空白、丢空串、按声明顺序去重（不剔未知词）
+plugin.SplitReplaces(raw)         // 拆成 (known, unknown) 两组，顺序保持声明顺序
+```
+
+声明 ≠ 授权：`Replaces` 只是申请，用户在授权面板显式同意后才生效；未声明 `Replaces` 的既有插件不经过替换门禁，行为不变。
 
 ## 阅读期处理 EntryProcessor
 

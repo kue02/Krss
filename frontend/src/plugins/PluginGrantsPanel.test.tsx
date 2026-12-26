@@ -33,6 +33,10 @@ const GRANTS: PluginGrants = {
   hostsDeclared: ["example.com"],
   hostsGranted: ["example.com"],
   unknownCapabilities: ["mystery:cap"],
+  replacesDeclared: ["core.readability"],
+  replacesGranted: [],
+  unknownReplaces: [],
+  replacesConflicts: {},
   consentRequired: true,
   descriptions: {
     "feeds:read": { zh: "读取订阅列表", en: "Read feed list" },
@@ -43,6 +47,7 @@ const GRANTS: PluginGrants = {
     { value: "mystery:cap", granted: false, source: null, unknown: true },
   ],
   hostEntries: [{ value: "example.com", granted: true, source: "migration" }],
+  replaceEntries: [{ value: "core.readability", granted: false, source: null }],
 };
 
 function echo(input: PluginGrantsInput): PluginGrants {
@@ -56,6 +61,7 @@ function echo(input: PluginGrantsInput): PluginGrants {
     ...GRANTS,
     capabilityEntries: patch(GRANTS.capabilityEntries, input.capabilities),
     hostEntries: patch(GRANTS.hostEntries, input.hosts),
+    replaceEntries: patch(GRANTS.replaceEntries, input.replaces),
   };
 }
 
@@ -95,7 +101,7 @@ describe("PluginGrantsPanel", () => {
     setup();
     const trigger = await screen.findByRole("button", { name: "plugin_grants.title" });
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    // 摘要：已授权 2 / 共 4（能力 3 + 域名 1）
+    // 摘要：已授权 2 / 共 5（能力 3 + 域名 1 + 替换设施 1）
     await waitFor(() =>
       expect(screen.getByText("plugin_grants.summary")).toBeTruthy(),
     );
@@ -115,13 +121,15 @@ describe("PluginGrantsPanel", () => {
     expect(screen.getByText("plugin_grants.hosts")).toBeTruthy();
 
     // 已授权 = true，未授权 = false；未知行同样在列表里但开关禁用（见下一条）
-    expect(switches()).toHaveLength(4);
+    expect(switches()).toHaveLength(5);
     expect(switches().map((item) => (item as HTMLInputElement).checked)).toEqual([
       true,
       false,
       false,
       true,
+      false,
     ]);
+    expect(screen.getByText("plugin_grants.replaces")).toBeTruthy();
 
     // 人话说明优先取后端下发的中文说明；原始词作为次级小字
     expect(screen.getByText("读取订阅列表")).toBeTruthy();
@@ -151,9 +159,31 @@ describe("PluginGrantsPanel", () => {
       expect(mocks.savePluginGrants).toHaveBeenCalledWith("feed-health", {
         capabilities: ["feeds:read", "network"],
         hosts: ["example.com"],
+        replaces: [],
       }),
     );
     await waitFor(() => expect(mocks.fetchPluginAreas).toHaveBeenCalled());
+  });
+
+  it("替换设施开关：勾选后 PUT 带上 replaces；多插件声明同一目标时标冲突", async () => {
+    mocks.fetchPluginGrants.mockResolvedValue({
+      ...GRANTS,
+      replacesConflicts: { "core.readability": ["feed-health", "reader-b"] },
+    });
+    setup();
+    await openPanel();
+    await waitFor(() => expect(screen.getByText("plugin_grants.replaces")).toBeTruthy());
+    expect(screen.getByText("plugin_grants.replace_conflict")).toBeTruthy();
+
+    fireEvent.click(switchAt(4));
+
+    await waitFor(() =>
+      expect(mocks.savePluginGrants).toHaveBeenCalledWith("feed-health", {
+        capabilities: ["feeds:read"],
+        hosts: ["example.com"],
+        replaces: ["core.readability"],
+      }),
+    );
   });
 
   it("通配主机 * 带一句人话说明", async () => {
@@ -207,6 +237,10 @@ describe("PluginGrantsPanel", () => {
       ...GRANTS,
       capabilityEntries: [],
       hostEntries: [],
+      replaceEntries: [],
+      replacesDeclared: [],
+      replacesGranted: [],
+      unknownReplaces: [],
     });
     setup();
     await openPanel();

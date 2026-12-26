@@ -1975,7 +1975,7 @@ const docTemplate = `{
                 "tags": [
                     "plugins"
                 ],
-                "summary": "列插件某个 collection 的键值（?prefix= 过滤、?limit= 限条数，缺省 200 上限 1000）",
+                "summary": "列插件某个 collection 的键值（?entryId= 条目作用域、?prefix= 过滤、?limit= 限条数）",
                 "parameters": [
                     {
                         "type": "string",
@@ -1990,6 +1990,12 @@ const docTemplate = `{
                         "name": "collection",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "条目 id（缺省/0 = 插件级作用域）",
+                        "name": "entryId",
+                        "in": "query"
                     },
                     {
                         "type": "string",
@@ -2053,6 +2059,12 @@ const docTemplate = `{
                         "name": "collection",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "条目 id（缺省/0 = 插件级作用域）",
+                        "name": "entryId",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -2110,6 +2122,12 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "条目 id（缺省/0 = 插件级作用域）",
+                        "name": "entryId",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -2171,6 +2189,12 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "条目 id（缺省/0 = 插件级作用域）",
+                        "name": "entryId",
+                        "in": "query"
                     },
                     {
                         "description": "值（字符串，≤256KB）",
@@ -2238,6 +2262,12 @@ const docTemplate = `{
                         "name": "key",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "条目 id（缺省/0 = 插件级作用域）",
+                        "name": "entryId",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -2305,7 +2335,7 @@ const docTemplate = `{
                 }
             },
             "put": {
-                "description": "只能授予 manifest 声明过的项：越出声明一律 400；内置插件不接受逐条授权（409）。",
+                "description": "只能授予 manifest 声明过的项（含 replaces 声明的核心设施）：越出声明一律 400；内置插件不接受逐条授权（409）。",
                 "consumes": [
                     "application/json"
                 ],
@@ -2315,7 +2345,7 @@ const docTemplate = `{
                 "tags": [
                     "plugins"
                 ],
-                "summary": "写一个插件的逐条授权（能力词 + 出网域名）",
+                "summary": "写一个插件的逐条授权（能力词 + 出网域名 + 替换设施）",
                 "parameters": [
                     {
                         "type": "string",
@@ -9700,6 +9730,12 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "replaces": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -11348,6 +11384,30 @@ const docTemplate = `{
                 "pluginId": {
                     "type": "string"
                 },
+                "replacesConflicts": {
+                    "description": "ReplacesConflicts 可替换设施 → 声明它的插件 id 列表（含本插件）；同一目标被多个插件声明时前端标冲突。",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "replacesDeclared": {
+                    "description": "ReplacesDeclared 声明的可替换核心设施（已知词，申请；未授权不生效）。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "replacesGranted": {
+                    "description": "ReplacesGranted 已授权的可替换核心设施。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "sources": {
                     "description": "Sources 每条授权的来源：key = \"capability:\u003c词\u003e\" / \"host:\u003c域名\u003e\"，值 = migration | user。",
                     "type": "object",
@@ -11357,6 +11417,13 @@ const docTemplate = `{
                 },
                 "unknownCapabilities": {
                     "description": "UnknownCapabilities 声明里既不在宿主词表内、也不是内部词 settings 的能力词（面板标「未知能力」，禁授权）。",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "unknownReplaces": {
+                    "description": "UnknownReplaces 声明里不在宿主可替换设施词表内的词（面板提示，禁授权）。",
                     "type": "array",
                     "items": {
                         "type": "string"

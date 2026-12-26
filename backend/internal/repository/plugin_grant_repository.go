@@ -31,6 +31,8 @@ const (
 	PluginGrantKindCapability = "capability"
 	// PluginGrantKindHost 逐域名出网授权。
 	PluginGrantKindHost = "host"
+	// PluginGrantKindReplace 核心设施替换（Replaces）授权：插件接管某条宿主链路前必须显式同意。
+	PluginGrantKindReplace = "replace"
 
 	// PluginGrantSourceMigration 旧版本升级播种写入（历史只读：新写入一律 user）。
 	PluginGrantSourceMigration = "migration"
@@ -79,7 +81,7 @@ func NewPluginGrantRepository(db *sql.DB) PluginGrantRepository {
 }
 
 func validPluginGrantKind(kind string) bool {
-	return kind == PluginGrantKindCapability || kind == PluginGrantKindHost
+	return kind == PluginGrantKindCapability || kind == PluginGrantKindHost || kind == PluginGrantKindReplace
 }
 
 func validPluginGrantSource(source string) bool {

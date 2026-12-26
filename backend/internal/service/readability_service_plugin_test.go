@@ -130,6 +130,76 @@ func TestReadabilityService_ForceBypassesCache(t *testing.T) {
 	require.Equal(t, "<p>重新抓取的正文</p>", got)
 }
 
+// staticReplaceGate 测试用 Replaces 门禁：固定放行 / 拦截。
+type staticReplaceGate struct {
+	allow bool
+}
+
+func (g staticReplaceGate) ReplaceGranted(context.Context, string, string) bool { return g.allow }
+
+// TestReadabilityService_ReplaceGateDeniesExtractor 门禁未授权时：声明接管正文抽取的插件被跳过，
+// 回退通用抽取；授权后才走插件（P4-2 生效门禁）。
+func TestReadabilityService_ReplaceGateDeniesExtractor(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	article := "<html><body><article><h1>回退标题</h1><p>" + strings.Repeat("这是通用抽取的正文。", 30) + "</p></article></body></html>"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(article))
+	}))
+	defer srv.Close()
+
+	var calls int
+	registry := plugin.NewRegistry()
+	require.NoError(t, registry.Register(stubExtractorPlugin{content: "<p>插件抽出的正文</p>", calls: &calls}))
+
+	rawURL := srv.URL + "/s?__biz=abc"
+	mockEntries := mock.NewMockEntryRepository(ctrl)
+	mockEntries.EXPECT().GetByID(gomock.Any(), int64(11)).Return(model.Entry{ID: 11, FeedID: 1, URL: &rawURL}, nil)
+	mockEntries.EXPECT().UpdateReadableContent(gomock.Any(), int64(11), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ int64, content string) error {
+			require.Contains(t, content, "这是通用抽取的正文")
+			return nil
+		})
+
+	// 未授权：插件被门禁跳过（calls 仍为 0）。
+	svc := service.NewReadabilityService(mockEntries, network.NewClientFactoryForTest(&http.Client{}), nil).
+		WithPlugins(registry).WithReplaceGate(staticReplaceGate{allow: false})
+
+	got, err := svc.FetchReadableContent(context.Background(), 11)
+	require.NoError(t, err)
+	require.Contains(t, got, "这是通用抽取的正文")
+	require.Zero(t, calls, "门禁拦截后插件抽取链路不该被调用")
+}
+
+// TestReadabilityService_ReplaceGateAllowsExtractor 门禁放行后插件抽取链路正常生效。
+func TestReadabilityService_ReplaceGateAllowsExtractor(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("<html><body><article><p>网页原文内容</p></article></body></html>"))
+	}))
+	defer srv.Close()
+
+	var calls int
+	registry := plugin.NewRegistry()
+	require.NoError(t, registry.Register(stubExtractorPlugin{content: "<p>插件抽出的正文</p>", calls: &calls}))
+
+	rawURL := srv.URL + "/s?__biz=abc"
+	mockEntries := mock.NewMockEntryRepository(ctrl)
+	mockEntries.EXPECT().GetByID(gomock.Any(), int64(12)).Return(model.Entry{ID: 12, FeedID: 1, URL: &rawURL}, nil)
+	mockEntries.EXPECT().UpdateReadableContent(gomock.Any(), int64(12), "<p>插件抽出的正文</p>").Return(nil)
+
+	svc := service.NewReadabilityService(mockEntries, network.NewClientFactoryForTest(&http.Client{}), nil).
+		WithPlugins(registry).WithReplaceGate(staticReplaceGate{allow: true})
+
+	got, err := svc.FetchReadableContent(context.Background(), 12)
+	require.NoError(t, err)
+	require.Equal(t, "<p>插件抽出的正文</p>", got)
+	require.Equal(t, 1, calls)
+}
+
 func TestReadabilityService_FetchOriginalSiteUsesPlugin(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()

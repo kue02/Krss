@@ -259,6 +259,7 @@ describe("设置 → 插件（55-8）", () => {
       expect(mocks.savePluginGrants).toHaveBeenCalledWith("demo-ext", {
         capabilities: ["feeds:read", "network"],
         hosts: ["example.com"],
+        replaces: [],
       }),
     );
     await waitFor(() => expect(mocks.setPluginEnabled).toHaveBeenCalledWith("demo-ext", true));

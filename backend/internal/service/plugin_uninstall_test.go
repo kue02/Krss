@@ -56,8 +56,8 @@ func TestUninstall_ExternalPluginCleansUp(t *testing.T) {
 	require.True(t, hasCatalogItem(items, id), "卸载前清单里应有它")
 
 	// 造残留：plugin_data + plugin.<id>.* 设置。
-	require.NoError(t, dataRepo.Put(ctx, id, "kv", "k", `"v"`))
-	require.NoError(t, dataRepo.Put(ctx, id, "cache", "c", `"w"`))
+	require.NoError(t, dataRepo.Put(ctx, id, "kv", "k", `"v"`, 0))
+	require.NoError(t, dataRepo.Put(ctx, id, "cache", "c", `"w"`, 0))
 	require.NoError(t, settingsRepo.Set(ctx, "plugin.ext1.url", "https://example.com"))
 	require.NoError(t, settingsRepo.Set(ctx, "plugin.ext1.token", "secret"))
 
@@ -151,7 +151,7 @@ func TestUninstall_RetryAfterPartialCleanupSucceeds(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, hasCatalogItem(items, id))
 
-	require.NoError(t, dataRepo.Put(ctx, id, "kv", "k", `"v"`))
+	require.NoError(t, dataRepo.Put(ctx, id, "kv", "k", `"v"`, 0))
 	require.NoError(t, settingsRepo.Set(ctx, "plugin.ext-retry.url", "https://example.com"))
 
 	// 模拟第一次卸载：目录已彻底删除、注册表已摘，但清 DB 失败（这里直接先做删除）。

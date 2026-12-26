@@ -29,6 +29,7 @@ type grantsSpec struct {
 	id          string
 	permissions []string
 	hosts       []string
+	replaces    []string
 }
 
 type grantsFixture struct {
@@ -82,6 +83,9 @@ func (f *grantsFixture) install(t *testing.T, spec grantsSpec) {
 	if len(spec.hosts) > 0 {
 		manifest["network"] = map[string]any{"hosts": spec.hosts}
 	}
+	if len(spec.replaces) > 0 {
+		manifest["replaces"] = spec.replaces
+	}
 	body, err := json.Marshal(manifest)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "plugin.json"), body, 0o644))
@@ -99,6 +103,9 @@ func (f *grantsFixture) rewriteManifest(t *testing.T, spec grantsSpec) {
 	}
 	if len(spec.hosts) > 0 {
 		manifest["network"] = map[string]any{"hosts": spec.hosts}
+	}
+	if len(spec.replaces) > 0 {
+		manifest["replaces"] = spec.replaces
 	}
 	body, err := json.Marshal(manifest)
 	require.NoError(t, err)
@@ -171,7 +178,7 @@ func TestPluginGrants_全量授权后可启用(t *testing.T) {
 	f.catalog(t)
 
 	grants, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "demo",
-		[]string{"feeds:read", "network"}, []string{"example.com"}, "user")
+		[]string{"feeds:read", "network"}, []string{"example.com"}, nil, "user")
 	require.NoError(t, err)
 	require.False(t, grants.ConsentRequired)
 	require.ElementsMatch(t, []string{"feeds:read", "network"}, grants.Granted)
@@ -190,7 +197,7 @@ func TestPluginGrants_停用再启用不重复弹(t *testing.T) {
 	f.catalog(t)
 
 	_, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "demo",
-		[]string{"feeds:read", "network"}, []string{"example.com"}, "user")
+		[]string{"feeds:read", "network"}, []string{"example.com"}, nil, "user")
 	require.NoError(t, err)
 	_, err = f.svc.SetEnabled(context.Background(), "demo", true)
 	require.NoError(t, err)
@@ -212,12 +219,12 @@ func TestPluginGrants_关掉单项后停用再启用不重复弹(t *testing.T) {
 	f.catalog(t)
 
 	_, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "demo",
-		[]string{"feeds:read", "network"}, []string{"example.com"}, "user")
+		[]string{"feeds:read", "network"}, []string{"example.com"}, nil, "user")
 	require.NoError(t, err)
 
 	// 用户在面板把 network 关掉（feeds:read 保留）。
 	grants, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "demo",
-		[]string{"feeds:read"}, []string{"example.com"}, "user")
+		[]string{"feeds:read"}, []string{"example.com"}, nil, "user")
 	require.NoError(t, err)
 	require.Equal(t, []string{"feeds:read"}, grants.Granted)
 	require.False(t, grants.ConsentRequired, "保存过当前声明，快照覆盖声明，不重复弹")
@@ -240,13 +247,13 @@ func TestPluginGrants_未知词与未声明项400(t *testing.T) {
 	require.Equal(t, []string{"feeds:read"}, grants.Declared)
 	require.Equal(t, []string{"comments.read"}, grants.UnknownCapabilities)
 
-	_, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "odd", []string{"comments.read"}, nil, "user")
+	_, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "odd", []string{"comments.read"}, nil, nil, "user")
 	require.ErrorIs(t, err, service.ErrInvalid)
 
-	_, err = f.grantsSvc(t).SetPluginGrants(context.Background(), "odd", []string{"entries:full"}, nil, "user")
+	_, err = f.grantsSvc(t).SetPluginGrants(context.Background(), "odd", []string{"entries:full"}, nil, nil, "user")
 	require.ErrorIs(t, err, service.ErrInvalid)
 
-	_, err = f.grantsSvc(t).SetPluginGrants(context.Background(), "odd", []string{"feeds:read"}, []string{"evil.com"}, "user")
+	_, err = f.grantsSvc(t).SetPluginGrants(context.Background(), "odd", []string{"feeds:read"}, []string{"evil.com"}, nil, "user")
 	require.ErrorIs(t, err, service.ErrInvalid)
 }
 
@@ -258,7 +265,7 @@ func TestPluginGrants_通配主机可全量授予(t *testing.T) {
 	f.catalog(t)
 
 	grants, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "wild",
-		[]string{"network"}, []string{"*"}, "user")
+		[]string{"network"}, []string{"*"}, nil, "user")
 	require.NoError(t, err)
 	require.Equal(t, []string{"*"}, grants.HostsGranted)
 	require.False(t, grants.ConsentRequired)
@@ -284,7 +291,7 @@ func TestPluginGrants_卸载清授权与同意态(t *testing.T) {
 	f.catalog(t)
 
 	_, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "demo",
-		[]string{"feeds:read", "network"}, []string{"example.com"}, "user")
+		[]string{"feeds:read", "network"}, []string{"example.com"}, nil, "user")
 	require.NoError(t, err)
 
 	_, err = f.svc.Uninstall(context.Background(), "demo")
@@ -306,7 +313,7 @@ func TestPluginGrants_更新新增权限后需要重新确认(t *testing.T) {
 	f.catalog(t)
 
 	_, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "evolve",
-		[]string{"feeds:read"}, []string{"example.com"}, "user")
+		[]string{"feeds:read"}, []string{"example.com"}, nil, "user")
 	require.NoError(t, err)
 	_, err = f.svc.SetEnabled(context.Background(), "evolve", true)
 	require.NoError(t, err)
@@ -349,23 +356,88 @@ func TestPluginGrants_部分保存不能绕过启用确认(t *testing.T) {
 	f.catalog(t)
 
 	// 只授一半（缺 network 与域名）→ 不算看过/同意当前声明。
-	grants, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "demo", []string{"feeds:read"}, nil, "user")
+	grants, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "demo", []string{"feeds:read"}, nil, nil, "user")
 	require.NoError(t, err)
 	require.True(t, grants.ConsentRequired, "部分授予不能记为已确认")
 	_, err = f.svc.SetEnabled(context.Background(), "demo", true)
 	require.ErrorIs(t, err, service.ErrPluginConsentRequired)
 
 	// 空保存也不能绕过。
-	grants, err = f.grantsSvc(t).SetPluginGrants(context.Background(), "demo", nil, nil, "user")
+	grants, err = f.grantsSvc(t).SetPluginGrants(context.Background(), "demo", nil, nil, nil, "user")
 	require.NoError(t, err)
 	require.True(t, grants.ConsentRequired, "空保存不能记为已确认")
 
 	// 全量授予后才算确认，可以启用。
 	grants, err = f.grantsSvc(t).SetPluginGrants(context.Background(), "demo",
-		[]string{"feeds:read", "network"}, []string{"example.com"}, "user")
+		[]string{"feeds:read", "network"}, []string{"example.com"}, nil, "user")
 	require.NoError(t, err)
 	require.False(t, grants.ConsentRequired)
 	_, err = f.svc.SetEnabled(context.Background(), "demo", true)
 	require.NoError(t, err)
 	require.True(t, f.reg.Enabled("demo"))
+}
+
+// ⑬ Replaces 声明 ≠ 授权：未授权时 ReplaceGranted=false；显式授权后才放行；冲突关系下发。
+func TestPluginGrants_ReplacesDeclaredNotGrantedThenAuthorized(t *testing.T) {
+	f := newGrantsFixture(t)
+	f.install(t, grantsSpec{id: "reader", replaces: []string{plugin.CoreReadability}})
+	f.boot(t)
+	f.catalog(t)
+
+	grants := f.getGrants(t, "reader")
+	require.Equal(t, []string{plugin.CoreReadability}, grants.ReplacesDeclared)
+	require.Empty(t, grants.ReplacesGranted)
+	require.Empty(t, grants.UnknownReplaces)
+	require.Equal(t, []string{"reader"}, grants.ReplacesConflicts[plugin.CoreReadability])
+
+	gate, ok := f.svc.(service.ReplaceGate)
+	require.True(t, ok)
+	require.False(t, gate.ReplaceGranted(context.Background(), "reader", plugin.CoreReadability),
+		"声明了 core.readability 但未授权，门禁必须拦住")
+	// 未声明的目标不被门禁拦（既有插件行为不变）。
+	require.True(t, gate.ReplaceGranted(context.Background(), "reader", "core.other"))
+
+	// 授权该替换设施。
+	grants, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "reader", nil, nil,
+		[]string{plugin.CoreReadability}, "user")
+	require.NoError(t, err)
+	require.Equal(t, []string{plugin.CoreReadability}, grants.ReplacesGranted)
+	require.True(t, gate.ReplaceGranted(context.Background(), "reader", plugin.CoreReadability))
+}
+
+// ⑭ 未知替换词标进 UnknownReplaces、不可授权；未声明的替换词授权请求一律 400。
+func TestPluginGrants_UnknownAndUndeclaredReplaces400(t *testing.T) {
+	f := newGrantsFixture(t)
+	f.install(t, grantsSpec{id: "odd-repl", replaces: []string{"core.unknown"}})
+	f.boot(t)
+	f.catalog(t)
+
+	grants := f.getGrants(t, "odd-repl")
+	require.Empty(t, grants.ReplacesDeclared)
+	require.Equal(t, []string{"core.unknown"}, grants.UnknownReplaces)
+
+	_, err := f.grantsSvc(t).SetPluginGrants(context.Background(), "odd-repl", nil, nil,
+		[]string{"core.unknown"}, "user")
+	require.ErrorIs(t, err, service.ErrInvalid)
+
+	// 未声明的已知替换词也 400（不放大）。
+	f2 := newGrantsFixture(t)
+	f2.install(t, grantsSpec{id: "plain"})
+	f2.boot(t)
+	f2.catalog(t)
+	_, err = f2.grantsSvc(t).SetPluginGrants(context.Background(), "plain", nil, nil,
+		[]string{plugin.CoreReadability}, "user")
+	require.ErrorIs(t, err, service.ErrInvalid)
+}
+
+// ⑮ 多个插件声明同一替换目标：ReplacesConflicts 把两边都列上（冲突 / 候选替代可见）。
+func TestPluginGrants_ReplacesConflictsSharedTarget(t *testing.T) {
+	f := newGrantsFixture(t)
+	f.install(t, grantsSpec{id: "reader-a", replaces: []string{plugin.CoreReadability}})
+	f.install(t, grantsSpec{id: "reader-b", replaces: []string{plugin.CoreReadability}})
+	f.boot(t)
+	f.catalog(t)
+
+	grants := f.getGrants(t, "reader-a")
+	require.ElementsMatch(t, []string{"reader-a", "reader-b"}, grants.ReplacesConflicts[plugin.CoreReadability])
 }

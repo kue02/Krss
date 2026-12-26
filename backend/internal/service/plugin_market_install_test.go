@@ -361,7 +361,7 @@ func TestInstallFromMarket_UpdateUnchangedDeclAutoEnables(t *testing.T) {
 	require.NoError(t, err)
 	grantSvc, ok := env.svc.(service.PluginGrantsService)
 	require.True(t, ok)
-	_, err = grantSvc.SetPluginGrants(ctx, "evolve", []string{"network"}, []string{"api.example.com"}, "user")
+	_, err = grantSvc.SetPluginGrants(ctx, "evolve", []string{"network"}, []string{"api.example.com"}, nil, "user")
 	require.NoError(t, err)
 	_, err = env.svc.SetEnabled(ctx, "evolve", true)
 	require.NoError(t, err)
@@ -387,7 +387,7 @@ func TestInstallFromMarket_UpdateNewDeclStaysDisabled(t *testing.T) {
 	require.NoError(t, err)
 	grantSvc, ok := env.svc.(service.PluginGrantsService)
 	require.True(t, ok)
-	_, err = grantSvc.SetPluginGrants(ctx, "evolve", []string{"network"}, []string{"api.example.com"}, "user")
+	_, err = grantSvc.SetPluginGrants(ctx, "evolve", []string{"network"}, []string{"api.example.com"}, nil, "user")
 	require.NoError(t, err)
 	_, err = env.svc.SetEnabled(ctx, "evolve", true)
 	require.NoError(t, err)
@@ -414,7 +414,7 @@ func TestInstallFromMarket_UpdateChecksumFailureKeepsOld(t *testing.T) {
 	env := newMarketTestEnv(t, ts)
 
 	seedOldPlugin(t, env, "bark", "1.0.0", map[string]string{"device_key": "user-kept"})
-	require.NoError(t, env.data.Put(ctx, "bark", "state", "cursor", "abc123"))
+	require.NoError(t, env.data.Put(ctx, "bark", "state", "cursor", "abc123", 0))
 
 	items, err := env.svc.Catalog(ctx)
 	require.NoError(t, err)
@@ -425,7 +425,7 @@ func TestInstallFromMarket_UpdateChecksumFailureKeepsOld(t *testing.T) {
 
 	require.Equal(t, "1.0.0", manifestVersion(t, filepath.Join(env.pluginsDir, "bark")), "校验失败旧目录不该动")
 	require.Equal(t, "user-kept", readSettingsForTest(t, filepath.Join(env.pluginsDir, "bark", "settings.json"))["device_key"], "旧设置不该丢")
-	data, derr := env.data.Get(ctx, "bark", "state", "cursor")
+	data, derr := env.data.Get(ctx, "bark", "state", "cursor", 0)
 	require.NoError(t, derr, "更新失败不该清插件数据")
 	require.Equal(t, "abc123", data)
 	items, err = env.svc.Catalog(ctx)
@@ -442,7 +442,7 @@ func TestInstallFromMarket_UpdateBadPackageRollsBack(t *testing.T) {
 	env := newMarketTestEnv(t, ts)
 
 	seedOldPlugin(t, env, "bark", "1.0.0", map[string]string{"device_key": "user-kept"})
-	require.NoError(t, env.data.Put(ctx, "bark", "state", "cursor", "abc123"))
+	require.NoError(t, env.data.Put(ctx, "bark", "state", "cursor", "abc123", 0))
 	_, err := env.svc.Catalog(ctx)
 	require.NoError(t, err)
 
@@ -451,7 +451,7 @@ func TestInstallFromMarket_UpdateBadPackageRollsBack(t *testing.T) {
 
 	require.Equal(t, "1.0.0", manifestVersion(t, filepath.Join(env.pluginsDir, "bark")), "归档后失败必须回滚旧目录")
 	require.Equal(t, "user-kept", readSettingsForTest(t, filepath.Join(env.pluginsDir, "bark", "settings.json"))["device_key"], "回滚后旧设置不该丢")
-	data, derr := env.data.Get(ctx, "bark", "state", "cursor")
+	data, derr := env.data.Get(ctx, "bark", "state", "cursor", 0)
 	require.NoError(t, derr, "更新失败不该清插件数据")
 	require.Equal(t, "abc123", data)
 	items, err := env.svc.Catalog(ctx)

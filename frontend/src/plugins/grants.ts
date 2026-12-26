@@ -46,6 +46,14 @@ export interface PluginGrants {
   hostsGranted: string[];
   /** 声明里的未知能力词（不在宿主词表内，也不是内部词 settings）。 */
   unknownCapabilities: string[];
+  /** 插件声明的可替换核心设施（已知词，申请；未授权不生效）。 */
+  replacesDeclared: string[];
+  /** 已授权的可替换核心设施。 */
+  replacesGranted: string[];
+  /** 声明里不在宿主可替换设施词表内的词（面板提示，禁授权）。 */
+  unknownReplaces: string[];
+  /** 可替换设施 → 声明它的插件 id 列表（含本插件）；同一目标被多个插件声明时前端标冲突。 */
+  replacesConflicts: Record<string, string[]>;
   /** 当前声明还有未被已确认快照覆盖的项（首次启用 / 更新新增权限 = true；内置插件恒 false）。 */
   consentRequired: boolean;
   /** 全量词表的中英人话说明（词 → {zh, en}），插件不可覆盖。 */
@@ -54,6 +62,8 @@ export interface PluginGrants {
   capabilityEntries: GrantEntry[];
   /** 插件声明的出网域名，每条一个开关。 */
   hostEntries: GrantEntry[];
+  /** 插件声明的可替换核心设施，每条一个开关。 */
+  replaceEntries: GrantEntry[];
 }
 
 export function emptyGrants(pluginId = ""): PluginGrants {
@@ -66,10 +76,15 @@ export function emptyGrants(pluginId = ""): PluginGrants {
     hostsDeclared: [],
     hostsGranted: [],
     unknownCapabilities: [],
+    replacesDeclared: [],
+    replacesGranted: [],
+    unknownReplaces: [],
+    replacesConflicts: {},
     consentRequired: false,
     descriptions: {},
     capabilityEntries: [],
     hostEntries: [],
+    replaceEntries: [],
   };
 }
 
@@ -98,6 +113,9 @@ interface FlatInput {
   granted: Set<string>;
   hostsDeclared: string[];
   hostsGranted: Set<string>;
+  replacesDeclared: string[];
+  replacesGranted: Set<string>;
+  unknownReplaces: string[];
   sources: Record<string, unknown>;
   unknown: string[];
   descriptions: Record<string, GrantDescription>;
@@ -105,9 +123,9 @@ interface FlatInput {
 
 function toEntries(input: FlatInput): Pick<
   PluginGrants,
-  "capabilityEntries" | "hostEntries"
+  "capabilityEntries" | "hostEntries" | "replaceEntries"
 > {
-  const sourceOf = (kind: "capability" | "host", value: string): GrantSource | null =>
+  const sourceOf = (kind: "capability" | "host" | "replace", value: string): GrantSource | null =>
     asSource(input.sources[`${kind}:${value}`]);
 
   const capabilityEntries: GrantEntry[] = [
@@ -131,15 +149,43 @@ function toEntries(input: FlatInput): Pick<
     source: input.hostsGranted.has(value) ? sourceOf("host", value) : null,
     description: undefined,
   }));
-  return { capabilityEntries, hostEntries };
+  const replaceEntries: GrantEntry[] = [
+    ...input.replacesDeclared.map((value) => ({
+      value,
+      granted: input.replacesGranted.has(value),
+      source: input.replacesGranted.has(value) ? sourceOf("replace", value) : null,
+      description: undefined,
+    })),
+    ...input.unknownReplaces.map((value) => ({
+      value,
+      granted: false,
+      source: null,
+      description: undefined,
+      unknown: true,
+    })),
+  ];
+  return { capabilityEntries, hostEntries, replaceEntries };
 }
 
 /** 扁平形状：`declared` + `granted` + `sources` 映射。 */
+function asReplacesConflicts(raw: unknown): Record<string, string[]> {
+  const record = asRecord(raw);
+  if (!record) return {};
+  const out: Record<string, string[]> = {};
+  for (const [target, ids] of Object.entries(record)) {
+    out[target] = asStringArray(ids) ?? [];
+  }
+  return out;
+}
+
 function fromFlat(record: Record<string, unknown>): PluginGrants {
   const declared = asStringArray(record.declared) ?? [];
   const granted = new Set(asStringArray(record.granted) ?? []);
   const hostsDeclared = asStringArray(record.hostsDeclared) ?? [];
   const hostsGranted = new Set(asStringArray(record.hostsGranted) ?? []);
+  const replacesDeclared = asStringArray(record.replacesDeclared) ?? [];
+  const replacesGranted = new Set(asStringArray(record.replacesGranted) ?? []);
+  const unknownReplaces = asStringArray(record.unknownReplaces) ?? [];
   const unknown = asStringArray(record.unknownCapabilities) ?? [];
   const descriptions = asDescriptions(record);
   const entries = toEntries({
@@ -147,6 +193,9 @@ function fromFlat(record: Record<string, unknown>): PluginGrants {
     granted,
     hostsDeclared,
     hostsGranted,
+    replacesDeclared,
+    replacesGranted,
+    unknownReplaces,
     sources: asRecord(record.sources) ?? {},
     unknown,
     descriptions,
@@ -160,6 +209,10 @@ function fromFlat(record: Record<string, unknown>): PluginGrants {
     granted: [...granted],
     hostsDeclared,
     hostsGranted: [...hostsGranted],
+    replacesDeclared,
+    replacesGranted: [...replacesGranted],
+    unknownReplaces,
+    replacesConflicts: asReplacesConflicts(record.replacesConflicts),
     unknownCapabilities: unknown,
     consentRequired: asBoolean(record.consentRequired),
     descriptions,
@@ -230,10 +283,15 @@ function fromNested(record: Record<string, unknown>): PluginGrants | null {
     hostsDeclared: declaredHosts,
     hostsGranted: grantedHosts.map((row) => row.value),
     unknownCapabilities: unknownCaps,
+    replacesDeclared: [],
+    replacesGranted: [],
+    unknownReplaces: [],
+    replacesConflicts: {},
     consentRequired: asBoolean(record.consentRequired),
     descriptions,
     capabilityEntries,
     hostEntries,
+    replaceEntries: [],
   };
 }
 
@@ -244,10 +302,11 @@ export function normalizeGrants(raw: unknown): PluginGrants {
   return fromNested(record) ?? fromFlat(record);
 }
 
-/** 整份替换的入参：只能给声明里有的词 / 域名（越界后端 400）。 */
+/** 整份替换的入参：只能给声明里有的词 / 域名 / 替换设施（越界后端 400）。 */
 export interface PluginGrantsInput {
   capabilities: string[];
   hosts: string[];
+  replaces: string[];
 }
 
 /** 把开关状态收成 PUT 的入参（未授权的不传）。 */
@@ -257,6 +316,9 @@ export function toGrantsInput(grants: PluginGrants): PluginGrantsInput {
       .filter((row) => row.granted && !row.unknown)
       .map((row) => row.value),
     hosts: grants.hostEntries.filter((row) => row.granted).map((row) => row.value),
+    replaces: grants.replaceEntries
+      .filter((row) => row.granted && !row.unknown)
+      .map((row) => row.value),
   };
 }
 

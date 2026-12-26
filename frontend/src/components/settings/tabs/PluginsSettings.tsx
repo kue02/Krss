@@ -944,6 +944,9 @@ export function PluginsSettings() {
           .filter((entry) => !entry.unknown)
           .map((entry) => entry.value),
         hosts: pending.grants.hostEntries.map((entry) => entry.value),
+        replaces: (pending.grants.replaceEntries ?? [])
+          .filter((entry) => !entry.unknown)
+          .map((entry) => entry.value),
       });
       await setEnabled(pending.pluginId, true);
       setGrantsEpoch((epoch) => epoch + 1);
@@ -1589,6 +1592,30 @@ export function PluginsSettings() {
                                   {entry.value}
                                 </code>
                               )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {(pendingConsent.grants.replaceEntries ?? []).length > 0 && (
+                      <div>
+                        <div className="mb-1.5 text-xs font-medium text-foreground">
+                          {t("plugin_grants.replaces")}
+                        </div>
+                        <ul className="space-y-1">
+                          {(pendingConsent.grants.replaceEntries ?? []).map((entry) => (
+                            <li
+                              key={entry.value}
+                              className="flex items-baseline justify-between gap-2"
+                            >
+                              <span className="text-foreground">
+                                {entry.unknown
+                                  ? t("plugin_grants.unknown")
+                                  : t(`plugin_grants.replace_${entry.value}`)}
+                              </span>
+                              <code className="text-[11px] text-muted-foreground">
+                                {entry.value}
+                              </code>
                             </li>
                           ))}
                         </ul>

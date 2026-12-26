@@ -75,6 +75,36 @@ PUT /settings  →  {"values": {"token": "abc"}}
 
 `/settings` 这条 RPC 返回的是**原始值**；把敏感字段换成 `***` 是宿主（后端 service 层）在返回给前端时做的，不在这条协议里。
 
+## 插件自有数据（回调宿主）
+
+插件进程通过 `KRSS_PLUGIN_API` 基址回调宿主读写自己的键值；注入的 token 只放行 `/api/plugins/<自己>/data/*`，别人的 collection 连路径都拼不出来。
+
+| 方法 | 路径 | 作用 |
+| --- | --- | --- |
+| GET | `/api/plugins/:id/data/:collection?entryId=&prefix=&limit=` | 列该 collection 的键值（`?prefix=` 前缀过滤，`?limit=` 缺省 200、上限 1000） |
+| GET | `/api/plugins/:id/data/:collection/:key?entryId=` | 读单个键 |
+| PUT | `/api/plugins/:id/data/:collection/:key?entryId=` | 写 / 覆盖一个键 |
+| DELETE | `/api/plugins/:id/data/:collection/:key?entryId=` | 删单个键（不存在算成功） |
+| DELETE | `/api/plugins/:id/data/:collection?entryId=` | 删整个 collection（只清当前作用域） |
+
+- `entryId` 缺省 / 0 = 插件级作用域；非 0 = 条目级作用域。条目之间数据隔离：列、删 collection、删键都只作用于当前条目，条目 A 读不到条目 B 写的键；不带 `entryId` 的旧调用行为零变化。非数字 / 负数回 400。
+- 响应：读单键 `{"key": "...", "value": "..."}`；列键值 `{"values": {"k": "v"}}`；写 / 删成功 200 / 204。
+- 停用插件 409，未知插件 404；值 ≤ 256KB，键 ≤ 200 字节，每插件键数有配额。
+
+## 授权对照（前端 ↔ 宿主）
+
+`GET /api/plugins/:id/grants` 返回一个插件的「声明 vs 已授权」对照；`PUT /api/plugins/:id/grants` 整份替换授权。形状向后兼容：旧客户端忽略新增字段，旧请求体只带 `capabilities` / `hosts` 也能跑。
+
+GET 200 字段：既有 `declared` / `granted` / `hostsDeclared` / `hostsGranted` / `unknownCapabilities` / `sources`；新增：
+
+- `replacesDeclared`：声明的已知可替换设施（申请，未授权不生效）。
+- `replacesGranted`：已授权的可替换设施。
+- `unknownReplaces`：声明里不在宿主词表内的词（面板标未知、禁授权）。
+- `replacesConflicts`：可替换设施目标 → 声明它的插件 id 列表（含本插件）；同一目标被多个插件声明时前端标冲突。
+- `sources` 的 key 除 `capability:<词>`、`host:<域名>` 外，新增 `replace:<目标>`。
+
+PUT body：`{"capabilities": [], "hosts": [], "replaces": []}`。只能给 manifest 声明过的项，越出声明（含未知 / 未声明的 replace 目标）后端 400；内置插件不接受逐条授权（409）。`replaces` 即授权 `core.readability` 这类替换设施；**未授权的 replaces 不接管任何设施**，未声明 replaces 的既有插件行为不变。
+
 ## 动作
 
 `POST /actions/<id>/execute`

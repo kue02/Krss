@@ -83,7 +83,7 @@ func newPermTrimFixture(t *testing.T, plugins ...*permTrimPlugin) *permTrimFixtu
 // 保存授权自己也要 List（读当前授权 + 回读结果），所以顺手把计数归零。
 func (f *permTrimFixture) grant(t *testing.T, pluginID string, capabilities ...string) {
 	t.Helper()
-	_, err := f.grants.SetPluginGrants(context.Background(), pluginID, capabilities, nil, "user")
+	_, err := f.grants.SetPluginGrants(context.Background(), pluginID, capabilities, nil, nil, "user")
 	require.NoError(t, err)
 	f.repo.listCalls = 0
 }

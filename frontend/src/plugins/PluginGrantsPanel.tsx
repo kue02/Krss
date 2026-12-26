@@ -15,6 +15,7 @@ import { refreshPluginAreas } from "./useAreas";
 import {
   describePluginPermission,
   emptyGrants,
+  toGrantsInput,
   type GrantEntry,
   type PluginGrants,
 } from "./grants";
@@ -52,21 +53,20 @@ export function PluginGrantsPanel({ pluginId }: { pluginId: string }) {
   if (failed) return null;
   if (!loaded) return null;
 
-  const total = grants.capabilityEntries.length + grants.hostEntries.length;
+  const capabilityEntries = grants.capabilityEntries ?? [];
+  const hostEntries = grants.hostEntries ?? [];
+  const replaceEntries = grants.replaceEntries ?? [];
+  const allEntries = [...capabilityEntries, ...hostEntries, ...replaceEntries];
+  const total = allEntries.length;
   // 内置插件不逐条授权，声明即视为已授予（与开关禁用态一致）。
   const grantedCount = grants.builtin
     ? total
-    : [...grants.capabilityEntries, ...grants.hostEntries].filter((row) => row.granted).length;
+    : allEntries.filter((row) => row.granted).length;
 
   const persist = async (old: PluginGrants, next: PluginGrants) => {
     setSaving(true);
     try {
-      const saved = await savePluginGrants(pluginId, {
-        capabilities: next.capabilityEntries
-          .filter((row) => row.granted && !row.unknown)
-          .map((row) => row.value),
-        hosts: next.hostEntries.filter((row) => row.granted).map((row) => row.value),
-      });
+      const saved = await savePluginGrants(pluginId, toGrantsInput(next));
       setGrants(saved);
       // 授权变了 ⇒ 贡献级 requirePermissions 的下发结果也变了：重新拉一次 areas 贡献表
       // （必须走 useAreas 的 refreshPluginAreas，才会更新模块级缓存并通知各挂点）。
@@ -82,7 +82,7 @@ export function PluginGrantsPanel({ pluginId }: { pluginId: string }) {
     }
   };
 
-  const toggleEntry = (kind: "capability" | "host", value: string) => {
+  const toggleEntry = (kind: "capability" | "host" | "replace", value: string) => {
     if (grants.builtin || saving) return;
     const patch = (rows: GrantEntry[]): GrantEntry[] =>
       rows.map((row) =>
@@ -92,8 +92,10 @@ export function PluginGrantsPanel({ pluginId }: { pluginId: string }) {
     const next: PluginGrants = {
       ...grants,
       capabilityEntries:
-        kind === "capability" ? patch(grants.capabilityEntries) : grants.capabilityEntries,
-      hostEntries: kind === "host" ? patch(grants.hostEntries) : grants.hostEntries,
+        kind === "capability" ? patch(capabilityEntries) : capabilityEntries,
+      hostEntries: kind === "host" ? patch(hostEntries) : hostEntries,
+      replaceEntries:
+        kind === "replace" ? patch(replaceEntries) : replaceEntries,
     };
     void persist(old, next);
   };
@@ -103,20 +105,28 @@ export function PluginGrantsPanel({ pluginId }: { pluginId: string }) {
     return describePluginPermission(entry.value, entry.description, lang, t);
   };
 
-  const renderRow = (kind: "capability" | "host", entry: GrantEntry) => {
+  const renderRow = (kind: "capability" | "host" | "replace", entry: GrantEntry) => {
     const disabled = grants.builtin || entry.unknown;
     const sourceLabel = entry.source ? t(`plugin_grants.source.${entry.source}`) : t("plugin_grants.ungranted");
     const isHost = kind === "host";
+    const isReplace = kind === "replace";
     const isWildcard = isHost && entry.value === "*";
     // 能力词：人话说明为主、原始词为次级小字；域名：直接显示域名（通配 * 换成说明 + 星号），不重复渲染两遍。
+    // 替换设施：人话说明 + 设施词次级小字；同一目标被多个插件声明时附一句冲突提示。
     const label = entry.unknown
       ? t("plugin_grants.unknown")
       : isHost
         ? isWildcard
           ? t("plugin_grants.wildcard_host")
           : entry.value
-        : describe(entry);
+        : isReplace
+          ? t(`plugin_grants.replace_${entry.value}`)
+          : describe(entry);
     const showCode = !isHost || isWildcard;
+    const conflictOthers = (grants.replacesConflicts ?? {})[entry.value] ?? [];
+    const conflictOthersFiltered = conflictOthers.filter(
+      (id) => id !== grants.pluginId,
+    );
     return (
       <div
         key={`${kind}:${entry.value}`}
@@ -152,6 +162,15 @@ export function PluginGrantsPanel({ pluginId }: { pluginId: string }) {
           onChange={() => toggleEntry(kind, entry.value)}
           aria-label={label}
         />
+        {isReplace && conflictOthersFiltered.length > 0 && (
+          <span
+            data-slot="plugin-replace-conflict"
+            className="shrink-0 text-[10.5px] text-warning"
+            title={conflictOthersFiltered.join(", ")}
+          >
+            {t("plugin_grants.replace_conflict", { count: conflictOthersFiltered.length + 1 })}
+          </span>
+        )}
       </div>
     );
   };
@@ -185,23 +204,33 @@ export function PluginGrantsPanel({ pluginId }: { pluginId: string }) {
               <p className="text-xs text-muted-foreground">{t("plugin_grants.empty")}</p>
             ) : (
               <div className="space-y-2">
-                {grants.capabilityEntries.length > 0 && (
+                {capabilityEntries.length > 0 && (
                   <section>
                     <h4 className="mb-1 text-[10.5px] font-medium text-muted-foreground">
                       {t("plugin_grants.capabilities")}
                     </h4>
                     <div className="space-y-0.5">
-                      {grants.capabilityEntries.map((entry) => renderRow("capability", entry))}
+                      {capabilityEntries.map((entry) => renderRow("capability", entry))}
                     </div>
                   </section>
                 )}
-                {grants.hostEntries.length > 0 && (
+                {hostEntries.length > 0 && (
                   <section>
                     <h4 className="mb-1 text-[10.5px] font-medium text-muted-foreground">
                       {t("plugin_grants.hosts")}
                     </h4>
                     <div className="max-h-40 space-y-0.5 overflow-y-auto">
-                      {grants.hostEntries.map((entry) => renderRow("host", entry))}
+                      {hostEntries.map((entry) => renderRow("host", entry))}
+                    </div>
+                  </section>
+                )}
+                {replaceEntries.length > 0 && (
+                  <section>
+                    <h4 className="mb-1 text-[10.5px] font-medium text-muted-foreground">
+                      {t("plugin_grants.replaces")}
+                    </h4>
+                    <div className="space-y-0.5">
+                      {replaceEntries.map((entry) => renderRow("replace", entry))}
                     </div>
                   </section>
                 )}
