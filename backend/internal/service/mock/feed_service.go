@@ -280,6 +280,20 @@ func (mr *MockFeedServiceMockRecorder) UpdateURL(ctx, id, feedURL any) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateURL", reflect.TypeOf((*MockFeedService)(nil).UpdateURL), ctx, id, feedURL)
 }
 
+// WithPipeline mocks base method.
+func (m *MockFeedService) WithPipeline(runner *service.PipelineRunner) service.FeedService {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithPipeline", runner)
+	ret0, _ := ret[0].(service.FeedService)
+	return ret0
+}
+
+// WithPipeline indicates an expected call of WithPipeline.
+func (mr *MockFeedServiceMockRecorder) WithPipeline(runner any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithPipeline", reflect.TypeOf((*MockFeedService)(nil).WithPipeline), runner)
+}
+
 // WithQualityAutoScorer mocks base method.
 func (m *MockFeedService) WithQualityAutoScorer(scorer service.QualityAutoScorer) service.FeedService {
 	m.ctrl.T.Helper()

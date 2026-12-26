@@ -19,6 +19,7 @@ import (
 	"github.com/mmcdole/gofeed"
 
 	"github.com/kue02/krss/sdk/model"
+	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/config"
 	"krss/backend/internal/hashutil"
 	"krss/backend/internal/repository"
@@ -69,6 +70,8 @@ type FeedService interface {
 	WithQualityAutoScorer(scorer QualityAutoScorer) FeedService
 	// WithReadingDecisionScorer 装上「入库后阅读判定」器（阅读判定层 v1 §1.3）。
 	WithReadingDecisionScorer(scorer ReadingDecisionScorer) FeedService
+	// WithPipeline 装上流水线编排器（P4-5）。
+	WithPipeline(runner *PipelineRunner) FeedService
 }
 
 type FeedPreview struct {
@@ -138,6 +141,8 @@ type feedService struct {
 	qualityScorer QualityAutoScorer
 	// decisionScorer 阅读判定层 v1：入库后对新条目异步阅读判定。可选依赖 —— nil = 不判定。
 	decisionScorer ReadingDecisionScorer
+	// pipeline P4-5：入库前流水线编排器（entry.enrich / entry.classify）。可选依赖 —— nil = 不跑。
+	pipeline *PipelineRunner
 }
 
 // NewFeedService 建订阅服务。mcpService 是可选依赖（变参，16 批加进来）——
@@ -162,6 +167,22 @@ func (s *feedService) WithQualityAutoScorer(scorer QualityAutoScorer) FeedServic
 func (s *feedService) WithReadingDecisionScorer(scorer ReadingDecisionScorer) FeedService {
 	s.decisionScorer = scorer
 	return s
+}
+
+// WithPipeline 装上流水线编排器（P4-5：入库前 enrich / classify 阶段）。builder 同 WithQualityAutoScorer。
+func (s *feedService) WithPipeline(runner *PipelineRunner) FeedService {
+	s.pipeline = runner
+	return s
+}
+
+// runIngestPipeline 入库前跑 enrich / classify 流水线阶段（P4-5）。插件失败 / panic 由编排器隔离。
+func (s *feedService) runIngestPipeline(ctx context.Context, feed model.Feed, entry model.Entry) model.Entry {
+	if s.pipeline == nil {
+		return entry
+	}
+	entry = s.pipeline.RunEntry(ctx, plugin.StageEntryEnrich, feed, entry)
+	entry = s.pipeline.RunEntry(ctx, plugin.StageEntryClassify, feed, entry)
+	return entry
 }
 
 func (s *feedService) Add(ctx context.Context, feedURL string, folderID *int64, titleOverride string, feedType string, isR18 bool) (model.Feed, error) {
@@ -258,6 +279,7 @@ func (s *feedService) Add(ctx context.Context, feedURL string, folderID *int64, 
 		if entry.URL == nil || *entry.URL == "" {
 			continue
 		}
+		entry = s.runIngestPipeline(ctx, created, entry)
 		written, err := s.entries.CreateOrUpdateSkippingTombstones(ctx, entry)
 		if err != nil {
 			logger.Warn("entry create failed", "module", "service", "action", "create", "resource", "entry", "result", "failed", "feed_id", created.ID, "feed_title", created.Title, "host", network.ExtractHost(*entry.URL), "error", err)
@@ -379,6 +401,7 @@ func (s *feedService) AddMCP(ctx context.Context, input MCPFeedAddInput) (model.
 		if entry.URL == nil || *entry.URL == "" {
 			continue
 		}
+		entry = s.runIngestPipeline(ctx, created, entry)
 		written, err := s.entries.CreateOrUpdateSkippingTombstones(ctx, entry)
 		if err != nil {
 			logger.Warn("entry create failed", "module", "service", "action", "create", "resource", "entry", "result", "failed", "feed_id", created.ID, "error", err)
