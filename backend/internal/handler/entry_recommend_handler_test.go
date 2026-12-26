@@ -511,3 +511,59 @@ func TestEntryHandler_Count_RecommendedStarredOnlyUsesPlainStarredCount(t *testi
 	require.Nil(t, got.ContentType)
 	require.Zero(t, recommend.countCalls, "starredOnly 不应误走推荐计数分支")
 }
+
+// starredOnly 不能绕过 contentType 非法校验（审查 P2-6 / P3-6）。
+func TestEntryHandler_List_StarredOnlyStillRejectsInvalidContentType(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockService := mock.NewMockEntryService(ctrl)
+	h := handler.NewEntryHandlerHelper(mockService, nil)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodGet, "/entries?contentType=bogus&starredOnly=true", nil)
+	c, rec := newTestContext(e, req)
+	require.NoError(t, h.List(c))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestEntryHandler_Count_StarredOnlyStillRejectsInvalidContentType(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockService := mock.NewMockEntryService(ctrl)
+	h := handler.NewEntryHandlerHelper(mockService, nil)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodGet, "/entries/count?contentType=bogus&starredOnly=true", nil)
+	c, rec := newTestContext(e, req)
+	require.NoError(t, h.Count(c))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+// contentType 前后带空格时，推荐判定与普通分支口径一致（统一 TrimSpace，审查 P3-6）。
+func TestEntryHandler_List_RecommendedTrimmedStarredOnlyUsesPlainList(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	mockService := mock.NewMockEntryService(ctrl)
+	recommend := &fakeRecommendService{result: &service.RecommendResult{
+		Entries: []model.Entry{{ID: 1, FeedID: 1}},
+		Reasons: map[int64][]service.RecommendReason{},
+	}}
+	h := handler.NewEntryHandlerHelper(mockService, nil).WithRecommend(recommend)
+
+	var got service.EntryListParams
+	mockService.EXPECT().List(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, params service.EntryListParams) ([]model.Entry, error) {
+			got = params
+			return nil, nil
+		},
+	)
+
+	e := newTestEcho()
+	req := newJSONRequest(http.MethodGet, "/entries?contentType=%20recommended%20&starredOnly=true", nil)
+	c, rec := newTestContext(e, req)
+	require.NoError(t, h.List(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.True(t, got.StarredOnly)
+	require.Nil(t, got.ContentType)
+	require.Zero(t, recommend.listCalls)
+}

@@ -28,7 +28,13 @@ vi.mock("@/hooks/useUISettings", () => ({
   getUISettings: () => ({}),
 }));
 
-import { selectionToParams, useSelection } from "./useSelection";
+import {
+  buildMarkAllReadParams,
+  createStarredReturnSnapshot,
+  resolveStarredRestoreTarget,
+  selectionToParams,
+  useSelection,
+} from "./useSelection";
 
 function wrapper({ children }: { children: ReactNode }) {
   const client = new QueryClient({
@@ -267,5 +273,115 @@ describe("离开收藏 / 星标视图后未读档位回归", () => {
     const url = mocks.navigate.mock.calls[0]?.[0] as string;
     expect(url).toContain("/favorites");
     expect(url).toContain("unread=false");
+  });
+});
+
+
+describe("星标入口返回记忆（审查 P3-1）", () => {
+  it("记住进入前的内容类型，星标页里切换了类型也能原样回去", () => {
+    const snapshot = createStarredReturnSnapshot(
+      { type: "feed", feedId: "f1" },
+      "article",
+    );
+    expect(resolveStarredRestoreTarget(snapshot, "video")).toEqual({
+      action: "feed",
+      feedId: "f1",
+      contentType: "article",
+    });
+  });
+
+  it("文件夹 / 收藏 / 全部 / 无记忆兜底各自回正确目标", () => {
+    expect(
+      resolveStarredRestoreTarget(
+        createStarredReturnSnapshot({ type: "folder", folderId: "d1" }, "social"),
+        "video",
+      ),
+    ).toEqual({ action: "folder", folderId: "d1", contentType: "social" });
+    expect(
+      resolveStarredRestoreTarget(
+        createStarredReturnSnapshot({ type: "favorites" }, "article"),
+        "video",
+      ),
+    ).toEqual({ action: "favorites" });
+    expect(
+      resolveStarredRestoreTarget(
+        createStarredReturnSnapshot({ type: "all" }, "notification"),
+        "video",
+      ),
+    ).toEqual({ action: "all", contentType: "notification" });
+    expect(resolveStarredRestoreTarget(null, "podcast")).toEqual({
+      action: "all",
+      contentType: "podcast",
+    });
+  });
+});
+
+describe("全部标为已读请求体与列表同口径（审查 P1-1 / P2-5）", () => {
+  const emptyStore = { viewId: null, scopeKey: null, mutedOnly: false };
+
+  it("星标「只当前视图」：带 starredOnly + contentType，不误标普通未读", () => {
+    expect(
+      buildMarkAllReadParams(
+        { type: "starred", viewOnly: true },
+        "article",
+        emptyStore,
+      ),
+    ).toEqual({ starredOnly: true, contentType: "article" });
+  });
+
+  it("星标「全部星标」：只带 starredOnly，不带类型", () => {
+    expect(
+      buildMarkAllReadParams(
+        { type: "starred", viewOnly: false },
+        "recommended",
+        emptyStore,
+      ),
+    ).toEqual({ starredOnly: true });
+  });
+
+  it("保存筛选视图：当前作用域匹配时带 viewId，切换类型后不带", () => {
+    expect(
+      buildMarkAllReadParams({ type: "all" }, "article", {
+        viewId: "42",
+        scopeKey: "all:article",
+        mutedOnly: false,
+      }),
+    ).toEqual({ contentType: "article", viewId: "42" });
+    expect(
+      buildMarkAllReadParams({ type: "all" }, "social", {
+        viewId: "42",
+        scopeKey: "all:article",
+        mutedOnly: false,
+      }),
+    ).toEqual({ contentType: "social" });
+  });
+
+  it("已静音回看：只带 mutedOnly，不带 contentType，也不叠加 viewId", () => {
+    expect(
+      buildMarkAllReadParams({ type: "all" }, "article", {
+        viewId: "42",
+        scopeKey: "all:article",
+        mutedOnly: true,
+      }),
+    ).toEqual({ mutedOnly: true });
+  });
+
+  it("视频/图片/播客列表不读已静音 store：星标/全部仍按列表自身口径", () => {
+    expect(
+      buildMarkAllReadParams({ type: "all" }, "video", {
+        viewId: "42",
+        scopeKey: "all:video",
+        mutedOnly: true,
+      }),
+    ).toEqual({ contentType: "video" });
+  });
+
+  it("普通订阅 / 文件夹照旧", () => {
+    expect(
+      buildMarkAllReadParams({ type: "feed", feedId: "f1" }, "article", emptyStore),
+    ).toEqual({ feedId: "f1" });
+    expect(
+      buildMarkAllReadParams({ type: "folder", folderId: "d1" }, "article", emptyStore),
+    ).toEqual({ folderId: "d1", contentType: "article" });
   });
 });

@@ -9,6 +9,7 @@ import {
 import { useTranslation } from "react-i18next";
 import {
   useEntriesInfinite,
+  useEntryCount,
   useMarkManyAsRead,
   useUnreadCounts,
 } from "@/hooks/useEntries";
@@ -17,6 +18,7 @@ import { useFolders } from "@/hooks/useFolders";
 import { selectionToParams, type SelectionType } from "@/hooks/useSelection";
 import { useScrollToTop } from "@/hooks/useScrollToTop";
 import { flattenUniqueEntries } from "@/lib/entry-pagination";
+import { computeFolderSubtreeUnread } from "@/lib/folder-tree";
 import { cn } from "@/lib/utils";
 import { EntryListHeader } from "@/components/entry-list/EntryListHeader";
 import { MobileDocumentHeader } from "@/components/layout/MobileDocumentHeader";
@@ -114,7 +116,20 @@ export function VideoGrid({
     useViewRefresh(selection, contentType);
   const { data: unreadCounts } = useUnreadCounts();
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
-    useEntriesInfinite({ ...params, unreadOnly });
+    useEntriesInfinite({
+      ...params,
+      unreadOnly,
+      ...(selection.type === "starred" ? { includeMuted: true } : {}),
+    });
+  // 星标视图的未读数单独用 count 接口按当前星标列表口径取（不能拿订阅未读之和）
+  const { data: starredUnreadCountData } = useEntryCount(
+    {
+      ...params,
+      unreadOnly: true,
+      ...(selection.type === "starred" ? { includeMuted: true } : {}),
+    },
+    isActive && selection.type === "starred",
+  );
   const { mutate: markManyAsRead } = useMarkManyAsRead();
 
   // 视频布局（issue #11）：每行几列（自动/2–6），可在「外观 → 按视图设置 → 视频」里调
@@ -236,18 +251,26 @@ export function VideoGrid({
       case "feed":
         return counts[selection.feedId] ?? 0;
       case "folder":
-        return feeds
-          .filter(
-            (feed) =>
-              feed.folderId === selection.folderId && feed.type === contentType,
-          )
-          .reduce((sum, feed) => sum + (counts[feed.id] ?? 0), 0);
+        return computeFolderSubtreeUnread(
+          folders,
+          feeds,
+          counts,
+          selection.folderId,
+          contentType,
+        );
       case "starred":
-        return 0;
+        return starredUnreadCountData?.count ?? 0;
       case "favorites":
         return 0;
     }
-  }, [unreadCounts, selection, feeds, contentType]);
+  }, [
+    unreadCounts,
+    selection,
+    feeds,
+    folders,
+    contentType,
+    starredUnreadCountData,
+  ]);
 
   // 触底加载下一页：统一走 scrollSurface（元素滚动 / 文档滚动都适用）。
   const handleScroll = useCallback(() => {

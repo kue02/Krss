@@ -335,6 +335,12 @@ export interface MarkAllReadParams {
   feedId?: string;
   folderId?: string;
   contentType?: ListViewType;
+  /** 保存筛选视图：与列表同口径只标该视图命中的未读 */
+  viewId?: string;
+  /** 星标视图：只标星标未读（不把同内容类型普通未读一起标掉） */
+  starredOnly?: boolean;
+  /** 已静音回看视图：只标被规则静音的未读 */
+  mutedOnly?: boolean;
 }
 
 export interface ApiErrorResponse {

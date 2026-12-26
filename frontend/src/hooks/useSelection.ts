@@ -4,7 +4,7 @@ import { useLocation, useSearch } from "wouter";
 import { parseRoute, buildPath } from "@/lib/router";
 import { useUISettingKey, setUISetting } from "@/hooks/useUISettings";
 import { getEntry } from "@/api";
-import type { ListViewType } from "@/types/api";
+import type { ListViewType, MarkAllReadParams } from "@/types/api";
 
 export type SelectionType =
   | { type: "all" }
@@ -14,6 +14,93 @@ export type SelectionType =
   | { type: "starred"; viewOnly?: boolean }
   // favorites = 收藏视图（外部平台「我的收藏」聚合，没有已读状态）
   | { type: "favorites" };
+
+/** 进入星标视图前记下的位置（视图 + 内容类型），退出星标时原样回去（审查 P3-1）。 */
+export interface StarredReturnSnapshot {
+  selection: SelectionType;
+  contentType: ListViewType;
+}
+
+export type StarredRestoreTarget =
+  | { action: "all"; contentType: ListViewType }
+  | { action: "feed"; feedId: string; contentType: ListViewType }
+  | { action: "folder"; folderId: string; contentType: ListViewType }
+  | { action: "favorites" };
+
+export function createStarredReturnSnapshot(
+  selection: SelectionType,
+  contentType: ListViewType,
+): StarredReturnSnapshot {
+  return { selection, contentType };
+}
+
+export function resolveStarredRestoreTarget(
+  previous: StarredReturnSnapshot | null,
+  fallbackContentType: ListViewType,
+): StarredRestoreTarget {
+  if (!previous) return { action: "all", contentType: fallbackContentType };
+  switch (previous.selection.type) {
+    case "feed":
+      return {
+        action: "feed",
+        feedId: previous.selection.feedId,
+        contentType: previous.contentType,
+      };
+    case "folder":
+      return {
+        action: "folder",
+        folderId: previous.selection.folderId,
+        contentType: previous.contentType,
+      };
+    case "favorites":
+      return { action: "favorites" };
+    default:
+      return { action: "all", contentType: previous.contentType };
+  }
+}
+
+/** 这些内容类型由独立列表组件渲染，不读取「保存筛选视图 / 已静音」store。 */
+const CONTENT_TYPES_WITHOUT_FILTER_STORE = new Set<ListViewType>([
+  "picture",
+  "video",
+  "podcast",
+]);
+
+/**
+ * 「全部标为已读」请求体：与当前列表实际展示的范围严格同口径（审查 P1-1 / P2-5）。
+ * - 星标视图：带 starredOnly（+「只当前视图」时的 contentType），只标星标未读；
+ * - 已静音回看：只标 mutedOnly；
+ * - 保存筛选视图：带 viewId（仅当作用域仍是该视图创建时的 `all:<contentType>`）；
+ * - 其余照旧走订阅 / 文件夹 / 内容类型。
+ */
+export function buildMarkAllReadParams(
+  selection: SelectionType,
+  contentType: ListViewType,
+  store: { viewId: string | null; scopeKey: string | null; mutedOnly: boolean },
+): MarkAllReadParams {
+  const usesFilterStore = !CONTENT_TYPES_WITHOUT_FILTER_STORE.has(contentType);
+  const useMuted =
+    usesFilterStore &&
+    store.mutedOnly &&
+    selection.type !== "starred" &&
+    selection.type !== "favorites";
+  const viewId =
+    usesFilterStore &&
+    !useMuted &&
+    selection.type === "all" &&
+    store.viewId &&
+    store.scopeKey === `all:${contentType}`
+      ? store.viewId
+      : undefined;
+  const base = selectionToParams(
+    selection,
+    useMuted ? undefined : contentType,
+  );
+  const params: MarkAllReadParams = { ...base };
+  if (viewId) params.viewId = viewId;
+  if (useMuted) params.mutedOnly = true;
+  return params;
+}
 
 interface NavigateOptions {
   replace?: boolean;

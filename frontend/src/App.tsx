@@ -89,9 +89,12 @@ import {
 } from "@/stores/shortcuts-store";
 import {
   useSelection,
-  selectionToParams,
-  type SelectionType,
+  createStarredReturnSnapshot,
+  resolveStarredRestoreTarget,
+  buildMarkAllReadParams,
+  type StarredReturnSnapshot,
 } from "@/hooks/useSelection";
+import { useFilterViewStore } from "@/stores/filter-view-store";
 import { useFavoriteCount } from "@/hooks/useFavorites";
 import { useMarkAllAsRead, useEntry } from "@/hooks/useEntries";
 import { useMobileLayout } from "@/hooks/useMobileLayout";
@@ -478,18 +481,21 @@ function AuthenticatedApp() {
    * 第二栏顶栏的星标切换：进入星标视图前记住当前视图，再点一下原路回去。
    * 侧栏点「星标」也走同一份记忆，保证从哪边进都能原路退出；没记到就回到当前内容类型的「全部」。
    */
-  const starredReturnRef = useRef<SelectionType | null>(null);
+  const starredReturnRef = useRef<StarredReturnSnapshot | null>(null);
   const restoreBeforeStarred = useCallback(() => {
-    const previous = starredReturnRef.current;
+    const target = resolveStarredRestoreTarget(
+      starredReturnRef.current,
+      contentType,
+    );
     starredReturnRef.current = null;
-    if (previous?.type === "feed") {
-      selectFeed(previous.feedId, { replace: true });
-    } else if (previous?.type === "folder") {
-      selectFolder(previous.folderId, { replace: true }, contentType);
-    } else if (previous?.type === "favorites") {
+    if (target.action === "feed") {
+      selectFeed(target.feedId, { replace: true }, target.contentType);
+    } else if (target.action === "folder") {
+      selectFolder(target.folderId, { replace: true }, target.contentType);
+    } else if (target.action === "favorites") {
       selectFavorites({ replace: true });
     } else {
-      selectAll(contentType, { replace: true });
+      selectAll(target.contentType, { replace: true });
     }
   }, [selectAll, selectFeed, selectFolder, selectFavorites, contentType]);
 
@@ -499,22 +505,29 @@ function AuthenticatedApp() {
    */
   const handleSelectStarred = useCallback(() => {
     if (selection.type !== "starred") {
-      starredReturnRef.current = selection;
+      starredReturnRef.current = createStarredReturnSnapshot(
+        selection,
+        contentType,
+      );
     }
     closeSidebar();
     selectStarred({ replace: true }, true);
-  }, [selectStarred, closeSidebar, selection]);
+  }, [selectStarred, closeSidebar, selection, contentType]);
 
   const handleToggleStarred = useCallback(() => {
     if (selection.type === "starred") {
       restoreBeforeStarred();
       return;
     }
-    starredReturnRef.current = selection;
+    starredReturnRef.current = createStarredReturnSnapshot(
+      selection,
+      contentType,
+    );
     closeSidebar();
     selectStarred({ replace: true }, true);
   }, [
     selection,
+    contentType,
     restoreBeforeStarred,
     selectStarred,
     closeSidebar,
@@ -545,7 +558,14 @@ function AuthenticatedApp() {
   }, [navigate, contentType]);
 
   const handleMarkAllRead = useCallback(() => {
-    markAllAsRead(selectionToParams(selection, contentType));
+    const store = useFilterViewStore.getState();
+    markAllAsRead(
+      buildMarkAllReadParams(selection, contentType, {
+        viewId: store.viewId,
+        scopeKey: store.scopeKey,
+        mutedOnly: store.mutedOnly,
+      }),
+    );
   }, [markAllAsRead, selection, contentType]);
 
   const handleSelectAll = useCallback(
