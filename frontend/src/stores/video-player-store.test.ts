@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { queryClient } from "@/lib/queryClient";
 import {
   buildVideoSession,
   isMiniSupportedKind,
@@ -338,6 +339,18 @@ describe("视频小窗 store 状态机", () => {
     expect(state.session).toBeNull();
     expect(state.floating).toBe(false);
     expect(state.manual).toBe(false);
+  });
+
+  it("播完自动标已读后失效未读数与推荐计数缓存（issue #19）", () => {
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    useVideoPlayerStore.getState().attachDetail(makeSession(), "video");
+    useVideoPlayerStore.getState().reportEnded();
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["unreadCounts"] });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["entries", "count"],
+    });
+    invalidateSpy.mockRestore();
+    useVideoPlayerStore.getState().close();
   });
 
   it("close 清空会话并停止接管", () => {
