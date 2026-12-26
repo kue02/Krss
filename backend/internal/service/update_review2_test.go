@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -565,5 +566,127 @@ func TestUpdateService_GitHubManifestAPISource_LimitedPersistsCooldown(t *testin
 		require.ErrorIs(t, err, service.ErrUpdateRateLimited, "status %d", status)
 		require.Equal(t, int32(1), atomic.LoadInt32(&tr.listHits), "API origin 冷却期不得再打 API 列表")
 		require.Equal(t, int32(1), atomic.LoadInt32(&tr.assetHits), "API origin 冷却期不得再打资产接口")
+	}
+}
+
+// ── #5/#6：同 host 异 scheme/异端口不写持久冷却；显式默认端口（:443/:80）与省略端口归为同 origin ──
+
+// stubOriginTransport 按请求路径本地应答：列表端点 200（资产无 id，manifest 回退到
+// browser_download_url 指向的自定义地址），manifest 地址回限定状态；不向真实地址出网。
+type stubOriginTransport struct {
+	listHits     int32
+	manifestHits int32
+	status       int
+	manifestURL  string
+}
+
+func (t *stubOriginTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	switch {
+	case strings.HasSuffix(req.URL.Path, "/releases"):
+		atomic.AddInt32(&t.listHits, 1)
+		list := `[
+			{"tag_name":"v1.4.8-dev.46+def5678","name":"1.4.8-dev.46","prerelease":true,"draft":false,
+			 "html_url":"https://github.com/kue02/Krss/releases/tag/v1.4.8-dev.46+def5678",
+			 "published_at":"2026-12-26T03:00:00Z",
+			 "assets":[{"name":"manifest.json","browser_download_url":"` + t.manifestURL + `","size":128}]}
+		]`
+		resp := stubReviewResponse(http.StatusOK, []byte(list))
+		resp.Request = req
+		return resp, nil
+	case strings.Contains(req.URL.Path, "manifest.json"):
+		atomic.AddInt32(&t.manifestHits, 1)
+		resp := stubReviewResponse(t.status, []byte(`{"message":"origin limited"}`))
+		resp.Request = req
+		return resp, nil
+	}
+	resp := stubReviewResponse(http.StatusNotFound, nil)
+	resp.Request = req
+	return resp, nil
+}
+
+// TestUpdateService_ManifestOriginCooldown：按 origin（scheme + hostname + 归一化端口）判定是否写
+// 持久冷却。同 host 异 scheme/异端口属异 origin，限流只走 30s 短缓存、重启后必须重试 API 列表；
+// 显式默认端口（https:443 / http:80）与省略端口归一为同 origin，限流写持久冷却、冷却期 0 出网。
+func TestUpdateService_ManifestOriginCooldown(t *testing.T) {
+	manifestPath := "/kue02/Krss/releases/download/v1.4.8-dev.46+def5678/manifest.json"
+	cases := []struct {
+		name        string
+		apiBase     string
+		manifestURL string
+		persist     bool
+	}{
+		{
+			name:        "same host different port does not persist",
+			apiBase:     "https://api.github.com",
+			manifestURL: "https://api.github.com:8443" + manifestPath,
+			persist:     false,
+		},
+		{
+			name:        "same host different scheme does not persist",
+			apiBase:     "http://api.github.com",
+			manifestURL: "https://api.github.com" + manifestPath,
+			persist:     false,
+		},
+		{
+			name:        "https explicit 443 equals omitted port",
+			apiBase:     "https://api.github.com:443",
+			manifestURL: "https://api.github.com" + manifestPath,
+			persist:     true,
+		},
+		{
+			name:        "https omitted port equals explicit 443",
+			apiBase:     "https://api.github.com",
+			manifestURL: "https://api.github.com:443" + manifestPath,
+			persist:     true,
+		},
+		{
+			name:        "http explicit 80 equals omitted port",
+			apiBase:     "http://api.github.com:80",
+			manifestURL: "http://api.github.com" + manifestPath,
+			persist:     true,
+		},
+	}
+
+	for _, status := range []int{http.StatusForbidden, http.StatusTooManyRequests} {
+		for _, tc := range cases {
+			t.Run(fmt.Sprintf("%s/status=%d", tc.name, status), func(t *testing.T) {
+				dataDir := t.TempDir()
+				tr := &stubOriginTransport{status: status, manifestURL: tc.manifestURL}
+
+				settings := newSettingsRepoStub()
+				require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+
+				newSvc := func() service.UpdateService {
+					return service.NewUpdateService(
+						network.NewClientFactoryForTest(&http.Client{Transport: tr}),
+						service.WithUpdateAPIBase(tc.apiBase),
+						service.WithUpdateNonAPIEnabled(false),
+						service.WithUpdateDataDir(dataDir),
+						service.WithUpdateSettingsRepo(settings),
+						service.WithUpdateMode("managed"),
+						service.WithUpdateArch(runtime.GOARCH),
+						service.WithUpdateCurrentVersion("1.4.6"),
+						service.WithUpdateCurrentBuild("old0001", "2026-12-01T00:00:00Z", "stable"),
+					)
+				}
+
+				// 第一次检查：列表成功，manifest 被限流；dev 通道把限流向上抛出。
+				_, err := newSvc().Check(context.Background())
+				require.ErrorIs(t, err, service.ErrUpdateRateLimited, "status %d", status)
+				require.Equal(t, int32(1), atomic.LoadInt32(&tr.listHits), "status %d", status)
+				require.Equal(t, int32(1), atomic.LoadInt32(&tr.manifestHits), "status %d", status)
+
+				// 新实例（模拟重启）：同 origin 限流写持久冷却，冷却期 0 出网；异 origin 不持久锁通道，必须重试列表/资产。
+				_, err = newSvc().Check(context.Background())
+				require.ErrorIs(t, err, service.ErrUpdateRateLimited, "status %d", status)
+				if tc.persist {
+					require.Equal(t, int32(1), atomic.LoadInt32(&tr.listHits), "同 origin 冷却期不得再打 API 列表")
+					require.Equal(t, int32(1), atomic.LoadInt32(&tr.manifestHits), "同 origin 冷却期不得再打资产接口")
+				} else {
+					require.Equal(t, int32(2), atomic.LoadInt32(&tr.listHits), "异 origin 不得持久锁 API 通道，重启后必须重试列表")
+					require.Equal(t, int32(2), atomic.LoadInt32(&tr.manifestHits), "异 origin 不得持久锁 API 通道，重启后必须重试资产")
+				}
+			})
+		}
 	}
 }

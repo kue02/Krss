@@ -752,6 +752,9 @@ func (s *updateService) githubAssetDownloadURL(a githubAsset) string {
 // 按 origin 而非仅 hostname 比对：同 hostname 但 scheme/端口不同属于不同源（RFC 6454），
 // 例如 http 本地桩 vs https 默认、同 host 显式不同端口。误把非 API 源的限流当成 API 冷却会
 // 持久锁死 API 通道，保守口径宁可漏记冷却（只走 30s 失败短缓存），也不把别的源的 429 算到 API 头上。
+//
+// 端口按 scheme 默认值归一化：https 省略端口等价于 :443、http 等价于 :80，显式写的默认端口
+// （https://host:443 / http://host:80）与省略端口归为同一 origin，避免默认端口被误判异源漏记冷却。
 func persistCooldownForURL(apiBase, rawURL string) bool {
 	api, err := url.Parse(apiBase)
 	if err != nil || api.Scheme == "" || api.Hostname() == "" {
@@ -767,7 +770,22 @@ func persistCooldownForURL(apiBase, rawURL string) bool {
 	if !strings.EqualFold(api.Hostname(), u.Hostname()) {
 		return false
 	}
-	return api.Port() == u.Port()
+	return originPort(api) == originPort(u)
+}
+
+// originPort 归一化 URL 端口：省略端口时返回 scheme 默认端口（https=443、http=80），
+// 与 RFC 6454 同源口径一致；显式写的默认端口与省略端口视为同一端口。
+func originPort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	}
+	return ""
 }
 
 // candidateFromGitHubRelease 从 Release 附件里找 manifest.json 并解析；
