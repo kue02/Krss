@@ -2600,6 +2600,7 @@ export function EntryList({
                         autoTranslate={autoTranslate}
                         targetLanguage={targetLanguage}
                         social={isSocialView}
+                        contentType={contentType}
                         deferSocialOffscreen={false}
                         fetchReadable={fetchReadableEnabled}
                         autoExpandLong={expandLongByView?.[recordKey] ?? false}
@@ -2653,6 +2654,7 @@ export function EntryList({
                       autoTranslate={autoTranslate}
                       targetLanguage={targetLanguage}
                       social={isSocialView}
+                      contentType={contentType}
                       fetchReadable={fetchReadableEnabled}
                       autoExpandLong={expandLongByView?.[recordKey] ?? false}
                       isMobile={isMobile}

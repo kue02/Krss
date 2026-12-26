@@ -11,6 +11,7 @@ import {
   patchDeferredEntry,
 } from "@/components/entry-list/deferred-removal";
 import { markReadCompleteOnce } from "@/hooks/useEntryFeedback";
+import { buildPath, parseRoute } from "@/lib/router";
 import type { Entry, Feed, ListViewType } from "@/types/api";
 
 /**
@@ -63,6 +64,8 @@ export interface VideoSession {
   referer?: string;
   /** 起播/续播位置（秒） */
   resumeAt: number;
+  /** 小窗点回时的导航地址；缺省由当前路由拼出该条目详情页兜底 */
+  returnHref?: string;
 }
 
 interface VideoPlayerState {
@@ -89,6 +92,12 @@ interface VideoPlayerState {
   attachDetail: (session: VideoSession, view: ListViewType) => number;
   /** 详情卸载：按触发口径决定是升起小窗还是清空会话 */
   detachDetail: () => void;
+  /** 非视频视图内嵌播放器（列表卡片 / 正文 / 社交 / 推荐 / 通知 / 收藏）挂载时注册会话；返回续播位置 */
+  attachEmbed: (session: VideoSession, view: ListViewType) => number;
+  /** 内嵌播放器卸载 / 条目被切走：按触发口径决定升起小窗还是清空会话 */
+  detachEmbed: () => void;
+  /** 内嵌播放器滚出可视范围：符合口径则升起小窗接管；不满足口径保持会话不动 */
+  floatEmbed: () => void;
   /** 标记本次为用户手动点播（仅显式点击播放 / 键盘激活时调用） */
   markManual: () => void;
   reportPlay: () => void;
@@ -124,6 +133,27 @@ export function shouldFloatOnDetach(params: {
   );
 }
 
+/**
+ * 按当前路由拼出该条目详情页的返回地址（保留当前选择范围 / 内容类型 / 未读档位）。
+ * 小窗点回时优先用会话携带的 returnHref；缺失时用这里兜底。
+ */
+function currentRouteReturnHref(entryId: string): string | undefined {
+  try {
+    const route = parseRoute(
+      window.location.pathname,
+      window.location.search,
+    );
+    return buildPath(
+      route.selection,
+      entryId,
+      route.unreadOnly,
+      route.contentType,
+    );
+  } catch {
+    return undefined;
+  }
+}
+
 /** 播完自动标已读（按视频视图「已读判定」的 onFinish 档）。 */
 function markFinishedVideoRead(entryId: string, view: ListViewType): void {
   if (!entryId) return;
@@ -157,6 +187,80 @@ function clearSession(set: (partial: Partial<VideoPlayerState>) => void): void {
   });
 }
 
+/**
+ * 挂载登记会话：同一条目重新挂载时小窗交回宿主（合并续播）；另一条视频则替换旧会话。
+ * `open` 标记宿主是否为「详情面板」（VideoDetail）；内嵌宿主为 false。
+ */
+function attachSession(
+  get: () => VideoPlayerState,
+  set: (partial: Partial<VideoPlayerState>) => void,
+  session: VideoSession,
+  view: ListViewType,
+  open: boolean,
+  captureReturn: boolean,
+): number {
+  const existing = get().session;
+  if (existing && existing.entryId === session.entryId) {
+    const resumeAt = Math.max(0, get().currentTime || session.resumeAt);
+    set({
+      session: {
+        ...existing,
+        ...session,
+        src: session.src ?? existing.src,
+        resumeAt,
+      },
+      detailOpen: open,
+      floating: false,
+      readDecisionView: view,
+      // 回到宿主后小窗让位；是否在播由播放器真实 onPlay 再上报。
+      // 合并瞬间不沿用旧的 playing：若自动续播被浏览器策略拦截，旧的 true 会
+      // 残留成「正在播放」，再切走可能误升起无播小窗。
+      playing: false,
+    });
+    return resumeAt;
+  }
+
+  const returnHref =
+    session.returnHref ??
+    (captureReturn ? currentRouteReturnHref(session.entryId) : undefined);
+  clearSession(set);
+  set({
+    session: { ...session, returnHref },
+    detailOpen: open,
+    readDecisionView: view,
+    currentTime: session.resumeAt,
+  });
+  return 0;
+}
+
+/** 卸载 / 切走：符合口径升起小窗接管，否则清空会话。 */
+function resolveDetach(
+  get: () => VideoPlayerState,
+  set: (partial: Partial<VideoPlayerState>) => void,
+): void {
+  const state = get();
+  if (!state.session) return;
+  const shouldFloat = shouldFloatOnDetach({
+    manual: state.manual,
+    playing: state.playing,
+    kind: state.session.kind,
+  });
+  if (shouldFloat) {
+    // 升起小窗：保留会话与当前位置，宿主关闭由小窗接管。
+    set({
+      detailOpen: false,
+      floating: true,
+      session: {
+        ...state.session,
+        resumeAt: state.currentTime,
+      },
+    });
+    return;
+  }
+  // 未手动点播 / 已暂停 / 不支持小窗：不升起，清空会话。
+  clearSession(set);
+}
+
 export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
   session: null,
   floating: false,
@@ -170,41 +274,17 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
   detailOpen: false,
   readDecisionView: "video",
 
-  attachDetail: (session, view) => {
-    const existing = get().session;
-    // 同一条目重新挂载：小窗交回详情（合并），从当前位置继续。
-    if (existing && existing.entryId === session.entryId) {
-      const resumeAt = Math.max(0, get().currentTime || session.resumeAt);
-      set({
-        session: {
-          ...existing,
-          ...session,
-          src: session.src ?? existing.src,
-          resumeAt,
-        },
-        detailOpen: true,
-        floating: false,
-        readDecisionView: view,
-        // 回到详情后小窗让位；是否在播由详情播放器真实 onPlay 再上报。
-        // 合并瞬间不沿用旧的 playing：若自动续播被浏览器策略拦截，旧的 true 会
-        // 残留成「正在播放」，再切走可能误升起无播小窗。
-        playing: false,
-      });
-      return resumeAt;
-    }
+  attachDetail: (session, view) =>
+    attachSession(get, set, session, view, true, false),
 
-    // 另一条视频：旧会话停止切换，登记新会话（详情内尚未确认在播）。
-    clearSession(set);
-    set({
-      session,
-      detailOpen: true,
-      readDecisionView: view,
-      currentTime: session.resumeAt,
-    });
-    return 0;
-  },
+  detachDetail: () => resolveDetach(get, set),
 
-  detachDetail: () => {
+  attachEmbed: (session, view) =>
+    attachSession(get, set, session, view, false, true),
+
+  detachEmbed: () => resolveDetach(get, set),
+
+  floatEmbed: () => {
     const state = get();
     if (!state.session) return;
     const shouldFloat = shouldFloatOnDetach({
@@ -212,20 +292,16 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
       playing: state.playing,
       kind: state.session.kind,
     });
-    if (shouldFloat) {
-      // 升起小窗：保留会话与当前位置，详情关闭由小窗接管。
-      set({
-        detailOpen: false,
-        floating: true,
-        session: {
-          ...state.session,
-          resumeAt: state.currentTime,
-        },
-      });
-      return;
-    }
-    // 未手动点播 / 已暂停 / 不支持小窗：不升起，清空会话。
-    clearSession(set);
+    // 不满足口径（未手动点播 / 已暂停 / 不支持小窗）：保持会话，不打断当前内嵌播放。
+    if (!shouldFloat) return;
+    set({
+      detailOpen: false,
+      floating: true,
+      session: {
+        ...state.session,
+        resumeAt: state.currentTime,
+      },
+    });
   },
 
   markManual: () => {
@@ -309,8 +385,9 @@ export function buildVideoSession(params: { entry: Entry;
   referer?: string;
   poster?: string;
   resumeAt?: number;
+  returnHref?: string;
 }): VideoSession {
-  const { entry, feed, kind, src, referer, poster, resumeAt } = params;
+  const { entry, feed, kind, src, referer, poster, resumeAt, returnHref } = params;
   return {
     entryId: entry.id,
     feedId: entry.feedId,
@@ -321,5 +398,6 @@ export function buildVideoSession(params: { entry: Entry;
     src,
     referer,
     resumeAt: Math.max(0, resumeAt ?? 0),
+    returnHref,
   };
 }

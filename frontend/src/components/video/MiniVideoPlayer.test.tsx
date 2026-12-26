@@ -194,6 +194,17 @@ describe("MiniVideoPlayer", () => {
     expect(mocks.navigate).toHaveBeenCalledWith("/all/e1?type=video");
   });
 
+  it("会话携带返回地址时，点回优先导航到该来源路由（不一律跳视频视图）", () => {
+    seedFloatingSession({ returnHref: "/favorites/fav9" });
+    render(<MiniVideoPlayer />);
+
+    const titleButton = screen
+      .getByText("视频标题")
+      .closest("button") as HTMLElement;
+    fireEvent.click(titleButton);
+    expect(mocks.navigate).toHaveBeenCalledWith("/favorites/fav9");
+  });
+
   it("画面区轻点也返回详情", () => {
     seedFloatingSession();
     render(<MiniVideoPlayer />);

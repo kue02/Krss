@@ -367,6 +367,116 @@ describe("视频小窗 store 状态机", () => {
   });
 });
 
+describe("非视频视图内嵌会话（attachEmbed / detachEmbed / floatEmbed）", () => {
+  beforeEach(() => {
+    useVideoPlayerStore.getState().close();
+  });
+
+  it("attachEmbed 登记内嵌会话并按当前路由补返回地址；attachDetail 不捕获返回地址", () => {
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ entryId: "emb1" }), "social");
+    let state = useVideoPlayerStore.getState();
+    expect(state.session?.entryId).toBe("emb1");
+    expect(state.detailOpen).toBe(false);
+    expect(state.floating).toBe(false);
+    expect(state.session?.returnHref).toContain("/all/emb1");
+
+    // 详情路径不带返回地址：缺省兜底到视频视图
+    useVideoPlayerStore.getState().close();
+    useVideoPlayerStore
+      .getState()
+      .attachDetail(makeSession({ entryId: "det1" }), "video");
+    state = useVideoPlayerStore.getState();
+    expect(state.session?.returnHref).toBeUndefined();
+  });
+
+  it("显式传入的 returnHref 优先于当前路由兜底", () => {
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(
+        makeSession({ entryId: "fav1", returnHref: "/favorites/fav1" }),
+        "social",
+      );
+    expect(useVideoPlayerStore.getState().session?.returnHref).toBe(
+      "/favorites/fav1",
+    );
+  });
+
+  it("detachEmbed：手动在播且源支持 → 升起小窗；否则清空会话", () => {
+    // 符合口径
+    useVideoPlayerStore.getState().attachEmbed(makeSession(), "social");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportTimeUpdate(9, 120);
+    useVideoPlayerStore.getState().detachEmbed();
+    let state = useVideoPlayerStore.getState();
+    expect(state.floating).toBe(true);
+    expect(state.session?.resumeAt).toBeCloseTo(9);
+
+    // 未手动点播：清空
+    useVideoPlayerStore.getState().close();
+    useVideoPlayerStore.getState().attachEmbed(makeSession(), "social");
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().detachEmbed();
+    state = useVideoPlayerStore.getState();
+    expect(state.floating).toBe(false);
+    expect(state.session).toBeNull();
+
+    // iframe 源：清空
+    useVideoPlayerStore.getState().close();
+    useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession({ kind: "iframe" }), "social");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().detachEmbed();
+    state = useVideoPlayerStore.getState();
+    expect(state.floating).toBe(false);
+    expect(state.session).toBeNull();
+  });
+
+  it("floatEmbed：滚出视口且符合口径升起小窗；不满足口径保持会话不动", () => {
+    useVideoPlayerStore.getState().attachEmbed(makeSession(), "article");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportTimeUpdate(14, 120);
+
+    // 暂停态：不升起，会话保留
+    useVideoPlayerStore.getState().reportPause();
+    useVideoPlayerStore.getState().floatEmbed();
+    let state = useVideoPlayerStore.getState();
+    expect(state.floating).toBe(false);
+    expect(state.session?.entryId).toBe("e1");
+
+    // 恢复在播后升起
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().floatEmbed();
+    state = useVideoPlayerStore.getState();
+    expect(state.floating).toBe(true);
+    expect(state.session?.resumeAt).toBeCloseTo(14);
+  });
+
+  it("同一条目重新挂载：小窗交回内嵌宿主并返回续播位置", () => {
+    useVideoPlayerStore.getState().attachEmbed(makeSession(), "social");
+    useVideoPlayerStore.getState().markManual();
+    useVideoPlayerStore.getState().reportPlay();
+    useVideoPlayerStore.getState().reportTimeUpdate(22, 120);
+    useVideoPlayerStore.getState().detachEmbed();
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    const resumeAt = useVideoPlayerStore
+      .getState()
+      .attachEmbed(makeSession(), "social");
+    expect(resumeAt).toBeCloseTo(22);
+    const state = useVideoPlayerStore.getState();
+    expect(state.floating).toBe(false);
+    expect(state.detailOpen).toBe(false);
+    expect(state.playing).toBe(false);
+    expect(useVideoPlayerStore.getState().resumeFor("e1")).toBeNull();
+  });
+});
+
 function makeEntry(overrides: Partial<Entry> = {}): Entry {
   return {
     id: "e9",
