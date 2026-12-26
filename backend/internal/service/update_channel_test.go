@@ -506,8 +506,13 @@ func TestUpdateService_Check_GitHubDev(t *testing.T) {
 
 	var srv *httptest.Server
 	var releaseHits int32
+	var listHits int32
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/repos/kue02/Krss/releases":
+			// 列表里没有版本化开发版 prerelease → 回退旧版固定 tag develop。
+			atomic.AddInt32(&listHits, 1)
+			_, _ = w.Write([]byte("[]"))
 		case "/repos/kue02/Krss/releases/tags/develop":
 			atomic.AddInt32(&releaseHits, 1)
 			require.Equal(t, "application/vnd.github+json", r.Header.Get("Accept"))
@@ -554,12 +559,102 @@ func TestUpdateService_Check_GitHubDev(t *testing.T) {
 	require.Equal(t, "https://github.com/kue02/Krss/releases/tag/develop", info.ReleaseURL)
 	require.Len(t, info.Releases, 1)
 	require.Contains(t, info.Releases[0].NotesHTML, "dev build")
+	require.Equal(t, int32(1), atomic.LoadInt32(&listHits))
 	require.Equal(t, int32(1), atomic.LoadInt32(&releaseHits))
 
 	// 缓存生效：再查不重复请求 GitHub
 	_, err = svc.Check(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, int32(1), atomic.LoadInt32(&releaseHits))
+}
+
+func TestUpdateService_Check_GitHubDev_VersionedPrerelease(t *testing.T) {
+	latestVersion := "1.4.8-dev.46+def5678"
+	olderVersion := "1.4.8-dev.45+abc1234"
+	assetName := "krss-" + latestVersion + "-linux-" + runtime.GOARCH + ".tar.gz"
+	pkg := buildUpdateTarball(t, fakeUpdateBinary(latestVersion, "def5678", "2026-12-26T03:00:00Z", "dev", db.SchemaVersion))
+	manifest := staticManifest(t, staticManifestOpts{
+		channel: "dev", version: latestVersion, commit: "def5678",
+		builtAt: "2026-12-26T03:00:00Z", schema: db.SchemaVersion,
+		assetName: assetName, pkg: pkg, notes: "本版更新说明",
+	})
+
+	var srv *httptest.Server
+	var listHits, legacyHits int32
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/kue02/Krss/releases":
+			atomic.AddInt32(&listHits, 1)
+			require.Equal(t, "50", r.URL.Query().Get("per_page"))
+			require.Equal(t, "application/vnd.github+json", r.Header.Get("Accept"))
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					// 列表按创建时间倒序；故意把较旧版本排前面，验证按版本号选最新。
+					"tag_name": "v" + olderVersion, "name": olderVersion, "prerelease": true,
+					"html_url":     "https://github.com/kue02/Krss/releases/tag/v" + olderVersion,
+					"published_at": "2026-12-26T02:00:00Z",
+					"assets":       []map[string]any{{"name": "manifest.json", "browser_download_url": srv.URL + "/assets/old-manifest.json"}},
+				},
+				{
+					"tag_name": "v" + latestVersion, "name": latestVersion, "prerelease": true,
+					"html_url":     "https://github.com/kue02/Krss/releases/tag/v" + latestVersion,
+					"published_at": "2026-12-26T03:00:00Z",
+					"assets": []map[string]any{
+						{"name": "manifest.json", "browser_download_url": srv.URL + "/assets/manifest.json", "size": len(manifest)},
+						{"name": assetName, "browser_download_url": srv.URL + "/assets/" + assetName, "size": len(pkg)},
+					},
+				},
+				{
+					"tag_name": "develop", "name": "develop", "prerelease": true,
+					"html_url": "https://github.com/kue02/Krss/releases/tag/develop",
+					"assets":   []map[string]any{{"name": "manifest.json", "browser_download_url": srv.URL + "/assets/legacy-manifest.json"}},
+				},
+				{
+					"tag_name": "v1.4.7", "name": "v1.4.7", "prerelease": false,
+					"html_url": "https://github.com/kue02/Krss/releases/tag/v1.4.7",
+				},
+			})
+		case "/repos/kue02/Krss/releases/tags/develop":
+			atomic.AddInt32(&legacyHits, 1)
+			http.Error(w, "legacy develop should not be requested", http.StatusInternalServerError)
+		case "/assets/manifest.json":
+			_, _ = w.Write(manifest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	settings := newSettingsRepoStub()
+	require.NoError(t, settings.Set(context.Background(), "update.channel", "dev"))
+
+	svc := service.NewUpdateService(
+		network.NewClientFactoryForTest(srv.Client()),
+		service.WithUpdateAPIBase(srv.URL),
+		service.WithUpdateSettingsRepo(settings),
+		service.WithUpdateMode("managed"),
+		service.WithUpdateArch(runtime.GOARCH),
+		service.WithUpdateCurrentVersion("1.4.6"),
+		service.WithUpdateCurrentBuild("old0001", "2026-12-01T00:00:00Z", "stable"),
+	)
+
+	info, err := svc.Check(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "dev", info.Channel)
+	require.True(t, info.HasUpdate)
+	require.Equal(t, latestVersion, info.LatestVersion)
+	require.Equal(t, "def5678", info.LatestCommit)
+	require.Equal(t, latestVersion, info.ReleaseName)
+	require.Equal(t, "https://github.com/kue02/Krss/releases/tag/v"+latestVersion, info.ReleaseURL)
+	require.Contains(t, info.ReleaseNotesHTML, "本版更新说明")
+	require.True(t, info.CanSelfUpdate)
+	require.Equal(t, int32(1), atomic.LoadInt32(&listHits))
+	require.Equal(t, int32(0), atomic.LoadInt32(&legacyHits))
+
+	// 缓存生效：再查不重复请求列表
+	_, err = svc.Check(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, int32(1), atomic.LoadInt32(&listHits))
 }
 
 func TestUpdateService_Apply_Guards(t *testing.T) {

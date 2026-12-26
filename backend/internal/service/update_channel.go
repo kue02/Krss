@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -231,26 +232,34 @@ func (s *updateService) fetchGitHubStable(ctx context.Context) (*UpdateInfo, *up
 	return info, cand, nil
 }
 
-// fetchGitHubDev 开发通道：读固定 tag develop 的 prerelease（被现有稳定版列表过滤掉的那类）。
+// devPrereleaseTagRE 版本化开发版 prerelease 的 tag 形态：v1.4.8-dev.45+56e15c1（v 前缀可有可无）。
+var devPrereleaseTagRE = regexp.MustCompile(`^v?\d+\.\d+\.\d+-dev\.\d+(\+[0-9A-Za-z.-]+)?$`)
+
+// fetchGitHubDev 开发通道：每个开发版是独立 prerelease（tag 为 v<版本>、标题为版号），
+// 从 releases 列表里按版本号挑最新的版本化 dev 预发布；列表里没有时回退到旧版固定 tag develop 的滚动 prerelease。
 func (s *updateService) fetchGitHubDev(ctx context.Context) (*UpdateInfo, *updateCandidate, error) {
-	endpoint := fmt.Sprintf("%s/repos/%s/releases/tags/develop", s.apiBase, s.repo)
-	raw, err := s.getURLBytes(ctx, endpoint, "application/vnd.github+json", updateMaxResponseBytes)
+	rel, err := s.latestDevPrerelease(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	var rel githubRelease
-	if err := json.Unmarshal(raw, &rel); err != nil {
-		return nil, nil, fmt.Errorf("%w: decode: %v", ErrUpdateCheckFailed, err)
+	if rel == nil {
+		rel, err = s.legacyDevelopRelease(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
-	cand, err := s.candidateFromGitHubRelease(ctx, rel, updateChannelDev)
+	cand, err := s.candidateFromGitHubRelease(ctx, *rel, updateChannelDev)
 	if err != nil {
 		return nil, nil, err
 	}
 	if cand == nil || cand.manifest == nil {
-		return nil, nil, fmt.Errorf("%w: develop release has no manifest.json", ErrUpdateCheckFailed)
+		return nil, nil, fmt.Errorf("%w: dev release has no manifest.json", ErrUpdateCheckFailed)
 	}
 	m := cand.manifest
 	name := strings.TrimSpace(rel.Name)
+	if name == "" {
+		name = strings.TrimSpace(rel.TagName)
+	}
 	if name == "" {
 		name = "develop"
 	}
@@ -279,6 +288,50 @@ func (s *updateService) fetchGitHubDev(ctx context.Context) (*UpdateInfo, *updat
 	}
 	s.decorateInfo(ctx, info, updateChannelDev, cand, m.Version)
 	return info, cand, nil
+}
+
+// latestDevPrerelease 从 GitHub releases 列表里找最新的版本化开发版 prerelease；
+// 列表里没有任何符合 tag 形态的开发版 prerelease 时返回 (nil, nil)。
+// 列表接口 404（老仓库/接口不可用）也按「没有」处理，交给调用方回退固定 tag develop。
+func (s *updateService) latestDevPrerelease(ctx context.Context) (*githubRelease, error) {
+	endpoint := fmt.Sprintf("%s/repos/%s/releases?per_page=%d", s.apiBase, s.repo, updateMaxReleases)
+	raw, err := s.getURLBytes(ctx, endpoint, "application/vnd.github+json", updateMaxResponseBytes)
+	if err != nil {
+		if errors.Is(err, ErrUpdateReleaseNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var rels []githubRelease
+	if err := json.Unmarshal(raw, &rels); err != nil {
+		return nil, fmt.Errorf("%w: decode: %v", ErrUpdateCheckFailed, err)
+	}
+	var best *githubRelease
+	for i := range rels {
+		rel := rels[i]
+		if rel.Draft || !rel.Prerelease || !devPrereleaseTagRE.MatchString(strings.TrimSpace(rel.TagName)) {
+			continue
+		}
+		if best == nil || selfupdate.CompareVersions(rel.TagName, best.TagName) > 0 {
+			cp := rel
+			best = &cp
+		}
+	}
+	return best, nil
+}
+
+// legacyDevelopRelease 读旧版固定 tag develop 的滚动 prerelease（兼容过渡期）。
+func (s *updateService) legacyDevelopRelease(ctx context.Context) (*githubRelease, error) {
+	endpoint := fmt.Sprintf("%s/repos/%s/releases/tags/develop", s.apiBase, s.repo)
+	raw, err := s.getURLBytes(ctx, endpoint, "application/vnd.github+json", updateMaxResponseBytes)
+	if err != nil {
+		return nil, err
+	}
+	var rel githubRelease
+	if err := json.Unmarshal(raw, &rel); err != nil {
+		return nil, fmt.Errorf("%w: decode: %v", ErrUpdateCheckFailed, err)
+	}
+	return &rel, nil
 }
 
 // fetchStatic 静态源模式：GET {base}/{channel}/manifest.json，资产在 {base}/{channel}/{name}。
