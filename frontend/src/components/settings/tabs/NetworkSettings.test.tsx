@@ -139,7 +139,10 @@ describe("NetworkSettings · 智能代理记忆", () => {
     expect(buttonByName("settings.proxy_memory_clear").disabled).toBe(true);
     expect(buttonByName("settings.proxy_memory_view").disabled).toBe(true);
 
-    resolveMemory(memoryItems);
+    // resolve 后组件内 .then(setMemory) 的状态更新要包在 act 里，避免出 act 告警
+    await act(async () => {
+      resolveMemory(memoryItems);
+    });
   });
 
   it("清空记忆：调用 clearProxyMemory，摘要回到空态且清空禁用", async () => {
@@ -158,13 +161,12 @@ describe("NetworkSettings · 智能代理记忆", () => {
     renderSettings();
     await screen.findByText("settings.proxy_memory_summary");
     const trigger = buttonByName("settings.proxy_memory_view");
-    trigger.focus();
+    await act(async () => {
+      trigger.focus();
+    });
     fireEvent.click(trigger);
-
     const dialog = await screen.findByRole("dialog");
-    await waitFor(() =>
-      expect(dialog.contains(document.activeElement)).toBe(true),
-    );
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
 
     fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
