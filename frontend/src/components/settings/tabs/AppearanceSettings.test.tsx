@@ -12,6 +12,16 @@ const setEntryFontSize = vi.fn();
 const setEntryLineHeight = vi.fn();
 const setArticlePaneFrame = vi.fn();
 const setUiScale = vi.fn();
+const setComponentRadius = vi.fn();
+/** 记录每个 Select 的 ariaLabel / 当前值 / 选项 / 回调，便于校验形状卡圆角控件 */
+const selectControls = vi.hoisted(() => ({
+  handlers: [] as {
+    ariaLabel: string;
+    value: string;
+    options: { value: string; label: string }[];
+    onChange: (value: string) => void;
+  }[],
+}));
 const uiMocks = vi.hoisted(() => ({ setUISetting: vi.fn() }));
 const appearanceState = vi.hoisted(() => ({
   data: undefined as { contentTypes?: string[] } | undefined,
@@ -86,13 +96,15 @@ const uiOverride = vi.hoisted(() => ({
   pictureLayout: undefined as unknown,
   pictureMultiStack: undefined as unknown,
   experimentalFeaturesEnabled: undefined as unknown,
-  experimentalArticleHover: undefined as unknown,
+  experimentalArticleRows: undefined as unknown,
   experimentalPictureHover: undefined as unknown,
-  experimentalPictureWall: undefined as unknown,
   videoLayout: undefined as unknown,
   uiFontFamily: undefined as unknown,
   uiFontFamilyCjk: undefined as unknown,
   uiScale: undefined as unknown,
+  viewSwitcherStyle: undefined as unknown,
+  viewSwitcherOverflow: undefined as unknown,
+  componentRadius: undefined as unknown,
 }));
 
 vi.mock("@/hooks/useReadDecisionSetting", () => ({
@@ -172,14 +184,14 @@ vi.mock("@/hooks/useUISettings", async () => {
     notificationBodyOnHover: false,
     experimentalFeaturesEnabled: false,
     experimentalPictureHover: false,
-    experimentalPictureWall: false,
-    experimentalArticleHover: false,
+    experimentalArticleRows: false,
     videoColumns: 4,
     videoLayout: "grid",
     contentPanelBackground: true,
     viewSwitcherStyle: "classic",
     viewSwitcherOverflow: "wrap",
     uiScale: 1,
+    componentRadius: 8,
     readDecisionByView: {},
   };
   return {
@@ -202,6 +214,7 @@ vi.mock("@/hooks/useUISettings", async () => {
       setReduceMotion,
       setArticleLayout: vi.fn(),
       setArticlePaneFrame,
+      setComponentRadius,
       setPictureLayout: vi.fn(),
       setArticlePushDirection: vi.fn(),
       setArticleCoverList: vi.fn(),
@@ -211,6 +224,41 @@ vi.mock("@/hooks/useUISettings", async () => {
     }),
   };
 });
+
+vi.mock("@/components/ui/select", () => ({
+  Select: ({
+    ariaLabel,
+    value,
+    onChange,
+    options,
+  }: {
+    ariaLabel?: string;
+    value?: string;
+    onChange?: (value: string) => void;
+    options?: { value: string; label: string }[];
+  }) => {
+    const opts = options ?? [];
+    selectControls.handlers.push({
+      ariaLabel: ariaLabel ?? "",
+      value: value ?? "",
+      options: opts,
+      onChange: onChange ?? (() => {}),
+    });
+    return (
+      <div data-value={value} data-aria-label={ariaLabel}>
+        {opts.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            onClick={() => onChange?.(option.value)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    );
+  },
+}));
 
 vi.mock("@/components/ui/segmented-control", () => ({
   SegmentedControl: ({
@@ -292,6 +340,8 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     updateAppearanceSettings.mockClear();
     appearanceState.data = undefined;
     segmentedControls.handlers.length = 0;
+    selectControls.handlers.length = 0;
+    setComponentRadius.mockClear();
     uiOverride.uiScale = undefined;
     uiOverride.videoLayout = undefined;
     uiOverride.uiFontFamily = undefined;
@@ -299,10 +349,12 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     uiOverride.articleLayout = undefined;
     uiOverride.pictureLayout = undefined;
     uiOverride.pictureMultiStack = undefined;
+    uiOverride.viewSwitcherStyle = undefined;
+    uiOverride.viewSwitcherOverflow = undefined;
     uiOverride.experimentalFeaturesEnabled = undefined;
-    uiOverride.experimentalArticleHover = undefined;
+    uiOverride.experimentalArticleRows = undefined;
     uiOverride.experimentalPictureHover = undefined;
-    uiOverride.experimentalPictureWall = undefined;
+    uiOverride.componentRadius = undefined;
   });
 
   it("外观顶部有「主题 / 阅读 / 视图」三个子标签，默认只显示主题", () => {
@@ -378,20 +430,16 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(screen.queryByText("appearance_reading.view_switcher_style")).toBeNull();
   });
 
-  it("视图切换样式：经典/面板两档，默认经典，可切面板；滑动方式仍在另一行（未合并）", () => {
-    render(<AppearanceSettings />);
+  it("视图切换：样式与滑动方式同卡；默认经典两行都可见，切面板后滑动方式行从 DOM 移除", () => {
+    const { rerender } = render(<AppearanceSettings />);
     clickSubTab("views");
+
     const styleRow = rowOf("appearance_reading.view_switcher_style");
     expect(within(styleRow).getByText("classic")).toBeTruthy();
     expect(within(styleRow).getByText("panel")).toBeTruthy();
     expect(
       styleRow.querySelector("[data-value]")?.getAttribute("data-value"),
     ).toBe("classic");
-    fireEvent.click(within(styleRow).getByText("panel"));
-    expect(uiMocks.setUISetting).toHaveBeenCalledWith(
-      "viewSwitcherStyle",
-      "panel",
-    );
 
     const overflowRow = rowOf("appearance_reading.view_switcher_overflow");
     for (const value of ["scroll", "squeeze", "wrap"]) {
@@ -400,10 +448,67 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(
       overflowRow.querySelector("[data-value]")?.getAttribute("data-value"),
     ).toBe("wrap");
-    fireEvent.click(within(overflowRow).getByText("squeeze"));
+    // 两行位于同一张卡（同一个 divide-y 行容器）
+    expect(styleRow.parentElement).toBe(overflowRow.parentElement);
+
+    // 点击面板档只写入 viewSwitcherStyle
+    fireEvent.click(within(styleRow).getByText("panel"));
     expect(uiMocks.setUISetting).toHaveBeenCalledWith(
+      "viewSwitcherStyle",
+      "panel",
+    );
+
+    // 面板样式：滑动方式整行不渲染（不是 disabled / 隐藏 CSS）
+    uiOverride.viewSwitcherStyle = "panel";
+    rerender(<AppearanceSettings />);
+    expect(
+      screen.queryByText("appearance_reading.view_switcher_overflow"),
+    ).toBeNull();
+    expect(
+      screen.queryByText("appearance_reading.view_switcher_overflow_hint"),
+    ).toBeNull();
+
+    // 切回经典：滑动方式行恢复，上次选择仍为 wrap，未被重置
+    uiOverride.viewSwitcherStyle = "classic";
+    rerender(<AppearanceSettings />);
+    const overflowRowBack = rowOf(
+      "appearance_reading.view_switcher_overflow",
+    );
+    expect(
+      overflowRowBack.querySelector("[data-value]")?.getAttribute("data-value"),
+    ).toBe("wrap");
+    expect(uiMocks.setUISetting).not.toHaveBeenCalledWith(
       "viewSwitcherOverflow",
-      "squeeze",
+      expect.anything(),
+    );
+  });
+
+  it("面板→经典切换保留上次滑动方式（非默认 squeeze），不重置 viewSwitcherOverflow", () => {
+    uiOverride.viewSwitcherOverflow = "squeeze";
+    const { rerender } = render(<AppearanceSettings />);
+    clickSubTab("views");
+
+    let overflowRow = rowOf("appearance_reading.view_switcher_overflow");
+    expect(
+      overflowRow.querySelector("[data-value]")?.getAttribute("data-value"),
+    ).toBe("squeeze");
+
+    uiOverride.viewSwitcherStyle = "panel";
+    rerender(<AppearanceSettings />);
+    expect(
+      screen.queryByText("appearance_reading.view_switcher_overflow"),
+    ).toBeNull();
+
+    uiMocks.setUISetting.mockClear();
+    uiOverride.viewSwitcherStyle = "classic";
+    rerender(<AppearanceSettings />);
+    overflowRow = rowOf("appearance_reading.view_switcher_overflow");
+    expect(
+      overflowRow.querySelector("[data-value]")?.getAttribute("data-value"),
+    ).toBe("squeeze");
+    expect(uiMocks.setUISetting).not.toHaveBeenCalledWith(
+      "viewSwitcherOverflow",
+      expect.anything(),
     );
   });
 
@@ -624,7 +729,6 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     const pictureRow = rowOf("appearance_view.picture_layout");
     expect(within(pictureRow).getByText("grid")).toBeTruthy();
     expect(within(pictureRow).queryByText("hover")).toBeNull();
-    expect(within(pictureRow).queryByText("wall")).toBeNull();
     expect(screen.queryByText("appearance_reading.card_image")).toBeNull();
     const row = rowOf("appearance_view.picture_multi_stack");
     expect(row.querySelector('[data-value="on"]')).not.toBeNull();
@@ -658,17 +762,6 @@ describe("AppearanceSettings 设置页精简第二批", () => {
       floatWheel: false,
       hSwipe: false,
     });
-  });
-
-  it("图片 · 照片墙档不显示「多图叠加」，也没有更多细节", () => {
-    uiOverride.pictureLayout = "wall";
-    render(<AppearanceSettings />);
-    clickSubTab("views");
-    clickViewTab("picture");
-    expect(screen.queryByText("appearance_view.picture_multi_stack")).toBeNull();
-    expect(
-      screen.queryByTestId("appearance-view-details-toggle-picture"),
-    ).toBeNull();
   });
 
   it("视频面板：布局常驻；每行视频数在更多细节里；横向列表时隐藏", () => {
@@ -794,46 +887,42 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(within(articleRow).getByText("list")).toBeTruthy();
     expect(within(articleRow).getByText("inoreader")).toBeTruthy();
     expect(within(articleRow).queryByText("rows")).toBeNull();
-    expect(within(articleRow).queryByText("hover")).toBeNull();
     clickViewTab("picture");
     const pictureRow = rowOf("appearance_view.picture_layout");
     expect(within(pictureRow).getByText("grid")).toBeTruthy();
     expect(within(pictureRow).queryByText("hover")).toBeNull();
-    expect(within(pictureRow).queryByText("wall")).toBeNull();
   });
 
-  it("M1 回归：实验关闭时，即使当前正用着 hover/wall，选择器也不泄漏这两个实验入口", () => {
-    uiOverride.articleLayout = "hover";
-    uiOverride.pictureLayout = "wall";
+  it("M1 回归：实验关闭时，即使当前正用着实验档，选择器也不泄漏入口", () => {
+    uiOverride.articleLayout = "rows";
+    uiOverride.pictureLayout = "hover";
     render(<AppearanceSettings />);
     clickSubTab("views");
     const articleRow = rowOf("appearance_view.article_layout");
-    expect(within(articleRow).queryByText("hover")).toBeNull();
+    expect(within(articleRow).queryByText("rows")).toBeNull();
     expect(
       within(articleRow).getByRole("button", { name: "common.more_info" }),
     ).toBeTruthy();
     clickViewTab("picture");
     const pictureRow = rowOf("appearance_view.picture_layout");
+    // 旧实验档关闭后入口仍隐藏；已停用的旧 wall 档由 resolvePictureLayout 归一为 grid
     expect(within(pictureRow).queryByText("hover")).toBeNull();
-    expect(within(pictureRow).queryByText("wall")).toBeNull();
     expect(
       within(pictureRow).getByRole("button", { name: "common.more_info" }),
     ).toBeTruthy();
   });
 
-  it("实验布局批（正向）：总开关与对应子项都打开时，选择器出现 hover/wall 入口", () => {
+  it("实验布局批（正向）：总开关与对应子项都打开时，选择器出现悬停大图 / 缩略图列表入口", () => {
     uiOverride.experimentalFeaturesEnabled = true;
-    uiOverride.experimentalArticleHover = true;
+    uiOverride.experimentalArticleRows = true;
     uiOverride.experimentalPictureHover = true;
-    uiOverride.experimentalPictureWall = true;
     render(<AppearanceSettings />);
     clickSubTab("views");
     const articleRow = rowOf("appearance_view.article_layout");
-    expect(within(articleRow).getByText("hover")).toBeTruthy();
+    expect(within(articleRow).getByText("rows")).toBeTruthy();
     clickViewTab("picture");
     const pictureRow = rowOf("appearance_view.picture_layout");
     expect(within(pictureRow).getByText("hover")).toBeTruthy();
-    expect(within(pictureRow).getByText("wall")).toBeTruthy();
   });
 
   it("分界限随机布局自动联动：外观设置不再暴露任何分界限开关或说明", () => {
@@ -1219,5 +1308,79 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     fireEvent.scroll(list);
     expect(screen.getByTestId("appearance-category-arrow-left")).toBeTruthy();
     expect(screen.queryByTestId("appearance-category-arrow-right")).toBeNull();
+  });
+
+  it("形状卡：单一圆角滑杆 0–24 步长 1 默认 8，显示当前值与 0/8/16/24 刻度；无旧预设下拉/旧三旋钮", () => {
+    const { rerender } = render(<AppearanceSettings />);
+    // 主题子标签默认就是形状卡所在页
+    expect(screen.getByText("appearance_shape.description")).toBeTruthy();
+    const radiusSlider = () =>
+      document.querySelector('input[type="range"]') as HTMLInputElement | null;
+
+    const initial = radiusSlider();
+    expect(initial).toBeTruthy();
+    expect(initial?.min).toBe("0");
+    expect(initial?.max).toBe("24");
+    expect(initial?.step).toBe("1");
+    expect(initial?.value).toBe("8");
+
+    // 行内当前值 + 0 / 8 / 16 / 24 刻度
+    expect(within(rowOf("appearance_shape.radius")).getByText("8px")).toBeTruthy();
+    const scale = screen.getByTestId("appearance-radius-scale");
+    expect(Array.from(scale.children).map((el) => el.textContent)).toEqual([
+      "0",
+      "8",
+      "16",
+      "24",
+    ]);
+
+    // 连续值联动：12 / 16 / 24 / 0 都写入 setComponentRadius（步长 1 的数值，不是预设名）
+    for (const value of [12, 16, 24, 0]) {
+      fireEvent.change(initial!, { target: { value: String(value) } });
+      expect(setComponentRadius).toHaveBeenLastCalledWith(value);
+    }
+
+    // 受控更新：行内当前值与滑杆同步到 12px
+    uiOverride.componentRadius = 12;
+    selectControls.handlers.length = 0;
+    rerender(<AppearanceSettings />);
+    expect(within(rowOf("appearance_shape.radius")).getByText("12px")).toBeTruthy();
+    expect(radiusSlider()?.value).toBe("12");
+    // 可访问名称来自滑杆标签
+    expect(screen.getByRole("slider", { name: "appearance_shape.radius" })).toBeTruthy();
+
+    // 不再有四档下拉 / 旧 preset 键
+    expect(
+      selectControls.handlers.filter(
+        (handler) => handler.ariaLabel === "appearance_shape.radius",
+      ),
+    ).toHaveLength(0);
+    expect(screen.queryByText("appearance_shape.radius_default")).toBeNull();
+    expect(screen.queryByText("appearance_shape.radius_soft")).toBeNull();
+    expect(screen.queryByText("appearance_shape.radius_large")).toBeNull();
+    expect(screen.queryByText("appearance_shape.radius_full")).toBeNull();
+
+    // 预览区保留：标题 / 提示 / 按钮 / 卡片 / 订阅图标 / 只读预览下拉
+    expect(screen.getByText("appearance_shape.preview_title")).toBeTruthy();
+    expect(screen.getByText("appearance_shape.preview_hint")).toBeTruthy();
+    expect(screen.getByText("appearance_shape.preview_button")).toBeTruthy();
+    const previewCard = screen.getByText("appearance_shape.preview_card");
+    expect(previewCard.style.borderRadius).toBe("min(32px, var(--radius-3xl))");
+    expect(screen.getByTitle("appearance_shape.preview_icon")).toBeTruthy();
+    const previewSelects = selectControls.handlers.filter(
+      (handler) => handler.ariaLabel === "appearance_shape.preview_select",
+    );
+    expect(previewSelects).toHaveLength(1);
+    expect(previewSelects[0]?.value).toBe("preview");
+    expect(previewSelects[0]?.options).toEqual([
+      { value: "preview", label: "appearance_shape.preview_select" },
+    ]);
+
+    // 旧三个旋钮的标签与旧键不再出现在界面上
+    expect(
+      screen.queryByText("appearance_shape.component_radius"),
+    ).toBeNull();
+    expect(screen.queryByText("appearance_shape.field_radius")).toBeNull();
+    expect(screen.queryByText("appearance_shape.icon_radius")).toBeNull();
   });
 });

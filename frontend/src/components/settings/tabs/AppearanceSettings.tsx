@@ -31,11 +31,14 @@ import {
   type UnreadStyle,
   type ViewSwitcherStyle,
   type ViewSwitcherOverflow,
-  type RadiusPreset,
   UI_SCALE_MIN,
   UI_SCALE_MAX,
   UI_SCALE_PRESETS,
   normalizeUiScale,
+  normalizeComponentRadius,
+  COMPONENT_RADIUS_MIN,
+  COMPONENT_RADIUS_MAX,
+  COMPONENT_RADIUS_DEFAULT,
 } from "@/hooks/useUISettings";
 import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { READ_DECISION_OPTIONS, type ReadDecision } from "@/lib/read-decision";
@@ -73,6 +76,7 @@ import {
   Label,
   NumberField,
   Skeleton,
+  Slider,
   Spinner,
 } from "@heroui/react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -688,6 +692,14 @@ function SettingRow({
   );
 }
 
+/** 形状 · 圆角基准滑杆刻度（0 / 8 默认 / 16 / 24px） */
+const COMPONENT_RADIUS_MARKS = [
+  COMPONENT_RADIUS_MIN,
+  COMPONENT_RADIUS_DEFAULT,
+  16,
+  COMPONENT_RADIUS_MAX,
+] as const;
+
 export function AppearanceSettings() {
   const { t } = useTranslation();
   const {
@@ -753,9 +765,8 @@ export function AppearanceSettings() {
     | string
     | undefined;
   const quoteStyle = useUISettingKey("quoteStyle");
-  const componentRadius = useUISettingKey("componentRadius");
-  const fieldRadius = useUISettingKey("fieldRadius");
-  const iconRadius = useUISettingKey("iconRadius");
+  const componentRadiusRaw = useUISettingKey("componentRadius");
+  const componentRadius = normalizeComponentRadius(componentRadiusRaw);
   const unreadStyle = useUISettingKey("unreadStyle");
   const sidebarFeedAppearance = useUISettingKey("sidebarFeedAppearance");
   const viewSwitcherStyle = useUISettingKey("viewSwitcherStyle");
@@ -781,8 +792,6 @@ export function AppearanceSettings() {
     setUiScale,
     setQuoteStyle,
     setComponentRadius,
-    setFieldRadius,
-    setIconRadius,
     setUnreadStyle,
     setSidebarFeedAppearance,
     setTimelineGranularityForView,
@@ -810,8 +819,6 @@ export function AppearanceSettings() {
   const expVisibility = resolveExperimentalLayoutVisibility({
     experimentalFeaturesEnabled: useUISettingKey("experimentalFeaturesEnabled"),
     experimentalPictureHover: useUISettingKey("experimentalPictureHover"),
-    experimentalPictureWall: useUISettingKey("experimentalPictureWall"),
-    experimentalArticleHover: useUISettingKey("experimentalArticleHover"),
     experimentalArticleRows: useUISettingKey("experimentalArticleRows"),
   });
   const hoverRowHeight = useUISettingKey("hoverRowHeight");
@@ -1049,33 +1056,6 @@ export function AppearanceSettings() {
     [t, RecommendedIcon],
   );
 
-  /**
-   * 18 批：圆角档位 —— **三个旋钮共用同一套刻度**，值照 HeroUI 官方刻度
-   * （`--radius`: .5rem ⇒ 直角 0 / XS 2 / SM 4 / 默认 8 / LG 10 / XL 12 / 全圆）。
-   * 只有「默认档」的文案各自不同：组件圆角默认 = 出厂 8px；表单圆角默认 = 跟随组件（×1.5）；
-   * 订阅图标默认 = 跟随组件（各处既有的 3/4px，12-18 用户要求与组件分开设）。
-   */
-  const radiusScale = [
-    { value: "none", label: t("appearance_shape.radius_none") },
-    { value: "xs", label: t("appearance_shape.radius_xs") },
-    { value: "sm", label: t("appearance_shape.radius_sm") },
-    { value: "lg", label: t("appearance_shape.radius_lg") },
-    { value: "xl", label: t("appearance_shape.radius_xl") },
-    { value: "full", label: t("appearance_shape.radius_full") },
-  ];
-  const componentRadiusOptions = [
-    { value: "default", label: t("appearance_shape.radius_default_component") },
-    ...radiusScale,
-  ];
-  const fieldRadiusOptions = [
-    { value: "default", label: t("appearance_shape.radius_default_field") },
-    ...radiusScale,
-  ];
-  const iconRadiusOptions = [
-    { value: "default", label: t("appearance_shape.radius_default_icon") },
-    ...radiusScale,
-  ];
-
   const subtabsBodyRef = useRef<HTMLDivElement>(null);
 
   return (
@@ -1176,45 +1156,59 @@ export function AppearanceSettings() {
           </SettingRow>
         </div>
       </SectionCard>
-      {/* 形状 —— 圆角（18 批：组件 / 表单 / 订阅图标 三个旋钮，档位照 HeroUI 官方刻度） */}
+      {/* 形状 —— 圆角（第五批 J 项三合一重做：0–24px 可拖拽滑杆，默认 8px 保持旧版默认观感） */}
       <SectionCard
         icon={<Shapes className="size-4" strokeWidth={1.75} />}
         title={t("appearance_shape.title")}
         description={t("appearance_shape.description")}
+        descriptionMode="inline"
       >
         <div className="divide-y divide-border/50">
-          <SettingRow label={t("appearance_shape.component_radius")}>
-            <Select
-              className="w-56 shrink-0"
-              ariaLabel={t("appearance_shape.component_radius")}
-              value={componentRadius}
-              onChange={(value) => setComponentRadius(value as RadiusPreset)}
-              options={componentRadiusOptions}
-            />
-          </SettingRow>
-          <SettingRow label={t("appearance_shape.field_radius")}>
-            <Select
-              className="w-56 shrink-0"
-              ariaLabel={t("appearance_shape.field_radius")}
-              value={fieldRadius}
-              onChange={(value) => setFieldRadius(value as RadiusPreset)}
-              options={fieldRadiusOptions}
-            />
-          </SettingRow>
-          <SettingRow label={t("appearance_shape.icon_radius")}>
-            <Select
-              className="w-56 shrink-0"
-              ariaLabel={t("appearance_shape.icon_radius")}
-              value={iconRadius}
-              onChange={(value) => setIconRadius(value as RadiusPreset)}
-              options={iconRadiusOptions}
-            />
+          <SettingRow
+            label={t("appearance_shape.radius")}
+            controlClassName="w-full sm:w-72"
+          >
+            <div className="flex w-full items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <Slider
+                  className="w-full"
+                  minValue={COMPONENT_RADIUS_MIN}
+                  maxValue={COMPONENT_RADIUS_MAX}
+                  step={1}
+                  value={componentRadius}
+                  onChange={(value) =>
+                    setComponentRadius(
+                      Array.isArray(value) ? (value[0] ?? componentRadius) : value,
+                    )
+                  }
+                  aria-label={t("appearance_shape.radius")}
+                >
+                  {/* HeroUI v3 的 Slider 必须自己挂 Track/Fill/Thumb，只写 props 会渲染成空轨道 */}
+                  <Slider.Track>
+                    <Slider.Fill />
+                    <Slider.Thumb />
+                  </Slider.Track>
+                </Slider>
+                <div
+                  aria-hidden
+                  data-testid="appearance-radius-scale"
+                  className="mt-0.5 flex justify-between px-1 text-[10px] tabular-nums text-muted-foreground"
+                >
+                  {COMPONENT_RADIUS_MARKS.map((mark) => (
+                    <span key={mark}>{mark}</span>
+                  ))}
+                </div>
+              </div>
+              <span className="w-10 shrink-0 pt-0.5 text-right text-xs tabular-nums text-muted-foreground">
+                {componentRadius}px
+              </span>
+            </div>
           </SettingRow>
         </div>
 
         {/*
-          实时预览（照 HeroUI 主题页那套）：三个旋钮写的是 CSS 变量（--radius / --field-radius /
-          --ui-icon-radius），所以这里**不需要任何联动代码** —— 旋钮一改，下面这几个现成组件当场跟着变。
+          实时预览（照 HeroUI 主题页那套）：旋钮写的是 CSS 变量（--radius / --field-radius /
+          --ui-icon-radius），所以这里**不需要任何联动代码** —— 档位一切，下面这几个现成组件当场跟着变。
           预览是只读的（不可点、不进 Tab 序），点它不会改任何设置。
         */}
         <div className="relative mt-3 overflow-hidden rounded-2xl border border-border/60 bg-secondary/20 p-3">
@@ -1250,8 +1244,8 @@ export function AppearanceSettings() {
                 { value: "preview", label: t("appearance_shape.preview_select") },
               ]}
             />
-            {/* 卡片照 HeroUI 自己的规则：`min(32px, var(--radius-3xl))`（card.css 就是这条），
-                所以它跟着「组件圆角」走、并且在 XL 那档封顶在 32px */}
+            {/* 卡片照 HeroUI card.css 的原生规则 `min(32px, var(--radius-3xl))`：
+                基准 8px → 24px（旧版默认观感），12px 起随基准拉大但封顶 32px */}
             <div
               className="border border-border bg-card px-3 py-2 text-xs"
               style={{ borderRadius: "min(32px, var(--radius-3xl))" }}
@@ -1651,7 +1645,7 @@ export function AppearanceSettings() {
 
       {subTab === "views" && (
         <>
-      {/* 视图切换（第二批：从「阅读」子标签挪到「视图」；样式与滑动方式仍分两行，不做合并） */}
+      {/* 视图切换：样式（经典/面板）与滑动方式在同一张卡；滑动方式仅经典样式渲染，面板时整行隐藏，切回经典沿用上次选择 */}
       <SectionCard
         icon={<LayoutGrid className="size-4" strokeWidth={1.75} />}
         title={t("appearance_view.view_switcher_title")}
@@ -1680,41 +1674,47 @@ export function AppearanceSettings() {
               ]}
             />
           </SettingRow>
-          <SettingRow
-            label={t("appearance_reading.view_switcher_overflow")}
-            hint={t("appearance_reading.view_switcher_overflow_hint")}
-          >
-            <SegmentedControl
-              className="shrink-0"
-              value={
-                viewSwitcherOverflow === "scroll"
-                  ? "scroll"
-                  : viewSwitcherOverflow === "squeeze"
-                    ? "squeeze"
-                    : "wrap"
-              }
-              onValueChange={(value) =>
-                setUISetting(
-                  "viewSwitcherOverflow",
-                  value as ViewSwitcherOverflow,
-                )
-              }
-              options={[
-                {
-                  value: "scroll",
-                  label: t("appearance_reading.view_switcher_overflow_scroll"),
-                },
-                {
-                  value: "squeeze",
-                  label: t("appearance_reading.view_switcher_overflow_squeeze"),
-                },
-                {
-                  value: "wrap",
-                  label: t("appearance_reading.view_switcher_overflow_wrap"),
-                },
-              ]}
-            />
-          </SettingRow>
+          {viewSwitcherStyle !== "panel" && (
+            <SettingRow
+              label={t("appearance_reading.view_switcher_overflow")}
+              hint={t("appearance_reading.view_switcher_overflow_hint")}
+            >
+              <SegmentedControl
+                className="shrink-0"
+                value={
+                  viewSwitcherOverflow === "scroll"
+                    ? "scroll"
+                    : viewSwitcherOverflow === "squeeze"
+                      ? "squeeze"
+                      : "wrap"
+                }
+                onValueChange={(value) =>
+                  setUISetting(
+                    "viewSwitcherOverflow",
+                    value as ViewSwitcherOverflow,
+                  )
+                }
+                options={[
+                  {
+                    value: "scroll",
+                    label: t(
+                      "appearance_reading.view_switcher_overflow_scroll",
+                    ),
+                  },
+                  {
+                    value: "squeeze",
+                    label: t(
+                      "appearance_reading.view_switcher_overflow_squeeze",
+                    ),
+                  },
+                  {
+                    value: "wrap",
+                    label: t("appearance_reading.view_switcher_overflow_wrap"),
+                  },
+                ]}
+              />
+            </SettingRow>
+          )}
         </div>
       </SectionCard>
 
@@ -1858,13 +1858,9 @@ export function AppearanceSettings() {
                   <SettingRow
                     label={t("appearance_view.article_layout")}
                     hint={
-                      articleLayout === "hover" && !expVisibility.articleHover
+                      articleLayout === "rows" && !expVisibility.articleRows
                         ? t("appearance_view.experimental_disabled_hint")
-                        : articleLayout === "rows" && !expVisibility.articleRows
-                          ? t("appearance_view.experimental_disabled_hint")
-                          : expVisibility.articleHover && articleLayout === "hover"
-                            ? t("appearance_view.article_layout_hover_hint")
-                            : undefined
+                        : undefined
                     }
                   >
                     <SegmentedControl
@@ -1882,20 +1878,12 @@ export function AppearanceSettings() {
                           value: "inoreader",
                           label: t("appearance_view.article_layout_inoreader"),
                         },
-                        // 实验布局批：缩略图列表 / 悬停正文入口仅在实验开关打开时出现；关闭即隐藏，不因当前正选中而泄漏
+                        // 实验布局批：缩略图列表入口仅在实验开关打开时出现；关闭即隐藏，不因当前正选中而泄漏
                         ...(expVisibility.articleRows
                           ? [
                               {
                                 value: "rows",
                                 label: t("appearance_view.article_layout_rows"),
-                              },
-                            ]
-                          : []),
-                        ...(expVisibility.articleHover
-                          ? [
-                              {
-                                value: "hover",
-                                label: t("appearance_view.article_layout_hover"),
                               },
                             ]
                           : []),
@@ -1923,10 +1911,8 @@ export function AppearanceSettings() {
                   <SettingRow
                     label={t("appearance_view.picture_layout")}
                     hint={
-                      (resolvedPictureLayout === "hover" &&
-                        !expVisibility.pictureHover) ||
-                      (resolvedPictureLayout === "wall" &&
-                        !expVisibility.pictureWall)
+                      resolvedPictureLayout === "hover" &&
+                      !expVisibility.pictureHover
                         ? t("appearance_view.experimental_disabled_hint")
                         : undefined
                     }
@@ -1935,27 +1921,19 @@ export function AppearanceSettings() {
                       className="shrink-0"
                       value={resolvedPictureLayout}
                       onValueChange={(value) =>
-                        setPictureLayout(value as "grid" | "hover" | "wall")
+                        setPictureLayout(value as "grid" | "hover")
                       }
                       options={[
                         {
                           value: "grid",
                           label: t("appearance_view.picture_layout_grid"),
                         },
-                        // 实验布局批：hover/wall 入口仅在实验开关打开时出现；关闭即隐藏，不因当前正选中而泄漏
+                        // 实验布局批：hover 入口仅在实验开关打开时出现；关闭即隐藏，不因当前正选中而泄漏
                         ...(expVisibility.pictureHover
                           ? [
                               {
                                 value: "hover",
                                 label: t("appearance_view.picture_layout_hover"),
-                              },
-                            ]
-                          : []),
-                        ...(expVisibility.pictureWall
-                          ? [
-                              {
-                                value: "wall",
-                                label: t("appearance_view.picture_layout_wall"),
                               },
                             ]
                           : []),
