@@ -11,6 +11,8 @@ package service
 import (
 	"os/exec"
 	"syscall"
+
+	"krss/backend/pkg/logger"
 )
 
 // 跨平台信号编号（Unix 语义；Windows 路径只用于决定是否 TerminateProcess）。
@@ -22,6 +24,50 @@ const (
 // applyChildProcAttr 把插件子进程放进独立进程组：Pgid=0 ⇒ 新进程组 ID = 子进程 pid。
 func applyChildProcAttr(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+}
+
+// buildPluginCommand 组装插件启动命令（Unix）：优先 re-exec 自身包装进程强制 rlimit；
+// Darwin 上 sandbox-exec 可用时外层再套沙箱 profile。
+func (h *PluginHost) buildPluginCommand(p *externalPluginProcess, entry string) (*exec.Cmd, error) {
+	argv, err := h.pluginLaunchArgv(p, entry)
+	if err != nil {
+		return nil, err
+	}
+	return exec.Command(argv[0], argv[1:]...), nil
+}
+
+// pluginLaunchArgv 计算启动 argv。包装二进制取不到时退回直接 exec（不阻断启动，记日志）。
+func (h *PluginHost) pluginLaunchArgv(p *externalPluginProcess, entry string) ([]string, error) {
+	wrapper := h.resolveWrapperBinary()
+	var argv []string
+	if wrapper != "" {
+		argv = []string{wrapper, wrapFlag, entry}
+	} else {
+		logger.Warn("plugin wrapper binary unavailable, fallback direct exec",
+			"module", "service", "action", "spawn", "resource", "plugin", "plugin_id", p.id)
+		argv = []string{entry}
+	}
+	if sandboxExecAvailable() {
+		profile, err := h.writeSandboxProfile(p.dir)
+		if err != nil {
+			logger.Warn("plugin sandbox profile 生成失败，退回无沙箱直启",
+				"module", "service", "action", "spawn", "resource", "plugin", "plugin_id", p.id, "error", err)
+		} else if profile != "" {
+			argv = append([]string{sandboxExecPath, "-f", profile}, argv...)
+		}
+	}
+	return argv, nil
+}
+
+// attachPluginJob Unix 无 Job Object，空操作（进程树由进程组信号回收）。
+func attachPluginJob(p *externalPluginProcess, cmd *exec.Cmd) {}
+
+// cleanupPluginProc 进程收尾：停 RSS 看门狗（Unix 无 Job Object 句柄需要释放）。
+func cleanupPluginProc(p *externalPluginProcess) {
+	if p != nil && p.watchdogCancel != nil {
+		p.watchdogCancel()
+		p.watchdogCancel = nil
+	}
 }
 
 // signalPlugin 向插件整棵进程组发信号。pgid 已记录时按负组 ID 定位整组，

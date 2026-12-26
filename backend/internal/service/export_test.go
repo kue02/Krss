@@ -143,6 +143,15 @@ var PluginChildEnv = pluginChildEnv
 var OpenPluginLog = openPluginLog
 var ResolvePluginEntry = resolvePluginEntry
 
+// SandboxExecAvailable 导出 sandbox-exec 可用性探测（Darwin 沙箱测试用）。
+var SandboxExecAvailable = sandboxExecAvailable
+
+// WriteSandboxProfileForTest 生成插件沙箱 profile（测试 seam：直接给插件目录与数据目录）。
+func WriteSandboxProfileForTest(pluginDir, dataDir string) (string, error) {
+	h := &PluginHost{dataDir: dataDir}
+	return h.writeSandboxProfile(pluginDir)
+}
+
 // PluginLogMaxBytesForTest 读当前 plugin.log 轮转阈值。
 func PluginLogMaxBytesForTest() int64 { return pluginLogMaxBytes }
 

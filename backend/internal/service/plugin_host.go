@@ -73,7 +73,7 @@ type pluginManifest struct {
 	Capabilities []string `json:"capabilities"`
 	// 56-31：界面贡献 / 视图 / 权限以 manifest 为准（宿主信任边界在磁盘文件上，
 	// 不信插件进程自报的 /meta）；内置轨用代码声明，外部轨用这份声明。
-	Permissions   []string              `json:"permissions"`
+	Permissions []string `json:"permissions"`
 	// Replaces 插件申请接管的宿主核心设施（如 ["core.readability"]）。磁盘 manifest 是信任边界：
 	// 不信插件进程自报的 /meta；声明后仍需用户在授权页显式同意才生效。
 	Replaces      []string              `json:"replaces,omitempty"`
@@ -126,8 +126,11 @@ type externalPluginProcess struct {
 	exited   chan error // cmd.Wait 的结果（每次 spawn 重建）
 	logFile  *os.File
 	pid      int
-	pgid     int // 插件进程组 ID（Unix：Setpgid 后 = 子进程 pid；Windows 为 0）
+	pgid     int         // 插件进程组 ID（Unix：Setpgid 后 = 子进程 pid；Windows 为 0）
 	stopping atomic.Bool // 主动停止：看护看到它就收手
+
+	watchdogCancel context.CancelFunc // 内存 RSS watchdog 取消函数（Darwin）
+	jobHandle      uintptr            // Windows Job Object 句柄（其余平台为 0）
 
 	restarts  int
 	ready     bool // 曾经真就绪过（注册的是真适配器，不是占位空壳）
@@ -152,6 +155,14 @@ type PluginHost struct {
 	apiBase    string
 	backoffMax time.Duration
 	stopGrace  time.Duration
+
+	// wrapperBin 包装进程二进制路径（测试注入；默认 os.Executable()）。
+	wrapperBin string
+	// dataDir 宿主数据目录（沙箱 profile 拒绝清单用；缺省取插件根目录上级）。
+	dataDir string
+	// memoryWatchdogBytes RSS watchdog 阈值（字节）；0 = 关闭。Darwin 专用，其它平台由 rlimit / Job 承接。
+	memoryWatchdogBytes    int64
+	memoryWatchdogInterval time.Duration
 }
 
 // PluginHostOption 宿主可调参数（默认值即计划书口径，测试调小以免等 30s）。
@@ -193,6 +204,27 @@ func WithPluginStopGrace(d time.Duration) PluginHostOption {
 	}
 }
 
+// WithPluginWrapperBinary 注入包装进程用的二进制路径（测试用；缺省取 os.Executable()）。
+func WithPluginWrapperBinary(path string) PluginHostOption {
+	return func(h *PluginHost) { h.wrapperBin = strings.TrimSpace(path) }
+}
+
+// WithPluginDataDir 宿主数据目录（沙箱 profile 拒绝清单用；缺省取插件根目录的上级）。
+func WithPluginDataDir(dir string) PluginHostOption {
+	return func(h *PluginHost) { h.dataDir = strings.TrimSpace(dir) }
+}
+
+// WithPluginMemoryWatchdog 配置内存 RSS 采样 watchdog（阈值字节、采样间隔）；≤0 关闭。
+// Darwin 上 rlimit 收不住内存（见 plugin_limits_darwin.go 实测），由它兜底；其余平台不启用。
+func WithPluginMemoryWatchdog(rssBytes int64, interval time.Duration) PluginHostOption {
+	return func(h *PluginHost) {
+		h.memoryWatchdogBytes = rssBytes
+		if interval > 0 {
+			h.memoryWatchdogInterval = interval
+		}
+	}
+}
+
 // NewPluginHost 造宿主。dir = $KRSS_DATA_DIR/plugins（不存在会自动建）。
 // 目录一律转绝对路径：entrypoint 是相对插件目录的，而子进程会 chdir 到插件目录，
 // 相对路径在 exec 时会按**新**工作目录解析 ⇒ KRSS_DATA_DIR 写成相对路径就会 fork/exec ENOENT。
@@ -200,15 +232,18 @@ func NewPluginHost(registry *plugin.Registry, plugins repository.PluginRepositor
 	if abs, err := filepath.Abs(dir); err == nil {
 		dir = abs
 	}
+	watchdogBytes, watchdogInterval := defaultMemoryWatchdog()
 	h := &PluginHost{
-		registry:     registry,
-		plugins:      plugins,
-		dir:          dir,
-		procs:        make(map[string]*externalPluginProcess),
-		readyTimeout: defaultPluginReadyTimeout,
-		backoffBase:  defaultPluginBackoffBase,
-		backoffMax:   defaultPluginBackoffMax,
-		stopGrace:    defaultPluginStopGrace,
+		registry:               registry,
+		plugins:                plugins,
+		dir:                    dir,
+		procs:                  make(map[string]*externalPluginProcess),
+		readyTimeout:           defaultPluginReadyTimeout,
+		backoffBase:            defaultPluginBackoffBase,
+		backoffMax:             defaultPluginBackoffMax,
+		stopGrace:              defaultPluginStopGrace,
+		memoryWatchdogBytes:    watchdogBytes,
+		memoryWatchdogInterval: watchdogInterval,
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -553,9 +588,18 @@ var pluginLogMaxBytes int64 = 5 << 20
 // 直接 os.Environ() 会把它们一并泄漏给插件。这里只放行运行插件所必需的基础变量，
 // 再加四个由宿主注入的 KRSS_PLUGIN_*。代理变量大小写两种都带上（不同程序认不同写法），
 // 并剥掉 URL 里内嵌的 user:pass（插件不直连出网，出网走宿主 /net 代抓，不需要代理口令）。
-func pluginChildEnv(socketPath, token, id, apiBase string) []string {
+//
+// 文件系统隔离（可移植缓解）：HOME / TMPDIR / TMP / TEMP / XDG_* 一律指到插件专属目录
+// （0700），不继承真实用户 HOME，避免插件凭环境变量定位到用户配置 / 缓存目录。
+func pluginChildEnv(pluginDir, socketPath, token, id, apiBase string) []string {
+	homeDir := filepath.Join(pluginDir, ".home")
+	tmpDir := filepath.Join(pluginDir, "tmp")
+	_ = os.MkdirAll(filepath.Join(homeDir, ".config"), 0o700)
+	_ = os.MkdirAll(filepath.Join(homeDir, ".local", "share"), 0o700)
+	_ = os.MkdirAll(filepath.Join(tmpDir, "xdg-cache"), 0o700)
+
 	allow := []string{
-		"PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "TZ",
+		"PATH", "LANG", "LC_ALL", "TZ",
 		"SSL_CERT_FILE", "SSL_CERT_DIR",
 		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
 		"http_proxy", "https_proxy", "no_proxy", "all_proxy",
@@ -564,7 +608,7 @@ func pluginChildEnv(socketPath, token, id, apiBase string) []string {
 		"HTTP_PROXY": true, "HTTPS_PROXY": true, "ALL_PROXY": true,
 		"http_proxy": true, "https_proxy": true, "all_proxy": true,
 	}
-	env := make([]string, 0, len(allow)+4)
+	env := make([]string, 0, len(allow)+12)
 	for _, key := range allow {
 		value, ok := os.LookupEnv(key)
 		if !ok {
@@ -575,7 +619,15 @@ func pluginChildEnv(socketPath, token, id, apiBase string) []string {
 		}
 		env = append(env, key+"="+value)
 	}
+	// 插件专属 HOME / 临时目录 / XDG 基址，全部落在插件目录内。
 	env = append(env,
+		"HOME="+homeDir,
+		"TMPDIR="+tmpDir,
+		"TMP="+tmpDir,
+		"TEMP="+tmpDir,
+		"XDG_CONFIG_HOME="+filepath.Join(homeDir, ".config"),
+		"XDG_DATA_HOME="+filepath.Join(homeDir, ".local", "share"),
+		"XDG_CACHE_HOME="+filepath.Join(tmpDir, "xdg-cache"),
 		"KRSS_PLUGIN_SOCKET="+socketPath,
 		"KRSS_PLUGIN_TOKEN="+token,
 		"KRSS_PLUGIN_ID="+id,
@@ -636,9 +688,17 @@ func (h *PluginHost) spawnLocked(p *externalPluginProcess) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(entry)
+	cmd, err := h.buildPluginCommand(p, entry)
+	if err != nil {
+		return err
+	}
 	cmd.Dir = p.dir
-	cmd.Env = pluginChildEnv(p.socketPath, p.token, p.id, h.apiBase)
+	env := pluginChildEnv(p.dir, p.socketPath, p.token, p.id, h.apiBase)
+	// 走包装进程时打上标记 + 目标路径；包装进程据此先收紧 rlimit 再 exec 成插件。
+	if wrapper := h.resolveWrapperBinary(); wrapper != "" {
+		env = append(env, envPluginWrap+"=1", envPluginTarget+"="+entry)
+	}
+	cmd.Env = env
 	// 独立进程组（Unix）：停用 / 强杀按整组收，派生孙进程一并退出。
 	applyChildProcAttr(cmd)
 	// 插件自己的 stdout/stderr 落插件目录（宿主不吞，排障能看）。
@@ -654,6 +714,7 @@ func (h *PluginHost) spawnLocked(p *externalPluginProcess) error {
 		}
 		return fmt.Errorf("启动 %s 失败: %w", entry, err)
 	}
+	attachPluginJob(p, cmd)
 	exited := make(chan error, 1)
 	p.cmd = cmd
 	p.pid = cmd.Process.Pid
@@ -684,6 +745,7 @@ func (h *PluginHost) spawnLocked(p *externalPluginProcess) error {
 			// 这里是宿主侧纵深兜底。
 			_ = os.Chmod(p.dir, 0o700)
 			_ = os.Chmod(p.socketPath, 0o600)
+			h.startMemoryWatchdog(p)
 			return nil
 		}
 		if time.Now().After(deadline) {
@@ -1138,6 +1200,7 @@ func (h *PluginHost) stopLocked(id string) {
 			}
 		}
 	}
+	cleanupPluginProc(p)
 	if p.logFile != nil {
 		_ = p.logFile.Close()
 	}
@@ -1194,6 +1257,7 @@ func (h *PluginHost) killLocked(p *externalPluginProcess) {
 		return
 	}
 	if !processAlive(p.pid) {
+		cleanupPluginProc(p)
 		return
 	}
 	killPlugin(p)
@@ -1201,6 +1265,7 @@ func (h *PluginHost) killLocked(p *externalPluginProcess) {
 	for time.Now().Before(deadline) && processAlive(p.pid) {
 		time.Sleep(pluginReadyPoll)
 	}
+	cleanupPluginProc(p)
 }
 
 // Decorate 把运行时故障填进清单（Catalog 末尾调；crashed/起不来的插件因此对 UI 可见）。

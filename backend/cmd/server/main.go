@@ -43,6 +43,14 @@ func main() {
 		return
 	}
 
+	// 宿主 re-exec 包装进程：被 KRSS_PLUGIN_WRAP 标记拉起时，先收紧 rlimit 再 exec 成插件
+	// （见 service 包 plugin_wrap.go / docs/plugins/security.md §2.4）。这条分支不碰数据库、
+	// 不初始化服务，正常 server 启动 / 测试运行不受影响。
+	if service.WrapperEnabled() {
+		service.RunPluginWrapper()
+		return
+	}
+
 	cfg := config.Load()
 
 	logger.Init(logger.ParseLevel(cfg.LogLevel))
@@ -237,7 +245,8 @@ func main() {
 	// 这里只把外部插件宿主接上。
 	// 外部插件宿主（55-7b）：$KRSS_DATA_DIR/plugins/<id>/ = manifest + 可执行，不重启即装即用。
 	pluginHost := service.NewPluginHost(pluginRegistry, pluginRepo, filepath.Join(cfg.DataDir, "plugins"),
-		service.WithPluginAPIBase(pluginAPIBase(cfg.Addr)))
+		service.WithPluginAPIBase(pluginAPIBase(cfg.Addr)),
+		service.WithPluginDataDir(cfg.DataDir))
 	// 每 5s 扫一次插件目录（不上 fsnotify）：丢个文件夹进去，5s 内就发现并拉起。
 	pluginWatchCtx, pluginWatchCancel := context.WithCancel(context.Background())
 	pluginHost.Watch(pluginWatchCtx, 5*time.Second)
