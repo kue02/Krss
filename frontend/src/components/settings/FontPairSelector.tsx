@@ -36,6 +36,7 @@ export function FontPairSelector({
   label,
   ariaLabel,
   className,
+  variant = "stack",
 }: {
   value: FontPairValue;
   onChange: (next: FontPairNext) => void;
@@ -44,6 +45,8 @@ export function FontPairSelector({
   /** 同一字体模式下下拉框的无障碍名（省略则用「字体」）。 */
   ariaLabel?: string;
   className?: string;
+  /** stack=上下堆叠（正文角色面板）；inline=段在前、下拉宽在后一行（界面字体行）。 */
+  variant?: "stack" | "inline";
 }) {
   const { t } = useTranslation();
   const localFonts = useLocalFonts();
@@ -77,90 +80,109 @@ export function FontPairSelector({
     </Button>
   );
 
+  const sameSelect = (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <Select
+        className="min-w-0 flex-1"
+        ariaLabel={ariaLabel ?? t("appearance_reading.role_prop_fontFamily")}
+        placeholder={t("appearance_reading.role_select_font")}
+        value={latin}
+        onChange={(next) =>
+          onChange({ fontFamily: next, fontFamilyCjk: undefined })
+        }
+        options={options}
+      />
+      {latin !== ""
+        ? resetButton(() =>
+            onChange({ fontFamily: "", fontFamilyCjk: undefined }),
+          )
+        : null}
+    </div>
+  );
+
+  const splitRows = (
+    <div className="space-y-1.5">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span className="w-14 shrink-0 text-xs text-muted-foreground">
+          {t("appearance_reading.role_font_chinese")}
+        </span>
+        <Select
+          className="min-w-0 flex-1"
+          ariaLabel={t("appearance_reading.role_font_chinese")}
+          placeholder={t("appearance_reading.role_select_font")}
+          value={cjk}
+          onChange={(next) =>
+            onChange({ fontFamily: latin, fontFamilyCjk: next })
+          }
+          options={options}
+        />
+        {cjk !== ""
+          ? resetButton(() =>
+              onChange({ fontFamily: latin, fontFamilyCjk: "" }),
+            )
+          : null}
+      </div>
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span className="w-14 shrink-0 text-xs text-muted-foreground">
+          {t("appearance_reading.role_font_english")}
+        </span>
+        <Select
+          className="min-w-0 flex-1"
+          ariaLabel={t("appearance_reading.role_font_english")}
+          placeholder={t("appearance_reading.role_select_font")}
+          value={latin}
+          onChange={(next) =>
+            onChange({ fontFamily: next, fontFamilyCjk: cjk })
+          }
+          options={options}
+        />
+        {latin !== ""
+          ? resetButton(() =>
+              onChange({ fontFamily: "", fontFamilyCjk: cjk }),
+            )
+          : null}
+      </div>
+    </div>
+  );
+
+  const modeSwitch = (
+    <SegmentedControl
+      className="shrink-0"
+      value={split ? "split" : "same"}
+      onValueChange={(mode) => {
+        if (mode === "split") {
+          if (!split) onChange({ fontFamily: latin, fontFamilyCjk: latin });
+        } else if (split) {
+          // 切回同一字体：英文没选时沿用中文的选择，避免已选字体凭空丢失。
+          onChange({ fontFamily: latin || cjk, fontFamilyCjk: undefined });
+        }
+      }}
+      options={[
+        { value: "same", label: t("appearance_reading.font_mode_same") },
+        { value: "split", label: t("appearance_reading.font_mode_split") },
+      ]}
+    />
+  );
+
+  if (variant === "inline") {
+    return (
+      <div className={cn("min-w-0 flex-1 space-y-2", className)}>
+        <div className="flex flex-wrap items-center gap-2">
+          {modeSwitch}
+          {!split ? sameSelect : null}
+        </div>
+        {split ? splitRows : null}
+      </div>
+    );
+  }
+
   return (
     <div className={cn("min-w-0 space-y-2", className)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         {label ? <span className="text-sm text-foreground">{label}</span> : <span />}
-        <SegmentedControl
-          className="shrink-0"
-          value={split ? "split" : "same"}
-          onValueChange={(mode) => {
-            if (mode === "split") {
-              if (!split) onChange({ fontFamily: latin, fontFamilyCjk: latin });
-            } else if (split) {
-              // 切回同一字体：英文没选时沿用中文的选择，避免已选字体凭空丢失。
-              onChange({ fontFamily: latin || cjk, fontFamilyCjk: undefined });
-            }
-          }}
-          options={[
-            { value: "same", label: t("appearance_reading.font_mode_same") },
-            { value: "split", label: t("appearance_reading.font_mode_split") },
-          ]}
-        />
+        {modeSwitch}
       </div>
-
-      {!split ? (
-        <div className="flex min-w-0 items-center gap-1.5">
-          <Select
-            className="min-w-0 flex-1"
-            ariaLabel={ariaLabel ?? t("appearance_reading.role_prop_fontFamily")}
-            placeholder={t("appearance_reading.role_select_font")}
-            value={latin}
-            onChange={(next) =>
-              onChange({ fontFamily: next, fontFamilyCjk: undefined })
-            }
-            options={options}
-          />
-          {latin !== ""
-            ? resetButton(() =>
-                onChange({ fontFamily: "", fontFamilyCjk: undefined }),
-              )
-            : null}
-        </div>
-      ) : (
-        <div className="space-y-1.5">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="w-14 shrink-0 text-xs text-muted-foreground">
-              {t("appearance_reading.role_font_chinese")}
-            </span>
-            <Select
-              className="min-w-0 flex-1"
-              ariaLabel={t("appearance_reading.role_font_chinese")}
-              placeholder={t("appearance_reading.role_select_font")}
-              value={cjk}
-              onChange={(next) =>
-                onChange({ fontFamily: latin, fontFamilyCjk: next })
-              }
-              options={options}
-            />
-            {cjk !== ""
-              ? resetButton(() =>
-                  onChange({ fontFamily: latin, fontFamilyCjk: "" }),
-                )
-              : null}
-          </div>
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="w-14 shrink-0 text-xs text-muted-foreground">
-              {t("appearance_reading.role_font_english")}
-            </span>
-            <Select
-              className="min-w-0 flex-1"
-              ariaLabel={t("appearance_reading.role_font_english")}
-              placeholder={t("appearance_reading.role_select_font")}
-              value={latin}
-              onChange={(next) =>
-                onChange({ fontFamily: next, fontFamilyCjk: cjk })
-              }
-              options={options}
-            />
-            {latin !== ""
-              ? resetButton(() =>
-                  onChange({ fontFamily: "", fontFamilyCjk: cjk }),
-                )
-              : null}
-          </div>
-        </div>
-      )}
+      {!split ? sameSelect : splitRows}
     </div>
   );
 }

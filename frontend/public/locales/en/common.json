@@ -376,6 +376,12 @@
       "sync_note": "Imported colors sync to all your devices",
       "cancel": "Cancel",
       "close": "Close"
+    },
+    "files": {
+      "label": "Theme files",
+      "import_label": "Import VS Code theme",
+      "import_hint": "Import .json color schemes as light / dark palettes; delete them anytime.",
+      "import_button": "Import theme…"
     }
   },
   "language": {
@@ -1573,7 +1579,7 @@
     "role_reset_all_description": "Clears custom styles for every role (title, body, quote, code, table, image, link, bold and the rest) and restores the default appearance.",
     "role_reset_all_confirm": "Reset all",
     "ui_font": "UI font",
-    "ui_font_hint": "Applies to sidebars, buttons, settings and other UI text; article appearance is set separately",
+    "ui_font_hint": "Applies to sidebars, buttons, settings and other UI text.",
     "font_mode_same": "Same font",
     "font_mode_split": "Separate",
     "role_font_chinese": "Chinese font",
