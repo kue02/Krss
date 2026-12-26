@@ -3,7 +3,7 @@ import { waitFor } from "@testing-library/react";
 import { createPluginBridge } from "./bridge";
 
 /**
- * 56-25：宿主侧 bridge v1 的消息处理。
+ * 56-25：宿主侧 bridge v2 的消息处理。
  *
  * 只用 jsdom 的 `MessageEvent` 形状 + 一个假的 `contentWindow`（`postMessage` 是 spy）：
  * 沙箱里的插件是 opaque origin，宿主能拿来定位它的只有 `event.source` 这一个句柄，
@@ -118,6 +118,36 @@ describe("createPluginBridge", () => {
       ),
     );
     expect(mocks.fetchPluginSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("plugin:export：v2 仍不做导出，有权限回 not available，无权限回 permission denied", async () => {
+    const granted = setup({ permissions: ["export"] });
+    granted.bridge.handleMessage(
+      pluginMessage("plugin:export", { id: "e1" }, granted.frame.win),
+    );
+    await waitFor(() =>
+      expect(granted.frame.postMessage).toHaveBeenCalledWith(
+        {
+          type: "host:export.result",
+          payload: { id: "e1", error: "export is not available in bridge v2" },
+        },
+        "*",
+      ),
+    );
+
+    const denied = setup({ permissions: [] });
+    denied.bridge.handleMessage(
+      pluginMessage("plugin:export", { id: "e2" }, denied.frame.win),
+    );
+    await waitFor(() =>
+      expect(denied.frame.postMessage).toHaveBeenCalledWith(
+        {
+          type: "host:export.result",
+          payload: { id: "e2", error: "permission denied: export" },
+        },
+        "*",
+      ),
+    );
   });
 
   afterEach(() => {
