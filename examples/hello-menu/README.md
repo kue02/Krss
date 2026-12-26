@@ -21,7 +21,7 @@
    ```
 
    本机联调（改 SDK 想即时生效）：在插件目录旁放一份 `go.work`，把 SDK 指到本机 Krss 仓的
-   `sdk/` 目录（模板见 Krss 仓根目录 `go.work.example`）。`go.work` 不进版本库。
+   `sdk/` 目录（模板见官方插件仓 `go.work.example`）。`go.work` 不进版本库。
 
 2. **写代码**：实现 `plugin.Plugin`（`Meta` / `Actions` / `SettingsSections` /
    `EntryProcessors` / `FetchClassifiers`），需要界面贡献再实现 `ContributionsProvider`。
