@@ -23,6 +23,10 @@ var (
 	ErrUpdateNotManaged = errors.New("update not managed")
 	// ErrUpdateInProgress 已有更新在执行 —— handler 回 409。
 	ErrUpdateInProgress = errors.New("update in progress")
+	// ErrUpdateNotInProgress 当前没有进行中的更新下载（取消失败）—— handler 回 409。
+	ErrUpdateNotInProgress = errors.New("no update in progress")
+	// ErrUpdateCancelTooLate 更新已进入切换/重启阶段，不能再取消 —— handler 回 409。
+	ErrUpdateCancelTooLate = errors.New("update cancel too late")
 	// ErrUpdateBlocked 目标版本当前不可安装（schema / 资产 / 通道限制）—— handler 回 409，
 	// 文案带原因码（如 update blocked: schema_too_new），前端按原因码出 i18n 提示。
 	ErrUpdateBlocked = errors.New("update blocked")

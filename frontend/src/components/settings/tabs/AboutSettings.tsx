@@ -30,9 +30,15 @@ import {
 } from "@/stores/update-check-store";
 import {
   applyUpdate,
+  cancelUpdate,
   getUpdateStatus,
   setUpdateChannel,
 } from "@/api";
+import {
+  LS_KEYS,
+  readLocalValue,
+  writeLocalValue,
+} from "@/lib/settings-storage";
 import type {
   UpdateChannel,
   UpdateResult,
@@ -86,6 +92,14 @@ const ACTIVE_UPDATE_STATES = new Set([
   "switching",
   "restarting",
 ]);
+
+/** 还能安全取消的阶段：后端只允许 downloading 阶段取消，其余阶段返回 cancel too late。 */
+const CANCELABLE_UPDATE_STATES = new Set(["downloading"]);
+
+/** 设备级偏好：记住用户上次是否勾选「使用代理下载」。 */
+function readUseProxy(): boolean {
+  return readLocalValue(LS_KEYS.downloadUpdateViaProxy) === "1";
+}
 
 const PROGRESS_KEYS: Record<string, string> = {
   downloading: "update.progress_downloading",
@@ -205,6 +219,10 @@ export function AboutSettings() {
   const [channelBusy, setChannelBusy] = useState(false);
   const [actionBusy, setActionBusy] = useState<"apply" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [useProxy, setUseProxy] = useState<boolean>(readUseProxy);
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [retryProxyBusy, setRetryProxyBusy] = useState(false);
+  const [cancelledNotice, setCancelledNotice] = useState(false);
 
   const refreshStatus = useCallback(async (): Promise<UpdateStatus | null> => {
     try {
@@ -222,8 +240,38 @@ export function AboutSettings() {
     void refreshStatus();
   }, [refreshStatus]);
 
+  // 从「设置 → 网络」切回本页时刷新状态，代理可用性（proxyAvailable）以及时更新。
+  useEffect(() => {
+    const onFocus = () => {
+      void refreshStatus();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void refreshStatus();
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [refreshStatus]);
+
   const activeState =
     !!updateStatus && ACTIVE_UPDATE_STATES.has(updateStatus.state);
+  const canCancelUpdate =
+    !!updateStatus && CANCELABLE_UPDATE_STATES.has(updateStatus.state);
+  // 状态接口每次现读设置；拿不到（还没加载/旧后端）时先按可用处理，真正不满足由后端 409 兜底。
+  const proxyAvailable =
+    updateStatus === null || updateStatus.proxyAvailable !== false;
+  // 代理不可用时强制按「不走代理」处理，避免把已保存的偏好带到不可用的环境里。
+  const useProxyEffective = useProxy && proxyAvailable;
+  // 正在下载、代理可用、且本次不是代理下载时，才提供「使用代理重下」。
+  const canRetryViaProxy =
+    updateStatus?.state === "downloading" &&
+    proxyAvailable &&
+    !useProxyEffective;
 
   // 有进行中的阶段就轮询；restarting 期间接口会失败，失败也继续等它回来。
   // 回到 idle/failed 后停轮询，并强刷一次版本信息（新版本号 / 上次结果）。
@@ -260,19 +308,43 @@ export function AboutSettings() {
     if (message.includes("schema_too_new")) {
       return t("update.blocked_schema_too_new");
     }
-    if (message.includes("not_managed")) {
+    if (
+      message.includes("not_managed") ||
+      message.includes("update not managed")
+    ) {
       return t("update.blocked_not_managed");
     }
     if (message.includes("no_asset")) {
       return t("update.blocked_no_asset");
     }
+    if (message.includes("proxy_unavailable")) {
+      return t("update.proxy_unavailable");
+    }
+    if (message.includes("cancel too late")) {
+      return t("update.cancel_too_late");
+    }
+    if (message.includes("no update in progress")) {
+      return t("update.cancel_none");
+    }
     return message;
+  };
+
+  const handleUseProxyChange = (enabled: boolean) => {
+    setUseProxy(enabled);
+    writeLocalValue(LS_KEYS.downloadUpdateViaProxy, enabled ? "1" : "0");
+  };
+
+  // 手动重新检查时清掉上一次取消的提示（自动轮询检查不清，避免取消后提示一闪而过）。
+  const handleCheck = (options?: { force?: boolean }) => {
+    setCancelledNotice(false);
+    return check(options);
   };
 
   const handleChannelChange = async (next: UpdateChannel) => {
     if (next === channel || channelBusy || activeState) return;
     setChannelBusy(true);
     setActionError(null);
+    setCancelledNotice(false);
     try {
       await setUpdateChannel(next);
       // 即使随后检查失败，后端通道已经切换成功，先同步选中态。
@@ -295,8 +367,9 @@ export function AboutSettings() {
     const targetVersion = result.targetVersion ?? "";
     setActionBusy("apply");
     setActionError(null);
+    setCancelledNotice(false);
     try {
-      await applyUpdate();
+      await applyUpdate({ useProxy: useProxyEffective });
       // 后端在返回 202 前已同步写下 downloading 状态；读取失败时先乐观进入下载态。
       const next = await refreshStatus();
       if (!next) setUpdateStatus(emptyStatus("downloading", targetVersion));
@@ -306,6 +379,67 @@ export function AboutSettings() {
       );
     } finally {
       setActionBusy(null);
+    }
+  };
+
+  const handleCancel = async () => {
+    if (cancelBusy || retryProxyBusy) return;
+    setCancelBusy(true);
+    setActionError(null);
+    setCancelledNotice(false);
+    try {
+      await cancelUpdate();
+      setCancelledNotice(true);
+    } catch (error) {
+      setActionError(
+        `${t("update.cancel_failed")}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    } finally {
+      setCancelBusy(false);
+      // 取消是异步生效的：立刻拉一次状态，若还没回到 idle 由轮询继续跟进。
+      void refreshStatus();
+    }
+  };
+
+  // 下载中一键切代理重下：取消当前下载 → 等安装器真正停下 → 记住代理偏好 → 用代理重新开始。
+  const handleRetryViaProxy = async () => {
+    if (retryProxyBusy || cancelBusy || actionBusy || !proxyAvailable) return;
+    const targetVersion =
+      updateStatus?.targetVersion ?? result?.targetVersion ?? "";
+    setRetryProxyBusy(true);
+    setActionError(null);
+    setCancelledNotice(false);
+    try {
+      await cancelUpdate();
+      // 等旧下载退出（状态离开 active）再重下，避免撞上 ErrInstallInProgress。
+      let idle = false;
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        const next = await refreshStatus();
+        if (next && !ACTIVE_UPDATE_STATES.has(next.state)) {
+          idle = true;
+          break;
+        }
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 200);
+        });
+      }
+      if (!idle) {
+        setActionError(t("update.retry_proxy_timeout"));
+        return;
+      }
+      writeLocalValue(LS_KEYS.downloadUpdateViaProxy, "1");
+      setUseProxy(true);
+      await applyUpdate({ useProxy: true });
+      const next = await refreshStatus();
+      if (!next) setUpdateStatus(emptyStatus("downloading", targetVersion));
+    } catch (error) {
+      setActionError(
+        `${t("update.retry_via_proxy_failed")}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      void refreshStatus();
+    } finally {
+      setRetryProxyBusy(false);
     }
   };
 
@@ -339,7 +473,8 @@ export function AboutSettings() {
     0,
     Math.min(100, updateStatus?.progress ?? 0),
   );
-  const busy = actionBusy !== null || channelBusy || activeState;
+  const busy =
+    actionBusy !== null || channelBusy || activeState || retryProxyBusy;
   const actionButtonClass =
     "shrink-0 border border-foreground bg-foreground text-background shadow-none hover:bg-foreground/90";
   const installLabel =
@@ -431,7 +566,7 @@ export function AboutSettings() {
             size="sm"
             variant="outline"
             isDisabled={checking}
-            onPress={() => void check({ force: true })}
+            onPress={() => void handleCheck({ force: true })}
           >
             {checking ? (
               <span className="flex items-center gap-1.5">
@@ -459,7 +594,7 @@ export function AboutSettings() {
                 selectionMode="single"
                 size="sm"
                 selectedKeys={new Set([channel])}
-                isDisabled={channelBusy || actionBusy !== null || activeState}
+                isDisabled={channelBusy || actionBusy !== null || activeState || retryProxyBusy}
                 onSelectionChange={(keys) => {
                   const first = [...keys].map(String)[0];
                   if (first === "stable" || first === "dev") {
@@ -482,6 +617,22 @@ export function AboutSettings() {
               checked={autoCheckUpdate}
               onCheckedChange={setAutoCheckUpdate}
               aria-label={t("update.auto_check")}
+            />
+          </SettingRow>
+          <SettingRow
+            label={t("update.use_proxy")}
+            hint={
+              proxyAvailable
+                ? t("update.use_proxy_desc")
+                : t("update.proxy_unavailable")
+            }
+            hintMode="inline"
+          >
+            <Switch
+              checked={useProxy}
+              onCheckedChange={handleUseProxyChange}
+              disabled={!proxyAvailable || activeState || retryProxyBusy}
+              aria-label={t("update.use_proxy")}
             />
           </SettingRow>
           <SettingRow label={t("update.current_version")}>
@@ -666,15 +817,55 @@ export function AboutSettings() {
                 <ProgressBar.Fill />
               </ProgressBar.Track>
             </ProgressBar>
-            {updateStatus.state === "downloading" &&
-              updateStatus.totalBytes > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[11px] text-muted-foreground">
-                  {t("update.progress_bytes", {
-                    downloaded: formatBytes(updateStatus.downloadedBytes),
-                    total: formatBytes(updateStatus.totalBytes),
-                  })}
+                  {updateStatus.state === "downloading" &&
+                  updateStatus.totalBytes > 0
+                    ? t("update.progress_bytes", {
+                        downloaded: formatBytes(updateStatus.downloadedBytes),
+                        total: formatBytes(updateStatus.totalBytes),
+                      })
+                    : null}
                 </p>
-              )}
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {canRetryViaProxy && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="shrink-0"
+                      isDisabled={retryProxyBusy || cancelBusy}
+                      onPress={() => void handleRetryViaProxy()}
+                    >
+                      {retryProxyBusy ? (
+                        <span className="flex items-center gap-1.5">
+                          <Loader2 className="size-3.5 animate-spin" />
+                          {t("update.retrying_via_proxy")}
+                        </span>
+                      ) : (
+                        t("update.retry_via_proxy")
+                      )}
+                    </Button>
+                  )}
+                  {canCancelUpdate && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="shrink-0"
+                      isDisabled={cancelBusy || retryProxyBusy}
+                      onPress={() => void handleCancel()}
+                    >
+                      {cancelBusy ? (
+                        <span className="flex items-center gap-1.5">
+                          <Loader2 className="size-3.5 animate-spin" />
+                          {t("update.cancelling")}
+                        </span>
+                      ) : (
+                        t("update.cancel_download")
+                      )}
+                    </Button>
+                  )}
+                </div>
+              </div>
           </div>
         )}
         {lastResult && !activeState && (
@@ -726,6 +917,11 @@ export function AboutSettings() {
               )}
             </Alert.Content>
           </Alert>
+        )}
+        {cancelledNotice && !activeState && (
+          <p className="px-1 pb-2 pt-1 text-xs text-muted-foreground">
+            {t("update.cancelled_notice")}
+          </p>
         )}
         {actionError && (
           <p className="px-1 pb-2 pt-1 text-xs break-words text-destructive">

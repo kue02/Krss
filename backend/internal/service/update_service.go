@@ -129,6 +129,17 @@ type UpdateStatus struct {
 	Error           string        `json:"error"`
 	UpdatedAt       string        `json:"updatedAt"`
 	LastResult      *UpdateResult `json:"lastResult,omitempty"`
+	// ProxyAvailable 全局代理当前是否已启用且配置完整（「使用代理下载」是否可用）。
+	// 每次查状态都现读设置，不受检查更新缓存影响。
+	ProxyAvailable bool `json:"proxyAvailable"`
+}
+
+// UpdateApplyOptions 开始安装时的选项（POST /api/update/apply 请求体）。
+type UpdateApplyOptions struct {
+	// UseProxy 强制通过「设置 → 网络」里已启用的全局代理完成安装：Apply 内部的 manifest / Release
+	// 接口拉取与更新包下载都强制走该代理，绕开域名规则 / 订阅代理 / 智能档的直连判定。
+	// 全局代理不可用时 Apply 返回 blocked: proxy_unavailable。
+	UseProxy bool `json:"useProxy"`
 }
 
 // UpdateService 检查 Krss 自身是否有新版本，并负责通道选择与容器内自更新。
@@ -141,9 +152,17 @@ type UpdateService interface {
 	SetChannel(ctx context.Context, channel string) error
 	// Apply 按当前通道最新版本开始安装（只允许新版本，不提供降级）；
 	// 异步执行：下载 → 校验 → 解包 → 自检 → 备份 → 切换 → 重启，进度见 Status。
-	Apply(ctx context.Context) error
+	Apply(ctx context.Context, opts UpdateApplyOptions) error
+	// Cancel 取消正在进行的更新（仅 downloading 阶段有效；进入校验/解包/备份/切换/重启返回 ErrUpdateCancelTooLate）；取消后状态回到 idle。
+	Cancel(ctx context.Context) error
 	// Status 返回更新器当前阶段、进度与上次结果。
 	Status(ctx context.Context) (*UpdateStatus, error)
+}
+
+// UpdateProxyProvider 提供「设置 → 网络」里已启用的全局代理地址（空串 = 未启用/未配置）。
+// 用最小接口解耦：更新服务只需要知道有没有代理、地址是什么，不关心智能档模式。
+type UpdateProxyProvider interface {
+	GetProxyURL(ctx context.Context) string
 }
 
 // UpdateServiceOption 构造选项（主要用于测试）。
@@ -231,6 +250,13 @@ func WithUpdateRestart(fn func()) UpdateServiceOption {
 	}
 }
 
+// WithUpdateProxyProvider 注入全局代理来源（设置服务）：用于「使用代理下载」与状态里的可用性判断。
+func WithUpdateProxyProvider(provider UpdateProxyProvider) UpdateServiceOption {
+	return func(s *updateService) {
+		s.proxyProvider = provider
+	}
+}
+
 const (
 	// 更新通道默认域名（GitHub 模式下载白名单）：Release 资产地址与 302 后的实际下载域。
 	githubDownloadHost              = "github.com"
@@ -252,16 +278,17 @@ type updateService struct {
 	currentChannel string
 
 	// 自更新相关（容器内 managed 模式才有意义）。
-	settingsRepo repository.SettingsRepository
-	dataDir      string
-	dbPath       string
-	db           *sql.DB
-	updateMode   string
-	baseURL      string
-	arch         string
-	restartFn    func()
-	allowedHosts []string
-	allowHTTP    bool
+	settingsRepo  repository.SettingsRepository
+	proxyProvider UpdateProxyProvider
+	dataDir       string
+	dbPath        string
+	db            *sql.DB
+	updateMode    string
+	baseURL       string
+	arch          string
+	restartFn     func()
+	allowedHosts  []string
+	allowHTTP     bool
 
 	installer *selfupdate.Installer
 
@@ -373,7 +400,13 @@ func (s *updateService) Check(ctx context.Context) (*UpdateInfo, error) {
 	// 按通道分 key：切通道期间旧通道的冷启动请求不会把新通道的请求合并到旧结果上。
 	channel := s.resolveChannel(ctx)
 	sharedCtx, cancelShared := context.WithTimeout(context.WithoutCancel(ctx), updateCheckTimeout)
-	ch := s.group.DoChan("check:"+channel, func() (any, error) {
+	// 按通道分 key：切通道期间旧通道的冷启动请求不会把新通道的请求合并到旧结果上。
+	// 强制代理拉取使用独立 key：不能合并进同时在飞的普通（智能档/直连）检查。
+	key := "check:" + channel
+	if forced := forcedProxyFromContext(ctx); forced != "" {
+		key += "|force-proxy:" + forced
+	}
+	ch := s.group.DoChan(key, func() (any, error) {
 		defer cancelShared()
 		// 双检：排队期间可能已经有别的请求填好了缓存。
 		if cached := s.cachedInfo(); cached != nil && cached.Channel == channel {

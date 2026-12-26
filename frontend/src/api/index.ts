@@ -1324,9 +1324,22 @@ export async function setUpdateChannel(
   });
 }
 
-/** 开始安装当前通道的最新版本（后端只允许比当前新，不提供降级）；异步，进度看状态接口 */
-export async function applyUpdate(): Promise<{ status: string }> {
+/**
+ * 开始安装当前通道的最新版本（后端只允许比当前新，不提供降级）；异步，进度看状态接口。
+ * useProxy=true 时强制走「设置 → 网络」里已启用的全局代理下载（绕开智能档直连判定）。
+ */
+export async function applyUpdate(options: { useProxy?: boolean } = {}): Promise<{
+  status: string;
+}> {
   return request<{ status: string }>("/api/update/apply", {
+    method: "POST",
+    body: JSON.stringify({ useProxy: options.useProxy === true }),
+  });
+}
+
+/** 取消正在进行的更新下载（尚未进入切换/重启阶段时有效），取消后状态回到 idle */
+export async function cancelUpdate(): Promise<{ status: string }> {
+  return request<{ status: string }>("/api/update/cancel", {
     method: "POST",
   });
 }

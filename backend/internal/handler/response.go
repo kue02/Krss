@@ -68,6 +68,10 @@ func writeServiceError(c echo.Context, err error) error {
 		return c.JSON(http.StatusConflict, errorResponse{Error: "update not managed"})
 	case errors.Is(err, service.ErrUpdateInProgress):
 		return c.JSON(http.StatusConflict, errorResponse{Error: "update in progress"})
+	case errors.Is(err, service.ErrUpdateNotInProgress):
+		return c.JSON(http.StatusConflict, errorResponse{Error: "no update in progress"})
+	case errors.Is(err, service.ErrUpdateCancelTooLate):
+		return c.JSON(http.StatusConflict, errorResponse{Error: "update cancel too late"})
 	case errors.Is(err, service.ErrUpdateBlocked):
 		return c.JSON(http.StatusConflict, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrUpdateCheckFailed):
