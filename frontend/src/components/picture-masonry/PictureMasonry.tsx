@@ -40,6 +40,7 @@ import {
 import { getProxiedImageUrl } from "@/lib/image-proxy";
 import { EntryListHeader } from "@/components/entry-list/EntryListHeader";
 import { MobileDocumentHeader } from "@/components/layout/MobileDocumentHeader";
+import { MobilePullToRefresh } from "@/components/mobile/MobilePullToRefresh";
 import { useEntryListScrollSurface } from "@/components/entry-list/scroll-surface";
 import { useViewRefresh } from "@/hooks/useViewRefresh";
 import type { LightboxGalleryItem } from "@/stores/lightbox-store";
@@ -52,6 +53,8 @@ interface PictureMasonryProps {
   onToggleUnreadOnly: () => void;
   onMarkAllRead: () => void;
   isMobile?: boolean;
+  /** 移动端详情打开时关闭下拉刷新，避免详情里的手势误触发列表刷新 */
+  isActive?: boolean;
   onMenuClick?: () => void;
   isTablet?: boolean;
   onToggleSidebar?: () => void;
@@ -184,6 +187,7 @@ export function PictureMasonry({
   onToggleUnreadOnly,
   onMarkAllRead,
   isMobile,
+  isActive = true,
   onMenuClick,
   isTablet,
   onToggleSidebar,
@@ -707,6 +711,14 @@ export function PictureMasonry({
           onSearchClick={onSearchClick}
         />
       </MobileDocumentHeader>
+
+      <MobilePullToRefresh
+        enabled={Boolean(usesDocumentScroll && isActive)}
+        isRefreshing={isRefreshing}
+        onRefresh={onRefresh}
+        progressTotal={isRefreshing ? refreshTotal : 0}
+        progressCompleted={refreshCompleted}
+      />
 
       {disabledExperimentNotice && (
         <div className="mx-4 mt-3 flex items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
