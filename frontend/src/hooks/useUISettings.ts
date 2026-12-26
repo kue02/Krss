@@ -9,7 +9,7 @@ import {
   scheduleSettingsFlush,
   type SettingsDeviceClass,
 } from "@/lib/settings-sync";
-import type { ContentType } from "@/types/api";
+import type { ContentType, ListViewType } from "@/types/api";
 import type { ScrollMarkReadTiming } from "@/components/entry-list/useScrollMarkRead";
 import type { ReadDecision } from "@/lib/read-decision";
 import type {
@@ -456,10 +456,11 @@ interface UISettings {
   /** PART 3：云端 TTS 指定服务商 id（空 = 跟随当前使用中的 AI 服务商） */
   ttsProviderId: string;
   /**
-   * 按视图的「已读判定」（2026-12-24）：只记录显式改动过的视图，未设置的按旧键迁移 /
-   * 默认档解析（滚动类默认 clickOnly，视频 / 播客默认 onFinish）。解析见 lib/read-decision.ts。
+   * 按视图的「已读判定」（2026-12-24；2026-12-25 含推荐视图）：只记录显式改动过的视图，
+   * 未设置的按旧键迁移 / 默认档解析（滚动类含推荐默认 clickOnly，视频 / 播客默认 onFinish）。
+   * 解析见 lib/read-decision.ts。
    */
-  readDecisionByView: Partial<Record<ContentType, ReadDecision>>;
+  readDecisionByView: Partial<Record<ListViewType, ReadDecision>>;
   /** @deprecated 旧键，仅用于迁移读取（原「滚动标已读」总开关形态） */
   scrollReadMode?: ScrollReadMode;
   /** @deprecated 旧键，仅用于迁移读取（原按视图滚动标已读覆盖） */

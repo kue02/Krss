@@ -56,12 +56,17 @@ export interface AISettings {
   providers?: AIProviderConfig[];
   activeProviderId?: string;
   /** 分场景模型覆盖：空 = 跟随当前使用；provider:<id>#<model> = 用该提供商下的指定模型；
-   *  provider:<id>（旧）= 用该提供商的默认模型；free = 免费通道（仅翻译） */
+   *  provider:<id>（旧）= 用该提供商的默认模型。
+   *  翻译：free = 只用免费翻译通道；摘要：free = 免费翻译 + 本地规则，local = 只用本地规则 */
   sceneTranslate?: string;
   sceneSummary?: string;
   sceneAutomation?: string;
-  /** 质量打分场景（issue #12）；仅此场景允许选 typesafe 提供商 */
+  /** 质量打分场景（issue #12）；仅此场景与「推荐 · 阅读判定」允许选 typesafe 提供商 */
   sceneQuality?: string;
+  /** 推荐 · 画像生成场景：只走聊天补全（普通提供商）；空 = 跟随当前使用 */
+  sceneRecommendProfile?: string;
+  /** 推荐 · 阅读判定场景：只接受 typesafe（jev）提供商；空 = 不判定（不跟随当前使用） */
+  sceneRecommendJudge?: string;
 }
 
 /** 单条条目的 AI 质量打分结果（issue #12） */
@@ -319,6 +324,8 @@ export interface UpdateStatus {
   error: string;
   updatedAt: string;
   lastResult?: UpdateResult | null;
+  /** 全局代理当前是否已启用且配置完整（「使用代理下载」是否可用） */
+  proxyAvailable?: boolean;
 }
 
 /** 一个比当前版本新的 Release（GET /api/update/check 的 releases 元素） */

@@ -1,25 +1,31 @@
-import type { ContentType } from "@/types/api";
+import type { ContentType, ListViewType } from "@/types/api";
 import type { ScrollMarkReadTiming } from "@/components/entry-list/useScrollMarkRead";
 
 /**
- * 按视图的「已读判定」（2026-12-24 用户需求）：
+ * 按视图的「已读判定」（2026-12-24 用户需求；2026-12-25 补推荐视图）：
  * - manual      手动标记已读：不自动标，只在用户手动点「标为已读」时生效
  * - clickOnly   点开才标已读（滚动类视图的默认档）
  * - scrollPast  滚出顶部后标已读（所有视图可选）
  * - onVisible   看到即已读 / 进入视口就标已读（所有视图可选）
  * - onFinish    播完自动标已读（仅视频 / 播客，二者默认档）
+ * - followEntryView 跟随所属视图（仅推荐视图）：按条目所属内容类型视图自己的已读判定解析
  */
 export type ReadDecision =
   | "manual"
   | "clickOnly"
   | "scrollPast"
   | "onVisible"
-  | "onFinish";
+  | "onFinish"
+  | "followEntryView";
 
 export const READ_DECISION_OPTIONS: Record<
-  ContentType,
+  ListViewType,
   readonly ReadDecision[]
 > = {
+  // 推荐视图是混排流：除列表层四档（手动 / 点开 / 滚出顶部 / 看到即已读）外，
+  // 独有「跟随所属视图」——每条按所属内容类型视图自己的已读判定解析；
+  // 不提供「播完自动标已读」（视频 / 播客在跟随所属视图后会按各自的设置处理）。
+  recommended: ["manual", "clickOnly", "scrollPast", "onVisible", "followEntryView"],
   article: ["manual", "clickOnly", "scrollPast", "onVisible"],
   picture: ["manual", "clickOnly", "scrollPast", "onVisible"],
   notification: ["manual", "clickOnly", "scrollPast", "onVisible"],
@@ -28,8 +34,9 @@ export const READ_DECISION_OPTIONS: Record<
   podcast: ["manual", "clickOnly", "scrollPast", "onVisible", "onFinish"],
 };
 
-/** 各视图默认的已读判定：滚动类默认「点开才标已读」，视频 / 播客默认「播完自动标已读」 */
-export const DEFAULT_READ_DECISIONS: Record<ContentType, ReadDecision> = {
+/** 各视图默认的已读判定：滚动类（含推荐）默认「点开才标已读」，视频 / 播客默认「播完自动标已读」 */
+export const DEFAULT_READ_DECISIONS: Record<ListViewType, ReadDecision> = {
+  recommended: "clickOnly",
   article: "clickOnly",
   picture: "clickOnly",
   notification: "clickOnly",
@@ -40,7 +47,7 @@ export const DEFAULT_READ_DECISIONS: Record<ContentType, ReadDecision> = {
 
 /** 只有这些设置字段参与已读判定解析（便于单测与同步读取） */
 export interface ReadDecisionSettingsSnapshot {
-  readDecisionByView?: Partial<Record<ContentType, ReadDecision>>;
+  readDecisionByView?: Partial<Record<ListViewType, ReadDecision>>;
   /** 旧键（仅用于迁移读取）：按视图的滚动标已读覆盖 */
   scrollReadByView?: Partial<Record<ContentType, "inherit" | "on" | "off">>;
   /** 旧键（仅用于迁移读取）：滚动标已读时机 */
@@ -52,7 +59,7 @@ export interface ReadDecisionSettingsSnapshot {
 }
 
 export function isValidReadDecision(
-  view: ContentType,
+  view: ListViewType,
   value: unknown,
 ): value is ReadDecision {
   return (
@@ -71,10 +78,13 @@ export function isValidReadDecision(
  */
 export function resolveReadDecision(
   settings: ReadDecisionSettingsSnapshot,
-  view: ContentType,
+  view: ListViewType,
 ): ReadDecision {
   const explicit = settings.readDecisionByView?.[view];
   if (isValidReadDecision(view, explicit)) return explicit;
+
+  // 推荐视图没有旧键（2026-12-25 新设置）：未显式设置时走默认档
+  if (view === "recommended") return DEFAULT_READ_DECISIONS.recommended;
 
   if (view === "video") {
     return settings.videoMarkReadOnFinish === false ? "clickOnly" : "onFinish";
@@ -92,6 +102,38 @@ export function resolveReadDecision(
     return legacyTiming === "onVisible" ? "onVisible" : "scrollPast";
   }
   return DEFAULT_READ_DECISIONS[view];
+}
+
+/** 条目所属内容类型（视图 key）：未知 / 缺省按文章处理 */
+export function resolveEntryViewType(feedType?: string | null): ContentType {
+  switch (feedType) {
+    case "article":
+    case "picture":
+    case "notification":
+    case "social":
+    case "video":
+    case "podcast":
+      return feedType;
+    default:
+      return "article";
+  }
+}
+
+/**
+ * 解析某视图下某条条目的实际已读判定：
+ * - 推荐视图选了「跟随所属视图」时，按条目所属内容类型视图自己的已读判定解析；
+ * - 其余情况直接按当前视图的已读判定解析。
+ */
+export function resolveReadDecisionForEntry(
+  settings: ReadDecisionSettingsSnapshot,
+  view: ListViewType,
+  entryView: ContentType,
+): ReadDecision {
+  const decision = resolveReadDecision(settings, view);
+  if (decision === "followEntryView") {
+    return resolveReadDecision(settings, entryView);
+  }
+  return decision;
 }
 
 /** 点开条目（正文 / 详情 / 灯箱 / 时间线展开）时是否自动标已读 */

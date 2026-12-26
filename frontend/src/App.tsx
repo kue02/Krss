@@ -36,6 +36,7 @@ import {
 } from "@/components/entry-list/scroll-key";
 import { PictureMasonry, Lightbox } from "@/components/picture-masonry";
 import { VideoGrid, VideoDetail } from "@/components/video";
+import { MiniVideoPlayer } from "@/components/video/MiniVideoPlayer";
 import { PodcastList, PodcastDetail, MiniPodcastPlayer } from "@/components/podcast";
 import { RecommendedDetail } from "@/components/recommend/RecommendedDetail";
 import { MobileTabBar } from "@/components/mobile/MobileTabBar";
@@ -1093,6 +1094,7 @@ function AuthenticatedApp() {
               onSelectFavorite={(id) => selectFavorite(id)}
               onOpenSources={handleOpenFavoriteSources}
               isMobile
+              isActive={mobileView !== "detail"}
               onMenuClick={openSidebar}
             />
           </section>
@@ -1141,6 +1143,7 @@ function AuthenticatedApp() {
             onToggleUnreadOnly={toggleUnreadOnly}
             onMarkAllRead={handleMarkAllRead}
             isMobile
+            isActive={mobileView !== "detail"}
             onMenuClick={openSidebar}
             onSelectFeedFromEntry={handleJumpToFeed}
             feedJumpBackHref={jumpBackHref}
@@ -1873,6 +1876,7 @@ function AppContent() {
       <>
         <AuthenticatedApp />
         <MiniPodcastPlayer />
+        <MiniVideoPlayer />
         <UpdateChecker />
         <UpdateDetailsDialog />
       </>

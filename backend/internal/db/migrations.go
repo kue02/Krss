@@ -1271,6 +1271,21 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("backfill favorite_scope_items: %w", err)
 	}
 
+	// Migration 72: 推荐视图 AI 场景拆分 —— 画像生成不再借「自动化」场景、阅读判定不再借「质量打分」场景；
+	// 升级时把旧配置一次性复制到两个新场景（仅当新键还没写过），升级前后行为保持不变：
+	//   - ai.scene_automation 非空（且不是 typesafe）→ 复制到 ai.scene_recommend_profile；
+	//   - ai.scene_quality 指向 typesafe 提供商 → 复制到 ai.scene_recommend_judge（普通模型不复制，空 = 不判定）。
+	if err := migrateRecommendAISceneDefaults(db); err != nil {
+		return err
+	}
+
+	// Migration 73: 回填老条目正文首图缩略图 —— 老版本只认 item.Image / enclosure / media 标签，
+	// 图片只在正文 HTML 里的订阅（如维基百科每日图片）thumbnail_url 一直为 NULL，图片视图筛选为空。
+	// 与入库同口径从正文首图回填；已有缩略图不覆盖。幂等。
+	if err := backfillEntryThumbnailsFromHTML(db); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -2490,6 +2505,43 @@ func backfillFavoriteCovers(db *sql.DB) error {
 	return nil
 }
 
+// backfillEntryThumbnailsFromHTML 扫描缩略图为空、正文含 <img> 的条目，按与入库同口径
+// （正文首图 + //→https:、http://→https://、HTML 实体解码、相对路径按条目链接解析）回填
+// thumbnail_url。已有缩略图不覆盖；UPDATE 语句再带一次空值守卫，重复执行幂等。
+func backfillEntryThumbnailsFromHTML(db *sql.DB) error {
+	rows, err := db.Query(`SELECT id, url, content FROM entries WHERE (thumbnail_url IS NULL OR TRIM(thumbnail_url) = '') AND content LIKE '%<img%'`)
+	if err != nil {
+		return fmt.Errorf("query entries for thumbnail backfill: %w", err)
+	}
+	type pendingThumb struct {
+		id    int64
+		thumb string
+	}
+	var pending []pendingThumb
+	for rows.Next() {
+		var id int64
+		var entryURL, content sql.NullString
+		if err := rows.Scan(&id, &entryURL, &content); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan entry for thumbnail backfill: %w", err)
+		}
+		if img := urlutil.ExtractFirstImageHTML(content.String, entryURL.String); img != "" {
+			pending = append(pending, pendingThumb{id: id, thumb: img})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, item := range pending {
+		if _, err := db.Exec(`UPDATE entries SET thumbnail_url = ? WHERE id = ? AND (thumbnail_url IS NULL OR TRIM(thumbnail_url) = '')`, item.thumb, item.id); err != nil {
+			return fmt.Errorf("backfill entry %d thumbnail: %w", item.id, err)
+		}
+	}
+	return nil
+}
+
 func migrateAppearanceAddFavorites(db *sql.DB) error {
 	const marker = "migration.appearance_add_favorites"
 	if migrationMarkerSet(db, marker) {
@@ -2553,6 +2605,101 @@ func migrateAppearanceAddPodcast(db *sql.DB) error {
 	} else if err != nil && err != sql.ErrNoRows {
 		return err
 	}
+	return setMigrationMarker(db, marker)
+}
+
+func migrateRecommendAISceneDefaults(db *sql.DB) error {
+	const marker = "migration.recommend_ai_scene_defaults"
+	if migrationMarkerSet(db, marker) {
+		return nil
+	}
+	readValue := func(key string) (string, bool, error) {
+		var value string
+		err := db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
+		if err == sql.ErrNoRows {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, fmt.Errorf("read setting %s: %w", key, err)
+		}
+		return value, true, nil
+	}
+	// 新键已经写过（哪怕是空串 = 用户显式选择不判定/跟随）就不覆盖。
+	copyIfAbsent := func(dst, srcKey, srcValue string) error {
+		if _, exists, err := readValue(dst); err != nil {
+			return err
+		} else if exists {
+			return nil
+		}
+		now := time.Now().UTC().Format(time.RFC3339)
+		if _, err := db.Exec(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)`, dst, srcValue, now); err != nil {
+			return fmt.Errorf("copy %s to %s: %w", srcKey, dst, err)
+		}
+		return nil
+	}
+	// 场景值是否指向清单里的 TypeSafe 提供商（"provider:<id>" / "provider:<id>#<model>"）。
+	usesTypeSafe := func(sceneValue string) (bool, error) {
+		after, ok := strings.CutPrefix(strings.TrimSpace(sceneValue), "provider:")
+		if !ok {
+			return false, nil
+		}
+		id := after
+		if i := strings.Index(after, "#"); i >= 0 {
+			id = after[:i]
+		}
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return false, nil
+		}
+		raw, exists, err := readValue("ai.providers")
+		if err != nil || !exists || strings.TrimSpace(raw) == "" {
+			return false, err
+		}
+		var providers []struct {
+			ID       string `json:"id"`
+			Provider string `json:"provider"`
+		}
+		if err := json.Unmarshal([]byte(raw), &providers); err != nil {
+			return false, nil
+		}
+		for _, item := range providers {
+			if item.ID == id {
+				return item.Provider == "typesafe", nil
+			}
+		}
+		return false, nil
+	}
+
+	// 推荐 · 画像生成：旧行为 = 跟随「自动化」场景（空 = 跟随当前使用，无需复制）。
+	if value, ok, err := readValue("ai.scene_automation"); err != nil {
+		return err
+	} else if ok && strings.TrimSpace(value) != "" {
+		typeSafe, err := usesTypeSafe(value)
+		if err != nil {
+			return err
+		}
+		if !typeSafe {
+			if err := copyIfAbsent("ai.scene_recommend_profile", "ai.scene_automation", value); err != nil {
+				return err
+			}
+		}
+	}
+
+	// 推荐 · 阅读判定：旧行为 = 借「质量打分」场景且只有 TypeSafe 才会真正判定。
+	if value, ok, err := readValue("ai.scene_quality"); err != nil {
+		return err
+	} else if ok && strings.TrimSpace(value) != "" {
+		typeSafe, err := usesTypeSafe(value)
+		if err != nil {
+			return err
+		}
+		if typeSafe {
+			if err := copyIfAbsent("ai.scene_recommend_judge", "ai.scene_quality", value); err != nil {
+				return err
+			}
+		}
+	}
+
 	return setMigrationMarker(db, marker)
 }
 

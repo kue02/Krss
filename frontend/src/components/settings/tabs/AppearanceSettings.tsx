@@ -115,7 +115,7 @@ import {
   HeadphonesIcon,
   BookmarkIcon,
 } from "@/components/ui/icons";
-import type { ContentType } from "@/types/api";
+import type { ListViewType } from "@/types/api";
 import type { AppearanceViewType } from "@/types/settings";
 import { recommendedMeta } from "@/lib/content-type-meta";
 import { useAppearanceViewOrder } from "./useAppearanceViewOrder";
@@ -124,7 +124,8 @@ import { useAppearanceViewOrder } from "./useAppearanceViewOrder";
 type AppearanceSubTab = "theme" | "reading" | "views";
 
 /** 「按视图设置」分段条的固定顺序（与 audit 表一致） */
-const APPEARANCE_VIEW_TAB_ORDER: ContentType[] = [
+const APPEARANCE_VIEW_TAB_ORDER: ListViewType[] = [
+  "recommended",
   "article",
   "picture",
   "notification",
@@ -716,9 +717,9 @@ export function AppearanceSettings() {
   const [importModalOpen, setImportModalOpen] = useState(false);
   // 第二批：外观拆成三个子标签；按视图设置一次只显示一个视图面板
   const [subTab, setSubTab] = useState<AppearanceSubTab>("theme");
-  const [activeView, setActiveView] = useState<ContentType>("article");
+  const [activeView, setActiveView] = useState<ListViewType>("article");
   // 「更多细节」只记录当前展开的是哪个视图（切换视图自动收起）
-  const [detailsOpenView, setDetailsOpenView] = useState<ContentType | null>(
+  const [detailsOpenView, setDetailsOpenView] = useState<ListViewType | null>(
     null,
   );
   // 移动端样式折叠卡默认收起
@@ -1656,7 +1657,7 @@ export function AppearanceSettings() {
               fullWidth
               value={activeView}
               onValueChange={(value) => {
-                setActiveView(value as ContentType);
+                setActiveView(value as ListViewType);
                 // 切换视图时收起「更多细节」，避免切回来时意外保持展开
                 setDetailsOpenView(null);
               }}
@@ -1903,7 +1904,9 @@ export function AppearanceSettings() {
                 hint={
                   activeView === "video" || activeView === "podcast"
                     ? t("appearance_view.read_decision_hint_media")
-                    : t("appearance_view.read_decision_hint")
+                    : activeView === "recommended"
+                      ? t("appearance_view.read_decision_hint_recommended")
+                      : t("appearance_view.read_decision_hint")
                 }
                 controlClassName="min-w-0 max-w-full"
               >

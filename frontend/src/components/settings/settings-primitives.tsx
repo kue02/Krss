@@ -117,7 +117,7 @@ export function InfoHint({
             <CircleHelp className="size-3" aria-hidden="true" />
           </Button>
         </Popover.Trigger>
-        <Popover.Content className="max-w-[16rem] whitespace-normal break-words rounded-lg px-3 py-2 text-left text-xs leading-relaxed">
+        <Popover.Content className="max-w-[16rem] whitespace-pre-line break-words rounded-lg px-3 py-2 text-left text-xs leading-relaxed">
           {content}
         </Popover.Content>
       </Popover.Root>
@@ -140,7 +140,7 @@ export function InfoHint({
       </TooltipTrigger>
       <TooltipContent
         offset={4}
-        className="max-w-[16rem] overflow-hidden rounded-lg border border-border/60 bg-popover/95 px-3 py-1 text-left text-xs leading-relaxed whitespace-normal break-words break-normal text-popover-foreground backdrop-blur-xl shadow-nf-md"
+        className="max-w-[16rem] overflow-hidden rounded-lg border border-border/60 bg-popover/95 px-3 py-1 text-left text-xs leading-relaxed whitespace-pre-line break-words break-normal text-popover-foreground backdrop-blur-xl shadow-nf-md"
       >
         {content}
       </TooltipContent>
@@ -290,6 +290,7 @@ export function SettingRow({
   disabled = false,
   hint,
   hintMode = "auto",
+  info,
 }: {
   label: string;
   children: ReactNode;
@@ -298,6 +299,8 @@ export function SettingRow({
   hint?: string;
   /** hint 呈现方式：auto=按长度（长说明转问号 Tooltip），inline=始终内联，tooltip=始终问号 */
   hintMode?: "auto" | "inline" | "tooltip";
+  /** 行内已有短提示时，额外的长说明走标签旁问号（不挤占行内提示的位置） */
+  info?: string;
 }) {
   const showHintTooltip =
     !!hint &&
@@ -314,6 +317,7 @@ export function SettingRow({
     >
       <div className="text-sm text-foreground">
         {label}
+        {info && <InfoHint className="-ml-0.5 align-middle" text={info} />}
         {showHintTooltip && (
           <InfoHint className="-ml-0.5 align-middle" text={hint!} />
         )}

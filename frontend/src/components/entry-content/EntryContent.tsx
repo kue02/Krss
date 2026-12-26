@@ -51,6 +51,11 @@ interface EntryContentProps {
   /** 37-1：当前中栏的内容类型。社交视图的正文页用「无标题 + 订阅源头像」的页头 */
   contentType?: ListViewType;
   /**
+   * 已读判定按哪个视图解析（默认跟随 contentType）。推荐视图点开条目复用各类型详情时
+   * 传 "recommended"，让「外观 → 按视图设置 → 推荐 → 已读判定」对详情生效。
+   */
+  readDecisionView?: ListViewType;
+  /**
    * 39-1：**内嵌模式** —— 渲染在别处的容器里（通知视图的时间线展开容器），而不是
    * 自己占满一栏。此时：工具栏改成 `sticky` 顶在容器顶部、**不自带滚动容器**
    * （滚动由宿主容器负责）、**不渲染大纲**（大纲由宿主挂在 `relative` 包装上，
@@ -98,6 +103,7 @@ export function EntryContent({
   entryId,
   isMobile,
   contentType,
+  readDecisionView,
   embedded = false,
   containerRef,
   onBack,
@@ -132,7 +138,7 @@ export function EntryContent({
   const { mutate: markAsRead } = useMarkAsRead();
   const { mutate: markAsStarred } = useMarkAsStarred();
   const { marksReadOnOpenFor } = useReadDecisionSetting();
-  const autoMarkOnOpen = marksReadOnOpenFor(contentType);
+  const autoMarkOnOpen = marksReadOnOpenFor(readDecisionView ?? contentType);
   const { scrollRef, isAtTop, scrollNode } = useEntryContentScroll(entryId);
   // #13 在阅读栏里直接加载原站
   const [showOriginalSite, setShowOriginalSite] = useState(false);

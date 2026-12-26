@@ -523,11 +523,12 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("markReadAction", "above");
   });
 
-  it("按视图设置：6 视图分段条 + 单面板，一次只显示当前视图", () => {
+  it("按视图设置：7 视图分段条（含推荐）+ 单面板，一次只显示当前视图", () => {
     render(<AppearanceSettings />);
     clickSubTab("views");
     const tabs = screen.getByTestId("appearance-view-tabs");
     for (const view of [
+      "recommended",
       "article",
       "picture",
       "notification",
@@ -537,12 +538,14 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     ]) {
       expect(within(tabs).getByRole("button", { name: view })).toBeTruthy();
     }
-    // 默认文章
+    // 推荐排在最前；默认仍是文章
+    expect(within(tabs).getAllByRole("button")[0]!.textContent).toBe("recommended");
     expect(screen.getByTestId("appearance-view-panel-article")).toBeTruthy();
     expect(screen.queryByTestId("appearance-view-panel-notification")).toBeNull();
     expect(screen.getAllByText("appearance_view.read_decision")).toHaveLength(1);
 
     for (const view of [
+      "recommended",
       "article",
       "picture",
       "notification",
@@ -847,7 +850,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     ).toBeNull();
   });
 
-  it("按视图「已读判定」四个滚动类视图均为四档（无「跟随通用」）", () => {
+  it("按视图「已读判定」：推荐视图独有五档（含跟随所属视图），其余滚动类视图四档", () => {
     render(<AppearanceSettings />);
     clickSubTab("views");
     for (const view of ["article", "picture", "notification", "social"]) {
@@ -856,15 +859,43 @@ describe("AppearanceSettings 设置页精简第二批", () => {
       for (const optionValue of ["manual", "clickOnly", "scrollPast", "onVisible"]) {
         expect(within(row).getAllByText(optionValue).length).toBeGreaterThan(0);
       }
+      expect(within(row).queryByText("followEntryView")).toBeNull();
       expect(within(row).queryByText("inherit")).toBeNull();
       expect(row.querySelector("[data-value]")?.getAttribute("data-value")).toBe(
         "clickOnly",
       );
     }
-    clickViewTab("article");
-    const firstRow = rowOf("appearance_view.read_decision");
-    fireEvent.click(within(firstRow).getByText("scrollPast"));
+
+    clickViewTab("recommended");
+    const recRow = rowOf("appearance_view.read_decision");
+    for (const optionValue of [
+      "manual",
+      "clickOnly",
+      "scrollPast",
+      "onVisible",
+      "followEntryView",
+    ]) {
+      expect(within(recRow).getAllByText(optionValue).length).toBeGreaterThan(0);
+    }
+    expect(within(recRow).queryByText("inherit")).toBeNull();
+    expect(
+      recRow.querySelector("[data-value]")?.getAttribute("data-value"),
+    ).toBe("clickOnly");
+    fireEvent.click(within(recRow).getByText("followEntryView"));
     expect(readDecisionState.setDecision).toHaveBeenCalledWith(
+      "recommended",
+      "followEntryView",
+    );
+    // 推荐视图写入 recommended，不影响文章档
+    fireEvent.click(within(recRow).getByText("scrollPast"));
+    expect(readDecisionState.setDecision).toHaveBeenCalledWith(
+      "recommended",
+      "scrollPast",
+    );
+    clickViewTab("article");
+    const articleRow = rowOf("appearance_view.read_decision");
+    fireEvent.click(within(articleRow).getByText("scrollPast"));
+    expect(readDecisionState.setDecision).toHaveBeenLastCalledWith(
       "article",
       "scrollPast",
     );
