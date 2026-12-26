@@ -23,6 +23,17 @@ class TestChannelFilter(unittest.TestCase):
         for raw, want in cases:
             self.assertEqual(uf.release_matches_channel(raw, "stable"), want, raw)
 
+    def test_stable_filters_dev_morphology_without_flag(self):
+        # prerelease 标记缺失/为 false，但版本号带预发布后缀（-dev / -alpha）也不得进 stable。
+        cases = [
+            ({"draft": False, "prerelease": False, "tag_name": "v1.4.9-dev.1"}, False),
+            ({"draft": False, "prerelease": False, "tag_name": "1.4.9-dev.46+def5678"}, False),
+            ({"draft": False, "prerelease": False, "tag_name": "v1.5.0-alpha.1"}, False),
+            ({"draft": False, "prerelease": True, "tag_name": "v1.4.9-dev.1"}, False),
+        ]
+        for raw, want in cases:
+            self.assertEqual(uf.release_matches_channel(raw, "stable"), want, raw)
+
     def test_dev_filters_dev_prerelease(self):
         self.assertTrue(uf.release_matches_channel(
             {"draft": False, "prerelease": True, "tag_name": "v1.4.8-dev.46+def5678"}, "dev"))

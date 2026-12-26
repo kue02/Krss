@@ -122,20 +122,38 @@ func (s *updateStateStore) persistLocked() {
 // ETag/LastBody 只在本次来源真的带回值时覆盖：feed/静态源路径不带 API 列表 ETag，
 // 不能把 API 路径上次持久化的 ETag/body 清空（否则回退 API 不再带 If-None-Match）。
 func (s *updateStateStore) saveSuccess(channel, etag, body string, info *UpdateInfo) {
-	if len(body) > updateLastBodyMaxBytes {
-		body = body[:updateLastBodyMaxBytes]
-	}
 	s.mutate(channel, func(c *updateChannelState) {
-		if etag != "" {
-			c.ETag = etag
-		}
-		if body != "" {
-			c.LastBody = body
-		}
+		applyListBody(c, etag, body)
 		c.LastInfo = cloneUpdateInfo(info)
 		c.CooldownUntil = time.Time{}
 		c.ResetAt = time.Time{}
 	})
+}
+
+// saveListState 只持久化 API 列表 ETag/原始 body（供下次 304 回放），不触碰最近成功结果与冷却。
+// 用于「本次检查因 release 缺 manifest 失败、但 API 列表本身成功」的 dev 通道分支：
+// 列表状态仍然要落盘，否则下次检查又得带全量请求打匿名配额。
+func (s *updateStateStore) saveListState(channel, etag, body string) {
+	s.mutate(channel, func(c *updateChannelState) {
+		applyListBody(c, etag, body)
+	})
+}
+
+// applyListBody 按上限写入 ETag/LastBody：响应体超限时不存 body，并同时清掉 ETag——
+// 否则 304 会回放被截断的半截 JSON，解码必然失败。入参为空时不覆盖既有值
+// （feed/静态源路径不带 API 列表状态，不能把 API 路径上次持久化的值清空）。
+func applyListBody(c *updateChannelState, etag, body string) {
+	if len(body) > updateLastBodyMaxBytes {
+		c.ETag = ""
+		c.LastBody = ""
+		return
+	}
+	if etag != "" {
+		c.ETag = etag
+	}
+	if body != "" {
+		c.LastBody = body
+	}
 }
 
 // saveCooldown 一次限流后：记录冷却截止与重置时间；保留旧成功结果供 stale 回放。

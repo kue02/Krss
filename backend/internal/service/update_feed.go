@@ -86,7 +86,7 @@ func (s *updateService) loadFeed(ctx context.Context, channel string) (*feedDocu
 			lastErr = fmt.Errorf("%w: feed url: %v", ErrUpdateCheckFailed, err)
 			continue
 		}
-		raw, err := s.getURLBytes(ctx, rawURL, "application/json", updateMaxResponseBytes, channel)
+		raw, err := s.getURLBytes(ctx, rawURL, "application/json", updateMaxResponseBytes, channel, false)
 		if err != nil {
 			lastErr = err
 			continue
@@ -130,8 +130,9 @@ func (s *updateService) candidateFromFeedRelease(rel *feedRelease, channel strin
 	if m.Channel != channel {
 		return nil, fmt.Errorf("%w: manifest channel %q does not match %q", ErrUpdateCheckFailed, m.Channel, channel)
 	}
-	// stable 通道双保险：预发布/草稿快照不得作为稳定候选。
-	if channel == updateChannelStable && (rel.Prerelease || rel.Draft) {
+	// stable 通道双保险：预发布/草稿快照不得作为稳定候选；版本形态带预发布后缀
+	// （-dev / -alpha 等）也排除，即使快照 prerelease 标记缺失或为 false。
+	if channel == updateChannelStable && (rel.Prerelease || rel.Draft || isPrereleaseReleaseVersion(rel)) {
 		return nil, fmt.Errorf("%w: release %q is prerelease/draft in stable feed", ErrUpdateCheckFailed, rel.Tag)
 	}
 	urlByName := make(map[string]string, len(rel.Assets))
@@ -227,11 +228,12 @@ func (s *updateService) fetchFeedStable(ctx context.Context) (*UpdateInfo, *upda
 	if len(releases) == 0 && doc.Latest != nil {
 		releases = []feedRelease{*doc.Latest}
 	}
-	// 草稿与预发布不算正式版本：与 GitHub 列表路径同口径二次过滤兜底。
+	// 草稿与预发布不算正式版本：与 GitHub 列表路径同口径二次过滤兜底；
+	// 版本形态带预发布后缀的快照同样排除（prerelease 标记缺失也不放过）。
 	published := make([]feedRelease, 0, len(releases))
 	for i := range releases {
 		rel := &releases[i]
-		if rel.Prerelease || rel.Draft {
+		if rel.Prerelease || rel.Draft || isPrereleaseReleaseVersion(rel) {
 			continue
 		}
 		published = append(published, *rel)
@@ -365,6 +367,16 @@ func (s *updateService) fetchFeedDev(ctx context.Context) (*UpdateInfo, *updateC
 	}
 	s.decorateInfo(ctx, info, updateChannelDev, cand, m.Version)
 	return info, cand, nil
+}
+
+// isPrereleaseReleaseVersion 判断 feed 快照的版本形态是否带预发布后缀（-dev.46 / -alpha.1 等）；
+// version 为空时回退 tag。稳定通道据此兜底排除标记缺失的预发布快照。
+func isPrereleaseReleaseVersion(rel *feedRelease) bool {
+	v := strings.TrimSpace(rel.Version)
+	if v == "" {
+		v = strings.TrimSpace(rel.Tag)
+	}
+	return selfupdate.IsPrerelease(v)
 }
 
 // feedHostFromURL 解析 URL 主机名（喂给下载白名单；解析失败返回空串）。

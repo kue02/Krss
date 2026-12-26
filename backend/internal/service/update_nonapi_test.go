@@ -148,8 +148,10 @@ func TestUpdateService_Check_NonAPIDevAtomFallback(t *testing.T) {
 	require.Greater(t, atomic.LoadInt32(&apiHits), int32(0))
 }
 
-// TestUpdateService_NonAPI_429PersistsCooldown：非 API 路径 403/429 也要落持久化冷却，冷却期内 0 出网。
-func TestUpdateService_NonAPI_429PersistsCooldown(t *testing.T) {
+// TestUpdateService_NonAPI_429DoesNotPersistCooldown：非 API web 源（github.com 302 / atom）
+// 403/429 是静态源偶发错误，不写持久化冷却；新实例（无内存短缓存）必须重新出网尝试，
+// 不能被上个实例留下的冷却锁死 API 通道。
+func TestUpdateService_NonAPI_429DoesNotPersistCooldown(t *testing.T) {
 	dataDir := t.TempDir()
 	var apiHits, webHits int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -185,13 +187,14 @@ func TestUpdateService_NonAPI_429PersistsCooldown(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, service.ErrUpdateRateLimited)
 	firstWebHits := atomic.LoadInt32(&webHits)
+	firstAPIHits := atomic.LoadInt32(&apiHits)
 
-	// 新实例（模拟重启）：冷却期内绝不再出网。
+	// 新实例（模拟重启）：没有持久化冷却，非 API 路径与 API 列表都应再次出网。
 	_, err = newSvc().Check(context.Background())
 	require.Error(t, err)
 	require.ErrorIs(t, err, service.ErrUpdateRateLimited)
-	require.Equal(t, firstWebHits, atomic.LoadInt32(&webHits), "冷却期内非 API 路径不得再次出网")
-	require.Greater(t, atomic.LoadInt32(&apiHits), int32(0))
+	require.Equal(t, firstWebHits+1, atomic.LoadInt32(&webHits), "非 API 限流不得写持久化冷却，重启后必须重试")
+	require.Equal(t, firstAPIHits+1, atomic.LoadInt32(&apiHits))
 }
 
 // TestUpdateService_Cooldown_ExpiresAfterRestart：冷却截止时间过后，新实例必须重新出网。

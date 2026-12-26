@@ -393,6 +393,14 @@ func NewUpdateService(clientFactory *network.ClientFactory, opts ...UpdateServic
 			s.allowedHosts = []string{u.Hostname()}
 			s.allowHTTP = u.Scheme == "http"
 		}
+		// 显式 feedURL 覆盖同样放行其 host：baseURL 与 feedURL 同时被覆盖时，
+		// feed 端点 / 资产地址才不会被 SSRF 校验拦下。
+		if h := feedHostFromURL(s.feedURL); h != "" {
+			s.allowedHosts = append(s.allowedHosts, h)
+			if fu, err := url.Parse(s.feedURL); err == nil && fu.Scheme == "http" {
+				s.allowHTTP = true
+			}
+		}
 	case s.apiBase != defaultUpdateAPIBase:
 		if u, err := url.Parse(s.apiBase); err == nil && u.Hostname() != "" {
 			s.allowedHosts = []string{u.Hostname()}
