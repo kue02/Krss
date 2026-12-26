@@ -775,6 +775,11 @@ var pluginNetReservedNets = func() []*net.IPNet {
 // isBlockedIP SSRF 判定：loopback / private（含 ULA）/ link-local / unspecified / multicast 全部拒，
 // 外加 pluginNetReservedNets 里的四段保留地址。
 func isBlockedIP(ip net.IP) bool {
+	// IPv4-mapped IPv6（::ffff:a.b.c.d）先归一到 v4：否则下面的保留段按 16 字节
+	// 匹配不上 4 字节网段（Contains 长度不一致直接 false），CGNAT / 基准测试段会漏判。
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
+	}
 	if ip.IsLoopback() ||
 		ip.IsPrivate() ||
 		ip.IsLinkLocalUnicast() ||

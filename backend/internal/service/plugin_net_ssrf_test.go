@@ -49,6 +49,8 @@ func TestPluginNet_ReservedAndPrivateRangesBlocked(t *testing.T) {
 		{"192.168.1.1", true, "RFC1918"},
 		{"fd00::1", true, "ULA"},
 		{"::ffff:127.0.0.1", true, "IPv4-mapped loopback"},
+		{"::ffff:100.64.0.1", true, "IPv4-mapped CGNAT"},
+		{"::ffff:169.254.169.254", true, "IPv4-mapped link-local"},
 		{"0.0.0.0", true, "unspecified"},
 		{"224.0.0.1", true, "multicast"},
 		// 紧邻的合法地址，不许误伤。
