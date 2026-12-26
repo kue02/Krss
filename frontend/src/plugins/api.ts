@@ -3,6 +3,7 @@ import type {
   PluginContribution,
   PluginDecoration,
   PluginInvokeResult,
+  PluginLoginAction,
   PluginMeta,
   PluginProvider,
   PluginSelection,
@@ -228,6 +229,36 @@ export interface PluginAreasResult {
   dictionaries: PluginDictionaries;
   /** 宿主能力词表（可授予的词），只用于展示。 */
   capabilities: string[];
+}
+
+/** 归一一条登录动作：缺省补空串，丢掉 pluginId / action / site 任一缺失的脏行。 */
+function normalizeLoginAction(item: Partial<PluginLoginAction>): PluginLoginAction | null {
+  const pluginId = String(item.pluginId ?? "");
+  const action = String(item.action ?? "");
+  const site = String(item.site ?? "");
+  if (!pluginId || !action || !site) return null;
+  return {
+    pluginId,
+    pluginName: String(item.pluginName ?? ""),
+    action,
+    label: item.label ? String(item.label) : undefined,
+    site,
+    pollAction: item.pollAction ? String(item.pollAction) : undefined,
+  };
+}
+
+/**
+ * 拉取已启用、已授权插件提供的扫码登录动作（收藏页来源登录入口发现用）。
+ * 后端只下发 `result=qr` 且声明了 `loginSite` 的动作；读不到（老后端 / 宿主不可用）退回空数组。
+ */
+export function fetchPluginLoginActions(): Promise<PluginLoginAction[]> {
+  return request<{ loginActions?: Array<Partial<PluginLoginAction>> | null }>(
+    "/api/plugins/login-actions",
+  ).then((data) =>
+    (data?.loginActions ?? [])
+      .map(normalizeLoginAction)
+      .filter((item): item is PluginLoginAction => item !== null),
+  );
 }
 
 export function fetchPluginAreas(): Promise<PluginAreasResult> {

@@ -458,7 +458,30 @@ export interface SettingsAction {
    * `type:"credential" && site===该值` 的字段，以空串调 savePluginCredential，让后端删除该站点凭证。
    */
   clearsCredential?: string;
+  /**
+   * 该扫码动作登录的站点凭证 key（契约 v2 §4.4 登录动作）。与 `credentialSites`、存储键
+   * `site.<site>.<field>` 同口径；宿主收藏页按它把「扫码登录」入口挂到对应来源卡片。
+   * 仅对 `result:"qr"` 的动作有意义；留空 = 宿主无法按站点归类，不进登录动作发现清单。
+   */
+  loginSite?: string;
 }
+
+/**
+ * 宿主发现到的一个插件扫码登录动作（GET /api/plugins/login-actions 下发）。
+ * 站点名原样来自插件声明，宿主不做站点特判；收藏页按 `site` 匹配来源卡片。
+ */
+export type PluginLoginAction = {
+  pluginId: string;
+  pluginName: string;
+  /** 触发扫码的动作 id（login.start 之类） */
+  action: string;
+  /** 按钮文案（插件声明，缺省由宿主回落通用「扫码登录」） */
+  label?: string;
+  /** 登录站点凭证 key（对齐收藏来源 `source` / `site`） */
+  site: string;
+  /** 轮询动作 id（透传契约 v2 §4.4；弹窗轮询动作以 qr 结果 payload 的 poll.actionId 为准） */
+  pollAction?: string;
+};
 
 /** 设置分组（§3.2） */
 export interface SettingsGroup {

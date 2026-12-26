@@ -604,3 +604,74 @@ func TestPluginHandler_PutCredentials(t *testing.T) {
 		require.Equal(t, http.StatusForbidden, rec.Code)
 	})
 }
+
+// loginActionsPluginService 给 ListLoginActions 用的可选接口适配器（其余方法走 mock 基类）。
+type loginActionsPluginService struct {
+	*mock.MockPluginService
+	actions []service.LoginAction
+}
+
+func (s *loginActionsPluginService) LoginActions(context.Context) []service.LoginAction {
+	return s.actions
+}
+
+// TestPluginHandler_ListLoginActions 200：下发登录动作，字段形状对齐前端 PluginLoginAction。
+func TestPluginHandler_ListLoginActions(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	svc := &loginActionsPluginService{
+		MockPluginService: mock.NewMockPluginService(ctrl),
+		actions: []service.LoginAction{
+			{PluginID: "site-login", PluginName: "站点登录", Action: "start", Label: "扫码登录", Site: "bilibili", PollAction: "poll"},
+		},
+	}
+	h := handler.NewPluginHandler(svc)
+
+	c, rec := newPluginTestContext(http.MethodGet, "/api/plugins/login-actions", nil)
+	require.NoError(t, h.ListLoginActions(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var resp struct {
+		LoginActions []struct {
+			PluginID   string `json:"pluginId"`
+			PluginName string `json:"pluginName"`
+			Action     string `json:"action"`
+			Label      string `json:"label"`
+			Site       string `json:"site"`
+			PollAction string `json:"pollAction"`
+		} `json:"loginActions"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp.LoginActions, 1)
+	require.Equal(t, "site-login", resp.LoginActions[0].PluginID)
+	require.Equal(t, "站点登录", resp.LoginActions[0].PluginName)
+	require.Equal(t, "start", resp.LoginActions[0].Action)
+	require.Equal(t, "扫码登录", resp.LoginActions[0].Label)
+	require.Equal(t, "bilibili", resp.LoginActions[0].Site)
+	require.Equal(t, "poll", resp.LoginActions[0].PollAction)
+}
+
+// TestPluginHandler_ListLoginActions_Empty nil 动作列表下发为 []，不是 null。
+func TestPluginHandler_ListLoginActions_Empty(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	svc := &loginActionsPluginService{MockPluginService: mock.NewMockPluginService(ctrl), actions: nil}
+	h := handler.NewPluginHandler(svc)
+
+	c, rec := newPluginTestContext(http.MethodGet, "/api/plugins/login-actions", nil)
+	require.NoError(t, h.ListLoginActions(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"loginActions":[]`)
+}
+
+// TestPluginHandler_ListLoginActions_Unavailable 服务不实现可选接口时 503。
+func TestPluginHandler_ListLoginActions_Unavailable(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	svc := mock.NewMockPluginService(ctrl) // 未实现 LoginActions 可选接口
+	h := handler.NewPluginHandler(svc)
+
+	c, rec := newPluginTestContext(http.MethodGet, "/api/plugins/login-actions", nil)
+	require.NoError(t, h.ListLoginActions(c))
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+}

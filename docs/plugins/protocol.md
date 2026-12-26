@@ -107,6 +107,14 @@ PUT /settings  →  {"values": {"token": "abc"}}
 
 注意：条目/订阅 id 是 19 位整数，宿主一律用 **JSON 字符串**传，避免 JavaScript 精度丢失；SDK 的 `Selection.UnmarshalJSON` 也兼容数字形式。
 
+## 扫码登录（qr 动作）
+
+`result: "qr"` 的动作走通用扫码协议（契约 v2 §4.4，详见 [通用化-契约-v2.md](通用化-契约-v2.md) §7）：
+
+- 首动作返回 `{ "kind": "qr", "payload": { "image", "expiresAt", "poll": { "actionId", "params", "intervalMs" }, "statusMap" } }`；
+- 宿主按 `poll.actionId` 轮询，轮询结果 `{ "status", "message", "redirect", "credentials": { "site", "values" } }`；`success` 时宿主把 `credentials.values` 落到站点凭证库；
+- 动作在 `settings.schema` 上用 `loginSite` 标注登录站点；宿主 `GET /api/plugins/login-actions` 据此把登录入口下发给收藏页，宿主不做站点特判。
+
 ## 阅读期处理
 
 `POST /entry-processors/<id>`

@@ -1599,6 +1599,13 @@ definitions:
       surface:
         type: string
     type: object
+  internal_handler.pluginLoginActionsResponse:
+    properties:
+      loginActions:
+        items:
+          $ref: '#/definitions/krss_backend_internal_service.LoginAction'
+        type: array
+    type: object
   internal_handler.pluginMarketInstallRequest:
     properties:
       id:
@@ -2509,6 +2516,21 @@ definitions:
         type: integer
       url:
         description: 相对地址 /fonts/<urlencode(id)>
+        type: string
+    type: object
+  krss_backend_internal_service.LoginAction:
+    properties:
+      action:
+        type: string
+      label:
+        type: string
+      pluginId:
+        type: string
+      pluginName:
+        type: string
+      pollAction:
+        type: string
+      site:
         type: string
     type: object
   krss_backend_internal_service.MCPInspectResult:
@@ -4011,6 +4033,13 @@ definitions:
       id:
         type: string
       label:
+        type: string
+      loginSite:
+        description: |-
+          LoginSite 标注该扫码动作登录的站点凭证 key（契约 v2 §4.4 登录动作）。
+          与 Meta.CredentialSites、存储键 `site.<site>.<field>` 同口径；宿主收藏页 / 来源管理
+          据此把「扫码登录」入口挂到对应站点卡片，宿主不认识具体站点。仅对 Result == ResultKindQR
+          的动作有意义；留空 = 宿主无法按站点归类，不进登录动作发现清单。
         type: string
       permissions:
         items:
@@ -5980,6 +6009,23 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.pluginContributionsResponse'
       summary: 各插入位置（surface）上可用的插件界面项
+      tags:
+      - plugins
+  /api/plugins/login-actions:
+    get:
+      description: 只含 `result=qr` 且声明了 `loginSite` 的动作；停用、未授权、未声明站点的动作不下发。宿主零站点硬编码，站点名原样来自插件声明。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.pluginLoginActionsResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 已启用且已授权插件提供的扫码登录动作（收藏页来源登录入口发现用）
       tags:
       - plugins
   /api/plugins/market:

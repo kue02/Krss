@@ -175,6 +175,7 @@ replace github.com/kue02/krss/sdk v0.1.0 => ../krss/sdk
 | 自定义视图 | `plugin.ViewProvider` + `plugin.UIAssets` | 视图切换器里的沙箱 iframe 页面 |
 | 正文装饰 | `plugin.RenderDecorator` | 高亮/下划线/批注区间，DOM 由宿主画 |
 | 订阅源图标 | `plugin.FeedIconProvider` | 为订阅源提供头像/图标 URL |
+| 扫码登录动作 | settings.schema 动作 `result:"qr"` + `loginSite` | 收藏页/来源管理按站点发现并挂通用扫码登录入口（协议见 [通用化-契约-v2.md](通用化-契约-v2.md) §7） |
 
 接口签名与示例见 [go-api.md](go-api.md)；外部进程协议见 [protocol.md](protocol.md)；沙箱页面与 bridge 见 [ui.md](ui.md)。
 
