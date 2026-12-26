@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -170,4 +171,40 @@ func TestPluginNet_RedirectToPrivateIPBlocked(t *testing.T) {
 		service.WithPluginNetProxy(proxy.URL, []string{"first.example"}))
 	_, err := svc.Fetch(context.Background(), "probe", service.PluginNetRequest{URL: "http://first.example/go"})
 	require.ErrorIs(t, err, service.ErrPluginNetBlocked)
+}
+
+// TestPluginNet_ProxyLegPrivateResolutionRejected 走代理腿时，宿主本地解析命中回环/私网：
+// 出网前在前置校验拦下，代理一次都不该被打到（代理腿拨号期看不到目标 IP，前置解析是唯一关口）。
+func TestPluginNet_ProxyLegPrivateResolutionRejected(t *testing.T) {
+	var hits atomic.Int64
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer proxy.Close()
+
+	r := newNetRegistryWithHosts(t, "probe", []string{plugin.PermissionNetwork}, true, []string{"first.example"})
+	svc := service.NewPluginNetService(r,
+		service.WithPluginNetTimeout(2*time.Second),
+		service.WithPluginNetProxy(proxy.URL, []string{"first.example"}),
+		service.WithPluginNetResolver(func(_ context.Context, _ string) ([]net.IPAddr, error) {
+			return []net.IPAddr{{IP: net.ParseIP("127.0.0.1")}}, nil
+		}))
+	_, err := svc.Fetch(context.Background(), "probe", service.PluginNetRequest{URL: "http://first.example/x"})
+	require.ErrorIs(t, err, service.ErrPluginNetBlocked)
+	require.Zero(t, hits.Load(), "前置校验拦下，代理不该被打到")
+}
+
+// TestPluginNet_ProxyLegUnresolvableFailClosed 代理腿上域名本机解析失败按 fail-closed 拒绝，
+// 不把「查不到」当成公网放行。
+func TestPluginNet_ProxyLegUnresolvableFailClosed(t *testing.T) {
+	r := newNetRegistryWithHosts(t, "probe", []string{plugin.PermissionNetwork}, true, []string{"first.example"})
+	svc := service.NewPluginNetService(r,
+		service.WithPluginNetProxy("http://127.0.0.1:1", []string{"first.example"}),
+		service.WithPluginNetResolver(func(_ context.Context, _ string) ([]net.IPAddr, error) {
+			return nil, errors.New("no such host")
+		}))
+	_, err := svc.Fetch(context.Background(), "probe", service.PluginNetRequest{URL: "http://first.example/x"})
+	require.ErrorIs(t, err, service.ErrPluginNetFetchFailed)
 }

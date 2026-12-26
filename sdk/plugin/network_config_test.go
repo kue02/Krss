@@ -39,6 +39,25 @@ func TestNormalizeNetworkConfigHosts(t *testing.T) {
 	require.Equal(t, &NetworkConfig{Proxy: NetworkProxyDirect, Hosts: []string{"youtube.com"}}, got)
 }
 
+// TestNormalizeRequestHeaders 合法 token 保留并小写化/去重；敏感、逐跳、非法 token 名剔除。
+func TestNormalizeRequestHeaders(t *testing.T) {
+	got := NormalizeRequestHeaders([]string{
+		"X-Zse-96", "x-zse-96", "X-Custom-Abc",
+		"Authorization", "Cookie", "Host", "Proxy-Authorization", "Content-Length",
+		"X Bad!", "", "connection",
+	})
+	require.Equal(t, []string{"x-zse-96", "x-custom-abc"}, got)
+}
+
+// TestNormalizeNetworkConfigRequestHeaders 归一化后的附加头随 network 段一起保留。
+func TestNormalizeNetworkConfigRequestHeaders(t *testing.T) {
+	got := NormalizeNetworkConfig(&NetworkConfig{
+		Hosts:          []string{"zhihu.com"},
+		RequestHeaders: []string{"X-Zse-96", "Authorization"},
+	})
+	require.Equal(t, &NetworkConfig{Hosts: []string{"zhihu.com"}, RequestHeaders: []string{"x-zse-96"}}, got)
+}
+
 // TestAttachManifestCarriesCredentialSites manifest 的 credentialSites 必须经 AttachManifest 挂到 Meta 上。
 func TestAttachManifestCarriesCredentialSites(t *testing.T) {
 	p := AttachManifest(&remotePlugin{}, nil, nil, []string{"network"}, &NetworkConfig{Hosts: []string{"bilibili.com"}}, []string{"bilibili", "zhihu"}, nil, nil)

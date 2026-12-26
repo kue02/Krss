@@ -49,6 +49,18 @@ func newNetRegistryWithHosts(t *testing.T, id string, permissions []string, enab
 	return r
 }
 
+// newNetRegistryWithNetwork 同上，但直接给整段 manifest network 配置（hosts / requestHeaders）。
+func newNetRegistryWithNetwork(t *testing.T, id string, permissions []string, enabled bool, netCfg *plugin.NetworkConfig) *plugin.Registry {
+	t.Helper()
+	r := plugin.NewRegistry()
+	meta := plugin.Meta{ID: id, Name: id, Permissions: permissions, Network: netCfg}
+	require.NoError(t, r.Register(netPlugin{meta: meta}))
+	if !enabled {
+		require.True(t, r.SetEnabled(id, false))
+	}
+	return r
+}
+
 func TestPluginNet_Fetch_NoNetworkPermission(t *testing.T) {
 	// 只声明 ui:custom、没有 network —— 必须 403。
 	r := newNetRegistry(t, "comments", []string{plugin.PermissionUICustom}, true)

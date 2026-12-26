@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/kue02/krss/sdk/model"
@@ -27,7 +28,7 @@ type Meta struct {
 	// MinHostVersion 插件要求的最低宿主应用版本（plugin.json 的 minHostVersion）。
 	// 缺省 = 不限制；宿主版本低于它时安装/更新被拒绝并提示升级宿主。
 	MinHostVersion string `json:"minHostVersion,omitempty"`
-	Builtin     bool   `json:"builtin"` // true = 随二进制分发（不可卸载，只能停用）
+	Builtin        bool   `json:"builtin"` // true = 随二进制分发（不可卸载，只能停用）
 	// Transport 插件形态：builtin（编译进二进制）| http（外部进程，即装即用，55-7b）。
 	// 空值在 registry 输出侧兜底成 "builtin"（老内置插件不改自己的 Meta）。
 	Transport string `json:"transport,omitempty"`
@@ -68,6 +69,10 @@ type NetworkConfig struct {
 	// 匹配规则：host 等于后缀，或以 "."+后缀 结尾（"bilibili.com" 覆盖 "api.bilibili.com"）。
 	// 空 = 不允许代抓（请求直接报错），宿主不再按插件 id 内置任何白名单。
 	Hosts []string `json:"hosts,omitempty"`
+	// RequestHeaders 插件声明允许在代抓请求里附带的附加请求头名（小写，如 "x-zse-96"）。
+	// 只允许安全的 token 名；Host / Cookie / Authorization / Proxy-* / 逐跳头等敏感头一律被剔除。
+	// 宿主合并「基础白名单 + 本声明」后才透传；未在这里声明的附加头不会被隐式放行。
+	RequestHeaders []string `json:"requestHeaders,omitempty"`
 }
 
 // 插件网络策略取值。
@@ -100,18 +105,70 @@ func NormalizeNetworkConfig(c *NetworkConfig) *NetworkConfig {
 		return nil
 	}
 	hosts := NormalizeHosts(c.Hosts)
+	headers := NormalizeRequestHeaders(c.RequestHeaders)
 	mode := strings.ToLower(strings.TrimSpace(c.Proxy))
 	switch mode {
 	case NetworkProxyDirect, NetworkProxyProxy, NetworkProxySmart:
-		return &NetworkConfig{Proxy: mode, Hosts: hosts}
+		return &NetworkConfig{Proxy: mode, Hosts: hosts, RequestHeaders: headers}
 	default:
-		// Proxy 未声明/未知本身等价于 inherit；但 hosts 是独立声明，不能一起丢掉，
-		// 否则插件「只声明可代抓主机」时会被静默当成不能代抓。
-		if len(hosts) == 0 {
+		// Proxy 未声明/未知本身等价于 inherit；但 hosts / requestHeaders 是独立声明，
+		// 不能一起丢掉，否则插件「只声明可代抓主机 / 附加头」时被静默当成没声明。
+		if len(hosts) == 0 && len(headers) == 0 {
 			return nil
 		}
-		return &NetworkConfig{Hosts: hosts}
+		return &NetworkConfig{Hosts: hosts, RequestHeaders: headers}
 	}
+}
+
+// requestHeaderToken 合法请求头名字符集（RFC 7230 token，去掉大小写依赖）。
+var requestHeaderToken = regexp.MustCompile(`^[!#$%&'*+.^_` + "`" + `|~0-9A-Za-z-]+$`)
+
+// blockedRequestHeaders 不允许插件声明透传的敏感 / 逐跳头。
+// 这些头要么带宿主身份（Authorization / Cookie / Proxy-Authorization），要么是
+// 逐跳、连接控制头（Host / Connection / Transfer-Encoding …），由 transport 自己管，
+// 插件无权指定。基础白名单里保留的 Cookie 是历史口径，不在此处恢复声明。
+var blockedRequestHeaders = map[string]bool{
+	"host":                true,
+	"cookie":              true,
+	"set-cookie":          true,
+	"authorization":       true,
+	"proxy-authorization": true,
+	"proxy-authenticate":  true,
+	"proxy-connection":    true,
+	"connection":          true,
+	"keep-alive":          true,
+	"transfer-encoding":   true,
+	"content-length":      true,
+	"content-md5":         true,
+	"te":                  true,
+	"trailer":             true,
+	"upgrade":             true,
+	"www-authenticate":    true,
+}
+
+// NormalizeRequestHeaders 归一化插件声明的附加请求头名：小写、去空白、去重、保序；
+// 非法 token 名与敏感 / 逐跳头直接剔除。返回 nil 表示没有合法声明。
+func NormalizeRequestHeaders(headers []string) []string {
+	if len(headers) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(headers))
+	seen := make(map[string]bool, len(headers))
+	for _, raw := range headers {
+		name := strings.ToLower(strings.TrimSpace(raw))
+		if name == "" || seen[name] || blockedRequestHeaders[name] {
+			continue
+		}
+		if !requestHeaderToken.MatchString(name) {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // NormalizeHosts 归一化代抓主机后缀：小写、去空格、去前导 "." / "*."，去空去重并保持顺序。
