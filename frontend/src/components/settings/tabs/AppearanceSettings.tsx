@@ -2025,7 +2025,9 @@ export function AppearanceSettings() {
                 hint={
                   activeView === "video" || activeView === "podcast"
                     ? t("appearance_view.read_decision_hint_media")
-                    : t("appearance_view.read_decision_hint")
+                    : activeView === "recommended"
+                      ? t("appearance_view.read_decision_hint_recommended")
+                      : t("appearance_view.read_decision_hint")
                 }
                 controlClassName="min-w-0 max-w-full"
               >
