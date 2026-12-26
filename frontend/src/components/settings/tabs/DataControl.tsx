@@ -5,9 +5,7 @@ import {
   AlertDialog,
   Button,
   Checkbox,
-  Chip,
   Description,
-  Dropdown,
   Input,
   Label,
 } from "@heroui/react";
@@ -28,10 +26,11 @@ import {
   updateCacheSettings,
 } from "@/api";
 import type { BackupImportResult, BackupSection } from "@/api";
-import { Archive, ChevronDown, Download, ListChecks, Trash2, Upload } from "lucide-react";
+import { Download, Trash2, Upload } from "lucide-react";
 import {
-  SectionCard,
+  SectionGroup,
   SettingRow,
+  Sheet,
 } from "@/components/settings/settings-primitives";
 import { MCPOutboundSection } from "@/components/settings/tabs/MCPOutboundSection";
 import { pullSettingsFromServer } from "@/lib/settings-sync";
@@ -353,6 +352,7 @@ export function DataControl() {
     () => new Set<BackupSection>(["subscriptions", "settings", "plugins", "mcp"]),
   );
   const [isExportingBackup, setIsExportingBackup] = useState(false);
+  const [exportOptionsOpen, setExportOptionsOpen] = useState(false);
   const [exportConfirmOpen, setExportConfirmOpen] = useState(false);
   const [pendingImport, setPendingImport] = useState<PendingImport | null>(null);
   const [isImportingBackup, setIsImportingBackup] = useState(false);
@@ -378,17 +378,33 @@ export function DataControl() {
     } finally {
       setIsExportingBackup(false);
       setExportConfirmOpen(false);
+      setExportOptionsOpen(false);
     }
   };
 
+  const toggleSection = (section: BackupSection, next: boolean) => {
+    setSelectedSections((prev) => {
+      const nextSet = new Set(prev);
+      if (next) nextSet.add(section);
+      else nextSet.delete(section);
+      return nextSet;
+    });
+  };
+
+  // 行内「导出备份」：先打开分区选择弹层，选完在弹层里确认导出。
   const handleExportBackup = () => {
     setBackupError(null);
+    setExportOptionsOpen(true);
+  };
+
+  // 分区选择弹层里点确认：没选内容先提示；勾了敏感凭证再走一次强确认。
+  const handleExportOptionsConfirm = () => {
     if (selectedSections.size === 0) {
       setBackupError(t("data_control.backup_select_at_least_one"));
       return;
     }
-    // 勾了敏感凭证：明文导出，先强确认
     if (includeCredentials) {
+      setExportOptionsOpen(false);
       setExportConfirmOpen(true);
       return;
     }
@@ -556,15 +572,14 @@ export function DataControl() {
   };
 
   return (
-    <div className="space-y-5">
-      {/* 导入数据 */}
-      <SectionCard
-        icon={<Upload className="size-4" />}
-        title={t("data_control.import_data")}
-        description={t("data_control.import_description")}
-      >
-        <div className="divide-y divide-border/50">
-          <SettingRow label={t("data_control.import_feeds")}>
+    <div className="flex flex-col gap-5">
+      {/* 导入与导出 */}
+      <SectionGroup title={t("data_control.import_export_group")}>
+        <Sheet>
+          <SettingRow
+            label={t("data_control.import_data")}
+            hint={t("data_control.import_description")}
+          >
             <input
               ref={fileInputRef}
               type="file"
@@ -591,13 +606,58 @@ export function DataControl() {
               )}
             </Button>
           </SettingRow>
-        </div>
+          <SettingRow
+            label={t("data_control.export_data")}
+            hint={t("data_control.export_description")}
+          >
+            <Button
+              size="sm"
+              variant="outline"
+              onPress={() => void handleExport()}
+            >
+              <Download className="size-3.5" />
+              {t("data_control.export")}
+            </Button>
+          </SettingRow>
+          <SettingRow
+            label={t("data_control.backup_title")}
+            hint={t("data_control.backup_row_hint")}
+          >
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              isDisabled={isExportingBackup}
+              onPress={handleExportBackup}
+            >
+              <Download className="size-3.5" />
+              {t("data_control.backup_export")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              isDisabled={isImportingBackup}
+              onPress={() => backupFileInputRef.current?.click()}
+            >
+              <Upload className="size-3.5" />
+              {t("data_control.backup_import")}
+            </Button>
+            <input
+              ref={backupFileInputRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={handlePickBackupFile}
+            />
+          </SettingRow>
+        </Sheet>
 
         {(isImporting ||
           (task && task.status === "cancelled") ||
           importResult ||
           importError) && (
-          <div className="space-y-2 px-1 pb-2 pt-1">
+          <div className="space-y-2 px-1 pt-1">
             {/* 导入进度 */}
             {isImporting && task && task.total > 0 && (
               <div className="space-y-2">
@@ -683,297 +743,38 @@ export function DataControl() {
             )}
           </div>
         )}
-      </SectionCard>
 
-      {/* 导出数据 */}
-      <SectionCard
-        icon={<Download className="size-4" />}
-        title={t("data_control.export_data")}
-      >
-        <div className="divide-y divide-border/50">
-          <SettingRow
-            label={t("data_control.export_feeds")}
-            hint={t("data_control.export_description")}
-          >
-            <Button size="sm" variant="outline" onPress={() => void handleExport()}>
-              <Download className="size-3.5" />
-              {t("data_control.export")}
-            </Button>
-          </SettingRow>
-        </div>
-      </SectionCard>
-
-      {/* 备份与恢复：设置备份 + 全量备份合并，多选分区（含可选敏感凭证） */}
-      <SectionCard
-        icon={<Archive className="size-4" />}
-        title={t("data_control.backup_title")}
-        description={t("data_control.backup_description")}
-      >
-        <div className="space-y-3">
-          <div className="flex flex-col gap-1.5">
-            <Dropdown>
-              <Dropdown.Trigger className="group flex h-auto w-full items-center justify-between gap-3 rounded-xl border border-border bg-background px-3.5 py-2.5 text-left outline-none transition-colors hover:bg-secondary/50 data-[focus-visible]:ring-2 data-[focus-visible]:ring-primary">
-                <span className="flex min-w-0 items-center gap-3">
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
-                    <ListChecks className="size-4" />
-                  </span>
-                  <span className="flex min-w-0 flex-col">
-                    <span className="text-sm font-medium">
-                      {t("data_control.backup_sections")}
-                    </span>
-                    <span className="truncate text-xs text-muted-foreground">
-                      {selectedSections.size === 0
-                        ? t("data_control.backup_select_at_least_one")
-                        : BACKUP_SECTION_ORDER.filter((section) =>
-                            selectedSections.has(section),
-                          )
-                            .map((section) =>
-                              t(`data_control.backup_section_${section}`),
-                            )
-                            .join(" · ")}
-                    </span>
-                  </span>
-                </span>
-                <span className="flex shrink-0 items-center gap-2">
-                  <Chip
-                    size="sm"
-                    variant="tertiary"
-                    className="border border-border tabular-nums text-muted-foreground"
-                  >
-                    {selectedSections.size}
-                  </Chip>
-                  <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-aria-expanded:rotate-180" />
-                </span>
-              </Dropdown.Trigger>
-              <Dropdown.Popover>
-                <Dropdown.Menu
-                  selectionMode="multiple"
-                  selectedKeys={selectedSections}
-                  onSelectionChange={(keys) => {
-                    setSelectedSections(
-                      keys === "all"
-                        ? new Set<BackupSection>(BACKUP_SECTION_ORDER)
-                        : new Set<BackupSection>(
-                            Array.from(keys) as unknown as BackupSection[],
-                          ),
-                    );
-                  }}
-                >
-                  {BACKUP_SECTION_ORDER.map((section) => (
-                    <Dropdown.Item
-                      key={section}
-                      id={section}
-                      textValue={t(`data_control.backup_section_${section}`)}
-                    >
-                      <div className="flex flex-col">
-                        <Label>
-                          {t(`data_control.backup_section_${section}`)}
-                        </Label>
-                        <Description>
-                          {t(`data_control.backup_section_${section}_desc`)}
-                        </Description>
-                      </div>
-                      <Dropdown.ItemIndicator className="ms-auto" />
-                    </Dropdown.Item>
-                  ))}
-                </Dropdown.Menu>
-              </Dropdown.Popover>
-            </Dropdown>
-            {includeCredentials && (
-              <div className="text-xs text-warning">
-                {t("data_control.backup_credentials_warning")}
+        {(backupImportResult !== null || backupError) && (
+          <div className="space-y-2 px-1 pt-1">
+            {backupImportResult !== null && (
+              <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800 dark:border-green-900 dark:bg-green-950 dark:text-green-200">
+                {t("data_control.import_full_backup_success", {
+                  folders: backupImportResult.foldersCreated,
+                  feeds: backupImportResult.feedsCreated,
+                  settings: backupImportResult.settingsApplied,
+                })}
+              </div>
+            )}
+            {backupError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm dark:border-red-900 dark:bg-red-950">
+                <div className="font-medium text-red-800 dark:text-red-200">
+                  {t("data_control.backup_import_failed")}
+                </div>
+                <div className="mt-1 break-all text-red-700 dark:text-red-300">
+                  {backupError}
+                </div>
               </div>
             )}
           </div>
+        )}
+      </SectionGroup>
 
-          <div className="divide-y divide-border/50">
-            <SettingRow
-              label={t("data_control.backup_export")}
-              hint={t("data_control.backup_export_desc")}
-            >
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                isDisabled={isExportingBackup || selectedSections.size === 0}
-                onPress={handleExportBackup}
-              >
-                <Download className="size-3.5" />
-                {t("data_control.export")}
-              </Button>
-            </SettingRow>
-
-            <SettingRow
-              label={t("data_control.backup_import")}
-              hint={t("data_control.backup_import_desc")}
-            >
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                isDisabled={isImportingBackup}
-                onPress={() => backupFileInputRef.current?.click()}
-              >
-                <Upload className="size-3.5" />
-                {t("data_control.backup_import")}
-              </Button>
-              <input
-                ref={backupFileInputRef}
-                type="file"
-                accept="application/json,.json"
-                className="hidden"
-                onChange={handlePickBackupFile}
-              />
-            </SettingRow>
-          </div>
-
-          {(backupImportResult !== null || backupError) && (
-            <div className="space-y-2">
-              {backupImportResult !== null && (
-                <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800 dark:border-green-900 dark:bg-green-950 dark:text-green-200">
-                  {t("data_control.import_full_backup_success", {
-                    folders: backupImportResult.foldersCreated,
-                    feeds: backupImportResult.feedsCreated,
-                    settings: backupImportResult.settingsApplied,
-                  })}
-                </div>
-              )}
-              {backupError && (
-                <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm dark:border-red-900 dark:bg-red-950">
-                  <div className="font-medium text-red-800 dark:text-red-200">
-                    {t("data_control.backup_import_failed")}
-                  </div>
-                  <div className="mt-1 break-all text-red-700 dark:text-red-300">
-                    {backupError}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* 导出确认：勾了敏感凭证 → 明文导出，强提醒 */}
-        <AlertDialog>
-          <Button className="hidden" aria-hidden />
-          <AlertDialog.Backdrop
-            isOpen={exportConfirmOpen}
-            onOpenChange={(open) => !open && setExportConfirmOpen(false)}
-          >
-            <AlertDialog.Container>
-              <AlertDialog.Dialog className="max-w-lg">
-                <AlertDialog.Header>
-                  <AlertDialog.Heading>
-                    {t("data_control.backup_export_confirm_title")}
-                  </AlertDialog.Heading>
-                </AlertDialog.Header>
-                <AlertDialog.Body>
-                  <div className="text-sm text-muted-foreground">
-                    {t("data_control.backup_export_confirm_body")}
-                  </div>
-                </AlertDialog.Body>
-                <AlertDialog.Footer>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onPress={() => setExportConfirmOpen(false)}
-                  >
-                    {t("actions.cancel")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    isDisabled={isExportingBackup}
-                    onPress={() => void runExport()}
-                  >
-                    {t("data_control.backup_export_confirm")}
-                  </Button>
-                </AlertDialog.Footer>
-              </AlertDialog.Dialog>
-            </AlertDialog.Container>
-          </AlertDialog.Backdrop>
-        </AlertDialog>
-
-        {/* 导入预览：按文件实际包含的分区恢复 */}
-        <AlertDialog>
-          <Button className="hidden" aria-hidden />
-          <AlertDialog.Backdrop
-            isOpen={pendingImport !== null}
-            onOpenChange={(open) => !open && setPendingImport(null)}
-          >
-            <AlertDialog.Container>
-              <AlertDialog.Dialog className="max-w-lg">
-                <AlertDialog.Header>
-                  <AlertDialog.Heading>
-                    {t("data_control.backup_import_confirm_title")}
-                  </AlertDialog.Heading>
-                </AlertDialog.Header>
-                <AlertDialog.Body>
-                  <div className="text-sm text-muted-foreground">
-                    {t("data_control.backup_import_confirm_body")}
-                  </div>
-                  {pendingImport && (
-                    <div className="mt-3 space-y-1.5 rounded-lg border border-border/60 p-3 text-sm">
-                      <div className="break-all text-xs text-muted-foreground">
-                        {pendingImport.name}
-                      </div>
-                      {pendingImport.kind === "settings" ? (
-                        <div className="font-medium">
-                          {t("data_control.backup_section_settings")} ·{" "}
-                          {t("data_control.backup_settings_count", {
-                            count: Object.keys(pendingImport.settings).length,
-                          })}
-                        </div>
-                      ) : (
-                        <div className="flex flex-wrap gap-1.5">
-                          {pendingImport.sections.length === 0 && (
-                            <span className="text-muted-foreground">
-                              {t("data_control.backup_sections_empty")}
-                            </span>
-                          )}
-                          {pendingImport.sections.map((section) => (
-                            <span
-                              key={section}
-                              className="rounded-full bg-secondary px-2 py-0.5 text-xs"
-                            >
-                              {t(`data_control.backup_section_${section}`)}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </AlertDialog.Body>
-                <AlertDialog.Footer>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onPress={() => setPendingImport(null)}
-                  >
-                    {t("actions.cancel")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    isDisabled={isImportingBackup}
-                    onPress={() => void handleConfirmImportBackup()}
-                  >
-                    {t("data_control.backup_import_confirm")}
-                  </Button>
-                </AlertDialog.Footer>
-              </AlertDialog.Dialog>
-            </AlertDialog.Container>
-          </AlertDialog.Backdrop>
-        </AlertDialog>
-      </SectionCard>
-
-      {/* 出向：Krss 自己当 MCP 服务器（只读 tools + resources、长期 token） */}
+      {/* 出向：Krss 自己当 MCP 服务器（第五批折叠卡保持原样） */}
       <MCPOutboundSection />
 
       {/* 清理缓存 */}
-      <SectionCard
-        icon={<Trash2 className="size-4" />}
-        title={t("data_control.clear_cache")}
-      >
-        <div className="divide-y divide-border/50">
+      <SectionGroup title={t("data_control.clear_cache")}>
+        <Sheet>
           <SettingRow
             label={t("data_control.cache_entry_retention_label")}
             hint={t("data_control.cache_entry_retention_hint")}
@@ -1040,24 +841,6 @@ export function DataControl() {
               </span>
             </div>
           </SettingRow>
-          <div
-            className="flex h-6 items-center justify-end px-1 text-xs"
-            aria-live="polite"
-          >
-            {cacheStatus && (
-              <span
-                className={
-                  cacheStatus.kind === "error"
-                    ? "text-red-600 dark:text-red-400"
-                    : cacheStatus.kind === "saving"
-                      ? "text-muted-foreground"
-                      : "text-green-600 dark:text-green-400"
-                }
-              >
-                {cacheStatus.text}
-              </span>
-            )}
-          </div>
           <SettingRow
             label={t("data_control.cache_action_label")}
             hint={t("data_control.cache_action_hint")}
@@ -1072,6 +855,24 @@ export function DataControl() {
               {t("data_control.cache_open_dialog")}
             </Button>
           </SettingRow>
+        </Sheet>
+        <div
+          className="flex h-6 items-center justify-end px-1 text-xs"
+          aria-live="polite"
+        >
+          {cacheStatus && (
+            <span
+              className={
+                cacheStatus.kind === "error"
+                  ? "text-red-600 dark:text-red-400"
+                  : cacheStatus.kind === "saving"
+                    ? "text-muted-foreground"
+                    : "text-green-600 dark:text-green-400"
+              }
+            >
+              {cacheStatus.text}
+            </span>
+          )}
         </div>
 
         {/* 清理缓存：五类缓存勾选后在弹层内逐项执行，单项失败不影响其它项 */}
@@ -1201,7 +1002,199 @@ export function DataControl() {
             </AlertDialog.Container>
           </AlertDialog.Backdrop>
         </AlertDialog>
-      </SectionCard>
+      </SectionGroup>
+
+      {/* 备份分区选择：勾选要包含的内容，导出前在弹层里确认 */}
+      <AlertDialog>
+        <Button className="hidden" aria-hidden />
+        <AlertDialog.Backdrop
+          isOpen={exportOptionsOpen}
+          onOpenChange={(open) => !open && setExportOptionsOpen(false)}
+        >
+          <AlertDialog.Container>
+            <AlertDialog.Dialog className="max-w-lg">
+              <AlertDialog.Header>
+                <AlertDialog.Heading>
+                  {t("data_control.backup_sections")}
+                </AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                <div className="space-y-3">
+                  <p className="text-sm text-muted-foreground">
+                    {t("data_control.backup_description")}
+                  </p>
+                  <ul className="space-y-3">
+                    {BACKUP_SECTION_ORDER.map((section) => (
+                      <li key={section}>
+                        <Checkbox
+                          isSelected={selectedSections.has(section)}
+                          onChange={(next) => toggleSection(section, next)}
+                          className="flex w-full flex-row items-start gap-2"
+                        >
+                          <Checkbox.Control className="mt-0.5 shrink-0">
+                            <Checkbox.Indicator />
+                          </Checkbox.Control>
+                          <Checkbox.Content className="min-w-0 flex-1">
+                            <div className="flex min-w-0 flex-col gap-0.5">
+                              <Label>
+                                {t(`data_control.backup_section_${section}`)}
+                              </Label>
+                              <Description className="text-xs">
+                                {t(`data_control.backup_section_${section}_desc`)}
+                              </Description>
+                            </div>
+                          </Checkbox.Content>
+                        </Checkbox>
+                      </li>
+                    ))}
+                  </ul>
+                  {includeCredentials && (
+                    <div className="text-xs text-warning">
+                      {t("data_control.backup_credentials_warning")}
+                    </div>
+                  )}
+                </div>
+              </AlertDialog.Body>
+              <AlertDialog.Footer>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => setExportOptionsOpen(false)}
+                >
+                  {t("actions.cancel")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  isDisabled={selectedSections.size === 0 || isExportingBackup}
+                  onPress={handleExportOptionsConfirm}
+                >
+                  {isExportingBackup ? (
+                    <>
+                      <span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                      {t("data_control.backup_export")}
+                    </>
+                  ) : (
+                    t("data_control.backup_export")
+                  )}
+                </Button>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      </AlertDialog>
+
+      {/* 导出确认：勾了敏感凭证 → 明文导出，强提醒 */}
+      <AlertDialog>
+        <Button className="hidden" aria-hidden />
+        <AlertDialog.Backdrop
+          isOpen={exportConfirmOpen}
+          onOpenChange={(open) => !open && setExportConfirmOpen(false)}
+        >
+          <AlertDialog.Container>
+            <AlertDialog.Dialog className="max-w-lg">
+              <AlertDialog.Header>
+                <AlertDialog.Heading>
+                  {t("data_control.backup_export_confirm_title")}
+                </AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                <div className="text-sm text-muted-foreground">
+                  {t("data_control.backup_export_confirm_body")}
+                </div>
+              </AlertDialog.Body>
+              <AlertDialog.Footer>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => setExportConfirmOpen(false)}
+                >
+                  {t("actions.cancel")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  isDisabled={isExportingBackup}
+                  onPress={() => void runExport()}
+                >
+                  {t("data_control.backup_export_confirm")}
+                </Button>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      </AlertDialog>
+
+      {/* 导入预览：按文件实际包含的分区恢复 */}
+      <AlertDialog>
+        <Button className="hidden" aria-hidden />
+        <AlertDialog.Backdrop
+          isOpen={pendingImport !== null}
+          onOpenChange={(open) => !open && setPendingImport(null)}
+        >
+          <AlertDialog.Container>
+            <AlertDialog.Dialog className="max-w-lg">
+              <AlertDialog.Header>
+                <AlertDialog.Heading>
+                  {t("data_control.backup_import_confirm_title")}
+                </AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                <div className="text-sm text-muted-foreground">
+                  {t("data_control.backup_import_confirm_body")}
+                </div>
+                {pendingImport && (
+                  <div className="mt-3 space-y-1.5 rounded-lg border border-border/60 p-3 text-sm">
+                    <div className="break-all text-xs text-muted-foreground">
+                      {pendingImport.name}
+                    </div>
+                    {pendingImport.kind === "settings" ? (
+                      <div className="font-medium">
+                        {t("data_control.backup_section_settings")} ·{" "}
+                        {t("data_control.backup_settings_count", {
+                          count: Object.keys(pendingImport.settings).length,
+                        })}
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {pendingImport.sections.length === 0 && (
+                          <span className="text-muted-foreground">
+                            {t("data_control.backup_sections_empty")}
+                          </span>
+                        )}
+                        {pendingImport.sections.map((section) => (
+                          <span
+                            key={section}
+                            className="rounded-full bg-secondary px-2 py-0.5 text-xs"
+                          >
+                            {t(`data_control.backup_section_${section}`)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </AlertDialog.Body>
+              <AlertDialog.Footer>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => setPendingImport(null)}
+                >
+                  {t("actions.cancel")}
+                </Button>
+                <Button
+                  size="sm"
+                  isDisabled={isImportingBackup}
+                  onPress={() => void handleConfirmImportBackup()}
+                >
+                  {t("data_control.backup_import_confirm")}
+                </Button>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      </AlertDialog>
     </div>
   );
 }
