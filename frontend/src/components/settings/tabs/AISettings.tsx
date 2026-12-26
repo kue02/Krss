@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { Reorder } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import {
-  ArrowDown,
-  ArrowUp,
   Check,
   ChevronRight,
   Gauge,
+  GripVertical,
   Layers,
   Plus,
   Radar,
@@ -659,15 +659,6 @@ export function AISettings() {
   };
   const removeTranslateChannel = (channel: string) => {
     setTranslateChannels(translateChannels.filter((item) => item !== channel));
-  };
-  const moveTranslateChannel = (index: number, delta: number) => {
-    const target = index + delta;
-    const moved = translateChannels[index];
-    if (moved === undefined || target < 0 || target >= translateChannels.length)
-      return;
-    const next = translateChannels.filter((_, i) => i !== index);
-    next.splice(target, 0, moved);
-    setTranslateChannels(next);
   };
 
   // ---------- 提供商编辑 ----------
@@ -1726,45 +1717,45 @@ export function AISettings() {
                     {t("ai_settings.translate_channels_empty")}
                   </p>
                 ) : (
-                  translateChannels.map((channel, index) => (
-                    <div
-                      key={channel}
-                      className="flex items-center gap-2 rounded-[var(--radius)] border border-border/60 bg-card/40 px-2.5 py-1.5"
-                    >
-                      <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-medium text-primary">
-                        {index + 1}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-sm">
-                        {channelLabel(channel)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => moveTranslateChannel(index, -1)}
-                        disabled={index === 0}
-                        title={t("ai_settings.translate_channel_up")}
-                        className="shrink-0 text-muted-foreground transition-colors duration-200 hover:text-foreground disabled:opacity-30 disabled:hover:text-muted-foreground"
+                  <Reorder.Group
+                    axis="y"
+                    values={translateChannels}
+                    onReorder={setTranslateChannels}
+                    className="list-none space-y-1.5 p-0"
+                  >
+                    {translateChannels.map((channel, index) => (
+                      <Reorder.Item
+                        key={channel}
+                        value={channel}
+                        drag="y"
+                        dragElastic={0}
+                        dragTransition={{ bounceStiffness: 600, bounceDamping: 50 }}
+                        transition={{ duration: 0.15 }}
+                        whileDrag={{ zIndex: 10 }}
+                        className="relative flex cursor-grab select-none items-center gap-2 rounded-[var(--radius)] border border-border/60 bg-card/40 px-2.5 py-1.5 active:cursor-grabbing"
                       >
-                        <ArrowUp className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => moveTranslateChannel(index, 1)}
-                        disabled={index === translateChannels.length - 1}
-                        title={t("ai_settings.translate_channel_down")}
-                        className="shrink-0 text-muted-foreground transition-colors duration-200 hover:text-foreground disabled:opacity-30 disabled:hover:text-muted-foreground"
-                      >
-                        <ArrowDown className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeTranslateChannel(channel)}
-                        title={t("ai_settings.translate_channel_remove")}
-                        className="shrink-0 text-muted-foreground transition-colors duration-200 hover:text-destructive"
-                      >
-                        <X className="size-3.5" />
-                      </button>
-                    </div>
-                  ))
+                        <GripVertical
+                          className="size-4 shrink-0 text-muted-foreground/70"
+                          aria-hidden="true"
+                        />
+                        <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-medium text-primary">
+                          {index + 1}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-sm">
+                          {channelLabel(channel)}
+                        </span>
+                        <button
+                          type="button"
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={() => removeTranslateChannel(channel)}
+                          title={t("ai_settings.translate_channel_remove")}
+                          className="shrink-0 cursor-pointer text-muted-foreground transition-colors duration-200 hover:text-destructive"
+                        >
+                          <X className="size-3.5" />
+                        </button>
+                      </Reorder.Item>
+                    ))}
+                  </Reorder.Group>
                 )}
                 {availableTranslateChannels.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">

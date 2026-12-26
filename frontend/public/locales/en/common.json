@@ -596,7 +596,7 @@
   },
   "ai_settings": {
     "translate_channel": "Free translation channels",
-    "translate_channel_hint": "Add one or more no-key channels and reorder them with the up/down buttons; translation polls them in order and only falls back to the provider above after all fail. Leave empty to use the model directly.",
+    "translate_channel_hint": "Add one or more no-key channels and drag items directly to reorder them; translation polls them in order and only falls back to the provider above after all fail. Leave empty to use the model directly.",
     "translate_channel_model": "Follow the model",
     "translate_channel_google": "Google Translate (free)",
     "translate_channel_youdao": "Youdao Translate (free)",
@@ -943,8 +943,6 @@
     "quality_rescore_on_full_text_hint": "Recompute the quality score from the full text after you fetch it",
     "scene_follow": "Follow active provider",
     "translate_channels_empty": "No free channel enabled — translation uses the model directly",
-    "translate_channel_up": "Move up",
-    "translate_channel_down": "Move down",
     "translate_channel_remove": "Remove",
     "scene_hint": "Each scene can use a specific provider and model; empty = follow current",
     "profile_section": "Reading profile",

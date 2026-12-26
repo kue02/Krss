@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, cleanup, fireEvent, waitFor, screen } from "@testing-library/react";
+import { render, cleanup, fireEvent, waitFor, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { AISettings } from "./AISettings";
@@ -439,10 +439,19 @@ describe("AISettings 行为分组与主树样式翻译通道", () => {
       channelLabel.querySelector('[aria-label="common.more_info"]'),
     ).toBeTruthy();
     expect(screen.queryByText("ai_settings.translate_channel_hint")).toBeNull();
-    // 当前已选通道 + 上移 / 下移 / 移除按钮直接可见
-    expect(screen.getByText("ai_settings.translate_channel_google")).toBeTruthy();
-    expect(screen.getAllByTitle("ai_settings.translate_channel_up")).toHaveLength(1);
-    expect(screen.getAllByTitle("ai_settings.translate_channel_down")).toHaveLength(1);
+    // 当前已选通道 + 移除按钮直接可见；上下箭头已移除，条目整行可拖动排序
+    const channelItem = screen.getByText("ai_settings.translate_channel_google");
+    expect(channelItem).toBeTruthy();
+    expect(
+      screen.queryAllByTitle("ai_settings.translate_channel_up"),
+    ).toHaveLength(0);
+    expect(
+      screen.queryAllByTitle("ai_settings.translate_channel_down"),
+    ).toHaveLength(0);
+    const dragItem = channelItem.closest("li");
+    expect(dragItem).toBeTruthy();
+    expect(dragItem!.className).toContain("cursor-grab");
+    expect(dragItem!.className).toContain("select-none");
     expect(screen.getAllByTitle("ai_settings.translate_channel_remove")).toHaveLength(1);
     // 旧「管理通道」入口已移除
     expect(screen.queryByText("ai_settings.translate_channel_manage")).toBeNull();
@@ -494,7 +503,7 @@ describe("AISettings 行为分组与主树样式翻译通道", () => {
     }
   });
 
-  it("翻译通道列表保留上移 / 下移排序按钮与删除按钮，拖动句柄已移除", async () => {
+  it("翻译通道列表整行直接拖动排序并保留删除按钮，上下箭头已移除", async () => {
     getAISettings.mockResolvedValueOnce({
       provider: "openai",
       apiKey: "",
@@ -517,41 +526,41 @@ describe("AISettings 行为分组与主树样式翻译通道", () => {
     await waitFor(() => screen.getByText("ai_settings.providers"));
     await gotoBehavior();
 
-    expect(screen.getByText("ai_settings.translate_channel_google")).toBeTruthy();
-    expect(screen.getByText("ai_settings.translate_channel_youdao")).toBeTruthy();
-    const upButtons = screen.getAllByTitle(
-      "ai_settings.translate_channel_up",
-    ) as HTMLButtonElement[];
-    const downButtons = screen.getAllByTitle(
-      "ai_settings.translate_channel_down",
-    ) as HTMLButtonElement[];
-    expect(upButtons).toHaveLength(2);
-    expect(downButtons).toHaveLength(2);
-    expect(upButtons[0]!.disabled).toBe(true);
-    expect(downButtons[1]!.disabled).toBe(true);
+    const googleNode = screen.getByText("ai_settings.translate_channel_google");
+    const youdaoNode = screen.getByText("ai_settings.translate_channel_youdao");
+    expect(googleNode).toBeTruthy();
+    expect(youdaoNode).toBeTruthy();
+    // 上下箭头与独立拖拽手柄按钮都不再存在
     expect(
-      screen.getAllByTitle("ai_settings.translate_channel_remove"),
-    ).toHaveLength(2);
-    // 拖拽手柄已移除
+      screen.queryAllByTitle("ai_settings.translate_channel_up"),
+    ).toHaveLength(0);
+    expect(
+      screen.queryAllByTitle("ai_settings.translate_channel_down"),
+    ).toHaveLength(0);
     expect(
       screen.queryByRole("button", { name: "ai_settings.translate_channel_drag" }),
     ).toBeNull();
+    expect(
+      screen.getAllByTitle("ai_settings.translate_channel_remove"),
+    ).toHaveLength(2);
+    // 整条通道项本身是可拖动项（不是只靠手柄），带抓取光标与禁选文本
+    const googleItem = googleNode.closest("li")!;
+    const youdaoItem = youdaoNode.closest("li")!;
+    expect(googleItem.className).toContain("cursor-grab");
+    expect(googleItem.className).toContain("select-none");
+    expect(youdaoItem.className).toContain("cursor-grab");
     // 未选通道保留添加按钮
     expect(screen.getByText("ai_settings.translate_channel_microsoft")).toBeTruthy();
     expect(screen.getByText("ai_settings.translate_channel_bilibili")).toBeTruthy();
 
-    // 点第一条的下移按钮 → 两条通道顺序对调
-    fireEvent.click(downButtons[0]!);
-    await waitFor(() => {
-      const order = screen
-        .getAllByText(
-          /^ai_settings\.translate_channel_(google|youdao)$/,
-        )
-        .map((node) => node.textContent);
-      expect(order).toEqual([
-        "ai_settings.translate_channel_youdao",
-        "ai_settings.translate_channel_google",
-      ]);
-    });
+    // 点第一条的删除按钮：列表里只剩一条（Google 会回到下方添加按钮，因此用剩余删除按钮数判断）
+    fireEvent.click(
+      within(googleItem).getByTitle("ai_settings.translate_channel_remove"),
+    );
+    expect(
+      screen.getAllByTitle("ai_settings.translate_channel_remove"),
+    ).toHaveLength(1);
+    // 卸载以清掉行为区 800ms 防抖自动保存定时器，避免使用默认空返回 mock 时抛错
+    cleanup();
   });
 });

@@ -1042,7 +1042,7 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(uiMocks.setUISetting).toHaveBeenCalledWith("uiFontFamilyCjk", "");
   });
 
-  it("界面字体分别设置模式：中 / 英两个字体下拉紧凑排布", () => {
+  it("界面字体分别设置模式：胶囊、中文字体、英文字体下拉全部排在同一行", () => {
     uiOverride.uiFontFamilyCjk = "";
     render(<AppearanceSettings />);
     clickSubTab("reading");
@@ -1056,20 +1056,31 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     );
     expect(splitCjk).toHaveLength(1);
     expect(splitLatin).toHaveLength(1);
-    // 分别设置：切换胶囊移到两行左侧并垂直居中（桌面行向排列），整体右对齐自动宽度；窄屏仍可堆叠
+    // 分别设置：切换胶囊与中 / 英两个字体下拉在桌面同一行横向排列（中、英下拉也彼此同行），窄屏才堆叠
     const modeSeg = row.querySelector('[data-value="split"]')!;
     const modeWrap = modeSeg.parentElement!;
-    const rowsWrap = row.querySelector(
+    const cjkGroup = row.querySelector(
       '[data-aria-label="appearance_reading.role_font_chinese"]',
-    )!.parentElement!.parentElement!.parentElement!;
+    )!.parentElement!;
+    const latinGroup = row.querySelector(
+      '[data-aria-label="appearance_reading.role_font_english"]',
+    )!.parentElement!;
+    const rowsWrap = cjkGroup.parentElement!;
     const inlineRoot = modeWrap.parentElement!;
+    expect(latinGroup.parentElement).toBe(rowsWrap);
     expect(rowsWrap.parentElement).toBe(inlineRoot);
     expect(modeWrap.nextElementSibling).toBe(rowsWrap);
     expect(inlineRoot.className).toContain("flex-col");
     expect(inlineRoot.className).toContain("sm:flex-row");
     expect(inlineRoot.className).toContain("sm:items-center");
-    expect(rowsWrap.className).toContain("sm:w-80");
-    expect(inlineRoot.parentElement!.className).toContain("sm:w-auto");
+    expect(rowsWrap.className).toContain("flex-col");
+    expect(rowsWrap.className).toContain("sm:flex-row");
+    expect(rowsWrap.className).toContain("flex-1");
+    expect(cjkGroup.className).toContain("flex-1");
+    expect(latinGroup.className).toContain("flex-1");
+    // 分别设置时控件占满标签右侧可用宽度；同一字体时仍是固定 320px 右对齐
+    expect(inlineRoot.parentElement!.className).toContain("sm:flex-1");
+    expect(inlineRoot.parentElement!.className).not.toContain("sm:w-80");
     uiOverride.uiFontFamilyCjk = undefined;
   });
 

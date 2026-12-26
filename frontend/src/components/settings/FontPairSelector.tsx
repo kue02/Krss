@@ -165,6 +165,52 @@ export function FontPairSelector({
     />
   );
 
+  // 内联（界面字体行）：同一字体 = 胶囊 + 下拉一行；分别设置 = 胶囊 + 中 / 英两个下拉也都在同一行。
+  const splitInlineFields = (
+    <>
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
+          {t("appearance_reading.role_font_chinese")}
+        </span>
+        <Select
+          className="min-w-0 flex-1"
+          ariaLabel={t("appearance_reading.role_font_chinese")}
+          placeholder={t("appearance_reading.role_select_font")}
+          value={cjk}
+          onChange={(next) =>
+            onChange({ fontFamily: latin, fontFamilyCjk: next })
+          }
+          options={options}
+        />
+        {cjk !== ""
+          ? resetButton(() =>
+              onChange({ fontFamily: latin, fontFamilyCjk: "" }),
+            )
+          : null}
+      </div>
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
+          {t("appearance_reading.role_font_english")}
+        </span>
+        <Select
+          className="min-w-0 flex-1"
+          ariaLabel={t("appearance_reading.role_font_english")}
+          placeholder={t("appearance_reading.role_select_font")}
+          value={latin}
+          onChange={(next) =>
+            onChange({ fontFamily: next, fontFamilyCjk: cjk })
+          }
+          options={options}
+        />
+        {latin !== ""
+          ? resetButton(() =>
+              onChange({ fontFamily: "", fontFamilyCjk: cjk }),
+            )
+          : null}
+      </div>
+    </>
+  );
+
   if (variant === "inline") {
     if (!split) {
       return (
@@ -177,14 +223,16 @@ export function FontPairSelector({
     return (
       <div
         className={cn(
-          "flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3",
+          "flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-2.5",
           className,
         )}
       >
         <div className="flex shrink-0 justify-end sm:justify-start">
           {modeSwitch}
         </div>
-        <div className="w-full min-w-0 sm:w-80 sm:shrink-0">{splitRows}</div>
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
+          {splitInlineFields}
+        </div>
       </div>
     );
   }
