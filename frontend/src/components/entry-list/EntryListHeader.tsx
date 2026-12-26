@@ -271,25 +271,24 @@ export function EntryListHeader({
   const secondaryMarkAction = markPrimaryIsAll
     ? (onMarkAboveVisibleRead ?? onMarkAllRead)
     : onMarkAllRead;
-  const primaryMarkLabel = markPrimaryIsAll
-    ? t("entry.mark_all_read")
-    : t("entry.mark_visible_above_read");
   const secondaryMarkLabel = markPrimaryIsAll
     ? t("entry.mark_visible_above_read")
     : t("entry.mark_all_read");
-  /* 未读数随按钮显示：桌面端顶栏不再单独占一行「xx 条未读」，
-     读屏/悬浮提示把动作与未读条数一起说清楚 */
-  const primaryMarkTitleWithCount = t(
+  /* 未读数随按钮显示：顶栏不再单独占一行「xx 条未读」，读屏/悬浮提示把动作与未读条数一起说清楚。
+     「视区以上标为已读」只作用于视区上方、数量与整表未读数不同，所以 above 档不带数字（审查 P2-4）。 */
+  const primaryMarkTitle = t(
     markPrimaryIsAll
       ? "entry.mark_all_read_count"
-      : "entry.mark_visible_above_read_count",
+      : "entry.mark_visible_above_read",
     { count: unreadCount },
   );
   const markReadButtonClass =
     "group flex h-8 shrink-0 items-center gap-1 rounded-full px-2 text-foreground transition-colors duration-200 hover:bg-item-hover active:scale-95";
+  /* 未读数上限 999+，防止超大数字把动作区挤爆；精确条数仍在 aria-label / title 里（审查 P3-3）。 */
+  const markReadCountText = unreadCount > 999 ? "999+" : String(unreadCount);
   const markReadCount = (
-    <span className="text-xs font-medium leading-none tabular-nums text-muted-foreground transition-colors duration-200 group-hover:text-foreground">
-      {unreadCount}
+    <span className="min-w-[1.5ch] text-center text-xs font-medium leading-none tabular-nums text-muted-foreground transition-colors duration-200 group-hover:text-foreground">
+      {markReadCountText}
     </span>
   );
 
@@ -326,14 +325,6 @@ export function EntryListHeader({
                 {title}
               </h1>
               {titleHint ? <InfoHint text={titleHint} /> : null}
-              {unreadCount > 0 ? (
-                <span
-                  aria-label={t("entry.unread_count", { count: unreadCount })}
-                  className="shrink-0 rounded-full bg-default/70 px-1.5 py-0.5 text-[10px] font-semibold leading-3 tabular-nums text-muted-foreground"
-                >
-                  {unreadCount > 999 ? "999+" : unreadCount}
-                </span>
-              ) : null}
             </div>
             {subtitle ? (
               <p className="truncate text-[10px] leading-3 text-muted-foreground">
@@ -344,6 +335,22 @@ export function EntryListHeader({
 
           {/* 右侧动作区直接沿用 Web 端同一套：按钮 size-8、间距 gap-0.5、各图标尺寸按 Web 端
               （刷新/全部已读 size-4、未读切换 size-5），不再在移动端另造一套尺寸。 */}
+          {unreadCount > 0 ? (
+            <button
+              type="button"
+              onClick={primaryMarkAction}
+              aria-label={primaryMarkTitle}
+              title={primaryMarkTitle}
+              className={markReadButtonClass}
+            >
+              {markPrimaryIsAll ? (
+                <CheckCircleIcon className="size-4 shrink-0" />
+              ) : (
+                <MarkAboveReadIcon className="size-4 shrink-0" />
+              )}
+              {markPrimaryIsAll ? markReadCount : null}
+            </button>
+          ) : null}
           {onRefresh ? (
             <button
               type="button"
@@ -382,18 +389,46 @@ export function EntryListHeader({
               )}
             </button>
           ) : null}
-          <button
-            type="button"
-            onClick={primaryMarkAction}
-            aria-label={primaryMarkLabel}
-            className="flex size-8 shrink-0 items-center justify-center rounded-full text-foreground transition-colors active:bg-item-hover"
-          >
-            {markPrimaryIsAll ? (
-              <CheckCircleIcon className="size-4" />
-            ) : (
-              <MarkAboveReadIcon className="size-4" />
-            )}
-          </button>
+          {onToggleStarred ? (
+            /* RAC 的 ToggleButton 会过滤掉原生 title 属性，悬浮提示挂在包裹层上 */
+            <span
+              className="inline-flex shrink-0"
+              title={
+                starredActive ? t("entry.exit_starred") : t("entry.view_starred")
+              }
+            >
+              <ToggleButton
+                isIconOnly
+                size="sm"
+                variant="ghost"
+                isSelected={Boolean(starredActive)}
+                onChange={onToggleStarred}
+                aria-label={
+                  starredActive
+                    ? t("entry.exit_starred")
+                    : t("entry.view_starred")
+                }
+                {...{
+                  "data-testid": "mobile-header-star-toggle",
+                  "data-active": starredActive ? "true" : "false",
+                }}
+                className={cn(
+                  "size-8 min-w-8 shrink-0 rounded-full transition-colors duration-200",
+                  starredActive
+                    ? "text-amber-500 hover:bg-amber-500/10 data-[selected=true]:bg-transparent data-[selected=true]:text-amber-500 data-[selected=true]:hover:bg-amber-500/10"
+                    : "text-muted-foreground hover:bg-item-hover",
+                )}
+              >
+                <Star
+                  className={cn(
+                    "size-4",
+                    starredActive && "fill-amber-500",
+                  )}
+                  strokeWidth={2}
+                />
+              </ToggleButton>
+            </span>
+          ) : null}
           <button
             type="button"
             onClick={() => setMoreOpen(true)}
@@ -430,7 +465,7 @@ export function EntryListHeader({
               }}
             />
           ) : null}
-          {onMarkAboveVisibleRead ? (
+          {unreadCount > 0 && onMarkAboveVisibleRead ? (
             <MobileActionSheetItem
               icon={
                 markPrimaryIsAll ? (
@@ -699,8 +734,8 @@ export function EntryListHeader({
                 <button
                   type="button"
                   onClick={primaryMarkAction}
-                  title={primaryMarkTitleWithCount}
-                  aria-label={primaryMarkTitleWithCount}
+                  title={primaryMarkTitle}
+                  aria-label={primaryMarkTitle}
                   className={markReadButtonClass}
                 >
                   {markPrimaryIsAll ? (
@@ -708,7 +743,7 @@ export function EntryListHeader({
                   ) : (
                     <MarkAboveReadIcon className="size-4 shrink-0" />
                   )}
-                  {markReadCount}
+                  {markPrimaryIsAll ? markReadCount : null}
                 </button>
               </ContextMenuTrigger>
               <ContextMenuContent>
@@ -726,8 +761,8 @@ export function EntryListHeader({
             <button
               type="button"
               onClick={onMarkAllRead}
-              title={primaryMarkTitleWithCount}
-              aria-label={primaryMarkTitleWithCount}
+              title={primaryMarkTitle}
+              aria-label={primaryMarkTitle}
               className={markReadButtonClass}
             >
               <CheckCircleIcon className="size-4 shrink-0" />
@@ -784,33 +819,43 @@ export function EntryListHeader({
         ) : null}
         {onToggleStarred && (
           /* 第二栏的「星标」入口：与第一栏那颗星标同义，放在已读/未读切换后面。
-             点击切到星标视图，再点一次回到进入前的视图；选中态沿用正文工具栏的琥珀星标。 */
-          <button
-            type="button"
-            onClick={onToggleStarred}
-            aria-label={
-              starredActive ? t("entry.exit_starred") : t("entry.view_starred")
-            }
-            aria-pressed={starredActive}
+             点击切到星标视图，再点一次回到进入前的视图；选中态沿用正文工具栏的琥珀星标。
+             用组件库的 ToggleButton（不手搓开关语义），选中态去掉自带的强调底、保留琥珀星（审查 P3-2）。 */
+          /* RAC 的 ToggleButton 会过滤掉原生 title 属性，悬浮提示挂在包裹层上 */
+          <span
+            className="inline-flex shrink-0"
             title={
               starredActive ? t("entry.exit_starred") : t("entry.view_starred")
             }
-            data-active={starredActive ? "true" : "false"}
-            className={cn(
-              "flex size-8 shrink-0 items-center justify-center rounded-full transition-colors duration-200 hover:bg-item-hover active:scale-95",
-              starredActive
-                ? "text-amber-500 hover:bg-amber-500/10"
-                : "text-foreground",
-            )}
           >
-            <Star
+            <ToggleButton
+              isIconOnly
+              size="sm"
+              variant="ghost"
+              isSelected={Boolean(starredActive)}
+              onChange={onToggleStarred}
+              aria-label={
+                starredActive ? t("entry.exit_starred") : t("entry.view_starred")
+              }
+              {...{
+                "data-active": starredActive ? "true" : "false",
+              }}
               className={cn(
-                "size-4",
-                starredActive && "fill-current",
+                "size-8 min-w-8 shrink-0 rounded-full transition-colors duration-200 active:scale-95",
+                starredActive
+                  ? "text-amber-500 hover:bg-amber-500/10 data-[selected=true]:bg-transparent data-[selected=true]:text-amber-500 data-[selected=true]:hover:bg-amber-500/10"
+                  : "text-foreground hover:bg-item-hover",
               )}
-              strokeWidth={2}
-            />
-          </button>
+            >
+              <Star
+                className={cn(
+                  "size-4",
+                  starredActive && "fill-current",
+                )}
+                strokeWidth={2}
+              />
+            </ToggleButton>
+          </span>
         )}
         {onToggleStarredViewOnly && (
           /* 20-2（用户：「把这个当前视图也改成图标的那种形式，然后默认选中」）：

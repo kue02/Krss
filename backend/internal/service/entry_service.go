@@ -30,8 +30,8 @@ type EntryListParams struct {
 	MutedOnly bool
 	// FoldedOnly 只看被规则折叠的条目（列表底部「查看折叠」）。
 	FoldedOnly bool
-	Limit     int
-	Offset    int
+	Limit      int
+	Offset     int
 }
 
 // EntrySearchParams 搜索增强的参数（service 层自有的类型，避免把 repository 类型暴露到 handler）。
@@ -89,6 +89,9 @@ type EntryService interface {
 	// Unmute 取消单条条目的静音（规则写上去的标记由用户手动反悔）：清 muted/filter_id 并退回未读。
 	Unmute(ctx context.Context, id int64) error
 	MarkAllAsRead(ctx context.Context, feedID *int64, folderID *int64, contentType *string) error
+	// MarkAllAsReadScoped 按当前列表筛选口径标已读（星标 / 已静音 / 保存筛选视图），
+	// 保证「按钮显示多少未读」与「实际标掉多少」是同一口径。
+	MarkAllAsReadScoped(ctx context.Context, params EntryListParams) error
 	GetUnreadCounts(ctx context.Context) (map[int64]int, error)
 	// GetStarredCount 星标数；contentType 为空串 = 全部内容类型。
 	GetStarredCount(ctx context.Context, contentType string) (int, error)
@@ -602,6 +605,71 @@ func (s *entryService) MarkManyAsRead(ctx context.Context, ids []int64, read boo
 		return err
 	}
 	logger.Info("entries read updated", "module", "service", "action", "update", "resource", "entry", "result", "ok", "count", len(ids), "read", read)
+	return nil
+}
+
+// MarkAllAsReadScoped 按当前列表筛选口径把未读标已读：
+//   - 保存筛选视图：复用 listByView 的作用域 + 条件求值（与列表/计数同口径），只标命中的未读；
+//   - 星标 / 已静音等：按 EntryListFilter 走同口径 SQL（星标视图包含静音条目，与列表一致）。
+func (s *entryService) MarkAllAsReadScoped(ctx context.Context, params EntryListParams) error {
+	if params.FeedID != nil {
+		if _, err := s.feeds.GetByID(ctx, *params.FeedID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+	}
+	if params.FolderID != nil {
+		if _, err := s.folders.GetByID(ctx, *params.FolderID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+	}
+
+	if params.ViewID != nil {
+		viewParams := params
+		viewParams.UnreadOnly = true
+		viewParams.Offset = 0
+		entries, err := s.listByView(ctx, *params.ViewID, viewParams, viewScanLimit)
+		if err != nil {
+			logger.Error("entries mark all read scoped view failed", "module", "service", "action", "update", "resource", "entry", "result", "failed", "view_id", *params.ViewID, "error", err)
+			return err
+		}
+		ids := make([]int64, 0, len(entries))
+		for _, e := range entries {
+			if !e.Read {
+				ids = append(ids, e.ID)
+			}
+		}
+		if err := s.MarkManyAsRead(ctx, ids, true); err != nil {
+			return err
+		}
+		logger.Info("entries marked read scoped", "module", "service", "action", "update", "resource", "entry", "result", "ok", "view_id", *params.ViewID, "count", len(ids))
+		return nil
+	}
+
+	// 推荐视图混合全部内容类型：星标 / 已静音筛选不能落到 feeds.type='recommended'（没有这种源）。
+	contentType := params.ContentType
+	if contentType != nil && *contentType == "recommended" {
+		contentType = nil
+	}
+	filter := repository.EntryListFilter{
+		FeedID:       params.FeedID,
+		FolderID:     params.FolderID,
+		ContentType:  contentType,
+		UnreadOnly:   true,
+		StarredOnly:  params.StarredOnly,
+		MutedOnly:    params.MutedOnly,
+		IncludeMuted: params.StarredOnly || params.MutedOnly,
+	}
+	if err := s.entries.MarkAllAsReadScoped(ctx, filter); err != nil {
+		logger.Error("entries mark all read scoped failed", "module", "service", "action", "update", "resource", "entry", "result", "failed", "starred_only", params.StarredOnly, "muted_only", params.MutedOnly, "error", err)
+		return err
+	}
+	logger.Info("entries marked read scoped", "module", "service", "action", "update", "resource", "entry", "result", "ok", "starred_only", params.StarredOnly, "muted_only", params.MutedOnly)
 	return nil
 }
 
