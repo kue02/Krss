@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,10 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
+	goldmarkhtml "github.com/yuin/goldmark/renderer/html"
 
 	"krss/backend/internal/config"
 	"krss/backend/internal/selfupdate"
@@ -702,12 +707,22 @@ func manifestAssetsToUpdateAssets(m *selfupdate.Manifest, assetURLs map[string]s
 	return assets
 }
 
-// notesToHTML 把 manifest 里的纯文本更新说明转成可安全渲染的 HTML（转义 + 换行）。
+// notesToHTML 把 manifest 里的 Markdown 更新说明转成可安全渲染的 HTML。
+// 开发版 / 静态更新源没有 GitHub 渲染好的 body_html，需要后端自己把
+// `### Fixed`、`- **...**` 这类 Markdown 转成标题、列表与加粗，不能直接转义后原样显示源码。
 func notesToHTML(notes string) string {
 	notes = strings.TrimSpace(notes)
 	if notes == "" {
 		return ""
 	}
-	escaped := html.EscapeString(notes)
-	return "<p>" + strings.ReplaceAll(escaped, "\n", "<br>") + "</p>"
+	md := goldmark.New(
+		goldmark.WithExtensions(extension.GFM),
+		goldmark.WithRendererOptions(goldmarkhtml.WithHardWraps()),
+	)
+	var buf bytes.Buffer
+	if err := md.Convert([]byte(notes), &buf); err != nil {
+		escaped := html.EscapeString(notes)
+		return "<p>" + strings.ReplaceAll(escaped, "\n", "<br>") + "</p>"
+	}
+	return strings.TrimSpace(buf.String())
 }

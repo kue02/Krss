@@ -577,7 +577,8 @@ func TestUpdateService_Check_GitHubDev_VersionedPrerelease(t *testing.T) {
 	manifest := staticManifest(t, staticManifestOpts{
 		channel: "dev", version: latestVersion, commit: "def5678",
 		builtAt: "2026-12-26T03:00:00Z", schema: db.SchemaVersion,
-		assetName: assetName, pkg: pkg, notes: "本版更新说明",
+		assetName: assetName, pkg: pkg,
+		notes: "### Fixed\n\n- **角标修复**：[#19](https://github.com/kue02/Krss/issues/19)\n",
 	})
 
 	var srv *httptest.Server
@@ -647,7 +648,12 @@ func TestUpdateService_Check_GitHubDev_VersionedPrerelease(t *testing.T) {
 	require.Equal(t, "def5678", info.LatestCommit)
 	require.Equal(t, latestVersion, info.ReleaseName)
 	require.Equal(t, "https://github.com/kue02/Krss/releases/tag/v"+latestVersion, info.ReleaseURL)
-	require.Contains(t, info.ReleaseNotesHTML, "本版更新说明")
+	// 开发版说明来自 manifest.notes 的 Markdown，必须渲染成标题 / 列表 / 加粗，不能原样露出 Markdown 源码。
+	require.Contains(t, info.ReleaseNotesHTML, "<h3>Fixed</h3>")
+	require.Contains(t, info.ReleaseNotesHTML, "<li><strong>角标修复</strong>")
+	require.Contains(t, info.ReleaseNotesHTML, `<a href="https://github.com/kue02/Krss/issues/19">`)
+	require.NotContains(t, info.ReleaseNotesHTML, "### Fixed")
+	require.Equal(t, info.ReleaseNotesHTML, info.Releases[0].NotesHTML)
 	require.True(t, info.CanSelfUpdate)
 	require.Equal(t, int32(1), atomic.LoadInt32(&listHits))
 	require.Equal(t, int32(0), atomic.LoadInt32(&legacyHits))
