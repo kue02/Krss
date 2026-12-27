@@ -1212,6 +1212,9 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
           // （用户 2026-09-23 报的就是这个）。文字溢出由 `MarqueeText` 自己的 `overflow-hidden` 兜住，
           // 卡片根节点还有一层 `overflow-hidden` 兜底，这里不需要重复裁切。
           "flex min-w-0 items-center gap-1.5 text-[11.5px] sm:text-xs",
+          // avatarAside：图标移走后行高只剩文字 16px，与 20px 头像顶对齐会差 ~2px 中心；
+          // 补回 20px 行高（items-center 居中文字），与头像同高同中心，对齐旧布局几何感。
+          avatarAside && "min-h-5",
           isUnread ? "text-muted-foreground" : "text-muted-foreground/70",
         )}
       >
