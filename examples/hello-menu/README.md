@@ -17,7 +17,7 @@
    发版后直接：
 
    ```bash
-   go get github.com/kue02/krss/sdk@v0.1.1
+   go get github.com/kue02/krss/sdk@v0.1.0
    ```
 
    本机联调（改 SDK 想即时生效）：在插件目录旁放一份 `go.work`，把 SDK 指到本机 Krss 仓的

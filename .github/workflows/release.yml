@@ -9,6 +9,8 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
+  # 官方插件签名公钥（非机密；私钥只在 krss-plugins Actions Secret，用于签 registry）
+  PLUGIN_OFFICIAL_SIGNING_KEYS_JSON: '{"official-2026-12":"0oc9YU4uD6uvpEIiGxzTQif1asuX3wdzrLMF9pCkvtc"}'
 
 jobs:
   test-backend:
@@ -160,6 +162,7 @@ jobs:
             COMMIT=${{ needs.prepare.outputs.commit }}
             BUILD_TIME=${{ needs.prepare.outputs.build_time }}
             CHANNEL=stable
+            OFFICIAL_SIGNING_KEYS_JSON=${{ env.PLUGIN_OFFICIAL_SIGNING_KEYS_JSON }}
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ steps.meta.outputs.image_name }}:buildcache-${{ matrix.arch }}
           cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ steps.meta.outputs.image_name }}:buildcache-${{ matrix.arch }},mode=max
           outputs: type=image,name=${{ env.REGISTRY }}/${{ steps.meta.outputs.image_name }},push-by-digest=true,name-canonical=true,push=true
@@ -206,6 +209,7 @@ jobs:
           KRSS_VERSION: ${{ needs.prepare.outputs.version }}
           KRSS_COMMIT: ${{ needs.prepare.outputs.commit }}
           KRSS_BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
+          KRSS_PLUGIN_OFFICIAL_SIGNING_KEYS_JSON: ${{ env.PLUGIN_OFFICIAL_SIGNING_KEYS_JSON }}
         run: |
           ARGS=(
             --version "$KRSS_VERSION"

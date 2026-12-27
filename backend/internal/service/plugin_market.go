@@ -920,11 +920,18 @@ func (s *pluginService) migrateLegacyPlugin(ctx context.Context, id string, inst
 			return fmt.Errorf("补装失败: %w", err)
 		}
 	}
-	if err := s.grantLegacyMigration(ctx, id); err != nil {
+	skippedRevoked, err := s.grantLegacyMigration(ctx, id)
+	if err != nil {
 		return fmt.Errorf("落授权失败: %w", err)
 	}
 	// 先播种再启用：避免插件带着空设置启动做注册/首拉等副作用；此时进程未起，直接写 settings.json。
 	s.seedLegacyPluginSettings(ctx, id)
+	if skippedRevoked {
+		// 用户手工撤销过声明里的授权：尊重撤销，不把迁移带来的授权重新盖回，也不自动启用；
+		// 清 pending 结束迁移，后续由用户自行决定是否重新授权 / 开启。
+		s.clearLegacyPluginMigrationPending(ctx, id)
+		return nil
+	}
 	// 若中断重试时插件已经启用，不必重复启；其余情况（新补装 / 上次启用失败）走正规启用。
 	if !installed || !wasEnabled {
 		if _, err := s.SetEnabled(ctx, id, true); err != nil {
@@ -968,41 +975,73 @@ func (s *pluginService) clearLegacyPluginMigrationPending(ctx context.Context, i
 // 「升级后原来启用的插件变停用、启用还要再确认」的回归。
 //
 // 走声明裁剪：只授予 manifest 声明且宿主认识的能力词 / 域名 / 替换设施；未知词不授予。
-func (s *pluginService) grantLegacyMigration(ctx context.Context, id string) error {
+//
+// 返回 skippedRevoked=true 表示当前声明里有被用户手工撤销的项：只补未撤销的缺失授权，
+// 保留用户已有授权（不 Sync 删除），调用方应尊重撤销、不自动启用。
+func (s *pluginService) grantLegacyMigration(ctx context.Context, id string) (bool, error) {
 	if s.grants == nil {
-		return nil
+		return false, nil
 	}
 	declared, _, declaredHosts, declaredReplaces, _, builtin, ok := s.declaredPluginGrants(ctx, id)
 	if !ok {
-		return fmt.Errorf("读取插件声明失败")
+		return false, fmt.Errorf("读取插件声明失败")
 	}
 	if builtin {
-		return nil
+		return false, nil
 	}
+	revoked := s.loadGrantRevocations(ctx, id)
+	skippedRevoked := false
 	now := time.Now().UTC().Format(time.RFC3339)
-	rows := make([]repository.PluginGrant, 0, len(declared)+len(declaredHosts)+len(declaredReplaces))
-	for _, perm := range declared {
-		rows = append(rows, repository.PluginGrant{
-			PluginID: id, Kind: repository.PluginGrantKindCapability, Value: perm,
+	desired := make([]repository.PluginGrant, 0, len(declared)+len(declaredHosts)+len(declaredReplaces))
+	add := func(kind, value string) {
+		if revoked[grantKey(kind, value)] {
+			skippedRevoked = true
+			return
+		}
+		desired = append(desired, repository.PluginGrant{
+			PluginID: id, Kind: kind, Value: value,
 			Source: repository.PluginGrantSourceMigration, GrantedAt: now, GrantedBy: legacyMigrationGrantedBy,
 		})
+	}
+	for _, perm := range declared {
+		add(repository.PluginGrantKindCapability, perm)
 	}
 	for _, host := range declaredHosts {
-		rows = append(rows, repository.PluginGrant{
-			PluginID: id, Kind: repository.PluginGrantKindHost, Value: host,
-			Source: repository.PluginGrantSourceMigration, GrantedAt: now, GrantedBy: legacyMigrationGrantedBy,
-		})
+		add(repository.PluginGrantKindHost, host)
 	}
 	for _, repl := range declaredReplaces {
-		rows = append(rows, repository.PluginGrant{
-			PluginID: id, Kind: repository.PluginGrantKindReplace, Value: repl,
-			Source: repository.PluginGrantSourceMigration, GrantedAt: now, GrantedBy: legacyMigrationGrantedBy,
-		})
+		add(repository.PluginGrantKindReplace, repl)
 	}
-	if err := s.grants.Sync(ctx, id, rows); err != nil {
-		return err
+	existing, err := s.grants.List(ctx, id)
+	if err != nil {
+		return false, err
 	}
-	return s.grants.SetConsent(ctx, id, consentSnapshotJSON(declared, declaredHosts, declaredReplaces))
+	// 合并：保留已有授权行（用户授权 / 历史迁移），只补缺失项；不再整表 Sync 覆盖。
+	merged := make([]repository.PluginGrant, 0, len(existing)+len(desired))
+	seen := make(map[string]bool, len(existing)+len(desired))
+	for _, row := range existing {
+		key := grantKey(row.Kind, row.Value)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		merged = append(merged, row)
+	}
+	for _, row := range desired {
+		key := grantKey(row.Kind, row.Value)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		merged = append(merged, row)
+	}
+	if err := s.grants.Sync(ctx, id, merged); err != nil {
+		return false, err
+	}
+	if err := s.grants.SetConsent(ctx, id, consentSnapshotJSON(declared, declaredHosts, declaredReplaces)); err != nil {
+		return false, err
+	}
+	return skippedRevoked, nil
 }
 
 // legacyMigrationAllowed 退避判定：距上次尝试不到 legacyMigrationBackoff 就直接跳过（**不**写时间戳，

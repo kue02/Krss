@@ -7,5 +7,5 @@ package plugin
 // 本常量必须与 tag 中的版本号一致；SDK 有破坏性改动就 bump minor/major。
 //
 // 注意：集合树集成 / 打最终 tag 时，主代理可能把这里 bump 到最终 tag 版本，
-// 不要在本文件写死与 tag 不一致的值。当前对应 tag：sdk/v0.1.2（network.requestHeaders 声明契约 / bridge host:event 主题刷新）。
-const SDKVersion = "0.1.2"
+// 不要在本文件写死与 tag 不一致的值。当前对应 tag：sdk/v0.1.0。
+const SDKVersion = "0.1.0"

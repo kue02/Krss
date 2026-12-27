@@ -30,12 +30,12 @@ func (Plugin) Meta() plugin.Meta {
 	return plugin.Meta{
 		ID:          pluginID,
 		Name:        "打个招呼",
-		Version:     "0.1.0",
+		Version:     "0.0.1",
 		Description: "最小外部插件示例（条目右键菜单一项）",
 		Transport:   plugin.TransportHTTP,
 		Permissions: []string{plugin.PermissionEntriesRead},
 		// 构建所用 SDK 版本；宿主安装/更新时据此校验兼容性。缺省 = 旧插件，不拦截。
-		SDKVersion: "0.1.1",
+		SDKVersion: "0.1.0",
 	}
 }
 

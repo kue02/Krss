@@ -42,7 +42,7 @@ SDK `sdk.Serve(ctx, p)` 已实现上述全部路由，插件作者只需要实�
   "id": "my-plugin",
   "name": "我的插件",
   "description": "一句话说明",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "builtin": false,
   "apiVersion": 1,
   "actions": [

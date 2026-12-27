@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -487,7 +488,7 @@ func (s *pluginService) PluginGrants(ctx context.Context, pluginID string) (Plug
 		Declared:            declared,
 		Granted:             granted,
 		HostsDeclared:       declaredHosts,
-		HostsGranted:       grantedHosts,
+		HostsGranted:        grantedHosts,
 		ReplacesDeclared:    declaredReplaces,
 		ReplacesGranted:     grantedReplaces,
 		UnknownReplaces:     unknownReplaces,
@@ -539,6 +540,70 @@ func (s *pluginService) replacesConflicts() map[string][]string {
 // 只能授予 manifest 声明过的内容：请求里出现声明之外的能力词 / 域名 / 替换设施一律 400，绝不放大。
 // 只有把当前声明的全部可授予项都授予了，才把当前声明记为「已确认」（同意快照）；
 // 部分 / 空保存不写快照，不能用来绕过首次启用的权限确认。
+// grantRevocationKeyPrefix 记录用户手工撤销的声明授权项（JSON 数组：kind\x00value）。
+// 旧内置插件迁移重试时按此跳过：用户已经明确关掉的能力 / 域名 / 替换设施不得被迁移重新盖回。
+const grantRevocationKeyPrefix = "plugin.grant_revocations."
+
+func grantKey(kind, value string) string { return kind + "\x00" + value }
+
+func (s *pluginService) loadGrantRevocations(ctx context.Context, pluginID string) map[string]bool {
+	out := map[string]bool{}
+	if s.settings == nil {
+		return out
+	}
+	st, err := s.settings.Get(ctx, grantRevocationKeyPrefix+pluginID)
+	if err != nil || st == nil || strings.TrimSpace(st.Value) == "" {
+		return out
+	}
+	var keys []string
+	if err := json.Unmarshal([]byte(st.Value), &keys); err != nil {
+		return out
+	}
+	for _, k := range keys {
+		out[k] = true
+	}
+	return out
+}
+
+// recordGrantRevocations 以用户本次保存的授权集合为准确认「声明了但被撤销」的项：
+// 保存里没包含的声明项记入撤销标记；全部重新授予则清掉标记。只在 SetPluginGrants（用户显式保存）调用。
+func (s *pluginService) recordGrantRevocations(ctx context.Context, pluginID string, declaredCaps, declaredHosts, declaredReplaces []string, rows []repository.PluginGrant) {
+	if s.settings == nil {
+		return
+	}
+	granted := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		granted[grantKey(r.Kind, r.Value)] = true
+	}
+	revoked := make([]string, 0, len(declaredCaps)+len(declaredHosts)+len(declaredReplaces))
+	add := func(kind, value string) {
+		if key := grantKey(kind, value); !granted[key] {
+			revoked = append(revoked, key)
+		}
+	}
+	for _, v := range declaredCaps {
+		add(repository.PluginGrantKindCapability, v)
+	}
+	for _, v := range declaredHosts {
+		add(repository.PluginGrantKindHost, v)
+	}
+	for _, v := range declaredReplaces {
+		add(repository.PluginGrantKindReplace, v)
+	}
+	key := grantRevocationKeyPrefix + pluginID
+	if len(revoked) == 0 {
+		if err := s.settings.Delete(ctx, key); err != nil {
+			slog.Warn("plugin grants: 清理撤销标记失败", "plugin", pluginID, "err", err)
+		}
+		return
+	}
+	sort.Strings(revoked)
+	body, _ := json.Marshal(revoked)
+	if err := s.settings.Set(ctx, key, string(body)); err != nil {
+		slog.Warn("plugin grants: 记录撤销标记失败", "plugin", pluginID, "err", err)
+	}
+}
+
 func (s *pluginService) SetPluginGrants(ctx context.Context, pluginID string, capabilities, hosts, replaces []string, grantedBy string) (PluginGrants, error) {
 	if s.grants == nil {
 		return PluginGrants{}, ErrPluginHostOpsUnavailable
@@ -642,6 +707,8 @@ func (s *pluginService) SetPluginGrants(ctx context.Context, pluginID string, ca
 	if err := s.grants.Sync(ctx, pluginID, rows); err != nil {
 		return PluginGrants{}, err
 	}
+	// 记录用户手工撤销的声明项：旧内置插件迁移重试时不得把它们重新授予。
+	s.recordGrantRevocations(ctx, pluginID, declared, declaredHosts, declaredReplaces, rows)
 	// 只有把当前声明的全部能力词、域名与替换设施都授予了（点「允许」/ 逐项全开），才记为「已确认声明」。
 	// 部分 / 空保存不写同意快照：首次安装时这样保存仍过不了启用门禁（确认后必须全开）；
 	// 已确认过的插件之后在面板关掉单项，旧快照仍覆盖当前声明，停用再启用不重复弹。

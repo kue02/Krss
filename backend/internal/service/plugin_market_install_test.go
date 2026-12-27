@@ -786,6 +786,67 @@ func TestMigrateLegacyExternal_UserDisableCancelsPendingRetry(t *testing.T) {
 	require.Equal(t, int32(1), atomic.LoadInt32(&hits), "已安装且未启用，不应重新下载")
 }
 
+// TestMigrateLegacyExternal_DoesNotRegrantRevokedGrants（审查 F2 P2-2）：迁移失败留下 pending 后，
+// 用户手工撤销某个声明授权（如域名），迁移重试不得把它重新授予，也不得自动重新启用插件；
+// pending 应清掉结束迁移；用户全部重新授权后撤销标记清除。
+func TestMigrateLegacyExternal_DoesNotRegrantRevokedGrants(t *testing.T) {
+	ctx := context.Background()
+	badBin := []byte("#!/bin/sh\nexit 1\n")
+	pkg := pluginZipWithManifest(t, "bark", "0.0.9", badBin, []string{"network"}, []string{"api.day.app"})
+	var hits, fail int32
+	ts := countingMarketServer(t, pkg, "bark", "0.0.9", &hits, &fail)
+	env := newMarketTestEnv(t, ts)
+
+	require.NoError(t, env.repo.Upsert(ctx, "bark", true))
+	migrate := asMarket(t, env.svc).MigrateLegacyExternal
+	migrate(ctx)
+	st, err := env.settings.Get(ctx, "plugin.legacy_migration.pending.bark")
+	require.NoError(t, err)
+	require.NotNil(t, st, "启用失败后应有 pending 标记")
+	require.Equal(t, int32(1), atomic.LoadInt32(&hits))
+
+	grantSvc, ok := env.svc.(service.PluginGrantsService)
+	require.True(t, ok)
+	g, err := grantSvc.PluginGrants(ctx, "bark")
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"network"}, g.Granted)
+	require.ElementsMatch(t, []string{"api.day.app"}, g.HostsGranted)
+
+	// 用户手工撤销域名授权，只保留能力词 network。
+	_, err = grantSvc.SetPluginGrants(ctx, "bark", []string{"network"}, nil, nil, "user")
+	require.NoError(t, err)
+	g, err = grantSvc.PluginGrants(ctx, "bark")
+	require.NoError(t, err)
+	require.Empty(t, g.HostsGranted, "域名授权应已被用户撤销")
+
+	// 插件恢复可运行后重试迁移：不得把已撤销的域名重新盖回，也不得自动启用。
+	bin, err := os.ReadFile(pluginsrvBinary(t))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(env.pluginsDir, "bark", "bark"), bin, 0o755))
+	require.NoError(t, env.settings.Set(ctx, "plugin.legacy_migration.last_attempt", time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)))
+	migrate(ctx)
+
+	g, err = grantSvc.PluginGrants(ctx, "bark")
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"network"}, g.Granted)
+	require.Empty(t, g.HostsGranted, "重试迁移不得覆盖用户手工撤销的域名授权")
+	require.False(t, pluginEnabledInDB(t, env, "bark"), "存在手工撤销时不应自动启用")
+	require.Equal(t, int32(1), atomic.LoadInt32(&hits), "已安装的续做不应重新下载")
+	st, err = env.settings.Get(ctx, "plugin.legacy_migration.pending.bark")
+	require.NoError(t, err)
+	require.Nil(t, st, "迁移按撤销口径收尾后应清 pending")
+
+	// 用户重新全部授权：撤销标记应被清掉，之后可再次正常启用。
+	_, err = grantSvc.SetPluginGrants(ctx, "bark", []string{"network"}, []string{"api.day.app"}, nil, "user")
+	require.NoError(t, err)
+	revoked, err := env.settings.Get(ctx, "plugin.grant_revocations.bark")
+	require.NoError(t, err)
+	require.Nil(t, revoked, "全部重新授权后应清空撤销标记")
+	_, err = env.svc.SetEnabled(ctx, "bark", true)
+	require.NoError(t, err)
+	require.True(t, pluginEnabledInDB(t, env, "bark"))
+}
+
 // TestMigrateLegacyExternal_RetryAfterInstallFailureBackoff 补装阶段失败后：保留原启用行与 pending 标记，
 // 退避后可重试成功（只对旧内置且原来启用的插件），成功后重复调用幂等。
 func TestMigrateLegacyExternal_RetryAfterInstallFailureBackoff(t *testing.T) {

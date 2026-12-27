@@ -671,6 +671,10 @@ func (s *pluginService) Uninstall(ctx context.Context, id string) ([]plugin.Cata
 	// 清旧内置插件迁移的待续做标记（审查 C P2：卸载清干净）。
 	if s.settings != nil {
 		s.clearLegacyPluginMigrationPending(ctx, id)
+		// 卸载后重装 = 全新插件，手工撤销标记不应跟随（审查 F2 P2-2 收口）。
+		if err := s.settings.Delete(ctx, grantRevocationKeyPrefix+id); err != nil {
+			slog.Warn("plugin uninstall: 清理授权撤销标记失败", "plugin", id, "err", err)
+		}
 	}
 	// ④ 删 plugins 行。
 	if err := s.plugins.Delete(ctx, id); err != nil {
