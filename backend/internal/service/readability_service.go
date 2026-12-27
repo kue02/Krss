@@ -48,8 +48,10 @@ type ReadabilityService interface {
 
 // ReplaceGate 核心设施替换（Replaces）的授权查询门禁。宿主在对应接管点调用，
 // 未授权的声明不接管该链路；未声明的既有插件不受影响。
-// 当前仅接入正文抽取链路（core.readability）；查看原文（OriginalSiteRenderer）链路暂未走门禁，
-// 沿用既有能力轨、行为相对基线未变，后续再纳入。
+// 当前接入两条阅读链路：正文抽取（core.readability，ReadabilityExtractor）与
+// 查看原文站点接管（core.readability，OriginalSiteRenderer）。后者与正文抽取同属
+// 阅读链路，复用同一个 core.readability 目标词（官方 wechatread 也是用这一条声明
+// 同时提供 extractor 与 renderer），不另设目标词。
 type ReplaceGate interface {
 	ReplaceGranted(ctx context.Context, pluginID, target string) bool
 }
@@ -239,8 +241,8 @@ func (s *readabilityService) cacheReadable(ctx context.Context, entryID int64, c
 
 // FetchOriginalSite 抓取原文页，交给声明接管该站点的插件渲染成可内嵌 HTML。
 // 没有插件匹配时返回 ErrInvalid（前端退回直接 iframe）。
-// 注意：本链路暂未接入 Replaces 授权门禁（与正文抽取链路不同步），沿用既有能力轨，
-// 行为相对基线未变；后续纳入门禁时再与 OriginalSiteRenderer 的 replaces 声明一并校验。
+// 门禁口径与正文抽取链路一致：声明了 core.readability 但未获授权的 OriginalSiteRenderer
+// 不被调用；未接线门禁（旧测试 / 精简部署）或未声明该目标的既有插件沿用旧行为放行。
 func (s *readabilityService) FetchOriginalSite(ctx context.Context, entryID int64) (string, error) {
 	entry, err := s.entries.GetByID(ctx, entryID)
 	if err != nil {
@@ -262,6 +264,14 @@ func (s *readabilityService) FetchOriginalSite(ctx context.Context, entryID int6
 	var renderer plugin.OriginalSiteRenderer
 	var pluginID string
 	for _, named := range s.plugins.OriginalSiteRenderers() {
+		// Replaces 门禁：与正文抽取同一条 core.readability 目标；未授权的声明不接管查看原文链路。
+		if s.replaceGate != nil &&
+			!s.replaceGate.ReplaceGranted(ctx, named.PluginID, plugin.CoreReadability) {
+			logger.Debug("original-site renderer skipped: replace not granted",
+				"module", "service", "action", "render", "resource", "entry", "result", "denied",
+				"plugin", named.PluginID, "target", plugin.CoreReadability, "entry_id", entryID)
+			continue
+		}
 		if named.Renderer.MatchOriginalSite(ctx, parsedURL) {
 			renderer = named.Renderer
 			pluginID = named.PluginID

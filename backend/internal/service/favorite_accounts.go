@@ -35,9 +35,12 @@ type FavoriteCookieAccount struct {
 
 // FavoriteCredentialView 收藏弹窗用的站点账号视图（与旧 /api/site-credentials 响应形状兼容）。
 type FavoriteCredentialView struct {
-	Site       string                `json:"site"`
-	Cookie     string                `json:"cookie"`
-	Configured bool                  `json:"configured"`
+	Site   string `json:"site"`
+	Cookie string `json:"cookie"`
+	// Fields 统一凭证层该站点的全部字段（cookie/token/extra 等）；旧键回退合并后返回。
+	// 顶层 Cookie 只是 cookie 字段的兼容别名，Fields 里同时保留该 cookie。
+	Fields     map[string]string       `json:"fields"`
+	Configured bool                    `json:"configured"`
 	Accounts   []FavoriteCookieAccount `json:"accounts"`
 }
 
@@ -265,13 +268,19 @@ func (s *favoriteService) LogoutCookieAccounts(ctx context.Context, site string)
 // GetCredentialView 收藏弹窗用的站点账号视图。
 func (s *favoriteService) GetCredentialView(ctx context.Context, site string) (FavoriteCredentialView, error) {
 	accounts := s.listCookieAccounts(ctx, site)
+	fields := map[string]string{}
 	cookie := ""
 	if s.creds != nil {
+		fields = s.creds.GetFields(ctx, site)
 		cookie = s.creds.GetCookie(ctx, site)
+	}
+	if fields == nil {
+		fields = map[string]string{}
 	}
 	return FavoriteCredentialView{
 		Site:       site,
 		Cookie:     cookie,
+		Fields:     fields,
 		Configured: cookie != "" || len(accounts) > 0,
 		Accounts:   accounts,
 	}, nil

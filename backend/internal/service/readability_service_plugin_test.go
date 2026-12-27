@@ -20,11 +20,12 @@ import (
 
 // stubExtractorPlugin 测试用：实现 ReadabilityExtractor 的最小插件（认所有 host）。
 type stubExtractorPlugin struct {
-	content      string
-	err          error
-	calls        *int
-	originalSite string
-	originalErr  error
+	content            string
+	err                error
+	calls              *int
+	originalSite       string
+	originalErr        error
+	originalMatchCalls *int
 }
 
 func (stubExtractorPlugin) Meta() plugin.Meta                          { return plugin.Meta{ID: "stub-extractor"} }
@@ -36,7 +37,10 @@ func (stubExtractorPlugin) ID() string                                 { return 
 func (stubExtractorPlugin) MatchReadability(_ context.Context, u *url.URL) bool {
 	return u != nil
 }
-func (stubExtractorPlugin) MatchOriginalSite(_ context.Context, u *url.URL) bool {
+func (p stubExtractorPlugin) MatchOriginalSite(_ context.Context, u *url.URL) bool {
+	if p.originalMatchCalls != nil {
+		*p.originalMatchCalls++
+	}
 	return u != nil
 }
 func (p stubExtractorPlugin) RenderOriginalSite(context.Context, *url.URL, []byte) (string, error) {
@@ -221,4 +225,60 @@ func TestReadabilityService_FetchOriginalSiteUsesPlugin(t *testing.T) {
 	got, err := svc.FetchOriginalSite(context.Background(), 10)
 	require.NoError(t, err)
 	require.Contains(t, got, "代理正文")
+}
+
+// TestReadabilityService_FetchOriginalSiteGateDenied 门禁未授权：OriginalSiteRenderer 被跳过，
+// 不询问 Match、不抓取，返回 ErrInvalid（前端退回直接 iframe）。
+func TestReadabilityService_FetchOriginalSiteGateDenied(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	var matchCalls int
+	registry := plugin.NewRegistry()
+	require.NoError(t, registry.Register(stubExtractorPlugin{
+		originalSite:       "<!DOCTYPE html><html><body><p>不该出现</p></body></html>",
+		originalMatchCalls: &matchCalls,
+	}))
+
+	rawURL := "https://mp.weixin.qq.com/s/abc"
+	mockEntries := mock.NewMockEntryRepository(ctrl)
+	mockEntries.EXPECT().GetByID(gomock.Any(), int64(13)).Return(model.Entry{ID: 13, FeedID: 1, URL: &rawURL}, nil)
+
+	svc := service.NewReadabilityService(mockEntries, network.NewClientFactoryForTest(&http.Client{}), nil).
+		WithPlugins(registry).WithReplaceGate(staticReplaceGate{allow: false})
+
+	got, err := svc.FetchOriginalSite(context.Background(), 13)
+	require.ErrorIs(t, err, service.ErrInvalid)
+	require.Empty(t, got)
+	require.Zero(t, matchCalls, "门禁拦截后不该询问 MatchOriginalSite")
+}
+
+// TestReadabilityService_FetchOriginalSiteGateAllows 门禁放行后，OriginalSiteRenderer 正常接管。
+func TestReadabilityService_FetchOriginalSiteGateAllows(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("<html><body>page</body></html>"))
+	}))
+	defer srv.Close()
+
+	var matchCalls int
+	registry := plugin.NewRegistry()
+	require.NoError(t, registry.Register(stubExtractorPlugin{
+		originalSite:       "<!DOCTYPE html><html><body><p>代理正文</p></body></html>",
+		originalMatchCalls: &matchCalls,
+	}))
+
+	rawURL := srv.URL + "/s?__biz=abc"
+	mockEntries := mock.NewMockEntryRepository(ctrl)
+	mockEntries.EXPECT().GetByID(gomock.Any(), int64(14)).Return(model.Entry{ID: 14, FeedID: 1, URL: &rawURL}, nil)
+
+	svc := service.NewReadabilityService(mockEntries, network.NewClientFactoryForTest(&http.Client{}), nil).
+		WithPlugins(registry).WithReplaceGate(staticReplaceGate{allow: true})
+
+	got, err := svc.FetchOriginalSite(context.Background(), 14)
+	require.NoError(t, err)
+	require.Contains(t, got, "代理正文")
+	require.Equal(t, 1, matchCalls)
 }

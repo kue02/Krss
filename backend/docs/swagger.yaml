@@ -1636,6 +1636,13 @@ definitions:
           $ref: '#/definitions/krss_backend_internal_service.PluginNetAuditEntry'
         type: array
     type: object
+  internal_handler.pluginOriginalSiteMatchResponse:
+    properties:
+      matched:
+        type: boolean
+      pluginId:
+        type: string
+    type: object
   internal_handler.pluginReadmeResponse:
     properties:
       html:
@@ -2715,6 +2722,8 @@ definitions:
         type: boolean
       installedVersion:
         type: string
+      minHostVersion:
+        type: string
       name:
         type: string
       permissions:
@@ -2736,6 +2745,11 @@ definitions:
       readmeUrl:
         description: 插件自身 README 的原始地址（详情弹窗按需拉取）
         type: string
+      sdkVersion:
+        description: |-
+          SDKVersion / MinHostVersion 兼容声明（registry 索引 + 包内 manifest 同源）：
+          缺省 = 旧插件，不拦截；显式声明后安装/更新由 checkPluginCompat 校验。
+        type: string
       source:
         description: 来自哪个源（registry 地址）；只由宿主按来源填
         type: string
@@ -2751,6 +2765,8 @@ definitions:
     properties:
       sha256:
         type: string
+      signature:
+        $ref: '#/definitions/krss_backend_internal_service.packageSignature'
       size:
         type: integer
       url:
@@ -3378,6 +3394,18 @@ definitions:
       totalBytes:
         type: integer
       updatedAt:
+        type: string
+    type: object
+  krss_backend_internal_service.packageSignature:
+    properties:
+      alg:
+        description: Alg 签名算法，目前只认 "ed25519"。
+        type: string
+      keyId:
+        description: KeyId 信任列表里的公钥标识，宿主按它查公钥。
+        type: string
+      signature:
+        description: Signature base64url（无填充）的 ed25519 签名，64 字节。
         type: string
     type: object
   model.FilterCondition:
@@ -6188,6 +6216,31 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: 按关键字过滤插件市场（?q=）
+      tags:
+      - plugins
+  /api/plugins/original-site:
+    get:
+      description: 按已启用插件声明的 OriginalSiteRenderer 依次询问，首个命中的插件接管；宿主零域名硬编码。空/非法 URL、无命中、插件调用异常一律
+        matched=false，不报错。命中后前端 iframe 走同源 /api/entries/:id/original-site，未命中回退直接嵌原
+        URL。
+      parameters:
+      - description: 条目原文 URL（需 URL 编码）
+        in: query
+        name: url
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.pluginOriginalSiteMatchResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 原文站点是否由已启用插件接管（查看原文入口发现用）
       tags:
       - plugins
   /api/plugins/providers:

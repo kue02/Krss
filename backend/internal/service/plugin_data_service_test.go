@@ -97,23 +97,6 @@ func (r *fakePluginDataRepo) DeleteAll(_ context.Context, pluginID string) (int6
 	return n, nil
 }
 
-// DeleteByEntry 删某条目上所有插件的条目级键（entryID <= 0 不动插件级数据）。
-func (r *fakePluginDataRepo) DeleteByEntry(_ context.Context, entryID int64) (int64, error) {
-	if entryID <= 0 {
-		return 0, nil
-	}
-	entrySeg := strconv.FormatInt(entryID, 10)
-	var n int64
-	for k := range r.rows {
-		parts := strings.Split(k, "\x00")
-		if len(parts) >= 3 && parts[2] == entrySeg {
-			delete(r.rows, k)
-			n++
-		}
-	}
-	return n, nil
-}
-
 // DeleteOrphanEntries 假件不持有 entries 表，stub 返回 0,nil。
 func (r *fakePluginDataRepo) DeleteOrphanEntries(_ context.Context) (int64, error) {
 	return 0, nil
@@ -315,45 +298,20 @@ func TestPutData_Quota(t *testing.T) {
 	require.Equal(t, "new", repo.rows[fakePluginDataKey("annotate", "annotations", "old-key", 0)])
 }
 
-// TestPluginData_EntryLifecycleCleanup 条目删除级联（P4-1）：service 内部清理方法透传到仓储，
-// 不做插件鉴权；条目 100 删掉后，条目 200 与插件级数据保留。
-func TestPluginData_EntryLifecycleCleanup(t *testing.T) {
+// TestPluginData_OrphanCleanup 条目删除级联（P4-1）：孤儿清扫透传到仓储，不做插件鉴权；
+// 仓储未接（nil）时返回 0,nil，不拖垮主流程。
+func TestPluginData_OrphanCleanup(t *testing.T) {
 	svc, _, _ := newPluginDataService(t)
 	ctx := context.Background()
 
-	require.NoError(t, svc.PutData(ctx, "demo", "kv", "a", `"1"`, 100))
-	require.NoError(t, svc.PutData(ctx, "demo", "kv", "b", `"2"`, 200))
-	require.NoError(t, svc.PutData(ctx, "demo", "kv", "c", `"3"`, 0))
-
-	byEntry := svc.(interface {
-		DeletePluginDataByEntry(ctx context.Context, entryID int64) (int64, error)
-	})
-	n, err := byEntry.DeletePluginDataByEntry(ctx, 100)
-	require.NoError(t, err)
-	require.EqualValues(t, 1, n)
-
-	// 条目 200 与插件级还在。
-	v, err := svc.GetData(ctx, "demo", "kv", "b", 200)
-	require.NoError(t, err)
-	require.Equal(t, `"2"`, v)
-	v, err = svc.GetData(ctx, "demo", "kv", "c", 0)
-	require.NoError(t, err)
-	require.Equal(t, `"3"`, v)
-
 	// 孤儿清扫：仓储假件返回 0,nil；service 不报错。
-	n, err = svc.DeleteOrphanPluginData(ctx)
+	n, err := svc.DeleteOrphanPluginData(ctx)
 	require.NoError(t, err)
 	require.Zero(t, n)
 
-	// 仓储未接（nil）：两个内部清理方法都返回 0,nil，不拖垮主流程。
+	// 仓储未接（nil）：内部清理方法返回 0,nil，不拖垮主流程。
 	bare := service.NewPluginService(plugin.NewRegistry(), newFakePluginRepo(), nil)
 	n, err = bare.DeleteOrphanPluginData(ctx)
-	require.NoError(t, err)
-	require.Zero(t, n)
-	bareByEntry := bare.(interface {
-		DeletePluginDataByEntry(ctx context.Context, entryID int64) (int64, error)
-	})
-	n, err = bareByEntry.DeletePluginDataByEntry(ctx, 100)
 	require.NoError(t, err)
 	require.Zero(t, n)
 }
