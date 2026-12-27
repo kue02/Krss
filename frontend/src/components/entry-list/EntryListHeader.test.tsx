@@ -172,16 +172,12 @@ describe("EntryListHeader 移动端顶栏与 Web 图标统一", () => {
     return screen.getByLabelText(label);
   }
 
-  it("刷新沿用 Web 端 size-8；全部已读改为带未读数的 h-8 胶囊（图标仍是 Web 的 size-4）", () => {
+  it("移动端不渲染刷新按钮；全部已读仍是带未读数的 h-8 胶囊（图标 size-4）", () => {
     render(<EntryListHeader {...baseProps} isMobile onRefresh={vi.fn()} />);
 
-    const refresh = mobileButton("entry.refresh_view");
-    expect(refresh.className).toContain("size-8");
-    const refreshSvg = refresh.querySelector("svg");
-    expect(refreshSvg?.getAttribute("class")).toBe("size-4");
-    expect(refreshSvg?.querySelector("path")?.getAttribute("d")).toBe(
-      REFRESH_ICON_PATH,
-    );
+    // 移动端刷新统一走下拉刷新：顶栏不再有刷新按钮（含刷新中态）。
+    expect(screen.queryByLabelText("entry.refresh_view")).toBeNull();
+    expect(screen.queryByLabelText("entry.refreshing")).toBeNull();
 
     const markAllRead = mobileButton("entry.mark_all_read_count");
     expect(markAllRead.className).toContain("h-8");
@@ -215,7 +211,7 @@ describe("EntryListHeader 移动端顶栏与 Web 图标统一", () => {
     );
   });
 
-  it("顶栏动作按钮（刷新/未读切换/星标/全部已读/更多）都是 h-8 按钮盒", () => {
+  it("顶栏动作按钮（未读切换/星标/更多）都是 size-8 按钮盒，全部已读为 h-8", () => {
     render(
       <EntryListHeader
         {...baseProps}
@@ -226,7 +222,6 @@ describe("EntryListHeader 移动端顶栏与 Web 图标统一", () => {
     );
 
     for (const label of [
-      "entry.refresh_view",
       "entry.show_unread_only",
       "entry.view_starred",
       "actions.more",
@@ -251,11 +246,10 @@ describe("EntryListHeader 移动端顶栏与 Web 图标统一", () => {
     expect(screen.queryByText("12", { selector: "span.shrink-0" })).toBeNull();
 
     const mark = mobileButton("entry.mark_all_read_count");
-    const refresh = mobileButton("entry.refresh_view");
     const unread = mobileButton("entry.show_unread_only");
     const star = mobileButton("entry.view_starred");
     expect(
-      mark.compareDocumentPosition(refresh) & Node.DOCUMENT_POSITION_FOLLOWING,
+      mark.compareDocumentPosition(unread) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
       unread.compareDocumentPosition(star) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -300,23 +294,6 @@ describe("EntryListHeader 移动端顶栏与 Web 图标统一", () => {
     fireEvent.click(mobileButton("actions.more"));
     const panel = screen.getByRole("dialog");
     expect(within(panel).queryByText("entry.mark_visible_above_read")).toBeNull();
-  });
-
-  it("刷新中仍显示 RefreshSpinner（保留进度数字，不改尺寸）", () => {
-    render(
-      <EntryListHeader
-        {...baseProps}
-        isMobile
-        onRefresh={vi.fn()}
-        isRefreshing
-        refreshTotal={9}
-        refreshCompleted={4}
-      />,
-    );
-
-    const refresh = mobileButton("entry.refreshing");
-    expect(refresh.querySelector(".animate-spin")).not.toBeNull();
-    expect(refresh.textContent).toBe("5");
   });
 
   it("「更多」面板不再出现刷新/只看未读/全部已读，保留其余动作", () => {
