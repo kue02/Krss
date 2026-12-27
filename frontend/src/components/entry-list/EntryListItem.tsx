@@ -140,6 +140,12 @@ interface EntryListItemProps {
   autoExpandLong?: boolean;
   /** 推荐视图：来源/作者行显示所属视图/类型标签（普通视图不显示） */
   showContentTypeBadge?: boolean;
+  /**
+   * 推荐视图文章卡：订阅头像独立成左列，全部内容（源名/时间行、标题、摘要、
+   * 缩略图等）都排在头像右侧的同一个内容列里，头像左列下方不再压内容。
+   * 默认 false —— 普通文章列表保持原有「来源行顶满宽 + 标题摘要/右图」布局不变。
+   */
+  avatarAside?: boolean;
   /** 24-5：右键「标记上方为已读」（父级按当前列表顺序算上面有哪些） */
   onMarkAboveEntry?: (entryId: string) => void;
   /**
@@ -357,6 +363,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
       fetchReadable = false,
       autoExpandLong = false,
       showContentTypeBadge = false,
+      avatarAside = false,
       isMobile = false,
       onLongPress,
       onMarkAboveEntry,
@@ -1160,6 +1167,216 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
       );
     }
 
+    // 文章卡订阅图标（20px 小图标，保持文章卡既有尺寸，不改成社媒的 32px 圆头像）
+    const articleSourceIcon = (
+      <UnreadIndicator unread={isUnread} count={feedUnreadCount}>
+        {showIcon ? (
+          <img
+            src={apiUrl(`/icons/${feed.iconPath}`)}
+            alt=""
+            width={20}
+            height={20}
+            loading="lazy"
+            decoding="async"
+            // 52-4：点图标 = 跳去这个订阅
+            {...sourceProps}
+            className={cn(
+              "size-5 shrink-0 rounded-[var(--ui-icon-radius,3px)] object-contain",
+              sourceProps?.className,
+            )}
+            onError={() => setIconError(true)}
+          />
+        ) : (
+          /* FeedIcon 自己不收事件，包一层把点击挂上（尺寸不变，图标仍是 size-5） */
+          <span
+            {...sourceProps}
+            className={cn(
+              "flex size-5 shrink-0 items-center justify-center",
+              sourceProps?.className,
+            )}
+          >
+            <FeedIcon className="size-5 text-muted-foreground/50" />
+          </span>
+        )}
+      </UnreadIndicator>
+    );
+
+    // 来源行：源名 + 星标 + 时间 + 静音徽标；avatarAside 时图标移到独立左列
+    const articleSourceRow = (
+      <div
+        data-entry-source-row=""
+        className={cn(
+          // ⚠️ 这一行**不要**加 `overflow-hidden`：行高（20px）正好等于图标高、左缘与图标左缘重合，
+          // 而角标（`UnreadIndicator`）按设计要压在图标左上角、有 2px 露在行外 ——
+          // 加了 `overflow-hidden` 会把外露那 2px 切掉，表现成「角标被限制在订阅图标范围内、缺一角」
+          // （用户 2026-09-23 报的就是这个）。文字溢出由 `MarqueeText` 自己的 `overflow-hidden` 兜住，
+          // 卡片根节点还有一层 `overflow-hidden` 兜底，这里不需要重复裁切。
+          "flex min-w-0 items-center gap-1.5 text-[11.5px] sm:text-xs",
+          isUnread ? "text-muted-foreground" : "text-muted-foreground/70",
+        )}
+      >
+        {!avatarAside && articleSourceIcon}
+        <MarqueeText
+          text={displayFeedName}
+          // 52-4：点源名 = 跳去这个订阅（MarqueeText 已透传事件到外层容器）
+          {...sourceProps}
+          className={cn("min-w-0 flex-1 font-bold", sourceProps?.className)}
+        />
+        {/* 星标徽标：所有列表行（文章 + 移动端，经 MobileSwipeEntryRow 复用）都显示，
+            纯展示、不影响跑马灯截断与时间贴右缘（MarqueeText flex-1 会把它推向右）。 */}
+        {entry.starred && (
+          /* 与 Web 端星标一致：描边五角星（不填充） */
+          <Star
+            className="size-3.5 shrink-0 text-amber-500"
+            aria-hidden="true"
+            data-entry-starred-badge=""
+          />
+        )}
+        {publishedAt && (
+          <span
+            data-entry-time=""
+            className="ml-auto shrink-0 whitespace-nowrap pl-2"
+          >
+            {publishedAt}
+          </span>
+        )}
+        {entry.muted && <EntryRuleBadge kind="muted" filterId={entry.filterId} />}
+      </div>
+    );
+
+    // 第二块：标题摘要 + 缩略图（小图 76×76 居文字右侧；大图档整宽在文字下方）
+    const articleBody = (
+      <R18Blur active={r18}>
+        <div
+          className={cn(
+            isLargeImage ? "mt-3 flex flex-col gap-3" : "mt-1.5 flex items-center gap-3",
+          )}
+        >
+          <div className="min-w-0 flex-1">
+            {/* 标题 + 译文徽章同一行（用户 2026-12-03：徽章放标题栏后面，
+                不要塞在摘要行里）。徽章不放进 line-clamp 的标题块内，
+                否则标题占满两行时会被裁掉；用 flex 让它贴标题行右端。 */}
+            <div className="flex items-start gap-1">
+              <div
+                className={cn(
+                  // 已读/未读的粗细与 Web 端保持一致：字重恒为 font-semibold，只用颜色区分。
+                  // （Web 端就是这套：改字重会让同一条标题的换行变化，进而卡片高度跳动 —— 旧 BUG-2。
+                  //   移动端直接复用 Web 端的这套写法，不再单独切字重。）
+                  "min-w-0 flex-1 text-[16px] font-semibold leading-[23px] wrap-anywhere sm:text-base sm:leading-6",
+                  titleContainsUrl ? "line-clamp-3" : "line-clamp-2",
+                  isUnread ? "text-foreground" : "text-muted-foreground",
+                )}
+              >
+                {displayTitle || fallbackTitle}
+              </div>
+              {/* REQ3：摘要是机器翻译时挂三态标记（位置跟标题同行，见上） */}
+              {summaryBadgeState && (
+                <MachineTranslatedBadge
+                  state={summaryBadgeState}
+                  error={summaryStatus?.error}
+                  service={summaryStatus?.service}
+                  provider={summaryStatus?.provider}
+                  model={summaryStatus?.model}
+                  variant="summary"
+                  className="mt-1 shrink-0"
+                />
+              )}
+            </div>
+
+          {/* 条目页「一句话摘要」：标题下、正文摘要上，只在列表卡片出现 */}
+          <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
+          {/* 推荐理由标签 + 视图标签（画像行）：推荐视图混排时把类型徽标从来源行挪到这里 */}
+          {(showContentTypeBadge ||
+            (entry.reasons && entry.reasons.length > 0)) && (
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              {showContentTypeBadge && (
+                <ContentTypeBadge type={feed?.type ?? "article"} />
+              )}
+              <EntryReasonChips reasons={entry.reasons} />
+            </div>
+          )}
+
+          {/* 摘要（行数可在 设置 → 外观 里调，0 = 不显示） */}
+          {displaySummary && cardPreviewLines > 0 && !isExpanded && (
+            <div className="mt-1 flex items-start gap-1">
+              <div
+                className={cn(
+                  "min-w-0 flex-1 text-[13.5px] leading-[20px] text-muted-foreground wrap-anywhere sm:text-sm sm:leading-relaxed",
+                  !isUnread && "text-muted-foreground/70",
+                )}
+                style={{
+                  display: "-webkit-box",
+                  WebkitBoxOrient: "vertical",
+                  WebkitLineClamp:
+                    cardPreviewLines + (summaryContainsUrl ? 1 : 0),
+                  overflow: "hidden",
+                }}
+              >
+                {displaySummary}
+              </div>
+            </div>
+          )}
+
+          {/* 阅读时长 + 感兴趣 / 不感兴趣（桌面悬停浮现、移动端常显） */}
+          <div className="mt-1 flex min-h-7 items-center gap-1 pt-1 text-xs text-muted-foreground/80">
+            {readingTime && (
+              <>
+                <Clock className="size-3 shrink-0" />
+                <span className="line-clamp-1">{readingTime}</span>
+              </>
+            )}
+            <EntryFeedbackButtons
+              entry={entry}
+              className={cn("ml-auto", entryFeedbackHoverClass)}
+            />
+          </div>
+          {/* issue #12 阶段二：已打分才显示质量标记 */}
+          <QualityBadges entryId={entry.id} className="mt-1" />
+          </div>
+
+          {/* 缩略图：小图贴右（固定 76×76、垂直居中），大图铺在正文下方 */}
+          {showThumbnail && (
+            <div
+              data-entry-thumb=""
+              className={cn(
+                "overflow-hidden rounded-lg bg-secondary",
+                !isThumbLoaded && "animate-pulse",
+                isLargeImage
+                  ? "h-[168px] w-full shrink-0"
+                  : "size-[76px] shrink-0 self-center",
+              )}
+            >
+              <img
+                src={authedThumbnail}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                className={cn(
+                  "size-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-[1.03]",
+                  isThumbLoaded ? "opacity-100" : "opacity-0",
+                )}
+                onLoad={() => setIsThumbLoaded(true)}
+                onError={() => {
+                  // 24-4：先续期 cookie 再重载一次，不行才隐藏
+                  if (
+                    !thumbRecovered &&
+                    thumbnail &&
+                    isRecoverableProxyUrl(thumbnail)
+                  ) {
+                    void renewProxyCookie().finally(() =>
+                      setThumbRecovered(true),
+                    );
+                    return;
+                  }
+                  setImageError(true);
+                }}
+              />
+            </div>
+          )}
+        </div>
+      </R18Blur>
+    );
+
     return (
       <ContextMenu>
         <ContextMenuTrigger asChild disabled={isMobile}>
@@ -1176,8 +1393,13 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
               "group relative cursor-pointer overflow-hidden border-0 border-b border-border/45 px-4 py-3.5 [contain:layout]",
               "sm:mx-2 sm:mb-1.5 sm:rounded-[10px] sm:border sm:p-2",
               "transition-[background-color,border-color,box-shadow,opacity] duration-200",
-              // 24-7：上下结构（来源行顶满 + 标题摘要/右图行），大图档保持纵向
-              isLargeImage ? "flex flex-col gap-3" : "block",
+              // 24-7：上下结构（来源行顶满 + 标题摘要/右图行），大图档保持纵向；
+              // avatarAside（推荐视图文章卡）：头像独立左列，其余内容在右侧内容列
+              avatarAside
+                ? "flex flex-row"
+                : isLargeImage
+                  ? "flex flex-col gap-3"
+                  : "block",
               isSelected
                 ? "bg-item-hover/60 sm:border-border/60 sm:bg-transparent"
                 : "hover:bg-item-hover/50 sm:border-transparent sm:hover:bg-item-hover",
@@ -1200,208 +1422,25 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                 任务 6a：移动端按压反馈保留，滑动残留由 MobileSwipeEntryRow 拖动起点清除 */}
             <Ripple hoverOpacity={0} pressedOpacity={0.05} duration={100} />
 
-            {/* 24-7：第一行来源栏顶满宽（头像 20px + 源名 + 时间贴右缘，无小圆点；
-                源名超长默认截断、悬浮跑马灯复用 13-2 的 MarqueeText） */}
-            <div
-              data-entry-source-row=""
-              className={cn(
-                // ⚠️ 这一行**不要**加 `overflow-hidden`：行高（20px）正好等于图标高、左缘与图标左缘重合，
-                // 而角标（`UnreadIndicator`）按设计要压在图标左上角、有 2px 露在行外 ——
-                // 加了 `overflow-hidden` 会把外露那 2px 切掉，表现成「角标被限制在订阅图标范围内、缺一角」
-                // （用户 2026-09-23 报的就是这个）。文字溢出由 `MarqueeText` 自己的 `overflow-hidden` 兜住，
-                // 卡片根节点还有一层 `overflow-hidden` 兜底，这里不需要重复裁切。
-                "flex min-w-0 items-center gap-1.5 text-[11.5px] sm:text-xs",
-                isUnread ? "text-muted-foreground" : "text-muted-foreground/70",
-              )}
-            >
-              <UnreadIndicator unread={isUnread} count={feedUnreadCount}>
-                {showIcon ? (
-                  <img
-                    src={apiUrl(`/icons/${feed.iconPath}`)}
-                    alt=""
-                    width={20}
-                    height={20}
-                    loading="lazy"
-                    decoding="async"
-                    // 52-4：点图标 = 跳去这个订阅
-                    {...sourceProps}
-                    className={cn(
-                      "size-5 shrink-0 rounded-[var(--ui-icon-radius,3px)] object-contain",
-                      sourceProps?.className,
-                    )}
-                    onError={() => setIconError(true)}
-                  />
-                ) : (
-                  /* FeedIcon 自己不收事件，包一层把点击挂上（尺寸不变，图标仍是 size-5） */
-                  <span
-                    {...sourceProps}
-                    className={cn(
-                      "flex size-5 shrink-0 items-center justify-center",
-                      sourceProps?.className,
-                    )}
-                  >
-                    <FeedIcon className="size-5 text-muted-foreground/50" />
-                  </span>
-                )}
-              </UnreadIndicator>
-              <MarqueeText
-                text={displayFeedName}
-                // 52-4：点源名 = 跳去这个订阅（MarqueeText 已透传事件到外层容器）
-                {...sourceProps}
-                className={cn("min-w-0 flex-1 font-bold", sourceProps?.className)}
-              />
-              {/* 星标徽标：所有列表行（文章 + 移动端，经 MobileSwipeEntryRow 复用）都显示，
-                  纯展示、不影响跑马灯截断与时间贴右缘（MarqueeText flex-1 会把它推向右）。 */}
-              {entry.starred && (
-                /* 与 Web 端星标一致：描边五角星（不填充） */
-                <Star
-                  className="size-3.5 shrink-0 text-amber-500"
-                  aria-hidden="true"
-                  data-entry-starred-badge=""
-                />
-              )}
-              {publishedAt && (
-                <span
-                  data-entry-time=""
-                  className="ml-auto shrink-0 whitespace-nowrap pl-2"
-                >
-                  {publishedAt}
-                </span>
-              )}
-              {entry.muted && <EntryRuleBadge kind="muted" filterId={entry.filterId} />}
-            </div>
-
-            {/* 24-7：第二行标题摘要 + 右侧缩略图（固定 76×76、object-cover、
-                相对标题摘要块垂直居中 —— 不等高，避免压扁/裁切） */}
-            <R18Blur active={r18}>
-            <div
-              className={cn(
-                isLargeImage ? "mt-3 flex flex-col gap-3" : "mt-1.5 flex items-center gap-3",
-              )}
-            >
-              <div className="min-w-0 flex-1">
-                {/* 标题 + 译文徽章同一行（用户 2026-12-03：徽章放标题栏后面，
-                    不要塞在摘要行里）。徽章不放进 line-clamp 的标题块内，
-                    否则标题占满两行时会被裁掉；用 flex 让它贴标题行右端。 */}
-                <div className="flex items-start gap-1">
-                  <div
-                    className={cn(
-                      // 已读/未读的粗细与 Web 端保持一致：字重恒为 font-semibold，只用颜色区分。
-                      // （Web 端就是这套：改字重会让同一条标题的换行变化，进而卡片高度跳动 —— 旧 BUG-2。
-                      //   移动端直接复用 Web 端的这套写法，不再单独切字重。）
-                      "min-w-0 flex-1 text-[16px] font-semibold leading-[23px] wrap-anywhere sm:text-base sm:leading-6",
-                      titleContainsUrl ? "line-clamp-3" : "line-clamp-2",
-                      isUnread ? "text-foreground" : "text-muted-foreground",
-                    )}
-                  >
-                    {displayTitle || fallbackTitle}
-                  </div>
-                  {/* REQ3：摘要是机器翻译时挂三态标记（位置跟标题同行，见上） */}
-                  {summaryBadgeState && (
-                    <MachineTranslatedBadge
-                      state={summaryBadgeState}
-                      error={summaryStatus?.error}
-                      service={summaryStatus?.service}
-                      provider={summaryStatus?.provider}
-                      model={summaryStatus?.model}
-                      variant="summary"
-                      className="mt-1 shrink-0"
-                    />
-                  )}
-                </div>
-
-              {/* 条目页「一句话摘要」：标题下、正文摘要上，只在列表卡片出现 */}
-              <EntryBriefLine entryId={entry.id} dimmed={!isUnread} />
-              {/* 推荐理由标签 + 视图标签（画像行）：推荐视图混排时把类型徽标从来源行挪到这里 */}
-              {(showContentTypeBadge ||
-                (entry.reasons && entry.reasons.length > 0)) && (
-                <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                  {showContentTypeBadge && (
-                    <ContentTypeBadge type={feed?.type ?? "article"} />
-                  )}
-                  <EntryReasonChips reasons={entry.reasons} />
-                </div>
-              )}
-
-              {/* 摘要（行数可在 设置 → 外观 里调，0 = 不显示） */}
-              {displaySummary && cardPreviewLines > 0 && !isExpanded && (
-                <div className="mt-1 flex items-start gap-1">
-                  <div
-                    className={cn(
-                      "min-w-0 flex-1 text-[13.5px] leading-[20px] text-muted-foreground wrap-anywhere sm:text-sm sm:leading-relaxed",
-                      !isUnread && "text-muted-foreground/70",
-                    )}
-                    style={{
-                      display: "-webkit-box",
-                      WebkitBoxOrient: "vertical",
-                      WebkitLineClamp:
-                        cardPreviewLines + (summaryContainsUrl ? 1 : 0),
-                      overflow: "hidden",
-                    }}
-                  >
-                    {displaySummary}
-                  </div>
-                </div>
-              )}
-
-              {/* 阅读时长 + 感兴趣 / 不感兴趣（桌面悬停浮现、移动端常显） */}
-              <div className="mt-1 flex min-h-7 items-center gap-1 pt-1 text-xs text-muted-foreground/80">
-                {readingTime && (
-                  <>
-                    <Clock className="size-3 shrink-0" />
-                    <span className="line-clamp-1">{readingTime}</span>
-                  </>
-                )}
-                <EntryFeedbackButtons
-                  entry={entry}
-                  className={cn("ml-auto", entryFeedbackHoverClass)}
-                />
-              </div>
-              {/* issue #12 阶段二：已打分才显示质量标记 */}
-              <QualityBadges entryId={entry.id} className="mt-1" />
-              </div>
-
-              {/* 缩略图：小图贴右（固定 76×76、垂直居中），大图铺在正文下方 */}
-              {showThumbnail && (
-                <div
-                  data-entry-thumb=""
-                  className={cn(
-                    "overflow-hidden rounded-lg bg-secondary",
-                    !isThumbLoaded && "animate-pulse",
-                    isLargeImage
-                      ? "h-[168px] w-full shrink-0"
-                      : "size-[76px] shrink-0 self-center",
-                  )}
-                >
-                <img
-                  src={authedThumbnail}
-                  alt=""
-                  loading="lazy"
-                  decoding="async"
-                  className={cn(
-                    "size-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-[1.03]",
-                    isThumbLoaded ? "opacity-100" : "opacity-0",
-                  )}
-                  onLoad={() => setIsThumbLoaded(true)}
-                  onError={() => {
-                    // 24-4：先续期 cookie 再重载一次，不行才隐藏
-                    if (
-                      !thumbRecovered &&
-                      thumbnail &&
-                      isRecoverableProxyUrl(thumbnail)
-                    ) {
-                      void renewProxyCookie().finally(() =>
-                        setThumbRecovered(true),
-                      );
-                      return;
-                    }
-                    setImageError(true);
-                  }}
-                />
+            {/* 24-7：第一行来源栏（头像 20px + 源名 + 时间贴右缘；源名超长截断跑马灯）。
+                avatarAside（推荐视图文章卡）：头像独立成左列，全部内容排在右侧内容列里。 */}
+            {avatarAside && (
+              <div data-entry-avatar-col="" className="shrink-0">
+                {articleSourceIcon}
               </div>
             )}
-            </div>
-            </R18Blur>
+
+            {avatarAside ? (
+              <div data-entry-content-col="" className="ml-2 min-w-0 flex-1">
+                {articleSourceRow}
+                {articleBody}
+              </div>
+            ) : (
+              <>
+                {articleSourceRow}
+                {articleBody}
+              </>
+            )}
 
           </div>
         </ContextMenuTrigger>
