@@ -2233,6 +2233,7 @@
     "expand_short": "展开",
     "expand": "展开全文",
     "collapse": "收起",
+    "collapse_full": "收起全文",
     "resize_hint": "拖动调整高度"
   },
   "error_boundary": {

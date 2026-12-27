@@ -123,4 +123,52 @@ describe("PodcastEpisodeRow · 透明悬浮与推荐视图标签/摘要", () => 
       "这期播客的核心一句话",
     );
   });
+
+  it("推荐视图头像左列（avatarAside）：顶行=订阅名+日期，封面/标题/播放操作都在头像右侧；原生视图不传时维持原样", () => {
+    const onPlay = vi.fn();
+    const { container, unmount } = render(
+      <PodcastEpisodeRow
+        entry={makeEntry({
+          id: "pod-aside",
+          publishedAt: "2026-01-01T00:00:00Z",
+          durationSeconds: 1800,
+          hasTranscript: true,
+        })}
+        feed={feed}
+        onOpen={() => undefined}
+        onPlay={onPlay}
+        avatarAside
+        showContentTypeBadge
+        feedUnreadCount={3}
+      />,
+    );
+    const root = container.querySelector<HTMLElement>('[data-testid="podcast-episode-row"]')!;
+    expect(root.className).toContain("flex-row");
+    const avatarCol = root.querySelector("[data-entry-avatar-col]")!;
+    const contentCol = root.querySelector("[data-entry-content-col]")!;
+    expect(avatarCol).not.toBeNull();
+    expect(contentCol).not.toBeNull();
+    expect(avatarCol.textContent ?? "").toBe("");
+    const sourceRow = contentCol.querySelector("[data-entry-source-row]")!;
+    expect(sourceRow.textContent).toContain("测试播客");
+    expect(sourceRow.querySelector("[data-entry-time]")?.textContent).toBe("2 天前");
+    // 标题、时长、字幕徽章都在内容列里（元信息行不再重复源名 / 时间）
+    expect(contentCol.querySelector("h3")?.textContent).toBe("一期播客");
+    expect(contentCol.textContent).toContain("30:00");
+    expect(contentCol.querySelector('[data-testid="podcast-transcript-badge"]')).not.toBeNull();
+    expect(contentCol.querySelector('[data-content-type-badge="podcast"]')).not.toBeNull();
+    // 队列 + 播放钮（onPlay 传入时）落在内容列最右的按钮列里
+    const buttons = contentCol.querySelectorAll("button");
+    expect(buttons.length).toBeGreaterThanOrEqual(2);
+    unmount();
+
+    const native = render(
+      <PodcastEpisodeRow entry={makeEntry()} feed={feed} onOpen={() => undefined} />,
+    );
+    const nativeRoot = native.container.querySelector<HTMLElement>(
+      '[data-testid="podcast-episode-row"]',
+    )!;
+    expect(native.container.querySelector("[data-entry-avatar-col]")).toBeNull();
+    expect(nativeRoot.className).toContain("rounded-2xl");
+  });
 });

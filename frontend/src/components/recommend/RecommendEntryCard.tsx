@@ -100,6 +100,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
         <RecommendedPictureCard
           entry={entry}
           feed={feed}
+          feedUnreadCount={feedUnreadCount}
           isSelected={isSelected}
           multiStack={pictureMultiStack}
           pictureGallery={pictureGallery}
@@ -115,6 +116,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
         <VideoCard
           entry={entry}
           feed={feed}
+          feedUnreadCount={feedUnreadCount}
           onOpen={onSelectEntry}
           onSelectFeedFromEntry={onSelectFeedFromEntry}
           isMobile={isMobile}
@@ -123,6 +125,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
           targetLanguage={targetLanguage}
           layout={videoLayout}
           showContentTypeBadge
+          avatarAside
         />
       );
     case "notification":
@@ -145,6 +148,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
         <PodcastEpisodeRow
           entry={entry}
           feed={feed}
+          feedUnreadCount={feedUnreadCount}
           progress={podcastProgress}
           onOpen={onSelectEntry}
           onPlay={onPodcastPlay}
@@ -152,7 +156,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
           isMobile={isMobile}
           onMarkAboveEntry={onMarkAboveEntry}
           onLongPress={onLongPress}
-          compact
+          avatarAside
           showContentTypeBadge
         />
       );

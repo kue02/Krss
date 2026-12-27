@@ -64,6 +64,7 @@ const entry = {
   content: "",
   thumbnailUrl: "https://example.com/pic.jpg",
   url: "https://example.com/post",
+  publishedAt: "2026-01-01T00:00:00Z",
   read: false,
   starred: false,
   muted: false,
@@ -104,15 +105,47 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
     );
   });
 
-  it("卡片为透明悬浮样式：默认无描边 / 无底色，悬浮显底色，选中保留主色描边", () => {
+  it("头像左列外壳：顶行只有订阅名与时间，相纸与说明全部排在头像右侧，头像下方不留内容", () => {
+    const { container } = render(
+      <RecommendedPictureCard entry={entry} feed={feed} onSelect={() => undefined} />,
+    );
+    const root = container.querySelector('[data-testid="recommend-picture-card"]')!;
+    expect(root.className).toContain("flex-row");
+    const avatarCol = root.querySelector("[data-entry-avatar-col]");
+    const contentCol = root.querySelector("[data-entry-content-col]");
+    expect(avatarCol).not.toBeNull();
+    expect(contentCol).not.toBeNull();
+    // 头像列：只有 20px 图标（无任何文字 / 内容）
+    expect(avatarCol!.textContent?.trim() ?? "").toBe("");
+    expect(avatarCol!.querySelector("img, svg")).not.toBeNull();
+    expect(avatarCol!.querySelector('[data-testid="recommend-picture-print"]')).toBeNull();
+    // 顶行：订阅名 + 相对时间（日期）
+    const sourceRow = contentCol!.querySelector("[data-entry-source-row]")!;
+    expect(sourceRow.textContent).toContain("图片订阅");
+    expect(sourceRow.querySelector("[data-entry-time]")?.textContent).toBe("1 天前");
+    // 相纸、标题、类型徽标与理由都在内容列（头像右侧）
+    expect(
+      contentCol!.querySelector('[data-testid="recommend-picture-print"]'),
+    ).not.toBeNull();
+    expect(
+      contentCol!.querySelector('[data-testid="recommend-picture-title"]')?.textContent,
+    ).toBe("推荐图片");
+    expect(contentCol!.querySelector('[data-content-type-badge="picture"]')).not.toBeNull();
+    // 说明行不再重复源名 / 时间（已上移到顶行）
+    const caption = contentCol!.querySelector('[data-testid="recommend-picture-caption"]')!;
+    expect(caption.textContent).not.toContain("图片订阅");
+  });
+
+  it("卡片为透明悬浮样式：默认无描边 / 无底色，悬浮显底色，选中底色加深（与文章卡 avatarAside 同套）", () => {
     const { container, rerender } = render(
       <RecommendedPictureCard entry={entry} feed={feed} onSelect={() => undefined} />,
     );
     const card = container.querySelector('[data-testid="recommend-picture-card"]')!;
-    expect(card.className).toContain("border-transparent");
     expect(card.className).toContain("bg-transparent");
-    expect(card.className).toContain("hover:bg-item-hover");
+    expect(card.className).toContain("hover:bg-item-hover/50");
+    expect(card.className).toContain("sm:hover:bg-item-hover");
     expect(card.className).not.toContain("bg-card");
+    expect(card.className).toContain("border-b border-border/45");
 
     rerender(
       <RecommendedPictureCard
@@ -123,12 +156,29 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
       />,
     );
     const selected = container.querySelector('[data-testid="recommend-picture-card"]')!;
-    expect(selected.className).toContain("border-primary/40");
-    expect(selected.className).not.toContain("border-transparent");
+    expect(selected.className).toContain("bg-item-hover/60");
+    expect(selected.className).toContain("sm:border-border/60");
   });
 
-  it("移动端图片与图下说明同样居中（不再左对齐），与桌面一致", () => {
+  it("相纸在右列内左对齐：去掉居中（justify-center / mx-auto），宽度上限桌面 360、移动 240", () => {
     const { container, rerender } = render(
+      <RecommendedPictureCard entry={entry} feed={feed} onSelect={() => undefined} />,
+    );
+    const desktopPrint = container.querySelector(
+      '[data-testid="recommend-picture-print"]',
+    )!;
+    expect(desktopPrint.className).not.toContain("justify-center");
+    const desktopBody = container.querySelector(
+      '[data-testid="recommend-picture-body"]',
+    ) as HTMLElement;
+    expect(desktopBody.style.maxWidth).toBe("min(100%, 360px)");
+    const desktopCaption = container.querySelector(
+      '[data-testid="recommend-picture-caption"]',
+    )!;
+    expect(desktopCaption.className).not.toContain("mx-auto");
+    expect(desktopCaption.parentElement).toBe(desktopBody);
+
+    rerender(
       <RecommendedPictureCard
         entry={entry}
         feed={feed}
@@ -139,24 +189,11 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
     const mobilePrint = container.querySelector(
       '[data-testid="recommend-picture-print"]',
     )!;
-    expect(mobilePrint.className).toContain("justify-center");
-    expect(mobilePrint.className).not.toContain("justify-start");
-    const mobileCaption = container.querySelector(
-      '[data-testid="recommend-picture-caption"]',
-    )!;
-    expect(mobileCaption.className).toContain("mx-auto");
-    expect(mobileCaption.className).not.toContain("mr-auto");
-
-    rerender(
-      <RecommendedPictureCard entry={entry} feed={feed} onSelect={() => undefined} />,
-    );
-    const desktopPrint = container.querySelector(
-      '[data-testid="recommend-picture-print"]',
-    )!;
-    expect(desktopPrint.className).toContain("justify-center");
-    expect(
-      container.querySelector('[data-testid="recommend-picture-caption"]')!.className,
-    ).toContain("mx-auto");
+    expect(mobilePrint.className).not.toContain("justify-center");
+    const mobileBody = container.querySelector(
+      '[data-testid="recommend-picture-body"]',
+    ) as HTMLElement;
+    expect(mobileBody.style.maxWidth).toBe("min(100%, 240px)");
   });
 
   it("推荐视图选跟随所属视图：打开灯箱按图片视图的已读判定解析", () => {
