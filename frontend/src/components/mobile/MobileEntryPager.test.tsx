@@ -812,6 +812,48 @@ describe("MobileEntryPager · 左右手势分区（左 15% 右滑跟手返回 / 
       expect(mocks.onBackDragOffset).toHaveBeenLastCalledWith(null);
       expect(mocks.onBack).not.toHaveBeenCalled();
       expect(mocks.selectEntry).not.toHaveBeenCalled();
+
+      // 拖回 25px 后收尾帧仅有一帧 1px/1ms 的向右抖动：两帧合计仍向左，不能误判轻扫提交
+      fireTouch(root, "touchstart", 40, 300);
+      fireTouch(root, "touchmove", 100, 300, 10);
+      fireTouch(root, "touchmove", 64, 300, 10);
+      expect(mocks.onBackDragOffset).toHaveBeenLastCalledWith(24, 0);
+      fireTouch(root, "touchmove", 65, 300, 1);
+      expect(mocks.onBackDragOffset).toHaveBeenLastCalledWith(25, 0);
+      fireTouch(root, "touchend", 65, 300, 10);
+      expect(mocks.onBack).not.toHaveBeenCalled();
+      expect(mocks.onBackDragOffset).toHaveBeenLastCalledWith(0, 240);
+      act(() => {
+        vi.advanceTimersByTime(240);
+      });
+      expect(mocks.onBackDragOffset).toHaveBeenLastCalledWith(null);
+      expect(mocks.onBack).not.toHaveBeenCalled();
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  it("左区跟手返回中第二根手指落下（多指）：取消手势并回弹复位、不关闭", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { container } = renderPager(["a", "b", "c"], "b");
+      const root = getRoot(container);
+      const track = getTrack(container);
+
+      fireTouch(root, "touchstart", 40, 300);
+      fireTouch(root, "touchmove", 120, 300, 100);
+      expect(mocks.onBackDragOffset).toHaveBeenLastCalledWith(80, 0);
+      fireTouch(root, "touchmove", 120, 300, 10, 2);
+      expect(mocks.onBack).not.toHaveBeenCalled();
+      expect(mocks.onBackDragOffset).toHaveBeenLastCalledWith(0, 240);
+      act(() => {
+        vi.advanceTimersByTime(240);
+      });
+      expect(mocks.onBackDragOffset).toHaveBeenLastCalledWith(null);
+      expect(mocks.onBack).not.toHaveBeenCalled();
+      expect(mocks.selectEntry).not.toHaveBeenCalled();
+      expect(translateX(track.style.transform)).toBe(-VIEWPORT_WIDTH);
     } finally {
       vi.clearAllTimers();
       vi.useRealTimers();
