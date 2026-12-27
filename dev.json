@@ -1,0 +1,294 @@
+{
+  "channel": "dev",
+  "generatedAt": "2026-12-27T15:10:48Z",
+  "repo": "kue02/Krss",
+  "latest": {
+    "tag": "v1.4.9-dev.52+07b690f",
+    "version": "1.4.9-dev.52+07b690f",
+    "name": "1.4.9-dev.52+07b690f",
+    "htmlUrl": "https://github.com/kue02/Krss/releases/tag/v1.4.9-dev.52%2B07b690f",
+    "publishedAt": "2026-12-27T15:24:22Z",
+    "notesMarkdown": "开发版 1.4.9-dev.52+07b690f（07b690f）。\n",
+    "notesHtml": "",
+    "prerelease": true,
+    "draft": false,
+    "manifest": {
+      "channel": "dev",
+      "version": "1.4.9-dev.52+07b690f",
+      "commit": "07b690fc14364d9d124b378ef8dd18002ffe9eaf",
+      "builtAt": "2026-12-27T15:10:48Z",
+      "schemaVersion": 80,
+      "assets": [
+        {
+          "arch": "amd64",
+          "name": "krss-1.4.9-dev.52+07b690f-linux-amd64.tar.gz",
+          "size": 22881862,
+          "sha256": "5712b0a2db7091cecf65d7514ce61ecd2cba41d2ae849a2da7c817a8b4255eab"
+        },
+        {
+          "arch": "arm64",
+          "name": "krss-1.4.9-dev.52+07b690f-linux-arm64.tar.gz",
+          "size": 21371335,
+          "sha256": "2337d17898d7d87d7fbbac83dd4f8c8a9f293f66980284206328ad423dd9351d"
+        }
+      ],
+      "notes": ""
+    },
+    "assets": [
+      {
+        "name": "checksums.txt",
+        "url": "https://github.com/kue02/Krss/releases/download/v1.4.9-dev.52%2B07b690f/checksums.txt",
+        "size": 222,
+        "arch": "",
+        "sha256": ""
+      },
+      {
+        "name": "krss-1.4.9-dev.52+07b690f-linux-amd64.tar.gz",
+        "url": "https://github.com/kue02/Krss/releases/download/v1.4.9-dev.52%2B07b690f/krss-1.4.9-dev.52%2B07b690f-linux-amd64.tar.gz",
+        "size": 22881862,
+        "arch": "amd64",
+        "sha256": ""
+      },
+      {
+        "name": "krss-1.4.9-dev.52+07b690f-linux-arm64.tar.gz",
+        "url": "https://github.com/kue02/Krss/releases/download/v1.4.9-dev.52%2B07b690f/krss-1.4.9-dev.52%2B07b690f-linux-arm64.tar.gz",
+        "size": 21371335,
+        "arch": "arm64",
+        "sha256": ""
+      }
+    ]
+  },
+  "releases": [
+    {
+      "tag": "v1.4.9-dev.52+07b690f",
+      "version": "1.4.9-dev.52+07b690f",
+      "name": "1.4.9-dev.52+07b690f",
+      "htmlUrl": "https://github.com/kue02/Krss/releases/tag/v1.4.9-dev.52%2B07b690f",
+      "publishedAt": "2026-12-27T15:24:22Z",
+      "notesMarkdown": "开发版 1.4.9-dev.52+07b690f（07b690f）。\n",
+      "notesHtml": "",
+      "prerelease": true,
+      "draft": false,
+      "manifest": {
+        "channel": "dev",
+        "version": "1.4.9-dev.52+07b690f",
+        "commit": "07b690fc14364d9d124b378ef8dd18002ffe9eaf",
+        "builtAt": "2026-12-27T15:10:48Z",
+        "schemaVersion": 80,
+        "assets": [
+          {
+            "arch": "amd64",
+            "name": "krss-1.4.9-dev.52+07b690f-linux-amd64.tar.gz",
+            "size": 22881862,
+            "sha256": "5712b0a2db7091cecf65d7514ce61ecd2cba41d2ae849a2da7c817a8b4255eab"
+          },
+          {
+            "arch": "arm64",
+            "name": "krss-1.4.9-dev.52+07b690f-linux-arm64.tar.gz",
+            "size": 21371335,
+            "sha256": "2337d17898d7d87d7fbbac83dd4f8c8a9f293f66980284206328ad423dd9351d"
+          }
+        ],
+        "notes": ""
+      },
+      "assets": [
+        {
+          "name": "checksums.txt",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.9-dev.52%2B07b690f/checksums.txt",
+          "size": 222,
+          "arch": "",
+          "sha256": ""
+        },
+        {
+          "name": "krss-1.4.9-dev.52+07b690f-linux-amd64.tar.gz",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.9-dev.52%2B07b690f/krss-1.4.9-dev.52%2B07b690f-linux-amd64.tar.gz",
+          "size": 22881862,
+          "arch": "amd64",
+          "sha256": ""
+        },
+        {
+          "name": "krss-1.4.9-dev.52+07b690f-linux-arm64.tar.gz",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.9-dev.52%2B07b690f/krss-1.4.9-dev.52%2B07b690f-linux-arm64.tar.gz",
+          "size": 21371335,
+          "arch": "arm64",
+          "sha256": ""
+        }
+      ]
+    },
+    {
+      "tag": "v1.4.9-dev.51+cf42f5e",
+      "version": "1.4.9-dev.51+cf42f5e",
+      "name": "1.4.9-dev.51+cf42f5e",
+      "htmlUrl": "https://github.com/kue02/Krss/releases/tag/v1.4.9-dev.51%2Bcf42f5e",
+      "publishedAt": "2026-12-27T15:05:31Z",
+      "notesMarkdown": "### Added\n\n- **移动端滑动切篇**：文章详情右侧区域左右滑动切换上一篇 / 下一篇，跟手拖动并预览邻页内容，到头阻尼回弹；滑入未读篇显示 5 秒标已读倒计时，滑走保持未读。\n- **移动端跟手返回**：从屏幕左侧 15% 区域右滑，详情跟手右移露出下层列表，可拖回取消，松手越过阈值后关闭。\n\n### Changed\n\n- **插件授权面板**：授权管理按能力 / 出网域名 / 替换核心设施分组展示，授权状态以摘要胶囊呈现，原始权限词收进小标签；「升级播种」文案改为「升级迁移」。\n- **条目栏「查看选项」**：桌面条目栏标题行的布局切换钮改为「查看选项」复合按钮 + 浮层，可切换当前视图的布局档位；文章视图下可直接设置正文推入方向与「正文覆盖条目栏」。\n- **条目栏顶栏**：未读条数并入「全部标记已读」按钮，按当前列表（星标 / 已静音 / 保存视图筛选）口径生效；星标入口移入第二栏顶栏并显示数量徽标，退出星标按钮固定在最右。\n- **星标筛选**：星标从侧栏独立入口改为叠加在当前列表上的筛选态（可叠加全部 / 订阅源 / 文件夹 / 保存视图，标题保持当前列表名），未读数、全部标读、刷新与计数与当前列表同口径，旧 `/starred` 链接仍兼容。\n- **移动端下拉刷新**：重做为视口顶部进度条，拖动时显示「下拉刷新 / 松手刷新 / 刷新中」与剩余条数；移除移动端顶栏的刷新按钮。\n- **视频悬浮小窗**：覆盖文章 / 社交 / 推荐 / 通知 / 收藏视图的内嵌视频，播放中滚出可视范围或切走条目自动浮起小窗继续播放，点击小窗回到来源条目；详情、正文内嵌与小窗共用同一播放实例，切换时无缝续播并带滑动过渡；四角缩放手柄改用指向式箭头图标，控制条订阅源可点击前往订阅。\n- **设置页网络配置**：代理配置卡改为折叠摘要头，展开后按行排列表单（类型、主机 / 端口、认证），补充端口合法性校验（1–65535）与窄屏适配。\n- **更新检查**：优先读取静态更新源，避开 GitHub API 匿名限流；走 GitHub API 兜底时缓存检查结果，被限流时进入冷却并优先沿用上次检查结果。\n\n### Fixed\n\n- **折叠页脚**：折叠条目为 0 时，列表底部不再残留「查看折叠」页脚。\n- **移动端滑动切篇**：修复列表刷新后邻篇缺失、滑动切换页面的交接错位与倒计时边界问题。\n- **视频小窗切换**：修复同一视频在详情、内嵌播放和小窗之间切换时可能双声、接管失效或点回详情未续播的问题。\n- **代理配置保存**：修复历史遗留的非法端口导致代理配置无法保存的问题。",
+      "notesHtml": "",
+      "prerelease": true,
+      "draft": false,
+      "manifest": null,
+      "assets": [
+        {
+          "name": "checksums.txt",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.9-dev.51%2Bcf42f5e/checksums.txt",
+          "size": 222,
+          "arch": "",
+          "sha256": ""
+        },
+        {
+          "name": "krss-1.4.9-dev.51+cf42f5e-linux-amd64.tar.gz",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.9-dev.51%2Bcf42f5e/krss-1.4.9-dev.51%2Bcf42f5e-linux-amd64.tar.gz",
+          "size": 22882686,
+          "arch": "amd64",
+          "sha256": ""
+        },
+        {
+          "name": "krss-1.4.9-dev.51+cf42f5e-linux-arm64.tar.gz",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.9-dev.51%2Bcf42f5e/krss-1.4.9-dev.51%2Bcf42f5e-linux-arm64.tar.gz",
+          "size": 21370770,
+          "arch": "arm64",
+          "sha256": ""
+        }
+      ]
+    },
+    {
+      "tag": "v1.4.9-dev.50+c5b56ce",
+      "version": "1.4.9-dev.50+c5b56ce",
+      "name": "1.4.9-dev.50+c5b56ce",
+      "htmlUrl": "https://github.com/kue02/Krss/releases/tag/v1.4.9-dev.50%2Bc5b56ce",
+      "publishedAt": "2026-12-27T06:58:51Z",
+      "notesMarkdown": "## [1.4.9] - 2026-12-27\n\n### Added\n\n- **官方插件独立安装**：Bark、RSSHub、B 站 / YouTube / 知乎评论、GitHub 头像、微信公众号正文等原内置插件改为官方插件市场的独立插件；升级后原先启用的插件会在后台自动下载并保持启用，旧设置、站点登录凭证、收藏账号与插件数据保留；原先停用的插件不会自动安装，可手动安装。\n- **插件权限与替换管理**：插件启用前展示声明权限，可逐项授权 / 撤销；声明替换宿主核心能力（如公众号正文抽取、原文渲染）时显示冲突提示并要求授权；停用或删除插件后对应界面与功能自动回退。\n- **插件扫码登录**：B 站 / 知乎扫码登录由对应评论插件提供，收藏来源与插件设置共用扫码弹窗；插件不可用或未授权时自动回退 Cookie 粘贴。\n- **公众号插件化**：微信公众号文章阅读模式正文抽取与「查看原文网站」由 wechatread 插件接管；视频、播客详情也补充「查看原文网站」入口。\n- **插件任务与扩展能力**：插件可提供后台任务、AI Provider 选项与处理流水线；设置页新增插件任务面板与 Provider 选择；插件数据支持按条目隔离。\n- **第三方插件开发 SDK**：发布 SDK 0.1.3 与文档模板，支持权限声明、站点凭证、网络请求头、任务、Provider、流水线等契约。\n\n### Changed\n\n- **RSSHub 添加订阅**：不再需要手动使用单独的改写按钮，添加订阅时按插件配置自动改写 RSSHub 地址并提示。\n- **站点凭证**：统一站点凭证支持任意插件声明站点与多字段凭证，收藏账号、来源与同步状态继续独立保存；插件共享登录状态。\n- **插件市场**：安装、更新前校验 SDK / 宿主版本兼容性；更新保留设置与授权，新增权限需再次确认；拒绝降级并在安装失败时回滚旧版本。\n- **原文查看**：原文匹配等待期间不再先直接嵌入原站链接，加载完成后再切换插件同源渲染；原站图片代理鉴权正常。\n\n### Fixed\n\n- **升级迁移**：修复旧版启用的内置插件自动迁移后变成停用、需要重新授权的问题；用户手动撤销的授权不会被迁移重试重新授予。\n- **原文安全与展示**：修复同源原文页面可能执行脚本、被嵌入外部框架等问题；禁止危险标签 / 属性，正文与图片仍正常显示。\n- **插件网络**：阻止插件访问回环、私网与云元数据地址，重定向逐跳复核；修复 DNS rebinding 绕过窗口。\n- **插件进程**：修复 Linux 下资源限制过低导致插件无法启动；旧 SDK 插件同样强制资源限制；macOS 沙箱禁止读取宿主主目录与数据目录，Windows 使用 Job Object，统一隔离 HOME / TMPDIR / XDG。\n- **插件数据与任务**：删除条目时清理对应条目级插件数据；卸载清理任务与迁移记录；任务面板请求失败时停止轮询。\n- **旧缓存更新**：修复更新后旧 Service Worker 缓存加载旧页面，需要手动点「应用已更新」的问题。\n- **插件设置与事件**：修复主题事件不刷新、主题监听晚注册失效等边界。\n\n### Security\n\n- **插件签名**：官方插件市场索引与安装包支持 Ed25519 签名和 sha256 校验，随发布构建内置官方公钥；篡改包、错误签名与降级包会被拒绝，本地上传未签名包需显式确认。\n- **备份完整性**：备份包含站点凭证与收藏账号等敏感配置，导入后插件凭证不丢失。\n\n[1.4.9]: https://github.com/kue02/Krss/compare/v1.4.8...v1.4.9",
+      "notesHtml": "",
+      "prerelease": true,
+      "draft": false,
+      "manifest": null,
+      "assets": [
+        {
+          "name": "checksums.txt",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.9-dev.50%2Bc5b56ce/checksums.txt",
+          "size": 222,
+          "arch": "",
+          "sha256": ""
+        },
+        {
+          "name": "krss-1.4.9-dev.50+c5b56ce-linux-amd64.tar.gz",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.9-dev.50%2Bc5b56ce/krss-1.4.9-dev.50%2Bc5b56ce-linux-amd64.tar.gz",
+          "size": 22841109,
+          "arch": "amd64",
+          "sha256": ""
+        },
+        {
+          "name": "krss-1.4.9-dev.50+c5b56ce-linux-arm64.tar.gz",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.9-dev.50%2Bc5b56ce/krss-1.4.9-dev.50%2Bc5b56ce-linux-arm64.tar.gz",
+          "size": 21329759,
+          "arch": "arm64",
+          "sha256": ""
+        }
+      ]
+    },
+    {
+      "tag": "v1.4.8-dev.48+cd75826",
+      "version": "1.4.8-dev.48+cd75826",
+      "name": "1.4.8-dev.48+cd75826",
+      "htmlUrl": "https://github.com/kue02/Krss/releases/tag/v1.4.8-dev.48%2Bcd75826",
+      "publishedAt": "2026-12-26T06:58:13Z",
+      "notesMarkdown": "### Fixed\n\n- **推荐视图角标不刷新**：在文章 / 视频等分类里把未读读完（点开、滚动标已读、全部已读、播完自动已读）后，推荐视图未读角标仍停在旧数字 → 已读操作后立即失效推荐计数缓存，角标随未读数同步更新。（[#19](https://github.com/kue02/Krss/issues/19)，感谢 [@Zayia](https://github.com/Zayia) 反馈）\n- **推荐视图社媒条目误标已读**：已读判定为「跟随所属视图」时，推荐视图里的社媒条目在首屏出现约 1 秒后被批量误标已读 → 忽略占位节点切换产生的零尺寸回调，只有真正滚出所属视图规则范围才标已读。\n- **开发版更新说明显示 Markdown 源码**：开发通道检查更新时，更新说明直接露出 `### Fixed`、`- **...**` 等 Markdown 源码 → 现在渲染为正常的标题、列表与加粗排版。",
+      "notesHtml": "",
+      "prerelease": true,
+      "draft": false,
+      "manifest": null,
+      "assets": [
+        {
+          "name": "checksums.txt",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.8-dev.48%2Bcd75826/checksums.txt",
+          "size": 222,
+          "arch": "",
+          "sha256": ""
+        },
+        {
+          "name": "krss-1.4.8-dev.48+cd75826-linux-amd64.tar.gz",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.8-dev.48%2Bcd75826/krss-1.4.8-dev.48%2Bcd75826-linux-amd64.tar.gz",
+          "size": 22728048,
+          "arch": "amd64",
+          "sha256": ""
+        },
+        {
+          "name": "krss-1.4.8-dev.48+cd75826-linux-arm64.tar.gz",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.8-dev.48%2Bcd75826/krss-1.4.8-dev.48%2Bcd75826-linux-arm64.tar.gz",
+          "size": 21229158,
+          "arch": "arm64",
+          "sha256": ""
+        }
+      ]
+    },
+    {
+      "tag": "v1.4.8-dev.47+9a2e27e",
+      "version": "1.4.8-dev.47+9a2e27e",
+      "name": "1.4.8-dev.47+9a2e27e",
+      "htmlUrl": "https://github.com/kue02/Krss/releases/tag/v1.4.8-dev.47%2B9a2e27e",
+      "publishedAt": "2026-12-26T04:22:14Z",
+      "notesMarkdown": "### Added\n\n- **更新下载控制**：关于页新增「使用代理下载」开关（下载时强制走已启用的全局代理）与下载中的「使用代理重下」；下载进行中可「取消下载」，取消后清理临时文件并恢复为可更新状态。\n- **推荐视图已读判定「跟随所属视图」**：推荐视图的已读判定新增「跟随所属视图」档位，按条目所属内容类型视图的已读规则判定。\n\n### Changed\n\n- **开发版更新说明**：每个开发版只显示自上一个开发版以来的新增更新内容，不再重复列出此前开发版已发布的条目。\n- **设置页结构精简**：设置侧栏 9 个标签分为偏好 / 内容 / 系统三组；「数据控制」与「关于」合并为「关于与数据」；通用页高级分区默认折叠，AI 设置拆为「模型 / 行为」子标签并折叠次级分组，网络页代理记忆与代理配置收为摘要弹层，数据页 MCP 出向与高级页刷新历史 / 拉取参数收为折叠行。\n- **清理缓存**：5 个清理按钮合并为单个「清理缓存…」按钮 + 弹层，支持 5 项复选 / 全选并逐项显示结果。\n- **视图切换设置**：视图切换样式与滑动方式合并到同一张卡，选择面板样式时隐藏滑动方式。\n- **形状圆角**：圆角改为 0–24px 可拖拽滑杆（默认 8px），旧预设自动迁移。\n\n### Removed\n\n- 移除图片「照片墙布局」与文章「悬停正文」两个实验性布局。\n\n### Fixed\n\n- **推荐图片条目居中**：推荐视图里的图片条目在移动端改为居中显示，与桌面一致。",
+      "notesHtml": "",
+      "prerelease": true,
+      "draft": false,
+      "manifest": null,
+      "assets": [
+        {
+          "name": "checksums.txt",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.8-dev.47%2B9a2e27e/checksums.txt",
+          "size": 222,
+          "arch": "",
+          "sha256": ""
+        },
+        {
+          "name": "krss-1.4.8-dev.47+9a2e27e-linux-amd64.tar.gz",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.8-dev.47%2B9a2e27e/krss-1.4.8-dev.47%2B9a2e27e-linux-amd64.tar.gz",
+          "size": 22483168,
+          "arch": "amd64",
+          "sha256": ""
+        },
+        {
+          "name": "krss-1.4.8-dev.47+9a2e27e-linux-arm64.tar.gz",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.8-dev.47%2B9a2e27e/krss-1.4.8-dev.47%2B9a2e27e-linux-arm64.tar.gz",
+          "size": 21003042,
+          "arch": "arm64",
+          "sha256": ""
+        }
+      ]
+    },
+    {
+      "tag": "v1.4.8-dev.46+0ac9ecc",
+      "version": "1.4.8-dev.46+0ac9ecc",
+      "name": "1.4.8-dev.46+0ac9ecc",
+      "htmlUrl": "https://github.com/kue02/Krss/releases/tag/v1.4.8-dev.46%2B0ac9ecc",
+      "publishedAt": "2026-12-26T03:24:04Z",
+      "notesMarkdown": "## [1.4.8]\n\n### Added\n\n- **视频悬浮小窗**：在详情 / 正文里手动点播视频后，切走时自动升起全局小窗继续播放，支持直链视频与 B 站视频；小窗显示可拖动的进度条与当前 / 总时长，支持拖动位置与四角手柄缩放，轻点回到详情续播。\n- **移动端下拉刷新扩展**：视频、播客、图片、收藏视图也支持下拉刷新，顶栏收起与刷新进度条同步。\n\n### Changed\n\n- **详情与正文视频播放**：取消鼠标悬停自动预览，改为显式点击播放（列表卡片缩略图悬停预览保留）。\n- **开发版发布记录**：GitHub Releases 上每个开发版单独成条（标题为版号、正文为该版更新说明），开发通道自动更新改为读取最新开发版（过渡期仍保留 develop 滚动发布）。\n\n### Fixed\n\n- **图片视图缺条目**：图片只在正文 HTML 里的订阅（如维基百科每日图片）在图片视图不显示 → 自动用正文首图兜底，并为已有条目回填缩略图。\n- **空态文案按视图显示**：图片、视频、播客、通知、社交媒体、推荐各自显示对应空态（如「暂无图片」「暂无视频」「暂无播客」），不再一律显示「暂无文章」。\n- **未读档位回退**：从收藏 / 星标视图切回普通视图后未读档位被卡在「显示全部」→ 恢复离开前选择的档位。\n- **小窗音量与重播**：继承 0 音量时不再被拉回满音量；详情内播完后重播，小窗可再次升起跟随。\n- **下拉刷新卡住**：刷新过程中再次下滑导致进度条停在中间 → 刷新中再次下拉直接复位，不残留中间进度。\n- **评论插件底部链接**：评论已全部加载时，底部链接由「查看全部评论」改为「打开原视频」（B 站 / YouTube 评论插件）。",
+      "notesHtml": "",
+      "prerelease": true,
+      "draft": false,
+      "manifest": null,
+      "assets": [
+        {
+          "name": "checksums.txt",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.8-dev.46%2B0ac9ecc/checksums.txt",
+          "size": 222,
+          "arch": "",
+          "sha256": ""
+        },
+        {
+          "name": "krss-1.4.8-dev.46+0ac9ecc-linux-amd64.tar.gz",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.8-dev.46%2B0ac9ecc/krss-1.4.8-dev.46%2B0ac9ecc-linux-amd64.tar.gz",
+          "size": 22606379,
+          "arch": "amd64",
+          "sha256": ""
+        },
+        {
+          "name": "krss-1.4.8-dev.46+0ac9ecc-linux-arm64.tar.gz",
+          "url": "https://github.com/kue02/Krss/releases/download/v1.4.8-dev.46%2B0ac9ecc/krss-1.4.8-dev.46%2B0ac9ecc-linux-arm64.tar.gz",
+          "size": 21131408,
+          "arch": "arm64",
+          "sha256": ""
+        }
+      ]
+    }
+  ]
+}
