@@ -1060,6 +1060,118 @@ describe("EntryListItem", () => {
       }
     });
 
+    it("cardImageSize=none：不渲染缩略图，根节点下仍只有头像列与内容列", async () => {
+      const { setUISetting, getUISettings } = await import(
+        "@/hooks/useUISettings"
+      );
+      const prev = getUISettings().cardImageSize;
+      setUISetting("cardImageSize", "none");
+      try {
+        const { container } = render(
+          <EntryListItem
+            entry={{ ...entry, thumbnailUrl: "https://example.com/cover.png" }}
+            feed={asideFeed}
+            isSelected={false}
+            onClick={vi.fn()}
+            avatarAside
+          />,
+        );
+        expect(container.querySelector("[data-entry-thumb]")).toBeNull();
+
+        const root = container.querySelector("[data-entry-card]")!;
+        const cols = [...root.children].filter(
+          (el) =>
+            el.hasAttribute("data-entry-avatar-col") ||
+            el.hasAttribute("data-entry-content-col"),
+        );
+        // 根节点下只有头像列、内容列两列
+        expect(cols).toHaveLength(2);
+        expect(
+          cols.some((el) => el.hasAttribute("data-entry-avatar-col")),
+        ).toBe(true);
+        expect(
+          cols.some((el) => el.hasAttribute("data-entry-content-col")),
+        ).toBe(true);
+
+        // 头像列内没有任何内容文字
+        const avatarCol = root.querySelector("[data-entry-avatar-col]");
+        expect((avatarCol!.textContent ?? "").trim()).toBe("");
+      } finally {
+        setUISetting("cardImageSize", prev);
+      }
+    });
+
+    it("未读标记（badge / dot 档）挂在头像列内，不进内容列", async () => {
+      const { setUISetting, getUISettings } = await import(
+        "@/hooks/useUISettings"
+      );
+      const prev = getUISettings().unreadStyle;
+      try {
+        for (const style of ["badge", "dot"] as const) {
+          setUISetting("unreadStyle", style);
+          const { container, unmount } = render(
+            <EntryListItem
+              entry={entry}
+              feed={asideFeed}
+              isSelected={false}
+              onClick={vi.fn()}
+              avatarAside
+            />,
+          );
+          const avatarCol = container.querySelector("[data-entry-avatar-col]");
+          const contentCol = container.querySelector(
+            "[data-entry-content-col]",
+          );
+          const marker = avatarCol!.querySelector("[data-unread-marker]");
+          expect(marker).not.toBeNull();
+          expect(contentCol!.contains(marker)).toBe(false);
+          unmount();
+        }
+      } finally {
+        setUISetting("unreadStyle", prev);
+      }
+    });
+
+    it("星标 / 静音徽标 / 类型徽标 / 理由 chips 都归属内容列", () => {
+      const { container } = render(
+        <EntryListItem
+          entry={{
+            ...entry,
+            starred: true,
+            muted: true,
+            reasons: [
+              { type: "interest", label: "符合画像", impact: "positive" },
+            ],
+          }}
+          feed={asideFeed}
+          isSelected={false}
+          onClick={vi.fn()}
+          avatarAside
+          showContentTypeBadge
+        />
+      );
+      const avatarCol = container.querySelector("[data-entry-avatar-col]");
+      const contentCol = container.querySelector("[data-entry-content-col]");
+      for (const selector of [
+        "[data-entry-starred-badge]",
+        '[data-entry-rule-badge="muted"]',
+        '[data-content-type-badge="article"]',
+        '[data-testid="entry-reason-chips"]',
+      ]) {
+        const el = contentCol!.querySelector(selector);
+        expect(el).not.toBeNull();
+        expect(avatarCol!.contains(el)).toBe(false);
+      }
+      // 一句话摘要（若已就绪 / 待生成）同样只在内容列
+      const brief = container.querySelector(
+        "[data-entry-brief], [data-entry-brief-pending]",
+      );
+      if (brief) {
+        expect(contentCol!.contains(brief)).toBe(true);
+        expect(avatarCol!.contains(brief)).toBe(false);
+      }
+    });
+
     it("未传 avatarAside：保持原有扁平布局，头像仍在来源行内", () => {
       const { container } = render(
         <EntryListItem
