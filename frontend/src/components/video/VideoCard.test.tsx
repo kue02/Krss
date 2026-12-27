@@ -367,7 +367,7 @@ describe("VideoCard · 透明悬浮与推荐视图标签/摘要", () => {
     );
   });
 
-  it("推荐视图头像左列（avatarAside）：顶行=订阅名+日期，缩略图/标题/徽章都在头像右侧；原生视图不传时维持原样", () => {
+  it("推荐视图头像左列（avatarAside）：顶行=订阅名+类型徽标+理由+反馈+日期，缩略图/标题都在头像右侧；原生视图不传时维持原样", () => {
     const recFeed = { ...feed, type: "video" } as unknown as Feed;
     const { container, unmount } = render(
       <VideoCard
@@ -393,17 +393,41 @@ describe("VideoCard · 透明悬浮与推荐视图标签/摘要", () => {
     expect(avatarCol).not.toBeNull();
     expect(contentCol).not.toBeNull();
     expect(avatarCol.textContent ?? "").toBe("");
-    // 顶行：订阅名 + 日期（不再在缩略图旁重复源名 / 时间）
+    // 统一顶行：订阅名 → 类型徽标 → 理由 chips → 感兴趣/不感兴趣 → 时间（贴右）
     const sourceRow = contentCol.querySelector("[data-entry-source-row]")!;
     expect(sourceRow.textContent).toContain("频道名");
     expect(sourceRow.querySelector("[data-entry-time]")?.textContent).toBe("2 天前");
-    // 缩略图（含时长角标）+ 标题 + 类型徽标 / 理由全部在内容列
-    const thumb = contentCol.querySelector<HTMLButtonElement>("button[aria-label]")!;
+    const badge = sourceRow.querySelector('[data-content-type-badge="video"]');
+    const chips = sourceRow.querySelector('[data-testid="entry-reason-chips"]');
+    const feedback = sourceRow.querySelector('[data-testid="entry-feedback-actions"]');
+    const time = sourceRow.querySelector("[data-entry-time]");
+    expect(badge).not.toBeNull();
+    expect(chips).not.toBeNull();
+    expect(feedback).not.toBeNull();
+    // 顺序：徽标 → 理由 → 反馈 → 时间
+    for (const [a, b] of [
+      [badge!, chips!],
+      [chips!, feedback!],
+      [feedback!, time!],
+    ] as const) {
+      expect(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    // 反馈按钮在顶行用紧凑档（size-5），不撑高 20px 行
+    expect(
+      sourceRow.querySelector<HTMLButtonElement>('[data-testid="entry-interested-button"]')!
+        .className,
+    ).toContain("size-5");
+    // 缩略图（含时长角标）+ 标题在内容列
+    const thumb = contentCol.querySelector<HTMLButtonElement>(
+      "button[data-long-press-root][aria-label]",
+    )!;
     expect(thumb.className).toContain("aspect-video");
     expect(thumb.textContent).toContain("2:05");
     expect(contentCol.textContent).toContain("一个视频标题");
-    expect(contentCol.querySelector('[data-content-type-badge="video"]')).not.toBeNull();
-    expect(contentCol.querySelector('[data-testid="entry-reason-chips"]')).not.toBeNull();
+    // 内容区不重复：顶行之外没有第二份类型徽标 / 理由 / 反馈
+    expect(contentCol.querySelectorAll('[data-content-type-badge="video"]')).toHaveLength(1);
+    expect(contentCol.querySelectorAll('[data-testid="entry-reason-chips"]')).toHaveLength(1);
+    expect(contentCol.querySelectorAll('[data-testid="entry-feedback-actions"]')).toHaveLength(1);
     expect(contentCol.textContent).not.toContain("·");
     unmount();
 

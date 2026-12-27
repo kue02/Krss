@@ -43,7 +43,7 @@ export function recommendEntryKind(feed?: Feed): Feed["type"] {
  * 推荐视图 · 单条混排卡片。
  *
  * 第二栏以社媒单列形态为底稿，每条按所属订阅类型渲染原生卡片：
- * - 社交 / 文章 → EntryListItem（社媒态 / 普通文章卡，自带理由标签与反馈按钮）
+ * - 社交 / 文章 → EntryListItem（社媒推荐态 / 文章卡，均为头像左列 + 统一顶行：订阅名 → 视图标签 → 理由 → 反馈 → 时间贴右）
  * - 图片 → 照片叠卡（原图比例、限宽限高居中、多图叠层与张数角标、点图开灯箱）
  * - 视频 → VideoCard（布局继承视频视图的网格 / 列表设置）
  * - 通知 → 复用通知视图原生卡片的 embedded 模式（原地展开完整 reader，不打开推荐详情栏）
@@ -86,6 +86,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
           autoTranslate={autoTranslate}
           targetLanguage={targetLanguage}
           social
+          avatarAside
           showContentTypeBadge
           fetchReadable={fetchReadable}
           autoExpandLong={socialExpandLong}

@@ -21,13 +21,7 @@ import {
   useImageFailed,
 } from "@/stores/image-dimensions-store";
 import { MachineTranslatedBadge } from "@/components/entry-list/machine-translated-badge";
-import {
-  EntryFeedbackButtons,
-  entryFeedbackHoverClass,
-} from "@/components/entry-list/EntryFeedbackButtons";
-import { EntryReasonChips } from "@/components/entry-list/EntryReasonChips";
 import { EntryBriefLine } from "@/components/entry-list/EntryBriefLine";
-import { ContentTypeBadge } from "@/components/ui/content-type-badge";
 import { EntryContextMenuContent } from "@/components/entry-list/EntryListItem";
 import {
   ContextMenu,
@@ -342,7 +336,7 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
             </div>
           </div>
 
-          {/* 图下说明：标题（+ 译文徽章）→ 一句话摘要 → 类型徽标 / 理由 / 反馈 */}
+          {/* 图下说明：标题（+ 译文徽章）→ 一句话摘要（类型标签 / 理由 / 反馈已统一收到顶行，此处不再重复） */}
           <div data-testid="recommend-picture-caption" className="mt-2">
             {displayTitle && (
               <div className="flex items-start gap-1.5">
@@ -365,14 +359,6 @@ export const RecommendedPictureCard = memo(function RecommendedPictureCard({
               </div>
             )}
             <EntryBriefLine entryId={entry.id} dimmed={entry.read} />
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              <ContentTypeBadge type={feed?.type ?? "picture"} />
-              <EntryReasonChips reasons={entry.reasons} />
-              <EntryFeedbackButtons
-                entry={entry}
-                className={cn("ml-auto", entryFeedbackHoverClass)}
-              />
-            </div>
           </div>
         </div>
       </R18Blur>

@@ -326,6 +326,7 @@ export const VideoCard = memo(function VideoCard({
             isUnread={!entry.read}
             onSelectFeedFromEntry={onSelectFeedFromEntry}
             timeLabel={publishedAt}
+            showContentTypeBadge={showContentTypeBadge}
             rootProps={{
               ...longPress.touchHandlers,
               "data-entry-card": "",
@@ -354,17 +355,6 @@ export const VideoCard = memo(function VideoCard({
               >
                 {titleRow}
                 <EntryBriefLine entryId={entry.id} dimmed={entry.read} />
-                {/* 视图标签 + 推荐理由标签 + 反馈按钮（底部一行，反馈贴右） */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {showContentTypeBadge && (
-                    <ContentTypeBadge type={feed?.type ?? "video"} />
-                  )}
-                  <EntryReasonChips reasons={entry.reasons} />
-                  <EntryFeedbackButtons
-                    entry={entry}
-                    className={cn("ml-auto", entryFeedbackHoverClass)}
-                  />
-                </div>
               </div>
             </R18Blur>
           </RecommendAvatarCard>

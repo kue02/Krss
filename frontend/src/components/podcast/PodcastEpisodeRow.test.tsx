@@ -156,7 +156,17 @@ describe("PodcastEpisodeRow · 透明悬浮与推荐视图标签/摘要", () => 
     expect(contentCol.querySelector("h3")?.textContent).toBe("一期播客");
     expect(contentCol.textContent).toContain("30:00");
     expect(contentCol.querySelector('[data-testid="podcast-transcript-badge"]')).not.toBeNull();
-    expect(contentCol.querySelector('[data-content-type-badge="podcast"]')).not.toBeNull();
+    // 类型徽标 / 理由 / 反馈已统一收到顶行（位于时间之前），内容区不再重复
+    const badge = sourceRow.querySelector('[data-content-type-badge="podcast"]');
+    const feedback = sourceRow.querySelector('[data-testid="entry-feedback-actions"]');
+    const time = sourceRow.querySelector("[data-entry-time]");
+    expect(badge).not.toBeNull();
+    expect(feedback).not.toBeNull();
+    expect(
+      feedback!.compareDocumentPosition(time!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(contentCol.querySelectorAll('[data-content-type-badge="podcast"]')).toHaveLength(1);
+    expect(contentCol.querySelectorAll('[data-testid="entry-feedback-actions"]')).toHaveLength(1);
     // 队列 + 播放钮（onPlay 传入时）落在内容列最右的按钮列里
     const buttons = contentCol.querySelectorAll("button");
     expect(buttons.length).toBeGreaterThanOrEqual(2);
