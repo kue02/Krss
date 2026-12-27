@@ -366,4 +366,55 @@ describe("VideoCard · 透明悬浮与推荐视图标签/摘要", () => {
       "这条视频讲清了核心结论",
     );
   });
+
+  it("推荐视图头像左列（avatarAside）：顶行=订阅名+日期，缩略图/标题/徽章都在头像右侧；原生视图不传时维持原样", () => {
+    const recFeed = { ...feed, type: "video" } as unknown as Feed;
+    const { container, unmount } = render(
+      <VideoCard
+        entry={makeEntry({
+          id: "aside-video",
+          publishedAt: "2026-12-16T00:00:00Z",
+          durationSeconds: 125,
+          reasons: [{ type: "interest", label: "符合画像", impact: "positive" }],
+        })}
+        feed={recFeed}
+        onOpen={() => undefined}
+        layout="list"
+        showContentTypeBadge
+        avatarAside
+        feedUnreadCount={5}
+      />,
+    );
+    const root = container.querySelector<HTMLElement>('[data-testid="video-card"]')!;
+    expect(root.className).toContain("flex-row");
+    expect(root.getAttribute("data-layout")).toBe("list");
+    const avatarCol = root.querySelector("[data-entry-avatar-col]")!;
+    const contentCol = root.querySelector("[data-entry-content-col]")!;
+    expect(avatarCol).not.toBeNull();
+    expect(contentCol).not.toBeNull();
+    expect(avatarCol.textContent ?? "").toBe("");
+    // 顶行：订阅名 + 日期（不再在缩略图旁重复源名 / 时间）
+    const sourceRow = contentCol.querySelector("[data-entry-source-row]")!;
+    expect(sourceRow.textContent).toContain("频道名");
+    expect(sourceRow.querySelector("[data-entry-time]")?.textContent).toBe("2 天前");
+    // 缩略图（含时长角标）+ 标题 + 类型徽标 / 理由全部在内容列
+    const thumb = contentCol.querySelector<HTMLButtonElement>("button[aria-label]")!;
+    expect(thumb.className).toContain("aspect-video");
+    expect(thumb.textContent).toContain("2:05");
+    expect(contentCol.textContent).toContain("一个视频标题");
+    expect(contentCol.querySelector('[data-content-type-badge="video"]')).not.toBeNull();
+    expect(contentCol.querySelector('[data-testid="entry-reason-chips"]')).not.toBeNull();
+    expect(contentCol.textContent).not.toContain("·");
+    unmount();
+
+    // 原生视频视图（不传 avatarAside）：无头像列，仍是原来的卡片壳
+    const native = render(
+      <VideoCard entry={makeEntry({})} feed={recFeed} onOpen={() => undefined} />,
+    );
+    expect(native.container.querySelector("[data-entry-avatar-col]")).toBeNull();
+    expect(native.container.querySelector("[data-entry-content-col]")).toBeNull();
+    expect(
+      native.container.querySelector<HTMLElement>('[data-testid="video-card"]')!.className,
+    ).toContain("rounded-xl");
+  });
 });

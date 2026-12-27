@@ -28,6 +28,7 @@ import {
 import { EntryReasonChips } from "@/components/entry-list/EntryReasonChips";
 import { EntryBriefLine } from "@/components/entry-list/EntryBriefLine";
 import { ContentTypeBadge } from "@/components/ui/content-type-badge";
+import { RecommendAvatarCard } from "@/components/recommend/RecommendAvatarCard";
 import { canHoverPreview, HOVER_DELAY_MS, startMutedPreview } from "./hover-preview";
 import { formatDuration } from "./video-duration";
 import type { Entry, Feed } from "@/types/api";
@@ -57,6 +58,13 @@ interface VideoCardProps {
   layout?: "grid" | "list";
   /** 推荐视图：在来源行前显示所属视图/类型标签（普通视频视图不显示） */
   showContentTypeBadge?: boolean;
+  /**
+   * 推荐视图混排：头像左列外壳（与推荐流文章卡 / 社媒卡同构——左列 20px 订阅图标，
+   * 右列顶行订阅名 + 日期，缩略图与文字全部排在头像右侧）。原生视频视图不传，保持原卡片形态。
+   */
+  avatarAside?: boolean;
+  /** 推荐视图头像未读数（「未读数」未读样式用） */
+  feedUnreadCount?: number;
 }
 
 /**
@@ -81,6 +89,8 @@ export const VideoCard = memo(function VideoCard({
   targetLanguage = "zh-CN",
   layout = "grid",
   showContentTypeBadge = false,
+  avatarAside = false,
+  feedUnreadCount,
 }: VideoCardProps) {
   const { t } = useTranslation();
   const isList = layout === "list";
@@ -204,6 +214,174 @@ export const VideoCard = memo(function VideoCard({
     [onOpen, entry.id, longPress],
   );
 
+  // 缩略图与标题行在两种卡片形态（原生 / 推荐视图头像左列）里共用同一份实现
+  const thumbnail = (
+    <button
+      type="button"
+      data-long-press-root
+      onClick={handleButtonOpen}
+      aria-label={displayTitle}
+      className={cn(
+        "relative block aspect-video overflow-hidden bg-muted text-left",
+        isList
+          ? "w-32 shrink-0 self-start rounded-lg sm:w-40"
+          : avatarAside
+            ? "w-full rounded-lg"
+            : "w-full",
+      )}
+    >
+      {previewing && directSrc ? (
+        <video
+          ref={videoRef}
+          className="size-full object-cover"
+          src={directSrc}
+          poster={authedThumbnail}
+          muted
+          loop
+          playsInline
+          autoPlay
+          preload="metadata"
+          data-testid="video-card-preview"
+        />
+      ) : authedThumbnail && !thumbError ? (
+        <img
+          src={authedThumbnail}
+          alt={entry.title ?? ""}
+          className="size-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+          loading="lazy"
+          onError={() => setThumbError(true)}
+        />
+      ) : (
+        <span className="flex size-full items-center justify-center text-muted-foreground/40">
+          <VideoIcon className="size-10" />
+        </span>
+      )}
+
+      {/* 播放键：直链非预览态 / iframe 源都显示（iframe 源悬停只微动效 + 播放键）。 */}
+      {!previewing && (
+        <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <span
+            className={cn(
+              "flex items-center justify-center rounded-full bg-black/45 text-white shadow-lg backdrop-blur-sm transition-transform duration-200 group-hover:scale-110",
+              isList ? "size-9" : "size-12",
+            )}
+          >
+            <Play
+              className={cn(
+                "ml-0.5 fill-white text-white",
+                isList ? "size-4" : "size-6",
+              )}
+            />
+          </span>
+        </span>
+      )}
+
+      {duration && (
+        <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1 py-0.5 text-[11px] font-medium leading-none tabular-nums text-white">
+          {duration}
+        </span>
+      )}
+    </button>
+  );
+
+  // 标题 + 机器翻译标记同一行：徽章 shrink-0，标题吃掉剩余宽度，长标题不挤掉徽章
+  const titleRow = (
+    <div className="flex items-start gap-1">
+      <button
+        type="button"
+        data-long-press-root
+        onClick={handleButtonOpen}
+        className={cn(
+          "line-clamp-2 min-w-0 flex-1 text-left text-foreground hover:text-primary",
+          avatarAside
+            ? "text-[14.5px] font-semibold leading-[1.42] tracking-[-0.008em] sm:text-[15px]"
+            : "text-sm font-medium leading-snug",
+        )}
+      >
+        {displayTitle}
+      </button>
+      {titleBadgeState && (
+        <MachineTranslatedBadge
+          state={titleBadgeState}
+          error={summaryStatus?.error}
+          service={summaryStatus?.service}
+          provider={summaryStatus?.provider}
+          model={summaryStatus?.model}
+          variant="summary"
+          className="mt-0.5"
+        />
+      )}
+    </div>
+  );
+
+  if (avatarAside) {
+    // 推荐视图混排：头像左列外壳；内容列内缩略图布局继续跟随视频视图设置（list 左图右文 / grid 大图在上）
+    return (
+      <ContextMenu>
+        <ContextMenuTrigger asChild disabled={isMobile}>
+          <RecommendAvatarCard
+            entry={entry}
+            feed={feed}
+            feedUnreadCount={feedUnreadCount}
+            isUnread={!entry.read}
+            onSelectFeedFromEntry={onSelectFeedFromEntry}
+            timeLabel={publishedAt}
+            rootProps={{
+              ...longPress.touchHandlers,
+              "data-entry-card": "",
+              "data-long-press-root": "",
+              "data-layout": layout,
+              "data-pull-row": "",
+              "data-testid": "video-card",
+              onClick: handleOpen,
+              onMouseEnter: handleEnter,
+              onMouseLeave: handleLeave,
+            }}
+          >
+            <R18Blur
+              active={r18}
+              className={cn(
+                "mt-1.5 flex",
+                isList ? "flex-row items-start gap-3" : "flex-col",
+              )}
+            >
+              {thumbnail}
+              <div
+                className={cn(
+                  "flex min-w-0 flex-1 flex-col gap-1",
+                  isList && "justify-center",
+                )}
+              >
+                {titleRow}
+                <EntryBriefLine entryId={entry.id} dimmed={entry.read} />
+                {/* 视图标签 + 推荐理由标签 + 反馈按钮（底部一行，反馈贴右） */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {showContentTypeBadge && (
+                    <ContentTypeBadge type={feed?.type ?? "video"} />
+                  )}
+                  <EntryReasonChips reasons={entry.reasons} />
+                  <EntryFeedbackButtons
+                    entry={entry}
+                    className={cn("ml-auto", entryFeedbackHoverClass)}
+                  />
+                </div>
+              </div>
+            </R18Blur>
+          </RecommendAvatarCard>
+        </ContextMenuTrigger>
+        <EntryContextMenuContent
+          entry={entry}
+          feed={feed}
+          feedActions={feedMenu}
+          feedFolders={feedMenuFolders}
+          onMarkAbove={
+            onMarkAboveEntry ? () => onMarkAboveEntry(entry.id) : undefined
+          }
+        />
+      </ContextMenu>
+    );
+  }
+
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild disabled={isMobile}>
@@ -230,70 +408,7 @@ export const VideoCard = memo(function VideoCard({
               isList ? "flex flex-1 flex-row gap-3" : "flex flex-1 flex-col",
             )}
           >
-          <button
-            type="button"
-            data-long-press-root
-            onClick={handleButtonOpen}
-            aria-label={displayTitle}
-            className={cn(
-              "relative block aspect-video overflow-hidden bg-muted text-left",
-              isList
-                ? "w-32 shrink-0 self-start rounded-lg sm:w-40"
-                : "w-full",
-            )}
-          >
-            {previewing && directSrc ? (
-              <video
-                ref={videoRef}
-                className="size-full object-cover"
-                src={directSrc}
-                poster={authedThumbnail}
-                muted
-                loop
-                playsInline
-                autoPlay
-                preload="metadata"
-                data-testid="video-card-preview"
-              />
-            ) : authedThumbnail && !thumbError ? (
-              <img
-                src={authedThumbnail}
-                alt={entry.title ?? ""}
-                className="size-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
-                loading="lazy"
-                onError={() => setThumbError(true)}
-              />
-            ) : (
-              <span className="flex size-full items-center justify-center text-muted-foreground/40">
-                <VideoIcon className="size-10" />
-              </span>
-            )}
-
-            {/* 播放键：直链非预览态 / iframe 源都显示（iframe 源悬停只微动效 + 播放键）。 */}
-            {!previewing && (
-              <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                <span
-                  className={cn(
-                    "flex items-center justify-center rounded-full bg-black/45 text-white shadow-lg backdrop-blur-sm transition-transform duration-200 group-hover:scale-110",
-                    isList ? "size-9" : "size-12",
-                  )}
-                >
-                  <Play
-                    className={cn(
-                      "ml-0.5 fill-white text-white",
-                      isList ? "size-4" : "size-6",
-                    )}
-                  />
-                </span>
-              </span>
-            )}
-
-            {duration && (
-              <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1 py-0.5 text-[11px] font-medium leading-none tabular-nums text-white">
-                {duration}
-              </span>
-            )}
-          </button>
+          {thumbnail}
 
           <div
             className={cn(
@@ -301,28 +416,7 @@ export const VideoCard = memo(function VideoCard({
               isList ? "min-w-0 justify-center" : "px-2.5 py-2",
             )}
           >
-            {/* 标题 + 机器翻译标记同一行：徽章 shrink-0，标题吃掉剩余宽度，长标题不挤掉徽章 */}
-            <div className="flex items-start gap-1">
-              <button
-                type="button"
-                data-long-press-root
-                onClick={handleButtonOpen}
-                className="line-clamp-2 min-w-0 flex-1 text-left text-sm font-medium leading-snug text-foreground hover:text-primary"
-              >
-                {displayTitle}
-              </button>
-              {titleBadgeState && (
-                <MachineTranslatedBadge
-                  state={titleBadgeState}
-                  error={summaryStatus?.error}
-                  service={summaryStatus?.service}
-                  provider={summaryStatus?.provider}
-                  model={summaryStatus?.model}
-                  variant="summary"
-                  className="mt-0.5"
-                />
-              )}
-            </div>
+            {titleRow}
 
             <div
               className={cn(

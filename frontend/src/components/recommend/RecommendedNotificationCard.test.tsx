@@ -15,6 +15,12 @@ const uiState = vi.hoisted(() => ({
 const entryListItemProps = vi.hoisted(
   () => [] as Array<{ avatarAside?: boolean; social?: boolean }>,
 );
+// 记录推荐流里其它类型卡片（视频 / 播客 / 图片）收到的 props，断言它们也走头像左列
+const otherCardProps = vi.hoisted(() => ({
+  video: [] as Array<{ avatarAside?: boolean; feedUnreadCount?: number }>,
+  podcast: [] as Array<{ avatarAside?: boolean; feedUnreadCount?: number }>,
+  picture: [] as Array<{ feedUnreadCount?: number }>,
+}));
 
 vi.mock("@/hooks/useEntries", () => ({
   useMarkAsRead: () => ({ mutate: markAsReadMutate }),
@@ -148,57 +154,62 @@ vi.mock("@/lib/auto-translate", () => ({
 
 // 边界测试（RecommendEntryCard）用的其它类型卡片桩，避免把视频 / 播客 / 图片依赖拉进来
 vi.mock("@/components/video/VideoCard", () => ({
-  VideoCard: ({
-    entry,
-    onOpen,
-  }: {
+  VideoCard: (props: {
     entry: { id: string };
     onOpen: (id: string) => void;
-  }) => (
-    <button
-      type="button"
-      data-testid="video-card-stub"
-      onClick={() => onOpen(entry.id)}
-    >
-      {entry.id}
-    </button>
-  ),
+    avatarAside?: boolean;
+    feedUnreadCount?: number;
+  }) => {
+    otherCardProps.video.push(props);
+    return (
+      <button
+        type="button"
+        data-testid="video-card-stub"
+        onClick={() => props.onOpen(props.entry.id)}
+      >
+        {props.entry.id}
+      </button>
+    );
+  },
 }));
 
 vi.mock("@/components/podcast/PodcastEpisodeRow", () => ({
-  PodcastEpisodeRow: ({
-    entry,
-    onOpen,
-  }: {
+  PodcastEpisodeRow: (props: {
     entry: { id: string };
     onOpen: (id: string) => void;
-  }) => (
-    <button
-      type="button"
-      data-testid="podcast-row-stub"
-      onClick={() => onOpen(entry.id)}
-    >
-      {entry.id}
-    </button>
-  ),
+    avatarAside?: boolean;
+    feedUnreadCount?: number;
+  }) => {
+    otherCardProps.podcast.push(props);
+    return (
+      <button
+        type="button"
+        data-testid="podcast-row-stub"
+        onClick={() => props.onOpen(props.entry.id)}
+      >
+        {props.entry.id}
+      </button>
+    );
+  },
 }));
 
 vi.mock("./RecommendedPictureCard", () => ({
-  RecommendedPictureCard: ({
-    entry,
-    onSelect,
-  }: {
+  RecommendedPictureCard: (props: {
     entry: { id: string };
     onSelect: (id: string) => void;
-  }) => (
-    <button
-      type="button"
-      data-testid="picture-card-stub"
-      onClick={() => onSelect(entry.id)}
-    >
-      {entry.id}
-    </button>
-  ),
+    feedUnreadCount?: number;
+  }) => {
+    otherCardProps.picture.push(props);
+    return (
+      <button
+        type="button"
+        data-testid="picture-card-stub"
+        onClick={() => props.onSelect(props.entry.id)}
+      >
+        {props.entry.id}
+      </button>
+    );
+  },
 }));
 
 import { RecommendedNotificationCard } from "./RecommendedNotificationCard";
@@ -400,10 +411,41 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
     expect(document.querySelector("[data-timeline-full='n1']")).toBeNull();
   });
 
-  it("embedded 单条显示精确时间 10:05，而不是整点桶 10:00", () => {
+  it("头像左列卡顶行写「日期 + 时刻」（12月24日 10:05），不是整点桶 10:00", () => {
     renderCard();
     const time = document.querySelector<HTMLElement>("[data-timeline-time]");
-    expect(time?.textContent).toBe("10:05");
+    expect(time?.textContent).toBe("12月24日 10:05");
+  });
+
+  it("头像左列外壳：顶行只留订阅名与时间，标题/摘要/展开/徽章都在头像右侧，头像下方不留内容", () => {
+    const restore = stubClippedBody();
+    try {
+      renderCard();
+      const card = document.querySelector<HTMLElement>("[data-entry-id='n1']")!;
+      expect(card.className).toContain("flex-row");
+      const avatarCol = card.querySelector("[data-entry-avatar-col]")!;
+      const contentCol = card.querySelector("[data-entry-content-col]")!;
+      expect(avatarCol).not.toBeNull();
+      expect(contentCol).not.toBeNull();
+      // 头像列无文字（未读指示器在 jsdom 里是空 span 桩）
+      expect(avatarCol.textContent ?? "").toBe("");
+      // 顶行：订阅名 + 日期时刻（时间基准仍走通知视图设置）
+      const sourceRow = contentCol.querySelector("[data-entry-source-row]")!;
+      expect(sourceRow.querySelector("[data-timeline-time]")?.textContent).toBe(
+        "12月24日 10:05",
+      );
+      expect(sourceRow.textContent).toContain("MrRSS");
+      expect(sourceRow.textContent).toContain("12月24日 10:05");
+      // 标题 + 展开控件都在内容列里；展开控件为文字型（推荐流专用），不是原生渐隐大箭头
+      expect(contentCol.textContent).toContain("MrRSS v1.4.6");
+      const expand = contentCol.querySelector<HTMLButtonElement>(
+        "[data-notification-expand='n1']",
+      )!;
+      expect(expand.getAttribute("data-notification-expand-variant")).toBe("aside");
+      expect(expand.textContent).toContain("timeline.expand");
+    } finally {
+      restore();
+    }
   });
 
   it("推荐流非通知条目仍把 onSelectEntry 交给原生卡片（打开右侧详情栏）", () => {
@@ -463,6 +505,46 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
     const socialProps = entryListItemProps.at(-1);
     expect(socialProps?.avatarAside).toBeUndefined();
     expect(socialProps?.social).toBe(true);
+  });
+
+  it("推荐视图的视频 / 播客 / 图片卡也走头像左列（avatarAside + 未读数透传）；社媒 / 文章卡不变", () => {
+    const renderWithClient = (entryId: string, type: Feed["type"]) =>
+      render(
+        <QueryClientProvider
+          client={
+            new QueryClient({
+              defaultOptions: {
+                queries: { retry: false },
+                mutations: { retry: false },
+              },
+            })
+          }
+        >
+          <RecommendEntryCard
+            entry={makeEntry({ id: entryId })}
+            feed={{ ...makeFeed(), type } as Feed}
+            isSelected={false}
+            onSelectEntry={vi.fn()}
+            feedUnreadCount={7}
+            autoTranslate={false}
+            targetLanguage="zh-CN"
+          />
+        </QueryClientProvider>,
+      );
+
+    renderWithClient("video-1", "video");
+    const videoProps = otherCardProps.video.at(-1);
+    expect(videoProps?.avatarAside).toBe(true);
+    expect(videoProps?.feedUnreadCount).toBe(7);
+
+    renderWithClient("podcast-1", "podcast");
+    const podcastProps = otherCardProps.podcast.at(-1);
+    expect(podcastProps?.avatarAside).toBe(true);
+    expect(podcastProps?.feedUnreadCount).toBe(7);
+
+    renderWithClient("picture-1", "picture");
+    const pictureProps = otherCardProps.picture.at(-1);
+    expect(pictureProps?.feedUnreadCount).toBe(7);
   });
 
   it("推荐流播客 / 图片条目也交给 onSelectEntry（打开右侧详情栏）", () => {
