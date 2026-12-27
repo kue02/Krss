@@ -419,6 +419,7 @@ export function VideoDetail({
             {isDirect && directSrc ? (
               <ArticleVideo
                 src={directSrc}
+                entryId={entry.id}
                 poster={authedThumbnail}
                 showSource={false}
                 wide={isWide}
@@ -458,6 +459,7 @@ export function VideoDetail({
             ) : isBilibili && biliPlayer === "native" && entry.url ? (
               <BiliNativePlayer
                 entryUrl={entry.url}
+                entryId={entry.id}
                 feedId={entry.feedId}
                 poster={authedThumbnail}
                 wide={isWide}

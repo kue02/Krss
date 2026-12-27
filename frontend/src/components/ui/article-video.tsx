@@ -21,6 +21,15 @@ import {
 } from "./entry-video-context";
 import { useEmbeddedVideoHost } from "@/components/video/use-embedded-video-host";
 import { useVideoPlayerStore, type VideoSourceKind } from "@/stores/video-player-store";
+import {
+  VideoStageSlot,
+  useVideoStageAvailable,
+  useVideoStageSlotApi,
+} from "@/components/video/video-stage";
+import {
+  getStageEntry,
+  useVideoStageStore,
+} from "@/components/video/video-stage-registry";
 import type { VideoQualityOption } from "./video-control-extras";
 
 /**
@@ -36,6 +45,10 @@ import type { VideoQualityOption } from "./video-control-extras";
  * - 播放器重依赖走 `React.lazy`，没视频的文章不进首屏 chunk。
  *
  * 播放器下面按 NextFlux 的做法挂一个居中的来源药丸（hostname + ↗），外链打开原视频。
+ *
+ * 无缝小窗（2026-12-27）：真正的播放器子树包在 `<VideoStageSlot>` 里交给全局
+ * `VideoStageProvider` 常驻渲染，详情 / 小窗切换只搬容器 DOM，不卸载 `<video>`、
+ * 不重设 src；孤立渲染（无舞台 / 单测）退回原来的内联渲染。
  */
 interface ArticleVideoProps extends React.VideoHTMLAttributes<HTMLVideoElement> {
   src?: string;
@@ -64,6 +77,12 @@ interface ArticleVideoProps extends React.VideoHTMLAttributes<HTMLVideoElement> 
   onUserTakeover?: () => void;
   /** 解析出可重载的媒体地址后回填 */
   onSourceResolved?: (src: string) => void;
+  /** 显式指定会话条目 id（视频详情页 VideoDetail 使用）；不传则取 EntryVideoContext 宿主条目。 */
+  entryId?: string;
+  /** 内部使用：外层（如 BiliNativePlayer）已经被舞台槽位托管时，内层不再另建槽位。 */
+  persist?: boolean;
+  /** 内部使用：所属舞台槽位 key（供内嵌宿主感知「宿主槽位是否还在场」）。 */
+  stageSlotKey?: string;
 }
 
 const LazyArticleVideoPlayer = lazy(() =>
@@ -86,7 +105,83 @@ function getHttpHostname(url: string | undefined): string | undefined {
   }
 }
 
-export function ArticleVideo({
+function collectSourceChildren(children: React.ReactNode) {
+  const list: { src: string; type?: string }[] = [];
+  Children.forEach(children, (child) => {
+    if (
+      isValidElement<{ src?: string; type?: string }>(child) &&
+      child.type === "source" &&
+      child.props.src
+    ) {
+      list.push({ src: child.props.src, type: child.props.type });
+    }
+  });
+  return list;
+}
+
+export function ArticleVideo(props: ArticleVideoProps) {
+  const articleUrl = useContext(ArticleLinkContext);
+  const host = useEntryVideoHost();
+  const stageAvailable = useVideoStageAvailable();
+  const {
+    src,
+    dash,
+    className,
+    persist = true,
+    entryId: entryIdProp,
+    stageSlotKey,
+  } = props;
+
+  const sourceChildren = useMemo(
+    () => collectSourceChildren(props.children),
+    [props.children],
+  );
+  const primarySrc = src || sourceChildren[0]?.src;
+  const entryId = entryIdProp ?? host?.entry.id ?? null;
+
+  const useStage =
+    stageAvailable && persist && Boolean(entryId) && Boolean(primarySrc);
+  if (!useStage || !entryId || !primarySrc) {
+    return (
+      <ArticleVideoBody
+        {...props}
+        host={host}
+        articleUrl={articleUrl}
+        stageSlotKey={stageSlotKey}
+      />
+    );
+  }
+
+  // 详情宿主（显式 entryId）与内嵌宿主分开建键：同一页面里同一视频既能被详情认领、
+  // 也能被正文内嵌恢复挂载认领；同一个键在恢复挂载时才能接回常驻播放器实例。
+  const role = entryIdProp ? "detail" : "embed";
+  const slotKey = `video:${role}:${entryId}:${dash ? "dash" : primarySrc}`;
+
+  return (
+    <VideoStageSlot
+      slotKey={slotKey}
+      entryId={entryId}
+      dataSlot="article-video"
+      className={cn("article-media-player not-prose my-4 w-full", className)}
+    >
+      <ArticleVideoBody
+        {...props}
+        host={host}
+        articleUrl={articleUrl}
+        stageSlotKey={slotKey}
+        embeddedInStage
+      />
+    </VideoStageSlot>
+  );
+}
+
+type ArticleVideoBodyProps = ArticleVideoProps & {
+  host: EntryVideoHost | null;
+  articleUrl: string | undefined;
+  embeddedInStage?: boolean;
+};
+
+function ArticleVideoBody({
   src,
   poster,
   referer,
@@ -104,6 +199,7 @@ export function ArticleVideo({
   dash,
   onUserTakeover,
   onSourceResolved,
+  entryId: entryIdProp,
   className,
   children,
   onTimeUpdate,
@@ -111,24 +207,20 @@ export function ArticleVideo({
   onPause,
   onEnded,
   onVolumeChange,
-}: ArticleVideoProps) {
-  const articleUrl = useContext(ArticleLinkContext);
+  onWaiting,
+  onPlaying,
+  host,
+  articleUrl,
+  embeddedInStage,
+  stageSlotKey,
+}: ArticleVideoBodyProps) {
   const { i18n } = useTranslation();
 
   // 有些源把地址写在 `<source src>` 里，`video[src]` 是空的：用第一个 source 当主地址。
-  const sourceChildren = useMemo(() => {
-    const list: { src: string; type?: string }[] = [];
-    Children.forEach(children, (child) => {
-      if (
-        isValidElement<{ src?: string; type?: string }>(child) &&
-        child.type === "source" &&
-        child.props.src
-      ) {
-        list.push({ src: child.props.src, type: child.props.type });
-      }
-    });
-    return list;
-  }, [children]);
+  const sourceChildren = useMemo(
+    () => collectSourceChildren(children),
+    [children],
+  );
 
   const primarySrc = src || sourceChildren[0]?.src;
 
@@ -155,10 +247,21 @@ export function ArticleVideo({
 
   // 非视频视图宿主（列表卡片 / 正文 / 社交 / 推荐 / 通知 / 收藏）：接入全局小窗 store。
   // 视频详情 VideoDetail 不提供宿主 Context，这里为 null，只做纯展示。
-  const host = useEntryVideoHost();
   const hostEntryId = host?.entry.id;
+  const entryId = entryIdProp ?? hostEntryId ?? null;
   const kind: VideoSourceKind = dash ? "bili-dash" : "direct";
   const containerRef = useRef<HTMLDivElement | null>(null);
+
+  // 宿主槽位是否仍在场（正文 / 列表内嵌被路由卸载时为 false）：
+  // 常驻舞台下组件本身不会随宿主卸载，靠这个信号触发 detachEmbed / 恢复时 attachEmbed。
+  const hostConnected = useVideoStageStore((s) => {
+    if (!stageSlotKey) return true;
+    const entry = s.entries.find((e) => e.key === stageSlotKey);
+    return entry ? Boolean(entry.homeSlot) : true;
+  });
+
+  const stageSlot = useVideoStageSlotApi();
+
   const hostBinding = useEmbeddedVideoHost({
     host,
     kind,
@@ -166,6 +269,7 @@ export function ArticleVideo({
     poster: proxiedPoster,
     referer,
     containerRef,
+    hostConnected,
   });
 
   // 最新闭包镜像：会话归属可能在 play 懒登记之后才翻转为 self，事件回调必须在发生时
@@ -179,12 +283,27 @@ export function ArticleVideo({
     bindingRef.current = hostBinding;
   });
 
+  // 会话归属实例标记：小窗按「active 且最近活跃」认领对应舞台条目。
+  const sessionEntryId = useVideoPlayerStore((s) => s.session?.entryId ?? null);
+  useEffect(() => {
+    if (!stageSlot) return;
+    stageSlot.setActive(Boolean(entryId && sessionEntryId === entryId));
+  }, [stageSlot, entryId, sessionEntryId]);
+
   // 事件发生时实时判定归属：只有当前条目就是全局会话归属方时，才把播放 / 进度 /
   // 音量等事件写进全局 store；同视图另一条视频挂载期间，不顶掉、不误报它的会话。
   const resolveOwner = (): string | null => {
     const current = hostRef.current;
     if (!current || !bindingRef.current.isSelf) return null;
     return current.entry.id;
+  };
+
+  // 当前实例是否正由小窗槽位接管（同一舞台条目被搬进了小窗画面）：
+  // 无缝舞台下这就是同一个小窗本身，播放 / 暂停都不能再按「内嵌 vs 小窗冲突」处理。
+  const isOwnedByMiniStage = (): boolean => {
+    if (!stageSlotKey) return false;
+    const entry = getStageEntry(stageSlotKey);
+    return entry?.ownerKind === "mini";
   };
 
   // 本次本地 `<video>` 起播是否与既有会话冲突：
@@ -199,7 +318,10 @@ export function ArticleVideo({
     const sessionEntryId = state.session?.entryId ?? null;
     if (!sessionEntryId) return { conflicting: false, entryId: current };
     if (sessionEntryId === current) {
-      return { conflicting: state.floating, entryId: current };
+      return {
+        conflicting: state.floating && !isOwnedByMiniStage(),
+        entryId: current,
+      };
     }
     const active =
       state.manual || state.playing || state.floating || state.detailOpen;
@@ -217,8 +339,8 @@ export function ArticleVideo({
 
   const handlePlay: ReactEventHandler<HTMLVideoElement> = (event) => {
     localPlayingRef.current = true;
-    const { conflicting, entryId } = conflictingSession();
-    if (conflicting && entryId) {
+    const { conflicting, entryId: conflictEntryId } = conflictingSession();
+    if (conflicting && conflictEntryId) {
       // 任何本地起播路径（点画面 click-to-toggle / 控制条播放钮 / 键盘激活）在冲突态都要
       // 先接管旧会话：同条目让位、异条目顶替并关闭旧小窗（manual=true），再按 store 实时
       // 归属补报 manual + playing。takeover 后 React 尚未重渲染，bindingRef.isSelf 可能
@@ -226,9 +348,9 @@ export function ArticleVideo({
       localManualRef.current = true;
       hostBinding.takeover();
       const after = useVideoPlayerStore.getState();
-      if (after.session?.entryId === entryId) {
-        useVideoPlayerStore.getState().markManual(entryId);
-        useVideoPlayerStore.getState().reportPlay(entryId);
+      if (after.session?.entryId === conflictEntryId) {
+        useVideoPlayerStore.getState().markManual(conflictEntryId);
+        useVideoPlayerStore.getState().reportPlay(conflictEntryId);
       }
       onPlay?.(event);
       return;
@@ -273,6 +395,29 @@ export function ArticleVideo({
     if (owner) useVideoPlayerStore.getState().reportEnded(owner);
     onEnded?.(event);
   };
+  // 缓冲态上报：详情宿主不传 onWaiting/onPlaying 回调，这里统一按归属写入 store
+  // （小窗共享同一实例后，缓冲旋转图标要继续准确）。
+  const reportBufferingFor = (buffering: boolean) => {
+    const owner = resolveOwner();
+    if (owner) {
+      useVideoPlayerStore.getState().reportBuffering(buffering, owner);
+      return;
+    }
+    if (!hostRef.current && entryId) {
+      const state = useVideoPlayerStore.getState();
+      if (state.session?.entryId === entryId) {
+        state.reportBuffering(buffering);
+      }
+    }
+  };
+  const handleWaiting: ReactEventHandler<HTMLVideoElement> = (event) => {
+    reportBufferingFor(true);
+    onWaiting?.(event);
+  };
+  const handlePlaying: ReactEventHandler<HTMLVideoElement> = (event) => {
+    reportBufferingFor(false);
+    onPlaying?.(event);
+  };
   const handleTakeover = () => {
     localManualRef.current = true;
     const owner = resolveOwner();
@@ -282,7 +427,8 @@ export function ArticleVideo({
     const yieldsToFloatingMini =
       owner !== null &&
       store.floating &&
-      store.session?.entryId === owner;
+      store.session?.entryId === owner &&
+      !isOwnedByMiniStage();
     if (owner && !yieldsToFloatingMini) {
       useVideoPlayerStore.getState().markManual(owner);
     } else if (hostRef.current) {
@@ -323,11 +469,12 @@ export function ArticleVideo({
   return (
     <div
       ref={containerRef}
-      data-slot="article-video"
-      className={cn(
-        "article-media-player not-prose my-4 w-full",
-        className,
-      )}
+      data-slot={embeddedInStage ? undefined : "article-video"}
+      className={
+        embeddedInStage
+          ? "article-media-player w-full"
+          : cn("article-media-player not-prose my-4 w-full", className)
+      }
     >
       <Suspense
         fallback={
@@ -350,6 +497,8 @@ export function ArticleVideo({
             onPause={handlePause}
             onEnded={handleEnded}
             onVolumeChange={handleVolumeChange}
+            onWaiting={handleWaiting}
+            onPlaying={handlePlaying}
             qualityOptions={qualityOptions}
             qualityValue={qualityValue}
             onSelectQuality={onSelectQuality}
@@ -372,7 +521,7 @@ export function ArticleVideo({
       </Suspense>
 
       {showSource && hostname && primarySrc && (
-        <div className="mt-2 flex justify-center">
+        <div data-article-video-source className="mt-2 flex justify-center">
           <a
             href={primarySrc}
             target="_blank"

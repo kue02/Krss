@@ -143,6 +143,46 @@ describe("ArticleVideo · Video.js 播放器（NextFlux 同款）", () => {
   );
 
   it(
+    "同一媒体实例切回详情：startTime 变化不再重新 seek，已在播时 autoPlay 不重启播放",
+    async () => {
+      const play = vi
+        .spyOn(HTMLMediaElement.prototype, "play")
+        .mockResolvedValue(undefined);
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+      const { container, rerender } = render(
+        <ArticleVideo src="https://example.com/v.mp4" startTime={12} />,
+      );
+      const video = await waitForVideo(container);
+      Object.defineProperty(video, "duration", { configurable: true, get: () => 120 });
+      act(() => {
+        video.dispatchEvent(new Event("loadedmetadata"));
+      });
+      expect(video.currentTime).toBeCloseTo(12, 1);
+
+      // 模拟无缝小窗切回：同一个 <video>（实例 / 媒体身份没变）正在 42s 处播放，
+      // 详情恢复挂载时传回新的 startTime 且要求 autoPlay。
+      Object.defineProperty(video, "readyState", { configurable: true, get: () => 4 });
+      Object.defineProperty(video, "paused", { configurable: true, get: () => false });
+      video.currentTime = 42;
+      const playCallsBefore = play.mock.calls.length;
+
+      rerender(
+        <ArticleVideo src="https://example.com/v.mp4" startTime={70} autoPlay />,
+      );
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+
+      // 不跳回旧续播点、也不改道去新 startTime：从 42s 原样继续
+      expect(video.currentTime).toBeCloseTo(42, 1);
+      // 已在播，不再重新调用 play()
+      expect(play.mock.calls.length).toBe(playCallsBefore);
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+
+  it(
     "fresh mount：无续播位置（startTime=0）且未要求自动起播时，挂载不自动播放",
     async () => {
       const play = vi

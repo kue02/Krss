@@ -8,14 +8,17 @@ import {
 } from "react";
 import type {
   KeyboardEvent as ReactKeyboardEvent,
+  MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
 import {
+  ArrowDownLeft,
+  ArrowDownRight,
+  ArrowUpLeft,
+  ArrowUpRight,
   Loader2,
-  MoveDiagonal,
-  MoveDiagonal2,
   Pause,
   Play,
   X,
@@ -38,6 +41,18 @@ import {
 } from "@/components/video/mini-video-size";
 import { useVideoPlayerStore } from "@/stores/video-player-store";
 import { usePodcastPlayerStore } from "@/stores/podcast-player-store";
+import { useFeedJumpBackStore } from "@/stores/feed-jump-back-store";
+import { FeedIcon } from "@/components/ui/feed-icon";
+import { apiUrl } from "@/lib/server-url";
+import {
+  claimMiniEntry,
+  getStageEntry,
+  hasConnectedHostSlot,
+  noteMiniStageRect,
+  pickMiniStageEntry,
+  releaseMiniEntry,
+  useVideoStageStore,
+} from "@/components/video/video-stage-registry";
 
 // DASH（B 站登录后 >720P）走 Video.js 官方 dash-video；懒加载，只有 DASH 会话才把 dash.js 打进 chunk。
 const LazyDashVideo = lazy(() =>
@@ -48,29 +63,30 @@ const LazyDashVideo = lazy(() =>
 
 type ResizeCorner = "tl" | "tr" | "bl" | "br";
 
+// 四角缩放手柄：箭头各自指向所在角（↖ ↗ ↙ ↘），方向一目了然、观感统一。
 const RESIZE_HANDLES: ReadonlyArray<{
   corner: ResizeCorner;
-  Icon: typeof MoveDiagonal;
+  Icon: typeof ArrowUpLeft;
   className: string;
 }> = [
   {
     corner: "tl",
-    Icon: MoveDiagonal2,
+    Icon: ArrowUpLeft,
     className: "-left-3 -top-3",
   },
   {
     corner: "tr",
-    Icon: MoveDiagonal,
+    Icon: ArrowUpRight,
     className: "-right-3 -top-3",
   },
   {
     corner: "bl",
-    Icon: MoveDiagonal,
+    Icon: ArrowDownLeft,
     className: "-left-3 -bottom-3",
   },
   {
     corner: "br",
-    Icon: MoveDiagonal2,
+    Icon: ArrowDownRight,
     className: "-right-3 -bottom-3",
   },
 ];
@@ -236,6 +252,36 @@ export function MiniVideoPlayer() {
   const resumeAt = session?.resumeAt ?? 0;
   const isDash = session?.kind === "bili-dash";
 
+  // 无缝小窗：若全局舞台里有该会话的常驻播放器实例（详情 / 正文内嵌被搬过来的同一份
+  // `<video>`），小窗画面槽位直接认领它，不再自己新建媒体元素重新加载。
+  const stageEntryKey = useVideoStageStore((s) =>
+    session && floating ? (pickMiniStageEntry(session.entryId, s.entries)?.key ?? null) : null,
+  );
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
+  // 认领失败（如孤立单测直接 seed 会话）时退回自建媒体元素的旧路径。
+  const usesStagePlayer = Boolean(stageEntryKey);
+
+  // 认领 / 归还常驻播放器容器：挂上时搬进画面槽位（带详情 → 小窗的 FLIP 滑动），
+  // 小窗关闭或卸载时停放到常驻停放层并触发回收（关闭小窗才真正释放）。
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!floating || !stageEntryKey || !surface) return;
+    claimMiniEntry(stageEntryKey, surface);
+    return () => {
+      releaseMiniEntry(stageEntryKey, surface);
+    };
+  }, [floating, stageEntryKey]);
+
+  // 拖动 / 缩放后同步小窗画面矩形：点回详情时 FLIP 从当前自定义位置滑回。
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!floating || !stageEntryKey || !surface) return;
+    noteMiniStageRect(stageEntryKey, surface);
+  }, [floating, stageEntryKey, width, placement]);
+
+  // 订阅源图标加载失败兜底：记录失败的那个图标路径，换会话 / 换图标自然重新尝试。
+  const [failedFeedIconPath, setFailedFeedIconPath] = useState<string | null>(null);
+
   // 事件回调（resize 监听等）里读取最新布局 / 障碍物状态用的镜像 ref（提交后同步，不在渲染中写 ref）。
   const latestRef = useRef({ width, placement, isMobile, hasPodcastBar });
   useEffect(() => {
@@ -294,7 +340,7 @@ export function MiniVideoPlayer() {
   const [dashUrl, setDashUrl] = useState<string | undefined>(undefined);
   const mpd = session?.mpd;
   useEffect(() => {
-    if (!isDash || !mpd) return;
+    if (usesStagePlayer || !isDash || !mpd) return;
     const xml = resolveMpdBaseUrls(mpd, window.location.origin);
     const url = URL.createObjectURL(
       new Blob([xml], { type: "application/dash+xml" }),
@@ -309,11 +355,11 @@ export function MiniVideoPlayer() {
         dashUrlRef.current = undefined;
       }
     };
-  }, [isDash, mpd, sessionId]);
+  }, [usesStagePlayer, isDash, mpd, sessionId]);
 
   // 小窗升起 / 切换会话：回到记录的续播位置并继续播放。
   useEffect(() => {
-    if (!floating || !sessionId) return;
+    if (usesStagePlayer || !floating || !sessionId) return;
     const video = videoRef.current;
     if (!video) return;
     const start = () => {
@@ -336,11 +382,12 @@ export function MiniVideoPlayer() {
     return () => {
       video.removeEventListener("loadedmetadata", start);
     };
-  }, [floating, sessionId, resumeAt, videoEl]);
+  }, [usesStagePlayer, floating, sessionId, resumeAt, videoEl]);
 
   // 继承详情播放器的静音态 / 音量：节点挂上或切换会话后应用一次；小窗自身改动由
   // onVolumeChange 回写 store，避免接管后音量 / 静音与详情不一致。
   useEffect(() => {
+    if (usesStagePlayer) return;
     const video = videoRef.current;
     if (!video) return;
     try {
@@ -349,7 +396,7 @@ export function MiniVideoPlayer() {
     } catch {
       // 元素状态暂不可写时静默忽略
     }
-  }, [videoEl, sessionId, muted, volume]);
+  }, [usesStagePlayer, videoEl, sessionId, muted, volume]);
 
   const openDetail = useCallback(() => {
     if (!session) return;
@@ -358,6 +405,11 @@ export function MiniVideoPlayer() {
     navigate(
       session.returnHref ?? `/all/${session.entryId}?type=video`,
     );
+    // 宿主槽位仍在场（正文内嵌被滚出 / 列表卡片未卸载）：同一路由点回不会重新挂载，
+    // 直接把小窗交回宿主槽位——容器从当前位置滑回正文，播放器实例不重载。
+    if (hasConnectedHostSlot(session.entryId)) {
+      useVideoPlayerStore.getState().handBackToHost(session.entryId);
+    }
   }, [navigate, session]);
 
   const suppressNextClick = useCallback(() => {
@@ -587,8 +639,18 @@ export function MiniVideoPlayer() {
     }
   };
 
+  /** 取当前受控的媒体元素：无缝舞台下是搬进小窗的常驻播放器里的那个 <video>。 */
+  const getSessionVideo = (): HTMLVideoElement | null => {
+    if (stageEntryKey) {
+      const entry = getStageEntry(stageEntryKey);
+      const video = entry?.container.querySelector("video");
+      if (video) return video;
+    }
+    return videoRef.current;
+  };
+
   const handleToggle = () => {
-    const video = videoRef.current;
+    const video = getSessionVideo();
     if (!video) return;
     if (video.paused) {
       const result = video.play();
@@ -599,7 +661,7 @@ export function MiniVideoPlayer() {
   };
 
   const handleSeek = (seconds: number) => {
-    const video = videoRef.current;
+    const video = getSessionVideo();
     if (!video) return;
     const target = Math.max(
       0,
@@ -611,6 +673,18 @@ export function MiniVideoPlayer() {
       return;
     }
     reportTimeUpdate(target, totalDuration, session.entryId);
+  };
+
+  const feedTitle = session.feedTitle;
+  const showFeedRow = Boolean(feedTitle || session.feedIconPath);
+  const feedJumpTitle = feedTitle
+    ? t("entry.view_feed", { name: feedTitle })
+    : undefined;
+  const handleFeedClick = (event: ReactMouseEvent) => {
+    event.stopPropagation();
+    event.preventDefault();
+    if (!session.feedId) return;
+    useFeedJumpBackStore.getState().jumpToFeed?.(session.feedId);
   };
 
   // 小窗就是当前浮起会话本身：上报时带上会话 entryId，与 store 的条目门控对齐。
@@ -691,9 +765,11 @@ export function MiniVideoPlayer() {
         <div className="overflow-hidden rounded-xl">
         {/* 画面区：纯 div（非 button），轻点回详情、拖动移动小窗；媒体元素与进度条都不在任何按钮内 */}
         <div
+          ref={surfaceRef}
           role="button"
           tabIndex={0}
           data-testid="mini-video-drag-surface"
+          data-video-stage-mini=""
           onClick={handleSurfaceClick}
           onKeyDown={handleOpenKeyDown}
           onPointerDown={beginDrag}
@@ -705,7 +781,7 @@ export function MiniVideoPlayer() {
             interacting === "drag" ? "cursor-grabbing" : "cursor-move",
           )}
         >
-          {isDash ? (
+          {usesStagePlayer ? null : isDash ? (
             <Suspense fallback={null}>
               <LazyDashVideo
                 ref={setVideoRef}
@@ -791,21 +867,47 @@ export function MiniVideoPlayer() {
             )}
           </Button>
 
-          {/* 标题行：独立的回详情按钮，键盘可达 */}
-          <button
-            type="button"
-            onClick={openDetail}
-            onKeyDown={handleOpenKeyDown}
-            title={t("video.mini_open_detail")}
-            className="flex min-w-0 flex-1 flex-col leading-tight text-left"
-          >
-            <span className="truncate text-xs font-medium text-foreground">
-              {session.title}
-            </span>
-            <span className="mt-0.5 truncate text-[10px] text-muted-foreground">
-              {session.feedTitle}
-            </span>
-          </button>
+          {/* 标题行：标题按钮回详情；来源行（图标 + 订阅名）点「前往订阅」，键盘可达 */}
+          <div className="flex min-w-0 flex-1 flex-col leading-tight text-left">
+            <button
+              type="button"
+              onClick={openDetail}
+              onKeyDown={handleOpenKeyDown}
+              title={t("video.mini_open_detail")}
+              className="min-w-0 text-left"
+            >
+              <span className="block truncate text-xs font-medium text-foreground">
+                {session.title}
+              </span>
+            </button>
+            {showFeedRow ? (
+              <button
+                type="button"
+                data-testid="mini-video-feed"
+                onClick={handleFeedClick}
+                onPointerDown={(event) => event.stopPropagation()}
+                title={feedJumpTitle}
+                aria-label={feedJumpTitle}
+                disabled={!session.feedId}
+                className="mt-0.5 flex min-w-0 cursor-pointer items-center gap-1 text-left text-[10px] text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default"
+              >
+                {session.feedIconPath && failedFeedIconPath !== session.feedIconPath ? (
+                  <img
+                    src={apiUrl(`/icons/${session.feedIconPath}`)}
+                    alt=""
+                    width={12}
+                    height={12}
+                    loading="lazy"
+                    className="size-3 shrink-0 rounded-[2px] object-contain"
+                    onError={() => setFailedFeedIconPath(session.feedIconPath ?? null)}
+                  />
+                ) : (
+                  <FeedIcon className="size-3 shrink-0 opacity-80" />
+                )}
+                <span className="truncate">{feedTitle}</span>
+              </button>
+            ) : null}
+          </div>
 
           <Button
             isIconOnly
