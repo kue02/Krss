@@ -90,6 +90,10 @@ var (
 	ErrPluginNoNetworkPermission       = errors.New("plugin has no network permission")
 	ErrPluginNetHostsRequired          = errors.New("plugin net hosts required")
 	ErrPluginNetBlocked                = errors.New("plugin net target blocked")
+	// ErrPluginNetHostQuota 该插件的用户显式放行主机已到上限（每插件 50 条）—— 409。
+	ErrPluginNetHostQuota = errors.New("plugin net user hosts quota exceeded")
+	// ErrPluginNetHostStoreUnavailable 该部署没接用户主机仓储（迁移 82 表）—— 500。
+	ErrPluginNetHostStoreUnavailable = errors.New("plugin net user hosts store is not available")
 	ErrPluginNetUnsupportedContentType = errors.New("unsupported content-type")
 	ErrPluginNetFetchFailed            = errors.New("plugin net fetch failed")
 	// 站点共享凭证（契约 v2，/api/plugins/:id/credentials）：

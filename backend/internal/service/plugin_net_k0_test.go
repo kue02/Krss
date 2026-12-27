@@ -89,7 +89,7 @@ func TestPluginNet_AuthorizerDeniesBeforeRequest(t *testing.T) {
 
 	r := newNetRegistryWithHosts(t, "probe", []string{plugin.PermissionNetwork}, true, []string{"127.0.0.1"})
 	var seenHost string
-	svc := newNetK0Service(t, r, service.WithPluginNetAuthorizer(func(_ context.Context, _ string, host string) error {
+	svc := newNetK0Service(t, r, service.WithPluginNetAuthorizer(func(_ context.Context, _ string, host, _ string) error {
 		seenHost = host
 		return service.ErrPluginHostNotGranted
 	}))
@@ -108,7 +108,7 @@ func TestPluginNet_AuthorizerDeniesBeforeRequest(t *testing.T) {
 func TestPluginNet_AuthorizerRunsBeforeSSRFCheck(t *testing.T) {
 	r := newNetRegistryWithHosts(t, "probe", []string{plugin.PermissionNetwork}, true, []string{"127.0.0.1"})
 	called := false
-	svc := service.NewPluginNetService(r, service.WithPluginNetAuthorizer(func(context.Context, string, string) error {
+	svc := service.NewPluginNetService(r, service.WithPluginNetAuthorizer(func(context.Context, string, string, string) error {
 		called = true
 		return nil
 	}))

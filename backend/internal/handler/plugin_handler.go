@@ -84,6 +84,10 @@ func (h *PluginHandler) RegisterRoutes(g *echo.Group) {
 	g.POST("/plugins/:id/net", h.PluginNet)
 	// K0 · F2 代抓审计（最近的记录，给插件页排障用）。
 	g.GET("/plugins/:id/net/audit", h.PluginNetAudit)
+	// 受控私网：用户显式新增的放行主机（完整 origin）。GET 读声明 + 用户主机；POST 新增；DELETE 删除。
+	g.GET("/plugins/:id/net/hosts", h.NetHosts)
+	g.POST("/plugins/:id/net/hosts", h.AddNetHost)
+	g.DELETE("/plugins/:id/net/hosts", h.RemoveNetHost)
 	// K0 · F3 声明 ≠ 授权：读 / 写某个插件的逐条授权；按能力 key 派发（注册表）。
 	g.GET("/plugins/:id/grants", h.GetPluginGrants)
 	g.PUT("/plugins/:id/grants", h.PutPluginGrants)
@@ -869,6 +873,104 @@ func (h *PluginHandler) PluginNetAudit(c echo.Context) error {
 		entries = []service.PluginNetAuditEntry{}
 	}
 	return c.JSON(http.StatusOK, pluginNetAuditResponse{Entries: entries})
+}
+
+// pluginNetHostsService 受控私网用户主机读写能力。类型断言取（同 PluginNet / PluginNetAudit），
+// 不往 PluginService 接口加方法，免得逼所有 mock 跟着改。
+type pluginNetHostsService interface {
+	NetHosts(ctx context.Context, pluginID string) (service.PluginNetHostsResult, error)
+	AddNetHost(ctx context.Context, pluginID, origin string) (service.PluginNetHostsResult, error)
+	RemoveNetHost(ctx context.Context, pluginID, origin string) (service.PluginNetHostsResult, error)
+}
+
+// pluginNetHostsRequest 新增用户主机的请求体：{origin}。
+type pluginNetHostsRequest struct {
+	Origin string `json:"origin"`
+}
+
+// normalizeNetHostsResult 把空切片归一成 []，保证响应里是 [] 而不是 null。
+func normalizeNetHostsResult(r service.PluginNetHostsResult) service.PluginNetHostsResult {
+	if r.DeclaredHosts == nil {
+		r.DeclaredHosts = []string{}
+	}
+	if r.UserHosts == nil {
+		r.UserHosts = []string{}
+	}
+	return r
+}
+
+// NetHosts godoc
+// @Summary 读取插件的网络放行主机（声明主机 + 用户显式主机）
+// @Description declaredHosts 来自 manifest.network.hosts；userHosts 是用户在插件页显式新增的完整 origin。
+// @Tags plugins
+// @Produce json
+// @Param id path string true "插件 id"
+// @Success 200 {object} service.PluginNetHostsResult
+// @Failure 404 {object} errorResponse
+// @Router /api/plugins/{id}/net/hosts [get]
+func (h *PluginHandler) NetHosts(c echo.Context) error {
+	svc, ok := h.service.(pluginNetHostsService)
+	if !ok {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin net hosts is not available"})
+	}
+	result, err := svc.NetHosts(c.Request().Context(), c.Param("id"))
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, normalizeNetHostsResult(result))
+}
+
+// AddNetHost godoc
+// @Summary 新增一条用户显式放行主机（受控私网）
+// @Description 仅 http/https 完整 origin；非 http/https、带 userinfo/通配符/路径/查询串一律 400；每插件上限 50 条（409）。
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param id path string true "插件 id"
+// @Param body body pluginNetHostsRequest true "{origin}"
+// @Success 200 {object} service.PluginNetHostsResult
+// @Failure 400 {object} errorResponse "origin 不合法 / 插件未声明 network 权限"
+// @Failure 404 {object} errorResponse
+// @Failure 409 {object} errorResponse "用户主机已到上限"
+// @Router /api/plugins/{id}/net/hosts [post]
+func (h *PluginHandler) AddNetHost(c echo.Context) error {
+	svc, ok := h.service.(pluginNetHostsService)
+	if !ok {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin net hosts is not available"})
+	}
+	var req pluginNetHostsRequest
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
+	}
+	result, err := svc.AddNetHost(c.Request().Context(), c.Param("id"), strings.TrimSpace(req.Origin))
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, normalizeNetHostsResult(result))
+}
+
+// RemoveNetHost godoc
+// @Summary 删除一条用户显式放行主机（受控私网）
+// @Description origin 经 URL 编码在查询串里；不存在视为幂等成功。
+// @Tags plugins
+// @Produce json
+// @Param id path string true "插件 id"
+// @Param origin query string true "要删除的完整 origin（URL 编码）"
+// @Success 200 {object} service.PluginNetHostsResult
+// @Failure 400 {object} errorResponse "origin 不合法"
+// @Failure 404 {object} errorResponse
+// @Router /api/plugins/{id}/net/hosts [delete]
+func (h *PluginHandler) RemoveNetHost(c echo.Context) error {
+	svc, ok := h.service.(pluginNetHostsService)
+	if !ok {
+		return c.JSON(http.StatusServiceUnavailable, errorResponse{Error: "plugin net hosts is not available"})
+	}
+	origin := strings.TrimSpace(c.QueryParam("origin"))
+	result, err := svc.RemoveNetHost(c.Request().Context(), c.Param("id"), origin)
+	if err != nil {
+		return writeServiceError(c, err)
+	}
+	return c.JSON(http.StatusOK, normalizeNetHostsResult(result))
 }
 
 // pluginGrantsService 授权与能力（K0 · F3）。类型断言取，不往 PluginService 接口加方法。

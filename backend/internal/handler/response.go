@@ -140,6 +140,10 @@ func writeServiceError(c echo.Context, err error) error {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "plugin has not declared network hosts"})
 	case errors.Is(err, service.ErrPluginNetBlocked):
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "blocked target address"})
+	case errors.Is(err, service.ErrPluginNetHostQuota):
+		return c.JSON(http.StatusConflict, errorResponse{Error: "plugin net user hosts quota exceeded"})
+	case errors.Is(err, service.ErrPluginNetHostStoreUnavailable):
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "plugin net user hosts store unavailable"})
 	case errors.Is(err, service.ErrPluginNetUnsupportedContentType):
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "unsupported content-type"})
 	case errors.Is(err, service.ErrPluginNetFetchFailed):

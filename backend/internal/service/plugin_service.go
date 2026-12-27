@@ -112,6 +112,9 @@ type pluginService struct {
 	sitesProvider func() SiteCredentialService
 	// grants 插件授权（K0 · F3，迁移 51 的 plugin_grants 表）。nil = 退回「声明即放行」的旧行为。
 	grants repository.PluginGrantRepository
+	// netHosts 插件用户显式放行主机（迁移 82 的 plugin_net_user_hosts 表）。
+	// nil = 该部署没接这块（读写回 ErrPluginNetHostStoreUnavailable）。
+	netHosts repository.PluginNetHostRepository
 	// tasks 异步任务调度器（P4-3）。nil = 该部署不接任务存储。
 	tasks *TaskManager
 	// providers Provider 注册表宿主侧（P4-4）。nil = 只读清单、不落选择。
@@ -247,7 +250,11 @@ func (s *pluginService) PluginNet(ctx context.Context, pluginID string, req Plug
 
 // newPluginNetService 代抓服务的统一构造（构造函数与懒建走同一份配置）。
 func (s *pluginService) newPluginNetService() *PluginNetService {
-	netOpts := []PluginNetOption{WithPluginNetAuthorizer(s.authorizePluginNet)}
+	netOpts := []PluginNetOption{
+		WithPluginNetAuthorizer(s.authorizePluginNet),
+		WithPluginNetUserHostsProvider(s.listUserHostsForNet),
+		WithPluginNetPermissionProbe(s.permissionGranted),
+	}
 	if s.netClientFactory != nil {
 		netOpts = append(netOpts, WithPluginNetClientFactory(s.netClientFactory))
 	}
@@ -264,6 +271,86 @@ func (s *pluginService) PluginCredentials(ctx context.Context, pluginID string) 
 		return nil, err
 	}
 	return s.siteCredentialValues(ctx, meta)
+}
+
+// PluginNetHostsResult 插件网络代抓的主机允许集：声明主机（manifest 后缀）+ 用户显式主机（完整 origin）。
+type PluginNetHostsResult struct {
+	DeclaredHosts []string `json:"declaredHosts"`
+	UserHosts     []string `json:"userHosts"`
+}
+
+// NetHosts 返回某插件的声明主机与用户显式放行主机（GET /api/plugins/:id/net/hosts）。
+// 仓储未接时用户主机返回空列表（读路径不 500）。
+func (s *pluginService) NetHosts(ctx context.Context, pluginID string) (PluginNetHostsResult, error) {
+	meta, err := s.pluginMeta(ctx, pluginID)
+	if err != nil {
+		return PluginNetHostsResult{}, err
+	}
+	result := PluginNetHostsResult{DeclaredHosts: plugin.NormalizeHosts(netDeclaredHosts(meta))}
+	if s.netHosts != nil {
+		hosts, err := s.netHosts.List(ctx, pluginID)
+		if err != nil {
+			return PluginNetHostsResult{}, err
+		}
+		result.UserHosts = hosts
+	}
+	return result, nil
+}
+
+// AddNetHost 给插件新增一条用户显式放行 origin（受控私网）。
+// 插件不存在 / 未声明 network 权限 → 400；origin 非法 → 400；到上限 50 → 409。
+func (s *pluginService) AddNetHost(ctx context.Context, pluginID, rawOrigin string) (PluginNetHostsResult, error) {
+	meta, err := s.pluginMeta(ctx, pluginID)
+	if err != nil {
+		return PluginNetHostsResult{}, err
+	}
+	if !plugin.DeclaresPermission(meta, plugin.PermissionNetwork) {
+		return PluginNetHostsResult{}, ErrInvalid
+	}
+	origin, err := NormalizePluginNetOrigin(rawOrigin)
+	if err != nil {
+		return PluginNetHostsResult{}, err
+	}
+	if s.netHosts == nil {
+		return PluginNetHostsResult{}, ErrPluginNetHostStoreUnavailable
+	}
+	count, err := s.netHosts.Count(ctx, pluginID)
+	if err != nil {
+		return PluginNetHostsResult{}, err
+	}
+	if count >= repository.MaxPluginNetUserHosts {
+		return PluginNetHostsResult{}, ErrPluginNetHostQuota
+	}
+	if err := s.netHosts.Add(ctx, pluginID, origin); err != nil {
+		return PluginNetHostsResult{}, err
+	}
+	return s.NetHosts(ctx, pluginID)
+}
+
+// RemoveNetHost 删除一条用户显式放行 origin；不存在视为幂等成功（返回最新允许集）。
+func (s *pluginService) RemoveNetHost(ctx context.Context, pluginID, rawOrigin string) (PluginNetHostsResult, error) {
+	if _, err := s.pluginMeta(ctx, pluginID); err != nil {
+		return PluginNetHostsResult{}, err
+	}
+	origin, err := NormalizePluginNetOrigin(rawOrigin)
+	if err != nil {
+		return PluginNetHostsResult{}, err
+	}
+	if s.netHosts == nil {
+		return PluginNetHostsResult{}, ErrPluginNetHostStoreUnavailable
+	}
+	if err := s.netHosts.Remove(ctx, pluginID, origin); err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return PluginNetHostsResult{}, err
+	}
+	return s.NetHosts(ctx, pluginID)
+}
+
+// netDeclaredHosts 取 manifest 声明的 network.hosts 原始切片（未归一化，交给 NormalizeHosts）。
+func netDeclaredHosts(meta plugin.Meta) []string {
+	if meta.Network == nil {
+		return nil
+	}
+	return meta.Network.Hosts
 }
 
 // PutPluginCredentials 写一个站点凭证，仅限该插件 manifest.credentialSites 声明过的站点；
@@ -659,6 +746,12 @@ func (s *pluginService) Uninstall(ctx context.Context, id string) ([]plugin.Cata
 	// ③' 清该插件的全部授权行（K0 · F3）：卸载后不留任何「已授权」残留。
 	if s.grants != nil {
 		if _, err := s.grants.DeleteAll(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	// ③'' 清该插件的用户显式放行主机（迁移 82）：卸载后不留受控私网放行残留。
+	if s.netHosts != nil {
+		if _, err := s.netHosts.DeleteAll(ctx, id); err != nil {
 			return nil, err
 		}
 	}
