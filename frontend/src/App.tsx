@@ -41,6 +41,8 @@ import { PodcastList, PodcastDetail, MiniPodcastPlayer } from "@/components/podc
 import { RecommendedDetail } from "@/components/recommend/RecommendedDetail";
 import { MobileTabBar } from "@/components/mobile/MobileTabBar";
 import { MobileEntryContentSwitch } from "@/components/mobile/MobileEntryContentSwitch";
+import { MobileEntryPager } from "@/components/mobile/MobileEntryPager";
+import { applyMobileSwipeBackVisual } from "@/components/mobile/mobile-swipe-back-visual";
 import {
   applyMobileTabTap,
   getMobileListScrollTop,
@@ -841,11 +843,40 @@ function AuthenticatedApp() {
     [selectedEntryId],
   );
 
+  const mobileDetailSectionRef = useRef<HTMLElement | null>(null);
+  /** 清理自定义左滑返回加在详情 section 上的跟手 inline 样式 */
+  const resetMobileSwipeBackVisual = useCallback(() => {
+    applyMobileSwipeBackVisual(mobileDetailSectionRef.current, null);
+  }, []);
+
   // 应用内返回按钮：标记为「滑出」再走 showList（客户端导航，保留滑出动画）。
   const handleMobileBack = useCallback(() => {
+    resetMobileSwipeBackVisual();
     closeIntentRef.current = "slide";
     showList();
-  }, [showList]);
+  }, [showList, resetMobileSwipeBackVisual]);
+
+  // 左 15% 区右滑跟手返回：由 pager 驱动详情 section 的 translateX，露出下方的列表页；
+  // 样式写入/清空复用 applyMobileSwipeBackVisual（单测覆盖）并同步到当前 section。
+  const handleMobileSwipeBackDragOffset = useCallback(
+    (offset: number | null, durationMs = 0) => {
+      applyMobileSwipeBackVisual(
+        mobileDetailSectionRef.current,
+        offset,
+        durationMs,
+      );
+    },
+    [],
+  );
+
+  // 自定义左 15% 滑动返回：pager 先播 220ms 跟手收尾（拖到屏外），落点后再走
+  // instant 关闭（不播 App 的 300ms 滑出），避免和主树原生返回观感不一致；
+  // 顶部返回箭头仍走 handleMobileBack 保留滑出动画。
+  const handleMobileSwipeBack = useCallback(() => {
+    resetMobileSwipeBackVisual();
+    closeIntentRef.current = "instant";
+    showList();
+  }, [showList, resetMobileSwipeBackVisual]);
 
   // 用 ref 记住上一次的 mobileView，判断「这一帧是不是正在关闭」。
   // 用 useLayoutEffect 在绘制前回写，避免快速 open→close 时读到旧值而误判。
@@ -887,8 +918,9 @@ function AuthenticatedApp() {
   );
 
   const mobileEntryContent = retainedDetailEntryId ? (
-    <MobileEntryContentSwitch entryId={retainedDetailEntryId}>
-      {contentType === "recommended" ? (
+    contentType === "recommended" ? (
+      // 推荐详情（视频/播客混排）保持原切换层，不接入左右滑动 pager
+      <MobileEntryContentSwitch entryId={retainedDetailEntryId}>
         <RecommendedDetail
           key={retainedDetailEntryId}
           entryId={retainedDetailEntryId}
@@ -901,23 +933,33 @@ function AuthenticatedApp() {
           tocPinned={tocPinned}
           onTocChange={handleTocChange}
         />
-      ) : (
-        <Suspense fallback={<EntryContentFallback />}>
-          <LazyEntryContent
-            key={retainedDetailEntryId}
-            entryId={retainedDetailEntryId}
-            contentType={contentType}
-            isMobile
-            tocSide={tocSide}
-            tocDefaultExpanded={tocDefaultExpanded}
-            tocOffsetY={tocOffsetY}
-            tocPinned={tocPinned}
-            onTocChange={handleTocChange}
-            onBack={handleMobileBack}
-          />
-        </Suspense>
-      )}
-    </MobileEntryContentSwitch>
+      </MobileEntryContentSwitch>
+    ) : (
+      // 普通详情（文章 / 通知 / 社交等）：左右滑动 1:1 跟手切换上下篇
+      <MobileEntryPager
+        entryId={retainedDetailEntryId}
+        active={mobileView === "detail"}
+        onBack={handleMobileSwipeBack}
+        onBackDragOffset={handleMobileSwipeBackDragOffset}
+        renderEntry={(id, { pageActive, arrivedBySwitch }) => (
+          <Suspense fallback={<EntryContentFallback />}>
+            <LazyEntryContent
+              entryId={id}
+              contentType={contentType}
+              isMobile
+              pageActive={pageActive}
+              arrivedBySwitch={arrivedBySwitch}
+              tocSide={tocSide}
+              tocDefaultExpanded={tocDefaultExpanded}
+              tocOffsetY={tocOffsetY}
+              tocPinned={tocPinned}
+              onTocChange={handleTocChange}
+              onBack={handleMobileBack}
+            />
+          </Suspense>
+        )}
+      />
+    )
   ) : (
     <EntryContentPlaceholder message={t("entry.select_article")} />
   );
@@ -1411,6 +1453,7 @@ function AuthenticatedApp() {
               超高 section 的底边，沉到 home indicator 之下（桌面 F12 display-mode:browser 用 dvh
               所以正常）。用 100dvh 让包含块等于可视底，两者都回到安全区之上。 */}
           <section
+            ref={mobileDetailSectionRef}
             className={cn(
               "mobile-detail-page fixed inset-0 z-30 h-[100dvh] overflow-hidden bg-background",
               isDetailInstantClose || mobileDetailNoMotion
