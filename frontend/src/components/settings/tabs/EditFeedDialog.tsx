@@ -57,6 +57,8 @@ export function EditFeedDialog({
   onOpenChange,
 }: EditFeedDialogProps) {
   const { t } = useTranslation();
+  // 同步源插件托管的订阅：URL 由同步源维护，前端锁成只读（总计划 §2.3）。
+  const isPluginSource = feed?.sourceType === "plugin";
   const [title, setTitle] = useState("");
   const [summaryPromptReminder, setSummaryPromptReminder] = useState("");
   const [url, setUrl] = useState("");
@@ -382,33 +384,41 @@ export function EditFeedDialog({
                   <Copy className="size-4" />
                 </button>
               )}
-              {/* 「修改」与「复制」并排、同款方形图标按钮：点它切换地址可编辑 */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (urlEditing) {
-                    // 退出编辑：把输入框复位回已保存的地址
-                    setUrl(feed?.url ?? "");
-                    setUrlEditing(false);
-                  } else {
-                    setUrlEditing(true);
-                  }
-                }}
-                title={urlEditing ? t("feeds.url_edit_cancel") : t("feeds.url_edit")}
-                aria-label={urlEditing ? t("feeds.url_edit_cancel") : t("feeds.url_edit")}
-                className={cn(
-                  "flex size-9 shrink-0 items-center justify-center rounded-[var(--radius)]",
-                  "border border-border bg-background text-muted-foreground",
-                  "transition-colors hover:bg-secondary hover:text-foreground",
-                )}
-              >
-                {urlEditing ? <X className="size-4" /> : <Pencil className="size-4" />}
-              </button>
+              {/* 「修改」与「复制」并排、同款方形图标按钮：点它切换地址可编辑；同步源订阅锁只读 */}
+              {!isPluginSource && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (urlEditing) {
+                      // 退出编辑：把输入框复位回已保存的地址
+                      setUrl(feed?.url ?? "");
+                      setUrlEditing(false);
+                    } else {
+                      setUrlEditing(true);
+                    }
+                  }}
+                  title={urlEditing ? t("feeds.url_edit_cancel") : t("feeds.url_edit")}
+                  aria-label={urlEditing ? t("feeds.url_edit_cancel") : t("feeds.url_edit")}
+                  className={cn(
+                    "flex size-9 shrink-0 items-center justify-center rounded-[var(--radius)]",
+                    "border border-border bg-background text-muted-foreground",
+                    "transition-colors hover:bg-secondary hover:text-foreground",
+                  )}
+                >
+                  {urlEditing ? <X className="size-4" /> : <Pencil className="size-4" />}
+                </button>
+              )}
             </div>
-            {urlEditing && (
+            {isPluginSource ? (
               <p className="text-xs text-muted-foreground">
-                {t("feeds.url_change_hint")}
+                {t("feeds.sync_source_managed_hint")}
               </p>
+            ) : (
+              urlEditing && (
+                <p className="text-xs text-muted-foreground">
+                  {t("feeds.url_change_hint")}
+                </p>
+              )
             )}
           </div>
           {/* 16-14：MCP 订阅的取数配置入口（连接/工具 + 编辑按钮，进向导编辑模式） */}

@@ -9,6 +9,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { FeedContextMenuItems } from "./FeedContextMenuItems";
 import { queryClient } from "@/lib/queryClient";
 import { useFilterEditorStore } from "@/stores/filter-editor-store";
@@ -42,12 +43,13 @@ const feed: Feed = {
   updatedAt: "2024-01-01T00:00:00.000Z",
 };
 
-function renderMenu(feedOverride: Feed = feed) {
+function renderMenu(feedOverride: Feed = feed, onDelete?: (feedId: string) => void) {
   // 插槽里要调插件动作（useInvokePluginAction → useQueryClient），线上有 Provider，
   // 这里补上同一个 queryClient 单例，测试走的仍是线上结构
   return render(
     <QueryClientProvider client={queryClient}>
-      <ContextMenu>
+      <TooltipProvider>
+        <ContextMenu>
         <ContextMenuTrigger>
           <span>trigger</span>
         </ContextMenuTrigger>
@@ -58,12 +60,13 @@ function renderMenu(feedOverride: Feed = feed) {
             label={feedOverride.title}
             onRefresh={vi.fn()}
             onEdit={vi.fn()}
-            onDelete={vi.fn()}
+            onDelete={onDelete ?? vi.fn()}
             onMoveToFolder={vi.fn()}
             onChangeType={vi.fn()}
           />
         </ContextMenuContent>
-      </ContextMenu>
+        </ContextMenu>
+      </TooltipProvider>
     </QueryClientProvider>,
   );
 }
@@ -139,6 +142,21 @@ describe("FeedContextMenuItems（卡 B：第一栏与第二栏共用的订阅组
     expect(items.indexOf("automation.rule_from_feed")).toBeLessThan(
       items.indexOf("actions.unsubscribe"),
     );
+  });
+
+  it("同步源订阅：删除项禁用，点击不触发删除", () => {
+    queryClient.setQueryData(["feeds"], [feed]);
+    const onDelete = vi.fn();
+    renderMenu({ ...feed, sourceType: "plugin" }, onDelete);
+
+    fireEvent.contextMenu(screen.getByText("trigger"));
+
+    const deleteItem = screen
+      .getByText("actions.unsubscribe")
+      .closest("[data-disabled]");
+    expect(deleteItem).toBeTruthy();
+    fireEvent.click(deleteItem!);
+    expect(onDelete).not.toHaveBeenCalled();
   });
 
   it("「为此订阅新建规则」按该订阅打开规则编辑器", () => {

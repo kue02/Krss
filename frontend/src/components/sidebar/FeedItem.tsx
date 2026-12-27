@@ -22,7 +22,7 @@ import { resolveFeedSiteUrl } from "@/lib/feed-site";
 import { describeRefreshError } from "@/lib/refresh-error";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import { feedItemStyles, sidebarItemIconStyles, feedIconImageStyles } from "./styles";
-import type { ContentType, Folder } from "@/types/api";
+import type { ContentType, Feed, Folder } from "@/types/api";
 import { useSidebarDndOptional } from "./sidebar-dnd";
 
 interface FeedItemProps {
@@ -49,6 +49,8 @@ interface FeedItemProps {
   /** 拖拽用：所属文件夹 id（顶层为 undefined）与内容类型 */
   folderId?: string;
   contentType?: ContentType;
+  /** 取数方式；`plugin` = 同步源插件托管，行内标「同步源」且只读 */
+  sourceType?: Feed["sourceType"];
   /** 推荐视图第一栏：行尾显示所属视图/类型标签（订阅来自各视图，避免看不出归属） */
   showTypeBadge?: boolean;
   onRefresh?: (feedId: string) => void;
@@ -108,6 +110,7 @@ export function FeedItem({
   folders = [],
   folderId,
   contentType,
+  sourceType,
   showTypeBadge = false,
   onRefresh,
   onEdit,
@@ -133,6 +136,7 @@ export function FeedItem({
     }
   }, [feedAppearance, siteUrlResolved]);
   const hasError = !!errorMessage;
+  const isPluginSource = sourceType === "plugin";
   // 51 批 2：RSSHub 失败分类的错误串翻译成人话（其余原样）
   const errorTooltip = useMemo(
     () => describeRefreshError(errorMessage, t),
@@ -205,9 +209,19 @@ export function FeedItem({
                 悬浮变色、点击直接开主页，点它不要连带选中这个订阅（stopPropagation） */}
             {asListBoxItem ? (
               <span className="flex min-w-0 flex-col items-start">
-                <Label className="max-w-full truncate text-[0.8125rem] leading-4 font-medium">
-                  {name}
-                </Label>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Label className="max-w-full truncate text-[0.8125rem] leading-4 font-medium">
+                    {name}
+                  </Label>
+                  {isPluginSource && (
+                    <span
+                      data-slot="sync-source-badge"
+                      className="shrink-0 rounded-full bg-secondary/70 px-1.5 py-0.5 text-[0.625rem] font-medium leading-none text-muted-foreground"
+                    >
+                      {t("feeds.sync_source_badge")}
+                    </span>
+                  )}
+                </span>
                 {siteHost && (
                   <Description className="max-w-full truncate text-[0.7rem]">
                     <a
@@ -227,7 +241,17 @@ export function FeedItem({
                 )}
               </span>
             ) : (
-              <span className="min-w-0 truncate">{name}</span>
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="min-w-0 truncate">{name}</span>
+                {isPluginSource && (
+                  <span
+                    data-slot="sync-source-badge"
+                    className="shrink-0 rounded-full bg-secondary/70 px-1.5 py-0.5 text-[0.625rem] font-medium leading-none text-muted-foreground"
+                  >
+                    {t("feeds.sync_source_badge")}
+                  </span>
+                )}
+              </span>
             )}
             {!asListBoxItem && siteHost && (
               <a
@@ -285,6 +309,7 @@ export function FeedItem({
             url: feedUrl ?? "",
             siteUrl,
             type: "article",
+            sourceType,
             createdAt: "",
             updatedAt: "",
           }}

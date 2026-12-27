@@ -638,3 +638,94 @@ export function selectProvider(
     { method: "PUT", body: JSON.stringify({ pluginId, id }) },
   );
 }
+
+// ---- 同步源状态（总计划 §2.3 / §2.4） ----
+
+/** `GET /api/sync-source/status` 的回包（后端 nil 安全，缺省给空串 / false）。 */
+export interface SyncSourceStatus {
+  configured: boolean;
+  pluginId: string;
+  providerId: string;
+  label: string;
+  enabled: boolean;
+  /** 未配置 / 未启用 / 未授权时后端给出的明确原因；为空 = 无问题 */
+  reason: string;
+  syncing: boolean;
+  lastSyncAt: string;
+  lastAttemptAt: string;
+  lastError: string;
+  lastWarning: string;
+  pendingChanges: number;
+}
+
+/** 拉取当前生效同步源的状态（未配置也回 200 结构，前端据此给引导）。 */
+export function fetchSyncSourceStatus(): Promise<SyncSourceStatus> {
+  return request<SyncSourceStatus>("/api/sync-source/status").then((data) => ({
+    configured: Boolean(data?.configured),
+    pluginId: data?.pluginId ?? "",
+    providerId: data?.providerId ?? "",
+    label: data?.label ?? "",
+    enabled: Boolean(data?.enabled),
+    reason: data?.reason ?? "",
+    syncing: Boolean(data?.syncing),
+    lastSyncAt: data?.lastSyncAt ?? "",
+    lastAttemptAt: data?.lastAttemptAt ?? "",
+    lastError: data?.lastError ?? "",
+    lastWarning: data?.lastWarning ?? "",
+    pendingChanges: Number(data?.pendingChanges ?? 0),
+  }));
+}
+
+/** 手动触发一轮同步；已在跑时后端回 `{ started: false }`，前端提示正在同步。 */
+export function triggerSyncSourceSync(): Promise<{ started: boolean }> {
+  return request<{ started: boolean }>("/api/sync-source/sync", {
+    method: "POST",
+  }).then((data) => ({ started: Boolean(data?.started) }));
+}
+
+// ---- 插件网络自定义主机（总计划 §2.5） ----
+
+/** `GET /api/plugins/:id/net/hosts` 的回包：声明主机 + 用户显式授权的精确 origin。 */
+export interface PluginNetHosts {
+  declaredHosts: string[];
+  userHosts: string[];
+}
+
+function normalizeNetHosts(
+  data: Partial<PluginNetHosts> | null | undefined,
+): PluginNetHosts {
+  return {
+    declaredHosts: data?.declaredHosts ?? [],
+    userHosts: data?.userHosts ?? [],
+  };
+}
+
+/** 读取某插件的出网主机授权（声明 + 用户自定义 origin）。 */
+export function fetchPluginNetHosts(id: string): Promise<PluginNetHosts> {
+  return request<PluginNetHosts>(
+    `/api/plugins/${encodeURIComponent(id)}/net/hosts`,
+  ).then(normalizeNetHosts);
+}
+
+/** 新增一条用户显式授权的精确 origin；校验失败后端 400。 */
+export function addPluginNetHost(
+  id: string,
+  origin: string,
+): Promise<PluginNetHosts> {
+  return request<PluginNetHosts>(
+    `/api/plugins/${encodeURIComponent(id)}/net/hosts`,
+    { method: "POST", body: JSON.stringify({ origin }) },
+  ).then(normalizeNetHosts);
+}
+
+/** 删除一条用户自定义 origin；`?origin=` 走 URL 编码。 */
+export function removePluginNetHost(
+  id: string,
+  origin: string,
+): Promise<PluginNetHosts> {
+  const query = new URLSearchParams({ origin }).toString();
+  return request<PluginNetHosts>(
+    `/api/plugins/${encodeURIComponent(id)}/net/hosts?${query}`,
+    { method: "DELETE" },
+  ).then(normalizeNetHosts);
+}

@@ -8,6 +8,11 @@ import {
   ContextMenuSubContent,
   ContextMenuSubTrigger,
 } from "@/components/ui/context-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { BoltIcon } from "@/components/ui/icons";
 import { CONTENT_TYPE_ORDER, contentTypeMeta } from "@/lib/content-type-meta";
 import { FeedAvatar } from "@/components/ui/feed-avatar";
@@ -70,6 +75,8 @@ export function FeedContextMenuItems({
   onChangeType,
 }: FeedContextMenuItemsProps) {
   const { t } = useTranslation();
+  // 同步源插件托管的订阅：只读，删除 / 改 URL 都回到同步源里管理（总计划 §2.3）。
+  const isPluginSource = feed.sourceType === "plugin";
   // 「前往主站 / 复制主站地址」用：优先订阅元数据，其次从 RSSHub 路由反解；都没有就藏起这两项
   const siteUrlResolved = useMemo(
     () => resolveFeedSiteUrl({ siteUrl: feed.siteUrl, url: feed.url }),
@@ -198,13 +205,32 @@ export function FeedContextMenuItems({
         <>
           {/* 删除是破坏性操作：单独一组，避免误点 */}
           <ContextMenuSeparator />
-          <ContextMenuItem
-            className="text-destructive focus:text-destructive"
-            onClick={() => onDelete(feed.id)}
-          >
-            <Trash2 className="size-4 shrink-0" />
-            {t("actions.unsubscribe")}
-          </ContextMenuItem>
+          {isPluginSource ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span tabIndex={0} className="flex min-h-9 items-center gap-3">
+                  <ContextMenuItem
+                    disabled
+                    className="text-destructive focus:text-destructive"
+                  >
+                    <Trash2 className="size-4 shrink-0" />
+                    {t("actions.unsubscribe")}
+                  </ContextMenuItem>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>
+                {t("feeds.sync_source_managed_hint")}
+              </TooltipContent>
+            </Tooltip>
+          ) : (
+            <ContextMenuItem
+              className="text-destructive focus:text-destructive"
+              onClick={() => onDelete(feed.id)}
+            >
+              <Trash2 className="size-4 shrink-0" />
+              {t("actions.unsubscribe")}
+            </ContextMenuItem>
+          )}
         </>
       )}
       {/* 56-13：插件往订阅右键菜单里加的项（这个挂点没有贡献就不占位）。

@@ -175,6 +175,7 @@ describe("resolveMatchedFeeds", () => {
         title: "本地标题",
         url: "https://a/feed",
         type: "article",
+        sourceType: "plugin",
         createdAt: "2026-11-23T00:00:00Z",
         updatedAt: "2026-11-23T00:00:00Z",
       },
@@ -192,6 +193,7 @@ describe("resolveMatchedFeeds", () => {
       name: "本地标题",
       feedUrl: "https://a/feed",
       contentType: "article",
+      sourceType: "plugin",
       count: 5,
     });
     expect(resolved[1]).toMatchObject({ feedId: "2", name: "仅后端", count: 0 });

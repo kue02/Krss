@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { ProvidersSection } from "./ProvidersSection";
 import type { PluginProvider } from "./types";
@@ -6,6 +6,7 @@ import type { PluginProvider } from "./types";
 const mocks = vi.hoisted(() => ({
   fetchProviders: vi.fn(),
   selectProvider: vi.fn(),
+  fetchSyncSourceStatus: vi.fn(),
   showToast: vi.fn(),
 }));
 
@@ -17,6 +18,7 @@ vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
   fetchProviders: mocks.fetchProviders,
   selectProvider: mocks.selectProvider,
+  fetchSyncSourceStatus: mocks.fetchSyncSourceStatus,
 }));
 
 function provider(over: Partial<PluginProvider>): PluginProvider {
@@ -34,6 +36,23 @@ function provider(over: Partial<PluginProvider>): PluginProvider {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+});
+
+beforeEach(() => {
+  mocks.fetchSyncSourceStatus.mockResolvedValue({
+    configured: false,
+    pluginId: "",
+    providerId: "",
+    label: "",
+    enabled: false,
+    reason: "",
+    syncing: false,
+    lastSyncAt: "",
+    lastAttemptAt: "",
+    lastError: "",
+    lastWarning: "",
+    pendingChanges: 0,
+  });
 });
 
 describe("ProvidersSection", () => {

@@ -4,6 +4,10 @@ import { Select } from "@/components/ui/select";
 import { showToast } from "@/stores/toast-store";
 import { fetchProviders, selectProvider } from "./api";
 import type { PluginProvider } from "./types";
+import { SyncSourceStatusPanel } from "./SyncSourceStatusPanel";
+
+/** 同步源 Provider 的 kind 约定值（总计划 §2.1）。 */
+const SYNC_SOURCE_KIND = "sync.source";
 
 /**
  * Provider 选择区（P4-4，已安装插件页全局区）。
@@ -45,13 +49,21 @@ export function ProvidersSection() {
     return [...map.entries()];
   }, [providers]);
 
+  // kind 友好名：约定值翻人话，未知 kind 原样回退。
+  const kindLabel = (kind: string) =>
+    kind === SYNC_SOURCE_KIND ? t("plugins.kind_sync_source") : kind;
+
+
   if (failed || !loaded) return null;
 
   if (providers.length === 0) {
     return (
-      <p data-slot="providers-empty" className="px-1.5 py-2 text-xs text-muted-foreground">
-        {t("plugins.providers_empty")}
-      </p>
+      <div className="space-y-3 px-1.5 py-2">
+        <p data-slot="providers-empty" className="text-xs text-muted-foreground">
+          {t("plugins.providers_empty")}
+        </p>
+        <SyncSourceStatusPanel />
+      </div>
     );
   }
 
@@ -85,7 +97,9 @@ export function ProvidersSection() {
         }));
         return (
           <div key={kind} className="flex items-center gap-3">
-            <span className="w-28 shrink-0 text-xs text-foreground">{kind}</span>
+            <span className="w-28 shrink-0 text-xs text-foreground">
+              {kindLabel(kind)}
+            </span>
             <Select
               ariaLabel={kind}
               className="max-w-sm"
@@ -98,6 +112,7 @@ export function ProvidersSection() {
           </div>
         );
       })}
+      <SyncSourceStatusPanel />
     </div>
   );
 }

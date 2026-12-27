@@ -1397,6 +1397,7 @@ function SidebarImpl({
                       folders={folders}
                       folderId={feed.folderId}
                       contentType={feed.type}
+                      sourceType={feed.sourceType}
                       onEdit={handleEditFeed}
                       onDelete={handleDeleteFeed}
                       onMoveToFolder={handleMoveToFolder}
@@ -1423,6 +1424,7 @@ function SidebarImpl({
                     folders={folders}
                     folderId={feed.folderId}
                     contentType={feed.type}
+                    sourceType={feed.sourceType}
                     onEdit={handleEditFeed}
                     onDelete={handleDeleteFeed}
                     onMoveToFolder={handleMoveToFolder}
@@ -1689,6 +1691,7 @@ function FolderNode({
               folders={folders}
               folderId={feed.folderId}
               contentType={feed.type}
+              sourceType={feed.sourceType}
               onEdit={handleEditFeed}
               onDelete={handleDeleteFeed}
               onMoveToFolder={handleMoveToFolder}
@@ -1715,6 +1718,7 @@ function FolderNode({
             folders={folders}
             folderId={feed.folderId}
             contentType={feed.type}
+            sourceType={feed.sourceType}
             onEdit={handleEditFeed}
             onDelete={handleDeleteFeed}
             onMoveToFolder={handleMoveToFolder}
