@@ -20,7 +20,7 @@ import type { ProxyDomainMemoryItem } from "@/types/api";
 import { cn } from "@/lib/utils";
 import { showToast } from "@/stores/toast-store";
 import { Button, Input } from "@heroui/react";
-import { ChevronRight, Globe, Network, ShieldCheck } from "lucide-react";
+import { ChevronRight, Globe, Network, Server, ShieldCheck } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -414,6 +414,9 @@ export function NetworkSettings() {
             onClick={() => setConfigExpanded((v) => !v)}
             className="flex min-w-0 flex-1 items-center gap-2 text-left"
           >
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-[var(--radius)] bg-primary/10 text-primary">
+              <Server className="size-4" aria-hidden="true" />
+            </span>
             <ChevronRight
               aria-hidden="true"
               className={cn(
