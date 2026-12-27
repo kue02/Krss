@@ -100,7 +100,7 @@
 - 匹配规则：目标 host 等于后缀，或以 `"." + 后缀` 结尾（`bilibili.com` 覆盖 `api.bilibili.com`）。不接受通配符；`*.bilibili.com`、`.bilibili.com` 会被归一化成 `bilibili.com`。
 - **空 / 缺省 = 不允许代抓**：`POST /api/plugins/<id>/net` 直接返回 `plugin_net_hosts_required`。宿主不再按插件 id 内置任何白名单，插件要代抓就必须自己声明。
 - 每一次重定向都按同一份 `hosts` 重新校验；跳到未声明的主机一律拒绝。
-- 私网 / 回环地址始终拦截，与 `hosts` 无关。
+- 私网 / 回环 / 链路本地 / ULA 地址默认拦截；云元数据地址（`169.254.169.254` / `169.254.170.2` / `fd00:ec2::254`）永远拦截。受控私网目标（自建实例）只能由本机用户在插件页通过 `/api/plugins/:id/net/hosts` 显式新增完整 origin 放行，与 `hosts` 声明是两套允许集；详见 [security.md](security.md) §4 受控私网信任模型。
 
 `network.requestHeaders` 声明代抓请求允许附带的附加请求头名（数组，小写，如 `["x-zse-96"]`）：
 

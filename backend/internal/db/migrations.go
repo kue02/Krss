@@ -1456,6 +1456,24 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create plugin_sync_outbox index: %w", err)
 	}
 
+	// Migration 82: 插件网络代抓的「用户显式放行主机」（受控私网）。
+	// manifest.network.hosts 是插件声明的主机后缀；这张表存用户在插件页显式新增的完整 origin
+	// （scheme://host[:port]），仅用于放行解析到 loopback / 私网 / 链路本地 / ULA 的目标；
+	// 云元数据地址永远不在放行范围内。卸载插件时按 plugin_id 级联清理。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS plugin_net_user_hosts (
+			plugin_id  TEXT NOT NULL,
+			origin     TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			PRIMARY KEY (plugin_id, origin)
+		)
+	`); err != nil {
+		return fmt.Errorf("create plugin_net_user_hosts table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_plugin_net_user_hosts_plugin ON plugin_net_user_hosts(plugin_id)`); err != nil {
+		return fmt.Errorf("create plugin_net_user_hosts index: %w", err)
+	}
+
 	return nil
 }
 

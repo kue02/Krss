@@ -141,6 +141,8 @@ func main() {
 	// K0 · F3 声明 ≠ 授权：逐条授权存在 plugin_grants（迁移 51）。接上之后
 	// 「老库首次跑 K0 播种一次、新装插件默认全关」才生效。
 	pluginGrantRepo := repository.NewPluginGrantRepository(dbConn)
+	// 受控私网：用户显式新增放行主机存在 plugin_net_user_hosts（迁移 82）。
+	pluginNetHostRepo := repository.NewPluginNetHostRepository(dbConn)
 	// 规则引擎：抓取入库之后跑，只改条目上的标记（muted / read / starred / auto-translate）。
 	// 本项目有两条入库路径（新订阅首次抓取、刷新），两条都要过规则，所以先建它再注入。
 	// AI 与 webhook 是 P2/P3 动作的依赖：AI 供「AI 条件」与「自然语言建规则」，
@@ -265,6 +267,8 @@ func main() {
 		service.WithPluginDataRepo(pluginDataRepo),
 		// K0 · F3 声明 ≠ 授权：能力词与出网域名逐条授权（plugin_grants，迁移 51）。
 		service.WithPluginGrantRepo(pluginGrantRepo),
+		// 受控私网：用户显式放行主机（plugin_net_user_hosts，迁移 82）。
+		service.WithPluginNetHostRepo(pluginNetHostRepo),
 		// P4-3 异步任务调度器；P4-4 Provider 注册表；P4-5 流水线编排器。
 		service.WithTaskManager(taskManager),
 		service.WithProviderService(providerService),

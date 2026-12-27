@@ -2650,6 +2650,144 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/plugins/{id}/net/hosts": {
+            "get": {
+                "description": "declaredHosts 来自 manifest.network.hosts；userHosts 是用户在插件页显式新增的完整 origin。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "读取插件的网络放行主机（声明主机 + 用户显式主机）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件 id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.PluginNetHostsResult"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "仅 http/https 完整 origin；非 http/https、带 userinfo/通配符/路径/查询串一律 400；每插件上限 50 条（409）。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "新增一条用户显式放行主机（受控私网）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件 id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "{origin}",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.pluginNetHostsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.PluginNetHostsResult"
+                        }
+                    },
+                    "400": {
+                        "description": "origin 不合法 / 插件未声明 network 权限",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "用户主机已到上限",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "description": "origin 经 URL 编码在查询串里；不存在视为幂等成功。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "plugins"
+                ],
+                "summary": "删除一条用户显式放行主机（受控私网）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "插件 id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "要删除的完整 origin（URL 编码）",
+                        "name": "origin",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.PluginNetHostsResult"
+                        }
+                    },
+                    "400": {
+                        "description": "origin 不合法",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/plugins/{id}/settings": {
             "get": {
                 "produces": [
@@ -9979,6 +10117,14 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.pluginNetHostsRequest": {
+            "type": "object",
+            "properties": {
+                "origin": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_handler.pluginOriginalSiteMatchResponse": {
             "type": "object",
             "properties": {
@@ -11915,6 +12061,27 @@ const docTemplate = `{
                 },
                 "time": {
                     "type": "string"
+                },
+                "viaUserHost": {
+                    "description": "ViaUserHost 本次放行是否走「用户显式新增的主机」（受控私网）；审计据此区分声明主机与用户主机。",
+                    "type": "boolean"
+                }
+            }
+        },
+        "krss_backend_internal_service.PluginNetHostsResult": {
+            "type": "object",
+            "properties": {
+                "declaredHosts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "userHosts": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },

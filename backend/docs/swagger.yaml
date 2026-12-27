@@ -1645,6 +1645,11 @@ definitions:
           $ref: '#/definitions/krss_backend_internal_service.PluginNetAuditEntry'
         type: array
     type: object
+  internal_handler.pluginNetHostsRequest:
+    properties:
+      origin:
+        type: string
+    type: object
   internal_handler.pluginOriginalSiteMatchResponse:
     properties:
       matched:
@@ -2947,6 +2952,20 @@ definitions:
         type: integer
       time:
         type: string
+      viaUserHost:
+        description: ViaUserHost 本次放行是否走「用户显式新增的主机」（受控私网）；审计据此区分声明主机与用户主机。
+        type: boolean
+    type: object
+  krss_backend_internal_service.PluginNetHostsResult:
+    properties:
+      declaredHosts:
+        items:
+          type: string
+        type: array
+      userHosts:
+        items:
+          type: string
+        type: array
     type: object
   krss_backend_internal_service.PluginNetRequest:
     properties:
@@ -5916,6 +5935,100 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.errorResponse'
       summary: 某个插件最近的代抓审计记录
+      tags:
+      - plugins
+  /api/plugins/{id}/net/hosts:
+    delete:
+      description: origin 经 URL 编码在查询串里；不存在视为幂等成功。
+      parameters:
+      - description: 插件 id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 要删除的完整 origin（URL 编码）
+        in: query
+        name: origin
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.PluginNetHostsResult'
+        "400":
+          description: origin 不合法
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 删除一条用户显式放行主机（受控私网）
+      tags:
+      - plugins
+    get:
+      description: declaredHosts 来自 manifest.network.hosts；userHosts 是用户在插件页显式新增的完整
+        origin。
+      parameters:
+      - description: 插件 id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.PluginNetHostsResult'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 读取插件的网络放行主机（声明主机 + 用户显式主机）
+      tags:
+      - plugins
+    post:
+      consumes:
+      - application/json
+      description: 仅 http/https 完整 origin；非 http/https、带 userinfo/通配符/路径/查询串一律 400；每插件上限
+        50 条（409）。
+      parameters:
+      - description: 插件 id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: '{origin}'
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/internal_handler.pluginNetHostsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.PluginNetHostsResult'
+        "400":
+          description: origin 不合法 / 插件未声明 network 权限
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "409":
+          description: 用户主机已到上限
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 新增一条用户显式放行主机（受控私网）
       tags:
       - plugins
   /api/plugins/{id}/settings:
