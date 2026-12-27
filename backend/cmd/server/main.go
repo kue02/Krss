@@ -175,6 +175,8 @@ func main() {
 	pipelineRunner := service.NewPipelineRunner(pluginRegistry)
 	// P4-3 异步任务调度器 + P4-4 Provider 注册表宿主侧。
 	taskManager := service.NewTaskManager(pluginRegistry, pluginTaskRepo)
+	// §2.6 周期任务调度器：按插件自报 TaskSchedule 自动提交后台任务。
+	taskScheduler := service.NewPluginTaskScheduler(pluginRegistry, taskManager, pluginTaskRepo)
 	providerService := service.NewProviderService(pluginRegistry, settingsRepo)
 	feedService := service.NewFeedService(feedRepo, folderRepo, entryRepo, iconService, settingsService, clientFactory, anubisSolver, filterService, mcpService).
 		WithQualityAutoScorer(qualityAutoScorer).
@@ -290,6 +292,8 @@ func main() {
 	}
 	// P4-3：宿主重启后，上一进程残留的 queued/running 任务按孤儿收口（标记 failed）。
 	taskManager.RecoverOrphans(context.Background())
+	// §2.6：周期任务调度器随宿主启动，ctx 退出时 Stop 收尾。
+	taskScheduler.Start()
 	// 旧内置插件已迁到官方外部市场：升级用户原来启用的插件，在后台从市场补装成外部插件。
 	// 失败只记日志（离线 / 未发布时不影响启动），下次启动会再试。
 	if migrator, ok := pluginService.(interface {
@@ -385,6 +389,7 @@ func main() {
 		pluginWatchCancel()
 		pluginHost.Stop()
 		// P4-3：等在跑的后台任务收尾（关闭 base ctx，worker 随超时/取消退出）。
+		taskScheduler.Stop()
 		taskManager.Stop()
 		cancelBackfill()
 		if waiter, ok := favoriteService.(interface{ WaitAutoBackfill() }); ok {

@@ -240,8 +240,8 @@ type metaResponse struct {
 	CapabilityKeys []string `json:"capabilityKeys,omitempty"`
 	// Providers 插件声明的 Provider（P4-4）。
 	Providers []ProviderDescriptor `json:"providers,omitempty"`
-	// TaskHandlers 异步任务处理器清单（P4-3）。
-	TaskHandlers []idOnly `json:"taskHandlers,omitempty"`
+	// TaskHandlers 异步任务处理器清单（P4-3；§2.6 起条目可带 schedule）。
+	TaskHandlers []TaskHandlerMeta `json:"taskHandlers,omitempty"`
 	// PipelineStages 流水线阶段清单（P4-5）。
 	PipelineStages []remoteStage `json:"pipelineStages,omitempty"`
 	// I18n 插件自报的字典（K0 · F1）；宿主 manifest 里有则以 manifest 为准。

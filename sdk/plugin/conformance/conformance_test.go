@@ -118,6 +118,50 @@ func goodI18n() map[string]map[string]string {
 
 func boolPtr(value bool) *bool { return &value }
 
+// confTaskHandler 契约测试用的任务处理器。
+type confTaskHandler struct {
+	id       string
+	schedule *plugin.TaskSchedule
+}
+
+func (h *confTaskHandler) HandlerID() string { return h.id }
+
+func (h *confTaskHandler) TaskSchedule() *plugin.TaskSchedule { return h.schedule }
+
+func (h *confTaskHandler) Run(_ context.Context, _ plugin.TaskRequest) (plugin.TaskResult, error) {
+	return plugin.TaskResult{}, nil
+}
+
+type confTaskFixture struct {
+	*fixture
+	handlers []plugin.TaskHandler
+}
+
+func (p *confTaskFixture) TaskHandlers() []plugin.TaskHandler { return p.handlers }
+
+func TestRun_周期任务间隔过短要报(t *testing.T) {
+	p := &confTaskFixture{
+		fixture: goodFixture(),
+		handlers: []plugin.TaskHandler{
+			&confTaskHandler{id: "cron", schedule: &plugin.TaskSchedule{IntervalSeconds: 30}},
+		},
+	}
+	report := conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+	require.False(t, report.OK())
+	require.Contains(t, report.Error(), "周期间隔")
+}
+
+func TestRun_周期任务间隔达标通过(t *testing.T) {
+	p := &confTaskFixture{
+		fixture: goodFixture(),
+		handlers: []plugin.TaskHandler{
+			&confTaskHandler{id: "cron", schedule: &plugin.TaskSchedule{IntervalSeconds: 60, RunOnStart: true}},
+		},
+	}
+	report := conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+	require.True(t, report.OK(), "%s", report.Error())
+}
+
 // TestPermissionTable_词与说明一一对应 权限词表的单一出处（sdk/plugin/permissions.go）：
 // 每个词都必须有非空中英说明，说明表的键集合必须与 PermissionWords() 完全一致 ——
 // 防止以后加词只加常量、漏了人话说明（多词 / 缺说明 / 空串都失败）。
