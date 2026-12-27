@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "@testing-library/react";
 import { updateEntryReadStatus } from "@/api";
 import { queryClient } from "@/lib/queryClient";
 import {
   buildVideoSession,
   isMiniSupportedKind,
+  registerLivePlayerHooks,
   shouldFloatOnDetach,
   useVideoPlayerStore,
   type VideoSession,
@@ -908,5 +909,175 @@ describe("buildVideoSession", () => {
       poster: "/p.jpg",
       resumeAt: 0,
     });
+  });
+
+  it("携带订阅源图标路径（小窗来源行用）", () => {
+    const session = buildVideoSession({
+      entry: makeEntry(),
+      feed: makeFeed({ iconPath: "icon.png" }),
+      kind: "direct",
+    });
+    expect(session.feedIconPath).toBe("icon.png");
+  });
+});
+
+describe("无缝舞台桥（LivePlayerHooks / handBackToHost）", () => {
+  beforeEach(() => {
+    registerLivePlayerHooks(null);
+    useVideoPlayerStore.getState().close();
+  });
+  afterEach(() => {
+    registerLivePlayerHooks(null);
+    useVideoPlayerStore.getState().close();
+  });
+
+  it("合并同条目时共享实例仍在播：保留 playing，不误报暂停", () => {
+    const hooks = { isPlaying: vi.fn(() => true), pause: vi.fn() };
+    registerLivePlayerHooks(hooks);
+    const store = useVideoPlayerStore.getState();
+    store.attachDetail(makeSession({ entryId: "e9" }), "video");
+    store.markManual();
+    store.reportPlay();
+    store.detachDetail();
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    store.attachDetail(makeSession({ entryId: "e9" }), "video");
+    const state = useVideoPlayerStore.getState();
+    expect(state.floating).toBe(false);
+    expect(state.playing).toBe(true);
+    expect(hooks.isPlaying).toHaveBeenCalledWith("e9");
+  });
+
+  it("无舞台探针（旧口径）：合并同条目时 playing 重置为 false", () => {
+    const store = useVideoPlayerStore.getState();
+    store.attachDetail(makeSession({ entryId: "e9" }), "video");
+    store.markManual();
+    store.reportPlay();
+    store.detachDetail();
+
+    store.attachDetail(makeSession({ entryId: "e9" }), "video");
+    expect(useVideoPlayerStore.getState().playing).toBe(false);
+  });
+
+  it("关闭小窗先暂停共享媒体实例，再清空会话", () => {
+    const pause = vi.fn();
+    registerLivePlayerHooks({ isPlaying: () => false, pause });
+    const store = useVideoPlayerStore.getState();
+    store.attachDetail(makeSession({ entryId: "e9" }), "video");
+    store.markManual();
+    store.reportPlay();
+    store.detachDetail();
+
+    store.close();
+    expect(pause).toHaveBeenCalledWith("e9");
+    expect(useVideoPlayerStore.getState().session).toBeNull();
+    expect(useVideoPlayerStore.getState().floating).toBe(false);
+  });
+
+  it("handBackToHost 仅把浮起中的同条目会话交回宿主，保留会话与进度", () => {
+    const store = useVideoPlayerStore.getState();
+    store.attachDetail(makeSession({ entryId: "e9" }), "video");
+    store.markManual();
+    store.reportPlay();
+    store.reportTimeUpdate(42, 120);
+    store.detachDetail();
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    // 异条目不动
+    store.handBackToHost("other");
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    store.handBackToHost("e9");
+    const state = useVideoPlayerStore.getState();
+    expect(state.floating).toBe(false);
+    expect(state.session?.entryId).toBe("e9");
+    expect(state.currentTime).toBe(42);
+    // 已在宿主态时再调无副作用
+    store.handBackToHost("e9");
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("e9");
+  });
+});
+
+describe("P2-3 异条目替换 / 清空旧会话前统一暂停共享播放器 + 详情事件门控", () => {
+  let pause = vi.fn((_entryId: string) => {});
+  beforeEach(() => {
+    useVideoPlayerStore.getState().close();
+    pause = vi.fn((_entryId: string) => {});
+    registerLivePlayerHooks({ isPlaying: () => false, pause });
+  });
+  afterEach(() => {
+    registerLivePlayerHooks(null);
+    useVideoPlayerStore.getState().close();
+  });
+
+  it("takeoverByUser 异条目显式点播：先暂停旧条目再登记新条目", () => {
+    const store = useVideoPlayerStore.getState();
+    store.attachEmbed(makeSession({ entryId: "a1" }), "social");
+    store.markManual("a1");
+    store.reportPlay("a1");
+    store.detachEmbed("a1");
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    store.takeoverByUser(makeSession({ entryId: "b1" }), "social");
+    expect(pause).toHaveBeenCalledWith("a1");
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("b1");
+  });
+
+  it("attachEmbed 空闲旧会话被异条目替换：先暂停旧条目", () => {
+    const store = useVideoPlayerStore.getState();
+    store.attachEmbed(makeSession({ entryId: "idle-a" }), "social");
+    store.attachEmbed(makeSession({ entryId: "b1" }), "social");
+    expect(pause).toHaveBeenCalledWith("idle-a");
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("b1");
+  });
+
+  it("reportEnded 浮起态清理会话前暂停；非归属条目事件被忽略且不清理当前会话", () => {
+    const store = useVideoPlayerStore.getState();
+    store.attachEmbed(makeSession({ entryId: "a1" }), "social");
+    store.markManual("a1");
+    store.reportPlay("a1");
+    store.detachEmbed("a1");
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    // 旧条目的结束事件不得清掉当前浮起会话
+    store.reportEnded("other");
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("a1");
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+    expect(pause).not.toHaveBeenCalled();
+
+    store.reportEnded("a1");
+    expect(pause).toHaveBeenCalledWith("a1");
+    expect(useVideoPlayerStore.getState().session).toBeNull();
+    expect(useVideoPlayerStore.getState().floating).toBe(false);
+  });
+
+  it("非浮起卸载的延迟回收也先暂停旧条目", async () => {
+    const store = useVideoPlayerStore.getState();
+    store.attachEmbed(makeSession({ entryId: "idle-a" }), "social");
+    store.detachEmbed("idle-a");
+    await flushPendingVideoClear();
+    expect(pause).toHaveBeenCalledWith("idle-a");
+    expect(useVideoPlayerStore.getState().session).toBeNull();
+  });
+
+  it("会话已清空时带 entryId 的迟到事件不再写回 store", () => {
+    const store = useVideoPlayerStore.getState();
+    store.attachEmbed(makeSession({ entryId: "a1" }), "social");
+    store.close();
+    store.reportPlay("a1");
+    store.reportTimeUpdate(88, 120, "a1");
+    const state = useVideoPlayerStore.getState();
+    expect(state.playing).toBe(false);
+    expect(state.currentTime).toBe(0);
+  });
+
+  it("setFeedMeta 只在归属条目当前会话上补写订阅标题 / 图标", () => {
+    const store = useVideoPlayerStore.getState();
+    store.attachEmbed(makeSession({ entryId: "a1", feedTitle: "" }), "social");
+    store.setFeedMeta("晚到频道", "late.png", "other");
+    expect(useVideoPlayerStore.getState().session?.feedTitle).toBe("");
+    store.setFeedMeta("晚到频道", "late.png", "a1");
+    expect(useVideoPlayerStore.getState().session?.feedTitle).toBe("晚到频道");
+    expect(useVideoPlayerStore.getState().session?.feedIconPath).toBe("late.png");
   });
 });

@@ -54,6 +54,8 @@ export interface VideoSession {
   feedId: string;
   title: string;
   feedTitle: string;
+  /** 订阅源图标路径（相对 /icons/）；小窗控制条展示来源图标用 */
+  feedIconPath?: string;
   poster?: string;
   kind: VideoSourceKind;
   /** 已过代理、可在小窗 `<video>` 上重载的媒体地址；dash / iframe 为空 */
@@ -108,6 +110,8 @@ interface VideoPlayerState {
   detachEmbed: (entryId: string) => void;
   /** 内嵌播放器滚出可视范围：符合口径则升起小窗接管；不满足口径保持会话不动；entryId 不匹配时不动 */
   floatEmbed: (entryId: string) => void;
+  /** 小窗点回时宿主页面仍在（正文内嵌未卸载）：直接把小窗让位回宿主，容器由宿主槽位接回 */
+  handBackToHost: (entryId: string) => void;
   /** 标记本次为用户手动点播（仅显式点击播放 / 键盘激活时调用）；entryId 不匹配当前会话则忽略 */
   markManual: (entryId?: string) => void;
   reportPlay: (entryId?: string) => void;
@@ -122,6 +126,12 @@ interface VideoPlayerState {
   setDash: (mpd: string, entryId?: string) => void;
   /** 回填源类型（如 B 站加载后判定渐进式 / DASH）；entryId 不匹配则忽略 */
   reportKind: (kind: VideoSourceKind, entryId?: string) => void;
+  /** 冷启 feeds 晚到 / 订阅信息变化后补写会话的订阅标题与图标；entryId 不匹配则忽略 */
+  setFeedMeta: (
+    feedTitle: string,
+    feedIconPath: string | undefined,
+    entryId?: string,
+  ) => void;
   close: () => void;
   /** 详情挂载时查询：某条目是否正由小窗接管（是则返回续播位置，否则 null） */
   resumeFor: (entryId: string) => number | null;
@@ -191,6 +201,27 @@ function markFinishedVideoRead(entryId: string, view: ListViewType): void {
   });
 }
 
+/**
+ * 与全局视频舞台（常驻播放器实例）的桥：详情 ↔ 小窗复用同一个 `<video>` 时，
+ * 合并会话要能知道「同一个实例还在播」，关闭小窗要能把共享实例真正暂停。
+ * 舞台模块加载时注册；单测 / 无舞台场景下为空，退回原有行为。
+ */
+export interface LivePlayerHooks {
+  isPlaying: (entryId: string) => boolean;
+  pause: (entryId: string) => void;
+}
+
+let livePlayerHooks: LivePlayerHooks | null = null;
+
+export function registerLivePlayerHooks(hooks: LivePlayerHooks | null): void {
+  livePlayerHooks = hooks;
+}
+
+function pauseLiveSession(get: () => VideoPlayerState): void {
+  const entryId = get().session?.entryId;
+  if (entryId) livePlayerHooks?.pause(entryId);
+}
+
 function clearSession(set: (partial: Partial<VideoPlayerState>) => void): void {
   set({
     session: null,
@@ -251,10 +282,13 @@ function attachSession(
       detailOpen: open,
       floating: false,
       readDecisionView: view,
-      // 回到宿主后小窗让位；是否在播由播放器真实 onPlay 再上报。
-      // 合并瞬间不沿用旧的 playing：若自动续播被浏览器策略拦截，旧的 true 会
-      // 残留成「正在播放」，再切走可能误升起无播小窗。
-      playing: false,
+      // 回到宿主后小窗让位。若切换方是无缝舞台（同一个 `<video>` 实例仍在播，
+      // 真实暂停态由播放态舞台探针给出），保留 playing；否则按旧口径
+      // 重置为 false：若自动续播被浏览器策略拦截，旧的 true 会残留成「正在播放」，
+      // 再切走可能误升起无播小窗。
+      playing: livePlayerHooks?.isPlaying(session.entryId)
+        ? get().playing
+        : false,
       // 合并 / 暂停态不重置 manual：手动点播标记属于会话本身，瞬态 detach 后
       // 重挂不能把它丢掉，否则离开详情不再浮起小窗。
     });
@@ -264,6 +298,8 @@ function attachSession(
   const returnHref =
     session.returnHref ??
     (captureReturn ? currentRouteReturnHref(session.entryId) : undefined);
+  // 替换异条目会话前先暂停旧共享播放器，避免旧视频在后台继续出声。
+  pauseLiveSession(get);
   clearSession(set);
   set({
     session: { ...session, returnHref },
@@ -280,7 +316,8 @@ function isSessionOwner(
   entryId?: string,
 ): boolean {
   const session = get().session;
-  if (!session || !entryId) return true;
+  if (!entryId) return true;
+  if (!session) return false;
   return session.entryId === entryId;
 }
 
@@ -320,6 +357,7 @@ function resolveDetach(
     const current = get();
     // 回收前再校验：期间已被新会话 / 新条目替换则不动。
     if (current.session && current.session.entryId === detachedEntryId) {
+      pauseLiveSession(get);
       clearSession(set);
     }
   }, 0);
@@ -379,7 +417,8 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
       });
       return resumeAt;
     }
-    // 异条目显式点播：先关闭旧会话（小窗随之关闭），再登记新条目并标记手动点播。
+    // 异条目显式点播：先暂停并关闭旧会话（小窗随之关闭），再登记新条目并标记手动点播。
+    pauseLiveSession(get);
     clearSession(set);
     const returnHref =
       session.returnHref ?? currentRouteReturnHref(session.entryId);
@@ -414,6 +453,13 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
         resumeAt: state.currentTime,
       },
     });
+  },
+
+  handBackToHost: (entryId) => {
+    const state = get();
+    if (!state.session || state.session.entryId !== entryId) return;
+    if (!state.floating) return;
+    set({ floating: false });
   },
 
   markManual: (entryId) => {
@@ -468,8 +514,9 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
       // 合成宿主（收藏等）无真实后端条目，跳过读完上报避免 404。
       if (!isSyntheticEntryId(endedEntryId)) markReadCompleteOnce(endedEntryId);
     }
-    // 小窗内播完：关闭小窗并清理会话。
+    // 小窗内播完：关闭小窗并清理会话（播完也统一走暂停，确保共享播放器彻底停住）。
     if (state.floating) {
+      pauseLiveSession(get);
       clearSession(set);
       return;
     }
@@ -505,8 +552,25 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
     set({ session: { ...session, kind } });
   },
 
+  setFeedMeta: (feedTitle, feedIconPath, entryId) => {
+    const session = get().session;
+    if (!session) return;
+    if (!isSessionOwner(get, entryId)) return;
+    const nextTitle = feedTitle.trim();
+    if (
+      session.feedTitle === nextTitle &&
+      session.feedIconPath === feedIconPath
+    ) {
+      return;
+    }
+    set({
+      session: { ...session, feedTitle: nextTitle, feedIconPath },
+    });
+  },
+
   close: () => {
     cancelPendingVideoClear();
+    pauseLiveSession(get);
     clearSession(set);
   },
 
@@ -533,6 +597,7 @@ export function buildVideoSession(params: { entry: Entry;
     feedId: entry.feedId,
     title: entry.title?.trim() || feed?.title || "",
     feedTitle: feed?.title?.trim() || "",
+    feedIconPath: feed?.iconPath,
     poster,
     kind,
     src,

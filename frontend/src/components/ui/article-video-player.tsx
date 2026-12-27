@@ -49,6 +49,8 @@ export interface ArticleVideoPlayerProps {
   onPlay?: ReactEventHandler<HTMLVideoElement>;
   onPause?: ReactEventHandler<HTMLVideoElement>;
   onEnded?: ReactEventHandler<HTMLVideoElement>;
+  onWaiting?: ReactEventHandler<HTMLVideoElement>;
+  onPlaying?: ReactEventHandler<HTMLVideoElement>;
   /** 静音态 / 音量变化时上报（供小窗接管时继承） */
   onVolumeChange?: ReactEventHandler<HTMLVideoElement>;
   /** 用户在播放器内手动点播（点播放键 / Enter / Space）时回调；暂停态才算点播 */
@@ -96,6 +98,8 @@ export function ArticleVideoPlayer({
   onPlay,
   onPause,
   onEnded,
+  onWaiting,
+  onPlaying,
   onVolumeChange,
   onUserTakeover,
   onSourceResolved,
@@ -123,13 +127,44 @@ export function ArticleVideoPlayer({
     setVideoEl(node);
   }, []);
 
+  // 媒体身份（src + 具体 <video> 节点）与它的首次起播位置。
+  // 无缝小窗切回时沿用同一个媒体实例，新传入的 startTime 只是「当前进度」，
+  // 不能再 seek 回旧点位（会跳变 / 重新缓冲）；只有换源（切清晰度）或新实例才续播。
+  const startTimeRef = useRef(startTime);
+  startTimeRef.current = startTime;
+  const mediaIdentityRef = useRef<{
+    src: string;
+    videoEl: HTMLVideoElement;
+    initialStartTime: number;
+    seeked: boolean;
+  } | null>(null);
+  useEffect(() => {
+    const video = videoEl;
+    if (!video) return;
+    const prev = mediaIdentityRef.current;
+    if (!prev || prev.src !== src || prev.videoEl !== video) {
+      const initial = startTimeRef.current ?? 0;
+      mediaIdentityRef.current = {
+        src,
+        videoEl: video,
+        initialStartTime: initial > 0 ? initial : 0,
+        seeked: false,
+      };
+    }
+  }, [src, videoEl]);
+
   // 切清晰度后视频源会换，给播放器一个续播起点（只在有值时设置一次）。
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !startTime || startTime <= 0) return;
+    const media = mediaIdentityRef.current;
+    if (!video || !media || media.videoEl !== video || media.src !== src) return;
+    const seekTo = media.initialStartTime;
+    if (!seekTo || seekTo <= 0 || media.seeked) return;
     const seek = () => {
-      if (Number.isFinite(video.duration) && startTime < video.duration) {
-        video.currentTime = startTime;
+      if (media.seeked) return;
+      if (Number.isFinite(video.duration) && seekTo < video.duration) {
+        video.currentTime = seekTo;
+        media.seeked = true;
       }
     };
     if (video.readyState >= 1) seek();
@@ -160,6 +195,8 @@ export function ArticleVideoPlayer({
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !autoPlay) return;
+    // 同一个媒体实例已经在播（无缝小窗切回详情沿用同一 <video>）：不重启、不重设。
+    if (video.readyState >= 1 && !video.paused) return;
     let cancelled = false;
     const resumeMuted = () => {
       if (cancelled) return;
@@ -336,6 +373,8 @@ export function ArticleVideoPlayer({
                   onPlay={onPlay}
                   onPause={onPause}
                   onEnded={onEnded}
+                  onWaiting={onWaiting}
+                  onPlaying={onPlaying}
                   onVolumeChange={onVolumeChange}
                 />
               </Suspense>
@@ -350,6 +389,8 @@ export function ArticleVideoPlayer({
                 onPlay={onPlay}
                 onPause={onPause}
                 onEnded={onEnded}
+                onWaiting={onWaiting}
+                onPlaying={onPlaying}
                 onVolumeChange={onVolumeChange}
                 // 与 NextFlux 一致：不显示原生控件，用皮肤自带控制条
               />

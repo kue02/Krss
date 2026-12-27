@@ -527,6 +527,7 @@
     "force_confirm_title": "Force refresh {{count}} feeds?",
     "force_confirm_description": "This ignores etag / last-modified and refetches every feed in scope in one go (host cooldown is skipped too). That's a lot of feeds — confirm this wasn't a mis-selection.",
     "view_feed": "Go to feed {{name}}",
+    "view_feed_generic": "Go to feed",
     "back_to_previous": "Back to previous selection",
     "machine_translated": "Machine-translated",
     "refreshing": "Refreshing…",

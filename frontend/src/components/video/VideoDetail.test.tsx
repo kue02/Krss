@@ -444,3 +444,80 @@ describe("VideoDetail · 播放器 store 接线（小窗跟随）", () => {
     expect(storeState.session?.resumeAt).toBeCloseTo(0.9, 1);
   });
 });
+
+
+describe("P2-3 详情回调按 entry.id 门控 + 冷启 feeds 晚到补写", () => {
+  beforeEach(() => {
+    useVideoPlayerStore.getState().close();
+    articleVideoCalls.onPlay = undefined;
+    articleVideoCalls.onPause = undefined;
+    articleVideoCalls.onTimeUpdate = undefined;
+    articleVideoCalls.onEnded = undefined;
+    articleVideoCalls.onVolumeChange = undefined;
+    markReadMock.mutate.mockClear();
+  });
+
+  it("异条目会话接管后，旧详情播放器的迟到事件不再污染当前会话", () => {
+    state.entry = makeEntry({ id: "1", url: "https://example.com/a.mp4" });
+    render(<VideoDetail entryId="1" onBack={() => undefined} />);
+
+    // 模拟全局会话已切到另一条视频（浮起态）
+    useVideoPlayerStore.setState({
+      session: {
+        entryId: "2",
+        feedId: "f2",
+        title: "另一条",
+        feedTitle: "另一个频道",
+        kind: "direct",
+        src: "/api/video/2",
+        resumeAt: 12,
+      },
+      floating: true,
+      detailOpen: false,
+      playing: true,
+      currentTime: 12,
+      duration: 100,
+      muted: false,
+      volume: 1,
+    });
+
+    articleVideoCalls.onTimeUpdate?.({
+      currentTarget: { currentTime: 99, duration: 200 } as HTMLVideoElement,
+    });
+    articleVideoCalls.onPause?.();
+    articleVideoCalls.onVolumeChange?.({
+      currentTarget: { muted: true, volume: 0.2 } as HTMLVideoElement,
+    });
+    articleVideoCalls.onEnded?.();
+
+    const storeState = useVideoPlayerStore.getState();
+    expect(storeState.session?.entryId).toBe("2");
+    expect(storeState.floating).toBe(true);
+    expect(storeState.playing).toBe(true);
+    expect(storeState.currentTime).toBe(12);
+    expect(storeState.muted).toBe(false);
+    expect(storeState.volume).toBe(1);
+    expect(markReadMock.mutate).not.toHaveBeenCalled();
+
+    // 旧播放器的迟到 onPlay 同样被条目门控挡住（当前会话仍未在播）
+    useVideoPlayerStore.setState({ playing: false });
+    articleVideoCalls.onPlay?.();
+    expect(useVideoPlayerStore.getState().playing).toBe(false);
+  });
+
+  it("feeds 晚到后把订阅标题 / 图标补写进当前会话（小窗来源行可显示）", () => {
+    state.entry = makeEntry({ id: "1", url: "https://example.com/a.mp4" });
+    state.feeds = [];
+    const { rerender } = render(
+      <VideoDetail entryId="1" onBack={() => undefined} />,
+    );
+    expect(useVideoPlayerStore.getState().session?.feedTitle).toBe("");
+
+    state.feeds = [
+      { ...feed, id: "10", title: "晚到频道", iconPath: "late.png" } as Feed,
+    ];
+    rerender(<VideoDetail entryId="1" onBack={() => undefined} />);
+    expect(useVideoPlayerStore.getState().session?.feedTitle).toBe("晚到频道");
+    expect(useVideoPlayerStore.getState().session?.feedIconPath).toBe("late.png");
+  });
+});

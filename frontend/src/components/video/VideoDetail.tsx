@@ -269,6 +269,17 @@ export function VideoDetail({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entry?.id, videoKind]);
 
+  // 冷启时 feeds 晚于条目到达（或订阅标题 / 图标更新）：把订阅信息补写进当前会话，
+  // 小窗控制条不需要重新打开详情就能显示正确的订阅源名称与图标。
+  const feedTitleForSession = feed?.title?.trim() || "";
+  const feedIconPathForSession = feed?.iconPath;
+  useEffect(() => {
+    if (!entry?.id) return;
+    useVideoPlayerStore
+      .getState()
+      .setFeedMeta(feedTitleForSession, feedIconPathForSession, entry.id);
+  }, [entry?.id, feedTitleForSession, feedIconPathForSession]);
+
   const description = useMemo(() => {
     const raw = combinedTranslatedContent || baseContent || entry?.content || "";
     const text = stripHtml(raw).trim();
@@ -419,6 +430,7 @@ export function VideoDetail({
             {isDirect && directSrc ? (
               <ArticleVideo
                 src={directSrc}
+                entryId={entry.id}
                 poster={authedThumbnail}
                 showSource={false}
                 wide={isWide}
@@ -433,31 +445,36 @@ export function VideoDetail({
                     .reportTimeUpdate(
                       event.currentTarget.currentTime,
                       event.currentTarget.duration,
+                      entry.id,
                     )
                 }
-                onPlay={() => useVideoPlayerStore.getState().reportPlay()}
-                onPause={() => useVideoPlayerStore.getState().reportPause()}
+                onPlay={() => useVideoPlayerStore.getState().reportPlay(entry.id)}
+                onPause={() => useVideoPlayerStore.getState().reportPause(entry.id)}
                 onVolumeChange={(event) =>
                   useVideoPlayerStore
                     .getState()
                     .reportVolume(
                       event.currentTarget.muted,
                       event.currentTarget.volume,
+                      entry.id,
                     )
                 }
                 onEnded={() => {
                   handleVideoEnded();
-                  useVideoPlayerStore.getState().reportEnded();
+                  useVideoPlayerStore.getState().reportEnded(entry.id);
                 }}
-                onUserTakeover={() => useVideoPlayerStore.getState().markManual()}
+                onUserTakeover={() =>
+                  useVideoPlayerStore.getState().markManual(entry.id)
+                }
                 onSourceResolved={(src) =>
-                  useVideoPlayerStore.getState().setSource(src)
+                  useVideoPlayerStore.getState().setSource(src, entry.id)
                 }
                 className="my-0"
               />
             ) : isBilibili && biliPlayer === "native" && entry.url ? (
               <BiliNativePlayer
                 entryUrl={entry.url}
+                entryId={entry.id}
                 feedId={entry.feedId}
                 poster={authedThumbnail}
                 wide={isWide}
@@ -470,28 +487,32 @@ export function VideoDetail({
                     .reportTimeUpdate(
                       event.currentTarget.currentTime,
                       event.currentTarget.duration,
+                      entry.id,
                     )
                 }
-                onPlay={() => useVideoPlayerStore.getState().reportPlay()}
-                onPause={() => useVideoPlayerStore.getState().reportPause()}
+                onPlay={() => useVideoPlayerStore.getState().reportPlay(entry.id)}
+                onPause={() => useVideoPlayerStore.getState().reportPause(entry.id)}
                 onVolumeChange={(event) =>
                   useVideoPlayerStore
                     .getState()
                     .reportVolume(
                       event.currentTarget.muted,
                       event.currentTarget.volume,
+                      entry.id,
                     )
                 }
                 onEnded={() => {
                   handleVideoEnded();
-                  useVideoPlayerStore.getState().reportEnded();
+                  useVideoPlayerStore.getState().reportEnded(entry.id);
                 }}
-                onUserTakeover={() => useVideoPlayerStore.getState().markManual()}
+                onUserTakeover={() =>
+                  useVideoPlayerStore.getState().markManual(entry.id)
+                }
                 onDashResolved={(mpd) =>
-                  useVideoPlayerStore.getState().setDash(mpd)
+                  useVideoPlayerStore.getState().setDash(mpd, entry.id)
                 }
                 onSourceResolved={(src) =>
-                  useVideoPlayerStore.getState().setSource(src)
+                  useVideoPlayerStore.getState().setSource(src, entry.id)
                 }
                 className="my-0"
               />

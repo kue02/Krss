@@ -26,6 +26,19 @@ function ancestorIsHidden(node: Element | null): boolean {
  * 向上找最近的可滚动祖先（overflow-y: auto / scroll），作为 IntersectionObserver
  * 的 root；面板内滚动时视频滚出面板边界才算离开可视范围。找不到回退 null（视口）。
  */
+function isInsideMiniStage(node: Element | null): boolean {
+  if (!node) return false;
+  // 已落在小窗槽位，或正在从宿主滑向 / 滑出小窗的 FLIP 飞行层里，都算小窗接管中。
+  if (
+    node.closest(
+      "[data-video-stage-mini], [data-video-stage-flight], [data-video-stage-container][data-video-stage-flying]",
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function findScrollableAncestor(node: Element | null): HTMLElement | null {
   let el: Element | null = node?.parentElement ?? null;
   while (el) {
@@ -47,6 +60,17 @@ interface UseEmbeddedVideoHostOptions {
   referer?: string;
   /** 宿主容器 ref（由调用方持有，挂到外层节点上供可视范围观察） */
   containerRef: RefObject<HTMLDivElement | null>;
+  /**
+   * 宿主槽位是否仍在场（默认 true）。无缝舞台下组件随容器常驻、不随宿主卸载，
+   * 宿主卸载时由该信号翻 false 触发 detachEmbed；恢复挂载翻回 true 重新 attachEmbed。
+   */
+  hostConnected?: boolean;
+  /**
+   * 舞台判断：本实例是否已由小窗接管（ownerKind === "mini"）。
+   * 真实浏览器里 FLIP 飞行期间容器先挂在全局飞行层、还没进小窗槽位 DOM，
+   * 必须和飞行层属性一起当作「小窗接管中」，否则暂停兜底会误暂停共享 <video>。
+   */
+  isMiniOwned?: () => boolean;
 }
 
 /** 该会话状态是否属于「活跃态」：另一条处于活跃态时不允许顶替。 */
@@ -80,6 +104,8 @@ export function useEmbeddedVideoHost({
   poster,
   referer,
   containerRef,
+  hostConnected = true,
+  isMiniOwned,
 }: UseEmbeddedVideoHostOptions) {
   const session = useVideoPlayerStore((s) => s.session);
   const sessionId = session?.entryId ?? null;
@@ -101,6 +127,13 @@ export function useEmbeddedVideoHost({
   floatingRef.current = floating;
   /** 上一轮是否被另一条活跃会话挡住（只有被挡过才在会话释放后补登记，避免关闭后复活）。 */
   const blockedRef = useRef(false);
+  /** 最新小窗接管判定镜像（IO / 属性观察回调闭包读取）。 */
+  const isMiniOwnedRef = useRef(isMiniOwned);
+  isMiniOwnedRef.current = isMiniOwned;
+
+  // 小窗是否正在接管本共享播放器（已搬进小窗槽位，或 FLIP 飞行途中）。
+  const miniOwnsSharedPlayer = (node: HTMLElement | null): boolean =>
+    isInsideMiniStage(node) || Boolean(isMiniOwnedRef.current?.());
 
   // 续播位置：挂载时读一次（合并回宿主后 resumeFor 不再提供位置）。
   const resumeAt = useMemo(
@@ -168,7 +201,7 @@ export function useEmbeddedVideoHost({
   // 地址（带 token 的代理 URL）轮换、poster / referer 变化不触发 detach → attach 抖动；
   // 新地址走 setSource 回填。
   useEffect(() => {
-    if (!entryId) return;
+    if (!entryId || !hostConnected) return;
     blockedRef.current = false;
     attachToStoreRef.current();
     // 同批提交：A 卸载释放会话与 B 挂载落在同一 commit 时，挂载当次读到的可能仍是旧
@@ -186,19 +219,20 @@ export function useEmbeddedVideoHost({
       void microtask;
       useVideoPlayerStore.getState().detachEmbed(entryId);
     };
-  }, [entryId]);
+  }, [entryId, hostConnected]);
 
   // 会话释放后补登记：之前被另一条活跃会话挡住的，等会话空闲 / 清空后补 attach；
   // 自身已是归属方不动作。未被挡过的宿主不在此复活会话（关闭小窗后由挂载 effect 负责）。
   useEffect(() => {
+    if (!hostConnected) return;
     retryAttachRef.current();
-  }, [entryId, session, floating, manual, playing]);
+  }, [entryId, hostConnected, session, floating, manual, playing]);
 
   // 首次点播懒登记兜底：本地 `<video>` 起播时若仍未登记，补一次 attach（覆盖会话一直
   // 被另一条活跃占用、状态订阅尚未重试到的窄窗口）。视频节点晚到（Suspense 异步挂载）
   // 时跟随容器子树变化补上监听。
   useEffect(() => {
-    if (!entryId || isSelf) return;
+    if (!entryId || !hostConnected || isSelf) return;
     const container = containerRef.current;
     if (!container) return;
 
@@ -220,7 +254,7 @@ export function useEmbeddedVideoHost({
       watcher.disconnect();
       video?.removeEventListener("play", ensure);
     };
-  }, [entryId, isSelf, containerRef]);
+  }, [entryId, hostConnected, isSelf, containerRef]);
 
   // 媒体地址回填：代理 URL 带登录 token，轮换后 proxiedSrc 变化，把新地址补进会话。
   useEffect(() => {
@@ -231,7 +265,7 @@ export function useEmbeddedVideoHost({
   // 滚出可视范围 → 升起小窗；卸载 / 切走由 cleanup 的 detachEmbed 兜底。
   // 容器节点晚到（Suspense / 异步渲染）时挂一个 body 级观察器，节点出现后重挂 IO。
   useEffect(() => {
-    if (!entryId) return;
+    if (!entryId || !hostConnected) return;
     if (typeof IntersectionObserver === "undefined") return;
 
     let observer: IntersectionObserver | null = null;
@@ -249,7 +283,10 @@ export function useEmbeddedVideoHost({
               useVideoPlayerStore.getState().floatEmbed(entryId);
               // 兜底：本条目被异条目活跃会话挡住（非归属），或同条目小窗正浮起接管时，
               // 滚出视口本地 `<video>` 仍在播 → 暂停，避免内嵌播放器屏外继续播（双声）。
-              if (!isSelfRef.current || floatingRef.current) {
+              if (
+                (!isSelfRef.current || floatingRef.current) &&
+                !miniOwnsSharedPlayer(containerRef.current)
+              ) {
                 const video = containerRef.current?.querySelector("video");
                 if (video && !video.paused) video.pause();
               }
@@ -266,7 +303,10 @@ export function useEmbeddedVideoHost({
           useVideoPlayerStore.getState().floatEmbed(entryId);
           // 兜底暂停口径与 IO 对齐：本条目被异条目活跃会话挡住（非归属），或同条目小窗
           // 正浮起接管时才暂停本地 `<video>`；装饰性 aria-hidden 祖先不得误暂停可见视频。
-          if (!isSelfRef.current || floatingRef.current) {
+          if (
+            (!isSelfRef.current || floatingRef.current) &&
+            !miniOwnsSharedPlayer(containerRef.current)
+          ) {
             const video = containerRef.current?.querySelector("video");
             if (video && !video.paused) video.pause();
           }
@@ -298,13 +338,18 @@ export function useEmbeddedVideoHost({
       attrObserver?.disconnect();
       nodeWatcher?.disconnect();
     };
-  }, [entryId, containerRef, scrollRoot]);
+  }, [entryId, hostConnected, containerRef, scrollRoot]);
 
   // 小窗接管本条目时暂停内嵌播放器，避免双声。
+  // 无缝舞台下本实例的容器就是被搬进小窗的那一份（同一个 <video>），不能暂停；
+  // 真实浏览器里 FLIP 飞行期间容器还在飞行层（ownerKind 已为 mini），也必须跳过。
   useEffect(() => {
     if (!isSelf || !floating) return;
-    const video = containerRef.current?.querySelector("video");
-    video?.pause();
+    const node = containerRef.current;
+    if (miniOwnsSharedPlayer(node)) return;
+    const video = node?.querySelector("video");
+    // 已暂停的实例不重复 pause，避免对未在播的同条目另一实例产生多余暂停调用/事件。
+    if (video && !video.paused) video.pause();
   }, [isSelf, floating, containerRef]);
 
   return { resumeAt, isSelf, takeover: () => takeoverRef.current() };
