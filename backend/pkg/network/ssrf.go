@@ -18,7 +18,7 @@ var ErrSSRFBlocked = fmt.Errorf("outbound target is in a blocked address range")
 var ssrfReservedNets = func() []*net.IPNet {
 	out := make([]*net.IPNet, 0, 12)
 	for _, cidr := range []string{
-		"100.64.0.0/10", "192.0.0.0/24", "198.18.0.0/15", "240.0.0.0/4",
+		"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "198.18.0.0/15", "240.0.0.0/4",
 		"192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24",
 		"2001:db8::/32", "fec0::/10",
 	} {

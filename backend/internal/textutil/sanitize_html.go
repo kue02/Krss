@@ -218,6 +218,19 @@ func safeURL(raw string, allowMailto bool) bool {
 }
 
 func safeStyleSheet(css string) bool {
+	// 先剥 CSS 注释（behav/**/ior 这类注释拆分在解析时等价于 behavior，必须先合并再判）。
+	for {
+		start := strings.Index(css, "/*")
+		if start < 0 {
+			break
+		}
+		end := strings.Index(css[start+2:], "*/")
+		if end < 0 {
+			css = css[:start]
+			break
+		}
+		css = css[:start] + css[start+2+end+2:]
+	}
 	lower := strings.ToLower(strings.Map(func(r rune) rune {
 		if r <= 0x20 || r == 0x7f {
 			return -1

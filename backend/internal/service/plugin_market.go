@@ -429,6 +429,7 @@ func marketState(items []MarketItem, installed []plugin.CatalogItem) []MarketIte
 type marketCache struct {
 	mu      sync.Mutex
 	items   []MarketItem
+	loaded  bool
 	fetched time.Time
 	// inflight 非 nil 表示已有人在拉：并发的冷启动请求等它，不各拉一遍。
 	inflight chan struct{}
@@ -439,7 +440,7 @@ func (c *marketCache) get(fetch func() ([]MarketItem, error), ttl time.Duration)
 	// （国内直连 GitHub 常见 20s 超时）会把同一时刻打开插件页的其他请求全堵在锁上。
 	for {
 		c.mu.Lock()
-		if c.items != nil && time.Since(c.fetched) < ttl {
+		if c.loaded && time.Since(c.fetched) < ttl {
 			items := c.items
 			c.mu.Unlock()
 			return items, nil
@@ -469,6 +470,7 @@ func (c *marketCache) get(fetch func() ([]MarketItem, error), ttl time.Duration)
 	}
 	c.mu.Lock()
 	c.items = items
+	c.loaded = true
 	c.fetched = time.Now()
 	c.mu.Unlock()
 	return items, nil

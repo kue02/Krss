@@ -24,6 +24,8 @@ func TestSanitizeHTML_StripsScriptsEventsAndDangerousURLs(t *testing.T) {
 <form action="https://evil"><input value="x"><button>提交</button></form>
 <object data="javascript:alert(9)"></object><embed src="javascript:alert(10)"></embed>
 <style>body{background:url(expression(alert(11)))}</style>
+<style>body{behav/**/ior:url(https://evil/x.htc)}</style>
+<p style="width:expr/**/ession(alert(12))">注释拆分</p>
 <div style="color:red">保留样式</div>
 </body></html>`
 	out := textutil.SanitizeHTML(in)

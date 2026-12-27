@@ -23,7 +23,7 @@ func TestIsBlockedIP_Ranges(t *testing.T) {
 		// RFC 5737 文档段与 IPv6 保留段（审查 D P2-1 补齐）。
 		{"192.0.2.1", true}, {"198.51.100.1", true}, {"203.0.113.1", true},
 		{"2001:db8::1", true}, {"fec0::1", true},
-		{"0.0.0.0", true}, {"224.0.0.1", true},
+		{"0.0.0.0", true}, {"0.0.0.1", true}, {"224.0.0.1", true},
 		{"93.184.216.34", false}, {"100.128.0.1", false}, {"2606:2800:220:1:248:1893:25c8:1946", false},
 	}
 	for _, c := range cases {

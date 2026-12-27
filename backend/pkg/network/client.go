@@ -287,12 +287,29 @@ func (f *ClientFactory) NewAzureSession(ctx context.Context, timeout time.Durati
 	session.ModifyConfig = useStandardCertificateVerification
 
 	proxyURL := f.proxyProvider.GetProxyURL(ctx)
+	usingProxy := false
 	if rest, ok := strings.CutPrefix(proxyURL, smartMarker); ok {
 		// 智能档：azuretls 会话建好时还不知道目标域（连接级只能绑一套代理）——
 		// 保守不绑代理；真正按域挑路由 SmartTransport 那条链管（学习也只在那边发生）。
 		_ = rest
 	} else if proxyURL != "" {
 		_ = session.SetProxy(proxyURL)
+		usingProxy = true
+	}
+	// SSRF 守卫（安全审查 F2 P1-3 残留）：媒体代理 / Anubis 回退同样在代抓用户输入 URL。
+	// 直连腿拨号前解析校验全部 IP 并复核实际远端；重定向逐跳复核。显式代理腿只做跳检，
+	// 不能拦拨号（拨的是用户代理主机，本地代理会被误伤）。测试工厂跳过以放行本地 httptest。
+	if f.testHTTPClient == nil && !f.ssrfGuardDisabledForTest {
+		if !usingProxy {
+			session.Dial = GuardedDialContext
+		}
+		session.MaxRedirects = 8
+		session.CheckRedirect = func(req *azuretls.Request, via []*azuretls.Request) error {
+			if len(via) >= 8 {
+				return azuretls.ErrTooManyRedirects
+			}
+			return AzureCheckRedirect(req.Url)
+		}
 	}
 
 	return session

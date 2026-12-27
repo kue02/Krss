@@ -89,6 +89,7 @@ func marketServerWithSha(t *testing.T, pkg []byte, id, version, tier, sha string
 	t.Helper()
 	var ts *httptest.Server
 	ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Connection", "close")
 		if r.URL.Path == "/pkg.zip" {
 			_, _ = w.Write(pkg)
 			return
@@ -188,6 +189,11 @@ func countingMarketServer(t *testing.T, pkg []byte, id, version string, hits, fa
 	ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/pkg.zip" {
 			_, _ = w.Write(pkg)
+			return
+		}
+		if r.URL.Path != "/registry.json" {
+			// 忽略本机端口探测器等非市场请求，避免把无关访问计成「重复拉市场」。
+			http.NotFound(w, r)
 			return
 		}
 		atomic.AddInt32(hits, 1)
@@ -915,6 +921,10 @@ func TestPluginService_Market_Singleflight(t *testing.T) {
 	ctx := context.Background()
 	var hits int32
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/registry.json" {
+			http.NotFound(w, r)
+			return
+		}
 		atomic.AddInt32(&hits, 1)
 		time.Sleep(100 * time.Millisecond) // 拉长窗口，让两个并发请求真正重叠
 		_ = json.NewEncoder(w).Encode(map[string]any{"version": 1, "plugins": []any{}})

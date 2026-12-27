@@ -860,8 +860,9 @@ func (h *EntryHandler) OriginalSite(c echo.Context) error {
 		logger.Warn("original site fetch failed", "module", "handler", "action", "original_site", "resource", "entry", "result", "failed", "entry_id", id, "error", err)
 		return c.JSON(http.StatusBadGateway, errorResponse{Error: "original site fetch failed"})
 	}
-	// 同源托管插件产出的原站 HTML：CSP sandbox 强制唯一源且禁脚本，叠加服务端净化与
-	// 收紧后的 iframe sandbox，三层兜底（安全审查 P1-1）。
+	// 同源托管插件产出的原站 HTML：CSP sandbox 保留同源（否则 iframe 内带鉴权的
+	// /api/proxy/image 子资源请求不发 cookie，图片全 401）但禁止脚本，叠加服务端净化与
+	// 去掉 allow-scripts 后的 iframe sandbox，三层兜底（安全审查 P1-1）。
 	hdr := c.Response().Header()
 	hdr.Set("Content-Security-Policy", originalSiteCSP)
 	hdr.Set("X-Content-Type-Options", "nosniff")
@@ -870,15 +871,16 @@ func (h *EntryHandler) OriginalSite(c echo.Context) error {
 	return c.Blob(http.StatusOK, "text/html; charset=utf-8", []byte(html))
 }
 
-// originalSiteCSP 原站代理响应的 CSP：不加载任何脚本，不允许嵌套框架 / 插件 / 表单，
-// 并用 sandbox 指令强制文档运行在不透明源（即使 iframe 属性被误改也拿不到宿主源）。
+// originalSiteCSP 原站代理响应的 CSP：不加载任何脚本，不允许嵌套框架 / 插件 / 表单；
+// sandbox 指令保留 allow-same-origin（同源图片代理依赖 cookie 鉴权），但 CSP script-src 'none'
+// 与 iframe sandbox 去掉 allow-scripts 双重保证文档内任何脚本都不能执行。
 const originalSiteCSP = "default-src 'none'; " +
 	"img-src https: http: data:; " +
 	"style-src 'unsafe-inline' https: http:; " +
 	"font-src https: http: data:; " +
 	"media-src https: http: data:; " +
 	"script-src 'none'; object-src 'none'; frame-src 'none'; connect-src 'none'; " +
-	"form-action 'none'; base-uri 'none'; sandbox allow-popups"
+	"form-action 'none'; base-uri 'none'; sandbox allow-same-origin allow-popups"
 
 // MarkAllAsRead marks all entries as read for a feed or folder.
 // @Summary Mark all as read

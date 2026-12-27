@@ -47,12 +47,13 @@ export function OriginalSiteView({ url, frameSrc, reserveHeaderSpace = true, pen
               title={t("entry.original_site")}
               onLoad={() => setIsLoading(false)}
               className="size-full bg-surface"
-              // 插件代理回来的同源 HTML（frameSrc）不再给 allow-same-origin / allow-scripts：
-              // 脚本被宿主净化和 CSP 去掉，且必须保持不透明源，不能读宿主 localStorage / 调 /api。
-              // 直接内嵌的原站 URL 保留交互能力。
+              // 插件代理回来的同源 HTML（frameSrc）保留 allow-same-origin（否则 iframe 内
+              // 带鉴权的 /api/proxy/image 子资源请求不发 cookie，图片 401），但去掉
+              // allow-scripts：脚本由服务端净化 + CSP script-src 'none' + 此处三层禁止，
+              // 不能读宿主 localStorage / 调 /api。直接内嵌的原站 URL 保留交互能力。
               sandbox={
                 frameSrc
-                  ? "allow-popups allow-popups-to-escape-sandbox"
+                  ? "allow-same-origin allow-popups allow-popups-to-escape-sandbox"
                   : "allow-scripts allow-same-origin allow-popups allow-forms allow-popups-to-escape-sandbox"
               }
               referrerPolicy="no-referrer"
