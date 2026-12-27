@@ -2408,7 +2408,7 @@
     "unknown": "未知能力",
     "wildcard_host": "通配主机：声明可访问任意地址；具体实例地址由你在插件设置里填写。",
     "source": {
-      "migration": "升级播种",
+      "migration": "升级迁移",
       "user": "手动授权"
     },
     "ungranted": "未授权",

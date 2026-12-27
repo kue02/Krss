@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Disclosure } from "@heroui/react";
+import { ShieldCheck } from "lucide-react";
 import { showToast } from "@/stores/toast-store";
 import { HeroSwitch } from "@/components/ui/hero-switch";
 import {
@@ -62,6 +63,19 @@ export function PluginGrantsPanel({ pluginId }: { pluginId: string }) {
   const grantedCount = grants.builtin
     ? total
     : allEntries.filter((row) => row.granted).length;
+  const allGranted = total > 0 && grantedCount === total;
+  const summaryClass =
+    grants.builtin || allGranted
+      ? "bg-success/10 text-success"
+      : grantedCount === 0
+        ? "bg-secondary text-muted-foreground"
+        : "bg-secondary text-foreground";
+  const summaryDotClass =
+    grants.builtin || allGranted
+      ? "bg-success"
+      : grantedCount === 0
+        ? "bg-muted-foreground/45"
+        : "bg-warning";
 
   const persist = async (old: PluginGrants, next: PluginGrants) => {
     setSaving(true);
@@ -133,8 +147,8 @@ export function PluginGrantsPanel({ pluginId }: { pluginId: string }) {
         data-slot="plugin-grant-row"
         data-grant={entry.value}
         className={cn(
-          "flex h-8 items-center gap-2 rounded-md px-2",
-          disabled ? "opacity-70" : "",
+          "flex min-h-9 items-center gap-2.5 rounded-md px-2 py-1.5",
+          !disabled && "transition-colors hover:bg-secondary/45",
         )}
       >
         <TooltipProvider delayDuration={200}>
@@ -143,97 +157,123 @@ export function PluginGrantsPanel({ pluginId }: { pluginId: string }) {
               <span
                 tabIndex={0}
                 aria-label={sourceLabel}
-                className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-left"
               >
-                <span className="truncate text-xs text-foreground">{label}</span>
+                <span
+                  className={cn(
+                    "min-w-0 text-xs leading-5 text-foreground",
+                    isHost && !isWildcard && "truncate font-mono text-[11.5px]",
+                    !entry.granted && "text-muted-foreground",
+                  )}
+                >
+                  {label}
+                </span>
                 {showCode && (
-                  <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+                  <code className="shrink-0 rounded bg-secondary px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground">
                     {entry.value}
-                  </span>
+                  </code>
                 )}
               </span>
             </TooltipTrigger>
             <TooltipContent>{sourceLabel}</TooltipContent>
           </Tooltip>
         </TooltipProvider>
+        {isReplace && conflictOthersFiltered.length > 0 && (
+          <span
+            data-slot="plugin-replace-conflict"
+            className="shrink-0 rounded-full bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium leading-4 text-foreground"
+            title={conflictOthersFiltered.join(", ")}
+          >
+            {t("plugin_grants.replace_conflict", { count: conflictOthersFiltered.length + 1 })}
+          </span>
+        )}
         <HeroSwitch
           isSelected={entry.granted}
           isDisabled={disabled || saving}
           onChange={() => toggleEntry(kind, entry.value)}
           aria-label={label}
         />
-        {isReplace && conflictOthersFiltered.length > 0 && (
-          <span
-            data-slot="plugin-replace-conflict"
-            className="shrink-0 text-[10.5px] text-warning"
-            title={conflictOthersFiltered.join(", ")}
-          >
-            {t("plugin_grants.replace_conflict", { count: conflictOthersFiltered.length + 1 })}
-          </span>
-        )}
       </div>
     );
   };
 
+  const renderSection = (
+    titleKey: string,
+    kind: "capability" | "host" | "replace",
+    entries: GrantEntry[],
+  ) => {
+    if (entries.length === 0) return null;
+    return (
+      <section key={kind} data-slot="plugin-grant-section" data-grant-section={kind}>
+        <div className="border-b border-border/45 bg-secondary/35 px-3 py-1.5">
+          <h4 className="text-[11px] font-medium text-muted-foreground">
+            {t(titleKey)}
+          </h4>
+        </div>
+        <div
+          className={cn(
+            "px-1.5 py-1",
+            kind === "host" && "max-h-56 overflow-y-auto",
+          )}
+        >
+          <div className="space-y-0.5">
+            {entries.map((entry) => renderRow(kind, entry))}
+          </div>
+        </div>
+      </section>
+    );
+  };
+
   return (
-    <div data-slot="plugin-grants" className="mt-2">
-      <Disclosure className="rounded-xl border border-border bg-card">
+    <div data-slot="plugin-grants" className="border-t border-border/50">
+      <Disclosure>
         <Disclosure.Heading>
           <Disclosure.Trigger
-            className="flex w-full items-center gap-2 px-3 py-2.5 text-left"
+            className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left"
             aria-label={t("plugin_grants.title")}
           >
-            <span className="text-xs font-medium">{t("plugin_grants.title")}</span>
-            <span className="text-[10.5px] tabular-nums text-muted-foreground">
+            <ShieldCheck
+              className="size-3.5 shrink-0 text-muted-foreground"
+              aria-hidden
+            />
+            <span className="text-xs font-medium text-foreground">
+              {t("plugin_grants.title")}
+            </span>
+            <span
+              data-slot="plugin-grants-summary"
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10.5px] font-medium tabular-nums",
+                summaryClass,
+              )}
+            >
+              <span
+                className={cn("size-1.5 shrink-0 rounded-full", summaryDotClass)}
+                aria-hidden
+              />
               {t("plugin_grants.summary", { granted: grantedCount, total })}
             </span>
             <Disclosure.Indicator className="ml-auto size-4 text-muted-foreground" />
           </Disclosure.Trigger>
         </Disclosure.Heading>
         <Disclosure.Content>
-          <Disclosure.Body className="px-3 pb-3">
-            <p className="mb-2 text-[10.5px] text-muted-foreground">
+          <Disclosure.Body className="px-3.5 pb-3.5">
+            <p className="mb-2.5 text-[11px] leading-relaxed text-muted-foreground">
               {t("plugin_grants.hint")}
             </p>
             {grants.builtin && (
-              <p className="mb-2 text-[10.5px] text-muted-foreground">
+              <p className="mb-2.5 rounded-md bg-secondary/50 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
                 {t("plugin_grants.builtin")}
               </p>
             )}
             {total === 0 ? (
-              <p className="text-xs text-muted-foreground">{t("plugin_grants.empty")}</p>
+              <div className="rounded-lg border border-dashed border-border/70 px-3 py-3 text-center text-[11px] text-muted-foreground">
+                {t("plugin_grants.empty")}
+              </div>
             ) : (
-              <div className="space-y-2">
-                {capabilityEntries.length > 0 && (
-                  <section>
-                    <h4 className="mb-1 text-[10.5px] font-medium text-muted-foreground">
-                      {t("plugin_grants.capabilities")}
-                    </h4>
-                    <div className="space-y-0.5">
-                      {capabilityEntries.map((entry) => renderRow("capability", entry))}
-                    </div>
-                  </section>
-                )}
-                {hostEntries.length > 0 && (
-                  <section>
-                    <h4 className="mb-1 text-[10.5px] font-medium text-muted-foreground">
-                      {t("plugin_grants.hosts")}
-                    </h4>
-                    <div className="max-h-40 space-y-0.5 overflow-y-auto">
-                      {hostEntries.map((entry) => renderRow("host", entry))}
-                    </div>
-                  </section>
-                )}
-                {replaceEntries.length > 0 && (
-                  <section>
-                    <h4 className="mb-1 text-[10.5px] font-medium text-muted-foreground">
-                      {t("plugin_grants.replaces")}
-                    </h4>
-                    <div className="space-y-0.5">
-                      {replaceEntries.map((entry) => renderRow("replace", entry))}
-                    </div>
-                  </section>
-                )}
+              <div className="divide-y divide-border/50 overflow-hidden rounded-lg border border-border/60 bg-card">
+                {renderSection("plugin_grants.capabilities", "capability", capabilityEntries)}
+                {renderSection("plugin_grants.hosts", "host", hostEntries)}
+                {renderSection("plugin_grants.replaces", "replace", replaceEntries)}
               </div>
             )}
           </Disclosure.Body>
