@@ -715,13 +715,12 @@ export function AppearanceSettings() {
     setDarkTheme,
   } = useTheme();
   const [importModalOpen, setImportModalOpen] = useState(false);
-  // 第二批：外观拆成三个子标签；按视图设置一次只显示一个视图面板
-  const [subTab, setSubTab] = useState<AppearanceSubTab>("theme");
-  const [activeView, setActiveView] = useState<ListViewType>("article");
   // 「更多细节」只记录当前展开的是哪个视图（切换视图自动收起）
   const [detailsOpenView, setDetailsOpenView] = useState<ListViewType | null>(
     null,
   );
+  const [subTab, setSubTab] = useState<AppearanceSubTab>("theme");
+  const [activeView, setActiveView] = useState<ListViewType>("article");
   // 移动端样式折叠卡默认收起
   const [mobileStylesOpen, setMobileStylesOpen] = useState(false);
   // 待删除的导入主题 id（null = 未弹出确认框）；用受控 AlertDialog 代替 window.confirm。

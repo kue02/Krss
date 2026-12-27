@@ -67,6 +67,7 @@ import { FavoritesList } from "@/components/favorites/FavoritesList";
 import { FavoritesDetail } from "@/components/favorites/FavoritesDetail";
 import { FavoritesSourcesDialog } from "@/components/favorites/FavoritesSourcesDialog";
 import { PluginActionDialog } from "@/plugins/PluginSlot";
+import { EntryViewOptionsPanel } from "@/components/entry-list/EntryViewOptions";
 import { PluginViewOutlet } from "@/plugins/PluginViewPane";
 import { usePluginViewRoute } from "@/plugins/usePluginViewRoute";
 import { SettingsModal, ProfileModal } from "@/components/settings";
@@ -2004,6 +2005,8 @@ function App() {
             {/* 插件动作的弹窗（参数表单 / 确认）：同样必须在顶层 ——
                 右键菜单一点就卸载，挂在菜单项里的弹窗会跟着消失 */}
             <PluginActionDialog />
+            {/* 条目栏「查看选项」浮层：挂在 App 顶层，EntryList 因三栏重排重挂时面板不卸载 */}
+            <EntryViewOptionsPanel />
             {/*
              * 设置 / 资料弹窗挂在这里（与侧栏 Sheet 平级），不挂在 Sidebar 里 ——
              * 弹窗要能从任意一栏唤起（桌面端 Sidebar 只存在于第一栏），挂在里面就到不了第二栏；
