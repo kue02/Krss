@@ -92,8 +92,8 @@ type PluginNetAuditEntry struct {
 	ViaUserHost bool `json:"viaUserHost,omitempty"`
 }
 
-// permSyncSource 订阅源能力词。SDK 权限词表由并行子树 A 维护；这里按字面量比对，避免跨树动 SDK。
-const permSyncSource = "sync.source"
+// permSyncSource 订阅源能力词（引用 SDK 常量，合并后与 A 树统一）。
+const permSyncSource = plugin.PermissionSyncSource
 
 // pluginNetAllowedMethods 代抓允许的 HTTP 方法（§2.5：GET/POST/PUT/PATCH/DELETE/HEAD 全放开）。
 var pluginNetAllowedMethods = map[string]bool{
