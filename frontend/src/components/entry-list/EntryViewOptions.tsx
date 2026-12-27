@@ -1,11 +1,13 @@
 import {
   useEffect,
-  useState,
+  useLayoutEffect,
+  useRef,
   type ComponentType,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { Button, Popover, type ButtonProps } from "@heroui/react";
+import { Button } from "@heroui/react";
 import {
   AlignJustify,
   ChevronDown,
@@ -25,14 +27,21 @@ import { normalizeVideoLayout } from "@/lib/video-grid-layout";
 import { cn } from "@/lib/utils";
 import { HeroSwitch } from "@/components/ui/hero-switch";
 import { FileTextIcon } from "@/components/ui/icons";
+import {
+  ENTRY_VIEW_OPTIONS_PANEL_WIDTH,
+  useEntryViewOptionsStore,
+  type EntryViewOptionsAnchor,
+  type EntryViewOptionsView,
+} from "@/stores/entry-view-options-store";
 
 /**
- * 条目栏（第二栏）桌面标题行的「查看选项」复合按钮 + 弹层。
+ * 条目栏（第二栏）桌面标题行的「查看选项」复合按钮 + 常驻浮层。
  *
- * 取代原来紧跟标题的四颗循环圆钮（文章 / 通知 / 图片 / 视频各自的档位切换）：
- * 触发按钮只显示当前档位图标 + 下拉箭头，点开后在一张紧凑面板里按「密度 / 打开文章」
- * 分组调整；点选即生效、不关闭面板，便于连续微调。面板文案复用既有 `appearance_view.*`，
- * 新增的只有标题 / 区块名少量键（见 locale）。
+ * 触发按钮（`EntryViewOptions`）只显示当前档位图标 + 下拉箭头，点击把浮层打开并把按钮
+ * 的 viewport rect 记成 fixed 锚点；浮层本体（`EntryViewOptionsPanel`）挂载在 App 顶层，
+ * 不随 EntryList 重挂而卸载，所以文章视图切布局 / 切推入方向 / 拨覆盖开关时面板保持打开，
+ * 位置与宽高都不变。面板内点选即生效、不关闭，便于连续微调；文案复用既有 `appearance_view.*`，
+ * 本面板只新增标题 / 分组名少量键（见 locale）。
  *
  * 选项卡片走 Krss 轻量边框风格：无悬浮底色/位移/缩放，只靠边框表达状态
  * （未选细边框 `border-border/70`，选中 `border-primary` + 强调色文字/示意图）。
@@ -41,12 +50,7 @@ import { FileTextIcon } from "@/components/ui/icons";
  * 本组件不再重复判断实验开关；当前档位不在 order 里时不高亮，但其它档仍可点选。
  */
 
-/** 面板覆盖的四类视图（与 EntryListHeader 既有四组布局 props 一一对应） */
-export type EntryViewOptionsView =
-  | "article"
-  | "notification"
-  | "picture"
-  | "video";
+export type { EntryViewOptionsView };
 
 type PictureLayout = "grid" | "hover";
 
@@ -126,43 +130,8 @@ const VIEW_CONFIG: Record<
   },
 };
 
-/** 「打开文章」推入方向四档（仅文章视图渲染） */
+/** 「正文展现方式」推入方向四档（仅文章视图渲染） */
 const PUSH_DIRECTIONS = ["right", "bottom", "down", "none"] as const;
-
-/**
- * 跨宿主重挂续开：文章视图切布局（尤其触发「向下」合列预设）或拨「正文覆盖条目栏」时，
- * App 的三栏容器会重排、EntryList 整棵重挂，面板本体会跟着卸载。点选前先登记一次性
- * 续开请求，新实例挂载时据此直接以打开态渲染，避免每次调整都要重新点按钮。
- *
- * 宿主重挂发生在点击之后的异步提交（实测新实例约 16ms 后才挂载），因此请求不能在
- * 点击微任务里立刻作废，而是在 300ms 窗口内有效；新实例挂载后、手动关闭面板、
- * 视图切换或窗口超时都会清除请求，避免残留。
- */
-const REOPEN_WINDOW_MS = 300;
-let reopenRequest: { view: EntryViewOptionsView; expiresAt: number } | null =
-  null;
-
-/** 登记续开请求，窗口到期自动作废 */
-function armReopen(view: EntryViewOptionsView) {
-  const token = { view, expiresAt: Date.now() + REOPEN_WINDOW_MS };
-  reopenRequest = token;
-  setTimeout(() => {
-    if (reopenRequest === token) reopenRequest = null;
-  }, REOPEN_WINDOW_MS);
-}
-
-/** 只读探测（StrictMode 下初始化器会跑两次，不能在这里清标记） */
-function peekReopen(view: EntryViewOptionsView): boolean {
-  return (
-    reopenRequest !== null &&
-    reopenRequest.view === view &&
-    Date.now() <= reopenRequest.expiresAt
-  );
-}
-
-function clearReopen() {
-  reopenRequest = null;
-}
 
 /**
  * 档位示意图：全部用 `currentColor` 描/填，条目线压 45–55% 透明度，
@@ -183,7 +152,7 @@ function LayoutThumb({
     <svg
       viewBox="0 0 48 30"
       aria-hidden="true"
-      className={cn("h-8 w-12 shrink-0", ink, className)}
+      className={cn("shrink-0", ink, className)}
       fill="none"
     >
       {kind === "three-columns" && (
@@ -356,11 +325,11 @@ function ViewOptionCard({
       aria-label={label}
       data-testid={testId}
       onClick={onClick}
-      className="flex flex-col items-center gap-1.5 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="flex min-w-0 flex-col items-center gap-1 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span
         className={cn(
-          "flex w-full items-center justify-center rounded-xl border",
+          "flex w-full items-center justify-center rounded-lg border",
           boxClassName,
           active ? "border-primary" : "border-border/70",
         )}
@@ -369,7 +338,7 @@ function ViewOptionCard({
       </span>
       <span
         className={cn(
-          "text-center text-xs leading-4",
+          "max-w-full text-center text-[10.5px] leading-[14px] break-words",
           active ? "font-semibold text-primary" : "text-muted-foreground",
         )}
       >
@@ -382,42 +351,156 @@ function ViewOptionCard({
 interface EntryViewOptionsProps {
   /** 当前条目栏所属视图；决定档位集合与生效 setter */
   view: EntryViewOptionsView;
-  /** 当前生效的布局档位（与调用方传入的既有 props 同步） */
+  /** 当前生效的布局档位（触发按钮用来选当前档位图标） */
   current: string;
   /** 可见档位顺序（实验开关过滤后的 order；缺省回退到该视图注册表全量） */
   order: readonly string[];
 }
 
+/**
+ * 触发按钮：只负责开关浮层 + 登记锚点。
+ * 挂载/卸载只做视图登记（`register` / `unregister`），打开状态在 store 里，
+ * EntryList 重挂不会把面板关掉。
+ */
 export function EntryViewOptions({
   view,
   current,
   order,
 }: EntryViewOptionsProps) {
   const { t } = useTranslation();
-  // 宿主重挂后续开：只读探测一次性请求（StrictMode 安全），挂载后由 effect 清标记
-  const [open, setOpenState] = useState(() => peekReopen(view));
-  const setOpen = (next: boolean) => {
-    if (!next) clearReopen();
-    setOpenState(next);
-  };
-  // 新实例挂载 / 视图切换后清掉续开请求（此时初始化器已 peek 过，open 已定）
-  useEffect(() => {
-    clearReopen();
-  }, [view]);
-  const actions = useUISettingActions();
+  const isOpen = useEntryViewOptionsStore(
+    (state) => state.open && state.view === view,
+  );
+  const register = useEntryViewOptionsStore((state) => state.register);
+  const unregister = useEntryViewOptionsStore((state) => state.unregister);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
-  // 「打开文章」区块仅文章视图有；推入方向 / 覆盖开关读当前设置，直接写回。
+  // layout effect：视图切换时新实例在绘制前 register 并收掉旧视图浮层；
+  // 布局重排重挂时新旧实例在同一/紧邻提交内交接，孤儿清理定时器被立即清掉。
+  useLayoutEffect(() => {
+    register(view, triggerRef.current);
+    return () => unregister(view);
+  }, [view, register, unregister]);
+
+  const config = VIEW_CONFIG[view];
+  const TriggerIcon = config.triggerIcons[current] ?? LayoutList;
+
+  const handlePress = () => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const store = useEntryViewOptionsStore.getState();
+    if (isOpen) {
+      store.closePanel();
+      return;
+    }
+    store.openPanel(view, order, trigger);
+  };
+
+  return (
+    <Button
+      ref={triggerRef}
+      type="button"
+      variant="ghost"
+      size="sm"
+      aria-haspopup="dialog"
+      aria-expanded={isOpen}
+      aria-label={t("entry.view_options")}
+      data-testid="entry-view-options-trigger"
+      onPress={handlePress}
+      className="flex h-7 min-h-0 min-w-0 items-center gap-1 rounded-lg px-2 text-foreground hover:bg-item-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <TriggerIcon className="size-4" />
+      <ChevronDown
+        className={cn(
+          "size-3 text-muted-foreground transition-transform duration-150",
+          isOpen && "rotate-180",
+        )}
+      />
+    </Button>
+  );
+}
+
+interface EntryViewOptionsPanelContentProps {
+  view: EntryViewOptionsView;
+  order: readonly string[];
+  anchor: EntryViewOptionsAnchor;
+}
+
+/** 浮层内容：读取当前设置、固定坐标渲染，点选只写设置不关面板 */
+function EntryViewOptionsPanelContent({
+  view,
+  order,
+  anchor,
+}: EntryViewOptionsPanelContentProps) {
+  const { t } = useTranslation();
+  const actions = useUISettingActions();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const closePanel = useEntryViewOptionsStore((state) => state.closePanel);
+
+  const articleLayout = useUISettingKey("articleLayout");
+  const notificationLayout = useUISettingKey("notificationLayout");
+  const pictureLayout = useUISettingKey("pictureLayout");
+  const videoLayout = useUISettingKey("videoLayout");
   const pushDirection = useUISettingKey("articlePushDirection");
   const coverList = useUISettingKey("articleCoverList");
 
+  const current =
+    view === "article"
+      ? (articleLayout ?? "list")
+      : view === "notification"
+        ? (notificationLayout ?? "timeline")
+        : view === "picture"
+          ? (pictureLayout ?? "grid")
+          : normalizeVideoLayout(videoLayout ?? "grid");
+
   const config = VIEW_CONFIG[view];
   const options = order.length > 0 ? order : Object.keys(config.thumbs);
-  const TriggerIcon = config.triggerIcons[current] ?? LayoutList;
+
+  // 打开时把焦点移进浮层（与 RAC Popover 一致），键盘 Tab 能直接从面板内开始
+  useEffect(() => {
+    panelRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  // 关闭路径：Esc、外部点击、视口尺寸变化、面板外滚动。面板内部滚动不动它。
+  useEffect(() => {
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) {
+        closePanel();
+        return;
+      }
+      if (panelRef.current?.contains(target)) return;
+      // 触发按钮自己处理 toggle（含重挂后的新按钮），不在这里先关掉
+      if (target.closest('[data-testid="entry-view-options-trigger"]')) return;
+      closePanel();
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      const trigger = useEntryViewOptionsStore.getState().triggerEl;
+      closePanel();
+      if (trigger?.isConnected) trigger.focus();
+    };
+    const handleResize = () => closePanel();
+    const handleScroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && panelRef.current?.contains(target)) return;
+      closePanel();
+    };
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    document.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("resize", handleResize);
+    window.addEventListener("scroll", handleScroll, true);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown, true);
+      document.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("resize", handleResize);
+      window.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [closePanel]);
 
   /** 点选布局档位：按视图走既有 setter（文章沿用自动预设推入方向/覆盖） */
   const pickLayout = (value: string) => {
-    // 切文章布局可能触发三栏重排（EntryList 重挂），登记续开避免面板被关掉
-    armReopen(view);
     switch (view) {
       case "article":
         actions.setArticleLayout(value as ArticleLayout);
@@ -434,160 +517,160 @@ export function EntryViewOptions({
     }
   };
 
-  /** 切换推入方向：「向下」与其它档会切换合列/三栏结构，登记续开 */
   const pickPushDirection = (direction: (typeof PUSH_DIRECTIONS)[number]) => {
-    armReopen(view);
     actions.setArticlePushDirection(direction);
   };
 
-  /** 切换正文覆盖条目栏：覆盖模式会改三栏容器的 content 占位，登记续开 */
   const handleCoverChange = (selected: boolean) => {
-    armReopen(view);
     actions.setArticleCoverList(selected);
   };
 
-  const directionOptions = PUSH_DIRECTIONS;
+  // 「向下」= 条目栏与正文合为一列，覆盖开关无意义：与设置页同口径不可操作，
+  // 但保留整行占位（invisible）保证切换方向时面板高度不变、不跳动。
+  const coverRowHidden = pushDirection === "down";
 
   return (
-    <Popover.Root isOpen={open} onOpenChange={setOpen}>
-      <Popover.Trigger
-        render={(renderProps) => {
-          // HeroUI Trigger 的 render 入参按原生元素标注；交给 HeroUI Button 渲染，
-          // 去掉类型冲突（运行时属性原样透传），与 ContentTypeSwitcher 同一写法。
-          const { className: triggerClassName, ...rest } = renderProps;
-          const buttonProps = rest as unknown as ButtonProps;
-          return (
-            <Button
-              {...buttonProps}
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-haspopup="dialog"
-              aria-expanded={open}
-              aria-label={t("entry.view_options")}
-              data-testid="entry-view-options-trigger"
-              className={cn(
-                "flex h-7 min-h-0 min-w-0 items-center gap-1 rounded-lg px-2 text-foreground hover:bg-item-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                triggerClassName,
-              )}
-            >
-              <TriggerIcon className="size-4" />
-              <ChevronDown
-                className={cn(
-                  "size-3 text-muted-foreground transition-transform duration-150",
-                  open && "rotate-180",
-                )}
-              />
-            </Button>
-          );
-        }}
-      />
-      <Popover.Content
-        placement="bottom start"
-        className="max-h-[min(80dvh,640px)] w-[296px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-2xl border border-border/60 bg-popover p-0 shadow-nf-md"
-      >
-        <Popover.Dialog className="p-0" aria-label={t("entry.view_options")}>
-          <div className="px-4 pb-2 pt-3.5 text-[15px] font-bold text-foreground">
-            {t("entry.view_options")}
-          </div>
+    <div
+      ref={panelRef}
+      role="dialog"
+      aria-label={t("entry.view_options")}
+      data-testid="entry-view-options-panel"
+      data-view={view}
+      tabIndex={-1}
+      style={{
+        left: anchor.left,
+        top: anchor.top,
+        width: ENTRY_VIEW_OPTIONS_PANEL_WIDTH,
+      }}
+      className="fixed z-50 max-h-[min(80dvh,640px)] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-2xl border border-border/60 bg-popover p-1 text-foreground shadow-nf-md outline-none"
+    >
+      <div className="px-1 pb-0.5 pt-1 text-[13px] font-semibold leading-4">
+        {t("entry.view_options")}
+      </div>
 
-          <div className="divide-y divide-border/50">
-            {/* 密度：当前视图的布局档位 */}
-            <section>
-              <div className="px-4 pb-2 pt-1.5 text-[13px] text-muted-foreground">
-                {t("entry.view_options_density")}
-              </div>
-              <div
-                role="group"
-                aria-label={t("entry.view_options_density")}
-                className={cn(
-                  "grid gap-1.5 px-4 pb-3",
-                  options.length >= 3 ? "grid-cols-3" : "grid-cols-2",
-                )}
+      {/* 布局：当前视图的布局档位 */}
+      <section>
+        <div className="px-1 pb-1 pt-0.5 text-[11px] font-medium leading-4 text-muted-foreground">
+          {t("entry.view_options_layout")}
+        </div>
+        <div
+          role="group"
+          aria-label={t("entry.view_options_layout")}
+          className={cn(
+            "grid gap-1 px-1 pb-1",
+            options.length >= 3 ? "grid-cols-3" : "grid-cols-2",
+          )}
+        >
+          {options.map((value) => {
+            const active = value === current;
+            const label = t(`${config.labelPrefix}_${value}`);
+            return (
+              <ViewOptionCard
+                key={value}
+                testId={`view-option-${value}`}
+                label={label}
+                active={active}
+                boxClassName="h-10"
+                onClick={() => pickLayout(value)}
               >
-                {options.map((value) => {
-                  const active = value === current;
-                  const label = t(`${config.labelPrefix}_${value}`);
-                  return (
-                    <ViewOptionCard
-                      key={value}
-                      testId={`view-option-${value}`}
-                      label={label}
-                      active={active}
-                      boxClassName="h-14"
-                      onClick={() => pickLayout(value)}
-                    >
-                      <LayoutThumb
-                        kind={config.thumbs[value] ?? "three-columns"}
-                        active={active}
-                        className="h-9 w-14"
-                      />
-                    </ViewOptionCard>
-                  );
-                })}
-              </div>
-            </section>
+                <LayoutThumb
+                  kind={config.thumbs[value] ?? "three-columns"}
+                  active={active}
+                  className="h-6 w-9"
+                />
+              </ViewOptionCard>
+            );
+          })}
+        </div>
+      </section>
 
-            {/* 打开文章：仅文章视图 —— 推入方向 + 正文覆盖条目栏 */}
-            {view === "article" && (
-              <section>
-                <div className="px-4 pb-2 pt-2 text-[13px] text-muted-foreground">
-                  {t("entry.view_options_open_article")}
-                </div>
-                <div
-                  role="group"
-                  aria-label={t("entry.view_options_open_article")}
-                  className="grid grid-cols-4 gap-1.5 px-4 pb-3"
-                >
-                  {directionOptions.map((direction) => {
-                    const active = pushDirection === direction;
-                    const label = t(
-                      `appearance_view.article_push_direction_${direction}`,
-                    );
-                    return (
-                      <ViewOptionCard
-                        key={direction}
-                        testId={`push-direction-${direction}`}
-                        label={label}
-                        active={active}
-                        boxClassName="h-12"
-                        onClick={() => pickPushDirection(direction)}
-                      >
-                        <LayoutThumb
-                          kind={
-                            direction === "right"
-                              ? "push-right"
-                              : direction === "bottom"
-                                ? "push-bottom"
-                                : direction === "down"
-                                  ? "push-down"
-                                  : "push-none"
-                          }
-                          active={active}
-                          className="h-8 w-12"
-                        />
-                      </ViewOptionCard>
-                    );
-                  })}
-                </div>
-                {/* 「向下」= 条目栏与正文合为一列，覆盖开关无意义，整行隐藏（与设置页同口径） */}
-                {pushDirection !== "down" && (
-                  <div className="flex items-center justify-between gap-3 border-t border-border/50 px-4 py-3">
-                    <span className="text-[13px] text-foreground">
-                      {t("appearance_view.article_cover_list")}
-                    </span>
-                    <HeroSwitch
-                      isSelected={coverList}
-                      onChange={handleCoverChange}
-                      aria-label={t("appearance_view.article_cover_list")}
-                    />
-                  </div>
-                )}
-              </section>
-            )}
+      {/* 正文展现方式：仅文章视图 —— 推入方向 + 正文覆盖条目栏 */}
+      {view === "article" && (
+        <section className="border-t border-border/50">
+          <div className="px-1 pb-1 pt-1.5 text-[11px] font-medium leading-4 text-muted-foreground">
+            {t("entry.view_options_article_display")}
           </div>
-        </Popover.Dialog>
-      </Popover.Content>
-    </Popover.Root>
+          <div
+            role="group"
+            aria-label={t("entry.view_options_article_display")}
+            className="grid grid-cols-4 gap-1 px-1 pb-0.5"
+          >
+            {PUSH_DIRECTIONS.map((direction) => {
+              const active = pushDirection === direction;
+              const label = t(
+                `appearance_view.article_push_direction_${direction}`,
+              );
+              return (
+                <ViewOptionCard
+                  key={direction}
+                  testId={`push-direction-${direction}`}
+                  label={label}
+                  active={active}
+                  boxClassName="h-9"
+                  onClick={() => pickPushDirection(direction)}
+                >
+                  <LayoutThumb
+                    kind={
+                      direction === "right"
+                        ? "push-right"
+                        : direction === "bottom"
+                          ? "push-bottom"
+                          : direction === "down"
+                            ? "push-down"
+                            : "push-none"
+                    }
+                    active={active}
+                    className="h-5 w-8"
+                  />
+                </ViewOptionCard>
+              );
+            })}
+          </div>
+          <div
+            data-testid="entry-view-options-cover-row"
+            data-hidden={coverRowHidden ? "true" : "false"}
+            aria-hidden={coverRowHidden || undefined}
+            className={cn(
+              "flex items-center justify-between gap-2 px-1 py-1",
+              coverRowHidden && "invisible",
+            )}
+          >
+            <span className="text-[11px] leading-4 text-foreground">
+              {t("appearance_view.article_cover_list")}
+            </span>
+            <HeroSwitch
+              isSelected={coverList}
+              onChange={handleCoverChange}
+              aria-label={t("appearance_view.article_cover_list")}
+              className="min-h-6"
+            />
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 浮层宿主：常驻挂载在 App 顶层（与 FilterEditorDialog / SettingsModal 同级）。
+ * 打开时 portal 到 body，用 store 里打开瞬间记录的 fixed 锚点渲染；
+ * EntryList / 触发按钮重挂不影响这棵子树，所以面板不会关闭、位移或闪动。
+ */
+export function EntryViewOptionsPanel() {
+  const open = useEntryViewOptionsStore((state) => state.open);
+  const view = useEntryViewOptionsStore((state) => state.view);
+  const order = useEntryViewOptionsStore((state) => state.order);
+  const anchor = useEntryViewOptionsStore((state) => state.anchor);
+
+  if (!open || !view || !anchor || typeof document === "undefined") {
+    return null;
+  }
+  return createPortal(
+    <EntryViewOptionsPanelContent
+      view={view}
+      order={order}
+      anchor={anchor}
+    />,
+    document.body,
   );
 }
