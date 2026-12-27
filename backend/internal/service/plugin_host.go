@@ -130,7 +130,7 @@ type externalPluginProcess struct {
 	stopping atomic.Bool // 主动停止：看护看到它就收手
 
 	watchdogCancel context.CancelFunc // 内存 RSS watchdog 取消函数（Darwin）
-	jobHandle      uintptr            // Windows Job Object 句柄（其余平台为 0）
+	jobHandle      uintptr            //nolint:unused // Windows Job Object 句柄（仅 windows 文件读写，其余平台为 0）
 
 	restarts  int
 	ready     bool // 曾经真就绪过（注册的是真适配器，不是占位空壳）

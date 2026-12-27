@@ -4,6 +4,12 @@ package service
 
 import "syscall"
 
+// 宿主侧地址空间 / 进程数上限（Linux 可设；取值与 SDK 自限默认值对齐）。
+const (
+	hostLimitAddressSpace uint64 = 2 << 30
+	hostLimitNproc        uint64 = 64
+)
+
 // rlimitNproc = Linux RLIMIT_NPROC（Go syscall 未导出该常量，取内核值 6）。
 const rlimitNproc = 6
 

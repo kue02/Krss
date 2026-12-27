@@ -59,14 +59,14 @@ func (h *PluginHost) writeSandboxProfile(pluginDir string) (string, error) {
 	// 宿主数据目录（数据库 / 配置 / 其它插件目录）：拒绝内容读写；放行元数据（stat / 遍历），
 	// 否则 getcwd 解析父目录链会 EPERM，shell 脚本 / 部分程序起不来。
 	if realDataDir != "" {
-		b.WriteString(fmt.Sprintf("(deny file-read* file-write* (subpath %q))\n", realDataDir))
-		b.WriteString(fmt.Sprintf("(allow file-read-metadata (subpath %q))\n", realDataDir))
+		fmt.Fprintf(&b, "(deny file-read* file-write* (subpath %q))\n", realDataDir)
+		fmt.Fprintf(&b, "(allow file-read-metadata (subpath %q))\n", realDataDir)
 	}
 	for _, d := range homeDeny {
 		b.WriteString(d + "\n")
 	}
 	b.WriteString("; 重新放行插件自身目录（含 .home / tmp / socket / settings.json）\n")
-	b.WriteString(fmt.Sprintf("(allow file-read* file-write* (subpath %q))\n", realPluginDir))
+	fmt.Fprintf(&b, "(allow file-read* file-write* (subpath %q))\n", realPluginDir)
 
 	profilePath := filepath.Join(pluginDir, sandboxProfileFile)
 	if err := os.WriteFile(profilePath, []byte(b.String()), 0o600); err != nil {

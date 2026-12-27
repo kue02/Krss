@@ -20,10 +20,6 @@ const (
 	hostLimitFileSize uint64 = 64 << 20
 	// hostLimitCPUSec 累计 CPU 时间上限（秒）。
 	hostLimitCPUSec uint64 = 300
-	// hostLimitAddressSpace 地址空间（虚拟内存）上限（2 GiB）。
-	hostLimitAddressSpace uint64 = 2 << 30
-	// hostLimitNproc 可派生进程数上限（Linux；Darwin 见 limits_darwin.go 实测说明）。
-	hostLimitNproc uint64 = 64
 )
 
 // applyHostProcessLimits 在包装进程里收紧本进程 rlimit，随后由调用方 syscall.Exec 成插件。
