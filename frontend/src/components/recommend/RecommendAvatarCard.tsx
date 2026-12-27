@@ -27,12 +27,12 @@ import type { Entry, Feed } from "@/types/api";
  *
  * 只服务推荐视图；原生视频 / 播客 / 通知 / 图片视图的卡片不经过这个外壳。
  */
-export const RECOMMEND_AVATAR_ICON_SIZE = 20;
+const RECOMMEND_AVATAR_ICON_SIZE = 20;
 
-export type RecommendAvatarTimeAttr = "data-entry-time" | "data-timeline-time";
+type RecommendAvatarTimeAttr = "data-entry-time" | "data-timeline-time";
 
 /** 根节点可透传的属性：各卡片保留自己原有的测试 id / data-* / 事件，不另造一套。 */
-export interface RecommendAvatarCardRootProps
+interface RecommendAvatarCardRootProps
   extends Omit<React.HTMLAttributes<HTMLDivElement>, "className" | "children"> {
   className?: string;
   "data-testid"?: string;
@@ -51,7 +51,7 @@ export interface RecommendAvatarCardRootProps
  * 其余 HTML 属性（`onContextMenu` / `style` / Radix `Slot` 注入的 `data-state` 等）直接透传到根节点，
  * 这样外层 `ContextMenuTrigger asChild` 可以把右键菜单事件挂到这张卡上。
  */
-export interface RecommendAvatarCardProps
+interface RecommendAvatarCardProps
   extends Omit<React.HTMLAttributes<HTMLDivElement>, "children" | "className"> {
   className?: string;
   entry: Entry;
