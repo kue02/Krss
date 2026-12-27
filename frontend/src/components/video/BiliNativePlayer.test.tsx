@@ -437,3 +437,46 @@ describe("BiliNativePlayer", () => {
     expect(screen.getByText("video.bili_no_cookie_hint")).toBeTruthy();
   });
 });
+
+
+describe("BiliNativePlayer P3-C autoPlay override", () => {
+  beforeEach(() => {
+    requestMock.mockReset();
+    articleVideoProps = {};
+    resetVideoStageForTests();
+    useVideoPlayerStore.getState().close();
+  });
+
+  afterEach(() => {
+    resetVideoStageForTests();
+    useVideoPlayerStore.getState().close();
+    vi.restoreAllMocks();
+  });
+
+  it("小窗回详情 prop=true 生效；用户暂停后再切清晰度保持暂停（autoPlay=false）", async () => {
+    requestMock.mockResolvedValue({ ...baseResponse });
+    const props = {
+      entryUrl: "https://www.bilibili.com/video/BVPAUSE/",
+      feedId: "2",
+    };
+    const { rerender } = render(<BiliNativePlayer {...props} autoPlay={false} />);
+    await waitFor(() => expect(screen.getByTestId("article-video")).toBeTruthy());
+    expect(articleVideoProps.autoPlay).toBe(false);
+
+    // 从小窗合并回详情：resumeAt>0 让外层 autoPlay prop 变 true
+    rerender(<BiliNativePlayer {...props} autoPlay startTime={5} />);
+    expect(articleVideoProps.autoPlay).toBe(true);
+
+    // 用户在详情里暂停（ArticleVideo onPause 回调 → playingRef=false）
+    act(() => {
+      (articleVideoProps.onPause as () => void)();
+    });
+    // 再切清晰度：load(nextQn, keepPosition=true) 写入 override=false，
+    // 即使 autoPlay prop 仍为 true 也保持暂停。
+    act(() => {
+      (articleVideoProps.onSelectQuality as (qn: number) => void)(32);
+    });
+    await waitFor(() => expect(requestMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(articleVideoProps.autoPlay).toBe(false));
+  });
+});

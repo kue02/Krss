@@ -54,6 +54,12 @@ interface VideoStageStoreState {
 }
 
 const entries = new Map<string, VideoStageEntry>();
+/**
+ * 同一条目当前真正持有播放 / 最近上报的舞台实例 key。
+ * 同一 entryId 可能同时存在多个宿主实例（列表卡片 embed-card、详情正文 embed-detail、
+ * 详情面板 detail）：小窗认领与事件归属必须按实例仲裁，不能只看条目 id。
+ */
+const activeStageKeyByEntry = new Map<string, string>();
 let activitySeq = 0;
 
 export const useVideoStageStore = create<VideoStageStoreState>(() => ({
@@ -346,11 +352,65 @@ export function updateHostSlot(
   if (changed) notify();
 }
 
+/**
+ * 取该条目当前实际持有播放的舞台实例 key（已不存在则返回 null）。
+ */
+export function getActiveStageKey(entryId: string): string | null {
+  const key = activeStageKeyByEntry.get(entryId);
+  if (!key) return null;
+  const entry = entries.get(key);
+  if (!entry || entry.entryId !== entryId) return null;
+  return key;
+}
+
+/**
+ * 某个舞台实例开始播放 / 被显式点播接管时调用：
+ * - 记录它是该条目当前活跃实例，只把它的 active 置 true（同条目其他实例置 false）；
+ * - 暂停同条目其他舞台实例里**正在播放**的 `<video>`（已暂停的不触碰；排除自己，
+ *   因此小窗当前认领的实例如果是自己不会被暂停），保证同条目单活跃 / 单出声；
+ * - 刷新 lastActiveAt 作为兜底排序依据。
+ */
+export function activateStageEntry(key: string): void {
+  const entry = entries.get(key);
+  if (!entry) return;
+  const { entryId } = entry;
+  const prevKey = activeStageKeyByEntry.get(entryId);
+  activeStageKeyByEntry.set(entryId, key);
+  let changed = false;
+  if (!entry.active) {
+    entry.active = true;
+    changed = true;
+  }
+  entry.lastActiveAt = ++activitySeq;
+  for (const [otherKey, other] of entries) {
+    if (otherKey === key || other.entryId !== entryId) continue;
+    if (other.active) {
+      other.active = false;
+      changed = true;
+    }
+    const video = other.container.querySelector("video");
+    if (video && !video.paused) {
+      try {
+        video.pause();
+      } catch {
+        // 元素状态不可写时忽略
+      }
+    }
+  }
+  if (changed || prevKey !== key) notify();
+}
+
 export function setStageEntryActive(key: string, active: boolean): void {
   const entry = entries.get(key);
-  if (!entry || entry.active === active) return;
-  entry.active = active;
-  if (active) entry.lastActiveAt = ++activitySeq;
+  if (!entry) return;
+  if (active) {
+    activateStageEntry(key);
+    return;
+  }
+  const hadActiveKey = activeStageKeyByEntry.get(entry.entryId) === key;
+  if (hadActiveKey) activeStageKeyByEntry.delete(entry.entryId);
+  if (entry.active === false && !hadActiveKey) return;
+  entry.active = false;
   notify();
 }
 
@@ -403,26 +463,44 @@ export function reclaimHostSlot(
 /* 小窗槽位                                                             */
 /* ------------------------------------------------------------------ */
 
-/** 给会话挑一个可认领的舞台条目：优先归属实例，其次最近活跃的 */
+function entryHasPlayingVideo(entry: VideoStageEntry): boolean {
+  const video = entry.container.querySelector("video");
+  return Boolean(video && !video.paused);
+}
+
+/**
+ * 给会话挑一个可认领的舞台条目（同条目可能同时挂载卡片 / 详情 / 详情面板多实例）。
+ * 优先级：当前实际在播 / 最近上报的活跃实例（activeStageKey）> 显式 active 标记 >
+ * `<video>` 确实未暂停的实例 > 已由小窗占有的实例（保持稳定）> lastActiveAt。
+ */
 export function pickMiniStageEntry(
   entryId: string,
   list: VideoStageEntry[],
 ): VideoStageEntry | null {
+  const activeKey = getActiveStageKey(entryId);
+  const rank = (entry: VideoStageEntry): number => {
+    if (activeKey && entry.key === activeKey) return 4;
+    if (entry.active) return 3;
+    if (entryHasPlayingVideo(entry)) return 2;
+    if (entry.ownerKind === "mini") return 1;
+    return 0;
+  };
   let best: VideoStageEntry | null = null;
-  let bestActive = false;
+  let bestRank = -1;
   for (const entry of list) {
     if (entry.entryId !== entryId) continue;
+    const nextRank = rank(entry);
     if (!best) {
       best = entry;
-      bestActive = entry.active;
+      bestRank = nextRank;
       continue;
     }
-    if (entry.active && !bestActive) {
+    if (nextRank > bestRank) {
       best = entry;
-      bestActive = true;
+      bestRank = nextRank;
       continue;
     }
-    if (entry.active === bestActive && entry.lastActiveAt >= best.lastActiveAt) {
+    if (nextRank === bestRank && entry.lastActiveAt >= best.lastActiveAt) {
       best = entry;
     }
   }
@@ -525,6 +603,9 @@ function runGc(): void {
         }));
     if (keepForFloat) continue;
     entries.delete(key);
+    if (activeStageKeyByEntry.get(entry.entryId) === key) {
+      activeStageKeyByEntry.delete(entry.entryId);
+    }
     entry.container.remove();
     changed = true;
   }
@@ -541,6 +622,7 @@ export function resetVideoStageForTests(): void {
     entry.container.remove();
   }
   entries.clear();
+  activeStageKeyByEntry.clear();
   notify();
 }
 

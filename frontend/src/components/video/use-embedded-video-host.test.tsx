@@ -254,6 +254,11 @@ describe("useEmbeddedVideoHost 内嵌视频小窗接入", () => {
     const io = stubIntersectionObserver();
     const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause");
     render(<Harness host={makeHost()} />);
+    const video = document.querySelector("video") as HTMLVideoElement;
+    Object.defineProperty(video, "paused", {
+      configurable: true,
+      get: () => false,
+    });
 
     useVideoPlayerStore.getState().markManual();
     useVideoPlayerStore.getState().reportPlay();
@@ -291,7 +296,14 @@ describe("useEmbeddedVideoHost 内嵌视频小窗接入", () => {
     const aHost = makeHost({ entry: makeEntry({ id: "host-a" }) });
     const bHost = makeHost({ entry: makeEntry({ id: "host-b" }) });
 
-    const { rerender } = render(<TwoHosts aHost={aHost} bHost={null} />);
+    const { rerender, container } = render(
+      <TwoHosts aHost={aHost} bHost={null} />,
+    );
+    const videoA = container.querySelector("video") as HTMLVideoElement;
+    Object.defineProperty(videoA, "paused", {
+      configurable: true,
+      get: () => false,
+    });
 
     // A 手动点播并在播
     act(() => {
@@ -536,6 +548,11 @@ describe("useEmbeddedVideoHost 内嵌视频小窗接入", () => {
     expect(useVideoPlayerStore.getState().session?.entryId).toBe("host-b");
 
     // 点播 B
+    const videoB = document.querySelectorAll("video")[1] as HTMLVideoElement;
+    Object.defineProperty(videoB, "paused", {
+      configurable: true,
+      get: () => false,
+    });
     act(() => {
       useVideoPlayerStore.getState().markManual("host-b");
       useVideoPlayerStore.getState().reportPlay("host-b");

@@ -413,8 +413,13 @@ export function MiniVideoPlayer() {
     // 按「条目 + 小窗认领的槽位键」精确找宿主，避免交回同条目另一个不相关槽位。
     const slot = getConnectedHostSlot(session.entryId, stageEntryKey);
     if (!slot) return;
-    const finish = () =>
-      useVideoPlayerStore.getState().handBackToHost(session.entryId);
+    const finish = () => {
+      const state = useVideoPlayerStore.getState();
+      // 等待滚动期间可能已换会话 / 关闭小窗：只在仍是同一条目且仍浮起时交回，
+      // 避免迟到的 scrollend / 超时把新会话误 handBack。
+      if (!state.floating || state.session?.entryId !== session.entryId) return;
+      state.handBackToHost(session.entryId);
+    };
     const rect = slot.getBoundingClientRect();
     // 无布局信息（jsdom / 未排版）时不做滚动等待，直接交回。
     if (rect.width <= 0 || rect.height <= 0) {
@@ -942,6 +947,7 @@ export function MiniVideoPlayer() {
                 className="mt-0.5 flex min-w-0 cursor-pointer items-center gap-1 text-left text-[10px] text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default"
               >
                 <FeedAvatar
+                  key={session.feedIconPath ?? "none"}
                   iconPath={session.feedIconPath}
                   size={12}
                   rounded="square"

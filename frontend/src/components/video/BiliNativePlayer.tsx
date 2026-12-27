@@ -13,7 +13,6 @@ import { useVideoPlayerStore } from "@/stores/video-player-store";
 import { VideoStageSlot } from "@/components/video/video-stage";
 import {
   useVideoStageAvailable,
-  useVideoStageSlotApi,
 } from "@/components/video/video-stage-hooks";
 
 interface BilibiliQualityOption {
@@ -149,15 +148,22 @@ function BiliNativePlayerBody({
   // 内嵌宿主上下文：登记会话归属方 entryId，回填 store 时按条目门控（详情路径无上下文，不传即通过）。
   const hostEntryId = host?.entry.id;
   const entryId = entryIdProp ?? hostEntryId ?? null;
-  const stageSlot = useVideoStageSlotApi();
-  const sessionEntryId = useVideoPlayerStore((s) => s.session?.entryId ?? null);
   const currentTimeRef = useRef(0);
   const playingRef = useRef(false);
   const firstLoadRef = useRef(true);
   // autoPlay 由外层显式传入（详情 ↔ 小窗恢复）或由加载流程（换清晰度续播）覆盖：
-  // 用派生值代替 effect 里 setState，避免 set-state-in-effect。
-  const [autoPlayOverride, setAutoPlayOverride] = useState<boolean | null>(null);
-  const autoPlay = Boolean(autoPlayProp) || Boolean(autoPlayOverride);
+  // override 只在「产生它的 autoPlay prop 与当前一致」时生效，否则退回当前 prop
+  // （小窗合并回详情时 resumeAt>0 让 prop 变 true，旧 override 自然失效）。
+  // 首次 load 把 override 固定为当时的 prop 值；之后用户暂停再切清晰度时
+  // keepPosition 写入 false 能压过恒为 true 的 prop，保持暂停。
+  const autoPlayPropRef = useRef(Boolean(autoPlayProp));
+  const [autoPlayState, setAutoPlayState] = useState<{
+    prop: boolean;
+    override: boolean | null;
+  }>(() => ({ prop: Boolean(autoPlayProp), override: null }));
+  const override =
+    autoPlayState.prop === Boolean(autoPlayProp) ? autoPlayState.override : null;
+  const autoPlay = override ?? Boolean(autoPlayProp);
   const [data, setData] = useState<BilibiliPlayResponse | null>(null);
   const [qn, setQn] = useState(112);
   const [startAt, setStartAt] = useState(startTime ?? 0);
@@ -165,18 +171,13 @@ function BiliNativePlayerBody({
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const dashUrlRef = useRef<string | undefined>(undefined);
 
-  // 当前会话归属实例标记：小窗按 active 认领对应舞台条目。
-  useEffect(() => {
-    if (!stageSlot) return;
-    stageSlot.setActive(Boolean(entryId && sessionEntryId === entryId));
-  }, [stageSlot, entryId, sessionEntryId]);
-
   // 回调 / 归属镜像：稳定 load 的身份，详情 ↔ 小窗恢复挂载换新 props 时不重新换直链。
   const onDashResolvedRef = useRef(onDashResolved);
   const hostEntryIdRef = useRef(hostEntryId);
   useEffect(() => {
     onDashResolvedRef.current = onDashResolved;
     hostEntryIdRef.current = hostEntryId;
+    autoPlayPropRef.current = Boolean(autoPlayProp);
   });
 
   // 把后端合成的 MPD 文本转成 blob URL 交给 dash-video；仅相对 BaseURL 补 origin，
@@ -218,10 +219,19 @@ function BiliNativePlayerBody({
     async (nextQn: number, keepPosition: boolean) => {
       if (keepPosition) {
         setStartAt(currentTimeRef.current);
-        setAutoPlayOverride(playingRef.current);
+        setAutoPlayState({
+          prop: autoPlayPropRef.current,
+          override: playingRef.current,
+        });
       } else if (!firstLoadRef.current) {
         setStartAt(0);
-        setAutoPlayOverride(false);
+        setAutoPlayState({ prop: autoPlayPropRef.current, override: false });
+      } else {
+        // 首次 load 把 override 固定为当前 autoPlay prop，后续换清晰度才能独立覆盖。
+        setAutoPlayState({
+          prop: autoPlayPropRef.current,
+          override: autoPlayPropRef.current,
+        });
       }
       // 首次挂载保留传入的 startTime / autoPlay（从小窗合并回详情时续播）。
       firstLoadRef.current = false;

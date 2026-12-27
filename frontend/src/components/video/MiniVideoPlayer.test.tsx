@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forwardRef } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MiniVideoPlayer } from "./MiniVideoPlayer";
 import { MINI_VIDEO_LAYOUT_STORAGE_KEY } from "./mini-video-size";
 import { useVideoPlayerStore, type VideoSession } from "@/stores/video-player-store";
@@ -593,5 +593,41 @@ describe("MiniVideoPlayer", () => {
     const state = useVideoPlayerStore.getState();
     expect(state.muted).toBe(false);
     expect(state.volume).toBeCloseTo(0.5);
+  });
+});
+
+
+describe("MiniVideoPlayer P3-E 来源图标失败态随 iconPath 重置", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    setViewport(1024, 768);
+    mocks.navigate.mockClear();
+    mocks.location = "/all";
+    HTMLMediaElement.prototype.play = vi.fn(() => Promise.resolve());
+    HTMLMediaElement.prototype.pause = vi.fn();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    setViewport(1024, 768);
+  });
+
+  it("图标加载失败兜底后切换 iconPath 会重新尝试新图标", () => {
+    seedFloatingSession({ feedTitle: "频道名", feedIconPath: "icons/bad.png" });
+    render(<MiniVideoPlayer />);
+    const feedButton = screen.getByTestId("mini-video-feed");
+    const firstImg = feedButton.querySelector("img") as HTMLImageElement;
+    expect(firstImg).toBeTruthy();
+    fireEvent.error(firstImg);
+    expect(feedButton.querySelector("img")).toBeNull();
+    expect(feedButton.querySelector("svg")).toBeTruthy();
+
+    act(() => {
+      useVideoPlayerStore
+        .getState()
+        .setFeedMeta("频道名", "icons/good.png", "e1");
+    });
+    const nextImg = feedButton.querySelector("img") as HTMLImageElement;
+    expect(nextImg).toBeTruthy();
+    expect(nextImg.getAttribute("src")).toContain("/icons/icons/good.png");
   });
 });

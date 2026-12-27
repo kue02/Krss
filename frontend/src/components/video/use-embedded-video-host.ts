@@ -348,7 +348,8 @@ export function useEmbeddedVideoHost({
     const node = containerRef.current;
     if (miniOwnsSharedPlayer(node)) return;
     const video = node?.querySelector("video");
-    video?.pause();
+    // 已暂停的实例不重复 pause，避免对未在播的同条目另一实例产生多余暂停调用/事件。
+    if (video && !video.paused) video.pause();
   }, [isSelf, floating, containerRef]);
 
   return { resumeAt, isSelf, takeover: () => takeoverRef.current() };

@@ -23,11 +23,10 @@ import {
 import { useEmbeddedVideoHost } from "@/components/video/use-embedded-video-host";
 import { useVideoPlayerStore, type VideoSourceKind } from "@/stores/video-player-store";
 import { VideoStageSlot } from "@/components/video/video-stage";
+import { useVideoStageAvailable } from "@/components/video/video-stage-hooks";
 import {
-  useVideoStageAvailable,
-  useVideoStageSlotApi,
-} from "@/components/video/video-stage-hooks";
-import {
+  activateStageEntry,
+  getActiveStageKey,
   getStageEntry,
   useVideoStageStore,
 } from "@/components/video/video-stage-registry";
@@ -266,8 +265,6 @@ function ArticleVideoBody({
     return entry ? Boolean(entry.homeSlot) : true;
   });
 
-  const stageSlot = useVideoStageSlotApi();
-
   // 当前实例是否正由小窗槽位接管（同一舞台条目被搬进了小窗画面，含 FLIP 飞行中）。
   // 定义在 hook 之前：暂停兜底也要把它当成「小窗接管中」，不能误暂停共享 <video>。
   const isMiniOwnedByStage = useCallback((): boolean => {
@@ -299,18 +296,23 @@ function ArticleVideoBody({
     bindingRef.current = hostBinding;
   });
 
-  // 会话归属实例标记：小窗按「active 且最近活跃」认领对应舞台条目。
-  const sessionEntryId = useVideoPlayerStore((s) => s.session?.entryId ?? null);
-  useEffect(() => {
-    if (!stageSlot) return;
-    stageSlot.setActive(Boolean(entryId && sessionEntryId === entryId));
-  }, [stageSlot, entryId, sessionEntryId]);
+  // 同一条目可能同时挂载多个舞台实例（列表卡片 embed-card / 详情正文 embed-detail /
+  // 详情面板 detail）：播放 / 点播时标记本实例为该条目当前活跃实例，并暂停同条目
+  // 其他正在播放的实例；事件归属也按「当前活跃实例 key」门控，避免两个 <video> 同时
+  // 出声或旧实例的 pause/timeupdate 覆盖新实例。
+  const markStageActive = () => {
+    if (stageSlotKey) activateStageEntry(stageSlotKey);
+  };
 
-  // 事件发生时实时判定归属：只有当前条目就是全局会话归属方时，才把播放 / 进度 /
-  // 音量等事件写进全局 store；同视图另一条视频挂载期间，不顶掉、不误报它的会话。
+  // 事件发生时实时判定归属：只有当前条目就是全局会话归属方，且舞台里活跃的也是本实例
+  // （或尚未记录活跃实例）时，才把播放 / 进度 / 音量等事件写进全局 store。
   const resolveOwner = (): string | null => {
     const current = hostRef.current;
     if (!current || !bindingRef.current.isSelf) return null;
+    if (stageSlotKey) {
+      const activeKey = getActiveStageKey(current.entry.id);
+      if (activeKey && activeKey !== stageSlotKey) return null;
+    }
     return current.entry.id;
   };
 
@@ -328,8 +330,14 @@ function ArticleVideoBody({
     const sessionEntryId = state.session?.entryId ?? null;
     if (!sessionEntryId) return { conflicting: false, entryId: current };
     if (sessionEntryId === current) {
+      const activeKey = stageSlotKey ? getActiveStageKey(current) : null;
+      const otherInstancePlaying =
+        Boolean(stageSlotKey && activeKey && activeKey !== stageSlotKey) &&
+        state.playing;
       return {
-        conflicting: state.floating && !isOwnedByMiniStage(),
+        conflicting:
+          (state.floating && !isOwnedByMiniStage()) ||
+          otherInstancePlaying,
         entryId: current,
       };
     }
@@ -352,19 +360,22 @@ function ArticleVideoBody({
     const { conflicting, entryId: conflictEntryId } = conflictingSession();
     if (conflicting && conflictEntryId) {
       // 任何本地起播路径（点画面 click-to-toggle / 控制条播放钮 / 键盘激活）在冲突态都要
-      // 先接管旧会话：同条目让位、异条目顶替并关闭旧小窗（manual=true），再按 store 实时
-      // 归属补报 manual + playing。takeover 后 React 尚未重渲染，bindingRef.isSelf 可能
-      // 仍是旧 false，不能走 resolveOwner() 把上报丢掉。
+      // 先接管旧会话：同条目另一实例让位 / 小窗让位、异条目顶替并关闭旧小窗（manual=true），
+      // 再按 store 实时归属补报 manual + playing。takeover 后 React 尚未重渲染，
+      // bindingRef.isSelf 可能仍是旧 false，不能走 resolveOwner() 把上报丢掉。
       localManualRef.current = true;
+      markStageActive();
       hostBinding.takeover();
       const after = useVideoPlayerStore.getState();
       if (after.session?.entryId === conflictEntryId) {
+        markStageActive();
         useVideoPlayerStore.getState().markManual(conflictEntryId);
         useVideoPlayerStore.getState().reportPlay(conflictEntryId);
       }
       onPlay?.(event);
       return;
     }
+    markStageActive();
     const owner = resolveOwner();
     if (owner) useVideoPlayerStore.getState().reportPlay(owner);
     onPlay?.(event);
@@ -377,6 +388,7 @@ function ArticleVideoBody({
   const handleTimeUpdate: ReactEventHandler<HTMLVideoElement> = (event) => {
     const owner = resolveOwner();
     if (owner) {
+      if (stageSlotKey && !getActiveStageKey(owner)) markStageActive();
       useVideoPlayerStore
         .getState()
         .reportTimeUpdate(
@@ -430,6 +442,8 @@ function ArticleVideoBody({
   };
   const handleTakeover = () => {
     localManualRef.current = true;
+    // 显式点播本实例：立即仲裁为活跃实例并暂停同条目其他正在播放的实例。
+    markStageActive();
     const owner = resolveOwner();
     const store = useVideoPlayerStore.getState();
     // 同条目小窗正浮起接管时：点回内嵌卡片也要走让位接管（mini 关闭、交回内嵌并

@@ -25,6 +25,7 @@ import { useVideoScrollRoot } from "@/components/ui/video-scroll-root-context";
 import {
   STAGE_FLIP_DURATION_MS,
   getStageEntry,
+  pickMiniStageEntry,
   releaseHostSlot,
   resetVideoStageForTests,
   useVideoStageStore,
@@ -878,4 +879,192 @@ describe("P2-2 点小窗回屏外宿主：先滚动回视口再用最终 rect �
     expect(useVideoPlayerStore.getState().floating).toBe(false);
     expect(animateSpy).not.toHaveBeenCalled();
   });
+});
+
+
+describe("P2-A 同条目 card+detail 双实例单活跃 / 单出声仲裁", () => {
+  function renderDualHosts(showCard = true, showDetail = true) {
+    const entry = makeEntry("e2");
+    const cardHost: EntryVideoHost = { entry, view: "social" };
+    const detailHost: EntryVideoHost = { entry, view: "social", detail: true };
+    return (
+      <VideoStageProvider>
+        {showCard ? (
+          <EntryVideoContext.Provider value={cardHost}>
+            <div data-testid="card-host">
+              <ArticleVideo src="https://example.com/embed.mp4" />
+            </div>
+          </EntryVideoContext.Provider>
+        ) : null}
+        {showDetail ? (
+          <EntryVideoContext.Provider value={detailHost}>
+            <div data-testid="detail-host">
+              <ArticleVideo src="https://example.com/embed.mp4" />
+            </div>
+          </EntryVideoContext.Provider>
+        ) : null}
+        <MiniVideoPlayer />
+      </VideoStageProvider>
+    );
+  }
+
+  function makeControllableVideo(video: HTMLVideoElement) {
+    let paused = true;
+    Object.defineProperty(video, "paused", {
+      configurable: true,
+      get: () => paused,
+    });
+    const pause = vi.fn(() => {
+      paused = true;
+    });
+    Object.defineProperty(video, "pause", {
+      configurable: true,
+      value: pause,
+    });
+    return {
+      setPaused: (value: boolean) => {
+        paused = value;
+      },
+      isPaused: () => paused,
+      pause,
+    };
+  }
+
+  async function mountDual() {
+    const { container, rerender } = render(renderDualHosts(true, true));
+    const cardKey = "video:embed-card:e2:https://example.com/embed.mp4";
+    const detailKey = "video:embed-detail:e2:https://example.com/embed.mp4";
+    await waitFor(() => {
+      expect(getStageEntry(cardKey)).toBeTruthy();
+      expect(getStageEntry(detailKey)).toBeTruthy();
+    });
+    const cardEntry = getStageEntry(cardKey)!;
+    const detailEntry = getStageEntry(detailKey)!;
+    await waitFor(() => {
+      expect(cardEntry.container.querySelector("video")).toBeTruthy();
+      expect(detailEntry.container.querySelector("video")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(useVideoPlayerStore.getState().session?.entryId).toBe("e2");
+    });
+    const cardVideo = cardEntry.container.querySelector("video") as HTMLVideoElement;
+    const detailVideo = detailEntry.container.querySelector("video") as HTMLVideoElement;
+    const cardCtrl = makeControllableVideo(cardVideo);
+    const detailCtrl = makeControllableVideo(detailVideo);
+    return { container, rerender, cardKey, detailKey, cardEntry, detailEntry, cardVideo, detailVideo, cardCtrl, detailCtrl };
+  }
+
+  function userPlays(video: HTMLVideoElement, ctrl: ReturnType<typeof makeControllableVideo>) {
+    act(() => {
+      // 真实手势：点画面触发 onUserTakeover（本地暂停态），再触发媒体 play 事件
+      fireEvent.pointerDown(video, { pointerType: "mouse" });
+      ctrl.setPaused(false);
+      video.dispatchEvent(new Event("play"));
+    });
+  }
+
+  it(
+    "① 只播卡片实例：pickMiniStageEntry 认领在播的卡片，暂停的详情实例不被认领也不被误暂停",
+    async () => {
+      const { cardKey, detailKey, cardVideo, detailVideo, cardCtrl, detailCtrl } =
+        await mountDual();
+
+      userPlays(cardVideo, cardCtrl);
+      await waitFor(() => {
+        expect(useVideoPlayerStore.getState().playing).toBe(true);
+      });
+
+      expect(getStageEntry(cardKey)?.active).toBe(true);
+      expect(getStageEntry(detailKey)?.active).toBe(false);
+      const picked = pickMiniStageEntry(
+        "e2",
+        useVideoStageStore.getState().entries,
+      );
+      expect(picked?.key).toBe(cardKey);
+      expect(cardCtrl.isPaused()).toBe(false);
+      expect(detailCtrl.isPaused()).toBe(true);
+      expect(detailCtrl.pause).not.toHaveBeenCalled();
+      expect(cardCtrl.pause).not.toHaveBeenCalled();
+      expect(detailVideo.isConnected).toBe(true);
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+
+  it(
+    "② 再点播详情实例：卡片实例被暂停、只剩详情在播，活跃实例切换为详情",
+    async () => {
+      const { cardKey, detailKey, cardVideo, detailVideo, cardCtrl, detailCtrl } =
+        await mountDual();
+
+      userPlays(cardVideo, cardCtrl);
+      expect(useVideoPlayerStore.getState().playing).toBe(true);
+
+      userPlays(detailVideo, detailCtrl);
+      expect(cardCtrl.pause).toHaveBeenCalled();
+      expect(cardCtrl.isPaused()).toBe(true);
+      expect(detailCtrl.isPaused()).toBe(false);
+      expect(detailCtrl.pause).not.toHaveBeenCalled();
+      expect(getStageEntry(cardKey)?.active).toBe(false);
+      expect(getStageEntry(detailKey)?.active).toBe(true);
+      const picked = pickMiniStageEntry(
+        "e2",
+        useVideoStageStore.getState().entries,
+      );
+      expect(picked?.key).toBe(detailKey);
+      expect(useVideoPlayerStore.getState().playing).toBe(true);
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+
+  it(
+    "③ 卡片在播、详情暂停 → 卡片滚出浮起小窗：小窗里的 <video> 是卡片实例且 paused === false，详情不被认领也不被暂停",
+    async () => {
+      installStageRects();
+      vi.spyOn(Element.prototype, "animate").mockReturnValue({
+        finished: Promise.resolve(),
+      } as unknown as Animation);
+      const {
+        rerender,
+        cardKey,
+        detailKey,
+        cardEntry,
+        detailEntry,
+        cardVideo,
+        detailVideo,
+        cardCtrl,
+        detailCtrl,
+      } = await mountDual();
+
+      userPlays(cardVideo, cardCtrl);
+      await waitFor(() => {
+        expect(useVideoPlayerStore.getState().playing).toBe(true);
+      });
+
+      // 列表卡片滚出 / 宿主卸载 → detachEmbed 浮起小窗；详情宿主仍挂载（暂停态）
+      act(() => {
+        rerender(renderDualHosts(false, true));
+      });
+      await waitFor(() => {
+        expect(useVideoPlayerStore.getState().floating).toBe(true);
+      });
+      const miniSurface = await screen.findByTestId("mini-video-drag-surface");
+      await waitFor(() => {
+        expect(miniSurface.contains(cardVideo)).toBe(true);
+      });
+
+      expect(getStageEntry(cardKey)?.active).toBe(true);
+      expect(getStageEntry(detailKey)?.active).toBe(false);
+      expect(cardEntry.ownerKind).toBe("mini");
+      expect(getStageEntry(detailKey)?.ownerKind).toBe("host");
+      expect(detailEntry.container.contains(detailVideo)).toBe(true);
+      expect(miniSurface.querySelector("video")).toBe(cardVideo);
+      expect(cardVideo.paused).toBe(false);
+      expect(cardCtrl.isPaused()).toBe(false);
+      expect(cardCtrl.pause).not.toHaveBeenCalled();
+      expect(detailCtrl.isPaused()).toBe(true);
+      expect(detailCtrl.pause).not.toHaveBeenCalled();
+      expect(detailEntry.container.querySelector("video")).toBe(detailVideo);
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
 });
