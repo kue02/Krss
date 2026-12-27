@@ -323,6 +323,8 @@ func main() {
 		service.WithUpdateDBPath(cfg.DBPath),
 		service.WithUpdateMode(cfg.UpdateMode),
 		service.WithUpdateBaseURL(cfg.UpdateBaseURL),
+		service.WithUpdateFeedURL(cfg.UpdateFeedURL),
+		service.WithUpdateNonAPIEnabled(true),
 		// 「使用代理下载」与状态里的代理可用性都读「设置 → 网络」里已启用的全局代理。
 		service.WithUpdateProxyProvider(settingsService),
 	)

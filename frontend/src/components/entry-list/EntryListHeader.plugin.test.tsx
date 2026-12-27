@@ -68,7 +68,7 @@ describe("EntryListHeader 的插件插槽（56-15）", () => {
 
     expect(screen.getByText("推送未读（Bark）")).toBeTruthy();
     // 宿主既有按钮不受影响
-    expect(screen.getByTitle("entry.mark_all_read")).toBeTruthy();
+    expect(screen.getByTitle("entry.mark_all_read_count")).toBeTruthy();
   });
 
   it("② 挂点上没有贡献 → 不渲染、不崩（工具栏照旧）", () => {
@@ -76,7 +76,7 @@ describe("EntryListHeader 的插件插槽（56-15）", () => {
     const { container } = render(<EntryListHeader {...baseProps} />);
 
     expect(screen.queryByText("推送未读（Bark）")).toBeNull();
-    expect(screen.getByTitle("entry.mark_all_read")).toBeTruthy();
+    expect(screen.getByTitle("entry.mark_all_read_count")).toBeTruthy();
     expect(container.textContent).toContain("全部文章");
   });
 });

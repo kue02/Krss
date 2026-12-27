@@ -354,6 +354,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Download runtime assets
         uses: actions/download-artifact@v8
         with:
@@ -408,3 +411,18 @@ jobs:
               --prerelease \
               --notes "开发通道滚动构建，每次推送 main 覆盖资产（自动生成，请勿手动改）。"
           fi
+
+      - name: Publish dev update feed
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          FEED_CHANNEL=dev \
+          REPO="${{ github.repository }}" \
+          TAG="v${{ needs.prepare.outputs.version }}" \
+          VERSION="${{ needs.prepare.outputs.version }}" \
+          COMMIT="${{ needs.prepare.outputs.commit }}" \
+          BUILT_AT="${{ needs.prepare.outputs.build_time }}" \
+          MANIFEST_PATH="develop-assets/manifest.json" \
+          OUTPUT="dev.json" \
+          python3 scripts/update-feed.py
+          bash scripts/update-feed-push.sh dev dev.json "${{ github.repository }}"

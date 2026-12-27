@@ -194,6 +194,20 @@ func (mr *MockEntryServiceMockRecorder) MarkAllAsRead(ctx, feedID, folderID, con
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkAllAsRead", reflect.TypeOf((*MockEntryService)(nil).MarkAllAsRead), ctx, feedID, folderID, contentType)
 }
 
+// MarkAllAsReadScoped mocks base method.
+func (m *MockEntryService) MarkAllAsReadScoped(ctx context.Context, params service.EntryListParams) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MarkAllAsReadScoped", ctx, params)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// MarkAllAsReadScoped indicates an expected call of MarkAllAsReadScoped.
+func (mr *MockEntryServiceMockRecorder) MarkAllAsReadScoped(ctx, params any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkAllAsReadScoped", reflect.TypeOf((*MockEntryService)(nil).MarkAllAsReadScoped), ctx, params)
+}
+
 // MarkAsRead mocks base method.
 func (m *MockEntryService) MarkAsRead(ctx context.Context, id int64, read bool) error {
 	m.ctrl.T.Helper()

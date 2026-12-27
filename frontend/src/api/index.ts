@@ -18,7 +18,6 @@ import type {
   PodcastTranscriptTranslationRequest,
   ImportTask,
   MarkAllReadParams,
-  StarredCountResponse,
   ViewCountsResponse,
   UnreadCountsResponse,
   FeedProxyResponse,
@@ -991,14 +990,6 @@ export async function updateEntryStarred(
     method: "PATCH",
     body: JSON.stringify({ starred }),
   });
-}
-
-export async function getStarredCount(
-  contentType?: ListViewType,
-): Promise<StarredCountResponse> {
-  // contentType：侧栏「只显示当前内容类型的星标」那一档的数
-  const query = contentType ? `?contentType=${encodeURIComponent(contentType)}` : "";
-  return request<StarredCountResponse>(`/api/starred-count${query}`);
 }
 
 /**
