@@ -653,7 +653,7 @@ export function EntryListHeader({
             </span>
           ) : null}
         </div>
-        {/* 桌面标题行的「查看选项」复合按钮：密度档位 + 打开文章（文章视图）+ 外观深链。
+        {/* 桌面标题行的「查看选项」复合按钮：密度档位 + 打开文章（文章视图）。
             旧四档循环圆钮已并入此入口；移动端布局项仍在「更多」面板里。 */}
         {viewOptions && (
           <EntryViewOptions

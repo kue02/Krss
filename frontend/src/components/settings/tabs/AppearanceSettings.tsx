@@ -64,7 +64,6 @@ import {
   upsertImportedTheme,
 } from "@/themes/imported-themes";
 import { showToast } from "@/stores/toast-store";
-import { useSettingsModalStore } from "@/stores/settings-modal-store";
 import type { ThemeMarketplaceItem } from "@/types/theme-marketplace";
 import { cn } from "@/lib/utils";
 import {
@@ -720,36 +719,8 @@ export function AppearanceSettings() {
   const [detailsOpenView, setDetailsOpenView] = useState<ListViewType | null>(
     null,
   );
-  // 外观页二级深链：从条目栏「查看选项」面板直达「视图」子标签并定位当前视图面板。
-  // 订阅 store 的请求：挂载时直接按请求初始化；设置弹窗已开着停在外观页时，
-  // 新请求（nonce 变化）在渲染期同步落位（React 官方 adjust-state-during-render 模式）。
-  const appearanceRequest = useSettingsModalStore(
-    (state) => state.appearanceRequest,
-  );
-  const initialRequest =
-    appearanceRequest !== null &&
-    APPEARANCE_VIEW_TAB_ORDER.includes(appearanceRequest.view)
-      ? appearanceRequest
-      : null;
-  const [subTab, setSubTab] = useState<AppearanceSubTab>(
-    initialRequest !== null ? "views" : "theme",
-  );
-  const [activeView, setActiveView] = useState<ListViewType>(
-    initialRequest?.view ?? "article",
-  );
-  const [appliedAppearanceNonce, setAppliedAppearanceNonce] = useState<
-    number | null
-  >(appearanceRequest?.nonce ?? null);
-  if (
-    appearanceRequest !== null &&
-    appearanceRequest.nonce !== appliedAppearanceNonce
-  ) {
-    setAppliedAppearanceNonce(appearanceRequest.nonce);
-    if (APPEARANCE_VIEW_TAB_ORDER.includes(appearanceRequest.view)) {
-      setSubTab("views");
-      setActiveView(appearanceRequest.view);
-    }
-  }
+  const [subTab, setSubTab] = useState<AppearanceSubTab>("theme");
+  const [activeView, setActiveView] = useState<ListViewType>("article");
   // 移动端样式折叠卡默认收起
   const [mobileStylesOpen, setMobileStylesOpen] = useState(false);
   // 待删除的导入主题 id（null = 未弹出确认框）；用受控 AlertDialog 代替 window.confirm。

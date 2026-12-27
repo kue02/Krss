@@ -1,4 +1,9 @@
-import { useEffect, useState, type ComponentType } from "react";
+import {
+  useEffect,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Popover, type ButtonProps } from "@heroui/react";
 import {
@@ -7,7 +12,6 @@ import {
   Images,
   LayoutGrid,
   LayoutList,
-  SlidersHorizontal,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -19,7 +23,6 @@ import {
 } from "@/hooks/useUISettings";
 import { normalizeVideoLayout } from "@/lib/video-grid-layout";
 import { cn } from "@/lib/utils";
-import { useSettingsModalStore } from "@/stores/settings-modal-store";
 import { HeroSwitch } from "@/components/ui/hero-switch";
 import { FileTextIcon } from "@/components/ui/icons";
 
@@ -27,9 +30,12 @@ import { FileTextIcon } from "@/components/ui/icons";
  * 条目栏（第二栏）桌面标题行的「查看选项」复合按钮 + 弹层。
  *
  * 取代原来紧跟标题的四颗循环圆钮（文章 / 通知 / 图片 / 视频各自的档位切换）：
- * 触发按钮只显示当前档位图标 + 下拉箭头，点开后在一张面板里按「密度 / 打开文章」
+ * 触发按钮只显示当前档位图标 + 下拉箭头，点开后在一张紧凑面板里按「密度 / 打开文章」
  * 分组调整；点选即生效、不关闭面板，便于连续微调。面板文案复用既有 `appearance_view.*`，
- * 新增的只有标题 / 区块名 / 底部入口少量键（见 locale）。
+ * 新增的只有标题 / 区块名少量键（见 locale）。
+ *
+ * 选项卡片走 Krss 轻量边框风格：无悬浮底色/位移/缩放，只靠边框表达状态
+ * （未选细边框 `border-border/70`，选中 `border-primary` + 强调色文字/示意图）。
  *
  * 布局档位的可见性与顺序沿用 `EntryListHeader` 已收到的 `order`（实验开关过滤后的档位），
  * 本组件不再重复判断实验开关；当前档位不在 order 里时不高亮，但其它档仍可点选。
@@ -127,25 +133,22 @@ const PUSH_DIRECTIONS = ["right", "bottom", "down", "none"] as const;
  * 跨宿主重挂续开：文章视图切布局（尤其触发「向下」合列预设）或拨「正文覆盖条目栏」时，
  * App 的三栏容器会重排、EntryList 整棵重挂，面板本体会跟着卸载。点选前先登记一次性
  * 续开请求，新实例挂载时据此直接以打开态渲染，避免每次调整都要重新点按钮。
- * 600ms 内没发生重挂（其它视图、或结构没变）就自动过期作废。
+ *
+ * 宿主重挂发生在点击之后的异步提交（实测新实例约 16ms 后才挂载），因此请求不能在
+ * 点击微任务里立刻作废，而是在 300ms 窗口内有效；新实例挂载后、手动关闭面板、
+ * 视图切换或窗口超时都会清除请求，避免残留。
  */
-const REOPEN_WINDOW_MS = 600;
+const REOPEN_WINDOW_MS = 300;
 let reopenRequest: { view: EntryViewOptionsView; expiresAt: number } | null =
   null;
 
-/**
- * 登记续开请求。点击的同步提交结束后（新实例若已重挂，其渲染期已 peek 到 true）
- * 由微任务作废，避免没发生重挂时把请求留给之后碰巧挂载的实例。
- */
+/** 登记续开请求，窗口到期自动作废 */
 function armReopen(view: EntryViewOptionsView) {
   const token = { view, expiresAt: Date.now() + REOPEN_WINDOW_MS };
   reopenRequest = token;
   setTimeout(() => {
     if (reopenRequest === token) reopenRequest = null;
   }, REOPEN_WINDOW_MS);
-  queueMicrotask(() => {
-    if (reopenRequest === token) reopenRequest = null;
-  });
 }
 
 /** 只读探测（StrictMode 下初始化器会跑两次，不能在这里清标记） */
@@ -161,22 +164,26 @@ function clearReopen() {
   reopenRequest = null;
 }
 
-function consumeReopen(view: EntryViewOptionsView) {
-  if (reopenRequest !== null && reopenRequest.view === view) clearReopen();
-}
-
 /**
  * 档位示意图：全部用 `currentColor` 描/填，条目线压 45–55% 透明度，
  * 强调色块（正文面板 / 缩略图）走 `text-primary`。随主题与用户主题色自适应，不硬编码色值。
  */
-function LayoutThumb({ kind, active }: { kind: ThumbKind; active: boolean }) {
+function LayoutThumb({
+  kind,
+  active,
+  className,
+}: {
+  kind: ThumbKind;
+  active: boolean;
+  className?: string;
+}) {
   const ink = active ? "text-primary" : "text-foreground/60";
   const lineOpacity = 0.5;
   return (
     <svg
       viewBox="0 0 48 30"
       aria-hidden="true"
-      className={cn("size-7", ink)}
+      className={cn("h-8 w-12 shrink-0", ink, className)}
       fill="none"
     >
       {kind === "three-columns" && (
@@ -323,8 +330,57 @@ function LayoutThumb({ kind, active }: { kind: ThumbKind; active: boolean }) {
   );
 }
 
+/**
+ * 选项卡片：缩略图框 + 下方标签。状态只由边框与强调色表达——未选细边框、
+ * 选中 `border-primary`，不挂任何悬浮底色 / 位移 / 缩放。
+ */
+function ViewOptionCard({
+  testId,
+  label,
+  active,
+  boxClassName,
+  onClick,
+  children,
+}: {
+  testId: string;
+  label: string;
+  active: boolean;
+  boxClassName: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      aria-label={label}
+      data-testid={testId}
+      onClick={onClick}
+      className="flex flex-col items-center gap-1.5 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <span
+        className={cn(
+          "flex w-full items-center justify-center rounded-xl border",
+          boxClassName,
+          active ? "border-primary" : "border-border/70",
+        )}
+      >
+        {children}
+      </span>
+      <span
+        className={cn(
+          "text-xs leading-none",
+          active ? "font-semibold text-primary" : "text-muted-foreground",
+        )}
+      >
+        {label}
+      </span>
+    </button>
+  );
+}
+
 interface EntryViewOptionsProps {
-  /** 当前条目栏所属视图；决定档位集合、生效 setter 与深链落点 */
+  /** 当前条目栏所属视图；决定档位集合与生效 setter */
   view: EntryViewOptionsView;
   /** 当前生效的布局档位（与调用方传入的既有 props 同步） */
   current: string;
@@ -344,9 +400,9 @@ export function EntryViewOptions({
     if (!next) clearReopen();
     setOpenState(next);
   };
-  // 新实例挂载即消费续开请求（此时初始化器已 peek 过，open 已定为 true）
+  // 新实例挂载 / 视图切换后清掉续开请求（此时初始化器已 peek 过，open 已定）
   useEffect(() => {
-    consumeReopen(view);
+    clearReopen();
   }, [view]);
   const actions = useUISettingActions();
 
@@ -376,12 +432,6 @@ export function EntryViewOptions({
         setUISetting("videoLayout", normalizeVideoLayout(value));
         break;
     }
-  };
-
-  /** 底部入口：关闭面板并把设置弹窗深链到「外观 → 视图」当前视图面板 */
-  const openAppearanceSettings = () => {
-    useSettingsModalStore.getState().openAppearance(view);
-    setOpen(false);
   };
 
   /** 切换推入方向：「向下」与其它档会切换合列/三栏结构，登记续开 */
@@ -434,7 +484,7 @@ export function EntryViewOptions({
       />
       <Popover.Content
         placement="bottom start"
-        className="max-h-[min(80dvh,640px)] w-[336px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-2xl border border-border/60 bg-popover p-0 shadow-nf-md"
+        className="max-h-[min(80dvh,640px)] w-[296px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-2xl border border-border/60 bg-popover p-0 shadow-nf-md"
       >
         <Popover.Dialog className="p-0" aria-label={t("entry.view_options")}>
           <div className="px-4 pb-2 pt-3.5 text-[15px] font-bold text-foreground">
@@ -451,7 +501,7 @@ export function EntryViewOptions({
                 role="group"
                 aria-label={t("entry.view_options_density")}
                 className={cn(
-                  "grid gap-2 px-4 pb-3",
+                  "grid gap-1.5 px-4 pb-3",
                   options.length >= 3 ? "grid-cols-3" : "grid-cols-2",
                 )}
               >
@@ -459,39 +509,20 @@ export function EntryViewOptions({
                   const active = value === current;
                   const label = t(`${config.labelPrefix}_${value}`);
                   return (
-                    <button
+                    <ViewOptionCard
                       key={value}
-                      type="button"
-                      aria-pressed={active}
-                      aria-label={label}
-                      data-testid={`view-option-${value}`}
+                      testId={`view-option-${value}`}
+                      label={label}
+                      active={active}
+                      boxClassName="h-14"
                       onClick={() => pickLayout(value)}
-                      className="group flex flex-col items-center gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-[10px]"
                     >
-                      <span
-                        className={cn(
-                          "flex h-11 w-full items-center justify-center rounded-[10px] border transition-colors duration-150",
-                          active
-                            ? "border-primary ring-2 ring-primary/20 bg-primary/5"
-                            : "border-border/70 bg-background/50 group-hover:bg-secondary/60",
-                        )}
-                      >
-                        <LayoutThumb
-                          kind={config.thumbs[value] ?? "three-columns"}
-                          active={active}
-                        />
-                      </span>
-                      <span
-                        className={cn(
-                          "text-xs leading-none",
-                          active
-                            ? "font-semibold text-primary"
-                            : "text-muted-foreground",
-                        )}
-                      >
-                        {label}
-                      </span>
-                    </button>
+                      <LayoutThumb
+                        kind={config.thumbs[value] ?? "three-columns"}
+                        active={active}
+                        className="h-9 w-14"
+                      />
+                    </ViewOptionCard>
                   );
                 })}
               </div>
@@ -506,7 +537,7 @@ export function EntryViewOptions({
                 <div
                   role="group"
                   aria-label={t("entry.view_options_open_article")}
-                  className="grid grid-cols-4 gap-2 px-4 pb-3"
+                  className="grid grid-cols-4 gap-1.5 px-4 pb-3"
                 >
                   {directionOptions.map((direction) => {
                     const active = pushDirection === direction;
@@ -514,47 +545,28 @@ export function EntryViewOptions({
                       `appearance_view.article_push_direction_${direction}`,
                     );
                     return (
-                      <button
+                      <ViewOptionCard
                         key={direction}
-                        type="button"
-                        aria-pressed={active}
-                        aria-label={label}
-                        data-testid={`push-direction-${direction}`}
+                        testId={`push-direction-${direction}`}
+                        label={label}
+                        active={active}
+                        boxClassName="h-12"
                         onClick={() => pickPushDirection(direction)}
-                        className="group flex flex-col items-center gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-[10px]"
                       >
-                        <span
-                          className={cn(
-                            "flex h-11 w-full items-center justify-center rounded-[10px] border transition-colors duration-150",
-                            active
-                              ? "border-primary ring-2 ring-primary/20 bg-primary/5"
-                              : "border-border/70 bg-background/50 group-hover:bg-secondary/60",
-                          )}
-                        >
-                          <LayoutThumb
-                            kind={
-                              direction === "right"
-                                ? "push-right"
-                                : direction === "bottom"
-                                  ? "push-bottom"
-                                  : direction === "down"
-                                    ? "push-down"
-                                    : "push-none"
-                            }
-                            active={active}
-                          />
-                        </span>
-                        <span
-                          className={cn(
-                            "text-xs leading-none",
-                            active
-                              ? "font-semibold text-primary"
-                              : "text-muted-foreground",
-                          )}
-                        >
-                          {label}
-                        </span>
-                      </button>
+                        <LayoutThumb
+                          kind={
+                            direction === "right"
+                              ? "push-right"
+                              : direction === "bottom"
+                                ? "push-bottom"
+                                : direction === "down"
+                                  ? "push-down"
+                                  : "push-none"
+                          }
+                          active={active}
+                          className="h-8 w-12"
+                        />
+                      </ViewOptionCard>
                     );
                   })}
                 </div>
@@ -574,16 +586,6 @@ export function EntryViewOptions({
               </section>
             )}
           </div>
-
-          <button
-            type="button"
-            onClick={openAppearanceSettings}
-            data-testid="entry-view-options-open-settings"
-            className="flex w-full items-center gap-2 border-t border-border/50 px-4 py-3 text-left text-[13px] font-medium text-primary transition-colors hover:bg-item-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <SlidersHorizontal className="size-4 shrink-0" />
-            {t("entry.layout_and_appearance")}
-          </button>
         </Popover.Dialog>
       </Popover.Content>
     </Popover.Root>

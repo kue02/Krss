@@ -1,12 +1,22 @@
 import { useEffect, useState } from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EntryViewOptions } from "./EntryViewOptions";
-import { useSettingsModalStore } from "@/stores/settings-modal-store";
+
+/**
+ * 清空模块级续开请求：挂载-卸载一个其它视图实例，其挂载 effect 会清掉残留请求，
+ * 避免前一个用例点选后留下的请求串到下一个用例。
+ */
+function resetReopenState() {
+  const { unmount } = render(
+    <EntryViewOptions view="video" current="grid" order={["grid"]} />,
+  );
+  unmount();
+}
 
 /**
  * 条目栏「查看选项」面板：档位点选即生效、选中态高亮、文章视图独有「打开文章」
- * 区块（推入方向 + 覆盖开关）、底部深链入口。设置读写全部打桩到 hook 层，
+ * 区块（推入方向 + 覆盖开关）、关闭方式与样式约束。设置读写全部打桩到 hook 层，
  * 不碰真实 localStorage / 服务端同步。
  */
 const state = vi.hoisted(() => ({
@@ -47,11 +57,7 @@ function openPanel() {
 describe("EntryViewOptions · 密度档位", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useSettingsModalStore.setState({
-      open: false,
-      initialTab: null,
-      appearanceRequest: null,
-    });
+    resetReopenState();
   });
 
   it("文章视图：按 order 渲染档位，点选调用 setArticleLayout 且不关闭面板", () => {
@@ -153,6 +159,7 @@ describe("EntryViewOptions · 密度档位", () => {
 describe("EntryViewOptions · 打开文章（仅文章视图）", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetReopenState();
     state.articlePushDirection = "right";
     state.articleCoverList = false;
   });
@@ -219,17 +226,13 @@ describe("EntryViewOptions · 打开文章（仅文章视图）", () => {
   });
 });
 
-describe("EntryViewOptions · 底部深链与关闭", () => {
+describe("EntryViewOptions · 关闭与样式约束", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useSettingsModalStore.setState({
-      open: false,
-      initialTab: null,
-      appearanceRequest: null,
-    });
+    resetReopenState();
   });
 
-  it("点「布局和外观…」写入外观深链请求并关闭面板", () => {
+  it("不含「布局和外观…」底部入口", () => {
     render(
       <EntryViewOptions
         view="article"
@@ -237,30 +240,43 @@ describe("EntryViewOptions · 底部深链与关闭", () => {
         order={["list", "inoreader"]}
       />,
     );
-    openPanel();
-    fireEvent.click(screen.getByTestId("entry-view-options-open-settings"));
-
-    expect(useSettingsModalStore.getState().appearanceRequest?.view).toBe(
-      "article",
-    );
-    expect(useSettingsModalStore.getState().initialTab).toBe("appearance");
-    // 面板已关闭：不再有 dialog
-    expect(screen.queryByRole("dialog")).toBeNull();
+    const dialog = openPanel();
+    expect(
+      within(dialog).queryByTestId("entry-view-options-open-settings"),
+    ).toBeNull();
+    expect(
+      within(dialog).queryByText("entry.layout_and_appearance"),
+    ).toBeNull();
   });
 
-  it("通知视图深链落点为 notification", () => {
+  it("选项卡片只靠边框表达选中态，不带 hover/transition/scale 等悬浮类", () => {
     render(
       <EntryViewOptions
-        view="notification"
-        current="timeline"
-        order={["timeline", "cards"]}
+        view="article"
+        current="list"
+        order={["list", "inoreader"]}
       />,
     );
-    openPanel();
-    fireEvent.click(screen.getByTestId("entry-view-options-open-settings"));
-    expect(useSettingsModalStore.getState().appearanceRequest?.view).toBe(
-      "notification",
-    );
+    const dialog = openPanel();
+    const activeCard = within(dialog).getByTestId("view-option-list");
+    const inactiveCard = within(dialog).getByTestId("view-option-inoreader");
+    const activeBox = activeCard.firstElementChild as HTMLElement;
+    const inactiveBox = inactiveCard.firstElementChild as HTMLElement;
+
+    expect(activeBox.className).toContain("border-primary");
+    expect(inactiveBox.className).toContain("border-border/70");
+    expect(activeBox.className).not.toContain("ring-primary");
+    expect(activeBox.className).not.toContain("bg-primary/5");
+    for (const box of [activeBox, inactiveBox]) {
+      expect(box.className).not.toMatch(/hover:|group-hover:|transition|scale|translate|bg-background/);
+    }
+    // 外框按钮同样不带悬浮类
+    for (const card of [activeCard, inactiveCard]) {
+      expect(card.className).not.toMatch(/hover:|transition|scale|translate/);
+    }
+    // 推入方向卡片同样约束
+    const directionCard = within(dialog).getByTestId("push-direction-right");
+    expect(directionCard.className).not.toMatch(/hover:|transition|scale|translate/);
   });
 
   it("Esc 关闭面板", () => {
@@ -297,13 +313,9 @@ describe("EntryViewOptions · 底部深链与关闭", () => {
 describe("EntryViewOptions · 边界与跨重挂续开", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetReopenState();
     state.articlePushDirection = "right";
     state.articleCoverList = false;
-    useSettingsModalStore.setState({
-      open: false,
-      initialTab: null,
-      appearanceRequest: null,
-    });
   });
 
   it("当前档不在 order 里：没有选中态，其它可见档仍可点选生效", () => {
@@ -400,7 +412,28 @@ describe("EntryViewOptions · 边界与跨重挂续开", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("宿主没重挂时续开请求当场作废：随后其它实例不会误自动打开", async () => {
+  it("宿主异步重挂（真实提交延迟约 16ms）：请求在窗口内仍命中，面板续开", async () => {
+    actions.setArticlePushDirection.mockImplementation((direction: string) => {
+      state.articlePushDirection = direction;
+      // 真实浏览器里重挂发生在点击之后的异步提交，不是同步重挂
+      setTimeout(() => remountHost(), 20);
+    });
+    const first = render(<RemountHarness />);
+    const dialog = openPanel();
+    fireEvent.click(within(dialog).getByTestId("push-direction-down"));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    const reopened = screen.getByRole("dialog");
+    expect(
+      within(reopened)
+        .getByTestId("push-direction-down")
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    first.unmount();
+  });
+
+  it("宿主没重挂时请求不跨视图误开，且 300ms 窗口过期后同视图挂载也不自动打开", () => {
     const first = render(
       <EntryViewOptions
         view="article"
@@ -408,19 +441,45 @@ describe("EntryViewOptions · 边界与跨重挂续开", () => {
         order={["list", "inoreader"]}
       />,
     );
-    const dialog = openPanel();
-    fireEvent.click(within(dialog).getByTestId("view-option-inoreader"));
-    // 等点击的微任务把未消费的续开请求作废（真实浏览器里同一个事件循环内完成）
-    await Promise.resolve();
+    openPanel();
+    fireEvent.click(screen.getByTestId("view-option-inoreader"));
     first.unmount();
-    render(
+    // 其它视图挂载：不自动打开，并清掉 article 的残留请求
+    const other = render(
       <EntryViewOptions
-        view="article"
-        current="inoreader"
-        order={["list", "inoreader"]}
+        view="notification"
+        current="timeline"
+        order={["timeline", "cards"]}
       />,
     );
     expect(screen.queryByRole("dialog")).toBeNull();
+    other.unmount();
+
+    // 重新点一次但不重挂，等窗口过期后再挂载同视图：不再自动打开
+    const again = render(
+      <EntryViewOptions
+        view="article"
+        current="list"
+        order={["list", "inoreader"]}
+      />,
+    );
+    openPanel();
+    fireEvent.click(screen.getByTestId("view-option-inoreader"));
+    again.unmount();
+    const expiredNow = Date.now() + 700;
+    const spy = vi.spyOn(Date, "now").mockReturnValue(expiredNow);
+    try {
+      render(
+        <EntryViewOptions
+          view="article"
+          current="inoreader"
+          order={["list", "inoreader"]}
+        />,
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("面板手动关闭后不残留续开请求（重挂仍默认收起）", () => {

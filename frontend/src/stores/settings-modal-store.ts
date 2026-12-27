@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import type { SettingsTabDeepLink } from "@/components/settings/SettingsModal";
-import type { ListViewType } from "@/types/api";
 
 /**
  * 设置弹窗的开关。
@@ -10,18 +9,9 @@ import type { ListViewType } from "@/types/api";
  *
  * `initialTab` 是「打开时落在哪一页」的一次性指令（`openWithTab` 设置、打开时
  * 由 `consumeInitialTab` 读取并清空，否则下次手动打开设置还会跳到那一页）。
- * `appearanceRequest` 是外观页内部的二级深链（落到「视图」子标签 + 指定视图面板），
- * 由 `AppearanceSettings` 挂载时读取，并在已挂载时按 `nonce` 变化实时响应；
- * 关设置或普通方式打开设置时清空，避免下次手动打开再跳走。
+ * 注意：当前**没有生产调用方** —— 版本更新提示点「查看更新内容」只开详情弹窗、
+ * 不进设置页；这个入口留着给以后「从别处直达某个设置页」用。
  */
-export interface AppearanceRequest {
-  view: ListViewType;
-  nonce: number;
-}
-
-/** 每次「布局和外观…」都换 nonce：同一视图重复请求也能重新跳到对应面板 */
-let appearanceRequestNonce = 0;
-
 interface SettingsModalStore {
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -29,35 +19,19 @@ interface SettingsModalStore {
   initialTab: SettingsTabDeepLink | null;
   openWithTab: (tab: SettingsTabDeepLink) => void;
   consumeInitialTab: () => SettingsTabDeepLink | null;
-  /** 外观页二级深链：要定位到的视图面板（带 nonce，便于订阅方识别重复请求） */
-  appearanceRequest: AppearanceRequest | null;
-  /** 打开设置并直达「外观 → 视图」，可选附带要定位的视图面板 */
-  openAppearance: (view?: ListViewType) => void;
 }
 
 export const useSettingsModalStore = create<SettingsModalStore>((set, get) => ({
   open: false,
-  setOpen: (open) =>
-    set(open ? { open: true } : { open: false, appearanceRequest: null }),
-  close: () => set({ open: false, appearanceRequest: null }),
+  setOpen: (open) => set({ open }),
+  close: () => set({ open: false }),
   initialTab: null,
-  openWithTab: (tab) =>
-    set({ open: true, initialTab: tab, appearanceRequest: null }),
+  openWithTab: (tab) => set({ open: true, initialTab: tab }),
   consumeInitialTab: () => {
     const { initialTab } = get();
     if (initialTab !== null) set({ initialTab: null });
     return initialTab;
   },
-  appearanceRequest: null,
-  openAppearance: (view) =>
-    set({
-      open: true,
-      initialTab: "appearance",
-      appearanceRequest: {
-        view: view ?? "article",
-        nonce: ++appearanceRequestNonce,
-      },
-    }),
 }));
 
 /**
