@@ -64,8 +64,11 @@ interface PagerGesture {
   lastX: number;
   lastAt: number;
   velocity: number;
-  /** 最近一次 move 的瞬时速度（左区返回轻扫判定用，避免拖回时被旧的正向平滑速度误判） */
-  lastMoveVelocity: number;
+  /** 左区返回轻扫判定用：最近两帧位移/耗时 + 最后一帧方向（避免拖回时继承旧正向速度） */
+  lastMoveDelta: number;
+  lastMoveDuration: number;
+  prevMoveDelta: number;
+  prevMoveDuration: number;
   /** 起手时确认的手势分区：左 15% 右滑跟手返回，右 85% 做左右切篇 */
   zone: MobileGestureZone;
   startTarget: Element | null;
@@ -550,7 +553,10 @@ export function MobileEntryPager({
         lastX: touch.clientX,
         lastAt: now,
         velocity: 0,
-        lastMoveVelocity: 0,
+        lastMoveDelta: 0,
+        lastMoveDuration: 0,
+        prevMoveDelta: 0,
+        prevMoveDuration: 0,
         startTarget: target,
         mode: "pending",
         dragging: false,
@@ -616,8 +622,12 @@ export function MobileEntryPager({
       if (event.cancelable) event.preventDefault();
 
       const dt = Math.max(1, now - g.lastAt);
-      const rawVelocity = (touch.clientX - g.lastX) / dt;
-      g.lastMoveVelocity = rawVelocity;
+      const moveDelta = touch.clientX - g.lastX;
+      const rawVelocity = moveDelta / dt;
+      g.prevMoveDelta = g.lastMoveDelta;
+      g.prevMoveDuration = g.lastMoveDuration;
+      g.lastMoveDelta = moveDelta;
+      g.lastMoveDuration = dt;
       g.velocity =
         g.velocity === 0 ? rawVelocity : g.velocity * 0.55 + rawVelocity * 0.45;
       g.lastX = touch.clientX;
@@ -677,9 +687,14 @@ export function MobileEntryPager({
       suppressNextClick();
       setGesture(null);
       if (g.mode === "back") {
-        // 约 1/3 屏宽，或短距离快速轻扫（须是最近一次移动仍向右的瞬时速度），才提交关闭；
-        // 否则回弹复位、不关闭（拖回起点附近即使之前拖得很快也不误判为轻扫）
-        const backVelocity = stalled ? 0 : g.lastMoveVelocity;
+        // 约 1/3 屏宽，或短距离快速轻扫，才提交关闭；否则回弹复位、不关闭。
+        // 轻扫速度取最近两帧净位移/耗时，且最后一帧必须仍向右，避免拖回起点附近
+        // 时继承旧的正向速度或单帧抖动被误判为轻扫
+        const recentMoveMs = g.lastMoveDuration + g.prevMoveDuration;
+        const backVelocity =
+          stalled || recentMoveMs <= 0 || g.lastMoveDelta <= 0
+            ? 0
+            : (g.lastMoveDelta + g.prevMoveDelta) / recentMoveMs;
         const passedDistance = dx >= width * BACK_COMMIT_RATIO;
         const flicked =
           dx >= FLICK_MIN_PX && backVelocity >= FLICK_MIN_VELOCITY;
