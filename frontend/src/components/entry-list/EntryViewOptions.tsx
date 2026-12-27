@@ -1,10 +1,6 @@
-import {
-  useState,
-  type ButtonHTMLAttributes,
-  type ComponentType,
-} from "react";
+import { useEffect, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
-import { Popover } from "@heroui/react";
+import { Button, Popover, type ButtonProps } from "@heroui/react";
 import {
   AlignJustify,
   ChevronDown,
@@ -126,6 +122,48 @@ const VIEW_CONFIG: Record<
 
 /** 「打开文章」推入方向四档（仅文章视图渲染） */
 const PUSH_DIRECTIONS = ["right", "bottom", "down", "none"] as const;
+
+/**
+ * 跨宿主重挂续开：文章视图切布局（尤其触发「向下」合列预设）或拨「正文覆盖条目栏」时，
+ * App 的三栏容器会重排、EntryList 整棵重挂，面板本体会跟着卸载。点选前先登记一次性
+ * 续开请求，新实例挂载时据此直接以打开态渲染，避免每次调整都要重新点按钮。
+ * 600ms 内没发生重挂（其它视图、或结构没变）就自动过期作废。
+ */
+const REOPEN_WINDOW_MS = 600;
+let reopenRequest: { view: EntryViewOptionsView; expiresAt: number } | null =
+  null;
+
+/**
+ * 登记续开请求。点击的同步提交结束后（新实例若已重挂，其渲染期已 peek 到 true）
+ * 由微任务作废，避免没发生重挂时把请求留给之后碰巧挂载的实例。
+ */
+function armReopen(view: EntryViewOptionsView) {
+  const token = { view, expiresAt: Date.now() + REOPEN_WINDOW_MS };
+  reopenRequest = token;
+  setTimeout(() => {
+    if (reopenRequest === token) reopenRequest = null;
+  }, REOPEN_WINDOW_MS);
+  queueMicrotask(() => {
+    if (reopenRequest === token) reopenRequest = null;
+  });
+}
+
+/** 只读探测（StrictMode 下初始化器会跑两次，不能在这里清标记） */
+function peekReopen(view: EntryViewOptionsView): boolean {
+  return (
+    reopenRequest !== null &&
+    reopenRequest.view === view &&
+    Date.now() <= reopenRequest.expiresAt
+  );
+}
+
+function clearReopen() {
+  reopenRequest = null;
+}
+
+function consumeReopen(view: EntryViewOptionsView) {
+  if (reopenRequest !== null && reopenRequest.view === view) clearReopen();
+}
 
 /**
  * 档位示意图：全部用 `currentColor` 描/填，条目线压 45–55% 透明度，
@@ -266,16 +304,19 @@ function LayoutThumb({ kind, active }: { kind: ThumbKind; active: boolean }) {
       )}
       {kind === "push-down" && (
         <>
-          {[6, 13, 20].map((y) => (
-            <rect key={y} x="10" y={y} width="28" height="2.5" rx="1" fill="currentColor" opacity={lineOpacity} />
-          ))}
+          {/* 向下 = 条目栏与正文合成一列：列表行下面直接接正文块 */}
+          <rect x="8" y="4" width="32" height="2.5" rx="1" fill="currentColor" opacity={lineOpacity} />
+          <rect x="8" y="9" width="26" height="2.5" rx="1" fill="currentColor" opacity={lineOpacity} />
+          <rect x="6" y="14" width="36" height="12" rx="2" fill="currentColor" opacity={0.16} />
+          <rect x="10" y="17.5" width="22" height="2" rx="1" fill="currentColor" opacity={lineOpacity} />
+          <rect x="10" y="21.5" width="15" height="2" rx="1" fill="currentColor" opacity={0.3} />
         </>
       )}
       {kind === "push-none" && (
         <>
-          {[6, 13, 20].map((y) => (
-            <rect key={y} x="10" y={y} width="20" height="2.5" rx="1" fill="currentColor" opacity={lineOpacity} />
-          ))}
+          {/* 无 = 两栏并排瞬时切换，无推入/覆盖关系 */}
+          <rect x="5" y="6" width="16" height="18" rx="1.5" fill="currentColor" opacity={lineOpacity} />
+          <rect x="27" y="6" width="16" height="18" rx="2" fill="currentColor" opacity={0.14} />
         </>
       )}
     </svg>
@@ -297,7 +338,16 @@ export function EntryViewOptions({
   order,
 }: EntryViewOptionsProps) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  // 宿主重挂后续开：只读探测一次性请求（StrictMode 安全），挂载后由 effect 清标记
+  const [open, setOpenState] = useState(() => peekReopen(view));
+  const setOpen = (next: boolean) => {
+    if (!next) clearReopen();
+    setOpenState(next);
+  };
+  // 新实例挂载即消费续开请求（此时初始化器已 peek 过，open 已定为 true）
+  useEffect(() => {
+    consumeReopen(view);
+  }, [view]);
   const actions = useUISettingActions();
 
   // 「打开文章」区块仅文章视图有；推入方向 / 覆盖开关读当前设置，直接写回。
@@ -310,6 +360,8 @@ export function EntryViewOptions({
 
   /** 点选布局档位：按视图走既有 setter（文章沿用自动预设推入方向/覆盖） */
   const pickLayout = (value: string) => {
+    // 切文章布局可能触发三栏重排（EntryList 重挂），登记续开避免面板被关掉
+    armReopen(view);
     switch (view) {
       case "article":
         actions.setArticleLayout(value as ArticleLayout);
@@ -332,26 +384,42 @@ export function EntryViewOptions({
     setOpen(false);
   };
 
+  /** 切换推入方向：「向下」与其它档会切换合列/三栏结构，登记续开 */
+  const pickPushDirection = (direction: (typeof PUSH_DIRECTIONS)[number]) => {
+    armReopen(view);
+    actions.setArticlePushDirection(direction);
+  };
+
+  /** 切换正文覆盖条目栏：覆盖模式会改三栏容器的 content 占位，登记续开 */
+  const handleCoverChange = (selected: boolean) => {
+    armReopen(view);
+    actions.setArticleCoverList(selected);
+  };
+
   const directionOptions = PUSH_DIRECTIONS;
 
   return (
     <Popover.Root isOpen={open} onOpenChange={setOpen}>
       <Popover.Trigger
         render={(renderProps) => {
-          // HeroUI Trigger 的 render 入参按原生 div 标注；交给原生 button 渲染，
+          // HeroUI Trigger 的 render 入参按原生元素标注；交给 HeroUI Button 渲染，
           // 去掉类型冲突（运行时属性原样透传），与 ContentTypeSwitcher 同一写法。
-          const triggerProps =
-            renderProps as unknown as ButtonHTMLAttributes<HTMLButtonElement>;
+          const { className: triggerClassName, ...rest } = renderProps;
+          const buttonProps = rest as unknown as ButtonProps;
           return (
-            <button
+            <Button
+              {...buttonProps}
               type="button"
-              {...triggerProps}
+              variant="ghost"
+              size="sm"
               aria-haspopup="dialog"
               aria-expanded={open}
               aria-label={t("entry.view_options")}
-              title={t("entry.view_options")}
               data-testid="entry-view-options-trigger"
-              className="flex h-7 items-center gap-1 rounded-lg px-2 text-foreground transition-colors duration-150 hover:bg-item-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className={cn(
+                "flex h-7 min-h-0 min-w-0 items-center gap-1 rounded-lg px-2 text-foreground hover:bg-item-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                triggerClassName,
+              )}
             >
               <TriggerIcon className="size-4" />
               <ChevronDown
@@ -360,15 +428,15 @@ export function EntryViewOptions({
                   open && "rotate-180",
                 )}
               />
-            </button>
+            </Button>
           );
         }}
       />
       <Popover.Content
         placement="bottom start"
-        className="w-[336px] max-w-[calc(100vw-24px)] rounded-2xl border border-border/60 bg-popover p-0 shadow-nf-md"
+        className="max-h-[min(80dvh,640px)] w-[336px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-2xl border border-border/60 bg-popover p-0 shadow-nf-md"
       >
-        <Popover.Dialog className="p-0">
+        <Popover.Dialog className="p-0" aria-label={t("entry.view_options")}>
           <div className="px-4 pb-2 pt-3.5 text-[15px] font-bold text-foreground">
             {t("entry.view_options")}
           </div>
@@ -380,9 +448,11 @@ export function EntryViewOptions({
                 {t("entry.view_options_density")}
               </div>
               <div
+                role="group"
+                aria-label={t("entry.view_options_density")}
                 className={cn(
                   "grid gap-2 px-4 pb-3",
-                  options.length > 2 ? "grid-cols-4" : "grid-cols-2",
+                  options.length >= 3 ? "grid-cols-3" : "grid-cols-2",
                 )}
               >
                 {options.map((value) => {
@@ -392,7 +462,6 @@ export function EntryViewOptions({
                     <button
                       key={value}
                       type="button"
-                      role="radio"
                       aria-pressed={active}
                       aria-label={label}
                       data-testid={`view-option-${value}`}
@@ -434,7 +503,11 @@ export function EntryViewOptions({
                 <div className="px-4 pb-2 pt-2 text-[13px] text-muted-foreground">
                   {t("entry.view_options_open_article")}
                 </div>
-                <div className="grid grid-cols-4 gap-2 px-4 pb-3">
+                <div
+                  role="group"
+                  aria-label={t("entry.view_options_open_article")}
+                  className="grid grid-cols-4 gap-2 px-4 pb-3"
+                >
                   {directionOptions.map((direction) => {
                     const active = pushDirection === direction;
                     const label = t(
@@ -444,11 +517,10 @@ export function EntryViewOptions({
                       <button
                         key={direction}
                         type="button"
-                        role="radio"
                         aria-pressed={active}
                         aria-label={label}
                         data-testid={`push-direction-${direction}`}
-                        onClick={() => actions.setArticlePushDirection(direction)}
+                        onClick={() => pickPushDirection(direction)}
                         className="group flex flex-col items-center gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-[10px]"
                       >
                         <span
@@ -494,7 +566,7 @@ export function EntryViewOptions({
                     </span>
                     <HeroSwitch
                       isSelected={coverList}
-                      onChange={actions.setArticleCoverList}
+                      onChange={handleCoverChange}
                       aria-label={t("appearance_view.article_cover_list")}
                     />
                   </div>

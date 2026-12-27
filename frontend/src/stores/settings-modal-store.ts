@@ -11,8 +11,17 @@ import type { ListViewType } from "@/types/api";
  * `initialTab` 是「打开时落在哪一页」的一次性指令（`openWithTab` 设置、打开时
  * 由 `consumeInitialTab` 读取并清空，否则下次手动打开设置还会跳到那一页）。
  * `appearanceRequest` 是外观页内部的二级深链（落到「视图」子标签 + 指定视图面板），
- * 由 `AppearanceSettings` 挂载时 `consumeAppearanceRequest` 消费并清空。
+ * 由 `AppearanceSettings` 挂载时读取，并在已挂载时按 `nonce` 变化实时响应；
+ * 关设置或普通方式打开设置时清空，避免下次手动打开再跳走。
  */
+export interface AppearanceRequest {
+  view: ListViewType;
+  nonce: number;
+}
+
+/** 每次「布局和外观…」都换 nonce：同一视图重复请求也能重新跳到对应面板 */
+let appearanceRequestNonce = 0;
+
 interface SettingsModalStore {
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -20,19 +29,20 @@ interface SettingsModalStore {
   initialTab: SettingsTabDeepLink | null;
   openWithTab: (tab: SettingsTabDeepLink) => void;
   consumeInitialTab: () => SettingsTabDeepLink | null;
-  /** 外观页二级深链：要定位到的视图面板（`null` = 不指定，留在默认 article） */
-  appearanceRequest: ListViewType | null;
+  /** 外观页二级深链：要定位到的视图面板（带 nonce，便于订阅方识别重复请求） */
+  appearanceRequest: AppearanceRequest | null;
   /** 打开设置并直达「外观 → 视图」，可选附带要定位的视图面板 */
   openAppearance: (view?: ListViewType) => void;
-  consumeAppearanceRequest: () => ListViewType | null;
 }
 
 export const useSettingsModalStore = create<SettingsModalStore>((set, get) => ({
   open: false,
-  setOpen: (open) => set({ open }),
-  close: () => set({ open: false }),
+  setOpen: (open) =>
+    set(open ? { open: true } : { open: false, appearanceRequest: null }),
+  close: () => set({ open: false, appearanceRequest: null }),
   initialTab: null,
-  openWithTab: (tab) => set({ open: true, initialTab: tab }),
+  openWithTab: (tab) =>
+    set({ open: true, initialTab: tab, appearanceRequest: null }),
   consumeInitialTab: () => {
     const { initialTab } = get();
     if (initialTab !== null) set({ initialTab: null });
@@ -43,13 +53,11 @@ export const useSettingsModalStore = create<SettingsModalStore>((set, get) => ({
     set({
       open: true,
       initialTab: "appearance",
-      appearanceRequest: view ?? null,
+      appearanceRequest: {
+        view: view ?? "article",
+        nonce: ++appearanceRequestNonce,
+      },
     }),
-  consumeAppearanceRequest: () => {
-    const { appearanceRequest } = get();
-    if (appearanceRequest !== null) set({ appearanceRequest: null });
-    return appearanceRequest;
-  },
 }));
 
 /**

@@ -36,8 +36,8 @@ type RefreshState = "pulling" | "ready" | "refreshing";
  * 才进入下拉；判定为横向后本次手势彻底忽略（不 setPull、不 preventDefault），
  * 与 `MobileSwipeEntryRow` 的横滑互不干扰。判定前不显示进度。
  *
- * 指示器固定在视口顶部：一条 3px 加载轨 + 右端胶囊标签（下拉/松手/刷新中三态文案，
- * 刷新中显示剩余数），不随文档顶栏收起/展开位移。
+ * 指示器固定在视口顶部：一条 3px 加载轨 + 顶部居中的胶囊标签（下拉/松手/刷新中三态文案，
+ * 刷新中显示剩余数），不随文档顶栏收起/展开位移；居中避开顶栏右侧的操作按钮（已读/星标/更多）。
  */
 export function MobilePullToRefresh({
   enabled,
@@ -279,7 +279,7 @@ export function MobilePullToRefresh({
         role="status"
         aria-live="polite"
         data-remaining={remaining ?? undefined}
-        className="pointer-events-none absolute right-3 top-[calc(env(safe-area-inset-top)+6px)] flex h-6 items-center rounded-full border border-border/60 bg-overlay/95 px-2.5 text-[11px] font-medium tabular-nums text-foreground shadow-nf backdrop-blur-xl"
+        className="pointer-events-none absolute left-1/2 top-[calc(env(safe-area-inset-top)+6px)] flex h-6 -translate-x-1/2 items-center whitespace-nowrap rounded-full border border-border/60 bg-overlay/95 px-2.5 text-[11px] font-medium tabular-nums text-foreground shadow-nf backdrop-blur-xl"
       >
         {label}
       </div>

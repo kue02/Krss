@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EntryViewOptions } from "./EntryViewOptions";
@@ -239,7 +240,9 @@ describe("EntryViewOptions · 底部深链与关闭", () => {
     openPanel();
     fireEvent.click(screen.getByTestId("entry-view-options-open-settings"));
 
-    expect(useSettingsModalStore.getState().appearanceRequest).toBe("article");
+    expect(useSettingsModalStore.getState().appearanceRequest?.view).toBe(
+      "article",
+    );
     expect(useSettingsModalStore.getState().initialTab).toBe("appearance");
     // 面板已关闭：不再有 dialog
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -255,7 +258,7 @@ describe("EntryViewOptions · 底部深链与关闭", () => {
     );
     openPanel();
     fireEvent.click(screen.getByTestId("entry-view-options-open-settings"));
-    expect(useSettingsModalStore.getState().appearanceRequest).toBe(
+    expect(useSettingsModalStore.getState().appearanceRequest?.view).toBe(
       "notification",
     );
   });
@@ -287,6 +290,160 @@ describe("EntryViewOptions · 底部深链与关闭", () => {
     // RAC 在 pointerdown 记录按压、click 时判定是否外部交互（与真实浏览器事件序列一致）。
     fireEvent.pointerDown(document.body);
     fireEvent.click(document.body);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("EntryViewOptions · 边界与跨重挂续开", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    state.articlePushDirection = "right";
+    state.articleCoverList = false;
+    useSettingsModalStore.setState({
+      open: false,
+      initialTab: null,
+      appearanceRequest: null,
+    });
+  });
+
+  it("当前档不在 order 里：没有选中态，其它可见档仍可点选生效", () => {
+    render(
+      <EntryViewOptions
+        view="article"
+        current="rows"
+        order={["list", "inoreader"]}
+      />,
+    );
+    const dialog = openPanel();
+    const densityButtons = ["view-option-list", "view-option-inoreader"].map(
+      (id) => within(dialog).getByTestId(id),
+    );
+    expect(
+      densityButtons.filter(
+        (btn) => btn.getAttribute("aria-pressed") === "true",
+      ),
+    ).toHaveLength(0);
+    fireEvent.click(within(dialog).getByTestId("view-option-inoreader"));
+    expect(actions.setArticleLayout).toHaveBeenCalledWith("inoreader");
+  });
+
+  it("选项组带可访问名（role=group），按钮用 aria-pressed 而非 radio", () => {
+    render(
+      <EntryViewOptions
+        view="article"
+        current="list"
+        order={["list", "inoreader"]}
+      />,
+    );
+    const dialog = openPanel();
+    expect(
+      within(dialog).getByRole("group", { name: "entry.view_options_density" }),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByRole("group", {
+        name: "entry.view_options_open_article",
+      }),
+    ).toBeTruthy();
+    expect(within(dialog).queryByRole("radio")).toBeNull();
+  });
+
+  /** 模拟真实宿主：点选 setter 引发父级结构变化 → 整个面板同一次提交里卸载重挂 */
+  function RemountHarness() {
+    const [inline, setInline] = useState(false);
+    useEffect(() => {
+      remountHost = () => setInline((value) => !value);
+    });
+    return (
+      <div key={inline ? "inline" : "columns"}>
+        <EntryViewOptions
+          view="article"
+          current={inline ? "inoreader" : "list"}
+          order={["list", "inoreader"]}
+        />
+      </div>
+    );
+  }
+  let remountHost: () => void = () => {};
+
+  it("点选布局后宿主重挂（切合列/覆盖导致 EntryList 重新挂载）：面板按续开请求保持打开", () => {
+    actions.setArticleLayout.mockImplementation(() => remountHost());
+    const first = render(<RemountHarness />);
+    const dialog = openPanel();
+    fireEvent.click(within(dialog).getByTestId("view-option-inoreader"));
+    expect(actions.setArticleLayout).toHaveBeenCalledWith("inoreader");
+    // 同名面板由新实例续开，仍是打开态且选中态跟随新 current
+    const reopened = screen.getByRole("dialog");
+    expect(
+      within(reopened).getByTestId("view-option-inoreader").getAttribute(
+        "aria-pressed",
+      ),
+    ).toBe("true");
+    first.unmount();
+  });
+
+  it("点选推入方向后重挂同样续开；其它视图不会误开", () => {
+    actions.setArticlePushDirection.mockImplementation(() => remountHost());
+    const first = render(<RemountHarness />);
+    const dialog = openPanel();
+    fireEvent.click(within(dialog).getByTestId("push-direction-down"));
+    expect(actions.setArticlePushDirection).toHaveBeenCalledWith("down");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    first.unmount();
+    // 续开请求已被新实例消费：换视图重挂不应自动打开
+    render(
+      <EntryViewOptions
+        view="notification"
+        current="timeline"
+        order={["timeline", "cards"]}
+      />,
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("宿主没重挂时续开请求当场作废：随后其它实例不会误自动打开", async () => {
+    const first = render(
+      <EntryViewOptions
+        view="article"
+        current="list"
+        order={["list", "inoreader"]}
+      />,
+    );
+    const dialog = openPanel();
+    fireEvent.click(within(dialog).getByTestId("view-option-inoreader"));
+    // 等点击的微任务把未消费的续开请求作废（真实浏览器里同一个事件循环内完成）
+    await Promise.resolve();
+    first.unmount();
+    render(
+      <EntryViewOptions
+        view="article"
+        current="inoreader"
+        order={["list", "inoreader"]}
+      />,
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("面板手动关闭后不残留续开请求（重挂仍默认收起）", () => {
+    const first = render(
+      <EntryViewOptions
+        view="article"
+        current="list"
+        order={["list", "inoreader"]}
+      />,
+    );
+    const dialog = openPanel();
+    fireEvent.click(within(dialog).getByTestId("view-option-inoreader"));
+    dialog.focus();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    first.unmount();
+    render(
+      <EntryViewOptions
+        view="article"
+        current="inoreader"
+        order={["list", "inoreader"]}
+      />,
+    );
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

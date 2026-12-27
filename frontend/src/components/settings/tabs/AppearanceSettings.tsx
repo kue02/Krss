@@ -721,21 +721,35 @@ export function AppearanceSettings() {
     null,
   );
   // 外观页二级深链：从条目栏「查看选项」面板直达「视图」子标签并定位当前视图面板。
-  // 在 state 初始化时一次性消费 store 请求（读完即清空），避免挂载副作用里同步 setState。
-  const [initialAppearance] = useState<ListViewType | null>(() => {
-    const request = useSettingsModalStore
-      .getState()
-      .consumeAppearanceRequest();
-    return request !== null && APPEARANCE_VIEW_TAB_ORDER.includes(request)
-      ? request
+  // 订阅 store 的请求：挂载时直接按请求初始化；设置弹窗已开着停在外观页时，
+  // 新请求（nonce 变化）在渲染期同步落位（React 官方 adjust-state-during-render 模式）。
+  const appearanceRequest = useSettingsModalStore(
+    (state) => state.appearanceRequest,
+  );
+  const initialRequest =
+    appearanceRequest !== null &&
+    APPEARANCE_VIEW_TAB_ORDER.includes(appearanceRequest.view)
+      ? appearanceRequest
       : null;
-  });
   const [subTab, setSubTab] = useState<AppearanceSubTab>(
-    initialAppearance !== null ? "views" : "theme",
+    initialRequest !== null ? "views" : "theme",
   );
   const [activeView, setActiveView] = useState<ListViewType>(
-    initialAppearance ?? "article",
+    initialRequest?.view ?? "article",
   );
+  const [appliedAppearanceNonce, setAppliedAppearanceNonce] = useState<
+    number | null
+  >(appearanceRequest?.nonce ?? null);
+  if (
+    appearanceRequest !== null &&
+    appearanceRequest.nonce !== appliedAppearanceNonce
+  ) {
+    setAppliedAppearanceNonce(appearanceRequest.nonce);
+    if (APPEARANCE_VIEW_TAB_ORDER.includes(appearanceRequest.view)) {
+      setSubTab("views");
+      setActiveView(appearanceRequest.view);
+    }
+  }
   // 移动端样式折叠卡默认收起
   const [mobileStylesOpen, setMobileStylesOpen] = useState(false);
   // 待删除的导入主题 id（null = 未弹出确认框）；用受控 AlertDialog 代替 window.confirm。

@@ -1443,15 +1443,16 @@ describe("AppearanceSettings 外观深链（条目栏查看选项直达）", () 
     });
   });
 
-  it("挂载时消费 appearanceRequest：落到 views 子标签并定位指定视图面板，请求一次性清空", () => {
+  it("挂载时响应 appearanceRequest：落到 views 子标签并定位指定视图面板", () => {
     useSettingsModalStore.getState().openAppearance("notification");
     render(<AppearanceSettings />);
 
     expect(
       screen.getByTestId("appearance-view-panel-notification"),
     ).toBeTruthy();
-    // 一次性消费：读完即清空，下次手动打开设置不会再跳走
-    expect(useSettingsModalStore.getState().appearanceRequest).toBeNull();
+    expect(useSettingsModalStore.getState().appearanceRequest?.view).toBe(
+      "notification",
+    );
   });
 
   it("无深链请求时停留在默认子标签，不渲染视图面板", () => {
@@ -1459,5 +1460,30 @@ describe("AppearanceSettings 外观深链（条目栏查看选项直达）", () 
     expect(
       screen.queryByTestId("appearance-view-panel-notification"),
     ).toBeNull();
+  });
+
+  it("设置弹窗已挂载时收到新请求：立刻切到 views 并对准新视图（nonce 驱动）", () => {
+    render(<AppearanceSettings />);
+    act(() => {
+      useSettingsModalStore.getState().openAppearance("picture");
+    });
+    expect(screen.getByTestId("appearance-view-panel-picture")).toBeTruthy();
+
+    // 用户手动切回主题子标签后，再次请求同一视图也要重新落位
+    clickSubTab("theme");
+    expect(screen.queryByTestId("appearance-view-panel-picture")).toBeNull();
+    act(() => {
+      useSettingsModalStore.getState().openAppearance("picture");
+    });
+    expect(screen.getByTestId("appearance-view-panel-picture")).toBeTruthy();
+  });
+
+  it("关闭设置后清空深链请求，之后手动打开外观页不再跳走", () => {
+    useSettingsModalStore.getState().openAppearance("picture");
+    render(<AppearanceSettings />);
+    act(() => {
+      useSettingsModalStore.getState().close();
+    });
+    expect(useSettingsModalStore.getState().appearanceRequest).toBeNull();
   });
 });

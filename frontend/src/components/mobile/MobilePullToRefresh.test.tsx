@@ -98,10 +98,12 @@ describe("MobilePullToRefresh", () => {
     // 透明安全区：条体落在 env(safe-area-inset-top) 下缘。
     const safeArea = bar.firstElementChild as HTMLElement;
     expect(safeArea.className).toContain("pt-[env(safe-area-inset-top)]");
-    // 标签按安全区下缘定位，不拦点击。
+    // 标签按安全区下缘定位、在加载条中间（屏幕上沿居中，避开顶栏右侧按钮），不拦点击。
     const status = label();
     expect(status.classList.contains("pointer-events-none")).toBe(true);
     expect(status.className).toContain("top-[calc(env(safe-area-inset-top)+6px)]");
+    expect(status.classList.contains("left-1/2")).toBe(true);
+    expect(status.classList.contains("-translate-x-1/2")).toBe(true);
   });
 
   it("刷新中（total>0）标签显示剩余数，随 completed 递减并带 data-remaining", () => {
