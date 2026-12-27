@@ -37,6 +37,7 @@ export interface ResolvedMatchedFeed {
   iconPath?: string;
   folderId?: string;
   contentType?: ContentType;
+  sourceType?: Feed["sourceType"];
   /** 该源命中的条目数（角标） */
   count: number;
 }
@@ -55,6 +56,7 @@ export function resolveMatchedFeeds(
       iconPath: feed?.iconPath,
       folderId: feed?.folderId,
       contentType: feed?.type,
+      sourceType: feed?.sourceType,
       count: m.count,
     };
   });
@@ -240,6 +242,7 @@ export function SmartViewFolder({
                       folders={folders ?? []}
                       folderId={match.folderId}
                       contentType={match.contentType ?? contentType}
+                      sourceType={match.sourceType}
                     />
                   ))}
                 </ListBox>
@@ -260,6 +263,7 @@ export function SmartViewFolder({
                     folders={folders ?? []}
                     folderId={match.folderId}
                     contentType={match.contentType ?? contentType}
+                    sourceType={match.sourceType}
                   />
                 ))
               )}
