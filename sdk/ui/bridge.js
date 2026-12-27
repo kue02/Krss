@@ -35,7 +35,7 @@
  *               host:net.result                   {id, status?, headers?, body?, error?}
  *               host:credentials.result           {id, values?, error?}
  *               host:export.result                {id, error?}
- *               host:event                        {…}（selection 等主动事件）
+ *               host:event                        {type:"theme", theme, locale} 等（主题/语言变化；selection 等主动事件预留）
  *
  * 三条硬规矩：
  *   1. **只发 window.parent** —— 不往 top、不广播：插件数据只递给装它的那个窗口。
@@ -94,6 +94,26 @@
       if (typeof value !== "string" && typeof value !== "number") continue;
       root.style.setProperty(name, String(value));
     }
+  }
+
+  /**
+   * 归一化主题载荷：兼容 `{theme:{…}}` 与直接一个 `{变量名:值}` 两种形状（host:theme 与 host:event 同口径）。
+   * 非法/数组形状返回 null，调用方保留旧 themeValue。
+   */
+  function normalizeTheme(payload) {
+    var next = payload && payload.theme && typeof payload.theme === "object" ? payload.theme : payload;
+    if (next && typeof next === "object" && !Array.isArray(next)) return next;
+    return null;
+  }
+
+  /** 落主题并通知全部订阅者：新主题有效才覆盖 themeValue，否则沿用旧值；订阅者始终拿到当前主题。 */
+  function applyAndNotifyTheme(payload) {
+    var next = normalizeTheme(payload);
+    if (next) {
+      themeValue = next;
+      applyTheme(themeValue);
+    }
+    each(themeHandlers, themeValue);
   }
 
   /** 往宿主发一条消息（唯一出口：所有消息都经过这里，方便审计） */
@@ -219,17 +239,15 @@
       return;
     }
     if (data.type === "host:theme") {
-      // 主题变化主动推送：兼容 {theme:{…}} 与直接一个 {变量名:值} 两种载荷
-      var nextTheme =
-        payload.theme && typeof payload.theme === "object" ? payload.theme : payload;
-      if (nextTheme && typeof nextTheme === "object" && !Array.isArray(nextTheme)) {
-        themeValue = nextTheme;
-        applyTheme(themeValue);
-      }
-      each(themeHandlers, themeValue);
+      applyAndNotifyTheme(payload);
       return;
     }
     if (data.type === "host:event") {
+      // 主题/语言变化走这里（宿主 sendTheme）：type==="theme" 时先按主题刷新，再照常派发事件订阅者；
+      // 非 theme 事件只走 eventHandlers，不动主题状态。
+      if (payload.type === "theme") {
+        applyAndNotifyTheme(payload);
+      }
       each(eventHandlers, payload);
       return;
     }
@@ -447,16 +465,13 @@
     },
 
     /**
-     * 订阅主题变化（契约 v2 §6.3）：host:init / host:theme 到达时都会回调一次。
-     * 已经 init 过再注册也立刻拿到当前主题（页面晚挂脚本也不会错过）。
+     * 订阅主题变化（契约 v2 §6.3）：host:init / host:theme / host:event(theme) 到达时都会回调。
+     * 始终登记在册：已 init 过再注册也立刻拿到当前主题，晚注册的回调随后也能收到后续主题变化。
      */
     onTheme: function (fn) {
       if (typeof fn !== "function") return;
-      if (initPayload) {
-        fn(themeValue);
-        return;
-      }
       themeHandlers.push(fn);
+      if (initPayload) fn(themeValue);
     },
 
     /** 当前主题 CSS 变量（未 init 时给空对象，调用方 `??` 兜底） */
