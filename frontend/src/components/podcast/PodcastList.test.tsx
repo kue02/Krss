@@ -41,6 +41,7 @@ vi.mock("@/hooks/useSelection", () => ({
 }));
 
 vi.mock("@/hooks/useEntries", () => ({
+  useEntryCount: vi.fn(() => ({ data: undefined })),
   useEntriesInfinite: () => ({
     data: { pages: [{ entries: state.entries }] },
     fetchNextPage: vi.fn(),

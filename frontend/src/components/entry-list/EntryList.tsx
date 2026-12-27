@@ -173,6 +173,8 @@ interface EntryListProps {
   onToggleUnreadOnly: () => void;
   /** 12-6：星标视图下的「只查看当前视图」开关（与侧栏那个是同一个语义） */
   onToggleStarredViewOnly?: () => void;
+  /** 第二栏顶栏的星标切换（与第一栏「星标」入口同义；再点一次回原视图） */
+  onToggleStarred?: () => void;
   contentType: ListViewType;
   isMobile?: boolean;
   onMenuClick?: () => void;
@@ -218,6 +220,7 @@ export function EntryList({
   sidebarVisible,
   isActive = true,
   onToggleStarredViewOnly,
+  onToggleStarred,
   onSelectFeedFromEntry,
   feedJumpBackHref,
   onBackFromFeedJump,
@@ -297,6 +300,9 @@ export function EntryList({
   // 「已静音」是独立的回看视图，不叠加「只看未读」——否则规则静音前已读的条目就回看不到了
   const effectiveUnreadOnly = mutedOnly ? false : unreadOnly;
   const isRecommendedView = contentType === "recommended";
+  /* 推荐的专属数据/提示逻辑只在真正的推荐流里启用；从推荐视图点星标进来的
+     星标列表（混合全部内容类型）仍复用混排卡片渲染，但不能误跑推荐折叠口径/推荐提示。 */
+  const isRecommendedFeed = isRecommendedView && selection.type !== "starred";
 
   const containerRef = useRef<HTMLDivElement>(null);
   /** 「向下」合列模式下接在「被点那一行」后面的正文块（点条目后要滚到它） */
@@ -396,12 +402,14 @@ export function EntryList({
   // 走 contentType=recommended + foldedOnly=true 专用查询，不叠加订阅/文件夹/保存视图筛选，也不叠未读。
   // 注意：先调折叠查询、再调主列表查询（让 useEntriesInfinite 最后一次调用始终是主列表，
   // 既有单测据此断言主列表参数）。
-  const foldedParams: EntryListParams = isRecommendedView
+  const foldedParams: EntryListParams = isRecommendedFeed
     ? { contentType: "recommended", unreadOnly: false, foldedOnly: true }
     : {
         ...params,
         unreadOnly: false,
         ...(activeViewId ? { viewId: activeViewId } : {}),
+        // 星标列表本身含静音星标，折叠页脚也必须同口径，否则静音星标折叠条目数对不上。
+        ...(filterValue === "starred" ? { includeMuted: true } : {}),
         foldedOnly: true,
       };
   const [foldedOpen, setFoldedOpen] = useState(false);
@@ -423,9 +431,9 @@ export function EntryList({
     useEntriesInfinite(entriesListParams);
   // 推荐视图元信息（已判定 / 候选总数 / 画像是否为空等）；普通视图没有这个字段。
   const recommendation = data?.pages[0]?.recommendation;
-  useRecommendationAuto(recommendation, isRecommendedView && isActive);
+  useRecommendationAuto(recommendation, isRecommendedFeed && isActive);
   const recommendedHint = useMemo(() => {
-    if (!isRecommendedView || !recommendation) return undefined;
+    if (!isRecommendedFeed || !recommendation) return undefined;
     if (recommendation.profileEmpty) {
       return t("recommended.hint_learning");
     }
@@ -436,9 +444,21 @@ export function EntryList({
       decided: recommendation.decided,
       total: recommendation.total,
     });
-  }, [isRecommendedView, recommendation, t]);
+  }, [isRecommendedFeed, recommendation, t]);
   // 右上角浮标的「共 N 条」：与列表同口径，分页参数在 hook 内剥掉。
   const { data: entryCount } = useEntryCount(entriesListParams, isActive);
+  /* 星标视图不接 /unread-counts 的订阅未读口径（那是全站未读）；单独用 count 接口
+     按当前星标列表（含「只当前视图」的 contentType）取未读数，供「全部标为已读」显隐与计数。 */
+  const { data: starredUnreadCountData } = useEntryCount(
+    { ...entriesListParams, unreadOnly: true },
+    isActive && selection.type === "starred",
+  );
+  /* 「已静音」回看视图的按钮计数必须按 mutedOnly 口径（与 buildMarkAllReadParams 同范围），
+     不能沿用选择范围的未读总数，否则会出现「显示 N 条未读、点了只标 M 条」（审查残留）。 */
+  const { data: mutedUnreadCountData } = useEntryCount(
+    { ...params, mutedOnly: true, unreadOnly: true },
+    isActive && mutedOnly,
+  );
   useEffect(() => {
     setFoldedOpen(false);
   }, [
@@ -1204,7 +1224,7 @@ export function EntryList({
       (aiSettings?.entryBriefEnabled ?? true) &&
       (isSocialView ||
         isNotificationTimeline ||
-        isRecommendedView ||
+        isRecommendedFeed ||
         (contentType === "article" && !isArticlePlain)),
     targetLanguage,
     feedsById: feedsMap,
@@ -2005,10 +2025,18 @@ export function EntryList({
 
   // Calculate unread count from API data (not from loaded entries)
   const unreadCount = useMemo(() => {
+    // 从推荐视图点进星标时 contentType 仍是 recommended，但列表已是普通星标列表，
+    // 必须先走星标自己的未读计数（审查 P2-3：此前被推荐分支拦成 0，按钮不出现）。
+    if (mutedOnly) {
+      return mutedUnreadCountData?.count ?? 0;
+    }
+    if (selection.type === "starred") {
+      return starredUnreadCountData?.count ?? 0;
+    }
     // 推荐视图：列表头上的「未读数」恒取未读候选口径（candidateTotal，已按当前订阅/文件夹过滤），
     // 不能拿 entryCount.count —— 关闭「只看未读」时它是 7 天窗未读+已读总数。
     if (contentType === "recommended") {
-      if (selection.type === "starred" || selection.type === "favorites") {
+      if (selection.type === "favorites") {
         return 0;
       }
       return recommendation?.candidateTotal ?? 0;
@@ -2032,12 +2060,20 @@ export function EntryList({
           selection.folderId,
           contentType,
         );
-      case "starred":
-        return 0; // Starred view doesn't show unread count
       case "favorites":
         return 0;
     }
-  }, [unreadCounts, selection, feeds, folders, contentType, recommendation]);
+  }, [
+    unreadCounts,
+    selection,
+    feeds,
+    folders,
+    contentType,
+    recommendation,
+    starredUnreadCountData,
+    mutedOnly,
+    mutedUnreadCountData,
+  ]);
 
   // filterValue 见文件上方，用于请求参数与标题判断
   // 「已静音」是回看视图：标题跟着变，并给一行说明（这条视图里看到的不是新内容，而是被规则收起来的）
@@ -2186,7 +2222,9 @@ export function EntryList({
           subtitle={headerSubtitle}
           onBackFromFeedJump={feedJumpBackHref ? onBackFromFeedJump : undefined}
           unreadCount={
-            activeViewId ? (viewUnreadCount ?? unreadCount) : unreadCount
+            activeViewId && !mutedOnly
+              ? (viewUnreadCount ?? unreadCount)
+              : unreadCount
           }
           unreadOnly={unreadOnly}
           /* 58-1：星标视图不显示「只看未读」切换（用户 2026-10-29） */
@@ -2201,8 +2239,12 @@ export function EntryList({
             selection.type === "starred" ? Boolean(selection.viewOnly) : undefined
           }
           onToggleStarredViewOnly={
-            selection.type === "starred" ? onToggleStarredViewOnly : undefined
+            selection.type === "starred" && !isRecommendedView
+              ? onToggleStarredViewOnly
+              : undefined
           }
+          starredActive={selection.type === "starred"}
+          onToggleStarred={onToggleStarred}
           isRefreshing={showRefreshing}
           refreshTotal={shownTotal}
           refreshCompleted={shownCompleted}

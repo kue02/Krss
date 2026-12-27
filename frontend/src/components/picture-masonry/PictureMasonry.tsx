@@ -9,13 +9,18 @@ import {
 import { useTranslation } from "react-i18next";
 import { ImageOff } from "lucide-react";
 import { VirtuosoMasonry } from "@virtuoso.dev/masonry";
-import { useEntriesInfinite, useUnreadCounts } from "@/hooks/useEntries";
+import {
+  useEntriesInfinite,
+  useEntryCount,
+  useUnreadCounts,
+} from "@/hooks/useEntries";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useFolders } from "@/hooks/useFolders";
 import { useMasonryColumn } from "@/hooks/useMasonryColumn";
 import { useSwipeGesture } from "@/hooks/useSwipeGesture";
 import { selectionToParams, type SelectionType } from "@/hooks/useSelection";
 import { flattenUniqueEntries } from "@/lib/entry-pagination";
+import { computeFolderSubtreeUnread } from "@/lib/folder-tree";
 import { cn } from "@/lib/utils";
 import { useImageDimensionsStore } from "@/stores/image-dimensions-store";
 import { SelectableEntryRow } from "@/components/entry-list/SelectableEntryRow";
@@ -51,6 +56,8 @@ interface PictureMasonryProps {
   unreadOnly: boolean;
   onToggleUnreadOnly: () => void;
   onMarkAllRead: () => void;
+  /** 第二栏顶栏的星标切换（与第一栏「星标」入口同义） */
+  onToggleStarred?: () => void;
   isMobile?: boolean;
   /** 移动端详情打开时关闭下拉刷新，避免详情里的手势误触发列表刷新 */
   isActive?: boolean;
@@ -185,6 +192,7 @@ export function PictureMasonry({
   unreadOnly,
   onToggleUnreadOnly,
   onMarkAllRead,
+  onToggleStarred,
   isMobile,
   isActive = true,
   onMenuClick,
@@ -292,7 +300,17 @@ export function PictureMasonry({
       ...params,
       unreadOnly,
       hasThumbnail: true,
+      ...(selection.type === "starred" ? { includeMuted: true } : {}),
     });
+  // 星标视图的未读数单独用 count 接口按当前星标列表口径取（不能拿订阅未读之和）
+  const { data: starredUnreadCountData } = useEntryCount(
+    {
+      ...params,
+      unreadOnly: true,
+      ...(selection.type === "starred" ? { includeMuted: true } : {}),
+    },
+    isActive && selection.type === "starred",
+  );
   // 标题译文：目标语言取 AI 设置的摘要语言，自动翻译开关取全局 AI 设置
   const { data: aiSettings } = useAISettings();
   const targetLanguage = aiSettings?.summaryLanguage ?? "zh-CN";
@@ -652,17 +670,26 @@ export function PictureMasonry({
       case "feed":
         return counts[selection.feedId] ?? 0;
       case "folder":
-        return feeds
-          .filter(
-            (f) => f.folderId === selection.folderId && f.type === contentType,
-          )
-          .reduce((sum, f) => sum + (counts[f.id] ?? 0), 0);
+        return computeFolderSubtreeUnread(
+          folders,
+          feeds,
+          counts,
+          selection.folderId,
+          contentType,
+        );
       case "starred":
-        return 0;
+        return starredUnreadCountData?.count ?? 0;
       case "favorites":
         return 0;
     }
-  }, [unreadCounts, selection, feeds, contentType]);
+  }, [
+    unreadCounts,
+    selection,
+    feeds,
+    folders,
+    contentType,
+    starredUnreadCountData,
+  ]);
 
   // 实验布局批：当前正用着已停用的实验布局 —— 保留渲染，但给一条「切回常规」逃生条
   const disabledExperimentNotice =
@@ -684,6 +711,8 @@ export function PictureMasonry({
           title={title}
           onBackFromFeedJump={feedJumpBackHref ? onBackFromFeedJump : undefined}
           unreadCount={unreadCount}
+          starredActive={selection.type === "starred"}
+          onToggleStarred={onToggleStarred}
           unreadOnly={unreadOnly}
           onToggleUnreadOnly={onToggleUnreadOnly}
           onMarkAllRead={onMarkAllRead}
