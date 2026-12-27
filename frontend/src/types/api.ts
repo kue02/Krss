@@ -246,6 +246,11 @@ export interface Entry {
   content?: string;
   readableContent?: string;
   thumbnailUrl?: string;
+  /**
+   * 条目内容类型。真实 API 目前返回 null（多为订阅源类型补齐），前端按需从 feed.type 兜底；
+   * 这里保留可选字段，插件面板对象谓词 types 匹配时用它（见 PluginPanel）。
+   */
+  contentType?: ContentType | null;
   /** 视频/播客时长（秒）；缺省 = 不显示时长角标 */
   durationSeconds?: number;
   /** 播客音频地址（issue #13）；普通条目为空 */
@@ -339,6 +344,8 @@ export interface MarkAllReadParams {
 
 export interface ApiErrorResponse {
   error: string;
+  /** 机器可识别的错误标识（可选；前端优先按 code 判断，不匹配文案）。 */
+  code?: string;
   /** GitHub 限流时的配额重置时间（RFC3339 UTC）；其他错误不返回 */
   resetAt?: string;
 }

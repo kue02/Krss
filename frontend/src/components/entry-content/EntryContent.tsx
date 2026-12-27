@@ -27,6 +27,10 @@ import { EntryContentHeader } from "./EntryContentHeader";
 import { EntryContentBody } from "./EntryContentBody";
 import { EntryToc } from "./EntryToc";
 import { OriginalSiteView } from "./OriginalSiteView";
+import {
+  resolveOriginalSiteFrame,
+  useOriginalSiteMatch,
+} from "@/plugins/useOriginalSiteMatch";
 import { ReadingProgressBar } from "./ReadingProgressBar";
 import { SpeechPlayerBar } from "./SpeechPlayerBar";
 import { segmentArticle, type SpeechSegment } from "@/lib/speech/segment";
@@ -39,7 +43,6 @@ import { MobileEntryEdgePeek } from "@/components/mobile/MobileEntryEdgePeek";
 import { deferUnreadRemovals } from "@/components/entry-list/deferred-removal";
 import { isPlainKey, isTypingTarget } from "@/lib/keyboard";
 import { findCachedListEntry } from "@/lib/entry-cache";
-import { isWeChatArticleUrl } from "@/lib/wechat";
 import { resolveEntryAutoTranslate } from "@/lib/auto-translate";
 import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { cn } from "@/lib/utils";
@@ -157,11 +160,17 @@ export function EntryContent({
   useEffect(() => {
     setInlineEditMode(false);
   }, [entryId]);
-  // 微信公众号拒绝被 iframe 内嵌，改由后端插件代理出可内嵌的 HTML。
-  const originalSiteSrc =
-    entry?.url && isWeChatArticleUrl(entry.url)
-      ? `/api/entries/${entry.id}/original-site`
-      : entry?.url;
+  // 查看原文入口：是否由已启用插件的 OriginalSiteRenderer 接管，由后端按插件声明通用匹配
+  // （不再按微信域名硬编码）；未命中 / 接口失败时 frameSrc 留空直接嵌原 URL；尚未回包时
+  // pending 先挂加载占位，不抢挂原 URL 的 iframe。
+  const { data: originalSiteMatch, isPending: originalSitePending } =
+    useOriginalSiteMatch(entry?.url);
+  const originalSiteFrame = resolveOriginalSiteFrame(
+    entry?.id,
+    entry?.url,
+    originalSiteMatch,
+    originalSitePending,
+  );
 
   useScrollToTop(scrollNode, "entrycontent");
 
@@ -578,7 +587,11 @@ export function EntryContent({
         />
       )}
       {showOriginalSite && entry.url ? (
-        <OriginalSiteView url={entry.url} frameSrc={originalSiteSrc} />
+        <OriginalSiteView
+          url={entry.url}
+          frameSrc={originalSiteFrame.frameSrc}
+          pending={originalSiteFrame.pending}
+        />
       ) : (
         // 正文外层常驻：固定/取消固定只改 padding，不重建节点（避免 iframe / 选区丢失）
         <div

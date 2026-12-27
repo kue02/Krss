@@ -49,6 +49,15 @@ const state = vi.hoisted(() => ({
   } as Record<string, unknown>,
 }));
 
+const matchState = vi.hoisted(() => ({
+  match: undefined as { matched: boolean } | undefined,
+  pending: false,
+}));
+
+const originalSiteProps = vi.hoisted(
+  () => [] as Array<{ url?: string | null; frameSrc?: string | null; pending?: boolean }>,
+);
+
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh" } }),
 }));
@@ -150,11 +159,35 @@ vi.mock("@/lib/use-authed-image", () => ({
 }));
 
 vi.mock("@/components/entry-content/EntryContentHeader", () => ({
-  EntryContentHeader: () => <div data-testid="entry-content-header" />,
+  EntryContentHeader: (props: { onToggleOriginalSite?: () => void }) => (
+    <button
+      aria-label="toggle-original-site"
+      onClick={props.onToggleOriginalSite}
+    />
+  ),
 }));
 
 vi.mock("@/components/entry-content/OriginalSiteView", () => ({
-  OriginalSiteView: () => null,
+  OriginalSiteView: (props: {
+    url: string;
+    frameSrc?: string | null;
+    pending?: boolean;
+  }) => {
+    originalSiteProps.push({
+      url: props.url,
+      frameSrc: props.frameSrc,
+      pending: props.pending,
+    });
+    return <div data-testid="original-site" />;
+  },
+}));
+
+vi.mock("@/plugins/useOriginalSiteMatch", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/plugins/useOriginalSiteMatch")>()),
+  useOriginalSiteMatch: () => ({
+    data: matchState.match,
+    isPending: matchState.pending,
+  }),
 }));
 
 vi.mock("@/components/ui/article-iframe", () => ({
@@ -248,6 +281,9 @@ describe("VideoDetail 自动翻译 / 自动摘要接线", () => {
       autoTranslate: false,
       autoSummary: false,
     };
+    matchState.match = undefined;
+    matchState.pending = false;
+    originalSiteProps.length = 0;
   });
 
   it("订阅级 autoTranslate 为真时把 autoTranslate: true 传给 useAITranslation", () => {
@@ -438,5 +474,49 @@ describe("VideoDetail · 播放器 store 接线（小窗跟随）", () => {
     storeState = useVideoPlayerStore.getState();
     expect(storeState.floating).toBe(true);
     expect(storeState.session?.resumeAt).toBeCloseTo(0.9, 1);
+  });
+});
+
+describe("VideoDetail 查看原文入口同源匹配", () => {
+  beforeEach(() => {
+    state.entry = makeEntry();
+    matchState.match = undefined;
+    matchState.pending = false;
+    originalSiteProps.length = 0;
+  });
+
+  it("命中 → 传同源 frameSrc，不挂 pending", async () => {
+    matchState.match = { matched: true };
+    render(<VideoDetail entryId="1" onBack={() => undefined} />);
+    fireEvent.click(screen.getByLabelText("toggle-original-site"));
+    await screen.findByTestId("original-site");
+
+    const last = originalSiteProps[originalSiteProps.length - 1];
+    expect(last?.url).toBe("https://example.com/watch");
+    expect(last?.frameSrc).toBe("/api/entries/1/original-site");
+    expect(last?.pending).toBe(false);
+  });
+
+  it("pending → 传 pending 占位，不传 frameSrc", async () => {
+    matchState.pending = true;
+    render(<VideoDetail entryId="1" onBack={() => undefined} />);
+    fireEvent.click(screen.getByLabelText("toggle-original-site"));
+    await screen.findByTestId("original-site");
+
+    const last = originalSiteProps[originalSiteProps.length - 1];
+    expect(last?.pending).toBe(true);
+    expect(last?.frameSrc).toBeUndefined();
+  });
+
+  it("未命中 → 回退原 URL，不传 frameSrc", async () => {
+    matchState.match = { matched: false };
+    render(<VideoDetail entryId="1" onBack={() => undefined} />);
+    fireEvent.click(screen.getByLabelText("toggle-original-site"));
+    await screen.findByTestId("original-site");
+
+    const last = originalSiteProps[originalSiteProps.length - 1];
+    expect(last?.url).toBe("https://example.com/watch");
+    expect(last?.frameSrc).toBeUndefined();
+    expect(last?.pending).toBe(false);
   });
 });

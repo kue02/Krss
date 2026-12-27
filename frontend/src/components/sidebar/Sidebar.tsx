@@ -69,11 +69,12 @@ import { useAuth } from "@/hooks/useAuth";
 import type { SelectionType } from "@/hooks/useSelection";
 import type { Folder, Feed, ContentType, ListViewType } from "@/types/api";
 import type { PluginView } from "@/plugins/types";
+import { AreaMount } from "@/plugins/AreaHost";
 import {
   useSidebarHotkeys,
   type SidebarTarget,
 } from "@/hooks/useSidebarHotkeys";
-import { refreshFeeds, updateFeed as updateFeedApi, updateFolder as updateFolderApi } from "@/api";
+import { isRefreshInProgress, refreshFeeds, updateFeed as updateFeedApi, updateFolder as updateFolderApi } from "@/api";
 import { showToast } from "@/stores/toast-store";
 import { queryClient } from "@/lib/queryClient";
 import { requestEntriesHeadSync } from "@/lib/entries-head-sync";
@@ -1019,7 +1020,11 @@ function SidebarImpl({
             ? t("entry.refreshing_n_feeds", { count: ids.length })
             : t("entry.refreshing_all"),
         );
-      } catch {
+      } catch (err) {
+        if (isRefreshInProgress(err)) {
+          showToast(t("feeds.refresh_in_progress"));
+          return;
+        }
         showToast(t("entry.refresh_failed"));
       }
       void label;
@@ -1455,6 +1460,13 @@ function SidebarImpl({
                 </div>
               </SidebarDndProvider>
             </SidebarScrollArea>
+            {/* K0 · F1：侧栏挂点；没有贡献时 AreaMount 返回 null（不留空壳） */}
+            <AreaMount
+              area="sidebar"
+              variant="block"
+              selection={{}}
+              wrapperClassName="space-y-2 px-2 pb-1"
+            />
           </motion.div>
         </AnimatePresence>
       

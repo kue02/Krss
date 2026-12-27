@@ -44,7 +44,6 @@ vi.mock("@/hooks/useFavorites", () => ({
           name: "B站",
           configured: mockState.configured,
           count: 20,
-          supportsQrLogin: true,
           supportsPublic: true,
           cookieCount: 1,
           publicCount: 0,

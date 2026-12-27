@@ -6,10 +6,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/kue02/krss/sdk/model"
 	"strings"
 	"time"
 
-	"krss/backend/internal/model"
 	"krss/backend/internal/textutil"
 	"krss/backend/internal/urlutil"
 	"krss/backend/pkg/snowflake"

@@ -11,13 +11,13 @@ package mock
 
 import (
 	context "context"
-	model "krss/backend/internal/model"
-	plugin "krss/backend/internal/plugin"
 	repository "krss/backend/internal/repository"
 	service "krss/backend/internal/service"
 	reflect "reflect"
 	time "time"
 
+	model "github.com/kue02/krss/sdk/model"
+	plugin "github.com/kue02/krss/sdk/plugin"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -392,6 +392,34 @@ func (m *MockEntryService) WithEntryProcessorTimeout(timeout time.Duration) serv
 func (mr *MockEntryServiceMockRecorder) WithEntryProcessorTimeout(timeout any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithEntryProcessorTimeout", reflect.TypeOf((*MockEntryService)(nil).WithEntryProcessorTimeout), timeout)
+}
+
+// WithPipeline mocks base method.
+func (m *MockEntryService) WithPipeline(runner *service.PipelineRunner) service.EntryService {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithPipeline", runner)
+	ret0, _ := ret[0].(service.EntryService)
+	return ret0
+}
+
+// WithPipeline indicates an expected call of WithPipeline.
+func (mr *MockEntryServiceMockRecorder) WithPipeline(runner any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithPipeline", reflect.TypeOf((*MockEntryService)(nil).WithPipeline), runner)
+}
+
+// WithPluginDataCleaner mocks base method.
+func (m *MockEntryService) WithPluginDataCleaner(cleaner service.PluginDataEntryCleaner) service.EntryService {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithPluginDataCleaner", cleaner)
+	ret0, _ := ret[0].(service.EntryService)
+	return ret0
+}
+
+// WithPluginDataCleaner indicates an expected call of WithPluginDataCleaner.
+func (mr *MockEntryServiceMockRecorder) WithPluginDataCleaner(cleaner any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithPluginDataCleaner", reflect.TypeOf((*MockEntryService)(nil).WithPluginDataCleaner), cleaner)
 }
 
 // WithPlugins mocks base method.
