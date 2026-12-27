@@ -50,6 +50,15 @@ type importIdleResponse struct {
 
 func writeServiceError(c echo.Context, err error) error {
 	switch {
+	// 同步源：未配置 → 400；插件停用/未授权/缺能力 → 409；插件源订阅只读保护 → 409。
+	// 文案直接透出中文原因（前端同步源区会把 msg 显示给用户）。
+	case errors.Is(err, service.ErrSyncSourceNotConfigured):
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
+	case errors.Is(err, service.ErrSyncSourceDisabled),
+		errors.Is(err, service.ErrSyncSourceNotAuthorized),
+		errors.Is(err, service.ErrSyncSourceCapabilityMissing),
+		errors.Is(err, service.ErrPluginFeedManaged):
+		return c.JSON(http.StatusConflict, errorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrInvalid):
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
 	case errors.Is(err, service.ErrNotFound):

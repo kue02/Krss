@@ -422,6 +422,11 @@ func (s *refreshServiceStub) WithReadingDecisionScorer(_ service.ReadingDecision
 }
 
 // WithPipeline 流水线：stub 不接，返回自己即可。
+// WithSyncSource 同步源：stub 不接，返回自己即可。
+func (s *refreshServiceStub) WithSyncSource(_ service.SyncSourceRunner) service.RefreshService {
+	return s
+}
+
 func (s *refreshServiceStub) WithPipeline(_ *service.PipelineRunner) service.RefreshService {
 	return s
 }

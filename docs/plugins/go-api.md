@@ -261,6 +261,15 @@ type ActionTester interface { Test(ctx context.Context) error }
 type Invoker      interface { Invoke(ctx context.Context, req InvokeRequest) (InvokeResult, error) }
 ```
 
+## 同步源 SyncSource
+
+插件通过 `CapabilityProvider.RegisterCapabilities` 注册能力 key `sync.source`（与权限词同名，常量 `plugin.CapabilityKeySyncSource`），在 manifest `permissions` 声明 `"sync.source"` 并由用户授权后，宿主才会派发调用。宿主按 `SyncRequest.Op` 区分两种调用：
+
+- `op=pull`：分页拉取。宿主携带 `Cursor`，插件返回 `SyncResponse{Pull: &SyncPullResult{NextCursor, Done, ReplaceFeeds, Feeds, Entries}}`。`ReplaceFeeds=true` 表示本轮携带完整订阅清单（全量对账，空 `Feeds` 即「远端没有订阅」）；宿主只在 `Done=true` 时持久化 `NextCursor`，未完成而游标未推进视为契约违规。单次调用宿主预算 5 分钟（后端单次 ctx 超时 4 分钟），建议一页只发有限次上游请求。
+- `op=push`：回写用户显式状态操作（`read` / `unread` / `star` / `unstar`），载荷 `SyncRequest.Changes`，插件返回 `SyncResponse{Push: &SyncPushResult{Accepted, Failed}}`，逐条回报接受与失败，不得把失败吞成成功。失败行由宿主保留重试。
+
+完整载荷类型（`SyncRequest` / `SyncResponse` / `SyncPullResult` / `SyncFeed` / `SyncEntry` / `SyncChange` / `SyncPushResult` / `SyncPushFailure`）见 SDK `sdk/plugin/sync.go`；语义、宿主行为与 HTTP 接口见 [sync-source.md](sync-source.md)。
+
 ## 错误约定
 
 - 联系不上插件（进程没起 / socket 连不上 / 超时 / 报文坏）→ 宿主回 502。

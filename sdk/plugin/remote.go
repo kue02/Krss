@@ -478,6 +478,11 @@ func (p *remotePlugin) CapabilityKeys() []string { return p.capabilityKeys }
 
 // DispatchCapability 实现 CapabilityDispatcher：按 key 转给插件进程的 /capabilities/<key>。
 func (p *remotePlugin) DispatchCapability(ctx context.Context, req CapabilityRequest) (CapabilityResult, error) {
+	// 同步源（sync.source）的 pull/push 可能一次跑很久（插件内部还要经宿主代抓上游、
+	// 翻页、限速），与动作直调同一档 5 分钟长预算；其它能力保持 15s 快预算。
+	if req.Key == CapabilityKeySyncSource {
+		return p.client.capabilityWith(ctx, p.client.longBudgetClient(), req.Key, req)
+	}
 	return p.client.capability(ctx, req.Key, req)
 }
 
@@ -772,14 +777,27 @@ func (c *RemoteClient) decorate(ctx context.Context, req DecorateRequest) ([]Dec
 	return out.Decorations, nil
 }
 
+// longBudgetClient 长预算 client（5 分钟），供动作直调与 sync.source 能力派发复用。
+func (c *RemoteClient) longBudgetClient() *http.Client {
+	if c.httpInvoke != nil {
+		return c.httpInvoke
+	}
+	return c.http
+}
+
 // capability 按 key 调一次插件进程登记的能力（K0 · F3）。
 // 插件进程没登记这个 key ⇒ 404 ⇒ ErrCapabilityUnknown（与内置轨的语义一致）。
 func (c *RemoteClient) capability(ctx context.Context, key string, req CapabilityRequest) (CapabilityResult, error) {
+	return c.capabilityWith(ctx, c.http, key, req)
+}
+
+// capabilityWith 与 capability 同形，只是显式指定用哪个 http.Client（快/长预算）。
+func (c *RemoteClient) capabilityWith(ctx context.Context, client *http.Client, key string, req CapabilityRequest) (CapabilityResult, error) {
 	var out struct {
 		CapabilityResult
 		Error string `json:"error"`
 	}
-	if err := c.do(ctx, http.MethodPost, CapabilityPath(key), req, &out); err != nil {
+	if err := c.doWith(ctx, client, http.MethodPost, CapabilityPath(key), req, &out); err != nil {
 		if isNotFound(err) {
 			return CapabilityResult{}, fmt.Errorf("%w: %s", ErrCapabilityUnknown, key)
 		}

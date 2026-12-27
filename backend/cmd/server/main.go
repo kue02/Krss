@@ -276,6 +276,25 @@ func main() {
 	// P4-1 级联：条目批量删除 / 合并订阅删掉重复条目后，清掉残留的条目级插件数据。
 	entryService.WithPluginDataCleaner(pluginService)
 	feedService.WithPluginDataCleaner(pluginService)
+	// 同步源（sync.source，插件化 Miniflux 地基）：消费选中的 sync.source provider 插件拉取订阅/条目，
+	// 并把用户显式已读/星标操作经 outbox 回写；刷新链路与调度器都挂上它。
+	pluginSyncRepo := repository.NewPluginSyncRepository(dbConn)
+	syncSourceService := service.NewSyncSourceService(service.SyncSourceDeps{
+		Plugins:   pluginService,
+		Providers: providerService,
+		Registry:  pluginRegistry,
+		Settings:  settingsRepo,
+		Sync:      pluginSyncRepo,
+		Feeds:     feedRepo,
+		Folders:   folderRepo,
+		Entries:   entryRepo,
+		Refresh:   refreshService,
+	})
+	// builder 原地改的是同一个 *entryService / *refreshService 实例（entryHandler 等早先已持有同一接口），
+	// 这里不需要重新赋值（赋值反被 staticcheck 判为无效）。
+	entryService.WithSyncSourceOutbox(syncSourceService)
+	refreshService.WithSyncSource(syncSourceService)
+	syncSourceHandler := handler.NewSyncSourceHandler(syncSourceService)
 	// Replaces 门禁：声明 core.readability 但未获授权的插件不接管正文抽取链路；
 	// 未声明该替换的既有插件沿用旧行为，不受门禁影响。
 	if replaceGate, ok := pluginService.(service.ReplaceGate); ok {
@@ -354,7 +373,7 @@ func main() {
 	siteCredentialHandler := handler.NewSiteCredentialHandler(favoriteService)
 	favoriteHandler := handler.NewFavoriteHandler(favoriteService)
 
-	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, aiDecisionHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, podcastTranscriptHandler, siteCredentialHandler, favoriteHandler, authService, cfg.StaticDir, cfg.EnableSwagger)
+	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, aiDecisionHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, podcastTranscriptHandler, siteCredentialHandler, favoriteHandler, authService, cfg.StaticDir, cfg.EnableSwagger, syncSourceHandler)
 	pprofServer := startPprofServer(cfg.PprofAddr)
 
 	// 定时刷新：间隔来自设置（设置 → 高级 → 拉取），每轮重新读一次 —— 改完下一轮生效，不用重启
@@ -365,6 +384,8 @@ func main() {
 		}
 		return time.Duration(fs.IntervalMinutes) * time.Minute
 	})
+	// 每轮定时刷新 tick 之后触发一轮同步源同步（与全局刷新同一间隔）。
+	sched.SetSyncSource(syncSourceService)
 	sched.Start()
 
 	// Handle graceful shutdown

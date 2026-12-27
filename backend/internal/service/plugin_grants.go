@@ -211,6 +211,17 @@ func (s *pluginService) grantRows(ctx context.Context, pluginID string) (capabil
 	return capabilities, hosts, replaces, sources, nil
 }
 
+// PermissionGranted 该插件当前是否「声明 ∩ 已授权」某个能力词（内置 / 未接授权仓储按声明放行）。
+// 给同步源服务等宿主动态消费方做授权门判断用；只认词表内的词。
+// 同 PluginNet / DataTokenResolver 的取舍：handler / service 侧用类型断言取，不往共享接口加方法。
+func (s *pluginService) PermissionGranted(ctx context.Context, pluginID, perm string) bool {
+	meta, ok := s.registry.Meta(pluginID)
+	if !ok {
+		return false
+	}
+	return permissionAllowed(s.effectivePermissions(ctx, meta), strings.TrimSpace(perm))
+}
+
 // effectivePermissions 该插件**现在能用**的能力词集合 = 声明 ∩ 已授权。
 //   - 内置插件：随二进制分发的可信代码，视为已授予其声明的全部能力；
 //   - 没接授权仓储：退回「声明即放行」的旧行为；

@@ -1,0 +1,1173 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mmcdole/gofeed"
+
+	"github.com/kue02/krss/sdk/model"
+	"github.com/kue02/krss/sdk/plugin"
+	"krss/backend/internal/repository"
+	"krss/backend/pkg/logger"
+)
+
+// 同步源服务（sync.source）：让插件充当订阅/条目的外部同步源（如自托管 Miniflux）。
+//
+// 职责：
+//   - 选中插件解析：读 plugin.provider.sync.source，核对插件存在/启用/已授权 sync.source/注册了能力；
+//   - pull 循环：带游标调用插件能力（sync.source，宿主能力派发走 5 分钟长预算），只在 Done 时持久化游标；
+//   - ReplaceFeeds 全量对账：按远端 feed key 关联本地 feed；同名文件夹自动创建；URL 冲突跳过并记 warning；
+//     远端标记为 rss 的同 URL 既有订阅可被接管（改 source_type='plugin' 并保留既有条目）；远端缺失的删除；
+//   - entry 入库：转成 gofeed.Item 走与 RSS 同一套 itemToEntry + 入库管道（规则/质量/阅读判定/图标），
+//     按远端 key 映射、hash/URL 收养既有条目、尊重 tombstone；远端 read/starred 应用（有 pending outbox 时跳过不回声）；
+//   - outbox：用户显式已读/未读/星标操作入队，去抖（默认 500ms）批量 push；失败保留重试；期间用户再改状态以最新为准；
+//   - 单飞：pull 与 push 各自单飞；手动触发期间重复点返回 started=false；串行落库避免 SQLite 争用。
+const (
+	// SyncSourceProviderKind 同步源 Provider 类型（ProviderService 的 kind）。
+	SyncSourceProviderKind = "sync.source"
+
+	syncSourceCapabilityTimeout = 4 * time.Minute // 单次能力调用 ctx 超时（< SDK 5 分钟长预算）
+	syncSourceMaxPulls          = 500             // 单轮拉取最大页数（防插件游标不前进死循环）
+	syncSourceOutboxBatchSize   = 200
+	syncSourceOutboxMaxRounds   = 20
+	syncSourceDefaultDebounce   = 500 * time.Millisecond
+	syncSourceAutoCooldown      = 10 * time.Second
+	syncSourceTombstoneMsg      = "tombstone" // 仅文档：CreateOrUpdateSkippingTombstones 返回 false 即墓碑命中
+)
+
+// 同步源状态/触发错误（handler 映射：未配置 400，其余 409）。
+var (
+	ErrSyncSourceNotConfigured     = errors.New("未配置同步源")
+	ErrSyncSourceDisabled          = errors.New("同步源插件未启用")
+	ErrSyncSourceNotAuthorized     = errors.New("同步源插件未获授权 sync.source")
+	ErrSyncSourceCapabilityMissing = errors.New("同步源插件未注册 sync.source 能力")
+)
+
+// SyncSourceStatus GET /api/sync-source/status 的响应体（字段名是前端契约，不可改）。
+type SyncSourceStatus struct {
+	Configured     bool   `json:"configured"`
+	PluginID       string `json:"pluginId"`
+	ProviderID     string `json:"providerId"`
+	Label          string `json:"label"`
+	Enabled        bool   `json:"enabled"`
+	Reason         string `json:"reason"`
+	Syncing        bool   `json:"syncing"`
+	LastSyncAt     string `json:"lastSyncAt"`
+	LastAttemptAt  string `json:"lastAttemptAt"`
+	LastError      string `json:"lastError"`
+	LastWarning    string `json:"lastWarning"`
+	PendingChanges int    `json:"pendingChanges"`
+}
+
+// SyncRunSummary 一轮同步的实际结果（按本地 feed 聚合，供刷新结果展示）。
+type SyncRunSummary struct {
+	Ran     bool
+	New     map[int64]int
+	Updated map[int64]int
+}
+
+// SyncSourceRunner 刷新链路 / 调度器用到的窄接口（避免互依成环）。
+type SyncSourceRunner interface {
+	SyncIfConfigured(ctx context.Context) (SyncRunSummary, error)
+}
+
+// EntrySyncOutbox 用户显式状态操作的入队口（EntryService 依赖它，不依赖完整同步源服务）。
+type EntrySyncOutbox interface {
+	EnqueueEntryAction(ctx context.Context, entryID int64, action string)
+	EnqueueEntriesAction(ctx context.Context, entryIDs []int64, action string)
+	// EnqueueReadForScope 按列表筛选口径批量入队 read（调用方必须在本地把条目置已读之前调用，
+	// 筛选 SQL 以 entries.read = 0 为前置条件，与 MarkAllAsRead / MarkAllAsReadScoped 对齐）。
+	EnqueueReadForScope(ctx context.Context, filter repository.EntryListFilter)
+}
+
+// SyncSourceService 同步源通用设施对外接口。
+type SyncSourceService interface {
+	SyncSourceRunner
+	EntrySyncOutbox
+	Status(ctx context.Context) (SyncSourceStatus, error)
+	// TriggerSync 异步触发一轮同步：已在跑返回 (false, nil)；返回 (true, nil) 表示已启动。
+	TriggerSync(ctx context.Context) (bool, error)
+	IsSyncing() bool
+	// FlushOutbox 立即推送该插件的待回写队列（去抖回调也用这个）。
+	FlushOutbox(ctx context.Context, pluginID string) error
+}
+
+// SyncSourceDeps 同步源服务的依赖（main.go 装配）。
+type SyncSourceDeps struct {
+	Plugins   PluginService
+	Providers ProviderService
+	Registry  *plugin.Registry
+	Settings  repository.SettingsRepository
+	Sync      repository.PluginSyncRepository
+	Feeds     repository.FeedRepository
+	Folders   repository.FolderRepository
+	Entries   repository.EntryRepository
+	Refresh   RefreshService
+}
+
+// SyncSourceOption 可调参数（主要给测试缩短去抖 / 冷却 / 超时）。
+type SyncSourceOption func(*syncSourceService)
+
+// WithSyncSourceFlushDebounce 改 push 去抖窗口。
+func WithSyncSourceFlushDebounce(d time.Duration) SyncSourceOption {
+	return func(s *syncSourceService) {
+		if d > 0 {
+			s.flushDebounce = d
+		}
+	}
+}
+
+// WithSyncSourceAutoCooldown 改自动同步（刷新后 / 调度器）去重窗口。
+func WithSyncSourceAutoCooldown(d time.Duration) SyncSourceOption {
+	return func(s *syncSourceService) {
+		if d >= 0 {
+			s.autoCooldown = d
+		}
+	}
+}
+
+// WithSyncSourceInvokeTimeout 改单次能力调用超时。
+func WithSyncSourceInvokeTimeout(d time.Duration) SyncSourceOption {
+	return func(s *syncSourceService) {
+		if d > 0 {
+			s.invokeTimeout = d
+		}
+	}
+}
+
+// syncIngestPipeline 同步源复用的入库管道（由 *refreshService 实现，同包私有方法）。
+type syncIngestPipeline interface {
+	prepareSyncEntry(ctx context.Context, feedID int64, item *gofeed.Item) model.Entry
+	postProcessSaved(ctx context.Context, feed model.Feed, newCount, updatedCount int, newEntries []model.Entry, siteURL, imageURL string)
+}
+
+// capabilityInvoker / pluginPermissionChecker PluginService 的可选能力（类型断言，避免往
+// 共享接口上加方法逼所有 mock 跟着改）。
+type capabilityInvoker interface {
+	InvokeCapability(ctx context.Context, pluginID, key string, payload json.RawMessage) (plugin.CapabilityResult, error)
+}
+
+type pluginPermissionChecker interface {
+	PermissionGranted(ctx context.Context, pluginID, perm string) bool
+}
+
+type syncSourceService struct {
+	deps   SyncSourceDeps
+	ingest syncIngestPipeline
+
+	flushDebounce time.Duration
+	autoCooldown  time.Duration
+	invokeTimeout time.Duration
+
+	runMu    sync.Mutex
+	syncing  bool
+	autoMu   sync.Mutex
+	lastAuto time.Time
+	flushMu  sync.Mutex
+	flushing bool
+	timerMu  sync.Mutex
+	timer    *time.Timer
+}
+
+// NewSyncSourceService 构造同步源服务。
+func NewSyncSourceService(deps SyncSourceDeps, opts ...SyncSourceOption) SyncSourceService {
+	s := &syncSourceService{
+		deps:          deps,
+		flushDebounce: syncSourceDefaultDebounce,
+		autoCooldown:  syncSourceAutoCooldown,
+		invokeTimeout: syncSourceCapabilityTimeout,
+	}
+	if ing, ok := deps.Refresh.(syncIngestPipeline); ok {
+		s.ingest = ing
+	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
+}
+
+// syncTarget 一次解析出来的同步源目标态。
+type syncTarget struct {
+	Configured    bool
+	PluginID      string
+	ProviderID    string
+	Label         string
+	Exists        bool
+	PluginEnabled bool
+	Authorized    bool
+	HasCapability bool
+	Reason        string
+}
+
+func (t syncTarget) usable() bool {
+	return t.Configured && t.Exists && t.PluginEnabled && t.Authorized && t.HasCapability
+}
+
+func (s *syncSourceService) resolve(ctx context.Context) syncTarget {
+	var target syncTarget
+	if s.deps.Settings == nil {
+		target.Reason = "未配置同步源"
+		return target
+	}
+	setting, err := s.deps.Settings.Get(ctx, providerSettingKey(SyncSourceProviderKind))
+	if err != nil || setting == nil || strings.TrimSpace(setting.Value) == "" {
+		target.Reason = "未配置同步源"
+		return target
+	}
+	var ref plugin.ProviderRef
+	if err := json.Unmarshal([]byte(setting.Value), &ref); err != nil || strings.TrimSpace(ref.PluginID) == "" || strings.TrimSpace(ref.ID) == "" {
+		target.Reason = "未配置同步源"
+		return target
+	}
+	target.Configured = true
+	target.PluginID = strings.TrimSpace(ref.PluginID)
+	target.ProviderID = strings.TrimSpace(ref.ID)
+	target.Label = target.PluginID
+	if s.deps.Registry != nil {
+		if _, ok := s.deps.Registry.Meta(target.PluginID); !ok {
+			target.Reason = "同步源插件未安装"
+			return target
+		}
+		target.Exists = true
+		for _, entry := range s.deps.Registry.Providers() {
+			if entry.PluginID == target.PluginID && entry.Desc.ID == target.ProviderID {
+				if strings.TrimSpace(entry.Desc.Label) != "" {
+					target.Label = entry.Desc.Label
+				}
+				break
+			}
+		}
+		target.PluginEnabled = s.deps.Registry.Enabled(target.PluginID)
+		if !target.PluginEnabled {
+			target.Reason = "同步源插件已停用"
+			return target
+		}
+		target.HasCapability = s.deps.Registry.HasCapability(target.PluginID, plugin.CapabilityKeySyncSource)
+	} else {
+		target.Exists = true
+		target.PluginEnabled = true
+		target.HasCapability = true
+	}
+	if checker, ok := s.deps.Plugins.(pluginPermissionChecker); ok {
+		target.Authorized = checker.PermissionGranted(ctx, target.PluginID, plugin.PermissionSyncSource)
+	} else {
+		target.Authorized = true
+	}
+	if !target.Authorized {
+		target.Reason = "插件未获授权 sync.source"
+		return target
+	}
+	if !target.HasCapability {
+		target.Reason = "插件未注册 sync.source 能力"
+		return target
+	}
+	return target
+}
+
+// Status 返回当前同步源状态（未配置时也返回 200 结构，reason 说明原因）。
+func (s *syncSourceService) Status(ctx context.Context) (SyncSourceStatus, error) {
+	target := s.resolve(ctx)
+	status := SyncSourceStatus{
+		Configured: target.Configured,
+		PluginID:   target.PluginID,
+		ProviderID: target.ProviderID,
+		Label:      target.Label,
+		Enabled:    target.usable(),
+		Reason:     target.Reason,
+		Syncing:    s.IsSyncing(),
+	}
+	if !target.Configured || s.deps.Sync == nil {
+		return status, nil
+	}
+	state, err := s.deps.Sync.GetState(ctx, target.PluginID)
+	if err != nil {
+		return status, err
+	}
+	status.LastSyncAt = state.LastSyncAt
+	status.LastAttemptAt = state.LastAttemptAt
+	status.LastError = state.LastError
+	status.LastWarning = state.LastWarning
+	pending, err := s.deps.Sync.CountOutbox(ctx, target.PluginID)
+	if err != nil {
+		return status, err
+	}
+	status.PendingChanges = pending
+	return status, nil
+}
+
+// IsSyncing 当前是否有 pull 在跑（单飞标志）。
+func (s *syncSourceService) IsSyncing() bool {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	return s.syncing
+}
+
+func (s *syncSourceService) tryBeginSync() bool {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	if s.syncing {
+		return false
+	}
+	s.syncing = true
+	return true
+}
+
+func (s *syncSourceService) endSync() {
+	s.runMu.Lock()
+	s.syncing = false
+	s.runMu.Unlock()
+}
+
+// TriggerSync 手动触发一轮同步（异步；已在跑返回 started=false）。
+func (s *syncSourceService) TriggerSync(ctx context.Context) (bool, error) {
+	target := s.resolve(ctx)
+	if err := syncTargetError(target); err != nil {
+		return false, err
+	}
+	if !s.tryBeginSync() {
+		return false, nil
+	}
+	pluginID := target.PluginID
+	go func() {
+		defer s.endSync()
+		runCtx := context.Background()
+		if _, err := s.runSync(runCtx, pluginID); err != nil {
+			logger.Warn("同步源手动同步失败", "module", "plugin_sync", "pluginId", pluginID, "error", err.Error())
+		}
+	}()
+	return true, nil
+}
+
+func syncTargetError(target syncTarget) error {
+	if !target.Configured {
+		return ErrSyncSourceNotConfigured
+	}
+	if !target.Exists || !target.PluginEnabled {
+		return ErrSyncSourceDisabled
+	}
+	if !target.Authorized {
+		return ErrSyncSourceNotAuthorized
+	}
+	if !target.HasCapability {
+		return ErrSyncSourceCapabilityMissing
+	}
+	return nil
+}
+
+// SyncIfConfigured 同步执行一轮同步（自动路径：全局刷新结束后、单 feed 刷新插件源、调度器）。
+// 未配置/不可用静默跳过；自动路径带去重窗口，避免刷新与调度器同一轮连跑两次。
+func (s *syncSourceService) SyncIfConfigured(ctx context.Context) (SyncRunSummary, error) {
+	var summary SyncRunSummary
+	target := s.resolve(ctx)
+	if !target.Configured {
+		return summary, nil
+	}
+	if !target.usable() {
+		logger.Warn("同步源当前不可用，跳过自动同步", "module", "plugin_sync", "pluginId", target.PluginID, "reason", target.Reason)
+		return summary, nil
+	}
+	s.autoMu.Lock()
+	if !s.lastAuto.IsZero() && time.Since(s.lastAuto) < s.autoCooldown {
+		s.autoMu.Unlock()
+		return summary, nil
+	}
+	s.autoMu.Unlock()
+	if !s.tryBeginSync() {
+		return summary, nil
+	}
+	defer s.endSync()
+	s.autoMu.Lock()
+	s.lastAuto = time.Now()
+	s.autoMu.Unlock()
+	return s.runSync(ctx, target.PluginID)
+}
+
+func nowRFC3339() string {
+	return time.Now().UTC().Format(time.RFC3339)
+}
+
+type syncFeedAccum struct {
+	newCount   int
+	updatedCnt int
+	newEntries []model.Entry
+	iconURL    string
+}
+
+type syncStateApply struct {
+	entryID    int64
+	read       bool
+	starred    bool
+	curRead    bool
+	curStarred bool
+}
+
+// runSync 一轮完整同步（调用方已持有单飞标志）。
+func (s *syncSourceService) runSync(ctx context.Context, pluginID string) (SyncRunSummary, error) {
+	summary := SyncRunSummary{Ran: true, New: map[int64]int{}, Updated: map[int64]int{}}
+	if s.deps.Sync == nil {
+		return summary, errors.New("同步源仓储未装配")
+	}
+	invoker, ok := s.deps.Plugins.(capabilityInvoker)
+	if !ok {
+		return summary, errors.New("插件服务不支持能力派发")
+	}
+	state, err := s.deps.Sync.GetState(ctx, pluginID)
+	if err != nil {
+		return summary, err
+	}
+	state.LastAttemptAt = nowRFC3339()
+	state.UpdatedAt = state.LastAttemptAt
+	if err := s.deps.Sync.SaveState(ctx, state); err != nil {
+		return summary, err
+	}
+
+	var warnings []string
+	warn := func(format string, args ...interface{}) {
+		msg := fmt.Sprintf(format, args...)
+		if len(warnings) < 50 {
+			warnings = append(warnings, msg)
+		}
+	}
+	touched := map[int64]*syncFeedAccum{}
+	acc := func(feedID int64) *syncFeedAccum {
+		a := touched[feedID]
+		if a == nil {
+			a = &syncFeedAccum{}
+			touched[feedID] = a
+		}
+		return a
+	}
+
+	nextCursor, pullErr := s.pullLoop(ctx, pluginID, invoker, state.Cursor, warn, acc)
+	// 已入库的条目无论本轮最终成败都要走完后处理（记录刷新结果、规则、质量、图标）。
+	s.postProcessTouched(ctx, touched, &summary)
+	if pullErr != nil {
+		state.LastError = pullErr.Error()
+		state.LastWarning = strings.Join(warnings, "；")
+		state.UpdatedAt = nowRFC3339()
+		_ = s.deps.Sync.SaveState(ctx, state)
+		return summary, pullErr
+	}
+	state.Cursor = nextCursor
+	state.LastSyncAt = nowRFC3339()
+	state.LastError = ""
+	state.LastWarning = strings.Join(warnings, "；")
+	state.UpdatedAt = nowRFC3339()
+	if err := s.deps.Sync.SaveState(ctx, state); err != nil {
+		return summary, err
+	}
+	// pull 结束后把 outbox 里攒的变更推一轮（pull 期间去抖回调用会被合并到这里）。
+	if err := s.FlushOutbox(ctx, pluginID); err != nil {
+		logger.Warn("同步源 outbox 推送失败", "module", "plugin_sync", "pluginId", pluginID, "error", err.Error())
+	}
+	return summary, nil
+}
+
+// pullLoop 拉取循环：只在 Done=true 时返回新游标；游标必须推进，否则判契约违规。
+func (s *syncSourceService) pullLoop(
+	ctx context.Context,
+	pluginID string,
+	invoker capabilityInvoker,
+	startCursor string,
+	warn func(string, ...interface{}),
+	acc func(int64) *syncFeedAccum,
+) (string, error) {
+	cursor := startCursor
+	for round := 0; round < syncSourceMaxPulls; round++ {
+		payload, err := json.Marshal(plugin.SyncRequest{Op: plugin.SyncOpPull, Cursor: cursor})
+		if err != nil {
+			return "", err
+		}
+		pageCtx, cancel := context.WithTimeout(ctx, s.invokeTimeout)
+		result, err := invoker.InvokeCapability(pageCtx, pluginID, plugin.CapabilityKeySyncSource, payload)
+		cancel()
+		if err != nil {
+			return "", fmt.Errorf("同步源 pull 调用失败: %w", err)
+		}
+		var resp plugin.SyncResponse
+		if len(result.Payload) > 0 {
+			if err := json.Unmarshal(result.Payload, &resp); err != nil {
+				return "", fmt.Errorf("同步源 pull 响应解析失败: %w", err)
+			}
+		}
+		if resp.Pull == nil {
+			return "", errors.New("同步源 pull 响应缺少 pull 字段")
+		}
+		pull := resp.Pull
+		if pull.ReplaceFeeds {
+			if err := s.reconcileFeeds(ctx, pluginID, pull.Feeds, warn); err != nil {
+				return "", err
+			}
+		}
+		if err := s.ingestEntries(ctx, pluginID, pull.Entries, warn, acc); err != nil {
+			return "", err
+		}
+		if pull.Done {
+			return pull.NextCursor, nil
+		}
+		if pull.NextCursor == "" || pull.NextCursor == cursor {
+			return "", errors.New("同步源 pull 契约违规：未完成但游标未推进")
+		}
+		cursor = pull.NextCursor
+	}
+	return "", fmt.Errorf("同步源 pull 超过最大轮次 %d", syncSourceMaxPulls)
+}
+
+// syncEntryToItem 把远端条目字段映射到 gofeed.Item：GUID 固定用远端 key，保证 hash 稳定。
+func syncEntryToItem(e plugin.SyncEntry) *gofeed.Item {
+	item := &gofeed.Item{
+		GUID:  strings.TrimSpace(e.Key),
+		Title: strings.TrimSpace(e.Title),
+		Link:  strings.TrimSpace(e.URL),
+	}
+	if strings.TrimSpace(e.Content) != "" {
+		item.Content = e.Content
+	}
+	if strings.TrimSpace(e.Author) != "" {
+		item.Author = &gofeed.Person{Name: strings.TrimSpace(e.Author)}
+	}
+	if t, ok := parseSyncTime(e.PublishedAt); ok {
+		item.PublishedParsed = &t
+	}
+	if strings.TrimSpace(e.ThumbnailURL) != "" {
+		item.Image = &gofeed.Image{URL: strings.TrimSpace(e.ThumbnailURL)}
+	}
+	if strings.TrimSpace(e.EnclosureURL) != "" {
+		item.Enclosures = []*gofeed.Enclosure{{
+			URL:  strings.TrimSpace(e.EnclosureURL),
+			Type: strings.TrimSpace(e.EnclosureType),
+		}}
+	}
+	return item
+}
+
+func parseSyncTime(raw string) (time.Time, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05", "2006-01-02T15:04:05"} {
+		if t, err := time.Parse(layout, raw); err == nil {
+			return t.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
+// ingestEntries 把一页远端条目入库：映射/收养、墓碑、入库管道、远端状态应用。
+func (s *syncSourceService) ingestEntries(
+	ctx context.Context,
+	pluginID string,
+	entries []plugin.SyncEntry,
+	warn func(string, ...interface{}),
+	acc func(int64) *syncFeedAccum,
+) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	links, err := s.deps.Sync.ListFeedLinks(ctx, pluginID)
+	if err != nil {
+		return err
+	}
+	feedLinkByKey := make(map[string]repository.PluginSyncFeedLink, len(links))
+	for _, link := range links {
+		feedLinkByKey[link.RemoteFeedKey] = link
+	}
+	now := nowRFC3339()
+	applies := make([]syncStateApply, 0, len(entries))
+
+	for _, remote := range entries {
+		key := strings.TrimSpace(remote.Key)
+		if key == "" {
+			warn("远端条目缺少 key，已跳过")
+			continue
+		}
+		entryURL := strings.TrimSpace(remote.URL)
+		if entryURL == "" {
+			warn("远端条目 %s 缺少 url，已跳过", key)
+			continue
+		}
+		feedKey := strings.TrimSpace(remote.FeedKey)
+		feedLink, ok := feedLinkByKey[feedKey]
+		if !ok {
+			warn("条目 %s 引用了未知远端订阅 %s，已跳过", key, feedKey)
+			continue
+		}
+		feed, err := s.deps.Feeds.GetByID(ctx, feedLink.FeedID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				warn("条目 %s 对应本地订阅 %d 已不存在，已跳过", key, feedLink.FeedID)
+				continue
+			}
+			return fmt.Errorf("读取本地订阅 %d 失败: %w", feedLink.FeedID, err)
+		}
+
+		item := syncEntryToItem(remote)
+		var entry model.Entry
+		if s.ingest != nil {
+			entry = s.ingest.prepareSyncEntry(ctx, feed.ID, item)
+		} else {
+			entry = itemToEntry(feed.ID, item, false)
+		}
+		if entry.URL == nil || strings.TrimSpace(*entry.URL) == "" {
+			warn("条目 %s 构造后缺少 url，已跳过", key)
+			continue
+		}
+
+		// 1) 先按远端 key 查映射；2) 没映射再按 (feed_id, hash, url) 查可收养的本地条目。
+		var oldEntry *model.Entry
+		var targetEntryID int64
+		link, err := s.deps.Sync.GetEntryLink(ctx, pluginID, key)
+		if err != nil {
+			return err
+		}
+		if link != nil {
+			existing, gerr := s.deps.Entries.GetByID(ctx, link.EntryID)
+			if gerr == nil {
+				oldEntry = &existing
+				targetEntryID = existing.ID
+			} else if errors.Is(gerr, sql.ErrNoRows) {
+				_ = s.deps.Sync.DeleteEntryLink(ctx, pluginID, key)
+			} else {
+				return fmt.Errorf("读取映射条目 %d 失败: %w", link.EntryID, gerr)
+			}
+		}
+		if link == nil {
+			existing, gerr := s.deps.Entries.GetExistingEntry(ctx, feed.ID, entry.Hash, *entry.URL)
+			if gerr != nil && !errors.Is(gerr, sql.ErrNoRows) {
+				return fmt.Errorf("查询可收养条目失败: %w", gerr)
+			}
+			if gerr == nil && existing != nil {
+				oldEntry = existing
+				targetEntryID = existing.ID
+			}
+		}
+
+		written, err := s.deps.Entries.CreateOrUpdateSkippingTombstones(ctx, entry)
+		if err != nil {
+			return fmt.Errorf("入库条目 %s 失败: %w", key, err)
+		}
+		if !written {
+			// 墓碑命中：跳过，不建映射。
+			continue
+		}
+		if targetEntryID == 0 {
+			ids, err := s.deps.Entries.GetIDsByHashes(ctx, feed.ID, []string{entry.Hash})
+			if err != nil {
+				return fmt.Errorf("定位新条目 %s 失败: %w", key, err)
+			}
+			targetEntryID = ids[entry.Hash]
+			if targetEntryID == 0 {
+				warn("条目 %s 入库后未找到本地 id，已跳过映射", key)
+				continue
+			}
+		}
+
+		existingLink, err := s.deps.Sync.GetEntryLinkByEntryID(ctx, pluginID, targetEntryID)
+		if err != nil {
+			return err
+		}
+		if existingLink != nil && existingLink.RemoteEntryKey != key {
+			// 同一本地条目已被另一远端 key 映射（重复条目）：不覆盖已有映射。
+			warn("条目 %s 与已映射的远端条目 %s 指向同一本地条目，已跳过映射", key, existingLink.RemoteEntryKey)
+			continue
+		}
+		if existingLink == nil || existingLink.RemoteEntryKey != key {
+			if err := s.deps.Sync.UpsertEntryLink(ctx, pluginID, key, targetEntryID, feed.ID, now); err != nil {
+				return err
+			}
+		}
+
+		accum := acc(feed.ID)
+		if oldEntry == nil {
+			accum.newCount++
+			entry.ID = targetEntryID
+			accum.newEntries = append(accum.newEntries, entry)
+		} else if !entryContentEqual(*oldEntry, entry) {
+			accum.updatedCnt++
+		}
+		curRead, curStarred := false, false
+		if oldEntry != nil {
+			curRead = oldEntry.Read
+			curStarred = oldEntry.Starred
+		}
+		applies = append(applies, syncStateApply{
+			entryID:    targetEntryID,
+			read:       remote.Read,
+			starred:    remote.Starred,
+			curRead:    curRead,
+			curStarred: curStarred,
+		})
+	}
+
+	// 远端 read/starred 应用：有 pending outbox 的条目不回声（用户本地意图优先）。
+	if len(applies) == 0 {
+		return nil
+	}
+	ids := make([]int64, 0, len(applies))
+	for _, a := range applies {
+		ids = append(ids, a.entryID)
+	}
+	pending, err := s.deps.Sync.PendingOutboxEntryIDs(ctx, pluginID, ids)
+	if err != nil {
+		return err
+	}
+	for _, a := range applies {
+		if pending[a.entryID] {
+			continue
+		}
+		if a.read != a.curRead {
+			if err := s.deps.Entries.UpdateReadStatus(ctx, a.entryID, a.read); err != nil {
+				return fmt.Errorf("应用远端已读状态失败: %w", err)
+			}
+		}
+		if a.starred != a.curStarred {
+			if err := s.deps.Entries.UpdateStarredStatus(ctx, a.entryID, a.starred); err != nil {
+				return fmt.Errorf("应用远端星标状态失败: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// postProcessTouched 对本次同步触及的本地订阅走完既有后处理管道（刷新结果、规则、质量、图标）。
+func (s *syncSourceService) postProcessTouched(ctx context.Context, touched map[int64]*syncFeedAccum, summary *SyncRunSummary) {
+	for feedID, accum := range touched {
+		summary.New[feedID] = accum.newCount
+		summary.Updated[feedID] = accum.updatedCnt
+		if s.ingest == nil {
+			continue
+		}
+		feed, err := s.deps.Feeds.GetByID(ctx, feedID)
+		if err != nil {
+			continue
+		}
+		siteURL := ""
+		if feed.SiteURL != nil {
+			siteURL = *feed.SiteURL
+		}
+		s.ingest.postProcessSaved(ctx, feed, accum.newCount, accum.updatedCnt, accum.newEntries, siteURL, accum.iconURL)
+	}
+}
+
+// reconcileFeeds ReplaceFeeds=true 的全量对账：建/更新/接管/删除本地订阅，写映射。
+func (s *syncSourceService) reconcileFeeds(ctx context.Context, pluginID string, remoteFeeds []plugin.SyncFeed, warn func(string, ...interface{})) error {
+	now := nowRFC3339()
+	links, err := s.deps.Sync.ListFeedLinks(ctx, pluginID)
+	if err != nil {
+		return err
+	}
+	linkByKey := make(map[string]repository.PluginSyncFeedLink, len(links))
+	for _, link := range links {
+		linkByKey[link.RemoteFeedKey] = link
+	}
+	seen := make(map[string]bool, len(remoteFeeds))
+
+	for _, remote := range remoteFeeds {
+		key := strings.TrimSpace(remote.Key)
+		if key == "" {
+			warn("远端订阅缺少 key，已跳过")
+			continue
+		}
+		if seen[key] {
+			warn("远端订阅 key %s 重复，后出现的已跳过", key)
+			continue
+		}
+		remoteURL := strings.TrimSpace(remote.URL)
+		if remoteURL == "" {
+			warn("远端订阅 %s 缺少 url，已跳过", key)
+			continue
+		}
+		remoteURL = s.dedupeFeedURL(remoteURL)
+		folderID, err := s.ensureFolder(ctx, remote.Folder)
+		if err != nil {
+			return err
+		}
+
+		if link, ok := linkByKey[key]; ok {
+			feed, gerr := s.deps.Feeds.GetByID(ctx, link.FeedID)
+			if gerr == nil {
+				okUpdate, uerr := s.applyRemoteFeed(ctx, &feed, remote, remoteURL, folderID, warn)
+				if uerr != nil {
+					return uerr
+				}
+				if okUpdate {
+					if _, err := s.deps.Feeds.Update(ctx, feed); err != nil {
+						return fmt.Errorf("更新本地订阅 %d 失败: %w", feed.ID, err)
+					}
+				}
+				seen[key] = true
+				continue
+			}
+			if !errors.Is(gerr, sql.ErrNoRows) {
+				return gerr
+			}
+			// 本地 feed 已不存在：清掉悬挂映射后按新订阅处理。
+			_ = s.deps.Sync.DeleteFeedLink(ctx, pluginID, key)
+			delete(linkByKey, key)
+		}
+
+		existing, err := s.deps.Feeds.FindByURL(ctx, remoteURL)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if existing == nil {
+			feed := model.Feed{
+				Title:       syncFeedTitle(remote, remoteURL),
+				URL:         remoteURL,
+				SiteURL:     nonEmptyStringPtr(remote.SiteURL),
+				Description: nonEmptyStringPtr(remote.Description),
+				FolderID:    folderID,
+				Type:        syncFeedType(remote.Type),
+				SourceType:  model.FeedSourcePlugin,
+			}
+			created, cerr := s.deps.Feeds.Create(ctx, feed)
+			if cerr != nil {
+				// 并发下唯一约束撞车等：记 warning 跳过，不拖垮整轮对账。
+				warn("创建远端订阅 %s 失败: %v", key, cerr)
+				continue
+			}
+			if err := s.deps.Sync.UpsertFeedLink(ctx, pluginID, key, created.ID, now); err != nil {
+				return err
+			}
+			seen[key] = true
+			continue
+		}
+
+		otherLink, err := s.deps.Sync.GetFeedLinkByFeedID(ctx, existing.ID)
+		if err != nil {
+			return err
+		}
+		if otherLink != nil {
+			warn("远端订阅 %s 与已归属同步源 %s 的本地订阅冲突，已跳过", key, otherLink.PluginID)
+			continue
+		}
+		if existing.SourceType == model.FeedSourceRSS || existing.SourceType == "" {
+			// 接管既有 RSS 订阅：改 source_type='plugin'，保留既有条目与本地展示设置。
+			existing.SourceType = model.FeedSourcePlugin
+			okUpdate, uerr := s.applyRemoteFeed(ctx, existing, remote, remoteURL, folderID, warn)
+			if uerr != nil {
+				return uerr
+			}
+			if okUpdate {
+				if _, err := s.deps.Feeds.Update(ctx, *existing); err != nil {
+					return fmt.Errorf("接管本地订阅 %d 失败: %w", existing.ID, err)
+				}
+			}
+			if err := s.deps.Sync.UpsertFeedLink(ctx, pluginID, key, existing.ID, now); err != nil {
+				return err
+			}
+			seen[key] = true
+			continue
+		}
+		warn("远端订阅 %s 与本地非 RSS 订阅 %d（source_type=%s）URL 冲突，已跳过", key, existing.ID, existing.SourceType)
+	}
+
+	// 远端缺失的订阅：删除本地 feed（级联清理条目、映射与 outbox）。
+	for _, link := range links {
+		if seen[link.RemoteFeedKey] {
+			continue
+		}
+		if err := s.deps.Feeds.Delete(ctx, link.FeedID); err != nil {
+			return fmt.Errorf("删除远端已移除的本地订阅 %d 失败: %w", link.FeedID, err)
+		}
+		if err := s.deps.Sync.DeleteFeedLink(ctx, pluginID, link.RemoteFeedKey); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dedupeFeedURL 归一同 URL 变体（去首尾空白；URL 唯一约束按原串比较，避免大小写域名造成重复）。
+func (s *syncSourceService) dedupeFeedURL(raw string) string {
+	return strings.TrimSpace(raw)
+}
+
+// applyRemoteFeed 把远端订阅字段应用到本地 feed；URL 变更撞到他 feed 的 UNIQUE 时跳过该 feed 并记 warning。
+func (s *syncSourceService) applyRemoteFeed(ctx context.Context, feed *model.Feed, remote plugin.SyncFeed, remoteURL string, folderID *int64, warn func(string, ...interface{})) (bool, error) {
+	if remoteURL != feed.URL {
+		conflict, err := s.deps.Feeds.FindByURL(ctx, remoteURL)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+		if conflict != nil && conflict.ID != feed.ID {
+			warn("远端订阅 %s 的 URL 与本地订阅 %d 冲突，已跳过该订阅", strings.TrimSpace(remote.Key), conflict.ID)
+			return false, nil
+		}
+		feed.URL = remoteURL
+	}
+	if title := strings.TrimSpace(remote.Title); title != "" {
+		feed.Title = title
+	}
+	if site := strings.TrimSpace(remote.SiteURL); site != "" {
+		feed.SiteURL = &site
+	}
+	if desc := strings.TrimSpace(remote.Description); desc != "" {
+		feed.Description = &desc
+	}
+	feed.FolderID = folderID
+	return true, nil
+}
+
+// ensureFolder 按名创建/复用文件夹（空名 → 根目录 nil；文件夹类型 article）。
+func (s *syncSourceService) ensureFolder(ctx context.Context, rawName string) (*int64, error) {
+	name := strings.TrimSpace(rawName)
+	if name == "" {
+		return nil, nil
+	}
+	folder, err := s.deps.Folders.FindByName(ctx, name, nil)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if folder != nil {
+		id := folder.ID
+		return &id, nil
+	}
+	created, err := s.deps.Folders.Create(ctx, name, nil, "article")
+	if err != nil {
+		return nil, fmt.Errorf("创建文件夹 %q 失败: %w", name, err)
+	}
+	id := created.ID
+	return &id, nil
+}
+
+func syncFeedTitle(remote plugin.SyncFeed, fallbackURL string) string {
+	if title := strings.TrimSpace(remote.Title); title != "" {
+		return title
+	}
+	return fallbackFeedTitle(fallbackURL, strings.TrimSpace(remote.SiteURL))
+}
+
+func syncFeedType(raw string) string {
+	switch t := strings.TrimSpace(raw); t {
+	case "article", "picture", "video", "podcast", "notification":
+		return t
+	default:
+		return "article"
+	}
+}
+
+func nonEmptyStringPtr(raw string) *string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
+}
+
+// configuredPluginID 只读当前选中的同步源插件 id（入队口用；不可用时返回空串）。
+func (s *syncSourceService) configuredPluginID(ctx context.Context) string {
+	target := s.resolve(ctx)
+	if !target.Configured {
+		return ""
+	}
+	return target.PluginID
+}
+
+// EnqueueEntryAction 用户显式已读/未读/星标操作入队（仅已映射到当前同步源的条目）。
+func (s *syncSourceService) EnqueueEntryAction(ctx context.Context, entryID int64, action string) {
+	pluginID := s.configuredPluginID(ctx)
+	if pluginID == "" {
+		return
+	}
+	enqueued, err := s.deps.Sync.EnqueueOutbox(ctx, pluginID, entryID, action, nowRFC3339())
+	if err != nil {
+		logger.Warn("同步源 outbox 入队失败", "module", "plugin_sync", "pluginId", pluginID, "entryId", entryID, "error", err.Error())
+		return
+	}
+	if enqueued {
+		s.scheduleFlush(pluginID)
+	}
+}
+
+// EnqueueEntriesAction 批量状态操作入队（批量已读/未读）。
+func (s *syncSourceService) EnqueueEntriesAction(ctx context.Context, entryIDs []int64, action string) {
+	if len(entryIDs) == 0 {
+		return
+	}
+	pluginID := s.configuredPluginID(ctx)
+	if pluginID == "" {
+		return
+	}
+	now := nowRFC3339()
+	changed := false
+	for _, id := range entryIDs {
+		enqueued, err := s.deps.Sync.EnqueueOutbox(ctx, pluginID, id, action, now)
+		if err != nil {
+			logger.Warn("同步源 outbox 入队失败", "module", "plugin_sync", "pluginId", pluginID, "entryId", id, "error", err.Error())
+			continue
+		}
+		if enqueued {
+			changed = true
+		}
+	}
+	if changed {
+		s.scheduleFlush(pluginID)
+	}
+}
+
+// EnqueueReadForScope 按列表筛选口径批量入队 read（必须在本地置已读之前调用）。
+func (s *syncSourceService) EnqueueReadForScope(ctx context.Context, filter repository.EntryListFilter) {
+	pluginID := s.configuredPluginID(ctx)
+	if pluginID == "" {
+		return
+	}
+	affected, err := s.deps.Sync.EnqueueReadForFilter(ctx, pluginID, filter, nowRFC3339())
+	if err != nil {
+		logger.Warn("同步源 outbox 批量入队失败", "module", "plugin_sync", "pluginId", pluginID, "error", err.Error())
+		return
+	}
+	if affected > 0 {
+		s.scheduleFlush(pluginID)
+	}
+}
+
+// scheduleFlush 去抖调度 push：同插件短时间多次操作合并成一次 push。
+func (s *syncSourceService) scheduleFlush(pluginID string) {
+	if pluginID == "" {
+		return
+	}
+	s.timerMu.Lock()
+	defer s.timerMu.Unlock()
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+	s.timer = time.AfterFunc(s.flushDebounce, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), syncSourceCapabilityTimeout)
+		defer cancel()
+		if err := s.FlushOutbox(ctx, pluginID); err != nil {
+			logger.Warn("同步源 outbox 推送失败", "module", "plugin_sync", "pluginId", pluginID, "error", err.Error())
+		}
+	})
+}
+
+// FlushOutbox 把该插件的待回写队列分批 push 给插件；失败保留行等待下次重试。
+// pull 在跑时直接返回（pull 结束会再推一轮，自然合并）。
+func (s *syncSourceService) FlushOutbox(ctx context.Context, pluginID string) error {
+	if pluginID == "" || s.deps.Sync == nil {
+		return nil
+	}
+	if s.IsSyncing() {
+		return nil
+	}
+	invoker, ok := s.deps.Plugins.(capabilityInvoker)
+	if !ok {
+		return errors.New("插件服务不支持能力派发")
+	}
+	s.flushMu.Lock()
+	if s.flushing {
+		s.flushMu.Unlock()
+		return nil
+	}
+	s.flushing = true
+	s.flushMu.Unlock()
+	defer func() {
+		s.flushMu.Lock()
+		s.flushing = false
+		s.flushMu.Unlock()
+	}()
+
+	for round := 0; round < syncSourceOutboxMaxRounds; round++ {
+		items, err := s.deps.Sync.ListOutbox(ctx, pluginID, syncSourceOutboxBatchSize)
+		if err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			return nil
+		}
+		changes := make([]plugin.SyncChange, 0, len(items))
+		byKey := make(map[string]repository.PluginSyncOutboxItem, len(items))
+		for _, item := range items {
+			if strings.TrimSpace(item.RemoteEntryKey) == "" {
+				// 映射已不存在的悬挂行：直接清理。
+				_ = s.deps.Sync.DeleteOutbox(ctx, pluginID, item.EntryID)
+				continue
+			}
+			changes = append(changes, plugin.SyncChange{EntryKey: item.RemoteEntryKey, Action: item.Action})
+			byKey[item.RemoteEntryKey] = item
+		}
+		if len(changes) == 0 {
+			continue
+		}
+		payload, err := json.Marshal(plugin.SyncRequest{Op: plugin.SyncOpPush, Changes: changes})
+		if err != nil {
+			return err
+		}
+		pushCtx, cancel := context.WithTimeout(ctx, s.invokeTimeout)
+		result, err := invoker.InvokeCapability(pushCtx, pluginID, plugin.CapabilityKeySyncSource, payload)
+		cancel()
+		if err != nil {
+			for _, ch := range changes {
+				item := byKey[ch.EntryKey]
+				_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, ch.Action, err.Error())
+			}
+			return fmt.Errorf("同步源 push 调用失败: %w", err)
+		}
+		var resp plugin.SyncResponse
+		if len(result.Payload) > 0 {
+			if err := json.Unmarshal(result.Payload, &resp); err != nil {
+				for _, ch := range changes {
+					item := byKey[ch.EntryKey]
+					_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, ch.Action, "push 响应解析失败")
+				}
+				return fmt.Errorf("同步源 push 响应解析失败: %w", err)
+			}
+		}
+		if resp.Push == nil {
+			for _, ch := range changes {
+				item := byKey[ch.EntryKey]
+				_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, ch.Action, "push 响应缺少 push 字段")
+			}
+			return errors.New("同步源 push 响应缺少 push 字段")
+		}
+		handled := make(map[string]bool, len(changes))
+		deleted := 0
+		for _, accepted := range resp.Push.Accepted {
+			item, ok := byKey[accepted.EntryKey]
+			if !ok {
+				continue
+			}
+			handled[accepted.EntryKey] = true
+			ok, err := s.deps.Sync.MarkOutboxAccepted(ctx, pluginID, item.EntryID, accepted.Action)
+			if err != nil {
+				return err
+			}
+			if ok {
+				deleted++
+			}
+		}
+		for _, failed := range resp.Push.Failed {
+			item, ok := byKey[failed.EntryKey]
+			if !ok {
+				continue
+			}
+			handled[failed.EntryKey] = true
+			errMsg := strings.TrimSpace(failed.Error)
+			if errMsg == "" {
+				errMsg = "插件回报失败"
+			}
+			if err := s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, failed.Action, errMsg); err != nil {
+				return err
+			}
+		}
+		for _, ch := range changes {
+			if handled[ch.EntryKey] {
+				continue
+			}
+			item := byKey[ch.EntryKey]
+			_ = s.deps.Sync.RecordOutboxFailure(ctx, pluginID, item.EntryID, ch.Action, "插件未回报该条结果")
+		}
+		if deleted == 0 {
+			// 这一批没有成功删除任何行：停手，等下次触发重试，避免空转。
+			return nil
+		}
+	}
+	return nil
+}

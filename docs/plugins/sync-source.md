@@ -1,0 +1,148 @@
+# 同步源（sync.source）
+
+> 状态：SDK 0.1.4（`PermissionSyncSource = "sync.source"`，契约类型见 `sdk/plugin/sync.go`）。
+> 宿主实现：`backend/internal/service/plugin_sync_source_service.go`、`backend/internal/repository/plugin_sync_repository.go`、`backend/internal/handler/sync_source_handler.go`。
+
+同步源让一个插件（例如自托管 Miniflux）充当订阅与条目的**外部同步源**：宿主持久化远端订阅/条目到本地（统一走普通 RSS 的条目表与入库管道、过滤规则与质量/阅读判定后处理），并把用户在 Krss 里的显式状态操作回写给插件。
+
+## 1. 角色与信任边界
+
+- 同步源插件必须是已安装、**已启用**且用户显式授权了 `sync.source` 权限、并在注册表注册了 `sync.source` 能力的插件。
+- 同步源当前选中的插件记录在设置 `plugin.provider.sync.source`（值为 `ProviderRef` JSON：`{"kind":"sync.source","pluginId":"<id>","id":"<providerId>"}`）。
+- 插件由用户主动安装并授权；同步源能力调用走宿主的插件能力派发通道（`InvokeCapability`），不直接暴露给其他插件。
+- 同步源创建的本地订阅 `source_type = "plugin"`（`model.FeedSourcePlugin`），由宿主保护为只读：本地不能删除/批量删除/改 URL，文件夹子树内含有插件源订阅时整棵拒绝删除；仅同步源对账可以创建、更新与删除这些订阅。标题、文件夹、阅读模式等本地展示设置仍可修改。
+
+## 2. 能力契约（`sync.source`）
+
+与权限词同名，能力 key 常量 `plugin.CapabilityKeySyncSource = "sync.source"`。
+
+### pull（拉取）
+
+宿主入参：
+
+```json
+{ "op": "pull", "cursor": "<上次持久化的游标，首轮为空>" }
+```
+
+插件出参：
+
+```json
+{
+  "op": "pull",
+  "pull": {
+    "nextCursor": "opaque-cursor",
+    "done": true,
+    "replaceFeeds": false,
+    "feeds": [
+      { "key": "remote-feed-id", "url": "https://example.com/feed.xml", "siteUrl": "", "title": "Title", "description": "", "type": "article", "folder": "Tech", "iconUrl": "" }
+    ],
+    "entries": [
+      { "key": "remote-entry-id", "feedKey": "remote-feed-id", "url": "https://example.com/post", "title": "Post", "author": "", "content": "", "publishedAt": "2026-12-28T00:00:00Z", "thumbnailUrl": "", "enclosureUrl": "", "enclosureType": "", "read": false, "starred": false }
+    ]
+  }
+}
+```
+
+宿主语义：
+
+- **分页**：循环调用直至 `done=true`，最多 500 页；`done=false` 时 `nextCursor` 必须与当前游标不同且非空，否则判契约违规并保留旧游标。
+- **游标持久化**：只有整轮 `pull` 在 `done=true` 结束并成功入库后才把 `nextCursor` 写入 `plugin_sync_state`。中途任一步失败，错误写入 `lastError`，旧游标保留，下次从旧游标重跑；已入库的订阅/条目幂等，不会重复。
+- **`replaceFeeds` 全量对账**：`replaceFeeds=true` 时按本轮 `feeds`（空数组 = 远端没有订阅）对账本地：
+  - 已映射且本地存在的订阅：更新标题、站点、描述、文件夹、URL（URL 换算后若撞到其它本地订阅的唯一约束则跳过该条并记 warning）。
+  - 未映射但同 URL 已有本地订阅：若其 `source_type` 为 `rss` 或空，则接管为 `plugin`（保留条目与本地设置）并写映射；若已被其它同步源映射或 `source_type` 为非 RSS（如 `mcp`）则冲突跳过并记 warning。
+  - 新订阅：创建为 `source_type=plugin`；`folder` 非空时按名复用或新建根级 `article` 文件夹。
+  - 本轮未出现、但此前映射到本插件的订阅：删除本地订阅并清映射（条目随外键级联清理）。
+- **条目入库**：`entry.feedKey` 必须命中本轮之前/当时已建立的订阅映射，否则跳过并记 warning。条目映射按 `(pluginId, remoteEntryKey)` 稳定关联；无映射时按 `(feed_id, hash=sha256(remote key))` 或同 URL 收养已有本地条目；命中 `entry_tombstones` 的条目不回流、不建映射。条目走与 RSS 相同的 `itemToEntry` 构造、入库前 `enrich`/`classify` 流水线、入库后过滤规则与质量/阅读判定后处理（规则只作用于本次真正新增的条目）。
+- **远端状态应用**：`read`/`starred` 在入库后应用，但若该本地条目存在 pending outbox（用户有尚未回写成功的本地意图），跳过应用、不回显、不清 outbox。
+- 远端缺失 `key` / `url` 的条目、缺 `url`/`key` 的订阅、重复 key 等只跳过并记入 `lastWarning`，不拖垮整轮；单轮 warning 最多保留 50 条。
+
+### push（回写）
+
+宿主入参：
+
+```json
+{ "op": "push", "changes": [ { "entryKey": "remote-entry-id", "action": "read" } ] }
+```
+
+`action` 取值：`read` / `unread` / `star` / `unstar`。插件出参：
+
+```json
+{
+  "op": "push",
+  "push": {
+    "accepted": [ { "entryKey": "remote-entry-id", "action": "read" } ],
+    "failed": [ { "entryKey": "other-id", "action": "star", "error": "reason", "retryable": false } ]
+  }
+}
+```
+
+宿主语义：
+
+- 用户显式操作（单条已读/未读、批量已读/未读、全部已读及其筛选口径、星标/取消星标、标记读完、感兴趣/不感兴趣置真、取消静音）中，**已映射到当前同步源**的条目才入队 `plugin_sync_outbox`；未映射条目静默不入队。
+- 入队按 `(plugin_id, entry_id)` 去重：`ON CONFLICT DO UPDATE` 以最新动作为准（例如先标未读再标已读，最终只回写已读）。
+- 入队后去抖（默认 500ms）触发 `FlushOutbox`；每次 `pull` 结束后也会推一轮。`pull` 进行中不并发推送。
+- 每批最多 200 条、最多 20 轮。插件逐条 `accepted` / `failed` 回报：
+  - `accepted`：仅当当前行 `action` 仍等于本次动作时删除；期间用户又改了状态则保留最新意图。
+  - `failed` 或调用失败/响应缺失：行保留并累加 `attempts`、记录 `last_error`，等待下次触发重试。
+  - 未在 `accepted`/`failed` 中回报的变更按失败处理（记录「插件未回报该条结果」）。
+  - 本批没有任何成功删除则停手返回，避免空转；有成功删除则继续下一轮直到清空或失败保留。
+
+## 3. 持久化（迁移 81）
+
+| 表 | 作用 |
+| --- | --- |
+| `plugin_sync_state` | 每个插件一份游标与最近状态：`cursor`、`last_sync_at`、`last_attempt_at`、`last_error`、`last_warning`、`updated_at`。 |
+| `plugin_sync_feeds` | 远端 feed key ↔ 本地 feed 映射；`feed_id` 全局唯一（一个本地订阅只能归属一个同步源），`ON DELETE CASCADE`。 |
+| `plugin_sync_entries` | 远端 entry key ↔ 本地 entry 映射；与发布者插件绑定，不靠 URL 认条目；`ON DELETE CASCADE`。 |
+| `plugin_sync_outbox` | 待回写状态变更队列（`plugin_id, entry_id, action, created_at, updated_at, attempts, last_error`），主键 `(plugin_id, entry_id)`。 |
+
+## 4. HTTP API（登录态 `/api`）
+
+### `GET /api/sync-source/status`
+
+始终返回 200（未配置也返回结构），字段名是前端契约：
+
+```json
+{
+  "configured": true,
+  "pluginId": "miniflux",
+  "providerId": "default",
+  "label": "Miniflux",
+  "enabled": true,
+  "reason": "",
+  "syncing": false,
+  "lastSyncAt": "2026-12-28T00:00:00Z",
+  "lastAttemptAt": "2026-12-28T00:00:00Z",
+  "lastError": "",
+  "lastWarning": "",
+  "pendingChanges": 0
+}
+```
+
+- `configured`：是否已选择同步源插件；`enabled`：插件存在、已启用、已授权 `sync.source` 且注册了能力（可用）；不可用时 `reason` 说明原因。
+- `syncing`：当前是否有 pull 在跑；`pendingChanges`：outbox 待回写条数。
+
+### `POST /api/sync-source/sync`
+
+异步触发一轮同步：
+
+```json
+{ "started": true }
+```
+
+- 已在同步中返回 `{"started": false}`（200）。
+- 错误映射：未配置 → 400；插件未安装/停用、未授权 `sync.source`、未注册能力 → 409。
+
+## 5. 自动同步路径
+
+- 全局刷新结束后、单插件源订阅刷新、调度器每 tick 后调用 `SyncIfConfigured`：未配置静默跳过；不可用记 warning 并跳过；自动路径有去重窗口（默认 10s）避免同一轮连跑；pull 单飞，手动触发期间重复点返回 `started=false`。
+- 单次能力调用 ctx 超时 4 分钟（宿主对 `sync.source` 能力派发预算 5 分钟）。
+
+## 6. 错误与只读保护
+
+服务错误（`backend/internal/service/errors.go`）与 HTTP 状态：
+
+- `ErrSyncSourceNotConfigured` → 400。
+- `ErrSyncSourceDisabled` / `ErrSyncSourceNotAuthorized` / `ErrSyncSourceCapabilityMissing` / `ErrPluginFeedManaged` → 409。
+
+`ErrPluginFeedManaged` 覆盖：`FeedService.Delete`、`DeleteBatch`（含任意托管订阅整批拒绝）、`UpdateURL`、`FolderService.Delete`（子树内任意托管订阅整棵拒绝）。同步源对账内部删除使用仓储层 `Feeds.Delete`，不受该保护拦截。

@@ -1,0 +1,424 @@
+package repository
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// 同步源（sync.source）持久化（迁移 81）：
+//   - plugin_sync_state：每个插件一份游标与最近一次同步状态；
+//   - plugin_sync_feeds：远端 feed key ↔ 本地 feed 映射（一个本地 feed 只能属于一个同步源）；
+//   - plugin_sync_entries：远端 entry key ↔ 本地 entry 映射（与发布者插件绑定，不靠 URL 认条目）；
+//   - plugin_sync_outbox：用户显式状态变更的待回写队列（已读/未读、星标/取消星标）。
+
+// PluginSyncState 同步源游标与状态（字符串时间统一 RFC3339 UTC，空串 = 未知）。
+type PluginSyncState struct {
+	PluginID      string
+	Cursor        string
+	LastSyncAt    string
+	LastAttemptAt string
+	LastError     string
+	LastWarning   string
+	UpdatedAt     string
+}
+
+// PluginSyncFeedLink 远端 feed ↔ 本地 feed 映射。
+type PluginSyncFeedLink struct {
+	PluginID      string
+	RemoteFeedKey string
+	FeedID        int64
+	CreatedAt     string
+}
+
+// PluginSyncEntryLink 远端 entry ↔ 本地 entry 映射。
+type PluginSyncEntryLink struct {
+	PluginID       string
+	RemoteEntryKey string
+	EntryID        int64
+	FeedID         int64
+	CreatedAt      string
+}
+
+// PluginSyncOutboxItem 一条待回写变更。RemoteEntryKey 来自映射表 LEFT JOIN（映射缺失时为空串，
+// 调用方应清理这种悬挂行）。
+type PluginSyncOutboxItem struct {
+	PluginID       string
+	EntryID        int64
+	RemoteEntryKey string
+	Action         string
+	CreatedAt      string
+	UpdatedAt      string
+	Attempts       int
+	LastError      string
+}
+
+// PluginSyncRepository 同步源状态 / 映射 / outbox 的读写。
+type PluginSyncRepository interface {
+	GetState(ctx context.Context, pluginID string) (PluginSyncState, error)
+	SaveState(ctx context.Context, state PluginSyncState) error
+
+	ListFeedLinks(ctx context.Context, pluginID string) ([]PluginSyncFeedLink, error)
+	GetFeedLink(ctx context.Context, pluginID, remoteFeedKey string) (*PluginSyncFeedLink, error)
+	// GetFeedLinkByFeedID 按本地 feed 反查映射（不限插件：UNIQUE(feed_id) 保证全局唯一）。
+	GetFeedLinkByFeedID(ctx context.Context, feedID int64) (*PluginSyncFeedLink, error)
+	UpsertFeedLink(ctx context.Context, pluginID, remoteFeedKey string, feedID int64, now string) error
+	DeleteFeedLink(ctx context.Context, pluginID, remoteFeedKey string) error
+
+	GetEntryLink(ctx context.Context, pluginID, remoteEntryKey string) (*PluginSyncEntryLink, error)
+	GetEntryLinkByEntryID(ctx context.Context, pluginID string, entryID int64) (*PluginSyncEntryLink, error)
+	UpsertEntryLink(ctx context.Context, pluginID, remoteEntryKey string, entryID, feedID int64, now string) error
+	DeleteEntryLink(ctx context.Context, pluginID, remoteEntryKey string) error
+
+	// EnqueueOutbox 给「已映射到该插件」的本地条目入队一条变更；未映射时静默不写（返回 false）。
+	EnqueueOutbox(ctx context.Context, pluginID string, entryID int64, action, now string) (bool, error)
+	// EnqueueReadForFilter 按列表筛选口径把「命中范围内未读且已映射到该插件」的条目批量入队 read；
+	// 与 EntryRepository.MarkAllAsRead / MarkAllAsReadScoped 的筛选口径对齐。
+	EnqueueReadForFilter(ctx context.Context, pluginID string, filter EntryListFilter, now string) (int64, error)
+	ListOutbox(ctx context.Context, pluginID string, limit int) ([]PluginSyncOutboxItem, error)
+	CountOutbox(ctx context.Context, pluginID string) (int, error)
+	PendingOutboxEntryIDs(ctx context.Context, pluginID string, entryIDs []int64) (map[int64]bool, error)
+	// MarkOutboxAccepted 仅当当前行 action 仍等于这次推送的 action 时才删除（期间用户又改了状态则保留最新意图）。
+	MarkOutboxAccepted(ctx context.Context, pluginID string, entryID int64, action string) (bool, error)
+	RecordOutboxFailure(ctx context.Context, pluginID string, entryID int64, action, errMsg string) error
+	DeleteOutbox(ctx context.Context, pluginID string, entryID int64) error
+}
+
+type pluginSyncRepository struct {
+	db *sql.DB
+}
+
+// NewPluginSyncRepository 构造同步源仓储。
+func NewPluginSyncRepository(db *sql.DB) PluginSyncRepository {
+	return &pluginSyncRepository{db: db}
+}
+
+func (r *pluginSyncRepository) GetState(ctx context.Context, pluginID string) (PluginSyncState, error) {
+	state := PluginSyncState{PluginID: pluginID}
+	row := r.db.QueryRowContext(ctx, `
+		SELECT plugin_id, cursor, last_sync_at, last_attempt_at, last_error, last_warning, updated_at
+		FROM plugin_sync_state WHERE plugin_id = ?
+	`, pluginID)
+	err := row.Scan(&state.PluginID, &state.Cursor, &state.LastSyncAt, &state.LastAttemptAt, &state.LastError, &state.LastWarning, &state.UpdatedAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return state, nil
+		}
+		return PluginSyncState{}, fmt.Errorf("get plugin sync state: %w", err)
+	}
+	return state, nil
+}
+
+func (r *pluginSyncRepository) SaveState(ctx context.Context, state PluginSyncState) error {
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO plugin_sync_state (plugin_id, cursor, last_sync_at, last_attempt_at, last_error, last_warning, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(plugin_id) DO UPDATE SET
+			cursor = excluded.cursor,
+			last_sync_at = excluded.last_sync_at,
+			last_attempt_at = excluded.last_attempt_at,
+			last_error = excluded.last_error,
+			last_warning = excluded.last_warning,
+			updated_at = excluded.updated_at
+	`, state.PluginID, state.Cursor, state.LastSyncAt, state.LastAttemptAt, state.LastError, state.LastWarning, state.UpdatedAt)
+	if err != nil {
+		return fmt.Errorf("save plugin sync state: %w", err)
+	}
+	return nil
+}
+
+func (r *pluginSyncRepository) ListFeedLinks(ctx context.Context, pluginID string) ([]PluginSyncFeedLink, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT plugin_id, remote_feed_key, feed_id, created_at
+		FROM plugin_sync_feeds WHERE plugin_id = ? ORDER BY remote_feed_key
+	`, pluginID)
+	if err != nil {
+		return nil, fmt.Errorf("list plugin sync feed links: %w", err)
+	}
+	defer rows.Close()
+	out := make([]PluginSyncFeedLink, 0)
+	for rows.Next() {
+		var link PluginSyncFeedLink
+		if err := rows.Scan(&link.PluginID, &link.RemoteFeedKey, &link.FeedID, &link.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, link)
+	}
+	return out, rows.Err()
+}
+
+func (r *pluginSyncRepository) GetFeedLink(ctx context.Context, pluginID, remoteFeedKey string) (*PluginSyncFeedLink, error) {
+	var link PluginSyncFeedLink
+	err := r.db.QueryRowContext(ctx, `
+		SELECT plugin_id, remote_feed_key, feed_id, created_at
+		FROM plugin_sync_feeds WHERE plugin_id = ? AND remote_feed_key = ?
+	`, pluginID, remoteFeedKey).Scan(&link.PluginID, &link.RemoteFeedKey, &link.FeedID, &link.CreatedAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get plugin sync feed link: %w", err)
+	}
+	return &link, nil
+}
+
+func (r *pluginSyncRepository) GetFeedLinkByFeedID(ctx context.Context, feedID int64) (*PluginSyncFeedLink, error) {
+	var link PluginSyncFeedLink
+	err := r.db.QueryRowContext(ctx, `
+		SELECT plugin_id, remote_feed_key, feed_id, created_at
+		FROM plugin_sync_feeds WHERE feed_id = ?
+	`, feedID).Scan(&link.PluginID, &link.RemoteFeedKey, &link.FeedID, &link.CreatedAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get plugin sync feed link by feed: %w", err)
+	}
+	return &link, nil
+}
+
+func (r *pluginSyncRepository) UpsertFeedLink(ctx context.Context, pluginID, remoteFeedKey string, feedID int64, now string) error {
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO plugin_sync_feeds (plugin_id, remote_feed_key, feed_id, created_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(plugin_id, remote_feed_key) DO UPDATE SET feed_id = excluded.feed_id
+	`, pluginID, remoteFeedKey, feedID, now)
+	if err != nil {
+		return fmt.Errorf("upsert plugin sync feed link: %w", err)
+	}
+	return nil
+}
+
+func (r *pluginSyncRepository) DeleteFeedLink(ctx context.Context, pluginID, remoteFeedKey string) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM plugin_sync_feeds WHERE plugin_id = ? AND remote_feed_key = ?`, pluginID, remoteFeedKey)
+	if err != nil {
+		return fmt.Errorf("delete plugin sync feed link: %w", err)
+	}
+	return nil
+}
+
+func (r *pluginSyncRepository) GetEntryLink(ctx context.Context, pluginID, remoteEntryKey string) (*PluginSyncEntryLink, error) {
+	var link PluginSyncEntryLink
+	err := r.db.QueryRowContext(ctx, `
+		SELECT plugin_id, remote_entry_key, entry_id, feed_id, created_at
+		FROM plugin_sync_entries WHERE plugin_id = ? AND remote_entry_key = ?
+	`, pluginID, remoteEntryKey).Scan(&link.PluginID, &link.RemoteEntryKey, &link.EntryID, &link.FeedID, &link.CreatedAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get plugin sync entry link: %w", err)
+	}
+	return &link, nil
+}
+
+func (r *pluginSyncRepository) GetEntryLinkByEntryID(ctx context.Context, pluginID string, entryID int64) (*PluginSyncEntryLink, error) {
+	var link PluginSyncEntryLink
+	err := r.db.QueryRowContext(ctx, `
+		SELECT plugin_id, remote_entry_key, entry_id, feed_id, created_at
+		FROM plugin_sync_entries WHERE plugin_id = ? AND entry_id = ?
+	`, pluginID, entryID).Scan(&link.PluginID, &link.RemoteEntryKey, &link.EntryID, &link.FeedID, &link.CreatedAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get plugin sync entry link by entry: %w", err)
+	}
+	return &link, nil
+}
+
+func (r *pluginSyncRepository) UpsertEntryLink(ctx context.Context, pluginID, remoteEntryKey string, entryID, feedID int64, now string) error {
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO plugin_sync_entries (plugin_id, remote_entry_key, entry_id, feed_id, created_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(plugin_id, remote_entry_key) DO UPDATE SET
+			entry_id = excluded.entry_id,
+			feed_id = excluded.feed_id
+	`, pluginID, remoteEntryKey, entryID, feedID, now)
+	if err != nil {
+		return fmt.Errorf("upsert plugin sync entry link: %w", err)
+	}
+	return nil
+}
+
+func (r *pluginSyncRepository) DeleteEntryLink(ctx context.Context, pluginID, remoteEntryKey string) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM plugin_sync_entries WHERE plugin_id = ? AND remote_entry_key = ?`, pluginID, remoteEntryKey)
+	if err != nil {
+		return fmt.Errorf("delete plugin sync entry link: %w", err)
+	}
+	return nil
+}
+
+func (r *pluginSyncRepository) EnqueueOutbox(ctx context.Context, pluginID string, entryID int64, action, now string) (bool, error) {
+	result, err := r.db.ExecContext(ctx, `
+		INSERT INTO plugin_sync_outbox (plugin_id, entry_id, action, created_at, updated_at, attempts, last_error)
+		SELECT ?, m.entry_id, ?, ?, ?, 0, ''
+		FROM plugin_sync_entries m
+		WHERE m.plugin_id = ? AND m.entry_id = ?
+		ON CONFLICT(plugin_id, entry_id) DO UPDATE SET
+			action = excluded.action,
+			updated_at = excluded.updated_at
+	`, pluginID, action, now, now, pluginID, entryID)
+	if err != nil {
+		return false, fmt.Errorf("enqueue plugin sync outbox: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, nil
+	}
+	return affected > 0, nil
+}
+
+func (r *pluginSyncRepository) EnqueueReadForFilter(ctx context.Context, pluginID string, filter EntryListFilter, now string) (int64, error) {
+	args := []interface{}{pluginID, now, now, pluginID}
+	query := `INSERT INTO plugin_sync_outbox (plugin_id, entry_id, action, created_at, updated_at, attempts, last_error)
+		SELECT ?, e.id, 'read', ?, ?, 0, ''
+		FROM plugin_sync_entries m
+		JOIN entries e ON e.id = m.entry_id
+		JOIN feeds f ON f.id = e.feed_id
+		WHERE m.plugin_id = ? AND e.read = 0`
+	if filter.ContentType != nil && *filter.ContentType == "recommended" {
+		// 与 EntryRepository.MarkAllAsRead 的推荐视图口径一致：未静音/未折叠/无感兴趣标记、7 天窗内。
+		query += ` AND e.muted = 0 AND e.folded = 0 AND e.interested = 0 AND e.not_interested = 0
+			AND COALESCE(e.published_at, e.created_at) >= ?`
+		args = append(args, formatTime(time.Now().Add(-7*24*time.Hour)))
+		if filter.FolderID != nil {
+			query += " AND e.feed_id IN (SELECT id FROM feeds WHERE folder_id IN (" + folderSubtreeSQLFor(1) + "))"
+			args = append(args, *filter.FolderID)
+		} else if filter.FeedID != nil {
+			query += " AND e.feed_id = ?"
+			args = append(args, *filter.FeedID)
+		}
+	} else {
+		if filter.FolderID != nil {
+			query += " AND e.feed_id IN (SELECT id FROM feeds WHERE folder_id IN (" + folderSubtreeSQLFor(1) + "))"
+			args = append(args, *filter.FolderID)
+		}
+		if filter.ContentType != nil {
+			query += " AND f.type = ?"
+			args = append(args, *filter.ContentType)
+		}
+		if filter.FeedID != nil {
+			query += " AND e.feed_id = ?"
+			args = append(args, *filter.FeedID)
+		}
+		if filter.StarredOnly {
+			query += " AND e.starred = 1"
+		}
+		if filter.MutedOnly {
+			query += " AND e.muted = 1"
+		} else if !filter.IncludeMuted {
+			query += " AND e.muted = 0"
+		}
+		if !filter.IncludeFolded {
+			query += " AND e.folded = 0"
+		}
+	}
+	query += ` ON CONFLICT(plugin_id, entry_id) DO UPDATE SET
+		action = excluded.action,
+		updated_at = excluded.updated_at`
+	result, err := r.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, fmt.Errorf("enqueue plugin sync outbox for filter: %w", err)
+	}
+	affected, _ := result.RowsAffected()
+	return affected, nil
+}
+
+func (r *pluginSyncRepository) ListOutbox(ctx context.Context, pluginID string, limit int) ([]PluginSyncOutboxItem, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT o.plugin_id, o.entry_id, COALESCE(m.remote_entry_key, ''), o.action, o.created_at, o.updated_at, o.attempts, o.last_error
+		FROM plugin_sync_outbox o
+		LEFT JOIN plugin_sync_entries m ON m.plugin_id = o.plugin_id AND m.entry_id = o.entry_id
+		WHERE o.plugin_id = ?
+		ORDER BY o.updated_at ASC, o.entry_id ASC
+		LIMIT ?
+	`, pluginID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list plugin sync outbox: %w", err)
+	}
+	defer rows.Close()
+	out := make([]PluginSyncOutboxItem, 0)
+	for rows.Next() {
+		var item PluginSyncOutboxItem
+		if err := rows.Scan(&item.PluginID, &item.EntryID, &item.RemoteEntryKey, &item.Action, &item.CreatedAt, &item.UpdatedAt, &item.Attempts, &item.LastError); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *pluginSyncRepository) CountOutbox(ctx context.Context, pluginID string) (int, error) {
+	var count int
+	if err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM plugin_sync_outbox WHERE plugin_id = ?`, pluginID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count plugin sync outbox: %w", err)
+	}
+	return count, nil
+}
+
+func (r *pluginSyncRepository) PendingOutboxEntryIDs(ctx context.Context, pluginID string, entryIDs []int64) (map[int64]bool, error) {
+	out := make(map[int64]bool)
+	if len(entryIDs) == 0 {
+		return out, nil
+	}
+	placeholders := make([]string, len(entryIDs))
+	args := make([]interface{}, 0, len(entryIDs)+1)
+	args = append(args, pluginID)
+	for i, id := range entryIDs {
+		placeholders[i] = "?"
+		args = append(args, id)
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT entry_id FROM plugin_sync_outbox
+		WHERE plugin_id = ? AND entry_id IN (`+strings.Join(placeholders, ",")+`)
+	`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query pending plugin sync outbox: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+func (r *pluginSyncRepository) MarkOutboxAccepted(ctx context.Context, pluginID string, entryID int64, action string) (bool, error) {
+	result, err := r.db.ExecContext(ctx, `DELETE FROM plugin_sync_outbox WHERE plugin_id = ? AND entry_id = ? AND action = ?`, pluginID, entryID, action)
+	if err != nil {
+		return false, fmt.Errorf("delete accepted plugin sync outbox: %w", err)
+	}
+	affected, _ := result.RowsAffected()
+	return affected > 0, nil
+}
+
+func (r *pluginSyncRepository) RecordOutboxFailure(ctx context.Context, pluginID string, entryID int64, action, errMsg string) error {
+	// 只有当前行仍是这次推送的 action 时才记失败：期间用户改了状态则保留新 intent、
+	// 不把旧失败的 attempts/错误算到新 action 头上。
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE plugin_sync_outbox SET attempts = attempts + 1, last_error = ?
+		WHERE plugin_id = ? AND entry_id = ? AND action = ?
+	`, errMsg, pluginID, entryID, action)
+	if err != nil {
+		return fmt.Errorf("record plugin sync outbox failure: %w", err)
+	}
+	return nil
+}
+
+func (r *pluginSyncRepository) DeleteOutbox(ctx context.Context, pluginID string, entryID int64) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM plugin_sync_outbox WHERE plugin_id = ? AND entry_id = ?`, pluginID, entryID)
+	if err != nil {
+		return fmt.Errorf("delete plugin sync outbox: %w", err)
+	}
+	return nil
+}

@@ -7,5 +7,9 @@ package plugin
 // 本常量必须与 tag 中的版本号一致；SDK 有破坏性改动就 bump minor/major。
 //
 // 注意：集合树集成 / 打最终 tag 时，主代理可能把这里 bump 到最终 tag 版本，
-// 不要在本文件写死与 tag 不一致的值。当前对应 tag：sdk/v0.1.3。
-const SDKVersion = "0.1.3"
+// 不要在本文件写死与 tag 不一致的值。
+//
+// 0.1.4（本批本地版本，未发布）：新增 sync.source 权限词与同步源契约（sync.go）、
+// 能力派发对 sync.source 走 5 分钟长预算。**等 k 测试通过后再打本地/远端 tag `sdk/v0.1.4`，本批不推。**
+// 上一发布 tag：sdk/v0.1.3。
+const SDKVersion = "0.1.4"

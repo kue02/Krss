@@ -49,9 +49,17 @@ type Feed struct {
 const (
 	FeedSourceRSS = "rss"
 	FeedSourceMCP = "mcp"
+	// FeedSourcePlugin 由同步源插件（sync.source）托管：订阅读写以远端为准，
+	// 本地仅做展示设置；刷新不走 RSS 抓取，由 SyncSourceService 统一拉取。
+	FeedSourcePlugin = "plugin"
 )
 
 // IsMCP 这条订阅是否走 MCP 取数（抓取分叉判据）。
 func (f Feed) IsMCP() bool {
 	return f.SourceType == FeedSourceMCP
+}
+
+// IsPluginSource 这条订阅是否由同步源插件托管（只读保护 / 刷新分叉判据）。
+func (f Feed) IsPluginSource() bool {
+	return f.SourceType == FeedSourcePlugin
 }

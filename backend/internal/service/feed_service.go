@@ -866,6 +866,9 @@ func (s *feedService) UpdateURL(ctx context.Context, id int64, feedURL string) (
 		}
 		return model.Feed{}, fmt.Errorf("get feed: %w", err)
 	}
+	if feed.IsPluginSource() {
+		return model.Feed{}, ErrPluginFeedManaged
+	}
 	if feed.URL == trimmed {
 		return feed, nil
 	}
@@ -902,11 +905,16 @@ func normalizeSummaryPromptReminder(raw string) (*string, error) {
 }
 
 func (s *feedService) Delete(ctx context.Context, id int64) error {
-	if _, err := s.feeds.GetByID(ctx, id); err != nil {
+	feed, err := s.feeds.GetByID(ctx, id)
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
 		return fmt.Errorf("get feed: %w", err)
+	}
+	if feed.IsPluginSource() {
+		// 同步源托管的订阅只能由同步源对账删除（远端移除订阅时），本地不允许直接删。
+		return ErrPluginFeedManaged
 	}
 	if err := s.feeds.Delete(ctx, id); err != nil {
 		logger.Error("feed delete failed", "module", "service", "action", "delete", "resource", "feed", "result", "failed", "feed_id", id, "error", err)
@@ -936,6 +944,16 @@ func (s *feedService) UpdateType(ctx context.Context, id int64, feedType string)
 func (s *feedService) DeleteBatch(ctx context.Context, ids []int64) error {
 	if len(ids) == 0 {
 		return nil
+	}
+	feeds, err := s.feeds.GetByIDs(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("get feeds for delete: %w", err)
+	}
+	for _, feed := range feeds {
+		if feed.IsPluginSource() {
+			// 批量里只要含同步源托管的订阅就整批拒绝（不静默漏删）。
+			return ErrPluginFeedManaged
+		}
 	}
 	// Delete and check affected rows to detect missing IDs
 	affected, err := s.feeds.DeleteBatch(ctx, ids)
