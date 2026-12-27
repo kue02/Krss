@@ -21,6 +21,7 @@ const mockState = vi.hoisted(() => ({
   invokePluginAction: vi.fn(),
   fetchLoginActions: vi.fn(),
   invalidateQueries: vi.fn(),
+  saveCookie: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -52,7 +53,7 @@ vi.mock("@/hooks/useFavorites", () => ({
     mutateAsync: mockState.deleteAccount,
     isPending: false,
   }),
-  useSaveSiteCredential: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useSaveSiteCredential: () => ({ mutateAsync: mockState.saveCookie, isPending: false }),
   useSiteCredential: () => ({
     data: { site: "bilibili", cookie: "", configured: true, accounts: mockState.accounts },
     isLoading: false,
@@ -124,7 +125,6 @@ beforeEach(() => {
       name: "B站",
       configured: true,
       count: 3,
-      supportsQrLogin: true,
       supportsPublic: true,
       cookieCount: 2,
       publicCount: 2,
@@ -173,6 +173,7 @@ beforeEach(() => {
   mockState.invokePluginAction.mockReset();
   mockState.fetchLoginActions.mockReset();
   mockState.invalidateQueries.mockReset();
+  mockState.saveCookie.mockReset();
   mockState.loginActions = [];
 });
 
@@ -470,5 +471,50 @@ describe("插件扫码登录动作（S1 通用登录动作）", () => {
     // 关闭后可再次拉起首动作
     fireEvent.click(screen.getByTestId("qr-login-bilibili"));
     await waitFor(() => expect(mockState.invokePluginAction).toHaveBeenCalledTimes(2));
+  });
+
+  const threeUnconfiguredSources = (): FavoriteSourceStatus[] => [
+    { source: "bilibili", name: "B站", configured: false, count: 3, supportsPublic: true, cookieCount: 0, publicCount: 0 },
+    { source: "zhihu", name: "知乎", configured: false, count: 1, supportsPublic: true, cookieCount: 0, publicCount: 0 },
+    { source: "x", name: "X", configured: false, count: 0, supportsPublic: false, cookieCount: 0, publicCount: 0 },
+  ];
+
+  it("B站/知乎/X 三张卡片在无登录动作时都正常渲染，不出现扫码按钮，Cookie 保存路径不受影响", async () => {
+    mockState.statusSources = threeUnconfiguredSources();
+    render(<FavoritesSourcesDialog open onOpenChange={() => {}} />);
+
+    expect(screen.getByTestId("favorite-source-bilibili")).toBeTruthy();
+    expect(screen.getByTestId("favorite-source-zhihu")).toBeTruthy();
+    expect(screen.getByTestId("favorite-source-x")).toBeTruthy();
+    expect(screen.queryByTestId("qr-login-bilibili")).toBeNull();
+    expect(screen.queryByTestId("qr-login-zhihu")).toBeNull();
+    expect(screen.queryByTestId("qr-login-x")).toBeNull();
+
+    // Cookie 输入框与保存按钮仍在；粘贴后走统一站点凭证保存，不报错。
+    const biliCard = screen.getByTestId("favorite-source-bilibili");
+    fireEvent.change(within(biliCard).getByLabelText("favorites.cookie_input_label"), {
+      target: { value: "SESSDATA=abc123" },
+    });
+    fireEvent.click(within(biliCard).getByText("favorites.save_cookie"));
+    expect(mockState.showToast).not.toHaveBeenCalledWith("favorites.cookie_save_failed");
+    await waitFor(() =>
+      expect(mockState.saveCookie).toHaveBeenCalledWith({
+        site: "bilibili",
+        cookie: "SESSDATA=abc123",
+      }),
+    );
+  });
+
+  it("动作按站点挂载：B站/知乎出现扫码按钮，X 不出现", () => {
+    mockState.statusSources = threeUnconfiguredSources();
+    mockState.loginActions = [
+      { pluginId: "bilicomments", pluginName: "B站评论", action: "login.start", label: "扫码登录", site: "bilibili", pollAction: "login.poll" },
+      { pluginId: "zhihucomments", pluginName: "知乎评论", action: "login.start", label: "扫码登录", site: "zhihu", pollAction: "login.poll" },
+    ];
+    render(<FavoritesSourcesDialog open onOpenChange={() => {}} />);
+
+    expect(screen.getByTestId("qr-login-bilibili")).toBeTruthy();
+    expect(screen.getByTestId("qr-login-zhihu")).toBeTruthy();
+    expect(screen.queryByTestId("qr-login-x")).toBeNull();
   });
 });

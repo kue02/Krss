@@ -22,7 +22,7 @@ import (
 // 避免短时间连发触发知乎反爬（40352/40362）。单测可用 WithRequestDelay(0) 关掉。
 const defaultZhihuRequestDelay = 300 * time.Millisecond
 
-// zhihuDesktopUA 知乎接口需要的桌面端 UA（原定义在已移除的宿主扫码登录服务里，收藏同步继续用）。
+// zhihuDesktopUA 知乎收藏同步接口需要的桌面端 UA（收藏同步自身需要，与宿主登录流程无关）。
 const zhihuDesktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"
 
 type zhihuFavoriteAdapter struct {

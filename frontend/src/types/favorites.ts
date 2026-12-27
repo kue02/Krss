@@ -98,7 +98,6 @@ export interface FavoriteSourceStatus {
   count: number;
   lastSyncAt?: string;
   lastError?: string;
-  supportsQrLogin: boolean;
   supportsPublic: boolean;
   cookieCount: number;
   publicCount: number;

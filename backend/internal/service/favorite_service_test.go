@@ -799,3 +799,34 @@ func TestFavoriteService_MultiAccountLinksAndStatus(t *testing.T) {
 	require.Equal(t, "小号", namesByID[second.ID])
 	require.Equal(t, "cookie", bili.Accounts[0].Kind)
 }
+
+// TestFavoriteService_StatusJSONNoQrLoginFlag 来源状态 JSON 不再下发宿主硬编码的扫码能力位；
+// 扫码登录入口由插件登录动作按站点提供。
+func TestFavoriteService_StatusJSONNoQrLoginFlag(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	favRepo := repository.NewFavoriteRepository(db)
+	settingsRepo := repository.NewSettingsRepository(db)
+	credService := service.NewSiteCredentialService(settingsRepo)
+	svc := service.NewFavoriteService(favRepo, settingsRepo, credService, nil)
+
+	statuses, err := svc.Status(ctx)
+	require.NoError(t, err)
+	require.Len(t, statuses, 3)
+
+	raw, err := json.Marshal(statuses)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "supportsQrLogin")
+	require.NotContains(t, string(raw), "SupportsQRLogin")
+
+	// 展示顺序与其它语义字段保留。
+	require.Equal(t, []string{"bilibili", "zhihu", "x"}, []string{
+		statuses[0].Source, statuses[1].Source, statuses[2].Source,
+	})
+	require.True(t, statuses[0].SupportsPublic)
+	require.True(t, statuses[1].SupportsPublic)
+	require.False(t, statuses[2].SupportsPublic)
+	for _, st := range statuses {
+		require.NotEmpty(t, st.Name)
+	}
+}
