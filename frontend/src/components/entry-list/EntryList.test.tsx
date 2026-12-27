@@ -1908,6 +1908,7 @@ describe("第二栏顶栏星标入口与星标未读数（审查 P2-1 / P2-3 / P
     vi.mocked(useEntryCount).mockImplementation(() => ({ data: undefined }));
     vi.mocked(selectionToParams).mockReturnValue({});
     useFilterViewStore.getState().setMutedOnly(false);
+    useFilterViewStore.getState().clearView();
   });
 
   it("列表把 starredActive / onToggleStarred 透传给顶栏：普通视图 false，星标视图 true，点击回传", () => {
@@ -1991,6 +1992,108 @@ describe("第二栏顶栏星标入口与星标未读数（审查 P2-1 / P2-3 / P
       starredOnly: true,
       includeMuted: true,
     });
+  });
+
+  it("顶栏星标徽标始终按当前条目列表范围计数（含保存视图 viewId 与 contentType）", () => {
+    vi.mocked(selectionToParams).mockReturnValue({ contentType: "article" });
+    useFilterViewStore.getState().selectView({ id: "v1", name: "视图" }, "all:article");
+    vi.mocked(useEntryCount).mockImplementation((params) =>
+      params?.starredOnly && params?.unreadOnly === false
+        ? ({ data: { count: 5 } } as unknown as ReturnType<typeof useEntryCount>)
+        : ({ data: undefined } as unknown as ReturnType<typeof useEntryCount>),
+    );
+
+    render(
+      <EntryList
+        {...defaultProps}
+        selection={{ type: "all" }}
+        contentType="article"
+      />,
+    );
+
+    expect(screen.getByTestId("header-props").dataset.starredCount).toBe("5");
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const badgeCall = vi.mocked(useEntryCount).mock.calls.find(([p]: any) => p?.starredOnly && p?.unreadOnly === false);
+    expect(badgeCall?.[0]).toMatchObject({
+      starredOnly: true,
+      unreadOnly: false,
+      includeMuted: true,
+      contentType: "article",
+      viewId: "v1",
+    });
+  });
+
+  it("顶栏星标徽标在订阅源范围只带 feedId，不带 contentType/viewId", () => {
+    vi.mocked(selectionToParams).mockReturnValue({ feedId: "f1" });
+    vi.mocked(useEntryCount).mockImplementation((params) =>
+      params?.starredOnly && params?.unreadOnly === false
+        ? ({ data: { count: 3 } } as unknown as ReturnType<typeof useEntryCount>)
+        : ({ data: undefined } as unknown as ReturnType<typeof useEntryCount>),
+    );
+
+    render(
+      <EntryList
+        {...defaultProps}
+        selection={{ type: "feed", feedId: "f1" }}
+        contentType="article"
+      />,
+    );
+
+    expect(screen.getByTestId("header-props").dataset.starredCount).toBe("3");
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const badgeCall = vi.mocked(useEntryCount).mock.calls.find(([p]: any) => p?.starredOnly && p?.unreadOnly === false);
+    expect(badgeCall?.[0]).toMatchObject({
+      feedId: "f1",
+      starredOnly: true,
+      unreadOnly: false,
+      includeMuted: true,
+    });
+    expect(badgeCall?.[0]).not.toHaveProperty("contentType");
+    expect(badgeCall?.[0]).not.toHaveProperty("viewId");
+  });
+
+  it("全局全部星标（漏斗关闭）：徽标/列表不带任何范围参数与 viewId", () => {
+    vi.mocked(selectionToParams).mockReturnValue({
+      starredOnly: true,
+      includeMuted: true,
+    });
+    useFilterViewStore.getState().selectView({ id: "v1", name: "视图" }, "all:article");
+    vi.mocked(useEntryCount).mockImplementation((params) =>
+      params?.starredOnly && params?.unreadOnly === false
+        ? ({ data: { count: 9 } } as unknown as ReturnType<typeof useEntryCount>)
+        : ({ data: undefined } as unknown as ReturnType<typeof useEntryCount>),
+    );
+
+    render(
+      <EntryList
+        {...defaultProps}
+        selection={{ type: "all", starred: true, starredAll: true }}
+        contentType="article"
+      />,
+    );
+
+    expect(screen.getByTestId("header-props").dataset.starredCount).toBe("9");
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const badgeCall = vi.mocked(useEntryCount).mock.calls.find(([p]: any) => p?.starredOnly && p?.unreadOnly === false);
+    expect(badgeCall?.[0]).toMatchObject({
+      starredOnly: true,
+      unreadOnly: false,
+      includeMuted: true,
+    });
+    expect(badgeCall?.[0]).not.toHaveProperty("viewId");
+    expect(badgeCall?.[0]).not.toHaveProperty("contentType");
+    expect(badgeCall?.[0]).not.toHaveProperty("feedId");
+    expect(badgeCall?.[0]).not.toHaveProperty("folderId");
+    // 列表本身也不应再带 viewId
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const listCall = vi.mocked(useEntriesInfinite).mock.calls.at(-1)?.[0] as any;
+    expect(listCall).toMatchObject({
+      starredOnly: true,
+      unreadOnly: false,
+      includeMuted: true,
+    });
+    expect(listCall).not.toHaveProperty("viewId");
+    expect(listCall).not.toHaveProperty("contentType");
   });
 
   it("已静音回看视图：顶栏未读数取 mutedOnly + unreadOnly 计数（与标读范围同口径）", () => {
