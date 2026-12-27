@@ -64,6 +64,7 @@ import {
   upsertImportedTheme,
 } from "@/themes/imported-themes";
 import { showToast } from "@/stores/toast-store";
+import { useSettingsModalStore } from "@/stores/settings-modal-store";
 import type { ThemeMarketplaceItem } from "@/types/theme-marketplace";
 import { cn } from "@/lib/utils";
 import {
@@ -715,12 +716,25 @@ export function AppearanceSettings() {
     setDarkTheme,
   } = useTheme();
   const [importModalOpen, setImportModalOpen] = useState(false);
-  // 第二批：外观拆成三个子标签；按视图设置一次只显示一个视图面板
-  const [subTab, setSubTab] = useState<AppearanceSubTab>("theme");
-  const [activeView, setActiveView] = useState<ListViewType>("article");
   // 「更多细节」只记录当前展开的是哪个视图（切换视图自动收起）
   const [detailsOpenView, setDetailsOpenView] = useState<ListViewType | null>(
     null,
+  );
+  // 外观页二级深链：从条目栏「查看选项」面板直达「视图」子标签并定位当前视图面板。
+  // 在 state 初始化时一次性消费 store 请求（读完即清空），避免挂载副作用里同步 setState。
+  const [initialAppearance] = useState<ListViewType | null>(() => {
+    const request = useSettingsModalStore
+      .getState()
+      .consumeAppearanceRequest();
+    return request !== null && APPEARANCE_VIEW_TAB_ORDER.includes(request)
+      ? request
+      : null;
+  });
+  const [subTab, setSubTab] = useState<AppearanceSubTab>(
+    initialAppearance !== null ? "views" : "theme",
+  );
+  const [activeView, setActiveView] = useState<ListViewType>(
+    initialAppearance ?? "article",
   );
   // 移动端样式折叠卡默认收起
   const [mobileStylesOpen, setMobileStylesOpen] = useState(false);

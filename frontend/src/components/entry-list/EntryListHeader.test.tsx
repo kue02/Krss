@@ -369,76 +369,45 @@ describe("EntryListHeader 移动端顶栏与 Web 图标统一", () => {
   });
 });
 
-describe("EntryListHeader 通知视图布局切换", () => {
-  it("时间轴档：按钮提示下一档是卡片流，点击触发切换", () => {
-    const onToggleNotificationLayout = vi.fn();
+describe("EntryListHeader 桌面「查看选项」复合按钮", () => {
+  it("通知视图：传了 onToggleNotificationLayout 时渲染触发按钮，旧循环圆钮不再出现", () => {
     render(
       <EntryListHeader
         {...baseProps}
         notificationLayout="timeline"
         notificationLayoutOrder={["timeline", "cards"]}
-        onToggleNotificationLayout={onToggleNotificationLayout}
-      />,
-    );
-
-    const button = screen.getByLabelText(
-      "appearance_view.notification_layout_cards",
-    );
-    fireEvent.click(button);
-    expect(onToggleNotificationLayout).toHaveBeenCalledTimes(1);
-  });
-
-  it("卡片流档：按钮提示下一档是时间轴", () => {
-    render(
-      <EntryListHeader
-        {...baseProps}
-        notificationLayout="cards"
-        notificationLayoutOrder={["timeline", "cards"]}
         onToggleNotificationLayout={vi.fn()}
       />,
     );
 
+    expect(screen.getByTestId("entry-view-options-trigger")).toBeTruthy();
+    // 旧的单档循环圆钮（按下一档文案做 aria-label）已并入面板
     expect(
-      screen.getByLabelText("appearance_view.notification_layout_timeline"),
-    ).toBeTruthy();
+      screen.queryByLabelText("appearance_view.notification_layout_cards"),
+    ).toBeNull();
+    expect(
+      screen.queryByLabelText("appearance_view.notification_layout_timeline"),
+    ).toBeNull();
   });
-});
 
-describe("EntryListHeader 视频视图布局切换", () => {
-  it("网格档：按钮提示下一档是横向列表，点击触发切换", () => {
-    const onToggleVideoLayout = vi.fn();
+  it("视频视图：传了 onToggleVideoLayout 时渲染触发按钮", () => {
     render(
       <EntryListHeader
         {...baseProps}
         videoLayout="grid"
-        onToggleVideoLayout={onToggleVideoLayout}
-      />,
-    );
-
-    const button = screen.getByLabelText("appearance_view.video_layout_list");
-    fireEvent.click(button);
-    expect(onToggleVideoLayout).toHaveBeenCalledTimes(1);
-  });
-
-  it("横向列表档：按钮提示下一档是网格", () => {
-    render(
-      <EntryListHeader
-        {...baseProps}
-        videoLayout="list"
         onToggleVideoLayout={vi.fn()}
       />,
     );
 
+    expect(screen.getByTestId("entry-view-options-trigger")).toBeTruthy();
     expect(
-      screen.getByLabelText("appearance_view.video_layout_grid"),
-    ).toBeTruthy();
+      screen.queryByLabelText("appearance_view.video_layout_list"),
+    ).toBeNull();
   });
 
-  it("不传 onToggleVideoLayout 时不渲染切换按钮", () => {
+  it("不传任何布局切换回调时不渲染查看选项触发按钮", () => {
     render(<EntryListHeader {...baseProps} />);
-
-    expect(screen.queryByLabelText("appearance_view.video_layout_list")).toBeNull();
-    expect(screen.queryByLabelText("appearance_view.video_layout_grid")).toBeNull();
+    expect(screen.queryByTestId("entry-view-options-trigger")).toBeNull();
   });
 });
 
