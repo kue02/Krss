@@ -15,7 +15,12 @@ import {
 } from "@/hooks/useEntries";
 import { useFeeds } from "@/hooks/useFeeds";
 import { useFolders } from "@/hooks/useFolders";
-import { selectionToParams, type SelectionType } from "@/hooks/useSelection";
+import {
+  selectionToParams,
+  isStarredSelection,
+  isStarredAll,
+  type SelectionType,
+} from "@/hooks/useSelection";
 import { useScrollToTop } from "@/hooks/useScrollToTop";
 import { flattenUniqueEntries } from "@/lib/entry-pagination";
 import { computeFolderSubtreeUnread } from "@/lib/folder-tree";
@@ -91,6 +96,8 @@ export function VideoGrid({
 }: VideoGridProps) {
   const { t } = useTranslation();
   const params = selectionToParams(selection, contentType);
+  const starred = isStarredSelection(selection);
+  const starredAll = isStarredAll(selection);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
@@ -118,18 +125,28 @@ export function VideoGrid({
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
     useEntriesInfinite({
       ...params,
-      unreadOnly,
-      ...(selection.type === "starred" ? { includeMuted: true } : {}),
+      unreadOnly: starred ? false : unreadOnly,
+      ...(starred ? { includeMuted: true } : {}),
     });
-  // 星标视图的未读数单独用 count 接口按当前星标列表口径取（不能拿订阅未读之和）
+  // 星标态未读数：按当前星标列表口径取（全局全部星标不带范围），不能拿订阅未读之和。
   const { data: starredUnreadCountData } = useEntryCount(
-    {
-      ...params,
-      unreadOnly: true,
-      ...(selection.type === "starred" ? { includeMuted: true } : {}),
-    },
-    isActive && selection.type === "starred",
+    starred
+      ? starredAll
+        ? { starredOnly: true, includeMuted: true, unreadOnly: true }
+        : { ...params, unreadOnly: true, includeMuted: true }
+      : params,
+    isActive && starred,
   );
+  // 星标按钮数量徽标：按当前条目列表口径 + starredOnly/includeMuted/unreadOnly=false。
+  const { data: starredBadgeCountData } = useEntryCount(
+    starred
+      ? starredAll
+        ? { starredOnly: true, includeMuted: true, unreadOnly: false }
+        : { ...params, unreadOnly: false, includeMuted: true }
+      : { ...params, starredOnly: true, includeMuted: true, unreadOnly: false },
+    isActive,
+  );
+  const starredBadgeCount = starredBadgeCountData?.count ?? 0;
   const { mutate: markManyAsRead } = useMarkManyAsRead();
 
   // 视频布局（issue #11）：每行几列（自动/2–6），可在「外观 → 按视图设置 → 视频」里调
@@ -233,14 +250,13 @@ export function VideoGrid({
         return feedsMap.get(selection.feedId)?.title || t("entry_list.feed");
       case "folder":
         return foldersMap.get(selection.folderId)?.name || t("entry_list.folder");
-      case "starred":
-        return t("entry_list.starred");
       case "favorites":
         return t("favorites.title");
     }
   }, [selection, feedsMap, foldersMap, t]);
 
   const unreadCount = useMemo(() => {
+    if (starred) return starredUnreadCountData?.count ?? 0;
     if (!unreadCounts) return 0;
     const counts = unreadCounts.counts;
     switch (selection.type) {
@@ -258,8 +274,6 @@ export function VideoGrid({
           selection.folderId,
           contentType,
         );
-      case "starred":
-        return starredUnreadCountData?.count ?? 0;
       case "favorites":
         return 0;
     }
@@ -269,6 +283,7 @@ export function VideoGrid({
     feeds,
     folders,
     contentType,
+    starred,
     starredUnreadCountData,
   ]);
 
@@ -335,10 +350,12 @@ export function VideoGrid({
             feedJumpBackHref ? onBackFromFeedJump : undefined
           }
           unreadCount={unreadCount}
-          unreadOnly={unreadOnly}
+          unreadOnly={starred ? false : unreadOnly}
+          showUnreadToggle={!starred}
           onToggleUnreadOnly={onToggleUnreadOnly}
           onMarkAllRead={onMarkAllRead}
-          starredActive={selection.type === "starred"}
+          starredActive={starred}
+          starredCount={starredBadgeCount}
           onToggleStarred={onToggleStarred}
           scrollToTopScope="video"
           onRefresh={onRefresh}

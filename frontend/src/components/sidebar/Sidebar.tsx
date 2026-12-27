@@ -24,7 +24,6 @@ import {
 } from "@/components/ui/icons";
 import { SidebarHeader } from "./SidebarHeader";
 import { SidebarAccountBar } from "./SidebarAccountBar";
-import { StarredItem } from "./StarredItem";
 import { SidebarUnreadFilterButton } from "./SidebarUnreadFilterButton";
 import { FeedCategory } from "./FeedCategory";
 import { computeFolderUnreadCounts, filterUnreadSubtree } from "./folder-unread";
@@ -57,7 +56,6 @@ import { useFeeds } from "@/hooks/useFeeds";
 import { useFeedMenuActions } from "@/hooks/useFeedMenuActions";
 import {
   useUnreadCounts,
-  useStarredCount,
   useRecommendedCount,
 } from "@/hooks/useEntries";
 import { useFavoriteCount } from "@/hooks/useFavorites";
@@ -118,7 +116,6 @@ interface SidebarProps {
   selection: SelectionType;
   onSelectFeed: (feedId: string) => void;
   onSelectFolder: (folderId: string, contentType?: ListViewType) => void;
-  onSelectStarred: () => void;
   onSelectAll?: (contentType?: ListViewType) => void;
   contentType: ListViewType;
   /** 第二栏当前的「只看未读」档（推荐视图第一栏的参与订阅条数跟它一致）。 */
@@ -182,7 +179,6 @@ function SidebarImpl({
   selection,
   onSelectFeed,
   onSelectFolder,
-  onSelectStarred,
   onSelectAll,
   contentType,
   appearanceSettings,
@@ -1082,7 +1078,6 @@ function SidebarImpl({
     [folders],
   );
 
-  const isStarredSelected = selection.type === "starred";
   const isFeedSelected = (feedId: string) =>
     selection.type === "feed" && selection.feedId === feedId;
   const isFolderSelected = (folderId: string) =>
@@ -1099,8 +1094,6 @@ function SidebarImpl({
     selection.type === "feed" && selection.feedId ? [selection.feedId] : [],
   );
 
-  // 数量角标（用户 11-15）：星标只显示「当前内容类型」下的星标数（不再显示全部）
-  const starredCountView = useStarredCount(contentType).data?.count ?? 0;
   const favoritesCount = useFavoriteCount().data?.total ?? 0;
   const viewCounts = useViewCounts(contentType).data?.counts;
   // 视图可以固定只在某些内容类型下显示（用户 11-5）：没设 = 都显示（老行为）
@@ -1275,16 +1268,6 @@ function SidebarImpl({
             className="absolute inset-0 will-change-[transform,opacity]"
           >
             <SidebarScrollArea scrollKey={animatedContentType} {...dndContainerProps()}>
-              {/* 星标入口：原先只在账户菜单里（那颗已按用户要求去掉），改放侧栏导航顶部 —— Nextflux 也是这个位置。
-                  2026-09-18 收敛：只剩这一行（行尾的「当前视图」开关已删，那一档挪到第二栏列表头的图标按钮），
-                  点进来默认就是「只当前视图」那一档 */}
-              <StarredItem
-                count={starredCountView}
-                isActive={isStarredSelected}
-                onClick={onSelectStarred}
-                mobile={isMobile}
-              />
-
               {/* 保存的筛选视图（设置 → 自动化 里维护；这里只是快捷入口，没有就不显示这一段） */}
               {savedViews.length > 0 && (
                 <div

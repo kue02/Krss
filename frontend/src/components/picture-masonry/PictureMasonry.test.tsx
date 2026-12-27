@@ -117,9 +117,10 @@ vi.mock("@/hooks/useMasonryColumn", () => ({
   useMasonryColumn: vi.fn(() => ({ currentColumn: 2, isReady: true })),
 }));
 
-vi.mock("@/hooks/useSelection", () => ({
-  selectionToParams: vi.fn(() => ({})),
-}));
+vi.mock("@/hooks/useSelection", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/useSelection")>();
+  return { ...actual, selectionToParams: vi.fn(() => ({})) };
+});
 
 vi.mock("@/hooks/useSwipeGesture", () => ({
   useSwipeGesture: vi.fn(),

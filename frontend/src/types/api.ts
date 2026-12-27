@@ -327,10 +327,6 @@ export interface ViewCountsResponse {
   counts: Record<string, number>;
 }
 
-export interface StarredCountResponse {
-  count: number;
-}
-
 export interface MarkAllReadParams {
   feedId?: string;
   folderId?: string;
