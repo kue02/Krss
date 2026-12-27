@@ -789,6 +789,35 @@ describe("MobileEntryPager · 左右手势分区（左 15% 右滑跟手返回 / 
     }
   });
 
+  it("左区快速右拖后立即拖回起点附近：不继承旧正向速度误提交轻扫，松手回弹取消", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { container } = renderPager(["a", "b", "c"], "b");
+      const root = getRoot(container);
+
+      fireTouch(root, "touchstart", 40, 300);
+      // 第一段快速右拖 60px（60px/10ms = 6.0px/ms，正向平滑速度很大）
+      fireTouch(root, "touchmove", 100, 300, 10);
+      expect(mocks.onBackDragOffset).toHaveBeenLastCalledWith(60, 0);
+      // 立刻拖回到 dx=25px（< 1/3 屏宽）：最近一次移动实际向左，不能沿用旧的正向平滑速度
+      fireTouch(root, "touchmove", 65, 300, 10);
+      expect(mocks.onBackDragOffset).toHaveBeenLastCalledWith(25, 0);
+      fireTouch(root, "touchend", 65, 300, 10);
+      expect(mocks.onBack).not.toHaveBeenCalled();
+      expect(mocks.onBackDragOffset).toHaveBeenLastCalledWith(0, 240);
+
+      act(() => {
+        vi.advanceTimersByTime(240);
+      });
+      expect(mocks.onBackDragOffset).toHaveBeenLastCalledWith(null);
+      expect(mocks.onBack).not.toHaveBeenCalled();
+      expect(mocks.selectEntry).not.toHaveBeenCalled();
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
   it("左区跟手返回中 touchcancel / 新弹层：回弹复位、不关闭", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {

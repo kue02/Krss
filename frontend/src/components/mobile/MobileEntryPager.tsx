@@ -64,6 +64,8 @@ interface PagerGesture {
   lastX: number;
   lastAt: number;
   velocity: number;
+  /** 最近一次 move 的瞬时速度（左区返回轻扫判定用，避免拖回时被旧的正向平滑速度误判） */
+  lastMoveVelocity: number;
   /** 起手时确认的手势分区：左 15% 右滑跟手返回，右 85% 做左右切篇 */
   zone: MobileGestureZone;
   startTarget: Element | null;
@@ -548,6 +550,7 @@ export function MobileEntryPager({
         lastX: touch.clientX,
         lastAt: now,
         velocity: 0,
+        lastMoveVelocity: 0,
         startTarget: target,
         mode: "pending",
         dragging: false,
@@ -614,6 +617,7 @@ export function MobileEntryPager({
 
       const dt = Math.max(1, now - g.lastAt);
       const rawVelocity = (touch.clientX - g.lastX) / dt;
+      g.lastMoveVelocity = rawVelocity;
       g.velocity =
         g.velocity === 0 ? rawVelocity : g.velocity * 0.55 + rawVelocity * 0.45;
       g.lastX = touch.clientX;
@@ -673,9 +677,12 @@ export function MobileEntryPager({
       suppressNextClick();
       setGesture(null);
       if (g.mode === "back") {
-        // 约 1/3 屏宽，或短距离快速轻扫，才提交关闭；否则回弹复位、不关闭
+        // 约 1/3 屏宽，或短距离快速轻扫（须是最近一次移动仍向右的瞬时速度），才提交关闭；
+        // 否则回弹复位、不关闭（拖回起点附近即使之前拖得很快也不误判为轻扫）
+        const backVelocity = stalled ? 0 : g.lastMoveVelocity;
         const passedDistance = dx >= width * BACK_COMMIT_RATIO;
-        const flicked = dx >= FLICK_MIN_PX && velocity >= FLICK_MIN_VELOCITY;
+        const flicked =
+          dx >= FLICK_MIN_PX && backVelocity >= FLICK_MIN_VELOCITY;
         if (dx > 0 && (passedDistance || flicked)) {
           commitBack(width);
         } else {
