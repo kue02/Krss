@@ -40,10 +40,18 @@ interface MobileEntryPagerProps {
    */
   active?: boolean;
   /**
-   * 左 15% 手势区：横向滑动（左/右均可）立即触发返回（App 传入 handleMobileBack 关闭详情）。
+   * 左 15% 手势区：右滑跟手拖动返回，超过约 1/3 屏宽或短距离轻扫松手后完成关闭；
+   * 未过阈值回弹复位；左区内向左滑忽略。
    * 右 85% 手势区负责左右滑动切上下篇（左滑上一篇、右滑下一篇），不触发返回。
    */
   onBack?: () => void;
+  /**
+   * 左 15% 跟手返回的视觉回调（App 用它平移整个详情 section，露出下层列表）：
+   * - offset 为详情页向右位移（px，1:1 跟手，范围 0..width）
+   * - `durationMs > 0` 表示用过渡落到该 offset（回弹/提交收尾）；缺省或 0 表示无过渡跟手
+   * - `offset === null` 清除内联 transform/transition
+   */
+  onBackDragOffset?: (offset: number | null, durationMs?: number) => void;
   className?: string;
 }
 
@@ -56,10 +64,10 @@ interface PagerGesture {
   lastX: number;
   lastAt: number;
   velocity: number;
-  /** 起手时确认的手势分区：左 15% 横向滑动直接返回，右 85% 做左右切篇 */
+  /** 起手时确认的手势分区：左 15% 右滑跟手返回，右 85% 做左右切篇 */
   zone: MobileGestureZone;
   startTarget: Element | null;
-  mode: "pending" | "horizontal" | "ignore";
+  mode: "pending" | "horizontal" | "back" | "ignore";
   dragging: boolean;
   lastDx: number;
   /** 起手时已存在的弹层；拖动中途出现新的弹层（菜单 / 对话框 / popover）要取消本次手势 */
@@ -69,10 +77,13 @@ interface PagerGesture {
 const AXIS_LOCK_PX = 8;
 const LONG_PRESS_MS = 450;
 const COMMIT_RATIO = 0.26;
+/** 左 15% 右滑返回：距离阈值约 1/3 屏宽，或短距离快速轻扫 */
+const BACK_COMMIT_RATIO = 1 / 3;
 const FLICK_MIN_PX = 24;
 const FLICK_MIN_VELOCITY = 0.45;
 const STALL_MS = 90;
 const SLIDE_DURATION_MS = 260;
+const BACK_SETTLE_MS = 220;
 const VERTICAL_SWITCH_MS = 280;
 const SNAP_BACK_MS = 240;
 const ANIMATION_FALLBACK_MS = 120;
@@ -157,14 +168,16 @@ function findBlockingOverlay(): Element | null {
  * 保留各自滚动位置。邻页 `inert`、`aria-hidden`、`pointer-events-none`，由
  * `pageActive=false` 门控全部自动副作用。
  *
- * 手势按起手 localX 分区：左 15% 横向意图确认后立即返回（无阻尼/阈值等待）；
- * 右 85% 才做左右切篇（左滑上一篇、右滑下一篇，保留距离/轻扫灵敏度）。
+ * 手势按起手 localX 分区：左 15% 右滑跟手拖动返回（1:1 右移露出下层列表、可取消回弹，
+ * 过约 1/3 屏宽或短轻扫松手才提交；左滑忽略）；右 85% 做左右切篇
+ * （左滑上一篇、右滑下一篇，保留距离/轻扫灵敏度）。
  */
 export function MobileEntryPager({
   entryId,
   renderEntry,
   active = true,
   onBack,
+  onBackDragOffset,
   className,
 }: MobileEntryPagerProps) {
   const queryClient = useQueryClient();
@@ -211,11 +224,19 @@ export function MobileEntryPager({
     nextId,
     noMotion,
     onBack,
+    onBackDragOffset,
   });
   useLayoutEffect(() => {
     pagesRef.current = pages;
     entryIdRef.current = entryId;
-    latestRef.current = { selectEntry, previousId, nextId, noMotion, onBack };
+    latestRef.current = {
+      selectEntry,
+      previousId,
+      nextId,
+      noMotion,
+      onBack,
+      onBackDragOffset,
+    };
   });
 
   const measureWidth = useCallback(() => {
@@ -319,6 +340,8 @@ export function MobileEntryPager({
     gestureRef.current = null;
     const timers = new Set<number>();
     let clickBlocker: ((event: Event) => void) | null = null;
+    let backResetTimerId: number | null = null;
+    let backClosing = false;
 
     const later = (fn: () => void, ms: number) => {
       const id = window.setTimeout(() => {
@@ -358,10 +381,60 @@ export function MobileEntryPager({
       return -(index < 0 ? 0 : index) * width;
     };
 
-    /** 清理根节点可能残留的内联位移/过渡（返回触发、布局重排、卸载时统一复位） */
+    /** 清理根节点可能残留的内联位移/过渡（返回提交、布局重排、卸载时统一复位） */
     const clearRootInlineStyle = () => {
       root.style.transition = "";
       root.style.transform = "";
+    };
+
+    const cancelBackResetTimer = () => {
+      if (backResetTimerId !== null) {
+        clearTimer(backResetTimerId);
+        backResetTimerId = null;
+      }
+    };
+
+    /** 左 15% 跟手返回：清除 App 详情 section 的拖动内联样式 */
+    const resetBackDragVisual = () => {
+      cancelBackResetTimer();
+      latestRef.current.onBackDragOffset?.(null);
+    };
+
+    /** 左 15% 返回未过阈值 / 被取消：240ms 回弹到起点后清理内联样式，不关闭详情 */
+    const settleBackSnap = () => {
+      cancelBackResetTimer();
+      if (latestRef.current.noMotion) {
+        latestRef.current.onBackDragOffset?.(null);
+        return;
+      }
+      latestRef.current.onBackDragOffset?.(0, SNAP_BACK_MS);
+      backResetTimerId = later(() => {
+        backResetTimerId = null;
+        latestRef.current.onBackDragOffset?.(null);
+      }, SNAP_BACK_MS);
+    };
+
+    /** 左 15% 返回过阈值：滑到一屏外（顺滑收尾）后调用 onBack 完成关闭 */
+    const commitBack = (width: number) => {
+      const onBack = latestRef.current.onBack;
+      if (!onBack) {
+        settleBackSnap();
+        return;
+      }
+      cancelBackResetTimer();
+      if (latestRef.current.noMotion) {
+        latestRef.current.onBackDragOffset?.(null);
+        onBack();
+        return;
+      }
+      backClosing = true;
+      latestRef.current.onBackDragOffset?.(width, BACK_SETTLE_MS);
+      backResetTimerId = later(() => {
+        backResetTimerId = null;
+        backClosing = false;
+        latestRef.current.onBackDragOffset?.(null);
+        latestRef.current.onBack?.();
+      }, BACK_SETTLE_MS);
     };
 
     const snapBack = () => {
@@ -430,11 +503,15 @@ export function MobileEntryPager({
     const cancelGesture = () => {
       const g = gesture;
       setGesture(null);
-      if (g?.mode === "horizontal" && g.dragging) snapBack();
+      if (g?.mode === "back" && g.dragging) {
+        settleBackSnap();
+      } else if (g?.mode === "horizontal" && g.dragging) {
+        snapBack();
+      }
     };
 
     const onTouchStart = (event: TouchEvent) => {
-      if (animatingRef.current) {
+      if (animatingRef.current || backClosing) {
         setGesture(null);
         return;
       }
@@ -454,6 +531,10 @@ export function MobileEntryPager({
       }
       const touch = event.touches[0];
       if (!touch) return;
+      // 上一次回弹尚未收尾时重新起手：立即落回原位，避免残留偏移干扰新手势
+      if (backResetTimerId !== null) {
+        resetBackDragVisual();
+      }
       const now = performance.now();
       const zone = getMobileGestureZoneAt(
         touch.clientX,
@@ -517,20 +598,18 @@ export function MobileEntryPager({
           return;
         }
         if (g.zone === "back") {
-          // 左 15% 区：横向意图确认后（左右滑均可）立即触发一次返回，本手势此后忽略
-          g.mode = "ignore";
-          const onBack = latestRef.current.onBack;
-          if (!onBack) return;
-          if (event.cancelable) event.preventDefault();
-          suppressNextClick();
-          clearRootInlineStyle();
-          onBack();
-          return;
+          // 左 15% 区：系统语义只响应右滑返回；左滑忽略，未传 onBack 也忽略
+          if (dx <= 0 || !latestRef.current.onBack) {
+            g.mode = "ignore";
+            return;
+          }
+          g.mode = "back";
+        } else {
+          g.mode = "horizontal";
         }
-        g.mode = "horizontal";
       }
 
-      if (g.mode !== "horizontal") return;
+      if (g.mode !== "horizontal" && g.mode !== "back") return;
       if (event.cancelable) event.preventDefault();
 
       const dt = Math.max(1, now - g.lastAt);
@@ -542,6 +621,14 @@ export function MobileEntryPager({
       g.lastDx = dx;
 
       const width = measureWidth();
+      if (g.mode === "back") {
+        // 跟手返回：详情页 1:1 随手指右移（最多一屏宽），拖回起点附近归 0 可取消
+        const offset = Math.max(0, Math.min(width, dx));
+        g.dragging = true;
+        latestRef.current.onBackDragOffset?.(offset, 0);
+        return;
+      }
+
       // 新方向语义：左滑 = 上一篇，右滑 = 下一篇
       const direction: SwipeDirection = dx < 0 ? "previous" : "next";
       const hasNeighbor =
@@ -571,7 +658,10 @@ export function MobileEntryPager({
         cancelGesture();
         return;
       }
-      if (g.mode !== "horizontal" || !g.dragging) {
+      if (
+        (g.mode !== "horizontal" && g.mode !== "back") ||
+        !g.dragging
+      ) {
         setGesture(null);
         return;
       }
@@ -582,6 +672,17 @@ export function MobileEntryPager({
       const width = measureWidth();
       suppressNextClick();
       setGesture(null);
+      if (g.mode === "back") {
+        // 约 1/3 屏宽，或短距离快速轻扫，才提交关闭；否则回弹复位、不关闭
+        const passedDistance = dx >= width * BACK_COMMIT_RATIO;
+        const flicked = dx >= FLICK_MIN_PX && velocity >= FLICK_MIN_VELOCITY;
+        if (dx > 0 && (passedDistance || flicked)) {
+          commitBack(width);
+        } else {
+          settleBackSnap();
+        }
+        return;
+      }
       const direction: SwipeDirection = dx < 0 ? "previous" : "next";
       const targetId =
         direction === "next"
@@ -611,6 +712,9 @@ export function MobileEntryPager({
     return () => {
       gesture = null;
       gestureRef.current = null;
+      backClosing = false;
+      // 卸载 / 重挂时清掉 App 详情 section 的跟手 inline transform
+      resetBackDragVisual();
       for (const id of timers) window.clearTimeout(id);
       timers.clear();
       clearRootInlineStyle();

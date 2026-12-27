@@ -781,18 +781,49 @@ function AuthenticatedApp() {
     [selectedEntryId],
   );
 
+  const mobileDetailSectionRef = useRef<HTMLElement | null>(null);
+  /** 清理自定义左滑返回加在详情 section 上的跟手 inline 样式 */
+  const resetMobileSwipeBackVisual = useCallback(() => {
+    const section = mobileDetailSectionRef.current;
+    if (!section) return;
+    section.style.transition = "";
+    section.style.transform = "";
+    section.style.willChange = "";
+  }, []);
+
   // 应用内返回按钮：标记为「滑出」再走 showList（客户端导航，保留滑出动画）。
   const handleMobileBack = useCallback(() => {
+    resetMobileSwipeBackVisual();
     closeIntentRef.current = "slide";
     showList();
-  }, [showList]);
+  }, [showList, resetMobileSwipeBackVisual]);
 
-  // 自定义左 15% 滑动返回：对齐系统返回 / 浏览器后退的瞬时关闭（不再播 300ms 滑出），
+  // 左 15% 区右滑跟手返回：由 pager 驱动详情 section 的 translateX，露出下方的列表页。
+  const handleMobileSwipeBackDragOffset = useCallback(
+    (offset: number | null, durationMs = 0) => {
+      const section = mobileDetailSectionRef.current;
+      if (!section) return;
+      if (offset === null) {
+        resetMobileSwipeBackVisual();
+        return;
+      }
+      section.style.willChange = "transform";
+      section.style.transition =
+        durationMs > 0
+          ? `transform ${durationMs}ms cubic-bezier(0.22, 0.61, 0.36, 1)`
+          : "none";
+      section.style.transform = `translate3d(${offset}px, 0, 0)`;
+    },
+    [resetMobileSwipeBackVisual],
+  );
+
+  // 自定义左 15% 滑动返回：对齐系统返回 / 浏览器后退的瞬时关闭（不播 App 的 300ms 滑出），
   // 避免和主树原生返回观感不一致；顶部返回箭头仍走 handleMobileBack 保留滑出动画。
   const handleMobileSwipeBack = useCallback(() => {
+    resetMobileSwipeBackVisual();
     closeIntentRef.current = "instant";
     showList();
-  }, [showList]);
+  }, [showList, resetMobileSwipeBackVisual]);
 
   // 用 ref 记住上一次的 mobileView，判断「这一帧是不是正在关闭」。
   // 用 useLayoutEffect 在绘制前回写，避免快速 open→close 时读到旧值而误判。
@@ -856,6 +887,7 @@ function AuthenticatedApp() {
         entryId={retainedDetailEntryId}
         active={mobileView === "detail"}
         onBack={handleMobileSwipeBack}
+        onBackDragOffset={handleMobileSwipeBackDragOffset}
         renderEntry={(id, { pageActive, arrivedBySwitch }) => (
           <Suspense fallback={<EntryContentFallback />}>
             <LazyEntryContent
@@ -1363,6 +1395,7 @@ function AuthenticatedApp() {
               超高 section 的底边，沉到 home indicator 之下（桌面 F12 display-mode:browser 用 dvh
               所以正常）。用 100dvh 让包含块等于可视底，两者都回到安全区之上。 */}
           <section
+            ref={mobileDetailSectionRef}
             className={cn(
               "mobile-detail-page fixed inset-0 z-30 h-[100dvh] overflow-hidden bg-background",
               isDetailInstantClose || mobileDetailNoMotion
