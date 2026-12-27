@@ -15,6 +15,10 @@ import type { RefreshStatus } from "@/api";
 import { InfoHint } from "@/components/settings/settings-primitives";
 import { RefreshTooltip } from "./RefreshTooltip";
 import {
+  EntryViewOptions,
+  type EntryViewOptionsView,
+} from "./EntryViewOptions";
+import {
   BackIcon,
   CircleOutlineIcon,
   CircleFilledIcon,
@@ -257,6 +261,33 @@ export function EntryListHeader({
   const currentVideoIdx = Math.max(0, videoOrder.indexOf(videoLayout ?? "grid"));
   const nextVideoLayoutKey: "grid" | "list" =
     videoOrder[(currentVideoIdx + 1) % videoOrder.length] ?? "list";
+
+  /*
+   * 桌面标题行的「查看选项」复合按钮：四组旧循环圆钮合并成一个入口。
+   * 哪一组旧按钮本该渲染，就把哪一组的视图 / 当前档 / 可见档位顺序交给新组件；
+   * 移动端「更多」面板里的布局项与 onToggle* props 原样保留不动。
+   */
+  const viewOptions: {
+    view: EntryViewOptionsView;
+    current: string;
+    order: readonly string[];
+  } | null = showArticleToggle
+    ? { view: "article", current: articleLayout ?? "list", order: articleOrder }
+    : showNotificationToggle
+      ? {
+          view: "notification",
+          current: notificationLayout ?? "timeline",
+          order: notificationOrder,
+        }
+      : showPictureToggle
+        ? {
+            view: "picture",
+            current: pictureLayout ?? "grid",
+            order: pictureOrder,
+          }
+        : showVideoToggle
+          ? { view: "video", current: videoLayout ?? "grid", order: videoOrder }
+          : null;
 
   /*
    * 已读按钮：左键动作由设置 markReadAction 决定（默认 all=全部已读）；
@@ -641,88 +672,14 @@ export function EntryListHeader({
             </span>
           ) : null}
         </div>
-        {/* 28-1 / 28-6（用户：「把它放在右侧，右侧就是文字的右侧…不是右侧三个按钮的位置」）：
-            展示方式切换按钮，紧跟在标题文字右边；图标表达「点下去会变成什么」。
-            文章视图两档循环；图片视图三档循环（瀑布流 → 网格 → 悬停大图）。 */}
-        {showArticleToggle && (
-          <button
-            type="button"
-            onClick={onToggleArticleLayout}
-            aria-label={t(`appearance_view.article_layout_${nextArticleLayoutKey}`)}
-            {...{
-              title: t(`appearance_view.article_layout_${nextArticleLayoutKey}`),
-            }}
-            className="flex size-8 shrink-0 items-center justify-center rounded-full transition-colors duration-200 hover:bg-item-hover active:scale-95"
-          >
-            {articleLayout === "rows" ? (
-              /* 缩略图列表档 */
-              <FileTextIcon className="size-4" />
-            ) : articleLayout === "inoreader" ? (
-              /* Inoreader 列表档（静态行） */
-              <AlignJustify className="size-4" />
-            ) : (
-              /* 传统三栏 */
-              <LayoutList className="size-4" />
-            )}
-          </button>
-        )}
-        {showNotificationToggle && (
-          <button
-            type="button"
-            onClick={onToggleNotificationLayout}
-            aria-label={t(
-              `appearance_view.notification_layout_${nextNotificationLayoutKey}`,
-            )}
-            {...{
-              title: t(
-                `appearance_view.notification_layout_${nextNotificationLayoutKey}`,
-              ),
-            }}
-            className="flex size-8 shrink-0 items-center justify-center rounded-full transition-colors duration-200 hover:bg-item-hover active:scale-95"
-          >
-            {notificationLayout === "cards" ? (
-              <LayoutGrid className="size-4" />
-            ) : (
-              <LayoutList className="size-4" />
-            )}
-          </button>
-        )}
-        {showPictureToggle && (
-          /* 28-7：图片视图档位循环 —— 网格 ⇄ 悬停大图。
-             图标画当前档，提示文案说「点下去会变成什么」。 */
-          <button
-            type="button"
-            onClick={onTogglePictureLayout}
-            aria-label={t(`appearance_view.picture_layout_${nextPictureLayoutKey}`)}
-            {...{
-              title: t(`appearance_view.picture_layout_${nextPictureLayoutKey}`),
-            }}
-            className="flex size-8 shrink-0 items-center justify-center rounded-full transition-colors duration-200 hover:bg-item-hover active:scale-95"
-          >
-            {pictureLayout === "hover" ? (
-              <Images className="size-4" />
-            ) : (
-              <LayoutGrid className="size-4" />
-            )}
-          </button>
-        )}
-        {showVideoToggle && (
-          /* 视频视图：网格 ⇄ 横向列表。图标画当前档，提示文案说「点下去会变成什么」。 */
-          <button
-            type="button"
-            onClick={onToggleVideoLayout}
-            aria-label={t(`appearance_view.video_layout_${nextVideoLayoutKey}`)}
-            {...{
-              title: t(`appearance_view.video_layout_${nextVideoLayoutKey}`),
-            }}
-            className="flex size-8 shrink-0 items-center justify-center rounded-full transition-colors duration-200 hover:bg-item-hover active:scale-95"
-          >
-            {videoLayout === "list" ? (
-              <LayoutList className="size-4" />
-            ) : (
-              <LayoutGrid className="size-4" />
-            )}
-          </button>
+        {/* 桌面标题行的「查看选项」复合按钮：密度档位 + 打开文章（文章视图）+ 外观深链。
+            旧四档循环圆钮已并入此入口；移动端布局项仍在「更多」面板里。 */}
+        {viewOptions && (
+          <EntryViewOptions
+            view={viewOptions.view}
+            current={viewOptions.current}
+            order={viewOptions.order}
+          />
         )}
       </div>
 

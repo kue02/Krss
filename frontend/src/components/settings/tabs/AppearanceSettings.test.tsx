@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen, within } from "@testing-lib
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppearanceViewOrder } from "./useAppearanceViewOrder";
 import type { AppearanceViewType } from "@/types/settings";
+import { useSettingsModalStore } from "@/stores/settings-modal-store";
 
 const setFetchReadableForView = vi.fn();
 const setExpandLongForView = vi.fn();
@@ -1431,4 +1432,32 @@ describe("AppearanceSettings 设置页精简第二批", () => {
     expect(screen.queryByText("appearance_shape.icon_radius")).toBeNull();
   });
 
+});
+
+describe("AppearanceSettings 外观深链（条目栏查看选项直达）", () => {
+  beforeEach(() => {
+    useSettingsModalStore.setState({
+      open: false,
+      initialTab: null,
+      appearanceRequest: null,
+    });
+  });
+
+  it("挂载时消费 appearanceRequest：落到 views 子标签并定位指定视图面板，请求一次性清空", () => {
+    useSettingsModalStore.getState().openAppearance("notification");
+    render(<AppearanceSettings />);
+
+    expect(
+      screen.getByTestId("appearance-view-panel-notification"),
+    ).toBeTruthy();
+    // 一次性消费：读完即清空，下次手动打开设置不会再跳走
+    expect(useSettingsModalStore.getState().appearanceRequest).toBeNull();
+  });
+
+  it("无深链请求时停留在默认子标签，不渲染视图面板", () => {
+    render(<AppearanceSettings />);
+    expect(
+      screen.queryByTestId("appearance-view-panel-notification"),
+    ).toBeNull();
+  });
 });

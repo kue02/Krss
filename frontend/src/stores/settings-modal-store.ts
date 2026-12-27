@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { SettingsTabDeepLink } from "@/components/settings/SettingsModal";
+import type { ListViewType } from "@/types/api";
 
 /**
  * 设置弹窗的开关。
@@ -9,8 +10,8 @@ import type { SettingsTabDeepLink } from "@/components/settings/SettingsModal";
  *
  * `initialTab` 是「打开时落在哪一页」的一次性指令（`openWithTab` 设置、打开时
  * 由 `consumeInitialTab` 读取并清空，否则下次手动打开设置还会跳到那一页）。
- * 注意：当前**没有生产调用方** —— 版本更新提示点「查看更新内容」只开详情弹窗、
- * 不进设置页；这个入口留着给以后「从别处直达某个设置页」用。
+ * `appearanceRequest` 是外观页内部的二级深链（落到「视图」子标签 + 指定视图面板），
+ * 由 `AppearanceSettings` 挂载时 `consumeAppearanceRequest` 消费并清空。
  */
 interface SettingsModalStore {
   open: boolean;
@@ -19,6 +20,11 @@ interface SettingsModalStore {
   initialTab: SettingsTabDeepLink | null;
   openWithTab: (tab: SettingsTabDeepLink) => void;
   consumeInitialTab: () => SettingsTabDeepLink | null;
+  /** 外观页二级深链：要定位到的视图面板（`null` = 不指定，留在默认 article） */
+  appearanceRequest: ListViewType | null;
+  /** 打开设置并直达「外观 → 视图」，可选附带要定位的视图面板 */
+  openAppearance: (view?: ListViewType) => void;
+  consumeAppearanceRequest: () => ListViewType | null;
 }
 
 export const useSettingsModalStore = create<SettingsModalStore>((set, get) => ({
@@ -31,6 +37,18 @@ export const useSettingsModalStore = create<SettingsModalStore>((set, get) => ({
     const { initialTab } = get();
     if (initialTab !== null) set({ initialTab: null });
     return initialTab;
+  },
+  appearanceRequest: null,
+  openAppearance: (view) =>
+    set({
+      open: true,
+      initialTab: "appearance",
+      appearanceRequest: view ?? null,
+    }),
+  consumeAppearanceRequest: () => {
+    const { appearanceRequest } = get();
+    if (appearanceRequest !== null) set({ appearanceRequest: null });
+    return appearanceRequest;
   },
 }));
 
