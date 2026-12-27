@@ -369,7 +369,7 @@ function ViewOptionCard({
       </span>
       <span
         className={cn(
-          "text-xs leading-none",
+          "text-center text-xs leading-4",
           active ? "font-semibold text-primary" : "text-muted-foreground",
         )}
       >
