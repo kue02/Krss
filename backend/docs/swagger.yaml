@@ -1152,6 +1152,15 @@ definitions:
         type: string
       folderId:
         type: string
+      mutedOnly:
+        type: boolean
+      starredOnly:
+        type: boolean
+      viewId:
+        description: |-
+          保存筛选视图 / 已静音 / 星标视图的「全部标为已读」必须与列表同口径，
+          否则星标视图会把整个内容类型都标已读（审查 P1-1 / P2-5）。
+        type: string
     type: object
   internal_handler.mcpFeedConfigReq:
     properties:
@@ -1912,6 +1921,11 @@ definitions:
         type: boolean
       summary:
         type: string
+    type: object
+  internal_handler.syncSourceSyncResponse:
+    properties:
+      started:
+        type: boolean
     type: object
   internal_handler.transcriptCancelTranslationRequest:
     properties:
@@ -3206,6 +3220,33 @@ definitions:
         type: object
       version:
         type: integer
+    type: object
+  krss_backend_internal_service.SyncSourceStatus:
+    properties:
+      configured:
+        type: boolean
+      enabled:
+        type: boolean
+      label:
+        type: string
+      lastAttemptAt:
+        type: string
+      lastError:
+        type: string
+      lastSyncAt:
+        type: string
+      lastWarning:
+        type: string
+      pendingChanges:
+        type: integer
+      pluginId:
+        type: string
+      providerId:
+        type: string
+      reason:
+        type: string
+      syncing:
+        type: boolean
     type: object
   krss_backend_internal_service.TranscriptGenerationRequest:
     properties:
@@ -6380,6 +6421,38 @@ paths:
       summary: Proxy external image
       tags:
       - proxy
+  /api/sync-source/status:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/krss_backend_internal_service.SyncSourceStatus'
+      summary: 同步源状态（当前选中插件、启用/授权、同步中、最近同步时间与错误、待回写变更数）
+      tags:
+      - sync-source
+  /api/sync-source/sync:
+    post:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.syncSourceSyncResponse'
+        "400":
+          description: 未配置同步源
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "409":
+          description: 同步源插件未启用 / 未授权 sync.source / 未注册 sync.source 能力
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: 立即同步（异步触发一轮同步源拉取；已在跑时 started=false）
+      tags:
+      - sync-source
   /api/update/apply:
     post:
       consumes:
@@ -6788,7 +6861,9 @@ paths:
         name: folderId
         type: integer
       - description: Filter by content type (article, picture, video, notification,
-          social, podcast)
+          social, podcast, recommended). recommended + starredOnly=true returns plain
+          starred entries across all content types (used by the starred view opened
+          from recommended).
         in: query
         name: contentType
         type: string
@@ -7196,7 +7271,9 @@ paths:
         in: query
         name: viewId
         type: integer
-      - description: Content type
+      - description: Content type (article, picture, video, notification, social,
+          podcast, recommended); recommended + starredOnly=true counts plain starred
+          entries across all content types
         in: query
         name: contentType
         type: string
@@ -7247,8 +7324,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: Mark all entries as read, optionally filtered by feed, folder,
-        or content type
+      description: Mark matching unread entries as read. Plain requests filter by
+        feed, folder or content type; starredOnly, mutedOnly or viewId mark only the
+        entries in that list scope (starred view includes muted starred entries; saved
+        filter views resolve through the same view conditions as the list).
       parameters:
       - description: Filter criteria
         in: body

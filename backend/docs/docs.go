@@ -2979,6 +2979,56 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/sync-source/status": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sync-source"
+                ],
+                "summary": "同步源状态（当前选中插件、启用/授权、同步中、最近同步时间与错误、待回写变更数）",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/krss_backend_internal_service.SyncSourceStatus"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/sync-source/sync": {
+            "post": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sync-source"
+                ],
+                "summary": "立即同步（异步触发一轮同步源拉取；已在跑时 started=false）",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.syncSourceSyncResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "未配置同步源",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "同步源插件未启用 / 未授权 sync.source / 未注册 sync.source 能力",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/update/apply": {
             "post": {
                 "description": "开始安装当前通道的最新版本（只允许比当前更新，不提供降级）：下载 → 校验 → 解包 → 自检 → 备份 → 切换 → 重启。异步执行，进度查 GET /api/update/status。\n请求体 useProxy=true 时强制通过设置里已启用的全局代理完成 manifest 拉取与更新包下载（绕开智能档直连判定）；未启用代理返回 409 update blocked: proxy_unavailable。\n非容器托管模式返回 409 update not managed；已有更新进行中返回 409；已是最新或目标更旧返回 409 up_to_date；被 schema/资产拦截返回 409 原因码。",
@@ -3588,7 +3638,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filter by content type (article, picture, video, notification, social, podcast)",
+                        "description": "Filter by content type (article, picture, video, notification, social, podcast, recommended). recommended + starredOnly=true returns plain starred entries across all content types (used by the starred view opened from recommended).",
                         "name": "contentType",
                         "in": "query"
                     },
@@ -3708,7 +3758,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Content type",
+                        "description": "Content type (article, picture, video, notification, social, podcast, recommended); recommended + starredOnly=true counts plain starred entries across all content types",
                         "name": "contentType",
                         "in": "query"
                     },
@@ -3773,7 +3823,7 @@ const docTemplate = `{
         },
         "/entries/mark-read": {
             "post": {
-                "description": "Mark all entries as read, optionally filtered by feed, folder, or content type",
+                "description": "Mark matching unread entries as read. Plain requests filter by feed, folder or content type; starredOnly, mutedOnly or viewId mark only the entries in that list scope (starred view includes muted starred entries; saved filter views resolve through the same view conditions as the list).",
                 "consumes": [
                     "application/json"
                 ],
@@ -9208,6 +9258,16 @@ const docTemplate = `{
                 },
                 "folderId": {
                     "type": "string"
+                },
+                "mutedOnly": {
+                    "type": "boolean"
+                },
+                "starredOnly": {
+                    "type": "boolean"
+                },
+                "viewId": {
+                    "description": "保存筛选视图 / 已静音 / 星标视图的「全部标为已读」必须与列表同口径，\n否则星标视图会把整个内容类型都标已读（审查 P1-1 / P2-5）。",
+                    "type": "string"
                 }
             }
         },
@@ -10335,6 +10395,14 @@ const docTemplate = `{
                 },
                 "summary": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_handler.syncSourceSyncResponse": {
+            "type": "object",
+            "properties": {
+                "started": {
+                    "type": "boolean"
                 }
             }
         },
@@ -12251,6 +12319,47 @@ const docTemplate = `{
                 },
                 "version": {
                     "type": "integer"
+                }
+            }
+        },
+        "krss_backend_internal_service.SyncSourceStatus": {
+            "type": "object",
+            "properties": {
+                "configured": {
+                    "type": "boolean"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "lastAttemptAt": {
+                    "type": "string"
+                },
+                "lastError": {
+                    "type": "string"
+                },
+                "lastSyncAt": {
+                    "type": "string"
+                },
+                "lastWarning": {
+                    "type": "string"
+                },
+                "pendingChanges": {
+                    "type": "integer"
+                },
+                "pluginId": {
+                    "type": "string"
+                },
+                "providerId": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "syncing": {
+                    "type": "boolean"
                 }
             }
         },

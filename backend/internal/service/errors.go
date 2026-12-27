@@ -39,6 +39,9 @@ var (
 
 // PluginModuleError plugin 模块（55 批）。
 var (
+	// ErrPluginFeedManaged 同步源插件托管的订阅（source_type='plugin'）是只读的：
+	// 删除订阅 / 改 URL / 删除含它的文件夹一律拒绝（请在同步源中管理）。
+	ErrPluginFeedManaged       = errors.New("同步源订阅请在同步源中管理")
 	ErrPluginNotFound          = errors.New("plugin not found")
 	ErrPluginDisabled          = errors.New("plugin disabled")
 	ErrPluginActionNotTestable = errors.New("plugin action not testable")

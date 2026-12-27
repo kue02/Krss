@@ -123,7 +123,7 @@ func boolPtr(value bool) *bool { return &value }
 // 防止以后加词只加常量、漏了人话说明（多词 / 缺说明 / 空串都失败）。
 func TestPermissionTable_词与说明一一对应(t *testing.T) {
 	words := plugin.PermissionWords()
-	require.Len(t, words, 10, "词表数量与既有契约一致；新增词需同步补中英说明")
+	require.Len(t, words, 11, "词表数量与既有契约一致；新增词需同步补中英说明")
 
 	zh := plugin.PermissionDescriptions("zh")
 	en := plugin.PermissionDescriptions("en")
@@ -166,6 +166,26 @@ func TestRun_声明过的能力词可以登记(t *testing.T) {
 	p.capKey = plugin.PermissionThemeWrite
 	report := conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
 	require.True(t, report.OK(), "%s", report.Error())
+}
+
+func TestRun_syncSource能力词与权限词同名可登记(t *testing.T) {
+	p := goodFixture()
+	p.meta.Permissions = append(p.meta.Permissions, plugin.PermissionSyncSource)
+	p.capKey = plugin.CapabilityKeySyncSource
+	report := conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+	require.True(t, report.OK(), "%s", report.Error())
+	require.Equal(t, "sync.source", plugin.CapabilityKeySyncSource)
+	require.True(t, plugin.IsValidPermission(plugin.PermissionSyncSource))
+	require.NotEmpty(t, plugin.PermissionDescription(plugin.PermissionSyncSource).Zh)
+	require.NotEmpty(t, plugin.PermissionDescription(plugin.PermissionSyncSource).En)
+}
+
+func TestRun_登记syncSource能力但未声明权限失败(t *testing.T) {
+	p := goodFixture()
+	p.capKey = plugin.CapabilityKeySyncSource
+	report := conformance.Run(context.Background(), p, conformance.Options{Areas: goodAreas(), I18n: goodI18n()})
+	require.False(t, report.OK())
+	require.Contains(t, report.Error(), "Meta.Permissions 没声明")
 }
 
 func TestRun_登记了没声明的能力词要报(t *testing.T) {

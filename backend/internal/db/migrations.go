@@ -1386,6 +1386,76 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("migrate favorite cookie accounts: %w", err)
 	}
 
+	// Migration 81: 同步源通用设施（sync.source，插件化 Miniflux 地基）。
+	// 四张表：游标/状态、远端 feed ↔ 本地 feed 映射、远端 entry ↔ 本地 entry 映射、用户状态回写 outbox。
+	// 映射表对 feeds/entries 声明 ON DELETE CASCADE：删除订阅 / 清理条目缓存时映射与 outbox 自动联动清理，
+	// 不留悬挂行。全部 CREATE TABLE IF NOT EXISTS，幂等。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS plugin_sync_state (
+			plugin_id       TEXT PRIMARY KEY,
+			cursor          TEXT NOT NULL DEFAULT '',
+			last_sync_at    TEXT NOT NULL DEFAULT '',
+			last_attempt_at TEXT NOT NULL DEFAULT '',
+			last_error      TEXT NOT NULL DEFAULT '',
+			last_warning    TEXT NOT NULL DEFAULT '',
+			updated_at      TEXT NOT NULL DEFAULT ''
+		)
+	`); err != nil {
+		return fmt.Errorf("create plugin_sync_state table: %w", err)
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS plugin_sync_feeds (
+			plugin_id       TEXT NOT NULL,
+			remote_feed_key TEXT NOT NULL,
+			feed_id         INTEGER NOT NULL,
+			created_at      TEXT NOT NULL,
+			PRIMARY KEY (plugin_id, remote_feed_key),
+			UNIQUE (feed_id),
+			FOREIGN KEY (feed_id) REFERENCES feeds(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create plugin_sync_feeds table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_plugin_sync_feeds_plugin ON plugin_sync_feeds(plugin_id)`); err != nil {
+		return fmt.Errorf("create plugin_sync_feeds index: %w", err)
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS plugin_sync_entries (
+			plugin_id        TEXT NOT NULL,
+			remote_entry_key TEXT NOT NULL,
+			entry_id         INTEGER NOT NULL,
+			feed_id          INTEGER NOT NULL,
+			created_at       TEXT NOT NULL,
+			PRIMARY KEY (plugin_id, remote_entry_key),
+			UNIQUE (entry_id),
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE,
+			FOREIGN KEY (feed_id) REFERENCES feeds(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create plugin_sync_entries table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_plugin_sync_entries_plugin_feed ON plugin_sync_entries(plugin_id, feed_id)`); err != nil {
+		return fmt.Errorf("create plugin_sync_entries index: %w", err)
+	}
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS plugin_sync_outbox (
+			plugin_id  TEXT NOT NULL,
+			entry_id   INTEGER NOT NULL,
+			action     TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			attempts   INTEGER NOT NULL DEFAULT 0,
+			last_error TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (plugin_id, entry_id),
+			FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+		)
+	`); err != nil {
+		return fmt.Errorf("create plugin_sync_outbox table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_plugin_sync_outbox_plugin ON plugin_sync_outbox(plugin_id)`); err != nil {
+		return fmt.Errorf("create plugin_sync_outbox index: %w", err)
+	}
+
 	return nil
 }
 

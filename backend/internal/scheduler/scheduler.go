@@ -42,6 +42,8 @@ func RoundDelay(base time.Duration, jitter JitterFunc) time.Duration {
 
 type Scheduler struct {
 	refreshService service.RefreshService
+	// syncSource 同步源服务（可选）：每轮定时刷新 tick 之后触发一轮同步源同步。
+	syncSource service.SyncSourceRunner
 	// getInterval 每轮重新读一次间隔（用户 11-20：拉取频率可配置，改完下一轮生效、不用重启）
 	getInterval func() time.Duration
 	// jitterFn 轮级抖动函数（默认真随机；测试可注入返回 0 以消除时间不确定性）。
@@ -70,6 +72,11 @@ func New(refreshService service.RefreshService, getInterval func() time.Duration
 // SetJitter 注入轮级抖动函数（测试可设成返回 0，避免时间断言抖动）。
 func (s *Scheduler) SetJitter(jitter JitterFunc) {
 	s.jitterFn = jitter
+}
+
+// SetSyncSource 注入同步源服务（main.go 装配；测试可传假实现）。
+func (s *Scheduler) SetSyncSource(sync service.SyncSourceRunner) {
+	s.syncSource = sync
 }
 
 // interval 当前应该用的间隔（<=0 一律当没配置，回兜底）。
@@ -150,4 +157,11 @@ func (s *Scheduler) refresh() {
 		logger.Error("scheduled refresh failed", "module", "scheduler", "action", "refresh", "resource", "feed", "result", "failed", "error", err)
 	}
 	logger.Info("scheduled feed refresh completed", "module", "scheduler", "action", "refresh", "resource", "feed", "result", "ok")
+	// 同步源同步：全局刷新内部也会触发一次（自动路径带去重窗口，这里是幂等的兜底 tick；
+	// 刷新在同步源路径之前就失败时，这里仍能把这一轮同步补上）。
+	if s.syncSource != nil && ctx.Err() == nil {
+		if _, err := s.syncSource.SyncIfConfigured(ctx); err != nil {
+			logger.Warn("scheduled sync source sync failed", "module", "scheduler", "action", "sync", "resource", "plugin_sync", "result", "failed", "error", err)
+		}
+	}
 }
