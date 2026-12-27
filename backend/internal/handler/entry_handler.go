@@ -832,8 +832,8 @@ func (h *EntryHandler) RescoreQuality(c echo.Context) error {
 	return c.JSON(http.StatusAccepted, map[string]string{"status": "accepted"})
 }
 
-// OriginalSite 返回一份可由 Krss 同源托管的原站 HTML（仅插件接管的站点，如微信公众号）。
-// 微信会发 X-Frame-Options / CSP 拒绝被内嵌，这里由后端抓取并清洗后回给 iframe。
+// OriginalSite 返回一份可由 Krss 同源托管的原站 HTML（仅插件声明接管的站点）。
+// 被接管的站点通常发 X-Frame-Options / CSP 拒绝内嵌，这里由后端抓取、交给命中插件渲染后回给 iframe。
 // @Summary Original site proxy
 // @Description Render original site HTML for iframe embedding (plugin-backed hosts only)
 // @Tags entries

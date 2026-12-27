@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 interface OriginalSiteViewProps {
   url: string;
-  /** iframe 实际加载的地址；公众号等禁止内嵌的站点走后端插件代理。缺省等于 url。 */
+  /** iframe 实际加载的地址；需同源接管的站点由插件走后端代理。缺省等于 url。 */
   frameSrc?: string | null;
   /** 宿主顶栏是 absolute 覆盖时才需要让出 48px；视频详情顶栏在文档流里，传 false。 */
   reserveHeaderSpace?: boolean;
