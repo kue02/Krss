@@ -7,7 +7,7 @@
 # 设计要点：
 # - 只推 update-feed 分支，不碰 main；commit message 带 [skip ci]，不触发其他 workflow。
 # - 并发推送冲突：push 被拒（non-fast-forward）后重新 fetch、对齐远端树、重放本地 JSON 再推，最多 3 次。
-# - 认证走 http.extraHeader，token 不落 remote URL / 不进 git 历史。
+# - 认证走 http.extraHeader（Basic x-access-token，兼容 Actions GITHUB_TOKEN），token 不落 remote URL / 不进 git 历史。
 set -euo pipefail
 
 channel="${1:?channel required}"
@@ -35,7 +35,7 @@ cd "$work_dir"
 git init -q
 git config user.name "krss-bot"
 git config user.email "bot@krss.local"
-git config http.extraHeader "Authorization: Bearer $token"
+git config http.extraHeader "Authorization: basic $(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')"
 git remote add origin "$github_server/$repo.git"
 
 branch="update-feed"
