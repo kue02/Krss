@@ -36,9 +36,10 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh" } }),
 }));
 
-vi.mock("@/hooks/useSelection", () => ({
-  selectionToParams: () => ({}),
-}));
+vi.mock("@/hooks/useSelection", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/useSelection")>();
+  return { ...actual, selectionToParams: () => ({}) };
+});
 
 vi.mock("@/hooks/useEntries", () => ({
   useEntryCount: vi.fn(() => ({ data: undefined })),

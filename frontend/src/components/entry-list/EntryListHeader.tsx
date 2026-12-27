@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ToggleButton } from "@heroui/react";
+import { Badge, ToggleButton } from "@heroui/react";
 import {
   AlignJustify,
   Filter,
@@ -102,6 +102,10 @@ interface EntryListHeaderProps {
    * 不传则不渲染（其它复用本组件的视图不受影响）。
    */
   onToggleStarred?: () => void;
+  /**
+   * 星标按钮上的数量徽标：按当前条目列表口径算出的星标数（0 不显示，>99 显示 99+）。
+   */
+  starredCount?: number;
   isRefreshing?: boolean;
   /** 本次刷新待刷新的源总数 */
   refreshTotal?: number;
@@ -188,6 +192,7 @@ export function EntryListHeader({
   onToggleStarredViewOnly,
   starredActive = false,
   onToggleStarred,
+  starredCount = 0,
   isRefreshing = false,
   refreshTotal = 0,
   refreshCompleted = 0,
@@ -291,6 +296,9 @@ export function EntryListHeader({
       {markReadCountText}
     </span>
   );
+  /* 星标数量徽标：0 不显示，>99 截断成 99+（与旧侧栏角标口径一致） */
+  const showStarredBadge = starredCount > 0;
+  const starredBadgeLabel = starredCount > 99 ? "99+" : String(starredCount);
 
   if (isMobile) {
     return (
@@ -391,7 +399,7 @@ export function EntryListHeader({
           ) : null}
           {onToggleStarred ? (
             /* RAC 的 ToggleButton 会过滤掉原生 title 属性，悬浮提示挂在包裹层上 */
-            <span
+            <Badge.Anchor
               className="inline-flex shrink-0"
               title={
                 starredActive ? t("entry.exit_starred") : t("entry.view_starred")
@@ -427,7 +435,14 @@ export function EntryListHeader({
                   strokeWidth={2}
                 />
               </ToggleButton>
-            </span>
+              {showStarredBadge ? (
+                <Badge placement="top-right" size="sm" variant="soft" color="default">
+                  <Badge.Label className="text-[10px] leading-none tabular-nums">
+                    {starredBadgeLabel}
+                  </Badge.Label>
+                </Badge>
+              ) : null}
+            </Badge.Anchor>
           ) : null}
           <button
             type="button"
@@ -849,7 +864,7 @@ export function EntryListHeader({
              点击切到星标视图，再点一次回到进入前的视图；选中态沿用正文工具栏的琥珀星标。
              用组件库的 ToggleButton（不手搓开关语义），选中态去掉自带的强调底、保留琥珀星（审查 P3-2）。 */
           /* RAC 的 ToggleButton 会过滤掉原生 title 属性，悬浮提示挂在包裹层上 */
-          <span
+          <Badge.Anchor
             className="inline-flex shrink-0"
             title={
               starredActive ? t("entry.exit_starred") : t("entry.view_starred")
@@ -882,7 +897,14 @@ export function EntryListHeader({
                 strokeWidth={2}
               />
             </ToggleButton>
-          </span>
+            {showStarredBadge ? (
+              <Badge placement="top-right" size="sm" variant="soft" color="default">
+                <Badge.Label className="text-[10px] leading-none tabular-nums">
+                  {starredBadgeLabel}
+                </Badge.Label>
+              </Badge>
+            ) : null}
+          </Badge.Anchor>
         )}
         {/* 56-15：列表工具栏的插件挂点（`entry.list.toolbar`）。插在宿主按钮之后 ——
             插件项是「附加」，不改既有按钮的顺序与位置；没有贡献时插槽什么都不渲染。

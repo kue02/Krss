@@ -18,7 +18,12 @@ import { useFeeds } from "@/hooks/useFeeds";
 import { useFolders } from "@/hooks/useFolders";
 import { useMasonryColumn } from "@/hooks/useMasonryColumn";
 import { useSwipeGesture } from "@/hooks/useSwipeGesture";
-import { selectionToParams, type SelectionType } from "@/hooks/useSelection";
+import {
+  selectionToParams,
+  isStarredSelection,
+  isStarredAll,
+  type SelectionType,
+} from "@/hooks/useSelection";
 import { flattenUniqueEntries } from "@/lib/entry-pagination";
 import { computeFolderSubtreeUnread } from "@/lib/folder-tree";
 import { cn } from "@/lib/utils";
@@ -165,7 +170,6 @@ function getSelectionKey(selection: SelectionType): string {
     case "folder":
       return selection.folderId;
     case "all":
-    case "starred":
     case "favorites":
       return selection.type;
   }
@@ -206,6 +210,8 @@ export function PictureMasonry({
 }: PictureMasonryProps) {
   const { t } = useTranslation();
   const params = selectionToParams(selection, contentType);
+  const starred = isStarredSelection(selection);
+  const starredAll = isStarredAll(selection);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -298,19 +304,29 @@ export function PictureMasonry({
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
     useEntriesInfinite({
       ...params,
-      unreadOnly,
+      unreadOnly: starred ? false : unreadOnly,
       hasThumbnail: true,
-      ...(selection.type === "starred" ? { includeMuted: true } : {}),
+      ...(starred ? { includeMuted: true } : {}),
     });
-  // 星标视图的未读数单独用 count 接口按当前星标列表口径取（不能拿订阅未读之和）
+  // 星标态未读数：按当前星标列表口径取（全局全部星标不带范围），不能拿订阅未读之和。
   const { data: starredUnreadCountData } = useEntryCount(
-    {
-      ...params,
-      unreadOnly: true,
-      ...(selection.type === "starred" ? { includeMuted: true } : {}),
-    },
-    isActive && selection.type === "starred",
+    starred
+      ? starredAll
+        ? { starredOnly: true, includeMuted: true, unreadOnly: true, hasThumbnail: true }
+        : { ...params, unreadOnly: true, includeMuted: true, hasThumbnail: true }
+      : params,
+    isActive && starred,
   );
+  // 星标按钮数量徽标：按当前条目列表口径 + starredOnly/includeMuted/unreadOnly=false。
+  const { data: starredBadgeCountData } = useEntryCount(
+    starred
+      ? starredAll
+        ? { starredOnly: true, includeMuted: true, unreadOnly: false, hasThumbnail: true }
+        : { ...params, unreadOnly: false, includeMuted: true, hasThumbnail: true }
+      : { ...params, starredOnly: true, includeMuted: true, unreadOnly: false, hasThumbnail: true },
+    isActive,
+  );
+  const starredBadgeCount = starredBadgeCountData?.count ?? 0;
   // 标题译文：目标语言取 AI 设置的摘要语言，自动翻译开关取全局 AI 设置
   const { data: aiSettings } = useAISettings();
   const targetLanguage = aiSettings?.summaryLanguage ?? "zh-CN";
@@ -652,14 +668,13 @@ export function PictureMasonry({
         return (
           foldersMap.get(selection.folderId)?.name || t("entry_list.folder")
         );
-      case "starred":
-        return t("entry_list.starred");
       case "favorites":
         return t("favorites.title");
     }
   }, [selection, feedsMap, foldersMap, t]);
 
   const unreadCount = useMemo(() => {
+    if (starred) return starredUnreadCountData?.count ?? 0;
     if (!unreadCounts) return 0;
     const counts = unreadCounts.counts;
     switch (selection.type) {
@@ -677,8 +692,6 @@ export function PictureMasonry({
           selection.folderId,
           contentType,
         );
-      case "starred":
-        return starredUnreadCountData?.count ?? 0;
       case "favorites":
         return 0;
     }
@@ -688,6 +701,7 @@ export function PictureMasonry({
     feeds,
     folders,
     contentType,
+    starred,
     starredUnreadCountData,
   ]);
 
@@ -711,9 +725,11 @@ export function PictureMasonry({
           title={title}
           onBackFromFeedJump={feedJumpBackHref ? onBackFromFeedJump : undefined}
           unreadCount={unreadCount}
-          starredActive={selection.type === "starred"}
+          starredActive={starred}
+          starredCount={starredBadgeCount}
           onToggleStarred={onToggleStarred}
-          unreadOnly={unreadOnly}
+          unreadOnly={starred ? false : unreadOnly}
+          showUnreadToggle={!starred}
           onToggleUnreadOnly={onToggleUnreadOnly}
           onMarkAllRead={onMarkAllRead}
           scrollToTopScope="picture"

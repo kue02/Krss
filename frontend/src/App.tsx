@@ -91,10 +91,7 @@ import {
 } from "@/stores/shortcuts-store";
 import {
   useSelection,
-  createStarredReturnSnapshot,
-  resolveStarredRestoreTarget,
   buildMarkAllReadParams,
-  type StarredReturnSnapshot,
 } from "@/hooks/useSelection";
 import { useFilterViewStore } from "@/stores/filter-view-store";
 import { useFavoriteCount } from "@/hooks/useFavorites";
@@ -251,7 +248,6 @@ function AuthenticatedApp() {
     selectAll,
     selectFeed,
     selectFolder,
-    selectStarred,
     selectFavorites,
     selectFavorite,
     selectedEntryId,
@@ -259,6 +255,8 @@ function AuthenticatedApp() {
     unreadOnly,
     toggleUnreadOnly,
     contentType,
+    toggleStarred,
+    toggleStarredAll,
   } = useSelection();
 
   /**
@@ -396,13 +394,12 @@ function AuthenticatedApp() {
   useTitle(title);
 
   /**
-   * 12-6：星标视图下切换「只查看当前视图」（只看当前内容类型的星标）。
-   * 侧栏那一档已按 20-2 收敛掉，现在只剩中栏列表头那个图标按钮走这里。
+   * 星标漏斗：开启 = 只看当前条目列表范围的星标；关闭 = 全部星标（全局）。
+   * 走第二栏列表头那个图标按钮。
    */
   const handleToggleStarredViewOnly = useCallback(() => {
-    if (selection.type !== "starred") return;
-    selectStarred({ replace: true }, !selection.viewOnly);
-  }, [selectStarred, selection]);
+    toggleStarredAll();
+  }, [toggleStarredAll]);
 
   // Mobile-aware selection handlers (all hooks must be before any conditional returns)
   // Use replace to avoid creating history entries for sidebar navigation
@@ -480,60 +477,11 @@ function AuthenticatedApp() {
   );
 
   /**
-   * 第二栏顶栏的星标切换：进入星标视图前记住当前视图，再点一下原路回去。
-   * 侧栏点「星标」也走同一份记忆，保证从哪边进都能原路退出；没记到就回到当前内容类型的「全部」。
+   * 第二栏顶栏星标按钮：在当前条目列表上叠加 / 退出星标筛选（见 useSelection.toggleStarred）。
    */
-  const starredReturnRef = useRef<StarredReturnSnapshot | null>(null);
-  const restoreBeforeStarred = useCallback(() => {
-    const target = resolveStarredRestoreTarget(
-      starredReturnRef.current,
-      contentType,
-    );
-    starredReturnRef.current = null;
-    if (target.action === "feed") {
-      selectFeed(target.feedId, { replace: true }, target.contentType);
-    } else if (target.action === "folder") {
-      selectFolder(target.folderId, { replace: true }, target.contentType);
-    } else if (target.action === "favorites") {
-      selectFavorites({ replace: true });
-    } else {
-      selectAll(target.contentType, { replace: true });
-    }
-  }, [selectAll, selectFeed, selectFolder, selectFavorites, contentType]);
-
-  /**
-   * 20-2：侧栏「星标」入口 ——**默认进「只当前视图」那一档**
-   * （用户 2026-09-18：「默认选中」）。要看全部星标就在第二栏列表头把那个图标按钮关掉。
-   */
-  const handleSelectStarred = useCallback(() => {
-    if (selection.type !== "starred") {
-      starredReturnRef.current = createStarredReturnSnapshot(
-        selection,
-        contentType,
-      );
-    }
-    closeSidebar();
-    selectStarred({ replace: true }, true);
-  }, [selectStarred, closeSidebar, selection, contentType]);
-
   const handleToggleStarred = useCallback(() => {
-    if (selection.type === "starred") {
-      restoreBeforeStarred();
-      return;
-    }
-    starredReturnRef.current = createStarredReturnSnapshot(
-      selection,
-      contentType,
-    );
-    closeSidebar();
-    selectStarred({ replace: true }, true);
-  }, [
-    selection,
-    contentType,
-    restoreBeforeStarred,
-    selectStarred,
-    closeSidebar,
-  ]);
+    toggleStarred();
+  }, [toggleStarred]);
 
   const handleSelectFavorites = useCallback(() => {
     closeSidebar();
@@ -1043,7 +991,6 @@ function AuthenticatedApp() {
       selection={selection}
       onSelectFeed={handleSelectFeed}
       onSelectFolder={handleSelectFolder}
-      onSelectStarred={handleSelectStarred}
       onSelectAll={handleSelectAll}
       favoritesActive={selection.type === "favorites"}
       onSelectFavorites={handleSelectFavorites}

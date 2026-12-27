@@ -671,6 +671,61 @@ describe("EntryListHeader 第二栏顶栏（星标入口 / 未读计数 / 动作
     expect(screen.queryByLabelText("entry.exit_starred")).toBeNull();
   });
 
+  it("星标徽标：数量 >0 时在星标按钮右上角显示当前口径数量", () => {
+    render(
+      <EntryListHeader
+        {...baseProps}
+        onToggleStarred={vi.fn()}
+        starredCount={5}
+      />,
+    );
+
+    const star = screen.getByLabelText("entry.view_starred");
+    const anchor = star.parentElement!;
+    expect(within(anchor).getByText("5")).toBeTruthy();
+  });
+
+  it("星标徽标：数量为 0 时不渲染徽标", () => {
+    render(
+      <EntryListHeader
+        {...baseProps}
+        onToggleStarred={vi.fn()}
+        starredCount={0}
+      />,
+    );
+
+    const star = screen.getByLabelText("entry.view_starred");
+    const anchor = star.parentElement!;
+    expect(within(anchor).queryByText("0")).toBeNull();
+  });
+
+  it("星标徽标：数量超过 99 时收口显示 99+", () => {
+    render(
+      <EntryListHeader
+        {...baseProps}
+        onToggleStarred={vi.fn()}
+        starredCount={120}
+      />,
+    );
+
+    const anchor = screen.getByLabelText("entry.view_starred").parentElement!;
+    expect(within(anchor).getByText("99+")).toBeTruthy();
+  });
+
+  it("移动端顶栏星标按钮同样显示数量徽标", () => {
+    render(
+      <EntryListHeader
+        {...baseProps}
+        isMobile
+        onToggleStarred={vi.fn()}
+        starredCount={7}
+      />,
+    );
+
+    const anchor = screen.getByLabelText("entry.view_starred").parentElement!;
+    expect(within(anchor).getByText("7")).toBeTruthy();
+  });
+
   it("星标视图里只看当前视图在前、退出星标在动作区最后（与普通视图的星标同位）", () => {
     render(
       <EntryListHeader

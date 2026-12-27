@@ -75,9 +75,13 @@ vi.mock("@/hooks/useGeneralSettings", () => ({
   useGeneralSettings: vi.fn(() => ({ data: { markReadOnScroll: false } })),
 }));
 
-vi.mock("@/hooks/useSelection", () => ({
-  selectionToParams: vi.fn(() => ({})),
-}));
+vi.mock("@/hooks/useSelection", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/useSelection")>();
+  return {
+    ...actual,
+    selectionToParams: vi.fn(() => ({})),
+  };
+});
 
 vi.mock("@/lib/html-utils", () => ({
   stripHtml: (html: string) => html,
@@ -133,22 +137,26 @@ vi.mock("./EntryListHeader", () => ({
   // 把头部未读数摊到 DOM 上，便于断言「文件夹子树」的计数口径；
   // titleHint / unreadOnly 摊到 data-*，供推荐视图测试断言。
   EntryListHeader: ({
+    title,
     unreadCount,
     titleHint,
     unreadOnly,
     onToggleUnreadOnly,
     starredActive,
     starredViewOnly,
+    starredCount,
     onToggleStarred,
     onToggleStarredViewOnly,
     onMarkAllRead,
   }: {
+    title: string;
     unreadCount: number;
     titleHint?: string;
     unreadOnly?: boolean;
     onToggleUnreadOnly?: () => void;
     starredActive?: boolean;
     starredViewOnly?: boolean;
+    starredCount?: number;
     onToggleStarred?: () => void;
     onToggleStarredViewOnly?: () => void;
     onMarkAllRead?: () => void;
@@ -157,9 +165,11 @@ vi.mock("./EntryListHeader", () => ({
       <div data-testid="header-unread">{unreadCount}</div>
       <div
         data-testid="header-props"
+        data-title={title}
         data-hint={titleHint ?? ""}
         data-unread-only={String(Boolean(unreadOnly))}
         data-starred-active={String(Boolean(starredActive))}
+        data-starred-count={String(starredCount ?? 0)}
         data-has-star-toggle={String(Boolean(onToggleStarred))}
         data-has-star-view-filter={String(Boolean(onToggleStarredViewOnly))}
         data-starred-view-only={String(Boolean(starredViewOnly))}
@@ -751,7 +761,7 @@ describe("EntryList translation scheduling", () => {
   });
 
   it("切换列表时不会用新位置覆盖旧列表位置", () => {
-    entryListScrollPositions.set("starred:article", 40);
+    entryListScrollPositions.set("all:article:starred", 40);
     const { rerender } = render(<EntryList {...defaultProps} />);
     const viewport = screen.getByTestId("entry-list-viewport");
     Object.defineProperty(viewport, "scrollTop", {
@@ -761,7 +771,7 @@ describe("EntryList translation scheduling", () => {
     });
     fireEvent.scroll(viewport);
 
-    rerender(<EntryList {...defaultProps} selection={{ type: "starred" }} />);
+    rerender(<EntryList {...defaultProps} selection={{ type: "all", starred: true }} />);
 
     expect(entryListScrollPositions.get("all:article")).toBe(300);
     expect(viewport.scrollTop).toBe(40);
@@ -1650,7 +1660,7 @@ describe("EntryList translation scheduling", () => {
     render(
       <EntryList
         {...defaultProps}
-        selection={{ type: "starred" }}
+        selection={{ type: "all", starred: true }}
       />,
     );
 
@@ -1922,7 +1932,7 @@ describe("第二栏顶栏星标入口与星标未读数（审查 P2-1 / P2-3 / P
     render(
       <EntryList
         {...defaultProps}
-        selection={{ type: "starred", viewOnly: true }}
+        selection={{ type: "all", starred: true }}
         contentType="article"
         onToggleStarred={onToggleStarred}
       />,
@@ -1930,6 +1940,20 @@ describe("第二栏顶栏星标入口与星标未读数（审查 P2-1 / P2-3 / P
     expect(
       screen.getByTestId("header-props").dataset.starredActive,
     ).toBe("true");
+  });
+
+  it("星标筛选态标题保持原列表名，不再变成「星标」", () => {
+    render(
+      <EntryList
+        {...defaultProps}
+        selection={{ type: "all", starred: true }}
+        contentType="article"
+      />,
+    );
+    const props = screen.getByTestId("header-props");
+    expect(props.dataset.title).toBe("entry_list.all_articles");
+    expect(props.dataset.title).not.toBe("entry.view_starred");
+    expect(props.dataset.title).not.toBe("entry.exit_starred");
   });
 
   it("星标视图用星标列表口径（starredOnly + unreadOnly + includeMuted）取未读数，驱动顶栏按钮计数", () => {
@@ -1946,7 +1970,7 @@ describe("第二栏顶栏星标入口与星标未读数（审查 P2-1 / P2-3 / P
     render(
       <EntryList
         {...defaultProps}
-        selection={{ type: "starred", viewOnly: true }}
+        selection={{ type: "all", starred: true }}
         contentType="article"
       />,
     );
@@ -2023,7 +2047,7 @@ describe("第二栏顶栏星标入口与星标未读数（审查 P2-1 / P2-3 / P
     render(
       <EntryList
         {...defaultProps}
-        selection={{ type: "starred", viewOnly: true }}
+        selection={{ type: "all", starred: true }}
         contentType="recommended"
         onToggleStarred={vi.fn()}
       />,
