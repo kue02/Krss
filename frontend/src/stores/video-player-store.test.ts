@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "@testing-library/react";
 import { updateEntryReadStatus } from "@/api";
 import { queryClient } from "@/lib/queryClient";
 import {
   buildVideoSession,
   isMiniSupportedKind,
+  registerLivePlayerHooks,
   shouldFloatOnDetach,
   useVideoPlayerStore,
   type VideoSession,
@@ -908,5 +909,91 @@ describe("buildVideoSession", () => {
       poster: "/p.jpg",
       resumeAt: 0,
     });
+  });
+
+  it("携带订阅源图标路径（小窗来源行用）", () => {
+    const session = buildVideoSession({
+      entry: makeEntry(),
+      feed: makeFeed({ iconPath: "icon.png" }),
+      kind: "direct",
+    });
+    expect(session.feedIconPath).toBe("icon.png");
+  });
+});
+
+describe("无缝舞台桥（LivePlayerHooks / handBackToHost）", () => {
+  beforeEach(() => {
+    registerLivePlayerHooks(null);
+    useVideoPlayerStore.getState().close();
+  });
+  afterEach(() => {
+    registerLivePlayerHooks(null);
+    useVideoPlayerStore.getState().close();
+  });
+
+  it("合并同条目时共享实例仍在播：保留 playing，不误报暂停", () => {
+    const hooks = { isPlaying: vi.fn(() => true), pause: vi.fn() };
+    registerLivePlayerHooks(hooks);
+    const store = useVideoPlayerStore.getState();
+    store.attachDetail(makeSession({ entryId: "e9" }), "video");
+    store.markManual();
+    store.reportPlay();
+    store.detachDetail();
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    store.attachDetail(makeSession({ entryId: "e9" }), "video");
+    const state = useVideoPlayerStore.getState();
+    expect(state.floating).toBe(false);
+    expect(state.playing).toBe(true);
+    expect(hooks.isPlaying).toHaveBeenCalledWith("e9");
+  });
+
+  it("无舞台探针（旧口径）：合并同条目时 playing 重置为 false", () => {
+    const store = useVideoPlayerStore.getState();
+    store.attachDetail(makeSession({ entryId: "e9" }), "video");
+    store.markManual();
+    store.reportPlay();
+    store.detachDetail();
+
+    store.attachDetail(makeSession({ entryId: "e9" }), "video");
+    expect(useVideoPlayerStore.getState().playing).toBe(false);
+  });
+
+  it("关闭小窗先暂停共享媒体实例，再清空会话", () => {
+    const pause = vi.fn();
+    registerLivePlayerHooks({ isPlaying: () => false, pause });
+    const store = useVideoPlayerStore.getState();
+    store.attachDetail(makeSession({ entryId: "e9" }), "video");
+    store.markManual();
+    store.reportPlay();
+    store.detachDetail();
+
+    store.close();
+    expect(pause).toHaveBeenCalledWith("e9");
+    expect(useVideoPlayerStore.getState().session).toBeNull();
+    expect(useVideoPlayerStore.getState().floating).toBe(false);
+  });
+
+  it("handBackToHost 仅把浮起中的同条目会话交回宿主，保留会话与进度", () => {
+    const store = useVideoPlayerStore.getState();
+    store.attachDetail(makeSession({ entryId: "e9" }), "video");
+    store.markManual();
+    store.reportPlay();
+    store.reportTimeUpdate(42, 120);
+    store.detachDetail();
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    // 异条目不动
+    store.handBackToHost("other");
+    expect(useVideoPlayerStore.getState().floating).toBe(true);
+
+    store.handBackToHost("e9");
+    const state = useVideoPlayerStore.getState();
+    expect(state.floating).toBe(false);
+    expect(state.session?.entryId).toBe("e9");
+    expect(state.currentTime).toBe(42);
+    // 已在宿主态时再调无副作用
+    store.handBackToHost("e9");
+    expect(useVideoPlayerStore.getState().session?.entryId).toBe("e9");
   });
 });

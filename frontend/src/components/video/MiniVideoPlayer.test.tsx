@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MiniVideoPlayer } from "./MiniVideoPlayer";
 import { MINI_VIDEO_LAYOUT_STORAGE_KEY } from "./mini-video-size";
 import { useVideoPlayerStore, type VideoSession } from "@/stores/video-player-store";
+import { useFeedJumpBackStore } from "@/stores/feed-jump-back-store";
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -160,6 +161,7 @@ describe("MiniVideoPlayer", () => {
     mocks.createObjectURL.mockClear();
     mocks.revokeObjectURL.mockClear();
     mocks.podcastTrack = null;
+    useFeedJumpBackStore.setState({ jumpToFeed: null });
     HTMLMediaElement.prototype.play = vi.fn(() => Promise.resolve());
     HTMLMediaElement.prototype.pause = vi.fn();
     // jsdom 不实现 blob URL 工厂，补最小桩
@@ -235,6 +237,55 @@ describe("MiniVideoPlayer", () => {
     expect(cardEl().getAttribute("data-mini-width")).toBe("280");
     // 小窗内手势不触发列表下拉刷新
     expect(cardEl().hasAttribute("data-no-pull")).toBe(true);
+  });
+
+  it("四角缩放手柄图标按各自所在角的方向朝向（↖ ↗ ↙ ↘）", () => {
+    seedFloatingSession();
+    render(<MiniVideoPlayer />);
+
+    const expected: Record<string, string> = {
+      tl: "lucide-arrow-up-left",
+      tr: "lucide-arrow-up-right",
+      bl: "lucide-arrow-down-left",
+      br: "lucide-arrow-down-right",
+    };
+    for (const [corner, iconClass] of Object.entries(expected)) {
+      const handle = screen.getByTestId(`mini-video-resize-${corner}`);
+      const svg = handle.querySelector("svg");
+      expect(svg).toBeTruthy();
+      const cls = svg?.getAttribute("class") ?? "";
+      expect(cls).toContain(iconClass);
+      expect(cls).not.toContain("move-diagonal");
+    }
+  });
+
+  it("订阅源行：有 iconPath 时显示图标图片；点订阅源名称触发「前往订阅」且不误回详情", () => {
+    const jump = vi.fn();
+    useFeedJumpBackStore.setState({ jumpToFeed: jump });
+    seedFloatingSession({ feedIconPath: "icons/f1.png" });
+    render(<MiniVideoPlayer />);
+
+    const feedButton = screen.getByTestId("mini-video-feed");
+    expect(feedButton.getAttribute("title")).toBe("entry.view_feed");
+    expect(feedButton.getAttribute("aria-label")).toBe("entry.view_feed");
+    const img = feedButton.querySelector("img");
+    expect(img).toBeTruthy();
+    expect(img?.getAttribute("src")).toContain("/icons/icons/f1.png");
+    expect(feedButton.textContent).toContain("频道名");
+
+    fireEvent.click(feedButton);
+    expect(jump).toHaveBeenCalledWith("f1");
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
+  it("订阅源行：没有 iconPath 时用 FeedIcon 兜底", () => {
+    seedFloatingSession({ feedIconPath: undefined });
+    render(<MiniVideoPlayer />);
+
+    const feedButton = screen.getByTestId("mini-video-feed");
+    expect(feedButton.querySelector("img")).toBeNull();
+    expect(feedButton.querySelector("svg")).toBeTruthy();
+    expect(feedButton.textContent).toContain("频道名");
   });
 
   it("进度条显示当前 / 总时长，可键盘调整且不触发跳详情", () => {

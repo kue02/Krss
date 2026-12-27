@@ -54,6 +54,8 @@ export interface VideoSession {
   feedId: string;
   title: string;
   feedTitle: string;
+  /** 订阅源图标路径（相对 /icons/）；小窗控制条展示来源图标用 */
+  feedIconPath?: string;
   poster?: string;
   kind: VideoSourceKind;
   /** 已过代理、可在小窗 `<video>` 上重载的媒体地址；dash / iframe 为空 */
@@ -108,6 +110,8 @@ interface VideoPlayerState {
   detachEmbed: (entryId: string) => void;
   /** 内嵌播放器滚出可视范围：符合口径则升起小窗接管；不满足口径保持会话不动；entryId 不匹配时不动 */
   floatEmbed: (entryId: string) => void;
+  /** 小窗点回时宿主页面仍在（正文内嵌未卸载）：直接把小窗让位回宿主，容器由宿主槽位接回 */
+  handBackToHost: (entryId: string) => void;
   /** 标记本次为用户手动点播（仅显式点击播放 / 键盘激活时调用）；entryId 不匹配当前会话则忽略 */
   markManual: (entryId?: string) => void;
   reportPlay: (entryId?: string) => void;
@@ -191,6 +195,22 @@ function markFinishedVideoRead(entryId: string, view: ListViewType): void {
   });
 }
 
+/**
+ * 与全局视频舞台（常驻播放器实例）的桥：详情 ↔ 小窗复用同一个 `<video>` 时，
+ * 合并会话要能知道「同一个实例还在播」，关闭小窗要能把共享实例真正暂停。
+ * 舞台模块加载时注册；单测 / 无舞台场景下为空，退回原有行为。
+ */
+export interface LivePlayerHooks {
+  isPlaying: (entryId: string) => boolean;
+  pause: (entryId: string) => void;
+}
+
+let livePlayerHooks: LivePlayerHooks | null = null;
+
+export function registerLivePlayerHooks(hooks: LivePlayerHooks | null): void {
+  livePlayerHooks = hooks;
+}
+
 function clearSession(set: (partial: Partial<VideoPlayerState>) => void): void {
   set({
     session: null,
@@ -251,10 +271,13 @@ function attachSession(
       detailOpen: open,
       floating: false,
       readDecisionView: view,
-      // 回到宿主后小窗让位；是否在播由播放器真实 onPlay 再上报。
-      // 合并瞬间不沿用旧的 playing：若自动续播被浏览器策略拦截，旧的 true 会
-      // 残留成「正在播放」，再切走可能误升起无播小窗。
-      playing: false,
+      // 回到宿主后小窗让位。若切换方是无缝舞台（同一个 `<video>` 实例仍在播，
+      // 真实暂停态由播放态舞台探针给出），保留 playing；否则按旧口径
+      // 重置为 false：若自动续播被浏览器策略拦截，旧的 true 会残留成「正在播放」，
+      // 再切走可能误升起无播小窗。
+      playing: livePlayerHooks?.isPlaying(session.entryId)
+        ? get().playing
+        : false,
       // 合并 / 暂停态不重置 manual：手动点播标记属于会话本身，瞬态 detach 后
       // 重挂不能把它丢掉，否则离开详情不再浮起小窗。
     });
@@ -416,6 +439,13 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
     });
   },
 
+  handBackToHost: (entryId) => {
+    const state = get();
+    if (!state.session || state.session.entryId !== entryId) return;
+    if (!state.floating) return;
+    set({ floating: false });
+  },
+
   markManual: (entryId) => {
     if (!isSessionOwner(get, entryId)) return;
     // 命中归属的事件：取消挂起的瞬态回收定时器，避免 detach 后残留事件被定时器清掉会话。
@@ -507,6 +537,8 @@ export const useVideoPlayerStore = create<VideoPlayerState>((set, get) => ({
 
   close: () => {
     cancelPendingVideoClear();
+    const entryId = get().session?.entryId;
+    if (entryId) livePlayerHooks?.pause(entryId);
     clearSession(set);
   },
 
@@ -533,6 +565,7 @@ export function buildVideoSession(params: { entry: Entry;
     feedId: entry.feedId,
     title: entry.title?.trim() || feed?.title || "",
     feedTitle: feed?.title?.trim() || "",
+    feedIconPath: feed?.iconPath,
     poster,
     kind,
     src,

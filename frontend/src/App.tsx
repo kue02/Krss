@@ -37,6 +37,7 @@ import {
 import { PictureMasonry, Lightbox } from "@/components/picture-masonry";
 import { VideoGrid, VideoDetail } from "@/components/video";
 import { MiniVideoPlayer } from "@/components/video/MiniVideoPlayer";
+import { VideoStageProvider } from "@/components/video/video-stage";
 import { PodcastList, PodcastDetail, MiniPodcastPlayer } from "@/components/podcast";
 import { RecommendedDetail } from "@/components/recommend/RecommendedDetail";
 import { MobileTabBar } from "@/components/mobile/MobileTabBar";
@@ -458,6 +459,17 @@ function AuthenticatedApp() {
     if (!href) return;
     navigate(href, { replace: true });
   }, [navigate]);
+
+  // 小窗（挂在 AuthenticatedApp 外）点订阅源名也要走同一条「前往订阅」路径：
+  // 把 handleJumpToFeed 注册进 store，任意视图下都能复用（含返回态记忆）。
+  useEffect(() => {
+    useFeedJumpBackStore.getState().setJumpToFeed(handleJumpToFeed);
+    return () => {
+      if (useFeedJumpBackStore.getState().jumpToFeed === handleJumpToFeed) {
+        useFeedJumpBackStore.getState().setJumpToFeed(null);
+      }
+    };
+  }, [handleJumpToFeed]);
 
   const jumpBackHref = useFeedJumpBackStore((state) => state.previousHref);
   const jumpBackFromFeedId = useFeedJumpBackStore((state) => state.fromFeedId);
@@ -1988,13 +2000,13 @@ function AppContent() {
     // 它内部按手机/桌面/各种视图有 8 个不同的 return，挂里面必然漏掉几个；
     // 接口在 JWT 组内，未登录调只会 401，所以也只能在登录之后。
     return (
-      <>
+      <VideoStageProvider>
         <AuthenticatedApp />
         <MiniPodcastPlayer />
         <MiniVideoPlayer />
         <UpdateChecker />
         <UpdateDetailsDialog />
-      </>
+      </VideoStageProvider>
     );
   }
 

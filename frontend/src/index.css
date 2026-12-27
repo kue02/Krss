@@ -1313,3 +1313,36 @@ html[data-icon-radius] [data-slot="feed-icon"] {
     background-color 0.2s ease,
     box-shadow 0.2s ease;
 }
+
+/* ------------------------------------------------------------------
+ * 无缝视频小窗舞台（video-stage）
+ * 播放器实例在详情 / 正文内嵌 / 小窗之间只搬容器，不重挂媒体元素。
+ * ------------------------------------------------------------------ */
+/* 宿主槽位里容器被搬去小窗或停放层时，用占位维持原比例，避免正文跳动 */
+[data-video-stage-slot="host"]:empty {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+
+/* 小窗画面槽位里只有画面本身可交互：统一由小窗卡片接管点击 / 拖动 / 按钮，
+ * 皮肤自带控制条、弹层、提示、来源药丸、B 站提示等在小窗内全部隐藏。 */
+[data-video-stage-mini] * {
+  pointer-events: none !important;
+}
+[data-video-stage-mini] .video-controls,
+[data-video-stage-mini] .video-controls-content,
+[data-video-stage-mini] .video-controls-center,
+[data-video-stage-mini] .video-controls-backdrop,
+[data-video-stage-mini] .video-controls-buffering,
+[data-video-stage-mini] .media-controls,
+[data-video-stage-mini] .media-buffering-indicator,
+[data-video-stage-mini] .media-dialog,
+[data-video-stage-mini] .media-tooltip-group,
+[data-video-stage-mini] .media-alert-dialog,
+[data-video-stage-mini] .media-error-dialog,
+[data-video-stage-mini] .video-control-extras-holder,
+[data-video-stage-mini] [data-article-video-source],
+[data-video-stage-mini] [data-bili-hint] {
+  display: none !important;
+}
