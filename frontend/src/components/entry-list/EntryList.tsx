@@ -37,6 +37,7 @@ import { useFolders } from "@/hooks/useFolders";
 import { useAISettings } from "@/hooks/useAISettings";
 import { useSwipeGesture } from "@/hooks/useSwipeGesture";
 import { selectionToParams, type SelectionType } from "@/hooks/useSelection";
+import { VideoScrollRootContext } from "@/components/ui/video-scroll-root-context";
 import { flattenUniqueEntries } from "@/lib/entry-pagination";
 import {
   collectDescendantFolderIds,
@@ -314,6 +315,11 @@ export function EntryList({
     containerRef,
     headerRef,
   });
+  // 内嵌视频 IO 根：把列表真实滚动容器交给深层的 ArticleVideo 宿主（N4）。
+  const videoScrollRoot = useMemo(
+    () => ({ getIntersectionRoot: () => scrollSurface.getIntersectionRoot() }),
+    [scrollSurface],
+  );
   /**
    * 平滑回顶时会临时关掉「内容位移兜底」：兜底里的 scrollBy 会打断 smooth 动画
    * （实测 Toast 点回顶停在原处，就是被 0.5px 的兜底补正掐断的）。
@@ -2145,6 +2151,7 @@ export function EntryList({
   };
 
   return (
+    <VideoScrollRootContext.Provider value={videoScrollRoot}>
     <div
       ref={listWrapperRef}
       className={cn(
@@ -2600,6 +2607,7 @@ export function EntryList({
                         autoTranslate={autoTranslate}
                         targetLanguage={targetLanguage}
                         social={isSocialView}
+                        contentType={contentType}
                         deferSocialOffscreen={false}
                         fetchReadable={fetchReadableEnabled}
                         autoExpandLong={expandLongByView?.[recordKey] ?? false}
@@ -2653,6 +2661,7 @@ export function EntryList({
                       autoTranslate={autoTranslate}
                       targetLanguage={targetLanguage}
                       social={isSocialView}
+                      contentType={contentType}
                       fetchReadable={fetchReadableEnabled}
                       autoExpandLong={expandLongByView?.[recordKey] ?? false}
                       isMobile={isMobile}
@@ -2751,6 +2760,7 @@ export function EntryList({
 
       </div>
     </div>
+    </VideoScrollRootContext.Provider>
   );
 }
 

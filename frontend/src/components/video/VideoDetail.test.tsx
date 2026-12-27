@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry, Feed } from "@/types/api";
 import { useVideoPlayerStore } from "@/stores/video-player-store";
@@ -366,7 +366,7 @@ describe("VideoDetail 自动翻译 / 自动摘要接线", () => {
 });
 
 describe("VideoDetail · 播放器 store 接线（小窗跟随）", () => {
-  it("挂载时 attachDetail 注册同条目会话，卸载时 detachDetail 清空", () => {
+  it("挂载时 attachDetail 注册同条目会话，卸载时 detachDetail 清空", async () => {
     state.entry = makeEntry({ url: "https://example.com/a.mp4" });
     const { unmount } = render(
       <VideoDetail entryId="1" onBack={() => undefined} />,
@@ -377,6 +377,10 @@ describe("VideoDetail · 播放器 store 接线（小窗跟随）", () => {
     expect(storeState.detailOpen).toBe(true);
 
     unmount();
+    // 非浮起回收走 0ms 定时器，flush 后再断言清空
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     storeState = useVideoPlayerStore.getState();
     expect(storeState.session).toBeNull();
     expect(storeState.detailOpen).toBe(false);

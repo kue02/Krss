@@ -353,7 +353,11 @@ export function MiniVideoPlayer() {
 
   const openDetail = useCallback(() => {
     if (!session) return;
-    navigate(`/all/${session.entryId}?type=video`);
+    // 优先回到会话携带的来源路由（文章 / 社交 / 推荐 / 通知 / 收藏等）；
+    // 缺省兜底到视频视图详情页。
+    navigate(
+      session.returnHref ?? `/all/${session.entryId}?type=video`,
+    );
   }, [navigate, session]);
 
   const suppressNextClick = useCallback(() => {
@@ -606,22 +610,29 @@ export function MiniVideoPlayer() {
     } catch {
       return;
     }
-    reportTimeUpdate(target, totalDuration);
+    reportTimeUpdate(target, totalDuration, session.entryId);
   };
 
+  // 小窗就是当前浮起会话本身：上报时带上会话 entryId，与 store 的条目门控对齐。
+  const miniEntryId = session.entryId;
   const mediaEvents = {
-    onPlay: reportPlay,
-    onPause: reportPause,
-    onWaiting: () => reportBuffering(true),
-    onPlaying: () => reportBuffering(false),
+    onPlay: () => reportPlay(miniEntryId),
+    onPause: () => reportPause(miniEntryId),
+    onWaiting: () => reportBuffering(true, miniEntryId),
+    onPlaying: () => reportBuffering(false, miniEntryId),
     onTimeUpdate: (event: { currentTarget: HTMLVideoElement }) =>
       reportTimeUpdate(
         event.currentTarget.currentTime,
         event.currentTarget.duration,
+        miniEntryId,
       ),
     onVolumeChange: (event: { currentTarget: HTMLVideoElement }) =>
-      reportVolume(event.currentTarget.muted, event.currentTarget.volume),
-    onEnded: reportEnded,
+      reportVolume(
+        event.currentTarget.muted,
+        event.currentTarget.volume,
+        miniEntryId,
+      ),
+    onEnded: () => reportEnded(miniEntryId),
   };
 
   return (

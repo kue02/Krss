@@ -43,6 +43,8 @@ import { isWeChatArticleUrl } from "@/lib/wechat";
 import { resolveEntryAutoTranslate } from "@/lib/auto-translate";
 import { useReadDecisionSetting } from "@/hooks/useReadDecisionSetting";
 import { cn } from "@/lib/utils";
+import { EntryVideoContext } from "@/components/ui/entry-video-context";
+import { VideoScrollRootContext } from "@/components/ui/video-scroll-root-context";
 import type { ListViewType } from "@/types/api";
 
 interface EntryContentProps {
@@ -191,6 +193,13 @@ export function EntryContent({
     return () => cancelAnimationFrame(raf);
   }, [embedded, containerRef, entryId]);
   const auxScrollNode = embedded ? hostScrollNode : scrollNode;
+
+  // 详情面板自身滚动根交给深层内嵌视频的 IntersectionObserver：面板内滚出容器才算离开，
+  // 不走列表 Provider；内嵌模式下自己没有滚动容器，返回 null 由宿主列表 / walk-up 兜底。
+  const videoScrollRoot = useMemo(
+    () => ({ getIntersectionRoot: () => scrollNode }),
+    [scrollNode],
+  );
 
   // Track entries marked as read to trigger list removal on switch
   const markedAsReadRef = useRef<Set<string>>(new Set());
@@ -494,25 +503,47 @@ export function EntryContent({
   // 只有「已固定 + 当前确实展开」才让位；收起成目录条 / 移动端 / 嵌入模式都不留白。
   const tocReservePx = !isMobile && !embedded && tocPinned && tocOpen ? 240 : 0;
 
+  const hostValue = entry
+    ? {
+        entry,
+        feed: feeds.find((f) => f.id === entry.feedId) ?? null,
+        view: (readDecisionView ?? contentType ?? "article") as ListViewType,
+        detail: !embedded,
+      }
+    : null;
+
   const entryBody = (
-    <EntryContentBody
-      entry={entry}
-      displayTitle={displayTitle}
-      isSocial={contentType === "social"}
-      /** 39-1：内嵌时用自己的滚动容器会多一层滚动条 —— 传 null，滚动归宿主 */
-      scrollRef={embedded ? noopRef : scrollRef}
-      scrollNode={embedded ? null : scrollNode}
-      embedded={embedded}
-      editMode={inlineEditMode}
-      displayContent={displayContent}
-      displayBlocks={translatedContentBlocks}
-      highlightContent={highlightContent}
-      aiSummary={aiSummary}
-      isLoadingSummary={isLoadingSummary}
-      summaryError={summaryError}
-      onRegenerateSummary={handleRegenerateSummary}
-      notice={cachePreviewNotice}
-    />
+    <EntryVideoContext.Provider value={hostValue}>
+      <EntryContentBody
+        entry={entry}
+        displayTitle={displayTitle}
+        isSocial={contentType === "social"}
+        /** 39-1：内嵌时用自己的滚动容器会多一层滚动条 —— 传 null，滚动归宿主 */
+        scrollRef={embedded ? noopRef : scrollRef}
+        scrollNode={embedded ? null : scrollNode}
+        embedded={embedded}
+        editMode={inlineEditMode}
+        displayContent={displayContent}
+        displayBlocks={translatedContentBlocks}
+        highlightContent={highlightContent}
+        aiSummary={aiSummary}
+        isLoadingSummary={isLoadingSummary}
+        summaryError={summaryError}
+        onRegenerateSummary={handleRegenerateSummary}
+        notice={cachePreviewNotice}
+      />
+    </EntryVideoContext.Provider>
+  );
+
+  // 详情面板自身滚动根交给深层内嵌视频的 IntersectionObserver；内嵌（列表卡片 / 通知时间线）
+  // 模式下自己没有滚动容器，不挂本 Provider，保留宿主列表经外层 Context 提供的滚动根，
+  // 避免 null 覆盖列表 Provider 后只能退回 walk-up 兜底。
+  const entryBodyWithScrollRoot = embedded ? (
+    entryBody
+  ) : (
+    <VideoScrollRootContext.Provider value={videoScrollRoot}>
+      {entryBody}
+    </VideoScrollRootContext.Provider>
   );
 
   return (
@@ -593,7 +624,7 @@ export function EntryContent({
             transition: "padding 220ms cubic-bezier(0.2, 0.8, 0.2, 1)",
           }}
         >
-          {entryBody}
+          {entryBodyWithScrollRoot}
         </div>
       )}
       {/* 39-1：大纲是 `absolute inset-y-0`，内嵌时要对着宿主容器的可见区域，

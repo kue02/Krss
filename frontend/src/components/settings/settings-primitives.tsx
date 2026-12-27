@@ -258,12 +258,15 @@ export function SectionGroup({
 export function Sheet({
   children,
   className,
+  dataTestId,
 }: {
   children: ReactNode;
   className?: string;
+  dataTestId?: string;
 }) {
   return (
     <div
+      data-testid={dataTestId}
       className={cn(
         "divide-y divide-border/50 overflow-hidden rounded-2xl border border-border/60 bg-card/30 shadow-nf-sm",
         className,

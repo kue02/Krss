@@ -1,10 +1,13 @@
 import {
   Children,
   Suspense,
+  useEffect,
   isValidElement,
   lazy,
   useContext,
   useMemo,
+  useRef,
+  type ReactEventHandler,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight } from "lucide-react";
@@ -12,6 +15,12 @@ import { cn } from "@/lib/utils";
 import { getProxiedImageUrl, getProxiedVideoUrl } from "@/lib/image-proxy";
 import { useAuthedImageUrl } from "@/lib/use-authed-image";
 import { ArticleLinkContext } from "./article-image";
+import {
+  useEntryVideoHost,
+  type EntryVideoHost,
+} from "./entry-video-context";
+import { useEmbeddedVideoHost } from "@/components/video/use-embedded-video-host";
+import { useVideoPlayerStore, type VideoSourceKind } from "@/stores/video-player-store";
 import type { VideoQualityOption } from "./video-control-extras";
 
 /**
@@ -144,10 +153,176 @@ export function ArticleVideo({
     : "en";
   const hostname = getHttpHostname(primarySrc);
 
+  // 非视频视图宿主（列表卡片 / 正文 / 社交 / 推荐 / 通知 / 收藏）：接入全局小窗 store。
+  // 视频详情 VideoDetail 不提供宿主 Context，这里为 null，只做纯展示。
+  const host = useEntryVideoHost();
+  const hostEntryId = host?.entry.id;
+  const kind: VideoSourceKind = dash ? "bili-dash" : "direct";
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const hostBinding = useEmbeddedVideoHost({
+    host,
+    kind,
+    src: proxiedSrc,
+    poster: proxiedPoster,
+    referer,
+    containerRef,
+  });
+
+  // 最新闭包镜像：会话归属可能在 play 懒登记之后才翻转为 self，事件回调必须在发生时
+  // 实时取当前绑定，不能用挂载期 / 渲染期闭包里的旧值。
+  const hostRef = useRef<EntryVideoHost | null>(host);
+  const bindingRef = useRef(hostBinding);
+  const localManualRef = useRef(false);
+  const localPlayingRef = useRef(false);
+  useEffect(() => {
+    hostRef.current = host;
+    bindingRef.current = hostBinding;
+  });
+
+  // 事件发生时实时判定归属：只有当前条目就是全局会话归属方时，才把播放 / 进度 /
+  // 音量等事件写进全局 store；同视图另一条视频挂载期间，不顶掉、不误报它的会话。
+  const resolveOwner = (): string | null => {
+    const current = hostRef.current;
+    if (!current || !bindingRef.current.isSelf) return null;
+    return current.entry.id;
+  };
+
+  // 本次本地 `<video>` 起播是否与既有会话冲突：
+  // - 同条目小窗正浮起：内嵌卡片要点回让位，旧小窗交回内嵌；
+  // - 异条目处于活跃 / 浮起态：顶替旧会话（关闭旧小窗）。
+  // 详情自动续播 / 应用自身触发的 play（floating=false 且无其他活跃会话）不在此列，
+  // 不得误触接管。
+  const conflictingSession = (): { conflicting: boolean; entryId: string | null } => {
+    const current = hostRef.current?.entry.id ?? null;
+    if (!current) return { conflicting: false, entryId: null };
+    const state = useVideoPlayerStore.getState();
+    const sessionEntryId = state.session?.entryId ?? null;
+    if (!sessionEntryId) return { conflicting: false, entryId: current };
+    if (sessionEntryId === current) {
+      return { conflicting: state.floating, entryId: current };
+    }
+    const active =
+      state.manual || state.playing || state.floating || state.detailOpen;
+    return { conflicting: active, entryId: current };
+  };
+
+  // 小窗交回宿主续播：优先用 store 记录的位置，其次外层传入的 startTime。
+  const resumeAt = hostBinding.resumeAt;
+  const effectiveStartTime = resumeAt > 0 ? resumeAt : startTime;
+  // 自动播放只跟随显式 autoPlay；续播位置（resumeAt）不强制起播。
+  // 例外：详情宿主（第三栏正文 / 社交详情，非列表卡片）从小窗点回时，定位到记录进度并
+  // 自动续播；列表宿主即使有续播位置也不做无手势自动播放。
+  const effectiveAutoPlay =
+    autoPlay || (resumeAt > 0 && host?.detail === true);
+
+  const handlePlay: ReactEventHandler<HTMLVideoElement> = (event) => {
+    localPlayingRef.current = true;
+    const { conflicting, entryId } = conflictingSession();
+    if (conflicting && entryId) {
+      // 任何本地起播路径（点画面 click-to-toggle / 控制条播放钮 / 键盘激活）在冲突态都要
+      // 先接管旧会话：同条目让位、异条目顶替并关闭旧小窗（manual=true），再按 store 实时
+      // 归属补报 manual + playing。takeover 后 React 尚未重渲染，bindingRef.isSelf 可能
+      // 仍是旧 false，不能走 resolveOwner() 把上报丢掉。
+      localManualRef.current = true;
+      hostBinding.takeover();
+      const after = useVideoPlayerStore.getState();
+      if (after.session?.entryId === entryId) {
+        useVideoPlayerStore.getState().markManual(entryId);
+        useVideoPlayerStore.getState().reportPlay(entryId);
+      }
+      onPlay?.(event);
+      return;
+    }
+    const owner = resolveOwner();
+    if (owner) useVideoPlayerStore.getState().reportPlay(owner);
+    onPlay?.(event);
+  };
+  const handlePause: ReactEventHandler<HTMLVideoElement> = (event) => {
+    const owner = resolveOwner();
+    if (owner) useVideoPlayerStore.getState().reportPause(owner);
+    onPause?.(event);
+  };
+  const handleTimeUpdate: ReactEventHandler<HTMLVideoElement> = (event) => {
+    const owner = resolveOwner();
+    if (owner) {
+      useVideoPlayerStore
+        .getState()
+        .reportTimeUpdate(
+          event.currentTarget.currentTime,
+          event.currentTarget.duration,
+          owner,
+        );
+    }
+    onTimeUpdate?.(event);
+  };
+  const handleVolumeChange: ReactEventHandler<HTMLVideoElement> = (event) => {
+    const owner = resolveOwner();
+    if (owner) {
+      useVideoPlayerStore
+        .getState()
+        .reportVolume(
+          event.currentTarget.muted,
+          event.currentTarget.volume,
+          owner,
+        );
+    }
+    onVolumeChange?.(event);
+  };
+  const handleEnded: ReactEventHandler<HTMLVideoElement> = (event) => {
+    const owner = resolveOwner();
+    if (owner) useVideoPlayerStore.getState().reportEnded(owner);
+    onEnded?.(event);
+  };
+  const handleTakeover = () => {
+    localManualRef.current = true;
+    const owner = resolveOwner();
+    const store = useVideoPlayerStore.getState();
+    // 同条目小窗正浮起接管时：点回内嵌卡片也要走让位接管（mini 关闭、交回内嵌并
+    // 保留 manual + 续播位置）。否则同条目恒为 owner，让位分支不可达 → 双实例双播。
+    const yieldsToFloatingMini =
+      owner !== null &&
+      store.floating &&
+      store.session?.entryId === owner;
+    if (owner && !yieldsToFloatingMini) {
+      useVideoPlayerStore.getState().markManual(owner);
+    } else if (hostRef.current) {
+      // 本条未登记 / 被异条目活跃会话挡住 / 同条目小窗浮起：显式点播接管旧会话，
+      // 避免双声与屏外续播。
+      hostBinding.takeover();
+    }
+    onUserTakeover?.();
+  };
+  const handleSourceResolved = (resolved: string) => {
+    const owner = resolveOwner();
+    if (owner) useVideoPlayerStore.getState().setSource(resolved, owner);
+    onSourceResolved?.(resolved);
+  };
+
+  // 懒登记兜底：本地点播 / 起播发生在会话登记之前时，归属翻转为 self 后立即补报
+  // manual / playing，避免登记丢失导致滚出视口不升小窗。
+  const prevIsSelfRef = useRef(hostBinding.isSelf);
+  useEffect(() => {
+    if (hostBinding.isSelf && !prevIsSelfRef.current) {
+      const owner = hostRef.current?.entry.id;
+      if (owner) {
+        if (localManualRef.current) useVideoPlayerStore.getState().markManual(owner);
+        if (localPlayingRef.current) useVideoPlayerStore.getState().reportPlay(owner);
+      }
+    }
+    prevIsSelfRef.current = hostBinding.isSelf;
+  }, [hostBinding.isSelf]);
+
+  // 条目切换时清掉本地点播 / 在播记录，避免旧条目的标记带到新条目。
+  useEffect(() => {
+    localManualRef.current = false;
+    localPlayingRef.current = false;
+  }, [hostEntryId]);
+
   if (!primarySrc) return null;
 
   return (
     <div
+      ref={containerRef}
       data-slot="article-video"
       className={cn(
         "article-media-player not-prose my-4 w-full",
@@ -168,13 +343,13 @@ export function ArticleVideo({
             src={authedSrc}
             poster={authedPoster}
             locale={locale}
-            startTime={startTime}
-            autoPlay={autoPlay}
-            onTimeUpdate={onTimeUpdate}
-            onPlay={onPlay}
-            onPause={onPause}
-            onEnded={onEnded}
-            onVolumeChange={onVolumeChange}
+            startTime={effectiveStartTime}
+            autoPlay={effectiveAutoPlay}
+            onTimeUpdate={handleTimeUpdate}
+            onPlay={handlePlay}
+            onPause={handlePause}
+            onEnded={handleEnded}
+            onVolumeChange={handleVolumeChange}
             qualityOptions={qualityOptions}
             qualityValue={qualityValue}
             onSelectQuality={onSelectQuality}
@@ -184,8 +359,8 @@ export function ArticleVideo({
             wideLabel={wideLabel}
             exitWideLabel={exitWideLabel}
             dash={dash}
-            onUserTakeover={onUserTakeover}
-            onSourceResolved={onSourceResolved}
+            onUserTakeover={handleTakeover}
+            onSourceResolved={handleSourceResolved}
           />
         ) : (
           <div

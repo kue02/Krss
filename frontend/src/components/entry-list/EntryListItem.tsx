@@ -80,12 +80,13 @@ import {
 } from "@/lib/proxy-image-recovery";
 import { useInView } from "@/hooks/useInView";
 import { ArticleContent } from "@/components/ui/article-content";
+import { EntryVideoContext } from "@/components/ui/entry-video-context";
 import { MachineTranslatedBadge } from "./machine-translated-badge";
 import { QualityBadges } from "./quality-badges";
 import { ContentTypeBadge } from "@/components/ui/content-type-badge";
 import { resolveReadingFontPair } from "@/lib/reading-fonts";
 import { useMobileLongPress } from "@/hooks/useMobileLongPress";
-import type { Entry, Feed, Folder } from "@/types/api";
+import type { Entry, Feed, Folder, ListViewType } from "@/types/api";
 
 const URL_PATTERN = /\bhttps?:\/\/\S+/i;
 
@@ -122,6 +123,8 @@ interface EntryListItemProps {
   targetLanguage?: string;
   /** 社交媒体视图（第四类内容）：时间线式铺开正文，而不是卡片列表 */
   social?: boolean;
+  /** 当前列表所属内容类型（内嵌视频小窗登记会话时作为已读判定视图） */
+  contentType?: ListViewType;
   /**
    * 社交媒体视图离屏时是否降级为轻量占位（默认 true）。
    *
@@ -353,6 +356,7 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
       onClick,
       targetLanguage,
       social = false,
+      contentType,
       deferSocialOffscreen = true,
       fetchReadable = false,
       autoExpandLong = false,
@@ -368,6 +372,12 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
     ref,
   ) {
     const { t } = useTranslation();
+    // 内嵌视频小窗宿主：正文里的 `<video>` 据此登记会话、滚出视口切小窗。
+    const videoHost = {
+      entry,
+      feed: feed ?? null,
+      view: (contentType ?? "article") as ListViewType,
+    };
     const publishedAt = entry.publishedAt
       ? formatRelativeTime(entry.publishedAt, t)
       : null;
@@ -986,11 +996,13 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                         }}
                         onTransitionEnd={() => setExpandTarget(null)}
                       >
-                        <ArticleContent
-                          content={socialBodyText}
-                          articleUrl={entry.url}
-                          fitImages
-                        />
+                        <EntryVideoContext.Provider value={videoHost}>
+                          <ArticleContent
+                            content={socialBodyText}
+                            articleUrl={entry.url}
+                            fitImages
+                          />
+                        </EntryVideoContext.Provider>
                       </div>
                       )}
 
@@ -1043,11 +1055,13 @@ export const EntryListItemBase = forwardRef<HTMLDivElement, EntryListItemProps>(
                         : {}),
                     }}
                   >
-                    <ArticleContent
-                      content={socialQuote}
-                      articleUrl={entry.url}
-                      fitImages
-                    />
+                    <EntryVideoContext.Provider value={videoHost}>
+                      <ArticleContent
+                        content={socialQuote}
+                        articleUrl={entry.url}
+                        fitImages
+                      />
+                    </EntryVideoContext.Provider>
                   </div>
                 )}
 
