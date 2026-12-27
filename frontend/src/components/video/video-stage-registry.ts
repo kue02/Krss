@@ -108,6 +108,11 @@ function parkContainer(container: HTMLElement): void {
 export const STAGE_FLIP_DURATION_MS = 280;
 const STAGE_FLIP_EASING = "cubic-bezier(0.22, 0.61, 0.36, 1)";
 
+/** 是否开启了「减少动态效果」（设置 / DOM 标记 / 系统偏好任一命中） */
+export function prefersReducedStageMotion(): boolean {
+  return stageReducedMotion();
+}
+
 function stageReducedMotion(): boolean {
   try {
     if (getUISettings().reduceMotion) return true;
@@ -145,6 +150,7 @@ function resetContainerStyle(container: HTMLElement): void {
   container.style.transformOrigin = "";
   container.style.pointerEvents = "";
   container.style.zIndex = "";
+  container.style.overflow = "";
   container.removeAttribute("data-video-stage-flying");
 }
 
@@ -204,6 +210,8 @@ function moveContainerTo(
   container.style.transformOrigin = "0 0";
   container.style.pointerEvents = "none";
   container.style.zIndex = "1";
+  // 飞行期间裁掉播放器下方伸出的内容（如来源药丸），避免动画中从 16:9 画面里溢出来。
+  container.style.overflow = "hidden";
   container.setAttribute("data-video-stage-flying", "true");
   flight.appendChild(container);
 
@@ -454,18 +462,34 @@ export function releaseMiniEntry(key: string, surface: HTMLElement): void {
   notify();
 }
 
-/** 该条目是否还有仍挂在文档里的宿主（内嵌正文 / 列表等）槽位 */
-export function hasConnectedHostSlot(entryId: string): boolean {
+/**
+ * 取该条目仍在文档里的宿主槽位。
+ * 传 `key` 时严格按「同一舞台条目（条目 + 槽位角色）」判断，避免把会话交回同条目的
+ * 另一个不相关槽位（例如卡片与详情各有一个内嵌播放器）；不传时退回按条目找任一槽位。
+ */
+export function getConnectedHostSlot(
+  entryId: string,
+  key?: string | null,
+): HTMLElement | null {
+  if (key) {
+    const entry = entries.get(key);
+    if (!entry || entry.entryId !== entryId) return null;
+    return entry.homeSlot && entry.homeSlot.isConnected ? entry.homeSlot : null;
+  }
   for (const entry of entries.values()) {
-    if (
-      entry.entryId === entryId &&
-      entry.homeSlot &&
-      entry.homeSlot.isConnected
-    ) {
-      return true;
+    if (entry.entryId === entryId && entry.homeSlot?.isConnected) {
+      return entry.homeSlot;
     }
   }
-  return false;
+  return null;
+}
+
+/** 该条目是否还有仍挂在文档里的宿主（内嵌正文 / 列表等）槽位 */
+export function hasConnectedHostSlot(
+  entryId: string,
+  key?: string | null,
+): boolean {
+  return getConnectedHostSlot(entryId, key) !== null;
 }
 
 /* ------------------------------------------------------------------ */

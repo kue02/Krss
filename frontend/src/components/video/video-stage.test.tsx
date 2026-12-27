@@ -18,13 +18,14 @@ import { MiniVideoPlayer } from "@/components/video/MiniVideoPlayer";
 import {
   VideoStageProvider,
   VideoStageSlot,
-  useVideoStageSlotApi,
 } from "@/components/video/video-stage";
+import { useVideoStageSlotApi } from "@/components/video/video-stage-hooks";
 import { useEntryVideoHost } from "@/components/ui/entry-video-context";
 import { useVideoScrollRoot } from "@/components/ui/video-scroll-root-context";
 import {
   STAGE_FLIP_DURATION_MS,
   getStageEntry,
+  releaseHostSlot,
   resetVideoStageForTests,
   useVideoStageStore,
 } from "@/components/video/video-stage-registry";
@@ -92,6 +93,7 @@ function makeEntry(id: string): Entry {
 
 beforeEach(() => {
   activeMiniRect = MINI_RECT;
+  activeHostRect = HOST_RECT;
   resetVideoStageForTests();
   useVideoPlayerStore.getState().close();
   window.localStorage.clear();
@@ -104,6 +106,15 @@ afterEach(() => {
   resetVideoStageForTests();
   useVideoPlayerStore.getState().close();
   document.documentElement.removeAttribute("data-reduce-motion");
+  delete (document.documentElement as { scrollIntoView?: unknown })
+    .scrollIntoView;
+  if (originalScrollIntoView) {
+    HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    originalScrollIntoView = null;
+  } else {
+    delete (HTMLElement.prototype as { scrollIntoView?: unknown })
+      .scrollIntoView;
+  }
   vi.restoreAllMocks();
 });
 
@@ -275,7 +286,7 @@ describe("无缝小窗（详情 ↔ 小窗复用同一媒体元素）", () => {
         expect(useVideoPlayerStore.getState().floating).toBe(false);
       });
       await waitFor(() => {
-        expect(getStageEntry("video:embed:e2:https://example.com/embed.mp4")?.ownerKind).toBe(
+        expect(getStageEntry("video:embed-detail:e2:https://example.com/embed.mp4")?.ownerKind).toBe(
           "host",
         );
       });
@@ -332,6 +343,8 @@ type Rect = { left: number; top: number; width: number; height: number };
 const HOST_RECT: Rect = { left: 100, top: 100, width: 640, height: 360 };
 const MINI_RECT: Rect = { left: 700, top: 600, width: 320, height: 180 };
 let activeMiniRect: Rect = MINI_RECT;
+let activeHostRect: Rect = HOST_RECT;
+let originalScrollIntoView: typeof HTMLElement.prototype.scrollIntoView | null = null;
 
 function domRect(r: { left: number; top: number; width: number; height: number }): DOMRect {
   return {
@@ -351,7 +364,10 @@ function installStageRects() {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function mockRect(this: HTMLElement) {
       const testId = this.getAttribute("data-testid");
-      if (testId === "host-slot") return domRect(HOST_RECT);
+      if (testId === "host-slot") return domRect(activeHostRect);
+      if (this.getAttribute("data-slot") === "article-video") {
+        return domRect(activeHostRect);
+      }
       if (testId === "mini-video-drag-surface") return domRect(activeMiniRect);
       if (testId === "mini-video-card") {
         return domRect({
@@ -362,9 +378,18 @@ function installStageRects() {
         });
       }
       if (this.hasAttribute("data-video-stage-container")) {
-        const parentId = this.parentElement?.getAttribute("data-testid");
-        if (parentId === "host-slot") return domRect(HOST_RECT);
-        if (parentId === "mini-video-drag-surface") return domRect(activeMiniRect);
+        const parent = this.parentElement;
+        const parentId = parent?.getAttribute("data-testid");
+        if (parentId === "host-slot") return domRect(activeHostRect);
+        if (parent?.getAttribute("data-slot") === "article-video") {
+          return domRect(activeHostRect);
+        }
+        if (
+          parentId === "mini-video-drag-surface" ||
+          parent?.hasAttribute("data-video-stage-mini")
+        ) {
+          return domRect(activeMiniRect);
+        }
       }
       return domRect({ left: 0, top: 0, width: 0, height: 0 });
     },
@@ -467,6 +492,45 @@ describe("滑动过渡（FLIP transform）", () => {
     expect(container.querySelectorAll("video")).toHaveLength(1);
   });
 
+  it("窗口 resize / 默认停靠时同步小窗最新矩形，回滑 FLIP 起点跟随", async () => {
+    installStageRects();
+    const animateSpy = vi
+      .spyOn(Element.prototype, "animate")
+      .mockReturnValue({ finished: Promise.resolve() } as unknown as Animation);
+    seedDetailSession(makeSession({ entryId: "stub-e1", src: "/api/video/stub" }));
+
+    render(<StubStageHarness showHost />);
+    const video = screen.getByTestId("stub-video");
+    act(() => {
+      useVideoPlayerStore.getState().floatEmbed("stub-e1");
+    });
+    const miniSurface = await screen.findByTestId("mini-video-drag-surface");
+    await waitFor(() => expect(miniSurface.contains(video)).toBe(true));
+
+    const RESIZED_MINI: Rect = { left: 520, top: 380, width: 300, height: 169 };
+    activeMiniRect = RESIZED_MINI;
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    await waitFor(() => {
+      expect(getStageEntry("stub:stub-e1")?.lastRect?.left).toBe(
+        RESIZED_MINI.left,
+      );
+    });
+
+    act(() => {
+      useVideoPlayerStore.getState().handBackToHost("stub-e1");
+    });
+    await waitFor(() => expect(animateSpy).toHaveBeenCalledTimes(2));
+    const [backFrames] = animateSpy.mock.calls[1] as [
+      Keyframe[],
+      KeyframeAnimationOptions,
+    ];
+    expect((backFrames[0] as Keyframe).transform).toBe(
+      `translate(${RESIZED_MINI.left - HOST_RECT.left}px, ${RESIZED_MINI.top - HOST_RECT.top}px) scale(${RESIZED_MINI.width / HOST_RECT.width}, ${RESIZED_MINI.height / HOST_RECT.height})`,
+    );
+  });
+
   it("开启 reduceMotion 时直接落位，不播放滑动动画", async () => {
     installStageRects();
     document.documentElement.setAttribute("data-reduce-motion", "true");
@@ -487,6 +551,331 @@ describe("滑动过渡（FLIP transform）", () => {
     await waitFor(() => {
       expect(miniSurface.contains(video)).toBe(true);
     });
+    expect(animateSpy).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("P1-1 内嵌 ArticleVideo 飞行期间不误暂停共享 <video>", () => {
+  it(
+    "宿主卸载 → 小窗 FLIP 飞行中（真实延迟 animate）：pause 不被调用，落位后仍在播",
+    async () => {
+      installStageRects();
+      const host: EntryVideoHost = {
+        entry: makeEntry("e2"),
+        view: "article",
+        detail: true,
+      };
+      let resolveAnim: (() => void) | null = null;
+      const finished = new Promise<void>((resolve) => {
+        resolveAnim = resolve;
+      });
+      const animateSpy = vi
+        .spyOn(Element.prototype, "animate")
+        .mockReturnValue({ finished } as unknown as Animation);
+
+      const { container, rerender } = render(
+        <VideoStageProvider>
+          <EntryVideoContext.Provider value={host}>
+            <ArticleVideo src="https://example.com/embed.mp4" />
+          </EntryVideoContext.Provider>
+          <MiniVideoPlayer />
+        </VideoStageProvider>,
+      );
+
+      const video = await waitForVideo(container);
+      await waitFor(() => {
+        expect(useVideoPlayerStore.getState().session?.entryId).toBe("e2");
+      });
+      let paused = false;
+      Object.defineProperty(video, "paused", {
+        configurable: true,
+        get: () => paused,
+      });
+      const pauseSpy = vi.fn(() => {
+        paused = true;
+      });
+      HTMLMediaElement.prototype.pause = pauseSpy;
+      act(() => {
+        useVideoPlayerStore.getState().markManual("e2");
+        useVideoPlayerStore.getState().reportPlay("e2");
+      });
+      expect(video.paused).toBe(false);
+
+      // 宿主卸载 → detachEmbed 浮起小窗；MiniVideoPlayer 认领常驻容器并启动 FLIP
+      act(() => {
+        rerender(
+          <VideoStageProvider>
+            <MiniVideoPlayer />
+          </VideoStageProvider>,
+        );
+      });
+      await waitFor(() => {
+        expect(useVideoPlayerStore.getState().floating).toBe(true);
+      });
+      await waitFor(() => {
+        expect(animateSpy).toHaveBeenCalledTimes(1);
+      });
+      const entry = getStageEntry(
+        "video:embed-detail:e2:https://example.com/embed.mp4",
+      );
+      expect(entry?.ownerKind).toBe("mini");
+      const flyingContainer = video.closest(
+        "[data-video-stage-container]",
+      ) as HTMLElement | null;
+      expect(flyingContainer?.getAttribute("data-video-stage-flying")).toBe(
+        "true",
+      );
+      // 飞行容器裁溢出，且飞行层隐藏来源药丸（样式见 index.css）
+      expect(flyingContainer?.style.overflow).toBe("hidden");
+      expect(
+        document.querySelector("[data-video-stage-flight]")?.contains(video),
+      ).toBe(true);
+
+      // 飞行尚未结束（真实浏览器里 portal effect 已跑完）：不得暂停共享播放器
+      await act(async () => {
+        await Promise.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(pauseSpy).not.toHaveBeenCalled();
+      expect(video.paused).toBe(false);
+      expect(useVideoPlayerStore.getState().playing).toBe(true);
+
+      // 落位小窗后依然不暂停、继续播放
+      act(() => resolveAnim?.());
+      const miniSurface = screen.getByTestId("mini-video-drag-surface");
+      await waitFor(() => {
+        expect(miniSurface.contains(video)).toBe(true);
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(pauseSpy).not.toHaveBeenCalled();
+      expect(video.paused).toBe(false);
+      expect(useVideoPlayerStore.getState().playing).toBe(true);
+      expect(useVideoPlayerStore.getState().floating).toBe(true);
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+});
+
+describe("P2-1 同条目多宿主槽位互不抢占 + GC 后重新认领", () => {
+  it(
+    "卡片内嵌与详情内嵌同时挂载各占一槽；详情卸载 / GC 后卡片仍保留容器与同一 <video>",
+    async () => {
+      const cardHost: EntryVideoHost = {
+        entry: makeEntry("e2"),
+        view: "article",
+      };
+      const detailHost: EntryVideoHost = {
+        entry: makeEntry("e2"),
+        view: "article",
+        detail: true,
+      };
+      const renderDual = (showDetail: boolean) => (
+        <VideoStageProvider>
+          <EntryVideoContext.Provider value={cardHost}>
+            <div data-testid="card-host">
+              <ArticleVideo src="https://example.com/embed.mp4" />
+            </div>
+          </EntryVideoContext.Provider>
+          {showDetail ? (
+            <EntryVideoContext.Provider value={detailHost}>
+              <div data-testid="detail-host">
+                <ArticleVideo src="https://example.com/embed.mp4" />
+              </div>
+            </EntryVideoContext.Provider>
+          ) : null}
+          <MiniVideoPlayer />
+        </VideoStageProvider>
+      );
+
+      const { container, rerender } = render(renderDual(true));
+      const cardKey = "video:embed-card:e2:https://example.com/embed.mp4";
+      const detailKey = "video:embed-detail:e2:https://example.com/embed.mp4";
+      await waitFor(() => {
+        expect(getStageEntry(cardKey)).toBeTruthy();
+        expect(getStageEntry(detailKey)).toBeTruthy();
+      });
+      const cardEntry = getStageEntry(cardKey)!;
+      const detailEntry = getStageEntry(detailKey)!;
+      const cardSlot = screen.getByTestId("card-host").querySelector(
+        '[data-video-stage-slot="host"]',
+      ) as HTMLElement;
+      const detailSlot = screen.getByTestId("detail-host").querySelector(
+        '[data-video-stage-slot="host"]',
+      ) as HTMLElement;
+      await waitFor(() => {
+        expect(cardEntry.container.querySelector("video")).toBeTruthy();
+        expect(detailEntry.container.querySelector("video")).toBeTruthy();
+      });
+      const cardVideo = cardEntry.container.querySelector("video") as HTMLVideoElement;
+      const detailVideo = detailEntry.container.querySelector("video") as HTMLVideoElement;
+      expect(cardVideo).not.toBe(detailVideo);
+      expect(cardSlot.contains(cardEntry.container)).toBe(true);
+      expect(detailSlot.contains(detailEntry.container)).toBe(true);
+      expect(container.querySelectorAll("video")).toHaveLength(2);
+
+      // 关闭详情（卸载详情内嵌槽位）→ 其舞台条目可被 GC；卡片槽位不受影响
+      act(() => {
+        rerender(renderDual(false));
+      });
+      await waitFor(() => {
+        expect(getStageEntry(detailKey)).toBeNull();
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(getStageEntry(cardKey)).toBeTruthy();
+      expect(getStageEntry(cardKey)?.ownerKind).toBe("host");
+      expect(cardSlot.contains(cardEntry.container)).toBe(true);
+      expect(cardEntry.container.querySelector("video")).toBe(cardVideo);
+      expect(cardVideo.isConnected).toBe(true);
+      expect(container.querySelectorAll("video")).toHaveLength(1);
+    },
+    VIDEO_TEST_TIMEOUT,
+  );
+
+  it("舞台条目被 GC 删除后，仍挂载的同 key 槽位会重新认领出容器与播放器", async () => {
+    render(
+      <VideoStageProvider>
+        <VideoStageSlot slotKey="gc-slot" entryId="gc-e1" testId="gc-slot">
+          <StubPlayer />
+        </VideoStageSlot>
+      </VideoStageProvider>,
+    );
+    const slot = screen.getByTestId("gc-slot");
+    await waitFor(() => {
+      expect(slot.querySelector("[data-video-stage-container] video")).toBeTruthy();
+    });
+    const firstContainer = slot.querySelector(
+      "[data-video-stage-container]",
+    ) as HTMLElement;
+
+    act(() => {
+      releaseHostSlot("gc-slot", slot);
+    });
+    await waitFor(() => {
+      expect(getStageEntry("gc-slot")).toBeNull();
+    });
+    await waitFor(() => {
+      const container = slot.querySelector(
+        "[data-video-stage-container]",
+      ) as HTMLElement | null;
+      expect(container).toBeTruthy();
+      expect(container).not.toBe(firstContainer);
+      expect(container?.querySelector("video")).toBeTruthy();
+    });
+    expect(getStageEntry("gc-slot")).toBeTruthy();
+  });
+});
+
+describe("P2-2 点小窗回屏外宿主：先滚动回视口再用最终 rect 做 FLIP", () => {
+  it("宿主槽位在屏外时 scrollIntoView(block:center) 后交回，FLIP 终点是滚动后的矩形", async () => {
+    installStageRects();
+    const OFFSCREEN: Rect = { left: 100, top: 2000, width: 640, height: 360 };
+    const IN_VIEW: Rect = { left: 100, top: 200, width: 640, height: 360 };
+    activeHostRect = OFFSCREEN;
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      value: 800,
+    });
+    originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollSpy = vi.fn(function (this: HTMLElement) {
+      if (this.getAttribute("data-testid") === "host-slot") {
+        activeHostRect = IN_VIEW;
+      }
+    });
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: scrollSpy,
+    });
+    const animateSpy = vi
+      .spyOn(Element.prototype, "animate")
+      .mockReturnValue({ finished: Promise.resolve() } as unknown as Animation);
+    seedDetailSession(makeSession({ entryId: "stub-e1", src: "/api/video/stub" }));
+
+    render(<StubStageHarness showHost />);
+    const video = screen.getByTestId("stub-video");
+    const hostSlot = screen.getByTestId("host-slot");
+    act(() => {
+      useVideoPlayerStore.getState().floatEmbed("stub-e1");
+    });
+    const miniSurface = await screen.findByTestId("mini-video-drag-surface");
+    await waitFor(() => expect(miniSurface.contains(video)).toBe(true));
+    mocks.navigate.mockClear();
+
+    // 点小窗画面回详情：宿主在屏外 → 先滚到视口中央，再 handBack
+    fireEvent.click(miniSurface);
+    expect(mocks.navigate).toHaveBeenCalledWith("/all/stub-e1?type=video");
+    expect(scrollSpy).toHaveBeenCalledTimes(1);
+    const [scrollOpts] = scrollSpy.mock.calls[0] as unknown as [
+      ScrollIntoViewOptions,
+    ];
+    expect(scrollOpts).toMatchObject({
+      block: "center",
+      inline: "nearest",
+      behavior: "smooth",
+    });
+    await waitFor(() => {
+      expect(useVideoPlayerStore.getState().floating).toBe(false);
+    });
+    await waitFor(() => expect(animateSpy).toHaveBeenCalledTimes(2));
+    const [backFrames] = animateSpy.mock.calls[1] as [
+      Keyframe[],
+      KeyframeAnimationOptions,
+    ];
+    // 起点 = 小窗当前位置；终点 = 滚动后的宿主槽位（不是屏外的旧 rect）
+    expect((backFrames[0] as Keyframe).transform).toBe(
+      `translate(${MINI_RECT.left - IN_VIEW.left}px, ${MINI_RECT.top - IN_VIEW.top}px) scale(${MINI_RECT.width / IN_VIEW.width}, ${MINI_RECT.height / IN_VIEW.height})`,
+    );
+    await waitFor(() => {
+      expect(hostSlot.contains(video)).toBe(true);
+    });
+    expect(screen.queryByTestId("mini-video-player")).toBeNull();
+  });
+
+  it("reduceMotion 时滚动用 behavior:auto 并立即交回", async () => {
+    installStageRects();
+    const OFFSCREEN: Rect = { left: 100, top: 2000, width: 640, height: 360 };
+    const IN_VIEW: Rect = { left: 100, top: 200, width: 640, height: 360 };
+    activeHostRect = OFFSCREEN;
+    document.documentElement.setAttribute("data-reduce-motion", "true");
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      value: 800,
+    });
+    originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollSpy = vi.fn(function (this: HTMLElement) {
+      if (this.getAttribute("data-testid") === "host-slot") {
+        activeHostRect = IN_VIEW;
+      }
+    });
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: scrollSpy,
+    });
+    const animateSpy = vi
+      .spyOn(Element.prototype, "animate")
+      .mockReturnValue({ finished: Promise.resolve() } as unknown as Animation);
+    seedDetailSession(makeSession({ entryId: "stub-e1", src: "/api/video/stub" }));
+
+    render(<StubStageHarness showHost />);
+    act(() => {
+      useVideoPlayerStore.getState().floatEmbed("stub-e1");
+    });
+    const miniSurface = await screen.findByTestId("mini-video-drag-surface");
+    await waitFor(() =>
+      expect(miniSurface.querySelector("video")).toBeTruthy(),
+    );
+    fireEvent.click(miniSurface);
+    const [scrollOpts] = scrollSpy.mock.calls[0] as unknown as [
+      ScrollIntoViewOptions,
+    ];
+    expect(scrollOpts.behavior).toBe("auto");
+    expect(useVideoPlayerStore.getState().floating).toBe(false);
     expect(animateSpy).not.toHaveBeenCalled();
   });
 });

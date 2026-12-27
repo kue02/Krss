@@ -104,6 +104,7 @@ import { useMobileLayout } from "@/hooks/useMobileLayout";
 import { useMobileDocumentScrollMode } from "@/hooks/useMobileDocumentScrollMode";
 import { useAuth } from "@/hooks/useAuth";
 import { useFeeds } from "@/hooks/useFeeds";
+import { useVideoPlayerStore } from "@/stores/video-player-store";
 import { useFolders } from "@/hooks/useFolders";
 import { useAppearanceSettings } from "@/hooks/useAppearanceSettings";
 import { useTitle, buildTitle } from "@/hooks/useTitle";
@@ -364,6 +365,19 @@ function AuthenticatedApp() {
   // Dynamic title management
   const { t } = useTranslation();
   const { data: feeds = [] } = useFeeds();
+  // 冷启时 feeds 晚于播放会话到达：按会话的 feedId 补写订阅标题 / 图标，小窗来源行不空白。
+  const sessionFeedId = useVideoPlayerStore((s) => s.session?.feedId ?? null);
+  const sessionEntryIdForFeed = useVideoPlayerStore(
+    (s) => s.session?.entryId ?? null,
+  );
+  useEffect(() => {
+    if (!sessionFeedId || !sessionEntryIdForFeed) return;
+    const feed = feeds.find((item) => item.id === sessionFeedId);
+    if (!feed) return;
+    useVideoPlayerStore
+      .getState()
+      .setFeedMeta(feed.title?.trim() || "", feed.iconPath, sessionEntryIdForFeed);
+  }, [feeds, sessionFeedId, sessionEntryIdForFeed]);
   const { data: folders = [] } = useFolders();
   const { data: appearanceSettings, isLoading: isAppearanceLoading } =
     useAppearanceSettings();

@@ -10,11 +10,11 @@ import {
 import { cn } from "@/lib/utils";
 import { resolveMpdBaseUrls } from "@/lib/mpd-base-url";
 import { useVideoPlayerStore } from "@/stores/video-player-store";
+import { VideoStageSlot } from "@/components/video/video-stage";
 import {
-  VideoStageSlot,
   useVideoStageAvailable,
   useVideoStageSlotApi,
-} from "@/components/video/video-stage";
+} from "@/components/video/video-stage-hooks";
 
 interface BilibiliQualityOption {
   qn: number;
@@ -101,7 +101,11 @@ export function BiliNativePlayer(props: BiliNativePlayerProps) {
   if (!stageAvailable || !entryId) {
     return <BiliNativePlayerBody {...props} host={host} />;
   }
-  const role = props.entryId ? "detail" : "embed";
+  const role = props.entryId
+    ? "detail"
+    : host?.detail === true
+      ? "embed-detail"
+      : "embed-card";
   const slotKey = `video:${role}:${entryId}:bili:${props.entryUrl}`;
   return (
     <VideoStageSlot slotKey={slotKey} entryId={entryId}>
@@ -150,7 +154,10 @@ function BiliNativePlayerBody({
   const currentTimeRef = useRef(0);
   const playingRef = useRef(false);
   const firstLoadRef = useRef(true);
-  const [autoPlay, setAutoPlay] = useState(Boolean(autoPlayProp));
+  // autoPlay 由外层显式传入（详情 ↔ 小窗恢复）或由加载流程（换清晰度续播）覆盖：
+  // 用派生值代替 effect 里 setState，避免 set-state-in-effect。
+  const [autoPlayOverride, setAutoPlayOverride] = useState<boolean | null>(null);
+  const autoPlay = Boolean(autoPlayProp) || Boolean(autoPlayOverride);
   const [data, setData] = useState<BilibiliPlayResponse | null>(null);
   const [qn, setQn] = useState(112);
   const [startAt, setStartAt] = useState(startTime ?? 0);
@@ -211,10 +218,10 @@ function BiliNativePlayerBody({
     async (nextQn: number, keepPosition: boolean) => {
       if (keepPosition) {
         setStartAt(currentTimeRef.current);
-        setAutoPlay(playingRef.current);
+        setAutoPlayOverride(playingRef.current);
       } else if (!firstLoadRef.current) {
         setStartAt(0);
-        setAutoPlay(false);
+        setAutoPlayOverride(false);
       }
       // 首次挂载保留传入的 startTime / autoPlay（从小窗合并回详情时续播）。
       firstLoadRef.current = false;
@@ -283,12 +290,6 @@ function BiliNativePlayerBody({
   useEffect(() => {
     void load(112, false);
   }, [load]);
-
-  // 详情 ↔ 小窗无缝恢复：外层（VideoDetail）换新 props 传入 autoPlay=true 时同步生效
-  // （若小窗里是暂停态，点回详情后沿用当前进度继续播；在播时 ArticleVideoPlayer 会跳过重启）。
-  useEffect(() => {
-    if (autoPlayProp) setAutoPlay(true);
-  }, [autoPlayProp]);
 
   // 卸载时清掉提示相关的计时器，避免在已卸载组件上 setState。
   useEffect(() => {

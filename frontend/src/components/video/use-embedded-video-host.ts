@@ -27,7 +27,16 @@ function ancestorIsHidden(node: Element | null): boolean {
  * 的 root；面板内滚动时视频滚出面板边界才算离开可视范围。找不到回退 null（视口）。
  */
 function isInsideMiniStage(node: Element | null): boolean {
-  return Boolean(node?.closest("[data-video-stage-mini]"));
+  if (!node) return false;
+  // 已落在小窗槽位，或正在从宿主滑向 / 滑出小窗的 FLIP 飞行层里，都算小窗接管中。
+  if (
+    node.closest(
+      "[data-video-stage-mini], [data-video-stage-flight], [data-video-stage-container][data-video-stage-flying]",
+    )
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function findScrollableAncestor(node: Element | null): HTMLElement | null {
@@ -56,6 +65,12 @@ interface UseEmbeddedVideoHostOptions {
    * 宿主卸载时由该信号翻 false 触发 detachEmbed；恢复挂载翻回 true 重新 attachEmbed。
    */
   hostConnected?: boolean;
+  /**
+   * 舞台判断：本实例是否已由小窗接管（ownerKind === "mini"）。
+   * 真实浏览器里 FLIP 飞行期间容器先挂在全局飞行层、还没进小窗槽位 DOM，
+   * 必须和飞行层属性一起当作「小窗接管中」，否则暂停兜底会误暂停共享 <video>。
+   */
+  isMiniOwned?: () => boolean;
 }
 
 /** 该会话状态是否属于「活跃态」：另一条处于活跃态时不允许顶替。 */
@@ -90,6 +105,7 @@ export function useEmbeddedVideoHost({
   referer,
   containerRef,
   hostConnected = true,
+  isMiniOwned,
 }: UseEmbeddedVideoHostOptions) {
   const session = useVideoPlayerStore((s) => s.session);
   const sessionId = session?.entryId ?? null;
@@ -111,6 +127,13 @@ export function useEmbeddedVideoHost({
   floatingRef.current = floating;
   /** 上一轮是否被另一条活跃会话挡住（只有被挡过才在会话释放后补登记，避免关闭后复活）。 */
   const blockedRef = useRef(false);
+  /** 最新小窗接管判定镜像（IO / 属性观察回调闭包读取）。 */
+  const isMiniOwnedRef = useRef(isMiniOwned);
+  isMiniOwnedRef.current = isMiniOwned;
+
+  // 小窗是否正在接管本共享播放器（已搬进小窗槽位，或 FLIP 飞行途中）。
+  const miniOwnsSharedPlayer = (node: HTMLElement | null): boolean =>
+    isInsideMiniStage(node) || Boolean(isMiniOwnedRef.current?.());
 
   // 续播位置：挂载时读一次（合并回宿主后 resumeFor 不再提供位置）。
   const resumeAt = useMemo(
@@ -262,7 +285,7 @@ export function useEmbeddedVideoHost({
               // 滚出视口本地 `<video>` 仍在播 → 暂停，避免内嵌播放器屏外继续播（双声）。
               if (
                 (!isSelfRef.current || floatingRef.current) &&
-                !isInsideMiniStage(containerRef.current)
+                !miniOwnsSharedPlayer(containerRef.current)
               ) {
                 const video = containerRef.current?.querySelector("video");
                 if (video && !video.paused) video.pause();
@@ -282,7 +305,7 @@ export function useEmbeddedVideoHost({
           // 正浮起接管时才暂停本地 `<video>`；装饰性 aria-hidden 祖先不得误暂停可见视频。
           if (
             (!isSelfRef.current || floatingRef.current) &&
-            !isInsideMiniStage(containerRef.current)
+            !miniOwnsSharedPlayer(containerRef.current)
           ) {
             const video = containerRef.current?.querySelector("video");
             if (video && !video.paused) video.pause();
@@ -318,11 +341,12 @@ export function useEmbeddedVideoHost({
   }, [entryId, hostConnected, containerRef, scrollRoot]);
 
   // 小窗接管本条目时暂停内嵌播放器，避免双声。
-  // 无缝舞台下本实例的容器就是被搬进小窗的那一份（同一个 <video>），不能暂停。
+  // 无缝舞台下本实例的容器就是被搬进小窗的那一份（同一个 <video>），不能暂停；
+  // 真实浏览器里 FLIP 飞行期间容器还在飞行层（ownerKind 已为 mini），也必须跳过。
   useEffect(() => {
     if (!isSelf || !floating) return;
     const node = containerRef.current;
-    if (isInsideMiniStage(node)) return;
+    if (miniOwnsSharedPlayer(node)) return;
     const video = node?.querySelector("video");
     video?.pause();
   }, [isSelf, floating, containerRef]);

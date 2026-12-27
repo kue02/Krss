@@ -42,14 +42,14 @@ import {
 import { useVideoPlayerStore } from "@/stores/video-player-store";
 import { usePodcastPlayerStore } from "@/stores/podcast-player-store";
 import { useFeedJumpBackStore } from "@/stores/feed-jump-back-store";
-import { FeedIcon } from "@/components/ui/feed-icon";
-import { apiUrl } from "@/lib/server-url";
+import { FeedAvatar } from "@/components/ui/feed-avatar";
 import {
   claimMiniEntry,
+  getConnectedHostSlot,
   getStageEntry,
-  hasConnectedHostSlot,
   noteMiniStageRect,
   pickMiniStageEntry,
+  prefersReducedStageMotion,
   releaseMiniEntry,
   useVideoStageStore,
 } from "@/components/video/video-stage-registry";
@@ -200,7 +200,7 @@ function getMiniPlayerBounds(
  */
 export function MiniVideoPlayer() {
   const { t } = useTranslation();
-  const [, navigate] = useLocation();
+  const [location, navigate] = useLocation();
   const isMobile = useIsMobile();
 
   const session = useVideoPlayerStore((s) => s.session);
@@ -273,14 +273,15 @@ export function MiniVideoPlayer() {
   }, [floating, stageEntryKey]);
 
   // 拖动 / 缩放后同步小窗画面矩形：点回详情时 FLIP 从当前自定义位置滑回。
+  // 窗口 resize / 默认右下角停靠（没有显式 placement）时也要刷新，否则回滑起点是旧矩形。
   useEffect(() => {
     const surface = surfaceRef.current;
     if (!floating || !stageEntryKey || !surface) return;
-    noteMiniStageRect(stageEntryKey, surface);
+    const syncRect = () => noteMiniStageRect(stageEntryKey, surface);
+    syncRect();
+    window.addEventListener("resize", syncRect);
+    return () => window.removeEventListener("resize", syncRect);
   }, [floating, stageEntryKey, width, placement]);
-
-  // 订阅源图标加载失败兜底：记录失败的那个图标路径，换会话 / 换图标自然重新尝试。
-  const [failedFeedIconPath, setFailedFeedIconPath] = useState<string | null>(null);
 
   // 事件回调（resize 监听等）里读取最新布局 / 障碍物状态用的镜像 ref（提交后同步，不在渲染中写 ref）。
   const latestRef = useRef({ width, placement, isMobile, hasPodcastBar });
@@ -401,16 +402,64 @@ export function MiniVideoPlayer() {
   const openDetail = useCallback(() => {
     if (!session) return;
     // 优先回到会话携带的来源路由（文章 / 社交 / 推荐 / 通知 / 收藏等）；
-    // 缺省兜底到视频视图详情页。
-    navigate(
-      session.returnHref ?? `/all/${session.entryId}?type=video`,
-    );
+    // 缺省兜底到视频视图详情页。已经在目标路由时不重复压历史。
+    const targetHref =
+      session.returnHref ?? `/all/${session.entryId}?type=video`;
+    if (location !== targetHref) {
+      navigate(targetHref);
+    }
     // 宿主槽位仍在场（正文内嵌被滚出 / 列表卡片未卸载）：同一路由点回不会重新挂载，
     // 直接把小窗交回宿主槽位——容器从当前位置滑回正文，播放器实例不重载。
-    if (hasConnectedHostSlot(session.entryId)) {
+    // 按「条目 + 小窗认领的槽位键」精确找宿主，避免交回同条目另一个不相关槽位。
+    const slot = getConnectedHostSlot(session.entryId, stageEntryKey);
+    if (!slot) return;
+    const finish = () =>
       useVideoPlayerStore.getState().handBackToHost(session.entryId);
+    const rect = slot.getBoundingClientRect();
+    // 无布局信息（jsdom / 未排版）时不做滚动等待，直接交回。
+    if (rect.width <= 0 || rect.height <= 0) {
+      finish();
+      return;
     }
-  }, [navigate, session]);
+    const viewportH =
+      window.innerHeight || document.documentElement.clientHeight || 0;
+    const inViewport = () => {
+      const next = slot.getBoundingClientRect();
+      return (
+        next.width > 0 &&
+        next.height > 0 &&
+        next.bottom > 0 &&
+        next.top < viewportH
+      );
+    };
+    if (inViewport()) {
+      finish();
+      return;
+    }
+    // 宿主槽位滚出视口：先滚回视口中央再进行回滑 FLIP，避免小窗消失后视频在屏外播放。
+    // smooth 滚动是异步的，等滚动结束（scrollend 或兜底超时）再量最终槽位矩形。
+    const reduceMotion = prefersReducedStageMotion();
+    slot.scrollIntoView?.({
+      block: "center",
+      inline: "nearest",
+      behavior: reduceMotion ? "auto" : "smooth",
+    });
+    if (inViewport() || reduceMotion) {
+      finish();
+      return;
+    }
+    let settled = false;
+    let timer: number | null = null;
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("scrollend", settle, true);
+      if (timer !== null) window.clearTimeout(timer);
+      finish();
+    };
+    window.addEventListener("scrollend", settle, true);
+    timer = window.setTimeout(settle, 450);
+  }, [location, navigate, session, stageEntryKey]);
 
   const suppressNextClick = useCallback(() => {
     suppressClickRef.current = true;
@@ -677,9 +726,10 @@ export function MiniVideoPlayer() {
 
   const feedTitle = session.feedTitle;
   const showFeedRow = Boolean(feedTitle || session.feedIconPath);
+  // 只有 iconPath、订阅名尚未补到（冷启 feeds 未到等）时，tooltip / aria-label 用通用文案兜底。
   const feedJumpTitle = feedTitle
     ? t("entry.view_feed", { name: feedTitle })
-    : undefined;
+    : t("entry.view_feed_generic");
   const handleFeedClick = (event: ReactMouseEvent) => {
     event.stopPropagation();
     event.preventDefault();
@@ -891,19 +941,12 @@ export function MiniVideoPlayer() {
                 disabled={!session.feedId}
                 className="mt-0.5 flex min-w-0 cursor-pointer items-center gap-1 text-left text-[10px] text-muted-foreground transition-colors hover:text-foreground disabled:cursor-default"
               >
-                {session.feedIconPath && failedFeedIconPath !== session.feedIconPath ? (
-                  <img
-                    src={apiUrl(`/icons/${session.feedIconPath}`)}
-                    alt=""
-                    width={12}
-                    height={12}
-                    loading="lazy"
-                    className="size-3 shrink-0 rounded-[2px] object-contain"
-                    onError={() => setFailedFeedIconPath(session.feedIconPath ?? null)}
-                  />
-                ) : (
-                  <FeedIcon className="size-3 shrink-0 opacity-80" />
-                )}
+                <FeedAvatar
+                  iconPath={session.feedIconPath}
+                  size={12}
+                  rounded="square"
+                  className="size-3 shrink-0 opacity-80"
+                />
                 <span className="truncate">{feedTitle}</span>
               </button>
             ) : null}

@@ -1,6 +1,4 @@
 import {
-  createContext,
-  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -20,19 +18,19 @@ import {
 } from "@/components/ui/video-scroll-root-context";
 import {
   acquireHostSlot,
+  getStageEntry,
   reclaimHostSlot,
   releaseHostSlot,
   setStageEntryActive,
   updateHostSlot,
   useVideoStageStore,
 } from "./video-stage-registry";
-
-const VideoStageContext = createContext(false);
-
-/** 是否处于全局视频舞台内（真实应用里始终为 true；孤立单测渲染时为 false，退回内联渲染） */
-export function useVideoStageAvailable(): boolean {
-  return useContext(VideoStageContext);
-}
+import {
+  VideoStageContext,
+  VideoStageSlotContext,
+  useVideoStageAvailable,
+  type VideoStageSlotApi,
+} from "./video-stage-hooks";
 
 function VideoStageHost() {
   const entries = useVideoStageStore((s) => s.entries);
@@ -56,18 +54,6 @@ export function VideoStageProvider({ children }: { children: ReactNode }) {
       <VideoStageHost />
     </VideoStageContext.Provider>
   );
-}
-
-export interface VideoStageSlotApi {
-  key: string;
-  setActive: (active: boolean) => void;
-}
-
-const VideoStageSlotContext = createContext<VideoStageSlotApi | null>(null);
-
-/** 舞台槽位内的播放器用于上报「当前是会话归属实例」（供小窗认领） */
-export function useVideoStageSlotApi(): VideoStageSlotApi | null {
-  return useContext(VideoStageSlotContext);
 }
 
 export interface VideoStageSlotProps {
@@ -144,8 +130,35 @@ function StageSlotRuntime({
     updateHostSlot(slotKey, element, active);
   }, [slotKey, element, active]);
 
+  const slotPresent = useVideoStageStore((s) =>
+    s.entries.some((e) => e.key === slotKey),
+  );
+  const mountedRef = useRef(false);
+
   // 槽位挂载 / 条目变化：创建或认领舞台条目，把 portal 容器挂到本槽位
   useLayoutEffect(() => {
+    const slot = slotRef.current;
+    const currentElement = elementRef.current;
+    if (!slot || !currentElement) return;
+    mountedRef.current = true;
+    acquireHostSlot({
+      key: slotKey,
+      entryId,
+      element: currentElement,
+      slot,
+      active: activeRef.current,
+    });
+    return () => {
+      mountedRef.current = false;
+      releaseHostSlot(slotKey, slot);
+    };
+  }, [slotKey, entryId]);
+
+  // 条目被 GC 回收（例如详情关闭时同条目另一个槽位释放）后，仍在挂载的槽位要能
+  // 重新认领出舞台条目，否则容器与播放器会永久消失。
+  useLayoutEffect(() => {
+    if (!mountedRef.current || slotPresent) return;
+    if (getStageEntry(slotKey)) return;
     const slot = slotRef.current;
     const currentElement = elementRef.current;
     if (!slot || !currentElement) return;
@@ -156,10 +169,7 @@ function StageSlotRuntime({
       slot,
       active: activeRef.current,
     });
-    return () => {
-      releaseHostSlot(slotKey, slot);
-    };
-  }, [slotKey, entryId]);
+  }, [slotKey, entryId, slotPresent]);
 
   const floating = useVideoPlayerStore((s) => s.floating);
   const sessionEntryId = useVideoPlayerStore((s) => s.session?.entryId ?? null);

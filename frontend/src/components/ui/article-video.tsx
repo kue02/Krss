@@ -1,6 +1,7 @@
 import {
   Children,
   Suspense,
+  useCallback,
   useEffect,
   isValidElement,
   lazy,
@@ -21,11 +22,11 @@ import {
 } from "./entry-video-context";
 import { useEmbeddedVideoHost } from "@/components/video/use-embedded-video-host";
 import { useVideoPlayerStore, type VideoSourceKind } from "@/stores/video-player-store";
+import { VideoStageSlot } from "@/components/video/video-stage";
 import {
-  VideoStageSlot,
   useVideoStageAvailable,
   useVideoStageSlotApi,
-} from "@/components/video/video-stage";
+} from "@/components/video/video-stage-hooks";
 import {
   getStageEntry,
   useVideoStageStore,
@@ -152,9 +153,14 @@ export function ArticleVideo(props: ArticleVideoProps) {
     );
   }
 
-  // 详情宿主（显式 entryId）与内嵌宿主分开建键：同一页面里同一视频既能被详情认领、
-  // 也能被正文内嵌恢复挂载认领；同一个键在恢复挂载时才能接回常驻播放器实例。
-  const role = entryIdProp ? "detail" : "embed";
+  // 槽位键区分宿主角色：详情面板（显式 entryId）、详情正文内嵌（host.detail）与
+  // 列表卡片内嵌各占一槽，同一条目在卡片与详情同时挂载时不互相抢占；
+  // 同一角色下的恢复挂载仍沿用同一个键，才能接回常驻播放器实例。
+  const role = entryIdProp
+    ? "detail"
+    : host?.detail === true
+      ? "embed-detail"
+      : "embed-card";
   const slotKey = `video:${role}:${entryId}:${dash ? "dash" : primarySrc}`;
 
   return (
@@ -262,6 +268,15 @@ function ArticleVideoBody({
 
   const stageSlot = useVideoStageSlotApi();
 
+  // 当前实例是否正由小窗槽位接管（同一舞台条目被搬进了小窗画面，含 FLIP 飞行中）。
+  // 定义在 hook 之前：暂停兜底也要把它当成「小窗接管中」，不能误暂停共享 <video>。
+  const isMiniOwnedByStage = useCallback((): boolean => {
+    if (!stageSlotKey) return false;
+    const entry = getStageEntry(stageSlotKey);
+    if (!entry) return false;
+    return entry.ownerKind === "mini";
+  }, [stageSlotKey]);
+
   const hostBinding = useEmbeddedVideoHost({
     host,
     kind,
@@ -270,6 +285,7 @@ function ArticleVideoBody({
     referer,
     containerRef,
     hostConnected,
+    isMiniOwned: isMiniOwnedByStage,
   });
 
   // 最新闭包镜像：会话归属可能在 play 懒登记之后才翻转为 self，事件回调必须在发生时
@@ -298,13 +314,7 @@ function ArticleVideoBody({
     return current.entry.id;
   };
 
-  // 当前实例是否正由小窗槽位接管（同一舞台条目被搬进了小窗画面）：
-  // 无缝舞台下这就是同一个小窗本身，播放 / 暂停都不能再按「内嵌 vs 小窗冲突」处理。
-  const isOwnedByMiniStage = (): boolean => {
-    if (!stageSlotKey) return false;
-    const entry = getStageEntry(stageSlotKey);
-    return entry?.ownerKind === "mini";
-  };
+  const isOwnedByMiniStage = isMiniOwnedByStage;
 
   // 本次本地 `<video>` 起播是否与既有会话冲突：
   // - 同条目小窗正浮起：内嵌卡片要点回让位，旧小窗交回内嵌；
@@ -472,7 +482,7 @@ function ArticleVideoBody({
       data-slot={embeddedInStage ? undefined : "article-video"}
       className={
         embeddedInStage
-          ? "article-media-player w-full"
+          ? "w-full"
           : cn("article-media-player not-prose my-4 w-full", className)
       }
     >

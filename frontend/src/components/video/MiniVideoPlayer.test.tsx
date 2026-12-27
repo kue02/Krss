@@ -8,13 +8,14 @@ import { useFeedJumpBackStore } from "@/stores/feed-jump-back-store";
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
+  location: "/all",
   createObjectURL: vi.fn(() => "blob:mock-mpd"),
   revokeObjectURL: vi.fn(),
   podcastTrack: null as unknown,
 }));
 
 vi.mock("wouter", () => ({
-  useLocation: () => ["/all", mocks.navigate],
+  useLocation: () => [mocks.location, mocks.navigate],
   useSearch: () => "",
 }));
 
@@ -158,6 +159,7 @@ describe("MiniVideoPlayer", () => {
     window.localStorage.clear();
     setViewport(1024, 768);
     mocks.navigate.mockClear();
+    mocks.location = "/all";
     mocks.createObjectURL.mockClear();
     mocks.revokeObjectURL.mockClear();
     mocks.podcastTrack = null;
@@ -286,6 +288,28 @@ describe("MiniVideoPlayer", () => {
     expect(feedButton.querySelector("img")).toBeNull();
     expect(feedButton.querySelector("svg")).toBeTruthy();
     expect(feedButton.textContent).toContain("频道名");
+  });
+
+  it("订阅源行：只有 iconPath 没有 feedTitle 时 tooltip / aria-label 有兜底文案", () => {
+    seedFloatingSession({ feedTitle: "", feedIconPath: "icons/f1.png" });
+    render(<MiniVideoPlayer />);
+
+    const feedButton = screen.getByTestId("mini-video-feed");
+    expect(feedButton.querySelector("img")).toBeTruthy();
+    expect(feedButton.getAttribute("title")).toBe("entry.view_feed_generic");
+    expect(feedButton.getAttribute("aria-label")).toBe("entry.view_feed_generic");
+  });
+
+  it("已在目标路由时点小窗回详情不重复压历史", () => {
+    mocks.location = "/favorites/fav9";
+    seedFloatingSession({ returnHref: "/favorites/fav9" });
+    render(<MiniVideoPlayer />);
+
+    const titleButton = screen
+      .getByText("视频标题")
+      .closest("button") as HTMLElement;
+    fireEvent.click(titleButton);
+    expect(mocks.navigate).not.toHaveBeenCalled();
   });
 
   it("进度条显示当前 / 总时长，可键盘调整且不触发跳详情", () => {

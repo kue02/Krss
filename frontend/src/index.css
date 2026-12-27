@@ -1342,7 +1342,10 @@ html[data-icon-radius] [data-slot="feed-icon"] {
 [data-video-stage-mini] .media-alert-dialog,
 [data-video-stage-mini] .media-error-dialog,
 [data-video-stage-mini] .video-control-extras-holder,
+/* 小窗槽位与 FLIP 飞行层都隐藏皮肤自带控件、来源药丸、B 站提示（飞行层已裁溢出） */
 [data-video-stage-mini] [data-article-video-source],
-[data-video-stage-mini] [data-bili-hint] {
+[data-video-stage-mini] [data-bili-hint],
+[data-video-stage-flight] [data-article-video-source],
+[data-video-stage-flight] [data-bili-hint] {
   display: none !important;
 }
