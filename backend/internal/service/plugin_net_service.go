@@ -86,26 +86,11 @@ type PluginNetAuditEntry struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
-// defaultPluginNetHostWhitelist 首版主机白名单（评论只用这几个站点）。
-// **生产不再使用**：代抓允许集一律取插件 manifest 的 network.hosts（见 Fetch）。
-// 保留常量只给单测当「测试覆盖主机集」的参照，别再往这里加站点。
-//
-//nolint:unused // 生产不再使用（改按 manifest.Network.Hosts），保留旧白名单供测试与回滚参考。
-var defaultPluginNetHostWhitelist = []string{
-	"bilibili.com",
-	"b23.tv",
-	"youtube.com",
-	"youtube-nocookie.com",
-	"googlevideo.com",
-	"ytimg.com",
-	"googleapis.com",
-	// 知乎评论插件：www/api/zhuanlan.zhihu.com 都命中 "zhihu.com" 后缀。
-	"zhihu.com",
-}
-
-// allowedPluginNetRequestHeaders 请求头白名单：其余一律丢弃。
+// basePluginNetRequestHeaders 基础请求头白名单：其余一律丢弃。
 // 尤其是 Host —— 一律由目标 URL 决定，插件传的 Host 不在名单内，天然被丢弃。
-var allowedPluginNetRequestHeaders = map[string]bool{
+// 站点特定的附加签名头（如知乎 x-zse-93 / x-zse-96）不再隐式放行：
+// 由插件在 manifest.network.requestHeaders 里显式声明，宿主按声明合并（见 allowedRequestHeaders）。
+var basePluginNetRequestHeaders = map[string]bool{
 	"referer":         true,
 	"user-agent":      true,
 	"content-type":    true,
@@ -115,11 +100,24 @@ var allowedPluginNetRequestHeaders = map[string]bool{
 	// 允许插件自带 cookie：这是插件自己向第三方申请的匿名标识（例如 B 站的 buvid），
 	// 不是宿主登录态。宿主从不往这里注入任何自己的 cookie/token，插件也读不到宿主
 	// localStorage，所以不存在「借宿主身份」的通道。
-	"cookie": true,
-	// 知乎评论接口签名头（x-zse-93 固定值、x-zse-96 由插件本地按 d_c0 计算）。
-	"x-zse-93":         true,
-	"x-zse-96":         true,
+	"cookie":           true,
 	"x-requested-with": true,
+}
+
+// allowedRequestHeaders 本次代抓允许透传的请求头集合：基础白名单 + 插件在
+// manifest.network.requestHeaders 里声明并通过校验的头。声明项再过一遍 SDK 归一化
+// （小写 / 去重 / 剔除敏感逐跳与非法 token 名），宿主侧兜底，不信任磁盘 manifest 已归一化。
+func allowedRequestHeaders(meta plugin.Meta) map[string]bool {
+	allowed := make(map[string]bool, len(basePluginNetRequestHeaders))
+	for name := range basePluginNetRequestHeaders {
+		allowed[name] = true
+	}
+	if meta.Network != nil {
+		for _, name := range plugin.NormalizeRequestHeaders(meta.Network.RequestHeaders) {
+			allowed[name] = true
+		}
+	}
+	return allowed
 }
 
 // PluginNetRequest 插件发起的一次代抓请求（对应 POST /api/plugins/:id/net 的 body）。
@@ -411,10 +409,11 @@ func (s *PluginNetService) Fetch(ctx context.Context, pluginID string, req Plugi
 	if err != nil {
 		return out, fmt.Errorf("%w: %v", ErrPluginNetFetchFailed, err)
 	}
-	// 请求头白名单：只透传允许的那几个；其余（含 Host）丢弃。
+	// 请求头白名单：只透传基础白名单 + 插件声明的附加头；其余（含 Host）丢弃。
+	allowedHeaders := allowedRequestHeaders(meta)
 	for name, value := range req.Headers {
 		lower := strings.ToLower(strings.TrimSpace(name))
-		if !allowedPluginNetRequestHeaders[lower] {
+		if !allowedHeaders[lower] {
 			continue
 		}
 		httpReq.Header.Set(lower, value)
@@ -605,6 +604,10 @@ func (s *PluginNetService) allowedHosts(meta plugin.Meta) []string {
 
 // checkTarget 校验目标 URL：scheme 仅 http/https、host 过本次允许集、解析 IP 不是私网 / loopback 等。
 // allowPrivate=true（仅单测）时跳过 IP 检查（但仍校验 scheme + 允许主机集）。
+//
+// 直连腿与代理腿都在出网前过这一层：代理腿上宿主只看到代理主机 IP，看不到代理最终连上的
+// 目标 IP（见 guardConn 与 security.md §4），所以这里的「宿主本地解析 + 逐个校验」是代理腿
+// 能落地的唯一前置 SSRF 缓解；拨号期复核只对直连腿有效，代理腿的 rebinding 窗口是残留边界。
 func (s *PluginNetService) checkTarget(ctx context.Context, u *url.URL, hosts []string) error {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return ErrInvalid
@@ -619,7 +622,13 @@ func (s *PluginNetService) checkTarget(ctx context.Context, u *url.URL, hosts []
 	if s.allowPrivate {
 		return nil
 	}
-	// 解析目标 IP，拒绝 loopback / private / link-local / ULA / unspecified / multicast。
+	return s.checkHostIPs(ctx, host)
+}
+
+// checkHostIPs 对目标 hostname 做宿主本地解析并逐个校验：拒绝 loopback / private /
+// link-local / ULA / unspecified / multicast 及保留段。IP 字面量直接判定；域名走解析器，
+// 解析失败按 fail-closed 拒绝（不把「查不到」当成公网放行）。
+func (s *PluginNetService) checkHostIPs(ctx context.Context, host string) error {
 	if ip := net.ParseIP(host); ip != nil {
 		if isBlockedIP(ip) {
 			return ErrPluginNetBlocked
@@ -633,6 +642,9 @@ func (s *PluginNetService) checkTarget(ctx context.Context, u *url.URL, hosts []
 	ips, err := lookup(ctx, host)
 	if err != nil {
 		return fmt.Errorf("%w: resolve %s failed", ErrPluginNetFetchFailed, host)
+	}
+	if len(ips) == 0 {
+		return fmt.Errorf("%w: resolve %s returned no records", ErrPluginNetFetchFailed, host)
 	}
 	for _, ipAddr := range ips {
 		if isBlockedIP(ipAddr.IP) {

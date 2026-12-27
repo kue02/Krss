@@ -156,6 +156,72 @@ func TestInstallFromMarket_WarnAllowsMissingSignature(t *testing.T) {
 	require.True(t, catalogHas(items, "sigwarn"))
 }
 
+// registerBuiltinTestKey 把测试公钥注册为内置可信公钥；返回清理函数（删条目，避免污染其它用例）。
+func registerBuiltinTestKey(t *testing.T, pub ed25519.PublicKey) {
+	t.Helper()
+	service.RegisterBuiltinTrustedSigningKey("test-key", pub)
+	t.Cleanup(func() { service.RegisterBuiltinTrustedSigningKey("test-key", nil) })
+}
+
+// TestInstallFromMarket_DefaultEnforceWhenBuiltinKeyPresent 配了内置可信公钥、未显式设策略时，
+// 缺省策略自动收紧到 enforce：未签名包拒绝。
+func TestInstallFromMarket_DefaultEnforceWhenBuiltinKeyPresent(t *testing.T) {
+	ctx := context.Background()
+	_, pub := signingKeypair(t)
+	pkg := pluginZip(t, "sigbuiltin", "1.0.0")
+	ts := marketServerSigned(t, pkg, "sigbuiltin", "1.0.0", nil, true, nil)
+	env := newMarketTestEnv(t, ts)
+	registerBuiltinTestKey(t, pub)
+
+	_, err := asMarket(t, env.svc).InstallFromMarket(ctx, "sigbuiltin", "")
+	require.ErrorIs(t, err, service.ErrPluginSignatureMissing)
+	_, statErr := os.Stat(filepath.Join(env.pluginsDir, "sigbuiltin"))
+	require.True(t, os.IsNotExist(statErr))
+}
+
+// TestInstallFromMarket_ExplicitWarnOverridesBuiltinKey 显式 warn 优先于缺省推导：
+// 即便配了内置公钥，warn 策略下未签名包仍放行。
+func TestInstallFromMarket_ExplicitWarnOverridesBuiltinKey(t *testing.T) {
+	ctx := context.Background()
+	_, pub := signingKeypair(t)
+	pkg := pluginZip(t, "sigwarnbuiltin", "1.0.0")
+	ts := marketServerSigned(t, pkg, "sigwarnbuiltin", "1.0.0", nil, true, nil)
+	env := newMarketTestEnv(t, ts)
+	registerBuiltinTestKey(t, pub)
+	require.NoError(t, env.settings.Set(ctx, "plugin.signing_policy", "warn"))
+
+	items, err := asMarket(t, env.svc).InstallFromMarket(ctx, "sigwarnbuiltin", "")
+	require.NoError(t, err)
+	require.True(t, catalogHas(items, "sigwarnbuiltin"))
+}
+
+// TestInstallFromMarket_ExplicitOffAllowsMissingSignature 显式 off：未签名包静默放行。
+func TestInstallFromMarket_ExplicitOffAllowsMissingSignature(t *testing.T) {
+	ctx := context.Background()
+	pkg := pluginZip(t, "sigoff", "1.0.0")
+	ts := marketServerSigned(t, pkg, "sigoff", "1.0.0", nil, true, nil)
+	env := newMarketTestEnv(t, ts)
+	require.NoError(t, env.settings.Set(ctx, "plugin.signing_policy", "off"))
+
+	items, err := asMarket(t, env.svc).InstallFromMarket(ctx, "sigoff", "")
+	require.NoError(t, err)
+	require.True(t, catalogHas(items, "sigoff"))
+}
+
+// TestInstallFromMarket_BuiltinKeySignatureAccepted 内置公钥验签通过的包正常安装。
+func TestInstallFromMarket_BuiltinKeySignatureAccepted(t *testing.T) {
+	ctx := context.Background()
+	priv, pub := signingKeypair(t)
+	pkg := pluginZip(t, "sigbuiltinsign", "1.0.0")
+	ts := marketServerSigned(t, pkg, "sigbuiltinsign", "1.0.0", priv, false, nil)
+	env := newMarketTestEnv(t, ts)
+	registerBuiltinTestKey(t, pub)
+
+	items, err := asMarket(t, env.svc).InstallFromMarket(ctx, "sigbuiltinsign", "")
+	require.NoError(t, err)
+	require.True(t, catalogHas(items, "sigbuiltinsign"))
+}
+
 // TestInstallFromMarket_SignatureFailureKeepsOldVersion 验签失败发生在归档之前：
 // 旧版本目录 / 设置 / 插件数据原样保留，清单仍显示旧版本。
 func TestInstallFromMarket_SignatureFailureKeepsOldVersion(t *testing.T) {

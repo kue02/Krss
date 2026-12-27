@@ -99,6 +99,24 @@
 - 其余路由（`/settings`、`/net/audit`、`/entries`、市场 / 授权 / 凭证接口等）一律要登录态 JWT，插件 token 不认。
 - socket 上每个请求都校验 `X-Krss-Plugin-Token`；token 每次 spawn 重新生成，停用 / 崩溃后旧 token 失效。
 
+### 2.6 包签名与本地上传确认
+
+**签名策略**（设置项 `plugin.signing_policy` / 环境变量 `KRSS_PLUGIN_SIGN_POLICY`）：
+
+- `off`：不要求签名，有无签名都放行；
+- `warn`：未签名放行并记一条 warn；签名存在但不可信 / 不通过一律拒绝；
+- `enforce`：未签名也拒绝；签名不可信 / 不通过同样拒绝。
+- **缺省推导**：未显式配置策略时，配了任一可信公钥（内置 / 设置 / 环境变量）自动收紧到 `enforce`；没有任何可信公钥维持 `warn` 并记告警。显式配置的 `off` / `warn` / `enforce` 一律优先，不被缺省推导覆盖。
+
+**可信公钥**三源合并，优先级：内置 < 设置项 < 环境变量，同名 `keyId` 后者覆盖前者：
+
+- **内置官方公钥**：发布构建经 ldflags `-X github.com/kue02/krss/backend/internal/service.builtinOfficialSigningKeysJSON=<JSON>` 注入，格式 `{ "<keyId>": "<base64url 32 字节 ed25519 公钥>" }`。仓库默认留空——不在缺少真实官方私钥的条件下内置任何「官方公钥」，避免伪造身份；测试经 `service.RegisterBuiltinTrustedSigningKey` 注入测试密钥验机制。
+- 设置项 `plugin.signing_keys` / 环境变量 `KRSS_PLUGIN_SIGN_KEYS`：同格式 JSON 对象。
+
+**本地上传确认**：本地 zip 不携带 detached 签名，一律按未签名包处理，不再被自动视为显式信任。`enforce` 策略下未签名上传直接拒绝；`off` 策略显式不要求签名、不卡确认；`warn` 策略下必须由用户在前端确认弹窗里显式同意，请求带 `acknowledgeUnsigned=true`（表单字段）才放行，缺确认回 400（`code=plugin_upload_unsigned_ack_required`）。装上后仍默认停用，需用户再手动启用。
+
+> 剩余边界：内置官方公钥要在真正发布签名体系落地后，由发布流水线把对应公钥经 ldflags 注入发布构建；仓库内不存放官方私钥，也不伪造测试签名冒充生产签名。
+
 ## 3. OS 级沙箱现状
 
 | 方案 | 现状 | 本批决定 |
@@ -121,7 +139,11 @@
    按系统 UID 计费不宜收紧；内存由采样式 RSS 看门狗兜底（有采样间隔与口径局限），进程数不在 Darwin 收紧。
 4. **Windows 测试覆盖**：Job Object 代码仅经 `GOOS=windows GOARCH=amd64 go build` / vet 编译验证，
    本机无法运行 Windows 单测；未做进程树回收 / 内存上限的实机行为断言。
-5. **网络层**：插件出网走宿主 `/net` 代抓 + SSRF 拦截；DNS rebinding 时间窗等网络层残留属安全子树范围，见设计文档 §10.3。
+5. **网络层**：插件出网走宿主 `/net` 代抓 + SSRF 拦截。直连腿在拨号期由 ConnGuard 复核实际连接 IP；
+   走 HTTP/SOCKS 代理时宿主只看到代理 IP、看不到代理最终连上的目标 IP，因此出网前由宿主对目标
+   hostname 做本地 DNS 解析并逐个校验私网 / 回环 / 链路本地 / 元数据等地址，重定向每跳重复校验，
+   解析失败按 fail-closed 拒绝。**残留边界**：代理侧自行解析、或前置解析与代理连接之间发生
+   DNS rebinding，宿主都看不到代理最终连接的 IP，这一层窗口宿主无法闭环；见设计文档 §10.3。
 6. **代理凭据**：虽已剥离 URL 内嵌 userinfo，但插件仍可读自己的环境变量；任何进环境变量的敏感值都不应视为对插件保密。
 
 ## 5. 实测证据
@@ -140,6 +162,11 @@
 - `TestPluginChildEnv_OnlyWhitelistedAndInjected`：宿主敏感变量不外泄；`HOME` / `TMPDIR` / `XDG_*`
   指到插件专属目录；代理 URL 内嵌口令被剥离。
 - `TestResolvePluginEntry_RejectsEscape`：entrypoint 逃逸目录被拒收。
+- `TestJWTAuthMiddleware_PluginDataToken`：跨插件 `/data`、跨插件 `/net`、`/net/audit`、非插件路由一律 401。
+- `TestInstallPackage_UnsignedUploadNeedsAck` / `TestInstallPackage_EnforceRejectsUnsignedUpload`：未确认未签名本地上传被拒、enforce 策略下确认也不放行。
+- `TestInstallFromMarket_DefaultEnforceWhenBuiltinKeyPresent` / `TestInstallFromMarket_ExplicitWarnOverridesBuiltinKey` / `TestInstallFromMarket_ExplicitOffAllowsMissingSignature`：有可信公钥缺省收紧、显式策略优先。
+- `TestPluginNet_ProxyLegPrivateResolutionRejected` / `TestPluginNet_ProxyLegUnresolvableFailClosed`：代理腿前置解析命中私网被拦、代理未被打到；解析失败 fail-closed。
+- `TestPluginNet_DeclaredRequestHeaderPassed` / `TestPluginNet_SensitiveAndInvalidDeclaredHeadersDropped` / `TestPluginNet_UndeclaredZhihuHeadersNotWhitelisted`：声明头透传、敏感 / 非法头剔除、未声明知乎头不再隐式放行。
 - SDK 侧 `TestApplyProcessLimits_ConstrainsResources`：SDK 自限读回确认被收紧到常量以内（纵深）。
 
 ### 命令与门禁

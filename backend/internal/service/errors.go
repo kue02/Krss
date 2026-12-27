@@ -75,6 +75,9 @@ var (
 	// 插件包上传（56-36）：zip 结构 / manifest / entrypoint 不合法、目标 id 已存在。
 	ErrPluginPackageInvalid = errors.New("插件包不合法")
 	ErrPluginPackageExists  = errors.New("插件已存在")
+	// ErrPluginUploadNeedsAck 本地上传的包未经过宿主签名校验，需要用户显式确认后才安装。
+	// 强制（enforce）策略下未签名包直接拒；warn/off 策略下缺确认回此哨兵（400，code=plugin_upload_unsigned_ack_required）。
+	ErrPluginUploadNeedsAck = errors.New("本地上传的插件包未经过签名校验，需要显式确认后安装")
 	// ErrPluginProtocolIncompatible 外部插件自报的协议版本与宿主不一致 —— 永久错误，不重试。
 	// 单独一个哨兵让 startLocked 能 fail-fast，而不是当成普通崩溃看护 5 轮。
 	ErrPluginProtocolIncompatible = errors.New("插件协议版本不兼容")
@@ -99,9 +102,9 @@ var (
 	//   ErrTaskHandlerNotFound 插件没有注册这个任务处理器；
 	//   ErrTaskAlreadyFinished 任务已终态，不能再取消 / 重跑；
 	//   ErrTaskStorageUnavailable 该部署没接任务仓储 —— 500。
-	ErrTaskNotFound        = errors.New("task not found")
-	ErrTaskHandlerNotFound = errors.New("task handler not found")
-	ErrTaskAlreadyFinished = errors.New("task already finished")
+	ErrTaskNotFound           = errors.New("task not found")
+	ErrTaskHandlerNotFound    = errors.New("task handler not found")
+	ErrTaskAlreadyFinished    = errors.New("task already finished")
 	ErrTaskStorageUnavailable = errors.New("task storage is not available")
 )
 
