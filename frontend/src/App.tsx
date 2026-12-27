@@ -787,6 +787,13 @@ function AuthenticatedApp() {
     showList();
   }, [showList]);
 
+  // 自定义左 15% 滑动返回：对齐系统返回 / 浏览器后退的瞬时关闭（不再播 300ms 滑出），
+  // 避免和主树原生返回观感不一致；顶部返回箭头仍走 handleMobileBack 保留滑出动画。
+  const handleMobileSwipeBack = useCallback(() => {
+    closeIntentRef.current = "instant";
+    showList();
+  }, [showList]);
+
   // 用 ref 记住上一次的 mobileView，判断「这一帧是不是正在关闭」。
   // 用 useLayoutEffect 在绘制前回写，避免快速 open→close 时读到旧值而误判。
   const prevMobileViewRef = useRef(mobileView);
@@ -848,7 +855,7 @@ function AuthenticatedApp() {
       <MobileEntryPager
         entryId={retainedDetailEntryId}
         active={mobileView === "detail"}
-        onBack={handleMobileBack}
+        onBack={handleMobileSwipeBack}
         renderEntry={(id, { pageActive, arrivedBySwitch }) => (
           <Suspense fallback={<EntryContentFallback />}>
             <LazyEntryContent
