@@ -382,26 +382,7 @@ export function EntryListHeader({
               {markPrimaryIsAll ? markReadCount : null}
             </button>
           ) : null}
-          {onRefresh ? (
-            <button
-              type="button"
-              onClick={() => onRefresh()}
-              disabled={isRefreshing}
-              aria-label={
-                isRefreshing ? t("entry.refreshing") : t("entry.refresh_view")
-              }
-              className="flex size-8 shrink-0 items-center justify-center rounded-full text-foreground transition-colors active:bg-item-hover disabled:opacity-60"
-            >
-              {isRefreshing ? (
-                <RefreshSpinner
-                  remaining={Math.max(0, refreshTotal - refreshCompleted)}
-                />
-              ) : (
-                /* 与 Web 端同一颗图标、同一尺寸 */
-                <RefreshIcon className="size-4" />
-              )}
-            </button>
-          ) : null} {showUnreadToggle ? (
+          {showUnreadToggle ? (
             <button
               type="button"
               onClick={onToggleUnreadOnly}
