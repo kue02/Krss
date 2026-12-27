@@ -19,6 +19,7 @@ import (
 	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/config"
 	"krss/backend/internal/repository"
+	"krss/backend/internal/textutil"
 	"krss/backend/pkg/logger"
 	"krss/backend/pkg/network"
 )
@@ -288,11 +289,14 @@ func (s *readabilityService) FetchOriginalSite(ctx context.Context, entryID int6
 	}
 	procCtx, cancel := context.WithTimeout(ctx, readabilityPluginTimeout)
 	defer cancel()
-	html, err := renderer.RenderOriginalSite(procCtx, parsedURL, body)
+	rendered, err := renderer.RenderOriginalSite(procCtx, parsedURL, body)
 	if err != nil {
 		logger.Warn("original site render failed", "module", "service", "action", "render", "resource", "entry", "result", "failed", "plugin", pluginID, "entry_id", entryID, "error", err)
 		return "", err
 	}
+	// 插件产物不可信：同源 iframe 托管的 HTML 必须先经宿主白名单净化，去掉脚本 / 事件属性 /
+	// 危险协议等内容（安全审查 P1-1：插件被抓即可在 Krss 源上执行脚本读 token）。
+	html := textutil.SanitizeHTML(rendered)
 	logger.Info("original site rendered", "module", "service", "action", "render", "resource", "entry", "result", "ok", "plugin", pluginID, "entry_id", entryID, "bytes", len(html))
 	return html, nil
 }
@@ -325,6 +329,12 @@ func (s *readabilityService) doFetch(ctx context.Context, session *azuretls.Sess
 
 	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
 		return nil, ErrInvalid
+	}
+	// SSRF 守卫（安全审查 P1-2）：readability / original-site 的条目 URL 来自 feed XML 或插件，
+	// 不能拿去访问回环 / 私网 / 链路本地地址；代理腿不走拨号守卫，这里先校验首跳目标主机。
+	if guardErr := s.clientFactory.GuardURL(ctx, targetURL); guardErr != nil {
+		logger.Warn("readability fetch blocked by ssrf guard", "module", "service", "action", "fetch", "resource", "entry", "result", "denied", "host", parsedURL.Host, "error", guardErr)
+		return nil, fmt.Errorf("request blocked: %w", guardErr)
 	}
 
 	headers := azuretls.OrderedHeaders{

@@ -51,6 +51,8 @@ type ClientFactory struct {
 	domainMemory    DomainMemory        // 智能代理的域记忆（50 批 2.2）；nil = 不学习不查询
 	testTransport   http.RoundTripper   // For testing only
 	testHTTPClient  *http.Client        // For testing only
+	// ssrfGuardDisabledForTest 仅供测试直连本地 httptest 服务；生产构造路径永不置位。
+	ssrfGuardDisabledForTest bool
 
 	// mediaTransports 媒体下发专用的长连接 transport 缓存（key = 代理URL + IP 栈）。
 	// 只给 NewMediaHTTPClient 用；普通 NewHTTPClient 仍是一次性 transport，行为不变。
@@ -387,11 +389,35 @@ func (f *ClientFactory) NewAzureSessionForURL(ctx context.Context, rawURL string
 	session.SetTimeout(timeout)
 	session.ModifyConfig = useStandardCertificateVerification
 
-	if proxyURL := f.azureProxyForURL(ctx, rawURL, feedID); proxyURL != "" {
+	proxyURL := f.azureProxyForURL(ctx, rawURL, feedID)
+	if proxyURL != "" {
 		_ = session.SetProxy(proxyURL)
+	}
+	// SSRF 守卫（安全审查 P1-2）：readability / original-site 不走 net/http 的拨号层，
+	// 在这里把直连腿换成带私网判定的拨号，重定向逐跳复核目标主机。
+	// 测试工厂（testHTTPClient != nil）要打本地 httptest 服务，跳过守卫。
+	if f.testHTTPClient == nil && !f.ssrfGuardDisabledForTest {
+		if proxyURL == "" {
+			session.Dial = GuardedDialContext
+		}
+		session.MaxRedirects = 8
+		session.CheckRedirect = func(req *azuretls.Request, via []*azuretls.Request) error {
+			if len(via) >= 8 {
+				return azuretls.ErrTooManyRedirects
+			}
+			return AzureCheckRedirect(req.Url)
+		}
 	}
 
 	return session
+}
+
+// GuardURL 对即将由宿主代抓的 URL 做 SSRF 主机校验（测试工厂跳过，本地 httptest 需要）。
+func (f *ClientFactory) GuardURL(ctx context.Context, rawURL string) error {
+	if f == nil || f.testHTTPClient != nil || f.ssrfGuardDisabledForTest {
+		return nil
+	}
+	return CheckURLHost(ctx, rawURL)
 }
 
 // azureProxyForURL 把一个目标 URL 的代理解析成具体 URL（空串 = 直连）。

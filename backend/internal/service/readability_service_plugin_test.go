@@ -394,3 +394,58 @@ func TestReadabilityService_FallsBackWhenExtractorDoesNotMatch(t *testing.T) {
 	require.Contains(t, got, "这是通用抽取的正文")
 	require.Zero(t, calls, "未命中的插件不该被调用抽取")
 }
+
+// TestReadabilityService_FetchOriginalSiteSanitizesHTML（安全审查 B P1-1）：
+// 插件渲染出的原站 HTML 必须经宿主净化，脚本 / 事件属性不进 iframe。
+func TestReadabilityService_FetchOriginalSiteSanitizesHTML(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("<html><body>page</body></html>"))
+	}))
+	defer srv.Close()
+
+	registry := plugin.NewRegistry()
+	require.NoError(t, registry.Register(stubExtractorPlugin{
+		originalSite: `<html><body onload="alert(1)"><script>alert(2)</script><p onclick="alert(3)">代理正文</p></body></html>`,
+	}))
+	rawURL := srv.URL + "/s?__biz=abc"
+	mockEntries := mock.NewMockEntryRepository(ctrl)
+	mockEntries.EXPECT().GetByID(gomock.Any(), int64(20)).Return(model.Entry{ID: 20, FeedID: 1, URL: &rawURL}, nil)
+
+	svc := service.NewReadabilityService(mockEntries, network.NewClientFactoryForTest(&http.Client{}), nil).WithPlugins(registry)
+	got, err := svc.FetchOriginalSite(context.Background(), 20)
+	require.NoError(t, err)
+	require.Contains(t, got, "代理正文")
+	require.NotContains(t, strings.ToLower(got), "<script")
+	require.NotContains(t, strings.ToLower(got), "onload")
+	require.NotContains(t, strings.ToLower(got), "onclick")
+}
+
+// TestReadabilityService_FetchOriginalSiteBlocksSSRF（安全审查 B P1-2）：
+// 生产出网工厂（无测试 client）下，条目 URL 指向回环/内网必须被 SSRF 守卫拒绝，不发请求。
+func TestReadabilityService_FetchOriginalSiteBlocksSSRF(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	hit := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit = true
+		_, _ = w.Write([]byte("<html><body>page</body></html>"))
+	}))
+	defer srv.Close()
+
+	registry := plugin.NewRegistry()
+	require.NoError(t, registry.Register(stubExtractorPlugin{originalSite: "<html><body>不该拿到</body></html>"}))
+	rawURL := srv.URL + "/s?__biz=abc"
+	mockEntries := mock.NewMockEntryRepository(ctrl)
+	mockEntries.EXPECT().GetByID(gomock.Any(), int64(21)).Return(model.Entry{ID: 21, FeedID: 1, URL: &rawURL}, nil)
+
+	// 传 nil：无 testHTTPClient ⇒ 启用与生产一致的 SSRF 守卫。
+	svc := service.NewReadabilityService(mockEntries, network.NewClientFactoryForTest(nil), nil).WithPlugins(registry)
+	_, err := svc.FetchOriginalSite(context.Background(), 21)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "blocked address range")
+	require.False(t, hit, "被 SSRF 守卫拦截后不应真的请求内网服务")
+}

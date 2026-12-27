@@ -22,11 +22,11 @@ import (
 
 // 默认任务预算。
 const (
-	defaultTaskTimeout  = 60 * time.Second
-	defaultTaskWorkers  = 4
-	maxTaskTimeout      = 10 * time.Minute
-	maxTaskInputBytes   = 64 * 1024
-	maxTaskOutputBytes  = 256 * 1024
+	defaultTaskTimeout = 60 * time.Second
+	defaultTaskWorkers = 4
+	maxTaskTimeout     = 10 * time.Minute
+	maxTaskInputBytes  = 64 * 1024
+	maxTaskOutputBytes = 256 * 1024
 )
 
 // PluginTaskState 对外（清单 / 前端）的任务状态。
@@ -99,6 +99,24 @@ func NewTaskManager(registry *plugin.Registry, repo repository.PluginTaskReposit
 	return m
 }
 
+// DeletePluginTasks 卸载插件时清掉该插件的全部任务记录（plugin_tasks 残留会让重装同名
+// 插件看到旧任务）。仓储未接线时静默跳过（与其它可选能力一致）。
+func (m *TaskManager) DeletePluginTasks(ctx context.Context, pluginID string) error {
+	if m == nil || m.repo == nil {
+		return nil
+	}
+	// 先尽力取消仍在跑/排队的任务，再删记录，避免任务结束后又写回一行。
+	if tasks, err := m.ListTasks(ctx, pluginID); err == nil {
+		for _, t := range tasks {
+			if t.Status == "running" || t.Status == "queued" {
+				_ = m.CancelTask(ctx, pluginID, t.ID)
+			}
+		}
+	}
+	_, err := m.repo.DeleteByPlugin(ctx, pluginID)
+	return err
+}
+
 // SubmitTask 提交一个后台任务。校验插件启用与处理器存在后落库，立刻返回（不阻塞请求线程）。
 func (m *TaskManager) SubmitTask(ctx context.Context, pluginID, handler string, input json.RawMessage) (*PluginTaskState, error) {
 	if m.repo == nil {
@@ -121,11 +139,11 @@ func (m *TaskManager) SubmitTask(ctx context.Context, pluginID, handler string, 
 	}
 
 	rec := &repository.PluginTask{
-		ID:      "t" + snowflakeNextID(),
+		ID:       "t" + snowflakeNextID(),
 		PluginID: pluginID,
-		Handler: handler,
-		Status:  plugin.TaskQueued,
-		Input:   string(input),
+		Handler:  handler,
+		Status:   plugin.TaskQueued,
+		Input:    string(input),
 	}
 	if err := m.repo.Create(ctx, rec); err != nil {
 		return nil, err

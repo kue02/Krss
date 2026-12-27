@@ -772,40 +772,9 @@ func hostAllowed(host string, suffixes []string) bool {
 	return false
 }
 
-// pluginNetReservedNets Go 标准库没有现成判定、但同样不该让插件碰的几段保留地址（审查 P2-7）：
-// 100.64.0.0/10 CGNAT、192.0.0.0/24 IETF 协议保留、198.18.0.0/15 基准测试、240.0.0.0/4 保留段。
-var pluginNetReservedNets = func() []*net.IPNet {
-	out := make([]*net.IPNet, 0, 4)
-	for _, cidr := range []string{"100.64.0.0/10", "192.0.0.0/24", "198.18.0.0/15", "240.0.0.0/4"} {
-		if _, n, err := net.ParseCIDR(cidr); err == nil && n != nil {
-			out = append(out, n)
-		}
-	}
-	return out
-}()
-
-// isBlockedIP SSRF 判定：loopback / private（含 ULA）/ link-local / unspecified / multicast 全部拒，
-// 外加 pluginNetReservedNets 里的四段保留地址。
+// isBlockedIP SSRF 判定统一复用 pkg/network.IsBlockedIP（/net 代抓与 readability 出网同一套保留网段）。
 func isBlockedIP(ip net.IP) bool {
-	// IPv4-mapped IPv6（::ffff:a.b.c.d）先归一到 v4：否则下面的保留段按 16 字节
-	// 匹配不上 4 字节网段（Contains 长度不一致直接 false），CGNAT / 基准测试段会漏判。
-	if v4 := ip.To4(); v4 != nil {
-		ip = v4
-	}
-	if ip.IsLoopback() ||
-		ip.IsPrivate() ||
-		ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() ||
-		ip.IsUnspecified() ||
-		ip.IsMulticast() {
-		return true
-	}
-	for _, n := range pluginNetReservedNets {
-		if n.Contains(ip) {
-			return true
-		}
-	}
-	return false
+	return network.IsBlockedIP(ip)
 }
 
 // isTextContentType 只回文本类（content-type 含 json / text / javascript）的 body。

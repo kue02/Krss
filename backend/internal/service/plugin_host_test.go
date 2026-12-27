@@ -367,6 +367,9 @@ func TestPluginHost_StopKillsGrandchildren(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows 进程树回收依赖 Job Object，本轮未落地")
 	}
+	if runtime.GOOS == "darwin" && service.SandboxExecAvailable() {
+		t.Skip("macOS seatbelt 沙箱已禁止插件 fork 派生子进程，孙进程逃逸不可能发生")
+	}
 	ctx := context.Background()
 	pluginsDir := shortTempDir(t)
 	reg := plugin.NewRegistry()

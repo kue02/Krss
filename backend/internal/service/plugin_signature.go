@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -248,6 +250,14 @@ func (s *pluginService) verifyMarketPackage(ctx context.Context, platform Market
 	keys := s.resolveTrustedKeys(ctx)
 	policy := s.effectiveSigningPolicy(ctx, keys)
 	sha256Hex := strings.ToLower(strings.TrimSpace(platform.SHA256))
+	// 签名规范串里的哈希必须来自实际包字节重算（审查 D P2-3），不能只信 registry 字段；
+	// 索引哈希与包字节不符时直接按签名无效拒绝。
+	actualSum := sha256.Sum256(pkg)
+	actualHex := hex.EncodeToString(actualSum[:])
+	if sha256Hex != "" && sha256Hex != actualHex {
+		return fmt.Errorf("%w: 包字节 sha256 与索引声明不一致", ErrPluginSignatureInvalid)
+	}
+	sha256Hex = actualHex
 	err := verifyPackageSignature(keys, platform.Signature, pluginID, version, platformKey(), sha256Hex, pkg)
 	switch {
 	case errors.Is(err, ErrPluginSignatureMissing):

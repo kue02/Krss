@@ -746,6 +746,40 @@ func TestMigrateLegacyExternal_RetryAfterEnableFailureDoesNotRedownload(t *testi
 	require.Equal(t, rows1, rows2)
 }
 
+// TestMigrateLegacyExternal_UserDisableCancelsPendingRetry（审查 F1 P2-2）：
+// 启用失败留下 pending 后，用户主动停用插件应清掉 pending；后续迁移重试不得把用户停用的插件重新启用。
+func TestMigrateLegacyExternal_UserDisableCancelsPendingRetry(t *testing.T) {
+	ctx := context.Background()
+	badBin := []byte("#!/bin/sh\nexit 1\n")
+	pkg := pluginZipWithManifest(t, "bark", "0.0.9", badBin, []string{"network"}, []string{"api.day.app"})
+	var hits, fail int32
+	ts := countingMarketServer(t, pkg, "bark", "0.0.9", &hits, &fail)
+	env := newMarketTestEnv(t, ts)
+
+	require.NoError(t, env.repo.Upsert(ctx, "bark", true))
+	migrate := asMarket(t, env.svc).MigrateLegacyExternal
+	migrate(ctx)
+	st, err := env.settings.Get(ctx, "plugin.legacy_migration.pending.bark")
+	require.NoError(t, err)
+	require.NotNil(t, st, "启用失败后应有 pending 标记")
+
+	// 用户明确停用：pending 必须清掉。
+	_, err = env.svc.SetEnabled(ctx, "bark", false)
+	require.NoError(t, err)
+	st, err = env.settings.Get(ctx, "plugin.legacy_migration.pending.bark")
+	require.NoError(t, err)
+	require.Nil(t, st, "用户停用应清 pending 标记")
+
+	// 即便插件恢复可运行，后续重试也不得重新启用。
+	bin, err := os.ReadFile(pluginsrvBinary(t))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(env.pluginsDir, "bark", "bark"), bin, 0o755))
+	require.NoError(t, env.settings.Set(ctx, "plugin.legacy_migration.last_attempt", time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)))
+	migrate(ctx)
+	require.False(t, pluginEnabledInDB(t, env, "bark"), "用户停用后重试不能重新启用")
+	require.Equal(t, int32(1), atomic.LoadInt32(&hits), "已安装且未启用，不应重新下载")
+}
+
 // TestMigrateLegacyExternal_RetryAfterInstallFailureBackoff 补装阶段失败后：保留原启用行与 pending 标记，
 // 退避后可重试成功（只对旧内置且原来启用的插件），成功后重复调用幂等。
 func TestMigrateLegacyExternal_RetryAfterInstallFailureBackoff(t *testing.T) {
@@ -1107,4 +1141,21 @@ func TestInstallFromMarket_RejectsIncompatibleHost(t *testing.T) {
 	_, err := asMarket(t, env.svc).InstallFromMarket(ctx, "compat-mkt", "")
 	require.ErrorIs(t, err, service.ErrPluginIncompatibleHost)
 	require.Contains(t, err.Error(), "99.0.0")
+}
+
+// TestInstallFromMarket_BlocksSSRFPackageURL（审查 F1 P2-4）：
+// registry 里的包地址指向回环 / 私网时，生产出网路径（未注入 marketClient）必须拒绝，
+// 不去抓取该地址。
+func TestInstallFromMarket_BlocksSSRFPackageURL(t *testing.T) {
+	ctx := context.Background()
+	ts := marketServer(t, pluginZip(t, "ssrf-plugin", "0.1.0"), "ssrf-plugin", "0.1.0", "official", true)
+	db := testutil.NewTestDB(t)
+	pluginRepo := repository.NewPluginRepository(db)
+	svc := service.NewPluginService(plugin.NewRegistry(), pluginRepo, newSettingsStub(),
+		service.WithPluginMarket(ts.URL+"/registry.json", nil),
+		service.WithPluginTopic("off"),
+	)
+	_, err := asMarket(t, svc).InstallFromMarket(ctx, "ssrf-plugin", "")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "SSRF")
 }

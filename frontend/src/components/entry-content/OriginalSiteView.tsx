@@ -47,7 +47,14 @@ export function OriginalSiteView({ url, frameSrc, reserveHeaderSpace = true, pen
               title={t("entry.original_site")}
               onLoad={() => setIsLoading(false)}
               className="size-full bg-surface"
-              sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-popups-to-escape-sandbox"
+              // 插件代理回来的同源 HTML（frameSrc）不再给 allow-same-origin / allow-scripts：
+              // 脚本被宿主净化和 CSP 去掉，且必须保持不透明源，不能读宿主 localStorage / 调 /api。
+              // 直接内嵌的原站 URL 保留交互能力。
+              sandbox={
+                frameSrc
+                  ? "allow-popups allow-popups-to-escape-sandbox"
+                  : "allow-scripts allow-same-origin allow-popups allow-forms allow-popups-to-escape-sandbox"
+              }
               referrerPolicy="no-referrer"
             />
             {!isLoading && (

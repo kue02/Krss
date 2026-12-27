@@ -32,6 +32,13 @@ func TestEntryHandler_OriginalSite_PluginHit(t *testing.T) {
 	require.NoError(t, h.OriginalSite(c))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), "插件渲染正文")
+	// 安全审查 B P1-1：同源托管的原站 HTML 必须带 CSP sandbox / 禁脚本与 nosniff。
+	csp := rec.Header().Get("Content-Security-Policy")
+	require.Contains(t, csp, "script-src 'none'")
+	require.Contains(t, csp, "sandbox")
+	require.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
+	require.Equal(t, "no-referrer", rec.Header().Get("Referrer-Policy"))
+	require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
 }
 
 // TestEntryHandler_OriginalSite_NotSupported 无插件接管（ErrInvalid）：400，前端退回直接嵌原 URL。
@@ -93,6 +100,7 @@ func TestEntryHandler_OriginalSite_RenderFailed(t *testing.T) {
 
 	require.NoError(t, h.OriginalSite(c))
 	require.Equal(t, http.StatusBadGateway, rec.Code)
+	require.NotContains(t, rec.Body.String(), "render boom", "502 不回显内部错误细节")
 }
 
 // TestEntryHandler_OriginalSite_InvalidID 路径 id 非法：400，不进服务层。

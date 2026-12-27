@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -161,4 +162,167 @@ func TestPluginSandbox_DeniesSensitiveAllowsOwn(t *testing.T) {
 	out, err := run(helperCopy)
 	require.NoError(t, err, "读自身目录应放行: %s", out)
 	require.Contains(t, out, "OK")
+}
+
+const sandboxEscapeProbeSource = `package main
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"time"
+)
+
+func main() {
+	switch os.Args[1] {
+	case "read":
+		b, err := os.ReadFile(os.Args[2])
+		if err != nil {
+			fmt.Println("ERR", err)
+			os.Exit(2)
+		}
+		fmt.Println("OK", len(b))
+	case "dir":
+		entries, err := os.ReadDir(os.Args[2])
+		if err != nil {
+			fmt.Println("ERR", err)
+			os.Exit(2)
+		}
+		fmt.Println("OK", len(entries))
+	case "write":
+		if err := os.WriteFile(os.Args[2], []byte("x"), 0o600); err != nil {
+			fmt.Println("ERR", err)
+			os.Exit(2)
+		}
+		fmt.Println("OK")
+	case "tcp":
+		c, err := net.DialTimeout("tcp", os.Args[2], time.Second)
+		if err != nil {
+			fmt.Println("ERR", err)
+			os.Exit(2)
+		}
+		c.Close()
+		fmt.Println("OK")
+	case "unix-self":
+		_ = os.Remove(os.Args[2])
+		l, err := net.Listen("unix", os.Args[2])
+		if err != nil {
+			fmt.Println("ERR", err)
+			os.Exit(2)
+		}
+		defer l.Close()
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				c.Write([]byte("ok"))
+				c.Close()
+			}
+		}()
+		c, err := net.DialTimeout("unix", os.Args[2], time.Second)
+		if err != nil {
+			fmt.Println("ERR", err)
+			os.Exit(2)
+		}
+		buf := make([]byte, 2)
+		_, err = c.Read(buf)
+		c.Close()
+		if err != nil || string(buf) != "ok" {
+			fmt.Println("ERR", err)
+			os.Exit(2)
+		}
+		fmt.Println("OK")
+	case "unix-connect":
+		c, err := net.DialTimeout("unix", os.Args[2], time.Second)
+		if err != nil {
+			fmt.Println("ERR", err)
+			os.Exit(2)
+		}
+		c.Close()
+		fmt.Println("OK")
+	case "fork":
+		if err := exec.Command("/usr/bin/true").Run(); err != nil {
+			fmt.Println("ERR", err)
+			os.Exit(2)
+		}
+		fmt.Println("OK")
+	}
+}
+`
+
+// TestPluginSandbox_BlocksHomeNetworkForkAllowsSocket（审查 P1-1 / P1-2）：
+// 整个家目录不可读写；回环出站被拒（公网直连保留给官方插件）；派生子进程被拒；
+// 只放行插件自身 plugin.sock。
+func TestPluginSandbox_BlocksHomeNetworkForkAllowsSocket(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("sandbox-exec 仅 Darwin 提供")
+	}
+	if !service.SandboxExecAvailable() {
+		t.Skip("本机无 sandbox-exec")
+	}
+
+	pluginsDir := shortTempDir(t)
+	pluginDir := filepath.Join(pluginsDir, "sb-escape")
+	require.NoError(t, os.MkdirAll(pluginDir, 0o755))
+	helper := buildTempGoBinary(t, sandboxEscapeProbeSource)
+	helperCopy := filepath.Join(pluginDir, "probe")
+	copyFile(helper, helperCopy)
+
+	profile, err := service.WriteSandboxProfileForTest(pluginDir, pluginsDir)
+	require.NoError(t, err)
+	run := func(args ...string) (string, error) {
+		c := exec.Command("/usr/bin/sandbox-exec", append([]string{"-f", profile, helperCopy}, args...)...)
+		out, err := c.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	// 家目录下的常见敏感目录（以前 allow default 时可读可写）：内容读取与目录枚举都拒。
+	for _, rel := range []string{"Library", "Documents", "Downloads", "Desktop"} {
+		dir := filepath.Join(home, rel)
+		if _, statErr := os.Stat(dir); statErr != nil {
+			continue
+		}
+		out, err := run("dir", dir)
+		require.Error(t, err, "列举家目录 %s 应被拒: %s", dir, out)
+		require.Contains(t, out, "operation not permitted")
+	}
+	writeTarget := filepath.Join(home, "Documents", ".krss-sandbox-escape-probe")
+	if _, statErr := os.Stat(filepath.Dir(writeTarget)); statErr == nil {
+		out, err := run("write", writeTarget)
+		require.Error(t, err, "写家目录 Documents 应被拒: %s", out)
+		require.Contains(t, out, "operation not permitted")
+		_, statErr := os.Stat(writeTarget)
+		require.True(t, os.IsNotExist(statErr), "被拒后不应留下文件")
+	}
+
+	// 自身目录读写放行。
+	ownFile := filepath.Join(pluginDir, "state.txt")
+	require.NoError(t, os.WriteFile(ownFile, []byte("own"), 0o600))
+	out, err := run("read", ownFile)
+	require.NoError(t, err, "读自身目录应放行: %s", out)
+	out, err = run("write", filepath.Join(pluginDir, "state2.txt"))
+	require.NoError(t, err, "写自身目录应放行: %s", out)
+
+	// 直连本地监听端口：网络全封，必须被拒。
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer ln.Close()
+	out, err = run("tcp", ln.Addr().String())
+	require.Error(t, err, "插件直连 TCP 应被拒: %s", out)
+	require.Contains(t, out, "operation not permitted")
+
+	// 自身 plugin.sock 放行（宿主 RPC 依赖）。
+	out, err = run("unix-self", filepath.Join(pluginDir, "plugin.sock"))
+	require.NoError(t, err, "插件自身 plugin.sock 应放行: %s", out)
+	require.Contains(t, out, "OK")
+
+	// 派生子进程被拒。
+	out, err = run("fork")
+	require.Error(t, err, "派生子进程应被拒: %s", out)
+	require.Contains(t, out, "operation not permitted")
 }

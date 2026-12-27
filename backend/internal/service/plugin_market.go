@@ -23,6 +23,7 @@ import (
 
 	"github.com/kue02/krss/sdk/plugin"
 	"krss/backend/internal/repository"
+	"krss/backend/pkg/network"
 )
 
 // DefaultPluginMarketURL 官方插件仓的 registry.json（kue02/krss-plugins）。
@@ -728,6 +729,21 @@ func (s *pluginService) InstallFromMarket(ctx context.Context, id, version strin
 		return nil, fmt.Errorf("%w: %s 没有 %s 平台的包", ErrPluginMarketNoPlatform, id, platformKey())
 	}
 	client := s.marketHTTPClient(ctx, 2*time.Minute)
+	// SSRF 守卫（审查 F1 P2-4）：registry 里的包地址是远端输入，不能拿来抓回环 / 私网；
+	// 显式注入 marketClient 的测试 / 私有源场景跳过；重定向逐跳复核。
+	if s.marketClient == nil {
+		if guardErr := network.CheckURLHost(ctx, pf.URL); guardErr != nil {
+			return nil, fmt.Errorf("%w: 插件包地址被 SSRF 守卫拒绝: %v", ErrPluginMarketUnavailable, guardErr)
+		}
+		guarded := *client
+		guarded.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			return network.CheckURLHost(req.Context(), req.URL.String())
+		}
+		client = &guarded
+	}
 	// 官方包必须带 sha256：索引被替换就等于「远程直接执行任意二进制」，不能因为字段缺了就放行。
 	raw, err := downloadAndVerify(ctx, client, pf, target.Tier == "official" || target.Tier == "")
 	if err != nil {

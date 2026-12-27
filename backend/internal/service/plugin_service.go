@@ -589,6 +589,11 @@ func (s *pluginService) SetEnabled(ctx context.Context, id string, enabled bool)
 	if err := s.plugins.Upsert(ctx, id, false); err != nil {
 		return nil, err
 	}
+	// 用户主动停用视为取消未完成的旧内置插件迁移收尾：清掉 pending 标记，
+	// 否则下次 MigrateLegacyExternal 重试会把用户停用的插件又启用（审查 F1 P2-2）。
+	if s.legacyPluginMigrationPending(ctx, id) {
+		s.clearLegacyPluginMigrationPending(ctx, id)
+	}
 	// 停用 = 进程真的收走（SIGTERM → 宽限 → SIGKILL），再摘注册表。
 	if external {
 		s.host.StopPlugin(id)
@@ -656,6 +661,16 @@ func (s *pluginService) Uninstall(ctx context.Context, id string) ([]plugin.Cata
 		if _, err := s.grants.DeleteAll(ctx, id); err != nil {
 			return nil, err
 		}
+	}
+	// 清该插件的异步任务记录（审查 F1 P2-1：重装同名插件不应看到旧任务）。
+	if s.tasks != nil {
+		if err := s.tasks.DeletePluginTasks(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	// 清旧内置插件迁移的待续做标记（审查 C P2：卸载清干净）。
+	if s.settings != nil {
+		s.clearLegacyPluginMigrationPending(ctx, id)
 	}
 	// ④ 删 plugins 行。
 	if err := s.plugins.Delete(ctx, id); err != nil {
