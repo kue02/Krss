@@ -2233,7 +2233,7 @@
     "expand_short": "Expand",
     "expand": "Show full text",
     "collapse": "Collapse",
-    "collapse_full": "Collapse",
+    "collapse_full": "Show less",
     "resize_hint": "Drag to resize"
   },
   "error_boundary": {
