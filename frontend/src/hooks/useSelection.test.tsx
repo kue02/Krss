@@ -3,12 +3,6 @@ import { renderHook, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
-/**
- * 问题2回归：从「只看未读」列表点侧栏「星标」时，星标是收藏视图，
- * 不该带上当前未读筛选。之前 selectStarred 用 routeState.unreadOnly 拼 URL，
- * 在 `/all?type=social&unread=true` 下会生成 `/starred?...&unread=true`，
- * 而收藏里多半没有未读条目 ⇒ 「暂无文章」。这里锁死：任何未读状态下都 unread=false。
- */
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   location: "/all",
@@ -30,8 +24,6 @@ vi.mock("@/hooks/useUISettings", () => ({
 
 import {
   buildMarkAllReadParams,
-  createStarredReturnSnapshot,
-  resolveStarredRestoreTarget,
   selectionToParams,
   useSelection,
 } from "./useSelection";
@@ -43,48 +35,10 @@ function wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 
-describe("useSelection selectStarred（问题2）", () => {
-  beforeEach(() => {
-    mocks.navigate.mockClear();
-    mocks.location = "/all";
-    mocks.search = "?type=social&unread=true";
-  });
-
-  it("当前 unread=true 时，selectStarred 生成的 URL 仍是 unread=false", () => {
-    const { result } = renderHook(() => useSelection(), { wrapper });
-
-    act(() => {
-      result.current.selectStarred({ replace: true }, true);
-    });
-
-    expect(mocks.navigate).toHaveBeenCalledTimes(1);
-    const url = mocks.navigate.mock.calls[0]?.[0] as string;
-    expect(url).toContain("unread=false");
-    expect(url).not.toContain("unread=true");
-    expect(url).toContain("scope=view");
-    expect(url).toContain("type=social");
-  });
-
-  it("viewOnly=false（看全部星标）时同样 unread=false、scope=all", () => {
-    const { result } = renderHook(() => useSelection(), { wrapper });
-
-    act(() => {
-      result.current.selectStarred({ replace: true }, false);
-    });
-
-    const url = mocks.navigate.mock.calls[0]?.[0] as string;
-    expect(url).toContain("unread=false");
-    expect(url).not.toContain("unread=true");
-    expect(url).toContain("scope=all");
-  });
-
-});
-
 describe("useSelection selectFolder（社媒文件夹空列表回归）", () => {
   beforeEach(() => {
     mocks.navigate.mockClear();
     mocks.location = "/all";
-    // 模拟：正在看社交媒体，但被点的是动画期间残留的旧类型（article）文件夹
     mocks.search = "?type=social&unread=false";
   });
 
@@ -142,89 +96,110 @@ describe("selectionToParams 内容类型口径", () => {
     });
   });
 
-  it("星标「全部」不带内容类型，只有「只显示当前视图」才带", () => {
-    expect(selectionToParams({ type: "starred" }, "article")).toEqual({
+  it("当前列表范围的星标：保留范围 + starredOnly/includeMuted", () => {
+    expect(
+      selectionToParams({ type: "all", starred: true }, "social"),
+    ).toEqual({
+      contentType: "social",
       starredOnly: true,
+      includeMuted: true,
     });
     expect(
-      selectionToParams({ type: "starred", viewOnly: true }, "social"),
-    ).toEqual({ starredOnly: true, contentType: "social" });
+      selectionToParams({ type: "feed", feedId: "e1", starred: true }, "article"),
+    ).toEqual({ feedId: "e1", starredOnly: true, includeMuted: true });
+  });
+
+  it("文件夹星标：保留 folderId + contentType + starredOnly/includeMuted", () => {
+    expect(
+      selectionToParams(
+        { type: "folder", folderId: "d1", starred: true },
+        "article",
+      ),
+    ).toEqual({
+      folderId: "d1",
+      contentType: "article",
+      starredOnly: true,
+      includeMuted: true,
+    });
+  });
+
+  it("全局全部星标：只带 starredOnly/includeMuted，不带任何范围", () => {
+    expect(
+      selectionToParams(
+        { type: "all", starred: true, starredAll: true },
+        "social",
+      ),
+    ).toEqual({ starredOnly: true, includeMuted: true });
   });
 });
 
-/**
- * 回归（2026-12-25 用户原话：「切换到收藏视图后，再切换到其他视图时，
- * 已读/未读切换会变成『显示全部』」）：
- *
- * 收藏 / 星标这类不参与未读筛选的视图，路由里被写死 `unread=false`；
- * 离开它们切回普通视图（全部 / 订阅 / 文件夹）时，若把这个 false 原样拼进新地址，
- * 新地址上显式的 `unread=false` 会压过「记住的那档」兜底，普通视图就被卡成全部。
- * 这里锁死：从收藏 / 星标切走时，未读档位一律回到 UI 设置里记住的 `unreadOnly`。
- */
-describe("离开收藏 / 星标视图后未读档位回归", () => {
+describe("toggleStarred / toggleStarredAll", () => {
   beforeEach(() => {
     mocks.navigate.mockClear();
     mocks.rememberedUnreadOnly = true;
   });
 
-  /** 收藏 / 星标两类「不参与未读筛选」的视图及其进入时的路由 */
-  const UNREAD_FREE_SOURCES = [
-    { name: "收藏", location: "/favorites", search: "?type=social&unread=false" },
-    { name: "星标", location: "/starred", search: "?scope=view&type=social&unread=false" },
-  ] as const;
+  it("普通列表点星标：在当前范围上叠加 starred=true，强制 unread=false", () => {
+    mocks.location = "/all";
+    mocks.search = "?type=social&unread=true";
+    const { result } = renderHook(() => useSelection(), { wrapper });
 
-  /** 离开后要落到的普通视图入口及其调用 */
-  const NORMAL_TARGETS = [
-    { name: "全部", call: (r: ReturnType<typeof useSelection>) => r.selectAll() },
-    { name: "订阅", call: (r: ReturnType<typeof useSelection>) => r.selectFeed("feed-1", { replace: true }) },
-    { name: "文件夹", call: (r: ReturnType<typeof useSelection>) => r.selectFolder("folder-1", { replace: true }) },
-  ] as const;
+    act(() => result.current.toggleStarred());
 
-  for (const source of UNREAD_FREE_SOURCES) {
-    for (const target of NORMAL_TARGETS) {
-      it(`从${source.name}切到${target.name}：记住的档位为 true 时，地址栏是 unread=true、不带 unread=false`, () => {
-        mocks.location = source.location;
-        mocks.search = source.search;
+    const url = mocks.navigate.mock.calls[0]?.[0] as string;
+    expect(url).toContain("starred=true");
+    expect(url).toContain("unread=false");
+    expect(url).not.toContain("unread=true");
+    expect(url).not.toContain("starredScope=all");
+  });
 
-        const { result } = renderHook(() => useSelection(), { wrapper });
-        act(() => {
-          target.call(result.current);
-        });
+  it("星标态再点星标：退出叠加，未读档位回到记住的那一档", () => {
+    mocks.location = "/all";
+    mocks.search = "?type=social&starred=true&unread=false";
+    const { result } = renderHook(() => useSelection(), { wrapper });
 
-        const url = mocks.navigate.mock.calls[0]?.[0] as string;
-        expect(url).toContain("unread=true");
-        expect(url).not.toContain("unread=false");
-      });
-    }
-  }
+    act(() => result.current.toggleStarred());
 
-  for (const source of UNREAD_FREE_SOURCES) {
-    for (const target of NORMAL_TARGETS) {
-      it(`从${source.name}切到${target.name}：记住的档位为 false（显示全部）时，保持 unread=false、不误翻成 unread=true`, () => {
-        mocks.rememberedUnreadOnly = false;
-        mocks.location = source.location;
-        mocks.search = source.search;
+    const url = mocks.navigate.mock.calls[0]?.[0] as string;
+    expect(url).not.toContain("starred=true");
+    expect(url).toContain("unread=true");
+  });
 
-        const { result } = renderHook(() => useSelection(), { wrapper });
-        act(() => {
-          target.call(result.current);
-        });
+  it("星标漏斗：当前范围 → 全局全部星标", () => {
+    mocks.location = "/all";
+    mocks.search = "?type=social&starred=true&unread=false";
+    const { result } = renderHook(() => useSelection(), { wrapper });
 
-        const url = mocks.navigate.mock.calls[0]?.[0] as string;
-        expect(url).toContain("unread=false");
-        expect(url).not.toContain("unread=true");
-      });
-    }
-  }
+    act(() => result.current.toggleStarredAll());
+    const url = mocks.navigate.mock.calls[0]?.[0] as string;
+    expect(url).toContain("starred=true");
+    expect(url).toContain("starredScope=all");
+  });
 
-  it("从收藏视图切到「全部」：地址栏未读档位是记住的 true，不带 unread=false", () => {
+  it("星标漏斗：全局全部星标 → 回到当前范围", () => {
+    mocks.location = "/all";
+    mocks.search = "?type=social&starred=true&starredScope=all&unread=false";
+    const { result } = renderHook(() => useSelection(), { wrapper });
+
+    act(() => result.current.toggleStarredAll());
+    const url = mocks.navigate.mock.calls[0]?.[0] as string;
+    expect(url).toContain("starred=true");
+    expect(url).not.toContain("starredScope=all");
+  });
+});
+
+describe("离开收藏视图后未读档位回归", () => {
+  beforeEach(() => {
+    mocks.navigate.mockClear();
+    mocks.rememberedUnreadOnly = true;
+  });
+
+  it("从收藏切到普通视图：记住的档位为 true 时地址栏是 unread=true", () => {
     mocks.location = "/favorites";
     mocks.search = "?type=social&unread=false";
-
     const { result } = renderHook(() => useSelection(), { wrapper });
-    act(() => {
-      result.current.selectAll();
-    });
+
+    act(() => result.current.selectAll());
 
     const url = mocks.navigate.mock.calls[0]?.[0] as string;
     expect(url).toContain("unread=true");
@@ -232,43 +207,25 @@ describe("离开收藏 / 星标视图后未读档位回归", () => {
     expect(url).toContain("type=social");
   });
 
-  it("记住的档位为 false 时，从收藏切回普通视图保持 unread=false（不误翻成未读）", () => {
+  it("记住的档位为 false 时，从收藏切回普通视图保持 unread=false", () => {
     mocks.rememberedUnreadOnly = false;
     mocks.location = "/favorites";
     mocks.search = "?type=social&unread=false";
-
     const { result } = renderHook(() => useSelection(), { wrapper });
-    act(() => {
-      result.current.selectAll();
-    });
+
+    act(() => result.current.selectAll());
 
     const url = mocks.navigate.mock.calls[0]?.[0] as string;
     expect(url).toContain("unread=false");
     expect(url).not.toContain("unread=true");
   });
 
-  it("普通视图内部切换订阅仍沿用当前未读档位（既有行为不变）", () => {
+  it("进入收藏视图仍显式写 unread=false", () => {
     mocks.location = "/all";
     mocks.search = "?type=social&unread=true";
-
     const { result } = renderHook(() => useSelection(), { wrapper });
-    act(() => {
-      result.current.selectFeed("feed-1", { replace: true });
-    });
 
-    const url = mocks.navigate.mock.calls[0]?.[0] as string;
-    expect(url).toContain("unread=true");
-    expect(url).not.toContain("unread=false");
-  });
-
-  it("进入收藏视图仍显式写 unread=false（收藏列表自身不被未读筛选）", () => {
-    mocks.location = "/all";
-    mocks.search = "?type=social&unread=true";
-
-    const { result } = renderHook(() => useSelection(), { wrapper });
-    act(() => {
-      result.current.selectFavorites({ replace: true });
-    });
+    act(() => result.current.selectFavorites({ replace: true }));
 
     const url = mocks.navigate.mock.calls[0]?.[0] as string;
     expect(url).toContain("/favorites");
@@ -276,65 +233,45 @@ describe("离开收藏 / 星标视图后未读档位回归", () => {
   });
 });
 
-
-describe("星标入口返回记忆（审查 P3-1）", () => {
-  it("记住进入前的内容类型，星标页里切换了类型也能原样回去", () => {
-    const snapshot = createStarredReturnSnapshot(
-      { type: "feed", feedId: "f1" },
-      "article",
-    );
-    expect(resolveStarredRestoreTarget(snapshot, "video")).toEqual({
-      action: "feed",
-      feedId: "f1",
-      contentType: "article",
-    });
-  });
-
-  it("文件夹 / 收藏 / 全部 / 无记忆兜底各自回正确目标", () => {
-    expect(
-      resolveStarredRestoreTarget(
-        createStarredReturnSnapshot({ type: "folder", folderId: "d1" }, "social"),
-        "video",
-      ),
-    ).toEqual({ action: "folder", folderId: "d1", contentType: "social" });
-    expect(
-      resolveStarredRestoreTarget(
-        createStarredReturnSnapshot({ type: "favorites" }, "article"),
-        "video",
-      ),
-    ).toEqual({ action: "favorites" });
-    expect(
-      resolveStarredRestoreTarget(
-        createStarredReturnSnapshot({ type: "all" }, "notification"),
-        "video",
-      ),
-    ).toEqual({ action: "all", contentType: "notification" });
-    expect(resolveStarredRestoreTarget(null, "podcast")).toEqual({
-      action: "all",
-      contentType: "podcast",
-    });
-  });
-});
-
 describe("全部标为已读请求体与列表同口径（审查 P1-1 / P2-5）", () => {
   const emptyStore = { viewId: null, scopeKey: null, mutedOnly: false };
 
-  it("星标「只当前视图」：带 starredOnly + contentType，不误标普通未读", () => {
+  it("当前范围星标：带 starredOnly + contentType，不误标普通未读", () => {
     expect(
       buildMarkAllReadParams(
-        { type: "starred", viewOnly: true },
+        { type: "all", starred: true },
         "article",
         emptyStore,
       ),
     ).toEqual({ starredOnly: true, contentType: "article" });
   });
 
-  it("星标「全部星标」：只带 starredOnly，不带类型", () => {
+  it("全局全部星标：只带 starredOnly，不带范围 / viewId", () => {
     expect(
       buildMarkAllReadParams(
-        { type: "starred", viewOnly: false },
+        { type: "all", starred: true, starredAll: true },
         "recommended",
         emptyStore,
+      ),
+    ).toEqual({ starredOnly: true });
+  });
+
+  it("当前范围星标 + 保存视图匹配：带 viewId，不误标视图外普通条目", () => {
+    expect(
+      buildMarkAllReadParams({ type: "all", starred: true }, "article", {
+        viewId: "42",
+        scopeKey: "all:article",
+        mutedOnly: false,
+      }),
+    ).toEqual({ starredOnly: true, contentType: "article", viewId: "42" });
+  });
+
+  it("全局全部星标 + 保存视图：仍不带 viewId（范围是全局所有星标）", () => {
+    expect(
+      buildMarkAllReadParams(
+        { type: "all", starred: true, starredAll: true },
+        "article",
+        { viewId: "42", scopeKey: "all:article", mutedOnly: false },
       ),
     ).toEqual({ starredOnly: true });
   });

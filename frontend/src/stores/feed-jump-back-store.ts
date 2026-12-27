@@ -42,8 +42,9 @@ export function isSameSelection(
   if (a.type !== b.type) return false;
   if (a.type === "feed" && b.type === "feed") return a.feedId === b.feedId;
   if (a.type === "folder" && b.type === "folder") return a.folderId === b.folderId;
-  if (a.type === "starred" && b.type === "starred") {
-    return Boolean(a.viewOnly) === Boolean(b.viewOnly);
+  if (a.type === "all" && b.type === "all") {
+    return Boolean(a.starred) === Boolean(b.starred) &&
+      Boolean(a.starredAll) === Boolean(b.starredAll);
   }
   return true;
 }
