@@ -44,6 +44,7 @@ import type {
   FavoriteSource,
   FavoriteSourceStatus,
   SiteCookieAccount,
+  SiteCredential,
 } from "@/types/favorites";
 
 interface FavoritesSourcesDialogProps {
@@ -475,6 +476,14 @@ function cookieTail(cookie: string): string {
   return trimmed.slice(-6);
 }
 
+/**
+ * 读取站点凭证里的 Cookie：优先新字段表 `fields.cookie`，回退兼容旧顶层 `cookie` 字段。
+ * 同站点其它字段（如额外凭证键）不由这里读取，保存时也只更新 cookie，后端原样保留。
+ */
+function siteCredentialCookie(cred: SiteCredential | undefined): string {
+  return cred?.fields?.cookie ?? cred?.cookie ?? "";
+}
+
 function SourceCard({
   status,
   active,
@@ -608,7 +617,7 @@ function SourceCard({
       if (!value) {
         try {
           const cred = await getSiteCredential(status.source);
-          value = cred.cookie ?? "";
+          value = siteCredentialCookie(cred);
         } catch {
           value = "";
         }

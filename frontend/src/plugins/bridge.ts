@@ -1,5 +1,5 @@
 /**
- * 沙箱插件的 bridge v1（宿主侧，56-25）。
+ * 沙箱插件的 bridge v2（宿主侧，56-25）。
  *
  * 沙箱 iframe 是 `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"`、**不给** `allow-same-origin`：它的 origin 是 opaque，
  * 拿不到宿主的 DOM / localStorage / cookie，宿主也认不出它的 origin（`event.origin` 恒为 "null"）。
@@ -13,7 +13,7 @@
  *   host→plugin  host:confirm.result  {id, confirmed}
  *   host→plugin  host:net.result      {id, status?, headers?, body?, error?}
  *   host→plugin  host:credentials.result {id, values?, error?}（values 是该 site 的 {field: 真值}）
- *   host→plugin  host:export.result   {id, error}（v1 不做导出）
+ *   host→plugin  host:export.result   {id, error}（v2 仍不做导出）
  *   plugin→host  plugin:ready | plugin:data.get|set|list|remove | plugin:settings.get|set
  *                | plugin:credentials.get {id, site} | plugin:credentials.set {id, site, values}
  *                | plugin:entries.get | plugin:ui.toast | plugin:ui.confirm | plugin:navigate
@@ -1035,11 +1035,11 @@ export function createPluginBridge(options: PluginBridgeOptions): PluginBridge {
         handleNavigate(payload);
         return;
       case "plugin:export":
-        // v1 不做导出（下载由宿主接管是 56-31 的事）：有权限也回 error，别让插件以为写成功
+        // v2 仍不做导出（下载由宿主接管是 56-31 的事）：有权限也回 error，别让插件以为写成功
         post("host:export.result", {
           id,
           error: can("export")
-            ? "export is not available in bridge v1"
+            ? "export is not available in bridge v2"
             : "permission denied: export",
         });
         return;

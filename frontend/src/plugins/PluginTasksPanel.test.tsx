@@ -42,6 +42,7 @@ describe("PluginTasksPanel", () => {
     mocks.fetchPluginTasks.mockResolvedValue([]);
     render(<PluginTasksPanel pluginId="p1" />);
     await waitFor(() => expect(mocks.fetchPluginTasks).toHaveBeenCalledWith("p1"));
+    // 等首屏查询 settle 后面板仍为空：轮询断言而非同步取节点
     await waitFor(() =>
       expect(document.querySelector('[data-slot="plugin-tasks"]')).toBeNull(),
     );
@@ -65,12 +66,16 @@ describe("PluginTasksPanel", () => {
     mocks.cancelPluginTask.mockResolvedValue(undefined);
 
     render(<PluginTasksPanel pluginId="p1" />);
-    await waitFor(() => expect(mocks.fetchPluginTasks).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByLabelText("plugins.tasks_title"));
+    // 等面板触发器真正挂载后再点开（首屏查询未 settle 时面板不渲染，同步 getBy 会抢跑）
+    const trigger = await screen.findByLabelText("plugins.tasks_title");
+    fireEvent.click(trigger);
 
+    // 行节点挂在 Disclosure 展开后的下一帧，轮询等待而非同步取节点
     await waitFor(() =>
-      expect(document.querySelectorAll('[data-slot="plugin-task-row"]').length).toBe(2),
+      expect(
+        document.querySelectorAll('[data-slot="plugin-task-row"]').length,
+      ).toBe(2),
     );
     expect(screen.getByText("boom")).toBeTruthy();
 
@@ -91,10 +96,12 @@ describe("PluginTasksPanel", () => {
     mocks.cancelPluginTask.mockRejectedValue(new Error("409 conflict"));
 
     render(<PluginTasksPanel pluginId="p1" />);
-    await waitFor(() => expect(mocks.fetchPluginTasks).toHaveBeenCalled());
-    fireEvent.click(screen.getByLabelText("plugins.tasks_title"));
+    const trigger = await screen.findByLabelText("plugins.tasks_title");
+    fireEvent.click(trigger);
     await waitFor(() =>
-      expect(document.querySelector('[data-slot="plugin-task-row"]')).toBeTruthy(),
+      expect(
+        document.querySelector('[data-slot="plugin-task-row"]'),
+      ).toBeTruthy(),
     );
 
     fireEvent.click(screen.getByText("plugins.tasks_cancel"));

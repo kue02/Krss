@@ -7,10 +7,11 @@ import type { Entry } from "@/types/api";
 
 const state = vi.hoisted(() => ({
   match: undefined as { matched: boolean; pluginId?: string } | undefined,
+  pending: false,
 }));
 
 const viewProps = vi.hoisted(
-  () => [] as Array<{ url?: string | null; frameSrc?: string | null }>,
+  () => [] as Array<{ url?: string | null; frameSrc?: string | null; pending?: boolean }>,
 );
 
 const entry: Entry = {
@@ -36,16 +37,21 @@ vi.mock("./EntryContentBody", () => ({ EntryContentBody: () => <div /> }));
 vi.mock("./EntryToc", () => ({ EntryToc: () => null }));
 vi.mock("./ReadingProgressBar", () => ({ ReadingProgressBar: () => null }));
 vi.mock("./OriginalSiteView", () => ({
-  OriginalSiteView: (props: { url: string; frameSrc?: string | null }) => {
-    viewProps.push({ url: props.url, frameSrc: props.frameSrc });
+  OriginalSiteView: (props: {
+    url: string;
+    frameSrc?: string | null;
+    pending?: boolean;
+  }) => {
+    viewProps.push({ url: props.url, frameSrc: props.frameSrc, pending: props.pending });
     return <div data-testid="original-site" />;
   },
 }));
 vi.mock("@/components/mobile/MobileEntryEdgePeek", () => ({
   MobileEntryEdgePeek: () => null,
 }));
-vi.mock("@/plugins/useOriginalSiteMatch", () => ({
-  useOriginalSiteMatch: () => ({ data: state.match }),
+vi.mock("@/plugins/useOriginalSiteMatch", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/plugins/useOriginalSiteMatch")>()),
+  useOriginalSiteMatch: () => ({ data: state.match, isPending: state.pending }),
 }));
 vi.mock("@heroui/react", () => ({
   Button: (props: { children?: React.ReactNode; onPress?: () => void }) => (
@@ -123,6 +129,7 @@ async function renderContent() {
 
 beforeEach(() => {
   state.match = undefined;
+  state.pending = false;
   viewProps.length = 0;
 });
 
@@ -141,6 +148,7 @@ describe("EntryContent 查看原文入口接管判定", () => {
     const last = viewProps[viewProps.length - 1];
     expect(last?.url).toBe("https://example.com/post/1");
     expect(last?.frameSrc).toBe("/api/entries/entry-1/original-site");
+    expect(last?.pending).toBe(false);
   });
 
   it("未命中 → 不传 frameSrc，直接嵌原 URL", async () => {
@@ -154,10 +162,26 @@ describe("EntryContent 查看原文入口接管判定", () => {
     const last = viewProps[viewProps.length - 1];
     expect(last?.url).toBe("https://example.com/post/1");
     expect(last?.frameSrc).toBeUndefined();
+    expect(last?.pending).toBe(false);
   });
 
-  it("查询未回包（pending / 失败）→ 回落直接嵌原 URL，不阻塞阅读", async () => {
+  it("匹配查询 pending → 先挂加载占位，不挂载指向原 URL 的 iframe", async () => {
+    state.pending = true;
+    await renderContent();
+
+    await screen.findByText("toggle-original-site");
+    screen.getByText("toggle-original-site").click();
+    await screen.findByTestId("original-site");
+
+    expect(viewProps.length).toBeGreaterThan(0);
+    const last = viewProps[viewProps.length - 1];
+    expect(last?.pending).toBe(true);
+    expect(last?.frameSrc).toBeUndefined();
+  });
+
+  it("接口失败（已 settle、无匹配结果）→ 回落直接嵌原 URL，不阻塞阅读", async () => {
     state.match = undefined;
+    state.pending = false;
     await renderContent();
 
     screen.getByText("toggle-original-site").click();
@@ -167,5 +191,6 @@ describe("EntryContent 查看原文入口接管判定", () => {
     const last = viewProps[viewProps.length - 1];
     expect(last?.url).toBe("https://example.com/post/1");
     expect(last?.frameSrc).toBeUndefined();
+    expect(last?.pending).toBe(false);
   });
 });
