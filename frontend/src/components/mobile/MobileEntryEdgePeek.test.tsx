@@ -359,22 +359,22 @@ describe("MobileEntryEdgePeek", () => {
     expect(getMobileEntrySwitchDirection()).toBe("previous");
   });
 
-  it("只有右 4/5 区起手才触发页边预览；左 1/5 区起手不接管、不切换", () => {
+  it("只有右 85% 区起手才触发页边预览；左 15% 区起手不接管、不切换", () => {
     const { root, previous } = setup();
 
-    // 左区 x=60（< 390/5=78）：下滑不露出预览、松手不切换
-    touch(root, "touchstart", 100, 60);
-    touch(root, "touchmove", 160, 60, 100);
+    // 左区 x=58（< 390*0.15=58.5）：下滑不露出预览、松手不切换
+    touch(root, "touchstart", 100, 58);
+    touch(root, "touchmove", 160, 58, 100);
     expect(previous.style.getPropertyValue("--peek-offset")).toBe("");
-    touch(root, "touchend", 160, 60, 30);
+    touch(root, "touchend", 160, 58, 30);
     expect(mocks.selectEntry).not.toHaveBeenCalled();
 
-    // 右区 x=200（>= 78）：正常跟手并松手切换
-    touch(root, "touchstart", 100, 200);
-    touch(root, "touchmove", 160, 200, 100);
+    // 右区边界 x=58.5（>= 58.5）：正常跟手并松手切换（方向语义不变：顶部下拉=上一篇）
+    touch(root, "touchstart", 100, 58.5);
+    touch(root, "touchmove", 160, 58.5, 100);
     expect(previous.style.getPropertyValue("--peek-offset")).not.toBe("");
     expect(previous.textContent).toContain("entry.peek_release");
-    touch(root, "touchend", 160, 200, 30);
+    touch(root, "touchend", 160, 58.5, 30);
     expect(mocks.selectEntry).toHaveBeenCalledWith("a");
   });
 });
