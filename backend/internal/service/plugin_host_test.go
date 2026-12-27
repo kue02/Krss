@@ -27,6 +27,10 @@ var (
 	pluginsrvOnce sync.Once
 	pluginsrvBin  string
 	pluginsrvErr  error
+
+	serverOnce sync.Once
+	serverBin  string
+	serverErr  error
 )
 
 // pluginsrvBinary 现编外部插件二进制（只编一次，多个用例共用）。
@@ -49,6 +53,29 @@ func pluginsrvBinary(t *testing.T) string {
 	})
 	require.NoError(t, pluginsrvErr)
 	return pluginsrvBin
+}
+
+// serverBinary 现编宿主 server 二进制作为 re-exec 包装进程（go test 下 os.Executable
+// 返回测试二进制，没有包装分支，必须显式注入编好的 server 二进制）。
+func serverBinary(t *testing.T) string {
+	t.Helper()
+	serverOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "krss-server-bin-*")
+		if err != nil {
+			serverErr = err
+			return
+		}
+		built := filepath.Join(dir, "krss-server")
+		cmd := exec.Command("go", "build", "-o", built, "./cmd/server")
+		cmd.Dir = "../.."
+		if out, err := cmd.CombinedOutput(); err != nil {
+			serverErr = fmt.Errorf("go build ./cmd/server: %v: %s", err, out)
+			return
+		}
+		serverBin = built
+	})
+	require.NoError(t, serverErr)
+	return serverBin
 }
 
 // installExternalPlugin 模拟「用户把插件文件夹丢进 plugins/」：
@@ -88,6 +115,7 @@ func newTestHost(t *testing.T, pluginsDir string, reg *plugin.Registry, repo *fa
 		service.WithPluginReadyTimeout(5*time.Second),
 		service.WithPluginBackoff(20*time.Millisecond, 200*time.Millisecond),
 		service.WithPluginStopGrace(2*time.Second),
+		service.WithPluginWrapperBinary(serverBinary(t)),
 	)
 	t.Cleanup(host.Stop)
 	return host
@@ -466,11 +494,15 @@ func TestPluginHost_ManifestDeclaresUI(t *testing.T) {
 
 // 插件运行时安全：外部插件子进程只拿到最小环境变量白名单，宿主敏感变量不外泄。
 func TestPluginChildEnv_OnlyWhitelistedAndInjected(t *testing.T) {
+	pluginDir := filepath.Join(t.TempDir(), "demo-ext")
 	t.Setenv("KRSS_TEST_SECRET", "super-secret-value")
 	t.Setenv("PATH", "/usr/local/bin:/usr/bin")
 	t.Setenv("HTTPS_PROXY", "http://krss:secret-pass@127.0.0.1:7890")
+	// 真实用户 HOME / TMPDIR 不得被插件继承（先建临时目录再改 TMPDIR，避免影响 t.TempDir）。
+	t.Setenv("HOME", "/Users/real-user")
+	t.Setenv("TMPDIR", "/tmp/real-tmp-placeholder")
 
-	env := service.PluginChildEnv("/tmp/plugin.sock", "tok-123", "demo-ext", "http://127.0.0.1:8082")
+	env := service.PluginChildEnv(pluginDir, "/tmp/plugin.sock", "tok-123", "demo-ext", "http://127.0.0.1:8082")
 	joined := strings.Join(env, "\n")
 
 	require.NotContains(t, joined, "KRSS_TEST_SECRET", "宿主敏感变量不许继承给插件")
@@ -480,6 +512,15 @@ func TestPluginChildEnv_OnlyWhitelistedAndInjected(t *testing.T) {
 	require.Contains(t, joined, "HTTPS_PROXY=http://127.0.0.1:7890")
 	require.NotContains(t, joined, "secret-pass", "代理口令不许进插件环境")
 	require.NotContains(t, joined, "krss:secret-pass")
+
+	// 环境隔离：HOME / TMPDIR / XDG 一律指到插件专属目录，不继承真实用户 HOME / 临时目录。
+	require.Contains(t, joined, "HOME="+filepath.Join(pluginDir, ".home"))
+	require.Contains(t, joined, "TMPDIR="+filepath.Join(pluginDir, "tmp"))
+	require.Contains(t, joined, "XDG_CONFIG_HOME="+filepath.Join(pluginDir, ".home", ".config"))
+	require.Contains(t, joined, "XDG_DATA_HOME="+filepath.Join(pluginDir, ".home", ".local", "share"))
+	require.NotContains(t, joined, "/Users/real-user", "真实 HOME 不得进插件环境")
+	require.NotContains(t, joined, "/tmp/real-tmp-placeholder", "真实 TMPDIR 不得进插件环境")
+
 	for _, want := range []string{
 		"KRSS_PLUGIN_SOCKET=/tmp/plugin.sock",
 		"KRSS_PLUGIN_TOKEN=tok-123",
