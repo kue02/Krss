@@ -266,9 +266,9 @@ const TimelineCard = memo(function TimelineCard({
   };
 
   if (avatarAside) {
-    // 推荐视图混排：头像左列外壳。顶行只留订阅名 + 日期时刻（时间基准同通知视图）；
-    // 内容列 = 类型徽标 / 理由 → 标题 → 一句话摘要 → 展开（原地展开内嵌正文 reader，宽度收在右列内）
-    // → 底部一行（同桶计数 + 质量徽章 + 译文徽章 + 反馈）。
+    // 推荐视图混排：头像左列外壳。顶行 = 订阅名 + 视图标签 + 理由 + 反馈 + 日期时刻（贴右，时间基准同通知视图）；
+    // 内容列 = 标题 → 一句话摘要 → 展开（原地展开内嵌正文 reader，宽度收在右列内）
+    // → 底部一行（同桶计数 + 质量徽章 + 译文徽章）。
     const asideCard = (
         <RecommendAvatarCard
           entry={entry}
@@ -280,6 +280,8 @@ const TimelineCard = memo(function TimelineCard({
           onSelectFeedFromEntry={onSelectFeedFromEntry}
           timeLabel={timeLabel}
           timeDataAttr="data-timeline-time"
+          showContentTypeBadge={showContentTypeBadge}
+          showReasonChips={showReasonChips}
           rootProps={{
             ...longPress.touchHandlers,
             "data-timeline-card": node,
@@ -306,17 +308,7 @@ const TimelineCard = memo(function TimelineCard({
           }}
         >
           <R18Blur active={r18}>
-            {(showContentTypeBadge ||
-              (showReasonChips && entry.reasons && entry.reasons.length > 0)) && (
-              <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                {showContentTypeBadge && (
-                  <ContentTypeBadge type={feed?.type ?? "notification"} />
-                )}
-                {showReasonChips && <EntryReasonChips reasons={entry.reasons} />}
-              </div>
-            )}
-
-            {/* 展开态隐藏卡片标题（内嵌正文页自带 h1）；悬停档不展开、标题保留 */}
+            {/* 视图标签 / 理由 / 反馈已统一收到顶行，内容列不再重复；展开态隐藏卡片标题（内嵌正文页自带 h1）；悬停档不展开、标题保留 */}
             {bodyOnHover || !expanded ? (
               <>
                 <div
@@ -340,7 +332,7 @@ const TimelineCard = memo(function TimelineCard({
               asideExpandButton(false)
             ) : null}
 
-            {/* 底部一行：同桶计数（若被推荐流以外的内嵌场景复用）+ 质量徽章 + 译文徽章 + 反馈贴右 */}
+            {/* 底部一行：同桶计数（若被推荐流以外的内嵌场景复用）+ 质量徽章 + 译文徽章（反馈已收到顶行） */}
             {!expanded && (
               <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5">
                 {bucketCount > 1 && node === "major" && (
@@ -352,10 +344,6 @@ const TimelineCard = memo(function TimelineCard({
                 )}
                 <QualityBadges entryId={entry.id} />
                 {translation?.content && <MachineTranslatedBadge />}
-                <EntryFeedbackButtons
-                  entry={entry}
-                  className={cn("ml-auto", entryFeedbackHoverClass)}
-                />
               </div>
             )}
           </R18Blur>

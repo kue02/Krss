@@ -621,6 +621,99 @@ describe("EntryListItem", () => {
       expect(badge?.getAttribute("class")).toContain("size-3.5");
       expect(badge?.getAttribute("aria-hidden")).toBe("true");
     });
+
+    it("推荐流（avatarAside）：20px 订阅图标左列 + 统一顶行，与其它卡同外壳；原生社媒视图保持原样", () => {
+      const socialFeed: Feed = { ...feed, type: "social", iconPath: "icon.png" };
+      const recEntry: Entry = {
+        ...socialEntry,
+        content: "<p>推荐流正文</p>",
+        reasons: [{ type: "interest", label: "符合画像", impact: "positive" }],
+      };
+      const { container, unmount } = render(
+        <EntryListItem
+          entry={recEntry}
+          feed={socialFeed}
+          isSelected={false}
+          onClick={vi.fn()}
+          social
+          avatarAside
+          showContentTypeBadge
+          feedUnreadCount={4}
+          onSelectFeedFromEntry={vi.fn()}
+        />,
+      );
+      const root = container.querySelector<HTMLElement>("[data-entry-card]")!;
+      const avatarCol = root.querySelector("[data-entry-avatar-col]");
+      const contentCol = root.querySelector("[data-entry-content-col]");
+      expect(avatarCol).not.toBeNull();
+      expect(contentCol).not.toBeNull();
+      // 外壳与其它推荐卡同套：flex-row 头像左列 + 桌面圆角 10px（不再是社媒居中的 clamp 宽度）
+      expect(root.className).toContain("flex-row");
+      expect(root.className).toContain("sm:rounded-[10px]");
+      expect(root.className).not.toContain("max-w-[clamp");
+      // 20px 订阅图标（不再是 32px 圆头像）
+      const img = avatarCol!.querySelector("img")!;
+      expect(img.getAttribute("width")).toBe("20");
+      expect(img.className).toContain("size-5");
+      expect(img.className).not.toContain("rounded-full");
+      expect(avatarCol!.textContent ?? "").toBe("");
+      // 统一顶行：订阅名 → 类型徽标 → 理由 → 反馈 → 时间（贴右）
+      const sourceRow = contentCol!.querySelector("[data-entry-source-row]")!;
+      const name = sourceRow.querySelector(".marquee")!;
+      const badge = sourceRow.querySelector('[data-content-type-badge="social"]')!;
+      const chips = sourceRow.querySelector('[data-testid="entry-reason-chips"]')!;
+      const feedback = sourceRow.querySelector('[data-testid="entry-feedback-actions"]')!;
+      const time = sourceRow.querySelector("[data-entry-time]")!;
+      expect(name).not.toBeNull();
+      expect(time).not.toBeNull();
+      for (const [a, b] of [
+        [name, badge],
+        [badge, chips],
+        [chips, feedback],
+        [feedback, time],
+      ] as const) {
+        expect(
+          a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      }
+      expect(time.parentElement).toBe(sourceRow);
+      // 内容区不重复标签 / 理由 / 反馈；正文照常渲染
+      expect(contentCol!.querySelectorAll('[data-content-type-badge="social"]')).toHaveLength(1);
+      expect(contentCol!.querySelectorAll('[data-testid="entry-reason-chips"]')).toHaveLength(1);
+      expect(contentCol!.querySelectorAll('[data-testid="entry-feedback-actions"]')).toHaveLength(1);
+      expect(contentCol!.textContent).toContain("推荐流正文");
+      // 右上角浮动操作条不再出现（避免遮挡顶行时间 / 反馈），操作图标内联到底部元信息行
+      expect(contentCol!.querySelector(".absolute.right-2.top-2")).toBeNull();
+      expect(contentCol!.querySelector('[title="entry.open_original"]')).not.toBeNull();
+      // 未读绝对圆点不再出现在卡片左侧（未读收敛到 20px 图标上的 UnreadIndicator）
+      expect(root.querySelector('[data-unread-marker="dot-abs"]')).toBeNull();
+      unmount();
+
+      // 原生社媒视图（不传 avatarAside）：仍是 32px 圆头像 + 作者行，无头像左列数据属性
+      const native = render(
+        <EntryListItem
+          entry={socialEntry}
+          feed={socialFeed}
+          isSelected={false}
+          onClick={vi.fn()}
+          social
+        />,
+      );
+      expect(native.container.querySelector("[data-entry-avatar-col]")).toBeNull();
+      expect(native.container.querySelector("[data-entry-content-col]")).toBeNull();
+      const nativeImg = native.container.querySelector<HTMLImageElement>(
+        "[data-entry-card] img",
+      )!;
+      expect(nativeImg.getAttribute("width")).toBe("32");
+      expect(nativeImg.className).toContain("size-8");
+      expect(nativeImg.className).toContain("rounded-full");
+      // 原生社媒卡没有统一顶行的 data-entry-source-row
+      expect(native.container.querySelector("[data-entry-source-row]")).toBeNull();
+      // 原生社媒卡的悬停操作条仍是右上角浮动条
+      expect(
+        native.container.querySelector(".absolute.right-2.top-2"),
+      ).not.toBeNull();
+    });
   });
 
   describe("已读 / 未读的标题样式 + 星标徽标", () => {
@@ -845,6 +938,7 @@ describe("EntryListItem", () => {
       expect(block).not.toContain(".entry-content");
       expect(block).not.toContain("[data-entry-list]");
     });
+
   });
 
   describe("条目菜单里的订阅组（卡 B）", () => {
@@ -993,6 +1087,7 @@ describe("EntryListItem", () => {
       fireEvent.click(screen.getByText("Entry title"));
       expect(onClick).toHaveBeenCalledWith("entry-1");
     });
+
   });
 
   describe("avatarAside（推荐视图文章卡：头像左列、内容右列）", () => {
@@ -1170,6 +1265,60 @@ describe("EntryListItem", () => {
         expect(contentCol!.contains(brief)).toBe(true);
         expect(avatarCol!.contains(brief)).toBe(false);
       }
+    });
+
+    it("统一顶行：订阅名 → 类型徽标 → 理由 → 反馈 → 时间（贴右）；内容区不重复标签 / 理由 / 反馈", () => {
+      const { container } = render(
+        <EntryListItem
+          entry={{
+            ...entry,
+            reasons: [
+              { type: "interest", label: "符合画像", impact: "positive" },
+            ],
+          }}
+          feed={asideFeed}
+          isSelected={false}
+          onClick={vi.fn()}
+          avatarAside
+          showContentTypeBadge
+        />,
+      );
+      const contentCol = container.querySelector("[data-entry-content-col]")!;
+      const sourceRow = contentCol.querySelector("[data-entry-source-row]")!;
+      const name = sourceRow.querySelector(".marquee");
+      const badge = sourceRow.querySelector('[data-content-type-badge="article"]');
+      const chips = sourceRow.querySelector('[data-testid="entry-reason-chips"]');
+      const feedback = sourceRow.querySelector('[data-testid="entry-feedback-actions"]');
+      const time = sourceRow.querySelector("[data-entry-time]");
+      expect(name).not.toBeNull();
+      expect(badge).not.toBeNull();
+      expect(chips).not.toBeNull();
+      expect(feedback).not.toBeNull();
+      expect(time).not.toBeNull();
+      for (const [a, b] of [
+        [name!, badge!],
+        [badge!, chips!],
+        [chips!, feedback!],
+        [feedback!, time!],
+      ] as const) {
+        expect(
+          a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      }
+      // 时间单独一列贴在顶行右端（不参与左组折行）
+      expect(time!.parentElement).toBe(sourceRow);
+      expect(time!.className).toContain("ml-auto");
+      expect(time!.className).toContain("shrink-0");
+      // 顶行反馈用紧凑档（size-5，20px 行高不撑开）
+      expect(
+        sourceRow.querySelector<HTMLButtonElement>(
+          '[data-testid="entry-interested-button"]',
+        )!.className,
+      ).toContain("size-5");
+      // 内容区不重复：整张卡里徽标 / 理由 / 反馈各只有顶行那一份
+      expect(contentCol.querySelectorAll('[data-content-type-badge="article"]')).toHaveLength(1);
+      expect(contentCol.querySelectorAll('[data-testid="entry-reason-chips"]')).toHaveLength(1);
+      expect(contentCol.querySelectorAll('[data-testid="entry-feedback-actions"]')).toHaveLength(1);
     });
 
     it("未传 avatarAside：保持原有扁平布局，头像仍在来源行内", () => {

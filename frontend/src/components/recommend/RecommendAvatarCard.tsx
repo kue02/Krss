@@ -1,12 +1,8 @@
 import { forwardRef, memo, useState, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
-import { Star } from "lucide-react";
 import { Ripple } from "m3-ripple";
 import { cn } from "@/lib/utils";
 import { apiUrl } from "@/lib/server-url";
 import { FeedIcon } from "@/components/ui/feed-icon";
-import { MarqueeText } from "@/components/ui/marquee-text";
-import { EntryRuleBadge } from "@/components/entry-list/EntryRuleBadge";
 import { useEntrySourceJump } from "@/components/entry-list/entry-source-jump";
 import {
   UnreadIndicator,
@@ -14,14 +10,16 @@ import {
 } from "@/components/entry-list/unread-indicator";
 import { useUISettingKey } from "@/hooks/useUISettings";
 import type { Entry, Feed } from "@/types/api";
+import { RecommendSourceRow } from "./RecommendSourceRow";
 
 /**
  * 推荐视图混排流里「视频 / 播客 / 通知 / 图片」四类卡片共用的头像左列外壳。
  *
  * 与推荐流里已经改好的文章卡（`EntryListItem` 的 `avatarAside`）同构：
  *   - 左列 `[data-entry-avatar-col]`：20px 订阅图标 + 未读标记（`UnreadIndicator`，角标 / 圆点 / 变淡跟随设置）；
- *   - 右列 `[data-entry-content-col]`：顶行 `[data-entry-source-row]` = 订阅名（左，可点跳订阅）… 时间（右贴右）
- *     + 星标 + 静音徽章；其余内容（`children`）全部排在头像右侧，头像正下方不留任何内容；
+ *   - 右列 `[data-entry-content-col]`：统一顶行 `RecommendSourceRow`（`[data-entry-source-row]`）=
+ *     订阅名 → 星标 / 静音 → 视图标签 → 理由 chips → 感兴趣 / 不感兴趣 → 时间（贴右）；
+ *     其余内容（`children`）全部排在头像右侧，头像正下方不留任何内容，内容区不再重复标签 / 理由 / 反馈；
  *   - 外壳类与文章卡一致：移动端纸面行（整宽 + 底部分隔线），桌面圆角卡片（透明悬浮样式）；
  *   - 选中 / 悬停 / 已读变淡（`unreadRowClass`）沿用文章卡同一套。
  *
@@ -68,6 +66,10 @@ interface RecommendAvatarCardProps
   timeLabel?: string | null;
   /** 时间节点的 data 属性：普通条目用 `data-entry-time`，通知保留 `data-timeline-time` */
   timeDataAttr?: RecommendAvatarTimeAttr;
+  /** 顶行是否显示视图标签（文章 / 社媒 / 视频 / 播客 / 通知 / 图片）；默认显示 */
+  showContentTypeBadge?: boolean;
+  /** 顶行是否显示画像 / 推荐理由 chips；默认显示（条目没有 reasons 时自动不渲染） */
+  showReasonChips?: boolean;
   rootProps?: RecommendAvatarCardRootProps;
   children: ReactNode;
 }
@@ -86,19 +88,19 @@ export const RecommendAvatarCard = memo(
         onSelectFeedFromEntry,
         timeLabel,
         timeDataAttr = "data-entry-time",
+        showContentTypeBadge = true,
+        showReasonChips = true,
         rootProps,
         children,
         ...rest
       },
       ref,
     ) {
-  const { t } = useTranslation();
   const unreadStyle = useUISettingKey("unreadStyle");
   const [iconError, setIconError] = useState(false);
   const { sourceProps } = useEntrySourceJump(feed, onSelectFeedFromEntry);
   const iconPath = feed?.iconPath;
   const showIcon = Boolean(iconPath) && !iconError;
-  const displayFeedName = feed?.title || t("entry.unknown_feed");
   const { className: rootClassName, ...rootRest } = rootProps ?? {};
 
   // 与 EntryListItem（avatarAside 文章卡）同一套外壳状态类：选中 / 悬停 / 中性（不可悬停）
@@ -160,41 +162,18 @@ export const RecommendAvatarCard = memo(
         </UnreadIndicator>
       </div>
 
-      {/* 右列：顶行（订阅名 … 时间）+ 各类型内容 */}
+      {/* 右列：统一顶行（订阅名 → 视图标签 → 理由 → 反馈 → 时间贴右）+ 各类型内容 */}
       <div data-entry-content-col="" className="ml-2 min-w-0 flex-1">
-        <div
-          data-entry-source-row=""
-          className={cn(
-            // 行高 20px = 图标高，与左列头像同中心（同文章卡 avatarAside）；
-            // 不加 overflow-hidden：未读角标要压在图标左上角、有外露部分。
-            "flex min-h-5 min-w-0 items-center gap-1.5 text-[11.5px] sm:text-xs",
-            isUnread ? "text-muted-foreground" : "text-muted-foreground/70",
-          )}
-        >
-          <MarqueeText
-            text={displayFeedName}
-            {...sourceProps}
-            className={cn("min-w-0 flex-1 font-bold", sourceProps?.className)}
-          />
-          {entry.starred && (
-            <Star
-              className="size-3.5 shrink-0 text-amber-500"
-              aria-hidden="true"
-              data-entry-starred-badge=""
-            />
-          )}
-          {timeLabel && (
-            <span
-              {...(timeDataAttr === "data-timeline-time"
-                ? { "data-timeline-time": "" }
-                : { "data-entry-time": "" })}
-              className="ml-auto shrink-0 whitespace-nowrap pl-2 tabular-nums"
-            >
-              {timeLabel}
-            </span>
-          )}
-          {entry.muted && <EntryRuleBadge kind="muted" filterId={entry.filterId} />}
-        </div>
+        <RecommendSourceRow
+          entry={entry}
+          feed={feed}
+          isUnread={isUnread}
+          timeLabel={timeLabel}
+          timeDataAttr={timeDataAttr}
+          showContentTypeBadge={showContentTypeBadge}
+          showReasonChips={showReasonChips}
+          onSelectFeedFromEntry={onSelectFeedFromEntry}
+        />
         {children}
       </div>
     </div>

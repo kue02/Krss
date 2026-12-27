@@ -377,8 +377,8 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
   };
 
   if (avatarAside) {
-    // 推荐视图混排：头像左列外壳。顶行 = 订阅名 + 相对时间；
-    // 内容列 = 封面 64px + 标题 / 时长·字幕徽章 / 摘要 / 类型徽标·理由·反馈 / 简介 / 进度；
+    // 推荐视图混排：头像左列外壳。顶行 = 订阅名 + 视图标签 + 理由 + 反馈 + 相对时间（贴右）；
+    // 内容列 = 封面 64px + 标题 / 时长·字幕徽章 / 摘要 / 简介 / 进度（不再重复标签·理由·反馈）；
     // 队列 + 播放钮原样收进内容列最右竖排按钮列。
     const asideCard = (
       <RecommendAvatarCard
@@ -389,6 +389,7 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
         highlighted={isCurrent}
         onSelectFeedFromEntry={onSelectFeedFromEntry}
         timeLabel={relativeTime || null}
+        showContentTypeBadge={showContentTypeBadge}
         rootProps={{
           ...longPress.touchHandlers,
           "data-entry-card": "",
@@ -417,16 +418,6 @@ export const PodcastEpisodeRow = memo(function PodcastEpisodeRow({
                 </div>
               )}
               <EntryBriefLine entryId={entry.id} dimmed={entry.read} />
-              <div className="flex flex-wrap items-center gap-1.5">
-                {showContentTypeBadge && (
-                  <ContentTypeBadge type={feed?.type ?? "podcast"} />
-                )}
-                <EntryReasonChips reasons={entry.reasons} />
-                <EntryFeedbackButtons
-                  entry={entry}
-                  className={cn("ml-auto", entryFeedbackHoverClass)}
-                />
-              </div>
               {description && (
                 <p className="mt-1.5 line-clamp-1 text-[13px] leading-relaxed text-muted-foreground/85">
                   {description}

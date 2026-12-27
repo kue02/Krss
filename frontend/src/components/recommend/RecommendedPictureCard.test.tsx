@@ -130,7 +130,17 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
     expect(
       contentCol!.querySelector('[data-testid="recommend-picture-title"]')?.textContent,
     ).toBe("推荐图片");
-    expect(contentCol!.querySelector('[data-content-type-badge="picture"]')).not.toBeNull();
+    // 类型徽标 / 理由 / 反馈在顶行（时间之前），内容区不再重复
+    const badge = sourceRow.querySelector('[data-content-type-badge="picture"]');
+    const feedback = sourceRow.querySelector('[data-testid="entry-feedback-actions"]');
+    const time = sourceRow.querySelector("[data-entry-time]");
+    expect(badge).not.toBeNull();
+    expect(feedback).not.toBeNull();
+    expect(
+      feedback!.compareDocumentPosition(time!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(contentCol!.querySelectorAll('[data-content-type-badge="picture"]')).toHaveLength(1);
+    expect(contentCol!.querySelectorAll('[data-testid="entry-feedback-actions"]')).toHaveLength(1);
     // 说明行不再重复源名 / 时间（已上移到顶行）
     const caption = contentCol!.querySelector('[data-testid="recommend-picture-caption"]')!;
     expect(caption.textContent).not.toContain("图片订阅");

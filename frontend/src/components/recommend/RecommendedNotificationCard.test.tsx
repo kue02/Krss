@@ -123,7 +123,9 @@ vi.mock("@/components/entry-list/EntryBriefLine", () => ({
 }));
 
 vi.mock("@/components/entry-list/EntryFeedbackButtons", () => ({
-  EntryFeedbackButtons: () => null,
+  EntryFeedbackButtons: (props: { size?: string }) => (
+    <span data-testid="entry-feedback-actions" data-feedback-size={props.size ?? "md"} />
+  ),
   entryFeedbackHoverClass: "",
 }));
 
@@ -417,7 +419,7 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
     expect(time?.textContent).toBe("12月24日 10:05");
   });
 
-  it("头像左列外壳：顶行只留订阅名与时间，标题/摘要/展开/徽章都在头像右侧，头像下方不留内容", () => {
+  it("头像左列外壳：顶行=订阅名+类型徽标+理由+反馈+日期时刻，标题/摘要/展开/质量徽章都在头像右侧，头像下方不留内容", () => {
     const restore = stubClippedBody();
     try {
       renderCard();
@@ -436,6 +438,27 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
       );
       expect(sourceRow.textContent).toContain("MrRSS");
       expect(sourceRow.textContent).toContain("12月24日 10:05");
+      // 顶行内顺序：类型徽标 → 理由 → 反馈 → 时间
+      const badge = sourceRow.querySelector('[data-content-type-badge="notification"]');
+      const chips = sourceRow.querySelector('[data-testid="entry-reason-chips"]');
+      const feedback = sourceRow.querySelector('[data-testid="entry-feedback-actions"]');
+      const time = sourceRow.querySelector("[data-timeline-time]");
+      expect(badge).not.toBeNull();
+      expect(chips).not.toBeNull();
+      expect(feedback).not.toBeNull();
+      // 顶行反馈用紧凑档（sm → 20px 按钮，不撑高 20px 行）
+      expect(feedback!.getAttribute("data-feedback-size")).toBe("sm");
+      for (const [a, b] of [
+        [badge!, chips!],
+        [chips!, feedback!],
+        [feedback!, time!],
+      ] as const) {
+        expect(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      }
+      // 内容区不重复：整张卡里徽标 / 理由 / 反馈各只有顶行那一份
+      expect(contentCol.querySelectorAll('[data-content-type-badge="notification"]')).toHaveLength(1);
+      expect(contentCol.querySelectorAll('[data-testid="entry-reason-chips"]')).toHaveLength(1);
+      expect(contentCol.querySelectorAll('[data-testid="entry-feedback-actions"]')).toHaveLength(1);
       // 标题 + 展开控件都在内容列里；展开控件为文字型（推荐流专用），不是原生渐隐大箭头
       expect(contentCol.textContent).toContain("MrRSS v1.4.6");
       const expand = contentCol.querySelector<HTMLButtonElement>(
@@ -472,7 +495,7 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
     expect(onSelectEntry).toHaveBeenCalledWith("n1");
   });
 
-  it("推荐视图文章卡传 avatarAside，社媒卡保持原文章卡参数", () => {
+  it("推荐视图文章卡与社媒卡都传 avatarAside（社媒卡头像左列与其它卡统一）", () => {
     const renderWithClient = (entryId: string, type: Feed["type"]) =>
       render(
         <QueryClientProvider
@@ -503,7 +526,7 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
 
     renderWithClient("social-1", "social");
     const socialProps = entryListItemProps.at(-1);
-    expect(socialProps?.avatarAside).toBeUndefined();
+    expect(socialProps?.avatarAside).toBe(true);
     expect(socialProps?.social).toBe(true);
   });
 
