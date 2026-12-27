@@ -15,8 +15,9 @@ import (
 //   - kind = capability：能力词（entries:read / theme.write / network …），按宿主设施命名；
 //   - kind = host：逐域名授权（network.hosts 里的具体域名，含 manifest 声明的 "*"）。
 //
-// source 记来源：migration = 旧版本升级播种留下的历史行（只读，不再新写）；
-// user = 用户在插件页明确开/关过（新写入一律 user）。granted_at / granted_by 留痕。
+// source 记来源：migration = 旧版本升级播种留下的历史行，或 MigrateLegacyExternal 对旧内置
+// 迁移插件自动落的授权（granted_by=legacy-migration）；user = 用户在插件页明确写过的授权。
+// granted_at / granted_by 留痕。
 type PluginGrant struct {
 	PluginID  string
 	Kind      string
@@ -34,7 +35,7 @@ const (
 	// PluginGrantKindReplace 核心设施替换（Replaces）授权：插件接管某条宿主链路前必须显式同意。
 	PluginGrantKindReplace = "replace"
 
-	// PluginGrantSourceMigration 旧版本升级播种写入（历史只读：新写入一律 user）。
+	// PluginGrantSourceMigration 旧版本升级播种 / 旧内置插件自动迁移写入。
 	PluginGrantSourceMigration = "migration"
 	// PluginGrantSourceUser 用户在插件页明确写入。
 	PluginGrantSourceUser = "user"

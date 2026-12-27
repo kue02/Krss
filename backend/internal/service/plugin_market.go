@@ -22,6 +22,7 @@ import (
 	"github.com/yuin/goldmark"
 
 	"github.com/kue02/krss/sdk/plugin"
+	"krss/backend/internal/repository"
 )
 
 // DefaultPluginMarketURL 官方插件仓的 registry.json（kue02/krss-plugins）。
@@ -819,8 +820,17 @@ var LegacyBuiltinIDs = []string{
 // 离线实例补装必然失败，没有这个标记就会每次启动都去 GitHub 重试一遍。
 const legacyMigrationStateKey = "plugin.legacy_migration.last_attempt"
 
+// legacyMigrationPendingPrefix 单个旧内置插件的「迁移未完成」标记（存 settings 表）。
+// InstallPackage 落盘时会把 plugins 行按停用 Upsert；若安装成功但后续落授权/播种/启用
+// 任一步失败，单看 plugins.enabled 已分不清「迁移中断」与「用户主动停用」——这个标记
+// 让下一次 MigrateLegacyExternal 只对真正迁移中断的插件续做收尾（不重新下载安装）。
+const legacyMigrationPendingPrefix = "plugin.legacy_migration.pending."
+
 // legacyMigrationBackoff 两次补装尝试的最小间隔。
 const legacyMigrationBackoff = 30 * time.Minute
+
+// legacyMigrationGrantedBy 自动迁移写入的 granted_by 留痕。
+const legacyMigrationGrantedBy = "legacy-migration"
 
 // MigrateLegacyExternal 升级迁移：旧内置插件已不再随程序编译，原来启用的插件
 // 在后台从官方市场补装成外部插件，并把旧 DB 里的 plugin.<id>.* 设置播种进新插件。
@@ -846,7 +856,16 @@ func (s *pluginService) MigrateLegacyExternal(ctx context.Context) {
 	}
 	pending := make([]string, 0, len(states))
 	for _, st := range states {
-		if !st.Enabled || !legacy[st.ID] || installed[st.ID] {
+		if !legacy[st.ID] {
+			continue
+		}
+		// 中断后续做：标记优先于 plugins.enabled（安装会把启停行翻成 false）。
+		if s.legacyPluginMigrationPending(ctx, st.ID) {
+			pending = append(pending, st.ID)
+			continue
+		}
+		// 只有「旧内置且原来启用、现在还没装成外部插件」才需要迁移；原来停用的不补装。
+		if !st.Enabled || installed[st.ID] {
 			continue
 		}
 		pending = append(pending, st.ID)
@@ -857,14 +876,115 @@ func (s *pluginService) MigrateLegacyExternal(ctx context.Context) {
 	if !s.legacyMigrationAllowed(ctx) {
 		return
 	}
+	enabledByID := make(map[string]bool, len(states))
+	for _, st := range states {
+		enabledByID[st.ID] = st.Enabled
+	}
 	for _, id := range pending {
-		if _, err := s.InstallFromMarket(ctx, id, ""); err != nil {
-			slog.Warn("legacy plugin migration: 补装失败，稍后重试", "plugin", id, "err", err)
+		if err := s.migrateLegacyPlugin(ctx, id, installed[id], enabledByID[id]); err != nil {
+			slog.Warn("legacy plugin migration: 迁移未完成，稍后重试", "plugin", id, "err", err)
 			continue
 		}
-		s.seedLegacyPluginSettings(ctx, id)
 		slog.Info("legacy plugin migration: 已迁为外部插件", "plugin", id)
 	}
+}
+
+// migrateLegacyPlugin 收口一个旧内置插件的迁移：补装（未装时）→ 自动落授权与同意快照
+// → 播种旧 DB 设置 → 启用。只由 MigrateLegacyExternal 对旧内置迁移调用，不改变普通
+// 「用户从市场新装」保持停用并走确认的语义。
+//
+// 幂等/重试：开始前写 pending 标记；安装成功会把 plugins.enabled 按 false 重写，若后续
+// 任一步失败，标记仍在，下一次调用会跳过下载安装、只续做收尾。全部成功后清掉标记。
+func (s *pluginService) migrateLegacyPlugin(ctx context.Context, id string, installed, wasEnabled bool) error {
+	s.setLegacyPluginMigrationPending(ctx, id)
+	if !installed {
+		if _, err := s.InstallFromMarket(ctx, id, ""); err != nil {
+			return fmt.Errorf("补装失败: %w", err)
+		}
+	}
+	if err := s.grantLegacyMigration(ctx, id); err != nil {
+		return fmt.Errorf("落授权失败: %w", err)
+	}
+	// 先播种再启用：避免插件带着空设置启动做注册/首拉等副作用；此时进程未起，直接写 settings.json。
+	s.seedLegacyPluginSettings(ctx, id)
+	// 若中断重试时插件已经启用，不必重复启；其余情况（新补装 / 上次启用失败）走正规启用。
+	if !installed || !wasEnabled {
+		if _, err := s.SetEnabled(ctx, id, true); err != nil {
+			return fmt.Errorf("启用失败: %w", err)
+		}
+	}
+	s.clearLegacyPluginMigrationPending(ctx, id)
+	return nil
+}
+
+// legacyPluginMigrationPending 该插件是否有未完成的迁移收尾标记。
+func (s *pluginService) legacyPluginMigrationPending(ctx context.Context, id string) bool {
+	if s.settings == nil {
+		return false
+	}
+	st, err := s.settings.Get(ctx, legacyMigrationPendingPrefix+id)
+	return err == nil && st != nil && strings.TrimSpace(st.Value) != ""
+}
+
+func (s *pluginService) setLegacyPluginMigrationPending(ctx context.Context, id string) {
+	if s.settings == nil {
+		return
+	}
+	if err := s.settings.Set(ctx, legacyMigrationPendingPrefix+id, "1"); err != nil {
+		slog.Warn("legacy plugin migration: 记录待续做标记失败", "plugin", id, "err", err)
+	}
+}
+
+func (s *pluginService) clearLegacyPluginMigrationPending(ctx context.Context, id string) {
+	if s.settings == nil {
+		return
+	}
+	if err := s.settings.Delete(ctx, legacyMigrationPendingPrefix+id); err != nil {
+		slog.Warn("legacy plugin migration: 清理待续做标记失败", "plugin", id, "err", err)
+	}
+}
+
+// grantLegacyMigration 按插件当前 manifest 声明自动落授权 + 同意快照（正规 plugin_grants 表，
+// source=migration，granted_by=legacy-migration）。仅用于旧内置插件迁移：它们升级前以「内置=已信任」运行，旧版本
+// InstallFromMarket 原本会自动启用；迁移 52 后新装默认停用且无授权，不补这一步就会出现
+// 「升级后原来启用的插件变停用、启用还要再确认」的回归。
+//
+// 走声明裁剪：只授予 manifest 声明且宿主认识的能力词 / 域名 / 替换设施；未知词不授予。
+func (s *pluginService) grantLegacyMigration(ctx context.Context, id string) error {
+	if s.grants == nil {
+		return nil
+	}
+	declared, _, declaredHosts, declaredReplaces, _, builtin, ok := s.declaredPluginGrants(ctx, id)
+	if !ok {
+		return fmt.Errorf("读取插件声明失败")
+	}
+	if builtin {
+		return nil
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	rows := make([]repository.PluginGrant, 0, len(declared)+len(declaredHosts)+len(declaredReplaces))
+	for _, perm := range declared {
+		rows = append(rows, repository.PluginGrant{
+			PluginID: id, Kind: repository.PluginGrantKindCapability, Value: perm,
+			Source: repository.PluginGrantSourceMigration, GrantedAt: now, GrantedBy: legacyMigrationGrantedBy,
+		})
+	}
+	for _, host := range declaredHosts {
+		rows = append(rows, repository.PluginGrant{
+			PluginID: id, Kind: repository.PluginGrantKindHost, Value: host,
+			Source: repository.PluginGrantSourceMigration, GrantedAt: now, GrantedBy: legacyMigrationGrantedBy,
+		})
+	}
+	for _, repl := range declaredReplaces {
+		rows = append(rows, repository.PluginGrant{
+			PluginID: id, Kind: repository.PluginGrantKindReplace, Value: repl,
+			Source: repository.PluginGrantSourceMigration, GrantedAt: now, GrantedBy: legacyMigrationGrantedBy,
+		})
+	}
+	if err := s.grants.Sync(ctx, id, rows); err != nil {
+		return err
+	}
+	return s.grants.SetConsent(ctx, id, consentSnapshotJSON(declared, declaredHosts, declaredReplaces))
 }
 
 // legacyMigrationAllowed 退避判定：距上次尝试不到 legacyMigrationBackoff 就直接跳过（**不**写时间戳，

@@ -31,6 +31,7 @@ import (
 type marketTestEnv struct {
 	svc        service.PluginService
 	reg        *plugin.Registry
+	host       *service.PluginHost
 	pluginsDir string
 	settings   *settingsStub
 	repo       repository.PluginRepository
@@ -68,7 +69,7 @@ func newMarketTestEnvWithTopic(t *testing.T, ts *httptest.Server, topicURL strin
 		service.WithPluginDataRepo(dataRepo),
 		service.WithPluginGrantRepo(grantRepo),
 	)
-	return &marketTestEnv{svc: svc, reg: reg, pluginsDir: pluginsDir, settings: settingsRepo, repo: pluginRepo, data: dataRepo, grantRepo: grantRepo}
+	return &marketTestEnv{svc: svc, reg: reg, host: host, pluginsDir: pluginsDir, settings: settingsRepo, repo: pluginRepo, data: dataRepo, grantRepo: grantRepo}
 }
 
 // marketServer 造一个市场源：pkg 是插件包，entry 是该插件在 registry 里的条目（platforms 由本函数补 URL/sha256）。
@@ -144,6 +145,80 @@ func pluginZipWithFiles(t *testing.T, id, version string, bin []byte, extra map[
 	}
 	require.NoError(t, zw.Close())
 	return buf.Bytes()
+}
+
+// pluginZipWithFullManifest 带 permissions / network.hosts / replaces 的最小插件包（旧内置迁移自动授权用例）。
+func pluginZipWithFullManifest(t *testing.T, id, version string, bin []byte, permissions, hosts, replaces []string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	manifest := map[string]any{
+		"id": id, "name": "测试插件", "version": version, "transport": "http",
+		"entrypoint": "./" + id, "autostart": false,
+	}
+	if len(permissions) > 0 {
+		manifest["permissions"] = permissions
+	}
+	if len(hosts) > 0 {
+		manifest["network"] = map[string]any{"hosts": hosts}
+	}
+	if len(replaces) > 0 {
+		manifest["replaces"] = replaces
+	}
+	raw, err := json.Marshal(manifest)
+	require.NoError(t, err)
+	w, err := zw.Create("plugin.json")
+	require.NoError(t, err)
+	_, err = w.Write(raw)
+	require.NoError(t, err)
+	w, err = zw.Create(id)
+	require.NoError(t, err)
+	_, err = w.Write(bin)
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+// countingMarketServer 同 marketServer，但 stats 统计市场清单请求次数（不含包下载），fail 非 0 时清单返回 500。
+func countingMarketServer(t *testing.T, pkg []byte, id, version string, hits, fail *int32) *httptest.Server {
+	t.Helper()
+	sum := sha256.Sum256(pkg)
+	sha := hex.EncodeToString(sum[:])
+	var ts *httptest.Server
+	ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/pkg.zip" {
+			_, _ = w.Write(pkg)
+			return
+		}
+		atomic.AddInt32(hits, 1)
+		if fail != nil && atomic.LoadInt32(fail) != 0 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		platform := map[string]any{"url": ts.URL + "/pkg.zip", "size": len(pkg), "sha256": sha}
+		entry := map[string]any{
+			"id": id, "name": "测试插件", "description": "装来试试", "version": version,
+			"tier": "official", "platforms": map[string]any{platformKey(): platform},
+		}
+		body, err := json.Marshal(map[string]any{"version": 1, "plugins": []any{entry}})
+		require.NoError(t, err)
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+// pluginEnabledInDB 读 plugins 表里某插件的启用位；没有记录返回 false。
+func pluginEnabledInDB(t *testing.T, env *marketTestEnv, id string) bool {
+	t.Helper()
+	rows, err := env.repo.List(context.Background())
+	require.NoError(t, err)
+	for _, r := range rows {
+		if r.ID == id {
+			return r.Enabled
+		}
+	}
+	return false
 }
 
 // seedOldPlugin 在插件目录摆一个已装旧版插件 + 用户设置，并登记到 DB（模拟升级前的现状）。
@@ -457,6 +532,263 @@ func TestInstallFromMarket_UpdateBadPackageRollsBack(t *testing.T) {
 	items, err := env.svc.Catalog(ctx)
 	require.NoError(t, err)
 	require.Equal(t, "1.0.0", catalogVersion(items, "bark"), "回滚后清单应显示旧版本")
+}
+
+// TestMigrateLegacyExternal_EnabledPluginAutoGrantsConsentAndEnables 旧内置且原来启用的插件迁移后：
+// 按当前 manifest 声明自动落 plugin_grants（source=migration）+ 同意快照并直接启用，不仅能安装还要能直接用。
+func TestMigrateLegacyExternal_EnabledPluginAutoGrantsConsentAndEnables(t *testing.T) {
+	ctx := context.Background()
+	bin, err := os.ReadFile(pluginsrvBinary(t))
+	require.NoError(t, err)
+	pkg := pluginZipWithFullManifest(t, "zhihucomments", "0.0.9", bin,
+		[]string{"network", "entries:read"}, []string{"www.zhihu.com", "api.zhihu.com"}, []string{"core.readability"})
+	ts := marketServer(t, pkg, "zhihucomments", "0.0.9", "official", true)
+	env := newMarketTestEnv(t, ts)
+
+	require.NoError(t, env.repo.Upsert(ctx, "zhihucomments", true))
+	require.NoError(t, env.settings.Set(ctx, "plugin.zhihucomments.zhihu_cookie", "SECRET"))
+
+	asMarket(t, env.svc).MigrateLegacyExternal(ctx)
+
+	require.True(t, pluginEnabledInDB(t, env, "zhihucomments"), "迁移后 plugins 行应启用")
+	require.True(t, env.reg.Enabled("zhihucomments"), "迁移后注册表应启用")
+	st, ok := env.host.State("zhihucomments")
+	require.True(t, ok, "迁移后插件进程应被拉起")
+	require.False(t, st.Crashed)
+	require.Positive(t, st.PID)
+
+	grantSvc, ok := env.svc.(service.PluginGrantsService)
+	require.True(t, ok)
+	g, err := grantSvc.PluginGrants(ctx, "zhihucomments")
+	require.NoError(t, err)
+	require.False(t, g.ConsentRequired, "自动写入同意快照后不应再要求确认")
+	require.ElementsMatch(t, []string{"entries:read", "network"}, g.Granted)
+	require.ElementsMatch(t, []string{"api.zhihu.com", "www.zhihu.com"}, g.HostsGranted)
+	require.ElementsMatch(t, []string{"core.readability"}, g.ReplacesGranted)
+
+	rows, err := env.grantRepo.List(ctx, "zhihucomments")
+	require.NoError(t, err)
+	require.NotEmpty(t, rows)
+	for _, r := range rows {
+		require.Equal(t, repository.PluginGrantSourceMigration, r.Source, "迁移授权来源应标 migration")
+		require.Equal(t, "legacy-migration", r.GrantedBy)
+	}
+	consent, err := env.grantRepo.GetConsent(ctx, "zhihucomments")
+	require.NoError(t, err)
+	require.Contains(t, consent, "core.readability")
+	require.Contains(t, consent, "www.zhihu.com")
+
+	stPending, err := env.settings.Get(ctx, "plugin.legacy_migration.pending.zhihucomments")
+	require.NoError(t, err)
+	require.Nil(t, stPending, "迁移完成后应清掉 pending 标记")
+
+	// 可直接工作：停用后再启用不需要重新确认（走正规启用门禁也不报 ConsentRequired）。
+	_, err = env.svc.SetEnabled(ctx, "zhihucomments", false)
+	require.NoError(t, err)
+	_, err = env.svc.SetEnabled(ctx, "zhihucomments", true)
+	require.NoError(t, err)
+	require.True(t, env.reg.Enabled("zhihucomments"))
+}
+
+// TestMigrateLegacyExternal_SeedsSettingsAndPreservesOtherData 迁移要播种旧 plugin.<id>.* 设置，
+// 同时统一站点凭证、收藏账号、plugin_data 与旧 DB 键都原样保留。
+func TestMigrateLegacyExternal_SeedsSettingsAndPreservesOtherData(t *testing.T) {
+	ctx := context.Background()
+	bin, err := os.ReadFile(pluginsrvBinary(t))
+	require.NoError(t, err)
+	pkg := pluginZipWithManifest(t, "bark", "0.0.9", bin, []string{"network"}, []string{"api.day.app"})
+	ts := marketServer(t, pkg, "bark", "0.0.9", "official", true)
+	env := newMarketTestEnv(t, ts)
+
+	require.NoError(t, env.repo.Upsert(ctx, "bark", true))
+	require.NoError(t, env.settings.Set(ctx, "plugin.bark.url", "https://api.day.app/KEY"))
+	require.NoError(t, env.settings.Set(ctx, "plugin.bark.sound", "minuet"))
+	const siteCred = `{"cookie":"SESSDATA=keep-me"}`
+	const favAccounts = `[{"id":"acc-1","site":"bilibili"}]`
+	require.NoError(t, env.settings.Set(ctx, "site.bilibili.credentials", siteCred))
+	require.NoError(t, env.settings.Set(ctx, "favorite.cookie_accounts", favAccounts))
+	require.NoError(t, env.data.Put(ctx, "bark", "state", "cursor", "abc123", 0))
+
+	asMarket(t, env.svc).MigrateLegacyExternal(ctx)
+
+	got := readSettingsForTest(t, filepath.Join(env.pluginsDir, "bark", "settings.json"))
+	require.Equal(t, "https://api.day.app/KEY", got["url"], "旧 DB 设置应播种成裸键")
+	require.Equal(t, "minuet", got["sound"])
+
+	// 旧 DB 的 plugin.<id>.* 键仍在（播种不删）；统一站点凭证 / 收藏账号原样不动。
+	for key, want := range map[string]string{
+		"plugin.bark.url":           "https://api.day.app/KEY",
+		"plugin.bark.sound":         "minuet",
+		"site.bilibili.credentials": siteCred,
+		"favorite.cookie_accounts":  favAccounts,
+	} {
+		st, err := env.settings.Get(ctx, key)
+		require.NoError(t, err)
+		require.NotNil(t, st, "设置键 %s 不应被删", key)
+		require.Equal(t, want, st.Value, "设置键 %s 不应被改写", key)
+	}
+	data, err := env.data.Get(ctx, "bark", "state", "cursor", 0)
+	require.NoError(t, err)
+	require.Equal(t, "abc123", data, "plugin_data 不应被动")
+}
+
+// TestMigrateLegacyExternal_DisabledPluginNotInstalled 原来停用的旧内置插件不补装、不出网。
+func TestMigrateLegacyExternal_DisabledPluginNotInstalled(t *testing.T) {
+	ctx := context.Background()
+	var hits, fail int32
+	ts := countingMarketServer(t, pluginZip(t, "bark", "0.0.9"), "bark", "0.0.9", &hits, &fail)
+	env := newMarketTestEnv(t, ts)
+
+	require.NoError(t, env.repo.Upsert(ctx, "bark", false))
+	asMarket(t, env.svc).MigrateLegacyExternal(ctx)
+
+	require.Zero(t, atomic.LoadInt32(&hits), "停用的旧插件不应触发市场请求")
+	_, statErr := os.Stat(filepath.Join(env.pluginsDir, "bark"))
+	require.True(t, os.IsNotExist(statErr), "停用的旧插件不应补装目录")
+	st, err := env.settings.Get(ctx, "plugin.legacy_migration.pending.bark")
+	require.NoError(t, err)
+	require.Nil(t, st, "未迁移的停用插件不应留下 pending 标记")
+	rows, err := env.grantRepo.List(ctx, "bark")
+	require.NoError(t, err)
+	require.Empty(t, rows, "未迁移的停用插件不应有授权行")
+}
+
+// TestMigrateLegacyExternal_RepeatIsIdempotent 成功迁移重复调用：不再出网、不重复写授权/同意快照、不丢设置。
+func TestMigrateLegacyExternal_RepeatIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	bin, err := os.ReadFile(pluginsrvBinary(t))
+	require.NoError(t, err)
+	pkg := pluginZipWithManifest(t, "bark", "0.0.9", bin, []string{"network"}, []string{"api.day.app"})
+	var hits, fail int32
+	ts := countingMarketServer(t, pkg, "bark", "0.0.9", &hits, &fail)
+	env := newMarketTestEnv(t, ts)
+
+	require.NoError(t, env.repo.Upsert(ctx, "bark", true))
+	require.NoError(t, env.settings.Set(ctx, "plugin.bark.url", "https://api.day.app/KEY"))
+	migrate := asMarket(t, env.svc).MigrateLegacyExternal
+	migrate(ctx)
+	require.Equal(t, int32(1), atomic.LoadInt32(&hits), "首次迁移只拉一次市场清单")
+
+	rows1, err := env.grantRepo.List(ctx, "bark")
+	require.NoError(t, err)
+	require.NotEmpty(t, rows1)
+	consent1, err := env.grantRepo.GetConsent(ctx, "bark")
+	require.NoError(t, err)
+	settings1 := readSettingsForTest(t, filepath.Join(env.pluginsDir, "bark", "settings.json"))
+
+	migrate(ctx)
+	migrate(ctx)
+	require.Equal(t, int32(1), atomic.LoadInt32(&hits), "重复调用不应再出网")
+	require.True(t, pluginEnabledInDB(t, env, "bark"))
+	require.True(t, env.reg.Enabled("bark"))
+	rows2, err := env.grantRepo.List(ctx, "bark")
+	require.NoError(t, err)
+	require.Equal(t, rows1, rows2, "重复调用不重写授权行/时间戳")
+	consent2, err := env.grantRepo.GetConsent(ctx, "bark")
+	require.NoError(t, err)
+	require.Equal(t, consent1, consent2)
+	require.Equal(t, settings1, readSettingsForTest(t, filepath.Join(env.pluginsDir, "bark", "settings.json")))
+}
+
+// TestMigrateLegacyExternal_RetryAfterEnableFailureDoesNotRedownload 安装成功但后续启用失败：
+// 保留 pending 标记；重试只续做授权/播种/启用，不重新下载安装；成功后清标记，再调用幂等。
+func TestMigrateLegacyExternal_RetryAfterEnableFailureDoesNotRedownload(t *testing.T) {
+	ctx := context.Background()
+	badBin := []byte("#!/bin/sh\nexit 1\n")
+	pkg := pluginZipWithManifest(t, "bark", "0.0.9", badBin, []string{"network"}, []string{"api.day.app"})
+	var hits, fail int32
+	ts := countingMarketServer(t, pkg, "bark", "0.0.9", &hits, &fail)
+	env := newMarketTestEnv(t, ts)
+
+	require.NoError(t, env.repo.Upsert(ctx, "bark", true))
+	require.NoError(t, env.settings.Set(ctx, "plugin.bark.url", "https://api.day.app/KEY"))
+	migrate := asMarket(t, env.svc).MigrateLegacyExternal
+	migrate(ctx)
+
+	require.Equal(t, int32(1), atomic.LoadInt32(&hits))
+	require.False(t, pluginEnabledInDB(t, env, "bark"), "启用失败时不能标记为已启用")
+	st, err := env.settings.Get(ctx, "plugin.legacy_migration.pending.bark")
+	require.NoError(t, err)
+	require.NotNil(t, st, "启用失败后应保留 pending 标记供续做")
+	require.Equal(t, "https://api.day.app/KEY", readSettingsForTest(t, filepath.Join(env.pluginsDir, "bark", "settings.json"))["url"],
+		"设置应在启用前已播种")
+
+	// 修复插件入口文件（模拟插件二进制可用/临时故障恢复），清掉退避时间让下一次立刻重试。
+	bin, err := os.ReadFile(pluginsrvBinary(t))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(env.pluginsDir, "bark", "bark"), bin, 0o755))
+	require.NoError(t, env.settings.Set(ctx, "plugin.legacy_migration.last_attempt", time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)))
+
+	migrate(ctx)
+
+	require.Equal(t, int32(1), atomic.LoadInt32(&hits), "中断续做不应重新下载安装")
+	require.True(t, pluginEnabledInDB(t, env, "bark"))
+	require.True(t, env.reg.Enabled("bark"))
+	hostState, ok := env.host.State("bark")
+	require.True(t, ok)
+	require.False(t, hostState.Crashed)
+	grantSvc, ok := env.svc.(service.PluginGrantsService)
+	require.True(t, ok)
+	g, err := grantSvc.PluginGrants(ctx, "bark")
+	require.NoError(t, err)
+	require.False(t, g.ConsentRequired)
+	stPending, err := env.settings.Get(ctx, "plugin.legacy_migration.pending.bark")
+	require.NoError(t, err)
+	require.Nil(t, stPending, "续做成功后应清掉 pending 标记")
+
+	// 再调用一次：幂等，不再出网/不再改库。
+	rows1, err := env.grantRepo.List(ctx, "bark")
+	require.NoError(t, err)
+	migrate(ctx)
+	require.Equal(t, int32(1), atomic.LoadInt32(&hits))
+	rows2, err := env.grantRepo.List(ctx, "bark")
+	require.NoError(t, err)
+	require.Equal(t, rows1, rows2)
+}
+
+// TestMigrateLegacyExternal_RetryAfterInstallFailureBackoff 补装阶段失败后：保留原启用行与 pending 标记，
+// 退避后可重试成功（只对旧内置且原来启用的插件），成功后重复调用幂等。
+func TestMigrateLegacyExternal_RetryAfterInstallFailureBackoff(t *testing.T) {
+	ctx := context.Background()
+	bin, err := os.ReadFile(pluginsrvBinary(t))
+	require.NoError(t, err)
+	pkg := pluginZipWithManifest(t, "bark", "0.0.9", bin, []string{"network"}, []string{"api.day.app"})
+	var hits, fail int32
+	fail = 1
+	ts := countingMarketServer(t, pkg, "bark", "0.0.9", &hits, &fail)
+	env := newMarketTestEnv(t, ts)
+
+	require.NoError(t, env.repo.Upsert(ctx, "bark", true))
+	require.NoError(t, env.settings.Set(ctx, "plugin.bark.url", "https://api.day.app/KEY"))
+	migrate := asMarket(t, env.svc).MigrateLegacyExternal
+	migrate(ctx)
+
+	require.Equal(t, int32(1), atomic.LoadInt32(&hits))
+	_, statErr := os.Stat(filepath.Join(env.pluginsDir, "bark"))
+	require.True(t, os.IsNotExist(statErr), "补装失败不应留下目录")
+	require.True(t, pluginEnabledInDB(t, env, "bark"), "补装失败时旧启用行应保留")
+	st, err := env.settings.Get(ctx, "plugin.legacy_migration.pending.bark")
+	require.NoError(t, err)
+	require.NotNil(t, st, "补装失败后应保留 pending 标记")
+
+	// 恢复市场并越过退避。
+	atomic.StoreInt32(&fail, 0)
+	require.NoError(t, env.settings.Set(ctx, "plugin.legacy_migration.last_attempt", time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)))
+	migrate(ctx)
+
+	require.Equal(t, int32(2), atomic.LoadInt32(&hits), "退避后应重新拉一次市场清单")
+	require.True(t, pluginEnabledInDB(t, env, "bark"))
+	require.True(t, env.reg.Enabled("bark"))
+	grantSvc, ok := env.svc.(service.PluginGrantsService)
+	require.True(t, ok)
+	g, err := grantSvc.PluginGrants(ctx, "bark")
+	require.NoError(t, err)
+	require.False(t, g.ConsentRequired)
+	require.ElementsMatch(t, []string{"network"}, g.Granted)
+
+	migrate(ctx)
+	require.Equal(t, int32(2), atomic.LoadInt32(&hits), "成功后的重复调用不应再出网")
+	require.True(t, env.reg.Enabled("bark"))
 }
 
 // TestMigrateLegacyExternal_SeedsSettings 升级迁移：旧内置插件的 DB 设置要播种进
