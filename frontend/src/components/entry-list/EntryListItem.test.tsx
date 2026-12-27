@@ -994,4 +994,87 @@ describe("EntryListItem", () => {
       expect(onClick).toHaveBeenCalledWith("entry-1");
     });
   });
+
+  describe("avatarAside（推荐视图文章卡：头像左列、内容右列）", () => {
+    const asideFeed: Feed = { ...feed, iconPath: "icon.png" };
+
+    it("头像独立成左列，源名/标题/摘要/缩略图都在右侧内容列", () => {
+      const { container } = render(
+        <EntryListItem
+          entry={{
+            ...entry,
+            thumbnailUrl: "https://example.com/cover.png",
+            reasons: [
+              { type: "interest", label: "符合画像", impact: "positive" },
+            ],
+          }}
+          feed={asideFeed}
+          isSelected={false}
+          onClick={vi.fn()}
+          avatarAside
+        />,
+      );
+
+      const avatarCol = container.querySelector("[data-entry-avatar-col]");
+      const contentCol = container.querySelector("[data-entry-content-col]");
+      expect(avatarCol).not.toBeNull();
+      expect(contentCol).not.toBeNull();
+      // 两列是兄弟节点，头像左列下方不压内容
+      expect(avatarCol!.parentElement).toBe(contentCol!.parentElement);
+
+      const avatarImg = avatarCol!.querySelector("img");
+      expect(avatarImg).not.toBeNull();
+      expect(contentCol!.contains(avatarImg)).toBe(false);
+
+      // 来源行在内容列内，且不再包含头像
+      const sourceRow = contentCol!.querySelector("[data-entry-source-row]");
+      expect(sourceRow).not.toBeNull();
+      expect(sourceRow!.querySelector("img")).toBeNull();
+      expect(sourceRow!.textContent).toContain(asideFeed.title);
+
+      // 标题、摘要、缩略图都在内容列
+      expect(contentCol!.querySelector("[data-entry-thumb]")).not.toBeNull();
+      expect(contentCol!.textContent).toContain("Entry title");
+      expect(contentCol!.textContent).toContain("Entry summary");
+    });
+
+    it("大图档位：缩略图仍在右侧内容列内", async () => {
+      const { setUISetting } = await import("@/hooks/useUISettings");
+      setUISetting("cardImageSize", "large");
+      try {
+        const { container } = render(
+          <EntryListItem
+            entry={{ ...entry, thumbnailUrl: "https://example.com/cover.png" }}
+            feed={asideFeed}
+            isSelected={false}
+            onClick={vi.fn()}
+            avatarAside
+          />,
+        );
+        const contentCol = container.querySelector("[data-entry-content-col]");
+        const thumb = contentCol!.querySelector("[data-entry-thumb]");
+        expect(thumb).not.toBeNull();
+        expect(thumb!.className).toContain("w-full");
+      } finally {
+        setUISetting("cardImageSize", "small");
+      }
+    });
+
+    it("未传 avatarAside：保持原有扁平布局，头像仍在来源行内", () => {
+      const { container } = render(
+        <EntryListItem
+          entry={entry}
+          feed={feed}
+          isSelected={false}
+          onClick={vi.fn()}
+        />,
+      );
+      expect(container.querySelector("[data-entry-avatar-col]")).toBeNull();
+      expect(container.querySelector("[data-entry-content-col]")).toBeNull();
+      const sourceRow = container.querySelector("[data-entry-source-row]");
+      expect(sourceRow).not.toBeNull();
+      // 旧布局：订阅图标（无图标时为 FeedIcon 占位）是来源行第一个子节点
+      expect(sourceRow!.firstElementChild).not.toBeNull();
+    });
+  });
 });

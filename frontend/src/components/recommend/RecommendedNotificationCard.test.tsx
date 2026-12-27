@@ -11,6 +11,10 @@ const markAsReadMutate = vi.hoisted(() => vi.fn());
 const uiState = vi.hoisted(() => ({
   readDecisionByView: undefined as Record<string, string> | undefined,
 }));
+// 记录桩掉的 EntryListItem 收到的 props，用来断言推荐卡分支的参数传递
+const entryListItemProps = vi.hoisted(
+  () => [] as Array<{ avatarAside?: boolean; social?: boolean }>,
+);
 
 vi.mock("@/hooks/useEntries", () => ({
   useMarkAsRead: () => ({ mutate: markAsReadMutate }),
@@ -94,7 +98,10 @@ vi.mock("@/components/entry-list/EntryListItem", async () => {
       ),
     SOCIAL_COLLAPSED_PX: 300,
     SOCIAL_CLIPPED_SLACK_PX: 8,
-    EntryListItem: () => null,
+    EntryListItem: (props: { avatarAside?: boolean; social?: boolean }) => {
+      entryListItemProps.push(props);
+      return null;
+    },
   };
 });
 
@@ -291,6 +298,7 @@ function expectNeutralExpanded(card: HTMLElement) {
 describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded 原地展开", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    entryListItemProps.length = 0;
     uiState.readDecisionByView = undefined;
     resetDeferredRemovals();
   });
@@ -420,6 +428,41 @@ describe("RecommendedNotificationCard —— 复用原生通知卡片 embedded �
     );
     fireEvent.click(screen.getByTestId("video-card-stub"));
     expect(onSelectEntry).toHaveBeenCalledWith("n1");
+  });
+
+  it("推荐视图文章卡传 avatarAside，社媒卡保持原文章卡参数", () => {
+    const renderWithClient = (entryId: string, type: Feed["type"]) =>
+      render(
+        <QueryClientProvider
+          client={
+            new QueryClient({
+              defaultOptions: {
+                queries: { retry: false },
+                mutations: { retry: false },
+              },
+            })
+          }
+        >
+          <RecommendEntryCard
+            entry={makeEntry({ id: entryId })}
+            feed={{ ...makeFeed(), type } as Feed}
+            isSelected={false}
+            onSelectEntry={vi.fn()}
+            autoTranslate={false}
+            targetLanguage="zh-CN"
+          />
+        </QueryClientProvider>,
+      );
+
+    renderWithClient("article-1", "article");
+    const articleProps = entryListItemProps.at(-1);
+    expect(articleProps?.avatarAside).toBe(true);
+    expect(articleProps?.social).toBe(false);
+
+    renderWithClient("social-1", "social");
+    const socialProps = entryListItemProps.at(-1);
+    expect(socialProps?.avatarAside).toBeUndefined();
+    expect(socialProps?.social).toBe(true);
   });
 
   it("推荐流播客 / 图片条目也交给 onSelectEntry（打开右侧详情栏）", () => {

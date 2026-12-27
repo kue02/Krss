@@ -172,6 +172,7 @@ export const RecommendEntryCard = memo(function RecommendEntryCard({
           showContentTypeBadge
           fetchReadable={fetchReadable}
           autoExpandLong={articleExpandLong}
+          avatarAside
           isMobile={isMobile}
           onLongPress={onLongPress}
           onSelectFeedFromEntry={onSelectFeedFromEntry}
