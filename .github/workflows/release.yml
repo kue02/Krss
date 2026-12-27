@@ -72,9 +72,10 @@ jobs:
 
       - name: Test
         run: |
-          # RLIMIT 用例会把进程地址空间压到 2GiB 且无法恢复硬限，与 -race 的虚拟内存保留冲突；单独不带 -race 跑。
-          go test ./... -race -skip '^TestApplyProcessLimits_ConstrainsResources$'
+          # RLIMIT 用例（含调用 Serve 的集成用例）会把进程地址空间压到 2GiB 且无法恢复硬限，与 -race 的虚拟内存保留冲突；这两个用例单独不带 -race 跑。
+          go test ./... -race -skip '^(TestApplyProcessLimits_ConstrainsResources|TestServe_ExternalRoundTrip)$'
           go test . -run '^TestApplyProcessLimits_ConstrainsResources$' -count=1
+          go test . -run '^TestServe_ExternalRoundTrip$' -count=1
 
   test-frontend:
     name: Frontend Tests
