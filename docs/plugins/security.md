@@ -70,7 +70,13 @@
 | 单文件大小 `RLIMIT_FSIZE` | 64 MiB | ✅ 可设且生效 | ✅ |
 | CPU 累计时间 `RLIMIT_CPU` | 300 s | ✅ 可设且生效 | ✅ |
 | 地址空间 `RLIMIT_AS`（内存） | 2 GiB | ❌ 见下「Darwin 实测」，由 RSS 看门狗兜底 | ✅ |
-| 可派生进程数 `RLIMIT_NPROC` | 64 | ❌ 见下「Darwin 实测」，跳过 | ✅ |
+| 可派生进程数 `RLIMIT_NPROC` | 4096 | ❌ 见下「Darwin 实测」，跳过 | ⚠️ 4096 粗上限，见下「Linux 实测」 |
+
+#### Linux rlimit 实测结论（2026-12-27，GitHub Actions `ubuntu-latest` / Go 1.25）
+
+- `RLIMIT_AS = 2 GiB` + `RLIMIT_NOFILE / FSIZE / CPU` 可设且 Go 插件能正常启动（Go 1.25 空程序在 2 GiB 地址空间内正常跑）。
+- `RLIMIT_NPROC = 64` **误伤 Go 插件**：`RLIMIT_NPROC` 按**真实 UID 名下全部进程 / 线程**计费，CI runner / 桌面用户该 UID 已有上百线程，包装进程 exec 出来的 Go 插件启动建线程直接 `EAGAIN`（`runtime: failed to create new OS thread (have 2 already; errno=11)` / `fatal error: newosproc`），插件进程退出，后端 `TestPluginHost_*` / `TestPluginGrants_*` 等全挂。
+- 处置：宿主侧与 SDK 侧 Linux `RLIMIT_NPROC` 均上调到 **4096**（保留 fork 炸弹粗上限，同时兼容 Go 运行时建线程与同 UID 现有进程）；精确进程数限制留给后续 cgroup `pids.max`，见 §4 第 7 条。
 
 #### Darwin rlimit 实测结论（macOS 15.7.3 / arm64，本机实验 2026-12）
 
@@ -123,7 +129,7 @@
 | --- | --- | --- |
 | macOS `sandbox-exec`（seatbelt） | 本机 `/usr/bin/sandbox-exec` 存在且可执行。宿主在 spawn 时外层套受限 profile：`allow default` 打底（保证 Go / Node 运行库、动态链接器、证书读取不被误伤），再 deny 宿主数据目录（数据库 / 配置 / 其它插件目录）与**整个用户家目录**（`~/Library`、`~/Documents`、`~/Downloads`、`~/Desktop`、`~/Pictures` 等全部内容读写），最后 re-allow 插件自身目录；同时 `(deny network-outbound (remote ip "localhost:*"))` 封回环出站、`(deny network-inbound)` 封 TCP 入站（只对插件自身 `plugin.sock` 一条 Unix socket 放行入站/出站）、`(deny process-fork)` 封子进程派生。公网直连保留：官方 bark 推送、B 站/知乎扫码登录直接用 `net/http`，不走宿主 `/net`；非回环私网地址的出站无法用 seatbelt 按网段过滤，是已承认的残留（见 §4）。路径经 `EvalSymlinks` 解析真实路径（`/tmp`→`/private/tmp`，否则 deny 不命中）；对数据目录与家目录放行 `file-read-metadata`（stat / 遍历），仅拒绝内容读写，避免 `getcwd` 解析父链 EPERM 导致脚本起不来 | **已启用（best-effort）**：`sandbox-exec` 不存在 / profile 生成失败时退回 §2.3 环境隔离 + 无 OS 文件沙箱直启，记 warn，不阻断启动 |
 | Windows Job Object | `CreateJobObject` + `SetInformationJobObject`（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` \| `JOB_OBJECT_LIMIT_PROCESS_MEMORY`，单进程内存上限 2 GiB）+ `OpenProcess` 后 `AssignProcessToJobObject`；句柄存在 `externalPluginProcess.jobHandle`，`cleanupPluginProc` 关闭句柄触发残留进程回收 | **已落地**（仅 `GOOS=windows` 交叉编译验证；本机无法跑 Windows 测试，见 §5） |
-| Linux Landlock / namespaces / bwrap | 需要内核 5.13+ 与 syscall / 挂载命名空间接线；隔离文件系统需部署模型配合 | **未做**；Linux 目前仅有 §2.3 环境变量隔离 + rlimit（`RLIMIT_AS` / `NPROC`） |
+| Linux Landlock / namespaces / bwrap | 需要内核 5.13+ 与 syscall / 挂载命名空间接线；隔离文件系统需部署模型配合 | **未做**；Linux 目前仅有 §2.3 环境变量隔离 + rlimit（`RLIMIT_AS` / `NPROC=4096` 粗上限） |
 | Linux cgroup v2 | `SysProcAttr.CgroupFD` 可把进程放进 cgroup 做内存 / CPU 强限；需宿主创建 cgroup 并传 fd | 本轮不做；是 Linux 侧资源强限的后续方向 |
 | 独立 OS 用户 / chroot / seccomp | 需要部署模型改造（容器内降权、独立用户、打包根文件系统） | 不在本轮范围 |
 
@@ -149,6 +155,7 @@
    解析失败按 fail-closed 拒绝。**残留边界**：代理侧自行解析、或前置解析与代理连接之间发生
    DNS rebinding，宿主都看不到代理最终连接的 IP，这一层窗口宿主无法闭环；见设计文档 §10.3。
 6. **代理凭据**：虽已剥离 URL 内嵌 userinfo，但插件仍可读自己的环境变量；任何进环境变量的敏感值都不应视为对插件保密。
+7. **Linux 进程数限制仅为粗上限**：`RLIMIT_NPROC = 4096` 按真实 UID 全量进程 / 线程计费，既包含同机其它进程，也无法阻止插件在限额内派生大量子进程；精确的每插件进程数强限需后续 cgroup v2 `pids.max`（当前未做）。
 
 ## 5. 实测证据
 

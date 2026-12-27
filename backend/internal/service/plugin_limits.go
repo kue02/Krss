@@ -6,7 +6,7 @@
 // 二进制之前先按这里的常量收紧本进程 rlimit，再 syscall.Exec 成插件；rlimit 跨 exec 保留，
 // 于是无论插件链接的是哪一版 SDK，启动即受限。
 //
-// 取值与 sdk/limits_unix.go 的 SDK 自限默认值对齐（NOFILE / FSIZE / CPU / AS / NPROC），
+// 取值与 sdk/limits_unix.go 的 SDK 自限默认值对齐（NOFILE / FSIZE / CPU / AS，Linux 另有 NPROC），
 // 两侧保持同一口径；这里不改动 SDK 导出 API。平台可用性与实测结论见各 limits_*.go 与
 // docs/plugins/security.md §2.4。
 

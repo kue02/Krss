@@ -7,7 +7,7 @@ module hello-menu
 go 1.25.5
 
 require (
-	github.com/kue02/krss/sdk v0.1.2
+	github.com/kue02/krss/sdk v0.1.3
 	github.com/stretchr/testify v1.12.1
 )
 
