@@ -158,7 +158,7 @@ func writeVerifyProxyResponse(c echo.Context, token string, resp *service.Plugin
 			contentType = "text/html; charset=utf-8"
 		}
 		body = rewriteVerifyBodyURLsFor(body, prefix, verifyOrigins, resp.Origin)
-		body = injectPluginVerifyScript(body, prefix, token, mainOrigin, resp.SuccessTexts, extraOrigins...)
+		body = injectPluginVerifyScript(body, prefix, token, mainOrigin, resp.EntryPath, resp.SuccessTexts, extraOrigins...)
 	} else if strings.Contains(lowerContentType, "text/css") {
 		// 代理回来的样式表里的 url(/...) / 同源绝对地址也要留在验证会话前缀下。
 		body = rewriteVerifyBodyURLsFor(body, prefix, verifyOrigins, resp.Origin)
@@ -526,7 +526,7 @@ func rewriteSrcsetAttrs(html, prefix string) string {
 }
 
 const verifyInjectScriptTemplate = `(function () {
-  var P = "__PREFIX__", T = "__TOKEN__", O = "__ORIGIN__", S = __TEXTS__;
+  var P = "__PREFIX__", T = "__TOKEN__", O = "__ORIGIN__", E = "__ENTRY__", S = __TEXTS__;
   var ORIGS = __ORIGINS__, ORIGB = [];
   for (var oi = 0; oi < ORIGS.length; oi++) ORIGB.push(oi === 0 ? P : P + "/_o/" + oi);
   // 把地址栏路径还原成上游原始路径（去掉代理前缀），让上游 SPA 路由（如 React Router
@@ -536,7 +536,10 @@ const verifyInjectScriptTemplate = `(function () {
   try {
     var CP = location.pathname || "";
     if (CP === P) {
-      history.replaceState(history.state, "", "/" + location.search + location.hash);
+      // 入口页的浏览器地址是 /api/plugin-login-verify/<token>，但上游实际命中的是会话入口路径
+      // （如 /account/unhuman?...）；还原成入口路径而不是 "/"，否则 SPA 路由匹配不到页面白屏。
+      var EN = (typeof E === "string" && E.charAt(0) === "/") ? E : "/";
+      history.replaceState(history.state, "", EN + location.hash);
     } else if (CP.indexOf(P + "/") === 0) {
       history.replaceState(history.state, "", CP.slice(P.length) + location.search + location.hash);
     }
@@ -796,7 +799,7 @@ const verifyInjectScriptTemplate = `(function () {
 // 站点无关：只依赖会话里的 origin / 代理前缀 / token / 成功文案。脚本把目标站点的 fetch、
 // XHR、sendBeacon、history 与 a/form 导航改写到当前会话代理前缀下，检测到成功文案后用
 // postMessage 通知宿主弹窗自动续扫二维码。
-func injectPluginVerifyScript(body []byte, prefix, token, origin string, successTexts []string, extraOrigins ...string) []byte {
+func injectPluginVerifyScript(body []byte, prefix, token, origin, entryPath string, successTexts []string, extraOrigins ...string) []byte {
 	if len(successTexts) == 0 {
 		successTexts = []string{"验证成功", "验证通过"}
 	}
@@ -804,12 +807,14 @@ func injectPluginVerifyScript(body []byte, prefix, token, origin string, success
 	prefixLiteral, _ := json.Marshal(prefix)
 	tokenLiteral, _ := json.Marshal(token)
 	originLiteral, _ := json.Marshal(origin)
+	entryLiteral, _ := json.Marshal(entryPath)
 	originsLiteral, _ := json.Marshal(origins)
 	textsLiteral, _ := json.Marshal(successTexts)
 	scriptBody := strings.NewReplacer(
 		`"__PREFIX__"`, string(prefixLiteral),
 		`"__TOKEN__"`, string(tokenLiteral),
 		`"__ORIGIN__"`, string(originLiteral),
+		`"__ENTRY__"`, string(entryLiteral),
 		`__ORIGINS__`, string(originsLiteral),
 		`__TEXTS__`, string(textsLiteral),
 	).Replace(verifyInjectScriptTemplate)
