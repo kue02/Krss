@@ -159,7 +159,7 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
     expect(main.className).not.toContain("sm:contents");
     expect(feedback!.className).not.toMatch(/sm:order-/);
     expect(time!.className).not.toContain("sm:ml-auto");
-    // 一句话摘要在订阅名下面，标题紧跟摘要下面（相纸之前），不再放图下说明里
+    // 一句话摘要在订阅名下面（相纸 / 标题之前），标题在图片下面
     const brief = contentCol!.querySelector("[data-entry-brief]")!;
     const title = contentCol!.querySelector('[data-testid="recommend-picture-title"]')!;
     const print = contentCol!.querySelector('[data-testid="recommend-picture-print"]')!;
@@ -169,10 +169,10 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
       sourceRow.compareDocumentPosition(brief) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      brief.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
+      brief.compareDocumentPosition(print) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      title.compareDocumentPosition(print) & Node.DOCUMENT_POSITION_FOLLOWING,
+      print.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(contentCol!.querySelectorAll("[data-entry-brief]")).toHaveLength(1);
     expect(badge!.getAttribute("aria-label")).not.toBeNull();
@@ -208,22 +208,22 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
     expect(selected.className).toContain("sm:border-border/60");
   });
 
-  it("标题在一句话摘要下面（相纸之前），图片区域在内容列内居中：限宽桌面 360、移动 240", () => {
+  it("图片区域居中显示、标题在图片下面并与图片同宽水平居中：限宽桌面 360、移动 240", () => {
     const { container, rerender } = render(
       <RecommendedPictureCard entry={entry} feed={feed} onSelect={() => undefined} />,
     );
     const brief = container.querySelector("[data-entry-brief]")!;
-    const desktopTitle = container.querySelector(
-      '[data-testid="recommend-picture-title"]',
-    )!;
     const desktopPrint = container.querySelector(
       '[data-testid="recommend-picture-print"]',
     ) as HTMLElement;
+    const desktopTitle = container.querySelector(
+      '[data-testid="recommend-picture-title"]',
+    )!;
     expect(
-      brief.compareDocumentPosition(desktopTitle) & Node.DOCUMENT_POSITION_FOLLOWING,
+      brief.compareDocumentPosition(desktopPrint) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      desktopTitle.compareDocumentPosition(desktopPrint) & Node.DOCUMENT_POSITION_FOLLOWING,
+      desktopPrint.compareDocumentPosition(desktopTitle) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     const desktopBody = container.querySelector(
       '[data-testid="recommend-picture-body"]',
@@ -239,8 +239,14 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
     expect(desktopPrint.firstElementChild!.className).toContain("mx-auto");
     const desktopCaption = container.querySelector(
       '[data-testid="recommend-picture-caption"]',
-    )!;
-    expect(desktopCaption.compareDocumentPosition(desktopPrint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    ) as HTMLElement;
+    expect(desktopCaption.style.maxWidth).toBe("360px");
+    expect(desktopCaption.className).toContain("mx-auto");
+    expect(desktopCaption.className).toContain("text-center");
+    expect(desktopTitle.className).toContain("text-center");
+    expect(
+      desktopPrint.compareDocumentPosition(desktopCaption) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
 
     rerender(
       <RecommendedPictureCard
@@ -254,6 +260,10 @@ describe("RecommendedPictureCard · 类型标签/画像行/一句话摘要", () 
       '[data-testid="recommend-picture-print"]',
     ) as HTMLElement;
     expect(mobilePrint.style.maxWidth).toBe("240px");
+    const mobileCaption = container.querySelector(
+      '[data-testid="recommend-picture-caption"]',
+    ) as HTMLElement;
+    expect(mobileCaption.style.maxWidth).toBe("240px");
     expect(
       container.querySelector('[data-testid="recommend-picture-print-center"]')!.className,
     ).toContain("justify-center");
