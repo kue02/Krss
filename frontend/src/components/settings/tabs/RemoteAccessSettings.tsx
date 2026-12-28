@@ -336,7 +336,9 @@ export function RemoteAccessSettings() {
                               t("remote_access.copy_failed"),
                             )
                           }
-                          onShowQr={() => setQrFor(endpoint)}
+                          onShowQr={() => {
+                            if (isSafeHref(endpoint.url)) setQrFor(endpoint);
+                          }}
                         />
                       ))}
                     </div>
@@ -364,47 +366,53 @@ export function RemoteAccessSettings() {
         onClose={() => setPendingConsent(null)}
       />
 
-      <Modal>
-        <Button className="hidden" aria-hidden />
-        <Modal.Backdrop
-          isOpen={qrFor !== null}
-          onOpenChange={(open) => {
-            if (!open) setQrFor(null);
-          }}
-        >
-          <Modal.Container>
-            <Modal.Dialog className="max-w-md">
-              <Modal.CloseTrigger />
-              <div className="text-sm font-medium">
-                {t("remote_access.qr_title")}
-              </div>
-              {qrFor && (
-                <div className="mt-4 flex flex-col items-center gap-3">
-                  <QrCodeSvg url={qrFor.url} />
-                  <div className="w-full min-w-0 text-center">
-                    {qrFor.label && (
-                      <div className="text-xs text-muted-foreground">
-                        {qrFor.label}
-                      </div>
-                    )}
-                    <a
-                      href={qrFor.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="break-all text-xs text-primary underline underline-offset-2"
-                    >
-                      {qrFor.url}
-                    </a>
+      {/* 弹窗渲染前再判一次协议安全：非 http(s) 地址不出二维码、不挂外链。 */}
+      {(() => {
+        const qrSafe = qrFor !== null && isSafeHref(qrFor.url);
+        return (
+          <Modal>
+            <Button className="hidden" aria-hidden />
+            <Modal.Backdrop
+              isOpen={qrSafe}
+              onOpenChange={(open) => {
+                if (!open) setQrFor(null);
+              }}
+            >
+              <Modal.Container>
+                <Modal.Dialog className="max-w-md">
+                  <Modal.CloseTrigger />
+                  <div className="text-sm font-medium">
+                    {t("remote_access.qr_title")}
                   </div>
-                  <p className="text-center text-[11px] leading-relaxed text-muted-foreground">
-                    {t("remote_access.qr_hint")}
-                  </p>
-                </div>
-              )}
-            </Modal.Dialog>
-          </Modal.Container>
-        </Modal.Backdrop>
-      </Modal>
+                  {qrFor && qrSafe && (
+                    <div className="mt-4 flex flex-col items-center gap-3">
+                      <QrCodeSvg url={qrFor.url} />
+                      <div className="w-full min-w-0 text-center">
+                        {qrFor.label && (
+                          <div className="text-xs text-muted-foreground">
+                            {qrFor.label}
+                          </div>
+                        )}
+                        <a
+                          href={qrFor.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="break-all text-xs text-primary underline underline-offset-2"
+                        >
+                          {qrFor.url}
+                        </a>
+                      </div>
+                      <p className="text-center text-[11px] leading-relaxed text-muted-foreground">
+                        {t("remote_access.qr_hint")}
+                      </p>
+                    </div>
+                  )}
+                </Modal.Dialog>
+              </Modal.Container>
+            </Modal.Backdrop>
+          </Modal>
+        );
+      })()}
     </div>
   );
 }
