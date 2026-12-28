@@ -1584,3 +1584,334 @@ function goToRuleSection() {
     screen.getByRole("button", { name: /feeds\.edit_section_rules/ }),
   );
 }
+
+function buildSyncPlugin(overrides: Partial<PluginMeta> = {}): PluginMeta {
+  return buildPluginMeta({
+    id: "miniflux",
+    name: "Miniflux 适配",
+    enabled: true,
+    sync: {
+      feedOperations: ["create", "update", "delete"],
+      feedFields: [
+        {
+          id: "category",
+          label: "分类",
+          type: "select",
+          options: [
+            { value: "tech", label: "Tech" },
+            { value: "news", label: "News" },
+          ],
+          contexts: ["create", "edit"],
+        },
+        {
+          id: "note",
+          label: "备注",
+          type: "textarea",
+          default: "默认备注",
+        },
+        { id: "token", label: "Token", type: "password" },
+      ],
+    },
+    ...overrides,
+  });
+}
+
+function buildPluginFeed(overrides: Partial<Feed> = {}): Feed {
+  return buildFeed({
+    sourceType: "plugin",
+    syncSource: { pluginId: "miniflux", label: "Miniflux" },
+    syncFields: { category: "tech", note: "已有备注", token: "secret" },
+    ...overrides,
+  });
+}
+
+describe("EditFeedDialog 同步源字段（合入主树即时保存）", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.updateFeed.mockImplementation(async (payload: {
+      id: string;
+      title?: string;
+      folderId?: string;
+      summaryPromptReminder?: string;
+    }) =>
+      buildFeed({
+        id: payload.id,
+        title: payload.title || "默认标题",
+        folderId: payload.folderId ?? "folder-1",
+        summaryPromptReminder: payload.summaryPromptReminder ?? "",
+      }),
+    );
+    mocks.updateFeedUrl.mockResolvedValue(undefined);
+    mocks.refreshFeeds.mockResolvedValue(undefined);
+    mocks.getFeedMergePreview.mockResolvedValue({
+      source: { id: "feed-1", title: "Feed Title", entries: 1, starred: 0 },
+      target: null,
+    });
+    mocks.folders.current = [buildFolder()];
+    mocks.rules.current = [];
+    mocks.areaContribs.current = [];
+    mocks.surfaceContribs.current = [];
+    mocks.fetchPlugins.mockResolvedValue([buildSyncPlugin()]);
+  });
+
+  it("plugin 源：按插件声明渲染字段和当前值/缺省值；修改失焦单次 PUT 带全量 syncFields，不走合并预览", async () => {
+    mocks.updateFeed.mockImplementationOnce(async (payload: Record<string, unknown>) =>
+      buildPluginFeed({
+        title: payload.title as string,
+        folderId: payload.folderId as string,
+        summaryPromptReminder: payload.summaryPromptReminder as string,
+        url: payload.url as string,
+        syncFields: payload.syncFields as Record<string, string>,
+      }),
+    );
+    renderDialog(buildPluginFeed());
+
+    await waitFor(() => expect(screen.getByText("备注")).toBeTruthy());
+    expect(screen.getByText("分类")).toBeTruthy();
+    expect(screen.getByText("Token")).toBeTruthy();
+    expect(screen.getByLabelText("备注")).toHaveProperty("value", "已有备注");
+
+    const note = screen.getByLabelText("备注") as HTMLTextAreaElement;
+    fireEvent.change(note, { target: { value: "用户改的备注" } });
+    fireEvent.blur(note);
+
+    await waitFor(() => {
+      expect(mocks.updateFeed).toHaveBeenCalledWith({
+        id: "feed-1",
+        title: "Feed Title",
+        folderId: "folder-1",
+        summaryPromptReminder: "",
+        url: "https://example.com/feed.xml",
+        syncFields: {
+          category: "tech",
+          note: "用户改的备注",
+          token: "secret",
+        },
+      });
+    });
+    expect(mocks.getFeedMergePreview).not.toHaveBeenCalled();
+    expect(mocks.updateFeedUrl).not.toHaveBeenCalled();
+  });
+
+  it("plugin 源：缺失字段用声明缺省值兜底，空串原样回传", async () => {
+    renderDialog(
+      buildPluginFeed({ syncFields: { category: "", token: "" } }),
+    );
+    await waitFor(() => expect(screen.getByText("备注")).toBeTruthy());
+    const note = screen.getByLabelText("备注") as HTMLTextAreaElement;
+    expect(note.value).toBe("默认备注");
+
+    const token = screen.getByLabelText("Token") as HTMLInputElement;
+    fireEvent.change(token, { target: { value: "new-secret" } });
+    fireEvent.blur(token);
+
+    await waitFor(() => {
+      expect(mocks.updateFeed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          syncFields: {
+            category: "",
+            note: "默认备注",
+            token: "new-secret",
+          },
+        }),
+      );
+    });
+  });
+
+  it("已修改的 syncFields 字段不被后台最新值覆盖；未改字段跟随最新，保存带两者当前值", async () => {
+    const { rerender } = render(
+      <EditFeedDialog
+        feed={buildPluginFeed()}
+        open
+        onOpenChange={mocks.onOpenChange}
+      />,
+    );
+    await waitFor(() => expect(screen.getByLabelText("备注")).toBeTruthy());
+
+    const note = screen.getByLabelText("备注") as HTMLTextAreaElement;
+    fireEvent.change(note, { target: { value: "用户改的备注" } });
+
+    rerender(
+      <EditFeedDialog
+        feed={buildPluginFeed({
+          syncFields: {
+            category: "tech",
+            note: "远端新备注",
+            token: "new-secret",
+          },
+        })}
+        open
+        onOpenChange={mocks.onOpenChange}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText("Token") as HTMLInputElement).value,
+      ).toBe("new-secret");
+    });
+    expect((screen.getByLabelText("备注") as HTMLTextAreaElement).value).toBe(
+      "用户改的备注",
+    );
+
+    fireEvent.blur(screen.getByLabelText("备注"));
+    await waitFor(() => {
+      expect(mocks.updateFeed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          syncFields: {
+            category: "tech",
+            note: "用户改的备注",
+            token: "new-secret",
+          },
+        }),
+      );
+    });
+  });
+
+  it("plugin 源：URL 可解锁编辑，走 updateFeedUrl，不走本地合并预览", async () => {
+    renderDialog(buildPluginFeed());
+    await waitFor(() => expect(screen.getByText("分类")).toBeTruthy());
+
+    const input = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
+    expect(input.readOnly).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
+    fireEvent.change(input, { target: { value: "https://new.example.com/rss" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "feeds.url_edit_confirm" }),
+    );
+
+    await waitFor(() => {
+      expect(mocks.updateFeedUrl).toHaveBeenCalledWith(
+        "feed-1",
+        "https://new.example.com/rss",
+      );
+    });
+    expect(mocks.getFeedMergePreview).not.toHaveBeenCalled();
+    expect(mocks.updateFeed).not.toHaveBeenCalled();
+  });
+
+  it("plugin 源：后端/上游错误原文直接回显，不兜底成通用失败文案", async () => {
+    mocks.updateFeedUrl.mockRejectedValueOnce(
+      new ApiError("Miniflux 拒绝请求：分类不存在", 400),
+    );
+    renderDialog(buildPluginFeed());
+    await waitFor(() => expect(screen.getByText("分类")).toBeTruthy());
+
+    const input = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
+    fireEvent.click(screen.getByRole("button", { name: "feeds.url_edit" }));
+    fireEvent.change(input, { target: { value: "https://new.example.com/rss" } });
+    fireEvent.blur(input);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Miniflux 拒绝请求：分类不存在"),
+      ).toBeTruthy();
+    });
+    expect(mocks.onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("plugin 源停用：远端字段只读保留并提示插件名；本地摘要提示仍可保存且不带 url/syncFields", async () => {
+    mocks.fetchPlugins.mockResolvedValue([buildSyncPlugin({ enabled: false })]);
+    renderDialog(
+      buildPluginFeed({ summaryPromptReminder: "旧提示" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("feeds.sync_plugin_paused_edit_hint"),
+      ).toBeTruthy(),
+    );
+
+    const title = screen.getByLabelText("feeds.feed_title") as HTMLInputElement;
+    expect(title.readOnly).toBe(true);
+    const url = screen.getByLabelText("feeds.feed_url") as HTMLInputElement;
+    expect(url.readOnly).toBe(true);
+    const editUrl = screen.getByRole("button", {
+      name: "feeds.sync_plugin_fields_locked",
+    }) as HTMLButtonElement;
+    expect(editUrl.disabled).toBe(true);
+    const note = screen.getByLabelText("备注") as HTMLTextAreaElement;
+    expect(note.disabled).toBe(true);
+    expect(note.value).toBe("已有备注");
+
+    goToSection("feeds.edit_section_ai");
+    const prompt = screen.getByLabelText(
+      "feeds.summary_prompt_reminder",
+    ) as HTMLTextAreaElement;
+    fireEvent.change(prompt, {
+      target: { value: "停用期间仍可保存的本地提示" },
+    });
+    fireEvent.blur(prompt);
+
+    await waitFor(() => {
+      expect(mocks.updateFeed).toHaveBeenCalledWith({
+        id: "feed-1",
+        title: "Feed Title",
+        folderId: "folder-1",
+        summaryPromptReminder: "停用期间仍可保存的本地提示",
+      });
+    });
+    const payload = mocks.updateFeed.mock.calls[0]?.[0] as Record<
+      string,
+      unknown
+    >;
+    expect(payload).not.toHaveProperty("url");
+    expect(payload).not.toHaveProperty("syncFields");
+  });
+
+  it("plugin 源：select 字段变更后立即提交全量 syncFields", async () => {
+    renderDialog(buildPluginFeed());
+    await waitFor(() => expect(screen.getByText("分类")).toBeTruthy());
+
+    await openSelect("分类");
+    fireEvent.click(await screen.findByRole("option", { name: "News" }));
+
+    await waitFor(() => {
+      expect(mocks.updateFeed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          syncFields: {
+            category: "news",
+            note: "已有备注",
+            token: "secret",
+          },
+        }),
+      );
+    });
+  });
+
+  it("通用长表单：多个声明字段都在可滚动的编辑弹层主体内", async () => {
+    const longFields = Array.from({ length: 12 }, (_, index) => ({
+      id: `field_${index + 1}`,
+      label: `字段 ${index + 1}`,
+      type: "textarea" as const,
+      default: `默认值 ${index + 1}`,
+    }));
+    mocks.fetchPlugins.mockResolvedValue([
+      buildPluginMeta({
+        id: "long-form-source",
+        name: "Long Form Source",
+        sync: { feedFields: longFields },
+      }),
+    ]);
+    renderDialog(
+      buildFeed({
+        sourceType: "plugin",
+        syncSource: { pluginId: "long-form-source", label: "Long Form Source" },
+        syncFields: {},
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByText(/^字段 \d+$/)).toHaveLength(12),
+    );
+    const scroll = screen.getByTestId("edit-feed-scroll");
+    expect(scroll.className).toContain("overflow-y-auto");
+    expect(scroll.className).toContain("min-h-0");
+    expect(scroll.className).toContain("flex-1");
+  });
+
+  it("本地 RSS：插件声明的字段区块不渲染", async () => {
+    renderDialog(buildFeed());
+    await waitFor(() => expect(mocks.fetchPlugins).toHaveBeenCalled());
+    expect(screen.queryByText("feeds.sync_fields_title")).toBeNull();
+    expect(screen.queryByText("分类")).toBeNull();
+  });
+});

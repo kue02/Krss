@@ -46,7 +46,11 @@ import { fetchPlugins } from "@/plugins/api";
 import { useAreaContributions } from "@/plugins/useAreas";
 import { useContributions } from "@/plugins/useContributions";
 import type { AreaContribution } from "@/plugins/areas";
-import type { PluginContribution, PluginMeta } from "@/plugins/types";
+import type {
+  PluginContribution,
+  PluginMeta,
+  SyncFeedField,
+} from "@/plugins/types";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { cn } from "@/lib/utils";
 import {
@@ -102,6 +106,12 @@ function feedDomain(feed: Feed | null): string | null {
     }
   }
   return null;
+}
+
+/** 插件声明的同步源额外字段是否用于编辑弹层（contexts 缺省视为 ["edit"]）。 */
+function fieldShowsInEdit(field: SyncFeedField): boolean {
+  const contexts = field.contexts ?? ["edit"];
+  return contexts.includes("edit");
 }
 
 type EditSection =
@@ -225,6 +235,10 @@ export function EditFeedDialog({
   const [effective, setEffective] = useState<ProxyEffective | null>(null);
   // 来自插件：插件元信息（显示名/图标）+ 分组折叠状态（默认展开）
   const [pluginMetas, setPluginMetas] = useState<Record<string, PluginMeta>>({});
+  // 插件目录是否已经返回（含失败回退）：用于判断同步源插件是否停用/缺失，未加载前不提前锁死
+  const [pluginsLoaded, setPluginsLoaded] = useState(false);
+  // 同步源额外字段当前值（字段 id → 文本；空串 = 清除）
+  const [syncFieldValues, setSyncFieldValues] = useState<Record<string, string>>({});
   const [collapsedPluginGroups, setCollapsedPluginGroups] = useState<
     Record<string, boolean>
   >({});
@@ -252,6 +266,25 @@ export function EditFeedDialog({
   // 16-14：MCP 订阅的取数配置走向导编辑模式（AI 栏不另起入口）
   const [mcpWizardOpen, setMcpWizardOpen] = useState(false);
   const isMCPFeed = feed?.sourceType === "mcp";
+  // 同步源插件托管的订阅：标题 / 地址 / 额外字段都回写同步源，本地只保留展示设置。
+  const isPluginSource = feed?.sourceType === "plugin";
+  const syncPluginId = feed?.syncSource?.pluginId;
+  const syncPlugin = isPluginSource && syncPluginId
+    ? pluginMetas[syncPluginId]
+    : undefined;
+  const syncFields = useMemo(() => {
+    if (!isPluginSource) return [];
+    return (syncPlugin?.sync?.feedFields ?? []).filter(fieldShowsInEdit);
+  }, [isPluginSource, syncPlugin]);
+  // 通用插件生命周期：插件停用/不可用时远端字段只读保留，仅允许保存本地设置。
+  const syncPluginUnavailable = Boolean(
+    isPluginSource && pluginsLoaded && !syncPlugin?.enabled,
+  );
+  const syncPluginLabel =
+    syncPlugin?.name ??
+    feed?.syncSource?.label ??
+    syncPluginId ??
+    "";
   // 一览里拿这一条的实际生效结果（打开弹窗就能看到「来自：文件夹『技术』」，不用先保存一次）
   const { data: proxySources } = useProxySources(Boolean(feed));
   const reminderLength = Array.from(summaryPromptReminder).length;
@@ -263,10 +296,19 @@ export function EditFeedDialog({
     folderId: "",
     summaryPromptReminder: "",
     url: "",
+    syncFields: {} as Record<string, string>,
   });
   const titleDraftRef = useRef("");
   const promptDraftRef = useRef("");
   const urlDraftRef = useRef("");
+  const syncFieldValuesRef = useRef<Record<string, string>>({});
+  // 同步字段 dirty 标记：用户在本会话内改过的字段，后台最新 syncFields 不再覆盖其输入值
+  const syncFieldDirtyRef = useRef<Record<string, boolean>>({});
+  const syncFieldPendingRef = useRef<Record<string, boolean>>({});
+  const syncFieldsRef = useRef<SyncFeedField[]>([]);
+  syncFieldsRef.current = syncFields;
+  const syncFieldUnavailableRef = useRef(false);
+  syncFieldUnavailableRef.current = syncPluginUnavailable;
   // AI/R18 最近一次确认落库的值：串行队列下回滚只回到确认值，不回到可能已被覆盖的乐观旧值
   const aiSavedRef = useRef({
     autoTranslate: null as boolean | null,
@@ -334,6 +376,18 @@ export function EditFeedDialog({
     return run;
   }, []);
 
+  // 同步源托管订阅的远端拒绝（含重复地址 / 嵌套规则等）由后端原样带 message，直接回显；
+  // 其余情况保持主树通用失败文案，避免把底层异常细节裸露给本地 RSS 用户。
+  const formatSaveError = useCallback(
+    (err: unknown) => {
+      if (isPluginSource && err instanceof ApiError && err.message) {
+        return err.message;
+      }
+      return t("feeds.update_failed");
+    },
+    [isPluginSource, t],
+  );
+
   // 只在打开弹窗 / 切换 feed.id 时初始化：即时保存会让 feeds 查询刷新，不能重置草稿或跳回常规分区
   useEffect(() => {
     if (!open) {
@@ -359,11 +413,20 @@ export function EditFeedDialog({
     pendingPromptRef.current = null;
     folderReqSeqRef.current = 0;
     urlSubmittingRef.current = false;
+    const initialSyncFields: Record<string, string> = {};
+    for (const [fieldId, fieldValue] of Object.entries(feed.syncFields ?? {})) {
+      initialSyncFields[fieldId] = fieldValue ?? "";
+    }
+    syncFieldDirtyRef.current = {};
+    syncFieldPendingRef.current = {};
+    syncFieldValuesRef.current = initialSyncFields;
+    setSyncFieldValues(initialSyncFields);
     const saved = {
       title: feed.title,
       folderId: feed.folderId ?? "",
       summaryPromptReminder: feed.summaryPromptReminder ?? "",
       url: feed.url,
+      syncFields: { ...initialSyncFields },
     };
     savedRef.current = saved;
     aiSavedRef.current = {
@@ -407,20 +470,76 @@ export function EditFeedDialog({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
+    setPluginsLoaded(false);
     fetchPlugins()
       .then((list) => {
         if (cancelled) return;
         const map: Record<string, PluginMeta> = {};
         for (const plugin of list) map[plugin.id] = plugin;
         setPluginMetas(map);
+        setPluginsLoaded(true);
       })
       .catch(() => {
-        if (!cancelled) setPluginMetas({});
+        if (!cancelled) {
+          setPluginMetas({});
+          // 目录拉取失败不等同于插件被停用：不锁死字段，等下次打开重新拉取
+          setPluginsLoaded(false);
+        }
       });
     return () => {
       cancelled = true;
     };
   }, [open]);
+
+  // 同步源额外字段初始值：订阅当前值 > 插件声明缺省值 > 空串（声明字段在目录落地后补齐缺省）。
+  // 用户改过的 dirty 字段不参与兜底；未改字段的最新值由下面的会话内合并 effect 同步。
+  useEffect(() => {
+    if (!feed) return;
+    setSyncFieldValues((prev) => {
+      const next: Record<string, string> = { ...prev };
+      let changed = false;
+      for (const field of syncFields) {
+        if (syncFieldDirtyRef.current[field.id]) continue;
+        if (next[field.id] === undefined) {
+          next[field.id] = feed.syncFields?.[field.id] ?? field.default ?? "";
+          changed = true;
+        }
+      }
+      if (changed) syncFieldValuesRef.current = next;
+      return changed ? next : prev;
+    });
+  }, [syncFields, feed]);
+
+  // 同一打开会话内 feed prop 更新：只合并用户尚未改过的 syncFields；已 dirty 的字段保留输入值，
+  // 最新 syncFields 没有值（undefined）时沿用当前值（初始化时已取当前值或声明缺省）。
+  useEffect(() => {
+    if (!feed || !initializedOpenRef.current || activeFeedIdRef.current !== feed.id) {
+      return;
+    }
+    setSyncFieldValues((prev) => {
+      let changed = false;
+      const next: Record<string, string> = { ...prev };
+      for (const field of syncFields) {
+        if (syncFieldDirtyRef.current[field.id]) continue;
+        const latest = feed.syncFields?.[field.id];
+        if (latest !== undefined) {
+          savedRef.current = {
+            ...savedRef.current,
+            syncFields: {
+              ...savedRef.current.syncFields,
+              [field.id]: latest,
+            },
+          };
+          if (next[field.id] !== latest) {
+            next[field.id] = latest;
+            changed = true;
+          }
+        }
+      }
+      if (changed) syncFieldValuesRef.current = next;
+      return changed ? next : prev;
+    });
+  }, [feed, syncFields]);
 
   const feedIdForPlugins = feed?.id == null ? "" : String(feed.id);
   const feedUrlForPlugins = feed?.url;
@@ -612,7 +731,7 @@ export function EditFeedDialog({
   const commitTitle = useCallback(
     (options?: { silent?: boolean }) => {
       const currentFeed = feed;
-      if (!currentFeed) return;
+      if (!currentFeed || syncPluginUnavailable) return;
       const trimmed = titleDraftRef.current.trim();
       const savedTitle = savedRef.current.title;
       if (trimmed === savedTitle) {
@@ -641,10 +760,23 @@ export function EditFeedDialog({
           });
           if (gen === sessionGenRef.current) {
             const current = savedRef.current;
+            let nextSyncFields = current.syncFields;
+            if (result.syncFields) {
+              const merged: Record<string, string> = { ...current.syncFields };
+              for (const [fieldId, fieldValue] of Object.entries(
+                result.syncFields,
+              )) {
+                if (!syncFieldDirtyRef.current[fieldId]) {
+                  merged[fieldId] = fieldValue ?? "";
+                }
+              }
+              nextSyncFields = merged;
+            }
             savedRef.current = {
               ...current,
               title: result.title,
               folderId: result.folderId ?? base.folderId,
+              syncFields: nextSyncFields,
             };
             if (titleDraftRef.current.trim() === trimmed) {
               titleDraftRef.current = result.title;
@@ -652,9 +784,9 @@ export function EditFeedDialog({
             }
             endSave(true, gen);
           }
-        } catch {
+        } catch (err) {
           if (gen === sessionGenRef.current) {
-            setError(t("feeds.update_failed"));
+            setError(formatSaveError(err));
             endSave(false, gen);
           }
         } finally {
@@ -662,7 +794,7 @@ export function EditFeedDialog({
         }
       });
     },
-    [feed, beginSave, enqueueWrite, updateFeed, endSave, t],
+    [feed, syncPluginUnavailable, beginSave, enqueueWrite, updateFeed, endSave, formatSaveError],
   );
   titleCommitRef.current = commitTitle;
 
@@ -704,9 +836,9 @@ export function EditFeedDialog({
             }
             endSave(true, gen);
           }
-        } catch {
+        } catch (err) {
           if (gen === sessionGenRef.current) {
-            setError(t("feeds.update_failed"));
+            setError(formatSaveError(err));
             endSave(false, gen);
           }
         } finally {
@@ -714,9 +846,113 @@ export function EditFeedDialog({
         }
       });
     },
-    [feed, beginSave, enqueueWrite, updateFeed, endSave, t],
+    [feed, beginSave, enqueueWrite, updateFeed, endSave, formatSaveError],
   );
   promptCommitRef.current = commitPrompt;
+
+  const commitSyncField = useCallback(
+    (
+      field: SyncFeedField,
+      explicitValue?: string,
+      options?: { silent?: boolean },
+    ) => {
+      const currentFeed = feed;
+      if (!currentFeed || syncPluginUnavailable) return;
+      if (!syncFieldDirtyRef.current[field.id]) return;
+      if (syncFieldPendingRef.current[field.id]) return;
+      const value =
+        explicitValue ?? syncFieldValuesRef.current[field.id] ?? "";
+      const baseline =
+        savedRef.current.syncFields[field.id] ?? field.default ?? "";
+      if (value === baseline) return;
+      const declaredFields = syncFieldsRef.current;
+      const submittedFields: Record<string, string> = {};
+      for (const item of declaredFields) {
+        submittedFields[item.id] =
+          item.id === field.id
+            ? value
+            : (syncFieldValuesRef.current[item.id] ??
+              savedRef.current.syncFields[item.id] ??
+              item.default ??
+              "");
+      }
+      const gen = sessionGenRef.current;
+      const feedIdAtStart = currentFeed.id;
+      syncFieldPendingRef.current[field.id] = true;
+      if (!options?.silent) {
+        setError(null);
+        beginSave();
+      }
+      void enqueueWrite(async () => {
+        // 执行时再读 savedRef / 草稿：与标题、摘要、文件夹共用串行队列，互不覆盖
+        const base = savedRef.current;
+        try {
+          const result = await updateFeed.mutateAsync({
+            id: feedIdAtStart,
+            title: base.title,
+            folderId: base.folderId || undefined,
+            summaryPromptReminder: base.summaryPromptReminder,
+            url: base.url,
+            syncFields: submittedFields,
+          });
+          if (gen === sessionGenRef.current) {
+            const returnedFields = result.syncFields
+              ? { ...result.syncFields }
+              : { ...submittedFields };
+            savedRef.current = {
+              ...savedRef.current,
+              title: result.title ?? base.title,
+              folderId: result.folderId ?? base.folderId,
+              summaryPromptReminder:
+                result.summaryPromptReminder ?? base.summaryPromptReminder,
+              url: result.url ?? base.url,
+              syncFields: returnedFields,
+            };
+            // 服务端可能归一字段值；只回填仍等于本次提交值的输入，避免覆盖提交期间继续编辑的草稿
+            const currentValues = syncFieldValuesRef.current;
+            const nextValues: Record<string, string> = { ...currentValues };
+            let valuesChanged = false;
+            for (const item of declaredFields) {
+              const returned = returnedFields[item.id];
+              if (
+                returned !== undefined &&
+                currentValues[item.id] === submittedFields[item.id] &&
+                returned !== currentValues[item.id]
+              ) {
+                nextValues[item.id] = returned;
+                valuesChanged = true;
+              }
+            }
+            if (valuesChanged) {
+              syncFieldValuesRef.current = nextValues;
+              setSyncFieldValues(nextValues);
+            }
+            endSave(true, gen);
+          }
+        } catch (err) {
+          if (gen === sessionGenRef.current) {
+            if (!options?.silent) setError(formatSaveError(err));
+            endSave(false, gen);
+          }
+        } finally {
+          if (gen === sessionGenRef.current) {
+            syncFieldPendingRef.current[field.id] = false;
+          }
+        }
+      });
+    },
+    [
+      feed,
+      syncPluginUnavailable,
+      beginSave,
+      enqueueWrite,
+      updateFeed,
+      endSave,
+      formatSaveError,
+    ],
+  );
+  const syncFieldCommitRef = useRef(commitSyncField);
+  syncFieldCommitRef.current = commitSyncField;
 
   const flushPendingOnClose = useCallback(() => {
     if (promptTimerRef.current) {
@@ -727,9 +963,20 @@ export function EditFeedDialog({
       titleCommitRef.current({ silent: true });
     }
     promptCommitRef.current({ silent: true });
+    if (!syncFieldUnavailableRef.current) {
+      for (const field of syncFieldsRef.current) {
+        if (!syncFieldDirtyRef.current[field.id]) continue;
+        if (syncFieldPendingRef.current[field.id]) continue;
+        const value = syncFieldValuesRef.current[field.id] ?? "";
+        const baseline =
+          savedRef.current.syncFields[field.id] ?? field.default ?? "";
+        if (value === baseline) continue;
+        syncFieldCommitRef.current(field, undefined, { silent: true });
+      }
+    }
   }, []);
 
-  // 卸载时 flush 标题与摘要提示词的未保存草稿（静默，避免卸载后 setState）
+  // 卸载时 flush 标题、摘要提示词与同步字段的未保存草稿（静默，避免卸载后 setState）
   useEffect(() => {
     return () => {
       if (promptTimerRef.current) {
@@ -739,6 +986,17 @@ export function EditFeedDialog({
       clearSavedFlashTimer();
       titleCommitRef.current({ silent: true });
       promptCommitRef.current({ silent: true });
+      if (!syncFieldUnavailableRef.current) {
+        for (const field of syncFieldsRef.current) {
+          if (!syncFieldDirtyRef.current[field.id]) continue;
+          if (syncFieldPendingRef.current[field.id]) continue;
+          const value = syncFieldValuesRef.current[field.id] ?? "";
+          const baseline =
+            savedRef.current.syncFields[field.id] ?? field.default ?? "";
+          if (value === baseline) continue;
+          syncFieldCommitRef.current(field, undefined, { silent: true });
+        }
+      }
     };
   }, [clearSavedFlashTimer]);
 
@@ -770,7 +1028,7 @@ export function EditFeedDialog({
   };
 
   const handleFolderChange = (nextFolderId: string) => {
-    if (!feed) return;
+    if (!feed || syncPluginUnavailable) return;
     setError(null);
     setFolderId(nextFolderId);
     const gen = sessionGenRef.current;
@@ -779,20 +1037,30 @@ export function EditFeedDialog({
     beginSave();
     void enqueueWrite(async () => {
       try {
-        await moveFeed.mutateAsync({
+        const result = await moveFeed.mutateAsync({
           id: feedIdAtStart,
           folderId: nextFolderId || null,
         });
         if (gen !== sessionGenRef.current) return;
-        savedRef.current = { ...savedRef.current, folderId: nextFolderId };
-        if (seq === folderReqSeqRef.current) setFolderId(nextFolderId);
+        // 同步源托管订阅的文件夹以远端回显为准；本地订阅返回 undefined 时按目标值兜底
+        const confirmedFolderId =
+          result && typeof result === "object" && "folderId" in result
+            ? (result.folderId ?? "")
+            : nextFolderId;
+        if (seq === folderReqSeqRef.current) {
+          savedRef.current = {
+            ...savedRef.current,
+            folderId: confirmedFolderId,
+          };
+          setFolderId(confirmedFolderId);
+        }
         endSave(true, gen);
-      } catch {
+      } catch (err) {
         if (gen !== sessionGenRef.current) return;
         if (seq === folderReqSeqRef.current) {
           setFolderId(savedRef.current.folderId);
         }
-        setError(t("feeds.update_failed"));
+        setError(formatSaveError(err));
         endSave(false, gen);
       }
     });
@@ -908,7 +1176,7 @@ export function EditFeedDialog({
   };
 
   const commitUrl = useCallback(async () => {
-    if (!feed || urlSubmittingRef.current) return;
+    if (!feed || urlSubmittingRef.current || syncPluginUnavailable) return;
     const currentFeed = feed;
     const trimmed = urlDraftRef.current.trim();
     if (!isValidFeedUrl(trimmed)) {
@@ -925,26 +1193,30 @@ export function EditFeedDialog({
     setUrlSubmitting(true);
     setError(null);
     const gen = sessionGenRef.current;
+    const pluginSource = currentFeed.sourceType === "plugin";
     beginSave();
     let ok = false;
     try {
-      let preview: FeedMergePreview | null = null;
-      try {
-        preview = await getFeedMergePreview(currentFeed.id, trimmed);
-      } catch {
-        // 探测失败不拦，下面 PATCH 还有 409 兜底
-        preview = null;
-      }
-      if (gen !== sessionGenRef.current) return;
-      if (preview?.target) {
-        setMergePreview(preview);
-        return;
+      // 同步源托管订阅不走本地合并预览：地址随同步源更新，远端拒绝时直接回显后端原文
+      if (!pluginSource) {
+        let preview: FeedMergePreview | null = null;
+        try {
+          preview = await getFeedMergePreview(currentFeed.id, trimmed);
+        } catch {
+          // 探测失败不拦，下面 PATCH 还有 409 兜底
+          preview = null;
+        }
+        if (gen !== sessionGenRef.current) return;
+        if (preview?.target) {
+          setMergePreview(preview);
+          return;
+        }
       }
 
       try {
         await updateFeedUrl(currentFeed.id, trimmed);
       } catch (err) {
-        if (err instanceof ApiError && err.status === 409) {
+        if (!pluginSource && err instanceof ApiError && err.status === 409) {
           try {
             const again = await getFeedMergePreview(currentFeed.id, trimmed);
             if (again?.target) {
@@ -960,7 +1232,7 @@ export function EditFeedDialog({
             setError(t("feeds.url_conflict_hint"));
           }
         } else if (gen === sessionGenRef.current) {
-          setError(t("feeds.update_failed"));
+          setError(formatSaveError(err));
         }
         return;
       }
@@ -972,10 +1244,13 @@ export function EditFeedDialog({
       setUrlEditing(false);
       ok = true;
       // 确认新地址后立刻用新地址刷新一次（force 跳过同主机间隔，旧文章按 feed_id 关联不动）
-      try {
-        await refreshFeeds([currentFeed.id], true);
-      } catch {
-        // 刷新失败不影响地址保存结果
+      // 同步源托管订阅的远端已更新，刷新一次本地订阅即可，不额外走本地 RSS 抓取
+      if (!pluginSource) {
+        try {
+          await refreshFeeds([currentFeed.id], true);
+        } catch {
+          // 刷新失败不影响地址保存结果
+        }
       }
       void queryClient.invalidateQueries({ queryKey: ["feeds"] });
       void queryClient.invalidateQueries({ queryKey: ["entries"] });
@@ -990,9 +1265,18 @@ export function EditFeedDialog({
         endSave(ok, gen);
       }
     }
-  }, [feed, beginSave, endSave, queryClient, t]);
+  }, [
+    feed,
+    syncPluginUnavailable,
+    beginSave,
+    endSave,
+    queryClient,
+    formatSaveError,
+    t,
+  ]);
 
   const startUrlEdit = () => {
+    if (syncPluginUnavailable) return;
     urlDraftRef.current = savedRef.current.url;
     setUrl(savedRef.current.url);
     setUrlEditing(true);
@@ -1177,10 +1461,103 @@ export function EditFeedDialog({
     </div>
   );
 
+  const setSyncFieldValue = (field: SyncFeedField, next: string) => {
+    syncFieldDirtyRef.current[field.id] = true;
+    const nextValues = { ...syncFieldValuesRef.current, [field.id]: next };
+    syncFieldValuesRef.current = nextValues;
+    setSyncFieldValues(nextValues);
+  };
+
+  // 同步源额外字段控件：类型由插件声明决定，宿主只透传原始文本（不解析 / 不执行内容）。
+  const renderSyncFieldControl = (field: SyncFeedField) => {
+    const value =
+      syncFieldValues[field.id] ??
+      feed?.syncFields?.[field.id] ??
+      field.default ??
+      "";
+    const disabled = syncPluginUnavailable;
+    const inputId = `sync-field-${field.id}`;
+    if (field.type === "textarea") {
+      return (
+        <textarea
+          id={inputId}
+          value={value}
+          onChange={(event) => setSyncFieldValue(field, event.target.value)}
+          onBlur={() => {
+            if (!syncPluginUnavailable) commitSyncField(field);
+          }}
+          placeholder={field.placeholder}
+          disabled={disabled}
+          rows={3}
+          className={cn(
+            fieldClass,
+            "h-auto min-h-[84px] resize-y py-2.5 leading-[1.65]",
+            disabled &&
+              "cursor-not-allowed bg-secondary/50 text-muted-foreground",
+          )}
+        />
+      );
+    }
+    if (field.type === "select") {
+      return (
+        <Select
+          ariaLabel={field.label}
+          value={value}
+          onChange={(next) => {
+            if (syncPluginUnavailable) return;
+            setSyncFieldValue(field, next);
+            commitSyncField(field, next);
+          }}
+          options={(field.options ?? []).map((option) => ({
+            value: option.value,
+            label: option.label,
+          }))}
+          placeholder={field.placeholder}
+          disabled={disabled}
+        />
+      );
+    }
+    return (
+      <input
+        id={inputId}
+        type={field.type === "password" ? "password" : "text"}
+        value={value}
+        onChange={(event) => setSyncFieldValue(field, event.target.value)}
+        onBlur={() => {
+          if (!syncPluginUnavailable) commitSyncField(field);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            (event.currentTarget as HTMLInputElement).blur();
+          }
+        }}
+        placeholder={field.placeholder}
+        disabled={disabled}
+        autoComplete="off"
+        className={cn(
+          fieldClass,
+          disabled &&
+            "cursor-not-allowed bg-secondary/50 text-muted-foreground",
+        )}
+      />
+    );
+  };
+
   // 常规分区
   const generalPane = (
     <div className="flex flex-col gap-3 md:gap-3.5">
       {isMobile ? mobileStatsCard : desktopStatsBar}
+      {syncPluginUnavailable && (
+        <div
+          data-slot="sync-plugin-paused"
+          className="rounded-[10px] border border-border bg-secondary/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+        >
+          {t("feeds.sync_plugin_paused_edit_hint", {
+            plugin: syncPluginLabel,
+          })}
+        </div>
+      )}
       <section className={cn(cardClass, "p-3.5 md:p-4")}>
         <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
           <div className="flex flex-col gap-1.5">
@@ -1200,9 +1577,15 @@ export function EditFeedDialog({
                   handleTitleCommit();
                 }
               }}
+              readOnly={syncPluginUnavailable}
+              aria-disabled={syncPluginUnavailable || undefined}
               placeholder={feed?.title}
-              className={fieldClass}
-              autoFocus
+              className={cn(
+                fieldClass,
+                syncPluginUnavailable &&
+                  "cursor-not-allowed bg-secondary/50 text-muted-foreground focus:border-border focus:ring-0",
+              )}
+              autoFocus={!syncPluginUnavailable}
             />
             {/* 52-3：清空名称 = 存成默认名称（后端重抓取该源的 feed 标题） */}
             {isResetToDefault && (
@@ -1218,6 +1601,7 @@ export function EditFeedDialog({
               value={folderId}
               onChange={handleFolderChange}
               options={folderOptions}
+              disabled={syncPluginUnavailable}
             />
           </div>
         </div>
@@ -1249,7 +1633,8 @@ export function EditFeedDialog({
                   void commitUrl();
                 }
               }}
-              readOnly={!urlEditing}
+              readOnly={!urlEditing || syncPluginUnavailable}
+              aria-disabled={syncPluginUnavailable || undefined}
               title={url}
               placeholder={feed?.url}
               spellCheck={false}
@@ -1259,9 +1644,10 @@ export function EditFeedDialog({
               className={cn(
                 "min-w-0 flex-1 border-0 bg-transparent px-3 text-[13.5px] whitespace-nowrap outline-none",
                 "placeholder:text-muted-foreground/60",
-                urlEditing
+                urlEditing && !syncPluginUnavailable
                   ? "text-foreground"
                   : "cursor-default text-foreground/80",
+                syncPluginUnavailable && "cursor-not-allowed text-muted-foreground",
               )}
             />
             {url.trim() && (
@@ -1295,7 +1681,7 @@ export function EditFeedDialog({
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => void commitUrl()}
-                  disabled={urlSubmitting}
+                  disabled={urlSubmitting || syncPluginUnavailable}
                   title={t("feeds.url_edit_confirm")}
                   aria-label={t("feeds.url_edit_confirm")}
                   className={cn(
@@ -1322,23 +1708,61 @@ export function EditFeedDialog({
             ) : (
               <button
                 type="button"
+                disabled={syncPluginUnavailable}
                 onClick={startUrlEdit}
-                title={t("feeds.url_edit")}
-                aria-label={t("feeds.url_edit")}
+                title={
+                  syncPluginUnavailable
+                    ? t("feeds.sync_plugin_fields_locked")
+                    : t("feeds.url_edit")
+                }
+                aria-label={
+                  syncPluginUnavailable
+                    ? t("feeds.sync_plugin_fields_locked")
+                    : t("feeds.url_edit")
+                }
                 className={cn(
                   "flex w-10 shrink-0 items-center justify-center border-l border-border/60 text-muted-foreground",
                   "transition-colors hover:bg-secondary/60 hover:text-foreground max-md:w-[38px]",
+                  "disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent",
                 )}
               >
                 <Pencil className="size-4" aria-hidden="true" />
               </button>
             )}
           </div>
-          {urlEditing && (
+          {urlEditing && !syncPluginUnavailable && (
             <p className={hintClass}>{t("feeds.url_change_hint")}</p>
           )}
         </div>
       </section>
+      {/* 同步源额外字段：声明来自插件 manifest 的 sync.feedFields，宿主通用渲染、原样回传 */}
+      {isPluginSource && syncFields.length > 0 && (
+        <section
+          className={cn(cardClass, "p-3.5 md:p-4")}
+          data-testid="sync-fields-card"
+        >
+          <div className="pb-3 text-xs font-semibold tracking-[0.03em] text-muted-foreground">
+            {t("feeds.sync_fields_title")}
+          </div>
+          <div className="flex flex-col gap-3.5">
+            {syncFields.map((field) => (
+              <div key={field.id} className="flex flex-col gap-1.5">
+                <label
+                  htmlFor={`sync-field-${field.id}`}
+                  className={fieldLabelClass}
+                >
+                  {field.label}
+                  {field.required && (
+                    <span className="text-destructive"> *</span>
+                  )}
+                </label>
+                {renderSyncFieldControl(field)}
+                {field.help && <p className={hintClass}>{field.help}</p>}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       {/* 16-14：MCP 订阅的取数配置入口（连接/工具 + 编辑按钮，进向导编辑模式） */}
       {isMCPFeed && (
         <section className={cn(cardClass, "px-3.5 py-3 md:px-4")}>
@@ -2013,7 +2437,10 @@ export function EditFeedDialog({
           );
         })}
       </nav>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3.5 pb-[22px]">
+      <div
+        data-testid="edit-feed-scroll"
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3.5 pb-[22px]"
+      >
         {errorBanner}
         {paneContent}
       </div>
@@ -2081,7 +2508,10 @@ export function EditFeedDialog({
           </div>
           {closeButton("size-8 rounded-lg")}
         </header>
-        <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 pb-[22px] pt-[18px]">
+        <div
+          data-testid="edit-feed-scroll"
+          className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 pb-[22px] pt-[18px]"
+        >
           {errorBanner}
           {paneContent}
         </div>
