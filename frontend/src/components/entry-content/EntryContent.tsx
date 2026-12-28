@@ -339,6 +339,8 @@ export function EntryContent({
       isTranslating,
     });
 
+  // issue #31：阅读进度条可关闭（外观 → 阅读 → 正文）
+  const readingProgressBar = useUISettingKey("readingProgressBar");
   // 56：文本朗读（浏览器 Web Speech API）。分段懒构建：点「朗读」时才从正文 DOM 切段。
   const ttsRate = useUISettingKey("ttsRate");
   const ttsVoiceURI = useUISettingKey("ttsVoiceURI");
@@ -709,7 +711,7 @@ export function EntryContent({
       {/* 23-4：阅读进度条锁在工具栏（h-12 = 48px）正下方。
           跟着真实滚动容器（正文那个元素滚动）走；看原站时滚的是 iframe，进度条没有意义。
           39-1：内嵌模式下没有「工具栏正下方」这个位置，跳过 */}
-      {!showOriginalSite && (!embedded || showAuxiliary) && (
+      {readingProgressBar && !showOriginalSite && (!embedded || showAuxiliary) && (
         <ReadingProgressBar
           scrollNode={auxScrollNode}
           resetKey={entryId}
