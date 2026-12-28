@@ -59,6 +59,7 @@ import {
   useContributions,
 } from "@/plugins/useContributions";
 import { PLUGIN_VIEWS_QUERY_KEY } from "@/plugins/usePluginViews";
+import { SYNC_ADD_POLICY_QUERY_KEY } from "@/plugins/syncSourceKeys";
 import { queryClient } from "@/lib/queryClient";
 import { parseHtml } from "@/lib/parse-html";
 import { HeroSwitch } from "@/components/ui/hero-switch";
@@ -884,12 +885,13 @@ export function PluginsSettings() {
     }
   }, [refreshMarket, t]);
 
-  // 启停后统一失效贡献表 / 视图清单 / 区域仓。
+  // 启停后统一失效贡献表 / 视图清单 / 区域仓 / 新增订阅路由策略。
   const invalidateAfterChange = useCallback(() => {
     void queryClient.invalidateQueries({
       queryKey: PLUGIN_CONTRIBUTIONS_QUERY_KEY,
     });
     void queryClient.invalidateQueries({ queryKey: PLUGIN_VIEWS_QUERY_KEY });
+    void queryClient.invalidateQueries({ queryKey: SYNC_ADD_POLICY_QUERY_KEY });
     void refreshPluginAreas();
   }, []);
 
