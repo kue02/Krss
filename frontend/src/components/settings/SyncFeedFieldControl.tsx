@@ -19,6 +19,9 @@ interface SyncFeedFieldControlProps {
   onBlur?: () => void;
   disabled?: boolean;
   inputId?: string;
+  /** 批量设置的 select 必须能显式选中空串（清空目标值），编辑弹层不传保持原行为 */
+  allowEmptyOption?: boolean;
+  emptyOptionLabel?: string;
 }
 
 /**
@@ -33,6 +36,8 @@ export function SyncFeedFieldControl({
   onBlur,
   disabled = false,
   inputId,
+  allowEmptyOption = false,
+  emptyOptionLabel,
 }: SyncFeedFieldControlProps) {
   if (field.type === "textarea") {
     return (
@@ -53,6 +58,13 @@ export function SyncFeedFieldControl({
     );
   }
   if (field.type === "select") {
+    const options = (field.options ?? []).map((option) => ({
+      value: option.value,
+      label: option.label,
+    }));
+    if (allowEmptyOption && !options.some((option) => option.value === "")) {
+      options.unshift({ value: "", label: emptyOptionLabel ?? "" });
+    }
     return (
       <Select
         ariaLabel={field.label}
@@ -61,10 +73,7 @@ export function SyncFeedFieldControl({
           if (disabled) return;
           (onSelectChange ?? onChange)(next);
         }}
-        options={(field.options ?? []).map((option) => ({
-          value: option.value,
-          label: option.label,
-        }))}
+        options={options}
         placeholder={field.placeholder}
         disabled={disabled}
       />

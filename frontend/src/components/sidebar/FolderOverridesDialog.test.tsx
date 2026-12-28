@@ -843,6 +843,58 @@ describe("FolderOverridesDialog", () => {
       });
     });
 
+    it("select 字段开启设置时回显当前值，并提供空选项显式清空", async () => {
+      mockPluginsState.current = [buildMinifluxMeta()];
+      const feeds = [
+        pluginFeed({
+          id: "f-select",
+          title: "select 订阅",
+          syncFields: { scraper_rules: "", rewrite_rules: "", mode: "a", secret: "" },
+        }),
+      ];
+      mockMutateAsync.mockResolvedValue({ total: 1, succeeded: 1, failed: 0 });
+      renderDialog(feeds);
+      goToSection("feeds.edit_section_plugins");
+      clickOptionInRow("模式", "feeds.folder_overrides_set_value");
+      const trigger = within(rowOf("模式")).getByRole("button", { name: /模式 A/ });
+      fireEvent.pointerDown(trigger, { pointerType: "mouse", button: 0 });
+      fireEvent.mouseDown(trigger, { button: 0 });
+      fireEvent.click(trigger);
+      fireEvent.click(
+        await screen.findByRole("option", {
+          name: "feeds.folder_overrides_plugin_empty_value",
+        }),
+      );
+      await openConfirm();
+      const diff = document.querySelector(
+        '[data-confirm-feed="f-select"] [data-diff-field="plugin:miniflux:mode"]',
+      );
+      expect(diff?.textContent).toContain("模式");
+      expect(diff?.textContent).toContain("feeds.folder_overrides_plugin_empty_value");
+      fireEvent.click(
+        screen.getByRole("button", { name: "feeds.folder_overrides_confirm_action" }),
+      );
+      await waitFor(() => {
+        expect(mockMutateAsync).toHaveBeenCalledWith({
+          feedIds: [],
+          autoTranslate: undefined,
+          autoSummary: undefined,
+          qualityAutoScore: undefined,
+          readerMode: undefined,
+          isR18: undefined,
+          proxyMode: undefined,
+          pluginUpdates: [
+            {
+              id: "f-select",
+              title: "select 订阅",
+              folderId: "folder-1",
+              syncFields: { mode: "" },
+            },
+          ],
+        });
+      });
+    });
+
     it("与 AI 覆盖同次操作：标准变更 feedIds 与插件局部更新分别提交，同一订阅两者都带上", async () => {
       mockPluginsState.current = [buildMinifluxMeta()];
       const feeds = [

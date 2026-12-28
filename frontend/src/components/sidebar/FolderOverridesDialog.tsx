@@ -227,6 +227,22 @@ export function FolderOverridesDialog({
       });
   }, [feeds, plugins, pluginsLoading]);
 
+  /** 批量开启「设置」时的初值：同组所有订阅当前值一致就回显该值；不一致时用字段缺省/首个选项兜底 */
+  const initialPluginFieldValue = (
+    group: FolderPluginGroup,
+    field: SyncFeedField,
+  ): string => {
+    const currentValues = group.feeds.map(
+      (feed) => feed.syncFields?.[field.id] ?? field.default ?? "",
+    );
+    if (new Set(currentValues).size === 1) {
+      return currentValues[0] ?? "";
+    }
+    if (field.default !== undefined) return field.default;
+    if (field.type === "select") return field.options?.[0]?.value ?? "";
+    return "";
+  };
+
   const activePluginTargets = useMemo<PluginFieldTarget[]>(() => {
     const targets: PluginFieldTarget[] = [];
     for (const group of pluginGroups) {
@@ -262,7 +278,7 @@ export function FolderOverridesDialog({
               value:
                 current?.mode === "set"
                   ? current.value
-                  : (field.default ?? ""),
+                  : initialPluginFieldValue(group, field),
             }
           : { mode: "keep", value: current?.value ?? "" };
       return {
@@ -623,6 +639,10 @@ export function FolderOverridesDialog({
                             field={field}
                             value={draft.value}
                             inputId={inputId}
+                            allowEmptyOption
+                            emptyOptionLabel={t(
+                              "feeds.folder_overrides_plugin_empty_value",
+                            )}
                             onChange={(next) =>
                               setPluginFieldValue(
                                 group.pluginId,
