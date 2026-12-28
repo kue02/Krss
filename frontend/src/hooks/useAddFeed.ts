@@ -22,9 +22,7 @@ import type {
   Folder,
   SyncSourceAddPolicy,
 } from "@/types/api";
-
-/** 新增订阅路由策略缓存键（插件设置保存 / 新增成功后可失效） */
-export const SYNC_ADD_POLICY_QUERY_KEY = ["sync-source-add-policy"] as const;
+import { SYNC_ADD_POLICY_QUERY_KEY } from "@/plugins/syncSourceKeys";
 
 /** 文件夹路径分段（`父 / 子` 或 `父/子`）；多于一段 = 嵌套文件夹。 */
 function folderSegments(folderName: string): string[] {
@@ -156,11 +154,13 @@ export function useAddFeed(
   const [error, setError] = useState<string | null>(null);
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  // 新增订阅路由策略：是否有同步源插件接管、是否允许嵌套文件夹等（后端兜底报错）
+  // 新增订阅路由策略：是否有同步源插件接管、是否允许嵌套文件夹等（后端兜底报错）。
+  // 策略随插件启用状态 / 设置开关变化，进入新增页始终拉最新：staleTime 0 + 每次挂载重取。
   const { data: addPolicy } = useQuery({
     queryKey: SYNC_ADD_POLICY_QUERY_KEY,
     queryFn: getSyncAddPolicy,
-    staleTime: 30_000,
+    staleTime: 0,
+    refetchOnMount: "always",
   });
   // 地址改写 hook：已启用且声明了 urlRewrite 动作的插件可把地址改写到自有实例；未命中保持原样。
   const { rewrite } = useFeedUrlRewrite();
