@@ -3588,7 +3588,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filter by content type (article, picture, video, notification, social, podcast)",
+                        "description": "Filter by content type (article, picture, video, notification, social, podcast, recommended). recommended + starredOnly=true returns plain starred entries across all content types (used by the starred view opened from recommended).",
                         "name": "contentType",
                         "in": "query"
                     },
@@ -3708,7 +3708,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Content type",
+                        "description": "Content type (article, picture, video, notification, social, podcast, recommended); recommended + starredOnly=true counts plain starred entries across all content types",
                         "name": "contentType",
                         "in": "query"
                     },
@@ -3773,7 +3773,7 @@ const docTemplate = `{
         },
         "/entries/mark-read": {
             "post": {
-                "description": "Mark all entries as read, optionally filtered by feed, folder, or content type",
+                "description": "Mark matching unread entries as read. Plain requests filter by feed, folder or content type; starredOnly, mutedOnly or viewId mark only the entries in that list scope (starred view includes muted starred entries; saved filter views resolve through the same view conditions as the list).",
                 "consumes": [
                     "application/json"
                 ],
@@ -7330,6 +7330,225 @@ const docTemplate = `{
                 }
             }
         },
+        "/share-links": {
+            "get": {
+                "description": "List all read-only share links with resolved target names and status",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "share"
+                ],
+                "summary": "List share links",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/internal_handler.shareLinkResponse"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "Create a read-only share link for a saved view or folder",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "share"
+                ],
+                "summary": "Create a share link",
+                "parameters": [
+                    {
+                        "description": "Share link target",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.createShareLinkRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.shareLinkResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/share-links/{id}": {
+            "delete": {
+                "description": "Revoke a share link; the token stops working immediately",
+                "tags": [
+                    "share"
+                ],
+                "summary": "Delete a share link",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Share link ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/share/{token}": {
+            "get": {
+                "description": "Read-only public web page for a share link",
+                "produces": [
+                    "text/html"
+                ],
+                "tags": [
+                    "share"
+                ],
+                "summary": "Share link web page",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Share token",
+                        "name": "token",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "HTML page",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/share/{token}/feed.xml": {
+            "get": {
+                "description": "Read-only public Atom 1.0 feed for a share link",
+                "produces": [
+                    "application/atom+xml"
+                ],
+                "tags": [
+                    "share"
+                ],
+                "summary": "Share link Atom feed",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Share token",
+                        "name": "token",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Atom feed XML",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/share/{token}/json": {
+            "get": {
+                "description": "Read-only public JSON feed for a share link",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "share"
+                ],
+                "summary": "Share link JSON",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Share token",
+                        "name": "token",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.shareJSONResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/starred-count": {
             "get": {
                 "description": "Get the total count of starred entries",
@@ -8036,6 +8255,23 @@ const docTemplate = `{
                 },
                 "url": {
                     "type": "string"
+                }
+            }
+        },
+        "internal_handler.createShareLinkRequest": {
+            "type": "object",
+            "properties": {
+                "expiresAt": {
+                    "type": "string"
+                },
+                "targetId": {
+                    "type": "string"
+                },
+                "targetType": {
+                    "type": "string"
+                },
+                "webEnabled": {
+                    "type": "boolean"
                 }
             }
         },
@@ -9208,6 +9444,16 @@ const docTemplate = `{
                 },
                 "folderId": {
                     "type": "string"
+                },
+                "mutedOnly": {
+                    "type": "boolean"
+                },
+                "starredOnly": {
+                    "type": "boolean"
+                },
+                "viewId": {
+                    "description": "保存筛选视图 / 已静音 / 星标视图的「全部标为已读」必须与列表同口径，\n否则星标视图会把整个内容类型都标已读（审查 P1-1 / P2-5）。",
+                    "type": "string"
                 }
             }
         },
@@ -10281,6 +10527,98 @@ const docTemplate = `{
             "properties": {
                 "imported": {
                     "type": "integer"
+                }
+            }
+        },
+        "internal_handler.shareJSONEntry": {
+            "type": "object",
+            "properties": {
+                "author": {
+                    "type": "string"
+                },
+                "content": {
+                    "type": "string"
+                },
+                "feedTitle": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "publishedAt": {
+                    "type": "string"
+                },
+                "summary": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "url": {
+                    "type": "string"
+                }
+            }
+        },
+        "internal_handler.shareJSONResponse": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "entries": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_handler.shareJSONEntry"
+                    }
+                },
+                "share": {
+                    "type": "object",
+                    "properties": {
+                        "targetType": {
+                            "type": "string"
+                        },
+                        "title": {
+                            "type": "string"
+                        },
+                        "updatedAt": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "internal_handler.shareLinkResponse": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "expired": {
+                    "type": "boolean"
+                },
+                "expiresAt": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "targetId": {
+                    "type": "string"
+                },
+                "targetMissing": {
+                    "type": "boolean"
+                },
+                "targetName": {
+                    "type": "string"
+                },
+                "targetType": {
+                    "type": "string"
+                },
+                "token": {
+                    "type": "string"
+                },
+                "webEnabled": {
+                    "type": "boolean"
                 }
             }
         },

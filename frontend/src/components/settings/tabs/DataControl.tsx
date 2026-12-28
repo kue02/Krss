@@ -54,6 +54,7 @@ import {
   SettingRow,
 } from "@/components/settings/settings-primitives";
 import { MCPOutboundSection } from "@/components/settings/tabs/MCPOutboundSection";
+import { ShareLinksSection } from "@/components/settings/tabs/ShareLinksSection";
 import { pullSettingsFromServer } from "@/lib/settings-sync";
 import type { ImportResult, ImportTask } from "@/types/api";
 import type { CacheSettings, SettingsExportPayload } from "@/types/settings";
@@ -944,6 +945,9 @@ export function DataControl() {
 
       {/* 出向：Krss 自己当 MCP 服务器（第五批折叠卡保持原样） */}
       <MCPOutboundSection />
+
+      {/* 只读分享链接（issue #26） */}
+      <ShareLinksSection />
 
       {/* 清理缓存 */}
       <SectionCard

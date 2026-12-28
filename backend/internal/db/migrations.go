@@ -1386,6 +1386,28 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("migrate favorite cookie accounts: %w", err)
 	}
 
+	// Migration 81: 只读分享链接（issue #26）。一条分享对应一个保存筛选视图（view）或
+	// 文件夹（folder）；不另存规则副本，访问时实时按 target_type/target_id 取条目。
+	// token 唯一；expires_at 可空（永不过期）；web_enabled 控制网页版只读页是否开放
+	// （JSON / Atom 端点不受此开关影响）。
+	if _, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS share_links (
+			id          INTEGER PRIMARY KEY,
+			token       TEXT NOT NULL UNIQUE,
+			target_type TEXT NOT NULL,
+			target_id   INTEGER NOT NULL,
+			web_enabled INTEGER NOT NULL DEFAULT 1,
+			expires_at  TEXT,
+			created_at  TEXT NOT NULL,
+			updated_at  TEXT NOT NULL
+		)
+	`); err != nil {
+		return fmt.Errorf("create share_links table: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_share_links_target ON share_links(target_type, target_id)`); err != nil {
+		return fmt.Errorf("create share_links index: %w", err)
+	}
+
 	return nil
 }
 
