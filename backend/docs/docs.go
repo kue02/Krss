@@ -3588,7 +3588,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filter by content type (article, picture, video, notification, social, podcast)",
+                        "description": "Filter by content type (article, picture, video, notification, social, podcast, recommended). recommended + starredOnly=true returns plain starred entries across all content types (used by the starred view opened from recommended).",
                         "name": "contentType",
                         "in": "query"
                     },
@@ -3708,7 +3708,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Content type",
+                        "description": "Content type (article, picture, video, notification, social, podcast, recommended); recommended + starredOnly=true counts plain starred entries across all content types",
                         "name": "contentType",
                         "in": "query"
                     },
@@ -3773,7 +3773,7 @@ const docTemplate = `{
         },
         "/entries/mark-read": {
             "post": {
-                "description": "Mark all entries as read, optionally filtered by feed, folder, or content type",
+                "description": "Mark matching unread entries as read. Plain requests filter by feed, folder or content type; starredOnly, mutedOnly or viewId mark only the entries in that list scope (starred view includes muted starred entries; saved filter views resolve through the same view conditions as the list).",
                 "consumes": [
                     "application/json"
                 ],
@@ -4690,6 +4690,47 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/internal_handler.feedResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/feeds/{id}/stats": {
+            "get": {
+                "description": "Entry stats for a feed: latest entry time, average entries per day over the last 28 days, and weekly counts for the last 4 weeks (oldest to newest).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "feeds"
+                ],
+                "summary": "Get feed stats",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Feed ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.feedStatsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_handler.errorResponse"
                         }
                     }
                 }
@@ -8558,6 +8599,31 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_handler.feedStatsResponse": {
+            "type": "object",
+            "properties": {
+                "entriesPerDay": {
+                    "type": "number",
+                    "example": 12.4
+                },
+                "latestEntryAt": {
+                    "type": "string",
+                    "example": "2026-12-28T08:00:00Z"
+                },
+                "weeklyCounts": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    },
+                    "example": [
+                        12,
+                        16,
+                        20,
+                        24
+                    ]
+                }
+            }
+        },
         "internal_handler.fetchSettingsResponse": {
             "type": "object",
             "properties": {
@@ -9207,6 +9273,16 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "folderId": {
+                    "type": "string"
+                },
+                "mutedOnly": {
+                    "type": "boolean"
+                },
+                "starredOnly": {
+                    "type": "boolean"
+                },
+                "viewId": {
+                    "description": "保存筛选视图 / 已静音 / 星标视图的「全部标为已读」必须与列表同口径，\n否则星标视图会把整个内容类型都标已读（审查 P1-1 / P2-5）。",
                     "type": "string"
                 }
             }

@@ -46,6 +46,8 @@ export function useUpdateFeed() {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["feeds"] });
+      // 保存后编辑弹窗顶部统计条要重取（名字/文件夹等改动保存一次就刷新）
+      queryClient.invalidateQueries({ queryKey: ["feed-stats"] });
     },
   });
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -56,6 +57,9 @@ type FeedService interface {
 	MergePreview(ctx context.Context, sourceID int64, targetURL string) (FeedMergePreview, error)
 	// MergeInto 把 source 订阅并入 target（条目改归属、去重、补分类，然后删掉 source）
 	MergeInto(ctx context.Context, sourceID, targetID int64) (FeedMergeResult, error)
+	// GetStats 订阅条目统计（编辑订阅弹窗顶部统计条）：最新条目时间、近 28 天日均、过去 4 周曲线。
+	// feed 不存在返回 ErrNotFound。
+	GetStats(ctx context.Context, id int64) (FeedStats, error)
 	// UpdateAIOverrides 单独设置某个订阅的自动翻译/自动摘要/正文打开方式/质量打分/R18。
 	// 每个字段都是 TriStateBool：不修改（保持原值）/ 清空覆盖（跟随全局）/ 写入具体值。
 	UpdateAIOverrides(ctx context.Context, id int64, autoTranslate, autoSummary, readerMode, isR18, qualityAutoScore TriStateBool) (model.Feed, error)
@@ -1621,6 +1625,41 @@ type FeedURLConflictError struct {
 
 func (e *FeedURLConflictError) Error() string {
 	return "feed url already used by another subscription"
+}
+
+// FeedStats：订阅条目统计（编辑订阅弹窗顶部统计条）。
+// LatestEntryAt 为 nil 表示该订阅没有可解析发布时间的条目（前端显示 —）。
+// WeeklyCounts 为过去 4 个 7 天桶的条目数（旧→新，索引 0 最旧、3 本周）。
+type FeedStats struct {
+	LatestEntryAt *string `json:"latestEntryAt"`
+	EntriesPerDay float64 `json:"entriesPerDay"`
+	WeeklyCounts  [4]int  `json:"weeklyCounts"`
+}
+
+// GetStats 统计订阅条目概况。口径：只看 published_at（未读/已读不计入）；
+// 近 28 天日均 = 窗口内条数 / 28，四舍五入保留 1 位小数；feed 不存在返回 ErrNotFound。
+func (s *feedService) GetStats(ctx context.Context, id int64) (FeedStats, error) {
+	if _, err := s.feeds.GetByID(ctx, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return FeedStats{}, ErrNotFound
+		}
+		return FeedStats{}, fmt.Errorf("get feed: %w", err)
+	}
+	snapshot, err := s.feeds.GetStats(ctx, id, time.Now().UTC())
+	if err != nil {
+		return FeedStats{}, fmt.Errorf("get feed stats: %w", err)
+	}
+	var latest *string
+	if snapshot.LatestEntryAt != nil {
+		formatted := snapshot.LatestEntryAt.UTC().Format(time.RFC3339)
+		latest = &formatted
+	}
+	perDay := math.Round((float64(snapshot.RecentCount)/28)*10) / 10
+	return FeedStats{
+		LatestEntryAt: latest,
+		EntriesPerDay: perDay,
+		WeeklyCounts:  snapshot.WeeklyCounts,
+	}, nil
 }
 
 // FeedMergeSide：弹框里一侧的情况

@@ -3,7 +3,13 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react";
 import { EditFeedDialog } from "./EditFeedDialog";
 import { ApiError } from "@/api";
-import type { Feed } from "@/types/api";
+import type {
+  Feed,
+  FeedStats,
+  Folder,
+  UnreadCountsResponse,
+} from "@/types/api";
+import type { FilterRule } from "@/types/filters";
 
 const { mockMutateAsync, mockOnOpenChange, mockUseUpdateFeed } = vi.hoisted(
   () => ({
@@ -15,6 +21,35 @@ const { mockMutateAsync, mockOnOpenChange, mockUseUpdateFeed } = vi.hoisted(
 
 const { mockUpdateFeedAI } = vi.hoisted(() => ({
   mockUpdateFeedAI: vi.fn(),
+}));
+
+const {
+  mockOpenEditRule,
+  mockOpenFilterEditorForFeed,
+  mockUpdateFilter,
+  mockFilterEditorState,
+  mockFilterPending,
+  mockDialogHandlers,
+  mockFolders,
+  mockStats,
+  mockUnread,
+  mockRules,
+} = vi.hoisted(() => ({
+  mockOpenEditRule: vi.fn(),
+  mockOpenFilterEditorForFeed: vi.fn(),
+  mockUpdateFilter: vi.fn(),
+  mockFilterEditorState: { open: false },
+  mockFilterPending: { current: false },
+  mockDialogHandlers: {
+    onInteractOutside: undefined as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined,
+    onEscapeKeyDown: undefined as ((event: KeyboardEvent) => void) | undefined,
+  },
+  mockFolders: { current: [] as Folder[] },
+  mockStats: { current: undefined as FeedStats | undefined },
+  mockUnread: { current: { counts: {} } as UnreadCountsResponse | undefined },
+  mockRules: { current: [] as FilterRule[] },
 }));
 
 vi.mock("react-i18next", () => ({
@@ -40,8 +75,35 @@ vi.mock("@/hooks/useFeeds", () => ({
   useUpdateFeedAI: () => ({ mutateAsync: mockUpdateFeedAI, isPending: false }),
 }));
 
-// 16-14：编辑页里挂了向导（用 folders + queryClient），测试里桩掉
-vi.mock("@/hooks/useFolders", () => ({ useFolders: () => ({ data: [] }) }));
+// 16-14：编辑页里挂了向导（用 folders + queryClient），测试里桩掉；
+// 二期：文件夹下拉、统计条、规则分区、未读数也统一走可配置桩
+vi.mock("@/hooks/useFolders", () => ({
+  useFolders: () => ({ data: mockFolders.current }),
+}));
+vi.mock("@/hooks/useFeedStats", () => ({
+  useFeedStats: () => ({ data: mockStats.current }),
+}));
+vi.mock("@/hooks/useEntries", () => ({
+  useUnreadCounts: () => ({ data: mockUnread.current }),
+}));
+vi.mock("@/hooks/useFilters", () => ({
+  useFilters: () => ({ data: mockRules.current, isLoading: false }),
+  useFilterMutations: () => ({
+    update: {
+      mutateAsync: mockUpdateFilter,
+      isPending: mockFilterPending.current,
+    },
+  }),
+}));
+vi.mock("@/stores/filter-editor-store", () => ({
+  useFilterEditorStore: (
+    selector: (state: {
+      open: boolean;
+      openEdit: typeof mockOpenEditRule;
+    }) => unknown,
+  ) => selector({ open: mockFilterEditorState.open, openEdit: mockOpenEditRule }),
+  openFilterEditorForFeed: mockOpenFilterEditorForFeed,
+}));
 
 // 16-14：编辑页里挂了向导（保存后让 feeds 失效），测试里只桩 useQueryClient，其余透传
 vi.mock("@tanstack/react-query", async (importOriginal) => {
@@ -91,10 +153,18 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogContent: ({
     children,
     className,
+    onInteractOutside,
+    onEscapeKeyDown,
   }: {
     children: ReactNode;
     className?: string;
-  }) => <div className={className}>{children}</div>,
+    onInteractOutside?: (event: { preventDefault: () => void }) => void;
+    onEscapeKeyDown?: (event: KeyboardEvent) => void;
+  }) => {
+    mockDialogHandlers.onInteractOutside = onInteractOutside;
+    mockDialogHandlers.onEscapeKeyDown = onEscapeKeyDown;
+    return <div className={className}>{children}</div>;
+  },
   // MCPSubscriptionWizard 也走这个 dialog mock，需要 DialogHeader
   DialogHeader: ({
     children,
@@ -124,6 +194,52 @@ function goToSection(key: string) {
   fireEvent.click(screen.getByRole("button", { name: key }));
 }
 
+function goToRulesSection() {
+  fireEvent.click(
+    screen.getByRole("button", { name: /feeds\.edit_section_rules/ }),
+  );
+}
+
+function buildFolder(overrides: Partial<Folder> = {}): Folder {
+  return {
+    id: "folder-1",
+    name: "技术",
+    type: "article",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
+function buildRule(overrides: Partial<FilterRule> = {}): FilterRule {
+  return {
+    id: "rule-1",
+    name: "只看评测",
+    enabled: true,
+    position: 0,
+    kind: "rule",
+    scopeType: "feed",
+    scopeId: "feed-1",
+    conditions: [{ field: "title", operator: "contains", value: "评测" }],
+    actions: { mute: true },
+    matchCount: 5,
+    lastMatchedAt: "2026-12-28T08:00:00Z",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+    ...overrides,
+  };
+}
+
+/** HeroUI Select：react-aria 在 jsdom 里要 pointerdown + mousedown + click 才展开弹层。 */
+async function openSelect(ariaLabel: string) {
+  const trigger = screen.getByRole("button", {
+    name: new RegExp(ariaLabel),
+  });
+  fireEvent.pointerDown(trigger, { pointerType: "mouse", button: 0 });
+  fireEvent.mouseDown(trigger, { button: 0 });
+  fireEvent.click(trigger);
+}
+
 describe("EditFeedDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -133,6 +249,15 @@ describe("EditFeedDialog", () => {
       mutateAsync: mockMutateAsync,
       isPending: false,
     });
+    mockUpdateFilter.mockResolvedValue(undefined);
+    mockFilterEditorState.open = false;
+    mockFilterPending.current = false;
+    mockDialogHandlers.onInteractOutside = undefined;
+    mockDialogHandlers.onEscapeKeyDown = undefined;
+    mockFolders.current = [];
+    mockStats.current = undefined;
+    mockUnread.current = { counts: {} };
+    mockRules.current = [];
     // 代理覆盖的 PATCH：回显里带实际生效结果（弹窗保存时要读它）
     mockUpdateFeedProxy.mockResolvedValue({
       feed: { id: "feed-1" },
@@ -629,6 +754,13 @@ describe("EditFeedDialog", () => {
       ).disabled,
     ).toBe(true);
     expect(
+      (
+        screen.getByRole("button", {
+          name: /feeds\.edit_section_rules/,
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(
       screen.getByRole("button", { name: "feeds.url_merge_confirm" }),
     ).toBeTruthy();
 
@@ -660,8 +792,9 @@ describe("EditFeedDialog", () => {
       );
 
       const tabs = screen.getAllByRole("tab");
-      expect(tabs.length).toBe(4);
+      expect(tabs.length).toBe(5);
       expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
+      expect(tabs[1]?.textContent).toContain("feeds.edit_section_rules");
 
       fireEvent.click(screen.getByRole("tab", { name: "feeds.edit_section_ai" }));
       expect(
@@ -671,6 +804,449 @@ describe("EditFeedDialog", () => {
         screen.getByRole("button", { name: "actions.save" }),
       ).toBeTruthy();
       expect(screen.getByRole("button", { name: "entry.close" })).toBeTruthy();
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        writable: true,
+        configurable: true,
+        value: originalWidth,
+      });
+    }
+  });
+
+  it("常规分区顶部渲染统计条：四格数值、未读数、四周柱图 title/aria-label", () => {
+    mockStats.current = {
+      latestEntryAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+      entriesPerDay: 12.4,
+      weeklyCounts: [3, 6, 9, 12],
+    };
+    mockUnread.current = { counts: { "feed-1": 27 } };
+
+    render(
+      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
+    );
+
+    expect(screen.getByTestId("feed-stats-desktop")).toBeTruthy();
+    expect(screen.queryByTestId("feed-stats-mobile")).toBeNull();
+    expect(screen.getByText("feeds.edit_stats_latest")).toBeTruthy();
+    expect(screen.getByText("feeds.edit_stats_per_day")).toBeTruthy();
+    expect(screen.getByText("feeds.edit_stats_unread")).toBeTruthy();
+    expect(screen.getByText("feeds.edit_stats_weekly")).toBeTruthy();
+    // 最新帖子相对时间（formatRelativeTime 走 i18n key 桩）
+    expect(screen.getByText("add_feed.hours_ago")).toBeTruthy();
+    expect(screen.getByText("12.4")).toBeTruthy();
+    expect(screen.getByText("feeds.edit_stats_unread_count")).toBeTruthy();
+
+    const chart = screen.getByRole("img", {
+      name: "feeds.edit_stats_weekly_aria",
+    });
+    const bars = chart.querySelectorAll<HTMLSpanElement>("span[title]");
+    expect(bars).toHaveLength(4);
+    // 旧→新：前三根是 N 周前，最后一根是本周；最大值为 12 → 22px
+    expect(bars[0]?.getAttribute("title")).toBe("feeds.edit_stats_week_ago");
+    expect(bars[2]?.getAttribute("title")).toBe("feeds.edit_stats_week_ago");
+    expect(bars[3]?.getAttribute("title")).toBe("feeds.edit_stats_this_week");
+    expect(bars[3]?.style.height).toBe("22px");
+    expect(bars[0]?.style.height).toBe("6px");
+  });
+
+  it("统计条加载/失败占位：值显示 —，柱图仍是 4 根 2px 矮柱", () => {
+    mockStats.current = undefined;
+    mockUnread.current = undefined;
+
+    render(
+      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
+    );
+
+    expect(screen.getAllByText("feeds.edit_stats_no_data")).toHaveLength(3);
+    const chart = screen.getByRole("img", {
+      name: "feeds.edit_stats_weekly",
+    });
+    const bars = chart.querySelectorAll<HTMLSpanElement>("span[title]");
+    expect(bars).toHaveLength(4);
+    for (const bar of bars) {
+      expect(bar.style.height).toBe("2px");
+    }
+  });
+
+  it("无条目统计：最新帖子 —、日均 0.0、四周全 0 仍显示 4 根 2px 矮柱", () => {
+    mockStats.current = {
+      latestEntryAt: null,
+      entriesPerDay: 0,
+      weeklyCounts: [0, 0, 0, 0],
+    };
+    mockUnread.current = { counts: {} };
+
+    render(
+      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
+    );
+
+    expect(screen.getByText("feeds.edit_stats_no_data")).toBeTruthy();
+    expect(screen.getByText("0.0")).toBeTruthy();
+    const chart = screen.getByRole("img", {
+      name: "feeds.edit_stats_weekly_aria",
+    });
+    const bars = chart.querySelectorAll<HTMLSpanElement>("span[title]");
+    expect(bars).toHaveLength(4);
+    for (const bar of bars) {
+      expect(bar.style.height).toBe("2px");
+    }
+  });
+
+  it("文件夹下拉只列同内容类型文件夹，改选后随保存提交 folderId", async () => {
+    mockFolders.current = [
+      buildFolder({ id: "folder-1", name: "技术", type: "article" }),
+      buildFolder({ id: "folder-3", name: "子文件夹", type: "article", parentId: "folder-1" }),
+      buildFolder({ id: "folder-video", name: "视频", type: "video" }),
+    ];
+
+    render(
+      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
+    );
+
+    await openSelect("feeds.edit_folder_label");
+    expect(await screen.findByRole("option", { name: "子文件夹" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "feeds.no_folder" })).toBeTruthy();
+    // 其他内容类型的文件夹不出现在选项里
+    expect(screen.queryByRole("option", { name: "视频" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("option", { name: "子文件夹" }));
+    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
+
+    await waitFor(() => {
+      expect(mockMutateAsync).toHaveBeenCalledWith({
+        id: "feed-1",
+        title: "Feed Title",
+        folderId: "folder-3",
+        summaryPromptReminder: "",
+      });
+    });
+  });
+
+  it("选「无文件夹」保存时清空 folderId（传 undefined，让后端把 folder_id 置空）", async () => {
+    mockFolders.current = [
+      buildFolder({ id: "folder-1", name: "技术", type: "article" }),
+    ];
+
+    render(
+      <EditFeedDialog
+        feed={buildFeed({ folderId: "folder-1" })}
+        open
+        onOpenChange={mockOnOpenChange}
+      />,
+    );
+
+    await openSelect("feeds.edit_folder_label");
+    fireEvent.click(
+      await screen.findByRole("option", { name: "feeds.no_folder" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "actions.save" }));
+
+    await waitFor(() => {
+      expect(mockMutateAsync).toHaveBeenCalledWith({
+        id: "feed-1",
+        title: "Feed Title",
+        folderId: undefined,
+        summaryPromptReminder: "",
+      });
+    });
+  });
+
+  it("规则分区：直接规则列表 + 命中/最近命中/停用标注 + 继承规则（文件夹祖先链 / 全部）", () => {
+    mockFolders.current = [
+      buildFolder({ id: "folder-parent", name: "技术", type: "article" }),
+      buildFolder({
+        id: "folder-1",
+        name: "子分类",
+        type: "article",
+        parentId: "folder-parent",
+      }),
+      buildFolder({ id: "folder-other", name: "视频", type: "video" }),
+    ];
+    mockRules.current = [
+      buildRule({
+        id: "rule-1",
+        name: "只看评测",
+        position: 1,
+        scopeIds: ["feed-1", "feed-2"],
+        contentTypes: ["article"],
+        icon: "builtin:star",
+        matchCount: 128,
+      }),
+      buildRule({
+        id: "rule-2",
+        name: "跳过快讯",
+        enabled: false,
+        position: 2,
+        lastMatchedAt: undefined,
+      }),
+      buildRule({
+        id: "rule-view",
+        name: "视图规则",
+        kind: "view",
+      }),
+      buildRule({
+        id: "rule-other-feed",
+        name: "别人的规则",
+        scopeId: "feed-2",
+      }),
+      buildRule({
+        id: "rule-folder-parent",
+        name: "过滤广告与推广",
+        scopeType: "folder",
+        scopeId: "folder-parent",
+      }),
+      buildRule({
+        id: "rule-all",
+        name: "全局规则",
+        scopeType: "all",
+        scopeId: undefined,
+      }),
+      buildRule({
+        id: "rule-folder-unrelated",
+        name: "无关规则",
+        scopeType: "folder",
+        scopeId: "folder-other",
+      }),
+    ];
+
+    render(
+      <EditFeedDialog
+        feed={buildFeed({ type: "article", folderId: "folder-1" })}
+        open
+        onOpenChange={mockOnOpenChange}
+      />,
+    );
+
+    // 桌面导航规则项带直接规则数角标（2）
+    const rulesNav = screen.getByRole("button", {
+      name: /feeds\.edit_section_rules/,
+    });
+    expect(rulesNav.textContent).toContain("2");
+
+    goToRulesSection();
+
+    // 直接规则：列表 + 摘要 + 命中 + 最近命中/停用
+    expect(screen.getByText("只看评测")).toBeTruthy();
+    expect(screen.getByText("跳过快讯")).toBeTruthy();
+    expect(screen.queryByText("视图规则")).toBeNull();
+    expect(screen.queryByText("别人的规则")).toBeNull();
+    expect(screen.queryByText("无关规则")).toBeNull();
+    expect(screen.getAllByText("automation.hits")).toHaveLength(2);
+    expect(screen.getByText("automation.last_matched")).toBeTruthy();
+    expect(screen.getByText("automation.never_matched")).toBeTruthy();
+    expect(screen.getByText("feeds.edit_rules_disabled")).toBeTruthy();
+    expect(screen.getAllByText(/automation.op_contains/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("automation.action_mute").length).toBeGreaterThan(0);
+
+    // 继承规则卡：默认展开，文件夹范围（祖先链命中）+ 全部订阅；不显示开关
+    expect(screen.getByText("feeds.edit_rules_inherited")).toBeTruthy();
+    expect(screen.getByText("过滤广告与推广")).toBeTruthy();
+    expect(screen.getByText("全局规则")).toBeTruthy();
+    expect(screen.getByText("feeds.edit_rules_scope_folder")).toBeTruthy();
+    expect(screen.getByText("feeds.edit_rules_scope_all")).toBeTruthy();
+    expect(screen.getAllByRole("switch")).toHaveLength(2);
+    expect(screen.getByText("feeds.edit_rules_live_hint")).toBeTruthy();
+
+    // 新建规则：复用 openFilterEditorForFeed（带 mergeNote）
+    fireEvent.click(screen.getByRole("button", { name: "feeds.edit_rules_new" }));
+    expect(mockOpenFilterEditorForFeed).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "feed-1", folderId: "folder-1" }),
+      mockRules.current,
+      "automation.rule_merged_note",
+    );
+
+    // 点规则名 / 铅笔：打开同一规则抽屉
+    fireEvent.click(screen.getByText("只看评测"));
+    expect(mockOpenEditRule).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "rule-1" }),
+    );
+    mockOpenEditRule.mockClear();
+    const editButtons = screen.getAllByRole("button", {
+      name: "automation.edit",
+    });
+    expect(editButtons.length).toBeGreaterThanOrEqual(3);
+    fireEvent.click(editButtons[1]!);
+    expect(mockOpenEditRule).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "rule-2" }),
+    );
+  });
+
+  it("规则行内开关提交与 AutomationSettings 等价的完整 payload（含 scopeIds/contentTypes/icon）", async () => {
+    const rule = buildRule({
+      id: "rule-1",
+      name: "只看评测",
+      position: 3,
+      scopeIds: ["feed-1", "feed-2"],
+      contentTypes: ["article", "video"],
+      icon: "builtin:star",
+    });
+    mockRules.current = [rule];
+
+    render(
+      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
+    );
+
+    goToRulesSection();
+    const switches = screen.getAllByRole("switch");
+    expect(switches).toHaveLength(1);
+    await act(async () => {
+      fireEvent.click(switches[0]!);
+    });
+
+    await waitFor(() => {
+      expect(mockUpdateFilter).toHaveBeenCalledWith({
+        id: "rule-1",
+        payload: {
+          name: "只看评测",
+          enabled: false,
+          position: 3,
+          kind: "rule",
+          scopeType: "feed",
+          scopeId: "feed-1",
+          scopeIds: ["feed-1", "feed-2"],
+          contentTypes: ["article", "video"],
+          icon: "builtin:star",
+          conditions: rule.conditions,
+          actions: rule.actions,
+        },
+      });
+    });
+  });
+
+  it("规则开关 mutation pending 时禁用并拦下重复点击", () => {
+    mockRules.current = [buildRule()];
+    mockFilterPending.current = true;
+
+    render(
+      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
+    );
+
+    goToRulesSection();
+    const toggle = screen.getByRole("switch");
+    fireEvent.click(toggle);
+    expect(mockUpdateFilter).not.toHaveBeenCalled();
+  });
+
+  it("无直接规则时显示空状态并引导新建", () => {
+    mockRules.current = [];
+
+    render(
+      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
+    );
+
+    goToSection("feeds.edit_section_rules");
+    expect(screen.getByText("automation.empty")).toBeTruthy();
+    expect(screen.getByText("feeds.edit_rules_empty")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "feeds.edit_rules_new" })).toBeTruthy();
+    expect(screen.queryByText("feeds.edit_rules_inherited")).toBeNull();
+    // 0 条规则时导航不显示角标
+    expect(
+      screen.getByRole("button", { name: "feeds.edit_section_rules" }).textContent,
+    ).toBe("feeds.edit_section_rules");
+  });
+
+  it("继承规则卡可折叠/展开", () => {
+    mockRules.current = [
+      buildRule({ id: "rule-all", name: "全局规则", scopeType: "all", scopeId: undefined }),
+    ];
+
+    render(
+      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
+    );
+
+    goToRulesSection();
+    const header = screen.getByRole("button", {
+      name: /feeds\.edit_rules_inherited/,
+    });
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("全局规则")).toBeTruthy();
+
+    fireEvent.click(header);
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("全局规则")).toBeNull();
+
+    fireEvent.click(header);
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("全局规则")).toBeTruthy();
+  });
+
+  it("规则抽屉打开时：外部点击与 Esc 都不关闭编辑订阅弹窗（保留 alertdialog 判断）", () => {
+    mockFilterEditorState.open = true;
+
+    render(
+      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
+    );
+
+    const outsideEvent = { preventDefault: vi.fn() };
+    mockDialogHandlers.onInteractOutside?.(outsideEvent);
+    expect(outsideEvent.preventDefault).toHaveBeenCalledTimes(1);
+
+    const escapeEvent = { preventDefault: vi.fn() } as unknown as KeyboardEvent;
+    mockDialogHandlers.onEscapeKeyDown?.(escapeEvent);
+    expect(escapeEvent.preventDefault).toHaveBeenCalledTimes(1);
+  });
+
+  it("规则抽屉未打开时：外部点击/普通 Esc 正常关闭；有 alertdialog 时 Esc 仍被拦住", () => {
+    mockFilterEditorState.open = false;
+
+    render(
+      <EditFeedDialog feed={buildFeed()} open onOpenChange={mockOnOpenChange} />,
+    );
+
+    const outsideEvent = { preventDefault: vi.fn() };
+    mockDialogHandlers.onInteractOutside?.(outsideEvent);
+    expect(outsideEvent.preventDefault).not.toHaveBeenCalled();
+
+    const escEvent = { preventDefault: vi.fn() } as unknown as KeyboardEvent;
+    mockDialogHandlers.onEscapeKeyDown?.(escEvent);
+    expect(escEvent.preventDefault).not.toHaveBeenCalled();
+
+    const alertDialog = document.createElement("div");
+    alertDialog.setAttribute("role", "alertdialog");
+    document.body.appendChild(alertDialog);
+    try {
+      const escWithAlert = { preventDefault: vi.fn() } as unknown as KeyboardEvent;
+      mockDialogHandlers.onEscapeKeyDown?.(escWithAlert);
+      expect(escWithAlert.preventDefault).toHaveBeenCalledTimes(1);
+    } finally {
+      alertDialog.remove();
+    }
+  });
+
+  it("移动端：2×2 统计白卡、5 个分段 tab 等宽且规则带 10px 小角标", () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      writable: true,
+      configurable: true,
+      value: 390,
+    });
+    mockStats.current = {
+      latestEntryAt: null,
+      entriesPerDay: 12.4,
+      weeklyCounts: [1, 2, 3, 4],
+    };
+    mockUnread.current = { counts: { "feed-1": 27 } };
+    mockRules.current = [buildRule(), buildRule({ id: "rule-2", name: "第二条", position: 2 })];
+    try {
+      render(
+        <EditFeedDialog
+          feed={buildFeed()}
+          open
+          onOpenChange={mockOnOpenChange}
+        />,
+      );
+
+      expect(screen.getByTestId("feed-stats-mobile")).toBeTruthy();
+      expect(screen.queryByTestId("feed-stats-desktop")).toBeNull();
+
+      const tabs = screen.getAllByRole("tab");
+      expect(tabs).toHaveLength(5);
+      expect(tabs[1]?.textContent).toContain("feeds.edit_section_rules");
+      expect(tabs[1]?.textContent).toContain("2");
+
+      fireEvent.click(tabs[1]!);
+      expect(screen.getByText("只看评测")).toBeTruthy();
+      expect(screen.getByText("feeds.edit_rules_live_hint")).toBeTruthy();
     } finally {
       Object.defineProperty(window, "innerWidth", {
         writable: true,

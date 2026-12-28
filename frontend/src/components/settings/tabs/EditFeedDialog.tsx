@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type ReactNode } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -6,9 +6,26 @@ import {
   DialogContent,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Button } from "@heroui/react";
 import { useUpdateFeed, useUpdateFeedAI } from "@/hooks/useFeeds";
+import { useFolders } from "@/hooks/useFolders";
+import { useFeedStats } from "@/hooks/useFeedStats";
+import { useFilters, useFilterMutations } from "@/hooks/useFilters";
+import { useUnreadCounts } from "@/hooks/useEntries";
+import {
+  openFilterEditorForFeed,
+  useFilterEditorStore,
+} from "@/stores/filter-editor-store";
 import { copyToClipboard } from "@/stores/toast-store";
 import { useUpdateFeedProxy, useProxySources } from "@/hooks/useProxySources";
+import { Select } from "@/components/ui/select";
+import { formatRelativeTime } from "@/lib/date-utils";
+import {
+  describeActions,
+  describeConditions,
+  type FilterRule,
+  type FilterWritePayload,
+} from "@/types/filters";
 import { TriStateControl } from "@/components/ui/tri-state-control";
 import { HeroSwitch } from "@/components/ui/hero-switch";
 import { FeedAvatar } from "@/components/ui/feed-avatar";
@@ -16,7 +33,19 @@ import { ProxyEffectiveLine } from "@/components/settings/ProxyEffectiveLine";
 import { MCPSubscriptionWizard } from "@/components/settings/tabs/MCPSubscriptionWizard";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { cn } from "@/lib/utils";
-import { BookOpen, Copy, Globe, Pencil, Settings, Sparkles, X } from "lucide-react";
+import {
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Globe,
+  ListFilter,
+  Pencil,
+  Plus,
+  Settings,
+  Sparkles,
+  X,
+} from "lucide-react";
 import type { Feed, ProxyEffective, ProxyMode } from "@/types/api";
 import {
   ApiError,
@@ -57,12 +86,19 @@ function feedDomain(feed: Feed | null): string | null {
   return null;
 }
 
-type EditSection = "general" | "ai" | "reading" | "network";
+type EditSection = "general" | "rules" | "ai" | "reading" | "network";
 
-const SECTION_ORDER: EditSection[] = ["general", "ai", "reading", "network"];
+const SECTION_ORDER: EditSection[] = [
+  "general",
+  "rules",
+  "ai",
+  "reading",
+  "network",
+];
 
 const SECTION_ICONS: Record<EditSection, typeof Settings> = {
   general: Settings,
+  rules: ListFilter,
   ai: Sparkles,
   reading: BookOpen,
   network: Globe,
@@ -70,10 +106,35 @@ const SECTION_ICONS: Record<EditSection, typeof Settings> = {
 
 const SECTION_LABEL_KEYS: Record<EditSection, string> = {
   general: "feeds.edit_section_general",
+  rules: "feeds.edit_section_rules",
   ai: "feeds.edit_section_ai",
   reading: "feeds.edit_section_reading",
   network: "feeds.edit_section_network",
 };
+
+/**
+ * 行内启停规则时提交的完整 payload —— 与 AutomationSettings.tsx 的 toWritePayload 等价。
+ * 必须回填 scopeIds / contentTypes / icon 等可选字段：后端 Update 会覆盖写，
+ * 少带任何一项都会把原规则的多选范围或视图属性清掉。
+ */
+function toFilterWritePayload(
+  rule: FilterRule,
+  position: number,
+): FilterWritePayload {
+  return {
+    name: rule.name,
+    enabled: rule.enabled,
+    position,
+    kind: rule.kind === "view" ? "view" : "rule",
+    scopeType: rule.scopeType,
+    scopeId: rule.scopeId,
+    scopeIds: rule.scopeIds,
+    contentTypes: rule.contentTypes,
+    icon: rule.icon,
+    conditions: rule.conditions ?? [],
+    actions: rule.actions ?? {},
+  };
+}
 
 /** 卡片容器（纸白底 + 发丝边 + 14px 圆角 + 柔影），对齐设计稿 docs/design/edit-feed。 */
 const cardClass =
@@ -110,7 +171,10 @@ export function EditFeedDialog({
   const isMobile = useIsMobile();
   const [section, setSection] = useState<EditSection>("general");
   const [title, setTitle] = useState("");
+  const [folderId, setFolderId] = useState("");
   const [summaryPromptReminder, setSummaryPromptReminder] = useState("");
+  // 继承规则卡默认展开；切换订阅时复位
+  const [inheritedRulesOpen, setInheritedRulesOpen] = useState(true);
   const [url, setUrl] = useState("");
   // 地址默认只读展示，点「修改」后才可编辑（并显示下方说明）
   const [urlEditing, setUrlEditing] = useState(false);
@@ -135,6 +199,16 @@ export function EditFeedDialog({
   const updateFeedAI = useUpdateFeedAI();
   const updateFeedProxy = useUpdateFeedProxy();
   const queryClient = useQueryClient();
+  const { data: foldersData } = useFolders();
+  const folders = useMemo(() => foldersData ?? [], [foldersData]);
+  const { data: unreadCounts } = useUnreadCounts();
+  const { data: stats } = useFeedStats(feed?.id, open);
+  const { data: filtersData, isLoading: rulesLoading } = useFilters();
+  const allRules = useMemo(() => filtersData ?? [], [filtersData]);
+  const { update: updateFilter } = useFilterMutations();
+  const openEditRule = useFilterEditorStore((state) => state.openEdit);
+  // 规则抽屉 portal 到 body，是 Radix 弹窗的兄弟节点：抽屉开着时点它/按 Esc 不能把编辑订阅弹窗关掉
+  const childOverlayOpen = useFilterEditorStore((state) => state.open);
   // 16-14：MCP 订阅的取数配置走向导编辑模式（AI 栏不另起入口）
   const [mcpWizardOpen, setMcpWizardOpen] = useState(false);
   const isMCPFeed = feed?.sourceType === "mcp";
@@ -147,6 +221,8 @@ export function EditFeedDialog({
     if (feed) {
       setSection("general");
       setTitle(feed.title);
+      setFolderId(feed.folderId ?? "");
+      setInheritedRulesOpen(true);
       setSummaryPromptReminder(feed.summaryPromptReminder ?? "");
       setUrl(feed.url);
       setUrlEditing(false);
@@ -162,6 +238,93 @@ export function EditFeedDialog({
     }
   }, [feed]);
 
+  // 文件夹下拉只列与当前订阅同内容类型的文件夹；空串 = 无文件夹
+  const folderOptions = useMemo(
+    () => [
+      { value: "", label: t("feeds.no_folder") },
+      ...folders
+        .filter((folder) => folder.type === feed?.type)
+        .map((folder) => ({ value: folder.id, label: folder.name })),
+    ],
+    [folders, feed?.type, t],
+  );
+
+  const folderById = useMemo(() => {
+    const map = new Map<string, (typeof folders)[number]>();
+    for (const folder of folders) map.set(folder.id, folder);
+    return map;
+  }, [folders]);
+
+  // 当前订阅所在文件夹 + 祖先链（继承规则按这条链判断文件夹范围是否命中）
+  const ancestorFolderIds = useMemo(() => {
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    let current = feed?.folderId;
+    while (current && !seen.has(current)) {
+      seen.add(current);
+      ids.push(current);
+      current = folderById.get(current)?.parentId;
+    }
+    return ids;
+  }, [feed?.folderId, folderById]);
+
+  // 直接规则 = 规则（非视图）且范围 = 订阅、命中当前订阅（scopeId 或 scopeIds）
+  const directRules = useMemo(() => {
+    if (!feed) return [];
+    return allRules
+      .filter(
+        (rule) =>
+          (rule.kind ?? "rule") !== "view" &&
+          rule.scopeType === "feed" &&
+          (rule.scopeId === feed.id ||
+            (rule.scopeIds ?? []).includes(feed.id)),
+      )
+      .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+  }, [allRules, feed]);
+
+  // 继承规则 = 规则（非视图）且范围 = 全部订阅，或文件夹范围命中当前订阅的文件夹/祖先链
+  const inheritedRules = useMemo(() => {
+    if (!feed) return [];
+    const list: { rule: FilterRule; folderId?: string }[] = [];
+    const sorted = [...allRules].sort(
+      (a, b) => a.position - b.position || a.id.localeCompare(b.id),
+    );
+    for (const rule of sorted) {
+      if ((rule.kind ?? "rule") === "view") continue;
+      if (rule.scopeType === "all") {
+        list.push({ rule });
+        continue;
+      }
+      if (rule.scopeType !== "folder") continue;
+      const scopeFolderIds = [rule.scopeId, ...(rule.scopeIds ?? [])].filter(
+        (id): id is string => Boolean(id),
+      );
+      const matched = scopeFolderIds.find((id) =>
+        ancestorFolderIds.includes(id),
+      );
+      if (matched) list.push({ rule, folderId: matched });
+    }
+    return list;
+  }, [allRules, feed, ancestorFolderIds]);
+
+  const handleNewRule = () => {
+    if (!feed) return;
+    openFilterEditorForFeed(feed, allRules, t("automation.rule_merged_note"));
+  };
+
+  const handleToggleRule = async (rule: FilterRule, enabled: boolean) => {
+    if (updateFilter.isPending) return;
+    setError(null);
+    try {
+      await updateFilter.mutateAsync({
+        id: rule.id,
+        payload: { ...toFilterWritePayload(rule, rule.position), enabled },
+      });
+    } catch {
+      setError(t("feeds.update_failed"));
+    }
+  };
+
   // 没保存过就以一览里的生效结果为准（保存后由 PATCH 的回显覆盖它）
   const shownEffective =
     effective ??
@@ -175,6 +338,23 @@ export function EditFeedDialog({
   const displayTitle = title.trim() || feed?.title || "";
   const domain = feedDomain(feed);
   const isConflict = Boolean(mergePreview?.target);
+
+  // 与 SettingsModal 同一套子浮层守卫：规则抽屉开着时，点抽屉/按 Esc 不能关掉编辑订阅弹窗
+  const guardOutsideDismiss = useCallback(
+    (event: { preventDefault: () => void }) => {
+      if (childOverlayOpen) event.preventDefault();
+    },
+    [childOverlayOpen],
+  );
+  const guardEscape = useCallback(
+    (event: KeyboardEvent) => {
+      const hasAlertDialog =
+        typeof document !== "undefined" &&
+        document.querySelector('[role="alertdialog"]') !== null;
+      if (childOverlayOpen || hasAlertDialog) event.preventDefault();
+    },
+    [childOverlayOpen],
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -230,7 +410,9 @@ export function EditFeedDialog({
       await updateFeed.mutateAsync({
         id: feed.id,
         title: title.trim(),
-        folderId: feed.folderId,
+        // 后端 PUT /feeds/:id 把「不带 folderId」当作清空文件夹（folderId=nil 会落库 NULL），
+        // 所以空格子传 undefined（JSON 省略该键）即可把已有文件夹移回「无文件夹」。
+        folderId: folderId || undefined,
         summaryPromptReminder,
       });
       await updateFeedAI.mutateAsync({
@@ -259,6 +441,9 @@ export function EditFeedDialog({
         void queryClient.invalidateQueries({ queryKey: ["entries"] });
         void queryClient.invalidateQueries({ queryKey: ["unreadCounts"] });
       }
+      void queryClient.invalidateQueries({
+        queryKey: ["feed-stats", feed.id],
+      });
       onOpenChange(false);
     } catch {
       setError(t("feeds.update_failed"));
@@ -283,6 +468,7 @@ export function EditFeedDialog({
       void queryClient.invalidateQueries({ queryKey: ["feeds"] });
       void queryClient.invalidateQueries({ queryKey: ["entries"] });
       void queryClient.invalidateQueries({ queryKey: ["unreadCounts"] });
+      void queryClient.invalidateQueries({ queryKey: ["feed-stats"] });
       setMergePreview(null);
       onOpenChange(false);
     } catch {
@@ -314,27 +500,155 @@ export function EditFeedDialog({
     </div>
   ) : null;
 
+  // 顶部统计条（常规分区最上方；其余分区不显示）
+  const latestText = stats
+    ? stats.latestEntryAt
+      ? formatRelativeTime(stats.latestEntryAt, t)
+      : t("feeds.edit_stats_no_data")
+    : t("feeds.edit_stats_no_data");
+  const perDayText = stats
+    ? stats.entriesPerDay.toFixed(1)
+    : t("feeds.edit_stats_no_data");
+  const unreadText = unreadCounts
+    ? t("feeds.edit_stats_unread_count", {
+        count: unreadCounts.counts[feed?.id ?? ""] ?? 0,
+      })
+    : t("feeds.edit_stats_no_data");
+  const maxWeekly = stats ? Math.max(...stats.weeklyCounts) : 0;
+  const weeklyBars = [0, 1, 2, 3].map((index) => {
+    const count = stats ? stats.weeklyCounts[index] : null;
+    const height =
+      stats && maxWeekly > 0 && count
+        ? Math.max(2, Math.round((count / maxWeekly) * 22))
+        : 2;
+    const title = !stats
+      ? t("feeds.edit_stats_weekly")
+      : index === 3
+        ? t("feeds.edit_stats_this_week", { count: count ?? 0 })
+        : t("feeds.edit_stats_week_ago", {
+            weeks: 4 - index,
+            count: count ?? 0,
+          });
+    return { index, height, title };
+  });
+  const weeklyAriaLabel = stats
+    ? t("feeds.edit_stats_weekly_aria", {
+        counts: stats.weeklyCounts.join(" / "),
+      })
+    : t("feeds.edit_stats_weekly");
+
+  const statsBars = (
+    <div
+      role="img"
+      aria-label={weeklyAriaLabel}
+      className="flex h-[22px] items-end gap-[3px]"
+    >
+      {weeklyBars.map((bar) => (
+        <span
+          key={bar.index}
+          title={bar.title}
+          style={{ height: `${bar.height}px` }}
+          className={cn(
+            "w-[10px] rounded-[2px]",
+            !stats
+              ? "bg-foreground/25"
+              : bar.index === 3
+                ? "bg-foreground"
+                : "bg-foreground/55",
+          )}
+        />
+      ))}
+    </div>
+  );
+
+  const statsCell = (
+    label: string,
+    value: ReactNode,
+    options?: { dot?: boolean },
+  ) => (
+    <div className="min-w-0">
+      <div className="flex items-center gap-1.5 text-[11.5px] leading-4 text-muted-foreground">
+        {options?.dot && (
+          <span
+            className="size-1.5 shrink-0 rounded-full bg-success"
+            aria-hidden="true"
+          />
+        )}
+        <span className="truncate">{label}</span>
+      </div>
+      <div className="mt-1 text-[14px] font-semibold leading-5 tabular-nums text-foreground">
+        {value}
+      </div>
+    </div>
+  );
+
+  const statsItems = {
+    latest: statsCell(t("feeds.edit_stats_latest"), latestText, { dot: true }),
+    perDay: statsCell(t("feeds.edit_stats_per_day"), perDayText),
+    unread: statsCell(t("feeds.edit_stats_unread"), unreadText),
+    weekly: statsCell(t("feeds.edit_stats_weekly"), statsBars),
+  };
+
+  // 桌面：四列无卡片底、列间 1px 发丝线；移动：2×2 白卡
+  const desktopStatsBar = (
+    <div
+      data-testid="feed-stats-desktop"
+      className="grid grid-cols-4 divide-x divide-border/60"
+    >
+      <div className="min-w-0 pr-3.5">{statsItems.latest}</div>
+      <div className="min-w-0 px-3.5">{statsItems.perDay}</div>
+      <div className="min-w-0 px-3.5">{statsItems.unread}</div>
+      <div className="min-w-0 pl-3.5">{statsItems.weekly}</div>
+    </div>
+  );
+
+  const mobileStatsCard = (
+    <div
+      data-testid="feed-stats-mobile"
+      className={cn(cardClass, "grid grid-cols-2 gap-x-4 gap-y-3.5 p-3.5")}
+    >
+      {statsItems.latest}
+      {statsItems.perDay}
+      {statsItems.unread}
+      {statsItems.weekly}
+    </div>
+  );
+
   // 常规分区
   const generalPane = (
     <div className="flex flex-col gap-3 md:gap-3.5">
+      {isMobile ? mobileStatsCard : desktopStatsBar}
       <section className={cn(cardClass, "p-3.5 md:p-4")}>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="feed-title-input" className={fieldLabelClass}>
-            {t("feeds.feed_title")}
-          </label>
-          <input
-            id="feed-title-input"
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder={feed?.title}
-            className={fieldClass}
-            autoFocus
-          />
-          {/* 52-3：清空名称 = 存成默认名称（后端重抓取该源的 feed 标题） */}
-          {isResetToDefault && (
-            <p className={hintClass}>{t("feeds.title_reset_hint")}</p>
-          )}
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="feed-title-input" className={fieldLabelClass}>
+              {t("feeds.feed_title")}
+            </label>
+            <input
+              id="feed-title-input"
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder={feed?.title}
+              className={fieldClass}
+              autoFocus
+            />
+            {/* 52-3：清空名称 = 存成默认名称（后端重抓取该源的 feed 标题） */}
+            {isResetToDefault && (
+              <p className={hintClass}>{t("feeds.title_reset_hint")}</p>
+            )}
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <span className={fieldLabelClass}>
+              {t("feeds.edit_folder_label")}
+            </span>
+            <Select
+              ariaLabel={t("feeds.edit_folder_label")}
+              value={folderId}
+              onChange={setFolderId}
+              options={folderOptions}
+            />
+          </div>
         </div>
         <div className="mt-3.5 flex flex-col gap-1.5">
           <label htmlFor="feed-url-input" className={fieldLabelClass}>
@@ -451,6 +765,190 @@ export function EditFeedDialog({
           </div>
         </section>
       )}
+    </div>
+  );
+
+  // 规则分区（直接规则启停/编辑 + 继承规则只读折叠；规则即时生效，不走右下角保存）
+  const rulesPane = (
+    <div className="flex flex-col gap-3 md:gap-3.5">
+      <section className={cn(cardClass, "px-3.5 py-2.5 md:px-4 md:py-3")}>
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-xs font-semibold tracking-[0.03em] text-muted-foreground">
+            {t("feeds.edit_rules_title")}
+          </h3>
+          <Button
+            size="sm"
+            variant="ghost"
+            onPress={handleNewRule}
+            className="h-7 shrink-0 gap-1 rounded-lg px-2 text-xs font-medium"
+          >
+            <Plus className="size-3.5" aria-hidden="true" />
+            {t("feeds.edit_rules_new")}
+          </Button>
+        </div>
+        {rulesLoading ? (
+          <div className="py-3 text-center text-xs text-muted-foreground">
+            …
+          </div>
+        ) : directRules.length === 0 ? (
+          <div className="py-3 text-center text-xs text-muted-foreground">
+            <div>{t("automation.empty")}</div>
+            <div className="mt-1">{t("feeds.edit_rules_empty")}</div>
+          </div>
+        ) : (
+          <ul className="mt-1 divide-y divide-border/50">
+            {directRules.map((rule) => (
+              <li
+                key={rule.id}
+                className={cn(
+                  "flex items-start gap-2.5 py-2.5",
+                  !rule.enabled && "opacity-60",
+                )}
+              >
+                <div className="pt-0.5">
+                  <HeroSwitch
+                    isSelected={rule.enabled}
+                    isDisabled={updateFilter.isPending}
+                    onChange={(next) => void handleToggleRule(rule, next)}
+                    aria-label={t("feeds.edit_rules_toggle_aria", {
+                      name: rule.name,
+                    })}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openEditRule(rule)}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <span className="block truncate text-sm font-medium text-foreground hover:underline">
+                    {rule.name}
+                  </span>
+                  <span className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                    <span className="max-w-full truncate font-mono">
+                      {describeConditions(rule.conditions ?? [], t)}
+                    </span>
+                    <span className="shrink-0 text-border">→</span>
+                    <span className="min-w-0 truncate">
+                      {describeActions(rule.actions ?? {}, t)}
+                    </span>
+                  </span>
+                  <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
+                    {!rule.enabled && (
+                      <span className="shrink-0 text-[11px] font-medium">
+                        {t("feeds.edit_rules_disabled")}
+                      </span>
+                    )}
+                    <span>
+                      {rule.lastMatchedAt
+                        ? t("automation.last_matched", {
+                            time: formatRelativeTime(rule.lastMatchedAt, t),
+                          })
+                        : t("automation.never_matched")}
+                    </span>
+                  </span>
+                </button>
+                <div className="flex shrink-0 items-center gap-1">
+                  <span className="text-[11px] tabular-nums text-muted-foreground">
+                    {t("automation.hits", { count: rule.matchCount })}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openEditRule(rule)}
+                    aria-label={t("automation.edit")}
+                    title={t("automation.edit")}
+                    className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                  >
+                    <Pencil className="size-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      {inheritedRules.length > 0 && (
+        <section className={cardClass}>
+          <button
+            type="button"
+            aria-expanded={inheritedRulesOpen}
+            onClick={() => setInheritedRulesOpen((value) => !value)}
+            className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left md:px-4"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate text-xs font-semibold tracking-[0.03em] text-muted-foreground">
+                {t("feeds.edit_rules_inherited")}
+              </span>
+              <span className="shrink-0 rounded-[4px] border border-border/60 bg-secondary/40 px-1.5 py-px text-[11px] font-medium leading-4 tabular-nums text-muted-foreground">
+                {inheritedRules.length}
+              </span>
+            </span>
+            {inheritedRulesOpen ? (
+              <ChevronUp
+                className="size-4 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+            ) : (
+              <ChevronDown
+                className="size-4 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+            )}
+          </button>
+          {inheritedRulesOpen && (
+            <ul className="divide-y divide-border/50 border-t border-border/50">
+              {inheritedRules.map(({ rule, folderId: scopeFolderId }) => (
+                <li
+                  key={rule.id}
+                  className="flex items-start gap-2 px-3.5 py-2.5 md:px-4"
+                >
+                  <button
+                    type="button"
+                    onClick={() => openEditRule(rule)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="shrink-0 rounded-[4px] border border-border/60 bg-secondary/40 px-1.5 py-px text-[11px] font-medium leading-4 text-muted-foreground">
+                        {rule.scopeType === "all"
+                          ? t("feeds.edit_rules_scope_all")
+                          : t("feeds.edit_rules_scope_folder", {
+                              name:
+                                folderById.get(scopeFolderId ?? "")?.name ??
+                                scopeFolderId ??
+                                "",
+                            })}
+                      </span>
+                      <span className="min-w-0 truncate text-sm font-medium text-foreground hover:underline">
+                        {rule.name}
+                      </span>
+                    </span>
+                    <span className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                      <span className="max-w-full truncate font-mono">
+                        {describeConditions(rule.conditions ?? [], t)}
+                      </span>
+                      <span className="shrink-0 text-border">→</span>
+                      <span className="min-w-0 truncate">
+                        {describeActions(rule.actions ?? {}, t)}
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openEditRule(rule)}
+                    aria-label={t("automation.edit")}
+                    title={t("automation.edit")}
+                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                  >
+                    <Pencil className="size-3.5" aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+      <p className="px-0.5 text-[11.5px] leading-relaxed text-muted-foreground">
+        {t("feeds.edit_rules_live_hint")}
+      </p>
     </div>
   );
 
@@ -609,11 +1107,13 @@ export function EditFeedDialog({
     ? conflictPane
     : section === "general"
       ? generalPane
-      : section === "ai"
-        ? aiPane
-        : section === "reading"
-          ? readingPane
-          : networkPane;
+      : section === "rules"
+        ? rulesPane
+        : section === "ai"
+          ? aiPane
+          : section === "reading"
+            ? readingPane
+            : networkPane;
 
   const sectionLabel = t(SECTION_LABEL_KEYS[section]);
 
@@ -769,15 +1269,26 @@ export function EditFeedDialog({
               disabled={isConflict}
               onClick={() => setSection(id)}
               className={cn(
-                "flex h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg text-[13px] transition-colors",
+                "flex h-8 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 text-[12.5px] transition-colors",
                 "disabled:cursor-not-allowed disabled:opacity-60",
                 active
                   ? "bg-card font-semibold text-foreground shadow-nf-sm ring-1 ring-border/40"
                   : "text-muted-foreground",
               )}
             >
-              <Icon className="size-[14px]" aria-hidden="true" strokeWidth={1.7} />
-              <span>{t(SECTION_LABEL_KEYS[id])}</span>
+              <Icon
+                className="size-[14px] shrink-0"
+                aria-hidden="true"
+                strokeWidth={1.7}
+              />
+              <span className="min-w-0 truncate">
+                {t(SECTION_LABEL_KEYS[id])}
+              </span>
+              {id === "rules" && directRules.length > 0 && (
+                <span className="shrink-0 rounded-[4px] bg-secondary/80 px-1 text-[10px] font-medium leading-[14px] tabular-nums text-muted-foreground">
+                  {directRules.length}
+                </span>
+              )}
             </button>
           );
         })}
@@ -827,6 +1338,11 @@ export function EditFeedDialog({
                   strokeWidth={1.7}
                 />
                 <span className="truncate">{t(SECTION_LABEL_KEYS[id])}</span>
+                {id === "rules" && directRules.length > 0 && (
+                  <span className="ml-auto shrink-0 rounded-[5px] bg-secondary/80 px-1.5 text-[11px] font-medium leading-4 tabular-nums text-muted-foreground">
+                    {directRules.length}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -855,6 +1371,8 @@ export function EditFeedDialog({
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
+          onInteractOutside={guardOutsideDismiss}
+          onEscapeKeyDown={guardEscape}
           className={cn(
             "p-0 gap-0 overflow-hidden",
             isMobile

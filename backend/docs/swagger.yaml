@@ -721,6 +721,24 @@ definitions:
       url:
         type: string
     type: object
+  internal_handler.feedStatsResponse:
+    properties:
+      entriesPerDay:
+        example: 12.4
+        type: number
+      latestEntryAt:
+        example: "2026-12-28T08:00:00Z"
+        type: string
+      weeklyCounts:
+        example:
+        - 12
+        - 16
+        - 20
+        - 24
+        items:
+          type: integer
+        type: array
+    type: object
   internal_handler.fetchSettingsResponse:
     properties:
       concurrency:
@@ -1151,6 +1169,15 @@ definitions:
       feedId:
         type: string
       folderId:
+        type: string
+      mutedOnly:
+        type: boolean
+      starredOnly:
+        type: boolean
+      viewId:
+        description: |-
+          保存筛选视图 / 已静音 / 星标视图的「全部标为已读」必须与列表同口径，
+          否则星标视图会把整个内容类型都标已读（审查 P1-1 / P2-5）。
         type: string
     type: object
   internal_handler.mcpFeedConfigReq:
@@ -6788,7 +6815,9 @@ paths:
         name: folderId
         type: integer
       - description: Filter by content type (article, picture, video, notification,
-          social, podcast)
+          social, podcast, recommended). recommended + starredOnly=true returns plain
+          starred entries across all content types (used by the starred view opened
+          from recommended).
         in: query
         name: contentType
         type: string
@@ -7196,7 +7225,9 @@ paths:
         in: query
         name: viewId
         type: integer
-      - description: Content type
+      - description: Content type (article, picture, video, notification, social,
+          podcast, recommended); recommended + starredOnly=true counts plain starred
+          entries across all content types
         in: query
         name: contentType
         type: string
@@ -7247,8 +7278,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: Mark all entries as read, optionally filtered by feed, folder,
-        or content type
+      description: Mark matching unread entries as read. Plain requests filter by
+        feed, folder or content type; starredOnly, mutedOnly or viewId mark only the
+        entries in that list scope (starred view includes muted starred entries; saved
+        filter views resolve through the same view conditions as the list).
       parameters:
       - description: Filter criteria
         in: body
@@ -7493,6 +7526,35 @@ paths:
           schema:
             $ref: '#/definitions/internal_handler.feedResponse'
       summary: Move a feed to a folder
+      tags:
+      - feeds
+  /feeds/{id}/stats:
+    get:
+      description: 'Entry stats for a feed: latest entry time, average entries per
+        day over the last 28 days, and weekly counts for the last 4 weeks (oldest
+        to newest).'
+      parameters:
+      - description: Feed ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_handler.feedStatsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_handler.errorResponse'
+      summary: Get feed stats
       tags:
       - feeds
   /feeds/{id}/type:
