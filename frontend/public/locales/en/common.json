@@ -1603,6 +1603,10 @@
     "mark_read_action_hint": "The right-click menu always offers the other action. Applies to all views.",
     "fetch_readable": "Fetch full text when missing",
     "expand_long": "Auto-expand long posts",
+    "recommend_media_layout": "Podcast / video cards",
+    "recommend_media_layout_hint": "Header layout for podcast and video cards in the recommended mixed stream. Default: avatar column on the left, source row and brief above the cover/thumbnail. Source row on right: avatar, source row, and brief all move to the right of the cover/thumbnail",
+    "recommend_media_layout_default": "Default",
+    "recommend_media_layout_right": "Source row on right",
     "read_decision": "Mark as read",
     "read_decision_hint": "Manual only: never auto-mark; Only when opened (default): mark when opened; Scrolled past: mark once it scrolls above the list; Seen: mark as soon as it enters the viewport",
     "read_decision_hint_media": "Manual only: never auto-mark; Only when opened: mark when opened; Scrolled past: mark once it scrolls above the list; Seen: mark as soon as it enters the viewport; When finished (default): mark after playback ends",
@@ -2337,6 +2341,7 @@
     "expand_short": "Expand",
     "expand": "Show full text",
     "collapse": "Collapse",
+    "collapse_full": "Show less",
     "resize_hint": "Drag to resize"
   },
   "error_boundary": {

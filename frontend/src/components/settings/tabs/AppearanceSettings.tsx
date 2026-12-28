@@ -512,6 +512,9 @@ export function AppearanceSettings() {
   const videoColumns = useUISettingKey("videoColumns");
   /* 视频视图布局形态：网格（多列缩略图墙） / 横向列表（每行一个） */
   const videoLayout = useUISettingKey("videoLayout");
+  /* 推荐视图播客 / 视频卡片头部排布：默认 false = 头像左列 + 顶行在封面/缩略图上方 */
+  const recommendMediaInlineHeader =
+    useUISettingKey("recommendMediaInlineHeader") === true;
   const { setArticlePaneFrame } = useUISettingActions();
   const hoverImageSize = useUISettingKey("hoverImageSize");
   const hoverMultiImageSetting = useUISettingKey(
@@ -1561,6 +1564,38 @@ export function AppearanceSettings() {
                       value: layout,
                       label: t(`appearance_view.video_layout_${layout}`),
                     }))}
+                  />
+                </SettingRow>
+              )}
+
+              {activeView === "recommended" && (
+                <SettingRow
+                  label={t("appearance_view.recommend_media_layout")}
+                  hint={t("appearance_view.recommend_media_layout_hint")}
+                >
+                  <SegmentedControl
+                    className="shrink-0"
+                    value={recommendMediaInlineHeader ? "right" : "default"}
+                    onValueChange={(value) =>
+                      setUISetting(
+                        "recommendMediaInlineHeader",
+                        value === "right",
+                      )
+                    }
+                    options={[
+                      {
+                        value: "default",
+                        label: t(
+                          "appearance_view.recommend_media_layout_default",
+                        ),
+                      },
+                      {
+                        value: "right",
+                        label: t(
+                          "appearance_view.recommend_media_layout_right",
+                        ),
+                      },
+                    ]}
                   />
                 </SettingRow>
               )}

@@ -665,6 +665,9 @@ export function EntryList({
   const recommendVideoLayout = normalizeVideoLayout(
     useUISettingKey("videoLayout"),
   );
+  /** 推荐视图播客/视频卡片头部排布（外观 → 视图 → 推荐）：默认 false = 不放在图片右侧 */
+  const recommendMediaInlineHeader =
+    useUISettingKey("recommendMediaInlineHeader") === true;
   /**
    * 进视口预载恒开（设置项已移除），并发固定为 5（见 useEntryPrefetch）：
    * 订阅配了阅读模式 / 摘要 / 翻译的条目一出现在列表视口内就后台跑，
@@ -2172,6 +2175,7 @@ export function EntryList({
           pictureMultiStack={recommendPictureMultiStack}
           pictureGallery={recommendPictureGallery}
           videoLayout={recommendVideoLayout}
+          mediaInlineHeader={recommendMediaInlineHeader}
           autoTranslate={autoTranslate}
           targetLanguage={targetLanguage}
           fetchReadable={fetchReadableEnabled}
