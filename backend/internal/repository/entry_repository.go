@@ -42,6 +42,8 @@ type EntryListFilter struct {
 	// OnlyQualityAutoScore 仅取 quality_auto_score=1（订阅级自动质量打分开启）的订阅条目。
 	// 用于「给最近 N 篇打分」时按已启用自动质量打分的订阅筛选；NULL（未设置/跟随全局）与 0 都天然排除。
 	OnlyQualityAutoScore bool
+	// PublishedBefore 只取发布时间（缺失时回落到 created_at）早于该时刻的条目。
+	PublishedBefore *time.Time
 }
 
 // ListContentTruncate 列表/搜索默认的 content 截断字符数：卡片只需要开头一点正文，全文细读走 GetByID。
@@ -459,6 +461,11 @@ func (r *entryRepository) List(ctx context.Context, filter EntryListFilter) ([]m
 		conditions = append(conditions, "e.folded = 0")
 	}
 
+	if filter.PublishedBefore != nil {
+		conditions = append(conditions, "COALESCE(e.published_at, e.created_at) < ?")
+		args = append(args, formatTime(*filter.PublishedBefore))
+	}
+
 	if len(conditions) > 0 {
 		query += " WHERE " + strings.Join(conditions, " AND ")
 	}
@@ -564,6 +571,10 @@ func (r *entryRepository) Count(ctx context.Context, filter EntryListFilter) (in
 		conditions = append(conditions, "e.folded = 1")
 	} else if !filter.IncludeFolded {
 		conditions = append(conditions, "e.folded = 0")
+	}
+	if filter.PublishedBefore != nil {
+		conditions = append(conditions, "COALESCE(e.published_at, e.created_at) < ?")
+		args = append(args, formatTime(*filter.PublishedBefore))
 	}
 	if len(conditions) > 0 {
 		query += " WHERE " + strings.Join(conditions, " AND ")
@@ -794,6 +805,10 @@ func (r *entryRepository) MarkAllAsReadScoped(ctx context.Context, filter EntryL
 	}
 	if !filter.IncludeFolded {
 		query += ` AND folded = 0`
+	}
+	if filter.PublishedBefore != nil {
+		query += ` AND COALESCE(published_at, created_at) < ?`
+		args = append(args, formatTime(*filter.PublishedBefore))
 	}
 	_, err := r.db.ExecContext(ctx, query, args...)
 	return err
