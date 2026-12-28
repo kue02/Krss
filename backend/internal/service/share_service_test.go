@@ -39,15 +39,15 @@ func (s *stubRecommend) CountRecommendedFolded(_ context.Context) (int, error) {
 }
 
 type shareSvcFixture struct {
-	svc        service.ShareService
-	shareRepo  repository.ShareLinkRepository
-	folderID   int64
-	feedA      int64
-	feedB      int64
-	feedC      int64
-	viewID     int64
-	ruleID     int64
-	recommend  *stubRecommend
+	svc       service.ShareService
+	shareRepo repository.ShareLinkRepository
+	folderID  int64
+	feedA     int64
+	feedB     int64
+	feedC     int64
+	viewID    int64
+	ruleID    int64
+	recommend *stubRecommend
 }
 
 func newShareSvc(t *testing.T) shareSvcFixture {
@@ -262,10 +262,10 @@ func TestShareService_RecommendedEntries(t *testing.T) {
 
 	// 替身返回一条来自 Feed A 的条目。
 	fx.recommend.entries = []model.Entry{{
-		ID:      1,
-		FeedID:  fx.feedA,
-		Title:   strPtr("Rec 1"),
-		URL:     strPtr("https://example.com/rec/1"),
+		ID:          1,
+		FeedID:      fx.feedA,
+		Title:       strPtr("Rec 1"),
+		URL:         strPtr("https://example.com/rec/1"),
 		PublishedAt: ptrTime(time.Now()),
 	}}
 
@@ -355,6 +355,29 @@ func TestShareService_FeedsPartialAndMissing(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "One、Two 等 4 个订阅", four.TargetName)
 
+	// 名称顺序跟随传入顺序，而不是数据库 id 顺序。
+	reordered, err := svc.Create(ctx, service.CreateShareInput{
+		TargetType: model.ShareTargetFeeds, FeedIDs: []int64{feed4, feed2, feed1, feed3},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "Four、Two 等 4 个订阅", reordered.TargetName)
+
+	// 部分订阅被删：公开取条目跳过缺失订阅，仅返回现存订阅的条目。
+	testutil.SeedEntry(t, db, model.Entry{
+		FeedID: feed1, Title: strPtr("Feed1 entry"), URL: strPtr("https://example.com/1/e1"),
+		PublishedAt: ptrTime(time.Now().Add(-time.Hour)),
+	})
+	_, err = shareRepo.Create(ctx, model.ShareLink{
+		Token: "token-feeds-partial", TargetType: model.ShareTargetFeeds, FeedIDs: []int64{feed1, 999999},
+	})
+	require.NoError(t, err)
+	partial, err := svc.Entries(ctx, "token-feeds-partial", 0)
+	require.NoError(t, err)
+	require.False(t, partial.Summary.TargetMissing)
+	require.Equal(t, "One", partial.Summary.TargetName)
+	require.Len(t, partial.Entries, 1)
+	require.Equal(t, "Feed1 entry", *partial.Entries[0].Entry.Title)
+
 	// 直接落库一条指向已删订阅的链接。
 	_, err = shareRepo.Create(ctx, model.ShareLink{
 		Token: "token-feeds-missing", TargetType: model.ShareTargetFeeds, FeedIDs: []int64{999999},
@@ -435,4 +458,3 @@ func TestShareService_TargetMissing(t *testing.T) {
 	_, err = fx.svc.Entries(ctx, "token-deleted-folder", 0)
 	require.ErrorIs(t, err, service.ErrShareTargetMissing)
 }
-

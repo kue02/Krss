@@ -192,6 +192,7 @@ export function SmartViewFolder({
             <Share2 className="size-4 shrink-0 text-muted-foreground" />
             {t("actions.share")}
           </ContextMenuItem>
+          <ContextMenuSeparator />
           <ContextMenuItem
             className="text-destructive focus:text-destructive"
             onClick={onDelete}

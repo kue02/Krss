@@ -166,6 +166,32 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     );
   });
 
+  it("创建：选智能文件夹后提交，payload 带 smart_folder 与 targetId", async () => {
+    mocks.listShareLinks.mockResolvedValue([]);
+    mocks.listFilters.mockResolvedValue([
+      { id: "4001", name: "精选视图", kind: "view" },
+    ]);
+    mocks.createShareLink.mockResolvedValue(
+      link({ targetType: "smart_folder", targetId: "4001", targetName: "精选视图" }),
+    );
+    render(<ShareLinksSection />);
+
+    await screen.findByText("data_control.share_links_empty");
+    fireEvent.click(screen.getByLabelText("data_control.share_links_target"));
+    fireEvent.click(await screen.findByRole("option", { name: /精选视图/ }));
+    fireEvent.click(screen.getByText("data_control.share_links_create"));
+
+    await waitFor(() =>
+      expect(mocks.createShareLink).toHaveBeenCalledWith(
+        expect.objectContaining({
+          targetType: "smart_folder",
+          targetId: "4001",
+          webEnabled: true,
+        }),
+      ),
+    );
+  });
+
   it("创建：选视图后提交，payload 带 targetKey", async () => {
     mocks.listShareLinks.mockResolvedValue([]);
     mocks.createShareLink.mockResolvedValue(

@@ -22,14 +22,14 @@ import (
 )
 
 type shareFixture struct {
-	e         *echo.Echo
-	svc       service.ShareService
-	shareRepo repository.ShareLinkRepository
-	token     string
+	e          *echo.Echo
+	svc        service.ShareService
+	shareRepo  repository.ShareLinkRepository
+	token      string
 	folderSeed int64
-	feedA     int64
-	feedB     int64
-	viewID    int64
+	feedA      int64
+	feedB      int64
+	viewID     int64
 }
 
 func setupShareFixture(t *testing.T, webEnabled bool) shareFixture {
@@ -329,6 +329,26 @@ func TestShareAPI_CreateFeedsShare(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
 	require.Equal(t, "feeds", created.TargetType)
 	require.Equal(t, []string{strconv.FormatInt(fx.feedA, 10), strconv.FormatInt(fx.feedB, 10)}, created.FeedIDs)
+
+	// 列表端点同样回传 targetKey / feedIds。
+	listRec := fx.doRequest(t, http.MethodGet, "/api/share-links")
+	require.Equal(t, http.StatusOK, listRec.Code)
+	var list []struct {
+		TargetType string   `json:"targetType"`
+		TargetKey  string   `json:"targetKey"`
+		FeedIDs    []string `json:"feedIds"`
+	}
+	require.NoError(t, json.Unmarshal(listRec.Body.Bytes(), &list))
+	var found bool
+	for _, item := range list {
+		if item.TargetType == "feeds" {
+			found = true
+			require.Equal(t, []string{strconv.FormatInt(fx.feedA, 10), strconv.FormatInt(fx.feedB, 10)}, item.FeedIDs)
+		} else {
+			require.NotNil(t, item.FeedIDs)
+		}
+	}
+	require.True(t, found)
 
 	// 数字数组同样接受。
 	bodyNum := `{"targetType":"feeds","feedIds":[` + strconv.FormatInt(fx.feedA, 10) + `]}`

@@ -1047,7 +1047,7 @@
     "share_links_kind_smart_folder": "Smart folder",
     "share_links_kind_folder": "Folder",
     "share_links_target": "Share target",
-    "share_links_target_placeholder": "Select a view or folder",
+    "share_links_target_placeholder": "Select a view, folder, or feed",
     "share_links_pick_feeds": "Select feeds",
     "share_links_selected_feeds": "{{count}} feeds selected",
     "share_links_search_feeds": "Search feeds",
@@ -1163,7 +1163,7 @@
     "share_links_expires_never": "Never expires",
     "share_links_expires_at": "Expires {{date}}",
     "share_links_loading": "Loading…",
-    "share_links_no_targets": "No views or folders to share yet. Create a saved view in Automation or a folder first."
+    "share_links_no_targets": "No views, folders, or feeds to share yet. Add a feed or create a folder/saved view first."
   },
   "user": {
     "profile": "Profile",

@@ -6,9 +6,11 @@ import {
   evictionOrder,
   filterCandidates,
   getOfflineCacheStats,
+  isOfflineListApiPath,
   ownerFingerprint,
   parsePublishedAt,
   pruneOfflineCache,
+  recordOfflineListResponse,
   runOfflineCache,
   selectTargets,
   withinRetention,
@@ -487,6 +489,44 @@ describe("列表 / 元数据响应纳入配额淘汰", () => {
     expect(caches.sizeOf("krss-offline-api-v1", "/api/feeds")).toBe(0);
     expect(caches.sizeOf("krss-offline-api-v1", "/api/unread-counts")).toBe(500);
     expect(await metaStore.keys()).not.toContain("list:/api/feeds");
+  });
+
+  it("生产回写路径登记的列表元数据驱动保留期淘汰，无需手工播种", async () => {
+    const entriesStore = memoryStore();
+    const metaStore = memoryStore();
+    const caches = seededCaches({
+      "krss-offline-api-v1": { "/api/feeds": 500 },
+      "proxied-images-cache": {},
+    });
+    await recordOfflineListResponse("/api/feeds", 500, {
+      metaStore,
+      now: () => NOW - 40 * day,
+    });
+    expect(await metaStore.get<{ url: string; cachedAt: number; size: number }>("list:/api/feeds")).toEqual({
+      url: "/api/feeds",
+      cachedAt: NOW - 40 * day,
+      size: 500,
+    });
+    await pruneOfflineCache({
+      entriesStore,
+      metaStore,
+      cacheStorage: caches,
+      now: () => NOW,
+      settings: { enabled: true, retentionDays: 30, maxEntries: 10, maxMB: 200 },
+    });
+    expect(caches.sizeOf("krss-offline-api-v1", "/api/feeds")).toBe(0);
+    expect(await metaStore.keys()).not.toContain("list:/api/feeds");
+  });
+
+  it("条目详情与非白名单路径不登记列表元数据", async () => {
+    const metaStore = memoryStore();
+    expect(isOfflineListApiPath("/api/entries/900001")).toBe(false);
+    expect(isOfflineListApiPath("/api/entries/900001?foo=1")).toBe(false);
+    expect(isOfflineListApiPath("/api/entries?unread=true")).toBe(true);
+    expect(isOfflineListApiPath("/api/filters/view-counts")).toBe(true);
+    await recordOfflineListResponse("/api/entries/900001", 100, { metaStore });
+    await recordOfflineListResponse("/api/auth/me", 100, { metaStore });
+    expect(await metaStore.keys()).toEqual([]);
   });
 
   it("clearOfflineCache 一并清空列表元数据", async () => {

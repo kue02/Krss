@@ -357,6 +357,45 @@ function isDetailUrl(rawUrl: string): boolean {
 
 // ---------- 列表响应元数据 ----------
 
+/** 纳入离线 API 缓存的列表 / 计数 / 元数据接口路径（不含条目详情）。 */
+const OFFLINE_LIST_API_PATHS = new Set([
+  "/api/entries",
+  "/api/entries/count",
+  "/api/entries/search",
+  "/api/feeds",
+  "/api/folders",
+  "/api/filters",
+  "/api/unread-counts",
+  "/api/filters/view-counts",
+]);
+
+/** 判定请求路径是否属于离线缓存里的列表 / 计数 / 元数据响应。 */
+export function isOfflineListApiPath(path: string): boolean {
+  const pathname = path.split(/[?#]/, 1)[0] ?? "";
+  return OFFLINE_LIST_API_PATHS.has(pathname);
+}
+
+/**
+ * 登记一条列表 / 计数 / 元数据响应的缓存元数据。
+ * Service Worker 写 Cache Storage 时页面侧拿不到通知，因此由 API 请求层在成功响应后
+ * 调用这里回填 cachedAt / size，供 prune 的保留期与「最旧列表先淘汰」使用。
+ */
+export async function recordOfflineListResponse(
+  path: string,
+  size: number,
+  deps?: OfflineCacheDeps,
+): Promise<void> {
+  if (!isOfflineListApiPath(path)) return;
+  const store = deps?.metaStore ?? defaultMetaAdapter();
+  const url = cacheKeyOf(path);
+  const meta: CachedListMeta = {
+    url,
+    cachedAt: nowOf(deps),
+    size: Math.max(0, Math.floor(size)),
+  };
+  await store.set(`${LIST_META_PREFIX}${url}`, meta);
+}
+
 async function readListMetas(
   deps?: OfflineCacheDeps,
 ): Promise<Map<string, CachedListMeta>> {

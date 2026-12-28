@@ -1047,7 +1047,7 @@
     "share_links_kind_smart_folder": "智能文件夹",
     "share_links_kind_folder": "文件夹",
     "share_links_target": "分享目标",
-    "share_links_target_placeholder": "选择视图或文件夹",
+    "share_links_target_placeholder": "选择视图、文件夹或订阅",
     "share_links_pick_feeds": "选择订阅",
     "share_links_selected_feeds": "已选 {{count}} 个订阅",
     "share_links_search_feeds": "搜索订阅",
@@ -1163,7 +1163,7 @@
     "share_links_expires_never": "永不过期",
     "share_links_expires_at": "有效期至 {{date}}",
     "share_links_loading": "加载中…",
-    "share_links_no_targets": "还没有可分享的视图或文件夹，先到自动化里建一个视图或文件夹。"
+    "share_links_no_targets": "还没有可分享的视图、文件夹或订阅，先到订阅/自动化里添加。"
   },
   "user": {
     "profile": "个人资料",

@@ -35,7 +35,11 @@ import { queryClient } from "@/lib/queryClient";
 import { API_BASE_URL } from "@/lib/server-url";
 import { clearAuthedImageCache } from "@/lib/use-authed-image";
 import { enqueueOp, flushOfflineQueue } from "@/lib/offline-queue";
-import { clearAllForAccount } from "@/lib/offline-cache";
+import {
+  clearAllForAccount,
+  isOfflineListApiPath,
+  recordOfflineListResponse,
+} from "@/lib/offline-cache";
 import { readOfflineCacheSettings } from "@/lib/offline-cache-settings";
 import type {
   AISettings,
@@ -406,6 +410,18 @@ export async function request<T>(
     throw error;
   }
 
+  const method = (init.method ?? "GET").toUpperCase();
+  const recordListMeta =
+    response.ok && method === "GET" && isOfflineListApiPath(path);
+  let listBytes = 0;
+  if (recordListMeta) {
+    try {
+      listBytes = (await response.clone().arrayBuffer()).byteLength;
+    } catch {
+      listBytes = 0;
+    }
+  }
+
   const data = await parseResponse(response);
   if (!response.ok) {
     // Handle 401 Unauthorized
@@ -432,6 +448,10 @@ export async function request<T>(
 
   if (response.status === 204) {
     return undefined as T;
+  }
+
+  if (recordListMeta) {
+    void recordOfflineListResponse(path, listBytes).catch(() => undefined);
   }
 
   return data as T;

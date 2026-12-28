@@ -44,7 +44,7 @@ type CreateShareInput struct {
 	// TargetKey 内置内容视图 key（target_type=view 时必填）。
 	TargetKey string
 	// FeedIDs 目标订阅 id（target_type=feeds 时必填）。
-	FeedIDs []int64
+	FeedIDs    []int64
 	WebEnabled bool
 	ExpiresAt  *time.Time
 }
@@ -310,6 +310,10 @@ func (s *shareService) listFeedEntries(ctx context.Context, feedIDs []int64, lim
 	merged := make([]model.Entry, 0)
 	for _, id := range feedIDs {
 		list, err := s.entries.List(ctx, EntryListParams{FeedID: &id, Limit: limit})
+		if errors.Is(err, ErrNotFound) || errors.Is(err, sql.ErrNoRows) {
+			// 订阅被删：跳过缺失订阅，剩余订阅照常合并（全部缺失时调用方已按 TargetMissing 处理）。
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -411,9 +415,18 @@ func (s *shareService) resolveTargetName(ctx context.Context, link model.ShareLi
 		if len(existing) == 0 {
 			return "", true, nil
 		}
-		titles := make([]string, 0, len(existing))
+		byID := make(map[int64]string, len(existing))
 		for _, feed := range existing {
-			titles = append(titles, feed.Title)
+			byID[feed.ID] = feed.Title
+		}
+		titles := make([]string, 0, len(existing))
+		for _, id := range link.FeedIDs {
+			if title, ok := byID[id]; ok {
+				titles = append(titles, title)
+			}
+		}
+		if len(titles) == 0 {
+			return "", true, nil
 		}
 		if len(titles) <= 3 {
 			return strings.Join(titles, "、"), false, nil

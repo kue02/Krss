@@ -526,7 +526,7 @@ func (s *mcpOutboundService) Tools(ctx context.Context) []MCPToolDescriptor {
 				Name:        "create_rule",
 				Title:       "新建规则",
 				Description: "新建一条筛选规则（条件与动作与界面同一套校验）。写操作，需要在设置里显式开启。",
-				InputSchema: toolSchema(`{"type":"object","properties":{"name":{"type":"string"},"enabled":{"type":"boolean"},"scopeType":{"type":"string","description":"all/feed/folder/view，默认 all"},"scopeId":{"type":"integer","description":"单选订阅/文件夹 id（数字；数字字符串也兼容），与 scopeType 配合"},"scopeIds":{"type":"array","description":"多选订阅/文件夹 id 数字数组（数字或数字字符串元素均可）","items":{"type":"integer"}},"conditions":{"type":"array"},"actions":{"type":"object"}},"required":["name"],"additionalProperties":false}`),
+				InputSchema: toolSchema(`{"type":"object","properties":{"name":{"type":"string"},"enabled":{"type":"boolean"},"scopeType":{"type":"string","description":"all/feed/folder/view，默认 all"},"scopeId":{"type":["integer","string"],"description":"单选订阅/文件夹 id（推荐传字符串以保精度；数字也兼容），与 scopeType 配合"},"scopeIds":{"type":"array","description":"多选订阅/文件夹 id 数组（数字元素优先；为兼容大整数精度也接受数字字符串元素）","items":{"type":["integer","string"]}},"conditions":{"type":"array"},"actions":{"type":"object"}},"required":["name"],"additionalProperties":false}`),
 				Annotations: writeHint,
 			},
 		)
