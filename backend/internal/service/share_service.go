@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -24,7 +25,7 @@ var (
 	ErrShareExpired = errors.New("share link expired")
 	// ErrShareWebDisabled 网页版只读页被关掉（仅 HTML 页用；JSON / Atom 不受影响）。
 	ErrShareWebDisabled = errors.New("share web page disabled")
-	// ErrShareTargetMissing 被分享的视图 / 文件夹已被删除。
+	// ErrShareTargetMissing 被分享的视图 / 文件夹 / 订阅已被删除。
 	ErrShareTargetMissing = errors.New("share target missing")
 )
 
@@ -32,12 +33,18 @@ var (
 const (
 	ShareDefaultLimit = 50
 	ShareMaxLimit     = 100
+	// ShareFeedsMaxCount 一条 feeds 分享最多挂多少个订阅。
+	ShareFeedsMaxCount = 100
 )
 
 // CreateShareInput 新建分享链接的入参（service 层自有形状，不暴露仓储模型）。
 type CreateShareInput struct {
 	TargetType string
 	TargetID   int64
+	// TargetKey 内置内容视图 key（target_type=view 时必填）。
+	TargetKey string
+	// FeedIDs 目标订阅 id（target_type=feeds 时必填）。
+	FeedIDs []int64
 	WebEnabled bool
 	ExpiresAt  *time.Time
 }
@@ -45,9 +52,9 @@ type CreateShareInput struct {
 // ShareLinkSummary 管理列表 / 公开解析共用的链接摘要：带上实时查出来的目标名与状态。
 type ShareLinkSummary struct {
 	model.ShareLink
-	// TargetName 目标名（视图名 / 文件夹名）；目标已删时为空。
+	// TargetName 目标名（视图名 / 文件夹名 / 订阅标题拼接）；目标已删时为空。
 	TargetName string
-	// TargetMissing 目标（视图 / 文件夹）已被删除。
+	// TargetMissing 目标（视图 / 文件夹 / 订阅）已被删除。
 	TargetMissing bool
 	// Expired 是否已过有效期。
 	Expired bool
@@ -80,21 +87,24 @@ type ShareService interface {
 }
 
 type shareService struct {
-	shareRepo   repository.ShareLinkRepository
-	entries     EntryService
-	filters     repository.FilterRepository
-	folders     repository.FolderRepository
-	feeds       repository.FeedRepository
-	now         func() time.Time
+	shareRepo repository.ShareLinkRepository
+	entries   EntryService
+	filters   repository.FilterRepository
+	folders   repository.FolderRepository
+	feeds     repository.FeedRepository
+	recommend RecommendService
+	now       func() time.Time
 }
 
-// NewShareService 装配分享服务。now 可注入时钟（测试用）；nil 回落 time.Now。
+// NewShareService 装配分享服务。recommend 可为 nil（recommended 目标兜底空列表）；
+// now 可注入时钟（测试用），nil 回落 time.Now。
 func NewShareService(
 	shareRepo repository.ShareLinkRepository,
 	entries EntryService,
 	filters repository.FilterRepository,
 	folders repository.FolderRepository,
 	feeds repository.FeedRepository,
+	recommend RecommendService,
 	now func() time.Time,
 ) ShareService {
 	if now == nil {
@@ -106,22 +116,63 @@ func NewShareService(
 		filters:   filters,
 		folders:   folders,
 		feeds:     feeds,
+		recommend: recommend,
 		now:       now,
 	}
 }
 
 func (s *shareService) Create(ctx context.Context, input CreateShareInput) (ShareLinkSummary, error) {
-	if input.TargetType != model.ShareTargetView && input.TargetType != model.ShareTargetFolder {
-		return ShareLinkSummary{}, fmt.Errorf("%w: target type must be view or folder", ErrInvalid)
-	}
-	if input.TargetID <= 0 {
-		return ShareLinkSummary{}, fmt.Errorf("%w: target id required", ErrInvalid)
-	}
 	if input.ExpiresAt != nil && !input.ExpiresAt.After(s.now()) {
 		return ShareLinkSummary{}, fmt.Errorf("%w: expiry must be in the future", ErrInvalid)
 	}
 
-	name, missing, err := s.resolveTargetName(ctx, input.TargetType, input.TargetID)
+	link := model.ShareLink{
+		TargetType: strings.TrimSpace(input.TargetType),
+		WebEnabled: input.WebEnabled,
+		ExpiresAt:  input.ExpiresAt,
+	}
+
+	switch link.TargetType {
+	case model.ShareTargetView:
+		link.TargetKey = strings.TrimSpace(input.TargetKey)
+		if _, ok := model.ShareViewKeyNames[link.TargetKey]; !ok {
+			return ShareLinkSummary{}, fmt.Errorf("%w: invalid view key %q", ErrInvalid, link.TargetKey)
+		}
+	case model.ShareTargetFolder:
+		if input.TargetID <= 0 {
+			return ShareLinkSummary{}, fmt.Errorf("%w: folder target id required", ErrInvalid)
+		}
+		link.TargetID = input.TargetID
+	case model.ShareTargetSmartFolder:
+		if input.TargetID <= 0 {
+			return ShareLinkSummary{}, fmt.Errorf("%w: smart folder target id required", ErrInvalid)
+		}
+		link.TargetID = input.TargetID
+	case model.ShareTargetFeeds:
+		ids, err := normalizeFeedIDs(input.FeedIDs)
+		if err != nil {
+			return ShareLinkSummary{}, err
+		}
+		link.FeedIDs = ids
+		// 订阅存在性：缺失的 id 带明确信息返回 404。
+		existing, err := s.feeds.GetByIDs(ctx, ids)
+		if err != nil {
+			return ShareLinkSummary{}, err
+		}
+		found := make(map[int64]struct{}, len(existing))
+		for _, feed := range existing {
+			found[feed.ID] = struct{}{}
+		}
+		for _, id := range ids {
+			if _, ok := found[id]; !ok {
+				return ShareLinkSummary{}, fmt.Errorf("%w: 订阅 %d 不存在", ErrNotFound, id)
+			}
+		}
+	default:
+		return ShareLinkSummary{}, fmt.Errorf("%w: target type must be view, folder, smart_folder or feeds", ErrInvalid)
+	}
+
+	name, missing, err := s.resolveTargetName(ctx, link)
 	if err != nil {
 		return ShareLinkSummary{}, err
 	}
@@ -137,13 +188,7 @@ func (s *shareService) Create(ctx context.Context, input CreateShareInput) (Shar
 		if err != nil {
 			return ShareLinkSummary{}, err
 		}
-		link := model.ShareLink{
-			Token:      token,
-			TargetType: input.TargetType,
-			TargetID:   input.TargetID,
-			WebEnabled: input.WebEnabled,
-			ExpiresAt:  input.ExpiresAt,
-		}
+		link.Token = token
 		saved, err = s.shareRepo.Create(ctx, link)
 		if err == nil {
 			return ShareLinkSummary{
@@ -166,8 +211,7 @@ func (s *shareService) List(ctx context.Context) ([]ShareLinkSummary, error) {
 	}
 	out := make([]ShareLinkSummary, 0, len(links))
 	for _, link := range links {
-		summary := s.toSummary(ctx, link)
-		out = append(out, summary)
+		out = append(out, s.toSummary(ctx, link))
 	}
 	return out, nil
 }
@@ -210,17 +254,21 @@ func (s *shareService) Entries(ctx context.Context, token string, limit int) (Sh
 		limit = ShareMaxLimit
 	}
 
-	params := EntryListParams{Limit: limit}
+	var entries []model.Entry
 	switch summary.TargetType {
 	case model.ShareTargetView:
-		viewID := summary.TargetID
-		params.ViewID = &viewID
+		entries, err = s.entriesByView(ctx, summary.TargetKey, limit)
 	case model.ShareTargetFolder:
 		folderID := summary.TargetID
-		params.FolderID = &folderID
+		entries, err = s.entries.List(ctx, EntryListParams{FolderID: &folderID, Limit: limit})
+	case model.ShareTargetSmartFolder:
+		viewID := summary.TargetID
+		entries, err = s.entries.List(ctx, EntryListParams{ViewID: &viewID, Limit: limit})
+	case model.ShareTargetFeeds:
+		entries, err = s.listFeedEntries(ctx, summary.FeedIDs, limit)
+	default:
+		return ShareEntries{}, ErrShareTargetMissing
 	}
-
-	entries, err := s.entries.List(ctx, params)
 	if err != nil {
 		return ShareEntries{}, err
 	}
@@ -236,6 +284,62 @@ func (s *shareService) Entries(ctx context.Context, token string, limit int) (Sh
 		out = append(out, ShareEntry{Entry: entry, FeedTitle: feedTitle})
 	}
 	return ShareEntries{Summary: summary, Entries: out}, nil
+}
+
+// entriesByView 内置内容视图取条目：recommended 走推荐服务，其余按内容类型取列表。
+func (s *shareService) entriesByView(ctx context.Context, key string, limit int) ([]model.Entry, error) {
+	if key == model.ShareViewKeyRecommended {
+		if s.recommend == nil {
+			// 依赖未装配（老装配路径）：兜底空列表，不报错。
+			return []model.Entry{}, nil
+		}
+		result, err := s.recommend.ListRecommended(ctx, limit, 0, RecommendQuery{})
+		if err != nil {
+			return nil, err
+		}
+		return result.Entries, nil
+	}
+	contentType := key
+	return s.entries.List(ctx, EntryListParams{ContentType: &contentType, Limit: limit})
+}
+
+// listFeedEntries 合并多个订阅的条目：逐订阅取列表 → 按 entry id 去重 → publishedAt 倒序
+// （同刻 id 倒序；nil 时间排最后）→ 截断 limit。
+func (s *shareService) listFeedEntries(ctx context.Context, feedIDs []int64, limit int) ([]model.Entry, error) {
+	seen := make(map[int64]struct{})
+	merged := make([]model.Entry, 0)
+	for _, id := range feedIDs {
+		list, err := s.entries.List(ctx, EntryListParams{FeedID: &id, Limit: limit})
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range list {
+			if _, ok := seen[entry.ID]; ok {
+				continue
+			}
+			seen[entry.ID] = struct{}{}
+			merged = append(merged, entry)
+		}
+	}
+	sort.SliceStable(merged, func(i, j int) bool {
+		pi, pj := merged[i].PublishedAt, merged[j].PublishedAt
+		switch {
+		case pi == nil && pj == nil:
+			return merged[i].ID > merged[j].ID
+		case pi == nil:
+			return false
+		case pj == nil:
+			return true
+		case !pi.Equal(*pj):
+			return pi.After(*pj)
+		default:
+			return merged[i].ID > merged[j].ID
+		}
+	})
+	if len(merged) > limit {
+		merged = merged[:limit]
+	}
+	return merged, nil
 }
 
 // resolve 取链接并补目标名 / 缺失 / 过期状态；不判网页开关。
@@ -256,7 +360,7 @@ func (s *shareService) resolve(ctx context.Context, token string) (ShareLinkSumm
 
 // toSummary 补实时目标名与状态；目标删除不报错，只标 TargetMissing。
 func (s *shareService) toSummary(ctx context.Context, link model.ShareLink) ShareLinkSummary {
-	name, missing, err := s.resolveTargetName(ctx, link.TargetType, link.TargetID)
+	name, missing, err := s.resolveTargetName(ctx, link)
 	if err != nil {
 		missing = true
 	}
@@ -270,10 +374,25 @@ func (s *shareService) toSummary(ctx context.Context, link model.ShareLink) Shar
 }
 
 // resolveTargetName 按目标类型取名字；目标不存在返回 ( "", true, nil )。
-func (s *shareService) resolveTargetName(ctx context.Context, targetType string, targetID int64) (string, bool, error) {
-	switch targetType {
+func (s *shareService) resolveTargetName(ctx context.Context, link model.ShareLink) (string, bool, error) {
+	switch link.TargetType {
 	case model.ShareTargetView:
-		filter, err := s.filters.GetByID(ctx, targetID)
+		name, ok := model.ShareViewKeyNames[link.TargetKey]
+		if !ok {
+			return "", true, nil
+		}
+		return name, false, nil
+	case model.ShareTargetFolder:
+		folder, err := s.folders.GetByID(ctx, link.TargetID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", true, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		return folder.Name, false, nil
+	case model.ShareTargetSmartFolder:
+		filter, err := s.filters.GetByID(ctx, link.TargetID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", true, nil
 		}
@@ -284,17 +403,47 @@ func (s *shareService) resolveTargetName(ctx context.Context, targetType string,
 			return "", true, nil
 		}
 		return filter.Name, false, nil
-	case model.ShareTargetFolder:
-		folder, err := s.folders.GetByID(ctx, targetID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", true, nil
-		}
+	case model.ShareTargetFeeds:
+		existing, err := s.feeds.GetByIDs(ctx, link.FeedIDs)
 		if err != nil {
 			return "", false, err
 		}
-		return folder.Name, false, nil
+		if len(existing) == 0 {
+			return "", true, nil
+		}
+		titles := make([]string, 0, len(existing))
+		for _, feed := range existing {
+			titles = append(titles, feed.Title)
+		}
+		if len(titles) <= 3 {
+			return strings.Join(titles, "、"), false, nil
+		}
+		return titles[0] + "、" + titles[1] + fmt.Sprintf(" 等 %d 个订阅", len(titles)), false, nil
 	}
 	return "", true, nil
+}
+
+// normalizeFeedIDs 去重、过滤非法 id；空列表 / 超限返回 ErrInvalid。
+func normalizeFeedIDs(ids []int64) ([]int64, error) {
+	seen := make(map[int64]struct{})
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			return nil, fmt.Errorf("%w: feed id must be positive", ErrInvalid)
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%w: feeds target requires at least one feed", ErrInvalid)
+	}
+	if len(out) > ShareFeedsMaxCount {
+		return nil, fmt.Errorf("%w: feeds target exceeds %d feeds", ErrInvalid, ShareFeedsMaxCount)
+	}
+	return out, nil
 }
 
 // isUniqueViolation 识别 modernc.org/sqlite 的 UNIQUE 冲突（仓储层未包错误码）。

@@ -357,7 +357,7 @@ func main() {
 
 	// 只读分享链接（issue #26）：公开端点独立限流；管理接口走 JWT。
 	shareRepo := repository.NewShareLinkRepository(dbConn)
-	shareService := service.NewShareService(shareRepo, entryService, filterRepo, folderRepo, feedRepo, nil)
+	shareService := service.NewShareService(shareRepo, entryService, filterRepo, folderRepo, feedRepo, recommendService, nil)
 	shareHandler := handler.NewShareHandler(shareService, handler.NewShareRateLimiter(nil))
 
 	router := transport.NewRouter(folderHandler, feedHandler, entryHandler, opmlHandler, iconHandler, fontHandler, proxyHandler, settingsHandler, aiHandler, aiQualityHandler, aiDecisionHandler, authHandler, domainRateLimitHandler, filterHandler, proxySourceHandler, proxyRuleHandler, mcpHandler, mcpEndpointHandler, pluginHandler, exportHandler, backupHandler, updateHandler, podcastTranscriptHandler, siteCredentialHandler, favoriteHandler, shareHandler, authService, cfg.StaticDir, cfg.EnableSwagger)

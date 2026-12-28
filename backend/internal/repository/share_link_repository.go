@@ -3,14 +3,17 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/kue02/krss/sdk/model"
 	"krss/backend/pkg/snowflake"
 )
 
-// ShareLinkRepository 只读分享链接仓储（迁移 81 的 share_links 表，issue #26）。
+// ShareLinkRepository 只读分享链接仓储（迁移 81/82 的 share_links 表，issue #26）。
 // 权限边界在 service 层：本仓储不认识「谁在调」，只认 id / token。
 type ShareLinkRepository interface {
 	// Create 写入一条链接；token 冲突由调用方重试。
@@ -33,7 +36,32 @@ func NewShareLinkRepository(db *sql.DB) ShareLinkRepository {
 	return &shareLinkRepository{db: db}
 }
 
-const shareLinkColumns = `id, token, target_type, target_id, web_enabled, expires_at, created_at, updated_at`
+const shareLinkColumns = `id, token, target_type, target_id, target_key, feed_ids, web_enabled, expires_at, created_at, updated_at`
+
+// marshalFeedIDs 把订阅 id 列表序列化为 JSON 数组；空列表存空串（区分「无目标订阅」与空数组）。
+func marshalFeedIDs(ids []int64) (string, error) {
+	if len(ids) == 0 {
+		return "", nil
+	}
+	payload, err := json.Marshal(ids)
+	if err != nil {
+		return "", err
+	}
+	return string(payload), nil
+}
+
+// unmarshalFeedIDs 解析 JSON 数组；空串 → nil；非法 JSON 报错。
+func unmarshalFeedIDs(raw string) ([]int64, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	var ids []int64
+	if err := json.Unmarshal([]byte(trimmed), &ids); err != nil {
+		return nil, fmt.Errorf("parse feed_ids: %w", err)
+	}
+	return ids, nil
+}
 
 func (r *shareLinkRepository) Create(ctx context.Context, link model.ShareLink) (model.ShareLink, error) {
 	if link.ID == 0 {
@@ -50,10 +78,14 @@ func (r *shareLinkRepository) Create(ctx context.Context, link model.ShareLink) 
 	if link.WebEnabled {
 		webEnabled = 1
 	}
-	_, err := r.db.ExecContext(ctx, `
-		INSERT INTO share_links (id, token, target_type, target_id, web_enabled, expires_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, link.ID, link.Token, link.TargetType, link.TargetID, webEnabled, expiresAt,
+	feedIDs, err := marshalFeedIDs(link.FeedIDs)
+	if err != nil {
+		return model.ShareLink{}, err
+	}
+	_, err = r.db.ExecContext(ctx, `
+		INSERT INTO share_links (id, token, target_type, target_id, target_key, feed_ids, web_enabled, expires_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, link.ID, link.Token, link.TargetType, link.TargetID, link.TargetKey, feedIDs, webEnabled, expiresAt,
 		formatTime(link.CreatedAt), formatTime(link.UpdatedAt))
 	if err != nil {
 		return model.ShareLink{}, err
@@ -117,17 +149,25 @@ func scanShareLink(scan shareLinkScanner) (model.ShareLink, error) {
 	var (
 		link        model.ShareLink
 		webEnabled  int
+		targetKey   sql.NullString
+		feedIDsRaw  sql.NullString
 		expiresAt   sql.NullString
 		createdAt   string
 		updatedAt   string
 	)
-	if err := scan(&link.ID, &link.Token, &link.TargetType, &link.TargetID, &webEnabled,
-		&expiresAt, &createdAt, &updatedAt); err != nil {
+	if err := scan(&link.ID, &link.Token, &link.TargetType, &link.TargetID, &targetKey, &feedIDsRaw,
+		&webEnabled, &expiresAt, &createdAt, &updatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return model.ShareLink{}, ErrNotFound
 		}
 		return model.ShareLink{}, err
 	}
+	link.TargetKey = targetKey.String
+	feedIDs, err := unmarshalFeedIDs(feedIDsRaw.String)
+	if err != nil {
+		return model.ShareLink{}, err
+	}
+	link.FeedIDs = feedIDs
 	link.WebEnabled = webEnabled != 0
 	if expiresAt.Valid && expiresAt.String != "" {
 		exp, err := parseTime(expiresAt.String)

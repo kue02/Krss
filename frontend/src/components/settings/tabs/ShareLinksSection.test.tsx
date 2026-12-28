@@ -12,15 +12,27 @@ const mocks = vi.hoisted(() => ({
   copyToClipboard: vi.fn(),
 }));
 
+/** 订阅列表由 useFeeds 钩子提供；测试里直接喂数组，避开 react-query Provider。 */
+const { feedsData } = vi.hoisted(() => ({
+  feedsData: [] as { id: string; title: string }[],
+}));
+
 vi.mock("@/stores/toast-store", () => ({
   copyToClipboard: mocks.copyToClipboard,
 }));
 
+/** t 必须稳定（与生产 react-i18next 一致），否则回调依赖 t 会触发 effect 循环重置错误态。 */
+const { tFn } = vi.hoisted(() => ({
+  tFn: (key: string, options?: { date?: string; count?: number }) =>
+    options?.date
+      ? `${key}:${options.date}`
+      : options?.count !== undefined
+        ? `${key}:${options.count}`
+        : key,
+}));
+
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({
-    t: (key: string, options?: { date?: string }) =>
-      options?.date ? `${key}:${options.date}` : key,
-  }),
+  useTranslation: () => ({ t: tFn }),
 }));
 
 vi.mock("@/api", () => ({
@@ -31,12 +43,18 @@ vi.mock("@/api", () => ({
   listFolders: mocks.listFolders,
 }));
 
+vi.mock("@/hooks/useFeeds", () => ({
+  useFeeds: () => ({ data: feedsData }),
+}));
+
 function link(overrides: Partial<ShareLink> = {}): ShareLink {
   return {
     id: "1001",
     token: "abc123token",
     targetType: "folder",
     targetId: "2001",
+    targetKey: "",
+    feedIds: [],
     targetName: "Folder A",
     targetMissing: false,
     webEnabled: true,
@@ -50,6 +68,7 @@ afterEach(cleanup);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  feedsData.length = 0;
   mocks.listFilters.mockResolvedValue([]);
   mocks.listFolders.mockResolvedValue([]);
 });
@@ -88,12 +107,41 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     render(<ShareLinksSection />);
 
     await screen.findByText("Folder A");
-    expect(
-      screen.queryByLabelText("data_control.share_links_open"),
-    ).toBeNull();
+    expect(screen.queryByLabelText("data_control.share_links_open")).toBeNull();
   });
 
-  it("创建：选择目标后提交，带有效期与网页开关", async () => {
+  it("分组下拉：视图组 7 项，文件夹组含智能文件夹与订阅文件夹", async () => {
+    mocks.listShareLinks.mockResolvedValue([]);
+    mocks.listFilters.mockResolvedValue([
+      { id: "view-1", name: "智能文件夹甲", kind: "view" },
+    ]);
+    mocks.listFolders.mockResolvedValue([
+      { id: "folder-1", name: "订阅文件夹甲", type: "article" },
+    ]);
+    render(<ShareLinksSection />);
+
+    await screen.findByText("data_control.share_links_empty");
+
+    fireEvent.click(screen.getByLabelText("data_control.share_links_target"));
+
+    // 视图组：文章 / 图片 / 通知 / 社交 / 视频 / 播客 / 推荐
+    for (const label of [
+      "content_type.article",
+      "content_type.picture",
+      "content_type.notification",
+      "content_type.social",
+      "content_type.video",
+      "content_type.podcast",
+      "content_type.recommended",
+    ]) {
+      expect(await screen.findByRole("option", { name: label })).toBeTruthy();
+    }
+    // 文件夹组：智能文件夹 + 订阅文件夹（选项文案带类型备注，按前缀匹配）
+    expect(screen.getByRole("option", { name: /智能文件夹甲/ })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /订阅文件夹甲/ })).toBeTruthy();
+  });
+
+  it("创建：选订阅文件夹后提交，payload 带 targetId 与有效期", async () => {
     mocks.listShareLinks.mockResolvedValue([]);
     mocks.listFolders.mockResolvedValue([
       { id: "2001", name: "Folder A", type: "article" },
@@ -102,12 +150,8 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     render(<ShareLinksSection />);
 
     await screen.findByText("data_control.share_links_empty");
-    // 展开目标下拉并选中文件夹
-    fireEvent.click(
-      screen.getByLabelText("data_control.share_links_target"),
-    );
-    const option = await screen.findByRole("option", { name: "Folder A" });
-    fireEvent.click(option);
+    fireEvent.click(screen.getByLabelText("data_control.share_links_target"));
+    fireEvent.click(await screen.findByRole("option", { name: /Folder A/ }));
     fireEvent.click(screen.getByText("data_control.share_links_create"));
 
     await waitFor(() =>
@@ -122,6 +166,101 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     );
   });
 
+  it("创建：选视图后提交，payload 带 targetKey", async () => {
+    mocks.listShareLinks.mockResolvedValue([]);
+    mocks.createShareLink.mockResolvedValue(
+      link({ targetType: "view", targetKey: "article" }),
+    );
+    render(<ShareLinksSection />);
+
+    await screen.findByText("data_control.share_links_empty");
+    fireEvent.click(screen.getByLabelText("data_control.share_links_target"));
+    fireEvent.click(
+      await screen.findByRole("option", { name: "content_type.article" }),
+    );
+    fireEvent.click(screen.getByText("data_control.share_links_create"));
+
+    await waitFor(() =>
+      expect(mocks.createShareLink).toHaveBeenCalledWith(
+        expect.objectContaining({
+          targetType: "view",
+          targetKey: "article",
+          webEnabled: true,
+        }),
+      ),
+    );
+  });
+
+  it("批量选订阅：勾选后提交，payload 带 feedIds；选订阅与选目标互斥", async () => {
+    feedsData.push(
+      { id: "feed-1", title: "源甲" },
+      { id: "feed-2", title: "源乙" },
+    );
+    mocks.listShareLinks.mockResolvedValue([]);
+    mocks.listFolders.mockResolvedValue([
+      { id: "2001", name: "Folder A", type: "article" },
+    ]);
+    mocks.createShareLink.mockResolvedValue(
+      link({ targetType: "feeds", feedIds: ["feed-1", "feed-2"] }),
+    );
+    render(<ShareLinksSection />);
+
+    await screen.findByText("data_control.share_links_empty");
+
+    // 先选一个文件夹目标，再打开订阅选择器勾选两个订阅 —— 目标被清空
+    fireEvent.click(screen.getByLabelText("data_control.share_links_target"));
+    fireEvent.click(await screen.findByRole("option", { name: /Folder A/ }));
+
+    fireEvent.click(screen.getByLabelText("data_control.share_links_pick_feeds"));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "源甲" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "源乙" }));
+
+    // 已选 chips 展示两个订阅（弹层复选行与 chip 同名，两者都在）
+    expect(screen.getAllByText("源甲").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("源乙").length).toBeGreaterThan(0);
+    expect(screen.getByText("data_control.share_links_selected_feeds:2")).toBeTruthy();
+
+    fireEvent.click(screen.getByText("data_control.share_links_create"));
+
+    await waitFor(() =>
+      expect(mocks.createShareLink).toHaveBeenCalledWith(
+        expect.objectContaining({
+          targetType: "feeds",
+          feedIds: ["feed-1", "feed-2"],
+          webEnabled: true,
+        }),
+      ),
+    );
+  });
+
+  it("chips 可移除：点 × 取消勾选，未选目标时创建按钮禁用", async () => {
+    feedsData.push({ id: "feed-1", title: "源甲" });
+    mocks.listShareLinks.mockResolvedValue([]);
+    render(<ShareLinksSection />);
+
+    await screen.findByText("data_control.share_links_empty");
+    fireEvent.click(screen.getByLabelText("data_control.share_links_pick_feeds"));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "源甲" }));
+    await waitFor(() =>
+      expect(
+        screen.getByText("data_control.share_links_selected_feeds:1"),
+      ).toBeTruthy(),
+    );
+
+    // 移除 chip：摘要回到「选择订阅」，复选行仍留在弹层里
+    fireEvent.click(screen.getByLabelText("data_control.share_links_chip_remove"));
+    await waitFor(() =>
+      expect(
+        screen.queryByText("data_control.share_links_selected_feeds:1"),
+      ).toBeNull(),
+    );
+
+    const createButton = screen
+      .getByText("data_control.share_links_create")
+      .closest("button");
+    expect(createButton?.disabled).toBe(true);
+  });
+
   it("状态徽标：过期 / 目标已删除 / 网页关闭分别标出，过期不显示打开网页", async () => {
     mocks.listShareLinks.mockResolvedValue([
       link({ id: "1", token: "t-expired", targetName: "Folder Expired", expired: true }),
@@ -134,7 +273,29 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     expect(screen.getByText("data_control.share_links_status_target_missing")).toBeTruthy();
     expect(screen.getByText("data_control.share_links_status_web_off")).toBeTruthy();
     expect(screen.queryByLabelText("data_control.share_links_open")).toBeNull();
-    expect(screen.getAllByText("data_control.share_links_target_folder").length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("类型标签：视图用本地化名称，订阅按数量显示", async () => {
+    mocks.listShareLinks.mockResolvedValue([
+      link({
+        id: "1",
+        token: "t-view",
+        targetType: "view",
+        targetKey: "article",
+        targetName: "文章",
+      }),
+      link({
+        id: "2",
+        token: "t-feeds",
+        targetType: "feeds",
+        feedIds: ["a", "b"],
+        targetName: "源甲",
+      }),
+    ]);
+    render(<ShareLinksSection />);
+
+    await screen.findByText("content_type.article");
+    expect(screen.getByText("data_control.share_links_target_feeds:2")).toBeTruthy();
   });
 
   it("有效期与类型：显示永不过期或有效期至，视图类型标出", async () => {
@@ -145,6 +306,7 @@ describe("只读分享链接（设置 → 数据控制）", () => {
         token: "t-expiring",
         targetName: "View Expiring",
         targetType: "view",
+        targetKey: "video",
         expiresAt: "2027-01-27T10:00:00Z",
       }),
     ]);
@@ -177,7 +339,7 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     );
   });
 
-  it("没有可分享的视图或文件夹时给出提示", async () => {
+  it("没有可分享的视图、文件夹或订阅时给出提示", async () => {
     mocks.listShareLinks.mockResolvedValue([]);
     render(<ShareLinksSection />);
 
@@ -191,12 +353,10 @@ describe("只读分享链接（设置 → 数据控制）", () => {
     await screen.findByText("Folder A");
     fireEvent.click(screen.getByLabelText("data_control.share_links_revoke"));
 
-    // 确认弹层出现标题
     expect(
       await screen.findByText("data_control.share_links_revoke_confirm_title"),
     ).toBeTruthy();
 
-    // 页脚确认按钮（与行内撤销按钮同文案，取弹层内的那一个）
     const confirmButtons = screen.getAllByText("data_control.share_links_revoke");
     const confirmButton = confirmButtons[confirmButtons.length - 1];
     expect(confirmButton).toBeTruthy();

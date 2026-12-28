@@ -1,11 +1,27 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ButtonHTMLAttributes,
+} from "react";
 import { useTranslation } from "react-i18next";
-import { AlertDialog, Button } from "@heroui/react";
-import { Atom, Copy, ExternalLink, Link2, Trash2 } from "lucide-react";
+import { AlertDialog, Button, Chip, Input, Popover } from "@heroui/react";
+import {
+  Atom,
+  Check,
+  Copy,
+  ExternalLink,
+  Link2,
+  ListChecks,
+  Trash2,
+  X,
+} from "lucide-react";
 
 import { SectionCard } from "@/components/settings/settings-primitives";
 import { Select } from "@/components/ui/select";
 import { HeroSwitch } from "@/components/ui/hero-switch";
+import { useFeeds } from "@/hooks/useFeeds";
 import {
   createShareLink,
   deleteShareLink,
@@ -13,24 +29,67 @@ import {
   listFilters,
   listShareLinks,
 } from "@/api";
-import type { Folder } from "@/types/api";
+import type { ContentType, Folder } from "@/types/api";
 import type { FilterRule } from "@/types/filters";
-import type { ShareLink, ShareTargetType } from "@/types/share";
+import type { CreateShareLinkPayload, ShareLink } from "@/types/share";
 import { copyToClipboard } from "@/stores/toast-store";
+import {
+  SHARE_VIEW_KEYS,
+  formatShareDateTime,
+  resolveShareLinkName,
+  resolveShareTargetTypeLabel,
+  shareAtomURL,
+  shareErrorMessage,
+  shareJSONURL,
+  shareWebURL,
+  viewLabelKey,
+} from "@/lib/share-links";
+import { contentTypeMeta, recommendedMeta } from "@/lib/content-type-meta";
 
 /**
- * 设置 → 数据控制里的「只读分享链接」段（issue #26）。
+ * 设置 → 关于与数据里的「只读分享链接」段（issue #26）。
  *
- * 给一个保存视图或文件夹生成只读链接；公开端点不含已读 / 星标 / 静音 / 订阅设置等个人状态。
- * 这里只做管理：创建、复制 / 打开、撤销；列表项实时带目标名与缺失 / 过期 / 网页关闭状态。
+ * 一个分组下拉选视图 / 文件夹（智能文件夹 + 订阅文件夹），或批量选一组订阅；
+ * 两类目标互斥。创建、复制 / 打开、撤销都在这一段完成；列表项实时带目标名与
+ * 缺失 / 过期 / 网页关闭状态。公开端点不含已读 / 星标 / 静音等个人状态。
  */
-function formatShareDateTime(iso: string | undefined): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+
+/** 下拉选中值的编码：`view:<key>` / `smart_folder:<id>` / `folder:<id>`，空串 = 未选。 */
+type TargetSelection = string;
+
+function parseTarget(selection: TargetSelection): {
+  targetType: CreateShareLinkPayload["targetType"];
+  targetId?: string;
+  targetKey?: string;
+} | null {
+  if (!selection) return null;
+  if (selection.startsWith("view:")) {
+    return { targetType: "view", targetKey: selection.slice("view:".length) };
+  }
+  if (selection.startsWith("smart_folder:")) {
+    return {
+      targetType: "smart_folder",
+      targetId: selection.slice("smart_folder:".length),
+    };
+  }
+  if (selection.startsWith("folder:")) {
+    return { targetType: "folder", targetId: selection.slice("folder:".length) };
+  }
+  return null;
 }
+
+function viewIcon(key: string) {
+  if (key === recommendedMeta.type) return <recommendedMeta.icon className="size-4" />;
+  const Meta = contentTypeMeta[key as ContentType];
+  if (!Meta) return null;
+  return <Meta.icon className="size-4" />;
+}
+
+const EXPIRY_DAYS: Record<string, number> = {
+  "7d": 7,
+  "30d": 30,
+  "90d": 90,
+};
 
 export function ShareLinksSection() {
   const { t } = useTranslation();
@@ -40,13 +99,16 @@ export function ShareLinksSection() {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [targetType, setTargetType] = useState<ShareTargetType>("folder");
-  const [targetId, setTargetId] = useState("");
+
+  const [targetSelection, setTargetSelection] = useState<TargetSelection>("");
+  const [feedIds, setFeedIds] = useState<string[]>([]);
   const [expiry, setExpiry] = useState("30d");
   const [webEnabled, setWebEnabled] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+
+  const { data: feeds = [] } = useFeeds();
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -60,34 +122,43 @@ export function ShareLinksSection() {
       setViews(filterList.filter((rule) => rule.kind === "view"));
       setFolders(folderList);
     } catch (err) {
-      setLoadError(shareErrorMessage(err, ""));
+      setLoadError(shareErrorMessage(err, t("data_control.share_links_load_failed")));
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const targetOptions = useMemo(() => {
-    const source = targetType === "view" ? views : folders;
-    return source.map((item) => ({ value: item.id, label: item.name }));
-  }, [targetType, views, folders]);
-
-  const origin = useCallback(
-    () => (typeof window === "undefined" ? "" : window.location.origin),
-    [],
-  );
-  const shareWebURL = useCallback(
-    (token: string) => `${origin()}/share/${token}`,
-    [origin],
-  );
-  const shareJSONURL = useCallback(
-    (token: string) => `${origin()}/share/${token}/json`,
-    [origin],
-  );
-  const shareAtomURL = useCallback(
-    (token: string) => `${origin()}/share/${token}/feed.xml`,
-    [origin],
+  const targetSections = useMemo(
+    () => [
+      {
+        id: "views",
+        label: t("data_control.share_links_group_views"),
+        options: SHARE_VIEW_KEYS.map((key) => ({
+          value: `view:${key}`,
+          label: t(viewLabelKey(key) ?? "content_type.article"),
+          icon: viewIcon(key),
+        })),
+      },
+      {
+        id: "folders",
+        label: t("data_control.share_links_group_folders"),
+        options: [
+          ...views.map((view) => ({
+            value: `smart_folder:${view.id}`,
+            label: view.name,
+            hint: t("data_control.share_links_kind_smart_folder"),
+          })),
+          ...folders.map((folder) => ({
+            value: `folder:${folder.id}`,
+            label: folder.name,
+            hint: t("data_control.share_links_kind_folder"),
+          })),
+        ],
+      },
+    ],
+    [t, views, folders],
   );
 
   const expiryOptions = useMemo(
@@ -100,9 +171,24 @@ export function ShareLinksSection() {
     [t],
   );
 
+  const handleTargetChange = (value: string) => {
+    // 选视图 / 文件夹即清空已选订阅（两类目标互斥）
+    setFeedIds([]);
+    setTargetSelection(value);
+  };
+
+  const handleFeedsChange = (next: string[]) => {
+    // 选订阅即清空上面的视图 / 文件夹目标（两类目标互斥）
+    if (next.length > 0) setTargetSelection("");
+    setFeedIds(next);
+  };
+
+  const hasTarget = targetSelection !== "" || feedIds.length > 0;
 
   const handleCreate = useCallback(async () => {
-    if (!targetId) return;
+    const parsed = parseTarget(targetSelection);
+    if (!parsed && feedIds.length === 0) return;
+
     setIsCreating(true);
     setActionError(null);
     try {
@@ -110,22 +196,30 @@ export function ShareLinksSection() {
         expiry === "never"
           ? null
           : new Date(
-              Date.now() + Number(expiry.replace("d", "")) * 86_400_000,
+              Date.now() + (EXPIRY_DAYS[expiry] ?? 30) * 86_400_000,
             ).toISOString();
-      await createShareLink({
-        targetType,
-        targetId,
-        webEnabled,
-        expiresAt,
-      });
-      setTargetId("");
+      const payload: CreateShareLinkPayload =
+        feedIds.length > 0
+          ? { targetType: "feeds", feedIds, webEnabled, expiresAt }
+          : {
+              targetType: parsed!.targetType,
+              targetId: parsed!.targetId,
+              targetKey: parsed!.targetKey,
+              webEnabled,
+              expiresAt,
+            };
+      await createShareLink(payload);
+      setTargetSelection("");
+      setFeedIds([]);
       await load();
     } catch (err) {
-      setActionError(shareErrorMessage(err, t("data_control.share_links_create_failed")));
+      setActionError(
+        shareErrorMessage(err, t("data_control.share_links_create_failed")),
+      );
     } finally {
       setIsCreating(false);
     }
-  }, [load, targetId, targetType, webEnabled, expiry, t]);
+  }, [targetSelection, feedIds, webEnabled, expiry, load, t]);
 
   const handleRevoke = useCallback(async () => {
     if (!confirmRevokeId) return;
@@ -136,19 +230,16 @@ export function ShareLinksSection() {
       setConfirmRevokeId(null);
       await load();
     } catch (err) {
-      setActionError(shareErrorMessage(err, t("data_control.share_links_revoke_failed")));
+      setActionError(
+        shareErrorMessage(err, t("data_control.share_links_revoke_failed")),
+      );
     } finally {
       setRevokingId(null);
     }
   }, [confirmRevokeId, load, t]);
 
-  const targetTypeOptions = useMemo(
-    () => [
-      { value: "folder", label: t("data_control.share_links_target_folder") },
-      { value: "view", label: t("data_control.share_links_target_view") },
-    ],
-    [t],
-  );
+  const noTargets =
+    views.length === 0 && folders.length === 0 && feeds.length === 0;
 
   return (
     <SectionCard
@@ -163,77 +254,47 @@ export function ShareLinksSection() {
           </div>
         )}
 
-        {/* 新建：类型 + 目标 + 网页开关 */}
-        <div className="space-y-2 rounded-lg border border-border px-3 py-3">
-          <div className="flex flex-wrap items-end gap-2">
-            <div className="space-y-1.5">
-              <span className="text-xs text-muted-foreground">
-                {t("data_control.share_links_target_type")}
-              </span>
-              <Select
-                ariaLabel={t("data_control.share_links_target_type")}
-                value={targetType}
-                onChange={(value) => {
-                  setTargetType(value as ShareTargetType);
-                  setTargetId("");
-                }}
-                options={targetTypeOptions}
-                className="min-w-[7rem]"
-              />
-            </div>
-            <div className="min-w-40 flex-1 space-y-1.5">
-              <span className="text-xs text-muted-foreground">
-                {t("data_control.share_links_target")}
-              </span>
-              <Select
-                ariaLabel={t("data_control.share_links_target")}
-                value={targetId}
-                onChange={setTargetId}
-                options={targetOptions}
-                placeholder={t("data_control.share_links_target")}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <span className="text-xs text-muted-foreground">
-                {t("data_control.share_links_expiry")}
-              </span>
+        {/* 新建：目标（视图 / 文件夹 与 订阅 互斥）+ 有效期 + 网页开关 */}
+        <div className="space-y-2.5">
+          <Select
+            ariaLabel={t("data_control.share_links_target")}
+            value={targetSelection}
+            onChange={handleTargetChange}
+            sections={targetSections}
+            placeholder={t("data_control.share_links_target_placeholder")}
+            className="min-w-40"
+          />
+
+          <FeedPicker
+            feeds={feeds}
+            values={feedIds}
+            onValuesChange={handleFeedsChange}
+          />
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="min-w-40">
               <Select
                 ariaLabel={t("data_control.share_links_expiry")}
                 value={expiry}
                 onChange={setExpiry}
                 options={expiryOptions}
-                className="min-w-[7rem]"
+                className="min-w-32"
               />
             </div>
-          </div>
-
-          {targetOptions.length === 0 && (
-            <div className="text-xs text-muted-foreground">
-              {t("data_control.share_links_no_targets")}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-sm font-medium">
+            <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+              <span className="text-sm text-foreground">
                 {t("data_control.share_links_web_enabled")}
-              </div>
-              <div className="text-xs text-muted-foreground">
-                {t("data_control.share_links_web_enabled_hint")}
-              </div>
+              </span>
+              <HeroSwitch
+                aria-label={t("data_control.share_links_web_enabled")}
+                isSelected={webEnabled}
+                onChange={(checked: boolean) => setWebEnabled(checked)}
+              />
             </div>
-            <HeroSwitch
-              aria-label={t("data_control.share_links_web_enabled")}
-              isSelected={webEnabled}
-              onChange={(checked: boolean) => setWebEnabled(checked)}
-            />
-          </div>
-
-          <div className="flex justify-end">
             <Button
               size="sm"
               variant="secondary"
-              isDisabled={!targetId || isCreating}
+              isDisabled={!hasTarget || isCreating}
               onPress={() => void handleCreate()}
             >
               {isCreating
@@ -241,6 +302,12 @@ export function ShareLinksSection() {
                 : t("data_control.share_links_create")}
             </Button>
           </div>
+
+          {noTargets && (
+            <div className="text-xs text-muted-foreground">
+              {t("data_control.share_links_no_targets")}
+            </div>
+          )}
         </div>
 
         {actionError && (
@@ -259,13 +326,10 @@ export function ShareLinksSection() {
             {t("data_control.share_links_empty")}
           </div>
         ) : (
-          <ul className="space-y-2">
+          <ul className="divide-y divide-border/50">
             {links.map((link) => {
               const webURL = shareWebURL(link.token);
-              const typeLabel =
-                link.targetType === "view"
-                  ? t("data_control.share_links_target_view")
-                  : t("data_control.share_links_target_folder");
+              const typeLabel = resolveShareTargetTypeLabel(link, t);
               const expiresLabel = link.expired
                 ? t("data_control.share_links_status_expired")
                 : link.expiresAt
@@ -286,12 +350,12 @@ export function ShareLinksSection() {
               return (
                 <li
                   key={link.id}
-                  className="flex flex-wrap items-center gap-2 rounded-lg border border-border px-3 py-2"
+                  className="flex flex-wrap items-center gap-2 py-2.5"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <span className="truncate text-sm font-medium">
-                        {link.targetName || link.token}
+                        {resolveShareLinkName(link, t)}
                       </span>
                       <span className="text-[11px] text-muted-foreground">
                         {typeLabel}
@@ -423,15 +487,145 @@ export function ShareLinksSection() {
   );
 }
 
-/**
- * 提取错误原文：跨 realm（测试 mock / 双包）下 `err instanceof Error` 可能失效，
- * 这里直接读 `.message` 属性；都取不到再回落兜底文案。
- */
-function shareErrorMessage(err: unknown, fallback: string): string {
-  if (typeof err === "object" && err !== null) {
-    const message = (err as { message?: unknown }).message;
-    if (typeof message === "string" && message) return message;
-  }
-  if (typeof err === "string" && err) return err;
-  return fallback;
+/** 订阅批量选择器：可搜索的复选列表 + 已选 chips（与视图 / 文件夹目标互斥由上层处理）。 */
+function FeedPicker({
+  feeds,
+  values,
+  onValuesChange,
+}: {
+  feeds: { id: string; title: string }[];
+  values: string[];
+  onValuesChange: (values: string[]) => void;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+
+  const selected = feeds.filter((feed) => values.includes(feed.id));
+  const filtered = feeds.filter((feed) =>
+    feed.title.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+
+  const toggle = (id: string) => {
+    onValuesChange(
+      values.includes(id)
+        ? values.filter((item) => item !== id)
+        : [...values, id],
+    );
+  };
+
+  const summary =
+    values.length > 0
+      ? t("data_control.share_links_selected_feeds", { count: values.length })
+      : t("data_control.share_links_pick_feeds");
+
+  return (
+    <div className="space-y-2">
+      <Popover.Root isOpen={open} onOpenChange={setOpen}>
+        <Popover.Trigger
+          render={(triggerProps) => {
+            const { className: triggerClassName, ...rest } = triggerProps;
+            return (
+              <button
+                {...(rest as ButtonHTMLAttributes<HTMLButtonElement>)}
+                type="button"
+                aria-label={t("data_control.share_links_pick_feeds")}
+                className={`flex h-11 w-full items-center justify-between gap-3 rounded-xl border border-border bg-background px-3.5 py-2.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-primary ${triggerClassName ?? ""}`}
+              >
+                <span className="flex min-w-0 items-center gap-3">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
+                    <ListChecks className="size-4" />
+                  </span>
+                  <span className="min-w-0 truncate text-sm font-medium text-foreground">
+                    {summary}
+                  </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-2">
+                  {values.length > 0 && (
+                    <Chip
+                      size="sm"
+                      variant="tertiary"
+                      className="border border-border tabular-nums text-muted-foreground"
+                    >
+                      {values.length}
+                    </Chip>
+                  )}
+                </span>
+              </button>
+            );
+          }}
+        />
+        <Popover.Content
+          placement="bottom start"
+          className="w-[22rem] max-w-[calc(100vw-2rem)] p-0"
+        >
+          <div className="flex flex-col">
+            <div className="border-b border-border/60 p-2.5">
+              <Input
+                type="text"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={t("data_control.share_links_search_feeds")}
+                aria-label={t("data_control.share_links_search_feeds")}
+                className="w-full"
+              />
+            </div>
+            <div className="max-h-[min(50vh,20rem)] overflow-y-auto p-1.5">
+              {filtered.length === 0 ? (
+                <div className="px-2.5 py-3 text-xs text-muted-foreground">
+                  {t("data_control.share_links_no_feeds")}
+                </div>
+              ) : (
+                <ul className="flex flex-col gap-0.5">
+                  {filtered.map((feed) => {
+                    const checked = values.includes(feed.id);
+                    return (
+                      <li key={feed.id}>
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={checked}
+                          aria-label={feed.title}
+                          onClick={() => toggle(feed.id)}
+                          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-primary"
+                        >
+                          <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                            {checked && <Check className="size-4" strokeWidth={2} />}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+                            {feed.title}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+        </Popover.Content>
+      </Popover.Root>
+
+      {selected.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5">
+          {selected.map((feed) => (
+            <li
+              key={feed.id}
+              className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-1 text-xs text-foreground"
+            >
+              <span className="max-w-32 truncate">{feed.title}</span>
+              <button
+                type="button"
+                aria-label={t("data_control.share_links_chip_remove")}
+                onClick={() => toggle(feed.id)}
+                className="flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <X className="size-3" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }

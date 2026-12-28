@@ -18,6 +18,7 @@ import {
   Globe,
   Pencil,
   RefreshCw,
+  Share2,
   Tags,
   Trash2,
 } from "lucide-react";
@@ -25,6 +26,7 @@ import { resolveFeedSiteUrl } from "@/lib/feed-site";
 import { copyToClipboard } from "@/stores/toast-store";
 import { queryClient } from "@/lib/queryClient";
 import { openFilterEditorForFeed } from "@/stores/filter-editor-store";
+import { useShareLinkDialogStore } from "@/stores/share-link-dialog-store";
 import { PluginSlot } from "@/plugins/PluginSlot";
 import type { ContentType, Feed, Folder } from "@/types/api";
 import type { FilterRule } from "@/types/filters";
@@ -193,6 +195,18 @@ export function FeedContextMenuItems({
       <ContextMenuItem onClick={handleNewRuleFromFeed}>
         <BoltIcon className="size-4 shrink-0 text-muted-foreground" />
         {t("automation.rule_from_feed")}
+      </ContextMenuItem>
+      <ContextMenuItem
+        onClick={() =>
+          useShareLinkDialogStore.getState().openShareLinkDialog({
+            targetType: "feeds",
+            feedIds: [feed.id],
+            targetName: feed.title,
+          })
+        }
+      >
+        <Share2 className="size-4 shrink-0 text-muted-foreground" />
+        {t("actions.share")}
       </ContextMenuItem>
       {onDelete && (
         <>

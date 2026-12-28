@@ -37,6 +37,10 @@ const META_DB_NAME = "krss-offline-cache-meta";
 const ENTRIES_STORE = "entries";
 const META_STORE = "meta";
 const OWNER_KEY = "owner";
+/** 列表/元数据响应在 meta 库里的键前缀（与 OWNER_KEY 分开存放）。 */
+const LIST_META_PREFIX = "list:";
+/** 条目详情响应路径：/api/entries/<数字 id>；API 缓存里其余键都是列表/计数/元数据响应。 */
+const DETAIL_URL_RE = /^\/api\/entries\/\d+$/;
 
 /** 单次预取运行的墙钟预算（ms）：超时即安全退出，剩余条目下次再补。 */
 const RUN_BUDGET_MS = 90_000;
@@ -56,6 +60,20 @@ export interface CachedEntryMeta {
   publishedAt: number;
   cachedAt: number;
   imageUrls: string[];
+}
+
+/**
+ * 列表 / 计数 / 元数据响应的缓存元数据（issue #25 复审补全）。
+ *
+ * SW 由 Service Worker 写入缓存，纯前端 JS 拦截不到写入；这里在 prune / 统计扫描时
+ * 登记识别：缺元数据的列表缓存按「最旧」处理（cachedAt=0），先于有条目详情被淘汰。
+ */
+export interface CachedListMeta {
+  /** 缓存键（路径 + 查询串，去 origin）。 */
+  url: string;
+  cachedAt: number;
+  /** 响应字节数（登记时快照，淘汰/统计以实时计量为准）。 */
+  size: number;
 }
 
 export interface OfflineCacheStats {
@@ -315,6 +333,93 @@ async function writeMeta(
 async function deleteMeta(entryId: string, deps?: OfflineCacheDeps): Promise<void> {
   const store = deps?.entriesStore ?? defaultEntriesAdapter();
   await store.del(entryId);
+}
+
+/** 缓存键归一化：剥离 origin，保留路径 + 查询串（同路径不同查询是不同响应）。 */
+function cacheKeyOf(rawUrl: string): string {
+  try {
+    const url = new URL(rawUrl, "http://localhost");
+    return `${url.pathname}${url.search}`;
+  } catch {
+    return rawUrl;
+  }
+}
+
+/** 判定 API 缓存里的某条响应是否为条目详情（其余视为列表/计数/元数据响应）。 */
+function isDetailUrl(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl, "http://localhost");
+    return DETAIL_URL_RE.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+// ---------- 列表响应元数据 ----------
+
+async function readListMetas(
+  deps?: OfflineCacheDeps,
+): Promise<Map<string, CachedListMeta>> {
+  const store = deps?.metaStore ?? defaultMetaAdapter();
+  const allKeys = await store.keys();
+  const metas = new Map<string, CachedListMeta>();
+  for (const key of allKeys) {
+    if (!key.startsWith(LIST_META_PREFIX)) continue;
+    const meta = await store.get<CachedListMeta>(key);
+    if (meta && typeof meta.url === "string") metas.set(meta.url, meta);
+  }
+  return metas;
+}
+
+async function deleteListMeta(
+  url: string,
+  deps?: OfflineCacheDeps,
+): Promise<void> {
+  const store = deps?.metaStore ?? defaultMetaAdapter();
+  await store.del(`${LIST_META_PREFIX}${url}`);
+}
+
+interface ListCacheSnapshot {
+  url: string;
+  cachedAt: number;
+  bytes: number;
+}
+
+/**
+ * 扫描 API 缓存，挑出列表/计数/元数据响应。
+ * 缺元数据的列表 cachedAt 记 0（视为最旧），不做首次见老化回填；同时清理已经不在
+ * 缓存里的陈旧列表元数据。
+ */
+async function snapshotListCaches(
+  deps?: OfflineCacheDeps,
+): Promise<ListCacheSnapshot[]> {
+  const cache = await openCache(OFFLINE_API_CACHE_NAME, deps);
+  if (!cache) return [];
+  const known = await readListMetas(deps);
+  const requests = await cache.keys();
+  const out: ListCacheSnapshot[] = [];
+  for (const request of requests) {
+    const url = cacheKeyOf(request.url);
+    if (isDetailUrl(url)) continue;
+    let bytes = 0;
+    try {
+      const response = await cache.match(request.url);
+      if (response) {
+        bytes = (await response.clone().arrayBuffer()).byteLength;
+      }
+    } catch {
+      bytes = 0;
+    }
+    const meta = known.get(url);
+    out.push({ url, cachedAt: meta?.cachedAt ?? 0, bytes });
+  }
+  // 清理已不在缓存中的陈旧列表元数据。
+  for (const url of known.keys()) {
+    if (!out.some((item) => item.url === url)) {
+      await deleteListMeta(url, deps).catch(() => undefined);
+    }
+  }
+  return out;
 }
 
 // ---------- Cache Storage 清理 / 计量 ----------
@@ -596,11 +701,12 @@ export async function runOfflineCache(
 // ---------- 容量清理 ----------
 
 /**
- * 容量清理：
- * 1. 超保留期的条目先删；
- * 2. 超 maxEntries 按淘汰顺序删；
- * 3. 超 maxMB 继续按淘汰顺序删，直到篇数与空间双达标。
- * 同步删除详情 / 图片缓存响应与元数据。
+ * 容量清理，淘汰优先级（从先到后）：
+ * 1. 超保留期的条目（连同其详情响应与图片）；
+ * 2. 超保留期的列表 / 计数 / 元数据响应；
+ * 3. 超 maxEntries：非星标条目最旧 → 星标条目最旧（列表不占篇数配额）；
+ * 4. 超 maxMB：先最旧的列表响应，再按非星标最旧 → 星标最旧淘汰条目详情，直到篇数与空间双达标。
+ * 总字节口径不变：API 缓存 + 图片缓存实时计量。
  */
 export async function pruneOfflineCache(
   deps?: OfflineCacheDeps,
@@ -608,9 +714,10 @@ export async function pruneOfflineCache(
   if (!isBrowser()) return;
   const settings = settingsOf(deps);
   const now = nowOf(deps);
+  const cutoff = now - settings.retentionDays * 24 * 60 * 60 * 1000;
   let metas = await readAllMetas(deps);
 
-  // 1. 过期先删
+  // 1. 过期条目先删
   const alive: CachedEntryMeta[] = [];
   for (const meta of metas) {
     if (!withinRetention(meta.publishedAt, now, settings.retentionDays)) {
@@ -621,7 +728,13 @@ export async function pruneOfflineCache(
   }
   metas = alive;
 
-  // 2. 篇数超限淘汰
+  // 2. 过期列表响应先删（按登记 cachedAt；无元数据的不视为过期）
+  const expiredLists = (await snapshotListCaches(deps)).filter(
+    (list) => list.cachedAt > 0 && list.cachedAt < cutoff,
+  );
+  for (const list of expiredLists) await dropListResponse(list.url, deps);
+
+  // 3. 篇数超限淘汰（只数条目详情，列表响应不计入篇数配额）
   const order = evictionOrder(metas);
   if (order.length > settings.maxEntries) {
     const toDrop = order.slice(0, order.length - settings.maxEntries);
@@ -629,20 +742,30 @@ export async function pruneOfflineCache(
     metas = metas.filter((meta) => !toDrop.some((d) => d.entryId === meta.entryId));
   }
 
-  // 3. 空间超限淘汰（字节计量失败时不强行删，避免误清）
+  // 4. 空间超限淘汰：先最旧列表，再条目详情（计量失败时不强行删，避免误清）
   const maxBytes = settings.maxMB * 1024 * 1024;
-  let apiBytes = await measureCache(OFFLINE_API_CACHE_NAME, deps);
-  let imageBytes = await measureCache(PROXIED_IMAGES_CACHE_NAME, deps);
-  let bytes = apiBytes + imageBytes;
+  const measureAll = async (): Promise<number> => {
+    const [apiBytes, imageBytes] = await Promise.all([
+      measureCache(OFFLINE_API_CACHE_NAME, deps),
+      measureCache(PROXIED_IMAGES_CACHE_NAME, deps),
+    ]);
+    return apiBytes + imageBytes;
+  };
+  let bytes = await measureAll();
   if (bytes > maxBytes) {
+    const lists = (await snapshotListCaches(deps)).sort(
+      (a, b) => a.cachedAt - b.cachedAt,
+    );
+    for (const list of lists) {
+      if (bytes <= maxBytes) break;
+      await dropListResponse(list.url, deps);
+      bytes = await measureAll();
+    }
     const remaining = evictionOrder(metas);
     for (const meta of remaining) {
       if (bytes <= maxBytes) break;
       await dropMeta(meta, deps);
-      // 粗估释放：详情响应按元数据记录无法精确回溯，这里重计量两个缓存。
-      apiBytes = await measureCache(OFFLINE_API_CACHE_NAME, deps);
-      imageBytes = await measureCache(PROXIED_IMAGES_CACHE_NAME, deps);
-      bytes = apiBytes + imageBytes;
+      bytes = await measureAll();
     }
   }
 }
@@ -652,6 +775,15 @@ async function dropMeta(meta: CachedEntryMeta, deps?: OfflineCacheDeps): Promise
   await dropCachedResponses(OFFLINE_API_CACHE_NAME, [detailUrl], deps);
   await dropCachedResponses(PROXIED_IMAGES_CACHE_NAME, meta.imageUrls, deps);
   await deleteMeta(meta.entryId, deps);
+}
+
+/** 删除一条列表/元数据响应及其元数据。 */
+async function dropListResponse(
+  url: string,
+  deps?: OfflineCacheDeps,
+): Promise<void> {
+  await dropCachedResponses(OFFLINE_API_CACHE_NAME, [url], deps);
+  await deleteListMeta(url, deps);
 }
 
 /** 一键清空离线内容缓存（保留写队列：待同步操作不随缓存清空丢弃）。 */

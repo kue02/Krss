@@ -1408,6 +1408,18 @@ func runMigrations(db *sql.DB) error {
 		return fmt.Errorf("create share_links index: %w", err)
 	}
 
+	// Migration 82: 分享目标扩为 4 类（内置内容视图 / 文件夹 / 智能文件夹 / 一组订阅）。
+	// target_key 存内置视图 key；feed_ids 存 JSON 数组。旧行（target_type=view 的旧语义）
+	// 不做数据迁移兼容，新列取默认空值即可读出，不报错。
+	if err := addColumnIfMissing(db, "share_links", "target_key",
+		`ALTER TABLE share_links ADD COLUMN target_key TEXT NOT NULL DEFAULT ''`); err != nil {
+		return fmt.Errorf("add share_links.target_key column: %w", err)
+	}
+	if err := addColumnIfMissing(db, "share_links", "feed_ids",
+		`ALTER TABLE share_links ADD COLUMN feed_ids TEXT NOT NULL DEFAULT ''`); err != nil {
+		return fmt.Errorf("add share_links.feed_ids column: %w", err)
+	}
+
 	return nil
 }
 

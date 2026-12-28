@@ -3,6 +3,7 @@ import { render, screen, cleanup, fireEvent, within } from "@testing-library/rea
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { SmartViewFolder, resolveMatchedFeeds } from "./SmartViewFolder";
+import { useShareLinkDialogStore } from "@/stores/share-link-dialog-store";
 import type { FilterRule } from "@/types/filters";
 import type { Feed } from "@/types/api";
 
@@ -33,6 +34,27 @@ vi.mock("./FeedItem", () => ({
     </div>
   ),
 }));
+
+// context-menu 只做包裹，避免在 jsdom 里拉起 Radix 的 portal / 菜单内容
+vi.mock("@/components/ui/context-menu", () => {
+  const Fragment = ({ children }: { children?: ReactNode }) => <>{children}</>;
+  const Item = ({
+    children,
+    ...props
+  }: { children?: ReactNode } & Record<string, unknown>) => (
+    <div role="menuitem" {...props}>
+      {children}
+    </div>
+  );
+  return {
+    ContextMenu: Fragment,
+    ContextMenuTrigger: Fragment,
+    ContextMenuContent: Fragment,
+    ContextMenuItem: Item,
+    ContextMenuLabel: Fragment,
+    ContextMenuSeparator: () => null,
+  };
+});
 
 function makeView(overrides: Partial<FilterRule> = {}): FilterRule {
   return {
@@ -92,9 +114,25 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  useShareLinkDialogStore.getState().closeShareLinkDialog();
 });
 
 describe("SmartViewFolder", () => {
+  it("分享：打开全局对话框并带入智能文件夹预设", () => {
+    const view = makeView({ id: "view-share" });
+    renderFolder(view);
+
+    fireEvent.click(screen.getByText("actions.share"));
+
+    const state = useShareLinkDialogStore.getState();
+    expect(state.open).toBe(true);
+    expect(state.preset).toEqual({
+      targetType: "smart_folder",
+      targetId: "view-share",
+      targetName: view.name,
+    });
+  });
+
   it("折叠时不请求；展开后才按 view.id 拉取并渲染动态匹配的订阅名", async () => {
     getViewMatchedFeedsMock.mockResolvedValue({
       feeds: [{ feedId: "1", feedTitle: "少数派", count: 3 }],

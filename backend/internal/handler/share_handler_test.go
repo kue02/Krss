@@ -26,6 +26,10 @@ type shareFixture struct {
 	svc       service.ShareService
 	shareRepo repository.ShareLinkRepository
 	token     string
+	folderSeed int64
+	feedA     int64
+	feedB     int64
+	viewID    int64
 }
 
 func setupShareFixture(t *testing.T, webEnabled bool) shareFixture {
@@ -39,25 +43,34 @@ func setupShareFixture(t *testing.T, webEnabled bool) shareFixture {
 	shareRepo := repository.NewShareLinkRepository(db)
 
 	entryService := service.NewEntryService(entryRepo, feedRepo, folderRepo, filterRepo)
-	svc := service.NewShareService(shareRepo, entryService, filterRepo, folderRepo, feedRepo, nil)
+	svc := service.NewShareService(shareRepo, entryService, filterRepo, folderRepo, feedRepo, nil, nil)
 
 	folderID := testutil.SeedFolder(t, db, "Folder A", nil, "article")
-	feedID := testutil.SeedFeed(t, db, model.Feed{
+	feedA := testutil.SeedFeed(t, db, model.Feed{
 		Title:    "Feed A",
 		URL:      "https://example.com/a",
 		Type:     "article",
 		FolderID: &folderID,
 	})
+	feedB := testutil.SeedFeed(t, db, model.Feed{
+		Title: "Feed B",
+		URL:   "https://example.com/b",
+		Type:  "article",
+	})
 	published := time.Now().Add(-time.Hour).UTC()
 	xssTitle := "<script>alert(1)</script>"
 	testutil.SeedEntry(t, db, model.Entry{
-		FeedID:      feedID,
+		FeedID:      feedA,
 		Title:       &xssTitle,
 		URL:         strPtr("https://example.com/a/1"),
 		Author:      strPtr("bob"),
 		PublishedAt: &published,
 		Content:     strPtr(`<p>hello <script>alert(2)</script></p>`),
 	})
+	view, err := filterRepo.Create(context.Background(), model.Filter{
+		Name: "View V", Kind: model.FilterKindView, ScopeType: model.FilterScopeAll, Enabled: true,
+	})
+	require.NoError(t, err)
 
 	ctx := context.Background()
 	summary, err := svc.Create(ctx, service.CreateShareInput{
@@ -72,7 +85,8 @@ func setupShareFixture(t *testing.T, webEnabled bool) shareFixture {
 	h.RegisterPublicRoutes(e)
 	h.RegisterRoutes(e.Group("/api"))
 
-	return shareFixture{e: e, svc: svc, shareRepo: shareRepo, token: summary.Token}
+	return shareFixture{e: e, svc: svc, shareRepo: shareRepo, token: summary.Token,
+		folderSeed: folderID, feedA: feedA, feedB: feedB, viewID: view.ID}
 }
 
 func (fx shareFixture) doRequest(t *testing.T, method, target string) *httptest.ResponseRecorder {
@@ -264,14 +278,143 @@ func TestShareAPI_CreateListDelete(t *testing.T) {
 	require.Len(t, list, 1)
 }
 
-// folderID 取种子文件夹 ID（handler 测试包内无直接字段，经 service 列表回读）。
+// folderID 取种子文件夹 ID。
 func (fx shareFixture) folderID() int64 {
-	ctx := context.Background()
-	list, err := fx.svc.List(ctx)
-	if err != nil || len(list) == 0 {
-		return 0
+	return fx.folderSeed
+}
+
+func (fx shareFixture) postJSON(t *testing.T, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/share-links", strings.NewReader(body))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+	fx.e.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestShareAPI_CreateViewShare(t *testing.T) {
+	fx := setupShareFixture(t, true)
+
+	body := `{"targetType":"view","targetKey":"article"}`
+	rec := fx.postJSON(t, body)
+	require.Equal(t, http.StatusCreated, rec.Code)
+
+	var created struct {
+		TargetType string   `json:"targetType"`
+		TargetKey  string   `json:"targetKey"`
+		FeedIDs    []string `json:"feedIds"`
+		TargetName string   `json:"targetName"`
 	}
-	return list[0].TargetID
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
+	require.Equal(t, "view", created.TargetType)
+	require.Equal(t, "article", created.TargetKey)
+	require.Equal(t, "文章", created.TargetName)
+	// 空 feedIds 必须序列化为 []，不能是 null。
+	require.NotNil(t, created.FeedIDs)
+	require.Empty(t, created.FeedIDs)
+}
+
+func TestShareAPI_CreateFeedsShare(t *testing.T) {
+	fx := setupShareFixture(t, true)
+
+	// 字符串数组（前端口径）。
+	body := `{"targetType":"feeds","feedIds":["` + strconv.FormatInt(fx.feedA, 10) + `","` + strconv.FormatInt(fx.feedB, 10) + `"]}`
+	rec := fx.postJSON(t, body)
+	require.Equal(t, http.StatusCreated, rec.Code)
+
+	var created struct {
+		TargetType string   `json:"targetType"`
+		FeedIDs    []string `json:"feedIds"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
+	require.Equal(t, "feeds", created.TargetType)
+	require.Equal(t, []string{strconv.FormatInt(fx.feedA, 10), strconv.FormatInt(fx.feedB, 10)}, created.FeedIDs)
+
+	// 数字数组同样接受。
+	bodyNum := `{"targetType":"feeds","feedIds":[` + strconv.FormatInt(fx.feedA, 10) + `]}`
+	rec = fx.postJSON(t, bodyNum)
+	require.Equal(t, http.StatusCreated, rec.Code)
+}
+
+func TestShareAPI_CreateInvalidAndNotFound(t *testing.T) {
+	fx := setupShareFixture(t, true)
+
+	// view key 非法 → 400。
+	rec := fx.postJSON(t, `{"targetType":"view","targetKey":"favorites"}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// feedIds 元素非法 → 400。
+	rec = fx.postJSON(t, `{"targetType":"feeds","feedIds":["abc"]}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// 不存在的订阅 → 404。
+	rec = fx.postJSON(t, `{"targetType":"feeds","feedIds":[999999]}`)
+	require.Equal(t, http.StatusNotFound, rec.Code)
+	require.Contains(t, rec.Body.String(), "999999")
+
+	// 未知 targetType → 400。
+	rec = fx.postJSON(t, `{"targetType":"channel"}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestSharePublic_FourTargetsEntries(t *testing.T) {
+	ctx := context.Background()
+	fx := setupShareFixture(t, true)
+
+	// 文件夹（种子链接）。
+	jsonRec := fx.doRequest(t, http.MethodGet, "/share/"+fx.token+"/json")
+	require.Equal(t, http.StatusOK, jsonRec.Code)
+
+	// 智能文件夹。
+	smart, err := fx.svc.Create(ctx, service.CreateShareInput{
+		TargetType: model.ShareTargetSmartFolder, TargetID: fx.viewID, WebEnabled: true,
+	})
+	require.NoError(t, err)
+	jsonRec = fx.doRequest(t, http.MethodGet, "/share/"+smart.Token+"/json")
+	require.Equal(t, http.StatusOK, jsonRec.Code)
+
+	// 内置视图（文章）。
+	view, err := fx.svc.Create(ctx, service.CreateShareInput{
+		TargetType: model.ShareTargetView, TargetKey: model.ShareViewKeyArticle, WebEnabled: true,
+	})
+	require.NoError(t, err)
+	jsonRec = fx.doRequest(t, http.MethodGet, "/share/"+view.Token+"/json")
+	require.Equal(t, http.StatusOK, jsonRec.Code)
+
+	// 一组订阅。
+	feeds, err := fx.svc.Create(ctx, service.CreateShareInput{
+		TargetType: model.ShareTargetFeeds, FeedIDs: []int64{fx.feedA, fx.feedB}, WebEnabled: true,
+	})
+	require.NoError(t, err)
+	jsonRec = fx.doRequest(t, http.MethodGet, "/share/"+feeds.Token+"/json")
+	require.Equal(t, http.StatusOK, jsonRec.Code)
+	var resp struct {
+		Share struct {
+			TargetType string `json:"targetType"`
+		} `json:"share"`
+	}
+	require.NoError(t, json.Unmarshal(jsonRec.Body.Bytes(), &resp))
+	require.Equal(t, "feeds", resp.Share.TargetType)
+
+	// 三端点对 feeds 目标都可取到条目。
+	for _, path := range []string{"/share/" + feeds.Token, "/share/" + feeds.Token + "/json", "/share/" + feeds.Token + "/feed.xml"} {
+		rec := fx.doRequest(t, http.MethodGet, path)
+		require.Equal(t, http.StatusOK, rec.Code, path)
+	}
+}
+
+func TestShareHTML_DateFormatFriendly(t *testing.T) {
+	fx := setupShareFixture(t, true)
+
+	rec := fx.doRequest(t, http.MethodGet, "/share/"+fx.token)
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	// 友好格式 2006-01-02 15:04；HTML 里不得出现 RFC3339 原值（日期与时间之间是 T 分隔、带 Z）。
+	require.Contains(t, body, "更新于 ")
+	require.NotRegexp(t, `\d{4}-\d{2}-\d{2}T\d{2}:\d{2}`, body)
+	require.NotRegexp(t, `\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z`, body)
+	// 条目 byline 也是友好格式。
+	require.Regexp(t, `\d{4}-\d{2}-\d{2} \d{2}:\d{2}`, body)
 }
 
 func (fx shareFixture) folderIDString() string {

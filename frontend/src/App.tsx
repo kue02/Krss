@@ -60,6 +60,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { RefreshReportDialog } from "@/components/refresh/RefreshReportDialog";
 import { useRefreshReportWatcher } from "@/hooks/useRefreshReportWatcher";
 import { FilterEditorDialog } from "@/components/automation/FilterEditorDialog";
+import { ShareLinkDialog } from "@/components/share/ShareLinkDialog";
 import { FilterEntrySelectionBar } from "@/components/automation/FilterEntrySelectionBar";
 import { useFilterEntrySelectionStore } from "@/stores/filter-entry-selection-store";
 import { OpmlImportDialog } from "@/components/sidebar/OpmlImportDialog";
@@ -2030,6 +2031,8 @@ function App() {
             <UpdateNotice />
             {/* 规则编辑器：设置页/订阅右键/条目右键都靠 filter-editor-store 唤起它 */}
             <FilterEditorDialog />
+            {/* 右键订阅 / 文件夹 / 智能文件夹 → 生成只读分享链接：挂顶层，菜单卸载后弹层仍在 */}
+            <ShareLinkDialog />
             {/* 页面内选条目模式：底部浮条常驻（已选 N 条 · 用所选预览 · 取消） */}
             <FilterEntrySelectionBar />
             {/* 插件动作的弹窗（参数表单 / 确认）：同样必须在顶层 ——

@@ -381,7 +381,15 @@ definitions:
     properties:
       expiresAt:
         type: string
+      feedIds:
+        items:
+          items:
+            type: integer
+          type: array
+        type: array
       targetId:
+        type: string
+      targetKey:
         type: string
       targetType:
         type: string
@@ -1943,9 +1951,15 @@ definitions:
         type: boolean
       expiresAt:
         type: string
+      feedIds:
+        items:
+          type: string
+        type: array
       id:
         type: string
       targetId:
+        type: string
+      targetKey:
         type: string
       targetMissing:
         type: boolean
@@ -9384,7 +9398,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Create a read-only share link for a saved view or folder
+      description: Create a read-only share link for a built-in view, folder, smart
+        folder, or feeds
       parameters:
       - description: Share link target
         in: body

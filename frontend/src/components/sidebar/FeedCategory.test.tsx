@@ -25,6 +25,8 @@ vi.mock("@/stores/filter-editor-store", () => ({
   openFilterEditorForFolder: vi.fn(),
 }));
 
+import { useShareLinkDialogStore } from "@/stores/share-link-dialog-store";
+
 // 用真实 setState 复刻 useCategoryState 的展开开关（跳过 localStorage / 服务端同步）
 vi.mock("@/hooks/useCategoryState", async () => {
   const React = await import("react");
@@ -39,13 +41,21 @@ vi.mock("@/hooks/useCategoryState", async () => {
 // context-menu 只做包裹，避免在 jsdom 里拉起 Radix 的 portal / 菜单内容
 vi.mock("@/components/ui/context-menu", () => {
   const Fragment = ({ children }: { children?: ReactNode }) => <>{children}</>;
+  const Item = ({
+    children,
+    ...props
+  }: { children?: ReactNode } & Record<string, unknown>) => (
+    <div role="menuitem" {...props}>
+      {children}
+    </div>
+  );
   return {
     ContextMenu: Fragment,
     ContextMenuTrigger: Fragment,
     ContextMenuContent: Fragment,
     ContextMenuSub: Fragment,
     ContextMenuSubContent: Fragment,
-    ContextMenuItem: Fragment,
+    ContextMenuItem: Item,
     ContextMenuLabel: Fragment,
     ContextMenuSubTrigger: Fragment,
     ContextMenuSeparator: () => null,
@@ -79,6 +89,7 @@ function renderCategory(
 
 afterEach(() => {
   cleanup();
+  useShareLinkDialogStore.getState().closeShareLinkDialog();
 });
 
 describe("FeedCategory", () => {
@@ -102,6 +113,20 @@ describe("FeedCategory", () => {
 
     expect(onSelect).not.toHaveBeenCalled();
     expect(await screen.findByTestId("folder-child")).toBeTruthy();
+  });
+
+  it("分享：打开全局对话框并带入文件夹预设", () => {
+    renderCategory({ name: "周刊" });
+
+    fireEvent.click(screen.getByText("actions.share"));
+
+    const state = useShareLinkDialogStore.getState();
+    expect(state.open).toBe(true);
+    expect(state.preset).toEqual({
+      targetType: "folder",
+      targetId: "folder-1",
+      targetName: "周刊",
+    });
   });
 
   it("点行内空白处（外层行）切换选中，触发 onSelect 且不展开", () => {

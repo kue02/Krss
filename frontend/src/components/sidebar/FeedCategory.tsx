@@ -21,6 +21,7 @@ import {
   ListFilter,
   Pencil,
   RefreshCw,
+  Share2,
   Tags,
   Trash2,
 } from "lucide-react";
@@ -29,6 +30,7 @@ import { useCategoryState } from "@/hooks/useCategoryState";
 import { Ripple } from "m3-ripple";
 import { feedItemStyles, sidebarItemIconStyles } from "./styles";
 import { openFilterEditorForFolder } from "@/stores/filter-editor-store";
+import { useShareLinkDialogStore } from "@/stores/share-link-dialog-store";
 import type { FilterRule } from "@/types/filters";
 import { contentTypeMeta } from "@/lib/content-type-meta";
 import { ContentTypeBadge } from "@/components/ui/content-type-badge";
@@ -168,6 +170,15 @@ export function FeedCategory({
     openFilterEditorForFolder({ id: folderId, name }, rules, t("automation.rule_merged_note"));
   };
 
+  /** 生成这个文件夹的只读分享链接 */
+  const handleShare = () => {
+    useShareLinkDialogStore.getState().openShareLinkDialog({
+      targetType: "folder",
+      targetId: folderId,
+      targetName: name,
+    });
+  };
+
   return (
     <div className={depth > 0 ? "ml-4 border-l border-border/50 pl-1" : undefined}>
       {/* Category header */}
@@ -242,6 +253,10 @@ export function FeedCategory({
           <ContextMenuItem onClick={handleNewRuleForFolder}>
             <ListFilter className="size-4 shrink-0 text-muted-foreground" />
             {t("automation.rule_from_folder")}
+          </ContextMenuItem>
+          <ContextMenuItem onClick={handleShare}>
+            <Share2 className="size-4 shrink-0 text-muted-foreground" />
+            {t("actions.share")}
           </ContextMenuItem>
           {onRename && (
             <ContextMenuItem onClick={() => onRename(folderId)}>

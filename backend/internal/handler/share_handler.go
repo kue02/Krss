@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"bytes"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"html/template"
@@ -63,23 +65,27 @@ func (h *ShareHandler) RegisterRoutes(g *echo.Group) {
 // ---------- 管理 API ----------
 
 type shareLinkResponse struct {
-	ID            string `json:"id"`
-	Token         string `json:"token"`
-	TargetType    string `json:"targetType"`
-	TargetID      string `json:"targetId"`
-	TargetName    string `json:"targetName"`
-	TargetMissing bool   `json:"targetMissing"`
-	WebEnabled    bool   `json:"webEnabled"`
-	ExpiresAt     string `json:"expiresAt,omitempty"`
-	Expired       bool   `json:"expired"`
-	CreatedAt     string `json:"createdAt"`
+	ID            string   `json:"id"`
+	Token         string   `json:"token"`
+	TargetType    string   `json:"targetType"`
+	TargetID      string   `json:"targetId"`
+	TargetKey     string   `json:"targetKey"`
+	FeedIDs       []string `json:"feedIds"`
+	TargetName    string   `json:"targetName"`
+	TargetMissing bool     `json:"targetMissing"`
+	WebEnabled    bool     `json:"webEnabled"`
+	ExpiresAt     string   `json:"expiresAt,omitempty"`
+	Expired       bool     `json:"expired"`
+	CreatedAt     string   `json:"createdAt"`
 }
 
 type createShareLinkRequest struct {
-	TargetType string  `json:"targetType"`
-	TargetID   string  `json:"targetId"`
-	WebEnabled *bool   `json:"webEnabled"`
-	ExpiresAt  *string `json:"expiresAt"`
+	TargetType string            `json:"targetType"`
+	TargetID   string            `json:"targetId"`
+	TargetKey  string            `json:"targetKey"`
+	FeedIDs    []json.RawMessage `json:"feedIds"`
+	WebEnabled *bool             `json:"webEnabled"`
+	ExpiresAt  *string           `json:"expiresAt"`
 }
 
 // ListShareLinks 列出当前全部分享链接（含目标名 / 缺失 / 过期状态）。
@@ -102,9 +108,9 @@ func (h *ShareHandler) ListShareLinks(c echo.Context) error {
 	return c.JSON(http.StatusOK, out)
 }
 
-// CreateShareLink 为一个视图或文件夹生成只读链接。
+// CreateShareLink 为一个内置视图 / 文件夹 / 智能文件夹 / 一组订阅生成只读链接。
 // @Summary Create a share link
-// @Description Create a read-only share link for a saved view or folder
+// @Description Create a read-only share link for a built-in view, folder, smart folder, or feeds
 // @Tags share
 // @Accept json
 // @Produce json
@@ -118,13 +124,19 @@ func (h *ShareHandler) CreateShareLink(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request"})
 	}
-	targetID, err := strconv.ParseInt(strings.TrimSpace(req.TargetID), 10, 64)
+	targetID, err := parseOptionalTargetID(req.TargetID)
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid target id"})
+	}
+	feedIDs, err := parseFeedIDList(req.FeedIDs)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid feedIds"})
 	}
 	input := service.CreateShareInput{
 		TargetType: strings.TrimSpace(req.TargetType),
 		TargetID:   targetID,
+		TargetKey:  strings.TrimSpace(req.TargetKey),
+		FeedIDs:    feedIDs,
 		WebEnabled: true,
 	}
 	if req.WebEnabled != nil {
@@ -141,9 +153,59 @@ func (h *ShareHandler) CreateShareLink(c echo.Context) error {
 	summary, err := h.svc.Create(c.Request().Context(), input)
 	if err != nil {
 		logger.Error("share link create failed", "module", "handler", "action", "create", "resource", "share", "result", "failed", "error", err)
-		return writeServiceError(c, err)
+		return writeShareCreateError(c, err)
 	}
 	return c.JSON(http.StatusCreated, toShareLinkResponse(summary))
+}
+
+// writeShareCreateError 新建链接错误映射：400 / 404 保留 service 层的具体原因（如「订阅 123 不存在」）。
+func writeShareCreateError(c echo.Context, err error) error {
+	switch {
+	case errors.Is(err, service.ErrNotFound):
+		return c.JSON(http.StatusNotFound, errorResponse{Error: err.Error()})
+	case errors.Is(err, service.ErrInvalid):
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: err.Error()})
+	default:
+		return writeServiceError(c, err)
+	}
+}
+
+// parseOptionalTargetId 目标 id 可省略（view / feeds 不需要）；空串按 0 处理，非数字才报错。
+func parseOptionalTargetID(raw string) (int64, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, nil
+	}
+	return strconv.ParseInt(trimmed, 10, 64)
+}
+
+// parseFeedIDList 兼容字符串数组（["123"]）与数字数组（[123]）；非法元素返回错误。
+func parseFeedIDList(raw []json.RawMessage) ([]int64, error) {
+	ids := make([]int64, 0, len(raw))
+	for _, item := range raw {
+		trimmed := bytes.TrimSpace(item)
+		if len(trimmed) == 0 {
+			continue
+		}
+		if trimmed[0] == '"' {
+			var strVal string
+			if err := json.Unmarshal(trimmed, &strVal); err != nil {
+				return nil, err
+			}
+			id, err := strconv.ParseInt(strings.TrimSpace(strVal), 10, 64)
+			if err != nil {
+				return nil, err
+			}
+			ids = append(ids, id)
+			continue
+		}
+		var id int64
+		if err := json.Unmarshal(trimmed, &id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 // DeleteShareLink 撤销一条链接（删行，token 永久失效）。
@@ -363,7 +425,7 @@ func (h *ShareHandler) HandleHTML(c echo.Context) error {
 
 	page := shareHTMLPage{
 		Title:   summary.TargetName,
-		Updated: formatShareTime(updatedAt(summary, data.Entries)),
+		Updated: formatShareLocal(updatedAt(summary, data.Entries)),
 		Count:   len(data.Entries),
 		AtomURL: "/share/" + token + "/feed.xml",
 		JSONURL: "/share/" + token + "/json",
@@ -371,7 +433,7 @@ func (h *ShareHandler) HandleHTML(c echo.Context) error {
 	}
 	for _, entry := range data.Entries {
 		byline := entry.FeedTitle
-		if when := formatShareTime(entry.Entry.PublishedAt); when != "" {
+		if when := formatShareLocal(entry.Entry.PublishedAt); when != "" {
 			if byline != "" {
 				byline = byline + " · " + when
 			} else {
@@ -455,11 +517,17 @@ func applyShareSecurityHeaders(c echo.Context) {
 }
 
 func toShareLinkResponse(summary service.ShareLinkSummary) shareLinkResponse {
+	feedIDs := make([]string, 0, len(summary.FeedIDs))
+	for _, id := range summary.FeedIDs {
+		feedIDs = append(feedIDs, idToString(id))
+	}
 	resp := shareLinkResponse{
 		ID:            idToString(summary.ID),
 		Token:         summary.Token,
 		TargetType:    summary.TargetType,
 		TargetID:      idToString(summary.TargetID),
+		TargetKey:     summary.TargetKey,
+		FeedIDs:       feedIDs,
 		TargetName:    summary.TargetName,
 		TargetMissing: summary.TargetMissing,
 		WebEnabled:    summary.WebEnabled,
@@ -544,6 +612,14 @@ func formatShareTime(t *time.Time) string {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339)
+}
+
+// formatShareLocal 网页版只读页友好日期：本地时区 2006-01-02 15:04；JSON / Atom 仍走 RFC3339。
+func formatShareLocal(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.Local().Format("2006-01-02 15:04")
 }
 
 // absoluteURL 用请求 Host 拼绝对地址；Host 缺失或形状不合法时回落相对路径

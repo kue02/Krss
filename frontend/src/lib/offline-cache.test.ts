@@ -70,6 +70,34 @@ function memoryCaches(): CacheStorageAdapter & {
   };
 }
 
+/** 预填种子数据的内存 Cache Storage：{ 缓存名: { url: 字节数 } }。 */
+function seededCaches(
+  seed: Record<string, Record<string, number>>,
+): CacheStorageAdapter & { sizeOf: (name: string, url: string) => number } {
+  const caches = new Map<string, Map<string, number>>(
+    Object.entries(seed).map(([name, map]) => [name, new Map(Object.entries(map))]),
+  );
+  return {
+    open: async (name: string): Promise<CacheLikeAdapter> => {
+      if (!caches.has(name)) caches.set(name, new Map());
+      const map = caches.get(name)!;
+      return {
+        match: async (url: string) =>
+          map.has(url) ? fakeResponse(map.get(url)!) : undefined,
+        keys: async () =>
+          [...map.keys()].map((url) => ({ url }) as unknown as Request),
+        delete: async (url: string) => {
+          map.delete(url);
+          return true;
+        },
+      };
+    },
+    keys: async () => [...caches.keys()],
+    delete: async (name: string) => caches.delete(name),
+    sizeOf: (name, url) => caches.get(name)?.get(url) ?? 0,
+  };
+}
+
 function makeEntry(overrides: Partial<Entry> & { id: string }): Entry {
   return {
     feedId: "f1",
@@ -367,5 +395,119 @@ describe("离线预取复审修正", () => {
     };
     await expect(runOfflineCache(undefined, deps)).resolves.toBeUndefined();
     expect(fetchList).toHaveBeenCalled();
+  });
+});
+
+describe("列表 / 元数据响应纳入配额淘汰", () => {
+  const day = 24 * 60 * 60 * 1000;
+
+  it("统计：列表响应计入 API 字节，不增加条目数", async () => {
+    const entriesStore = memoryStore();
+    const metaStore = memoryStore();
+    const caches = seededCaches({
+      "krss-offline-api-v1": {
+        "/api/entries/1": 1200,
+        "/api/feeds": 800,
+        "/api/unread-counts": 400,
+      },
+      "proxied-images-cache": {},
+    });
+    await entriesStore.set("1", {
+      entryId: "1",
+      starred: false,
+      publishedAt: NOW,
+      cachedAt: NOW,
+      imageUrls: [],
+    });
+    const deps: OfflineCacheDeps = { entriesStore, metaStore, cacheStorage: caches, now: () => NOW };
+    const stats = await getOfflineCacheStats(deps);
+    expect(stats.entries).toBe(1);
+    expect(stats.apiBytes).toBe(2400);
+    expect(stats.bytes).toBe(2400);
+  });
+
+  it("超 MB 预算：先淘汰最旧列表（无 meta 视为最旧），不误删条目详情", async () => {
+    const entriesStore = memoryStore();
+    const metaStore = memoryStore();
+    // 详情 500；新鲜列表 feeds 500；无 meta 旧列表 unread-counts 1500。
+    const caches = seededCaches({
+      "krss-offline-api-v1": {
+        "/api/entries/1": 500,
+        "/api/feeds": 500,
+        "/api/unread-counts": 1500,
+      },
+      "proxied-images-cache": {},
+    });
+    await entriesStore.set("1", {
+      entryId: "1",
+      starred: false,
+      publishedAt: NOW,
+      cachedAt: NOW,
+      imageUrls: [],
+    });
+    await metaStore.set("list:/api/feeds", { url: "/api/feeds", cachedAt: NOW, size: 500 });
+    const maxBytes = 1500;
+    const deps: OfflineCacheDeps = {
+      entriesStore,
+      metaStore,
+      cacheStorage: caches,
+      now: () => NOW,
+      settings: { enabled: true, retentionDays: 30, maxEntries: 10, maxMB: maxBytes / (1024 * 1024) },
+    };
+
+    await pruneOfflineCache(deps);
+
+    // 旧列表被清；新鲜列表与条目详情保留
+    expect(caches.sizeOf("krss-offline-api-v1", "/api/unread-counts")).toBe(0);
+    expect(caches.sizeOf("krss-offline-api-v1", "/api/feeds")).toBe(500);
+    expect(caches.sizeOf("krss-offline-api-v1", "/api/entries/1")).toBe(500);
+    expect(await metaStore.keys()).not.toContain("list:/api/unread-counts");
+    expect(await metaStore.keys()).toContain("list:/api/feeds");
+  });
+
+  it("超保留期的列表响应先移除，新鲜列表保留", async () => {
+    const entriesStore = memoryStore();
+    const metaStore = memoryStore();
+    const caches = seededCaches({
+      "krss-offline-api-v1": { "/api/feeds": 500, "/api/unread-counts": 500 },
+      "proxied-images-cache": {},
+    });
+    await metaStore.set("list:/api/feeds", { url: "/api/feeds", cachedAt: NOW - 40 * day, size: 500 });
+    await metaStore.set("list:/api/unread-counts", { url: "/api/unread-counts", cachedAt: NOW, size: 500 });
+    const deps: OfflineCacheDeps = {
+      entriesStore,
+      metaStore,
+      cacheStorage: caches,
+      now: () => NOW,
+      settings: { enabled: true, retentionDays: 30, maxEntries: 10, maxMB: 200 },
+    };
+
+    await pruneOfflineCache(deps);
+
+    expect(caches.sizeOf("krss-offline-api-v1", "/api/feeds")).toBe(0);
+    expect(caches.sizeOf("krss-offline-api-v1", "/api/unread-counts")).toBe(500);
+    expect(await metaStore.keys()).not.toContain("list:/api/feeds");
+  });
+
+  it("clearOfflineCache 一并清空列表元数据", async () => {
+    const entriesStore = memoryStore();
+    const metaStore = memoryStore();
+    const caches = seededCaches({
+      "krss-offline-api-v1": { "/api/feeds": 500 },
+      "proxied-images-cache": {},
+    });
+    await metaStore.set("list:/api/feeds", { url: "/api/feeds", cachedAt: NOW, size: 500 });
+    await entriesStore.set("1", {
+      entryId: "1",
+      starred: false,
+      publishedAt: NOW,
+      cachedAt: NOW,
+      imageUrls: [],
+    });
+
+    await clearOfflineCache({ entriesStore, metaStore, cacheStorage: caches });
+
+    expect(await metaStore.keys()).toEqual([]);
+    expect(await entriesStore.keys()).toEqual([]);
   });
 });

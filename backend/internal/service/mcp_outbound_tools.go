@@ -276,6 +276,49 @@ func entryContentForAI(entry model.Entry) string {
 	return ""
 }
 
+// modelInfoFromStatuses 从既有状态表读取该条目摘要/翻译实际所用的提供商与模型。
+// 内容缓存行（ai_summaries / ai_translations）本身不存 provider/model，它们在独立状态表里；
+// 读不到 / 状态缺失时返回空串，调用方按 omitempty 不返回该字段。
+func (s *mcpOutboundService) summaryModelInfo(ctx context.Context, entryID int64, isReadability bool) (provider, modelName string) {
+	if s.ai == nil {
+		return "", ""
+	}
+	statuses, err := s.ai.GetSummaryStatuses(ctx, []int64{entryID}, isReadability)
+	if err != nil {
+		return "", ""
+	}
+	st, ok := statuses[entryID]
+	if !ok {
+		return "", ""
+	}
+	return st.Provider, st.Model
+}
+
+func (s *mcpOutboundService) translationModelInfo(ctx context.Context, entryID int64, isReadability bool) (provider, modelName string) {
+	if s.ai == nil {
+		return "", ""
+	}
+	statuses, err := s.ai.GetTranslationStatuses(ctx, []int64{entryID}, isReadability)
+	if err != nil {
+		return "", ""
+	}
+	st, ok := statuses[entryID]
+	if !ok {
+		return "", ""
+	}
+	return st.Provider, st.Model
+}
+
+// attachModelInfo 把提供商 / 模型（非空时）补进结构化响应。
+func attachModelInfo(payload map[string]any, provider, modelName string) {
+	if provider != "" {
+		payload["provider"] = provider
+	}
+	if modelName != "" {
+		payload["model"] = modelName
+	}
+}
+
 func resolveReadabilityArg(args map[string]any, entry model.Entry) bool {
 	if _, ok := args["readability"]; ok {
 		return boolArg(args, "readability", false)
@@ -308,7 +351,10 @@ func (s *mcpOutboundService) callSummarizeEntry(ctx context.Context, args map[st
 		logger.Warn("mcp outbound summary cache lookup failed", "module", "service", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", err)
 	}
 	if cached != nil && strings.TrimSpace(cached.Summary) != "" {
-		return structuredResult(map[string]any{"cached": true, "summary": cached.Summary}, "命中摘要缓存")
+		payload := map[string]any{"cached": true, "summary": cached.Summary}
+		provider, modelName := s.summaryModelInfo(ctx, entryID, isReadability)
+		attachModelInfo(payload, provider, modelName)
+		return structuredResult(payload, "命中摘要缓存")
 	}
 
 	content := entryContentForAI(entry)
@@ -408,7 +454,10 @@ func (s *mcpOutboundService) callTranslateEntry(ctx context.Context, args map[st
 		logger.Warn("mcp outbound translation cache lookup failed", "module", "service", "action", "fetch", "resource", "ai", "result", "failed", "entry_id", entryID, "error", err)
 	}
 	if cached != nil && strings.TrimSpace(cached.Content) != "" {
-		return structuredResult(map[string]any{"cached": true, "content": cached.Content}, "命中译文缓存")
+		payload := map[string]any{"cached": true, "content": cached.Content}
+		provider, modelName := s.translationModelInfo(ctx, entryID, isReadability)
+		attachModelInfo(payload, provider, modelName)
+		return structuredResult(payload, "命中译文缓存")
 	}
 
 	content := entryContentForAI(entry)
@@ -537,7 +586,20 @@ func (s *mcpOutboundService) callCreateRule(ctx context.Context, args map[string
 		return mcp.CallToolResult{}, err
 	}
 
-	// args 经一次 marshal/unmarshal 落到 FilterWriteParams，与界面同一套字段与校验。
+	// scopeId / scopeIds 单独解析：兼容 JSON 数字与数字字符串，非法元素明确报错，
+	// 不交给通用反序列化（[]int64 遇到字符串元素会整体反序列化失败）。
+	scopeID, err := optionalInt64Arg(args, "scopeId")
+	if err != nil {
+		return mcp.CallToolResult{}, err
+	}
+	scopeIDs, err := int64SliceArg(args, "scopeIds")
+	if err != nil {
+		return mcp.CallToolResult{}, err
+	}
+	delete(args, "scopeId")
+	delete(args, "scopeIds")
+
+	// 其余字段经一次 marshal/unmarshal 落到 FilterWriteParams，与界面同一套字段与校验。
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return mcp.CallToolResult{}, fmt.Errorf("参数不合法: %w", err)
@@ -546,6 +608,8 @@ func (s *mcpOutboundService) callCreateRule(ctx context.Context, args map[string
 	if err := json.Unmarshal(raw, &params); err != nil {
 		return mcp.CallToolResult{}, fmt.Errorf("参数不合法: %w", err)
 	}
+	params.ScopeID = scopeID
+	params.ScopeIDs = scopeIDs
 	params.Kind = model.FilterKindRule
 	if strings.TrimSpace(params.ScopeType) == "" {
 		params.ScopeType = model.FilterScopeAll
@@ -559,4 +623,61 @@ func (s *mcpOutboundService) callCreateRule(ctx context.Context, args map[string
 		return mcp.CallToolResult{}, err
 	}
 	return structuredResult(filterSummary(created), "已新建规则")
+}
+
+// parseIdNumber 把 JSON-RPC 入参里的单个 id 解析成 int64：接受数字、数字字符串、json.Number。
+func parseIdNumber(item any) (int64, error) {
+	switch v := item.(type) {
+	case float64:
+		return int64(v), nil
+	case int:
+		return int64(v), nil
+	case int64:
+		return v, nil
+	case json.Number:
+		return strconv.ParseInt(v.String(), 10, 64)
+	case string:
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" {
+			return 0, errors.New("空 id")
+		}
+		return strconv.ParseInt(trimmed, 10, 64)
+	default:
+		return 0, fmt.Errorf("非数字 id: %v", v)
+	}
+}
+
+// optionalInt64Arg 解析单选 id 参数：缺失 / nil 返回 nil；非法返回明确错误。
+func optionalInt64Arg(args map[string]any, key string) (*int64, error) {
+	raw, ok := args[key]
+	if !ok || raw == nil {
+		return nil, nil
+	}
+	id, err := parseIdNumber(raw)
+	if err != nil || id <= 0 {
+		return nil, fmt.Errorf("%s 不合法: %v", key, raw)
+	}
+	return &id, nil
+}
+
+// int64SliceArg 解析 id 数组：接受数字数组与数字字符串数组；空 / 缺失返回 nil；
+// 非法元素（非数字、<=0）返回明确错误，不静默丢弃。
+func int64SliceArg(args map[string]any, key string) ([]int64, error) {
+	raw, ok := args[key]
+	if !ok || raw == nil {
+		return nil, nil
+	}
+	list, ok := raw.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s 必须是数组", key)
+	}
+	out := make([]int64, 0, len(list))
+	for _, item := range list {
+		id, err := parseIdNumber(item)
+		if err != nil || id <= 0 {
+			return nil, fmt.Errorf("%s 含非法 id: %v", key, item)
+		}
+		out = append(out, id)
+	}
+	return out, nil
 }

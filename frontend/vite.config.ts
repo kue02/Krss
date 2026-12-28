@@ -129,7 +129,6 @@ export default defineConfig({
                 p === "/api/folders" ||
                 p === "/api/filters" ||
                 p === "/api/unread-counts" ||
-                p === "/api/starred-count" ||
                 p === "/api/filters/view-counts"
               ) {
                 return true;

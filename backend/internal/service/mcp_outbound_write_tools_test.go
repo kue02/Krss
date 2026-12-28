@@ -381,11 +381,15 @@ func TestOutboundWrite_SummarizeEntry(t *testing.T) {
 
 	// 缓存命中：不再调用生成
 	ai.EXPECT().GetCachedSummary(gomock.Any(), entryID, false).Return(&model.AISummary{Summary: "缓存摘要"}, nil)
+	ai.EXPECT().GetSummaryStatuses(gomock.Any(), []int64{entryID}, false).
+		Return(map[int64]model.AISummaryStatus{}, nil)
 	result, err := f.outbound.CallTool(ctx, "summarize_entry", map[string]any{"entryId": strconv.FormatInt(entryID, 10)})
 	require.NoError(t, err)
 	payload := decodeResult(t, result)
 	require.Equal(t, true, payload["cached"])
 	require.Equal(t, "缓存摘要", payload["summary"])
+	require.NotContains(t, payload, "provider")
+	require.NotContains(t, payload, "model")
 
 	// 未命中：走流式生成，收尾落缓存/状态
 	ai.EXPECT().GetCachedSummary(gomock.Any(), entryID, false).Return(nil, nil)
@@ -452,11 +456,15 @@ func TestOutboundWrite_TranslateEntry(t *testing.T) {
 
 	// 缓存命中
 	ai.EXPECT().GetCachedTranslation(gomock.Any(), entryID, false).Return(&model.AITranslation{Content: "<p>缓存译文</p>"}, nil)
+	ai.EXPECT().GetTranslationStatuses(gomock.Any(), []int64{entryID}, false).
+		Return(map[int64]model.AITranslationStatus{}, nil)
 	result, err := f.outbound.CallTool(ctx, "translate_entry", map[string]any{"entryId": strconv.FormatInt(entryID, 10)})
 	require.NoError(t, err)
 	payload := decodeResult(t, result)
 	require.Equal(t, true, payload["cached"])
 	require.Equal(t, "<p>缓存译文</p>", payload["content"])
+	require.NotContains(t, payload, "provider")
+	require.NotContains(t, payload, "model")
 
 	// 未命中：分块翻译，按顺序拼回
 	ai.EXPECT().GetCachedTranslation(gomock.Any(), entryID, false).Return(nil, nil)
@@ -545,6 +553,138 @@ func TestOutboundWrite_CreateRule(t *testing.T) {
 	_, err = f.outbound.CallTool(ctx, "create_rule", map[string]any{})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "name")
+}
+
+func TestOutboundWrite_CreateRule_ScopeIds(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	f := newWriteFixture(t)
+	ctx := context.Background()
+	f.enableWrite(t, ctx)
+
+	filters := servicemock.NewMockFilterService(ctrl)
+	f.outbound = service.NewMCPOutboundService(f.settings, mustEntryService(f), f.feedRepo, f.folderRepo).
+		WithWriteDependencies(nil, nil, filters, nil)
+
+	var captured service.FilterWriteParams
+	filters.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, p service.FilterWriteParams) (model.Filter, error) {
+			captured = p
+			return model.Filter{
+				ID: 9, Name: p.Name, Kind: model.FilterKindRule, Enabled: true,
+				ScopeType: p.ScopeType, ScopeID: p.ScopeID, ScopeIDs: p.ScopeIDs,
+			}, nil
+		},
+	)
+
+	// scopeIds 接受数字数组与数字字符串元素；scopeId 接受数字字符串。
+	result, err := f.outbound.CallTool(ctx, "create_rule", map[string]any{
+		"name":      "多选规则",
+		"scopeType": "feed",
+		"scopeId":  "101",
+		"scopeIds": []any{float64(101), float64(102), "103"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, []int64{101, 102, 103}, captured.ScopeIDs)
+	require.NotNil(t, captured.ScopeID)
+	require.Equal(t, int64(101), *captured.ScopeID)
+
+	payload := decodeResult(t, result)
+	require.Equal(t, "9", payload["id"])
+	require.Equal(t, []any{float64(101), float64(102), float64(103)}, payload["scopeIds"])
+}
+
+func TestOutboundWrite_CreateRule_ScopeIdsInvalid(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	f := newWriteFixture(t)
+	ctx := context.Background()
+	f.enableWrite(t, ctx)
+
+	filters := servicemock.NewMockFilterService(ctrl)
+	f.outbound = service.NewMCPOutboundService(f.settings, mustEntryService(f), f.feedRepo, f.folderRepo).
+		WithWriteDependencies(nil, nil, filters, nil)
+	filters.EXPECT().Create(gomock.Any(), gomock.Any()).Times(0)
+
+	// 非数字元素 → 明确报错，不落到 service。
+	_, err := f.outbound.CallTool(ctx, "create_rule", map[string]any{
+		"name":     "坏规则",
+		"scopeIds": []any{"abc", float64(-1)},
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "scopeIds")
+
+	// scopeIds 不是数组 → 报错。
+	_, err = f.outbound.CallTool(ctx, "create_rule", map[string]any{
+		"name":     "坏规则",
+		"scopeIds": "101,102",
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "scopeIds")
+}
+
+func TestOutboundWrite_SummarizeEntry_CacheHitModelInfo(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	f := newWriteFixture(t)
+	ctx := context.Background()
+	f.enableWrite(t, ctx)
+
+	entryID := testutil.SeedEntry(t, f.db, model.Entry{
+		FeedID:  testutil.SeedFeed(t, f.db, model.Feed{Title: "F", URL: "https://example.com/feed"}),
+		Title:   stringPtr("标题"),
+		Content: stringPtr("<p>正文内容，足够总结一段。</p>"),
+	})
+	ai := servicemock.NewMockAIService(ctrl)
+	f.outbound = service.NewMCPOutboundService(f.settings, mustEntryService(f), f.feedRepo, f.folderRepo).
+		WithWriteDependencies(nil, nil, nil, ai)
+
+	ai.EXPECT().GetCachedSummary(gomock.Any(), entryID, false).Return(&model.AISummary{Summary: "缓存摘要"}, nil)
+	ai.EXPECT().GetSummaryStatuses(gomock.Any(), []int64{entryID}, false).Return(
+		map[int64]model.AISummaryStatus{
+			entryID: {Status: "done", Provider: "OpenAI", Model: "gpt-4o-mini"},
+		}, nil)
+
+	result, err := f.outbound.CallTool(ctx, "summarize_entry", map[string]any{"entryId": strconv.FormatInt(entryID, 10)})
+	require.NoError(t, err)
+	payload := decodeResult(t, result)
+	require.Equal(t, "缓存摘要", payload["summary"])
+	require.Equal(t, "OpenAI", payload["provider"])
+	require.Equal(t, "gpt-4o-mini", payload["model"])
+}
+
+func TestOutboundWrite_TranslateEntry_CacheHitModelInfo(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	f := newWriteFixture(t)
+	ctx := context.Background()
+	f.enableWrite(t, ctx)
+
+	entryID := testutil.SeedEntry(t, f.db, model.Entry{
+		FeedID:  testutil.SeedFeed(t, f.db, model.Feed{Title: "F", URL: "https://example.com/feed"}),
+		Title:   stringPtr("标题"),
+		Content: stringPtr("<p>原文段落。</p>"),
+	})
+	ai := servicemock.NewMockAIService(ctrl)
+	f.outbound = service.NewMCPOutboundService(f.settings, mustEntryService(f), f.feedRepo, f.folderRepo).
+		WithWriteDependencies(nil, nil, nil, ai)
+
+	ai.EXPECT().GetCachedTranslation(gomock.Any(), entryID, false).Return(&model.AITranslation{Content: "<p>缓存译文</p>"}, nil)
+	ai.EXPECT().GetTranslationStatuses(gomock.Any(), []int64{entryID}, false).Return(
+		map[int64]model.AITranslationStatus{
+			entryID: {Status: "done", Service: "模型", Provider: "DeepL", Model: "deepl-translate"},
+		}, nil)
+
+	result, err := f.outbound.CallTool(ctx, "translate_entry", map[string]any{"entryId": strconv.FormatInt(entryID, 10)})
+	require.NoError(t, err)
+	payload := decodeResult(t, result)
+	require.Equal(t, "<p>缓存译文</p>", payload["content"])
+	require.Equal(t, "DeepL", payload["provider"])
+	require.Equal(t, "deepl-translate", payload["model"])
 }
 
 // ---------------------------------------------------------------------------

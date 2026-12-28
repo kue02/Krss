@@ -7353,7 +7353,7 @@ const docTemplate = `{
                 }
             },
             "post": {
-                "description": "Create a read-only share link for a saved view or folder",
+                "description": "Create a read-only share link for a built-in view, folder, smart folder, or feeds",
                 "consumes": [
                     "application/json"
                 ],
@@ -8264,7 +8264,19 @@ const docTemplate = `{
                 "expiresAt": {
                     "type": "string"
                 },
+                "feedIds": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
+                    }
+                },
                 "targetId": {
+                    "type": "string"
+                },
+                "targetKey": {
                     "type": "string"
                 },
                 "targetType": {
@@ -10599,10 +10611,19 @@ const docTemplate = `{
                 "expiresAt": {
                     "type": "string"
                 },
+                "feedIds": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "id": {
                     "type": "string"
                 },
                 "targetId": {
+                    "type": "string"
+                },
+                "targetKey": {
                     "type": "string"
                 },
                 "targetMissing": {
