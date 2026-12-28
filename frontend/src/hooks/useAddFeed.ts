@@ -254,6 +254,7 @@ export function useAddFeed(
           syncFields: options.syncFields,
         });
         await queryClient.invalidateQueries({ queryKey: ["feeds"] });
+        await queryClient.invalidateQueries({ queryKey: ["folders"] });
         await queryClient.invalidateQueries({ queryKey: ["entries"] });
         await queryClient.invalidateQueries({ queryKey: ["unreadCounts"] });
 
