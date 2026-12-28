@@ -568,6 +568,26 @@ const verifyInjectScriptTemplate = `(function () {
       });
     }
   } catch (e) {}
+  // 沙箱无 allow-same-origin 时文档是 opaque origin，即使是自己创建的 about:blank 子 iframe，
+  // 父页读 iframe.contentWindow 的属性也会被 Chrome 以跨源拒绝。网易易盾验证码核心会用隐藏空白
+  // iframe 探测安全全局对象（读取 contentWindow.parseInt）并抛 SecurityError，导致弹层永远不显示。
+  // 对无 src 且不在弹层结构内的空白辅助 iframe，contentWindow 直接回退为当前 window。
+  try {
+    var IFD = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "contentWindow");
+    if (IFD && IFD.get) {
+      Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", {
+        configurable: true,
+        enumerable: IFD.enumerable,
+        get: function () {
+          var w = IFD.get.call(this);
+          try {
+            if (w && !this.getAttribute("src") && !this.className && this.parentNode === document.body) return window;
+          } catch (e) {}
+          return w;
+        }
+      });
+    }
+  } catch (e) {}
   function M(u) {
     if (typeof u !== "string" || !u) return u;
     try {
