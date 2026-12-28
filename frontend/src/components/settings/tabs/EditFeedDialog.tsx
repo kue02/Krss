@@ -794,7 +794,7 @@ export function EditFeedDialog({
         }
       });
     },
-    [feed, syncPluginUnavailable, beginSave, enqueueWrite, updateFeed, endSave, formatSaveError, t],
+    [feed, syncPluginUnavailable, beginSave, enqueueWrite, updateFeed, endSave, formatSaveError],
   );
   titleCommitRef.current = commitTitle;
 
@@ -935,7 +935,9 @@ export function EditFeedDialog({
             endSave(false, gen);
           }
         } finally {
-          syncFieldPendingRef.current[field.id] = false;
+          if (gen === sessionGenRef.current) {
+            syncFieldPendingRef.current[field.id] = false;
+          }
         }
       });
     },
@@ -1035,20 +1037,30 @@ export function EditFeedDialog({
     beginSave();
     void enqueueWrite(async () => {
       try {
-        await moveFeed.mutateAsync({
+        const result = await moveFeed.mutateAsync({
           id: feedIdAtStart,
           folderId: nextFolderId || null,
         });
         if (gen !== sessionGenRef.current) return;
-        savedRef.current = { ...savedRef.current, folderId: nextFolderId };
-        if (seq === folderReqSeqRef.current) setFolderId(nextFolderId);
+        // 同步源托管订阅的文件夹以远端回显为准；本地订阅返回 undefined 时按目标值兜底
+        const confirmedFolderId =
+          result && typeof result === "object" && "folderId" in result
+            ? (result.folderId ?? "")
+            : nextFolderId;
+        if (seq === folderReqSeqRef.current) {
+          savedRef.current = {
+            ...savedRef.current,
+            folderId: confirmedFolderId,
+          };
+          setFolderId(confirmedFolderId);
+        }
         endSave(true, gen);
-      } catch {
+      } catch (err) {
         if (gen !== sessionGenRef.current) return;
         if (seq === folderReqSeqRef.current) {
           setFolderId(savedRef.current.folderId);
         }
-        setError(t("feeds.update_failed"));
+        setError(formatSaveError(err));
         endSave(false, gen);
       }
     });

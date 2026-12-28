@@ -1858,6 +1858,26 @@ describe("EditFeedDialog 同步源字段（合入主树即时保存）", () => {
     expect(payload).not.toHaveProperty("syncFields");
   });
 
+  it("plugin 源：select 字段变更后立即提交全量 syncFields", async () => {
+    renderDialog(buildPluginFeed());
+    await waitFor(() => expect(screen.getByText("分类")).toBeTruthy());
+
+    await openSelect("分类");
+    fireEvent.click(await screen.findByRole("option", { name: "News" }));
+
+    await waitFor(() => {
+      expect(mocks.updateFeed).toHaveBeenCalledWith(
+        expect.objectContaining({
+          syncFields: {
+            category: "news",
+            note: "已有备注",
+            token: "secret",
+          },
+        }),
+      );
+    });
+  });
+
   it("通用长表单：多个声明字段都在可滚动的编辑弹层主体内", async () => {
     const longFields = Array.from({ length: 12 }, (_, index) => ({
       id: `field_${index + 1}`,
