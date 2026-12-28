@@ -1423,7 +1423,10 @@ func (h *PluginHandler) ImportBundle(c echo.Context) error {
 		return c.JSON(http.StatusNotImplemented, errorResponse{Error: "当前部署不支持导入插件包"})
 	}
 	var req pluginBundleImportRequest
-	if err := c.Bind(&req); err != nil || strings.TrimSpace(req.URL) == "" {
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "请求格式不正确"})
+	}
+	if strings.TrimSpace(req.URL) == "" {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "缺少插件包链接"})
 	}
 	item, err := m.ImportBundle(c.Request().Context(), req.URL)

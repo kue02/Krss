@@ -149,7 +149,10 @@ function BundleMemberStack({
 }: {
   resolutions: BundleMemberResolution[];
 }) {
-  const icons = resolutions.slice(0, 4).map((r) => pluginIcon(r.plugin?.icon));
+  const icons = resolutions
+    .filter((r) => r.plugin)
+    .slice(0, 4)
+    .map((r) => pluginIcon(r.plugin?.icon));
   if (icons.length === 0) {
     return (
       <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -746,8 +749,9 @@ export function PluginsSettings() {
   const [pendingUninstall, setPendingUninstall] = useState<PluginMeta | null>(
     null,
   );
-  // 发现页：市场清单、搜索词、正在安装的插件 id
+  // 发现页：当前展示的市场清单（搜索时是过滤结果）、完整市场索引（插件包成员解析始终用完整索引）、搜索词、正在安装的插件 id
   const [market, setMarket] = useState<MarketPlugin[] | null>(null);
+  const [marketIndex, setMarketIndex] = useState<MarketPlugin[]>([]);
   const [marketQuery, setMarketQuery] = useState("");
   // 发现页默认忽略已安装（留着的只有可更新项）；关掉后市场全量列出，方便用户翻看。
   const [hideInstalled, setHideInstalled] = useState(true);
@@ -838,11 +842,15 @@ export function PluginsSettings() {
     let alive = true;
     fetchPluginMarket()
       .then((list) => {
-        if (alive) setMarket(list);
+        if (alive) {
+          setMarket(list);
+          setMarketIndex(list);
+        }
       })
       .catch((e: unknown) => {
         if (alive) {
           setMarket([]);
+          setMarketIndex([]);
           setMarketError(e instanceof Error ? e.message : String(e));
         }
       });
@@ -878,7 +886,25 @@ export function PluginsSettings() {
   // 不重拉的话卸载完发现页还挂着「已安装」，得手动刷新或重搜才对。
   const refreshMarket = useCallback(async () => {
     const q = marketQuery.trim();
-    setMarket(q ? await searchPluginMarket(q) : await fetchPluginMarket());
+    if (!q) {
+      const list = await fetchPluginMarket();
+      setMarketIndex(list);
+      setMarket(list);
+      return;
+    }
+    // 搜索只过滤展示列表：完整市场索引单独拉，否则命中包名但成员插件被过滤掉时，
+    // 打开插件包会把成员误判成「来源未配置」。
+    const [searchResult, indexResult] = await Promise.allSettled([
+      searchPluginMarket(q),
+      fetchPluginMarket(),
+    ]);
+    if (indexResult.status === "fulfilled") {
+      setMarketIndex(indexResult.value);
+    }
+    if (searchResult.status === "rejected") {
+      throw searchResult.reason;
+    }
+    setMarket(searchResult.value);
   }, [marketQuery]);
 
   // 选包后先挂起，等确认弹窗点头（本地上传未经过签名校验，需要显式确认）。
@@ -1194,11 +1220,16 @@ export function PluginsSettings() {
       let next: MarketPlugin[];
       try {
         next = await fetchPluginMarket();
+        setMarketIndex(next);
       } catch {
         next = [
           imported,
           ...(market ?? []).filter((it) => it.id !== imported.id),
         ];
+        setMarketIndex((prev) => [
+          imported,
+          ...prev.filter((it) => it.id !== imported.id),
+        ]);
       }
       setMarket(next);
       setBundleErrors({});
@@ -1224,14 +1255,15 @@ export function PluginsSettings() {
 
   const installedCount = plugins?.length ?? 0;
 
-  // 插件包成员按 id 在市场插件条目里解析（kind=plugin 的条目；插件包本身不参与解析）。
+  // 插件包成员按 id 在完整市场索引里解析（kind=plugin 的条目；插件包本身不参与解析）。
+  // 不能用当前展示列表：搜索过滤后成员插件可能不在展示列表里。
   const marketPluginsById = useMemo(() => {
     const map = new Map<string, MarketPlugin>();
-    for (const item of market ?? []) {
+    for (const item of marketIndex) {
       if (item.kind !== "bundle" && !map.has(item.id)) map.set(item.id, item);
     }
     return map;
-  }, [market]);
+  }, [marketIndex]);
 
   // 文件夹详情按 id 从 market 实时取：装完刷新市场后成员状态自动更新；导入包被移除也会自然关闭。
   const bundleDetail = useMemo(() => {
@@ -2196,10 +2228,14 @@ export function PluginsSettings() {
           isOpen={bundleDetail !== null}
           onOpenChange={(open) => {
             if (!open) {
+              // 安装进行中不允许关闭弹窗：关掉后安装仍在后台继续，用户会以为中断了。
+              if (bundleInstallingId !== null) return;
               setBundleDetailId(null);
               setBundleErrors({});
             }
           }}
+          isDismissable={bundleInstallingId === null}
+          isKeyboardDismissDisabled={bundleInstallingId !== null}
         >
           <Modal.Container>
             <Modal.Dialog className="max-w-2xl">
@@ -2267,7 +2303,7 @@ export function PluginsSettings() {
                           <li
                             key={res.member.id}
                             data-testid={`bundle-member-${res.member.id}`}
-                            className="px-3.5 py-3"
+                            className={`px-3.5 py-3${res.unavailable ? " opacity-60" : ""}`}
                           >
                             <div className="flex flex-wrap items-start justify-between gap-3">
                               <div className="flex min-w-0 flex-1 items-start gap-2.5">
@@ -2282,11 +2318,15 @@ export function PluginsSettings() {
                                     {res.plugin && (
                                       <PluginTierChip tier={res.plugin.tier} />
                                     )}
-                                    {res.installedVersion && (
+                                    {res.installedVersion ? (
                                       <span className="text-[11px] tabular-nums text-muted-foreground/70">
                                         v{res.installedVersion}
                                       </span>
-                                    )}
+                                    ) : res.plugin?.version ? (
+                                      <span className="text-[11px] tabular-nums text-muted-foreground/70">
+                                        v{res.plugin.version}
+                                      </span>
+                                    ) : null}
                                   </div>
                                   <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                                     {res.unavailable === "missing"
@@ -2295,7 +2335,9 @@ export function PluginsSettings() {
                                         ? t("plugins.bundle_member_min_version", {
                                             version: res.member.minVersion ?? "",
                                           })
-                                        : res.plugin?.description || res.member.id}
+                                        : res.unavailable === "notInstallable"
+                                          ? t("plugins.bundle_member_not_installable_desc")
+                                          : res.plugin?.description || res.member.id}
                                   </p>
                                 </div>
                               </div>
@@ -2304,7 +2346,7 @@ export function PluginsSettings() {
                                   <span className="text-xs text-muted-foreground">
                                     {t("plugins.bundle_member_unavailable")}
                                   </span>
-                                ) : res.unavailable === "minVersion" ? (
+                                ) : res.unavailable ? (
                                   <span className="text-xs text-muted-foreground">
                                     {t("plugins.market_unavailable")}
                                   </span>
@@ -2361,7 +2403,10 @@ export function PluginsSettings() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      isDisabled={removingBundleUrl === bundleDetail.source}
+                      isDisabled={
+                        bundleInstallingId !== null ||
+                        removingBundleUrl === bundleDetail.source
+                      }
                       onPress={() => void removeImportedBundle(bundleDetail)}
                     >
                       <X className="size-4" />
@@ -2371,7 +2416,9 @@ export function PluginsSettings() {
                   <Button
                     size="sm"
                     variant="outline"
+                    isDisabled={bundleInstallingId !== null}
                     onPress={() => {
+                      if (bundleInstallingId !== null) return;
                       setBundleDetailId(null);
                       setBundleErrors({});
                     }}
@@ -2403,7 +2450,7 @@ export function PluginsSettings() {
                   )}
                 </div>
               </Modal.Footer>
-              <Modal.CloseTrigger />
+              <Modal.CloseTrigger isDisabled={bundleInstallingId !== null} />
             </Modal.Dialog>
           </Modal.Container>
         </Modal.Backdrop>

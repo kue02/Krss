@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"krss/backend/pkg/network"
@@ -33,13 +34,24 @@ const (
 	maxBundleMembers = 64
 	// importedBundlesSettingKey 存导入过的插件包 URL 列表（JSON 数组）的 settings 键。
 	importedBundlesSettingKey = "market.imported_bundles"
-	// importedBundleCacheTTL 导入插件包解析结果的缓存时长（成功）；失败只短暂缓存。
+	// importedBundleCacheTTL 导入插件包解析结果的缓存时长（成功）；失败退避 2 分钟，
+	// 避免失效链接在每次搜索 / 安装后刷新时都重新卡一次超时。
 	importedBundleCacheTTL = 5 * time.Minute
-	importedBundleErrorTTL = 30 * time.Second
+	importedBundleErrorTTL = 2 * time.Minute
+	// importedBundleFetchTimeout 单条导入链接拉取超时（同步请求，不能等太久）。
+	importedBundleFetchTimeout = 8 * time.Second
+	// importedBundleFetchWorkers 列表里并行拉取导入包的上限。
+	importedBundleFetchWorkers = 4
+	// maxImportedBundles 最多记住的导入插件包数量（防止导入列表无限膨胀拖慢市场）。
+	maxImportedBundles = 20
 )
 
-// bundleIDPattern 与插件包 id 规则保持一致（插件包不是插件，但用同一套字符集方便展示与排障）。
+// bundleIDPattern 插件包自身 id（与插件 id 规则一致，用于展示与排障）。
 var bundleIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// bundleMemberIDPattern 成员插件 id：允许社区插件 `owner/repo` 形式，仍拒绝空段、
+// 前导斜杠与 `..` 路径穿越。
+var bundleMemberIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)?$`)
 
 type importedBundleCacheEntry struct {
 	item    MarketItem
@@ -71,7 +83,7 @@ func normalizeBundleManifest(m bundleManifest) (bundleManifest, error) {
 	members := make([]BundleMember, 0, len(m.Plugins))
 	for _, raw := range m.Plugins {
 		id := strings.TrimSpace(raw.ID)
-		if id == "" || !bundleIDPattern.MatchString(id) {
+		if id == "" || !bundleMemberIDPattern.MatchString(id) {
 			return bundleManifest{}, fmt.Errorf("%w: 成员插件 id %q 不合法", ErrPluginBundleInvalid, raw.ID)
 		}
 		if id == m.ID {
@@ -156,18 +168,13 @@ func importedBundlePlaceholder(normalizedURL string, err error) MarketItem {
 // fetchExternalBundle 拉取并解析一个插件包链接；生产环境（未注入 marketClient）走 SSRF 守卫，
 // 重定向逐跳复核（与 InstallFromMarket 的包下载同一口径）。
 func (s *pluginService) fetchExternalBundle(ctx context.Context, normalizedURL string) (MarketItem, error) {
-	client := s.marketHTTPClient(ctx, 15*time.Second)
+	client := s.marketHTTPClient(ctx, importedBundleFetchTimeout)
 	if s.marketClient == nil {
 		if guardErr := network.CheckURLHost(ctx, normalizedURL); guardErr != nil {
 			return MarketItem{}, fmt.Errorf("%w: 插件包链接被拒绝: %v", ErrPluginBundleUnavailable, guardErr)
 		}
 		guarded := *client
-		guarded.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return errors.New("stopped after 10 redirects")
-			}
-			return network.CheckURLHost(req.Context(), req.URL.String())
-		}
+		guarded.CheckRedirect = bundleRedirectGuard
 		client = &guarded
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, normalizedURL, nil)
@@ -273,23 +280,44 @@ func (s *pluginService) loadImportedBundle(ctx context.Context, normalizedURL st
 	return item
 }
 
-// importedBundleItems 按记住的 URL 列表加载导入的插件包（最新导入的在前）。
+// bundleRedirectGuard 逐跳复核导入链接重定向（防 302 到回环 / 私网绕过初始校验）。
+func bundleRedirectGuard(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return network.CheckURLHost(req.Context(), req.URL.String())
+}
+
+// importedBundleItems 按记住的 URL 列表并行加载导入的插件包（最新导入的在前）。
+// 单条 URL 的拉取互不阻塞，避免一条失效链接拖住整个市场列表。
 func (s *pluginService) importedBundleItems(ctx context.Context) []MarketItem {
 	urls := s.importedBundleURLs(ctx)
 	if len(urls) == 0 {
 		return nil
 	}
-	items := make([]MarketItem, 0, len(urls))
-	seen := make(map[string]bool, len(urls))
-	for _, rawURL := range urls {
-		item := s.loadImportedBundle(ctx, rawURL)
+	items := make([]MarketItem, len(urls))
+	sem := make(chan struct{}, importedBundleFetchWorkers)
+	var wg sync.WaitGroup
+	for i, rawURL := range urls {
+		wg.Add(1)
+		go func(index int, u string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			items[index] = s.loadImportedBundle(ctx, u)
+		}(i, rawURL)
+	}
+	wg.Wait()
+	out := make([]MarketItem, 0, len(items))
+	seen := make(map[string]bool, len(items))
+	for _, item := range items {
 		if seen[item.ID] {
 			continue
 		}
 		seen[item.ID] = true
-		items = append(items, item)
+		out = append(out, item)
 	}
-	return items
+	return out
 }
 
 // ImportBundle 解析一个插件包链接并记住它：之后每次打开发现列表都会重新拉取（有缓存），
@@ -302,10 +330,6 @@ func (s *pluginService) ImportBundle(ctx context.Context, rawURL string) (Market
 	if s.settings == nil {
 		return MarketItem{}, fmt.Errorf("%w: 当前部署不支持保存导入的插件包", ErrPluginBundleUnavailable)
 	}
-	item, err := s.fetchExternalBundle(ctx, normalized)
-	if err != nil {
-		return MarketItem{}, err
-	}
 	urls := s.importedBundleURLs(ctx)
 	found := false
 	for _, u := range urls {
@@ -313,6 +337,13 @@ func (s *pluginService) ImportBundle(ctx context.Context, rawURL string) (Market
 			found = true
 			break
 		}
+	}
+	if !found && len(urls) >= maxImportedBundles {
+		return MarketItem{}, fmt.Errorf("%w: 最多保存 %d 个导入的插件包，请先移除不用的", ErrPluginBundleInvalid, maxImportedBundles)
+	}
+	item, err := s.fetchExternalBundle(ctx, normalized)
+	if err != nil {
+		return MarketItem{}, err
 	}
 	if !found {
 		urls = append([]string{normalized}, urls...)

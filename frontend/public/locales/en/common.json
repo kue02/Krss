@@ -2029,6 +2029,7 @@
     "bundle_member_unavailable": "Source not configured",
     "bundle_member_missing_desc": "Not available in your market sources",
     "bundle_member_min_version": "Requires v{{version}} or later",
+    "bundle_member_not_installable_desc": "One-click install is not available here",
     "bundle_install_all": "Install all ({{count}})",
     "bundle_all_installed": "All installed",
     "bundle_empty_members": "This plugin pack has no plugins",

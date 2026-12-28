@@ -204,13 +204,11 @@ func FetchPluginMarket(ctx context.Context, client *http.Client, url string) ([]
 		seenBundle[b.ID] = true
 		out = append(out, bundleMarketItem(b, "official"))
 	}
-	seenPlugin := make(map[string]bool, len(reg.Plugins))
 	for _, it := range reg.Plugins {
 		id := strings.TrimSpace(it.ID)
-		if id == "" || seenPlugin[id] {
+		if id == "" {
 			continue
 		}
-		seenPlugin[id] = true
 		// **绝不读 registry 自报的 tier**：来源决定档次，由 FetchPluginMarkets 按 URL 顺序赋值。
 		// 这里单源取用时默认 official（它就是第一个源）。
 		tier := "official"
@@ -659,7 +657,10 @@ func fetchCommunityPlugins(ctx context.Context, client *http.Client, url, token,
 	if strings.TrimSpace(bundleRawBase) == "" || len(repos) == 0 {
 		return out, nil
 	}
-	const workers = 6
+	// 探测整批仓库共用一份时间预算：raw 被墙时不能让 N 个仓库 × 5s 把搜索拖到超时。
+	const workers = 8
+	budgetCtx, budgetCancel := context.WithTimeout(ctx, 6*time.Second)
+	defer budgetCancel()
 	jobs := make(chan int)
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ {
@@ -667,13 +668,16 @@ func fetchCommunityPlugins(ctx context.Context, client *http.Client, url, token,
 		go func() {
 			defer wg.Done()
 			for idx := range jobs {
+				if budgetCtx.Err() != nil {
+					continue
+				}
 				r := repos[idx]
 				branch := strings.TrimSpace(r.DefaultBranch)
 				if branch == "" {
 					branch = "HEAD"
 				}
 				rawURL := strings.TrimRight(bundleRawBase, "/") + "/" + r.FullName + "/" + branch + "/bundle.json"
-				probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				probeCtx, cancel := context.WithTimeout(budgetCtx, 2*time.Second)
 				item, ok := probeCommunityBundle(probeCtx, client, rawURL, r)
 				cancel()
 				if ok {
@@ -688,6 +692,43 @@ func fetchCommunityPlugins(ctx context.Context, client *http.Client, url, token,
 	close(jobs)
 	wg.Wait()
 	return out, nil
+}
+
+// communityCacheEntry 缓存社区发现（含 bundle.json 探测）结果，避免每次搜索重复打 topic 与 raw。
+type communityCacheEntry struct {
+	items   []MarketItem
+	fetched time.Time
+}
+
+const communityCacheTTL = 5 * time.Minute
+
+// loadCommunityPlugins 带短缓存地拉取社区发现结果；只缓存成功结果。
+func (s *pluginService) loadCommunityPlugins(ctx context.Context, client *http.Client, topicURL, token, bundleRawBase string) ([]MarketItem, error) {
+	key := topicURL + "\x00" + bundleRawBase
+	s.communityMu.Lock()
+	if s.communityCache != nil {
+		if e, ok := s.communityCache[key]; ok && time.Since(e.fetched) < communityCacheTTL {
+			items := append([]MarketItem(nil), e.items...)
+			s.communityMu.Unlock()
+			return items, nil
+		}
+	}
+	s.communityMu.Unlock()
+
+	items, err := fetchCommunityPlugins(ctx, client, topicURL, token, bundleRawBase)
+	if err != nil {
+		return nil, err
+	}
+	s.communityMu.Lock()
+	if s.communityCache == nil {
+		s.communityCache = map[string]communityCacheEntry{}
+	}
+	s.communityCache[key] = communityCacheEntry{
+		items:   append([]MarketItem(nil), items...),
+		fetched: time.Now(),
+	}
+	s.communityMu.Unlock()
+	return items, nil
 }
 
 // probeCommunityBundle 拉取社区仓库根 bundle.json；合法则返回 kind=bundle 的条目。
@@ -823,7 +864,7 @@ func (s *pluginService) SearchMarket(ctx context.Context, query string) ([]Marke
 		if base == "" {
 			base = defaultBundleRawBase
 		}
-		got, cerr := fetchCommunityPlugins(ctx, client, topicURL, s.githubToken(ctx), base)
+		got, cerr := s.loadCommunityPlugins(ctx, client, topicURL, s.githubToken(ctx), base)
 		if cerr != nil {
 			slog.Warn("plugin market: 社区发现失败，忽略", "err", cerr)
 		} else {

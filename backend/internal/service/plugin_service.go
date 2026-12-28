@@ -115,6 +115,9 @@ type pluginService struct {
 	// importedMu 保护 importedCache：按 URL 缓存导入插件包的解析结果（成功/失败都缓存短暂）。
 	importedMu    sync.Mutex
 	importedCache map[string]importedBundleCacheEntry
+	// communityMu 保护 communityCache：GitHub topic 社区发现（含 bundle.json 探测）的短缓存。
+	communityMu    sync.Mutex
+	communityCache map[string]communityCacheEntry
 	// sites 站点共享凭证（契约 v2）：插件按 manifest.credentialSites 声明要读哪些站点。
 	// nil = 没装（该部署不返回站点凭证）。
 	sites SiteCredentialService

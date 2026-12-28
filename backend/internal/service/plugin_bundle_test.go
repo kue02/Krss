@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -280,4 +282,109 @@ func TestSearchMarket_MatchesBundleByMemberPluginName(t *testing.T) {
 	}
 	require.True(t, sawBundle, "按成员插件名搜索应带出插件包")
 	require.True(t, sawPlugin)
+}
+
+func TestNormalizeBundleManifest_AllowsCommunityMemberID(t *testing.T) {
+	m, err := normalizeBundleManifest(bundleManifest{
+		ID:      "combo",
+		Name:    "社区组合",
+		Plugins: []BundleMember{{ID: "alice/krss-plugin-foo"}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "alice/krss-plugin-foo", m.Plugins[0].ID)
+
+	for _, bad := range []string{"/leading", "a/b/c", "a/../b", "a/"} {
+		_, err := normalizeBundleManifest(bundleManifest{
+			ID:      "combo",
+			Name:    "坏成员",
+			Plugins: []BundleMember{{ID: bad}},
+		})
+		require.ErrorIs(t, err, ErrPluginBundleInvalid, bad)
+	}
+}
+
+func TestImportBundle_RejectsRedirectToLoopbackAndCapsImportedList(t *testing.T) {
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"version":1,"plugins":[]}`))
+	}))
+	defer registry.Close()
+	// marketClient 为 nil 时才启用 SSRF 守卫（生产路径）。
+	svc := newBundleTestService(t, registry.URL, nil)
+	ctx := context.Background()
+
+	_, err := svc.ImportBundle(ctx, "http://127.0.0.1:1/bundle.json")
+	require.ErrorIs(t, err, ErrPluginBundleUnavailable)
+
+	redirectReq, reqErr := http.NewRequest(http.MethodGet, "http://127.0.0.1/secret", nil)
+	require.NoError(t, reqErr)
+	require.Error(t, bundleRedirectGuard(redirectReq, []*http.Request{redirectReq}))
+
+	tooMany := make([]*http.Request, 10)
+	for i := range tooMany {
+		tooMany[i] = redirectReq
+	}
+	require.Error(t, bundleRedirectGuard(redirectReq, tooMany))
+
+	// 已保存 20 个导入链接时，第 21 个在发起网络请求前被拒绝。
+	urls := make([]string, maxImportedBundles)
+	for i := range urls {
+		urls[i] = "https://example.com/bundle-" + strings.Repeat("x", i+1) + ".json"
+	}
+	require.NoError(t, svc.saveImportedBundleURLs(ctx, urls))
+	require.Len(t, svc.importedBundleURLs(ctx), maxImportedBundles)
+	_, err = svc.ImportBundle(ctx, "https://example.com/one-too-many.json")
+	require.ErrorIs(t, err, ErrPluginBundleInvalid)
+}
+
+func TestImportedBundleItems_FetchesInParallel(t *testing.T) {
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"version":1,"plugins":[]}`))
+	}))
+	defer registry.Close()
+	started := make(chan string, 2)
+	release := make(chan struct{})
+	var once sync.Once
+	releaseAll := func() { once.Do(func() { close(release) }) }
+	defer releaseAll()
+	makeBundleServer := func(id string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			started <- id
+			<-release
+			_, _ = w.Write([]byte(`{"id":"` + id + `","name":"` + id + `","plugins":[{"id":"bark"}]}`))
+		}))
+	}
+	first := makeBundleServer("one")
+	defer first.Close()
+	second := makeBundleServer("two")
+	defer second.Close()
+
+	svc := newBundleTestService(t, registry.URL, registry.Client())
+	ctx := context.Background()
+	require.NoError(t, svc.saveImportedBundleURLs(ctx, []string{first.URL + "/bundle.json", second.URL + "/bundle.json"}))
+
+	go func() {
+		for i := 0; i < 2; i++ {
+			select {
+			case <-started:
+			case <-time.After(3 * time.Second):
+				return
+			}
+		}
+		releaseAll()
+	}()
+	done := make(chan struct{})
+	var items []MarketItem
+	var err error
+	go func() {
+		items, err = svc.Market(ctx)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		releaseAll()
+		t.Fatal("导入包串行拉取，两个请求未并发到达")
+	}
+	require.NoError(t, err)
+	require.Len(t, items, 2)
 }

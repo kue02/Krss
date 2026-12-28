@@ -11,8 +11,9 @@ export type BundleMemberResolution = {
   installedVersion?: string;
   /** 已装但低于插件包要求的 minVersion，且市场有更新的版本可装 */
   needsUpdate: boolean;
-  /** 不可安装的原因：missing = 来源未配置；minVersion = 没有满足最低版本的市场版本 */
-  unavailable?: "missing" | "minVersion";
+  /** 不可安装的原因：missing = 来源未配置；minVersion = 没有满足最低版本的市场版本；
+   * notInstallable = 市场条目没有当前平台可安装的包（如社区仓库条目） */
+  unavailable?: "missing" | "minVersion" | "notInstallable";
   /** 现在可以点安装 / 更新 */
   installable: boolean;
 };
@@ -104,6 +105,16 @@ export function resolveBundleMembers(
         installable: false,
       };
     }
+    if (Object.keys(plugin.platforms ?? {}).length === 0) {
+      return {
+        member,
+        plugin,
+        installed: false,
+        needsUpdate: false,
+        unavailable: "notInstallable",
+        installable: false,
+      };
+    }
     if (!isVersionAtLeast(plugin.version, member.minVersion)) {
       return {
         member,
@@ -132,12 +143,14 @@ export function bundleProgress(resolutions: BundleMemberResolution[]): {
   allInstalled: boolean;
 } {
   const total = resolutions.length;
-  const done = resolutions.filter((r) => r.installed && !r.needsUpdate).length;
+  const isDone = (r: BundleMemberResolution) =>
+    r.installed && !r.needsUpdate && !r.unavailable;
+  const done = resolutions.filter(isDone).length;
   const pending = resolutions.filter((r) => r.installable);
   return {
     done,
     total,
     pending,
-    allInstalled: total > 0 && resolutions.every((r) => r.installed && !r.needsUpdate),
+    allInstalled: total > 0 && resolutions.every(isDone),
   };
 }

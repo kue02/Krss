@@ -128,4 +128,8 @@ func TestPluginBundleHandler_ImportBadRequest(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	rec = doPOSTJSON(t, e, "/api/plugins/market/bundles/import", `{}`)
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "缺少插件包链接")
+	rec = doPOSTJSON(t, e, "/api/plugins/market/bundles/import", `{not json`)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "请求格式不正确")
 }

@@ -2029,6 +2029,7 @@
     "bundle_member_unavailable": "来源未配置",
     "bundle_member_missing_desc": "当前市场源里没有这个插件",
     "bundle_member_min_version": "需要 v{{version}} 及以上",
+    "bundle_member_not_installable_desc": "暂不支持在此一键安装",
     "bundle_install_all": "安装全部（{{count}} 个）",
     "bundle_all_installed": "全部已安装",
     "bundle_empty_members": "这个插件包没有成员插件",

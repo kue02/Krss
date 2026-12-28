@@ -938,6 +938,99 @@ describe("设置 → 插件（55-8）", () => {
   });
 
   describe("插件包", () => {
+    it("搜索命中插件包但过滤掉成员插件时，打开包仍能从完整市场索引解析成员", async () => {
+      const bundle = marketBundle({ plugins: [{ id: "bark" }] });
+      const bark = marketItem({
+        id: "bark",
+        name: "Bark 推送",
+        version: "0.0.1",
+      });
+      mocks.fetchPlugins.mockResolvedValue([]);
+      mocks.fetchPluginMarket.mockResolvedValue([bundle, bark]);
+      // 搜索只返回包本身，成员插件不在展示列表里。
+      mocks.searchPluginMarket.mockResolvedValue([bundle]);
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      await screen.findByTestId("plugin-bundle-item-starter");
+      fireEvent.change(screen.getByLabelText("plugins.market_search"), {
+        target: { value: "开箱即用" },
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: "plugins.market_search" }),
+      );
+      await waitFor(() =>
+        expect(mocks.searchPluginMarket).toHaveBeenCalledWith("开箱即用"),
+      );
+      await waitFor(() =>
+        expect(mocks.fetchPluginMarket).toHaveBeenCalledTimes(2),
+      );
+
+      fireEvent.click(
+        await screen.findByTestId("plugin-bundle-item-starter"),
+      );
+      const row = await screen.findByTestId("bundle-member-bark");
+      expect(within(row).getByText("Bark 推送")).toBeTruthy();
+      expect(within(row).getByText("v0.0.1")).toBeTruthy();
+      expect(within(row).getByText("plugins.market_install")).toBeTruthy();
+      expect(
+        within(row).queryByText("plugins.bundle_member_unavailable"),
+      ).toBeNull();
+    });
+
+    it("社区或无平台成员显示暂不可安装，不给安装按钮", async () => {
+      mocks.fetchPlugins.mockResolvedValue([]);
+      mocks.fetchPluginMarket.mockResolvedValue([
+        marketBundle({
+          plugins: [{ id: "alice/krss-plugin-foo" }],
+        }),
+        marketItem({
+          id: "alice/krss-plugin-foo",
+          name: "社区插件",
+          tier: "community",
+          platforms: {},
+        }),
+      ]);
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      fireEvent.click(await screen.findByTestId("plugin-bundle-item-starter"));
+      const row = await screen.findByTestId(
+        "bundle-member-alice/krss-plugin-foo",
+      );
+      expect(
+        within(row).getByText("plugins.bundle_member_not_installable_desc"),
+      ).toBeTruthy();
+      expect(within(row).getByText("plugins.market_unavailable")).toBeTruthy();
+      expect(within(row).queryByText("plugins.market_install")).toBeNull();
+    });
+
+    it("安装进行中禁用关闭弹窗，避免后台继续而用户以为已中断", async () => {
+      mocks.fetchPlugins.mockResolvedValue([]);
+      mocks.fetchPluginMarket.mockResolvedValue([
+        marketBundle({ plugins: [{ id: "bili" }] }),
+        marketItem({ id: "bili", name: "B站评论" }),
+      ]);
+      mocks.installFromMarket.mockImplementation(
+        () => new Promise(() => {}),
+      );
+
+      render(<PluginsSettings />);
+      fireEvent.click(screen.getByText("plugins.tab_discover"));
+      fireEvent.click(await screen.findByTestId("plugin-bundle-item-starter"));
+      const row = await screen.findByTestId("bundle-member-bili");
+      fireEvent.click(within(row).getByText("plugins.market_install"));
+      fireEvent.click(await screen.findByText("actions.confirm"));
+      await waitFor(() =>
+        expect(mocks.installFromMarket).toHaveBeenCalledTimes(1),
+      );
+
+      const closeButton = screen.getByText("actions.close");
+      expect(closeButton.closest("button")?.disabled).toBe(true);
+      fireEvent.click(closeButton);
+      expect(screen.getByTestId("bundle-member-bili")).toBeTruthy();
+    });
+
     it("发现列表混排展示插件包，点开像文件夹列出成员与不可用原因", async () => {
       mocks.fetchPlugins.mockResolvedValue([
         plugin({

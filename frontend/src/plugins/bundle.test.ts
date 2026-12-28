@@ -29,7 +29,9 @@ function marketPlugin(id: string, overrides: Partial<MarketPlugin> = {}): Market
     name: id,
     description: "",
     version: "1.0.0",
-    platforms: {},
+    platforms: {
+      "darwin-arm64": { url: "https://x", sha256: "a", size: 1 },
+    },
     installed: false,
     updateAvailable: false,
     ...overrides,
@@ -146,6 +148,27 @@ describe("resolveBundleMembers", () => {
     });
   });
 
+  it("市场条目没有可安装平台包（如社区条目）标为不可一键安装", () => {
+    const resolutions = resolveBundleMembers(
+      bundle(["alice/krss-plugin-foo"]),
+      new Map([
+        [
+          "alice/krss-plugin-foo",
+          marketPlugin("alice/krss-plugin-foo", {
+            tier: "community",
+            platforms: {},
+          }),
+        ],
+      ]),
+      new Map(),
+    );
+    expect(resolutions[0]).toMatchObject({
+      installed: false,
+      unavailable: "notInstallable",
+      installable: false,
+    });
+  });
+
   it("bundleProgress 只把可安装项计入 pending，全部已装才算完成", () => {
     const resolutions = resolveBundleMembers(
       bundle(["bili"]),
@@ -165,6 +188,28 @@ describe("resolveBundleMembers", () => {
       new Map(),
     );
     expect(bundleProgress(missing)).toMatchObject({
+      done: 0,
+      total: 1,
+      pending: [],
+      allInstalled: false,
+    });
+
+    // 已装但低于 minVersion 且无更新：不可用，不能算作已完成，也不能算「全部已安装」。
+    const belowMin = resolveBundleMembers(
+      bundle(["bili"], "0.2.0"),
+      new Map([
+        [
+          "bili",
+          marketPlugin("bili", {
+            version: "0.1.0",
+            installed: true,
+            installedVersion: "0.1.0",
+          }),
+        ],
+      ]),
+      new Map([["bili", pluginMeta("bili", "0.1.0")]]),
+    );
+    expect(bundleProgress(belowMin)).toMatchObject({
       done: 0,
       total: 1,
       pending: [],

@@ -25,6 +25,32 @@ Krss 的插件把「特化能力的实现」从本体里拆出来：本体继续
 
 `registry.json` 可用环境变量 `KRSS_PLUGIN_MARKET_URL` 指向私有镜像；GitHub topic 发现可用 `KRSS_PLUGIN_TOPIC_URL` 覆盖，设为 `off` 关闭。
 
+### 插件包（bundle）作者契约
+
+插件包只是插件 id 清单（可选 `minVersion`），**不含**二进制、下载地址、权限、凭证或设置；成员由宿主按 id 跨已配置市场源解析，逐个走现有单插件安装与权限确认链路（不自动启用）。清单格式（`registry.json` 的 `bundles[]` 与独立 `bundle.json` 同构）：
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "starter",
+  "name": "开箱即用",
+  "description": "常用插件一次装好",
+  "author": "Alice",
+  "homepage": "https://github.com/alice/krss-bundles",
+  "plugins": [
+    { "id": "bilicomments" },
+    { "id": "rsshub", "minVersion": "0.0.2" }
+  ]
+}
+```
+
+- 包 id 为 `[A-Za-z0-9][A-Za-z0-9._-]*`；成员 id 可为插件 id 或社区插件 `owner/repo` 形式，不能等于包 id，重复成员自动去重，至少 1 个、最多 64 个成员。
+- 社区发现：GitHub topic `krss-plugin` 下的仓库若在默认分支根目录提供 `bundle.json`，会被识别为插件包条目（与同 topic 的社区插件混排）；解析失败或没有可安装包段的成员按不可用展示，不会中断整包解析。
+- 官方/mirror 源：在 `registry.json` 顶层 `bundles` 数组里列插件包，排在 `plugins` 之前返回。
+- 用户导入：前端工具条「导入插件包」输入插件包 JSON 的 HTTPS 链接（GitHub blob 链接会自动转为 raw 链接）；后端 `POST /api/plugins/market/bundles/import`（body `{"url":"..."}`，返回 `{"bundle": ...}`）拉取并持久化记住来源（最多 20 个），之后每次发现/搜索/安装后刷新都会重新拉取（成功缓存 5 分钟、失败占位缓存 2 分钟）；`DELETE /api/plugins/market/bundles/imported?url=` 移除导入（204），只删记住的链接，不动已安装插件。导入链接启用 SSRF 守卫并逐跳复核重定向；单条拉取超时 8 秒、最多 4 条并发。
+- 插件包本身不可通过 `POST /api/plugins/market/install` 直接安装（返回 `plugin_market_not_installable`），不占插件 id；成员按已配置源解析，找不到显示「来源未配置」，市场版本低于 `minVersion` 显示「需要 vX 及以上」，无平台可安装包显示「暂不可安装」；已装成员不自动升降。
+- 演示数据见 `docs/design/plugin-bundles/` 设计文档。
+
 #### registry 平台条目与包签名
 
 `registry.json` 每条目 `platforms` 按下表平台键（`<os>-<arch>`，如 `darwin-arm64`）挂包：
