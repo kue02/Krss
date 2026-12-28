@@ -144,7 +144,7 @@ describe("FeedContextMenuItems（卡 B：第一栏与第二栏共用的订阅组
     );
   });
 
-  it("同步源订阅：删除项禁用，点击不触发删除", () => {
+  it("同步源订阅：删除项可点击，触发删除（远端失败由调用方回显错误）", () => {
     queryClient.setQueryData(["feeds"], [feed]);
     const onDelete = vi.fn();
     renderMenu({ ...feed, sourceType: "plugin" }, onDelete);
@@ -153,10 +153,11 @@ describe("FeedContextMenuItems（卡 B：第一栏与第二栏共用的订阅组
 
     const deleteItem = screen
       .getByText("actions.unsubscribe")
-      .closest("[data-disabled]");
+      .closest("[role=menuitem]");
     expect(deleteItem).toBeTruthy();
+    expect(deleteItem!.hasAttribute("data-disabled")).toBe(false);
     fireEvent.click(deleteItem!);
-    expect(onDelete).not.toHaveBeenCalled();
+    expect(onDelete).toHaveBeenCalledWith(feed.id);
   });
 
   it("「为此订阅新建规则」按该订阅打开规则编辑器", () => {

@@ -8,10 +8,20 @@ const queryState = vi.hoisted(() => ({
   refetch: vi.fn(),
 }));
 
-const { deleteFeeds, refreshAllFeeds } = vi.hoisted(() => ({
-  deleteFeeds: vi.fn().mockResolvedValue(undefined),
-  refreshAllFeeds: vi.fn().mockResolvedValue(undefined),
-}));
+const { deleteFeeds, refreshAllFeeds, ApiError } = vi.hoisted(() => {
+  class ApiError extends Error {
+    status: number;
+    constructor(status: number, message: string) {
+      super(message);
+      this.status = status;
+    }
+  }
+  return {
+    deleteFeeds: vi.fn().mockResolvedValue(undefined),
+    refreshAllFeeds: vi.fn().mockResolvedValue(undefined),
+    ApiError,
+  };
+});
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -34,7 +44,6 @@ vi.mock("react-i18next", () => ({
         "feeds.actions": "操作",
         "feeds.edit": "编辑",
         "feeds.sync_source_badge": "同步源",
-        "feeds.sync_source_managed_hint": "同步源订阅请在同步源中管理",
         "feeds.sync_source_tooltip": "同步源：{{name}}",
       };
       let text = map[key] ?? key;
@@ -60,13 +69,7 @@ vi.mock("@/hooks/useFeeds", () => ({
 vi.mock("@/api", () => ({
   deleteFeeds,
   refreshAllFeeds,
-  ApiError: class ApiError extends Error {
-    status: number;
-    constructor(status: number, message: string) {
-      super(message);
-      this.status = status;
-    }
-  },
+  ApiError,
 }));
 
 vi.mock("@/lib/server-url", () => ({ apiUrl: () => "" }));
@@ -251,7 +254,7 @@ describe("FeedsSettings 订阅源设置", () => {
     expect(headerCheckbox.querySelector("svg")).toBeNull();
   });
 
-  it("同步源订阅只读：行内徽标、复选框禁用、全选与批量删除均排除", async () => {
+  it("同步源订阅可勾选、可全选、可批量删除；后端错误原文回显", async () => {
     queryState.feeds = [
       ...baseFeeds.map((f) => ({ ...f })),
       makeFeed({
@@ -279,20 +282,48 @@ describe("FeedsSettings 订阅源设置", () => {
     const managedCheckbox = within(managedRow).getAllByRole(
       "button",
     )[0] as HTMLButtonElement;
-    expect(managedCheckbox.disabled).toBe(true);
-    expect(managedCheckbox.title).toBe("同步源订阅请在同步源中管理");
+    // 托管订阅与本地订阅一样可勾选
+    expect(managedCheckbox.disabled).toBe(false);
     fireEvent.click(managedCheckbox);
-    expect(getDeleteButton("删除 (0)").disabled).toBe(true);
+    await waitFor(() =>
+      expect(getDeleteButton("删除 (1)").disabled).toBe(false),
+    );
 
-    // 表头全选只选中可勾选项（3 条普通订阅），托管订阅不计数
+    // 表头全选纳入托管订阅（4 条）
     const headerCheckbox = within(table).getAllByRole("button")[0]!;
     fireEvent.click(headerCheckbox);
     await waitFor(() =>
-      expect(getDeleteButton("删除 (3)").disabled).toBe(false),
+      expect(getDeleteButton("删除 (4)").disabled).toBe(false),
     );
-    fireEvent.click(getDeleteButton("删除 (3)"));
+    fireEvent.click(getDeleteButton("删除 (4)"));
     await waitFor(() => expect(deleteFeeds).toHaveBeenCalledTimes(1));
-    expect(deleteFeeds).toHaveBeenCalledWith(["f1", "f2", "f3"]);
+    expect(new Set(deleteFeeds.mock.calls[0]![0] as string[])).toEqual(
+      new Set(["f1", "f2", "f3", "f4"]),
+    );
+  });
+
+  it("批量删除失败时回显后端错误原文", async () => {
+    queryState.feeds = [
+      makeFeed({ id: "f1", title: "AI News", url: "https://ai-news.example.com/rss" }),
+    ];
+    deleteFeeds.mockRejectedValueOnce(
+      new ApiError(409, "Miniflux 拒绝请求：订阅仍被分类使用"),
+    );
+    render(<FeedsSettings />);
+
+    const table = screen.getByRole("table");
+    const firstRow = within(table).getAllByRole("row")[1]!;
+    fireEvent.click(within(firstRow).getAllByRole("button")[0]!);
+    await waitFor(() =>
+      expect(getDeleteButton("删除 (1)").disabled).toBe(false),
+    );
+    fireEvent.click(getDeleteButton("删除 (1)"));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText("Miniflux 拒绝请求：订阅仍被分类使用"),
+      ).toBeTruthy(),
+    );
   });
 
   it("未勾选时删除按钮禁用；点击全部更新触发刷新", async () => {

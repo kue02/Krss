@@ -97,11 +97,8 @@ export function FeedsSettings() {
     });
   }, [overrideFilter, searchQuery, sortedFeeds]);
 
-  // 同步源插件托管的订阅只读：不参与勾选/批量删除（后端仍会 409 兜底）。
-  const isManagedFeed = (feed: Feed) => feed.sourceType === "plugin";
-  const selectableVisibleFeeds = visibleFeeds.filter(
-    (feed) => !isManagedFeed(feed),
-  );
+  // 托管订阅（同步源插件拉入）与本地订阅一样可勾选 / 单删 / 批量删除；远端失败时保留本地并回显错误。
+  const selectableVisibleFeeds = visibleFeeds;
   const visibleSelectedIds = selectableVisibleFeeds.filter((feed) =>
     selectedIds.has(feed.id),
   );
@@ -126,8 +123,6 @@ export function FeedsSettings() {
   };
 
   const handleSelect = (id: string) => {
-    const feed = feeds.find((item) => item.id === id);
-    if (feed && isManagedFeed(feed)) return;
     const newSelected = new Set(selectedIds);
     if (newSelected.has(id)) {
       newSelected.delete(id);
@@ -158,10 +153,8 @@ export function FeedsSettings() {
 
   const handleDeleteSelected = async () => {
     // 只删除当前可见且已勾选的项，避免误删被筛选 / 搜索隐藏的订阅；
-    // 同步源托管订阅排除（只读保护）。
-    const idsToDelete = visibleSelectedIds
-      .filter((feed) => !isManagedFeed(feed))
-      .map((feed) => feed.id);
+    // 远端失败的条目保留本地，错误原文回显。
+    const idsToDelete = visibleSelectedIds.map((feed) => feed.id);
     if (idsToDelete.length === 0) return;
 
     setError(null);
@@ -172,8 +165,12 @@ export function FeedsSettings() {
       await refetch();
       queryClient.invalidateQueries({ queryKey: ["folders"] });
       queryClient.invalidateQueries({ queryKey: ["unreadCounts"] });
-    } catch {
-      setError(t("feeds.delete_failed"));
+    } catch (err) {
+      setError(
+        err instanceof ApiError && err.message
+          ? err.message
+          : t("feeds.delete_failed"),
+      );
     } finally {
       setIsDeleting(false);
     }
@@ -369,7 +366,6 @@ export function FeedsSettings() {
               <tbody className="divide-y divide-border">
                 {visibleFeeds.map((feed: Feed) => {
                   const isSelected = selectedIds.has(feed.id);
-                  const isManaged = isManagedFeed(feed);
                   return (
                     <tr
                       key={feed.id}
@@ -382,24 +378,12 @@ export function FeedsSettings() {
                         <button
                           type="button"
                           onClick={() => handleSelect(feed.id)}
-                          disabled={isManaged}
-                          title={
-                            isManaged
-                              ? t("feeds.sync_source_managed_hint")
-                              : undefined
-                          }
-                          aria-label={
-                            isManaged
-                              ? t("feeds.sync_source_badge")
-                              : undefined
-                          }
+                          aria-label={t("feeds.sync_source_badge")}
                           className={cn(
                             "flex size-4 items-center justify-center rounded border transition-colors",
-                            isManaged
-                              ? "cursor-not-allowed border-border/50 bg-secondary/40 opacity-40"
-                              : isSelected
-                                ? "border-primary bg-primary text-primary-foreground"
-                                : "border-border bg-background hover:border-primary/50",
+                            isSelected
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-border bg-background hover:border-primary/50",
                           )}
                         >
                           {isSelected && (
