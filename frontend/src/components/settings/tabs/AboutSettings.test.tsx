@@ -163,13 +163,13 @@ describe("AboutSettings", () => {
 
     render(<AboutSettings />);
 
-    expect(await screen.findByText("update.has_update_short")).toBeTruthy();
+    expect(await screen.findByText("update.install_now")).toBeTruthy();
     const currentBadge = screen.getByText("v1.4.0");
     const latestBadge = screen.getByText("v1.5.0");
     const installButton = screen
       .getByText("update.install_now")
       .closest("button") as HTMLElement;
-    // 顺序：当前版本徽标 → 箭头 → 最新版本徽标 → 立即更新按钮，同一行容器内
+    // 顺序：当前版本徽标 → 箭头 → 最新版本徽标 → 立即更新按钮 → 上次检查，同一行容器内
     expect(
       currentBadge.compareDocumentPosition(latestBadge) &
         Node.DOCUMENT_POSITION_FOLLOWING,
@@ -178,8 +178,16 @@ describe("AboutSettings", () => {
       latestBadge.compareDocumentPosition(installButton) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    const checkedAt = screen.getByText(/update\.checked_at/);
+    expect(
+      installButton.compareDocumentPosition(checkedAt) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(installButton).toBeTruthy();
     expect(screen.getByText("update.view_details")).toBeTruthy();
+    // 关于页不再显示「可更新」字样与「在 GitHub 查看」入口
+    expect(screen.queryByText("update.has_update_short")).toBeNull();
+    expect(screen.queryByText("update.open_on_github")).toBeNull();
     // 最新版本号只出现在徽标里，提示行不再重复
     expect(screen.getAllByText("v1.5.0")).toHaveLength(1);
   });
@@ -334,11 +342,11 @@ describe("AboutSettings", () => {
 
     fireEvent.click(screen.getByText("update.recheck"));
 
-    // 期间反复采样，安装入口、最新版本徽标与可更新状态必须一直在
+    // 期间反复采样，安装入口、最新版本徽标必须一直在，且不出现「可更新」文案
     for (let i = 0; i < 5; i += 1) {
       await new Promise((r) => setTimeout(r, 20));
       expect(screen.queryByText("update.install_now")).toBeTruthy();
-      expect(screen.queryByText("update.has_update_short")).toBeTruthy();
+      expect(screen.queryByText("update.has_update_short")).toBeNull();
       expect(screen.queryByText("v1.5.0")).toBeTruthy();
     }
 
@@ -417,7 +425,7 @@ describe("AboutSettings", () => {
     render(<AboutSettings />);
 
     await waitFor(() =>
-      expect(screen.getByText("update.has_update_short")).toBeTruthy(),
+      expect(screen.getByText("update.install_now")).toBeTruthy(),
     );
     expect(screen.getByText("update.install_now")).toBeTruthy();
   });
@@ -435,7 +443,7 @@ describe("AboutSettings", () => {
 
     await new Promise((r) => setTimeout(r, 20));
     expect(mocks.checkForUpdate).not.toHaveBeenCalled();
-    expect(screen.getByText("update.has_update_short")).toBeTruthy();
+    expect(screen.getByText("v1.5.0")).toBeTruthy();
     expect(screen.getByText("update.install_now")).toBeTruthy();
   });
 
@@ -563,10 +571,10 @@ describe("AboutSettings", () => {
     render(<AboutSettings />);
 
     expect(await screen.findByText("update.install_now")).toBeTruthy();
-    // 提交号收进当前版本徽标的 Tooltip；版本来源仍留在提示行
+    // 版本来源、提交号都收进当前版本徽标的 Tooltip
     expect(screen.getByText(/abc1234/)).toBeTruthy();
     expect(screen.getByText(/update\.commit/)).toBeTruthy();
-    expect(screen.getByText("update.version_source_seed")).toBeTruthy();
+    expect(screen.getByText(/update\.version_source_seed/)).toBeTruthy();
 
     fireEvent.click(screen.getByText("update.install_now"));
 
@@ -583,7 +591,7 @@ describe("AboutSettings", () => {
     expect(mocks.checkForUpdate).toHaveBeenCalledTimes(2);
   });
 
-  it("提交号与发版日期收进当前版本徽标的 Tooltip，版本来源留在提示行", async () => {
+  it("版本来源、提交号与发版日期收进当前版本徽标的 Tooltip", async () => {
     mocks.checkForUpdate.mockResolvedValue(
       result({
         hasUpdate: false,
@@ -597,12 +605,12 @@ describe("AboutSettings", () => {
     render(<AboutSettings />);
 
     await screen.findByText("v1.4.11");
-    // 提交号 / 发版日期在当前版本徽标的 Tooltip 里；版本来源留在提示行
+    // 版本来源 / 提交号 / 发版日期都在当前版本徽标的 Tooltip 里
     expect(screen.getByLabelText("update.version_info")).toBeTruthy();
     expect(screen.getByText(/update\.commit/)).toBeTruthy();
     expect(screen.getByText(/9940320/)).toBeTruthy();
     expect(screen.getByText(/update\.release_date/)).toBeTruthy();
-    expect(screen.getByText("update.version_source_self")).toBeTruthy();
+    expect(screen.getByText(/update\.version_source_self/)).toBeTruthy();
     expect(screen.getByText("about.version")).toBeTruthy();
   });
 
@@ -702,7 +710,7 @@ describe("AboutSettings", () => {
 
     render(<AboutSettings />);
 
-    await screen.findByText("update.has_update_short");
+    await screen.findByText(expected);
     expect(screen.getByText(expected)).toBeTruthy();
     expect(screen.queryByText(`v${expected}`)).toBeNull();
   });
@@ -719,7 +727,7 @@ describe("AboutSettings", () => {
 
     render(<AboutSettings />);
 
-    await screen.findByText("update.has_update_short");
+    await screen.findByText("v1.5.0");
     expect(screen.getByText("v1.5.0")).toBeTruthy();
   });
 

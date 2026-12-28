@@ -529,16 +529,28 @@ export function AboutSettings() {
       ? t("update.starting_update")
       : t("update.install_now");
 
-  // 提交号 / 构建日期不再铺在提示行，改为悬浮（或键盘聚焦）当前版本徽标时在 Tooltip 里看；
-  // 触屏设备没有 hover，回退成点击弹出的 Popover。
+  // 版本来源 / 提交号 / 构建日期不再铺在提示行，改为悬浮（或键盘聚焦）当前版本徽标时
+  // 在 Tooltip 里看；触屏设备没有 hover，回退成点击弹出的 Popover。
   const currentCommit = result?.currentCommit?.trim() ?? "";
   const currentBuiltAt = result?.currentBuiltAt?.trim() ?? "";
-  const showVersionMeta = !!(currentCommit || currentBuiltAt);
+  const versionSourceLabel = result?.versionSource
+    ? t(SOURCE_KEYS[result.versionSource] ?? "update.version_source_local")
+    : "";
+  const showVersionMeta = !!(
+    versionSourceLabel ||
+    currentCommit ||
+    currentBuiltAt
+  );
   const coarse = useCoarsePointer();
   const versionBadgeClass =
     "rounded-full bg-secondary px-2 py-0.5 font-mono text-xs leading-normal text-foreground";
   const versionMetaContent = (
     <div className="flex flex-col gap-0.5">
+      {versionSourceLabel && (
+        <span>
+          {t("update.version_source")}: {versionSourceLabel}
+        </span>
+      )}
       {currentCommit && (
         <span>
           {t("update.commit")}: {currentCommit.slice(0, 7)}
@@ -552,23 +564,17 @@ export function AboutSettings() {
     </div>
   );
 
-  // 版本行提示：版本来源 · 检查状态 · 上次检查时间。
+  // 版本行提示：检查状态；版本来源收进版本悬浮层，上次检查时间放到立即更新按钮后。
   const hintSegments: string[] = [];
-  if (result?.versionSource) {
-    hintSegments.push(
-      t(SOURCE_KEYS[result.versionSource] ?? "update.version_source_local"),
-    );
-  }
   if (checking) {
     hintSegments.push(t("update.checking"));
   } else if (status === "error") {
     hintSegments.push(t("update.check_failed"));
   }
   // 重新检查期间保留上次查到的结果：有更新是事实，不随 loading 变。
+  // 有更新时不再显示「可更新」字样（只在关于页去掉，设置侧栏徽标保留）。
   if (result && (checking || status === "success")) {
-    if (result.hasUpdate) {
-      hintSegments.push(t("update.has_update_short"));
-    } else {
+    if (!result.hasUpdate) {
       hintSegments.push(t("update.up_to_date_short"));
     }
   }
@@ -581,9 +587,9 @@ export function AboutSettings() {
   ) {
     hintSegments.push(t("update.ahead_of_stable_hint"));
   }
-  if (checkedAt) {
-    hintSegments.push(t("update.checked_at", { time: formatTime(checkedAt) }));
-  }
+  const checkedAtText = checkedAt
+    ? t("update.checked_at", { time: formatTime(checkedAt) })
+    : null;
 
   return (
     <SectionCard
@@ -659,6 +665,11 @@ export function AboutSettings() {
                   )}
                 </Button>
               )}
+              {checkedAtText && (
+                <span className="text-xs text-muted-foreground">
+                  {checkedAtText}
+                </span>
+              )}
             </div>
             {hintSegments.length > 0 && (
               <div className="mt-1 flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
@@ -679,17 +690,6 @@ export function AboutSettings() {
             )}
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {status === "success" && result?.releaseUrl && (
-              <a
-                href={result.releaseUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-8 items-center gap-1 rounded-field px-2 text-xs text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground"
-              >
-                {t("update.open_on_github")}
-                <ExternalLink className="size-3.5" strokeWidth={1.75} />
-              </a>
-            )}
             {status === "success" && result && (
               <Button
                 size="sm"

@@ -1247,6 +1247,7 @@
     "commit": "提交号",
     "release_date": "发版日期",
     "version_info": "版本信息",
+    "version_source": "版本来源",
     "check_now": "检查更新",
     "recheck": "重新检查",
     "checking": "正在检查…",
